@@ -160,13 +160,13 @@ CardOut 以 standalone（單機）模式執行：在你自己的電腦上，資�
 
 ## 從原始碼建置
 
-`cardout` CLI 目前只是早期的佔位版本：會印出版本，並提供一個 mock 網頁看板。
+`cardout` CLI 仍在早期階段：目前會印出版本、提供以 SQLite 儲存的 card API，並提供一個 mock 網頁看板。
 
 ```sh
 make build              # 建置 bin/cardout
 bin/cardout --version   # cardout 0.1.0 (<commit>)
 bin/cardout -v serve    # -v / --verbose 開啟 debug 日誌
-bin/cardout serve       # 提供 http://127.0.0.1:8080（僅限 loopback）
+bin/cardout serve       # 提供 http://127.0.0.1:8080（僅限 loopback），card 存於 ./cardout.db
 bin/cardout serve --listen 127.0.0.1:9000   # 任何 loopback 位址皆可，其餘一律拒絕
 ```
 
@@ -176,10 +176,53 @@ bin/cardout serve --listen 127.0.0.1:9000   # 任何 loopback 位址皆可，其
 與網頁介面測試（`node --test`，需 Node 22.7 以上）；
 `make clean` 會移除 `bin/`。直接 `go build` 不會注入版本資訊，因此會顯示 `dev (unknown)`。
 
+### Card API
+
+`cardout serve` 將儲存庫與 card 存放在 SQLite 檔案中，預設為目前目錄下的 `cardout.db`。
+檔案會在首次啟動時建立；可用 `--db` 指定其他檔案：
+
+```sh
+bin/cardout serve --db cards.db
+```
+
+伺服器在 `/api/v1` 底下以 JSON 回應。先註冊儲存庫，再以回傳的 hash 在其中建立並處理 card：
+
+```sh
+curl -s -X POST http://127.0.0.1:8080/api/v1/repos -d '{"name":"me/demo"}'
+# {"hash":"772154CE","name":"me/demo","nextId":1}
+curl -s -X POST http://127.0.0.1:8080/api/v1/repos/772154CE/cards -d '{"type":"task","subject":"Write docs"}'
+# {"key":"CO-772154CE-1","type":"task","status":"initial","subject":"Write docs",...}
+curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"text":"done"}'
+```
+
+| Endpoint                    | 作用                                                                    |
+| --------------------------- | ----------------------------------------------------------------------- |
+| `GET /repos`                | 列出儲存庫。                                                            |
+| `POST /repos`               | 註冊儲存庫：`name`，可選 `hash`（省略時自動產生）。                     |
+| `GET /repos/:hash/cards`    | 依排序列出該 repo 的 card；可用 `?status=`、`?type=` 篩選。             |
+| `GET /repos/:hash/counts`   | 依狀態統計該 repo 的 card 數量。                                        |
+| `POST /repos/:hash/cards`   | 建立 card：`type`、`subject`，可選 `summary`、`ac`、`parent`、`place`。 |
+| `GET /cards/:key`           | 回傳單張 card 及其活動紀錄。                                            |
+| `PATCH /cards/:key`         | 編輯 `subject`、`summary`、`type`、`ac`、`parent` 任一欄位。            |
+| `GET /cards/:key/ancestors` | 沿樹狀結構向上列出 card 的上層。                                        |
+| `GET /cards/:key/tree`      | 回傳 card 及其巢狀 card。                                               |
+| `POST /cards/:key/move`     | 將 card 移到另一張旁：`before` 或 `after` 擇一。                        |
+| `POST /cards/:key/comments` | 新增留言：`text`。                                                      |
+| `POST /cards/:key/close`    | 關閉 card：`text` 為原因。                                              |
+| `POST /cards/:key/unblock`  | 將 `blocked` card 移回流程：`to`（狀態）與 `text`。                     |
+
+路徑皆位於 `/api/v1` 底下。`?status=` 與 `?type=` 可重複。`place` 為 `top` 或 `bottom`（預設）。
+在 `PATCH` 中傳入 `"parent": null` 即清除上層。`move` 接受一個 card 鍵值，並回傳該 repo 依新順序排列的 card。
+`unblock` 接受 `merged` 與 `blocked` 以外的任一狀態。
+
+透過 API 的請求一律記錄為人類 `local`。Body 中的未知欄位會被拒絕。錯誤以
+`{"error":{"code":"…","message":"…"}}` 回傳，`code` 為 `invalid` 或 `cross_repo`（400）、`not_found`（404）、
+`forbidden` 或 `conflict`（409）之一。
+
 ### Mock 網頁看板
 
 執行 `bin/cardout serve`（或 `make run`）後開啟 `http://127.0.0.1:8080` 即可試用看板。這是純前端的預覽：
-伺服器不儲存任何資料，所有 card 都是存放在瀏覽器 `localStorage` 中的 seed 資料。
+它尚未使用 card API，所有 card 都是存放在瀏覽器 `localStorage` 中的 seed 資料。
 
 - **Sign in with GitHub** 是標示為「Service mode preview — mock sign-in」的模擬登入，不會使用真實帳號。
 - 看板以同一列的 kanban 欄位呈現 `initial` 到 `merged` 五個狀態；`merged` 欄的 card 預設摺疊

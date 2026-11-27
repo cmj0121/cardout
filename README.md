@@ -162,13 +162,14 @@ a backlog. A shared service mode is planned; see [What's next](#whats-next).
 
 ## Build from source
 
-The `cardout` CLI is an early placeholder: today it prints its version and serves a mock web board.
+The `cardout` CLI is early: today it prints its version, serves a card API backed by SQLite, and serves a mock
+web board.
 
 ```sh
 make build              # builds bin/cardout
 bin/cardout --version   # cardout 0.1.0 (<commit>)
 bin/cardout -v serve    # -v / --verbose enables debug logging
-bin/cardout serve       # serves http://127.0.0.1:8080 (loopback only)
+bin/cardout serve       # serves http://127.0.0.1:8080 (loopback only), cards in ./cardout.db
 bin/cardout serve --listen 127.0.0.1:9000   # any loopback address; others are rejected
 ```
 
@@ -178,10 +179,54 @@ bin/cardout serve --listen 127.0.0.1:9000   # any loopback address; others are r
 and the web UI tests (`node --test`, Node 22.7 or later), and `make clean` removes `bin/`.
 A plain `go build` skips the version injection and reports `dev (unknown)`.
 
+### Card API
+
+`cardout serve` keeps repositories and cards in a SQLite file, `cardout.db` in the current directory by default.
+The file is created on first start; pick another with `--db`:
+
+```sh
+bin/cardout serve --db cards.db
+```
+
+The server answers JSON under `/api/v1`. Register a repository, then file and work cards in it with the hash it
+returns:
+
+```sh
+curl -s -X POST http://127.0.0.1:8080/api/v1/repos -d '{"name":"me/demo"}'
+# {"hash":"772154CE","name":"me/demo","nextId":1}
+curl -s -X POST http://127.0.0.1:8080/api/v1/repos/772154CE/cards -d '{"type":"task","subject":"Write docs"}'
+# {"key":"CO-772154CE-1","type":"task","status":"initial","subject":"Write docs",...}
+curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"text":"done"}'
+```
+
+| Endpoint                    | Does                                                                          |
+| --------------------------- | ----------------------------------------------------------------------------- |
+| `GET /repos`                | Lists repositories.                                                           |
+| `POST /repos`               | Registers a repository: `name`, optional `hash` (generated if omitted).       |
+| `GET /repos/:hash/cards`    | Lists the repo's cards in rank order; filter with `?status=`, `?type=`.       |
+| `GET /repos/:hash/counts`   | Counts the repo's cards per status.                                           |
+| `POST /repos/:hash/cards`   | Files a card: `type`, `subject`, optional `summary`, `ac`, `parent`, `place`. |
+| `GET /cards/:key`           | Returns one card with its activity log.                                       |
+| `PATCH /cards/:key`         | Edits any of `subject`, `summary`, `type`, `ac`, `parent`.                    |
+| `GET /cards/:key/ancestors` | Lists the card's parents up the tree.                                         |
+| `GET /cards/:key/tree`      | Returns the card with its nested cards.                                       |
+| `POST /cards/:key/move`     | Reorders the card next to another: one of `before` or `after`.                |
+| `POST /cards/:key/comments` | Adds a comment: `text`.                                                       |
+| `POST /cards/:key/close`    | Closes the card: `text`, the reason.                                          |
+| `POST /cards/:key/unblock`  | Moves a `blocked` card back: `to`, a status, and `text`.                      |
+
+Paths are under `/api/v1`. `?status=` and `?type=` may repeat. `place` is `top` or `bottom` (the default).
+`"parent": null` in a `PATCH` clears the parent. `move` takes a card key and returns the repo's cards in their new
+order. `unblock` accepts any status except `merged` and `blocked`.
+
+Requests from the API are recorded as the human `local`. Unknown body fields are rejected. Errors come back as
+`{"error":{"code":"…","message":"…"}}` with `code` one of `invalid` or `cross_repo` (400), `not_found` (404),
+`forbidden` or `conflict` (409).
+
 ### Mock web board
 
 Open `http://127.0.0.1:8080` after `bin/cardout serve` (or `make run`) to try the board. It is a frontend-only
-preview: the server stores nothing, and every card is seed data kept in your browser's `localStorage`.
+preview: it does not use the card API yet, and every card is seed data kept in your browser's `localStorage`.
 
 - **Sign in with GitHub** is a mock labelled "Service mode preview — mock sign-in"; no real account is used.
 - The board shows the five statuses from `initial` to `merged` as kanban columns in one row; `merged` folds its
