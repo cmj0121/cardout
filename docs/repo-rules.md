@@ -52,6 +52,52 @@ When a human moves a card out of `blocked`, its merge check count starts again.
 
 See [Cards](cards.md) for card keys and [Lifecycle](lifecycle.md) for how these rules shape a card's path.
 
+## The file format
+
+`.cardout.yaml` is YAML, version 1. Only `version` and `repo.hash` are required; every other key falls back to its
+default:
+
+```yaml
+version: 1
+repo:
+  hash: 3F9A1B2C
+  name: me/demo
+git:
+  default_branch: main
+  trailer: Cardout
+verify:
+  - make test
+blocked:
+  max_retries: 3
+  on_missing_ac: true
+handle_time: 30m
+merge_check:
+  interval: 15m
+  limit: 5
+```
+
+| Key                     | Default   | Accepted values                                                             |
+| ----------------------- | --------- | --------------------------------------------------------------------------- |
+| `version`               | required  | `1`.                                                                        |
+| `repo.hash`             | required  | 8 hexadecimal characters of a registered repository; upper-cased when read. |
+| `repo.name`             | unchanged | 1..200 characters. When present, it renames the repository on the board.    |
+| `git.default_branch`    | `main`    | 1..200 characters, no whitespace.                                           |
+| `git.trailer`           | `Cardout` | 1..64 of `A-Z`, `a-z`, `0-9` and `-`.                                       |
+| `verify`                | none      | Up to 20 commands, each 1..1000 characters.                                 |
+| `blocked.max_retries`   | `3`       | 1..20 failed verifications before the card is `blocked`.                    |
+| `blocked.on_missing_ac` | `true`    | `true` or `false`.                                                          |
+| `handle_time`           | `30m`     | A duration in whole minutes, from `5m` to `24h`.                            |
+| `merge_check.interval`  | `15m`     | A duration in whole minutes, from `1m` to `24h`.                            |
+| `merge_check.limit`     | `5`       | 1..100 merge checks.                                                        |
+
+A commit delivering a card carries the trailer `<trailer>: <key>`, such as `Cardout: CO-3F9A1B2C-42`. Durations are
+written like `45m` or `1h30m`.
+
+The skill sends the file's text, at most 64 KiB, to the server (`repo_sync` in [MCP](mcp.md)). The server reads it
+strictly: an unknown key, a value out of bounds or a hash that is not registered is rejected as `invalid` or
+`not_found`, and the rules in force stay as they were. A repository that has never been synced uses the defaults.
+A new handle time applies at once, to cards already picked too.
+
 ## Setting up a repository
 
 The first time a repository is set up for CardOut, the skill creates `.cardout.yaml` with a fresh repository hash

@@ -50,6 +50,50 @@ CardOut 伺服器從不接觸儲存庫。還沒進入預設分支的分支上的
 
 Card 鍵值請見 [Card](cards.zh-TW.md)；這些規則如何影響 card 的路徑，請見[生命週期](lifecycle.zh-TW.md)。
 
+## 檔案格式
+
+`.cardout.yaml` 是 YAML，版本 1。只有 `version` 與 `repo.hash` 是必填；其他每個鍵都有預設值：
+
+```yaml
+version: 1
+repo:
+  hash: 3F9A1B2C
+  name: me/demo
+git:
+  default_branch: main
+  trailer: Cardout
+verify:
+  - make test
+blocked:
+  max_retries: 3
+  on_missing_ac: true
+handle_time: 30m
+merge_check:
+  interval: 15m
+  limit: 5
+```
+
+| 鍵                      | 預設值    | 可接受的值                                          |
+| ----------------------- | --------- | --------------------------------------------------- |
+| `version`               | 必填      | `1`。                                               |
+| `repo.hash`             | 必填      | 已註冊儲存庫的 8 個十六進位字元；讀取時轉為大寫。   |
+| `repo.name`             | 不變      | 1..200 個字元。有填寫時，會更新看板上的儲存庫名稱。 |
+| `git.default_branch`    | `main`    | 1..200 個字元，不含空白。                           |
+| `git.trailer`           | `Cardout` | 1..64 個 `A-Z`、`a-z`、`0-9` 與 `-`。               |
+| `verify`                | 無        | 最多 20 個指令，每個 1..1000 個字元。               |
+| `blocked.max_retries`   | `3`       | card 被設為 `blocked` 前允許的驗證失敗次數，1..20。 |
+| `blocked.on_missing_ac` | `true`    | `true` 或 `false`。                                 |
+| `handle_time`           | `30m`     | 以整數分鐘表示的時間長度，從 `5m` 到 `24h`。        |
+| `merge_check.interval`  | `15m`     | 以整數分鐘表示的時間長度，從 `1m` 到 `24h`。        |
+| `merge_check.limit`     | `5`       | merge 檢查次數，1..100。                            |
+
+交付 card 的 commit 帶有 trailer `<trailer>: <key>`，例如 `Cardout: CO-3F9A1B2C-42`。時間長度寫成 `45m` 或
+`1h30m` 這樣的形式。
+
+Skill 會把檔案內容（最多 64 KiB）傳給伺服器（[MCP](mcp.zh-TW.md) 中的 `repo_sync`）。伺服器以嚴格方式讀取：
+未知的鍵、超出範圍的值，或尚未註冊的 hash，都會以 `invalid` 或 `not_found` 拒絕，生效中的規則維持不變。
+從未同步過的儲存庫使用預設值。新的處理期限會立即生效，已被認領的 card 也一樣。
+
 ## 設定儲存庫
 
 儲存庫第一次設定 CardOut 時，skill 會建立 `.cardout.yaml`，產生一個新的儲存庫 hash 並填入合理的預設值，

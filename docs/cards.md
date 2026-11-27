@@ -52,6 +52,26 @@ CO-3F9A1B2C-1   Epic   Offline mode
 The tree is what lets an agent work a whole goal: point it at `CO-3F9A1B2C-1`, and it works through every card
 beneath it.
 
+## Epic and story status
+
+Only tasks and bugs are worked directly. An epic or story takes its status from its children, worked out each time
+the card is read:
+
+| Children                                        | The epic or story reads |
+| ----------------------------------------------- | ----------------------- |
+| None yet                                        | `initial`               |
+| All `initial`                                   | `initial`               |
+| Any child past `initial`, not all of them done  | `processing`            |
+| All `merged` or `closed`, at least one `merged` | `merged`                |
+| All `closed`                                    | `closed`                |
+
+A child that is itself a story counts with its own derived status, so an epic follows its stories, and the stories
+follow their tasks and bugs. A card whose status is derived shows `"derived": true` in the API.
+
+An epic or story cannot be picked, so it never has a holder and no agent moves its status: picking one is
+`forbidden`. You can still order it among its siblings, and a human can still close one that is no longer needed.
+A closed epic or story stays `closed` whatever its children do, and no new card can be filed under it.
+
 ## Fields
 
 | Field                   | What it holds                           | Written well when                               |

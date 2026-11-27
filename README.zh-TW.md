@@ -157,10 +157,12 @@ CardOut 以 standalone（單機）模式執行：在你自己的電腦上，資�
 | **Service 模式的存取控制** | 共用同一台 CardOut 伺服器的團隊，可以控管誰能檢視與變更哪些內容。              |
 | **自動執行**（Auto-run）   | 交給 agent 一個完整目標，例如「修正所有 bug」，它就會逐一處理所有符合的 card。 |
 | **平行 agent**             | 多個 agent 同時處理不同的 card。                                               |
+| **即時看板**               | 網頁看板顯示伺服器上的 card，包括 agent 透過 MCP 建立的 card。                 |
 
 ## 從原始碼建置
 
-`cardout` CLI 仍在早期階段：目前會印出版本、提供以 SQLite 儲存的 card API，並提供一個 mock 網頁看板。
+`cardout` CLI 仍在早期階段：目前會印出版本、提供以 SQLite 儲存的 card API、透過 MCP 提供 agent 工具與可安裝的 skill，
+並提供一個 mock 網頁看板。
 
 ```sh
 make build              # 建置 bin/cardout
@@ -219,6 +221,26 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 `{"error":{"code":"…","message":"…"}}` 回傳，`code` 為 `invalid` 或 `cross_repo`（400）、`not_found`（404）、
 `forbidden` 或 `conflict`（409）之一。
 
+### 為 agent 安裝
+
+啟動伺服器，向 Claude Code 註冊它的 MCP 端點，並告訴 agent 安裝 skill：
+
+```sh
+bin/cardout serve
+claude mcp add --transport http cardout http://127.0.0.1:8080/mcp
+```
+
+```text
+Read http://127.0.0.1:8080/skill/ and install CardOut.
+```
+
+`<origin>/skill/` 是一份安裝索引：agent 從這裡把 skill 檔案下載到 `~/.claude/skills/cardout/`，
+重新啟動 Claude Code 之後，就有了 `cardout` skill 與 `mcp__cardout__*` 工具。請把 `127.0.0.1:8080` 換成你的
+`--listen` 位址。端點與每個工具請見 [MCP](docs/mcp.zh-TW.md)。
+
+網頁看板目前還看不到這些 card：它仍使用本機的示範資料（見下文）。在看板改用伺服器上的 card 之前
+（見[接下來](#接下來)），請用上方的 `/api/v1` REST API 查看、解除 block 或關閉 agent 透過 MCP 建立的 card。
+
 ### Mock 網頁看板
 
 執行 `bin/cardout serve`（或 `make run`）後開啟 `http://127.0.0.1:8080` 即可試用看板。這是純前端的預覽：
@@ -233,8 +255,8 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 - `blocked` 與 `closed` 是附計數的獨立檢視。blocked 檢視是給人類的工作佇列：每張 card 顯示被 block 的原因，
   並可透過 **Unblock…** 將它移回流程。
 - 窄螢幕上看板一次顯示一欄，並以狀態選擇器切換。
-- **Repo setup**（repo 切換器旁的齒輪圖示）提供 **Export CSV**，依看板順序下載該 repo 的 card，
-  以及還原 seed 資料的 **Reset demo data**。版本資訊位於帳號選單中。
+- **Repo setup**（repo 切換器旁的齒輪圖示）提供 **Install for agents**，可一鍵複製安裝提示與依看板位址產生的
+  `claude mcp add` 那一行；另有 **Export CSV**，依看板順序下載該 repo 的 card，以及還原 seed 資料的 **Reset demo data**。版本資訊位於帳號選單中。
 
 ## 延伸閱讀
 
@@ -244,6 +266,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | [生命週期](docs/lifecycle.zh-TW.md)    | 狀態、轉換、認領、處理期限與 merge。                  |
 | [Agent](docs/agents.zh-TW.md)          | Agent 如何建立、認領並處理 card。                     |
 | [儲存庫規則](docs/repo-rules.zh-TW.md) | 各儲存庫的規則，以及它們如何生效。                    |
+| [MCP](docs/mcp.zh-TW.md)               | `/mcp` 端點、為 agent 安裝，以及每個工具。            |
 | [模式](docs/modes.zh-TW.md)            | Standalone 模式、git 留在哪裡，以及 card 存放在哪裡。 |
 
 ## DDD（Dream-Driven Development）
