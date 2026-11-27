@@ -1,0 +1,169 @@
+# 生命週期
+
+[English](lifecycle.md) | 繁體中文
+
+本文件以英文版 lifecycle.md 為準。
+
+每張 card 從建立的那一刻起，都會依照一組固定的狀態推進，直到成果進入 git，或不再需要為止。
+狀態讓所有人一眼就能看出 card 走到哪裡、正在等誰。
+
+## 主要流程
+
+```text
+┌─────────┐   starts   ┌──────────┐  approach set  ┌────────────┐  work built  ┌───────────┐  lands  ┌────────┐
+│ initial │ ─────────> │ planning │ ─────────────> │ processing │ ───────────> │ verifying │ ──────> │ merged │
+└─────────┘            └──────────┘                └────────────┘ <─────────── └───────────┘         └────────┘
+                                                                     fails
+```
+
+| 狀態         | 正在發生的事                                    | 等待對象                       |
+| ------------ | ----------------------------------------------- | ------------------------------ |
+| `initial`    | card 已建立，依優先順序待在待辦清單中。         | 持有者，或下一個認領它的 agent |
+| `planning`   | 持有者正在規劃做法。                            | 持有者，或下一個認領它的 agent |
+| `processing` | 持有者正在 card 的分支上建置成果。              | 持有者，或下一個認領它的 agent |
+| `verifying`  | 依照 acceptance criteria 與儲存庫規則檢查成果。 | 持有者，或下一個認領它的 agent |
+| `merged`     | 帶有 card 鍵值的 commit 已在預設分支上。        | 無                             |
+
+處於 `initial`、`planning`、`processing` 或 `verifying` 的 card 最多只由一個 agent 持有。
+它等待的是持有者；沒有人持有時，等待的是下一個認領它的 agent。
+
+## 主要流程之外
+
+另有兩個狀態位於主要流程之外：
+
+| 狀態      | 意義                                 | 由誰設定              | 如何離開         |
+| --------- | ------------------------------------ | --------------------- | ---------------- |
+| `blocked` | 沒有人類介入，card 就無法繼續推進。  | 持有者，或 merge 檢查 | 由人類移出       |
+| `closed`  | card 未經 merge 即結束：已不再需要。 | 人類，或持有者        | 無：這是最終狀態 |
+
+`blocked` 是唯一需要人類的狀態。其餘的事 agent 都能做：規劃、建置、驗證與關閉。
+`verifying` 中的檢查由持有者進行。人類則透過審查 comment 參與：任何人隨時都能在 card 上留下 comment，
+由持有者或下一個認領這張 card 的 agent 讀取後移動 card。
+
+`merged` 與 `closed` 都是最終狀態。Card 到達其中之一後就停在那裡，活動紀錄則完整保留它一路走來的經過。
+
+## 狀態轉換
+
+| 從                       | 到           | 時機                                                        |
+| ------------------------ | ------------ | ----------------------------------------------------------- |
+| `initial`                | `planning`   | 持有者開始規劃做法。                                        |
+| `planning`               | `processing` | 持有者已決定做法。                                          |
+| `processing`             | `verifying`  | 持有者已完成建置。                                          |
+| `verifying`              | `processing` | 驗證失敗，持有者回頭修正成果。                              |
+| `initial` 到 `verifying` | `merged`     | 帶有 card 鍵值的 commit 已在預設分支上。                    |
+| `initial`                | `blocked`    | 儲存庫要求必須有 acceptance criteria，但這張 card 沒有。    |
+| `initial` 到 `verifying` | `blocked`    | 持有者無法獨力繼續，依循儲存庫規則。                        |
+| `verifying`              | `blocked`    | card 已通過驗證，但最後一次 merge 檢查仍找不到 commit。     |
+| `blocked`                | 任何狀態     | 人類解決問題、移動 card 並留下 comment；不能移到 `merged`。 |
+| `merged` 以外的任何狀態  | `closed`     | 人類或持有者結束它，並以 comment 說明原因。                 |
+
+缺少必要 acceptance criteria 的 card，會由第一個認領它的 agent 在任何工作開始之前設為 blocked。
+
+card 不再需要時，人類隨時都能從 `merged` 以外的任何狀態關閉它，包括正被 agent 持有的 card：
+認領會被清除，原本的持有者也會停止處理這張 card。
+
+每一次狀態轉換都會寫入 card 的活動紀錄，包含由誰轉換、為什麼轉換。
+
+## 認領與移動 card
+
+Agent **認領**一張 card 來持有它。認領不會改變 card 的狀態：card 留在原本的狀態，
+並顯示一個標籤：「由 `<agent>` 於 `<time>` 認領」。標籤上的 agent 就是這張 card 的**持有者**。
+
+| 狀態                                             | 認領                                         |
+| ------------------------------------------------ | -------------------------------------------- |
+| `initial`、`planning`、`processing`、`verifying` | 沒有人持有時，任何 agent 都能認領這張 card。 |
+| `blocked`、`merged`、`closed`                    | card 不帶有認領。                            |
+
+一張 card 只有一個持有者。只有持有者能將 card 移到另一個狀態，並在上面留下工作 comment，
+因此將 card 從 `initial` 移到 `planning` 的，是開始規劃做法的持有者。有三種移動不需要持有者：
+
+| 移動                                                                    | 由誰進行   |
+| ----------------------------------------------------------------------- | ---------- |
+| 隨時關閉 card                                                           | 人類       |
+| 將 card 移出 `blocked`                                                  | 人類       |
+| 將 card 標記為 `merged`，或在已通過的 card 始終沒有落地時設為 `blocked` | merge 檢查 |
+
+將 card 移到 `blocked`，以及到達 `merged` 或 `closed`，都會清除認領。
+
+持有者每次將 card 移到新的狀態時，都會在 card 上**留下一則 comment**：說明它做了什麼、接下來要做什麼。
+這些 comment 讓活動紀錄讀起來就像一段完整的經過，人類不必詢問 agent 就能掌握工作進度，
+下一個認領這張 card 的 agent 也能從上一個 agent 停下的地方接續。
+
+## 處理期限
+
+被認領的 card 有一段**處理期限**（handle time）：持有者在不對 card 採取行動的情況下可以持有它多久。
+持有者的每一次移動與每一則 comment 都會更新處理期限，因此持續工作的 agent 會一直保有這張 card。
+每個儲存庫在自己的[儲存庫規則](repo-rules.zh-TW.md)中設定處理期限。
+
+處理期限到期時，CardOut 會清除認領標籤：
+
+| 項目             | 處理期限到期之後                                              |
+| ---------------- | ------------------------------------------------------------- |
+| **狀態**         | 不變：card 留在原本的狀態。                                   |
+| **認領標籤**     | 被清除，清除的紀錄會寫入活動紀錄。                            |
+| **原本的 agent** | 不再是持有者：無法再以持有者身分移動 card 或留下 comment。    |
+| **下一個 agent** | 任何 agent 都能認領這張 card，並依據留在上面的 comment 接續。 |
+
+不會有 card 因為 agent 停止、當掉或斷線而卡住，待辦清單中的工作也就不會被餓死（starvation）。
+目前一次只有一個 agent 工作；認領與處理期限讓之後的 session 能接手 agent 中途留下的 card。
+
+## Merged 來自 git
+
+Git 是 `merged` 的唯一事實來源。處於 `initial`、`planning`、`processing` 或 `verifying` 的 card，
+只有當帶有其鍵值作為 commit trailer 的 commit 位於儲存庫的預設分支上，才算 merged。
+仍在 `initial` 的 card 也包含在內。Merge 檢查會略過兩個狀態：
+
+| 狀態      | merge 檢查的處理                                      |
+| --------- | ----------------------------------------------------- |
+| `closed`  | 不處理：已關閉的 card 不會再被處理。                  |
+| `blocked` | 不處理：即使 commit 已進入預設分支，card 仍等待人類。 |
+
+- **由 skill 檢查，而不是伺服器。** CardOut skill 會查看你本機儲存庫的最新狀態，回報哪些 card 已經進入預設分支。
+  伺服器從不讀取你的程式碼。
+- **任何 merge 方式都可以。** 直接 push、merge pull request 或 squash 都算數，只要預設分支上的 commit 帶有鍵值即可。
+- **隨時都能檢查。** 請 agent 檢查 merge 狀態，它就會更新處於 `initial` 到 `verifying`、
+  且自上次檢查以來 commit 已進入預設分支的每一張 card。
+
+通過驗證並不代表 card 已 merged。持有者會留下 comment 說明 card 已通過，card 則停留在 `verifying`，
+直到它的 commit 進入預設分支，讓人類或另一個 agent 有機會在成果落地前先行審查。
+審查者若要求修改，會以 comment 說明，持有者再將 card 移回 `processing`。
+如果認領在這段期間到期，下一個認領這張 card 的 agent 會閱讀上面的 comment：通過之後若沒有人要求修改，
+它只檢查 commit 是否已進入預設分支，不會重做已經通過的工作。
+
+通過驗證的 card 不會無止境地等下去。Merge 檢查的次數有限，每個間隔內最多執行一次，
+兩者都來自[儲存庫規則](repo-rules.zh-TW.md)：例如最多每 15 分鐘一次，共 5 次。
+伺服器記錄每張已通過的 card 下次該檢查的時間與已檢查的次數；skill 每次執行時，就檢查已到期的 card。
+只有 skill 真正做過的檢查才會計入次數，因此 card 不會在沒有人檢查的期間被設為 blocked。
+人類將 card 移出 `blocked` 時，它的檢查次數與下次檢查時間都會重設，因此回到 `verifying` 的 card 會重新擁有完整的檢查次數。
+
+| merge 檢查的結果       | card 會如何                                                              |
+| ---------------------- | ------------------------------------------------------------------------ |
+| commit 已在預設分支上  | card 變成 `merged`。                                                     |
+| 最後一次檢查仍然找不到 | card 移到 `blocked`，並附上 comment 說明它已通過但始終沒有進入預設分支。 |
+
+始終沒有進入預設分支的 card 會交給人類，方式與驗證一再失敗的 card 相同。
+
+## Blocked 一定需要人類
+
+`blocked` 是 agent 唯一能進入、卻永遠無法自行離開的狀態。只有人類能讓 card 離開它：
+人類將 card 移到 `merged` 以外的任何狀態，並留下 comment。
+
+持有 card 的 agent 可以從 `initial`、`planning`、`processing` 或 `verifying` 將它移到 `blocked`；
+已通過的 card 始終沒有落地時，merge 檢查也會將它移到 `blocked`。兩種情況都會清除認領。
+Card 會在下列情況變成 blocked：
+
+| 原因                 | 例子                                                        |
+| -------------------- | ----------------------------------------------------------- |
+| **驗證一再失敗**     | 成果驗證失敗的次數超過儲存庫允許的上限。                    |
+| **成果始終沒有落地** | card 已通過驗證，但最後一次 merge 檢查仍找不到 commit。     |
+| **card 內容不完整**  | 儲存庫要求必須有 acceptance criteria，但這張 card 沒有。    |
+| **agent 需要決策**   | 工作取決於只有人類能做的選擇，或需要 agent 沒有的存取權限。 |
+
+哪些規則適用、嚴格到什麼程度，由儲存庫決定（見[儲存庫規則](repo-rules.zh-TW.md)）。
+Agent 依循這些規則，自行將 card 設為 `blocked`，並在活動紀錄中留下備註，說明它需要什麼，
+讓接手的人類知道從哪裡開始。
+
+沒有其他離開的方式。即使帶有其鍵值的 commit 進入預設分支，blocked 的 card 仍然停留在 `blocked`。
+人類將它移到 `initial` 到 `verifying` 之間的狀態後，下一次 merge 檢查就會將它標記為 `merged`。
+
+這讓 agent 保持誠實：當 agent 無法解決問題時，它會停下來詢問，而不是靠猜測硬闖過去。
