@@ -1,3 +1,6 @@
+<!-- markdownlint-disable-next-line MD033 MD041 -->
+<p align="center"><img src="web/static/logo.svg" alt="CardOut logo" width="96" /></p>
+
 # CardOut
 
 English | [繁體中文](README.zh-TW.md)
@@ -156,6 +159,23 @@ a backlog. A shared service mode is planned; see [What's next](#whats-next).
 | **Access control**  | Teams sharing one CardOut server in service mode control who sees and changes what.            |
 | **Auto-run**        | Hand the agent a whole goal, such as "fix all bugs", and it works through every matching card. |
 | **Parallel agents** | Several agents work separate cards at the same time.                                           |
+
+## Build from source
+
+The `cardout` CLI is an early placeholder: today it prints its version and serves a dummy web page.
+
+```sh
+make build              # builds bin/cardout
+bin/cardout --version   # cardout 0.1.0 (<commit>)
+bin/cardout -v serve    # -v / --verbose enables debug logging
+bin/cardout serve       # serves http://127.0.0.1:8080 (loopback only)
+bin/cardout serve --listen 127.0.0.1:9000   # any loopback address; others are rejected
+```
+
+`GET /api/version` returns the build as JSON, e.g. `{"commit":"<commit>","name":"cardout","version":"0.1.0"}`.
+
+`make run` runs `cardout serve` without building, `make test` runs pre-commit, `gofmt`, `go vet` and `go test`,
+and `make clean` removes `bin/`. A plain `go build` skips the version injection and reports `dev (unknown)`.
 
 ## Learn more
 

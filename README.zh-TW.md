@@ -1,3 +1,6 @@
+<!-- markdownlint-disable-next-line MD033 MD041 -->
+<p align="center"><img src="web/static/logo.svg" alt="CardOut logo" width="96" /></p>
+
 # CardOut
 
 [English](README.md) | 繁體中文
@@ -154,6 +157,23 @@ CardOut 以 standalone（單機）模式執行：在你自己的電腦上，資�
 | **Service 模式的存取控制** | 共用同一台 CardOut 伺服器的團隊，可以控管誰能檢視與變更哪些內容。              |
 | **自動執行**（Auto-run）   | 交給 agent 一個完整目標，例如「修正所有 bug」，它就會逐一處理所有符合的 card。 |
 | **平行 agent**             | 多個 agent 同時處理不同的 card。                                               |
+
+## 從原始碼建置
+
+`cardout` CLI 目前只是早期的佔位版本：會印出版本，並提供一個 dummy 網頁。
+
+```sh
+make build              # 建置 bin/cardout
+bin/cardout --version   # cardout 0.1.0 (<commit>)
+bin/cardout -v serve    # -v / --verbose 開啟 debug 日誌
+bin/cardout serve       # 提供 http://127.0.0.1:8080（僅限 loopback）
+bin/cardout serve --listen 127.0.0.1:9000   # 任何 loopback 位址皆可，其餘一律拒絕
+```
+
+`GET /api/version` 以 JSON 回傳建置資訊，例如 `{"commit":"<commit>","name":"cardout","version":"0.1.0"}`。
+
+`make run` 不需建置即可執行 `cardout serve`；`make test` 會執行 pre-commit、`gofmt`、`go vet` 與 `go test`；
+`make clean` 會移除 `bin/`。直接 `go build` 不會注入版本資訊，因此會顯示 `dev (unknown)`。
 
 ## 延伸閱讀
 

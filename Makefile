@@ -1,5 +1,10 @@
 SUBDIR :=
 
+VERSION ?= 0.1.0
+COMMIT  ?= $(shell git rev-parse --short=8 HEAD 2>/dev/null || echo unknown)
+LDFLAGS := -X github.com/cmj0121/cardout/internal/version.Version=$(VERSION) \
+           -X github.com/cmj0121/cardout/internal/version.Commit=$(COMMIT)
+
 .PHONY: all clean test run build upgrade help $(SUBDIR)
 
 all: $(SUBDIR) 		# default action
@@ -8,13 +13,19 @@ all: $(SUBDIR) 		# default action
 
 clean: $(SUBDIR)	# clean-up environment
 	@find . -name '*.sw[po]' -delete
+	rm -rf bin/
 
 test:				# run test
 	pre-commit run --all-files
+	test -z "$$(gofmt -l .)"
+	go vet ./...
+	go test ./...
 
 run:				# run in the local environment
+	go run -ldflags "$(LDFLAGS)" ./cmd/cardout serve
 
 build:				# build the binary/library
+	go build -ldflags "$(LDFLAGS)" -o bin/cardout ./cmd/cardout
 
 upgrade:			# upgrade all the necessary packages
 	pre-commit autoupdate

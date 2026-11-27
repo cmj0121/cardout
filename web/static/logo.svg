@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="CardOut">
+  <title>CardOut</title>
+  <style>
+    .face { fill: #ffffff; }
+    .edge { fill: #c9cfdb; }
+    .deck { fill: #2f4fd8; }
+    .mark { fill: #2f4fd8; }
+    @media (prefers-color-scheme: dark) {
+      .face { fill: #2c3650; }
+      .edge { fill: #5d6a88; }
+      .deck { fill: #8fa4ff; }
+      .mark { fill: #8fa4ff; }
+    }
+  </style>
+  <path class="deck" fill="#2f4fd8" d="M11.5 14H42.5A5.5 5.5 0 0 1 48 19.5V54.5A5.5 5.5 0 0 1 42.5 60H11.5A5.5 5.5 0 0 1 6 54.5V19.5A5.5 5.5 0 0 1 11.5 14Z"/>
+  <path class="edge" fill="#c9cfdb" d="M21.5 4H52.5A5.5 5.5 0 0 1 58 9.5V44.5A5.5 5.5 0 0 1 52.5 50H21.5A5.5 5.5 0 0 1 16 44.5V9.5A5.5 5.5 0 0 1 21.5 4Z"/>
+  <path class="face" fill="#ffffff" d="M21.5 6.3H52.5A3.2 3.2 0 0 1 55.7 9.5V44.5A3.2 3.2 0 0 1 52.5 47.7H21.5A3.2 3.2 0 0 1 18.3 44.5V9.5A3.2 3.2 0 0 1 21.5 6.3Z"/>
+  <path class="mark" fill="#2f4fd8" fill-rule="evenodd" d="M51.12 16.16A16.2 16.2 0 1 0 51.12 37.84L44.73 32.09A7.6 7.6 0 1 1 44.73 21.91Z"/>
+</svg>
