@@ -1,0 +1,144 @@
+import { clear, h } from "../dom.js";
+import { SIDE_STATUSES } from "../store.js";
+import {
+  LABELS,
+  boardHash,
+  cardFace,
+  parseBoardQuery,
+  repoPicker,
+  sideCounts,
+  sideHash,
+  sideLinks,
+  typeMark,
+} from "./board.js";
+
+const EMPTY = {
+  blocked: "Nothing needs a human right now.",
+  closed: "No closed cards yet.",
+};
+
+export const NO_REASON = "No block reason recorded";
+
+// The latest move into blocked: why and when, or null when there is none.
+export function blockReason(card) {
+  const move = card.activity.findLast(
+    (a) => a.kind === "status" && a.to === "blocked",
+  );
+  return move ? { text: move.text?.trim() || null, at: move.at } : null;
+}
+
+const UNITS = [
+  ["year", 365 * 24 * 3600],
+  ["month", 30 * 24 * 3600],
+  ["week", 7 * 24 * 3600],
+  ["day", 24 * 3600],
+  ["hour", 3600],
+  ["minute", 60],
+];
+
+export function relativeTime(at, now = new Date()) {
+  const seconds = (new Date(at) - now) / 1000;
+  const fmt = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+  for (const [unit, size] of UNITS)
+    if (Math.abs(seconds) >= size)
+      return fmt.format(Math.round(seconds / size), unit);
+  return "just now";
+}
+
+export function absoluteTime(at) {
+  return new Date(at).toLocaleString("en", {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+}
+
+export const unblockHash = (card) => `#/card/${card.key}?action=unblock`;
+
+function blockedRow(card) {
+  const reason = blockReason(card);
+  const at = reason?.at ?? card.updatedAt;
+  return h(
+    "li",
+    { class: "blocked-row", dataset: { key: card.key } },
+    h(
+      "p",
+      { class: "blocked-head" },
+      typeMark(card.type),
+      h("span", { class: "tile-key" }, card.key),
+      h(
+        "time",
+        { class: "blocked-when", datetime: at, title: absoluteTime(at) },
+        `Blocked ${relativeTime(at)}`,
+      ),
+    ),
+    h("a", { class: "card-subject", href: `#/card/${card.key}` }, card.subject),
+    reason?.text
+      ? h("blockquote", { class: "block-reason" }, reason.text)
+      : h("p", { class: "block-reason block-reason-none" }, NO_REASON),
+    h(
+      "p",
+      { class: "blocked-actions" },
+      h(
+        "a",
+        {
+          class: "button unblock-button",
+          href: unblockHash(card),
+          "aria-label": `Unblock ${card.key}`,
+        },
+        "Unblock…",
+      ),
+    ),
+  );
+}
+
+export function render(root, { store, route, go }) {
+  const status = route.params.status;
+  let turn = 0;
+
+  async function draw() {
+    const t = ++turn;
+    const repos = await store.listRepos();
+    const f = parseBoardQuery(route.query, repos);
+    const type = f.type.length ? f.type : undefined;
+    const side = await store.listCards({
+      repo: f.repo,
+      status: SIDE_STATUSES,
+      type,
+    });
+    const cards = side.filter((c) => c.status === status);
+    if (t !== turn) return;
+
+    const row = status === "blocked" ? blockedRow : (c) => cardFace(c);
+    clear(root);
+    root.append(
+      h(
+        "div",
+        { class: "toolbar" },
+        h("a", { class: "back-link", href: boardHash(f) }, "Board"),
+        repoPicker(repos, f.repo, (repo) =>
+          go(sideHash(status, { ...f, repo })),
+        ),
+        h("span", { class: "spacer" }),
+        sideLinks(sideCounts(side), f, status),
+      ),
+      h(
+        "main",
+        { class: `page status-page status-page-${status}` },
+        h("h1", { class: "page-title" }, LABELS[status]),
+        cards.length > 0
+          ? h("ol", { class: "stack status-list" }, cards.map(row))
+          : h("p", { class: "empty" }, EMPTY[status]),
+      ),
+    );
+  }
+
+  draw();
+  const unsubscribe = store.subscribe(draw);
+  return () => {
+    turn++;
+    unsubscribe();
+  };
+}

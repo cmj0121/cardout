@@ -20,6 +20,7 @@ test:				# run test
 	test -z "$$(gofmt -l .)"
 	go vet ./...
 	go test ./...
+	node --test web/static/js/
 
 run:				# run in the local environment
 	go run -ldflags "$(LDFLAGS)" ./cmd/cardout serve

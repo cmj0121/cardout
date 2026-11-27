@@ -162,7 +162,7 @@ a backlog. A shared service mode is planned; see [What's next](#whats-next).
 
 ## Build from source
 
-The `cardout` CLI is an early placeholder: today it prints its version and serves a dummy web page.
+The `cardout` CLI is an early placeholder: today it prints its version and serves a mock web board.
 
 ```sh
 make build              # builds bin/cardout
@@ -174,8 +174,27 @@ bin/cardout serve --listen 127.0.0.1:9000   # any loopback address; others are r
 
 `GET /api/version` returns the build as JSON, e.g. `{"commit":"<commit>","name":"cardout","version":"0.1.0"}`.
 
-`make run` runs `cardout serve` without building, `make test` runs pre-commit, `gofmt`, `go vet` and `go test`,
-and `make clean` removes `bin/`. A plain `go build` skips the version injection and reports `dev (unknown)`.
+`make run` runs `cardout serve` without building, `make test` runs pre-commit, `gofmt`, `go vet`, `go test`
+and the web UI tests (`node --test`, Node 22.7 or later), and `make clean` removes `bin/`.
+A plain `go build` skips the version injection and reports `dev (unknown)`.
+
+### Mock web board
+
+Open `http://127.0.0.1:8080` after `bin/cardout serve` (or `make run`) to try the board. It is a frontend-only
+preview: the server stores nothing, and every card is seed data kept in your browser's `localStorage`.
+
+- **Sign in with GitHub** is a mock labelled "Service mode preview — mock sign-in"; no real account is used.
+- The board shows the five statuses from `initial` to `merged` as kanban columns in one row; `merged` folds its
+  cards by default (the header shows "N cards hidden", click to unfold). Filter by type, and drag a card to
+  reorder it within its column.
+- A tile shows the card's type, key and subject, a pick mark (a card drawn from the deck) while an agent has
+  picked it — hover for "picked at … by …" — and a `⋯` action menu.
+  Opening a card shows its details and nested cards in a modal over the board; create cards, comment and close them.
+- `blocked` and `closed` are separate views with counters. The blocked view is a work queue for humans: each card
+  shows why it is blocked, with **Unblock…** to move it back.
+- On a narrow screen the board shows one column at a time, with a status picker.
+- **Repo setup** (the gear next to the repo switcher) holds **Export CSV**, which downloads the repo's cards in
+  board order, and **Reset demo data**, which restores the seed data. The version is in the account menu.
 
 ## Learn more
 

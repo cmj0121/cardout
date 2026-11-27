@@ -1,0 +1,176 @@
+// Tiny DOM builder: text goes through text nodes only, never innerHTML.
+export function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [name, value] of Object.entries(attrs ?? {})) {
+    if (value == null || value === false) continue;
+    if (name === "class") el.className = value;
+    else if (name === "dataset") Object.assign(el.dataset, value);
+    else if (name.startsWith("on") && typeof value === "function")
+      el.addEventListener(name.slice(2).toLowerCase(), value);
+    else el.setAttribute(name, value === true ? "" : String(value));
+  }
+  append(el, children);
+  return el;
+}
+
+function append(el, children) {
+  for (const child of children) {
+    if (child == null || child === false) continue;
+    if (Array.isArray(child)) append(el, child);
+    else if (typeof child === "object") el.append(child);
+    else el.append(document.createTextNode(String(child)));
+  }
+}
+
+export function clear(el) {
+  el.replaceChildren();
+}
+
+// Initials on the user's hue; CSP blocks remote avatar images.
+export function avatar(user) {
+  const el = h(
+    "span",
+    { class: "avatar", "aria-hidden": "true" },
+    user.initials,
+  );
+  el.style.setProperty("--hue", String(user.hue));
+  return el;
+}
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+// 16x16 stroke icons as [tag, attrs] shapes, built node by node (no markup).
+const ICONS = {
+  working: [
+    ["circle", { cx: 8, cy: 8, r: 2.25 }],
+    ...Array.from({ length: 8 }, (_, i) => {
+      const a = (i * Math.PI) / 4;
+      const x = (d) => (8 + d * Math.cos(a)).toFixed(2);
+      const y = (d) => (8 + d * Math.sin(a)).toFixed(2);
+      return ["line", { x1: x(4.5), y1: y(4.5), x2: x(6.5), y2: y(6.5) }];
+    }),
+  ],
+  // The logo in miniature: a card drawn off the deck, tilted, its live dot pulsing.
+  picked: [
+    [
+      "path",
+      {
+        class: "pick-deck",
+        d: "M2.5 6H5.4L3.9 10.65L9 12.3V13.5A1.5 1.5 0 0 1 7.5 15H2.5A1.5 1.5 0 0 1 1 13.5V7.5A1.5 1.5 0 0 1 2.5 6Z",
+        fill: "currentColor",
+        stroke: "none",
+      },
+    ],
+    [
+      "rect",
+      {
+        x: 7,
+        y: 2,
+        width: 7,
+        height: 9,
+        rx: 1.25,
+        transform: "rotate(18 10.5 6.5)",
+      },
+    ],
+    ...["pick-pulse", "pick-dot"].map((cls) => [
+      "circle",
+      {
+        class: cls,
+        cx: 10.5,
+        cy: 6.5,
+        r: 1.6,
+        fill: "currentColor",
+        stroke: "none",
+      },
+    ]),
+  ],
+  gear: [
+    ["circle", { cx: 8, cy: 8, r: 4.25 }],
+    ["circle", { cx: 8, cy: 8, r: 1.6 }],
+    ...Array.from({ length: 8 }, (_, i) => {
+      const a = (i * Math.PI) / 4 + Math.PI / 8;
+      const x = (d) => (8 + d * Math.cos(a)).toFixed(2);
+      const y = (d) => (8 + d * Math.sin(a)).toFixed(2);
+      return [
+        "line",
+        { x1: x(4.25), y1: y(4.25), x2: x(6.4), y2: y(6.4), "stroke-width": 2 },
+      ];
+    }),
+  ],
+  close: [
+    ["line", { x1: 4, y1: 4, x2: 12, y2: 12 }],
+    ["line", { x1: 12, y1: 4, x2: 4, y2: 12 }],
+  ],
+  more: [3, 8, 13].map((cx) => [
+    "circle",
+    { cx, cy: 8, r: 1.35, fill: "currentColor", stroke: "none" },
+  ]),
+  chevron: [["path", { d: "M6 4l4 4-4 4" }]],
+  tray: [
+    ["path", { d: "M2.5 9.5l2-6h7l2 6v3h-11z" }],
+    ["path", { d: "M2.5 9.5h3l1 1.5h3l1-1.5h3" }],
+  ],
+  plan: [
+    ["rect", { x: 3.5, y: 3, width: 9, height: 11, rx: 1.5 }],
+    ["path", { d: "M6 2.5h4M6 7h4M6 10h2.5" }],
+  ],
+  check: [
+    ["circle", { cx: 8, cy: 8, r: 5.75 }],
+    ["path", { d: "M5.5 8.2l1.8 1.8 3.3-3.6" }],
+  ],
+  merge: [
+    ["circle", { cx: 5, cy: 3.5, r: 1.5 }],
+    ["circle", { cx: 5, cy: 12.5, r: 1.5 }],
+    ["circle", { cx: 11, cy: 8, r: 1.5 }],
+    ["path", { d: "M5 5v6M5 5c0 3 2.5 3 4.5 3" }],
+  ],
+};
+
+// Larger spot illustrations (64x48); parts carry classes so CSS colours them.
+const ART = {
+  "no-match": [
+    ["rect", { class: "art-back", x: 6, y: 12, width: 34, height: 24, rx: 3 }],
+    ["rect", { class: "art-card", x: 13, y: 18, width: 34, height: 24, rx: 3 }],
+    ["path", { class: "art-line", d: "M19 26h17M19 32h11" }],
+    ["path", { class: "art-funnel", d: "M40 5h19l-7.5 9v9l-4 2.5v-11.5z" }],
+  ],
+};
+
+const make = (tag, attrs) => {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  return el;
+};
+
+export function icon(name) {
+  const root = make("svg", {
+    class: `icon icon-${name}`,
+    viewBox: "0 0 16 16",
+    width: 16,
+    height: 16,
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-width": 1.5,
+    "stroke-linecap": "round",
+    "aria-hidden": "true",
+    focusable: "false",
+  });
+  root.append(...ICONS[name].map(([tag, attrs]) => make(tag, attrs)));
+  return root;
+}
+
+export function illustration(name) {
+  const root = make("svg", {
+    class: `art art-${name}`,
+    viewBox: "0 0 64 48",
+    width: 64,
+    height: 48,
+    "stroke-width": 1.5,
+    "stroke-linecap": "round",
+    "stroke-linejoin": "round",
+    "aria-hidden": "true",
+    focusable: "false",
+  });
+  root.append(...ART[name].map(([tag, attrs]) => make(tag, attrs)));
+  return root;
+}

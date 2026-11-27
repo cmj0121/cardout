@@ -160,7 +160,7 @@ CardOut 以 standalone（單機）模式執行：在你自己的電腦上，資�
 
 ## 從原始碼建置
 
-`cardout` CLI 目前只是早期的佔位版本：會印出版本，並提供一個 dummy 網頁。
+`cardout` CLI 目前只是早期的佔位版本：會印出版本，並提供一個 mock 網頁看板。
 
 ```sh
 make build              # 建置 bin/cardout
@@ -172,8 +172,26 @@ bin/cardout serve --listen 127.0.0.1:9000   # 任何 loopback 位址皆可，其
 
 `GET /api/version` 以 JSON 回傳建置資訊，例如 `{"commit":"<commit>","name":"cardout","version":"0.1.0"}`。
 
-`make run` 不需建置即可執行 `cardout serve`；`make test` 會執行 pre-commit、`gofmt`、`go vet` 與 `go test`；
+`make run` 不需建置即可執行 `cardout serve`；`make test` 會執行 pre-commit、`gofmt`、`go vet`、`go test`
+與網頁介面測試（`node --test`，需 Node 22.7 以上）；
 `make clean` 會移除 `bin/`。直接 `go build` 不會注入版本資訊，因此會顯示 `dev (unknown)`。
+
+### Mock 網頁看板
+
+執行 `bin/cardout serve`（或 `make run`）後開啟 `http://127.0.0.1:8080` 即可試用看板。這是純前端的預覽：
+伺服器不儲存任何資料，所有 card 都是存放在瀏覽器 `localStorage` 中的 seed 資料。
+
+- **Sign in with GitHub** 是標示為「Service mode preview — mock sign-in」的模擬登入，不會使用真實帳號。
+- 看板以同一列的 kanban 欄位呈現 `initial` 到 `merged` 五個狀態；`merged` 欄的 card 預設摺疊
+  （欄首顯示「N cards hidden」，點擊即可展開）。可依類型篩選，並在同一欄內拖曳 card 調整順序。
+- 卡片顯示類型、card 鍵值與標題；agent 認領中的 card 會顯示 pick 標記（從牌堆抽出的一張 card），
+  滑過可看到「picked at … by …」，並有 `⋯` 動作選單。
+  開啟 card 會以 modal 疊在看板上顯示詳細內容與巢狀 card；可建立 card，也可留言與關閉。
+- `blocked` 與 `closed` 是附計數的獨立檢視。blocked 檢視是給人類的工作佇列：每張 card 顯示被 block 的原因，
+  並可透過 **Unblock…** 將它移回流程。
+- 窄螢幕上看板一次顯示一欄，並以狀態選擇器切換。
+- **Repo setup**（repo 切換器旁的齒輪圖示）提供 **Export CSV**，依看板順序下載該 repo 的 card，
+  以及還原 seed 資料的 **Reset demo data**。版本資訊位於帳號選單中。
 
 ## 延伸閱讀
 
