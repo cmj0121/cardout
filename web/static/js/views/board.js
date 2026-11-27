@@ -1,4 +1,3 @@
-import { csvFilename, downloadCSV, toCSV } from "../csv.js";
 import { clear, h, icon } from "../dom.js";
 import { enableReorder } from "../dnd.js";
 import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../store.js";
@@ -38,6 +37,9 @@ export function parseBoardQuery(query, repos) {
     type: listParam(query, "type", TYPES),
   };
 }
+
+export const settingsHash = (repo) =>
+  `#/repo/settings${repo ? `?repo=${encodeURIComponent(repo)}` : ""}`;
 
 export function boardHash({ repo, type = [] }) {
   const q = new URLSearchParams({ repo });
@@ -263,7 +265,7 @@ export function sideLinks(counts, repo, current = null) {
   );
 }
 
-function chips(label, all, selected, onToggle, mark) {
+export function chips(label, all, selected, onToggle, mark) {
   const shown = selected.length ? selected : all;
   return h(
     "div",
@@ -363,8 +365,6 @@ export function render(root, ctx) {
     ]);
     if (t !== turn) return;
 
-    const visible = cards.filter((c) => BOARD_STATUSES.includes(c.status));
-    const repoName = repos.find((r) => r.hash === f.repo).name;
     const create = () =>
       openCreate(
         {
@@ -399,7 +399,21 @@ export function render(root, ctx) {
       h(
         "div",
         { class: "toolbar" },
-        repoPicker(repos, f.repo, (repo) => go(boardHash({ ...f, repo }))),
+        h(
+          "span",
+          { class: "repo-switch" },
+          repoPicker(repos, f.repo, (repo) => go(boardHash({ ...f, repo }))),
+          h(
+            "a",
+            {
+              class: "icon-button",
+              href: settingsHash(f.repo),
+              "aria-label": "Repo setup",
+              title: "Repo setup",
+            },
+            icon("gear"),
+          ),
+        ),
         chips(
           "Types",
           TYPES,
@@ -409,20 +423,6 @@ export function render(root, ctx) {
         ),
         h("span", { class: "spacer" }),
         sideLinks(counts, f.repo),
-        h(
-          "button",
-          {
-            type: "button",
-            class: "button",
-            onClick: () => {
-              downloadCSV(csvFilename(repoName), toCSV(visible));
-              toast(
-                `Exported ${visible.length} card${visible.length === 1 ? "" : "s"}`,
-              );
-            },
-          },
-          "Export CSV",
-        ),
         h(
           "button",
           { type: "button", class: "button button-primary", onClick: create },

@@ -5,6 +5,7 @@ const ROUTES = [
   [/^\/oauth\/github\/callback$/, "callback"],
   [/^\/board$/, "board"],
   [/^\/status\/(blocked|closed)$/, "status", ["status"]],
+  [/^\/repo\/settings$/, "settings"],
   [/^\/card\/(CO-[0-9A-F]{8}-\d+)$/, "card", ["key"]],
 ];
 

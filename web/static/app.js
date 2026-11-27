@@ -6,6 +6,7 @@ import { toast } from "./js/toast.js";
 import * as authorizeView from "./js/views/authorize.js";
 import * as boardView from "./js/views/board.js";
 import * as cardView from "./js/views/card.js";
+import * as settingsView from "./js/views/settings.js";
 import * as signinView from "./js/views/signin.js";
 import * as statusView from "./js/views/status.js";
 
@@ -14,6 +15,7 @@ const VIEWS = {
   authorize: authorizeView,
   board: boardView,
   status: statusView,
+  settings: settingsView,
 };
 
 const store = createStore({ storage: localStorage });
@@ -24,7 +26,7 @@ let renders = 0;
 let mounted = null;
 let listHash = null;
 
-function header(session) {
+function header(session, repo) {
   const menu = h(
     "details",
     { class: "menu" },
@@ -41,9 +43,12 @@ function header(session) {
       "div",
       { class: "menu-items" },
       h(
-        "button",
-        { type: "button", onClick: () => resetData(menu) },
-        "Reset demo data",
+        "a",
+        {
+          href: boardView.settingsHash(repo),
+          onClick: () => (menu.open = false),
+        },
+        "Repo setup",
       ),
       h("button", { type: "button", onClick: () => signOutNow() }, "Sign out"),
     ),
@@ -60,14 +65,6 @@ function header(session) {
     h("span", { class: "spacer" }),
     menu,
   );
-}
-
-async function resetData(menu) {
-  menu.open = false;
-  await store.reset();
-  toast("Demo data reset");
-  mounted = null;
-  render();
 }
 
 async function signOutNow() {
@@ -128,7 +125,7 @@ function mount(session, hash) {
   const route = parse(hash);
   cleanup?.();
   clear(root);
-  if (session) root.append(header(session));
+  if (session) root.append(header(session, route.query.get("repo")));
   const view = h("div", { class: "view" });
   root.append(view);
   cleanup =

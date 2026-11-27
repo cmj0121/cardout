@@ -360,7 +360,8 @@ footer p {
   box-shadow: 0 0.5rem 1rem -0.5rem rgb(27 34 51 / 0.35);
 }
 
-.menu-items button {
+.menu-items button,
+.menu-items a {
   font: inherit;
   padding: 0.5rem 0.75rem;
   border: 0;
@@ -371,7 +372,12 @@ footer p {
   cursor: pointer;
 }
 
-.menu-items button:hover {
+.menu-items a {
+  text-decoration: none;
+}
+
+.menu-items button:hover,
+.menu-items a:hover {
   background: var(--bg);
 }
 
@@ -429,6 +435,31 @@ footer p {
   border-radius: 0.4rem;
   background: var(--card);
   color: var(--ink);
+}
+
+.repo-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.icon-button {
+  display: inline-grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 0.4rem;
+  color: var(--muted);
+}
+
+.icon-button:hover {
+  background: var(--card);
+  color: var(--ink);
+}
+
+.icon-button .icon {
+  width: 1.125rem;
+  height: 1.125rem;
 }
 
 .chips {
@@ -1448,6 +1479,186 @@ a.button {
   }
 }
 
+/* Repo setup: the board's panels, laid out as one quiet column. */
+.button-danger {
+  border-color: var(--alarm);
+  background: var(--alarm);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+.setup-page {
+  width: 100%;
+  max-width: 42rem;
+  padding-top: 0.5rem;
+}
+
+.setup-section {
+  margin: 0 0 1rem;
+  padding: 1rem 1.1rem 1.15rem;
+  border-radius: 0.75rem;
+  background: var(--panel);
+}
+
+.setup-title {
+  margin: 0 0 0.75rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.setup-text,
+.setup-note {
+  max-width: 34rem;
+  margin: 0 0 0.85rem;
+  line-height: 1.5;
+}
+
+.setup-note {
+  margin: 0.85rem 0 0;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.setup-fields {
+  margin-bottom: 0.85rem;
+}
+
+.setup-counts {
+  padding: 0.85rem 0.9rem 0.9rem;
+  border-radius: 0.5rem;
+  background: var(--card);
+  box-shadow: var(--tile-shadow);
+}
+
+.setup-total {
+  margin: 0 0 0.6rem;
+  font-family: var(--serif);
+  font-size: 1.375rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.status-strip {
+  display: flex;
+  gap: 2px;
+  height: 0.6rem;
+  margin: 0 0 0.85rem;
+  border-radius: 0.3rem;
+  overflow: hidden;
+  background: var(--panel);
+}
+
+.status-strip > span {
+  flex: var(--share, 1) 1 0;
+  min-width: 0.35rem;
+  background: var(--swatch);
+}
+
+.status-strip > .strip-empty {
+  background: none;
+}
+
+.status-counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+  gap: 0.35rem 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+}
+
+.status-count {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.status-count .count {
+  margin-left: auto;
+  font-weight: 600;
+}
+
+.swatch {
+  flex: none;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 0.15rem;
+  background: var(--swatch);
+}
+
+.strip-initial,
+.count-initial {
+  --swatch: var(--faint);
+}
+
+.strip-planning,
+.count-planning {
+  --swatch: var(--story);
+}
+
+.strip-processing,
+.count-processing {
+  --swatch: var(--card-back);
+}
+
+.strip-verifying,
+.count-verifying {
+  --swatch: var(--epic);
+}
+
+.strip-merged,
+.count-merged {
+  --swatch: var(--landed);
+}
+
+.strip-closed,
+.count-closed {
+  --swatch: var(--edge);
+}
+
+.strip-blocked,
+.count-blocked {
+  --swatch: var(--alarm);
+}
+
+.count-blocked .count {
+  color: var(--alarm);
+}
+
+.setup-types {
+  margin: 0 0 0.85rem;
+}
+
+.setup-actions,
+.confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+.setup-hint {
+  font-size: 0.8125rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.confirm {
+  padding: 0.85rem 0.9rem;
+  border-left: 0.25rem solid var(--alarm);
+  border-radius: 0.5rem;
+  background: var(--card);
+  box-shadow: var(--tile-shadow);
+  animation: deal 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.confirm-ask {
+  margin: 0 0 0.75rem;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
 @keyframes rise {
   from {
     opacity: 0;
@@ -1461,7 +1672,8 @@ a.button {
   .drop-slot,
   #dialog[open],
   .card-modal[open],
-  .card-modal::backdrop {
+  .card-modal::backdrop,
+  .confirm {
     animation: none;
   }
 

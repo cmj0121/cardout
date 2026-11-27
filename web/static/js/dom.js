@@ -50,6 +50,19 @@ const ICONS = {
       return ["line", { x1: x(4.5), y1: y(4.5), x2: x(6.5), y2: y(6.5) }];
     }),
   ],
+  gear: [
+    ["circle", { cx: 8, cy: 8, r: 4.25 }],
+    ["circle", { cx: 8, cy: 8, r: 1.6 }],
+    ...Array.from({ length: 8 }, (_, i) => {
+      const a = (i * Math.PI) / 4 + Math.PI / 8;
+      const x = (d) => (8 + d * Math.cos(a)).toFixed(2);
+      const y = (d) => (8 + d * Math.sin(a)).toFixed(2);
+      return [
+        "line",
+        { x1: x(4.25), y1: y(4.25), x2: x(6.4), y2: y(6.4), "stroke-width": 2 },
+      ];
+    }),
+  ],
   close: [
     ["line", { x1: 4, y1: 4, x2: 12, y2: 12 }],
     ["line", { x1: 12, y1: 4, x2: 4, y2: 12 }],
