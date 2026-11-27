@@ -43,6 +43,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store) http.Handler {
 	})
 
 	registerAPI(r, logger, st)
+	registerSkill(r, logger)
 
 	files := http.FileServerFS(assets)
 	r.NoRoute(func(c *gin.Context) {

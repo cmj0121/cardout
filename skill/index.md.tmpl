@@ -1,0 +1,27 @@
+# Install CardOut for agents
+
+CardOut is a card board for AI coding agents. Install its skill and connect its MCP server.
+
+## 1. Fetch the skill
+
+Fetch each file below and save it under `~/.claude/skills/cardout/` (for every project), keeping its path. To
+install for one project only, use `.claude/skills/cardout/` in that project's root instead.
+
+| Fetch | Save as |
+| ----- | ------- |
+{{- range .Files}}
+| {{$.Origin}}/skill/cardout/{{.}} | `~/.claude/skills/cardout/{{.}}` |
+{{- end}}
+
+Create the `references/` directory first. Save each file byte for byte.
+
+## 2. Connect the MCP server
+
+```sh
+claude mcp add --transport http cardout {{.Origin}}/mcp
+```
+
+## 3. Restart
+
+Restart Claude Code so it loads the `cardout` skill and the `mcp__cardout__*` tools. Then ask it, in a
+repository, to set the repository up for CardOut or to file a card.
