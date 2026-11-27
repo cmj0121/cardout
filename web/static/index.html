@@ -9,18 +9,11 @@
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <main class="table">
-      <div class="deck" aria-hidden="true">
-        <span class="card card-back"></span>
-        <span class="card card-back"></span>
-        <span class="card card-picked"></span>
-      </div>
-      <h1>CardOut</h1>
-      <p class="tagline">Humans deal the cards. Agents pick them out.</p>
-    </main>
+    <div id="app"></div>
     <footer>
       <p id="version">cardout version loading…</p>
     </footer>
-    <script src="app.js"></script>
+    <dialog id="dialog"></dialog>
+    <script type="module" src="app.js"></script>
   </body>
 </html>

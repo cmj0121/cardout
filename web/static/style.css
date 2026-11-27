@@ -6,6 +6,8 @@
   --card: #ffffff;
   --card-back: #2f4fd8;
   --edge: #c9cfdb;
+  --alarm: #b4232c;
+  --on-accent: #ffffff;
   --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
@@ -19,6 +21,8 @@
     --card: #222b3d;
     --card-back: #8fa4ff;
     --edge: #343f56;
+    --alarm: #ff8a8f;
+    --on-accent: #131926;
   }
 }
 
@@ -132,6 +136,254 @@ footer {
 
 footer p {
   margin: 0;
+}
+
+#app,
+.view {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+:focus-visible {
+  outline: 2px solid var(--card-back);
+  outline-offset: 2px;
+}
+
+.button {
+  font: inherit;
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--edge);
+  border-radius: 0.4rem;
+  background: var(--card);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.button-primary {
+  border-color: var(--card-back);
+  background: var(--card-back);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+.signin-button {
+  margin-top: 2rem;
+  padding: 0.75rem 1.5rem;
+}
+
+.badge {
+  margin: 1rem 0 0;
+  padding: 0.25rem 0.75rem;
+  border: 1px dashed var(--faint);
+  border-radius: 1rem;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.consent {
+  width: min(100%, 26rem);
+  padding: 2rem 1.5rem;
+  border: 1px solid var(--edge);
+  border-radius: 0.6rem;
+  background: var(--card);
+  text-align: left;
+}
+
+.consent .badge {
+  display: inline-block;
+  margin: 0 0 1.5rem;
+}
+
+.consent-logo {
+  display: block;
+}
+
+.consent-title {
+  margin: 1rem 0 0.5rem;
+  font-size: 1.25rem;
+  letter-spacing: 0;
+  line-height: 1.3;
+}
+
+.consent-note {
+  margin: 0 0 1.5rem;
+  color: var(--muted);
+}
+
+.accounts {
+  margin: 0 0 1.5rem;
+  padding: 0;
+  border: 0;
+}
+
+.accounts legend {
+  margin-bottom: 0.5rem;
+  font-weight: 600;
+}
+
+.account {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--edge);
+  border-radius: 0.4rem;
+  cursor: pointer;
+}
+
+.account + .account {
+  margin-top: 0.5rem;
+}
+
+.account:has(input:checked) {
+  border-color: var(--card-back);
+}
+
+.account-name {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.account-name span {
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.consent-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
+}
+
+.avatar {
+  --hue: 222;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  background: hsl(var(--hue) 55% 42%);
+  color: #ffffff;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.shell-header {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--edge);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--ink);
+  font-family: var(--serif);
+  font-size: 1.25rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.menu {
+  position: relative;
+}
+
+.menu-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: 0.4rem;
+  cursor: pointer;
+  list-style: none;
+}
+
+.menu-toggle::-webkit-details-marker {
+  display: none;
+}
+
+.menu-toggle::after {
+  content: "";
+  border: 0.3rem solid transparent;
+  border-top-color: var(--muted);
+  margin-top: 0.3rem;
+}
+
+.menu-items {
+  position: absolute;
+  right: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  min-width: 11rem;
+  margin-top: 0.25rem;
+  padding: 0.25rem;
+  border: 1px solid var(--edge);
+  border-radius: 0.4rem;
+  background: var(--card);
+  box-shadow: 0 0.5rem 1rem -0.5rem rgb(27 34 51 / 0.35);
+}
+
+.menu-items button {
+  font: inherit;
+  padding: 0.5rem 0.75rem;
+  border: 0;
+  border-radius: 0.25rem;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu-items button:hover {
+  background: var(--bg);
+}
+
+.page {
+  flex: 1;
+  padding: 2rem 1rem;
+}
+
+.placeholder {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 1.25rem;
+  color: var(--muted);
+}
+
+.toasts {
+  position: fixed;
+  bottom: 1rem;
+  left: 50%;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  width: min(calc(100% - 2rem), 24rem);
+  transform: translateX(-50%);
+}
+
+.toast {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border-radius: 0.4rem;
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.toast-error {
+  background: var(--alarm);
+  color: var(--on-accent);
 }
 
 @media (prefers-reduced-motion: reduce) {
