@@ -1,6 +1,7 @@
 import { clear, h } from "../dom.js";
 import { enableReorder } from "../dnd.js";
 import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../store.js";
+import { openCreate } from "./create.js";
 
 export const LABELS = {
   initial: "Initial",
@@ -217,7 +218,8 @@ function restoreFocus(root, focus) {
   ).focus();
 }
 
-export function render(root, { store, session, route, go, toast }) {
+export function render(root, ctx) {
+  const { store, session, route, go, toast } = ctx;
   const actor = { kind: "human", name: session.user.login };
   let turn = 0;
   let detach = [];
@@ -290,6 +292,35 @@ export function render(root, { store, session, route, go, toast }) {
         ),
         h("span", { class: "spacer" }),
         sideLinks(counts, f.repo),
+        h(
+          "button",
+          {
+            type: "button",
+            class: "button button-primary",
+            onClick: () =>
+              openCreate(
+                {
+                  ...ctx,
+                  onCreated: (card) => {
+                    const hideStatus =
+                      f.status.length > 0 && !f.status.includes(card.status);
+                    const hideType =
+                      f.type.length > 0 && !f.type.includes(card.type);
+                    if (card.repo !== f.repo || hideStatus || hideType)
+                      go(
+                        boardHash({
+                          repo: card.repo,
+                          status: hideStatus ? [] : f.status,
+                          type: hideType ? [] : f.type,
+                        }),
+                      );
+                  },
+                },
+                { repo: f.repo },
+              ),
+          },
+          "New card",
+        ),
       ),
       board,
     );

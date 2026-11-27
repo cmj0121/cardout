@@ -5,27 +5,16 @@ import { createStore } from "./js/store.js";
 import { toast } from "./js/toast.js";
 import * as authorizeView from "./js/views/authorize.js";
 import * as boardView from "./js/views/board.js";
+import * as cardView from "./js/views/card.js";
 import * as signinView from "./js/views/signin.js";
 import * as statusView from "./js/views/status.js";
-
-const placeholder = {
-  render(root) {
-    root.append(
-      h(
-        "main",
-        { class: "page" },
-        h("p", { class: "placeholder" }, "The board is being dealt."),
-      ),
-    );
-  },
-};
 
 const VIEWS = {
   signin: signinView,
   authorize: authorizeView,
   board: boardView,
   status: statusView,
-  card: placeholder,
+  card: cardView,
 };
 
 const store = createStore({ storage: localStorage });
