@@ -4,7 +4,9 @@ import { PUBLIC_ROUTES, go, onChange, parse } from "./js/router.js";
 import { createStore } from "./js/store.js";
 import { toast } from "./js/toast.js";
 import * as authorizeView from "./js/views/authorize.js";
+import * as boardView from "./js/views/board.js";
 import * as signinView from "./js/views/signin.js";
+import * as statusView from "./js/views/status.js";
 
 const placeholder = {
   render(root) {
@@ -21,8 +23,8 @@ const placeholder = {
 const VIEWS = {
   signin: signinView,
   authorize: authorizeView,
-  board: placeholder,
-  status: placeholder,
+  board: boardView,
+  status: statusView,
   card: placeholder,
 };
 

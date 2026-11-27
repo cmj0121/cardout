@@ -7,6 +7,9 @@
   --card-back: #2f4fd8;
   --edge: #c9cfdb;
   --alarm: #b4232c;
+  --landed: #2d7a4f;
+  --epic: #6b3fa0;
+  --story: #1f7a8c;
   --on-accent: #ffffff;
   --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -22,6 +25,9 @@
     --card-back: #8fa4ff;
     --edge: #343f56;
     --alarm: #ff8a8f;
+    --landed: #6fcf97;
+    --epic: #b996ea;
+    --story: #62c4d6;
     --on-accent: #131926;
   }
 }
@@ -386,8 +392,343 @@ footer p {
   color: var(--on-accent);
 }
 
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  padding: 0.75rem 1rem;
+}
+
+.repo-picker select {
+  font: inherit;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--edge);
+  border-radius: 0.4rem;
+  background: var(--card);
+  color: var(--ink);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.chip {
+  font: inherit;
+  font-size: 0.8125rem;
+  padding: 0.2rem 0.65rem;
+  border: 1px solid transparent;
+  border-radius: 1rem;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.chip[aria-pressed="true"] {
+  border-color: var(--edge);
+  background: var(--card);
+  color: var(--ink);
+}
+
+.chip[aria-pressed="false"] .type::before {
+  opacity: 0.4;
+}
+
+.side-links {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.side-link,
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.25rem 0.65rem;
+  border-radius: 0.4rem;
+  color: var(--ink);
+  font-size: 0.8125rem;
+  text-decoration: none;
+}
+
+.side-link:hover,
+.back-link:hover,
+.side-link[aria-current="page"] {
+  background: var(--card);
+}
+
+.count {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.side-blocked .count {
+  color: var(--alarm);
+  font-weight: 600;
+}
+
+.board {
+  flex: 1;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 1.5rem;
+  padding: 0.5rem 1rem 2rem;
+  overflow-x: auto;
+}
+
+@media (max-width: 900px) {
+  .board {
+    grid-auto-columns: min(16rem, calc(100vw - 4rem));
+  }
+}
+
+.pile-title {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin: 0 0 0.75rem;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.pile-title .count {
+  font-weight: 400;
+}
+
+.stack {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0 0 0.75rem;
+  list-style: none;
+}
+
+.empty {
+  margin: 0;
+  font-family: var(--serif);
+  color: var(--muted);
+}
+
+.board-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.6rem 0.75rem 0.65rem;
+  border: 1px solid var(--edge);
+  border-radius: 0.6rem;
+  background: var(--card);
+}
+
+.board-card[draggable="true"] {
+  cursor: grab;
+}
+
+.board-card:has(.card-subject:focus-visible) {
+  outline: 2px solid var(--card-back);
+  outline-offset: 2px;
+}
+
+.card-key {
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.status-merged .card-key {
+  color: var(--landed);
+}
+
+.status-blocked .card-key {
+  color: var(--alarm);
+}
+
+.card-subject {
+  font-family: var(--serif);
+  font-size: 1rem;
+  line-height: 1.35;
+  color: var(--ink);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.card-subject:focus-visible {
+  outline: none;
+}
+
+.card-subject::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.card-subject:hover {
+  text-decoration: underline;
+}
+
+.card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.type {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.type::before {
+  content: "";
+  width: 0.6rem;
+  height: 0.6rem;
+  background: var(--muted);
+}
+
+.type-epic::before {
+  width: 0.5rem;
+  height: 0.5rem;
+  margin: 0 0.05rem;
+  background: var(--epic);
+  transform: rotate(45deg);
+}
+
+.type-story::before {
+  border-radius: 50%;
+  background: var(--story);
+}
+
+.type-task::before {
+  width: 0.55rem;
+  height: 0.55rem;
+}
+
+.type-bug::before {
+  background: var(--alarm);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+
+.moves {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  gap: 0.25rem;
+}
+
+.move {
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 0.3rem;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.move:hover:not(:disabled) {
+  border-color: var(--edge);
+  color: var(--ink);
+}
+
+.move:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.board-card.picked {
+  border-left: 0.3rem solid var(--card-back);
+  transform: rotate(-1.5deg);
+}
+
+.pick-label {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--card-back);
+  font-weight: 600;
+}
+
+.board-card.dragging {
+  opacity: 0.85;
+  box-shadow: 0 0.75rem 1.5rem -0.75rem rgb(27 34 51 / 0.45);
+  translate: 0 -0.2rem;
+}
+
+.board-card.drop-before::before,
+.board-card.drop-after::before,
+.stack.drop-end::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--ink);
+}
+
+.board-card.drop-before::before {
+  top: -0.45rem;
+}
+
+.board-card.drop-after::before {
+  bottom: -0.45rem;
+}
+
+.stack.drop-end::after {
+  bottom: 0.25rem;
+}
+
+.board-card.settled {
+  animation: settle 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes settle {
+  from {
+    translate: 0 -0.2rem;
+    box-shadow: 0 0.75rem 1.5rem -0.75rem rgb(27 34 51 / 0.45);
+  }
+}
+
+.page-title {
+  margin: 0 0 1.25rem;
+  font-size: 1.75rem;
+  letter-spacing: 0;
+}
+
+.status-page {
+  width: 100%;
+  max-width: 40rem;
+  padding-top: 0.5rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .card-picked {
+  .card-picked,
+  .board-card.settled {
     animation: none;
+  }
+
+  .board-card.dragging {
+    translate: none;
   }
 }
