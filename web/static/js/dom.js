@@ -36,3 +36,44 @@ export function avatar(user) {
   el.style.setProperty("--hue", String(user.hue));
   return el;
 }
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+// 16x16 stroke icons as [tag, attrs] shapes, built node by node (no markup).
+const ICONS = {
+  working: [
+    ["circle", { cx: 8, cy: 8, r: 2.25 }],
+    ...Array.from({ length: 8 }, (_, i) => {
+      const a = (i * Math.PI) / 4;
+      const x = (d) => (8 + d * Math.cos(a)).toFixed(2);
+      const y = (d) => (8 + d * Math.sin(a)).toFixed(2);
+      return ["line", { x1: x(4.5), y1: y(4.5), x2: x(6.5), y2: y(6.5) }];
+    }),
+  ],
+  more: [3, 8, 13].map((cx) => [
+    "circle",
+    { cx, cy: 8, r: 1.35, fill: "currentColor", stroke: "none" },
+  ]),
+};
+
+export function icon(name) {
+  const make = (tag, attrs) => {
+    const el = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+    return el;
+  };
+  const root = make("svg", {
+    class: `icon icon-${name}`,
+    viewBox: "0 0 16 16",
+    width: 16,
+    height: 16,
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-width": 1.5,
+    "stroke-linecap": "round",
+    "aria-hidden": "true",
+    focusable: "false",
+  });
+  root.append(...ICONS[name].map(([tag, attrs]) => make(tag, attrs)));
+  return root;
+}

@@ -1,5 +1,6 @@
 // Reorder the [data-key] items of one list: native drag-and-drop, Alt+↑/↓ on a
 // focused item, and [data-move="up"|"down"] buttons inside an item.
+// onMove(key, {before}|{after}, button) — button is the [data-move] clicked, else null.
 
 // Target for moving `key` one place up (-1) or down (+1); null at either end.
 export function stepTarget(keys, key, dir) {
@@ -28,9 +29,12 @@ function sideOf(item, clientY) {
   return clientY < box.top + box.height / 2 ? "before" : "after";
 }
 
+// While dragging: the source fades, a slot the source's height marks where it
+// would land (only when that changes the order), and the list is highlighted.
 export function enableReorder(listEl, { onMove }) {
   let dragKey = null;
-  let marked = null;
+  let pending = null;
+  let slot = null;
 
   const keys = () =>
     [...listEl.querySelectorAll(":scope > [data-key]")].map(
@@ -40,13 +44,30 @@ export function enableReorder(listEl, { onMove }) {
     const item = node instanceof Element ? node.closest("[data-key]") : null;
     return item && item.parentElement === listEl ? item : null;
   };
-  const unmark = () => {
-    marked?.classList.remove("drop-before", "drop-after");
-    listEl.classList.remove("drop-end");
-    marked = null;
+  // The item under the pointer, else (gaps, empty space) the nearest by midpoint.
+  const hit = (node, clientY) => {
+    const item = itemOf(node);
+    if (item) return [item, sideOf(item, clientY)];
+    const items = [...listEl.querySelectorAll(":scope > [data-key]")];
+    const next = items.find((el) => sideOf(el, clientY) === "before");
+    return next ? [next, "before"] : [null, null];
   };
-  const move = (key, target) => {
-    if (target) onMove(key, target);
+  const source = () =>
+    dragKey && listEl.querySelector(`:scope > [data-key="${dragKey}"]`);
+  const unslot = () => {
+    slot?.remove();
+    pending = null;
+  };
+  const reset = () => {
+    unslot();
+    listEl.classList.remove("drag-over");
+    const item = source();
+    item?.classList.remove("lifting", "dragging");
+    slot = null;
+    dragKey = null;
+  };
+  const move = (key, target, button = null) => {
+    if (target) onMove(key, target, button);
   };
 
   const on = {
@@ -56,40 +77,56 @@ export function enableReorder(listEl, { onMove }) {
       dragKey = item.dataset.key;
       e.dataTransfer.effectAllowed = "move";
       e.dataTransfer.setData("text/plain", dragKey);
-      item.classList.add("dragging");
+      slot = document.createElement("li");
+      slot.className = "drop-slot";
+      slot.setAttribute("aria-hidden", "true");
+      slot.style.setProperty(
+        "--slot-height",
+        `${item.getBoundingClientRect().height}px`,
+      );
+      // The browser snapshots the drag image after this handler: lifted look
+      // for the image, faded look for the source left behind.
+      item.classList.add("lifting");
+      requestAnimationFrame(() => {
+        item.classList.remove("lifting");
+        if (dragKey) item.classList.add("dragging");
+      });
     },
     dragover(e) {
       if (!dragKey) return;
       e.preventDefault();
       e.dataTransfer.dropEffect = "move";
-      const item = itemOf(e.target);
-      unmark();
-      if (!item) listEl.classList.add("drop-end");
-      else if (item.dataset.key !== dragKey) {
-        marked = item;
-        item.classList.add(`drop-${sideOf(item, e.clientY)}`);
-      }
-    },
-    dragleave(e) {
-      if (!listEl.contains(e.relatedTarget)) unmark();
-    },
-    drop(e) {
-      if (!dragKey) return;
-      e.preventDefault();
-      const item = itemOf(e.target);
+      listEl.classList.add("drag-over");
+      if (e.target === slot) return;
+      const [item, side] = hit(e.target, e.clientY);
       const target = dropTarget(
         keys(),
         dragKey,
         item?.dataset.key ?? null,
-        item ? sideOf(item, e.clientY) : null,
+        side,
       );
-      unmark();
-      move(dragKey, target);
+      if (!target) return unslot();
+      pending = target;
+      if (!item) listEl.append(slot);
+      else if (side === "before") item.before(slot);
+      else item.after(slot);
+    },
+    dragleave(e) {
+      if (!listEl.contains(e.relatedTarget)) {
+        unslot();
+        listEl.classList.remove("drag-over");
+      }
+    },
+    drop(e) {
+      if (!dragKey) return;
+      e.preventDefault();
+      const key = dragKey;
+      const target = pending;
+      reset();
+      move(key, target);
     },
     dragend() {
-      unmark();
-      listEl.querySelector(".dragging")?.classList.remove("dragging");
-      dragKey = null;
+      reset();
     },
     keydown(e) {
       if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
@@ -103,9 +140,10 @@ export function enableReorder(listEl, { onMove }) {
       const button =
         e.target instanceof Element ? e.target.closest("[data-move]") : null;
       const item = button && itemOf(button);
-      if (!item) return;
+      if (!item || button.disabled) return;
       const key = item.dataset.key;
-      move(key, stepTarget(keys(), key, button.dataset.move === "up" ? -1 : 1));
+      const dir = button.dataset.move === "up" ? -1 : 1;
+      move(key, stepTarget(keys(), key, dir), button);
     },
   };
 

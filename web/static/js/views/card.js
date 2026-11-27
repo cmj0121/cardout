@@ -1,5 +1,5 @@
 import { clear, h } from "../dom.js";
-import { STATUSES } from "../store.js";
+import { canClose, unblockTargets } from "../rules.js";
 import { LABELS, boardHash, pickLabel, typeMark } from "./board.js";
 import { openCreate, sentence } from "./create.js";
 
@@ -26,14 +26,6 @@ export function safeHref(url) {
     return null;
   }
 }
-
-export const canClose = (card) =>
-  card.status !== "merged" && card.status !== "closed";
-
-export const unblockTargets = (card) =>
-  card.status === "blocked"
-    ? STATUSES.filter((s) => s !== "merged" && s !== "blocked")
-    : [];
 
 export const moveLabel = (to) => `Move to ${LABELS[to].toLowerCase()}`;
 

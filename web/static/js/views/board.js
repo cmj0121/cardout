@@ -1,8 +1,9 @@
 import { csvFilename, downloadCSV, toCSV } from "../csv.js";
-import { clear, h } from "../dom.js";
+import { clear, h, icon } from "../dom.js";
 import { enableReorder } from "../dnd.js";
 import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../store.js";
-import { openCreate } from "./create.js";
+import { canClose } from "../rules.js";
+import { openCreate, sentence } from "./create.js";
 
 export const LABELS = {
   initial: "Initial",
@@ -30,17 +31,16 @@ function listParam(query, name, allowed) {
   return out.length === allowed.length ? [] : out;
 }
 
+// Every board column always shows; an old `status` param is ignored.
 export function parseBoardQuery(query, repos) {
   return {
     repo: pickRepo(query, repos),
-    status: listParam(query, "status", BOARD_STATUSES),
     type: listParam(query, "type", TYPES),
   };
 }
 
-export function boardHash({ repo, status = [], type = [] }) {
+export function boardHash({ repo, type = [] }) {
   const q = new URLSearchParams({ repo });
-  if (status.length) q.set("status", status.join(","));
   if (type.length) q.set("type", type.join(","));
   return `#/board?${q.toString().replaceAll("%2C", ",")}`;
 }
@@ -73,20 +73,131 @@ export function typeMark(type) {
   return h("span", { class: `type type-${type}` }, LABELS[type]);
 }
 
-export function cardFace(card, { movable = false, first, last } = {}) {
-  const moveButton = (dir, glyph, disabled) =>
-    h(
-      "button",
-      {
-        type: "button",
-        class: "move",
-        dataset: { move: dir },
-        disabled,
-        "aria-label": `Move ${card.key} ${dir}`,
-        title: `Move ${dir}`,
+export const pickTip = (pick, now) => sentence(pickLabel(pick, now));
+
+// Tile menu entries; actions open the card detail focused on that form.
+export function cardMenu(card, { movable = false, first, last } = {}) {
+  const href = (action) =>
+    `#/card/${card.key}${action ? `?action=${action}` : ""}`;
+  return [
+    { label: "Open", href: href() },
+    { label: "Comment", href: href("comment") },
+    canClose(card) && { label: "Close", href: href("close") },
+    card.status === "blocked" && { label: "Move to…", href: href("unblock") },
+    movable && { label: "Move up", move: "up", disabled: first },
+    movable && { label: "Move down", move: "down", disabled: last },
+  ].filter(Boolean);
+}
+
+function placeMenu(button, menu) {
+  const box = button.getBoundingClientRect();
+  const height = menu.offsetHeight;
+  const below = box.bottom + 4 + height <= window.innerHeight;
+  const top = below ? box.bottom + 4 : Math.max(8, box.top - 4 - height);
+  const left = Math.max(8, box.right - menu.offsetWidth);
+  menu.style.setProperty("top", `${top}px`);
+  menu.style.setProperty("left", `${left}px`);
+}
+
+function actionsMenu(card, opts) {
+  const id = `menu-${card.key}`;
+  const items = cardMenu(card, opts).map((m) =>
+    m.href
+      ? h("a", { role: "menuitem", href: m.href, draggable: "false" }, m.label)
+      : h(
+          "button",
+          {
+            type: "button",
+            role: "menuitem",
+            dataset: { move: m.move },
+            disabled: m.disabled,
+          },
+          m.label,
+        ),
+  );
+  const button = h(
+    "button",
+    {
+      type: "button",
+      class: "tile-menu-button",
+      "aria-label": "Card actions",
+      "aria-haspopup": "menu",
+      "aria-expanded": "false",
+      "aria-controls": id,
+      title: "Card actions",
+    },
+    icon("more"),
+  );
+  const menu = h(
+    "div",
+    {
+      class: "tile-menu",
+      id,
+      role: "menu",
+      "aria-label": `Actions for ${card.key}`,
+      popover: "auto",
+      onKeydown: (e) => {
+        const live = items.filter((el) => !el.disabled);
+        const at = live.indexOf(document.activeElement);
+        const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+        if (step) {
+          e.preventDefault();
+          live[(at + step + live.length) % live.length]?.focus();
+        } else if (e.key === "Home" || e.key === "End") {
+          e.preventDefault();
+          live[e.key === "Home" ? 0 : live.length - 1]?.focus();
+        } else if (e.key === "Tab") menu.hidePopover();
       },
-      glyph,
-    );
+      onClick: (e) => {
+        if (e.target instanceof Element && e.target.closest("[role=menuitem]"))
+          menu.hidePopover();
+      },
+      onToggle: (e) => {
+        const open = e.newState === "open";
+        button.setAttribute("aria-expanded", String(open));
+        if (open) {
+          placeMenu(button, menu);
+          document.addEventListener("scroll", onScroll, true);
+          items[0].focus();
+        } else {
+          document.removeEventListener("scroll", onScroll, true);
+          if (menu.contains(document.activeElement)) button.focus();
+        }
+      },
+    },
+    items,
+  );
+  // The menu is placed once, so any scroll under it (board, column) closes it.
+  function onScroll(e) {
+    if (!menu.isConnected)
+      document.removeEventListener("scroll", onScroll, true);
+    else if (!menu.contains(e.target)) menu.hidePopover();
+  }
+  button.addEventListener("click", () => menu.togglePopover());
+  return [button, menu];
+}
+
+function pickBadge(card) {
+  const id = `pick-tip-${card.key}`;
+  return h(
+    "span",
+    {
+      class: "pick-badge",
+      tabindex: "0",
+      role: "img",
+      "aria-label": "Working",
+      "aria-describedby": id,
+    },
+    icon("working"),
+    h(
+      "span",
+      { class: "pick-tip", role: "tooltip", id },
+      h("time", { datetime: card.pick.at }, pickTip(card.pick)),
+    ),
+  );
+}
+
+export function cardFace(card, { movable = false, first, last } = {}) {
   return h(
     "li",
     {
@@ -94,7 +205,12 @@ export function cardFace(card, { movable = false, first, last } = {}) {
       dataset: { key: card.key },
       draggable: movable ? "true" : null,
     },
-    h("span", { class: "card-key" }, card.key),
+    h(
+      "span",
+      { class: "tile-head" },
+      typeMark(card.type),
+      card.pick && pickBadge(card),
+    ),
     h(
       "a",
       {
@@ -107,22 +223,9 @@ export function cardFace(card, { movable = false, first, last } = {}) {
     ),
     h(
       "span",
-      { class: "card-foot" },
-      typeMark(card.type),
-      movable &&
-        h(
-          "span",
-          { class: "moves" },
-          moveButton("up", "↑", first),
-          moveButton("down", "↓", last),
-        ),
+      { class: "tile-foot" },
+      actionsMenu(card, { movable, first, last }),
     ),
-    card.pick &&
-      h(
-        "p",
-        { class: "pick-label" },
-        h("time", { datetime: card.pick.at }, pickLabel(card.pick)),
-      ),
   );
 }
 
@@ -180,43 +283,45 @@ function chips(label, all, selected, onToggle, mark) {
   );
 }
 
-function pile(status, cards) {
+function pile(status, cards, onAdd) {
   const id = `pile-${status}`;
-  const list =
-    cards.length > 0
-      ? h(
-          "ol",
-          { class: "stack", "aria-labelledby": id },
-          cards.map((c, i) =>
-            cardFace(c, {
-              movable: true,
-              first: i === 0,
-              last: i === cards.length - 1,
-            }),
-          ),
-        )
-      : h("p", { class: "empty" }, "No cards here yet");
   return h(
     "section",
-    { class: `pile pile-${status}` },
+    { class: `pile pile-${status}`, "aria-labelledby": id },
     h(
       "h2",
       { class: "pile-title", id },
       LABELS[status],
       h("span", { class: "count" }, cards.length),
     ),
-    list,
+    h(
+      "ol",
+      { class: "stack", "aria-labelledby": id },
+      cards.map((c, i) =>
+        cardFace(c, {
+          movable: true,
+          first: i === 0,
+          last: i === cards.length - 1,
+        }),
+      ),
+    ),
+    cards.length === 0 && h("p", { class: "empty" }, "No cards here yet"),
+    onAdd &&
+      h(
+        "button",
+        { type: "button", class: "add-card", onClick: onAdd },
+        h("span", { class: "add-plus", "aria-hidden": "true" }, "+"),
+        "Add card",
+      ),
   );
 }
 
+// After a move, focus returns to the tile's menu button (menu moves) or link (Alt+arrows).
 function restoreFocus(root, focus) {
   const item = root.querySelector(`[data-key="${focus.key}"]`);
-  if (!item) return;
-  const button = item.querySelector(`[data-move="${focus.control}"]`);
-  (button && !button.disabled
-    ? button
-    : item.querySelector(".card-subject")
-  ).focus();
+  item
+    ?.querySelector(focus.control ? ".tile-menu-button" : ".card-subject")
+    .focus();
 }
 
 export function render(root, ctx) {
@@ -232,8 +337,8 @@ export function render(root, ctx) {
     detach = [];
   };
 
-  function onMove(key, target) {
-    focus = { key, control: document.activeElement?.dataset?.move ?? null };
+  function onMove(key, target, button) {
+    focus = { key, control: button?.dataset.move ?? null };
     moved = key;
     store.moveCard(key, target, actor).then(
       () => toast("Card moved"),
@@ -258,16 +363,28 @@ export function render(root, ctx) {
     ]);
     if (t !== turn) return;
 
-    const columns = f.status.length ? f.status : BOARD_STATUSES;
-    const visible = cards.filter((c) => columns.includes(c.status));
+    const visible = cards.filter((c) => BOARD_STATUSES.includes(c.status));
     const repoName = repos.find((r) => r.hash === f.repo).name;
+    const create = () =>
+      openCreate(
+        {
+          ...ctx,
+          onCreated: (card) => {
+            const hideType = f.type.length > 0 && !f.type.includes(card.type);
+            if (card.repo !== f.repo || hideType)
+              go(boardHash({ repo: card.repo, type: hideType ? [] : f.type }));
+          },
+        },
+        { repo: f.repo },
+      );
     const board = h(
       "main",
       { class: "board" },
-      columns.map((s) =>
+      BOARD_STATUSES.map((s) =>
         pile(
           s,
           cards.filter((c) => c.status === s),
+          s === "initial" ? create : null,
         ),
       ),
     );
@@ -278,14 +395,6 @@ export function render(root, ctx) {
         "div",
         { class: "toolbar" },
         repoPicker(repos, f.repo, (repo) => go(boardHash({ ...f, repo }))),
-        chips("Columns", BOARD_STATUSES, f.status, (s) =>
-          go(
-            boardHash({
-              ...f,
-              status: toggleFilter(f.status, s, BOARD_STATUSES),
-            }),
-          ),
-        ),
         chips(
           "Types",
           TYPES,
@@ -311,31 +420,7 @@ export function render(root, ctx) {
         ),
         h(
           "button",
-          {
-            type: "button",
-            class: "button button-primary",
-            onClick: () =>
-              openCreate(
-                {
-                  ...ctx,
-                  onCreated: (card) => {
-                    const hideStatus =
-                      f.status.length > 0 && !f.status.includes(card.status);
-                    const hideType =
-                      f.type.length > 0 && !f.type.includes(card.type);
-                    if (card.repo !== f.repo || hideStatus || hideType)
-                      go(
-                        boardHash({
-                          repo: card.repo,
-                          status: hideStatus ? [] : f.status,
-                          type: hideType ? [] : f.type,
-                        }),
-                      );
-                  },
-                },
-                { repo: f.repo },
-              ),
-          },
+          { type: "button", class: "button button-primary", onClick: create },
           "New card",
         ),
       ),
