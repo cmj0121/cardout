@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="CardOut">
+  <title>CardOut</title>
+  <style>
+    .face { fill: #ffffff; }
+    .edge { fill: none; stroke: #c9cfdb; stroke-width: 0.8; }
+    .stripe { fill: #2f4fd8; opacity: 0.45; }
+    .mark { fill: #2f4fd8; }
+    .shade { fill: #1b2233; opacity: 0.3; }
+    @media (prefers-color-scheme: dark) {
+      .face { fill: #2c3650; }
+      .edge { stroke: #5d6a88; }
+      .stripe { fill: #8fa4ff; opacity: 0.4; }
+      .mark { fill: #8fa4ff; }
+      .shade { fill: #000000; opacity: 0.5; }
+    }
+  </style>
+  <defs>
+    <rect id="card" x="-8" y="-11" width="16" height="22" rx="1.4" />
+    <clipPath id="inside">
+      <use href="#card" />
+    </clipPath>
+    <g id="back">
+      <use href="#card" class="face" />
+      <path class="stripe" clip-path="url(#inside)" d="M-60 -20 L-55 -20 L-15 20 L-20 20Z M-50 -20 L-45 -20 L-5 20 L-10 20Z M-40 -20 L-35 -20 L5 20 L0 20Z M-30 -20 L-25 -20 L15 20 L10 20Z M-20 -20 L-15 -20 L25 20 L20 20Z M-10 -20 L-5 -20 L35 20 L30 20Z M0 -20 L5 -20 L45 20 L40 20Z M10 -20 L15 -20 L55 20 L50 20Z" />
+      <use href="#card" class="edge" />
+    </g>
+  </defs>
+  <use href="#back" transform="translate(15 17.6) rotate(-8) translate(-3.2 0)" />
+  <use href="#back" transform="translate(15 17.6) rotate(-3) translate(-1.4 0)" />
+  <g transform="translate(20 13.9) rotate(9)">
+    <use href="#card" class="shade" transform="translate(0.4 1)" />
+    <use href="#card" class="face" />
+    <use href="#card" class="edge" />
+    <path class="mark" transform="translate(-6.4 -9) scale(0.11)" d="M72 4L72 34L64 34C60 18 52 10 42 10C28 10 24 30 24 50C24 74 32 89 48 89C60 89 68 82 74 72L78 76C70 92 58 98 44 98C18 98 2 78 2 50C2 22 20 2 46 2C56 2 64 4 72 4Z" />
+  </g>
+</svg>
