@@ -1,0 +1,139 @@
+:root {
+  --bg: #e9ecf2;
+  --ink: #1b2233;
+  --muted: #5a6478;
+  --card: #ffffff;
+  --card-back: #2f4fd8;
+  --edge: #c9cfdb;
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #131926;
+    --ink: #e7eaf2;
+    --muted: #98a2b8;
+    --card: #222b3d;
+    --card-back: #8fa4ff;
+    --edge: #343f56;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  line-height: 1.5;
+}
+
+.table {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 3rem 1rem;
+  text-align: center;
+}
+
+.deck {
+  position: relative;
+  width: 7rem;
+  height: 9.75rem;
+  margin-bottom: 3rem;
+}
+
+.card {
+  position: absolute;
+  inset: 0;
+  border-radius: 0.6rem;
+  border: 1px solid var(--edge);
+}
+
+.card-back {
+  background: repeating-linear-gradient(
+    45deg,
+    var(--card-back) 0 6px,
+    transparent 6px 12px
+  );
+  background-color: var(--card);
+}
+
+.card-back:nth-child(1) {
+  transform: rotate(-8deg) translateX(-1.4rem);
+}
+
+.card-back:nth-child(2) {
+  transform: rotate(-3deg) translateX(-0.6rem);
+}
+
+.card-picked {
+  background: var(--card);
+  box-shadow: 0 0.75rem 1.5rem -0.75rem rgb(27 34 51 / 0.45);
+  transform: translate(2.2rem, -1.6rem) rotate(9deg);
+  animation: pick 700ms cubic-bezier(0.2, 0.8, 0.2, 1) 200ms both;
+}
+
+.card-picked::before {
+  content: "C";
+  position: absolute;
+  top: 0.45rem;
+  left: 0.6rem;
+  font-family: var(--serif);
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: var(--card-back);
+}
+
+@keyframes pick {
+  from {
+    transform: rotate(-3deg) translateX(-0.6rem);
+  }
+}
+
+h1 {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: clamp(3rem, 10vw, 5.5rem);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+.tagline {
+  max-width: 32ch;
+  margin: 1rem 0 0;
+  font-family: var(--serif);
+  font-size: clamp(1.125rem, 3vw, 1.375rem);
+  color: var(--muted);
+}
+
+footer {
+  padding: 1.5rem 1rem;
+  text-align: center;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+footer p {
+  margin: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-picked {
+    animation: none;
+  }
+}
