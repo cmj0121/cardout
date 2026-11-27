@@ -10,6 +10,7 @@ clean: $(SUBDIR)	# clean-up environment
 	@find . -name '*.sw[po]' -delete
 
 test:				# run test
+	pre-commit run --all-files
 
 run:				# run in the local environment
 
