@@ -169,3 +169,9 @@ const (
 	MaxEventText = 20000 // comment, close and unblock reasons
 	MaxAgentName = 100   // empty -> Invalid
 )
+
+// CreateTree limits: cards per tree and levels, the root being level 1.
+const (
+	MaxTreeNodes = 200
+	MaxTreeDepth = 4
+)

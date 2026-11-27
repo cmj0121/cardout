@@ -415,70 +415,28 @@ func (s *SQLite) CreateCard(ctx context.Context, in NewCard, by Actor) (Card, er
 
 // insertCard validates and inserts one card, returning its key.
 func (s *SQLite) insertCard(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) (string, error) {
+	if err := mustRepo(ctx, tx, in.Repo); err != nil {
+		return "", err
+	}
+	if err := validateFields(in.Type, in.Subject, in.Summary, in.AC); err != nil {
+		return "", err
+	}
 	place := in.Place
 	if place == "" {
 		place = "bottom"
 	}
-	var nextID int
-	err := tx.QueryRowContext(ctx, "SELECT next_id FROM repos WHERE hash = ?", in.Repo).Scan(&nextID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", fail(Invalid, "unknown repository %s", in.Repo)
-	}
-	if err != nil {
-		return "", err
-	}
-	if !slices.Contains(Types, in.Type) {
-		return "", fail(Invalid, "bad type %s", in.Type)
-	}
 	if place != "top" && place != "bottom" {
 		return "", fail(Invalid, "bad place %s", place)
 	}
-	subject, err := requireText(in.Subject, "subject", MaxSubject)
-	if err != nil {
+	if err := s.checkNewParent(ctx, tx, in.Repo, in.Parent); err != nil {
 		return "", err
-	}
-	if err := maxRunes(in.Summary, "summary", MaxSummary); err != nil {
-		return "", err
-	}
-	if err := checkAC(in.AC); err != nil {
-		return "", err
-	}
-	if in.Parent != nil {
-		p, err := s.mustFind(ctx, tx, *in.Parent)
-		if err != nil {
-			return "", err
-		}
-		if p.Repo != in.Repo {
-			return "", fail(CrossRepo, "parent must be in the same repository")
-		}
-		if err := closedParent(p); err != nil {
-			return "", err
-		}
 	}
 	order, err := rankedKeys(ctx, tx, in.Repo)
 	if err != nil {
 		return "", err
 	}
-	ac := in.AC
-	if ac == nil {
-		ac = []string{}
-	}
-	acJSON, err := json.Marshal(ac)
+	key, err := s.insertRow(ctx, tx, in, by)
 	if err != nil {
-		return "", err
-	}
-	at := s.stamp()
-	key := fmt.Sprintf("CO-%s-%d", in.Repo, nextID)
-	if _, err := tx.ExecContext(ctx, "UPDATE repos SET next_id = next_id + 1 WHERE hash = ?", in.Repo); err != nil {
-		return "", err
-	}
-	_, err = tx.ExecContext(ctx,
-		"INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank, created_at, updated_at) VALUES (?, ?, ?, ?, 'initial', ?, ?, ?, ?, 0, ?, ?)",
-		key, in.Repo, nextID, in.Type, subject, in.Summary, string(acJSON), in.Parent, at, at)
-	if err != nil {
-		return "", err
-	}
-	if err := logEvent(ctx, tx, key, at, by, "created", "Created "+in.Type, "", ""); err != nil {
 		return "", err
 	}
 	if place == "top" {
@@ -487,6 +445,63 @@ func (s *SQLite) insertCard(ctx context.Context, tx *sql.Tx, in NewCard, by Acto
 		order = append(order, key)
 	}
 	return key, renumber(ctx, tx, order)
+}
+
+// checkNewParent rejects filing a card of repo under parent when parent is unknown,
+// in another repository or closed.
+func (s *SQLite) checkNewParent(ctx context.Context, tx *sql.Tx, repo string, parent *string) error {
+	if parent == nil {
+		return nil
+	}
+	p, err := s.mustFind(ctx, tx, *parent)
+	if err != nil {
+		return err
+	}
+	if p.Repo != repo {
+		return fail(CrossRepo, "parent must be in the same repository")
+	}
+	return closedParent(p)
+}
+
+// validateFields checks a new card's type, subject, summary and acceptance criteria.
+func validateFields(typ, subject, summary string, ac []string) error {
+	if !slices.Contains(Types, typ) {
+		return fail(Invalid, "bad type %s", typ)
+	}
+	if _, err := requireText(subject, "subject", MaxSubject); err != nil {
+		return err
+	}
+	if err := maxRunes(summary, "summary", MaxSummary); err != nil {
+		return err
+	}
+	return checkAC(ac)
+}
+
+// insertRow inserts in's row and created event, leaving the rank to the caller;
+// the repo, fields and parent are already checked.
+func (s *SQLite) insertRow(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) (string, error) {
+	subject := strings.TrimSpace(in.Subject)
+	ac := in.AC
+	if ac == nil {
+		ac = []string{}
+	}
+	acJSON, err := json.Marshal(ac)
+	if err != nil {
+		return "", err
+	}
+	var nextID int
+	if err := tx.QueryRowContext(ctx, "UPDATE repos SET next_id = next_id + 1 WHERE hash = ? RETURNING next_id - 1", in.Repo).Scan(&nextID); err != nil {
+		return "", err
+	}
+	at := s.stamp()
+	key := fmt.Sprintf("CO-%s-%d", in.Repo, nextID)
+	_, err = tx.ExecContext(ctx,
+		"INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank, created_at, updated_at) VALUES (?, ?, ?, ?, 'initial', ?, ?, ?, ?, 0, ?, ?)",
+		key, in.Repo, nextID, in.Type, subject, in.Summary, string(acJSON), in.Parent, at, at)
+	if err != nil {
+		return "", err
+	}
+	return key, logEvent(ctx, tx, key, at, by, "created", "Created "+in.Type, "", "")
 }
 
 func (s *SQLite) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor) (Card, error) {
@@ -872,15 +887,66 @@ func (s *SQLite) SyncRules(ctx context.Context, text []byte, by Actor) (Repo, Ru
 	return repo, r, nil
 }
 
+// checkTree rejects a tree of more than MaxTreeNodes cards or MaxTreeDepth levels.
+func checkTree(root NewTree) error {
+	n := 0
+	var walk func(t NewTree, depth int) error
+	walk = func(t NewTree, depth int) error {
+		if depth > MaxTreeDepth {
+			return fail(Invalid, "tree is deeper than %d levels", MaxTreeDepth)
+		}
+		if n++; n > MaxTreeNodes {
+			return fail(Invalid, "tree has more than %d cards", MaxTreeNodes)
+		}
+		for _, c := range t.Children {
+			if err := walk(c, depth+1); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return walk(root, 1)
+}
+
+// validateTree checks the fields of every card in the tree.
+func validateTree(t NewTree) error {
+	if err := validateFields(t.Type, t.Subject, t.Summary, t.AC); err != nil {
+		return err
+	}
+	for _, c := range t.Children {
+		if err := validateTree(c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *SQLite) CreateTree(ctx context.Context, repo string, parent *string, root NewTree, by Actor) (Node, error) {
+	if err := checkTree(root); err != nil {
+		return Node{}, err
+	}
 	var node Node
 	err := s.write(ctx, func(tx *sql.Tx) error {
+		if err := mustRepo(ctx, tx, repo); err != nil {
+			return err
+		}
+		if err := validateTree(root); err != nil {
+			return err
+		}
+		if err := s.checkNewParent(ctx, tx, repo, parent); err != nil {
+			return err
+		}
+		order, err := rankedKeys(ctx, tx, repo)
+		if err != nil {
+			return err
+		}
 		var insert func(t NewTree, parent *string) (string, error)
 		insert = func(t NewTree, parent *string) (string, error) {
-			key, err := s.insertCard(ctx, tx, NewCard{Repo: repo, Type: t.Type, Subject: t.Subject, Summary: t.Summary, AC: t.AC, Parent: parent}, by)
+			key, err := s.insertRow(ctx, tx, NewCard{Repo: repo, Type: t.Type, Subject: t.Subject, Summary: t.Summary, AC: t.AC, Parent: parent}, by)
 			if err != nil {
 				return "", err
 			}
+			order = append(order, key)
 			for _, child := range t.Children {
 				if _, err := insert(child, &key); err != nil {
 					return "", err
@@ -890,6 +956,9 @@ func (s *SQLite) CreateTree(ctx context.Context, repo string, parent *string, ro
 		}
 		key, err := insert(root, parent)
 		if err != nil {
+			return err
+		}
+		if err := renumber(ctx, tx, order); err != nil {
 			return err
 		}
 		node, err = s.tree(ctx, tx, key)

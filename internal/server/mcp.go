@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"reflect"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -16,6 +18,9 @@ import (
 	"github.com/cmj0121/cardout/internal/store"
 	"github.com/cmj0121/cardout/internal/version"
 )
+
+// mcpMaxBody caps one MCP request body.
+const mcpMaxBody = 1 << 20
 
 // stopKey carries, in a request context, the context whose end starts server shutdown.
 type stopKey struct{}
@@ -30,15 +35,27 @@ func newMCP(st store.Store, logger zerolog.Logger) http.Handler {
 	s := mcp.NewServer(&mcp.Implementation{Name: "cardout", Version: version.Version}, nil)
 	m := &mcpTools{st: st, logger: logger}
 	m.register(s)
-	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, nil)
+	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{
+		SessionTimeout:      30 * time.Minute,
+		MaxRequestBodyBytes: mcpMaxBody,
+		Logger:              slog.New(zerolog.NewSlogHandler(logger)),
+	})
 	return stopStreams(h)
 }
 
-// stopStreams ends long-lived SSE GET streams when the server begins shutting down,
-// so graceful shutdown is not held open by an idle agent.
+// stopStreams lifts the server's read and write deadlines from long-lived SSE GET
+// streams and ends them when the server begins shutting down, so graceful shutdown
+// is not held open by an idle agent.
 func stopStreams(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if stop, ok := r.Context().Value(stopKey{}).(context.Context); ok && r.Method == http.MethodGet {
+		if r.Method != http.MethodGet {
+			next.ServeHTTP(w, r)
+			return
+		}
+		rc := http.NewResponseController(w)
+		rc.SetReadDeadline(time.Time{})
+		rc.SetWriteDeadline(time.Time{})
+		if stop, ok := r.Context().Value(stopKey{}).(context.Context); ok {
 			ctx, cancel := context.WithCancel(r.Context())
 			defer cancel()
 			defer context.AfterFunc(stop, cancel)()

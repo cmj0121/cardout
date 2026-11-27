@@ -19,7 +19,10 @@ import (
 	"github.com/cmj0121/cardout/internal/version"
 )
 
-var shutdownTimeout = 5 * time.Second
+var (
+	shutdownTimeout = 5 * time.Second
+	readTimeout     = 30 * time.Second // lifted for MCP SSE GET streams
+)
 
 // New returns the gin handler serving the API and the embedded web assets.
 func New(logger zerolog.Logger, assets fs.FS, st store.Store) http.Handler {
@@ -111,7 +114,7 @@ func newHTTPServer(h http.Handler) *http.Server {
 	return &http.Server{
 		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
+		ReadTimeout:       readTimeout,
 		IdleTimeout:       120 * time.Second,
 	}
 }

@@ -4,6 +4,7 @@ ALTER TABLE cards ADD COLUMN passed_at       TEXT;
 ALTER TABLE cards ADD COLUMN verify_failures INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE cards ADD COLUMN merge_checks    INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE cards ADD COLUMN merge_due_at    TEXT;
+UPDATE cards SET lease_at = pick_at WHERE pick_at IS NOT NULL;
 CREATE TABLE repo_rules (
     repo      TEXT PRIMARY KEY REFERENCES repos(hash),
     rules     TEXT NOT NULL, -- JSON of Rules
