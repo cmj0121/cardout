@@ -1,0 +1,170 @@
+# CardOut
+
+[English](README.md) | 繁體中文
+
+本文件以英文版 README.md 為準。
+
+> 人類發牌，agent 認領。
+
+## CardOut 是什麼
+
+CardOut 是一套可自行架設的任務追蹤工具，專為人類與 AI 程式開發 agent 協同工作而打造。
+人類在即時更新的網頁看板上規劃工作、排定優先順序；agent 接手這些工作，
+一路完成規劃、實作與驗證，最後將成果提交到 git。
+
+CardOut 中的每一項工作都是一張 **card**：一個被追蹤的項目（issue），以 `CO-3F9A1B2C-42` 這類的鍵值識別（`CO-<REPO-HASH>-<ID>`），
+因此一台伺服器可以同時追蹤多個儲存庫的 card。
+人類在看板上或請 agent 代為建立 card，並排定順序；agent 則認領一張 card 來處理。
+
+## 核心概念
+
+### Card 與類型
+
+每張 card 屬於四種類型之一，構成簡單的階層：
+
+| 類型      | 說明                                    |
+| --------- | --------------------------------------- |
+| **Epic**  | 一個大型目標，將相關的 story 歸在一起。 |
+| **Story** | epic 中對使用者可見的一個切片。         |
+| **Task**  | 一項具體的工作。                        |
+| **Bug**   | 需要修正的問題。                        |
+
+Card 可以掛在上層 card 之下，因此 epic 可拆解為 story，story 再拆解為 task 與 bug。
+看板可依類型篩選 card。
+
+### Card 欄位
+
+| 欄位                    | 說明                                   |
+| ----------------------- | -------------------------------------- |
+| **Subject**             | 一行標題。                             |
+| **Type**                | epic、story、task 或 bug。             |
+| **Summary**             | 這項工作是什麼、為什麼重要。           |
+| **Acceptance criteria** | 讓所有人都清楚 card 何時算完成的標準。 |
+
+每張 card 也會記錄其分支或 pull request 連結，以及完整的活動紀錄。
+
+### 以排序決定優先順序
+
+CardOut 沒有優先等級標籤。Card 在清單中的位置就是它的優先順序：把 card 往上拖曳，它就會更早被處理。
+人類決定順序，agent 依序執行。
+
+### 生命週期
+
+Card 會依照一組明確的狀態推進：
+
+```text
+initial → planning → processing → verifying → merged
+```
+
+| 狀態         | 說明                                                |
+| ------------ | --------------------------------------------------- |
+| `initial`    | 已建立，等待處理。                                  |
+| `planning`   | 持有者正在規劃做法。                                |
+| `processing` | 工作正在進行中。                                    |
+| `verifying`  | 正在依照 acceptance criteria 與儲存庫規則檢查成果。 |
+| `merged`     | 成果已進入預設分支。                                |
+| `closed`     | card 未經 merge 即結束（已捨棄或不再需要）。        |
+| `blocked`    | card 需要人類介入。                                 |
+
+`closed` 與 `blocked` 位於主要流程之外。`blocked` 是唯一需要人類的狀態。
+其餘的事 agent 都能做：規劃、建置、驗證與關閉。card 不再需要時，人類隨時都能關閉它，即使它正被 agent 持有；持有它的 agent 也能關閉它。
+兩種情況都以 comment 說明原因。
+只有人類能解除 `blocked`，因此 agent 絕不會硬闖它無法解決的問題。
+
+### 認領 card
+
+Agent **認領**一張 card 來持有它。認領不會改變 card 的狀態：card 留在原本的狀態，
+並顯示一個標籤：「由 `<agent>` 於 `<time>` 認領」。標籤上的 agent 就是這張 card 的**持有者**。
+
+| 狀態                                             | 認領                                         |
+| ------------------------------------------------ | -------------------------------------------- |
+| `initial`、`planning`、`processing`、`verifying` | 沒有人持有時，任何 agent 都能認領這張 card。 |
+| `blocked`、`merged`、`closed`                    | card 不帶有認領。                            |
+
+一張 card 只有一個持有者。只有持有者能將 card 移到另一個狀態，並在上面留下工作 comment。
+例外是人類關閉 card 或將它移出 `blocked`，以及 merge 檢查將它移到 `merged`，
+或在已通過的 card 始終沒有落地時移到 `blocked`。
+目前一次只有一個 agent 工作；認領讓之後的 session 能接手 agent 中途留下的 card。
+
+## 運作方式
+
+- **人類在網頁看板上建立 card。** 撰寫 subject、summary 與 acceptance criteria，排列待辦清單，並即時看著 card 推進。
+- **Agent 透過 CardOut skill 與 MCP 建立並處理 card。** Skill 為 Claude Code 等 agent 提供工作流程；
+  MCP 則讓它能直接存取 card。
+- **在 prompt 中把想法變成 card。** 與 agent 討論一個想法，它就會替你建立 card，甚至一整組巢狀 card：
+  一個 epic 與底下的 story 和 task，每張都附上 summary 與 acceptance criteria。
+- **專注於一張 card，底下的巢狀 card 也一併完成。** 讓 agent 專注於某個 epic 或 story，它會依優先順序處理底下的每一張 card。
+- **每張 card 都在獨立的 sub-agent 中執行。** Skill 將每張 card 交給一個全新、context 乾淨的 sub-agent，
+  讓各張 card 的工作互不干擾。
+- **Git 是 `merged` 的唯一事實來源。** 當帶有 card 鍵值作為 commit trailer 的 commit 進入預設分支，
+  該 card 即為 merged。有兩個狀態例外：`closed` 的 card 不會再被處理，`blocked` 的 card 則等待人類。
+  Skill 會在你的本機儲存庫中確認這一點；伺服器從不接觸你的程式碼。
+- **`.cardout.yaml` 保存各儲存庫的規則。** 它存放在儲存庫中，生效的規則是最新預設分支上的那一份。
+  在網頁介面上修改的規則會先保持待套用：skill 將它寫入並 commit，
+  等這個 commit 進入預設分支後，看板才會顯示為已套用。
+- **Card 可匯出為 CSV**，隨時放進試算表或其他工具使用。
+
+## 架構概覽
+
+```text
+┌─────────────┐  prompts ┌───────────────┐
+│    Human    │ ───────> │     Agent     │
+└──────┬──────┘          │ (Claude Code) │
+       │                 └───────┬───────┘
+       │ files cards             │ runs
+       ▼                         ▼
+┌─────────────┐          ┌───────────────┐  reads & commits  ┌────────────┐
+│  Web board  │          │ CardOut skill │ <───────────────> │  Git repo  │
+└──────┬──────┘          └───────┬───────┘                   └────────────┘
+       │                         │ calls
+       │                         ▼
+       │                 ┌───────────────┐
+       │                 │      MCP      │
+       │                 └───────┬───────┘
+       │                         │
+       ▼                         ▼
+┌─────────────────────────────────────────┐
+│             CardOut server              │
+│           (single Go binary)            │
+└────────────────────┬────────────────────┘
+                     │ stores
+                     ▼
+┌─────────────────────────────────────────┐
+│                Database                 │
+│  (SQLite default, PostgreSQL optional)  │
+└─────────────────────────────────────────┘
+```
+
+CardOut 伺服器是單一 Go 執行檔，同時提供網頁看板與 MCP 端點。
+它預設將 card 儲存在 SQLite，也可依需求改用 PostgreSQL。
+人類透過網頁看板連到伺服器；agent 則透過 skill 與 MCP 連到伺服器。
+Skill 是唯一與 git 互動的部分：它從 commit trailer 讀取 `merged`，並 commit `.cardout.yaml`。
+伺服器完全不需要存取你的儲存庫，因此 CardOut 適用於任何 git 儲存庫，無論公開或私有。
+
+## 模式
+
+CardOut 以 standalone（單機）模式執行：在你自己的電腦上，資料留在本機、保持私密。
+這是為 agent 建立待辦清單最快的方式。共用的 service 模式已列入規劃，見[接下來](#接下來)。
+
+## 接下來
+
+| 功能                       | 說明                                                                           |
+| -------------------------- | ------------------------------------------------------------------------------ |
+| **Service 模式**           | CardOut 作為共用伺服器執行，讓整個團隊與其 agent 共用同一個看板。              |
+| **Service 模式的存取控制** | 共用同一台 CardOut 伺服器的團隊，可以控管誰能檢視與變更哪些內容。              |
+| **自動執行**（Auto-run）   | 交給 agent 一個完整目標，例如「修正所有 bug」，它就會逐一處理所有符合的 card。 |
+| **平行 agent**             | 多個 agent 同時處理不同的 card。                                               |
+
+## 延伸閱讀
+
+| 文件                                   | 內容                                                  |
+| -------------------------------------- | ----------------------------------------------------- |
+| [Card](docs/cards.zh-TW.md)            | Card 的鍵值、類型、欄位與排序。                       |
+| [生命週期](docs/lifecycle.zh-TW.md)    | 狀態、轉換、認領、處理期限與 merge。                  |
+| [Agent](docs/agents.zh-TW.md)          | Agent 如何建立、認領並處理 card。                     |
+| [儲存庫規則](docs/repo-rules.zh-TW.md) | 各儲存庫的規則，以及它們如何生效。                    |
+| [模式](docs/modes.zh-TW.md)            | Standalone 模式、git 留在哪裡，以及 card 存放在哪裡。 |
+
+## DDD（Dream-Driven Development）
+
+功能由作者的夢想與需求驅動——僅此而已。
