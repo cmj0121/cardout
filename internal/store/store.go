@@ -14,15 +14,16 @@ type Actor struct {
 type Event struct {
 	At    string `json:"at"`
 	Actor Actor  `json:"actor"`
-	Kind  string `json:"kind"` // created | reorder | comment | close | status | edit
+	Kind  string `json:"kind"` // created | reorder | comment | close | status | edit | pick | release | renew | fail | pass | block | merge | rules
 	Text  string `json:"text"`
 	From  string `json:"from,omitempty"`
 	To    string `json:"to,omitempty"`
 }
 
 type Pick struct {
-	At    string `json:"at"`
-	Agent string `json:"agent"`
+	At         string `json:"at"` // when picked
+	Agent      string `json:"agent"`
+	LeaseUntil string `json:"leaseUntil"` // last holder action + handle time
 }
 
 type Repo struct {
@@ -48,6 +49,17 @@ type Card struct {
 	CreatedAt string   `json:"createdAt"`
 	UpdatedAt string   `json:"updatedAt"`
 	Activity  []Event  `json:"activity"` // never nil; ordered by insertion (seq)
+
+	PassedAt       *string `json:"passedAt"` // null until card_pass
+	VerifyFailures int     `json:"verifyFailures"`
+	MergeChecks    int     `json:"mergeChecks"`
+	MergeDueAt     *string `json:"mergeDueAt"` // null unless passed
+}
+
+type NewTree struct {
+	Type, Subject, Summary string
+	AC                     []string
+	Children               []NewTree
 }
 
 type Node struct {
@@ -124,6 +136,16 @@ type Store interface {
 	Comment(ctx context.Context, key, text string, by Actor) (Card, error)
 	CloseCard(ctx context.Context, key, text string, by Actor) (Card, error)
 	Unblock(ctx context.Context, key, to, text string, by Actor) (Card, error)
+	GetRules(ctx context.Context, repo string) (Rules, error)
+	SyncRules(ctx context.Context, text []byte, by Actor) (Repo, Rules, error)                         // parses (D6)
+	CreateTree(ctx context.Context, repo string, parent *string, root NewTree, by Actor) (Node, error) // one tx, appended at bottom in depth-first order
+	PickCard(ctx context.Context, key string, by Actor) (Card, error)
+	ReleaseCard(ctx context.Context, key, text string, by Actor) (Card, error)
+	RenewCard(ctx context.Context, key string, by Actor) (Card, error)
+	SetStatus(ctx context.Context, key, to, text string, by Actor) (Card, error) // holder status move
+	FailVerify(ctx context.Context, key, text string, by Actor) (Card, error)
+	PassCard(ctx context.Context, key, text string, by Actor) (Card, error)
+	BlockCard(ctx context.Context, key, text string, by Actor) (Card, error)
 	Close() error
 }
 
@@ -135,4 +157,5 @@ const (
 	MaxACItems   = 100
 	MaxACItem    = 1000
 	MaxEventText = 20000 // comment, close and unblock reasons
+	MaxAgentName = 100   // empty -> Invalid
 )
