@@ -75,8 +75,15 @@ export function emptyCopy(status, filtered) {
 
 export const menuLabel = (card) => `Card actions for ${card.key}`;
 
-// Merged starts collapsed; the choice lasts for this page session.
+// Merged's card list starts folded on the wide board; the choice lasts for this page session.
 let mergedOpen = false;
+
+export const foldable = (status, single) => status === "merged" && !single;
+
+export function foldHint(count) {
+  if (count === 0) return "No cards";
+  return `${count} ${count === 1 ? "card" : "cards"} hidden`;
+}
 
 // Narrow screens show one column; the pick lasts for this page session.
 export const NARROW = "(max-width: 40rem)";
@@ -370,7 +377,7 @@ function columnPicker(cards, onPick) {
 function pile(status, cards, { onAdd, onClear, single }) {
   const id = `pile-${status}`;
   const stackId = `stack-${status}`;
-  const collapsible = status === "merged" && !single;
+  const collapsible = foldable(status, single);
   const stack = h(
     "ol",
     { class: "stack", id: stackId, "aria-labelledby": id },
@@ -393,6 +400,8 @@ function pile(status, cards, { onAdd, onClear, single }) {
         "Add card",
       ),
   ].filter(Boolean);
+  const hint =
+    collapsible && h("p", { class: "fold-hint" }, foldHint(cards.length));
   const count = h("span", { class: "count" }, cards.length);
   const panel = h(
     "section",
@@ -419,14 +428,15 @@ function pile(status, cards, { onAdd, onClear, single }) {
           )
         : [h("span", { id }, LABELS[status]), count],
     ),
+    hint,
     body,
   );
   function setOpen(open) {
     mergedOpen = open;
-    panel.classList.toggle("collapsed", !open);
     panel
       .querySelector(".pile-toggle")
       .setAttribute("aria-expanded", String(open));
+    hint.hidden = open;
     for (const el of body) el.hidden = !open;
   }
   if (collapsible) setOpen(mergedOpen);

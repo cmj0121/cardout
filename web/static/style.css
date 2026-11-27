@@ -611,7 +611,7 @@ body:has(.board) #app,
   color: var(--landed);
 }
 
-.pile-merged .pile-title {
+.pile-title:has(.pile-toggle) {
   padding: 0.35rem 0.4rem 0.25rem;
 }
 
@@ -641,8 +641,18 @@ body:has(.board) #app,
   transition: rotate 160ms ease;
 }
 
+.pile-toggle[aria-expanded="false"] .icon {
+  rotate: 0deg;
+}
+
 .pile-name {
   flex: 1;
+}
+
+.fold-hint {
+  margin: 0 0.85rem 0.7rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
 }
 
 /* Narrow screens: one column at a time, picked from a segmented row. */
@@ -727,32 +737,6 @@ body:has(.board) #app,
 
 .board-single .pile.is-current {
   display: flex;
-}
-
-.pile.collapsed {
-  width: 3rem;
-  min-height: 9rem;
-}
-
-.pile.collapsed .pile-title {
-  flex: 1;
-  padding: 0.35rem;
-}
-
-.pile.collapsed .pile-toggle {
-  flex-direction: column;
-  align-self: stretch;
-  gap: 0.6rem;
-  padding: 0.5rem 0;
-}
-
-.pile.collapsed .pile-toggle .icon {
-  rotate: 0deg;
-}
-
-.pile.collapsed .pile-name {
-  flex: none;
-  writing-mode: vertical-rl;
 }
 
 .pile [hidden] {
