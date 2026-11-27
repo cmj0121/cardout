@@ -157,6 +157,19 @@ a backlog. A shared service mode is planned; see [What's next](#whats-next).
 | **Auto-run**        | Hand the agent a whole goal, such as "fix all bugs", and it works through every matching card. |
 | **Parallel agents** | Several agents work separate cards at the same time.                                           |
 
+## Build from source
+
+The `cardout` CLI is an early placeholder: today it only prints its version and logs a start-up line.
+
+```sh
+make build              # builds bin/cardout
+bin/cardout --version   # cardout 0.1.0 (<commit>)
+bin/cardout -v          # -v / --verbose enables debug logging
+```
+
+`make run` runs it without building, `make test` runs pre-commit, `gofmt`, `go vet` and `go test`, and `make clean`
+removes `bin/`. A plain `go build` skips the version injection and reports `dev (unknown)`.
+
 ## Learn more
 
 | Document                               | What it covers                                                |

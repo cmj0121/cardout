@@ -155,6 +155,19 @@ CardOut 以 standalone（單機）模式執行：在你自己的電腦上，資�
 | **自動執行**（Auto-run）   | 交給 agent 一個完整目標，例如「修正所有 bug」，它就會逐一處理所有符合的 card。 |
 | **平行 agent**             | 多個 agent 同時處理不同的 card。                                               |
 
+## 從原始碼建置
+
+`cardout` CLI 目前只是早期的佔位版本：只會印出版本，並記錄一行啟動訊息。
+
+```sh
+make build              # 建置 bin/cardout
+bin/cardout --version   # cardout 0.1.0 (<commit>)
+bin/cardout -v          # -v / --verbose 開啟 debug 日誌
+```
+
+`make run` 不需建置即可執行；`make test` 會執行 pre-commit、`gofmt`、`go vet` 與 `go test`；`make clean`
+會移除 `bin/`。直接 `go build` 不會注入版本資訊，因此會顯示 `dev (unknown)`。
+
 ## 延伸閱讀
 
 | 文件                                   | 內容                                                  |
