@@ -50,6 +50,40 @@ const ICONS = {
       return ["line", { x1: x(4.5), y1: y(4.5), x2: x(6.5), y2: y(6.5) }];
     }),
   ],
+  // The logo in miniature: a card drawn off the deck, tilted, its live dot pulsing.
+  picked: [
+    [
+      "path",
+      {
+        class: "pick-deck",
+        d: "M2.5 6H5.4L3.9 10.65L9 12.3V13.5A1.5 1.5 0 0 1 7.5 15H2.5A1.5 1.5 0 0 1 1 13.5V7.5A1.5 1.5 0 0 1 2.5 6Z",
+        fill: "currentColor",
+        stroke: "none",
+      },
+    ],
+    [
+      "rect",
+      {
+        x: 7,
+        y: 2,
+        width: 7,
+        height: 9,
+        rx: 1.25,
+        transform: "rotate(18 10.5 6.5)",
+      },
+    ],
+    ...["pick-pulse", "pick-dot"].map((cls) => [
+      "circle",
+      {
+        class: cls,
+        cx: 10.5,
+        cy: 6.5,
+        r: 1.6,
+        fill: "currentColor",
+        stroke: "none",
+      },
+    ]),
+  ],
   gear: [
     ["circle", { cx: 8, cy: 8, r: 4.25 }],
     ["circle", { cx: 8, cy: 8, r: 1.6 }],

@@ -1051,6 +1051,40 @@ body:has(.board) #app,
   color: var(--card-back);
 }
 
+.icon-picked .pick-pulse {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.pick-badge .pick-pulse,
+.pick-label .pick-pulse {
+  animation: pick-pulse 2.4s ease-out infinite;
+}
+
+@keyframes pick-pulse {
+  0% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(2);
+  }
+}
+
+.card-foot .pick-mark {
+  display: inline-flex;
+  margin-left: auto;
+  color: var(--card-back);
+}
+
+.pick-mark .icon {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+
 .card-key {
   font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
@@ -1135,10 +1169,17 @@ body:has(.board) #app,
 }
 
 .pick-label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
   margin: 0;
   font-size: 0.8125rem;
   color: var(--card-back);
   font-weight: 600;
+}
+
+.pick-label .icon {
+  flex: none;
 }
 
 .board-card.lifting {
@@ -1983,6 +2024,11 @@ a.button {
   .card-modal[open],
   .card-modal::backdrop,
   .confirm {
+    animation: none;
+  }
+
+  .pick-badge .pick-pulse,
+  .pick-label .pick-pulse {
     animation: none;
   }
 

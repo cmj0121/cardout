@@ -1,6 +1,6 @@
 import { clear, h, icon } from "../dom.js";
 import { canClose, unblockTargets } from "../rules.js";
-import { LABELS, boardHash, pickLabel, typeMark } from "./board.js";
+import { LABELS, boardHash, pickLabel, pickTip, typeMark } from "./board.js";
 import { openCreate, sentence } from "./create.js";
 
 const VERBS = {
@@ -147,7 +147,23 @@ function miniCard(card) {
     { class: `mini-card status-${card.status}${card.pick ? " picked" : ""}` },
     h("span", { class: "card-key" }, card.key),
     h("a", { class: "card-subject", href: `#/card/${card.key}` }, card.subject),
-    h("span", { class: "card-foot" }, typeMark(card.type), status(card.status)),
+    h(
+      "span",
+      { class: "card-foot" },
+      typeMark(card.type),
+      card.pick &&
+        h(
+          "span",
+          {
+            class: "pick-mark",
+            role: "img",
+            "aria-label": pickTip(card.pick),
+            title: pickTip(card.pick),
+          },
+          icon("picked"),
+        ),
+      status(card.status),
+    ),
   );
 }
 
@@ -347,6 +363,7 @@ function content(card, ancestors, tree, ctx, m) {
         h(
           "p",
           { class: "pick-label" },
+          icon("picked"),
           h("time", { datetime: card.pick.at }, pickLabel(card.pick)),
         ),
       fields(card),

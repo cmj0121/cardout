@@ -236,10 +236,10 @@ function pickBadge(card) {
       class: "pick-badge",
       tabindex: "0",
       role: "img",
-      "aria-label": "Working",
+      "aria-label": "Picked",
       "aria-describedby": id,
     },
-    icon("working"),
+    icon("picked"),
     h(
       "span",
       { class: "pick-tip", role: "tooltip", id },
