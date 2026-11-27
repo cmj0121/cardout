@@ -1,0 +1,351 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/rs/zerolog"
+
+	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/web"
+)
+
+const (
+	repoA = "3F9A1B2C"
+	repoB = "A7C04E91"
+)
+
+func ka(id int) string { return "CO-" + repoA + "-" + strconv.Itoa(id) }
+
+func openStoreAt(t *testing.T, path string) store.Store {
+	t.Helper()
+	st, err := store.OpenSQLite(context.Background(), path)
+	if err != nil {
+		t.Fatalf("OpenSQLite: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return st
+}
+
+func openStore(t *testing.T) store.Store {
+	t.Helper()
+	return openStoreAt(t, filepath.Join(t.TempDir(), "cardout.db"))
+}
+
+type apiEnv struct {
+	h    http.Handler
+	path string
+}
+
+func newAPI(t *testing.T) *apiEnv {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "cardout.db")
+	return &apiEnv{h: New(zerolog.Nop(), web.Assets(), openStoreAt(t, path)), path: path}
+}
+
+func (e *apiEnv) do(t *testing.T, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	e.h.ServeHTTP(rec, req)
+	return rec
+}
+
+// ok sends a request, requires status want and decodes the body into T.
+func ok[T any](t *testing.T, e *apiEnv, method, path, body string, want int) T {
+	t.Helper()
+	rec := e.do(t, method, path, body)
+	if rec.Code != want {
+		t.Fatalf("%s %s = %d %s, want %d", method, path, rec.Code, rec.Body.String(), want)
+	}
+	var v T
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatalf("decode %s %s: %v (%s)", method, path, err, rec.Body.String())
+	}
+	return v
+}
+
+var statusOf = map[string]int{
+	"invalid":    http.StatusBadRequest,
+	"cross_repo": http.StatusBadRequest,
+	"not_found":  http.StatusNotFound,
+	"forbidden":  http.StatusConflict,
+	"conflict":   http.StatusConflict,
+	"internal":   http.StatusInternalServerError,
+}
+
+// assertError checks the D3 error shape and status for code and returns the message.
+func assertError(t *testing.T, rec *httptest.ResponseRecorder, code string) string {
+	t.Helper()
+	if rec.Code != statusOf[code] {
+		t.Errorf("status = %d, want %d for %s (body %s)", rec.Code, statusOf[code], code, rec.Body.String())
+	}
+	var got struct {
+		Error struct{ Code, Message string } `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.Error.Code != code || got.Error.Message == "" {
+		t.Errorf("body = %s, want error code %q with a message", rec.Body.String(), code)
+	}
+	return got.Error.Message
+}
+
+func (e *apiEnv) fail(t *testing.T, method, path, body, code string) {
+	t.Helper()
+	assertError(t, e.do(t, method, path, body), code)
+}
+
+func (e *apiEnv) setStatus(t *testing.T, key, status string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", e.path+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("UPDATE cards SET status=? WHERE key=?", status, key); err != nil {
+		t.Fatalf("set status: %v", err)
+	}
+}
+
+func (e *apiEnv) seed(t *testing.T) {
+	t.Helper()
+	ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"hash":"`+repoA+`","name":"cmj/cardout"}`, 201)
+	ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"hash":"`+repoB+`","name":"cmj/wisdom"}`, 201)
+	ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"epic","subject":"Epic"}`, 201)
+	ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards",
+		`{"type":"task","subject":"Task","summary":"s","ac":["a"],"parent":"`+ka(1)+`"}`, 201)
+	ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"bug","subject":"Bug","place":"top"}`, 201)
+	ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoB+"/cards", `{"type":"task","subject":"Other"}`, 201)
+}
+
+func keys(cards []store.Card) string {
+	var out []string
+	for _, c := range cards {
+		out = append(out, c.Key)
+	}
+	return strings.Join(out, ",")
+}
+
+func TestReposAPI(t *testing.T) {
+	e := newAPI(t)
+	if rec := e.do(t, "GET", "/api/v1/repos", ""); rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != "[]" {
+		t.Fatalf("empty list = %d %s, want 200 []", rec.Code, rec.Body.String())
+	}
+
+	r := ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"hash":"`+repoA+`","name":" cmj/cardout "}`, 201)
+	if r != (store.Repo{Hash: repoA, Name: "cmj/cardout", NextID: 1}) {
+		t.Errorf("created = %+v", r)
+	}
+	gen := ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"name":"gen"}`, 201)
+	if !regexp.MustCompile(`^[0-9A-F]{8}$`).MatchString(gen.Hash) {
+		t.Errorf("generated hash = %q", gen.Hash)
+	}
+	if got := ok[[]store.Repo](t, e, "GET", "/api/v1/repos", "", 200); len(got) != 2 {
+		t.Errorf("list = %+v, want 2 repos", got)
+	}
+
+	tests := []struct{ name, body, code string }{
+		{"duplicate hash", `{"hash":"` + repoA + `","name":"x"}`, "conflict"},
+		{"bad hash", `{"hash":"nope","name":"x"}`, "invalid"},
+		{"blank name", `{"name":"  "}`, "invalid"},
+		{"malformed json", `{"name":`, "invalid"},
+		{"unknown field", `{"name":"x","extra":1}`, "invalid"},
+		{"wrong case field", `{"NAME":"x"}`, "invalid"},
+		{"wrong value type", `{"name":1}`, "invalid"},
+		{"not an object", `["x"]`, "invalid"},
+		{"trailing data", `{"name":"x"} {}`, "invalid"},
+		{"empty body", ``, "invalid"},
+		{"too large", `{"name":"` + strings.Repeat("x", maxBody) + `"}`, "invalid"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) { e.fail(t, "POST", "/api/v1/repos", tt.body, tt.code) })
+	}
+}
+
+func TestCardsListAndCounts(t *testing.T) {
+	e := newAPI(t)
+	e.seed(t)
+	base := "/api/v1/repos/" + repoA
+
+	if got := keys(ok[[]store.Card](t, e, "GET", base+"/cards", "", 200)); got != ka(3)+","+ka(1)+","+ka(2) {
+		t.Errorf("rank order = %s", got)
+	}
+	if got := keys(ok[[]store.Card](t, e, "GET", base+"/cards?type=task&type=bug&status=initial", "", 200)); got != ka(3)+","+ka(2) {
+		t.Errorf("filtered = %s", got)
+	}
+	if got := ok[map[string]int](t, e, "GET", base+"/counts", "", 200); got["initial"] != 3 {
+		t.Errorf("counts = %v, want initial 3", got)
+	}
+
+	e.fail(t, "GET", base+"/cards?status=nope", "", "invalid")
+	e.fail(t, "GET", "/api/v1/repos/00000000/cards", "", "invalid")
+	e.fail(t, "GET", "/api/v1/repos/00000000/counts", "", "invalid")
+}
+
+func TestCreateCardAPI(t *testing.T) {
+	e := newAPI(t)
+	e.seed(t)
+	c := ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"story","subject":"S","parent":"`+ka(1)+`"}`, 201)
+	if c.Key != ka(4) || c.Parent == nil || *c.Parent != ka(1) || c.Activity[0].Actor != actor {
+		t.Errorf("created = %+v", c)
+	}
+
+	url := "/api/v1/repos/" + repoA + "/cards"
+	tests := []struct{ name, body, code string }{
+		{"bad type", `{"type":"nope","subject":"x"}`, "invalid"},
+		{"no subject", `{"type":"task"}`, "invalid"},
+		{"cross repo parent", `{"type":"task","subject":"x","parent":"CO-` + repoB + `-1"}`, "cross_repo"},
+		{"missing parent", `{"type":"task","subject":"x","parent":"CO-` + repoA + `-99"}`, "not_found"},
+		{"unknown field", `{"type":"task","subject":"x","status":"merged"}`, "invalid"},
+		{"malformed json", `{"type":`, "invalid"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) { e.fail(t, "POST", url, tt.body, tt.code) })
+	}
+	e.fail(t, "POST", "/api/v1/repos/00000000/cards", `{"type":"task","subject":"x"}`, "invalid")
+}
+
+func TestCardReadAPI(t *testing.T) {
+	e := newAPI(t)
+	e.seed(t)
+	if c := ok[store.Card](t, e, "GET", "/api/v1/cards/"+ka(2), "", 200); c.Subject != "Task" || c.AC[0] != "a" {
+		t.Errorf("card = %+v", c)
+	}
+	if got := keys(ok[[]store.Card](t, e, "GET", "/api/v1/cards/"+ka(2)+"/ancestors", "", 200)); got != ka(1) {
+		t.Errorf("ancestors = %s", got)
+	}
+	n := ok[store.Node](t, e, "GET", "/api/v1/cards/"+ka(1)+"/tree", "", 200)
+	if n.Card.Key != ka(1) || len(n.Children) != 1 || n.Children[0].Card.Key != ka(2) {
+		t.Errorf("tree = %+v", n)
+	}
+	for _, p := range []string{"", "/ancestors", "/tree"} {
+		e.fail(t, "GET", "/api/v1/cards/CO-"+repoA+"-99"+p, "", "not_found")
+	}
+	e.fail(t, "GET", "/api/v1/nope", "", "not_found")
+	e.fail(t, "DELETE", "/api/v1/cards/"+ka(1), "", "not_found")
+}
+
+func TestPatchCardAPI(t *testing.T) {
+	e := newAPI(t)
+	e.seed(t)
+	url := "/api/v1/cards/" + ka(2)
+
+	c := ok[store.Card](t, e, "PATCH", url, `{"subject":"New","ac":["x","y"],"parent":null}`, 200)
+	if c.Subject != "New" || len(c.AC) != 2 || c.Parent != nil {
+		t.Errorf("patched = %+v", c)
+	}
+	edits := 0
+	for _, ev := range c.Activity {
+		if ev.Kind == "edit" {
+			edits++
+		}
+	}
+	if edits != 3 {
+		t.Errorf("edit events = %d, want 3", edits)
+	}
+	if c := ok[store.Card](t, e, "PATCH", url, `{"parent":"`+ka(1)+`"}`, 200); c.Parent == nil || *c.Parent != ka(1) {
+		t.Errorf("reparented = %+v", c)
+	}
+	if c := ok[store.Card](t, e, "PATCH", url, `{}`, 200); len(c.Activity) != 5 {
+		t.Errorf("no-op patch activity = %d, want 5", len(c.Activity))
+	}
+
+	tests := []struct{ name, key, body, code string }{
+		{"missing card", "CO-" + repoA + "-99", `{"subject":"x"}`, "not_found"},
+		{"unknown field", ka(2), `{"status":"merged"}`, "invalid"},
+		{"null subject", ka(2), `{"subject":null}`, "invalid"},
+		{"wrong case field", ka(2), `{"Subject":"x"}`, "invalid"},
+		{"wrong type", ka(2), `{"ac":"x"}`, "invalid"},
+		{"malformed json", ka(2), `{"subject":`, "invalid"},
+		{"not an object", ka(2), `[]`, "invalid"},
+		{"bad type", ka(2), `{"type":"nope"}`, "invalid"},
+		{"cycle", ka(1), `{"parent":"` + ka(2) + `"}`, "invalid"},
+		{"cross repo", ka(2), `{"parent":"CO-` + repoB + `-1"}`, "cross_repo"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) { e.fail(t, "PATCH", "/api/v1/cards/"+tt.key, tt.body, tt.code) })
+	}
+
+	ok[store.Card](t, e, "POST", "/api/v1/cards/"+ka(3)+"/close", `{"text":"done"}`, 200)
+	e.fail(t, "PATCH", "/api/v1/cards/"+ka(3), `{"subject":"x"}`, "forbidden")
+}
+
+func TestMoveAPI(t *testing.T) {
+	e := newAPI(t)
+	e.seed(t)
+	url := "/api/v1/cards/" + ka(2) + "/move"
+	if got := keys(ok[[]store.Card](t, e, "POST", url, `{"before":"`+ka(3)+`"}`, 200)); got != ka(2)+","+ka(3)+","+ka(1) {
+		t.Errorf("after move = %s", got)
+	}
+	tests := []struct{ name, key, body, code string }{
+		{"self", ka(2), `{"after":"` + ka(2) + `"}`, "invalid"},
+		{"both", ka(2), `{"before":"` + ka(1) + `","after":"` + ka(3) + `"}`, "invalid"},
+		{"neither", ka(2), `{}`, "invalid"},
+		{"cross repo", ka(2), `{"before":"CO-` + repoB + `-1"}`, "cross_repo"},
+		{"missing card", "CO-" + repoA + "-99", `{"before":"` + ka(1) + `"}`, "not_found"},
+		{"unknown field", ka(2), `{"top":true}`, "invalid"},
+		{"wrong case field", ka(2), `{"Before":"` + ka(1) + `"}`, "invalid"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) { e.fail(t, "POST", "/api/v1/cards/"+tt.key+"/move", tt.body, tt.code) })
+	}
+}
+
+func TestCommentCloseUnblockAPI(t *testing.T) {
+	e := newAPI(t)
+	e.seed(t)
+	card := func(id int, op string) string { return "/api/v1/cards/" + ka(id) + "/" + op }
+
+	c := ok[store.Card](t, e, "POST", card(1, "comments"), `{"text":"hi"}`, 200)
+	if last := c.Activity[len(c.Activity)-1]; last.Kind != "comment" || last.Text != "hi" || last.Actor != actor {
+		t.Errorf("comment event = %+v", last)
+	}
+	e.fail(t, "POST", card(1, "comments"), `{"text":" "}`, "invalid")
+	e.fail(t, "POST", "/api/v1/cards/CO-"+repoA+"-99/comments", `{"text":"x"}`, "not_found")
+	e.fail(t, "POST", card(1, "comments"), `{"body":"x"}`, "invalid")
+
+	e.setStatus(t, ka(2), "verifying")
+	if c := ok[store.Card](t, e, "POST", card(2, "close"), `{"text":"no longer needed"}`, 200); c.Status != "closed" {
+		t.Errorf("closed status = %s", c.Status)
+	}
+	e.fail(t, "POST", card(2, "close"), `{"text":"again"}`, "forbidden")
+	e.fail(t, "POST", card(3, "close"), `{"text":""}`, "invalid")
+	e.fail(t, "POST", "/api/v1/cards/CO-"+repoA+"-99/close", `{"text":"x"}`, "not_found")
+
+	e.fail(t, "POST", card(3, "unblock"), `{"to":"planning","text":"x"}`, "forbidden")
+	e.setStatus(t, ka(3), "blocked")
+	e.fail(t, "POST", card(3, "unblock"), `{"to":"merged","text":"x"}`, "invalid")
+	if c := ok[store.Card](t, e, "POST", card(3, "unblock"), `{"to":"planning","text":"answered"}`, 200); c.Status != "planning" {
+		t.Errorf("unblocked status = %s", c.Status)
+	}
+	e.fail(t, "POST", "/api/v1/cards/CO-"+repoA+"-99/unblock", `{"to":"planning","text":"x"}`, "not_found")
+}
+
+type brokenStore struct{ store.Store }
+
+func (brokenStore) ListRepos(context.Context) ([]store.Repo, error) {
+	return nil, errors.New("disk on fire")
+}
+
+func TestInternalErrorHidden(t *testing.T) {
+	var buf bytes.Buffer
+	h := New(zerolog.New(&buf), web.Assets(), brokenStore{})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/repos", nil))
+	if msg := assertError(t, rec, "internal"); msg != "internal error" {
+		t.Errorf("message = %q, want internal error", msg)
+	}
+	if !strings.Contains(buf.String(), "disk on fire") {
+		t.Errorf("log = %s, want the real error", buf.String())
+	}
+}

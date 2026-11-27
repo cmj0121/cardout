@@ -21,7 +21,7 @@ import (
 
 func serve(t *testing.T, path string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
-	return serveWith(t, zerolog.Nop(), New(zerolog.Nop(), web.Assets()), path, headers)
+	return serveWith(t, zerolog.Nop(), New(zerolog.Nop(), web.Assets(), openStore(t)), path, headers)
 }
 
 func serveWith(t *testing.T, logger zerolog.Logger, next http.Handler, path string, headers map[string]string) *httptest.ResponseRecorder {
@@ -89,10 +89,7 @@ func TestUnknownAPIReturnsJSON404(t *testing.T) {
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", rec.Code)
 	}
-	var got map[string]string
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got["error"] != "not found" {
-		t.Errorf("body = %q, want {\"error\":\"not found\"}", rec.Body.String())
-	}
+	assertError(t, rec, "not_found")
 }
 
 func TestGuard(t *testing.T) {
@@ -282,8 +279,8 @@ func logLines(t *testing.T, buf *bytes.Buffer) []logLine {
 	return lines
 }
 
-func panicky(logger zerolog.Logger) http.Handler {
-	h := New(logger, web.Assets())
+func panicky(t *testing.T, logger zerolog.Logger) http.Handler {
+	h := New(logger, web.Assets(), openStore(t))
 	h.(*gin.Engine).GET("/api/panic", func(*gin.Context) { panic("boom") })
 	return h
 }
@@ -301,7 +298,7 @@ func TestRequestLogLevels(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var buf bytes.Buffer
 			logger := zerolog.New(&buf).Level(zerolog.DebugLevel)
-			serveWith(t, logger, panicky(logger), tt.path, nil)
+			serveWith(t, logger, panicky(t, logger), tt.path, nil)
 			lines := logLines(t, &buf)
 			last := lines[len(lines)-1]
 			if last.Message != "request" || last.Level != tt.level || last.Status != tt.status {
@@ -314,13 +311,12 @@ func TestRequestLogLevels(t *testing.T) {
 func TestPanicRecovery(t *testing.T) {
 	var buf bytes.Buffer
 	logger := zerolog.New(&buf).Level(zerolog.DebugLevel)
-	rec := serveWith(t, logger, panicky(logger), "/api/panic", nil)
+	rec := serveWith(t, logger, panicky(t, logger), "/api/panic", nil)
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500", rec.Code)
 	}
-	var got map[string]string
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got["error"] != "internal error" {
-		t.Errorf("body = %q, want {\"error\":\"internal error\"}", rec.Body.String())
+	if msg := assertError(t, rec, "internal"); msg != "internal error" {
+		t.Errorf("message = %q, want internal error", msg)
 	}
 	lines := logLines(t, &buf)
 	if len(lines) != 2 || lines[0].Message != "panic recovered" || lines[0].Level != "error" ||
