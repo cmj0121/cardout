@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/alecthomas/kong"
@@ -34,6 +35,15 @@ func (c *ServeCmd) Run(logger zerolog.Logger) error {
 		return err
 	}
 	defer st.Close()
+	abs, err := filepath.Abs(c.DB)
+	if err != nil {
+		return err
+	}
+	schema, err := st.SchemaVersion(ctx)
+	if err != nil {
+		return err
+	}
+	logger.Info().Str("db", abs).Int64("schema", schema).Msg("database ready")
 	return server.Run(ctx, c.Listen, server.New(logger, web.Assets(), st), logger)
 }
 

@@ -126,3 +126,13 @@ type Store interface {
 	Unblock(ctx context.Context, key, to, text string, by Actor) (Card, error)
 	Close() error
 }
+
+// Text limits, in runes after trimming surrounding whitespace.
+const (
+	MaxRepoName  = 200
+	MaxSubject   = 200
+	MaxSummary   = 20000
+	MaxACItems   = 100
+	MaxACItem    = 1000
+	MaxEventText = 20000 // comment, close and unblock reasons
+)

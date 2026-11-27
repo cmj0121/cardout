@@ -11,10 +11,12 @@ import (
 	"fmt"
 	"io/fs"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/pressly/goose/v3"
 	_ "modernc.org/sqlite"
@@ -33,8 +35,9 @@ var hashPattern = regexp.MustCompile(`^[0-9A-F]{8}$`)
 
 // SQLite is the Store backed by a single SQLite file.
 type SQLite struct {
-	db  *sql.DB
-	now func() time.Time
+	db         *sql.DB
+	migrations *goose.Provider
+	now        func() time.Time
 }
 
 var _ Store = (*SQLite)(nil)
@@ -47,7 +50,11 @@ func WithClock(now func() time.Time) Option {
 }
 
 // OpenSQLite opens the database at path, applies the pragmas and migrates it.
+// A missing file is created 0600; SQLite gives its -wal and -shm files the same mode.
 func OpenSQLite(ctx context.Context, path string, opts ...Option) (*SQLite, error) {
+	if err := createPrivate(path); err != nil {
+		return nil, err
+	}
 	dsn := (&url.URL{Scheme: "file", Opaque: (&url.URL{Path: path}).EscapedPath(), RawQuery: pragmas}).String()
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -68,11 +75,28 @@ func OpenSQLite(ctx context.Context, path string, opts ...Option) (*SQLite, erro
 		db.Close()
 		return nil, fmt.Errorf("migrate %s: %w", path, err)
 	}
-	s := &SQLite{db: db, now: time.Now}
+	s := &SQLite{db: db, migrations: p, now: time.Now}
 	for _, opt := range opts {
 		opt(s)
 	}
 	return s, nil
+}
+
+// createPrivate creates path with mode 0600 unless it already exists.
+func createPrivate(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("create %s: %w", path, err)
+	}
+	return f.Close()
+}
+
+// SchemaVersion returns the latest applied migration version.
+func (s *SQLite) SchemaVersion(ctx context.Context) (int64, error) {
+	return s.migrations.GetDBVersion(ctx)
 }
 
 func (s *SQLite) Close() error { return s.db.Close() }
@@ -87,12 +111,33 @@ func fail(code Code, format string, args ...any) error {
 	return &Error{Code: code, Message: fmt.Sprintf(format, args...)}
 }
 
-func requireText(text, what string) (string, error) {
+// requireText trims text and rejects it when empty or longer than max runes.
+func requireText(text, what string, max int) (string, error) {
 	t := strings.TrimSpace(text)
 	if t == "" {
 		return "", fail(Invalid, "%s is required", what)
 	}
-	return t, nil
+	return t, maxRunes(t, what, max)
+}
+
+// maxRunes rejects text whose trimmed form is longer than max runes.
+func maxRunes(text, what string, max int) error {
+	if n := utf8.RuneCountInString(strings.TrimSpace(text)); n > max {
+		return fail(Invalid, "%s is %d characters, the limit is %d", what, n, max)
+	}
+	return nil
+}
+
+func checkAC(ac []string) error {
+	if len(ac) > MaxACItems {
+		return fail(Invalid, "ac has %d items, the limit is %d", len(ac), MaxACItems)
+	}
+	for i, item := range ac {
+		if err := maxRunes(item, fmt.Sprintf("ac item %d", i+1), MaxACItem); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *SQLite) stamp() string { return s.now().UTC().Format(timeLayout) }
@@ -139,7 +184,7 @@ func (s *SQLite) CreateRepo(ctx context.Context, in NewRepo) (Repo, error) {
 	if !hashPattern.MatchString(hash) {
 		return Repo{}, fail(Invalid, "bad repository hash %s", hash)
 	}
-	name, err := requireText(in.Name, "name")
+	name, err := requireText(in.Name, "name", MaxRepoName)
 	if err != nil {
 		return Repo{}, err
 	}
@@ -259,13 +304,17 @@ func (s *SQLite) Tree(ctx context.Context, key string) (Node, error) {
 	if err != nil {
 		return Node{}, err
 	}
+	children := make(map[string][]Card)
+	for _, c := range cards {
+		if c.Parent != nil {
+			children[*c.Parent] = append(children[*c.Parent], c)
+		}
+	}
 	var build func(Card) Node
 	build = func(c Card) Node {
-		n := Node{Card: c, Children: []Node{}}
-		for _, child := range cards {
-			if child.Parent != nil && *child.Parent == c.Key {
-				n.Children = append(n.Children, build(child))
-			}
+		n := Node{Card: c, Children: make([]Node, 0, len(children[c.Key]))}
+		for _, child := range children[c.Key] {
+			n.Children = append(n.Children, build(child))
 		}
 		return n
 	}
@@ -293,8 +342,14 @@ func (s *SQLite) CreateCard(ctx context.Context, in NewCard, by Actor) (Card, er
 		if place != "top" && place != "bottom" {
 			return fail(Invalid, "bad place %s", place)
 		}
-		subject, err := requireText(in.Subject, "subject")
+		subject, err := requireText(in.Subject, "subject", MaxSubject)
 		if err != nil {
+			return err
+		}
+		if err := maxRunes(in.Summary, "summary", MaxSummary); err != nil {
+			return err
+		}
+		if err := checkAC(in.AC); err != nil {
 			return err
 		}
 		if in.Parent != nil {
@@ -359,7 +414,7 @@ func (s *SQLite) UpdateCard(ctx context.Context, key string, p CardPatch, by Act
 		var changed []string
 		next := c
 		if p.Subject != nil {
-			subject, err := requireText(*p.Subject, "subject")
+			subject, err := requireText(*p.Subject, "subject", MaxSubject)
 			if err != nil {
 				return err
 			}
@@ -368,12 +423,20 @@ func (s *SQLite) UpdateCard(ctx context.Context, key string, p CardPatch, by Act
 				changed = append(changed, "subject")
 			}
 		}
+		if p.Summary != nil {
+			if err := maxRunes(*p.Summary, "summary", MaxSummary); err != nil {
+				return err
+			}
+		}
 		if p.Summary != nil && *p.Summary != c.Summary {
 			next.Summary = *p.Summary
 			changed = append(changed, "summary")
 		}
 		if p.AC != nil {
 			ac := *p.AC
+			if err := checkAC(ac); err != nil {
+				return err
+			}
 			if ac == nil {
 				ac = []string{}
 			}
@@ -510,7 +573,7 @@ func (s *SQLite) Comment(ctx context.Context, key, text string, by Actor) (Card,
 		if _, err := mustFind(ctx, tx, key); err != nil {
 			return err
 		}
-		body, err := requireText(text, "comment")
+		body, err := requireText(text, "comment", MaxEventText)
 		if err != nil {
 			return err
 		}
@@ -533,7 +596,7 @@ func (s *SQLite) CloseCard(ctx context.Context, key, text string, by Actor) (Car
 		if c.Status == "merged" || c.Status == "closed" {
 			return fail(Forbidden, "cannot close a %s card", c.Status)
 		}
-		reason, err := requireText(text, "reason")
+		reason, err := requireText(text, "reason", MaxEventText)
 		if err != nil {
 			return err
 		}
@@ -558,7 +621,7 @@ func (s *SQLite) Unblock(ctx context.Context, key, to, text string, by Actor) (C
 		if !slices.Contains(Statuses, to) || to == "merged" || to == "blocked" {
 			return fail(Invalid, "cannot unblock to %s", to)
 		}
-		reason, err := requireText(text, "reason")
+		reason, err := requireText(text, "reason", MaxEventText)
 		if err != nil {
 			return err
 		}
