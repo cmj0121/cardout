@@ -2,6 +2,7 @@
   --bg: #e9ecf2;
   --ink: #1b2233;
   --muted: #5a6478;
+  --faint: #7a8396;
   --card: #ffffff;
   --card-back: #2f4fd8;
   --edge: #c9cfdb;
@@ -14,6 +15,7 @@
     --bg: #131926;
     --ink: #e7eaf2;
     --muted: #98a2b8;
+    --faint: #69728a;
     --card: #222b3d;
     --card-back: #8fa4ff;
     --edge: #343f56;
@@ -114,10 +116,10 @@ h1 {
 }
 
 .tagline {
-  max-width: 32ch;
   margin: 1rem 0 0;
   font-family: var(--serif);
-  font-size: clamp(1.125rem, 3vw, 1.375rem);
+  font-size: clamp(0.8125rem, 4vw, 1.375rem);
+  white-space: nowrap;
   color: var(--muted);
 }
 
@@ -125,7 +127,7 @@ footer {
   padding: 1.5rem 1rem;
   text-align: center;
   font-size: 0.875rem;
-  color: var(--muted);
+  color: var(--faint);
 }
 
 footer p {
