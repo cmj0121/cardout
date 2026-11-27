@@ -37,3 +37,6 @@ Skill 在那裡讀取 git、commit 到 git，與伺服器之間只談 card。
 
 儲存的選擇不會改變 CardOut 的任何行為。Card、狀態、順序與活動紀錄在兩者中完全相同，
 也都能將 card 匯出為 CSV。儲存方式在伺服器啟動時選定。
+
+目前伺服器使用 SQLite：`cardout serve` 將 card 存放在目前目錄下的 `cardout.db`，
+或以 `--db` 指定的檔案，並在首次啟動時建立該檔案。

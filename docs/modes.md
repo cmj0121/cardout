@@ -36,3 +36,6 @@ The server keeps cards in a database, and you choose which one:
 
 The choice of storage changes nothing about how CardOut behaves. Cards, statuses, order and activity logs are the
 same in either one, and cards export to CSV from both. Storage is chosen when the server starts.
+
+Today the server uses SQLite: `cardout serve` keeps cards in `cardout.db` in the current directory, or in the
+file you give with `--db`, and creates the file on first start.
