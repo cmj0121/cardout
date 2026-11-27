@@ -1,25 +1,42 @@
 package main
 
 import (
+	"context"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/alecthomas/kong"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/server"
 	"github.com/cmj0121/cardout/internal/version"
+	"github.com/cmj0121/cardout/web"
 )
 
 type CLI struct {
 	Version kong.VersionFlag `help:"Print version information and exit."`
 	Verbose int              `short:"v" type:"counter" help:"Increase log verbosity (-v for debug)."`
+	Serve   ServeCmd         `cmd:"" help:"Run the CardOut web server (standalone, loopback only)."`
+}
+
+type ServeCmd struct {
+	Listen string `default:"127.0.0.1:8080" help:"Loopback address to listen on."`
+}
+
+func (c *ServeCmd) Run(logger zerolog.Logger) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return server.Run(ctx, c.Listen, server.New(logger, web.Assets()), logger)
 }
 
 func main() {
 	var cli CLI
-	kong.Parse(&cli,
+	ctx := kong.Parse(&cli,
 		kong.Name("cardout"),
 		kong.Description("CardOut command-line tool."),
 		kong.Vars{"version": "cardout " + version.String()},
+		kong.UsageOnError(),
 	)
 
 	level := zerolog.InfoLevel
@@ -31,6 +48,9 @@ func main() {
 
 	logger.Debug().Int("verbose", cli.Verbose).Msg("debug logging enabled")
 	logger.Info().Msgf("cardout %s started", version.String())
+
+	ctx.Bind(logger)
+	ctx.FatalIfErrorf(ctx.Run())
 }
 
 func isTTY(f *os.File) bool {

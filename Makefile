@@ -22,7 +22,7 @@ test:				# run test
 	go test ./...
 
 run:				# run in the local environment
-	go run -ldflags "$(LDFLAGS)" ./cmd/cardout
+	go run -ldflags "$(LDFLAGS)" ./cmd/cardout serve
 
 build:				# build the binary/library
 	go build -ldflags "$(LDFLAGS)" -o bin/cardout ./cmd/cardout
