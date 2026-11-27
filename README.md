@@ -1,6 +1,172 @@
 # CardOut
 
-> Humans deal the cards. Agents check them out.
+English | [繁體中文](README.zh-TW.md)
 
-Cardout is a self-hosted task tracker for humans and AI agents working together.
-Agents read tasks as Markdown, humans see a live kanban board, and a shared database keeps everyone in sync.
+> Humans deal the cards. Agents pick them out.
+
+## What is CardOut
+
+CardOut is a self-hosted task tracker built for humans and AI coding agents working side by side.
+Humans plan and prioritize work on a live web board. Agents pick up that work, carry it through
+planning, implementation and verification, and land it in git.
+
+Every piece of work in CardOut is a **card**: one tracked item (an issue), identified by a key such as
+`CO-3F9A1B2C-42` (`CO-<REPO-HASH>-<ID>`), so one server can track cards across many repositories. Humans file and
+order cards, on the board or by asking an agent; an agent picks a card to work on it.
+
+## Core concepts
+
+### Cards and types
+
+Each card has one of four types, forming a simple hierarchy:
+
+| Type      | Meaning                                   |
+| --------- | ----------------------------------------- |
+| **Epic**  | A large goal that groups related stories. |
+| **Story** | A user-facing slice of an epic.           |
+| **Task**  | A concrete piece of work.                 |
+| **Bug**   | Something to fix.                         |
+
+Cards nest under a parent card, so an epic breaks down into stories, and stories into tasks and bugs.
+The board filters cards by type.
+
+### Card fields
+
+| Field                   | Meaning                              |
+| ----------------------- | ------------------------------------ |
+| **Subject**             | A one-line title.                    |
+| **Type**                | Epic, story, task or bug.            |
+| **Summary**             | What the work is and why it matters. |
+| **Acceptance criteria** | How everyone knows the card is done. |
+
+Each card also keeps its branch or pull request link and an activity log of everything that happened to it.
+
+### Priority by ordering
+
+There are no priority labels. A card's position in the list is its priority: drag a card up and it gets
+worked sooner. Humans set the order; agents follow it.
+
+### Lifecycle
+
+A card moves through a clear set of statuses:
+
+```text
+initial → planning → processing → verifying → merged
+```
+
+| Status       | Meaning                                                                           |
+| ------------ | --------------------------------------------------------------------------------- |
+| `initial`    | Filed and waiting.                                                                |
+| `planning`   | The holder is shaping the approach.                                               |
+| `processing` | The work is being built.                                                          |
+| `verifying`  | The result is being checked against the acceptance criteria and repository rules. |
+| `merged`     | The work is on the default branch.                                                |
+| `closed`     | The card is finished without being merged (dropped or no longer needed).          |
+| `blocked`    | The card needs a human.                                                           |
+
+Two statuses sit outside the main flow: `closed` and `blocked`. `blocked` is the only status that needs a human.
+Everything else an agent can do: plan, build, verify and close. A human can close a card at any time, even while
+an agent holds it, when it is no longer needed; the agent holding a card can close it too. Either way, a comment
+says why. Only a human can clear `blocked`, so an agent never talks its way
+past a problem it cannot solve.
+
+### Picking a card
+
+An agent **picks** a card to hold it. Picking does not change the card's status: the card stays where it is and
+shows a label, "picked at `<time>` by `<agent>`". The agent named on the label is the card's **holder**.
+
+| Status                                           | Pick                                              |
+| ------------------------------------------------ | ------------------------------------------------- |
+| `initial`, `planning`, `processing`, `verifying` | Any agent can pick the card when nobody holds it. |
+| `blocked`, `merged`, `closed`                    | The card carries no pick.                         |
+
+One card has one holder. Only the holder moves the card to another status and leaves work comments on it. The
+exceptions are a human closing a card or moving it out of `blocked`, and the merge check moving it to `merged`, or
+to `blocked` when a passed card never lands. For now one agent works at a time; picking lets a later session take
+over a card that an agent left behind.
+
+## How it works
+
+- **Humans file cards on the web board.** They write the subject, summary and acceptance criteria, order the
+  backlog, and watch cards move in real time.
+- **Agents file and work cards through the CardOut skill and MCP.** The skill gives an agent such as Claude Code
+  the workflow; MCP gives it direct access to the cards.
+- **Ideas become cards in the prompt.** Discuss an idea with the agent and it files the card for you, or a whole
+  tree of nested cards: an epic with its stories and tasks, each with a summary and acceptance criteria.
+- **Focus on one card, and its nested cards follow.** Point the agent at an epic or story and it works through
+  every card beneath it, in priority order.
+- **Each card runs in its own sub-agent.** The skill hands every card to a fresh sub-agent with a clean context,
+  so one card's work never bleeds into the next.
+- **Git is the single source of truth for `merged`.** When a commit carrying the card's key as a commit trailer
+  reaches the default branch, the card is merged. Two statuses are the exception: a `closed` card is never handled
+  again, and a `blocked` card waits for a human. The skill checks this in your local repository; the server never
+  touches your code.
+- **`.cardout.yaml` holds the per-repo rules.** It lives in the repository, and the rules in force are the ones
+  on the latest default branch. A rule changed in the web UI stays pending: the skill writes and commits it, and
+  the board shows it as applied once that commit is on the default branch.
+- **Cards export to CSV** whenever you want them in a spreadsheet or another tool.
+
+## Architecture overview
+
+```text
+┌─────────────┐  prompts ┌───────────────┐
+│    Human    │ ───────> │     Agent     │
+└──────┬──────┘          │ (Claude Code) │
+       │                 └───────┬───────┘
+       │ files cards             │ runs
+       ▼                         ▼
+┌─────────────┐          ┌───────────────┐  reads & commits  ┌────────────┐
+│  Web board  │          │ CardOut skill │ <───────────────> │  Git repo  │
+└──────┬──────┘          └───────┬───────┘                   └────────────┘
+       │                         │ calls
+       │                         ▼
+       │                 ┌───────────────┐
+       │                 │      MCP      │
+       │                 └───────┬───────┘
+       │                         │
+       ▼                         ▼
+┌─────────────────────────────────────────┐
+│             CardOut server              │
+│           (single Go binary)            │
+└────────────────────┬────────────────────┘
+                     │ stores
+                     ▼
+┌─────────────────────────────────────────┐
+│                Database                 │
+│  (SQLite default, PostgreSQL optional)  │
+└─────────────────────────────────────────┘
+```
+
+The CardOut server is a single Go binary that serves both the web board and the MCP endpoint.
+It stores cards in SQLite by default, or in PostgreSQL when you prefer.
+Humans reach the server through the web board; agents reach it through the skill and MCP.
+The skill is the only part that talks to git: it reads `merged` from commit trailers and commits `.cardout.yaml`.
+The server never needs access to your repository, so CardOut works with any git repo, public or private.
+
+## Modes
+
+CardOut runs in standalone mode: on your own machine, local and private. It is the quickest way to give your agents
+a backlog. A shared service mode is planned; see [What's next](#whats-next).
+
+## What's next
+
+| Capability          | Description                                                                                    |
+| ------------------- | ---------------------------------------------------------------------------------------------- |
+| **Service mode**    | CardOut runs as a shared server, so a whole team and its agents work from one board.           |
+| **Access control**  | Teams sharing one CardOut server in service mode control who sees and changes what.            |
+| **Auto-run**        | Hand the agent a whole goal, such as "fix all bugs", and it works through every matching card. |
+| **Parallel agents** | Several agents work separate cards at the same time.                                           |
+
+## Learn more
+
+| Document                               | What it covers                                                |
+| -------------------------------------- | ------------------------------------------------------------- |
+| [Cards](docs/cards.md)                 | Card keys, types, fields and ordering.                        |
+| [Lifecycle](docs/lifecycle.md)         | Statuses, transitions, picking, handle time and merging.      |
+| [Agents](docs/agents.md)               | How an agent files, picks and works cards.                    |
+| [Repository rules](docs/repo-rules.md) | The per-repository rules and how they come into force.        |
+| [Modes](docs/modes.md)                 | Standalone mode, where git stays, and where cards are stored. |
+
+## DDD (Dream-Driven Development)
+
+Features are driven by what the author dreams of and needs — nothing more.

@@ -1,0 +1,110 @@
+# Cards
+
+English | [繁體中文](cards.zh-TW.md)
+
+A **card** is the unit of work in CardOut. Everything a human asks for and everything an agent does is tracked on
+a card.
+
+## Keys
+
+Every card has a key of the form `CO-<REPO-HASH>-<ID>`, such as `CO-3F9A1B2C-42`:
+
+| Part          | Meaning                                                                |
+| ------------- | ---------------------------------------------------------------------- |
+| `CO`          | Marks the key as a CardOut card.                                       |
+| `<REPO-HASH>` | 8 hexadecimal characters that identify the repository the card is for. |
+| `<ID>`        | The card's number within that repository.                              |
+
+One CardOut server can track cards for many repositories. The repository hash keeps their keys apart, so
+`CO-3F9A1B2C-42` and `CO-B71C04DE-42` are two different cards, and a key copied into another repository's prompt
+or commit still points at the right card. The repository hash is chosen once, when the repository is set up for
+CardOut, and kept in its [repository rules](repo-rules.md), so it stays the same when the repository is renamed
+or moved.
+
+The key is how humans and agents refer to a card everywhere: on the board, in a prompt, and in git history. A
+commit that delivers a card carries its key, which is how CardOut knows the work has landed (see
+[Lifecycle](lifecycle.md)).
+
+A key never changes and is never reused, so a reference to `CO-3F9A1B2C-42` always means the same card.
+
+## Types and hierarchy
+
+Each card has one of four types:
+
+| Type      | Use it for                                                 | Typical children |
+| --------- | ---------------------------------------------------------- | ---------------- |
+| **Epic**  | A large goal that takes many pieces of work to reach.      | Stories          |
+| **Story** | A slice of an epic that someone can see or use.            | Tasks and bugs   |
+| **Task**  | One concrete piece of work an agent can finish on its own. | —                |
+| **Bug**   | Something that behaves wrongly and needs fixing.           | —                |
+
+Cards nest under a parent, so a goal breaks down step by step:
+
+```text
+CO-3F9A1B2C-1   Epic   Offline mode
+├── CO-3F9A1B2C-2   Story  Read cards without a connection
+│   ├── CO-3F9A1B2C-3   Task   Cache the board locally
+│   └── CO-3F9A1B2C-4   Bug    Stale cache after reconnect
+└── CO-3F9A1B2C-5   Story  Queue changes while offline
+    └── CO-3F9A1B2C-6   Task   Replay queued changes on reconnect
+```
+
+The tree is what lets an agent work a whole goal: point it at `CO-3F9A1B2C-1`, and it works through every card
+beneath it.
+
+## Fields
+
+| Field                   | What it holds                           | Written well when                               |
+| ----------------------- | --------------------------------------- | ----------------------------------------------- |
+| **Subject**             | A one-line title.                       | It reads clearly in a list, without opening it. |
+| **Type**                | Epic, story, task or bug.               | It matches the size of the work.                |
+| **Summary**             | What the work is and why it matters.    | Someone new to the card understands the intent. |
+| **Acceptance criteria** | The conditions that make the card done. | Each one can be checked with a clear yes or no. |
+
+Acceptance criteria are what the work on a card is checked against in `verifying`, by the holder, with humans
+taking part through review comments. That check is the normal path before the work lands. A repository can require
+acceptance criteria, so that a card without them goes to a human before any work starts (see
+[Repository rules](repo-rules.md)).
+
+Alongside its fields, every card keeps:
+
+| Record           | What it shows                                                        |
+| ---------------- | -------------------------------------------------------------------- |
+| **Branch or PR** | Where the work for the card lives while it is being built.           |
+| **Activity log** | Every change to the card: who filed it, each status, each note left. |
+
+The activity log is the card's story. Anyone can open a card and see how it got to where it is.
+
+## Filing cards
+
+Cards can be filed in two ways, and both produce the same kind of card:
+
+| Way             | How it works                                                                                    |
+| --------------- | ----------------------------------------------------------------------------------------------- |
+| **Web board**   | A human writes the card directly, choosing its type, parent and place in the list.              |
+| **In a prompt** | A human discusses an idea with an agent, and the agent files the card, or a whole tree of them. |
+
+When an agent files cards from a prompt, it writes the summary and acceptance criteria for each one, so every card
+is ready to be worked.
+
+## Priority by ordering
+
+CardOut has no priority labels. The order of the list is the priority: a card higher in the list is worked
+before a card lower down.
+
+- **Siblings are ordered among themselves.** The stories of an epic have their own order, and so do the tasks of
+  a story.
+- **Humans set the order.** Dragging a card up on the board moves it ahead of the cards below it.
+- **Agents follow the order.** When an agent works a tree, it takes the cards in the order humans gave them.
+
+One ordered list leaves no room for two cards that are both "highest priority". Something is always first.
+
+## Finding cards
+
+The board filters cards by type, so you can look at only the epics for the big picture, or only the bugs for
+what needs fixing. Within a filter, cards keep their order.
+
+## Exporting cards
+
+Cards export to CSV at any time, with their fields, status and parent. The file opens in any spreadsheet and
+imports into other tools.

@@ -1,15 +1,16 @@
 #<type>(scope): <subject>
 
-	What happen
+    What happened
 
 [TICKET]
 
 # <type> must be one of the following:
 #
 #    feat       new feature
+#    fix        bug fix
 #    docs       documentation only changes
 #    test       unit test or testing code
-#    perf       performance tunning or improves
+#    perf       performance tuning or improvement
 #    build      change the build system or CI/CD flow
 #    style      change the coding style or UI theme
-#    refactor   code change not affect performance and functionality
+#    refactor   code change that does not affect performance or functionality
