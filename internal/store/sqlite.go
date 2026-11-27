@@ -256,24 +256,98 @@ func (s *SQLite) Counts(ctx context.Context, repo string) (map[string]int, error
 	if err := mustRepo(ctx, s.db, repo); err != nil {
 		return nil, err
 	}
+	status, err := effective(ctx, s.db, repo)
+	if err != nil {
+		return nil, err
+	}
 	out := make(map[string]int, len(Statuses))
 	for _, st := range Statuses {
 		out[st] = 0
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT status, count(*) FROM cards WHERE repo = ? GROUP BY status", repo)
+	for _, st := range status {
+		out[st]++
+	}
+	return out, nil
+}
+
+// effective returns the status of every card in repo, an epic's or story's derived
+// from its children (D4) unless it is stored as closed.
+func effective(ctx context.Context, q querier, repo string) (map[string]string, error) {
+	rows, err := q.QueryContext(ctx, "SELECT key, type, status, parent FROM cards WHERE repo = ?", repo)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	type row struct{ typ, status string }
+	cards := map[string]row{}
+	children := map[string][]string{}
 	for rows.Next() {
-		var st string
-		var n int
-		if err := rows.Scan(&st, &n); err != nil {
+		var key string
+		var r row
+		var parent sql.NullString
+		if err := rows.Scan(&key, &r.typ, &r.status, &parent); err != nil {
 			return nil, err
 		}
-		out[st] = n
+		cards[key] = r
+		if parent.Valid {
+			children[parent.String] = append(children[parent.String], key)
+		}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(cards))
+	var status func(key string) string
+	status = func(key string) string {
+		if st, ok := out[key]; ok {
+			return st
+		}
+		r := cards[key]
+		st := r.status
+		if (r.typ == "epic" || r.typ == "story") && st != "closed" {
+			kids := make([]string, len(children[key]))
+			for i, k := range children[key] {
+				kids[i] = status(k)
+			}
+			st = derive(kids)
+		}
+		out[key] = st
+		return st
+	}
+	for key := range cards {
+		status(key)
+	}
+	return out, nil
+}
+
+// derive is an epic's or story's status from its children's statuses (D4).
+func derive(children []string) string {
+	if len(children) == 0 {
+		return "initial"
+	}
+	done, merged, started := true, false, false
+	for _, st := range children {
+		done = done && (st == "merged" || st == "closed")
+		merged = merged || st == "merged"
+		started = started || st != "initial"
+	}
+	switch {
+	case done && merged:
+		return "merged"
+	case done:
+		return "closed"
+	case started:
+		return "processing"
+	}
+	return "initial"
+}
+
+// closedParent rejects filing a card under a parent stored as closed.
+func closedParent(p Card) error {
+	if p.Status == "closed" && !p.Derived {
+		return fail(Forbidden, "parent %s is closed", p.Key)
+	}
+	return nil
 }
 
 func (s *SQLite) GetCard(ctx context.Context, key string) (Card, error) {
@@ -376,6 +450,9 @@ func (s *SQLite) insertCard(ctx context.Context, tx *sql.Tx, in NewCard, by Acto
 		}
 		if p.Repo != in.Repo {
 			return "", fail(CrossRepo, "parent must be in the same repository")
+		}
+		if err := closedParent(p); err != nil {
+			return "", err
 		}
 	}
 	order, err := rankedKeys(ctx, tx, in.Repo)
@@ -513,6 +590,9 @@ func (s *SQLite) checkParent(ctx context.Context, q querier, c Card, parent stri
 	}
 	if p.Repo != c.Repo {
 		return fail(CrossRepo, "parent must be in the same repository")
+	}
+	if err := closedParent(p); err != nil {
+		return err
 	}
 	for p.Parent != nil {
 		if *p.Parent == c.Key {
@@ -979,6 +1059,116 @@ func (s *SQLite) BlockCard(ctx context.Context, key, text string, by Actor) (Car
 	})
 }
 
+func (s *SQLite) MergeDue(ctx context.Context, repo string) ([]Card, []string, error) {
+	if err := mustRepo(ctx, s.db, repo); err != nil {
+		return nil, nil, err
+	}
+	due, err := s.loadCards(ctx, s.db,
+		"repo = ? AND type IN ('task', 'bug') AND status = 'verifying' AND passed_at IS NOT NULL AND merge_due_at <= ?",
+		repo, s.stamp())
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, err := s.db.QueryContext(ctx,
+		"SELECT key FROM cards WHERE repo = ? AND type IN ('task', 'bug') AND status IN ('initial', 'planning', 'processing', 'verifying') ORDER BY rank, id",
+		repo)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	open := []string{}
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return nil, nil, err
+		}
+		open = append(open, k)
+	}
+	return due, open, rows.Err()
+}
+
+func (s *SQLite) MergeReport(ctx context.Context, repo string, landed, checked []string, by Actor) (MergeResult, error) {
+	by, err := agentActor(by)
+	if err != nil {
+		return MergeResult{}, err
+	}
+	res := MergeResult{Merged: []string{}, Counted: []string{}, Blocked: []string{}, Skipped: []string{}}
+	err = s.write(ctx, func(tx *sql.Tx) error {
+		if err := mustRepo(ctx, tx, repo); err != nil {
+			return err
+		}
+		r, err := s.rules(ctx, tx, repo)
+		if err != nil {
+			return err
+		}
+		// load returns the repo's task or bug with key, or ok false when there is none.
+		load := func(key string) (Card, bool, error) {
+			c, err := s.writable(ctx, tx, key)
+			if CodeOf(err) == NotFound {
+				return c, false, nil
+			}
+			if err != nil {
+				return c, false, err
+			}
+			return c, c.Repo == repo && (c.Type == "task" || c.Type == "bug"), nil
+		}
+		for _, key := range landed {
+			c, ok, err := load(key)
+			if err != nil {
+				return err
+			}
+			if !ok || !slices.Contains(Statuses[:4], c.Status) {
+				res.Skipped = append(res.Skipped, key)
+				continue
+			}
+			if _, err := s.setStatus(ctx, tx, c, "merged", "merge", "Landed on "+r.DefaultBranch, by, dropPick); err != nil {
+				return err
+			}
+			res.Merged = append(res.Merged, key)
+		}
+		for _, key := range checked {
+			if slices.Contains(landed, key) {
+				continue
+			}
+			c, ok, err := load(key)
+			if err != nil {
+				return err
+			}
+			now := s.now().UTC()
+			at := now.Format(timeLayout)
+			if ok {
+				ok = c.Status == "verifying" && c.PassedAt != nil && c.MergeDueAt != nil && *c.MergeDueAt <= at
+			}
+			if !ok {
+				res.Skipped = append(res.Skipped, key)
+				continue
+			}
+			n := c.MergeChecks + 1
+			if n >= r.MergeLimit {
+				text := fmt.Sprintf("Not landed after %d merge checks", n)
+				if _, err := s.setStatus(ctx, tx, c, "blocked", "block", text, by, dropPick+fmt.Sprintf(", merge_checks = %d", n)); err != nil {
+					return err
+				}
+				res.Blocked = append(res.Blocked, key)
+				continue
+			}
+			next := now.Add(time.Duration(r.MergeInterval) * time.Minute).Format(timeLayout)
+			if _, err := tx.ExecContext(ctx, "UPDATE cards SET updated_at = ?, merge_checks = ?, merge_due_at = ? WHERE key = ?", at, n, next, key); err != nil {
+				return err
+			}
+			if err := logEvent(ctx, tx, key, at, by, "merge", fmt.Sprintf("Not landed (check %d of %d)", n, r.MergeLimit), "", ""); err != nil {
+				return err
+			}
+			res.Counted = append(res.Counted, key)
+		}
+		return nil
+	})
+	if err != nil {
+		return MergeResult{}, err
+	}
+	return res, nil
+}
+
 // touch logs one event and sets the card's updated_at to its time.
 func (s *SQLite) touch(ctx context.Context, tx *sql.Tx, key string, by Actor, kind, text, from, to string) error {
 	at := s.stamp()
@@ -1043,15 +1233,29 @@ func (s *SQLite) ranked(ctx context.Context, q querier, repo string) ([]Card, er
 	return s.loadCards(ctx, q, "repo = ?", repo)
 }
 
-// loadCards returns the cards matching where in rank order, each with its activity.
+// loadCards returns the cards matching where in rank order, each with its activity
+// and an epic's or story's derived status.
 func (s *SQLite) loadCards(ctx context.Context, q querier, where string, args ...any) ([]Card, error) {
 	cards, err := s.scanCards(ctx, q, "SELECT "+cardCols+" FROM cards WHERE "+where+" ORDER BY rank, id", args...)
 	if err != nil {
 		return nil, err
 	}
+	statuses := map[string]map[string]string{}
 	index := make(map[string]int, len(cards))
-	for i, c := range cards {
+	for i := range cards {
+		c := &cards[i]
 		index[c.Key] = i
+		if (c.Type != "epic" && c.Type != "story") || c.Status == "closed" {
+			continue
+		}
+		m, ok := statuses[c.Repo]
+		if !ok {
+			if m, err = effective(ctx, q, c.Repo); err != nil {
+				return nil, err
+			}
+			statuses[c.Repo] = m
+		}
+		c.Status, c.Derived = m[c.Key], true
 	}
 	rows, err := q.QueryContext(ctx,
 		"SELECT card, at, actor_kind, actor_name, kind, text, from_status, to_status FROM activity WHERE card IN (SELECT key FROM cards WHERE "+where+") ORDER BY seq",

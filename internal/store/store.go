@@ -54,12 +54,20 @@ type Card struct {
 	VerifyFailures int     `json:"verifyFailures"`
 	MergeChecks    int     `json:"mergeChecks"`
 	MergeDueAt     *string `json:"mergeDueAt"` // null unless passed
+	Derived        bool    `json:"derived"`    // true for epic/story status (D4)
 }
 
 type NewTree struct {
 	Type, Subject, Summary string
 	AC                     []string
 	Children               []NewTree
+}
+
+type MergeResult struct {
+	Merged  []string `json:"merged"`  // landed → merged
+	Counted []string `json:"counted"` // not landed, count+1, next due set
+	Blocked []string `json:"blocked"` // count reached the limit
+	Skipped []string `json:"skipped"` // closed, blocked, merged, unknown, not due, epic/story
 }
 
 type Node struct {
@@ -146,6 +154,8 @@ type Store interface {
 	FailVerify(ctx context.Context, key, text string, by Actor) (Card, error)
 	PassCard(ctx context.Context, key, text string, by Actor) (Card, error)
 	BlockCard(ctx context.Context, key, text string, by Actor) (Card, error)
+	MergeDue(ctx context.Context, repo string) (due []Card, open []string, err error)
+	MergeReport(ctx context.Context, repo string, landed, checked []string, by Actor) (MergeResult, error)
 	Close() error
 }
 
