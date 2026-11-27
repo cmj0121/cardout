@@ -44,6 +44,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store) http.Handler {
 
 	registerAPI(r, logger, st)
 	registerSkill(r, logger)
+	r.Any("/mcp", gin.WrapH(newMCP(st, logger)))
 
 	files := http.FileServerFS(assets)
 	r.NoRoute(func(c *gin.Context) {
@@ -79,6 +80,9 @@ func Run(ctx context.Context, listen string, h http.Handler, logger zerolog.Logg
 	}
 
 	srv := newHTTPServer(securityHeaders(guard))
+	srv.BaseContext = func(net.Listener) context.Context {
+		return context.WithValue(context.Background(), stopKey{}, ctx)
+	}
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
