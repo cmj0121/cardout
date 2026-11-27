@@ -1,10 +1,13 @@
 import { clear, h } from "../dom.js";
+import { SIDE_STATUSES } from "../store.js";
 import {
   LABELS,
   boardHash,
   cardFace,
-  pickRepo,
+  parseBoardQuery,
   repoPicker,
+  sideCounts,
+  sideHash,
   sideLinks,
 } from "./board.js";
 
@@ -20,11 +23,14 @@ export function render(root, { store, route, go }) {
   async function draw() {
     const t = ++turn;
     const repos = await store.listRepos();
-    const repo = pickRepo(route.query, repos);
-    const [cards, counts] = await Promise.all([
-      store.listCards({ repo, status }),
-      store.counts({ repo }),
-    ]);
+    const f = parseBoardQuery(route.query, repos);
+    const type = f.type.length ? f.type : undefined;
+    const side = await store.listCards({
+      repo: f.repo,
+      status: SIDE_STATUSES,
+      type,
+    });
+    const cards = side.filter((c) => c.status === status);
     if (t !== turn) return;
 
     clear(root);
@@ -32,12 +38,12 @@ export function render(root, { store, route, go }) {
       h(
         "div",
         { class: "toolbar" },
-        h("a", { class: "back-link", href: boardHash({ repo }) }, "Board"),
-        repoPicker(repos, repo, (next) =>
-          go(`#/status/${status}?repo=${next}`),
+        h("a", { class: "back-link", href: boardHash(f) }, "Board"),
+        repoPicker(repos, f.repo, (repo) =>
+          go(sideHash(status, { ...f, repo })),
         ),
         h("span", { class: "spacer" }),
-        sideLinks(counts, repo, status),
+        sideLinks(sideCounts(side), f, status),
       ),
       h(
         "main",

@@ -71,14 +71,44 @@ const ICONS = {
     "circle",
     { cx, cy: 8, r: 1.35, fill: "currentColor", stroke: "none" },
   ]),
+  chevron: [["path", { d: "M6 4l4 4-4 4" }]],
+  tray: [
+    ["path", { d: "M2.5 9.5l2-6h7l2 6v3h-11z" }],
+    ["path", { d: "M2.5 9.5h3l1 1.5h3l1-1.5h3" }],
+  ],
+  plan: [
+    ["rect", { x: 3.5, y: 3, width: 9, height: 11, rx: 1.5 }],
+    ["path", { d: "M6 2.5h4M6 7h4M6 10h2.5" }],
+  ],
+  check: [
+    ["circle", { cx: 8, cy: 8, r: 5.75 }],
+    ["path", { d: "M5.5 8.2l1.8 1.8 3.3-3.6" }],
+  ],
+  merge: [
+    ["circle", { cx: 5, cy: 3.5, r: 1.5 }],
+    ["circle", { cx: 5, cy: 12.5, r: 1.5 }],
+    ["circle", { cx: 11, cy: 8, r: 1.5 }],
+    ["path", { d: "M5 5v6M5 5c0 3 2.5 3 4.5 3" }],
+  ],
+};
+
+// Larger spot illustrations (64x48); parts carry classes so CSS colours them.
+const ART = {
+  "no-match": [
+    ["rect", { class: "art-back", x: 6, y: 12, width: 34, height: 24, rx: 3 }],
+    ["rect", { class: "art-card", x: 13, y: 18, width: 34, height: 24, rx: 3 }],
+    ["path", { class: "art-line", d: "M19 26h17M19 32h11" }],
+    ["path", { class: "art-funnel", d: "M40 5h19l-7.5 9v9l-4 2.5v-11.5z" }],
+  ],
+};
+
+const make = (tag, attrs) => {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  return el;
 };
 
 export function icon(name) {
-  const make = (tag, attrs) => {
-    const el = document.createElementNS(SVG_NS, tag);
-    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
-    return el;
-  };
   const root = make("svg", {
     class: `icon icon-${name}`,
     viewBox: "0 0 16 16",
@@ -92,5 +122,21 @@ export function icon(name) {
     focusable: "false",
   });
   root.append(...ICONS[name].map(([tag, attrs]) => make(tag, attrs)));
+  return root;
+}
+
+export function illustration(name) {
+  const root = make("svg", {
+    class: `art art-${name}`,
+    viewBox: "0 0 64 48",
+    width: 64,
+    height: 48,
+    "stroke-width": 1.5,
+    "stroke-linecap": "round",
+    "stroke-linejoin": "round",
+    "aria-hidden": "true",
+    focusable: "false",
+  });
+  root.append(...ART[name].map(([tag, attrs]) => make(tag, attrs)));
   return root;
 }

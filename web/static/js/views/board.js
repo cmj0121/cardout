@@ -1,4 +1,4 @@
-import { clear, h, icon } from "../dom.js";
+import { clear, h, icon, illustration } from "../dom.js";
 import { enableReorder } from "../dnd.js";
 import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../store.js";
 import { canClose } from "../rules.js";
@@ -41,11 +41,42 @@ export function parseBoardQuery(query, repos) {
 export const settingsHash = (repo) =>
   `#/repo/settings${repo ? `?repo=${encodeURIComponent(repo)}` : ""}`;
 
-export function boardHash({ repo, type = [] }) {
+function query({ repo, type = [] }) {
   const q = new URLSearchParams({ repo });
   if (type.length) q.set("type", type.join(","));
-  return `#/board?${q.toString().replaceAll("%2C", ",")}`;
+  return q.toString().replaceAll("%2C", ",");
 }
+
+export const boardHash = (f) => `#/board?${query(f)}`;
+
+export const sideHash = (status, f) => `#/status/${status}?${query(f)}`;
+
+// Blocked/Closed counts of the cards the current filter shows.
+export function sideCounts(cards) {
+  return Object.fromEntries(
+    SIDE_STATUSES.map((s) => [s, cards.filter((c) => c.status === s).length]),
+  );
+}
+
+const EMPTY = {
+  initial: ["tray", "Agents take the top card"],
+  planning: ["plan", "Nothing being planned"],
+  processing: ["working", "No work in progress"],
+  verifying: ["check", "Nothing waiting for checks"],
+  merged: ["merge", "Landed work shows here"],
+};
+
+// What an empty column says: its own line, or a filter miss.
+export function emptyCopy(status, filtered) {
+  if (filtered) return { art: "no-match", text: "No cards match this filter" };
+  const [mark, text] = EMPTY[status];
+  return { icon: mark, text };
+}
+
+export const menuLabel = (card) => `Card actions for ${card.key}`;
+
+// Merged starts collapsed; the choice lasts for this page session.
+let mergedOpen = false;
 
 // Flip one value of a filter; the last shown value cannot be turned off.
 export function toggleFilter(selected, value, all) {
@@ -85,7 +116,7 @@ export function cardMenu(card, { movable = false, first, last } = {}) {
     { label: "Open", href: href() },
     { label: "Comment", href: href("comment") },
     canClose(card) && { label: "Close", href: href("close") },
-    card.status === "blocked" && { label: "Move to…", href: href("unblock") },
+    card.status === "blocked" && { label: "Unblock…", href: href("unblock") },
     movable && { label: "Move up", move: "up", disabled: first },
     movable && { label: "Move down", move: "down", disabled: last },
   ].filter(Boolean);
@@ -122,7 +153,7 @@ function actionsMenu(card, opts) {
     {
       type: "button",
       class: "tile-menu-button",
-      "aria-label": "Card actions",
+      "aria-label": menuLabel(card),
       "aria-haspopup": "menu",
       "aria-expanded": "false",
       "aria-controls": id,
@@ -226,6 +257,7 @@ export function cardFace(card, { movable = false, first, last } = {}) {
     h(
       "span",
       { class: "tile-foot" },
+      h("span", { class: "tile-key" }, card.key),
       actionsMenu(card, { movable, first, last }),
     ),
   );
@@ -246,7 +278,7 @@ export function repoPicker(repos, current, onPick) {
   );
 }
 
-export function sideLinks(counts, repo, current = null) {
+export function sideLinks(counts, f, current = null) {
   return h(
     "nav",
     { class: "side-links", "aria-label": "Cards off the board" },
@@ -255,7 +287,7 @@ export function sideLinks(counts, repo, current = null) {
         "a",
         {
           class: `side-link side-${s}`,
-          href: `#/status/${s}?repo=${repo}`,
+          href: sideHash(s, f),
           "aria-current": s === current ? "page" : null,
         },
         LABELS[s],
@@ -285,29 +317,40 @@ export function chips(label, all, selected, onToggle, mark) {
   );
 }
 
-function pile(status, cards, onAdd) {
-  const id = `pile-${status}`;
+function emptyState(status, onClear) {
+  const copy = emptyCopy(status, Boolean(onClear));
   return h(
-    "section",
-    { class: `pile pile-${status}`, "aria-labelledby": id },
-    h(
-      "h2",
-      { class: "pile-title", id },
-      LABELS[status],
-      h("span", { class: "count" }, cards.length),
-    ),
-    h(
-      "ol",
-      { class: "stack", "aria-labelledby": id },
-      cards.map((c, i) =>
-        cardFace(c, {
-          movable: true,
-          first: i === 0,
-          last: i === cards.length - 1,
-        }),
+    "div",
+    { class: `empty-state${onClear ? " empty-filtered" : ""}` },
+    copy.art ? illustration(copy.art) : icon(copy.icon),
+    h("p", { class: "empty" }, copy.text),
+    onClear &&
+      h(
+        "button",
+        { type: "button", class: "button clear-filter", onClick: onClear },
+        "Clear filter",
       ),
+  );
+}
+
+function pile(status, cards, { onAdd, onClear }) {
+  const id = `pile-${status}`;
+  const stackId = `stack-${status}`;
+  const collapsible = status === "merged";
+  const stack = h(
+    "ol",
+    { class: "stack", id: stackId, "aria-labelledby": id },
+    cards.map((c, i) =>
+      cardFace(c, {
+        movable: true,
+        first: i === 0,
+        last: i === cards.length - 1,
+      }),
     ),
-    cards.length === 0 && h("p", { class: "empty" }, "No cards here yet"),
+  );
+  const body = [
+    stack,
+    cards.length === 0 && emptyState(status, onClear),
     onAdd &&
       h(
         "button",
@@ -315,7 +358,42 @@ function pile(status, cards, onAdd) {
         h("span", { class: "add-plus", "aria-hidden": "true" }, "+"),
         "Add card",
       ),
+  ].filter(Boolean);
+  const count = h("span", { class: "count" }, cards.length);
+  const panel = h(
+    "section",
+    { class: `pile pile-${status}`, "aria-labelledby": id },
+    h(
+      "h2",
+      { class: "pile-title" },
+      collapsible
+        ? h(
+            "button",
+            {
+              type: "button",
+              class: "pile-toggle",
+              id,
+              "aria-controls": stackId,
+              onClick: () => setOpen(!mergedOpen),
+            },
+            icon("chevron"),
+            h("span", { class: "pile-name" }, LABELS[status]),
+            count,
+          )
+        : [h("span", { id }, LABELS[status]), count],
+    ),
+    body,
   );
+  function setOpen(open) {
+    mergedOpen = open;
+    panel.classList.toggle("collapsed", !open);
+    panel
+      .querySelector(".pile-toggle")
+      .setAttribute("aria-expanded", String(open));
+    for (const el of body) el.hidden = !open;
+  }
+  if (collapsible) setOpen(mergedOpen);
+  return panel;
 }
 
 // After a move, focus returns to the tile's menu button (menu moves) or link (Alt+arrows).
@@ -342,26 +420,21 @@ export function render(root, ctx) {
   function onMove(key, target, button) {
     focus = { key, control: button?.dataset.move ?? null };
     moved = key;
-    store.moveCard(key, target, actor).then(
-      () => toast("Card moved"),
-      (err) => {
-        focus = null;
-        moved = null;
-        toast(err.message, "error");
-      },
-    );
+    store.moveCard(key, target, actor).then(null, (err) => {
+      focus = null;
+      moved = null;
+      toast(err.message, "error");
+    });
   }
 
   async function draw() {
     const t = ++turn;
     const repos = await store.listRepos();
     const f = parseBoardQuery(route.query, repos);
-    const [cards, counts] = await Promise.all([
-      store.listCards({
-        repo: f.repo,
-        type: f.type.length ? f.type : undefined,
-      }),
-      store.counts({ repo: f.repo }),
+    const type = f.type.length ? f.type : undefined;
+    const [cards, side] = await Promise.all([
+      store.listCards({ repo: f.repo, type }),
+      store.listCards({ repo: f.repo, status: SIDE_STATUSES, type }),
     ]);
     if (t !== turn) return;
 
@@ -377,6 +450,7 @@ export function render(root, ctx) {
         },
         { repo: f.repo },
       );
+    const clearFilter = () => go(boardHash({ repo: f.repo }));
     const board = h(
       "main",
       { class: "board" },
@@ -384,7 +458,10 @@ export function render(root, ctx) {
         pile(
           s,
           cards.filter((c) => c.status === s),
-          s === "initial" ? create : null,
+          {
+            onAdd: s === "initial" ? create : null,
+            onClear: f.type.length ? clearFilter : null,
+          },
         ),
       ),
     );
@@ -422,7 +499,7 @@ export function render(root, ctx) {
           typeMark,
         ),
         h("span", { class: "spacer" }),
-        sideLinks(counts, f.repo),
+        sideLinks(sideCounts(side), f),
         h(
           "button",
           { type: "button", class: "button button-primary", onClick: create },
