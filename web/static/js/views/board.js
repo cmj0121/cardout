@@ -1,3 +1,4 @@
+import { csvFilename, downloadCSV, toCSV } from "../csv.js";
 import { clear, h } from "../dom.js";
 import { enableReorder } from "../dnd.js";
 import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../store.js";
@@ -258,6 +259,8 @@ export function render(root, ctx) {
     if (t !== turn) return;
 
     const columns = f.status.length ? f.status : BOARD_STATUSES;
+    const visible = cards.filter((c) => columns.includes(c.status));
+    const repoName = repos.find((r) => r.hash === f.repo).name;
     const board = h(
       "main",
       { class: "board" },
@@ -292,6 +295,20 @@ export function render(root, ctx) {
         ),
         h("span", { class: "spacer" }),
         sideLinks(counts, f.repo),
+        h(
+          "button",
+          {
+            type: "button",
+            class: "button",
+            onClick: () => {
+              downloadCSV(csvFilename(repoName), toCSV(visible));
+              toast(
+                `Exported ${visible.length} card${visible.length === 1 ? "" : "s"}`,
+              );
+            },
+          },
+          "Export CSV",
+        ),
         h(
           "button",
           {

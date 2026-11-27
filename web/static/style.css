@@ -843,6 +843,32 @@ footer p {
   display: none;
 }
 
+.card-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  margin-top: 1.5rem;
+}
+
+.action-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.action-form .section-title {
+  margin-bottom: 0;
+}
+
+.action-buttons {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.action-form[data-action="unblock"] .section-title {
+  color: var(--alarm);
+}
+
 .tree {
   display: flex;
   flex-direction: column;

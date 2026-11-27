@@ -1,6 +1,7 @@
 import { clear, h } from "../dom.js";
+import { STATUSES } from "../store.js";
 import { LABELS, boardHash, pickLabel, typeMark } from "./board.js";
-import { openCreate } from "./create.js";
+import { openCreate, sentence } from "./create.js";
 
 const VERBS = {
   created: "created the card",
@@ -24,6 +25,73 @@ export function safeHref(url) {
   } catch {
     return null;
   }
+}
+
+export const canClose = (card) =>
+  card.status !== "merged" && card.status !== "closed";
+
+export const unblockTargets = (card) =>
+  card.status === "blocked"
+    ? STATUSES.filter((s) => s !== "merged" && s !== "blocked")
+    : [];
+
+export const moveLabel = (to) => `Move to ${LABELS[to].toLowerCase()}`;
+
+// One action: a required text box, optional controls, a submit button.
+// focusAfter(name) runs before the store call: the redraw it triggers restores focus.
+function actionForm({
+  name,
+  title,
+  label,
+  button,
+  primary,
+  controls,
+  run,
+  focusAfter,
+}) {
+  const id = `action-${name}`;
+  const error = h("p", { class: "form-error", role: "alert" });
+  const submit = h(
+    "button",
+    { type: "submit", class: `button${primary ? " button-primary" : ""}` },
+    button,
+  );
+  const form = h(
+    "form",
+    {
+      class: "action-form",
+      dataset: { action: name },
+      novalidate: true,
+      "aria-labelledby": id,
+      onSubmit: async (e) => {
+        e.preventDefault();
+        const data = new FormData(form);
+        error.textContent = "";
+        submit.disabled = true;
+        focusAfter(name);
+        try {
+          await run(data);
+        } catch (err) {
+          focusAfter(null);
+          error.textContent = sentence(err.message);
+          form.querySelector("textarea").focus();
+        } finally {
+          submit.disabled = false;
+        }
+      },
+    },
+    h("h2", { class: "section-title", id }, title),
+    controls,
+    h(
+      "label",
+      { class: "field" },
+      h("span", { class: "field-label" }, label),
+      h("textarea", { name: "text", rows: 3, required: true }),
+    ),
+    error,
+    h("div", { class: "action-buttons" }, submit),
+  );
+  return { form, submit };
 }
 
 function when(at) {
@@ -155,10 +223,79 @@ function section(title, ...body) {
   );
 }
 
+function actions(card, { store, toast, actor, focusAfter }) {
+  const forms = [];
+
+  forms.push(
+    actionForm({
+      name: "comment",
+      focusAfter,
+      title: "Review",
+      label: "Comment",
+      button: "Add comment",
+      primary: true,
+      run: async (data) => {
+        await store.comment(card.key, data.get("text"), actor);
+        toast("Comment added");
+      },
+    }).form,
+  );
+
+  const targets = unblockTargets(card);
+  if (targets.length > 0) {
+    const select = h(
+      "select",
+      { name: "to" },
+      targets.map((s) => h("option", { value: s }, LABELS[s])),
+    );
+    const { form, submit } = actionForm({
+      name: "unblock",
+      focusAfter,
+      title: "Unblock",
+      label: "Reason",
+      button: moveLabel(targets[0]),
+      controls: h(
+        "label",
+        { class: "field" },
+        h("span", { class: "field-label" }, "Move to"),
+        select,
+      ),
+      run: async (data) => {
+        const to = data.get("to");
+        await store.unblock(card.key, to, data.get("text"), actor);
+        toast(`Card moved to ${LABELS[to].toLowerCase()}`);
+      },
+    });
+    select.addEventListener("change", () => {
+      submit.textContent = moveLabel(select.value);
+    });
+    forms.push(form);
+  }
+
+  if (canClose(card))
+    forms.push(
+      actionForm({
+        name: "close",
+        focusAfter,
+        title: "Close",
+        label: "Reason",
+        button: "Close card",
+        run: async (data) => {
+          await store.close(card.key, data.get("text"), actor);
+          toast("Card closed");
+        },
+      }).form,
+    );
+
+  return forms;
+}
+
 export function render(root, ctx) {
-  const { store, route } = ctx;
+  const { store, session, route, toast } = ctx;
+  const actor = { kind: "human", name: session.user.login };
   const key = route.params.key;
   let turn = 0;
+  let refocus = null;
 
   async function draw() {
     const t = ++turn;
@@ -190,7 +327,11 @@ export function render(root, ctx) {
           "article",
           { class: `card-detail${card.pick ? " picked" : ""}` },
           h("p", { class: "card-key" }, card.key),
-          h("h1", { class: "page-title card-title" }, card.subject),
+          h(
+            "h1",
+            { class: "page-title card-title", tabindex: "-1" },
+            card.subject,
+          ),
           card.pick &&
             h(
               "p",
@@ -210,7 +351,18 @@ export function render(root, ctx) {
               : h("p", { class: "empty" }, "No acceptance criteria yet"),
           ),
         ),
-        h("div", { class: "card-actions" }),
+        h(
+          "div",
+          { class: "card-actions" },
+          actions(card, {
+            store,
+            toast,
+            actor,
+            focusAfter: (name) => {
+              refocus = name;
+            },
+          }),
+        ),
         section(
           "Nested cards",
           tree.children.length > 0
@@ -221,6 +373,14 @@ export function render(root, ctx) {
         section("Activity", activity(card)),
       ),
     );
+
+    if (refocus) {
+      (
+        root.querySelector(`[data-action="${refocus}"] textarea`) ??
+        root.querySelector(".card-title")
+      ).focus();
+      refocus = null;
+    }
   }
 
   draw();
