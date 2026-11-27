@@ -78,6 +78,17 @@ export const menuLabel = (card) => `Card actions for ${card.key}`;
 // Merged starts collapsed; the choice lasts for this page session.
 let mergedOpen = false;
 
+// Narrow screens show one column; the pick lasts for this page session.
+export const NARROW = "(max-width: 40rem)";
+let column = BOARD_STATUSES[0];
+
+export function columnCounts(cards) {
+  return BOARD_STATUSES.map((s) => ({
+    status: s,
+    count: cards.filter((c) => c.status === s).length,
+  }));
+}
+
 // Flip one value of a filter; the last shown value cannot be turned off.
 export function toggleFilter(selected, value, all) {
   const shown = selected.length ? selected : all;
@@ -286,7 +297,7 @@ export function sideLinks(counts, f, current = null) {
       h(
         "a",
         {
-          class: `side-link side-${s}`,
+          class: `side-link side-${s}${s === "blocked" && counts[s] > 0 ? " side-hot" : ""}`,
           href: sideHash(s, f),
           "aria-current": s === current ? "page" : null,
         },
@@ -333,10 +344,33 @@ function emptyState(status, onClear) {
   );
 }
 
-function pile(status, cards, { onAdd, onClear }) {
+function columnPicker(cards, onPick) {
+  return h(
+    "fieldset",
+    { class: "column-picker" },
+    h("legend", { class: "visually-hidden" }, "Column"),
+    columnCounts(cards).map(({ status, count }) =>
+      h(
+        "label",
+        { class: `column-option column-${status}` },
+        h("input", {
+          type: "radio",
+          name: "column",
+          value: status,
+          checked: status === column,
+          onChange: () => onPick(status),
+        }),
+        h("span", { class: "column-name" }, LABELS[status]),
+        h("span", { class: "count" }, count),
+      ),
+    ),
+  );
+}
+
+function pile(status, cards, { onAdd, onClear, single }) {
   const id = `pile-${status}`;
   const stackId = `stack-${status}`;
-  const collapsible = status === "merged";
+  const collapsible = status === "merged" && !single;
   const stack = h(
     "ol",
     { class: "stack", id: stackId, "aria-labelledby": id },
@@ -362,7 +396,10 @@ function pile(status, cards, { onAdd, onClear }) {
   const count = h("span", { class: "count" }, cards.length);
   const panel = h(
     "section",
-    { class: `pile pile-${status}`, "aria-labelledby": id },
+    {
+      class: `pile pile-${status}${single && status === column ? " is-current" : ""}`,
+      "aria-labelledby": id,
+    },
     h(
       "h2",
       { class: "pile-title" },
@@ -412,6 +449,17 @@ export function render(root, ctx) {
   let focus = null;
   let moved = null;
 
+  const narrow = window.matchMedia(NARROW);
+
+  function pickColumn(status) {
+    column = status;
+    for (const el of root.querySelectorAll(".pile"))
+      el.classList.toggle(
+        "is-current",
+        el.classList.contains(`pile-${status}`),
+      );
+  }
+
   const unhook = () => {
     for (const fn of detach) fn();
     detach = [];
@@ -451,9 +499,10 @@ export function render(root, ctx) {
         { repo: f.repo },
       );
     const clearFilter = () => go(boardHash({ repo: f.repo }));
+    const single = narrow.matches;
     const board = h(
       "main",
-      { class: "board" },
+      { class: `board${single ? " board-single" : ""}` },
       BOARD_STATUSES.map((s) =>
         pile(
           s,
@@ -461,6 +510,7 @@ export function render(root, ctx) {
           {
             onAdd: s === "initial" ? create : null,
             onClear: f.type.length ? clearFilter : null,
+            single,
           },
         ),
       ),
@@ -468,6 +518,7 @@ export function render(root, ctx) {
     const prev = root.querySelector(".board");
     const scroll = prev && {
       left: prev.scrollLeft,
+      page: document.scrollingElement.scrollTop,
       tops: [...prev.querySelectorAll(".stack")].map((s) => s.scrollTop),
     };
     unhook();
@@ -506,6 +557,7 @@ export function render(root, ctx) {
           "New card",
         ),
       ),
+      ...(single ? [columnPicker(cards, pickColumn)] : []),
       board,
     );
     const stacks = board.querySelectorAll(".stack");
@@ -513,6 +565,7 @@ export function render(root, ctx) {
     // A store change (say, a comment from the card modal) keeps the scroll.
     if (scroll) {
       board.scrollLeft = scroll.left;
+      document.scrollingElement.scrollTop = scroll.page;
       stacks.forEach((s, i) => (s.scrollTop = scroll.tops[i] ?? 0));
     }
 
@@ -528,9 +581,11 @@ export function render(root, ctx) {
 
   draw();
   const unsubscribe = store.subscribe(draw);
+  narrow.addEventListener("change", draw);
   return () => {
     turn++;
     unsubscribe();
+    narrow.removeEventListener("change", draw);
     unhook();
   };
 }

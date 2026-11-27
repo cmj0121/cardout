@@ -454,7 +454,7 @@ function finish(m) {
   m.dialog.remove();
   if (modal === m) modal = null;
   if (!m.silent) m.ctx.go(m.base);
-  const tile = document.querySelector(`.board-card[data-key="${m.origin}"]`);
+  const tile = document.querySelector(`.view [data-key="${m.origin}"]`);
   const opener = m.opener?.isConnected && m.opener;
   (tile?.contains(opener)
     ? opener
