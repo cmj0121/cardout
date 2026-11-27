@@ -30,6 +30,74 @@ export function statusRows(counts) {
   }));
 }
 
+export function installLines(origin) {
+  return [
+    {
+      label: "Prompt for your agent",
+      what: "install prompt",
+      text: `Read ${origin}/skill/ and install CardOut.`,
+    },
+    {
+      label: "MCP server only",
+      what: "MCP command",
+      text: `claude mcp add --transport http cardout ${origin}/mcp`,
+    },
+  ];
+}
+
+// false when the clipboard is missing (insecure origin) or refuses.
+export async function copyText(
+  text,
+  clipboard = globalThis.navigator?.clipboard,
+) {
+  try {
+    await clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function installSection(origin, onCopy) {
+  return section(
+    "setup-install",
+    "Install for agents",
+    h(
+      "p",
+      { class: "setup-text" },
+      "Paste the prompt into your coding agent. It reads the index and installs the skill itself, MCP server included.",
+    ),
+    h(
+      "ul",
+      { class: "install-lines" },
+      installLines(origin).map((line, i) => {
+        const id = `install-line-${i}`;
+        const code = h("code", { class: "install-text", id }, line.text);
+        return h(
+          "li",
+          { class: "install-line" },
+          h("span", { class: "install-label" }, line.label),
+          h(
+            "div",
+            { class: "install-row" },
+            code,
+            h(
+              "button",
+              {
+                type: "button",
+                class: "button install-copy",
+                "aria-describedby": id,
+                onClick: () => onCopy(line, code),
+              },
+              "Copy",
+            ),
+          ),
+        );
+      }),
+    ),
+  );
+}
+
 function section(id, title, ...body) {
   return h(
     "section",
@@ -98,7 +166,10 @@ function details(repo, rows) {
   );
 }
 
-export function render(root, { store, route, go, toast }) {
+export function render(
+  root,
+  { store, route, go, toast, origin = location.origin },
+) {
   let turn = 0;
   let type = [];
   let confirming = false;
@@ -126,6 +197,17 @@ export function render(root, { store, route, go, toast }) {
       focus = ".reset-start";
       await store.reset();
       toast("Demo data reset");
+    }
+
+    async function copy(line, code) {
+      if (await copyText(line.text)) {
+        toast(`Copied ${line.what}`);
+        return;
+      }
+      getSelection().selectAllChildren(code);
+      toast(
+        "Copy blocked by the browser. The line is selected; copy it with your keyboard.",
+      );
     }
 
     const demo = confirming
@@ -241,6 +323,7 @@ export function render(root, { store, route, go, toast }) {
             ),
           ),
         ),
+        installSection(origin, copy),
         section(
           "setup-demo",
           "Demo data",
