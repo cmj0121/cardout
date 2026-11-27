@@ -1,0 +1,102 @@
+# Card
+
+[English](cards.md) | 繁體中文
+
+本文件以英文版 cards.md 為準。
+
+**Card** 是 CardOut 中的工作單位。人類交辦的每件事、agent 做的每件事，都記錄在 card 上。
+
+## 鍵值
+
+每張 card 都有一個 `CO-<REPO-HASH>-<ID>` 形式的鍵值，例如 `CO-3F9A1B2C-42`：
+
+| 部分          | 意義                                       |
+| ------------- | ------------------------------------------ |
+| `CO`          | 表示這是 CardOut 的 card。                 |
+| `<REPO-HASH>` | 8 個十六進位字元，識別 card 所屬的儲存庫。 |
+| `<ID>`        | card 在該儲存庫中的編號。                  |
+
+一台 CardOut 伺服器可以同時追蹤多個儲存庫的 card。儲存庫 hash 讓它們的鍵值互不衝突：
+`CO-3F9A1B2C-42` 與 `CO-B71C04DE-42` 是兩張不同的 card，即使鍵值被複製到其他儲存庫的 prompt 或 commit 中，
+也仍然指向正確的 card。儲存庫 hash 在儲存庫第一次設定 CardOut 時產生，保存在它的[儲存庫規則](repo-rules.zh-TW.md)中，
+因此儲存庫改名或搬移後仍維持不變。
+
+無論在看板上、在 prompt 中或在 git 歷史裡，人類與 agent 都以這個鍵值指稱 card。
+交付 card 的 commit 會帶上它的鍵值，CardOut 正是藉此得知工作已經進入預設分支（見[生命週期](lifecycle.zh-TW.md)）。
+
+鍵值永不變更、也不會重複使用，因此 `CO-3F9A1B2C-42` 永遠指向同一張 card。
+
+## 類型與階層
+
+每張 card 屬於四種類型之一：
+
+| 類型      | 適用於                             | 常見的子 card |
+| --------- | ---------------------------------- | ------------- |
+| **Epic**  | 需要許多工作才能達成的大型目標。   | Story         |
+| **Story** | epic 中一個看得到、用得到的切片。  | Task 與 bug   |
+| **Task**  | agent 可以獨力完成的一項具體工作。 | —             |
+| **Bug**   | 行為不正確、需要修正的問題。       | —             |
+
+Card 可以掛在上層 card 之下，讓目標一步步拆解：
+
+```text
+CO-3F9A1B2C-1   Epic   Offline mode
+├── CO-3F9A1B2C-2   Story  Read cards without a connection
+│   ├── CO-3F9A1B2C-3   Task   Cache the board locally
+│   └── CO-3F9A1B2C-4   Bug    Stale cache after reconnect
+└── CO-3F9A1B2C-5   Story  Queue changes while offline
+    └── CO-3F9A1B2C-6   Task   Replay queued changes on reconnect
+```
+
+正因為有這棵樹，agent 才能處理一整個目標：讓它專注於 `CO-3F9A1B2C-1`，它就會處理底下的每一張 card。
+
+## 欄位
+
+| 欄位                    | 內容                         | 寫得好的標準                       |
+| ----------------------- | ---------------------------- | ---------------------------------- |
+| **Subject**             | 一行標題。                   | 在清單中不必點開就能看懂。         |
+| **Type**                | epic、story、task 或 bug。   | 與工作的規模相符。                 |
+| **Summary**             | 這項工作是什麼、為什麼重要。 | 第一次看到的人也能理解用意。       |
+| **Acceptance criteria** | 讓 card 算完成的條件。       | 每一條都能以「是」或「否」來檢查。 |
+
+Acceptance criteria 是 card 在 `verifying` 時檢驗工作成果的依據，由持有者檢驗，人類則透過 card 上的審查 comment 參與。
+這項檢驗是工作成果進入預設分支前的正常流程。儲存庫可以要求必須填寫 acceptance criteria，
+讓缺少它的 card 在開始工作前先交給人類處理（見[儲存庫規則](repo-rules.zh-TW.md)）。
+
+除了欄位之外，每張 card 還會保存：
+
+| 紀錄          | 顯示內容                                                |
+| ------------- | ------------------------------------------------------- |
+| **分支或 PR** | card 在建置期間，工作成果所在的位置。                   |
+| **活動紀錄**  | card 的每一次變更：誰建立的、每個狀態、每則留下的備註。 |
+
+活動紀錄就是 card 的來龍去脈。任何人打開 card，都能看到它如何走到現在。
+
+## 建立 card
+
+Card 有兩種建立方式，產生的 card 完全相同：
+
+| 方式             | 運作方式                                                            |
+| ---------------- | ------------------------------------------------------------------- |
+| **網頁看板**     | 人類直接撰寫 card，選擇類型、上層 card 與它在清單中的位置。         |
+| **在 prompt 中** | 人類與 agent 討論一個想法，由 agent 建立 card，甚至一整棵 card 樹。 |
+
+Agent 從 prompt 建立 card 時，會為每一張寫好 summary 與 acceptance criteria，讓每張 card 都能直接開工。
+
+## 以排序決定優先順序
+
+CardOut 沒有優先等級標籤。清單的順序就是優先順序：排在上面的 card 會比下面的先處理。
+
+- **同層的 card 彼此排序。** 一個 epic 底下的 story 有自己的順序，一個 story 底下的 task 也是。
+- **人類決定順序。** 在看板上把 card 往上拖曳，它就會排到下方 card 的前面。
+- **Agent 依序執行。** Agent 處理一棵 card 樹時，會依照人類排定的順序逐一處理。
+
+單一的排序清單不會出現兩張都是「最高優先」的 card，永遠有一張排在第一。
+
+## 尋找 card
+
+看板可依類型篩選 card：只看 epic 掌握全貌，或只看 bug 了解待修的問題。篩選後，card 仍維持原本的順序。
+
+## 匯出 card
+
+Card 隨時可匯出為 CSV，包含欄位、狀態與上層 card。檔案可用任何試算表開啟，也能匯入其他工具。
