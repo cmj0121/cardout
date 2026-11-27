@@ -1,0 +1,95 @@
+package store
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestParseRulesDefaults(t *testing.T) {
+	hash, name, r, err := ParseRules([]byte("version: 1\nrepo:\n  hash: 3f9a1b2c\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hash != "3F9A1B2C" || name != "" || !reflect.DeepEqual(r, DefaultRules()) || r.Verify == nil {
+		t.Fatalf("hash = %s, name = %q, rules = %+v", hash, name, r)
+	}
+}
+
+func TestParseRulesFull(t *testing.T) {
+	text := `version: 1
+repo:
+  hash: 3F9A1B2C
+  name: " cardout "
+git:
+  default_branch: trunk
+  trailer: Card-Out
+verify:
+  - make test
+  - " go vet ./... "
+blocked:
+  max_retries: 5
+  on_missing_ac: false
+handle_time: 2h
+merge_check:
+  interval: 1m
+  limit: 100
+`
+	hash, name, r, err := ParseRules([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Rules{
+		DefaultBranch: "trunk", Trailer: "Card-Out", Verify: []string{"make test", "go vet ./..."},
+		MaxRetries: 5, OnMissingAC: false, HandleTime: 120, MergeInterval: 1, MergeLimit: 100,
+	}
+	if hash != "3F9A1B2C" || name != "cardout" || !reflect.DeepEqual(r, want) {
+		t.Fatalf("hash = %s, name = %q, rules = %+v", hash, name, r)
+	}
+}
+
+func TestParseRulesBounds(t *testing.T) {
+	base := "version: 1\nrepo:\n  hash: 3F9A1B2C\n"
+	ok := []string{
+		"handle_time: 5m", "handle_time: 24h", "merge_check:\n  interval: 24h",
+		"blocked:\n  max_retries: 1", "blocked:\n  max_retries: 20", "merge_check:\n  limit: 1",
+		"git:\n  trailer: " + strings.Repeat("a", 64), "git:\n  default_branch: " + strings.Repeat("b", 200),
+		"verify:\n" + strings.Repeat("  - x\n", 20), "verify:\n  - " + strings.Repeat("v", 1000),
+		"repo:\n  hash: 3F9A1B2C\n  name: " + strings.Repeat("n", 200),
+	}
+	for _, extra := range ok {
+		text := base + extra + "\n"
+		if strings.HasPrefix(extra, "repo:") {
+			text = "version: 1\n" + extra + "\n"
+		}
+		if _, _, _, err := ParseRules([]byte(text)); err != nil {
+			t.Errorf("%q: %v", extra, err)
+		}
+	}
+	bad := []string{
+		"bogus: 1",
+		"handle_time: 4m", "handle_time: 25h", "handle_time: 90s", "handle_time: soon",
+		"merge_check:\n  interval: 30s", "merge_check:\n  interval: 25h",
+		"merge_check:\n  limit: 0", "merge_check:\n  limit: 101",
+		"blocked:\n  max_retries: 0", "blocked:\n  max_retries: 21",
+		"git:\n  trailer: " + strings.Repeat("a", 65), "git:\n  trailer: \"Card Out\"", "git:\n  trailer: \"\"",
+		"git:\n  default_branch: " + strings.Repeat("b", 201), "git:\n  default_branch: \"my branch\"", "git:\n  default_branch: \"\"",
+		"verify:\n" + strings.Repeat("  - x\n", 21), "verify:\n  - " + strings.Repeat("v", 1001), "verify:\n  - \" \"",
+	}
+	for _, extra := range bad {
+		_, _, _, err := ParseRules([]byte(base + extra + "\n"))
+		wantCode(t, err, Invalid)
+	}
+	for _, text := range []string{
+		"version: 1\nrepo:\n  hash: 3F9A1B2C\n  extra: 1\n",
+		"", "version: 2\nrepo:\n  hash: 3F9A1B2C\n", "repo:\n  hash: 3F9A1B2C\n", "version: 1\n",
+		"version: 1\nrepo:\n  hash: 3F9A1B2\n", "version: 1\nrepo:\n  hash: 3F9A1B2G\n",
+		"version: 1\nrepo:\n  hash: 3F9A1B2C\n  name: \" \"\n",
+		"version: 1\nrepo:\n  hash: 3F9A1B2C\n  name: " + strings.Repeat("n", 201) + "\n",
+		"version: 1\nrepo: [\n",
+		base + "# " + strings.Repeat("x", MaxRulesText) + "\n",
+	} {
+		_, _, _, err := ParseRules([]byte(text))
+		wantCode(t, err, Invalid)
+	}
+}

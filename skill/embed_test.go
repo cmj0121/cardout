@@ -1,0 +1,120 @@
+package skill
+
+import (
+	"io/fs"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func TestIndexListsEveryFile(t *testing.T) {
+	out, err := Index("http://example.test:9000")
+	if err != nil {
+		t.Fatalf("Index: %v", err)
+	}
+	text := string(out)
+
+	if !strings.Contains(text, "claude mcp add --transport http cardout http://example.test:9000/mcp") {
+		t.Errorf("index missing mcp add line:\n%s", text)
+	}
+	err = fs.WalkDir(Files(), ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if !strings.Contains(text, "http://example.test:9000/skill/cardout/"+path) {
+			t.Errorf("index does not list %s", path)
+		}
+		if !strings.Contains(text, "~/.claude/skills/cardout/"+path) {
+			t.Errorf("index does not say where to save %s", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSkillFrontmatter(t *testing.T) {
+	data, err := fs.ReadFile(Files(), "SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	rest, ok := strings.CutPrefix(text, "---\n")
+	if !ok {
+		t.Fatal("SKILL.md does not start with frontmatter")
+	}
+	front, _, ok := strings.Cut(rest, "\n---\n")
+	if !ok {
+		t.Fatal("SKILL.md frontmatter is not closed")
+	}
+
+	fields := map[string]string{}
+	var key string
+	for _, line := range strings.Split(front, "\n") {
+		if k, v, found := strings.Cut(line, ":"); found && !strings.HasPrefix(line, " ") {
+			key = k
+			fields[key] = strings.TrimSpace(v)
+			continue
+		}
+		if key != "" && strings.HasPrefix(line, " ") {
+			fields[key] = strings.TrimSpace(fields[key] + " " + strings.TrimSpace(line))
+		}
+	}
+	if fields["name"] != "cardout" {
+		t.Errorf("name = %q, want cardout", fields["name"])
+	}
+	desc := strings.TrimSpace(strings.TrimPrefix(fields["description"], ">-"))
+	if len(desc) < 40 {
+		t.Errorf("description too short: %q", desc)
+	}
+}
+
+var hostPattern = regexp.MustCompile(`127\.0\.0\.1|localhost|\[::1\]|https?://|:\d{2,5}\b`)
+
+func TestSkillNamesNoHostOrPort(t *testing.T) {
+	err := fs.WalkDir(Files(), ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := fs.ReadFile(Files(), path)
+		if err != nil {
+			return err
+		}
+		if m := hostPattern.FindString(string(data)); m != "" {
+			t.Errorf("%s names a host or port: %q", path, m)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSkillCoversWorkflow(t *testing.T) {
+	var all strings.Builder
+	err := fs.WalkDir(Files(), ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := fs.ReadFile(Files(), path)
+		all.Write(data)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := all.String()
+	for _, tool := range []string{
+		"repo_register", "repo_sync", "repo_rules", "card_list", "card_get", "card_tree",
+		"card_file", "card_file_tree", "card_pick", "card_release", "card_renew", "card_status",
+		"card_comment", "card_fail", "card_pass", "card_block", "card_close", "merge_due", "merge_report",
+	} {
+		if !strings.Contains(text, "mcp__cardout__"+tool) {
+			t.Errorf("skill never names mcp__cardout__%s", tool)
+		}
+	}
+	if !strings.Contains(text, "<trailer>: CO-<REPO-HASH>-<ID>") {
+		t.Error("skill does not give the commit trailer")
+	}
+}
