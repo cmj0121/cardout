@@ -15,13 +15,14 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/store"
 	"github.com/cmj0121/cardout/internal/version"
 )
 
 var shutdownTimeout = 5 * time.Second
 
 // New returns the gin handler serving the API and the embedded web assets.
-func New(logger zerolog.Logger, assets fs.FS) http.Handler {
+func New(logger zerolog.Logger, assets fs.FS, st store.Store) http.Handler {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(requestLog(logger), gin.CustomRecoveryWithWriter(io.Discard, func(c *gin.Context, err any) {
@@ -30,7 +31,7 @@ func New(logger zerolog.Logger, assets fs.FS) http.Handler {
 			Str("method", c.Request.Method).
 			Str("path", c.Request.URL.Path).
 			Msg("panic recovered")
-		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		errorJSON(c, http.StatusInternalServerError, "internal", "internal error")
 	}))
 
 	r.GET("/api/version", func(c *gin.Context) {
@@ -41,10 +42,12 @@ func New(logger zerolog.Logger, assets fs.FS) http.Handler {
 		})
 	})
 
+	registerAPI(r, logger, st)
+
 	files := http.FileServerFS(assets)
 	r.NoRoute(func(c *gin.Context) {
 		if c.Request.URL.Path == "/api" || strings.HasPrefix(c.Request.URL.Path, "/api/") {
-			c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
+			errorJSON(c, http.StatusNotFound, string(store.NotFound), "not found")
 			return
 		}
 		c.Header("Cache-Control", "no-cache")

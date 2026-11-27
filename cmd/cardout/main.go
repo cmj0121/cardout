@@ -10,6 +10,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/server"
+	"github.com/cmj0121/cardout/internal/store"
 	"github.com/cmj0121/cardout/internal/version"
 	"github.com/cmj0121/cardout/web"
 )
@@ -22,12 +23,18 @@ type CLI struct {
 
 type ServeCmd struct {
 	Listen string `default:"127.0.0.1:8080" help:"Loopback address to listen on."`
+	DB     string `name:"db" default:"cardout.db" help:"SQLite database file (created and migrated on start)."`
 }
 
 func (c *ServeCmd) Run(logger zerolog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return server.Run(ctx, c.Listen, server.New(logger, web.Assets()), logger)
+	st, err := store.OpenSQLite(ctx, c.DB)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	return server.Run(ctx, c.Listen, server.New(logger, web.Assets(), st), logger)
 }
 
 func main() {
