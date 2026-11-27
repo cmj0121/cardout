@@ -1,4 +1,4 @@
-import { clear, h } from "../dom.js";
+import { clear, h, icon } from "../dom.js";
 import { canClose, unblockTargets } from "../rules.js";
 import { LABELS, boardHash, pickLabel, typeMark } from "./board.js";
 import { openCreate, sentence } from "./create.js";
@@ -104,14 +104,14 @@ function status(s) {
   return h("span", { class: `status-tag status-${s}` }, LABELS[s]);
 }
 
-function breadcrumb(card, ancestors) {
+function breadcrumb(card, ancestors, base) {
   return h(
     "nav",
     { class: "breadcrumb", "aria-label": "Parent cards" },
     h(
       "ol",
       {},
-      h("li", {}, h("a", { href: boardHash({ repo: card.repo }) }, "Board")),
+      h("li", {}, h("a", { href: base }, "Board")),
       ancestors.map((a) =>
         h("li", {}, h("a", { href: `#/card/${a.key}` }, a.key, " ", a.subject)),
       ),
@@ -185,24 +185,6 @@ function activity(card) {
           a.text && h("p", { class: "event-text" }, a.text),
         ),
       ),
-  );
-}
-
-function notFound(key) {
-  return h(
-    "main",
-    { class: "page card-page" },
-    h("h1", { class: "page-title" }, "Card not found"),
-    h(
-      "p",
-      { class: "empty" },
-      `There is no card ${key}. It may belong to demo data that was reset.`,
-    ),
-    h(
-      "p",
-      {},
-      h("a", { class: "button", href: "#/board" }, "Back to the board"),
-    ),
   );
 }
 
@@ -282,103 +264,256 @@ function actions(card, { store, toast, actor, focusAfter }) {
   return forms;
 }
 
-export function render(root, ctx) {
-  const { store, session, route, toast } = ctx;
-  const actor = { kind: "human", name: session.user.login };
-  const key = route.params.key;
-  let turn = 0;
-  let refocus = null;
+export const ACTIONS = ["comment", "close", "unblock"];
 
-  async function draw() {
-    const t = ++turn;
-    const card = await store.getCard(key);
-    const [ancestors, tree] = card
-      ? await Promise.all([store.getAncestors(key), store.getTree(key)])
-      : [[], null];
-    if (t !== turn) return;
+// The control a `?action=` query focuses on open; unknown actions focus the title.
+export function focusSelector(action) {
+  return ACTIONS.includes(action)
+    ? `[data-action="${action}"] textarea`
+    : ".card-title";
+}
 
-    clear(root);
-    if (!card) return root.append(notFound(key));
+// The list view under the modal: the last one shown, else the card's board.
+export function baseHash(remembered, card) {
+  return remembered ?? (card ? boardHash({ repo: card.repo }) : "#/board");
+}
 
-    const addChild = h(
-      "button",
+// True when a pointer at (x, y) is outside the dialog box, i.e. on its backdrop.
+export function onBackdrop(rect, x, y) {
+  return x < rect.left || x > rect.right || y < rect.top || y > rect.bottom;
+}
+
+function notFound(key, close) {
+  return h(
+    "div",
+    { class: "modal-missing" },
+    h(
+      "h2",
       {
-        type: "button",
-        class: "button",
-        onClick: () => openCreate(ctx, { repo: card.repo, parent: card.key }),
+        class: "modal-title card-title",
+        id: "card-modal-title",
+        tabindex: "-1",
       },
-      "Add child",
-    );
-
-    root.append(
+      "Card not found",
+    ),
+    h(
+      "p",
+      { class: "empty" },
+      `There is no card ${key}. It may belong to demo data that was reset.`,
+    ),
+    h(
+      "p",
+      {},
       h(
-        "main",
-        { class: `page card-page status-${card.status}` },
-        breadcrumb(card, ancestors),
-        h(
-          "article",
-          { class: `card-detail${card.pick ? " picked" : ""}` },
-          h("p", { class: "card-key" }, card.key),
-          h(
-            "h1",
-            { class: "page-title card-title", tabindex: "-1" },
-            card.subject,
-          ),
-          card.pick &&
-            h(
-              "p",
-              { class: "pick-label" },
-              h("time", { datetime: card.pick.at }, pickLabel(card.pick)),
-            ),
-          fields(card),
-          card.summary && h("p", { class: "summary" }, card.summary),
-          section(
-            "Acceptance criteria",
-            card.ac.length > 0
-              ? h(
-                  "ul",
-                  { class: "ac" },
-                  card.ac.map((x) => h("li", {}, x)),
-                )
-              : h("p", { class: "empty" }, "No acceptance criteria yet"),
-          ),
-        ),
-        h(
-          "div",
-          { class: "card-actions" },
-          actions(card, {
-            store,
-            toast,
-            actor,
-            focusAfter: (name) => {
-              refocus = name;
-            },
-          }),
-        ),
-        section(
-          "Nested cards",
-          tree.children.length > 0
-            ? branch(tree.children)
-            : h("p", { class: "empty" }, "No nested cards yet"),
-          h("p", {}, addChild),
-        ),
-        section("Activity", activity(card)),
+        "button",
+        { type: "button", class: "button", onClick: close },
+        "Back to the board",
       ),
-    );
+    ),
+  );
+}
 
-    if (refocus) {
-      (
-        root.querySelector(`[data-action="${refocus}"] textarea`) ??
-        root.querySelector(".card-title")
-      ).focus();
-      refocus = null;
-    }
-  }
+function content(card, ancestors, tree, ctx, m) {
+  const { store, toast, actor } = ctx;
+  const addChild = h(
+    "button",
+    {
+      type: "button",
+      class: "button",
+      onClick: () => openCreate(ctx, { repo: card.repo, parent: card.key }),
+    },
+    "Add child",
+  );
+  const body = [
+    h(
+      "article",
+      { class: "card-detail" },
+      h(
+        "p",
+        { class: "modal-kicker" },
+        typeMark(card.type),
+        h("span", { class: "card-key" }, card.key),
+      ),
+      h(
+        "h2",
+        {
+          class: "modal-title card-title",
+          id: "card-modal-title",
+          tabindex: "-1",
+        },
+        card.subject,
+      ),
+      card.pick &&
+        h(
+          "p",
+          { class: "pick-label" },
+          h("time", { datetime: card.pick.at }, pickLabel(card.pick)),
+        ),
+      fields(card),
+      card.summary && h("p", { class: "summary" }, card.summary),
+      section(
+        "Acceptance criteria",
+        card.ac.length > 0
+          ? h(
+              "ul",
+              { class: "ac" },
+              card.ac.map((x) => h("li", {}, x)),
+            )
+          : h("p", { class: "empty" }, "No acceptance criteria yet"),
+      ),
+    ),
+    section(
+      "Nested cards",
+      tree.children.length > 0
+        ? branch(tree.children)
+        : h("p", { class: "empty" }, "No nested cards yet"),
+      h("p", {}, addChild),
+    ),
+    section("Activity", activity(card)),
+  ];
+  const forms = actions(card, {
+    store,
+    toast,
+    actor,
+    focusAfter: (name) => {
+      m.refocus = name;
+    },
+  });
+  return { crumbs: breadcrumb(card, ancestors, m.base), body, forms };
+}
 
-  draw();
-  const unsubscribe = store.subscribe(draw);
-  return () => {
-    turn++;
-    unsubscribe();
+// One card modal at a time; a new key swaps its content in place.
+let modal = null;
+
+function createModal(ctx) {
+  const crumbs = h("div", { class: "modal-crumbs" });
+  const body = h("div", { class: "modal-body" });
+  const foot = h("div", { class: "modal-foot" });
+  const dialog = h(
+    "dialog",
+    { class: "card-modal", "aria-labelledby": "card-modal-title" },
+    h(
+      "header",
+      { class: "modal-head" },
+      crumbs,
+      h(
+        "button",
+        {
+          type: "button",
+          class: "modal-close",
+          "aria-label": "Close card",
+          title: "Close card",
+          onClick: () => dialog.close(),
+        },
+        icon("close"),
+      ),
+    ),
+    body,
+    foot,
+  );
+  const m = {
+    ctx,
+    dialog,
+    crumbs,
+    body,
+    foot,
+    key: null,
+    origin: null,
+    opener: document.activeElement,
+    base: null,
+    focus: null,
+    refocus: null,
+    silent: false,
+    turn: 0,
+    unsubscribe: null,
   };
+
+  // Backdrop: the press and the release both land outside the box.
+  let pressed = false;
+  const outside = (e) =>
+    e.target === dialog &&
+    onBackdrop(dialog.getBoundingClientRect(), e.clientX, e.clientY);
+  dialog.addEventListener("pointerdown", (e) => {
+    pressed = outside(e);
+  });
+  dialog.addEventListener("click", (e) => {
+    if (pressed && outside(e)) dialog.close();
+    pressed = false;
+  });
+  dialog.addEventListener("close", () => finish(m), { once: true });
+
+  m.unsubscribe = ctx.store.subscribe(() => draw(m));
+  document.body.append(dialog);
+  dialog.showModal();
+  return m;
+}
+
+function finish(m) {
+  m.turn++;
+  m.unsubscribe();
+  m.dialog.remove();
+  if (modal === m) modal = null;
+  if (!m.silent) m.ctx.go(m.base);
+  const tile = document.querySelector(`.board-card[data-key="${m.origin}"]`);
+  const opener = m.opener?.isConnected && m.opener;
+  (tile?.contains(opener)
+    ? opener
+    : tile?.querySelector(".card-subject")
+  )?.focus();
+}
+
+async function draw(m) {
+  const t = ++m.turn;
+  const { store } = m.ctx;
+  const key = m.key;
+  const card = await store.getCard(key);
+  const [ancestors, tree] = card
+    ? await Promise.all([store.getAncestors(key), store.getTree(key)])
+    : [[], null];
+  if (t !== m.turn) return;
+
+  // The body scrolls on wide screens, the whole sheet on narrow ones.
+  const scroll = m.focus ? [0, 0] : [m.body.scrollTop, m.dialog.scrollTop];
+  m.dialog.className = `card-modal status-${card?.status ?? "missing"}`;
+  if (card) {
+    const parts = content(card, ancestors, tree, m.ctx, m);
+    m.crumbs.replaceChildren(parts.crumbs);
+    m.body.replaceChildren(...parts.body);
+    m.foot.replaceChildren(...parts.forms);
+  } else {
+    clear(m.crumbs);
+    m.body.replaceChildren(notFound(key, () => m.dialog.close()));
+    clear(m.foot);
+  }
+  [m.body.scrollTop, m.dialog.scrollTop] = scroll;
+
+  const want = m.refocus
+    ? focusSelector(m.refocus)
+    : m.focus && focusSelector(m.focus);
+  m.refocus = null;
+  m.focus = null;
+  if (want)
+    (
+      m.dialog.querySelector(want) ?? m.dialog.querySelector(".card-title")
+    )?.focus();
+}
+
+// Opens the card modal for route #/card/:key over the list view at `base`,
+// or swaps the open modal to that card.
+export function show(ctx, { base }) {
+  const { route, session } = ctx;
+  const actor = { kind: "human", name: session.user.login };
+  const m = modal ?? (modal = createModal({ ...ctx, actor }));
+  m.key = route.params.key;
+  m.origin ??= m.key;
+  m.base = base;
+  m.focus = route.query.get("action") || "title";
+  draw(m);
+}
+
+// Closes the modal without navigating (the route already left the card).
+export function hide() {
+  if (!modal) return;
+  modal.silent = true;
+  modal.dialog.close();
 }

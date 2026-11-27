@@ -388,6 +388,11 @@ export function render(root, ctx) {
         ),
       ),
     );
+    const prev = root.querySelector(".board");
+    const scroll = prev && {
+      left: prev.scrollLeft,
+      tops: [...prev.querySelectorAll(".stack")].map((s) => s.scrollTop),
+    };
     unhook();
     clear(root);
     root.append(
@@ -426,8 +431,13 @@ export function render(root, ctx) {
       ),
       board,
     );
-    for (const list of board.querySelectorAll(".stack"))
-      detach.push(enableReorder(list, { onMove }));
+    const stacks = board.querySelectorAll(".stack");
+    for (const list of stacks) detach.push(enableReorder(list, { onMove }));
+    // A store change (say, a comment from the card modal) keeps the scroll.
+    if (scroll) {
+      board.scrollLeft = scroll.left;
+      stacks.forEach((s, i) => (s.scrollTop = scroll.tops[i] ?? 0));
+    }
 
     if (moved) {
       board.querySelector(`[data-key="${moved}"]`)?.classList.add("settled");

@@ -14,13 +14,15 @@ const VIEWS = {
   authorize: authorizeView,
   board: boardView,
   status: statusView,
-  card: cardView,
 };
 
 const store = createStore({ storage: localStorage });
 const root = document.getElementById("app");
 let cleanup = null;
 let renders = 0;
+// The list view on screen (board or status) and the last one the user chose.
+let mounted = null;
+let listHash = null;
 
 function header(session) {
   const menu = h(
@@ -64,6 +66,7 @@ async function resetData(menu) {
   menu.open = false;
   await store.reset();
   toast("Demo data reset");
+  mounted = null;
   render();
 }
 
@@ -103,6 +106,26 @@ async function render() {
     return go(safeNext(route.query.get("next")));
   if (route.name === "unknown") return go("#/board");
 
+  if (route.name === "card") {
+    const base =
+      listHash ??
+      cardView.baseHash(null, await store.getCard(route.params.key));
+    if (turn !== renders) return;
+    mount(session, base);
+    return cardView.show({ store, session, route, go, toast }, { base });
+  }
+
+  cardView.hide();
+  if (route.name === "board" || route.name === "status")
+    listHash = location.hash;
+  mount(session, location.hash);
+}
+
+// Mounts the view for `hash`; the one already on screen is kept, so opening
+// and closing a card modal leaves the board (and its scroll) as it was.
+function mount(session, hash) {
+  if (mounted === hash) return;
+  const route = parse(hash);
   cleanup?.();
   clear(root);
   if (session) root.append(header(session));
@@ -111,6 +134,7 @@ async function render() {
   cleanup =
     VIEWS[route.name].render(view, { store, session, route, go, toast }) ??
     null;
+  mounted = route.name === "board" || route.name === "status" ? hash : null;
 }
 
 async function showVersion() {

@@ -50,6 +50,10 @@ const ICONS = {
       return ["line", { x1: x(4.5), y1: y(4.5), x2: x(6.5), y2: y(6.5) }];
     }),
   ],
+  close: [
+    ["line", { x1: 4, y1: 4, x2: 12, y2: 12 }],
+    ["line", { x1: 12, y1: 4, x2: 4, y2: 12 }],
+  ],
   more: [3, 8, 13].map((cx) => [
     "circle",
     { cx, cy: 8, r: 1.35, fill: "currentColor", stroke: "none" },
