@@ -9,7 +9,17 @@ import {
   pickTip,
   typeMark,
 } from "./board.js";
-import { openCreate, sentence } from "./create.js";
+import { TYPES } from "../model.js";
+import {
+  AC_HINT,
+  field,
+  openCreate,
+  parentChoices,
+  parentOptions,
+  parseAC,
+  sentence,
+  trackDirty,
+} from "./create.js";
 
 const VERBS = {
   created: "created the card",
@@ -17,6 +27,8 @@ const VERBS = {
   pick: "picked the card",
   reorder: "reordered the card",
   close: "closed the card",
+  edit: "edited the card",
+  link: "linked the card",
 };
 
 export function activityHeading(a) {
@@ -25,17 +37,119 @@ export function activityHeading(a) {
   return `${a.actor.name} ${VERBS[a.kind] ?? "changed the card"}`;
 }
 
-// Only http(s) links from card data become hrefs.
+// Only http(s) links with a host become hrefs. Like Go's url.Parse (the
+// server's check), a host needs "//" after the scheme: "http:foo" has none.
 export function safeHref(url) {
+  if (typeof url !== "string" || !/^https?:\/\/[^/]/i.test(url.trim()))
+    return null;
   try {
     const u = new URL(url);
-    return u.protocol === "https:" || u.protocol === "http:" ? u.href : null;
+    return u.host ? u.href : null;
   } catch {
     return null;
   }
 }
 
 export const moveLabel = (to) => `Move to ${LABELS[to].toLowerCase()}`;
+
+// The server refuses edits to a merged or closed card (UpdateCard).
+export const canEdit = (card) =>
+  card.status !== "merged" && card.status !== "closed";
+
+// An epic's or story's derived status moves only with its children: no unblock.
+export const statusTargets = (card) =>
+  card.derived ? [] : unblockTargets(card);
+
+export const DERIVED_TIP =
+  "Epics and stories take their status from their nested cards";
+
+// The edit form's starting values, as the form controls hold them.
+export function editValues(card) {
+  return {
+    subject: card.subject,
+    type: card.type,
+    summary: card.summary ?? "",
+    ac: (card.ac ?? []).join("\n"),
+    parent: card.parent ?? "",
+    branch: card.branch ?? "",
+    pr: card.pr ?? "",
+  };
+}
+
+const sameList = (a, b) =>
+  a.length === b.length && a.every((x, i) => x === b[i]);
+
+// The PATCH body: only the fields whose value differs from the card.
+// Empty parent, branch or pull request clear it (null).
+export function editPatch(card, values) {
+  const patch = {};
+  const subject = values.subject.trim();
+  if (subject !== card.subject) patch.subject = subject;
+  const summary = values.summary.trim();
+  if (summary !== (card.summary ?? "").trim()) patch.summary = summary;
+  if (values.type !== card.type) patch.type = values.type;
+  const ac = parseAC(values.ac);
+  if (!sameList(ac, parseAC((card.ac ?? []).join("\n")))) patch.ac = ac;
+  const parent = values.parent || null;
+  if (parent !== (card.parent ?? null)) patch.parent = parent;
+  for (const name of ["branch", "pr"]) {
+    const value = values[name].trim() || null;
+    if (value !== (card[name] ?? null)) patch[name] = value;
+  }
+  return patch;
+}
+
+const runes = (text) => [...text].length;
+const BRANCH = /^[A-Za-z0-9._/-]+$/;
+
+// The server's limits, checked before sending; field name -> message.
+export function checkEdit(patch) {
+  const errors = {};
+  const tooLong = (text, what, max) =>
+    runes(text) > max &&
+    `${what} is ${runes(text)} characters, the limit is ${max}`;
+  if (patch.subject !== undefined)
+    errors.subject =
+      patch.subject === ""
+        ? "Subject is required"
+        : tooLong(patch.subject, "Subject", 200);
+  if (patch.summary !== undefined)
+    errors.summary = tooLong(patch.summary, "Summary", 20000);
+  if (patch.ac !== undefined)
+    errors.ac =
+      patch.ac.length > 100
+        ? `There are ${patch.ac.length} criteria, the limit is 100`
+        : patch.ac
+            .map((x, i) => tooLong(x, `Criterion ${i + 1}`, 1000))
+            .find(Boolean);
+  if (patch.branch)
+    errors.branch =
+      tooLong(patch.branch, "Branch", 200) ||
+      ((!BRANCH.test(patch.branch) ||
+        patch.branch.startsWith("-") ||
+        patch.branch.includes("..")) &&
+        "Branch takes letters, digits and . _ / - only, not a leading - or ..");
+  if (patch.pr)
+    errors.pr =
+      tooLong(patch.pr, "Pull request", 2000) ||
+      (!safeHref(patch.pr) && "Pull request must be an http or https URL");
+  return Object.fromEntries(Object.entries(errors).filter(([, v]) => v));
+}
+
+const ERROR_FIELDS = [
+  [/^subject\b/, "subject"],
+  [/^summary\b/, "summary"],
+  [/^ac\b/, "ac"],
+  [/^bad type\b/, "type"],
+  [/\bparent\b/, "parent"],
+  [/\bbranch\b/, "branch"],
+  [/^pr\b/, "pr"],
+];
+
+// The edit field a server error message is about, or null for the whole form.
+export function errorField(message) {
+  return ERROR_FIELDS.find(([re]) => re.test(message))?.[1] ?? null;
+}
 
 // One action: a required text box, optional controls, a submit button.
 // focusAfter(name) runs before the API call: the redraw it triggers restores focus.
@@ -70,9 +184,11 @@ function actionForm({
         error.textContent = "";
         submit.disabled = true;
         focusAfter(name);
+        dirty.clear();
         try {
           await run(data);
         } catch (err) {
+          dirty.check();
           focusAfter(null);
           error.textContent = sentence(err.message);
           toast(sentence(err.message), "error");
@@ -93,6 +209,7 @@ function actionForm({
     error,
     h("div", { class: "action-buttons" }, submit),
   );
+  const dirty = trackDirty(form);
   return { form, submit };
 }
 
@@ -130,14 +247,27 @@ function breadcrumb(card, ancestors, base) {
   );
 }
 
-function link(url) {
+// A pull request opens in a new tab; anything but http(s) stays plain text.
+export function link(url) {
   const href = safeHref(url);
-  return href ? h("a", { href, rel: "noreferrer" }, url) : url;
+  return href
+    ? h("a", { href, rel: "noopener noreferrer", target: "_blank" }, url)
+    : url;
+}
+
+function statusValue(card) {
+  if (!card.derived) return status(card.status);
+  return h(
+    "span",
+    { class: "status-derived", title: DERIVED_TIP },
+    status(card.status),
+    h("span", { class: "derived-note" }, "derived from children"),
+  );
 }
 
 function fields(card) {
   const rows = [
-    ["Status", status(card.status)],
+    ["Status", statusValue(card)],
     ["Type", typeMark(card.type)],
     card.branch && ["Branch", h("code", {}, card.branch)],
     card.pr && ["Pull request", link(card.pr)],
@@ -243,7 +373,7 @@ function actions(card, { api, toast, actor, focusAfter }) {
     }).form,
   );
 
-  const targets = unblockTargets(card);
+  const targets = statusTargets(card);
   if (targets.length > 0) {
     const select = h(
       "select",
@@ -365,6 +495,204 @@ function loadFailed(err, retry) {
   );
 }
 
+const EDIT_FIELDS = [
+  "subject",
+  "type",
+  "parent",
+  "summary",
+  "ac",
+  "branch",
+  "pr",
+];
+
+// The card's own fields as a form over the detail; Save sends only what changed.
+function editForm(card, cards, ctx, m) {
+  const { api, toast, actor } = ctx;
+  const start = editValues(card);
+  const errors = {};
+  const controls = {};
+  const id = (name) => `edit-${name}-error`;
+  const text = (name, attrs = {}) =>
+    h("input", {
+      name,
+      type: "text",
+      value: start[name],
+      autocomplete: "off",
+      spellcheck: "false",
+      ...attrs,
+    });
+
+  controls.subject = text("subject", {
+    class: "edit-subject",
+    required: true,
+    spellcheck: null,
+  });
+  controls.type = h(
+    "select",
+    { name: "type" },
+    TYPES.map((t) =>
+      h("option", { value: t, selected: t === card.type }, LABELS[t]),
+    ),
+  );
+  controls.parent = h(
+    "select",
+    { name: "parent" },
+    parentChoices(
+      parentOptions(cards, card.repo, { exclude: card.key, keep: card.parent }),
+      card.parent,
+    ),
+  );
+  controls.summary = h("textarea", { name: "summary", rows: 4 });
+  controls.summary.value = start.summary;
+  controls.ac = h("textarea", { name: "ac", rows: 5 });
+  controls.ac.value = start.ac;
+  controls.branch = text("branch", { placeholder: "feat/short-name" });
+  controls.pr = text("pr", {
+    inputmode: "url",
+    placeholder: "https://github.com/owner/repo/pull/1",
+  });
+
+  const labelled = (name, label, hint) => {
+    errors[name] = h("p", { class: "field-error", id: id(name) });
+    controls[name].setAttribute("aria-describedby", id(name));
+    return h(
+      "div",
+      { class: `edit-field edit-${name}` },
+      field(label, controls[name], hint),
+      errors[name],
+    );
+  };
+
+  const formError = h("p", { class: "form-error", role: "alert" });
+  const submit = h(
+    "button",
+    { type: "submit", class: "button button-primary" },
+    "Save changes",
+  );
+
+  function showErrors(found) {
+    for (const name of EDIT_FIELDS) {
+      errors[name].textContent = found[name] ?? "";
+      if (found[name]) controls[name].setAttribute("aria-invalid", "true");
+      else controls[name].removeAttribute("aria-invalid");
+    }
+    const first = EDIT_FIELDS.find((name) => found[name]);
+    if (first) controls[first].focus();
+    return first;
+  }
+
+  async function save(e) {
+    e.preventDefault();
+    const data = new FormData(form);
+    const values = Object.fromEntries(
+      EDIT_FIELDS.map((name) => [name, String(data.get(name) ?? "")]),
+    );
+    const patch = editPatch(card, values);
+    formError.textContent = "";
+    if (showErrors(checkEdit(patch))) return;
+    if (Object.keys(patch).length === 0) {
+      stopEditing(m, ".card-edit-button");
+      toast("No changes to save");
+      return;
+    }
+    submit.disabled = true;
+    dirty.clear();
+    try {
+      await api.updateCard(card.key, patch, actor);
+    } catch (err) {
+      dirty.check();
+      submit.disabled = false;
+      const message = sentence(err.message);
+      const name = errorField(err.message);
+      if (name) showErrors({ [name]: message });
+      else formError.textContent = message;
+      toast(message, "error");
+      return;
+    }
+    toast("Changes saved");
+    stopEditing(m, ".card-title");
+  }
+
+  const form = h(
+    "form",
+    {
+      class: "card-edit",
+      novalidate: true,
+      "aria-labelledby": "card-modal-title",
+      onSubmit: save,
+    },
+    h(
+      "p",
+      { class: "modal-kicker" },
+      typeMark(card.type),
+      h("span", { class: "card-key" }, card.key),
+      h("span", { class: "edit-mark" }, "Editing"),
+    ),
+    h(
+      "h2",
+      {
+        class: "visually-hidden card-title",
+        id: "card-modal-title",
+        tabindex: "-1",
+      },
+      `Edit ${card.key}`,
+    ),
+    labelled("subject", "Subject"),
+    h(
+      "div",
+      { class: "edit-row" },
+      labelled("type", "Type"),
+      labelled("parent", "Parent"),
+    ),
+    labelled("summary", "Summary"),
+    labelled("ac", "Acceptance criteria", AC_HINT),
+    h(
+      "div",
+      { class: "edit-row" },
+      labelled("branch", "Branch"),
+      labelled("pr", "Pull request"),
+    ),
+    formError,
+    h(
+      "div",
+      { class: "dialog-actions" },
+      h(
+        "button",
+        {
+          type: "button",
+          class: "button",
+          onClick: () => stopEditing(m, ".card-edit-button"),
+        },
+        "Cancel",
+      ),
+      submit,
+    ),
+  );
+  const dirty = trackDirty(form);
+  return form;
+}
+
+async function startEditing(m, card) {
+  const { api, toast } = m.ctx;
+  let cards;
+  try {
+    cards = await api.listCards({ repo: card.repo });
+  } catch (err) {
+    toast(sentence(err.message), "error");
+    return;
+  }
+  m.edit = editForm(card, cards, m.ctx, m);
+  m.want = "[name=subject]";
+  draw(m);
+}
+
+function stopEditing(m, want) {
+  m.edit?.removeAttribute("data-dirty");
+  m.edit = null;
+  m.want = want;
+  draw(m);
+}
+
 function content(card, ancestors, tree, ctx, m) {
   const { api, toast, actor } = ctx;
   const addChild = h(
@@ -376,7 +704,19 @@ function content(card, ancestors, tree, ctx, m) {
     },
     "Add child",
   );
-  const body = [
+  const edit =
+    canEdit(card) &&
+    h(
+      "button",
+      {
+        type: "button",
+        class: "button card-edit-button",
+        onClick: () => startEditing(m, card),
+      },
+      "Edit",
+    );
+  const detail =
+    m.edit ??
     h(
       "article",
       { class: "card-detail" },
@@ -385,6 +725,7 @@ function content(card, ancestors, tree, ctx, m) {
         { class: "modal-kicker" },
         typeMark(card.type),
         h("span", { class: "card-key" }, card.key),
+        edit,
       ),
       h(
         "h2",
@@ -414,7 +755,9 @@ function content(card, ancestors, tree, ctx, m) {
             )
           : h("p", { class: "empty" }, "No acceptance criteria yet"),
       ),
-    ),
+    );
+  const body = [
+    detail,
     section(
       "Nested cards",
       tree.children.length > 0
@@ -479,6 +822,8 @@ function createModal(ctx) {
     base: null,
     focus: null,
     refocus: null,
+    want: null,
+    edit: null,
     silent: false,
     turn: 0,
     unsubscribe: null,
@@ -486,9 +831,17 @@ function createModal(ctx) {
   };
   m.expiry = expiryTimer(() => draw(m));
 
+  // While editing, Escape cancels the edit and the backdrop does nothing.
+  dialog.addEventListener("cancel", (e) => {
+    if (!m.edit) return;
+    e.preventDefault();
+    stopEditing(m, ".card-edit-button");
+  });
+
   // Backdrop: the press and the release both land outside the box.
   let pressed = false;
   const outside = (e) =>
+    !m.edit &&
     e.target === dialog &&
     onBackdrop(dialog.getBoundingClientRect(), e.clientX, e.clientY);
   dialog.addEventListener("pointerdown", (e) => {
@@ -544,24 +897,31 @@ async function draw(m) {
   if (t !== m.turn) return;
 
   // The body scrolls on wide screens, the whole sheet on narrow ones.
-  const scroll = m.focus ? [0, 0] : [m.body.scrollTop, m.dialog.scrollTop];
-  m.dialog.className = `card-modal status-${card?.status ?? "missing"}`;
+  const scroll =
+    m.focus || m.want ? [0, 0] : [m.body.scrollTop, m.dialog.scrollTop];
+  m.dialog.className = `card-modal status-${card?.status ?? "missing"}${m.edit ? " editing" : ""}`;
   if (card) {
     const parts = content(card, ancestors, tree, m.ctx, m);
     m.crumbs.replaceChildren(parts.crumbs);
-    m.body.replaceChildren(...parts.body);
+    if (m.edit && m.body.firstChild === m.edit) {
+      // Keep the open edit form (and its focus); refresh what follows it.
+      while (m.edit.nextSibling) m.edit.nextSibling.remove();
+      m.body.append(...parts.body.slice(1));
+    } else m.body.replaceChildren(...parts.body);
     m.foot.replaceChildren(...parts.forms);
     m.expiry.set([card, ...descendants(tree)]);
   } else {
+    m.edit = null;
     clear(m.crumbs);
     m.body.replaceChildren(notFound(key, () => m.dialog.close()));
     clear(m.foot);
   }
   [m.body.scrollTop, m.dialog.scrollTop] = scroll;
 
-  const want = m.refocus
-    ? focusSelector(m.refocus)
-    : m.focus && focusSelector(m.focus);
+  const want =
+    m.want ??
+    (m.refocus ? focusSelector(m.refocus) : m.focus && focusSelector(m.focus));
+  m.want = null;
   m.refocus = null;
   m.focus = null;
   if (want)
@@ -576,6 +936,7 @@ export function show(ctx, { base }) {
   const { route, session } = ctx;
   const actor = { kind: "human", name: session.user.login };
   const m = modal ?? (modal = createModal({ ...ctx, actor }));
+  if (m.key !== route.params.key) m.edit = null;
   m.key = route.params.key;
   m.origin ??= m.key;
   m.base = base;
