@@ -45,6 +45,7 @@ type Repo struct {
 
 	CursorSHA string     `json:"-"` // last scanned commit; "" = none
 	CursorAt  *time.Time `json:"-"`
+	CheckAt   *time.Time `json:"-"` // last remote read (last_check_at); nil = never
 }
 
 // Read statuses of a repo; ReadNoURL is derived for a repo without a URL.
@@ -98,6 +99,19 @@ type NewTree struct {
 	Type, Subject, Summary string
 	AC                     []string
 	Children               []NewTree
+}
+
+// MergeScan is one server-side merge check of a repo's due cards.
+type MergeScan struct {
+	Landed  []Landing         // cards whose trailer was found
+	Checked []string          // due card keys checked; those not landed count a check
+	Notes   map[string]string // key -> text appended to its not-landed check event
+}
+
+// Landing is a card whose trailer was found scanning from Base, its verify base at scan time (nil = none).
+type Landing struct {
+	Key  string
+	Base *string
 }
 
 type MergeResult struct {
@@ -219,6 +233,9 @@ type Store interface {
 	SetVerifyBase(ctx context.Context, key string, sha *string) error                     // after a move to verifying; plain update, no event
 	MergeDue(ctx context.Context, repo string) (due []Card, open []string, err error)
 	MergeReport(ctx context.Context, repo string, landed, checked []string, by Actor) (MergeResult, error)
+	// MergeCheck is MergeReport for the server's scan: a landed card merges only while it is a passed
+	// verifying card whose verify base is still the Base it was scanned from; otherwise it is skipped.
+	MergeCheck(ctx context.Context, repo string, scan MergeScan, by Actor) (MergeResult, error)
 	Close() error
 }
 

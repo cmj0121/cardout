@@ -171,13 +171,13 @@ func (s *SQLite) write(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	return tx.Commit()
 }
 
-const repoCols = "r.hash, r.name, r.next_id, r.url, r.token_cipher IS NOT NULL, r.default_branch, r.read_status, r.last_read_error, r.last_read_at, r.rules_hash, r.cursor_sha, r.cursor_at"
+const repoCols = "r.hash, r.name, r.next_id, r.url, r.token_cipher IS NOT NULL, r.default_branch, r.read_status, r.last_read_error, r.last_read_at, r.rules_hash, r.cursor_sha, r.cursor_at, r.last_check_at"
 
 func scanRepo(row interface{ Scan(...any) error }) (Repo, error) {
 	var r Repo
-	var cursorSHA, cursorAt sql.NullString
+	var cursorSHA, cursorAt, checkAt sql.NullString
 	if err := row.Scan(&r.Hash, &r.Name, &r.NextID, &r.URL, &r.HasToken, &r.DefaultBranch, &r.ReadStatus,
-		&r.LastReadError, &r.LastReadAt, &r.RulesHash, &cursorSHA, &cursorAt); err != nil {
+		&r.LastReadError, &r.LastReadAt, &r.RulesHash, &cursorSHA, &cursorAt, &checkAt); err != nil {
 		return Repo{}, err
 	}
 	if r.URL == nil {
@@ -190,6 +190,13 @@ func scanRepo(row interface{ Scan(...any) error }) (Repo, error) {
 			return Repo{}, fmt.Errorf("repo %s cursor: %w", r.Hash, err)
 		}
 		r.CursorAt = &at
+	}
+	if checkAt.Valid {
+		at, err := time.Parse(timeLayout, checkAt.String)
+		if err != nil {
+			return Repo{}, fmt.Errorf("repo %s last check: %w", r.Hash, err)
+		}
+		r.CheckAt = &at
 	}
 	return r, nil
 }
@@ -1536,6 +1543,20 @@ func (s *SQLite) MergeDue(ctx context.Context, repo string) ([]Card, []string, e
 }
 
 func (s *SQLite) MergeReport(ctx context.Context, repo string, landed, checked []string, by Actor) (MergeResult, error) {
+	scan := MergeScan{Checked: checked}
+	for _, k := range landed {
+		scan.Landed = append(scan.Landed, Landing{Key: k})
+	}
+	return s.mergeReport(ctx, repo, scan, false, by)
+}
+
+func (s *SQLite) MergeCheck(ctx context.Context, repo string, scan MergeScan, by Actor) (MergeResult, error) {
+	return s.mergeReport(ctx, repo, scan, true, by)
+}
+
+// mergeReport merges scan's landed cards and counts a check for its other checked cards. With
+// strict a landed card must be passed, verifying and still have the verify base it was scanned from.
+func (s *SQLite) mergeReport(ctx context.Context, repo string, scan MergeScan, strict bool, by Actor) (MergeResult, error) {
 	by, err := workerActor(by)
 	if err != nil {
 		return MergeResult{}, err
@@ -1560,10 +1581,16 @@ func (s *SQLite) MergeReport(ctx context.Context, repo string, landed, checked [
 			}
 			return c, c.Repo == repo && (c.Type == "task" || c.Type == "bug"), nil
 		}
-		for _, key := range landed {
+		landed := make([]string, len(scan.Landed))
+		for i, l := range scan.Landed {
+			key := l.Key
+			landed[i] = key
 			c, ok, err := load(key)
 			if err != nil {
 				return err
+			}
+			if ok && strict {
+				ok = c.Status == "verifying" && c.PassedAt != nil && equalPtr(c.VerifyBase, l.Base)
 			}
 			if !ok || !slices.Contains(Statuses[:4], c.Status) {
 				res.Skipped = append(res.Skipped, key)
@@ -1574,7 +1601,7 @@ func (s *SQLite) MergeReport(ctx context.Context, repo string, landed, checked [
 			}
 			res.Merged = append(res.Merged, key)
 		}
-		for _, key := range checked {
+		for _, key := range scan.Checked {
 			if slices.Contains(landed, key) {
 				continue
 			}
@@ -1591,9 +1618,13 @@ func (s *SQLite) MergeReport(ctx context.Context, repo string, landed, checked [
 				res.Skipped = append(res.Skipped, key)
 				continue
 			}
+			note := ""
+			if scan.Notes[key] != "" {
+				note = "; " + scan.Notes[key]
+			}
 			n := c.MergeChecks + 1
 			if n >= r.MergeLimit {
-				text := fmt.Sprintf("Not landed after %d merge checks", n)
+				text := fmt.Sprintf("Not landed after %d merge checks", n) + note
 				if _, err := s.setStatus(ctx, tx, c, "blocked", "block", text, by, dropPick+fmt.Sprintf(", merge_checks = %d", n)); err != nil {
 					return err
 				}
@@ -1604,7 +1635,7 @@ func (s *SQLite) MergeReport(ctx context.Context, repo string, landed, checked [
 			if _, err := tx.ExecContext(ctx, "UPDATE cards SET updated_at = ?, merge_checks = ?, merge_due_at = ? WHERE key = ?", at, n, next, key); err != nil {
 				return err
 			}
-			if err := logEvent(ctx, tx, key, at, by, "merge", fmt.Sprintf("Not landed (check %d of %d)", n, r.MergeLimit), "", ""); err != nil {
+			if err := logEvent(ctx, tx, key, at, by, "merge", fmt.Sprintf("Not landed (check %d of %d)", n, r.MergeLimit)+note, "", ""); err != nil {
 				return err
 			}
 			res.Counted = append(res.Counted, key)

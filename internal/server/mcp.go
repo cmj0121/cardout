@@ -230,18 +230,6 @@ type cardFileTreeIn struct {
 	Root   treeIn `json:"root" jsonschema:"the card tree to file"`
 }
 
-type mergeDueOut struct {
-	Due  []store.Card `json:"due"`
-	Open []string     `json:"open"`
-}
-
-type mergeReportIn struct {
-	Agent   string   `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
-	Repo    string   `json:"repo" jsonschema:"repository hash"`
-	Landed  []string `json:"landed" jsonschema:"card keys whose trailer reached the default branch"`
-	Checked []string `json:"checked" jsonschema:"due card keys you checked that have not landed"`
-}
-
 // holderTool registers a tool that takes agent, key and text and calls a holder method.
 func holderTool(s *mcp.Server, m *mcpTools, name, desc string, fn func(context.Context, string, string, store.Actor) (store.Card, error)) {
 	addTool(s, m, name, desc, func(ctx context.Context, in agentKeyTextIn) (store.Card, error) {
@@ -383,7 +371,11 @@ func (m *mcpTools) register(s *mcp.Server) {
 			if err != nil {
 				return store.Card{}, err
 			}
-			return st.SetStatus(ctx, in.Key, in.To, in.Text, by)
+			c, err := st.SetStatus(ctx, in.Key, in.To, in.Text, by)
+			if err != nil {
+				return c, err
+			}
+			return m.mc.recordBase(ctx, c), nil
 		})
 	addTool(s, m, "card_link", "Holder only. Record the branch and/or pull request URL of a card you hold.",
 		func(ctx context.Context, in cardLinkIn) (store.Card, error) {
@@ -398,27 +390,4 @@ func (m *mcpTools) register(s *mcp.Server) {
 	holderTool(s, m, "card_pass", "Holder only. Record a passed verification; the card then waits for its merge check.", st.PassCard)
 	holderTool(s, m, "card_block", "Holder only. Block a card you cannot finish, saying why, and drop it.", st.BlockCard)
 	holderTool(s, m, "card_close", "Holder only. Close a card that will not be done, saying why.", st.CloseCard)
-
-	addTool(s, m, "merge_due", "List passed cards due for a merge check and the open card keys to scan trailers for.",
-		func(ctx context.Context, in repoIn) (mergeDueOut, error) {
-			due, open, err := st.MergeDue(ctx, in.Repo)
-			if err != nil {
-				return mergeDueOut{}, err
-			}
-			if due == nil {
-				due = []store.Card{}
-			}
-			if open == nil {
-				open = []string{}
-			}
-			return mergeDueOut{Due: due, Open: open}, nil
-		})
-	addTool(s, m, "merge_report", "Report which cards landed on the default branch and which due cards you checked.",
-		func(ctx context.Context, in mergeReportIn) (store.MergeResult, error) {
-			by, err := agentActor(in.Agent)
-			if err != nil {
-				return store.MergeResult{}, err
-			}
-			return st.MergeReport(ctx, in.Repo, in.Landed, in.Checked, by)
-		})
 }

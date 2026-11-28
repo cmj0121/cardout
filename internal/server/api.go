@@ -487,5 +487,8 @@ func (a *api) unblock(c *gin.Context) {
 		return
 	}
 	card, err := a.st.Unblock(c.Request.Context(), c.Param("key"), in.To, in.Text, actor)
+	if err == nil {
+		card = a.mc.recordBase(c.Request.Context(), card)
+	}
 	respond(a, c, http.StatusOK, card, err)
 }

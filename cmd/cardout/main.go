@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 
 	"github.com/alecthomas/kong"
@@ -78,7 +79,20 @@ func (c *ServeCmd) Run(logger zerolog.Logger) error {
 			logger.Info().Msg("demo skipped: database is not empty")
 		}
 	}
-	return server.Run(ctx, c.Listen, server.New(logger, web.Assets(), st, opts...), logger, opts...)
+	return serve(ctx, c.Listen, st, logger, opts...)
+}
+
+// serve runs the server with the scheduled merge check until ctx is done or the server fails;
+// either way the merge check is stopped and has returned before serve does.
+func serve(ctx context.Context, listen string, st store.Store, logger zerolog.Logger, opts ...server.Option) error {
+	loop, cancel := context.WithCancel(ctx)
+	var checks sync.WaitGroup
+	defer func() {
+		cancel()
+		checks.Wait()
+	}()
+	h := server.New(logger, web.Assets(), st, append(opts, server.WithMergeCheck(loop, &checks))...)
+	return server.Run(ctx, listen, h, logger, opts...)
 }
 
 func main() {

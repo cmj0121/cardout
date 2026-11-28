@@ -379,12 +379,22 @@ func (n *notifying) MergeDue(ctx context.Context, repo string) ([]store.Card, []
 }
 
 func (n *notifying) MergeReport(ctx context.Context, repo string, landed, checked []string, by store.Actor) (store.MergeResult, error) {
-	res, err := n.st.MergeReport(ctx, repo, landed, checked, by)
-	if err == nil {
-		keys := append(append(append([]string{}, res.Merged...), res.Counted...), res.Blocked...)
-		n.b.Publish(Change{Repo: repo, Kind: "cards", Keys: keys})
+	return n.merged(repo)(n.st.MergeReport(ctx, repo, landed, checked, by))
+}
+
+func (n *notifying) MergeCheck(ctx context.Context, repo string, scan store.MergeScan, by store.Actor) (store.MergeResult, error) {
+	return n.merged(repo)(n.st.MergeCheck(ctx, repo, scan, by))
+}
+
+// merged returns a pass-through of a merge result that publishes the cards it changed.
+func (n *notifying) merged(repo string) func(store.MergeResult, error) (store.MergeResult, error) {
+	return func(res store.MergeResult, err error) (store.MergeResult, error) {
+		if err == nil {
+			keys := append(append(append([]string{}, res.Merged...), res.Counted...), res.Blocked...)
+			n.b.Publish(Change{Repo: repo, Kind: "cards", Keys: keys})
+		}
+		return res, err
 	}
-	return res, err
 }
 
 func (n *notifying) Close() error {

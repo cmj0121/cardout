@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -34,6 +35,14 @@ type Option func(*options)
 type options struct {
 	publicURL string
 	reader    gitsrc.Reader
+	mergeLoop context.Context
+	mergeWG   *sync.WaitGroup
+}
+
+// WithMergeCheck makes New start the scheduled merge check, which runs until ctx is done.
+// A non-nil wg is done when it has returned, so the caller can wait before closing the store.
+func WithMergeCheck(ctx context.Context, wg *sync.WaitGroup) Option {
+	return func(o *options) { o.mergeLoop, o.mergeWG = ctx, wg }
 }
 
 // WithReader sets the Reader the server reads repositories through. Without it
@@ -81,6 +90,13 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 		rd = o.reader
 	}
 	mc := NewMergeChecker(st, rd, b, logger)
+	if o.mergeLoop != nil {
+		if o.mergeWG != nil {
+			o.mergeWG.Go(func() { mc.Run(o.mergeLoop) })
+		} else {
+			go mc.Run(o.mergeLoop)
+		}
+	}
 	registerAPI(r, logger, st, b, mc)
 	registerSkill(r, logger)
 	registerSEO(r, logger, st, o.publicURL)

@@ -3,6 +3,9 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -14,25 +17,94 @@ import (
 // rulesFile is the repository file the server reads its rules from.
 const rulesFile = ".cardout.yaml"
 
-// checkTimeout caps one synchronous remote read (import, PATCH, refresh, repo_sync).
+// checkTimeout caps one synchronous remote read (import, PATCH, refresh, repo_sync, one scheduled check).
 var checkTimeout = 60 * time.Second
 
-// MergeChecker reads repositories through a gitsrc.Reader and records what it read.
+// headTimeout caps the default-branch head read when a card enters verifying.
+var headTimeout = 10 * time.Second
+
+// mergeTick is how often Run looks for repositories due a merge check.
+var mergeTick = time.Minute
+
+// MergeChecker reads repositories through a gitsrc.Reader, syncs their rules and merges the
+// passed verifying cards whose trailer has landed on the default branch.
 type MergeChecker struct {
 	st     store.Store
 	rd     gitsrc.Reader
 	pub    *Broker
 	logger zerolog.Logger
+	now    func() time.Time
+	tick   time.Duration
 }
 
 // NewMergeChecker returns a checker over st (which should publish its changes) reading through rd.
 func NewMergeChecker(st store.Store, rd gitsrc.Reader, pub *Broker, logger zerolog.Logger) *MergeChecker {
-	return &MergeChecker{st: st, rd: rd, pub: pub, logger: logger}
+	return &MergeChecker{st: st, rd: rd, pub: pub, logger: logger, now: time.Now, tick: mergeTick}
 }
 
-// CheckRepo reads the repository's default branch and .cardout.yaml, syncs its rules and
-// records the read status. A read failure is recorded, not returned.
-func (m *MergeChecker) CheckRepo(ctx context.Context, hash string, full bool) error {
+// Run checks every due repository once per tick until ctx is done.
+func (m *MergeChecker) Run(ctx context.Context) {
+	t := time.NewTicker(m.tick)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			m.checkAll(ctx)
+		}
+	}
+}
+
+// checkAll runs CheckRepo on every repository with a URL that has an open card and whose last
+// check is at least its rules' merge interval ago.
+func (m *MergeChecker) checkAll(ctx context.Context) {
+	repos, err := m.st.ListReadable(ctx)
+	if err != nil {
+		m.logger.Error().Err(err).Msg("merge check: list repositories")
+		return
+	}
+	for _, repo := range repos {
+		if ctx.Err() != nil {
+			return
+		}
+		due, err := m.due(ctx, repo)
+		if err != nil {
+			m.logger.Error().Err(err).Str("repo", repo.Hash).Msg("merge check: schedule")
+			continue
+		}
+		if !due {
+			continue
+		}
+		cctx, cancel := context.WithTimeout(ctx, checkTimeout)
+		err = m.CheckRepo(cctx, repo.Hash)
+		cancel()
+		if err != nil {
+			m.logger.Error().Err(err).Str("repo", repo.Hash).Msg("merge check failed")
+		}
+	}
+}
+
+// due reports whether repo has a due passed card or any open card, and its interval has passed.
+func (m *MergeChecker) due(ctx context.Context, repo store.Repo) (bool, error) {
+	due, open, err := m.st.MergeDue(ctx, repo.Hash)
+	if err != nil || len(due) == 0 && len(open) == 0 {
+		return false, err
+	}
+	if repo.CheckAt == nil {
+		return true, nil
+	}
+	rules, err := m.st.GetRules(ctx, repo.Hash)
+	if err != nil {
+		return false, err
+	}
+	return !m.now().Before(repo.CheckAt.Add(time.Duration(rules.MergeInterval) * time.Minute)), nil
+}
+
+// CheckRepo reads the repository's default branch and .cardout.yaml, syncs its rules, merges
+// the due passed cards whose trailer landed and records the read status. A read failure is
+// recorded, not returned.
+func (m *MergeChecker) CheckRepo(ctx context.Context, hash string) error {
 	_, _, err := m.refresh(ctx, hash)
 	return err
 }
@@ -50,32 +122,44 @@ func (m *MergeChecker) refresh(ctx context.Context, hash string) (store.Repo, bo
 	if err != nil {
 		return store.Repo{}, false, err
 	}
-	read := m.read(ctx, hash, u)
+	src, read := m.read(ctx, hash, u)
+	var scanErr error
+	if read.Status == store.ReadOK {
+		read, scanErr = m.scan(ctx, repo, src, read)
+	}
 	if err := m.st.SetRepoRead(ctx, hash, read); err != nil {
 		return store.Repo{}, false, err
+	}
+	if scanErr != nil {
+		return store.Repo{}, false, scanErr
 	}
 	repo, err = findRepo(ctx, m.st, hash)
 	return repo, read.Status == store.ReadOK, err
 }
 
-// read probes the repository and syncs its rules; the result is what SetRepoRead records.
-func (m *MergeChecker) read(ctx context.Context, hash string, u store.RepoURL) store.RepoRead {
-	unreadable := func(msg string) store.RepoRead {
-		return store.RepoRead{Status: store.ReadUnreadable, Error: msg}
-	}
+// source returns the gitsrc source of the repository at u with its stored token.
+func (m *MergeChecker) source(ctx context.Context, hash string, u store.RepoURL) (gitsrc.Source, error) {
 	token, err := m.st.RepoToken(ctx, hash)
 	if err != nil {
 		m.logger.Warn().Err(err).Str("repo", hash).Msg("repository token unreadable")
-		return unreadable("the stored token cannot be decrypted; enter it again")
+		return gitsrc.Source{}, errors.New("the stored token cannot be decrypted; enter it again")
 	}
-	src := gitsrc.Source{URL: u.Canonical, GitHub: u.GitHub, Token: token}
+	return gitsrc.Source{URL: u.Canonical, GitHub: u.GitHub, Token: token}, nil
+}
+
+// read probes the repository and syncs its rules; the result is what SetRepoRead records.
+func (m *MergeChecker) read(ctx context.Context, hash string, u store.RepoURL) (gitsrc.Source, store.RepoRead) {
+	src, err := m.source(ctx, hash, u)
+	if err != nil {
+		return src, store.RepoRead{Status: store.ReadUnreadable, Error: err.Error()}
+	}
 	branch, err := m.rd.Probe(ctx, src)
 	if err != nil {
-		return unreadable(err.Error())
+		return src, store.RepoRead{Status: store.ReadUnreadable, Error: err.Error()}
 	}
 	text, err := m.rd.ReadFile(ctx, src, branch, rulesFile)
 	if err != nil {
-		return store.RepoRead{Status: store.ReadUnreadable, Error: err.Error(), DefaultBranch: branch}
+		return src, store.RepoRead{Status: store.ReadUnreadable, Error: err.Error(), DefaultBranch: branch}
 	}
 	if _, _, err := m.st.SyncRules(ctx, hash, text, store.SourceRemote, store.System); err != nil {
 		msg := "rules sync failed"
@@ -84,9 +168,179 @@ func (m *MergeChecker) read(ctx context.Context, hash string, u store.RepoURL) s
 		} else {
 			m.logger.Error().Err(err).Str("repo", hash).Msg("rules sync failed")
 		}
-		return store.RepoRead{Status: store.ReadUnreadable, Error: msg, DefaultBranch: branch}
+		return src, store.RepoRead{Status: store.ReadUnreadable, Error: msg, DefaultBranch: branch}
 	}
-	return store.RepoRead{Status: store.ReadOK, DefaultBranch: branch}
+	return src, store.RepoRead{Status: store.ReadOK, DefaultBranch: branch}
+}
+
+// scanBranch is the branch trailers land on: the rules' git.default_branch when it is set
+// (differs from the default), else the discovered default branch.
+func scanBranch(rules store.Rules, discovered string) string {
+	if rules.DefaultBranch != store.DefaultRules().DefaultBranch || discovered == "" {
+		return rules.DefaultBranch
+	}
+	return discovered
+}
+
+// scan merges the repo's due passed cards whose trailer landed and counts a check for the
+// others. A card with a verify base counts only trailers in base..branch; one without counts the
+// full window (oldest such card's creation minus 24 h). A card whose base is no longer on the
+// branch is not landed and its check says so. Any other read failure returns read as unreadable
+// and counts nothing; a store failure is returned as the error.
+func (m *MergeChecker) scan(ctx context.Context, repo store.Repo, src gitsrc.Source, read store.RepoRead) (store.RepoRead, error) {
+	due, _, err := m.st.MergeDue(ctx, repo.Hash)
+	if err != nil || len(due) == 0 {
+		return read, err
+	}
+	rules, err := m.st.GetRules(ctx, repo.Hash)
+	if err != nil {
+		return read, err
+	}
+	branch := scanBranch(rules, read.DefaultBranch)
+	sc, next, err := m.landed(ctx, src, branch, rules.Trailer, due)
+	if err != nil {
+		return store.RepoRead{Status: store.ReadUnreadable, Error: err.Error(), DefaultBranch: read.DefaultBranch}, nil
+	}
+	if next.SHA != "" {
+		read.CursorSHA, read.CursorAt = next.SHA, &next.At
+	}
+	res, err := m.st.MergeCheck(ctx, repo.Hash, sc, store.System)
+	if err != nil {
+		return read, err
+	}
+	m.logger.Info().Str("repo", repo.Hash).Strs("merged", res.Merged).Strs("counted", res.Counted).
+		Strs("blocked", res.Blocked).Msg("merge check")
+	return read, nil
+}
+
+// landed returns the merge scan of due on branch and the cursor after the window read, if one was.
+// Its errors are read failures.
+func (m *MergeChecker) landed(ctx context.Context, src gitsrc.Source, branch, key string,
+	due []store.Card) (store.MergeScan, gitsrc.Cursor, error) {
+	sc := store.MergeScan{Notes: map[string]string{}}
+	var next gitsrc.Cursor
+	var since time.Time
+	for _, c := range due {
+		sc.Checked = append(sc.Checked, c.Key)
+		if c.VerifyBase != nil {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339, c.CreatedAt)
+		if err != nil {
+			return sc, next, fmt.Errorf("card %s created at %q: %w", c.Key, c.CreatedAt, err)
+		}
+		if since.IsZero() || at.Before(since) {
+			since = at
+		}
+	}
+	var window map[string]bool // trailer values in the full window
+	if !since.IsZero() {
+		cs, n, err := m.rd.Commits(ctx, src, branch, key, since.Add(-24*time.Hour), gitsrc.Cursor{})
+		if err != nil {
+			return sc, next, err
+		}
+		window, next = trailerSet(cs), n
+	}
+	ranges := map[string]map[string]bool{} // verify base -> trailer values in base..branch; nil = base gone
+	for _, c := range due {
+		set := window
+		if c.VerifyBase != nil {
+			base := *c.VerifyBase
+			if _, ok := ranges[base]; !ok {
+				cs, err := m.rd.Range(ctx, src, base, branch, key)
+				if e, nf := errors.AsType[*gitsrc.ReadError](err); nf && e.Reason == gitsrc.ReasonNotFound {
+					ranges[base] = nil
+				} else if err != nil {
+					return sc, next, err
+				} else {
+					ranges[base] = trailerSet(cs)
+				}
+			}
+			if set = ranges[base]; set == nil {
+				sc.Notes[c.Key] = fmt.Sprintf("verify base %s is no longer on %s", base[:7], branch)
+			}
+		}
+		if set[c.Key] {
+			sc.Landed = append(sc.Landed, store.Landing{Key: c.Key, Base: c.VerifyBase})
+		}
+	}
+	return sc, next, nil
+}
+
+// trailerSet returns the trailer values of cs that have the card key form CO-<HASH>-<n>.
+func trailerSet(cs []gitsrc.Commit) map[string]bool {
+	set := map[string]bool{}
+	for _, c := range cs {
+		for _, v := range c.Trailers {
+			if v = strings.ToUpper(strings.TrimSpace(v)); cardKey.MatchString(v) {
+				set[v] = true
+			}
+		}
+	}
+	return set
+}
+
+var cardKey = regexp.MustCompile(`^CO-[0-9A-F]{8}-[1-9][0-9]*$`)
+
+// recordBase stores the default-branch head as the verify base of card, which has just moved
+// to verifying: the remote head, else the repo's scan cursor, else none. It returns the card
+// as stored afterwards; a failure is logged and card returned unchanged.
+func (m *MergeChecker) recordBase(ctx context.Context, card store.Card) store.Card {
+	if card.Status != "verifying" {
+		return card
+	}
+	base, err := m.head(ctx, card.Repo)
+	if err == nil {
+		err = m.st.SetVerifyBase(ctx, card.Key, base)
+	}
+	if err == nil {
+		card, err = m.st.GetCard(ctx, card.Key)
+	}
+	if err != nil {
+		m.logger.Error().Err(err).Str("card", card.Key).Msg("verify base not recorded")
+	}
+	return card
+}
+
+// head returns the default-branch head of repo for a verify base; nil when unknown.
+func (m *MergeChecker) head(ctx context.Context, hash string) (*string, error) {
+	repo, err := findRepo(ctx, m.st, hash)
+	if err != nil {
+		return nil, err
+	}
+	fallback := func() (*string, error) {
+		if repo.CursorSHA == "" {
+			return nil, nil
+		}
+		return &repo.CursorSHA, nil
+	}
+	if repo.URL == nil {
+		return fallback()
+	}
+	u, err := store.ParseRepoURL(*repo.URL)
+	if err != nil {
+		return nil, err
+	}
+	src, err := m.source(ctx, hash, u)
+	if err != nil {
+		return fallback()
+	}
+	rules, err := m.st.GetRules(ctx, hash)
+	if err != nil {
+		return nil, err
+	}
+	discovered := ""
+	if repo.DefaultBranch != nil {
+		discovered = *repo.DefaultBranch
+	}
+	hctx, cancel := context.WithTimeout(ctx, headTimeout)
+	defer cancel()
+	sha, err := m.rd.Head(hctx, src, scanBranch(rules, discovered))
+	if err != nil {
+		m.logger.Warn().Err(err).Str("repo", hash).Msg("default-branch head unreadable; using the scan cursor")
+		return fallback()
+	}
+	return &sha, nil
 }
 
 // probe checks that the repository at u is readable with token before anything is stored.
