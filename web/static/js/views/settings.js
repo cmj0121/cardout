@@ -12,6 +12,7 @@ import {
   toggleFilter,
   typeMark,
 } from "./board.js";
+import { repoForm } from "./repo-form.js";
 
 export const SETUP_STATUSES = [...BOARD_STATUSES, ...SIDE_STATUSES];
 
@@ -168,6 +169,133 @@ export function seoSection(origin, hash, rules, onCopy) {
   );
 }
 
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+export function minutesText(n) {
+  if (n < 60) return plural(n, "minute");
+  const hours = Math.floor(n / 60);
+  const rest = n % 60;
+  return rest
+    ? `${plural(hours, "hour")} ${plural(rest, "minute")}`
+    : plural(hours, "hour");
+}
+
+// The rules as the board reads them, in .cardout.yaml order; verify stays a list.
+export function rulesRows(rules, hash) {
+  return [
+    {
+      label: "Default branch",
+      key: "git.default_branch",
+      value: h("code", {}, rules.defaultBranch),
+    },
+    {
+      label: "Commit trailer",
+      key: "git.trailer",
+      value: h("code", {}, `${rules.trailer}: CO-${hash}-42`),
+    },
+    { label: "Verify commands", key: "verify", value: rules.verify },
+    {
+      label: "Failed verifications before blocked",
+      key: "blocked.max_retries",
+      value: String(rules.maxRetries),
+    },
+    {
+      label: "Card without acceptance criteria",
+      key: "blocked.on_missing_ac",
+      value: rules.onMissingAc ? "Blocked when picked" : "Worked as is",
+    },
+    {
+      label: "Handle time",
+      key: "handle_time",
+      value: minutesText(rules.handleTimeMinutes),
+    },
+    {
+      label: "Merge check interval",
+      key: "merge_check.interval",
+      value: minutesText(rules.mergeIntervalMinutes),
+    },
+    {
+      label: "Merge checks before blocked",
+      key: "merge_check.limit",
+      value: String(rules.mergeLimit),
+    },
+    {
+      label: "Search visibility",
+      key: "seo.visibility",
+      value: rules.visibility === "public" ? "Public" : "Private",
+    },
+  ];
+}
+
+function verifyList(commands) {
+  if (commands.length === 0)
+    return h("span", { class: "rules-none" }, "None, acceptance criteria only");
+  return h(
+    "ol",
+    { class: "rules-verify" },
+    commands.map((cmd) => h("li", {}, h("code", {}, cmd))),
+  );
+}
+
+export function rulesSection(rules, hash) {
+  return section(
+    "setup-rules",
+    "Rules",
+    h(
+      "p",
+      { class: "setup-text" },
+      "Rules come from ",
+      h("code", {}, ".cardout.yaml"),
+      " on the default branch; the agent syncs them on each run.",
+    ),
+    rules
+      ? h(
+          "dl",
+          { class: "rules-list" },
+          rulesRows(rules, hash).map((row) =>
+            h(
+              "div",
+              { class: "rules-row" },
+              h("dt", {}, row.label),
+              h(
+                "dd",
+                {},
+                Array.isArray(row.value) ? verifyList(row.value) : row.value,
+              ),
+              h("dd", { class: "rules-key" }, h("code", {}, row.key)),
+            ),
+          ),
+        )
+      : h(
+          "p",
+          { class: "setup-text" },
+          "This server has no rules for the repository.",
+        ),
+    h(
+      "p",
+      { class: "setup-note" },
+      "To change a rule, edit .cardout.yaml and land it on the default branch. Editing rules here comes later.",
+    ),
+  );
+}
+
+export function registerSection({ api, toast, go }) {
+  return section(
+    "setup-register",
+    "Register a repository",
+    h(
+      "p",
+      { class: "setup-text" },
+      "Add another repository to this server. Its setup opens once it is registered.",
+    ),
+    repoForm({
+      api,
+      toast,
+      onCreated: (repo) => go(settingsHash(repo.hash)),
+    }),
+  );
+}
+
 function section(id, title, ...body) {
   return h(
     "section",
@@ -302,6 +430,7 @@ export function render(
         { class: "page setup-page" },
         h("h1", { class: "page-title" }, "Repo setup"),
         details(repo, statusRows(counts)),
+        rulesSection(rules, hash),
         section(
           "setup-export",
           "Export cards",
@@ -346,6 +475,7 @@ export function render(
             ),
           ),
         ),
+        registerSection({ api, toast, go }),
         installSection(origin, copy),
         seoSection(origin, hash, rules, copy),
         h(

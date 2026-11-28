@@ -2152,3 +2152,94 @@ a.button {
   margin: 0 0 1rem;
   color: var(--muted);
 }
+
+/* repo setup: the synced rules, read like the file they came from. */
+.rules-list {
+  margin: 0;
+  padding: 0.25rem 0.9rem;
+  border-radius: 0.5rem;
+  background: var(--card);
+  box-shadow: var(--tile-shadow);
+}
+
+.rules-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  grid-template-areas:
+    "label value"
+    "key value";
+  gap: 0.1rem 1rem;
+  padding: 0.6rem 0;
+}
+
+.rules-row + .rules-row {
+  border-top: 1px solid var(--panel);
+}
+
+.rules-row dt {
+  grid-area: label;
+  font-size: 0.875rem;
+}
+
+.rules-row dd {
+  grid-area: value;
+  min-width: 0;
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.rules-row .rules-key {
+  grid-area: key;
+  font-weight: 400;
+}
+
+.rules-row code {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.8125rem;
+}
+
+.rules-row .rules-key code {
+  font-size: 0.75rem;
+  color: var(--faint);
+}
+
+.rules-verify {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-weight: 400;
+}
+
+.rules-verify li {
+  padding: 0.2rem 0.5rem;
+  border-left: 0.2rem solid var(--card-back);
+  border-radius: 0.25rem;
+  background: var(--panel);
+}
+
+.rules-none {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.setup-text code {
+  font-size: 0.875rem;
+}
+
+.setup-section .repo-form {
+  padding: 0;
+  background: none;
+}
+
+@media (max-width: 30rem) {
+  .rules-row {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "label"
+      "value"
+      "key";
+  }
+}
