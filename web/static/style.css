@@ -2046,6 +2046,19 @@ a.button {
   background: var(--panel-hot);
 }
 
+.seo-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1.25rem;
+  margin: 0 0 0.85rem;
+  padding: 0;
+  list-style: none;
+}
+
+.seo-snippet {
+  white-space: pre;
+}
+
 .confirm {
   padding: 0.85rem 0.9rem;
   border-left: 0.25rem solid var(--alarm);
