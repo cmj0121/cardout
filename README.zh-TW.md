@@ -99,12 +99,13 @@ Agent **認領**一張 card 來持有它。認領不會改變 card 的狀態：c
 - **專注於一張 card，底下的巢狀 card 也一併完成。** 讓 agent 專注於某個 epic 或 story，它會依優先順序處理底下的每一張 card。
 - **每張 card 都在獨立的 sub-agent 中執行。** Skill 將每張 card 交給一個全新、context 乾淨的 sub-agent，
   讓各張 card 的工作互不干擾。
-- **Git 是 `merged` 的唯一事實來源。** 當帶有 card 鍵值作為 commit trailer 的 commit 進入預設分支，
-  該 card 即為 merged。有兩個狀態例外：`closed` 的 card 不會再被處理，`blocked` 的 card 則等待人類。
-  Skill 會在你的本機儲存庫中確認這一點；伺服器從不接觸你的程式碼。
+- **儲存庫以 git URL 註冊。** 任何 host 都可以；每個 card 鍵值所帶的儲存庫 hash 由伺服器產生。
+  私有的 GitHub 儲存庫可設定 GitHub access token，以加密方式儲存。
+- **Git 是 `merged` 的唯一事實來源。** Card 通過驗證後，伺服器會檢查預設分支；在 card 進入 `verifying`
+  之後，若有帶有 card 鍵值作為 commit trailer 的 commit 進入預設分支，該 card 即為 merged。
+  `closed` 的 card 不會再被處理，`blocked` 的 card 則等待人類。
 - **`.cardout.yaml` 保存各儲存庫的規則。** 它存放在儲存庫中，生效的規則是最新預設分支上的那一份。
-  在網頁介面上修改的規則會先保持待套用：skill 將它寫入並 commit，
-  等這個 commit 進入預設分支後，看板才會顯示為已套用。
+  伺服器自行讀取它，看板以唯讀方式顯示這些規則。
 - **Card 可匯出為 CSV**，隨時放進試算表或其他工具使用。
 
 ## 架構概覽
@@ -116,18 +117,18 @@ Agent **認領**一張 card 來持有它。認領不會改變 card 的狀態：c
        │                 └───────┬───────┘
        │ files cards             │ runs
        ▼                         ▼
-┌─────────────┐          ┌───────────────┐  reads & commits  ┌────────────┐
-│  Web board  │          │ CardOut skill │ <───────────────> │  Git repo  │
-└──────┬──────┘          └───────┬───────┘                   └────────────┘
-       │                         │ calls
-       │                         ▼
-       │                 ┌───────────────┐
-       │                 │      MCP      │
-       │                 └───────┬───────┘
-       │                         │
-       ▼                         ▼
-┌─────────────────────────────────────────┐
-│             CardOut server              │
+┌─────────────┐          ┌───────────────┐  works & commits  ┌────────────┐
+│  Web board  │          │ CardOut skill │ ────────────────> │  Git repo  │
+└──────┬──────┘          └───────┬───────┘                   └─────┬──────┘
+       │                         │ calls                           │
+       │                         ▼                                 │ reads rules
+       │                 ┌───────────────┐                         │ & commits
+       │                 │      MCP      │                         │
+       │                 └───────┬───────┘                         │
+       │                         │                                 │
+       ▼                         ▼                                 │
+┌─────────────────────────────────────────┐                        │
+│             CardOut server              │ <──────────────────────┘
 │           (single Go binary)            │
 └────────────────────┬────────────────────┘
                      │ stores
@@ -141,8 +142,9 @@ Agent **認領**一張 card 來持有它。認領不會改變 card 的狀態：c
 CardOut 伺服器是單一 Go 執行檔，同時提供網頁看板與 MCP 端點。
 它預設將 card 儲存在 SQLite，也可依需求改用 PostgreSQL。
 人類透過網頁看板連到伺服器；agent 則透過 skill 與 MCP 連到伺服器。
-Skill 是唯一與 git 互動的部分：它從 commit trailer 讀取 `merged`，並 commit `.cardout.yaml`。
-伺服器完全不需要存取你的儲存庫，因此 CardOut 適用於任何 git 儲存庫，無論公開或私有。
+Skill 在你的本機 clone 中工作：在那裡建置、commit 與 push。伺服器只從儲存庫的 remote 讀取它需要的內容：
+`.cardout.yaml` 與預設分支上的 commit trailer。GitHub 透過它的 REST API 讀取，其他 host 則透過 `https`
+使用 `git` 執行檔，以最小化的 fetch 讀取、不 clone。請見[模式](docs/modes.zh-TW.md#伺服器如何讀取你的程式碼)。
 
 ## 模式
 
@@ -171,7 +173,18 @@ bin/cardout serve       # 提供 http://127.0.0.1:8080（僅限 loopback），ca
 bin/cardout serve --demo   # 資料庫為空時，填入示範儲存庫與 card
 bin/cardout serve --listen 127.0.0.1:9000   # 任何 loopback 位址皆可，其他位址需要 --public-url
 bin/cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com   # 公開模式，見下文
+bin/cardout serve --data-dir /var/lib/cardout   # 非 GitHub 儲存庫的 git 快取（預設 ./cardout-data）
 ```
+
+伺服器會自行讀取儲存庫。GitHub 儲存庫不需要額外設定；其他 host 需要伺服器所在的機器安裝 `git` 執行檔，
+而且只能讀取其中的公開儲存庫。要為私有儲存庫儲存 GitHub access token，請在環境變數或 `.env` 中設定
+至少 32 bytes 的 `CARDOUT_SECRET`（見 `.env.example`）：
+
+```sh
+echo "CARDOUT_SECRET=$(openssl rand -hex 32)" > .env
+```
+
+沒有設定時伺服器仍能執行，但無法儲存任何 token。請見[模式](docs/modes.zh-TW.md#憑證)。
 
 `--public-url` 會開啟公開模式：伺服器可監聽任何位址，但其他電腦只能存取 `/robots.txt`、`/sitemap.xml`、
 `/sitemap.txt` 與 `/r/<HASH>`，也就是 `.cardout.yaml` 設定 `seo.visibility: public` 的儲存庫的入口頁面。
@@ -193,11 +206,11 @@ bin/cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com   # 
 bin/cardout serve --db cards.db
 ```
 
-伺服器在 `/api/v1` 底下以 JSON 回應。先註冊儲存庫，再以回傳的 hash 在其中建立並處理 card：
+伺服器在 `/api/v1` 底下以 JSON 回應。先以 git URL 註冊儲存庫，再以伺服器產生的 hash 在其中建立並處理 card：
 
 ```sh
-curl -s -X POST http://127.0.0.1:8080/api/v1/repos -d '{"name":"me/demo"}'
-# {"hash":"772154CE","name":"me/demo","nextId":1}
+curl -s -X POST http://127.0.0.1:8080/api/v1/repos -d '{"url":"https://github.com/me/demo"}'
+# {"hash":"772154CE","name":"me/demo","nextId":1,"url":"https://github.com/me/demo","readStatus":"ok",...}
 curl -s -X POST http://127.0.0.1:8080/api/v1/repos/772154CE/cards -d '{"type":"task","subject":"Write docs"}'
 # {"key":"CO-772154CE-1","type":"task","status":"initial","subject":"Write docs",...}
 curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"text":"done"}'
@@ -206,10 +219,12 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | Endpoint                    | 作用                                                                         |
 | --------------------------- | ---------------------------------------------------------------------------- |
 | `GET /repos`                | 列出儲存庫。                                                                 |
-| `POST /repos`               | 註冊儲存庫：`name`，可選 `hash`（省略時自動產生）。                          |
+| `POST /repos`               | 以 git URL 註冊儲存庫：`url`，可選 `name`、`token`。                         |
+| `PATCH /repos/:hash`        | 編輯 `name` 或 `token`（`null` 為移除），或為舊的 repo 補上 `url`。          |
+| `POST /repos/:hash/refresh` | 重新讀取儲存庫：它的預設分支、規則與 merge。                                 |
 | `GET /repos/:hash/cards`    | 依排序列出該 repo 的 card；可用 `?status=`、`?type=` 篩選。                  |
 | `GET /repos/:hash/counts`   | 依狀態統計該 repo 的 card 數量。                                             |
-| `GET /repos/:hash/rules`    | 回傳該 repo 已同步的規則（從未同步則為預設值）。                             |
+| `GET /repos/:hash/rules`    | 回傳該 repo 生效中的規則（從未讀取則為預設值）。                             |
 | `GET /repos/:hash/events`   | 以 server-sent events 串流該 repo 的變更。                                   |
 | `POST /repos/:hash/cards`   | 建立 card：`type`、`subject`，可選 `summary`、`ac`、`parent`、`place`。      |
 | `GET /cards/:key`           | 回傳單張 card 及其活動紀錄。                                                 |
@@ -227,6 +242,14 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 `move` 接受一個 card 鍵值，並回傳該 repo 依新順序排列的 card。
 `unblock` 接受 `merged` 與 `blocked` 以外的任一狀態。
 
+`url` 可以是 `https://`、`ssh://` 或 `git@host:owner/repo`；本機路徑與 `file://` 會被拒絕，
+儲存庫以 `https://<host>/<path>` 的形式儲存。Hash 由伺服器產生（送出 `hash` 會被拒絕），
+伺服器會先讀取儲存庫再回應，因此無法讀取的儲存庫不會被註冊。已註冊的 URL 會回應 `conflict`，並指出它的 hash。
+`token` 是 GitHub access token，只接受 `github.com`，並以 `CARDOUT_SECRET` 加密儲存；回應中只會有 `hasToken`。
+儲存庫的 URL 一經設定就無法變更。每個儲存庫都帶有 `url`、`hasToken`、`defaultBranch`、
+`readStatus`（`unknown`、`ok`、`unreadable` 或 `no_url`）、`lastReadError`、`lastReadAt` 與
+`rulesHash`（它的 `.cardout.yaml` 中的 `repo.hash`）。
+
 `events` 是 `text/event-stream`，開頭送出 `retry: 3000` 與 `event: ready`；之後每當該 repo 的 card 或規則變更，
 不論來自 API 或 agent 透過 MCP，都會送出 `event: change`，資料例如
 `{"repo":"772154CE","kind":"cards","keys":["CO-772154CE-1"]}`。`kind` 為 `cards`、`rules`、`repos`
@@ -236,7 +259,8 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 
 透過 API 的請求一律記錄為人類 `local`。Body 中的未知欄位會被拒絕。錯誤以
 `{"error":{"code":"…","message":"…"}}` 回傳，`code` 為 `invalid` 或 `cross_repo`（400）、`not_found`（404）、
-`forbidden` 或 `conflict`（409）之一。
+`forbidden` 或 `conflict`（409）之一；儲存庫因可能會恢復的原因（例如網路失敗、rate limit 或逾時）
+而無法連線時，則為 `unavailable`（502）。
 
 ### 為 agent 安裝
 
@@ -277,8 +301,10 @@ Read http://127.0.0.1:8080/skill/ and install CardOut.
 - `blocked` 與 `closed` 是附計數的獨立檢視。blocked 檢視是給人類的工作佇列：每張 card 顯示被 block 的原因，
   並可透過 **Unblock…** 將它移回流程。
 - 窄螢幕上看板一次顯示一欄，並以狀態選擇器切換。
-- **Repo setup**（repo 切換器旁的齒輪圖示）顯示該 repo 各狀態的 card 數量與已同步的規則（唯讀：請在預設分支的
-  `.cardout.yaml` 中修改）；**Export CSV** 依看板順序下載該 repo 的 card；另有註冊其他儲存庫的表單；
+- **Repo setup**（repo 切換器旁的齒輪圖示）顯示該 repo 各狀態的 card 數量、它的 **Source**（URL、預設分支、
+  讀取狀態與最近一次的錯誤，以及可新增、替換或移除的 access token）、生效中的規則（唯讀：請在預設分支的
+  `.cardout.yaml` 中修改）與 **Refresh rules**；**Export CSV** 依看板順序下載該 repo 的 card；
+  另有以 git URL 註冊其他儲存庫的表單，可選填 GitHub access token；
   **Install for agents** 可一鍵複製安裝提示與依看板位址產生的 `claude mcp add` 那一行；**Search engines**
   顯示該 repo 的 `seo.visibility`，連到 `robots.txt`、sitemap，公開時還有 `/r/<hash>`，並提供可複製到
   `.cardout.yaml` 的 `seo:` 片段。版本資訊位於帳號選單中。
@@ -292,7 +318,7 @@ Read http://127.0.0.1:8080/skill/ and install CardOut.
 | [Agent](docs/agents.zh-TW.md)          | Agent 如何建立、認領並處理 card。                           |
 | [儲存庫規則](docs/repo-rules.zh-TW.md) | 各儲存庫的規則，以及它們如何生效。                          |
 | [MCP](docs/mcp.zh-TW.md)               | `/mcp` 端點、為 agent 安裝，以及每個工具。                  |
-| [模式](docs/modes.zh-TW.md)            | Standalone 與公開模式、git 留在哪裡，以及 card 存放在哪裡。 |
+| [模式](docs/modes.zh-TW.md)            | Standalone 與公開模式、如何讀取儲存庫、憑證，以及儲存方式。 |
 
 ## DDD（Dream-Driven Development）
 

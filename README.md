@@ -100,13 +100,13 @@ over a card that an agent left behind.
   every card beneath it, in priority order.
 - **Each card runs in its own sub-agent.** The skill hands every card to a fresh sub-agent with a clean context,
   so one card's work never bleeds into the next.
-- **Git is the single source of truth for `merged`.** When a commit carrying the card's key as a commit trailer
-  reaches the default branch, the card is merged. Two statuses are the exception: a `closed` card is never handled
-  again, and a `blocked` card waits for a human. The skill checks this in your local repository; the server never
-  touches your code.
+- **Repositories are registered by git URL.** Any host works; the server generates the repository hash that every
+  card key carries. A private GitHub repository takes a GitHub access token, stored encrypted.
+- **Git is the single source of truth for `merged`.** Once a card has passed verification, the server checks the
+  default branch, and when a commit carrying the card's key as a commit trailer lands there after the card reached
+  `verifying`, the card is merged. A `closed` card is never handled again, and a `blocked` card waits for a human.
 - **`.cardout.yaml` holds the per-repo rules.** It lives in the repository, and the rules in force are the ones
-  on the latest default branch. A rule changed in the web UI stays pending: the skill writes and commits it, and
-  the board shows it as applied once that commit is on the default branch.
+  on the latest default branch. The server reads it itself, and the board shows the rules read-only.
 - **Cards export to CSV** whenever you want them in a spreadsheet or another tool.
 
 ## Architecture overview
@@ -118,18 +118,18 @@ over a card that an agent left behind.
        │                 └───────┬───────┘
        │ files cards             │ runs
        ▼                         ▼
-┌─────────────┐          ┌───────────────┐  reads & commits  ┌────────────┐
-│  Web board  │          │ CardOut skill │ <───────────────> │  Git repo  │
-└──────┬──────┘          └───────┬───────┘                   └────────────┘
-       │                         │ calls
-       │                         ▼
-       │                 ┌───────────────┐
-       │                 │      MCP      │
-       │                 └───────┬───────┘
-       │                         │
-       ▼                         ▼
-┌─────────────────────────────────────────┐
-│             CardOut server              │
+┌─────────────┐          ┌───────────────┐  works & commits  ┌────────────┐
+│  Web board  │          │ CardOut skill │ ────────────────> │  Git repo  │
+└──────┬──────┘          └───────┬───────┘                   └─────┬──────┘
+       │                         │ calls                           │
+       │                         ▼                                 │ reads rules
+       │                 ┌───────────────┐                         │ & commits
+       │                 │      MCP      │                         │
+       │                 └───────┬───────┘                         │
+       │                         │                                 │
+       ▼                         ▼                                 │
+┌─────────────────────────────────────────┐                        │
+│             CardOut server              │ <──────────────────────┘
 │           (single Go binary)            │
 └────────────────────┬────────────────────┘
                      │ stores
@@ -143,8 +143,10 @@ over a card that an agent left behind.
 The CardOut server is a single Go binary that serves both the web board and the MCP endpoint.
 It stores cards in SQLite by default, or in PostgreSQL when you prefer.
 Humans reach the server through the web board; agents reach it through the skill and MCP.
-The skill is the only part that talks to git: it reads `merged` from commit trailers and commits `.cardout.yaml`.
-The server never needs access to your repository, so CardOut works with any git repo, public or private.
+The skill works in your local clone: it builds, commits and pushes there. The server reads only what it needs from
+the repository's remote, `.cardout.yaml` and the commit trailers on the default branch: GitHub through its REST API,
+any other host through the `git` binary over `https`, with a minimal fetch and no clone. See
+[Modes](docs/modes.md#where-your-code-is-read).
 
 ## Modes
 
@@ -173,7 +175,18 @@ bin/cardout serve       # serves http://127.0.0.1:8080 (loopback only), cards in
 bin/cardout serve --demo   # seeds demo repositories and cards when the database is empty
 bin/cardout serve --listen 127.0.0.1:9000   # any loopback address; others need --public-url
 bin/cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com   # public mode, see below
+bin/cardout serve --data-dir /var/lib/cardout   # git caches for non-GitHub repositories (default ./cardout-data)
 ```
+
+The server reads repositories itself. GitHub repositories need nothing more; any other host needs the `git` binary
+on the server's machine, and only its public repositories can be read. To store GitHub access tokens for private
+repositories, set `CARDOUT_SECRET`, at least 32 bytes, in the environment or in `.env` (see `.env.example`):
+
+```sh
+echo "CARDOUT_SECRET=$(openssl rand -hex 32)" > .env
+```
+
+Without it the server runs, but no token can be stored. See [Modes](docs/modes.md#credentials).
 
 `--public-url` turns on public mode: the server may listen on any address, but other machines reach only
 `/robots.txt`, `/sitemap.xml`, `/sitemap.txt` and `/r/<HASH>`, the entry pages of repositories whose
@@ -196,12 +209,12 @@ The file is created on first start; pick another with `--db`:
 bin/cardout serve --db cards.db
 ```
 
-The server answers JSON under `/api/v1`. Register a repository, then file and work cards in it with the hash it
-returns:
+The server answers JSON under `/api/v1`. Register a repository by its git URL, then file and work cards in it with
+the hash the server generates:
 
 ```sh
-curl -s -X POST http://127.0.0.1:8080/api/v1/repos -d '{"name":"me/demo"}'
-# {"hash":"772154CE","name":"me/demo","nextId":1}
+curl -s -X POST http://127.0.0.1:8080/api/v1/repos -d '{"url":"https://github.com/me/demo"}'
+# {"hash":"772154CE","name":"me/demo","nextId":1,"url":"https://github.com/me/demo","readStatus":"ok",...}
 curl -s -X POST http://127.0.0.1:8080/api/v1/repos/772154CE/cards -d '{"type":"task","subject":"Write docs"}'
 # {"key":"CO-772154CE-1","type":"task","status":"initial","subject":"Write docs",...}
 curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"text":"done"}'
@@ -210,10 +223,12 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | Endpoint                    | Does                                                                          |
 | --------------------------- | ----------------------------------------------------------------------------- |
 | `GET /repos`                | Lists repositories.                                                           |
-| `POST /repos`               | Registers a repository: `name`, optional `hash` (generated if omitted).       |
+| `POST /repos`               | Registers a repository by git URL: `url`, optional `name`, `token`.           |
+| `PATCH /repos/:hash`        | Edits `name` or `token` (`null` removes it), or adds `url` to an old repo.    |
+| `POST /repos/:hash/refresh` | Reads the repository again: its default branch, rules and merges.             |
 | `GET /repos/:hash/cards`    | Lists the repo's cards in rank order; filter with `?status=`, `?type=`.       |
 | `GET /repos/:hash/counts`   | Counts the repo's cards per status.                                           |
-| `GET /repos/:hash/rules`    | Returns the repo's synced rules (defaults if none synced).                    |
+| `GET /repos/:hash/rules`    | Returns the repo's rules in force (defaults if none read).                    |
 | `GET /repos/:hash/events`   | Streams the repo's changes as server-sent events.                             |
 | `POST /repos/:hash/cards`   | Files a card: `type`, `subject`, optional `summary`, `ac`, `parent`, `place`. |
 | `GET /cards/:key`           | Returns one card with its activity log.                                       |
@@ -230,6 +245,14 @@ Paths are under `/api/v1`. `?status=` and `?type=` may repeat. `place` is `top` 
 request; `pr` must be an `http` or `https` URL. `move` takes a card key and returns the repo's cards in their new
 order. `unblock` accepts any status except `merged` and `blocked`.
 
+`url` is `https://`, `ssh://` or `git@host:owner/repo`; local paths and `file://` are refused, and the repository is
+stored as `https://<host>/<path>`. The server generates the hash (sending `hash` is refused) and reads the repository
+before it answers, so an unreadable repository is not registered. A URL already registered answers `conflict`,
+naming its hash. `token` is a GitHub access token, accepted for `github.com` only and stored encrypted with
+`CARDOUT_SECRET`; responses carry only `hasToken`. A repository's URL cannot be changed once set. Each repository
+carries `url`, `hasToken`, `defaultBranch`, `readStatus` (`unknown`, `ok`, `unreadable` or `no_url`),
+`lastReadError`, `lastReadAt` and `rulesHash` (the `repo.hash` in its `.cardout.yaml`).
+
 `events` is a `text/event-stream` that opens with `retry: 3000` and an `event: ready`, then sends an
 `event: change` whenever the repo's cards or rules change, from the API or from agents over MCP, with data such as
 `{"repo":"772154CE","kind":"cards","keys":["CO-772154CE-1"]}`. `kind` is `cards`, `rules`, `repos` (a repository
@@ -239,7 +262,8 @@ seconds. The server holds at most 64 streams, 16 per repo; past that it answers 
 
 Requests from the API are recorded as the human `local`. Unknown body fields are rejected. Errors come back as
 `{"error":{"code":"…","message":"…"}}` with `code` one of `invalid` or `cross_repo` (400), `not_found` (404),
-`forbidden` or `conflict` (409).
+`forbidden` or `conflict` (409), or `unavailable` (502) when the repository could not be reached for a reason that
+may pass, such as a network failure, a rate limit or a timeout.
 
 ### Install for agents
 
@@ -282,23 +306,25 @@ repository first.
 - `blocked` and `closed` are separate views with counters. The blocked view is a work queue for humans: each card
   shows why it is blocked, with **Unblock…** to move it back.
 - On a narrow screen the board shows one column at a time, with a status picker.
-- **Repo setup** (the gear next to the repo switcher) shows the repo's card counts and its synced rules
-  (read-only: change them in `.cardout.yaml` on the default branch), **Export CSV**, which downloads the repo's
-  cards in board order, a form to register another repository, **Install for agents**, with copy buttons for the
+- **Repo setup** (the gear next to the repo switcher) shows the repo's card counts, its **Source** (URL, default
+  branch, read status with the last error, and its access token, which you can add, replace or remove), its rules
+  in force (read-only: change them in `.cardout.yaml` on the default branch) with **Refresh rules**, **Export
+  CSV**, which downloads the repo's cards in board order, a form to register another repository by its git URL,
+  with an optional GitHub access token, **Install for agents**, with copy buttons for the
   install prompt and the `claude mcp add` line for the board's address, and **Search engines**, which shows the
   repo's `seo.visibility`, links to `robots.txt`, the sitemaps and, when public, `/r/<hash>`, and a copyable
   `seo:` snippet for `.cardout.yaml`. The version is in the account menu.
 
 ## Learn more
 
-| Document                               | What it covers                                                       |
-| -------------------------------------- | -------------------------------------------------------------------- |
-| [Cards](docs/cards.md)                 | Card keys, types, fields and ordering.                               |
-| [Lifecycle](docs/lifecycle.md)         | Statuses, transitions, picking, handle time and merging.             |
-| [Agents](docs/agents.md)               | How an agent files, picks and works cards.                           |
-| [Repository rules](docs/repo-rules.md) | The per-repository rules and how they come into force.               |
-| [MCP](docs/mcp.md)                     | The `/mcp` endpoint, installing for agents, and every tool.          |
-| [Modes](docs/modes.md)                 | Standalone and public mode, where git stays, where cards are stored. |
+| Document                               | What it covers                                                          |
+| -------------------------------------- | ----------------------------------------------------------------------- |
+| [Cards](docs/cards.md)                 | Card keys, types, fields and ordering.                                  |
+| [Lifecycle](docs/lifecycle.md)         | Statuses, transitions, picking, handle time and merging.                |
+| [Agents](docs/agents.md)               | How an agent files, picks and works cards.                              |
+| [Repository rules](docs/repo-rules.md) | The per-repository rules and how they come into force.                  |
+| [MCP](docs/mcp.md)                     | The `/mcp` endpoint, installing for agents, and every tool.             |
+| [Modes](docs/modes.md)                 | Standalone and public mode, reading repositories, credentials, storage. |
 
 ## DDD (Dream-Driven Development)
 

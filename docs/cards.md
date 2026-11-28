@@ -17,9 +17,9 @@ Every card has a key of the form `CO-<REPO-HASH>-<ID>`, such as `CO-3F9A1B2C-42`
 
 One CardOut server can track cards for many repositories. The repository hash keeps their keys apart, so
 `CO-3F9A1B2C-42` and `CO-B71C04DE-42` are two different cards, and a key copied into another repository's prompt
-or commit still points at the right card. The repository hash is chosen once, when the repository is set up for
-CardOut, and kept in its [repository rules](repo-rules.md), so it stays the same when the repository is renamed
-or moved.
+or commit still points at the right card. The server generates the repository hash once, when the repository is
+registered by its git URL, and the agent writes it into the repository's [rules](repo-rules.md) file, so it stays
+the same when the repository is renamed on the board.
 
 The key is how humans and agents refer to a card everywhere: on the board, in a prompt, and in git history. A
 commit that delivers a card carries its key, which is how CardOut knows the work has landed (see

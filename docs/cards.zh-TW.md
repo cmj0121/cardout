@@ -18,8 +18,8 @@
 
 一台 CardOut 伺服器可以同時追蹤多個儲存庫的 card。儲存庫 hash 讓它們的鍵值互不衝突：
 `CO-3F9A1B2C-42` 與 `CO-B71C04DE-42` 是兩張不同的 card，即使鍵值被複製到其他儲存庫的 prompt 或 commit 中，
-也仍然指向正確的 card。儲存庫 hash 在儲存庫第一次設定 CardOut 時產生，保存在它的[儲存庫規則](repo-rules.zh-TW.md)中，
-因此儲存庫改名或搬移後仍維持不變。
+也仍然指向正確的 card。儲存庫 hash 由伺服器在儲存庫以 git URL 註冊時產生一次，再由 agent 寫入儲存庫的
+[規則](repo-rules.zh-TW.md)檔案中，因此儲存庫在看板上改名後仍維持不變。
 
 無論在看板上、在 prompt 中或在 git 歷史裡，人類與 agent 都以這個鍵值指稱 card。
 交付 card 的 commit 會帶上它的鍵值，CardOut 正是藉此得知工作已經進入預設分支（見[生命週期](lifecycle.zh-TW.md)）。

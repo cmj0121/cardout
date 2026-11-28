@@ -16,7 +16,9 @@ Agent 透過兩個角色不同的部分與 CardOut 協作：
 | **CardOut skill** | 工作流程：如何建立 card、如何處理 card、何時留 comment、何時停下並 block。   |
 | **MCP**           | 存取能力：在 CardOut 伺服器上讀取、建立、認領、移動 card，以及留下 comment。 |
 
-Skill 知道該**怎麼做**；MCP 讓它**有事可做**。Skill 也是唯一在你電腦上與 git 互動的部分，因此伺服器不需要你的程式碼。
+Skill 知道該**怎麼做**；MCP 讓它**有事可做**。Skill 在你電腦上的本機 clone 中工作：在那裡建置、commit 與 push。
+伺服器只從儲存庫的 remote 讀取它需要的內容：`.cardout.yaml` 與預設分支上的 commit
+（見[儲存庫規則](repo-rules.zh-TW.md#哪些規則生效)）。
 
 ## 安裝
 
@@ -36,27 +38,24 @@ Agent 會把 skill 檔案下載到 `~/.claude/skills/cardout/`，若只用於單
 
 ## Agent 能做的事
 
-| 動作                | 結果                                                                          |
-| ------------------- | ----------------------------------------------------------------------------- |
-| **建立 card**       | 寫出一張新 card，包含 subject、type、summary 與 acceptance criteria。         |
-| **建立 card 樹**    | 把想法拆解成 epic 與底下的 story 和 task，建立為巢狀 card。                   |
-| **列出與尋找**      | 依優先順序讀取待辦清單，可依類型或上層 card 篩選。                            |
-| **認領 card**       | 在 card 上加上認領標籤，讓 agent 成為它的持有者。狀態維持不變。               |
-| **移動 card**       | 以持有者身分將 card 移到下一個狀態，並且一定附上 comment。                    |
-| **Block card**      | 把 card 交給人類，並留下備註說明需要什麼。                                    |
-| **關閉 card**       | 以持有者身分結束一張不再需要的 card，並以 comment 說明原因。                  |
-| **檢查 merge 狀態** | 將處於 `initial` 到 `verifying`、commit 已進入預設分支的 card 標記為 merged。 |
+| 動作             | 結果                                                                  |
+| ---------------- | --------------------------------------------------------------------- |
+| **建立 card**    | 寫出一張新 card，包含 subject、type、summary 與 acceptance criteria。 |
+| **建立 card 樹** | 把想法拆解成 epic 與底下的 story 和 task，建立為巢狀 card。           |
+| **列出與尋找**   | 依優先順序讀取待辦清單，可依類型或上層 card 篩選。                    |
+| **認領 card**    | 在 card 上加上認領標籤，讓 agent 成為它的持有者。狀態維持不變。       |
+| **移動 card**    | 以持有者身分將 card 移到下一個狀態，並且一定附上 comment。            |
+| **Block card**   | 把 card 交給人類，並留下備註說明需要什麼。                            |
+| **關閉 card**    | 以持有者身分結束一張不再需要的 card，並以 comment 說明原因。          |
+| **設定儲存庫**   | 以 git URL 註冊儲存庫，並把伺服器的 hash 寫入 `.cardout.yaml`。       |
 
 Agent 可以認領任何處於 `initial`、`planning`、`processing` 或 `verifying` 且沒有人持有的 card，
 包括另一個 agent 做到一半留下的 card。`blocked` 是唯一需要人類的狀態：agent 能進入，卻無法自行離開。
 目前一次只有一個 agent 工作；多個 agent 同時處理待辦清單已列入規劃（見[接下來](../README.zh-TW.md#接下來)）。
 
-Block 與檢查 merge 狀態各自還涵蓋一種情況，由[儲存庫規則](repo-rules.zh-TW.md)決定：
-
-| 動作                | 額外的情況                                                                          |
-| ------------------- | ----------------------------------------------------------------------------------- |
-| **Block card**      | 缺少必要 acceptance criteria 的 card，由認領它的 agent 在任何移動之前設為 blocked。 |
-| **檢查 merge 狀態** | 已通過驗證、卻沒有在儲存庫的 merge 檢查次數內進入預設分支的 card 會被設為 blocked。 |
+當[儲存庫規則](repo-rules.zh-TW.md)要求 acceptance criteria 時，缺少它的 card 由認領它的 agent
+在任何移動之前設為 blocked。將 card 標記為 `merged` 不是 agent 的動作：由伺服器的 merge 檢查負責
+（見[生命週期](lifecycle.zh-TW.md#merged-來自-git)）。
 
 ## 在 prompt 中把想法變成 card
 
@@ -79,7 +78,8 @@ Agent 處理 card 時，每次都走同一條路：
 3. **建置** card 分支上的成果，並把分支（之後還有 pull request）記錄在 card 上，然後進入 `verifying`。
 4. **驗證**成果是否符合 acceptance criteria 與儲存庫規則。失敗就回到 `processing`；
    通過時 agent 會留下 comment 說明 card 已通過，card 則停留在 `verifying`，直到成果進入預設分支。
-5. **落地**：以帶有 card 鍵值的 commit 提交成果，讓 merge 檢查將 card 標記為 `merged`。
+5. **落地**：以帶有 card 鍵值的 commit 提交成果，並在 card 進入 `verifying` 之後才 merge，
+   讓伺服器的 merge 檢查將 card 標記為 `merged`。
    已通過驗證、卻沒有在儲存庫的 merge 檢查次數內進入預設分支的 card 會移到 `blocked`。
 
 每一次移動都附上 comment，讓 card 本身就能說明整件工作的經過。每一次移動與每一則 comment 也會更新 card 的
@@ -89,15 +89,15 @@ Agent 處理 card 時，每次都走同一條路：
 處理期限到期時，認領會被清除，card 則留在原本的狀態，因此 agent 認領的 card 可能是另一個 agent 留下的。
 Agent 會閱讀 card 上的 comment，並從那裡接續：
 
-| 認領的 card 處於      | Agent                                        |
-| --------------------- | -------------------------------------------- |
-| `initial`             | 從第 2 步開始。                              |
-| `planning`            | 依據留在 card 上的 comment 接續規劃做法。    |
-| `processing`          | 依據留在 card 上的 comment 接續建置。        |
-| `verifying`，尚未通過 | 驗證成果。                                   |
-| `verifying`，已經通過 | 只檢查 commit 是否已進入預設分支（見下文）。 |
+| 認領的 card 處於      | Agent                                     |
+| --------------------- | ----------------------------------------- |
+| `initial`             | 從第 2 步開始。                           |
+| `planning`            | 依據留在 card 上的 comment 接續規劃做法。 |
+| `processing`          | 依據留在 card 上的 comment 接續建置。     |
+| `verifying`，尚未通過 | 驗證成果。                                |
+| `verifying`，已經通過 | 交給伺服器的 merge 檢查（見下文）。       |
 
-如果通過之後有 comment 要求修改，agent 會將 card 移回 `processing`，而不是只檢查 commit。
+如果通過之後有 comment 要求修改，agent 會將 card 移回 `processing`，而不是交給 merge 檢查。
 人類隨時都能在任何 card 上留下 comment；持有者或下一個認領這張 card 的 agent 會閱讀並據此行動。
 
 Agent 也可以將自己持有的 card 移到 `closed` 來結束它，並以 comment 說明原因。

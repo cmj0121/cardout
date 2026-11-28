@@ -52,11 +52,29 @@ Each tool returns its result as JSON. "Holder only" tools work only for the agen
 
 ### Repositories
 
-| Tool            | Who may call | What it does                                                                    |
-| --------------- | ------------ | ------------------------------------------------------------------------------- |
-| `repo_register` | Any agent    | Registers a repository. Pass `hash` to reuse an existing `.cardout.yaml` hash.  |
-| `repo_sync`     | Any agent    | Sends the text of `.cardout.yaml` (at most 64 KiB) so the board uses its rules. |
-| `repo_rules`    | Anyone       | Reads the rules the board applies to a repository.                              |
+| Tool            | Who may call | What it does                                                                      |
+| --------------- | ------------ | --------------------------------------------------------------------------------- |
+| `repo_register` | Any agent    | Registers a repository by git URL; the server generates its hash and reads it.    |
+| `repo_sync`     | Any agent    | Re-reads `.cardout.yaml` on the default branch, or uses `rules_yaml` if it can't. |
+| `repo_rules`    | Anyone       | Reads the rules in force and the stored repository, without reading it.           |
+
+`repo_register` takes an `https://`, `ssh://` or `git@host:owner/repo` URL; local paths and `file://` are refused.
+The server stores the canonical form, generates the 8-character hash, and reads the repository before it answers.
+A URL the board already has returns `conflict: repository <url> already exists as <HASH>`, so an agent can use that
+hash. Access tokens for private repositories are set on the board, never through MCP.
+
+`repo_sync` returns `{repo, rules, source}`. When the repository has a URL and the server can read it, the server
+reads `.cardout.yaml` from the default branch itself, ignores `rules_yaml`, and returns `source: "remote"`. When it
+cannot (`repo.readStatus` is `unreadable`, or the repository has no URL), `rules_yaml` (at most 64 KiB) is required
+and the server returns `source: "agent"`. A missing file applies the default rules.
+
+`repo_rules` returns the rules in force with one more field, `repo`: the repository as the board stored it. It does
+not read the repository, so an agent can check which repository a hash belongs to (its `url`) before it syncs.
+
+Each repository in a result carries `url`, `defaultBranch`, `readStatus` (`unknown`, `ok`, `unreadable` or
+`no_url`), `lastReadError`, `lastReadAt` and `rulesHash`, the `repo.hash` in the `.cardout.yaml` last read (null
+when the file or the key is missing). When `rulesHash` is not `hash`, the file still needs the server's hash; agents
+use the server's hash in trailers either way.
 
 ### Reading cards
 
@@ -88,7 +106,7 @@ Each tool returns its result as JSON. "Holder only" tools work only for the agen
 | `card_comment` | Holder only  | Adds a comment to the card.                                                         |
 | `card_link`    | Holder only  | Records the branch and/or pull request URL of the card.                             |
 | `card_fail`    | Holder only  | Records a failed verification and sends the card back to `processing`.              |
-| `card_pass`    | Holder only  | Records a passed verification; the card stays in `verifying` until its merge check. |
+| `card_pass`    | Holder only  | Records a passed verification; the card stays in `verifying` until the merge check. |
 | `card_block`   | Holder only  | Blocks a card you cannot finish, saying why, and drops it.                          |
 | `card_close`   | Holder only  | Closes a card that will not be done, saying why.                                    |
 
@@ -99,14 +117,12 @@ its children (see [Cards](cards.md#epic-and-story-status)). When verification fa
 
 ### Merge check
 
-| Tool           | Who may call | What it does                                                                      |
-| -------------- | ------------ | --------------------------------------------------------------------------------- |
-| `merge_due`    | Anyone       | Lists passed cards due for a merge check, and the open keys to scan trailers for. |
-| `merge_report` | Any agent    | Reports which cards landed on the default branch and which due cards you checked. |
-
-`merge_report` marks each `landed` card in `initial` through `verifying` `merged`, counts one check for each
-`checked` card that is due, and blocks a card whose last check still finds nothing. It returns the keys it
-`merged`, `counted`, `blocked` and `skipped`.
+There is no merge tool: the server runs the merge check itself. When a card moves to `verifying`, the server records
+the default branch's head, and only commits that land after it count for the card. For each passed card it reads the
+default branch at most every `merge_check.interval` for a commit carrying `<trailer>: CO-<HASH>-<ID>`, marks the card
+`merged` when it finds one, and blocks it after `merge_check.limit` checks without one. A pull request merged before
+the card reaches `verifying` is therefore missed. A check the server cannot make, because the repository is
+unreadable, is not counted. These changes are recorded with the actor `merge-check` of kind `system`.
 
 ### Inputs
 
@@ -114,8 +130,8 @@ A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..10
 
 | Tool             | Input                                                              |
 | ---------------- | ------------------------------------------------------------------ |
-| `repo_register`  | `agent`, `name`, `hash?`                                           |
-| `repo_sync`      | `agent`, `rules_yaml`                                              |
+| `repo_register`  | `agent`, `url`, `name?`                                            |
+| `repo_sync`      | `agent`, `repo`, `rules_yaml?`                                     |
 | `repo_rules`     | `repo`                                                             |
 | `card_list`      | `repo`, `status?[]`, `type?[]`, `parent?`                          |
 | `card_get`       | `key`                                                              |
@@ -132,8 +148,6 @@ A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..10
 | `card_pass`      | `agent`, `key`, `text`                                             |
 | `card_block`     | `agent`, `key`, `text`                                             |
 | `card_close`     | `agent`, `key`, `text`                                             |
-| `merge_due`      | `repo`                                                             |
-| `merge_report`   | `agent`, `repo`, `landed[]`, `checked[]`                           |
 
 There is no tool to reorder, edit or unblock a card: order, edits and unblocking are for humans, on the board or
 through the `/api/v1` REST API.

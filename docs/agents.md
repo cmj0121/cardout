@@ -14,8 +14,9 @@ An agent works with CardOut through two pieces that play different roles:
 | **CardOut skill** | The workflow: how to file a card, how to work one, when to comment, when to stop and block. |
 | **MCP**           | The access: reading, filing, picking, moving and commenting on cards on the CardOut server. |
 
-The skill knows _how_ to work; MCP gives it _something to work on_. The skill is also the only piece that talks to
-git, on your machine, so the server never needs your code.
+The skill knows _how_ to work; MCP gives it _something to work on_. The skill works in your local clone, on your
+machine: it builds, commits and pushes there. The server reads only what it needs from the repository's remote, its
+`.cardout.yaml` and the commits on its default branch (see [Repository rules](repo-rules.md#which-rules-are-in-force)).
 
 ## Install
 
@@ -36,28 +37,25 @@ tool an agent can call.
 
 ## What an agent can do
 
-| Action                 | What happens                                                                             |
-| ---------------------- | ---------------------------------------------------------------------------------------- |
-| **File a card**        | Writes a new card with its subject, type, summary and acceptance criteria.               |
-| **File a tree**        | Breaks an idea into an epic with its stories and tasks, filed as nested cards.           |
-| **List and find**      | Reads the backlog in priority order, filtered by type or by parent.                      |
-| **Pick a card**        | Puts a pick label on the card, making the agent its holder. The status stays as it is.   |
-| **Move a card**        | As the holder, moves the card to its next status, always with a comment.                 |
-| **Block a card**       | Hands the card to a human, with a note saying what it needs.                             |
-| **Close a card**       | As the holder, ends a card that is no longer needed, with a comment saying why.          |
-| **Check merge status** | Marks every card in `initial` through `verifying` whose commit is on the default branch. |
+| Action                  | What happens                                                                               |
+| ----------------------- | ------------------------------------------------------------------------------------------ |
+| **File a card**         | Writes a new card with its subject, type, summary and acceptance criteria.                 |
+| **File a tree**         | Breaks an idea into an epic with its stories and tasks, filed as nested cards.             |
+| **List and find**       | Reads the backlog in priority order, filtered by type or by parent.                        |
+| **Pick a card**         | Puts a pick label on the card, making the agent its holder. The status stays as it is.     |
+| **Move a card**         | As the holder, moves the card to its next status, always with a comment.                   |
+| **Block a card**        | Hands the card to a human, with a note saying what it needs.                               |
+| **Close a card**        | As the holder, ends a card that is no longer needed, with a comment saying why.            |
+| **Set up a repository** | Registers the repository by its git URL and writes the server's hash into `.cardout.yaml`. |
 
 An agent can pick any card in `initial`, `planning`, `processing` or `verifying` that nobody holds, including a
 card another agent left partway through. `blocked` is the only status that needs a human: an agent can enter it
 but never leave it. For now one agent works at a time; several agents working the backlog at once is planned (see
 [What's next](../README.md#whats-next)).
 
-Blocking and checking merge status each cover one more case, set by the [repository rules](repo-rules.md):
-
-| Action                 | The extra case                                                                           |
-| ---------------------- | ---------------------------------------------------------------------------------------- |
-| **Block a card**       | A card lacking required criteria is blocked by the agent that picks it, before any move. |
-| **Check merge status** | A passed card that does not land within the repository's merge checks is blocked.        |
+A card lacking acceptance criteria, when the [repository rules](repo-rules.md) require them, is blocked by the agent
+that picks it, before any move. Marking cards `merged` is not an agent action: the server's merge check does it (see
+[Lifecycle](lifecycle.md#merged-comes-from-git)).
 
 ## Ideas become cards in the prompt
 
@@ -85,8 +83,9 @@ When an agent works a card, it follows the same path every time:
 4. **Verify** the work against the acceptance criteria and the repository rules. A failure goes back to
    `processing`; on a pass the agent comments that the card passed, and the card stays in `verifying` until it
    lands.
-5. **Land** the work with a commit carrying the card's key, so the merge check can mark the card `merged`. A
-   passed card that does not land within the repository's merge checks moves to `blocked`.
+5. **Land** the work with a commit carrying the card's key, merged after the card reached `verifying`, so the
+   server's merge check can mark the card `merged`. A passed card that does not land within the repository's merge
+   checks moves to `blocked`.
 
 Every move comes with a comment, so the card itself tells the story of the work. Each move and each comment also
 renews the card's [handle time](lifecycle.md#handle-time), so an agent that keeps working keeps the card. During long
@@ -101,10 +100,10 @@ may be one another agent left behind. The agent reads the comments on it and car
 | `planning`                  | Carries on shaping the approach from the comments left on the card. |
 | `processing`                | Carries on building from the comments left on the card.             |
 | `verifying`, not yet passed | Verifies the work.                                                  |
-| `verifying`, already passed | Only checks whether the commit has landed (see below).              |
+| `verifying`, already passed | Leaves it to the server's merge check (see below).                  |
 
-If a comment left after the pass asks for changes, the agent moves the card back to `processing` instead of only
-checking the commit. Humans may comment on any card at any time; the holder, or the next agent to pick the card,
+If a comment left after the pass asks for changes, the agent moves the card back to `processing` instead of leaving
+it to the merge check. Humans may comment on any card at any time; the holder, or the next agent to pick the card,
 reads those comments and acts on them.
 
 An agent may also end a card it holds by moving it to `closed`, with a comment saying why. A human can close a card

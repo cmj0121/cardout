@@ -20,43 +20,53 @@ already has:
 
 ## Which rules are in force
 
-The rules in force are the ones in `.cardout.yaml` on the latest default branch. Each time the CardOut skill runs,
-it reads that file from the latest default branch, and the CardOut server refreshes its copy of the rules from what
-the skill read.
+The rules in force are the ones in `.cardout.yaml` on the latest default branch. The CardOut server knows each
+repository by its git URL and reads that file itself:
 
-| Part               | What it does                                                                    |
-| ------------------ | ------------------------------------------------------------------------------- |
-| **CardOut skill**  | Reads `.cardout.yaml` from the latest default branch. Only the skill reads git. |
-| **CardOut server** | Keeps a copy of the rules and refreshes it from what the skill read.            |
+| When                     | What happens                                                                |
+| ------------------------ | --------------------------------------------------------------------------- |
+| **Register**             | The server reads the repository before it answers.                          |
+| **Each skill run**       | The skill asks the server to sync (`repo_sync` in [MCP](mcp.md)).           |
+| **Each merge check**     | The server re-reads the rules on its merge check schedule.                  |
+| **Refresh on the board** | **Refresh rules** in **Repo setup**, or `POST /api/v1/repos/:hash/refresh`. |
 
-The CardOut server never touches the repository. A rule on a branch that has not reached the default branch is not in
-force yet.
+How the server reads a repository depends on its host:
+
+| Host           | How the server reads it                                                                            |
+| -------------- | -------------------------------------------------------------------------------------------------- |
+| **github.com** | The GitHub REST API. A private repository needs a GitHub access token set on the board.            |
+| **Any other**  | The `git` binary over `https`, fetching only what it needs into a cache: no clone, no credentials. |
+
+A non-GitHub host needs `git` installed on the server's machine, and only a public repository on it can be read.
+When the server cannot read a repository, the board shows it as unreadable with the reason, and the skill sends the
+text of `.cardout.yaml` it read from the default branch instead. A rule on a branch that has not reached the default
+branch is not in force yet.
 
 ## What the rules cover
 
-| Rule                     | What it decides                                                                          |
-| ------------------------ | ---------------------------------------------------------------------------------------- |
-| **Repository hash**      | The 8 hexadecimal characters in every card key, such as `3F9A1B2C` in `CO-3F9A1B2C-42`.  |
-| **Default branch**       | The branch where a card's commit must land for the card to be `merged`.                  |
-| **Commit trailer**       | How a commit names the card it delivers.                                                 |
-| **Verification**         | The checks that must pass in `verifying`, on top of the card's acceptance criteria.      |
-| **Retry limit**          | How many times verification may fail before the card is `blocked`.                       |
-| **Missing criteria**     | Whether a card without acceptance criteria is `blocked` by the first agent to pick it.   |
-| **Handle time**          | How long the holder may hold a card without acting on it before the pick is cleared.     |
-| **Merge check interval** | The shortest time between merge checks for a card that passed, for example 15 minutes.   |
-| **Merge check limit**    | How many merge checks a passed card gets before it is `blocked`, such as 5.              |
-| **Search visibility**    | Whether search engines may index the repository's public entry page. Private by default. |
+| Rule                     | What it decides                                                                           |
+| ------------------------ | ----------------------------------------------------------------------------------------- |
+| **Repository hash**      | The 8 hexadecimal characters in every card key, such as `3F9A1B2C` in `CO-3F9A1B2C-42`.   |
+| **Default branch**       | The branch where a card's commit must land for the card to be `merged`.                   |
+| **Commit trailer**       | How a commit names the card it delivers.                                                  |
+| **Verification**         | The checks that must pass in `verifying`, on top of the card's acceptance criteria.       |
+| **Retry limit**          | How many times verification may fail before the card is `blocked`.                        |
+| **Missing criteria**     | Whether a card without acceptance criteria is `blocked` by the first agent to pick it.    |
+| **Handle time**          | How long the holder may hold a card without acting on it before the pick is cleared.      |
+| **Merge check interval** | The shortest time between the server's merge checks of a passed card, such as 15 minutes. |
+| **Merge check limit**    | How many merge checks a passed card gets before it is `blocked`, such as 5.               |
+| **Search visibility**    | Whether search engines may index the repository's public entry page. Private by default.  |
 
-The repository hash is created once and never changed. A card that lacks required acceptance criteria is blocked
-before any work starts. When the handle time runs out, the card keeps its status and any agent can pick it again.
-When a human moves a card out of `blocked`, its merge check count starts again.
+The server generates the repository hash when the repository is registered, and it never changes. A card that
+lacks required acceptance criteria is blocked before any work starts. When the handle time runs out, the card keeps
+its status and any agent can pick it again. When a human moves a card out of `blocked`, its merge check count starts
+again.
 
 See [Cards](cards.md) for card keys and [Lifecycle](lifecycle.md) for how these rules shape a card's path.
 
 ## The file format
 
-`.cardout.yaml` is YAML, version 1. Only `version` and `repo.hash` are required; every other key falls back to its
-default:
+`.cardout.yaml` is YAML, version 1. Only `version` is required; every other key falls back to its default:
 
 ```yaml
 version: 1
@@ -79,28 +89,32 @@ seo:
   visibility: private
 ```
 
-| Key                     | Default   | Accepted values                                                             |
-| ----------------------- | --------- | --------------------------------------------------------------------------- |
-| `version`               | required  | `1`.                                                                        |
-| `repo.hash`             | required  | 8 hexadecimal characters of a registered repository; upper-cased when read. |
-| `repo.name`             | unchanged | 1..200 characters. When present, it renames the repository on the board.    |
-| `git.default_branch`    | `main`    | 1..200 characters, no whitespace.                                           |
-| `git.trailer`           | `Cardout` | 1..64 of `A-Z`, `a-z`, `0-9` and `-`.                                       |
-| `verify`                | none      | Up to 20 commands, each 1..1000 characters.                                 |
-| `blocked.max_retries`   | `3`       | 1..20 failed verifications before the card is `blocked`.                    |
-| `blocked.on_missing_ac` | `true`    | `true` or `false`.                                                          |
-| `handle_time`           | `30m`     | A duration in whole minutes, from `5m` to `24h`.                            |
-| `merge_check.interval`  | `15m`     | A duration in whole minutes, from `1m` to `24h`.                            |
-| `merge_check.limit`     | `5`       | 1..100 merge checks.                                                        |
-| `seo.visibility`        | `private` | `public` or `private`.                                                      |
+| Key                     | Default   | Accepted values                                                          |
+| ----------------------- | --------- | ------------------------------------------------------------------------ |
+| `version`               | required  | `1`.                                                                     |
+| `repo.hash`             | none      | 8 hexadecimal characters; upper-cased when read. The agent writes it.    |
+| `repo.name`             | unchanged | 1..200 characters. When present, it renames the repository on the board. |
+| `git.default_branch`    | `main`    | 1..200 characters, no whitespace.                                        |
+| `git.trailer`           | `Cardout` | 1..64 of `A-Z`, `a-z`, `0-9` and `-`.                                    |
+| `verify`                | none      | Up to 20 commands, each 1..1000 characters.                              |
+| `blocked.max_retries`   | `3`       | 1..20 failed verifications before the card is `blocked`.                 |
+| `blocked.on_missing_ac` | `true`    | `true` or `false`.                                                       |
+| `handle_time`           | `30m`     | A duration in whole minutes, from `5m` to `24h`.                         |
+| `merge_check.interval`  | `15m`     | A duration in whole minutes, from `1m` to `24h`.                         |
+| `merge_check.limit`     | `5`       | 1..100 merge checks.                                                     |
+| `seo.visibility`        | `private` | `public` or `private`.                                                   |
 
 A commit delivering a card carries the trailer `<trailer>: <key>`, such as `Cardout: CO-3F9A1B2C-42`. Durations are
 written like `45m` or `1h30m`.
 
-The skill sends the file's text, at most 64 KiB, to the server (`repo_sync` in [MCP](mcp.md)). The server reads it
-strictly: an unknown key, a value out of bounds or a hash that is not registered is rejected as `invalid` or
-`not_found`, and the rules in force stay as they were. A repository that has never been synced uses the defaults.
-A new handle time applies at once, to cards already picked too.
+`repo.hash` records the server's hash in the repository, so every clone can see which repository it is on the board.
+It never decides which repository the file belongs to: the git URL does. When the file has no `repo.hash`, or a
+different one, the board notes that the file still needs the server's hash, and the agent writes it on its next work
+branch. Cards use the server's hash either way.
+
+The server reads the file strictly, at most 64 KiB: an unknown key or a value out of bounds is rejected as `invalid`,
+and the rules in force stay as they were. A repository with no `.cardout.yaml` uses the defaults. A new handle time
+applies at once, to cards already picked too.
 
 ## Search engines
 
@@ -109,38 +123,38 @@ A new handle time applies at once, to cards already picked too.
 card counts per status, nothing else. A `private` repository, the default, stays out of all three files and its
 entry page answers `404`. With no public repository, `robots.txt` disallows everything.
 
-Like every other rule, visibility changes only when the file on the default branch changes and the skill syncs it.
+Like every other rule, visibility changes only when the file on the default branch changes and the server reads it.
 `private` is not access control: anyone who can reach the server's API sees every repository. To let search engines
 reach the server at all, see [public mode](modes.md#public-mode).
 
 ## Setting up a repository
 
-The first time a repository is set up for CardOut, the skill creates `.cardout.yaml` with a fresh repository hash
-and sensible defaults, and commits it. The repository hash and the rules are in force once that setup commit is
-on the default branch. From then on, every card for the repository carries that hash, in every clone and on every
-machine.
+A repository is set up by registering its git URL, on the board (**Repo setup** → **Register a repository**) or by
+asking an agent to set the repository up for CardOut:
 
-A fork that wants its own cards gets a new repository hash, so its cards never collide with the original's.
-
-## Changing rules from the board
-
-Today the board's **Repo setup** shows the synced rules read-only; change a rule by editing `.cardout.yaml` and
-landing it on the default branch. Editing rules from the board comes later and will work like this.
-
-Rules can also be changed from the web board. Because the file on the default branch is the authority, a change
-made on the board does not take effect on its own. It goes through the repository first:
-
-```text
-┌───────────┐  edit  ┌──────────────┐  read by  ┌───────────────┐  commits  ┌───────────────┐  lands  ┌────────────────┐
-│ Web board │ ─────> │ Pending rule │ ────────> │ CardOut skill │ ────────> │ .cardout.yaml │ ──────> │ Default branch │
-└───────────┘        └──────────────┘           └───────────────┘           └───────────────┘         └────────────────┘
+```sh
+curl -s -X POST http://127.0.0.1:8080/api/v1/repos -d '{"url":"https://github.com/me/demo"}'
 ```
 
-1. **Edit.** A human changes a rule on the board. The board shows it as pending.
-2. **Commit.** The next time the skill runs in the repository, it writes the pending change into `.cardout.yaml`
-   and commits it. The rule stays pending.
-3. **Land.** The commit that carries the change reaches the default branch.
-4. **Apply.** The next time the skill runs, it reads the file from the latest default branch, the CardOut server
-   refreshes its copy of the rules, and the board shows the rule as applied.
+The URL is `https://`, `ssh://` or `git@host:owner/repo`; local paths and `file://` are refused, and the server
+stores it as `https://<host>/<path>`. A URL already on the board answers `conflict`, naming its hash. The server
+generates the repository hash, reads the repository, and from then on every card for it carries that hash, in every
+clone and on every machine.
 
-The board and the repository can never disagree for long: the board proposes, the default branch decides.
+A private GitHub repository needs a GitHub access token (a personal access token that can read the repository's
+contents). Enter it when you register, or later in **Repo setup**. The server stores it encrypted with
+`CARDOUT_SECRET` (see [Modes](modes.md#credentials)) and the board only shows whether one is set. Tokens are
+accepted for `github.com` only.
+
+The agent then writes `repo.hash` with the server's hash into `.cardout.yaml` on its next work branch, creating the
+file when there is none, and it reaches the default branch with that branch's pull request.
+
+A fork that wants its own cards registers its own URL and gets its own repository hash, so its cards never collide
+with the original's.
+
+## Planned: changing rules from the board
+
+Today the board's **Repo setup** shows the rules in force read-only; change a rule by editing `.cardout.yaml` and
+landing it on the default branch. Editing a rule on the board is planned and not built yet. Because the file on the
+default branch is the authority, a rule edited on the board will not take effect on its own: it will be committed to
+`.cardout.yaml` and apply once that commit lands on the default branch.

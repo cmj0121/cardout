@@ -14,13 +14,13 @@ is no longer needed. The status tells everyone, at a glance, where a card stands
                                                                      fails
 ```
 
-| Status       | What is happening                                          | Waiting on                               |
-| ------------ | ---------------------------------------------------------- | ---------------------------------------- |
-| `initial`    | Filed, and sitting in the backlog in its priority order.   | The holder, or the next agent to pick it |
-| `planning`   | The holder is shaping the approach.                        | The holder, or the next agent to pick it |
-| `processing` | The holder is building the work on the card's branch.      | The holder, or the next agent to pick it |
-| `verifying`  | The work is checked against the criteria and repo rules.   | The holder, or the next agent to pick it |
-| `merged`     | A commit carrying the card's key is on the default branch. | Nobody                                   |
+| Status       | What is happening                                        | Waiting on                               |
+| ------------ | -------------------------------------------------------- | ---------------------------------------- |
+| `initial`    | Filed, and sitting in the backlog in its priority order. | The holder, or the next agent to pick it |
+| `planning`   | The holder is shaping the approach.                      | The holder, or the next agent to pick it |
+| `processing` | The holder is building the work on the card's branch.    | The holder, or the next agent to pick it |
+| `verifying`  | The work is checked against the criteria and repo rules. | The holder, or the next agent to pick it |
+| `merged`     | Its commit, carrying the card's key, has landed.         | Nobody                                   |
 
 A card in `initial`, `planning`, `processing` or `verifying` is held by at most one agent. It waits on the holder,
 or on the next agent to pick it when nobody holds it.
@@ -49,7 +49,7 @@ full record of how it got there.
 | `planning`                    | `processing` | The holder has settled on an approach.                             |
 | `processing`                  | `verifying`  | The holder has built the work.                                     |
 | `verifying`                   | `processing` | Verification fails, and the holder goes back to fix the work.      |
-| `initial` through `verifying` | `merged`     | A commit carrying the card's key is on the default branch.         |
+| `verifying`, passed           | `merged`     | The merge check finds a commit carrying the card's key.            |
 | `initial`                     | `blocked`    | The repository requires acceptance criteria and the card has none. |
 | `initial` through `verifying` | `blocked`    | The holder cannot go on alone, following the repo rules.           |
 | `verifying`                   | `blocked`    | The card passed, but the last merge check still finds no commit.   |
@@ -117,42 +117,43 @@ an agent left behind.
 
 ## Merged comes from git
 
-Git is the single source of truth for `merged`. A card in `initial`, `planning`, `processing` or `verifying` is
-merged when, and only when, a commit carrying its key as a commit trailer is on the repository's default branch.
-That includes a card still in `initial`. The merge check skips two statuses:
+Git is the single source of truth for `merged`, and the CardOut server checks it. A card becomes `merged` when it
+passed verification in `verifying` and a commit carrying its key as a commit trailer, such as
+`Cardout: CO-3F9A1B2C-42`, has since landed on the repository's default branch.
 
-| Status    | What the merge check does                                             |
-| --------- | --------------------------------------------------------------------- |
-| `closed`  | Nothing: a closed card is never handled again.                        |
-| `blocked` | Nothing: the card waits for a human, even when its commit has landed. |
-
-- **The skill checks, not the server.** The CardOut skill looks at the latest state of your local repository and
-  reports which cards have landed. The server never reads your code.
+- **The server checks, not the agent.** The server reads the default branch itself, the same way it reads the
+  [repository rules](repo-rules.md#which-rules-are-in-force), and marks the card. No agent reports merges.
+- **Only commits after `verifying` count.** When a card moves to `verifying`, the server records the default
+  branch's head. Only a commit that lands after that point counts for the card, so an earlier pull request for the
+  same card does not. Move a card to `verifying` before its work is merged; a pull request merged before then is
+  missed, and the card ends up `blocked`.
 - **Any way of merging works.** A direct push, a merged pull request or a squash all count, as long as the commit
   on the default branch carries the key.
-- **You can check at any time.** Ask the agent to check merge status, and it updates every card in `initial`
-  through `verifying` whose commit has landed since the last check.
+- **Only passed cards are checked.** A card in `initial`, `planning` or `processing`, or in `verifying` before it
+  passed, is never marked `merged`, even when its commit has landed. A `closed` card is never handled again, and a
+  `blocked` card waits for a human.
 
 Passing verification does not make a card merged. The holder comments that the card passed, and the card stays in
 `verifying` until its commit is on the default branch, which leaves room for a review, by a human or another
 agent, before the work lands. A reviewer who wants changes says so in a comment, and the holder moves the card back
 to `processing`. If the pick expires in the meantime, the next agent to pick the card reads the comments: when no
-change was asked for since the pass, it only checks whether the commit has landed and does not redo work that
-already passed.
+change was asked for since the pass, it leaves the card to the merge check and does not redo work that already
+passed.
 
-A card that passed does not wait forever. The merge check runs a limited number of times, at most once per
+A card that passed does not wait forever. The server checks it a limited number of times, at most once per
 interval, and both come from the [repository rules](repo-rules.md): for example at most every 15 minutes, 5 times.
-The server keeps when each passed card is next due and how many checks it has had; whenever the skill runs, it
-checks the cards that are due. Only checks the skill actually makes are counted, so a card is never blocked while
-nobody was checking. When a human moves a card out of `blocked`, its check count and next-due time are reset, so a
-card returned to `verifying` gets the full number of checks again.
+A check the server cannot make, because it cannot read the repository, is not counted, so a card is never blocked
+while nobody could check it; the board shows the repository as unreadable instead. When a human moves a card out of
+`blocked`, its pass and its check count are cleared, so a card returned to `verifying` is verified and passed
+again, then gets the full number of checks.
 
-| Merge check result                  | What happens to the card                                                       |
-| ----------------------------------- | ------------------------------------------------------------------------------ |
-| The commit is on the default branch | The card becomes `merged`.                                                     |
-| The last check still finds nothing  | The card moves to `blocked`, with a comment saying it passed but never landed. |
+| Merge check result                 | What happens to the card                                                       |
+| ---------------------------------- | ------------------------------------------------------------------------------ |
+| The commit has landed              | The card becomes `merged`.                                                     |
+| The last check still finds nothing | The card moves to `blocked`, with a comment saying it passed but never landed. |
 
-A card that never lands is handed to a human the same way a card whose verification keeps failing is.
+The merge check's changes are written to the activity log as the system actor `merge-check`. A card that never
+lands is handed to a human the same way a card whose verification keeps failing is.
 
 ## Blocked always needs a human
 
@@ -175,7 +176,8 @@ The agent follows those rules and sets `blocked` itself, leaving a note in the a
 so the human who takes the card on knows where to start.
 
 There is no other way out. A blocked card stays `blocked` even when a commit carrying its key lands on the default
-branch. Once a human moves it to `initial` through `verifying`, the next merge check marks it `merged`.
+branch. A human who moves it back to `verifying` starts it over there: the server records the default branch's head
+again, and once the card passes again, a commit that lands after that point marks it `merged`.
 
 This keeps agents honest: when an agent cannot solve a problem, it stops and asks instead of guessing its way
 past it.
