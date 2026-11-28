@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/url"
 	"os"
@@ -20,6 +21,8 @@ import (
 
 	"github.com/pressly/goose/v3"
 	_ "modernc.org/sqlite"
+
+	"github.com/cmj0121/cardout/internal/secret"
 )
 
 //go:embed migrations/*.sql
@@ -29,7 +32,7 @@ const (
 	pragmas    = "_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate"
 	timeLayout = "2006-01-02T15:04:05.000Z"
 	cardCols   = "key, repo, id, type, status, subject, summary, ac, parent, rank, pick_at, pick_agent, branch, pr, created_at, updated_at, " +
-		"lease_at, passed_at, verify_failures, merge_checks, merge_due_at"
+		"lease_at, passed_at, verify_failures, merge_checks, merge_due_at, verify_base"
 )
 
 var hashPattern = regexp.MustCompile(`^[0-9A-F]{8}$`)
@@ -39,6 +42,8 @@ type SQLite struct {
 	db         *sql.DB
 	migrations *goose.Provider
 	now        func() time.Time
+	box        *secret.Box // nil: tokens cannot be stored or read
+	rand       io.Reader   // source of generated repo hashes
 }
 
 var _ Store = (*SQLite)(nil)
@@ -48,6 +53,16 @@ type Option func(*SQLite)
 // WithClock replaces the clock used for event and card timestamps.
 func WithClock(now func() time.Time) Option {
 	return func(s *SQLite) { s.now = now }
+}
+
+// WithSecret sets the box that seals repository tokens.
+func WithSecret(box *secret.Box) Option {
+	return func(s *SQLite) { s.box = box }
+}
+
+// WithRand replaces the random source of generated repo hashes.
+func WithRand(r io.Reader) Option {
+	return func(s *SQLite) { s.rand = r }
 }
 
 // OpenSQLite opens the database at path, applies the pragmas and migrates it.
@@ -76,7 +91,7 @@ func OpenSQLite(ctx context.Context, path string, opts ...Option) (*SQLite, erro
 		db.Close()
 		return nil, fmt.Errorf("migrate %s: %w", path, err)
 	}
-	s := &SQLite{db: db, migrations: p, now: time.Now}
+	s := &SQLite{db: db, migrations: p, now: time.Now, rand: rand.Reader}
 	for _, opt := range opts {
 		opt(s)
 	}
@@ -156,83 +171,291 @@ func (s *SQLite) write(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	return tx.Commit()
 }
 
-func (s *SQLite) ListRepos(ctx context.Context) ([]Repo, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT hash, name, next_id FROM repos ORDER BY name, hash")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Repo{}
-	for rows.Next() {
-		var r Repo
-		if err := rows.Scan(&r.Hash, &r.Name, &r.NextID); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
-}
+const repoCols = "r.hash, r.name, r.next_id, r.url, r.token_cipher IS NOT NULL, r.default_branch, r.read_status, r.last_read_error, r.last_read_at, r.rules_hash, r.cursor_sha, r.cursor_at, r.last_check_at"
 
-const publicReposSQL = "SELECT r.hash, r.name, r.next_id FROM repos r JOIN repo_rules rr ON rr.repo = r.hash WHERE json_extract(rr.rules, '$.visibility') = 'public'"
-
-func (s *SQLite) PublicRepos(ctx context.Context) ([]Repo, error) {
-	rows, err := s.db.QueryContext(ctx, publicReposSQL+" ORDER BY r.name, r.hash")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Repo{}
-	for rows.Next() {
-		var r Repo
-		if err := rows.Scan(&r.Hash, &r.Name, &r.NextID); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
-}
-
-func (s *SQLite) PublicRepo(ctx context.Context, hash string) (Repo, error) {
+func scanRepo(row interface{ Scan(...any) error }) (Repo, error) {
 	var r Repo
-	err := s.db.QueryRowContext(ctx, publicReposSQL+" AND r.hash = ?", hash).Scan(&r.Hash, &r.Name, &r.NextID)
+	var cursorSHA, cursorAt, checkAt sql.NullString
+	if err := row.Scan(&r.Hash, &r.Name, &r.NextID, &r.URL, &r.HasToken, &r.DefaultBranch, &r.ReadStatus,
+		&r.LastReadError, &r.LastReadAt, &r.RulesHash, &cursorSHA, &cursorAt, &checkAt); err != nil {
+		return Repo{}, err
+	}
+	if r.URL == nil {
+		r.ReadStatus = ReadNoURL
+	}
+	r.CursorSHA = cursorSHA.String
+	if cursorAt.Valid {
+		at, err := time.Parse(timeLayout, cursorAt.String)
+		if err != nil {
+			return Repo{}, fmt.Errorf("repo %s cursor: %w", r.Hash, err)
+		}
+		r.CursorAt = &at
+	}
+	if checkAt.Valid {
+		at, err := time.Parse(timeLayout, checkAt.String)
+		if err != nil {
+			return Repo{}, fmt.Errorf("repo %s last check: %w", r.Hash, err)
+		}
+		r.CheckAt = &at
+	}
+	return r, nil
+}
+
+func scanRepos(ctx context.Context, q querier, query string, args ...any) ([]Repo, error) {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Repo{}
+	for rows.Next() {
+		r, err := scanRepo(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func getRepo(ctx context.Context, q querier, hash string) (Repo, error) {
+	r, err := scanRepo(q.QueryRowContext(ctx, "SELECT "+repoCols+" FROM repos r WHERE r.hash = ?", hash))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Repo{}, fail(NotFound, "repository %s not found", hash)
 	}
 	return r, err
 }
 
+func (s *SQLite) ListRepos(ctx context.Context) ([]Repo, error) {
+	return scanRepos(ctx, s.db, "SELECT "+repoCols+" FROM repos r ORDER BY r.name, r.hash")
+}
+
+func (s *SQLite) ListReadable(ctx context.Context) ([]Repo, error) {
+	return scanRepos(ctx, s.db, "SELECT "+repoCols+" FROM repos r WHERE r.url IS NOT NULL ORDER BY r.name, r.hash")
+}
+
+const publicReposSQL = "SELECT " + repoCols + " FROM repos r JOIN repo_rules rr ON rr.repo = r.hash WHERE json_extract(rr.rules, '$.visibility') = 'public'"
+
+func (s *SQLite) PublicRepos(ctx context.Context) ([]Repo, error) {
+	return scanRepos(ctx, s.db, publicReposSQL+" ORDER BY r.name, r.hash")
+}
+
+func (s *SQLite) PublicRepo(ctx context.Context, hash string) (Repo, error) {
+	r, err := scanRepo(s.db.QueryRowContext(ctx, publicReposSQL+" AND r.hash = ?", hash))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Repo{}, fail(NotFound, "repository %s not found", hash)
+	}
+	return r, err
+}
+
+// hashAttempts is how many generated hashes CreateRepo tries before it gives up.
+const hashAttempts = 5
+
+func (s *SQLite) newHash() (string, error) {
+	b := make([]byte, 4)
+	if _, err := io.ReadFull(s.rand, b); err != nil {
+		return "", err
+	}
+	return strings.ToUpper(hex.EncodeToString(b)), nil
+}
+
+// sealedToken is an encrypted token; every field is nil when there is none.
+type sealedToken struct{ cipher, salt, nonce []byte }
+
+// checkToken validates a token for the repository at u and returns it trimmed.
+func (s *SQLite) checkToken(u RepoURL, token string) (string, error) {
+	if !u.GitHub {
+		return "", fail(Invalid, "a token is only accepted for github.com repositories")
+	}
+	t, err := requireText(token, "token", MaxToken)
+	if err != nil {
+		return "", err
+	}
+	if s.box == nil {
+		return "", fail(Invalid, "set CARDOUT_SECRET to store a token")
+	}
+	return t, nil
+}
+
+// seal encrypts a checked token bound to its repo hash, so a row-swapped cipher does not open.
+func (s *SQLite) seal(hash, token string) (sealedToken, error) {
+	c, salt, nonce, err := s.box.Seal([]byte(token), []byte(hash))
+	return sealedToken{c, salt, nonce}, err
+}
+
+// claimURL fails with Conflict when another repo already has the canonical URL.
+func claimURL(ctx context.Context, q querier, canonical string) error {
+	var other string
+	err := q.QueryRowContext(ctx, "SELECT hash FROM repos WHERE url = ?", canonical).Scan(&other)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fail(Conflict, "repository %s already exists as %s", canonical, other)
+}
+
 func (s *SQLite) CreateRepo(ctx context.Context, in NewRepo) (Repo, error) {
-	hash := in.Hash
-	if hash == "" {
-		b := make([]byte, 4)
-		if _, err := rand.Read(b); err != nil {
-			return Repo{}, err
-		}
-		hash = strings.ToUpper(hex.EncodeToString(b))
-	}
-	if !hashPattern.MatchString(hash) {
-		return Repo{}, fail(Invalid, "bad repository hash %s", hash)
-	}
-	name, err := requireText(in.Name, "name", MaxRepoName)
+	u, err := ParseRepoURL(in.URL)
 	if err != nil {
 		return Repo{}, err
 	}
-	repo := Repo{Hash: hash, Name: name, NextID: 1}
+	name := u.DisplayName()
+	if strings.TrimSpace(in.Name) != "" {
+		name = in.Name
+	}
+	if name, err = requireText(name, "name", MaxRepoName); err != nil {
+		return Repo{}, err
+	}
+	var token string
+	if in.Token != nil {
+		if token, err = s.checkToken(u, *in.Token); err != nil {
+			return Repo{}, err
+		}
+	}
+	var repo Repo
 	err = s.write(ctx, func(tx *sql.Tx) error {
-		ok, err := repoExists(ctx, tx, hash)
+		if err := claimURL(ctx, tx, u.Canonical); err != nil {
+			return err
+		}
+		for range hashAttempts {
+			hash, err := s.newHash()
+			if err != nil {
+				return err
+			}
+			taken, err := repoExists(ctx, tx, hash)
+			if err != nil {
+				return err
+			}
+			if taken {
+				continue
+			}
+			var tok sealedToken
+			if in.Token != nil {
+				if tok, err = s.seal(hash, token); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.ExecContext(ctx,
+				"INSERT INTO repos (hash, name, next_id, url, token_cipher, token_salt, token_nonce) VALUES (?, ?, 1, ?, ?, ?, ?)",
+				hash, name, u.Canonical, tok.cipher, tok.salt, tok.nonce); err != nil {
+				return err
+			}
+			repo, err = getRepo(ctx, tx, hash)
+			return err
+		}
+		return fmt.Errorf("no free repository hash after %d attempts", hashAttempts)
+	})
+	return repo, err
+}
+
+// resetRead marks a repo as not read since its URL or token changed.
+const resetRead = ", read_status = 'unknown', last_read_error = NULL"
+
+func (s *SQLite) UpdateRepo(ctx context.Context, hash string, p RepoPatch) (Repo, error) {
+	var repo Repo
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		cur, err := getRepo(ctx, tx, hash)
 		if err != nil {
 			return err
 		}
-		if ok {
-			return fail(Conflict, "repository %s already exists", hash)
+		if p.SetURL {
+			u, err := ParseRepoURL(p.URL)
+			if err != nil {
+				return err
+			}
+			if cur.URL != nil && *cur.URL != u.Canonical {
+				return fail(Invalid, "repository %s already has a URL; it cannot be changed", hash)
+			}
+			if cur.URL == nil {
+				if err := claimURL(ctx, tx, u.Canonical); err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, "UPDATE repos SET url = ?"+resetRead+" WHERE hash = ?", u.Canonical, hash); err != nil {
+					return err
+				}
+				cur.URL = &u.Canonical
+			}
 		}
-		_, err = tx.ExecContext(ctx, "INSERT INTO repos (hash, name, next_id) VALUES (?, ?, 1)", hash, name)
+		if p.SetName {
+			name, err := requireText(p.Name, "name", MaxRepoName)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE repos SET name = ? WHERE hash = ?", name, hash); err != nil {
+				return err
+			}
+		}
+		if p.SetToken {
+			var tok sealedToken
+			if p.Token != nil {
+				if cur.URL == nil {
+					return fail(Invalid, "add the repository URL before a token")
+				}
+				u, err := ParseRepoURL(*cur.URL)
+				if err != nil {
+					return err
+				}
+				t, err := s.checkToken(u, *p.Token)
+				if err != nil {
+					return err
+				}
+				if tok, err = s.seal(hash, t); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE repos SET token_cipher = ?, token_salt = ?, token_nonce = ?"+resetRead+" WHERE hash = ?",
+				tok.cipher, tok.salt, tok.nonce, hash); err != nil {
+				return err
+			}
+		}
+		repo, err = getRepo(ctx, tx, hash)
 		return err
 	})
-	if err != nil {
-		return Repo{}, err
+	return repo, err
+}
+
+func (s *SQLite) RepoToken(ctx context.Context, hash string) (string, error) {
+	var tok sealedToken
+	err := s.db.QueryRowContext(ctx, "SELECT token_cipher, token_salt, token_nonce FROM repos WHERE hash = ?", hash).Scan(&tok.cipher, &tok.salt, &tok.nonce)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", fail(NotFound, "repository %s not found", hash)
 	}
-	return repo, nil
+	if err != nil || tok.cipher == nil {
+		return "", err
+	}
+	plain, err := s.box.Open(tok.cipher, tok.salt, tok.nonce, []byte(hash))
+	if err != nil {
+		return "", fmt.Errorf("repository %s token: %w", hash, err)
+	}
+	return string(plain), nil
+}
+
+func (s *SQLite) SetRepoRead(ctx context.Context, hash string, st RepoRead) error {
+	if st.Status != ReadUnknown && st.Status != ReadOK && st.Status != ReadUnreadable {
+		return fail(Invalid, "bad read status %s", st.Status)
+	}
+	if (st.CursorSHA == "") != (st.CursorAt == nil) {
+		return fail(Invalid, "a cursor needs both its SHA and its time")
+	}
+	var cursorAt *string
+	if st.CursorAt != nil {
+		cursorAt = new(st.CursorAt.UTC().Format(timeLayout))
+	}
+	res, err := s.db.ExecContext(ctx,
+		"UPDATE repos SET read_status = ?1, last_read_error = ?2, last_read_at = ?3, last_check_at = ?3, "+
+			"default_branch = coalesce(?4, default_branch), cursor_sha = coalesce(?5, cursor_sha), "+
+			"cursor_at = coalesce(?6, cursor_at) WHERE hash = ?7",
+		st.Status, nullable(st.Error), s.stamp(), nullable(st.DefaultBranch), nullable(st.CursorSHA), cursorAt, hash)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n == 0 {
+		err = fail(NotFound, "repository %s not found", hash)
+	}
+	return err
 }
 
 func repoExists(ctx context.Context, q querier, hash string) (bool, error) {
@@ -935,51 +1158,69 @@ func (s *SQLite) GetRules(ctx context.Context, repo string) (Rules, error) {
 	return s.rules(ctx, s.db, repo)
 }
 
-func (s *SQLite) SyncRules(ctx context.Context, text []byte, by Actor) (Repo, Rules, error) {
-	by, err := agentActor(by)
+// workerActor validates an agent or system actor and trims its name.
+func workerActor(by Actor) (Actor, error) {
+	if by.Kind != "agent" && by.Kind != "system" {
+		return by, fail(Invalid, "only an agent can do this")
+	}
+	name, err := requireText(by.Name, by.Kind, MaxAgentName)
+	return Actor{Kind: by.Kind, Name: name}, err
+}
+
+func (s *SQLite) SyncRules(ctx context.Context, repo string, text []byte, source string, by Actor) (Repo, Rules, error) {
+	by, err := workerActor(by)
 	if err != nil {
 		return Repo{}, Rules{}, err
 	}
-	hash, name, r, err := ParseRules(text)
-	if err != nil {
-		return Repo{}, Rules{}, err
+	if source != SourceRemote && source != SourceAgent {
+		return Repo{}, Rules{}, fail(Invalid, "bad rules source %s", source)
+	}
+	yamlHash, name, r := "", "", DefaultRules()
+	if text != nil {
+		if yamlHash, name, r, err = ParseRules(text); err != nil {
+			return Repo{}, Rules{}, err
+		}
 	}
 	newJSON, err := json.Marshal(r)
 	if err != nil {
 		return Repo{}, Rules{}, err
 	}
-	var repo Repo
+	var out Repo
 	err = s.write(ctx, func(tx *sql.Tx) error {
-		if err := mustRepo(ctx, tx, hash); err != nil {
+		if err := mustRepo(ctx, tx, repo); err != nil {
 			return err
 		}
 		var old sql.NullString
-		err := tx.QueryRowContext(ctx, "SELECT rules FROM repo_rules WHERE repo = ?", hash).Scan(&old)
+		err := tx.QueryRowContext(ctx, "SELECT rules FROM repo_rules WHERE repo = ?", repo).Scan(&old)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 		at := s.stamp()
 		if _, err := tx.ExecContext(ctx,
 			"INSERT INTO repo_rules (repo, rules, synced_at, synced_by) VALUES (?, ?, ?, ?) ON CONFLICT (repo) DO UPDATE SET rules = excluded.rules, synced_at = excluded.synced_at, synced_by = excluded.synced_by",
-			hash, string(newJSON), at, by.Name); err != nil {
+			repo, string(newJSON), at, by.Name); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx,
-			"INSERT INTO repo_rules_log (repo, at, actor_kind, actor_name, old_rules, new_rules) VALUES (?, ?, ?, ?, ?, ?)",
-			hash, at, by.Kind, by.Name, old, string(newJSON)); err != nil {
+			"INSERT INTO repo_rules_log (repo, at, actor_kind, actor_name, old_rules, new_rules, source) VALUES (?, ?, ?, ?, ?, ?, ?)",
+			repo, at, by.Kind, by.Name, old, string(newJSON), source); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE repos SET rules_hash = ? WHERE hash = ?", nullable(yamlHash), repo); err != nil {
 			return err
 		}
 		if name != "" {
-			if _, err := tx.ExecContext(ctx, "UPDATE repos SET name = ? WHERE hash = ?", name, hash); err != nil {
+			if _, err := tx.ExecContext(ctx, "UPDATE repos SET name = ? WHERE hash = ?", name, repo); err != nil {
 				return err
 			}
 		}
-		return tx.QueryRowContext(ctx, "SELECT hash, name, next_id FROM repos WHERE hash = ?", hash).Scan(&repo.Hash, &repo.Name, &repo.NextID)
+		out, err = getRepo(ctx, tx, repo)
+		return err
 	})
 	if err != nil {
 		return Repo{}, Rules{}, err
 	}
-	return repo, r, nil
+	return out, r, nil
 }
 
 // checkTree rejects a tree of more than MaxTreeNodes cards or MaxTreeDepth levels.
@@ -1255,6 +1496,24 @@ func (s *SQLite) LinkCard(ctx context.Context, key string, branch, pr *string, b
 	})
 }
 
+var shaPattern = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// SetVerifyBase records the default-branch head at the card's move to verifying; nil clears it. No event is logged.
+func (s *SQLite) SetVerifyBase(ctx context.Context, key string, sha *string) error {
+	if sha != nil && !shaPattern.MatchString(*sha) {
+		return fail(Invalid, "verify base must be a 40 or 64 hex digit commit SHA")
+	}
+	res, err := s.db.ExecContext(ctx, "UPDATE cards SET verify_base = ? WHERE key = ?", sha, key)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n == 0 {
+		err = fail(NotFound, "card %s not found", key)
+	}
+	return err
+}
+
 func (s *SQLite) MergeDue(ctx context.Context, repo string) ([]Card, []string, error) {
 	if err := mustRepo(ctx, s.db, repo); err != nil {
 		return nil, nil, err
@@ -1284,7 +1543,21 @@ func (s *SQLite) MergeDue(ctx context.Context, repo string) ([]Card, []string, e
 }
 
 func (s *SQLite) MergeReport(ctx context.Context, repo string, landed, checked []string, by Actor) (MergeResult, error) {
-	by, err := agentActor(by)
+	scan := MergeScan{Checked: checked}
+	for _, k := range landed {
+		scan.Landed = append(scan.Landed, Landing{Key: k})
+	}
+	return s.mergeReport(ctx, repo, scan, false, by)
+}
+
+func (s *SQLite) MergeCheck(ctx context.Context, repo string, scan MergeScan, by Actor) (MergeResult, error) {
+	return s.mergeReport(ctx, repo, scan, true, by)
+}
+
+// mergeReport merges scan's landed cards and counts a check for its other checked cards. With
+// strict a landed card must be passed, verifying and still have the verify base it was scanned from.
+func (s *SQLite) mergeReport(ctx context.Context, repo string, scan MergeScan, strict bool, by Actor) (MergeResult, error) {
+	by, err := workerActor(by)
 	if err != nil {
 		return MergeResult{}, err
 	}
@@ -1308,10 +1581,16 @@ func (s *SQLite) MergeReport(ctx context.Context, repo string, landed, checked [
 			}
 			return c, c.Repo == repo && (c.Type == "task" || c.Type == "bug"), nil
 		}
-		for _, key := range landed {
+		landed := make([]string, len(scan.Landed))
+		for i, l := range scan.Landed {
+			key := l.Key
+			landed[i] = key
 			c, ok, err := load(key)
 			if err != nil {
 				return err
+			}
+			if ok && strict {
+				ok = c.Status == "verifying" && c.PassedAt != nil && equalPtr(c.VerifyBase, l.Base)
 			}
 			if !ok || !slices.Contains(Statuses[:4], c.Status) {
 				res.Skipped = append(res.Skipped, key)
@@ -1322,7 +1601,7 @@ func (s *SQLite) MergeReport(ctx context.Context, repo string, landed, checked [
 			}
 			res.Merged = append(res.Merged, key)
 		}
-		for _, key := range checked {
+		for _, key := range scan.Checked {
 			if slices.Contains(landed, key) {
 				continue
 			}
@@ -1339,9 +1618,13 @@ func (s *SQLite) MergeReport(ctx context.Context, repo string, landed, checked [
 				res.Skipped = append(res.Skipped, key)
 				continue
 			}
+			note := ""
+			if scan.Notes[key] != "" {
+				note = "; " + scan.Notes[key]
+			}
 			n := c.MergeChecks + 1
 			if n >= r.MergeLimit {
-				text := fmt.Sprintf("Not landed after %d merge checks", n)
+				text := fmt.Sprintf("Not landed after %d merge checks", n) + note
 				if _, err := s.setStatus(ctx, tx, c, "blocked", "block", text, by, dropPick+fmt.Sprintf(", merge_checks = %d", n)); err != nil {
 					return err
 				}
@@ -1352,7 +1635,7 @@ func (s *SQLite) MergeReport(ctx context.Context, repo string, landed, checked [
 			if _, err := tx.ExecContext(ctx, "UPDATE cards SET updated_at = ?, merge_checks = ?, merge_due_at = ? WHERE key = ?", at, n, next, key); err != nil {
 				return err
 			}
-			if err := logEvent(ctx, tx, key, at, by, "merge", fmt.Sprintf("Not landed (check %d of %d)", n, r.MergeLimit), "", ""); err != nil {
+			if err := logEvent(ctx, tx, key, at, by, "merge", fmt.Sprintf("Not landed (check %d of %d)", n, r.MergeLimit)+note, "", ""); err != nil {
 				return err
 			}
 			res.Counted = append(res.Counted, key)
@@ -1488,7 +1771,7 @@ func (s *SQLite) scanCards(ctx context.Context, q querier, query string, args ..
 		var pickAt, pickAgent, leaseAt sql.NullString
 		if err := rows.Scan(&c.Key, &c.Repo, &c.ID, &c.Type, &c.Status, &c.Subject, &c.Summary, &ac,
 			&c.Parent, &c.Rank, &pickAt, &pickAgent, &c.Branch, &c.PR, &c.CreatedAt, &c.UpdatedAt,
-			&leaseAt, &c.PassedAt, &c.VerifyFailures, &c.MergeChecks, &c.MergeDueAt); err != nil {
+			&leaseAt, &c.PassedAt, &c.VerifyFailures, &c.MergeChecks, &c.MergeDueAt, &c.VerifyBase); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(ac), &c.AC); err != nil {

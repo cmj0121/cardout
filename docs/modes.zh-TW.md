@@ -48,18 +48,39 @@ cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com
 - `private` 儲存庫不會出現在這些檔案與入口頁面中，但 `private` 不是存取控制。API 與 agent 工具不需登入，
   之所以安全，只因為它們只回應本機。
 
-## Git 留在你的電腦上
+## 伺服器如何讀取你的程式碼
 
-CardOut skill 在你的程式碼所在之處執行：也就是你自己的電腦上。
-Skill 在那裡讀取 git、commit 到 git，與伺服器之間只談 card。
+CardOut skill 在你的程式碼所在之處執行：也就是你自己的電腦上。它在你的本機 clone 中建置、commit 與 push。
+伺服器則從 remote 讀取每個儲存庫，但只讀它需要的內容：預設分支上的 `.cardout.yaml`，
+以及進入預設分支的 commit，供 [merge 檢查](lifecycle.zh-TW.md#merged-來自-git)使用。
 
-| 項目       | 存放位置                             |
-| ---------- | ------------------------------------ |
-| 你的程式碼 | 你的儲存庫，在你的電腦與 remote 上。 |
-| 你的規則   | `.cardout.yaml`，在你的儲存庫中。    |
-| 你的 card  | CardOut 伺服器。                     |
+| 項目       | 存放位置                                        |
+| ---------- | ----------------------------------------------- |
+| 你的程式碼 | 你的儲存庫，在你的電腦與 remote 上。            |
+| 你的規則   | `.cardout.yaml`，在你的儲存庫中；由伺服器讀取。 |
+| 你的 card  | CardOut 伺服器。                                |
 
-伺服器從不需要存取任何儲存庫，因此 CardOut 同樣適用於公開與私有儲存庫，也不保存任何儲存庫的憑證。
+| Host           | 伺服器如何讀取                                           | 私有儲存庫                        |
+| -------------- | -------------------------------------------------------- | --------------------------------- |
+| **github.com** | GitHub REST API。                                        | 有 GitHub access token 就能讀取。 |
+| **其他 host**  | 透過 `https` 使用 `git` 執行檔，最小化 fetch，不 clone。 | 無法讀取：伺服器不送出任何憑證。  |
+
+非 GitHub 的 host 需要伺服器所在的機器安裝 `git`。伺服器把 fetch 快取放在 `--data-dir` 指定的目錄，
+預設為目前目錄下的 `cardout-data`，建立時只有擁有者能讀取。伺服器無法讀取儲存庫時，agent 會傳送它自己讀到的規則，
+而在伺服器能再次讀取之前，不會計入任何 merge 檢查。
+
+## 憑證
+
+伺服器唯一保存的憑證，是在看板上為私有 GitHub 儲存庫輸入的 GitHub access token。
+它們以 `CARDOUT_SECRET` 加密儲存；`CARDOUT_SECRET` 是至少 32 bytes 的密鑰，伺服器從環境變數或目前目錄下的
+`.env` 檔案讀取它（格式見 `.env.example`）：
+
+```sh
+echo "CARDOUT_SECRET=$(openssl rand -hex 32)" > .env
+```
+
+沒有 `CARDOUT_SECRET` 時伺服器仍能執行，但無法儲存任何 token。短於 32 bytes 的密鑰會讓伺服器在啟動時停止。
+重新啟動時請沿用同一個密鑰：以其他密鑰加密的 token 無法讀取，看板會要求重新輸入。
 
 ## 儲存
 

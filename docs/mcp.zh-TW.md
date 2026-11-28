@@ -52,11 +52,28 @@ Read http://127.0.0.1:8080/skill/ and install CardOut.
 
 ### 儲存庫
 
-| 工具            | 誰能呼叫   | 作用                                                               |
-| --------------- | ---------- | ------------------------------------------------------------------ |
-| `repo_register` | 任何 agent | 註冊儲存庫。傳入 `hash` 可沿用既有 `.cardout.yaml` 的 hash。       |
-| `repo_sync`     | 任何 agent | 傳送 `.cardout.yaml` 的內容（最多 64 KiB），讓看板套用其中的規則。 |
-| `repo_rules`    | 任何人     | 讀取看板對某個儲存庫套用的規則。                                   |
+| 工具            | 誰能呼叫   | 作用                                                              |
+| --------------- | ---------- | ----------------------------------------------------------------- |
+| `repo_register` | 任何 agent | 以 git URL 註冊儲存庫；伺服器產生它的 hash 並讀取它。             |
+| `repo_sync`     | 任何 agent | 從預設分支重新讀取 `.cardout.yaml`；讀不到時才使用 `rules_yaml`。 |
+| `repo_rules`    | 任何人     | 讀取目前套用的規則與所儲存的儲存庫資料，不會讀取儲存庫。          |
+
+`repo_register` 接受 `https://`、`ssh://` 或 `git@host:owner/repo` 形式的 URL；本機路徑與 `file://` 會被拒絕。
+伺服器儲存正規化後的 URL、產生 8 個字元的 hash，並在回應前先讀取一次儲存庫。看板已有的 URL 會回傳
+`conflict: repository <url> already exists as <HASH>`，agent 可直接使用該 hash。私有儲存庫的 access token
+只能在看板上設定，不能透過 MCP。
+
+`repo_sync` 回傳 `{repo, rules, source}`。儲存庫有 URL 且伺服器讀得到時，伺服器會自己從預設分支讀取
+`.cardout.yaml`，忽略 `rules_yaml`，並回傳 `source: "remote"`。讀不到時（`repo.readStatus` 為 `unreadable`，
+或儲存庫沒有 URL），必須提供 `rules_yaml`（最多 64 KiB），伺服器回傳 `source: "agent"`。檔案不存在時套用預設規則。
+
+`repo_rules` 回傳目前套用的規則，並多一個欄位 `repo`：看板所儲存的儲存庫資料。它不會讀取儲存庫，因此 agent 可以在
+同步之前，先確認某個 hash 屬於哪個儲存庫（看它的 `url`）。
+
+結果中的每個儲存庫都帶有 `url`、`defaultBranch`、`readStatus`（`unknown`、`ok`、`unreadable` 或 `no_url`）、
+`lastReadError`、`lastReadAt` 與 `rulesHash`，也就是最後讀到的 `.cardout.yaml` 裡的 `repo.hash`（檔案或該鍵不存在時
+為 null）。`rulesHash` 與 `hash` 不同時，表示檔案還需要寫入伺服器的 hash；無論如何，agent 在 trailer 中都使用伺服器的
+hash。
 
 ### 讀取 card
 
@@ -88,7 +105,7 @@ Read http://127.0.0.1:8080/skill/ and install CardOut.
 | `card_comment` | 僅限持有者 | 在 card 上留下 comment。                                       |
 | `card_link`    | 僅限持有者 | 記錄 card 的 branch 和／或 pull request URL。                  |
 | `card_fail`    | 僅限持有者 | 記錄一次驗證失敗，並將 card 送回 `processing`。                |
-| `card_pass`    | 僅限持有者 | 記錄驗證通過；card 留在 `verifying`，等待 merge 檢查。         |
+| `card_pass`    | 僅限持有者 | 記錄驗證通過；card 留在 `verifying`，等待伺服器的 merge 檢查。 |
 | `card_block`   | 僅限持有者 | Block 一張你無法完成的 card，說明原因，並放下它。              |
 | `card_close`   | 僅限持有者 | 關閉一張不會完成的 card，並說明原因。                          |
 
@@ -99,14 +116,11 @@ Read http://127.0.0.1:8080/skill/ and install CardOut.
 
 ### Merge 檢查
 
-| 工具           | 誰能呼叫   | 作用                                                                  |
-| -------------- | ---------- | --------------------------------------------------------------------- |
-| `merge_due`    | 任何人     | 列出到期需要 merge 檢查的已通過 card，以及要掃描 trailer 的未結鍵值。 |
-| `merge_report` | 任何 agent | 回報哪些 card 已進入預設分支，以及你檢查過哪些到期的 card。           |
-
-`merge_report` 會把 `landed` 中處於 `initial` 到 `verifying` 的 card 標記為 `merged`，為 `checked` 中每張到期的
-card 計一次檢查，並將最後一次檢查仍找不到 commit 的 card 設為 blocked。它回傳被 `merged`、`counted`、`blocked`
-與 `skipped` 的鍵值。
+沒有 merge 工具：merge 檢查由伺服器自己執行。card 移到 `verifying` 時，伺服器會記錄預設分支當下的 head，只有之後才進入
+預設分支的 commit 才算數。對每張已通過的 card，伺服器最多每隔 `merge_check.interval` 讀取一次預設分支，尋找帶有
+`<trailer>: CO-<HASH>-<ID>` 的 commit；找到就把 card 標記為 `merged`，檢查 `merge_check.limit` 次仍找不到就設為
+blocked。因此，在 card 進入 `verifying` 之前就合併的 pull request 不會被算到。伺服器讀不到儲存庫而無法進行的檢查不計次。
+這些變更記錄的操作者是 kind 為 `system` 的 `merge-check`。
 
 ### 輸入
 
@@ -114,8 +128,8 @@ card 計一次檢查，並將最後一次檢查仍找不到 commit 的 card 設�
 
 | 工具             | 輸入                                                               |
 | ---------------- | ------------------------------------------------------------------ |
-| `repo_register`  | `agent`, `name`, `hash?`                                           |
-| `repo_sync`      | `agent`, `rules_yaml`                                              |
+| `repo_register`  | `agent`, `url`, `name?`                                            |
+| `repo_sync`      | `agent`, `repo`, `rules_yaml?`                                     |
 | `repo_rules`     | `repo`                                                             |
 | `card_list`      | `repo`, `status?[]`, `type?[]`, `parent?`                          |
 | `card_get`       | `key`                                                              |
@@ -132,8 +146,6 @@ card 計一次檢查，並將最後一次檢查仍找不到 commit 的 card 設�
 | `card_pass`      | `agent`, `key`, `text`                                             |
 | `card_block`     | `agent`, `key`, `text`                                             |
 | `card_close`     | `agent`, `key`, `text`                                             |
-| `merge_due`      | `repo`                                                             |
-| `merge_report`   | `agent`, `repo`, `landed[]`, `checked[]`                           |
 
 沒有用來重排、編輯或解除 block 的工具：排序、編輯與解除 block 由人類在看板上或透過 `/api/v1` REST API 進行。
 

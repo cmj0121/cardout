@@ -86,7 +86,7 @@ func TestParseRulesBounds(t *testing.T) {
 	}
 	for _, text := range []string{
 		"version: 1\nrepo:\n  hash: 3F9A1B2C\n  extra: 1\n",
-		"", "version: 2\nrepo:\n  hash: 3F9A1B2C\n", "repo:\n  hash: 3F9A1B2C\n", "version: 1\n",
+		"", "version: 2\nrepo:\n  hash: 3F9A1B2C\n", "repo:\n  hash: 3F9A1B2C\n",
 		"version: 1\nrepo:\n  hash: 3F9A1B2\n", "version: 1\nrepo:\n  hash: 3F9A1B2G\n",
 		"version: 1\nrepo:\n  hash: 3F9A1B2C\n  name: \" \"\n",
 		"version: 1\nrepo:\n  hash: 3F9A1B2C\n  name: " + strings.Repeat("n", 201) + "\n",
@@ -109,5 +109,18 @@ func TestParseRulesVisibility(t *testing.T) {
 	_, _, _, err := ParseRules([]byte(base + "seo:\n  visibility: secret\n"))
 	if err == nil || !strings.Contains(err.Error(), "seo.visibility must be public or private") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestParseRulesHashOptional(t *testing.T) {
+	for _, text := range []string{"version: 1\n", "version: 1\nrepo:\n  name: cmj/cardout\n"} {
+		got, _, r, err := ParseRules([]byte(text))
+		if err != nil || got != "" || r.Trailer != "Cardout" {
+			t.Errorf("%q: yaml hash = %q, rules = %+v, %v", text, got, r, err)
+		}
+	}
+	_, name, _, err := ParseRules([]byte("version: 1\nrepo:\n  name: cmj/cardout\n"))
+	if err != nil || name != "cmj/cardout" {
+		t.Errorf("name = %q, %v", name, err)
 	}
 }

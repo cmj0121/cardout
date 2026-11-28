@@ -27,13 +27,14 @@ type stopKey struct{}
 
 type mcpTools struct {
 	st     store.Store
+	mc     *MergeChecker
 	logger zerolog.Logger
 }
 
 // newMCP returns the Streamable HTTP handler exposing the agent tools over st.
-func newMCP(st store.Store, logger zerolog.Logger) http.Handler {
+func newMCP(st store.Store, mc *MergeChecker, logger zerolog.Logger) http.Handler {
 	s := mcp.NewServer(&mcp.Implementation{Name: "cardout", Version: version.Version}, nil)
-	m := &mcpTools{st: st, logger: logger}
+	m := &mcpTools{st: st, mc: mc, logger: logger}
 	m.register(s)
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{
 		SessionTimeout:      30 * time.Minute,
@@ -124,18 +125,26 @@ func optional(s string) *string {
 
 type repoRegisterIn struct {
 	Agent string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
-	Name  string `json:"name" jsonschema:"repository display name"`
-	Hash  string `json:"hash,omitempty" jsonschema:"8 uppercase hex digits; generated when empty"`
+	URL   string `json:"url" jsonschema:"git URL of the repository (https://, ssh:// or git@host:owner/repo)"`
+	Name  string `json:"name,omitempty" jsonschema:"repository display name; defaults to owner/repo"`
 }
 
 type repoSyncIn struct {
 	Agent     string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
-	RulesYAML string `json:"rules_yaml" jsonschema:"full text of the repository's .cardout.yaml (at most 64 KiB)"`
+	Repo      string `json:"repo" jsonschema:"repository hash"`
+	RulesYAML string `json:"rules_yaml,omitempty" jsonschema:"full text of the repository's .cardout.yaml (at most 64 KiB); used only when the server cannot read the repository, and then required"`
+}
+
+// repoRulesOut is the rules in force, flattened, plus the repository as the board stored it.
+type repoRulesOut struct {
+	store.Rules
+	Repo store.Repo `json:"repo"`
 }
 
 type repoSyncOut struct {
-	Repo  store.Repo  `json:"repo"`
-	Rules store.Rules `json:"rules"`
+	Repo   store.Repo  `json:"repo"`
+	Rules  store.Rules `json:"rules"`
+	Source string      `json:"source" jsonschema:"remote when the server read the repository itself, agent when it used rules_yaml"`
 }
 
 type repoIn struct {
@@ -227,18 +236,6 @@ type cardFileTreeIn struct {
 	Root   treeIn `json:"root" jsonschema:"the card tree to file"`
 }
 
-type mergeDueOut struct {
-	Due  []store.Card `json:"due"`
-	Open []string     `json:"open"`
-}
-
-type mergeReportIn struct {
-	Agent   string   `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
-	Repo    string   `json:"repo" jsonschema:"repository hash"`
-	Landed  []string `json:"landed" jsonschema:"card keys whose trailer reached the default branch"`
-	Checked []string `json:"checked" jsonschema:"due card keys you checked that have not landed"`
-}
-
 // holderTool registers a tool that takes agent, key and text and calls a holder method.
 func holderTool(s *mcp.Server, m *mcpTools, name, desc string, fn func(context.Context, string, string, store.Actor) (store.Card, error)) {
 	addTool(s, m, name, desc, func(ctx context.Context, in agentKeyTextIn) (store.Card, error) {
@@ -253,25 +250,56 @@ func holderTool(s *mcp.Server, m *mcpTools, name, desc string, fn func(context.C
 func (m *mcpTools) register(s *mcp.Server) {
 	st := m.st
 
-	addTool(s, m, "repo_register", "Register a repository on the board; pass hash to reuse an existing .cardout.yaml hash.",
+	addTool(s, m, "repo_register", "Register a repository on the board by its git URL; the server generates its hash and reads its rules.",
 		func(ctx context.Context, in repoRegisterIn) (store.Repo, error) {
 			if _, err := agentActor(in.Agent); err != nil {
 				return store.Repo{}, err
 			}
-			return st.CreateRepo(ctx, store.NewRepo{Hash: in.Hash, Name: in.Name})
+			ctx, cancel := context.WithTimeout(ctx, checkTimeout)
+			defer cancel()
+			repo, err := st.CreateRepo(ctx, store.NewRepo{URL: in.URL, Name: in.Name})
+			if err != nil {
+				return store.Repo{}, err
+			}
+			repo, _, err = m.mc.refresh(ctx, repo.Hash)
+			return repo, err
 		})
-	addTool(s, m, "repo_sync", "Send the repository's .cardout.yaml so the board uses its rules; do this before working.",
+	addTool(s, m, "repo_sync", "Refresh the board's rules for a repository: the server re-reads .cardout.yaml, or uses rules_yaml when it cannot read the repository; do this before working.",
 		func(ctx context.Context, in repoSyncIn) (repoSyncOut, error) {
 			by, err := agentActor(in.Agent)
 			if err != nil {
 				return repoSyncOut{}, err
 			}
-			repo, rules, err := st.SyncRules(ctx, []byte(in.RulesYAML), by)
-			return repoSyncOut{Repo: repo, Rules: rules}, err
+			ctx, cancel := context.WithTimeout(ctx, checkTimeout)
+			defer cancel()
+			repo, err := findRepo(ctx, st, in.Repo)
+			if err != nil {
+				return repoSyncOut{}, err
+			}
+			if repo.URL != nil {
+				var read bool
+				if repo, read, err = m.mc.refresh(ctx, in.Repo); err != nil {
+					return repoSyncOut{}, err
+				}
+				if read {
+					rules, err := st.GetRules(ctx, in.Repo)
+					return repoSyncOut{Repo: repo, Rules: rules, Source: store.SourceRemote}, err
+				}
+			}
+			if in.RulesYAML == "" {
+				return repoSyncOut{}, invalid("rules_yaml is required: the server cannot read repository " + in.Repo)
+			}
+			repo, rules, err := st.SyncRules(ctx, in.Repo, []byte(in.RulesYAML), store.SourceAgent, by)
+			return repoSyncOut{Repo: repo, Rules: rules, Source: store.SourceAgent}, err
 		})
-	addTool(s, m, "repo_rules", "Read the rules the board applies to a repository.",
-		func(ctx context.Context, in repoIn) (store.Rules, error) {
-			return st.GetRules(ctx, in.Repo)
+	addTool(s, m, "repo_rules", "Read the rules the board applies to a repository, and the repository as the board stored it (URL, read status, rulesHash); it does not read the repository.",
+		func(ctx context.Context, in repoIn) (repoRulesOut, error) {
+			repo, err := findRepo(ctx, st, in.Repo)
+			if err != nil {
+				return repoRulesOut{}, err
+			}
+			rules, err := st.GetRules(ctx, in.Repo)
+			return repoRulesOut{Rules: rules, Repo: repo}, err
 		})
 
 	addTool(s, m, "card_list", "List a repository's cards in rank order; filter by status, type or parent.",
@@ -354,7 +382,11 @@ func (m *mcpTools) register(s *mcp.Server) {
 			if err != nil {
 				return store.Card{}, err
 			}
-			return st.SetStatus(ctx, in.Key, in.To, in.Text, by)
+			c, err := st.SetStatus(ctx, in.Key, in.To, in.Text, by)
+			if err != nil {
+				return c, err
+			}
+			return m.mc.recordBase(ctx, c), nil
 		})
 	addTool(s, m, "card_link", "Holder only. Record the branch and/or pull request URL of a card you hold.",
 		func(ctx context.Context, in cardLinkIn) (store.Card, error) {
@@ -370,26 +402,11 @@ func (m *mcpTools) register(s *mcp.Server) {
 	holderTool(s, m, "card_block", "Holder only. Block a card you cannot finish, saying why, and drop it.", st.BlockCard)
 	holderTool(s, m, "card_close", "Holder only. Close a card that will not be done, saying why.", st.CloseCard)
 
-	addTool(s, m, "merge_due", "List passed cards due for a merge check and the open card keys to scan trailers for.",
-		func(ctx context.Context, in repoIn) (mergeDueOut, error) {
-			due, open, err := st.MergeDue(ctx, in.Repo)
-			if err != nil {
-				return mergeDueOut{}, err
-			}
-			if due == nil {
-				due = []store.Card{}
-			}
-			if open == nil {
-				open = []string{}
-			}
-			return mergeDueOut{Due: due, Open: open}, nil
-		})
-	addTool(s, m, "merge_report", "Report which cards landed on the default branch and which due cards you checked.",
-		func(ctx context.Context, in mergeReportIn) (store.MergeResult, error) {
-			by, err := agentActor(in.Agent)
-			if err != nil {
-				return store.MergeResult{}, err
-			}
-			return st.MergeReport(ctx, in.Repo, in.Landed, in.Checked, by)
-		})
+	// TODO: remove the merge_due and merge_report stubs one release after the server-side merge check shipped.
+	for _, name := range []string{"merge_due", "merge_report"} {
+		addTool(s, m, name, "Removed: the merge check now runs on the server.",
+			func(context.Context, map[string]any) (struct{}, error) { return struct{}{}, errMergeMoved })
+	}
 }
+
+var errMergeMoved = invalid("the merge check now runs on the server; add this repository's URL on the board (Repo setup)")

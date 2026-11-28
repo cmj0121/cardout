@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 
 import { createFakeApi } from "../../../testdata/fake-api.js";
 import {
+  activity,
   activityHeading,
+  actorName,
   baseHash,
   canEdit,
   checkEdit,
@@ -96,6 +98,76 @@ test("activityHeading names edits and links", () => {
   const head = (kind) => activityHeading({ kind, actor: claude });
   assert.equal(head("edit"), "claude-code edited the card");
   assert.equal(head("link"), "claude-code linked the card");
+});
+
+test("the merge check's system actor reads as CardOut", () => {
+  const system = { kind: "system", name: "merge-check" };
+  assert.equal(actorName(system), "CardOut");
+  assert.equal(actorName(claude), "claude-code");
+  assert.equal(
+    activityHeading({ kind: "merge", actor: system }),
+    "CardOut ran the merge check",
+  );
+  assert.equal(
+    activityHeading({ kind: "block", actor: system }),
+    "CardOut blocked the card",
+  );
+  assert.equal(
+    activityHeading({
+      kind: "status",
+      actor: system,
+      from: "verifying",
+      to: "merged",
+    }),
+    "CardOut moved it from verifying to merged",
+  );
+});
+
+test("activity gives only system events the gear avatar", () => {
+  const node = (tag) => ({
+    tag,
+    attrs: {},
+    children: [],
+    setAttribute(k, v) {
+      this.attrs[k] = v;
+    },
+    append(...c) {
+      this.children.push(...c);
+    },
+  });
+  globalThis.document = {
+    createElement: (tag) => node(tag),
+    createElementNS: (_, tag) => node(tag),
+    createTextNode: (text) => ({ text }),
+  };
+  const find = (n, pred) =>
+    pred(n) ? n : (n.children ?? []).map((c) => find(c, pred)).find(Boolean);
+  try {
+    const at = "2026-11-28T01:00:00Z";
+    const list = activity({
+      activity: [
+        { at, actor: claude, kind: "comment", text: "hi" },
+        {
+          at,
+          actor: { kind: "system", name: "merge-check" },
+          kind: "merge",
+          text: "Not landed (check 1 of 5)",
+        },
+      ],
+    });
+    const [sys, agent] = list.children;
+    assert.equal(sys.className, "event event-merge actor-system");
+    const mark = find(sys, (n) => n.className === "event-avatar");
+    assert.ok(mark);
+    assert.equal(mark.attrs["aria-hidden"], "true");
+    assert.ok(find(mark, (n) => n.tag === "svg"));
+    assert.equal(
+      find(agent, (n) => n.className === "event-avatar"),
+      undefined,
+    );
+  } finally {
+    delete globalThis.document;
+  }
 });
 
 test("link opens http(s) pull requests in a new tab, else plain text", () => {

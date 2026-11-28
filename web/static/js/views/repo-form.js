@@ -1,98 +1,243 @@
 import { h } from "../dom.js";
+import { parseRepoURL } from "../repourl.js";
 import { sentence, trackDirty } from "./create.js";
 
-const HASH = /^[0-9A-F]{8}$/;
+const invalid = (message, field) =>
+  Object.assign(new Error(message), { field });
 
-// Form values → createRepo input; throws with a field message when invalid.
-export function repoInput(name, hash) {
-  const n = String(name ?? "").trim();
-  const x = String(hash ?? "")
-    .trim()
-    .toUpperCase();
-  if (n === "")
-    throw Object.assign(new Error("name is required"), { field: "name" });
-  if (x !== "" && !HASH.test(x))
-    throw Object.assign(new Error("hash must be 8 hex digits"), {
-      field: "hash",
-    });
-  return x ? { name: n, hash: x } : { name: n };
+// Form values → createRepo/updateRepo input; throws only for an empty URL, the
+// server validates the rest. A token goes only with a github.com URL, the one host that takes one.
+export function repoInput({ url, name = "", token = "" }) {
+  const raw = String(url ?? "").trim();
+  if (raw === "") throw invalid("repository URL is required", "url");
+  const n = String(name).trim();
+  const t = String(token).trim();
+  return {
+    url: raw,
+    ...(n ? { name: n } : {}),
+    ...(t && parseRepoURL(raw)?.github ? { token: t } : {}),
+  };
 }
 
-// Small register-repo form; onCreated(repo) runs after the toast.
+// How the server last read the repo, for its badge.
+export function readState(repo) {
+  switch (repo.readStatus) {
+    case "ok":
+      return { tone: "ok", label: "Read" };
+    case "unreadable":
+      return { tone: "alarm", label: "Unreadable", detail: repo.lastReadError };
+    case "no_url":
+      return { tone: "warn", label: "No URL" };
+    default:
+      return { tone: "pending", label: "Not read yet" };
+  }
+}
+
+// With href the badge links to where the problem is fixed (the board's use).
+export function readBadge(repo, href) {
+  const s = readState(repo);
+  return h(
+    href ? "a" : "span",
+    { class: `read-badge read-${s.tone}`, href, title: s.detail },
+    s.label,
+  );
+}
+
+// The board flags a repo whose rules and merge checks are stuck.
+export const needsAttention = (repo) =>
+  repo?.readStatus === "unreadable" || repo?.readStatus === "no_url";
+
+const TOKEN_HINT =
+  "Optional, for a private GitHub repository. Stored encrypted; the board only shows whether one is set.";
+
+// The token is typed once and never shown again.
+const tokenInput = () =>
+  h("input", {
+    name: "token",
+    type: "password",
+    autocomplete: "off",
+    spellcheck: "false",
+    "aria-describedby": "repo-token-hint",
+  });
+
+const urlInput = () =>
+  h("input", {
+    name: "url",
+    type: "url",
+    required: true,
+    autocomplete: "off",
+    spellcheck: "false",
+    placeholder: "https://github.com/owner/repo",
+  });
+
+const tokenLabel = (text, token) =>
+  label(text, token, TOKEN_HINT, "repo-token-hint");
+
+function label(text, control, hint, hintId) {
+  return h(
+    "label",
+    { class: "field" },
+    h("span", { class: "field-label" }, text),
+    hint && h("span", { class: "field-hint", id: hintId }, hint),
+    control,
+  );
+}
+
+const errorLine = () => h("p", { class: "form-error", role: "alert" });
+
+const primary = (text) =>
+  h("button", { type: "submit", class: "button button-primary" }, text);
+
+// The token field shows only while the URL points at github.com;
+// then(parsed) also runs on each URL edit.
+function watchURL(url, tokenField, then) {
+  const sync = () => {
+    const u = parseRepoURL(url.value);
+    if (u?.github) tokenField.removeAttribute("hidden");
+    else tokenField.setAttribute("hidden", "");
+    then?.(u);
+  };
+  url.addEventListener("input", sync);
+  sync();
+}
+
+// A repo form's submit: check, call, toast. The token input is emptied after
+// every request so the secret never stays in the page.
+// inputs: { url?, name?, token? } elements; values() → repoInput's argument.
+function onSubmit(form, { inputs, values, check, error, button, toast, run }) {
+  const dirty = trackDirty(form);
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    error.textContent = "";
+    let input;
+    try {
+      input = repoInput(values());
+      check?.(input);
+    } catch (err) {
+      error.textContent = sentence(err.message);
+      inputs[err.field]?.focus();
+      return;
+    }
+    button.disabled = true;
+    dirty.clear();
+    try {
+      await run(input);
+      inputs.token.value = "";
+    } catch (err) {
+      inputs.token.value = "";
+      dirty.check();
+      error.textContent = sentence(err.message);
+      toast(sentence(err.message), "error");
+      const onToken = /token/i.test(err.message) || !inputs.url;
+      (onToken ? inputs.token : inputs.url).focus();
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
+// Register-repo form; onCreated(repo) runs after the toast.
 export function repoForm({ api, toast, onCreated }) {
-  const error = h("p", { class: "form-error", role: "alert" });
+  const error = errorLine();
+  const url = urlInput();
   const name = h("input", {
     name: "name",
     type: "text",
-    required: true,
     autocomplete: "off",
     placeholder: "owner/repo",
+    "aria-describedby": "repo-name-hint",
   });
-  const hash = h("input", {
-    name: "hash",
-    type: "text",
-    autocomplete: "off",
-    spellcheck: "false",
-    maxlength: 8,
-    "aria-describedby": "repo-hash-hint",
-  });
-  const submit = h(
-    "button",
-    { type: "submit", class: "button button-primary" },
-    "Register repository",
+  const token = tokenInput();
+  const tokenField = tokenLabel("Access token", token);
+  const submit = primary("Register repository");
+  watchURL(url, tokenField, (u) =>
+    name.setAttribute("placeholder", u?.displayName ?? "owner/repo"),
   );
   const form = h(
     "form",
-    {
-      class: "repo-form",
-      novalidate: true,
-      onSubmit: async (e) => {
-        e.preventDefault();
-        error.textContent = "";
-        let input;
-        try {
-          input = repoInput(name.value, hash.value);
-        } catch (err) {
-          error.textContent = sentence(err.message);
-          (err.field === "hash" ? hash : name).focus();
-          return;
-        }
-        submit.disabled = true;
-        dirty.clear();
-        try {
-          const repo = await api.createRepo(input);
-          toast(`Registered ${repo.name}`);
-          onCreated?.(repo);
-        } catch (err) {
-          dirty.check();
-          error.textContent = sentence(err.message);
-          toast(sentence(err.message), "error");
-          (/hash/.test(err.message) ? hash : name).focus();
-        } finally {
-          submit.disabled = false;
-        }
-      },
-    },
-    h(
-      "label",
-      { class: "field" },
-      h("span", { class: "field-label" }, "Name"),
+    { class: "repo-form", novalidate: true },
+    label("Repository URL", url),
+    label(
+      "Name",
       name,
+      "Optional. Defaults to owner/repo from the URL.",
+      "repo-name-hint",
     ),
-    h(
-      "label",
-      { class: "field" },
-      h("span", { class: "field-label" }, "Hash"),
-      h(
-        "span",
-        { class: "field-hint", id: "repo-hash-hint" },
-        "Optional, 8 hex digits. Leave it empty to generate one.",
-      ),
-      hash,
-    ),
+    tokenField,
     error,
     h("div", { class: "dialog-actions" }, submit),
   );
-  const dirty = trackDirty(form);
+  onSubmit(form, {
+    inputs: { url, name, token },
+    values: () => ({ url: url.value, name: name.value, token: token.value }),
+    error,
+    button: submit,
+    toast,
+    async run(input) {
+      const repo = await api.createRepo(input);
+      toast(`Registered ${repo.name}`);
+      onCreated?.(repo);
+    },
+  });
+  return form;
+}
+
+// A repo registered before URLs: add its git URL, and a token for a private GitHub repo.
+export function sourceForm({ api, toast, repo }) {
+  const error = errorLine();
+  const url = urlInput();
+  const token = tokenInput();
+  const tokenField = tokenLabel("Access token", token);
+  const submit = primary("Add URL");
+  watchURL(url, tokenField);
+  const form = h(
+    "form",
+    { class: "repo-form source-form", novalidate: true },
+    label("Repository URL", url),
+    tokenField,
+    error,
+    h("div", { class: "dialog-actions" }, submit),
+  );
+  onSubmit(form, {
+    inputs: { url, token },
+    values: () => ({ url: url.value, token: token.value }),
+    error,
+    button: submit,
+    toast,
+    async run(patch) {
+      await api.updateRepo(repo.hash, patch);
+      toast(`Added the URL to ${repo.name}`);
+    },
+  });
+  return form;
+}
+
+// Set or replace a GitHub repo's token; hidden until its button opens it.
+export function tokenForm({ api, toast, repo }) {
+  const error = errorLine();
+  const token = tokenInput();
+  const submit = primary("Save token");
+  const form = h(
+    "form",
+    { class: "token-form", novalidate: true, hidden: true },
+    tokenLabel(repo.hasToken ? "New access token" : "Access token", token),
+    error,
+    h("div", { class: "dialog-actions" }, submit),
+  );
+  onSubmit(form, {
+    inputs: { token },
+    values: () => ({ url: repo.url, token: token.value }),
+    check: (input) => {
+      if (!input.token) throw invalid("enter the token to save", "token");
+    },
+    error,
+    button: submit,
+    toast,
+    async run({ token: t }) {
+      await api.updateRepo(repo.hash, { token: t });
+      toast("Saved the access token");
+      form.setAttribute("hidden", "");
+    },
+  });
   return form;
 }

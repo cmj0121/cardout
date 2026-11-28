@@ -68,7 +68,8 @@ type rulesFile struct {
 var trailerPattern = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
 
 // ParseRules parses .cardout.yaml text (≤ 64 KiB); errors are *Error{Code: Invalid}.
-func ParseRules(text []byte) (hash, name string, r Rules, err error) {
+// repo.hash is optional ("" when absent); when present it must be 8 hex digits.
+func ParseRules(text []byte) (yamlHash, name string, r Rules, err error) {
 	if len(text) > MaxRulesText {
 		return "", "", Rules{}, fail(Invalid, "rules are %d bytes, the limit is %d", len(text), MaxRulesText)
 	}
@@ -79,14 +80,13 @@ func ParseRules(text []byte) (hash, name string, r Rules, err error) {
 	if f.Version == nil || *f.Version != 1 {
 		return "", "", Rules{}, fail(Invalid, "rules version must be 1")
 	}
-	if f.Repo == nil || f.Repo.Hash == nil {
-		return "", "", Rules{}, fail(Invalid, "repo.hash is required")
+	if f.Repo != nil && f.Repo.Hash != nil {
+		yamlHash = strings.ToUpper(*f.Repo.Hash)
+		if !hashPattern.MatchString(yamlHash) {
+			return "", "", Rules{}, fail(Invalid, "bad repository hash %s", *f.Repo.Hash)
+		}
 	}
-	hash = strings.ToUpper(*f.Repo.Hash)
-	if !hashPattern.MatchString(hash) {
-		return "", "", Rules{}, fail(Invalid, "bad repository hash %s", *f.Repo.Hash)
-	}
-	if f.Repo.Name != nil {
+	if f.Repo != nil && f.Repo.Name != nil {
 		if name, err = requireText(*f.Repo.Name, "repo.name", MaxRepoName); err != nil {
 			return "", "", Rules{}, err
 		}
@@ -156,7 +156,7 @@ func ParseRules(text []byte) (hash, name string, r Rules, err error) {
 		}
 		r.Visibility = *f.SEO.Visibility
 	}
-	return hash, name, r, nil
+	return yamlHash, name, r, nil
 }
 
 // minutes parses a Go duration of whole minutes within lo..hi minutes.

@@ -16,7 +16,6 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/store"
-	"github.com/cmj0121/cardout/web"
 )
 
 func recv(t *testing.T, ch <-chan Change) Change {
@@ -205,7 +204,14 @@ func (f fakeStore) CloseCard(context.Context, string, string, store.Actor) (stor
 func (f fakeStore) Unblock(context.Context, string, string, string, store.Actor) (store.Card, error) {
 	return f.card()
 }
-func (f fakeStore) SyncRules(context.Context, []byte, store.Actor) (store.Repo, store.Rules, error) {
+func (f fakeStore) UpdateRepo(context.Context, string, store.RepoPatch) (store.Repo, error) {
+	return store.Repo{Hash: repoA}, f.err
+}
+func (f fakeStore) RepoToken(context.Context, string) (string, error)         { return "", f.err }
+func (f fakeStore) SetRepoRead(context.Context, string, store.RepoRead) error { return f.err }
+func (f fakeStore) ListReadable(context.Context) ([]store.Repo, error)        { return nil, f.err }
+func (f fakeStore) SetVerifyBase(context.Context, string, *string) error      { return f.err }
+func (f fakeStore) SyncRules(context.Context, string, []byte, string, store.Actor) (store.Repo, store.Rules, error) {
 	return store.Repo{Hash: repoA}, store.Rules{}, f.err
 }
 func (f fakeStore) CreateTree(context.Context, string, *string, store.NewTree, store.Actor) (store.Node, error) {
@@ -240,10 +246,15 @@ func (f fakeStore) MergeReport(context.Context, string, []string, []string, stor
 	return store.MergeResult{Merged: []string{ka(1)}}, f.err
 }
 
+func (f fakeStore) MergeCheck(context.Context, string, store.MergeScan, store.Actor) (store.MergeResult, error) {
+	return store.MergeResult{Merged: []string{ka(1)}}, f.err
+}
+
 // readOnly lists the Store methods that must not publish; every other method is a mutator.
 var readOnly = map[string]bool{
 	"ListRepos": true, "PublicRepos": true, "PublicRepo": true, "ListCards": true, "Counts": true,
 	"GetCard": true, "Ancestors": true, "Tree": true, "GetRules": true, "MergeDue": true, "Close": true,
+	"RepoToken": true, "ListReadable": true,
 }
 
 // callStore calls method name of st with a background context, repoA for
@@ -364,7 +375,7 @@ func TestNotifyingSyncRulesKinds(t *testing.T) {
 	b := NewBroker(zerolog.Nop())
 	ch, cancel := subscribe(t, b, repoA)
 	defer cancel()
-	if _, _, err := Notifying(fakeStore{}, b).SyncRules(context.Background(), nil, actor); err != nil {
+	if _, _, err := Notifying(fakeStore{}, b).SyncRules(context.Background(), repoA, nil, store.SourceAgent, actor); err != nil {
 		t.Fatal(err)
 	}
 	if c := recv(t, ch); c.Kind != "rules" || c.Repo != repoA {
@@ -383,10 +394,10 @@ func TestEventsStreamCap(t *testing.T) {
 	setCaps(t, 64, 1)
 	var logs logBuf
 	st := openStore(t)
-	if _, err := st.CreateRepo(context.Background(), store.NewRepo{Hash: repoA, Name: "a"}); err != nil {
+	if _, err := st.CreateRepo(context.Background(), store.NewRepo{URL: "https://example.invalid/t/a"}); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(New(zerolog.New(&logs).Level(zerolog.DebugLevel), web.Assets(), st))
+	srv := httptest.NewServer(newTestServer(zerolog.New(&logs).Level(zerolog.DebugLevel), st))
 	t.Cleanup(srv.Close)
 	url := srv.URL + "/api/v1/repos/" + repoA + "/events"
 
@@ -517,8 +528,8 @@ func TestEventsRESTAndMCP(t *testing.T) {
 			t.Fatalf("POST %s = %d", path, resp.StatusCode)
 		}
 	}
-	post("/api/v1/repos", `{"hash":"`+repoA+`","name":"a"}`)
-	post("/api/v1/repos", `{"hash":"`+repoB+`","name":"b"}`)
+	post("/api/v1/repos", `{"url":"https://example.invalid/t/a"}`)
+	post("/api/v1/repos", `{"url":"https://example.invalid/t/b"}`)
 	s := openEvents(t, srv.URL, repoA)
 
 	post("/api/v1/repos/"+repoB+"/cards", `{"type":"task","subject":"b"}`)
@@ -548,14 +559,14 @@ func TestEventsRESTAndMCP(t *testing.T) {
 func runServer(t *testing.T) (string, context.CancelFunc, <-chan error) {
 	t.Helper()
 	st := openStore(t)
-	if _, err := st.CreateRepo(context.Background(), store.NewRepo{Hash: repoA, Name: "a"}); err != nil {
+	if _, err := st.CreateRepo(context.Background(), store.NewRepo{URL: "https://example.invalid/t/a"}); err != nil {
 		t.Fatal(err)
 	}
 	addrs := make(addrWriter, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	done := make(chan error, 1)
-	go func() { done <- Run(ctx, "127.0.0.1:0", New(zerolog.Nop(), web.Assets(), st), zerolog.New(addrs)) }()
+	go func() { done <- Run(ctx, "127.0.0.1:0", newTestServer(zerolog.Nop(), st), zerolog.New(addrs)) }()
 	select {
 	case addr := <-addrs:
 		return "http://" + addr, cancel, done

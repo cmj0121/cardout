@@ -52,19 +52,41 @@ Rules for `--public-url`:
 - A `private` repository is kept out of the files and its entry page, but `private` is not access control. The
   API and the agent tools have no sign-in and are safe only because they answer the local machine alone.
 
-## Git stays on your machine
+## Where your code is read
 
-The CardOut skill runs where your code is: on your own machine. The skill reads git and commits to it there, and
-talks to the server only about cards.
+The CardOut skill runs where your code is: on your own machine. It builds, commits and pushes in your local clone.
+The server reads each repository from its remote, but only what it needs: `.cardout.yaml` on the default branch and
+the commits that land there, for the [merge check](lifecycle.md#merged-comes-from-git).
 
-| What       | Where it lives                                |
-| ---------- | --------------------------------------------- |
-| Your code  | Your repository, on your machine and remotes. |
-| Your rules | `.cardout.yaml`, in your repository.          |
-| Your cards | The CardOut server.                           |
+| What       | Where it lives                                            |
+| ---------- | --------------------------------------------------------- |
+| Your code  | Your repository, on your machine and remotes.             |
+| Your rules | `.cardout.yaml`, in your repository; the server reads it. |
+| Your cards | The CardOut server.                                       |
 
-The server never needs access to a repository, so CardOut works with public and private repositories alike, and
-holds no credentials for any of them.
+| Host           | How the server reads it                        | Private repositories                 |
+| -------------- | ---------------------------------------------- | ------------------------------------ |
+| **github.com** | The GitHub REST API.                           | Readable with a GitHub access token. |
+| **Any other**  | `git` over `https`: a minimal fetch, no clone. | Not readable: no credentials sent.   |
+
+A non-GitHub host needs `git` installed on the server's machine. The server keeps its fetch caches in the directory
+given with `--data-dir`, `cardout-data` in the current directory by default, created readable only by its owner.
+When the server cannot read a repository, the agent sends the rules it read itself, and no merge check is counted
+until the server can read it again.
+
+## Credentials
+
+The only credentials the server holds are GitHub access tokens for private GitHub repositories, entered on the
+board. They are stored encrypted with `CARDOUT_SECRET`, a secret of at least 32 bytes, which the server reads from
+the environment or from a `.env` file in the current directory (`.env.example` shows the format):
+
+```sh
+echo "CARDOUT_SECRET=$(openssl rand -hex 32)" > .env
+```
+
+Without `CARDOUT_SECRET` the server still runs, but no token can be stored. A secret shorter than 32 bytes stops the
+server at start. Keep the same secret across restarts: a token sealed with another secret cannot be read, and the
+board asks for it again.
 
 ## Storage
 

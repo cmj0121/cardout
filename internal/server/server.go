@@ -12,11 +12,13 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
 	"github.com/cmj0121/cardout/internal/version"
 )
@@ -32,6 +34,21 @@ type Option func(*options)
 
 type options struct {
 	publicURL string
+	reader    gitsrc.Reader
+	mergeLoop context.Context
+	mergeWG   *sync.WaitGroup
+}
+
+// WithMergeCheck makes New start the scheduled merge check, which runs until ctx is done.
+// A non-nil wg is done when it has returned, so the caller can wait before closing the store.
+func WithMergeCheck(ctx context.Context, wg *sync.WaitGroup) Option {
+	return func(o *options) { o.mergeLoop, o.mergeWG = ctx, wg }
+}
+
+// WithReader sets the Reader the server reads repositories through. Without it
+// every remote read is unsupported, so no repository can be imported.
+func WithReader(rd gitsrc.Reader) Option {
+	return func(o *options) { o.reader = rd }
 }
 
 // WithPublicURL sets the origin used in robots.txt, the sitemaps and canonical
@@ -68,10 +85,22 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 
 	b := NewBroker(logger)
 	st = Notifying(st, b)
-	registerAPI(r, logger, st, b)
+	var rd gitsrc.Reader = offline{}
+	if o.reader != nil {
+		rd = o.reader
+	}
+	mc := NewMergeChecker(st, rd, b, logger)
+	if o.mergeLoop != nil {
+		if o.mergeWG != nil {
+			o.mergeWG.Go(func() { mc.Run(o.mergeLoop) })
+		} else {
+			go mc.Run(o.mergeLoop)
+		}
+	}
+	registerAPI(r, logger, st, b, mc)
 	registerSkill(r, logger)
 	registerSEO(r, logger, st, o.publicURL)
-	r.Any("/mcp", gin.WrapH(newMCP(st, logger)))
+	r.Any("/mcp", gin.WrapH(newMCP(st, mc, logger)))
 
 	files := http.FileServerFS(assets)
 	r.NoRoute(func(c *gin.Context) {

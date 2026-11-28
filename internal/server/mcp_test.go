@@ -15,8 +15,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
-	"github.com/cmj0121/cardout/web"
 )
 
 var d8Tools = []string{
@@ -29,8 +29,14 @@ var d8Tools = []string{
 // mcpServer serves the full handler stack (guard and headers included) on a loopback httptest server.
 func mcpServer(t *testing.T) *httptest.Server {
 	t.Helper()
+	return mcpServerWith(t, newFakeReader())
+}
+
+// mcpServerWith is mcpServer reading repositories through rd.
+func mcpServerWith(t *testing.T, rd *fakeReader) *httptest.Server {
+	t.Helper()
 	srv := httptest.NewUnstartedServer(nil)
-	guard, err := hostGuard(New(zerolog.Nop(), web.Assets(), openStore(t)), srv.Listener.Addr().String(), "", zerolog.Nop())
+	guard, err := hostGuard(newTestServer(zerolog.Nop(), openStore(t), WithReader(rd)), srv.Listener.Addr().String(), "", zerolog.Nop())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,8 +120,20 @@ func TestMCPListTools(t *testing.T) {
 	}
 }
 
-func TestMCPToolsEndToEnd(t *testing.T) {
+func TestMCPRemovedMergeToolsSayWhere(t *testing.T) {
 	sess := mcpSession(t, mcpServer(t).URL)
+	for _, name := range []string{"merge_due", "merge_report"} {
+		res := callTool(t, sess, name, map[string]any{"agent": "claude", "repo": repoA, "landed": []string{"x"}})
+		if !res.IsError || resultText(res) != "invalid: the merge check now runs on the server; add this repository's URL on the board (Repo setup)" {
+			t.Fatalf("%s: isError = %v, text = %q", name, res.IsError, resultText(res))
+		}
+	}
+}
+
+func TestMCPToolsEndToEnd(t *testing.T) {
+	rd := newFakeReader()
+	rd.setErr("https://example.invalid/cmj/cardout", &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork})
+	sess := mcpSession(t, mcpServerWith(t, rd).URL)
 	const agent = "claude"
 	a := func(kv ...any) map[string]any {
 		m := map[string]any{"agent": agent}
@@ -125,19 +143,19 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 		return m
 	}
 
-	repo := call[store.Repo](t, sess, "repo_register", a("name", "cardout", "hash", repoA))
+	repo := call[store.Repo](t, sess, "repo_register", a("name", "cardout", "url", "https://example.invalid/cmj/cardout"))
 	if repo.Hash != repoA || repo.Name != "cardout" {
 		t.Fatalf("repo = %+v", repo)
 	}
-	callFail(t, sess, "repo_register", a("name", "again", "hash", repoA), "conflict")
+	callFail(t, sess, "repo_register", a("name", "again", "url", "https://example.invalid/cmj/cardout.git"), "conflict")
 
-	synced := call[repoSyncOut](t, sess, "repo_sync", a("rules_yaml",
+	synced := call[repoSyncOut](t, sess, "repo_sync", a("repo", repoA, "rules_yaml",
 		"version: 1\nrepo:\n  hash: "+repoA+"\nverify:\n  - make test\nblocked:\n  max_retries: 3\n"))
-	if synced.Repo.Hash != repoA || !slices.Equal(synced.Rules.Verify, []string{"make test"}) {
+	if synced.Repo.Hash != repoA || synced.Source != "agent" || !slices.Equal(synced.Rules.Verify, []string{"make test"}) {
 		t.Fatalf("repo_sync = %+v", synced)
 	}
-	rules := call[store.Rules](t, sess, "repo_rules", map[string]any{"repo": repoA})
-	if rules.MaxRetries != 3 {
+	rules := call[repoRulesOut](t, sess, "repo_rules", map[string]any{"repo": repoA})
+	if rules.MaxRetries != 3 || rules.Repo.Hash != repoA || rules.Repo.URL == nil || rules.Repo.ReadStatus != "unreadable" {
 		t.Fatalf("repo_rules = %+v", rules)
 	}
 
@@ -204,16 +222,8 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 	if c := call[store.Card](t, sess, "card_pass", k("text", "green")); c.PassedAt == nil {
 		t.Fatalf("card_pass = %+v", c)
 	}
-	due := call[mergeDueOut](t, sess, "merge_due", map[string]any{"repo": repoA})
-	if len(due.Due) != 1 || due.Due[0].Key != key || !slices.Contains(due.Open, key) {
-		t.Fatalf("merge_due = %+v", due)
-	}
-	res := call[store.MergeResult](t, sess, "merge_report", a("repo", repoA, "landed", []string{key}, "checked", []string{}))
-	if !slices.Equal(res.Merged, []string{key}) {
-		t.Fatalf("merge_report = %+v", res)
-	}
 	got := call[store.Card](t, sess, "card_get", map[string]any{"key": key})
-	if got.Status != "merged" || len(got.Activity) == 0 {
+	if got.Status != "verifying" || got.PassedAt == nil || len(got.Activity) == 0 {
 		t.Fatalf("card_get = %+v", got)
 	}
 
@@ -239,12 +249,67 @@ func TestMCPErrorCodes(t *testing.T) {
 	callFail(t, sess, "card_get", map[string]any{"key": ka(9)}, "not_found")
 	callFail(t, sess, "card_pick", map[string]any{"agent": "  ", "key": ka(1)}, "invalid")
 	callFail(t, sess, "card_pick", map[string]any{"agent": strings.Repeat("a", store.MaxAgentName+1), "key": ka(1)}, "invalid")
-	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "name": "A", "hash": repoA})
-	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "name": "B", "hash": repoB})
+	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "name": "A", "url": "https://example.invalid/t/a"})
+	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "name": "B", "url": "https://example.invalid/t/b"})
 	call[store.Card](t, sess, "card_file", map[string]any{"agent": "a", "repo": repoB, "type": "story", "subject": "s"})
 	callFail(t, sess, "card_file", map[string]any{"agent": "a", "repo": repoA, "type": "task", "subject": "t",
 		"parent": "CO-" + repoB + "-1"}, "cross_repo")
 	callFail(t, sess, "card_pick", map[string]any{"agent": "a", "key": "CO-" + repoB + "-1"}, "forbidden")
+}
+
+func TestMCPRepoRegisterReadsRemote(t *testing.T) {
+	rd := newFakeReader()
+	const url = "https://github.com/cmj/cardout"
+	rd.setFile(url, "version: 1\nrepo:\n  hash: 1234ABCD\nverify:\n  - go test ./...\n")
+	sess := mcpSession(t, mcpServerWith(t, rd).URL)
+
+	repo := call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "url": "git@github.com:CMJ/cardout.git"})
+	if repo.Hash != repoA || repo.Name != "cmj/cardout" || repo.URL == nil || *repo.URL != url || repo.ReadStatus != "ok" ||
+		repo.RulesHash == nil || *repo.RulesHash != "1234ABCD" || repo.LastReadAt == nil {
+		t.Fatalf("repo_register = %+v", repo)
+	}
+	rd.setErr(url, &gitsrc.ReadError{Reason: gitsrc.ReasonAuth})
+	probes := len(rd.probed())
+	res := callTool(t, sess, "repo_register", map[string]any{"agent": "a", "url": url + ".git"})
+	if !res.IsError || resultText(res) != "conflict: repository "+url+" already exists as "+repoA {
+		t.Fatalf("duplicate = %v %q", res.IsError, resultText(res))
+	}
+	if n := len(rd.probed()); n != probes {
+		t.Errorf("duplicate probed %d times", n-probes)
+	}
+	rd.setErr(url, nil)
+	if res := callTool(t, sess, "repo_register", map[string]any{"agent": "a", "hash": repoB, "url": "https://github.com/x/y"}); !res.IsError {
+		t.Fatal("repo_register accepted a hash")
+	}
+
+	rd.setFile(url, "version: 1\nverify:\n  - make test\n")
+	synced := call[repoSyncOut](t, sess, "repo_sync", map[string]any{"agent": "a", "repo": repoA, "rules_yaml": "version: 1\nverify:\n  - ignored\n"})
+	if synced.Source != "remote" || !slices.Equal(synced.Rules.Verify, []string{"make test"}) || synced.Repo.RulesHash != nil {
+		t.Fatalf("repo_sync remote = %+v", synced)
+	}
+
+	rd.setErr(url, &gitsrc.ReadError{Reason: gitsrc.ReasonAuth})
+	callFail(t, sess, "repo_sync", map[string]any{"agent": "a", "repo": repoA}, "invalid")
+	synced = call[repoSyncOut](t, sess, "repo_sync", map[string]any{"agent": "a", "repo": repoA, "rules_yaml": "version: 1\nverify:\n  - from agent\n"})
+	if synced.Source != "agent" || !slices.Equal(synced.Rules.Verify, []string{"from agent"}) ||
+		synced.Repo.ReadStatus != "unreadable" || synced.Repo.LastReadError == nil || !strings.Contains(*synced.Repo.LastReadError, "auth") {
+		t.Fatalf("repo_sync agent = %+v", synced)
+	}
+	callFail(t, sess, "repo_sync", map[string]any{"agent": "a", "repo": repoC, "rules_yaml": "version: 1\n"}, "not_found")
+
+	// repo_rules reads what the board stored: it neither reads the repository nor shows the token.
+	rd.setErr(url, nil)
+	rd.setFile(url, "version: 1\nrepo:\n  hash: 1234ABCD\n")
+	res = callTool(t, sess, "repo_rules", map[string]any{"repo": repoA})
+	if res.IsError || strings.Contains(resultText(res), `"token"`) {
+		t.Fatalf("repo_rules = %v %q", res.IsError, resultText(res))
+	}
+	got := call[repoRulesOut](t, sess, "repo_rules", map[string]any{"repo": repoA})
+	if !slices.Equal(got.Verify, []string{"from agent"}) || got.Repo.URL == nil || *got.Repo.URL != url ||
+		got.Repo.ReadStatus != "unreadable" || got.Repo.RulesHash != nil || *got.Repo.LastReadAt != *synced.Repo.LastReadAt {
+		t.Fatalf("repo_rules = %+v", got)
+	}
+	callFail(t, sess, "repo_rules", map[string]any{"repo": repoC}, "not_found")
 }
 
 const initBody = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"raw","version":"0"}}}`
@@ -376,7 +441,7 @@ func TestMCPShutdownWithOpenSSE(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		done <- Run(ctx, "127.0.0.1:0", New(zerolog.Nop(), web.Assets(), openStore(t)), zerolog.New(addrs))
+		done <- Run(ctx, "127.0.0.1:0", newTestServer(zerolog.Nop(), openStore(t)), zerolog.New(addrs))
 	}()
 
 	var addr string
@@ -429,7 +494,7 @@ func TestMCPSSEOutlivesReadTimeout(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		done <- Run(ctx, "127.0.0.1:0", New(zerolog.Nop(), web.Assets(), openStore(t)), zerolog.New(addrs))
+		done <- Run(ctx, "127.0.0.1:0", newTestServer(zerolog.Nop(), openStore(t)), zerolog.New(addrs))
 	}()
 	var addr string
 	select {

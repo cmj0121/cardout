@@ -1,0 +1,493 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/rs/zerolog"
+
+	"github.com/cmj0121/cardout/internal/gitsrc"
+	"github.com/cmj0121/cardout/internal/store"
+)
+
+const mcURL = "https://github.com/cmj/cardout"
+
+var worker = store.Actor{Kind: "agent", Name: "claude"}
+
+// mcEnv is a MergeChecker over a store whose clock and the checker's are the same settable time.
+type mcEnv struct {
+	mu  sync.Mutex
+	at  time.Time
+	st  store.Store
+	rd  *fakeReader
+	mc  *MergeChecker
+	ctx context.Context
+}
+
+func newMCEnv(t *testing.T, rules string) *mcEnv {
+	t.Helper()
+	e := &mcEnv{at: time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC), rd: newFakeReader(), ctx: context.Background()}
+	st := openStoreAt(t, filepath.Join(t.TempDir(), "cardout.db"), store.WithClock(e.now))
+	b := NewBroker(zerolog.Nop())
+	e.st = Notifying(st, b)
+	e.mc = NewMergeChecker(e.st, e.rd, b, zerolog.Nop())
+	e.mc.now = e.now
+	if rules != "" {
+		e.rd.setFile(mcURL, rules)
+	}
+	if _, err := e.st.CreateRepo(e.ctx, store.NewRepo{URL: mcURL}); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func (e *mcEnv) now() time.Time {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.at
+}
+
+func (e *mcEnv) advance(d time.Duration) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.at = e.at.Add(d)
+}
+
+func sha(n int) string { return fmt.Sprintf("%040x", n) }
+
+// commit is a commit at e's current time carrying the given trailer values.
+func (e *mcEnv) commit(n int, trailers ...string) gitsrc.Commit {
+	return gitsrc.Commit{SHA: sha(n), Trailers: trailers, At: e.now()}
+}
+
+// passed files a task, moves it to verifying with verify base base and passes it.
+func (e *mcEnv) passed(t *testing.T, base *string) string {
+	t.Helper()
+	key := e.verifying(t, base)
+	e.pass(t, key)
+	return key
+}
+
+// verifying files a task and moves it to verifying with verify base base.
+func (e *mcEnv) verifying(t *testing.T, base *string) string {
+	t.Helper()
+	c, err := e.st.CreateCard(e.ctx, store.NewCard{Repo: repoA, Type: "task", Subject: "task", AC: []string{"done"}}, worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.PickCard(e.ctx, c.Key, worker); err != nil {
+		t.Fatal(err)
+	}
+	for _, to := range []string{"planning", "processing", "verifying"} {
+		if _, err := e.st.SetStatus(e.ctx, c.Key, to, "to "+to, worker); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.st.SetVerifyBase(e.ctx, c.Key, base); err != nil {
+		t.Fatal(err)
+	}
+	return c.Key
+}
+
+func (e *mcEnv) pass(t *testing.T, key string) {
+	t.Helper()
+	if _, err := e.st.PassCard(e.ctx, key, "green", worker); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e *mcEnv) check(t *testing.T) {
+	t.Helper()
+	if err := e.mc.CheckRepo(e.ctx, repoA); err != nil {
+		t.Fatalf("CheckRepo: %v", err)
+	}
+}
+
+func (e *mcEnv) card(t *testing.T, key string) store.Card {
+	t.Helper()
+	c, err := e.st.GetCard(e.ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func (e *mcEnv) repo(t *testing.T) store.Repo {
+	t.Helper()
+	r, err := findRepo(e.ctx, e.st, repoA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestMergeCheckIgnoresTrailerBeforeVerifyBase(t *testing.T) {
+	e := newMCEnv(t, "")
+	key := ka(1)
+	e.rd.push(mcURL, e.commit(1, key)) // an earlier PR of the same card
+	base := sha(1)
+	if got := e.passed(t, &base); got != key {
+		t.Fatalf("key = %s", got)
+	}
+	e.check(t)
+	if c := e.card(t, key); c.Status != "verifying" || c.MergeChecks != 1 {
+		t.Fatalf("after earlier PR: status %s, checks %d", c.Status, c.MergeChecks)
+	}
+
+	e.advance(time.Minute)
+	e.rd.push(mcURL, e.commit(2, key))
+	e.advance(15 * time.Minute)
+	e.check(t)
+	c := e.card(t, key)
+	if c.Status != "merged" {
+		t.Fatalf("after later PR: status %s", c.Status)
+	}
+	last := c.Activity[len(c.Activity)-1]
+	if last.Kind != "merge" || last.Actor != store.System {
+		t.Fatalf("merge event = %+v", last)
+	}
+	if r := e.repo(t); r.ReadStatus != store.ReadOK {
+		t.Fatalf("read status = %s", r.ReadStatus)
+	}
+}
+
+func TestMergeCheckMergeCommitLanding(t *testing.T) {
+	e := newMCEnv(t, "")
+	key := ka(1)
+	e.rd.push(mcURL, e.commit(1))
+	base := sha(1)
+	e.passed(t, &base)
+	// The PR commit is dated before the base but lands after it through a merge commit.
+	pr := gitsrc.Commit{SHA: sha(2), Trailers: []string{key}, At: e.now().Add(-time.Hour)}
+	e.rd.push(mcURL, pr)
+	e.rd.push(mcURL, e.commit(3))
+	e.check(t)
+	if c := e.card(t, key); c.Status != "merged" {
+		t.Fatalf("status = %s", c.Status)
+	}
+}
+
+func TestMergeCheckNullBaseScansWindow(t *testing.T) {
+	e := newMCEnv(t, "")
+	key := e.passed(t, nil)
+	e.rd.push(mcURL, e.commit(1, "co-"+strings.ToLower(repoA)+"-1"))
+	e.check(t)
+	if c := e.card(t, key); c.Status != "merged" {
+		t.Fatalf("status = %s", c.Status)
+	}
+	if r := e.repo(t); r.CursorSHA != sha(1) {
+		t.Fatalf("cursor = %q", r.CursorSHA)
+	}
+
+	// A trailer that lands before its card passes, while the cursor moves past it, still counts.
+	b := e.passed(t, nil)
+	c := e.verifying(t, nil)
+	e.rd.push(mcURL, e.commit(2, c))
+	e.check(t)
+	if r := e.repo(t); r.CursorSHA != sha(2) {
+		t.Fatalf("cursor = %q", r.CursorSHA)
+	}
+	if got := e.card(t, c); got.Status != "verifying" {
+		t.Fatalf("unpassed card merged: %s", got.Status)
+	}
+	e.pass(t, c)
+	e.advance(15 * time.Minute)
+	e.check(t)
+	if got := e.card(t, c); got.Status != "merged" {
+		t.Fatalf("card passed after its trailer landed: status %s", got.Status)
+	}
+	if got := e.card(t, b); got.Status != "verifying" || got.MergeChecks != 2 {
+		t.Fatalf("unlanded card: status %s, checks %d", got.Status, got.MergeChecks)
+	}
+	for i, cur := range e.rd.scans {
+		if cur.SHA != "" {
+			t.Fatalf("scan %d read from cursor %q, want the full window", i, cur.SHA)
+		}
+	}
+}
+
+func TestMergeCheckBaseGone(t *testing.T) {
+	e := newMCEnv(t, "version: 1\nmerge_check:\n  interval: 1m\n  limit: 2\n")
+	e.rd.push(mcURL, e.commit(1))
+	gone, base := "abcdef1"+strings.Repeat("0", 33), sha(1)
+	lost := e.passed(t, &gone)
+	ok := e.passed(t, &base)
+	e.rd.push(mcURL, e.commit(2, ok))
+	e.check(t)
+	if r := e.repo(t); r.ReadStatus != store.ReadOK {
+		t.Fatalf("read status = %s %v", r.ReadStatus, r.LastReadError)
+	}
+	if c := e.card(t, ok); c.Status != "merged" {
+		t.Fatalf("other card: status %s", c.Status)
+	}
+	c := e.card(t, lost)
+	note := "verify base " + gone[:7] + " is no longer on main"
+	if last := c.Activity[len(c.Activity)-1]; c.MergeChecks != 1 || !strings.Contains(last.Text, note) {
+		t.Fatalf("lost card: checks %d, last event %+v", c.MergeChecks, last)
+	}
+	e.advance(time.Minute)
+	e.check(t)
+	c = e.card(t, lost)
+	if last := c.Activity[len(c.Activity)-1]; c.Status != "blocked" || !strings.Contains(last.Text, note) {
+		t.Fatalf("lost card at the limit: status %s, last event %+v", c.Status, last)
+	}
+}
+
+func TestMergeCheckLandedMustStillMatch(t *testing.T) {
+	e := newMCEnv(t, "")
+	base, other := sha(1), sha(2)
+	key := e.passed(t, &base)
+	unpassed := e.verifying(t, &base)
+	scan := store.MergeScan{
+		Landed:  []store.Landing{{Key: key, Base: &other}, {Key: unpassed, Base: &base}},
+		Checked: []string{key},
+	}
+	res, err := e.st.MergeCheck(e.ctx, repoA, scan, store.System)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Merged) != 0 || len(res.Skipped) != 2 {
+		t.Fatalf("stale scan = %+v", res)
+	}
+	if c := e.card(t, key); c.Status != "verifying" || c.MergeChecks != 0 {
+		t.Fatalf("stale scan changed the card: status %s, checks %d", c.Status, c.MergeChecks)
+	}
+	scan.Landed = []store.Landing{{Key: key, Base: &base}}
+	if res, err = e.st.MergeCheck(e.ctx, repoA, scan, store.System); err != nil || len(res.Merged) != 1 {
+		t.Fatalf("current scan = %+v, %v", res, err)
+	}
+	null := e.passed(t, nil)
+	scan = store.MergeScan{Landed: []store.Landing{{Key: null, Base: &base}}}
+	if res, _ = e.st.MergeCheck(e.ctx, repoA, scan, store.System); len(res.Merged) != 0 {
+		t.Fatalf("base set on a NULL-base card merged it: %+v", res)
+	}
+}
+
+func TestWithMergeCheckJoinsOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	newTestServer(zerolog.Nop(), openStore(t), WithMergeCheck(ctx, &wg))
+	cancel()
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("merge check loop not joined after cancel")
+	}
+}
+
+func TestMergeCheckLimitBlocks(t *testing.T) {
+	e := newMCEnv(t, "version: 1\nmerge_check:\n  interval: 1m\n  limit: 2\n")
+	e.rd.push(mcURL, e.commit(1))
+	base := sha(1)
+	key := e.passed(t, &base)
+	e.check(t)
+	e.advance(time.Minute)
+	e.check(t)
+	c := e.card(t, key)
+	if c.Status != "blocked" || c.MergeChecks != 2 {
+		t.Fatalf("status %s, checks %d", c.Status, c.MergeChecks)
+	}
+}
+
+func TestMergeCheckUnreadableCountsNothing(t *testing.T) {
+	e := newMCEnv(t, "")
+	e.rd.push(mcURL, e.commit(1))
+	base := sha(1)
+	key := e.passed(t, &base)
+	e.rd.scanErr = &gitsrc.ReadError{Reason: gitsrc.ReasonRateLimited}
+	e.check(t)
+	if c := e.card(t, key); c.Status != "verifying" || c.MergeChecks != 0 {
+		t.Fatalf("status %s, checks %d", c.Status, c.MergeChecks)
+	}
+	r := e.repo(t)
+	if r.ReadStatus != store.ReadUnreadable || r.LastReadError == nil || !strings.Contains(*r.LastReadError, "rate_limited") {
+		t.Fatalf("repo = %+v", r)
+	}
+
+	e.rd.scanErr = nil
+	e.rd.setErr(mcURL, &gitsrc.ReadError{Reason: gitsrc.ReasonAuth})
+	e.check(t)
+	if c := e.card(t, key); c.MergeChecks != 0 {
+		t.Fatalf("probe failure counted a check: %d", c.MergeChecks)
+	}
+}
+
+func TestMergeCheckIntervalGate(t *testing.T) {
+	e := newMCEnv(t, "version: 1\nmerge_check:\n  interval: 10m\n")
+	if _, err := e.st.CreateCard(e.ctx, store.NewCard{Repo: repoA, Type: "task", Subject: "open"}, worker); err != nil {
+		t.Fatal(err)
+	}
+	e.mc.checkAll(e.ctx)
+	e.mc.checkAll(e.ctx)
+	if n := len(e.rd.probed()); n != 1 {
+		t.Fatalf("probes within the interval = %d, want 1", n)
+	}
+	e.advance(9 * time.Minute)
+	e.mc.checkAll(e.ctx)
+	if n := len(e.rd.probed()); n != 1 {
+		t.Fatalf("probes before the interval = %d, want 1", n)
+	}
+	e.advance(time.Minute)
+	e.mc.checkAll(e.ctx)
+	if n := len(e.rd.probed()); n != 2 {
+		t.Fatalf("probes after the interval = %d, want 2", n)
+	}
+}
+
+func TestMergeCheckSkipsRepoWithoutOpenCards(t *testing.T) {
+	e := newMCEnv(t, "")
+	e.mc.checkAll(e.ctx)
+	if n := len(e.rd.probed()); n != 0 {
+		t.Fatalf("probes = %d, want 0", n)
+	}
+}
+
+func TestMergeCheckRunStopsOnCancel(t *testing.T) {
+	e := newMCEnv(t, "")
+	if _, err := e.st.CreateCard(e.ctx, store.NewCard{Repo: repoA, Type: "task", Subject: "open"}, worker); err != nil {
+		t.Fatal(err)
+	}
+	e.mc.tick = 5 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		e.mc.Run(ctx)
+		close(done)
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(e.rd.probed()) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("Run never checked the repository")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after cancel")
+	}
+}
+
+func TestStatusRecordsVerifyBase(t *testing.T) {
+	rd := newFakeReader()
+	rd.push(mcURL, gitsrc.Commit{SHA: sha(1)})
+	srv := mcpServerWith(t, rd)
+	sess := mcpSession(t, srv.URL)
+	a := func(kv ...any) map[string]any {
+		m := map[string]any{"agent": worker.Name}
+		for i := 0; i < len(kv); i += 2 {
+			m[kv[i].(string)] = kv[i+1]
+		}
+		return m
+	}
+	call[store.Repo](t, sess, "repo_register", a("url", mcURL))
+	key := call[store.Card](t, sess, "card_file", a("repo", repoA, "type", "task", "subject", "t", "ac", []string{"done"})).Key
+	k := func(kv ...any) map[string]any { return a(append([]any{"key", key}, kv...)...) }
+	call[store.Card](t, sess, "card_pick", k())
+	var c store.Card
+	for _, to := range []string{"planning", "processing", "verifying"} {
+		c = call[store.Card](t, sess, "card_status", k("to", to, "text", "to "+to))
+		if to != "verifying" && c.VerifyBase != nil {
+			t.Fatalf("%s: verify base %v", to, *c.VerifyBase)
+		}
+	}
+	if c.VerifyBase == nil || *c.VerifyBase != sha(1) {
+		t.Fatalf("verify base = %v", c.VerifyBase)
+	}
+
+	call[store.Card](t, sess, "card_fail", k("text", "red"))
+	rd.push(mcURL, gitsrc.Commit{SHA: sha(2)})
+	if c = call[store.Card](t, sess, "card_status", k("to", "verifying", "text", "again")); c.VerifyBase == nil || *c.VerifyBase != sha(2) {
+		t.Fatalf("re-entered verify base = %v", c.VerifyBase)
+	}
+
+	call[store.Card](t, sess, "card_block", k("text", "stuck"))
+	rd.setErr(mcURL, &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork})
+	req, err := http.NewRequest("POST", srv.URL+"/api/v1/cards/"+key+"/unblock", strings.NewReader(`{"to":"verifying","text":"retry"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	res, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatalf("unblock = %d", res.StatusCode)
+	}
+	if got := call[store.Card](t, sess, "card_get", map[string]any{"key": key}); got.Status != "verifying" || got.VerifyBase != nil {
+		t.Fatalf("unblocked card = %s, base %v", got.Status, got.VerifyBase)
+	}
+}
+
+func TestWithMergeCheckNilWaitGroup(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	newTestServer(zerolog.Nop(), openStore(t), WithMergeCheck(ctx, nil))
+}
+
+func TestMergeCheckLogsReadStatusChanges(t *testing.T) {
+	e := newMCEnv(t, "")
+	var logs bytes.Buffer
+	e.mc.logger = zerolog.New(&logs)
+	e.rd.push(mcURL, e.commit(1))
+	base := sha(1)
+	e.passed(t, &base)
+	lines := func() string { s := logs.String(); logs.Reset(); return s }
+
+	e.check(t) // first read: unknown -> ok, nothing to report
+	if s := lines(); strings.Contains(s, "readable again") || strings.Contains(s, "repository unreadable") {
+		t.Fatalf("first ok read logged %s", s)
+	}
+	e.rd.setErr(mcURL, &gitsrc.ReadError{Reason: gitsrc.ReasonAuth})
+	e.check(t)
+	if s := lines(); !strings.Contains(s, `"level":"warn"`) || !strings.Contains(s, `"was":"ok"`) || !strings.Contains(s, "auth") {
+		t.Fatalf("ok -> unreadable logged %s", s)
+	}
+	e.check(t)
+	if s := lines(); strings.Contains(s, "repository unreadable") {
+		t.Fatalf("unreadable -> unreadable logged %s", s)
+	}
+	e.rd.setErr(mcURL, &gitsrc.ReadError{Reason: gitsrc.ReasonRateLimited})
+	e.check(t)
+	if s := lines(); !strings.Contains(s, `"level":"warn"`) || !strings.Contains(s, "rate_limited") {
+		t.Fatalf("rate limit logged %s", s)
+	}
+	e.rd.setErr(mcURL, nil)
+	e.rd.scanErr = &gitsrc.ReadError{Reason: gitsrc.ReasonRateLimited}
+	e.advance(48 * time.Hour)
+	e.check(t) // a rate limit in the commit scan, while already unreadable
+	if s := lines(); !strings.Contains(s, `"level":"warn"`) || !strings.Contains(s, "rate_limited") {
+		t.Fatalf("scan rate limit logged %s", s)
+	}
+	e.rd.scanErr = nil
+	e.check(t)
+	if s := lines(); !strings.Contains(s, `"level":"info"`) || !strings.Contains(s, "readable again") {
+		t.Fatalf("unreadable -> ok logged %s", s)
+	}
+	e.rd.setFile(mcURL, "version: 1\nrate_limited: 1\n")
+	e.rd.setErr(mcURL, nil)
+	e.check(t) // ok -> unreadable (bad rules) warns once; the next bad read is not a rate limit
+	lines()
+	if r := e.repo(t); r.LastReadError == nil || !strings.Contains(*r.LastReadError, "rate_limited") {
+		t.Fatalf("rules error = %q, want one that mentions rate_limited", *r.LastReadError)
+	}
+	e.check(t)
+	if s := lines(); strings.Contains(s, "repository unreadable") {
+		t.Fatalf("a rules error mentioning rate_limited logged %s", s)
+	}
+}

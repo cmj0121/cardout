@@ -22,7 +22,7 @@
 | `planning`   | 持有者正在規劃做法。                            | 持有者，或下一個認領它的 agent |
 | `processing` | 持有者正在 card 的分支上建置成果。              | 持有者，或下一個認領它的 agent |
 | `verifying`  | 依照 acceptance criteria 與儲存庫規則檢查成果。 | 持有者，或下一個認領它的 agent |
-| `merged`     | 帶有 card 鍵值的 commit 已在預設分支上。        | 無                             |
+| `merged`     | 帶有 card 鍵值的 commit 已進入預設分支。        | 無                             |
 
 處於 `initial`、`planning`、`processing` 或 `verifying` 的 card 最多只由一個 agent 持有。
 它等待的是持有者；沒有人持有時，等待的是下一個認領它的 agent。
@@ -50,7 +50,7 @@
 | `planning`               | `processing` | 持有者已決定做法。                                          |
 | `processing`             | `verifying`  | 持有者已完成建置。                                          |
 | `verifying`              | `processing` | 驗證失敗，持有者回頭修正成果。                              |
-| `initial` 到 `verifying` | `merged`     | 帶有 card 鍵值的 commit 已在預設分支上。                    |
+| `verifying`，已通過      | `merged`     | Merge 檢查找到帶有 card 鍵值的 commit。                     |
 | `initial`                | `blocked`    | 儲存庫要求必須有 acceptance criteria，但這張 card 沒有。    |
 | `initial` 到 `verifying` | `blocked`    | 持有者無法獨力繼續，依循儲存庫規則。                        |
 | `verifying`              | `blocked`    | card 已通過驗證，但最後一次 merge 檢查仍找不到 commit。     |
@@ -116,38 +116,38 @@ card 則留在原本的狀態，等待下一個 agent。
 
 ## Merged 來自 git
 
-Git 是 `merged` 的唯一事實來源。處於 `initial`、`planning`、`processing` 或 `verifying` 的 card，
-只有當帶有其鍵值作為 commit trailer 的 commit 位於儲存庫的預設分支上，才算 merged。
-仍在 `initial` 的 card 也包含在內。Merge 檢查會略過兩個狀態：
+Git 是 `merged` 的唯一事實來源，由 CardOut 伺服器負責檢查。Card 在 `verifying` 通過驗證之後，
+若有帶有其鍵值作為 commit trailer（例如 `Cardout: CO-3F9A1B2C-42`）的 commit 進入儲存庫的預設分支，
+card 就變成 `merged`。
 
-| 狀態      | merge 檢查的處理                                      |
-| --------- | ----------------------------------------------------- |
-| `closed`  | 不處理：已關閉的 card 不會再被處理。                  |
-| `blocked` | 不處理：即使 commit 已進入預設分支，card 仍等待人類。 |
-
-- **由 skill 檢查，而不是伺服器。** CardOut skill 會查看你本機儲存庫的最新狀態，回報哪些 card 已經進入預設分支。
-  伺服器從不讀取你的程式碼。
+- **由伺服器檢查，而不是 agent。** 伺服器自行讀取預設分支，方式與讀取
+  [儲存庫規則](repo-rules.zh-TW.md#哪些規則生效)相同，並標記 card。沒有 agent 需要回報 merge。
+- **只有進入 `verifying` 之後的 commit 才算數。** Card 移到 `verifying` 時，伺服器會記錄預設分支當下的 head。
+  只有在那之後才進入的 commit 會算在這張 card 上，同一張 card 先前的 pull request 不算。
+  請先把 card 移到 `verifying` 再 merge；在那之前就 merge 的 pull request 會被錯過，card 最後會變成 `blocked`。
 - **任何 merge 方式都可以。** 直接 push、merge pull request 或 squash 都算數，只要預設分支上的 commit 帶有鍵值即可。
-- **隨時都能檢查。** 請 agent 檢查 merge 狀態，它就會更新處於 `initial` 到 `verifying`、
-  且自上次檢查以來 commit 已進入預設分支的每一張 card。
+- **只檢查已通過的 card。** 處於 `initial`、`planning`、`processing`，或在 `verifying` 但尚未通過的 card，
+  即使 commit 已經進入預設分支，也不會被標記為 `merged`。已關閉（`closed`）的 card 不會再被處理，
+  `blocked` 的 card 則等待人類。
 
 通過驗證並不代表 card 已 merged。持有者會留下 comment 說明 card 已通過，card 則停留在 `verifying`，
 直到它的 commit 進入預設分支，讓人類或另一個 agent 有機會在成果落地前先行審查。
 審查者若要求修改，會以 comment 說明，持有者再將 card 移回 `processing`。
 如果認領在這段期間到期，下一個認領這張 card 的 agent 會閱讀上面的 comment：通過之後若沒有人要求修改，
-它只檢查 commit 是否已進入預設分支，不會重做已經通過的工作。
+它就把 card 交給 merge 檢查，不會重做已經通過的工作。
 
-通過驗證的 card 不會無止境地等下去。Merge 檢查的次數有限，每個間隔內最多執行一次，
+通過驗證的 card 不會無止境地等下去。伺服器檢查它的次數有限，每個間隔內最多一次，
 兩者都來自[儲存庫規則](repo-rules.zh-TW.md)：例如最多每 15 分鐘一次，共 5 次。
-伺服器記錄每張已通過的 card 下次該檢查的時間與已檢查的次數；skill 每次執行時，就檢查已到期的 card。
-只有 skill 真正做過的檢查才會計入次數，因此 card 不會在沒有人檢查的期間被設為 blocked。
-人類將 card 移出 `blocked` 時，它的檢查次數與下次檢查時間都會重設，因此回到 `verifying` 的 card 會重新擁有完整的檢查次數。
+伺服器因為讀不到儲存庫而無法進行的檢查不會計入次數，因此 card 不會在無法檢查的期間被設為 blocked；
+看板會改為將該儲存庫顯示為無法讀取。人類將 card 移出 `blocked` 時，它的通過紀錄與檢查次數都會清除，
+因此回到 `verifying` 的 card 要重新驗證、通過之後，才會重新擁有完整的檢查次數。
 
 | merge 檢查的結果       | card 會如何                                                              |
 | ---------------------- | ------------------------------------------------------------------------ |
-| commit 已在預設分支上  | card 變成 `merged`。                                                     |
+| commit 已進入預設分支  | card 變成 `merged`。                                                     |
 | 最後一次檢查仍然找不到 | card 移到 `blocked`，並附上 comment 說明它已通過但始終沒有進入預設分支。 |
 
+Merge 檢查所做的變更會以系統 actor `merge-check` 寫入活動紀錄。
 始終沒有進入預設分支的 card 會交給人類，方式與驗證一再失敗的 card 相同。
 
 ## Blocked 一定需要人類
@@ -171,6 +171,7 @@ Agent 依循這些規則，自行將 card 設為 `blocked`，並在活動紀錄�
 讓接手的人類知道從哪裡開始。
 
 沒有其他離開的方式。即使帶有其鍵值的 commit 進入預設分支，blocked 的 card 仍然停留在 `blocked`。
-人類將它移到 `initial` 到 `verifying` 之間的狀態後，下一次 merge 檢查就會將它標記為 `merged`。
+人類將它移回 `verifying` 時，它會在那裡重新開始：伺服器再次記錄預設分支的 head，
+card 再次通過之後，在那之後進入的 commit 才會將它標記為 `merged`。
 
 這讓 agent 保持誠實：當 agent 無法解決問題時，它會停下來詢問，而不是靠猜測硬闖過去。

@@ -62,8 +62,15 @@ test("each method hits its endpoint with the documented body", async () => {
   const api = createApi({ fetchFn: fn });
   const actor = { kind: "human", name: "cmj" };
   const K = "CO-AB12CD34-3";
-  await api.createRepo({ name: "me/demo" });
-  await api.createRepo({ name: "me/two", hash: "AB12CD34" });
+  await api.createRepo({ url: "https://github.com/me/demo", name: "" });
+  await api.createRepo({
+    url: "https://github.com/me/two",
+    name: "two",
+    token: "ghp_x",
+  });
+  await api.updateRepo("AB12CD34", { url: "git@host.test:me/two" });
+  await api.updateRepo("AB12CD34", { token: null });
+  await api.refreshRepo("AB12CD34");
   await api.counts({ repo: "AB12CD34" });
   await api.rules({ repo: "AB12CD34" });
   await api.getCard(K);
@@ -89,8 +96,15 @@ test("each method hits its endpoint with the documented body", async () => {
   assert.deepEqual(
     calls.map((c) => [c.method, c.url, c.body]),
     [
-      ["POST", "/api/v1/repos", { name: "me/demo" }],
-      ["POST", "/api/v1/repos", { name: "me/two", hash: "AB12CD34" }],
+      ["POST", "/api/v1/repos", { url: "https://github.com/me/demo" }],
+      [
+        "POST",
+        "/api/v1/repos",
+        { url: "https://github.com/me/two", name: "two", token: "ghp_x" },
+      ],
+      ["PATCH", "/api/v1/repos/AB12CD34", { url: "git@host.test:me/two" }],
+      ["PATCH", "/api/v1/repos/AB12CD34", { token: null }],
+      ["POST", "/api/v1/repos/AB12CD34/refresh", undefined],
       ["GET", "/api/v1/repos/AB12CD34/counts", undefined],
       ["GET", "/api/v1/repos/AB12CD34/rules", undefined],
       ["GET", `/api/v1/cards/${K}`, undefined],
@@ -212,7 +226,7 @@ test("the shared fake offers the same methods as the real client", () => {
 test("the shared fake rejects with the server's ApiError codes", async () => {
   const fake = createFakeApi({
     repos: [
-      { hash: "AB12CD34", name: "a" },
+      { hash: "AB12CD34", name: "a", url: "https://github.com/me/taken" },
       { hash: "CD34AB12", name: "b" },
     ],
     cards: [
@@ -243,7 +257,7 @@ test("the shared fake rejects with the server's ApiError codes", async () => {
     "cross_repo",
   );
   assert.equal(
-    await code(fake.createRepo({ name: "c", hash: "AB12CD34" })),
+    await code(fake.createRepo({ url: "https://github.com/me/taken" })),
     "conflict",
   );
   assert.equal(await fake.getCard("CO-AB12CD34-9"), null);
@@ -496,7 +510,7 @@ test("only a change an own write just caused is dropped as its echo", async (t) 
   burst(cards(own));
   assert.equal(fired, before + 1, "both comment echoes used up");
 
-  await api.createRepo({ name: "x/y" });
+  await api.createRepo({ url: "https://github.com/x/y" });
   before = fired;
   burst({ kind: "repos", keys: [] });
   assert.equal(fired, before, "own createRepo echo");

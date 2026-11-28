@@ -17,8 +17,8 @@ const demoLease = 24 * time.Hour
 
 type demoData struct {
 	Repos []struct {
-		Hash, Name string
-		Cards      []demoCard
+		Hash, Name, URL string // URL is unreachable (example.invalid) so no demo read hits the network
+		Cards           []demoCard
 	}
 }
 
@@ -57,7 +57,7 @@ func (s *SQLite) seed(ctx context.Context, data []byte) (bool, error) {
 			for _, c := range r.Cards {
 				next = max(next, c.ID+1)
 			}
-			if _, err := tx.ExecContext(ctx, "INSERT INTO repos (hash, name, next_id) VALUES (?, ?, ?)", r.Hash, r.Name, next); err != nil {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO repos (hash, name, next_id, url) VALUES (?, ?, ?, ?)", r.Hash, r.Name, next, r.URL); err != nil {
 				return err
 			}
 			for rank, c := range r.Cards {

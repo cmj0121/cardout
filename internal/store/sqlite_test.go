@@ -1,10 +1,15 @@
 package store
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -17,6 +22,8 @@ import (
 	"time"
 
 	"github.com/pressly/goose/v3"
+
+	"github.com/cmj0121/cardout/internal/secret"
 )
 
 const (
@@ -25,6 +32,32 @@ const (
 )
 
 var human = Actor{Kind: "human", Name: "local"}
+
+// hashRand yields the bytes of hashes in order, so CreateRepo generates them, then random bytes.
+func hashRand(hashes ...string) io.Reader {
+	var b []byte
+	for _, h := range hashes {
+		d, err := hex.DecodeString(h)
+		if err != nil {
+			panic(err)
+		}
+		b = append(b, d...)
+	}
+	return io.MultiReader(bytes.NewReader(b), rand.Reader)
+}
+
+func testURL(hash string) string { return "https://example.invalid/test/" + strings.ToLower(hash) }
+
+// addRepo creates a repo with a fixed hash and a URL under example.invalid.
+func addRepo(t *testing.T, s *SQLite, hash, name string) Repo {
+	t.Helper()
+	s.rand = hashRand(hash)
+	r, err := s.CreateRepo(context.Background(), NewRepo{URL: testURL(hash), Name: name})
+	if err != nil || r.Hash != hash {
+		t.Fatalf("CreateRepo %s = %+v, %v", hash, r, err)
+	}
+	return r
+}
 
 func ka(id int) string { return fmt.Sprintf("CO-%s-%d", repoA, id) }
 func kb(id int) string { return fmt.Sprintf("CO-%s-%d", repoB, id) }
@@ -81,12 +114,8 @@ func fixture(t *testing.T) *SQLite {
 func fixtureClock(t *testing.T) (*SQLite, *testClock) {
 	t.Helper()
 	s, clock := openClock(t)
-	ctx := context.Background()
-	for _, r := range []NewRepo{{Hash: repoA, Name: "cmj/cardout"}, {Hash: repoB, Name: "cmj/wisdom"}} {
-		if _, err := s.CreateRepo(ctx, r); err != nil {
-			t.Fatalf("CreateRepo: %v", err)
-		}
-	}
+	addRepo(t, s, repoA, "cmj/cardout")
+	addRepo(t, s, repoB, "cmj/wisdom")
 	cards := []NewCard{
 		{Type: "epic", Subject: "epic"},
 		{Type: "story", Subject: "story 2", Parent: new(ka(1))},
@@ -167,36 +196,63 @@ func TestCreateRepo(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 
-	gen, err := s.CreateRepo(ctx, NewRepo{Name: "  zeta  "})
+	gen, err := s.CreateRepo(ctx, NewRepo{URL: "git@github.com:CMJ0121/CardOut.git", Name: "  zeta  "})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !regexp.MustCompile(`^[0-9A-F]{8}$`).MatchString(gen.Hash) || gen.Name != "zeta" || gen.NextID != 1 {
+	if !regexp.MustCompile(`^[0-9A-F]{8}$`).MatchString(gen.Hash) || gen.Name != "zeta" || gen.NextID != 1 ||
+		gen.URL == nil || *gen.URL != "https://github.com/cmj0121/cardout" || gen.HasToken || gen.ReadStatus != ReadUnknown {
 		t.Fatalf("generated repo = %+v", gen)
 	}
-	if _, err := s.CreateRepo(ctx, NewRepo{Hash: repoB, Name: "alpha"}); err != nil {
-		t.Fatal(err)
+	s.rand = hashRand(repoB)
+	named, err := s.CreateRepo(ctx, NewRepo{URL: "https://gitlab.com/group/sub/proj.git"})
+	if err != nil || named.Hash != repoB || named.Name != "sub/proj" {
+		t.Fatalf("default name repo = %+v, %v", named, err)
 	}
-	if _, err := s.CreateRepo(ctx, NewRepo{Hash: repoA, Name: "alpha"}); err != nil {
-		t.Fatal(err)
-	}
+	addRepo(t, s, repoA, "alpha")
 
-	_, err = s.CreateRepo(ctx, NewRepo{Hash: repoA, Name: "again"})
+	for _, dup := range []string{"https://github.com/cmj0121/CARDOUT.GIT", "git@github.com:cmj0121/cardout.Git"} {
+		_, err = s.CreateRepo(ctx, NewRepo{URL: dup})
+		wantCode(t, err, Conflict)
+	}
+	_, err = s.CreateRepo(ctx, NewRepo{URL: "https://github.com/cmj0121/CARDOUT/"})
 	wantCode(t, err, Conflict)
-	for _, h := range []string{"3f9a1b2c", "3F9A1B2", "3F9A1B2CD", "GGGGGGGG"} {
-		_, err = s.CreateRepo(ctx, NewRepo{Hash: h, Name: "x"})
+	if want := "repository https://github.com/cmj0121/cardout already exists as " + gen.Hash; err.Error() != want {
+		t.Fatalf("conflict = %q, want %q", err, want)
+	}
+	for _, in := range []NewRepo{{}, {URL: "/tmp/repo"}, {URL: "file:///tmp/repo"}, {URL: "https://github.com/only"}} {
+		_, err = s.CreateRepo(ctx, in)
 		wantCode(t, err, Invalid)
 	}
-	_, err = s.CreateRepo(ctx, NewRepo{Hash: "00000000", Name: "  "})
-	wantCode(t, err, Invalid)
 
 	repos, err := s.ListRepos(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Repo{{repoA, "alpha", 1}, {repoB, "alpha", 1}, gen}
-	if !slices.Equal(repos, want) {
-		t.Fatalf("ListRepos = %+v, want %+v", repos, want)
+	var got []string
+	for _, r := range repos {
+		got = append(got, r.Hash+" "+r.Name)
+	}
+	if want := []string{repoA + " alpha", repoB + " sub/proj", gen.Hash + " zeta"}; !slices.Equal(got, want) {
+		t.Fatalf("ListRepos = %v, want %v", got, want)
+	}
+}
+
+func TestCreateRepoRetriesHashCollision(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	addRepo(t, s, repoA, "a")
+	s.rand = hashRand(repoA, repoA, repoB)
+	r, err := s.CreateRepo(ctx, NewRepo{URL: testURL(repoB)})
+	if err != nil || r.Hash != repoB {
+		t.Fatalf("CreateRepo = %+v, %v; want %s after two collisions", r, err, repoB)
+	}
+	s.rand = hashRand(repoA, repoA, repoA, repoA, repoA, repoB)
+	if _, err := s.CreateRepo(ctx, NewRepo{URL: testURL("0000000C")}); err == nil {
+		t.Fatal("five collisions did not fail")
+	}
+	if repos, _ := s.ListRepos(ctx); len(repos) != 2 {
+		t.Fatalf("repos = %+v", repos)
 	}
 }
 
@@ -698,9 +754,7 @@ func TestReopenKeepsData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateRepo(ctx, NewRepo{Hash: repoA, Name: "a"}); err != nil {
-		t.Fatal(err)
-	}
+	addRepo(t, s, repoA, "a")
 	mustCreate(t, s, NewCard{Repo: repoA, Type: "task", Subject: "x"})
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
@@ -736,9 +790,7 @@ func TestOpenEscapesPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateRepo(ctx, NewRepo{Hash: repoA, Name: "a"}); err != nil {
-		t.Fatal(err)
-	}
+	addRepo(t, s, repoA, "a")
 	var fk int
 	if err := s.db.QueryRow("PRAGMA foreign_keys").Scan(&fk); err != nil || fk != 1 {
 		t.Fatalf("foreign_keys = %d, %v", fk, err)
@@ -763,9 +815,7 @@ func TestOpenCreatesPrivateFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if _, err := s.CreateRepo(ctx, NewRepo{Hash: repoA, Name: "a"}); err != nil {
-		t.Fatal(err)
-	}
+	addRepo(t, s, repoA, "a")
 	for _, p := range []string{path, path + "-wal", path + "-shm"} {
 		info, err := os.Stat(p)
 		if err != nil {
@@ -873,7 +923,7 @@ func TestTextLimits(t *testing.T) {
 	}
 	checks := []check{
 		{"repo name", func(t *testing.T, s *SQLite, over bool) error {
-			_, err := s.CreateRepo(ctx, NewRepo{Hash: "0000000F", Name: text(n(over, MaxRepoName))})
+			_, err := s.CreateRepo(ctx, NewRepo{URL: testURL("0000000F"), Name: text(n(over, MaxRepoName))})
 			return err
 		}},
 		{"create subject", func(t *testing.T, s *SQLite, over bool) error {
@@ -971,7 +1021,11 @@ func plusMinutes(t *testing.T, at string, m int) string {
 
 func syncRules(t *testing.T, s *SQLite, yaml string) Rules {
 	t.Helper()
-	_, r, err := s.SyncRules(context.Background(), []byte(yaml), agentA)
+	repo, _, _, _ := ParseRules([]byte(yaml))
+	if repo == "" {
+		repo = repoA
+	}
+	_, r, err := s.SyncRules(context.Background(), repo, []byte(yaml), SourceAgent, agentA)
 	if err != nil {
 		t.Fatalf("SyncRules: %v", err)
 	}
@@ -1453,7 +1507,7 @@ func TestSyncRules(t *testing.T) {
 	wantCode(t, err, Invalid)
 
 	text := "version: 1\nrepo:\n  hash: " + strings.ToLower(repoA) + "\n  name: renamed\nverify:\n  - make test\nhandle_time: 1h\n"
-	repo, r, err := s.SyncRules(ctx, []byte(text), agentA)
+	repo, r, err := s.SyncRules(ctx, repoA, []byte(text), SourceAgent, agentA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1466,7 +1520,7 @@ func TestSyncRules(t *testing.T) {
 	if got, _ := s.GetRules(ctx, repoB); !reflect.DeepEqual(got, DefaultRules()) {
 		t.Fatalf("other repo rules = %+v", got)
 	}
-	repo, _, err = s.SyncRules(ctx, []byte(text), agentB)
+	repo, _, err = s.SyncRules(ctx, repoA, []byte(text), SourceAgent, agentB)
 	if err != nil || repo.Name != "renamed" {
 		t.Fatalf("resync = %+v, %v", repo, err)
 	}
@@ -1493,14 +1547,13 @@ func TestSyncRules(t *testing.T) {
 		t.Fatalf("synced_by = %s, %v", by, err)
 	}
 
-	for _, bad := range []string{
-		"version: 1\nrepo:\n  hash: 00000000\n",
-		"version: 1\nrepo:\n  hash: " + repoA + "\nhandle_time: 1m\n",
-	} {
-		_, _, err = s.SyncRules(ctx, []byte(bad), agentA)
-		wantCode(t, err, Invalid)
-	}
-	_, _, err = s.SyncRules(ctx, []byte(text), human)
+	_, _, err = s.SyncRules(ctx, repoA, []byte("version: 1\nrepo:\n  hash: "+repoA+"\nhandle_time: 1m\n"), SourceAgent, agentA)
+	wantCode(t, err, Invalid)
+	_, _, err = s.SyncRules(ctx, "00000000", []byte(text), SourceAgent, agentA)
+	wantCode(t, err, Invalid)
+	_, _, err = s.SyncRules(ctx, repoA, []byte(text), "web", agentA)
+	wantCode(t, err, Invalid)
+	_, _, err = s.SyncRules(ctx, repoA, []byte(text), SourceAgent, human)
 	wantCode(t, err, Invalid)
 	var n int
 	if err := s.db.QueryRow("SELECT count(*) FROM repo_rules_log").Scan(&n); err != nil || n != 2 {
@@ -1519,7 +1572,7 @@ func TestLegacyRulesReadAsPrivate(t *testing.T) {
 	if err != nil || r.Visibility != "private" || r.DefaultBranch != "trunk" {
 		t.Fatalf("rules = %+v, %v", r, err)
 	}
-	if _, r, err = s.SyncRules(ctx, []byte("version: 1\nrepo:\n  hash: "+repoA+"\nseo:\n  visibility: public\n"), agentA); err != nil || r.Visibility != "public" {
+	if _, r, err = s.SyncRules(ctx, repoA, []byte("version: 1\nrepo:\n  hash: "+repoA+"\nseo:\n  visibility: public\n"), SourceAgent, agentA); err != nil || r.Visibility != "public" {
 		t.Fatalf("sync = %+v, %v", r, err)
 	}
 	if r, err = s.GetRules(ctx, repoA); err != nil || r.Visibility != "public" {
@@ -1728,18 +1781,15 @@ func TestClosedParent(t *testing.T) {
 func TestPublicRepos(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
-	extra := []NewRepo{{Hash: "C0FFEE00", Name: "cmj/aaa"}, {Hash: "D00DFEED", Name: "cmj/never-synced"}, {Hash: "E0E0E0E0", Name: "cmj/private"}}
-	for _, r := range extra {
-		if _, err := s.CreateRepo(ctx, r); err != nil {
-			t.Fatal(err)
-		}
-	}
+	addRepo(t, s, "C0FFEE00", "cmj/aaa")
+	addRepo(t, s, "D00DFEED", "cmj/never-synced")
+	addRepo(t, s, "E0E0E0E0", "cmj/private")
 	legacy := `{"defaultBranch":"trunk","trailer":"Cardout","verify":[],"maxRetries":3,"onMissingAc":true,"handleTimeMinutes":30,"mergeIntervalMinutes":15,"mergeLimit":5}`
 	if _, err := s.db.Exec("INSERT INTO repo_rules (repo, rules, synced_at, synced_by) VALUES (?, ?, '2026-01-01T00:00:00Z', 'claude')", repoA, legacy); err != nil {
 		t.Fatal(err)
 	}
 	for hash, v := range map[string]string{repoB: "public", "C0FFEE00": "public", "E0E0E0E0": "private"} {
-		if _, _, err := s.SyncRules(ctx, []byte("version: 1\nrepo:\n  hash: "+hash+"\nseo:\n  visibility: "+v+"\n"), agentA); err != nil {
+		if _, _, err := s.SyncRules(ctx, hash, []byte("version: 1\nrepo:\n  hash: "+hash+"\nseo:\n  visibility: "+v+"\n"), SourceAgent, agentA); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1768,4 +1818,345 @@ func TestPublicRepos(t *testing.T) {
 	if repos, err := empty.PublicRepos(ctx); err != nil || repos == nil || len(repos) != 0 {
 		t.Errorf("empty PublicRepos = %#v, %v, want empty non-nil", repos, err)
 	}
+}
+
+func TestSyncRulesKeyedByRepo(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	repo, _, err := s.SyncRules(ctx, repoA, []byte("version: 1\nrepo:\n  hash: "+repoB+"\n"), SourceAgent, agentA)
+	if err != nil || repo.Hash != repoA || repo.RulesHash == nil || *repo.RulesHash != repoB {
+		t.Fatalf("mismatched hash sync = %+v, %v", repo, err)
+	}
+	if got, _ := s.GetRules(ctx, repoB); !reflect.DeepEqual(got, DefaultRules()) {
+		t.Fatalf("yaml hash repo got rules %+v", got)
+	}
+	repo, _, err = s.SyncRules(ctx, repoA, []byte("version: 1\nhandle_time: 1h\n"), SourceRemote, System)
+	if err != nil || repo.RulesHash != nil {
+		t.Fatalf("hashless sync = %+v, %v", repo, err)
+	}
+	if r, _ := s.GetRules(ctx, repoA); r.HandleTime != 60 {
+		t.Fatalf("rules = %+v", r)
+	}
+	repo, r, err := s.SyncRules(ctx, repoA, nil, SourceRemote, System)
+	if err != nil || repo.RulesHash != nil || !reflect.DeepEqual(r, DefaultRules()) {
+		t.Fatalf("missing file sync = %+v, %+v, %v", repo, r, err)
+	}
+	if got, _ := s.GetRules(ctx, repoA); !reflect.DeepEqual(got, DefaultRules()) {
+		t.Fatalf("rules after missing file = %+v", got)
+	}
+	for _, by := range []Actor{human, {Kind: "system"}, {Kind: "web", Name: "x"}} {
+		_, _, err = s.SyncRules(ctx, repoA, nil, SourceRemote, by)
+		wantCode(t, err, Invalid)
+	}
+
+	rows, err := s.db.Query("SELECT actor_kind, actor_name, source FROM repo_rules_log WHERE repo = ? ORDER BY seq", repoA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var log []string
+	for rows.Next() {
+		var kind, name, source string
+		if err := rows.Scan(&kind, &name, &source); err != nil {
+			t.Fatal(err)
+		}
+		log = append(log, kind+"/"+name+"/"+source)
+	}
+	if want := []string{"agent/claude/agent", "system/merge-check/remote", "system/merge-check/remote"}; !slices.Equal(log, want) {
+		t.Fatalf("log = %v", log)
+	}
+}
+
+func TestMergeReportBySystem(t *testing.T) {
+	s := fixture(t)
+	if _, err := s.MergeReport(context.Background(), repoA, nil, nil, System); err != nil {
+		t.Fatalf("MergeReport by system: %v", err)
+	}
+	_, err := s.MergeReport(context.Background(), repoA, nil, nil, human)
+	wantCode(t, err, Invalid)
+}
+
+func testBox(t *testing.T, master string) *secret.Box {
+	t.Helper()
+	b, err := secret.New(master)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestRepoTokens(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "cardout.db")
+	s, err := OpenSQLite(ctx, path, WithSecret(testBox(t, strings.Repeat("k", 32))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	r, err := s.CreateRepo(ctx, NewRepo{URL: "https://github.com/cmj/private", Token: new(" ghp_secret ")})
+	if err != nil || !r.HasToken {
+		t.Fatalf("CreateRepo with token = %+v, %v", r, err)
+	}
+	if tok, err := s.RepoToken(ctx, r.Hash); err != nil || tok != "ghp_secret" {
+		t.Fatalf("RepoToken = %q, %v", tok, err)
+	}
+	var stored []byte
+	if err := s.db.QueryRow("SELECT token_cipher FROM repos WHERE hash = ?", r.Hash).Scan(&stored); err != nil || bytes.Contains(stored, []byte("ghp_secret")) {
+		t.Fatalf("stored cipher = %q, %v", stored, err)
+	}
+	listed, _ := s.ListRepos(ctx)
+	js, _ := json.Marshal(listed)
+	if bytes.Contains(js, []byte("ghp_secret")) || bytes.Contains(js, []byte("cipher")) || !bytes.Contains(js, []byte(`"hasToken":true`)) {
+		t.Fatalf("repo JSON = %s", js)
+	}
+
+	swapped, err := s.CreateRepo(ctx, NewRepo{URL: "https://github.com/cmj/swapped", Token: new("other_token")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("UPDATE repos SET (token_cipher, token_salt, token_nonce) = (SELECT token_cipher, token_salt, token_nonce FROM repos WHERE hash = ?) WHERE hash = ?",
+		r.Hash, swapped.Hash); err != nil {
+		t.Fatal(err)
+	}
+	if tok, err := s.RepoToken(ctx, swapped.Hash); err == nil {
+		t.Fatalf("row-swapped token opened: %q", tok)
+	}
+
+	plain := addRepo(t, s, repoA, "plain")
+	if tok, err := s.RepoToken(ctx, plain.Hash); err != nil || tok != "" || plain.HasToken {
+		t.Fatalf("no-token repo = %+v, %q, %v", plain, tok, err)
+	}
+	_, err = s.RepoToken(ctx, "FFFFFFFF")
+	wantCode(t, err, NotFound)
+	for _, in := range []NewRepo{
+		{URL: "https://gitlab.com/cmj/x", Token: new("tok")},
+		{URL: "https://github.com/cmj/empty", Token: new("  ")},
+		{URL: "https://github.com/cmj/long", Token: new(strings.Repeat("t", MaxToken+1))},
+	} {
+		_, err := s.CreateRepo(ctx, in)
+		wantCode(t, err, Invalid)
+	}
+	s.Close()
+
+	other, err := OpenSQLite(ctx, path, WithSecret(testBox(t, strings.Repeat("z", 32))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if _, err := other.RepoToken(ctx, r.Hash); err == nil || CodeOf(err) != "" {
+		t.Fatalf("RepoToken with another secret = %v, want a plain error", err)
+	}
+
+	none := open(t)
+	_, err = none.CreateRepo(ctx, NewRepo{URL: "https://github.com/cmj/x", Token: new("tok")})
+	wantCode(t, err, Invalid)
+	if err.Error() != "set CARDOUT_SECRET to store a token" {
+		t.Fatalf("no secret = %q", err)
+	}
+	if repos, _ := none.ListRepos(ctx); len(repos) != 0 {
+		t.Fatalf("refused token stored a repo: %+v", repos)
+	}
+}
+
+// legacyRepo inserts a repo the way an older version did: no URL.
+func legacyRepo(t *testing.T, s *SQLite, hash string) {
+	t.Helper()
+	if _, err := s.db.Exec("INSERT INTO repos (hash, name, next_id) VALUES (?, 'legacy', 1)", hash); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUpdateRepo(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenSQLite(ctx, filepath.Join(t.TempDir(), "cardout.db"), WithSecret(testBox(t, strings.Repeat("k", 32))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	legacyRepo(t, s, repoA)
+	other := addRepo(t, s, repoB, "other")
+
+	r, err := getRepo(ctx, s.db, repoA)
+	if err != nil || r.URL != nil || r.ReadStatus != ReadNoURL {
+		t.Fatalf("legacy = %+v, %v", r, err)
+	}
+	_, err = s.UpdateRepo(ctx, repoA, RepoPatch{SetToken: true, Token: new("tok")})
+	wantCode(t, err, Invalid)
+	_, err = s.UpdateRepo(ctx, repoA, RepoPatch{SetURL: true, URL: *other.URL})
+	wantCode(t, err, Conflict)
+
+	r, err = s.UpdateRepo(ctx, repoA, RepoPatch{SetURL: true, URL: "git@github.com:CMJ/Legacy.git", SetName: true, Name: " renamed ", SetToken: true, Token: new("tok")})
+	if err != nil || r.URL == nil || *r.URL != "https://github.com/cmj/legacy" || r.Name != "renamed" || !r.HasToken || r.ReadStatus != ReadUnknown {
+		t.Fatalf("set url = %+v, %v", r, err)
+	}
+	if _, err := s.UpdateRepo(ctx, repoA, RepoPatch{SetURL: true, URL: "https://github.com/cmj/legacy.git"}); err != nil {
+		t.Fatalf("same URL again: %v", err)
+	}
+	_, err = s.UpdateRepo(ctx, repoA, RepoPatch{SetURL: true, URL: "https://github.com/cmj/elsewhere"})
+	wantCode(t, err, Invalid)
+
+	if err := s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadUnreadable, Error: "auth"}); err != nil {
+		t.Fatal(err)
+	}
+	r, err = s.UpdateRepo(ctx, repoA, RepoPatch{SetToken: true, Token: new("tok2")})
+	if tok, _ := s.RepoToken(ctx, repoA); err != nil || tok != "tok2" || r.ReadStatus != ReadUnknown || r.LastReadError != nil {
+		t.Fatalf("replace token = %+v, %q, %v", r, tok, err)
+	}
+	r, err = s.UpdateRepo(ctx, repoA, RepoPatch{SetToken: true})
+	if tok, _ := s.RepoToken(ctx, repoA); err != nil || r.HasToken || tok != "" {
+		t.Fatalf("clear token = %+v, %q, %v", r, tok, err)
+	}
+
+	_, err = s.UpdateRepo(ctx, repoB, RepoPatch{SetToken: true, Token: new("tok")})
+	wantCode(t, err, Invalid) // example.invalid is not GitHub
+	_, err = s.UpdateRepo(ctx, repoB, RepoPatch{SetName: true, Name: " "})
+	wantCode(t, err, Invalid)
+	_, err = s.UpdateRepo(ctx, "FFFFFFFF", RepoPatch{SetName: true, Name: "x"})
+	wantCode(t, err, NotFound)
+}
+
+func TestSetRepoReadAndListReadable(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	addRepo(t, s, repoA, "a")
+	legacyRepo(t, s, repoB)
+
+	at := time.Date(2026, 11, 20, 8, 0, 0, 0, time.UTC)
+	if err := s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadOK, DefaultBranch: "main", CursorSHA: "abc123", CursorAt: &at}); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := getRepo(ctx, s.db, repoA)
+	if r.ReadStatus != ReadOK || r.DefaultBranch == nil || *r.DefaultBranch != "main" || r.LastReadAt == nil ||
+		r.LastReadError != nil || r.CursorSHA != "abc123" || r.CursorAt == nil || !r.CursorAt.Equal(at) {
+		t.Fatalf("after ok read = %+v", r)
+	}
+	if err := s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadUnreadable, Error: "rate_limited"}); err != nil {
+		t.Fatal(err)
+	}
+	r, _ = getRepo(ctx, s.db, repoA)
+	if r.ReadStatus != ReadUnreadable || r.LastReadError == nil || *r.LastReadError != "rate_limited" ||
+		*r.DefaultBranch != "main" || r.CursorSHA != "abc123" || !r.CursorAt.Equal(at) {
+		t.Fatalf("after unreadable = %+v", r)
+	}
+	js, _ := json.Marshal(r)
+	if bytes.Contains(js, []byte("abc123")) {
+		t.Fatalf("cursor in JSON: %s", js)
+	}
+	later := at.Add(time.Hour)
+	wantCode(t, s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadOK, CursorSHA: "def456"}), Invalid)
+	wantCode(t, s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadOK, CursorAt: &later}), Invalid)
+	if r, _ = getRepo(ctx, s.db, repoA); r.CursorSHA != "abc123" || !r.CursorAt.Equal(at) {
+		t.Fatalf("rejected cursor changed the repo: %+v", r)
+	}
+	if err := s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadOK, CursorSHA: "def456", CursorAt: &later}); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ = getRepo(ctx, s.db, repoA); r.CursorSHA != "def456" || !r.CursorAt.Equal(later) {
+		t.Fatalf("new cursor = %q %v", r.CursorSHA, r.CursorAt)
+	}
+	wantCode(t, s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadNoURL}), Invalid)
+	wantCode(t, s.SetRepoRead(ctx, "FFFFFFFF", RepoRead{Status: ReadOK}), NotFound)
+
+	readable, err := s.ListReadable(ctx)
+	if err != nil || len(readable) != 1 || readable[0].Hash != repoA {
+		t.Fatalf("ListReadable = %+v, %v", readable, err)
+	}
+	all, _ := s.ListRepos(ctx)
+	if len(all) != 2 || all[0].Hash != repoA || all[1].ReadStatus != ReadNoURL {
+		t.Fatalf("ListRepos = %+v", all)
+	}
+}
+
+func TestMigrationLegacyRepos(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "cardout.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsys, err := fs.Sub(migrations, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := goose.NewProvider(goose.DialectSQLite3, db, fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.UpTo(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO repos (hash, name, next_id) VALUES (?, 'old', 4)", repoA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO repo_rules_log (repo, at, actor_kind, actor_name, new_rules) VALUES (?, 'x', 'agent', 'claude', '{}')", repoA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.UpTo(ctx, 3); err != nil {
+		t.Fatal(err)
+	}
+	var source string
+	if err := db.QueryRow("SELECT source FROM repo_rules_log").Scan(&source); err != nil || source != "agent" {
+		t.Fatalf("log source = %q, %v", source, err)
+	}
+	if _, err := p.DownTo(ctx, 2); err != nil {
+		t.Fatalf("down: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := OpenSQLite(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	repos, err := s.ListRepos(ctx)
+	want := []Repo{{Hash: repoA, Name: "old", NextID: 4, ReadStatus: ReadNoURL}}
+	if err != nil || !reflect.DeepEqual(repos, want) {
+		t.Fatalf("ListRepos = %+v, %v; want %+v", repos, err, want)
+	}
+	if _, err := s.db.Exec("INSERT INTO repos (hash, name, url) VALUES ('0000000A', 'x', 'https://h/a/b'), ('0000000B', 'y', 'https://h/a/b')"); err == nil {
+		t.Fatal("duplicate url stored")
+	}
+	if _, err := s.db.Exec("INSERT INTO repos (hash, name) VALUES ('0000000A', 'x'), ('0000000B', 'y')"); err != nil {
+		t.Fatalf("two legacy repos: %v", err)
+	}
+}
+
+func TestSetVerifyBase(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	if c, _ := s.GetCard(ctx, ka(3)); c.VerifyBase != nil {
+		t.Fatalf("new card verifyBase = %v", *c.VerifyBase)
+	}
+	before, _ := s.GetCard(ctx, ka(3))
+	sha1, sha256 := strings.Repeat("a1", 20), strings.Repeat("0f", 32)
+	for _, sha := range []string{sha1, sha256} {
+		if err := s.SetVerifyBase(ctx, ka(3), &sha); err != nil {
+			t.Fatal(err)
+		}
+		c, _ := s.GetCard(ctx, ka(3))
+		if c.VerifyBase == nil || *c.VerifyBase != sha || c.UpdatedAt != before.UpdatedAt || len(c.Activity) != len(before.Activity) {
+			t.Fatalf("after SetVerifyBase(%s) = %+v", sha, c)
+		}
+	}
+	setStatus(t, s, ka(3), "blocked")
+	if c, _ := s.GetCard(ctx, ka(3)); c.VerifyBase == nil || *c.VerifyBase != sha256 {
+		t.Fatalf("status change dropped verifyBase: %+v", c.VerifyBase)
+	}
+	js, _ := json.Marshal(before)
+	if !bytes.Contains(js, []byte(`"verifyBase":null`)) {
+		t.Fatalf("card JSON = %s", js)
+	}
+	if err := s.SetVerifyBase(ctx, ka(3), nil); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := s.GetCard(ctx, ka(3)); c.VerifyBase != nil {
+		t.Fatalf("cleared verifyBase = %v", *c.VerifyBase)
+	}
+	for _, bad := range []string{"", "abc", strings.Repeat("A1", 20), strings.Repeat("a", 41), strings.Repeat("g", 40)} {
+		wantCode(t, s.SetVerifyBase(ctx, ka(3), &bad), Invalid)
+	}
+	wantCode(t, s.SetVerifyBase(ctx, "CO-FFFFFFFF-1", &sha1), NotFound)
 }
