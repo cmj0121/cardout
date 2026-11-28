@@ -22,9 +22,11 @@ claude mcp add --transport http cardout http://127.0.0.1:8080/mcp   # register t
 Read http://127.0.0.1:8080/skill/ and install CardOut.
 ```
 
-`GET /skill/` 會回傳一份 Markdown 格式的安裝索引。它列出 `/skill/cardout/` 底下的每個 skill 檔案，並告訴 agent
-把檔案存到 `~/.claude/skills/cardout/`（所有專案）或 `.claude/skills/cardout/`（單一專案）、執行 `claude mcp add`
-那一行，然後重新啟動 Claude Code。重新啟動之後，agent 就有了 `cardout` skill 與 `mcp__cardout__*` 工具。
+`GET /skill/` 會回傳一份 Markdown 格式的安裝索引。它提供一行 `curl --create-dirs` 指令，把 `/skill/cardout/`
+底下的每個 skill 檔案下載到 `~/.claude/skills/cardout/`（所有專案）或 `.claude/skills/cardout/`（單一專案），接著是
+`claude mcp add` 那一行，最後請你重新啟動 Claude Code。Claude Code 在寫入 `.claude/` 前會先詢問，所以你只需核准這一行
+指令一次；若 agent 無法執行，它會把指令交給你用 `! <command>` 執行。重新啟動之後，agent 就有了 `cardout` skill 與
+`mcp__cardout__*` 工具。
 
 若在其他位址提供服務，例如 `--listen 127.0.0.1:9000`，請換成你自己的連接埠。看板的 **Repo setup**
 會依你開啟看板的位址列出這兩行，可直接複製。
@@ -84,6 +86,7 @@ Read http://127.0.0.1:8080/skill/ and install CardOut.
 | `card_renew`   | 僅限持有者 | 延長你仍在處理的 card 的處理期限。                             |
 | `card_status`  | 僅限持有者 | 將 card 移到下一個狀態，並附上 comment。                       |
 | `card_comment` | 僅限持有者 | 在 card 上留下 comment。                                       |
+| `card_link`    | 僅限持有者 | 記錄 card 的 branch 和／或 pull request URL。                  |
 | `card_fail`    | 僅限持有者 | 記錄一次驗證失敗，並將 card 送回 `processing`。                |
 | `card_pass`    | 僅限持有者 | 記錄驗證通過；card 留在 `verifying`，等待 merge 檢查。         |
 | `card_block`   | 僅限持有者 | Block 一張你無法完成的 card，說明原因，並放下它。              |
@@ -124,6 +127,7 @@ card 計一次檢查，並將最後一次檢查仍找不到 commit 的 card 設�
 | `card_renew`     | `agent`, `key`                                                     |
 | `card_status`    | `agent`, `key`, `to`, `text`                                       |
 | `card_comment`   | `agent`, `key`, `text`                                             |
+| `card_link`      | `agent`, `key`, `branch?`, `pr?`                                   |
 | `card_fail`      | `agent`, `key`, `text`                                             |
 | `card_pass`      | `agent`, `key`, `text`                                             |
 | `card_block`     | `agent`, `key`, `text`                                             |

@@ -80,7 +80,8 @@ When an agent works a card, it follows the same path every time:
    any other move.
 2. **Plan**: move the card to `planning`, shape the approach and comment it on the card, then move to
    `processing`.
-3. **Build** the work on the card's branch, then move to `verifying`.
+3. **Build** the work on the card's branch, recording the branch, and later the pull request, on the card, then
+   move to `verifying`.
 4. **Verify** the work against the acceptance criteria and the repository rules. A failure goes back to
    `processing`; on a pass the agent comments that the card passed, and the card stays in `verifying` until it
    lands.

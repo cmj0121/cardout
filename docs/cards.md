@@ -93,6 +93,8 @@ Alongside its fields, every card keeps:
 | **Branch or PR** | Where the work for the card lives while it is being built.           |
 | **Activity log** | Every change to the card: who filed it, each status, each note left. |
 
+The holder records the branch and pull request as it works, and a human can set or clear them from the board.
+
 The activity log is the card's story. Anyone can open a card and see how it got to where it is.
 
 ## Filing cards

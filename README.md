@@ -159,18 +159,18 @@ a backlog. A shared service mode is planned; see [What's next](#whats-next).
 | **Access control**  | Teams sharing one CardOut server in service mode control who sees and changes what.            |
 | **Auto-run**        | Hand the agent a whole goal, such as "fix all bugs", and it works through every matching card. |
 | **Parallel agents** | Several agents work separate cards at the same time.                                           |
-| **Live board**      | The web board shows the server's cards, including those agents file over MCP.                  |
 
 ## Build from source
 
 The `cardout` CLI is early: today it prints its version, serves a card API backed by SQLite, serves the agent
-tools over MCP with the skill to install, and serves a mock web board.
+tools over MCP with the skill to install, and serves the web board on the same cards.
 
 ```sh
 make build              # builds bin/cardout
 bin/cardout --version   # cardout 0.1.0 (<commit>)
 bin/cardout -v serve    # -v / --verbose enables debug logging
 bin/cardout serve       # serves http://127.0.0.1:8080 (loopback only), cards in ./cardout.db
+bin/cardout serve --demo   # seeds demo repositories and cards when the database is empty
 bin/cardout serve --listen 127.0.0.1:9000   # any loopback address; others need --public-url
 bin/cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com   # public mode, see below
 ```
@@ -214,9 +214,10 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `GET /repos/:hash/cards`    | Lists the repo's cards in rank order; filter with `?status=`, `?type=`.       |
 | `GET /repos/:hash/counts`   | Counts the repo's cards per status.                                           |
 | `GET /repos/:hash/rules`    | Returns the repo's synced rules (defaults if none synced).                    |
+| `GET /repos/:hash/events`   | Streams the repo's changes as server-sent events.                             |
 | `POST /repos/:hash/cards`   | Files a card: `type`, `subject`, optional `summary`, `ac`, `parent`, `place`. |
 | `GET /cards/:key`           | Returns one card with its activity log.                                       |
-| `PATCH /cards/:key`         | Edits any of `subject`, `summary`, `type`, `ac`, `parent`.                    |
+| `PATCH /cards/:key`         | Edits any of `subject`, `summary`, `type`, `ac`, `parent`, `branch`, `pr`.    |
 | `GET /cards/:key/ancestors` | Lists the card's parents up the tree.                                         |
 | `GET /cards/:key/tree`      | Returns the card with its nested cards.                                       |
 | `POST /cards/:key/move`     | Reorders the card next to another: one of `before` or `after`.                |
@@ -225,8 +226,16 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `POST /cards/:key/unblock`  | Moves a `blocked` card back: `to`, a status, and `text`.                      |
 
 Paths are under `/api/v1`. `?status=` and `?type=` may repeat. `place` is `top` or `bottom` (the default).
-`"parent": null` in a `PATCH` clears the parent. `move` takes a card key and returns the repo's cards in their new
+`"parent": null` in a `PATCH` clears the parent, and `"branch": null` or `"pr": null` clears the branch or pull
+request; `pr` must be an `http` or `https` URL. `move` takes a card key and returns the repo's cards in their new
 order. `unblock` accepts any status except `merged` and `blocked`.
+
+`events` is a `text/event-stream` that opens with `retry: 3000` and an `event: ready`, then sends an
+`event: change` whenever the repo's cards or rules change, from the API or from agents over MCP, with data such as
+`{"repo":"772154CE","kind":"cards","keys":["CO-772154CE-1"]}`. `kind` is `cards`, `rules`, `repos` (a repository
+was registered or renamed; sent to every stream) or `resync` (the client fell behind and should refetch
+everything). `keys` is informational; refetch what you show. An idle stream gets a `: ping` comment every 25
+seconds. The server holds at most 64 streams, 16 per repo; past that it answers `503`.
 
 Requests from the API are recorded as the human `local`. Unknown body fields are rejected. Errors come back as
 `{"error":{"code":"…","message":"…"}}` with `code` one of `invalid` or `cross_repo` (400), `not_found` (404),
@@ -245,35 +254,40 @@ claude mcp add --transport http cardout http://127.0.0.1:8080/mcp
 Read http://127.0.0.1:8080/skill/ and install CardOut.
 ```
 
-`<origin>/skill/` is an install index: the agent fetches the skill files from it into `~/.claude/skills/cardout/`,
-and after a restart of Claude Code it has the `cardout` skill and the `mcp__cardout__*` tools. Replace
-`127.0.0.1:8080` with your `--listen` address. See [MCP](docs/mcp.md) for the endpoint and every tool.
+`<origin>/skill/` is an install index: the agent fetches the skill files from it into `~/.claude/skills/cardout/`
+with one `curl` command, which you approve once, and after a restart of Claude Code it has the `cardout` skill and
+the `mcp__cardout__*` tools. Replace `127.0.0.1:8080` with your `--listen` address. See [MCP](docs/mcp.md) for the
+endpoint and every tool.
 
-The web board does not show these cards yet: it still runs on local demo data (see below). Until it switches to the
-server's cards (see [What's next](#whats-next)), use the `/api/v1` REST API above to see, unblock or close the cards
-agents file over MCP.
+### Web board
 
-### Mock web board
+Open `http://127.0.0.1:8080` after `bin/cardout serve` (or `make run`) to work the server's cards in a browser.
+Start with `--demo` to try it on sample repositories; on an empty server the board asks you to register a
+repository first.
 
-Open `http://127.0.0.1:8080` after `bin/cardout serve` (or `make run`) to try the board. It is a frontend-only
-preview: it does not use the card API yet, and every card is seed data kept in your browser's `localStorage`.
-
-- **Sign in with GitHub** is a mock labelled "Service mode preview — mock sign-in"; no real account is used.
-- The board shows the five statuses from `initial` to `merged` as kanban columns in one row; `merged` folds its
-  cards by default (the header shows "N cards hidden", click to unfold). Filter by type, and drag a card to
-  reorder it within its column.
+- **Sign in with GitHub** is a mock labelled "Service mode preview — mock sign-in"; no real account is used, and
+  every change from the board is recorded as the human `local`, like the rest of the card API.
+- The repo switcher lists the server's repositories. The board shows the five statuses from `initial` to `merged`
+  as kanban columns in one row; `merged` folds its cards by default (the header shows "N cards hidden", click to
+  unfold). Filter by type, and drag a card to reorder it within its column.
+- The board updates live: when an agent files, picks or moves a card over MCP, it shows up without a reload. The
+  header's badge reads "Live" while the event stream is connected, "Reconnecting…" while it is not, and "Paused"
+  while the tab is hidden. Each visible board tab keeps one live connection, and browsers allow about six HTTP/1.1
+  connections per origin, so with many board windows open at once later requests wait; hidden tabs release theirs.
 - A tile shows the card's type, key and subject, a pick mark (a card drawn from the deck) while an agent has
   picked it — hover for "picked at … by …" — and a `⋯` action menu.
-  Opening a card shows its details and nested cards in a modal over the board; create cards, comment and close them.
+- Opening a card shows its details, branch, pull request, activity and nested cards in a modal over the board.
+  Create cards, edit a card's subject, summary, type, acceptance criteria, parent, branch and pull request,
+  comment on it and close it. An epic's or story's status is marked as taken from its nested cards.
 - `blocked` and `closed` are separate views with counters. The blocked view is a work queue for humans: each card
   shows why it is blocked, with **Unblock…** to move it back.
 - On a narrow screen the board shows one column at a time, with a status picker.
-- **Repo setup** (the gear next to the repo switcher) holds **Install for agents**, with copy buttons for the
-  install prompt and the `claude mcp add` line for the board's address, **Search engines**, which shows the
-  repo's `seo.visibility` as the server knows it ("Private (not registered on this server)" for a demo repo),
-  links to `robots.txt`, the sitemaps and, when public, `/r/<hash>`, and a copyable `seo:` snippet for
-  `.cardout.yaml`, **Export CSV**, which downloads the repo's cards in board order, and **Reset demo data**, which
-  restores the seed data. The version is in the account menu.
+- **Repo setup** (the gear next to the repo switcher) shows the repo's card counts and its synced rules
+  (read-only: change them in `.cardout.yaml` on the default branch), **Export CSV**, which downloads the repo's
+  cards in board order, a form to register another repository, **Install for agents**, with copy buttons for the
+  install prompt and the `claude mcp add` line for the board's address, and **Search engines**, which shows the
+  repo's `seo.visibility`, links to `robots.txt`, the sitemaps and, when public, `/r/<hash>`, and a copyable
+  `seo:` snippet for `.cardout.yaml`. The version is in the account menu.
 
 ## Learn more
 

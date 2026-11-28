@@ -157,18 +157,18 @@ CardOut 以 standalone（單機）模式執行：在你自己的電腦上，資�
 | **Service 模式的存取控制** | 共用同一台 CardOut 伺服器的團隊，可以控管誰能檢視與變更哪些內容。              |
 | **自動執行**（Auto-run）   | 交給 agent 一個完整目標，例如「修正所有 bug」，它就會逐一處理所有符合的 card。 |
 | **平行 agent**             | 多個 agent 同時處理不同的 card。                                               |
-| **即時看板**               | 網頁看板顯示伺服器上的 card，包括 agent 透過 MCP 建立的 card。                 |
 
 ## 從原始碼建置
 
 `cardout` CLI 仍在早期階段：目前會印出版本、提供以 SQLite 儲存的 card API、透過 MCP 提供 agent 工具與可安裝的 skill，
-並提供一個 mock 網頁看板。
+並以同一批 card 提供網頁看板。
 
 ```sh
 make build              # 建置 bin/cardout
 bin/cardout --version   # cardout 0.1.0 (<commit>)
 bin/cardout -v serve    # -v / --verbose 開啟 debug 日誌
 bin/cardout serve       # 提供 http://127.0.0.1:8080（僅限 loopback），card 存於 ./cardout.db
+bin/cardout serve --demo   # 資料庫為空時，填入示範儲存庫與 card
 bin/cardout serve --listen 127.0.0.1:9000   # 任何 loopback 位址皆可，其他位址需要 --public-url
 bin/cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com   # 公開模式，見下文
 ```
@@ -203,26 +203,36 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/repos/772154CE/cards -d '{"type":"t
 curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"text":"done"}'
 ```
 
-| Endpoint                    | 作用                                                                    |
-| --------------------------- | ----------------------------------------------------------------------- |
-| `GET /repos`                | 列出儲存庫。                                                            |
-| `POST /repos`               | 註冊儲存庫：`name`，可選 `hash`（省略時自動產生）。                     |
-| `GET /repos/:hash/cards`    | 依排序列出該 repo 的 card；可用 `?status=`、`?type=` 篩選。             |
-| `GET /repos/:hash/counts`   | 依狀態統計該 repo 的 card 數量。                                        |
-| `GET /repos/:hash/rules`    | 回傳該 repo 已同步的規則（從未同步則為預設值）。                        |
-| `POST /repos/:hash/cards`   | 建立 card：`type`、`subject`，可選 `summary`、`ac`、`parent`、`place`。 |
-| `GET /cards/:key`           | 回傳單張 card 及其活動紀錄。                                            |
-| `PATCH /cards/:key`         | 編輯 `subject`、`summary`、`type`、`ac`、`parent` 任一欄位。            |
-| `GET /cards/:key/ancestors` | 沿樹狀結構向上列出 card 的上層。                                        |
-| `GET /cards/:key/tree`      | 回傳 card 及其巢狀 card。                                               |
-| `POST /cards/:key/move`     | 將 card 移到另一張旁：`before` 或 `after` 擇一。                        |
-| `POST /cards/:key/comments` | 新增留言：`text`。                                                      |
-| `POST /cards/:key/close`    | 關閉 card：`text` 為原因。                                              |
-| `POST /cards/:key/unblock`  | 將 `blocked` card 移回流程：`to`（狀態）與 `text`。                     |
+| Endpoint                    | 作用                                                                         |
+| --------------------------- | ---------------------------------------------------------------------------- |
+| `GET /repos`                | 列出儲存庫。                                                                 |
+| `POST /repos`               | 註冊儲存庫：`name`，可選 `hash`（省略時自動產生）。                          |
+| `GET /repos/:hash/cards`    | 依排序列出該 repo 的 card；可用 `?status=`、`?type=` 篩選。                  |
+| `GET /repos/:hash/counts`   | 依狀態統計該 repo 的 card 數量。                                             |
+| `GET /repos/:hash/rules`    | 回傳該 repo 已同步的規則（從未同步則為預設值）。                             |
+| `GET /repos/:hash/events`   | 以 server-sent events 串流該 repo 的變更。                                   |
+| `POST /repos/:hash/cards`   | 建立 card：`type`、`subject`，可選 `summary`、`ac`、`parent`、`place`。      |
+| `GET /cards/:key`           | 回傳單張 card 及其活動紀錄。                                                 |
+| `PATCH /cards/:key`         | 編輯 `subject`、`summary`、`type`、`ac`、`parent`、`branch`、`pr` 任一欄位。 |
+| `GET /cards/:key/ancestors` | 沿樹狀結構向上列出 card 的上層。                                             |
+| `GET /cards/:key/tree`      | 回傳 card 及其巢狀 card。                                                    |
+| `POST /cards/:key/move`     | 將 card 移到另一張旁：`before` 或 `after` 擇一。                             |
+| `POST /cards/:key/comments` | 新增留言：`text`。                                                           |
+| `POST /cards/:key/close`    | 關閉 card：`text` 為原因。                                                   |
+| `POST /cards/:key/unblock`  | 將 `blocked` card 移回流程：`to`（狀態）與 `text`。                          |
 
 路徑皆位於 `/api/v1` 底下。`?status=` 與 `?type=` 可重複。`place` 為 `top` 或 `bottom`（預設）。
-在 `PATCH` 中傳入 `"parent": null` 即清除上層。`move` 接受一個 card 鍵值，並回傳該 repo 依新順序排列的 card。
+在 `PATCH` 中傳入 `"parent": null` 即清除上層，
+傳入 `"branch": null` 或 `"pr": null` 則清除 branch 或 pull request；`pr` 必須是 `http` 或 `https` URL。
+`move` 接受一個 card 鍵值，並回傳該 repo 依新順序排列的 card。
 `unblock` 接受 `merged` 與 `blocked` 以外的任一狀態。
+
+`events` 是 `text/event-stream`，開頭送出 `retry: 3000` 與 `event: ready`；之後每當該 repo 的 card 或規則變更，
+不論來自 API 或 agent 透過 MCP，都會送出 `event: change`，資料例如
+`{"repo":"772154CE","kind":"cards","keys":["CO-772154CE-1"]}`。`kind` 為 `cards`、`rules`、`repos`
+（有儲存庫註冊或改名；會送到每條串流）或 `resync`（用戶端跟不上，應重新取得全部資料）。`keys` 僅供參考；
+請重新取得你所顯示的內容。閒置的串流每 25 秒會收到一則 `: ping` 註解。
+伺服器最多同時維持 64 條串流、每個 repo 16 條；超過時回應 `503`。
 
 透過 API 的請求一律記錄為人類 `local`。Body 中的未知欄位會被拒絕。錯誤以
 `{"error":{"code":"…","message":"…"}}` 回傳，`code` 為 `invalid` 或 `cross_repo`（400）、`not_found`（404）、
@@ -241,32 +251,37 @@ claude mcp add --transport http cardout http://127.0.0.1:8080/mcp
 Read http://127.0.0.1:8080/skill/ and install CardOut.
 ```
 
-`<origin>/skill/` 是一份安裝索引：agent 從這裡把 skill 檔案下載到 `~/.claude/skills/cardout/`，
-重新啟動 Claude Code 之後，就有了 `cardout` skill 與 `mcp__cardout__*` 工具。請把 `127.0.0.1:8080` 換成你的
-`--listen` 位址。端點與每個工具請見 [MCP](docs/mcp.zh-TW.md)。
+`<origin>/skill/` 是一份安裝索引：agent 從這裡用一行 `curl` 指令把 skill 檔案下載到
+`~/.claude/skills/cardout/`，你只需核准一次；重新啟動 Claude Code 之後，就有了 `cardout` skill 與 `mcp__cardout__*` 工具。
+請把 `127.0.0.1:8080` 換成你的 `--listen` 位址。端點與每個工具請見 [MCP](docs/mcp.zh-TW.md)。
 
-網頁看板目前還看不到這些 card：它仍使用本機的示範資料（見下文）。在看板改用伺服器上的 card 之前
-（見[接下來](#接下來)），請用上方的 `/api/v1` REST API 查看、解除 block 或關閉 agent 透過 MCP 建立的 card。
+### 網頁看板
 
-### Mock 網頁看板
+執行 `bin/cardout serve`（或 `make run`）後開啟 `http://127.0.0.1:8080`，即可在瀏覽器中處理伺服器上的 card。
+加上 `--demo` 啟動即可用示範儲存庫試用；伺服器上還沒有儲存庫時，看板會先請你註冊一個。
 
-執行 `bin/cardout serve`（或 `make run`）後開啟 `http://127.0.0.1:8080` 即可試用看板。這是純前端的預覽：
-它尚未使用 card API，所有 card 都是存放在瀏覽器 `localStorage` 中的 seed 資料。
-
-- **Sign in with GitHub** 是標示為「Service mode preview — mock sign-in」的模擬登入，不會使用真實帳號。
-- 看板以同一列的 kanban 欄位呈現 `initial` 到 `merged` 五個狀態；`merged` 欄的 card 預設摺疊
-  （欄首顯示「N cards hidden」，點擊即可展開）。可依類型篩選，並在同一欄內拖曳 card 調整順序。
+- **Sign in with GitHub** 是標示為「Service mode preview — mock sign-in」的模擬登入，不會使用真實帳號；
+  看板上的每項變更都和其他 card API 一樣，記錄為人類 `local`。
+- Repo 切換器列出伺服器上的儲存庫。看板以同一列的 kanban 欄位呈現 `initial` 到 `merged` 五個狀態；
+  `merged` 欄的 card 預設摺疊（欄首顯示「N cards hidden」，點擊即可展開）。可依類型篩選，並在同一欄內拖曳 card
+  調整順序。
+- 看板即時更新：agent 透過 MCP 建立、認領或移動 card 時，不必重新整理就會出現。事件串流連線時，
+  標頭的標記顯示「Live」，斷線時顯示「Reconnecting…」，分頁隱藏時顯示「Paused」。每個可見的看板分頁各占一條即時連線，
+  而瀏覽器對同一 origin 大約只允許六條 HTTP/1.1 連線，所以同時開啟許多看板視窗時，後續的請求會等待；
+  隱藏的分頁會釋出它的連線。
 - 卡片顯示類型、card 鍵值與標題；agent 認領中的 card 會顯示 pick 標記（從牌堆抽出的一張 card），
   滑過可看到「picked at … by …」，並有 `⋯` 動作選單。
-  開啟 card 會以 modal 疊在看板上顯示詳細內容與巢狀 card；可建立 card，也可留言與關閉。
+- 開啟 card 會以 modal 疊在看板上顯示詳細內容、branch、pull request、活動紀錄與巢狀 card。
+  可建立 card，編輯 card 的 subject、summary、類型、acceptance criteria、上層、branch 與 pull request，
+  也可留言與關閉。Epic 與 story 的狀態會標示為取自其巢狀 card。
 - `blocked` 與 `closed` 是附計數的獨立檢視。blocked 檢視是給人類的工作佇列：每張 card 顯示被 block 的原因，
   並可透過 **Unblock…** 將它移回流程。
 - 窄螢幕上看板一次顯示一欄，並以狀態選擇器切換。
-- **Repo setup**（repo 切換器旁的齒輪圖示）提供 **Install for agents**，可一鍵複製安裝提示與依看板位址產生的
-  `claude mcp add` 那一行；**Search engines** 顯示伺服器所知的該 repo `seo.visibility`
-  （示範 repo 會顯示「Private (not registered on this server)」），連到 `robots.txt`、sitemap，
-  公開時還有 `/r/<hash>`，並提供可複製到 `.cardout.yaml` 的 `seo:` 片段；另有 **Export CSV**，
-  依看板順序下載該 repo 的 card，以及還原 seed 資料的 **Reset demo data**。版本資訊位於帳號選單中。
+- **Repo setup**（repo 切換器旁的齒輪圖示）顯示該 repo 各狀態的 card 數量與已同步的規則（唯讀：請在預設分支的
+  `.cardout.yaml` 中修改）；**Export CSV** 依看板順序下載該 repo 的 card；另有註冊其他儲存庫的表單；
+  **Install for agents** 可一鍵複製安裝提示與依看板位址產生的 `claude mcp add` 那一行；**Search engines**
+  顯示該 repo 的 `seo.visibility`，連到 `robots.txt`、sitemap，公開時還有 `/r/<hash>`，並提供可複製到
+  `.cardout.yaml` 的 `seo:` 片段。版本資訊位於帳號選單中。
 
 ## 延伸閱讀
 
