@@ -20,17 +20,19 @@ var actor = store.Actor{Kind: "human", Name: "local"}
 
 type api struct {
 	st     store.Store
+	broker *Broker
 	logger zerolog.Logger
 }
 
-func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store) {
-	a := &api{st: st, logger: logger}
+func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker) {
+	a := &api{st: st, broker: b, logger: logger}
 	v1 := r.Group("/api/v1")
 	v1.GET("/repos", a.listRepos)
 	v1.POST("/repos", a.createRepo)
 	v1.GET("/repos/:hash/cards", a.listCards)
 	v1.GET("/repos/:hash/counts", a.counts)
 	v1.GET("/repos/:hash/rules", a.rules)
+	v1.GET("/repos/:hash/events", a.events)
 	v1.POST("/repos/:hash/cards", a.createCard)
 	v1.GET("/cards/:key", a.getCard)
 	v1.PATCH("/cards/:key", a.updateCard)

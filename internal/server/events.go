@@ -1,0 +1,355 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/rs/zerolog"
+
+	"github.com/cmj0121/cardout/internal/store"
+)
+
+// heartbeat is the interval between ": ping" comments on an idle event stream.
+var heartbeat = 25 * time.Second
+
+const subscriberBuffer = 16
+
+// maxStreams and maxRepoStreams cap the open event streams, in total and per repo.
+var maxStreams, maxRepoStreams = 64, 16
+
+// Change tells a board that a repo's data changed and should be refetched.
+type Change struct {
+	Repo string   `json:"repo"`           // "" only for Kind "repos"
+	Kind string   `json:"kind"`           // "cards" | "rules" | "repos" | "resync"
+	Keys []string `json:"keys,omitempty"` // card keys touched, informational
+}
+
+// Broker fans out Changes to the subscribers of each repo.
+type Broker struct {
+	logger zerolog.Logger
+	mu     sync.Mutex
+	subs   map[string]map[chan Change]struct{}
+	total  int
+}
+
+func NewBroker(logger zerolog.Logger) *Broker {
+	return &Broker{logger: logger, subs: map[string]map[chan Change]struct{}{}}
+}
+
+// Publish delivers c to the subscribers of c.Repo, or to every subscriber for
+// Kind "repos", without blocking. A subscriber that falls behind loses changes
+// and gets one Kind "resync" in their place.
+func (b *Broker) Publish(c Change) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for repo, subs := range b.subs {
+		if c.Kind != "repos" && repo != c.Repo {
+			continue
+		}
+		for ch := range subs {
+			if deliver(ch, c, repo) {
+				b.logger.Debug().Str("repo", repo).Str("kind", c.Kind).Msg("event subscriber overflowed; resync sent")
+			}
+		}
+	}
+}
+
+// deliver keeps the last buffer slot for a "resync": Publish is the only sender
+// and holds the lock, so len(ch) only shrinks between the check and the send.
+// It reports whether c was replaced by a "resync".
+func deliver(ch chan Change, c Change, repo string) bool {
+	switch n := len(ch); {
+	case n < cap(ch)-1:
+		ch <- c
+	case n == cap(ch)-1:
+		ch <- Change{Repo: repo, Kind: "resync"}
+		return true
+	}
+	return false
+}
+
+// Subscribe returns the Changes of repo and a function that ends the
+// subscription and closes the channel; it may be called more than once.
+// ok is false, with no subscription made, when maxStreams or maxRepoStreams
+// is reached.
+func (b *Broker) Subscribe(repo string) (_ <-chan Change, cancel func(), ok bool) {
+	ch := make(chan Change, subscriberBuffer)
+	b.mu.Lock()
+	if b.total >= maxStreams || len(b.subs[repo]) >= maxRepoStreams {
+		b.mu.Unlock()
+		return nil, nil, false
+	}
+	if b.subs[repo] == nil {
+		b.subs[repo] = map[chan Change]struct{}{}
+	}
+	b.subs[repo][ch] = struct{}{}
+	b.total++
+	b.mu.Unlock()
+
+	var once sync.Once
+	return ch, func() {
+		once.Do(func() {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			delete(b.subs[repo], ch)
+			b.total--
+			if len(b.subs[repo]) == 0 {
+				delete(b.subs, repo)
+			}
+			close(ch)
+		})
+	}, true
+}
+
+// events streams a repo's Changes as Server-Sent Events until the client goes
+// away or the server begins shutting down.
+func (a *api) events(c *gin.Context) {
+	ctx := c.Request.Context()
+	hash := c.Param("hash")
+	if _, err := findRepo(ctx, a.st, hash); err != nil {
+		a.fail(c, err)
+		return
+	}
+	changes, cancel, ok := a.broker.Subscribe(hash)
+	if !ok {
+		a.logger.Debug().Str("repo", hash).Msg("event stream refused: too many live streams")
+		errorJSON(c, http.StatusServiceUnavailable, "unavailable", "too many live streams")
+		return
+	}
+	defer cancel()
+	start, reason := time.Now(), "write error"
+	a.logger.Debug().Str("repo", hash).Msg("event stream started")
+	defer func() {
+		a.logger.Debug().Str("repo", hash).Dur("duration", time.Since(start)).Str("reason", reason).Msg("event stream ended")
+	}()
+
+	var stop <-chan struct{}
+	if s, ok := ctx.Value(stopKey{}).(context.Context); ok {
+		stop = s.Done()
+	}
+	rc := http.NewResponseController(c.Writer)
+	rc.SetReadDeadline(time.Time{})
+
+	h := c.Writer.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-cache")
+	h.Set("X-Accel-Buffering", "no")
+	c.Status(http.StatusOK)
+	send := func(block string) bool {
+		rc.SetWriteDeadline(time.Now().Add(2 * heartbeat))
+		if _, err := c.Writer.WriteString(block); err != nil {
+			return false
+		}
+		c.Writer.Flush()
+		return true
+	}
+	if !send("retry: 3000\n\nevent: ready\ndata: {}\n\n") {
+		return
+	}
+
+	ping := time.NewTicker(heartbeat)
+	defer ping.Stop()
+	for {
+		var block string
+		select {
+		case <-ctx.Done():
+			reason = "client gone"
+			return
+		case <-stop:
+			reason = "server stop"
+			return
+		case ch := <-changes:
+			data, _ := json.Marshal(ch)
+			block = "event: change\ndata: " + string(data) + "\n\n"
+		case <-ping.C:
+			block = ": ping\n\n"
+		}
+		if !send(block) {
+			return
+		}
+	}
+}
+
+type notifying struct {
+	st store.Store
+	b  *Broker
+}
+
+// Notifying returns st with every successful mutation published on b.
+func Notifying(st store.Store, b *Broker) store.Store {
+	return &notifying{st: st, b: b}
+}
+
+func (n *notifying) card(c store.Card, err error) (store.Card, error) {
+	if err == nil {
+		n.b.Publish(Change{Repo: c.Repo, Kind: "cards", Keys: []string{c.Key}})
+	}
+	return c, err
+}
+
+func (n *notifying) ListRepos(ctx context.Context) ([]store.Repo, error) {
+	return n.st.ListRepos(ctx)
+}
+
+func (n *notifying) PublicRepos(ctx context.Context) ([]store.Repo, error) {
+	return n.st.PublicRepos(ctx)
+}
+
+func (n *notifying) PublicRepo(ctx context.Context, hash string) (store.Repo, error) {
+	return n.st.PublicRepo(ctx, hash)
+}
+
+func (n *notifying) CreateRepo(ctx context.Context, in store.NewRepo) (store.Repo, error) {
+	r, err := n.st.CreateRepo(ctx, in)
+	if err == nil {
+		n.b.Publish(Change{Kind: "repos"})
+	}
+	return r, err
+}
+
+func (n *notifying) ListCards(ctx context.Context, f store.CardFilter) ([]store.Card, error) {
+	return n.st.ListCards(ctx, f)
+}
+
+func (n *notifying) Counts(ctx context.Context, repo string) (map[string]int, error) {
+	return n.st.Counts(ctx, repo)
+}
+
+func (n *notifying) GetCard(ctx context.Context, key string) (store.Card, error) {
+	return n.st.GetCard(ctx, key)
+}
+
+func (n *notifying) Ancestors(ctx context.Context, key string) ([]store.Card, error) {
+	return n.st.Ancestors(ctx, key)
+}
+
+func (n *notifying) Tree(ctx context.Context, key string) (store.Node, error) {
+	return n.st.Tree(ctx, key)
+}
+
+func (n *notifying) CreateCard(ctx context.Context, in store.NewCard, by store.Actor) (store.Card, error) {
+	return n.card(n.st.CreateCard(ctx, in, by))
+}
+
+func (n *notifying) UpdateCard(ctx context.Context, key string, p store.CardPatch, by store.Actor) (store.Card, error) {
+	return n.card(n.st.UpdateCard(ctx, key, p, by))
+}
+
+func (n *notifying) MoveCard(ctx context.Context, key string, t store.Target, by store.Actor) ([]store.Card, error) {
+	cards, err := n.st.MoveCard(ctx, key, t, by)
+	if err != nil {
+		return cards, err
+	}
+	i := slices.IndexFunc(cards, func(c store.Card) bool { return c.Key == key })
+	moved := store.Card{}
+	if i >= 0 {
+		moved = cards[i]
+	} else if moved, err = n.st.GetCard(ctx, key); err != nil {
+		ev := n.b.logger.Warn().Err(err).Str("key", key)
+		if len(cards) == 0 {
+			ev.Msg("re-read after move failed; no change published")
+			return cards, nil
+		}
+		ev.Str("repo", cards[0].Repo).Msg("re-read after move failed; resync published")
+		n.b.Publish(Change{Repo: cards[0].Repo, Kind: "resync"})
+		return cards, nil
+	}
+	n.b.Publish(Change{Repo: moved.Repo, Kind: "cards", Keys: []string{key}})
+	return cards, nil
+}
+
+func (n *notifying) Comment(ctx context.Context, key, text string, by store.Actor) (store.Card, error) {
+	return n.card(n.st.Comment(ctx, key, text, by))
+}
+
+func (n *notifying) CloseCard(ctx context.Context, key, text string, by store.Actor) (store.Card, error) {
+	return n.card(n.st.CloseCard(ctx, key, text, by))
+}
+
+func (n *notifying) Unblock(ctx context.Context, key, to, text string, by store.Actor) (store.Card, error) {
+	return n.card(n.st.Unblock(ctx, key, to, text, by))
+}
+
+func (n *notifying) GetRules(ctx context.Context, repo string) (store.Rules, error) {
+	return n.st.GetRules(ctx, repo)
+}
+
+func (n *notifying) SyncRules(ctx context.Context, text []byte, by store.Actor) (store.Repo, store.Rules, error) {
+	repo, rules, err := n.st.SyncRules(ctx, text, by)
+	if err == nil {
+		n.b.Publish(Change{Repo: repo.Hash, Kind: "rules"})
+		n.b.Publish(Change{Kind: "repos"})
+	}
+	return repo, rules, err
+}
+
+func (n *notifying) CreateTree(ctx context.Context, repo string, parent *string, root store.NewTree, by store.Actor) (store.Node, error) {
+	node, err := n.st.CreateTree(ctx, repo, parent, root, by)
+	if err == nil {
+		var keys []string
+		var walk func(store.Node)
+		walk = func(nd store.Node) {
+			keys = append(keys, nd.Card.Key)
+			for _, ch := range nd.Children {
+				walk(ch)
+			}
+		}
+		walk(node)
+		n.b.Publish(Change{Repo: repo, Kind: "cards", Keys: keys})
+	}
+	return node, err
+}
+
+func (n *notifying) PickCard(ctx context.Context, key string, by store.Actor) (store.Card, error) {
+	return n.card(n.st.PickCard(ctx, key, by))
+}
+
+func (n *notifying) ReleaseCard(ctx context.Context, key, text string, by store.Actor) (store.Card, error) {
+	return n.card(n.st.ReleaseCard(ctx, key, text, by))
+}
+
+func (n *notifying) RenewCard(ctx context.Context, key string, by store.Actor) (store.Card, error) {
+	return n.card(n.st.RenewCard(ctx, key, by))
+}
+
+func (n *notifying) SetStatus(ctx context.Context, key, to, text string, by store.Actor) (store.Card, error) {
+	return n.card(n.st.SetStatus(ctx, key, to, text, by))
+}
+
+func (n *notifying) FailVerify(ctx context.Context, key, text string, by store.Actor) (store.Card, error) {
+	return n.card(n.st.FailVerify(ctx, key, text, by))
+}
+
+func (n *notifying) PassCard(ctx context.Context, key, text string, by store.Actor) (store.Card, error) {
+	return n.card(n.st.PassCard(ctx, key, text, by))
+}
+
+func (n *notifying) BlockCard(ctx context.Context, key, text string, by store.Actor) (store.Card, error) {
+	return n.card(n.st.BlockCard(ctx, key, text, by))
+}
+
+func (n *notifying) LinkCard(ctx context.Context, key string, branch, pr *string, by store.Actor) (store.Card, error) {
+	return n.card(n.st.LinkCard(ctx, key, branch, pr, by))
+}
+
+func (n *notifying) MergeDue(ctx context.Context, repo string) ([]store.Card, []string, error) {
+	return n.st.MergeDue(ctx, repo)
+}
+
+func (n *notifying) MergeReport(ctx context.Context, repo string, landed, checked []string, by store.Actor) (store.MergeResult, error) {
+	res, err := n.st.MergeReport(ctx, repo, landed, checked, by)
+	if err == nil {
+		keys := append(append(append([]string{}, res.Merged...), res.Counted...), res.Blocked...)
+		n.b.Publish(Change{Repo: repo, Kind: "cards", Keys: keys})
+	}
+	return res, err
+}
+
+func (n *notifying) Close() error {
+	return n.st.Close()
+}
