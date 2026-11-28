@@ -10,11 +10,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/rs/zerolog"
 )
 
 const (
@@ -22,6 +25,14 @@ const (
 	fallbackDepth  = "--depth=200"
 	remoteName     = "origin"
 	maxStderrBytes = 64 << 10
+	// maxStdoutBytes bounds what one git command may print (a log of the scan window, a file).
+	maxStdoutBytes = 8 << 20
+	// maxFileBytes bounds a file ReadFile returns; it matches store.MaxRulesText.
+	maxFileBytes = 64 << 10
+	// waitDelay is how long a timed-out git's output pipes may stay open after it is killed.
+	waitDelay = 5 * time.Second
+	// initPrefix names the temporary directory a new bare cache is initialised in.
+	initPrefix = ".init-"
 	// noLazyFetch stops a partial clone from fetching missing objects one by one; set on
 	// commands that only walk commits.
 	noLazyFetch = "GIT_NO_LAZY_FETCH=1"
@@ -34,6 +45,7 @@ type gitCLI struct {
 	dir       string
 	bin       string
 	protocols []string
+	logger    zerolog.Logger
 	// Range fetches deepenStep commits, then deepens by deepenStep up to deepenTries times to reach base.
 	deepenStep  int
 	deepenTries int
@@ -42,9 +54,9 @@ type gitCLI struct {
 	locks map[string]*sync.Mutex // bare cache path -> serialises git calls on it
 }
 
-func newGitCLI(cacheDir string) *gitCLI {
+func newGitCLI(cacheDir string, logger zerolog.Logger) *gitCLI {
 	return &gitCLI{
-		dir: cacheDir, bin: "git", protocols: []string{"https"},
+		dir: cacheDir, bin: "git", protocols: []string{"https"}, logger: logger,
 		deepenStep: 200, deepenTries: 3,
 		locks: map[string]*sync.Mutex{},
 	}
@@ -108,11 +120,24 @@ func (g *gitCLI) ReadFile(ctx context.Context, src Source, branch, path string) 
 	if _, err := g.fetch(ctx, repo, ref, "--filter=blob:none", "--depth=1"); err != nil {
 		return nil, err
 	}
-	out, stderr, err := g.run(ctx, repo, "show", ref+":"+strings.TrimLeft(path, "/"))
+	obj := ref + ":" + strings.TrimLeft(path, "/")
+	size, stderr, err := g.run(ctx, repo, "cat-file", "-s", obj)
 	if err != nil {
 		if missingPath(stderr) {
 			return nil, nil
 		}
+		return nil, err
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(string(size)))
+	if err != nil {
+		return nil, readErr(ReasonUnsupported)
+	}
+	if n > maxFileBytes {
+		g.logger.Debug().Str("path", path).Int("size", n).Int("limit", maxFileBytes).Msg("git file too large")
+		return nil, readErr(ReasonTooLarge)
+	}
+	out, _, err := g.run(ctx, repo, "show", obj)
+	if err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -295,7 +320,7 @@ func (g *gitCLI) create(ctx context.Context, repo, rawURL string) error {
 	if err := os.MkdirAll(g.dir, 0o700); err != nil {
 		return readErr(ReasonUnsupported)
 	}
-	tmp, err := os.MkdirTemp(g.dir, ".init-")
+	tmp, err := os.MkdirTemp(g.dir, initPrefix)
 	if err != nil {
 		return readErr(ReasonUnsupported)
 	}
@@ -335,7 +360,8 @@ func (g *gitCLI) runEnv(ctx context.Context, repo, extraEnv string, args ...stri
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 
-	full := []string{"-c", "credential.helper=", "-c", "core.askPass=true", "-c", "protocol.allow=never"}
+	full := []string{"-c", "credential.helper=", "-c", "core.askPass=true", "-c", "http.followRedirects=false",
+		"-c", "protocol.allow=never"}
 	for _, p := range g.protocols {
 		full = append(full, "-c", "protocol."+p+".allow=always")
 	}
@@ -347,28 +373,51 @@ func (g *gitCLI) runEnv(ctx context.Context, repo, extraEnv string, args ...stri
 	if extraEnv != "" {
 		cmd.Env = append(cmd.Env, extraEnv)
 	}
+	cmd.WaitDelay = waitDelay
+	killGroup(cmd)
 	var out, errOut bytes.Buffer
-	cmd.Stdout = &out
+	capped := &cappedBuffer{buf: &out, max: maxStdoutBytes}
+	cmd.Stdout = capped
 	cmd.Stderr = &limitedBuffer{buf: &errOut, max: maxStderrBytes}
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return nil, "", readErr(ReasonNetwork)
-		}
-		if _, ok := errors.AsType[*exec.ExitError](err); !ok {
-			return nil, "", readErr(ReasonUnsupported)
-		}
-		return nil, errOut.String(), readErr(classify(errOut.String()))
+	err = cmd.Run()
+	switch {
+	case capped.over:
+		g.logger.Debug().Str("git", args[0]).Int("limit", maxStdoutBytes).Msg("git output too large")
+		return nil, "", readErr(ReasonTooLarge)
+	case err == nil:
+		return out.Bytes(), errOut.String(), nil
+	case ctx.Err() != nil:
+		g.logger.Debug().Str("git", args[0]).Err(ctx.Err()).Str("stderr", trimStderr(errOut.String())).Msg("git timed out")
+		return nil, "", readErr(ReasonNetwork)
 	}
-	return out.Bytes(), errOut.String(), nil
+	if _, ok := errors.AsType[*exec.ExitError](err); !ok {
+		g.logger.Debug().Str("git", args[0]).Err(err).Msg("git did not run")
+		return nil, "", readErr(ReasonUnsupported)
+	}
+	reason := classify(errOut.String())
+	g.logger.Debug().Str("git", args[0]).Str("reason", reason).Str("stderr", trimStderr(errOut.String())).Msg("git failed")
+	return nil, errOut.String(), readErr(reason)
 }
 
-// gitEnv is the parent environment without GIT_* variables (a hook's GIT_DIR must not leak in)
-// or locale (stderr is matched in English), plus no terminal prompt, no askpass helper, and no
+var userinfo = regexp.MustCompile(`://[^/@\s]*@`)
+
+// trimStderr is git's stderr for a debug log: at most 512 bytes, URL userinfo removed.
+func trimStderr(s string) string {
+	s = strings.TrimSpace(userinfo.ReplaceAllString(s, "://"))
+	if len(s) > 512 {
+		s = s[:512] + "..."
+	}
+	return s
+}
+
+// gitEnv is the parent environment without GIT_* variables (a hook's GIT_DIR must not leak in),
+// locale (stderr is matched in English) or CARDOUT_SECRET, plus no terminal prompt, no askpass helper, and no
 // system or global config.
 func gitEnv() []string {
 	var env []string
 	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "GIT_") && !strings.HasPrefix(kv, "LANG") && !strings.HasPrefix(kv, "LC_") {
+		if !strings.HasPrefix(kv, "GIT_") && !strings.HasPrefix(kv, "LANG") && !strings.HasPrefix(kv, "LC_") &&
+			!strings.HasPrefix(kv, "CARDOUT_SECRET=") {
 			env = append(env, kv)
 		}
 	}
@@ -407,6 +456,23 @@ func missingPath(stderr string) bool {
 	return strings.Contains(s, "does not exist") || strings.Contains(s, "not a valid object name") ||
 		strings.Contains(s, "exists on disk, but not in")
 }
+
+// cappedBuffer keeps up to max bytes and then fails every write, which stops git with a broken pipe.
+type cappedBuffer struct {
+	buf  *bytes.Buffer
+	max  int
+	over bool
+}
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	if c.buf.Len()+len(p) > c.max {
+		c.over = true
+		return 0, errTooLarge
+	}
+	return c.buf.Write(p)
+}
+
+var errTooLarge = errors.New("git output over the limit")
 
 type limitedBuffer struct {
 	buf *bytes.Buffer

@@ -3,6 +3,7 @@ package gitsrc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/rs/zerolog"
 )
 
 const defaultAPI = "https://api.github.com"
@@ -21,8 +24,9 @@ const maxBody = 8 << 20
 
 // github reads github.com repositories through the REST API.
 type github struct {
-	hc  *http.Client
-	api string // API base URL; tests point it at an httptest server
+	hc     *http.Client
+	api    string // API base URL; tests point it at an httptest server
+	logger zerolog.Logger
 
 	mu      sync.Mutex
 	etags   map[string]cached    // cacheKey(request URL) -> last 200 response
@@ -37,9 +41,25 @@ type cached struct {
 	next string
 }
 
-func newGitHub(hc *http.Client, api string) *github {
-	return &github{hc: hc, api: strings.TrimRight(api, "/"), etags: map[string]cached{}, backoff: map[string]time.Time{}, now: time.Now}
+// newGitHub reads through a copy of hc that follows redirects only to the API host.
+func newGitHub(hc *http.Client, api string, logger zerolog.Logger) *github {
+	api = strings.TrimRight(api, "/")
+	c := *hc
+	if u, err := url.Parse(api); err == nil {
+		c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if req.URL.Scheme != u.Scheme || req.URL.Host != u.Host {
+				return errRedirect
+			}
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			return nil
+		}
+	}
+	return &github{hc: &c, api: api, logger: logger, etags: map[string]cached{}, backoff: map[string]time.Time{}, now: time.Now}
 }
+
+var errRedirect = errors.New("redirect to another host refused")
 
 func (g *github) Probe(ctx context.Context, src Source) (string, error) {
 	base, err := g.repoBase(src)
@@ -252,6 +272,7 @@ func (g *github) get(ctx context.Context, src Source, u, accept string) (body []
 	}
 	resp, err := g.hc.Do(req)
 	if err != nil {
+		g.logger.Debug().Err(err).Str("url", u).Msg("github request failed")
 		return nil, "", false, readErr(ReasonNetwork)
 	}
 	defer resp.Body.Close()
@@ -260,12 +281,17 @@ func (g *github) get(ctx context.Context, src Source, u, accept string) (body []
 	case resp.StatusCode == http.StatusNotModified && prev.etag != "":
 		return prev.body, prev.next, true, nil
 	case resp.StatusCode == http.StatusOK:
-		body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 		if err != nil {
+			g.logger.Debug().Err(err).Str("url", u).Msg("github response unreadable")
 			return nil, "", false, readErr(ReasonNetwork)
 		}
+		if len(body) > maxBody {
+			g.logger.Debug().Str("url", u).Int("limit", maxBody).Msg("github response too large")
+			return nil, "", false, readErr(ReasonTooLarge)
+		}
 		var next string
-		if m := linkNext.FindStringSubmatch(resp.Header.Get("Link")); m != nil {
+		if m := linkNext.FindStringSubmatch(resp.Header.Get("Link")); m != nil && strings.HasPrefix(m[1], g.api+"/") {
 			next = m[1]
 		}
 		if etag := resp.Header.Get("ETag"); etag != "" {
@@ -279,13 +305,18 @@ func (g *github) get(ctx context.Context, src Source, u, accept string) (body []
 		return nil, "", false, nil
 	case resp.StatusCode == http.StatusTooManyRequests,
 		resp.StatusCode == http.StatusForbidden && (resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != ""):
+		until := g.retryAt(resp.Header)
 		g.mu.Lock()
-		g.backoff[src.Token] = g.retryAt(resp.Header)
+		g.backoff[src.Token] = until
 		g.mu.Unlock()
+		g.logger.Warn().Int("status", resp.StatusCode).Bool("token", src.Token != "").Time("until", until).
+			Msg("github rate limit: backing off")
 		return nil, "", false, readErr(ReasonRateLimited)
 	case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusForbidden:
+		g.logger.Debug().Int("status", resp.StatusCode).Str("url", u).Msg("github refused the request")
 		return nil, "", false, readErr(ReasonAuth)
 	default:
+		g.logger.Debug().Int("status", resp.StatusCode).Str("url", u).Msg("github request failed")
 		return nil, "", false, readErr(ReasonNetwork)
 	}
 }

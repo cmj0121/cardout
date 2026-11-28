@@ -401,4 +401,12 @@ func (m *mcpTools) register(s *mcp.Server) {
 	holderTool(s, m, "card_pass", "Holder only. Record a passed verification; the card then waits for its merge check.", st.PassCard)
 	holderTool(s, m, "card_block", "Holder only. Block a card you cannot finish, saying why, and drop it.", st.BlockCard)
 	holderTool(s, m, "card_close", "Holder only. Close a card that will not be done, saying why.", st.CloseCard)
+
+	// TODO: remove the merge_due and merge_report stubs one release after the server-side merge check shipped.
+	for _, name := range []string{"merge_due", "merge_report"} {
+		addTool(s, m, name, "Removed: the merge check now runs on the server.",
+			func(context.Context, map[string]any) (struct{}, error) { return struct{}{}, errMergeMoved })
+	}
 }
+
+var errMergeMoved = invalid("the merge check now runs on the server; add this repository's URL on the board (Repo setup)")

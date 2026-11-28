@@ -5,9 +5,13 @@ package gitsrc
 import (
 	"context"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/rs/zerolog"
 )
 
 // Source is the repository to read.
@@ -40,6 +44,7 @@ const (
 	ReasonRateLimited = "rate_limited"
 	ReasonNetwork     = "network"
 	ReasonUnsupported = "unsupported"
+	ReasonTooLarge    = "too_large" // a response or file over the read limit
 )
 
 // ReadError marks the repository unreadable for Reason. It never carries the token.
@@ -71,12 +76,25 @@ type Reader interface {
 const cursorSlack = 24 * time.Hour
 
 // New returns a Reader that dispatches on src.GitHub. cacheDir holds the git CLI bare caches;
+// the temporary directories of cache creations an earlier run left behind are removed.
 // hc is the HTTP client for the GitHub API (nil uses a client with a 60 s timeout).
-func New(cacheDir string, hc *http.Client) Reader {
+// logger receives the causes behind read errors (debug) and rate-limit backoffs (warn).
+func New(cacheDir string, hc *http.Client, logger zerolog.Logger) Reader {
 	if hc == nil {
 		hc = &http.Client{Timeout: 60 * time.Second}
 	}
-	return &dispatch{gh: newGitHub(hc, defaultAPI), git: newGitCLI(cacheDir)}
+	sweepInits(cacheDir, logger)
+	return &dispatch{gh: newGitHub(hc, defaultAPI, logger), git: newGitCLI(cacheDir, logger)}
+}
+
+// sweepInits removes the <dir>/.init-* directories of interrupted cache creations.
+func sweepInits(dir string, logger zerolog.Logger) {
+	stale, _ := filepath.Glob(filepath.Join(dir, initPrefix+"*"))
+	for _, p := range stale {
+		if err := os.RemoveAll(p); err != nil {
+			logger.Warn().Err(err).Str("path", p).Msg("stale git cache init directory not removed")
+		}
+	}
 }
 
 type dispatch struct {

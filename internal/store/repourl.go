@@ -1,8 +1,10 @@
 package store
 
 import (
+	"net/netip"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -23,7 +25,8 @@ var (
 
 // ParseRepoURL accepts https://, ssh://, and scp-style git@host:path URLs (optionally ending in .git or /).
 // It rejects other schemes, file:// and local paths, userinfo other than "git@", queries and fragments,
-// and paths with fewer than two segments. All of these fail with Invalid.
+// paths with fewer than two segments, and loopback, link-local or unspecified hosts (private LAN
+// hosts stay allowed). IPv6 literals are not accepted. All of these fail with Invalid.
 // Canonical form: "https://" + lower(host) + "/" + path without .git or a trailing "/"; when host == "github.com" the path is lowercased too.
 func ParseRepoURL(raw string) (RepoURL, error) {
 	raw = strings.TrimSpace(raw)
@@ -61,6 +64,9 @@ func ParseRepoURL(raw string) (RepoURL, error) {
 	if !hostPattern.MatchString(host) {
 		return RepoURL{}, badURL("bad host")
 	}
+	if localHost(host) {
+		return RepoURL{}, badURL("loopback, link-local and metadata hosts are not allowed")
+	}
 	path = strings.Trim(path, "/")
 	if strings.HasSuffix(strings.ToLower(path), ".git") {
 		path = path[:len(path)-len(".git")]
@@ -95,6 +101,48 @@ func ParseRepoURL(raw string) (RepoURL, error) {
 func (u RepoURL) DisplayName() string {
 	segs := strings.Split(strings.TrimPrefix(u.Canonical, "https://"+u.Host+"/"), "/")
 	return strings.Join(segs[len(segs)-2:], "/")
+}
+
+// localHost reports a host that names this machine or its cloud metadata service: localhost,
+// *.localhost, metadata.google.internal, and IPv4 literals (in any form curl accepts) that are
+// loopback, link-local or in 0.0.0.0/8. IPv6 literals never get here: hostPattern rejects them.
+func localHost(host string) bool {
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || host == "metadata.google.internal" {
+		return true
+	}
+	ip, ok := looseIPv4(host)
+	return ok && (ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.As4()[0] == 0)
+}
+
+// looseIPv4 parses the inet_aton forms (1 to 4 parts, each decimal, 0-prefixed octal or 0x hex)
+// that curl resolves as an IPv4 address, e.g. "127.1" or "2130706433".
+func looseIPv4(host string) (netip.Addr, bool) {
+	parts := strings.Split(host, ".")
+	if len(parts) > 4 {
+		return netip.Addr{}, false
+	}
+	nums := make([]uint64, len(parts))
+	for i, p := range parts {
+		n, err := strconv.ParseUint(p, 0, 32)
+		if err != nil || strings.HasPrefix(p, "0o") || strings.HasPrefix(p, "0b") || strings.Contains(p, "_") {
+			return netip.Addr{}, false
+		}
+		nums[i] = n
+	}
+	last := len(nums) - 1
+	for _, n := range nums[:last] {
+		if n > 0xff {
+			return netip.Addr{}, false
+		}
+	}
+	if nums[last] >= 1<<(8*(4-last)) {
+		return netip.Addr{}, false
+	}
+	v := nums[last]
+	for i, n := range nums[:last] {
+		v |= n << (8 * (3 - i))
+	}
+	return netip.AddrFrom4([4]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)}), true
 }
 
 func badURL(why string) error { return fail(Invalid, "bad repository URL: %s", why) }
