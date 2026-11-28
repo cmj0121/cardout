@@ -371,6 +371,8 @@ export function render(
   let turn = 0;
   let type = [];
   let focus = null;
+  // Built once: redraws re-attach it, so typed values and errors survive.
+  const register = registerSection({ api, toast, go });
 
   async function draw() {
     const t = ++turn;
@@ -475,7 +477,7 @@ export function render(
             ),
           ),
         ),
-        registerSection({ api, toast, go }),
+        register,
         installSection(origin, copy),
         seoSection(origin, hash, rules, copy),
         h(

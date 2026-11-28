@@ -1,5 +1,5 @@
 import { h } from "../dom.js";
-import { sentence } from "./create.js";
+import { sentence, trackDirty } from "./create.js";
 
 const HASH = /^[0-9A-F]{8}$/;
 
@@ -58,11 +58,13 @@ export function repoForm({ api, toast, onCreated }) {
           return;
         }
         submit.disabled = true;
+        dirty.clear();
         try {
           const repo = await api.createRepo(input);
           toast(`Registered ${repo.name}`);
           onCreated?.(repo);
         } catch (err) {
+          dirty.check();
           error.textContent = sentence(err.message);
           toast(sentence(err.message), "error");
           (/hash/.test(err.message) ? hash : name).focus();
@@ -91,5 +93,6 @@ export function repoForm({ api, toast, onCreated }) {
     error,
     h("div", { class: "dialog-actions" }, submit),
   );
+  const dirty = trackDirty(form);
   return form;
 }

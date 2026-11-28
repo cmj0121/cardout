@@ -160,6 +160,7 @@ function actionForm({
   button,
   primary,
   controls,
+  targets,
   run,
   focusAfter,
   toast,
@@ -175,7 +176,7 @@ function actionForm({
     "form",
     {
       class: "action-form",
-      dataset: { action: name },
+      dataset: { action: name, ...(targets && { targets }) },
       novalidate: true,
       "aria-labelledby": id,
       onSubmit: async (e) => {
@@ -387,6 +388,7 @@ function actions(card, { api, toast, actor, focusAfter }) {
       title: "Unblock",
       label: "Reason",
       button: moveLabel(targets[0]),
+      targets: targets.join(" "),
       controls: h(
         "label",
         { class: "field" },
@@ -422,6 +424,25 @@ function actions(card, { api, toast, actor, focusAfter }) {
     );
 
   return forms;
+}
+
+// Swaps in the fresh action forms but keeps a dirty one where it is: it is
+// never detached, so its typed text, error and focus survive the redraw.
+// A kept form built for other status targets is rebuilt instead.
+export function placeForms(foot, fresh) {
+  const kept = new Map(
+    [...foot.children]
+      .filter((f) => f.hasAttribute("data-dirty"))
+      .map((f) => [f.dataset.action, f]),
+  );
+  const forms = fresh.map((f) => {
+    const k = kept.get(f.dataset.action);
+    return k && k.dataset.targets === f.dataset.targets ? k : f;
+  });
+  for (const old of [...foot.children]) if (!forms.includes(old)) old.remove();
+  forms.forEach((f, i) => {
+    if (foot.children[i] !== f) foot.insertBefore(f, foot.children[i] ?? null);
+  });
 }
 
 export const ACTIONS = ["comment", "close", "unblock"];
@@ -908,7 +929,7 @@ async function draw(m) {
       while (m.edit.nextSibling) m.edit.nextSibling.remove();
       m.body.append(...parts.body.slice(1));
     } else m.body.replaceChildren(...parts.body);
-    m.foot.replaceChildren(...parts.forms);
+    placeForms(m.foot, parts.forms);
     m.expiry.set([card, ...descendants(tree)]);
   } else {
     m.edit = null;
@@ -936,7 +957,10 @@ export function show(ctx, { base }) {
   const { route, session } = ctx;
   const actor = { kind: "human", name: session.user.login };
   const m = modal ?? (modal = createModal({ ...ctx, actor }));
-  if (m.key !== route.params.key) m.edit = null;
+  if (m.key !== route.params.key) {
+    m.edit = null;
+    clear(m.foot);
+  }
   m.key = route.params.key;
   m.origin ??= m.key;
   m.base = base;
