@@ -24,6 +24,7 @@ force; a change on any other branch is not in force until it lands there.
 | `handleTimeMinutes`    | How long a pick lives without a holder action.                   |
 | `mergeIntervalMinutes` | Shortest time between merge checks of a passed card.             |
 | `mergeLimit`           | Merge checks a passed card gets before it is blocked.            |
+| `visibility`           | `public` or `private`: whether search engines may index it.      |
 
 An `invalid` error names the bad field: report it to the user and do not work cards until the file on the default
 branch is fixed. `mcp__cardout__repo_rules` (`repo`) reads the rules in force without syncing.
@@ -63,6 +64,8 @@ handle_time: 30m # default 30m; whole minutes, 5m..24h
 merge_check:
   interval: 15m # default 15m; whole minutes, 1m..24h
   limit: 5 # default 5; 1..100
+seo:
+  visibility: private # default private; public or private
 ```
 
 For a new repository write `version`, `repo.hash` and `repo.name`, plus any rule the user asked for; leave the

@@ -830,6 +830,9 @@ func (s *SQLite) rules(ctx context.Context, q querier, repo string) (Rules, erro
 	if err := json.Unmarshal([]byte(text), &r); err != nil {
 		return Rules{}, fmt.Errorf("repo %s rules: %w", repo, err)
 	}
+	if r.Visibility == "" {
+		r.Visibility = "private"
+	}
 	return r, nil
 }
 
