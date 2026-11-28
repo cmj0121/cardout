@@ -2243,3 +2243,37 @@ a.button {
       "key";
   }
 }
+
+/* live */
+/* The stream's state, a quiet dot beside the account menu. */
+.live {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.live[hidden] {
+  display: none;
+}
+
+.live::before {
+  content: "";
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.live-live::before {
+  background: var(--landed);
+}
+
+.live-reconnecting {
+  color: var(--alarm);
+}
+
+.live-reconnecting::before {
+  background: var(--alarm);
+}

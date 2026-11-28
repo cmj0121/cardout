@@ -8,6 +8,7 @@ import {
 } from "./js/auth.js";
 import { createApi } from "./js/api.js";
 import { avatar, clear, h } from "./js/dom.js";
+import { LIVE_TEXT, createFollower, editing, trackDrag } from "./js/live.js";
 import { PUBLIC_ROUTES, go, onChange, parse } from "./js/router.js";
 import { toast } from "./js/toast.js";
 import * as authorizeView from "./js/views/authorize.js";
@@ -36,6 +37,30 @@ let renders = 0;
 let mounted = null;
 let listHash = null;
 let versionText = "cardout version loading…";
+// One node for the stream's state, moved into each new header.
+const badge = h("span", {
+  class: "live",
+  id: "live",
+  role: "status",
+  "aria-live": "polite",
+  hidden: true,
+});
+
+function setLive(state) {
+  badge.className = state ? `live live-${state}` : "live";
+  badge.hidden = !state;
+  badge.textContent = LIVE_TEXT[state] ?? "";
+}
+
+// A live redraw waits while a card is being dragged or input is being typed.
+const dragging = trackDrag(document);
+const live = createFollower({
+  api,
+  pickRepo: boardView.pickRepo,
+  routes: ["board", "status", "settings"],
+  busy: () => dragging() || editing(document),
+  onStatus: setLive,
+});
 
 function header(session, repo) {
   const menu = h(
@@ -75,6 +100,7 @@ function header(session, repo) {
       "CardOut",
     ),
     h("span", { class: "spacer" }),
+    badge,
     menu,
   );
 }
@@ -143,6 +169,8 @@ async function render() {
 function mount(session, hash) {
   if (mounted === hash) return;
   const route = parse(hash);
+  if (session) live.follow(route);
+  else live.unwatch();
   cleanup?.();
   clear(root);
   if (session) root.append(header(session, route.query.get("repo")));

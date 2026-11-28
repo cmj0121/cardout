@@ -10,15 +10,30 @@ export class ApiError extends Error {
   }
 }
 
+import { connect } from "./live.js";
+
 const NETWORK_MESSAGE = "cannot reach the CardOut server";
+
+// How often a live change held back by busy() checks again.
+const HOLD_MS = 500;
+// How long an own write waits for the one live change it causes (its echo).
+const ECHO_MS = 2000;
+const REPOS = Symbol("repos");
 
 const asList = (value) => (value == null ? [] : [value].flat());
 
 export function createApi({
   fetchFn = globalThis.fetch,
   base = "/api/v1",
+  connectFn = connect,
 } = {}) {
   const listeners = new Set();
+  const notify = () => {
+    for (const fn of listeners) fn();
+  };
+  let stopWatch = null;
+  // Echoes still expected: card key (or REPOS) → one expiry time per own write.
+  const expected = new Map();
 
   async function request(method, path, body) {
     let res;
@@ -48,11 +63,39 @@ export function createApi({
 
   const read = (path) => request("GET", path);
 
-  async function write(method, path, body) {
+  // touched(out) → the card keys the write changed, or [REPOS].
+  async function write(method, path, body, touched) {
     const out = await request(method, path, body);
-    for (const fn of listeners) fn();
+    const until = Date.now() + ECHO_MS;
+    for (const k of touched(out)) expected.set(k, [...pending(k), until]);
+    notify();
     return out;
   }
+
+  const pending = (k) => (expected.get(k) ?? []).filter((t) => t > Date.now());
+
+  // The server publishes one change per write, so a change is an own write's
+  // echo when each of its keys still expects one; it uses those up.
+  function consume(keys) {
+    if (keys.length === 0 || new Set(keys).size !== keys.length) return false;
+    const left = keys.map(pending);
+    if (left.some((l) => l.length === 0)) return false;
+    keys.forEach((k, i) => {
+      if (left[i].length > 1) expected.set(k, left[i].slice(1));
+      else expected.delete(k);
+    });
+    return true;
+  }
+
+  // A burst is dropped only when every change in it is an echo: "cards" on own
+  // card keys, or "repos" after an own createRepo. Others fire as usual.
+  const isEcho = (changes) =>
+    changes.length > 0 &&
+    changes
+      .map(({ kind, keys = [] }) =>
+        kind === "cards" ? consume(keys) : kind === "repos" && consume([REPOS]),
+      )
+      .every(Boolean);
 
   const repoPath = (hash) => `/repos/${encodeURIComponent(hash)}`;
   const cardPath = (key) => `/cards/${encodeURIComponent(key)}`;
@@ -66,7 +109,7 @@ export function createApi({
     listRepos: () => read("/repos"),
 
     createRepo: ({ name, hash } = {}) =>
-      write("POST", "/repos", hash ? { name, hash } : { name }),
+      write("POST", "/repos", hash ? { name, hash } : { name }, () => [REPOS]),
 
     listCards({ repo, status, type } = {}) {
       const q = new URLSearchParams();
@@ -89,25 +132,53 @@ export function createApi({
     getTree: (key) => read(`${cardPath(key)}/tree`),
 
     createCard: ({ repo, ...card } = {}) =>
-      write("POST", `${repoPath(repo)}/cards`, card),
+      write("POST", `${repoPath(repo)}/cards`, card, (out) => [out?.key]),
 
-    updateCard: (key, patch) => write("PATCH", cardPath(key), patch),
+    updateCard: (key, patch) =>
+      write("PATCH", cardPath(key), patch, () => [key]),
 
-    moveCard: (key, target) => write("POST", `${cardPath(key)}/move`, target),
+    moveCard: (key, target) =>
+      write("POST", `${cardPath(key)}/move`, target, () => [key]),
 
     comment: (key, text) =>
-      write("POST", `${cardPath(key)}/comments`, { text }),
+      write("POST", `${cardPath(key)}/comments`, { text }, () => [key]),
 
-    close: (key, text) => write("POST", `${cardPath(key)}/close`, { text }),
+    close: (key, text) =>
+      write("POST", `${cardPath(key)}/close`, { text }, () => [key]),
 
     unblock: (key, to, text) =>
-      write("POST", `${cardPath(key)}/unblock`, { to, text }),
+      write("POST", `${cardPath(key)}/unblock`, { to, text }, () => [key]),
 
     subscribe(fn) {
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
 
-    watch: () => () => {},
+    // Streams `repo`'s changes into the subscribers; one stream at a time, so
+    // watching another repo closes the previous one. While busy() is true a
+    // change waits, so a redraw does not wipe a drag or half-typed input.
+    watch(repo, { busy = () => false, onStatus } = {}) {
+      stopWatch?.();
+      let held = null;
+      const fire = () => {
+        if (!busy()) return notify();
+        held ??= setTimeout(() => {
+          held = null;
+          fire();
+        }, HOLD_MS);
+      };
+      const onChange = ({ changes = [] } = {}) => {
+        if (!isEcho(changes)) fire();
+      };
+      const close = connectFn({ repo, onChange, onStatus });
+      const stop = () => {
+        close();
+        clearTimeout(held);
+        held = null;
+        if (stopWatch === stop) stopWatch = null;
+      };
+      stopWatch = stop;
+      return stop;
+    },
   };
 }
