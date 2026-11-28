@@ -4,6 +4,7 @@ package store
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 type Actor struct {
@@ -26,11 +27,46 @@ type Pick struct {
 	LeaseUntil string `json:"leaseUntil"` // last holder action + handle time
 }
 
+// System is the actor of server-side work such as the merge check.
+var System = Actor{Kind: "system", Name: "merge-check"}
+
+// Repo is a repository; its token is never present.
 type Repo struct {
-	Hash   string `json:"hash"`
-	Name   string `json:"name"`
-	NextID int    `json:"nextId"`
+	Hash          string  `json:"hash"`
+	Name          string  `json:"name"`
+	NextID        int     `json:"nextId"`
+	URL           *string `json:"url"` // null for legacy repos
+	HasToken      bool    `json:"hasToken"`
+	DefaultBranch *string `json:"defaultBranch"` // discovered remotely; null until first read
+	ReadStatus    string  `json:"readStatus"`    // "unknown" | "ok" | "unreadable" | "no_url"
+	LastReadError *string `json:"lastReadError"`
+	LastReadAt    *string `json:"lastReadAt"`
+	RulesHash     *string `json:"rulesHash"` // repo.hash in the last-read yaml; null when the file is missing or has no hash
+
+	CursorSHA string     `json:"-"` // last scanned commit; "" = none
+	CursorAt  *time.Time `json:"-"`
 }
+
+// Read statuses of a repo; ReadNoURL is derived for a repo without a URL.
+const (
+	ReadUnknown    = "unknown"
+	ReadOK         = "ok"
+	ReadUnreadable = "unreadable"
+	ReadNoURL      = "no_url"
+)
+
+// RepoRead records one remote read; an empty DefaultBranch keeps the stored value.
+// The cursor is CursorSHA and CursorAt together: both set replace it, both empty keep it, one alone is Invalid.
+type RepoRead struct {
+	Status, Error, DefaultBranch, CursorSHA string
+	CursorAt                                *time.Time
+}
+
+// Sources of a rules sync.
+const (
+	SourceRemote = "remote" // read by the server
+	SourceAgent  = "agent"  // MCP payload
+)
 
 type Card struct {
 	Key       string   `json:"key"`
@@ -54,6 +90,7 @@ type Card struct {
 	VerifyFailures int     `json:"verifyFailures"`
 	MergeChecks    int     `json:"mergeChecks"`
 	MergeDueAt     *string `json:"mergeDueAt"` // null unless passed
+	VerifyBase     *string `json:"verifyBase"` // default-branch head when the card last entered verifying; null when unknown
 	Derived        bool    `json:"derived"`    // true for epic/story status (D4)
 }
 
@@ -84,8 +121,22 @@ type CardFilter struct {
 	Status, Type []string
 }
 
-// NewRepo creates a repo; an empty Hash is generated.
-type NewRepo struct{ Hash, Name string }
+// NewRepo creates a repo; the hash is always generated.
+type NewRepo struct {
+	URL   string  // required, parsed by ParseRepoURL
+	Name  string  // "" -> DisplayName()
+	Token *string // github.com only; nil = none; non-nil with a nil box -> Invalid "set CARDOUT_SECRET to store a token"
+}
+
+// RepoPatch edits a repo; a false Set* field is unchanged.
+type RepoPatch struct {
+	SetURL   bool
+	URL      string // set the URL only when it is NULL (a legacy repo); changing a URL that is set -> Invalid
+	SetName  bool
+	Name     string
+	SetToken bool
+	Token    *string // nil clears the token
+}
 
 type NewCard struct {
 	Repo, Type, Subject, Summary string
@@ -139,6 +190,10 @@ type Store interface {
 	PublicRepos(ctx context.Context) ([]Repo, error)           // seo.visibility public, ListRepos order; one query
 	PublicRepo(ctx context.Context, hash string) (Repo, error) // NotFound unless it exists and is public
 	CreateRepo(ctx context.Context, in NewRepo) (Repo, error)
+	UpdateRepo(ctx context.Context, hash string, p RepoPatch) (Repo, error)
+	RepoToken(ctx context.Context, hash string) (string, error) // decrypted token, "" when none; for gitsrc only
+	SetRepoRead(ctx context.Context, hash string, st RepoRead) error
+	ListReadable(ctx context.Context) ([]Repo, error) // repos with a URL, ListRepos order
 	ListCards(ctx context.Context, f CardFilter) ([]Card, error)
 	Counts(ctx context.Context, repo string) (map[string]int, error)
 	GetCard(ctx context.Context, key string) (Card, error)
@@ -151,8 +206,8 @@ type Store interface {
 	CloseCard(ctx context.Context, key, text string, by Actor) (Card, error)
 	Unblock(ctx context.Context, key, to, text string, by Actor) (Card, error)
 	GetRules(ctx context.Context, repo string) (Rules, error)
-	SyncRules(ctx context.Context, text []byte, by Actor) (Repo, Rules, error)                         // parses (D6)
-	CreateTree(ctx context.Context, repo string, parent *string, root NewTree, by Actor) (Node, error) // one tx, appended at bottom in depth-first order
+	SyncRules(ctx context.Context, repo string, text []byte, source string, by Actor) (Repo, Rules, error) // nil text = no .cardout.yaml
+	CreateTree(ctx context.Context, repo string, parent *string, root NewTree, by Actor) (Node, error)     // one tx, appended at bottom in depth-first order
 	PickCard(ctx context.Context, key string, by Actor) (Card, error)
 	ReleaseCard(ctx context.Context, key, text string, by Actor) (Card, error)
 	RenewCard(ctx context.Context, key string, by Actor) (Card, error)
@@ -161,6 +216,7 @@ type Store interface {
 	PassCard(ctx context.Context, key, text string, by Actor) (Card, error)
 	BlockCard(ctx context.Context, key, text string, by Actor) (Card, error)
 	LinkCard(ctx context.Context, key string, branch, pr *string, by Actor) (Card, error) // nil = unchanged; at least one set
+	SetVerifyBase(ctx context.Context, key string, sha *string) error                     // after a move to verifying; plain update, no event
 	MergeDue(ctx context.Context, repo string) (due []Card, open []string, err error)
 	MergeReport(ctx context.Context, repo string, landed, checked []string, by Actor) (MergeResult, error)
 	Close() error
@@ -169,6 +225,7 @@ type Store interface {
 // Text limits, in runes after trimming surrounding whitespace.
 const (
 	MaxRepoName  = 200
+	MaxToken     = 1000
 	MaxSubject   = 200
 	MaxSummary   = 20000
 	MaxACItems   = 100

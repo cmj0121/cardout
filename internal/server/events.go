@@ -279,13 +279,50 @@ func (n *notifying) GetRules(ctx context.Context, repo string) (store.Rules, err
 	return n.st.GetRules(ctx, repo)
 }
 
-func (n *notifying) SyncRules(ctx context.Context, text []byte, by store.Actor) (store.Repo, store.Rules, error) {
-	repo, rules, err := n.st.SyncRules(ctx, text, by)
+func (n *notifying) UpdateRepo(ctx context.Context, hash string, p store.RepoPatch) (store.Repo, error) {
+	r, err := n.st.UpdateRepo(ctx, hash, p)
 	if err == nil {
-		n.b.Publish(Change{Repo: repo.Hash, Kind: "rules"})
 		n.b.Publish(Change{Kind: "repos"})
 	}
-	return repo, rules, err
+	return r, err
+}
+
+func (n *notifying) RepoToken(ctx context.Context, hash string) (string, error) {
+	return n.st.RepoToken(ctx, hash)
+}
+
+func (n *notifying) SetRepoRead(ctx context.Context, hash string, st store.RepoRead) error {
+	err := n.st.SetRepoRead(ctx, hash, st)
+	if err == nil {
+		n.b.Publish(Change{Kind: "repos"})
+	}
+	return err
+}
+
+func (n *notifying) ListReadable(ctx context.Context) ([]store.Repo, error) {
+	return n.st.ListReadable(ctx)
+}
+
+func (n *notifying) SetVerifyBase(ctx context.Context, key string, sha *string) error {
+	if err := n.st.SetVerifyBase(ctx, key, sha); err != nil {
+		return err
+	}
+	c, err := n.st.GetCard(ctx, key)
+	if err != nil {
+		n.b.logger.Warn().Err(err).Str("key", key).Msg("re-read after verify base failed; no change published")
+		return nil
+	}
+	n.card(c, nil)
+	return nil
+}
+
+func (n *notifying) SyncRules(ctx context.Context, repo string, text []byte, source string, by store.Actor) (store.Repo, store.Rules, error) {
+	r, rules, err := n.st.SyncRules(ctx, repo, text, source, by)
+	if err == nil {
+		n.b.Publish(Change{Repo: r.Hash, Kind: "rules"})
+		n.b.Publish(Change{Kind: "repos"})
+	}
+	return r, rules, err
 }
 
 func (n *notifying) CreateTree(ctx context.Context, repo string, parent *string, root store.NewTree, by store.Actor) (store.Node, error) {

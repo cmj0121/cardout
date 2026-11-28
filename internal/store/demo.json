@@ -3,6 +3,7 @@
     {
       "hash": "3F9A1B2C",
       "name": "cmj/cardout",
+      "url": "https://example.invalid/cmj/cardout",
       "cards": [
         {
           "id": 1,
@@ -447,6 +448,7 @@
     {
       "hash": "A7C04E91",
       "name": "cmj/wisdom",
+      "url": "https://example.invalid/cmj/wisdom",
       "cards": [
         {
           "id": 1,

@@ -124,12 +124,13 @@ func optional(s string) *string {
 
 type repoRegisterIn struct {
 	Agent string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
-	Name  string `json:"name" jsonschema:"repository display name"`
-	Hash  string `json:"hash,omitempty" jsonschema:"8 uppercase hex digits; generated when empty"`
+	URL   string `json:"url" jsonschema:"git URL of the repository (https://, ssh:// or git@host:owner/repo)"`
+	Name  string `json:"name,omitempty" jsonschema:"repository display name; defaults to owner/repo"`
 }
 
 type repoSyncIn struct {
 	Agent     string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
+	Repo      string `json:"repo" jsonschema:"repository hash"`
 	RulesYAML string `json:"rules_yaml" jsonschema:"full text of the repository's .cardout.yaml (at most 64 KiB)"`
 }
 
@@ -253,12 +254,12 @@ func holderTool(s *mcp.Server, m *mcpTools, name, desc string, fn func(context.C
 func (m *mcpTools) register(s *mcp.Server) {
 	st := m.st
 
-	addTool(s, m, "repo_register", "Register a repository on the board; pass hash to reuse an existing .cardout.yaml hash.",
+	addTool(s, m, "repo_register", "Register a repository on the board by its git URL; the server generates its hash.",
 		func(ctx context.Context, in repoRegisterIn) (store.Repo, error) {
 			if _, err := agentActor(in.Agent); err != nil {
 				return store.Repo{}, err
 			}
-			return st.CreateRepo(ctx, store.NewRepo{Hash: in.Hash, Name: in.Name})
+			return st.CreateRepo(ctx, store.NewRepo{URL: in.URL, Name: in.Name})
 		})
 	addTool(s, m, "repo_sync", "Send the repository's .cardout.yaml so the board uses its rules; do this before working.",
 		func(ctx context.Context, in repoSyncIn) (repoSyncOut, error) {
@@ -266,7 +267,7 @@ func (m *mcpTools) register(s *mcp.Server) {
 			if err != nil {
 				return repoSyncOut{}, err
 			}
-			repo, rules, err := st.SyncRules(ctx, []byte(in.RulesYAML), by)
+			repo, rules, err := st.SyncRules(ctx, in.Repo, []byte(in.RulesYAML), store.SourceAgent, by)
 			return repoSyncOut{Repo: repo, Rules: rules}, err
 		})
 	addTool(s, m, "repo_rules", "Read the rules the board applies to a repository.",
