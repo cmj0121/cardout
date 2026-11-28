@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -190,6 +191,16 @@ func TestCardsListAndCounts(t *testing.T) {
 	e.fail(t, "GET", base+"/cards?status=nope", "", "invalid")
 	e.fail(t, "GET", "/api/v1/repos/00000000/cards", "", "invalid")
 	e.fail(t, "GET", "/api/v1/repos/00000000/counts", "", "invalid")
+}
+
+func TestRulesAPI(t *testing.T) {
+	e := newAPI(t)
+	e.seed(t)
+	if got := ok[store.Rules](t, e, "GET", "/api/v1/repos/"+repoA+"/rules", "", 200); !reflect.DeepEqual(got, store.DefaultRules()) {
+		t.Errorf("rules = %+v, want defaults", got)
+	}
+	e.fail(t, "GET", "/api/v1/repos/00000000/rules", "", "not_found")
+	e.fail(t, "GET", "/api/v1/repos/nope/rules", "", "not_found")
 }
 
 func TestCreateCardAPI(t *testing.T) {

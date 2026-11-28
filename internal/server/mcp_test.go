@@ -30,7 +30,7 @@ var d8Tools = []string{
 func mcpServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewUnstartedServer(nil)
-	guard, err := hostGuard(New(zerolog.Nop(), web.Assets(), openStore(t)), srv.Listener.Addr().String(), zerolog.Nop())
+	guard, err := hostGuard(New(zerolog.Nop(), web.Assets(), openStore(t)), srv.Listener.Addr().String(), "", zerolog.Nop())
 	if err != nil {
 		t.Fatal(err)
 	}

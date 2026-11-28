@@ -8,9 +8,14 @@ import {
   copyText,
   exportCards,
   exportedText,
+  fetchRules,
   installLines,
   installSection,
+  SEO_SNIPPET,
+  seoLinks,
+  seoSection,
   statusRows,
+  visibilityText,
 } from "./settings.js";
 
 class FakeNode {
@@ -134,4 +139,67 @@ test("copyText writes to the clipboard and reports failure", async () => {
     false,
   );
   assert.equal(await copyText("x", undefined), false);
+});
+
+test("visibilityText reads the rules, private when the server does not know the repo", () => {
+  assert.equal(visibilityText({ visibility: "public" }), "Public");
+  assert.equal(visibilityText({ visibility: "private" }), "Private");
+  assert.equal(visibilityText(null), "Private (not registered on this server)");
+});
+
+test("seoLinks lists the crawler files, plus the repo page when public", () => {
+  assert.deepEqual(
+    seoLinks(ORIGIN, "AB12", "private").map((l) => l.href),
+    [`${ORIGIN}/robots.txt`, `${ORIGIN}/sitemap.xml`, `${ORIGIN}/sitemap.txt`],
+  );
+  assert.equal(seoLinks(ORIGIN, "AB12", undefined).length, 3);
+  assert.equal(
+    seoLinks(ORIGIN, "AB12", "public").at(-1).href,
+    `${ORIGIN}/r/AB12`,
+  );
+});
+
+test("fetchRules returns the body on 200 and null on 404, errors or no fetch", async () => {
+  const urls = [];
+  const ok = async (url) => {
+    urls.push(url);
+    return { ok: true, json: async () => ({ visibility: "public" }) };
+  };
+  assert.deepEqual(await fetchRules("AB12", ok), { visibility: "public" });
+  assert.deepEqual(urls, ["/api/v1/repos/AB12/rules"]);
+  assert.equal(
+    await fetchRules("AB12", async () => ({ ok: false, status: 404 })),
+    null,
+  );
+  assert.equal(
+    await fetchRules("AB12", async () => {
+      throw new TypeError("offline");
+    }),
+    null,
+  );
+  assert.equal(await fetchRules("AB12", undefined), null);
+});
+
+test("seoSection shows visibility, new-tab links and a copyable snippet", () => {
+  const copied = [];
+  const el = seoSection(ORIGIN, "AB12", { visibility: "public" }, (line) =>
+    copied.push(line.text),
+  );
+  const nodes = walk(el);
+  assert.match(el.textContent, /Search engines/);
+  assert.match(el.textContent, /Public/);
+  assert.match(el.textContent, /land it on the default branch/);
+  const links = nodes.filter((n) => n.tag === "a");
+  assert.equal(links.length, 4);
+  links.forEach((a) => {
+    assert.equal(a.attrs.target, "_blank");
+    assert.equal(a.attrs.rel, "noopener");
+  });
+  assert.equal(nodes.find((n) => n.tag === "code").textContent, SEO_SNIPPET);
+  nodes.find((n) => n.tag === "button").listeners.click();
+  assert.deepEqual(copied, ["seo:\n  visibility: public"]);
+
+  const unknown = seoSection(ORIGIN, "AB12", null, () => {});
+  assert.match(unknown.textContent, /not registered on this server/);
+  assert.equal(walk(unknown).filter((n) => n.tag === "a").length, 3);
 });
