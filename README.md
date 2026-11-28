@@ -171,8 +171,15 @@ make build              # builds bin/cardout
 bin/cardout --version   # cardout 0.1.0 (<commit>)
 bin/cardout -v serve    # -v / --verbose enables debug logging
 bin/cardout serve       # serves http://127.0.0.1:8080 (loopback only), cards in ./cardout.db
-bin/cardout serve --listen 127.0.0.1:9000   # any loopback address; others are rejected
+bin/cardout serve --listen 127.0.0.1:9000   # any loopback address; others need --public-url
+bin/cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com   # public mode, see below
 ```
+
+`--public-url` turns on public mode: the server may listen on any address, but other machines reach only
+`/robots.txt`, `/sitemap.xml`, `/sitemap.txt` and `/r/<HASH>`, the entry pages of repositories whose
+`.cardout.yaml` sets `seo.visibility: public`. There is no TLS built in; a proxy in front must set `Host` to the
+public host and add a forwarding header such as `X-Forwarded-For`. See [Modes](docs/modes.md#public-mode)
+before you use it.
 
 `GET /api/version` returns the build as JSON, e.g. `{"commit":"<commit>","name":"cardout","version":"0.1.0"}`.
 
@@ -206,6 +213,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `POST /repos`               | Registers a repository: `name`, optional `hash` (generated if omitted).       |
 | `GET /repos/:hash/cards`    | Lists the repo's cards in rank order; filter with `?status=`, `?type=`.       |
 | `GET /repos/:hash/counts`   | Counts the repo's cards per status.                                           |
+| `GET /repos/:hash/rules`    | Returns the repo's synced rules (defaults if none synced).                    |
 | `POST /repos/:hash/cards`   | Files a card: `type`, `subject`, optional `summary`, `ac`, `parent`, `place`. |
 | `GET /cards/:key`           | Returns one card with its activity log.                                       |
 | `PATCH /cards/:key`         | Edits any of `subject`, `summary`, `type`, `ac`, `parent`.                    |
@@ -261,19 +269,22 @@ preview: it does not use the card API yet, and every card is seed data kept in y
   shows why it is blocked, with **Unblock…** to move it back.
 - On a narrow screen the board shows one column at a time, with a status picker.
 - **Repo setup** (the gear next to the repo switcher) holds **Install for agents**, with copy buttons for the
-  install prompt and the `claude mcp add` line for the board's address, **Export CSV**, which downloads the repo's
-  cards in board order, and **Reset demo data**, which restores the seed data. The version is in the account menu.
+  install prompt and the `claude mcp add` line for the board's address, **Search engines**, which shows the
+  repo's `seo.visibility` as the server knows it ("Private (not registered on this server)" for a demo repo),
+  links to `robots.txt`, the sitemaps and, when public, `/r/<hash>`, and a copyable `seo:` snippet for
+  `.cardout.yaml`, **Export CSV**, which downloads the repo's cards in board order, and **Reset demo data**, which
+  restores the seed data. The version is in the account menu.
 
 ## Learn more
 
-| Document                               | What it covers                                                |
-| -------------------------------------- | ------------------------------------------------------------- |
-| [Cards](docs/cards.md)                 | Card keys, types, fields and ordering.                        |
-| [Lifecycle](docs/lifecycle.md)         | Statuses, transitions, picking, handle time and merging.      |
-| [Agents](docs/agents.md)               | How an agent files, picks and works cards.                    |
-| [Repository rules](docs/repo-rules.md) | The per-repository rules and how they come into force.        |
-| [MCP](docs/mcp.md)                     | The `/mcp` endpoint, installing for agents, and every tool.   |
-| [Modes](docs/modes.md)                 | Standalone mode, where git stays, and where cards are stored. |
+| Document                               | What it covers                                                       |
+| -------------------------------------- | -------------------------------------------------------------------- |
+| [Cards](docs/cards.md)                 | Card keys, types, fields and ordering.                               |
+| [Lifecycle](docs/lifecycle.md)         | Statuses, transitions, picking, handle time and merging.             |
+| [Agents](docs/agents.md)               | How an agent files, picks and works cards.                           |
+| [Repository rules](docs/repo-rules.md) | The per-repository rules and how they come into force.               |
+| [MCP](docs/mcp.md)                     | The `/mcp` endpoint, installing for agents, and every tool.          |
+| [Modes](docs/modes.md)                 | Standalone and public mode, where git stays, where cards are stored. |
 
 ## DDD (Dream-Driven Development)
 

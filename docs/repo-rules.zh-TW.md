@@ -43,6 +43,7 @@ CardOut 伺服器從不接觸儲存庫。還沒進入預設分支的分支上的
 | **處理期限**                 | 持有者持有已認領的 card 而不採取行動，最多能持續多久，認領才會被清除。       |
 | **Merge 檢查間隔**           | 對通過驗證的 card，兩次 merge 檢查之間的最短間隔，例如 15 分鐘。             |
 | **Merge 檢查上限**           | 已通過的 card 最多能有幾次 merge 檢查，之後就設為 `blocked`，例如 5 次。     |
+| **搜尋引擎可見度**           | 搜尋引擎是否可以索引這個儲存庫的公開入口頁面。預設為私有。                   |
 
 儲存庫 hash 只產生一次、永不變更。缺少必要 acceptance criteria 的 card 會在開始工作前就被設為 `blocked`。
 處理期限到期時，card 保持原本的狀態，任何 agent 都能再次認領它。
@@ -71,6 +72,8 @@ handle_time: 30m
 merge_check:
   interval: 15m
   limit: 5
+seo:
+  visibility: private
 ```
 
 | 鍵                      | 預設值    | 可接受的值                                          |
@@ -86,6 +89,7 @@ merge_check:
 | `handle_time`           | `30m`     | 以整數分鐘表示的時間長度，從 `5m` 到 `24h`。        |
 | `merge_check.interval`  | `15m`     | 以整數分鐘表示的時間長度，從 `1m` 到 `24h`。        |
 | `merge_check.limit`     | `5`       | merge 檢查次數，1..100。                            |
+| `seo.visibility`        | `private` | `public` 或 `private`。                             |
 
 交付 card 的 commit 帶有 trailer `<trailer>: <key>`，例如 `Cardout: CO-3F9A1B2C-42`。時間長度寫成 `45m` 或
 `1h30m` 這樣的形式。
@@ -93,6 +97,17 @@ merge_check:
 Skill 會把檔案內容（最多 64 KiB）傳給伺服器（[MCP](mcp.zh-TW.md) 中的 `repo_sync`）。伺服器以嚴格方式讀取：
 未知的鍵、超出範圍的值，或尚未註冊的 hash，都會以 `invalid` 或 `not_found` 拒絕，生效中的規則維持不變。
 從未同步過的儲存庫使用預設值。新的處理期限會立即生效，已被認領的 card 也一樣。
+
+## 搜尋引擎
+
+`seo.visibility: public` 讓搜尋引擎找得到這個儲存庫。伺服器會把它的入口頁面 `/r/<HASH>` 列入
+`robots.txt`、`sitemap.xml` 與 `sitemap.txt`，並提供這個頁面：只有儲存庫名稱與各狀態的 card 數量。
+`private`（預設值）的儲存庫不會出現在這三個檔案中，它的入口頁面回應 `404`。
+沒有任何公開儲存庫時，`robots.txt` 禁止索引所有路徑。
+
+和其他規則一樣，只有預設分支上的檔案改變、且 skill 同步之後，可見度才會改變。
+`private` 不是存取控制：能連上伺服器 API 的人都看得到每個儲存庫。
+要讓搜尋引擎連得到伺服器，請見[公開模式](modes.zh-TW.md#公開模式)。
 
 ## 設定儲存庫
 

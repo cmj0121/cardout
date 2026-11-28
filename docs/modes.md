@@ -11,6 +11,47 @@ Standalone is CardOut at its simplest. The server runs on your machine and accep
 machine, so your board and your cards stay local and private. Start it, point your agent at it, and you have a
 backlog. Because card keys carry a repository hash, one server can hold the cards of every repository you work on.
 
+## Public mode
+
+Public mode lets search engines find the repositories you mark `public` (see
+[Search engines](repo-rules.md#search-engines)), while the board, the API and the agent tools stay local. Give the
+server the URL it is reached at, and it may listen on any address:
+
+```sh
+cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com
+```
+
+| Path           | What a remote client gets                                                                 |
+| -------------- | ----------------------------------------------------------------------------------------- |
+| `/robots.txt`  | `Disallow: /`, plus `Allow: /r/<HASH>$` for each public repository and a `Sitemap:` line. |
+| `/sitemap.xml` | A sitemaps.org `urlset` with one `/r/<HASH>` URL per public repository.                   |
+| `/sitemap.txt` | The same URLs, one per line.                                                              |
+| `/r/<HASH>`    | The public repository's entry page: its name and card counts per status.                  |
+| Anything else  | `404 not found`: the board, `/api/*`, `/mcp` and `/skill/*`.                              |
+
+Only `GET` and `HEAD` of those four paths reach the server from another machine, from any client whose `Host`
+is the public host, or from any request that carries a forwarding header (`X-Forwarded-For`, `X-Forwarded-Host`,
+`X-Forwarded-Proto`, `Forwarded` or `X-Real-IP`). Local clients that use a loopback `Host` and send none of those
+headers keep full access.
+
+URLs in the files and the entry page's canonical link start with `--public-url`; without the flag they use the
+request's `Host`. A lower-case hash in `/r/<hash>` redirects to the upper-case one; an unknown or private
+hash answers `404`.
+
+Rules for `--public-url`:
+
+- It must be an absolute `http` or `https` URL with a host and no path, query, fragment or user info, such as
+  `https://cards.example.com`. A bad value stops the server at start.
+- Without it, `--listen` must be a loopback address. With it, requests must name the public host (or a loopback
+  one) in `Host`.
+- The server speaks plain HTTP and has no TLS built in. An `https` public URL needs TLS terminated in front of the
+  server.
+- A TLS terminator or proxy in front, on the same machine or not, must set `Host` to the public host, should reject
+  requests for other hosts, and must add a forwarding header such as `X-Forwarded-For` (most do by default).
+  Requests that carry one are limited to the four paths above; the server never trusts the header's value.
+- A `private` repository is kept out of the files and its entry page, but `private` is not access control. The
+  API and the agent tools have no sign-in and are safe only because they answer the local machine alone.
+
 ## Git stays on your machine
 
 The CardOut skill runs where your code is: on your own machine. The skill reads git and commits to it there, and

@@ -40,7 +40,8 @@ shows both lines, ready to copy, for the address you opened it on.
 | **Identity**  | No sign-in. Every write tool takes `agent`, your agent name, recorded as the actor.                  |
 
 A request with any other `Host` or `Origin` is refused with `403 forbidden`, so a web page in your browser cannot
-reach the tools.
+reach the tools. In [public mode](modes.md#public-mode) the `--public-url` host is accepted too, but `/mcp`
+answers `404` to every client that is not on the same machine or that uses the public host.
 
 ## Tools
 

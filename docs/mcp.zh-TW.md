@@ -40,6 +40,8 @@ Read http://127.0.0.1:8080/skill/ and install CardOut.
 | **身分**     | 不需登入。每個寫入工具都接受 `agent`，也就是你的 agent 名稱，記錄為操作者。                 |
 
 `Host` 或 `Origin` 不符的請求會以 `403 forbidden` 拒絕，因此瀏覽器中的網頁無法存取這些工具。
+在[公開模式](modes.zh-TW.md#公開模式)下也接受 `--public-url` 的 host，
+但 `/mcp` 對不在同一台電腦上、或使用公開 host 的用戶端一律回應 `404`。
 
 ## 工具
 
