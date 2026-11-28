@@ -8,8 +8,11 @@ import (
 	"syscall"
 
 	"github.com/alecthomas/kong"
+	"github.com/joho/godotenv"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/gitsrc"
+	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/server"
 	"github.com/cmj0121/cardout/internal/store"
 	"github.com/cmj0121/cardout/internal/version"
@@ -27,6 +30,8 @@ type ServeCmd struct {
 	DB        string `name:"db" default:"cardout.db" help:"SQLite database file (created and migrated on start)."`
 	PublicURL string `name:"public-url" help:"Public origin for robots.txt, sitemaps and canonical links (e.g. https://cards.example.com); allows a non-loopback --listen where remote clients (and any request for that host) reach only robots.txt, sitemaps and /r/<hash>. No TLS built in; a proxy in front must set Host to the public host, should reject other Hosts and must add a forwarding header such as X-Forwarded-For (requests carrying one are limited to the same paths)."`
 	Demo      bool   `help:"Seed demo repositories and cards when the database is empty."`
+	DataDir   string `name:"data-dir" default:"cardout-data" help:"Directory for server data such as the git caches of non-GitHub repositories (created 0700)."`
+	Secret    string `env:"CARDOUT_SECRET" help:"Master secret (at least 32 bytes, e.g. openssl rand -hex 32) that encrypts stored GitHub tokens; also read from .env. Without it no token can be stored."`
 }
 
 func (c *ServeCmd) Run(logger zerolog.Logger) error {
@@ -38,9 +43,17 @@ func (c *ServeCmd) Run(logger zerolog.Logger) error {
 		}
 		opts = append(opts, server.WithPublicURL(u))
 	}
+	box, err := secret.New(c.Secret)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(c.DataDir, 0o700); err != nil {
+		return err
+	}
+	opts = append(opts, server.WithReader(gitsrc.New(c.DataDir, nil)))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	st, err := store.OpenSQLite(ctx, c.DB)
+	st, err := store.OpenSQLite(ctx, c.DB, store.WithSecret(box))
 	if err != nil {
 		return err
 	}
@@ -53,7 +66,7 @@ func (c *ServeCmd) Run(logger zerolog.Logger) error {
 	if err != nil {
 		return err
 	}
-	logger.Info().Str("db", abs).Int64("schema", schema).Msg("database ready")
+	logger.Info().Str("db", abs).Int64("schema", schema).Bool("tokens", box != nil).Msg("database ready")
 	if c.Demo {
 		seeded, err := st.SeedDemo(ctx)
 		if err != nil {
@@ -69,6 +82,7 @@ func (c *ServeCmd) Run(logger zerolog.Logger) error {
 }
 
 func main() {
+	_ = godotenv.Load()
 	var cli CLI
 	ctx := kong.Parse(&cli,
 		kong.Name("cardout"),

@@ -27,13 +27,14 @@ type stopKey struct{}
 
 type mcpTools struct {
 	st     store.Store
+	mc     *MergeChecker
 	logger zerolog.Logger
 }
 
 // newMCP returns the Streamable HTTP handler exposing the agent tools over st.
-func newMCP(st store.Store, logger zerolog.Logger) http.Handler {
+func newMCP(st store.Store, mc *MergeChecker, logger zerolog.Logger) http.Handler {
 	s := mcp.NewServer(&mcp.Implementation{Name: "cardout", Version: version.Version}, nil)
-	m := &mcpTools{st: st, logger: logger}
+	m := &mcpTools{st: st, mc: mc, logger: logger}
 	m.register(s)
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{
 		SessionTimeout:      30 * time.Minute,
@@ -131,12 +132,13 @@ type repoRegisterIn struct {
 type repoSyncIn struct {
 	Agent     string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
 	Repo      string `json:"repo" jsonschema:"repository hash"`
-	RulesYAML string `json:"rules_yaml" jsonschema:"full text of the repository's .cardout.yaml (at most 64 KiB)"`
+	RulesYAML string `json:"rules_yaml,omitempty" jsonschema:"full text of the repository's .cardout.yaml (at most 64 KiB); used only when the server cannot read the repository, and then required"`
 }
 
 type repoSyncOut struct {
-	Repo  store.Repo  `json:"repo"`
-	Rules store.Rules `json:"rules"`
+	Repo   store.Repo  `json:"repo"`
+	Rules  store.Rules `json:"rules"`
+	Source string      `json:"source" jsonschema:"remote when the server read the repository itself, agent when it used rules_yaml"`
 }
 
 type repoIn struct {
@@ -254,21 +256,47 @@ func holderTool(s *mcp.Server, m *mcpTools, name, desc string, fn func(context.C
 func (m *mcpTools) register(s *mcp.Server) {
 	st := m.st
 
-	addTool(s, m, "repo_register", "Register a repository on the board by its git URL; the server generates its hash.",
+	addTool(s, m, "repo_register", "Register a repository on the board by its git URL; the server generates its hash and reads its rules.",
 		func(ctx context.Context, in repoRegisterIn) (store.Repo, error) {
 			if _, err := agentActor(in.Agent); err != nil {
 				return store.Repo{}, err
 			}
-			return st.CreateRepo(ctx, store.NewRepo{URL: in.URL, Name: in.Name})
+			ctx, cancel := context.WithTimeout(ctx, checkTimeout)
+			defer cancel()
+			repo, err := st.CreateRepo(ctx, store.NewRepo{URL: in.URL, Name: in.Name})
+			if err != nil {
+				return store.Repo{}, err
+			}
+			repo, _, err = m.mc.refresh(ctx, repo.Hash)
+			return repo, err
 		})
-	addTool(s, m, "repo_sync", "Send the repository's .cardout.yaml so the board uses its rules; do this before working.",
+	addTool(s, m, "repo_sync", "Refresh the board's rules for a repository: the server re-reads .cardout.yaml, or uses rules_yaml when it cannot read the repository; do this before working.",
 		func(ctx context.Context, in repoSyncIn) (repoSyncOut, error) {
 			by, err := agentActor(in.Agent)
 			if err != nil {
 				return repoSyncOut{}, err
 			}
+			ctx, cancel := context.WithTimeout(ctx, checkTimeout)
+			defer cancel()
+			repo, err := findRepo(ctx, st, in.Repo)
+			if err != nil {
+				return repoSyncOut{}, err
+			}
+			if repo.URL != nil {
+				var read bool
+				if repo, read, err = m.mc.refresh(ctx, in.Repo); err != nil {
+					return repoSyncOut{}, err
+				}
+				if read {
+					rules, err := st.GetRules(ctx, in.Repo)
+					return repoSyncOut{Repo: repo, Rules: rules, Source: store.SourceRemote}, err
+				}
+			}
+			if in.RulesYAML == "" {
+				return repoSyncOut{}, invalid("rules_yaml is required: the server cannot read repository " + in.Repo)
+			}
 			repo, rules, err := st.SyncRules(ctx, in.Repo, []byte(in.RulesYAML), store.SourceAgent, by)
-			return repoSyncOut{Repo: repo, Rules: rules}, err
+			return repoSyncOut{Repo: repo, Rules: rules, Source: store.SourceAgent}, err
 		})
 	addTool(s, m, "repo_rules", "Read the rules the board applies to a repository.",
 		func(ctx context.Context, in repoIn) (store.Rules, error) {
