@@ -173,6 +173,34 @@ func (s *SQLite) ListRepos(ctx context.Context) ([]Repo, error) {
 	return out, rows.Err()
 }
 
+const publicReposSQL = "SELECT r.hash, r.name, r.next_id FROM repos r JOIN repo_rules rr ON rr.repo = r.hash WHERE json_extract(rr.rules, '$.visibility') = 'public'"
+
+func (s *SQLite) PublicRepos(ctx context.Context) ([]Repo, error) {
+	rows, err := s.db.QueryContext(ctx, publicReposSQL+" ORDER BY r.name, r.hash")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Repo{}
+	for rows.Next() {
+		var r Repo
+		if err := rows.Scan(&r.Hash, &r.Name, &r.NextID); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *SQLite) PublicRepo(ctx context.Context, hash string) (Repo, error) {
+	var r Repo
+	err := s.db.QueryRowContext(ctx, publicReposSQL+" AND r.hash = ?", hash).Scan(&r.Hash, &r.Name, &r.NextID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Repo{}, fail(NotFound, "repository %s not found", hash)
+	}
+	return r, err
+}
+
 func (s *SQLite) CreateRepo(ctx context.Context, in NewRepo) (Repo, error) {
 	hash := in.Hash
 	if hash == "" {

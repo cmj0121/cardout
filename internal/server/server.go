@@ -22,8 +22,9 @@ import (
 )
 
 var (
-	shutdownTimeout = 5 * time.Second
-	readTimeout     = 30 * time.Second // lifted for MCP SSE GET streams
+	shutdownTimeout  = 5 * time.Second
+	readTimeout      = 30 * time.Second // lifted for MCP SSE GET streams
+	gateWriteTimeout = 10 * time.Second // per request let through remoteGate
 )
 
 // Option configures New.
@@ -105,7 +106,12 @@ func Run(ctx context.Context, listen string, h http.Handler, logger zerolog.Logg
 			return err
 		}
 	}
-	guard, err := hostGuard(remoteGate(h, logger), ln.Addr().String(), o.publicURL, logger)
+	gate, err := remoteGate(h, o.publicURL, logger)
+	if err != nil {
+		ln.Close()
+		return err
+	}
+	guard, err := hostGuard(gate, ln.Addr().String(), o.publicURL, logger)
 	if err != nil {
 		ln.Close()
 		return err
@@ -219,12 +225,7 @@ func hostGuard(next http.Handler, listenAddr, publicURL string, logger zerolog.L
 		if err != nil {
 			return nil, err
 		}
-		host := strings.ToLower(u.Host)
-		forms := []string{host}
-		if def := map[string]string{"http": "80", "https": "443"}[u.Scheme]; u.Port() == def {
-			forms = append(forms, strings.TrimSuffix(host, ":"+def))
-		}
-		for _, h := range forms {
+		for _, h := range publicHosts(u) {
 			allowed[h] = true
 			origins[u.Scheme+"://"+h] = true
 		}
@@ -247,23 +248,66 @@ func hostGuard(next http.Handler, listenAddr, publicURL string, logger zerolog.L
 	}), nil
 }
 
-// remoteGate serves non-loopback clients only GET/HEAD of the SEO surface;
-// everything else gets a plain 404. RemoteAddr is the TCP peer: forwarding
+// publicHosts returns the lowercased Host forms of u: its host, with and
+// without the scheme's default port when it uses that port.
+func publicHosts(u *url.URL) []string {
+	host := strings.ToLower(u.Host)
+	def := map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	switch u.Port() {
+	case def:
+		return []string{host, strings.TrimSuffix(host, ":"+def)}
+	case "":
+		return []string{host, host + ":" + def}
+	}
+	return []string{host}
+}
+
+// remoteGate serves only GET/HEAD of the SEO surface to non-loopback peers and,
+// in public mode, to any request whose Host is publicURL's or that carries a
+// forwarding header (a same-host proxy makes every peer loopback); everything
+// else gets a plain 404. Requests it lets through get a
+// gateWriteTimeout write deadline. RemoteAddr is the TCP peer: forwarding
 // headers are not trusted, and an unparseable address counts as remote.
-func remoteGate(next http.Handler, logger zerolog.Logger) http.Handler {
+func remoteGate(next http.Handler, publicURL string, logger zerolog.Logger) (http.Handler, error) {
+	public := map[string]bool{}
+	if publicURL != "" {
+		u, err := url.Parse(publicURL)
+		if err != nil {
+			return nil, err
+		}
+		for _, h := range publicHosts(u) {
+			public[h] = true
+		}
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if isLoopbackPeer(r.RemoteAddr) || ((r.Method == http.MethodGet || r.Method == http.MethodHead) && isSEOPath(r.URL.Path)) {
+		if isLoopbackPeer(r.RemoteAddr) && !public[strings.ToLower(r.Host)] && (publicURL == "" || !forwarded(r)) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && isSEOPath(r.URL.Path) {
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(gateWriteTimeout))
 			next.ServeHTTP(w, r)
 			return
 		}
 		http.Error(w, "not found", http.StatusNotFound)
-		logger.Warn().
+		logger.Debug().
 			Str("method", r.Method).
 			Str("path", r.URL.Path).
+			Str("host", r.Host).
 			Str("remote", r.RemoteAddr).
 			Int("status", http.StatusNotFound).
 			Msg("remote request rejected")
-	})
+	}), nil
+}
+
+// forwarded reports whether r carries any forwarding header; values are never trusted.
+func forwarded(r *http.Request) bool {
+	for _, h := range []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded", "X-Real-Ip"} {
+		if _, ok := r.Header[h]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 func isLoopbackPeer(remoteAddr string) bool {
@@ -304,6 +348,7 @@ func logRequest(logger zerolog.Logger, r *http.Request, status int, start time.T
 	}
 	ev.Str("method", r.Method).
 		Str("path", r.URL.Path).
+		Str("remote", r.RemoteAddr).
 		Int("status", status).
 		Dur("latency", time.Since(start)).
 		Msg("request")

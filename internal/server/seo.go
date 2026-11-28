@@ -60,25 +60,6 @@ func findRepo(ctx context.Context, st store.Store, hash string) (store.Repo, err
 	return store.Repo{}, &store.Error{Code: store.NotFound, Message: "repository " + hash + " not found"}
 }
 
-// publicRepos returns the repos whose rules are public, in repo-list order.
-func publicRepos(ctx context.Context, st store.Store) ([]store.Repo, error) {
-	repos, err := st.ListRepos(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var out []store.Repo
-	for _, r := range repos {
-		rules, err := st.GetRules(ctx, r.Hash)
-		if err != nil {
-			return nil, err
-		}
-		if rules.Visibility == "public" {
-			out = append(out, r)
-		}
-	}
-	return out, nil
-}
-
 type urlset struct {
 	XMLName xml.Name `xml:"urlset"`
 	Xmlns   string   `xml:"xmlns,attr"`
@@ -133,7 +114,7 @@ func registerSEO(r *gin.Engine, logger zerolog.Logger, st store.Store, publicURL
 		c.Data(status, typ, body)
 	}
 	public := func(c *gin.Context) ([]store.Repo, bool) {
-		repos, err := publicRepos(c.Request.Context(), st)
+		repos, err := st.PublicRepos(c.Request.Context())
 		if err != nil {
 			internal(c, err)
 			return nil, false
@@ -187,42 +168,40 @@ func registerSEO(r *gin.Engine, logger zerolog.Logger, st store.Store, publicURL
 	})
 
 	r.Match(getHead, "/r/:hash", func(c *gin.Context) {
-		repos, ok := public(c)
-		if !ok {
-			return
-		}
 		hash := strings.ToUpper(c.Param("hash"))
-		for _, repo := range repos {
-			if repo.Hash != hash {
-				continue
-			}
-			if c.Param("hash") != hash {
-				c.Header("Cache-Control", "no-cache")
-				c.Redirect(http.StatusMovedPermanently, "/r/"+hash)
-				return
-			}
-			counts, err := st.Counts(c.Request.Context(), hash)
-			if err != nil {
-				internal(c, err)
-				return
-			}
-			data := struct {
-				Name, Canonical string
-				Total           int
-				Counts          []statusCount
-			}{Name: repo.Name, Canonical: origin(c) + "/r/" + hash}
-			for _, s := range store.Statuses {
-				data.Counts = append(data.Counts, statusCount{s, counts[s]})
-				data.Total += counts[s]
-			}
-			var b bytes.Buffer
-			if err := entryPage.Execute(&b, data); err != nil {
-				internal(c, err)
-				return
-			}
-			serve(c, http.StatusOK, htmlType, b.Bytes())
+		repo, err := st.PublicRepo(c.Request.Context(), hash)
+		if store.CodeOf(err) == store.NotFound {
+			serve(c, http.StatusNotFound, textType, []byte("not found"))
 			return
 		}
-		serve(c, http.StatusNotFound, textType, []byte("not found"))
+		if err != nil {
+			internal(c, err)
+			return
+		}
+		if c.Param("hash") != hash {
+			c.Header("Cache-Control", "no-cache")
+			c.Redirect(http.StatusMovedPermanently, "/r/"+hash)
+			return
+		}
+		counts, err := st.Counts(c.Request.Context(), hash)
+		if err != nil {
+			internal(c, err)
+			return
+		}
+		data := struct {
+			Name, Canonical string
+			Total           int
+			Counts          []statusCount
+		}{Name: repo.Name, Canonical: origin(c) + "/r/" + hash}
+		for _, s := range store.Statuses {
+			data.Counts = append(data.Counts, statusCount{s, counts[s]})
+			data.Total += counts[s]
+		}
+		var b bytes.Buffer
+		if err := entryPage.Execute(&b, data); err != nil {
+			internal(c, err)
+			return
+		}
+		serve(c, http.StatusOK, htmlType, b.Bytes())
 	})
 }

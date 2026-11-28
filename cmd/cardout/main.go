@@ -25,7 +25,7 @@ type CLI struct {
 type ServeCmd struct {
 	Listen    string `default:"127.0.0.1:8080" help:"Address to listen on; must be loopback unless --public-url is set."`
 	DB        string `name:"db" default:"cardout.db" help:"SQLite database file (created and migrated on start)."`
-	PublicURL string `name:"public-url" help:"Public origin for robots.txt, sitemaps and canonical links (e.g. https://cards.example.com); allows a non-loopback --listen where remote clients reach only robots.txt, sitemaps and /r/<hash>."`
+	PublicURL string `name:"public-url" help:"Public origin for robots.txt, sitemaps and canonical links (e.g. https://cards.example.com); allows a non-loopback --listen where remote clients (and any request for that host) reach only robots.txt, sitemaps and /r/<hash>. No TLS built in; a proxy in front must set Host to the public host, should reject other Hosts and must add a forwarding header such as X-Forwarded-For (requests carrying one are limited to the same paths)."`
 }
 
 func (c *ServeCmd) Run(logger zerolog.Logger) error {
