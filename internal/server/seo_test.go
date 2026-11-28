@@ -13,7 +13,6 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/store"
-	"github.com/cmj0121/cardout/web"
 )
 
 const repoC = "C0FFEE00"
@@ -27,7 +26,11 @@ func newSEO(t *testing.T, opts ...Option) *seoEnv {
 	t.Helper()
 	st := openStore(t)
 	ctx := context.Background()
-	for _, r := range []store.NewRepo{{Hash: repoA, Name: "cmj/cardout"}, {Hash: repoB, Name: "cmj/wisdom<b>"}, {Hash: repoC, Name: "cmj/secret"}} {
+	for _, r := range []store.NewRepo{
+		{URL: "https://example.invalid/cmj/cardout"},
+		{URL: "https://example.invalid/cmj/wisdom", Name: "cmj/wisdom<b>"},
+		{URL: "https://example.invalid/cmj/secret"},
+	} {
 		if _, err := st.CreateRepo(ctx, r); err != nil {
 			t.Fatal(err)
 		}
@@ -35,13 +38,13 @@ func newSEO(t *testing.T, opts ...Option) *seoEnv {
 	if _, err := st.CreateCard(ctx, store.NewCard{Repo: repoB, Type: "task", Subject: "one"}, actor); err != nil {
 		t.Fatal(err)
 	}
-	return &seoEnv{h: New(zerolog.Nop(), web.Assets(), st, opts...), st: st}
+	return &seoEnv{h: newTestServer(zerolog.Nop(), st, opts...), st: st}
 }
 
 func (e *seoEnv) visibility(t *testing.T, hash, v string) {
 	t.Helper()
 	text := "version: 1\nrepo:\n  hash: " + hash + "\nseo:\n  visibility: " + v + "\n"
-	if _, _, err := e.st.SyncRules(context.Background(), []byte(text), store.Actor{Kind: "agent", Name: "claude"}); err != nil {
+	if _, _, err := e.st.SyncRules(context.Background(), hash, []byte(text), store.SourceAgent, store.Actor{Kind: "agent", Name: "claude"}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -196,7 +199,7 @@ func TestParsePublicURL(t *testing.T) {
 func TestLegacyRulesReadPrivateViaRESTAndMCP(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cardout.db")
 	st := openStoreAt(t, path)
-	if _, err := st.CreateRepo(context.Background(), store.NewRepo{Hash: repoA, Name: "legacy"}); err != nil {
+	if _, err := st.CreateRepo(context.Background(), store.NewRepo{URL: "https://example.invalid/cmj/legacy", Name: "legacy"}); err != nil {
 		t.Fatal(err)
 	}
 	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)")
@@ -209,7 +212,7 @@ func TestLegacyRulesReadPrivateViaRESTAndMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	e := &apiEnv{h: New(zerolog.Nop(), web.Assets(), st), path: path}
+	e := &apiEnv{h: newTestServer(zerolog.Nop(), st), path: path}
 	if r := ok[store.Rules](t, e, "GET", "/api/v1/repos/"+repoA+"/rules", "", 200); r.Visibility != "private" || r.DefaultBranch != "trunk" {
 		t.Errorf("REST rules = %+v", r)
 	}

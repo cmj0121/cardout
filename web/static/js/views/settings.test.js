@@ -9,16 +9,19 @@ import {
   copyText,
   exportCards,
   exportedText,
+  hashNote,
   installLines,
   render,
   installSection,
   minutesText,
+  readError,
   registerSection,
   rulesRows,
   rulesSection,
   SEO_SNIPPET,
   seoLinks,
   seoSection,
+  sourceSection,
   statusRows,
   visibilityText,
 } from "./settings.js";
@@ -52,7 +55,9 @@ class FakeNode {
   set value(v) {
     this._value = v;
   }
-  focus() {}
+  focus() {
+    this.focused = true;
+  }
   get textContent() {
     return this.children.map((c) => c.textContent ?? c.text).join("");
   }
@@ -266,7 +271,9 @@ test("a chip toggle redraws the page but keeps the half-typed register form", as
   const { root, stop } = mount(createFakeApi({ repos: [demoRepo] }));
   await settle();
   const main = walk(root).find((n) => n.tag === "main");
-  const form = walk(root).find((n) => n.tag === "form");
+  const forms = walk(root).filter((n) => n.tag === "form");
+  assert.equal(forms.length, 2, "add-URL and register forms");
+  const form = forms.find((n) => walk(n).some((c) => c.attrs.name === "name"));
   const name = walk(form).find((n) => n.attrs.name === "name");
   name.value = "me/ha";
   form.listeners.input();
@@ -276,10 +283,8 @@ test("a chip toggle redraws the page but keeps the half-typed register form", as
     .listeners.click();
   await settle();
   const after = walk(root);
-  assert.equal(
-    after.find((n) => n.tag === "form"),
-    form,
-  );
+  const kept = after.filter((n) => n.tag === "form");
+  assert.ok(kept.length === 2 && kept.every((f, i) => f === forms[i]));
   assert.equal(name.value, "me/ha");
   assert.notEqual(
     after.find((n) => n.tag === "main"),
@@ -406,18 +411,210 @@ test("registerSection posts the repo and opens its setup", async () => {
     go: (hash) => went.push(hash),
   });
   assert.match(el.textContent, /Register a repository/);
+  assert.match(el.textContent, /by its git URL/);
   const nodes = walk(el);
-  nodes.find((n) => n.attrs.name === "name").value = "me/next";
-  nodes.find((n) => n.attrs.name === "hash").value = "ee11ff22";
+  assert.ok(!nodes.some((n) => n.attrs.name === "hash"));
+  nodes.find((n) => n.attrs.name === "url").value =
+    "git@github.com:me/next.git";
   await nodes
     .find((n) => n.tag === "form")
     .listeners.submit({ preventDefault() {} });
   assert.deepEqual(api.calls.at(-1), {
     method: "createRepo",
-    args: [{ name: "me/next", hash: "EE11FF22" }],
+    args: [{ url: "git@github.com:me/next.git" }],
   });
+  const created = (await api.listRepos()).at(-1);
+  assert.equal(created.name, "me/next");
   assert.deepEqual(toasts, [["Registered me/next"]]);
-  assert.deepEqual(went, ["#/repo/settings?repo=EE11FF22"]);
+  assert.deepEqual(went, [`#/repo/settings?repo=${created.hash}`]);
+});
+
+const GH = "https://github.com/me/demo";
+const read = (extra = {}) => ({
+  hash: "AB12CD34",
+  name: "me/demo",
+  nextId: 1,
+  url: GH,
+  hasToken: false,
+  defaultBranch: "main",
+  readStatus: "ok",
+  lastReadError: null,
+  lastReadAt: "2026-11-28T01:00:00Z",
+  rulesHash: "AB12CD34",
+  ...extra,
+});
+
+function sourceFixture(repo) {
+  const forms = {
+    source: new FakeNode("form"),
+    token: new FakeNode("form"),
+  };
+  forms.token.attrs.hidden = "";
+  const api = createFakeApi({ repos: [repo] });
+  const toasts = [];
+  const el = sourceSection(repo, {
+    api,
+    toast: (...a) => toasts.push(a),
+    forms,
+  });
+  const button = (text) =>
+    walk(el).find((n) => n.tag === "button" && n.textContent === text);
+  return { el, forms, api, toasts, button };
+}
+
+test("sourceSection shows the URL, default branch and read status", () => {
+  const { el } = sourceFixture(read());
+  const nodes = walk(el);
+  assert.match(el.textContent, /^Source/);
+  const link = nodes.find((n) => n.tag === "a");
+  assert.deepEqual(link.attrs, { href: GH, target: "_blank", rel: "noopener" });
+  assert.match(el.textContent, /Default branch/);
+  assert.equal(
+    nodes.find((n) => n.className === "read-badge read-ok").textContent,
+    "Read",
+  );
+  assert.ok(nodes.some((n) => n.tag === "time"));
+  assert.ok(!nodes.some((n) => n.className === "read-error"));
+});
+
+test("an unreadable repo shows its badge and the last error", () => {
+  const { el } = sourceFixture(
+    read({ readStatus: "unreadable", lastReadError: "auth: bad credentials" }),
+  );
+  const nodes = walk(el);
+  assert.equal(
+    nodes.find((n) => n.className === "read-badge read-alarm").textContent,
+    "Unreadable",
+  );
+  assert.equal(
+    nodes.find((n) => n.className === "read-error").textContent,
+    "Auth: bad credentials. Rules and merge checks stay on the last good read until it can.",
+  );
+});
+
+test("a GitHub token shows only as set or not set, with replace and remove", async () => {
+  const unset = sourceFixture(read());
+  assert.match(unset.el.textContent, /Access tokenNot set/);
+  assert.equal(unset.button("Remove"), undefined);
+  unset.button("Add token").listeners.click();
+  assert.ok(!("hidden" in unset.forms.token.attrs));
+
+  const set = sourceFixture(read({ hasToken: true }));
+  assert.match(set.el.textContent, /Access tokenSet/);
+  assert.ok(set.button("Replace"));
+  assert.ok(!set.el.textContent.includes("ghp_"));
+});
+
+test("Remove asks in place first; Keep it backs out without a request", async () => {
+  const set = sourceFixture(read({ hasToken: true }));
+  set.button("Remove").listeners.click();
+  assert.match(set.el.textContent, /Remove the token\?/);
+  assert.ok(set.button("Keep it").focused);
+  set.button("Keep it").listeners.click();
+  assert.deepEqual(set.api.calls, []);
+  assert.match(set.el.textContent, /Access tokenSet/);
+  assert.ok(set.button("Remove").focused);
+
+  set.button("Remove").listeners.click();
+  const remove = set.button("Remove token");
+  const pending = remove.listeners.click();
+  assert.equal(remove.disabled, true);
+  assert.equal(set.button("Keep it").disabled, true);
+  await pending;
+  assert.deepEqual(set.api.calls, [
+    { method: "updateRepo", args: ["AB12CD34", { token: null }] },
+  ]);
+  assert.equal((await set.api.listRepos())[0].hasToken, false);
+  assert.deepEqual(set.toasts, [["Removed the access token"]]);
+});
+
+test("readError falls back to a plain sentence when the server gave none", () => {
+  assert.equal(
+    readError(read({ lastReadError: "repository unreadable: network." })),
+    "Repository unreadable: network",
+  );
+  assert.equal(
+    readError(read({ lastReadError: null })),
+    "The server could not read the repository",
+  );
+});
+
+test("a non-GitHub repo has no token row", () => {
+  const { el, forms } = sourceFixture(
+    read({ url: "https://gitlab.com/me/demo" }),
+  );
+  assert.doesNotMatch(el.textContent, /Access token/);
+  assert.ok(!walk(el).includes(forms.token));
+});
+
+test("a legacy repo without a URL is prompted to add one", () => {
+  const { el, forms } = sourceFixture(
+    read({ url: null, readStatus: "no_url", defaultBranch: null }),
+  );
+  assert.match(el.textContent, /^Add repository URL/);
+  assert.match(el.textContent, /cannot read its \.cardout\.yaml/);
+  assert.ok(walk(el).includes(forms.source));
+});
+
+test("hashNote appears when .cardout.yaml does not carry the server hash", () => {
+  assert.equal(hashNote(read()), null);
+  assert.equal(
+    hashNote(read({ readStatus: "unknown", rulesHash: null })),
+    null,
+  );
+  assert.match(
+    hashNote(read({ rulesHash: null })).textContent,
+    /^\.cardout\.yaml has no repo\.hash yet\. The agent writes repo\.hash: AB12CD34 to it on its next work branch/,
+  );
+  assert.match(
+    hashNote(read({ rulesHash: "0BADF00D" })).textContent,
+    /still has repo\.hash: 0BADF00D\. The agent writes repo\.hash: AB12CD34/,
+  );
+});
+
+test("rulesSection offers Refresh rules for a repo with a URL", () => {
+  const refreshed = [];
+  const el = rulesSection(DEFAULT_RULES, "AB12CD34", {
+    repo: read({ rulesHash: null }),
+    onRefresh: (b) => refreshed.push(b),
+  });
+  assert.match(el.textContent, /The server reads it on register/);
+  assert.match(el.textContent, /Last read/);
+  assert.match(el.textContent, /has no repo\.hash yet/);
+  const button = walk(el).find(
+    (n) => n.tag === "button" && n.textContent === "Refresh rules",
+  );
+  button.listeners.click({ currentTarget: button });
+  assert.deepEqual(refreshed, [button]);
+
+  const legacy = rulesSection(DEFAULT_RULES, "AB12CD34", {
+    repo: read({ url: null, readStatus: "no_url" }),
+  });
+  assert.ok(!walk(legacy).some((n) => n.tag === "button"));
+});
+
+test("Refresh rules re-reads the repo and toasts how it went", async () => {
+  const api = createFakeApi({
+    repos: [{ hash: "AB12CD34", name: "me/demo", url: GH }],
+    unreadable: { [GH]: "repository unreadable: not_found" },
+  });
+  const { root, toasts, stop } = mount(api);
+  await settle();
+  const button = walk(root).find(
+    (n) => n.tag === "button" && n.textContent === "Refresh rules",
+  );
+  await button.listeners.click({ currentTarget: button });
+  assert.deepEqual(
+    api.calls.filter((c) => c.method === "refreshRepo"),
+    [{ method: "refreshRepo", args: ["AB12CD34"] }],
+  );
+  assert.deepEqual(toasts.at(-1), [
+    "Repository unreadable: not_found",
+    "error",
+  ]);
+  await settle();
+  assert.match(root.textContent, /Unreadable/);
+  stop();
 });
 
 test("render shows the synced rules, the register form and exports every server card", async () => {

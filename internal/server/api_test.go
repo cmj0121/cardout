@@ -3,9 +3,12 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -18,7 +21,6 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/store"
-	"github.com/cmj0121/cardout/web"
 )
 
 const (
@@ -28,14 +30,23 @@ const (
 
 func ka(id int) string { return "CO-" + repoA + "-" + strconv.Itoa(id) }
 
-func openStoreAt(t *testing.T, path string) store.Store {
+func openStoreAt(t *testing.T, path string, opts ...store.Option) store.Store {
 	t.Helper()
-	st, err := store.OpenSQLite(context.Background(), path)
+	st, err := store.OpenSQLite(context.Background(), path, append([]store.Option{store.WithRand(testHashes())}, opts...)...)
 	if err != nil {
 		t.Fatalf("OpenSQLite: %v", err)
 	}
 	t.Cleanup(func() { st.Close() })
 	return st
+}
+
+// testHashes makes a store generate repoA, repoB and repoC for its first three repos, then random hashes.
+func testHashes() io.Reader {
+	b, err := hex.DecodeString(repoA + repoB + repoC)
+	if err != nil {
+		panic(err)
+	}
+	return io.MultiReader(bytes.NewReader(b), rand.Reader)
 }
 
 func openStore(t *testing.T) store.Store {
@@ -46,12 +57,14 @@ func openStore(t *testing.T) store.Store {
 type apiEnv struct {
 	h    http.Handler
 	path string
+	rd   *fakeReader
 }
 
-func newAPI(t *testing.T) *apiEnv {
+func newAPI(t *testing.T, opts ...store.Option) *apiEnv {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "cardout.db")
-	return &apiEnv{h: New(zerolog.Nop(), web.Assets(), openStoreAt(t, path)), path: path}
+	rd := newFakeReader()
+	return &apiEnv{h: newTestServer(zerolog.Nop(), openStoreAt(t, path, opts...), WithReader(rd)), path: path, rd: rd}
 }
 
 func (e *apiEnv) do(t *testing.T, method, path, body string) *httptest.ResponseRecorder {
@@ -78,12 +91,13 @@ func ok[T any](t *testing.T, e *apiEnv, method, path, body string, want int) T {
 }
 
 var statusOf = map[string]int{
-	"invalid":    http.StatusBadRequest,
-	"cross_repo": http.StatusBadRequest,
-	"not_found":  http.StatusNotFound,
-	"forbidden":  http.StatusConflict,
-	"conflict":   http.StatusConflict,
-	"internal":   http.StatusInternalServerError,
+	"invalid":     http.StatusBadRequest,
+	"cross_repo":  http.StatusBadRequest,
+	"not_found":   http.StatusNotFound,
+	"forbidden":   http.StatusConflict,
+	"conflict":    http.StatusConflict,
+	"unavailable": http.StatusBadGateway,
+	"internal":    http.StatusInternalServerError,
 }
 
 // assertError checks the D3 error shape and status for code and returns the message.
@@ -120,8 +134,8 @@ func (e *apiEnv) setStatus(t *testing.T, key, status string) {
 
 func (e *apiEnv) seed(t *testing.T) {
 	t.Helper()
-	ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"hash":"`+repoA+`","name":"cmj/cardout"}`, 201)
-	ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"hash":"`+repoB+`","name":"cmj/wisdom"}`, 201)
+	ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"url":"https://example.invalid/cmj/cardout"}`, 201)
+	ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"url":"https://example.invalid/cmj/wisdom"}`, 201)
 	ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"epic","subject":"Epic"}`, 201)
 	ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards",
 		`{"type":"task","subject":"Task","summary":"s","ac":["a"],"parent":"`+ka(1)+`"}`, 201)
@@ -143,11 +157,12 @@ func TestReposAPI(t *testing.T) {
 		t.Fatalf("empty list = %d %s, want 200 []", rec.Code, rec.Body.String())
 	}
 
-	r := ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"hash":"`+repoA+`","name":" cmj/cardout "}`, 201)
-	if r != (store.Repo{Hash: repoA, Name: "cmj/cardout", NextID: 1}) {
+	r := ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"url":"git@github.com:CMJ/CardOut.git","name":" cardout "}`, 201)
+	if r.Hash != repoA || r.Name != "cardout" || r.NextID != 1 || r.URL == nil || *r.URL != "https://github.com/cmj/cardout" || r.HasToken || r.ReadStatus != "ok" ||
+		r.DefaultBranch == nil || *r.DefaultBranch != "main" {
 		t.Errorf("created = %+v", r)
 	}
-	gen := ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"name":"gen"}`, 201)
+	gen := ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"url":"https://example.invalid/cmj/gen"}`, 201)
 	if !regexp.MustCompile(`^[0-9A-F]{8}$`).MatchString(gen.Hash) {
 		t.Errorf("generated hash = %q", gen.Hash)
 	}
@@ -156,9 +171,11 @@ func TestReposAPI(t *testing.T) {
 	}
 
 	tests := []struct{ name, body, code string }{
-		{"duplicate hash", `{"hash":"` + repoA + `","name":"x"}`, "conflict"},
-		{"bad hash", `{"hash":"nope","name":"x"}`, "invalid"},
-		{"blank name", `{"name":"  "}`, "invalid"},
+		{"duplicate url", `{"url":"https://github.com/cmj/cardout/"}`, "conflict"},
+		{"hash given", `{"hash":"` + repoC + `","url":"https://example.invalid/x/y"}`, "invalid"},
+		{"missing url", `{"name":"x"}`, "invalid"},
+		{"local path", `{"url":"/tmp/repo"}`, "invalid"},
+		{"token without secret", `{"url":"https://github.com/x/y","token":"t"}`, "invalid"},
 		{"malformed json", `{"name":`, "invalid"},
 		{"unknown field", `{"name":"x","extra":1}`, "invalid"},
 		{"wrong case field", `{"NAME":"x"}`, "invalid"},
@@ -367,7 +384,7 @@ func (brokenStore) ListRepos(context.Context) ([]store.Repo, error) {
 
 func TestInternalErrorHidden(t *testing.T) {
 	var buf bytes.Buffer
-	h := New(zerolog.New(&buf), web.Assets(), brokenStore{})
+	h := newTestServer(zerolog.New(&buf), brokenStore{})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/repos", nil))
 	if msg := assertError(t, rec, "internal"); msg != "internal error" {

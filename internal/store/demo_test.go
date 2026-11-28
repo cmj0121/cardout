@@ -31,7 +31,10 @@ func TestSeedDemoEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantRepos := []Repo{{Hash: repoA, Name: "cmj/cardout", NextID: 12}, {Hash: repoB, Name: "cmj/wisdom", NextID: 7}}
+	wantRepos := []Repo{
+		{Hash: repoA, Name: "cmj/cardout", NextID: 12, URL: new("https://example.invalid/cmj/cardout"), ReadStatus: ReadUnknown},
+		{Hash: repoB, Name: "cmj/wisdom", NextID: 7, URL: new("https://example.invalid/cmj/wisdom"), ReadStatus: ReadUnknown},
+	}
 	if !reflect.DeepEqual(repos, wantRepos) {
 		t.Fatalf("ListRepos = %+v, want %+v", repos, wantRepos)
 	}
@@ -121,9 +124,7 @@ func TestSeedDemoEmpty(t *testing.T) {
 func TestSeedDemoNotEmpty(t *testing.T) {
 	ctx := context.Background()
 	s := open(t)
-	if _, err := s.CreateRepo(ctx, NewRepo{Hash: "0000ABCD", Name: "mine"}); err != nil {
-		t.Fatal(err)
-	}
+	addRepo(t, s, "0000ABCD", "mine")
 	seeded, err := s.SeedDemo(ctx)
 	if err != nil || seeded {
 		t.Fatalf("SeedDemo = %v, %v; want false, nil", seeded, err)

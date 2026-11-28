@@ -110,7 +110,7 @@ func TestSkillCoversWorkflow(t *testing.T) {
 	for _, tool := range []string{
 		"repo_register", "repo_sync", "repo_rules", "card_list", "card_get", "card_tree",
 		"card_file", "card_file_tree", "card_pick", "card_release", "card_renew", "card_status",
-		"card_comment", "card_fail", "card_pass", "card_block", "card_close", "merge_due", "merge_report",
+		"card_comment", "card_fail", "card_pass", "card_block", "card_close", "card_link",
 	} {
 		if !strings.Contains(text, "mcp__cardout__"+tool) {
 			t.Errorf("skill never names mcp__cardout__%s", tool)
@@ -118,5 +118,19 @@ func TestSkillCoversWorkflow(t *testing.T) {
 	}
 	if !strings.Contains(text, "<trailer>: CO-<REPO-HASH>-<ID>") {
 		t.Error("skill does not give the commit trailer")
+	}
+	// The server finds the repository by its URL, keeps the hash, and runs the merge check itself.
+	for _, want := range []string{
+		"git remote get-url origin", "rulesHash", "readStatus", "source",
+		"never send `rules_yaml` for a hash taken from the file alone", "through its pull request",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("skill never mentions %q", want)
+		}
+	}
+	for _, gone := range []string{"merge_due", "merge_report", "merge-check.md", "git log origin/"} {
+		if strings.Contains(text, gone) {
+			t.Errorf("skill still mentions %q", gone)
+		}
 	}
 }

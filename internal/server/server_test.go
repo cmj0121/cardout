@@ -17,12 +17,11 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/version"
-	"github.com/cmj0121/cardout/web"
 )
 
 func serve(t *testing.T, path string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
-	return serveWith(t, zerolog.Nop(), New(zerolog.Nop(), web.Assets(), openStore(t)), path, headers)
+	return serveWith(t, zerolog.Nop(), newTestServer(zerolog.Nop(), openStore(t)), path, headers)
 }
 
 func serveWith(t *testing.T, logger zerolog.Logger, next http.Handler, path string, headers map[string]string) *httptest.ResponseRecorder {
@@ -437,7 +436,7 @@ func TestRunPublicMode(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	h := New(zerolog.Nop(), web.Assets(), openStore(t))
+	h := newTestServer(zerolog.Nop(), openStore(t))
 	go func() {
 		done <- Run(ctx, "0.0.0.0:0", h, zerolog.New(sink), WithPublicURL("https://cards.example.com"))
 	}()
@@ -601,7 +600,7 @@ func logLines(t *testing.T, buf *bytes.Buffer) []logLine {
 }
 
 func panicky(t *testing.T, logger zerolog.Logger) http.Handler {
-	h := New(logger, web.Assets(), openStore(t))
+	h := newTestServer(logger, openStore(t))
 	h.(*gin.Engine).GET("/api/panic", func(*gin.Context) { panic("boom") })
 	return h
 }

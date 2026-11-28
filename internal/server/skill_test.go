@@ -8,12 +8,10 @@ import (
 	"testing"
 
 	"github.com/rs/zerolog"
-
-	"github.com/cmj0121/cardout/web"
 )
 
 func TestSkillIndexUsesRequestHost(t *testing.T) {
-	h := New(zerolog.Nop(), web.Assets(), openStore(t))
+	h := newTestServer(zerolog.Nop(), openStore(t))
 	rec := serveWith(t, zerolog.Nop(), h, "/skill/", map[string]string{"Host": "localhost:8080"})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
@@ -36,12 +34,12 @@ func TestSkillIndexUsesRequestHost(t *testing.T) {
 var skillURL = regexp.MustCompile(`http://127\.0\.0\.1:8080(/skill/cardout/\S+)`)
 
 func TestSkillServesEveryListedFile(t *testing.T) {
-	h := New(zerolog.Nop(), web.Assets(), openStore(t))
+	h := newTestServer(zerolog.Nop(), openStore(t))
 	index := serveWith(t, zerolog.Nop(), h, "/skill/", nil).Body.String()
 
 	paths := skillURL.FindAllStringSubmatch(index, -1)
-	if len(paths) < 5 {
-		t.Fatalf("index lists %d files, want SKILL.md and 4 references:\n%s", len(paths), index)
+	if len(paths) < 4 {
+		t.Fatalf("index lists %d files, want SKILL.md and 3 references:\n%s", len(paths), index)
 	}
 	for _, m := range paths {
 		rec := serveWith(t, zerolog.Nop(), h, m[1], nil)
