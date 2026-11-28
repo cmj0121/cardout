@@ -135,6 +135,12 @@ type repoSyncIn struct {
 	RulesYAML string `json:"rules_yaml,omitempty" jsonschema:"full text of the repository's .cardout.yaml (at most 64 KiB); used only when the server cannot read the repository, and then required"`
 }
 
+// repoRulesOut is the rules in force, flattened, plus the repository as the board stored it.
+type repoRulesOut struct {
+	store.Rules
+	Repo store.Repo `json:"repo"`
+}
+
 type repoSyncOut struct {
 	Repo   store.Repo  `json:"repo"`
 	Rules  store.Rules `json:"rules"`
@@ -286,9 +292,14 @@ func (m *mcpTools) register(s *mcp.Server) {
 			repo, rules, err := st.SyncRules(ctx, in.Repo, []byte(in.RulesYAML), store.SourceAgent, by)
 			return repoSyncOut{Repo: repo, Rules: rules, Source: store.SourceAgent}, err
 		})
-	addTool(s, m, "repo_rules", "Read the rules the board applies to a repository.",
-		func(ctx context.Context, in repoIn) (store.Rules, error) {
-			return st.GetRules(ctx, in.Repo)
+	addTool(s, m, "repo_rules", "Read the rules the board applies to a repository, and the repository as the board stored it (URL, read status, rulesHash); it does not read the repository.",
+		func(ctx context.Context, in repoIn) (repoRulesOut, error) {
+			repo, err := findRepo(ctx, st, in.Repo)
+			if err != nil {
+				return repoRulesOut{}, err
+			}
+			rules, err := st.GetRules(ctx, in.Repo)
+			return repoRulesOut{Rules: rules, Repo: repo}, err
 		})
 
 	addTool(s, m, "card_list", "List a repository's cards in rank order; filter by status, type or parent.",

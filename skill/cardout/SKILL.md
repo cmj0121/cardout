@@ -3,21 +3,28 @@ name: cardout
 description: >-
   Work with a CardOut board through the cardout MCP server. Use when the user wants to turn a discussion into
   cards (one card or an epic/story/task tree with acceptance criteria), work the CardOut backlog or a focused
-  card, story or epic, set a repository up for CardOut, or check which cards have merged.
+  card, story or epic, set a repository up for CardOut, or see where cards stand.
 ---
 
 # CardOut
 
 CardOut tracks work as cards keyed `CO-<REPO-HASH>-<ID>`. The `mcp__cardout__*` tools give access to the board;
-this skill is the workflow, and the only part that reads git. The server never sees your code.
+this skill is the workflow. The server knows each repository by its git URL: it generates the repository hash,
+reads `.cardout.yaml` from the default branch itself, and runs the merge check that marks cards `merged`.
 
 ## Every run
 
-1. **Rules.** Read `.cardout.yaml` from the latest default branch and send its text to
-   `mcp__cardout__repo_sync`. The returned rules (trailer, verify commands, retries, handle time, merge check)
-   are the ones in force. No file yet: set the repository up first. See [rules](references/rules.md).
-2. **Merge check.** Report cards whose commit has landed. See [merge check](references/merge-check.md).
-3. Then do what the user asked: file cards, or work cards.
+1. **Repository.** Identify it by `git remote get-url origin`, never by the hash in a file alone: a file's hash is
+   used only when `mcp__cardout__repo_rules` shows the board's repository under it has the same URL (a repository
+   with no URL: stop and ask the user to add it on the board, never register a duplicate); otherwise register the
+   URL with `mcp__cardout__repo_register` (`agent`, `url`), and on a `conflict` use the hash the error names. Never
+   make up a hash. See [rules](references/rules.md#find-the-repository).
+2. **Rules.** `mcp__cardout__repo_sync` (`agent`, `repo`) makes the server re-read `.cardout.yaml`. Send
+   `rules_yaml` only when the server cannot read the repository. The returned rules (trailer, verify commands,
+   retries, handle time, merge check) are the ones in force.
+3. **Hash.** When `repo.rulesHash` is not `repo.hash`, the file needs the server's hash: it is written and committed
+   on the work branch, never pushed to the default branch. See [rules](references/rules.md#keep-the-hash-in-the-file).
+4. Then do what the user asked: file cards, or work cards.
 
 Choose one agent name for the run (for example `claude-<short random id>`) and pass it as `agent` to every write
 tool. The server records it as the holder of the cards you pick.
@@ -47,8 +54,9 @@ never work a card in your own context.
 
 Skip cards that are `blocked`, `merged`, `closed` or already picked. Take them one at a time, re-reading the order
 before each, so a change on the board applies at once. For each card, start a sub-agent with the brief in
-[working a card](references/working-a-card.md), the card key, the repository hash, the rules and your agent
-name, then read back its one-line outcome before the next card.
+[working a card](references/working-a-card.md), the card key, the repository hash, the rules, your agent name
+and whether `.cardout.yaml` still needs the server's hash, then read back its one-line outcome before the next card.
+Once one card's branch carries the hash commit, the next cards no longer need it.
 
 The sub-agent takes the card through pick (`mcp__cardout__card_pick`), plan, build, verify, pass and land, with a
 comment at every move. When it cannot go on without a human it blocks the card (`mcp__cardout__card_block`), and
@@ -60,6 +68,9 @@ when the card is no longer needed it closes it with the reason (`mcp__cardout__c
 - **Never take a picked card.** A `conflict` on pick means someone holds it: skip it.
 - **Comment every move.** Every status change carries a comment: what was done, what comes next.
 - **Block instead of guess.** A decision or access you lack goes to a human with `mcp__cardout__card_block`.
-- **Land with the key.** The commit carries the trailer `<trailer>: CO-<REPO-HASH>-<ID>` (`Cardout` by default).
+- **Land with the key.** The commit carries the trailer `<trailer>: CO-<REPO-HASH>-<ID>` (`Cardout` by default),
+  with the server's hash from the first commit, even before `.cardout.yaml` carries it.
+- **Verify before it lands.** Move a card to `verifying` before its final pull request merges. The server's merge
+  check counts only commits that land after that move; it marks the card `merged`, so never check merges yourself.
 
 Statuses, holder rules and which tool moves what: [lifecycle](references/lifecycle.md).

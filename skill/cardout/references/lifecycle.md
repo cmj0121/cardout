@@ -7,7 +7,9 @@ initial ──> planning ──> processing ──> verifying ──> merged
 ```
 
 Off the main flow: `blocked` (needs a human; an agent can enter it but never leave it) and `closed` (final, ends the
-card unmerged). `merged` is final too, and comes only from git through the merge check.
+card unmerged). `merged` is final too, and comes only from git: the server's merge check reads the default branch
+and marks a passed card `merged` once a commit with its key lands after the card moved to `verifying`. No tool sets
+it.
 
 ## Epics and stories
 
@@ -35,16 +37,29 @@ returns `forbidden`. A human may close an epic or story, after which nothing can
 | `mcp__cardout__card_comment` | holder    | Leave a work note. Renews the pick.                                    |
 | `mcp__cardout__card_renew`   | holder    | Renew the pick without a move or comment.                              |
 | `mcp__cardout__card_fail`    | holder    | Verification failed: back to `processing`; `blocked` at `maxRetries`.  |
-| `mcp__cardout__card_pass`    | holder    | Verification passed. Stays `verifying`; starts the merge check clock.  |
+| `mcp__cardout__card_pass`    | holder    | Verification passed. Stays `verifying`; the server's merge check runs. |
 | `mcp__cardout__card_block`   | holder    | Hand the card to a human with what it needs. Clears the pick.          |
 | `mcp__cardout__card_close`   | holder    | End a card that is no longer needed, saying why. Clears the pick.      |
 | `mcp__cardout__card_release` | holder    | Let go of the card, with an optional note. Status unchanged.           |
-| `mcp__cardout__merge_report` | any agent | Mark landed cards `merged`; count a check for passed cards not landed. |
+| `mcp__cardout__card_link`    | holder    | Record the card's branch and pull request.                             |
 
 Reading needs no holder: `mcp__cardout__card_list` (`repo`, `status?`, `type?`, `parent?`, in board order),
 `mcp__cardout__card_get` (`key`, with activity and comments), `mcp__cardout__card_tree` (`key`).
 
 There is no tool to reorder, unblock or edit a card: those are for humans on the board.
+
+## Merge check
+
+The server runs it; no agent reports merges.
+
+- When a card moves to `verifying`, the server records the default branch's head. Only commits that reach the
+  default branch after that point count for the card, so earlier pull requests for the same card do not.
+- After `card_pass`, the server reads the default branch every `mergeIntervalMinutes` for a commit carrying
+  `<trailer>: CO-<REPO-HASH>-<ID>`. Found: the card is `merged`. Not found after `mergeLimit` checks: `blocked`.
+- A pull request that merges before the card reaches `verifying` is missed, and the card ends up `blocked`. Move to
+  `verifying` first, then merge.
+- When the server cannot read the repository (`repo.readStatus` is `unreadable`), no check is counted and the card
+  waits; the board shows the repository as unreadable.
 
 ## Errors
 
@@ -55,5 +70,5 @@ A tool error reads `<code>: <message>`:
 | `invalid`    | A bad input or a move the lifecycle does not allow.      | Fix the call; do not retry blindly.  |
 | `not_found`  | No such repository or card.                              | Check the key and repository hash.   |
 | `forbidden`  | Not the holder, an epic/story, or under a closed parent. | Re-read the card; stop if not yours. |
-| `conflict`   | Someone else holds the card.                             | Skip it.                             |
+| `conflict`   | Someone holds the card, or the repository URL exists.    | Skip the card; use the named repo.   |
 | `cross_repo` | A parent from another repository.                        | Use a parent in the same repository. |
