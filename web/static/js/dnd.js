@@ -1,6 +1,7 @@
 // Reorder the [data-key] items of one list: native drag-and-drop, Alt+↑/↓ on a
 // focused item, and [data-move="up"|"down"] buttons inside an item.
 // onMove(key, {before}|{after}, button) — button is the [data-move] clicked, else null.
+// Drags never leave their list, so a card cannot change status this way.
 
 // Target for moving `key` one place up (-1) or down (+1); null at either end.
 export function stepTarget(keys, key, dir) {

@@ -1,6 +1,14 @@
 import { clear, h, icon } from "../dom.js";
 import { canClose, unblockTargets } from "../rules.js";
-import { LABELS, boardHash, pickLabel, pickTip, typeMark } from "./board.js";
+import {
+  LABELS,
+  activePick,
+  boardHash,
+  expiryTimer,
+  pickLabel,
+  pickTip,
+  typeMark,
+} from "./board.js";
 import { openCreate, sentence } from "./create.js";
 
 const VERBS = {
@@ -30,7 +38,7 @@ export function safeHref(url) {
 export const moveLabel = (to) => `Move to ${LABELS[to].toLowerCase()}`;
 
 // One action: a required text box, optional controls, a submit button.
-// focusAfter(name) runs before the store call: the redraw it triggers restores focus.
+// focusAfter(name) runs before the API call: the redraw it triggers restores focus.
 function actionForm({
   name,
   title,
@@ -40,6 +48,7 @@ function actionForm({
   controls,
   run,
   focusAfter,
+  toast,
 }) {
   const id = `action-${name}`;
   const error = h("p", { class: "form-error", role: "alert" });
@@ -66,6 +75,7 @@ function actionForm({
         } catch (err) {
           focusAfter(null);
           error.textContent = sentence(err.message);
+          toast(sentence(err.message), "error");
           form.querySelector("textarea").focus();
         } finally {
           submit.disabled = false;
@@ -142,23 +152,24 @@ function fields(card) {
 }
 
 function miniCard(card) {
+  const pick = activePick(card);
   return h(
     "div",
-    { class: `mini-card status-${card.status}${card.pick ? " picked" : ""}` },
+    { class: `mini-card status-${card.status}${pick ? " picked" : ""}` },
     h("span", { class: "card-key" }, card.key),
     h("a", { class: "card-subject", href: `#/card/${card.key}` }, card.subject),
     h(
       "span",
       { class: "card-foot" },
       typeMark(card.type),
-      card.pick &&
+      pick &&
         h(
           "span",
           {
             class: "pick-mark",
             role: "img",
-            "aria-label": pickTip(card.pick),
-            title: pickTip(card.pick),
+            "aria-label": pickTip(pick),
+            title: pickTip(pick),
           },
           icon("picked"),
         ),
@@ -213,19 +224,20 @@ function section(title, ...body) {
   );
 }
 
-function actions(card, { store, toast, actor, focusAfter }) {
+function actions(card, { api, toast, actor, focusAfter }) {
   const forms = [];
 
   forms.push(
     actionForm({
       name: "comment",
       focusAfter,
+      toast,
       title: "Review",
       label: "Comment",
       button: "Add comment",
       primary: true,
       run: async (data) => {
-        await store.comment(card.key, data.get("text"), actor);
+        await api.comment(card.key, data.get("text"), actor);
         toast("Comment added");
       },
     }).form,
@@ -241,6 +253,7 @@ function actions(card, { store, toast, actor, focusAfter }) {
     const { form, submit } = actionForm({
       name: "unblock",
       focusAfter,
+      toast,
       title: "Unblock",
       label: "Reason",
       button: moveLabel(targets[0]),
@@ -252,7 +265,7 @@ function actions(card, { store, toast, actor, focusAfter }) {
       ),
       run: async (data) => {
         const to = data.get("to");
-        await store.unblock(card.key, to, data.get("text"), actor);
+        await api.unblock(card.key, to, data.get("text"), actor);
         toast(`Card moved to ${LABELS[to].toLowerCase()}`);
       },
     });
@@ -267,11 +280,12 @@ function actions(card, { store, toast, actor, focusAfter }) {
       actionForm({
         name: "close",
         focusAfter,
+        toast,
         title: "Close",
         label: "Reason",
         button: "Close card",
         run: async (data) => {
-          await store.close(card.key, data.get("text"), actor);
+          await api.close(card.key, data.get("text"), actor);
           toast("Card closed");
         },
       }).form,
@@ -312,11 +326,7 @@ function notFound(key, close) {
       },
       "Card not found",
     ),
-    h(
-      "p",
-      { class: "empty" },
-      `There is no card ${key}. It may belong to demo data that was reset.`,
-    ),
+    h("p", { class: "empty" }, `There is no card ${key} on this server.`),
     h(
       "p",
       {},
@@ -329,8 +339,34 @@ function notFound(key, close) {
   );
 }
 
+function loadFailed(err, retry) {
+  return h(
+    "div",
+    { class: "modal-missing" },
+    h(
+      "h2",
+      {
+        class: "modal-title card-title",
+        id: "card-modal-title",
+        tabindex: "-1",
+      },
+      "Cannot load this card",
+    ),
+    h("p", { class: "empty" }, sentence(err.message)),
+    h(
+      "p",
+      {},
+      h(
+        "button",
+        { type: "button", class: "button", onClick: retry },
+        "Try again",
+      ),
+    ),
+  );
+}
+
 function content(card, ancestors, tree, ctx, m) {
-  const { store, toast, actor } = ctx;
+  const { api, toast, actor } = ctx;
   const addChild = h(
     "button",
     {
@@ -359,7 +395,7 @@ function content(card, ancestors, tree, ctx, m) {
         },
         card.subject,
       ),
-      card.pick &&
+      activePick(card) &&
         h(
           "p",
           { class: "pick-label" },
@@ -389,7 +425,7 @@ function content(card, ancestors, tree, ctx, m) {
     section("Activity", activity(card)),
   ];
   const forms = actions(card, {
-    store,
+    api,
     toast,
     actor,
     focusAfter: (name) => {
@@ -398,6 +434,9 @@ function content(card, ancestors, tree, ctx, m) {
   });
   return { crumbs: breadcrumb(card, ancestors, m.base), body, forms };
 }
+
+const descendants = (node) =>
+  node.children.flatMap((n) => [n.card, ...descendants(n)]);
 
 // One card modal at a time; a new key swaps its content in place.
 let modal = null;
@@ -443,7 +482,9 @@ function createModal(ctx) {
     silent: false,
     turn: 0,
     unsubscribe: null,
+    expiry: null,
   };
+  m.expiry = expiryTimer(() => draw(m));
 
   // Backdrop: the press and the release both land outside the box.
   let pressed = false;
@@ -459,7 +500,7 @@ function createModal(ctx) {
   });
   dialog.addEventListener("close", () => finish(m), { once: true });
 
-  m.unsubscribe = ctx.store.subscribe(() => draw(m));
+  m.unsubscribe = ctx.api.subscribe(() => draw(m));
   document.body.append(dialog);
   dialog.showModal();
   return m;
@@ -467,6 +508,7 @@ function createModal(ctx) {
 
 function finish(m) {
   m.turn++;
+  m.expiry.stop();
   m.unsubscribe();
   m.dialog.remove();
   if (modal === m) modal = null;
@@ -481,12 +523,24 @@ function finish(m) {
 
 async function draw(m) {
   const t = ++m.turn;
-  const { store } = m.ctx;
+  m.expiry.stop();
+  const { api } = m.ctx;
   const key = m.key;
-  const card = await store.getCard(key);
-  const [ancestors, tree] = card
-    ? await Promise.all([store.getAncestors(key), store.getTree(key)])
-    : [[], null];
+  let card, ancestors, tree;
+  try {
+    card = await api.getCard(key);
+    [ancestors, tree] = card
+      ? await Promise.all([api.getAncestors(key), api.getTree(key)])
+      : [[], null];
+  } catch (err) {
+    if (t !== m.turn) return;
+    m.ctx.toast(sentence(err.message), "error");
+    clear(m.crumbs);
+    m.body.replaceChildren(loadFailed(err, () => draw(m)));
+    clear(m.foot);
+    m.body.querySelector(".card-title")?.focus();
+    return;
+  }
   if (t !== m.turn) return;
 
   // The body scrolls on wide screens, the whole sheet on narrow ones.
@@ -497,6 +551,7 @@ async function draw(m) {
     m.crumbs.replaceChildren(parts.crumbs);
     m.body.replaceChildren(...parts.body);
     m.foot.replaceChildren(...parts.forms);
+    m.expiry.set([card, ...descendants(tree)]);
   } else {
     clear(m.crumbs);
     m.body.replaceChildren(notFound(key, () => m.dialog.close()));

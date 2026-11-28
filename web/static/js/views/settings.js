@@ -1,10 +1,11 @@
 import { csvFilename, downloadCSV, toCSV } from "../csv.js";
 import { clear, h } from "../dom.js";
-import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../store.js";
+import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../model.js";
 import {
   LABELS,
   boardHash,
   chips,
+  loadOrShow,
   pickRepo,
   repoPicker,
   settingsHash,
@@ -115,18 +116,6 @@ export function seoLinks(origin, hash, visibility) {
   if (visibility === "public")
     links.push({ label: "Public repo page", href: `${origin}/r/${hash}` });
   return links;
-}
-
-// null on 404, network failure or no fetch at all: the repo reads as private.
-export async function fetchRules(hash, fetchFn = globalThis.fetch) {
-  try {
-    const res = await fetchFn(
-      `/api/v1/repos/${encodeURIComponent(hash)}/rules`,
-    );
-    return res.ok ? await res.json() : null;
-  } catch {
-    return null;
-  }
 }
 
 export function seoSection(origin, hash, rules, onCopy) {
@@ -249,37 +238,41 @@ function details(repo, rows) {
 
 export function render(
   root,
-  { store, route, go, toast, origin = location.origin, fetch: fetchFn },
+  { api, route, go, toast, origin = location.origin },
 ) {
   let turn = 0;
   let type = [];
-  let confirming = false;
   let focus = null;
 
   async function draw() {
     const t = ++turn;
-    const repos = await store.listRepos();
-    const hash = pickRepo(route.query, repos);
+    const live = () => t === turn;
+    const loaded = await loadOrShow(
+      root,
+      { toast, live },
+      async () => {
+        const repos = await api.listRepos();
+        if (repos.length === 0) return { repos };
+        const hash = pickRepo(route.query, repos);
+        const [cards, counts, rules] = await Promise.all([
+          api.listCards({ repo: hash }),
+          api.counts({ repo: hash }),
+          api.rules({ repo: hash }),
+        ]);
+        return { repos, hash, cards, counts, rules };
+      },
+      draw,
+    );
+    if (!live() || !loaded) return;
+    const { repos, hash, cards, counts, rules } = loaded;
+    if (repos.length === 0) return go("#/board");
     const repo = repos.find((r) => r.hash === hash);
-    const [cards, counts, rules] = await Promise.all([
-      store.listCards({ repo: hash }),
-      store.counts({ repo: hash }),
-      fetchRules(hash, fetchFn),
-    ]);
-    if (t !== turn) return;
 
     const picked = exportCards(cards, type);
     const redraw = (next) => {
       focus = next;
       draw();
     };
-
-    async function reset() {
-      confirming = false;
-      focus = ".reset-start";
-      await store.reset();
-      toast("Demo data reset");
-    }
 
     async function copy(line, code) {
       if (await copyText(line.text)) {
@@ -291,58 +284,6 @@ export function render(
         "Copy blocked by the browser. The line is selected; copy it with your keyboard.",
       );
     }
-
-    const demo = confirming
-      ? h(
-          "div",
-          {
-            class: "confirm",
-            role: "group",
-            "aria-labelledby": "reset-ask",
-          },
-          h(
-            "p",
-            { class: "confirm-ask", id: "reset-ask" },
-            "Reset demo data? Cards you created, moved, commented on or closed go back to the seed.",
-          ),
-          h(
-            "div",
-            { class: "confirm-actions" },
-            h(
-              "button",
-              {
-                type: "button",
-                class: "button reset-cancel",
-                onClick: () => {
-                  confirming = false;
-                  redraw(".reset-start");
-                },
-              },
-              "Cancel",
-            ),
-            h(
-              "button",
-              {
-                type: "button",
-                class: "button button-danger",
-                onClick: reset,
-              },
-              "Reset demo data",
-            ),
-          ),
-        )
-      : h(
-          "button",
-          {
-            type: "button",
-            class: "button reset-start",
-            onClick: () => {
-              confirming = true;
-              redraw(".reset-cancel");
-            },
-          },
-          "Reset demo data",
-        );
 
     clear(root);
     root.append(
@@ -407,15 +348,12 @@ export function render(
         ),
         installSection(origin, copy),
         seoSection(origin, hash, rules, copy),
-        section(
-          "setup-demo",
-          "Demo data",
-          h(
-            "p",
-            { class: "setup-text" },
-            "Cards live in this browser only. Resetting puts back the seeded repositories and cards; you stay signed in.",
-          ),
-          demo,
+        h(
+          "p",
+          { class: "setup-note setup-demo" },
+          "Demo data comes from ",
+          h("code", {}, "cardout serve --demo"),
+          ".",
         ),
       ),
     );
@@ -426,7 +364,7 @@ export function render(
   }
 
   draw();
-  const unsubscribe = store.subscribe(draw);
+  const unsubscribe = api.subscribe(draw);
   return () => {
     turn++;
     unsubscribe();

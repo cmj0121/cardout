@@ -1,5 +1,5 @@
 import { clear, h } from "../dom.js";
-import { TYPES } from "../store.js";
+import { TYPES } from "../model.js";
 import { LABELS } from "./board.js";
 
 export function parseAC(text) {
@@ -51,10 +51,7 @@ function field(label, control, hint) {
 }
 
 // ctx.preset = { repo, parent }; ctx.onCreated(card) runs after the toast.
-export function render(
-  root,
-  { store, session, toast, preset = {}, onCreated },
-) {
+export function render(root, { api, session, toast, preset = {}, onCreated }) {
   const actor = { kind: "human", name: session.user.login };
   let turn = 0;
 
@@ -68,9 +65,14 @@ export function render(
     autocomplete: "off",
   });
 
+  function showError(err) {
+    error.textContent = sentence(err.message);
+    toast(sentence(err.message), "error");
+  }
+
   async function fillParents(repo, selected = null) {
     const t = ++turn;
-    const cards = await store.listCards({ repo });
+    const cards = await api.listCards({ repo });
     if (t !== turn) return;
     clear(parentSelect);
     parentSelect.append(
@@ -90,7 +92,7 @@ export function render(
     const data = new FormData(e.currentTarget);
     error.textContent = "";
     try {
-      const card = await store.createCard(
+      const card = await api.createCard(
         {
           repo: data.get("repo"),
           type: data.get("type"),
@@ -106,7 +108,7 @@ export function render(
       toast("Card created");
       onCreated?.(card);
     } catch (err) {
-      error.textContent = sentence(err.message);
+      showError(err);
       if (/subject/.test(err.message)) subject.focus();
     }
   }
@@ -174,12 +176,14 @@ export function render(
     ),
   );
 
-  repoSelect.addEventListener("change", () => fillParents(repoSelect.value));
+  repoSelect.addEventListener("change", () =>
+    fillParents(repoSelect.value).catch(showError),
+  );
 
   clear(root);
   root.append(form);
 
-  store
+  api
     .listRepos()
     .then((repos) => {
       if (repos.length === 0)
@@ -194,9 +198,7 @@ export function render(
       );
       return fillParents(repo, preset.parent ?? null);
     })
-    .catch((err) => {
-      error.textContent = sentence(err.message);
-    });
+    .catch(showError);
 
   return () => {
     turn++;

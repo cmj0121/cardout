@@ -1830,13 +1830,6 @@ a.button {
 }
 
 /* Repo setup: the board's panels, laid out as one quiet column. */
-.button-danger {
-  border-color: var(--alarm);
-  background: var(--alarm);
-  color: var(--on-accent);
-  font-weight: 600;
-}
-
 .setup-page {
   width: 100%;
   max-width: 42rem;
@@ -1980,8 +1973,7 @@ a.button {
   margin: 0 0 0.85rem;
 }
 
-.setup-actions,
-.confirm-actions {
+.setup-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -2059,21 +2051,6 @@ a.button {
   white-space: pre;
 }
 
-.confirm {
-  padding: 0.85rem 0.9rem;
-  border-left: 0.25rem solid var(--alarm);
-  border-radius: 0.5rem;
-  background: var(--card);
-  box-shadow: var(--tile-shadow);
-  animation: deal 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-
-.confirm-ask {
-  margin: 0 0 0.75rem;
-  font-weight: 600;
-  line-height: 1.45;
-}
-
 @keyframes rise {
   from {
     opacity: 0;
@@ -2087,8 +2064,7 @@ a.button {
   .drop-slot,
   #dialog[open],
   .card-modal[open],
-  .card-modal::backdrop,
-  .confirm {
+  .card-modal::backdrop {
     animation: none;
   }
 
@@ -2106,4 +2082,73 @@ a.button {
   .board-card.lifting {
     scale: none;
   }
+}
+
+/* Empty server: an empty table, one card slot waiting for a repository. */
+.repo-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 3rem;
+  text-align: center;
+}
+
+.repo-empty-slot {
+  width: 4.5rem;
+  height: 6.25rem;
+  margin-bottom: 1.75rem;
+  border: 1.5px dashed var(--panel-ring);
+  border-radius: 0.6rem;
+  background: repeating-linear-gradient(
+    45deg,
+    transparent 0 6px,
+    color-mix(in srgb, var(--card-back) 10%, transparent) 6px 12px
+  );
+  transform: rotate(-4deg);
+}
+
+.repo-empty-title {
+  font-size: 1.75rem;
+  letter-spacing: -0.01em;
+}
+
+.repo-empty-text {
+  max-width: 28rem;
+  margin: 0.75rem 0 1.5rem;
+  color: var(--muted);
+  text-wrap: balance;
+}
+
+.repo-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  width: min(100%, 24rem);
+  padding: 1rem 1.1rem 1.15rem;
+  border-radius: 0.75rem;
+  background: var(--panel);
+  text-align: left;
+}
+
+.repo-empty-note {
+  max-width: 28rem;
+  margin: 1.25rem 0 0;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.repo-empty-note code,
+.setup-demo code {
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
+/* A failed load: what went wrong and a retry, in the page's own column. */
+.load-error {
+  max-width: 34rem;
+}
+
+.load-error-text {
+  margin: 0 0 1rem;
+  color: var(--muted);
 }

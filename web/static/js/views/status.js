@@ -1,9 +1,10 @@
 import { clear, h } from "../dom.js";
-import { SIDE_STATUSES } from "../store.js";
+import { SIDE_STATUSES } from "../model.js";
 import {
   LABELS,
   boardHash,
   cardFace,
+  loadOrShow,
   parseBoardQuery,
   repoPicker,
   sideCounts,
@@ -94,22 +95,34 @@ function blockedRow(card) {
   );
 }
 
-export function render(root, { store, route, go }) {
+export function render(root, { api, route, go, toast }) {
   const status = route.params.status;
   let turn = 0;
 
   async function draw() {
     const t = ++turn;
-    const repos = await store.listRepos();
-    const f = parseBoardQuery(route.query, repos);
-    const type = f.type.length ? f.type : undefined;
-    const side = await store.listCards({
-      repo: f.repo,
-      status: SIDE_STATUSES,
-      type,
-    });
+    const live = () => t === turn;
+    const loaded = await loadOrShow(
+      root,
+      { toast, live },
+      async () => {
+        const repos = await api.listRepos();
+        if (repos.length === 0) return { repos };
+        const f = parseBoardQuery(route.query, repos);
+        const type = f.type.length ? f.type : undefined;
+        const side = await api.listCards({
+          repo: f.repo,
+          status: SIDE_STATUSES,
+          type,
+        });
+        return { repos, f, side };
+      },
+      draw,
+    );
+    if (!live() || !loaded) return;
+    const { repos, f, side } = loaded;
+    if (repos.length === 0) return go("#/board");
     const cards = side.filter((c) => c.status === status);
-    if (t !== turn) return;
 
     const row = status === "blocked" ? blockedRow : (c) => cardFace(c);
     clear(root);
@@ -136,7 +149,7 @@ export function render(root, { store, route, go }) {
   }
 
   draw();
-  const unsubscribe = store.subscribe(draw);
+  const unsubscribe = api.subscribe(draw);
   return () => {
     turn++;
     unsubscribe();
