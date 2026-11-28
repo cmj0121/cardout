@@ -1,0 +1,227 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/xml"
+	"fmt"
+	"html/template"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+	"github.com/rs/zerolog"
+
+	"github.com/cmj0121/cardout/internal/store"
+)
+
+const (
+	textType = "text/plain; charset=utf-8"
+	xmlType  = "application/xml; charset=utf-8"
+	htmlType = "text/html; charset=utf-8"
+)
+
+// ParsePublicURL validates a --public-url value: an absolute http(s) URL with
+// a host and no path, query, fragment or userinfo. The trailing "/" is trimmed.
+func ParsePublicURL(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("invalid public URL %q: %w", raw, err)
+	}
+	switch {
+	case u.Scheme != "http" && u.Scheme != "https":
+		return "", fmt.Errorf("public URL %q must use http or https", raw)
+	case u.Host == "" || u.Hostname() == "":
+		return "", fmt.Errorf("public URL %q has no host", raw)
+	case u.User != nil:
+		return "", fmt.Errorf("public URL %q must not contain userinfo", raw)
+	case u.Path != "" && u.Path != "/", u.RawPath != "":
+		return "", fmt.Errorf("public URL %q must not have a path", raw)
+	case u.RawQuery != "" || u.ForceQuery:
+		return "", fmt.Errorf("public URL %q must not have a query", raw)
+	case u.Fragment != "" || strings.Contains(raw, "#"):
+		return "", fmt.Errorf("public URL %q must not have a fragment", raw)
+	}
+	return u.Scheme + "://" + u.Host, nil
+}
+
+// findRepo returns the repo with hash, or a NotFound error.
+func findRepo(ctx context.Context, st store.Store, hash string) (store.Repo, error) {
+	repos, err := st.ListRepos(ctx)
+	if err != nil {
+		return store.Repo{}, err
+	}
+	for _, r := range repos {
+		if r.Hash == hash {
+			return r, nil
+		}
+	}
+	return store.Repo{}, &store.Error{Code: store.NotFound, Message: "repository " + hash + " not found"}
+}
+
+// publicRepos returns the repos whose rules are public, in repo-list order.
+func publicRepos(ctx context.Context, st store.Store) ([]store.Repo, error) {
+	repos, err := st.ListRepos(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []store.Repo
+	for _, r := range repos {
+		rules, err := st.GetRules(ctx, r.Hash)
+		if err != nil {
+			return nil, err
+		}
+		if rules.Visibility == "public" {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+type urlset struct {
+	XMLName xml.Name `xml:"urlset"`
+	Xmlns   string   `xml:"xmlns,attr"`
+	URLs    []sitemapURL
+}
+
+type sitemapURL struct {
+	XMLName xml.Name `xml:"url"`
+	Loc     string   `xml:"loc"`
+}
+
+var entryPage = template.Must(template.New("entry").Parse(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Name}} — CardOut</title>
+<meta name="description" content="{{.Name}} on CardOut: {{.Total}} cards.">
+<link rel="canonical" href="{{.Canonical}}">
+</head>
+<body>
+<h1>{{.Name}}</h1>
+<ul>
+{{range .Counts}}<li>{{.Status}}: {{.N}}</li>
+{{end}}</ul>
+</body>
+</html>
+`))
+
+type statusCount struct {
+	Status string
+	N      int
+}
+
+// registerSEO serves robots.txt, the sitemaps and the /r/:hash entry pages of
+// public repos. The origin is publicURL, else the request Host (hostGuard checked it).
+func registerSEO(r *gin.Engine, logger zerolog.Logger, st store.Store, publicURL string) {
+	origin := func(c *gin.Context) string {
+		if publicURL != "" {
+			return publicURL
+		}
+		return "http://" + c.Request.Host
+	}
+	internal := func(c *gin.Context, err error) {
+		logger.Error().Err(err).Str("path", c.Request.URL.Path).Msg("seo request failed")
+		c.Header("Cache-Control", "no-cache")
+		c.Data(http.StatusInternalServerError, textType, []byte("internal error\n"))
+	}
+	serve := func(c *gin.Context, status int, typ string, body []byte) {
+		c.Header("Cache-Control", "no-cache")
+		c.Data(status, typ, body)
+	}
+	public := func(c *gin.Context) ([]store.Repo, bool) {
+		repos, err := publicRepos(c.Request.Context(), st)
+		if err != nil {
+			internal(c, err)
+			return nil, false
+		}
+		return repos, true
+	}
+
+	r.GET("/robots.txt", func(c *gin.Context) {
+		repos, ok := public(c)
+		if !ok {
+			return
+		}
+		var b strings.Builder
+		b.WriteString("User-agent: *\nDisallow: /\n")
+		for _, repo := range repos {
+			b.WriteString("Allow: /r/" + repo.Hash + "$\n")
+		}
+		if len(repos) > 0 {
+			b.WriteString("Sitemap: " + origin(c) + "/sitemap.xml\n")
+		}
+		serve(c, http.StatusOK, textType, []byte(b.String()))
+	})
+
+	r.GET("/sitemap.xml", func(c *gin.Context) {
+		repos, ok := public(c)
+		if !ok {
+			return
+		}
+		set := urlset{Xmlns: "http://www.sitemaps.org/schemas/sitemap/0.9"}
+		for _, repo := range repos {
+			set.URLs = append(set.URLs, sitemapURL{Loc: origin(c) + "/r/" + repo.Hash})
+		}
+		out, err := xml.MarshalIndent(set, "", "  ")
+		if err != nil {
+			internal(c, err)
+			return
+		}
+		serve(c, http.StatusOK, xmlType, append([]byte(xml.Header), append(out, '\n')...))
+	})
+
+	r.GET("/sitemap.txt", func(c *gin.Context) {
+		repos, ok := public(c)
+		if !ok {
+			return
+		}
+		var b strings.Builder
+		for _, repo := range repos {
+			b.WriteString(origin(c) + "/r/" + repo.Hash + "\n")
+		}
+		serve(c, http.StatusOK, textType, []byte(b.String()))
+	})
+
+	r.GET("/r/:hash", func(c *gin.Context) {
+		repos, ok := public(c)
+		if !ok {
+			return
+		}
+		hash := strings.ToUpper(c.Param("hash"))
+		for _, repo := range repos {
+			if repo.Hash != hash {
+				continue
+			}
+			if c.Param("hash") != hash {
+				c.Header("Cache-Control", "no-cache")
+				c.Redirect(http.StatusMovedPermanently, "/r/"+hash)
+				return
+			}
+			counts, err := st.Counts(c.Request.Context(), hash)
+			if err != nil {
+				internal(c, err)
+				return
+			}
+			data := struct {
+				Name, Canonical string
+				Total           int
+				Counts          []statusCount
+			}{Name: repo.Name, Canonical: origin(c) + "/r/" + hash}
+			for _, s := range store.Statuses {
+				data.Counts = append(data.Counts, statusCount{s, counts[s]})
+				data.Total += counts[s]
+			}
+			var b bytes.Buffer
+			if err := entryPage.Execute(&b, data); err != nil {
+				internal(c, err)
+				return
+			}
+			serve(c, http.StatusOK, htmlType, b.Bytes())
+			return
+		}
+		serve(c, http.StatusNotFound, textType, []byte("not found"))
+	})
+}

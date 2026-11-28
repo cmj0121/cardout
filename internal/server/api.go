@@ -30,6 +30,7 @@ func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store) {
 	v1.POST("/repos", a.createRepo)
 	v1.GET("/repos/:hash/cards", a.listCards)
 	v1.GET("/repos/:hash/counts", a.counts)
+	v1.GET("/repos/:hash/rules", a.rules)
 	v1.POST("/repos/:hash/cards", a.createCard)
 	v1.GET("/cards/:key", a.getCard)
 	v1.PATCH("/cards/:key", a.updateCard)
@@ -164,6 +165,16 @@ func (a *api) listCards(c *gin.Context) {
 func (a *api) counts(c *gin.Context) {
 	n, err := a.st.Counts(c.Request.Context(), c.Param("hash"))
 	respond(a, c, http.StatusOK, n, err)
+}
+
+func (a *api) rules(c *gin.Context) {
+	ctx := c.Request.Context()
+	if _, err := findRepo(ctx, a.st, c.Param("hash")); err != nil {
+		a.fail(c, err)
+		return
+	}
+	r, err := a.st.GetRules(ctx, c.Param("hash"))
+	respond(a, c, http.StatusOK, r, err)
 }
 
 func (a *api) createCard(c *gin.Context) {

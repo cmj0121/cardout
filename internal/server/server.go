@@ -24,8 +24,25 @@ var (
 	readTimeout     = 30 * time.Second // lifted for MCP SSE GET streams
 )
 
+// Option configures New.
+type Option func(*options)
+
+type options struct {
+	publicURL string
+}
+
+// WithPublicURL sets the origin used in robots.txt, the sitemaps and canonical
+// links; u must come from ParsePublicURL. Empty keeps the request Host.
+func WithPublicURL(u string) Option {
+	return func(o *options) { o.publicURL = u }
+}
+
 // New returns the gin handler serving the API and the embedded web assets.
-func New(logger zerolog.Logger, assets fs.FS, st store.Store) http.Handler {
+func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) http.Handler {
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(requestLog(logger), gin.CustomRecoveryWithWriter(io.Discard, func(c *gin.Context, err any) {
@@ -47,6 +64,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store) http.Handler {
 
 	registerAPI(r, logger, st)
 	registerSkill(r, logger)
+	registerSEO(r, logger, st, o.publicURL)
 	r.Any("/mcp", gin.WrapH(newMCP(st, logger)))
 
 	files := http.FileServerFS(assets)

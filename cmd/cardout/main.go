@@ -23,11 +23,20 @@ type CLI struct {
 }
 
 type ServeCmd struct {
-	Listen string `default:"127.0.0.1:8080" help:"Loopback address to listen on."`
-	DB     string `name:"db" default:"cardout.db" help:"SQLite database file (created and migrated on start)."`
+	Listen    string `default:"127.0.0.1:8080" help:"Loopback address to listen on."`
+	DB        string `name:"db" default:"cardout.db" help:"SQLite database file (created and migrated on start)."`
+	PublicURL string `name:"public-url" help:"Public origin for robots.txt, sitemaps and canonical links (e.g. https://cards.example.com)."`
 }
 
 func (c *ServeCmd) Run(logger zerolog.Logger) error {
+	var opts []server.Option
+	if c.PublicURL != "" {
+		u, err := server.ParsePublicURL(c.PublicURL)
+		if err != nil {
+			return err
+		}
+		opts = append(opts, server.WithPublicURL(u))
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	st, err := store.OpenSQLite(ctx, c.DB)
@@ -44,7 +53,7 @@ func (c *ServeCmd) Run(logger zerolog.Logger) error {
 		return err
 	}
 	logger.Info().Str("db", abs).Int64("schema", schema).Msg("database ready")
-	return server.Run(ctx, c.Listen, server.New(logger, web.Assets(), st), logger)
+	return server.Run(ctx, c.Listen, server.New(logger, web.Assets(), st, opts...), logger)
 }
 
 func main() {
