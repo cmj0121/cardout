@@ -1,0 +1,305 @@
+package gitsrc
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const defaultAPI = "https://api.github.com"
+
+// maxBody bounds one API response (a .cardout.yaml or a page of 100 commits).
+const maxBody = 8 << 20
+
+// github reads github.com repositories through the REST API.
+type github struct {
+	hc  *http.Client
+	api string // API base URL; tests point it at an httptest server
+
+	mu      sync.Mutex
+	etags   map[string]cached    // cacheKey(request URL) -> last 200 response
+	backoff map[string]time.Time // token ("" = anonymous) -> no requests before this time
+	now     func() time.Time
+}
+
+type cached struct {
+	url  string
+	etag string
+	body []byte
+	next string
+}
+
+func newGitHub(hc *http.Client, api string) *github {
+	return &github{hc: hc, api: strings.TrimRight(api, "/"), etags: map[string]cached{}, backoff: map[string]time.Time{}, now: time.Now}
+}
+
+func (g *github) Probe(ctx context.Context, src Source) (string, error) {
+	base, err := g.repoBase(src)
+	if err != nil {
+		return "", err
+	}
+	body, _, found, err := g.get(ctx, src, base, "application/vnd.github+json")
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "", readErr(ReasonNotFound)
+	}
+	var repo struct {
+		DefaultBranch string `json:"default_branch"`
+	}
+	if json.Unmarshal(body, &repo) != nil || repo.DefaultBranch == "" {
+		return "", readErr(ReasonUnsupported)
+	}
+	return repo.DefaultBranch, nil
+}
+
+func (g *github) Head(ctx context.Context, src Source, branch string) (string, error) {
+	base, err := g.repoBase(src)
+	if err != nil {
+		return "", err
+	}
+	if !validBranch(branch) {
+		return "", readErr(ReasonUnsupported)
+	}
+	body, _, found, err := g.get(ctx, src, base+"/commits/"+escapePath(branch), "application/vnd.github.sha")
+	if err != nil {
+		return "", err
+	}
+	sha := strings.TrimSpace(string(body))
+	if !found || sha == "" {
+		return "", readErr(ReasonNotFound)
+	}
+	return sha, nil
+}
+
+func (g *github) ReadFile(ctx context.Context, src Source, branch, path string) ([]byte, error) {
+	base, err := g.repoBase(src)
+	if err != nil {
+		return nil, err
+	}
+	if !validBranch(branch) {
+		return nil, readErr(ReasonUnsupported)
+	}
+	u := base + "/contents/" + escapePath(path) + "?ref=" + url.QueryEscape(branch)
+	body, _, found, err := g.get(ctx, src, u, "application/vnd.github.raw+json")
+	if err != nil || !found {
+		return nil, err
+	}
+	return body, nil
+}
+
+func (g *github) Commits(ctx context.Context, src Source, branch, key string, since time.Time, cur Cursor) ([]Commit, Cursor, error) {
+	base, err := g.repoBase(src)
+	if err != nil {
+		return nil, cur, err
+	}
+	if !validBranch(branch) || !trailerKeyPattern.MatchString(key) {
+		return nil, cur, readErr(ReasonUnsupported)
+	}
+	q := url.Values{"sha": {branch}, "per_page": {"100"}}
+	if bound := scanBound(since, cur); !bound.IsZero() {
+		q.Set("since", bound.UTC().Format(time.RFC3339))
+	}
+	var cs []Commit
+	for u := base + "/commits?" + q.Encode(); u != ""; {
+		body, next, found, err := g.get(ctx, src, u, "application/vnd.github+json")
+		if err != nil {
+			return nil, cur, err
+		}
+		if !found {
+			return nil, cur, readErr(ReasonNotFound)
+		}
+		var page []ghCommit
+		if json.Unmarshal(body, &page) != nil {
+			return nil, cur, readErr(ReasonUnsupported)
+		}
+		reached := false
+		for _, p := range page {
+			if p.SHA == cur.SHA {
+				reached = true
+				break
+			}
+			cs = append(cs, p.commit(key))
+		}
+		if reached {
+			break
+		}
+		u = next
+	}
+	cs, next := afterCursor(cs, cur)
+	return cs, next, nil
+}
+
+func (g *github) Range(ctx context.Context, src Source, base, branch, key string) ([]Commit, error) {
+	repo, err := g.repoBase(src)
+	if err != nil {
+		return nil, err
+	}
+	if !validBranch(branch) || !trailerKeyPattern.MatchString(key) || !shaPattern.MatchString(base) {
+		return nil, readErr(ReasonUnsupported)
+	}
+	var cs []Commit
+	for u := repo + "/compare/" + base + "..." + escapePath(branch) + "?per_page=100"; u != ""; {
+		body, next, found, err := g.get(ctx, src, u, "application/vnd.github+json")
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return nil, readErr(ReasonNotFound)
+		}
+		var page struct {
+			Commits []ghCommit `json:"commits"`
+		}
+		if json.Unmarshal(body, &page) != nil {
+			return nil, readErr(ReasonUnsupported)
+		}
+		for _, p := range page.Commits {
+			cs = append(cs, p.commit(key))
+		}
+		u = next
+	}
+	slices.Reverse(cs) // compare lists oldest first
+	return cs, nil
+}
+
+type ghCommit struct {
+	SHA    string `json:"sha"`
+	Commit struct {
+		Message   string `json:"message"`
+		Committer struct {
+			Date time.Time `json:"date"`
+		} `json:"committer"`
+	} `json:"commit"`
+}
+
+func (p ghCommit) commit(key string) Commit {
+	return Commit{SHA: p.SHA, Trailers: parseTrailers(p.Commit.Message, key), At: p.Commit.Committer.Date}
+}
+
+// repoBase returns the API URL of src's repository: {api}/repos/{owner}/{repo}.
+func (g *github) repoBase(src Source) (string, error) {
+	u, err := url.Parse(src.URL)
+	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Host, "github.com") {
+		return "", readErr(ReasonUnsupported)
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return "", readErr(ReasonUnsupported)
+	}
+	return g.api + "/repos/" + url.PathEscape(parts[0]) + "/" + url.PathEscape(parts[1]), nil
+}
+
+func escapePath(p string) string {
+	parts := strings.Split(strings.TrimLeft(p, "/"), "/")
+	for i, s := range parts {
+		parts[i] = url.PathEscape(s)
+	}
+	return strings.Join(parts, "/")
+}
+
+// cacheKey keeps one ETag entry per repository endpoint and page: the commits window
+// (since) and the compare base change between calls, so they are not part of the key.
+func cacheKey(u string) string {
+	p, err := url.Parse(u)
+	if err != nil {
+		return u
+	}
+	q := p.Query()
+	q.Del("since")
+	p.RawQuery = q.Encode()
+	if before, _, ok := strings.Cut(p.Path, "/compare/"); ok {
+		p.Path = before + "/compare"
+		p.RawPath = ""
+	}
+	return p.String()
+}
+
+var linkNext = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)
+
+// get fetches u, revalidating a cached response with If-None-Match. found is false on 404 / 422
+// (unknown path or ref) and on 409 (an empty repository); next is the Link rel="next" URL.
+func (g *github) get(ctx context.Context, src Source, u, accept string) (body []byte, next string, found bool, err error) {
+	g.mu.Lock()
+	until, prev := g.backoff[src.Token], g.etags[cacheKey(u)]
+	g.mu.Unlock()
+	if prev.url != u {
+		prev = cached{}
+	}
+	if g.now().Before(until) {
+		return nil, "", false, readErr(ReasonRateLimited)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, "", false, readErr(ReasonUnsupported)
+	}
+	req.Header.Set("Accept", accept)
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	if src.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+src.Token)
+	}
+	if prev.etag != "" {
+		req.Header.Set("If-None-Match", prev.etag)
+	}
+	resp, err := g.hc.Do(req)
+	if err != nil {
+		return nil, "", false, readErr(ReasonNetwork)
+	}
+	defer resp.Body.Close()
+
+	switch {
+	case resp.StatusCode == http.StatusNotModified && prev.etag != "":
+		return prev.body, prev.next, true, nil
+	case resp.StatusCode == http.StatusOK:
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+		if err != nil {
+			return nil, "", false, readErr(ReasonNetwork)
+		}
+		var next string
+		if m := linkNext.FindStringSubmatch(resp.Header.Get("Link")); m != nil {
+			next = m[1]
+		}
+		if etag := resp.Header.Get("ETag"); etag != "" {
+			g.mu.Lock()
+			g.etags[cacheKey(u)] = cached{url: u, etag: etag, body: body, next: next}
+			g.mu.Unlock()
+		}
+		return body, next, true, nil
+	case resp.StatusCode == http.StatusNotFound, resp.StatusCode == http.StatusUnprocessableEntity,
+		resp.StatusCode == http.StatusConflict:
+		return nil, "", false, nil
+	case resp.StatusCode == http.StatusTooManyRequests,
+		resp.StatusCode == http.StatusForbidden && (resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != ""):
+		g.mu.Lock()
+		g.backoff[src.Token] = g.retryAt(resp.Header)
+		g.mu.Unlock()
+		return nil, "", false, readErr(ReasonRateLimited)
+	case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusForbidden:
+		return nil, "", false, readErr(ReasonAuth)
+	default:
+		return nil, "", false, readErr(ReasonNetwork)
+	}
+}
+
+// retryAt reads Retry-After (seconds) or X-RateLimit-Reset (epoch seconds); one minute when neither is usable.
+func (g *github) retryAt(h http.Header) time.Time {
+	now := g.now()
+	if s, err := strconv.Atoi(h.Get("Retry-After")); err == nil && s > 0 {
+		return now.Add(time.Duration(s) * time.Second)
+	}
+	if s, err := strconv.ParseInt(h.Get("X-RateLimit-Reset"), 10, 64); err == nil {
+		if t := time.Unix(s, 0); t.After(now) {
+			return t
+		}
+	}
+	return now.Add(time.Minute)
+}
