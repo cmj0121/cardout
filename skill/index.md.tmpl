@@ -4,16 +4,22 @@ CardOut is a card board for AI coding agents. Install its skill and connect its 
 
 ## 1. Fetch the skill
 
-Fetch each file below and save it under `~/.claude/skills/cardout/` (for every project), keeping its path. To
-install for one project only, use `.claude/skills/cardout/` in that project's root instead.
+Run this one command. It saves every skill file under `~/.claude/skills/cardout/` (for every project), creating
+the directories, byte for byte:
 
-| Fetch | Save as |
-| ----- | ------- |
-{{- range .Files}}
-| {{$.Origin}}/skill/cardout/{{.}} | `~/.claude/skills/cardout/{{.}}` |
+```sh
+curl -fsS --create-dirs
+{{- range .Files}} \
+  -o ~/.claude/skills/cardout/{{.}} {{$.Origin}}/skill/cardout/{{.}}
 {{- end}}
+```
 
-Create the `references/` directory first. Save each file byte for byte.
+To install for one project only, run it from that project's root with `.claude/skills/cardout/` in place of
+`~/.claude/skills/cardout/`.
+
+Claude Code asks the user before anything writes under `.claude/`, and refuses its Write tool and `mkdir` there
+until they approve. Run the single command above, as it is, so the user approves once; do not save the files one by
+one. If it is refused, show the user the command and ask them to run it (in Claude Code: `! <command>`).
 
 ## 2. Connect the MCP server
 
