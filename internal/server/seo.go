@@ -116,6 +116,7 @@ type statusCount struct {
 // registerSEO serves robots.txt, the sitemaps and the /r/:hash entry pages of
 // public repos. The origin is publicURL, else the request Host (hostGuard checked it).
 func registerSEO(r *gin.Engine, logger zerolog.Logger, st store.Store, publicURL string) {
+	getHead := []string{http.MethodGet, http.MethodHead}
 	origin := func(c *gin.Context) string {
 		if publicURL != "" {
 			return publicURL
@@ -140,7 +141,7 @@ func registerSEO(r *gin.Engine, logger zerolog.Logger, st store.Store, publicURL
 		return repos, true
 	}
 
-	r.GET("/robots.txt", func(c *gin.Context) {
+	r.Match(getHead, "/robots.txt", func(c *gin.Context) {
 		repos, ok := public(c)
 		if !ok {
 			return
@@ -156,7 +157,7 @@ func registerSEO(r *gin.Engine, logger zerolog.Logger, st store.Store, publicURL
 		serve(c, http.StatusOK, textType, []byte(b.String()))
 	})
 
-	r.GET("/sitemap.xml", func(c *gin.Context) {
+	r.Match(getHead, "/sitemap.xml", func(c *gin.Context) {
 		repos, ok := public(c)
 		if !ok {
 			return
@@ -173,7 +174,7 @@ func registerSEO(r *gin.Engine, logger zerolog.Logger, st store.Store, publicURL
 		serve(c, http.StatusOK, xmlType, append([]byte(xml.Header), append(out, '\n')...))
 	})
 
-	r.GET("/sitemap.txt", func(c *gin.Context) {
+	r.Match(getHead, "/sitemap.txt", func(c *gin.Context) {
 		repos, ok := public(c)
 		if !ok {
 			return
@@ -185,7 +186,7 @@ func registerSEO(r *gin.Engine, logger zerolog.Logger, st store.Store, publicURL
 		serve(c, http.StatusOK, textType, []byte(b.String()))
 	})
 
-	r.GET("/r/:hash", func(c *gin.Context) {
+	r.Match(getHead, "/r/:hash", func(c *gin.Context) {
 		repos, ok := public(c)
 		if !ok {
 			return

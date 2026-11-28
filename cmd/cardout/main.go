@@ -19,13 +19,13 @@ import (
 type CLI struct {
 	Version kong.VersionFlag `help:"Print version information and exit."`
 	Verbose int              `short:"v" type:"counter" help:"Increase log verbosity (-v for debug)."`
-	Serve   ServeCmd         `cmd:"" help:"Run the CardOut web server (standalone, loopback only)."`
+	Serve   ServeCmd         `cmd:"" help:"Run the CardOut web server (loopback only unless --public-url is set)."`
 }
 
 type ServeCmd struct {
-	Listen    string `default:"127.0.0.1:8080" help:"Loopback address to listen on."`
+	Listen    string `default:"127.0.0.1:8080" help:"Address to listen on; must be loopback unless --public-url is set."`
 	DB        string `name:"db" default:"cardout.db" help:"SQLite database file (created and migrated on start)."`
-	PublicURL string `name:"public-url" help:"Public origin for robots.txt, sitemaps and canonical links (e.g. https://cards.example.com)."`
+	PublicURL string `name:"public-url" help:"Public origin for robots.txt, sitemaps and canonical links (e.g. https://cards.example.com); allows a non-loopback --listen where remote clients reach only robots.txt, sitemaps and /r/<hash>."`
 }
 
 func (c *ServeCmd) Run(logger zerolog.Logger) error {
@@ -53,7 +53,7 @@ func (c *ServeCmd) Run(logger zerolog.Logger) error {
 		return err
 	}
 	logger.Info().Str("db", abs).Int64("schema", schema).Msg("database ready")
-	return server.Run(ctx, c.Listen, server.New(logger, web.Assets(), st, opts...), logger)
+	return server.Run(ctx, c.Listen, server.New(logger, web.Assets(), st, opts...), logger, opts...)
 }
 
 func main() {
