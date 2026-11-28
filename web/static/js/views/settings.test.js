@@ -1,16 +1,21 @@
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 
-import { STATUSES } from "../store.js";
+import { DEFAULT_RULES, createFakeApi } from "../../../testdata/fake-api.js";
+import { STATUSES } from "../model.js";
 import {
   SETUP_STATUSES,
   cardsText,
   copyText,
   exportCards,
   exportedText,
-  fetchRules,
   installLines,
+  render,
   installSection,
+  minutesText,
+  registerSection,
+  rulesRows,
+  rulesSection,
   SEO_SNIPPET,
   seoLinks,
   seoSection,
@@ -21,9 +26,19 @@ import {
 class FakeNode {
   constructor(tag) {
     Object.assign(this, { tag, attrs: {}, children: [], listeners: {} });
+    this.style = { setProperty() {} };
+  }
+  replaceChildren(...nodes) {
+    this.children = nodes;
   }
   setAttribute(k, v) {
     this.attrs[k] = v;
+  }
+  removeAttribute(k) {
+    delete this.attrs[k];
+  }
+  querySelector() {
+    return null;
   }
   addEventListener(type, fn) {
     this.listeners[type] = fn;
@@ -31,8 +46,18 @@ class FakeNode {
   append(...nodes) {
     this.children.push(...nodes);
   }
+  get value() {
+    return this.attrs.value ?? this._value ?? "";
+  }
+  set value(v) {
+    this._value = v;
+  }
+  focus() {}
   get textContent() {
     return this.children.map((c) => c.textContent ?? c.text).join("");
+  }
+  set textContent(text) {
+    this.children = text ? [{ text }] : [];
   }
 }
 
@@ -48,6 +73,13 @@ before(() => {
   globalThis.document = {
     createElement: (tag) => new FakeNode(tag),
     createTextNode: (text) => ({ text }),
+  };
+  globalThis.FormData = class {
+    constructor(form) {
+      return walk(form)
+        .filter((n) => n.tag === "input")
+        .map((n) => [n.attrs.name, n.value]);
+    }
   };
 });
 
@@ -159,27 +191,6 @@ test("seoLinks lists the crawler files, plus the repo page when public", () => {
   );
 });
 
-test("fetchRules returns the body on 200 and null on 404, errors or no fetch", async () => {
-  const urls = [];
-  const ok = async (url) => {
-    urls.push(url);
-    return { ok: true, json: async () => ({ visibility: "public" }) };
-  };
-  assert.deepEqual(await fetchRules("AB12", ok), { visibility: "public" });
-  assert.deepEqual(urls, ["/api/v1/repos/AB12/rules"]);
-  assert.equal(
-    await fetchRules("AB12", async () => ({ ok: false, status: 404 })),
-    null,
-  );
-  assert.equal(
-    await fetchRules("AB12", async () => {
-      throw new TypeError("offline");
-    }),
-    null,
-  );
-  assert.equal(await fetchRules("AB12", undefined), null);
-});
-
 test("seoSection shows visibility, new-tab links and a copyable snippet", () => {
   const copied = [];
   const el = seoSection(ORIGIN, "AB12", { visibility: "public" }, (line) =>
@@ -202,4 +213,272 @@ test("seoSection shows visibility, new-tab links and a copyable snippet", () => 
   const unknown = seoSection(ORIGIN, "AB12", null, () => {});
   assert.match(unknown.textContent, /not registered on this server/);
   assert.equal(walk(unknown).filter((n) => n.tag === "a").length, 3);
+});
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+function mount(api, query = "") {
+  const root = new FakeNode("div");
+  const went = [];
+  const toasts = [];
+  const stop = render(root, {
+    api,
+    route: { query: new URLSearchParams(query) },
+    go: (hash) => went.push(hash),
+    toast: (...args) => toasts.push(args),
+    origin: ORIGIN,
+  });
+  return { root, went, toasts, stop };
+}
+
+const demoRepo = { hash: "AB12CD34", name: "me/demo" };
+
+test("render reads the repo from the API and points demo data at serve --demo", async () => {
+  const api = createFakeApi({
+    repos: [demoRepo],
+    cards: [
+      {
+        key: "CO-AB12CD34-1",
+        repo: "AB12CD34",
+        id: 1,
+        type: "task",
+        subject: "S",
+      },
+    ],
+  });
+  const { root, stop } = mount(api);
+  await settle();
+  const text = root.textContent;
+  assert.match(text, /me\/demo/);
+  assert.match(text, /1 card/);
+  assert.match(text, /Demo data comes from cardout serve --demo/);
+  assert.doesNotMatch(text, /Reset demo data/);
+  assert.deepEqual(api.calls.map((c) => c.method).sort(), [
+    "counts",
+    "listCards",
+    "listRepos",
+    "rules",
+  ]);
+  stop();
+});
+
+test("a chip toggle redraws the page but keeps the half-typed register form", async () => {
+  const { root, stop } = mount(createFakeApi({ repos: [demoRepo] }));
+  await settle();
+  const main = walk(root).find((n) => n.tag === "main");
+  const form = walk(root).find((n) => n.tag === "form");
+  const name = walk(form).find((n) => n.attrs.name === "name");
+  name.value = "me/ha";
+  form.listeners.input();
+  assert.ok("data-dirty" in form.attrs);
+  walk(root)
+    .find((n) => n.className === "chip")
+    .listeners.click();
+  await settle();
+  const after = walk(root);
+  assert.equal(
+    after.find((n) => n.tag === "form"),
+    form,
+  );
+  assert.equal(name.value, "me/ha");
+  assert.notEqual(
+    after.find((n) => n.tag === "main"),
+    main,
+  );
+  stop();
+});
+
+test("render sends an empty server to the board's register form", async () => {
+  const { went, stop } = mount(createFakeApi());
+  await settle();
+  assert.deepEqual(went, ["#/board"]);
+  stop();
+});
+
+test("render toasts a failed load and offers a retry", async () => {
+  const api = createFakeApi({ repos: [demoRepo] });
+  api.counts = async () => {
+    throw new Error("cannot reach the CardOut server");
+  };
+  const { root, toasts, stop } = mount(api);
+  await settle();
+  assert.deepEqual(toasts, [["Cannot reach the CardOut server", "error"]]);
+  assert.match(root.textContent, /Cannot load this page/);
+  assert.ok(
+    walk(root).some((n) => n.tag === "button" && n.textContent === "Try again"),
+  );
+  stop();
+});
+
+test("minutesText reads minutes as minutes and hours", () => {
+  assert.equal(minutesText(1), "1 minute");
+  assert.equal(minutesText(30), "30 minutes");
+  assert.equal(minutesText(60), "1 hour");
+  assert.equal(minutesText(90), "1 hour 30 minutes");
+  assert.equal(minutesText(1440), "24 hours");
+});
+
+const synced = {
+  defaultBranch: "trunk",
+  trailer: "Card-Key",
+  verify: ["make test", "go vet ./..."],
+  maxRetries: 2,
+  onMissingAc: false,
+  handleTimeMinutes: 90,
+  mergeIntervalMinutes: 15,
+  mergeLimit: 7,
+  visibility: "public",
+};
+
+test("rulesRows covers every rule with its .cardout.yaml key", () => {
+  const rows = rulesRows(synced, "AB12CD34");
+  assert.deepEqual(
+    rows.map((r) => r.key),
+    [
+      "git.default_branch",
+      "git.trailer",
+      "verify",
+      "blocked.max_retries",
+      "blocked.on_missing_ac",
+      "handle_time",
+      "merge_check.interval",
+      "merge_check.limit",
+      "seo.visibility",
+    ],
+  );
+  const text = (r) => r.value.textContent ?? r.value;
+  assert.deepEqual(rows.map(text), [
+    "trunk",
+    "Card-Key: CO-AB12CD34-42",
+    ["make test", "go vet ./..."],
+    "2",
+    "Worked as is",
+    "1 hour 30 minutes",
+    "15 minutes",
+    "7",
+    "Public",
+  ]);
+  assert.equal(
+    text(rulesRows(DEFAULT_RULES, "AB12CD34")[4]),
+    "Blocked when picked",
+  );
+});
+
+test("rulesSection shows the rules read-only, verify as a code list, and where they come from", () => {
+  const el = rulesSection(synced, "AB12CD34");
+  const nodes = walk(el);
+  assert.match(
+    el.textContent,
+    /come from \.cardout\.yaml on the default branch/,
+  );
+  assert.match(el.textContent, /agent syncs them on each run/);
+  assert.doesNotMatch(el.textContent, /until then/);
+  assert.match(el.textContent, /Editing rules here comes later/);
+  assert.deepEqual(
+    nodes
+      .filter((n) => n.tag === "li")
+      .map((n) => [n.children[0].tag, n.textContent]),
+    [
+      ["code", "make test"],
+      ["code", "go vet ./..."],
+    ],
+  );
+  assert.ok(
+    !nodes.some((n) => ["input", "button", "select", "form"].includes(n.tag)),
+  );
+  assert.match(
+    rulesSection(DEFAULT_RULES, "X").textContent,
+    /None, acceptance criteria only/,
+  );
+  assert.match(
+    rulesSection(null, "X").textContent,
+    /no rules for the repository/,
+  );
+});
+
+test("registerSection posts the repo and opens its setup", async () => {
+  const api = createFakeApi({ repos: [demoRepo] });
+  const went = [];
+  const toasts = [];
+  const el = registerSection({
+    api,
+    toast: (...a) => toasts.push(a),
+    go: (hash) => went.push(hash),
+  });
+  assert.match(el.textContent, /Register a repository/);
+  const nodes = walk(el);
+  nodes.find((n) => n.attrs.name === "name").value = "me/next";
+  nodes.find((n) => n.attrs.name === "hash").value = "ee11ff22";
+  await nodes
+    .find((n) => n.tag === "form")
+    .listeners.submit({ preventDefault() {} });
+  assert.deepEqual(api.calls.at(-1), {
+    method: "createRepo",
+    args: [{ name: "me/next", hash: "EE11FF22" }],
+  });
+  assert.deepEqual(toasts, [["Registered me/next"]]);
+  assert.deepEqual(went, ["#/repo/settings?repo=EE11FF22"]);
+});
+
+test("render shows the synced rules, the register form and exports every server card", async () => {
+  const card = (id, status, extra = {}) => ({
+    key: `CO-AB12CD34-${id}`,
+    repo: "AB12CD34",
+    id,
+    type: "task",
+    subject: `S${id}`,
+    status,
+    ...extra,
+  });
+  const api = createFakeApi({
+    repos: [demoRepo],
+    rules: { AB12CD34: synced },
+    cards: [
+      card(1, "closed"),
+      card(2, "blocked", { branch: "feat/two", pr: "https://x/pr/2" }),
+      card(3, "initial"),
+    ],
+  });
+  const exported = [];
+  const realCreate = globalThis.URL.createObjectURL;
+  const blobs = [];
+  globalThis.URL.createObjectURL = (b) => (blobs.push(b), "blob:x");
+  const createElement = document.createElement;
+  document.body = { append() {} };
+  document.createElement = (tag) => {
+    const n = createElement(tag);
+    if (tag === "a")
+      Object.assign(n, { click: () => exported.push(n), remove() {} });
+    return n;
+  };
+  try {
+    const { root, toasts, stop } = mount(api);
+    await settle();
+    const text = root.textContent;
+    assert.match(text, /Card-Key: CO-AB12CD34-42/);
+    assert.match(text, /1 hour 30 minutes/);
+    assert.match(text, /Register a repository/);
+    assert.match(text, /Install for agents/);
+    assert.match(text, /Search engines/);
+    assert.deepEqual(api.calls.find((c) => c.method === "listCards").args, [
+      { repo: "AB12CD34" },
+    ]);
+    walk(root)
+      .find((n) => n.tag === "button" && n.textContent === "Export CSV")
+      .listeners.click();
+    assert.equal(exported.length, 1);
+    const csv = await blobs[0].text();
+    const lines = csv.replace("\ufeff", "").split("\r\n");
+    assert.match(lines[0], /Branch,Pull request/);
+    assert.deepEqual(
+      lines.slice(1, 4).map((l) => l.split(",")[0]),
+      ["CO-AB12CD34-1", "CO-AB12CD34-2", "CO-AB12CD34-3"],
+    );
+    assert.match(lines[2], /,blocked,.*feat\/two,https:\/\/x\/pr\/2,/);
+    assert.deepEqual(toasts.at(-1), ["Exported 3 cards"]);
+    stop();
+  } finally {
+    globalThis.URL.createObjectURL = realCreate;
+    document.createElement = createElement;
+  }
 });

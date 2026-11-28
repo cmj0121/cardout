@@ -1,0 +1,512 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { createFakeApi, derive } from "../../testdata/fake-api.js";
+import { ApiError, createApi } from "./api.js";
+
+// A fetch that records each request and answers from `reply(url, init)`.
+function fakeFetch(reply = () => [200, {}]) {
+  const calls = [];
+  const fn = async (url, init) => {
+    calls.push({
+      url,
+      method: init.method,
+      headers: init.headers,
+      body: init.body === undefined ? undefined : JSON.parse(init.body),
+    });
+    const [status, body] = reply(url, init);
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => {
+        if (typeof body === "string") throw new SyntaxError("not json");
+        return body;
+      },
+    };
+  };
+  return { fn, calls };
+}
+
+const fail = (status, code, message) => [status, { error: { code, message } }];
+
+test("reads go to /api/v1 with JSON headers", async () => {
+  const { fn, calls } = fakeFetch(() => [200, [{ hash: "AB12CD34" }]]);
+  const api = createApi({ fetchFn: fn });
+  assert.deepEqual(await api.listRepos(), [{ hash: "AB12CD34" }]);
+  assert.equal(calls[0].url, "/api/v1/repos");
+  assert.equal(calls[0].method, "GET");
+  assert.equal(calls[0].headers["Content-Type"], "application/json");
+  assert.equal(calls[0].body, undefined);
+});
+
+test("listCards repeats status and type query params", async () => {
+  const { fn, calls } = fakeFetch(() => [200, []]);
+  const api = createApi({ fetchFn: fn, base: "/x" });
+  await api.listCards({ repo: "AB12CD34" });
+  await api.listCards({
+    repo: "AB12CD34",
+    status: ["blocked", "closed"],
+    type: "bug",
+  });
+  assert.deepEqual(
+    calls.map((c) => c.url),
+    [
+      "/x/repos/AB12CD34/cards",
+      "/x/repos/AB12CD34/cards?status=blocked&status=closed&type=bug",
+    ],
+  );
+});
+
+test("each method hits its endpoint with the documented body", async () => {
+  const { fn, calls } = fakeFetch(() => [200, {}]);
+  const api = createApi({ fetchFn: fn });
+  const actor = { kind: "human", name: "cmj" };
+  const K = "CO-AB12CD34-3";
+  await api.createRepo({ name: "me/demo" });
+  await api.createRepo({ name: "me/two", hash: "AB12CD34" });
+  await api.counts({ repo: "AB12CD34" });
+  await api.rules({ repo: "AB12CD34" });
+  await api.getCard(K);
+  await api.getAncestors(K);
+  await api.getTree(K);
+  await api.createCard(
+    {
+      repo: "AB12CD34",
+      type: "task",
+      subject: "S",
+      summary: "",
+      ac: ["a"],
+      parent: null,
+      place: "top",
+    },
+    actor,
+  );
+  await api.updateCard(K, { subject: "T", branch: "feat/x" }, actor);
+  await api.moveCard(K, { after: "CO-AB12CD34-1" }, actor);
+  await api.comment(K, "hi", actor);
+  await api.close(K, "done", actor);
+  await api.unblock(K, "planning", "fixed", actor);
+  assert.deepEqual(
+    calls.map((c) => [c.method, c.url, c.body]),
+    [
+      ["POST", "/api/v1/repos", { name: "me/demo" }],
+      ["POST", "/api/v1/repos", { name: "me/two", hash: "AB12CD34" }],
+      ["GET", "/api/v1/repos/AB12CD34/counts", undefined],
+      ["GET", "/api/v1/repos/AB12CD34/rules", undefined],
+      ["GET", `/api/v1/cards/${K}`, undefined],
+      ["GET", `/api/v1/cards/${K}/ancestors`, undefined],
+      ["GET", `/api/v1/cards/${K}/tree`, undefined],
+      [
+        "POST",
+        "/api/v1/repos/AB12CD34/cards",
+        {
+          type: "task",
+          subject: "S",
+          summary: "",
+          ac: ["a"],
+          parent: null,
+          place: "top",
+        },
+      ],
+      ["PATCH", `/api/v1/cards/${K}`, { subject: "T", branch: "feat/x" }],
+      ["POST", `/api/v1/cards/${K}/move`, { after: "CO-AB12CD34-1" }],
+      ["POST", `/api/v1/cards/${K}/comments`, { text: "hi" }],
+      ["POST", `/api/v1/cards/${K}/close`, { text: "done" }],
+      ["POST", `/api/v1/cards/${K}/unblock`, { to: "planning", text: "fixed" }],
+    ],
+  );
+});
+
+test("non-2xx rejects with the server's code and message", async () => {
+  const { fn } = fakeFetch(() => fail(409, "forbidden", "cannot close"));
+  const api = createApi({ fetchFn: fn });
+  await assert.rejects(api.close("CO-AB12CD34-1", "x"), (err) => {
+    assert.ok(err instanceof ApiError);
+    assert.equal(err.code, "forbidden");
+    assert.equal(err.message, "cannot close");
+    assert.equal(err.status, 409);
+    return true;
+  });
+});
+
+test("an error without a JSON body still rejects with the status", async () => {
+  const { fn } = fakeFetch(() => [502, "Bad Gateway"]);
+  const api = createApi({ fetchFn: fn });
+  await assert.rejects(api.listRepos(), { code: "http", status: 502 });
+});
+
+test("a fetch rejection becomes a network ApiError", async () => {
+  const api = createApi({
+    fetchFn: async () => {
+      throw new TypeError("Failed to fetch");
+    },
+  });
+  await assert.rejects(api.listRepos(), (err) => {
+    assert.ok(err instanceof ApiError);
+    assert.equal(err.code, "network");
+    assert.match(err.message, /server/);
+    return true;
+  });
+});
+
+test("getCard is null on not_found and rules is null on 404", async () => {
+  const { fn } = fakeFetch(() => fail(404, "not_found", "missing"));
+  const api = createApi({ fetchFn: fn });
+  assert.equal(await api.getCard("CO-AB12CD34-9"), null);
+  assert.equal(await api.rules({ repo: "AB12CD34" }), null);
+  await assert.rejects(api.getTree("CO-AB12CD34-9"), { code: "not_found" });
+});
+
+test("getCard and rules still reject on other errors", async () => {
+  const { fn } = fakeFetch(() => fail(400, "invalid", "bad"));
+  const api = createApi({ fetchFn: fn });
+  await assert.rejects(api.getCard("x"), { code: "invalid" });
+  await assert.rejects(api.rules({ repo: "x" }), { code: "invalid" });
+});
+
+test("subscribe fires after each successful write only", async () => {
+  let ok = true;
+  const { fn } = fakeFetch(() => (ok ? [200, {}] : fail(400, "invalid", "x")));
+  const api = createApi({ fetchFn: fn });
+  let fired = 0;
+  const off = api.subscribe(() => fired++);
+  await api.listRepos();
+  await api.comment("CO-AB12CD34-1", "hi");
+  assert.equal(fired, 1);
+  ok = false;
+  await assert.rejects(api.comment("CO-AB12CD34-1", ""));
+  assert.equal(fired, 1);
+  ok = true;
+  off();
+  await api.comment("CO-AB12CD34-1", "hi");
+  assert.equal(fired, 1);
+});
+
+test("the default fetch is called with globalThis as this", async () => {
+  const seen = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = function () {
+    seen.push(this);
+    return Promise.resolve({ ok: true, status: 200, json: async () => [] });
+  };
+  try {
+    await createApi().listRepos();
+  } finally {
+    globalThis.fetch = original;
+  }
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0], globalThis);
+});
+
+test("the shared fake offers the same methods as the real client", () => {
+  const methods = (o) =>
+    Object.keys(o)
+      .filter((k) => typeof o[k] === "function")
+      .sort();
+  assert.deepEqual(
+    methods(createFakeApi()),
+    methods(createApi({ fetchFn: async () => {} })),
+  );
+});
+
+test("the shared fake rejects with the server's ApiError codes", async () => {
+  const fake = createFakeApi({
+    repos: [
+      { hash: "AB12CD34", name: "a" },
+      { hash: "CD34AB12", name: "b" },
+    ],
+    cards: [
+      { key: "CO-AB12CD34-1", repo: "AB12CD34", id: 1, type: "task" },
+      { key: "CO-CD34AB12-1", repo: "CD34AB12", id: 1, type: "task" },
+      {
+        key: "CO-AB12CD34-2",
+        repo: "AB12CD34",
+        id: 2,
+        type: "task",
+        status: "merged",
+      },
+    ],
+  });
+  const code = async (p) => {
+    const err = await p.then(
+      () => null,
+      (e) => e,
+    );
+    assert.ok(err instanceof ApiError, String(err));
+    return err.code;
+  };
+  assert.equal(await code(fake.listCards({ repo: "00000000" })), "not_found");
+  assert.equal(await code(fake.comment("CO-AB12CD34-1", " ")), "invalid");
+  assert.equal(await code(fake.close("CO-AB12CD34-2", "x")), "forbidden");
+  assert.equal(
+    await code(fake.moveCard("CO-AB12CD34-1", { before: "CO-CD34AB12-1" })),
+    "cross_repo",
+  );
+  assert.equal(
+    await code(fake.createRepo({ name: "c", hash: "AB12CD34" })),
+    "conflict",
+  );
+  assert.equal(await fake.getCard("CO-AB12CD34-9"), null);
+  assert.equal(await fake.rules({ repo: "00000000" }), null);
+  const card = await fake.createCard({
+    repo: "AB12CD34",
+    type: "bug",
+    subject: "x",
+  });
+  assert.equal(card.key, "CO-AB12CD34-3");
+  assert.deepEqual(card.activity[0].actor, { kind: "human", name: "local" });
+  assert.equal(fake.calls.at(-1).method, "createCard");
+});
+
+test("derive follows the server: done → merged/closed, started → processing", () => {
+  assert.equal(derive([]), "initial");
+  assert.equal(derive(["initial", "initial"]), "initial");
+  assert.equal(derive(["initial", "planning"]), "processing");
+  assert.equal(derive(["merged", "blocked"]), "processing");
+  assert.equal(derive(["merged", "closed"]), "merged");
+  assert.equal(derive(["closed", "closed"]), "closed");
+});
+
+test("the shared fake derives epic/story status in every read", async () => {
+  const R = "AB12CD34";
+  const card = (id, type, extra = {}) => ({
+    key: `CO-${R}-${id}`,
+    repo: R,
+    id,
+    type,
+    subject: `S${id}`,
+    ...extra,
+  });
+  const fake = createFakeApi({
+    repos: [{ hash: R, name: "a" }],
+    cards: [
+      card(1, "epic", { status: "verifying" }),
+      card(2, "story", { parent: `CO-${R}-1` }),
+      card(3, "task", { parent: `CO-${R}-2`, status: "planning" }),
+      card(4, "task", { parent: `CO-${R}-2` }),
+      card(5, "story"),
+      card(6, "epic", { status: "closed" }),
+      card(7, "task", { status: "merged" }),
+    ],
+  });
+  const byKey = async (q) =>
+    Object.fromEntries(
+      (await fake.listCards({ repo: R, ...q })).map((c) => [
+        c.id,
+        [c.status, c.derived],
+      ]),
+    );
+  assert.deepEqual(await byKey({}), {
+    1: ["processing", true],
+    2: ["processing", true],
+    3: ["planning", false],
+    4: ["initial", false],
+    5: ["initial", true],
+    6: ["closed", false],
+    7: ["merged", false],
+  });
+  assert.deepEqual(Object.keys(await byKey({ status: "processing" })), [
+    "1",
+    "2",
+  ]);
+  assert.deepEqual(await fake.counts({ repo: R }), {
+    initial: 2,
+    planning: 1,
+    processing: 2,
+    verifying: 0,
+    merged: 1,
+    closed: 1,
+    blocked: 0,
+  });
+  assert.equal((await fake.getCard(`CO-${R}-1`)).status, "processing");
+  const tree = await fake.getTree(`CO-${R}-1`);
+  assert.deepEqual(
+    [tree.card.derived, tree.children[0].card.status],
+    [true, "processing"],
+  );
+
+  await fake.close(`CO-${R}-3`, "dropped");
+  await fake.close(`CO-${R}-4`, "dropped");
+  assert.equal((await fake.getCard(`CO-${R}-1`)).status, "closed");
+});
+
+test("the shared fake rejects a closed parent like the server", async () => {
+  const R = "AB12CD34";
+  const fake = createFakeApi({
+    repos: [{ hash: R, name: "a" }],
+    cards: [
+      { key: `CO-${R}-1`, repo: R, id: 1, type: "task", status: "closed" },
+      { key: `CO-${R}-2`, repo: R, id: 2, type: "task" },
+      { key: `CO-${R}-3`, repo: R, id: 3, type: "epic" },
+      {
+        key: `CO-${R}-4`,
+        repo: R,
+        id: 4,
+        type: "task",
+        status: "closed",
+        parent: `CO-${R}-3`,
+      },
+    ],
+  });
+  const input = { repo: R, type: "task", subject: "x" };
+  await assert.rejects(fake.createCard({ ...input, parent: `CO-${R}-1` }), {
+    code: "forbidden",
+    status: 409,
+    message: `parent CO-${R}-1 is closed`,
+  });
+  await assert.rejects(fake.updateCard(`CO-${R}-2`, { parent: `CO-${R}-1` }), {
+    code: "forbidden",
+    status: 409,
+  });
+  // An epic that only reads as closed (derived) still takes children.
+  assert.equal((await fake.getCard(`CO-${R}-3`)).status, "closed");
+  const child = await fake.createCard({ ...input, parent: `CO-${R}-3` });
+  assert.equal(child.parent, `CO-${R}-3`);
+});
+
+// connectFn stand-in: records each stream and lets a test push a change.
+function fakeConnect() {
+  const streams = [];
+  const fn = (opts) => {
+    const stream = { ...opts, closed: false };
+    streams.push(stream);
+    return () => (stream.closed = true);
+  };
+  return { fn, streams };
+}
+
+test("watch fires the subscribers on each live change", () => {
+  const live = fakeConnect();
+  const api = createApi({ fetchFn: async () => {}, connectFn: live.fn });
+  let fired = 0;
+  api.subscribe(() => fired++);
+  const statuses = [];
+  const stop = api.watch("AB12CD34", { onStatus: (s) => statuses.push(s) });
+  assert.equal(live.streams[0].repo, "AB12CD34");
+  live.streams[0].onStatus("live");
+  live.streams[0].onChange({ kinds: ["cards"] });
+  assert.equal(fired, 1);
+  assert.deepEqual(statuses, ["live"]);
+  stop();
+  assert.equal(live.streams[0].closed, true);
+});
+
+test("watching another repo closes the previous stream", () => {
+  const live = fakeConnect();
+  const api = createApi({ fetchFn: async () => {}, connectFn: live.fn });
+  const stopA = api.watch("AAAAAAAA");
+  api.watch("BBBBBBBB");
+  assert.deepEqual(
+    live.streams.map((s) => [s.repo, s.closed]),
+    [
+      ["AAAAAAAA", true],
+      ["BBBBBBBB", false],
+    ],
+  );
+  // A stale stop does not close the newer stream.
+  stopA();
+  assert.equal(live.streams[1].closed, false);
+});
+
+test("a live change waits while busy and fires once when it ends", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const live = fakeConnect();
+  const api = createApi({ fetchFn: async () => {}, connectFn: live.fn });
+  let fired = 0;
+  api.subscribe(() => fired++);
+  let busy = true;
+  const stop = api.watch("AB12CD34", { busy: () => busy });
+  live.streams[0].onChange({ kinds: ["cards"] });
+  live.streams[0].onChange({ kinds: ["cards"] });
+  t.mock.timers.tick(2000);
+  assert.equal(fired, 0);
+  busy = false;
+  t.mock.timers.tick(500);
+  assert.equal(fired, 1);
+  t.mock.timers.tick(5000);
+  assert.equal(fired, 1);
+  // Stopping drops a held change.
+  busy = true;
+  live.streams[0].onChange({ kinds: ["cards"] });
+  stop();
+  busy = false;
+  t.mock.timers.tick(5000);
+  assert.equal(fired, 1);
+});
+
+test("own writes notify subscribers even while busy", async () => {
+  const live = fakeConnect();
+  const { fn } = fakeFetch();
+  const api = createApi({ fetchFn: fn, connectFn: live.fn });
+  let fired = 0;
+  api.subscribe(() => fired++);
+  api.watch("AB12CD34", { busy: () => true });
+  await api.comment("CO-AB12CD34-1", "hi");
+  assert.equal(fired, 1);
+});
+
+test("only a change an own write just caused is dropped as its echo", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const live = fakeConnect();
+  const { fn } = fakeFetch((url) =>
+    url.endsWith("/repos/AB12CD34/cards")
+      ? [200, { key: "CO-AB12CD34-9" }]
+      : [200, {}],
+  );
+  const api = createApi({ fetchFn: fn, connectFn: live.fn });
+  let fired = 0;
+  api.subscribe(() => fired++);
+  api.watch("AB12CD34");
+  const { onChange } = live.streams[0];
+  const burst = (...changes) =>
+    onChange({ kinds: [...new Set(changes.map((c) => c.kind))], changes });
+  const cards = (...keys) => ({ kind: "cards", keys });
+  const own = "CO-AB12CD34-1";
+
+  await api.comment(own, "hi");
+  await api.comment(own, "again");
+  await api.moveCard("CO-AB12CD34-2", { before: own });
+  await api.createCard({ repo: "AB12CD34", type: "task", subject: "x" });
+  assert.equal(fired, 4);
+  burst(cards(own), cards("CO-AB12CD34-2"));
+  burst(cards("CO-AB12CD34-9"));
+  assert.equal(fired, 4, "own keys are echoes");
+
+  // Another client's change in the same window still fires; so does a second
+  // change on a key whose one echo was used up.
+  for (const other of [
+    [cards("CO-AB12CD34-2")],
+    [cards("CO-AB12CD34-5")],
+    [cards("CO-AB12CD34-9", "CO-AB12CD34-5")],
+    [cards()],
+    [{ kind: "rules", keys: [] }],
+    [{ kind: "repos", keys: [] }],
+    [{ kind: "ready", keys: [] }],
+    [{ kind: "resync", keys: [] }],
+  ]) {
+    const before = fired;
+    burst(...other);
+    assert.equal(fired, before + 1, JSON.stringify(other));
+  }
+
+  // The second comment's echo is still expected.
+  let before = fired;
+  burst(cards(own));
+  assert.equal(fired, before, "second comment echo");
+  burst(cards(own));
+  assert.equal(fired, before + 1, "both comment echoes used up");
+
+  await api.createRepo({ name: "x/y" });
+  before = fired;
+  burst({ kind: "repos", keys: [] });
+  assert.equal(fired, before, "own createRepo echo");
+  burst({ kind: "repos", keys: [] });
+  assert.equal(fired, before + 1, "one createRepo, one echo");
+
+  // An echo that never came expires.
+  await api.comment(own, "late");
+  before = fired;
+  t.mock.timers.tick(2000);
+  burst(cards(own));
+  assert.equal(fired, before + 1, "expired");
+});

@@ -616,6 +616,81 @@ func TestUpdateCardRejects(t *testing.T) {
 	}
 }
 
+func TestUpdateCardLinks(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	before, _ := s.GetCard(ctx, ka(1))
+	card, err := s.UpdateCard(ctx, ka(1), CardPatch{
+		SetBranch: true, Branch: new(" feat/board-1.2 "),
+		SetPR: true, PR: new("https://github.com/cmj/cardout/pull/7"),
+	}, human)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if card.Branch == nil || *card.Branch != "feat/board-1.2" || card.PR == nil || *card.PR != "https://github.com/cmj/cardout/pull/7" {
+		t.Fatalf("card = %+v", card)
+	}
+	var texts []string
+	for _, e := range card.Activity[len(before.Activity):] {
+		if e.Kind != "edit" {
+			t.Fatalf("event = %+v", e)
+		}
+		texts = append(texts, e.Text)
+	}
+	want := []string{"Branch set to feat/board-1.2", "Pull request set to https://github.com/cmj/cardout/pull/7"}
+	if !slices.Equal(texts, want) {
+		t.Fatalf("texts = %v", texts)
+	}
+
+	same, err := s.UpdateCard(ctx, ka(1), CardPatch{SetBranch: true, Branch: new("feat/board-1.2")}, human)
+	if err != nil || len(same.Activity) != len(card.Activity) {
+		t.Fatalf("no-op patch = %+v, %v", same, err)
+	}
+
+	cleared, err := s.UpdateCard(ctx, ka(1), CardPatch{SetBranch: true, SetPR: true}, human)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cleared.Branch != nil || cleared.PR != nil {
+		t.Fatalf("cleared = %+v", cleared)
+	}
+	texts = nil
+	for _, e := range cleared.Activity[len(card.Activity):] {
+		texts = append(texts, e.Text)
+	}
+	if !slices.Equal(texts, []string{"Branch cleared", "Pull request cleared"}) {
+		t.Fatalf("texts = %v", texts)
+	}
+}
+
+func TestLinkValidation(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	giveAC(t, s, ka(3))
+	mustPick(t, s, ka(3), agentA)
+	badBranches := []string{"", "  ", "-feat", "feat..x", "feat x", "feat~1", "fe@t", strings.Repeat("b", MaxBranch+1)}
+	badPRs := []string{"", "github.com/x/y/pull/1", "ftp://github.com/x", "https://", "javascript:alert(1)", "http://%zz",
+		"https://github.com/" + strings.Repeat("p", MaxPR)}
+	for _, b := range badBranches {
+		_, err := s.UpdateCard(ctx, ka(3), CardPatch{SetBranch: true, Branch: new(b)}, human)
+		wantCode(t, err, Invalid)
+		_, err = s.LinkCard(ctx, ka(3), new(b), nil, agentA)
+		wantCode(t, err, Invalid)
+	}
+	for _, p := range badPRs {
+		_, err := s.UpdateCard(ctx, ka(3), CardPatch{SetPR: true, PR: new(p)}, human)
+		wantCode(t, err, Invalid)
+		_, err = s.LinkCard(ctx, ka(3), nil, new(p), agentA)
+		wantCode(t, err, Invalid)
+	}
+	if _, err := s.UpdateCard(ctx, ka(3), CardPatch{SetBranch: true, Branch: new(strings.Repeat("b", MaxBranch))}, human); err != nil {
+		t.Fatalf("branch at the limit: %v", err)
+	}
+	if c, _ := s.GetCard(ctx, ka(3)); len(c.Activity) != 4 {
+		t.Fatalf("rejected links logged activity: %+v", c.Activity)
+	}
+}
+
 func TestReopenKeepsData(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "cardout.db")
@@ -992,6 +1067,7 @@ func TestHolderOnly(t *testing.T) {
 		"renew":   func(by Actor) error { _, err := s.RenewCard(ctx, ka(3), by); return err },
 		"fail":    func(by Actor) error { _, err := s.FailVerify(ctx, ka(3), "x", by); return err },
 		"pass":    func(by Actor) error { _, err := s.PassCard(ctx, ka(3), "x", by); return err },
+		"link":    func(by Actor) error { _, err := s.LinkCard(ctx, ka(3), new("feat/x"), nil, by); return err },
 	}
 	for name, run := range refused {
 		wantCode(t, run(agentB), Forbidden)
@@ -1116,6 +1192,39 @@ func TestRenewCard(t *testing.T) {
 	clock.advance(5 * time.Minute)
 	if c, _ := s.GetCard(ctx, ka(4)); c.Pick != nil {
 		t.Fatalf("synced handle time ignored: %+v", c.Pick)
+	}
+}
+
+func TestLinkCard(t *testing.T) {
+	s, clock := fixtureClock(t)
+	ctx := context.Background()
+	giveAC(t, s, ka(3))
+	mustPick(t, s, ka(3), agentA)
+
+	_, err := s.LinkCard(ctx, ka(3), nil, nil, agentA)
+	wantCode(t, err, Invalid)
+	_, err = s.LinkCard(ctx, ka(3), new("feat/x"), nil, human)
+	wantCode(t, err, Invalid)
+
+	clock.advance(20 * time.Minute)
+	card, err := s.LinkCard(ctx, ka(3), new(" feat/x "), nil, agentA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := last(card)
+	if e.Kind != "link" || e.Text != "Branch set to feat/x" || e.Actor != agentA ||
+		card.Branch == nil || *card.Branch != "feat/x" || card.PR != nil || card.Pick.LeaseUntil != plusMinutes(t, e.At, 30) {
+		t.Fatalf("event = %+v, card = %+v", e, card)
+	}
+
+	card, err = s.LinkCard(ctx, ka(3), nil, new("https://github.com/cmj/cardout/pull/7"), agentA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e = last(card)
+	if e.Kind != "link" || e.Text != "Pull request set to https://github.com/cmj/cardout/pull/7" ||
+		*card.Branch != "feat/x" || card.PR == nil || *card.PR != "https://github.com/cmj/cardout/pull/7" {
+		t.Fatalf("event = %+v, card = %+v", e, card)
 	}
 }
 

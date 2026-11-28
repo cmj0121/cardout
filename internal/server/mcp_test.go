@@ -21,7 +21,7 @@ import (
 
 var d8Tools = []string{
 	"card_block", "card_close", "card_comment", "card_fail", "card_file", "card_file_tree",
-	"card_get", "card_list", "card_pass", "card_pick", "card_release", "card_renew",
+	"card_get", "card_link", "card_list", "card_pass", "card_pick", "card_release", "card_renew",
 	"card_status", "card_tree", "merge_due", "merge_report", "repo_register", "repo_rules",
 	"repo_sync",
 }
@@ -178,6 +178,18 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 	callFail(t, sess, "card_pick", map[string]any{"agent": "other", "key": key}, "conflict")
 	callFail(t, sess, "card_status", map[string]any{"agent": "other", "key": key, "to": "planning", "text": "x"}, "forbidden")
 	call[store.Card](t, sess, "card_renew", k())
+	callFail(t, sess, "card_link", map[string]any{"agent": "other", "key": key, "branch": "feat/x"}, "forbidden")
+	callFail(t, sess, "card_link", k(), "invalid")
+	callFail(t, sess, "card_link", k("branch", "-x"), "invalid")
+	callFail(t, sess, "card_link", k("pr", "not a url"), "invalid")
+	if c := call[store.Card](t, sess, "card_link", k("branch", "feat/x")); c.Branch == nil || *c.Branch != "feat/x" || c.PR != nil {
+		t.Fatalf("card_link branch = %+v", c)
+	}
+	pr := "https://github.com/cmj/cardout/pull/7"
+	if c := call[store.Card](t, sess, "card_link", k("pr", pr)); *c.Branch != "feat/x" || c.PR == nil || *c.PR != pr ||
+		c.Activity[len(c.Activity)-1].Kind != "link" {
+		t.Fatalf("card_link pr = %+v", c)
+	}
 	for _, to := range []string{"planning", "processing", "verifying"} {
 		if c := call[store.Card](t, sess, "card_status", k("to", to, "text", "to "+to)); c.Status != to {
 			t.Fatalf("card_status %s = %s", to, c.Status)
@@ -239,6 +251,11 @@ const initBody = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"proto
 
 func mcpRequest(t *testing.T, method, url, host, session, body string) *http.Response {
 	t.Helper()
+	return mcpDo(t, http.DefaultClient, method, url, host, session, body)
+}
+
+func mcpDo(t *testing.T, c *http.Client, method, url, host, session, body string) *http.Response {
+	t.Helper()
 	req, err := http.NewRequest(method, url+"/mcp", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -253,7 +270,7 @@ func mcpRequest(t *testing.T, method, url, host, session, body string) *http.Res
 	if session != "" {
 		req.Header.Set("Mcp-Session-Id", session)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := c.Do(req)
 	if err != nil {
 		t.Fatalf("%s /mcp: %v", method, err)
 	}
@@ -261,21 +278,21 @@ func mcpRequest(t *testing.T, method, url, host, session, body string) *http.Res
 }
 
 // openSSE initializes a session over raw HTTP and opens its standalone SSE GET stream.
-func openSSE(t *testing.T, url string) (session string, stream *http.Response) {
+func openSSE(t *testing.T, c *http.Client, url string) (session string, stream *http.Response) {
 	t.Helper()
-	resp := mcpRequest(t, http.MethodPost, url, "", "", initBody)
+	resp := mcpDo(t, c, http.MethodPost, url, "", "", initBody)
 	io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
 	session = resp.Header.Get("Mcp-Session-Id")
 	if resp.StatusCode != http.StatusOK || session == "" {
 		t.Fatalf("initialize: status %d, session %q", resp.StatusCode, session)
 	}
-	resp = mcpRequest(t, http.MethodPost, url, "", session, `{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	resp = mcpDo(t, c, http.MethodPost, url, "", session, `{"jsonrpc":"2.0","method":"notifications/initialized"}`)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusAccepted {
 		t.Fatalf("initialized: status %d", resp.StatusCode)
 	}
-	stream = mcpRequest(t, http.MethodGet, url, "", session, "")
+	stream = mcpDo(t, c, http.MethodGet, url, "", session, "")
 	if stream.StatusCode != http.StatusOK || !strings.HasPrefix(stream.Header.Get("Content-Type"), "text/event-stream") {
 		t.Fatalf("GET: status %d, content type %q", stream.StatusCode, stream.Header.Get("Content-Type"))
 	}
@@ -284,7 +301,7 @@ func openSSE(t *testing.T, url string) (session string, stream *http.Response) {
 
 func TestMCPPostGetDelete(t *testing.T) {
 	url := mcpServer(t).URL
-	session, stream := openSSE(t, url)
+	session, stream := openSSE(t, http.DefaultClient, url)
 
 	resp := mcpRequest(t, http.MethodDelete, url, "", session, "")
 	resp.Body.Close()
@@ -368,9 +385,11 @@ func TestMCPShutdownWithOpenSSE(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not start listening")
 	}
-	_, stream := openSSE(t, "http://"+addr)
+	tr := &http.Transport{}
+	_, stream := openSSE(t, &http.Client{Transport: tr}, "http://"+addr)
 	defer stream.Body.Close()
 
+	tr.CloseIdleConnections()
 	start := time.Now()
 	cancel()
 	select {
@@ -418,7 +437,8 @@ func TestMCPSSEOutlivesReadTimeout(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not start listening")
 	}
-	_, stream := openSSE(t, "http://"+addr)
+	tr := &http.Transport{}
+	_, stream := openSSE(t, &http.Client{Transport: tr}, "http://"+addr)
 	defer stream.Body.Close()
 
 	closed := make(chan struct{})
@@ -429,6 +449,7 @@ func TestMCPSSEOutlivesReadTimeout(t *testing.T) {
 	case <-time.After(4 * readTimeout):
 	}
 
+	tr.CloseIdleConnections()
 	start := time.Now()
 	cancel()
 	select {

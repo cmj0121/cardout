@@ -1,0 +1,432 @@
+// In-memory stand-in for web/static/js/api.js: same methods, same Promise
+// contract and ApiError codes. `fake.calls` logs every call as { method, args }.
+// Kept outside web/static so it is never embedded in the binary.
+import { ApiError } from "../static/js/api.js";
+import { STATUSES, TYPES } from "../static/js/model.js";
+
+const HASH = /^[0-9A-F]{8}$/;
+const LOCAL = { kind: "human", name: "local" };
+const PATCHABLE = [
+  "subject",
+  "summary",
+  "type",
+  "ac",
+  "parent",
+  "branch",
+  "pr",
+];
+
+const fail = (code, message) => {
+  throw new ApiError(code, message, code === "not_found" ? 404 : 400);
+};
+
+const clone = (v) => structuredClone(v);
+
+const forbidden = (message) => {
+  throw new ApiError("forbidden", message, 409);
+};
+
+// The server's derive(): an epic/story status from its children's statuses.
+export function derive(children) {
+  if (children.length === 0) return "initial";
+  const done = children.every((s) => s === "merged" || s === "closed");
+  if (done) return children.includes("merged") ? "merged" : "closed";
+  return children.some((s) => s !== "initial") ? "processing" : "initial";
+}
+const asList = (v) => (v == null ? null : [v].flat());
+
+const requireText = (text, what) => {
+  if (typeof text !== "string" || text.trim() === "")
+    fail("invalid", `${what} is required`);
+  return text.trim();
+};
+
+// store.DefaultRules(), as GET /repos/:hash/rules returns it before any sync.
+export const DEFAULT_RULES = {
+  defaultBranch: "main",
+  trailer: "Cardout",
+  verify: [],
+  maxRetries: 3,
+  onMissingAc: true,
+  handleTimeMinutes: 30,
+  mergeIntervalMinutes: 15,
+  mergeLimit: 5,
+  visibility: "private",
+};
+
+// The server's edit limits and checks (internal/store), with its messages.
+const MAX = { subject: 200, summary: 20000, acItems: 100, acItem: 1000 };
+const maxRunes = (text, what, max) => {
+  const n = [...String(text).trim()].length;
+  if (n > max)
+    fail("invalid", `${what} is ${n} characters, the limit is ${max}`);
+};
+const limitText = (text, what, max) => {
+  const t = requireText(text, what);
+  maxRunes(t, what, max);
+  return t;
+};
+const checkAC = (ac) => {
+  if (ac.length > MAX.acItems)
+    fail("invalid", `ac has ${ac.length} items, the limit is ${MAX.acItems}`);
+  ac.forEach((item, i) => maxRunes(item, `ac item ${i + 1}`, MAX.acItem));
+  return ac;
+};
+const BRANCH = /^[A-Za-z0-9._/-]+$/;
+const checkBranch = (branch) => {
+  const b = limitText(branch, "branch", 200);
+  if (!BRANCH.test(b) || b.startsWith("-") || b.includes(".."))
+    fail("invalid", `bad branch ${b}`);
+  return b;
+};
+// Go's url.Parse finds a host only after "//", so "http:foo" has none.
+const checkPR = (pr) => {
+  const u = limitText(pr, "pr", 2000);
+  let url = null;
+  try {
+    url = new URL(u);
+  } catch {
+    url = null;
+  }
+  if (!url || !/^https?:\/\/[^/]/i.test(u) || !url.host)
+    fail("invalid", "pr must be an http or https URL");
+  return u;
+};
+
+// The JSON kind Go's decoder names in "cannot unmarshal <kind> into ...".
+const jsonKind = (v) =>
+  Array.isArray(v)
+    ? "array"
+    : typeof v === "boolean"
+      ? "bool"
+      : typeof v === "object"
+        ? "object"
+        : typeof v;
+const badJSON = (name, v, goType) =>
+  fail(
+    "invalid",
+    `invalid ${name}: json: cannot unmarshal ${jsonKind(v)} into Go value of type ${goType}`,
+  );
+
+// The server's bindPatch: known fields only; only parent, branch and pr take null.
+const NULLABLE = ["parent", "branch", "pr"];
+const bindPatch = (patch) => {
+  for (const [name, v] of Object.entries(patch)) {
+    if (!PATCHABLE.includes(name)) fail("invalid", `unknown field ${name}`);
+    if (NULLABLE.includes(name)) {
+      if (v !== null && typeof v !== "string") badJSON(name, v, "string");
+      continue;
+    }
+    if (v === null) fail("invalid", `${name} cannot be null`);
+    if (name === "ac") {
+      if (!Array.isArray(v)) badJSON(name, v, "[]string");
+      const item = v.find((x) => typeof x !== "string");
+      if (item !== undefined) badJSON(name, item, "string");
+    } else if (typeof v !== "string") badJSON(name, v, "string");
+  }
+};
+const LINKS = { branch: "Branch", pr: "Pull request" };
+const editText = (name, value) =>
+  LINKS[name]
+    ? `${LINKS[name]} ${value === null ? "cleared" : `set to ${value}`}`
+    : `Changed ${name}`;
+
+export function createFakeApi({
+  repos = [],
+  cards = [],
+  rules = {},
+  now = () => new Date().toISOString(),
+} = {}) {
+  const data = {
+    rules: clone(rules),
+    repos: clone(repos).map((r) => ({ nextId: 1, ...r })),
+    cards: clone(cards).map((c, i) => ({
+      summary: "",
+      ac: [],
+      status: "initial",
+      parent: null,
+      rank: i,
+      pick: null,
+      branch: null,
+      pr: null,
+      createdAt: "2026-11-01T00:00:00Z",
+      updatedAt: "2026-11-01T00:00:00Z",
+      activity: [],
+      ...c,
+    })),
+  };
+  for (const r of data.repos)
+    for (const c of data.cards)
+      if (c.repo === r.hash && c.id >= r.nextId) r.nextId = c.id + 1;
+
+  const listeners = new Set();
+  const calls = [];
+
+  const repoOf = (hash) =>
+    data.repos.find((r) => r.hash === hash) ??
+    fail("not_found", `repository ${hash} not found`);
+  const find = (key) => data.cards.find((c) => c.key === key);
+  const mustFind = (key) =>
+    find(key) ?? fail("not_found", `card ${key} not found`);
+  const ranked = (repo) =>
+    data.cards.filter((c) => c.repo === repo).sort((a, b) => a.rank - b.rank);
+  const renumber = (list) => list.forEach((c, i) => (c.rank = i));
+  const log = (card, kind, text, extra = {}) => {
+    const at = now();
+    card.activity.push({ at, actor: { ...LOCAL }, kind, text, ...extra });
+    card.updatedAt = at;
+  };
+  // Epics and stories not stored as closed take their status from their children.
+  const effective = (card) => {
+    if (
+      (card.type !== "epic" && card.type !== "story") ||
+      card.status === "closed"
+    )
+      return { status: card.status, derived: false };
+    const kids = data.cards.filter((c) => c.parent === card.key);
+    return {
+      status: derive(kids.map((c) => effective(c).status)),
+      derived: true,
+    };
+  };
+  const present = (card) => ({ ...clone(card), ...effective(card) });
+  const checkParent = (parent, repo) => {
+    const p = mustFind(parent);
+    if (p.repo !== repo)
+      fail("cross_repo", "parent must be in the same repository");
+    if (p.status === "closed") forbidden(`parent ${p.key} is closed`);
+  };
+  const checkNewParent = (card, parent) => {
+    if (parent === card.key) fail("invalid", "a card cannot be its own parent");
+    checkParent(parent, card.repo);
+    for (let p = mustFind(parent); p.parent; p = mustFind(p.parent))
+      if (p.parent === card.key)
+        fail("invalid", `parent ${parent} would create a cycle`);
+  };
+  const setStatus = (card, to, kind, text) => {
+    const from = card.status;
+    card.status = to;
+    card.pick = null;
+    log(card, kind, text, { from, to });
+  };
+
+  const reads = {
+    listRepos: () => clone(data.repos),
+
+    listCards({ repo, status, type } = {}) {
+      repoOf(repo);
+      const statuses = asList(status);
+      const types = asList(type);
+      return ranked(repo)
+        .map(present)
+        .filter(
+          (c) =>
+            (!statuses || statuses.includes(c.status)) &&
+            (!types || types.includes(c.type)),
+        );
+    },
+
+    counts({ repo } = {}) {
+      repoOf(repo);
+      const out = Object.fromEntries(STATUSES.map((s) => [s, 0]));
+      for (const c of data.cards)
+        if (c.repo === repo) out[effective(c).status] += 1;
+      return out;
+    },
+
+    rules({ repo } = {}) {
+      return data.repos.some((r) => r.hash === repo)
+        ? clone(data.rules[repo] ?? DEFAULT_RULES)
+        : null;
+    },
+
+    getCard: (key) => (find(key) ? present(find(key)) : null),
+
+    getAncestors(key) {
+      const out = [];
+      for (let c = mustFind(key); c.parent;) {
+        c = mustFind(c.parent);
+        out.unshift(present(c));
+      }
+      return out;
+    },
+
+    getTree(key) {
+      const build = (card) => ({
+        card: present(card),
+        children: ranked(card.repo)
+          .filter((c) => c.parent === card.key)
+          .map(build),
+      });
+      return build(mustFind(key));
+    },
+  };
+
+  const writes = {
+    createRepo({ name, hash } = {}) {
+      const h = hash || String(data.repos.length + 1).padStart(8, "0");
+      if (!HASH.test(h)) fail("invalid", `bad repository hash ${h}`);
+      const n = requireText(name, "name");
+      if (data.repos.some((r) => r.hash === h))
+        fail("conflict", `repository ${h} already exists`);
+      const repo = { hash: h, name: n, nextId: 1 };
+      data.repos.push(repo);
+      return clone(repo);
+    },
+
+    createCard({
+      repo: hash,
+      type,
+      subject,
+      summary = "",
+      ac = [],
+      parent = null,
+      place = "bottom",
+    } = {}) {
+      const repo = repoOf(hash);
+      if (!TYPES.includes(type)) fail("invalid", `bad type ${type}`);
+      if (!["top", "bottom"].includes(place))
+        fail("invalid", `bad place ${place}`);
+      const title = requireText(subject, "subject");
+      if (parent !== null) checkParent(parent, repo.hash);
+      const at = now();
+      const id = repo.nextId++;
+      const card = {
+        key: `CO-${repo.hash}-${id}`,
+        repo: repo.hash,
+        id,
+        type,
+        status: "initial",
+        subject: title,
+        summary,
+        ac: [...ac],
+        parent,
+        rank: 0,
+        pick: null,
+        branch: null,
+        pr: null,
+        createdAt: at,
+        updatedAt: at,
+        activity: [],
+      };
+      log(card, "created", `Created ${type}`);
+      const list = ranked(repo.hash);
+      if (place === "top") list.unshift(card);
+      else list.push(card);
+      renumber(list);
+      data.cards.push(card);
+      return present(card);
+    },
+
+    updateCard(key, patch = {}) {
+      bindPatch(patch);
+      const card = mustFind(key);
+      const { status } = effective(card);
+      if (status === "merged" || status === "closed")
+        forbidden(`cannot edit a ${status} card`);
+      const next = {};
+      if (patch.subject !== undefined)
+        next.subject = limitText(patch.subject, "subject", MAX.subject);
+      if (patch.summary !== undefined) {
+        maxRunes(patch.summary, "summary", MAX.summary);
+        next.summary = patch.summary;
+      }
+      if (patch.ac !== undefined) next.ac = checkAC(patch.ac);
+      if (patch.type !== undefined) {
+        if (!TYPES.includes(patch.type))
+          fail("invalid", `bad type ${patch.type}`);
+        next.type = patch.type;
+      }
+      if (patch.parent !== undefined) {
+        if (patch.parent !== null) checkNewParent(card, patch.parent);
+        next.parent = patch.parent;
+      }
+      if (patch.branch !== undefined)
+        next.branch = patch.branch === null ? null : checkBranch(patch.branch);
+      if (patch.pr !== undefined)
+        next.pr = patch.pr === null ? null : checkPR(patch.pr);
+      for (const [name, value] of Object.entries(next)) {
+        if (JSON.stringify(value) === JSON.stringify(card[name])) continue;
+        card[name] = clone(value);
+        log(card, "edit", editText(name, value));
+      }
+      return present(card);
+    },
+
+    moveCard(key, target = {}) {
+      const card = mustFind(key);
+      const { before, after } = target;
+      if ((before === undefined) === (after === undefined))
+        fail("invalid", "give exactly one of before or after");
+      const anchorKey = before ?? after;
+      if (anchorKey === key) fail("invalid", "cannot move a card onto itself");
+      const anchor = mustFind(anchorKey);
+      if (anchor.repo !== card.repo)
+        fail("cross_repo", "cards are in different repositories");
+      const list = ranked(card.repo).filter((c) => c !== card);
+      list.splice(
+        list.indexOf(anchor) + (after !== undefined ? 1 : 0),
+        0,
+        card,
+      );
+      renumber(list);
+      log(
+        card,
+        "reorder",
+        `Moved ${before !== undefined ? "before" : "after"} ${anchorKey}`,
+      );
+      return list.map(present);
+    },
+
+    comment(key, text) {
+      const card = mustFind(key);
+      log(card, "comment", requireText(text, "text"));
+      return present(card);
+    },
+
+    close(key, text) {
+      const card = mustFind(key);
+      const { status } = effective(card);
+      if (status === "merged" || status === "closed")
+        forbidden(`cannot close a ${status} card`);
+      setStatus(card, "closed", "close", requireText(text, "text"));
+      return present(card);
+    },
+
+    unblock(key, to, text) {
+      const card = mustFind(key);
+      if (effective(card).status !== "blocked")
+        forbidden("only a blocked card can be unblocked");
+      if (!STATUSES.includes(to) || to === "merged" || to === "blocked")
+        fail("invalid", `cannot unblock to ${to}`);
+      setStatus(card, to, "status", requireText(text, "text"));
+      return present(card);
+    },
+  };
+
+  const record =
+    (method, fn, notify) =>
+    (...args) => {
+      calls.push({ method, args: clone(args) });
+      return new Promise((resolve) => resolve(fn(...args))).then((out) => {
+        if (notify) for (const l of listeners) l();
+        return out;
+      });
+    };
+
+  const fake = { calls };
+  for (const [name, fn] of Object.entries(reads))
+    fake[name] = record(name, fn, false);
+  for (const [name, fn] of Object.entries(writes))
+    fake[name] = record(name, fn, true);
+  fake.subscribe = (fn) => {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  };
+  // No stream in tests: watch is logged and its stop is a no-op.
+  fake.watch = (repo) => {
+    calls.push({ method: "watch", args: [repo] });
+    return () => {};
+  };
+  return fake;
+}

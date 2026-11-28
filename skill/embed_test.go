@@ -17,15 +17,17 @@ func TestIndexListsEveryFile(t *testing.T) {
 	if !strings.Contains(text, "claude mcp add --transport http cardout http://example.test:9000/mcp") {
 		t.Errorf("index missing mcp add line:\n%s", text)
 	}
+	// One curl command fetches every file, so Claude Code asks the user to approve a write under .claude/ once.
+	if strings.Count(text, "curl ") != 1 || !strings.Contains(text, "curl -fsS --create-dirs \\\n") {
+		t.Errorf("index does not give one curl --create-dirs command:\n%s", text)
+	}
 	err = fs.WalkDir(Files(), ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		if !strings.Contains(text, "http://example.test:9000/skill/cardout/"+path) {
-			t.Errorf("index does not list %s", path)
-		}
-		if !strings.Contains(text, "~/.claude/skills/cardout/"+path) {
-			t.Errorf("index does not say where to save %s", path)
+		want := "-o ~/.claude/skills/cardout/" + path + " http://example.test:9000/skill/cardout/" + path
+		if !strings.Contains(text, want) {
+			t.Errorf("index command does not fetch %s as %q", path, want)
 		}
 		return nil
 	})

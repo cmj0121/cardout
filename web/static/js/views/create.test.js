@@ -1,7 +1,45 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { parentOptions, parseAC, sentence } from "./create.js";
+import { parentOptions, parseAC, sentence, trackDirty } from "./create.js";
+
+test("trackDirty flags the form only while a value differs from the start", () => {
+  const realFormData = globalThis.FormData;
+  const listeners = {};
+  const form = {
+    values: { subject: "", ac: "" },
+    attrs: new Set(),
+    addEventListener: (type, fn) => (listeners[type] = fn),
+    setAttribute: (name) => form.attrs.add(name),
+    removeAttribute: (name) => form.attrs.delete(name),
+  };
+  globalThis.FormData = class {
+    constructor(f) {
+      return Object.entries(f.values);
+    }
+  };
+  try {
+    const dirty = trackDirty(form);
+    form.values.subject = "Ship";
+    listeners.input();
+    assert.ok(form.attrs.has("data-dirty"));
+    form.values.subject = "";
+    listeners.change();
+    assert.ok(!form.attrs.has("data-dirty"));
+    form.values.ac = "first";
+    listeners.input();
+    dirty.clear();
+    assert.ok(!form.attrs.has("data-dirty"));
+    dirty.check();
+    assert.ok(form.attrs.has("data-dirty"));
+    dirty.rebase();
+    assert.ok(!form.attrs.has("data-dirty"));
+    listeners.input();
+    assert.ok(!form.attrs.has("data-dirty"));
+  } finally {
+    globalThis.FormData = realFormData;
+  }
+});
 
 test("parseAC keeps one trimmed criterion per non-empty line", () => {
   assert.deepEqual(parseAC("  first \r\n\n second\n   \nthird"), [
@@ -47,6 +85,35 @@ test("parentOptions treats a card whose parent is elsewhere as a root", () => {
   assert.deepEqual(
     parentOptions(cards, "A").map((o) => o.value),
     ["A-1"],
+  );
+});
+
+test("parentOptions drops the excluded card and its whole subtree", () => {
+  const cards = [
+    card("A-1", "A", 0),
+    card("A-2", "A", 1, "A-1"),
+    card("A-3", "A", 2, "A-2"),
+    card("A-4", "A", 3),
+  ];
+  assert.deepEqual(
+    parentOptions(cards, "A", { exclude: "A-2" }).map((o) => o.value),
+    ["A-1", "A-4"],
+  );
+});
+
+test("parentOptions leaves out closed cards but keeps their children", () => {
+  const cards = [
+    { ...card("A-1", "A", 0), status: "closed" },
+    card("A-2", "A", 1, "A-1"),
+    { ...card("A-3", "A", 2), status: "closed", derived: true },
+  ];
+  assert.deepEqual(parentOptions(cards, "A"), [
+    { value: "A-2", label: "A-2 SA-2" },
+    { value: "A-3", label: "A-3 SA-3" },
+  ]);
+  assert.deepEqual(
+    parentOptions(cards, "A", { keep: "A-1" }).map((o) => o.value),
+    ["A-1", "A-2", "A-3"],
   );
 });
 

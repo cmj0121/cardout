@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { blockReason, relativeTime, unblockHash } from "./status.js";
+import { createFakeApi } from "../../../testdata/fake-api.js";
+import { blockReason, relativeTime, render, unblockHash } from "./status.js";
 
 const ev = (at, kind, extra = {}) => ({
   at,
@@ -59,6 +60,24 @@ test("relativeTime picks the largest whole unit", () => {
   assert.equal(relativeTime("2026-11-26T10:00:00Z", now), "yesterday");
   assert.equal(relativeTime("2026-11-23T09:01:00Z", now), "4 days ago");
   assert.equal(relativeTime("2026-11-10T09:00:00Z", now), "2 weeks ago");
+});
+
+test("render sends an empty server to the board", async () => {
+  const api = createFakeApi();
+  const went = [];
+  const stop = render(null, {
+    api,
+    route: { params: { status: "blocked" }, query: new URLSearchParams() },
+    go: (hash) => went.push(hash),
+    toast() {},
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(went, ["#/board"]);
+  assert.deepEqual(
+    api.calls.map((c) => c.method),
+    ["listRepos"],
+  );
+  stop();
 });
 
 test("unblockHash opens the card modal on the unblock form", () => {
