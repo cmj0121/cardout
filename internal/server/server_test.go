@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -26,7 +27,7 @@ func serve(t *testing.T, path string, headers map[string]string) *httptest.Respo
 
 func serveWith(t *testing.T, logger zerolog.Logger, next http.Handler, path string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
-	g, err := hostGuard(next, "127.0.0.1:8080", logger)
+	g, err := hostGuard(next, "127.0.0.1:8080", "", logger)
 	if err != nil {
 		t.Fatalf("hostGuard: %v", err)
 	}
@@ -47,7 +48,7 @@ func serveWith(t *testing.T, logger zerolog.Logger, next http.Handler, path stri
 
 func newGuard(t *testing.T, next http.Handler, listenAddr string) http.Handler {
 	t.Helper()
-	h, err := hostGuard(next, listenAddr, zerolog.Nop())
+	h, err := hostGuard(next, listenAddr, "", zerolog.Nop())
 	if err != nil {
 		t.Fatalf("hostGuard(%q): %v", listenAddr, err)
 	}
@@ -162,7 +163,7 @@ func TestValidateListen(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.listen, func(t *testing.T) {
-			err := validateListen(tt.listen)
+			err := validateListen(tt.listen, false)
 			if (err == nil) != tt.ok {
 				t.Errorf("validateListen(%q) err = %v, want ok=%v", tt.listen, err, tt.ok)
 			}
@@ -170,9 +171,324 @@ func TestValidateListen(t *testing.T) {
 	}
 }
 
+func TestValidateListenPublic(t *testing.T) {
+	for _, listen := range []string{"0.0.0.0:80", ":8080", "[::]:8080", "127.0.0.1:0"} {
+		if err := validateListen(listen, true); err != nil {
+			t.Errorf("validateListen(%q, public) = %v, want nil", listen, err)
+		}
+	}
+	if err := validateListen("0.0.0.0", true); err == nil {
+		t.Error("validateListen without port in public mode = nil, want error")
+	}
+}
+
+func TestGuardPublicURL(t *testing.T) {
+	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
+	tests := []struct {
+		name, public, listen, host, origin string
+		want                               int
+	}{
+		{"public host", "https://cards.example.com", "0.0.0.0:8080", "cards.example.com", "", http.StatusOK},
+		{"public origin", "https://cards.example.com", "0.0.0.0:8080", "cards.example.com", "https://cards.example.com", http.StatusOK},
+		{"mixed case public url", "https://Cards.Example.com", "0.0.0.0:8080", "cards.example.com", "https://cards.example.com", http.StatusOK},
+		{"default port bare host", "https://cards.example.com:443", "0.0.0.0:8080", "cards.example.com", "https://cards.example.com", http.StatusOK},
+		{"default port with port", "https://cards.example.com:443", "0.0.0.0:8080", "cards.example.com:443", "https://cards.example.com:443", http.StatusOK},
+		{"explicit port", "http://cards.example.com:8443", "0.0.0.0:8080", "cards.example.com:8443", "http://cards.example.com:8443", http.StatusOK},
+		{"explicit port bare host", "http://cards.example.com:8443", "0.0.0.0:8080", "cards.example.com", "", http.StatusForbidden},
+		{"loopback still allowed", "https://cards.example.com", "0.0.0.0:8080", "127.0.0.1:8080", "http://127.0.0.1:8080", http.StatusOK},
+		{"unspecified listen ip", "https://cards.example.com", "0.0.0.0:8080", "0.0.0.0:8080", "", http.StatusForbidden},
+		{"public origin wrong scheme", "https://cards.example.com", "0.0.0.0:8080", "cards.example.com", "http://cards.example.com", http.StatusForbidden},
+		{"foreign origin", "https://cards.example.com", "0.0.0.0:8080", "cards.example.com", "https://evil.com", http.StatusForbidden},
+		{"foreign host", "https://cards.example.com", "0.0.0.0:8080", "evil.com", "", http.StatusForbidden},
+		{"https loopback origin", "https://cards.example.com", "0.0.0.0:8080", "cards.example.com", "https://127.0.0.1:8080", http.StatusForbidden},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, err := hostGuard(ok, tt.listen, tt.public, zerolog.Nop())
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Host = tt.host
+			if tt.origin != "" {
+				req.Header.Set("Origin", tt.origin)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != tt.want {
+				t.Errorf("status = %d, want %d", rec.Code, tt.want)
+			}
+		})
+	}
+}
+
+func TestRemoteGate(t *testing.T) {
+	e := newSEO(t)
+	e.visibility(t, repoB, "public")
+	var buf bytes.Buffer
+	h, err := remoteGate(e.h, "https://cards.example.com", zerolog.New(&buf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := "127.0.0.1:8080"
+	do := func(method, path, remote string, headers map[string]string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, nil)
+		req.Host = host
+		req.RemoteAddr = remote
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	const remote = "203.0.113.9:4321"
+
+	for path, typ := range map[string]string{"/robots.txt": textType, "/sitemap.xml": xmlType, "/sitemap.txt": textType, "/r/" + repoB: htmlType} {
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			if rec := do(method, path, remote, nil); rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != typ {
+				t.Errorf("remote %s %s = %d %q, want 200 %q", method, path, rec.Code, rec.Header().Get("Content-Type"), typ)
+			}
+		}
+	}
+	if rec := do(http.MethodGet, "/r/"+strings.ToLower(repoB), remote, nil); rec.Code != http.StatusMovedPermanently {
+		t.Errorf("remote lowercase /r = %d, want 301", rec.Code)
+	}
+
+	buf.Reset()
+	blocked := []struct{ method, path string }{
+		{http.MethodGet, "/"},
+		{http.MethodGet, "/index.html"},
+		{http.MethodGet, "/api/v1/repos"},
+		{http.MethodGet, "/api/version"},
+		{http.MethodPost, "/mcp"},
+		{http.MethodGet, "/mcp"},
+		{http.MethodGet, "/skill/"},
+		{http.MethodPost, "/robots.txt"},
+		{http.MethodPut, "/sitemap.xml"},
+		{http.MethodGet, "/r/"},
+		{http.MethodGet, "/r/" + repoB + "/x"},
+		{http.MethodGet, "/r/.."},
+		{http.MethodGet, "/robots.txt/"},
+		{http.MethodGet, "/ROBOTS.TXT"},
+	}
+	for _, b := range blocked {
+		rec := do(b.method, b.path, remote, nil)
+		if rec.Code != http.StatusNotFound || rec.Body.String() != "not found\n" {
+			t.Errorf("remote %s %s = %d %q, want gate 404", b.method, b.path, rec.Code, rec.Body.String())
+		}
+	}
+	if lines := logLines(t, &buf); len(lines) != len(blocked) || lines[0].Level != "debug" || lines[0].Status != http.StatusNotFound || lines[0].Remote != remote {
+		t.Errorf("logs = %+v, want one debug per blocked request", lines)
+	}
+
+	spoof := map[string]string{"X-Forwarded-For": "127.0.0.1", "X-Real-IP": "127.0.0.1", "Forwarded": "for=127.0.0.1"}
+	if rec := do(http.MethodGet, "/api/v1/repos", remote, spoof); rec.Code != http.StatusNotFound {
+		t.Errorf("remote with forwarding headers = %d, want 404", rec.Code)
+	}
+	for _, addr := range []string{"", "garbage", "127.0.0.1", "localhost:1234"} {
+		if rec := do(http.MethodGet, "/api/v1/repos", addr, nil); rec.Code != http.StatusNotFound {
+			t.Errorf("RemoteAddr %q = %d, want 404", addr, rec.Code)
+		}
+	}
+
+	for _, addr := range []string{"127.0.0.1:5555", "[::1]:5555", "127.0.0.2:5555"} {
+		for _, path := range []string{"/", "/api/v1/repos", "/skill/"} {
+			if rec := do(http.MethodGet, path, addr, nil); rec.Code != http.StatusOK {
+				t.Errorf("loopback %s GET %s = %d, want 200", addr, path, rec.Code)
+			}
+		}
+	}
+	if rec := do(http.MethodPost, "/api/v1/repos", "127.0.0.1:5555", nil); rec.Code == http.StatusNotFound && rec.Body.String() == "not found\n" {
+		t.Errorf("loopback POST /api/v1/repos hit the gate")
+	}
+
+	// A same-host proxy makes every peer loopback: the public Host is gated too.
+	for _, host = range []string{"cards.example.com", "CARDS.example.com", "cards.example.com:443"} {
+		for _, path := range []string{"/robots.txt", "/sitemap.xml", "/sitemap.txt", "/r/" + repoB} {
+			if rec := do(http.MethodGet, path, "127.0.0.1:5555", nil); rec.Code != http.StatusOK {
+				t.Errorf("loopback peer Host %s GET %s = %d, want 200", host, path, rec.Code)
+			}
+		}
+		for _, b := range []struct{ method, path string }{
+			{http.MethodGet, "/"}, {http.MethodGet, "/api/v1/repos"}, {http.MethodPost, "/api/v1/repos"},
+			{http.MethodPost, "/mcp"}, {http.MethodGet, "/mcp"}, {http.MethodGet, "/skill/"},
+		} {
+			if rec := do(b.method, b.path, "127.0.0.1:5555", nil); rec.Code != http.StatusNotFound || rec.Body.String() != "not found\n" {
+				t.Errorf("loopback peer Host %s %s %s = %d %q, want gate 404", host, b.method, b.path, rec.Code, rec.Body.String())
+			}
+		}
+	}
+}
+
+func TestRemoteGateForwarded(t *testing.T) {
+	e := newSEO(t)
+	e.visibility(t, repoB, "public")
+	headers := []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded", "X-Real-IP"}
+	blocked := []struct{ method, path string }{
+		{http.MethodGet, "/"}, {http.MethodGet, "/api/v1/repos"}, {http.MethodPost, "/api/v1/repos"},
+		{http.MethodPost, "/mcp"}, {http.MethodGet, "/mcp"},
+	}
+	seo := []string{"/robots.txt", "/sitemap.xml", "/sitemap.txt", "/r/" + repoB}
+	for _, publicURL := range []string{"https://cards.example.com", ""} {
+		h, err := remoteGate(e.h, publicURL, zerolog.Nop())
+		if err != nil {
+			t.Fatal(err)
+		}
+		do := func(method, path, header string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(method, path, nil)
+			req.Host = "127.0.0.1:8080"
+			req.RemoteAddr = "127.0.0.1:5555"
+			if header != "" {
+				req.Header[http.CanonicalHeaderKey(header)] = []string{""}
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			return rec
+		}
+		gated := func(rec *httptest.ResponseRecorder) bool {
+			return rec.Code == http.StatusNotFound && rec.Body.String() == "not found\n"
+		}
+		for _, header := range headers {
+			for _, b := range blocked {
+				if rec := do(b.method, b.path, header); gated(rec) != (publicURL != "") {
+					t.Errorf("public %q %s %s with %s = %d %q, gated want %v", publicURL, b.method, b.path, header, rec.Code, rec.Body.String(), publicURL != "")
+				}
+			}
+			for _, path := range seo {
+				if rec := do(http.MethodGet, path, header); rec.Code != http.StatusOK {
+					t.Errorf("public %q GET %s with %s = %d, want 200", publicURL, path, header, rec.Code)
+				}
+			}
+		}
+		for _, b := range blocked {
+			if rec := do(b.method, b.path, ""); gated(rec) {
+				t.Errorf("public %q %s %s without forwarding header hit the gate", publicURL, b.method, b.path)
+			}
+		}
+	}
+}
+
+func TestRemoteGateWriteDeadline(t *testing.T) {
+	old := gateWriteTimeout
+	gateWriteTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { gateWriteTimeout = old })
+	slow := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(150 * time.Millisecond)
+		io.WriteString(w, "late")
+	})
+	h, err := remoteGate(slow, "https://cards.example.com", zerolog.Nop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	get := func(host string) (string, error) {
+		req, err := http.NewRequest(http.MethodGet, srv.URL+"/robots.txt", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = host
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return "", err
+		}
+		defer res.Body.Close()
+		b, err := io.ReadAll(res.Body)
+		return string(b), err
+	}
+	if body, err := get("cards.example.com"); err == nil {
+		t.Errorf("public Host slow response = %q, want write deadline error", body)
+	}
+	if body, err := get("127.0.0.1"); err != nil || body != "late" {
+		t.Errorf("loopback Host slow response = %q, %v, want no deadline", body, err)
+	}
+}
+
 func TestRunRejectsNonLoopback(t *testing.T) {
 	if err := Run(context.Background(), "0.0.0.0:0", http.NotFoundHandler(), zerolog.Nop()); err == nil {
 		t.Fatal("Run with 0.0.0.0 returned nil, want error")
+	}
+}
+
+type logSink struct {
+	addrs  chan string
+	public chan string
+}
+
+func (w logSink) Write(p []byte) (int, error) {
+	var l struct {
+		Message   string `json:"message"`
+		PublicURL string `json:"public_url"`
+	}
+	if json.Unmarshal(p, &l) == nil {
+		if addr, ok := strings.CutPrefix(l.Message, "listening on http://"); ok {
+			w.addrs <- addr
+		}
+		if l.PublicURL != "" && strings.Contains(l.Message, "public mode") {
+			w.public <- l.PublicURL
+		}
+	}
+	return len(p), nil
+}
+
+func TestRunPublicMode(t *testing.T) {
+	sink := logSink{make(chan string, 1), make(chan string, 1)}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	h := New(zerolog.Nop(), web.Assets(), openStore(t))
+	go func() {
+		done <- Run(ctx, "0.0.0.0:0", h, zerolog.New(sink), WithPublicURL("https://cards.example.com"))
+	}()
+
+	var addr string
+	select {
+	case addr = <-sink.addrs:
+	case err := <-done:
+		t.Fatalf("Run returned %v, want listening", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not start listening")
+	}
+	if got := <-sink.public; got != "https://cards.example.com" {
+		t.Errorf("public mode log url = %q", got)
+	}
+	_, port, _ := net.SplitHostPort(addr)
+
+	get := func(host, path string) int {
+		req, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:"+port+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = host
+		resp, err := http.DefaultTransport.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := get("cards.example.com", "/robots.txt"); code != http.StatusOK {
+		t.Errorf("public host robots.txt = %d, want 200", code)
+	}
+	if code := get("cards.example.com", "/api/v1/repos"); code != http.StatusNotFound {
+		t.Errorf("loopback client via public host = %d, want gate 404", code)
+	}
+	if code := get("127.0.0.1:"+port, "/api/v1/repos"); code != http.StatusOK {
+		t.Errorf("loopback client via loopback host = %d, want 200", code)
+	}
+	if code := get("evil.com", "/robots.txt"); code != http.StatusForbidden {
+		t.Errorf("foreign host = %d, want 403", code)
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run returned %v, want nil", err)
+		}
+	case <-time.After(6 * time.Second):
+		t.Fatal("Run did not return after cancel")
 	}
 }
 
@@ -260,6 +576,7 @@ type logLine struct {
 	Status  int    `json:"status"`
 	Host    string `json:"host"`
 	Origin  string `json:"origin"`
+	Remote  string `json:"remote"`
 	Panic   string `json:"panic"`
 }
 
@@ -301,8 +618,8 @@ func TestRequestLogLevels(t *testing.T) {
 			serveWith(t, logger, panicky(t, logger), tt.path, nil)
 			lines := logLines(t, &buf)
 			last := lines[len(lines)-1]
-			if last.Message != "request" || last.Level != tt.level || last.Status != tt.status {
-				t.Errorf("last log = %+v, want request at %s with status %d", last, tt.level, tt.status)
+			if last.Message != "request" || last.Level != tt.level || last.Status != tt.status || last.Remote != "192.0.2.1:1234" {
+				t.Errorf("last log = %+v, want request at %s with status %d from 192.0.2.1:1234", last, tt.level, tt.status)
 			}
 		})
 	}

@@ -98,6 +98,87 @@ export function installSection(origin, onCopy) {
   );
 }
 
+export const SEO_SNIPPET = "seo:\n  visibility: public";
+
+// rules is the parsed /rules body, or null when the server does not know the repo.
+export function visibilityText(rules) {
+  if (!rules) return "Private (not registered on this server)";
+  return rules.visibility === "public" ? "Public" : "Private";
+}
+
+export function seoLinks(origin, hash, visibility) {
+  const links = [
+    { label: "robots.txt", href: `${origin}/robots.txt` },
+    { label: "sitemap.xml", href: `${origin}/sitemap.xml` },
+    { label: "sitemap.txt", href: `${origin}/sitemap.txt` },
+  ];
+  if (visibility === "public")
+    links.push({ label: "Public repo page", href: `${origin}/r/${hash}` });
+  return links;
+}
+
+// null on 404, network failure or no fetch at all: the repo reads as private.
+export async function fetchRules(hash, fetchFn = globalThis.fetch) {
+  try {
+    const res = await fetchFn(
+      `/api/v1/repos/${encodeURIComponent(hash)}/rules`,
+    );
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function seoSection(origin, hash, rules, onCopy) {
+  const line = { text: SEO_SNIPPET, what: "YAML snippet" };
+  const id = "seo-snippet";
+  const code = h("code", { class: "install-text seo-snippet", id }, line.text);
+  return section(
+    "setup-seo",
+    "Search engines",
+    h(
+      "dl",
+      { class: "fields setup-fields" },
+      field("Visibility", visibilityText(rules)),
+    ),
+    h(
+      "ul",
+      { class: "seo-links", "aria-label": "Search engine files" },
+      seoLinks(origin, hash, rules?.visibility).map((link) =>
+        h(
+          "li",
+          {},
+          h(
+            "a",
+            { href: link.href, target: "_blank", rel: "noopener" },
+            link.label,
+          ),
+        ),
+      ),
+    ),
+    h(
+      "p",
+      { class: "setup-text" },
+      "To make this repo public, add to .cardout.yaml and land it on the default branch; the agent syncs it on its next run.",
+    ),
+    h(
+      "div",
+      { class: "install-row" },
+      code,
+      h(
+        "button",
+        {
+          type: "button",
+          class: "button install-copy",
+          "aria-describedby": id,
+          onClick: () => onCopy(line, code),
+        },
+        "Copy",
+      ),
+    ),
+  );
+}
+
 function section(id, title, ...body) {
   return h(
     "section",
@@ -168,7 +249,7 @@ function details(repo, rows) {
 
 export function render(
   root,
-  { store, route, go, toast, origin = location.origin },
+  { store, route, go, toast, origin = location.origin, fetch: fetchFn },
 ) {
   let turn = 0;
   let type = [];
@@ -180,9 +261,10 @@ export function render(
     const repos = await store.listRepos();
     const hash = pickRepo(route.query, repos);
     const repo = repos.find((r) => r.hash === hash);
-    const [cards, counts] = await Promise.all([
+    const [cards, counts, rules] = await Promise.all([
       store.listCards({ repo: hash }),
       store.counts({ repo: hash }),
+      fetchRules(hash, fetchFn),
     ]);
     if (t !== turn) return;
 
@@ -324,6 +406,7 @@ export function render(
           ),
         ),
         installSection(origin, copy),
+        seoSection(origin, hash, rules, copy),
         section(
           "setup-demo",
           "Demo data",

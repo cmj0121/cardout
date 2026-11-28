@@ -132,6 +132,8 @@ func CodeOf(err error) Code {
 
 type Store interface {
 	ListRepos(ctx context.Context) ([]Repo, error)
+	PublicRepos(ctx context.Context) ([]Repo, error)           // seo.visibility public, ListRepos order; one query
+	PublicRepo(ctx context.Context, hash string) (Repo, error) // NotFound unless it exists and is public
 	CreateRepo(ctx context.Context, in NewRepo) (Repo, error)
 	ListCards(ctx context.Context, f CardFilter) ([]Card, error)
 	Counts(ctx context.Context, repo string) (map[string]int, error)

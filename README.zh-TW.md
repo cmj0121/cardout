@@ -169,8 +169,14 @@ make build              # 建置 bin/cardout
 bin/cardout --version   # cardout 0.1.0 (<commit>)
 bin/cardout -v serve    # -v / --verbose 開啟 debug 日誌
 bin/cardout serve       # 提供 http://127.0.0.1:8080（僅限 loopback），card 存於 ./cardout.db
-bin/cardout serve --listen 127.0.0.1:9000   # 任何 loopback 位址皆可，其餘一律拒絕
+bin/cardout serve --listen 127.0.0.1:9000   # 任何 loopback 位址皆可，其他位址需要 --public-url
+bin/cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com   # 公開模式，見下文
 ```
+
+`--public-url` 會開啟公開模式：伺服器可監聽任何位址，但其他電腦只能存取 `/robots.txt`、`/sitemap.xml`、
+`/sitemap.txt` 與 `/r/<HASH>`，也就是 `.cardout.yaml` 設定 `seo.visibility: public` 的儲存庫的入口頁面。
+伺服器沒有內建 TLS，前方的 proxy 必須把 `Host` 設為公開 host，並加上 `X-Forwarded-For` 等轉送 header。
+使用前請先閱讀[模式](docs/modes.zh-TW.md#公開模式)。
 
 `GET /api/version` 以 JSON 回傳建置資訊，例如 `{"commit":"<commit>","name":"cardout","version":"0.1.0"}`。
 
@@ -203,6 +209,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `POST /repos`               | 註冊儲存庫：`name`，可選 `hash`（省略時自動產生）。                     |
 | `GET /repos/:hash/cards`    | 依排序列出該 repo 的 card；可用 `?status=`、`?type=` 篩選。             |
 | `GET /repos/:hash/counts`   | 依狀態統計該 repo 的 card 數量。                                        |
+| `GET /repos/:hash/rules`    | 回傳該 repo 已同步的規則（從未同步則為預設值）。                        |
 | `POST /repos/:hash/cards`   | 建立 card：`type`、`subject`，可選 `summary`、`ac`、`parent`、`place`。 |
 | `GET /cards/:key`           | 回傳單張 card 及其活動紀錄。                                            |
 | `PATCH /cards/:key`         | 編輯 `subject`、`summary`、`type`、`ac`、`parent` 任一欄位。            |
@@ -256,18 +263,21 @@ Read http://127.0.0.1:8080/skill/ and install CardOut.
   並可透過 **Unblock…** 將它移回流程。
 - 窄螢幕上看板一次顯示一欄，並以狀態選擇器切換。
 - **Repo setup**（repo 切換器旁的齒輪圖示）提供 **Install for agents**，可一鍵複製安裝提示與依看板位址產生的
-  `claude mcp add` 那一行；另有 **Export CSV**，依看板順序下載該 repo 的 card，以及還原 seed 資料的 **Reset demo data**。版本資訊位於帳號選單中。
+  `claude mcp add` 那一行；**Search engines** 顯示伺服器所知的該 repo `seo.visibility`
+  （示範 repo 會顯示「Private (not registered on this server)」），連到 `robots.txt`、sitemap，
+  公開時還有 `/r/<hash>`，並提供可複製到 `.cardout.yaml` 的 `seo:` 片段；另有 **Export CSV**，
+  依看板順序下載該 repo 的 card，以及還原 seed 資料的 **Reset demo data**。版本資訊位於帳號選單中。
 
 ## 延伸閱讀
 
-| 文件                                   | 內容                                                  |
-| -------------------------------------- | ----------------------------------------------------- |
-| [Card](docs/cards.zh-TW.md)            | Card 的鍵值、類型、欄位與排序。                       |
-| [生命週期](docs/lifecycle.zh-TW.md)    | 狀態、轉換、認領、處理期限與 merge。                  |
-| [Agent](docs/agents.zh-TW.md)          | Agent 如何建立、認領並處理 card。                     |
-| [儲存庫規則](docs/repo-rules.zh-TW.md) | 各儲存庫的規則，以及它們如何生效。                    |
-| [MCP](docs/mcp.zh-TW.md)               | `/mcp` 端點、為 agent 安裝，以及每個工具。            |
-| [模式](docs/modes.zh-TW.md)            | Standalone 模式、git 留在哪裡，以及 card 存放在哪裡。 |
+| 文件                                   | 內容                                                        |
+| -------------------------------------- | ----------------------------------------------------------- |
+| [Card](docs/cards.zh-TW.md)            | Card 的鍵值、類型、欄位與排序。                             |
+| [生命週期](docs/lifecycle.zh-TW.md)    | 狀態、轉換、認領、處理期限與 merge。                        |
+| [Agent](docs/agents.zh-TW.md)          | Agent 如何建立、認領並處理 card。                           |
+| [儲存庫規則](docs/repo-rules.zh-TW.md) | 各儲存庫的規則，以及它們如何生效。                          |
+| [MCP](docs/mcp.zh-TW.md)               | `/mcp` 端點、為 agent 安裝，以及每個工具。                  |
+| [模式](docs/modes.zh-TW.md)            | Standalone 與公開模式、git 留在哪裡，以及 card 存放在哪裡。 |
 
 ## DDD（Dream-Driven Development）
 

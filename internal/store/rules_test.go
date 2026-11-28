@@ -34,6 +34,8 @@ handle_time: 2h
 merge_check:
   interval: 1m
   limit: 100
+seo:
+  visibility: public
 `
 	hash, name, r, err := ParseRules([]byte(text))
 	if err != nil {
@@ -41,7 +43,7 @@ merge_check:
 	}
 	want := Rules{
 		DefaultBranch: "trunk", Trailer: "Card-Out", Verify: []string{"make test", "go vet ./..."},
-		MaxRetries: 5, OnMissingAC: false, HandleTime: 120, MergeInterval: 1, MergeLimit: 100,
+		MaxRetries: 5, OnMissingAC: false, HandleTime: 120, MergeInterval: 1, MergeLimit: 100, Visibility: "public",
 	}
 	if hash != "3F9A1B2C" || name != "cardout" || !reflect.DeepEqual(r, want) {
 		t.Fatalf("hash = %s, name = %q, rules = %+v", hash, name, r)
@@ -56,6 +58,7 @@ func TestParseRulesBounds(t *testing.T) {
 		"git:\n  trailer: " + strings.Repeat("a", 64), "git:\n  default_branch: " + strings.Repeat("b", 200),
 		"verify:\n" + strings.Repeat("  - x\n", 20), "verify:\n  - " + strings.Repeat("v", 1000),
 		"repo:\n  hash: 3F9A1B2C\n  name: " + strings.Repeat("n", 200),
+		"seo:\n  visibility: public", "seo:\n  visibility: private", "seo: {}",
 	}
 	for _, extra := range ok {
 		text := base + extra + "\n"
@@ -74,6 +77,7 @@ func TestParseRulesBounds(t *testing.T) {
 		"blocked:\n  max_retries: 0", "blocked:\n  max_retries: 21",
 		"git:\n  trailer: " + strings.Repeat("a", 65), "git:\n  trailer: \"Card Out\"", "git:\n  trailer: \"\"",
 		"git:\n  default_branch: " + strings.Repeat("b", 201), "git:\n  default_branch: \"my branch\"", "git:\n  default_branch: \"\"",
+		"seo:\n  visibility: Public", "seo:\n  visibility: \"\"", "seo:\n  visibility: hidden", "seo:\n  index: true",
 		"verify:\n" + strings.Repeat("  - x\n", 21), "verify:\n  - " + strings.Repeat("v", 1001), "verify:\n  - \" \"",
 	}
 	for _, extra := range bad {
@@ -91,5 +95,19 @@ func TestParseRulesBounds(t *testing.T) {
 	} {
 		_, _, _, err := ParseRules([]byte(text))
 		wantCode(t, err, Invalid)
+	}
+}
+
+func TestParseRulesVisibility(t *testing.T) {
+	base := "version: 1\nrepo:\n  hash: 3F9A1B2C\n"
+	for extra, want := range map[string]string{"": "private", "seo: {}\n": "private", "seo:\n  visibility: private\n": "private", "seo:\n  visibility: public\n": "public"} {
+		_, _, r, err := ParseRules([]byte(base + extra))
+		if err != nil || r.Visibility != want {
+			t.Errorf("%q: visibility = %q, %v; want %q", extra, r.Visibility, err, want)
+		}
+	}
+	_, _, _, err := ParseRules([]byte(base + "seo:\n  visibility: secret\n"))
+	if err == nil || !strings.Contains(err.Error(), "seo.visibility must be public or private") {
+		t.Fatalf("err = %v", err)
 	}
 }

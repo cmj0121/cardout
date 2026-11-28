@@ -1399,6 +1399,25 @@ func TestSyncRules(t *testing.T) {
 	}
 }
 
+func TestLegacyRulesReadAsPrivate(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	legacy := `{"defaultBranch":"trunk","trailer":"Cardout","verify":[],"maxRetries":3,"onMissingAc":true,"handleTimeMinutes":30,"mergeIntervalMinutes":15,"mergeLimit":5}`
+	if _, err := s.db.Exec("INSERT INTO repo_rules (repo, rules, synced_at, synced_by) VALUES (?, ?, '2026-01-01T00:00:00Z', 'claude')", repoA, legacy); err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.GetRules(ctx, repoA)
+	if err != nil || r.Visibility != "private" || r.DefaultBranch != "trunk" {
+		t.Fatalf("rules = %+v, %v", r, err)
+	}
+	if _, r, err = s.SyncRules(ctx, []byte("version: 1\nrepo:\n  hash: "+repoA+"\nseo:\n  visibility: public\n"), agentA); err != nil || r.Visibility != "public" {
+		t.Fatalf("sync = %+v, %v", r, err)
+	}
+	if r, err = s.GetRules(ctx, repoA); err != nil || r.Visibility != "public" {
+		t.Fatalf("rules after sync = %+v, %v", r, err)
+	}
+}
+
 // passed picks key, moves it to verifying and passes it.
 func passed(t *testing.T, s *SQLite, key string) Card {
 	t.Helper()
@@ -1594,5 +1613,50 @@ func TestClosedParent(t *testing.T) {
 	}
 	if _, err := s.UpdateCard(ctx, ka(7), CardPatch{SetParent: true, Parent: new(ka(2))}, human); err != nil {
 		t.Fatalf("re-parent under derived closed: %v", err)
+	}
+}
+
+func TestPublicRepos(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	extra := []NewRepo{{Hash: "C0FFEE00", Name: "cmj/aaa"}, {Hash: "D00DFEED", Name: "cmj/never-synced"}, {Hash: "E0E0E0E0", Name: "cmj/private"}}
+	for _, r := range extra {
+		if _, err := s.CreateRepo(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	legacy := `{"defaultBranch":"trunk","trailer":"Cardout","verify":[],"maxRetries":3,"onMissingAc":true,"handleTimeMinutes":30,"mergeIntervalMinutes":15,"mergeLimit":5}`
+	if _, err := s.db.Exec("INSERT INTO repo_rules (repo, rules, synced_at, synced_by) VALUES (?, ?, '2026-01-01T00:00:00Z', 'claude')", repoA, legacy); err != nil {
+		t.Fatal(err)
+	}
+	for hash, v := range map[string]string{repoB: "public", "C0FFEE00": "public", "E0E0E0E0": "private"} {
+		if _, _, err := s.SyncRules(ctx, []byte("version: 1\nrepo:\n  hash: "+hash+"\nseo:\n  visibility: "+v+"\n"), agentA); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	repos, err := s.PublicRepos(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range repos {
+		got = append(got, r.Hash+" "+r.Name)
+	}
+	if want := []string{"C0FFEE00 cmj/aaa", repoB + " cmj/wisdom"}; !slices.Equal(got, want) {
+		t.Errorf("PublicRepos = %v, want %v", got, want)
+	}
+
+	if r, err := s.PublicRepo(ctx, repoB); err != nil || r.Name != "cmj/wisdom" {
+		t.Errorf("PublicRepo(public) = %+v, %v", r, err)
+	}
+	for _, hash := range []string{repoA, "D00DFEED", "E0E0E0E0", "FFFFFFFF"} {
+		_, err := s.PublicRepo(ctx, hash)
+		wantCode(t, err, NotFound)
+	}
+
+	empty := open(t)
+	if repos, err := empty.PublicRepos(ctx); err != nil || repos == nil || len(repos) != 0 {
+		t.Errorf("empty PublicRepos = %#v, %v, want empty non-nil", repos, err)
 	}
 }

@@ -1,4 +1,5 @@
-// Package server runs the CardOut HTTP server on a loopback address.
+// Package server runs the CardOut HTTP server on a loopback address, or on any
+// address in public mode where remote clients reach only the SEO surface.
 package server
 
 import (
@@ -9,6 +10,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -20,12 +22,31 @@ import (
 )
 
 var (
-	shutdownTimeout = 5 * time.Second
-	readTimeout     = 30 * time.Second // lifted for MCP SSE GET streams
+	shutdownTimeout  = 5 * time.Second
+	readTimeout      = 30 * time.Second // lifted for MCP SSE GET streams
+	gateWriteTimeout = 10 * time.Second // per request let through remoteGate
 )
 
+// Option configures New.
+type Option func(*options)
+
+type options struct {
+	publicURL string
+}
+
+// WithPublicURL sets the origin used in robots.txt, the sitemaps and canonical
+// links; u must come from ParsePublicURL. Empty keeps the request Host. Passed
+// to Run it enables public mode: any listen address, and u's host allowed.
+func WithPublicURL(u string) Option {
+	return func(o *options) { o.publicURL = u }
+}
+
 // New returns the gin handler serving the API and the embedded web assets.
-func New(logger zerolog.Logger, assets fs.FS, st store.Store) http.Handler {
+func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) http.Handler {
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(requestLog(logger), gin.CustomRecoveryWithWriter(io.Discard, func(c *gin.Context, err any) {
@@ -47,6 +68,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store) http.Handler {
 
 	registerAPI(r, logger, st)
 	registerSkill(r, logger)
+	registerSEO(r, logger, st, o.publicURL)
 	r.Any("/mcp", gin.WrapH(newMCP(st, logger)))
 
 	files := http.FileServerFS(assets)
@@ -61,10 +83,16 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store) http.Handler {
 	return r
 }
 
-// Run listens on the loopback address listen and serves h until ctx is done.
-// The Host/Origin guard is bound to the port of the actual listener.
-func Run(ctx context.Context, listen string, h http.Handler, logger zerolog.Logger) error {
-	if err := validateListen(listen); err != nil {
+// Run listens on listen and serves h until ctx is done. listen must be loopback
+// unless WithPublicURL is given. The Host/Origin guard is bound to the port of
+// the actual listener; non-loopback clients reach only the SEO surface.
+func Run(ctx context.Context, listen string, h http.Handler, logger zerolog.Logger, opts ...Option) error {
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
+	public := o.publicURL != ""
+	if err := validateListen(listen, public); err != nil {
 		return err
 	}
 
@@ -72,11 +100,18 @@ func Run(ctx context.Context, listen string, h http.Handler, logger zerolog.Logg
 	if err != nil {
 		return err
 	}
-	if err := checkLoopback(ln.Addr()); err != nil {
+	if !public {
+		if err := checkLoopback(ln.Addr()); err != nil {
+			ln.Close()
+			return err
+		}
+	}
+	gate, err := remoteGate(h, o.publicURL, logger)
+	if err != nil {
 		ln.Close()
 		return err
 	}
-	guard, err := hostGuard(h, ln.Addr().String(), logger)
+	guard, err := hostGuard(gate, ln.Addr().String(), o.publicURL, logger)
 	if err != nil {
 		ln.Close()
 		return err
@@ -90,6 +125,10 @@ func Run(ctx context.Context, listen string, h http.Handler, logger zerolog.Logg
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	logger.Info().Msgf("listening on http://%s", ln.Addr())
+	if public {
+		logger.Info().Str("public_url", o.publicURL).
+			Msg("public mode: only robots.txt, sitemaps and /r/<hash> are reachable from remote clients")
+	}
 
 	select {
 	case err := <-errc:
@@ -141,41 +180,60 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
-func validateListen(listen string) error {
+// validateListen checks listen's form and, unless public, that it is loopback.
+func validateListen(listen string, public bool) error {
 	host, _, err := net.SplitHostPort(listen)
 	if err != nil {
 		return fmt.Errorf("invalid listen address %q: %w", listen, err)
 	}
-	if host == "localhost" {
+	if public || host == "localhost" {
 		return nil
 	}
 	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
 		return nil
 	}
-	return fmt.Errorf("listen address %q is not loopback (use 127.0.0.1, [::1] or localhost)", listen)
+	return fmt.Errorf("listen address %q is not loopback (use 127.0.0.1, [::1] or localhost, or set --public-url)", listen)
 }
 
 // hostGuard rejects requests whose Host or Origin is not the listener itself
-// (its IP, 127.0.0.1, localhost or [::1] on the listener's port).
-func hostGuard(next http.Handler, listenAddr string, logger zerolog.Logger) (http.Handler, error) {
+// (its loopback IP, 127.0.0.1, localhost or [::1] on the listener's port) or the
+// host of publicURL (from ParsePublicURL; empty for none).
+func hostGuard(next http.Handler, listenAddr, publicURL string, logger zerolog.Logger) (http.Handler, error) {
 	ip, port, err := net.SplitHostPort(listenAddr)
 	if err != nil {
 		return nil, err
 	}
 
+	hosts := []string{"127.0.0.1", "localhost", "::1"}
+	if lip := net.ParseIP(ip); lip != nil && lip.IsLoopback() {
+		hosts = append(hosts, ip)
+	}
 	allowed := map[string]bool{}
-	for _, host := range []string{ip, "127.0.0.1", "localhost", "::1"} {
+	origins := map[string]bool{}
+	for _, host := range hosts {
 		hostPort := net.JoinHostPort(host, port)
 		allowed[hostPort] = true
+		origins["http://"+hostPort] = true
 		if port == "80" {
-			allowed[strings.TrimSuffix(hostPort, ":80")] = true
+			bare := strings.TrimSuffix(hostPort, ":80")
+			allowed[bare] = true
+			origins["http://"+bare] = true
+		}
+	}
+	if publicURL != "" {
+		u, err := url.Parse(publicURL)
+		if err != nil {
+			return nil, err
+		}
+		for _, h := range publicHosts(u) {
+			allowed[h] = true
+			origins[u.Scheme+"://"+h] = true
 		}
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
-		originHost, isHTTP := strings.CutPrefix(origin, "http://")
-		if !allowed[r.Host] || (origin != "" && (!isHTTP || !allowed[originHost])) {
+		if !allowed[r.Host] || (origin != "" && !origins[origin]) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			logger.Warn().
 				Str("method", r.Method).
@@ -188,6 +246,86 @@ func hostGuard(next http.Handler, listenAddr string, logger zerolog.Logger) (htt
 		}
 		next.ServeHTTP(w, r)
 	}), nil
+}
+
+// publicHosts returns the lowercased Host forms of u: its host, with and
+// without the scheme's default port when it uses that port.
+func publicHosts(u *url.URL) []string {
+	host := strings.ToLower(u.Host)
+	def := map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	switch u.Port() {
+	case def:
+		return []string{host, strings.TrimSuffix(host, ":"+def)}
+	case "":
+		return []string{host, host + ":" + def}
+	}
+	return []string{host}
+}
+
+// remoteGate serves only GET/HEAD of the SEO surface to non-loopback peers and,
+// in public mode, to any request whose Host is publicURL's or that carries a
+// forwarding header (a same-host proxy makes every peer loopback); everything
+// else gets a plain 404. Requests it lets through get a
+// gateWriteTimeout write deadline. RemoteAddr is the TCP peer: forwarding
+// headers are not trusted, and an unparseable address counts as remote.
+func remoteGate(next http.Handler, publicURL string, logger zerolog.Logger) (http.Handler, error) {
+	public := map[string]bool{}
+	if publicURL != "" {
+		u, err := url.Parse(publicURL)
+		if err != nil {
+			return nil, err
+		}
+		for _, h := range publicHosts(u) {
+			public[h] = true
+		}
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isLoopbackPeer(r.RemoteAddr) && !public[strings.ToLower(r.Host)] && (publicURL == "" || !forwarded(r)) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && isSEOPath(r.URL.Path) {
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(gateWriteTimeout))
+			next.ServeHTTP(w, r)
+			return
+		}
+		http.Error(w, "not found", http.StatusNotFound)
+		logger.Debug().
+			Str("method", r.Method).
+			Str("path", r.URL.Path).
+			Str("host", r.Host).
+			Str("remote", r.RemoteAddr).
+			Int("status", http.StatusNotFound).
+			Msg("remote request rejected")
+	}), nil
+}
+
+// forwarded reports whether r carries any forwarding header; values are never trusted.
+func forwarded(r *http.Request) bool {
+	for _, h := range []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded", "X-Real-Ip"} {
+		if _, ok := r.Header[h]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func isLoopbackPeer(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func isSEOPath(path string) bool {
+	switch path {
+	case "/robots.txt", "/sitemap.xml", "/sitemap.txt":
+		return true
+	}
+	hash, ok := strings.CutPrefix(path, "/r/")
+	return ok && hash != "" && hash != "." && hash != ".." && !strings.Contains(hash, "/")
 }
 
 func requestLog(logger zerolog.Logger) gin.HandlerFunc {
@@ -210,6 +348,7 @@ func logRequest(logger zerolog.Logger, r *http.Request, status int, start time.T
 	}
 	ev.Str("method", r.Method).
 		Str("path", r.URL.Path).
+		Str("remote", r.RemoteAddr).
 		Int("status", status).
 		Dur("latency", time.Since(start)).
 		Msg("request")
