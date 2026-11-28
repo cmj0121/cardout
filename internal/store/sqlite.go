@@ -551,7 +551,7 @@ func (s *SQLite) UpdateCard(ctx context.Context, key string, p CardPatch, by Act
 			}
 			if subject != c.Subject {
 				next.Subject = subject
-				changed = append(changed, "subject")
+				changed = append(changed, "Changed subject")
 			}
 		}
 		if p.Summary != nil {
@@ -561,7 +561,7 @@ func (s *SQLite) UpdateCard(ctx context.Context, key string, p CardPatch, by Act
 		}
 		if p.Summary != nil && *p.Summary != c.Summary {
 			next.Summary = *p.Summary
-			changed = append(changed, "summary")
+			changed = append(changed, "Changed summary")
 		}
 		if p.AC != nil {
 			ac := *p.AC
@@ -573,7 +573,7 @@ func (s *SQLite) UpdateCard(ctx context.Context, key string, p CardPatch, by Act
 			}
 			if !slices.Equal(ac, c.AC) {
 				next.AC = ac
-				changed = append(changed, "ac")
+				changed = append(changed, "Changed ac")
 			}
 		}
 		if p.Type != nil {
@@ -582,7 +582,7 @@ func (s *SQLite) UpdateCard(ctx context.Context, key string, p CardPatch, by Act
 			}
 			if *p.Type != c.Type {
 				next.Type = *p.Type
-				changed = append(changed, "type")
+				changed = append(changed, "Changed type")
 			}
 		}
 		if p.SetParent {
@@ -593,7 +593,27 @@ func (s *SQLite) UpdateCard(ctx context.Context, key string, p CardPatch, by Act
 			}
 			if !equalPtr(p.Parent, c.Parent) {
 				next.Parent = p.Parent
-				changed = append(changed, "parent")
+				changed = append(changed, "Changed parent")
+			}
+		}
+		if p.SetBranch {
+			branch, err := checkLink(p.Branch, checkBranch)
+			if err != nil {
+				return err
+			}
+			if !equalPtr(branch, c.Branch) {
+				next.Branch = branch
+				changed = append(changed, linkText("Branch", branch))
+			}
+		}
+		if p.SetPR {
+			pr, err := checkLink(p.PR, checkPR)
+			if err != nil {
+				return err
+			}
+			if !equalPtr(pr, c.PR) {
+				next.PR = pr
+				changed = append(changed, linkText("Pull request", pr))
 			}
 		}
 		if len(changed) == 0 {
@@ -606,13 +626,13 @@ func (s *SQLite) UpdateCard(ctx context.Context, key string, p CardPatch, by Act
 		}
 		at := s.stamp()
 		_, err = tx.ExecContext(ctx,
-			"UPDATE cards SET subject = ?, summary = ?, ac = ?, type = ?, parent = ?, updated_at = ? WHERE key = ?",
-			next.Subject, next.Summary, string(acJSON), next.Type, next.Parent, at, key)
+			"UPDATE cards SET subject = ?, summary = ?, ac = ?, type = ?, parent = ?, branch = ?, pr = ?, updated_at = ? WHERE key = ?",
+			next.Subject, next.Summary, string(acJSON), next.Type, next.Parent, next.Branch, next.PR, at, key)
 		if err != nil {
 			return err
 		}
-		for _, field := range changed {
-			if err := logEvent(ctx, tx, key, at, by, "edit", "Changed "+field, "", ""); err != nil {
+		for _, text := range changed {
+			if err := logEvent(ctx, tx, key, at, by, "edit", text, "", ""); err != nil {
 				return err
 			}
 		}
@@ -646,6 +666,50 @@ func (s *SQLite) checkParent(ctx context.Context, q querier, c Card, parent stri
 		}
 	}
 	return nil
+}
+
+var branchPattern = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+
+// checkBranch trims a git branch name and rejects one that is empty, too long or unsafe.
+func checkBranch(branch string) (string, error) {
+	b, err := requireText(branch, "branch", MaxBranch)
+	if err != nil {
+		return "", err
+	}
+	if !branchPattern.MatchString(b) || strings.HasPrefix(b, "-") || strings.Contains(b, "..") {
+		return "", fail(Invalid, "bad branch %s", b)
+	}
+	return b, nil
+}
+
+// checkPR trims a pull request URL and rejects one that is not an http(s) URL with a host.
+func checkPR(pr string) (string, error) {
+	u, err := requireText(pr, "pr", MaxPR)
+	if err != nil {
+		return "", err
+	}
+	parsed, err := url.Parse(u)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return "", fail(Invalid, "pr must be an http or https URL")
+	}
+	return u, nil
+}
+
+// checkLink applies check to a non-nil value; nil passes through.
+func checkLink(v *string, check func(string) (string, error)) (*string, error) {
+	if v == nil {
+		return nil, nil
+	}
+	t, err := check(*v)
+	return &t, err
+}
+
+// linkText describes setting or clearing a branch or pull request.
+func linkText(what string, v *string) string {
+	if v == nil {
+		return what + " cleared"
+	}
+	return what + " set to " + *v
 }
 
 func equalPtr(a, b *string) bool {
@@ -1155,6 +1219,38 @@ func (s *SQLite) BlockCard(ctx context.Context, key, text string, by Actor) (Car
 			return err
 		}
 		_, err = s.setStatus(ctx, tx, c, "blocked", "block", body, by, dropPick)
+		return err
+	})
+}
+
+func (s *SQLite) LinkCard(ctx context.Context, key string, branch, pr *string, by Actor) (Card, error) {
+	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
+		if branch == nil && pr == nil {
+			return fail(Invalid, "branch or pr is required")
+		}
+		b, err := checkLink(branch, checkBranch)
+		if err != nil {
+			return err
+		}
+		p, err := checkLink(pr, checkPR)
+		if err != nil {
+			return err
+		}
+		var parts []string
+		if b != nil {
+			parts = append(parts, linkText("Branch", b))
+		} else {
+			b = c.Branch
+		}
+		if p != nil {
+			parts = append(parts, linkText("Pull request", p))
+		} else {
+			p = c.PR
+		}
+		if err := s.touch(ctx, tx, key, by, "link", strings.Join(parts, "; "), "", ""); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE cards SET branch = ?, pr = ?, lease_at = updated_at WHERE key = ?", b, p, key)
 		return err
 	})
 }

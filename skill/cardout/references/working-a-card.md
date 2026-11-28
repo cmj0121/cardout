@@ -28,8 +28,9 @@ acceptance criterion will be checked. Then `card_status` to `processing`.
 
 ## 3. Build
 
-Work on a branch for the card, following the repository's conventions. Every commit for the card carries the
-trailer from the rules, on its own line at the end of the message:
+Work on a branch for the card, following the repository's conventions. Once the branch exists, record it with
+`mcp__cardout__card_link` (`agent`, `key`, `branch`); when you open a pull request, call `card_link` again with its
+URL as `pr`. Every commit for the card carries the trailer from the rules, on its own line at the end of the message:
 
 ```text
 <trailer>: CO-<REPO-HASH>-<ID>

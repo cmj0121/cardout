@@ -217,7 +217,20 @@ func (a *api) updateCard(c *gin.Context) {
 	respond(a, c, http.StatusOK, card, err)
 }
 
-// bindPatch decodes a PATCH body; only "parent" may be null (it clears the parent).
+// clearable returns the value and Set flag of a patch field that null clears, or nils.
+func clearable(p *store.CardPatch, name string) (**string, *bool) {
+	switch name {
+	case "parent":
+		return &p.Parent, &p.SetParent
+	case "branch":
+		return &p.Branch, &p.SetBranch
+	case "pr":
+		return &p.PR, &p.SetPR
+	}
+	return nil, nil
+}
+
+// bindPatch decodes a PATCH body; only "parent", "branch" and "pr" may be null (null clears them).
 func bindPatch(c *gin.Context) (store.CardPatch, error) {
 	var p store.CardPatch
 	fields, err := decodeObject(c)
@@ -225,10 +238,10 @@ func bindPatch(c *gin.Context) (store.CardPatch, error) {
 		return p, err
 	}
 	for name, raw := range fields {
-		if name == "parent" {
-			p.SetParent = true
-			if err := json.Unmarshal(raw, &p.Parent); err != nil {
-				return p, invalid("invalid parent: " + err.Error())
+		if nullable, set := clearable(&p, name); set != nil {
+			*set = true
+			if err := json.Unmarshal(raw, nullable); err != nil {
+				return p, invalid("invalid " + name + ": " + err.Error())
 			}
 			continue
 		}

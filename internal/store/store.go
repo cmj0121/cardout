@@ -14,7 +14,7 @@ type Actor struct {
 type Event struct {
 	At    string `json:"at"`
 	Actor Actor  `json:"actor"`
-	Kind  string `json:"kind"` // created | reorder | comment | close | status | edit | pick | release | renew | fail | pass | block | merge | rules
+	Kind  string `json:"kind"` // created | reorder | comment | close | status | edit | pick | release | renew | fail | pass | block | merge | rules | link
 	Text  string `json:"text"`
 	From  string `json:"from,omitempty"`
 	To    string `json:"to,omitempty"`
@@ -100,6 +100,10 @@ type CardPatch struct {
 	AC                     *[]string
 	SetParent              bool // true -> Parent applies (nil clears the parent)
 	Parent                 *string
+	SetBranch              bool // true -> Branch applies (nil clears the branch)
+	Branch                 *string
+	SetPR                  bool // true -> PR applies (nil clears the pull request)
+	PR                     *string
 }
 
 // Target is a move anchor; exactly one field is non-empty.
@@ -156,6 +160,7 @@ type Store interface {
 	FailVerify(ctx context.Context, key, text string, by Actor) (Card, error)
 	PassCard(ctx context.Context, key, text string, by Actor) (Card, error)
 	BlockCard(ctx context.Context, key, text string, by Actor) (Card, error)
+	LinkCard(ctx context.Context, key string, branch, pr *string, by Actor) (Card, error) // nil = unchanged; at least one set
 	MergeDue(ctx context.Context, repo string) (due []Card, open []string, err error)
 	MergeReport(ctx context.Context, repo string, landed, checked []string, by Actor) (MergeResult, error)
 	Close() error
@@ -170,6 +175,8 @@ const (
 	MaxACItem    = 1000
 	MaxEventText = 20000 // comment, close and unblock reasons
 	MaxAgentName = 100   // empty -> Invalid
+	MaxBranch    = 200
+	MaxPR        = 2000
 )
 
 // CreateTree limits: cards per tree and levels, the root being level 1.
