@@ -271,8 +271,25 @@ func TestPatchCardAPI(t *testing.T) {
 		t.Errorf("no-op patch activity = %d, want 5", len(c.Activity))
 	}
 
+	pr := "https://github.com/cmj/cardout/pull/7"
+	c = ok[store.Card](t, e, "PATCH", url, `{"branch":"feat/x","pr":"`+pr+`"}`, 200)
+	if c.Branch == nil || *c.Branch != "feat/x" || c.PR == nil || *c.PR != pr {
+		t.Errorf("linked = %+v", c)
+	}
+	if ev := c.Activity[len(c.Activity)-1]; ev.Kind != "edit" || ev.Text != "Pull request set to "+pr {
+		t.Errorf("link event = %+v", ev)
+	}
+	c = ok[store.Card](t, e, "PATCH", url, `{"branch":null,"pr":null}`, 200)
+	if c.Branch != nil || c.PR != nil || len(c.Activity) != 9 {
+		t.Errorf("unlinked = %+v", c)
+	}
+
 	tests := []struct{ name, key, body, code string }{
 		{"missing card", "CO-" + repoA + "-99", `{"subject":"x"}`, "not_found"},
+		{"bad branch", ka(2), `{"branch":"-x"}`, "invalid"},
+		{"empty branch", ka(2), `{"branch":""}`, "invalid"},
+		{"branch not a string", ka(2), `{"branch":1}`, "invalid"},
+		{"bad pr", ka(2), `{"pr":"ftp://example.com/1"}`, "invalid"},
 		{"unknown field", ka(2), `{"status":"merged"}`, "invalid"},
 		{"null subject", ka(2), `{"subject":null}`, "invalid"},
 		{"wrong case field", ka(2), `{"Subject":"x"}`, "invalid"},

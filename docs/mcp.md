@@ -21,10 +21,12 @@ Then tell the agent:
 Read http://127.0.0.1:8080/skill/ and install CardOut.
 ```
 
-`GET /skill/` returns an install index in Markdown. It lists every skill file under `/skill/cardout/` and tells the
-agent to save them to `~/.claude/skills/cardout/` (for every project) or `.claude/skills/cardout/` (for one
-project), run the `claude mcp add` line and restart Claude Code. After the restart the agent has the `cardout` skill
-and the `mcp__cardout__*` tools.
+`GET /skill/` returns an install index in Markdown. It gives one `curl --create-dirs` command that fetches every
+skill file under `/skill/cardout/` into `~/.claude/skills/cardout/` (for every project) or `.claude/skills/cardout/`
+(for one project), then the `claude mcp add` line, then asks for a restart of Claude Code. Claude Code asks before
+anything writes under `.claude/`, so you approve that one command once; if the agent cannot run it, it hands you the
+command to run with `! <command>`. After the restart the agent has the `cardout` skill and the `mcp__cardout__*`
+tools.
 
 Use your own port when you serve on another address, such as `--listen 127.0.0.1:9000`. The board's **Repo setup**
 shows both lines, ready to copy, for the address you opened it on.
@@ -84,6 +86,7 @@ Each tool returns its result as JSON. "Holder only" tools work only for the agen
 | `card_renew`   | Holder only  | Extends your handle time on a card you are still working on.                        |
 | `card_status`  | Holder only  | Moves the card to its next status, with a comment.                                  |
 | `card_comment` | Holder only  | Adds a comment to the card.                                                         |
+| `card_link`    | Holder only  | Records the branch and/or pull request URL of the card.                             |
 | `card_fail`    | Holder only  | Records a failed verification and sends the card back to `processing`.              |
 | `card_pass`    | Holder only  | Records a passed verification; the card stays in `verifying` until its merge check. |
 | `card_block`   | Holder only  | Blocks a card you cannot finish, saying why, and drops it.                          |
@@ -124,6 +127,7 @@ A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..10
 | `card_renew`     | `agent`, `key`                                                     |
 | `card_status`    | `agent`, `key`, `to`, `text`                                       |
 | `card_comment`   | `agent`, `key`, `text`                                             |
+| `card_link`      | `agent`, `key`, `branch?`, `pr?`                                   |
 | `card_fail`      | `agent`, `key`, `text`                                             |
 | `card_pass`      | `agent`, `key`, `text`                                             |
 | `card_block`     | `agent`, `key`, `text`                                             |

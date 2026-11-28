@@ -1,15 +1,20 @@
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 
-import { TYPES } from "../store.js";
+import { TYPES } from "../model.js";
+import { createFakeApi } from "../../../testdata/fake-api.js";
 import {
+  activePick,
   boardHash,
   cardMenu,
   columnCounts,
   emptyCopy,
+  expiryTimer,
   foldHint,
   foldable,
+  loadOrShow,
   menuLabel,
+  nextExpiry,
   parseBoardQuery,
   pickLabel,
   pickRepo,
@@ -194,4 +199,106 @@ test("foldHint says how many cards the folded list hides", () => {
   assert.equal(foldHint(0), "No cards");
   assert.equal(foldHint(1), "1 card hidden");
   assert.equal(foldHint(4), "4 cards hidden");
+});
+
+test("activePick hides a pick once its lease has passed", () => {
+  const now = new Date("2026-11-28T12:00:00Z");
+  const pick = (leaseUntil) => ({
+    pick: { at: "2026-11-28T11:00:00Z", agent: "codex", leaseUntil },
+  });
+  const live = pick("2026-11-28T12:30:00Z");
+  assert.equal(activePick(live, now), live.pick);
+  assert.equal(activePick(pick("2026-11-28T11:59:59Z"), now), null);
+  assert.equal(activePick(pick("2026-11-28T12:00:00Z"), now), null);
+  assert.equal(activePick({ pick: null }, now), null);
+});
+
+const leased = (leaseUntil) => ({
+  pick: { at: "2026-11-28T11:00:00Z", agent: "codex", leaseUntil },
+});
+
+test("nextExpiry is the time to the first lease still running", () => {
+  const now = new Date("2026-11-28T12:00:00Z");
+  const cards = [
+    leased("2026-11-28T12:10:00Z"),
+    leased("2026-11-28T12:05:00Z"),
+    leased("2026-11-28T11:00:00Z"),
+    { pick: null },
+  ];
+  assert.equal(nextExpiry(cards, now), 5 * 60 * 1000);
+  assert.equal(nextExpiry([leased("2026-11-28T11:00:00Z")], now), null);
+  assert.equal(nextExpiry([], now), null);
+  assert.equal(nextExpiry([leased("2099-01-01T00:00:00Z")], now), 2 ** 31 - 1);
+});
+
+test("expiryTimer keeps one redraw at the next expiry and stops on demand", () => {
+  mock.timers.enable({
+    apis: ["setTimeout", "Date"],
+    now: new Date("2026-11-28T12:00:00Z"),
+  });
+  try {
+    let redraws = 0;
+    const timer = expiryTimer(() => redraws++);
+    timer.set([leased("2026-11-28T12:01:00Z")]);
+    timer.set([leased("2026-11-28T12:02:00Z")]);
+    mock.timers.tick(60 * 1000);
+    assert.equal(redraws, 0, "the replaced timer does not fire");
+    mock.timers.tick(60 * 1000);
+    assert.equal(redraws, 1);
+    timer.set([leased("2026-11-28T12:03:00Z")]);
+    timer.stop();
+    mock.timers.tick(5 * 60 * 1000);
+    assert.equal(redraws, 1);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+class FakeNode {
+  constructor(tag) {
+    Object.assign(this, { tag, attrs: {}, children: [], listeners: {} });
+  }
+  setAttribute(k, v) {
+    this.attrs[k] = v;
+  }
+  addEventListener(type, fn) {
+    this.listeners[type] = fn;
+  }
+  append(...nodes) {
+    this.children.push(...nodes);
+  }
+  replaceChildren(...nodes) {
+    this.children = nodes;
+  }
+  get textContent() {
+    return this.children.map((c) => c.textContent ?? c.text).join("");
+  }
+}
+
+test("loadOrShow passes data through and turns an API error into a toast and retry", async () => {
+  globalThis.document = {
+    createElement: (tag) => new FakeNode(tag),
+    createTextNode: (text) => ({ text }),
+  };
+  const api = createFakeApi({ repos: [{ hash: "AB12CD34", name: "me/demo" }] });
+  const root = new FakeNode("div");
+  const toasts = [];
+  const ctx = { toast: (...a) => toasts.push(a), live: () => true };
+  let retried = 0;
+  const retry = () => retried++;
+  const load = (repo) => () => api.listCards({ repo });
+
+  assert.deepEqual(await loadOrShow(root, ctx, load("AB12CD34"), retry), []);
+  assert.deepEqual(toasts, []);
+
+  assert.equal(await loadOrShow(root, ctx, load("DEADBEEF"), retry), null);
+  assert.deepEqual(toasts, [["Repository DEADBEEF not found", "error"]]);
+  const [page] = root.children;
+  assert.match(page.textContent, /Cannot load this page/);
+  page.children.at(-1).listeners.click();
+  assert.equal(retried, 1);
+
+  const stale = { ...ctx, live: () => false };
+  assert.equal(await loadOrShow(root, stale, load("DEADBEEF"), retry), null);
+  assert.equal(toasts.length, 1);
 });

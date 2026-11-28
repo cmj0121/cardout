@@ -57,3 +57,36 @@ export function takeNext() {
 export function signOut() {
   pending = null;
 }
+
+const SESSION_KEY = "cardout.mock.session";
+
+const isText = (v) => typeof v === "string";
+const isObject = (v) => typeof v === "object" && v !== null;
+
+const validSession = (s) =>
+  isObject(s) &&
+  isObject(s.user) &&
+  isText(s.user.login) &&
+  s.user.login !== "" &&
+  isText(s.user.name) &&
+  isText(s.user.initials) &&
+  Number.isFinite(s.user.hue);
+
+// → the stored Session, or null; a malformed one is removed (signed out).
+export function loadSession(storage) {
+  const raw = storage.getItem(SESSION_KEY);
+  if (raw === null) return null;
+  try {
+    const session = JSON.parse(raw);
+    if (validSession(session)) return session;
+  } catch {
+    // unparsable session falls through to sign-out
+  }
+  storage.removeItem(SESSION_KEY);
+  return null;
+}
+
+export function saveSession(storage, session) {
+  if (session == null) storage.removeItem(SESSION_KEY);
+  else storage.setItem(SESSION_KEY, JSON.stringify(session));
+}

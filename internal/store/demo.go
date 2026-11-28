@@ -1,0 +1,105 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"time"
+)
+
+//go:embed demo.json
+var demoJSON []byte
+
+// demoLease is how long a seeded pick stays held after seeding.
+const demoLease = 24 * time.Hour
+
+type demoData struct {
+	Repos []struct {
+		Hash, Name string
+		Cards      []demoCard
+	}
+}
+
+type demoCard struct {
+	ID               int
+	Type, Status     string
+	Subject, Summary string
+	AC               []string
+	Parent           *int
+	Pick             *struct{ At, Agent string }
+	Branch, PR       *string
+	Activity         []Event
+}
+
+// SeedDemo fills an empty database with the demo repositories and cards in one
+// transaction; it returns false and does nothing when any repo exists.
+func (s *SQLite) SeedDemo(ctx context.Context) (bool, error) {
+	return s.seed(ctx, demoJSON)
+}
+
+func (s *SQLite) seed(ctx context.Context, data []byte) (bool, error) {
+	var demo demoData
+	if err := json.Unmarshal(data, &demo); err != nil {
+		return false, fmt.Errorf("demo data: %w", err)
+	}
+	// lease_at + handle time (no rules are seeded, so the default) = seed time + demoLease
+	leaseAt := s.now().UTC().Add(demoLease - time.Duration(DefaultRules().HandleTime)*time.Minute).Format(timeLayout)
+	seeded := false
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM repos)").Scan(&exists); err != nil || exists {
+			return err
+		}
+		for _, r := range demo.Repos {
+			next := 1
+			for _, c := range r.Cards {
+				next = max(next, c.ID+1)
+			}
+			if _, err := tx.ExecContext(ctx, "INSERT INTO repos (hash, name, next_id) VALUES (?, ?, ?)", r.Hash, r.Name, next); err != nil {
+				return err
+			}
+			for rank, c := range r.Cards {
+				if err := seedCard(ctx, tx, r.Hash, rank, c, leaseAt); err != nil {
+					return err
+				}
+			}
+		}
+		seeded = true
+		return nil
+	})
+	return seeded, err
+}
+
+func seedCard(ctx context.Context, tx *sql.Tx, repo string, rank int, c demoCard, leaseAt string) error {
+	key := fmt.Sprintf("CO-%s-%d", repo, c.ID)
+	if len(c.Activity) == 0 {
+		return fmt.Errorf("demo card %s has no activity", key)
+	}
+	ac, err := json.Marshal(c.AC)
+	if err != nil {
+		return err
+	}
+	var parent, pickAt, pickAgent, lease *string
+	if c.Parent != nil {
+		parent = new(fmt.Sprintf("CO-%s-%d", repo, *c.Parent))
+	}
+	if c.Pick != nil {
+		pickAt, pickAgent, lease = &c.Pick.At, &c.Pick.Agent, &leaseAt
+	}
+	_, err = tx.ExecContext(ctx,
+		"INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank, pick_at, pick_agent, branch, pr, created_at, updated_at, lease_at) "+
+			"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		key, repo, c.ID, c.Type, c.Status, c.Subject, c.Summary, string(ac), parent, rank, pickAt, pickAgent, c.Branch, c.PR,
+		c.Activity[0].At, c.Activity[len(c.Activity)-1].At, lease)
+	if err != nil {
+		return err
+	}
+	for _, e := range c.Activity {
+		if err := logEvent(ctx, tx, key, e.At, e.Actor, e.Kind, e.Text, e.From, e.To); err != nil {
+			return err
+		}
+	}
+	return nil
+}

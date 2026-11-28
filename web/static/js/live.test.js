@@ -1,0 +1,366 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  LIVE_TEXT,
+  connect,
+  createFollower,
+  editing,
+  trackDrag,
+} from "./live.js";
+
+// An EventSource stand-in: each instance is kept so a test can drive it.
+function fakeEventSource() {
+  const sources = [];
+  class FakeEventSource {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 0;
+      this.closed = false;
+      this.handlers = {};
+      sources.push(this);
+    }
+    addEventListener(name, fn) {
+      (this.handlers[name] ??= []).push(fn);
+    }
+    emit(name, data) {
+      if (name === "ready") this.readyState = 1;
+      for (const fn of this.handlers[name] ?? []) fn({ data });
+    }
+    drop() {
+      this.readyState = 0;
+      this.emit("error");
+    }
+    fail() {
+      this.readyState = 2;
+      this.emit("error");
+    }
+    close() {
+      this.readyState = 2;
+      this.closed = true;
+    }
+  }
+  return {
+    FakeEventSource,
+    sources,
+    open: () => sources.filter((s) => !s.closed),
+  };
+}
+
+function fakeDocument(state = "visible") {
+  const listeners = new Set();
+  return {
+    visibilityState: state,
+    addEventListener: (name, fn) =>
+      name === "visibilitychange" && listeners.add(fn),
+    removeEventListener: (_, fn) => listeners.delete(fn),
+    listeners,
+    show(next) {
+      this.visibilityState = next;
+      for (const fn of [...listeners]) fn();
+    },
+  };
+}
+
+function setup(t, opts = {}) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const es = fakeEventSource();
+  const doc = fakeDocument(opts.visibility);
+  const changes = [];
+  const statuses = [];
+  const stop = connect({
+    repo: opts.repo ?? "3F9A1B2C",
+    onChange: (c) => changes.push(c),
+    onStatus: (s) => statuses.push(s),
+    EventSourceImpl: es.FakeEventSource,
+    doc,
+  });
+  return { es, doc, changes, statuses, stop };
+}
+
+const change = (kind, keys = []) =>
+  JSON.stringify({ repo: "3F9A1B2C", kind, keys });
+
+test("opens the repo's events stream", (t) => {
+  const { es } = setup(t, { repo: "a/b" });
+  assert.equal(es.sources.length, 1);
+  assert.equal(es.sources[0].url, "/api/v1/repos/a%2Fb/events");
+});
+
+test("ready and change events refetch, debounced into one call", (t) => {
+  const { es, changes, statuses } = setup(t);
+  const s = es.sources[0];
+  s.emit("ready", "{}");
+  s.emit("change", change("cards", ["CO-3F9A1B2C-4"]));
+  s.emit("change", change("rules"));
+  assert.equal(changes.length, 0);
+  t.mock.timers.tick(250);
+  assert.deepEqual(changes, [
+    {
+      kinds: ["ready", "cards", "rules"],
+      changes: [
+        { kind: "ready", keys: [] },
+        { kind: "cards", keys: ["CO-3F9A1B2C-4"] },
+        { kind: "rules", keys: [] },
+      ],
+    },
+  ]);
+  s.emit("change", change("cards"));
+  t.mock.timers.tick(250);
+  assert.deepEqual(changes[1].kinds, ["cards"]);
+  assert.deepEqual(statuses, ["connecting", "live"]);
+});
+
+test("an unreadable change still refetches as a resync", (t) => {
+  const { es, changes } = setup(t);
+  es.sources[0].emit("change", "not json");
+  t.mock.timers.tick(250);
+  assert.deepEqual(changes, [
+    { kinds: ["resync"], changes: [{ kind: "resync", keys: [] }] },
+  ]);
+});
+
+test("a hidden tab closes the stream; showing it reopens and refetches", (t) => {
+  const { es, doc, changes, statuses } = setup(t);
+  doc.show("hidden");
+  assert.equal(es.sources[0].closed, true);
+  assert.equal(es.open().length, 0);
+  assert.equal(statuses.at(-1), "paused");
+  doc.show("visible");
+  assert.equal(es.sources.length, 2);
+  es.sources[1].emit("ready", "{}");
+  t.mock.timers.tick(250);
+  assert.deepEqual(
+    changes.map((c) => c.kinds),
+    [["ready"]],
+  );
+});
+
+test("a tab hidden from the start opens no stream until shown", (t) => {
+  const { es, doc, statuses } = setup(t, { visibility: "hidden" });
+  assert.equal(es.sources.length, 0);
+  assert.deepEqual(statuses, ["paused"]);
+  doc.show("visible");
+  assert.equal(es.open().length, 1);
+});
+
+test("a drop is left to the browser's own reconnect", (t) => {
+  const { es, statuses } = setup(t);
+  es.sources[0].emit("ready", "{}");
+  es.sources[0].drop();
+  assert.equal(statuses.at(-1), "reconnecting");
+  t.mock.timers.tick(60000);
+  assert.equal(es.sources.length, 1);
+  es.sources[0].emit("ready", "{}");
+  assert.equal(statuses.at(-1), "live");
+});
+
+test("a closed stream retries with backoff capped at 30s", (t) => {
+  const { es } = setup(t);
+  const gaps = [];
+  for (let i = 0; i < 7; i++) {
+    es.sources.at(-1).fail();
+    const before = es.sources.length;
+    let waited = 0;
+    while (es.sources.length === before) {
+      t.mock.timers.tick(1000);
+      waited += 1000;
+    }
+    gaps.push(waited);
+  }
+  assert.deepEqual(gaps, [1000, 2000, 4000, 8000, 16000, 30000, 30000]);
+  assert.equal(es.open().length, 1);
+  // A successful connect resets the backoff.
+  es.sources.at(-1).emit("ready", "{}");
+  es.sources.at(-1).fail();
+  const before = es.sources.length;
+  t.mock.timers.tick(1000);
+  assert.equal(es.sources.length, before + 1);
+});
+
+test("stop closes for good: no retry, no refetch, no visibility listener", (t) => {
+  const { es, doc, changes, stop } = setup(t);
+  es.sources[0].emit("change", change("cards"));
+  stop();
+  assert.equal(es.sources[0].closed, true);
+  assert.equal(doc.listeners.size, 0);
+  t.mock.timers.tick(60000);
+  assert.equal(changes.length, 0);
+  es.sources[0].emit("change", change("cards"));
+  t.mock.timers.tick(250);
+  assert.equal(changes.length, 0);
+});
+
+test("stop during a retry wait cancels the retry", (t) => {
+  const { es, stop } = setup(t);
+  es.sources[0].fail();
+  stop();
+  t.mock.timers.tick(60000);
+  assert.equal(es.sources.length, 1);
+});
+
+// A focused element: `field` says whether it is an input/textarea/select,
+// `inside` lists the ancestors closest() finds ("dialog", "form", "form-ok").
+function focused(field, inside = []) {
+  const form = inside.includes("form-ok")
+    ? { hasAttribute: (a) => a === "data-live-ok" }
+    : inside.includes("form")
+      ? { hasAttribute: () => false }
+      : null;
+  return {
+    matches: () => field,
+    closest: (sel) =>
+      sel === "dialog[open]" ? (inside.includes("dialog") ? {} : null) : form,
+  };
+}
+
+const docWith = (activeElement, dirty = false) => ({
+  activeElement,
+  querySelector: (sel) => (sel === "form[data-dirty]" && dirty ? {} : null),
+});
+
+test("editing: a focused field in a form or open dialog holds redraws", () => {
+  assert.equal(editing(docWith(focused(true, ["form"]))), true);
+  assert.equal(editing(docWith(focused(true, ["dialog"]))), true);
+  assert.equal(editing(docWith(focused(true, ["dialog", "form-ok"]))), true);
+});
+
+test("editing: navigation controls do not hold redraws", () => {
+  // The repo picker and filters sit outside any form.
+  assert.equal(editing(docWith(focused(true))), false);
+  assert.equal(editing(docWith(focused(true, ["form-ok"]))), false);
+  assert.equal(editing(docWith(focused(false, ["form"]))), false);
+  assert.equal(editing(docWith(null)), false);
+});
+
+test("editing: a form marked data-dirty holds redraws without focus", () => {
+  assert.equal(editing(docWith(null, true)), true);
+  assert.equal(editing(docWith(focused(true), true)), true);
+});
+
+function fakeTarget() {
+  const handlers = {};
+  return {
+    addEventListener: (name, fn) => (handlers[name] ??= []).push(fn),
+    fire: (name) => (handlers[name] ?? []).forEach((fn) => fn()),
+  };
+}
+
+test("trackDrag: true from dragstart until any end signal", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const doc = fakeTarget();
+  const dragging = trackDrag(doc);
+  assert.equal(dragging(), false);
+  for (const end of ["dragend", "drop", "pointerup", "mouseup"]) {
+    doc.fire("dragstart");
+    assert.equal(dragging(), true);
+    doc.fire(end);
+    assert.equal(dragging(), false, end);
+  }
+});
+
+test("trackDrag: a drag never reported as ended clears after the timeout", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const doc = fakeTarget();
+  const dragging = trackDrag(doc, { timeoutMs: 10000 });
+  doc.fire("dragstart");
+  t.mock.timers.tick(9999);
+  assert.equal(dragging(), true);
+  t.mock.timers.tick(1);
+  assert.equal(dragging(), false);
+});
+
+// An api stand-in whose listRepos calls resolve when the test says so.
+function followerApi(repos) {
+  const pending = [];
+  const streams = [];
+  const api = {
+    listRepos: () =>
+      new Promise((resolve) => pending.push(() => resolve(repos))),
+    watch: (repo, opts) => {
+      const s = { repo, opts, stopped: false };
+      streams.push(s);
+      return () => (s.stopped = true);
+    },
+  };
+  const settle = async (i) => {
+    pending[i]();
+    await new Promise((r) => setImmediate(r));
+  };
+  return { api, streams, settle };
+}
+
+const pickFirst = (query, repos) =>
+  (repos.find((r) => r.hash === query.get("repo")) ?? repos[0]).hash;
+const at = (name, repo) => ({
+  name,
+  query: new URLSearchParams(repo ? { repo } : {}),
+});
+const ROUTES = ["board", "status", "settings"];
+const REPOS = [{ hash: "AAAAAAAA" }, { hash: "BBBBBBBB" }];
+
+test("follower: watches the repo a route shows, defaulting like the board", async () => {
+  const { api, streams, settle } = followerApi(REPOS);
+  const f = createFollower({ api, pickRepo: pickFirst, routes: ROUTES });
+  f.follow(at("board"));
+  await settle(0);
+  assert.deepEqual(
+    streams.map((s) => s.repo),
+    ["AAAAAAAA"],
+  );
+  f.follow(at("status", "AAAAAAAA"));
+  f.follow(at("board", "BBBBBBBB"));
+  await settle(1);
+  assert.deepEqual(
+    streams.map((s) => [s.repo, s.stopped]),
+    [
+      ["AAAAAAAA", true],
+      ["BBBBBBBB", false],
+    ],
+  );
+});
+
+test("follower: a newer route cancels a follow still loading repos", async () => {
+  const { api, streams, settle } = followerApi(REPOS);
+  const f = createFollower({ api, pickRepo: pickFirst, routes: ROUTES });
+  f.follow(at("settings", "BBBBBBBB"));
+  await settle(0);
+  f.follow(at("board")); // waits on listRepos, would resolve to AAAAAAAA
+  f.follow(at("board", "BBBBBBBB")); // already watched: must cancel the above
+  await settle(1);
+  assert.deepEqual(
+    streams.map((s) => [s.repo, s.stopped]),
+    [["BBBBBBBB", false]],
+  );
+});
+
+test("follower: other routes or no repos close the stream, status null", async () => {
+  const statuses = [];
+  const { api, streams, settle } = followerApi(REPOS);
+  const f = createFollower({
+    api,
+    pickRepo: pickFirst,
+    routes: ROUTES,
+    onStatus: (s) => statuses.push(s),
+  });
+  f.follow(at("board", "AAAAAAAA"));
+  await settle(0);
+  f.follow(at("authorize"));
+  assert.equal(streams[0].stopped, true);
+  assert.deepEqual(statuses, [null]);
+
+  const empty = followerApi([]);
+  const g = createFollower({
+    api: empty.api,
+    pickRepo: pickFirst,
+    routes: ROUTES,
+  });
+  g.follow(at("board"));
+  await empty.settle(0);
+  assert.equal(empty.streams.length, 0);
+});
+
+test("every status has indicator text", () => {
+  for (const s of ["connecting", "live", "reconnecting", "paused"])
+    assert.equal(typeof LIVE_TEXT[s], "string");
+});

@@ -1,0 +1,184 @@
+// Client for the server's card API (README "Card API"). Every method returns a
+// Promise; failures reject with an ApiError carrying the server's error code.
+
+export class ApiError extends Error {
+  constructor(code, message, status) {
+    super(message);
+    this.name = "ApiError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
+import { connect } from "./live.js";
+
+const NETWORK_MESSAGE = "cannot reach the CardOut server";
+
+// How often a live change held back by busy() checks again.
+const HOLD_MS = 500;
+// How long an own write waits for the one live change it causes (its echo).
+const ECHO_MS = 2000;
+const REPOS = Symbol("repos");
+
+const asList = (value) => (value == null ? [] : [value].flat());
+
+export function createApi({
+  fetchFn = globalThis.fetch,
+  base = "/api/v1",
+  connectFn = connect,
+} = {}) {
+  const listeners = new Set();
+  const notify = () => {
+    for (const fn of listeners) fn();
+  };
+  let stopWatch = null;
+  // Echoes still expected: card key (or REPOS) → one expiry time per own write.
+  const expected = new Map();
+
+  async function request(method, path, body) {
+    let res;
+    try {
+      res = await fetchFn.call(globalThis, base + path, {
+        method,
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch {
+      throw new ApiError("network", NETWORK_MESSAGE, 0);
+    }
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      const err = data?.error;
+      throw new ApiError(
+        err?.code ?? "http",
+        err?.message ?? `request failed with HTTP ${res.status}`,
+        res.status,
+      );
+    }
+    return data;
+  }
+
+  const read = (path) => request("GET", path);
+
+  // touched(out) → the card keys the write changed, or [REPOS].
+  async function write(method, path, body, touched) {
+    const out = await request(method, path, body);
+    const until = Date.now() + ECHO_MS;
+    for (const k of touched(out)) expected.set(k, [...pending(k), until]);
+    notify();
+    return out;
+  }
+
+  const pending = (k) => (expected.get(k) ?? []).filter((t) => t > Date.now());
+
+  // The server publishes one change per write, so a change is an own write's
+  // echo when each of its keys still expects one; it uses those up.
+  function consume(keys) {
+    if (keys.length === 0 || new Set(keys).size !== keys.length) return false;
+    const left = keys.map(pending);
+    if (left.some((l) => l.length === 0)) return false;
+    keys.forEach((k, i) => {
+      if (left[i].length > 1) expected.set(k, left[i].slice(1));
+      else expected.delete(k);
+    });
+    return true;
+  }
+
+  // A burst is dropped only when every change in it is an echo: "cards" on own
+  // card keys, or "repos" after an own createRepo. Others fire as usual.
+  const isEcho = (changes) =>
+    changes.length > 0 &&
+    changes
+      .map(({ kind, keys = [] }) =>
+        kind === "cards" ? consume(keys) : kind === "repos" && consume([REPOS]),
+      )
+      .every(Boolean);
+
+  const repoPath = (hash) => `/repos/${encodeURIComponent(hash)}`;
+  const cardPath = (key) => `/cards/${encodeURIComponent(key)}`;
+
+  const orNull = (pred) => (err) => {
+    if (pred(err)) return null;
+    throw err;
+  };
+
+  return {
+    listRepos: () => read("/repos"),
+
+    createRepo: ({ name, hash } = {}) =>
+      write("POST", "/repos", hash ? { name, hash } : { name }, () => [REPOS]),
+
+    listCards({ repo, status, type } = {}) {
+      const q = new URLSearchParams();
+      for (const s of asList(status)) q.append("status", s);
+      for (const t of asList(type)) q.append("type", t);
+      const qs = String(q);
+      return read(`${repoPath(repo)}/cards${qs ? `?${qs}` : ""}`);
+    },
+
+    counts: ({ repo } = {}) => read(`${repoPath(repo)}/counts`),
+
+    rules: ({ repo } = {}) =>
+      read(`${repoPath(repo)}/rules`).catch(orNull((e) => e.status === 404)),
+
+    getCard: (key) =>
+      read(cardPath(key)).catch(orNull((e) => e.code === "not_found")),
+
+    getAncestors: (key) => read(`${cardPath(key)}/ancestors`),
+
+    getTree: (key) => read(`${cardPath(key)}/tree`),
+
+    createCard: ({ repo, ...card } = {}) =>
+      write("POST", `${repoPath(repo)}/cards`, card, (out) => [out?.key]),
+
+    updateCard: (key, patch) =>
+      write("PATCH", cardPath(key), patch, () => [key]),
+
+    moveCard: (key, target) =>
+      write("POST", `${cardPath(key)}/move`, target, () => [key]),
+
+    comment: (key, text) =>
+      write("POST", `${cardPath(key)}/comments`, { text }, () => [key]),
+
+    close: (key, text) =>
+      write("POST", `${cardPath(key)}/close`, { text }, () => [key]),
+
+    unblock: (key, to, text) =>
+      write("POST", `${cardPath(key)}/unblock`, { to, text }, () => [key]),
+
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+
+    // Streams `repo`'s changes into the subscribers; one stream at a time, so
+    // watching another repo closes the previous one. While busy() is true a
+    // change waits, so a redraw does not wipe a drag or half-typed input.
+    watch(repo, { busy = () => false, onStatus } = {}) {
+      stopWatch?.();
+      let held = null;
+      const fire = () => {
+        if (!busy()) return notify();
+        held ??= setTimeout(() => {
+          held = null;
+          fire();
+        }, HOLD_MS);
+      };
+      const onChange = ({ changes = [] } = {}) => {
+        if (!isEcho(changes)) fire();
+      };
+      const close = connectFn({ repo, onChange, onStatus });
+      const stop = () => {
+        close();
+        clearTimeout(held);
+        held = null;
+        if (stopWatch === stop) stopWatch = null;
+      };
+      stopWatch = stop;
+      return stop;
+    },
+  };
+}

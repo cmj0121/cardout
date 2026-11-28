@@ -1,0 +1,653 @@
+{
+  "repos": [
+    {
+      "hash": "3F9A1B2C",
+      "name": "cmj/cardout",
+      "cards": [
+        {
+          "id": 1,
+          "type": "epic",
+          "status": "planning",
+          "subject": "Service mode: hosted board for teams",
+          "summary": "Run CardOut as a shared service so a team can sign in and work one board per repository.",
+          "ac": [
+            "Team members sign in with GitHub",
+            "Each repository has its own board",
+            "Agents reach the service over MCP"
+          ],
+          "parent": null,
+          "pick": null,
+          "branch": null,
+          "pr": null,
+          "activity": [
+            {
+              "at": "2026-11-02T09:12:00.000Z",
+              "actor": {
+                "kind": "human",
+                "name": "cmj"
+              },
+              "kind": "created",
+              "text": "Created epic"
+            },
+            {
+              "at": "2026-11-03T10:40:00.000Z",
+              "actor": {
+                "kind": "agent",
+                "name": "claude-code"
+              },
+              "kind": "status",
+              "text": "Broke the epic into sign-in, board and export stories",
+              "from": "initial",
+              "to": "planning"
+            }
+          ]
+        },
+        {
+          "id": 2,
+          "type": "story",
+          "status": "processing",
+          "subject": "Sign in with GitHub",
+          "summary": "Users authenticate with GitHub OAuth; the session identifies the human actor on every action.",
+          "ac": [
+            "Sign-in redirects to GitHub and back",
+            "Session survives a page reload",
+            "Sign out clears the session"
+          ],
+          "parent": 1,
+          "pick": null,
+          "branch": null,
+          "pr": null,
+          "activity": [
+            {
+              "at": "2026-11-03T10:41:00.000Z",
+              "actor": {
+                "kind": "agent",
+                "name": "claude-code"
+              },
+              "kind": "created",
+              "text": "Created story"
+            },
+            {
+              "at": "2026-11-05T08:00:00.000Z",
+              "actor": {
+                "kind": "agent",
+                "name": "claude-code"
+              },
+              "kind": "status",
+              "text": "Plan approved; starting on the callback",
+              "from": "initial",
+              "to": "processing"
+            }
+          ]
+        },
+        {
+          "id": 3,
+          "type": "task",
+          "status": "verifying",
+          "subject": "Add OAuth callback handler",
+          "summary": "Handle /oauth/github/callback: verify state, exchange the code, create the session.",
+          "ac": [
+            "Mismatched state is rejected",
+            "A valid code creates a session",
+            "Handler has unit tests"
+          ],
+          "parent": 2,
+          "pick": {
+            "at": "2026-11-20T14:05:00.000Z",
+            "agent": "claude-code"
+          },
+          "branch": "feat/oauth-callback",
+          "pr": "https://github.com/cmj/cardout/pull/17",
+          "activity": [
+            {
+              "at": "2026-11-05T08:10:00.000Z",
+              "actor": {
+                "kind": "agent",
+                "name": "claude-code"
+              },
+              "kind": "created",
+              "text": "Created task"
+            },
+            {
+              "at": "2026-11-20T14:05:00.000Z",
+              "actor": {
+                "kind": "agent",
+                "name": "claude-code"
+              },
+              "kind": "pick",
+              "text": "picked at 2026-11-20T14:05:00Z by claude-code"
+            },
+            {
+              "at": "2026-11-20T14:06:00.000Z",
+              "actor": {
+                "kind": "agent",
+                "name": "claude-code"
+              },
+              "kind": "status",
+              "text": "Working on branch feat/oauth-callback",
+              "from": "initial",
+              "to": "processing"
+            },
+            {
+              "at": "2026-11-21T09:30:00.000Z",
+              "actor": {
+                "kind": "agent",
+                "name": "claude-code"
+              },
+              "kind": "status",
+              "text": "Opened PR #17; running review",
+              "from": "processing",
+              "to": "verifying"
+            }
+          ]
+        },
+        {
+          "id": 4,
+          "type": "task",
+          "status": "processing",
+          "subject": "Store session in a signed cookie",
+          "summary": "Persist the session as an HMAC-signed cookie so the server stays stateless.",
+          "ac": [
+            "Tampered cookies are rejected",
+            "Cookie is HttpOnly, Secure and SameSite=Lax"
+          ],
+          "parent": 2,
+          "pick": {
+            "at": "2026-11-24T11:00:00.000Z",
+            "agent": "codex"
+          },
+          "branch": "feat/signed-session",
+          "pr": null,
+          "activity": [
+            {
+              "at": "2026-11-05T08:12:00.000Z",
+              "actor": {
+                "kind": "agent",
+                "name": "claude-code"
+              },
+              "kind": "created",
+              "text": "Created task"
+            },
+            {
+              "at": "2026-11-24T11:00:00.000Z",
+              "actor": {
+                "kind": "agent",
+                "name": "codex"
+              },
+              "kind": "pick",
+              "text": "picked at 2026-11-24T11:00:00Z by codex"
+            },
+            {
+              "at": "2026-11-24T11:02:00.000Z",
+              "actor": {
+                "kind": "agent",
+                "name": "codex"
+              },
+              "kind": "status",
+              "text": "Working on branch feat/signed-session",
+              "from": "initial",
+              "to": "processing"
+            },
+            {
+              "at": "2026-11-25T16:20:00.000Z",
+              "actor": {
+                "kind": "human",
+                "name": "cmj"
+              },
+              "kind": "comment",
+              "text": "Rotate the signing key from an env var, not a file."
+            }
+          ]
+        },
+        {
+          "id": 5,
+          "type": "bug",
+          "status": "blocked",
+          "subject": "Callback drops ?next= after redirect",
+          "summary": "After sign-in the user always lands on the board instead of the page they asked for.",
+          "ac": [],
+          "parent": 2,
+          "pick": null,
+          "branch": null,
+          "pr": null,
+          "activity": [
+            {
+              "at": "2026-11-22T13:00:00.000Z",
+              "actor": {
+                "kind": "human",
+                "name": "cmj"
+              },
+              "kind": "created",
+              "text": "Created bug"
+            },
+            {
+              "at": "2026-11-23T09:00:00.000Z",
+              "actor": {
+                "kind": "agent",
+                "name": "claude-code"
+              },
+              "kind": "pick",
+              "text": "picked at 2026-11-23T09:00:00Z by claude-code"
+            },
+            {
+              "at": "2026-11-23T09:01:00.000Z",
+              "actor": {
+                "kind": "agent",
+                "name": "claude-code"
+              },
+              "kind": "status",
+              "text": "No acceptance criteria; which next values are allowed?",
+              "from": "initial",
+              "to": "blocked"
+            }
+          ]
+        },
+        {
+          "id": 6,
+          "type": "story",
+          "status": "merged",
+          "subject": "Board with five status columns",
+          "summary": "Show initial through merged as columns ordered by rank; blocked and closed as counted labels.",
+          "ac": [
+            "Columns follow the global rank",
+            "Blocked and closed open a standalone list"
+          ],
+          "parent": 1,
+          "pick": null,
+          "branch": "feat/board-columns",
+          "pr": "https://github.com/cmj/cardout/pull/12",
+          "activity": [
+            {
+              "at": "2026-11-03T10:42:00.000Z",
+              "actor": {
+                "kind": "agent",
+                "name": "claude-code"
+              },
+              "kind": "created",
+              "text": "Created story"
+            },
+            {
+              "at": "2026-11-10T15:00:00.000Z",
+              "actor": {
+                "kind": "agent",
+                "name": "claude-code"
+              },
+              "kind": "status",
+              "text": "PR #12 merged",
+              "from": "verifying",
+              "to": "merged"
+            }
+          ]
+        },
+        {
+          "id": 7,
+          "type": "task",
+          "status": "merged",
+          "subject": "Render columns ordered by rank",
+          "summary": "Each column lists its cards in the repository's rank order.",
+          "ac": ["Moving a card updates every column"],
+          "parent": 6,
+          "pick": null,
+          "branch": "feat/board-columns",
+          "pr": "https://github.com/cmj/cardout/pull/12",
+          "activity": [
+            {
+              "at": "2026-11-04T09:00:00.000Z",
+              "actor": {
+                "kind": "agent",
+                "name": "claude-code"
+              },
+              "kind": "created",
+              "text": "Created task"
+            },
+            {
+              "at": "2026-11-10T15:00:00.000Z",
+              "actor": {
+                "kind": "system",
+                "name": "cardout"
+              },
+              "kind": "status",
+              "text": "PR #12 merged",
+              "from": "verifying",
+              "to": "merged"
+            }
+          ]
+        },
+        {
+          "id": 8,
+          "type": "task",
+          "status": "closed",
+          "subject": "Drag cards between columns",
+          "summary": "Let humans change a card's status by dragging it across columns.",
+          "ac": ["Dropping on a column changes the status"],
+          "parent": 6,
+          "pick": null,
+          "branch": null,
+          "pr": null,
+          "activity": [
+            {
+              "at": "2026-11-04T09:02:00.000Z",
+              "actor": {
+                "kind": "agent",
+                "name": "claude-code"
+              },
+              "kind": "created",
+              "text": "Created task"
+            },
+            {
+              "at": "2026-11-06T10:00:00.000Z",
+              "actor": {
+                "kind": "human",
+                "name": "cmj"
+              },
+              "kind": "close",
+              "text": "Status changes go through card actions; dragging only reorders.",
+              "from": "initial",
+              "to": "closed"
+            }
+          ]
+        },
+        {
+          "id": 9,
+          "type": "story",
+          "status": "initial",
+          "subject": "Export cards as CSV",
+          "summary": "Download the filtered card list as CSV for reporting outside CardOut.",
+          "ac": [
+            "Export respects the active filters",
+            "Cells starting with = + - @ are escaped"
+          ],
+          "parent": 1,
+          "pick": null,
+          "branch": null,
+          "pr": null,
+          "activity": [
+            {
+              "at": "2026-11-03T10:43:00.000Z",
+              "actor": {
+                "kind": "agent",
+                "name": "claude-code"
+              },
+              "kind": "created",
+              "text": "Created story"
+            }
+          ]
+        },
+        {
+          "id": 10,
+          "type": "bug",
+          "status": "initial",
+          "subject": "Card key collides after repository rename",
+          "summary": "Renaming a repository recomputes its hash, so new cards reuse existing keys.",
+          "ac": ["The hash is fixed when the repository is first added"],
+          "parent": null,
+          "pick": null,
+          "branch": null,
+          "pr": null,
+          "activity": [
+            {
+              "at": "2026-11-26T08:30:00.000Z",
+              "actor": {
+                "kind": "human",
+                "name": "cmj"
+              },
+              "kind": "created",
+              "text": "Created bug"
+            }
+          ]
+        },
+        {
+          "id": 11,
+          "type": "task",
+          "status": "planning",
+          "subject": "Document the pick label format",
+          "summary": "Describe 'picked at <time> by <agent>' in docs/agents.md.",
+          "ac": ["docs/agents.md shows an example label"],
+          "parent": null,
+          "pick": {
+            "at": "2026-11-26T10:00:00.000Z",
+            "agent": "claude-code"
+          },
+          "branch": null,
+          "pr": null,
+          "activity": [
+            {
+              "at": "2026-11-25T17:00:00.000Z",
+              "actor": {
+                "kind": "human",
+                "name": "cmj"
+              },
+              "kind": "created",
+              "text": "Created task"
+            },
+            {
+              "at": "2026-11-26T10:00:00.000Z",
+              "actor": {
+                "kind": "agent",
+                "name": "claude-code"
+              },
+              "kind": "pick",
+              "text": "picked at 2026-11-26T10:00:00Z by claude-code"
+            },
+            {
+              "at": "2026-11-26T10:01:00.000Z",
+              "actor": {
+                "kind": "agent",
+                "name": "claude-code"
+              },
+              "kind": "status",
+              "text": "Drafting the wording",
+              "from": "initial",
+              "to": "planning"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "hash": "A7C04E91",
+      "name": "cmj/wisdom",
+      "cards": [
+        {
+          "id": 1,
+          "type": "epic",
+          "status": "planning",
+          "subject": "Skill marketplace listing",
+          "summary": "Publish the wisdom skills so other projects can install them.",
+          "ac": [
+            "Every skill has a listing entry",
+            "Install works from the index"
+          ],
+          "parent": null,
+          "pick": null,
+          "branch": null,
+          "pr": null,
+          "activity": [
+            {
+              "at": "2026-11-10T09:00:00.000Z",
+              "actor": {
+                "kind": "human",
+                "name": "cmj"
+              },
+              "kind": "created",
+              "text": "Created epic"
+            },
+            {
+              "at": "2026-11-11T09:00:00.000Z",
+              "actor": {
+                "kind": "agent",
+                "name": "claude-code"
+              },
+              "kind": "status",
+              "text": "Split into index and docs stories",
+              "from": "initial",
+              "to": "planning"
+            }
+          ]
+        },
+        {
+          "id": 2,
+          "type": "story",
+          "status": "processing",
+          "subject": "Publish skill index as JSON",
+          "summary": "Generate index.json with each skill's name, description and version.",
+          "ac": [
+            "index.json validates against the schema",
+            "CI regenerates it"
+          ],
+          "parent": 1,
+          "pick": null,
+          "branch": "feat/skill-index",
+          "pr": null,
+          "activity": [
+            {
+              "at": "2026-11-11T09:05:00.000Z",
+              "actor": {
+                "kind": "agent",
+                "name": "claude-code"
+              },
+              "kind": "created",
+              "text": "Created story"
+            },
+            {
+              "at": "2026-11-25T13:01:00.000Z",
+              "actor": {
+                "kind": "agent",
+                "name": "claude-code"
+              },
+              "kind": "status",
+              "text": "Working on branch feat/skill-index",
+              "from": "initial",
+              "to": "processing"
+            }
+          ]
+        },
+        {
+          "id": 3,
+          "type": "bug",
+          "status": "blocked",
+          "subject": "plan skill drops the Setup table on rewrite",
+          "summary": "Re-running plan on an existing PLAN_DETAILS.md loses the Setup section.",
+          "ac": [],
+          "parent": 1,
+          "pick": null,
+          "branch": null,
+          "pr": null,
+          "activity": [
+            {
+              "at": "2026-11-18T08:00:00.000Z",
+              "actor": {
+                "kind": "human",
+                "name": "cmj"
+              },
+              "kind": "created",
+              "text": "Created bug"
+            },
+            {
+              "at": "2026-11-18T09:00:00.000Z",
+              "actor": {
+                "kind": "agent",
+                "name": "codex"
+              },
+              "kind": "status",
+              "text": "Cannot reproduce without an example file; please attach one",
+              "from": "initial",
+              "to": "blocked"
+            }
+          ]
+        },
+        {
+          "id": 4,
+          "type": "task",
+          "status": "merged",
+          "subject": "Add tests for the changelog skill",
+          "summary": "Cover grouping by change type and empty history.",
+          "ac": ["Empty history yields no entries"],
+          "parent": null,
+          "pick": null,
+          "branch": null,
+          "pr": "https://github.com/cmj/wisdom/pull/8",
+          "activity": [
+            {
+              "at": "2026-11-08T10:00:00.000Z",
+              "actor": {
+                "kind": "human",
+                "name": "cmj"
+              },
+              "kind": "created",
+              "text": "Created task"
+            },
+            {
+              "at": "2026-11-12T12:00:00.000Z",
+              "actor": {
+                "kind": "system",
+                "name": "cardout"
+              },
+              "kind": "status",
+              "text": "PR #8 merged",
+              "from": "verifying",
+              "to": "merged"
+            }
+          ]
+        },
+        {
+          "id": 5,
+          "type": "task",
+          "status": "closed",
+          "subject": "Port skills to the legacy prompt format",
+          "summary": "Convert every skill to the old single-file prompt layout.",
+          "ac": ["Each skill renders as one file"],
+          "parent": null,
+          "pick": null,
+          "branch": null,
+          "pr": null,
+          "activity": [
+            {
+              "at": "2026-11-09T10:00:00.000Z",
+              "actor": {
+                "kind": "human",
+                "name": "cmj"
+              },
+              "kind": "created",
+              "text": "Created task"
+            },
+            {
+              "at": "2026-11-09T15:00:00.000Z",
+              "actor": {
+                "kind": "human",
+                "name": "cmj"
+              },
+              "kind": "close",
+              "text": "Legacy format is no longer supported.",
+              "from": "initial",
+              "to": "closed"
+            }
+          ]
+        },
+        {
+          "id": 6,
+          "type": "task",
+          "status": "initial",
+          "subject": "Write install guide for the marketplace",
+          "summary": "Explain adding the marketplace and installing one skill.",
+          "ac": ["Guide covers install and update"],
+          "parent": 1,
+          "pick": null,
+          "branch": null,
+          "pr": null,
+          "activity": [
+            {
+              "at": "2026-11-11T09:06:00.000Z",
+              "actor": {
+                "kind": "agent",
+                "name": "claude-code"
+              },
+              "kind": "created",
+              "text": "Created task"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

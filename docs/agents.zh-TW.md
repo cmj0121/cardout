@@ -76,7 +76,7 @@ Agent 處理 card 時，每次都走同一條路：
    如果儲存庫要求必須有 acceptance criteria，但這張 card 沒有，agent 會在這裡、
    任何其他移動之前，將它移到 `blocked`。
 2. **規劃**：將 card 移到 `planning`，規劃做法並以 comment 寫在 card 上，然後進入 `processing`。
-3. **建置** card 分支上的成果，然後進入 `verifying`。
+3. **建置** card 分支上的成果，並把分支（之後還有 pull request）記錄在 card 上，然後進入 `verifying`。
 4. **驗證**成果是否符合 acceptance criteria 與儲存庫規則。失敗就回到 `processing`；
    通過時 agent 會留下 comment 說明 card 已通過，card 則停留在 `verifying`，直到成果進入預設分支。
 5. **落地**：以帶有 card 鍵值的 commit 提交成果，讓 merge 檢查將 card 標記為 `merged`。

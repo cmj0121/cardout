@@ -1,7 +1,15 @@
-import { completeSignIn, safeNext, signOut, takeNext } from "./js/auth.js";
+import {
+  completeSignIn,
+  loadSession,
+  safeNext,
+  saveSession,
+  signOut,
+  takeNext,
+} from "./js/auth.js";
+import { createApi } from "./js/api.js";
 import { avatar, clear, h } from "./js/dom.js";
+import { LIVE_TEXT, createFollower, editing, trackDrag } from "./js/live.js";
 import { PUBLIC_ROUTES, go, onChange, parse } from "./js/router.js";
-import { createStore } from "./js/store.js";
 import { toast } from "./js/toast.js";
 import * as authorizeView from "./js/views/authorize.js";
 import * as boardView from "./js/views/board.js";
@@ -18,7 +26,10 @@ const VIEWS = {
   settings: settingsView,
 };
 
-const store = createStore({ storage: localStorage });
+const api = createApi();
+// The old mock kept cards in this browser; cards now live on the server.
+localStorage.removeItem("cardout.mock.data");
+localStorage.removeItem("cardout.mock.version");
 const root = document.getElementById("app");
 let cleanup = null;
 let renders = 0;
@@ -26,6 +37,30 @@ let renders = 0;
 let mounted = null;
 let listHash = null;
 let versionText = "cardout version loading…";
+// One node for the stream's state, moved into each new header.
+const badge = h("span", {
+  class: "live",
+  id: "live",
+  role: "status",
+  "aria-live": "polite",
+  hidden: true,
+});
+
+function setLive(state) {
+  badge.className = state ? `live live-${state}` : "live";
+  badge.hidden = !state;
+  badge.textContent = LIVE_TEXT[state] ?? "";
+}
+
+// A live redraw waits while a card is being dragged or input is being typed.
+const dragging = trackDrag(document);
+const live = createFollower({
+  api,
+  pickRepo: boardView.pickRepo,
+  routes: ["board", "status", "settings"],
+  busy: () => dragging() || editing(document),
+  onStatus: setLive,
+});
 
 function header(session, repo) {
   const menu = h(
@@ -65,23 +100,30 @@ function header(session, repo) {
       "CardOut",
     ),
     h("span", { class: "spacer" }),
+    badge,
     menu,
   );
 }
 
-async function signOutNow() {
-  signOut();
-  await store.setSession(null);
-  toast("Signed out");
-  go("#/signin");
+// After a session change: navigate, or re-render when already there.
+function goFresh(hash) {
+  if (location.hash === hash) render();
+  else go(hash);
 }
 
-async function finishSignIn(route) {
+function signOutNow() {
+  signOut();
+  saveSession(localStorage, null);
+  toast("Signed out");
+  goFresh("#/signin");
+}
+
+function finishSignIn(route) {
   try {
     const session = completeSignIn(route.query);
-    await store.setSession(session);
+    saveSession(localStorage, session);
     toast(`Signed in as ${session.user.login}`);
-    go(takeNext());
+    goFresh(takeNext());
   } catch (err) {
     toast(err.message, "error");
     go("#/signin");
@@ -91,8 +133,7 @@ async function finishSignIn(route) {
 async function render() {
   const turn = ++renders;
   const route = parse(location.hash);
-  const session = await store.getSession();
-  if (turn !== renders) return;
+  const session = loadSession(localStorage);
 
   if (route.name === "callback") return finishSignIn(route);
   if (!session && !PUBLIC_ROUTES.includes(route.name)) {
@@ -108,10 +149,13 @@ async function render() {
   if (route.name === "card") {
     const base =
       listHash ??
-      cardView.baseHash(null, await store.getCard(route.params.key));
+      cardView.baseHash(
+        null,
+        await api.getCard(route.params.key).catch(() => null),
+      );
     if (turn !== renders) return;
     mount(session, base);
-    return cardView.show({ store, session, route, go, toast }, { base });
+    return cardView.show({ api, session, route, go, toast }, { base });
   }
 
   cardView.hide();
@@ -125,14 +169,15 @@ async function render() {
 function mount(session, hash) {
   if (mounted === hash) return;
   const route = parse(hash);
+  if (session) live.follow(route);
+  else live.unwatch();
   cleanup?.();
   clear(root);
   if (session) root.append(header(session, route.query.get("repo")));
   const view = h("div", { class: "view" });
   root.append(view);
   cleanup =
-    VIEWS[route.name].render(view, { store, session, route, go, toast }) ??
-    null;
+    VIEWS[route.name].render(view, { api, session, route, go, toast }) ?? null;
   mounted = route.name === "board" || route.name === "status" ? hash : null;
 }
 

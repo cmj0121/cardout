@@ -1,16 +1,18 @@
 import { csvFilename, downloadCSV, toCSV } from "../csv.js";
 import { clear, h } from "../dom.js";
-import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../store.js";
+import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../model.js";
 import {
   LABELS,
   boardHash,
   chips,
+  loadOrShow,
   pickRepo,
   repoPicker,
   settingsHash,
   toggleFilter,
   typeMark,
 } from "./board.js";
+import { repoForm } from "./repo-form.js";
 
 export const SETUP_STATUSES = [...BOARD_STATUSES, ...SIDE_STATUSES];
 
@@ -117,18 +119,6 @@ export function seoLinks(origin, hash, visibility) {
   return links;
 }
 
-// null on 404, network failure or no fetch at all: the repo reads as private.
-export async function fetchRules(hash, fetchFn = globalThis.fetch) {
-  try {
-    const res = await fetchFn(
-      `/api/v1/repos/${encodeURIComponent(hash)}/rules`,
-    );
-    return res.ok ? await res.json() : null;
-  } catch {
-    return null;
-  }
-}
-
 export function seoSection(origin, hash, rules, onCopy) {
   const line = { text: SEO_SNIPPET, what: "YAML snippet" };
   const id = "seo-snippet";
@@ -176,6 +166,133 @@ export function seoSection(origin, hash, rules, onCopy) {
         "Copy",
       ),
     ),
+  );
+}
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+export function minutesText(n) {
+  if (n < 60) return plural(n, "minute");
+  const hours = Math.floor(n / 60);
+  const rest = n % 60;
+  return rest
+    ? `${plural(hours, "hour")} ${plural(rest, "minute")}`
+    : plural(hours, "hour");
+}
+
+// The rules as the board reads them, in .cardout.yaml order; verify stays a list.
+export function rulesRows(rules, hash) {
+  return [
+    {
+      label: "Default branch",
+      key: "git.default_branch",
+      value: h("code", {}, rules.defaultBranch),
+    },
+    {
+      label: "Commit trailer",
+      key: "git.trailer",
+      value: h("code", {}, `${rules.trailer}: CO-${hash}-42`),
+    },
+    { label: "Verify commands", key: "verify", value: rules.verify },
+    {
+      label: "Failed verifications before blocked",
+      key: "blocked.max_retries",
+      value: String(rules.maxRetries),
+    },
+    {
+      label: "Card without acceptance criteria",
+      key: "blocked.on_missing_ac",
+      value: rules.onMissingAc ? "Blocked when picked" : "Worked as is",
+    },
+    {
+      label: "Handle time",
+      key: "handle_time",
+      value: minutesText(rules.handleTimeMinutes),
+    },
+    {
+      label: "Merge check interval",
+      key: "merge_check.interval",
+      value: minutesText(rules.mergeIntervalMinutes),
+    },
+    {
+      label: "Merge checks before blocked",
+      key: "merge_check.limit",
+      value: String(rules.mergeLimit),
+    },
+    {
+      label: "Search visibility",
+      key: "seo.visibility",
+      value: rules.visibility === "public" ? "Public" : "Private",
+    },
+  ];
+}
+
+function verifyList(commands) {
+  if (commands.length === 0)
+    return h("span", { class: "rules-none" }, "None, acceptance criteria only");
+  return h(
+    "ol",
+    { class: "rules-verify" },
+    commands.map((cmd) => h("li", {}, h("code", {}, cmd))),
+  );
+}
+
+export function rulesSection(rules, hash) {
+  return section(
+    "setup-rules",
+    "Rules",
+    h(
+      "p",
+      { class: "setup-text" },
+      "Rules come from ",
+      h("code", {}, ".cardout.yaml"),
+      " on the default branch; the agent syncs them on each run.",
+    ),
+    rules
+      ? h(
+          "dl",
+          { class: "rules-list" },
+          rulesRows(rules, hash).map((row) =>
+            h(
+              "div",
+              { class: "rules-row" },
+              h("dt", {}, row.label),
+              h(
+                "dd",
+                {},
+                Array.isArray(row.value) ? verifyList(row.value) : row.value,
+              ),
+              h("dd", { class: "rules-key" }, h("code", {}, row.key)),
+            ),
+          ),
+        )
+      : h(
+          "p",
+          { class: "setup-text" },
+          "This server has no rules for the repository.",
+        ),
+    h(
+      "p",
+      { class: "setup-note" },
+      "To change a rule, edit .cardout.yaml and land it on the default branch. Editing rules here comes later.",
+    ),
+  );
+}
+
+export function registerSection({ api, toast, go }) {
+  return section(
+    "setup-register",
+    "Register a repository",
+    h(
+      "p",
+      { class: "setup-text" },
+      "Add another repository to this server. Its setup opens once it is registered.",
+    ),
+    repoForm({
+      api,
+      toast,
+      onCreated: (repo) => go(settingsHash(repo.hash)),
+    }),
   );
 }
 
@@ -249,37 +366,43 @@ function details(repo, rows) {
 
 export function render(
   root,
-  { store, route, go, toast, origin = location.origin, fetch: fetchFn },
+  { api, route, go, toast, origin = location.origin },
 ) {
   let turn = 0;
   let type = [];
-  let confirming = false;
   let focus = null;
+  // Built once: redraws re-attach it, so typed values and errors survive.
+  const register = registerSection({ api, toast, go });
 
   async function draw() {
     const t = ++turn;
-    const repos = await store.listRepos();
-    const hash = pickRepo(route.query, repos);
+    const live = () => t === turn;
+    const loaded = await loadOrShow(
+      root,
+      { toast, live },
+      async () => {
+        const repos = await api.listRepos();
+        if (repos.length === 0) return { repos };
+        const hash = pickRepo(route.query, repos);
+        const [cards, counts, rules] = await Promise.all([
+          api.listCards({ repo: hash }),
+          api.counts({ repo: hash }),
+          api.rules({ repo: hash }),
+        ]);
+        return { repos, hash, cards, counts, rules };
+      },
+      draw,
+    );
+    if (!live() || !loaded) return;
+    const { repos, hash, cards, counts, rules } = loaded;
+    if (repos.length === 0) return go("#/board");
     const repo = repos.find((r) => r.hash === hash);
-    const [cards, counts, rules] = await Promise.all([
-      store.listCards({ repo: hash }),
-      store.counts({ repo: hash }),
-      fetchRules(hash, fetchFn),
-    ]);
-    if (t !== turn) return;
 
     const picked = exportCards(cards, type);
     const redraw = (next) => {
       focus = next;
       draw();
     };
-
-    async function reset() {
-      confirming = false;
-      focus = ".reset-start";
-      await store.reset();
-      toast("Demo data reset");
-    }
 
     async function copy(line, code) {
       if (await copyText(line.text)) {
@@ -291,58 +414,6 @@ export function render(
         "Copy blocked by the browser. The line is selected; copy it with your keyboard.",
       );
     }
-
-    const demo = confirming
-      ? h(
-          "div",
-          {
-            class: "confirm",
-            role: "group",
-            "aria-labelledby": "reset-ask",
-          },
-          h(
-            "p",
-            { class: "confirm-ask", id: "reset-ask" },
-            "Reset demo data? Cards you created, moved, commented on or closed go back to the seed.",
-          ),
-          h(
-            "div",
-            { class: "confirm-actions" },
-            h(
-              "button",
-              {
-                type: "button",
-                class: "button reset-cancel",
-                onClick: () => {
-                  confirming = false;
-                  redraw(".reset-start");
-                },
-              },
-              "Cancel",
-            ),
-            h(
-              "button",
-              {
-                type: "button",
-                class: "button button-danger",
-                onClick: reset,
-              },
-              "Reset demo data",
-            ),
-          ),
-        )
-      : h(
-          "button",
-          {
-            type: "button",
-            class: "button reset-start",
-            onClick: () => {
-              confirming = true;
-              redraw(".reset-cancel");
-            },
-          },
-          "Reset demo data",
-        );
 
     clear(root);
     root.append(
@@ -361,6 +432,7 @@ export function render(
         { class: "page setup-page" },
         h("h1", { class: "page-title" }, "Repo setup"),
         details(repo, statusRows(counts)),
+        rulesSection(rules, hash),
         section(
           "setup-export",
           "Export cards",
@@ -405,17 +477,15 @@ export function render(
             ),
           ),
         ),
+        register,
         installSection(origin, copy),
         seoSection(origin, hash, rules, copy),
-        section(
-          "setup-demo",
-          "Demo data",
-          h(
-            "p",
-            { class: "setup-text" },
-            "Cards live in this browser only. Resetting puts back the seeded repositories and cards; you stay signed in.",
-          ),
-          demo,
+        h(
+          "p",
+          { class: "setup-note setup-demo" },
+          "Demo data comes from ",
+          h("code", {}, "cardout serve --demo"),
+          ".",
         ),
       ),
     );
@@ -426,7 +496,7 @@ export function render(
   }
 
   draw();
-  const unsubscribe = store.subscribe(draw);
+  const unsubscribe = api.subscribe(draw);
   return () => {
     turn++;
     unsubscribe();

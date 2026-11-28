@@ -213,3 +213,17 @@ test("move buttons and Alt+arrows step one place and pass the button", () => {
     ["B", { after: "C" }, null],
   ]);
 });
+
+// Each status column is its own list, so no card (derived epic/story
+// included) changes status by drag-and-drop.
+test("a card dragged into another list neither shows a slot nor moves", () => {
+  const from = setup(["E1", "E2"]);
+  const to = setup(["T1", "T2"]);
+  from.fire("dragstart", from.items[0]);
+  to.fire("dragover", to.items[1], 85);
+  to.fire("drop", to.items[1], 85);
+  assert.deepEqual(to.order(), ["T1", "T2"]);
+  assert.ok(!to.list.classList.contains("drag-over"));
+  assert.deepEqual(from.moves, []);
+  assert.deepEqual(to.moves, []);
+});

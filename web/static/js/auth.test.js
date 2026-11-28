@@ -6,7 +6,9 @@ import {
   authorize,
   beginSignIn,
   completeSignIn,
+  loadSession,
   safeNext,
+  saveSession,
   signOut,
   takeNext,
 } from "./auth.js";
@@ -94,5 +96,54 @@ test("safeNext accepts only in-app hashes outside the sign-in flow", () => {
     "#/oauth/github/callback?code=x",
   ]) {
     assert.equal(safeNext(bad), "#/board", String(bad));
+  }
+});
+
+function memoryStorage(init = {}) {
+  const map = new Map(Object.entries(init));
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: (k) => map.delete(k),
+    keys: () => [...map.keys()],
+  };
+}
+
+const good = {
+  provider: "github",
+  user: { login: "octo", name: "Octo", initials: "OC", hue: 200 },
+  signedInAt: "2026-12-01T00:00:00Z",
+};
+
+test("saveSession round-trips through loadSession and clears on null", () => {
+  const storage = memoryStorage();
+  assert.equal(loadSession(storage), null);
+  saveSession(storage, good);
+  assert.deepEqual(storage.keys(), ["cardout.mock.session"]);
+  assert.deepEqual(loadSession(storage), good);
+  saveSession(storage, null);
+  assert.equal(loadSession(storage), null);
+  saveSession(storage, good);
+  saveSession(storage, undefined);
+  assert.equal(storage.getItem("cardout.mock.session"), null);
+});
+
+test("loadSession signs out on a malformed session", () => {
+  const bad = [
+    "{}",
+    "null",
+    "42",
+    '"x"',
+    "{not json",
+    JSON.stringify({ ...good, user: null }),
+    JSON.stringify({ ...good, user: { ...good.user, login: 7 } }),
+    JSON.stringify({ ...good, user: { ...good.user, login: "" } }),
+    JSON.stringify({ ...good, user: { ...good.user, initials: undefined } }),
+    JSON.stringify({ ...good, user: { ...good.user, hue: "200" } }),
+  ];
+  for (const raw of bad) {
+    const storage = memoryStorage({ "cardout.mock.session": raw });
+    assert.equal(loadSession(storage), null, raw);
+    assert.equal(storage.getItem("cardout.mock.session"), null, raw);
   }
 });

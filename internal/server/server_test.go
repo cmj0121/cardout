@@ -455,13 +455,14 @@ func TestRunPublicMode(t *testing.T) {
 	}
 	_, port, _ := net.SplitHostPort(addr)
 
+	tr := &http.Transport{}
 	get := func(host, path string) int {
 		req, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:"+port+path, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		req.Host = host
-		resp, err := http.DefaultTransport.RoundTrip(req)
+		resp, err := tr.RoundTrip(req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -481,6 +482,9 @@ func TestRunPublicMode(t *testing.T) {
 		t.Errorf("foreign host = %d, want 403", code)
 	}
 
+	// A request can race a pooled conn and dial one it never uses; the server
+	// counts that StateNew conn as active for 5s, stalling Shutdown.
+	tr.CloseIdleConnections()
 	cancel()
 	select {
 	case err := <-done:

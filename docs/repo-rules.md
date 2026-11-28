@@ -124,6 +124,9 @@ A fork that wants its own cards gets a new repository hash, so its cards never c
 
 ## Changing rules from the board
 
+Today the board's **Repo setup** shows the synced rules read-only; change a rule by editing `.cardout.yaml` and
+landing it on the default branch. Editing rules from the board comes later and will work like this.
+
 Rules can also be changed from the web board. Because the file on the default branch is the authority, a change
 made on the board does not take effect on its own. It goes through the repository first:
 

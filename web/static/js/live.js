@@ -1,0 +1,189 @@
+// Live updates: one EventSource on a repo's /events stream (README "Card API").
+// The server sends `ready` on connect and `change` after each write, from the
+// web or MCP alike; both mean "refetch", so onChange gets a burst at once, at
+// most once per debounce window: { kinds, changes: [{ kind, keys }] }.
+
+const FIRST_RETRY_MS = 1000;
+const MAX_RETRY_MS = 30000;
+const CLOSED = 2; // EventSource.CLOSED
+
+// onStatus(state): "connecting" | "live" | "reconnecting" | "paused".
+export function connect({
+  repo,
+  onChange,
+  onStatus = () => {},
+  EventSourceImpl = globalThis.EventSource,
+  doc = globalThis.document,
+  debounceMs = 250,
+}) {
+  const url = `/api/v1/repos/${encodeURIComponent(repo)}/events`;
+  let source = null;
+  let flushTimer = null;
+  let retryTimer = null;
+  let retryMs = FIRST_RETRY_MS;
+  let changes = [];
+
+  function queue(kind, keys = []) {
+    changes.push({ kind, keys });
+    flushTimer ??= setTimeout(() => {
+      flushTimer = null;
+      const burst = changes;
+      changes = [];
+      onChange({
+        kinds: [...new Set(burst.map((c) => c.kind))],
+        changes: burst,
+      });
+    }, debounceMs);
+  }
+
+  function open() {
+    const es = new EventSourceImpl(url);
+    source = es;
+    onStatus("connecting");
+    es.addEventListener("ready", () => {
+      if (es !== source) return;
+      retryMs = FIRST_RETRY_MS;
+      onStatus("live");
+      queue("ready");
+    });
+    es.addEventListener("change", (e) => {
+      if (es !== source) return;
+      let data;
+      try {
+        data = JSON.parse(e.data);
+      } catch {
+        data = null;
+      }
+      queue(data?.kind ?? "resync", data?.keys ?? []);
+    });
+    // The browser retries a dropped stream by itself; it gives up (CLOSED) on
+    // an HTTP error such as a 404 or a server that is gone, so retry from here.
+    es.addEventListener("error", () => {
+      if (es !== source) return;
+      onStatus("reconnecting");
+      if (es.readyState !== CLOSED) return;
+      close();
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        open();
+      }, retryMs);
+      retryMs = Math.min(retryMs * 2, MAX_RETRY_MS);
+    });
+  }
+
+  function close() {
+    source?.close();
+    source = null;
+  }
+
+  function stopRetry() {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+
+  // A hidden tab drops its stream; showing it again reconnects, and the
+  // `ready` that follows refetches whatever changed meanwhile.
+  function onVisibility() {
+    if (doc.visibilityState === "hidden") {
+      close();
+      stopRetry();
+      onStatus("paused");
+    } else if (!source && !retryTimer) {
+      retryMs = FIRST_RETRY_MS;
+      open();
+    }
+  }
+
+  doc.addEventListener("visibilitychange", onVisibility);
+  if (doc.visibilityState === "hidden") onStatus("paused");
+  else open();
+
+  return () => {
+    doc.removeEventListener("visibilitychange", onVisibility);
+    close();
+    stopRetry();
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  };
+}
+
+const FIELDS = "input, textarea, select";
+
+// True while a redraw would wipe the user's input: a field has focus inside an
+// open dialog or a form not marked data-live-ok (navigation), or a form holds
+// unsent changes (its owner sets data-dirty).
+export function editing(doc = globalThis.document) {
+  const el = doc.activeElement;
+  if (el?.matches?.(FIELDS)) {
+    if (el.closest("dialog[open]")) return true;
+    const form = el.closest("form");
+    if (form && !form.hasAttribute("data-live-ok")) return true;
+  }
+  return doc.querySelector("form[data-dirty]") != null;
+}
+
+// True from a dragstart until the drag ends: dragend/drop, a pointer or mouse
+// release, or after timeoutMs in case the browser never reports the end.
+export function trackDrag(
+  doc = globalThis.document,
+  { timeoutMs = 10000 } = {},
+) {
+  let timer = null;
+  const end = () => {
+    clearTimeout(timer);
+    timer = null;
+  };
+  doc.addEventListener(
+    "dragstart",
+    () => {
+      end();
+      timer = setTimeout(end, timeoutMs);
+    },
+    true,
+  );
+  for (const name of ["dragend", "drop", "pointerup", "mouseup"])
+    doc.addEventListener(name, end, true);
+  return () => timer != null;
+}
+
+// Keeps one api.watch stream on the repo a route shows: ?repo= when it names a
+// known repo, else the one pickRepo(query, repos) falls back to. Routes not in
+// `routes`, or a server without repos, close the stream and report status null.
+export function createFollower({ api, pickRepo, routes, ...watchOpts }) {
+  let watching = null;
+  let stop = null;
+  let turn = 0;
+
+  function unwatch() {
+    turn++;
+    if (!stop) return;
+    stop();
+    stop = null;
+    watching = null;
+    watchOpts.onStatus?.(null);
+  }
+
+  async function follow(route) {
+    if (!routes.includes(route.name)) return unwatch();
+    const t = ++turn;
+    const want = route.query.get("repo");
+    if (want && want === watching) return;
+    const repos = await api.listRepos().catch(() => null);
+    if (t !== turn || !repos) return;
+    if (repos.length === 0) return unwatch();
+    const repo = pickRepo(route.query, repos);
+    if (repo === watching) return;
+    stop?.();
+    watching = repo;
+    stop = api.watch(repo, watchOpts);
+  }
+
+  return { follow, unwatch, watching: () => watching };
+}
+
+export const LIVE_TEXT = {
+  connecting: "Connecting…",
+  live: "Live",
+  reconnecting: "Reconnecting…",
+  paused: "Paused",
+};

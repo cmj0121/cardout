@@ -187,6 +187,13 @@ type cardStatusIn struct {
 	Text  string `json:"text" jsonschema:"comment explaining the move"`
 }
 
+type cardLinkIn struct {
+	Agent  string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
+	Key    string `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7"`
+	Branch string `json:"branch,omitempty" jsonschema:"git branch the work is on; empty leaves it unchanged"`
+	PR     string `json:"pr,omitempty" jsonschema:"pull request URL (http or https); empty leaves it unchanged"`
+}
+
 type cardFileIn struct {
 	Agent   string   `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
 	Repo    string   `json:"repo" jsonschema:"repository hash"`
@@ -348,6 +355,14 @@ func (m *mcpTools) register(s *mcp.Server) {
 				return store.Card{}, err
 			}
 			return st.SetStatus(ctx, in.Key, in.To, in.Text, by)
+		})
+	addTool(s, m, "card_link", "Holder only. Record the branch and/or pull request URL of a card you hold.",
+		func(ctx context.Context, in cardLinkIn) (store.Card, error) {
+			by, err := agentActor(in.Agent)
+			if err != nil {
+				return store.Card{}, err
+			}
+			return st.LinkCard(ctx, in.Key, optional(in.Branch), optional(in.PR), by)
 		})
 	holderTool(s, m, "card_comment", "Holder only. Add a comment to a card you hold.", st.Comment)
 	holderTool(s, m, "card_fail", "Holder only. Record a failed verification and send the card back to processing.", st.FailVerify)

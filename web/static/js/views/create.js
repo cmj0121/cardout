@@ -1,5 +1,5 @@
 import { clear, h } from "../dom.js";
-import { TYPES } from "../store.js";
+import { TYPES } from "../model.js";
 import { LABELS } from "./board.js";
 
 export function parseAC(text) {
@@ -13,8 +13,18 @@ export function parseAC(text) {
 const indent = (depth) =>
   depth === 0 ? "" : `${"\u00a0\u00a0".repeat(depth)}\u2013 `;
 
+// The server refuses a parent stored as closed; a derived "closed" epic is fine.
+const closed = (c) => c.status === "closed" && !c.derived;
+
 // Cards of one repo in rank order, children indented under their parent.
-export function parentOptions(cards, repo) {
+// `exclude` drops a card with its whole subtree (a card cannot move under
+// itself); closed cards are left out, their children kept, unless `keep`
+// names one (the card's current parent).
+export function parentOptions(
+  cards,
+  repo,
+  { exclude = null, keep = null } = {},
+) {
   const own = cards
     .filter((c) => c.repo === repo)
     .sort((a, b) => a.rank - b.rank);
@@ -24,15 +34,53 @@ export function parentOptions(cards, repo) {
     for (const c of own) {
       const root = c.parent === null || !keys.has(c.parent);
       if (parent === null ? !root : c.parent !== parent) continue;
-      out.push({
-        value: c.key,
-        label: `${indent(depth)}${c.key} ${c.subject}`,
-      });
-      walk(c.key, depth + 1);
+      if (c.key === exclude) continue;
+      const listed = !closed(c) || c.key === keep;
+      if (listed)
+        out.push({
+          value: c.key,
+          label: `${indent(depth)}${c.key} ${c.subject}`,
+        });
+      walk(c.key, listed ? depth + 1 : depth);
     }
   };
   walk(null, 0);
   return out;
+}
+
+// The parent <select> both forms share: "No parent", then parentOptions.
+export function parentChoices(options, selected) {
+  return [
+    h("option", { value: "" }, "No parent"),
+    ...options.map((o) =>
+      h("option", { value: o.value, selected: o.value === selected }, o.label),
+    ),
+  ];
+}
+
+export const AC_HINT = "One per line";
+
+const formState = (form) =>
+  JSON.stringify([...new FormData(form)].map(([k, v]) => [k, String(v)]));
+
+// Marks `form[data-dirty]` while its values differ from the baseline, so live
+// redraws hold off. rebase() takes the current values as the new baseline.
+export function trackDirty(form) {
+  let start = formState(form);
+  const check = () => {
+    if (formState(form) !== start) form.setAttribute("data-dirty", "");
+    else form.removeAttribute("data-dirty");
+  };
+  form.addEventListener("input", check);
+  form.addEventListener("change", check);
+  return {
+    check,
+    clear: () => form.removeAttribute("data-dirty"),
+    rebase() {
+      start = formState(form);
+      form.removeAttribute("data-dirty");
+    },
+  };
 }
 
 export function sentence(text) {
@@ -40,7 +88,7 @@ export function sentence(text) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-function field(label, control, hint) {
+export function field(label, control, hint) {
   return h(
     "label",
     { class: "field" },
@@ -51,10 +99,7 @@ function field(label, control, hint) {
 }
 
 // ctx.preset = { repo, parent }; ctx.onCreated(card) runs after the toast.
-export function render(
-  root,
-  { store, session, toast, preset = {}, onCreated },
-) {
+export function render(root, { api, session, toast, preset = {}, onCreated }) {
   const actor = { kind: "human", name: session.user.login };
   let turn = 0;
 
@@ -68,20 +113,17 @@ export function render(
     autocomplete: "off",
   });
 
+  function showError(err) {
+    error.textContent = sentence(err.message);
+    toast(sentence(err.message), "error");
+  }
+
   async function fillParents(repo, selected = null) {
     const t = ++turn;
-    const cards = await store.listCards({ repo });
+    const cards = await api.listCards({ repo });
     if (t !== turn) return;
-    clear(parentSelect);
-    parentSelect.append(
-      h("option", { value: "" }, "No parent"),
-      ...parentOptions(cards, repo).map((o) =>
-        h(
-          "option",
-          { value: o.value, selected: o.value === selected },
-          o.label,
-        ),
-      ),
+    parentSelect.replaceChildren(
+      ...parentChoices(parentOptions(cards, repo), selected),
     );
   }
 
@@ -89,8 +131,9 @@ export function render(
     e.preventDefault();
     const data = new FormData(e.currentTarget);
     error.textContent = "";
+    dirty.clear();
     try {
-      const card = await store.createCard(
+      const card = await api.createCard(
         {
           repo: data.get("repo"),
           type: data.get("type"),
@@ -106,7 +149,8 @@ export function render(
       toast("Card created");
       onCreated?.(card);
     } catch (err) {
-      error.textContent = sentence(err.message);
+      dirty.check();
+      showError(err);
       if (/subject/.test(err.message)) subject.focus();
     }
   }
@@ -136,7 +180,7 @@ export function render(
     field(
       "Acceptance criteria",
       h("textarea", { name: "ac", rows: 4 }),
-      "One per line",
+      AC_HINT,
     ),
     field("Parent", parentSelect),
     h(
@@ -174,12 +218,15 @@ export function render(
     ),
   );
 
-  repoSelect.addEventListener("change", () => fillParents(repoSelect.value));
+  repoSelect.addEventListener("change", () =>
+    fillParents(repoSelect.value).catch(showError),
+  );
 
+  const dirty = trackDirty(form);
   clear(root);
   root.append(form);
 
-  store
+  api
     .listRepos()
     .then((repos) => {
       if (repos.length === 0)
@@ -194,12 +241,14 @@ export function render(
       );
       return fillParents(repo, preset.parent ?? null);
     })
-    .catch((err) => {
-      error.textContent = sentence(err.message);
-    });
+    .then(() => {
+      if (!form.hasAttribute("data-dirty")) dirty.rebase();
+    })
+    .catch(showError);
 
   return () => {
     turn++;
+    dirty.clear();
   };
 }
 

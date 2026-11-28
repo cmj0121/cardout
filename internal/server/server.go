@@ -66,7 +66,9 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 		})
 	})
 
-	registerAPI(r, logger, st)
+	b := NewBroker(logger)
+	st = Notifying(st, b)
+	registerAPI(r, logger, st, b)
 	registerSkill(r, logger)
 	registerSEO(r, logger, st, o.publicURL)
 	r.Any("/mcp", gin.WrapH(newMCP(st, logger)))

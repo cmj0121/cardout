@@ -1,8 +1,9 @@
 import { clear, h, icon, illustration } from "../dom.js";
 import { enableReorder } from "../dnd.js";
-import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../store.js";
+import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../model.js";
 import { canClose } from "../rules.js";
 import { openCreate, sentence } from "./create.js";
+import { repoForm } from "./repo-form.js";
 
 export const LABELS = {
   initial: "Initial",
@@ -126,6 +127,41 @@ export function typeMark(type) {
 
 export const pickTip = (pick, now) => sentence(pickLabel(pick, now));
 
+// The card's pick while its lease runs; an expired lease reads as unpicked.
+export function activePick(card, now = new Date()) {
+  const until = card.pick?.leaseUntil;
+  return card.pick && !(until && new Date(until) <= now) ? card.pick : null;
+}
+
+// setTimeout's longest delay; a longer one would fire at once.
+const MAX_DELAY = 2 ** 31 - 1;
+
+// Milliseconds until the first pick lease among `cards` runs out, or null.
+export function nextExpiry(cards, now = new Date()) {
+  const left = cards
+    .map((c) => activePick(c, now)?.leaseUntil)
+    .filter(Boolean)
+    .map((until) => new Date(until) - now);
+  return left.length ? Math.min(...left, MAX_DELAY) : null;
+}
+
+// One timer that redraws when the next pick on screen expires.
+export function expiryTimer(redraw) {
+  let id = null;
+  const stop = () => {
+    clearTimeout(id);
+    id = null;
+  };
+  return {
+    stop,
+    set(cards) {
+      stop();
+      const ms = nextExpiry(cards);
+      if (ms !== null) id = setTimeout(redraw, ms);
+    },
+  };
+}
+
 // Tile menu entries; actions open the card detail focused on that form.
 export function cardMenu(card, { movable = false, first, last } = {}) {
   const href = (action) =>
@@ -228,7 +264,7 @@ function actionsMenu(card, opts) {
   return [button, menu];
 }
 
-function pickBadge(card) {
+function pickBadge(card, pick) {
   const id = `pick-tip-${card.key}`;
   return h(
     "span",
@@ -243,16 +279,17 @@ function pickBadge(card) {
     h(
       "span",
       { class: "pick-tip", role: "tooltip", id },
-      h("time", { datetime: card.pick.at }, pickTip(card.pick)),
+      h("time", { datetime: pick.at }, pickTip(pick)),
     ),
   );
 }
 
 export function cardFace(card, { movable = false, first, last } = {}) {
+  const pick = activePick(card);
   return h(
     "li",
     {
-      class: `board-card status-${card.status}${card.pick ? " picked" : ""}`,
+      class: `board-card status-${card.status}${pick ? " picked" : ""}`,
       dataset: { key: card.key },
       draggable: movable ? "true" : null,
     },
@@ -260,7 +297,7 @@ export function cardFace(card, { movable = false, first, last } = {}) {
       "span",
       { class: "tile-head" },
       typeMark(card.type),
-      card.pick && pickBadge(card),
+      pick && pickBadge(card, pick),
     ),
     h(
       "a",
@@ -451,13 +488,75 @@ function restoreFocus(root, focus) {
     .focus();
 }
 
+// What a view shows when its load fails: the reason and a retry.
+export function loadError(err, onRetry) {
+  return h(
+    "main",
+    { class: "page load-error", role: "alert" },
+    h("h1", { class: "page-title" }, "Cannot load this page"),
+    h("p", { class: "load-error-text" }, sentence(err.message)),
+    h(
+      "button",
+      { type: "button", class: "button", onClick: onRetry },
+      "Try again",
+    ),
+  );
+}
+
+// Runs load(); on failure toasts the reason and paints loadError into root.
+// → the loaded value, or null when it failed.
+export async function loadOrShow(root, { toast, live }, load, onRetry) {
+  try {
+    return await load();
+  } catch (err) {
+    if (live()) {
+      toast(sentence(err.message), "error");
+      clear(root);
+      root.append(loadError(err, onRetry));
+    }
+    return null;
+  }
+}
+
+// An empty server: register the first repository, then open its board.
+export function noRepos({ api, toast, go }) {
+  return h(
+    "main",
+    { class: "page repo-empty", "aria-labelledby": "repo-empty-title" },
+    h("span", { class: "repo-empty-slot", "aria-hidden": "true" }),
+    h(
+      "h1",
+      { class: "repo-empty-title", id: "repo-empty-title" },
+      "No repositories yet",
+    ),
+    h(
+      "p",
+      { class: "repo-empty-text" },
+      "Register a repository to open its board. Agents file cards into it over MCP.",
+    ),
+    repoForm({
+      api,
+      toast,
+      onCreated: (repo) => go(boardHash({ repo: repo.hash })),
+    }),
+    h(
+      "p",
+      { class: "repo-empty-note" },
+      "For sample repositories, start the server with ",
+      h("code", {}, "cardout serve --demo"),
+      ".",
+    ),
+  );
+}
+
 export function render(root, ctx) {
-  const { store, session, route, go, toast } = ctx;
+  const { api, session, route, go, toast } = ctx;
   const actor = { kind: "human", name: session.user.login };
   let turn = 0;
   let detach = [];
   let focus = null;
   let moved = null;
+  const expiry = expiryTimer(() => draw());
 
   const narrow = window.matchMedia(NARROW);
 
@@ -478,23 +577,42 @@ export function render(root, ctx) {
   function onMove(key, target, button) {
     focus = { key, control: button?.dataset.move ?? null };
     moved = key;
-    store.moveCard(key, target, actor).then(null, (err) => {
+    api.moveCard(key, target, actor).then(null, (err) => {
       focus = null;
       moved = null;
-      toast(err.message, "error");
+      toast(sentence(err.message), "error");
     });
   }
 
   async function draw() {
     const t = ++turn;
-    const repos = await store.listRepos();
-    const f = parseBoardQuery(route.query, repos);
-    const type = f.type.length ? f.type : undefined;
-    const [cards, side] = await Promise.all([
-      store.listCards({ repo: f.repo, type }),
-      store.listCards({ repo: f.repo, status: SIDE_STATUSES, type }),
-    ]);
-    if (t !== turn) return;
+    expiry.stop();
+    const live = () => t === turn;
+    const loaded = await loadOrShow(
+      root,
+      { toast, live },
+      async () => {
+        const repos = await api.listRepos();
+        if (repos.length === 0) return { repos };
+        const f = parseBoardQuery(route.query, repos);
+        const type = f.type.length ? f.type : undefined;
+        const [cards, side] = await Promise.all([
+          api.listCards({ repo: f.repo, type }),
+          api.listCards({ repo: f.repo, status: SIDE_STATUSES, type }),
+        ]);
+        return { repos, f, cards, side };
+      },
+      draw,
+    );
+    if (!live()) return;
+    if (!loaded) return unhook();
+    const { repos, f, cards, side } = loaded;
+    if (repos.length === 0) {
+      unhook();
+      clear(root);
+      root.append(noRepos(ctx));
+      return;
+    }
 
     const create = () =>
       openCreate(
@@ -572,6 +690,7 @@ export function render(root, ctx) {
     );
     const stacks = board.querySelectorAll(".stack");
     for (const list of stacks) detach.push(enableReorder(list, { onMove }));
+    expiry.set(cards);
     // A store change (say, a comment from the card modal) keeps the scroll.
     if (scroll) {
       board.scrollLeft = scroll.left;
@@ -590,12 +709,13 @@ export function render(root, ctx) {
   }
 
   draw();
-  const unsubscribe = store.subscribe(draw);
+  const unsubscribe = api.subscribe(draw);
   narrow.addEventListener("change", draw);
   return () => {
     turn++;
     unsubscribe();
     narrow.removeEventListener("change", draw);
     unhook();
+    expiry.stop();
   };
 }
