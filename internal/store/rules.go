@@ -1,0 +1,158 @@
+package store
+
+import (
+	"regexp"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/goccy/go-yaml"
+)
+
+// Rules is the normalized .cardout.yaml of one repo.
+type Rules struct {
+	DefaultBranch string   `json:"defaultBranch"`
+	Trailer       string   `json:"trailer"`
+	Verify        []string `json:"verify"` // never nil
+	MaxRetries    int      `json:"maxRetries"`
+	OnMissingAC   bool     `json:"onMissingAc"`
+	HandleTime    int      `json:"handleTimeMinutes"`
+	MergeInterval int      `json:"mergeIntervalMinutes"`
+	MergeLimit    int      `json:"mergeLimit"`
+}
+
+// MaxRulesText is the largest .cardout.yaml accepted, in bytes.
+const MaxRulesText = 64 << 10
+
+func DefaultRules() Rules {
+	return Rules{
+		DefaultBranch: "main",
+		Trailer:       "Cardout",
+		Verify:        []string{},
+		MaxRetries:    3,
+		OnMissingAC:   true,
+		HandleTime:    30,
+		MergeInterval: 15,
+		MergeLimit:    5,
+	}
+}
+
+type rulesFile struct {
+	Version *int `yaml:"version"`
+	Repo    *struct {
+		Hash *string `yaml:"hash"`
+		Name *string `yaml:"name"`
+	} `yaml:"repo"`
+	Git *struct {
+		DefaultBranch *string `yaml:"default_branch"`
+		Trailer       *string `yaml:"trailer"`
+	} `yaml:"git"`
+	Verify  []string `yaml:"verify"`
+	Blocked *struct {
+		MaxRetries  *int  `yaml:"max_retries"`
+		OnMissingAC *bool `yaml:"on_missing_ac"`
+	} `yaml:"blocked"`
+	HandleTime *string `yaml:"handle_time"`
+	MergeCheck *struct {
+		Interval *string `yaml:"interval"`
+		Limit    *int    `yaml:"limit"`
+	} `yaml:"merge_check"`
+}
+
+var trailerPattern = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
+
+// ParseRules parses .cardout.yaml text (≤ 64 KiB); errors are *Error{Code: Invalid}.
+func ParseRules(text []byte) (hash, name string, r Rules, err error) {
+	if len(text) > MaxRulesText {
+		return "", "", Rules{}, fail(Invalid, "rules are %d bytes, the limit is %d", len(text), MaxRulesText)
+	}
+	var f rulesFile
+	if err := yaml.UnmarshalWithOptions(text, &f, yaml.Strict()); err != nil {
+		return "", "", Rules{}, fail(Invalid, "bad rules: %s", yaml.FormatError(err, false, false))
+	}
+	if f.Version == nil || *f.Version != 1 {
+		return "", "", Rules{}, fail(Invalid, "rules version must be 1")
+	}
+	if f.Repo == nil || f.Repo.Hash == nil {
+		return "", "", Rules{}, fail(Invalid, "repo.hash is required")
+	}
+	hash = strings.ToUpper(*f.Repo.Hash)
+	if !hashPattern.MatchString(hash) {
+		return "", "", Rules{}, fail(Invalid, "bad repository hash %s", *f.Repo.Hash)
+	}
+	if f.Repo.Name != nil {
+		if name, err = requireText(*f.Repo.Name, "repo.name", MaxRepoName); err != nil {
+			return "", "", Rules{}, err
+		}
+	}
+	r = DefaultRules()
+	if f.Git != nil {
+		if v := f.Git.DefaultBranch; v != nil {
+			if *v == "" || strings.ContainsFunc(*v, unicode.IsSpace) {
+				return "", "", Rules{}, fail(Invalid, "git.default_branch must be non-empty without whitespace")
+			}
+			if err := maxRunes(*v, "git.default_branch", 200); err != nil {
+				return "", "", Rules{}, err
+			}
+			r.DefaultBranch = *v
+		}
+		if v := f.Git.Trailer; v != nil {
+			if !trailerPattern.MatchString(*v) || utf8.RuneCountInString(*v) > 64 {
+				return "", "", Rules{}, fail(Invalid, "git.trailer must be 1..64 of [A-Za-z0-9-]")
+			}
+			r.Trailer = *v
+		}
+	}
+	if f.Verify != nil {
+		if len(f.Verify) > 20 {
+			return "", "", Rules{}, fail(Invalid, "verify has %d items, the limit is 20", len(f.Verify))
+		}
+		for _, cmd := range f.Verify {
+			c, err := requireText(cmd, "verify command", 1000)
+			if err != nil {
+				return "", "", Rules{}, err
+			}
+			r.Verify = append(r.Verify, c)
+		}
+	}
+	if b := f.Blocked; b != nil {
+		if b.MaxRetries != nil {
+			if *b.MaxRetries < 1 || *b.MaxRetries > 20 {
+				return "", "", Rules{}, fail(Invalid, "blocked.max_retries must be 1..20")
+			}
+			r.MaxRetries = *b.MaxRetries
+		}
+		if b.OnMissingAC != nil {
+			r.OnMissingAC = *b.OnMissingAC
+		}
+	}
+	if f.HandleTime != nil {
+		if r.HandleTime, err = minutes(*f.HandleTime, "handle_time", 5, 24*60); err != nil {
+			return "", "", Rules{}, err
+		}
+	}
+	if m := f.MergeCheck; m != nil {
+		if m.Interval != nil {
+			if r.MergeInterval, err = minutes(*m.Interval, "merge_check.interval", 1, 24*60); err != nil {
+				return "", "", Rules{}, err
+			}
+		}
+		if m.Limit != nil {
+			if *m.Limit < 1 || *m.Limit > 100 {
+				return "", "", Rules{}, fail(Invalid, "merge_check.limit must be 1..100")
+			}
+			r.MergeLimit = *m.Limit
+		}
+	}
+	return hash, name, r, nil
+}
+
+// minutes parses a Go duration of whole minutes within lo..hi minutes.
+func minutes(text, what string, lo, hi int) (int, error) {
+	d, err := time.ParseDuration(text)
+	if err != nil || d%time.Minute != 0 || d < time.Duration(lo)*time.Minute || d > time.Duration(hi)*time.Minute {
+		return 0, fail(Invalid, "%s must be whole minutes from %dm to %dh", what, lo, hi/60)
+	}
+	return int(d / time.Minute), nil
+}

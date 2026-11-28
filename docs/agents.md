@@ -17,6 +17,23 @@ An agent works with CardOut through two pieces that play different roles:
 The skill knows _how_ to work; MCP gives it _something to work on_. The skill is also the only piece that talks to
 git, on your machine, so the server never needs your code.
 
+## Install
+
+With the server running (`bin/cardout serve`), register its MCP endpoint and tell the agent where the skill is:
+
+```sh
+claude mcp add --transport http cardout http://127.0.0.1:8080/mcp
+```
+
+```text
+Read http://127.0.0.1:8080/skill/ and install CardOut.
+```
+
+The agent fetches the skill files into `~/.claude/skills/cardout/`, or `.claude/skills/cardout/` for one project.
+After a restart of Claude Code, ask it, in a repository, to set the repository up for CardOut or to file a card.
+The board's **Repo setup** shows both lines for your own address. See [MCP](mcp.md) for the endpoint and every
+tool an agent can call.
+
 ## What an agent can do
 
 | Action                 | What happens                                                                             |
@@ -71,7 +88,8 @@ When an agent works a card, it follows the same path every time:
    passed card that does not land within the repository's merge checks moves to `blocked`.
 
 Every move comes with a comment, so the card itself tells the story of the work. Each move and each comment also
-renews the card's [handle time](lifecycle.md), so an agent that keeps working keeps the card.
+renews the card's [handle time](lifecycle.md#handle-time), so an agent that keeps working keeps the card. During long
+work with nothing to report, the agent renews the handle time on its own.
 
 When the handle time runs out, the pick is cleared and the card stays in its status, so the card an agent picks
 may be one another agent left behind. The agent reads the comments on it and carries on from there:

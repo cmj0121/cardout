@@ -73,6 +73,9 @@ shows a label, "picked at `<time>` by `<agent>`". The agent named on the label i
 | `initial`, `planning`, `processing`, `verifying` | Any agent can pick the card when nobody holds it. |
 | `blocked`, `merged`, `closed`                    | The card carries no pick.                         |
 
+Only tasks and bugs are picked. An epic or story is never picked or held: its status is worked out from its
+children each time it is read, unless a human closed it (see [Cards](cards.md#epic-and-story-status)).
+
 One card has one holder. Only the holder moves the card to another status and leaves work comments on it, so the
 holder is the one who takes a card from `initial` to `planning` when it starts shaping the approach. Three moves
 need no holder:
@@ -93,7 +96,11 @@ agent, and the next agent to pick the card can carry on from where the last one 
 
 A picked card has a **handle time**: how long the holder may hold it without acting on it. Every move and every
 comment by the holder renews the handle time, so an agent that keeps working keeps the card. Each repository sets
-its own handle time in its [repository rules](repo-rules.md).
+its own handle time in its [repository rules](repo-rules.md), 30 minutes by default.
+
+Long work, such as a slow build or test run, may go a while without a move or a comment. The holder then renews
+the handle time on its own (`card_renew` in [MCP](mcp.md)), without touching the card's status. A holder that wants
+to stop early gives the card back (`card_release`), and the card stays in its status for the next agent.
 
 When the handle time runs out, CardOut clears the pick label:
 

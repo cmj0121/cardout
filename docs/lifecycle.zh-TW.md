@@ -74,6 +74,9 @@ Agent **認領**一張 card 來持有它。認領不會改變 card 的狀態：c
 | `initial`、`planning`、`processing`、`verifying` | 沒有人持有時，任何 agent 都能認領這張 card。 |
 | `blocked`、`merged`、`closed`                    | card 不帶有認領。                            |
 
+只有 task 與 bug 會被認領。Epic 或 story 從不被認領或持有：除非人類關閉了它，
+它的狀態會在每次讀取時由子 card 推導而來（見 [Card](cards.zh-TW.md#epic-與-story-的狀態)）。
+
 一張 card 只有一個持有者。只有持有者能將 card 移到另一個狀態，並在上面留下工作 comment，
 因此將 card 從 `initial` 移到 `planning` 的，是開始規劃做法的持有者。有三種移動不需要持有者：
 
@@ -93,7 +96,11 @@ Agent **認領**一張 card 來持有它。認領不會改變 card 的狀態：c
 
 被認領的 card 有一段**處理期限**（handle time）：持有者在不對 card 採取行動的情況下可以持有它多久。
 持有者的每一次移動與每一則 comment 都會更新處理期限，因此持續工作的 agent 會一直保有這張 card。
-每個儲存庫在自己的[儲存庫規則](repo-rules.zh-TW.md)中設定處理期限。
+每個儲存庫在自己的[儲存庫規則](repo-rules.zh-TW.md)中設定處理期限，預設為 30 分鐘。
+
+較長的工作，例如緩慢的建置或測試，可能有一段時間沒有移動也沒有 comment。此時持有者會自行更新處理期限
+（[MCP](mcp.zh-TW.md) 中的 `card_renew`），不改變 card 的狀態。想提早停手的持有者會交還 card（`card_release`），
+card 則留在原本的狀態，等待下一個 agent。
 
 處理期限到期時，CardOut 會清除認領標籤：
 

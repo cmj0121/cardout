@@ -28,7 +28,8 @@ var migrations embed.FS
 const (
 	pragmas    = "_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate"
 	timeLayout = "2006-01-02T15:04:05.000Z"
-	cardCols   = "key, repo, id, type, status, subject, summary, ac, parent, rank, pick_at, pick_agent, branch, pr, created_at, updated_at"
+	cardCols   = "key, repo, id, type, status, subject, summary, ac, parent, rank, pick_at, pick_agent, branch, pr, created_at, updated_at, " +
+		"lease_at, passed_at, verify_failures, merge_checks, merge_due_at"
 )
 
 var hashPattern = regexp.MustCompile(`^[0-9A-F]{8}$`)
@@ -237,7 +238,7 @@ func (s *SQLite) ListCards(ctx context.Context, f CardFilter) ([]Card, error) {
 			return nil, fail(Invalid, "bad type %s", v)
 		}
 	}
-	cards, err := ranked(ctx, s.db, f.Repo)
+	cards, err := s.ranked(ctx, s.db, f.Repo)
 	if err != nil {
 		return nil, err
 	}
@@ -255,38 +256,112 @@ func (s *SQLite) Counts(ctx context.Context, repo string) (map[string]int, error
 	if err := mustRepo(ctx, s.db, repo); err != nil {
 		return nil, err
 	}
+	status, err := effective(ctx, s.db, repo)
+	if err != nil {
+		return nil, err
+	}
 	out := make(map[string]int, len(Statuses))
 	for _, st := range Statuses {
 		out[st] = 0
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT status, count(*) FROM cards WHERE repo = ? GROUP BY status", repo)
+	for _, st := range status {
+		out[st]++
+	}
+	return out, nil
+}
+
+// effective returns the status of every card in repo, an epic's or story's derived
+// from its children (D4) unless it is stored as closed.
+func effective(ctx context.Context, q querier, repo string) (map[string]string, error) {
+	rows, err := q.QueryContext(ctx, "SELECT key, type, status, parent FROM cards WHERE repo = ?", repo)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	type row struct{ typ, status string }
+	cards := map[string]row{}
+	children := map[string][]string{}
 	for rows.Next() {
-		var st string
-		var n int
-		if err := rows.Scan(&st, &n); err != nil {
+		var key string
+		var r row
+		var parent sql.NullString
+		if err := rows.Scan(&key, &r.typ, &r.status, &parent); err != nil {
 			return nil, err
 		}
-		out[st] = n
+		cards[key] = r
+		if parent.Valid {
+			children[parent.String] = append(children[parent.String], key)
+		}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(cards))
+	var status func(key string) string
+	status = func(key string) string {
+		if st, ok := out[key]; ok {
+			return st
+		}
+		r := cards[key]
+		st := r.status
+		if (r.typ == "epic" || r.typ == "story") && st != "closed" {
+			kids := make([]string, len(children[key]))
+			for i, k := range children[key] {
+				kids[i] = status(k)
+			}
+			st = derive(kids)
+		}
+		out[key] = st
+		return st
+	}
+	for key := range cards {
+		status(key)
+	}
+	return out, nil
+}
+
+// derive is an epic's or story's status from its children's statuses (D4).
+func derive(children []string) string {
+	if len(children) == 0 {
+		return "initial"
+	}
+	done, merged, started := true, false, false
+	for _, st := range children {
+		done = done && (st == "merged" || st == "closed")
+		merged = merged || st == "merged"
+		started = started || st != "initial"
+	}
+	switch {
+	case done && merged:
+		return "merged"
+	case done:
+		return "closed"
+	case started:
+		return "processing"
+	}
+	return "initial"
+}
+
+// closedParent rejects filing a card under a parent stored as closed.
+func closedParent(p Card) error {
+	if p.Status == "closed" && !p.Derived {
+		return fail(Forbidden, "parent %s is closed", p.Key)
+	}
+	return nil
 }
 
 func (s *SQLite) GetCard(ctx context.Context, key string) (Card, error) {
-	return mustFind(ctx, s.db, key)
+	return s.mustFind(ctx, s.db, key)
 }
 
 func (s *SQLite) Ancestors(ctx context.Context, key string) ([]Card, error) {
-	c, err := mustFind(ctx, s.db, key)
+	c, err := s.mustFind(ctx, s.db, key)
 	if err != nil {
 		return nil, err
 	}
 	out := []Card{}
 	for c.Parent != nil {
-		if c, err = mustFind(ctx, s.db, *c.Parent); err != nil {
+		if c, err = s.mustFind(ctx, s.db, *c.Parent); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -296,11 +371,15 @@ func (s *SQLite) Ancestors(ctx context.Context, key string) ([]Card, error) {
 }
 
 func (s *SQLite) Tree(ctx context.Context, key string) (Node, error) {
-	root, err := mustFind(ctx, s.db, key)
+	return s.tree(ctx, s.db, key)
+}
+
+func (s *SQLite) tree(ctx context.Context, q querier, key string) (Node, error) {
+	root, err := s.mustFind(ctx, q, key)
 	if err != nil {
 		return Node{}, err
 	}
-	cards, err := ranked(ctx, s.db, root.Repo)
+	cards, err := s.ranked(ctx, q, root.Repo)
 	if err != nil {
 		return Node{}, err
 	}
@@ -322,89 +401,113 @@ func (s *SQLite) Tree(ctx context.Context, key string) (Node, error) {
 }
 
 func (s *SQLite) CreateCard(ctx context.Context, in NewCard, by Actor) (Card, error) {
-	place := in.Place
-	if place == "" {
-		place = "bottom"
-	}
 	var card Card
 	err := s.write(ctx, func(tx *sql.Tx) error {
-		var nextID int
-		err := tx.QueryRowContext(ctx, "SELECT next_id FROM repos WHERE hash = ?", in.Repo).Scan(&nextID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return fail(Invalid, "unknown repository %s", in.Repo)
-		}
+		key, err := s.insertCard(ctx, tx, in, by)
 		if err != nil {
 			return err
 		}
-		if !slices.Contains(Types, in.Type) {
-			return fail(Invalid, "bad type %s", in.Type)
-		}
-		if place != "top" && place != "bottom" {
-			return fail(Invalid, "bad place %s", place)
-		}
-		subject, err := requireText(in.Subject, "subject", MaxSubject)
-		if err != nil {
-			return err
-		}
-		if err := maxRunes(in.Summary, "summary", MaxSummary); err != nil {
-			return err
-		}
-		if err := checkAC(in.AC); err != nil {
-			return err
-		}
-		if in.Parent != nil {
-			p, err := mustFind(ctx, tx, *in.Parent)
-			if err != nil {
-				return err
-			}
-			if p.Repo != in.Repo {
-				return fail(CrossRepo, "parent must be in the same repository")
-			}
-		}
-		order, err := rankedKeys(ctx, tx, in.Repo)
-		if err != nil {
-			return err
-		}
-		ac := in.AC
-		if ac == nil {
-			ac = []string{}
-		}
-		acJSON, err := json.Marshal(ac)
-		if err != nil {
-			return err
-		}
-		at := s.stamp()
-		key := fmt.Sprintf("CO-%s-%d", in.Repo, nextID)
-		if _, err := tx.ExecContext(ctx, "UPDATE repos SET next_id = next_id + 1 WHERE hash = ?", in.Repo); err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(ctx,
-			"INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank, created_at, updated_at) VALUES (?, ?, ?, ?, 'initial', ?, ?, ?, ?, 0, ?, ?)",
-			key, in.Repo, nextID, in.Type, subject, in.Summary, string(acJSON), in.Parent, at, at)
-		if err != nil {
-			return err
-		}
-		if err := logEvent(ctx, tx, key, at, by, "created", "Created "+in.Type, "", ""); err != nil {
-			return err
-		}
-		if place == "top" {
-			order = append([]string{key}, order...)
-		} else {
-			order = append(order, key)
-		}
-		if err := renumber(ctx, tx, order); err != nil {
-			return err
-		}
-		card, err = mustFind(ctx, tx, key)
+		card, err = s.mustFind(ctx, tx, key)
 		return err
 	})
 	return card, err
 }
 
+// insertCard validates and inserts one card, returning its key.
+func (s *SQLite) insertCard(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) (string, error) {
+	if err := mustRepo(ctx, tx, in.Repo); err != nil {
+		return "", err
+	}
+	if err := validateFields(in.Type, in.Subject, in.Summary, in.AC); err != nil {
+		return "", err
+	}
+	place := in.Place
+	if place == "" {
+		place = "bottom"
+	}
+	if place != "top" && place != "bottom" {
+		return "", fail(Invalid, "bad place %s", place)
+	}
+	if err := s.checkNewParent(ctx, tx, in.Repo, in.Parent); err != nil {
+		return "", err
+	}
+	order, err := rankedKeys(ctx, tx, in.Repo)
+	if err != nil {
+		return "", err
+	}
+	key, err := s.insertRow(ctx, tx, in, by)
+	if err != nil {
+		return "", err
+	}
+	if place == "top" {
+		order = append([]string{key}, order...)
+	} else {
+		order = append(order, key)
+	}
+	return key, renumber(ctx, tx, order)
+}
+
+// checkNewParent rejects filing a card of repo under parent when parent is unknown,
+// in another repository or closed.
+func (s *SQLite) checkNewParent(ctx context.Context, tx *sql.Tx, repo string, parent *string) error {
+	if parent == nil {
+		return nil
+	}
+	p, err := s.mustFind(ctx, tx, *parent)
+	if err != nil {
+		return err
+	}
+	if p.Repo != repo {
+		return fail(CrossRepo, "parent must be in the same repository")
+	}
+	return closedParent(p)
+}
+
+// validateFields checks a new card's type, subject, summary and acceptance criteria.
+func validateFields(typ, subject, summary string, ac []string) error {
+	if !slices.Contains(Types, typ) {
+		return fail(Invalid, "bad type %s", typ)
+	}
+	if _, err := requireText(subject, "subject", MaxSubject); err != nil {
+		return err
+	}
+	if err := maxRunes(summary, "summary", MaxSummary); err != nil {
+		return err
+	}
+	return checkAC(ac)
+}
+
+// insertRow inserts in's row and created event, leaving the rank to the caller;
+// the repo, fields and parent are already checked.
+func (s *SQLite) insertRow(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) (string, error) {
+	subject := strings.TrimSpace(in.Subject)
+	ac := in.AC
+	if ac == nil {
+		ac = []string{}
+	}
+	acJSON, err := json.Marshal(ac)
+	if err != nil {
+		return "", err
+	}
+	var nextID int
+	if err := tx.QueryRowContext(ctx, "UPDATE repos SET next_id = next_id + 1 WHERE hash = ? RETURNING next_id - 1", in.Repo).Scan(&nextID); err != nil {
+		return "", err
+	}
+	at := s.stamp()
+	key := fmt.Sprintf("CO-%s-%d", in.Repo, nextID)
+	_, err = tx.ExecContext(ctx,
+		"INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank, created_at, updated_at) VALUES (?, ?, ?, ?, 'initial', ?, ?, ?, ?, 0, ?, ?)",
+		key, in.Repo, nextID, in.Type, subject, in.Summary, string(acJSON), in.Parent, at, at)
+	if err != nil {
+		return "", err
+	}
+	return key, logEvent(ctx, tx, key, at, by, "created", "Created "+in.Type, "", "")
+}
+
 func (s *SQLite) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor) (Card, error) {
 	var card Card
 	err := s.write(ctx, func(tx *sql.Tx) error {
-		c, err := mustFind(ctx, tx, key)
+		c, err := s.writable(ctx, tx, key)
 		if err != nil {
 			return err
 		}
@@ -456,7 +559,7 @@ func (s *SQLite) UpdateCard(ctx context.Context, key string, p CardPatch, by Act
 		}
 		if p.SetParent {
 			if p.Parent != nil {
-				if err := checkParent(ctx, tx, c, *p.Parent); err != nil {
+				if err := s.checkParent(ctx, tx, c, *p.Parent); err != nil {
 					return err
 				}
 			}
@@ -485,29 +588,32 @@ func (s *SQLite) UpdateCard(ctx context.Context, key string, p CardPatch, by Act
 				return err
 			}
 		}
-		card, err = mustFind(ctx, tx, key)
+		card, err = s.mustFind(ctx, tx, key)
 		return err
 	})
 	return card, err
 }
 
 // checkParent rejects a parent in another repo or one that would close a cycle.
-func checkParent(ctx context.Context, q querier, c Card, parent string) error {
+func (s *SQLite) checkParent(ctx context.Context, q querier, c Card, parent string) error {
 	if parent == c.Key {
 		return fail(Invalid, "a card cannot be its own parent")
 	}
-	p, err := mustFind(ctx, q, parent)
+	p, err := s.mustFind(ctx, q, parent)
 	if err != nil {
 		return err
 	}
 	if p.Repo != c.Repo {
 		return fail(CrossRepo, "parent must be in the same repository")
 	}
+	if err := closedParent(p); err != nil {
+		return err
+	}
 	for p.Parent != nil {
 		if *p.Parent == c.Key {
 			return fail(Invalid, "parent %s would create a cycle", parent)
 		}
-		if p, err = mustFind(ctx, q, *p.Parent); err != nil {
+		if p, err = s.mustFind(ctx, q, *p.Parent); err != nil {
 			return err
 		}
 	}
@@ -524,7 +630,7 @@ func equalPtr(a, b *string) bool {
 func (s *SQLite) MoveCard(ctx context.Context, key string, t Target, by Actor) ([]Card, error) {
 	var out []Card
 	err := s.write(ctx, func(tx *sql.Tx) error {
-		c, err := mustFind(ctx, tx, key)
+		c, err := s.writable(ctx, tx, key)
 		if err != nil {
 			return err
 		}
@@ -538,7 +644,7 @@ func (s *SQLite) MoveCard(ctx context.Context, key string, t Target, by Actor) (
 		if anchorKey == key {
 			return fail(Invalid, "cannot move a card onto itself")
 		}
-		anchor, err := mustFind(ctx, tx, anchorKey)
+		anchor, err := s.mustFind(ctx, tx, anchorKey)
 		if err != nil {
 			return err
 		}
@@ -561,7 +667,7 @@ func (s *SQLite) MoveCard(ctx context.Context, key string, t Target, by Actor) (
 		if err := s.touch(ctx, tx, key, by, "reorder", "Moved "+where+" "+anchorKey, "", ""); err != nil {
 			return err
 		}
-		out, err = ranked(ctx, tx, c.Repo)
+		out, err = s.ranked(ctx, tx, c.Repo)
 		return err
 	})
 	return out, err
@@ -570,7 +676,13 @@ func (s *SQLite) MoveCard(ctx context.Context, key string, t Target, by Actor) (
 func (s *SQLite) Comment(ctx context.Context, key, text string, by Actor) (Card, error) {
 	var card Card
 	err := s.write(ctx, func(tx *sql.Tx) error {
-		if _, err := mustFind(ctx, tx, key); err != nil {
+		var err error
+		if by.Kind == "agent" {
+			_, by, err = s.held(ctx, tx, key, by)
+		} else {
+			_, err = s.writable(ctx, tx, key)
+		}
+		if err != nil {
 			return err
 		}
 		body, err := requireText(text, "comment", MaxEventText)
@@ -580,7 +692,12 @@ func (s *SQLite) Comment(ctx context.Context, key, text string, by Actor) (Card,
 		if err := s.touch(ctx, tx, key, by, "comment", body, "", ""); err != nil {
 			return err
 		}
-		card, err = mustFind(ctx, tx, key)
+		if by.Kind == "agent" {
+			if err := renew(ctx, tx, key); err != nil {
+				return err
+			}
+		}
+		card, err = s.mustFind(ctx, tx, key)
 		return err
 	})
 	return card, err
@@ -589,7 +706,13 @@ func (s *SQLite) Comment(ctx context.Context, key, text string, by Actor) (Card,
 func (s *SQLite) CloseCard(ctx context.Context, key, text string, by Actor) (Card, error) {
 	var card Card
 	err := s.write(ctx, func(tx *sql.Tx) error {
-		c, err := mustFind(ctx, tx, key)
+		var c Card
+		var err error
+		if by.Kind == "agent" {
+			c, by, err = s.held(ctx, tx, key, by)
+		} else {
+			c, err = s.writable(ctx, tx, key)
+		}
 		if err != nil {
 			return err
 		}
@@ -600,7 +723,7 @@ func (s *SQLite) CloseCard(ctx context.Context, key, text string, by Actor) (Car
 		if err != nil {
 			return err
 		}
-		if card, err = s.setStatus(ctx, tx, c, "closed", "close", reason, by); err != nil {
+		if card, err = s.setStatus(ctx, tx, c, "closed", "close", reason, by, dropPick); err != nil {
 			return err
 		}
 		return nil
@@ -611,7 +734,7 @@ func (s *SQLite) CloseCard(ctx context.Context, key, text string, by Actor) (Car
 func (s *SQLite) Unblock(ctx context.Context, key, to, text string, by Actor) (Card, error) {
 	var card Card
 	err := s.write(ctx, func(tx *sql.Tx) error {
-		c, err := mustFind(ctx, tx, key)
+		c, err := s.writable(ctx, tx, key)
 		if err != nil {
 			return err
 		}
@@ -625,7 +748,7 @@ func (s *SQLite) Unblock(ctx context.Context, key, to, text string, by Actor) (C
 		if err != nil {
 			return err
 		}
-		if card, err = s.setStatus(ctx, tx, c, to, "status", reason, by); err != nil {
+		if card, err = s.setStatus(ctx, tx, c, to, "status", reason, by, dropPick+resetMerge+", verify_failures = 0"); err != nil {
 			return err
 		}
 		return nil
@@ -633,15 +756,486 @@ func (s *SQLite) Unblock(ctx context.Context, key, to, text string, by Actor) (C
 	return card, err
 }
 
-func (s *SQLite) setStatus(ctx context.Context, tx *sql.Tx, c Card, to, kind, text string, by Actor) (Card, error) {
-	_, err := tx.ExecContext(ctx, "UPDATE cards SET status = ?, pick_at = NULL, pick_agent = NULL WHERE key = ?", to, c.Key)
+// Extra assignments for setStatus.
+const (
+	dropPick   = ", pick_at = NULL, pick_agent = NULL, lease_at = NULL"
+	resetMerge = ", passed_at = NULL, merge_checks = 0, merge_due_at = NULL"
+	keepLease  = ", lease_at = ?2" // renews the holder's lease at the event time
+)
+
+// setStatus moves c to status to, applies the extra assignments and logs one event.
+func (s *SQLite) setStatus(ctx context.Context, tx *sql.Tx, c Card, to, kind, text string, by Actor, extra string) (Card, error) {
+	at := s.stamp()
+	_, err := tx.ExecContext(ctx, "UPDATE cards SET status = ?1, updated_at = ?2"+extra+" WHERE key = ?3", to, at, c.Key)
 	if err != nil {
 		return Card{}, err
 	}
-	if err := s.touch(ctx, tx, c.Key, by, kind, text, c.Status, to); err != nil {
+	if err := logEvent(ctx, tx, c.Key, at, by, kind, text, c.Status, to); err != nil {
 		return Card{}, err
 	}
-	return mustFind(ctx, tx, c.Key)
+	return s.mustFind(ctx, tx, c.Key)
+}
+
+// writable loads a card for a write and clears an expired pick.
+func (s *SQLite) writable(ctx context.Context, tx *sql.Tx, key string) (Card, error) {
+	c, err := s.mustFind(ctx, tx, key)
+	if err != nil || c.Pick != nil {
+		return c, err
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE cards SET pick_at = NULL, pick_agent = NULL, lease_at = NULL WHERE key = ? AND pick_at IS NOT NULL", key)
+	return c, err
+}
+
+// agentActor validates an agent actor and trims its name.
+func agentActor(by Actor) (Actor, error) {
+	if by.Kind != "agent" {
+		return by, fail(Invalid, "only an agent can do this")
+	}
+	name, err := requireText(by.Name, "agent", MaxAgentName)
+	return Actor{Kind: "agent", Name: name}, err
+}
+
+// held loads a card for a write by its holder: Forbidden unless by holds a live pick on it.
+func (s *SQLite) held(ctx context.Context, tx *sql.Tx, key string, by Actor) (Card, Actor, error) {
+	by, err := agentActor(by)
+	if err != nil {
+		return Card{}, by, err
+	}
+	c, err := s.writable(ctx, tx, key)
+	if err != nil {
+		return c, by, err
+	}
+	if c.Pick == nil || c.Pick.Agent != by.Name {
+		return c, by, fail(Forbidden, "%s does not hold %s", by.Name, key)
+	}
+	return c, by, nil
+}
+
+// renew restarts the holder's lease at the card's last update.
+func renew(ctx context.Context, tx *sql.Tx, key string) error {
+	_, err := tx.ExecContext(ctx, "UPDATE cards SET lease_at = updated_at WHERE key = ?", key)
+	return err
+}
+
+func (s *SQLite) rules(ctx context.Context, q querier, repo string) (Rules, error) {
+	var text string
+	err := q.QueryRowContext(ctx, "SELECT rules FROM repo_rules WHERE repo = ?", repo).Scan(&text)
+	if errors.Is(err, sql.ErrNoRows) {
+		return DefaultRules(), nil
+	}
+	if err != nil {
+		return Rules{}, err
+	}
+	var r Rules
+	if err := json.Unmarshal([]byte(text), &r); err != nil {
+		return Rules{}, fmt.Errorf("repo %s rules: %w", repo, err)
+	}
+	return r, nil
+}
+
+func (s *SQLite) GetRules(ctx context.Context, repo string) (Rules, error) {
+	if err := mustRepo(ctx, s.db, repo); err != nil {
+		return Rules{}, err
+	}
+	return s.rules(ctx, s.db, repo)
+}
+
+func (s *SQLite) SyncRules(ctx context.Context, text []byte, by Actor) (Repo, Rules, error) {
+	by, err := agentActor(by)
+	if err != nil {
+		return Repo{}, Rules{}, err
+	}
+	hash, name, r, err := ParseRules(text)
+	if err != nil {
+		return Repo{}, Rules{}, err
+	}
+	newJSON, err := json.Marshal(r)
+	if err != nil {
+		return Repo{}, Rules{}, err
+	}
+	var repo Repo
+	err = s.write(ctx, func(tx *sql.Tx) error {
+		if err := mustRepo(ctx, tx, hash); err != nil {
+			return err
+		}
+		var old sql.NullString
+		err := tx.QueryRowContext(ctx, "SELECT rules FROM repo_rules WHERE repo = ?", hash).Scan(&old)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		at := s.stamp()
+		if _, err := tx.ExecContext(ctx,
+			"INSERT INTO repo_rules (repo, rules, synced_at, synced_by) VALUES (?, ?, ?, ?) ON CONFLICT (repo) DO UPDATE SET rules = excluded.rules, synced_at = excluded.synced_at, synced_by = excluded.synced_by",
+			hash, string(newJSON), at, by.Name); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			"INSERT INTO repo_rules_log (repo, at, actor_kind, actor_name, old_rules, new_rules) VALUES (?, ?, ?, ?, ?, ?)",
+			hash, at, by.Kind, by.Name, old, string(newJSON)); err != nil {
+			return err
+		}
+		if name != "" {
+			if _, err := tx.ExecContext(ctx, "UPDATE repos SET name = ? WHERE hash = ?", name, hash); err != nil {
+				return err
+			}
+		}
+		return tx.QueryRowContext(ctx, "SELECT hash, name, next_id FROM repos WHERE hash = ?", hash).Scan(&repo.Hash, &repo.Name, &repo.NextID)
+	})
+	if err != nil {
+		return Repo{}, Rules{}, err
+	}
+	return repo, r, nil
+}
+
+// checkTree rejects a tree of more than MaxTreeNodes cards or MaxTreeDepth levels.
+func checkTree(root NewTree) error {
+	n := 0
+	var walk func(t NewTree, depth int) error
+	walk = func(t NewTree, depth int) error {
+		if depth > MaxTreeDepth {
+			return fail(Invalid, "tree is deeper than %d levels", MaxTreeDepth)
+		}
+		if n++; n > MaxTreeNodes {
+			return fail(Invalid, "tree has more than %d cards", MaxTreeNodes)
+		}
+		for _, c := range t.Children {
+			if err := walk(c, depth+1); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return walk(root, 1)
+}
+
+// validateTree checks the fields of every card in the tree.
+func validateTree(t NewTree) error {
+	if err := validateFields(t.Type, t.Subject, t.Summary, t.AC); err != nil {
+		return err
+	}
+	for _, c := range t.Children {
+		if err := validateTree(c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *SQLite) CreateTree(ctx context.Context, repo string, parent *string, root NewTree, by Actor) (Node, error) {
+	if err := checkTree(root); err != nil {
+		return Node{}, err
+	}
+	var node Node
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		if err := mustRepo(ctx, tx, repo); err != nil {
+			return err
+		}
+		if err := validateTree(root); err != nil {
+			return err
+		}
+		if err := s.checkNewParent(ctx, tx, repo, parent); err != nil {
+			return err
+		}
+		order, err := rankedKeys(ctx, tx, repo)
+		if err != nil {
+			return err
+		}
+		var insert func(t NewTree, parent *string) (string, error)
+		insert = func(t NewTree, parent *string) (string, error) {
+			key, err := s.insertRow(ctx, tx, NewCard{Repo: repo, Type: t.Type, Subject: t.Subject, Summary: t.Summary, AC: t.AC, Parent: parent}, by)
+			if err != nil {
+				return "", err
+			}
+			order = append(order, key)
+			for _, child := range t.Children {
+				if _, err := insert(child, &key); err != nil {
+					return "", err
+				}
+			}
+			return key, nil
+		}
+		key, err := insert(root, parent)
+		if err != nil {
+			return err
+		}
+		if err := renumber(ctx, tx, order); err != nil {
+			return err
+		}
+		node, err = s.tree(ctx, tx, key)
+		return err
+	})
+	return node, err
+}
+
+func (s *SQLite) PickCard(ctx context.Context, key string, by Actor) (Card, error) {
+	by, err := agentActor(by)
+	if err != nil {
+		return Card{}, err
+	}
+	var card Card
+	err = s.write(ctx, func(tx *sql.Tx) error {
+		c, err := s.writable(ctx, tx, key)
+		if err != nil {
+			return err
+		}
+		if c.Type != "task" && c.Type != "bug" {
+			return fail(Forbidden, "only a task or bug can be picked")
+		}
+		if !slices.Contains(Statuses[:4], c.Status) {
+			return fail(Forbidden, "cannot pick a %s card", c.Status)
+		}
+		if c.Pick != nil {
+			return fail(Conflict, "%s is held by %s", key, c.Pick.Agent)
+		}
+		r, err := s.rules(ctx, tx, c.Repo)
+		if err != nil {
+			return err
+		}
+		if c.Status == "initial" && r.OnMissingAC && len(c.AC) == 0 {
+			card, err = s.setStatus(ctx, tx, c, "blocked", "block", "missing acceptance criteria", by, dropPick)
+			return err
+		}
+		if err := s.touch(ctx, tx, key, by, "pick", "Picked", "", ""); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE cards SET pick_at = updated_at, lease_at = updated_at, pick_agent = ? WHERE key = ?", by.Name, key); err != nil {
+			return err
+		}
+		card, err = s.mustFind(ctx, tx, key)
+		return err
+	})
+	return card, err
+}
+
+// holderWrite runs fn on a card held by by and returns the card afterwards.
+func (s *SQLite) holderWrite(ctx context.Context, key string, by Actor, fn func(tx *sql.Tx, c Card, by Actor) error) (Card, error) {
+	var card Card
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		c, by, err := s.held(ctx, tx, key, by)
+		if err != nil {
+			return err
+		}
+		if err := fn(tx, c, by); err != nil {
+			return err
+		}
+		card, err = s.mustFind(ctx, tx, key)
+		return err
+	})
+	return card, err
+}
+
+func (s *SQLite) ReleaseCard(ctx context.Context, key, text string, by Actor) (Card, error) {
+	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
+		if err := maxRunes(text, "comment", MaxEventText); err != nil {
+			return err
+		}
+		body := strings.TrimSpace(text)
+		if body == "" {
+			body = "Released"
+		}
+		if err := s.touch(ctx, tx, key, by, "release", body, "", ""); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, "UPDATE cards SET pick_at = NULL, pick_agent = NULL, lease_at = NULL WHERE key = ?", key)
+		return err
+	})
+}
+
+func (s *SQLite) RenewCard(ctx context.Context, key string, by Actor) (Card, error) {
+	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
+		if err := s.touch(ctx, tx, key, by, "renew", "Renewed", "", ""); err != nil {
+			return err
+		}
+		return renew(ctx, tx, key)
+	})
+}
+
+// holderMoves are the status moves a holder may make with SetStatus.
+var holderMoves = map[string]string{
+	"initial":    "planning",
+	"planning":   "processing",
+	"processing": "verifying",
+	"verifying":  "processing",
+}
+
+func (s *SQLite) SetStatus(ctx context.Context, key, to, text string, by Actor) (Card, error) {
+	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
+		if holderMoves[c.Status] != to {
+			return fail(Invalid, "cannot move %s to %s", c.Status, to)
+		}
+		body, err := requireText(text, "comment", MaxEventText)
+		if err != nil {
+			return err
+		}
+		extra := keepLease
+		if c.Status == "verifying" {
+			extra += resetMerge
+		}
+		_, err = s.setStatus(ctx, tx, c, to, "status", body, by, extra)
+		return err
+	})
+}
+
+func (s *SQLite) FailVerify(ctx context.Context, key, text string, by Actor) (Card, error) {
+	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
+		if c.Status != "verifying" {
+			return fail(Invalid, "only a verifying card can fail verification")
+		}
+		body, err := requireText(text, "comment", MaxEventText)
+		if err != nil {
+			return err
+		}
+		r, err := s.rules(ctx, tx, c.Repo)
+		if err != nil {
+			return err
+		}
+		n := c.VerifyFailures + 1
+		to, extra := "processing", keepLease
+		if n >= r.MaxRetries {
+			to, extra = "blocked", dropPick
+		}
+		_, err = s.setStatus(ctx, tx, c, to, "fail", body, by, extra+resetMerge+fmt.Sprintf(", verify_failures = %d", n))
+		return err
+	})
+}
+
+func (s *SQLite) PassCard(ctx context.Context, key, text string, by Actor) (Card, error) {
+	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
+		if c.Status != "verifying" {
+			return fail(Invalid, "only a verifying card can pass")
+		}
+		body, err := requireText(text, "comment", MaxEventText)
+		if err != nil {
+			return err
+		}
+		if err := s.touch(ctx, tx, key, by, "pass", body, "", ""); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx,
+			"UPDATE cards SET passed_at = updated_at, merge_due_at = updated_at, merge_checks = 0, lease_at = updated_at WHERE key = ?", key)
+		return err
+	})
+}
+
+func (s *SQLite) BlockCard(ctx context.Context, key, text string, by Actor) (Card, error) {
+	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
+		body, err := requireText(text, "reason", MaxEventText)
+		if err != nil {
+			return err
+		}
+		_, err = s.setStatus(ctx, tx, c, "blocked", "block", body, by, dropPick)
+		return err
+	})
+}
+
+func (s *SQLite) MergeDue(ctx context.Context, repo string) ([]Card, []string, error) {
+	if err := mustRepo(ctx, s.db, repo); err != nil {
+		return nil, nil, err
+	}
+	due, err := s.loadCards(ctx, s.db,
+		"repo = ? AND type IN ('task', 'bug') AND status = 'verifying' AND passed_at IS NOT NULL AND merge_due_at <= ?",
+		repo, s.stamp())
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, err := s.db.QueryContext(ctx,
+		"SELECT key FROM cards WHERE repo = ? AND type IN ('task', 'bug') AND status IN ('initial', 'planning', 'processing', 'verifying') ORDER BY rank, id",
+		repo)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	open := []string{}
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return nil, nil, err
+		}
+		open = append(open, k)
+	}
+	return due, open, rows.Err()
+}
+
+func (s *SQLite) MergeReport(ctx context.Context, repo string, landed, checked []string, by Actor) (MergeResult, error) {
+	by, err := agentActor(by)
+	if err != nil {
+		return MergeResult{}, err
+	}
+	res := MergeResult{Merged: []string{}, Counted: []string{}, Blocked: []string{}, Skipped: []string{}}
+	err = s.write(ctx, func(tx *sql.Tx) error {
+		if err := mustRepo(ctx, tx, repo); err != nil {
+			return err
+		}
+		r, err := s.rules(ctx, tx, repo)
+		if err != nil {
+			return err
+		}
+		// load returns the repo's task or bug with key, or ok false when there is none.
+		load := func(key string) (Card, bool, error) {
+			c, err := s.writable(ctx, tx, key)
+			if CodeOf(err) == NotFound {
+				return c, false, nil
+			}
+			if err != nil {
+				return c, false, err
+			}
+			return c, c.Repo == repo && (c.Type == "task" || c.Type == "bug"), nil
+		}
+		for _, key := range landed {
+			c, ok, err := load(key)
+			if err != nil {
+				return err
+			}
+			if !ok || !slices.Contains(Statuses[:4], c.Status) {
+				res.Skipped = append(res.Skipped, key)
+				continue
+			}
+			if _, err := s.setStatus(ctx, tx, c, "merged", "merge", "Landed on "+r.DefaultBranch, by, dropPick); err != nil {
+				return err
+			}
+			res.Merged = append(res.Merged, key)
+		}
+		for _, key := range checked {
+			if slices.Contains(landed, key) {
+				continue
+			}
+			c, ok, err := load(key)
+			if err != nil {
+				return err
+			}
+			now := s.now().UTC()
+			at := now.Format(timeLayout)
+			if ok {
+				ok = c.Status == "verifying" && c.PassedAt != nil && c.MergeDueAt != nil && *c.MergeDueAt <= at
+			}
+			if !ok {
+				res.Skipped = append(res.Skipped, key)
+				continue
+			}
+			n := c.MergeChecks + 1
+			if n >= r.MergeLimit {
+				text := fmt.Sprintf("Not landed after %d merge checks", n)
+				if _, err := s.setStatus(ctx, tx, c, "blocked", "block", text, by, dropPick+fmt.Sprintf(", merge_checks = %d", n)); err != nil {
+					return err
+				}
+				res.Blocked = append(res.Blocked, key)
+				continue
+			}
+			next := now.Add(time.Duration(r.MergeInterval) * time.Minute).Format(timeLayout)
+			if _, err := tx.ExecContext(ctx, "UPDATE cards SET updated_at = ?, merge_checks = ?, merge_due_at = ? WHERE key = ?", at, n, next, key); err != nil {
+				return err
+			}
+			if err := logEvent(ctx, tx, key, at, by, "merge", fmt.Sprintf("Not landed (check %d of %d)", n, r.MergeLimit), "", ""); err != nil {
+				return err
+			}
+			res.Counted = append(res.Counted, key)
+		}
+		return nil
+	})
+	if err != nil {
+		return MergeResult{}, err
+	}
+	return res, nil
 }
 
 // touch logs one event and sets the card's updated_at to its time.
@@ -693,8 +1287,8 @@ func renumber(ctx context.Context, tx *sql.Tx, order []string) error {
 	return nil
 }
 
-func mustFind(ctx context.Context, q querier, key string) (Card, error) {
-	cards, err := loadCards(ctx, q, "key = ?", key)
+func (s *SQLite) mustFind(ctx context.Context, q querier, key string) (Card, error) {
+	cards, err := s.loadCards(ctx, q, "key = ?", key)
 	if err != nil {
 		return Card{}, err
 	}
@@ -704,19 +1298,33 @@ func mustFind(ctx context.Context, q querier, key string) (Card, error) {
 	return cards[0], nil
 }
 
-func ranked(ctx context.Context, q querier, repo string) ([]Card, error) {
-	return loadCards(ctx, q, "repo = ?", repo)
+func (s *SQLite) ranked(ctx context.Context, q querier, repo string) ([]Card, error) {
+	return s.loadCards(ctx, q, "repo = ?", repo)
 }
 
-// loadCards returns the cards matching where in rank order, each with its activity.
-func loadCards(ctx context.Context, q querier, where string, args ...any) ([]Card, error) {
-	cards, err := scanCards(ctx, q, "SELECT "+cardCols+" FROM cards WHERE "+where+" ORDER BY rank, id", args...)
+// loadCards returns the cards matching where in rank order, each with its activity
+// and an epic's or story's derived status.
+func (s *SQLite) loadCards(ctx context.Context, q querier, where string, args ...any) ([]Card, error) {
+	cards, err := s.scanCards(ctx, q, "SELECT "+cardCols+" FROM cards WHERE "+where+" ORDER BY rank, id", args...)
 	if err != nil {
 		return nil, err
 	}
+	statuses := map[string]map[string]string{}
 	index := make(map[string]int, len(cards))
-	for i, c := range cards {
+	for i := range cards {
+		c := &cards[i]
 		index[c.Key] = i
+		if (c.Type != "epic" && c.Type != "story") || c.Status == "closed" {
+			continue
+		}
+		m, ok := statuses[c.Repo]
+		if !ok {
+			if m, err = effective(ctx, q, c.Repo); err != nil {
+				return nil, err
+			}
+			statuses[c.Repo] = m
+		}
+		c.Status, c.Derived = m[c.Key], true
 	}
 	rows, err := q.QueryContext(ctx,
 		"SELECT card, at, actor_kind, actor_name, kind, text, from_status, to_status FROM activity WHERE card IN (SELECT key FROM cards WHERE "+where+") ORDER BY seq",
@@ -739,19 +1347,21 @@ func loadCards(ctx context.Context, q querier, where string, args ...any) ([]Car
 	return cards, rows.Err()
 }
 
-func scanCards(ctx context.Context, q querier, query string, args ...any) ([]Card, error) {
+func (s *SQLite) scanCards(ctx context.Context, q querier, query string, args ...any) ([]Card, error) {
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	cards := []Card{}
+	var leases []sql.NullString
 	for rows.Next() {
 		var c Card
 		var ac string
-		var pickAt, pickAgent sql.NullString
+		var pickAt, pickAgent, leaseAt sql.NullString
 		if err := rows.Scan(&c.Key, &c.Repo, &c.ID, &c.Type, &c.Status, &c.Subject, &c.Summary, &ac,
-			&c.Parent, &c.Rank, &pickAt, &pickAgent, &c.Branch, &c.PR, &c.CreatedAt, &c.UpdatedAt); err != nil {
+			&c.Parent, &c.Rank, &pickAt, &pickAgent, &c.Branch, &c.PR, &c.CreatedAt, &c.UpdatedAt,
+			&leaseAt, &c.PassedAt, &c.VerifyFailures, &c.MergeChecks, &c.MergeDueAt); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(ac), &c.AC); err != nil {
@@ -765,6 +1375,40 @@ func scanCards(ctx context.Context, q querier, query string, args ...any) ([]Car
 		}
 		c.Activity = []Event{}
 		cards = append(cards, c)
+		leases = append(leases, leaseAt)
 	}
-	return cards, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	return cards, s.expire(ctx, q, cards, leases)
+}
+
+// expire sets each pick's lease end from its repo's handle time and drops the
+// picks whose lease has run out.
+func (s *SQLite) expire(ctx context.Context, q querier, cards []Card, leases []sql.NullString) error {
+	now := s.now().UTC()
+	handle := map[string]time.Duration{}
+	for i := range cards {
+		c := &cards[i]
+		if c.Pick == nil {
+			continue
+		}
+		d, ok := handle[c.Repo]
+		if !ok {
+			r, err := s.rules(ctx, q, c.Repo)
+			if err != nil {
+				return err
+			}
+			d = time.Duration(r.HandleTime) * time.Minute
+			handle[c.Repo] = d
+		}
+		lease, err := time.Parse(timeLayout, leases[i].String)
+		if err != nil || !now.Before(lease.Add(d)) {
+			c.Pick = nil
+			continue
+		}
+		c.Pick.LeaseUntil = lease.Add(d).Format(timeLayout)
+	}
+	return nil
 }

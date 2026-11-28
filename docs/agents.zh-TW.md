@@ -18,6 +18,22 @@ Agent 透過兩個角色不同的部分與 CardOut 協作：
 
 Skill 知道該**怎麼做**；MCP 讓它**有事可做**。Skill 也是唯一在你電腦上與 git 互動的部分，因此伺服器不需要你的程式碼。
 
+## 安裝
+
+伺服器執行中（`bin/cardout serve`）時，註冊它的 MCP 端點，並告訴 agent skill 在哪裡：
+
+```sh
+claude mcp add --transport http cardout http://127.0.0.1:8080/mcp
+```
+
+```text
+Read http://127.0.0.1:8080/skill/ and install CardOut.
+```
+
+Agent 會把 skill 檔案下載到 `~/.claude/skills/cardout/`，若只用於單一專案則是 `.claude/skills/cardout/`。
+重新啟動 Claude Code 之後，在儲存庫中請它為儲存庫設定 CardOut，或建立一張 card。
+看板的 **Repo setup** 會依你自己的位址列出這兩行。端點與 agent 能呼叫的每個工具，請見 [MCP](mcp.zh-TW.md)。
+
 ## Agent 能做的事
 
 | 動作                | 結果                                                                          |
@@ -67,7 +83,8 @@ Agent 處理 card 時，每次都走同一條路：
    已通過驗證、卻沒有在儲存庫的 merge 檢查次數內進入預設分支的 card 會移到 `blocked`。
 
 每一次移動都附上 comment，讓 card 本身就能說明整件工作的經過。每一次移動與每一則 comment 也會更新 card 的
-[處理期限](lifecycle.zh-TW.md)，因此持續工作的 agent 會一直保有這張 card。
+[處理期限](lifecycle.zh-TW.md#處理期限)，因此持續工作的 agent 會一直保有這張 card。
+在沒有進度可回報的長時間工作中，agent 會自行更新處理期限。
 
 處理期限到期時，認領會被清除，card 則留在原本的狀態，因此 agent 認領的 card 可能是另一個 agent 留下的。
 Agent 會閱讀 card 上的 comment，並從那裡接續：

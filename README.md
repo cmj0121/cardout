@@ -159,11 +159,12 @@ a backlog. A shared service mode is planned; see [What's next](#whats-next).
 | **Access control**  | Teams sharing one CardOut server in service mode control who sees and changes what.            |
 | **Auto-run**        | Hand the agent a whole goal, such as "fix all bugs", and it works through every matching card. |
 | **Parallel agents** | Several agents work separate cards at the same time.                                           |
+| **Live board**      | The web board shows the server's cards, including those agents file over MCP.                  |
 
 ## Build from source
 
-The `cardout` CLI is early: today it prints its version, serves a card API backed by SQLite, and serves a mock
-web board.
+The `cardout` CLI is early: today it prints its version, serves a card API backed by SQLite, serves the agent
+tools over MCP with the skill to install, and serves a mock web board.
 
 ```sh
 make build              # builds bin/cardout
@@ -223,6 +224,27 @@ Requests from the API are recorded as the human `local`. Unknown body fields are
 `{"error":{"code":"…","message":"…"}}` with `code` one of `invalid` or `cross_repo` (400), `not_found` (404),
 `forbidden` or `conflict` (409).
 
+### Install for agents
+
+Start the server, register its MCP endpoint with Claude Code, and tell the agent to install the skill:
+
+```sh
+bin/cardout serve
+claude mcp add --transport http cardout http://127.0.0.1:8080/mcp
+```
+
+```text
+Read http://127.0.0.1:8080/skill/ and install CardOut.
+```
+
+`<origin>/skill/` is an install index: the agent fetches the skill files from it into `~/.claude/skills/cardout/`,
+and after a restart of Claude Code it has the `cardout` skill and the `mcp__cardout__*` tools. Replace
+`127.0.0.1:8080` with your `--listen` address. See [MCP](docs/mcp.md) for the endpoint and every tool.
+
+The web board does not show these cards yet: it still runs on local demo data (see below). Until it switches to the
+server's cards (see [What's next](#whats-next)), use the `/api/v1` REST API above to see, unblock or close the cards
+agents file over MCP.
+
 ### Mock web board
 
 Open `http://127.0.0.1:8080` after `bin/cardout serve` (or `make run`) to try the board. It is a frontend-only
@@ -238,8 +260,9 @@ preview: it does not use the card API yet, and every card is seed data kept in y
 - `blocked` and `closed` are separate views with counters. The blocked view is a work queue for humans: each card
   shows why it is blocked, with **Unblock…** to move it back.
 - On a narrow screen the board shows one column at a time, with a status picker.
-- **Repo setup** (the gear next to the repo switcher) holds **Export CSV**, which downloads the repo's cards in
-  board order, and **Reset demo data**, which restores the seed data. The version is in the account menu.
+- **Repo setup** (the gear next to the repo switcher) holds **Install for agents**, with copy buttons for the
+  install prompt and the `claude mcp add` line for the board's address, **Export CSV**, which downloads the repo's
+  cards in board order, and **Reset demo data**, which restores the seed data. The version is in the account menu.
 
 ## Learn more
 
@@ -249,6 +272,7 @@ preview: it does not use the card API yet, and every card is seed data kept in y
 | [Lifecycle](docs/lifecycle.md)         | Statuses, transitions, picking, handle time and merging.      |
 | [Agents](docs/agents.md)               | How an agent files, picks and works cards.                    |
 | [Repository rules](docs/repo-rules.md) | The per-repository rules and how they come into force.        |
+| [MCP](docs/mcp.md)                     | The `/mcp` endpoint, installing for agents, and every tool.   |
 | [Modes](docs/modes.md)                 | Standalone mode, where git stays, and where cards are stored. |
 
 ## DDD (Dream-Driven Development)

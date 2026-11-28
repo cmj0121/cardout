@@ -1994,6 +1994,58 @@ a.button {
   font-variant-numeric: tabular-nums;
 }
 
+/* Install for agents: each line sits on a card face, ready to lift off. */
+.install-lines {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.install-label {
+  display: block;
+  margin: 0 0 0.3rem;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.install-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0.5rem 0.5rem 0.9rem;
+  border-left: 0.25rem solid var(--edge);
+  border-radius: 0.5rem;
+  background: var(--card);
+  box-shadow: var(--tile-shadow);
+}
+
+.install-line:first-child .install-row {
+  border-left-color: var(--card-back);
+}
+
+.install-text {
+  flex: 1;
+  min-width: 0;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.install-copy {
+  flex: none;
+  padding: 0.35rem 0.8rem;
+  font-size: 0.875rem;
+}
+
+.install-copy:hover {
+  border-color: var(--panel-ring);
+  background: var(--panel-hot);
+}
+
 .confirm {
   padding: 0.85rem 0.9rem;
   border-left: 0.25rem solid var(--alarm);

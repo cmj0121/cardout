@@ -1,0 +1,380 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"reflect"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/rs/zerolog"
+
+	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/version"
+)
+
+// mcpMaxBody caps one MCP request body.
+const mcpMaxBody = 1 << 20
+
+// stopKey carries, in a request context, the context whose end starts server shutdown.
+type stopKey struct{}
+
+type mcpTools struct {
+	st     store.Store
+	logger zerolog.Logger
+}
+
+// newMCP returns the Streamable HTTP handler exposing the agent tools over st.
+func newMCP(st store.Store, logger zerolog.Logger) http.Handler {
+	s := mcp.NewServer(&mcp.Implementation{Name: "cardout", Version: version.Version}, nil)
+	m := &mcpTools{st: st, logger: logger}
+	m.register(s)
+	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{
+		SessionTimeout:      30 * time.Minute,
+		MaxRequestBodyBytes: mcpMaxBody,
+		Logger:              slog.New(zerolog.NewSlogHandler(logger)),
+	})
+	return stopStreams(h)
+}
+
+// stopStreams lifts the server's read and write deadlines from long-lived SSE GET
+// streams and ends them when the server begins shutting down, so graceful shutdown
+// is not held open by an idle agent.
+func stopStreams(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			next.ServeHTTP(w, r)
+			return
+		}
+		rc := http.NewResponseController(w)
+		rc.SetReadDeadline(time.Time{})
+		rc.SetWriteDeadline(time.Time{})
+		if stop, ok := r.Context().Value(stopKey{}).(context.Context); ok {
+			ctx, cancel := context.WithCancel(r.Context())
+			defer cancel()
+			defer context.AfterFunc(stop, cancel)()
+			r = r.WithContext(ctx)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func addTool[In, Out any](s *mcp.Server, m *mcpTools, name, desc string, fn func(context.Context, In) (Out, error)) {
+	addSchemaTool(s, m, &mcp.Tool{Name: name, Description: desc}, fn)
+}
+
+// addSchemaTool registers a tool whose schemas may be preset (for recursive types).
+func addSchemaTool[In, Out any](s *mcp.Server, m *mcpTools, t *mcp.Tool, fn func(context.Context, In) (Out, error)) {
+	mcp.AddTool(s, t, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
+		out, err := fn(ctx, in)
+		if err != nil {
+			var zero Out
+			return nil, zero, m.toolError(t.Name, err)
+		}
+		return nil, out, nil
+	})
+}
+
+// recursiveSchema infers the schema of T, where every []R refers to the $defs entry name for R.
+func recursiveSchema[T, R any](name string) *jsonschema.Schema {
+	opts := &jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonschema.Schema{
+		reflect.TypeFor[[]R](): {Type: "array", Items: &jsonschema.Schema{Ref: "#/$defs/" + name}},
+	}}
+	def, err := jsonschema.For[R](opts)
+	if err != nil {
+		panic(err)
+	}
+	s, err := jsonschema.For[T](opts)
+	if err != nil {
+		panic(err)
+	}
+	s.Defs = map[string]*jsonschema.Schema{name: def}
+	return s
+}
+
+// toolError renders a store error as "<code>: <message>"; anything else is hidden.
+func (m *mcpTools) toolError(name string, err error) error {
+	if e, ok := errors.AsType[*store.Error](err); ok {
+		return fmt.Errorf("%s: %s", e.Code, e.Message)
+	}
+	m.logger.Error().Err(err).Str("tool", name).Msg("tool failed")
+	return errors.New("internal: internal error")
+}
+
+func agentActor(name string) (store.Actor, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || utf8.RuneCountInString(name) > store.MaxAgentName {
+		return store.Actor{}, invalid(fmt.Sprintf("agent must be 1..%d characters", store.MaxAgentName))
+	}
+	return store.Actor{Kind: "agent", Name: name}, nil
+}
+
+func optional(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+type repoRegisterIn struct {
+	Agent string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
+	Name  string `json:"name" jsonschema:"repository display name"`
+	Hash  string `json:"hash,omitempty" jsonschema:"8 uppercase hex digits; generated when empty"`
+}
+
+type repoSyncIn struct {
+	Agent     string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
+	RulesYAML string `json:"rules_yaml" jsonschema:"full text of the repository's .cardout.yaml (at most 64 KiB)"`
+}
+
+type repoSyncOut struct {
+	Repo  store.Repo  `json:"repo"`
+	Rules store.Rules `json:"rules"`
+}
+
+type repoIn struct {
+	Repo string `json:"repo" jsonschema:"repository hash"`
+}
+
+type cardListIn struct {
+	Repo   string   `json:"repo" jsonschema:"repository hash"`
+	Status []string `json:"status,omitempty" jsonschema:"keep only these statuses"`
+	Type   []string `json:"type,omitempty" jsonschema:"keep only these card types"`
+	Parent string   `json:"parent,omitempty" jsonschema:"keep only direct children of this card key"`
+}
+
+// listedCard is a card without its activity log.
+type listedCard struct {
+	store.Card
+	Activity []store.Event `json:"activity,omitempty"`
+}
+
+type cardListOut struct {
+	Cards []listedCard `json:"cards"`
+}
+
+type keyIn struct {
+	Key string `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7"`
+}
+
+type agentKeyIn struct {
+	Agent string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
+	Key   string `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7"`
+}
+
+type agentKeyTextIn struct {
+	Agent string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
+	Key   string `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7"`
+	Text  string `json:"text" jsonschema:"comment recorded on the card"`
+}
+
+type cardReleaseIn struct {
+	Agent string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
+	Key   string `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7"`
+	Text  string `json:"text,omitempty" jsonschema:"optional comment recorded on the card"`
+}
+
+type cardStatusIn struct {
+	Agent string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
+	Key   string `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7"`
+	To    string `json:"to" jsonschema:"next status: planning, processing or verifying"`
+	Text  string `json:"text" jsonschema:"comment explaining the move"`
+}
+
+type cardFileIn struct {
+	Agent   string   `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
+	Repo    string   `json:"repo" jsonschema:"repository hash"`
+	Type    string   `json:"type" jsonschema:"epic, story, task or bug"`
+	Subject string   `json:"subject" jsonschema:"one-line title"`
+	Summary string   `json:"summary,omitempty" jsonschema:"longer description"`
+	AC      []string `json:"ac,omitempty" jsonschema:"acceptance criteria, one per item"`
+	Parent  string   `json:"parent,omitempty" jsonschema:"parent card key"`
+}
+
+type treeIn struct {
+	Type     string   `json:"type" jsonschema:"epic, story, task or bug"`
+	Subject  string   `json:"subject" jsonschema:"one-line title"`
+	Summary  string   `json:"summary,omitempty" jsonschema:"longer description"`
+	AC       []string `json:"ac,omitempty" jsonschema:"acceptance criteria, one per item"`
+	Children []treeIn `json:"children,omitempty" jsonschema:"child cards, filed in order"`
+}
+
+func (t treeIn) store() store.NewTree {
+	n := store.NewTree{Type: t.Type, Subject: t.Subject, Summary: t.Summary, AC: t.AC}
+	for _, c := range t.Children {
+		n.Children = append(n.Children, c.store())
+	}
+	return n
+}
+
+type cardFileTreeIn struct {
+	Agent  string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
+	Repo   string `json:"repo" jsonschema:"repository hash"`
+	Parent string `json:"parent,omitempty" jsonschema:"card key the root is filed under"`
+	Root   treeIn `json:"root" jsonschema:"the card tree to file"`
+}
+
+type mergeDueOut struct {
+	Due  []store.Card `json:"due"`
+	Open []string     `json:"open"`
+}
+
+type mergeReportIn struct {
+	Agent   string   `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
+	Repo    string   `json:"repo" jsonschema:"repository hash"`
+	Landed  []string `json:"landed" jsonschema:"card keys whose trailer reached the default branch"`
+	Checked []string `json:"checked" jsonschema:"due card keys you checked that have not landed"`
+}
+
+// holderTool registers a tool that takes agent, key and text and calls a holder method.
+func holderTool(s *mcp.Server, m *mcpTools, name, desc string, fn func(context.Context, string, string, store.Actor) (store.Card, error)) {
+	addTool(s, m, name, desc, func(ctx context.Context, in agentKeyTextIn) (store.Card, error) {
+		by, err := agentActor(in.Agent)
+		if err != nil {
+			return store.Card{}, err
+		}
+		return fn(ctx, in.Key, in.Text, by)
+	})
+}
+
+func (m *mcpTools) register(s *mcp.Server) {
+	st := m.st
+
+	addTool(s, m, "repo_register", "Register a repository on the board; pass hash to reuse an existing .cardout.yaml hash.",
+		func(ctx context.Context, in repoRegisterIn) (store.Repo, error) {
+			if _, err := agentActor(in.Agent); err != nil {
+				return store.Repo{}, err
+			}
+			return st.CreateRepo(ctx, store.NewRepo{Hash: in.Hash, Name: in.Name})
+		})
+	addTool(s, m, "repo_sync", "Send the repository's .cardout.yaml so the board uses its rules; do this before working.",
+		func(ctx context.Context, in repoSyncIn) (repoSyncOut, error) {
+			by, err := agentActor(in.Agent)
+			if err != nil {
+				return repoSyncOut{}, err
+			}
+			repo, rules, err := st.SyncRules(ctx, []byte(in.RulesYAML), by)
+			return repoSyncOut{Repo: repo, Rules: rules}, err
+		})
+	addTool(s, m, "repo_rules", "Read the rules the board applies to a repository.",
+		func(ctx context.Context, in repoIn) (store.Rules, error) {
+			return st.GetRules(ctx, in.Repo)
+		})
+
+	addTool(s, m, "card_list", "List a repository's cards in rank order; filter by status, type or parent.",
+		func(ctx context.Context, in cardListIn) (cardListOut, error) {
+			cards, err := st.ListCards(ctx, store.CardFilter{Repo: in.Repo, Status: in.Status, Type: in.Type})
+			if err != nil {
+				return cardListOut{}, err
+			}
+			out := cardListOut{Cards: []listedCard{}}
+			for _, c := range cards {
+				if in.Parent != "" && (c.Parent == nil || *c.Parent != in.Parent) {
+					continue
+				}
+				out.Cards = append(out.Cards, listedCard{Card: c})
+			}
+			return out, nil
+		})
+	addTool(s, m, "card_get", "Read one card with its activity log.",
+		func(ctx context.Context, in keyIn) (store.Card, error) {
+			return st.GetCard(ctx, in.Key)
+		})
+	nodeSchema := recursiveSchema[store.Node, store.Node]("node")
+	addSchemaTool(s, m, &mcp.Tool{Name: "card_tree", Description: "Read a card and all of its descendants.", OutputSchema: nodeSchema},
+		func(ctx context.Context, in keyIn) (store.Node, error) {
+			return st.Tree(ctx, in.Key)
+		})
+
+	addTool(s, m, "card_file", "File one new card at the bottom of the repository's backlog.",
+		func(ctx context.Context, in cardFileIn) (store.Card, error) {
+			by, err := agentActor(in.Agent)
+			if err != nil {
+				return store.Card{}, err
+			}
+			return st.CreateCard(ctx, store.NewCard{
+				Repo: in.Repo, Type: in.Type, Subject: in.Subject, Summary: in.Summary,
+				AC: in.AC, Parent: optional(in.Parent), Place: "bottom",
+			}, by)
+		})
+	addSchemaTool(s, m, &mcp.Tool{
+		Name:         "card_file_tree",
+		Description:  "File a whole card tree (e.g. an epic with stories and tasks) in one step.",
+		InputSchema:  recursiveSchema[cardFileTreeIn, treeIn]("tree"),
+		OutputSchema: nodeSchema,
+	},
+		func(ctx context.Context, in cardFileTreeIn) (store.Node, error) {
+			by, err := agentActor(in.Agent)
+			if err != nil {
+				return store.Node{}, err
+			}
+			return st.CreateTree(ctx, in.Repo, optional(in.Parent), in.Root.store(), by)
+		})
+
+	addTool(s, m, "card_pick", "Pick a task or bug to work on; check the returned status, it may come back blocked.",
+		func(ctx context.Context, in agentKeyIn) (store.Card, error) {
+			by, err := agentActor(in.Agent)
+			if err != nil {
+				return store.Card{}, err
+			}
+			return st.PickCard(ctx, in.Key, by)
+		})
+	addTool(s, m, "card_release", "Holder only. Give a card back without changing its status.",
+		func(ctx context.Context, in cardReleaseIn) (store.Card, error) {
+			by, err := agentActor(in.Agent)
+			if err != nil {
+				return store.Card{}, err
+			}
+			return st.ReleaseCard(ctx, in.Key, in.Text, by)
+		})
+	addTool(s, m, "card_renew", "Holder only. Extend your lease on a card you are still working on.",
+		func(ctx context.Context, in agentKeyIn) (store.Card, error) {
+			by, err := agentActor(in.Agent)
+			if err != nil {
+				return store.Card{}, err
+			}
+			return st.RenewCard(ctx, in.Key, by)
+		})
+	addTool(s, m, "card_status", "Holder only. Move a card you hold to its next status, with a comment.",
+		func(ctx context.Context, in cardStatusIn) (store.Card, error) {
+			by, err := agentActor(in.Agent)
+			if err != nil {
+				return store.Card{}, err
+			}
+			return st.SetStatus(ctx, in.Key, in.To, in.Text, by)
+		})
+	holderTool(s, m, "card_comment", "Holder only. Add a comment to a card you hold.", st.Comment)
+	holderTool(s, m, "card_fail", "Holder only. Record a failed verification and send the card back to processing.", st.FailVerify)
+	holderTool(s, m, "card_pass", "Holder only. Record a passed verification; the card then waits for its merge check.", st.PassCard)
+	holderTool(s, m, "card_block", "Holder only. Block a card you cannot finish, saying why, and drop it.", st.BlockCard)
+	holderTool(s, m, "card_close", "Holder only. Close a card that will not be done, saying why.", st.CloseCard)
+
+	addTool(s, m, "merge_due", "List passed cards due for a merge check and the open card keys to scan trailers for.",
+		func(ctx context.Context, in repoIn) (mergeDueOut, error) {
+			due, open, err := st.MergeDue(ctx, in.Repo)
+			if err != nil {
+				return mergeDueOut{}, err
+			}
+			if due == nil {
+				due = []store.Card{}
+			}
+			if open == nil {
+				open = []string{}
+			}
+			return mergeDueOut{Due: due, Open: open}, nil
+		})
+	addTool(s, m, "merge_report", "Report which cards landed on the default branch and which due cards you checked.",
+		func(ctx context.Context, in mergeReportIn) (store.MergeResult, error) {
+			by, err := agentActor(in.Agent)
+			if err != nil {
+				return store.MergeResult{}, err
+			}
+			return st.MergeReport(ctx, in.Repo, in.Landed, in.Checked, by)
+		})
+}

@@ -50,6 +50,25 @@ CO-3F9A1B2C-1   Epic   Offline mode
 
 正因為有這棵樹，agent 才能處理一整個目標：讓它專注於 `CO-3F9A1B2C-1`，它就會處理底下的每一張 card。
 
+## Epic 與 story 的狀態
+
+只有 task 與 bug 會被直接處理。Epic 或 story 的狀態來自它的子 card，每次讀取 card 時重新計算：
+
+| 子 card                                          | Epic 或 story 顯示為 |
+| ------------------------------------------------ | -------------------- |
+| 還沒有                                           | `initial`            |
+| 全部是 `initial`                                 | `initial`            |
+| 有子 card 已越過 `initial`，但尚未全部結束       | `processing`         |
+| 全部是 `merged` 或 `closed`，且至少一張 `merged` | `merged`             |
+| 全部是 `closed`                                  | `closed`             |
+
+本身是 story 的子 card 以它自己推導出的狀態計算，因此 epic 跟隨它的 story，story 則跟隨它的 task 與 bug。
+狀態由推導而來的 card，在 API 中會顯示 `"derived": true`。
+
+Epic 或 story 不能被認領，因此永遠沒有持有者，也不會有 agent 移動它的狀態：認領它會得到 `forbidden`。
+它仍可在同層 card 之間調整順序，人類也仍可關閉不再需要的 epic 或 story。
+已關閉的 epic 或 story 無論子 card 如何都維持 `closed`，也不能再在它底下建立新的 card。
+
 ## 欄位
 
 | 欄位                    | 內容                         | 寫得好的標準                       |
