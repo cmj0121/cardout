@@ -29,12 +29,19 @@ const VERBS = {
   close: "closed the card",
   edit: "edited the card",
   link: "linked the card",
+  merge: "ran the merge check",
+  block: "blocked the card",
 };
 
+// The server's own writes (the merge check) carry kind "system".
+export const actorName = (actor) =>
+  actor.kind === "system" ? "CardOut" : actor.name;
+
 export function activityHeading(a) {
+  const who = actorName(a.actor);
   if (a.kind === "status" && a.from && a.to)
-    return `${a.actor.name} moved it from ${LABELS[a.from].toLowerCase()} to ${LABELS[a.to].toLowerCase()}`;
-  return `${a.actor.name} ${VERBS[a.kind] ?? "changed the card"}`;
+    return `${who} moved it from ${LABELS[a.from].toLowerCase()} to ${LABELS[a.to].toLowerCase()}`;
+  return `${who} ${VERBS[a.kind] ?? "changed the card"}`;
 }
 
 // Only http(s) links with a host become hrefs. Like Go's url.Parse (the
@@ -214,7 +221,7 @@ function actionForm({
   return { form, submit };
 }
 
-function when(at) {
+export function when(at) {
   return h(
     "time",
     { datetime: at },
@@ -324,7 +331,7 @@ function branch(children) {
   );
 }
 
-function activity(card) {
+export function activity(card) {
   return h(
     "ol",
     { class: "activity" },
@@ -337,7 +344,17 @@ function activity(card) {
           h(
             "p",
             { class: "event-head" },
-            h("span", {}, activityHeading(a)),
+            h(
+              "span",
+              {},
+              a.actor.kind === "system" &&
+                h(
+                  "span",
+                  { class: "event-avatar", "aria-hidden": "true" },
+                  icon("gear"),
+                ),
+              activityHeading(a),
+            ),
             when(a.at),
           ),
           a.text && h("p", { class: "event-text" }, a.text),

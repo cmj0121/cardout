@@ -108,8 +108,22 @@ export function createApi({
   return {
     listRepos: () => read("/repos"),
 
-    createRepo: ({ name, hash } = {}) =>
-      write("POST", "/repos", hash ? { name, hash } : { name }, () => [REPOS]),
+    // The token goes out once and never comes back: a repo carries only hasToken.
+    createRepo: ({ url, name, token } = {}) =>
+      write(
+        "POST",
+        "/repos",
+        { url, ...(name ? { name } : {}), ...(token ? { token } : {}) },
+        () => [REPOS],
+      ),
+
+    // patch: { url?, name?, token?: string | null }; token null removes it.
+    updateRepo: (hash, patch) =>
+      write("PATCH", repoPath(hash), patch, () => [REPOS]),
+
+    // Re-reads .cardout.yaml now; a read failure still answers with the repo.
+    refreshRepo: (hash) =>
+      write("POST", `${repoPath(hash)}/refresh`, undefined, () => [REPOS]),
 
     listCards({ repo, status, type } = {}) {
       const q = new URLSearchParams();

@@ -3,7 +3,7 @@ import { enableReorder } from "../dnd.js";
 import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../model.js";
 import { canClose } from "../rules.js";
 import { openCreate, sentence } from "./create.js";
-import { repoForm } from "./repo-form.js";
+import { needsAttention, readBadge, repoForm } from "./repo-form.js";
 
 export const LABELS = {
   initial: "Initial",
@@ -532,7 +532,7 @@ export function noRepos({ api, toast, go }) {
     h(
       "p",
       { class: "repo-empty-text" },
-      "Register a repository to open its board. Agents file cards into it over MCP.",
+      "Register a repository by its git URL to open its board. Agents file cards into it over MCP.",
     ),
     repoForm({
       api,
@@ -613,6 +613,7 @@ export function render(root, ctx) {
       root.append(noRepos(ctx));
       return;
     }
+    const current = repos.find((r) => r.hash === f.repo);
 
     const create = () =>
       openCreate(
@@ -669,6 +670,7 @@ export function render(root, ctx) {
             },
             icon("gear"),
           ),
+          needsAttention(current) && readBadge(current, settingsHash(f.repo)),
         ),
         chips(
           "Types",

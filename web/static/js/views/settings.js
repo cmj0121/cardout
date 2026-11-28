@@ -12,7 +12,9 @@ import {
   toggleFilter,
   typeMark,
 } from "./board.js";
-import { repoForm } from "./repo-form.js";
+import { safeHref, when } from "./card.js";
+import { sentence } from "./create.js";
+import { readBadge, repoForm, sourceForm, tokenForm } from "./repo-form.js";
 
 export const SETUP_STATUSES = [...BOARD_STATUSES, ...SIDE_STATUSES];
 
@@ -237,7 +239,34 @@ function verifyList(commands) {
   );
 }
 
-export function rulesSection(rules, hash) {
+const YAML = () => h("code", {}, ".cardout.yaml");
+
+// Shown when the last read .cardout.yaml does not carry this server's hash;
+// null when it does, or when the file was not read.
+export function hashNote(repo) {
+  if (repo.readStatus !== "ok" || repo.rulesHash === repo.hash) return null;
+  const next = h("code", {}, `repo.hash: ${repo.hash}`);
+  return h(
+    "p",
+    { class: "setup-note hash-note" },
+    YAML(),
+    repo.rulesHash
+      ? [" still has ", h("code", {}, `repo.hash: ${repo.rulesHash}`), ". "]
+      : " has no repo.hash yet. ",
+    "The agent writes ",
+    next,
+    " to it on its next work branch; cards already use ",
+    h("code", {}, `CO-${repo.hash}`),
+    ".",
+  );
+}
+
+const lastRead = (repo) =>
+  repo.lastReadAt ? ["Last read ", when(repo.lastReadAt)] : "Not read yet";
+
+// repo and onRefresh are given for a repo the server can read itself (it has a URL).
+export function rulesSection(rules, hash, { repo, onRefresh } = {}) {
+  const remote = Boolean(repo?.url);
   return section(
     "setup-rules",
     "Rules",
@@ -245,9 +274,27 @@ export function rulesSection(rules, hash) {
       "p",
       { class: "setup-text" },
       "Rules come from ",
-      h("code", {}, ".cardout.yaml"),
-      " on the default branch; the agent syncs them on each run.",
+      YAML(),
+      remote
+        ? " on the default branch. The server reads it on register, on each merge check, and when you refresh."
+        : " on the default branch; the agent syncs them on each run.",
     ),
+    remote &&
+      h(
+        "div",
+        { class: "setup-actions rules-refresh" },
+        h(
+          "button",
+          {
+            type: "button",
+            class: "button",
+            onClick: (e) => onRefresh(e.currentTarget),
+          },
+          "Refresh rules",
+        ),
+        h("span", { class: "setup-hint" }, lastRead(repo)),
+      ),
+    remote && hashNote(repo),
     rules
       ? h(
           "dl",
@@ -286,7 +333,7 @@ export function registerSection({ api, toast, go }) {
     h(
       "p",
       { class: "setup-text" },
-      "Add another repository to this server. Its setup opens once it is registered.",
+      "Add another repository to this server by its git URL. Its setup opens once it is registered.",
     ),
     repoForm({
       api,
@@ -294,6 +341,125 @@ export function registerSection({ api, toast, go }) {
       onCreated: (repo) => go(settingsHash(repo.hash)),
     }),
   );
+}
+
+// Where the server reads the repo from. forms: the repo's { source, token }
+// forms, built once by the caller so a redraw keeps what is typed in them.
+export function sourceSection(repo, { api, toast, forms }) {
+  if (repo.readStatus === "no_url")
+    return section(
+      "setup-source",
+      "Add repository URL",
+      h(
+        "p",
+        { class: "setup-text" },
+        "This repository was registered without its git URL, so the server cannot read its ",
+        YAML(),
+        " or check merges itself. Add the URL it is hosted at.",
+      ),
+      forms.source,
+    );
+  const href = safeHref(repo.url);
+  const github = href !== null && new URL(href).hostname === "github.com";
+  return section(
+    "setup-source",
+    "Source",
+    h(
+      "dl",
+      { class: "fields setup-fields" },
+      field(
+        "URL",
+        href
+          ? h("a", { href, target: "_blank", rel: "noopener" }, repo.url)
+          : h("code", {}, repo.url),
+      ),
+      field(
+        "Default branch",
+        repo.defaultBranch ? h("code", {}, repo.defaultBranch) : "Not read yet",
+      ),
+      field(
+        "Read status",
+        h(
+          "span",
+          { class: "read-line" },
+          readBadge(repo),
+          repo.lastReadAt && when(repo.lastReadAt),
+        ),
+      ),
+      github &&
+        field(
+          "Access token",
+          tokenLine(repo, { api, toast, form: forms.token }),
+        ),
+    ),
+    repo.readStatus === "unreadable" &&
+      h(
+        "p",
+        { class: "read-error", role: "status" },
+        readError(repo),
+        ". Rules and merge checks stay on the last good read until it can.",
+      ),
+    github && forms.token,
+  );
+}
+
+// The last read error as a sentence without its final period.
+export const readError = (repo) =>
+  sentence(
+    repo.lastReadError ?? "the server could not read the repository",
+  ).replace(/\.$/, "");
+
+const smallButton = (text, onClick, cls = "button") =>
+  h("button", { type: "button", class: cls, onClick }, text);
+
+// The token as set or not set, never its value. Remove asks once, in place.
+function tokenLine(repo, { api, toast, form }) {
+  const line = h("span", { class: "token-line" });
+  const show = (...nodes) => line.replaceChildren(...nodes.filter(Boolean));
+  const open = () => {
+    form.removeAttribute("hidden");
+    form.querySelector?.("input")?.focus();
+  };
+  // Returns the Remove button, where focus goes back after "Keep it".
+  const idle = () => {
+    const remove = repo.hasToken && smallButton("Remove", ask);
+    show(
+      h("span", {}, repo.hasToken ? "Set" : "Not set"),
+      smallButton(repo.hasToken ? "Replace" : "Add token", open),
+      remove,
+    );
+    return remove;
+  };
+  function ask() {
+    const keep = smallButton("Keep it", () => idle().focus());
+    const remove = smallButton(
+      "Remove token",
+      async () => {
+        remove.disabled = true;
+        keep.disabled = true;
+        try {
+          await api.updateRepo(repo.hash, { token: null });
+          toast("Removed the access token");
+        } catch (err) {
+          toast(sentence(err.message), "error");
+          idle();
+        }
+      },
+      "button button-danger",
+    );
+    show(
+      h(
+        "span",
+        { class: "token-confirm" },
+        "Remove the token? A private repository becomes unreadable.",
+      ),
+      remove,
+      keep,
+    );
+    keep.focus();
+  }
+  idle();
+  return line;
 }
 
 function section(id, title, ...body) {
@@ -373,6 +539,36 @@ export function render(
   let focus = null;
   // Built once: redraws re-attach it, so typed values and errors survive.
   const register = registerSection({ api, toast, go });
+  // One pair per repo, rebuilt when its URL or token state changes, so a
+  // saved token gets a fresh, closed form.
+  const forms = new Map();
+  const formsFor = (repo) => {
+    const kept = forms.get(repo.hash);
+    if (kept?.url === repo.url && kept.hasToken === repo.hasToken) return kept;
+    const made = {
+      url: repo.url,
+      hasToken: repo.hasToken,
+      source: sourceForm({ api, toast, repo }),
+      token: tokenForm({ api, toast, repo }),
+    };
+    forms.set(repo.hash, made);
+    return made;
+  };
+
+  async function refresh(hash, button) {
+    button.disabled = true;
+    button.textContent = "Refreshing";
+    try {
+      const repo = await api.refreshRepo(hash);
+      if (repo.readStatus === "unreadable") toast(readError(repo), "error");
+      else toast("Refreshed rules");
+    } catch (err) {
+      toast(sentence(err.message), "error");
+    } finally {
+      button.disabled = false;
+      button.textContent = "Refresh rules";
+    }
+  }
 
   async function draw() {
     const t = ++turn;
@@ -432,7 +628,11 @@ export function render(
         { class: "page setup-page" },
         h("h1", { class: "page-title" }, "Repo setup"),
         details(repo, statusRows(counts)),
-        rulesSection(rules, hash),
+        sourceSection(repo, { api, toast, forms: formsFor(repo) }),
+        rulesSection(rules, hash, {
+          repo,
+          onRefresh: (button) => refresh(hash, button),
+        }),
         section(
           "setup-export",
           "Export cards",
