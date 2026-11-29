@@ -4,7 +4,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/goccy/go-yaml"
@@ -99,8 +98,8 @@ func ParseRules(text []byte) (yamlHash, name string, r Rules, err error) {
 	r = DefaultRules()
 	if f.Git != nil {
 		if v := f.Git.DefaultBranch; v != nil {
-			if *v == "" || strings.ContainsFunc(*v, unicode.IsSpace) {
-				return "", "", Rules{}, fail(Invalid, "git.default_branch must be non-empty without whitespace")
+			if !validBranch(*v) {
+				return "", "", Rules{}, fail(Invalid, "git.default_branch must be a safe branch name of [A-Za-z0-9._/-]")
 			}
 			if err := maxRunes(*v, "git.default_branch", 200); err != nil {
 				return "", "", Rules{}, err

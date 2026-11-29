@@ -1099,13 +1099,20 @@ func (s *SQL) checkParent(ctx context.Context, q querier, c Card, parent string)
 
 var branchPattern = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 
+// validBranch reports whether b is a git branch name safe to pass to git: no option, refspec or shell syntax.
+// It mirrors gitsrc's validBranch, which store does not import.
+func validBranch(b string) bool {
+	return branchPattern.MatchString(b) && !strings.HasPrefix(b, "-") && !strings.Contains(b, "..") &&
+		!strings.HasSuffix(b, ".lock") && !strings.HasSuffix(b, "/") && !strings.HasPrefix(b, "/")
+}
+
 // checkBranch trims a git branch name and rejects one that is empty, too long or unsafe.
 func checkBranch(branch string) (string, error) {
 	b, err := requireText(branch, "branch", MaxBranch)
 	if err != nil {
 		return "", err
 	}
-	if !branchPattern.MatchString(b) || strings.HasPrefix(b, "-") || strings.Contains(b, "..") {
+	if !validBranch(b) {
 		return "", fail(Invalid, "bad branch %s", b)
 	}
 	return b, nil

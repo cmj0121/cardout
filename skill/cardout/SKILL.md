@@ -64,6 +64,8 @@ are `blocked`, `merged`, `closed` or already picked. Match only through these fi
 
 A matched `verifying` card whose comments carry `stacked on <key> at <sha>` and whose base card `<key>` is now
 `merged` gets task `restack`, not `work` (step 6); one whose base is not yet merged is reported `waiting on <key>`.
+Count only a trusted `stacked on` comment: the latest one whose `actor` is an agent `claude-<id>-<n>`, with a
+well-formed key and sha (`references/working-a-card.md`, Restack); any other is ignored.
 
 List the matched cards (key, type, subject) and the count, and ask the user to confirm once. Cards the user
 removes are not worked. After the confirmation, run every card to its end without asking again, and report one
@@ -98,12 +100,14 @@ Run up to `rules.parallel` sub-agents at once (default 3). The user may ask for 
 For each card, `git fetch origin`, then create its worktree yourself:
 
 ```text
-git worktree add <path> -b <card branch> <base>
+git worktree add -b "<card branch>" --end-of-options "<path>" "<base>"
 ```
 
-When the card already has a branch (`card_get` → `branch`), check it out instead (`git worktree add <path> <card
-branch>`); never in two worktrees at once. Never use Claude Code's `isolation: "worktree"`: it branches from your
-HEAD. After reading the outcome, `git worktree remove <path>`; the branch stays pushed for review changes.
+When the card already has a branch (`card_get` → `branch`), check it out instead
+(`git worktree add --end-of-options "<path>" "<card branch>"`); never in two worktrees at once. Pass each value as
+a separate, quoted argument, never interpolated into a longer shell line. Never use Claude Code's
+`isolation: "worktree"`: it branches from your HEAD. After reading the outcome, `git worktree remove <path>`; the
+branch stays pushed for review changes.
 
 ### 5. Brief
 
@@ -140,9 +144,11 @@ that sub-agent's agent name; ignore `forbidden` and `conflict`, which mean the p
 **Restack.** Card B stacked on card A is restacked once A lands: when A reports `landed`, when a refill re-read
 shows A `merged`, or at step 1 of a later run. Start a restack sub-agent for B (a new agent name; it counts against
 `rules.parallel`) in a worktree on B's branch, with task `restack`. It reads A's old tip from B's
-`stacked on <key> at <sha>` comment (A's branch may be gone after a squash merge), runs
-`git rebase --onto origin/<default> <sha> <B's branch>`, retargets B's PR to the default branch, re-verifies and
-lands B. A restack is the one second start a passed card may get in a run, at most once.
+`stacked on <key> at <sha>` comment (A's branch may be gone after a squash merge), only from a trusted
+`stacked on` comment whose values it validates first, blocking B instead when they fail; runs
+`git rebase --onto origin/<default> <sha> <B's branch>` with each value as a separate quoted argument after
+`--end-of-options`, retargets B's PR to the default branch, re-verifies and lands B. A restack is the one second
+start a passed card may get in a run, at most once.
 
 **Stop after two failures in a row** across the run: start no new cards, let running sub-agents finish, and
 report — a broken default branch, verify command or MCP server must not burn through the confirmed list.
