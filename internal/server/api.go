@@ -328,6 +328,7 @@ func (a *api) listCards(c *gin.Context) {
 		Repo:   c.Param("hash"),
 		Status: c.QueryArray("status"),
 		Type:   c.QueryArray("type"),
+		Query:  c.Query("q"),
 	})
 	respond(a, c, http.StatusOK, cards, err)
 }
