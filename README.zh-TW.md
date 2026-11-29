@@ -162,8 +162,8 @@ CardOut 以 standalone（單機）模式執行：在你自己的電腦上，資�
 
 ## 從原始碼建置
 
-`cardout` CLI 仍在早期階段：目前會印出版本、提供以 SQLite 儲存的 card API、透過 MCP 提供 agent 工具與可安裝的 skill，
-並以同一批 card 提供網頁看板。
+`cardout` CLI 仍在早期階段：目前會印出版本、提供以 SQLite 或 PostgreSQL 儲存的 card API、
+透過 MCP 提供 agent 工具與可安裝的 skill，並以同一批 card 提供網頁看板。
 
 ```sh
 make build              # 建置 bin/cardout
@@ -186,25 +186,46 @@ echo "CARDOUT_SECRET=$(openssl rand -hex 32)" > .env
 
 沒有設定時伺服器仍能執行，但無法儲存任何 token。請見[模式](docs/modes.zh-TW.md#憑證)。
 
-`--public-url` 會開啟公開模式：伺服器可監聽任何位址，但其他電腦只能存取 `/robots.txt`、`/sitemap.xml`、
-`/sitemap.txt` 與 `/r/<HASH>`，也就是 `.cardout.yaml` 設定 `seo.visibility: public` 的儲存庫的入口頁面。
+`--public-url` 會開啟公開模式：伺服器可監聽任何位址，但其他電腦只能存取 `/healthz`、`/readyz`、`/robots.txt`、
+`/sitemap.xml`、`/sitemap.txt` 與 `/r/<HASH>`，也就是 `.cardout.yaml` 設定 `seo.visibility: public` 的儲存庫的入口頁面。
 伺服器沒有內建 TLS，前方的 proxy 必須把 `Host` 設為公開 host，並加上 `X-Forwarded-For` 等轉送 header。
 使用前請先閱讀[模式](docs/modes.zh-TW.md#公開模式)。
 
 `GET /api/version` 以 JSON 回傳建置資訊，例如 `{"commit":"<commit>","name":"cardout","version":"0.1.0"}`。
 
+兩個 probe 以 `GET` 與 `HEAD` 回應 load balancer 或 orchestrator：
+
+| Probe      | 回應                                                                                 |
+| ---------- | ------------------------------------------------------------------------------------ |
+| `/healthz` | 行程仍在服務時回應 `200 {"status":"ok"}`；從不存取資料庫。                           |
+| `/readyz`  | `200 {"status":"ready","checks":{"db":"ok"}}`；未就緒時回應 `503` 與 `"db":"fail"`。 |
+
+`/readyz` 等待資料庫至多 2 秒；失敗原因寫入日誌，不放在回應中。請見[模式](docs/modes.zh-TW.md#probe)。
+
 `make run` 不需建置即可執行 `cardout serve`；`make test` 會執行 pre-commit、`gofmt`、`go vet`、`go test`
-與網頁介面測試（`node --test`，需 Node 22.7 以上）；
-`make clean` 會移除 `bin/`。直接 `go build` 不會注入版本資訊，因此會顯示 `dev (unknown)`。
+與網頁介面測試（`node --test`，需 Node 22.7 以上）；`make test-pg` 會另外以 `CARDOUT_TEST_PG_DSN` 指定的
+PostgreSQL 資料庫執行 Go 測試；`make clean` 會移除 `bin/`。直接 `go build` 不會注入版本資訊，因此會顯示 `dev (unknown)`。
 
 ### Card API
 
-`cardout serve` 將儲存庫與 card 存放在 SQLite 檔案中，預設為目前目錄下的 `cardout.db`。
-檔案會在首次啟動時建立；可用 `--db` 指定其他檔案：
+`cardout serve` 將儲存庫與 card 存放在 SQLite 檔案中，預設為目前目錄下的 `cardout.db`，於首次啟動時建立。
+可用兩個變數改用其他資料庫，從環境變數或 `.env` 讀取（見 `.env.example`）：
+
+| 變數                | 值                                                                        |
+| ------------------- | ------------------------------------------------------------------------- |
+| `CARDOUT_DB_DRIVER` | `sqlite`（預設）或 `postgres`。其他值會讓伺服器在啟動時停止。             |
+| `CARDOUT_DB_DSN`    | `sqlite` 時為資料庫檔案（預設 `cardout.db`）；`postgres` 時必填，為 DSN。 |
 
 ```sh
-bin/cardout serve --db cards.db
+CARDOUT_DB_DSN=cards.db bin/cardout serve
+CARDOUT_DB_DRIVER=postgres CARDOUT_DB_DSN='postgres://cardout:change-me@localhost:5432/cardout?sslmode=disable' \
+  bin/cardout serve
 ```
+
+選擇 PostgreSQL 請見[模式](docs/modes.zh-TW.md#儲存)。
+
+`--db` 旗標已移除：`cardout serve --db cards.db` 改為 `CARDOUT_DB_DSN=cards.db cardout serve`，
+或在 `.env` 中寫入 `CARDOUT_DB_DSN=cards.db`。預設檔案 `cardout.db` 不變。
 
 伺服器在 `/api/v1` 底下以 JSON 回應。先以 git URL 註冊儲存庫，再以伺服器產生的 hash 在其中建立並處理 card：
 

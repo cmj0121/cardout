@@ -27,9 +27,11 @@ cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com
 | `/sitemap.xml` | A sitemaps.org `urlset` with one `/r/<HASH>` URL per public repository.                   |
 | `/sitemap.txt` | The same URLs, one per line.                                                              |
 | `/r/<HASH>`    | The public repository's entry page: its name and card counts per status.                  |
+| `/healthz`     | The liveness probe (see [Probes](#probes)).                                               |
+| `/readyz`      | The readiness probe (see [Probes](#probes)).                                              |
 | Anything else  | `404 not found`: the board, `/api/*`, `/mcp` and `/skill/*`.                              |
 
-Only `GET` and `HEAD` of those four paths reach the server from another machine, from any client whose `Host`
+Only `GET` and `HEAD` of those paths reach the server from another machine, from any client whose `Host`
 is the public host, or from any request that carries a forwarding header (`X-Forwarded-For`, `X-Forwarded-Host`,
 `X-Forwarded-Proto`, `Forwarded` or `X-Real-IP`). Local clients that use a loopback `Host` and send none of those
 headers keep full access.
@@ -48,7 +50,7 @@ Rules for `--public-url`:
   server.
 - A TLS terminator or proxy in front, on the same machine or not, must set `Host` to the public host, should reject
   requests for other hosts, and must add a forwarding header such as `X-Forwarded-For` (most do by default).
-  Requests that carry one are limited to the four paths above; the server never trusts the header's value.
+  Requests that carry one are limited to the paths above; the server never trusts the header's value.
 - A `private` repository is kept out of the files and its entry page, but `private` is not access control. The
   API and the agent tools have no sign-in and are safe only because they answer the local machine alone.
 
@@ -100,5 +102,55 @@ The server keeps cards in a database, and you choose which one:
 The choice of storage changes nothing about how CardOut behaves. Cards, statuses, order and activity logs are the
 same in either one, and cards export to CSV from both. Storage is chosen when the server starts.
 
-Today the server uses SQLite: `cardout serve` keeps cards in `cardout.db` in the current directory, or in the
-file you give with `--db`, and creates the file on first start.
+Two variables choose it, read from the environment or from `.env` (`.env.example` shows the format):
+
+| Variable            | Value                                                                                        |
+| ------------------- | -------------------------------------------------------------------------------------------- |
+| `CARDOUT_DB_DRIVER` | `sqlite`, the default, or `postgres`. Any other value stops the server at start.             |
+| `CARDOUT_DB_DSN`    | For `sqlite`, the database file, `cardout.db` by default. For `postgres`, required: its DSN. |
+
+With SQLite, `cardout serve` keeps cards in `cardout.db` in the current directory, or in the file
+`CARDOUT_DB_DSN` names, and creates the file on first start.
+
+To use PostgreSQL, create an empty database and a user that may create tables in it, then point the server at it:
+
+```sh
+CARDOUT_DB_DRIVER=postgres
+CARDOUT_DB_DSN=postgres://cardout:change-me@localhost:5432/cardout?sslmode=disable
+```
+
+- The server creates and upgrades its tables at start. On PostgreSQL the upgrade holds a lock, so servers started
+  together against one database do not race.
+- Like `CARDOUT_SECRET`, the DSN is removed from the server's environment once read, and the log shows it with the
+  password masked. Removing it does not hide a password you exported in the shell that started the server: the
+  operating system still shows the process's starting environment (on Linux, `/proc/<pid>/environ`) to the same
+  user and to root. Put the password in `.env`, or leave it out of the DSN and keep it in a
+  [`PGPASSFILE`](https://www.postgresql.org/docs/current/libpq-pgpass.html), rather than in the shell environment.
+- Connecting gives up after 10 seconds, so an unreachable database stops the server at start instead of hanging.
+  A nonzero `connect_timeout` in the DSN, in seconds, overrides it; `connect_timeout=0` is treated as unset.
+- The server keeps up to 10 connections open, 5 of them idle, and closes one idle for 5 minutes.
+- Writes to one repository take a lock on it, so they happen one at a time, as they do in the SQLite file. Writes to
+  different repositories run in parallel. A write that waits more than 30 seconds for a lock gives up and answers
+  `503` with the error code `busy`; retry it.
+
+Switching storage starts from an empty database: CardOut does not copy cards from SQLite to PostgreSQL, and it does
+not back the database up before it upgrades the tables. Back up with your database's own tools.
+
+Run one version of CardOut per database. A server whose built-in table version differs from the database's
+reports not ready (see [Probes](#probes)), so a rolling upgrade across table versions is not supported: stop the
+old servers, then start the new ones.
+
+## Probes
+
+Two endpoints tell a load balancer or orchestrator how the server is. Both answer `GET` and `HEAD`, and both are
+reachable from other machines in [public mode](#public-mode).
+
+| Probe      | Answers                                                                                       |
+| ---------- | --------------------------------------------------------------------------------------------- |
+| `/healthz` | `200 {"status":"ok"}` while the process serves. It never touches the database.                |
+| `/readyz`  | `200 {"status":"ready","checks":{"db":"ok"}}` when the database answers within 2 seconds.     |
+|            | `503 {"status":"not_ready","checks":{"db":"fail"}}` when it does not, or its version differs. |
+
+Why `/readyz` failed is logged as a warning on the server and never sent in the response. The server checks the
+database at most about once a second: probes arriving together share one check, and a result, ready or not, is
+reused for about a second, so a flood of probes cannot exhaust its database connections.
