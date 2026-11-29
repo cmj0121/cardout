@@ -5,7 +5,7 @@ COMMIT  ?= $(shell git rev-parse --short=8 HEAD 2>/dev/null || echo unknown)
 LDFLAGS := -X github.com/cmj0121/cardout/internal/version.Version=$(VERSION) \
            -X github.com/cmj0121/cardout/internal/version.Commit=$(COMMIT)
 
-.PHONY: all clean test run build upgrade help $(SUBDIR)
+.PHONY: all clean test test-pg run build upgrade help $(SUBDIR)
 
 all: $(SUBDIR) 		# default action
 	@[ -f .git/hooks/pre-commit ] || pre-commit install --install-hooks
@@ -21,6 +21,10 @@ test:				# run test
 	go vet ./...
 	go test ./...
 	node --test web/static/js/
+
+test-pg:			# run the Go tests against PostgreSQL in CARDOUT_TEST_PG_DSN
+	@[ -n "$$CARDOUT_TEST_PG_DSN" ] || { echo "test-pg: set CARDOUT_TEST_PG_DSN, e.g. postgres://postgres@localhost:5432/cardout_test?sslmode=disable" >&2; exit 1; }
+	go test ./...
 
 run:				# run in the local environment
 	go run -ldflags "$(LDFLAGS)" ./cmd/cardout serve

@@ -59,6 +59,7 @@ var codeStatus = map[store.Code]int{
 	store.NotFound:  http.StatusNotFound,
 	store.Forbidden: http.StatusConflict,
 	store.Conflict:  http.StatusConflict,
+	store.Busy:      http.StatusServiceUnavailable,
 }
 
 func (a *api) fail(c *gin.Context, err error) {

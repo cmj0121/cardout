@@ -49,7 +49,7 @@ func hashRand(hashes ...string) io.Reader {
 func testURL(hash string) string { return "https://example.invalid/test/" + strings.ToLower(hash) }
 
 // addRepo creates a repo with a fixed hash and a URL under example.invalid.
-func addRepo(t *testing.T, s *SQLite, hash, name string) Repo {
+func addRepo(t *testing.T, s *SQL, hash, name string) Repo {
 	t.Helper()
 	s.rand = hashRand(hash)
 	r, err := s.CreateRepo(context.Background(), NewRepo{URL: testURL(hash), Name: name})
@@ -81,20 +81,15 @@ func (c *testClock) advance(d time.Duration) {
 	c.tick = c.tick.Add(d)
 }
 
-func open(t *testing.T) *SQLite {
+func open(t *testing.T) *SQL {
 	s, _ := openClock(t)
 	return s
 }
 
-func openClock(t *testing.T) (*SQLite, *testClock) {
+func openClock(t *testing.T) (*SQL, *testClock) {
 	t.Helper()
 	clock := &testClock{tick: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}
-	s, err := OpenSQLite(context.Background(), filepath.Join(t.TempDir(), "cardout.db"), WithClock(clock.now))
-	if err != nil {
-		t.Fatalf("OpenSQLite: %v", err)
-	}
-	t.Cleanup(func() { s.Close() })
-	return s, clock
+	return openStore(t, WithClock(clock.now)), clock
 }
 
 // fixture builds repo A:
@@ -105,13 +100,13 @@ func openClock(t *testing.T) (*SQLite, *testClock) {
 //	└─ 8 task
 //
 // plus repo B with card 1, in rank order A1..A8.
-func fixture(t *testing.T) *SQLite {
+func fixture(t *testing.T) *SQL {
 	t.Helper()
 	s, _ := fixtureClock(t)
 	return s
 }
 
-func fixtureClock(t *testing.T) (*SQLite, *testClock) {
+func fixtureClock(t *testing.T) (*SQL, *testClock) {
 	t.Helper()
 	s, clock := openClock(t)
 	addRepo(t, s, repoA, "cmj/cardout")
@@ -134,7 +129,7 @@ func fixtureClock(t *testing.T) (*SQLite, *testClock) {
 	return s, clock
 }
 
-func mustCreate(t *testing.T, s *SQLite, in NewCard) Card {
+func mustCreate(t *testing.T, s *SQL, in NewCard) Card {
 	t.Helper()
 	c, err := s.CreateCard(context.Background(), in, human)
 	if err != nil {
@@ -143,16 +138,16 @@ func mustCreate(t *testing.T, s *SQLite, in NewCard) Card {
 	return c
 }
 
-func setStatus(t *testing.T, s *SQLite, key, status string) {
+func setStatus(t *testing.T, s *SQL, key, status string) {
 	t.Helper()
-	if _, err := s.db.Exec("UPDATE cards SET status = ? WHERE key = ?", status, key); err != nil {
+	if _, err := s.db.Exec(s.q("UPDATE cards SET status = ? WHERE key = ?"), status, key); err != nil {
 		t.Fatalf("setStatus: %v", err)
 	}
 }
 
-func setPick(t *testing.T, s *SQLite, key string) {
+func setPick(t *testing.T, s *SQL, key string) {
 	t.Helper()
-	if _, err := s.db.Exec("UPDATE cards SET pick_at = 'x', pick_agent = 'claude', lease_at = '2026-12-01T00:00:00.000Z' WHERE key = ?", key); err != nil {
+	if _, err := s.db.Exec(s.q("UPDATE cards SET pick_at = 'x', pick_agent = 'claude', lease_at = '2026-12-01T00:00:00.000Z' WHERE key = ?"), key); err != nil {
 		t.Fatalf("setPick: %v", err)
 	}
 }
@@ -747,15 +742,14 @@ func TestLinkValidation(t *testing.T) {
 	}
 }
 
-func TestReopenKeepsData(t *testing.T) {
+func TestReopenKeepsPragmas(t *testing.T) {
+	sqliteOnly(t)
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "cardout.db")
 	s, err := OpenSQLite(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	addRepo(t, s, repoA, "a")
-	mustCreate(t, s, NewCard{Repo: repoA, Type: "task", Subject: "x"})
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -765,21 +759,18 @@ func TestReopenKeepsData(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer again.Close()
-	card, err := again.GetCard(ctx, ka(1))
-	if err != nil || card.Subject != "x" {
-		t.Fatalf("card = %+v, %v", card, err)
-	}
 	var fk int
-	if err := again.db.QueryRow("PRAGMA foreign_keys").Scan(&fk); err != nil || fk != 1 {
+	if err := again.db.QueryRow(again.q("PRAGMA foreign_keys")).Scan(&fk); err != nil || fk != 1 {
 		t.Fatalf("foreign_keys = %d, %v", fk, err)
 	}
 	var mode string
-	if err := again.db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil || mode != "wal" {
+	if err := again.db.QueryRow(again.q("PRAGMA journal_mode")).Scan(&mode); err != nil || mode != "wal" {
 		t.Fatalf("journal_mode = %s, %v", mode, err)
 	}
 }
 
 func TestOpenEscapesPath(t *testing.T) {
+	sqliteOnly(t)
 	ctx := context.Background()
 	dir := filepath.Join(t.TempDir(), "a?b#c%25d e")
 	if err := os.Mkdir(dir, 0o755); err != nil {
@@ -792,7 +783,7 @@ func TestOpenEscapesPath(t *testing.T) {
 	}
 	addRepo(t, s, repoA, "a")
 	var fk int
-	if err := s.db.QueryRow("PRAGMA foreign_keys").Scan(&fk); err != nil || fk != 1 {
+	if err := s.db.QueryRow(s.q("PRAGMA foreign_keys")).Scan(&fk); err != nil || fk != 1 {
 		t.Fatalf("foreign_keys = %d, %v", fk, err)
 	}
 	if err := s.Close(); err != nil {
@@ -808,6 +799,7 @@ func TestOpenEscapesPath(t *testing.T) {
 }
 
 func TestOpenCreatesPrivateFiles(t *testing.T) {
+	sqliteOnly(t)
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "cardout.db")
 	s, err := OpenSQLite(ctx, path)
@@ -828,6 +820,7 @@ func TestOpenCreatesPrivateFiles(t *testing.T) {
 }
 
 func TestOpenKeepsExistingFileMode(t *testing.T) {
+	sqliteOnly(t)
 	path := filepath.Join(t.TempDir(), "cardout.db")
 	if err := os.WriteFile(path, nil, 0o640); err != nil {
 		t.Fatal(err)
@@ -857,14 +850,38 @@ func TestSchemaVersion(t *testing.T) {
 	}
 }
 
+func TestReady(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	if err := s.Ready(ctx); err != nil {
+		t.Fatalf("Ready = %v, want nil", err)
+	}
+	want, err := s.SchemaVersion(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, "INSERT INTO goose_db_version (version_id, is_applied) VALUES (9999, true)"); err != nil {
+		t.Fatal(err)
+	}
+	err = s.Ready(ctx)
+	if err == nil || !strings.Contains(err.Error(), "9999") || !strings.Contains(err.Error(), fmt.Sprint(want)) {
+		t.Fatalf("Ready after schema drift = %v, want an error naming 9999 and %d", err, want)
+	}
+	s.Close()
+	if err := s.Ready(ctx); err == nil {
+		t.Fatal("Ready on a closed store = nil, want an error")
+	}
+}
+
 func TestMigrationKeepsPickLease(t *testing.T) {
+	sqliteOnly(t)
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "cardout.db")
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fsys, err := fs.Sub(migrations, "migrations")
+	fsys, err := fs.Sub(migrations, "migrations/sqlite")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -913,7 +930,7 @@ func TestTextLimits(t *testing.T) {
 	}
 	type check struct {
 		name string
-		run  func(t *testing.T, s *SQLite, over bool) error
+		run  func(t *testing.T, s *SQL, over bool) error
 	}
 	n := func(over bool, limit int) int {
 		if over {
@@ -922,53 +939,53 @@ func TestTextLimits(t *testing.T) {
 		return limit
 	}
 	checks := []check{
-		{"repo name", func(t *testing.T, s *SQLite, over bool) error {
+		{"repo name", func(t *testing.T, s *SQL, over bool) error {
 			_, err := s.CreateRepo(ctx, NewRepo{URL: testURL("0000000F"), Name: text(n(over, MaxRepoName))})
 			return err
 		}},
-		{"create subject", func(t *testing.T, s *SQLite, over bool) error {
+		{"create subject", func(t *testing.T, s *SQL, over bool) error {
 			_, err := s.CreateCard(ctx, NewCard{Repo: repoA, Type: "task", Subject: text(n(over, MaxSubject))}, human)
 			return err
 		}},
-		{"create summary", func(t *testing.T, s *SQLite, over bool) error {
+		{"create summary", func(t *testing.T, s *SQL, over bool) error {
 			_, err := s.CreateCard(ctx, NewCard{Repo: repoA, Type: "task", Subject: "x", Summary: text(n(over, MaxSummary))}, human)
 			return err
 		}},
-		{"create ac items", func(t *testing.T, s *SQLite, over bool) error {
+		{"create ac items", func(t *testing.T, s *SQL, over bool) error {
 			_, err := s.CreateCard(ctx, NewCard{Repo: repoA, Type: "task", Subject: "x", AC: list(n(over, MaxACItems), 1)}, human)
 			return err
 		}},
-		{"create ac item", func(t *testing.T, s *SQLite, over bool) error {
+		{"create ac item", func(t *testing.T, s *SQL, over bool) error {
 			_, err := s.CreateCard(ctx, NewCard{Repo: repoA, Type: "task", Subject: "x", AC: list(2, n(over, MaxACItem))}, human)
 			return err
 		}},
-		{"patch subject", func(t *testing.T, s *SQLite, over bool) error {
+		{"patch subject", func(t *testing.T, s *SQL, over bool) error {
 			_, err := s.UpdateCard(ctx, ka(3), CardPatch{Subject: new(text(n(over, MaxSubject)))}, human)
 			return err
 		}},
-		{"patch summary", func(t *testing.T, s *SQLite, over bool) error {
+		{"patch summary", func(t *testing.T, s *SQL, over bool) error {
 			_, err := s.UpdateCard(ctx, ka(3), CardPatch{Summary: new(text(n(over, MaxSummary)))}, human)
 			return err
 		}},
-		{"patch ac items", func(t *testing.T, s *SQLite, over bool) error {
+		{"patch ac items", func(t *testing.T, s *SQL, over bool) error {
 			ac := list(n(over, MaxACItems), 1)
 			_, err := s.UpdateCard(ctx, ka(3), CardPatch{AC: &ac}, human)
 			return err
 		}},
-		{"patch ac item", func(t *testing.T, s *SQLite, over bool) error {
+		{"patch ac item", func(t *testing.T, s *SQL, over bool) error {
 			ac := list(2, n(over, MaxACItem))
 			_, err := s.UpdateCard(ctx, ka(3), CardPatch{AC: &ac}, human)
 			return err
 		}},
-		{"comment", func(t *testing.T, s *SQLite, over bool) error {
+		{"comment", func(t *testing.T, s *SQL, over bool) error {
 			_, err := s.Comment(ctx, ka(3), text(n(over, MaxEventText)), human)
 			return err
 		}},
-		{"close", func(t *testing.T, s *SQLite, over bool) error {
+		{"close", func(t *testing.T, s *SQL, over bool) error {
 			_, err := s.CloseCard(ctx, ka(3), text(n(over, MaxEventText)), human)
 			return err
 		}},
-		{"unblock", func(t *testing.T, s *SQLite, over bool) error {
+		{"unblock", func(t *testing.T, s *SQL, over bool) error {
 			setStatus(t, s, ka(3), "blocked")
 			_, err := s.Unblock(ctx, ka(3), "processing", text(n(over, MaxEventText)), human)
 			return err
@@ -994,14 +1011,14 @@ var (
 	agentB = Actor{Kind: "agent", Name: "codex"}
 )
 
-func giveAC(t *testing.T, s *SQLite, key string) {
+func giveAC(t *testing.T, s *SQL, key string) {
 	t.Helper()
 	if _, err := s.UpdateCard(context.Background(), key, CardPatch{AC: &[]string{"works"}}, human); err != nil {
 		t.Fatalf("giveAC: %v", err)
 	}
 }
 
-func mustPick(t *testing.T, s *SQLite, key string, by Actor) Card {
+func mustPick(t *testing.T, s *SQL, key string, by Actor) Card {
 	t.Helper()
 	c, err := s.PickCard(context.Background(), key, by)
 	if err != nil {
@@ -1019,7 +1036,7 @@ func plusMinutes(t *testing.T, at string, m int) string {
 	return ts.Add(time.Duration(m) * time.Minute).Format(timeLayout)
 }
 
-func syncRules(t *testing.T, s *SQLite, yaml string) Rules {
+func syncRules(t *testing.T, s *SQL, yaml string) Rules {
 	t.Helper()
 	repo, _, _, _ := ParseRules([]byte(yaml))
 	if repo == "" {
@@ -1207,7 +1224,7 @@ func TestLeaseExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	var agent sql.NullString
-	if err := s.db.QueryRow("SELECT pick_agent FROM cards WHERE key = ?", ka(3)).Scan(&agent); err != nil || agent.Valid {
+	if err := s.db.QueryRow(s.q("SELECT pick_agent FROM cards WHERE key = ?"), ka(3)).Scan(&agent); err != nil || agent.Valid {
 		t.Fatalf("pick_agent after write = %v, %v", agent, err)
 	}
 
@@ -1394,7 +1411,7 @@ func TestUnblockResetsCounters(t *testing.T) {
 	if _, err := s.FailVerify(ctx, ka(3), "flaky", agentA); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec("UPDATE cards SET passed_at = 'x', merge_due_at = 'x', merge_checks = 2 WHERE key = ?", ka(3)); err != nil {
+	if _, err := s.db.Exec(s.q("UPDATE cards SET passed_at = 'x', merge_due_at = 'x', merge_checks = 2 WHERE key = ?"), ka(3)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.BlockCard(ctx, ka(3), "stuck", agentA); err != nil {
@@ -1525,7 +1542,7 @@ func TestSyncRules(t *testing.T) {
 		t.Fatalf("resync = %+v, %v", repo, err)
 	}
 
-	rows, err := s.db.Query("SELECT actor_kind, actor_name, old_rules, new_rules FROM repo_rules_log WHERE repo = ? ORDER BY seq", repoA)
+	rows, err := s.db.Query(s.q("SELECT actor_kind, actor_name, old_rules, new_rules FROM repo_rules_log WHERE repo = ? ORDER BY seq"), repoA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1543,7 +1560,7 @@ func TestSyncRules(t *testing.T) {
 		t.Fatalf("log = %v", log)
 	}
 	var by string
-	if err := s.db.QueryRow("SELECT synced_by FROM repo_rules WHERE repo = ?", repoA).Scan(&by); err != nil || by != "codex" {
+	if err := s.db.QueryRow(s.q("SELECT synced_by FROM repo_rules WHERE repo = ?"), repoA).Scan(&by); err != nil || by != "codex" {
 		t.Fatalf("synced_by = %s, %v", by, err)
 	}
 
@@ -1556,7 +1573,7 @@ func TestSyncRules(t *testing.T) {
 	_, _, err = s.SyncRules(ctx, repoA, []byte(text), SourceAgent, human)
 	wantCode(t, err, Invalid)
 	var n int
-	if err := s.db.QueryRow("SELECT count(*) FROM repo_rules_log").Scan(&n); err != nil || n != 2 {
+	if err := s.db.QueryRow(s.q("SELECT count(*) FROM repo_rules_log")).Scan(&n); err != nil || n != 2 {
 		t.Fatalf("log rows = %d, %v", n, err)
 	}
 }
@@ -1565,7 +1582,7 @@ func TestLegacyRulesReadAsPrivate(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
 	legacy := `{"defaultBranch":"trunk","trailer":"Cardout","verify":[],"maxRetries":3,"onMissingAc":true,"handleTimeMinutes":30,"mergeIntervalMinutes":15,"mergeLimit":5}`
-	if _, err := s.db.Exec("INSERT INTO repo_rules (repo, rules, synced_at, synced_by) VALUES (?, ?, '2026-01-01T00:00:00Z', 'claude')", repoA, legacy); err != nil {
+	if _, err := s.db.Exec(s.q("INSERT INTO repo_rules (repo, rules, synced_at, synced_by) VALUES (?, ?, '2026-01-01T00:00:00Z', 'claude')"), repoA, legacy); err != nil {
 		t.Fatal(err)
 	}
 	r, err := s.GetRules(ctx, repoA)
@@ -1581,7 +1598,7 @@ func TestLegacyRulesReadAsPrivate(t *testing.T) {
 }
 
 // passed picks key, moves it to verifying and passes it.
-func passed(t *testing.T, s *SQLite, key string) Card {
+func passed(t *testing.T, s *SQL, key string) Card {
 	t.Helper()
 	giveAC(t, s, key)
 	mustPick(t, s, key, agentA)
@@ -1603,7 +1620,7 @@ func TestMergeDue(t *testing.T) {
 	setStatus(t, s, ka(5), "blocked")
 	setStatus(t, s, ka(7), "planning")
 	setStatus(t, s, ka(8), "merged")
-	if _, err := s.db.Exec("UPDATE cards SET merge_due_at = '2099-01-01T00:00:00.000Z' WHERE key = ?", ka(7)); err != nil {
+	if _, err := s.db.Exec(s.q("UPDATE cards SET merge_due_at = '2099-01-01T00:00:00.000Z' WHERE key = ?"), ka(7)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1785,7 +1802,7 @@ func TestPublicRepos(t *testing.T) {
 	addRepo(t, s, "D00DFEED", "cmj/never-synced")
 	addRepo(t, s, "E0E0E0E0", "cmj/private")
 	legacy := `{"defaultBranch":"trunk","trailer":"Cardout","verify":[],"maxRetries":3,"onMissingAc":true,"handleTimeMinutes":30,"mergeIntervalMinutes":15,"mergeLimit":5}`
-	if _, err := s.db.Exec("INSERT INTO repo_rules (repo, rules, synced_at, synced_by) VALUES (?, ?, '2026-01-01T00:00:00Z', 'claude')", repoA, legacy); err != nil {
+	if _, err := s.db.Exec(s.q("INSERT INTO repo_rules (repo, rules, synced_at, synced_by) VALUES (?, ?, '2026-01-01T00:00:00Z', 'claude')"), repoA, legacy); err != nil {
 		t.Fatal(err)
 	}
 	for hash, v := range map[string]string{repoB: "public", "C0FFEE00": "public", "E0E0E0E0": "private"} {
@@ -1849,7 +1866,7 @@ func TestSyncRulesKeyedByRepo(t *testing.T) {
 		wantCode(t, err, Invalid)
 	}
 
-	rows, err := s.db.Query("SELECT actor_kind, actor_name, source FROM repo_rules_log WHERE repo = ? ORDER BY seq", repoA)
+	rows, err := s.db.Query(s.q("SELECT actor_kind, actor_name, source FROM repo_rules_log WHERE repo = ? ORDER BY seq"), repoA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1887,12 +1904,8 @@ func testBox(t *testing.T, master string) *secret.Box {
 
 func TestRepoTokens(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "cardout.db")
-	s, err := OpenSQLite(ctx, path, WithSecret(testBox(t, strings.Repeat("k", 32))))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
+	cfg := testDB(t)
+	s := openConfig(t, cfg, WithSecret(testBox(t, strings.Repeat("k", 32))))
 
 	r, err := s.CreateRepo(ctx, NewRepo{URL: "https://github.com/cmj/private", Token: new(" ghp_secret ")})
 	if err != nil || !r.HasToken {
@@ -1902,7 +1915,7 @@ func TestRepoTokens(t *testing.T) {
 		t.Fatalf("RepoToken = %q, %v", tok, err)
 	}
 	var stored []byte
-	if err := s.db.QueryRow("SELECT token_cipher FROM repos WHERE hash = ?", r.Hash).Scan(&stored); err != nil || bytes.Contains(stored, []byte("ghp_secret")) {
+	if err := s.db.QueryRow(s.q("SELECT token_cipher FROM repos WHERE hash = ?"), r.Hash).Scan(&stored); err != nil || bytes.Contains(stored, []byte("ghp_secret")) {
 		t.Fatalf("stored cipher = %q, %v", stored, err)
 	}
 	listed, _ := s.ListRepos(ctx)
@@ -1915,7 +1928,7 @@ func TestRepoTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec("UPDATE repos SET (token_cipher, token_salt, token_nonce) = (SELECT token_cipher, token_salt, token_nonce FROM repos WHERE hash = ?) WHERE hash = ?",
+	if _, err := s.db.Exec(s.q("UPDATE repos SET (token_cipher, token_salt, token_nonce) = (SELECT token_cipher, token_salt, token_nonce FROM repos WHERE hash = ?) WHERE hash = ?"),
 		r.Hash, swapped.Hash); err != nil {
 		t.Fatal(err)
 	}
@@ -1939,11 +1952,7 @@ func TestRepoTokens(t *testing.T) {
 	}
 	s.Close()
 
-	other, err := OpenSQLite(ctx, path, WithSecret(testBox(t, strings.Repeat("z", 32))))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer other.Close()
+	other := openConfig(t, cfg, WithSecret(testBox(t, strings.Repeat("z", 32))))
 	if _, err := other.RepoToken(ctx, r.Hash); err == nil || CodeOf(err) != "" {
 		t.Fatalf("RepoToken with another secret = %v, want a plain error", err)
 	}
@@ -1960,24 +1969,20 @@ func TestRepoTokens(t *testing.T) {
 }
 
 // legacyRepo inserts a repo the way an older version did: no URL.
-func legacyRepo(t *testing.T, s *SQLite, hash string) {
+func legacyRepo(t *testing.T, s *SQL, hash string) {
 	t.Helper()
-	if _, err := s.db.Exec("INSERT INTO repos (hash, name, next_id) VALUES (?, 'legacy', 1)", hash); err != nil {
+	if _, err := s.db.Exec(s.q("INSERT INTO repos (hash, name, next_id) VALUES (?, 'legacy', 1)"), hash); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestUpdateRepo(t *testing.T) {
 	ctx := context.Background()
-	s, err := OpenSQLite(ctx, filepath.Join(t.TempDir(), "cardout.db"), WithSecret(testBox(t, strings.Repeat("k", 32))))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
+	s := openStore(t, WithSecret(testBox(t, strings.Repeat("k", 32))))
 	legacyRepo(t, s, repoA)
 	other := addRepo(t, s, repoB, "other")
 
-	r, err := getRepo(ctx, s.db, repoA)
+	r, err := s.getRepo(ctx, s.db, repoA)
 	if err != nil || r.URL != nil || r.ReadStatus != ReadNoURL {
 		t.Fatalf("legacy = %+v, %v", r, err)
 	}
@@ -2026,7 +2031,7 @@ func TestSetRepoReadAndListReadable(t *testing.T) {
 	if err := s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadOK, DefaultBranch: "main", CursorSHA: "abc123", CursorAt: &at}); err != nil {
 		t.Fatal(err)
 	}
-	r, _ := getRepo(ctx, s.db, repoA)
+	r, _ := s.getRepo(ctx, s.db, repoA)
 	if r.ReadStatus != ReadOK || r.DefaultBranch == nil || *r.DefaultBranch != "main" || r.LastReadAt == nil ||
 		r.LastReadError != nil || r.CursorSHA != "abc123" || r.CursorAt == nil || !r.CursorAt.Equal(at) {
 		t.Fatalf("after ok read = %+v", r)
@@ -2034,7 +2039,7 @@ func TestSetRepoReadAndListReadable(t *testing.T) {
 	if err := s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadUnreadable, Error: "rate_limited"}); err != nil {
 		t.Fatal(err)
 	}
-	r, _ = getRepo(ctx, s.db, repoA)
+	r, _ = s.getRepo(ctx, s.db, repoA)
 	if r.ReadStatus != ReadUnreadable || r.LastReadError == nil || *r.LastReadError != "rate_limited" ||
 		*r.DefaultBranch != "main" || r.CursorSHA != "abc123" || !r.CursorAt.Equal(at) {
 		t.Fatalf("after unreadable = %+v", r)
@@ -2046,13 +2051,13 @@ func TestSetRepoReadAndListReadable(t *testing.T) {
 	later := at.Add(time.Hour)
 	wantCode(t, s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadOK, CursorSHA: "def456"}), Invalid)
 	wantCode(t, s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadOK, CursorAt: &later}), Invalid)
-	if r, _ = getRepo(ctx, s.db, repoA); r.CursorSHA != "abc123" || !r.CursorAt.Equal(at) {
+	if r, _ = s.getRepo(ctx, s.db, repoA); r.CursorSHA != "abc123" || !r.CursorAt.Equal(at) {
 		t.Fatalf("rejected cursor changed the repo: %+v", r)
 	}
 	if err := s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadOK, CursorSHA: "def456", CursorAt: &later}); err != nil {
 		t.Fatal(err)
 	}
-	if r, _ = getRepo(ctx, s.db, repoA); r.CursorSHA != "def456" || !r.CursorAt.Equal(later) {
+	if r, _ = s.getRepo(ctx, s.db, repoA); r.CursorSHA != "def456" || !r.CursorAt.Equal(later) {
 		t.Fatalf("new cursor = %q %v", r.CursorSHA, r.CursorAt)
 	}
 	wantCode(t, s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadNoURL}), Invalid)
@@ -2069,13 +2074,14 @@ func TestSetRepoReadAndListReadable(t *testing.T) {
 }
 
 func TestMigrationLegacyRepos(t *testing.T) {
+	sqliteOnly(t)
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "cardout.db")
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fsys, err := fs.Sub(migrations, "migrations")
+	fsys, err := fs.Sub(migrations, "migrations/sqlite")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2116,10 +2122,10 @@ func TestMigrationLegacyRepos(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(repos, want) {
 		t.Fatalf("ListRepos = %+v, %v; want %+v", repos, err, want)
 	}
-	if _, err := s.db.Exec("INSERT INTO repos (hash, name, url) VALUES ('0000000A', 'x', 'https://h/a/b'), ('0000000B', 'y', 'https://h/a/b')"); err == nil {
+	if _, err := s.db.Exec(s.q("INSERT INTO repos (hash, name, url) VALUES ('0000000A', 'x', 'https://h/a/b'), ('0000000B', 'y', 'https://h/a/b')")); err == nil {
 		t.Fatal("duplicate url stored")
 	}
-	if _, err := s.db.Exec("INSERT INTO repos (hash, name) VALUES ('0000000A', 'x'), ('0000000B', 'y')"); err != nil {
+	if _, err := s.db.Exec(s.q("INSERT INTO repos (hash, name) VALUES ('0000000A', 'x'), ('0000000B', 'y')")); err != nil {
 		t.Fatalf("two legacy repos: %v", err)
 	}
 }

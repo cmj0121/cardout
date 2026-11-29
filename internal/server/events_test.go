@@ -180,7 +180,8 @@ func (f fakeStore) GetRules(context.Context, string) (store.Rules, error) {
 func (f fakeStore) MergeDue(context.Context, string) ([]store.Card, []string, error) {
 	return nil, nil, f.err
 }
-func (f fakeStore) Close() error { return f.err }
+func (f fakeStore) Ready(context.Context) error { return f.err }
+func (f fakeStore) Close() error                { return f.err }
 
 func (f fakeStore) CreateRepo(context.Context, store.NewRepo) (store.Repo, error) {
 	return store.Repo{Hash: repoA}, f.err
@@ -254,7 +255,7 @@ func (f fakeStore) MergeCheck(context.Context, string, store.MergeScan, store.Ac
 var readOnly = map[string]bool{
 	"ListRepos": true, "PublicRepos": true, "PublicRepo": true, "ListCards": true, "Counts": true,
 	"GetCard": true, "Ancestors": true, "Tree": true, "GetRules": true, "MergeDue": true, "Close": true,
-	"RepoToken": true, "ListReadable": true,
+	"RepoToken": true, "ListReadable": true, "Ready": true,
 }
 
 // callStore calls method name of st with a background context, repoA for

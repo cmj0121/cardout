@@ -397,6 +397,10 @@ func (n *notifying) merged(repo string) func(store.MergeResult, error) (store.Me
 	}
 }
 
+func (n *notifying) Ready(ctx context.Context) error {
+	return n.st.Ready(ctx)
+}
+
 func (n *notifying) Close() error {
 	return n.st.Close()
 }

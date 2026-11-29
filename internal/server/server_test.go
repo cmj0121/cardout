@@ -3,19 +3,24 @@ package server
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/store"
 	"github.com/cmj0121/cardout/internal/version"
 )
 
@@ -721,5 +726,179 @@ func TestRunClosesOnShutdownTimeout(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("in-flight connection was not closed")
+	}
+}
+
+func TestHealthz(t *testing.T) {
+	h := newTestServer(zerolog.Nop(), struct{ store.Store }{})
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(method, "/healthz", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s /healthz = %d, want 200", method, rec.Code)
+		}
+		if method == http.MethodGet && rec.Body.String() != `{"status":"ok"}` {
+			t.Errorf("GET /healthz body = %s", rec.Body.String())
+		}
+	}
+}
+
+func TestReadyz(t *testing.T) {
+	const ready, notReady = `{"checks":{"db":"ok"},"status":"ready"}`, `{"checks":{"db":"fail"},"status":"not_ready"}`
+	get := func(h http.Handler, method string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(method, "/readyz", nil))
+		return rec
+	}
+	check := func(t *testing.T, h http.Handler, code int, body string) {
+		t.Helper()
+		if rec := get(h, http.MethodGet); rec.Code != code || rec.Body.String() != body {
+			t.Errorf("GET /readyz = %d %s, want %d %s", rec.Code, rec.Body.String(), code, body)
+		}
+		if rec := get(h, http.MethodHead); rec.Code != code {
+			t.Errorf("HEAD /readyz = %d, want %d", rec.Code, code)
+		}
+	}
+
+	t.Run("ready", func(t *testing.T) {
+		check(t, newTestServer(zerolog.Nop(), openStore(t)), http.StatusOK, ready)
+	})
+
+	t.Run("closed", func(t *testing.T) {
+		var buf bytes.Buffer
+		st := openStore(t)
+		h := newTestServer(zerolog.New(&buf), st)
+		st.Close()
+		check(t, h, http.StatusServiceUnavailable, notReady)
+		var warned bool
+		for _, l := range logLines(t, &buf) {
+			warned = warned || (l.Level == "warn" && l.Message == "not ready")
+		}
+		if !warned || !strings.Contains(buf.String(), "closed") {
+			t.Errorf("logs = %s, want a warn with the error", buf.String())
+		}
+	})
+
+	t.Run("schema mismatch", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "cardout.db")
+		st := openStoreAt(t, path)
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if _, err := db.Exec("INSERT INTO goose_db_version (version_id, is_applied) VALUES (9999, 1)"); err != nil {
+			t.Fatal(err)
+		}
+		check(t, newTestServer(zerolog.Nop(), st), http.StatusServiceUnavailable, notReady)
+	})
+}
+
+func TestProbesThroughRemoteGate(t *testing.T) {
+	h, err := remoteGate(newTestServer(zerolog.Nop(), openStore(t)), "https://cards.example.com", zerolog.Nop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	do := func(method, path, remote, host string) int {
+		req := httptest.NewRequest(method, path, nil)
+		req.RemoteAddr, req.Host = remote, host
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	peers := []struct{ remote, host string }{
+		{"203.0.113.9:4321", "127.0.0.1:8080"},
+		{"127.0.0.1:5555", "cards.example.com"},
+	}
+	for _, p := range peers {
+		for _, path := range []string{"/healthz", "/readyz"} {
+			for _, method := range []string{http.MethodGet, http.MethodHead} {
+				if code := do(method, path, p.remote, p.host); code != http.StatusOK {
+					t.Errorf("%s via %s: %s %s = %d, want 200", p.remote, p.host, method, path, code)
+				}
+			}
+			if code := do(http.MethodPost, path, p.remote, p.host); code != http.StatusNotFound {
+				t.Errorf("%s via %s: POST %s = %d, want gate 404", p.remote, p.host, path, code)
+			}
+		}
+	}
+}
+
+// readyCounter counts Ready calls; each blocks until release is closed.
+type readyCounter struct {
+	fakeStore
+	calls   atomic.Int32
+	release chan struct{}
+}
+
+func (r *readyCounter) Ready(context.Context) error {
+	r.calls.Add(1)
+	<-r.release
+	return r.err
+}
+
+func TestReadyzCoalescesConcurrentChecks(t *testing.T) {
+	defer func(d time.Duration) { readyTTL = d }(readyTTL)
+	readyTTL = time.Hour
+	st := &readyCounter{release: make(chan struct{})}
+	h := newTestServer(zerolog.Nop(), st)
+	const n = 50
+	codes := make(chan int, n)
+	var wg sync.WaitGroup
+	for range n {
+		wg.Go(func() {
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+			codes <- rec.Code
+		})
+	}
+	time.Sleep(50 * time.Millisecond)
+	close(st.release)
+	wg.Wait()
+	close(codes)
+	for code := range codes {
+		if code != http.StatusOK {
+			t.Errorf("GET /readyz = %d, want 200", code)
+		}
+	}
+	if got := st.calls.Load(); got != 1 {
+		t.Errorf("Ready called %d times for %d concurrent probes, want 1", got, n)
+	}
+}
+
+func TestReadinessCachesWithinTTL(t *testing.T) {
+	st := &readyCounter{fakeStore: fakeStore{err: errors.New("down")}, release: make(chan struct{})}
+	close(st.release)
+	now := time.Unix(1000, 0)
+	rd := &readiness{st: st, ttl: time.Second, now: func() time.Time { return now }}
+	ctx := context.Background()
+	check := func(wantCalls int32, wantErr bool) {
+		t.Helper()
+		if err := rd.check(ctx); (err != nil) != wantErr {
+			t.Errorf("check = %v, want error %v", err, wantErr)
+		}
+		if got := st.calls.Load(); got != wantCalls {
+			t.Errorf("Ready calls = %d, want %d", got, wantCalls)
+		}
+	}
+	check(1, true)
+	now = now.Add(999 * time.Millisecond)
+	check(1, true) // a failure is cached too
+	st.err = nil
+	now = now.Add(time.Millisecond)
+	check(2, false)
+	st.err = errors.New("down again")
+	now = now.Add(500 * time.Millisecond)
+	check(2, false)
+	now = now.Add(500 * time.Millisecond)
+	check(3, true)
+}
+
+func TestBusyStoreAnswers503(t *testing.T) {
+	st := fakeStore{err: &store.Error{Code: store.Busy, Message: "the repository is busy, try again later"}}
+	rec := httptest.NewRecorder()
+	newTestServer(zerolog.Nop(), st).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/repos", nil))
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"code":"busy"`) {
+		t.Errorf("GET /api/v1/repos = %d %s, want 503 busy", rec.Code, rec.Body.String())
 	}
 }

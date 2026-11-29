@@ -2,20 +2,14 @@ package store
 
 import (
 	"context"
-	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 )
 
-func openFixed(t *testing.T, now *time.Time) *SQLite {
+func openFixed(t *testing.T, now *time.Time) *SQL {
 	t.Helper()
-	s, err := OpenSQLite(context.Background(), filepath.Join(t.TempDir(), "cardout.db"), WithClock(func() time.Time { return *now }))
-	if err != nil {
-		t.Fatalf("OpenSQLite: %v", err)
-	}
-	t.Cleanup(func() { s.Close() })
-	return s
+	return openStore(t, WithClock(func() time.Time { return *now }))
 }
 
 func TestSeedDemoEmpty(t *testing.T) {

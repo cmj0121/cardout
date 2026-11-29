@@ -164,7 +164,7 @@ a backlog. A shared service mode is planned; see [What's next](#whats-next).
 
 ## Build from source
 
-The `cardout` CLI is early: today it prints its version, serves a card API backed by SQLite, serves the agent
+The `cardout` CLI is early: today it prints its version, serves a card API backed by SQLite or PostgreSQL, serves the agent
 tools over MCP with the skill to install, and serves the web board on the same cards.
 
 ```sh
@@ -189,25 +189,48 @@ echo "CARDOUT_SECRET=$(openssl rand -hex 32)" > .env
 Without it the server runs, but no token can be stored. See [Modes](docs/modes.md#credentials).
 
 `--public-url` turns on public mode: the server may listen on any address, but other machines reach only
-`/robots.txt`, `/sitemap.xml`, `/sitemap.txt` and `/r/<HASH>`, the entry pages of repositories whose
-`.cardout.yaml` sets `seo.visibility: public`. There is no TLS built in; a proxy in front must set `Host` to the
-public host and add a forwarding header such as `X-Forwarded-For`. See [Modes](docs/modes.md#public-mode)
-before you use it.
+`/healthz`, `/readyz`, `/robots.txt`, `/sitemap.xml`, `/sitemap.txt` and `/r/<HASH>`, the entry pages of
+repositories whose `.cardout.yaml` sets `seo.visibility: public`. There is no TLS built in; a proxy in front must
+set `Host` to the public host and add a forwarding header such as `X-Forwarded-For`. See
+[Modes](docs/modes.md#public-mode) before you use it.
 
 `GET /api/version` returns the build as JSON, e.g. `{"commit":"<commit>","name":"cardout","version":"0.1.0"}`.
 
+Two probes answer `GET` and `HEAD` for a load balancer or orchestrator:
+
+| Probe      | Answers                                                                                    |
+| ---------- | ------------------------------------------------------------------------------------------ |
+| `/healthz` | `200 {"status":"ok"}` while the process serves; it never touches the database.             |
+| `/readyz`  | `200 {"status":"ready","checks":{"db":"ok"}}`, or `503` with `"db":"fail"` when it is not. |
+
+`/readyz` gives the database 2 seconds; the reason it failed goes to the log, not the response. See
+[Modes](docs/modes.md#probes).
+
 `make run` runs `cardout serve` without building, `make test` runs pre-commit, `gofmt`, `go vet`, `go test`
-and the web UI tests (`node --test`, Node 22.7 or later), and `make clean` removes `bin/`.
+and the web UI tests (`node --test`, Node 22.7 or later), `make test-pg` runs the Go tests against the
+PostgreSQL database in `CARDOUT_TEST_PG_DSN` as well, and `make clean` removes `bin/`.
 A plain `go build` skips the version injection and reports `dev (unknown)`.
 
 ### Card API
 
-`cardout serve` keeps repositories and cards in a SQLite file, `cardout.db` in the current directory by default.
-The file is created on first start; pick another with `--db`:
+`cardout serve` keeps repositories and cards in a SQLite file, `cardout.db` in the current directory by default,
+created on first start. Two variables, read from the environment or `.env` (see `.env.example`), choose another:
+
+| Variable            | Value                                                                                    |
+| ------------------- | ---------------------------------------------------------------------------------------- |
+| `CARDOUT_DB_DRIVER` | `sqlite` (the default) or `postgres`. Any other value stops the server at start.         |
+| `CARDOUT_DB_DSN`    | For `sqlite`, the database file (default `cardout.db`); for `postgres`, required, a DSN. |
 
 ```sh
-bin/cardout serve --db cards.db
+CARDOUT_DB_DSN=cards.db bin/cardout serve
+CARDOUT_DB_DRIVER=postgres CARDOUT_DB_DSN='postgres://cardout:change-me@localhost:5432/cardout?sslmode=disable' \
+  bin/cardout serve
 ```
+
+See [Modes](docs/modes.md#storage) for choosing PostgreSQL.
+
+The `--db` flag is gone: `cardout serve --db cards.db` is now `CARDOUT_DB_DSN=cards.db cardout serve`, or
+`CARDOUT_DB_DSN=cards.db` in `.env`. The default file, `cardout.db`, is unchanged.
 
 The server answers JSON under `/api/v1`. Register a repository by its git URL, then file and work cards in it with
 the hash the server generates:
