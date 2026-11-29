@@ -37,6 +37,8 @@ services:
         condition: service_healthy
         required: false
     restart: unless-stopped
+    # SIGTERM starts a 5s readiness drain and a 5s shutdown; Docker's default 10s would cut it.
+    stop_grace_period: 15s
 
   postgres:
     image: postgres:17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73

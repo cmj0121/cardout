@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  CardOut as a per-user LaunchAgent in local mode (loopback only). See deploy/README.md.
+  launchd does not expand ~ or $HOME: replace /Users/USERNAME with your home directory and
+  /opt/homebrew/bin/cardout with the absolute path of your cardout binary.
+  Put CARDOUT_SECRET (and any CARDOUT_DB_* settings) in .env inside WorkingDirectory
+  (chmod 0600), not in this file.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.cardout.server</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/opt/homebrew/bin/cardout</string>
+		<string>serve</string>
+		<string>--listen</string>
+		<string>127.0.0.1:8080</string>
+		<string>--data-dir</string>
+		<string>cardout-data</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>/Users/USERNAME/Library/Application Support/cardout</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ExitTimeOut</key>
+	<integer>15</integer>
+	<key>Umask</key>
+	<integer>63</integer>
+	<key>StandardOutPath</key>
+	<string>/Users/USERNAME/Library/Logs/cardout/cardout.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Users/USERNAME/Library/Logs/cardout/cardout.log</string>
+</dict>
+</plist>

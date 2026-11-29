@@ -1,0 +1,59 @@
+# CardOut as a system service in local mode (loopback only).
+# Install, enable, logs, upgrade and uninstall: deploy/README.md.
+[Unit]
+Description=CardOut card board
+Documentation=https://github.com/cmj0121/cardout
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=cardout
+Group=cardout
+# CARDOUT_SECRET, CARDOUT_DB_DRIVER, CARDOUT_DB_DSN, CARDOUT_GITHUB_* (file mode 0600).
+EnvironmentFile=-/etc/cardout/cardout.env
+# /var/lib/cardout, owned by cardout, mode 0700; the only writable path.
+StateDirectory=cardout
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/cardout
+Environment=HOME=/var/lib/cardout
+# The SQLite default (CARDOUT_DB_DSN=cardout.db) and --data-dir resolve against WorkingDirectory.
+ExecStart=/usr/local/bin/cardout serve --listen 127.0.0.1:8080 --data-dir cardout-data
+Restart=on-failure
+RestartSec=2
+# SIGTERM starts a 5s readiness drain, then a 5s graceful shutdown.
+KillSignal=SIGTERM
+TimeoutStopSec=15
+UMask=0077
+
+NoNewPrivileges=yes
+# ProtectHome hides /home, /root and /run/user. cardout fetches https only; if your setup
+# needs anything under a user's home (e.g. ~/.ssh for ssh git URLs), drop this line.
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target
