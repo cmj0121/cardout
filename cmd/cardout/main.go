@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -54,6 +55,14 @@ func (c *ServeCmd) Run(logger zerolog.Logger) error {
 	if err := os.Unsetenv(secretEnv); err != nil {
 		return err
 	}
+	auth, err := authConfig(c.Listen, box != nil)
+	if err != nil {
+		return err
+	}
+	if auth != nil {
+		opts = append(opts, server.WithAuth(*auth), server.WithGitHubAPI(gitsrc.NewGitHubAPI(nil, "", logger)))
+		logger.Info().Str("callback", auth.CallbackURL).Msg("GitHub sign-in enabled")
+	}
 	if err := os.MkdirAll(c.DataDir, 0o700); err != nil {
 		return err
 	}
@@ -89,6 +98,66 @@ func (c *ServeCmd) Run(logger zerolog.Logger) error {
 // secretEnv names the master secret; it is read from the environment (or .env) only, never a
 // flag, so it does not show in the process list.
 const secretEnv = "CARDOUT_SECRET"
+
+// GitHub sign-in settings; like the secret they are environment-only.
+const (
+	githubClientIDEnv     = "CARDOUT_GITHUB_CLIENT_ID"
+	githubClientSecretEnv = "CARDOUT_GITHUB_CLIENT_SECRET"
+	githubCallbackEnv     = "CARDOUT_GITHUB_CALLBACK_URL"
+	callbackPath          = "/auth/github/callback"
+)
+
+// authConfig reads the GitHub sign-in settings and removes the client secret from the
+// environment; nil when sign-in is not configured. The callback must reach this server
+// on listen's port through a loopback host, as the Host guard accepts.
+func authConfig(listen string, hasSecret bool) (*server.AuthConfig, error) {
+	id, sec := os.Getenv(githubClientIDEnv), os.Getenv(githubClientSecretEnv)
+	if err := os.Unsetenv(githubClientSecretEnv); err != nil {
+		return nil, err
+	}
+	switch {
+	case id == "" && sec == "":
+		return nil, nil
+	case id == "" || sec == "":
+		return nil, errors.New(githubClientIDEnv + " and " + githubClientSecretEnv + " must be set together")
+	case !hasSecret:
+		return nil, errors.New("GitHub sign-in needs " + secretEnv)
+	}
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return nil, fmt.Errorf("invalid listen address %q: %w", listen, err)
+	}
+	if port == "0" {
+		return nil, errors.New("GitHub sign-in needs a fixed --listen port")
+	}
+	ip := net.ParseIP(host)
+	callback := os.Getenv(githubCallbackEnv)
+	if callback == "" {
+		cbHost := "127.0.0.1"
+		if ip != nil && ip.IsLoopback() {
+			cbHost = ip.String()
+		}
+		hostPort := net.JoinHostPort(cbHost, port)
+		if port == "80" {
+			hostPort = strings.TrimSuffix(hostPort, ":80")
+		}
+		return &server.AuthConfig{ClientID: id, ClientSecret: sec, CallbackURL: "http://" + hostPort + callbackPath}, nil
+	}
+	u, err := url.Parse(callback)
+	if err != nil || u.Scheme != "http" || u.Path != callbackPath || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return nil, fmt.Errorf("%s must be an http:// URL with path %s (cardout serves no TLS)", githubCallbackEnv, callbackPath)
+	}
+	cbPort := u.Port()
+	if cbPort == "" {
+		cbPort = "80"
+	}
+	h := strings.ToLower(u.Hostname())
+	loopback := h == "localhost" || h == "127.0.0.1" || h == "::1" || (ip != nil && ip.IsLoopback() && net.ParseIP(h).Equal(ip))
+	if !loopback || cbPort != port {
+		return nil, fmt.Errorf("%s must be on a loopback host at the --listen port %s (sign-in is local-only)", githubCallbackEnv, port)
+	}
+	return &server.AuthConfig{ClientID: id, ClientSecret: sec, CallbackURL: callback}, nil
+}
 
 // dbDriverEnv and dbDSNEnv choose the database; like the secret they are environment-only, so
 // a DSN password does not show in the process list.

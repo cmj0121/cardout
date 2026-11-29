@@ -1,0 +1,348 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/rs/zerolog"
+	"golang.org/x/oauth2"
+	"golang.org/x/oauth2/github"
+
+	"github.com/cmj0121/cardout/internal/gitsrc"
+	"github.com/cmj0121/cardout/internal/store"
+)
+
+// AuthConfig enables GitHub sign-in.
+type AuthConfig struct {
+	ClientID, ClientSecret string
+	// CallbackURL is the canonical callback (http(s)://<loopback host:port>/auth/github/callback);
+	// its origin is the one origin sign-in runs on.
+	CallbackURL string
+	// Endpoint is GitHub's OAuth endpoint; zero uses github.com.
+	Endpoint oauth2.Endpoint
+}
+
+const (
+	sessionCookie = "cardout_session"
+	stateCookie   = "cardout_oauth_state"
+	sessionTTL    = 7 * 24 * time.Hour
+	pendingTTL    = 10 * time.Minute
+	pendingCap    = 256
+	signInTimeout = 20 * time.Second
+	actorKey      = "cardout.actor"
+)
+
+var localActor = store.Actor{Kind: "human", Name: "local"}
+
+var authNow = time.Now // the clock of pending logins
+
+// actor is the signed-in GitHub login the gate recorded for c, else local.
+func actor(c *gin.Context) store.Actor {
+	if v, ok := c.Get(actorKey); ok {
+		return v.(store.Actor)
+	}
+	return localActor
+}
+
+type pendingLogin struct {
+	verifier, next string
+	at             time.Time
+}
+
+// auth runs GitHub sign-in; a nil *auth means sign-in is not configured.
+type auth struct {
+	cfg    oauth2.Config
+	origin string // the callback URL's scheme://host
+	api    gitsrc.GitHubAPI
+	st     store.Store
+	logger zerolog.Logger
+
+	mu      sync.Mutex
+	pending map[string]pendingLogin // state -> login in flight
+}
+
+func newAuth(cfg AuthConfig, api gitsrc.GitHubAPI, st store.Store, logger zerolog.Logger) *auth {
+	u, err := url.Parse(cfg.CallbackURL)
+	if err != nil {
+		panic("server: invalid AuthConfig.CallbackURL")
+	}
+	ep := cfg.Endpoint
+	if ep.AuthURL == "" {
+		ep = github.Endpoint
+	}
+	return &auth{
+		cfg: oauth2.Config{
+			ClientID:     cfg.ClientID,
+			ClientSecret: cfg.ClientSecret,
+			Endpoint:     ep,
+			RedirectURL:  cfg.CallbackURL,
+			Scopes:       []string{"repo", "read:user"},
+		},
+		origin:  origin(u.Scheme, u.Host),
+		api:     api,
+		st:      st,
+		logger:  logger,
+		pending: map[string]pendingLogin{},
+	}
+}
+
+func registerAuth(r *gin.Engine, au *auth) {
+	r.GET("/api/v1/session", au.session)
+	if au == nil {
+		return
+	}
+	r.GET("/auth/github/login", au.login)
+	r.GET("/auth/github/callback", au.callback)
+	r.POST("/auth/logout", au.logout)
+}
+
+// gate makes a /api/v1 write that carries an Origin (a browser) need a session and records
+// its login as the actor; requests without Origin act as local.
+func (au *auth) gate(c *gin.Context) {
+	r := c.Request
+	if au == nil || r.Method == http.MethodGet || r.Method == http.MethodHead || r.Header.Get("Origin") == "" {
+		return
+	}
+	s, err := au.current(r)
+	if err != nil {
+		au.unauthorized(c, err)
+		return
+	}
+	c.Set(actorKey, store.Actor{Kind: "human", Name: s.Login})
+}
+
+// current returns the session r's cookie names.
+func (au *auth) current(r *http.Request) (store.Session, error) {
+	ck, err := r.Cookie(sessionCookie)
+	if err != nil || ck.Value == "" {
+		return store.Session{}, &store.Error{Code: store.NotFound, Message: "no session"}
+	}
+	return au.st.Session(r.Context(), ck.Value)
+}
+
+// unauthorized answers 401 for a missing session and 500 for any other store failure.
+func (au *auth) unauthorized(c *gin.Context, err error) {
+	if e, ok := errors.AsType[*store.Error](err); ok && e.Code == store.NotFound {
+		errorJSON(c, http.StatusUnauthorized, "unauthorized", "sign in with GitHub")
+		return
+	}
+	au.logger.Error().Err(err).Str("path", c.Request.URL.Path).Msg("session lookup failed")
+	errorJSON(c, http.StatusInternalServerError, "internal", "internal error")
+}
+
+type sessionUser struct {
+	Login     string `json:"login"`
+	Name      string `json:"name"`
+	AvatarURL string `json:"avatarUrl"`
+}
+
+func (au *auth) session(c *gin.Context) {
+	out := gin.H{"authEnabled": au != nil, "user": nil}
+	if au != nil {
+		s, err := au.current(c.Request)
+		if err == nil {
+			out["user"] = sessionUser{Login: s.Login, Name: s.Name, AvatarURL: s.AvatarURL}
+		} else if e, ok := errors.AsType[*store.Error](err); !ok || e.Code != store.NotFound {
+			au.unauthorized(c, err)
+			return
+		}
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+func redirect(c *gin.Context, location string) {
+	c.Header("Location", location)
+	c.Status(http.StatusFound)
+}
+
+func requestOrigin(r *http.Request) string {
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	return origin(scheme, r.Host)
+}
+
+// origin is scheme://host, lowercased and without the scheme's default port.
+func origin(scheme, host string) string {
+	o := strings.ToLower(scheme + "://" + host)
+	return strings.TrimSuffix(o, map[string]string{"http": ":80", "https": ":443"}[scheme])
+}
+
+func (au *auth) login(c *gin.Context) {
+	r := c.Request
+	if requestOrigin(r) != au.origin {
+		redirect(c, au.origin+r.URL.RequestURI())
+		return
+	}
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	state := hex.EncodeToString(b)
+	verifier := oauth2.GenerateVerifier()
+	au.addPending(state, pendingLogin{verifier: verifier, next: safeNext(c.Query("next")), at: authNow()})
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name: stateCookie, Value: state, Path: "/auth/github", MaxAge: int(pendingTTL / time.Second),
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil,
+	})
+	redirect(c, au.cfg.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier)))
+}
+
+// safeNext keeps a board route (#/…, not the sign-in page) of printable ASCII, else #/board.
+func safeNext(next string) string {
+	if len(next) > 512 || !strings.HasPrefix(next, "#/") || next == "#/signin" ||
+		strings.HasPrefix(next, "#/signin?") || strings.HasPrefix(next, "#/signin/") {
+		return "#/board"
+	}
+	for _, ch := range []byte(next) {
+		if ch <= 0x20 || ch >= 0x7f {
+			return "#/board"
+		}
+	}
+	return next
+}
+
+func (au *auth) addPending(state string, p pendingLogin) {
+	au.mu.Lock()
+	defer au.mu.Unlock()
+	var oldest string
+	for s, q := range au.pending {
+		if p.at.Sub(q.at) >= pendingTTL {
+			delete(au.pending, s)
+		} else if oldest == "" || q.at.Before(au.pending[oldest].at) {
+			oldest = s
+		}
+	}
+	if len(au.pending) >= pendingCap {
+		delete(au.pending, oldest)
+	}
+	au.pending[state] = p
+}
+
+// take consumes the pending login of state; ok is false when there is none or it expired.
+func (au *auth) take(state string) (pendingLogin, bool) {
+	au.mu.Lock()
+	defer au.mu.Unlock()
+	p, ok := au.pending[state]
+	delete(au.pending, state)
+	return p, ok && authNow().Sub(p.at) < pendingTTL
+}
+
+func (au *auth) callback(c *gin.Context) {
+	r := c.Request
+	q := r.URL.Query()
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name: stateCookie, Path: "/auth/github", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil,
+	})
+	fail := func(code string, ev *zerolog.Event, msg string) {
+		ev.Str("reason", code).Msg("github sign-in failed: " + msg)
+		redirect(c, "/#/signin?error="+code)
+	}
+
+	state := q.Get("state")
+	ck, err := r.Cookie(stateCookie)
+	cookieOK := err == nil && state != "" && subtle.ConstantTimeCompare([]byte(ck.Value), []byte(state)) == 1
+	var p pendingLogin
+	live := false
+	if state != "" {
+		p, live = au.take(state)
+	}
+	if e := q.Get("error"); e != "" {
+		if e == "access_denied" {
+			fail("denied", au.logger.Warn(), "consent denied")
+		} else {
+			fail("exchange", au.logger.Warn().Str("error", e), "github returned an error")
+		}
+		return
+	}
+	if !cookieOK || !live {
+		fail("state", au.logger.Warn().Bool("cookie", cookieOK).Bool("pending", live), "missing, mismatched, expired or reused state")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), signInTimeout)
+	defer cancel()
+	tok, err := au.cfg.Exchange(ctx, q.Get("code"), oauth2.VerifierOption(p.verifier))
+	if err != nil {
+		ev := au.logger.Warn()
+		if re, ok := errors.AsType[*oauth2.RetrieveError](err); ok {
+			if re.Response != nil {
+				ev = ev.Int("status", re.Response.StatusCode)
+			}
+			ev = ev.Str("error", re.ErrorCode)
+		} else {
+			ev = ev.Err(err)
+		}
+		fail("exchange", ev, "code exchange failed")
+		return
+	}
+	if au.api == nil {
+		fail("profile", au.logger.Warn(), "no GitHub API configured")
+		return
+	}
+	u, err := au.api.User(ctx, tok.AccessToken)
+	if err != nil {
+		fail("profile", au.logger.Warn().Err(err), "profile read failed")
+		return
+	}
+	name := u.Name
+	if name == "" {
+		name = u.Login
+	}
+	cookie, err := au.st.SignIn(ctx, store.GitHubAccount{Login: u.Login, Name: name, AvatarURL: u.AvatarURL, Token: tok.AccessToken}, sessionTTL)
+	if err != nil {
+		fail("profile", au.logger.Error().Err(err), "session not stored")
+		return
+	}
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name: sessionCookie, Value: cookie, Path: "/", MaxAge: int(sessionTTL / time.Second),
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil,
+	})
+	au.logger.Info().Str("login", u.Login).Msg("github sign-in")
+	redirect(c, "/"+p.next)
+}
+
+// logout ends the session ({"forgetToken": true} also forgets the GitHub account); it needs
+// an Origin, which hostGuard has checked is this server's.
+func (au *auth) logout(c *gin.Context) {
+	if c.Request.Header.Get("Origin") == "" {
+		errorJSON(c, http.StatusForbidden, "forbidden", "a same-origin Origin header is required")
+		return
+	}
+	var in struct {
+		ForgetToken bool `json:"forgetToken"`
+	}
+	b, err := readBody(c)
+	if err != nil {
+		errorJSON(c, http.StatusBadRequest, string(store.Invalid), "invalid request body")
+		return
+	}
+	if len(bytes.TrimSpace(b)) > 0 {
+		c.Request.Body = io.NopCloser(bytes.NewReader(b))
+		if err := bind(c, &in); err != nil {
+			errorJSON(c, http.StatusBadRequest, string(store.Invalid), err.Error())
+			return
+		}
+	}
+	if ck, err := c.Request.Cookie(sessionCookie); err == nil && ck.Value != "" {
+		if err := au.st.SignOut(c.Request.Context(), ck.Value, in.ForgetToken); err != nil {
+			au.logger.Error().Err(err).Msg("sign-out failed")
+			errorJSON(c, http.StatusInternalServerError, "internal", "internal error")
+			return
+		}
+	}
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name: sessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: c.Request.TLS != nil,
+	})
+	c.Status(http.StatusNoContent)
+}

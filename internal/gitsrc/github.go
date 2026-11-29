@@ -334,3 +334,45 @@ func (g *github) retryAt(h http.Header) time.Time {
 	}
 	return now.Add(time.Minute)
 }
+
+// GitHubAPI is the signed-in user's view of GitHub, apart from repository reads.
+type GitHubAPI interface {
+	// User returns the profile of token's user (GET /user).
+	User(ctx context.Context, token string) (GitHubUser, error)
+}
+
+// GitHubUser is a GitHub profile; Name is empty when the user set none.
+type GitHubUser struct {
+	Login, Name, AvatarURL string
+}
+
+// NewGitHubAPI returns a GitHubAPI on the API at base ("" for api.github.com) through hc
+// (nil uses a client with a 60 s timeout).
+func NewGitHubAPI(hc *http.Client, base string, logger zerolog.Logger) GitHubAPI {
+	if hc == nil {
+		hc = &http.Client{Timeout: 60 * time.Second}
+	}
+	if base == "" {
+		base = defaultAPI
+	}
+	return newGitHub(hc, base, logger)
+}
+
+func (g *github) User(ctx context.Context, token string) (GitHubUser, error) {
+	body, _, found, err := g.get(ctx, Source{Token: token}, g.api+"/user", "application/vnd.github+json")
+	if err != nil {
+		return GitHubUser{}, err
+	}
+	if !found {
+		return GitHubUser{}, readErr(ReasonNotFound)
+	}
+	var u struct {
+		Login     string `json:"login"`
+		Name      string `json:"name"`
+		AvatarURL string `json:"avatar_url"`
+	}
+	if json.Unmarshal(body, &u) != nil || u.Login == "" {
+		return GitHubUser{}, readErr(ReasonUnsupported)
+	}
+	return GitHubUser{Login: u.Login, Name: u.Name, AvatarURL: u.AvatarURL}, nil
+}

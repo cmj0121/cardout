@@ -18,8 +18,6 @@ import (
 
 const maxBody = 1 << 20
 
-var actor = store.Actor{Kind: "human", Name: "local"}
-
 type api struct {
 	st     store.Store
 	broker *Broker
@@ -27,9 +25,9 @@ type api struct {
 	logger zerolog.Logger
 }
 
-func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker, mc *MergeChecker) {
+func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker, mc *MergeChecker, gate gin.HandlerFunc) {
 	a := &api{st: st, broker: b, mc: mc, logger: logger}
-	v1 := r.Group("/api/v1")
+	v1 := r.Group("/api/v1", gate)
 	v1.GET("/repos", a.listRepos)
 	v1.POST("/repos", a.createRepo)
 	v1.PATCH("/repos/:hash", a.updateRepo)
@@ -357,7 +355,7 @@ func (a *api) createCard(c *gin.Context) {
 		AC:      in.AC,
 		Parent:  in.Parent,
 		Place:   in.Place,
-	}, actor)
+	}, actor(c))
 	respond(a, c, http.StatusCreated, card, err)
 }
 
@@ -372,7 +370,7 @@ func (a *api) updateCard(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
-	card, err := a.st.UpdateCard(c.Request.Context(), c.Param("key"), p, actor)
+	card, err := a.st.UpdateCard(c.Request.Context(), c.Param("key"), p, actor(c))
 	respond(a, c, http.StatusOK, card, err)
 }
 
@@ -450,7 +448,7 @@ func (a *api) move(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
-	cards, err := a.st.MoveCard(c.Request.Context(), c.Param("key"), store.Target{Before: in.Before, After: in.After}, actor)
+	cards, err := a.st.MoveCard(c.Request.Context(), c.Param("key"), store.Target{Before: in.Before, After: in.After}, actor(c))
 	respond(a, c, http.StatusOK, cards, err)
 }
 
@@ -464,7 +462,7 @@ func (a *api) comment(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
-	card, err := a.st.Comment(c.Request.Context(), c.Param("key"), in.Text, actor)
+	card, err := a.st.Comment(c.Request.Context(), c.Param("key"), in.Text, actor(c))
 	respond(a, c, http.StatusOK, card, err)
 }
 
@@ -474,7 +472,7 @@ func (a *api) closeCard(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
-	card, err := a.st.CloseCard(c.Request.Context(), c.Param("key"), in.Text, actor)
+	card, err := a.st.CloseCard(c.Request.Context(), c.Param("key"), in.Text, actor(c))
 	respond(a, c, http.StatusOK, card, err)
 }
 
@@ -487,7 +485,7 @@ func (a *api) unblock(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
-	card, err := a.st.Unblock(c.Request.Context(), c.Param("key"), in.To, in.Text, actor)
+	card, err := a.st.Unblock(c.Request.Context(), c.Param("key"), in.To, in.Text, actor(c))
 	if err == nil {
 		card = a.mc.recordBase(c.Request.Context(), card)
 	}
