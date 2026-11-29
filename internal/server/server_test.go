@@ -902,3 +902,59 @@ func TestBusyStoreAnswers503(t *testing.T) {
 		t.Errorf("GET /api/v1/repos = %d %s, want 503 busy", rec.Code, rec.Body.String())
 	}
 }
+
+func TestDraining(t *testing.T) {
+	st := openStore(t)
+	if _, err := st.CreateRepo(context.Background(), store.NewRepo{URL: "https://example.invalid/t/a"}); err != nil {
+		t.Fatal(err)
+	}
+	var d Drain
+	var logs bytes.Buffer
+	h := newTestServer(zerolog.New(&logs), st, WithDrain(&d))
+	get := func(method, path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
+		return rec
+	}
+	if rec := get(http.MethodGet, "/readyz"); rec.Code != http.StatusOK {
+		t.Fatalf("before the drain: GET /readyz = %d, want 200", rec.Code)
+	}
+
+	d.Start()
+	for _, tt := range []struct {
+		method, path string
+		code         int
+		body         string
+	}{
+		{http.MethodGet, "/readyz", http.StatusServiceUnavailable, `{"status":"draining"}`},
+		{http.MethodHead, "/readyz", http.StatusServiceUnavailable, ""},
+		{http.MethodGet, "/healthz", http.StatusOK, `{"status":"ok"}`},
+		{http.MethodGet, "/api/v1/repos", http.StatusOK, ""},
+		{http.MethodGet, "/api/v1/repos/" + repoA + "/events", http.StatusServiceUnavailable, ""},
+		{http.MethodGet, "/mcp", http.StatusServiceUnavailable, ""},
+	} {
+		rec := get(tt.method, tt.path)
+		if rec.Code != tt.code || (tt.body != "" && rec.Body.String() != tt.body) {
+			t.Errorf("draining: %s %s = %d %s, want %d %s", tt.method, tt.path, rec.Code, rec.Body.String(), tt.code, tt.body)
+		}
+	}
+	var refused int
+	for _, l := range logLines(t, &logs) {
+		if l.Level == "error" {
+			t.Errorf("draining 503 logged at error: %+v", l)
+		}
+		if l.Level == "info" && l.Message == "request" {
+			refused++
+		}
+	}
+	if refused != 4 {
+		t.Errorf("got %d info request logs, want 4 (the draining 503s)", refused)
+	}
+}
+
+func TestDrainNilNeverDrains(t *testing.T) {
+	var d *Drain
+	if d.Draining() {
+		t.Fatal("a nil Drain is draining")
+	}
+}
