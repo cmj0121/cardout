@@ -107,8 +107,12 @@ func (b *Broker) Subscribe(repo string) (_ <-chan Change, cancel func(), ok bool
 }
 
 // events streams a repo's Changes as Server-Sent Events until the client goes
-// away or the server begins shutting down.
+// away or the server begins shutting down; no stream starts once the drain has begun.
 func (a *api) events(c *gin.Context) {
+	if a.drain.Draining() {
+		refuseDraining(c)
+		return
+	}
 	ctx := c.Request.Context()
 	hash := c.Param("hash")
 	if _, err := findRepo(ctx, a.st, hash); err != nil {

@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -39,6 +40,31 @@ type options struct {
 	mergeWG   *sync.WaitGroup
 	auth      *AuthConfig
 	githubAPI gitsrc.GitHubAPI
+	drain     *Drain
+}
+
+// Drain is the flag a graceful stop sets when it begins: from then on /readyz answers
+// 503 draining and new event and MCP streams are refused, while other routes keep serving.
+type Drain struct{ on atomic.Bool }
+
+// Start begins the drain; it cannot be undone.
+func (d *Drain) Start() { d.on.Store(true) }
+
+// Draining reports whether the drain has begun; a nil Drain never drains.
+func (d *Drain) Draining() bool { return d != nil && d.on.Load() }
+
+// WithDrain makes the server report and honour d.
+func WithDrain(d *Drain) Option {
+	return func(o *options) { o.drain = d }
+}
+
+// drainingKey marks, in a gin context, a 503 the drain is expected to cause, so it is not logged as an error.
+const drainingKey = "cardout.draining"
+
+// refuseDraining answers a stream asked for while the server drains.
+func refuseDraining(c *gin.Context) {
+	c.Set(drainingKey, true)
+	errorJSON(c, http.StatusServiceUnavailable, "unavailable", "server is draining")
 }
 
 // WithAuth enables GitHub sign-in with cfg; without it the board has no sign-in and
@@ -119,11 +145,18 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 		au = newAuth(*o.auth, o.githubAPI, st, logger)
 	}
 	registerAuth(r, au)
-	registerAPI(r, logger, st, b, mc, au, o.githubAPI)
+	registerAPI(r, logger, st, b, mc, au, o.githubAPI, o.drain)
 	registerSkill(r, logger)
 	registerSEO(r, logger, st, o.publicURL)
-	registerProbes(r, logger, st)
-	r.Any("/mcp", gin.WrapH(newMCP(st, mc, logger)))
+	registerProbes(r, logger, st, o.drain)
+	mcpH := gin.WrapH(newMCP(st, mc, logger))
+	r.Any("/mcp", func(c *gin.Context) {
+		if c.Request.Method == http.MethodGet && o.drain.Draining() {
+			refuseDraining(c)
+			return
+		}
+		mcpH(c)
+	})
 
 	files := http.FileServerFS(assets)
 	r.NoRoute(func(c *gin.Context) {
@@ -407,11 +440,17 @@ func (r *readiness) check(ctx context.Context) error {
 }
 
 // registerProbes serves /healthz, which never touches the store, and /readyz,
-// which reports Store.Ready; the reason it is not ready is logged, never returned.
-func registerProbes(r *gin.Engine, logger zerolog.Logger, st store.Store) {
+// which reports Store.Ready, or draining once d has begun; the reason it is not
+// ready is logged, never returned.
+func registerProbes(r *gin.Engine, logger zerolog.Logger, st store.Store, d *Drain) {
 	rd := &readiness{st: st, ttl: readyTTL, now: time.Now}
 	health := func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) }
 	ready := func(c *gin.Context) {
+		if d.Draining() {
+			c.Set(drainingKey, true)
+			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "draining"})
+			return
+		}
 		if err := rd.check(c.Request.Context()); err != nil {
 			logger.Warn().Err(err).Msg("not ready")
 			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "not_ready", "checks": gin.H{"db": "fail"}})
@@ -439,14 +478,17 @@ func isSEOPath(path string) bool {
 func requestLog(logger zerolog.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
-		defer func() { logRequest(logger, c.Request, c.Writer.Status(), start) }()
+		defer func() { logRequest(logger, c.Request, c.Writer.Status(), start, c.GetBool(drainingKey)) }()
 		c.Next()
 	}
 }
 
-func logRequest(logger zerolog.Logger, r *http.Request, status int, start time.Time) {
+// logRequest logs r at a level set by status; draining marks a 503 the drain caused, logged at info.
+func logRequest(logger zerolog.Logger, r *http.Request, status int, start time.Time, draining bool) {
 	var ev *zerolog.Event
 	switch {
+	case draining:
+		ev = logger.Info()
 	case status >= 500:
 		ev = logger.Error()
 	case status >= 400:

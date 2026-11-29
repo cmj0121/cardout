@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/alecthomas/kong"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -40,6 +41,14 @@ type ServeCmd struct {
 }
 
 func (c *ServeCmd) Run(logger zerolog.Logger) error {
+	sigs := make(chan os.Signal, 2)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigs)
+	return c.run(watchSignals(sigs, logger), logger)
+}
+
+// run starts the server and serves until lc stops it; a drain begun during startup aborts it.
+func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) error {
 	var opts []server.Option
 	if c.PublicURL != "" {
 		u, err := server.ParsePublicURL(c.PublicURL)
@@ -67,8 +76,7 @@ func (c *ServeCmd) Run(logger zerolog.Logger) error {
 		return err
 	}
 	opts = append(opts, server.WithReader(gitsrc.New(c.DataDir, nil, logger)))
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	ctx := lc.drain
 	cfg, err := dbConfig()
 	if err != nil {
 		return err
@@ -92,7 +100,55 @@ func (c *ServeCmd) Run(logger zerolog.Logger) error {
 			logger.Info().Msg("demo skipped: database is not empty")
 		}
 	}
-	return serve(ctx, c.Listen, st, logger, opts...)
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("startup interrupted: %w", err)
+	}
+	return serve(lc, c.Listen, st, logger, opts...)
+}
+
+// drainTimeout is how long a graceful stop drains before the server shuts down.
+var drainTimeout = 5 * time.Second
+
+// lifecycle sequences a graceful stop: drain is done on the first signal, once flag has
+// started; stop is done drainTimeout later or on a second signal, whichever comes first.
+type lifecycle struct {
+	flag  *server.Drain
+	drain context.Context
+	stop  context.Context
+}
+
+// watchSignals drives a lifecycle from sigs until sigs is closed; signals after stop
+// are only logged, so a third one never blocks or cuts the shutdown short.
+func watchSignals(sigs <-chan os.Signal, logger zerolog.Logger) lifecycle {
+	drain, startDrain := context.WithCancel(context.Background())
+	stop, stopNow := context.WithCancel(context.Background())
+	lc := lifecycle{flag: &server.Drain{}, drain: drain, stop: stop}
+	go func() {
+		defer stopNow()
+		sig, ok := <-sigs
+		if !ok {
+			return
+		}
+		lc.flag.Start()
+		startDrain()
+		logger.Info().Str("signal", sig.String()).Dur("timeout", drainTimeout).
+			Msg("draining: /readyz reports 503, new streams are refused, the merge check has stopped (first reads of repositories imported now are dropped)")
+		timer := time.NewTimer(drainTimeout)
+		select {
+		case <-timer.C:
+		case sig, ok := <-sigs:
+			timer.Stop()
+			if !ok {
+				return
+			}
+			logger.Info().Str("signal", sig.String()).Msg("second signal: skipping the rest of the drain")
+		}
+		stopNow()
+		for sig := range sigs {
+			logger.Info().Str("signal", sig.String()).Msg("already shutting down")
+		}
+	}()
+	return lc
 }
 
 // secretEnv names the master secret; it is read from the environment (or .env) only, never a
@@ -262,17 +318,17 @@ func upgradeWarnings(ctx context.Context, st store.Store, logger zerolog.Logger,
 	return nil
 }
 
-// serve runs the server with the scheduled merge check until ctx is done or the server fails;
-// either way the merge check is stopped and has returned before serve does.
-func serve(ctx context.Context, listen string, st store.Store, logger zerolog.Logger, opts ...server.Option) error {
-	loop, cancel := context.WithCancel(ctx)
+// serve runs the server with the scheduled merge check until lc stops it or the server
+// fails. The drain stops the merge check; either way it has returned before serve does.
+func serve(lc lifecycle, listen string, st store.Store, logger zerolog.Logger, opts ...server.Option) error {
+	loop, cancel := context.WithCancel(lc.drain)
 	var checks sync.WaitGroup
 	defer func() {
 		cancel()
 		checks.Wait()
 	}()
-	h := server.New(logger, web.Assets(), st, append(opts, server.WithMergeCheck(loop, &checks))...)
-	return server.Run(ctx, listen, h, logger, opts...)
+	h := server.New(logger, web.Assets(), st, append(opts, server.WithDrain(lc.flag), server.WithMergeCheck(loop, &checks))...)
+	return server.Run(lc.stop, listen, h, logger, opts...)
 }
 
 func main() {
