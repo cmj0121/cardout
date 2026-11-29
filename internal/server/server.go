@@ -105,7 +105,9 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	}
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
-	r.Use(requestLog(logger), gin.CustomRecoveryWithWriter(io.Discard, func(c *gin.Context, err any) {
+	b := NewBroker(logger)
+	met := newMetrics(b, o.drain)
+	r.Use(requestLog(logger), met.middleware(), gin.CustomRecoveryWithWriter(io.Discard, func(c *gin.Context, err any) {
 		logger.Error().
 			Interface("panic", err).
 			Str("method", c.Request.Method).
@@ -122,13 +124,13 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 		})
 	})
 
-	b := NewBroker(logger)
 	st = Notifying(st, b)
 	var rd gitsrc.Reader = offline{}
 	if o.reader != nil {
 		rd = o.reader
 	}
 	mc := NewMergeChecker(st, rd, b, logger)
+	mc.metrics = met
 	if o.mergeLoop != nil {
 		mc.loop = o.mergeLoop
 		if o.mergeWG != nil {
@@ -149,6 +151,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	registerSkill(r, logger)
 	registerSEO(r, logger, st, o.publicURL)
 	registerProbes(r, logger, st, o.drain)
+	met.register(r)
 	mcpH := gin.WrapH(newMCP(st, mc, logger))
 	r.Any("/mcp", func(c *gin.Context) {
 		if c.Request.Method == http.MethodGet && o.drain.Draining() {

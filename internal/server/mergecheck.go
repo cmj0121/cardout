@@ -37,6 +37,8 @@ type MergeChecker struct {
 	now    func() time.Time
 	tick   time.Duration
 
+	metrics *metrics // counts each refresh's result; nil counts nothing
+
 	loop  context.Context // the merge loop's context; background reads stop with it
 	reads chan struct{}   // slots of background reads in flight
 
@@ -154,7 +156,8 @@ func (m *MergeChecker) CheckRepo(ctx context.Context, hash string) error {
 }
 
 // refresh does CheckRepo and returns the repo as stored afterwards and whether the read succeeded.
-func (m *MergeChecker) refresh(ctx context.Context, hash string) (store.Repo, bool, error) {
+func (m *MergeChecker) refresh(ctx context.Context, hash string) (_ store.Repo, readOK bool, err error) {
+	defer func() { m.metrics.mergeCheck(checkResult(readOK, err)) }()
 	repo, err := findRepo(ctx, m.st, hash)
 	if err != nil {
 		return store.Repo{}, false, err

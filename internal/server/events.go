@@ -73,6 +73,13 @@ func deliver(ch chan Change, c Change, repo string) bool {
 	return false
 }
 
+// Streams returns the number of open subscriptions.
+func (b *Broker) Streams() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.total
+}
+
 // Subscribe returns the Changes of repo and a function that ends the
 // subscription and closes the channel; it may be called more than once.
 // ok is false, with no subscription made, when maxStreams or maxRepoStreams
