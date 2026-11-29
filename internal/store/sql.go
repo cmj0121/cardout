@@ -25,7 +25,7 @@ import (
 	"github.com/cmj0121/cardout/internal/secret"
 )
 
-//go:embed migrations/*.sql
+//go:embed migrations/*/*.sql
 var migrations embed.FS
 
 const (
@@ -37,37 +37,86 @@ const (
 
 var hashPattern = regexp.MustCompile(`^[0-9A-F]{8}$`)
 
-// SQLite is the Store backed by a single SQLite file.
-type SQLite struct {
+// SQL is the Store backed by a SQL database; d holds what differs between databases.
+type SQL struct {
 	db         *sql.DB
+	d          dialect
 	migrations *goose.Provider
 	now        func() time.Time
 	box        *secret.Box // nil: tokens cannot be stored or read
 	rand       io.Reader   // source of generated repo hashes
 }
 
-var _ Store = (*SQLite)(nil)
+var _ Store = (*SQL)(nil)
 
-type Option func(*SQLite)
+type Option func(*SQL)
 
 // WithClock replaces the clock used for event and card timestamps.
 func WithClock(now func() time.Time) Option {
-	return func(s *SQLite) { s.now = now }
+	return func(s *SQL) { s.now = now }
 }
 
 // WithSecret sets the box that seals repository tokens.
 func WithSecret(box *secret.Box) Option {
-	return func(s *SQLite) { s.box = box }
+	return func(s *SQL) { s.box = box }
 }
 
 // WithRand replaces the random source of generated repo hashes.
 func WithRand(r io.Reader) Option {
-	return func(s *SQLite) { s.rand = r }
+	return func(s *SQL) { s.rand = r }
 }
 
-// OpenSQLite opens the database at path, applies the pragmas and migrates it.
-// A missing file is created 0600; SQLite gives its -wal and -shm files the same mode.
-func OpenSQLite(ctx context.Context, path string, opts ...Option) (*SQLite, error) {
+// Config names the database to open.
+type Config struct {
+	Driver string // "sqlite"
+	DSN    string // for sqlite, the database file path
+}
+
+// Open connects to the database cfg names and migrates it.
+func Open(ctx context.Context, cfg Config, opts ...Option) (*SQL, error) {
+	db, d, err := connect(cfg)
+	if err != nil {
+		return nil, err
+	}
+	d.pool(db)
+	fsys, err := fs.Sub(migrations, "migrations/"+d.name())
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	p, err := goose.NewProvider(d.goose(), db, fsys)
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrations: %w", err)
+	}
+	if _, err := p.Up(ctx); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate %s: %w", cfg.DSN, err)
+	}
+	s := &SQL{db: db, d: d, migrations: p, now: time.Now, rand: rand.Reader}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s, nil
+}
+
+func connect(cfg Config) (*sql.DB, dialect, error) {
+	switch cfg.Driver {
+	case "sqlite":
+		db, err := openSQLiteDB(cfg.DSN)
+		return db, sqliteDialect{}, err
+	}
+	return nil, nil, fmt.Errorf("unknown database driver %q", cfg.Driver)
+}
+
+// OpenSQLite opens the SQLite database at path, applies the pragmas and migrates it.
+func OpenSQLite(ctx context.Context, path string, opts ...Option) (*SQL, error) {
+	return Open(ctx, Config{Driver: "sqlite", DSN: path}, opts...)
+}
+
+// openSQLiteDB opens the file at path with the pragmas. A missing file is created
+// 0600; SQLite gives its -wal and -shm files the same mode.
+func openSQLiteDB(path string) (*sql.DB, error) {
 	if err := createPrivate(path); err != nil {
 		return nil, err
 	}
@@ -76,26 +125,7 @@ func OpenSQLite(ctx context.Context, path string, opts ...Option) (*SQLite, erro
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
-	db.SetMaxOpenConns(1)
-	fsys, err := fs.Sub(migrations, "migrations")
-	if err != nil {
-		db.Close()
-		return nil, err
-	}
-	p, err := goose.NewProvider(goose.DialectSQLite3, db, fsys)
-	if err != nil {
-		db.Close()
-		return nil, fmt.Errorf("migrations: %w", err)
-	}
-	if _, err := p.Up(ctx); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("migrate %s: %w", path, err)
-	}
-	s := &SQLite{db: db, migrations: p, now: time.Now, rand: rand.Reader}
-	for _, opt := range opts {
-		opt(s)
-	}
-	return s, nil
+	return db, nil
 }
 
 // createPrivate creates path with mode 0600 unless it already exists.
@@ -111,11 +141,11 @@ func createPrivate(path string) error {
 }
 
 // SchemaVersion returns the latest applied migration version.
-func (s *SQLite) SchemaVersion(ctx context.Context) (int64, error) {
+func (s *SQL) SchemaVersion(ctx context.Context) (int64, error) {
 	return s.migrations.GetDBVersion(ctx)
 }
 
-func (s *SQLite) Close() error { return s.db.Close() }
+func (s *SQL) Close() error { return s.db.Close() }
 
 type querier interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
@@ -156,12 +186,21 @@ func checkAC(ac []string) error {
 	return nil
 }
 
-func (s *SQLite) stamp() string { return s.now().UTC().Format(timeLayout) }
+func (s *SQL) stamp() string { return s.now().UTC().Format(timeLayout) }
 
-// write runs fn in one write transaction.
-func (s *SQLite) write(ctx context.Context, fn func(tx *sql.Tx) error) error {
+// q rewrites a query's placeholders for the dialect; every SQL string goes through it.
+func (s *SQL) q(query string) string { return s.d.rebind(query) }
+
+// write runs fn in one write transaction holding the lock on key: a repo hash, or
+// reposLock for repo-wide changes. A further lock taken inside fn must come after
+// reposLock, never before it.
+func (s *SQL) write(ctx context.Context, key string, fn func(tx *sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
+		return err
+	}
+	if err := s.d.lock(ctx, tx, key); err != nil {
+		tx.Rollback()
 		return err
 	}
 	if err := fn(tx); err != nil {
@@ -169,6 +208,34 @@ func (s *SQLite) write(ctx context.Context, fn func(tx *sql.Tx) error) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// read runs fn in one read-only transaction so its statements see one snapshot.
+// Only public entry points call it; helpers take the caller's querier, as a nested
+// transaction would deadlock SQLite's single connection.
+func (s *SQL) read(ctx context.Context, fn func(q querier) error) error {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// reposLock is the write lock of changes that span repositories, such as claiming a URL.
+const reposLock = "repos"
+
+// cardLock is the write lock of a card: its repo hash, parsed from the key.
+// A malformed key cannot name a card, so it locks itself and the lookup fails.
+func cardLock(key string) string {
+	rest, ok := strings.CutPrefix(key, "CO-")
+	if hash, _, ok2 := strings.Cut(rest, "-"); ok && ok2 && hashPattern.MatchString(hash) {
+		return hash
+	}
+	return key
 }
 
 const repoCols = "r.hash, r.name, r.next_id, r.url, r.token_cipher IS NOT NULL, r.default_branch, r.read_status, r.last_read_error, r.last_read_at, r.rules_hash, r.cursor_sha, r.cursor_at, r.last_check_at"
@@ -201,8 +268,8 @@ func scanRepo(row interface{ Scan(...any) error }) (Repo, error) {
 	return r, nil
 }
 
-func scanRepos(ctx context.Context, q querier, query string, args ...any) ([]Repo, error) {
-	rows, err := q.QueryContext(ctx, query, args...)
+func (s *SQL) scanRepos(ctx context.Context, q querier, query string, args ...any) ([]Repo, error) {
+	rows, err := q.QueryContext(ctx, s.q(query), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -218,30 +285,28 @@ func scanRepos(ctx context.Context, q querier, query string, args ...any) ([]Rep
 	return out, rows.Err()
 }
 
-func getRepo(ctx context.Context, q querier, hash string) (Repo, error) {
-	r, err := scanRepo(q.QueryRowContext(ctx, "SELECT "+repoCols+" FROM repos r WHERE r.hash = ?", hash))
+func (s *SQL) getRepo(ctx context.Context, q querier, hash string) (Repo, error) {
+	r, err := scanRepo(q.QueryRowContext(ctx, s.q("SELECT "+repoCols+" FROM repos r WHERE r.hash = ?"), hash))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Repo{}, fail(NotFound, "repository %s not found", hash)
 	}
 	return r, err
 }
 
-func (s *SQLite) ListRepos(ctx context.Context) ([]Repo, error) {
-	return scanRepos(ctx, s.db, "SELECT "+repoCols+" FROM repos r ORDER BY r.name, r.hash")
+func (s *SQL) ListRepos(ctx context.Context) ([]Repo, error) {
+	return s.scanRepos(ctx, s.db, "SELECT "+repoCols+" FROM repos r ORDER BY r.name"+s.d.collate()+", r.hash")
 }
 
-func (s *SQLite) ListReadable(ctx context.Context) ([]Repo, error) {
-	return scanRepos(ctx, s.db, "SELECT "+repoCols+" FROM repos r WHERE r.url IS NOT NULL ORDER BY r.name, r.hash")
+func (s *SQL) ListReadable(ctx context.Context) ([]Repo, error) {
+	return s.scanRepos(ctx, s.db, "SELECT "+repoCols+" FROM repos r WHERE r.url IS NOT NULL ORDER BY r.name"+s.d.collate()+", r.hash")
 }
 
-const publicReposSQL = "SELECT " + repoCols + " FROM repos r JOIN repo_rules rr ON rr.repo = r.hash WHERE json_extract(rr.rules, '$.visibility') = 'public'"
-
-func (s *SQLite) PublicRepos(ctx context.Context) ([]Repo, error) {
-	return scanRepos(ctx, s.db, publicReposSQL+" ORDER BY r.name, r.hash")
+func (s *SQL) PublicRepos(ctx context.Context) ([]Repo, error) {
+	return s.scanRepos(ctx, s.db, s.d.publicReposSQL()+" ORDER BY r.name"+s.d.collate()+", r.hash")
 }
 
-func (s *SQLite) PublicRepo(ctx context.Context, hash string) (Repo, error) {
-	r, err := scanRepo(s.db.QueryRowContext(ctx, publicReposSQL+" AND r.hash = ?", hash))
+func (s *SQL) PublicRepo(ctx context.Context, hash string) (Repo, error) {
+	r, err := scanRepo(s.db.QueryRowContext(ctx, s.q(s.d.publicReposSQL()+" AND r.hash = ?"), hash))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Repo{}, fail(NotFound, "repository %s not found", hash)
 	}
@@ -251,7 +316,7 @@ func (s *SQLite) PublicRepo(ctx context.Context, hash string) (Repo, error) {
 // hashAttempts is how many generated hashes CreateRepo tries before it gives up.
 const hashAttempts = 5
 
-func (s *SQLite) newHash() (string, error) {
+func (s *SQL) newHash() (string, error) {
 	b := make([]byte, 4)
 	if _, err := io.ReadFull(s.rand, b); err != nil {
 		return "", err
@@ -263,7 +328,7 @@ func (s *SQLite) newHash() (string, error) {
 type sealedToken struct{ cipher, salt, nonce []byte }
 
 // checkToken validates a token for the repository at u and returns it trimmed.
-func (s *SQLite) checkToken(u RepoURL, token string) (string, error) {
+func (s *SQL) checkToken(u RepoURL, token string) (string, error) {
 	if !u.GitHub {
 		return "", fail(Invalid, "a token is only accepted for github.com repositories")
 	}
@@ -278,15 +343,15 @@ func (s *SQLite) checkToken(u RepoURL, token string) (string, error) {
 }
 
 // seal encrypts a checked token bound to its repo hash, so a row-swapped cipher does not open.
-func (s *SQLite) seal(hash, token string) (sealedToken, error) {
+func (s *SQL) seal(hash, token string) (sealedToken, error) {
 	c, salt, nonce, err := s.box.Seal([]byte(token), []byte(hash))
 	return sealedToken{c, salt, nonce}, err
 }
 
 // claimURL fails with Conflict when another repo already has the canonical URL.
-func claimURL(ctx context.Context, q querier, canonical string) error {
+func (s *SQL) claimURL(ctx context.Context, q querier, canonical string) error {
 	var other string
-	err := q.QueryRowContext(ctx, "SELECT hash FROM repos WHERE url = ?", canonical).Scan(&other)
+	err := q.QueryRowContext(ctx, s.q("SELECT hash FROM repos WHERE url = ?"), canonical).Scan(&other)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -296,7 +361,7 @@ func claimURL(ctx context.Context, q querier, canonical string) error {
 	return fail(Conflict, "repository %s already exists as %s", canonical, other)
 }
 
-func (s *SQLite) CreateRepo(ctx context.Context, in NewRepo) (Repo, error) {
+func (s *SQL) CreateRepo(ctx context.Context, in NewRepo) (Repo, error) {
 	u, err := ParseRepoURL(in.URL)
 	if err != nil {
 		return Repo{}, err
@@ -315,8 +380,8 @@ func (s *SQLite) CreateRepo(ctx context.Context, in NewRepo) (Repo, error) {
 		}
 	}
 	var repo Repo
-	err = s.write(ctx, func(tx *sql.Tx) error {
-		if err := claimURL(ctx, tx, u.Canonical); err != nil {
+	err = s.write(ctx, reposLock, func(tx *sql.Tx) error {
+		if err := s.claimURL(ctx, tx, u.Canonical); err != nil {
 			return err
 		}
 		for range hashAttempts {
@@ -324,7 +389,10 @@ func (s *SQLite) CreateRepo(ctx context.Context, in NewRepo) (Repo, error) {
 			if err != nil {
 				return err
 			}
-			taken, err := repoExists(ctx, tx, hash)
+			if err := s.d.lock(ctx, tx, hash); err != nil {
+				return err
+			}
+			taken, err := s.repoExists(ctx, tx, hash)
 			if err != nil {
 				return err
 			}
@@ -338,11 +406,11 @@ func (s *SQLite) CreateRepo(ctx context.Context, in NewRepo) (Repo, error) {
 				}
 			}
 			if _, err := tx.ExecContext(ctx,
-				"INSERT INTO repos (hash, name, next_id, url, token_cipher, token_salt, token_nonce) VALUES (?, ?, 1, ?, ?, ?, ?)",
+				s.q("INSERT INTO repos (hash, name, next_id, url, token_cipher, token_salt, token_nonce) VALUES (?, ?, 1, ?, ?, ?, ?)"),
 				hash, name, u.Canonical, tok.cipher, tok.salt, tok.nonce); err != nil {
 				return err
 			}
-			repo, err = getRepo(ctx, tx, hash)
+			repo, err = s.getRepo(ctx, tx, hash)
 			return err
 		}
 		return fmt.Errorf("no free repository hash after %d attempts", hashAttempts)
@@ -353,10 +421,20 @@ func (s *SQLite) CreateRepo(ctx context.Context, in NewRepo) (Repo, error) {
 // resetRead marks a repo as not read since its URL or token changed.
 const resetRead = ", read_status = 'unknown', last_read_error = NULL"
 
-func (s *SQLite) UpdateRepo(ctx context.Context, hash string, p RepoPatch) (Repo, error) {
+func (s *SQL) UpdateRepo(ctx context.Context, hash string, p RepoPatch) (Repo, error) {
+	// setting the URL claims it across repos, so it takes reposLock before the repo's own
+	lock := hash
+	if p.SetURL {
+		lock = reposLock
+	}
 	var repo Repo
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		cur, err := getRepo(ctx, tx, hash)
+	err := s.write(ctx, lock, func(tx *sql.Tx) error {
+		if p.SetURL {
+			if err := s.d.lock(ctx, tx, hash); err != nil {
+				return err
+			}
+		}
+		cur, err := s.getRepo(ctx, tx, hash)
 		if err != nil {
 			return err
 		}
@@ -369,10 +447,10 @@ func (s *SQLite) UpdateRepo(ctx context.Context, hash string, p RepoPatch) (Repo
 				return fail(Invalid, "repository %s already has a URL; it cannot be changed", hash)
 			}
 			if cur.URL == nil {
-				if err := claimURL(ctx, tx, u.Canonical); err != nil {
+				if err := s.claimURL(ctx, tx, u.Canonical); err != nil {
 					return err
 				}
-				if _, err := tx.ExecContext(ctx, "UPDATE repos SET url = ?"+resetRead+" WHERE hash = ?", u.Canonical, hash); err != nil {
+				if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET url = ?"+resetRead+" WHERE hash = ?"), u.Canonical, hash); err != nil {
 					return err
 				}
 				cur.URL = &u.Canonical
@@ -383,7 +461,7 @@ func (s *SQLite) UpdateRepo(ctx context.Context, hash string, p RepoPatch) (Repo
 			if err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, "UPDATE repos SET name = ? WHERE hash = ?", name, hash); err != nil {
+			if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET name = ? WHERE hash = ?"), name, hash); err != nil {
 				return err
 			}
 		}
@@ -405,20 +483,20 @@ func (s *SQLite) UpdateRepo(ctx context.Context, hash string, p RepoPatch) (Repo
 					return err
 				}
 			}
-			if _, err := tx.ExecContext(ctx, "UPDATE repos SET token_cipher = ?, token_salt = ?, token_nonce = ?"+resetRead+" WHERE hash = ?",
+			if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET token_cipher = ?, token_salt = ?, token_nonce = ?"+resetRead+" WHERE hash = ?"),
 				tok.cipher, tok.salt, tok.nonce, hash); err != nil {
 				return err
 			}
 		}
-		repo, err = getRepo(ctx, tx, hash)
+		repo, err = s.getRepo(ctx, tx, hash)
 		return err
 	})
 	return repo, err
 }
 
-func (s *SQLite) RepoToken(ctx context.Context, hash string) (string, error) {
+func (s *SQL) RepoToken(ctx context.Context, hash string) (string, error) {
 	var tok sealedToken
-	err := s.db.QueryRowContext(ctx, "SELECT token_cipher, token_salt, token_nonce FROM repos WHERE hash = ?", hash).Scan(&tok.cipher, &tok.salt, &tok.nonce)
+	err := s.db.QueryRowContext(ctx, s.q("SELECT token_cipher, token_salt, token_nonce FROM repos WHERE hash = ?"), hash).Scan(&tok.cipher, &tok.salt, &tok.nonce)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", fail(NotFound, "repository %s not found", hash)
 	}
@@ -432,7 +510,7 @@ func (s *SQLite) RepoToken(ctx context.Context, hash string) (string, error) {
 	return string(plain), nil
 }
 
-func (s *SQLite) SetRepoRead(ctx context.Context, hash string, st RepoRead) error {
+func (s *SQL) SetRepoRead(ctx context.Context, hash string, st RepoRead) error {
 	if st.Status != ReadUnknown && st.Status != ReadOK && st.Status != ReadUnreadable {
 		return fail(Invalid, "bad read status %s", st.Status)
 	}
@@ -443,29 +521,36 @@ func (s *SQLite) SetRepoRead(ctx context.Context, hash string, st RepoRead) erro
 	if st.CursorAt != nil {
 		cursorAt = new(st.CursorAt.UTC().Format(timeLayout))
 	}
-	res, err := s.db.ExecContext(ctx,
-		"UPDATE repos SET read_status = ?1, last_read_error = ?2, last_read_at = ?3, last_check_at = ?3, "+
-			"default_branch = coalesce(?4, default_branch), cursor_sha = coalesce(?5, cursor_sha), "+
-			"cursor_at = coalesce(?6, cursor_at) WHERE hash = ?7",
-		st.Status, nullable(st.Error), s.stamp(), nullable(st.DefaultBranch), nullable(st.CursorSHA), cursorAt, hash)
+	return s.write(ctx, hash, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx,
+			s.q("UPDATE repos SET read_status = ?1, last_read_error = ?2, last_read_at = ?3, last_check_at = ?3, "+
+				"default_branch = coalesce(?4, default_branch), cursor_sha = coalesce(?5, cursor_sha), "+
+				"cursor_at = coalesce(?6, cursor_at) WHERE hash = ?7"),
+			st.Status, nullable(st.Error), s.stamp(), nullable(st.DefaultBranch), nullable(st.CursorSHA), cursorAt, hash)
+		return mustAffect(res, err, "repository %s not found", hash)
+	})
+}
+
+// mustAffect fails with NotFound when an update matched no row.
+func mustAffect(res sql.Result, err error, format string, args ...any) error {
 	if err != nil {
 		return err
 	}
 	n, err := res.RowsAffected()
 	if err == nil && n == 0 {
-		err = fail(NotFound, "repository %s not found", hash)
+		err = fail(NotFound, format, args...)
 	}
 	return err
 }
 
-func repoExists(ctx context.Context, q querier, hash string) (bool, error) {
+func (s *SQL) repoExists(ctx context.Context, q querier, hash string) (bool, error) {
 	var n int
-	err := q.QueryRowContext(ctx, "SELECT count(*) FROM repos WHERE hash = ?", hash).Scan(&n)
+	err := q.QueryRowContext(ctx, s.q("SELECT count(*) FROM repos WHERE hash = ?"), hash).Scan(&n)
 	return n > 0, err
 }
 
-func mustRepo(ctx context.Context, q querier, hash string) error {
-	ok, err := repoExists(ctx, q, hash)
+func (s *SQL) mustRepo(ctx context.Context, q querier, hash string) error {
+	ok, err := s.repoExists(ctx, q, hash)
 	if err != nil {
 		return err
 	}
@@ -475,21 +560,26 @@ func mustRepo(ctx context.Context, q querier, hash string) error {
 	return nil
 }
 
-func (s *SQLite) ListCards(ctx context.Context, f CardFilter) ([]Card, error) {
-	if err := mustRepo(ctx, s.db, f.Repo); err != nil {
-		return nil, err
-	}
-	for _, v := range f.Status {
-		if !slices.Contains(Statuses, v) {
-			return nil, fail(Invalid, "bad status %s", v)
+func (s *SQL) ListCards(ctx context.Context, f CardFilter) ([]Card, error) {
+	var cards []Card
+	err := s.read(ctx, func(q querier) error {
+		if err := s.mustRepo(ctx, q, f.Repo); err != nil {
+			return err
 		}
-	}
-	for _, v := range f.Type {
-		if !slices.Contains(Types, v) {
-			return nil, fail(Invalid, "bad type %s", v)
+		for _, v := range f.Status {
+			if !slices.Contains(Statuses, v) {
+				return fail(Invalid, "bad status %s", v)
+			}
 		}
-	}
-	cards, err := s.ranked(ctx, s.db, f.Repo)
+		for _, v := range f.Type {
+			if !slices.Contains(Types, v) {
+				return fail(Invalid, "bad type %s", v)
+			}
+		}
+		var err error
+		cards, err = s.ranked(ctx, q, f.Repo)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -503,11 +593,16 @@ func (s *SQLite) ListCards(ctx context.Context, f CardFilter) ([]Card, error) {
 	return out, nil
 }
 
-func (s *SQLite) Counts(ctx context.Context, repo string) (map[string]int, error) {
-	if err := mustRepo(ctx, s.db, repo); err != nil {
-		return nil, err
-	}
-	status, err := effective(ctx, s.db, repo)
+func (s *SQL) Counts(ctx context.Context, repo string) (map[string]int, error) {
+	var status map[string]string
+	err := s.read(ctx, func(q querier) error {
+		if err := s.mustRepo(ctx, q, repo); err != nil {
+			return err
+		}
+		var err error
+		status, err = s.effective(ctx, q, repo)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -523,8 +618,8 @@ func (s *SQLite) Counts(ctx context.Context, repo string) (map[string]int, error
 
 // effective returns the status of every card in repo, an epic's or story's derived
 // from its children (D4) unless it is stored as closed.
-func effective(ctx context.Context, q querier, repo string) (map[string]string, error) {
-	rows, err := q.QueryContext(ctx, "SELECT key, type, status, parent FROM cards WHERE repo = ?", repo)
+func (s *SQL) effective(ctx context.Context, q querier, repo string) (map[string]string, error) {
+	rows, err := q.QueryContext(ctx, s.q("SELECT key, type, status, parent FROM cards WHERE repo = ?"), repo)
 	if err != nil {
 		return nil, err
 	}
@@ -601,31 +696,49 @@ func closedParent(p Card) error {
 	return nil
 }
 
-func (s *SQLite) GetCard(ctx context.Context, key string) (Card, error) {
-	return s.mustFind(ctx, s.db, key)
+func (s *SQL) GetCard(ctx context.Context, key string) (Card, error) {
+	var c Card
+	err := s.read(ctx, func(q querier) error {
+		var err error
+		c, err = s.mustFind(ctx, q, key)
+		return err
+	})
+	return c, err
 }
 
-func (s *SQLite) Ancestors(ctx context.Context, key string) ([]Card, error) {
-	c, err := s.mustFind(ctx, s.db, key)
+func (s *SQL) Ancestors(ctx context.Context, key string) ([]Card, error) {
+	out := []Card{}
+	err := s.read(ctx, func(q querier) error {
+		c, err := s.mustFind(ctx, q, key)
+		if err != nil {
+			return err
+		}
+		for c.Parent != nil {
+			if c, err = s.mustFind(ctx, q, *c.Parent); err != nil {
+				return err
+			}
+			out = append(out, c)
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	out := []Card{}
-	for c.Parent != nil {
-		if c, err = s.mustFind(ctx, s.db, *c.Parent); err != nil {
-			return nil, err
-		}
-		out = append(out, c)
 	}
 	slices.Reverse(out)
 	return out, nil
 }
 
-func (s *SQLite) Tree(ctx context.Context, key string) (Node, error) {
-	return s.tree(ctx, s.db, key)
+func (s *SQL) Tree(ctx context.Context, key string) (Node, error) {
+	var n Node
+	err := s.read(ctx, func(q querier) error {
+		var err error
+		n, err = s.tree(ctx, q, key)
+		return err
+	})
+	return n, err
 }
 
-func (s *SQLite) tree(ctx context.Context, q querier, key string) (Node, error) {
+func (s *SQL) tree(ctx context.Context, q querier, key string) (Node, error) {
 	root, err := s.mustFind(ctx, q, key)
 	if err != nil {
 		return Node{}, err
@@ -651,9 +764,9 @@ func (s *SQLite) tree(ctx context.Context, q querier, key string) (Node, error) 
 	return build(root), nil
 }
 
-func (s *SQLite) CreateCard(ctx context.Context, in NewCard, by Actor) (Card, error) {
+func (s *SQL) CreateCard(ctx context.Context, in NewCard, by Actor) (Card, error) {
 	var card Card
-	err := s.write(ctx, func(tx *sql.Tx) error {
+	err := s.write(ctx, in.Repo, func(tx *sql.Tx) error {
 		key, err := s.insertCard(ctx, tx, in, by)
 		if err != nil {
 			return err
@@ -665,8 +778,8 @@ func (s *SQLite) CreateCard(ctx context.Context, in NewCard, by Actor) (Card, er
 }
 
 // insertCard validates and inserts one card, returning its key.
-func (s *SQLite) insertCard(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) (string, error) {
-	if err := mustRepo(ctx, tx, in.Repo); err != nil {
+func (s *SQL) insertCard(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) (string, error) {
+	if err := s.mustRepo(ctx, tx, in.Repo); err != nil {
 		return "", err
 	}
 	if err := validateFields(in.Type, in.Subject, in.Summary, in.AC); err != nil {
@@ -682,7 +795,7 @@ func (s *SQLite) insertCard(ctx context.Context, tx *sql.Tx, in NewCard, by Acto
 	if err := s.checkNewParent(ctx, tx, in.Repo, in.Parent); err != nil {
 		return "", err
 	}
-	order, err := rankedKeys(ctx, tx, in.Repo)
+	order, err := s.rankedKeys(ctx, tx, in.Repo)
 	if err != nil {
 		return "", err
 	}
@@ -695,12 +808,12 @@ func (s *SQLite) insertCard(ctx context.Context, tx *sql.Tx, in NewCard, by Acto
 	} else {
 		order = append(order, key)
 	}
-	return key, renumber(ctx, tx, order)
+	return key, s.renumber(ctx, tx, order)
 }
 
 // checkNewParent rejects filing a card of repo under parent when parent is unknown,
 // in another repository or closed.
-func (s *SQLite) checkNewParent(ctx context.Context, tx *sql.Tx, repo string, parent *string) error {
+func (s *SQL) checkNewParent(ctx context.Context, tx *sql.Tx, repo string, parent *string) error {
 	if parent == nil {
 		return nil
 	}
@@ -730,7 +843,7 @@ func validateFields(typ, subject, summary string, ac []string) error {
 
 // insertRow inserts in's row and created event, leaving the rank to the caller;
 // the repo, fields and parent are already checked.
-func (s *SQLite) insertRow(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) (string, error) {
+func (s *SQL) insertRow(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) (string, error) {
 	subject := strings.TrimSpace(in.Subject)
 	ac := in.AC
 	if ac == nil {
@@ -741,23 +854,23 @@ func (s *SQLite) insertRow(ctx context.Context, tx *sql.Tx, in NewCard, by Actor
 		return "", err
 	}
 	var nextID int
-	if err := tx.QueryRowContext(ctx, "UPDATE repos SET next_id = next_id + 1 WHERE hash = ? RETURNING next_id - 1", in.Repo).Scan(&nextID); err != nil {
+	if err := tx.QueryRowContext(ctx, s.q("UPDATE repos SET next_id = next_id + 1 WHERE hash = ? RETURNING next_id - 1"), in.Repo).Scan(&nextID); err != nil {
 		return "", err
 	}
 	at := s.stamp()
 	key := fmt.Sprintf("CO-%s-%d", in.Repo, nextID)
 	_, err = tx.ExecContext(ctx,
-		"INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank, created_at, updated_at) VALUES (?, ?, ?, ?, 'initial', ?, ?, ?, ?, 0, ?, ?)",
+		s.q("INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank, created_at, updated_at) VALUES (?, ?, ?, ?, 'initial', ?, ?, ?, ?, 0, ?, ?)"),
 		key, in.Repo, nextID, in.Type, subject, in.Summary, string(acJSON), in.Parent, at, at)
 	if err != nil {
 		return "", err
 	}
-	return key, logEvent(ctx, tx, key, at, by, "created", "Created "+in.Type, "", "")
+	return key, s.logEvent(ctx, tx, key, at, by, "created", "Created "+in.Type, "", "")
 }
 
-func (s *SQLite) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor) (Card, error) {
+func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor) (Card, error) {
 	var card Card
-	err := s.write(ctx, func(tx *sql.Tx) error {
+	err := s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
 		c, err := s.writable(ctx, tx, key)
 		if err != nil {
 			return err
@@ -849,13 +962,13 @@ func (s *SQLite) UpdateCard(ctx context.Context, key string, p CardPatch, by Act
 		}
 		at := s.stamp()
 		_, err = tx.ExecContext(ctx,
-			"UPDATE cards SET subject = ?, summary = ?, ac = ?, type = ?, parent = ?, branch = ?, pr = ?, updated_at = ? WHERE key = ?",
+			s.q("UPDATE cards SET subject = ?, summary = ?, ac = ?, type = ?, parent = ?, branch = ?, pr = ?, updated_at = ? WHERE key = ?"),
 			next.Subject, next.Summary, string(acJSON), next.Type, next.Parent, next.Branch, next.PR, at, key)
 		if err != nil {
 			return err
 		}
 		for _, text := range changed {
-			if err := logEvent(ctx, tx, key, at, by, "edit", text, "", ""); err != nil {
+			if err := s.logEvent(ctx, tx, key, at, by, "edit", text, "", ""); err != nil {
 				return err
 			}
 		}
@@ -866,7 +979,7 @@ func (s *SQLite) UpdateCard(ctx context.Context, key string, p CardPatch, by Act
 }
 
 // checkParent rejects a parent in another repo or one that would close a cycle.
-func (s *SQLite) checkParent(ctx context.Context, q querier, c Card, parent string) error {
+func (s *SQL) checkParent(ctx context.Context, q querier, c Card, parent string) error {
 	if parent == c.Key {
 		return fail(Invalid, "a card cannot be its own parent")
 	}
@@ -942,9 +1055,9 @@ func equalPtr(a, b *string) bool {
 	return *a == *b
 }
 
-func (s *SQLite) MoveCard(ctx context.Context, key string, t Target, by Actor) ([]Card, error) {
+func (s *SQL) MoveCard(ctx context.Context, key string, t Target, by Actor) ([]Card, error) {
 	var out []Card
-	err := s.write(ctx, func(tx *sql.Tx) error {
+	err := s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
 		c, err := s.writable(ctx, tx, key)
 		if err != nil {
 			return err
@@ -966,7 +1079,7 @@ func (s *SQLite) MoveCard(ctx context.Context, key string, t Target, by Actor) (
 		if anchor.Repo != c.Repo {
 			return fail(CrossRepo, "cards are in different repositories")
 		}
-		order, err := rankedKeys(ctx, tx, c.Repo)
+		order, err := s.rankedKeys(ctx, tx, c.Repo)
 		if err != nil {
 			return err
 		}
@@ -976,7 +1089,7 @@ func (s *SQLite) MoveCard(ctx context.Context, key string, t Target, by Actor) (
 			at++
 		}
 		order = slices.Insert(order, at, key)
-		if err := renumber(ctx, tx, order); err != nil {
+		if err := s.renumber(ctx, tx, order); err != nil {
 			return err
 		}
 		if err := s.touch(ctx, tx, key, by, "reorder", "Moved "+where+" "+anchorKey, "", ""); err != nil {
@@ -988,9 +1101,9 @@ func (s *SQLite) MoveCard(ctx context.Context, key string, t Target, by Actor) (
 	return out, err
 }
 
-func (s *SQLite) Comment(ctx context.Context, key, text string, by Actor) (Card, error) {
+func (s *SQL) Comment(ctx context.Context, key, text string, by Actor) (Card, error) {
 	var card Card
-	err := s.write(ctx, func(tx *sql.Tx) error {
+	err := s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
 		var err error
 		if by.Kind == "agent" {
 			_, by, err = s.held(ctx, tx, key, by)
@@ -1008,7 +1121,7 @@ func (s *SQLite) Comment(ctx context.Context, key, text string, by Actor) (Card,
 			return err
 		}
 		if by.Kind == "agent" {
-			if err := renew(ctx, tx, key); err != nil {
+			if err := s.renew(ctx, tx, key); err != nil {
 				return err
 			}
 		}
@@ -1018,9 +1131,9 @@ func (s *SQLite) Comment(ctx context.Context, key, text string, by Actor) (Card,
 	return card, err
 }
 
-func (s *SQLite) CloseCard(ctx context.Context, key, text string, by Actor) (Card, error) {
+func (s *SQL) CloseCard(ctx context.Context, key, text string, by Actor) (Card, error) {
 	var card Card
-	err := s.write(ctx, func(tx *sql.Tx) error {
+	err := s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
 		var c Card
 		var err error
 		if by.Kind == "agent" {
@@ -1046,9 +1159,9 @@ func (s *SQLite) CloseCard(ctx context.Context, key, text string, by Actor) (Car
 	return card, err
 }
 
-func (s *SQLite) Unblock(ctx context.Context, key, to, text string, by Actor) (Card, error) {
+func (s *SQL) Unblock(ctx context.Context, key, to, text string, by Actor) (Card, error) {
 	var card Card
-	err := s.write(ctx, func(tx *sql.Tx) error {
+	err := s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
 		c, err := s.writable(ctx, tx, key)
 		if err != nil {
 			return err
@@ -1079,25 +1192,25 @@ const (
 )
 
 // setStatus moves c to status to, applies the extra assignments and logs one event.
-func (s *SQLite) setStatus(ctx context.Context, tx *sql.Tx, c Card, to, kind, text string, by Actor, extra string) (Card, error) {
+func (s *SQL) setStatus(ctx context.Context, tx *sql.Tx, c Card, to, kind, text string, by Actor, extra string) (Card, error) {
 	at := s.stamp()
-	_, err := tx.ExecContext(ctx, "UPDATE cards SET status = ?1, updated_at = ?2"+extra+" WHERE key = ?3", to, at, c.Key)
+	_, err := tx.ExecContext(ctx, s.q("UPDATE cards SET status = ?1, updated_at = ?2"+extra+" WHERE key = ?3"), to, at, c.Key)
 	if err != nil {
 		return Card{}, err
 	}
-	if err := logEvent(ctx, tx, c.Key, at, by, kind, text, c.Status, to); err != nil {
+	if err := s.logEvent(ctx, tx, c.Key, at, by, kind, text, c.Status, to); err != nil {
 		return Card{}, err
 	}
 	return s.mustFind(ctx, tx, c.Key)
 }
 
 // writable loads a card for a write and clears an expired pick.
-func (s *SQLite) writable(ctx context.Context, tx *sql.Tx, key string) (Card, error) {
+func (s *SQL) writable(ctx context.Context, tx *sql.Tx, key string) (Card, error) {
 	c, err := s.mustFind(ctx, tx, key)
 	if err != nil || c.Pick != nil {
 		return c, err
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE cards SET pick_at = NULL, pick_agent = NULL, lease_at = NULL WHERE key = ? AND pick_at IS NOT NULL", key)
+	_, err = tx.ExecContext(ctx, s.q("UPDATE cards SET pick_at = NULL, pick_agent = NULL, lease_at = NULL WHERE key = ? AND pick_at IS NOT NULL"), key)
 	return c, err
 }
 
@@ -1111,7 +1224,7 @@ func agentActor(by Actor) (Actor, error) {
 }
 
 // held loads a card for a write by its holder: Forbidden unless by holds a live pick on it.
-func (s *SQLite) held(ctx context.Context, tx *sql.Tx, key string, by Actor) (Card, Actor, error) {
+func (s *SQL) held(ctx context.Context, tx *sql.Tx, key string, by Actor) (Card, Actor, error) {
 	by, err := agentActor(by)
 	if err != nil {
 		return Card{}, by, err
@@ -1127,14 +1240,14 @@ func (s *SQLite) held(ctx context.Context, tx *sql.Tx, key string, by Actor) (Ca
 }
 
 // renew restarts the holder's lease at the card's last update.
-func renew(ctx context.Context, tx *sql.Tx, key string) error {
-	_, err := tx.ExecContext(ctx, "UPDATE cards SET lease_at = updated_at WHERE key = ?", key)
+func (s *SQL) renew(ctx context.Context, tx *sql.Tx, key string) error {
+	_, err := tx.ExecContext(ctx, s.q("UPDATE cards SET lease_at = updated_at WHERE key = ?"), key)
 	return err
 }
 
-func (s *SQLite) rules(ctx context.Context, q querier, repo string) (Rules, error) {
+func (s *SQL) rules(ctx context.Context, q querier, repo string) (Rules, error) {
 	var text string
-	err := q.QueryRowContext(ctx, "SELECT rules FROM repo_rules WHERE repo = ?", repo).Scan(&text)
+	err := q.QueryRowContext(ctx, s.q("SELECT rules FROM repo_rules WHERE repo = ?"), repo).Scan(&text)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DefaultRules(), nil
 	}
@@ -1151,11 +1264,17 @@ func (s *SQLite) rules(ctx context.Context, q querier, repo string) (Rules, erro
 	return r, nil
 }
 
-func (s *SQLite) GetRules(ctx context.Context, repo string) (Rules, error) {
-	if err := mustRepo(ctx, s.db, repo); err != nil {
-		return Rules{}, err
-	}
-	return s.rules(ctx, s.db, repo)
+func (s *SQL) GetRules(ctx context.Context, repo string) (Rules, error) {
+	var r Rules
+	err := s.read(ctx, func(q querier) error {
+		if err := s.mustRepo(ctx, q, repo); err != nil {
+			return err
+		}
+		var err error
+		r, err = s.rules(ctx, q, repo)
+		return err
+	})
+	return r, err
 }
 
 // workerActor validates an agent or system actor and trims its name.
@@ -1167,7 +1286,7 @@ func workerActor(by Actor) (Actor, error) {
 	return Actor{Kind: by.Kind, Name: name}, err
 }
 
-func (s *SQLite) SyncRules(ctx context.Context, repo string, text []byte, source string, by Actor) (Repo, Rules, error) {
+func (s *SQL) SyncRules(ctx context.Context, repo string, text []byte, source string, by Actor) (Repo, Rules, error) {
 	by, err := workerActor(by)
 	if err != nil {
 		return Repo{}, Rules{}, err
@@ -1186,35 +1305,35 @@ func (s *SQLite) SyncRules(ctx context.Context, repo string, text []byte, source
 		return Repo{}, Rules{}, err
 	}
 	var out Repo
-	err = s.write(ctx, func(tx *sql.Tx) error {
-		if err := mustRepo(ctx, tx, repo); err != nil {
+	err = s.write(ctx, repo, func(tx *sql.Tx) error {
+		if err := s.mustRepo(ctx, tx, repo); err != nil {
 			return err
 		}
 		var old sql.NullString
-		err := tx.QueryRowContext(ctx, "SELECT rules FROM repo_rules WHERE repo = ?", repo).Scan(&old)
+		err := tx.QueryRowContext(ctx, s.q("SELECT rules FROM repo_rules WHERE repo = ?"), repo).Scan(&old)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 		at := s.stamp()
 		if _, err := tx.ExecContext(ctx,
-			"INSERT INTO repo_rules (repo, rules, synced_at, synced_by) VALUES (?, ?, ?, ?) ON CONFLICT (repo) DO UPDATE SET rules = excluded.rules, synced_at = excluded.synced_at, synced_by = excluded.synced_by",
+			s.q("INSERT INTO repo_rules (repo, rules, synced_at, synced_by) VALUES (?, ?, ?, ?) ON CONFLICT (repo) DO UPDATE SET rules = excluded.rules, synced_at = excluded.synced_at, synced_by = excluded.synced_by"),
 			repo, string(newJSON), at, by.Name); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx,
-			"INSERT INTO repo_rules_log (repo, at, actor_kind, actor_name, old_rules, new_rules, source) VALUES (?, ?, ?, ?, ?, ?, ?)",
+			s.q("INSERT INTO repo_rules_log (repo, at, actor_kind, actor_name, old_rules, new_rules, source) VALUES (?, ?, ?, ?, ?, ?, ?)"),
 			repo, at, by.Kind, by.Name, old, string(newJSON), source); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE repos SET rules_hash = ? WHERE hash = ?", nullable(yamlHash), repo); err != nil {
+		if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET rules_hash = ? WHERE hash = ?"), nullable(yamlHash), repo); err != nil {
 			return err
 		}
 		if name != "" {
-			if _, err := tx.ExecContext(ctx, "UPDATE repos SET name = ? WHERE hash = ?", name, repo); err != nil {
+			if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET name = ? WHERE hash = ?"), name, repo); err != nil {
 				return err
 			}
 		}
-		out, err = getRepo(ctx, tx, repo)
+		out, err = s.getRepo(ctx, tx, repo)
 		return err
 	})
 	if err != nil {
@@ -1257,13 +1376,13 @@ func validateTree(t NewTree) error {
 	return nil
 }
 
-func (s *SQLite) CreateTree(ctx context.Context, repo string, parent *string, root NewTree, by Actor) (Node, error) {
+func (s *SQL) CreateTree(ctx context.Context, repo string, parent *string, root NewTree, by Actor) (Node, error) {
 	if err := checkTree(root); err != nil {
 		return Node{}, err
 	}
 	var node Node
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		if err := mustRepo(ctx, tx, repo); err != nil {
+	err := s.write(ctx, repo, func(tx *sql.Tx) error {
+		if err := s.mustRepo(ctx, tx, repo); err != nil {
 			return err
 		}
 		if err := validateTree(root); err != nil {
@@ -1272,7 +1391,7 @@ func (s *SQLite) CreateTree(ctx context.Context, repo string, parent *string, ro
 		if err := s.checkNewParent(ctx, tx, repo, parent); err != nil {
 			return err
 		}
-		order, err := rankedKeys(ctx, tx, repo)
+		order, err := s.rankedKeys(ctx, tx, repo)
 		if err != nil {
 			return err
 		}
@@ -1294,7 +1413,7 @@ func (s *SQLite) CreateTree(ctx context.Context, repo string, parent *string, ro
 		if err != nil {
 			return err
 		}
-		if err := renumber(ctx, tx, order); err != nil {
+		if err := s.renumber(ctx, tx, order); err != nil {
 			return err
 		}
 		node, err = s.tree(ctx, tx, key)
@@ -1303,13 +1422,13 @@ func (s *SQLite) CreateTree(ctx context.Context, repo string, parent *string, ro
 	return node, err
 }
 
-func (s *SQLite) PickCard(ctx context.Context, key string, by Actor) (Card, error) {
+func (s *SQL) PickCard(ctx context.Context, key string, by Actor) (Card, error) {
 	by, err := agentActor(by)
 	if err != nil {
 		return Card{}, err
 	}
 	var card Card
-	err = s.write(ctx, func(tx *sql.Tx) error {
+	err = s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
 		c, err := s.writable(ctx, tx, key)
 		if err != nil {
 			return err
@@ -1334,7 +1453,7 @@ func (s *SQLite) PickCard(ctx context.Context, key string, by Actor) (Card, erro
 		if err := s.touch(ctx, tx, key, by, "pick", "Picked", "", ""); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE cards SET pick_at = updated_at, lease_at = updated_at, pick_agent = ? WHERE key = ?", by.Name, key); err != nil {
+		if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET pick_at = updated_at, lease_at = updated_at, pick_agent = ? WHERE key = ?"), by.Name, key); err != nil {
 			return err
 		}
 		card, err = s.mustFind(ctx, tx, key)
@@ -1344,9 +1463,9 @@ func (s *SQLite) PickCard(ctx context.Context, key string, by Actor) (Card, erro
 }
 
 // holderWrite runs fn on a card held by by and returns the card afterwards.
-func (s *SQLite) holderWrite(ctx context.Context, key string, by Actor, fn func(tx *sql.Tx, c Card, by Actor) error) (Card, error) {
+func (s *SQL) holderWrite(ctx context.Context, key string, by Actor, fn func(tx *sql.Tx, c Card, by Actor) error) (Card, error) {
 	var card Card
-	err := s.write(ctx, func(tx *sql.Tx) error {
+	err := s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
 		c, by, err := s.held(ctx, tx, key, by)
 		if err != nil {
 			return err
@@ -1360,7 +1479,7 @@ func (s *SQLite) holderWrite(ctx context.Context, key string, by Actor, fn func(
 	return card, err
 }
 
-func (s *SQLite) ReleaseCard(ctx context.Context, key, text string, by Actor) (Card, error) {
+func (s *SQL) ReleaseCard(ctx context.Context, key, text string, by Actor) (Card, error) {
 	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
 		if err := maxRunes(text, "comment", MaxEventText); err != nil {
 			return err
@@ -1372,17 +1491,17 @@ func (s *SQLite) ReleaseCard(ctx context.Context, key, text string, by Actor) (C
 		if err := s.touch(ctx, tx, key, by, "release", body, "", ""); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, "UPDATE cards SET pick_at = NULL, pick_agent = NULL, lease_at = NULL WHERE key = ?", key)
+		_, err := tx.ExecContext(ctx, s.q("UPDATE cards SET pick_at = NULL, pick_agent = NULL, lease_at = NULL WHERE key = ?"), key)
 		return err
 	})
 }
 
-func (s *SQLite) RenewCard(ctx context.Context, key string, by Actor) (Card, error) {
+func (s *SQL) RenewCard(ctx context.Context, key string, by Actor) (Card, error) {
 	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
 		if err := s.touch(ctx, tx, key, by, "renew", "Renewed", "", ""); err != nil {
 			return err
 		}
-		return renew(ctx, tx, key)
+		return s.renew(ctx, tx, key)
 	})
 }
 
@@ -1394,7 +1513,7 @@ var holderMoves = map[string]string{
 	"verifying":  "processing",
 }
 
-func (s *SQLite) SetStatus(ctx context.Context, key, to, text string, by Actor) (Card, error) {
+func (s *SQL) SetStatus(ctx context.Context, key, to, text string, by Actor) (Card, error) {
 	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
 		if holderMoves[c.Status] != to {
 			return fail(Invalid, "cannot move %s to %s", c.Status, to)
@@ -1412,7 +1531,7 @@ func (s *SQLite) SetStatus(ctx context.Context, key, to, text string, by Actor) 
 	})
 }
 
-func (s *SQLite) FailVerify(ctx context.Context, key, text string, by Actor) (Card, error) {
+func (s *SQL) FailVerify(ctx context.Context, key, text string, by Actor) (Card, error) {
 	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
 		if c.Status != "verifying" {
 			return fail(Invalid, "only a verifying card can fail verification")
@@ -1435,7 +1554,7 @@ func (s *SQLite) FailVerify(ctx context.Context, key, text string, by Actor) (Ca
 	})
 }
 
-func (s *SQLite) PassCard(ctx context.Context, key, text string, by Actor) (Card, error) {
+func (s *SQL) PassCard(ctx context.Context, key, text string, by Actor) (Card, error) {
 	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
 		if c.Status != "verifying" {
 			return fail(Invalid, "only a verifying card can pass")
@@ -1448,12 +1567,12 @@ func (s *SQLite) PassCard(ctx context.Context, key, text string, by Actor) (Card
 			return err
 		}
 		_, err = tx.ExecContext(ctx,
-			"UPDATE cards SET passed_at = updated_at, merge_due_at = updated_at, merge_checks = 0, lease_at = updated_at WHERE key = ?", key)
+			s.q("UPDATE cards SET passed_at = updated_at, merge_due_at = updated_at, merge_checks = 0, lease_at = updated_at WHERE key = ?"), key)
 		return err
 	})
 }
 
-func (s *SQLite) BlockCard(ctx context.Context, key, text string, by Actor) (Card, error) {
+func (s *SQL) BlockCard(ctx context.Context, key, text string, by Actor) (Card, error) {
 	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
 		body, err := requireText(text, "reason", MaxEventText)
 		if err != nil {
@@ -1464,7 +1583,7 @@ func (s *SQLite) BlockCard(ctx context.Context, key, text string, by Actor) (Car
 	})
 }
 
-func (s *SQLite) LinkCard(ctx context.Context, key string, branch, pr *string, by Actor) (Card, error) {
+func (s *SQL) LinkCard(ctx context.Context, key string, branch, pr *string, by Actor) (Card, error) {
 	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
 		if branch == nil && pr == nil {
 			return fail(Invalid, "branch or pr is required")
@@ -1491,7 +1610,7 @@ func (s *SQLite) LinkCard(ctx context.Context, key string, branch, pr *string, b
 		if err := s.touch(ctx, tx, key, by, "link", strings.Join(parts, "; "), "", ""); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, "UPDATE cards SET branch = ?, pr = ?, lease_at = updated_at WHERE key = ?", b, p, key)
+		_, err = tx.ExecContext(ctx, s.q("UPDATE cards SET branch = ?, pr = ?, lease_at = updated_at WHERE key = ?"), b, p, key)
 		return err
 	})
 }
@@ -1499,50 +1618,53 @@ func (s *SQLite) LinkCard(ctx context.Context, key string, branch, pr *string, b
 var shaPattern = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 
 // SetVerifyBase records the default-branch head at the card's move to verifying; nil clears it. No event is logged.
-func (s *SQLite) SetVerifyBase(ctx context.Context, key string, sha *string) error {
+func (s *SQL) SetVerifyBase(ctx context.Context, key string, sha *string) error {
 	if sha != nil && !shaPattern.MatchString(*sha) {
 		return fail(Invalid, "verify base must be a 40 or 64 hex digit commit SHA")
 	}
-	res, err := s.db.ExecContext(ctx, "UPDATE cards SET verify_base = ? WHERE key = ?", sha, key)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err == nil && n == 0 {
-		err = fail(NotFound, "card %s not found", key)
-	}
-	return err
+	return s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, s.q("UPDATE cards SET verify_base = ? WHERE key = ?"), sha, key)
+		return mustAffect(res, err, "card %s not found", key)
+	})
 }
 
-func (s *SQLite) MergeDue(ctx context.Context, repo string) ([]Card, []string, error) {
-	if err := mustRepo(ctx, s.db, repo); err != nil {
-		return nil, nil, err
-	}
-	due, err := s.loadCards(ctx, s.db,
-		"repo = ? AND type IN ('task', 'bug') AND status = 'verifying' AND passed_at IS NOT NULL AND merge_due_at <= ?",
-		repo, s.stamp())
-	if err != nil {
-		return nil, nil, err
-	}
-	rows, err := s.db.QueryContext(ctx,
-		"SELECT key FROM cards WHERE repo = ? AND type IN ('task', 'bug') AND status IN ('initial', 'planning', 'processing', 'verifying') ORDER BY rank, id",
-		repo)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer rows.Close()
+func (s *SQL) MergeDue(ctx context.Context, repo string) ([]Card, []string, error) {
+	var due []Card
 	open := []string{}
-	for rows.Next() {
-		var k string
-		if err := rows.Scan(&k); err != nil {
-			return nil, nil, err
+	err := s.read(ctx, func(q querier) error {
+		if err := s.mustRepo(ctx, q, repo); err != nil {
+			return err
 		}
-		open = append(open, k)
+		var err error
+		due, err = s.loadCards(ctx, q,
+			"repo = ? AND type IN ('task', 'bug') AND status = 'verifying' AND passed_at IS NOT NULL AND merge_due_at <= ?",
+			repo, s.stamp())
+		if err != nil {
+			return err
+		}
+		rows, err := q.QueryContext(ctx,
+			s.q("SELECT key FROM cards WHERE repo = ? AND type IN ('task', 'bug') AND status IN ('initial', 'planning', 'processing', 'verifying') ORDER BY rank, id"),
+			repo)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var k string
+			if err := rows.Scan(&k); err != nil {
+				return err
+			}
+			open = append(open, k)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, nil, err
 	}
-	return due, open, rows.Err()
+	return due, open, nil
 }
 
-func (s *SQLite) MergeReport(ctx context.Context, repo string, landed, checked []string, by Actor) (MergeResult, error) {
+func (s *SQL) MergeReport(ctx context.Context, repo string, landed, checked []string, by Actor) (MergeResult, error) {
 	scan := MergeScan{Checked: checked}
 	for _, k := range landed {
 		scan.Landed = append(scan.Landed, Landing{Key: k})
@@ -1550,20 +1672,20 @@ func (s *SQLite) MergeReport(ctx context.Context, repo string, landed, checked [
 	return s.mergeReport(ctx, repo, scan, false, by)
 }
 
-func (s *SQLite) MergeCheck(ctx context.Context, repo string, scan MergeScan, by Actor) (MergeResult, error) {
+func (s *SQL) MergeCheck(ctx context.Context, repo string, scan MergeScan, by Actor) (MergeResult, error) {
 	return s.mergeReport(ctx, repo, scan, true, by)
 }
 
 // mergeReport merges scan's landed cards and counts a check for its other checked cards. With
 // strict a landed card must be passed, verifying and still have the verify base it was scanned from.
-func (s *SQLite) mergeReport(ctx context.Context, repo string, scan MergeScan, strict bool, by Actor) (MergeResult, error) {
+func (s *SQL) mergeReport(ctx context.Context, repo string, scan MergeScan, strict bool, by Actor) (MergeResult, error) {
 	by, err := workerActor(by)
 	if err != nil {
 		return MergeResult{}, err
 	}
 	res := MergeResult{Merged: []string{}, Counted: []string{}, Blocked: []string{}, Skipped: []string{}}
-	err = s.write(ctx, func(tx *sql.Tx) error {
-		if err := mustRepo(ctx, tx, repo); err != nil {
+	err = s.write(ctx, repo, func(tx *sql.Tx) error {
+		if err := s.mustRepo(ctx, tx, repo); err != nil {
 			return err
 		}
 		r, err := s.rules(ctx, tx, repo)
@@ -1632,10 +1754,10 @@ func (s *SQLite) mergeReport(ctx context.Context, repo string, scan MergeScan, s
 				continue
 			}
 			next := now.Add(time.Duration(r.MergeInterval) * time.Minute).Format(timeLayout)
-			if _, err := tx.ExecContext(ctx, "UPDATE cards SET updated_at = ?, merge_checks = ?, merge_due_at = ? WHERE key = ?", at, n, next, key); err != nil {
+			if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET updated_at = ?, merge_checks = ?, merge_due_at = ? WHERE key = ?"), at, n, next, key); err != nil {
 				return err
 			}
-			if err := logEvent(ctx, tx, key, at, by, "merge", fmt.Sprintf("Not landed (check %d of %d)", n, r.MergeLimit)+note, "", ""); err != nil {
+			if err := s.logEvent(ctx, tx, key, at, by, "merge", fmt.Sprintf("Not landed (check %d of %d)", n, r.MergeLimit)+note, "", ""); err != nil {
 				return err
 			}
 			res.Counted = append(res.Counted, key)
@@ -1649,17 +1771,17 @@ func (s *SQLite) mergeReport(ctx context.Context, repo string, scan MergeScan, s
 }
 
 // touch logs one event and sets the card's updated_at to its time.
-func (s *SQLite) touch(ctx context.Context, tx *sql.Tx, key string, by Actor, kind, text, from, to string) error {
+func (s *SQL) touch(ctx context.Context, tx *sql.Tx, key string, by Actor, kind, text, from, to string) error {
 	at := s.stamp()
-	if _, err := tx.ExecContext(ctx, "UPDATE cards SET updated_at = ? WHERE key = ?", at, key); err != nil {
+	if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET updated_at = ? WHERE key = ?"), at, key); err != nil {
 		return err
 	}
-	return logEvent(ctx, tx, key, at, by, kind, text, from, to)
+	return s.logEvent(ctx, tx, key, at, by, kind, text, from, to)
 }
 
-func logEvent(ctx context.Context, tx *sql.Tx, key, at string, by Actor, kind, text, from, to string) error {
+func (s *SQL) logEvent(ctx context.Context, tx *sql.Tx, key, at string, by Actor, kind, text, from, to string) error {
 	_, err := tx.ExecContext(ctx,
-		"INSERT INTO activity (card, at, actor_kind, actor_name, kind, text, from_status, to_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+		s.q("INSERT INTO activity (card, at, actor_kind, actor_name, kind, text, from_status, to_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"),
 		key, at, by.Kind, by.Name, kind, text, nullable(from), nullable(to))
 	return err
 }
@@ -1671,8 +1793,8 @@ func nullable(s string) *string {
 	return &s
 }
 
-func rankedKeys(ctx context.Context, q querier, repo string) ([]string, error) {
-	rows, err := q.QueryContext(ctx, "SELECT key FROM cards WHERE repo = ? ORDER BY rank, id", repo)
+func (s *SQL) rankedKeys(ctx context.Context, q querier, repo string) ([]string, error) {
+	rows, err := q.QueryContext(ctx, s.q("SELECT key FROM cards WHERE repo = ? ORDER BY rank, id"), repo)
 	if err != nil {
 		return nil, err
 	}
@@ -1688,16 +1810,16 @@ func rankedKeys(ctx context.Context, q querier, repo string) ([]string, error) {
 	return keys, rows.Err()
 }
 
-func renumber(ctx context.Context, tx *sql.Tx, order []string) error {
+func (s *SQL) renumber(ctx context.Context, tx *sql.Tx, order []string) error {
 	for i, k := range order {
-		if _, err := tx.ExecContext(ctx, "UPDATE cards SET rank = ? WHERE key = ? AND rank <> ?", i, k, i); err != nil {
+		if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET rank = ? WHERE key = ? AND rank <> ?"), i, k, i); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *SQLite) mustFind(ctx context.Context, q querier, key string) (Card, error) {
+func (s *SQL) mustFind(ctx context.Context, q querier, key string) (Card, error) {
 	cards, err := s.loadCards(ctx, q, "key = ?", key)
 	if err != nil {
 		return Card{}, err
@@ -1708,13 +1830,13 @@ func (s *SQLite) mustFind(ctx context.Context, q querier, key string) (Card, err
 	return cards[0], nil
 }
 
-func (s *SQLite) ranked(ctx context.Context, q querier, repo string) ([]Card, error) {
+func (s *SQL) ranked(ctx context.Context, q querier, repo string) ([]Card, error) {
 	return s.loadCards(ctx, q, "repo = ?", repo)
 }
 
 // loadCards returns the cards matching where in rank order, each with its activity
 // and an epic's or story's derived status.
-func (s *SQLite) loadCards(ctx context.Context, q querier, where string, args ...any) ([]Card, error) {
+func (s *SQL) loadCards(ctx context.Context, q querier, where string, args ...any) ([]Card, error) {
 	cards, err := s.scanCards(ctx, q, "SELECT "+cardCols+" FROM cards WHERE "+where+" ORDER BY rank, id", args...)
 	if err != nil {
 		return nil, err
@@ -1729,7 +1851,7 @@ func (s *SQLite) loadCards(ctx context.Context, q querier, where string, args ..
 		}
 		m, ok := statuses[c.Repo]
 		if !ok {
-			if m, err = effective(ctx, q, c.Repo); err != nil {
+			if m, err = s.effective(ctx, q, c.Repo); err != nil {
 				return nil, err
 			}
 			statuses[c.Repo] = m
@@ -1737,7 +1859,7 @@ func (s *SQLite) loadCards(ctx context.Context, q querier, where string, args ..
 		c.Status, c.Derived = m[c.Key], true
 	}
 	rows, err := q.QueryContext(ctx,
-		"SELECT card, at, actor_kind, actor_name, kind, text, from_status, to_status FROM activity WHERE card IN (SELECT key FROM cards WHERE "+where+") ORDER BY seq",
+		s.q("SELECT card, at, actor_kind, actor_name, kind, text, from_status, to_status FROM activity WHERE card IN (SELECT key FROM cards WHERE "+where+") ORDER BY seq"),
 		args...)
 	if err != nil {
 		return nil, err
@@ -1751,14 +1873,17 @@ func (s *SQLite) loadCards(ctx context.Context, q querier, where string, args ..
 			return nil, err
 		}
 		e.From, e.To = from.String, to.String
-		i := index[key]
+		i, ok := index[key]
+		if !ok {
+			continue
+		}
 		cards[i].Activity = append(cards[i].Activity, e)
 	}
 	return cards, rows.Err()
 }
 
-func (s *SQLite) scanCards(ctx context.Context, q querier, query string, args ...any) ([]Card, error) {
-	rows, err := q.QueryContext(ctx, query, args...)
+func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...any) ([]Card, error) {
+	rows, err := q.QueryContext(ctx, s.q(query), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1796,7 +1921,7 @@ func (s *SQLite) scanCards(ctx context.Context, q querier, query string, args ..
 
 // expire sets each pick's lease end from its repo's handle time and drops the
 // picks whose lease has run out.
-func (s *SQLite) expire(ctx context.Context, q querier, cards []Card, leases []sql.NullString) error {
+func (s *SQL) expire(ctx context.Context, q querier, cards []Card, leases []sql.NullString) error {
 	now := s.now().UTC()
 	handle := map[string]time.Duration{}
 	for i := range cards {
