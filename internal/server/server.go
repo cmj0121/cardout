@@ -104,9 +104,12 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	}
 	mc := NewMergeChecker(st, rd, b, logger)
 	if o.mergeLoop != nil {
-		mc.loop, mc.wg = o.mergeLoop, o.mergeWG
+		mc.loop = o.mergeLoop
 		if o.mergeWG != nil {
-			o.mergeWG.Go(func() { mc.Run(o.mergeLoop) })
+			o.mergeWG.Go(func() {
+				mc.Run(o.mergeLoop)
+				mc.drain()
+			})
 		} else {
 			go mc.Run(o.mergeLoop)
 		}

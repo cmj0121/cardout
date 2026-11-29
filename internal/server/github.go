@@ -163,13 +163,15 @@ func (p *picker) importRepos(c *gin.Context) {
 		errorJSON(c, http.StatusBadRequest, string(store.Invalid), err.Error())
 		return
 	}
+	ctx, cancel := untilStop(c.Request.Context())
+	defer cancel()
 	results := make([]importResult, len(in.Repos))
 	jobs := make(chan int)
 	var wg sync.WaitGroup
 	for range min(importWorkers, len(in.Repos)) {
 		wg.Go(func() {
 			for i := range jobs {
-				results[i] = p.importOne(c.Request.Context(), login, token, in.Repos[i])
+				results[i] = p.importOne(ctx, login, token, in.Repos[i])
 			}
 		})
 	}
@@ -215,6 +217,17 @@ func (p *picker) importOne(parent context.Context, login, token, fullName string
 		return res
 	}
 	if _, err := p.gh.RepoInfo(ctx, token, fullName); err != nil {
+		ev := p.logger.Warn()
+		if ctx.Err() != nil {
+			ev = p.logger.Debug()
+		}
+		ev = ev.Str("repo", fullName).Str("login", login)
+		if e, ok := errors.AsType[*gitsrc.ReadError](err); ok {
+			ev = ev.Str("reason", e.Reason)
+		} else {
+			ev = ev.Err(err)
+		}
+		ev.Msg("github import: repository not readable")
 		return fail(githubMessage(ctx, err))
 	}
 	u, err := store.ParseRepoURL("https://github.com/" + fullName)

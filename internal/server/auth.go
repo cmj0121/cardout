@@ -180,10 +180,18 @@ func origin(scheme, host string) string {
 	return strings.TrimSuffix(o, map[string]string{"http": ":80", "https": ":443"}[scheme])
 }
 
+// login starts a sign-in. A browser request another site started (Sec-Fetch-Site cross-site
+// or same-site) is refused; on another origin of this server it opens the canonical origin's
+// sign-in page, so the sign-in starts there same-origin.
 func (au *auth) login(c *gin.Context) {
 	r := c.Request
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+		au.logger.Warn().Str("sec_fetch_site", site).Str("reason", "state").Msg("github sign-in refused: cross-site login request")
+		redirect(c, "/#/signin?error=state")
+		return
+	}
 	if requestOrigin(r) != au.origin {
-		redirect(c, au.origin+r.URL.RequestURI())
+		redirect(c, au.origin+"/#/signin?next="+url.QueryEscape(safeNext(c.Query("next"))))
 		return
 	}
 	b := make([]byte, 32)
@@ -270,7 +278,9 @@ func (au *auth) callback(c *gin.Context) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), signInTimeout)
+	stopCtx, stop := untilStop(r.Context())
+	defer stop()
+	ctx, cancel := context.WithTimeout(stopCtx, signInTimeout)
 	defer cancel()
 	tok, err := au.cfg.Exchange(ctx, q.Get("code"), oauth2.VerifierOption(p.verifier))
 	if err != nil {

@@ -38,8 +38,11 @@ type MergeChecker struct {
 	tick   time.Duration
 
 	loop  context.Context // the merge loop's context; background reads stop with it
-	wg    *sync.WaitGroup // the merge loop's WaitGroup, nil when none
 	reads chan struct{}   // slots of background reads in flight
+
+	bgMu    sync.Mutex     // orders readLater against drain
+	stopped bool           // drain has run: readLater drops new work
+	bg      sync.WaitGroup // background reads in flight
 }
 
 // maxBackgroundReads bounds the background first reads in flight.
@@ -52,9 +55,11 @@ func NewMergeChecker(st store.Store, rd gitsrc.Reader, pub *Broker, logger zerol
 }
 
 // readLater runs the first read of repository hash in the background on the merge loop's
-// context, at most maxBackgroundReads at a time; the loop's WaitGroup waits for it.
+// context, at most maxBackgroundReads at a time; the loop's WaitGroup waits for it (drain).
 func (m *MergeChecker) readLater(hash string) {
-	if m.loop.Err() != nil {
+	m.bgMu.Lock()
+	defer m.bgMu.Unlock()
+	if m.stopped || m.loop.Err() != nil {
 		return
 	}
 	read := func() {
@@ -70,11 +75,15 @@ func (m *MergeChecker) readLater(hash string) {
 			m.logger.Error().Err(err).Str("repo", hash).Msg("first read failed")
 		}
 	}
-	if m.wg != nil {
-		m.wg.Go(read)
-	} else {
-		go read()
-	}
+	m.bg.Go(read)
+}
+
+// drain stops readLater taking new work and waits for the background reads in flight.
+func (m *MergeChecker) drain() {
+	m.bgMu.Lock()
+	m.stopped = true
+	m.bgMu.Unlock()
+	m.bg.Wait()
 }
 
 // Run checks every due repository once per tick until ctx is done.
