@@ -1,5 +1,5 @@
 // GitHub sign-in (PLAN D2, D3): the server owns the session cookie; the board
-// only asks who is signed in, sends the browser to GitHub and signs out.
+// only asks who is signed in, links the browser to GitHub and signs out.
 
 const DEFAULT_NEXT = "#/board";
 
@@ -20,11 +20,6 @@ export function signinHash(current) {
 export const signInURL = (next) =>
   `/auth/github/login?next=${encodeURIComponent(safeNext(next))}`;
 
-// A full-page navigation: GitHub's consent screen, then the server's callback.
-export function signIn(next, assign = (url) => location.assign(url)) {
-  assign(signInURL(next));
-}
-
 const isText = (v) => typeof v === "string" && v !== "";
 
 // → { authEnabled, user: { login, name, avatarUrl } | null }
@@ -40,6 +35,14 @@ export async function fetchSession(api) {
     : null;
   return { authEnabled: s?.authEnabled === true, user };
 }
+
+// A 401 ends the session; it also locks a board whose server said sign-in is
+// off, because only service mode (bearer token, no GitHub) answers that way.
+export const lockOut = (session) => ({ ...session, user: null, locked: true });
+
+// True when the board must show only the sign-in screen.
+export const needsSignIn = (session) =>
+  !session.user && (session.authEnabled || session.locked === true);
 
 export function signOut(api, { forgetToken = false } = {}) {
   return api.logout({ forgetToken });

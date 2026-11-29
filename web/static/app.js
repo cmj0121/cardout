@@ -2,6 +2,8 @@ import {
   LOCAL_USER,
   avatarFace,
   fetchSession,
+  lockOut,
+  needsSignIn,
   safeNext,
   signOut,
   signinHash,
@@ -25,13 +27,14 @@ const VIEWS = {
   settings: settingsView,
 };
 
-// { authEnabled, user } from the server; null until the first answer.
+// { authEnabled, user, locked? } from the server; null until the first answer.
 let session = null;
 
-// A 401 means the session ended (expired, or signed out in another tab).
+// A 401 means the session ended (expired, or signed out in another tab), or a
+// service-mode server wants credentials the board does not have.
 function unauthorized() {
-  if (!session?.authEnabled) return;
-  session = { ...session, user: null };
+  if (!session) return;
+  session = lockOut(session);
   if (parse(location.hash).name !== "signin") go(signinHash(location.hash));
 }
 
@@ -185,11 +188,10 @@ async function render() {
   const route = parse(location.hash);
 
   if (route.name === "signin") {
-    if (!session.authEnabled) return go("#/board");
-    if (session.user) return go(safeNext(route.query.get("next")));
+    if (!needsSignIn(session)) return go(safeNext(route.query.get("next")));
     const dialog = document.getElementById("dialog");
     if (dialog.open) dialog.close();
-  } else if (session.authEnabled && !session.user) {
+  } else if (needsSignIn(session)) {
     return go(signinHash(location.hash));
   }
   if (route.name === "unknown") return go("#/board");

@@ -207,7 +207,13 @@ export function createApi({
       const onChange = ({ changes = [] } = {}) => {
         if (!isEcho(changes)) fire();
       };
-      const close = connectFn({ repo, onChange, onStatus });
+      // A closed stream asks a plain read whether the session is gone.
+      const authorized = () =>
+        read(`${repoPath(repo)}/counts`).then(
+          () => true,
+          (err) => err.status !== 401,
+        );
+      const close = connectFn({ repo, onChange, onStatus, authorized });
       const stop = () => {
         close();
         clearTimeout(held);

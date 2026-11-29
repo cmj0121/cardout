@@ -211,6 +211,12 @@ h1 {
   text-wrap: balance;
 }
 
+/* No sign-in to offer: the note takes the button's place under the tagline. */
+.signin-locked {
+  margin-top: 2rem;
+  font-size: 0.9375rem;
+}
+
 .avatar {
   --hue: 222;
   position: relative;
