@@ -1,0 +1,249 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/rs/zerolog"
+
+	"github.com/cmj0121/cardout/internal/gitsrc"
+	"github.com/cmj0121/cardout/internal/store"
+)
+
+// githubTimeout caps one GitHub call of the repo picker: a list page, or one import item.
+var githubTimeout = 20 * time.Second
+
+const (
+	importWorkers = 4
+	maxImport     = 50
+)
+
+var fullNamePattern = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
+
+// picker lists the signed-in user's GitHub repositories and imports them linked to the account.
+type picker struct {
+	au     *auth
+	gh     gitsrc.GitHubAPI
+	st     store.Store
+	mc     *MergeChecker
+	logger zerolog.Logger
+}
+
+// signedIn returns the session's login and GitHub token, or answers 404 when sign-in is not
+// configured and 401 without a session.
+func (p *picker) signedIn(c *gin.Context) (login, token string, ok bool) {
+	if p.au == nil || p.gh == nil {
+		errorJSON(c, http.StatusNotFound, string(store.NotFound), "GitHub sign-in is not configured")
+		return "", "", false
+	}
+	var s store.Session
+	ck, err := c.Request.Cookie(sessionCookie)
+	if err != nil || ck.Value == "" {
+		err = &store.Error{Code: store.NotFound, Message: "no session"}
+	} else if s, err = p.st.Session(c.Request.Context(), ck.Value); err == nil {
+		token, err = p.st.SessionToken(c.Request.Context(), ck.Value)
+	}
+	if err != nil {
+		p.au.unauthorized(c, err)
+		return "", "", false
+	}
+	return s.Login, token, true
+}
+
+type pickerRepo struct {
+	FullName    string     `json:"fullName"`
+	URL         string     `json:"url"`
+	Private     bool       `json:"private"`
+	Description string     `json:"description"`
+	PushedAt    *time.Time `json:"pushedAt"`
+	Imported    *string    `json:"imported"`
+}
+
+func (p *picker) list(c *gin.Context) {
+	login, token, ok := p.signedIn(c)
+	if !ok {
+		return
+	}
+	page := 1
+	if q := c.Query("page"); q != "" {
+		n, err := strconv.Atoi(q)
+		if err != nil || n < 1 {
+			errorJSON(c, http.StatusBadRequest, string(store.Invalid), "page must be a positive integer")
+			return
+		}
+		page = n
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), githubTimeout)
+	defer cancel()
+	repos, next, err := p.gh.UserRepos(ctx, token, page)
+	if err != nil {
+		if e, ok := errors.AsType[*gitsrc.ReadError](err); ok && e.Reason == gitsrc.ReasonAuth {
+			errorJSON(c, http.StatusUnauthorized, "unauthorized", "sign in with GitHub")
+			return
+		}
+		p.logger.Warn().Err(err).Str("login", login).Msg("github repository list failed")
+		errorJSON(c, http.StatusBadGateway, "unavailable", githubMessage(ctx, err))
+		return
+	}
+	stored, err := p.st.ListRepos(ctx)
+	if err != nil {
+		p.logger.Error().Err(err).Msg("list repositories")
+		errorJSON(c, http.StatusInternalServerError, "internal", "internal error")
+		return
+	}
+	byURL := map[string]string{}
+	for _, r := range stored {
+		if r.URL != nil {
+			byURL[*r.URL] = r.Hash
+		}
+	}
+	out := make([]pickerRepo, 0, len(repos))
+	for _, r := range repos {
+		pr := pickerRepo{FullName: r.FullName, URL: r.URL, Private: r.Private, Description: r.Description}
+		if !r.PushedAt.IsZero() {
+			pr.PushedAt = &r.PushedAt
+		}
+		if u, err := store.ParseRepoURL(r.URL); err == nil {
+			if hash, ok := byURL[u.Canonical]; ok {
+				pr.Imported = &hash
+			}
+		}
+		out = append(out, pr)
+	}
+	var nextPage *int
+	if next > 0 {
+		nextPage = &next
+	}
+	c.JSON(http.StatusOK, gin.H{"repos": out, "nextPage": nextPage})
+}
+
+// githubMessage describes a failed GitHub call made under ctx.
+func githubMessage(ctx context.Context, err error) string {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return "GitHub did not answer in time"
+	}
+	if e, ok := errors.AsType[*gitsrc.ReadError](err); ok {
+		switch e.Reason {
+		case gitsrc.ReasonNotFound, gitsrc.ReasonAuth:
+			return "not found or no access"
+		case gitsrc.ReasonRateLimited:
+			return "GitHub rate limit reached; try again later"
+		}
+	}
+	return "GitHub is unavailable"
+}
+
+type importResult struct {
+	FullName string      `json:"fullName"`
+	Status   string      `json:"status"` // "created" | "exists" | "error"
+	Repo     *store.Repo `json:"repo"`
+	Message  *string     `json:"message"`
+}
+
+func (p *picker) importRepos(c *gin.Context) {
+	login, token, ok := p.signedIn(c)
+	if !ok {
+		return
+	}
+	var in struct {
+		Repos []string `json:"repos"`
+	}
+	err := bind(c, &in)
+	if err == nil {
+		err = validImport(in.Repos)
+	}
+	if err != nil {
+		errorJSON(c, http.StatusBadRequest, string(store.Invalid), err.Error())
+		return
+	}
+	results := make([]importResult, len(in.Repos))
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	for range min(importWorkers, len(in.Repos)) {
+		wg.Go(func() {
+			for i := range jobs {
+				results[i] = p.importOne(c.Request.Context(), login, token, in.Repos[i])
+			}
+		})
+	}
+	for i := range in.Repos {
+		jobs <- i
+	}
+	close(jobs)
+	wg.Wait()
+	c.JSON(http.StatusOK, gin.H{"results": results})
+	for _, r := range results {
+		if r.Status == "created" {
+			p.mc.readLater(r.Repo.Hash)
+		}
+	}
+}
+
+// validImport checks 1–maxImport distinct owner/name entries.
+func validImport(names []string) error {
+	if len(names) == 0 || len(names) > maxImport {
+		return invalid("repos must list 1 to " + strconv.Itoa(maxImport) + " repositories")
+	}
+	seen := map[string]bool{}
+	for _, n := range names {
+		if !fullNamePattern.MatchString(n) {
+			return invalid("invalid repository " + strconv.Quote(n) + ": expected owner/name")
+		}
+		if seen[strings.ToLower(n)] {
+			return invalid("repository " + n + " is listed twice")
+		}
+		seen[strings.ToLower(n)] = true
+	}
+	return nil
+}
+
+// importOne checks that token reaches fullName, then creates it linked to login, or finds
+// the repo that already has its URL.
+func (p *picker) importOne(parent context.Context, login, token, fullName string) importResult {
+	ctx, cancel := context.WithTimeout(parent, githubTimeout)
+	defer cancel()
+	res := importResult{FullName: fullName, Status: "error"}
+	fail := func(msg string) importResult {
+		res.Message = &msg
+		return res
+	}
+	if _, err := p.gh.RepoInfo(ctx, token, fullName); err != nil {
+		return fail(githubMessage(ctx, err))
+	}
+	u, err := store.ParseRepoURL("https://github.com/" + fullName)
+	var repo store.Repo
+	if err == nil {
+		repo, err = p.st.CreateRepo(ctx, store.NewRepo{URL: u.Canonical, TokenLogin: &login})
+	}
+	if err == nil {
+		res.Status, res.Repo = "created", &repo
+		return res
+	}
+	e, ok := errors.AsType[*store.Error](err)
+	if ok && e.Code == store.Conflict {
+		existing, found, lerr := repoByURL(ctx, p.st, u.Canonical)
+		if lerr == nil && found {
+			res.Status, res.Repo = "exists", &existing
+			return res
+		}
+		if lerr != nil {
+			err = lerr
+			e, ok = errors.AsType[*store.Error](err)
+		}
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return fail("timed out")
+	}
+	if ok {
+		return fail(e.Message)
+	}
+	p.logger.Error().Err(err).Str("repo", fullName).Msg("github import failed")
+	return fail("internal error")
+}

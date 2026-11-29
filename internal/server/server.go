@@ -47,7 +47,7 @@ func WithAuth(cfg AuthConfig) Option {
 	return func(o *options) { o.auth = &cfg }
 }
 
-// WithGitHubAPI sets the GitHub API sign-in reads the user's profile through.
+// WithGitHubAPI sets the GitHub API that sign-in and the repo picker go through.
 func WithGitHubAPI(api gitsrc.GitHubAPI) Option {
 	return func(o *options) { o.githubAPI = api }
 }
@@ -104,6 +104,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	}
 	mc := NewMergeChecker(st, rd, b, logger)
 	if o.mergeLoop != nil {
+		mc.loop, mc.wg = o.mergeLoop, o.mergeWG
 		if o.mergeWG != nil {
 			o.mergeWG.Go(func() { mc.Run(o.mergeLoop) })
 		} else {
@@ -115,7 +116,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 		au = newAuth(*o.auth, o.githubAPI, st, logger)
 	}
 	registerAuth(r, au)
-	registerAPI(r, logger, st, b, mc, au.gate)
+	registerAPI(r, logger, st, b, mc, au, o.githubAPI)
 	registerSkill(r, logger)
 	registerSEO(r, logger, st, o.publicURL)
 	registerProbes(r, logger, st)

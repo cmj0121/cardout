@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
 )
 
@@ -25,9 +26,12 @@ type api struct {
 	logger zerolog.Logger
 }
 
-func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker, mc *MergeChecker, gate gin.HandlerFunc) {
+func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker, mc *MergeChecker, au *auth, gh gitsrc.GitHubAPI) {
 	a := &api{st: st, broker: b, mc: mc, logger: logger}
-	v1 := r.Group("/api/v1", gate)
+	p := &picker{au: au, gh: gh, st: st, mc: mc, logger: logger}
+	v1 := r.Group("/api/v1", au.gate)
+	v1.GET("/github/repos", p.list)
+	v1.POST("/github/import", p.importRepos)
 	v1.GET("/repos", a.listRepos)
 	v1.POST("/repos", a.createRepo)
 	v1.PATCH("/repos/:hash", a.updateRepo)
@@ -189,16 +193,25 @@ func (a *api) createRepo(c *gin.Context) {
 
 // claimed returns the store's Conflict when a repository already has the canonical URL.
 func claimed(ctx context.Context, st store.Store, canonical string) error {
+	r, found, err := repoByURL(ctx, st, canonical)
+	if err != nil || !found {
+		return err
+	}
+	return &store.Error{Code: store.Conflict, Message: "repository " + canonical + " already exists as " + r.Hash}
+}
+
+// repoByURL returns the repository whose URL is canonical; found is false when there is none.
+func repoByURL(ctx context.Context, st store.Store, canonical string) (store.Repo, bool, error) {
 	repos, err := st.ListRepos(ctx)
 	if err != nil {
-		return err
+		return store.Repo{}, false, err
 	}
 	for _, r := range repos {
 		if r.URL != nil && *r.URL == canonical {
-			return &store.Error{Code: store.Conflict, Message: "repository " + canonical + " already exists as " + r.Hash}
+			return r, true, nil
 		}
 	}
-	return nil
+	return store.Repo{}, false, nil
 }
 
 // probe rejects a token for a non-GitHub host, then checks the repository is readable.

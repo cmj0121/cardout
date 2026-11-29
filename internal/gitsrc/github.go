@@ -339,6 +339,35 @@ func (g *github) retryAt(h http.Header) time.Time {
 type GitHubAPI interface {
 	// User returns the profile of token's user (GET /user).
 	User(ctx context.Context, token string) (GitHubUser, error)
+	// UserRepos returns one page (from 1) of the repositories token's user owns, collaborates on
+	// or reaches through an organization, most recently pushed first, and the next page (0 = none).
+	UserRepos(ctx context.Context, token string, page int) ([]UserRepo, int, error)
+	// RepoInfo returns the repository fullName ("owner/name") as token sees it; not_found when
+	// it is missing or token has no access.
+	RepoInfo(ctx context.Context, token, fullName string) (UserRepo, error)
+}
+
+// UserRepo is a GitHub repository as the repo picker lists it; PushedAt is zero when never pushed.
+type UserRepo struct {
+	FullName, URL, Description string
+	Private                    bool
+	PushedAt                   time.Time
+}
+
+type ghRepo struct {
+	FullName    string    `json:"full_name"`
+	HTMLURL     string    `json:"html_url"`
+	Description *string   `json:"description"`
+	Private     bool      `json:"private"`
+	PushedAt    time.Time `json:"pushed_at"`
+}
+
+func (r ghRepo) userRepo() UserRepo {
+	u := UserRepo{FullName: r.FullName, URL: r.HTMLURL, Private: r.Private, PushedAt: r.PushedAt}
+	if r.Description != nil {
+		u.Description = *r.Description
+	}
+	return u
 }
 
 // GitHubUser is a GitHub profile; Name is empty when the user set none.
@@ -375,4 +404,51 @@ func (g *github) User(ctx context.Context, token string) (GitHubUser, error) {
 		return GitHubUser{}, readErr(ReasonUnsupported)
 	}
 	return GitHubUser{Login: u.Login, Name: u.Name, AvatarURL: u.AvatarURL}, nil
+}
+
+func (g *github) UserRepos(ctx context.Context, token string, page int) ([]UserRepo, int, error) {
+	q := url.Values{"per_page": {"100"}, "page": {strconv.Itoa(max(page, 1))}, "sort": {"pushed"},
+		"affiliation": {"owner,collaborator,organization_member"}}
+	body, next, found, err := g.get(ctx, Source{Token: token}, g.api+"/user/repos?"+q.Encode(), "application/vnd.github+json")
+	if err != nil {
+		return nil, 0, err
+	}
+	if !found {
+		return nil, 0, readErr(ReasonNotFound)
+	}
+	var list []ghRepo
+	if json.Unmarshal(body, &list) != nil {
+		return nil, 0, readErr(ReasonUnsupported)
+	}
+	repos := make([]UserRepo, 0, len(list))
+	for _, r := range list {
+		repos = append(repos, r.userRepo())
+	}
+	nextPage := 0
+	if u, err := url.Parse(next); next != "" && err == nil {
+		if n, err := strconv.Atoi(u.Query().Get("page")); err == nil && n > 0 {
+			nextPage = n
+		}
+	}
+	return repos, nextPage, nil
+}
+
+func (g *github) RepoInfo(ctx context.Context, token, fullName string) (UserRepo, error) {
+	owner, name, ok := strings.Cut(fullName, "/")
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+		return UserRepo{}, readErr(ReasonUnsupported)
+	}
+	u := g.api + "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name)
+	body, _, found, err := g.get(ctx, Source{Token: token}, u, "application/vnd.github+json")
+	if err != nil {
+		return UserRepo{}, err
+	}
+	if !found {
+		return UserRepo{}, readErr(ReasonNotFound)
+	}
+	var r ghRepo
+	if json.Unmarshal(body, &r) != nil || r.FullName == "" {
+		return UserRepo{}, readErr(ReasonUnsupported)
+	}
+	return r.userRepo(), nil
 }
