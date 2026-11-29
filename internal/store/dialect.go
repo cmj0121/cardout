@@ -6,8 +6,10 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/pressly/goose/v3"
+	"github.com/pressly/goose/v3/lock"
 )
 
 // dialect holds what differs between the SQL databases the store runs on.
@@ -19,6 +21,7 @@ type dialect interface {
 	collate() string // appended to repo-name sort keys so they sort in byte order
 	lock(ctx context.Context, tx *sql.Tx, key string) error
 	pool(db *sql.DB)
+	gooseOptions() ([]goose.ProviderOption, error)
 }
 
 type sqliteDialect struct{}
@@ -38,6 +41,50 @@ func (sqliteDialect) lock(context.Context, *sql.Tx, string) error { return nil }
 // pool keeps a single connection so every write() is serialized, which is what
 // keeps the no-op lock() valid.
 func (sqliteDialect) pool(db *sql.DB) { db.SetMaxOpenConns(1) }
+
+func (sqliteDialect) gooseOptions() ([]goose.ProviderOption, error) { return nil, nil }
+
+type postgresDialect struct{}
+
+func (postgresDialect) name() string         { return "postgres" }
+func (postgresDialect) goose() goose.Dialect { return goose.DialectPostgres }
+func (postgresDialect) collate() string      { return ` COLLATE "C"` }
+
+// rebind never panics: a query mixing ? and ?N is returned unchanged, so PostgreSQL
+// rejects it with an ordinary syntax error instead of the process going down.
+func (postgresDialect) rebind(q string) string {
+	out, err := dollarRebind(q)
+	if err != nil {
+		return q
+	}
+	return out
+}
+
+func (postgresDialect) publicReposSQL() string {
+	return "SELECT " + repoCols + " FROM repos r JOIN repo_rules rr ON rr.repo = r.hash WHERE (rr.rules::jsonb ->> 'visibility') = 'public'"
+}
+
+// lock takes a transaction-scoped advisory lock on key, released at commit or rollback.
+func (postgresDialect) lock(ctx context.Context, tx *sql.Tx, key string) error {
+	_, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", key)
+	return err
+}
+
+func (postgresDialect) pool(db *sql.DB) {
+	db.SetMaxOpenConns(10)
+	db.SetMaxIdleConns(5)
+	db.SetConnMaxIdleTime(5 * time.Minute)
+}
+
+// gooseOptions holds a session lock while migrating, so two instances starting
+// together never race the migrations.
+func (postgresDialect) gooseOptions() ([]goose.ProviderOption, error) {
+	l, err := lock.NewPostgresSessionLocker()
+	if err != nil {
+		return nil, err
+	}
+	return []goose.ProviderOption{goose.WithSessionLocker(l)}, nil
+}
 
 var errMixedPlaceholders = errors.New("query mixes ? and ?N placeholders")
 

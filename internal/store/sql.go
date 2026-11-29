@@ -19,6 +19,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5/pgconn"
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 	_ "modernc.org/sqlite"
 
@@ -68,8 +70,8 @@ func WithRand(r io.Reader) Option {
 
 // Config names the database to open.
 type Config struct {
-	Driver string // "sqlite"
-	DSN    string // for sqlite, the database file path
+	Driver string // "sqlite" or "postgres"
+	DSN    string // for sqlite, the database file path; for postgres, a connection URL
 }
 
 // Open connects to the database cfg names and migrates it.
@@ -84,14 +86,19 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*SQL, error) {
 		db.Close()
 		return nil, err
 	}
-	p, err := goose.NewProvider(d.goose(), db, fsys)
+	gopts, err := d.gooseOptions()
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrations: %w", err)
+	}
+	p, err := goose.NewProvider(d.goose(), db, fsys, gopts...)
 	if err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrations: %w", err)
 	}
 	if _, err := p.Up(ctx); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("migrate %s: %w", cfg.DSN, err)
+		return nil, fmt.Errorf("migrate %s database: %w", d.name(), err) // the DSN may hold a password
 	}
 	s := &SQL{db: db, d: d, migrations: p, now: time.Now, rand: rand.Reader}
 	for _, opt := range opts {
@@ -105,6 +112,12 @@ func connect(cfg Config) (*sql.DB, dialect, error) {
 	case "sqlite":
 		db, err := openSQLiteDB(cfg.DSN)
 		return db, sqliteDialect{}, err
+	case "postgres":
+		db, err := sql.Open("pgx", cfg.DSN)
+		if err != nil {
+			return nil, nil, fmt.Errorf("open postgres: %w", err)
+		}
+		return db, postgresDialect{}, nil
 	}
 	return nil, nil, fmt.Errorf("unknown database driver %q", cfg.Driver)
 }
@@ -223,9 +236,19 @@ func (s *SQL) write(ctx context.Context, key string, fn func(tx *sql.Tx) error) 
 	}
 	if err := fn(tx); err != nil {
 		tx.Rollback()
-		return err
+		return uniqueConflict(err)
 	}
-	return tx.Commit()
+	return uniqueConflict(tx.Commit())
+}
+
+// uniqueConflict turns a PostgreSQL unique violation (SQLSTATE 23505) into Conflict,
+// so a race the write locks miss still answers 409.
+func uniqueConflict(err error) error {
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.Code == "23505" {
+		return fail(Conflict, "the change conflicts with an existing %s", pg.TableName)
+	}
+	return err
 }
 
 // read runs fn in one read-only transaction so its statements see one snapshot.
