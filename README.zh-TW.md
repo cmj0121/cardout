@@ -153,12 +153,12 @@ CardOut 以 standalone（單機）模式執行：在你自己的電腦上，資�
 
 ## 接下來
 
-| 功能                       | 說明                                                                           |
-| -------------------------- | ------------------------------------------------------------------------------ |
-| **Service 模式**           | CardOut 作為共用伺服器執行，讓整個團隊與其 agent 共用同一個看板。              |
-| **Service 模式的存取控制** | 共用同一台 CardOut 伺服器的團隊，可以控管誰能檢視與變更哪些內容。              |
-| **自動執行**（Auto-run）   | 交給 agent 一個完整目標，例如「修正所有 bug」，它就會逐一處理所有符合的 card。 |
-| **平行 agent**             | 多個 agent 同時處理不同的 card。                                               |
+| 功能                     | 說明                                                                           |
+| ------------------------ | ------------------------------------------------------------------------------ |
+| **Service 模式**         | CardOut 作為共用伺服器執行，讓整個團隊與其 agent 共用同一個看板。              |
+| **存取控制**             | 共用同一台伺服器的團隊可以控管誰能檢視與變更哪些內容。目前登入只提供身分。     |
+| **自動執行**（Auto-run） | 交給 agent 一個完整目標，例如「修正所有 bug」，它就會逐一處理所有符合的 card。 |
+| **平行 agent**           | 多個 agent 同時處理不同的 card。                                               |
 
 ## 從原始碼建置
 
@@ -185,6 +185,18 @@ echo "CARDOUT_SECRET=$(openssl rand -hex 32)" > .env
 ```
 
 沒有設定時伺服器仍能執行，但無法儲存任何 token。請見[模式](docs/modes.zh-TW.md#憑證)。
+
+要以 GitHub 登入看板，請註冊一個 GitHub OAuth App，callback URL 設為 `http://127.0.0.1:8080/auth/github/callback`
+（port 換成你的 `--listen` port），再把它的 client ID 與 secret 加在 `CARDOUT_SECRET` 旁邊；登入需要 `CARDOUT_SECRET`：
+
+```sh
+CARDOUT_GITHUB_CLIENT_ID=<app 的 client ID>
+CARDOUT_GITHUB_CLIENT_SECRET=<app 的 client secret>
+# CARDOUT_GITHUB_CALLBACK_URL=http://localhost:8080/auth/github/callback   # 選填，loopback host 上的 http://
+```
+
+登入是身分，不是存取控制：讀取、不送 `Origin` header 的 script，以及 agent 工具仍對本機開放。
+OAuth App、`repo` scope，以及如何忘記或撤銷 token，請見[模式](docs/modes.zh-TW.md#github-登入)。
 
 `--public-url` 會開啟公開模式：伺服器可監聽任何位址，但其他電腦只能存取 `/healthz`、`/readyz`、`/robots.txt`、
 `/sitemap.xml`、`/sitemap.txt` 與 `/r/<HASH>`，也就是 `.cardout.yaml` 設定 `seo.visibility: public` 的儲存庫的入口頁面。
@@ -256,6 +268,9 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `POST /cards/:key/comments` | 新增留言：`text`。                                                           |
 | `POST /cards/:key/close`    | 關閉 card：`text` 為原因。                                                   |
 | `POST /cards/:key/unblock`  | 將 `blocked` card 移回流程：`to`（狀態）與 `text`。                          |
+| `GET /session`              | 回報 GitHub 登入是否開啟，以及目前登入的是誰。                               |
+| `GET /github/repos`         | 分頁列出登入帳號的 GitHub 儲存庫：`?page=`。                                 |
+| `POST /github/import`       | 匯入其中最多 50 個，並連結到該帳號：`repos`，每個為 `owner/name`。           |
 
 路徑皆位於 `/api/v1` 底下。`?status=` 與 `?type=` 可重複。`place` 為 `top` 或 `bottom`（預設）。
 在 `PATCH` 中傳入 `"parent": null` 即清除上層，
@@ -278,8 +293,10 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 請重新取得你所顯示的內容。閒置的串流每 25 秒會收到一則 `: ping` 註解。
 伺服器最多同時維持 64 條串流、每個 repo 16 條；超過時回應 `503`。
 
-透過 API 的請求一律記錄為人類 `local`。Body 中的未知欄位會被拒絕。錯誤以
-`{"error":{"code":"…","message":"…"}}` 回傳，`code` 為 `invalid` 或 `cross_repo`（400）、`not_found`（404）、
+開啟 GitHub 登入時，帶有 `Origin` header 的寫入（看板的寫入都會帶）需要登入，並記錄為登入的 GitHub login。
+其他請求，例如不帶 `Origin` 的 `curl`，記錄為人類 `local`。`/github/*` 需要登入，登入未開啟時回應 `not_found`。
+Body 中的未知欄位會被拒絕。錯誤以 `{"error":{"code":"…","message":"…"}}` 回傳，`code` 為 `invalid` 或
+`cross_repo`（400）、`unauthorized`（401，請以 GitHub 登入）、`not_found`（404）、
 `forbidden` 或 `conflict`（409）之一；儲存庫因可能會恢復的原因（例如網路失敗、rate limit 或逾時）
 而無法連線時，則為 `unavailable`（502）。
 
@@ -305,8 +322,9 @@ Read http://127.0.0.1:8080/skill/ and install CardOut.
 執行 `bin/cardout serve`（或 `make run`）後開啟 `http://127.0.0.1:8080`，即可在瀏覽器中處理伺服器上的 card。
 加上 `--demo` 啟動即可用示範儲存庫試用；伺服器上還沒有儲存庫時，看板會先請你註冊一個。
 
-- **Sign in with GitHub** 是標示為「Service mode preview — mock sign-in」的模擬登入，不會使用真實帳號；
-  看板上的每項變更都和其他 card API 一樣，記錄為人類 `local`。
+- 開啟 [GitHub 登入](docs/modes.zh-TW.md#github-登入)時，看板會請你 **Sign in with GitHub**，並把你的變更記錄為你的
+  GitHub login；帳號選單顯示你的頭像、**Sign out** 與 **Sign out and forget my GitHub token**。
+  未開啟時不需登入，看板上的每項變更都記錄為人類 `local`。
 - Repo 切換器列出伺服器上的儲存庫。看板以同一列的 kanban 欄位呈現 `initial` 到 `merged` 五個狀態；
   `merged` 欄的 card 預設摺疊（欄首顯示「N cards hidden」，點擊即可展開）。可依類型篩選，並在同一欄內拖曳 card
   調整順序。
@@ -325,21 +343,22 @@ Read http://127.0.0.1:8080/skill/ and install CardOut.
 - **Repo setup**（repo 切換器旁的齒輪圖示）顯示該 repo 各狀態的 card 數量、它的 **Source**（URL、預設分支、
   讀取狀態與最近一次的錯誤，以及可新增、替換或移除的 access token）、生效中的規則（唯讀：請在預設分支的
   `.cardout.yaml` 中修改）與 **Refresh rules**；**Export CSV** 依看板順序下載該 repo 的 card；
-  另有以 git URL 註冊其他儲存庫的表單，可選填 GitHub access token；
+  另有以 git URL 註冊其他儲存庫的表單，可選填 GitHub access token，登入後還有 **From GitHub**，
+  可挑選並匯入你的帳號能存取的儲存庫；
   **Install for agents** 可一鍵複製安裝提示與依看板位址產生的 `claude mcp add` 那一行；**Search engines**
   顯示該 repo 的 `seo.visibility`，連到 `robots.txt`、sitemap，公開時還有 `/r/<hash>`，並提供可複製到
   `.cardout.yaml` 的 `seo:` 片段。版本資訊位於帳號選單中。
 
 ## 延伸閱讀
 
-| 文件                                   | 內容                                                        |
-| -------------------------------------- | ----------------------------------------------------------- |
-| [Card](docs/cards.zh-TW.md)            | Card 的鍵值、類型、欄位與排序。                             |
-| [生命週期](docs/lifecycle.zh-TW.md)    | 狀態、轉換、認領、處理期限與 merge。                        |
-| [Agent](docs/agents.zh-TW.md)          | Agent 如何建立、認領並處理 card。                           |
-| [儲存庫規則](docs/repo-rules.zh-TW.md) | 各儲存庫的規則，以及它們如何生效。                          |
-| [MCP](docs/mcp.zh-TW.md)               | `/mcp` 端點、為 agent 安裝，以及每個工具。                  |
-| [模式](docs/modes.zh-TW.md)            | Standalone 與公開模式、如何讀取儲存庫、憑證，以及儲存方式。 |
+| 文件                                   | 內容                                                                     |
+| -------------------------------------- | ------------------------------------------------------------------------ |
+| [Card](docs/cards.zh-TW.md)            | Card 的鍵值、類型、欄位與排序。                                          |
+| [生命週期](docs/lifecycle.zh-TW.md)    | 狀態、轉換、認領、處理期限與 merge。                                     |
+| [Agent](docs/agents.zh-TW.md)          | Agent 如何建立、認領並處理 card。                                        |
+| [儲存庫規則](docs/repo-rules.zh-TW.md) | 各儲存庫的規則，以及它們如何生效。                                       |
+| [MCP](docs/mcp.zh-TW.md)               | `/mcp` 端點、為 agent 安裝，以及每個工具。                               |
+| [模式](docs/modes.zh-TW.md)            | Standalone 與公開模式、如何讀取儲存庫、憑證、GitHub 登入，以及儲存方式。 |
 
 ## DDD（Dream-Driven Development）
 

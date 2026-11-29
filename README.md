@@ -158,7 +158,7 @@ a backlog. A shared service mode is planned; see [What's next](#whats-next).
 | Capability          | Description                                                                                    |
 | ------------------- | ---------------------------------------------------------------------------------------------- |
 | **Service mode**    | CardOut runs as a shared server, so a whole team and its agents work from one board.           |
-| **Access control**  | Teams sharing one CardOut server in service mode control who sees and changes what.            |
+| **Access control**  | Teams sharing one server control who sees and changes what. Today sign-in is identity only.    |
 | **Auto-run**        | Hand the agent a whole goal, such as "fix all bugs", and it works through every matching card. |
 | **Parallel agents** | Several agents work separate cards at the same time.                                           |
 
@@ -187,6 +187,20 @@ echo "CARDOUT_SECRET=$(openssl rand -hex 32)" > .env
 ```
 
 Without it the server runs, but no token can be stored. See [Modes](docs/modes.md#credentials).
+
+To sign in to the board with GitHub, register a GitHub OAuth App whose callback URL is
+`http://127.0.0.1:8080/auth/github/callback` (your `--listen` port), and add its client ID and secret next to
+`CARDOUT_SECRET`, which sign-in needs:
+
+```sh
+CARDOUT_GITHUB_CLIENT_ID=<the app's client ID>
+CARDOUT_GITHUB_CLIENT_SECRET=<the app's client secret>
+# CARDOUT_GITHUB_CALLBACK_URL=http://localhost:8080/auth/github/callback   # optional, http:// on a loopback host
+```
+
+Sign-in is identity, not access control: reads, scripts that send no `Origin` header and the agent tools stay open
+to the local machine. See [Modes](docs/modes.md#github-sign-in) for the app, the `repo` scope and how to forget
+or revoke the token.
 
 `--public-url` turns on public mode: the server may listen on any address, but other machines reach only
 `/healthz`, `/readyz`, `/robots.txt`, `/sitemap.xml`, `/sitemap.txt` and `/r/<HASH>`, the entry pages of
@@ -243,25 +257,28 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/repos/772154CE/cards -d '{"type":"t
 curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"text":"done"}'
 ```
 
-| Endpoint                    | Does                                                                          |
-| --------------------------- | ----------------------------------------------------------------------------- |
-| `GET /repos`                | Lists repositories.                                                           |
-| `POST /repos`               | Registers a repository by git URL: `url`, optional `name`, `token`.           |
-| `PATCH /repos/:hash`        | Edits `name` or `token` (`null` removes it), or adds `url` to an old repo.    |
-| `POST /repos/:hash/refresh` | Reads the repository again: its default branch, rules and merges.             |
-| `GET /repos/:hash/cards`    | Lists the repo's cards in rank order; filter with `?status=`, `?type=`.       |
-| `GET /repos/:hash/counts`   | Counts the repo's cards per status.                                           |
-| `GET /repos/:hash/rules`    | Returns the repo's rules in force (defaults if none read).                    |
-| `GET /repos/:hash/events`   | Streams the repo's changes as server-sent events.                             |
-| `POST /repos/:hash/cards`   | Files a card: `type`, `subject`, optional `summary`, `ac`, `parent`, `place`. |
-| `GET /cards/:key`           | Returns one card with its activity log.                                       |
-| `PATCH /cards/:key`         | Edits any of `subject`, `summary`, `type`, `ac`, `parent`, `branch`, `pr`.    |
-| `GET /cards/:key/ancestors` | Lists the card's parents up the tree.                                         |
-| `GET /cards/:key/tree`      | Returns the card with its nested cards.                                       |
-| `POST /cards/:key/move`     | Reorders the card next to another: one of `before` or `after`.                |
-| `POST /cards/:key/comments` | Adds a comment: `text`.                                                       |
-| `POST /cards/:key/close`    | Closes the card: `text`, the reason.                                          |
-| `POST /cards/:key/unblock`  | Moves a `blocked` card back: `to`, a status, and `text`.                      |
+| Endpoint                    | Does                                                                           |
+| --------------------------- | ------------------------------------------------------------------------------ |
+| `GET /repos`                | Lists repositories.                                                            |
+| `POST /repos`               | Registers a repository by git URL: `url`, optional `name`, `token`.            |
+| `PATCH /repos/:hash`        | Edits `name` or `token` (`null` removes it), or adds `url` to an old repo.     |
+| `POST /repos/:hash/refresh` | Reads the repository again: its default branch, rules and merges.              |
+| `GET /repos/:hash/cards`    | Lists the repo's cards in rank order; filter with `?status=`, `?type=`.        |
+| `GET /repos/:hash/counts`   | Counts the repo's cards per status.                                            |
+| `GET /repos/:hash/rules`    | Returns the repo's rules in force (defaults if none read).                     |
+| `GET /repos/:hash/events`   | Streams the repo's changes as server-sent events.                              |
+| `POST /repos/:hash/cards`   | Files a card: `type`, `subject`, optional `summary`, `ac`, `parent`, `place`.  |
+| `GET /cards/:key`           | Returns one card with its activity log.                                        |
+| `PATCH /cards/:key`         | Edits any of `subject`, `summary`, `type`, `ac`, `parent`, `branch`, `pr`.     |
+| `GET /cards/:key/ancestors` | Lists the card's parents up the tree.                                          |
+| `GET /cards/:key/tree`      | Returns the card with its nested cards.                                        |
+| `POST /cards/:key/move`     | Reorders the card next to another: one of `before` or `after`.                 |
+| `POST /cards/:key/comments` | Adds a comment: `text`.                                                        |
+| `POST /cards/:key/close`    | Closes the card: `text`, the reason.                                           |
+| `POST /cards/:key/unblock`  | Moves a `blocked` card back: `to`, a status, and `text`.                       |
+| `GET /session`              | Says whether GitHub sign-in is on and who is signed in.                        |
+| `GET /github/repos`         | Lists the signed-in account's GitHub repositories, a page at a time: `?page=`. |
+| `POST /github/import`       | Imports up to 50 of them, linked to the account: `repos`, `owner/name` each.   |
 
 Paths are under `/api/v1`. `?status=` and `?type=` may repeat. `place` is `top` or `bottom` (the default).
 `"parent": null` in a `PATCH` clears the parent, and `"branch": null` or `"pr": null` clears the branch or pull
@@ -283,10 +300,13 @@ was registered or renamed; sent to every stream) or `resync` (the client fell be
 everything). `keys` is informational; refetch what you show. An idle stream gets a `: ping` comment every 25
 seconds. The server holds at most 64 streams, 16 per repo; past that it answers `503`.
 
-Requests from the API are recorded as the human `local`. Unknown body fields are rejected. Errors come back as
-`{"error":{"code":"…","message":"…"}}` with `code` one of `invalid` or `cross_repo` (400), `not_found` (404),
-`forbidden` or `conflict` (409), or `unavailable` (502) when the repository could not be reached for a reason that
-may pass, such as a network failure, a rate limit or a timeout.
+With GitHub sign-in on, a write that carries an `Origin` header, as the board's do, needs a sign-in and is recorded
+as the signed-in GitHub login. Every other request, such as `curl` without `Origin`, is recorded as the human
+`local`. `/github/*` needs a sign-in, and answers `not_found` while sign-in is off. Unknown body fields are
+rejected. Errors come back as `{"error":{"code":"…","message":"…"}}` with `code` one of `invalid` or `cross_repo`
+(400), `unauthorized` (401, sign in with GitHub), `not_found` (404), `forbidden` or `conflict` (409), or
+`unavailable` (502) when the repository could not be reached for a reason that may pass, such as a network failure,
+a rate limit or a timeout.
 
 ### Install for agents
 
@@ -312,8 +332,9 @@ Open `http://127.0.0.1:8080` after `bin/cardout serve` (or `make run`) to work t
 Start with `--demo` to try it on sample repositories; on an empty server the board asks you to register a
 repository first.
 
-- **Sign in with GitHub** is a mock labelled "Service mode preview — mock sign-in"; no real account is used, and
-  every change from the board is recorded as the human `local`, like the rest of the card API.
+- With [GitHub sign-in](docs/modes.md#github-sign-in) on, the board asks you to **Sign in with GitHub** and records
+  your changes as your GitHub login; the account menu shows your avatar, **Sign out**, and **Sign out and forget my
+  GitHub token**. Without it there is no sign-in, and every change from the board is recorded as the human `local`.
 - The repo switcher lists the server's repositories. The board shows the five statuses from `initial` to `merged`
   as kanban columns in one row; `merged` folds its cards by default (the header shows "N cards hidden", click to
   unfold). Filter by type, and drag a card to reorder it within its column.
@@ -333,21 +354,22 @@ repository first.
   branch, read status with the last error, and its access token, which you can add, replace or remove), its rules
   in force (read-only: change them in `.cardout.yaml` on the default branch) with **Refresh rules**, **Export
   CSV**, which downloads the repo's cards in board order, a form to register another repository by its git URL,
-  with an optional GitHub access token, **Install for agents**, with copy buttons for the
+  with an optional GitHub access token, and, when signed in, **From GitHub** to pick and import repositories your
+  account can reach, **Install for agents**, with copy buttons for the
   install prompt and the `claude mcp add` line for the board's address, and **Search engines**, which shows the
   repo's `seo.visibility`, links to `robots.txt`, the sitemaps and, when public, `/r/<hash>`, and a copyable
   `seo:` snippet for `.cardout.yaml`. The version is in the account menu.
 
 ## Learn more
 
-| Document                               | What it covers                                                          |
-| -------------------------------------- | ----------------------------------------------------------------------- |
-| [Cards](docs/cards.md)                 | Card keys, types, fields and ordering.                                  |
-| [Lifecycle](docs/lifecycle.md)         | Statuses, transitions, picking, handle time and merging.                |
-| [Agents](docs/agents.md)               | How an agent files, picks and works cards.                              |
-| [Repository rules](docs/repo-rules.md) | The per-repository rules and how they come into force.                  |
-| [MCP](docs/mcp.md)                     | The `/mcp` endpoint, installing for agents, and every tool.             |
-| [Modes](docs/modes.md)                 | Standalone and public mode, reading repositories, credentials, storage. |
+| Document                               | What it covers                                                           |
+| -------------------------------------- | ------------------------------------------------------------------------ |
+| [Cards](docs/cards.md)                 | Card keys, types, fields and ordering.                                   |
+| [Lifecycle](docs/lifecycle.md)         | Statuses, transitions, picking, handle time and merging.                 |
+| [Agents](docs/agents.md)               | How an agent files, picks and works cards.                               |
+| [Repository rules](docs/repo-rules.md) | The per-repository rules and how they come into force.                   |
+| [MCP](docs/mcp.md)                     | The `/mcp` endpoint, installing for agents, and every tool.              |
+| [Modes](docs/modes.md)                 | Standalone and public mode, reading code, credentials, sign-in, storage. |
 
 ## DDD (Dream-Driven Development)
 

@@ -47,8 +47,8 @@ cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com
 - 前方的 TLS 終結器或 proxy，無論是否在同一台電腦上，都必須把 `Host` 設為公開 host、應拒絕其他 host 的請求，
   並且必須加上 `X-Forwarded-For` 等轉送 header（多數預設即會加上）。
   帶有這類 header 的請求只能存取上述路徑；伺服器從不採信 header 的值。
-- `private` 儲存庫不會出現在這些檔案與入口頁面中，但 `private` 不是存取控制。API 與 agent 工具不需登入，
-  之所以安全，只因為它們只回應本機。
+- `private` 儲存庫不會出現在這些檔案與入口頁面中，但 `private` 不是存取控制。API 與 agent 工具之所以安全，
+  只因為它們只回應本機；看板的 [GitHub 登入](#github-登入)同樣只限本機，並不改變這一點。
 
 ## 伺服器如何讀取你的程式碼
 
@@ -73,16 +73,103 @@ CardOut skill 在你的程式碼所在之處執行：也就是你自己的電腦
 
 ## 憑證
 
-伺服器唯一保存的憑證，是在看板上為私有 GitHub 儲存庫輸入的 GitHub access token。
-它們以 `CARDOUT_SECRET` 加密儲存；`CARDOUT_SECRET` 是至少 32 bytes 的密鑰，伺服器從環境變數或目前目錄下的
-`.env` 檔案讀取它（格式見 `.env.example`）：
+伺服器保存的是 GitHub access token：在看板上為私有 GitHub 儲存庫輸入的 token，以及開啟
+[GitHub 登入](#github-登入)後，每個登入過的帳號的 token。它們以 `CARDOUT_SECRET` 加密儲存；
+`CARDOUT_SECRET` 是至少 32 bytes 的密鑰，伺服器從環境變數或目前目錄下的 `.env` 檔案讀取它（格式見 `.env.example`）：
 
 ```sh
 echo "CARDOUT_SECRET=$(openssl rand -hex 32)" > .env
 ```
 
-沒有 `CARDOUT_SECRET` 時伺服器仍能執行，但無法儲存任何 token。短於 32 bytes 的密鑰會讓伺服器在啟動時停止。
-重新啟動時請沿用同一個密鑰：以其他密鑰加密的 token 無法讀取，看板會要求重新輸入。
+沒有 `CARDOUT_SECRET` 時伺服器仍能執行，但無法儲存任何 token，也無法開啟 GitHub 登入。
+短於 32 bytes 的密鑰會讓伺服器在啟動時停止。重新啟動時請沿用同一個密鑰：以其他密鑰加密的 token 無法讀取，
+看板會要求重新輸入。
+
+## GitHub 登入
+
+GitHub 登入讓看板有真實的身分：你以 GitHub 帳號登入，看板在帳號選單中顯示你的頭像與 login，
+你在看板上的變更會記錄為你的 GitHub login 而不是 `local`，而 **From GitHub** 可以匯入你的帳號能存取的儲存庫。
+沒有開啟時，看板和以前一樣不需登入，每項變更都記錄為人類 `local`。
+
+要開啟它，先註冊一個 GitHub OAuth App（只需一次）。在 GitHub 開啟 **Settings → Developer settings → OAuth Apps →
+New OAuth App**（[github.com/settings/developers](https://github.com/settings/developers)），填入：
+
+| 欄位                           | 值                                                                            |
+| ------------------------------ | ----------------------------------------------------------------------------- |
+| **Homepage URL**               | 看板的位址，例如 `http://127.0.0.1:8080`。                                    |
+| **Authorization callback URL** | `http://127.0.0.1:8080/auth/github/callback`，port 換成你的 `--listen` port。 |
+
+在 app 頁面建立一個 client secret，再把兩個值與 `CARDOUT_SECRET` 一起放進 `.env`：
+
+```sh
+CARDOUT_SECRET=<64 個十六進位字元>
+CARDOUT_GITHUB_CLIENT_ID=<app 的 client ID>
+CARDOUT_GITHUB_CLIENT_SECRET=<app 的 client secret>
+```
+
+| 變數                           | 值                                                               |
+| ------------------------------ | ---------------------------------------------------------------- |
+| `CARDOUT_GITHUB_CLIENT_ID`     | App 的 client ID。須與 secret 一起設定；只設其一會讓伺服器停止。 |
+| `CARDOUT_GITHUB_CLIENT_SECRET` | App 的 client secret，讀取後即從伺服器的環境變數中移除。         |
+| `CARDOUT_GITHUB_CALLBACK_URL`  | 選填：在 app 上註冊的 callback URL。預設值見下文。               |
+| `CARDOUT_SECRET`               | 必要：帳號 token 以它加密。開啟登入卻沒有它，伺服器會停止。      |
+
+Callback URL 必須與 OAuth App 上註冊的完全一致。預設為 `http://127.0.0.1:<port>/auth/github/callback`，
+port 取自 `--listen`（伺服器監聽 `[::1]` 時為 `http://[::1]:<port>/…`）。伺服器啟動時會在日誌中記下它使用的 URL。
+只有要註冊其他 loopback 名稱時才需設定 `CARDOUT_GITHUB_CALLBACK_URL`，例如
+`http://localhost:8080/auth/github/callback`。無論哪種，這個 URL 都必須：
+
+- 使用 `http://`：伺服器不提供 TLS，`https` 的 callback 會讓它在啟動時停止；
+- 指向 loopback host（`127.0.0.1`、`localhost` 或 `[::1]`）與 `--listen` 的 port，因為登入只限本機，
+  即使在[公開模式](#公開模式)下也一樣；
+- 路徑為 `/auth/github/callback`，且沒有 query 或 fragment。
+
+開啟登入時 `--listen` 需要固定的 port：port `0` 會讓伺服器在啟動時停止。登入一律在 callback 的 host 上完成，
+因此在 `http://localhost:8080` 開啟的看板，登入時會被導向 `http://127.0.0.1:8080` 的登入頁；
+在那裡再按一次 **Sign in with GitHub**，看板之後便停留在該 host。
+
+按下 **Sign in with GitHub** 時，GitHub 會請你授權這個 app 使用 `repo` 與 `read:user` scope。
+`read:user` 讓看板取得你的 login、名稱與頭像；`repo` 讓伺服器讀取你匯入的私有儲存庫。
+一次登入維持 7 天，伺服器重新啟動後依然有效。進行到一半的登入則不然：伺服器只在記憶體中保留它 10 分鐘，
+所以重新啟動後或超過 10 分鐘，看板會說登入連結已過期；請重新開始登入。
+
+開啟登入時，看板會從 `https://avatars.githubusercontent.com` 載入你的頭像，這是它的內容安全政策唯一允許的外部位址。
+
+### 登入是身分，不是存取控制
+
+登入標示的是誰在使用看板，而不決定誰可以做什麼：
+
+- 讀取仍然開放。`/api/v1` 下的每個 `GET`，包括事件串流，都不需登入；只有 **From GitHub** 的儲存庫清單需要。
+- 寫入只有在帶有 `Origin` header 時才需要登入，而每個瀏覽器請求都會帶。不送 `Origin` 的 script 或 `curl`
+  不需登入即可寫入，無論帶了什麼 cookie，都記錄為人類 `local`；這就是給 script 使用的途徑。
+- `/mcp` 上的 agent 工具與 `/skill/` 下的 skill 安裝都不需登入。
+- Session cookie `cardout_session` 會送往同一台 host 上的每個伺服器：瀏覽器不以 port 區分 cookie，
+  因此 `127.0.0.1` 上的其他本機伺服器也看得到它。由其他 port 提供的網頁也能設定這個 cookie，
+  讓你的瀏覽器以它選定的帳號登入看板。
+
+讓看板保持私密的，仍然是它只回應本機。共用伺服器的存取控制會與 service 模式一起規劃
+（見[接下來](../README.zh-TW.md#接下來)）。
+
+### 從 GitHub 匯入儲存庫
+
+註冊儲存庫的表單上（位於 **Repo setup**，以及空的看板上）有 **From GitHub**，它依最近 push 的順序列出你的帳號能存取的
+儲存庫，並匯入你選取的那些。匯入的儲存庫無論公開或私有，都以登入帳號的 token 讀取 GitHub，因此讀取次數算在你的
+rate limit 上。它連結的是帳號而不是複製 token：當你再次登入、GitHub 核發新的 token 時，儲存庫就會使用新的。
+
+GitHub 觸及 rate limit 或無法連線時，選擇器會顯示原因，你可以再試一次；某個儲存庫匯入失敗不會影響其他儲存庫。
+
+### 忘記與撤銷 token
+
+帳號選單有兩種登出方式：
+
+- **Sign out** 結束看板的 session。伺服器保留你的 token，匯入的儲存庫仍可繼續讀取。
+- **Sign out and forget my GitHub token** 還會從伺服器刪除 token，並從每個由 GitHub 匯入的儲存庫解除連結。
+  私有儲存庫在你於 **Repo setup** 為它加上 token 之前都無法讀取；再次匯入只會發現它已在看板上，不會重新連結。
+
+在伺服器上忘記 token 並不會在 GitHub 撤銷它。要撤銷，請開啟 **Settings → Applications → Authorized OAuth Apps**
+（[github.com/settings/applications](https://github.com/settings/applications)）並撤銷這個 app。
+之後連結到這個帳號的儲存庫，無論公開或私有，都無法讀取，直到你再次登入，**From GitHub** 的儲存庫清單也會把你送回登入頁；
+再次登入會重新授權這個 app，連結的儲存庫便會使用新的 token。
 
 ## 儲存
 
@@ -129,6 +216,17 @@ CARDOUT_DB_DSN=postgres://cardout:change-me@localhost:5432/cardout?sslmode=disab
 
 每個資料庫只執行一個版本的 CardOut。內建資料表版本與資料庫不同的伺服器會回報未就緒（見 [Probe](#probe)），
 因此不支援跨資料表版本的 rolling upgrade：請先停止舊的伺服器，再啟動新的伺服器。
+
+要退回 [GitHub 登入](#github-登入)之前的版本（資料表版本 3），須先把資料庫降回去，因為舊的執行檔在版本 4 上會回報未就緒。
+請停止伺服器，以 [goose](https://github.com/pressly/goose) CLI 對你所用儲存方式的 migration 執行降版，再啟動舊的執行檔：
+
+```sh
+goose -dir internal/store/migrations/sqlite sqlite3 cardout.db down-to 3
+goose -dir internal/store/migrations/postgres postgres "$CARDOUT_DB_DSN" down-to 3
+```
+
+降版會刪除 GitHub 帳號、session，以及匯入的儲存庫與帳號之間的連結，因此由 GitHub 匯入的儲存庫會失去 token。
+請在 **Repo setup** 為每個私有儲存庫重新加上 token。
 
 ## Probe
 
