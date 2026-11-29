@@ -49,6 +49,7 @@ export const DEFAULT_RULES = {
   maxRetries: 3,
   onMissingAc: true,
   handleTimeMinutes: 30,
+  parallel: 3,
   mergeIntervalMinutes: 15,
   mergeLimit: 5,
   visibility: "private",

@@ -36,6 +36,8 @@ merge_check:
   limit: 100
 seo:
   visibility: public
+agents:
+  parallel: 8
 `
 	hash, name, r, err := ParseRules([]byte(text))
 	if err != nil {
@@ -43,7 +45,7 @@ seo:
 	}
 	want := Rules{
 		DefaultBranch: "trunk", Trailer: "Card-Out", Verify: []string{"make test", "go vet ./..."},
-		MaxRetries: 5, OnMissingAC: false, HandleTime: 120, MergeInterval: 1, MergeLimit: 100, Visibility: "public",
+		MaxRetries: 5, OnMissingAC: false, HandleTime: 120, MergeInterval: 1, MergeLimit: 100, Visibility: "public", Parallel: 8,
 	}
 	if hash != "3F9A1B2C" || name != "cardout" || !reflect.DeepEqual(r, want) {
 		t.Fatalf("hash = %s, name = %q, rules = %+v", hash, name, r)
@@ -56,9 +58,11 @@ func TestParseRulesBounds(t *testing.T) {
 		"handle_time: 5m", "handle_time: 24h", "merge_check:\n  interval: 24h",
 		"blocked:\n  max_retries: 1", "blocked:\n  max_retries: 20", "merge_check:\n  limit: 1",
 		"git:\n  trailer: " + strings.Repeat("a", 64), "git:\n  default_branch: " + strings.Repeat("b", 200),
+		"git:\n  default_branch: main", "git:\n  default_branch: release/1.x",
 		"verify:\n" + strings.Repeat("  - x\n", 20), "verify:\n  - " + strings.Repeat("v", 1000),
 		"repo:\n  hash: 3F9A1B2C\n  name: " + strings.Repeat("n", 200),
 		"seo:\n  visibility: public", "seo:\n  visibility: private", "seo: {}",
+		"agents:\n  parallel: 1", "agents:\n  parallel: 8", "agents: {}",
 	}
 	for _, extra := range ok {
 		text := base + extra + "\n"
@@ -77,7 +81,11 @@ func TestParseRulesBounds(t *testing.T) {
 		"blocked:\n  max_retries: 0", "blocked:\n  max_retries: 21",
 		"git:\n  trailer: " + strings.Repeat("a", 65), "git:\n  trailer: \"Card Out\"", "git:\n  trailer: \"\"",
 		"git:\n  default_branch: " + strings.Repeat("b", 201), "git:\n  default_branch: \"my branch\"", "git:\n  default_branch: \"\"",
+		"git:\n  default_branch: \"-x\"", "git:\n  default_branch: \"a;b\"", "git:\n  default_branch: \"$(x)\"",
+		"git:\n  default_branch: a..b", "git:\n  default_branch: main/", "git:\n  default_branch: /main",
+		"git:\n  default_branch: x.lock",
 		"seo:\n  visibility: Public", "seo:\n  visibility: \"\"", "seo:\n  visibility: hidden", "seo:\n  index: true",
+		"agents:\n  parallel: 0", "agents:\n  parallel: 9", "agents:\n  parallel: -1", "agents:\n  parallel: two", "agents:\n  serial: 1",
 		"verify:\n" + strings.Repeat("  - x\n", 21), "verify:\n  - " + strings.Repeat("v", 1001), "verify:\n  - \" \"",
 	}
 	for _, extra := range bad {
@@ -122,5 +130,21 @@ func TestParseRulesHashOptional(t *testing.T) {
 	_, name, _, err := ParseRules([]byte("version: 1\nrepo:\n  name: cmj/cardout\n"))
 	if err != nil || name != "cmj/cardout" {
 		t.Errorf("name = %q, %v", name, err)
+	}
+}
+
+func TestParseRulesParallel(t *testing.T) {
+	base := "version: 1\nrepo:\n  hash: 3F9A1B2C\n"
+	for extra, want := range map[string]int{"": 3, "agents: {}\n": 3, "agents:\n  parallel: 1\n": 1, "agents:\n  parallel: 5\n": 5} {
+		_, _, r, err := ParseRules([]byte(base + extra))
+		if err != nil || r.Parallel != want {
+			t.Errorf("%q: parallel = %d, %v; want %d", extra, r.Parallel, err, want)
+		}
+	}
+	for _, n := range []string{"0", "9"} {
+		_, _, _, err := ParseRules([]byte(base + "agents:\n  parallel: " + n + "\n"))
+		if err == nil || !strings.Contains(err.Error(), "agents.parallel must be 1..8") {
+			t.Errorf("parallel %s: err = %v", n, err)
+		}
 	}
 }

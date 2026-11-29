@@ -154,7 +154,13 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 	if synced.Repo.Hash != repoA || synced.Source != "agent" || !slices.Equal(synced.Rules.Verify, []string{"make test"}) {
 		t.Fatalf("repo_sync = %+v", synced)
 	}
+	if synced.Rules.Parallel != 3 {
+		t.Errorf("repo_sync parallel = %d, want 3", synced.Rules.Parallel)
+	}
 	rules := call[repoRulesOut](t, sess, "repo_rules", map[string]any{"repo": repoA})
+	if rules.Parallel != 3 {
+		t.Errorf("repo_rules parallel = %d, want 3", rules.Parallel)
+	}
 	if rules.MaxRetries != 3 || rules.Repo.Hash != repoA || rules.Repo.URL == nil || rules.Repo.ReadStatus != "unreadable" {
 		t.Fatalf("repo_rules = %+v", rules)
 	}
@@ -184,6 +190,11 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 	if len(all.Cards) != 2 {
 		t.Fatalf("card_list type = %d cards", len(all.Cards))
 	}
+	found := call[cardListOut](t, sess, "card_list", map[string]any{"repo": repoA, "q": "CHIL"})
+	if len(found.Cards) != 1 || found.Cards[0].Key != ka(3) {
+		t.Fatalf("card_list q = %+v", found.Cards)
+	}
+	callFail(t, sess, "card_list", map[string]any{"repo": repoA, "q": strings.Repeat("x", 201)}, "invalid")
 	if got := call[store.Node](t, sess, "card_tree", map[string]any{"key": ka(2)}); len(got.Children) != 1 {
 		t.Fatalf("card_tree = %+v", got)
 	}

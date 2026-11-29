@@ -85,8 +85,8 @@ shows a label, "picked at `<time>` by `<agent>`". The agent named on the label i
 
 One card has one holder. Only the holder moves the card to another status and leaves work comments on it. The
 exceptions are a human closing a card or moving it out of `blocked`, and the merge check moving it to `merged`, or
-to `blocked` when a passed card never lands. For now one agent works at a time; picking lets a later session take
-over a card that an agent left behind.
+to `blocked` when a passed card never lands. Several agents may work at once, each holding its own card; picking
+also lets a later session take over a card that an agent left behind.
 
 ## How it works
 
@@ -96,10 +96,11 @@ over a card that an agent left behind.
   the workflow; MCP gives it direct access to the cards.
 - **Ideas become cards in the prompt.** Discuss an idea with the agent and it files the card for you, or a whole
   tree of nested cards: an epic with its stories and tasks, each with a summary and acceptance criteria.
-- **Focus on one card, and its nested cards follow.** Point the agent at an epic or story and it works through
-  every card beneath it, in priority order.
+- **Hand the agent a goal, and it works every matching card.** A card, a story or epic, a type such as "fix all
+  bugs", or a topic: the agent lists the matching cards, asks you to confirm once, then runs each one to its end.
 - **Each card runs in its own sub-agent.** The skill hands every card to a fresh sub-agent with a clean context,
-  so one card's work never bleeds into the next.
+  so one card's work never bleeds into the next. Up to `agents.parallel` sub-agents (3 by default) work at once,
+  each in its own git worktree.
 - **Repositories are registered by git URL.** Any host works; the server generates the repository hash that every
   card key carries. A private GitHub repository takes a GitHub access token, stored encrypted.
 - **Git is the single source of truth for `merged`.** Once a card has passed verification, the server checks the
@@ -155,12 +156,10 @@ a backlog. A shared service mode is planned; see [What's next](#whats-next).
 
 ## What's next
 
-| Capability          | Description                                                                                    |
-| ------------------- | ---------------------------------------------------------------------------------------------- |
-| **Service mode**    | CardOut runs as a shared server, so a whole team and its agents work from one board.           |
-| **Access control**  | Teams sharing one server control who sees and changes what. Today sign-in is identity only.    |
-| **Auto-run**        | Hand the agent a whole goal, such as "fix all bugs", and it works through every matching card. |
-| **Parallel agents** | Several agents work separate cards at the same time.                                           |
+| Capability         | Description                                                                                 |
+| ------------------ | ------------------------------------------------------------------------------------------- |
+| **Service mode**   | CardOut runs as a shared server, so a whole team and its agents work from one board.        |
+| **Access control** | Teams sharing one server control who sees and changes what. Today sign-in is identity only. |
 
 ## Build from source
 
@@ -263,7 +262,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `POST /repos`               | Registers a repository by git URL: `url`, optional `name`, `token`.            |
 | `PATCH /repos/:hash`        | Edits `name` or `token` (`null` removes it), or adds `url` to an old repo.     |
 | `POST /repos/:hash/refresh` | Reads the repository again: its default branch, rules and merges.              |
-| `GET /repos/:hash/cards`    | Lists the repo's cards in rank order; filter with `?status=`, `?type=`.        |
+| `GET /repos/:hash/cards`    | Lists the repo's cards in rank order; filter with `?status=`, `?type=`, `?q=`. |
 | `GET /repos/:hash/counts`   | Counts the repo's cards per status.                                            |
 | `GET /repos/:hash/rules`    | Returns the repo's rules in force (defaults if none read).                     |
 | `GET /repos/:hash/events`   | Streams the repo's changes as server-sent events.                              |

@@ -41,7 +41,7 @@ tool an agent can call.
 | ----------------------- | ------------------------------------------------------------------------------------------ |
 | **File a card**         | Writes a new card with its subject, type, summary and acceptance criteria.                 |
 | **File a tree**         | Breaks an idea into an epic with its stories and tasks, filed as nested cards.             |
-| **List and find**       | Reads the backlog in priority order, filtered by type or by parent.                        |
+| **List and find**       | Reads the backlog in priority order, filtered by type, by parent or by text.               |
 | **Pick a card**         | Puts a pick label on the card, making the agent its holder. The status stays as it is.     |
 | **Move a card**         | As the holder, moves the card to its next status, always with a comment.                   |
 | **Block a card**        | Hands the card to a human, with a note saying what it needs.                               |
@@ -50,8 +50,8 @@ tool an agent can call.
 
 An agent can pick any card in `initial`, `planning`, `processing` or `verifying` that nobody holds, including a
 card another agent left partway through. `blocked` is the only status that needs a human: an agent can enter it
-but never leave it. For now one agent works at a time; several agents working the backlog at once is planned (see
-[What's next](../README.md#whats-next)).
+but never leave it. Several agents may work at once, each on its own card (see [Parallel
+sub-agents](#parallel-sub-agents)); the pick keeps every card to one holder.
 
 A card lacking acceptance criteria, when the [repository rules](repo-rules.md) require them, is blocked by the agent
 that picks it, before any move. Marking cards `merged` is not an agent action: the server's merge check does it (see
@@ -109,18 +109,24 @@ reads those comments and acts on them.
 An agent may also end a card it holds by moving it to `closed`, with a comment saying why. A human can close a card
 at any time, even one an agent holds; the agent then stops working it and moves on to the next card.
 
-## Focus
+## Auto-run a goal
 
-You can point an agent at a single card, or at the top of a tree:
+Hand the agent a goal and it works every matching card to its end. The goal decides the cards:
 
-| Focus on      | The agent works                                                     |
-| ------------- | ------------------------------------------------------------------- |
-| A task or bug | That one card.                                                      |
-| A story       | Every task and bug beneath the story, in priority order.            |
-| An epic       | Every story beneath the epic, and every card beneath those stories. |
+| Goal                           | The agent works                                                       |
+| ------------------------------ | --------------------------------------------------------------------- |
+| A task or bug                  | That one card.                                                        |
+| A story                        | Every task and bug beneath the story, in priority order.              |
+| An epic                        | Every story beneath the epic, and every card beneath those stories.   |
+| A type, such as "fix all bugs" | Every card of that type in the backlog.                               |
+| A topic, such as "the cache"   | Every card whose subject or summary contains the text, ignoring case. |
+| Nothing                        | The backlog's tasks and bugs.                                         |
 
-The agent takes the cards one at a time, in the order humans gave them, so changing the order on the board changes
-what the agent does next.
+Only open cards count: `blocked`, `merged`, `closed` and already picked cards are left out, and the agent never adds
+a card by guessing. It lists the matched cards with their count and asks you to confirm once; cards you remove are
+not worked. After that it runs every card to its end without asking again, and reports one outcome line per card.
+
+The agent follows the order humans gave the cards, so changing the order on the board changes what it does next.
 
 ## One sub-agent per card
 
@@ -134,16 +140,53 @@ Agent (coordinator)
 └── sub-agent ── CO-3F9A1B2C-6   Replay queued changes on reconnect
 ```
 
-| Who             | Does                                                                                |
-| --------------- | ----------------------------------------------------------------------------------- |
-| **Coordinator** | Chooses the next card in order, hands it to a sub-agent and reads back the outcome. |
-| **Sub-agent**   | Works one card from pick to land, knowing only the card and the repository.         |
+| Who             | Does                                                                                               |
+| --------------- | -------------------------------------------------------------------------------------------------- |
+| **Coordinator** | Takes the cards in order, makes a worktree for each card, hands it to a sub-agent, reads outcomes. |
+| **Sub-agent**   | Works one card from pick to land, knowing only the card and the repository.                        |
 
 This brings two things:
 
 - **No bleed between cards.** What one card needed never leaks into the next card's work.
 - **Cards that stand on their own.** A sub-agent knows only what the card says, so a well-written card is all it
   takes to get the work done, and a card that is not clear enough is found out early.
+
+### Parallel sub-agents
+
+Up to `agents.parallel` sub-agents work at once, 3 by default (see [Repository rules](repo-rules.md)). You may ask
+for fewer, such as "use 2 agents", never more; 1 means one card at a time.
+
+| What           | How                                                                                                |
+| -------------- | -------------------------------------------------------------------------------------------------- |
+| **Worktrees**  | The coordinator makes a git worktree on each card's branch; the sub-agent works only there.        |
+| **Names**      | The run is `claude-<id>`; sub-agent n is `claude-<id>-<n>`, and that name holds the card it picks. |
+| **One holder** | The coordinator never picks; each sub-agent picks its own card, and a picked card is skipped.      |
+
+### Cards that share a parent
+
+Cards with the same parent form a group. A group runs one card at a time, in rank order; different groups run side
+by side.
+
+1. The first card of a group starts from the default branch.
+2. The next card starts once the previous one has **passed**, without waiting for it to merge. While the previous
+   branch has not landed, the new branch is **stacked** on it, and the card carries the comment
+   `stacked on <key> at <sha>`.
+3. Once the base card merges, the stacked branch is restacked onto the default branch, verified again and landed.
+   A card still waiting on its base is reported `waiting on <key>`; a later run restacks it.
+
+### When a card ends
+
+Each sub-agent reports one outcome: `passed`, `landed`, `blocked`, `closed`, `skipped` or `failed`.
+
+| Outcome                        | What follows                                                                |
+| ------------------------------ | --------------------------------------------------------------------------- |
+| `landed`, `passed`             | The next card of the group may start.                                       |
+| `blocked`, `closed`, `skipped` | The rest of the group is not started.                                       |
+| `failed`                       | The coordinator releases the card and the rest of the group is not started. |
+
+A failed card is not retried in the same run. Two failures in a row stop the run: no new card starts, running
+sub-agents finish, and the agent reports, so a broken default branch or verify command does not burn through the
+list.
 
 ## How agents behave
 

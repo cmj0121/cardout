@@ -133,6 +133,7 @@ var Types = []string{"epic", "story", "task", "bug"}
 type CardFilter struct {
 	Repo         string
 	Status, Type []string
+	Query        string // trimmed; "" = no filter; case-insensitive substring of subject or summary
 }
 
 // NewRepo creates a repo; the hash is always generated.
@@ -270,6 +271,7 @@ const (
 	MaxToken     = 1000
 	MaxSubject   = 200
 	MaxSummary   = 20000
+	MaxQuery     = 200
 	MaxACItems   = 100
 	MaxACItem    = 1000
 	MaxEventText = 20000 // comment, close and unblock reasons

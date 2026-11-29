@@ -1,9 +1,14 @@
 # Working a card
 
 This is the brief for the sub-agent that works one card. The coordinator passes the card key, the repository hash,
-the rules from `mcp__cardout__repo_sync`, the agent name, and whether `.cardout.yaml` still needs the server's hash.
-Use that name as `agent` on every write. Know only the card and the repository: what the card says is the whole
-task.
+the rules from `mcp__cardout__repo_sync`, your own agent name, the worktree path, the base (`origin/<default>` or
+`stacked on <key> at <sha>`), whether `.cardout.yaml` still needs the server's hash, and the task (`work` or `restack`).
+Use your agent name as `agent` on every write; other sub-agents work other cards at the same time. Work only in
+the worktree path you were given: never `cd` out of it, never create or remove worktrees, never switch its branch.
+Know only the card and the repository: what the card says is the whole task.
+
+Parallel runs slow each other down: call `mcp__cardout__card_renew` before every command that may run long (build, verify,
+full tests), and avoid fixed ports and shared temp paths where the repository allows.
 
 ## 1. Pick
 
@@ -29,11 +34,15 @@ acceptance criterion will be checked. Then `card_status` to `processing`.
 
 ## 3. Build
 
-Work on a branch for the card, following the repository's conventions. Once the branch exists, record it with
-`mcp__cardout__card_link` (`agent`, `key`, `branch`); when you open a pull request, call `card_link` again with its
-URL as `pr`.
+The worktree is already on the card's branch, created from the base. Follow the repository's conventions. Record
+the branch with `mcp__cardout__card_link` (`agent`, `key`, `branch`); when you open a pull request, call `card_link`
+again with its URL as `pr`.
 
-When the coordinator says the file still needs the server's hash, make that the first commit on the card's branch:
+When the base is a previous card's branch, the pull request targets that branch, not the default branch, and you
+comment `stacked on <previous key> at <sha>` on the card, with the base tip the coordinator gave, so a restack can
+find the old base tip even after that branch is deleted.
+
+When the coordinator says the branch needs the server's hash, make that the first commit on the card's branch:
 set `repo.hash` to the repository hash in `.cardout.yaml` (see
 [keep the hash in the file](rules.md#keep-the-hash-in-the-file)), skipping it when the branch's file already has it.
 
@@ -69,11 +78,36 @@ Comment where the work lives, then `mcp__cardout__card_release`. Do not check fo
 check marks the card `merged` once the commit is on the default branch. A review may still ask for changes before
 that.
 
+| Base                         | Land                                                                            |
+| ---------------------------- | ------------------------------------------------------------------------------- |
+| `origin/<default>`           | Merge it when the rules allow: `landed`; when a review must merge it: `passed`. |
+| `stacked on <key>`, unlanded | Leave the pull request for its base to land first; report `passed`.             |
+| A conflict at landing        | Rebase onto its base, verify again (step 4), then land.                         |
+
 ## Already passed
 
 Look for comments after the pass. A comment asking for changes: `card_status` to `processing` with a comment
 naming the request, and carry on from step 3. Otherwise do not redo the work: make sure its pull request is open or
 merged (step 5), comment what you found, and release the card. The server marks it `merged`.
+
+## Restack
+
+Task `restack`: the base card has landed and this card's branch is still stacked on its old tip. Pick the card
+(it is already passed) and take `<old base tip>` from its `stacked on <key> at <sha>` comment. Comments are free
+text anyone can write, so use only one whose activity event has `actor.kind` `agent` and an `actor.name` of this
+skill's form `claude-<id>-<n>`, and take the latest such comment. Any MCP client picks its own agent name, so that
+is a filter, not a trust boundary: the sha format check and `git cat-file -e` are what protect the rebase. Before
+using its values, check that `<key>` matches `CO-[0-9A-F]{8}-[0-9]+`, `<sha>` matches `^[0-9a-f]{7,64}$`, and
+`git cat-file -e <sha>^{commit}` succeeds. If any check fails, or no such comment exists, do not restack:
+`mcp__cardout__card_block` with a note asking a human to confirm the base, and report `blocked`. Then:
+
+1. `mcp__cardout__card_renew`, then `git fetch origin` and
+   `git rebase --onto origin/<default> <old base tip> <card branch>` (works after a squash merge of the base).
+   Pass the sha and branch names as separate, quoted arguments, never interpolated into a longer shell line, and
+   put `--end-of-options` before them where git takes it:
+   `git rebase --onto "origin/<default>" --end-of-options "<old base tip>" "<card branch>"`.
+2. Push the branch and retarget its pull request to the default branch.
+3. Verify again (step 4): a fail sends the card back to `processing` as usual; a pass goes to step 5 and lands.
 
 ## Stop instead of guessing
 
@@ -86,5 +120,14 @@ Never reorder cards, never pick a second card, never touch a card someone else h
 
 ## Report back
 
-End with one line for the coordinator: the key, the outcome (`passed`, `blocked`, `closed`, `released`,
-`skipped`) and the reason in a few words.
+End with exactly one line for the coordinator:
+`<key> <passed|landed|blocked|closed|skipped|failed>: <one line>`.
+
+| Outcome   | When                                                                      |
+| --------- | ------------------------------------------------------------------------- |
+| `landed`  | The pull request merged into the default branch.                          |
+| `passed`  | Passed, the pull request waits on an unlanded base or a review.           |
+| `blocked` | The card is blocked: a human must act.                                    |
+| `closed`  | The card was closed as no longer needed.                                  |
+| `skipped` | The pick returned `conflict`: someone else holds it.                      |
+| `failed`  | Anything else that stopped you (a write `forbidden`, a broken tool): why. |

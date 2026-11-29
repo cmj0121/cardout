@@ -166,6 +166,7 @@ type cardListIn struct {
 	Status []string `json:"status,omitempty" jsonschema:"keep only these statuses"`
 	Type   []string `json:"type,omitempty" jsonschema:"keep only these card types"`
 	Parent string   `json:"parent,omitempty" jsonschema:"keep only direct children of this card key"`
+	Q      string   `json:"q,omitempty" jsonschema:"Case-insensitive text to find in the subject or summary"`
 }
 
 // listedCard is a card without its activity log.
@@ -312,9 +313,9 @@ func (m *mcpTools) register(s *mcp.Server) {
 			return repoRulesOut{Rules: rules, Repo: repo}, err
 		})
 
-	addTool(s, m, "card_list", "List a repository's cards in rank order; filter by status, type or parent.",
+	addTool(s, m, "card_list", "List a repository's cards in rank order; filter by status, type, parent or text.",
 		func(ctx context.Context, in cardListIn) (cardListOut, error) {
-			cards, err := st.ListCards(ctx, store.CardFilter{Repo: in.Repo, Status: in.Status, Type: in.Type})
+			cards, err := st.ListCards(ctx, store.CardFilter{Repo: in.Repo, Status: in.Status, Type: in.Type, Query: in.Q})
 			if err != nil {
 				return cardListOut{}, err
 			}

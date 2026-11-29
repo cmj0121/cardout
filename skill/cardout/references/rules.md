@@ -57,6 +57,7 @@ A missing file is fine: the server applies the default rules. Use `rules` for th
 | `mergeIntervalMinutes` | Shortest time between the server's merge checks of a card.       |
 | `mergeLimit`           | Merge checks a passed card gets before it is blocked.            |
 | `visibility`           | `public` or `private`: whether search engines may index it.      |
+| `parallel`             | Most sub-agents working cards at once; a run may use fewer.      |
 
 An `invalid` error names the bad field: report it to the user and do not work cards until the file on the default
 branch is fixed. `mcp__cardout__repo_rules` (`repo`) reads the rules in force and the stored repository without
@@ -101,6 +102,8 @@ merge_check:
   limit: 5 # default 5; 1..100
 seo:
   visibility: private # default private; public or private
+agents:
+  parallel: 3 # default 3; 1..8 — sub-agents working cards at the same time
 ```
 
 For a new file write `version`, `repo.hash` and `repo.name`, plus any rule the user asked for; leave the rest to the

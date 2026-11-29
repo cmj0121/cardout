@@ -133,7 +133,7 @@ A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..10
 | `repo_register`  | `agent`, `url`, `name?`                                            |
 | `repo_sync`      | `agent`, `repo`, `rules_yaml?`                                     |
 | `repo_rules`     | `repo`                                                             |
-| `card_list`      | `repo`, `status?[]`, `type?[]`, `parent?`                          |
+| `card_list`      | `repo`, `status?[]`, `type?[]`, `parent?`, `q?`                    |
 | `card_get`       | `key`                                                              |
 | `card_tree`      | `key`                                                              |
 | `card_file`      | `agent`, `repo`, `type`, `subject`, `summary?`, `ac?[]`, `parent?` |
@@ -148,6 +148,8 @@ A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..10
 | `card_pass`      | `agent`, `key`, `text`                                             |
 | `card_block`     | `agent`, `key`, `text`                                             |
 | `card_close`     | `agent`, `key`, `text`                                             |
+
+`card_list` `q` matches cards whose subject or summary contains the text, ignoring case, up to 200 characters.
 
 There is no tool to reorder, edit or unblock a card: order, edits and unblocking are for humans, on the board or
 through the `/api/v1` REST API.

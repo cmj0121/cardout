@@ -87,7 +87,7 @@ Agent **認領**一張 card 來持有它。認領不會改變 card 的狀態：c
 一張 card 只有一個持有者。只有持有者能將 card 移到另一個狀態，並在上面留下工作 comment。
 例外是人類關閉 card 或將它移出 `blocked`，以及 merge 檢查將它移到 `merged`，
 或在已通過的 card 始終沒有落地時移到 `blocked`。
-目前一次只有一個 agent 工作；認領讓之後的 session 能接手 agent 中途留下的 card。
+多個 agent 可以同時工作，各自持有自己的 card；認領也讓之後的 session 能接手 agent 中途留下的 card。
 
 ## 運作方式
 
@@ -96,9 +96,10 @@ Agent **認領**一張 card 來持有它。認領不會改變 card 的狀態：c
   MCP 則讓它能直接存取 card。
 - **在 prompt 中把想法變成 card。** 與 agent 討論一個想法，它就會替你建立 card，甚至一整組巢狀 card：
   一個 epic 與底下的 story 和 task，每張都附上 summary 與 acceptance criteria。
-- **專注於一張 card，底下的巢狀 card 也一併完成。** 讓 agent 專注於某個 epic 或 story，它會依優先順序處理底下的每一張 card。
+- **交給 agent 一個目標，它就處理每一張符合的 card。** 一張 card、一個 story 或 epic、一種類型（例如「修正所有 bug」）
+  或一個主題：agent 列出符合的 card，請你確認一次，接著把每一張都處理到底。
 - **每張 card 都在獨立的 sub-agent 中執行。** Skill 將每張 card 交給一個全新、context 乾淨的 sub-agent，
-  讓各張 card 的工作互不干擾。
+  讓各張 card 的工作互不干擾。最多 `agents.parallel` 個 sub-agent（預設 3 個）同時工作，各自在自己的 git worktree 中。
 - **儲存庫以 git URL 註冊。** 任何 host 都可以；每個 card 鍵值所帶的儲存庫 hash 由伺服器產生。
   私有的 GitHub 儲存庫可設定 GitHub access token，以加密方式儲存。
 - **Git 是 `merged` 的唯一事實來源。** Card 通過驗證後，伺服器會檢查預設分支；在 card 進入 `verifying`
@@ -153,12 +154,10 @@ CardOut 以 standalone（單機）模式執行：在你自己的電腦上，資�
 
 ## 接下來
 
-| 功能                     | 說明                                                                           |
-| ------------------------ | ------------------------------------------------------------------------------ |
-| **Service 模式**         | CardOut 作為共用伺服器執行，讓整個團隊與其 agent 共用同一個看板。              |
-| **存取控制**             | 共用同一台伺服器的團隊可以控管誰能檢視與變更哪些內容。目前登入只提供身分。     |
-| **自動執行**（Auto-run） | 交給 agent 一個完整目標，例如「修正所有 bug」，它就會逐一處理所有符合的 card。 |
-| **平行 agent**           | 多個 agent 同時處理不同的 card。                                               |
+| 功能             | 說明                                                                       |
+| ---------------- | -------------------------------------------------------------------------- |
+| **Service 模式** | CardOut 作為共用伺服器執行，讓整個團隊與其 agent 共用同一個看板。          |
+| **存取控制**     | 共用同一台伺服器的團隊可以控管誰能檢視與變更哪些內容。目前登入只提供身分。 |
 
 ## 從原始碼建置
 
@@ -255,7 +254,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `POST /repos`               | 以 git URL 註冊儲存庫：`url`，可選 `name`、`token`。                         |
 | `PATCH /repos/:hash`        | 編輯 `name` 或 `token`（`null` 為移除），或為舊的 repo 補上 `url`。          |
 | `POST /repos/:hash/refresh` | 重新讀取儲存庫：它的預設分支、規則與 merge。                                 |
-| `GET /repos/:hash/cards`    | 依排序列出該 repo 的 card；可用 `?status=`、`?type=` 篩選。                  |
+| `GET /repos/:hash/cards`    | 依排序列出該 repo 的 card；可用 `?status=`、`?type=`、`?q=` 篩選。           |
 | `GET /repos/:hash/counts`   | 依狀態統計該 repo 的 card 數量。                                             |
 | `GET /repos/:hash/rules`    | 回傳該 repo 生效中的規則（從未讀取則為預設值）。                             |
 | `GET /repos/:hash/events`   | 以 server-sent events 串流該 repo 的變更。                                   |
