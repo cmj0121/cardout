@@ -154,6 +154,11 @@ any other host through the `git` binary over `https`, with a minimal fetch and n
 CardOut runs in standalone mode: on your own machine, local and private. It is the quickest way to give your agents
 a backlog. A shared service mode is planned; see [What's next](#whats-next).
 
+To keep it running, [`deploy/`](deploy/README.md) has systemd and launchd examples. On the first stop signal the
+server drains for 5 seconds (`/readyz` answers `503 draining`; a second signal skips it) before it shuts down, and
+`/metrics` serves Prometheus metrics to loopback clients. See [Stopping](docs/modes.md#stopping) and
+[Metrics](docs/modes.md#metrics).
+
 ## What's next
 
 | Capability         | Description                                                                                 |
@@ -232,8 +237,9 @@ docker compose up -d   # public mode on http://localhost:8080, SQLite in a volum
 
 The image runs public mode only: the board, `/api` and `/mcp` stay loopback-only, so a container cannot add
 repositories or cards and starts empty. Use the binary on `127.0.0.1` for the board. Pushing a `v*` tag publishes
-binaries for six platforms and the image `ghcr.io/cmj0121/cardout`. See [Modes](docs/modes.md#docker) for
-`docker run`, the port rule, the `pg` profile, `--demo`, CI and releases.
+binaries for six platforms and the image `ghcr.io/cmj0121/cardout`. Stop a `docker run` container with
+`docker stop -t 15` so the drain and shutdown finish. See [Modes](docs/modes.md#docker) for `docker run`, the port
+rule, the `pg` profile, `--demo`, CI and releases.
 
 ### Card API
 

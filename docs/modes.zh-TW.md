@@ -238,9 +238,48 @@ goose -dir internal/store/migrations/postgres postgres "$CARDOUT_DB_DSN" down-to
 | `/healthz` | 行程仍在服務時回應 `200 {"status":"ok"}`。從不存取資料庫。                 |
 | `/readyz`  | 資料庫在 2 秒內回應時為 `200 {"status":"ready","checks":{"db":"ok"}}`。    |
 |            | 未回應或版本不同時為 `503 {"status":"not_ready","checks":{"db":"fail"}}`。 |
+|            | 伺服器開始[停止](#停止)後為 `503 {"status":"draining"}`。                  |
 
 `/readyz` 失敗的原因會以 warn 等級寫入伺服器日誌，從不放在回應中。伺服器大約每秒最多檢查一次資料庫：
 同時到達的 probe 共用一次檢查，結果（無論就緒與否）會沿用約一秒，因此大量 probe 無法耗盡資料庫連線。
+
+## 停止
+
+第一個 `SIGINT` 或 `SIGTERM` 會開始為期 5 秒的 drain，讓輪詢 `/readyz` 的 load balancer 能在伺服器離開前先將它移出輪替：
+
+- `/readyz` 立即回應 `503 {"status":"draining"}`；`/healthz` 維持 `200`。
+- 其他請求照常服務，但新的事件串流與 `GET /mcp` 串流會以 `503` 拒絕。
+- Merge check 停止。在 drain 期間匯入的儲存庫會錯過它的第一次背景讀取。
+
+5 秒後，或收到第二個訊號時立即，開啟中的事件串流與 `GET /mcp` 串流會被取消；HTTP 伺服器關閉時，
+執行中的請求（包括 MCP 工具呼叫）最多有 5 秒可以完成，接著關閉資料庫。
+強制終止前請預留 15 秒：`compose.yaml` 設定了 `stop_grace_period: 15s`；直接使用 `docker run` 時，
+請加上 `--stop-timeout 15` 或使用 `docker stop -t 15`，因為 Docker 預設的 10 秒恰好等於 drain 加上關閉的時間。
+Drain 只在輪詢 `/readyz` 的 load balancer 後方才有幫助；映像檔每 30 秒一次的 `HEALTHCHECK` 不會察覺到它。
+在終端機中，Ctrl-C 會等完 drain；按兩次即可跳過。
+
+## Metrics
+
+`/metrics` 以文字格式向 `GET` 與 `HEAD` 提供 [Prometheus](https://prometheus.io) metrics。它一律啟用，且只回應
+loopback 用戶端；其他電腦會得到 `404`，公開模式下也是如此。同一台電腦上的 scraper 必須送出伺服器 port 上的
+`127.0.0.1`、`localhost` 或 `[::1]` 作為 `Host`，以 `127.0.0.1:8080` 為 target 即符合。
+
+| Metric                                  | 衡量內容                                                             |
+| --------------------------------------- | -------------------------------------------------------------------- |
+| `go_*`、`process_*`                     | Go runtime 與行程。                                                  |
+| `cardout_build_info`                    | 一律為 `1`；label `version` 與 `commit` 標示建置版本。               |
+| `cardout_http_requests_total`           | 已服務的請求，依 `method`、`route`（route template）與 `code` 分類。 |
+| `cardout_http_request_duration_seconds` | 依 `method` 與 `route` 的延遲；不含事件串流與 `GET /mcp`。           |
+| `cardout_sse_streams`                   | 開啟中的事件串流。                                                   |
+| `cardout_merge_checks_total`            | 儲存庫讀取與 merge check，依 `result`：`ok`、`unreadable`、`error`。 |
+| `cardout_draining`                      | 伺服器開始[停止](#停止)後為 `1`，否則為 `0`。                        |
+
+被 loopback 或 `Host` 檢查拒絕的請求不會計入，`/metrics` 本身也不計入。
+
+## 以服務執行
+
+[`deploy/`](../deploy/README.md) 提供 Linux 的 systemd unit 與 macOS 的 launchd LaunchAgent，在 `127.0.0.1:8080`
+上執行 `cardout serve`、失敗時自動重啟，並預留 15 秒停止時間。安裝、升級與移除步驟請見該目錄的 README。
 
 ## Docker
 
@@ -252,7 +291,7 @@ goose -dir internal/store/migrations/postgres postgres "$CARDOUT_DB_DSN" down-to
 
 ```sh
 docker build -t cardout:dev .
-docker run -p 8080:8080 -v cardout-data:/data cardout:dev \
+docker run --stop-timeout 15 -p 8080:8080 -v cardout-data:/data cardout:dev \
   serve --listen 0.0.0.0:8080 --public-url http://localhost:8080
 ```
 
@@ -267,6 +306,8 @@ docker run -p 8080:8080 -v cardout-data:/data cardout:dev \
 - **`--demo` 只是 smoke test。** 它會在空的資料庫中填入示範儲存庫與 card，但沒有一個是公開的，
   因此 sitemap 是空的，每個 `/r/<hash>` 都回應 `404`。它們的 remote 位於 `example.invalid`，
   所以 merge loop 會為每個儲存庫記錄 fetch 錯誤；這是預期中的行為。
+- **`/metrics` 留在容器內。** 來自 host 的請求經由 Docker 的 NAT 而非 loopback 進入容器，因此會得到 `404`。
+  請以 `docker exec` 在容器內讀取 metrics，例如 `docker compose exec cardout wget -qO- http://127.0.0.1:8080/metrics`。
 - **沒有 GitHub 登入，也不需要 secret。** [登入](#github-登入)只限 loopback，無法從容器外使用，
   因此 compose 不會傳入 `CARDOUT_GITHUB_*` 變數。
   公開模式不儲存任何 token，因此 `CARDOUT_SECRET` 為選填。
