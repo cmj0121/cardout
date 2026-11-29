@@ -2,13 +2,18 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 
 	"github.com/alecthomas/kong"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/joho/godotenv"
 	"github.com/rs/zerolog"
 
@@ -23,12 +28,11 @@ import (
 type CLI struct {
 	Version kong.VersionFlag `help:"Print version information and exit."`
 	Verbose int              `short:"v" type:"counter" help:"Increase log verbosity (-v for debug)."`
-	Serve   ServeCmd         `cmd:"" help:"Run the CardOut web server (loopback only unless --public-url is set). The master secret that encrypts stored GitHub tokens (at least 32 bytes, e.g. openssl rand -hex 32) is read from the CARDOUT_SECRET environment variable or .env only; without it no token can be stored."`
+	Serve   ServeCmd         `cmd:"" help:"Run the CardOut web server (loopback only unless --public-url is set). The master secret that encrypts stored GitHub tokens (at least 32 bytes, e.g. openssl rand -hex 32) is read from the CARDOUT_SECRET environment variable or .env only; without it no token can be stored. The database is chosen by CARDOUT_DB_DRIVER (sqlite, the default, or postgres) and CARDOUT_DB_DSN (the SQLite file, default cardout.db; required for postgres, e.g. postgres://user:pass@host:5432/cardout), read from the environment or .env only."`
 }
 
 type ServeCmd struct {
 	Listen    string `default:"127.0.0.1:8080" help:"Address to listen on; must be loopback unless --public-url is set."`
-	DB        string `name:"db" default:"cardout.db" help:"SQLite database file (created and migrated on start)."`
 	PublicURL string `name:"public-url" help:"Public origin for robots.txt, sitemaps and canonical links (e.g. https://cards.example.com); allows a non-loopback --listen where remote clients (and any request for that host) reach only robots.txt, sitemaps and /r/<hash>. No TLS built in; a proxy in front must set Host to the public host, should reject other Hosts and must add a forwarding header such as X-Forwarded-For (requests carrying one are limited to the same paths)."`
 	Demo      bool   `help:"Seed demo repositories and cards when the database is empty."`
 	DataDir   string `name:"data-dir" default:"cardout-data" help:"Directory for server data such as the git caches of non-GitHub repositories (created 0700)."`
@@ -56,20 +60,15 @@ func (c *ServeCmd) Run(logger zerolog.Logger) error {
 	opts = append(opts, server.WithReader(gitsrc.New(c.DataDir, nil, logger)))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	st, err := store.OpenSQLite(ctx, c.DB, store.WithSecret(box))
+	cfg, err := dbConfig()
+	if err != nil {
+		return err
+	}
+	st, err := openDB(ctx, cfg, box, logger)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	abs, err := filepath.Abs(c.DB)
-	if err != nil {
-		return err
-	}
-	schema, err := st.SchemaVersion(ctx)
-	if err != nil {
-		return err
-	}
-	logger.Info().Str("db", abs).Int64("schema", schema).Bool("tokens", box != nil).Msg("database ready")
 	if err := upgradeWarnings(ctx, st, logger, box != nil); err != nil {
 		return err
 	}
@@ -90,6 +89,75 @@ func (c *ServeCmd) Run(logger zerolog.Logger) error {
 // secretEnv names the master secret; it is read from the environment (or .env) only, never a
 // flag, so it does not show in the process list.
 const secretEnv = "CARDOUT_SECRET"
+
+// dbDriverEnv and dbDSNEnv choose the database; like the secret they are environment-only, so
+// a DSN password does not show in the process list.
+const (
+	dbDriverEnv = "CARDOUT_DB_DRIVER"
+	dbDSNEnv    = "CARDOUT_DB_DSN"
+)
+
+// dbConfig reads the database settings from the environment and removes the DSN from it.
+func dbConfig() (store.Config, error) {
+	cfg := store.Config{Driver: os.Getenv(dbDriverEnv), DSN: os.Getenv(dbDSNEnv)}
+	if err := os.Unsetenv(dbDSNEnv); err != nil {
+		return store.Config{}, err
+	}
+	switch cfg.Driver {
+	case "", "sqlite":
+		cfg.Driver = "sqlite"
+		if cfg.DSN == "" {
+			cfg.DSN = "cardout.db"
+		}
+	case "postgres":
+		if cfg.DSN == "" {
+			return store.Config{}, errors.New(dbDSNEnv + " is required when " + dbDriverEnv + "=postgres")
+		}
+		if _, err := pgconn.ParseConfig(cfg.DSN); err != nil {
+			return store.Config{}, errors.New(dbDSNEnv + " is not a valid PostgreSQL DSN") // pgx's error may quote the password
+		}
+	default:
+		return store.Config{}, fmt.Errorf("%s=%q is not supported; use sqlite or postgres", dbDriverEnv, cfg.Driver)
+	}
+	return cfg, nil
+}
+
+// openDB opens and migrates the database cfg names and logs where it is, with any password redacted.
+func openDB(ctx context.Context, cfg store.Config, box *secret.Box, logger zerolog.Logger) (*store.SQL, error) {
+	where := redactDSN(cfg.DSN)
+	if cfg.Driver == "sqlite" {
+		abs, err := filepath.Abs(cfg.DSN)
+		if err != nil {
+			return nil, err
+		}
+		where = abs
+	}
+	st, err := store.Open(ctx, cfg, store.WithSecret(box))
+	if err != nil {
+		return nil, fmt.Errorf("open %s database %s: %w", cfg.Driver, where, err)
+	}
+	schema, err := st.SchemaVersion(ctx)
+	if err != nil {
+		st.Close()
+		return nil, err
+	}
+	logger.Info().Str("driver", cfg.Driver).Str("db", where).Int64("schema", schema).Bool("tokens", box != nil).Msg("database ready")
+	return st, nil
+}
+
+// redactDSN renders a PostgreSQL DSN (URL or keyword/value) as a URL with the password replaced
+// by xxxxx; a DSN that does not parse is not shown at all.
+func redactDSN(dsn string) string {
+	c, err := pgconn.ParseConfig(dsn)
+	if err != nil {
+		return "(unparseable DSN)"
+	}
+	user := c.User
+	if c.Password != "" {
+		user += ":xxxxx"
+	}
+	return fmt.Sprintf("postgres://%s@%s/%s", user, net.JoinHostPort(c.Host, fmt.Sprint(c.Port)), c.Database)
+}
 
 // upgradeWarnings logs what an upgrade left for the operator: legacy repositories (no URL)
 // with open cards, which the server-side merge check cannot read, and stored tokens that
@@ -141,12 +209,14 @@ func serve(ctx context.Context, listen string, st store.Store, logger zerolog.Lo
 func main() {
 	_ = godotenv.Load()
 	var cli CLI
-	ctx := kong.Parse(&cli,
+	parser := kong.Must(&cli,
 		kong.Name("cardout"),
 		kong.Description("CardOut command-line tool."),
 		kong.Vars{"version": "cardout " + version.String()},
 		kong.UsageOnError(),
 	)
+	ctx, err := parser.Parse(os.Args[1:])
+	parser.FatalIfErrorf(dbFlagHint(err))
 
 	level := zerolog.InfoLevel
 	if cli.Verbose > 0 {
@@ -160,6 +230,14 @@ func main() {
 
 	ctx.Bind(logger)
 	ctx.FatalIfErrorf(ctx.Run())
+}
+
+// dbFlagHint points a removed --db flag at the variable that replaced it.
+func dbFlagHint(err error) error {
+	if err != nil && (err.Error() == "unknown flag --db" || strings.HasPrefix(err.Error(), "unknown flag --db,")) {
+		return fmt.Errorf("%w (the database is now set with %s and %s, in the environment or .env)", err, dbDSNEnv, dbDriverEnv)
+	}
+	return err
 }
 
 func isTTY(f *os.File) bool {
