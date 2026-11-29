@@ -27,7 +27,9 @@ func TestServeStartupErrorStopsMergeCheck(t *testing.T) {
 	}
 	defer st.Close()
 	done := make(chan error, 1)
-	go func() { done <- serve(context.Background(), "not-an-address", st, zerolog.Nop()) }()
+	go func() {
+		done <- serve(watchSignals(signals(t), zerolog.Nop()), "not-an-address", st, zerolog.Nop())
+	}()
 	select {
 	case err := <-done:
 		if err == nil {

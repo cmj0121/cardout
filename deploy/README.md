@@ -1,0 +1,152 @@
+# Running CardOut as a service
+
+English | [繁體中文](README.zh-TW.md)
+
+Two examples run `cardout serve` in local mode (loopback only, `127.0.0.1:8080`) and restart it when it fails:
+
+- [`systemd/cardout.service`](systemd/cardout.service) — a Linux system service under its own `cardout` user.
+- [`launchd/com.cardout.server.plist`](launchd/com.cardout.server.plist) — a macOS LaunchAgent for your user.
+
+Both read settings from the environment, never flags, so the secret stays out of the process list:
+`CARDOUT_SECRET` (at least 32 bytes, e.g. `openssl rand -hex 32`), `CARDOUT_DB_DRIVER` (`sqlite`, the default,
+or `postgres`), `CARDOUT_DB_DSN` (default `cardout.db`) and the optional `CARDOUT_GITHUB_*` sign-in settings. A
+relative `CARDOUT_DB_DSN` and `--data-dir` resolve against the service's working directory.
+
+## Stopping takes up to 10 seconds
+
+On SIGTERM cardout first drains for 5s (`/readyz` answers 503 `draining`, new event streams are refused,
+other requests are still served), then shuts down gracefully for up to 5s. A second signal skips the rest of
+the drain. Both examples allow 15s before a hard kill (`TimeoutStopSec=15`, `ExitTimeOut 15`), and
+`compose.yaml` sets `stop_grace_period: 15s`. With plain `docker run`, pass `--stop-timeout 15` (or
+`docker stop -t 15`): Docker's default 10s equals drain plus shutdown and leaves no margin. The drain only helps
+behind a load balancer that polls `/readyz`.
+
+## systemd (Linux)
+
+### Install (systemd)
+
+```sh
+sudo install -m 0755 cardout /usr/local/bin/cardout
+sudo useradd --system --home-dir /var/lib/cardout --no-create-home --shell /usr/sbin/nologin cardout
+sudo install -d -m 0750 /etc/cardout
+sudo install -m 0600 /dev/null /etc/cardout/cardout.env
+echo "CARDOUT_SECRET=$(openssl rand -hex 32)" | sudo tee /etc/cardout/cardout.env >/dev/null
+sudo install -m 0644 deploy/systemd/cardout.service /etc/systemd/system/cardout.service
+```
+
+`/etc/cardout/cardout.env` is read by systemd as root before it drops to `cardout`, so it can stay `root:root`
+mode 0600. Add `CARDOUT_DB_DRIVER=postgres` and `CARDOUT_DB_DSN=postgres://...` there for PostgreSQL.
+`StateDirectory=cardout` creates `/var/lib/cardout` (owner `cardout`, mode 0700); it is the working directory
+and the only writable path, holding `cardout.db` and `cardout-data/`.
+
+### Enable (systemd)
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now cardout
+systemctl status cardout
+curl -s http://127.0.0.1:8080/readyz
+```
+
+### Logs (systemd)
+
+```sh
+journalctl -u cardout -f
+```
+
+### Upgrade (systemd)
+
+```sh
+sudo install -m 0755 cardout /usr/local/bin/cardout
+sudo systemctl restart cardout
+```
+
+Migrations run at start-up. After editing the unit, run `sudo systemctl daemon-reload` before restarting.
+
+### Uninstall (systemd)
+
+```sh
+sudo systemctl disable --now cardout
+sudo rm /etc/systemd/system/cardout.service /usr/local/bin/cardout
+sudo systemctl daemon-reload
+# Data and settings, only if you no longer need them:
+sudo rm -r /var/lib/cardout /etc/cardout
+sudo userdel cardout
+```
+
+### Hardening notes
+
+The unit runs with no capabilities, a read-only file system outside `/var/lib/cardout`, private `/tmp` and
+`/dev`, IPv4/IPv6/Unix sockets only and the `@system-service` system-call set. `ProtectHome=yes` hides
+`/home`, `/root` and `/run/user`; cardout fetches git repositories over https only and its `HOME` is
+`/var/lib/cardout`, so it needs nothing there. Drop that line if your setup does (for example ssh git URLs
+with keys under a user's `~/.ssh`). Check the result with `systemd-analyze security cardout`.
+
+To serve in public mode instead, change `ExecStart` to `--listen 0.0.0.0:8080 --public-url https://...`
+(see [public mode](../docs/modes.md#public-mode)).
+
+## launchd (macOS)
+
+### Install (launchd)
+
+launchd does not expand `~` or `$HOME`, so the plist uses placeholders. Replace `/Users/USERNAME` with your
+home directory and `/opt/homebrew/bin/cardout` with the absolute path of your binary (`command -v cardout`):
+
+```sh
+mkdir -p ~/Library/LaunchAgents
+install -d -m 0700 ~/Library/Logs/cardout
+install -d -m 0700 ~/Library/Application\ Support/cardout
+bin=$(command -v cardout) || echo "cardout is not on PATH; set bin=/absolute/path/to/cardout" >&2
+sed -e "s|/Users/USERNAME|$HOME|g" -e "s|/opt/homebrew/bin/cardout|${bin:?}|" \
+  deploy/launchd/com.cardout.server.plist > ~/Library/LaunchAgents/com.cardout.server.plist
+plutil -lint ~/Library/LaunchAgents/com.cardout.server.plist
+```
+
+Put the secret in a `.env` in the working directory; cardout loads `.env` from its current directory at start-up
+and never overrides a variable that is already set:
+
+```sh
+cd ~/Library/Application\ Support/cardout
+install -m 0600 /dev/null .env
+echo "CARDOUT_SECRET=$(openssl rand -hex 32)" > .env
+```
+
+The plist sets `PATH` to `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin` so cardout finds `git`; `/usr/bin/git`
+is the Xcode shim and needs the Command Line Tools installed. `Umask` 63 (octal `077`) keeps the log and the
+files cardout creates private to your user; the request log can contain repository hashes in paths.
+
+### Enable (launchd)
+
+```sh
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.cardout.server.plist
+launchctl print gui/$(id -u)/com.cardout.server | head -20
+curl -s http://127.0.0.1:8080/readyz
+```
+
+`RunAtLoad` starts it at login; `KeepAlive` with `SuccessfulExit` false restarts it only when it exits with an
+error.
+
+### Logs (launchd)
+
+```sh
+tail -f ~/Library/Logs/cardout/cardout.log
+```
+
+### Upgrade (launchd)
+
+Replace the binary, then restart the agent:
+
+```sh
+launchctl kickstart -k gui/$(id -u)/com.cardout.server
+```
+
+After editing the plist, `bootout` and `bootstrap` it again.
+
+### Uninstall (launchd)
+
+```sh
+launchctl bootout gui/$(id -u)/com.cardout.server
+rm ~/Library/LaunchAgents/com.cardout.server.plist
+# Data, settings and logs, only if you no longer need them:
+rm -r ~/Library/Application\ Support/cardout ~/Library/Logs/cardout
+```

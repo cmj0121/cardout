@@ -261,10 +261,52 @@ reachable from other machines in [public mode](#public-mode).
 | `/healthz` | `200 {"status":"ok"}` while the process serves. It never touches the database.                |
 | `/readyz`  | `200 {"status":"ready","checks":{"db":"ok"}}` when the database answers within 2 seconds.     |
 |            | `503 {"status":"not_ready","checks":{"db":"fail"}}` when it does not, or its version differs. |
+|            | `503 {"status":"draining"}` once the server has begun [stopping](#stopping).                  |
 
 Why `/readyz` failed is logged as a warning on the server and never sent in the response. The server checks the
 database at most about once a second: probes arriving together share one check, and a result, ready or not, is
 reused for about a second, so a flood of probes cannot exhaust its database connections.
+
+## Stopping
+
+The first `SIGINT` or `SIGTERM` starts a 5-second drain, so a load balancer polling `/readyz` can take the server
+out of rotation before it goes away:
+
+- `/readyz` answers `503 {"status":"draining"}` at once; `/healthz` stays `200`.
+- Other requests are still served, but new event streams and `GET /mcp` streams are refused with `503`.
+- The merge check stops. A repository imported during the drain misses its first background read.
+
+After 5 seconds, or at once on a second signal, open event and `GET /mcp` streams are cancelled, running requests,
+MCP tool calls included, get up to 5 seconds to finish while the HTTP server shuts down, and the database closes.
+Allow 15 seconds before a hard kill:
+`compose.yaml` sets `stop_grace_period: 15s`, and with plain `docker run` pass `--stop-timeout 15` or use
+`docker stop -t 15`, since Docker's default 10 seconds equals drain plus shutdown. The drain helps only behind a
+load balancer that polls `/readyz`; the image's 30-second `HEALTHCHECK` will not notice it. In a terminal, Ctrl-C
+waits out the drain; press it twice to skip it.
+
+## Metrics
+
+`/metrics` serves [Prometheus](https://prometheus.io) metrics in the text format to `GET` and `HEAD`. It is always
+on and answers loopback clients only; other machines get `404`, in public mode too. A scraper on the same machine
+must send a `Host` of `127.0.0.1`, `localhost` or `[::1]` at the server's port, as a `127.0.0.1:8080` target does.
+
+| Metric                                  | What it measures                                                        |
+| --------------------------------------- | ----------------------------------------------------------------------- |
+| `go_*`, `process_*`                     | The Go runtime and the process.                                         |
+| `cardout_build_info`                    | Always `1`; labels `version` and `commit` name the build.               |
+| `cardout_http_requests_total`           | Requests served, by `method`, `route` (route template) and `code`.      |
+| `cardout_http_request_duration_seconds` | Latency by `method` and `route`; excludes event streams and `GET /mcp`. |
+| `cardout_sse_streams`                   | Open event streams.                                                     |
+| `cardout_merge_checks_total`            | Repo reads and merge checks by `result`: `ok`, `unreadable`, `error`.   |
+| `cardout_draining`                      | `1` once the server has begun [stopping](#stopping), else `0`.          |
+
+Requests refused by the loopback or `Host` checks are not counted, and neither is `/metrics` itself.
+
+## Running as a service
+
+[`deploy/`](../deploy/README.md) has a systemd unit for Linux and a launchd LaunchAgent for macOS that run
+`cardout serve` on `127.0.0.1:8080`, restart it when it fails and allow the 15-second stop. Its README has the
+install, upgrade and uninstall steps.
 
 ## Docker
 
@@ -277,7 +319,7 @@ Build and run it:
 
 ```sh
 docker build -t cardout:dev .
-docker run -p 8080:8080 -v cardout-data:/data cardout:dev \
+docker run --stop-timeout 15 -p 8080:8080 -v cardout-data:/data cardout:dev \
   serve --listen 0.0.0.0:8080 --public-url http://localhost:8080
 ```
 
@@ -294,6 +336,9 @@ non-GitHub hosts. A bind mount in place of the volume must be writable by that u
 - **`--demo` is a smoke test only.** It seeds demo repositories and cards into an empty database, but none of them
   is public, so the sitemaps are empty and every `/r/<hash>` answers `404`. Their remotes are on `example.invalid`,
   so the merge loop logs a fetch error for each of them; that is expected.
+- **`/metrics` stays inside.** Requests from the host reach the container through Docker's NAT, not loopback, so
+  they get `404`. Read the metrics from inside the container with `docker exec`, for example
+  `docker compose exec cardout wget -qO- http://127.0.0.1:8080/metrics`.
 - **No GitHub sign-in, no secret needed.** [Sign-in](#github-sign-in) is loopback-only and cannot be reached from
   outside the container, so compose does not pass the `CARDOUT_GITHUB_*` variables. Public mode stores no token,
   so `CARDOUT_SECRET` is optional.

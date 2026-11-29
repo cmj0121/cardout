@@ -73,6 +73,13 @@ func deliver(ch chan Change, c Change, repo string) bool {
 	return false
 }
 
+// Streams returns the number of open subscriptions.
+func (b *Broker) Streams() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.total
+}
+
 // Subscribe returns the Changes of repo and a function that ends the
 // subscription and closes the channel; it may be called more than once.
 // ok is false, with no subscription made, when maxStreams or maxRepoStreams
@@ -107,8 +114,12 @@ func (b *Broker) Subscribe(repo string) (_ <-chan Change, cancel func(), ok bool
 }
 
 // events streams a repo's Changes as Server-Sent Events until the client goes
-// away or the server begins shutting down.
+// away or the server begins shutting down; no stream starts once the drain has begun.
 func (a *api) events(c *gin.Context) {
+	if a.drain.Draining() {
+		refuseDraining(c)
+		return
+	}
 	ctx := c.Request.Context()
 	hash := c.Param("hash")
 	if _, err := findRepo(ctx, a.st, hash); err != nil {

@@ -24,10 +24,11 @@ type api struct {
 	broker *Broker
 	mc     *MergeChecker
 	logger zerolog.Logger
+	drain  *Drain
 }
 
-func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker, mc *MergeChecker, au *auth, gh gitsrc.GitHubAPI) {
-	a := &api{st: st, broker: b, mc: mc, logger: logger}
+func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker, mc *MergeChecker, au *auth, gh gitsrc.GitHubAPI, d *Drain) {
+	a := &api{st: st, broker: b, mc: mc, logger: logger, drain: d}
 	p := &picker{au: au, gh: gh, st: st, mc: mc, logger: logger}
 	v1 := r.Group("/api/v1", au.gate)
 	v1.GET("/github/repos", p.list)
