@@ -151,20 +151,35 @@ any other host through the `git` binary over `https`, with a minimal fetch and n
 
 ## Modes
 
-CardOut runs in standalone mode: on your own machine, local and private. It is the quickest way to give your agents
-a backlog. A shared service mode is planned; see [What's next](#whats-next).
+CardOut runs in standalone mode by default: on your own machine, local and private. It is the quickest way to give
+your agents a backlog.
 
-To keep it running, [`deploy/`](deploy/README.md) has systemd and launchd examples. On the first stop signal the
-server drains for 5 seconds (`/readyz` answers `503 draining`; a second signal skips it) before it shuts down, and
-`/metrics` serves Prometheus metrics to loopback clients. See [Stopping](docs/modes.md#stopping) and
+Service mode puts CardOut on a server for its one owner. The board, the API and the agent tools answer any machine
+that sends the bearer token `CARDOUT_TOKEN` or holds a GitHub sign-in of the account that has the owner's email,
+`CARDOUT_OWNER`, verified; the probes, the
+search-engine pages and sign-in stay open, and everything else answers `401` or `404`, loopback included:
+
+```sh
+echo "CARDOUT_TOKEN=$(openssl rand -hex 32)" >> .env
+cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.example.com \
+  --trusted-proxy 127.0.0.1/32   # behind a TLS proxy on the same host
+```
+
+See [Service mode](docs/modes.md#service-mode) for the settings, the TLS proxy, sign-in and what stays unsupported.
+A service mode shared by a team is next; see [What's next](#whats-next).
+
+To keep it running, [`deploy/`](deploy/README.md) has systemd and launchd examples, service mode included. On the
+first stop signal the server drains for 5 seconds (`/readyz` answers `503 draining`; a second signal skips it) before
+it shuts down, and `/metrics` serves Prometheus metrics to loopback clients, or to the bearer token in service mode.
+See [Stopping](docs/modes.md#stopping) and
 [Metrics](docs/modes.md#metrics).
 
 ## What's next
 
-| Capability         | Description                                                                                 |
-| ------------------ | ------------------------------------------------------------------------------------------- |
-| **Service mode**   | CardOut runs as a shared server, so a whole team and its agents work from one board.        |
-| **Access control** | Teams sharing one server control who sees and changes what. Today sign-in is identity only. |
+| Capability            | Description                                                                               |
+| --------------------- | ----------------------------------------------------------------------------------------- |
+| **Team service mode** | Service mode for a whole team, not one owner, so the team and its agents share a board.   |
+| **Access control**    | Teams sharing one server control who sees and changes what; today one owner holds it all. |
 
 ## Build from source
 
@@ -179,6 +194,7 @@ bin/cardout serve       # serves http://127.0.0.1:8080 (loopback only), cards in
 bin/cardout serve --demo   # seeds demo repositories and cards when the database is empty
 bin/cardout serve --listen 127.0.0.1:9000   # any loopback address; others need --public-url
 bin/cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com   # public mode, see below
+bin/cardout serve --mode service --public-url https://cards.example.com   # service mode, needs CARDOUT_TOKEN
 bin/cardout serve --data-dir /var/lib/cardout   # git caches for non-GitHub repositories (default ./cardout-data)
 ```
 
@@ -202,9 +218,11 @@ CARDOUT_GITHUB_CLIENT_SECRET=<the app's client secret>
 # CARDOUT_GITHUB_CALLBACK_URL=http://localhost:8080/auth/github/callback   # optional, http:// on a loopback host
 ```
 
-Sign-in is identity, not access control: reads, scripts that send no `Origin` header and the agent tools stay open
-to the local machine. See [Modes](docs/modes.md#github-sign-in) for the app, the `repo` scope and how to forget
-or revoke the token.
+Outside service mode, sign-in is identity, not access control: reads, scripts that send no `Origin` header and the
+agent tools stay open to the local machine, and a `--listen` that is not loopback skips sign-in with a warning. In
+service mode it lets in only the GitHub account with the email `CARDOUT_OWNER` verified, and the callback is on the
+public URL. Sign-in asks for the `repo`, `read:user` and `user:email` scopes. See
+[Modes](docs/modes.md#github-sign-in) for the app, the `repo` scope and how to forget or revoke the token.
 
 `--public-url` turns on public mode: the server may listen on any address, but other machines reach only
 `/healthz`, `/readyz`, `/robots.txt`, `/sitemap.xml`, `/sitemap.txt` and `/r/<HASH>`, the entry pages of
@@ -233,13 +251,15 @@ A plain `go build` skips the version injection and reports `dev (unknown)`.
 
 ```sh
 docker compose up -d   # public mode on http://localhost:8080, SQLite in a volume
+docker compose up -d   # service mode, with CARDOUT_MODE=service and CARDOUT_TOKEN in .env
 ```
 
-The image runs public mode only: the board, `/api` and `/mcp` stay loopback-only, so a container cannot add
-repositories or cards and starts empty. Use the binary on `127.0.0.1` for the board. Pushing a `v*` tag publishes
+The image runs public mode by default: the board, `/api` and `/mcp` stay loopback-only, so a container cannot add
+repositories or cards and starts empty. `CARDOUT_MODE=service` opens them to the owner: the API and MCP need only
+`CARDOUT_TOKEN`, the board needs GitHub sign-in too. Pushing a `v*` tag publishes
 binaries for six platforms and the image `ghcr.io/cmj0121/cardout`. Stop a `docker run` container with
 `docker stop -t 15` so the drain and shutdown finish. See [Modes](docs/modes.md#docker) for `docker run`, the port
-rule, the `pg` profile, `--demo`, CI and releases.
+rule, service mode in compose, the `pg` profile, `--demo`, CI and releases.
 
 ### Card API
 
@@ -318,11 +338,12 @@ seconds. The server holds at most 64 streams, 16 per repo; past that it answers 
 
 With GitHub sign-in on, a write that carries an `Origin` header, as the board's do, needs a sign-in and is recorded
 as the signed-in GitHub login. Every other request, such as `curl` without `Origin`, is recorded as the human
-`local`. `/github/*` needs a sign-in, and answers `not_found` while sign-in is off. Unknown body fields are
+`local`. In service mode every request needs the bearer token or the owner's session, and every write is recorded
+as the owner. `/github/*` needs a sign-in, and answers `not_found` while sign-in is off. Unknown body fields are
 rejected. Errors come back as `{"error":{"code":"…","message":"…"}}` with `code` one of `invalid` or `cross_repo`
-(400), `unauthorized` (401, sign in with GitHub), `not_found` (404), `forbidden` or `conflict` (409), or
-`unavailable` (502) when the repository could not be reached for a reason that may pass, such as a network failure,
-a rate limit or a timeout.
+(400), `unauthorized` (401, sign in with GitHub, or send the bearer token in service mode), `not_found` (404),
+`forbidden` or `conflict` (409), or `unavailable` (502) when the repository could not be reached for a reason that
+may pass, such as a network failure, a rate limit or a timeout.
 
 ### Install for agents
 
@@ -339,7 +360,8 @@ Read http://127.0.0.1:8080/skill/ and install CardOut.
 
 `<origin>/skill/` is an install index: the agent fetches the skill files from it into `~/.claude/skills/cardout/`
 with one `curl` command, which you approve once, and after a restart of Claude Code it has the `cardout` skill and
-the `mcp__cardout__*` tools. Replace `127.0.0.1:8080` with your `--listen` address. See [MCP](docs/mcp.md) for the
+the `mcp__cardout__*` tools. Replace `127.0.0.1:8080` with your `--listen` address. In service mode, use the public
+URL and add `--header "Authorization: Bearer $CARDOUT_TOKEN"` to `claude mcp add`. See [MCP](docs/mcp.md) for the
 endpoint and every tool.
 
 ### Web board
@@ -385,7 +407,7 @@ repository first.
 | [Agents](docs/agents.md)               | How an agent files, picks and works cards.                                  |
 | [Repository rules](docs/repo-rules.md) | The per-repository rules and how they come into force.                      |
 | [MCP](docs/mcp.md)                     | The `/mcp` endpoint, installing for agents, and every tool.                 |
-| [Modes](docs/modes.md)                 | Standalone, public mode, code reads, credentials, sign-in, storage, Docker. |
+| [Modes](docs/modes.md)                 | Standalone, public and service mode, credentials, sign-in, storage, Docker. |
 
 ## DDD (Dream-Driven Development)
 

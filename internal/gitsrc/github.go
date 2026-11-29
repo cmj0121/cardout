@@ -371,6 +371,8 @@ func (g *github) retryAt(h http.Header) time.Time {
 type GitHubAPI interface {
 	// User returns the profile of token's user (GET /user).
 	User(ctx context.Context, token string) (GitHubUser, error)
+	// UserEmails returns the email addresses of token's user (GET /user/emails, scope user:email).
+	UserEmails(ctx context.Context, token string) ([]GitHubEmail, error)
 	// UserRepos returns one page (from 1) of the repositories token's user owns, collaborates on
 	// or reaches through an organization, most recently pushed first, and the next page (0 = none).
 	UserRepos(ctx context.Context, token string, page int) ([]UserRepo, int, error)
@@ -407,6 +409,12 @@ type GitHubUser struct {
 	Login, Name, AvatarURL string
 }
 
+// GitHubEmail is one email address of a GitHub user; Verified is GitHub's own verification.
+type GitHubEmail struct {
+	Email    string
+	Verified bool
+}
+
 // NewGitHubAPI returns a GitHubAPI on the API at base ("" for api.github.com) through hc
 // (nil uses a client with a 60 s timeout).
 func NewGitHubAPI(hc *http.Client, base string, logger zerolog.Logger) GitHubAPI {
@@ -436,6 +444,28 @@ func (g *github) User(ctx context.Context, token string) (GitHubUser, error) {
 		return GitHubUser{}, readErr(ReasonUnsupported)
 	}
 	return GitHubUser{Login: u.Login, Name: u.Name, AvatarURL: u.AvatarURL}, nil
+}
+
+func (g *github) UserEmails(ctx context.Context, token string) ([]GitHubEmail, error) {
+	body, _, found, err := g.fetch(ctx, Source{Token: token}, g.api+"/user/emails?per_page=100", "application/vnd.github+json", false)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, readErr(ReasonNotFound)
+	}
+	var list []struct {
+		Email    string `json:"email"`
+		Verified bool   `json:"verified"`
+	}
+	if json.Unmarshal(body, &list) != nil {
+		return nil, readErr(ReasonUnsupported)
+	}
+	out := make([]GitHubEmail, 0, len(list))
+	for _, e := range list {
+		out = append(out, GitHubEmail{Email: e.Email, Verified: e.Verified})
+	}
+	return out, nil
 }
 
 func (g *github) UserRepos(ctx context.Context, token string, page int) ([]UserRepo, int, error) {

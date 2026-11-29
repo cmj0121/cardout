@@ -15,14 +15,19 @@ import (
 const markdownType = "text/markdown; charset=utf-8"
 
 // registerSkill serves the agent install index and the skill files under /skill.
-// The origin is the request Host, which hostGuard has already checked.
-func registerSkill(r *gin.Engine, logger zerolog.Logger) {
+// The origin is serviceOrigin in service mode, whose commands then send the bearer header;
+// otherwise it is the request Host, which hostGuard has already checked.
+func registerSkill(r *gin.Engine, logger zerolog.Logger, serviceOrigin string) {
 	files := skill.Files()
 	r.GET("/skill", func(c *gin.Context) {
 		c.Redirect(http.StatusMovedPermanently, "/skill/")
 	})
 	r.GET("/skill/", func(c *gin.Context) {
-		out, err := skill.Index("http://" + c.Request.Host)
+		origin := serviceOrigin
+		if origin == "" {
+			origin = "http://" + c.Request.Host
+		}
+		out, err := skill.Index(origin, serviceOrigin != "")
 		if err != nil {
 			logger.Error().Err(err).Msg("render skill index")
 			errorJSON(c, http.StatusInternalServerError, "internal", "internal error")

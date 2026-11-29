@@ -469,6 +469,32 @@ func TestGitHubUser(t *testing.T) {
 	wantReason(t, err, ReasonAuth)
 }
 
+func TestGitHubUserEmails(t *testing.T) {
+	g, _ := newTestGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/user/emails" {
+			http.NotFound(w, r)
+			return
+		}
+		switch r.Header.Get("Authorization") {
+		case "Bearer " + testToken:
+			fmt.Fprint(w, `[{"email":"octo@example.com","verified":true,"primary":true},{"email":"old@example.com","verified":false}]`)
+		case "Bearer junk":
+			fmt.Fprint(w, `{"email":"x"}`)
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	})
+	got, err := g.UserEmails(context.Background(), testToken)
+	want := []GitHubEmail{{Email: "octo@example.com", Verified: true}, {Email: "old@example.com"}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("UserEmails = %+v, %v; want %+v", got, err, want)
+	}
+	_, err = g.UserEmails(context.Background(), "junk")
+	wantReason(t, err, ReasonUnsupported)
+	_, err = g.UserEmails(context.Background(), "revoked")
+	wantReason(t, err, ReasonAuth)
+}
+
 func TestGitHubUserRepos(t *testing.T) {
 	var queries []string
 	g, srv := newTestGitHub(t, nil)

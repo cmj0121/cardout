@@ -420,6 +420,10 @@ func (n *notifying) SessionToken(ctx context.Context, cookie string) (string, er
 	return n.st.SessionToken(ctx, cookie)
 }
 
+func (n *notifying) OwnerLogin(ctx context.Context, ownerEmail string) (string, error) {
+	return n.st.OwnerLogin(ctx, ownerEmail)
+}
+
 // SignOut publishes repos after every successful forgetToken call, as it may have unlinked repos.
 func (n *notifying) SignOut(ctx context.Context, cookie string, forgetToken bool) error {
 	err := n.st.SignOut(ctx, cookie, forgetToken)

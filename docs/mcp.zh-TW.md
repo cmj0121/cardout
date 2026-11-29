@@ -31,19 +31,39 @@ Read http://127.0.0.1:8080/skill/ and install CardOut.
 若在其他位址提供服務，例如 `--listen 127.0.0.1:9000`，請換成你自己的連接埠。看板的 **Repo setup**
 會依你開啟看板的位址列出這兩行，可直接複製。
 
+### Service 模式下
+
+在 [service 模式](modes.zh-TW.md#service-模式)下，`/mcp` 與 `/skill/` 回應任何電腦，但只接受帶有 bearer token 的請求。
+請在 agent 的環境中把 `CARDOUT_TOKEN` 設為伺服器的 token，再以公開 URL 加上 header 註冊：
+
+```sh
+claude mcp add --transport http cardout https://cards.example.com/mcp \
+  --header "Authorization: Bearer $CARDOUT_TOKEN"
+```
+
+```text
+Read https://cards.example.com/skill/ with the header "Authorization: Bearer $CARDOUT_TOKEN" and install CardOut.
+```
+
+此時安裝索引會以公開 URL 為 origin，其中的 `curl` 與 `claude mcp add` 指令也會送出同一個 header；索引從不包含 token 本身。
+沒有 header 或 token 錯誤時，`/mcp` 與 `/skill/` 回應 `401 unauthorized` 並帶有 `WWW-Authenticate: Bearer`。
+只以 OAuth 登入的 MCP connector，例如 claude.ai 與 Claude 行動 app 的 connector，無法送出這個 header，因此不支援。
+
 ## 端點
 
-| 屬性         | 值                                                                                          |
-| ------------ | ------------------------------------------------------------------------------------------- |
-| **路徑**     | `/mcp`，與看板及 `/api/v1` 位於同一個位址。                                                 |
-| **傳輸方式** | Streamable HTTP。                                                                           |
-| **監聽**     | 只限 loopback，與 standalone [模式](modes.zh-TW.md)相同。                                   |
-| **防護**     | `Host` 與任何 `Origin` 都必須是監聽位址，或同一連接埠上的 `127.0.0.1`、`localhost`、`::1`。 |
-| **身分**     | 不需登入。每個寫入工具都接受 `agent`，也就是你的 agent 名稱，記錄為操作者。                 |
+| 屬性         | 值                                                                                               |
+| ------------ | ------------------------------------------------------------------------------------------------ |
+| **路徑**     | `/mcp`，與看板及 `/api/v1` 位於同一個位址。                                                      |
+| **傳輸方式** | Streamable HTTP。                                                                                |
+| **監聽**     | 只限 loopback，與 standalone [模式](modes.zh-TW.md)相同；service 模式下為帶有 token 的任何電腦。 |
+| **防護**     | `Host` 與任何 `Origin` 都必須是監聽位址，或同一連接埠上的 `127.0.0.1`、`localhost`、`::1`。      |
+| **身分**     | 不需登入。每個寫入工具都接受 `agent`，也就是你的 agent 名稱，記錄為操作者。                      |
+| **Token**    | 只限 service 模式：每個請求都帶 `Authorization: Bearer <CARDOUT_TOKEN>`，loopback 也一樣。       |
 
 `Host` 或 `Origin` 不符的請求會以 `403 forbidden` 拒絕，因此瀏覽器中的網頁無法存取這些工具。
 在[公開模式](modes.zh-TW.md#公開模式)下也接受 `--public-url` 的 host，
-但 `/mcp` 對不在同一台電腦上、或使用公開 host 的用戶端一律回應 `404`。
+但 `/mcp` 對不在同一台電腦上、或使用公開 host 的用戶端一律回應 `404`。在 service 模式下，任何電腦都可使用公開 host，
+`/mcp` 則改為需要 bearer token。
 
 ## 工具
 

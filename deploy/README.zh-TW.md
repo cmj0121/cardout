@@ -11,7 +11,8 @@
 
 兩者都從環境變數讀取設定，從不使用 flag，因此 secret 不會出現在行程列表中：
 `CARDOUT_SECRET`（至少 32 bytes，例如 `openssl rand -hex 32`）、`CARDOUT_DB_DRIVER`（`sqlite` 為預設值，
-或 `postgres`）、`CARDOUT_DB_DSN`（預設為 `cardout.db`），以及選用的 `CARDOUT_GITHUB_*` 登入設定。
+或 `postgres`）、`CARDOUT_DB_DSN`（預設為 `cardout.db`）、選用的 `CARDOUT_GITHUB_*` 登入設定，
+以及 [service 模式](#service-模式)下的 `CARDOUT_TOKEN` 與 `CARDOUT_OWNER`。
 相對路徑的 `CARDOUT_DB_DSN` 與 `--data-dir` 以服務的工作目錄為基準解析。
 
 ## 停止最多需要 10 秒
@@ -84,7 +85,53 @@ sudo userdel cardout
 `~/.ssh`），請移除那一行。可用 `systemd-analyze security cardout` 檢查結果。
 
 若要改以公開模式服務，請將 `ExecStart` 改為 `--listen 0.0.0.0:8080 --public-url https://...`
-（見[公開模式](../docs/modes.zh-TW.md#公開模式)）。
+（見[公開模式](../docs/modes.zh-TW.md#公開模式)）。GitHub 登入在公開模式下只限本機，因此使用這個 `--listen` 時，
+伺服器會略過登入並記錄一則警告。
+
+## Service 模式
+
+[Service 模式](../docs/modes.zh-TW.md#service-模式)讓唯一的擁有者能從任何電腦使用看板、API 與 agent 工具。
+這份設定以 service 模式在 loopback 上執行 systemd unit，前方是同一台 host 上的 TLS proxy，例如 Caddy 或 nginx
+（見[在 TLS proxy 後方](../docs/modes.zh-TW.md#在-tls-proxy-後方)）。依上述步驟安裝 unit，再把 token，
+以及看板所需的 GitHub 登入設定，加進 `/etc/cardout/cardout.env`：
+
+```sh
+echo "CARDOUT_TOKEN=$(openssl rand -hex 32)" | sudo tee -a /etc/cardout/cardout.env >/dev/null
+sudo tee -a /etc/cardout/cardout.env >/dev/null <<'ENV'
+CARDOUT_OWNER=<你在 GitHub 帳號上已驗證的 email>
+CARDOUT_GITHUB_CLIENT_ID=<app 的 client ID>
+CARDOUT_GITHUB_CLIENT_SECRET=<app 的 client secret>
+ENV
+```
+
+在公開 URL 上以 callback `https://cards.example.com/auth/github/callback` 註冊 OAuth App。
+`CARDOUT_OWNER` 是 email 而不是 login：只有把它列為已驗證 email 的 GitHub 帳號才能登入。
+沒有 GitHub 變數時，API 與 MCP 仍可憑 token 使用，但看板無法登入。
+
+接著以 `sudo systemctl edit cardout` 覆寫 `ExecStart`：
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/usr/local/bin/cardout serve --mode service --listen 127.0.0.1:8080 \
+  --public-url https://cards.example.com --trusted-proxy 127.0.0.1/32 --data-dir cardout-data
+```
+
+空白的 `ExecStart=` 會清除 unit 原本的設定。`--trusted-proxy 127.0.0.1/32` 採信 proxy 送來的
+`X-Forwarded-Proto: https`，讓 cookie 帶有 `Secure`、回應帶有 `Strict-Transport-Security`，並讓登入在 `https`
+origin 上進行；開啟登入時，`https` 的公開 URL 沒有它會讓伺服器在啟動時停止。proxy 在其他電腦上時，
+請改用它的位址範圍，並讓 `--listen` 使用它連得到的位址。`http://` 的公開 URL 除非 host 是 loopback，否則會被拒絕。重新啟動並檢查：
+
+```sh
+sudo systemctl restart cardout
+journalctl -u cardout -n 20   # "service mode configured", with the public URL and the callback
+curl -s http://127.0.0.1:8080/readyz
+sudo sh -c '. /etc/cardout/cardout.env && curl -s -H "Authorization: Bearer $CARDOUT_TOKEN" \
+  http://127.0.0.1:8080/api/v1/repos'
+```
+
+`/readyz` 不需要 token，但 API 需要，從 loopback 存取也一樣。要輪替 token，請修改 `/etc/cardout/cardout.env`
+中的 `CARDOUT_TOKEN` 並重新啟動服務，再更新每個用戶端。
 
 ## launchd（macOS）
 

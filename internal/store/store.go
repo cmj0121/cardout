@@ -146,9 +146,12 @@ type NewRepo struct {
 	TokenLogin *string
 }
 
-// GitHubAccount is a signed-in GitHub user and the OAuth token SignIn seals for it.
+// GitHubAccount is a signed-in GitHub user and the OAuth token SignIn seals for it. OwnerEmail
+// is the verified owner email a service-mode sign-in admitted it under ("" otherwise); it is
+// stored on the new session, not the account.
 type GitHubAccount struct {
 	Login, Name, AvatarURL, Token string
+	OwnerEmail                    string
 }
 
 // Session is a signed-in browser session; it never carries the token.
@@ -157,6 +160,8 @@ type Session struct {
 	Name      string    `json:"name"`
 	AvatarURL string    `json:"avatarUrl"`
 	ExpiresAt time.Time `json:"expiresAt"`
+	// OwnerEmail is the verified owner email the session was admitted under; "" when none.
+	OwnerEmail string `json:"-"`
 }
 
 // RepoPatch edits a repo; a false Set* field is unchanged.
@@ -258,6 +263,8 @@ type Store interface {
 	SignIn(ctx context.Context, a GitHubAccount, ttl time.Duration) (string, error)
 	Session(ctx context.Context, cookie string) (Session, error)     // NotFound when missing or expired
 	SessionToken(ctx context.Context, cookie string) (string, error) // the session account's token; NotFound as Session
+	// OwnerLogin is the login of the newest session admitted under ownerEmail (case-insensitive), "" when none.
+	OwnerLogin(ctx context.Context, ownerEmail string) (string, error)
 	// SignOut ends the session; forgetToken also deletes the account, its sessions and its repo links. Idempotent.
 	SignOut(ctx context.Context, cookie string, forgetToken bool) error
 	// Ready reports whether the database answers and its schema is the one this binary embeds.

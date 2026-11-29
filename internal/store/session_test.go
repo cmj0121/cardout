@@ -204,3 +204,30 @@ func TestSignInWithoutSecret(t *testing.T) {
 	_, err := s.SignIn(context.Background(), GitHubAccount{Login: "octo", Token: "tok"}, time.Hour)
 	wantCode(t, err, Invalid)
 }
+
+func TestSessionOwnerEmail(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openAuth(t)
+	if login, err := s.OwnerLogin(ctx, "owner@example.com"); err != nil || login != "" {
+		t.Fatalf("OwnerLogin before any owner sign-in = %q, %v", login, err)
+	}
+	plain := signIn(t, s, "octo", "tok")
+	if got, err := s.Session(ctx, plain); err != nil || got.OwnerEmail != "" {
+		t.Fatalf("plain session = %+v, %v", got, err)
+	}
+	for _, login := range []string{"octo", "renamed"} {
+		c, err := s.SignIn(ctx, GitHubAccount{Login: login, Name: login, Token: "tok", OwnerEmail: "Owner@Example.com"}, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.Session(ctx, c); err != nil || got.OwnerEmail != "Owner@Example.com" {
+			t.Fatalf("owner session = %+v, %v", got, err)
+		}
+	}
+	if login, err := s.OwnerLogin(ctx, "owner@example.COM"); err != nil || login != "renamed" {
+		t.Fatalf("OwnerLogin = %q, %v; want the newest owner sign-in", login, err)
+	}
+	if login, err := s.OwnerLogin(ctx, ""); err != nil || login != "" {
+		t.Fatalf("OwnerLogin(\"\") = %q, %v", login, err)
+	}
+}

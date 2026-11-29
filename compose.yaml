@@ -1,6 +1,15 @@
-# CardOut in public mode: robots.txt, sitemaps and /r/<hash> only; the board, /api and
-# /mcp stay loopback-only. Map host port 8080 to 8080, or set CARDOUT_PUBLIC_URL to the
+# CardOut in public mode by default: robots.txt, sitemaps and /r/<hash> only; the board, /api
+# and /mcp stay loopback-only. Map host port 8080 to 8080, or set CARDOUT_PUBLIC_URL to the
 # external origin, so the Host header passes the guard.
+#
+# CARDOUT_MODE=service (in .env) opens the board, /api and /mcp at CARDOUT_PUBLIC_URL to the
+# owner: it needs CARDOUT_TOKEN (the bearer for API, MCP and host-side curl, loopback
+# included), and the board needs GitHub sign-in (CARDOUT_SECRET, CARDOUT_GITHUB_CLIENT_ID,
+# CARDOUT_GITHUB_CLIENT_SECRET, and CARDOUT_OWNER: the owner's email, which must be verified
+# on their GitHub account). Without CARDOUT_TOKEN the container refuses to start; an http://
+# CARDOUT_PUBLIC_URL is refused unless its host is loopback (localhost), and an https:// one
+# with sign-in needs CARDOUT_TRUSTED_PROXY (the TLS proxy's range). CARDOUT_TRUSTED_PROXY is
+# read only in service mode; in the default mode GitHub sign-in is skipped with a warning.
 #
 #   docker compose up -d                  # SQLite in the cardout-data volume
 #   docker compose --profile pg up -d     # PostgreSQL; set CARDOUT_DB_DRIVER=postgres
@@ -13,6 +22,8 @@ services:
     build: .
     command:
       - serve
+      - --mode
+      - ${CARDOUT_MODE:-standalone}
       - --listen
       - 0.0.0.0:8080
       - --public-url
@@ -24,6 +35,12 @@ services:
       CARDOUT_SECRET: ${CARDOUT_SECRET:-}
       CARDOUT_DB_DRIVER: ${CARDOUT_DB_DRIVER:-sqlite}
       CARDOUT_DB_DSN: ${CARDOUT_DB_DSN:-/data/cardout.db}
+      CARDOUT_TOKEN: ${CARDOUT_TOKEN:-}
+      CARDOUT_OWNER: ${CARDOUT_OWNER:-}
+      CARDOUT_TRUSTED_PROXY: ${CARDOUT_TRUSTED_PROXY:-}
+      CARDOUT_GITHUB_CLIENT_ID: ${CARDOUT_GITHUB_CLIENT_ID:-}
+      CARDOUT_GITHUB_CLIENT_SECRET: ${CARDOUT_GITHUB_CLIENT_SECRET:-}
+      CARDOUT_GITHUB_CALLBACK_URL: ${CARDOUT_GITHUB_CALLBACK_URL:-}
     volumes:
       - cardout-data:/data
     read_only: true

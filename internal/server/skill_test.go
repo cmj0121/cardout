@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
@@ -28,6 +29,40 @@ func TestSkillIndexUsesRequestHost(t *testing.T) {
 	}
 	if strings.Contains(body, "127.0.0.1") {
 		t.Errorf("index names a host other than the request's:\n%s", body)
+	}
+}
+
+func TestSkillIndexServiceMode(t *testing.T) {
+	e := newSvcEnv(t)
+	req := httptest.NewRequest(http.MethodGet, "/skill/", nil)
+	req.Host = "127.0.0.1:8080"
+	req.Header.Set("Authorization", "Bearer "+svcToken)
+	rec := httptest.NewRecorder()
+	e.h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`curl -fsS --create-dirs -H "Authorization: Bearer $CARDOUT_TOKEN"`,
+		svcPublic + "/skill/cardout/SKILL.md",
+		`claude mcp add --transport http cardout ` + svcPublic + `/mcp --header "Authorization: Bearer $CARDOUT_TOKEN"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("index missing %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, svcToken) || strings.Contains(body, "127.0.0.1") {
+		t.Errorf("index leaks the token or the request host:\n%s", body)
+	}
+}
+
+func TestSkillIndexPublicModeUsesRequestHost(t *testing.T) {
+	h := newTestServer(zerolog.Nop(), openStore(t), WithPublicURL(svcPublic))
+	body := serveWith(t, zerolog.Nop(), h, "/skill/", nil).Body.String()
+	if !strings.Contains(body, "claude mcp add --transport http cardout http://127.0.0.1:8080/mcp\n") ||
+		strings.Contains(body, "Authorization") {
+		t.Errorf("public-mode index changed:\n%s", body)
 	}
 }
 

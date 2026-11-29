@@ -7,11 +7,14 @@ const FIRST_RETRY_MS = 1000;
 const MAX_RETRY_MS = 30000;
 const CLOSED = 2; // EventSource.CLOSED
 
-// onStatus(state): "connecting" | "live" | "reconnecting" | "paused".
+// onStatus(state): "connecting" | "live" | "reconnecting" | "paused", or null
+// once authorized() resolves false after a closed stream: a 401 the
+// EventSource cannot see, so the stream stops for good instead of retrying.
 export function connect({
   repo,
   onChange,
   onStatus = () => {},
+  authorized = async () => true,
   EventSourceImpl = globalThis.EventSource,
   doc = globalThis.document,
   debounceMs = 250,
@@ -22,6 +25,7 @@ export function connect({
   let retryTimer = null;
   let retryMs = FIRST_RETRY_MS;
   let changes = [];
+  let ended = false;
 
   function queue(kind, keys = []) {
     changes.push({ kind, keys });
@@ -68,6 +72,10 @@ export function connect({
         open();
       }, retryMs);
       retryMs = Math.min(retryMs * 2, MAX_RETRY_MS);
+      authorized().then(
+        (ok) => ok || signedOut(),
+        () => {},
+      );
     });
   }
 
@@ -79,6 +87,12 @@ export function connect({
   function stopRetry() {
     clearTimeout(retryTimer);
     retryTimer = null;
+  }
+
+  function signedOut() {
+    if (ended) return;
+    stop();
+    onStatus(null);
   }
 
   // A hidden tab drops its stream; showing it again reconnects, and the
@@ -94,17 +108,20 @@ export function connect({
     }
   }
 
-  doc.addEventListener("visibilitychange", onVisibility);
-  if (doc.visibilityState === "hidden") onStatus("paused");
-  else open();
-
-  return () => {
+  function stop() {
+    ended = true;
     doc.removeEventListener("visibilitychange", onVisibility);
     close();
     stopRetry();
     clearTimeout(flushTimer);
     flushTimer = null;
-  };
+  }
+
+  doc.addEventListener("visibilitychange", onVisibility);
+  if (doc.visibilityState === "hidden") onStatus("paused");
+  else open();
+
+  return stop;
 }
 
 const FIELDS = "input, textarea, select";

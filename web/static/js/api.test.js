@@ -501,6 +501,29 @@ test("watch fires the subscribers on each live change", () => {
   assert.equal(live.streams[0].closed, true);
 });
 
+test("a watched stream asks a plain read whether it is still signed in", async () => {
+  const live = fakeConnect();
+  let status = 200;
+  let unauthorized = 0;
+  const { fn, calls } = fakeFetch(() =>
+    status === 200 ? [200, {}] : fail(status, "unauthorized", "sign in"),
+  );
+  const api = createApi({
+    fetchFn: fn,
+    connectFn: live.fn,
+    onUnauthorized: () => unauthorized++,
+  });
+  api.watch("AB12CD34");
+  const { authorized } = live.streams[0];
+  assert.equal(await authorized(), true);
+  assert.equal(calls[0].url, "/api/v1/repos/AB12CD34/counts");
+  status = 503;
+  assert.equal(await authorized(), true);
+  status = 401;
+  assert.equal(await authorized(), false);
+  assert.equal(unauthorized, 1);
+});
+
 test("watching another repo closes the previous stream", () => {
   const live = fakeConnect();
   const api = createApi({ fetchFn: async () => {}, connectFn: live.fn });

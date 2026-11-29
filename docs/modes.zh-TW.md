@@ -4,8 +4,9 @@
 
 本文件以英文版 modes.md 為準。
 
-CardOut 以 standalone（單機）模式執行：伺服器在你自己的電腦上，供你與這台電腦上的 agent 使用。
-供團隊共用的 service 模式已列入規劃（見[接下來](../README.zh-TW.md#接下來)）。
+CardOut 預設以 standalone（單機）模式執行：伺服器在你自己的電腦上，供你與這台電腦上的 agent 使用。
+[Service 模式](#service-模式)把它放到伺服器上供一位擁有者使用，憑 token 或 GitHub 登入即可從任何地方存取。
+供團隊共用、具存取控制的 service 模式已列入規劃（見[接下來](../README.zh-TW.md#接下來)）。
 
 ## Standalone
 
@@ -49,6 +50,209 @@ cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com
   帶有這類 header 的請求只能存取上述路徑；伺服器從不採信 header 的值。
 - `private` 儲存庫不會出現在這些檔案與入口頁面中，但 `private` 不是存取控制。API 與 agent 工具之所以安全，
   只因為它們只回應本機；看板的 [GitHub 登入](#github-登入)同樣只限本機，並不改變這一點。
+  要從其他電腦存取它們，請使用 [service 模式](#service-模式)。
+
+## Service 模式
+
+Service 模式把 CardOut 放到伺服器上，供一位擁有者（owner）使用：你可以從任何電腦存取看板、API 與 agent 工具，
+而除了 probe、給搜尋引擎的頁面與登入之外，每個請求都必須證明是你。告訴伺服器它的公開 URL 並給它一個 token，
+它就可以監聽任何位址：
+
+```sh
+echo "CARDOUT_TOKEN=$(openssl rand -hex 32)" >> .env
+cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.example.com \
+  --trusted-proxy 127.0.0.1/32
+```
+
+伺服器仍然沒有內建 TLS：請在前方放一個 TLS proxy（見[在 TLS proxy 後方](#在-tls-proxy-後方)）。
+供團隊共用、具存取控制的 service 模式已列入規劃（見[接下來](../README.zh-TW.md#接下來)）。
+
+| 設定                    | 值                                                                                      |
+| ----------------------- | --------------------------------------------------------------------------------------- |
+| `--mode`                | `standalone`（預設）或 `service`。其他值會讓伺服器在啟動時停止。                        |
+| `--public-url`          | `--mode service` 時必要：用戶端存取的 origin，規則與公開模式相同。                      |
+|                         | 必須是 `https://`；只有 `localhost`、`127.0.0.1` 或 `[::1]` 可用 `http://`。            |
+| `--trusted-proxy`       | 一個 peer 範圍，例如 `10.0.0.0/8` 或 `127.0.0.1/32`，採信它送來的 `X-Forwarded-Proto`。 |
+|                         | 可重複。只限 service 模式：在 standalone 或公開模式下，這個旗標會讓伺服器停止。         |
+| `CARDOUT_TOKEN`         | 必要：bearer token，至少 32 bytes。讀取後即從環境變數中移除。                           |
+| `CARDOUT_OWNER`         | 擁有者的 email 地址，須在其 GitHub 帳號上已驗證，比對時不分大小寫。                     |
+|                         | 開啟 GitHub 登入時必要，未開啟時不使用。                                                |
+| `CARDOUT_TRUSTED_PROXY` | 以逗號分隔的範圍，未給 `--trusted-proxy` 旗標時代替它。只在 `--mode service` 時讀取，   |
+|                         | 其他情況下忽略。                                                                        |
+
+這些變數和 `CARDOUT_SECRET` 一樣從環境變數或 `.env` 讀取，從不來自旗標，因此 token 不會出現在行程清單中。
+設定不正確時，伺服器會在啟動時以下列錯誤之一停止：
+
+- `--mode service needs --public-url`
+- `--mode service needs an https:// --public-url (http:// only on a loopback host such as localhost), got <url>`
+- `--trusted-proxy needs --mode service`
+- `--trusted-proxy "<value>" is not a CIDR (e.g. 10.0.0.0/8)`，旗標與變數皆同
+- `--mode service needs CARDOUT_TOKEN (e.g. openssl rand -hex 32)`
+- `CARDOUT_TOKEN must be at least 32 bytes (e.g. openssl rand -hex 32)`
+- `GitHub sign-in in service mode needs CARDOUT_OWNER (the owner's email, verified on their GitHub account)`
+- `CARDOUT_OWNER must be the owner's email address (verified on their GitHub account), not a GitHub login`
+- `CARDOUT_GITHUB_CALLBACK_URL must be an http(s):// URL with path /auth/github/callback`
+- `CARDOUT_GITHUB_CALLBACK_URL must be on the public host <host>`
+- `CARDOUT_GITHUB_CALLBACK_URL must be https:// (http:// only on a loopback host such as localhost)`
+- `GitHub sign-in on an https:// --public-url needs --trusted-proxy (or CARDOUT_TRUSTED_PROXY): …`：
+  伺服器不提供 TLS，因此 `https` 的 origin 一定代表前方有 proxy，而該 proxy 必須受信任
+
+成功啟動的伺服器會在日誌中記下 `service mode configured`，包含模式、公開 URL、callback、擁有者與受信任的 proxy，
+從不包含 token。
+
+### 誰能進入
+
+請求帶有下列任一憑證，即視為已驗證：
+
+- `Authorization: Bearer <token>`，且與 `CARDOUT_TOKEN` 相同。API、`/mcp`、`/skill/` 與 `/metrics` 都接受它，
+  供 script、agent 與 scraper 使用。
+- 看板的 session cookie `cardout_session`，且該 session 是 service 模式以擁有者的 email 准許的登入。
+  看板需要 [GitHub 登入](#github-登入)，因為瀏覽器無法送出 bearer token。每個請求都會檢查擁有者，而不只在登入時，
+  因此其他任何 session，例如在 standalone 模式下留下的，或在升級為以 email 識別擁有者之前建立的，
+  在擁有者重新登入前一律視為未登入。
+
+`Authorization` header 若不完全等於該 token，除了 `/api` 以外的開放頁面之外，在每條路徑上都回應 `401`；
+這些開放頁面在檢查任何憑證之前就會放行。Cookie 帶不帶
+`Origin` 都有效；若帶了 `Origin`，它必須是公開 origin 或伺服器 port 上的 loopback origin，`Host` 也一樣，
+否則請求會以 `403 forbidden` 拒絕。
+
+沒有憑證的請求只能存取開放的部分：
+
+| 路徑                                                       | 開放內容                                     |
+| ---------------------------------------------------------- | -------------------------------------------- |
+| `/healthz`、`/readyz`                                      | `GET`、`HEAD`：[probe](#probe)。             |
+| `/robots.txt`、`/sitemap.xml`、`/sitemap.txt`、`/r/<HASH>` | `GET`、`HEAD`，與[公開模式](#公開模式)相同。 |
+| `/auth/github/login`、`/auth/github/callback`              | 登入；callback 只讓擁有者進入。              |
+| `/auth/logout`                                             | `POST`，遵循它原本的 `Origin` 規則。         |
+| `/api/v1/session`                                          | `GET`、`HEAD`，回應未登入。                  |
+| `/` 與看板的檔案，例如 `/index.html`、`/app.js`            | `GET`、`HEAD`：看板，讓它能顯示登入畫面。    |
+
+其他一切都需要憑證：
+
+| 路徑                                     | 沒有憑證時                                                      |
+| ---------------------------------------- | --------------------------------------------------------------- |
+| `/api/*`                                 | `401` JSON，`{"error":{"code":"unauthorized","message":"…"}}`。 |
+| `/mcp`、`/skill`、`/skill/*`、`/metrics` | `401 unauthorized`。                                            |
+| 其他路徑                                 | `404 not found`。                                               |
+
+`/api/version` 同樣在 `/api` 之下。看板的檔案是內建在執行檔中的那些；其他路徑都不開放。
+每個 `401` 都帶有 `WWW-Authenticate: Bearer`，伺服器會以 warn 等級將它記錄為 `unauthenticated request refused`，
+包含 `reason`（`missing` 表示沒有憑證，`bad_bearer` 表示 token 錯誤）、method、路徑，以及來自受信任 proxy 時的
+`forwarded_for`；從不記錄收到的 token。看板收到 `401` 時只顯示登入畫面；
+GitHub 登入未開啟時，該畫面會說明看板是私有的，且不提供登入連結。
+
+**Loopback 也需要憑證。** 在 service 模式下，沒有任何請求因為來自同一台電腦而免於驗證，無論它的 peer、`Host`
+或 header 為何。同一台 host 上以單純 `proxy_pass` 轉送的 proxy 會送出 loopback `Host` 且不帶轉送 header，
+它的請求看起來和本機用戶端完全一樣：信任 loopback 就等於把看板開放給所有連得到該 proxy 的人。
+在 host 上也請送出 bearer：
+
+```sh
+curl -H "Authorization: Bearer $CARDOUT_TOKEN" http://127.0.0.1:8080/api/v1/repos
+```
+
+映像檔的 `HEALTHCHECK` 探測的是 `/readyz`，它保持開放。
+
+**寫入記錄為擁有者。** 每個已驗證的寫入都以 GitHub login 記錄為人類擁有者：session 以它自己的 login 寫入，
+bearer 則以擁有者最近一次登入的 login 寫入；尚未有任何登入或未開啟登入時為 `owner`。Service 模式下不會有任何記錄為 `local` 的寫入。MCP 的寫入工具仍記錄
+傳入的 `agent`。伺服器會把 `GET`、`HEAD`、`OPTIONS` 以外的每個已驗證請求記錄為 `authenticated request`，
+包含 `cred`（`bearer` 或 `session`）、actor、method、路徑、狀態碼，以及來自受信任 proxy 時的 `forwarded_for`。
+
+### 使用 bearer token 的用戶端
+
+Script、agent 與 scraper 把 token 放在 `Authorization` header 中送出。在用戶端也請把它放在 `CARDOUT_TOKEN`，
+而不是寫進指令裡：
+
+```sh
+curl -H "Authorization: Bearer $CARDOUT_TOKEN" https://cards.example.com/api/v1/repos
+claude mcp add --transport http cardout https://cards.example.com/mcp \
+  --header "Authorization: Bearer $CARDOUT_TOKEN"
+curl -H "Authorization: Bearer $CARDOUT_TOKEN" https://cards.example.com/metrics
+```
+
+Service 模式下的 `/skill/` 以公開 URL 作為 origin，其中的 `curl` 與 `claude mcp add` 指令會送出
+`Authorization: Bearer $CARDOUT_TOKEN`。它從不包含 token 本身，而是請你先在 agent 的環境中設定 `CARDOUT_TOKEN`。
+Agent 讀取 `/skill/` 本身也需要這個 token（見 [MCP](mcp.zh-TW.md#安裝)）。
+
+不支援：只以 OAuth 登入的 MCP connector，例如 claude.ai 與 Claude 行動 app 的 connector，無法送出 bearer header，
+因此無法存取 `/mcp`。可以自訂 header 的用戶端，例如 Claude Code，則可以使用。
+
+要輪替 token，請修改 `CARDOUT_TOKEN` 並重新啟動伺服器；之後每個用戶端都需要新的 token。同一時間只有一個 token。
+看板的登入在重新啟動後依然有效。
+
+### Service 模式下的登入
+
+Service 模式下的 [GitHub 登入](#github-登入)在公開 origin 上進行，且只讓擁有者進入：
+
+- Callback 預設為 `<--public-url>/auth/github/callback`，例如 `https://cards.example.com/auth/github/callback`；
+  請在 OAuth App 上註冊這個 URL，並以公開 URL 作為 **Homepage URL**。`CARDOUT_GITHUB_CALLBACK_URL` 可以覆寫它，
+  但只能在公開 host 與 port 上，使用 `https://`（只有 loopback host 可用 `http://`），路徑為 `/auth/github/callback`，
+  且沒有 query、fragment 或使用者資訊。
+- `CARDOUT_OWNER` 為必要，且是擁有者的 email 地址，而不是 GitHub login：login 可以改名後被他人取走，
+  已驗證的 email 則不行。Callback 會向 GitHub 讀取該帳號的 email，只有其中一個等於 `CARDOUT_OWNER`
+  （比對時不分大小寫）且已驗證時才准許登入。其他帳號會得到 `403 forbidden: this server signs in only its owner`，
+  此時尚未儲存任何 token 或 session。
+- 登入只會在 callback 的 origin 上開始。在 TLS proxy 後方，伺服器看到的是純 HTTP，因此只有在
+  [受信任的 proxy](#在-tls-proxy-後方) 送來 `X-Forwarded-Proto: https` 時，它才認定 origin 是 `https`。
+  因此公開 URL 為 `https`、開啟登入卻沒有 `--trusted-proxy` 時，伺服器會在啟動時停止；proxy 在同一台 host 上時，
+  請加上 `--trusted-proxy 127.0.0.1/32`。
+- State、session 與 logout 的 cookie 只有在請求經由 TLS 送達（伺服器本身不提供 TLS），或受信任的 proxy 送來
+  `X-Forwarded-Proto: https` 時，才會帶有 `Secure`。這類 `https` 請求也會得到
+  `Strict-Transport-Security: max-age=31536000`。
+- 升級為以 email 識別擁有者之前建立的 session，在 service 模式下會被拒絕；擁有者需要再登入一次。
+
+在 service 模式下，登入就是存取控制：看板與它的讀取、寫入都需要擁有者的 session，
+[登入是身分，不是存取控制](#登入是身分不是存取控制)中的規則並不適用。
+
+### 在 TLS proxy 後方
+
+讓伺服器在 loopback 上執行，由同一台 host 上的 TLS proxy 連到它。Proxy 必須傳遞公開的 `Host`、應拒絕其他 host 的請求，
+並應設定 `X-Forwarded-Proto` 與 `X-Forwarded-For`；把它的位址交給 `--trusted-proxy`。只有 TCP peer 位於受信任的
+範圍內時，`X-Forwarded-Proto: https` 才會被採信：它讓 cookie 帶有 `Secure`、讓登入的 origin 成為 `https`，
+並加上 `Strict-Transport-Security`。開啟 GitHub 登入時，`https` 的公開 URL 沒有受信任的 proxy 會讓伺服器在啟動時停止。
+`X-Forwarded-For` 只寫入日誌。來自其他 peer 時兩個 header 都會被忽略，且不讀取 `Forwarded` 與 PROXY protocol。
+
+```sh
+cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.example.com \
+  --trusted-proxy 127.0.0.1/32
+```
+
+[Caddy](https://caddyserver.com) 會自行取得憑證、保留 `Host`，並預設設定這兩個 header：
+
+```text
+cards.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+使用 nginx 時請自行設定這些 header，並關閉 buffering，讓看板的事件串流與 `GET /mcp` 能持續傳送：
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name cards.example.com;
+    ssl_certificate     /etc/ssl/cards.example.com.pem;
+    ssl_certificate_key /etc/ssl/cards.example.com.key;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+    }
+}
+```
+
+在其他電腦上的 proxy 也一樣：以 `--trusted-proxy` 列出它的位址範圍，並讓伺服器監聽它連得到的位址。
+[`deploy/`](../deploy/README.zh-TW.md#service-模式) 提供一份 systemd 設定。
+
+### 改用 tunnel
+
+Service 模式把擁有者、token 與登入都留在 CardOut 之內。如果你已經在使用 tunnel 或存取 proxy，例如 Tailscale 或
+Cloudflare Access，也可以讓 CardOut 維持 standalone 模式，把 tunnel 放在前方，以 loopback `Host`（例如
+`127.0.0.1:8080`）轉送到 loopback 位址。這樣 CardOut 不需要 token 或擁有者，但誰能進入就交由該服務商決定。
 
 ## 伺服器如何讀取你的程式碼
 
@@ -117,19 +321,23 @@ CARDOUT_GITHUB_CLIENT_SECRET=<app 的 client secret>
 Callback URL 必須與 OAuth App 上註冊的完全一致。預設為 `http://127.0.0.1:<port>/auth/github/callback`，
 port 取自 `--listen`（伺服器監聽 `[::1]` 時為 `http://[::1]:<port>/…`）。伺服器啟動時會在日誌中記下它使用的 URL。
 只有要註冊其他 loopback 名稱時才需設定 `CARDOUT_GITHUB_CALLBACK_URL`，例如
-`http://localhost:8080/auth/github/callback`。無論哪種，這個 URL 都必須：
+`http://localhost:8080/auth/github/callback`。在 service 模式以外，無論哪種，這個 URL 都必須：
 
 - 使用 `http://`：伺服器不提供 TLS，`https` 的 callback 會讓它在啟動時停止；
 - 指向 loopback host（`127.0.0.1`、`localhost` 或 `[::1]`）與 `--listen` 的 port，因為登入只限本機，
   即使在[公開模式](#公開模式)下也一樣；
 - 路徑為 `/auth/github/callback`，且沒有 query 或 fragment。
 
-開啟登入時 `--listen` 需要固定的 port：port `0` 會讓伺服器在啟動時停止。登入一律在 callback 的 host 上完成，
+`--listen` 不是 loopback 時，例如公開模式下 compose 容器的 `0.0.0.0:8080`，伺服器會略過登入並記錄一則警告，
+在沒有登入的情況下執行。在 service 模式下，callback 改在公開 URL 上；見 [Service 模式下的登入](#service-模式下的登入)。
+
+在 service 模式以外，開啟登入時 `--listen` 需要固定的 port：port `0` 會讓伺服器在啟動時停止。登入一律在 callback 的 host 上完成，
 因此在 `http://localhost:8080` 開啟的看板，登入時會被導向 `http://127.0.0.1:8080` 的登入頁；
 在那裡再按一次 **Sign in with GitHub**，看板之後便停留在該 host。
 
-按下 **Sign in with GitHub** 時，GitHub 會請你授權這個 app 使用 `repo` 與 `read:user` scope。
-`read:user` 讓看板取得你的 login、名稱與頭像；`repo` 讓伺服器讀取你匯入的私有儲存庫。
+按下 **Sign in with GitHub** 時，GitHub 會請你授權這個 app 使用 `repo`、`read:user` 與 `user:email` scope。
+`read:user` 讓看板取得你的 login、名稱與頭像；`repo` 讓伺服器讀取你匯入的私有儲存庫；
+`user:email` 讓 [service 模式](#service-模式下的登入)檢查擁有者的 email。
 一次登入維持 7 天，伺服器重新啟動後依然有效。進行到一半的登入則不然：伺服器只在記憶體中保留它 10 分鐘，
 所以重新啟動後或超過 10 分鐘，看板會說登入連結已過期；請重新開始登入。
 
@@ -137,7 +345,7 @@ port 取自 `--listen`（伺服器監聽 `[::1]` 時為 `http://[::1]:<port>/…
 
 ### 登入是身分，不是存取控制
 
-登入標示的是誰在使用看板，而不決定誰可以做什麼：
+在 standalone 與公開模式下，登入標示的是誰在使用看板，而不決定誰可以做什麼：
 
 - 讀取仍然開放。`/api/v1` 下的每個 `GET`，包括事件串流，都不需登入；只有 **From GitHub** 的儲存庫清單需要。
 - 寫入只有在帶有 `Origin` header 時才需要登入，而每個瀏覽器請求都會帶。不送 `Origin` 的 script 或 `curl`
@@ -147,8 +355,8 @@ port 取自 `--listen`（伺服器監聽 `[::1]` 時為 `http://[::1]:<port>/…
   因此 `127.0.0.1` 上的其他本機伺服器也看得到它。由其他 port 提供的網頁也能設定這個 cookie，
   讓你的瀏覽器以它選定的帳號登入看板。
 
-讓看板保持私密的，仍然是它只回應本機。共用伺服器的存取控制會與 service 模式一起規劃
-（見[接下來](../README.zh-TW.md#接下來)）。
+讓看板保持私密的，仍然是它只回應本機。在 [service 模式](#service-模式)下，每個請求改為需要擁有者的 session
+或 bearer token；供團隊共用一台伺服器的存取控制已列入規劃（見[接下來](../README.zh-TW.md#接下來)）。
 
 ### 從 GitHub 匯入儲存庫
 
@@ -217,21 +425,29 @@ CARDOUT_DB_DSN=postgres://cardout:change-me@localhost:5432/cardout?sslmode=disab
 每個資料庫只執行一個版本的 CardOut。內建資料表版本與資料庫不同的伺服器會回報未就緒（見 [Probe](#probe)），
 因此不支援跨資料表版本的 rolling upgrade：請先停止舊的伺服器，再啟動新的伺服器。
 
-要退回 [GitHub 登入](#github-登入)之前的版本（資料表版本 3），須先把資料庫降回去，因為舊的執行檔在版本 4 上會回報未就緒。
-請停止伺服器，以 [goose](https://github.com/pressly/goose) CLI 對你所用儲存方式的 migration 執行降版，再啟動舊的執行檔：
+要退回較舊的版本，須先把資料庫降回它的資料表版本，因為舊的執行檔在較新的版本上會回報未就緒。
+請停止伺服器，以 [goose](https://github.com/pressly/goose) CLI 對你所用儲存方式的 migration 執行降版，再啟動舊的執行檔。
+版本 5 為 service 模式的 session 加上擁有者 email；要退回它之前的版本，請降到 4：
+
+```sh
+goose -dir internal/store/migrations/sqlite sqlite3 cardout.db down-to 4
+goose -dir internal/store/migrations/postgres postgres "$CARDOUT_DB_DSN" down-to 4
+```
+
+降到 4 只會刪除該欄位。[GitHub 登入](#github-登入)之前的版本，資料表版本為 3：
 
 ```sh
 goose -dir internal/store/migrations/sqlite sqlite3 cardout.db down-to 3
 goose -dir internal/store/migrations/postgres postgres "$CARDOUT_DB_DSN" down-to 3
 ```
 
-降版會刪除 GitHub 帳號、session，以及匯入的儲存庫與帳號之間的連結，因此由 GitHub 匯入的儲存庫會失去 token。
+降到 3 會刪除 GitHub 帳號、session，以及匯入的儲存庫與帳號之間的連結，因此由 GitHub 匯入的儲存庫會失去 token。
 請在 **Repo setup** 為每個私有儲存庫重新加上 token。
 
 ## Probe
 
 兩個 endpoint 讓 load balancer 或 orchestrator 得知伺服器的狀態。兩者都回應 `GET` 與 `HEAD`，
-在[公開模式](#公開模式)下也都能從其他電腦存取。
+在[公開模式](#公開模式)與 [service 模式](#service-模式)下也都能不帶憑證從其他電腦存取。
 
 | Probe      | 回應                                                                       |
 | ---------- | -------------------------------------------------------------------------- |
@@ -263,6 +479,8 @@ Drain 只在輪詢 `/readyz` 的 load balancer 後方才有幫助；映像檔每
 `/metrics` 以文字格式向 `GET` 與 `HEAD` 提供 [Prometheus](https://prometheus.io) metrics。它一律啟用，且只回應
 loopback 用戶端；其他電腦會得到 `404`，公開模式下也是如此。同一台電腦上的 scraper 必須送出伺服器 port 上的
 `127.0.0.1`、`localhost` 或 `[::1]` 作為 `Host`，以 `127.0.0.1:8080` 為 target 即符合。
+在 [service 模式](#service-模式)下，它回應任何送出 bearer token 的用戶端（包括 loopback 用戶端），其餘一律 `401`；
+在 Prometheus 中，請以 `credentials_file` 把 scrape job 的 `authorization` 設為該 token。
 
 | Metric                                  | 衡量內容                                                             |
 | --------------------------------------- | -------------------------------------------------------------------- |
@@ -279,13 +497,14 @@ loopback 用戶端；其他電腦會得到 `404`，公開模式下也是如此�
 ## 以服務執行
 
 [`deploy/`](../deploy/README.zh-TW.md) 提供 Linux 的 systemd unit 與 macOS 的 launchd LaunchAgent，在 `127.0.0.1:8080`
-上執行 `cardout serve`、失敗時自動重啟，並預留 15 秒停止時間。安裝、升級與移除步驟請見該目錄的 README。
+上執行 `cardout serve`、失敗時自動重啟，並預留 15 秒停止時間。安裝、升級與移除步驟請見該目錄的 README，
+其中也有一份在 TLS proxy 後方執行的 [service 模式](../deploy/README.zh-TW.md#service-模式)設定。
 
 ## Docker
 
-映像檔只以[公開模式](#公開模式)執行 CardOut。看板、`/api` 與 `/mcp` 只回應 loopback 用戶端，
-而來自容器外的請求永遠不會從 loopback 進來，因此容器無法註冊儲存庫或新增 card：它啟動時是空的，之後也一直是空的。
-實際使用要等 service 模式（見[接下來](../README.zh-TW.md#接下來)）。要在自己的電腦上使用看板，請在 `127.0.0.1` 上執行執行檔。
+映像檔預設以[公開模式](#公開模式)執行 CardOut。在公開模式下，看板、`/api` 與 `/mcp` 只回應 loopback 用戶端，
+而來自容器外的請求永遠不會從 loopback 進來，因此公開模式的容器無法註冊儲存庫或新增 card：它啟動時是空的，
+之後也一直是空的。要透過容器使用看板、API 與 agent 工具，請以 [service 模式](#service-模式)執行。
 
 建置並執行：
 
@@ -293,6 +512,14 @@ loopback 用戶端；其他電腦會得到 `404`，公開模式下也是如此�
 docker build -t cardout:dev .
 docker run --stop-timeout 15 -p 8080:8080 -v cardout-data:/data cardout:dev \
   serve --listen 0.0.0.0:8080 --public-url http://localhost:8080
+```
+
+在 service 模式下，從 host 的環境變數傳入 token：
+
+```sh
+docker run --stop-timeout 15 -p 8080:8080 -v cardout-data:/data -e CARDOUT_TOKEN cardout:dev \
+  serve --mode service --listen 0.0.0.0:8080 --public-url http://localhost:8080
+curl -H "Authorization: Bearer $CARDOUT_TOKEN" http://localhost:8080/api/v1/repos
 ```
 
 映像檔的預設指令是 `serve --listen 0.0.0.0:8080`，需要加上 `--public-url` 才能啟動。映像檔將 SQLite 存在
@@ -303,14 +530,16 @@ docker run --stop-timeout 15 -p 8080:8080 -v cardout-data:/data cardout:dev \
 - **Port 與 `Host`。** 伺服器接受容器 port 上的 `127.0.0.1`、`localhost` 或 `[::1]` 作為 `Host`，或 `--public-url` 的 host。
   請將 host 的 8080 port 對應到容器的 8080 port，或把 `--public-url` 設為請求實際到達的外部 origin；其他 `Host` 一律拒絕。
   映像檔的 `HEALTHCHECK` 探測 `http://127.0.0.1:8080/readyz`，因此假設伺服器監聽 8080，且只有資料庫有回應時容器才算 healthy。
+  `/readyz` 在 service 模式下保持開放，因此這項檢查不需要 token。
 - **`--demo` 只是 smoke test。** 它會在空的資料庫中填入示範儲存庫與 card，但沒有一個是公開的，
   因此 sitemap 是空的，每個 `/r/<hash>` 都回應 `404`。它們的 remote 位於 `example.invalid`，
   所以 merge loop 會為每個儲存庫記錄 fetch 錯誤；這是預期中的行為。
-- **`/metrics` 留在容器內。** 來自 host 的請求經由 Docker 的 NAT 而非 loopback 進入容器，因此會得到 `404`。
-  請以 `docker exec` 在容器內讀取 metrics，例如 `docker compose exec cardout wget -qO- http://127.0.0.1:8080/metrics`。
-- **沒有 GitHub 登入，也不需要 secret。** [登入](#github-登入)只限 loopback，無法從容器外使用，
-  因此 compose 不會傳入 `CARDOUT_GITHUB_*` 變數。
-  公開模式不儲存任何 token，因此 `CARDOUT_SECRET` 為選填。
+- **`/metrics`。** 在公開模式下，來自 host 的請求經由 Docker 的 NAT 而非 loopback 進入容器，因此會得到 `404`；
+  請在容器內讀取 metrics，例如 `docker compose exec cardout wget -qO- http://127.0.0.1:8080/metrics`。
+  在 service 模式下，可從 host 帶著 bearer token 讀取。
+- **GitHub 登入只在 service 模式下可用。** 在公開模式下，[登入](#github-登入)只限 loopback，因此容器的
+  `--listen` 不是 loopback 時，伺服器會略過登入並記錄一則警告；公開模式不儲存任何 token，因此 `CARDOUT_SECRET` 為選填。在 service 模式下，看板需要登入，
+  callback 位於 `<--public-url>/auth/github/callback`；API 與 agent 工具只需要 token。
 
 ### Compose
 
@@ -320,9 +549,36 @@ docker run --stop-timeout 15 -p 8080:8080 -v cardout-data:/data cardout:dev \
 docker compose up -d
 ```
 
-它傳入 `--public-url ${CARDOUT_PUBLIC_URL:-http://localhost:8080}` 與 `--demo=${CARDOUT_DEMO:-false}`，
-從環境變數或 `.env` 讀取（`.env.example` 列出這些變數）。設定 `CARDOUT_DEMO=true` 即可執行上述 smoke test。
-容器只會從中取得 `CARDOUT_SECRET`、`CARDOUT_DB_DRIVER` 與 `CARDOUT_DB_DSN`，而非整個 `.env`。
+它執行 `serve --mode ${CARDOUT_MODE:-standalone} --listen 0.0.0.0:8080 --public-url
+${CARDOUT_PUBLIC_URL:-http://localhost:8080} --demo=${CARDOUT_DEMO:-false}`，從環境變數或 `.env` 讀取
+（`.env.example` 列出這些變數），因此單純的 `docker compose up` 仍維持公開模式。設定 `CARDOUT_DEMO=true`
+即可執行上述 smoke test。
+
+要以 [service 模式](#service-模式)執行，請在 `.env` 中設定 `CARDOUT_MODE=service` 與 token；沒有 `CARDOUT_TOKEN`
+時容器會拒絕啟動。API、`/mcp` 與 host 上的 `curl` 只需要 token。看板還需要 GitHub 登入，因為瀏覽器無法送出
+bearer token：註冊一個 callback 為 `<CARDOUT_PUBLIC_URL>/auth/github/callback` 的 OAuth App（只在 host 上使用時，
+例如 `http://localhost:8080/auth/github/callback`），並設定它的 client ID 與 secret、`CARDOUT_SECRET` 與
+`CARDOUT_OWNER`（你在 GitHub 上已驗證的 email）。其他 `http://` 的公開 URL 會被拒絕，而開啟登入時 `https://` 的
+公開 URL 需要 `CARDOUT_TRUSTED_PROXY`：
+
+```sh
+CARDOUT_MODE=service
+CARDOUT_TOKEN=<64 個十六進位字元>
+CARDOUT_PUBLIC_URL=https://cards.example.com
+CARDOUT_TRUSTED_PROXY=172.16.0.0/12
+CARDOUT_SECRET=<64 個十六進位字元>
+CARDOUT_GITHUB_CLIENT_ID=<app 的 client ID>
+CARDOUT_GITHUB_CLIENT_SECRET=<app 的 client secret>
+CARDOUT_OWNER=<你在 GitHub 上已驗證的 email>
+```
+
+在 TLS proxy 後方時，`CARDOUT_TRUSTED_PROXY` 填入 proxy 連線來源的範圍（以逗號分隔），例如 Docker 網路的範圍；
+compose 無法只在設定時才加上 `--trusted-proxy`，因此伺服器在 service 模式下讀取這個變數，在公開模式下則忽略它。
+
+容器只會從中取得 `CARDOUT_SECRET`、`CARDOUT_DB_DRIVER`、`CARDOUT_DB_DSN`、`CARDOUT_TOKEN`、`CARDOUT_OWNER`、
+`CARDOUT_TRUSTED_PROXY` 與 `CARDOUT_GITHUB_*` 變數，而非整個 `.env`。GitHub 登入的變數在兩種模式下都會傳入容器。
+在公開模式下，容器監聽 `0.0.0.0`，因此伺服器會略過登入並記錄一則警告；client ID 與 secret 仍須一起設定，
+且需要 `CARDOUT_SECRET`。
 它以唯讀的 root filesystem 執行（`/tmp` 是 tmpfs，`/data` 是 volume），移除所有 Linux capability，並設定 `no-new-privileges`。
 
 要使用 PostgreSQL，`pg` profile 會加入一個 `postgres:17.12-alpine3.24` 服務。在 `.env` 中設定下列變數，再啟動：
@@ -347,7 +603,8 @@ docker compose --profile pg up -d
 | ------------- | -------------------------------------------------------------------------------- |
 | `test`        | `make test`：pre-commit、`gofmt`、`go vet`、`go test` 與網頁介面測試。           |
 | `test-pg`     | 以 `postgres:17.12-alpine3.24` 服務執行 `make test-pg`。                         |
-| `docker`      | 以 `Dockerfile` 執行 `docker build`，再執行容器並確認 `/robots.txt` 有回應。     |
+| `docker`      | `docker build`，執行容器並確認 `/robots.txt` 有回應，再以 service 模式執行，     |
+|               | 確認 `/api/v1/repos` 不帶 bearer token 時回應 `401`、帶上時回應 `200`。          |
 | `govulncheck` | 固定版本的 [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck)。 |
 
 Push 以 `v` 開頭的 tag 會執行 `.github/workflows/release.yml`，它先執行 `test` job（`make test`），

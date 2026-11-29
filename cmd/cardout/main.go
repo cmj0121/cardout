@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/mail"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
@@ -34,10 +36,12 @@ type CLI struct {
 }
 
 type ServeCmd struct {
-	Listen    string `default:"127.0.0.1:8080" help:"Address to listen on; must be loopback unless --public-url is set."`
-	PublicURL string `name:"public-url" help:"Public origin for robots.txt, sitemaps and canonical links (e.g. https://cards.example.com); allows a non-loopback --listen where remote clients (and any request for that host) reach only robots.txt, sitemaps and /r/<hash>. No TLS built in; a proxy in front must set Host to the public host, should reject other Hosts and must add a forwarding header such as X-Forwarded-For (requests carrying one are limited to the same paths)."`
-	Demo      bool   `help:"Seed demo repositories and cards when the database is empty."`
-	DataDir   string `name:"data-dir" default:"cardout-data" help:"Directory for server data such as the git caches of non-GitHub repositories (created 0700)."`
+	Listen       string   `default:"127.0.0.1:8080" help:"Address to listen on; must be loopback unless --public-url is set."`
+	PublicURL    string   `name:"public-url" help:"Public origin for robots.txt, sitemaps and canonical links (e.g. https://cards.example.com); allows a non-loopback --listen where remote clients (and any request for that host) reach only robots.txt, sitemaps and /r/<hash>. No TLS built in; a proxy in front must set Host to the public host, should reject other Hosts and must add a forwarding header such as X-Forwarded-For (requests carrying one are limited to the same paths)."`
+	Demo         bool     `help:"Seed demo repositories and cards when the database is empty."`
+	DataDir      string   `name:"data-dir" default:"cardout-data" help:"Directory for server data such as the git caches of non-GitHub repositories (created 0700)."`
+	Mode         string   `enum:"standalone,service" default:"standalone" help:"standalone (loopback, or public mode with --public-url) or service: any peer reaching --public-url gets the board, API and MCP once it carries the bearer CARDOUT_TOKEN (at least 32 bytes) or a GitHub session of the account that has CARDOUT_OWNER (an email) verified, both read from the environment or .env only. Service mode needs --public-url."`
+	TrustedProxy []string `name:"trusted-proxy" placeholder:"CIDR" help:"Peer range (e.g. 10.0.0.0/8) whose X-Forwarded-Proto: https is believed; repeatable. Service mode only; without it, the comma-separated CARDOUT_TRUSTED_PROXY environment variable is read in service mode (and ignored otherwise)."`
 }
 
 func (c *ServeCmd) Run(logger zerolog.Logger) error {
@@ -50,12 +54,27 @@ func (c *ServeCmd) Run(logger zerolog.Logger) error {
 // run starts the server and serves until lc stops it; a drain begun during startup aborts it.
 func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) error {
 	var opts []server.Option
+	service := c.Mode == "service"
+	var publicURL string
 	if c.PublicURL != "" {
 		u, err := server.ParsePublicURL(c.PublicURL)
 		if err != nil {
 			return err
 		}
+		publicURL = u
 		opts = append(opts, server.WithPublicURL(u))
+	}
+	switch {
+	case service && publicURL == "":
+		return errors.New("--mode service needs --public-url")
+	case service && !plainOK(publicURL):
+		return fmt.Errorf("--mode service needs an https:// --public-url (http:// only on a loopback host such as localhost), got %s", publicURL)
+	case !service && len(c.TrustedProxy) > 0:
+		return errors.New("--trusted-proxy needs --mode service")
+	}
+	proxies := c.TrustedProxy
+	if service && len(proxies) == 0 {
+		proxies = envList(trustedProxyEnv)
 	}
 	box, err := secret.New(os.Getenv(secretEnv))
 	if err != nil {
@@ -64,13 +83,34 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) error {
 	if err := os.Unsetenv(secretEnv); err != nil {
 		return err
 	}
-	auth, err := authConfig(c.Listen, box != nil)
+	var servicePublic string
+	if service {
+		servicePublic = publicURL
+	}
+	auth, err := authConfig(logger, c.Listen, box != nil, servicePublic)
 	if err != nil {
 		return err
+	}
+	svc, err := serviceConfig(service, proxies, auth != nil)
+	if err != nil {
+		return err
+	}
+	if svc != nil && auth != nil && strings.HasPrefix(publicURL, "https://") && len(svc.TrustedProxies) == 0 {
+		return errors.New("GitHub sign-in on an https:// --public-url needs --trusted-proxy (or " + trustedProxyEnv +
+			"): cardout serves no TLS, so the TLS proxy in front must be trusted for Secure cookies and the sign-in origin")
 	}
 	if auth != nil {
 		opts = append(opts, server.WithAuth(*auth), server.WithGitHubAPI(gitsrc.NewGitHubAPI(nil, "", logger)))
 		logger.Info().Str("callback", auth.CallbackURL).Msg("GitHub sign-in enabled")
+	}
+	if svc != nil {
+		opts = append(opts, server.WithService(*svc))
+		callback := "none (GitHub sign-in off; the board cannot sign in)"
+		if auth != nil {
+			callback = auth.CallbackURL
+		}
+		logger.Info().Str("mode", c.Mode).Str("public_url", publicURL).Str("callback", callback).
+			Str("owner", svc.Owner).Strs("trusted_proxies", proxies).Msg("service mode configured")
 	}
 	if err := os.MkdirAll(c.DataDir, 0o700); err != nil {
 		return err
@@ -164,9 +204,11 @@ const (
 )
 
 // authConfig reads the GitHub sign-in settings and removes the client secret from the
-// environment; nil when sign-in is not configured. The callback must reach this server
-// on listen's port through a loopback host, as the Host guard accepts.
-func authConfig(listen string, hasSecret bool) (*server.AuthConfig, error) {
+// environment; nil when sign-in is not configured. In service mode (servicePublic is the
+// public origin) the callback is on the public host; otherwise it must reach this server
+// on listen's port through a loopback host, as the Host guard accepts, and a non-loopback
+// listen (e.g. a container's 0.0.0.0) leaves sign-in off with a warning.
+func authConfig(logger zerolog.Logger, listen string, hasSecret bool, servicePublic string) (*server.AuthConfig, error) {
 	id, sec := os.Getenv(githubClientIDEnv), os.Getenv(githubClientSecretEnv)
 	if err := os.Unsetenv(githubClientSecretEnv); err != nil {
 		return nil, err
@@ -179,18 +221,26 @@ func authConfig(listen string, hasSecret bool) (*server.AuthConfig, error) {
 	case !hasSecret:
 		return nil, errors.New("GitHub sign-in needs " + secretEnv)
 	}
+	if servicePublic != "" {
+		return serviceCallback(id, sec, servicePublic)
+	}
 	host, port, err := net.SplitHostPort(listen)
 	if err != nil {
 		return nil, fmt.Errorf("invalid listen address %q: %w", listen, err)
 	}
+	ip := net.ParseIP(host)
+	if host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		logger.Warn().Str("listen", listen).
+			Msg("GitHub sign-in skipped: " + githubClientIDEnv + " is set but --listen is not loopback; sign-in outside service mode is local-only")
+		return nil, nil
+	}
 	if port == "0" {
 		return nil, errors.New("GitHub sign-in needs a fixed --listen port")
 	}
-	ip := net.ParseIP(host)
 	callback := os.Getenv(githubCallbackEnv)
 	if callback == "" {
 		cbHost := "127.0.0.1"
-		if ip != nil && ip.IsLoopback() {
+		if ip != nil {
 			cbHost = ip.String()
 		}
 		hostPort := net.JoinHostPort(cbHost, port)
@@ -208,11 +258,116 @@ func authConfig(listen string, hasSecret bool) (*server.AuthConfig, error) {
 		cbPort = "80"
 	}
 	h := strings.ToLower(u.Hostname())
-	loopback := h == "localhost" || h == "127.0.0.1" || h == "::1" || (ip != nil && ip.IsLoopback() && net.ParseIP(h).Equal(ip))
+	loopback := h == "localhost" || h == "127.0.0.1" || h == "::1" || (ip != nil && net.ParseIP(h).Equal(ip))
 	if !loopback || cbPort != port {
 		return nil, fmt.Errorf("%s must be on a loopback host at the --listen port %s (sign-in is local-only)", githubCallbackEnv, port)
 	}
 	return &server.AuthConfig{ClientID: id, ClientSecret: sec, CallbackURL: callback}, nil
+}
+
+// serviceCallback is the service-mode AuthConfig: the callback defaults to the public origin's,
+// and an override must be on the public host, over https (http only on a loopback host).
+func serviceCallback(id, sec, public string) (*server.AuthConfig, error) {
+	callback := os.Getenv(githubCallbackEnv)
+	if callback == "" {
+		return &server.AuthConfig{ClientID: id, ClientSecret: sec, CallbackURL: public + callbackPath}, nil
+	}
+	u, err := url.Parse(callback)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Path != callbackPath || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return nil, fmt.Errorf("%s must be an http(s):// URL with path %s", githubCallbackEnv, callbackPath)
+	}
+	pu, err := url.Parse(public)
+	if err != nil {
+		return nil, err
+	}
+	if hostPort(u) != hostPort(pu) {
+		return nil, fmt.Errorf("%s must be on the public host %s", githubCallbackEnv, pu.Host)
+	}
+	if !plainOK(callback) {
+		return nil, fmt.Errorf("%s must be https:// (http:// only on a loopback host such as localhost)", githubCallbackEnv)
+	}
+	return &server.AuthConfig{ClientID: id, ClientSecret: sec, CallbackURL: callback}, nil
+}
+
+// plainOK reports whether raw is https, or http on a loopback host (localhost, 127.0.0.1, [::1]).
+func plainOK(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	h := strings.ToLower(u.Hostname())
+	ip := net.ParseIP(h)
+	return u.Scheme == "http" && (h == "localhost" || ip != nil && ip.IsLoopback())
+}
+
+// hostPort is u's lower-cased host with the scheme's default port filled in.
+func hostPort(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	}
+	return net.JoinHostPort(strings.ToLower(u.Hostname()), port)
+}
+
+// Service-mode credentials; like the secret they are environment-only.
+const (
+	tokenEnv    = "CARDOUT_TOKEN"
+	ownerEnv    = "CARDOUT_OWNER"
+	minTokenLen = 32
+	// trustedProxyEnv stands in for --trusted-proxy in service mode, so compose can pass it
+	// without breaking standalone runs that leave it set.
+	trustedProxyEnv = "CARDOUT_TRUSTED_PROXY"
+)
+
+// envList splits a comma-separated environment variable, dropping blanks.
+func envList(name string) []string {
+	var out []string
+	for _, v := range strings.Split(os.Getenv(name), ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// serviceConfig reads the service-mode credentials and removes the token from the environment;
+// nil outside service mode. signIn tells whether GitHub sign-in is on, which needs the owner.
+func serviceConfig(service bool, proxies []string, signIn bool) (*server.ServiceConfig, error) {
+	token, owner := os.Getenv(tokenEnv), os.Getenv(ownerEnv)
+	if err := os.Unsetenv(tokenEnv); err != nil {
+		return nil, err
+	}
+	if !service {
+		return nil, nil
+	}
+	switch {
+	case token == "":
+		return nil, errors.New("--mode service needs " + tokenEnv + " (e.g. openssl rand -hex 32)")
+	case len(token) < minTokenLen:
+		return nil, fmt.Errorf("%s must be at least %d bytes (e.g. openssl rand -hex 32)", tokenEnv, minTokenLen)
+	case signIn && owner == "":
+		return nil, errors.New("GitHub sign-in in service mode needs " + ownerEnv + " (the owner's email, verified on their GitHub account)")
+	case signIn && !isEmail(owner):
+		return nil, fmt.Errorf("%s must be the owner's email address (verified on their GitHub account), not a GitHub login", ownerEnv)
+	}
+	cfg := &server.ServiceConfig{Token: token, Owner: owner}
+	for _, p := range proxies {
+		prefix, err := netip.ParsePrefix(p)
+		if err != nil {
+			return nil, fmt.Errorf("--trusted-proxy %q is not a CIDR (e.g. 10.0.0.0/8)", p)
+		}
+		cfg.TrustedProxies = append(cfg.TrustedProxies, prefix.Masked())
+	}
+	return cfg, nil
+}
+
+// isEmail reports whether s is a bare email address (local@domain, no display name).
+func isEmail(s string) bool {
+	a, err := mail.ParseAddress(s)
+	return err == nil && a.Name == "" && a.Address == s
 }
 
 // dbDriverEnv and dbDSNEnv choose the database; like the secret they are environment-only, so

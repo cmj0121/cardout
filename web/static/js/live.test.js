@@ -74,6 +74,7 @@ function setup(t, opts = {}) {
     onStatus: (s) => statuses.push(s),
     EventSourceImpl: es.FakeEventSource,
     doc,
+    ...(opts.authorized && { authorized: opts.authorized }),
   });
   return { es, doc, changes, statuses, stop };
 }
@@ -197,6 +198,46 @@ test("stop during a retry wait cancels the retry", (t) => {
   stop();
   t.mock.timers.tick(60000);
   assert.equal(es.sources.length, 1);
+});
+
+test("a closed stream that answers 401 stops retrying, status null", async (t) => {
+  const { es, doc, statuses, changes } = setup(t, {
+    authorized: async () => false,
+  });
+  es.sources[0].emit("change", change("cards"));
+  es.sources[0].fail();
+  await Promise.resolve();
+  await Promise.resolve();
+  t.mock.timers.tick(60000);
+  assert.equal(es.sources.length, 1);
+  assert.equal(es.open().length, 0);
+  assert.equal(statuses.at(-1), null);
+  assert.equal(changes.length, 0);
+  // Showing the tab again does not reopen it either.
+  assert.equal(doc.listeners.size, 0);
+});
+
+test("a closed stream still authorized keeps its retry", async (t) => {
+  let asked = 0;
+  const { es, statuses } = setup(t, {
+    authorized: async () => (asked++, true),
+  });
+  es.sources[0].fail();
+  await Promise.resolve();
+  t.mock.timers.tick(1000);
+  assert.equal(asked, 1);
+  assert.equal(es.sources.length, 2);
+  assert.notEqual(statuses.at(-1), null);
+});
+
+test("a failed authorization check keeps the retry", async (t) => {
+  const { es } = setup(t, {
+    authorized: () => Promise.reject(new Error("offline")),
+  });
+  es.sources[0].fail();
+  await Promise.resolve();
+  t.mock.timers.tick(1000);
+  assert.equal(es.sources.length, 2);
 });
 
 // A focused element: `field` says whether it is an input/textarea/select,

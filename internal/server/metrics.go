@@ -13,7 +13,7 @@ import (
 	"github.com/cmj0121/cardout/internal/version"
 )
 
-// metricsPath is where the Prometheus metrics are served; remoteGate keeps it loopback only.
+// metricsPath is where the Prometheus metrics are served; remoteGate keeps it loopback only, and service mode needs authentication.
 const metricsPath = "/metrics"
 
 // eventsRoute is the route template of the SSE event stream.

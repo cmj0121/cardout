@@ -2200,3 +2200,43 @@ func TestSetVerifyBase(t *testing.T) {
 	}
 	wantCode(t, s.SetVerifyBase(ctx, "CO-FFFFFFFF-1", &sha1), NotFound)
 }
+
+func TestMigrationSessionOwnerEmail(t *testing.T) {
+	sqliteOnly(t)
+	ctx := context.Background()
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "cardout.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	fsys, err := fs.Sub(migrations, "migrations/sqlite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := goose.NewProvider(goose.DialectSQLite3, db, fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.UpTo(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO github_accounts (login, name, avatar_url, token_ct, token_salt, token_nonce, updated_at) VALUES ('octo', '', '', x'00', x'00', x'00', 'x')"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO sessions (id_hash, login, created_at, expires_at) VALUES ('h', 'octo', 'a', 'b')"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.UpTo(ctx, 5); err != nil {
+		t.Fatal(err)
+	}
+	var email string
+	if err := db.QueryRow("SELECT owner_email FROM sessions").Scan(&email); err != nil || email != "" {
+		t.Fatalf("old session owner_email = %q, %v; want empty", email, err)
+	}
+	if _, err := p.DownTo(ctx, 4); err != nil {
+		t.Fatalf("down: %v", err)
+	}
+	if err := db.QueryRow("SELECT owner_email FROM sessions").Scan(&email); err == nil {
+		t.Fatal("owner_email survived the down migration")
+	}
+}
