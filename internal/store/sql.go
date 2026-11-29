@@ -145,6 +145,24 @@ func (s *SQL) SchemaVersion(ctx context.Context) (int64, error) {
 	return s.migrations.GetDBVersion(ctx)
 }
 
+// Ready pings the database and checks its schema version is the latest embedded
+// migration: one binary version per database, so a differing schema is not ready.
+func (s *SQL) Ready(ctx context.Context) error {
+	if err := s.db.PingContext(ctx); err != nil {
+		return fmt.Errorf("ping: %w", err)
+	}
+	have, err := s.SchemaVersion(ctx)
+	if err != nil {
+		return fmt.Errorf("schema version: %w", err)
+	}
+	src := s.migrations.ListSources()
+	want := src[len(src)-1].Version
+	if have != want {
+		return fmt.Errorf("schema version %d, binary expects %d", have, want)
+	}
+	return nil
+}
+
 func (s *SQL) Close() error { return s.db.Close() }
 
 type querier interface {

@@ -236,6 +236,8 @@ type Store interface {
 	// MergeCheck is MergeReport for the server's scan: a landed card merges only while it is a passed
 	// verifying card whose verify base is still the Base it was scanned from; otherwise it is skipped.
 	MergeCheck(ctx context.Context, repo string, scan MergeScan, by Actor) (MergeResult, error)
+	// Ready reports whether the database answers and its schema is the one this binary embeds.
+	Ready(ctx context.Context) error
 	Close() error
 }
 

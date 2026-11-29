@@ -100,6 +100,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	registerAPI(r, logger, st, b, mc)
 	registerSkill(r, logger)
 	registerSEO(r, logger, st, o.publicURL)
+	registerProbes(r, logger, st)
 	r.Any("/mcp", gin.WrapH(newMCP(st, mc, logger)))
 
 	files := http.FileServerFS(assets)
@@ -158,7 +159,7 @@ func Run(ctx context.Context, listen string, h http.Handler, logger zerolog.Logg
 	logger.Info().Msgf("listening on http://%s", ln.Addr())
 	if public {
 		logger.Info().Str("public_url", o.publicURL).
-			Msg("public mode: only robots.txt, sitemaps and /r/<hash> are reachable from remote clients")
+			Msg("public mode: only robots.txt, sitemaps, /r/<hash>, /healthz and /readyz are reachable from remote clients")
 	}
 
 	select {
@@ -293,7 +294,7 @@ func publicHosts(u *url.URL) []string {
 	return []string{host}
 }
 
-// remoteGate serves only GET/HEAD of the SEO surface to non-loopback peers and,
+// remoteGate serves only GET/HEAD of the SEO surface and the probes to non-loopback peers and,
 // in public mode, to any request whose Host is publicURL's or that carries a
 // forwarding header (a same-host proxy makes every peer loopback); everything
 // else gets a plain 404. Requests it lets through get a
@@ -315,7 +316,7 @@ func remoteGate(next http.Handler, publicURL string, logger zerolog.Logger) (htt
 			next.ServeHTTP(w, r)
 			return
 		}
-		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && isSEOPath(r.URL.Path) {
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && (isSEOPath(r.URL.Path) || isProbePath(r.URL.Path)) {
 			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(gateWriteTimeout))
 			next.ServeHTTP(w, r)
 			return
@@ -349,6 +350,30 @@ func isLoopbackPeer(remoteAddr string) bool {
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
 }
+
+var readyTimeout = 2 * time.Second
+
+// registerProbes serves /healthz, which never touches the store, and /readyz,
+// which reports Store.Ready; the reason it is not ready is logged, never returned.
+func registerProbes(r *gin.Engine, logger zerolog.Logger, st store.Store) {
+	health := func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) }
+	ready := func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), readyTimeout)
+		defer cancel()
+		if err := st.Ready(ctx); err != nil {
+			logger.Warn().Err(err).Msg("not ready")
+			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "not_ready", "checks": gin.H{"db": "fail"}})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"status": "ready", "checks": gin.H{"db": "ok"}})
+	}
+	r.GET("/healthz", health)
+	r.HEAD("/healthz", health)
+	r.GET("/readyz", ready)
+	r.HEAD("/readyz", ready)
+}
+
+func isProbePath(path string) bool { return path == "/healthz" || path == "/readyz" }
 
 func isSEOPath(path string) bool {
 	switch path {
