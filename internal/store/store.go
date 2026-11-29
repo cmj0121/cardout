@@ -182,6 +182,7 @@ const (
 	CrossRepo Code = "cross_repo"
 	Forbidden Code = "forbidden"
 	Conflict  Code = "conflict"
+	Busy      Code = "busy" // a write lock was not granted in time; retry later
 )
 
 type Error struct {

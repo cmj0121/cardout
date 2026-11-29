@@ -19,8 +19,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 	_ "modernc.org/sqlite"
 
@@ -113,13 +114,29 @@ func connect(cfg Config) (*sql.DB, dialect, error) {
 		db, err := openSQLiteDB(cfg.DSN)
 		return db, sqliteDialect{}, err
 	case "postgres":
-		db, err := sql.Open("pgx", cfg.DSN)
+		pc, err := pgConfig(cfg.DSN)
 		if err != nil {
 			return nil, nil, fmt.Errorf("open postgres: %w", err)
 		}
-		return db, postgresDialect{}, nil
+		return stdlib.OpenDB(*pc), postgresDialect{}, nil
 	}
 	return nil, nil, fmt.Errorf("unknown database driver %q", cfg.Driver)
+}
+
+// defaultConnectTimeout bounds each postgres connection attempt when the DSN sets
+// no connect_timeout, so an unreachable host fails startup instead of hanging.
+const defaultConnectTimeout = 10 * time.Second
+
+// pgConfig parses dsn, applying defaultConnectTimeout unless it sets connect_timeout.
+func pgConfig(dsn string) (*pgx.ConnConfig, error) {
+	pc, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	if pc.ConnectTimeout == 0 {
+		pc.ConnectTimeout = defaultConnectTimeout
+	}
+	return pc, nil
 }
 
 // OpenSQLite opens the SQLite database at path, applies the pragmas and migrates it.
@@ -232,21 +249,27 @@ func (s *SQL) write(ctx context.Context, key string, fn func(tx *sql.Tx) error) 
 	}
 	if err := s.d.lock(ctx, tx, key); err != nil {
 		tx.Rollback()
-		return err
+		return pgCode(err)
 	}
 	if err := fn(tx); err != nil {
 		tx.Rollback()
-		return uniqueConflict(err)
+		return pgCode(err)
 	}
-	return uniqueConflict(tx.Commit())
+	return pgCode(tx.Commit())
 }
 
-// uniqueConflict turns a PostgreSQL unique violation (SQLSTATE 23505) into Conflict,
-// so a race the write locks miss still answers 409.
-func uniqueConflict(err error) error {
+// pgCode turns a PostgreSQL unique violation (SQLSTATE 23505) into Conflict, so a
+// race the write locks miss still answers 409, and a lock wait that ran out
+// (55P03, lock_not_available) into Busy.
+func pgCode(err error) error {
 	var pg *pgconn.PgError
-	if errors.As(err, &pg) && pg.Code == "23505" {
-		return fail(Conflict, "the change conflicts with an existing %s", pg.TableName)
+	if errors.As(err, &pg) {
+		switch pg.Code {
+		case "23505":
+			return fail(Conflict, "the change conflicts with an existing %s", pg.TableName)
+		case "55P03":
+			return fail(Busy, "the repository is busy, try again later")
+		}
 	}
 	return err
 }

@@ -353,14 +353,44 @@ func isLoopbackPeer(remoteAddr string) bool {
 
 var readyTimeout = 2 * time.Second
 
+// readyTTL is how long a /readyz result is reused, so a flood of the public,
+// unauthenticated probe costs at most about one database check per readyTTL.
+var readyTTL = time.Second
+
+// readiness runs Store.Ready at most once per ttl: concurrent callers wait for the
+// check in flight and share its result, ok or not.
+type readiness struct {
+	st  store.Store
+	ttl time.Duration
+	now func() time.Time
+
+	mu  sync.Mutex
+	at  time.Time // when err was checked; zero before the first check
+	err error
+}
+
+func (r *readiness) check(ctx context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.at.IsZero() && r.now().Sub(r.at) < r.ttl {
+		return r.err
+	}
+	// Detached from the caller, so one client giving up does not fail the
+	// result every waiter shares.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), readyTimeout)
+	defer cancel()
+	r.err = r.st.Ready(ctx)
+	r.at = r.now()
+	return r.err
+}
+
 // registerProbes serves /healthz, which never touches the store, and /readyz,
 // which reports Store.Ready; the reason it is not ready is logged, never returned.
 func registerProbes(r *gin.Engine, logger zerolog.Logger, st store.Store) {
+	rd := &readiness{st: st, ttl: readyTTL, now: time.Now}
 	health := func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) }
 	ready := func(c *gin.Context) {
-		ctx, cancel := context.WithTimeout(c.Request.Context(), readyTimeout)
-		defer cancel()
-		if err := st.Ready(ctx); err != nil {
+		if err := rd.check(c.Request.Context()); err != nil {
 			logger.Warn().Err(err).Msg("not ready")
 			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "not_ready", "checks": gin.H{"db": "fail"}})
 			return

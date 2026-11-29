@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -64,8 +65,16 @@ func (postgresDialect) publicReposSQL() string {
 	return "SELECT " + repoCols + " FROM repos r JOIN repo_rules rr ON rr.repo = r.hash WHERE (rr.rules::jsonb ->> 'visibility') = 'public'"
 }
 
-// lock takes a transaction-scoped advisory lock on key, released at commit or rollback.
+// lockTimeout bounds every lock wait of a postgres write transaction; write()
+// answers Busy when it runs out.
+var lockTimeout = 30 * time.Second
+
+// lock takes a transaction-scoped advisory lock on key, released at commit or
+// rollback, waiting at most lockTimeout for it and for any later lock in the tx.
 func (postgresDialect) lock(ctx context.Context, tx *sql.Tx, key string) error {
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf("SET LOCAL lock_timeout = %d", lockTimeout.Milliseconds())); err != nil {
+		return err
+	}
 	_, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", key)
 	return err
 }
