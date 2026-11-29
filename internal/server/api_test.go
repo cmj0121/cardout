@@ -205,6 +205,17 @@ func TestCardsListAndCounts(t *testing.T) {
 		t.Errorf("counts = %v, want initial 3", got)
 	}
 
+	if got := keys(ok[[]store.Card](t, e, "GET", base+"/cards?q=tAS", "", 200)); got != ka(2) {
+		t.Errorf("q subject = %s", got)
+	}
+	ok[store.Card](t, e, "PATCH", "/api/v1/cards/"+ka(3), `{"summary":"Cache miss"}`, 200)
+	if got := keys(ok[[]store.Card](t, e, "GET", base+"/cards?q=cache", "", 200)); got != ka(3) {
+		t.Errorf("q summary = %s", got)
+	}
+	if got := keys(ok[[]store.Card](t, e, "GET", base+"/cards?q=", "", 200)); got != ka(3)+","+ka(1)+","+ka(2) {
+		t.Errorf("empty q = %s", got)
+	}
+	e.fail(t, "GET", base+"/cards?q="+strings.Repeat("x", 201), "", "invalid")
 	e.fail(t, "GET", base+"/cards?status=nope", "", "invalid")
 	e.fail(t, "GET", "/api/v1/repos/00000000/cards", "", "invalid")
 	e.fail(t, "GET", "/api/v1/repos/00000000/counts", "", "invalid")

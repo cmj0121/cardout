@@ -464,6 +464,40 @@ func TestListCardsFiltersAndCounts(t *testing.T) {
 	wantCode(t, err, Invalid)
 }
 
+func TestListCardsQuery(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	if _, err := s.UpdateCard(ctx, ka(8), CardPatch{Summary: new("Fix the Login FLOW")}, agentA); err != nil {
+		t.Fatal(err)
+	}
+	all, err := s.ListCards(ctx, CardFilter{Repo: repoA})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for q, want := range map[string][]string{
+		"":           keys(all),
+		"  ":         keys(all),
+		"STORY":      {ka(2), ka(6)},
+		" task 7 ":   {ka(7)},
+		"login flow": {ka(8)},
+		"nothing":    {},
+	} {
+		got, err := s.ListCards(ctx, CardFilter{Repo: repoA, Query: q})
+		if err != nil || got == nil || !slices.Equal(keys(got), want) {
+			t.Errorf("query %q = %v, %v; want %v", q, keys(got), err, want)
+		}
+	}
+	got, err := s.ListCards(ctx, CardFilter{Repo: repoA, Query: "task", Type: []string{"bug"}})
+	if err != nil || len(got) != 0 {
+		t.Errorf("query with type = %v, %v", keys(got), err)
+	}
+	if _, err := s.ListCards(ctx, CardFilter{Repo: repoA, Query: strings.Repeat("q", 200)}); err != nil {
+		t.Errorf("200-char query: %v", err)
+	}
+	_, err = s.ListCards(ctx, CardFilter{Repo: repoA, Query: strings.Repeat("q", 201)})
+	wantCode(t, err, Invalid)
+}
+
 func TestTreeAndAncestors(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
@@ -1586,13 +1620,13 @@ func TestLegacyRulesReadAsPrivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := s.GetRules(ctx, repoA)
-	if err != nil || r.Visibility != "private" || r.DefaultBranch != "trunk" {
+	if err != nil || r.Visibility != "private" || r.Parallel != 3 || r.DefaultBranch != "trunk" {
 		t.Fatalf("rules = %+v, %v", r, err)
 	}
-	if _, r, err = s.SyncRules(ctx, repoA, []byte("version: 1\nrepo:\n  hash: "+repoA+"\nseo:\n  visibility: public\n"), SourceAgent, agentA); err != nil || r.Visibility != "public" {
+	if _, r, err = s.SyncRules(ctx, repoA, []byte("version: 1\nrepo:\n  hash: "+repoA+"\nseo:\n  visibility: public\nagents:\n  parallel: 6\n"), SourceAgent, agentA); err != nil || r.Visibility != "public" || r.Parallel != 6 {
 		t.Fatalf("sync = %+v, %v", r, err)
 	}
-	if r, err = s.GetRules(ctx, repoA); err != nil || r.Visibility != "public" {
+	if r, err = s.GetRules(ctx, repoA); err != nil || r.Visibility != "public" || r.Parallel != 6 {
 		t.Fatalf("rules after sync = %+v, %v", r, err)
 	}
 }

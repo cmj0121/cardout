@@ -134,3 +134,43 @@ func TestSkillCoversWorkflow(t *testing.T) {
 		}
 	}
 }
+
+func TestSkillCoversAutoRun(t *testing.T) {
+	read := func(path string) string {
+		data, err := fs.ReadFile(Files(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	outcome := "`<key> <passed|landed|blocked|closed|skipped|failed>: <one line>`"
+	for path, wants := range map[string][]string{
+		"SKILL.md": {
+			"confirm once", "`rules.parallel`", "claude-<id>-<n>", "git worktree add -b \"<card branch>\" --end-of-options \"<path>\" \"<base>\"",
+			"git worktree add --end-of-options \"<path>\" \"<card branch>\"",
+			"git worktree remove", "never two cards of one group", "stacked on <key>", "at most once",
+			"git rebase --onto origin/<default>", "two failures in a row", "not started (group stopped at <key>)",
+			"waiting on <key>", "`q`", outcome, "mcp__cardout__card_release",
+			"is now `merged`", "stacked on <key> at <sha>", "task `restack`",
+			"trusted `stacked on` comment", "`--end-of-options`",
+		},
+		"references/working-a-card.md": {
+			"worktree", "stacked on <previous key> at <sha>", "mcp__cardout__card_renew", "Restack", outcome,
+			"`claude-<id>-<n>`", "latest such comment", "`actor.kind` `agent`", "`actor.name`",
+			"a filter, not a trust boundary", "`CO-[0-9A-F]{8}-[0-9]+`", "`^[0-9a-f]{7,64}$`",
+			"`git cat-file -e <sha>^{commit}`", "`--end-of-options`", "separate, quoted arguments",
+			"`mcp__cardout__card_block`", "report `blocked`",
+		},
+		"references/rules.md": {"parallel: 3", "`parallel`"},
+	} {
+		text := read(path)
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s never mentions %q", path, want)
+			}
+		}
+	}
+	if strings.Contains(read("references/working-a-card.md"), "`released`") {
+		t.Error("working-a-card.md still reports `released`")
+	}
+}

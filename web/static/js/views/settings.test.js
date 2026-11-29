@@ -330,6 +330,7 @@ const synced = {
   maxRetries: 2,
   onMissingAc: false,
   handleTimeMinutes: 90,
+  parallel: 4,
   mergeIntervalMinutes: 15,
   mergeLimit: 7,
   visibility: "public",
@@ -346,6 +347,7 @@ test("rulesRows covers every rule with its .cardout.yaml key", () => {
       "blocked.max_retries",
       "blocked.on_missing_ac",
       "handle_time",
+      "agents.parallel",
       "merge_check.interval",
       "merge_check.limit",
       "seo.visibility",
@@ -359,6 +361,7 @@ test("rulesRows covers every rule with its .cardout.yaml key", () => {
     "2",
     "Worked as is",
     "1 hour 30 minutes",
+    "4",
     "15 minutes",
     "7",
     "Public",
@@ -367,6 +370,7 @@ test("rulesRows covers every rule with its .cardout.yaml key", () => {
     text(rulesRows(DEFAULT_RULES, "AB12CD34")[4]),
     "Blocked when picked",
   );
+  assert.equal(text(rulesRows(DEFAULT_RULES, "AB12CD34")[6]), "3");
 });
 
 test("rulesSection shows the rules read-only, verify as a code list, and where they come from", () => {
