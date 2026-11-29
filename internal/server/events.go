@@ -397,6 +397,27 @@ func (n *notifying) merged(repo string) func(store.MergeResult, error) (store.Me
 	}
 }
 
+func (n *notifying) SignIn(ctx context.Context, a store.GitHubAccount, ttl time.Duration) (string, error) {
+	return n.st.SignIn(ctx, a, ttl)
+}
+
+func (n *notifying) Session(ctx context.Context, cookie string) (store.Session, error) {
+	return n.st.Session(ctx, cookie)
+}
+
+func (n *notifying) SessionToken(ctx context.Context, cookie string) (string, error) {
+	return n.st.SessionToken(ctx, cookie)
+}
+
+// SignOut publishes repos after every successful forgetToken call, as it may have unlinked repos.
+func (n *notifying) SignOut(ctx context.Context, cookie string, forgetToken bool) error {
+	err := n.st.SignOut(ctx, cookie, forgetToken)
+	if err == nil && forgetToken {
+		n.b.Publish(Change{Kind: "repos"})
+	}
+	return err
+}
+
 func (n *notifying) Ready(ctx context.Context) error {
 	return n.st.Ready(ctx)
 }
