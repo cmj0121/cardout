@@ -73,30 +73,35 @@ cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.
 The server still has no TLS built in: put a TLS proxy in front (see [Behind a TLS proxy](#behind-a-tls-proxy)).
 A service mode shared by a team, with access control, is planned (see [What's next](../README.md#whats-next)).
 
-| Setting                 | Value                                                                                   |
-| ----------------------- | --------------------------------------------------------------------------------------- |
-| `--mode`                | `standalone`, the default, or `service`. Any other value stops the server at start.     |
-| `--public-url`          | Required with `--mode service`: the origin clients reach, under the public-mode rules.  |
-|                         | `http://localhost:8080` is accepted, for use on the host alone.                         |
-| `--trusted-proxy`       | A peer range, such as `10.0.0.0/8` or `127.0.0.1/32`, whose `X-Forwarded-Proto` counts. |
-|                         | Repeatable. Service mode only: in standalone or public mode the flag stops the server.  |
-| `CARDOUT_TOKEN`         | Required: the bearer token, at least 32 bytes. Removed from the environment once read.  |
-| `CARDOUT_OWNER`         | The owner's GitHub login, compared case-insensitively. Required with GitHub sign-in on; |
-|                         | without it, optional, and it names the actor of writes (`owner` when unset).            |
-| `CARDOUT_TRUSTED_PROXY` | Comma-separated ranges, read in place of `--trusted-proxy` when no flag is given. Read  |
-|                         | only with `--mode service`, ignored otherwise.                                          |
+| Setting                 | Value                                                                                     |
+| ----------------------- | ----------------------------------------------------------------------------------------- |
+| `--mode`                | `standalone`, the default, or `service`. Any other value stops the server at start.       |
+| `--public-url`          | Required with `--mode service`: the origin clients reach, under the public-mode rules.    |
+|                         | It must be `https://`; `http://` only on `localhost`, `127.0.0.1` or `[::1]`.             |
+| `--trusted-proxy`       | A peer range, such as `10.0.0.0/8` or `127.0.0.1/32`, whose `X-Forwarded-Proto` counts.   |
+|                         | Repeatable. Service mode only: in standalone or public mode the flag stops the server.    |
+| `CARDOUT_TOKEN`         | Required: the bearer token, at least 32 bytes. Removed from the environment once read.    |
+| `CARDOUT_OWNER`         | The owner's email address, verified on their GitHub account, compared case-insensitively. |
+|                         | Required with GitHub sign-in on, unused without it.                                       |
+| `CARDOUT_TRUSTED_PROXY` | Comma-separated ranges, read in place of `--trusted-proxy` when no flag is given. Read    |
+|                         | only with `--mode service`, ignored otherwise.                                            |
 
 Like `CARDOUT_SECRET`, the variables are read from the environment or from `.env`, never from flags, so the token
 stays out of the process list. A bad setting stops the server at start with one of these errors:
 
 - `--mode service needs --public-url`
+- `--mode service needs an https:// --public-url (http:// only on a loopback host such as localhost), got <url>`
 - `--trusted-proxy needs --mode service`
 - `--trusted-proxy "<value>" is not a CIDR (e.g. 10.0.0.0/8)`, for the flag and the variable alike
 - `--mode service needs CARDOUT_TOKEN (e.g. openssl rand -hex 32)`
 - `CARDOUT_TOKEN must be at least 32 bytes (e.g. openssl rand -hex 32)`
-- `GitHub sign-in in service mode needs CARDOUT_OWNER (the one GitHub login allowed to sign in)`
+- `GitHub sign-in in service mode needs CARDOUT_OWNER (the owner's email, verified on their GitHub account)`
+- `CARDOUT_OWNER must be the owner's email address (verified on their GitHub account), not a GitHub login`
 - `CARDOUT_GITHUB_CALLBACK_URL must be an http(s):// URL with path /auth/github/callback`
 - `CARDOUT_GITHUB_CALLBACK_URL must be on the public host <host>`
+- `CARDOUT_GITHUB_CALLBACK_URL must be https:// (http:// only on a loopback host such as localhost)`
+- `GitHub sign-in on an https:// --public-url needs --trusted-proxy (or CARDOUT_TRUSTED_PROXY): …`: the server
+  serves no TLS, so an `https` origin always means a proxy in front, and that proxy must be trusted
 
 A server that starts logs `service mode configured` with its mode, public URL, callback, owner and trusted proxies,
 never the token.
@@ -107,24 +112,26 @@ A request is authenticated when it carries either credential:
 
 - `Authorization: Bearer <token>`, equal to `CARDOUT_TOKEN`. The API, `/mcp`, `/skill/` and `/metrics` take it,
   from scripts, agents and scrapers.
-- The board's session cookie, `cardout_session`, of the owner. The board needs [GitHub sign-in](#github-sign-in),
-  because a browser cannot send the bearer token. The owner is checked on every request, not only at sign-in, so a
-  session of another login, left from use in standalone mode, counts as signed out.
+- The board's session cookie, `cardout_session`, of a sign-in that service mode admitted under the owner's email.
+  The board needs [GitHub sign-in](#github-sign-in), because a browser cannot send the bearer token. The owner is
+  checked on every request, not only at sign-in, so any other session, such as one left from use in standalone mode
+  or from before the upgrade that brought owner emails, counts as signed out until the owner signs in again.
 
-An `Authorization` header that is not exactly the token answers `401`, on every path, the open ones too. A cookie
+An `Authorization` header that is not exactly the token answers `401` on every path but the open pages outside
+`/api`, which pass before any credential is looked at. A cookie
 works with or without `Origin`; an `Origin`, when present, must be the public origin or a loopback one at the
 server's port, as must `Host`, or the request is refused with `403 forbidden`.
 
 Without a credential, a request reaches only the open surface:
 
-| Path                                                       | What is open                                      |
-| ---------------------------------------------------------- | ------------------------------------------------- |
-| `/healthz`, `/readyz`                                      | `GET`, `HEAD`: the [probes](#probes).             |
-| `/robots.txt`, `/sitemap.xml`, `/sitemap.txt`, `/r/<HASH>` | `GET`, `HEAD`, as in [public mode](#public-mode). |
-| `/auth/github/login`, `/auth/github/callback`              | Sign-in; the callback lets in only the owner.     |
-| `/auth/logout`                                             | `POST`, which follows its `Origin` rule.          |
-| `/api/v1/session`                                          | `GET`, `HEAD`, which answer signed-out.           |
-| `/`, `/index.html`, `/static/*`, `/favicon*`               | `GET`, `HEAD`: the board's files, for sign-in.    |
+| Path                                                        | What is open                                      |
+| ----------------------------------------------------------- | ------------------------------------------------- |
+| `/healthz`, `/readyz`                                       | `GET`, `HEAD`: the [probes](#probes).             |
+| `/robots.txt`, `/sitemap.xml`, `/sitemap.txt`, `/r/<HASH>`  | `GET`, `HEAD`, as in [public mode](#public-mode). |
+| `/auth/github/login`, `/auth/github/callback`               | Sign-in; the callback lets in only the owner.     |
+| `/auth/logout`                                              | `POST`, which follows its `Origin` rule.          |
+| `/api/v1/session`                                           | `GET`, `HEAD`, which answer signed-out.           |
+| `/` and the board's files, such as `/index.html`, `/app.js` | `GET`, `HEAD`: the board, so it can sign in.      |
 
 Everything else needs a credential:
 
@@ -134,7 +141,10 @@ Everything else needs a credential:
 | `/mcp`, `/skill`, `/skill/*`, `/metrics` | `401 unauthorized`.                                            |
 | Anything else                            | `404 not found`.                                               |
 
-`/api/version` is under `/api` too. Each `401` carries `WWW-Authenticate: Bearer`. The board answers a `401` by
+`/api/version` is under `/api` too. The board's files are the ones built into the binary; any other path is not
+open. Each `401` carries `WWW-Authenticate: Bearer`, and the server logs it at warn as
+`unauthenticated request refused`, with `reason` `missing` (no credential) or `bad_bearer` (a wrong token), the
+method, the path and, from a trusted proxy, `forwarded_for`; never the token it was sent. The board answers a `401` by
 showing only its sign-in screen; with GitHub sign-in off, that screen says the board is private and has no sign-in
 link.
 
@@ -149,8 +159,9 @@ curl -H "Authorization: Bearer $CARDOUT_TOKEN" http://127.0.0.1:8080/api/v1/repo
 
 The image's `HEALTHCHECK` probes `/readyz`, which stays open.
 
-**Writes name the owner.** Every authenticated write is recorded as the human owner: the `CARDOUT_OWNER` login,
-for the bearer and the session alike, or `owner` when the bearer is used with no owner set. Nothing is recorded as
+**Writes name the owner.** Every authenticated write is recorded as the human owner, by GitHub login: a session
+writes as its own login, and the bearer as the login of the owner's newest sign-in, or `owner` before any sign-in
+or with sign-in off. Nothing is recorded as
 `local` in service mode. MCP write tools still record the `agent` they are given. The server logs each
 authenticated request other than `GET`, `HEAD` and `OPTIONS` as `authenticated request`, with `cred` (`bearer` or
 `session`), the actor, the method, the path, the status and, from a trusted proxy, `forwarded_for`.
@@ -184,15 +195,21 @@ one token at a time. Board sign-ins survive the restart.
 
 - The callback defaults to `<--public-url>/auth/github/callback`, such as
   `https://cards.example.com/auth/github/callback`; register that one on the OAuth App, with the public URL as its
-  **Homepage URL**. `CARDOUT_GITHUB_CALLBACK_URL` may override it, over `http://` or `https://`, but only on the
-  public host and port, with the path `/auth/github/callback` and no query, fragment or user info.
-- `CARDOUT_OWNER` is required. A GitHub login other than the owner, compared case-insensitively, gets
-  `403 forbidden: this server signs in only its owner` from the callback, before any token or session is stored.
+  **Homepage URL**. `CARDOUT_GITHUB_CALLBACK_URL` may override it, but only on the public host and port, over
+  `https://` (`http://` only on a loopback host), with the path `/auth/github/callback` and no query, fragment or
+  user info.
+- `CARDOUT_OWNER` is required, and is the owner's email address, not a GitHub login: a login can be renamed and
+  then claimed by someone else, a verified email cannot. The callback reads the account's emails from GitHub and
+  admits it only when one of them equals `CARDOUT_OWNER`, compared case-insensitively, and is verified. Any other
+  account gets `403 forbidden: this server signs in only its owner`, before any token or session is stored.
 - Signing in starts only on the callback's origin. Behind a TLS proxy the server sees plain HTTP, so it believes
-  the origin is `https` only when a [trusted proxy](#behind-a-tls-proxy) sends `X-Forwarded-Proto: https`; without
-  `--trusted-proxy`, an `https` callback sends every sign-in back to the sign-in page.
+  the origin is `https` only when a [trusted proxy](#behind-a-tls-proxy) sends `X-Forwarded-Proto: https`. An
+  `https` public URL with sign-in on and no `--trusted-proxy` therefore stops the server at start; for a proxy on
+  the same host, pass `--trusted-proxy 127.0.0.1/32`.
 - The state, session and logout cookies are `Secure` only when the request came over TLS, which the server does not
-  serve, or a trusted proxy sends `X-Forwarded-Proto: https`.
+  serve, or a trusted proxy sends `X-Forwarded-Proto: https`. Such `https` requests also get
+  `Strict-Transport-Security: max-age=31536000`.
+- Sessions from before the upgrade to owner emails are refused in service mode; the owner signs in once again.
 
 In service mode sign-in is access control: the board, its reads and its writes need the owner's session, and the
 rules of [Sign-in is identity, not access control](#sign-in-is-identity-not-access-control) do not apply.
@@ -202,8 +219,9 @@ rules of [Sign-in is identity, not access control](#sign-in-is-identity-not-acce
 Run the server on loopback and let a TLS proxy on the same host reach it. The proxy must pass the public `Host`,
 should reject requests for other hosts and should set `X-Forwarded-Proto` and `X-Forwarded-For`; give its address to
 `--trusted-proxy`. Only when the TCP peer is in a trusted range is `X-Forwarded-Proto: https` believed: it makes
-cookies `Secure` and the sign-in origin `https`. `X-Forwarded-For` goes only into the log. From any other peer both
-headers are ignored, and `Forwarded` and the PROXY protocol are not read.
+cookies `Secure` and the sign-in origin `https`, and adds `Strict-Transport-Security`. With GitHub sign-in on, an
+`https` public URL without a trusted proxy stops the server at start. `X-Forwarded-For` goes only into the log.
+From any other peer both headers are ignored, and `Forwarded` and the PROXY protocol are not read.
 
 ```sh
 cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.example.com \
@@ -327,16 +345,19 @@ way the URL must:
   local-only, even in [public mode](#public-mode);
 - have the path `/auth/github/callback`, with no query or fragment.
 
-In service mode the callback is on the public URL instead; see [Sign-in in service mode](#sign-in-in-service-mode).
+With a `--listen` that is not loopback, such as the compose container's `0.0.0.0:8080` in public mode, the server
+skips sign-in with a warning and runs without it. In service mode the callback is on the public URL instead; see
+[Sign-in in service mode](#sign-in-in-service-mode).
 
 Outside service mode, `--listen` needs a fixed port with sign-in on: port `0` stops the server at start. Sign-in
 always finishes on the callback's host, so a board opened at `http://localhost:8080` is sent to the sign-in page of
 `http://127.0.0.1:8080` when you sign in; click **Sign in with GitHub** again there, and the board stays on that
 host.
 
-When you click **Sign in with GitHub**, GitHub asks you to authorize the app for the `repo` and `read:user`
-scopes. `read:user` gives the board your login, name and avatar; `repo` lets the server read the private
-repositories you import. A sign-in lasts 7 days, and survives a restart of the server. A sign-in still in progress
+When you click **Sign in with GitHub**, GitHub asks you to authorize the app for the `repo`, `read:user` and
+`user:email` scopes. `read:user` gives the board your login, name and avatar; `repo` lets the server read the
+private repositories you import; `user:email` lets [service mode](#sign-in-in-service-mode) check the owner's
+email. A sign-in lasts 7 days, and survives a restart of the server. A sign-in still in progress
 does not: the server keeps it in memory for 10 minutes, so after a restart, or after 10 minutes, the board says the
 sign-in link expired; start it again.
 
@@ -437,16 +458,25 @@ Run one version of CardOut per database. A server whose built-in table version d
 reports not ready (see [Probes](#probes)), so a rolling upgrade across table versions is not supported: stop the
 old servers, then start the new ones.
 
-To roll back to a release from before [GitHub sign-in](#github-sign-in), whose table version is 3, move the database
-back first, because the older binary reports not ready on version 4. Stop the server, run the
-[goose](https://github.com/pressly/goose) CLI against the migrations of your storage, then start the old binary:
+To roll back to an older release, move the database back to its table version first, because the older binary
+reports not ready on a newer one. Stop the server, run the [goose](https://github.com/pressly/goose) CLI against
+the migrations of your storage, then start the old binary. Version 5 adds the owner email of service-mode sessions;
+to roll back to a release from before it, go down to 4:
+
+```sh
+goose -dir internal/store/migrations/sqlite sqlite3 cardout.db down-to 4
+goose -dir internal/store/migrations/postgres postgres "$CARDOUT_DB_DSN" down-to 4
+```
+
+Going down to 4 drops only that column. A release from before [GitHub sign-in](#github-sign-in) has table
+version 3:
 
 ```sh
 goose -dir internal/store/migrations/sqlite sqlite3 cardout.db down-to 3
 goose -dir internal/store/migrations/postgres postgres "$CARDOUT_DB_DSN" down-to 3
 ```
 
-Going down drops the GitHub accounts, the sessions and the link from imported repositories to the account, so
+Going down to 3 drops the GitHub accounts, the sessions and the link from imported repositories to the account, so
 repositories imported from GitHub lose their token. Add a token again in **Repo setup** for each private one.
 
 ## Probes
@@ -549,10 +579,10 @@ non-GitHub hosts. A bind mount in place of the volume must be writable by that u
   they get `404`; read the metrics from inside the container, for example
   `docker compose exec cardout wget -qO- http://127.0.0.1:8080/metrics`. In service mode, scrape it from the host
   with the bearer token.
-- **GitHub sign-in only in service mode.** In public mode [sign-in](#github-sign-in) is loopback-only and cannot be
-  reached from outside the container, and public mode stores no token, so `CARDOUT_SECRET` is optional. In service
-  mode the board needs sign-in, with its callback at `<--public-url>/auth/github/callback`; the API and the agent
-  tools need only the token.
+- **GitHub sign-in only in service mode.** In public mode [sign-in](#github-sign-in) is loopback-only, so with the
+  container's non-loopback `--listen` the server skips it with a warning; public mode stores no token, so
+  `CARDOUT_SECRET` is optional. In service mode the board needs sign-in, with its callback at
+  `<--public-url>/auth/github/callback`; the API and the agent tools need only the token.
 
 ### Compose
 
@@ -571,7 +601,8 @@ To run [service mode](#service-mode), set `CARDOUT_MODE=service` and the token i
 the container refuses to start. The API, `/mcp` and host-side `curl` need only the token. The board needs GitHub
 sign-in too, because a browser cannot send the bearer token: register an OAuth App whose callback is
 `<CARDOUT_PUBLIC_URL>/auth/github/callback`, such as `http://localhost:8080/auth/github/callback` for use on the
-host alone, and set its client ID and secret, `CARDOUT_SECRET` and `CARDOUT_OWNER`:
+host alone, and set its client ID and secret, `CARDOUT_SECRET` and `CARDOUT_OWNER`, your email verified on GitHub.
+Any other `http://` public URL is refused, and an `https://` one with sign-in needs `CARDOUT_TRUSTED_PROXY`:
 
 ```sh
 CARDOUT_MODE=service
@@ -581,7 +612,7 @@ CARDOUT_TRUSTED_PROXY=172.16.0.0/12
 CARDOUT_SECRET=<64 hex characters>
 CARDOUT_GITHUB_CLIENT_ID=<the app's client ID>
 CARDOUT_GITHUB_CLIENT_SECRET=<the app's client secret>
-CARDOUT_OWNER=<your GitHub login>
+CARDOUT_OWNER=<your email, verified on GitHub>
 ```
 
 Behind a TLS proxy, `CARDOUT_TRUSTED_PROXY` takes the comma-separated ranges the proxy connects from, such as the
@@ -590,10 +621,10 @@ service mode, and ignores it in public mode.
 
 The container gets only `CARDOUT_SECRET`, `CARDOUT_DB_DRIVER`, `CARDOUT_DB_DSN`, `CARDOUT_TOKEN`, `CARDOUT_OWNER`,
 `CARDOUT_TRUSTED_PROXY` and the `CARDOUT_GITHUB_*` variables from that environment, not the whole `.env`. The GitHub
-sign-in variables reach it in both modes and are checked in both: in public mode leave them empty, or keep them
-valid there (the client ID needs `CARDOUT_SECRET`, and a callback URL must follow the loopback rule of
-[GitHub sign-in](#github-sign-in)), or the container stops at start. It runs with a read-only root filesystem
-(`/tmp` is a tmpfs, `/data` the volume), every Linux capability dropped and `no-new-privileges`.
+sign-in variables reach it in both modes. In public mode the container listens on `0.0.0.0`, so the server skips
+sign-in with a warning; the client ID and secret must still be set together, and need `CARDOUT_SECRET`. It runs
+with a read-only root filesystem (`/tmp` is a tmpfs, `/data` the volume), every Linux capability dropped and
+`no-new-privileges`.
 
 To use PostgreSQL, the `pg` profile adds a `postgres:17.12-alpine3.24` service. Set these in `.env`, then start it:
 

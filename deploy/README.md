@@ -84,7 +84,8 @@ The unit runs with no capabilities, a read-only file system outside `/var/lib/ca
 with keys under a user's `~/.ssh`). Check the result with `systemd-analyze security cardout`.
 
 To serve in public mode instead, change `ExecStart` to `--listen 0.0.0.0:8080 --public-url https://...`
-(see [public mode](../docs/modes.md#public-mode)).
+(see [public mode](../docs/modes.md#public-mode)). GitHub sign-in is local-only there, so with that `--listen` the
+server skips it with a warning.
 
 ## Service mode
 
@@ -96,13 +97,14 @@ add the token, and for the board GitHub sign-in, to `/etc/cardout/cardout.env`:
 ```sh
 echo "CARDOUT_TOKEN=$(openssl rand -hex 32)" | sudo tee -a /etc/cardout/cardout.env >/dev/null
 sudo tee -a /etc/cardout/cardout.env >/dev/null <<'ENV'
-CARDOUT_OWNER=<your GitHub login>
+CARDOUT_OWNER=<your email, verified on your GitHub account>
 CARDOUT_GITHUB_CLIENT_ID=<the app's client ID>
 CARDOUT_GITHUB_CLIENT_SECRET=<the app's client secret>
 ENV
 ```
 
 Register the OAuth App with the callback `https://cards.example.com/auth/github/callback`, on your public URL.
+`CARDOUT_OWNER` is an email, not a login: only the GitHub account that lists it as verified can sign in.
 Without the GitHub variables the API and MCP still work with the token, but the board cannot sign in.
 
 Then override `ExecStart` with `sudo systemctl edit cardout`:
@@ -115,8 +117,10 @@ ExecStart=/usr/local/bin/cardout serve --mode service --listen 127.0.0.1:8080 \
 ```
 
 The empty `ExecStart=` clears the unit's own. `--trusted-proxy 127.0.0.1/32` trusts the proxy's
-`X-Forwarded-Proto: https`, so cookies are `Secure` and sign-in runs on the `https` origin; use the proxy's address
-range instead when it runs on another machine, and a `--listen` address it can reach. Restart and check it:
+`X-Forwarded-Proto: https`, so cookies are `Secure`, responses carry `Strict-Transport-Security` and sign-in runs on
+the `https` origin; with sign-in on, an `https` public URL without it stops the server at start. Use the proxy's
+address range instead when it runs on another machine, and a `--listen` address it can reach. An `http://` public
+URL is refused unless its host is loopback. Restart and check it:
 
 ```sh
 sudo systemctl restart cardout

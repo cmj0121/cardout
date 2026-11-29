@@ -155,7 +155,8 @@ CardOut runs in standalone mode by default: on your own machine, local and priva
 your agents a backlog.
 
 Service mode puts CardOut on a server for its one owner. The board, the API and the agent tools answer any machine
-that sends the bearer token `CARDOUT_TOKEN` or holds a GitHub sign-in of `CARDOUT_OWNER`; the probes, the
+that sends the bearer token `CARDOUT_TOKEN` or holds a GitHub sign-in of the account that has the owner's email,
+`CARDOUT_OWNER`, verified; the probes, the
 search-engine pages and sign-in stay open, and everything else answers `401` or `404`, loopback included:
 
 ```sh
@@ -218,9 +219,10 @@ CARDOUT_GITHUB_CLIENT_SECRET=<the app's client secret>
 ```
 
 Outside service mode, sign-in is identity, not access control: reads, scripts that send no `Origin` header and the
-agent tools stay open to the local machine. In service mode it lets in only `CARDOUT_OWNER`, and the callback is on
-the public URL. See [Modes](docs/modes.md#github-sign-in) for the app, the `repo` scope and how to forget
-or revoke the token.
+agent tools stay open to the local machine, and a `--listen` that is not loopback skips sign-in with a warning. In
+service mode it lets in only the GitHub account with the email `CARDOUT_OWNER` verified, and the callback is on the
+public URL. Sign-in asks for the `repo`, `read:user` and `user:email` scopes. See
+[Modes](docs/modes.md#github-sign-in) for the app, the `repo` scope and how to forget or revoke the token.
 
 `--public-url` turns on public mode: the server may listen on any address, but other machines reach only
 `/healthz`, `/readyz`, `/robots.txt`, `/sitemap.xml`, `/sitemap.txt` and `/r/<HASH>`, the entry pages of

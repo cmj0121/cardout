@@ -153,7 +153,7 @@ CardOut 預設以 standalone（單機）模式執行：在你自己的電腦上�
 這是為 agent 建立待辦清單最快的方式。
 
 Service 模式把 CardOut 放到伺服器上，供它唯一的擁有者使用。看板、API 與 agent 工具回應任何送出 bearer token
-`CARDOUT_TOKEN`，或持有 `CARDOUT_OWNER` 的 GitHub 登入的電腦；probe、給搜尋引擎的頁面與登入保持開放，
+`CARDOUT_TOKEN`，或持有已驗證擁有者 email `CARDOUT_OWNER` 的 GitHub 帳號登入的電腦；probe、給搜尋引擎的頁面與登入保持開放，
 其他一切回應 `401` 或 `404`，loopback 也不例外：
 
 ```sh
@@ -214,7 +214,8 @@ CARDOUT_GITHUB_CLIENT_SECRET=<app 的 client secret>
 ```
 
 在 service 模式以外，登入是身分，不是存取控制：讀取、不送 `Origin` header 的 script，以及 agent 工具仍對本機開放。
-在 service 模式下，它只讓 `CARDOUT_OWNER` 進入，且 callback 位於公開 URL 上。
+`--listen` 不是 loopback 時，則會略過登入並記錄一則警告。在 service 模式下，它只讓已驗證 email `CARDOUT_OWNER`
+的 GitHub 帳號進入，且 callback 位於公開 URL 上。登入會要求 `repo`、`read:user` 與 `user:email` scope。
 OAuth App、`repo` scope，以及如何忘記或撤銷 token，請見[模式](docs/modes.zh-TW.md#github-登入)。
 
 `--public-url` 會開啟公開模式：伺服器可監聽任何位址，但其他電腦只能存取 `/healthz`、`/readyz`、`/robots.txt`、

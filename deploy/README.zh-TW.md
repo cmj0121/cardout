@@ -85,7 +85,8 @@ sudo userdel cardout
 `~/.ssh`），請移除那一行。可用 `systemd-analyze security cardout` 檢查結果。
 
 若要改以公開模式服務，請將 `ExecStart` 改為 `--listen 0.0.0.0:8080 --public-url https://...`
-（見[公開模式](../docs/modes.zh-TW.md#公開模式)）。
+（見[公開模式](../docs/modes.zh-TW.md#公開模式)）。GitHub 登入在公開模式下只限本機，因此使用這個 `--listen` 時，
+伺服器會略過登入並記錄一則警告。
 
 ## Service 模式
 
@@ -97,13 +98,14 @@ sudo userdel cardout
 ```sh
 echo "CARDOUT_TOKEN=$(openssl rand -hex 32)" | sudo tee -a /etc/cardout/cardout.env >/dev/null
 sudo tee -a /etc/cardout/cardout.env >/dev/null <<'ENV'
-CARDOUT_OWNER=<你的 GitHub login>
+CARDOUT_OWNER=<你在 GitHub 帳號上已驗證的 email>
 CARDOUT_GITHUB_CLIENT_ID=<app 的 client ID>
 CARDOUT_GITHUB_CLIENT_SECRET=<app 的 client secret>
 ENV
 ```
 
 在公開 URL 上以 callback `https://cards.example.com/auth/github/callback` 註冊 OAuth App。
+`CARDOUT_OWNER` 是 email 而不是 login：只有把它列為已驗證 email 的 GitHub 帳號才能登入。
 沒有 GitHub 變數時，API 與 MCP 仍可憑 token 使用，但看板無法登入。
 
 接著以 `sudo systemctl edit cardout` 覆寫 `ExecStart`：
@@ -116,8 +118,9 @@ ExecStart=/usr/local/bin/cardout serve --mode service --listen 127.0.0.1:8080 \
 ```
 
 空白的 `ExecStart=` 會清除 unit 原本的設定。`--trusted-proxy 127.0.0.1/32` 採信 proxy 送來的
-`X-Forwarded-Proto: https`，讓 cookie 帶有 `Secure`、登入在 `https` origin 上進行；proxy 在其他電腦上時，
-請改用它的位址範圍，並讓 `--listen` 使用它連得到的位址。重新啟動並檢查：
+`X-Forwarded-Proto: https`，讓 cookie 帶有 `Secure`、回應帶有 `Strict-Transport-Security`，並讓登入在 `https`
+origin 上進行；開啟登入時，`https` 的公開 URL 沒有它會讓伺服器在啟動時停止。proxy 在其他電腦上時，
+請改用它的位址範圍，並讓 `--listen` 使用它連得到的位址。`http://` 的公開 URL 除非 host 是 loopback，否則會被拒絕。重新啟動並檢查：
 
 ```sh
 sudo systemctl restart cardout
