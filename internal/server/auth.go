@@ -26,8 +26,8 @@ import (
 // AuthConfig enables GitHub sign-in.
 type AuthConfig struct {
 	ClientID, ClientSecret string
-	// CallbackURL is the canonical callback (http(s)://<loopback host:port>/auth/github/callback);
-	// its origin is the one origin sign-in runs on.
+	// CallbackURL is the canonical callback (http(s)://<loopback host:port>/auth/github/callback,
+	// or <public-url>/auth/github/callback in service mode); its origin is the one origin sign-in runs on.
 	CallbackURL string
 	// Endpoint is GitHub's OAuth endpoint; zero uses github.com.
 	Endpoint oauth2.Endpoint
@@ -63,8 +63,9 @@ type pendingLogin struct {
 // auth runs GitHub sign-in; a nil *auth means sign-in is not configured.
 type auth struct {
 	cfg    oauth2.Config
-	origin string // the callback URL's scheme://host
-	owner  string // in service mode, the one login whose sessions count
+	origin string                     // the callback URL's scheme://host
+	owner  string                     // in service mode, the one login who may sign in and whose sessions count
+	scheme func(*http.Request) string // in service mode, the scheme a trusted proxy reports
 	api    gitsrc.GitHubAPI
 	st     store.Store
 	logger zerolog.Logger
@@ -176,13 +177,19 @@ func redirect(c *gin.Context, location string) {
 	c.Status(http.StatusFound)
 }
 
-func requestOrigin(r *http.Request) string {
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
+// requestScheme is r's scheme: https over TLS or, in service mode, when a trusted proxy says so.
+func (au *auth) requestScheme(r *http.Request) string {
+	if au.scheme != nil {
+		return au.scheme(r)
 	}
-	return origin(scheme, r.Host)
+	if r.TLS != nil {
+		return "https"
+	}
+	return "http"
 }
+
+// secure reports whether cookies set on r's response need the Secure flag.
+func (au *auth) secure(r *http.Request) bool { return au.requestScheme(r) == "https" }
 
 // origin is scheme://host, lowercased and without the scheme's default port.
 func origin(scheme, host string) string {
@@ -200,7 +207,7 @@ func (au *auth) login(c *gin.Context) {
 		redirect(c, "/#/signin?error=state")
 		return
 	}
-	if requestOrigin(r) != au.origin {
+	if origin(au.requestScheme(r), r.Host) != au.origin {
 		redirect(c, au.origin+"/#/signin?next="+url.QueryEscape(safeNext(c.Query("next"))))
 		return
 	}
@@ -211,7 +218,7 @@ func (au *auth) login(c *gin.Context) {
 	au.addPending(state, pendingLogin{verifier: verifier, next: safeNext(c.Query("next")), at: authNow()})
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name: stateCookie, Value: state, Path: "/auth/github", MaxAge: int(pendingTTL / time.Second),
-		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil,
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: au.secure(r),
 	})
 	redirect(c, au.cfg.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier)))
 }
@@ -260,7 +267,7 @@ func (au *auth) callback(c *gin.Context) {
 	r := c.Request
 	q := r.URL.Query()
 	http.SetCookie(c.Writer, &http.Cookie{
-		Name: stateCookie, Path: "/auth/github", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil,
+		Name: stateCookie, Path: "/auth/github", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: au.secure(r),
 	})
 	fail := func(code string, ev *zerolog.Event, msg string) {
 		ev.Str("reason", code).Msg("github sign-in failed: " + msg)
@@ -315,6 +322,11 @@ func (au *auth) callback(c *gin.Context) {
 		fail("profile", au.logger.Warn().Err(err), "profile read failed")
 		return
 	}
+	if au.owner != "" && !strings.EqualFold(u.Login, au.owner) {
+		au.logger.Warn().Str("login", u.Login).Str("reason", "owner").Msg("github sign-in refused: not the owner")
+		http.Error(c.Writer, "forbidden: this server signs in only its owner", http.StatusForbidden)
+		return
+	}
 	name := u.Name
 	if name == "" {
 		name = u.Login
@@ -326,7 +338,7 @@ func (au *auth) callback(c *gin.Context) {
 	}
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name: sessionCookie, Value: cookie, Path: "/", MaxAge: int(sessionTTL / time.Second),
-		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil,
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: au.secure(r),
 	})
 	au.logger.Info().Str("login", u.Login).Msg("github sign-in")
 	redirect(c, "/"+p.next)
@@ -362,7 +374,7 @@ func (au *auth) logout(c *gin.Context) {
 		}
 	}
 	http.SetCookie(c.Writer, &http.Cookie{
-		Name: sessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: c.Request.TLS != nil,
+		Name: sessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: au.secure(c.Request),
 	})
 	c.Status(http.StatusNoContent)
 }

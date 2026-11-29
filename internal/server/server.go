@@ -140,10 +140,11 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 		au = newAuth(*o.auth, o.githubAPI, st, logger)
 	}
 	if o.service != nil {
+		svc := &service{cfg: *o.service, au: au, logger: logger}
 		if au != nil {
 			au.owner = o.service.Owner
+			au.scheme = svc.scheme
 		}
-		svc := &service{cfg: *o.service, au: au, logger: logger}
 		r.Use(svc.gate)
 	}
 
