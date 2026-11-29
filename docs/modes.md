@@ -265,3 +265,96 @@ reachable from other machines in [public mode](#public-mode).
 Why `/readyz` failed is logged as a warning on the server and never sent in the response. The server checks the
 database at most about once a second: probes arriving together share one check, and a result, ready or not, is
 reused for about a second, so a flood of probes cannot exhaust its database connections.
+
+## Docker
+
+The image runs CardOut in [public mode](#public-mode) only. The board, `/api` and `/mcp` answer loopback clients
+alone, and requests from outside the container never arrive on loopback, so the container cannot register
+repositories or add cards: it starts empty and stays that way. Real use waits for service mode (see
+[What's next](../README.md#whats-next)). To use the board on your own machine, run the binary on `127.0.0.1`.
+
+Build and run it:
+
+```sh
+docker build -t cardout:dev .
+docker run -p 8080:8080 -v cardout-data:/data cardout:dev \
+  serve --listen 0.0.0.0:8080 --public-url http://localhost:8080
+```
+
+The image's default command is `serve --listen 0.0.0.0:8080`, which needs `--public-url` to start. The image keeps
+SQLite in `/data/cardout.db` (`/data` is a volume), runs as the user `cardout` (uid 10001) and ships `git` for
+non-GitHub hosts. A bind mount in place of the volume must be writable by that user: run
+`chown 10001:10001 <dir>` on the host first, or start the container with `--user` set to the directory's owner.
+
+- **Port and `Host`.** The server accepts a `Host` of `127.0.0.1`, `localhost` or `[::1]` at the container's port,
+  or the host of `--public-url`. Map host port 8080 to container port 8080, or set `--public-url` to the external
+  origin requests arrive on; any other `Host` is refused. The image's `HEALTHCHECK` probes
+  `http://127.0.0.1:8080/readyz`, so it assumes the server listens on 8080, and a container is healthy only while
+  its database answers.
+- **`--demo` is a smoke test only.** It seeds demo repositories and cards into an empty database, but none of them
+  is public, so the sitemaps are empty and every `/r/<hash>` answers `404`. Their remotes are on `example.invalid`,
+  so the merge loop logs a fetch error for each of them; that is expected.
+- **No GitHub sign-in, no secret needed.** [Sign-in](#github-sign-in) is loopback-only and cannot be reached from
+  outside the container, so compose does not pass the `CARDOUT_GITHUB_*` variables. Public mode stores no token,
+  so `CARDOUT_SECRET` is optional.
+
+### Compose
+
+`compose.yaml` runs the same image with SQLite in the `cardout-data` volume by default:
+
+```sh
+docker compose up -d
+```
+
+It passes `--public-url ${CARDOUT_PUBLIC_URL:-http://localhost:8080}` and `--demo=${CARDOUT_DEMO:-false}`, read from
+the environment or from `.env` (`.env.example` lists them). Set `CARDOUT_DEMO=true` for the smoke test above.
+The container gets only `CARDOUT_SECRET`, `CARDOUT_DB_DRIVER` and `CARDOUT_DB_DSN` from that environment, not the
+whole `.env`. It runs with a read-only root filesystem (`/tmp` is a tmpfs, `/data` the volume), every Linux
+capability dropped and `no-new-privileges`.
+
+To use PostgreSQL, the `pg` profile adds a `postgres:17.12-alpine3.24` service. Set these in `.env`, then start it:
+
+```sh
+CARDOUT_DB_DRIVER=postgres
+CARDOUT_DB_DSN=postgres://cardout:<password>@postgres:5432/cardout?sslmode=disable
+POSTGRES_PASSWORD=<password>
+```
+
+```sh
+docker compose --profile pg up -d
+```
+
+`POSTGRES_PASSWORD` defaults to the placeholder `change-me`; set your own before you use the profile, and use the
+same one in the DSN.
+
+## CI and releases
+
+`.github/workflows/ci.yml` runs on every push to `main` and on every pull request:
+
+| Job           | What it checks                                                                         |
+| ------------- | -------------------------------------------------------------------------------------- |
+| `test`        | `make test`: pre-commit, `gofmt`, `go vet`, `go test` and the web UI tests.            |
+| `test-pg`     | `make test-pg` against a `postgres:17.12-alpine3.24` service.                          |
+| `docker`      | `docker build` of the `Dockerfile`, then a run that must answer `/robots.txt`.         |
+| `govulncheck` | [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck), a pinned version. |
+
+Pushing a tag that starts with `v` runs `.github/workflows/release.yml`, which runs
+[GoReleaser](https://goreleaser.com) with `.goreleaser.yaml` once the `test` job (`make test`) passes. It publishes a
+GitHub release with:
+
+- six binaries, for Linux, macOS and Windows on `amd64` and `arm64`, in `tar.gz` archives (`zip` on Windows)
+  that include the READMEs;
+- `checksums.txt` and a changelog from the git history;
+- a multi-arch image (`linux/amd64`, `linux/arm64`), `ghcr.io/cmj0121/cardout:<version>`, also tagged `latest`
+  unless the tag is a prerelease.
+
+Base images are pinned by tag and digest, and actions by commit SHA; Dependabot (`.github/dependabot.yml`) opens a
+weekly pull request to bump them and the Go modules. It does not bump the `postgres` service image in
+`ci.yml`; keep that one in sync with `compose.yaml` by hand.
+
+A new GHCR package starts private. After the first release, make it public once under the package's settings on
+GitHub. To check the release locally without publishing, run:
+
+```sh
+goreleaser release --snapshot --clean
+```

@@ -241,3 +241,89 @@ goose -dir internal/store/migrations/postgres postgres "$CARDOUT_DB_DSN" down-to
 
 `/readyz` 失敗的原因會以 warn 等級寫入伺服器日誌，從不放在回應中。伺服器大約每秒最多檢查一次資料庫：
 同時到達的 probe 共用一次檢查，結果（無論就緒與否）會沿用約一秒，因此大量 probe 無法耗盡資料庫連線。
+
+## Docker
+
+映像檔只以[公開模式](#公開模式)執行 CardOut。看板、`/api` 與 `/mcp` 只回應 loopback 用戶端，
+而來自容器外的請求永遠不會從 loopback 進來，因此容器無法註冊儲存庫或新增 card：它啟動時是空的，之後也一直是空的。
+實際使用要等 service 模式（見[接下來](../README.zh-TW.md#接下來)）。要在自己的電腦上使用看板，請在 `127.0.0.1` 上執行執行檔。
+
+建置並執行：
+
+```sh
+docker build -t cardout:dev .
+docker run -p 8080:8080 -v cardout-data:/data cardout:dev \
+  serve --listen 0.0.0.0:8080 --public-url http://localhost:8080
+```
+
+映像檔的預設指令是 `serve --listen 0.0.0.0:8080`，需要加上 `--public-url` 才能啟動。映像檔將 SQLite 存在
+`/data/cardout.db`（`/data` 是 volume），以使用者 `cardout`（uid 10001）執行，並內含供非 GitHub host 使用的 `git`。
+若以 bind mount 取代 volume，該目錄必須能讓這個使用者寫入：請先在 host 上執行 `chown 10001:10001 <dir>`，
+或以 `--user` 指定該目錄的擁有者來啟動容器。
+
+- **Port 與 `Host`。** 伺服器接受容器 port 上的 `127.0.0.1`、`localhost` 或 `[::1]` 作為 `Host`，或 `--public-url` 的 host。
+  請將 host 的 8080 port 對應到容器的 8080 port，或把 `--public-url` 設為請求實際到達的外部 origin；其他 `Host` 一律拒絕。
+  映像檔的 `HEALTHCHECK` 探測 `http://127.0.0.1:8080/readyz`，因此假設伺服器監聽 8080，且只有資料庫有回應時容器才算 healthy。
+- **`--demo` 只是 smoke test。** 它會在空的資料庫中填入示範儲存庫與 card，但沒有一個是公開的，
+  因此 sitemap 是空的，每個 `/r/<hash>` 都回應 `404`。它們的 remote 位於 `example.invalid`，
+  所以 merge loop 會為每個儲存庫記錄 fetch 錯誤；這是預期中的行為。
+- **沒有 GitHub 登入，也不需要 secret。** [登入](#github-登入)只限 loopback，無法從容器外使用，
+  因此 compose 不會傳入 `CARDOUT_GITHUB_*` 變數。
+  公開模式不儲存任何 token，因此 `CARDOUT_SECRET` 為選填。
+
+### Compose
+
+`compose.yaml` 以同一個映像檔執行，預設將 SQLite 存在 `cardout-data` volume：
+
+```sh
+docker compose up -d
+```
+
+它傳入 `--public-url ${CARDOUT_PUBLIC_URL:-http://localhost:8080}` 與 `--demo=${CARDOUT_DEMO:-false}`，
+從環境變數或 `.env` 讀取（`.env.example` 列出這些變數）。設定 `CARDOUT_DEMO=true` 即可執行上述 smoke test。
+容器只會從中取得 `CARDOUT_SECRET`、`CARDOUT_DB_DRIVER` 與 `CARDOUT_DB_DSN`，而非整個 `.env`。
+它以唯讀的 root filesystem 執行（`/tmp` 是 tmpfs，`/data` 是 volume），移除所有 Linux capability，並設定 `no-new-privileges`。
+
+要使用 PostgreSQL，`pg` profile 會加入一個 `postgres:17.12-alpine3.24` 服務。在 `.env` 中設定下列變數，再啟動：
+
+```sh
+CARDOUT_DB_DRIVER=postgres
+CARDOUT_DB_DSN=postgres://cardout:<password>@postgres:5432/cardout?sslmode=disable
+POSTGRES_PASSWORD=<password>
+```
+
+```sh
+docker compose --profile pg up -d
+```
+
+`POSTGRES_PASSWORD` 預設為佔位值 `change-me`；使用這個 profile 前請改成你自己的密碼，並在 DSN 中使用同一個。
+
+## CI 與發行
+
+`.github/workflows/ci.yml` 在每次 push 到 `main` 與每個 pull request 時執行：
+
+| Job           | 檢查內容                                                                         |
+| ------------- | -------------------------------------------------------------------------------- |
+| `test`        | `make test`：pre-commit、`gofmt`、`go vet`、`go test` 與網頁介面測試。           |
+| `test-pg`     | 以 `postgres:17.12-alpine3.24` 服務執行 `make test-pg`。                         |
+| `docker`      | 以 `Dockerfile` 執行 `docker build`，再執行容器並確認 `/robots.txt` 有回應。     |
+| `govulncheck` | 固定版本的 [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck)。 |
+
+Push 以 `v` 開頭的 tag 會執行 `.github/workflows/release.yml`，它先執行 `test` job（`make test`），
+通過後再以 `.goreleaser.yaml` 執行 [GoReleaser](https://goreleaser.com)，發布一個 GitHub release，內含：
+
+- 六個執行檔，涵蓋 Linux、macOS 與 Windows 的 `amd64` 與 `arm64`，打包為 `tar.gz`（Windows 為 `zip`），
+  內附 README；
+- `checksums.txt`，以及由 git 歷史產生的 changelog；
+- 多架構（`linux/amd64`、`linux/arm64`）映像檔 `ghcr.io/cmj0121/cardout:<version>`，非 prerelease 時另加 `latest` tag。
+
+Base image 以 tag 加 digest 固定，action 以 commit SHA 固定；Dependabot（`.github/dependabot.yml`）
+每週開 pull request 更新它們與 Go module。
+它不會更新 `ci.yml` 中 `postgres` service 的映像檔；請手動與 `compose.yaml` 保持一致。
+
+新的 GHCR package 一開始是私有的。第一次發行後，請在 GitHub 上該 package 的設定中手動改為公開一次。
+要在本機檢查發行流程而不實際發布，請執行：
+
+```sh
+goreleaser release --snapshot --clean
+```
