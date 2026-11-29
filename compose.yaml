@@ -20,15 +20,18 @@ services:
       - --demo=${CARDOUT_DEMO:-false}
     ports:
       - 8080:8080
-    env_file:
-      - path: .env
-        required: false
     environment:
       CARDOUT_SECRET: ${CARDOUT_SECRET:-}
       CARDOUT_DB_DRIVER: ${CARDOUT_DB_DRIVER:-sqlite}
       CARDOUT_DB_DSN: ${CARDOUT_DB_DSN:-/data/cardout.db}
     volumes:
       - cardout-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       postgres:
         condition: service_healthy
@@ -36,7 +39,7 @@ services:
     restart: unless-stopped
 
   postgres:
-    image: postgres:17-alpine
+    image: postgres:17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
     profiles: [pg]
     environment:
       POSTGRES_USER: cardout

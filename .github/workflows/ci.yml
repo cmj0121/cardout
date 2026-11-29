@@ -15,6 +15,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +26,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.x"
-      - run: pip install pre-commit
+      - run: pip install pre-commit==4.7.0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: lts/*
@@ -37,9 +38,11 @@ jobs:
 
   test-pg:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       postgres:
-        image: postgres:17-alpine
+        # Dependabot does not bump this; keep in sync with compose.yaml.
+        image: postgres:17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
           POSTGRES_DB: cardout_test
@@ -63,6 +66,7 @@ jobs:
 
   docker:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,15 +76,27 @@ jobs:
         with:
           context: .
           push: false
+          load: true
           tags: cardout:ci
           build-args: |
             VERSION=dev
             COMMIT=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Smoke-test the image
+        run: |
+          docker run -d --name cardout-ci -p 8080:8080 cardout:ci \
+            serve --listen 0.0.0.0:8080 --public-url http://localhost:8080
+          trap 'docker logs cardout-ci; docker rm -f cardout-ci' EXIT
+          for _ in $(seq 30); do
+            curl -fsS -o /dev/null http://localhost:8080/robots.txt && break
+            sleep 1
+          done
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/robots.txt)" = 200
 
   govulncheck:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

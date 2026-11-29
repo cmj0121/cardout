@@ -2,7 +2,7 @@
 
 # Runtime image for goreleaser: the binary is prebuilt per platform under
 # $TARGETPLATFORM/ in the build context, so there is no builder stage.
-FROM alpine:3
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
 RUN apk add --no-cache git ca-certificates tzdata \
     && addgroup -S -g 10001 cardout \
@@ -23,7 +23,7 @@ EXPOSE 8080
 
 # The probe assumes the server listens on port 8080 inside the container.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
+    CMD wget -qO- http://127.0.0.1:8080/readyz || exit 1
 
 ENTRYPOINT ["/usr/local/bin/cardout"]
 CMD ["serve", "--listen", "0.0.0.0:8080"]
