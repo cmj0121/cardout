@@ -40,7 +40,7 @@ type ServeCmd struct {
 	Demo         bool     `help:"Seed demo repositories and cards when the database is empty."`
 	DataDir      string   `name:"data-dir" default:"cardout-data" help:"Directory for server data such as the git caches of non-GitHub repositories (created 0700)."`
 	Mode         string   `enum:"standalone,service" default:"standalone" help:"standalone (loopback, or public mode with --public-url) or service: any peer reaching --public-url gets the board, API and MCP once it carries the bearer CARDOUT_TOKEN (at least 32 bytes) or a GitHub session of CARDOUT_OWNER, both read from the environment or .env only. Service mode needs --public-url."`
-	TrustedProxy []string `name:"trusted-proxy" placeholder:"CIDR" help:"Peer range (e.g. 10.0.0.0/8) whose X-Forwarded-Proto: https is believed; repeatable. Service mode only."`
+	TrustedProxy []string `name:"trusted-proxy" placeholder:"CIDR" help:"Peer range (e.g. 10.0.0.0/8) whose X-Forwarded-Proto: https is believed; repeatable. Service mode only; without it, the comma-separated CARDOUT_TRUSTED_PROXY environment variable is read in service mode (and ignored otherwise)."`
 }
 
 func (c *ServeCmd) Run(logger zerolog.Logger) error {
@@ -69,6 +69,10 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) error {
 	case !service && len(c.TrustedProxy) > 0:
 		return errors.New("--trusted-proxy needs --mode service")
 	}
+	proxies := c.TrustedProxy
+	if service && len(proxies) == 0 {
+		proxies = envList(trustedProxyEnv)
+	}
 	box, err := secret.New(os.Getenv(secretEnv))
 	if err != nil {
 		return err
@@ -84,7 +88,7 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) error {
 	if err != nil {
 		return err
 	}
-	svc, err := serviceConfig(service, c.TrustedProxy, auth != nil)
+	svc, err := serviceConfig(service, proxies, auth != nil)
 	if err != nil {
 		return err
 	}
@@ -99,7 +103,7 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) error {
 			callback = auth.CallbackURL
 		}
 		logger.Info().Str("mode", c.Mode).Str("public_url", publicURL).Str("callback", callback).
-			Str("owner", svc.Owner).Strs("trusted_proxies", c.TrustedProxy).Msg("service mode configured")
+			Str("owner", svc.Owner).Strs("trusted_proxies", proxies).Msg("service mode configured")
 	}
 	if err := os.MkdirAll(c.DataDir, 0o700); err != nil {
 		return err
@@ -283,7 +287,21 @@ const (
 	tokenEnv    = "CARDOUT_TOKEN"
 	ownerEnv    = "CARDOUT_OWNER"
 	minTokenLen = 32
+	// trustedProxyEnv stands in for --trusted-proxy in service mode, so compose can pass it
+	// without breaking standalone runs that leave it set.
+	trustedProxyEnv = "CARDOUT_TRUSTED_PROXY"
 )
+
+// envList splits a comma-separated environment variable, dropping blanks.
+func envList(name string) []string {
+	var out []string
+	for _, v := range strings.Split(os.Getenv(name), ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
 
 // serviceConfig reads the service-mode credentials and removes the token from the environment;
 // nil outside service mode. signIn tells whether GitHub sign-in is on, which needs the owner.
