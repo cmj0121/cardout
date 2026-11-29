@@ -372,3 +372,7 @@ Read http://127.0.0.1:8080/skill/ and install CardOut.
 ## DDD（Dream-Driven Development）
 
 功能由作者的夢想與需求驅動——僅此而已。
+
+## 授權
+
+MIT — 詳見 [LICENSE](LICENSE)。
