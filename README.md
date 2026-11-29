@@ -168,7 +168,7 @@ tools over MCP with the skill to install, and serves the web board on the same c
 
 ```sh
 make build              # builds bin/cardout
-bin/cardout --version   # cardout 0.1.0 (<commit>)
+bin/cardout --version   # cardout <version> (<commit>); version from git describe, 0.1.0 on tag v0.1.0
 bin/cardout -v serve    # -v / --verbose enables debug logging
 bin/cardout serve       # serves http://127.0.0.1:8080 (loopback only), cards in ./cardout.db
 bin/cardout serve --demo   # seeds demo repositories and cards when the database is empty
@@ -223,6 +223,17 @@ Two probes answer `GET` and `HEAD` for a load balancer or orchestrator:
 and the web UI tests (`node --test`, Node 22.7 or later), `make test-pg` runs the Go tests against the
 PostgreSQL database in `CARDOUT_TEST_PG_DSN` as well, and `make clean` removes `bin/`.
 A plain `go build` skips the version injection and reports `dev (unknown)`.
+
+### Docker and releases
+
+```sh
+docker compose up -d   # public mode on http://localhost:8080, SQLite in a volume
+```
+
+The image runs public mode only: the board, `/api` and `/mcp` stay loopback-only, so a container cannot add
+repositories or cards and starts empty. Use the binary on `127.0.0.1` for the board. Pushing a `v*` tag publishes
+binaries for six platforms and the image `ghcr.io/cmj0121/cardout`. See [Modes](docs/modes.md#docker) for
+`docker run`, the port rule, the `pg` profile, `--demo`, CI and releases.
 
 ### Card API
 
@@ -361,14 +372,14 @@ repository first.
 
 ## Learn more
 
-| Document                               | What it covers                                                           |
-| -------------------------------------- | ------------------------------------------------------------------------ |
-| [Cards](docs/cards.md)                 | Card keys, types, fields and ordering.                                   |
-| [Lifecycle](docs/lifecycle.md)         | Statuses, transitions, picking, handle time and merging.                 |
-| [Agents](docs/agents.md)               | How an agent files, picks and works cards.                               |
-| [Repository rules](docs/repo-rules.md) | The per-repository rules and how they come into force.                   |
-| [MCP](docs/mcp.md)                     | The `/mcp` endpoint, installing for agents, and every tool.              |
-| [Modes](docs/modes.md)                 | Standalone and public mode, reading code, credentials, sign-in, storage. |
+| Document                               | What it covers                                                              |
+| -------------------------------------- | --------------------------------------------------------------------------- |
+| [Cards](docs/cards.md)                 | Card keys, types, fields and ordering.                                      |
+| [Lifecycle](docs/lifecycle.md)         | Statuses, transitions, picking, handle time and merging.                    |
+| [Agents](docs/agents.md)               | How an agent files, picks and works cards.                                  |
+| [Repository rules](docs/repo-rules.md) | The per-repository rules and how they come into force.                      |
+| [MCP](docs/mcp.md)                     | The `/mcp` endpoint, installing for agents, and every tool.                 |
+| [Modes](docs/modes.md)                 | Standalone, public mode, code reads, credentials, sign-in, storage, Docker. |
 
 ## DDD (Dream-Driven Development)
 

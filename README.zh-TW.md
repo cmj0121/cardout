@@ -166,7 +166,7 @@ CardOut 以 standalone（單機）模式執行：在你自己的電腦上，資�
 
 ```sh
 make build              # 建置 bin/cardout
-bin/cardout --version   # cardout 0.1.0 (<commit>)
+bin/cardout --version   # cardout <version> (<commit>)；version 來自 git describe，tag v0.1.0 時為 0.1.0
 bin/cardout -v serve    # -v / --verbose 開啟 debug 日誌
 bin/cardout serve       # 提供 http://127.0.0.1:8080（僅限 loopback），card 存於 ./cardout.db
 bin/cardout serve --demo   # 資料庫為空時，填入示範儲存庫與 card
@@ -216,6 +216,16 @@ OAuth App、`repo` scope，以及如何忘記或撤銷 token，請見[模式](do
 `make run` 不需建置即可執行 `cardout serve`；`make test` 會執行 pre-commit、`gofmt`、`go vet`、`go test`
 與網頁介面測試（`node --test`，需 Node 22.7 以上）；`make test-pg` 會另外以 `CARDOUT_TEST_PG_DSN` 指定的
 PostgreSQL 資料庫執行 Go 測試；`make clean` 會移除 `bin/`。直接 `go build` 不會注入版本資訊，因此會顯示 `dev (unknown)`。
+
+### Docker 與發行
+
+```sh
+docker compose up -d   # 在 http://localhost:8080 以公開模式執行，SQLite 存於 volume
+```
+
+映像檔只以公開模式執行：看板、`/api` 與 `/mcp` 仍只限 loopback，因此容器無法新增儲存庫或 card，啟動時是空的。
+要使用看板，請在 `127.0.0.1` 上執行執行檔。Push `v*` tag 會發布六個平台的執行檔與映像檔 `ghcr.io/cmj0121/cardout`。
+`docker run`、port 規則、`pg` profile、`--demo`、CI 與發行，請見[模式](docs/modes.zh-TW.md#docker)。
 
 ### Card API
 
@@ -350,14 +360,14 @@ Read http://127.0.0.1:8080/skill/ and install CardOut.
 
 ## 延伸閱讀
 
-| 文件                                   | 內容                                                                     |
-| -------------------------------------- | ------------------------------------------------------------------------ |
-| [Card](docs/cards.zh-TW.md)            | Card 的鍵值、類型、欄位與排序。                                          |
-| [生命週期](docs/lifecycle.zh-TW.md)    | 狀態、轉換、認領、處理期限與 merge。                                     |
-| [Agent](docs/agents.zh-TW.md)          | Agent 如何建立、認領並處理 card。                                        |
-| [儲存庫規則](docs/repo-rules.zh-TW.md) | 各儲存庫的規則，以及它們如何生效。                                       |
-| [MCP](docs/mcp.zh-TW.md)               | `/mcp` 端點、為 agent 安裝，以及每個工具。                               |
-| [模式](docs/modes.zh-TW.md)            | Standalone 與公開模式、如何讀取儲存庫、憑證、GitHub 登入，以及儲存方式。 |
+| 文件                                   | 內容                                                                 |
+| -------------------------------------- | -------------------------------------------------------------------- |
+| [Card](docs/cards.zh-TW.md)            | Card 的鍵值、類型、欄位與排序。                                      |
+| [生命週期](docs/lifecycle.zh-TW.md)    | 狀態、轉換、認領、處理期限與 merge。                                 |
+| [Agent](docs/agents.zh-TW.md)          | Agent 如何建立、認領並處理 card。                                    |
+| [儲存庫規則](docs/repo-rules.zh-TW.md) | 各儲存庫的規則，以及它們如何生效。                                   |
+| [MCP](docs/mcp.zh-TW.md)               | `/mcp` 端點、為 agent 安裝，以及每個工具。                           |
+| [模式](docs/modes.zh-TW.md)            | Standalone、公開模式、讀取儲存庫、憑證、GitHub 登入、儲存與 Docker。 |
 
 ## DDD（Dream-Driven Development）
 

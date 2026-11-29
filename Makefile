@@ -1,6 +1,6 @@
 SUBDIR :=
 
-VERSION ?= 0.1.0
+VERSION ?= $(patsubst v%,%,$(shell git describe --tags --always --dirty 2>/dev/null || echo dev))
 COMMIT  ?= $(shell git rev-parse --short=8 HEAD 2>/dev/null || echo unknown)
 LDFLAGS := -X github.com/cmj0121/cardout/internal/version.Version=$(VERSION) \
            -X github.com/cmj0121/cardout/internal/version.Commit=$(COMMIT)

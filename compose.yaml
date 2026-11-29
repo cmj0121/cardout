@@ -1,0 +1,59 @@
+# CardOut in public mode: robots.txt, sitemaps and /r/<hash> only; the board, /api and
+# /mcp stay loopback-only. Map host port 8080 to 8080, or set CARDOUT_PUBLIC_URL to the
+# external origin, so the Host header passes the guard.
+#
+#   docker compose up -d                  # SQLite in the cardout-data volume
+#   docker compose --profile pg up -d     # PostgreSQL; set CARDOUT_DB_DRIVER=postgres
+#                                         # and CARDOUT_DB_DSN in .env (see .env.example)
+#
+# POSTGRES_PASSWORD defaults to the placeholder change-me: set your own in .env before
+# using the pg profile.
+services:
+  cardout:
+    build: .
+    command:
+      - serve
+      - --listen
+      - 0.0.0.0:8080
+      - --public-url
+      - ${CARDOUT_PUBLIC_URL:-http://localhost:8080}
+      - --demo=${CARDOUT_DEMO:-false}
+    ports:
+      - 8080:8080
+    environment:
+      CARDOUT_SECRET: ${CARDOUT_SECRET:-}
+      CARDOUT_DB_DRIVER: ${CARDOUT_DB_DRIVER:-sqlite}
+      CARDOUT_DB_DSN: ${CARDOUT_DB_DSN:-/data/cardout.db}
+    volumes:
+      - cardout-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    profiles: [pg]
+    environment:
+      POSTGRES_USER: cardout
+      POSTGRES_DB: cardout
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U cardout -d cardout]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  cardout-data:
+  pg-data:

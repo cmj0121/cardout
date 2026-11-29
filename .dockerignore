@@ -1,0 +1,12 @@
+.git
+bin/
+dist/
+cardout.db*
+*.db
+cardout-data/
+.env*
+.claude/
+PLAN.md
+PLAN_DETAILS.md
+worktrees/
+*.sw[po]
