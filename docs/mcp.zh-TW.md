@@ -131,7 +131,7 @@ blocked。因此，在 card 進入 `verifying` 之前就合併的 pull request �
 | `repo_register`  | `agent`, `url`, `name?`                                            |
 | `repo_sync`      | `agent`, `repo`, `rules_yaml?`                                     |
 | `repo_rules`     | `repo`                                                             |
-| `card_list`      | `repo`, `status?[]`, `type?[]`, `parent?`                          |
+| `card_list`      | `repo`, `status?[]`, `type?[]`, `parent?`, `q?`                    |
 | `card_get`       | `key`                                                              |
 | `card_tree`      | `key`                                                              |
 | `card_file`      | `agent`, `repo`, `type`, `subject`, `summary?`, `ac?[]`, `parent?` |
@@ -146,6 +146,8 @@ blocked。因此，在 card 進入 `verifying` 之前就合併的 pull request �
 | `card_pass`      | `agent`, `key`, `text`                                             |
 | `card_block`     | `agent`, `key`, `text`                                             |
 | `card_close`     | `agent`, `key`, `text`                                             |
+
+`card_list` 的 `q` 比對 subject 或 summary 含有該文字的 card，不分大小寫，最多 200 個字元。
 
 沒有用來重排、編輯或解除 block 的工具：排序、編輯與解除 block 由人類在看板上或透過 `/api/v1` REST API 進行。
 

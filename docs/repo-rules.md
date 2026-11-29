@@ -56,6 +56,7 @@ branch is not in force yet.
 | **Merge check interval** | The shortest time between the server's merge checks of a passed card, such as 15 minutes. |
 | **Merge check limit**    | How many merge checks a passed card gets before it is `blocked`, such as 5.               |
 | **Search visibility**    | Whether search engines may index the repository's public entry page. Private by default.  |
+| **Parallel agents**      | How many sub-agents may work cards at the same time, such as 3. A run may use fewer.      |
 
 The server generates the repository hash when the repository is registered, and it never changes. A card that
 lacks required acceptance criteria is blocked before any work starts. When the handle time runs out, the card keeps
@@ -87,6 +88,8 @@ merge_check:
   limit: 5
 seo:
   visibility: private
+agents:
+  parallel: 3
 ```
 
 | Key                     | Default   | Accepted values                                                          |
@@ -103,6 +106,7 @@ seo:
 | `merge_check.interval`  | `15m`     | A duration in whole minutes, from `1m` to `24h`.                         |
 | `merge_check.limit`     | `5`       | 1..100 merge checks.                                                     |
 | `seo.visibility`        | `private` | `public` or `private`.                                                   |
+| `agents.parallel`       | `3`       | 1..8 sub-agents working cards at the same time.                          |
 
 A commit delivering a card carries the trailer `<trailer>: <key>`, such as `Cardout: CO-3F9A1B2C-42`. Durations are
 written like `45m` or `1h30m`.

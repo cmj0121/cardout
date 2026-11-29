@@ -112,7 +112,7 @@ card 則留在原本的狀態，等待下一個 agent。
 | **下一個 agent** | 任何 agent 都能認領這張 card，並依據留在上面的 comment 接續。 |
 
 不會有 card 因為 agent 停止、當掉或斷線而卡住，待辦清單中的工作也就不會被餓死（starvation）。
-目前一次只有一個 agent 工作；認領與處理期限讓之後的 session 能接手 agent 中途留下的 card。
+多個 agent 可以同時工作，各自處理自己的 card；認領讓每張 card 只有一個持有者，認領與處理期限也讓之後的 session 能接手 agent 中途留下的 card。
 
 ## Merged 來自 git
 

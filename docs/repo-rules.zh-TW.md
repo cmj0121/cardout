@@ -55,6 +55,7 @@
 | **Merge 檢查間隔**           | 對通過驗證的 card，伺服器兩次 merge 檢查之間的最短間隔，例如 15 分鐘。       |
 | **Merge 檢查上限**           | 已通過的 card 最多能有幾次 merge 檢查，之後就設為 `blocked`，例如 5 次。     |
 | **搜尋引擎可見度**           | 搜尋引擎是否可以索引這個儲存庫的公開入口頁面。預設為私有。                   |
+| **平行 agent**               | 最多能有幾個 sub-agent 同時處理 card，例如 3 個。一次執行可以用得更少。      |
 
 儲存庫 hash 由伺服器在儲存庫註冊時產生，永不變更。缺少必要 acceptance criteria 的 card 會在開始工作前就被設為 `blocked`。
 處理期限到期時，card 保持原本的狀態，任何 agent 都能再次認領它。
@@ -85,6 +86,8 @@ merge_check:
   limit: 5
 seo:
   visibility: private
+agents:
+  parallel: 3
 ```
 
 | 鍵                      | 預設值    | 可接受的值                                          |
@@ -101,6 +104,7 @@ seo:
 | `merge_check.interval`  | `15m`     | 以整數分鐘表示的時間長度，從 `1m` 到 `24h`。        |
 | `merge_check.limit`     | `5`       | merge 檢查次數，1..100。                            |
 | `seo.visibility`        | `private` | `public` 或 `private`。                             |
+| `agents.parallel`       | `3`       | 同時處理 card 的 sub-agent 數量，1..8。             |
 
 交付 card 的 commit 帶有 trailer `<trailer>: <key>`，例如 `Cardout: CO-3F9A1B2C-42`。時間長度寫成 `45m` 或
 `1h30m` 這樣的形式。

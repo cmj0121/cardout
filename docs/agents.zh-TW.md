@@ -42,7 +42,7 @@ Agent 會把 skill 檔案下載到 `~/.claude/skills/cardout/`，若只用於單
 | ---------------- | --------------------------------------------------------------------- |
 | **建立 card**    | 寫出一張新 card，包含 subject、type、summary 與 acceptance criteria。 |
 | **建立 card 樹** | 把想法拆解成 epic 與底下的 story 和 task，建立為巢狀 card。           |
-| **列出與尋找**   | 依優先順序讀取待辦清單，可依類型或上層 card 篩選。                    |
+| **列出與尋找**   | 依優先順序讀取待辦清單，可依類型、上層 card 或文字篩選。              |
 | **認領 card**    | 在 card 上加上認領標籤，讓 agent 成為它的持有者。狀態維持不變。       |
 | **移動 card**    | 以持有者身分將 card 移到下一個狀態，並且一定附上 comment。            |
 | **Block card**   | 把 card 交給人類，並留下備註說明需要什麼。                            |
@@ -51,7 +51,7 @@ Agent 會把 skill 檔案下載到 `~/.claude/skills/cardout/`，若只用於單
 
 Agent 可以認領任何處於 `initial`、`planning`、`processing` 或 `verifying` 且沒有人持有的 card，
 包括另一個 agent 做到一半留下的 card。`blocked` 是唯一需要人類的狀態：agent 能進入，卻無法自行離開。
-目前一次只有一個 agent 工作；多個 agent 同時處理待辦清單已列入規劃（見[接下來](../README.zh-TW.md#接下來)）。
+多個 agent 可以同時工作，各自處理自己的 card（見[平行 sub-agent](#平行-sub-agent)）；認領讓每張 card 只有一個持有者。
 
 當[儲存庫規則](repo-rules.zh-TW.md)要求 acceptance criteria 時，缺少它的 card 由認領它的 agent
 在任何移動之前設為 blocked。將 card 標記為 `merged` 不是 agent 的動作：由伺服器的 merge 檢查負責
@@ -103,17 +103,24 @@ Agent 會閱讀 card 上的 comment，並從那裡接續：
 Agent 也可以將自己持有的 card 移到 `closed` 來結束它，並以 comment 說明原因。
 人類隨時都能關閉 card，即使它正被 agent 持有；此時 agent 會停止處理這張 card，接著處理下一張。
 
-## 專注範圍
+## 自動執行目標（Auto-run）
 
-你可以讓 agent 專注於單一張 card，或一棵樹的頂端：
+交給 agent 一個目標，它就會把每一張符合的 card 處理到底。目標決定處理哪些 card：
 
-| 專注於           | Agent 處理的範圍                                          |
-| ---------------- | --------------------------------------------------------- |
-| 一個 task 或 bug | 就是那一張 card。                                         |
-| 一個 story       | story 底下的每一個 task 與 bug，依優先順序處理。          |
-| 一個 epic        | epic 底下的每一個 story，以及這些 story 底下的每張 card。 |
+| 目標                           | Agent 處理的範圍                                          |
+| ------------------------------ | --------------------------------------------------------- |
+| 一個 task 或 bug               | 就是那一張 card。                                         |
+| 一個 story                     | story 底下的每一個 task 與 bug，依優先順序處理。          |
+| 一個 epic                      | epic 底下的每一個 story，以及這些 story 底下的每張 card。 |
+| 一種類型，例如「修正所有 bug」 | 待辦清單中該類型的每一張 card。                           |
+| 一個主題，例如「cache」        | subject 或 summary 含有該文字的每一張 card，不分大小寫。  |
+| 沒有指定                       | 待辦清單中的 task 與 bug。                                |
 
-Agent 依照人類排定的順序一次處理一張 card，因此在看板上調整順序，就會改變 agent 下一步要做什麼。
+只有未結束的 card 會被納入：`blocked`、`merged`、`closed` 與已被認領的 card 都會排除，agent 也絕不靠猜測加入 card。
+它會列出符合的 card 與數量，請你確認一次；你移除的 card 不會被處理。之後它會把每張 card 處理到底、不再詢問，
+並在最後為每張 card 回報一行結果。
+
+Agent 依照人類排定的順序處理 card，因此在看板上調整順序，就會改變 agent 下一步要做什麼。
 
 ## 每張 card 一個 sub-agent
 
@@ -126,16 +133,50 @@ Agent (coordinator)
 └── sub-agent ── CO-3F9A1B2C-6   Replay queued changes on reconnect
 ```
 
-| 角色            | 負責                                                        |
-| --------------- | ----------------------------------------------------------- |
-| **Coordinator** | 依序挑出下一張 card，交給 sub-agent，並讀取結果。           |
-| **Sub-agent**   | 從認領到落地處理一張 card，只知道這張 card 與儲存庫的內容。 |
+| 角色            | 負責                                                                   |
+| --------------- | ---------------------------------------------------------------------- |
+| **Coordinator** | 依序挑出 card，為每張 card 建立 worktree，交給 sub-agent，並讀取結果。 |
+| **Sub-agent**   | 從認領到落地處理一張 card，只知道這張 card 與儲存庫的內容。            |
 
 這帶來兩個好處：
 
 - **card 之間互不干擾。** 一張 card 需要的東西，不會滲入下一張 card 的工作。
 - **每張 card 都能獨立成立。** Sub-agent 只知道 card 上寫的內容，因此寫得好的 card 就足以完成工作，
   寫得不夠清楚的 card 也會及早被發現。
+
+### 平行 sub-agent
+
+最多 `agents.parallel` 個 sub-agent 同時工作，預設 3 個（見[儲存庫規則](repo-rules.zh-TW.md)）。
+你可以要求用得更少，例如「用 2 個 agent」，但不能更多；1 表示一次處理一張 card。
+
+| 項目           | 方式                                                                                            |
+| -------------- | ----------------------------------------------------------------------------------------------- |
+| **Worktree**   | Coordinator 為每張 card 在它的分支上建立一個 git worktree；sub-agent 只在其中工作。             |
+| **名稱**       | 這次執行叫 `claude-<id>`；第 n 個 sub-agent 叫 `claude-<id>-<n>`，以這個名稱持有它認領的 card。 |
+| **單一持有者** | Coordinator 從不認領；每個 sub-agent 認領自己的 card，已被認領的 card 會被略過。                |
+
+### 共用上層的 card
+
+上層 card 相同的 card 組成一個群組。同一群組一次只處理一張 card，依排序進行；不同群組則並行處理。
+
+1. 群組的第一張 card 從預設分支開始。
+2. 前一張 card **通過驗證**後，下一張就開始，不必等它 merge。前一張的分支尚未落地時，新分支會**疊在**（stacked）
+   它上面，card 上會留下 comment `stacked on <key> at <sha>`。
+3. 基底 card merge 之後，疊上去的分支會 restack 到預設分支上，重新驗證後落地。
+   仍在等待基底的 card 會回報 `waiting on <key>`；之後的執行會替它 restack。
+
+### Card 結束時
+
+每個 sub-agent 回報一個結果：`passed`、`landed`、`blocked`、`closed`、`skipped` 或 `failed`。
+
+| 結果                           | 接下來                                                  |
+| ------------------------------ | ------------------------------------------------------- |
+| `landed`、`passed`             | 群組的下一張 card 可以開始。                            |
+| `blocked`、`closed`、`skipped` | 群組中其餘的 card 不再開始。                            |
+| `failed`                       | Coordinator 釋放這張 card，群組中其餘的 card 不再開始。 |
+
+失敗的 card 不會在同一次執行中重試。連續兩次失敗會停止整次執行：不再開始新的 card，執行中的 sub-agent 會做完，
+agent 隨即回報，避免壞掉的預設分支或驗證指令把整份清單耗盡。
 
 ## Agent 的行為準則
 

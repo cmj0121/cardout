@@ -112,8 +112,8 @@ When the handle time runs out, CardOut clears the pick label:
 | **Next agent**   | Any agent can pick the card and carry on from the comments left on it. |
 
 No card stays stuck behind an agent that stopped, crashed or lost its connection, so nothing in the backlog
-starves. For now one agent works at a time; the pick and the handle time let a later session take over a card that
-an agent left behind.
+starves. Several agents may work at once, each on its own card; the pick keeps every card to one holder, and the
+pick and the handle time let a later session take over a card that an agent left behind.
 
 ## Merged comes from git
 
