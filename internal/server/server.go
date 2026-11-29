@@ -156,7 +156,11 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	})
 	registerAuth(r, au)
 	registerAPI(r, logger, st, b, mc, au, o.githubAPI, o.drain)
-	registerSkill(r, logger)
+	var serviceOrigin string
+	if o.service != nil {
+		serviceOrigin = o.publicURL
+	}
+	registerSkill(r, logger, serviceOrigin)
 	registerSEO(r, logger, st, o.publicURL)
 	registerProbes(r, logger, st, o.drain)
 	met.register(r)

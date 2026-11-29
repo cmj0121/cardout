@@ -26,7 +26,8 @@ func Files() fs.FS {
 }
 
 // Index renders the install index, naming every skill file under origin and the MCP endpoint.
-func Index(origin string) ([]byte, error) {
+// With bearer, every command sends Authorization: Bearer $CARDOUT_TOKEN; the token is never rendered.
+func Index(origin string, bearer bool) ([]byte, error) {
 	var names []string
 	err := fs.WalkDir(Files(), ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -45,7 +46,8 @@ func Index(origin string) ([]byte, error) {
 	if err := index.Execute(&buf, struct {
 		Origin string
 		Files  []string
-	}{origin, names}); err != nil {
+		Bearer bool
+	}{origin, names, bearer}); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
