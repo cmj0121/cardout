@@ -212,6 +212,11 @@ export function rulesRows(rules, hash) {
       value: minutesText(rules.handleTimeMinutes),
     },
     {
+      label: "Parallel agents",
+      key: "agents.parallel",
+      value: String(rules.parallel),
+    },
+    {
       label: "Merge check interval",
       key: "merge_check.interval",
       value: minutesText(rules.mergeIntervalMinutes),
