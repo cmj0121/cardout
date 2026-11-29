@@ -131,6 +131,102 @@ test("each method hits its endpoint with the documented body", async () => {
   );
 });
 
+test("session, sign-out and the GitHub picker hit their endpoints", async () => {
+  const { fn, calls } = fakeFetch((url) =>
+    url === "/auth/logout" ? [204, "no body"] : [200, { results: [] }],
+  );
+  const api = createApi({ fetchFn: fn });
+  await api.session();
+  assert.equal(await api.logout({ forgetToken: true }), null);
+  await api.logout();
+  await api.githubRepos();
+  await api.githubRepos({ page: 3 });
+  await api.importRepos(["me/a", "org/b"]);
+  assert.deepEqual(
+    calls.map((c) => [c.method, c.url, c.body]),
+    [
+      ["GET", "/api/v1/session", undefined],
+      ["POST", "/auth/logout", { forgetToken: true }],
+      ["POST", "/auth/logout", { forgetToken: false }],
+      ["GET", "/api/v1/github/repos?page=1", undefined],
+      ["GET", "/api/v1/github/repos?page=3", undefined],
+      ["POST", "/api/v1/github/import", { repos: ["me/a", "org/b"] }],
+    ],
+  );
+});
+
+test("a 401 calls onUnauthorized and still rejects", async () => {
+  let seen = 0;
+  const { fn } = fakeFetch(() =>
+    fail(401, "unauthorized", "sign in with GitHub"),
+  );
+  const api = createApi({ fetchFn: fn, onUnauthorized: () => seen++ });
+  await assert.rejects(api.comment("CO-AB12CD34-1", "x"), {
+    code: "unauthorized",
+    status: 401,
+  });
+  await assert.rejects(api.githubRepos(), { code: "unauthorized" });
+  assert.equal(seen, 2);
+
+  const other = fakeFetch(() => fail(404, "not_found", "off"));
+  const quiet = createApi({ fetchFn: other.fn, onUnauthorized: () => seen++ });
+  await assert.rejects(quiet.githubRepos(), { code: "not_found" });
+  assert.equal(seen, 2);
+});
+
+test("an import notifies once and drops one repos echo per created repo", async () => {
+  const { fn } = fakeFetch(() => [
+    200,
+    {
+      results: [
+        { fullName: "me/a", status: "created" },
+        { fullName: "me/b", status: "exists" },
+        { fullName: "me/c", status: "created" },
+        { fullName: "me/d", status: "error" },
+      ],
+    },
+  ]);
+  let onChange;
+  const api = createApi({
+    fetchFn: fn,
+    connectFn: (opts) => {
+      onChange = opts.onChange;
+      return () => {};
+    },
+  });
+  let fired = 0;
+  api.subscribe(() => fired++);
+  api.watch("AB12CD34");
+  await api.importRepos(["me/a", "me/b", "me/c", "me/d"]);
+  assert.equal(fired, 1);
+  onChange({ changes: [{ kind: "repos" }] });
+  onChange({ changes: [{ kind: "repos" }] });
+  assert.equal(fired, 1, "both created repos' changes are echoes");
+  onChange({ changes: [{ kind: "repos" }] });
+  assert.equal(fired, 2);
+});
+
+test("an import that created nothing expects no echo", async () => {
+  const { fn } = fakeFetch(() => [
+    200,
+    { results: [{ fullName: "me/b", status: "exists" }] },
+  ]);
+  let onChange;
+  const api = createApi({
+    fetchFn: fn,
+    connectFn: (opts) => {
+      onChange = opts.onChange;
+      return () => {};
+    },
+  });
+  let fired = 0;
+  api.subscribe(() => fired++);
+  api.watch("AB12CD34");
+  await api.importRepos(["me/b"]);
+  onChange({ changes: [{ kind: "repos" }] });
+  assert.equal(fired, 2);
+});
+
 test("non-2xx rejects with the server's code and message", async () => {
   const { fn } = fakeFetch(() => fail(409, "forbidden", "cannot close"));
   const api = createApi({ fetchFn: fn });

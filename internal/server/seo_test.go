@@ -35,7 +35,7 @@ func newSEO(t *testing.T, opts ...Option) *seoEnv {
 			t.Fatal(err)
 		}
 	}
-	if _, err := st.CreateCard(ctx, store.NewCard{Repo: repoB, Type: "task", Subject: "one"}, actor); err != nil {
+	if _, err := st.CreateCard(ctx, store.NewCard{Repo: repoB, Type: "task", Subject: "one"}, localActor); err != nil {
 		t.Fatal(err)
 	}
 	return &seoEnv{h: newTestServer(zerolog.Nop(), st, opts...), st: st}
