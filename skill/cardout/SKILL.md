@@ -26,8 +26,9 @@ reads `.cardout.yaml` from the default branch itself, and runs the merge check t
    on the work branch, never pushed to the default branch. See [rules](references/rules.md#keep-the-hash-in-the-file).
 4. Then do what the user asked: file cards, or work cards.
 
-Choose one agent name for the run (for example `claude-<short random id>`) and pass it as `agent` to every write
-tool. The server records it as the holder of the cards you pick.
+Choose a run name `claude-<short random id>` and pass it as `agent` to your own write tools (`repo_register`,
+`repo_sync`, filing). Sub-agent n of the run uses `claude-<id>-<n>`, a new n for every sub-agent. The server
+records the name as the holder of the cards it picks; you, the coordinator, never pick.
 
 ## Filing cards
 
@@ -42,25 +43,115 @@ New cards land at the bottom of their list. Humans set the order on the board; n
 
 ## Working cards
 
-You are the **coordinator**. You choose the next card and hand it to a fresh sub-agent with a clean context; you
+You are the **coordinator**. You choose the cards and hand each to a fresh sub-agent with a clean context; you
 never work a card in your own context.
 
-| Focus         | Cards to work, in board order                                               |
-| ------------- | --------------------------------------------------------------------------- |
-| A task or bug | That one card.                                                              |
-| A story       | Every task and bug beneath it (`mcp__cardout__card_tree`).                  |
-| An epic       | Every card beneath its stories, depth first (`card_tree`).                  |
-| Nothing given | The backlog: `mcp__cardout__card_list`, task/bug, `initial` to `verifying`. |
+### 1. Goal to cards
 
-Skip cards that are `blocked`, `merged`, `closed` or already picked. Take them one at a time, re-reading the order
-before each, so a change on the board applies at once. For each card, start a sub-agent with the brief in
-[working a card](references/working-a-card.md), the card key, the repository hash, the rules, your agent name
-and whether `.cardout.yaml` still needs the server's hash, then read back its one-line outcome before the next card.
-Once one card's branch carries the hash commit, the next cards no longer need it.
+Map the user's goal to a list, in board order:
 
-The sub-agent takes the card through pick (`mcp__cardout__card_pick`), plan, build, verify, pass and land, with a
-comment at every move. When it cannot go on without a human it blocks the card (`mcp__cardout__card_block`), and
-when the card is no longer needed it closes it with the reason (`mcp__cardout__card_close`).
+| Goal                               | Cards                                                                  |
+| ---------------------------------- | ---------------------------------------------------------------------- |
+| A task or bug ("CO-…-7")           | That one card.                                                         |
+| A story                            | Every task and bug beneath it (`mcp__cardout__card_tree`).             |
+| An epic ("the epic CO-…-12")       | Every card beneath its stories, depth first (`card_tree`).             |
+| A type ("fix all bugs")            | `mcp__cardout__card_list` with `type`.                                 |
+| A topic ("everything about cache") | `card_list` with `q`: case-insensitive text in the subject or summary. |
+| Nothing given                      | The backlog: `card_list`, task/bug.                                    |
+
+`card_list` always takes `status` `initial` to `verifying`, and `parent` when the goal names one. Drop cards that
+are `blocked`, `merged`, `closed` or already picked. Match only through these filters; never add cards by guessing.
+
+A matched `verifying` card whose comments carry `stacked on <key> at <sha>` and whose base card `<key>` is now
+`merged` gets task `restack`, not `work` (step 6); one whose base is not yet merged is reported `waiting on <key>`.
+
+List the matched cards (key, type, subject) and the count, and ask the user to confirm once. Cards the user
+removes are not worked. After the confirmation, run every card to its end without asking again, and report one
+outcome line per card at the end.
+
+### 2. Run list
+
+Keep a local list of the run's cards, each `queued`, `running <agent>` or its outcome. Start each card
+at most once per run, except one restack (step 6); the list decides, server state (picked, status) is only a
+second check, so a released passed card or an expired pick is never sent again. No retries of a failed card in
+the same run.
+
+### 3. Pool
+
+Run up to `rules.parallel` sub-agents at once (default 3). The user may ask for fewer ("use 2 agents"), never more;
+1 means one at a time.
+
+- **Groups.** Cards sharing a parent form one group (`parent` null: the top-level group). Within a group run one
+  card at a time in rank order — never two cards of one group at once. Different groups run in parallel.
+- **Refill.** Whenever a slot frees, re-read the board order (`card_list` / `card_tree`). First, when a base card
+  this run saw `passed` is now `merged`, start the restack of each card stacked on it (step 6). Then start the next
+  `queued` card in rank order whose group has nothing running and whose previous sibling has passed. Go on until
+  every card in the list has an outcome or cannot start.
+- **Advance on pass.** The next card of a group starts once the previous one has **passed** (`verifying` with
+  `passedAt`), not when it merges. Its base is the previous card's branch (stacked) while that is unlanded, else a
+  fresh `origin/<default>`. The first card of a group starts from `origin/<default>`.
+- **Stop a group.** A card ending `blocked`, `closed`, `failed` or `skipped` stops the rest of its group: report
+  them `not started (group stopped at <key>)`.
+
+### 4. Worktrees
+
+For each card, `git fetch origin`, then create its worktree yourself:
+
+```text
+git worktree add <path> -b <card branch> <base>
+```
+
+When the card already has a branch (`card_get` → `branch`), check it out instead (`git worktree add <path> <card
+branch>`); never in two worktrees at once. Never use Claude Code's `isolation: "worktree"`: it branches from your
+HEAD. After reading the outcome, `git worktree remove <path>`; the branch stays pushed for review changes.
+
+### 5. Brief
+
+Start the sub-agent with the brief in [working a card](references/working-a-card.md) and pass:
+
+| Item       | Value                                                               |
+| ---------- | ------------------------------------------------------------------- |
+| Card       | The key.                                                            |
+| Repository | The hash and the rules from `repo_sync`.                            |
+| Agent      | Its own `claude-<id>-<n>`.                                          |
+| Worktree   | The path you made; it works only there.                             |
+| Base       | `origin/<default>`, or `stacked on <key> at <sha>`: branch and tip. |
+| Hash       | Whether its branch needs the hash commit (see below).               |
+| Task       | `work`, or `restack` (step 6).                                      |
+
+Hash commit: while `.cardout.yaml` needs the server's hash, the first commit of every branch started from the
+default branch sets it; a stacked branch inherits it from its base.
+
+### 6. Outcomes
+
+Each sub-agent ends with `<key> <passed|landed|blocked|closed|skipped|failed>: <one line>`.
+
+| Outcome                  | Do                                                                         |
+| ------------------------ | -------------------------------------------------------------------------- |
+| `landed`                 | Next sibling starts from `origin/<default>`; restack cards stacked on it.  |
+| `passed`                 | Its PR waits on an unlanded base or a review. The next sibling may start.  |
+| `blocked`, `closed`      | Stop its group.                                                            |
+| `skipped`                | Someone else holds it. Stop its group: the sibling has not passed.         |
+| `failed`, crash, no line | Release it as below, record `failed`, remove the worktree, stop its group. |
+
+Record every outcome in the run list. To release a failed sub-agent's card, call `mcp__cardout__card_release` as
+that sub-agent's agent name; ignore `forbidden` and `conflict`, which mean the pick already ended.
+
+**Restack.** Card B stacked on card A is restacked once A lands: when A reports `landed`, when a refill re-read
+shows A `merged`, or at step 1 of a later run. Start a restack sub-agent for B (a new agent name; it counts against
+`rules.parallel`) in a worktree on B's branch, with task `restack`. It reads A's old tip from B's
+`stacked on <key> at <sha>` comment (A's branch may be gone after a squash merge), runs
+`git rebase --onto origin/<default> <sha> <B's branch>`, retargets B's PR to the default branch, re-verifies and
+lands B. A restack is the one second start a passed card may get in a run, at most once.
+
+**Stop after two failures in a row** across the run: start no new cards, let running sub-agents finish, and
+report — a broken default branch, verify command or MCP server must not burn through the confirmed list.
+
+### 7. End of run
+
+Report one line per card: its outcome, `not started (group stopped at <key>)`, or `waiting on <key>` for a card
+still stacked on an unlanded base. The next run finds a waiting card by its `stacked on <key> at <sha>` comment
+and restacks it once that base has landed (step 1).
 
 ## Rules for every agent
 
