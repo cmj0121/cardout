@@ -61,8 +61,8 @@ func (s *SQL) SignIn(ctx context.Context, a GitHubAccount, ttl time.Duration) (s
 			login, strings.TrimSpace(a.Name), strings.TrimSpace(a.AvatarURL), ct, salt, nonce, at); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, s.q("INSERT INTO sessions (id_hash, login, created_at, expires_at) VALUES (?, ?, ?, ?)"),
-			sessionID(cookie), login, at, now.Add(ttl).Format(timeLayout))
+		_, err := tx.ExecContext(ctx, s.q("INSERT INTO sessions (id_hash, login, created_at, expires_at, owner_email) VALUES (?, ?, ?, ?, ?)"),
+			sessionID(cookie), login, at, now.Add(ttl).Format(timeLayout), strings.TrimSpace(a.OwnerEmail))
 		return err
 	})
 	if err != nil {
@@ -76,9 +76,9 @@ func (s *SQL) sessionRow(ctx context.Context, cookie string) (Session, sealedTok
 	var out Session
 	var tok sealedToken
 	var expires string
-	err := s.db.QueryRowContext(ctx, s.q("SELECT a.login, a.name, a.avatar_url, s.expires_at, a.token_ct, a.token_salt, a.token_nonce "+
+	err := s.db.QueryRowContext(ctx, s.q("SELECT a.login, a.name, a.avatar_url, s.expires_at, s.owner_email, a.token_ct, a.token_salt, a.token_nonce "+
 		"FROM sessions s JOIN github_accounts a ON a.login = s.login WHERE s.id_hash = ? AND s.expires_at > ?"),
-		sessionID(cookie), s.stamp()).Scan(&out.Login, &out.Name, &out.AvatarURL, &expires, &tok.cipher, &tok.salt, &tok.nonce)
+		sessionID(cookie), s.stamp()).Scan(&out.Login, &out.Name, &out.AvatarURL, &expires, &out.OwnerEmail, &tok.cipher, &tok.salt, &tok.nonce)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, sealedToken{}, fail(NotFound, "no session")
 	}
@@ -111,6 +111,16 @@ func (s *SQL) openAccount(login string, tok sealedToken) (string, error) {
 		return "", fmt.Errorf("github account %s token: %w", login, err)
 	}
 	return string(plain), nil
+}
+
+func (s *SQL) OwnerLogin(ctx context.Context, ownerEmail string) (string, error) {
+	var login string
+	err := s.db.QueryRowContext(ctx, s.q("SELECT login FROM sessions WHERE owner_email <> '' AND lower(owner_email) = lower(?) "+
+		"ORDER BY created_at DESC, id_hash LIMIT 1"), strings.TrimSpace(ownerEmail)).Scan(&login)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return login, err
 }
 
 func (s *SQL) SignOut(ctx context.Context, cookie string, forgetToken bool) error {

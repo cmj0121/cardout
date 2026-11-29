@@ -64,7 +64,7 @@ type pendingLogin struct {
 type auth struct {
 	cfg    oauth2.Config
 	origin string                     // the callback URL's scheme://host
-	owner  string                     // in service mode, the one login who may sign in and whose sessions count
+	owner  string                     // in service mode, the owner's email: who may sign in and whose sessions count
 	scheme func(*http.Request) string // in service mode, the scheme a trusted proxy reports
 	api    gitsrc.GitHubAPI
 	st     store.Store
@@ -89,7 +89,7 @@ func newAuth(cfg AuthConfig, api gitsrc.GitHubAPI, st store.Store, logger zerolo
 			ClientSecret: cfg.ClientSecret,
 			Endpoint:     ep,
 			RedirectURL:  cfg.CallbackURL,
-			Scopes:       []string{"repo", "read:user"},
+			Scopes:       []string{"repo", "read:user", "user:email"},
 		},
 		origin:  origin(u.Scheme, u.Host),
 		api:     api,
@@ -128,15 +128,15 @@ func (au *auth) gate(c *gin.Context) {
 	c.Set(actorKey, store.Actor{Kind: "human", Name: s.Login})
 }
 
-// current returns the session r's cookie names; with an owner set, a session of any other
-// login counts as none.
+// current returns the session r's cookie names; with an owner set, a session not admitted
+// under the owner's email (another login's, or one from before service mode) counts as none.
 func (au *auth) current(r *http.Request) (store.Session, error) {
 	ck, err := r.Cookie(sessionCookie)
 	if err != nil || ck.Value == "" {
 		return store.Session{}, &store.Error{Code: store.NotFound, Message: "no session"}
 	}
 	s, err := au.st.Session(r.Context(), ck.Value)
-	if err == nil && au.owner != "" && !strings.EqualFold(s.Login, au.owner) {
+	if err == nil && au.owner != "" && !strings.EqualFold(s.OwnerEmail, au.owner) {
 		return store.Session{}, &store.Error{Code: store.NotFound, Message: "not the owner"}
 	}
 	return s, err
@@ -322,16 +322,30 @@ func (au *auth) callback(c *gin.Context) {
 		fail("profile", au.logger.Warn().Err(err), "profile read failed")
 		return
 	}
-	if au.owner != "" && !strings.EqualFold(u.Login, au.owner) {
-		au.logger.Warn().Str("login", u.Login).Str("reason", "owner").Msg("github sign-in refused: not the owner")
-		http.Error(c.Writer, "forbidden: this server signs in only its owner", http.StatusForbidden)
-		return
+	var ownerEmail string
+	if au.owner != "" {
+		emails, err := au.api.UserEmails(ctx, tok.AccessToken)
+		if err != nil {
+			fail("profile", au.logger.Warn().Err(err), "email read failed")
+			return
+		}
+		for _, e := range emails {
+			if e.Verified && strings.EqualFold(e.Email, au.owner) {
+				ownerEmail = e.Email
+				break
+			}
+		}
+		if ownerEmail == "" {
+			au.logger.Warn().Str("login", u.Login).Str("reason", "owner").Msg("github sign-in refused: the owner email is not verified on this account")
+			http.Error(c.Writer, "forbidden: this server signs in only its owner", http.StatusForbidden)
+			return
+		}
 	}
 	name := u.Name
 	if name == "" {
 		name = u.Login
 	}
-	cookie, err := au.st.SignIn(ctx, store.GitHubAccount{Login: u.Login, Name: name, AvatarURL: u.AvatarURL, Token: tok.AccessToken}, sessionTTL)
+	cookie, err := au.st.SignIn(ctx, store.GitHubAccount{Login: u.Login, Name: name, AvatarURL: u.AvatarURL, Token: tok.AccessToken, OwnerEmail: ownerEmail}, sessionTTL)
 	if err != nil {
 		fail("profile", au.logger.Error().Err(err), "session not stored")
 		return

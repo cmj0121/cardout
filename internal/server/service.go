@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/subtle"
 	"errors"
+	"io/fs"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -19,7 +20,8 @@ import (
 type ServiceConfig struct {
 	// Token is the bearer credential, compared in constant time.
 	Token string
-	// Owner is the one GitHub login whose session authenticates, compared case-insensitively.
+	// Owner is the owner's email, compared case-insensitively: only a GitHub account that lists it
+	// verified signs in, and only sessions admitted under it authenticate.
 	Owner string
 	// TrustedProxies are the peers whose X-Forwarded-Proto and X-Forwarded-For are believed.
 	TrustedProxies []netip.Prefix
@@ -36,11 +38,13 @@ var errBadCredential = errors.New("bad credential")
 type service struct {
 	cfg    ServiceConfig
 	au     *auth
+	assets fs.FS // the board's files, open so a signed-out browser can show the sign-in screen
 	logger zerolog.Logger
 }
 
 // authenticate returns the owner actor and the credential ("bearer" or "session") r carries.
 // cred is empty when r carries none; an Authorization header that is not the token is errBadCredential.
+// A bearer acts as the login of the owner's newest sign-in, or "owner" before any.
 func (s *service) authenticate(r *http.Request) (a store.Actor, cred string, err error) {
 	if h, ok := r.Header["Authorization"]; ok {
 		scheme, tok, _ := strings.Cut(h[0], " ")
@@ -48,9 +52,15 @@ func (s *service) authenticate(r *http.Request) (a store.Actor, cred string, err
 			subtle.ConstantTimeCompare([]byte(tok), []byte(s.cfg.Token)) != 1 {
 			return store.Actor{}, "", errBadCredential
 		}
-		name := s.cfg.Owner
-		if name == "" {
-			name = "owner"
+		name := "owner"
+		if s.au != nil && s.cfg.Owner != "" {
+			login, err := s.au.st.OwnerLogin(r.Context(), s.cfg.Owner)
+			if err != nil {
+				return store.Actor{}, "", err
+			}
+			if login != "" {
+				name = login
+			}
 		}
 		return store.Actor{Kind: "human", Name: name}, "bearer", nil
 	}
@@ -69,12 +79,19 @@ func (s *service) authenticate(r *http.Request) (a store.Actor, cred string, err
 
 // gate lets an authenticated request through as the owner and logs its non-read requests; an
 // unauthenticated one reaches only the open surface: 401 for the API, MCP, skill and metrics, else 404.
+// The open pages outside the API pass before any credential is looked at, so they never reach the store.
 func (s *service) gate(c *gin.Context) {
 	r := c.Request
+	if s.scheme(r) == "https" {
+		c.Header("Strict-Transport-Security", "max-age=31536000")
+	}
+	if s.openPath(r) && !isAPIPath(r.URL.Path) {
+		return
+	}
 	a, cred, err := s.authenticate(r)
 	switch {
 	case errors.Is(err, errBadCredential):
-		s.unauthorized(c)
+		s.unauthorized(c, "bad_bearer")
 		return
 	case err != nil:
 		s.logger.Error().Err(err).Str("path", r.URL.Path).Msg("session lookup failed")
@@ -84,34 +101,33 @@ func (s *service) gate(c *gin.Context) {
 		c.Set(actorKey, a)
 		c.Next()
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
-			ev := s.logger.Info().
+			s.forwardedFor(r, s.logger.Info().
 				Str("cred", cred).
 				Str("actor", a.Name).
 				Str("method", r.Method).
 				Str("path", r.URL.Path).
-				Int("status", c.Writer.Status())
-			if s.trustedPeer(r) {
-				if ff := r.Header.Get("X-Forwarded-For"); ff != "" {
-					ev = ev.Str("forwarded_for", ff)
-				}
-			}
-			ev.Msg("authenticated request")
+				Int("status", c.Writer.Status())).
+				Msg("authenticated request")
 		}
 		return
 	}
-	if openPath(r) {
+	if s.openPath(r) {
 		return
 	}
 	if protectedPath(r.URL.Path) {
-		s.unauthorized(c)
+		s.unauthorized(c, "missing")
 		return
 	}
 	http.Error(c.Writer, "not found", http.StatusNotFound)
 	c.Abort()
 }
 
-// unauthorized answers 401 with a Bearer challenge, as JSON under /api.
-func (s *service) unauthorized(c *gin.Context) {
+// unauthorized logs why (missing or bad_bearer, never the presented token) and answers 401 with a
+// Bearer challenge, as JSON under /api.
+func (s *service) unauthorized(c *gin.Context, reason string) {
+	r := c.Request
+	s.forwardedFor(r, s.logger.Warn().Str("reason", reason).Str("method", r.Method).Str("path", r.URL.Path)).
+		Msg("unauthenticated request refused")
 	c.Header("WWW-Authenticate", "Bearer")
 	if isAPIPath(c.Request.URL.Path) {
 		errorJSON(c, http.StatusUnauthorized, "unauthorized", "authentication required")
@@ -119,6 +135,14 @@ func (s *service) unauthorized(c *gin.Context) {
 	}
 	http.Error(c.Writer, "unauthorized", http.StatusUnauthorized)
 	c.Abort()
+}
+
+// forwardedFor adds r's X-Forwarded-For to ev when a trusted proxy sent it.
+func (s *service) forwardedFor(r *http.Request, ev *zerolog.Event) *zerolog.Event {
+	if ff := r.Header.Get("X-Forwarded-For"); ff != "" && s.trustedPeer(r) {
+		ev = ev.Str("forwarded_for", ff)
+	}
+	return ev
 }
 
 // trustedPeer reports whether r's TCP peer is one of the trusted proxies.
@@ -145,8 +169,9 @@ func (s *service) scheme(r *http.Request) string {
 }
 
 // openPath reports whether r is on the surface service mode leaves open: the probes,
-// the SEO pages, the sign-in routes, the session read and the board's static files.
-func openPath(r *http.Request) bool {
+// the SEO pages, the sign-in routes, the session read and the board's files (/, and any
+// file in the assets FS).
+func (s *service) openPath(r *http.Request) bool {
 	p := r.URL.Path
 	switch p {
 	case "/auth/github/login", "/auth/github/callback", "/auth/logout":
@@ -155,8 +180,18 @@ func openPath(r *http.Request) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
 	}
-	return isSEOPath(p) || isProbePath(p) || p == "/api/v1/session" ||
-		p == "/" || p == "/index.html" || strings.HasPrefix(p, "/static/") || strings.HasPrefix(p, "/favicon")
+	return isSEOPath(p) || isProbePath(p) || p == "/api/v1/session" || p == "/" || s.assetPath(p)
+}
+
+// assetPath reports whether p names a regular file of the board's assets, outside the
+// API, MCP, skill and metrics routes.
+func (s *service) assetPath(p string) bool {
+	name := strings.TrimPrefix(p, "/")
+	if s.assets == nil || protectedPath(p) || !fs.ValidPath(name) || name == "." {
+		return false
+	}
+	fi, err := fs.Stat(s.assets, name)
+	return err == nil && fi.Mode().IsRegular()
 }
 
 // protectedPath reports whether an unauthenticated request to p gets 401 rather than 404.
