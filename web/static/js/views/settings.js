@@ -326,19 +326,22 @@ export function rulesSection(rules, hash, { repo, onRefresh } = {}) {
   );
 }
 
-export function registerSection({ api, toast, go }) {
+export function registerSection({ api, toast, go, session }) {
   return section(
     "setup-register",
     "Register a repository",
     h(
       "p",
       { class: "setup-text" },
-      "Add another repository to this server by its git URL. Its setup opens once it is registered.",
+      session?.authEnabled
+        ? "Add another repository to this server by its git URL, or import several of yours from GitHub at once. A repository registered by URL opens its setup."
+        : "Add another repository to this server by its git URL. Its setup opens once it is registered.",
     ),
     repoForm({
       api,
       toast,
       onCreated: (repo) => go(settingsHash(repo.hash)),
+      github: session?.authEnabled === true,
     }),
   );
 }
@@ -532,13 +535,13 @@ function details(repo, rows) {
 
 export function render(
   root,
-  { api, route, go, toast, origin = location.origin },
+  { api, route, go, toast, session, origin = location.origin },
 ) {
   let turn = 0;
   let type = [];
   let focus = null;
   // Built once: redraws re-attach it, so typed values and errors survive.
-  const register = registerSection({ api, toast, go });
+  const register = registerSection({ api, toast, go, session });
   // One pair per repo, rebuilt when its URL or token state changes, so a
   // saved token gets a fresh, closed form.
   const forms = new Map();

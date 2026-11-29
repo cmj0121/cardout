@@ -187,103 +187,52 @@ h1 {
   padding: 0.75rem 1.5rem;
 }
 
-.badge {
-  margin: 1rem 0 0;
-  padding: 0.25rem 0.75rem;
-  border: 1px dashed var(--faint);
-  border-radius: 1rem;
-  font-size: 0.8125rem;
-  color: var(--muted);
-}
-
-.consent {
-  width: min(100%, 26rem);
-  padding: 2rem 1.5rem;
-  border: 1px solid var(--edge);
-  border-radius: 0.6rem;
+/* A failed sign-in: what happened, right above the button that retries it. */
+.signin-error {
+  max-width: 26rem;
+  margin: 2rem 0 0;
+  padding: 0.6rem 0.85rem;
+  border-left: 0.2rem solid var(--alarm);
+  border-radius: 0.25rem;
   background: var(--card);
   text-align: left;
+  text-wrap: pretty;
 }
 
-.consent .badge {
-  display: inline-block;
-  margin: 0 0 1.5rem;
+.signin-error + .signin-button {
+  margin-top: 1rem;
 }
 
-.consent-logo {
-  display: block;
-}
-
-.consent-title {
-  margin: 1rem 0 0.5rem;
-  font-size: 1.25rem;
-  letter-spacing: 0;
-  line-height: 1.3;
-}
-
-.consent-note {
-  margin: 0 0 1.5rem;
-  color: var(--muted);
-}
-
-.accounts {
-  margin: 0 0 1.5rem;
-  padding: 0;
-  border: 0;
-}
-
-.accounts legend {
-  margin-bottom: 0.5rem;
-  font-weight: 600;
-}
-
-.account {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--edge);
-  border-radius: 0.4rem;
-  cursor: pointer;
-}
-
-.account + .account {
-  margin-top: 0.5rem;
-}
-
-.account:has(input:checked) {
-  border-color: var(--card-back);
-}
-
-.account-name {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.25;
-}
-
-.account-name span {
+.signin-note {
+  max-width: 24rem;
+  margin: 0.85rem 0 0;
   font-size: 0.8125rem;
   color: var(--muted);
-}
-
-.consent-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 0.75rem;
+  text-wrap: balance;
 }
 
 .avatar {
   --hue: 222;
+  position: relative;
   display: inline-grid;
   place-items: center;
   flex: none;
   width: 2rem;
   height: 2rem;
   border-radius: 50%;
+  overflow: hidden;
   background: hsl(var(--hue) 55% 42%);
   color: #ffffff;
   font-size: 0.8125rem;
   font-weight: 600;
+}
+
+.avatar-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .shell-header {
@@ -368,6 +317,50 @@ h1 {
 .menu-items button:hover,
 .menu-items a:hover {
   background: var(--bg);
+}
+
+.login {
+  font-weight: 600;
+}
+
+.menu-toggle .icon {
+  color: var(--muted);
+}
+
+.menu-items:has(.menu-account) {
+  width: 17rem;
+}
+
+.menu-account {
+  display: flex;
+  flex-direction: column;
+  margin: 0 0 0.25rem;
+  padding: 0.5rem 0.75rem 0.6rem;
+  border-bottom: 1px solid var(--edge);
+  line-height: 1.3;
+}
+
+.menu-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.menu-login {
+  font-size: 0.8125rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.menu-items .menu-forget {
+  color: var(--alarm);
+}
+
+.menu-hint {
+  margin: -0.35rem 0 0.25rem;
+  padding: 0 0.75rem;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--muted);
 }
 
 .menu-version {
@@ -2520,4 +2513,204 @@ a.read-badge:hover {
 
 .actor-system .event-head > span {
   color: var(--ink);
+}
+
+/* GitHub picker: rows are cards in a tray; a picked one shows the picked face. */
+#dialog:has(.gh-picker) {
+  width: min(calc(100% - 2rem), 40rem);
+}
+
+.gh-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.gh-picker .dialog-title,
+.gh-lead {
+  margin: 0;
+}
+
+.gh-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.gh-search {
+  flex: 1 1 14rem;
+}
+
+.gh-search input {
+  width: 100%;
+  font: inherit;
+  padding: 0.4rem 0.55rem;
+  border: 1px solid var(--edge);
+  border-radius: 0.4rem;
+  background: var(--card);
+  color: var(--ink);
+}
+
+.gh-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
+.gh-all input,
+.gh-pick input {
+  accent-color: var(--card-back);
+}
+
+.gh-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  max-height: min(50vh, 24rem);
+  margin: 0;
+  padding: 0.35rem;
+  overflow-y: auto;
+  border-radius: 0.5rem;
+  background: var(--panel);
+  list-style: none;
+}
+
+.gh-list:empty,
+.gh-row[hidden],
+.gh-more[hidden] {
+  display: none;
+}
+
+.gh-pick {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.1rem 0.65rem;
+  padding: 0.5rem 0.65rem;
+  border-left: 0.2rem solid transparent;
+  border-radius: 0.4rem;
+  background: var(--card);
+  box-shadow: var(--tile-shadow);
+  cursor: pointer;
+}
+
+.gh-pick input {
+  margin: 0.3rem 0 0;
+}
+
+.gh-pick:hover {
+  box-shadow: var(--tile-shadow-hover);
+}
+
+.gh-pick:has(input:focus-visible) {
+  outline: 2px solid var(--card-back);
+  outline-offset: 1px;
+}
+
+.gh-row.is-picked .gh-pick {
+  border-left-color: var(--card-back);
+  background: var(--picked-face);
+}
+
+.gh-row.is-done .gh-pick {
+  background: none;
+  box-shadow: none;
+  cursor: default;
+}
+
+.gh-row.is-done .gh-name {
+  color: var(--muted);
+}
+
+.gh-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.gh-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.5rem;
+}
+
+.gh-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.gh-private {
+  padding: 0 0.45rem;
+  border: 1px solid currentColor;
+  border-radius: 1rem;
+  color: var(--epic);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.gh-desc {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 0.8125rem;
+  color: var(--muted);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.gh-note {
+  padding-top: 0.15rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.gh-note:empty {
+  display: none;
+}
+
+.gh-note-ok {
+  color: var(--landed);
+}
+
+.gh-note-muted {
+  color: var(--faint);
+}
+
+.gh-note-alarm {
+  grid-column: 2 / -1;
+  color: var(--alarm);
+  white-space: normal;
+}
+
+.gh-status {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.gh-status:empty {
+  display: none;
+}
+
+.gh-more {
+  align-self: center;
+}
+
+.gh-open {
+  margin-right: auto;
+}
+
+@media (max-width: 30rem) {
+  .gh-pick {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .gh-note {
+    grid-column: 2;
+  }
 }

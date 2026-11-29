@@ -1,9 +1,8 @@
-import { beginSignIn } from "../auth.js";
+import { signIn, signInError } from "../auth.js";
 import { h } from "../dom.js";
 
-export const PREVIEW_BADGE = "Service mode preview — mock sign-in";
-
 export function render(root, ctx) {
+  const error = signInError(ctx.route.query.get("error"));
   root.append(
     h(
       "main",
@@ -21,16 +20,21 @@ export function render(root, ctx) {
         { class: "tagline" },
         "Humans deal the cards. Agents pick them out.",
       ),
+      error && h("p", { class: "signin-error", role: "alert" }, error),
       h(
         "button",
         {
           type: "button",
           class: "button button-primary signin-button",
-          onClick: () => beginSignIn(ctx.route.query.get("next")),
+          onClick: () => signIn(ctx.route.query.get("next")),
         },
-        "Sign in with GitHub",
+        error ? "Try signing in again" : "Sign in with GitHub",
       ),
-      h("p", { class: "badge" }, PREVIEW_BADGE),
+      h(
+        "p",
+        { class: "signin-note" },
+        "GitHub asks you to authorize CardOut, then brings you back to the board.",
+      ),
     ),
   );
 }
