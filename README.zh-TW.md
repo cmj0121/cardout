@@ -152,7 +152,7 @@ Skill 在你的本機 clone 中工作：在那裡建置、commit 與 push。伺�
 CardOut 以 standalone（單機）模式執行：在你自己的電腦上，資料留在本機、保持私密。
 這是為 agent 建立待辦清單最快的方式。共用的 service 模式已列入規劃，見[接下來](#接下來)。
 
-要讓它持續執行，[`deploy/`](deploy/README.md) 提供 systemd 與 launchd 範例。收到第一個停止訊號時，伺服器會先 drain
+要讓它持續執行，[`deploy/`](deploy/README.zh-TW.md) 提供 systemd 與 launchd 範例。收到第一個停止訊號時，伺服器會先 drain
 5 秒（`/readyz` 回應 `503 draining`；第二個訊號可跳過）再關閉，而 `/metrics` 向 loopback 用戶端提供 Prometheus metrics。
 請見[停止](docs/modes.zh-TW.md#停止)與 [Metrics](docs/modes.zh-TW.md#metrics)。
 

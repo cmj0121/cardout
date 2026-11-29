@@ -1,0 +1,151 @@
+# 以服務執行 CardOut
+
+[English](README.md) | 繁體中文
+
+本文件以英文版 README.md 為準。
+
+兩個範例都以本機模式（只限 loopback，`127.0.0.1:8080`）執行 `cardout serve`，並在失敗時重新啟動：
+
+- [`systemd/cardout.service`](systemd/cardout.service) — 以專屬 `cardout` 使用者執行的 Linux 系統服務。
+- [`launchd/com.cardout.server.plist`](launchd/com.cardout.server.plist) — 為你的使用者執行的 macOS LaunchAgent。
+
+兩者都從環境變數讀取設定，從不使用 flag，因此 secret 不會出現在行程列表中：
+`CARDOUT_SECRET`（至少 32 bytes，例如 `openssl rand -hex 32`）、`CARDOUT_DB_DRIVER`（`sqlite` 為預設值，
+或 `postgres`）、`CARDOUT_DB_DSN`（預設為 `cardout.db`），以及選用的 `CARDOUT_GITHUB_*` 登入設定。
+相對路徑的 `CARDOUT_DB_DSN` 與 `--data-dir` 以服務的工作目錄為基準解析。
+
+## 停止最多需要 10 秒
+
+收到 SIGTERM 時，cardout 會先 drain 5 秒（`/readyz` 回應 503 `draining`，新的事件串流會被拒絕，
+其他請求照常服務），接著最多花 5 秒優雅關閉。第二個訊號會跳過剩下的 drain。兩個範例都在強制終止前預留
+15 秒（`TimeoutStopSec=15`、`ExitTimeOut 15`），`compose.yaml` 也設定了 `stop_grace_period: 15s`。
+直接使用 `docker run` 時，請加上 `--stop-timeout 15`（或使用 `docker stop -t 15`）：Docker 預設的 10 秒
+恰好等於 drain 加上關閉的時間，沒有任何餘裕。Drain 只在輪詢 `/readyz` 的 load balancer 後方才有幫助。
+
+## systemd（Linux）
+
+### 安裝（systemd）
+
+```sh
+sudo install -m 0755 cardout /usr/local/bin/cardout
+sudo useradd --system --home-dir /var/lib/cardout --no-create-home --shell /usr/sbin/nologin cardout
+sudo install -d -m 0750 /etc/cardout
+sudo install -m 0600 /dev/null /etc/cardout/cardout.env
+echo "CARDOUT_SECRET=$(openssl rand -hex 32)" | sudo tee /etc/cardout/cardout.env >/dev/null
+sudo install -m 0644 deploy/systemd/cardout.service /etc/systemd/system/cardout.service
+```
+
+`/etc/cardout/cardout.env` 由 systemd 以 root 身分讀取，之後才切換為 `cardout`，因此它可以維持 `root:root`
+與 mode 0600。若使用 PostgreSQL，請在其中加上 `CARDOUT_DB_DRIVER=postgres` 與 `CARDOUT_DB_DSN=postgres://...`。
+`StateDirectory=cardout` 會建立 `/var/lib/cardout`（擁有者 `cardout`，mode 0700）；它是工作目錄，
+也是唯一可寫入的路徑，存放 `cardout.db` 與 `cardout-data/`。
+
+### 啟用（systemd）
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now cardout
+systemctl status cardout
+curl -s http://127.0.0.1:8080/readyz
+```
+
+### 日誌（systemd）
+
+```sh
+journalctl -u cardout -f
+```
+
+### 升級（systemd）
+
+```sh
+sudo install -m 0755 cardout /usr/local/bin/cardout
+sudo systemctl restart cardout
+```
+
+Migration 會在啟動時執行。編輯 unit 後，請先執行 `sudo systemctl daemon-reload` 再重新啟動。
+
+### 移除（systemd）
+
+```sh
+sudo systemctl disable --now cardout
+sudo rm /etc/systemd/system/cardout.service /usr/local/bin/cardout
+sudo systemctl daemon-reload
+# Data and settings, only if you no longer need them:
+sudo rm -r /var/lib/cardout /etc/cardout
+sudo userdel cardout
+```
+
+### 強化說明
+
+此 unit 不具任何 capability，`/var/lib/cardout` 以外的檔案系統皆為唯讀，`/tmp` 與 `/dev` 為私有，
+只允許 IPv4/IPv6/Unix socket，並使用 `@system-service` system-call 集合。`ProtectHome=yes` 會隱藏
+`/home`、`/root` 與 `/run/user`；cardout 只透過 https 擷取 git 儲存庫，且它的 `HOME` 是
+`/var/lib/cardout`，因此不需要那些路徑。若你的環境需要（例如使用 ssh git URL，金鑰放在某使用者的
+`~/.ssh`），請移除那一行。可用 `systemd-analyze security cardout` 檢查結果。
+
+若要改以公開模式服務，請將 `ExecStart` 改為 `--listen 0.0.0.0:8080 --public-url https://...`
+（見[公開模式](../docs/modes.zh-TW.md#公開模式)）。
+
+## launchd（macOS）
+
+### 安裝（launchd）
+
+launchd 不會展開 `~` 或 `$HOME`，因此 plist 使用預留位置。請將 `/Users/USERNAME` 換成你的家目錄，
+並將 `/opt/homebrew/bin/cardout` 換成執行檔的絕對路徑（`command -v cardout`）：
+
+```sh
+mkdir -p ~/Library/LaunchAgents
+install -d -m 0700 ~/Library/Logs/cardout
+install -d -m 0700 ~/Library/Application\ Support/cardout
+bin=$(command -v cardout) || echo "cardout is not on PATH; set bin=/absolute/path/to/cardout" >&2
+sed -e "s|/Users/USERNAME|$HOME|g" -e "s|/opt/homebrew/bin/cardout|${bin:?}|" \
+  deploy/launchd/com.cardout.server.plist > ~/Library/LaunchAgents/com.cardout.server.plist
+plutil -lint ~/Library/LaunchAgents/com.cardout.server.plist
+```
+
+將 secret 放在工作目錄的 `.env` 中；cardout 啟動時會從目前目錄載入 `.env`，且從不覆寫已設定的變數：
+
+```sh
+cd ~/Library/Application\ Support/cardout
+install -m 0600 /dev/null .env
+echo "CARDOUT_SECRET=$(openssl rand -hex 32)" > .env
+```
+
+plist 將 `PATH` 設為 `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`，讓 cardout 找得到 `git`；
+`/usr/bin/git` 是 Xcode shim，需要先安裝 Command Line Tools。`Umask` 63（八進位 `077`）讓日誌與 cardout
+建立的檔案只有你的使用者可讀寫；請求日誌的路徑中可能含有 repository hash。
+
+### 啟用（launchd）
+
+```sh
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.cardout.server.plist
+launchctl print gui/$(id -u)/com.cardout.server | head -20
+curl -s http://127.0.0.1:8080/readyz
+```
+
+`RunAtLoad` 會在登入時啟動它；`KeepAlive` 搭配 `SuccessfulExit` 為 false，只在它以錯誤結束時才重新啟動。
+
+### 日誌（launchd）
+
+```sh
+tail -f ~/Library/Logs/cardout/cardout.log
+```
+
+### 升級（launchd）
+
+替換執行檔後，重新啟動 agent：
+
+```sh
+launchctl kickstart -k gui/$(id -u)/com.cardout.server
+```
+
+編輯 plist 後，請先 `bootout` 再重新 `bootstrap`。
+
+### 移除（launchd）
+
+```sh
+launchctl bootout gui/$(id -u)/com.cardout.server
+rm ~/Library/LaunchAgents/com.cardout.server.plist
+# Data, settings and logs, only if you no longer need them:
+rm -r ~/Library/Application\ Support/cardout ~/Library/Logs/cardout
+```

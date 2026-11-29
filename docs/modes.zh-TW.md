@@ -278,7 +278,7 @@ loopback 用戶端；其他電腦會得到 `404`，公開模式下也是如此�
 
 ## 以服務執行
 
-[`deploy/`](../deploy/README.md) 提供 Linux 的 systemd unit 與 macOS 的 launchd LaunchAgent，在 `127.0.0.1:8080`
+[`deploy/`](../deploy/README.zh-TW.md) 提供 Linux 的 systemd unit 與 macOS 的 launchd LaunchAgent，在 `127.0.0.1:8080`
 上執行 `cardout serve`、失敗時自動重啟，並預留 15 秒停止時間。安裝、升級與移除步驟請見該目錄的 README。
 
 ## Docker
