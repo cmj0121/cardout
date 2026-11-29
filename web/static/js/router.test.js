@@ -6,13 +6,7 @@ import { parse } from "./router.js";
 test("parse maps each hash route to its name, params and query", () => {
   const cases = [
     ["#/signin?next=%23%2Fboard", "signin", {}, { next: "#/board" }],
-    ["#/oauth/github/authorize?state=ab12", "authorize", {}, { state: "ab12" }],
-    [
-      "#/oauth/github/callback?code=mock-cmj&state=ab12",
-      "callback",
-      {},
-      { code: "mock-cmj", state: "ab12" },
-    ],
+    ["#/signin?error=denied", "signin", {}, { error: "denied" }],
     [
       "#/board?repo=3F9A1B2C&status=initial,planning",
       "board",
@@ -49,6 +43,8 @@ test("parse returns unknown for anything else", () => {
     "#/board/x",
     "#/repo",
     "#/repo/settings/x",
+    "#/oauth/github/authorize?state=ab12",
+    "#/oauth/github/callback?code=x&state=ab12",
   ]) {
     assert.equal(parse(hash).name, "unknown", hash);
   }

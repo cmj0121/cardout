@@ -371,3 +371,28 @@ test("tokenForm starts hidden, needs a token and closes once saved", async () =>
   assert.ok(form.hasAttribute("hidden"));
   assert.equal(t.input("token").value, "");
 });
+
+test("the From GitHub button shows only while GitHub sign-in is on", () => {
+  const api = createFakeApi();
+  const buttons = (el) =>
+    walk(el)
+      .filter((n) => n.tag === "button")
+      .map((n) => n.textContent);
+  assert.deepEqual(buttons(repoForm({ api, toast() {} })), [
+    "Register repository",
+  ]);
+  assert.deepEqual(buttons(repoForm({ api, toast() {}, github: true })), [
+    "From GitHub",
+    "Register repository",
+  ]);
+  const ctx = { api, toast() {}, go() {} };
+  assert.ok(!buttons(noRepos(ctx)).includes("From GitHub"));
+  assert.ok(
+    !buttons(noRepos({ ...ctx, session: { authEnabled: false } })).includes(
+      "From GitHub",
+    ),
+  );
+  const on = noRepos({ ...ctx, session: { authEnabled: true } });
+  assert.ok(buttons(on).includes("From GitHub"));
+  assert.match(on.textContent, /pick yours from GitHub/);
+});

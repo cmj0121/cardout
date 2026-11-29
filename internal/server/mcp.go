@@ -25,6 +25,16 @@ const mcpMaxBody = 1 << 20
 // stopKey carries, in a request context, the context whose end starts server shutdown.
 type stopKey struct{}
 
+// untilStop returns a child of ctx that is also cancelled when server shutdown starts.
+func untilStop(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	if stop, ok := ctx.Value(stopKey{}).(context.Context); ok {
+		unhook := context.AfterFunc(stop, cancel)
+		return ctx, func() { unhook(); cancel() }
+	}
+	return ctx, cancel
+}
+
 type mcpTools struct {
 	st     store.Store
 	mc     *MergeChecker

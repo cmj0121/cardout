@@ -239,9 +239,9 @@ func (s *SQL) stamp() string { return s.now().UTC().Format(timeLayout) }
 // q rewrites a query's placeholders for the dialect; every SQL string goes through it.
 func (s *SQL) q(query string) string { return s.d.rebind(query) }
 
-// write runs fn in one write transaction holding the lock on key: a repo hash, or
-// reposLock for repo-wide changes. A further lock taken inside fn must come after
-// reposLock, never before it.
+// write runs fn in one write transaction holding the lock on key: a repo hash,
+// reposLock for repo-wide changes, or sessionsLock for accounts and sessions. Locks
+// taken inside fn follow the order reposLock, sessionsLock, repo hash.
 func (s *SQL) write(ctx context.Context, key string, fn func(tx *sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -302,7 +302,7 @@ func cardLock(key string) string {
 	return key
 }
 
-const repoCols = "r.hash, r.name, r.next_id, r.url, r.token_cipher IS NOT NULL, r.default_branch, r.read_status, r.last_read_error, r.last_read_at, r.rules_hash, r.cursor_sha, r.cursor_at, r.last_check_at"
+const repoCols = "r.hash, r.name, r.next_id, r.url, (r.token_cipher IS NOT NULL OR r.token_login IS NOT NULL), r.default_branch, r.read_status, r.last_read_error, r.last_read_at, r.rules_hash, r.cursor_sha, r.cursor_at, r.last_check_at"
 
 func scanRepo(row interface{ Scan(...any) error }) (Repo, error) {
 	var r Repo
@@ -439,14 +439,29 @@ func (s *SQL) CreateRepo(ctx context.Context, in NewRepo) (Repo, error) {
 	}
 	var token string
 	if in.Token != nil {
+		if in.TokenLogin != nil {
+			return Repo{}, fail(Invalid, "give a token or a linked GitHub account, not both")
+		}
 		if token, err = s.checkToken(u, *in.Token); err != nil {
 			return Repo{}, err
 		}
+	}
+	if in.TokenLogin != nil && !u.GitHub {
+		return Repo{}, fail(Invalid, "a GitHub account is only linked to github.com repositories")
 	}
 	var repo Repo
 	err = s.write(ctx, reposLock, func(tx *sql.Tx) error {
 		if err := s.claimURL(ctx, tx, u.Canonical); err != nil {
 			return err
+		}
+		if in.TokenLogin != nil {
+			// sessionsLock keeps the account from being forgotten before the link is written
+			if err := s.d.lock(ctx, tx, sessionsLock); err != nil {
+				return err
+			}
+			if err := s.mustAccount(ctx, tx, *in.TokenLogin); err != nil {
+				return err
+			}
 		}
 		for range hashAttempts {
 			hash, err := s.newHash()
@@ -470,8 +485,8 @@ func (s *SQL) CreateRepo(ctx context.Context, in NewRepo) (Repo, error) {
 				}
 			}
 			if _, err := tx.ExecContext(ctx,
-				s.q("INSERT INTO repos (hash, name, next_id, url, token_cipher, token_salt, token_nonce) VALUES (?, ?, 1, ?, ?, ?, ?)"),
-				hash, name, u.Canonical, tok.cipher, tok.salt, tok.nonce); err != nil {
+				s.q("INSERT INTO repos (hash, name, next_id, url, token_cipher, token_salt, token_nonce, token_login) VALUES (?, ?, 1, ?, ?, ?, ?, ?)"),
+				hash, name, u.Canonical, tok.cipher, tok.salt, tok.nonce, in.TokenLogin); err != nil {
 				return err
 			}
 			repo, err = s.getRepo(ctx, tx, hash)
@@ -547,7 +562,7 @@ func (s *SQL) UpdateRepo(ctx context.Context, hash string, p RepoPatch) (Repo, e
 					return err
 				}
 			}
-			if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET token_cipher = ?, token_salt = ?, token_nonce = ?"+resetRead+" WHERE hash = ?"),
+			if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET token_cipher = ?, token_salt = ?, token_nonce = ?, token_login = NULL"+resetRead+" WHERE hash = ?"),
 				tok.cipher, tok.salt, tok.nonce, hash); err != nil {
 				return err
 			}
@@ -559,19 +574,28 @@ func (s *SQL) UpdateRepo(ctx context.Context, hash string, p RepoPatch) (Repo, e
 }
 
 func (s *SQL) RepoToken(ctx context.Context, hash string) (string, error) {
-	var tok sealedToken
-	err := s.db.QueryRowContext(ctx, s.q("SELECT token_cipher, token_salt, token_nonce FROM repos WHERE hash = ?"), hash).Scan(&tok.cipher, &tok.salt, &tok.nonce)
+	var own, linked sealedToken
+	var login sql.NullString
+	err := s.db.QueryRowContext(ctx, s.q("SELECT r.token_cipher, r.token_salt, r.token_nonce, a.login, a.token_ct, a.token_salt, a.token_nonce "+
+		"FROM repos r LEFT JOIN github_accounts a ON a.login = r.token_login WHERE r.hash = ?"), hash).
+		Scan(&own.cipher, &own.salt, &own.nonce, &login, &linked.cipher, &linked.salt, &linked.nonce)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", fail(NotFound, "repository %s not found", hash)
 	}
-	if err != nil || tok.cipher == nil {
+	if err != nil {
 		return "", err
 	}
-	plain, err := s.box.Open(tok.cipher, tok.salt, tok.nonce, []byte(hash))
-	if err != nil {
-		return "", fmt.Errorf("repository %s token: %w", hash, err)
+	switch {
+	case own.cipher != nil:
+		plain, err := s.box.Open(own.cipher, own.salt, own.nonce, []byte(hash))
+		if err != nil {
+			return "", fmt.Errorf("repository %s token: %w", hash, err)
+		}
+		return string(plain), nil
+	case login.Valid:
+		return s.openAccount(login.String, linked)
 	}
-	return string(plain), nil
+	return "", nil
 }
 
 func (s *SQL) SetRepoRead(ctx context.Context, hash string, st RepoRead) error {

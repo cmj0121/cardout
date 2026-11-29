@@ -26,7 +26,7 @@ export function clear(el) {
   el.replaceChildren();
 }
 
-// Initials on the user's hue; CSP blocks remote avatar images.
+// Initials on the user's hue; the account menu lays the GitHub photo over them.
 export function avatar(user) {
   const el = h(
     "span",

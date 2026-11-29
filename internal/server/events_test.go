@@ -180,8 +180,16 @@ func (f fakeStore) GetRules(context.Context, string) (store.Rules, error) {
 func (f fakeStore) MergeDue(context.Context, string) ([]store.Card, []string, error) {
 	return nil, nil, f.err
 }
-func (f fakeStore) Ready(context.Context) error { return f.err }
-func (f fakeStore) Close() error                { return f.err }
+func (f fakeStore) SignIn(context.Context, store.GitHubAccount, time.Duration) (string, error) {
+	return "", f.err
+}
+func (f fakeStore) Session(context.Context, string) (store.Session, error) {
+	return store.Session{}, f.err
+}
+func (f fakeStore) SessionToken(context.Context, string) (string, error) { return "", f.err }
+func (f fakeStore) SignOut(context.Context, string, bool) error          { return f.err }
+func (f fakeStore) Ready(context.Context) error                          { return f.err }
+func (f fakeStore) Close() error                                         { return f.err }
 
 func (f fakeStore) CreateRepo(context.Context, store.NewRepo) (store.Repo, error) {
 	return store.Repo{Hash: repoA}, f.err
@@ -256,6 +264,8 @@ var readOnly = map[string]bool{
 	"ListRepos": true, "PublicRepos": true, "PublicRepo": true, "ListCards": true, "Counts": true,
 	"GetCard": true, "Ancestors": true, "Tree": true, "GetRules": true, "MergeDue": true, "Close": true,
 	"RepoToken": true, "ListReadable": true, "Ready": true,
+	"SignIn": true, "Session": true, "SessionToken": true,
+	"SignOut": true, // called with forgetToken false; it publishes only when it forgets the token
 }
 
 // callStore calls method name of st with a background context, repoA for
@@ -323,6 +333,24 @@ func (m moveStore) MoveCard(context.Context, string, store.Target, store.Actor) 
 	return m.moved, nil
 }
 
+func TestNotifyingSignOutForgetPublishesRepos(t *testing.T) {
+	b := NewBroker(zerolog.Nop())
+	ch, cancel := subscribe(t, b, repoA)
+	defer cancel()
+
+	if err := Notifying(fakeStore{err: errors.New("boom")}, b).SignOut(context.Background(), "c", true); err == nil {
+		t.Fatal("SignOut error swallowed")
+	}
+	assertEmpty(t, ch)
+
+	if err := Notifying(fakeStore{}, b).SignOut(context.Background(), "c", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := recv(t, ch); got.Kind != "repos" {
+		t.Fatalf("change = %+v, want repos", got)
+	}
+}
+
 func TestNotifyingMoveCardKeysAndRepo(t *testing.T) {
 	for name, moved := range map[string][]store.Card{
 		"in result": {{Key: "CO-" + repoB + "-9", Repo: repoB}, {Key: ka(1), Repo: repoA}},
@@ -332,7 +360,7 @@ func TestNotifyingMoveCardKeysAndRepo(t *testing.T) {
 			b := NewBroker(zerolog.Nop())
 			ch, cancel := subscribe(t, b, repoA)
 			defer cancel()
-			if _, err := Notifying(moveStore{moved: moved}, b).MoveCard(context.Background(), ka(1), store.Target{}, actor); err != nil {
+			if _, err := Notifying(moveStore{moved: moved}, b).MoveCard(context.Background(), ka(1), store.Target{}, localActor); err != nil {
 				t.Fatal(err)
 			}
 			if c := recv(t, ch); c.Repo != repoA || len(c.Keys) != 1 || c.Keys[0] != ka(1) {
@@ -356,7 +384,7 @@ func TestNotifyingMoveCardRereadFails(t *testing.T) {
 			ch, cancel := subscribe(t, b, repoA)
 			defer cancel()
 			st := moveStore{fakeStore: fakeStore{err: errors.New("boom")}, moved: tc.moved}
-			if _, err := Notifying(st, b).MoveCard(context.Background(), ka(1), store.Target{}, actor); err != nil {
+			if _, err := Notifying(st, b).MoveCard(context.Background(), ka(1), store.Target{}, localActor); err != nil {
 				t.Fatal(err)
 			}
 			if tc.resync {
@@ -376,7 +404,7 @@ func TestNotifyingSyncRulesKinds(t *testing.T) {
 	b := NewBroker(zerolog.Nop())
 	ch, cancel := subscribe(t, b, repoA)
 	defer cancel()
-	if _, _, err := Notifying(fakeStore{}, b).SyncRules(context.Background(), repoA, nil, store.SourceAgent, actor); err != nil {
+	if _, _, err := Notifying(fakeStore{}, b).SyncRules(context.Background(), repoA, nil, store.SourceAgent, localActor); err != nil {
 		t.Fatal(err)
 	}
 	if c := recv(t, ch); c.Kind != "rules" || c.Repo != repoA {

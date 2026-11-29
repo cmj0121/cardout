@@ -1,0 +1,527 @@
+package server
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/rs/zerolog"
+	"golang.org/x/oauth2"
+
+	"github.com/cmj0121/cardout/internal/gitsrc"
+	"github.com/cmj0121/cardout/internal/secret"
+	"github.com/cmj0121/cardout/internal/store"
+)
+
+const (
+	testClientID     = "Iv1.testclient"
+	testClientSecret = "client-secret-xyz789"
+	testCode         = "oauth-code-abc123"
+	testAccessToken  = "gho_accesstoken456"
+	canonical        = "http://127.0.0.1:8080"
+)
+
+// fakeOAuth is GitHub's token endpoint: it accepts testCode with the verifier whose S256
+// challenge was registered, answering testAccessToken.
+type fakeOAuth struct {
+	*httptest.Server
+	mu         sync.Mutex
+	challenges map[string]bool
+	fail       bool
+}
+
+func newFakeOAuth(t *testing.T) *fakeOAuth {
+	f := &fakeOAuth{challenges: map[string]bool{}}
+	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		sum := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
+		f.mu.Lock()
+		okVerifier := f.challenges[base64.RawURLEncoding.EncodeToString(sum[:])]
+		fail := f.fail
+		f.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if fail || r.URL.Path != "/token" || r.Form.Get("client_id") != testClientID || r.Form.Get("client_secret") != testClientSecret ||
+			r.Form.Get("code") != testCode || !okVerifier || r.Form.Get("redirect_uri") != canonical+"/auth/github/callback" {
+			fmt.Fprint(w, `{"error":"bad_verification_code","error_description":"The code passed is incorrect or expired."}`)
+			return
+		}
+		fmt.Fprintf(w, `{"access_token":%q,"token_type":"bearer","scope":"repo,read:user"}`, testAccessToken)
+	}))
+	t.Cleanup(f.Close)
+	return f
+}
+
+func (f *fakeOAuth) allow(challenge string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.challenges[challenge] = true
+}
+
+type fakeGitHubAPI struct {
+	user gitsrc.GitHubUser
+	err  error
+}
+
+func (f fakeGitHubAPI) User(_ context.Context, token string) (gitsrc.GitHubUser, error) {
+	if f.err != nil {
+		return gitsrc.GitHubUser{}, f.err
+	}
+	if token != testAccessToken {
+		return gitsrc.GitHubUser{}, errors.New("wrong token")
+	}
+	return f.user, nil
+}
+
+type authEnv struct {
+	h     http.Handler
+	oauth *fakeOAuth
+	st    store.Store
+	logs  *logBuf
+}
+
+func newAuthEnv(t *testing.T, api gitsrc.GitHubAPI, opts ...Option) *authEnv {
+	t.Helper()
+	box, err := secret.New(strings.Repeat("k", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := openStoreAt(t, t.TempDir()+"/cardout.db", store.WithSecret(box))
+	f := newFakeOAuth(t)
+	logs := &logBuf{}
+	logger := zerolog.New(logs).Level(zerolog.DebugLevel)
+	h := newTestServer(logger, st, append([]Option{WithGitHubAPI(api), WithAuth(AuthConfig{
+		ClientID: testClientID, ClientSecret: testClientSecret, CallbackURL: canonical + "/auth/github/callback",
+		Endpoint: oauth2.Endpoint{AuthURL: f.URL + "/authorize", TokenURL: f.URL + "/token", AuthStyle: oauth2.AuthStyleInParams},
+	})}, opts...)...)
+	return &authEnv{h: newGuard(t, h, "127.0.0.1:8080"), oauth: f, st: st, logs: logs}
+}
+
+type req struct {
+	method, path, body, host, origin string
+	cookies                          []*http.Cookie
+	header                           map[string]string
+	ctx                              context.Context
+}
+
+func (e *authEnv) do(t *testing.T, r req) *httptest.ResponseRecorder {
+	t.Helper()
+	if r.method == "" {
+		r.method = http.MethodGet
+	}
+	hr := httptest.NewRequest(r.method, r.path, strings.NewReader(r.body))
+	hr.Host = "127.0.0.1:8080"
+	if r.host != "" {
+		hr.Host = r.host
+	}
+	if r.origin != "" {
+		hr.Header.Set("Origin", r.origin)
+	}
+	hr.Header.Set("Content-Type", "application/json")
+	for k, v := range r.header {
+		hr.Header.Set(k, v)
+	}
+	if r.ctx != nil {
+		hr = hr.WithContext(r.ctx)
+	}
+	for _, c := range r.cookies {
+		hr.AddCookie(c)
+	}
+	rec := httptest.NewRecorder()
+	e.h.ServeHTTP(rec, hr)
+	return rec
+}
+
+func cookieOf(rec *httptest.ResponseRecorder, name string) *http.Cookie {
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == name {
+			return c
+		}
+	}
+	return nil
+}
+
+// start runs /auth/github/login and returns the state cookie and the authorize URL.
+func (e *authEnv) start(t *testing.T, next string) (*http.Cookie, *url.URL) {
+	t.Helper()
+	rec := e.do(t, req{path: "/auth/github/login?next=" + url.QueryEscape(next)})
+	if rec.Code != http.StatusFound {
+		t.Fatalf("login = %d %s", rec.Code, rec.Body.String())
+	}
+	loc, err := url.Parse(rec.Header().Get("Location"))
+	if err != nil || !strings.HasPrefix(loc.String(), e.oauth.URL+"/authorize?") {
+		t.Fatalf("login Location = %q", rec.Header().Get("Location"))
+	}
+	q := loc.Query()
+	if q.Get("client_id") != testClientID || q.Get("redirect_uri") != canonical+"/auth/github/callback" ||
+		q.Get("scope") != "repo read:user" || q.Get("code_challenge_method") != "S256" || len(q.Get("state")) != 64 {
+		t.Fatalf("authorize query = %v", q)
+	}
+	if strings.Contains(loc.String(), testClientSecret) {
+		t.Fatal("authorize URL carries the client secret")
+	}
+	ck := cookieOf(rec, stateCookie)
+	if ck == nil || ck.Value != q.Get("state") || !ck.HttpOnly || ck.SameSite != http.SameSiteLaxMode || ck.Path != "/auth/github" || ck.MaxAge != 600 {
+		t.Fatalf("state cookie = %+v", ck)
+	}
+	e.oauth.allow(q.Get("code_challenge"))
+	return ck, loc
+}
+
+func (e *authEnv) callback(t *testing.T, query string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+	t.Helper()
+	return e.do(t, req{path: "/auth/github/callback?" + query, cookies: cookies})
+}
+
+// signIn completes a sign-in and returns the session cookie.
+func (e *authEnv) signIn(t *testing.T) *http.Cookie {
+	t.Helper()
+	ck, loc := e.start(t, "#/board")
+	rec := e.callback(t, "code="+testCode+"&state="+loc.Query().Get("state"), ck)
+	s := cookieOf(rec, sessionCookie)
+	if rec.Code != http.StatusFound || s == nil {
+		t.Fatalf("callback = %d %v %s", rec.Code, rec.Header(), rec.Body.String())
+	}
+	return s
+}
+
+var octocat = gitsrc.GitHubUser{Login: "octocat", Name: "The Octocat", AvatarURL: "https://avatars.example/o"}
+
+func TestLoginRedirectsToCanonicalOrigin(t *testing.T) {
+	e := newAuthEnv(t, fakeGitHubAPI{user: octocat})
+	rec := e.do(t, req{path: "/auth/github/login?next=%23%2Fcards", host: "localhost:8080"})
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != canonical+"/#/signin?next=%23%2Fcards" {
+		t.Fatalf("login on localhost = %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if cookieOf(rec, stateCookie) != nil {
+		t.Fatal("state cookie set on the non-canonical origin")
+	}
+}
+
+func TestLoginCallbackSetsSession(t *testing.T) {
+	e := newAuthEnv(t, fakeGitHubAPI{user: octocat})
+	ck, loc := e.start(t, "#/repos/ABC?x=1")
+	rec := e.callback(t, "code="+testCode+"&state="+loc.Query().Get("state"), ck)
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/#/repos/ABC?x=1" {
+		t.Fatalf("callback = %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	s := cookieOf(rec, sessionCookie)
+	if s == nil || s.Value == "" || !s.HttpOnly || s.SameSite != http.SameSiteLaxMode || s.Path != "/" || s.MaxAge != 7*24*3600 || s.Secure {
+		t.Fatalf("session cookie = %+v", s)
+	}
+	if st := cookieOf(rec, stateCookie); st == nil || st.MaxAge >= 0 {
+		t.Fatalf("state cookie not cleared: %+v", st)
+	}
+	sess, err := e.st.Session(context.Background(), s.Value)
+	if err != nil || sess.Login != "octocat" || sess.Name != "The Octocat" {
+		t.Fatalf("Session = %+v, %v", sess, err)
+	}
+	if tok, err := e.st.SessionToken(context.Background(), s.Value); err != nil || tok != testAccessToken {
+		t.Fatalf("SessionToken = %q, %v", tok, err)
+	}
+
+	if body := e.do(t, req{path: "/api/v1/session"}).Body.String(); body != `{"authEnabled":true,"user":null}` {
+		t.Fatalf("session without cookie = %s", body)
+	}
+	body := e.do(t, req{path: "/api/v1/session", cookies: []*http.Cookie{s}}).Body.String()
+	if body != `{"authEnabled":true,"user":{"login":"octocat","name":"The Octocat","avatarUrl":"https://avatars.example/o"}}` {
+		t.Fatalf("session = %s", body)
+	}
+
+	for _, secret := range []string{testClientSecret, testAccessToken, testCode, s.Value} {
+		if strings.Contains(e.logs.String(), secret) {
+			t.Fatalf("logs leak %q: %s", secret, e.logs.String())
+		}
+	}
+}
+
+func TestCallbackNameDefaultsToLogin(t *testing.T) {
+	e := newAuthEnv(t, fakeGitHubAPI{user: gitsrc.GitHubUser{Login: "ghost"}})
+	s := e.signIn(t)
+	if sess, err := e.st.Session(context.Background(), s.Value); err != nil || sess.Name != "ghost" {
+		t.Fatalf("Session = %+v, %v", sess, err)
+	}
+}
+
+func TestSafeNext(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                      "#/board",
+		"#/cards":               "#/cards",
+		"#/signin":              "#/board",
+		"#/signin?error=state":  "#/board",
+		"/evil":                 "#/board",
+		"//evil.example/#/x":    "#/board",
+		"https://evil.example/": "#/board",
+		"#/a b":                 "#/board",
+		"#/a\r\nSet-Cookie: x":  "#/board",
+	} {
+		if got := safeNext(in); got != want {
+			t.Errorf("safeNext(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestCallbackFailures(t *testing.T) {
+	wantFail := func(t *testing.T, e *authEnv, rec *httptest.ResponseRecorder, code string) {
+		t.Helper()
+		if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/#/signin?error="+code {
+			t.Fatalf("callback = %d %q, want /#/signin?error=%s", rec.Code, rec.Header().Get("Location"), code)
+		}
+		if cookieOf(rec, sessionCookie) != nil {
+			t.Fatal("failed callback set a session cookie")
+		}
+		for _, secret := range []string{testClientSecret, testAccessToken, testCode} {
+			if strings.Contains(e.logs.String(), secret) {
+				t.Fatalf("logs leak %q: %s", secret, e.logs.String())
+			}
+		}
+	}
+
+	t.Run("missing state", func(t *testing.T) {
+		e := newAuthEnv(t, fakeGitHubAPI{user: octocat})
+		ck, _ := e.start(t, "")
+		wantFail(t, e, e.callback(t, "code="+testCode, ck), "state")
+	})
+	t.Run("no cookie", func(t *testing.T) {
+		e := newAuthEnv(t, fakeGitHubAPI{user: octocat})
+		_, loc := e.start(t, "")
+		wantFail(t, e, e.callback(t, "code="+testCode+"&state="+loc.Query().Get("state")), "state")
+	})
+	t.Run("mismatched", func(t *testing.T) {
+		e := newAuthEnv(t, fakeGitHubAPI{user: octocat})
+		ck, _ := e.start(t, "")
+		_, loc2 := e.start(t, "")
+		wantFail(t, e, e.callback(t, "code="+testCode+"&state="+loc2.Query().Get("state"), ck), "state")
+	})
+	t.Run("unknown", func(t *testing.T) {
+		e := newAuthEnv(t, fakeGitHubAPI{user: octocat})
+		forged := &http.Cookie{Name: stateCookie, Value: strings.Repeat("a", 64)}
+		wantFail(t, e, e.callback(t, "code="+testCode+"&state="+forged.Value, forged), "state")
+	})
+	t.Run("reused", func(t *testing.T) {
+		e := newAuthEnv(t, fakeGitHubAPI{user: octocat})
+		ck, loc := e.start(t, "")
+		q := "code=" + testCode + "&state=" + loc.Query().Get("state")
+		if rec := e.callback(t, q, ck); cookieOf(rec, sessionCookie) == nil {
+			t.Fatalf("first callback = %d %q", rec.Code, rec.Header().Get("Location"))
+		}
+		wantFail(t, e, e.callback(t, q, ck), "state")
+	})
+	t.Run("expired", func(t *testing.T) {
+		e := newAuthEnv(t, fakeGitHubAPI{user: octocat})
+		ck, loc := e.start(t, "")
+		authNow = func() time.Time { return time.Now().Add(11 * time.Minute) }
+		t.Cleanup(func() { authNow = time.Now })
+		wantFail(t, e, e.callback(t, "code="+testCode+"&state="+loc.Query().Get("state"), ck), "state")
+	})
+	t.Run("denied", func(t *testing.T) {
+		e := newAuthEnv(t, fakeGitHubAPI{user: octocat})
+		ck, loc := e.start(t, "")
+		wantFail(t, e, e.callback(t, "error=access_denied&state="+loc.Query().Get("state"), ck), "denied")
+	})
+	t.Run("exchange", func(t *testing.T) {
+		e := newAuthEnv(t, fakeGitHubAPI{user: octocat})
+		ck, loc := e.start(t, "")
+		wantFail(t, e, e.callback(t, "code=wrong&state="+loc.Query().Get("state"), ck), "exchange")
+		if !strings.Contains(e.logs.String(), "bad_verification_code") {
+			t.Fatalf("exchange failure not logged: %s", e.logs.String())
+		}
+	})
+	t.Run("profile", func(t *testing.T) {
+		e := newAuthEnv(t, fakeGitHubAPI{err: errors.New("github down")})
+		ck, loc := e.start(t, "")
+		wantFail(t, e, e.callback(t, "code="+testCode+"&state="+loc.Query().Get("state"), ck), "profile")
+	})
+}
+
+func TestPendingCap(t *testing.T) {
+	au := newAuth(AuthConfig{CallbackURL: canonical + "/auth/github/callback"}, nil, nil, zerolog.Nop())
+	base := time.Now()
+	for i := range pendingCap + 5 {
+		au.addPending(fmt.Sprint(i), pendingLogin{at: base.Add(time.Duration(i) * time.Millisecond)})
+	}
+	if len(au.pending) != pendingCap {
+		t.Fatalf("pending = %d, want %d", len(au.pending), pendingCap)
+	}
+	if _, ok := au.pending["0"]; ok {
+		t.Fatal("oldest pending login kept")
+	}
+	if _, ok := au.pending[fmt.Sprint(pendingCap+4)]; !ok {
+		t.Fatal("newest pending login dropped")
+	}
+	au.addPending("late", pendingLogin{at: base.Add(pendingTTL + time.Hour)})
+	if len(au.pending) != 1 {
+		t.Fatalf("expired pending logins kept: %d", len(au.pending))
+	}
+}
+
+func TestWriteGate(t *testing.T) {
+	e := newAuthEnv(t, fakeGitHubAPI{user: octocat})
+	s := e.signIn(t)
+	create := func(origin string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+		return e.do(t, req{method: "POST", path: "/api/v1/repos", body: `{"url":"https://example.invalid/a/` + fmt.Sprint(time.Now().UnixNano()) + `"}`, origin: origin, cookies: cookies})
+	}
+	if rec := create(canonical); rec.Code != http.StatusUnauthorized ||
+		rec.Body.String() != `{"error":{"code":"unauthorized","message":"sign in with GitHub"}}` {
+		t.Fatalf("write with Origin, no session = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := create(canonical, &http.Cookie{Name: sessionCookie, Value: "bogus"}); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("write with a bogus session = %d", rec.Code)
+	}
+	if rec := create("http://127.0.0.1:9999", s); rec.Code != http.StatusForbidden {
+		t.Fatalf("cross-port write = %d", rec.Code)
+	}
+	rec := create(canonical, s)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("signed-in write = %d %s", rec.Code, rec.Body.String())
+	}
+	var repo store.Repo
+	_ = json.Unmarshal(rec.Body.Bytes(), &repo)
+
+	card := func(origin string, cookies ...*http.Cookie) store.Card {
+		t.Helper()
+		rec := e.do(t, req{method: "POST", path: "/api/v1/repos/" + repo.Hash + "/cards", body: `{"type":"task","subject":"x"}`, origin: origin, cookies: cookies})
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create card = %d %s", rec.Code, rec.Body.String())
+		}
+		var c store.Card
+		_ = json.Unmarshal(rec.Body.Bytes(), &c)
+		return c
+	}
+	if c := card(canonical, s); c.Activity[0].Actor != (store.Actor{Kind: "human", Name: "octocat"}) {
+		t.Fatalf("signed-in actor = %+v", c.Activity[0].Actor)
+	}
+	if c := card("", s); c.Activity[0].Actor != localActor {
+		t.Fatalf("no-Origin actor = %+v", c.Activity[0].Actor)
+	}
+	if c := card(""); c.Activity[0].Actor != localActor {
+		t.Fatalf("curl actor = %+v", c.Activity[0].Actor)
+	}
+	if rec := e.do(t, req{path: "/api/v1/repos", origin: canonical}); rec.Code != http.StatusOK {
+		t.Fatalf("read with Origin, no session = %d", rec.Code)
+	}
+}
+
+func TestLogout(t *testing.T) {
+	e := newAuthEnv(t, fakeGitHubAPI{user: octocat})
+	s := e.signIn(t)
+	if rec := e.do(t, req{method: "POST", path: "/auth/logout", origin: "http://localhost:9999", cookies: []*http.Cookie{s}}); rec.Code != http.StatusForbidden {
+		t.Fatalf("cross-port logout = %d", rec.Code)
+	}
+	if rec := e.do(t, req{method: "POST", path: "/auth/logout", cookies: []*http.Cookie{s}}); rec.Code != http.StatusForbidden {
+		t.Fatalf("logout without Origin = %d", rec.Code)
+	}
+	if _, err := e.st.Session(context.Background(), s.Value); err != nil {
+		t.Fatalf("rejected logout ended the session: %v", err)
+	}
+	if rec := e.do(t, req{method: "POST", path: "/auth/logout", origin: canonical, body: `{"forget":true}`, cookies: []*http.Cookie{s}}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("logout with an unknown field = %d", rec.Code)
+	}
+	rec := e.do(t, req{method: "POST", path: "/auth/logout", origin: canonical, cookies: []*http.Cookie{s}})
+	if c := cookieOf(rec, sessionCookie); rec.Code != http.StatusNoContent || c == nil || c.MaxAge >= 0 {
+		t.Fatalf("logout = %d %+v", rec.Code, c)
+	}
+	if _, err := e.st.Session(context.Background(), s.Value); err == nil {
+		t.Fatal("session survived logout")
+	}
+	if _, err := e.st.SessionToken(context.Background(), e.signIn(t).Value); err != nil {
+		t.Fatalf("account forgotten without forgetToken: %v", err)
+	}
+
+	s2, s3 := e.signIn(t), e.signIn(t)
+	if rec := e.do(t, req{method: "POST", path: "/auth/logout", origin: canonical, body: `{"forgetToken":true}`, cookies: []*http.Cookie{s2}}); rec.Code != http.StatusNoContent {
+		t.Fatalf("logout forgetToken = %d %s", rec.Code, rec.Body.String())
+	}
+	if _, err := e.st.Session(context.Background(), s3.Value); err == nil {
+		t.Fatal("forgetToken kept the account's other sessions")
+	}
+	if rec := e.do(t, req{method: "POST", path: "/auth/logout", origin: canonical}); rec.Code != http.StatusNoContent {
+		t.Fatalf("logout without a session = %d", rec.Code)
+	}
+}
+
+func TestAuthDisabled(t *testing.T) {
+	h := newGuard(t, newTestServer(zerolog.Nop(), openStore(t)), "127.0.0.1:8080")
+	e := &authEnv{h: h}
+	if body := e.do(t, req{path: "/api/v1/session"}).Body.String(); body != `{"authEnabled":false,"user":null}` {
+		t.Fatalf("session = %s", body)
+	}
+	if rec := e.do(t, req{path: "/auth/github/login"}); rec.Code != http.StatusNotFound {
+		t.Fatalf("login with auth disabled = %d", rec.Code)
+	}
+	if rec := e.do(t, req{method: "POST", path: "/api/v1/repos", origin: canonical, body: `{"url":"https://example.invalid/a/b"}`}); rec.Code != http.StatusCreated {
+		t.Fatalf("browser write with auth disabled = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.do(t, req{method: "POST", path: "/api/v1/repos", origin: "http://127.0.0.1:9999", body: `{"url":"https://example.invalid/a/c"}`}); rec.Code != http.StatusForbidden {
+		t.Fatalf("cross-port write with auth disabled = %d", rec.Code)
+	}
+}
+
+func TestAuthIsLocalOnly(t *testing.T) {
+	e := newAuthEnv(t, fakeGitHubAPI{user: octocat})
+	h, err := remoteGate(e.h, "", zerolog.Nop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/auth/github/login", "/auth/github/callback?code=x&state=y", "/api/v1/session"} {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.Host = "127.0.0.1:8080"
+		r.RemoteAddr = "203.0.113.9:4321"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("remote %s = %d, want 404", path, rec.Code)
+		}
+	}
+}
+
+func TestLoginRefusesCrossSiteRequests(t *testing.T) {
+	e := newAuthEnv(t, fakeGitHubAPI{user: octocat})
+	for _, site := range []string{"cross-site", "same-site"} {
+		rec := e.do(t, req{path: "/auth/github/login", header: map[string]string{"Sec-Fetch-Site": site}})
+		if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/#/signin?error=state" || cookieOf(rec, stateCookie) != nil {
+			t.Fatalf("login with Sec-Fetch-Site %s = %d %q", site, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+	for _, site := range []string{"same-origin", "none"} {
+		rec := e.do(t, req{path: "/auth/github/login", header: map[string]string{"Sec-Fetch-Site": site}})
+		if rec.Code != http.StatusFound || cookieOf(rec, stateCookie) == nil {
+			t.Fatalf("login with Sec-Fetch-Site %s = %d %q", site, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+
+	cross := map[string]string{"Sec-Fetch-Site": "cross-site"}
+	if rec := e.do(t, req{path: "/auth/github/login", host: "localhost:8080", header: cross}); rec.Header().Get("Location") != "/#/signin?error=state" {
+		t.Fatalf("cross-site login on localhost = %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+// hangingUser is a GitHub API whose profile read waits until its context ends.
+type hangingUser struct{ fakeGitHubAPI }
+
+func (hangingUser) User(ctx context.Context, _ string) (gitsrc.GitHubUser, error) {
+	<-ctx.Done()
+	return gitsrc.GitHubUser{}, &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork}
+}
+
+func TestCallbackEndsWhenShutdownStarts(t *testing.T) {
+	e := newAuthEnv(t, hangingUser{})
+	ck, loc := e.start(t, "")
+	stop, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(50*time.Millisecond, cancel)
+	start := time.Now()
+	rec := e.do(t, req{path: "/auth/github/callback?code=" + testCode + "&state=" + loc.Query().Get("state"),
+		cookies: []*http.Cookie{ck}, ctx: context.WithValue(context.Background(), stopKey{}, stop)})
+	if time.Since(start) > 5*time.Second || rec.Header().Get("Location") != "/#/signin?error=profile" {
+		t.Fatalf("callback after shutdown = %d %q in %v", rec.Code, rec.Header().Get("Location"), time.Since(start))
+	}
+}

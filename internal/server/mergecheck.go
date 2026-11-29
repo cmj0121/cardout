@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -35,11 +36,54 @@ type MergeChecker struct {
 	logger zerolog.Logger
 	now    func() time.Time
 	tick   time.Duration
+
+	loop  context.Context // the merge loop's context; background reads stop with it
+	reads chan struct{}   // slots of background reads in flight
+
+	bgMu    sync.Mutex     // orders readLater against drain
+	stopped bool           // drain has run: readLater drops new work
+	bg      sync.WaitGroup // background reads in flight
 }
+
+// maxBackgroundReads bounds the background first reads in flight.
+const maxBackgroundReads = 4
 
 // NewMergeChecker returns a checker over st (which should publish its changes) reading through rd.
 func NewMergeChecker(st store.Store, rd gitsrc.Reader, pub *Broker, logger zerolog.Logger) *MergeChecker {
-	return &MergeChecker{st: st, rd: rd, pub: pub, logger: logger, now: time.Now, tick: mergeTick}
+	return &MergeChecker{st: st, rd: rd, pub: pub, logger: logger, now: time.Now, tick: mergeTick,
+		loop: context.Background(), reads: make(chan struct{}, maxBackgroundReads)}
+}
+
+// readLater runs the first read of repository hash in the background on the merge loop's
+// context, at most maxBackgroundReads at a time; the loop's WaitGroup waits for it (drain).
+func (m *MergeChecker) readLater(hash string) {
+	m.bgMu.Lock()
+	defer m.bgMu.Unlock()
+	if m.stopped || m.loop.Err() != nil {
+		return
+	}
+	read := func() {
+		select {
+		case m.reads <- struct{}{}:
+		case <-m.loop.Done():
+			return
+		}
+		defer func() { <-m.reads }()
+		ctx, cancel := context.WithTimeout(m.loop, checkTimeout)
+		defer cancel()
+		if _, _, err := m.refresh(ctx, hash); err != nil {
+			m.logger.Error().Err(err).Str("repo", hash).Msg("first read failed")
+		}
+	}
+	m.bg.Go(read)
+}
+
+// drain stops readLater taking new work and waits for the background reads in flight.
+func (m *MergeChecker) drain() {
+	m.bgMu.Lock()
+	m.stopped = true
+	m.bgMu.Unlock()
+	m.bg.Wait()
 }
 
 // Run checks every due repository once per tick until ctx is done.

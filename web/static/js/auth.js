@@ -1,92 +1,73 @@
-// Mock GitHub OAuth (PLAN D4): a throwaway stub for the service-mode preview.
-// The pending state lives in module memory only, so a reload mid-flow fails the state check.
-import { go } from "./router.js";
-
-export const MOCK_USERS = [
-  { login: "cmj", name: "C. M. J.", initials: "CM", hue: 222 },
-  { login: "octo-ana", name: "Ana Rivera", initials: "AR", hue: 160 },
-  { login: "devon-k", name: "Devon Kim", initials: "DK", hue: 20 },
-];
+// GitHub sign-in (PLAN D2, D3): the server owns the session cookie; the board
+// only asks who is signed in, sends the browser to GitHub and signs out.
 
 const DEFAULT_NEXT = "#/board";
-let pending = null;
 
 export function safeNext(next) {
   if (typeof next !== "string" || !next.startsWith("#/")) return DEFAULT_NEXT;
-  if (/^#\/(signin|oauth\/)/.test(next)) return DEFAULT_NEXT;
+  if (/^#\/signin(\?|$)/.test(next)) return DEFAULT_NEXT;
   return next;
 }
 
-function randomState() {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+// The sign-in route for a page the user could not see; never next=#/signin.
+export function signinHash(current) {
+  const next = safeNext(current);
+  return next === current
+    ? `#/signin?next=${encodeURIComponent(next)}`
+    : "#/signin";
 }
 
-export function beginSignIn(next) {
-  pending = { state: randomState(), next: safeNext(next) };
-  go(`#/oauth/github/authorize?state=${pending.state}`);
+export const signInURL = (next) =>
+  `/auth/github/login?next=${encodeURIComponent(safeNext(next))}`;
+
+// A full-page navigation: GitHub's consent screen, then the server's callback.
+export function signIn(next, assign = (url) => location.assign(url)) {
+  assign(signInURL(next));
 }
 
-export function authorize(login, state) {
-  const query = new URLSearchParams({
-    code: `mock-${login}`,
-    state: state ?? "",
-  });
-  go(`#/oauth/github/callback?${query}`);
+const isText = (v) => typeof v === "string" && v !== "";
+
+// → { authEnabled, user: { login, name, avatarUrl } | null }
+export async function fetchSession(api) {
+  const s = await api.session();
+  const u = s?.user;
+  const user = isText(u?.login)
+    ? {
+        login: u.login,
+        name: isText(u.name) ? u.name : u.login,
+        avatarUrl: isText(u.avatarUrl) ? u.avatarUrl : "",
+      }
+    : null;
+  return { authEnabled: s?.authEnabled === true, user };
 }
 
-// → Session; throws when the state does not match the one beginSignIn remembered.
-export function completeSignIn(query, now = () => new Date().toISOString()) {
-  const expected = pending?.state;
-  pending = expected ? { ...pending, state: null } : null;
-  if (!expected || query.get("state") !== expected)
-    throw new Error("Sign-in failed: state mismatch");
-  const login = (query.get("code") ?? "").replace(/^mock-/, "");
-  const user = MOCK_USERS.find((u) => u.login === login);
-  if (!user) throw new Error("Sign-in failed: unknown account");
-  return { provider: "github", user: { ...user }, signedInAt: now() };
+export function signOut(api, { forgetToken = false } = {}) {
+  return api.logout({ forgetToken });
 }
 
-// Where to go after completeSignIn; consumes the remembered next.
-export function takeNext() {
-  const next = pending?.next ?? DEFAULT_NEXT;
-  pending = null;
-  return next;
+// The signed-in user's stand-in for views when sign-in is off (D5's actor).
+export const LOCAL_USER = { login: "local", name: "local", avatarUrl: "" };
+
+export const SIGNIN_ERRORS = {
+  denied:
+    "GitHub sign-in was cancelled. Sign in again and choose Authorize to use the board.",
+  state:
+    "That sign-in link expired or was already used. Start the sign-in again.",
+  exchange:
+    "GitHub did not accept the sign-in. Try again; if it keeps failing, check the server's GitHub OAuth app settings.",
+  profile:
+    "Signed in, but GitHub did not return your profile. Try again in a moment.",
+};
+
+// → the message for a callback error code, or null when there is none.
+export function signInError(code) {
+  if (!code) return null;
+  return SIGNIN_ERRORS[code] ?? "GitHub sign-in failed. Try again.";
 }
 
-export function signOut() {
-  pending = null;
-}
-
-const SESSION_KEY = "cardout.mock.session";
-
-const isText = (v) => typeof v === "string";
-const isObject = (v) => typeof v === "object" && v !== null;
-
-const validSession = (s) =>
-  isObject(s) &&
-  isObject(s.user) &&
-  isText(s.user.login) &&
-  s.user.login !== "" &&
-  isText(s.user.name) &&
-  isText(s.user.initials) &&
-  Number.isFinite(s.user.hue);
-
-// → the stored Session, or null; a malformed one is removed (signed out).
-export function loadSession(storage) {
-  const raw = storage.getItem(SESSION_KEY);
-  if (raw === null) return null;
-  try {
-    const session = JSON.parse(raw);
-    if (validSession(session)) return session;
-  } catch {
-    // unparsable session falls through to sign-out
-  }
-  storage.removeItem(SESSION_KEY);
-  return null;
-}
-
-export function saveSession(storage, session) {
-  if (session == null) storage.removeItem(SESSION_KEY);
-  else storage.setItem(SESSION_KEY, JSON.stringify(session));
+// Initials on a hue fixed by the login, shown until (or instead of) the photo.
+export function avatarFace(login) {
+  let hue = 0;
+  for (const ch of login) hue = (hue * 31 + ch.codePointAt(0)) % 360;
+  return { initials: login.slice(0, 2).toUpperCase(), hue };
 }

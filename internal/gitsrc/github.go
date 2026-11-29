@@ -2,6 +2,8 @@ package gitsrc
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -22,6 +24,9 @@ const defaultAPI = "https://api.github.com"
 // maxBody bounds one API response (a .cardout.yaml or a page of 100 commits).
 const maxBody = 8 << 20
 
+// maxCached bounds the ETag cache; a new entry past it evicts an arbitrary one.
+const maxCached = 512
+
 // github reads github.com repositories through the REST API.
 type github struct {
 	hc     *http.Client
@@ -29,8 +34,8 @@ type github struct {
 	logger zerolog.Logger
 
 	mu      sync.Mutex
-	etags   map[string]cached    // cacheKey(request URL) -> last 200 response
-	backoff map[string]time.Time // token ("" = anonymous) -> no requests before this time
+	etags   map[string]cached    // cacheKey(request URL, token) -> last 200 response
+	backoff map[string]time.Time // tokenKey(token) -> no requests before this time
 	now     func() time.Time
 }
 
@@ -226,12 +231,21 @@ func escapePath(p string) string {
 	return strings.Join(parts, "/")
 }
 
-// cacheKey keeps one ETag entry per repository endpoint and page: the commits window
+// tokenKey is a SHA-256 fingerprint of token, "" for anonymous.
+func tokenKey(token string) string {
+	if token == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+// cacheKey keeps one ETag entry per repository endpoint, page and token: the commits window
 // (since) and the compare base change between calls, so they are not part of the key.
-func cacheKey(u string) string {
+func cacheKey(u, token string) string {
 	p, err := url.Parse(u)
 	if err != nil {
-		return u
+		return u + " " + tokenKey(token)
 	}
 	q := p.Query()
 	q.Del("since")
@@ -240,7 +254,7 @@ func cacheKey(u string) string {
 		p.Path = before + "/compare"
 		p.RawPath = ""
 	}
-	return p.String()
+	return p.String() + " " + tokenKey(token)
 }
 
 var linkNext = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)
@@ -248,10 +262,16 @@ var linkNext = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)
 // get fetches u, revalidating a cached response with If-None-Match. found is false on 404 / 422
 // (unknown path or ref) and on 409 (an empty repository); next is the Link rel="next" URL.
 func (g *github) get(ctx context.Context, src Source, u, accept string) (body []byte, next string, found bool, err error) {
+	return g.fetch(ctx, src, u, accept, true)
+}
+
+// fetch is get, caching the response only when cache is set.
+func (g *github) fetch(ctx context.Context, src Source, u, accept string, cache bool) (body []byte, next string, found bool, err error) {
+	key := cacheKey(u, src.Token)
 	g.mu.Lock()
-	until, prev := g.backoff[src.Token], g.etags[cacheKey(u)]
+	until, prev := g.backoff[tokenKey(src.Token)], g.etags[key]
 	g.mu.Unlock()
-	if prev.url != u {
+	if !cache || prev.url != u {
 		prev = cached{}
 	}
 	if g.now().Before(until) {
@@ -294,9 +314,15 @@ func (g *github) get(ctx context.Context, src Source, u, accept string) (body []
 		if m := linkNext.FindStringSubmatch(resp.Header.Get("Link")); m != nil && strings.HasPrefix(m[1], g.api+"/") {
 			next = m[1]
 		}
-		if etag := resp.Header.Get("ETag"); etag != "" {
+		if etag := resp.Header.Get("ETag"); cache && etag != "" {
 			g.mu.Lock()
-			g.etags[cacheKey(u)] = cached{url: u, etag: etag, body: body, next: next}
+			if _, ok := g.etags[key]; !ok && len(g.etags) >= maxCached {
+				for k := range g.etags {
+					delete(g.etags, k)
+					break
+				}
+			}
+			g.etags[key] = cached{url: u, etag: etag, body: body, next: next}
 			g.mu.Unlock()
 		}
 		return body, next, true, nil
@@ -306,8 +332,14 @@ func (g *github) get(ctx context.Context, src Source, u, accept string) (body []
 	case resp.StatusCode == http.StatusTooManyRequests,
 		resp.StatusCode == http.StatusForbidden && (resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != ""):
 		until := g.retryAt(resp.Header)
+		now := g.now()
 		g.mu.Lock()
-		g.backoff[src.Token] = until
+		for k, t := range g.backoff {
+			if !now.Before(t) {
+				delete(g.backoff, k)
+			}
+		}
+		g.backoff[tokenKey(src.Token)] = until
 		g.mu.Unlock()
 		g.logger.Warn().Int("status", resp.StatusCode).Bool("token", src.Token != "").Time("until", until).
 			Msg("github rate limit: backing off")
@@ -333,4 +365,122 @@ func (g *github) retryAt(h http.Header) time.Time {
 		}
 	}
 	return now.Add(time.Minute)
+}
+
+// GitHubAPI is the signed-in user's view of GitHub, apart from repository reads.
+type GitHubAPI interface {
+	// User returns the profile of token's user (GET /user).
+	User(ctx context.Context, token string) (GitHubUser, error)
+	// UserRepos returns one page (from 1) of the repositories token's user owns, collaborates on
+	// or reaches through an organization, most recently pushed first, and the next page (0 = none).
+	UserRepos(ctx context.Context, token string, page int) ([]UserRepo, int, error)
+	// RepoInfo returns the repository fullName ("owner/name") as token sees it; not_found when
+	// it is missing or token has no access.
+	RepoInfo(ctx context.Context, token, fullName string) (UserRepo, error)
+}
+
+// UserRepo is a GitHub repository as the repo picker lists it; PushedAt is zero when never pushed.
+type UserRepo struct {
+	FullName, URL, Description string
+	Private                    bool
+	PushedAt                   time.Time
+}
+
+type ghRepo struct {
+	FullName    string    `json:"full_name"`
+	HTMLURL     string    `json:"html_url"`
+	Description *string   `json:"description"`
+	Private     bool      `json:"private"`
+	PushedAt    time.Time `json:"pushed_at"`
+}
+
+func (r ghRepo) userRepo() UserRepo {
+	u := UserRepo{FullName: r.FullName, URL: r.HTMLURL, Private: r.Private, PushedAt: r.PushedAt}
+	if r.Description != nil {
+		u.Description = *r.Description
+	}
+	return u
+}
+
+// GitHubUser is a GitHub profile; Name is empty when the user set none.
+type GitHubUser struct {
+	Login, Name, AvatarURL string
+}
+
+// NewGitHubAPI returns a GitHubAPI on the API at base ("" for api.github.com) through hc
+// (nil uses a client with a 60 s timeout).
+func NewGitHubAPI(hc *http.Client, base string, logger zerolog.Logger) GitHubAPI {
+	if hc == nil {
+		hc = &http.Client{Timeout: 60 * time.Second}
+	}
+	if base == "" {
+		base = defaultAPI
+	}
+	return newGitHub(hc, base, logger)
+}
+
+func (g *github) User(ctx context.Context, token string) (GitHubUser, error) {
+	body, _, found, err := g.fetch(ctx, Source{Token: token}, g.api+"/user", "application/vnd.github+json", false)
+	if err != nil {
+		return GitHubUser{}, err
+	}
+	if !found {
+		return GitHubUser{}, readErr(ReasonNotFound)
+	}
+	var u struct {
+		Login     string `json:"login"`
+		Name      string `json:"name"`
+		AvatarURL string `json:"avatar_url"`
+	}
+	if json.Unmarshal(body, &u) != nil || u.Login == "" {
+		return GitHubUser{}, readErr(ReasonUnsupported)
+	}
+	return GitHubUser{Login: u.Login, Name: u.Name, AvatarURL: u.AvatarURL}, nil
+}
+
+func (g *github) UserRepos(ctx context.Context, token string, page int) ([]UserRepo, int, error) {
+	q := url.Values{"per_page": {"100"}, "page": {strconv.Itoa(max(page, 1))}, "sort": {"pushed"},
+		"affiliation": {"owner,collaborator,organization_member"}}
+	body, next, found, err := g.fetch(ctx, Source{Token: token}, g.api+"/user/repos?"+q.Encode(), "application/vnd.github+json", false)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !found {
+		return nil, 0, readErr(ReasonNotFound)
+	}
+	var list []ghRepo
+	if json.Unmarshal(body, &list) != nil {
+		return nil, 0, readErr(ReasonUnsupported)
+	}
+	repos := make([]UserRepo, 0, len(list))
+	for _, r := range list {
+		repos = append(repos, r.userRepo())
+	}
+	nextPage := 0
+	if u, err := url.Parse(next); next != "" && err == nil {
+		if n, err := strconv.Atoi(u.Query().Get("page")); err == nil && n > 0 {
+			nextPage = n
+		}
+	}
+	return repos, nextPage, nil
+}
+
+func (g *github) RepoInfo(ctx context.Context, token, fullName string) (UserRepo, error) {
+	owner, name, ok := strings.Cut(fullName, "/")
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+		return UserRepo{}, readErr(ReasonUnsupported)
+	}
+	u := g.api + "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name)
+	body, _, found, err := g.fetch(ctx, Source{Token: token}, u, "application/vnd.github+json", false)
+	if err != nil {
+		return UserRepo{}, err
+	}
+	if !found {
+		return UserRepo{}, readErr(ReasonNotFound)
+	}
+	var r ghRepo
+	if json.Unmarshal(body, &r) != nil || r.FullName == "" {
+		return UserRepo{}, readErr(ReasonUnsupported)
+	}
+	return r.userRepo(), nil
 }

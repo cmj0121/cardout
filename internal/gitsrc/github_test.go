@@ -434,3 +434,207 @@ func TestGitHubLogsBackoffWithoutToken(t *testing.T) {
 		t.Fatalf("log = %s", s)
 	}
 }
+
+func TestGitHubUser(t *testing.T) {
+	api := NewGitHubAPI(nil, "", zerolog.Nop())
+	if g, ok := api.(*github); !ok || g.api != defaultAPI {
+		t.Fatalf("NewGitHubAPI default base = %+v", api)
+	}
+	g, _ := newTestGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/user" {
+			http.NotFound(w, r)
+			return
+		}
+		switch r.Header.Get("Authorization") {
+		case "Bearer " + testToken:
+			fmt.Fprint(w, `{"login":"octocat","name":"The Octocat","avatar_url":"https://avatars.example/o"}`)
+		case "Bearer nameless":
+			fmt.Fprint(w, `{"login":"ghost","name":null,"avatar_url":""}`)
+		case "Bearer junk":
+			fmt.Fprint(w, `{"name":"x"}`)
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	})
+	u, err := g.User(context.Background(), testToken)
+	if err != nil || u != (GitHubUser{Login: "octocat", Name: "The Octocat", AvatarURL: "https://avatars.example/o"}) {
+		t.Fatalf("User = %+v, %v", u, err)
+	}
+	if u, err := g.User(context.Background(), "nameless"); err != nil || u != (GitHubUser{Login: "ghost"}) {
+		t.Fatalf("User(nameless) = %+v, %v", u, err)
+	}
+	_, err = g.User(context.Background(), "junk")
+	wantReason(t, err, ReasonUnsupported)
+	_, err = g.User(context.Background(), "revoked")
+	wantReason(t, err, ReasonAuth)
+}
+
+func TestGitHubUserRepos(t *testing.T) {
+	var queries []string
+	g, srv := newTestGitHub(t, nil)
+	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/user/repos" || r.Header.Get("Authorization") != "Bearer "+testToken {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		q := r.URL.Query()
+		queries = append(queries, q.Encode())
+		switch q.Get("page") {
+		case "1":
+			w.Header().Set("Link", fmt.Sprintf(`<%s/user/repos?page=2&per_page=100>; rel="next", <%s/user/repos?page=3>; rel="last"`, srv.URL, srv.URL))
+			fmt.Fprint(w, `[{"full_name":"octo/a","html_url":"https://github.com/octo/a","description":"A","private":true,"pushed_at":"2026-11-01T10:00:00Z"},
+				{"full_name":"octo/b","html_url":"https://github.com/octo/b","description":null,"private":false,"pushed_at":null}]`)
+		case "2":
+			fmt.Fprint(w, `[]`)
+		default:
+			fmt.Fprint(w, `{"oops":1}`)
+		}
+	})
+	repos, next, err := g.UserRepos(context.Background(), testToken, 1)
+	want := []UserRepo{
+		{FullName: "octo/a", URL: "https://github.com/octo/a", Description: "A", Private: true, PushedAt: time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)},
+		{FullName: "octo/b", URL: "https://github.com/octo/b"},
+	}
+	if err != nil || next != 2 || !reflect.DeepEqual(repos, want) {
+		t.Fatalf("UserRepos(1) = %+v, %d, %v", repos, next, err)
+	}
+	if queries[0] != "affiliation=owner%2Ccollaborator%2Corganization_member&page=1&per_page=100&sort=pushed" {
+		t.Fatalf("query = %s", queries[0])
+	}
+	if repos, next, err := g.UserRepos(context.Background(), testToken, 2); err != nil || next != 0 || len(repos) != 0 {
+		t.Fatalf("UserRepos(2) = %+v, %d, %v", repos, next, err)
+	}
+	_, _, err = g.UserRepos(context.Background(), testToken, 3)
+	wantReason(t, err, ReasonUnsupported)
+	_, _, err = g.UserRepos(context.Background(), "revoked", 1)
+	wantReason(t, err, ReasonAuth)
+}
+
+func TestGitHubRepoInfo(t *testing.T) {
+	g, _ := newTestGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+testToken {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/repos/octo/secret.repo":
+			fmt.Fprint(w, `{"full_name":"octo/secret.repo","html_url":"https://github.com/octo/secret.repo","private":true,"pushed_at":"2026-11-02T00:00:00Z"}`)
+		case "/repos/octo/limited":
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.WriteHeader(http.StatusForbidden)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	r, err := g.RepoInfo(context.Background(), testToken, "octo/secret.repo")
+	if err != nil || r != (UserRepo{FullName: "octo/secret.repo", URL: "https://github.com/octo/secret.repo", Private: true,
+		PushedAt: time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)}) {
+		t.Fatalf("RepoInfo = %+v, %v", r, err)
+	}
+	_, err = g.RepoInfo(context.Background(), testToken, "octo/missing")
+	wantReason(t, err, ReasonNotFound)
+	_, err = g.RepoInfo(context.Background(), testToken, "octo/a/b")
+	wantReason(t, err, ReasonUnsupported)
+	_, err = g.RepoInfo(context.Background(), testToken, "octo/limited")
+	wantReason(t, err, ReasonRateLimited)
+}
+
+func TestGitHubETagCacheIsPerToken(t *testing.T) {
+	var conditional atomic.Int32
+	g, _ := newTestGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("If-None-Match") != "" {
+			conditional.Add(1)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"v1"`)
+		fmt.Fprint(w, `{"default_branch":"trunk"}`)
+	})
+	other := ghSrc
+	other.Token = "ghp_otherTOKEN456"
+	for _, src := range []Source{ghSrc, other} {
+		if _, err := g.Probe(context.Background(), src); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if conditional.Load() != 0 || len(g.etags) != 2 {
+		t.Fatalf("conditional = %d, entries = %d; want 0, 2", conditional.Load(), len(g.etags))
+	}
+	for k := range g.etags {
+		if strings.Contains(k, testToken) {
+			t.Fatalf("cache key carries the token: %q", k)
+		}
+	}
+}
+
+func TestGitHubETagCacheIsCapped(t *testing.T) {
+	g, _ := newTestGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", `"v1"`)
+		fmt.Fprint(w, "x")
+	})
+	for i := range maxCached + 10 {
+		if _, err := g.ReadFile(context.Background(), ghSrc, "trunk", fmt.Sprintf("f%d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(g.etags) != maxCached {
+		t.Fatalf("cache entries = %d, want %d", len(g.etags), maxCached)
+	}
+}
+
+func TestGitHubUserCallsAreNotCached(t *testing.T) {
+	var conditional atomic.Int32
+	g, _ := newTestGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("If-None-Match") != "" {
+			conditional.Add(1)
+		}
+		w.Header().Set("ETag", `"v1"`)
+		switch r.URL.Path {
+		case "/user":
+			fmt.Fprint(w, `{"login":"octocat"}`)
+		case "/user/repos":
+			fmt.Fprint(w, `[]`)
+		default:
+			fmt.Fprint(w, `{"full_name":"octo/a","default_branch":"trunk"}`)
+		}
+	})
+	if _, err := g.Probe(context.Background(), Source{URL: "https://github.com/octo/a", GitHub: true, Token: testToken}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := g.User(context.Background(), testToken); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := g.UserRepos(context.Background(), testToken, 1); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := g.RepoInfo(context.Background(), testToken, "octo/a"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if conditional.Load() != 0 || len(g.etags) != 1 {
+		t.Fatalf("conditional = %d, entries = %d; want 0, 1", conditional.Load(), len(g.etags))
+	}
+}
+
+func TestGitHubBackoffIsHashedAndPruned(t *testing.T) {
+	g, _ := newTestGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	now := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
+	g.now = func() time.Time { return now }
+	_, _ = g.Probe(context.Background(), ghSrc)
+	for k := range g.backoff {
+		if strings.Contains(k, testToken) {
+			t.Fatalf("backoff key carries the token: %q", k)
+		}
+	}
+	now = now.Add(61 * time.Second)
+	other := ghSrc
+	other.Token = "ghp_otherTOKEN456"
+	_, _ = g.Probe(context.Background(), other)
+	if _, ok := g.backoff[tokenKey(testToken)]; ok || len(g.backoff) != 1 {
+		t.Fatalf("backoff = %v; want only the live entry", g.backoff)
+	}
+}

@@ -224,7 +224,7 @@ func TestCreateCardAPI(t *testing.T) {
 	e := newAPI(t)
 	e.seed(t)
 	c := ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"story","subject":"S","parent":"`+ka(1)+`"}`, 201)
-	if c.Key != ka(4) || c.Parent == nil || *c.Parent != ka(1) || c.Activity[0].Actor != actor {
+	if c.Key != ka(4) || c.Parent == nil || *c.Parent != ka(1) || c.Activity[0].Actor != localActor {
 		t.Errorf("created = %+v", c)
 	}
 
@@ -352,7 +352,7 @@ func TestCommentCloseUnblockAPI(t *testing.T) {
 	card := func(id int, op string) string { return "/api/v1/cards/" + ka(id) + "/" + op }
 
 	c := ok[store.Card](t, e, "POST", card(1, "comments"), `{"text":"hi"}`, 200)
-	if last := c.Activity[len(c.Activity)-1]; last.Kind != "comment" || last.Text != "hi" || last.Actor != actor {
+	if last := c.Activity[len(c.Activity)-1]; last.Kind != "comment" || last.Text != "hi" || last.Actor != localActor {
 		t.Errorf("comment event = %+v", last)
 	}
 	e.fail(t, "POST", card(1, "comments"), `{"text":" "}`, "invalid")

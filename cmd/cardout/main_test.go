@@ -233,3 +233,73 @@ func TestOpenDBPostgres(t *testing.T) {
 		t.Fatalf("migrated outside %s: %d, %v", schema, tables, err)
 	}
 }
+
+func setAuthEnv(t *testing.T, id, secret, callback string) {
+	t.Helper()
+	t.Setenv(githubClientIDEnv, id)
+	t.Setenv(githubClientSecretEnv, secret)
+	t.Setenv(githubCallbackEnv, callback)
+}
+
+func TestAuthConfigDisabled(t *testing.T) {
+	setAuthEnv(t, "", "", "")
+	if cfg, err := authConfig("127.0.0.1:8080", false); cfg != nil || err != nil {
+		t.Fatalf("authConfig() = %+v, %v", cfg, err)
+	}
+}
+
+func TestAuthConfigDefaultCallback(t *testing.T) {
+	for listen, want := range map[string]string{
+		"127.0.0.1:8080": "http://127.0.0.1:8080/auth/github/callback",
+		"localhost:9000": "http://127.0.0.1:9000/auth/github/callback",
+		"[::1]:8080":     "http://[::1]:8080/auth/github/callback",
+		"0.0.0.0:8080":   "http://127.0.0.1:8080/auth/github/callback",
+		"127.0.0.1:80":   "http://127.0.0.1/auth/github/callback",
+	} {
+		setAuthEnv(t, "id", "client-secret-xyz", "")
+		cfg, err := authConfig(listen, true)
+		if err != nil || cfg.ClientID != "id" || cfg.ClientSecret != "client-secret-xyz" || cfg.CallbackURL != want {
+			t.Errorf("authConfig(%q) = %+v, %v; want callback %s", listen, cfg, err, want)
+		}
+		if _, ok := os.LookupEnv(githubClientSecretEnv); ok {
+			t.Fatal(githubClientSecretEnv + " is still set")
+		}
+	}
+}
+
+func TestAuthConfigCallbackURL(t *testing.T) {
+	for _, cb := range []string{"http://localhost:8080/auth/github/callback", "http://[::1]:8080/auth/github/callback"} {
+		setAuthEnv(t, "id", "s", cb)
+		if cfg, err := authConfig("127.0.0.1:8080", true); err != nil || cfg.CallbackURL != cb {
+			t.Errorf("callback %s: %+v, %v", cb, cfg, err)
+		}
+	}
+}
+
+func TestAuthConfigErrors(t *testing.T) {
+	for _, tc := range []struct{ id, secret, callback, listen, want string }{
+		{"id", "", "", "127.0.0.1:8080", "must be set together"},
+		{"", "client-secret-xyz", "", "127.0.0.1:8080", "must be set together"},
+		{"id", "client-secret-xyz", "", "127.0.0.1:0", "fixed --listen port"},
+		{"id", "client-secret-xyz", "127.0.0.1:8080/auth/github/callback", "127.0.0.1:8080", githubCallbackEnv},
+		{"id", "client-secret-xyz", "ftp://127.0.0.1:8080/auth/github/callback", "127.0.0.1:8080", githubCallbackEnv},
+		{"id", "client-secret-xyz", "http://127.0.0.1:8080/callback", "127.0.0.1:8080", githubCallbackEnv},
+		{"id", "client-secret-xyz", "http://127.0.0.1:9090/auth/github/callback", "127.0.0.1:8080", "local-only"},
+		{"id", "client-secret-xyz", "http://cards.example.com:8080/auth/github/callback", "0.0.0.0:8080", "local-only"},
+		{"id", "client-secret-xyz", "https://127.0.0.1:8080/auth/github/callback", "127.0.0.1:8080", "http://"},
+		{"id", "client-secret-xyz", "https://127.0.0.1/auth/github/callback", "127.0.0.1:443", "http://"},
+	} {
+		setAuthEnv(t, tc.id, tc.secret, tc.callback)
+		_, err := authConfig(tc.listen, true)
+		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "client-secret-xyz") {
+			t.Errorf("%+v: err = %v", tc, err)
+		}
+	}
+	setAuthEnv(t, "id", "client-secret-xyz", "")
+	if _, err := authConfig("127.0.0.1:8080", false); err == nil || err.Error() != "GitHub sign-in needs CARDOUT_SECRET" {
+		t.Fatalf("no secret: err = %v", err)
+	}
+	if _, ok := os.LookupEnv(githubClientSecretEnv); ok {
+		t.Fatal(githubClientSecretEnv + " is still set after an error")
+	}
+}

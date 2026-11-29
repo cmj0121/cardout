@@ -26,6 +26,7 @@ export function createApi({
   fetchFn = globalThis.fetch,
   base = "/api/v1",
   connectFn = connect,
+  onUnauthorized = () => {},
 } = {}) {
   const listeners = new Set();
   const notify = () => {
@@ -35,10 +36,13 @@ export function createApi({
   // Echoes still expected: card key (or REPOS) → one expiry time per own write.
   const expected = new Map();
 
-  async function request(method, path, body) {
+  const request = (method, path, body) => send(method, base + path, body);
+
+  // A 401 means sign-in is on and the session is gone (PLAN D3).
+  async function send(method, url, body) {
     let res;
     try {
-      res = await fetchFn.call(globalThis, base + path, {
+      res = await fetchFn.call(globalThis, url, {
         method,
         headers: {
           Accept: "application/json",
@@ -51,6 +55,7 @@ export function createApi({
     }
     const data = await res.json().catch(() => null);
     if (!res.ok) {
+      if (res.status === 401) onUnauthorized();
       const err = data?.error;
       throw new ApiError(
         err?.code ?? "http",
@@ -63,7 +68,7 @@ export function createApi({
 
   const read = (path) => request("GET", path);
 
-  // touched(out) → the card keys the write changed, or [REPOS].
+  // touched(out) → the card keys the write changed, or one REPOS per repos change.
   async function write(method, path, body, touched) {
     const out = await request(method, path, body);
     const until = Date.now() + ECHO_MS;
@@ -106,6 +111,24 @@ export function createApi({
   };
 
   return {
+    session: () => read("/session"),
+
+    // → 204; forgetToken also unlinks the GitHub token from picker imports.
+    logout: ({ forgetToken = false } = {}) =>
+      send("POST", "/auth/logout", { forgetToken }),
+
+    // → { repos, nextPage }; 404 not_found while GitHub sign-in is off.
+    githubRepos: ({ page = 1 } = {}) => read(`/github/repos?page=${page}`),
+
+    // → { results } in the order of fullNames, one per repo; each created
+    // repo publishes its own repos change, so each is an expected echo.
+    importRepos: (fullNames) =>
+      write("POST", "/github/import", { repos: fullNames }, (out) =>
+        (out?.results ?? [])
+          .filter((r) => r.status === "created")
+          .map(() => REPOS),
+      ),
+
     listRepos: () => read("/repos"),
 
     // The token goes out once and never comes back: a repo carries only hasToken.

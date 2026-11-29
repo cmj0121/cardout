@@ -1,6 +1,7 @@
 import { h } from "../dom.js";
 import { parseRepoURL } from "../repourl.js";
 import { sentence, trackDirty } from "./create.js";
+import { openRepoPicker } from "./repo-picker.js";
 
 const invalid = (message, field) =>
   Object.assign(new Error(message), { field });
@@ -136,8 +137,20 @@ function onSubmit(form, { inputs, values, check, error, button, toast, run }) {
   });
 }
 
-// Register-repo form; onCreated(repo) runs after the toast.
-export function repoForm({ api, toast, onCreated }) {
+// Opens the GitHub picker; shown only while GitHub sign-in is on (PLAN D6).
+const fromGitHub = ({ api, toast }) =>
+  h(
+    "button",
+    {
+      type: "button",
+      class: "button gh-open",
+      onClick: () => openRepoPicker({ api, toast }),
+    },
+    "From GitHub",
+  );
+
+// Register-repo form; onCreated(repo) runs after the toast. github adds the picker.
+export function repoForm({ api, toast, onCreated, github = false }) {
   const error = errorLine();
   const url = urlInput();
   const name = h("input", {
@@ -165,7 +178,12 @@ export function repoForm({ api, toast, onCreated }) {
     ),
     tokenField,
     error,
-    h("div", { class: "dialog-actions" }, submit),
+    h(
+      "div",
+      { class: "dialog-actions" },
+      github && fromGitHub({ api, toast }),
+      submit,
+    ),
   );
   onSubmit(form, {
     inputs: { url, name, token },

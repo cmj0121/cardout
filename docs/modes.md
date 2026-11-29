@@ -52,7 +52,8 @@ Rules for `--public-url`:
   requests for other hosts, and must add a forwarding header such as `X-Forwarded-For` (most do by default).
   Requests that carry one are limited to the paths above; the server never trusts the header's value.
 - A `private` repository is kept out of the files and its entry page, but `private` is not access control. The
-  API and the agent tools have no sign-in and are safe only because they answer the local machine alone.
+  API and the agent tools are safe only because they answer the local machine alone; the board's
+  [GitHub sign-in](#github-sign-in) is local-only too, and it does not change that.
 
 ## Where your code is read
 
@@ -78,17 +79,115 @@ until the server can read it again.
 
 ## Credentials
 
-The only credentials the server holds are GitHub access tokens for private GitHub repositories, entered on the
-board. They are stored encrypted with `CARDOUT_SECRET`, a secret of at least 32 bytes, which the server reads from
-the environment or from a `.env` file in the current directory (`.env.example` shows the format):
+The server holds GitHub access tokens: the ones entered on the board for private GitHub repositories and, with
+[GitHub sign-in](#github-sign-in) on, the token of each account that signed in. They are stored encrypted with
+`CARDOUT_SECRET`, a secret of at least 32 bytes, which the server reads from the environment or from a `.env` file
+in the current directory (`.env.example` shows the format):
 
 ```sh
 echo "CARDOUT_SECRET=$(openssl rand -hex 32)" > .env
 ```
 
-Without `CARDOUT_SECRET` the server still runs, but no token can be stored. A secret shorter than 32 bytes stops the
-server at start. Keep the same secret across restarts: a token sealed with another secret cannot be read, and the
-board asks for it again.
+Without `CARDOUT_SECRET` the server still runs, but no token can be stored and GitHub sign-in cannot be turned on.
+A secret shorter than 32 bytes stops the server at start. Keep the same secret across restarts: a token sealed with
+another secret cannot be read, and the board asks for it again.
+
+## GitHub sign-in
+
+GitHub sign-in gives the board a real identity: you sign in with your GitHub account, the board shows your avatar
+and login in the account menu, changes you make on the board are recorded as your GitHub login instead of `local`,
+and **From GitHub** imports repositories your account can reach. Without it the board works as before, with no
+sign-in, and records every change as the human `local`.
+
+To turn it on, register a GitHub OAuth App once. In GitHub, open **Settings → Developer settings → OAuth Apps →
+New OAuth App** ([github.com/settings/developers](https://github.com/settings/developers)) and fill in:
+
+| Field                          | Value                                                                    |
+| ------------------------------ | ------------------------------------------------------------------------ |
+| **Homepage URL**               | The board's address, such as `http://127.0.0.1:8080`.                    |
+| **Authorization callback URL** | `http://127.0.0.1:8080/auth/github/callback`, with your `--listen` port. |
+
+Create a client secret on the app's page, then put both values in `.env` next to `CARDOUT_SECRET`:
+
+```sh
+CARDOUT_SECRET=<64 hex characters>
+CARDOUT_GITHUB_CLIENT_ID=<the app's client ID>
+CARDOUT_GITHUB_CLIENT_SECRET=<the app's client secret>
+```
+
+| Variable                       | Value                                                                       |
+| ------------------------------ | --------------------------------------------------------------------------- |
+| `CARDOUT_GITHUB_CLIENT_ID`     | The app's client ID. Set with the secret; one alone stops the server.       |
+| `CARDOUT_GITHUB_CLIENT_SECRET` | The app's client secret, removed from the server's environment once read.   |
+| `CARDOUT_GITHUB_CALLBACK_URL`  | Optional: the callback URL registered on the app. The default is below.     |
+| `CARDOUT_SECRET`               | Required: it seals the account tokens. Sign-in without it stops the server. |
+
+The callback URL must match the one registered on the OAuth App exactly. Its default is
+`http://127.0.0.1:<port>/auth/github/callback`, with the port of `--listen` (`http://[::1]:<port>/…` when the
+server listens on `[::1]`). The server logs the URL it uses at start. Set `CARDOUT_GITHUB_CALLBACK_URL` only to
+register another loopback name, such as `http://localhost:8080/auth/github/callback`. Either way the URL must:
+
+- be `http://`: the server serves no TLS, so an `https` callback stops it at start;
+- name a loopback host (`127.0.0.1`, `localhost` or `[::1]`) and the `--listen` port, because sign-in is
+  local-only, even in [public mode](#public-mode);
+- have the path `/auth/github/callback`, with no query or fragment.
+
+`--listen` needs a fixed port with sign-in on: port `0` stops the server at start. Sign-in always finishes on the
+callback's host, so a board opened at `http://localhost:8080` is sent to the sign-in page of
+`http://127.0.0.1:8080` when you sign in; click **Sign in with GitHub** again there, and the board stays on that
+host.
+
+When you click **Sign in with GitHub**, GitHub asks you to authorize the app for the `repo` and `read:user`
+scopes. `read:user` gives the board your login, name and avatar; `repo` lets the server read the private
+repositories you import. A sign-in lasts 7 days, and survives a restart of the server. A sign-in still in progress
+does not: the server keeps it in memory for 10 minutes, so after a restart, or after 10 minutes, the board says the
+sign-in link expired; start it again.
+
+With sign-in on, the board loads your avatar from `https://avatars.githubusercontent.com`, the one outside address
+its content policy allows.
+
+### Sign-in is identity, not access control
+
+Sign-in names who works on the board. It does not decide who may:
+
+- Reads stay open. Every `GET` under `/api/v1`, including the event stream, answers without a sign-in; only the
+  repository list of **From GitHub** needs one.
+- A write needs a sign-in only when it carries an `Origin` header, as every browser request does. A script or
+  `curl` that sends no `Origin` writes without one, as the human `local`, whatever cookie it sends; that is the
+  scripting path.
+- The agent tools over `/mcp` and the skill install under `/skill/` have no sign-in.
+- The session cookie, `cardout_session`, is sent to every server on the same host: browsers do not keep cookies
+  apart by port, so another local server on `127.0.0.1` sees it. A page served from another port can also set one,
+  signing your browser in to the board as an account of its choosing.
+
+What keeps the board private is still that it answers only the local machine. Access control for a shared server
+is planned with service mode (see [What's next](../README.md#whats-next)).
+
+### Repositories from GitHub
+
+**From GitHub**, on the form that registers a repository (in **Repo setup**, and on an empty board), lists the
+repositories your account can reach, most recently pushed first, and imports the ones you select. An imported
+repository reads GitHub with the signed-in account's token, public and private alike, so its reads count against
+your rate limit. It links the account rather than copying the token: when you sign in again and GitHub issues a new
+token, the repository uses it.
+
+If GitHub is rate-limited or down, the picker says so and you can try again; one repository that fails to import
+does not stop the others.
+
+### Forgetting and revoking the token
+
+The account menu has two ways out:
+
+- **Sign out** ends the board's session. The server keeps your token, so imported repositories keep reading.
+- **Sign out and forget my GitHub token** also deletes the token from the server and unlinks it from every
+  repository imported from GitHub. Private ones stop reading until you add a token to them in **Repo setup**;
+  importing them again finds them already on the board and does not link them.
+
+Forgetting the token on the server does not revoke it at GitHub. To revoke it, open **Settings → Applications →
+Authorized OAuth Apps** ([github.com/settings/applications](https://github.com/settings/applications)) and revoke
+the app. Repositories linked to the account then stop reading, public and private alike, until you sign in again,
+and the repository list of **From GitHub** sends you back to sign-in; signing in again authorizes the app afresh and
+the linked repositories pick up the new token.
 
 ## Storage
 
@@ -139,6 +238,18 @@ not back the database up before it upgrades the tables. Back up with your databa
 Run one version of CardOut per database. A server whose built-in table version differs from the database's
 reports not ready (see [Probes](#probes)), so a rolling upgrade across table versions is not supported: stop the
 old servers, then start the new ones.
+
+To roll back to a release from before [GitHub sign-in](#github-sign-in), whose table version is 3, move the database
+back first, because the older binary reports not ready on version 4. Stop the server, run the
+[goose](https://github.com/pressly/goose) CLI against the migrations of your storage, then start the old binary:
+
+```sh
+goose -dir internal/store/migrations/sqlite sqlite3 cardout.db down-to 3
+goose -dir internal/store/migrations/postgres postgres "$CARDOUT_DB_DSN" down-to 3
+```
+
+Going down drops the GitHub accounts, the sessions and the link from imported repositories to the account, so
+repositories imported from GitHub lose their token. Add a token again in **Repo setup** for each private one.
 
 ## Probes
 

@@ -37,6 +37,19 @@ type options struct {
 	reader    gitsrc.Reader
 	mergeLoop context.Context
 	mergeWG   *sync.WaitGroup
+	auth      *AuthConfig
+	githubAPI gitsrc.GitHubAPI
+}
+
+// WithAuth enables GitHub sign-in with cfg; without it the board has no sign-in and
+// every write acts as local.
+func WithAuth(cfg AuthConfig) Option {
+	return func(o *options) { o.auth = &cfg }
+}
+
+// WithGitHubAPI sets the GitHub API that sign-in and the repo picker go through.
+func WithGitHubAPI(api gitsrc.GitHubAPI) Option {
+	return func(o *options) { o.githubAPI = api }
 }
 
 // WithMergeCheck makes New start the scheduled merge check, which runs until ctx is done.
@@ -91,13 +104,22 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	}
 	mc := NewMergeChecker(st, rd, b, logger)
 	if o.mergeLoop != nil {
+		mc.loop = o.mergeLoop
 		if o.mergeWG != nil {
-			o.mergeWG.Go(func() { mc.Run(o.mergeLoop) })
+			o.mergeWG.Go(func() {
+				mc.Run(o.mergeLoop)
+				mc.drain()
+			})
 		} else {
 			go mc.Run(o.mergeLoop)
 		}
 	}
-	registerAPI(r, logger, st, b, mc)
+	var au *auth
+	if o.auth != nil {
+		au = newAuth(*o.auth, o.githubAPI, st, logger)
+	}
+	registerAuth(r, au)
+	registerAPI(r, logger, st, b, mc, au, o.githubAPI)
 	registerSkill(r, logger)
 	registerSEO(r, logger, st, o.publicURL)
 	registerProbes(r, logger, st)
@@ -205,7 +227,7 @@ func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Frame-Options", "DENY")
-		h.Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' https://avatars.githubusercontent.com; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		next.ServeHTTP(w, r)

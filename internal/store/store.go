@@ -140,6 +140,22 @@ type NewRepo struct {
 	URL   string  // required, parsed by ParseRepoURL
 	Name  string  // "" -> DisplayName()
 	Token *string // github.com only; nil = none; non-nil with a nil box -> Invalid "set CARDOUT_SECRET to store a token"
+	// TokenLogin links a GitHub account whose current token the repo reads with; github.com only,
+	// mutually exclusive with Token, must name an existing account.
+	TokenLogin *string
+}
+
+// GitHubAccount is a signed-in GitHub user and the OAuth token SignIn seals for it.
+type GitHubAccount struct {
+	Login, Name, AvatarURL, Token string
+}
+
+// Session is a signed-in browser session; it never carries the token.
+type Session struct {
+	Login     string    `json:"login"`
+	Name      string    `json:"name"`
+	AvatarURL string    `json:"avatarUrl"`
+	ExpiresAt time.Time `json:"expiresAt"`
 }
 
 // RepoPatch edits a repo; a false Set* field is unchanged.
@@ -149,7 +165,7 @@ type RepoPatch struct {
 	SetName  bool
 	Name     string
 	SetToken bool
-	Token    *string // nil clears the token
+	Token    *string // nil clears the token; either way a linked account is unlinked
 }
 
 type NewCard struct {
@@ -206,7 +222,7 @@ type Store interface {
 	PublicRepo(ctx context.Context, hash string) (Repo, error) // NotFound unless it exists and is public
 	CreateRepo(ctx context.Context, in NewRepo) (Repo, error)
 	UpdateRepo(ctx context.Context, hash string, p RepoPatch) (Repo, error)
-	RepoToken(ctx context.Context, hash string) (string, error) // decrypted token, "" when none; for gitsrc only
+	RepoToken(ctx context.Context, hash string) (string, error) // own token, else the linked account's, "" when none; for gitsrc only
 	SetRepoRead(ctx context.Context, hash string, st RepoRead) error
 	ListReadable(ctx context.Context) ([]Repo, error) // repos with a URL, ListRepos order
 	ListCards(ctx context.Context, f CardFilter) ([]Card, error)
@@ -237,6 +253,12 @@ type Store interface {
 	// MergeCheck is MergeReport for the server's scan: a landed card merges only while it is a passed
 	// verifying card whose verify base is still the Base it was scanned from; otherwise it is skipped.
 	MergeCheck(ctx context.Context, repo string, scan MergeScan, by Actor) (MergeResult, error)
+	// SignIn upserts the account with its new token and opens a session for ttl; it returns the cookie value.
+	SignIn(ctx context.Context, a GitHubAccount, ttl time.Duration) (string, error)
+	Session(ctx context.Context, cookie string) (Session, error)     // NotFound when missing or expired
+	SessionToken(ctx context.Context, cookie string) (string, error) // the session account's token; NotFound as Session
+	// SignOut ends the session; forgetToken also deletes the account, its sessions and its repo links. Idempotent.
+	SignOut(ctx context.Context, cookie string, forgetToken bool) error
 	// Ready reports whether the database answers and its schema is the one this binary embeds.
 	Ready(ctx context.Context) error
 	Close() error

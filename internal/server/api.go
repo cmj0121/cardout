@@ -13,12 +13,11 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
 )
 
 const maxBody = 1 << 20
-
-var actor = store.Actor{Kind: "human", Name: "local"}
 
 type api struct {
 	st     store.Store
@@ -27,9 +26,12 @@ type api struct {
 	logger zerolog.Logger
 }
 
-func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker, mc *MergeChecker) {
+func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker, mc *MergeChecker, au *auth, gh gitsrc.GitHubAPI) {
 	a := &api{st: st, broker: b, mc: mc, logger: logger}
-	v1 := r.Group("/api/v1")
+	p := &picker{au: au, gh: gh, st: st, mc: mc, logger: logger}
+	v1 := r.Group("/api/v1", au.gate)
+	v1.GET("/github/repos", p.list)
+	v1.POST("/github/import", p.importRepos)
 	v1.GET("/repos", a.listRepos)
 	v1.POST("/repos", a.createRepo)
 	v1.PATCH("/repos/:hash", a.updateRepo)
@@ -191,16 +193,25 @@ func (a *api) createRepo(c *gin.Context) {
 
 // claimed returns the store's Conflict when a repository already has the canonical URL.
 func claimed(ctx context.Context, st store.Store, canonical string) error {
+	r, found, err := repoByURL(ctx, st, canonical)
+	if err != nil || !found {
+		return err
+	}
+	return &store.Error{Code: store.Conflict, Message: "repository " + canonical + " already exists as " + r.Hash}
+}
+
+// repoByURL returns the repository whose URL is canonical; found is false when there is none.
+func repoByURL(ctx context.Context, st store.Store, canonical string) (store.Repo, bool, error) {
 	repos, err := st.ListRepos(ctx)
 	if err != nil {
-		return err
+		return store.Repo{}, false, err
 	}
 	for _, r := range repos {
 		if r.URL != nil && *r.URL == canonical {
-			return &store.Error{Code: store.Conflict, Message: "repository " + canonical + " already exists as " + r.Hash}
+			return r, true, nil
 		}
 	}
-	return nil
+	return store.Repo{}, false, nil
 }
 
 // probe rejects a token for a non-GitHub host, then checks the repository is readable.
@@ -357,7 +368,7 @@ func (a *api) createCard(c *gin.Context) {
 		AC:      in.AC,
 		Parent:  in.Parent,
 		Place:   in.Place,
-	}, actor)
+	}, actor(c))
 	respond(a, c, http.StatusCreated, card, err)
 }
 
@@ -372,7 +383,7 @@ func (a *api) updateCard(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
-	card, err := a.st.UpdateCard(c.Request.Context(), c.Param("key"), p, actor)
+	card, err := a.st.UpdateCard(c.Request.Context(), c.Param("key"), p, actor(c))
 	respond(a, c, http.StatusOK, card, err)
 }
 
@@ -450,7 +461,7 @@ func (a *api) move(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
-	cards, err := a.st.MoveCard(c.Request.Context(), c.Param("key"), store.Target{Before: in.Before, After: in.After}, actor)
+	cards, err := a.st.MoveCard(c.Request.Context(), c.Param("key"), store.Target{Before: in.Before, After: in.After}, actor(c))
 	respond(a, c, http.StatusOK, cards, err)
 }
 
@@ -464,7 +475,7 @@ func (a *api) comment(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
-	card, err := a.st.Comment(c.Request.Context(), c.Param("key"), in.Text, actor)
+	card, err := a.st.Comment(c.Request.Context(), c.Param("key"), in.Text, actor(c))
 	respond(a, c, http.StatusOK, card, err)
 }
 
@@ -474,7 +485,7 @@ func (a *api) closeCard(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
-	card, err := a.st.CloseCard(c.Request.Context(), c.Param("key"), in.Text, actor)
+	card, err := a.st.CloseCard(c.Request.Context(), c.Param("key"), in.Text, actor(c))
 	respond(a, c, http.StatusOK, card, err)
 }
 
@@ -487,7 +498,7 @@ func (a *api) unblock(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
-	card, err := a.st.Unblock(c.Request.Context(), c.Param("key"), in.To, in.Text, actor)
+	card, err := a.st.Unblock(c.Request.Context(), c.Param("key"), in.To, in.Text, actor(c))
 	if err == nil {
 		card = a.mc.recordBase(c.Request.Context(), card)
 	}

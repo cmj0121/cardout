@@ -519,7 +519,8 @@ export async function loadOrShow(root, { toast, live }, load, onRetry) {
 }
 
 // An empty server: register the first repository, then open its board.
-export function noRepos({ api, toast, go }) {
+// With GitHub sign-in on, the picker's import redraws into the first board.
+export function noRepos({ api, toast, go, session }) {
   return h(
     "main",
     { class: "page repo-empty", "aria-labelledby": "repo-empty-title" },
@@ -532,12 +533,15 @@ export function noRepos({ api, toast, go }) {
     h(
       "p",
       { class: "repo-empty-text" },
-      "Register a repository by its git URL to open its board. Agents file cards into it over MCP.",
+      session?.authEnabled
+        ? "Register a repository by its git URL, or pick yours from GitHub, to open its board. Agents file cards into it over MCP."
+        : "Register a repository by its git URL to open its board. Agents file cards into it over MCP.",
     ),
     repoForm({
       api,
       toast,
       onCreated: (repo) => go(boardHash({ repo: repo.hash })),
+      github: session?.authEnabled === true,
     }),
     h(
       "p",
