@@ -64,6 +64,7 @@ type pendingLogin struct {
 type auth struct {
 	cfg    oauth2.Config
 	origin string // the callback URL's scheme://host
+	owner  string // in service mode, the one login whose sessions count
 	api    gitsrc.GitHubAPI
 	st     store.Store
 	logger zerolog.Logger
@@ -108,9 +109,13 @@ func registerAuth(r *gin.Engine, au *auth) {
 }
 
 // gate makes a /api/v1 write that carries an Origin (a browser) need a session and records
-// its login as the actor; requests without Origin act as local.
+// its login as the actor; requests without Origin act as local. A request the service gate
+// has already authenticated keeps its actor.
 func (au *auth) gate(c *gin.Context) {
 	r := c.Request
+	if _, ok := c.Get(actorKey); ok {
+		return
+	}
 	if au == nil || r.Method == http.MethodGet || r.Method == http.MethodHead || r.Header.Get("Origin") == "" {
 		return
 	}
@@ -122,13 +127,18 @@ func (au *auth) gate(c *gin.Context) {
 	c.Set(actorKey, store.Actor{Kind: "human", Name: s.Login})
 }
 
-// current returns the session r's cookie names.
+// current returns the session r's cookie names; with an owner set, a session of any other
+// login counts as none.
 func (au *auth) current(r *http.Request) (store.Session, error) {
 	ck, err := r.Cookie(sessionCookie)
 	if err != nil || ck.Value == "" {
 		return store.Session{}, &store.Error{Code: store.NotFound, Message: "no session"}
 	}
-	return au.st.Session(r.Context(), ck.Value)
+	s, err := au.st.Session(r.Context(), ck.Value)
+	if err == nil && au.owner != "" && !strings.EqualFold(s.Login, au.owner) {
+		return store.Session{}, &store.Error{Code: store.NotFound, Message: "not the owner"}
+	}
+	return s, err
 }
 
 // unauthorized answers 401 for a missing session and 500 for any other store failure.

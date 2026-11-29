@@ -41,15 +41,18 @@ type mcpTools struct {
 	logger zerolog.Logger
 }
 
-// newMCP returns the Streamable HTTP handler exposing the agent tools over st.
-func newMCP(st store.Store, mc *MergeChecker, logger zerolog.Logger) http.Handler {
+// newMCP returns the Streamable HTTP handler exposing the agent tools over st. In service
+// mode the SDK's loopback Host check is off: hostGuard checks Host, and a same-host proxy
+// forwards the public one.
+func newMCP(st store.Store, mc *MergeChecker, logger zerolog.Logger, service bool) http.Handler {
 	s := mcp.NewServer(&mcp.Implementation{Name: "cardout", Version: version.Version}, nil)
 	m := &mcpTools{st: st, mc: mc, logger: logger}
 	m.register(s)
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{
-		SessionTimeout:      30 * time.Minute,
-		MaxRequestBodyBytes: mcpMaxBody,
-		Logger:              slog.New(zerolog.NewSlogHandler(logger)),
+		SessionTimeout:             30 * time.Minute,
+		MaxRequestBodyBytes:        mcpMaxBody,
+		DisableLocalhostProtection: service,
+		Logger:                     slog.New(zerolog.NewSlogHandler(logger)),
 	})
 	return stopStreams(h)
 }

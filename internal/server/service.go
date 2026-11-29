@@ -1,0 +1,187 @@
+package server
+
+import (
+	"crypto/subtle"
+	"errors"
+	"net/http"
+	"net/netip"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/rs/zerolog"
+
+	"github.com/cmj0121/cardout/internal/store"
+)
+
+// ServiceConfig turns on service mode: every request outside the probes, the SEO surface
+// and the sign-in surface must carry the bearer Token or a session of Owner, whatever its peer.
+type ServiceConfig struct {
+	// Token is the bearer credential, compared in constant time.
+	Token string
+	// Owner is the one GitHub login whose session authenticates, compared case-insensitively.
+	Owner string
+	// TrustedProxies are the peers whose X-Forwarded-Proto and X-Forwarded-For are believed.
+	TrustedProxies []netip.Prefix
+}
+
+// WithService enables service mode with cfg; pass it to both New and Run.
+func WithService(cfg ServiceConfig) Option {
+	return func(o *options) { o.service = &cfg }
+}
+
+var errBadCredential = errors.New("bad credential")
+
+// service authenticates requests in service mode; au is nil when GitHub sign-in is off.
+type service struct {
+	cfg    ServiceConfig
+	au     *auth
+	logger zerolog.Logger
+}
+
+// authenticate returns the owner actor and the credential ("bearer" or "session") r carries.
+// cred is empty when r carries none; an Authorization header that is not the token is errBadCredential.
+func (s *service) authenticate(r *http.Request) (a store.Actor, cred string, err error) {
+	if h, ok := r.Header["Authorization"]; ok {
+		scheme, tok, _ := strings.Cut(h[0], " ")
+		if len(h) != 1 || !strings.EqualFold(scheme, "Bearer") || s.cfg.Token == "" ||
+			subtle.ConstantTimeCompare([]byte(tok), []byte(s.cfg.Token)) != 1 {
+			return store.Actor{}, "", errBadCredential
+		}
+		name := s.cfg.Owner
+		if name == "" {
+			name = "owner"
+		}
+		return store.Actor{Kind: "human", Name: name}, "bearer", nil
+	}
+	if s.au == nil {
+		return store.Actor{}, "", nil
+	}
+	sess, err := s.au.current(r)
+	if err != nil {
+		if e, ok := errors.AsType[*store.Error](err); ok && e.Code == store.NotFound {
+			return store.Actor{}, "", nil
+		}
+		return store.Actor{}, "", err
+	}
+	return store.Actor{Kind: "human", Name: sess.Login}, "session", nil
+}
+
+// gate lets an authenticated request through as the owner and logs its non-read requests; an
+// unauthenticated one reaches only the open surface: 401 for the API, MCP, skill and metrics, else 404.
+func (s *service) gate(c *gin.Context) {
+	r := c.Request
+	a, cred, err := s.authenticate(r)
+	switch {
+	case errors.Is(err, errBadCredential):
+		s.unauthorized(c)
+		return
+	case err != nil:
+		s.logger.Error().Err(err).Str("path", r.URL.Path).Msg("session lookup failed")
+		errorJSON(c, http.StatusInternalServerError, "internal", "internal error")
+		return
+	case cred != "":
+		c.Set(actorKey, a)
+		c.Next()
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
+			ev := s.logger.Info().
+				Str("cred", cred).
+				Str("actor", a.Name).
+				Str("method", r.Method).
+				Str("path", r.URL.Path).
+				Int("status", c.Writer.Status())
+			if s.trustedPeer(r) {
+				if ff := r.Header.Get("X-Forwarded-For"); ff != "" {
+					ev = ev.Str("forwarded_for", ff)
+				}
+			}
+			ev.Msg("authenticated request")
+		}
+		return
+	}
+	if openPath(r) {
+		return
+	}
+	if protectedPath(r.URL.Path) {
+		s.unauthorized(c)
+		return
+	}
+	http.Error(c.Writer, "not found", http.StatusNotFound)
+	c.Abort()
+}
+
+// unauthorized answers 401 with a Bearer challenge, as JSON under /api.
+func (s *service) unauthorized(c *gin.Context) {
+	c.Header("WWW-Authenticate", "Bearer")
+	if isAPIPath(c.Request.URL.Path) {
+		errorJSON(c, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
+	}
+	http.Error(c.Writer, "unauthorized", http.StatusUnauthorized)
+	c.Abort()
+}
+
+// trustedPeer reports whether r's TCP peer is one of the trusted proxies.
+func (s *service) trustedPeer(r *http.Request) bool {
+	ap, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	ip := ap.Addr().Unmap()
+	for _, p := range s.cfg.TrustedProxies {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// scheme is r's scheme: https over TLS or when a trusted proxy says X-Forwarded-Proto: https, else http.
+func (s *service) scheme(r *http.Request) string {
+	if r.TLS != nil || s.trustedPeer(r) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		return "https"
+	}
+	return "http"
+}
+
+// openPath reports whether r is on the surface service mode leaves open: the probes,
+// the SEO pages, the sign-in routes, the session read and the board's static files.
+func openPath(r *http.Request) bool {
+	p := r.URL.Path
+	switch p {
+	case "/auth/github/login", "/auth/github/callback", "/auth/logout":
+		return true
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	return isSEOPath(p) || isProbePath(p) || p == "/api/v1/session" ||
+		p == "/" || p == "/index.html" || strings.HasPrefix(p, "/static/") || strings.HasPrefix(p, "/favicon")
+}
+
+// protectedPath reports whether an unauthenticated request to p gets 401 rather than 404.
+func protectedPath(p string) bool {
+	return isAPIPath(p) || p == "/mcp" || p == "/skill" || strings.HasPrefix(p, "/skill/") || p == metricsPath
+}
+
+func isAPIPath(p string) bool { return p == "/api" || strings.HasPrefix(p, "/api/") }
+
+// serviceGate gives GET/HEAD of the SEO surface and the probes a gateWriteTimeout write
+// deadline; every other request, streams included, runs without one. New's service gate
+// does the authentication.
+func serviceGate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && (isSEOPath(r.URL.Path) || isProbePath(r.URL.Path)) {
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(gateWriteTimeout))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// checkService rejects service mode without a public URL, whose host the guard allows.
+func checkService(o options) error {
+	if o.service != nil && o.publicURL == "" {
+		return errors.New("service mode needs a public URL")
+	}
+	return nil
+}

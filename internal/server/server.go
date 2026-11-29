@@ -41,6 +41,7 @@ type options struct {
 	auth      *AuthConfig
 	githubAPI gitsrc.GitHubAPI
 	drain     *Drain
+	service   *ServiceConfig
 }
 
 // Drain is the flag a graceful stop sets when it begins: from then on /readyz answers
@@ -116,14 +117,6 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 		errorJSON(c, http.StatusInternalServerError, "internal", "internal error")
 	}))
 
-	r.GET("/api/version", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{
-			"name":    "cardout",
-			"version": version.Version,
-			"commit":  version.Commit,
-		})
-	})
-
 	st = Notifying(st, b)
 	var rd gitsrc.Reader = offline{}
 	if o.reader != nil {
@@ -146,13 +139,28 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	if o.auth != nil {
 		au = newAuth(*o.auth, o.githubAPI, st, logger)
 	}
+	if o.service != nil {
+		if au != nil {
+			au.owner = o.service.Owner
+		}
+		svc := &service{cfg: *o.service, au: au, logger: logger}
+		r.Use(svc.gate)
+	}
+
+	r.GET("/api/version", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{
+			"name":    "cardout",
+			"version": version.Version,
+			"commit":  version.Commit,
+		})
+	})
 	registerAuth(r, au)
 	registerAPI(r, logger, st, b, mc, au, o.githubAPI, o.drain)
 	registerSkill(r, logger)
 	registerSEO(r, logger, st, o.publicURL)
 	registerProbes(r, logger, st, o.drain)
 	met.register(r)
-	mcpH := gin.WrapH(newMCP(st, mc, logger))
+	mcpH := gin.WrapH(newMCP(st, mc, logger, o.service != nil))
 	r.Any("/mcp", func(c *gin.Context) {
 		if c.Request.Method == http.MethodGet && o.drain.Draining() {
 			refuseDraining(c)
@@ -175,11 +183,16 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 
 // Run listens on listen and serves h until ctx is done. listen must be loopback
 // unless WithPublicURL is given. The Host/Origin guard is bound to the port of
-// the actual listener; non-loopback clients reach only the SEO surface.
+// the actual listener; non-loopback clients reach only the SEO surface. With
+// WithService (which needs WithPublicURL) any peer reaches what New's service
+// gate lets it.
 func Run(ctx context.Context, listen string, h http.Handler, logger zerolog.Logger, opts ...Option) error {
 	var o options
 	for _, opt := range opts {
 		opt(&o)
+	}
+	if err := checkService(o); err != nil {
+		return err
 	}
 	public := o.publicURL != ""
 	if err := validateListen(listen, public); err != nil {
@@ -196,8 +209,10 @@ func Run(ctx context.Context, listen string, h http.Handler, logger zerolog.Logg
 			return err
 		}
 	}
-	gate, err := remoteGate(h, o.publicURL, logger)
-	if err != nil {
+	var gate http.Handler
+	if o.service != nil {
+		gate = serviceGate(h)
+	} else if gate, err = remoteGate(h, o.publicURL, logger); err != nil {
 		ln.Close()
 		return err
 	}
@@ -215,7 +230,10 @@ func Run(ctx context.Context, listen string, h http.Handler, logger zerolog.Logg
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	logger.Info().Msgf("listening on http://%s", ln.Addr())
-	if public {
+	if o.service != nil {
+		logger.Info().Str("public_url", o.publicURL).
+			Msg("service mode: every request but the probes, the SEO pages and sign-in needs the bearer token or the owner's session")
+	} else if public {
 		logger.Info().Str("public_url", o.publicURL).
 			Msg("public mode: only robots.txt, sitemaps, /r/<hash>, /healthz and /readyz are reachable from remote clients")
 	}
