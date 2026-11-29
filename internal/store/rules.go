@@ -21,6 +21,7 @@ type Rules struct {
 	MergeInterval int      `json:"mergeIntervalMinutes"`
 	MergeLimit    int      `json:"mergeLimit"`
 	Visibility    string   `json:"visibility"` // "public" or "private"
+	Parallel      int      `json:"parallel"`   // sub-agents working cards at the same time, 1..8
 }
 
 // MaxRulesText is the largest .cardout.yaml accepted, in bytes.
@@ -37,6 +38,7 @@ func DefaultRules() Rules {
 		MergeInterval: 15,
 		MergeLimit:    5,
 		Visibility:    "private",
+		Parallel:      3,
 	}
 }
 
@@ -63,6 +65,9 @@ type rulesFile struct {
 	SEO *struct {
 		Visibility *string `yaml:"visibility"`
 	} `yaml:"seo"`
+	Agents *struct {
+		Parallel *int `yaml:"parallel"`
+	} `yaml:"agents"`
 }
 
 var trailerPattern = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
@@ -155,6 +160,12 @@ func ParseRules(text []byte) (yamlHash, name string, r Rules, err error) {
 			return "", "", Rules{}, fail(Invalid, "seo.visibility must be public or private")
 		}
 		r.Visibility = *f.SEO.Visibility
+	}
+	if f.Agents != nil && f.Agents.Parallel != nil {
+		if *f.Agents.Parallel < 1 || *f.Agents.Parallel > 8 {
+			return "", "", Rules{}, fail(Invalid, "agents.parallel must be 1..8")
+		}
+		r.Parallel = *f.Agents.Parallel
 	}
 	return yamlHash, name, r, nil
 }

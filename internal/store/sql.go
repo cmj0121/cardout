@@ -649,6 +649,10 @@ func (s *SQL) mustRepo(ctx context.Context, q querier, hash string) error {
 }
 
 func (s *SQL) ListCards(ctx context.Context, f CardFilter) ([]Card, error) {
+	if err := maxRunes(f.Query, "query", MaxQuery); err != nil {
+		return nil, err
+	}
+	query := strings.ToLower(strings.TrimSpace(f.Query))
 	var cards []Card
 	err := s.read(ctx, func(q querier) error {
 		if err := s.mustRepo(ctx, q, f.Repo); err != nil {
@@ -674,7 +678,8 @@ func (s *SQL) ListCards(ctx context.Context, f CardFilter) ([]Card, error) {
 	out := []Card{}
 	for _, c := range cards {
 		if (len(f.Status) == 0 || slices.Contains(f.Status, c.Status)) &&
-			(len(f.Type) == 0 || slices.Contains(f.Type, c.Type)) {
+			(len(f.Type) == 0 || slices.Contains(f.Type, c.Type)) &&
+			(query == "" || strings.Contains(strings.ToLower(c.Subject), query) || strings.Contains(strings.ToLower(c.Summary), query)) {
 			out = append(out, c)
 		}
 	}
@@ -1348,6 +1353,9 @@ func (s *SQL) rules(ctx context.Context, q querier, repo string) (Rules, error) 
 	}
 	if r.Visibility == "" {
 		r.Visibility = "private"
+	}
+	if r.Parallel == 0 {
+		r.Parallel = DefaultRules().Parallel
 	}
 	return r, nil
 }
