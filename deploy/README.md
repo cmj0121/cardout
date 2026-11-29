@@ -9,8 +9,9 @@ Two examples run `cardout serve` in local mode (loopback only, `127.0.0.1:8080`)
 
 Both read settings from the environment, never flags, so the secret stays out of the process list:
 `CARDOUT_SECRET` (at least 32 bytes, e.g. `openssl rand -hex 32`), `CARDOUT_DB_DRIVER` (`sqlite`, the default,
-or `postgres`), `CARDOUT_DB_DSN` (default `cardout.db`) and the optional `CARDOUT_GITHUB_*` sign-in settings. A
-relative `CARDOUT_DB_DSN` and `--data-dir` resolve against the service's working directory.
+or `postgres`), `CARDOUT_DB_DSN` (default `cardout.db`), the optional `CARDOUT_GITHUB_*` sign-in settings and, in
+[service mode](#service-mode), `CARDOUT_TOKEN` and `CARDOUT_OWNER`. A relative `CARDOUT_DB_DSN` and `--data-dir`
+resolve against the service's working directory.
 
 ## Stopping takes up to 10 seconds
 
@@ -84,6 +85,49 @@ with keys under a user's `~/.ssh`). Check the result with `systemd-analyze secur
 
 To serve in public mode instead, change `ExecStart` to `--listen 0.0.0.0:8080 --public-url https://...`
 (see [public mode](../docs/modes.md#public-mode)).
+
+## Service mode
+
+[Service mode](../docs/modes.md#service-mode) serves the board, the API and the agent tools to their one owner from
+any machine. This setup runs the systemd unit in service mode on loopback, behind a TLS proxy on the same host such
+as Caddy or nginx (see [Behind a TLS proxy](../docs/modes.md#behind-a-tls-proxy)). Install the unit as above, then
+add the token, and for the board GitHub sign-in, to `/etc/cardout/cardout.env`:
+
+```sh
+echo "CARDOUT_TOKEN=$(openssl rand -hex 32)" | sudo tee -a /etc/cardout/cardout.env >/dev/null
+sudo tee -a /etc/cardout/cardout.env >/dev/null <<'ENV'
+CARDOUT_OWNER=<your GitHub login>
+CARDOUT_GITHUB_CLIENT_ID=<the app's client ID>
+CARDOUT_GITHUB_CLIENT_SECRET=<the app's client secret>
+ENV
+```
+
+Register the OAuth App with the callback `https://cards.example.com/auth/github/callback`, on your public URL.
+Without the GitHub variables the API and MCP still work with the token, but the board cannot sign in.
+
+Then override `ExecStart` with `sudo systemctl edit cardout`:
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/usr/local/bin/cardout serve --mode service --listen 127.0.0.1:8080 \
+  --public-url https://cards.example.com --trusted-proxy 127.0.0.1/32 --data-dir cardout-data
+```
+
+The empty `ExecStart=` clears the unit's own. `--trusted-proxy 127.0.0.1/32` trusts the proxy's
+`X-Forwarded-Proto: https`, so cookies are `Secure` and sign-in runs on the `https` origin; use the proxy's address
+range instead when it runs on another machine, and a `--listen` address it can reach. Restart and check it:
+
+```sh
+sudo systemctl restart cardout
+journalctl -u cardout -n 20   # "service mode configured", with the public URL and the callback
+curl -s http://127.0.0.1:8080/readyz
+sudo sh -c '. /etc/cardout/cardout.env && curl -s -H "Authorization: Bearer $CARDOUT_TOKEN" \
+  http://127.0.0.1:8080/api/v1/repos'
+```
+
+`/readyz` needs no token, but the API does, from loopback too. To rotate the token, change `CARDOUT_TOKEN` in
+`/etc/cardout/cardout.env` and restart the service, then update every client.
 
 ## launchd (macOS)
 

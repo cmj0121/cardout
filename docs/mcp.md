@@ -31,19 +31,40 @@ tools.
 Use your own port when you serve on another address, such as `--listen 127.0.0.1:9000`. The board's **Repo setup**
 shows both lines, ready to copy, for the address you opened it on.
 
+### In service mode
+
+In [service mode](modes.md#service-mode) `/mcp` and `/skill/` answer any machine, but only with the bearer token.
+Set `CARDOUT_TOKEN` in the agent's environment to the server's token, then register the public URL with the header:
+
+```sh
+claude mcp add --transport http cardout https://cards.example.com/mcp \
+  --header "Authorization: Bearer $CARDOUT_TOKEN"
+```
+
+```text
+Read https://cards.example.com/skill/ with the header "Authorization: Bearer $CARDOUT_TOKEN" and install CardOut.
+```
+
+The install index then names the public URL, and its `curl` and `claude mcp add` commands send the same header. It
+never contains the token itself. Without the header, or with a wrong token, `/mcp` and `/skill/` answer
+`401 unauthorized` with `WWW-Authenticate: Bearer`. MCP connectors that sign in only with OAuth, such as those of
+claude.ai and the Claude mobile apps, cannot send the header and are not supported.
+
 ## The endpoint
 
 | Property      | Value                                                                                                |
 | ------------- | ---------------------------------------------------------------------------------------------------- |
 | **Path**      | `/mcp`, on the same address as the board and `/api/v1`.                                              |
 | **Transport** | Streamable HTTP.                                                                                     |
-| **Listener**  | Loopback only, as in standalone [mode](modes.md).                                                    |
+| **Listener**  | Loopback only, as in standalone [mode](modes.md); any machine with the token in service mode.        |
 | **Guard**     | `Host`, and any `Origin`, must be the listen address or `127.0.0.1`, `localhost`, `::1` on its port. |
 | **Identity**  | No sign-in. Every write tool takes `agent`, your agent name, recorded as the actor.                  |
+| **Token**     | Service mode only: `Authorization: Bearer <CARDOUT_TOKEN>` on every request, loopback ones too.      |
 
 A request with any other `Host` or `Origin` is refused with `403 forbidden`, so a web page in your browser cannot
 reach the tools. In [public mode](modes.md#public-mode) the `--public-url` host is accepted too, but `/mcp`
-answers `404` to every client that is not on the same machine or that uses the public host.
+answers `404` to every client that is not on the same machine or that uses the public host. In service mode the
+public host is accepted from any machine, and `/mcp` needs the bearer token instead.
 
 ## Tools
 

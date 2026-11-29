@@ -149,19 +149,33 @@ Skill 在你的本機 clone 中工作：在那裡建置、commit 與 push。伺�
 
 ## 模式
 
-CardOut 以 standalone（單機）模式執行：在你自己的電腦上，資料留在本機、保持私密。
-這是為 agent 建立待辦清單最快的方式。共用的 service 模式已列入規劃，見[接下來](#接下來)。
+CardOut 預設以 standalone（單機）模式執行：在你自己的電腦上，資料留在本機、保持私密。
+這是為 agent 建立待辦清單最快的方式。
 
-要讓它持續執行，[`deploy/`](deploy/README.zh-TW.md) 提供 systemd 與 launchd 範例。收到第一個停止訊號時，伺服器會先 drain
-5 秒（`/readyz` 回應 `503 draining`；第二個訊號可跳過）再關閉，而 `/metrics` 向 loopback 用戶端提供 Prometheus metrics。
+Service 模式把 CardOut 放到伺服器上，供它唯一的擁有者使用。看板、API 與 agent 工具回應任何送出 bearer token
+`CARDOUT_TOKEN`，或持有 `CARDOUT_OWNER` 的 GitHub 登入的電腦；probe、給搜尋引擎的頁面與登入保持開放，
+其他一切回應 `401` 或 `404`，loopback 也不例外：
+
+```sh
+echo "CARDOUT_TOKEN=$(openssl rand -hex 32)" >> .env
+cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.example.com \
+  --trusted-proxy 127.0.0.1/32   # 在同一台 host 的 TLS proxy 後方
+```
+
+設定、TLS proxy、登入與仍不支援的項目，請見 [Service 模式](docs/modes.zh-TW.md#service-模式)。
+供團隊共用的 service 模式是下一步，見[接下來](#接下來)。
+
+要讓它持續執行，[`deploy/`](deploy/README.zh-TW.md) 提供 systemd 與 launchd 範例，也包含 service 模式。
+收到第一個停止訊號時，伺服器會先 drain 5 秒（`/readyz` 回應 `503 draining`；第二個訊號可跳過）再關閉，
+而 `/metrics` 向 loopback 用戶端提供 Prometheus metrics，在 service 模式下則提供給帶有 bearer token 的用戶端。
 請見[停止](docs/modes.zh-TW.md#停止)與 [Metrics](docs/modes.zh-TW.md#metrics)。
 
 ## 接下來
 
-| 功能             | 說明                                                                       |
-| ---------------- | -------------------------------------------------------------------------- |
-| **Service 模式** | CardOut 作為共用伺服器執行，讓整個團隊與其 agent 共用同一個看板。          |
-| **存取控制**     | 共用同一台伺服器的團隊可以控管誰能檢視與變更哪些內容。目前登入只提供身分。 |
+| 功能                  | 說明                                                                               |
+| --------------------- | ---------------------------------------------------------------------------------- |
+| **團隊 service 模式** | 供整個團隊而非單一擁有者使用的 service 模式，讓團隊與其 agent 共用同一個看板。     |
+| **存取控制**          | 共用同一台伺服器的團隊可以控管誰能檢視與變更哪些內容；目前一位擁有者握有全部權限。 |
 
 ## 從原始碼建置
 
@@ -176,6 +190,7 @@ bin/cardout serve       # 提供 http://127.0.0.1:8080（僅限 loopback），ca
 bin/cardout serve --demo   # 資料庫為空時，填入示範儲存庫與 card
 bin/cardout serve --listen 127.0.0.1:9000   # 任何 loopback 位址皆可，其他位址需要 --public-url
 bin/cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com   # 公開模式，見下文
+bin/cardout serve --mode service --public-url https://cards.example.com   # service 模式，需要 CARDOUT_TOKEN
 bin/cardout serve --data-dir /var/lib/cardout   # 非 GitHub 儲存庫的 git 快取（預設 ./cardout-data）
 ```
 
@@ -198,7 +213,8 @@ CARDOUT_GITHUB_CLIENT_SECRET=<app 的 client secret>
 # CARDOUT_GITHUB_CALLBACK_URL=http://localhost:8080/auth/github/callback   # 選填，loopback host 上的 http://
 ```
 
-登入是身分，不是存取控制：讀取、不送 `Origin` header 的 script，以及 agent 工具仍對本機開放。
+在 service 模式以外，登入是身分，不是存取控制：讀取、不送 `Origin` header 的 script，以及 agent 工具仍對本機開放。
+在 service 模式下，它只讓 `CARDOUT_OWNER` 進入，且 callback 位於公開 URL 上。
 OAuth App、`repo` scope，以及如何忘記或撤銷 token，請見[模式](docs/modes.zh-TW.md#github-登入)。
 
 `--public-url` 會開啟公開模式：伺服器可監聽任何位址，但其他電腦只能存取 `/healthz`、`/readyz`、`/robots.txt`、
@@ -225,12 +241,13 @@ PostgreSQL 資料庫執行 Go 測試；`make clean` 會移除 `bin/`。直接 `g
 
 ```sh
 docker compose up -d   # 在 http://localhost:8080 以公開模式執行，SQLite 存於 volume
+docker compose up -d   # service 模式：先在 .env 中設定 CARDOUT_MODE=service 與 CARDOUT_TOKEN
 ```
 
-映像檔只以公開模式執行：看板、`/api` 與 `/mcp` 仍只限 loopback，因此容器無法新增儲存庫或 card，啟動時是空的。
-要使用看板，請在 `127.0.0.1` 上執行執行檔。Push `v*` tag 會發布六個平台的執行檔與映像檔 `ghcr.io/cmj0121/cardout`。
+映像檔預設以公開模式執行：看板、`/api` 與 `/mcp` 仍只限 loopback，因此容器無法新增儲存庫或 card，啟動時是空的。
+`CARDOUT_MODE=service` 把它們開放給擁有者：API 與 MCP 只需要 `CARDOUT_TOKEN`，看板還需要 GitHub 登入。Push `v*` tag 會發布六個平台的執行檔與映像檔 `ghcr.io/cmj0121/cardout`。
 以 `docker stop -t 15` 停止 `docker run` 的容器，讓 drain 與關閉得以完成。
-`docker run`、port 規則、`pg` profile、`--demo`、CI 與發行，請見[模式](docs/modes.zh-TW.md#docker)。
+`docker run`、port 規則、compose 中的 service 模式、`pg` profile、`--demo`、CI 與發行，請見[模式](docs/modes.zh-TW.md#docker)。
 
 ### Card API
 
@@ -308,9 +325,10 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 伺服器最多同時維持 64 條串流、每個 repo 16 條；超過時回應 `503`。
 
 開啟 GitHub 登入時，帶有 `Origin` header 的寫入（看板的寫入都會帶）需要登入，並記錄為登入的 GitHub login。
-其他請求，例如不帶 `Origin` 的 `curl`，記錄為人類 `local`。`/github/*` 需要登入，登入未開啟時回應 `not_found`。
+其他請求，例如不帶 `Origin` 的 `curl`，記錄為人類 `local`。在 service 模式下，每個請求都需要 bearer token
+或擁有者的 session，每個寫入都記錄為擁有者。`/github/*` 需要登入，登入未開啟時回應 `not_found`。
 Body 中的未知欄位會被拒絕。錯誤以 `{"error":{"code":"…","message":"…"}}` 回傳，`code` 為 `invalid` 或
-`cross_repo`（400）、`unauthorized`（401，請以 GitHub 登入）、`not_found`（404）、
+`cross_repo`（400）、`unauthorized`（401，請以 GitHub 登入，在 service 模式下也可送出 bearer token）、`not_found`（404）、
 `forbidden` 或 `conflict`（409）之一；儲存庫因可能會恢復的原因（例如網路失敗、rate limit 或逾時）
 而無法連線時，則為 `unavailable`（502）。
 
@@ -329,7 +347,8 @@ Read http://127.0.0.1:8080/skill/ and install CardOut.
 
 `<origin>/skill/` 是一份安裝索引：agent 從這裡用一行 `curl` 指令把 skill 檔案下載到
 `~/.claude/skills/cardout/`，你只需核准一次；重新啟動 Claude Code 之後，就有了 `cardout` skill 與 `mcp__cardout__*` 工具。
-請把 `127.0.0.1:8080` 換成你的 `--listen` 位址。端點與每個工具請見 [MCP](docs/mcp.zh-TW.md)。
+請把 `127.0.0.1:8080` 換成你的 `--listen` 位址。在 service 模式下，請改用公開 URL，並在 `claude mcp add` 加上
+`--header "Authorization: Bearer $CARDOUT_TOKEN"`。端點與每個工具請見 [MCP](docs/mcp.zh-TW.md)。
 
 ### 網頁看板
 
@@ -365,14 +384,14 @@ Read http://127.0.0.1:8080/skill/ and install CardOut.
 
 ## 延伸閱讀
 
-| 文件                                   | 內容                                                                 |
-| -------------------------------------- | -------------------------------------------------------------------- |
-| [Card](docs/cards.zh-TW.md)            | Card 的鍵值、類型、欄位與排序。                                      |
-| [生命週期](docs/lifecycle.zh-TW.md)    | 狀態、轉換、認領、處理期限與 merge。                                 |
-| [Agent](docs/agents.zh-TW.md)          | Agent 如何建立、認領並處理 card。                                    |
-| [儲存庫規則](docs/repo-rules.zh-TW.md) | 各儲存庫的規則，以及它們如何生效。                                   |
-| [MCP](docs/mcp.zh-TW.md)               | `/mcp` 端點、為 agent 安裝，以及每個工具。                           |
-| [模式](docs/modes.zh-TW.md)            | Standalone、公開模式、讀取儲存庫、憑證、GitHub 登入、儲存與 Docker。 |
+| 文件                                   | 內容                                                                |
+| -------------------------------------- | ------------------------------------------------------------------- |
+| [Card](docs/cards.zh-TW.md)            | Card 的鍵值、類型、欄位與排序。                                     |
+| [生命週期](docs/lifecycle.zh-TW.md)    | 狀態、轉換、認領、處理期限與 merge。                                |
+| [Agent](docs/agents.zh-TW.md)          | Agent 如何建立、認領並處理 card。                                   |
+| [儲存庫規則](docs/repo-rules.zh-TW.md) | 各儲存庫的規則，以及它們如何生效。                                  |
+| [MCP](docs/mcp.zh-TW.md)               | `/mcp` 端點、為 agent 安裝，以及每個工具。                          |
+| [模式](docs/modes.zh-TW.md)            | Standalone、公開與 service 模式、憑證、GitHub 登入、儲存與 Docker。 |
 
 ## DDD（Dream-Driven Development）
 
