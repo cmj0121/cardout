@@ -1,5 +1,6 @@
 *.sw[po]
 bin/
+dist/
 cardout.db*
 .env
 cardout-data/
