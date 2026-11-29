@@ -4,8 +4,9 @@ import assert from "node:assert/strict";
 import {
   avatarFace,
   fetchSession,
+  lockOut,
+  needsSignIn,
   safeNext,
-  signIn,
   signInError,
   signInURL,
   signOut,
@@ -61,17 +62,28 @@ test("fetchSession treats a malformed answer as signed out with auth off", async
   );
 });
 
-test("signIn sends the whole page to the server's login with a safe next", () => {
-  const went = [];
-  signIn("#/card/CO-3F9A1B2C-42", (url) => went.push(url));
-  signIn("#/signin?next=%23%2Fboard", (url) => went.push(url));
-  signIn(null, (url) => went.push(url));
-  assert.deepEqual(went, [
-    "/auth/github/login?next=%23%2Fcard%2FCO-3F9A1B2C-42",
-    "/auth/github/login?next=%23%2Fboard",
-    "/auth/github/login?next=%23%2Fboard",
-  ]);
-  assert.equal(signInURL("#/board"), "/auth/github/login?next=%23%2Fboard");
+test("signInURL points at the server's login with a safe next", () => {
+  assert.deepEqual(
+    ["#/card/CO-3F9A1B2C-42", "#/signin?next=%23%2Fboard", null].map(signInURL),
+    [
+      "/auth/github/login?next=%23%2Fcard%2FCO-3F9A1B2C-42",
+      "/auth/github/login?next=%23%2Fboard",
+      "/auth/github/login?next=%23%2Fboard",
+    ],
+  );
+});
+
+test("needsSignIn: signed out with GitHub on, or locked out by a 401", () => {
+  const off = { authEnabled: false, user: null };
+  const on = { authEnabled: true, user: null };
+  const me = { login: "o", name: "o", avatarUrl: "" };
+  assert.equal(needsSignIn(off), false);
+  assert.equal(needsSignIn(on), true);
+  assert.equal(needsSignIn({ ...on, user: me }), false);
+  // A 401 locks the board whether or not the server offers GitHub sign-in.
+  assert.equal(needsSignIn(lockOut(off)), true);
+  assert.equal(needsSignIn(lockOut({ ...on, user: me })), true);
+  assert.deepEqual(lockOut({ ...on, user: me }), { ...on, locked: true });
 });
 
 test("signOut posts forgetToken, false unless asked", async () => {

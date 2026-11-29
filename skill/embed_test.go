@@ -8,7 +8,7 @@ import (
 )
 
 func TestIndexListsEveryFile(t *testing.T) {
-	out, err := Index("http://example.test:9000")
+	out, err := Index("http://example.test:9000", false)
 	if err != nil {
 		t.Fatalf("Index: %v", err)
 	}
@@ -33,6 +33,29 @@ func TestIndexListsEveryFile(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if strings.Contains(text, "Authorization") || strings.Contains(text, "CARDOUT_TOKEN") {
+		t.Errorf("standalone index names a bearer header:\n%s", text)
+	}
+}
+
+func TestIndexServiceModeSendsBearer(t *testing.T) {
+	out, err := Index("https://cards.example.com", true)
+	if err != nil {
+		t.Fatalf("Index: %v", err)
+	}
+	text := string(out)
+
+	const bearer = `"Authorization: Bearer $CARDOUT_TOKEN"`
+	want := "claude mcp add --transport http cardout https://cards.example.com/mcp --header " + bearer
+	if !strings.Contains(text, want) {
+		t.Errorf("index missing %q:\n%s", want, text)
+	}
+	if strings.Count(text, "curl ") != 1 || !strings.Contains(text, "curl -fsS --create-dirs -H "+bearer+" \\\n") {
+		t.Errorf("index does not give one curl command with the bearer header:\n%s", text)
+	}
+	if !strings.Contains(text, "-o ~/.claude/skills/cardout/SKILL.md https://cards.example.com/skill/cardout/SKILL.md") {
+		t.Errorf("index does not fetch from the public origin:\n%s", text)
 	}
 }
 
