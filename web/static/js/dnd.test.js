@@ -104,6 +104,11 @@ class FakeEl {
     return false;
   }
   querySelectorAll(sel) {
+    if (sel === "[data-drag-keep]")
+      return this.children.flatMap((c) => [
+        ...(c.dataset.dragKeep !== undefined ? [c] : []),
+        ...c.querySelectorAll(sel),
+      ]);
     if (sel !== ":scope > [data-key]") throw new Error(`unsupported ${sel}`);
     return this.children.filter((c) => c.dataset.key);
   }
@@ -623,4 +628,125 @@ test("a drop outside every zone ends the carry once the drop is handled", async 
   assert.ok(!carrying());
   assert.ok(!to.list.classList.contains("drop-ok"));
   assert.ok(!no.list.classList.contains("drop-no"));
+});
+
+// A page around the lists: a header with a label kept clear, a drop zone
+// that takes the card and one that refuses it, and the lists in a main.
+function page() {
+  const body = new FakeEl("body");
+  document.body = body;
+  const header = new FakeEl("header");
+  const title = new FakeEl("h1");
+  const label = new FakeEl("span");
+  label.dataset.dragKeep = "";
+  const ok = new FakeEl("a");
+  const no = new FakeEl("a");
+  [title, label, ok, no].forEach((el) => header.append(el));
+  const main = new FakeEl("main");
+  [header, main].forEach((el) => body.append(el));
+  const offs = [
+    enableDropZone(ok, { accepts: () => true, onDrop() {} }),
+    enableDropZone(no, { accepts: () => false, onDrop() {} }),
+  ];
+  const dimmed = (...els) => els.map((el) => el.classList.contains("drag-dim"));
+  const off = () => {
+    offs.forEach((fn) => fn());
+    delete document.body;
+  };
+  return { body, header, title, label, ok, no, main, dimmed, off };
+}
+
+test("a drag blurs all but the card, the places it can land and kept labels", () => {
+  const p = page();
+  const from = setup(["A", "B"]);
+  const to = setup(["T"], { accepts: () => true });
+  const refusing = setup(["P"]);
+  [from, to, refusing].forEach((s) => p.main.append(s.list));
+  from.fire("dragstart", from.items[0]);
+  assert.ok(p.body.classList.contains("is-dragging"));
+  assert.deepEqual(
+    p.dimmed(p.title, p.no, refusing.list),
+    [true, true, true],
+    "other content and refusing zones recede",
+  );
+  assert.deepEqual(
+    p.dimmed(p.header, p.main, p.label, p.ok, from.list, to.list),
+    [false, false, false, false, false, false],
+    "the card's list, accepting zones and their ancestors stay clear",
+  );
+  assert.ok(
+    !from.items[1].classList.contains("drag-dim"),
+    "reorder spots stay clear",
+  );
+  from.fire("dragend", from.items[0]);
+  p.off();
+});
+
+test("a list that only carries keeps the card clear and blurs its siblings", () => {
+  const p = page();
+  const { list, items, fire } = setup(["A", "B"], { onMove: null });
+  p.main.append(list);
+  fire("dragstart", items[0]);
+  assert.deepEqual(p.dimmed(list, items[0], items[1]), [false, false, true]);
+  fire("dragend", items[0]);
+  p.off();
+});
+
+test("the blur clears at once on a drop, a cancel or the document's dragend", async () => {
+  const p = page();
+  const from = setup(["A", "B"]);
+  const to = setup(["T"], { accepts: () => true });
+  [from, to].forEach((s) => p.main.append(s.list));
+  const clear = () =>
+    !p.body.classList.contains("is-dragging") &&
+    p.dimmed(p.title, p.no, p.header, from.list, to.list).every((d) => !d);
+
+  from.fire("dragstart", from.items[0]);
+  from.fire("dragover", from.items[1], 85);
+  from.fire("drop", from.items[1], 85);
+  assert.ok(clear(), "a reorder drop");
+
+  from.fire("dragstart", from.items[0]);
+  to.fire("dragover", to.items[0], 35);
+  to.fire("drop", to.list.children[1]);
+  assert.ok(clear(), "a drop on another list");
+
+  from.fire("dragstart", from.items[0]);
+  from.fire("dragend", from.items[0]); // Escape, or a release outside
+  assert.ok(clear(), "a cancelled drag");
+
+  from.fire("dragstart", from.items[0]);
+  document.fire("dragend", event(document));
+  assert.ok(clear(), "a source that missed its own dragend");
+  p.off();
+});
+
+test("a zone built mid-drag is kept clear when it takes the card", async () => {
+  const p = page();
+  const from = setup(["A"]);
+  p.main.append(from.list);
+  const aside = new FakeEl("aside");
+  const late = new FakeEl("a");
+  aside.append(late);
+  p.body.append(aside);
+  from.fire("dragstart", from.items[0]);
+  assert.deepEqual(p.dimmed(aside), [true], "no zone in it yet");
+  const off = enableDropZone(late, { accepts: () => true, onDrop() {} });
+  await Promise.resolve();
+  assert.ok(late.classList.contains("drop-ok"));
+  assert.deepEqual(p.dimmed(aside, late, p.title), [false, false, true]);
+  from.fire("dragend", from.items[0]);
+  off();
+  p.off();
+});
+
+test("Alt+arrow reordering never blurs the page", () => {
+  const p = page();
+  const { list, items, fire, moves } = setup(["A", "B"]);
+  p.main.append(list);
+  fire("keydown", items[0], 0, { altKey: true, key: "ArrowDown" });
+  assert.deepEqual(moves, [["A", { after: "B" }, null]]);
+  assert.ok(!p.body.classList.contains("is-dragging"));
+  assert.deepEqual(p.dimmed(p.title, p.header, p.no), [false, false, false]);
+  p.off();
 });
