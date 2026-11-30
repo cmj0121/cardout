@@ -1,0 +1,10 @@
+version: 1
+git:
+  default_branch: main
+  trailer: Cardout
+blocked:
+  max_retries: 3
+  on_missing_ac: true
+agents:
+  parallel: 3
+  auto_merge: true
