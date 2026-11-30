@@ -461,9 +461,73 @@ h1 {
 }
 
 .repo-switch {
+  position: relative;
+  z-index: 3;
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
+}
+
+/* The merge-checker icon; its tip hangs from the repo switch's left edge so it fits a phone. */
+.check-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 0.4rem;
+  color: var(--muted);
+  cursor: help;
+}
+
+.check-badge:hover,
+.check-badge:focus-visible {
+  background: var(--card);
+  color: var(--ink);
+}
+
+.check-badge .icon {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+.check-checked .icon {
+  color: var(--landed);
+}
+
+.check-tip {
+  position: absolute;
+  top: calc(100% + 0.35rem);
+  left: 0;
+  width: max-content;
+  max-width: min(17rem, calc(100vw - 2.3rem));
+  padding: 0.35rem 0.6rem;
+  border-radius: 0.35rem;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 120ms ease,
+    visibility 0s linear 120ms;
+}
+
+.check-line {
+  display: block;
+}
+
+.check-line[hidden] {
+  display: none;
+}
+
+.check-badge:hover .check-tip,
+.check-badge:focus-visible .check-tip {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
 }
 
 .icon-button {
@@ -2254,6 +2318,7 @@ a.button {
 
   .pile,
   .pick-tip,
+  .check-tip,
   .pile-toggle .icon {
     transition: none;
   }

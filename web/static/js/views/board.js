@@ -13,6 +13,7 @@ import {
 } from "../rules.js";
 import { addRepoButton } from "./add-repo.js";
 import { openCreate, sentence } from "./create.js";
+import { mergeCheckBadge } from "./merge-check.js";
 import { needsAttention, readBadge } from "./repo-form.js";
 
 export const LABELS = {
@@ -719,6 +720,8 @@ export function render(root, ctx) {
   let focus = null;
   let moved = null;
   const expiry = expiryTimer(() => draw());
+  // The merge-checker icon's countdown; each draw replaces it.
+  let checker = null;
   // Where the last drop's slot was, so the dropped card glides from there.
   let landing = null;
 
@@ -746,6 +749,8 @@ export function render(root, ctx) {
   const unhook = () => {
     for (const fn of detach) fn();
     detach = [];
+    checker?.stop();
+    checker = null;
   };
 
   function onRun(key, run) {
@@ -850,6 +855,7 @@ export function render(root, ctx) {
     };
     unhook();
     clear(root);
+    checker = mergeCheckBadge(current);
     root.append(
       h(
         "div",
@@ -868,6 +874,7 @@ export function render(root, ctx) {
             },
             icon("gear"),
           ),
+          checker.el,
           needsAttention(current) && readBadge(current, settingsHash(f.repo)),
         ),
         chips(

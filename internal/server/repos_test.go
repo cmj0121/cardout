@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 
@@ -163,8 +164,14 @@ func TestRefreshRepo(t *testing.T) {
 	path := "/api/v1/repos/" + repoA + "/refresh"
 
 	e.rd.setFile(url, "version: 1\nhandle_time: 2h\n")
-	if r := ok[store.Repo](t, e, "POST", path, "", 200); r.ReadStatus != "ok" || r.LastReadError != nil {
+	if r := ok[store.Repo](t, e, "POST", path, "", 200); r.ReadStatus != "ok" || r.LastReadError != nil ||
+		r.LastCheckAt == nil || r.NextCheckAt == nil {
 		t.Errorf("refresh = %+v", r)
+	} else if last, next := parseAt(t, *r.LastCheckAt), parseAt(t, *r.NextCheckAt); next.Sub(last) != 15*time.Minute {
+		t.Errorf("refresh next check %v after the last", next.Sub(last))
+	}
+	if repos := ok[[]store.Repo](t, e, "GET", "/api/v1/repos", "", 200); len(repos) != 1 || repos[0].NextCheckAt == nil {
+		t.Errorf("list repos = %+v", repos)
 	}
 	if rules := ok[store.Rules](t, e, "GET", "/api/v1/repos/"+repoA+"/rules", "", 200); rules.HandleTime != 120 {
 		t.Errorf("rules after refresh = %+v", rules)
@@ -178,7 +185,8 @@ func TestRefreshRepo(t *testing.T) {
 
 	e.rd.setErr(url, &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork})
 	r := ok[store.Repo](t, e, "POST", path, "", 200)
-	if r.ReadStatus != "unreadable" || r.LastReadError == nil || !strings.Contains(*r.LastReadError, "network") || r.LastReadAt == nil {
+	if r.ReadStatus != "unreadable" || r.LastReadError == nil || !strings.Contains(*r.LastReadError, "network") || r.LastReadAt == nil ||
+		r.LastCheckAt != nil || r.NextCheckAt != nil {
 		t.Errorf("refresh unreadable = %+v", r)
 	}
 	if rules := ok[store.Rules](t, e, "GET", "/api/v1/repos/"+repoA+"/rules", "", 200); rules.HandleTime != 120 {
@@ -257,4 +265,13 @@ func TestProbeFailureStatus(t *testing.T) {
 	if got := ok[[]store.Repo](t, e, "GET", "/api/v1/repos", "", 200); len(got) != 0 {
 		t.Errorf("stored = %+v, want nothing", got)
 	}
+}
+
+func parseAt(t *testing.T, s string) time.Time {
+	t.Helper()
+	at, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return at
 }
