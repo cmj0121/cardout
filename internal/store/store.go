@@ -85,6 +85,8 @@ type Card struct {
 	Pick      *Pick    `json:"pick"`
 	Branch    *string  `json:"branch"`
 	PR        *string  `json:"pr"`
+	Agent     *string  `json:"agent"` // agent name prefix that may pick it; null = any agent
+	Model     *string  `json:"model"` // model the working sub-agent should use; null = the coordinator's choice
 	CreatedAt string   `json:"createdAt"`
 	UpdatedAt string   `json:"updatedAt"`
 	Activity  []Event  `json:"activity"` // never nil; ordered by insertion (seq)
@@ -100,6 +102,7 @@ type Card struct {
 type NewTree struct {
 	Type, Subject, Summary string
 	AC                     []string
+	Agent, Model           *string // nil or blank = none
 	Children               []NewTree
 }
 
@@ -187,7 +190,8 @@ type NewCard struct {
 	Repo, Type, Subject, Summary string
 	AC                           []string
 	Parent                       *string
-	Place                        string // "top" | "bottom"; "" -> "bottom"
+	Agent, Model                 *string // nil or blank = none
+	Place                        string  // "top" | "bottom"; "" -> "bottom"
 }
 
 // CardPatch edits a card; a nil field is unchanged.
@@ -200,6 +204,10 @@ type CardPatch struct {
 	Branch                 *string
 	SetPR                  bool // true -> PR applies (nil clears the pull request)
 	PR                     *string
+	SetAgent               bool // true -> Agent applies (nil or blank clears it)
+	Agent                  *string
+	SetModel               bool // true -> Model applies (nil or blank clears it)
+	Model                  *string
 }
 
 // Target is a move anchor; exactly one field is non-empty.
@@ -303,6 +311,8 @@ const (
 	MaxAgentName = 100   // empty -> Invalid
 	MaxBranch    = 200
 	MaxPR        = 2000
+	MaxCardAgent = 40  // a card's agent name prefix
+	MaxModel     = 100 // a card's model
 )
 
 // CreateTree limits: cards per tree and levels, the root being level 1.

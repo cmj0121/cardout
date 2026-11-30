@@ -872,3 +872,74 @@ func TestMCPMergedCardStaysForHumans(t *testing.T) {
 		t.Fatalf("agent bulk close err = %v", err)
 	}
 }
+
+func TestMCPCardAgentModel(t *testing.T) {
+	fastWait(t)
+	sess := mcpSession(t, mcpServer(t).URL)
+	with := func(kv ...any) map[string]any {
+		m := map[string]any{"agent": "claude-run-1"}
+		for i := 0; i < len(kv); i += 2 {
+			m[kv[i].(string)] = kv[i+1]
+		}
+		return m
+	}
+	call[store.Repo](t, sess, "repo_register", with("url", "https://example.invalid/t/a"))
+	codex := call[store.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "for codex",
+		"ac", []string{"ok"}, "for_agent", "codex", "model", "gpt-5.1-codex"))
+	if codex.Agent == nil || *codex.Agent != "codex" || codex.Model == nil || *codex.Model != "gpt-5.1-codex" {
+		t.Fatalf("card_file agent, model = %v, %v", codex.Agent, codex.Model)
+	}
+	plain := call[store.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "anyone", "ac", []string{"ok"}))
+	if plain.Agent != nil || plain.Model != nil {
+		t.Fatalf("card_file without agent or model = %v, %v", plain.Agent, plain.Model)
+	}
+	node := call[store.Node](t, sess, "card_file_tree", with("repo", repoA, "root", map[string]any{
+		"type": "story", "subject": "s", "children": []map[string]any{
+			{"type": "task", "subject": "for claude", "ac": []string{"ok"}, "for_agent": "claude", "model": "haiku"},
+		},
+	}))
+	if c := node.Children[0].Card; c.Agent == nil || *c.Agent != "claude" || c.Model == nil || *c.Model != "haiku" {
+		t.Fatalf("card_file_tree agent, model = %v, %v", c.Agent, c.Model)
+	}
+	callFail(t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "x", "for_agent", "not valid"), "invalid")
+	callFail(t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "x", "model", "bad model"), "invalid")
+
+	if got := call[store.Card](t, sess, "card_get", map[string]any{"key": codex.Key}); got.Agent == nil || *got.Agent != "codex" {
+		t.Fatalf("card_get agent = %v", got.Agent)
+	}
+	listed := call[cardListOut](t, sess, "card_list", map[string]any{"repo": repoA, "q": "for codex"})
+	if len(listed.Cards) != 1 || listed.Cards[0].Model == nil || *listed.Cards[0].Model != "gpt-5.1-codex" {
+		t.Fatalf("card_list = %+v", listed.Cards)
+	}
+
+	for _, k := range []string{codex.Key, plain.Key, ka(4)} {
+		call[cardsOut](t, sess, "card_queue", with("key", k))
+	}
+	wait := func(agent string) []string {
+		t.Helper()
+		m := map[string]any{"repo": repoA, "timeout_seconds": 1, "queued_by": "any"}
+		if agent != "" {
+			m["agent"] = agent
+		}
+		var keys []string
+		for _, c := range call[cardListOut](t, sess, "card_wait", m).Cards {
+			keys = append(keys, c.Key)
+		}
+		return keys
+	}
+	if got := wait(""); !slices.Equal(got, []string{codex.Key, plain.Key, ka(4)}) {
+		t.Fatalf("card_wait without agent = %v", got)
+	}
+	if got := wait("claude-run-2"); !slices.Equal(got, []string{plain.Key, ka(4)}) {
+		t.Fatalf("card_wait for claude = %v", got)
+	}
+	if got := wait("codex-1"); !slices.Equal(got, []string{codex.Key, plain.Key}) {
+		t.Fatalf("card_wait for codex = %v", got)
+	}
+	callFail(t, sess, "card_wait", map[string]any{"repo": repoA, "agent": strings.Repeat("a", store.MaxAgentName+1)}, "invalid")
+
+	callFail(t, sess, "card_pick", with("key", codex.Key), "forbidden")
+	if c := call[store.Card](t, sess, "card_pick", map[string]any{"agent": "codex-1", "key": codex.Key}); c.Pick == nil {
+		t.Fatalf("codex pick = %+v", c)
+	}
+}

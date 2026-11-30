@@ -239,7 +239,7 @@ func TestMigrationQueued(t *testing.T) {
 	dump := func(db *sql.DB, tbl string) []string {
 		q := "SELECT * FROM " + tbl
 		if tbl == "cards" {
-			q += " WHERE key <> '" + ka(4) + "'"
+			q = "SELECT " + cardColsV6 + " FROM cards WHERE key <> '" + ka(4) + "'"
 		}
 		return dumpRows(t, db, q+" ORDER BY 1")
 	}
@@ -255,8 +255,11 @@ func TestMigrationQueued(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, err := s.SchemaVersion(ctx); err != nil || v != 6 {
+	if v, err := s.SchemaVersion(ctx); err != nil || v != 7 {
 		t.Fatalf("SchemaVersion = %d, %v", v, err)
+	}
+	if got := dumpRows(t, s.db, "SELECT DISTINCT agent, model FROM cards"); !slices.Equal(got, []string{"[<nil> <nil>]"}) {
+		t.Fatalf("agent and model of migrated cards = %v, want all NULL", got)
 	}
 	if err := s.Ready(ctx); err != nil {
 		t.Fatalf("Ready = %v", err)
@@ -293,7 +296,7 @@ func TestMigrationQueued(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, v := range []int64{0, 6, 7, 99} {
+	for _, v := range []int64{0, 7, 8, 99} {
 		_, err := MigrateDownTo(ctx, Config{Driver: "sqlite", DSN: path}, v)
 		wantCode(t, err, Invalid)
 	}

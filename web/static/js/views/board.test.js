@@ -6,6 +6,7 @@ import { createFakeApi } from "../../../testdata/fake-api.js";
 import {
   actionHash,
   activePick,
+  assignMark,
   boardHash,
   carry,
   cardFace,
@@ -1099,4 +1100,37 @@ test("confirmCloseMerged keeps the dialog open with the reason when the close fa
   assert.equal(dialog.open, true);
   assert.match(form.textContent, /Only a human can close merged cards/);
   assert.equal(buttonNamed(form, "Close 1 card").disabled, false);
+});
+
+test("cardFace shows the card's agent and model only when they are set", () => {
+  faceDocument();
+  const base = {
+    key: "CO-3F9A1B2C-7",
+    type: "task",
+    status: "queued",
+    subject: "s",
+  };
+  const marks = (face) => findAll(face, (n) => cls(n) === "assign-mark");
+  assert.equal(marks(cardFace(base)).length, 0);
+  assert.equal(
+    marks(cardFace({ ...base, agent: null, model: null })).length,
+    0,
+  );
+  assert.equal(assignMark(base), null);
+
+  const [both] = marks(cardFace({ ...base, agent: "codex", model: "gpt-5" }));
+  assert.equal(both.attrs.title, "For codex agents, model gpt-5");
+  assert.deepEqual(
+    both.children.map((n) => [cls(n), n.children[0].text]),
+    [
+      ["assign-agent", "codex"],
+      ["assign-model", "gpt-5"],
+    ],
+  );
+  const [model] = marks(cardFace({ ...base, model: "haiku" }));
+  assert.equal(model.attrs.title, "model haiku");
+  assert.deepEqual(
+    findAll(model, (n) => cls(n) === "assign-agent"),
+    [],
+  );
 });

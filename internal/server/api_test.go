@@ -252,6 +252,17 @@ func TestCreateCardAPI(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) { e.fail(t, "POST", url, tt.body, tt.code) })
 	}
 	e.fail(t, "POST", "/api/v1/repos/00000000/cards", `{"type":"task","subject":"x"}`, "invalid")
+
+	c = ok[store.Card](t, e, "POST", url, `{"type":"task","subject":"For codex","agent":"codex","model":"gpt-5.1-codex"}`, 201)
+	if c.Agent == nil || *c.Agent != "codex" || c.Model == nil || *c.Model != "gpt-5.1-codex" {
+		t.Errorf("created agent, model = %v, %v", c.Agent, c.Model)
+	}
+	c = ok[store.Card](t, e, "POST", url, `{"type":"task","subject":"Anyone","agent":"","model":null}`, 201)
+	if c.Agent != nil || c.Model != nil {
+		t.Errorf("created blank agent, model = %v, %v", c.Agent, c.Model)
+	}
+	e.fail(t, "POST", url, `{"type":"task","subject":"x","agent":"co dex"}`, "invalid")
+	e.fail(t, "POST", url, `{"type":"task","subject":"x","model":"-opus"}`, "invalid")
 }
 
 func TestCardReadAPI(t *testing.T) {
@@ -312,8 +323,23 @@ func TestPatchCardAPI(t *testing.T) {
 		t.Errorf("unlinked = %+v", c)
 	}
 
+	c = ok[store.Card](t, e, "PATCH", url, `{"agent":"Claude","model":"sonnet"}`, 200)
+	if c.Agent == nil || *c.Agent != "claude" || c.Model == nil || *c.Model != "sonnet" {
+		t.Errorf("assigned = %+v", c)
+	}
+	if ev := c.Activity[len(c.Activity)-1]; ev.Kind != "edit" || ev.Text != "Model set to sonnet" {
+		t.Errorf("assign event = %+v", ev)
+	}
+	c = ok[store.Card](t, e, "PATCH", url, `{"agent":null,"model":""}`, 200)
+	if c.Agent != nil || c.Model != nil {
+		t.Errorf("unassigned = %+v", c)
+	}
+
 	tests := []struct{ name, key, body, code string }{
 		{"missing card", "CO-" + repoA + "-99", `{"subject":"x"}`, "not_found"},
+		{"bad agent", ka(2), `{"agent":"1x"}`, "invalid"},
+		{"bad model", ka(2), `{"model":"a b"}`, "invalid"},
+		{"agent not a string", ka(2), `{"agent":1}`, "invalid"},
 		{"bad branch", ka(2), `{"branch":"-x"}`, "invalid"},
 		{"empty branch", ka(2), `{"branch":""}`, "invalid"},
 		{"branch not a string", ka(2), `{"branch":1}`, "invalid"},

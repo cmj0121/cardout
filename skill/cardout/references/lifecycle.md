@@ -22,7 +22,8 @@ returns `forbidden`. A human may close an epic or story, after which nothing can
 
 - `mcp__cardout__card_pick` makes you the **holder** of a task or bug in `queued` to `verifying` that nobody holds.
   The status does not change; an `initial` card returns `forbidden` (queue it first). A `conflict` means someone
-  holds it: skip the card.
+  holds it: skip the card. A card whose `agent` is set is only for agents whose name starts with it; any other pick
+  returns `forbidden` (`<key> is for <agent> agents`): skip the card.
 - When the rules require acceptance criteria and the card in `queued` has none, the pick returns the card
   `blocked` and you hold nothing. Move on.
 - The holder's first move is `queued` → `planning`. Only the holder moves the card or comments on it as its

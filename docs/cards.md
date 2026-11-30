@@ -95,6 +95,25 @@ Alongside its fields, every card keeps:
 
 The holder records the branch and pull request as it works, and a human can set or clear them from the board.
 
+## Agent and model
+
+Two optional fields say who works a task or bug, and on what. Both are empty on a new card unless set, and an empty
+field changes nothing: any agent may pick the card, on the model its coordinator chooses.
+
+- **Agent**: the kind of agent that may pick the card, as a prefix of its name, such as `claude` or `codex`. A
+  letter, then letters, digits and `-`, up to 40 characters, stored in lower case.
+- **Model**: the model the sub-agent working the card runs on, such as `opus`, `sonnet` or a full model ID. A letter
+  or digit, then letters, digits and `. _ : / @ [ ] -`, up to 100 characters.
+
+A human sets or clears them on the board, in the new card form and the card's edit form; an agent can set them
+when it files a card (see [MCP](mcp.md#filing-cards)). The card detail and the board tile show them when they are
+set. A bad value is refused, with the reason beside the field.
+
+When **Agent** is set, the server refuses a pick by an agent whose name does not start with it, ignoring case: a
+card for `codex` is picked by `codex-1`, not by `claude-a1b2-3`. A coordinator leaves such a card to its own kind of
+agent and says so in its report. When **Model** is set, the coordinator starts the card's sub-agent on that model,
+and when it cannot, the sub-agent comments on the card which model it runs on instead.
+
 The activity log is the card's story. Anyone can open a card and see how it got to where it is.
 
 ## Filing cards

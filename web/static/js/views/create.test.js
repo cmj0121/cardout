@@ -1,7 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { parentOptions, parseAC, sentence, trackDirty } from "./create.js";
+import {
+  assignField,
+  checkAssign,
+  parentOptions,
+  parseAC,
+  sentence,
+  trackDirty,
+} from "./create.js";
 
 test("trackDirty flags the form only while a value differs from the start", () => {
   const realFormData = globalThis.FormData;
@@ -119,4 +126,42 @@ test("parentOptions leaves out closed cards but keeps their children", () => {
 
 test("sentence capitalises store messages", () => {
   assert.equal(sentence("subject is required"), "Subject is required");
+});
+
+test("checkAssign mirrors the server's agent and model rules", () => {
+  assert.deepEqual(checkAssign({}), {});
+  assert.deepEqual(checkAssign({ agent: "  ", model: "" }), {});
+  assert.deepEqual(checkAssign({ agent: null, model: null }), {});
+  assert.deepEqual(
+    checkAssign({ agent: " Codex ", model: "claude-opus-4-6[1m]" }),
+    {},
+  );
+  for (const model of [
+    "opus",
+    "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    "openai/gpt-5",
+  ])
+    assert.deepEqual(checkAssign({ model }), {}, model);
+  for (const agent of ["1claude", "-x", "co dex", "codex_1", "a".repeat(41)])
+    assert.ok(checkAssign({ agent }).agent, agent);
+  for (const model of ["-opus", ".x", "opus 4", "m".repeat(101)])
+    assert.ok(checkAssign({ model }).model, model);
+  assert.equal(
+    checkAssign({ agent: "a".repeat(41) }).agent,
+    "Agent is 41 characters, the limit is 40",
+  );
+});
+
+test("assignField finds the agent or model a server message is about", () => {
+  assert.equal(
+    assignField(
+      "agent must start with a letter and hold only letters, digits and -",
+    ),
+    "agent",
+  );
+  assert.equal(
+    assignField("model is 101 characters, the limit is 100"),
+    "model",
+  );
+  assert.equal(assignField("subject is required"), null);
 });

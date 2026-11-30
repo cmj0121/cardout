@@ -59,6 +59,38 @@ export function parentChoices(options, selected) {
 }
 
 export const AC_HINT = "One per line";
+export const AGENT_HINT =
+  "Agent name prefix, e.g. claude or codex; empty for any";
+export const MODEL_HINT =
+  "e.g. opus, sonnet or a full model ID; empty for the default";
+
+const AGENT = /^[a-z][a-z0-9-]*$/;
+const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]*$/;
+
+// The server's agent and model rules, checked before sending; field name ->
+// message. A blank or null value clears the field and is always fine.
+export function checkAssign({ agent, model }) {
+  const errors = {};
+  const a = (agent ?? "").trim().toLowerCase();
+  if (a)
+    errors.agent =
+      ([...a].length > 40 &&
+        `Agent is ${[...a].length} characters, the limit is 40`) ||
+      (!AGENT.test(a) &&
+        "Agent must start with a letter and hold only letters, digits and -");
+  const m = (model ?? "").trim();
+  if (m)
+    errors.model =
+      ([...m].length > 100 &&
+        `Model is ${[...m].length} characters, the limit is 100`) ||
+      (!MODEL.test(m) &&
+        "Model must start with a letter or digit and hold only letters, digits and . _ : / @ [ ] -");
+  return Object.fromEntries(Object.entries(errors).filter(([, v]) => v));
+}
+
+// The agent or model field a server error message is about, or null.
+export const assignField = (message) =>
+  /^(agent|model)\b/.exec(String(message))?.[1] ?? null;
 
 const formState = (form) =>
   JSON.stringify([...new FormData(form)].map(([k, v]) => [k, String(v)]));
@@ -113,8 +145,37 @@ export function render(root, { api, session, toast, preset = {}, onCreated }) {
     autocomplete: "off",
   });
 
+  const assign = {};
+  const assignErrors = {};
+  for (const name of ["agent", "model"]) {
+    assignErrors[name] = h("p", {
+      class: "field-error",
+      id: `create-${name}-error`,
+    });
+    assign[name] = h("input", {
+      name,
+      type: "text",
+      autocomplete: "off",
+      spellcheck: "false",
+      "aria-describedby": `create-${name}-error`,
+    });
+  }
+
+  function showAssignErrors(found) {
+    for (const name of ["agent", "model"]) {
+      assignErrors[name].textContent = found[name] ?? "";
+      if (found[name]) assign[name].setAttribute("aria-invalid", "true");
+      else assign[name].removeAttribute("aria-invalid");
+    }
+    const first = ["agent", "model"].find((name) => found[name]);
+    if (first) assign[first].focus();
+    return first;
+  }
+
   function showError(err) {
-    error.textContent = sentence(err.message);
+    const name = assignField(err.message);
+    if (name) showAssignErrors({ [name]: sentence(err.message) });
+    else error.textContent = sentence(err.message);
     toast(sentence(err.message), "error");
   }
 
@@ -133,6 +194,8 @@ export function render(root, { api, session, toast, preset = {}, onCreated }) {
     const button = e.currentTarget.querySelector?.("[type=submit]");
     if (button?.disabled) return;
     error.textContent = "";
+    const values = { agent: data.get("agent"), model: data.get("model") };
+    if (showAssignErrors(checkAssign(values))) return;
     if (button) setBusy(button, true);
     dirty.clear();
     try {
@@ -144,6 +207,8 @@ export function render(root, { api, session, toast, preset = {}, onCreated }) {
           summary: data.get("summary").trim(),
           ac: parseAC(data.get("ac")),
           parent: data.get("parent") || null,
+          agent: values.agent.trim() || null,
+          model: values.model.trim() || null,
           place: data.get("place"),
         },
         actor,
@@ -188,6 +253,22 @@ export function render(root, { api, session, toast, preset = {}, onCreated }) {
       AC_HINT,
     ),
     field("Parent", parentSelect),
+    h(
+      "div",
+      { class: "edit-row" },
+      ...["agent", "model"].map((name) =>
+        h(
+          "div",
+          { class: `edit-field create-${name}` },
+          field(
+            name === "agent" ? "Agent" : "Model",
+            assign[name],
+            name === "agent" ? AGENT_HINT : MODEL_HINT,
+          ),
+          assignErrors[name],
+        ),
+      ),
+    ),
     h(
       "fieldset",
       { class: "field place" },

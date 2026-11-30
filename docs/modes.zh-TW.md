@@ -441,7 +441,14 @@ CARDOUT_DB_DSN=postgres://cardout:change-me@localhost:5432/cardout?sslmode=disab
 要退回較舊的版本，須先把資料庫降回它的資料表版本，因為舊的執行檔在較新的版本上會回報未就緒。
 請停止伺服器，以與伺服器相同的 `CARDOUT_DB_DRIVER` 與 `CARDOUT_DB_DSN` 執行 `cardout migrate down-to <version>`，
 再啟動舊的執行檔。`cardout serve` 仍會在啟動時升級資料表，因此再次啟動新的執行檔就會把它升回來。
-`queued` 狀態之前的版本，資料表版本為 5；降到 5 會將每一張 `queued` 的 card 移回 `initial`：
+`queued` 狀態之前的版本，資料表版本為 5；降到 5 會將每一張 `queued` 的 card 移回 `initial`。版本 7 為 card 加上
+[agent 與 model](cards.zh-TW.md#agent-與-model) 欄位，`down-to 6` 會連同其值一併刪除：
+
+```sh
+bin/cardout migrate down-to 6
+```
+
+`queued` 狀態之前的版本請降到 5：
 
 ```sh
 bin/cardout migrate down-to 5

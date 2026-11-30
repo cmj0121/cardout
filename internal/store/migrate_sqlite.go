@@ -24,6 +24,10 @@ func sqliteMigrations() []*goose.Migration {
 	}
 }
 
+// cardColsV6 are the cards columns at migration 6, which rebuildCards keeps.
+const cardColsV6 = "key, repo, id, type, status, subject, summary, ac, parent, rank, pick_at, pick_agent, branch, pr, created_at, updated_at, " +
+	"lease_at, passed_at, verify_failures, merge_checks, merge_due_at, verify_base"
+
 const (
 	statusesQueued  = "'initial','queued','planning','processing','verifying','merged','closed','blocked'"
 	statusesNoQueue = "'initial','planning','processing','verifying','merged','closed','blocked'"
@@ -80,7 +84,7 @@ func rebuildCards(ctx context.Context, db *sql.DB, statuses, before, after strin
     verify_base     TEXT,
     UNIQUE (repo, id)
 )`,
-		"INSERT INTO cards_new (" + cardCols + ") SELECT " + cardCols + " FROM cards",
+		"INSERT INTO cards_new (" + cardColsV6 + ") SELECT " + cardColsV6 + " FROM cards",
 		"DROP TABLE cards",
 		"ALTER TABLE cards_new RENAME TO cards",
 		"CREATE INDEX cards_repo_rank ON cards(repo, rank)",

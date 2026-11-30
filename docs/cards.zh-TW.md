@@ -91,6 +91,24 @@ Acceptance criteria 是 card 在 `verifying` 時檢驗工作成果的依據，�
 
 持有者在工作時記錄分支與 pull request，人類也可以在看板上設定或清除它們。
 
+## Agent 與 model
+
+兩個選填欄位說明 task 或 bug 由誰處理、使用哪個 model。新 card 除非有設定，兩者皆為空；空欄位不改變任何行為：
+任何 agent 都能認領這張 card，model 由它的 coordinator 決定。
+
+- **Agent**：可以認領這張 card 的 agent 類型，即其名稱的前綴，例如 `claude`、`codex`。以字母開頭，之後為字母、
+  數字與 `-`，最多 40 個字元，以小寫儲存。
+- **Model**：處理這張 card 的 sub-agent 使用的 model，例如 `opus`、`sonnet` 或完整 model ID。以字母或數字開頭，
+  之後為字母、數字與 `. _ : / @ [ ] -`，最多 100 個字元。
+
+人類在看板的新 card 表單與 card 的編輯表單中設定或清除它們；agent 可以在建立 card 時設定
+（見 [MCP](mcp.zh-TW.md#建立-card)）。有設定時，card 詳細頁與看板上的小卡會顯示它們。不合法的值會被拒絕，
+原因顯示在欄位旁。
+
+設定了 **Agent** 時，名稱開頭不符（不分大小寫）的 agent 認領會被伺服器拒絕：指定 `codex` 的 card 可由 `codex-1`
+認領，`claude-a1b2-3` 則不行。Coordinator 會把這種 card 留給對應類型的 agent，並在報告中說明。設定了 **Model** 時，
+coordinator 會讓處理這張 card 的 sub-agent 使用該 model；無法使用時，sub-agent 會在 card 上留言說明改用的 model。
+
 活動紀錄就是 card 的來龍去脈。任何人打開 card，都能看到它如何走到現在。
 
 ## 建立 card

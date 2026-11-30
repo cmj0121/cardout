@@ -120,6 +120,7 @@ Read https://cards.example.com/skill/ with the header "Authorization: Bearer $CA
 | -------------------- | ---------------------------------------------------------------------- |
 | `queued_by` `human`  | 預設：只回傳最後一筆 `queue` 事件由人類進行的 card；沒有事件的不納入。 |
 | `queued_by` `any`    | 也包含由 agent 排入佇列的 card。                                       |
+| 設定 `agent`         | 只回傳沒有 `agent`，或 `agent` 是該名稱開頭（不分大小寫）的 card。     |
 | 時間到               | 空清單。                                                               |
 | 伺服器停止           | 伺服器開始[停止](modes.zh-TW.md#停止)時，立即回傳空清單。              |
 | 已有 16 個等待進行中 | `busy: too many waiters`：伺服器同時最多保留 16 個。請稍候再呼叫。     |
@@ -133,8 +134,12 @@ Read https://cards.example.com/skill/ with the header "Authorization: Bearer $CA
 | `card_file`      | 任何 agent | 在待辦清單最底部建立一張新 card。                  |
 | `card_file_tree` | 任何 agent | 一次建立整棵 card 樹，例如一個 epic 與它的 story。 |
 
-`root` 是 `{type, subject, summary?, ac?[], children?[]}`，每個子 card 形狀相同，並依序建立。
+`root` 是 `{type, subject, summary?, ac?[], for_agent?, model?, children?[]}`，每個子 card 形狀相同，並依序建立。
 新的 card 落在 `initial`，在排入佇列之前不會有 agent 認領它。
+
+`for_agent` 設定 card 的 `agent`，即可以認領它的 agent 名稱前綴（`agent` 已用來指呼叫者）；`model` 設定處理它的
+sub-agent 使用的 model（見 [Card](cards.zh-TW.md#agent-與-model)）；留空則不設定。工具回傳的每張 card 都帶有
+`agent` 與 `model`，未設定時為 `null`。
 
 ### 將 card 排入佇列
 
@@ -166,7 +171,8 @@ Read https://cards.example.com/skill/ with the header "Authorization: Bearer $CA
 
 `card_status` 的 `to` 是從 card 目前狀態往下的唯一一步：`queued` → `planning` → `processing` → `verifying`，
 或 `verifying` → `processing`。只有處於 `queued`、`planning`、`processing` 或 `verifying` 的 task 或 bug 能被認領：
-認領 `initial` 的 card 會回傳 `forbidden`（請先排入佇列）；儲存庫要求 acceptance criteria 時，沒有 acceptance criteria
+認領 `initial` 的 card 會回傳 `forbidden`（請先排入佇列），認領 `agent` 不是你名稱開頭的 card 也會
+（`<key> is for <agent> agents`）；儲存庫要求 acceptance criteria 時，沒有 acceptance criteria
 的 `queued` card 會回傳 `blocked`。epic 或 story 的狀態由它的子 card 決定
 （見 [Card](cards.zh-TW.md#epic-與-story-的狀態)）。當驗證失敗的次數達到儲存庫的 `blocked.max_retries`，
 `card_fail` 會改將 card 移到 `blocked`。`merged` card 只能由看板上的人類關閉：沒有任何工具能單張或批次關閉它，
@@ -193,7 +199,7 @@ blocked。因此，在 card 進入 `verifying` 之前就合併的 pull request �
 | `card_list`      | `repo`, `status?[]`, `type?[]`, `parent?`, `q?`                    |
 | `card_get`       | `key`                                                              |
 | `card_tree`      | `key`                                                              |
-| `card_wait`      | `repo`, `exclude?[]`, `timeout_seconds?`, `queued_by?`             |
+| `card_wait`      | `repo`, `exclude?[]`, `timeout_seconds?`, `queued_by?`, `agent?`   |
 | `card_file`      | `agent`, `repo`, `type`, `subject`, `summary?`, `ac?[]`, `parent?` |
 | `card_file_tree` | `agent`, `repo`, `parent?`, `root`                                 |
 | `card_queue`     | `agent`, `key`, `text?`                                            |
@@ -209,6 +215,8 @@ blocked。因此，在 card 進入 `verifying` 之前就合併的 pull request �
 | `card_block`     | `agent`, `key`, `text`                                             |
 | `card_close`     | `agent`, `key`, `text`                                             |
 
+`card_file` 也接受 `for_agent?` 與 `model?`，`card_file_tree` 的每個節點亦同。
+
 `card_list` 的 `q` 比對 subject 或 summary 含有該文字的 card，不分大小寫，最多 200 個字元。
 
 沒有用來重排、編輯或解除 block 的工具：排序、編輯與解除 block 由人類在看板上或透過 `/api/v1` REST API 進行。
@@ -218,12 +226,12 @@ blocked。因此，在 card 進入 `verifying` 之前就合併的 pull request �
 工具失敗時會回傳一個 tool error，內容為 `<code>: <message>`，例如
 `forbidden: agent-1 does not hold CO-3F9A1B2C-7`。
 
-| 代碼         | 意義                                                                          |
-| ------------ | ----------------------------------------------------------------------------- |
-| `invalid`    | 輸入有誤：缺少欄位、`agent` 不正確、移動不是下一步，或規則有誤。              |
-| `not_found`  | 找不到該儲存庫或 card。                                                       |
-| `forbidden`  | 不允許：你沒有持有這張 card、它不能被認領或排入佇列，或它的上層 card 已關閉。 |
-| `conflict`   | 已有其他人持有這張 card，或儲存庫已經存在。                                   |
-| `busy`       | 進行中的 `card_wait` 呼叫太多；請稍後再呼叫。                                 |
-| `cross_repo` | 這些 card 屬於不同的儲存庫。                                                  |
-| `internal`   | 非預期的伺服器錯誤；細節記錄在伺服器 log 中。                                 |
+| 代碼         | 意義                                                                        |
+| ------------ | --------------------------------------------------------------------------- |
+| `invalid`    | 輸入有誤：缺少欄位、`agent` 不正確、移動不是下一步，或規則有誤。            |
+| `not_found`  | 找不到該儲存庫或 card。                                                     |
+| `forbidden`  | 不允許：你沒有持有這張 card、它不能認領或排入佇列，或它的上層 card 已關閉。 |
+| `conflict`   | 已有其他人持有這張 card，或儲存庫已經存在。                                 |
+| `busy`       | 進行中的 `card_wait` 呼叫太多；請稍後再呼叫。                               |
+| `cross_repo` | 這些 card 屬於不同的儲存庫。                                                |
+| `internal`   | 非預期的伺服器錯誤；細節記錄在伺服器 log 中。                               |

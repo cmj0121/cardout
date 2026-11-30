@@ -233,6 +233,7 @@ type cardWaitIn struct {
 	Exclude        []string `json:"exclude,omitempty" jsonschema:"card keys to ignore (at most 500)"`
 	TimeoutSeconds int      `json:"timeout_seconds,omitempty" jsonschema:"how long to wait, 1..120 seconds; default 60"`
 	QueuedBy       string   `json:"queued_by,omitempty" jsonschema:"human (default): only cards last queued by a person; any: also cards an agent queued"`
+	Agent          string   `json:"agent,omitempty" jsonschema:"your agent name; when set, only cards with no agent or whose agent your name starts with"`
 }
 
 type cardLinkIn struct {
@@ -243,13 +244,15 @@ type cardLinkIn struct {
 }
 
 type cardFileIn struct {
-	Agent   string   `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
-	Repo    string   `json:"repo" jsonschema:"repository hash"`
-	Type    string   `json:"type" jsonschema:"epic, story, task or bug"`
-	Subject string   `json:"subject" jsonschema:"one-line title"`
-	Summary string   `json:"summary,omitempty" jsonschema:"longer description"`
-	AC      []string `json:"ac,omitempty" jsonschema:"acceptance criteria, one per item"`
-	Parent  string   `json:"parent,omitempty" jsonschema:"parent card key"`
+	Agent    string   `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
+	Repo     string   `json:"repo" jsonschema:"repository hash"`
+	Type     string   `json:"type" jsonschema:"epic, story, task or bug"`
+	Subject  string   `json:"subject" jsonschema:"one-line title"`
+	Summary  string   `json:"summary,omitempty" jsonschema:"longer description"`
+	AC       []string `json:"ac,omitempty" jsonschema:"acceptance criteria, one per item"`
+	Parent   string   `json:"parent,omitempty" jsonschema:"parent card key"`
+	ForAgent string   `json:"for_agent,omitempty" jsonschema:"agent name prefix that may pick the card (e.g. claude, codex); empty = any agent"`
+	Model    string   `json:"model,omitempty" jsonschema:"model the sub-agent working the card should use (e.g. opus, sonnet or a full model ID); empty = no preference"`
 }
 
 type treeIn struct {
@@ -257,11 +260,13 @@ type treeIn struct {
 	Subject  string   `json:"subject" jsonschema:"one-line title"`
 	Summary  string   `json:"summary,omitempty" jsonschema:"longer description"`
 	AC       []string `json:"ac,omitempty" jsonschema:"acceptance criteria, one per item"`
+	ForAgent string   `json:"for_agent,omitempty" jsonschema:"agent name prefix that may pick the card (e.g. claude, codex); empty = any agent"`
+	Model    string   `json:"model,omitempty" jsonschema:"model the sub-agent working the card should use (e.g. opus, sonnet or a full model ID); empty = no preference"`
 	Children []treeIn `json:"children,omitempty" jsonschema:"child cards, filed in order"`
 }
 
 func (t treeIn) store() store.NewTree {
-	n := store.NewTree{Type: t.Type, Subject: t.Subject, Summary: t.Summary, AC: t.AC}
+	n := store.NewTree{Type: t.Type, Subject: t.Subject, Summary: t.Summary, AC: t.AC, Agent: optional(t.ForAgent), Model: optional(t.Model)}
 	for _, c := range t.Children {
 		n.Children = append(n.Children, c.store())
 	}
@@ -374,7 +379,7 @@ func (m *mcpTools) register(s *mcp.Server) {
 			}
 			return st.CreateCard(ctx, store.NewCard{
 				Repo: in.Repo, Type: in.Type, Subject: in.Subject, Summary: in.Summary,
-				AC: in.AC, Parent: optional(in.Parent), Place: "bottom",
+				AC: in.AC, Parent: optional(in.Parent), Agent: optional(in.ForAgent), Model: optional(in.Model), Place: "bottom",
 			}, by)
 		})
 	addSchemaTool(s, m, &mcp.Tool{
@@ -411,7 +416,7 @@ func (m *mcpTools) register(s *mcp.Server) {
 	}
 	queueTool("card_queue", "Queue a task or bug (or every initial task/bug under an epic or story) so agents can pick it.", st.QueueCard)
 	queueTool("card_unqueue", "Take queued cards back to initial.", st.UnqueueCard)
-	addTool(s, m, "card_wait", "Wait until a repository has an unpicked queued, planning, processing or verifying task or bug not in exclude (by default only ones a person queued); returns them in rank order, or none on timeout or server drain.",
+	addTool(s, m, "card_wait", "Wait until a repository has an unpicked queued, planning, processing or verifying task or bug not in exclude (by default only ones a person queued; with agent, only ones that agent may pick); returns them in rank order, or none on timeout or server drain.",
 		m.wait)
 	addTool(s, m, "card_release", "Holder only. Give a card back without changing its status.",
 		func(ctx context.Context, in cardReleaseIn) (store.Card, error) {
@@ -479,6 +484,11 @@ func (m *mcpTools) wait(ctx context.Context, in cardWaitIn) (cardListOut, error)
 	if in.QueuedBy != "" && in.QueuedBy != "human" && !anyQueuer {
 		return cardListOut{}, invalid("queued_by must be human or any")
 	}
+	if in.Agent != "" {
+		if _, err := agentActor(in.Agent); err != nil {
+			return cardListOut{}, err
+		}
+	}
 	if _, err := findRepo(ctx, m.st, in.Repo); err != nil {
 		return cardListOut{}, err
 	}
@@ -504,7 +514,7 @@ func (m *mcpTools) wait(ctx context.Context, in cardWaitIn) (cardListOut, error)
 	tick := time.NewTicker(waitPoll)
 	defer tick.Stop()
 	for {
-		out, err := m.ready(ctx, in.Repo, excluded, anyQueuer)
+		out, err := m.ready(ctx, in.Repo, excluded, anyQueuer, in.Agent)
 		if err != nil || len(out.Cards) > 0 {
 			return out, err
 		}
@@ -523,15 +533,15 @@ func (m *mcpTools) wait(ctx context.Context, in cardWaitIn) (cardListOut, error)
 }
 
 // ready lists repo's unpicked pickable tasks and bugs not in excluded, in rank order; unless
-// anyQueuer, only those whose latest queue event is not by an agent.
-func (m *mcpTools) ready(ctx context.Context, repo string, excluded map[string]bool, anyQueuer bool) (cardListOut, error) {
+// anyQueuer, only those whose latest queue event is not by an agent; with agent, only those it may pick.
+func (m *mcpTools) ready(ctx context.Context, repo string, excluded map[string]bool, anyQueuer bool, agent string) (cardListOut, error) {
 	cards, err := m.st.ListCards(ctx, store.CardFilter{Repo: repo, Status: store.Pickable, Type: []string{"task", "bug"}})
 	if err != nil {
 		return cardListOut{}, err
 	}
 	out := cardListOut{Cards: []listedCard{}}
 	for _, c := range cards {
-		if c.Pick != nil || excluded[c.Key] || !anyQueuer && !humanQueued(c.Activity) {
+		if c.Pick != nil || excluded[c.Key] || !anyQueuer && !humanQueued(c.Activity) || agent != "" && !store.AgentMatches(c.Agent, agent) {
 			continue
 		}
 		out.Cards = append(out.Cards, listedCard{Card: c})
