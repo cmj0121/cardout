@@ -10,4 +10,7 @@ agents:
   auto_merge: true
   language: zh-TW
   skills:
-    - wisdom:smith
+    - wisdom:architecture
+    - wisdom:code
+    - wisdom:commit
+    - wisdom:diagram
