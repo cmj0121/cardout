@@ -394,6 +394,7 @@ func (s *SQL) deleteRepo(ctx context.Context, tx *sql.Tx, hash string) error {
 	steps := []string{
 		"DELETE FROM activity WHERE card IN (SELECT key FROM cards WHERE repo = ?)",
 		"DELETE FROM cards WHERE repo = ?",
+		"DELETE FROM run_reports WHERE repo = ?",
 		"DELETE FROM repo_rules_log WHERE repo = ?",
 		"DELETE FROM repo_rules WHERE repo = ?",
 		"DELETE FROM repos WHERE hash = ?",
