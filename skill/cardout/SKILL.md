@@ -50,6 +50,16 @@ user to pick it, another one, or a standalone card, before filing. When the user
 already named a parent or asked for a standalone card, the filer files without asking. A new epic is top-level:
 never ask where it goes.
 
+**Duplicates.** Search the board before every `card_file` or `card_file_tree`: `mcp__cardout__card_list` with `q`
+set to the new card's key words, one call per key word when one alone is too narrow, keeping the open cards
+(`initial` to `verifying`, and `blocked`; leave out `merged` and `closed`). When an open card likely covers the same
+work, the filer stops and asks the user instead of filing: name it (key, status, subject) and ask whether to file
+anyway, file a replacement, or leave it. After filing, the filer searches again the same way, so a card a parallel
+run filed meanwhile is caught: it reports every other open card with the same subject or scope, and
+names which one should be closed. A card filed to replace an earlier one starts its summary with
+`Replaces CO-<HASH>-<ID>.`, and the filer's report asks the human to close the replaced card:
+agents cannot close a card they do not hold.
+
 - One card: `mcp__cardout__card_file` (`repo`, `type`, `subject`, `summary`, `ac`, `parent?`).
 - A tree: `mcp__cardout__card_file_tree` (`repo`, `parent?`, `root` with nested `children`).
 
@@ -80,6 +90,12 @@ Map the user's goal to a list, in board order:
 
 `card_list` takes `status` `initial` to `verifying`, and `parent` when the goal names one. Drop cards that are
 `blocked`, `merged`, `closed` or already picked. Match only through these filters; never add cards by guessing.
+
+A coordinator never queues two cards flagged as duplicates of each other (the filer's report, or a summary
+`Replaces <key>`): queue the one the user keeps, and ask when it is unclear. Before starting any card, `auto`
+included, search `card_list` with `q` set to its key: a card that is replaced by another open card (that card's
+summary says `Replaces <key>`, or its own summary names its replacement) is not worked. Leave it unpicked, add it to
+`exclude`, and report it `skipped (replaced by <key>)` so a human closes it.
 
 A matched `verifying` card whose comments carry `stacked on <key> at <sha>` and whose base card `<key>` is now
 `merged` gets task `restack`, not `work` (step 6); one whose base is not yet merged is reported `waiting on <key>`.
@@ -196,8 +212,9 @@ must not burn through the list. The user restarts `auto`.
 ### 7. End of run
 
 Report one line per card, or `no queued cards` when an `auto` run started none: its outcome,
-`not started (group stopped at <key>)`, or `waiting on <key>` for a card still stacked on an unlanded base, each
-ending `(queued by <actor>)` from its latest `queue` event (`card_get`), or `(queued by unknown)` when it has none.
+`not started (group stopped at <key>)`, `skipped (replaced by <key>)`, or `waiting on <key>` for a card still
+stacked on an unlanded base, each ending `(queued by <actor>)` from its latest `queue` event (`card_get`), or
+`(queued by unknown)` when it has none.
 The next run finds a waiting card by its `stacked on <key> at <sha>` comment and restacks it once that base has
 landed (step 1).
 
