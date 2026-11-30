@@ -10,6 +10,7 @@
   --landed: #296f48;
   --epic: #6b3fa0;
   --story: #1f7a8c;
+  --queued: #7f5100;
   --on-accent: #ffffff;
   --panel: #d7e1f1;
   --panel-hot: #c9d5ea;
@@ -42,6 +43,7 @@
     --landed: #6fcf97;
     --epic: #c4a6ee;
     --story: #6ecbdc;
+    --queued: #f0b05a;
     --on-accent: #101722;
     --panel: #1a2333;
     --panel-hot: #263246;
@@ -1448,6 +1450,17 @@ body:has(.board) #app,
   color: var(--alarm);
 }
 
+.action-form[data-action="queue"] .section-title,
+.status-tag.status-queued {
+  color: var(--queued);
+}
+
+.action-note {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
 .tree {
   display: flex;
   flex-direction: column;
@@ -1950,6 +1963,11 @@ a.button {
 .strip-initial,
 .count-initial {
   --swatch: var(--faint);
+}
+
+.strip-queued,
+.count-queued {
+  --swatch: var(--queued);
 }
 
 .strip-planning,

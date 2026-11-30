@@ -20,6 +20,8 @@ const HOLD_MS = 500;
 const ECHO_MS = 2000;
 const REPOS = Symbol("repos");
 
+const movedKeys = (out) => (Array.isArray(out) ? out.map((c) => c.key) : []);
+
 const asList = (value) => (value == null ? [] : [value].flat());
 
 export function createApi({
@@ -185,6 +187,13 @@ export function createApi({
 
     unblock: (key, to, text) =>
       write("POST", `${cardPath(key)}/unblock`, { to, text }, () => [key]),
+
+    // → the cards it moved: the task/bug itself, or an epic's or story's
+    // matching tasks and bugs. Each moved key expects one echo.
+    queueCard: (key) => write("POST", `${cardPath(key)}/queue`, {}, movedKeys),
+
+    unqueueCard: (key) =>
+      write("POST", `${cardPath(key)}/unqueue`, {}, movedKeys),
 
     subscribe(fn) {
       listeners.add(fn);
