@@ -103,13 +103,20 @@ type Card struct {
 	UpdatedAt string   `json:"updatedAt"`
 	Activity  []Event  `json:"activity"` // never nil; ordered by insertion (seq)
 
-	PassedAt       *string `json:"passedAt"` // null until card_pass
-	VerifyFailures int     `json:"verifyFailures"`
-	MergeChecks    int     `json:"mergeChecks"`
-	MergeDueAt     *string `json:"mergeDueAt"` // null unless passed
-	VerifyBase     *string `json:"verifyBase"` // default-branch head when the card last entered verifying; null when unknown
-	StackedOn      *string `json:"stackedOn"`  // the card whose branch this one is stacked on; null when none
-	Derived        bool    `json:"derived"`    // true for epic/story status (D4)
+	PassedAt       *string  `json:"passedAt"` // null until card_pass
+	VerifyFailures int      `json:"verifyFailures"`
+	MergeChecks    int      `json:"mergeChecks"`
+	MergeDueAt     *string  `json:"mergeDueAt"` // null unless passed
+	VerifyBase     *string  `json:"verifyBase"` // default-branch head when the card last entered verifying; null when unknown
+	StackedOn      *string  `json:"stackedOn"`  // the card whose branch this one is stacked on; null when none
+	DependsOn      []string `json:"dependsOn"`  // the cards this one waits on before it is dispatched; never nil
+	// WaitingOn are the DependsOn of an initial or queued card that have neither passed nor merged;
+	// derived, never nil, and empty once the card has started.
+	WaitingOn []string `json:"waitingOn"`
+	// ClosedDeps are the WaitingOn that were closed: they never pass, so the card waits until a
+	// human changes its dependencies. Derived, never nil.
+	ClosedDeps []string `json:"closedDeps"`
+	Derived    bool     `json:"derived"` // true for epic/story status (D4)
 
 	// PickToken is the holder's token, set only on the card PickCard returns; only its hash is stored.
 	PickToken string `json:"-"`
@@ -158,7 +165,8 @@ type IssueImport struct {
 type NewTree struct {
 	Type, Subject, Summary string
 	AC                     []string
-	Agent, Model           *string // nil or blank = none
+	Agent, Model           *string  // nil or blank = none
+	DependsOn              []string // keys of existing cards this one waits on
 	Children               []NewTree
 }
 
@@ -253,9 +261,10 @@ type NewCard struct {
 	Repo, Type, Subject, Summary string
 	AC                           []string
 	Parent                       *string
-	Agent, Model                 *string // nil or blank = none
-	Place                        string  // "top" | "bottom"; "" -> "bottom"
-	Issue                        *Issue  // set only by ImportIssues
+	Agent, Model                 *string  // nil or blank = none
+	DependsOn                    []string // keys of the cards it waits on; a task or bug only
+	Place                        string   // "top" | "bottom"; "" -> "bottom"
+	Issue                        *Issue   // set only by ImportIssues
 }
 
 // CardPatch edits a card; a nil field is unchanged.
@@ -272,6 +281,7 @@ type CardPatch struct {
 	Agent                  *string
 	SetModel               bool // true -> Model applies (nil or blank clears it)
 	Model                  *string
+	DependsOn              *[]string // non-nil -> replaces the dependencies (empty clears them)
 }
 
 // Target is a move anchor; exactly one field is non-empty.
@@ -351,6 +361,11 @@ type Store interface {
 	// hold key. base must be another task or bug of the same repository that is not closed, and the
 	// stack must not loop. While base is not merged the merge check waits on key.
 	StackCard(ctx context.Context, key string, base *string, by Actor) (Card, error)
+	// DependCard replaces the cards key waits on (empty clears them); an agent must hold key. Each
+	// must be another task or bug of the same repository that is not closed, and no chain of
+	// dependencies may loop. An initial or queued card is not dispatched (card_wait, PickCard)
+	// until each has passed or merged.
+	DependCard(ctx context.Context, key string, deps []string, by Actor) (Card, error)
 	MergeDue(ctx context.Context, repo string) (due []Card, open []string, err error)
 	MergeReport(ctx context.Context, repo string, landed, checked []string, by Actor) (MergeResult, error)
 	// MergeCheck is MergeReport for the server's scan: a landed card merges only while it is a passed
@@ -396,6 +411,7 @@ const (
 	MaxPR        = 2000
 	MaxCardAgent = 40  // a card's agent name prefix
 	MaxModel     = 100 // a card's model
+	MaxDepends   = 50  // keys in a card's dependsOn
 )
 
 // CreateTree limits: cards per tree and levels, the root being level 1.

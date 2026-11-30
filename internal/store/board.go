@@ -84,6 +84,7 @@ type BoardCard struct {
 	MergeDueAt     *string    `json:"mergeDueAt"`
 	VerifyBase     *string    `json:"verifyBase"`
 	StackedOn      *string    `json:"stackedOn,omitempty"`
+	DependsOn      []string   `json:"dependsOn,omitempty"`
 	Agent          *string    `json:"agent,omitempty"`
 	Model          *string    `json:"model,omitempty"`
 	Issue          *Issue     `json:"issue,omitempty"`
@@ -199,7 +200,7 @@ func (s *SQL) exportCards(ctx context.Context, q querier, hash string) ([]BoardC
 	rows, err := q.QueryContext(ctx, s.q(`
 		SELECT key, id, type, status, subject, summary, ac, parent, rank, pick_at, pick_agent, lease_at,
 			branch, pr, created_at, updated_at, passed_at, verify_failures, merge_checks, merge_due_at, verify_base,
-			agent, model, issue_number, issue_url, stacked_on
+			agent, model, issue_number, issue_url, stacked_on, depends_on
 		FROM cards WHERE repo = ? ORDER BY rank, id`), hash)
 	if err != nil {
 		return nil, err
@@ -209,12 +210,17 @@ func (s *SQL) exportCards(ctx context.Context, q querier, hash string) ([]BoardC
 	for rows.Next() {
 		var c BoardCard
 		var ac string
-		var parent, pickAt, pickAgent, leaseAt, branch, pr, passed, due, base, agent, model, issueURL, stacked sql.NullString
+		var parent, pickAt, pickAgent, leaseAt, branch, pr, passed, due, base, agent, model, issueURL, stacked, deps sql.NullString
 		var issueNumber sql.NullInt64
 		if err := rows.Scan(&c.Key, &c.ID, &c.Type, &c.Status, &c.Subject, &c.Summary, &ac, &parent, &c.Rank,
 			&pickAt, &pickAgent, &leaseAt, &branch, &pr, &c.CreatedAt, &c.UpdatedAt, &passed,
-			&c.VerifyFailures, &c.MergeChecks, &due, &base, &agent, &model, &issueNumber, &issueURL, &stacked); err != nil {
+			&c.VerifyFailures, &c.MergeChecks, &due, &base, &agent, &model, &issueNumber, &issueURL, &stacked, &deps); err != nil {
 			return nil, err
+		}
+		if deps.Valid {
+			if err := json.Unmarshal([]byte(deps.String), &c.DependsOn); err != nil {
+				return nil, fmt.Errorf("card %s depends_on: %w", c.Key, err)
+			}
 		}
 		if issueNumber.Valid {
 			c.Issue = &Issue{Number: int(issueNumber.Int64), URL: issueURL.String}
@@ -449,14 +455,18 @@ func (s *SQL) insertImportedCard(ctx context.Context, tx *sql.Tx, hash string, c
 	if c.Issue != nil {
 		issueNumber, issueURL = &c.Issue.Number, &c.Issue.URL
 	}
+	deps, err := depsJSON(c.DependsOn)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, s.q(`
 		INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank,
 			pick_at, pick_agent, lease_at, branch, pr, created_at, updated_at, passed_at,
-			verify_failures, merge_checks, merge_due_at, verify_base, agent, model, issue_number, issue_url, stacked_on)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+			verify_failures, merge_checks, merge_due_at, verify_base, agent, model, issue_number, issue_url, stacked_on, depends_on)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 		c.Key, hash, c.ID, c.Type, c.Status, c.Subject, c.Summary, string(ac), c.Parent, c.Rank,
 		pickAt, pickAgent, leaseAt, c.Branch, c.PR, c.CreatedAt, c.UpdatedAt, c.PassedAt,
-		c.VerifyFailures, c.MergeChecks, c.MergeDueAt, c.VerifyBase, c.Agent, c.Model, issueNumber, issueURL, c.StackedOn); err != nil {
+		c.VerifyFailures, c.MergeChecks, c.MergeDueAt, c.VerifyBase, c.Agent, c.Model, issueNumber, issueURL, c.StackedOn, deps); err != nil {
 		return err
 	}
 	for _, e := range c.Activity {
@@ -688,6 +698,9 @@ func validateCards(hash string, nextID int, cards []BoardCard) error {
 	if err := checkStacks(cards); err != nil {
 		return err
 	}
+	if err := checkBoardDeps(cards); err != nil {
+		return err
+	}
 	if _, err := orderCards(cards); err != nil {
 		return err
 	}
@@ -718,6 +731,58 @@ func checkStacks(cards []BoardCard) error {
 				return fail(Invalid, "card %s stackedOn forms a cycle", key)
 			}
 			seen[b] = true
+		}
+	}
+	return nil
+}
+
+// checkBoardDeps rejects a dependsOn on anything but a task or bug, or naming the card itself,
+// a repeat or anything but another task or bug of its repository, or one that closes a loop.
+func checkBoardDeps(cards []BoardCard) error {
+	types := map[string]string{}
+	deps := map[string][]string{}
+	for _, c := range cards {
+		types[c.Key] = c.Type
+		deps[c.Key] = c.DependsOn
+	}
+	for _, c := range cards {
+		if len(c.DependsOn) == 0 {
+			continue
+		}
+		if c.Type != "task" && c.Type != "bug" {
+			return fail(Invalid, "card %s is not a task or bug but has dependsOn", c.Key)
+		}
+		if len(c.DependsOn) > MaxDepends {
+			return fail(Invalid, "card %s depends on more than %d cards", c.Key, MaxDepends)
+		}
+		for i, d := range c.DependsOn {
+			if t := types[d]; d == c.Key || (t != "task" && t != "bug") || slices.Contains(c.DependsOn[:i], d) {
+				return fail(Invalid, "card %s dependsOn %s is not another task or bug of this repository", c.Key, d)
+			}
+		}
+	}
+	// Depth-first search with colours: 1 = on the current path, 2 = done.
+	state := map[string]int{}
+	var visit func(k string) bool
+	visit = func(k string) bool {
+		switch state[k] {
+		case 1:
+			return false
+		case 2:
+			return true
+		}
+		state[k] = 1
+		for _, d := range deps[k] {
+			if !visit(d) {
+				return false
+			}
+		}
+		state[k] = 2
+		return true
+	}
+	for _, c := range cards {
+		if !visit(c.Key) {
+			return fail(Invalid, "card %s dependsOn forms a cycle", c.Key)
 		}
 	}
 	return nil

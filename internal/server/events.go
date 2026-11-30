@@ -444,6 +444,10 @@ func (n *notifying) StackCard(ctx context.Context, key string, base *string, by 
 	return n.card(n.st.StackCard(ctx, key, base, by))
 }
 
+func (n *notifying) DependCard(ctx context.Context, key string, deps []string, by store.Actor) (store.Card, error) {
+	return n.card(n.st.DependCard(ctx, key, deps, by))
+}
+
 func (n *notifying) MergeDue(ctx context.Context, repo string) ([]store.Card, []string, error) {
 	return n.st.MergeDue(ctx, repo)
 }

@@ -39,7 +39,7 @@ const (
 	timeLayout = "2006-01-02T15:04:05.000Z"
 	cardCols   = "key, repo, id, type, status, subject, summary, ac, parent, rank, pick_at, pick_agent, branch, pr, created_at, updated_at, " +
 		"lease_at, passed_at, verify_failures, merge_checks, merge_due_at, verify_base, agent, model, issue_number, issue_url, " +
-		"issue_sync_error, issue_sync_attempts, issue_sync_at, stacked_on"
+		"issue_sync_error, issue_sync_attempts, issue_sync_at, stacked_on, depends_on"
 )
 
 var hashPattern = regexp.MustCompile(`^[0-9A-F]{8}$`)
@@ -1012,6 +1012,11 @@ func (s *SQL) insertCard(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) 
 	if err := s.checkNewParent(ctx, tx, in.Repo, in.Parent); err != nil {
 		return "", err
 	}
+	deps, err := s.checkDeps(ctx, tx, Card{Repo: in.Repo, Type: in.Type}, in.DependsOn)
+	if err != nil {
+		return "", err
+	}
+	in.DependsOn = deps
 	order, err := s.rankedKeys(ctx, tx, in.Repo)
 	if err != nil {
 		return "", err
@@ -1138,14 +1143,24 @@ func (s *SQL) insertRow(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) (
 		issueNumber, issueURL = &in.Issue.Number, &in.Issue.URL
 		text += fmt.Sprintf(" from GitHub issue #%d", in.Issue.Number)
 	}
-	_, err = tx.ExecContext(ctx,
-		s.q("INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank, created_at, updated_at, agent, model, issue_number, issue_url) "+
-			"VALUES (?, ?, ?, ?, 'initial', ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)"),
-		key, in.Repo, nextID, in.Type, subject, in.Summary, string(acJSON), in.Parent, at, at, agent, model, issueNumber, issueURL)
+	deps, err := depsJSON(in.DependsOn)
 	if err != nil {
 		return "", err
 	}
-	return key, s.logEvent(ctx, tx, key, at, by, "created", text, "", "")
+	_, err = tx.ExecContext(ctx,
+		s.q("INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank, created_at, updated_at, agent, model, issue_number, issue_url, depends_on) "+
+			"VALUES (?, ?, ?, ?, 'initial', ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)"),
+		key, in.Repo, nextID, in.Type, subject, in.Summary, string(acJSON), in.Parent, at, at, agent, model, issueNumber, issueURL, deps)
+	if err != nil {
+		return "", err
+	}
+	if err := s.logEvent(ctx, tx, key, at, by, "created", text, "", ""); err != nil {
+		return "", err
+	}
+	if len(in.DependsOn) > 0 {
+		return key, s.logEvent(ctx, tx, key, at, by, "link", dependsText(in.DependsOn), "", "")
+	}
+	return key, nil
 }
 
 func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor) (Card, error) {
@@ -1252,6 +1267,21 @@ func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor)
 				changed = append(changed, linkText("Model", model))
 			}
 		}
+		if p.DependsOn != nil {
+			deps, err := s.checkDeps(ctx, tx, next, *p.DependsOn)
+			if err != nil {
+				return err
+			}
+			if !slices.Equal(deps, c.DependsOn) {
+				next.DependsOn = deps
+				changed = append(changed, dependsText(deps))
+			}
+		}
+		if next.Type != c.Type && next.Type != "task" && next.Type != "bug" {
+			if err := s.noDependents(ctx, tx, next); err != nil {
+				return err
+			}
+		}
 		if len(changed) == 0 {
 			card = c
 			return nil
@@ -1260,10 +1290,14 @@ func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor)
 		if err != nil {
 			return err
 		}
+		deps, err := depsJSON(next.DependsOn)
+		if err != nil {
+			return err
+		}
 		at := s.stamp()
 		_, err = tx.ExecContext(ctx,
-			s.q("UPDATE cards SET subject = ?, summary = ?, ac = ?, type = ?, parent = ?, branch = ?, pr = ?, agent = ?, model = ?, updated_at = ? WHERE key = ?"),
-			next.Subject, next.Summary, string(acJSON), next.Type, next.Parent, next.Branch, next.PR, next.Agent, next.Model, at, key)
+			s.q("UPDATE cards SET subject = ?, summary = ?, ac = ?, type = ?, parent = ?, branch = ?, pr = ?, agent = ?, model = ?, depends_on = ?, updated_at = ? WHERE key = ?"),
+			next.Subject, next.Summary, string(acJSON), next.Type, next.Parent, next.Branch, next.PR, next.Agent, next.Model, deps, at, key)
 		if err != nil {
 			return err
 		}
@@ -1939,7 +1973,11 @@ func (s *SQL) CreateTree(ctx context.Context, repo string, parent *string, root 
 		}
 		var insert func(t NewTree, parent *string) (string, error)
 		insert = func(t NewTree, parent *string) (string, error) {
-			key, err := s.insertRow(ctx, tx, NewCard{Repo: repo, Type: t.Type, Subject: t.Subject, Summary: t.Summary, AC: t.AC, Parent: parent, Agent: t.Agent, Model: t.Model}, by)
+			deps, err := s.checkDeps(ctx, tx, Card{Repo: repo, Type: t.Type}, t.DependsOn)
+			if err != nil {
+				return "", err
+			}
+			key, err := s.insertRow(ctx, tx, NewCard{Repo: repo, Type: t.Type, Subject: t.Subject, Summary: t.Summary, AC: t.AC, Parent: parent, Agent: t.Agent, Model: t.Model, DependsOn: deps}, by)
 			if err != nil {
 				return "", err
 			}
@@ -1989,6 +2027,9 @@ func (s *SQL) PickCard(ctx context.Context, key string, by Actor) (Card, error) 
 		}
 		if !AgentMatches(c.Agent, by.Name) {
 			return fail(Forbidden, "%s is for %s agents", key, *c.Agent)
+		}
+		if len(c.WaitingOn) > 0 {
+			return fail(Forbidden, "%s waits on %s", key, strings.Join(c.WaitingOn, ", "))
 		}
 		r, err := s.rules(ctx, tx, c.Repo)
 		if err != nil {
@@ -2250,6 +2291,148 @@ func (s *SQL) checkStack(ctx context.Context, q querier, c Card, base string) er
 		}
 	}
 	return nil
+}
+
+func (s *SQL) DependCard(ctx context.Context, key string, deps []string, by Actor) (Card, error) {
+	var card Card
+	err := s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
+		var c Card
+		var err error
+		if by.Kind == "agent" {
+			c, by, err = s.held(ctx, tx, key, by)
+		} else {
+			c, err = s.writable(ctx, tx, key)
+		}
+		if err != nil {
+			return err
+		}
+		if c.Status == "merged" || c.Status == "closed" {
+			return fail(Forbidden, "cannot change the dependencies of a %s card", c.Status)
+		}
+		d, err := s.checkDeps(ctx, tx, c, deps)
+		if err != nil {
+			return err
+		}
+		if slices.Equal(d, c.DependsOn) {
+			card = c
+			return nil
+		}
+		if err := s.touch(ctx, tx, key, by, "link", dependsText(d), "", ""); err != nil {
+			return err
+		}
+		renew := ""
+		if by.Kind == "agent" {
+			renew = ", lease_at = updated_at"
+		}
+		j, err := depsJSON(d)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET depends_on = ?"+renew+" WHERE key = ?"), j, key); err != nil {
+			return err
+		}
+		card, err = s.mustFind(ctx, tx, key)
+		return err
+	})
+	return card, err
+}
+
+// checkDeps normalises deps (trimmed, upper-cased, blanks and repeats dropped, in order) for
+// card c, which has no key yet when it is new. c must be a task or bug, and each dependency
+// another task or bug of c's repository that is not closed, with no chain leading back to c.
+func (s *SQL) checkDeps(ctx context.Context, q querier, c Card, deps []string) ([]string, error) {
+	out := []string{}
+	for _, d := range deps {
+		k := strings.ToUpper(strings.TrimSpace(d))
+		if k != "" && !slices.Contains(out, k) {
+			out = append(out, k)
+		}
+	}
+	if len(out) == 0 {
+		return out, nil
+	}
+	if c.Type != "task" && c.Type != "bug" {
+		return nil, fail(Invalid, "only a task or bug can depend on other cards")
+	}
+	if len(out) > MaxDepends {
+		return nil, fail(Invalid, "a card may depend on at most %d cards", MaxDepends)
+	}
+	for _, k := range out {
+		if k == c.Key {
+			return nil, fail(Invalid, "a card cannot depend on itself")
+		}
+		d, err := s.mustFind(ctx, q, k)
+		if err != nil {
+			return nil, err
+		}
+		if d.Repo != c.Repo {
+			return nil, fail(CrossRepo, "dependency %s must be in the same repository", k)
+		}
+		if d.Type != "task" && d.Type != "bug" {
+			return nil, fail(Invalid, "dependency %s is not a task or bug", k)
+		}
+		if d.Status == "closed" {
+			return nil, fail(Invalid, "dependency %s is closed", k)
+		}
+	}
+	if c.Key == "" {
+		return out, nil
+	}
+	seen := map[string]bool{}
+	todo := slices.Clone(out)
+	for len(todo) > 0 {
+		k := todo[len(todo)-1]
+		todo = todo[:len(todo)-1]
+		if k == c.Key {
+			return nil, fail(Invalid, "depending on %s would create a cycle", strings.Join(out, ", "))
+		}
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		d, err := s.mustFind(ctx, q, k)
+		if err != nil {
+			return nil, err
+		}
+		todo = append(todo, d.DependsOn...)
+	}
+	return out, nil
+}
+
+// noDependents rejects turning c into an epic or story while it has dependencies or other
+// cards depend on it.
+func (s *SQL) noDependents(ctx context.Context, q querier, c Card) error {
+	if len(c.DependsOn) > 0 {
+		return fail(Invalid, "a card with dependencies must stay a task or bug")
+	}
+	keys, err := s.keys(ctx, q, "repo = ? AND depends_on LIKE ?", c.Repo, `%"`+c.Key+`"%`)
+	if err != nil {
+		return err
+	}
+	if len(keys) > 0 {
+		return fail(Invalid, "%s depends on this card, so it must stay a task or bug", strings.Join(keys, ", "))
+	}
+	return nil
+}
+
+// depsJSON is the stored form of deps: NULL when there are none.
+func depsJSON(deps []string) (*string, error) {
+	if len(deps) == 0 {
+		return nil, nil
+	}
+	b, err := json.Marshal(deps)
+	if err != nil {
+		return nil, err
+	}
+	return new(string(b)), nil
+}
+
+// dependsText is the event text of setting a card's dependencies to deps.
+func dependsText(deps []string) string {
+	if len(deps) == 0 {
+		return "Dependencies cleared"
+	}
+	return "Depends on " + strings.Join(deps, ", ")
 }
 
 var shaPattern = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
@@ -2551,11 +2734,18 @@ func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...an
 		var issueNumber sql.NullInt64
 		var syncError, syncAt sql.NullString
 		var syncAttempts int
+		var deps sql.NullString
 		if err := rows.Scan(&c.Key, &c.Repo, &c.ID, &c.Type, &c.Status, &c.Subject, &c.Summary, &ac,
 			&c.Parent, &c.Rank, &pickAt, &pickAgent, &c.Branch, &c.PR, &c.CreatedAt, &c.UpdatedAt,
 			&leaseAt, &c.PassedAt, &c.VerifyFailures, &c.MergeChecks, &c.MergeDueAt, &c.VerifyBase, &c.Agent, &c.Model,
-			&issueNumber, &issueURL, &syncError, &syncAttempts, &syncAt, &c.StackedOn); err != nil {
+			&issueNumber, &issueURL, &syncError, &syncAttempts, &syncAt, &c.StackedOn, &deps); err != nil {
 			return nil, err
+		}
+		c.DependsOn, c.WaitingOn, c.ClosedDeps = []string{}, []string{}, []string{}
+		if deps.Valid {
+			if err := json.Unmarshal([]byte(deps.String), &c.DependsOn); err != nil {
+				return nil, fmt.Errorf("card %s depends_on: %w", c.Key, err)
+			}
 		}
 		if issueNumber.Valid {
 			c.Issue = &Issue{Number: int(issueNumber.Int64), URL: issueURL.String}
@@ -2580,7 +2770,64 @@ func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...an
 		return nil, err
 	}
 	rows.Close()
+	if err := s.waiting(ctx, q, cards); err != nil {
+		return nil, err
+	}
 	return cards, s.expire(ctx, q, cards, leases)
+}
+
+// waiting sets the WaitingOn of each initial or queued card, its dependencies that have
+// neither merged nor passed (verifying with passedAt), and its ClosedDeps, those closed.
+func (s *SQL) waiting(ctx context.Context, q querier, cards []Card) error {
+	var want []any
+	seen := map[string]bool{}
+	for _, c := range cards {
+		if c.Status != "initial" && c.Status != "queued" {
+			continue
+		}
+		for _, d := range c.DependsOn {
+			if !seen[d] {
+				seen[d] = true
+				want = append(want, d)
+			}
+		}
+	}
+	if len(want) == 0 {
+		return nil
+	}
+	rows, err := q.QueryContext(ctx, s.q("SELECT key, status, passed_at IS NOT NULL FROM cards WHERE key IN (?"+strings.Repeat(", ?", len(want)-1)+")"), want...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	done, closed := map[string]bool{}, map[string]bool{}
+	for rows.Next() {
+		var k, status string
+		var passed bool
+		if err := rows.Scan(&k, &status, &passed); err != nil {
+			return err
+		}
+		done[k] = status == "merged" || status == "verifying" && passed
+		closed[k] = status == "closed"
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i := range cards {
+		c := &cards[i]
+		if c.Status != "initial" && c.Status != "queued" {
+			continue
+		}
+		for _, d := range c.DependsOn {
+			if !done[d] {
+				c.WaitingOn = append(c.WaitingOn, d)
+			}
+			if closed[d] {
+				c.ClosedDeps = append(c.ClosedDeps, d)
+			}
+		}
+	}
+	return nil
 }
 
 // expire sets each pick's lease end from its repo's handle time and drops the
