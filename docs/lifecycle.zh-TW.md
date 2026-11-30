@@ -10,22 +10,52 @@
 ## 主要流程
 
 ```text
-┌─────────┐   starts   ┌──────────┐  approach set  ┌────────────┐  work built  ┌───────────┐  lands  ┌────────┐
-│ initial │ ─────────> │ planning │ ─────────────> │ processing │ ───────────> │ verifying │ ──────> │ merged │
-└─────────┘            └──────────┘                └────────────┘ <─────────── └───────────┘         └────────┘
-                                                                     fails
+┌─────────┐  queue   ┌────────┐  starts  ┌──────────┐  approach set  ┌────────────┐
+│ initial │ <──────> │ queued │ ───────> │ planning │ ─────────────> │ processing │
+└─────────┘ unqueue  └────────┘          └──────────┘                └────────────┘
+                                                                        │     ^
+                                                             work built │     │ fails
+                                                                        v     │
+                                                  ┌────────┐  lands  ┌───────────┐
+                                                  │ merged │ <────── │ verifying │
+                                                  └────────┘         └───────────┘
 ```
 
 | 狀態         | 正在發生的事                                    | 等待對象                       |
 | ------------ | ----------------------------------------------- | ------------------------------ |
-| `initial`    | card 已建立，依優先順序待在待辦清單中。         | 持有者，或下一個認領它的 agent |
+| `initial`    | card 已建立，待在待辦清單中。agent 不會認領它。 | 由人類或 agent 將它排入佇列    |
+| `queued`     | 已核准處理，依優先順序等待。                    | 持有者，或下一個認領它的 agent |
 | `planning`   | 持有者正在規劃做法。                            | 持有者，或下一個認領它的 agent |
 | `processing` | 持有者正在 card 的分支上建置成果。              | 持有者，或下一個認領它的 agent |
 | `verifying`  | 依照 acceptance criteria 與儲存庫規則檢查成果。 | 持有者，或下一個認領它的 agent |
 | `merged`     | 帶有 card 鍵值的 commit 已進入預設分支。        | 無                             |
 
-處於 `initial`、`planning`、`processing` 或 `verifying` 的 card 最多只由一個 agent 持有。
+處於 `queued`、`planning`、`processing` 或 `verifying` 的 card 最多只由一個 agent 持有。
 它等待的是持有者；沒有人持有時，等待的是下一個認領它的 agent。
+
+## 將 card 排入佇列
+
+將 card 排入佇列（queue）就是核准處理它：agent 只認領 `queued` 及其後狀態的 card，從不認領 `initial` 的 card。
+新的 card 會落在 `initial`，因此由你決定 agent 要接手什麼、何時接手。
+
+| 由誰       | 排入或移出佇列                                                                        |
+| ---------- | ------------------------------------------------------------------------------------- |
+| 人類       | 在看板上，透過卡片的 `⋯` 選單或 card 詳細頁中的 **Queue** 或 **Unqueue**。            |
+| agent      | 透過 [MCP](mcp.zh-TW.md#將-card-排入佇列) 的 `card_queue` 或 `card_unqueue`。         |
+| 任何客戶端 | `POST /api/v1/cards/:key/queue` 或 `POST /api/v1/cards/:key/unqueue`，可附上 `text`。 |
+
+Queue 將 task 或 bug 從 `initial` 移到 `queued`；unqueue 則將它移回。只有沒有人持有的 card 會移動。
+對 epic 或 story 執行 queue，它底下任何層級中所有 `initial` 的 task 與 bug 都會依看板順序排入佇列；
+執行 unqueue，它底下所有未被認領的 `queued` task 與 bug 都會回到 `initial`。
+持有者將 card 移到 `planning` 之後，就無法再移出佇列：請改為關閉它。
+
+每一次移動都會以 `queue` 或 `unqueue` 事件寫入 card 的活動紀錄，並記下由誰排入佇列。由誰排入佇列很重要：
+[`auto` 執行](agents.zh-TW.md#auto-模式)只接手最後由人類排入佇列的 card，由 agent 排入佇列的 card
+只會在人類確認過的目標中執行。
+
+從沒有 `queued` 的版本升級時，原本處於 `initial` 且未被認領的 card 都會留在那裡，agent 也就不再認領它們：
+請將要交給 agent 處理的 card 排入佇列。在 `initial` 時已被 agent 持有的 card 會移到 `queued`，
+已在 `planning` 或之後狀態的 card 照常進行。
 
 ## 主要流程之外
 
@@ -44,18 +74,20 @@
 
 ## 狀態轉換
 
-| 從                       | 到           | 時機                                                        |
-| ------------------------ | ------------ | ----------------------------------------------------------- |
-| `initial`                | `planning`   | 持有者開始規劃做法。                                        |
-| `planning`               | `processing` | 持有者已決定做法。                                          |
-| `processing`             | `verifying`  | 持有者已完成建置。                                          |
-| `verifying`              | `processing` | 驗證失敗，持有者回頭修正成果。                              |
-| `verifying`，已通過      | `merged`     | Merge 檢查找到帶有 card 鍵值的 commit。                     |
-| `initial`                | `blocked`    | 儲存庫要求必須有 acceptance criteria，但這張 card 沒有。    |
-| `initial` 到 `verifying` | `blocked`    | 持有者無法獨力繼續，依循儲存庫規則。                        |
-| `verifying`              | `blocked`    | card 已通過驗證，但最後一次 merge 檢查仍找不到 commit。     |
-| `blocked`                | 任何狀態     | 人類解決問題、移動 card 並留下 comment；不能移到 `merged`。 |
-| `merged` 以外的任何狀態  | `closed`     | 人類或持有者結束它，並以 comment 說明原因。                 |
+| 從                      | 到           | 時機                                                          |
+| ----------------------- | ------------ | ------------------------------------------------------------- |
+| `initial`               | `queued`     | 人類或 agent 將這張 card，或它上層的 epic 或 story 排入佇列。 |
+| `queued`                | `initial`    | 沒有人持有時，人類或 agent 將它移出佇列。                     |
+| `queued`                | `planning`   | 持有者開始規劃做法。                                          |
+| `planning`              | `processing` | 持有者已決定做法。                                            |
+| `processing`            | `verifying`  | 持有者已完成建置。                                            |
+| `verifying`             | `processing` | 驗證失敗，持有者回頭修正成果。                                |
+| `verifying`，已通過     | `merged`     | Merge 檢查找到帶有 card 鍵值的 commit。                       |
+| `queued`                | `blocked`    | 儲存庫要求必須有 acceptance criteria，但這張 card 沒有。      |
+| `queued` 到 `verifying` | `blocked`    | 持有者無法獨力繼續，依循儲存庫規則。                          |
+| `verifying`             | `blocked`    | card 已通過驗證，但最後一次 merge 檢查仍找不到 commit。       |
+| `blocked`               | 任何狀態     | 人類解決問題、移動 card 並留下 comment；不能移到 `merged`。   |
+| `merged` 以外的任何狀態 | `closed`     | 人類或持有者結束它，並以 comment 說明原因。                   |
 
 缺少必要 acceptance criteria 的 card，會由第一個認領它的 agent 在任何工作開始之前設為 blocked。
 
@@ -69,22 +101,24 @@ card 不再需要時，人類隨時都能從 `merged` 以外的任何狀態關�
 Agent **認領**一張 card 來持有它。認領不會改變 card 的狀態：card 留在原本的狀態，
 並顯示一個標籤：「由 `<agent>` 於 `<time>` 認領」。標籤上的 agent 就是這張 card 的**持有者**。
 
-| 狀態                                             | 認領                                         |
-| ------------------------------------------------ | -------------------------------------------- |
-| `initial`、`planning`、`processing`、`verifying` | 沒有人持有時，任何 agent 都能認領這張 card。 |
-| `blocked`、`merged`、`closed`                    | card 不帶有認領。                            |
+| 狀態                                            | 認領                                         |
+| ----------------------------------------------- | -------------------------------------------- |
+| `queued`、`planning`、`processing`、`verifying` | 沒有人持有時，任何 agent 都能認領這張 card。 |
+| `initial`                                       | agent 不會認領它：請先將它排入佇列。         |
+| `blocked`、`merged`、`closed`                   | card 不帶有認領。                            |
 
 只有 task 與 bug 會被認領。Epic 或 story 從不被認領或持有：除非人類關閉了它，
 它的狀態會在每次讀取時由子 card 推導而來（見 [Card](cards.zh-TW.md#epic-與-story-的狀態)）。
 
 一張 card 只有一個持有者。只有持有者能將 card 移到另一個狀態，並在上面留下工作 comment，
-因此將 card 從 `initial` 移到 `planning` 的，是開始規劃做法的持有者。有三種移動不需要持有者：
+因此將 card 從 `queued` 移到 `planning` 的，是開始規劃做法的持有者。有四種移動不需要持有者：
 
-| 移動                                                                    | 由誰進行   |
-| ----------------------------------------------------------------------- | ---------- |
-| 隨時關閉 card                                                           | 人類       |
-| 將 card 移出 `blocked`                                                  | 人類       |
-| 將 card 標記為 `merged`，或在已通過的 card 始終沒有落地時設為 `blocked` | merge 檢查 |
+| 移動                                                                    | 由誰進行     |
+| ----------------------------------------------------------------------- | ------------ |
+| 將沒有人持有的 card 排入或移出佇列                                      | 人類或 agent |
+| 隨時關閉 card                                                           | 人類         |
+| 將 card 移出 `blocked`                                                  | 人類         |
+| 將 card 標記為 `merged`，或在已通過的 card 始終沒有落地時設為 `blocked` | merge 檢查   |
 
 將 card 移到 `blocked`，以及到達 `merged` 或 `closed`，都會清除認領。
 
@@ -126,7 +160,7 @@ card 就變成 `merged`。
   只有在那之後才進入的 commit 會算在這張 card 上，同一張 card 先前的 pull request 不算。
   請先把 card 移到 `verifying` 再 merge；在那之前就 merge 的 pull request 會被錯過，card 最後會變成 `blocked`。
 - **任何 merge 方式都可以。** 直接 push、merge pull request 或 squash 都算數，只要預設分支上的 commit 帶有鍵值即可。
-- **只檢查已通過的 card。** 處於 `initial`、`planning`、`processing`，或在 `verifying` 但尚未通過的 card，
+- **只檢查已通過的 card。** 處於 `initial`、`queued`、`planning`、`processing`，或在 `verifying` 但尚未通過的 card，
   即使 commit 已經進入預設分支，也不會被標記為 `merged`。已關閉（`closed`）的 card 不會再被處理，
   `blocked` 的 card 則等待人類。
 
@@ -155,7 +189,7 @@ Merge 檢查所做的變更會以系統 actor `merge-check` 寫入活動紀錄�
 `blocked` 是 agent 唯一能進入、卻永遠無法自行離開的狀態。只有人類能讓 card 離開它：
 人類將 card 移到 `merged` 以外的任何狀態，並留下 comment。
 
-持有 card 的 agent 可以從 `initial`、`planning`、`processing` 或 `verifying` 將它移到 `blocked`；
+持有 card 的 agent 可以從 `queued`、`planning`、`processing` 或 `verifying` 將它移到 `blocked`；
 已通過的 card 始終沒有落地時，merge 檢查也會將它移到 `blocked`。兩種情況都會清除認領。
 Card 會在下列情況變成 blocked：
 

@@ -42,16 +42,20 @@ tool an agent can call.
 | **File a card**         | Writes a new card with its subject, type, summary and acceptance criteria.                 |
 | **File a tree**         | Breaks an idea into an epic with its stories and tasks, filed as nested cards.             |
 | **List and find**       | Reads the backlog in priority order, filtered by type, by parent or by text.               |
+| **Queue a card**        | Moves a task or bug, or every one beneath an epic or story, from `initial` to `queued`.    |
 | **Pick a card**         | Puts a pick label on the card, making the agent its holder. The status stays as it is.     |
 | **Move a card**         | As the holder, moves the card to its next status, always with a comment.                   |
 | **Block a card**        | Hands the card to a human, with a note saying what it needs.                               |
 | **Close a card**        | As the holder, ends a card that is no longer needed, with a comment saying why.            |
 | **Set up a repository** | Registers the repository by its git URL and writes the server's hash into `.cardout.yaml`. |
 
-An agent can pick any card in `initial`, `planning`, `processing` or `verifying` that nobody holds, including a
-card another agent left partway through. `blocked` is the only status that needs a human: an agent can enter it
-but never leave it. Several agents may work at once, each on its own card (see [Parallel
-sub-agents](#parallel-sub-agents)); the pick keeps every card to one holder.
+An agent can pick any card in `queued`, `planning`, `processing` or `verifying` that nobody holds, including a
+card another agent left partway through. It never picks a card in `initial`: a card is worked only once a human on
+the board, or an agent asked to, has queued it (see [Lifecycle](lifecycle.md#queueing-a-card)).
+
+`blocked` is the only status that needs a human: an agent can enter it but never leave it. Several agents may work
+at once, each on its own card (see [Parallel sub-agents](#parallel-sub-agents)); the pick keeps every card to one
+holder.
 
 A card lacking acceptance criteria, when the [repository rules](repo-rules.md) require them, is blocked by the agent
 that picks it, before any move. Marking cards `merged` is not an agent action: the server's merge check does it (see
@@ -67,7 +71,8 @@ into cards:
    a larger one.
 3. **File.** The agent files every card with a summary and acceptance criteria, nested under the right parent.
 
-The new cards appear on the board right away, where humans can read them, edit them and change their order.
+The new cards appear on the board right away, in `initial`, where humans can read them, edit them and change their
+order. Queue them on the board, or ask the agent to work them, when they are ready.
 
 ## Working a card
 
@@ -76,7 +81,7 @@ When an agent works a card, it follows the same path every time:
 1. **Pick** the card. The card keeps its status and shows a label naming the agent as its holder. When the
    repository requires acceptance criteria and the card has none, the agent moves it to `blocked` here, before
    any other move.
-2. **Plan**: move the card to `planning`, shape the approach and comment it on the card, then move to
+2. **Plan**: move the card from `queued` to `planning`, shape the approach and comment it on the card, then move to
    `processing`.
 3. **Build** the work on the card's branch, recording the branch, and later the pull request, on the card, then
    move to `verifying`.
@@ -84,8 +89,10 @@ When an agent works a card, it follows the same path every time:
    `processing`; on a pass the agent comments that the card passed, and the card stays in `verifying` until it
    lands.
 5. **Land** the work with a commit carrying the card's key, merged after the card reached `verifying`, so the
-   server's merge check can mark the card `merged`. A passed card that does not land within the repository's merge
-   checks moves to `blocked`.
+   server's merge check can mark the card `merged`. By default the agent leaves the pull request for review; with
+   `agents.auto_merge: true` it merges the pull request itself once the card passes on a branch based on the default
+   branch (see [Repository rules](repo-rules.md#auto-merge)). A passed card that does not land
+   within the repository's merge checks moves to `blocked`.
 
 Every move comes with a comment, so the card itself tells the story of the work. Each move and each comment also
 renews the card's [handle time](lifecycle.md#handle-time), so an agent that keeps working keeps the card. During long
@@ -96,7 +103,7 @@ may be one another agent left behind. The agent reads the comments on it and car
 
 | The picked card is in       | The agent                                                           |
 | --------------------------- | ------------------------------------------------------------------- |
-| `initial`                   | Starts at step 2.                                                   |
+| `queued`                    | Starts at step 2.                                                   |
 | `planning`                  | Carries on shaping the approach from the comments left on the card. |
 | `processing`                | Carries on building from the comments left on the card.             |
 | `verifying`, not yet passed | Verifies the work.                                                  |
@@ -113,18 +120,32 @@ at any time, even one an agent holds; the agent then stops working it and moves 
 
 Hand the agent a goal and it works every matching card to its end. The goal decides the cards:
 
-| Goal                           | The agent works                                                       |
-| ------------------------------ | --------------------------------------------------------------------- |
-| A task or bug                  | That one card.                                                        |
-| A story                        | Every task and bug beneath the story, in priority order.              |
-| An epic                        | Every story beneath the epic, and every card beneath those stories.   |
-| A type, such as "fix all bugs" | Every card of that type in the backlog.                               |
-| A topic, such as "the cache"   | Every card whose subject or summary contains the text, ignoring case. |
-| Nothing                        | The backlog's tasks and bugs.                                         |
+| Goal                            | The agent works                                                       |
+| ------------------------------- | --------------------------------------------------------------------- |
+| A task or bug                   | That one card.                                                        |
+| A story                         | Every task and bug beneath the story, in priority order.              |
+| An epic                         | Every story beneath the epic, and every card beneath those stories.   |
+| A type, such as "fix all bugs"  | Every card of that type in the backlog.                               |
+| A topic, such as "the cache"    | Every card whose subject or summary contains the text, ignoring case. |
+| Nothing                         | The backlog's tasks and bugs.                                         |
+| `auto`, such as `/cardout auto` | Every task and bug a human queued, as it comes (see below).           |
 
 Only open cards count: `blocked`, `merged`, `closed` and already picked cards are left out, and the agent never adds
 a card by guessing. It lists the matched cards with their count and asks you to confirm once; cards you remove are
-not worked. After that it runs every card to its end without asking again, and reports one outcome line per card.
+not worked. Your confirmation is the approval: the agent queues the confirmed cards still in `initial`, then runs
+every card to its end without asking again, and reports one outcome line per card, naming who queued it.
+
+### Auto mode
+
+`auto` works the queue instead of a goal. It takes every task and bug in `queued` through `verifying` that nobody
+holds and that a human queued last, and asks for no confirmation: a card a human queued is already approved. A card
+an agent queued, or one with no queue event at all, is left out of `auto`; it runs only on a goal you confirm. The
+run starts by printing the rules in force, `agents.auto_merge` (false by default) and `agents.parallel`.
+
+The run keeps going as long as there is work. Each time a sub-agent finishes, it asks the server again and picks up
+cards queued since it started. When nothing is left to start, it waits on the server (`card_wait` in
+[MCP](mcp.md#reading-cards)) until a human queues more. It stops on its own after 20 started cards, after two failures
+in a row, or after 3 hours: running sub-agents finish, the agent reports, and you start `auto` again to go on.
 
 The agent follows the order humans gave the cards, so changing the order on the board changes what it does next.
 
@@ -178,13 +199,15 @@ by side.
 
 Each sub-agent reports one outcome: `passed`, `landed`, `blocked`, `closed`, `skipped` or `failed`.
 
-| Outcome                        | What follows                                                                |
-| ------------------------------ | --------------------------------------------------------------------------- |
-| `landed`, `passed`             | The next card of the group may start.                                       |
-| `blocked`, `closed`, `skipped` | The rest of the group is not started.                                       |
-| `failed`                       | The coordinator releases the card and the rest of the group is not started. |
+| Outcome                        | What follows                                                               |
+| ------------------------------ | -------------------------------------------------------------------------- |
+| `landed`, `passed`             | The next card of the group may start.                                      |
+| `blocked`, `closed`, `skipped` | The rest of the group is not started.                                      |
+| `failed`                       | The coordinator blocks the card, and the rest of the group is not started. |
 
-A failed card is not retried in the same run. Two failures in a row stop the run: no new card starts, running
+`passed` means the pull request waits: on an unlanded base, on a review, or because `agents.auto_merge` is off. A
+failed card is blocked, not released, so a restarted run never picks it again until a human unblocks it. A failed
+card is not retried in the same run. Two failures in a row stop the run: no new card starts, running
 sub-agents finish, and the agent reports, so a broken default branch or verify command does not burn through the
 list.
 

@@ -458,22 +458,32 @@ Run one version of CardOut per database. A server whose built-in table version d
 reports not ready (see [Probes](#probes)), so a rolling upgrade across table versions is not supported: stop the
 old servers, then start the new ones.
 
+To upgrade to table version 6, stop the old server first. The new server upgrades the tables when it starts: on
+SQLite it rebuilds the cards table while it holds the write lock, and on PostgreSQL it swaps the status constraint,
+which locks the `cards` table briefly. Version 6 adds the `queued` status and moves every card an agent held while
+`initial` to `queued`.
+
 To roll back to an older release, move the database back to its table version first, because the older binary
-reports not ready on a newer one. Stop the server, run the [goose](https://github.com/pressly/goose) CLI against
-the migrations of your storage, then start the old binary. Version 5 adds the owner email of service-mode sessions;
-to roll back to a release from before it, go down to 4:
+reports not ready on a newer one. Stop the server, run `cardout migrate down-to <version>` with the same
+`CARDOUT_DB_DRIVER` and `CARDOUT_DB_DSN` the server uses, then start the old binary. `cardout serve` still upgrades
+the tables on start, so starting the newer binary again moves them back up. A release from before the `queued`
+status has table version 5; going down to it moves every `queued` card back to `initial`:
 
 ```sh
-goose -dir internal/store/migrations/sqlite sqlite3 cardout.db down-to 4
-goose -dir internal/store/migrations/postgres postgres "$CARDOUT_DB_DSN" down-to 4
+bin/cardout migrate down-to 5
 ```
 
-Going down to 4 drops only that column. A release from before [GitHub sign-in](#github-sign-in) has table
-version 3:
+Version 5 adds the owner email of service-mode sessions; to roll back to a release from before it, go down to 4,
+which drops only that column:
 
 ```sh
-goose -dir internal/store/migrations/sqlite sqlite3 cardout.db down-to 3
-goose -dir internal/store/migrations/postgres postgres "$CARDOUT_DB_DSN" down-to 3
+bin/cardout migrate down-to 4
+```
+
+A release from before [GitHub sign-in](#github-sign-in) has table version 3:
+
+```sh
+bin/cardout migrate down-to 3
 ```
 
 Going down to 3 drops the GitHub accounts, the sessions and the link from imported repositories to the account, so
@@ -527,6 +537,7 @@ In [service mode](#service-mode) it answers any client that sends the bearer tok
 | `cardout_http_requests_total`           | Requests served, by `method`, `route` (route template) and `code`.      |
 | `cardout_http_request_duration_seconds` | Latency by `method` and `route`; excludes event streams and `GET /mcp`. |
 | `cardout_sse_streams`                   | Open event streams.                                                     |
+| `cardout_mcp_waiters`                   | MCP `card_wait` calls in progress.                                      |
 | `cardout_merge_checks_total`            | Repo reads and merge checks by `result`: `ok`, `unreadable`, `error`.   |
 | `cardout_draining`                      | `1` once the server has begun [stopping](#stopping), else `0`.          |
 

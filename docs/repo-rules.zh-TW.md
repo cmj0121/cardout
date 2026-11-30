@@ -56,6 +56,7 @@
 | **Merge 檢查上限**           | 已通過的 card 最多能有幾次 merge 檢查，之後就設為 `blocked`，例如 5 次。     |
 | **搜尋引擎可見度**           | 搜尋引擎是否可以索引這個儲存庫的公開入口頁面。預設為私有。                   |
 | **平行 agent**               | 最多能有幾個 sub-agent 同時處理 card，例如 3 個。一次執行可以用得更少。      |
+| **自動 merge**               | card 通過驗證後，agent 是自行 merge 它的 pull request，還是留著等人。        |
 
 儲存庫 hash 由伺服器在儲存庫註冊時產生，永不變更。缺少必要 acceptance criteria 的 card 會在開始工作前就被設為 `blocked`。
 處理期限到期時，card 保持原本的狀態，任何 agent 都能再次認領它。
@@ -88,6 +89,7 @@ seo:
   visibility: private
 agents:
   parallel: 3
+  auto_merge: false
 ```
 
 | 鍵                      | 預設值    | 可接受的值                                          |
@@ -105,6 +107,7 @@ agents:
 | `merge_check.limit`     | `5`       | merge 檢查次數，1..100。                            |
 | `seo.visibility`        | `private` | `public` 或 `private`。                             |
 | `agents.parallel`       | `3`       | 同時處理 card 的 sub-agent 數量，1..8。             |
+| `agents.auto_merge`     | `false`   | `true` 或 `false`。                                 |
 
 交付 card 的 commit 帶有 trailer `<trailer>: <key>`，例如 `Cardout: CO-3F9A1B2C-42`。時間長度寫成 `45m` 或
 `1h30m` 這樣的形式。
@@ -115,6 +118,20 @@ agents:
 
 伺服器以嚴格方式讀取這個檔案（最多 64 KiB）：未知的鍵或超出範圍的值都會以 `invalid` 拒絕，
 生效中的規則維持不變。沒有 `.cardout.yaml` 的儲存庫使用預設值。新的處理期限會立即生效，已被認領的 card 也一樣。
+
+## 自動 merge
+
+`agents.auto_merge: false`（預設值）時，agent 會讓通過的 pull request 保持開啟，交由人類審查並 merge。
+開啟它，就能讓 agent 自行讓成果落地：
+
+```yaml
+agents:
+  auto_merge: true
+```
+
+之後 card 在以預設分支為基底的分支上通過驗證時，agent 會自行 merge 它的 pull request，merge 檢查再將 card 標記為
+`merged`。疊在另一張 card 尚未落地的分支上的 card，仍會等它的基底先落地。沒有這個鍵的儲存庫維持預設值，
+因此在你主動開啟之前，升級不會改變任何事。
 
 ## 搜尋引擎
 

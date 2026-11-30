@@ -38,19 +38,23 @@ Agent 會把 skill 檔案下載到 `~/.claude/skills/cardout/`，若只用於單
 
 ## Agent 能做的事
 
-| 動作             | 結果                                                                  |
-| ---------------- | --------------------------------------------------------------------- |
-| **建立 card**    | 寫出一張新 card，包含 subject、type、summary 與 acceptance criteria。 |
-| **建立 card 樹** | 把想法拆解成 epic 與底下的 story 和 task，建立為巢狀 card。           |
-| **列出與尋找**   | 依優先順序讀取待辦清單，可依類型、上層 card 或文字篩選。              |
-| **認領 card**    | 在 card 上加上認領標籤，讓 agent 成為它的持有者。狀態維持不變。       |
-| **移動 card**    | 以持有者身分將 card 移到下一個狀態，並且一定附上 comment。            |
-| **Block card**   | 把 card 交給人類，並留下備註說明需要什麼。                            |
-| **關閉 card**    | 以持有者身分結束一張不再需要的 card，並以 comment 說明原因。          |
-| **設定儲存庫**   | 以 git URL 註冊儲存庫，並把伺服器的 hash 寫入 `.cardout.yaml`。       |
+| 動作             | 結果                                                                            |
+| ---------------- | ------------------------------------------------------------------------------- |
+| **建立 card**    | 寫出一張新 card，包含 subject、type、summary 與 acceptance criteria。           |
+| **建立 card 樹** | 把想法拆解成 epic 與底下的 story 和 task，建立為巢狀 card。                     |
+| **列出與尋找**   | 依優先順序讀取待辦清單，可依類型、上層 card 或文字篩選。                        |
+| **排入佇列**     | 將一個 task 或 bug，或 epic 或 story 底下的每一個，從 `initial` 移到 `queued`。 |
+| **認領 card**    | 在 card 上加上認領標籤，讓 agent 成為它的持有者。狀態維持不變。                 |
+| **移動 card**    | 以持有者身分將 card 移到下一個狀態，並且一定附上 comment。                      |
+| **Block card**   | 把 card 交給人類，並留下備註說明需要什麼。                                      |
+| **關閉 card**    | 以持有者身分結束一張不再需要的 card，並以 comment 說明原因。                    |
+| **設定儲存庫**   | 以 git URL 註冊儲存庫，並把伺服器的 hash 寫入 `.cardout.yaml`。                 |
 
-Agent 可以認領任何處於 `initial`、`planning`、`processing` 或 `verifying` 且沒有人持有的 card，
-包括另一個 agent 做到一半留下的 card。`blocked` 是唯一需要人類的狀態：agent 能進入，卻無法自行離開。
+Agent 可以認領任何處於 `queued`、`planning`、`processing` 或 `verifying` 且沒有人持有的 card，
+包括另一個 agent 做到一半留下的 card。它從不認領 `initial` 的 card：card 要由看板上的人類，或受託的 agent 排入佇列之後
+才會被處理（見[生命週期](lifecycle.zh-TW.md#將-card-排入佇列)）。
+
+`blocked` 是唯一需要人類的狀態：agent 能進入，卻無法自行離開。
 多個 agent 可以同時工作，各自處理自己的 card（見[平行 sub-agent](#平行-sub-agent)）；認領讓每張 card 只有一個持有者。
 
 當[儲存庫規則](repo-rules.zh-TW.md)要求 acceptance criteria 時，缺少它的 card 由認領它的 agent
@@ -65,7 +69,8 @@ Agent 可以認領任何處於 `initial`、`planning`、`processing` 或 `verify
 2. **拆解。** Agent 拆解目標：小改動就是一張 card，較大的目標則是一個 epic 與底下的 story 和 task。
 3. **建立。** Agent 為每張 card 寫好 summary 與 acceptance criteria，並掛在正確的上層 card 之下。
 
-新的 card 會立刻出現在看板上，人類可以閱讀、編輯並調整順序。
+新的 card 會立刻出現在看板上的 `initial`，人類可以閱讀、編輯並調整順序。
+準備好之後，在看板上將它們排入佇列，或請 agent 處理它們。
 
 ## 處理一張 card
 
@@ -74,12 +79,14 @@ Agent 處理 card 時，每次都走同一條路：
 1. **認領** card。Card 維持原本的狀態，並顯示一個標籤，標明這個 agent 是它的持有者。
    如果儲存庫要求必須有 acceptance criteria，但這張 card 沒有，agent 會在這裡、
    任何其他移動之前，將它移到 `blocked`。
-2. **規劃**：將 card 移到 `planning`，規劃做法並以 comment 寫在 card 上，然後進入 `processing`。
+2. **規劃**：將 card 從 `queued` 移到 `planning`，規劃做法並以 comment 寫在 card 上，然後進入 `processing`。
 3. **建置** card 分支上的成果，並把分支（之後還有 pull request）記錄在 card 上，然後進入 `verifying`。
 4. **驗證**成果是否符合 acceptance criteria 與儲存庫規則。失敗就回到 `processing`；
    通過時 agent 會留下 comment 說明 card 已通過，card 則停留在 `verifying`，直到成果進入預設分支。
 5. **落地**：以帶有 card 鍵值的 commit 提交成果，並在 card 進入 `verifying` 之後才 merge，
-   讓伺服器的 merge 檢查將 card 標記為 `merged`。
+   讓伺服器的 merge 檢查將 card 標記為 `merged`。預設情況下，agent 會留下 pull request 等待審查；設定
+   `agents.auto_merge: true` 時，card 在以預設分支為基底的分支上通過後，agent 會自行 merge pull request
+   （見[儲存庫規則](repo-rules.zh-TW.md#自動-merge)）。
    已通過驗證、卻沒有在儲存庫的 merge 檢查次數內進入預設分支的 card 會移到 `blocked`。
 
 每一次移動都附上 comment，讓 card 本身就能說明整件工作的經過。每一次移動與每一則 comment 也會更新 card 的
@@ -91,7 +98,7 @@ Agent 會閱讀 card 上的 comment，並從那裡接續：
 
 | 認領的 card 處於      | Agent                                     |
 | --------------------- | ----------------------------------------- |
-| `initial`             | 從第 2 步開始。                           |
+| `queued`              | 從第 2 步開始。                           |
 | `planning`            | 依據留在 card 上的 comment 接續規劃做法。 |
 | `processing`          | 依據留在 card 上的 comment 接續建置。     |
 | `verifying`，尚未通過 | 驗證成果。                                |
@@ -115,10 +122,23 @@ Agent 也可以將自己持有的 card 移到 `closed` 來結束它，並以 com
 | 一種類型，例如「修正所有 bug」 | 待辦清單中該類型的每一張 card。                           |
 | 一個主題，例如「cache」        | subject 或 summary 含有該文字的每一張 card，不分大小寫。  |
 | 沒有指定                       | 待辦清單中的 task 與 bug。                                |
+| `auto`，例如 `/cardout auto`   | 每一個由人類排入佇列的 task 與 bug，隨到隨做（見下文）。  |
 
 只有未結束的 card 會被納入：`blocked`、`merged`、`closed` 與已被認領的 card 都會排除，agent 也絕不靠猜測加入 card。
-它會列出符合的 card 與數量，請你確認一次；你移除的 card 不會被處理。之後它會把每張 card 處理到底、不再詢問，
-並在最後為每張 card 回報一行結果。
+它會列出符合的 card 與數量，請你確認一次；你移除的 card 不會被處理。你的確認就是核准：agent 會將確認過、仍在 `initial`
+的 card 排入佇列，然後把每張 card 處理到底、不再詢問，並在最後為每張 card 回報一行結果，註明是誰將它排入佇列。
+
+### Auto 模式
+
+`auto` 處理的是佇列，而不是某個目標。它會接手每一個處於 `queued` 到 `verifying`、沒有人持有、且最後由人類排入佇列的
+task 與 bug，而且不要求確認：人類排入佇列的 card 就已經核准了。由 agent 排入佇列，或完全沒有 queue 事件的 card
+不會進入 `auto`；它只會在你確認過的目標中執行。這次執行一開始會印出生效中的規則 `agents.auto_merge`（預設 false）
+與 `agents.parallel`。
+
+只要還有工作，這次執行就會持續下去。每當一個 sub-agent 結束，它就再次詢問伺服器，接手開始之後才排入佇列的 card。
+沒有 card 可以開始時，它會在伺服器上等待（[MCP](mcp.zh-TW.md#讀取-card) 中的 `card_wait`），直到人類排入更多工作。
+它會在開始 20 張 card、連續兩次失敗或執行 3 小時後自行停止：執行中的 sub-agent 會做完，agent 隨即回報，
+你再次啟動 `auto` 即可繼續。
 
 Agent 依照人類排定的順序處理 card，因此在看板上調整順序，就會改變 agent 下一步要做什麼。
 
@@ -169,12 +189,14 @@ Agent (coordinator)
 
 每個 sub-agent 回報一個結果：`passed`、`landed`、`blocked`、`closed`、`skipped` 或 `failed`。
 
-| 結果                           | 接下來                                                  |
-| ------------------------------ | ------------------------------------------------------- |
-| `landed`、`passed`             | 群組的下一張 card 可以開始。                            |
-| `blocked`、`closed`、`skipped` | 群組中其餘的 card 不再開始。                            |
-| `failed`                       | Coordinator 釋放這張 card，群組中其餘的 card 不再開始。 |
+| 結果                           | 接下來                                                             |
+| ------------------------------ | ------------------------------------------------------------------ |
+| `landed`、`passed`             | 群組的下一張 card 可以開始。                                       |
+| `blocked`、`closed`、`skipped` | 群組中其餘的 card 不再開始。                                       |
+| `failed`                       | Coordinator 將這張 card 設為 blocked，群組中其餘的 card 不再開始。 |
 
+`passed` 表示 pull request 還在等待：等尚未落地的基底、等審查，或因為 `agents.auto_merge` 已關閉。
+失敗的 card 會被設為 blocked 而不是釋放，因此在人類解除 block 之前，重新啟動的執行也不會再認領它。
 失敗的 card 不會在同一次執行中重試。連續兩次失敗會停止整次執行：不再開始新的 card，執行中的 sub-agent 會做完，
 agent 隨即回報，避免壞掉的預設分支或驗證指令把整份清單耗盡。
 

@@ -425,20 +425,29 @@ CARDOUT_DB_DSN=postgres://cardout:change-me@localhost:5432/cardout?sslmode=disab
 每個資料庫只執行一個版本的 CardOut。內建資料表版本與資料庫不同的伺服器會回報未就緒（見 [Probe](#probe)），
 因此不支援跨資料表版本的 rolling upgrade：請先停止舊的伺服器，再啟動新的伺服器。
 
+要升級到資料表版本 6，請先停止舊的伺服器。新的伺服器會在啟動時升級資料表：在 SQLite 上，它會在持有寫入 lock 的
+期間重建 cards 資料表；在 PostgreSQL 上，它會替換狀態的 constraint，短暫鎖住 `cards` 資料表。版本 6 加入 `queued`
+狀態，並將每一張在 `initial` 時已被 agent 持有的 card 移到 `queued`。
+
 要退回較舊的版本，須先把資料庫降回它的資料表版本，因為舊的執行檔在較新的版本上會回報未就緒。
-請停止伺服器，以 [goose](https://github.com/pressly/goose) CLI 對你所用儲存方式的 migration 執行降版，再啟動舊的執行檔。
-版本 5 為 service 模式的 session 加上擁有者 email；要退回它之前的版本，請降到 4：
+請停止伺服器，以與伺服器相同的 `CARDOUT_DB_DRIVER` 與 `CARDOUT_DB_DSN` 執行 `cardout migrate down-to <version>`，
+再啟動舊的執行檔。`cardout serve` 仍會在啟動時升級資料表，因此再次啟動新的執行檔就會把它升回來。
+`queued` 狀態之前的版本，資料表版本為 5；降到 5 會將每一張 `queued` 的 card 移回 `initial`：
 
 ```sh
-goose -dir internal/store/migrations/sqlite sqlite3 cardout.db down-to 4
-goose -dir internal/store/migrations/postgres postgres "$CARDOUT_DB_DSN" down-to 4
+bin/cardout migrate down-to 5
 ```
 
-降到 4 只會刪除該欄位。[GitHub 登入](#github-登入)之前的版本，資料表版本為 3：
+版本 5 為 service 模式的 session 加上擁有者 email；要退回它之前的版本，請降到 4，這只會刪除該欄位：
 
 ```sh
-goose -dir internal/store/migrations/sqlite sqlite3 cardout.db down-to 3
-goose -dir internal/store/migrations/postgres postgres "$CARDOUT_DB_DSN" down-to 3
+bin/cardout migrate down-to 4
+```
+
+[GitHub 登入](#github-登入)之前的版本，資料表版本為 3：
+
+```sh
+bin/cardout migrate down-to 3
 ```
 
 降到 3 會刪除 GitHub 帳號、session，以及匯入的儲存庫與帳號之間的連結，因此由 GitHub 匯入的儲存庫會失去 token。
@@ -489,6 +498,7 @@ loopback 用戶端；其他電腦會得到 `404`，公開模式下也是如此�
 | `cardout_http_requests_total`           | 已服務的請求，依 `method`、`route`（route template）與 `code` 分類。 |
 | `cardout_http_request_duration_seconds` | 依 `method` 與 `route` 的延遲；不含事件串流與 `GET /mcp`。           |
 | `cardout_sse_streams`                   | 開啟中的事件串流。                                                   |
+| `cardout_mcp_waiters`                   | 進行中的 MCP `card_wait` 呼叫。                                      |
 | `cardout_merge_checks_total`            | 儲存庫讀取與 merge check，依 `result`：`ok`、`unreadable`、`error`。 |
 | `cardout_draining`                      | 伺服器開始[停止](#停止)後為 `1`，否則為 `0`。                        |
 

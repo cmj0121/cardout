@@ -57,6 +57,7 @@ branch is not in force yet.
 | **Merge check limit**    | How many merge checks a passed card gets before it is `blocked`, such as 5.               |
 | **Search visibility**    | Whether search engines may index the repository's public entry page. Private by default.  |
 | **Parallel agents**      | How many sub-agents may work cards at the same time, such as 3. A run may use fewer.      |
+| **Auto merge**           | Whether the agent merges a card's pull request itself once it passes, or leaves it.       |
 
 The server generates the repository hash when the repository is registered, and it never changes. A card that
 lacks required acceptance criteria is blocked before any work starts. When the handle time runs out, the card keeps
@@ -90,6 +91,7 @@ seo:
   visibility: private
 agents:
   parallel: 3
+  auto_merge: false
 ```
 
 | Key                     | Default   | Accepted values                                                          |
@@ -107,6 +109,7 @@ agents:
 | `merge_check.limit`     | `5`       | 1..100 merge checks.                                                     |
 | `seo.visibility`        | `private` | `public` or `private`.                                                   |
 | `agents.parallel`       | `3`       | 1..8 sub-agents working cards at the same time.                          |
+| `agents.auto_merge`     | `false`   | `true` or `false`.                                                       |
 
 A commit delivering a card carries the trailer `<trailer>: <key>`, such as `Cardout: CO-3F9A1B2C-42`. Durations are
 written like `45m` or `1h30m`.
@@ -119,6 +122,21 @@ branch. Cards use the server's hash either way.
 The server reads the file strictly, at most 64 KiB: an unknown key or a value out of bounds is rejected as `invalid`,
 and the rules in force stay as they were. A repository with no `.cardout.yaml` uses the defaults. A new handle time
 applies at once, to cards already picked too.
+
+## Auto merge
+
+With `agents.auto_merge: false`, the default, the agent leaves a passed pull request open for a human to review
+and merge. Turn it on to let agents land their own work:
+
+```yaml
+agents:
+  auto_merge: true
+```
+
+An agent whose card then passes verification on a branch based on the default branch merges the card's pull
+request itself, and the merge check marks the card `merged`. A card stacked on another card's unlanded branch still
+waits for its base to land first. A repository without the key keeps the default, so upgrading changes nothing
+until you opt in.
 
 ## Search engines
 
