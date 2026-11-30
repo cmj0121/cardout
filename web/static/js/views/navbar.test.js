@@ -47,6 +47,10 @@ class Node {
     this.children = [];
     this.append(...nodes);
   }
+  replaceChild(next, old) {
+    old.replaceWith(next);
+    return old;
+  }
   replaceWith(node) {
     const parent = this.parentNode;
     const at = parent.children.indexOf(this);
@@ -73,6 +77,14 @@ const walk = (node, out = []) => {
   if (node instanceof Node) {
     out.push(node);
     node.children.forEach((c) => walk(c, out));
+  }
+  return out;
+};
+// The navbar's own nodes, without the icons it redraws for the current view.
+const frame = (node, out = []) => {
+  if (node instanceof Node && node.tag !== "svg") {
+    out.push(node);
+    node.children.forEach((c) => frame(c, out));
   }
   return out;
 };
@@ -185,7 +197,7 @@ test("the navbar is the same on the board, Repo setup and the status pages", asy
   await show(VIEWS[0][0]);
   const first = {
     order: nav.el.children.map((n) => n.className),
-    nodes: walk(nav.el),
+    nodes: frame(nav.el),
     labels: labels(nav.el),
   };
   assert.deepEqual(first.order, [
@@ -211,7 +223,7 @@ test("the navbar is the same on the board, Repo setup and the status pages", asy
   for (const [hash, view] of VIEWS) {
     await show(hash);
     assert.deepEqual(current(nav), [view], hash);
-    const nodes = walk(nav.el);
+    const nodes = frame(nav.el);
     assert.equal(nodes.length, first.nodes.length, hash);
     nodes.forEach((n, i) => assert.equal(n, first.nodes[i], `${hash} #${i}`));
     assert.deepEqual(labels(nav.el), first.labels, hash);
@@ -379,4 +391,37 @@ test("foldActions folds only when a phone row would hold more than three", () =>
     [1, 2],
     [3, 4],
   ]);
+});
+
+const solid = (node) => /\bicon-solid\b/.test(node.children[0].attrs.class);
+
+test("the current view's icon is solid and the others are outline", async () => {
+  const { nav, show } = setup();
+  for (const [hash, view] of VIEWS) {
+    await show(hash);
+    const links = walk(nav.el).filter((n) => n.dataset.view);
+    assert.equal(links.length, NAV_VIEWS.length, hash);
+    for (const link of links) {
+      const mine = link.dataset.view === view;
+      assert.equal(solid(link), mine, `${hash} ${link.dataset.view}`);
+      assert.equal(link.attrs["aria-current"], mine ? "page" : undefined);
+    }
+  }
+  nav.stop();
+});
+
+test("More actions turns solid while it holds the current view", async () => {
+  const { nav, show, media } = setup({ repos: [REPOS[0]], phone: true });
+  await show("#/board?repo=3F9A1B2C");
+  const details = actionsOf(nav).children[0];
+  const more = () => details.children[0];
+  assert.equal(solid(more()), true, "Board is folded");
+  await show("#/repo/settings?repo=3F9A1B2C");
+  assert.equal(solid(more()), false, "Repo setup stays on the row");
+  await show("#/status/closed?repo=3F9A1B2C");
+  assert.equal(solid(more()), true, "Closed is folded");
+  media.matches = false;
+  media.fire();
+  assert.equal(solid(more()), false, "nothing is folded on a wide row");
+  nav.stop();
 });

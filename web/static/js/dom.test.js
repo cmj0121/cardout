@@ -11,6 +11,7 @@ import {
   loader,
   loadingIn,
   setBusy,
+  setIcon,
 } from "./dom.js";
 
 class FakeNode {
@@ -42,6 +43,10 @@ class FakeNode {
   }
   replaceChildren() {
     this.children = [];
+  }
+  replaceChild(next, old) {
+    this.children[this.children.indexOf(old)] = next;
+    return old;
   }
   get firstChild() {
     return this.children[0] ?? null;
@@ -235,6 +240,17 @@ test("solid icons get their own mask ids", () => {
     id(icon("check", { active: true })),
     id(icon("check", { active: true })),
   );
+});
+
+test("setIcon redraws only the leading icon, solid when active", () => {
+  const tip = h("span", { class: "icon-tip" }, "Board");
+  const host = h("a", {}, icon("columns"), tip);
+  setIcon(host, "columns", true);
+  assert.equal(host.children[0].attrs.class, "icon icon-columns icon-solid");
+  assert.equal(host.children[1], tip);
+  setIcon(host, "columns", false);
+  assert.equal(host.children[0].attrs.class, "icon icon-columns");
+  assert.equal(host.children.length, 2);
 });
 
 test("solid picked keeps its pulsing dot as a cut-out", () => {
