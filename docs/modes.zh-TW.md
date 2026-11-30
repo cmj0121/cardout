@@ -588,8 +588,10 @@ curl -H "Authorization: Bearer $CARDOUT_TOKEN" http://localhost:8080/api/v1/repo
 
 以 `make up` 啟動這個 stack。它會建置 `cardout:local`，在 host 的 `CARDOUT_HOST_PORT`（預設 8080）啟動 Caddy
 與一個 CardOut 顏色，並等到 `http://127.0.0.1:<host port>/readyz` 回 200 後才印出看板網址（`CARDOUT_PUBLIC_URL`，否則為
-`http://localhost:8080`）。`make down` 停止並移除容器。它不加 `-v`，因此 `cardout-data` 與 `pg-data-19` volume
-都保留，下一次 `make up` 時 board 仍在。
+`http://localhost:<host port>`）。`make down` 停止並移除容器。它不加 `-v`，因此 `cardout-data` 與 `pg-data-19`
+volume 都保留，下一次 `make up` 時 board 仍在。兩者都會移除 orphan 容器，例如舊版 `compose.yaml` 單一的 `cardout`
+service，否則它會一直占著 host 的 8080 port。Proxy 以 label 帶著 `Caddyfile` 的 checksum，因此 `Caddyfile` 改變後
+`make up` 會重建它，沒改變時則讓它繼續執行。
 
 ```sh
 make up

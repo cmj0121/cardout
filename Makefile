@@ -21,6 +21,7 @@ test:				# run test
 	go vet ./...
 	go test ./...
 	node --test web/static/js/
+	bash scripts/compose_test.sh
 
 test-pg:			# run the Go tests against PostgreSQL in CARDOUT_TEST_PG_DSN
 	@[ -n "$$CARDOUT_TEST_PG_DSN" ] || { echo "test-pg: set CARDOUT_TEST_PG_DSN, e.g. postgres://postgres@localhost:5432/cardout_test?sslmode=disable" >&2; exit 1; }

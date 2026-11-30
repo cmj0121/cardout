@@ -50,14 +50,6 @@ db_driver() {
 	printf '%s' "$driver"
 }
 
-public_url() {
-	local url
-	url=$(env_file_value CARDOUT_PUBLIC_URL)
-	if [ -z "$url" ]; then
-		url=http://localhost:8080
-	fi
-	printf '%s' "$url"
-}
 
 host_port() {
 	local port
@@ -68,12 +60,29 @@ host_port() {
 	printf '%s' "$port"
 }
 
+# public_url is where a browser on this host reaches CardOut: CARDOUT_PUBLIC_URL,
+# or localhost on the published host port.
+public_url() {
+	local url
+	url=$(env_file_value CARDOUT_PUBLIC_URL)
+	if [ -z "$url" ]; then
+		url=http://localhost:$(host_port)
+	fi
+	printf '%s' "$url"
+}
+
+# caddyfile_sum labels the proxy, so compose recreates it when the Caddyfile changes.
+# A bind-mounted file that changes is not a config change compose can see.
+caddyfile_sum() {
+	cksum <deploy/caddy/Caddyfile | cut -d' ' -f1
+}
+
 compose() {
 	local profiles=(--profile green)
 	if [ "$(db_driver)" = "postgres" ]; then
 		profiles+=(--profile pg)
 	fi
-	docker compose "${profiles[@]}" "$@"
+	CARDOUT_CADDYFILE_SUM=$(caddyfile_sum) docker compose "${profiles[@]}" "$@"
 }
 
 running_service() {
@@ -117,7 +126,8 @@ wait_url() {
 	local i=0
 	while [ "$i" -lt "$tries" ]; do
 		# Host is the port inside the container. Caddy forwards it, and the server allows it.
-		if curl -fsS --max-time 2 -o /dev/null -H "Host: 127.0.0.1:8080" "$url"; then
+		# -s without -S: a refused or reset connection while the proxy starts is expected.
+		if curl -fs --max-time 2 -o /dev/null -H "Host: 127.0.0.1:8080" "$url"; then
 			return 0
 		fi
 		i=$((i + 1))
@@ -171,7 +181,7 @@ switch_to() {
 	local old=$1 new=$2
 	local old_id
 	old_id=$(container_id "$old")
-	compose up -d --no-build proxy >/dev/null
+	compose up -d --no-build --remove-orphans proxy >/dev/null
 	# The service restart policy is no, so a color that exits is not started again.
 	compose up -d --no-build --no-deps --force-recreate "$new" >/dev/null
 	local id
@@ -198,7 +208,9 @@ fresh_blue() {
 	if [ "$(db_driver)" = "postgres" ]; then
 		services=(postgres proxy cardout-blue)
 	fi
-	compose up -d --no-build "${services[@]}"
+	# --remove-orphans drops the single cardout service of the old compose file, which
+	# would otherwise keep host port 8080 and stop the proxy from starting.
+	compose up -d --no-build --remove-orphans "${services[@]}"
 	if ! wait_url "http://127.0.0.1:$(host_port)/readyz" 120; then
 		echo "make up: CardOut did not become ready" >&2
 		exit 1
@@ -253,7 +265,7 @@ cmd_up() {
 }
 
 cmd_down() {
-	docker compose --profile green --profile pg down
+	docker compose --profile green --profile pg down --remove-orphans
 }
 
 cmd_export() {
