@@ -412,31 +412,72 @@ h1 {
   padding: 2rem 1rem;
 }
 
+/* Toasts are cards dealt onto the table's top-right corner, below the header
+   so its menu stays in reach; each new one joins the bottom of the stack. */
 .toasts {
   position: fixed;
-  bottom: 1rem;
-  left: 50%;
+  top: calc(4.25rem + env(safe-area-inset-top, 0px));
+  right: var(--gutter);
   z-index: 20;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
-  width: min(calc(100% - 2rem), 24rem);
-  transform: translateX(-50%);
+  gap: 0.6rem;
+  width: min(calc(100vw - 2 * var(--gutter)), 22rem);
+  pointer-events: none;
 }
 
 .toast {
-  margin: 0;
-  padding: 0.75rem 1rem;
-  border-radius: 0.4rem;
-  background: var(--ink);
-  color: var(--bg);
+  --tone: var(--card-back);
+  display: flex;
+  gap: 0.7rem;
+  align-items: flex-start;
+  padding: 0.7rem 0.55rem 0.7rem 0.95rem;
+  border-radius: var(--radius-card);
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow:
+    inset var(--stripe) 0 0 var(--tone),
+    0 0 0 1px color-mix(in srgb, var(--edge) 22%, transparent),
+    var(--lift-shadow);
+  pointer-events: auto;
+  animation: toast-in 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-.toast-notice {
-  display: flex;
-  gap: 0.75rem;
-  align-items: center;
-  justify-content: space-between;
+.toast-success {
+  --tone: var(--landed);
+}
+
+.toast-warning {
+  --tone: var(--queued);
+}
+
+.toast-error {
+  --tone: var(--alarm);
+}
+
+.toast[data-leaving] {
+  animation: toast-out 180ms ease-in forwards;
+}
+
+.toast-icon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--tone) 14%, transparent);
+  color: var(--tone);
+}
+
+.toast-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding-top: 0.15rem;
+  font-size: 0.92rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .toast-dismiss {
@@ -447,20 +488,48 @@ h1 {
   height: 1.75rem;
   padding: 0;
   border: 0;
-  border-radius: 0.3rem;
+  border-radius: var(--radius-control);
   background: transparent;
-  color: inherit;
+  color: var(--muted);
   cursor: pointer;
 }
 
 .toast-dismiss:hover,
 .toast-dismiss:focus-visible {
-  background: color-mix(in srgb, currentColor 18%, transparent);
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  color: var(--ink);
 }
 
-.toast-error {
-  background: var(--alarm);
-  color: var(--on-accent);
+.toast-dismiss:focus-visible {
+  outline: 2px solid var(--card-back);
+  outline-offset: 1px;
+}
+
+/* Dealt in from the right with a slight tilt that settles; slid back out. */
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    translate: 1.5rem 0;
+    rotate: 2deg;
+  }
+}
+
+@keyframes toast-out {
+  to {
+    opacity: 0;
+    translate: 1.5rem 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast,
+  .toast[data-leaving] {
+    animation: none;
+  }
+
+  .toast[data-leaving] {
+    opacity: 0;
+  }
 }
 
 .visually-hidden {
