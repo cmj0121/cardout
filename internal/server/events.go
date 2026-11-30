@@ -25,7 +25,7 @@ var maxStreams, maxRepoStreams = 64, 16
 // Change tells a board that a repo's data changed and should be refetched.
 type Change struct {
 	Repo string   `json:"repo"`           // "" only for Kind "repos"
-	Kind string   `json:"kind"`           // "cards" | "rules" | "repos" | "resync"
+	Kind string   `json:"kind"`           // "cards" | "rules" | "repos" | "resync" | "runs"
 	Keys []string `json:"keys,omitempty"` // card keys touched, informational
 }
 
@@ -470,6 +470,18 @@ func (n *notifying) merged(repo string) func(store.MergeResult, error) (store.Me
 		}
 		return res, err
 	}
+}
+
+func (n *notifying) CreateRunReport(ctx context.Context, in store.NewRunReport, by store.Actor) (store.RunReport, error) {
+	r, err := n.st.CreateRunReport(ctx, in, by)
+	if err == nil {
+		n.b.Publish(Change{Repo: r.Repo, Kind: "runs"})
+	}
+	return r, err
+}
+
+func (n *notifying) ListRunReports(ctx context.Context, repo string, limit int) ([]store.RunReport, error) {
+	return n.st.ListRunReports(ctx, repo, limit)
 }
 
 func (n *notifying) IssueSyncDue(ctx context.Context, limit int) ([]store.IssueSync, error) {
