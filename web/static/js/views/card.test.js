@@ -29,6 +29,7 @@ import {
   safeHref,
   statusTargets,
   unblockChoice,
+  issueField,
   issueLink,
 } from "./card.js";
 
@@ -666,6 +667,28 @@ test("the detail fields list agent and model only when they are set", () => {
       issueLink({ number: 5, url: "javascript:alert(1)" }),
       "#5",
       "an unsafe URL stays plain text",
+    );
+    const text = (n) =>
+      typeof n === "string"
+        ? n
+        : (n.text ?? "") + (n.children ?? []).map(text).join("");
+    const failing = issueField({
+      number: 4,
+      url: "https://github.com/me/demo/issues/4",
+      sync: {
+        error: "GitHub is unavailable",
+        attempts: 3,
+        nextAt: "2026-12-01T10:00:00.000Z",
+      },
+    });
+    assert.match(
+      text(failing),
+      /^#4Sync failing \(3 attempts\): GitHub is unavailable · next try /,
+    );
+    assert.equal(
+      text(issueField({ number: 4, url: "https://x.invalid/4" })),
+      "#4",
+      "a healthy sync shows only the link",
     );
   } finally {
     delete globalThis.document;
