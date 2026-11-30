@@ -1,7 +1,7 @@
 // "From GitHub": pick repositories the signed-in account can reach and import
 // them in one request (PLAN D6). Rows are built once per repo and updated in
 // place, so focus and typed filter text survive every change.
-import { clear, h } from "../dom.js";
+import { h, loader, setBusy } from "../dom.js";
 import { sentence } from "./create.js";
 
 export const MAX_IMPORT = 50;
@@ -128,14 +128,18 @@ export function summary(results) {
 }
 
 // Builds the picker form and loads the first page; ready settles once it is in.
-// onImported(results) runs after each import.
-export function repoPicker({ api, toast, onImported, onClose }) {
+// onImported(results) runs after each import. titled: false drops the heading,
+// for a host that labels the picker itself (the add-repo dialog's tab).
+export function repoPicker({ api, toast, onImported, onClose, titled = true }) {
   const picker = createPicker(api);
   const s = picker.state;
   const rows = new Map();
 
   const error = h("p", { class: "form-error", role: "alert" });
   const status = h("p", { class: "gh-status", role: "status" });
+  // The first page's wait; later pages animate the Load more button instead.
+  const loading = loader("Loading your repositories…");
+  loading.setAttribute("hidden", "");
   const search = h("input", {
     type: "search",
     name: "filter",
@@ -242,22 +246,24 @@ export function repoPicker({ api, toast, onImported, onClose }) {
     all.disabled = s.importing || !shown.some(picker.selectable);
     allLabel.textContent = `Select all ${shown.length} shown`;
     const n = s.selected.size;
-    submit.textContent = s.importing ? "Importing…" : importLabel(n);
-    submit.disabled = n === 0 || n > MAX_IMPORT || s.importing;
-    if (s.nextPage == null) more.setAttribute("hidden", "");
+    submit.textContent = s.importing ? "Importing" : importLabel(n);
+    setBusy(submit, s.importing);
+    if (!s.importing) submit.disabled = n === 0 || n > MAX_IMPORT;
+    const first = s.loading && s.repos.length === 0;
+    if (s.nextPage == null || first) more.setAttribute("hidden", "");
     else more.removeAttribute("hidden");
-    more.disabled = s.loading;
-    more.textContent = s.loading ? "Loading…" : "Load more";
-    status.textContent =
-      s.loading && s.repos.length === 0
-        ? "Loading your repositories…"
-        : s.repos.length === 0
-          ? "No repositories on this GitHub account."
-          : shown.length === 0
-            ? `No repository matches “${s.query.trim()}”.`
-            : n > MAX_IMPORT
-              ? `Pick at most ${MAX_IMPORT} at a time; ${n} are picked.`
-              : "";
+    setBusy(more, s.loading);
+    if (first) loading.removeAttribute("hidden");
+    else loading.setAttribute("hidden", "");
+    status.textContent = first
+      ? ""
+      : s.repos.length === 0
+        ? "No repositories on this GitHub account."
+        : shown.length === 0
+          ? `No repository matches “${s.query.trim()}”.`
+          : n > MAX_IMPORT
+            ? `Pick at most ${MAX_IMPORT} at a time; ${n} are picked.`
+            : "";
   }
 
   async function load() {
@@ -287,7 +293,7 @@ export function repoPicker({ api, toast, onImported, onClose }) {
     {
       class: "gh-picker",
       novalidate: true,
-      "aria-labelledby": "gh-title",
+      "aria-labelledby": titled ? "gh-title" : null,
       onSubmit: async (e) => {
         e.preventDefault();
         error.textContent = "";
@@ -306,7 +312,8 @@ export function repoPicker({ api, toast, onImported, onClose }) {
         sync();
       },
     },
-    h("h2", { class: "dialog-title", id: "gh-title" }, "Import from GitHub"),
+    titled &&
+      h("h2", { class: "dialog-title", id: "gh-title" }, "Import from GitHub"),
     h(
       "p",
       { class: "field-hint gh-lead" },
@@ -324,6 +331,7 @@ export function repoPicker({ api, toast, onImported, onClose }) {
       h("label", { class: "gh-all" }, all, allLabel),
     ),
     list,
+    loading,
     status,
     more,
     error,
@@ -339,14 +347,4 @@ export function repoPicker({ api, toast, onImported, onClose }) {
     ),
   );
   return { form, picker, ready: load() };
-}
-
-// Opens the shared <dialog id="dialog"> with the picker.
-export function openRepoPicker(ctx) {
-  const dialog = document.getElementById("dialog");
-  const { form } = repoPicker({ ...ctx, onClose: () => dialog.close() });
-  clear(dialog);
-  dialog.append(form);
-  dialog.showModal();
-  form.querySelector("[name=filter]").focus();
 }

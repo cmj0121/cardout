@@ -1,7 +1,6 @@
-import { h } from "../dom.js";
+import { h, setBusy } from "../dom.js";
 import { parseRepoURL } from "../repourl.js";
 import { sentence, trackDirty } from "./create.js";
-import { openRepoPicker } from "./repo-picker.js";
 
 const invalid = (message, field) =>
   Object.assign(new Error(message), { field });
@@ -119,7 +118,7 @@ function onSubmit(form, { inputs, values, check, error, button, toast, run }) {
       inputs[err.field]?.focus();
       return;
     }
-    button.disabled = true;
+    setBusy(button, true);
     dirty.clear();
     try {
       await run(input);
@@ -132,25 +131,14 @@ function onSubmit(form, { inputs, values, check, error, button, toast, run }) {
       const onToken = /token/i.test(err.message) || !inputs.url;
       (onToken ? inputs.token : inputs.url).focus();
     } finally {
-      button.disabled = false;
+      setBusy(button, false);
     }
   });
 }
 
-// Opens the GitHub picker; shown only while GitHub sign-in is on (PLAN D6).
-const fromGitHub = ({ api, toast }) =>
-  h(
-    "button",
-    {
-      type: "button",
-      class: "button gh-open",
-      onClick: () => openRepoPicker({ api, toast }),
-    },
-    "From GitHub",
-  );
-
-// Register-repo form; onCreated(repo) runs after the toast. github adds the picker.
-export function repoForm({ api, toast, onCreated, github = false }) {
+// Register-repo form; onCreated(repo) runs after the toast. onCancel adds a
+// Cancel button (the add-repo dialog's Manual tab).
+export function repoForm({ api, toast, onCreated, onCancel }) {
   const error = errorLine();
   const url = urlInput();
   const name = h("input", {
@@ -181,7 +169,12 @@ export function repoForm({ api, toast, onCreated, github = false }) {
     h(
       "div",
       { class: "dialog-actions" },
-      github && fromGitHub({ api, toast }),
+      onCancel &&
+        h(
+          "button",
+          { type: "button", class: "button", onClick: onCancel },
+          "Cancel",
+        ),
       submit,
     ),
   );

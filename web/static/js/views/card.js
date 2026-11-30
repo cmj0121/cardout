@@ -1,4 +1,4 @@
-import { clear, h, icon } from "../dom.js";
+import { clear, h, icon, loadingIn, setBusy } from "../dom.js";
 import { canClose, unblockTargets } from "../rules.js";
 import {
   LABELS,
@@ -190,7 +190,7 @@ function actionForm({
         e.preventDefault();
         const data = new FormData(form);
         error.textContent = "";
-        submit.disabled = true;
+        setBusy(submit, true);
         focusAfter(name);
         dirty.clear();
         try {
@@ -202,7 +202,7 @@ function actionForm({
           toast(sentence(err.message), "error");
           form.querySelector("textarea").focus();
         } finally {
-          submit.disabled = false;
+          setBusy(submit, false);
         }
       },
     },
@@ -633,13 +633,13 @@ function editForm(card, cards, ctx, m) {
       toast("No changes to save");
       return;
     }
-    submit.disabled = true;
+    setBusy(submit, true);
     dirty.clear();
     try {
       await api.updateCard(card.key, patch, actor);
     } catch (err) {
       dirty.check();
-      submit.disabled = false;
+      setBusy(submit, false);
       const message = sentence(err.message);
       const name = errorField(err.message);
       if (name) showErrors({ [name]: message });
@@ -905,11 +905,16 @@ function finish(m) {
   if (modal === m) modal = null;
   if (!m.silent) m.ctx.go(m.base);
   const tile = document.querySelector(`.view [data-key="${m.origin}"]`);
-  const opener = m.opener?.isConnected && m.opener;
-  (tile?.contains(opener)
-    ? opener
-    : tile?.querySelector(".card-subject")
-  )?.focus();
+  returnFocus(tile, m.opener)?.focus();
+}
+
+// Where focus goes when the modal closes: the control that opened it, while
+// it is still in the card's tile, else the tile's subject. A live redraw can
+// replace the tile, detaching the opener; that falls back, never throws.
+export function returnFocus(tile, opener) {
+  if (!tile) return null;
+  if (opener?.isConnected && tile.contains(opener)) return opener;
+  return tile.querySelector(".card-subject");
 }
 
 async function draw(m) {
@@ -918,12 +923,15 @@ async function draw(m) {
   const { api } = m.ctx;
   const key = m.key;
   let card, ancestors, tree;
+  // An empty body (the modal just opened) shows the loader while it waits.
+  const stop = loadingIn(m.body, "Loading the card…");
   try {
     card = await api.getCard(key);
     [ancestors, tree] = card
       ? await Promise.all([api.getAncestors(key), api.getTree(key)])
       : [[], null];
   } catch (err) {
+    stop();
     if (t !== m.turn) return;
     m.ctx.toast(sentence(err.message), "error");
     clear(m.crumbs);
@@ -932,6 +940,7 @@ async function draw(m) {
     m.body.querySelector(".card-title")?.focus();
     return;
   }
+  stop();
   if (t !== m.turn) return;
 
   // The body scrolls on wide screens, the whole sheet on narrow ones.

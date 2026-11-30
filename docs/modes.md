@@ -384,7 +384,7 @@ is planned (see [What's next](../README.md#whats-next)).
 
 ### Repositories from GitHub
 
-**From GitHub**, on the form that registers a repository (in **Repo setup**, and on an empty board), lists the
+**From GitHub**, a tab of the **Add repository** dialog (in **Repo setup**, and on an empty board), lists the
 repositories your account can reach, most recently pushed first, and imports the ones you select. An imported
 repository reads GitHub with the signed-in account's token, public and private alike, so its reads count against
 your rate limit. It links the account rather than copying the token: when you sign in again and GitHub issues a new

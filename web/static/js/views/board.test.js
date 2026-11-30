@@ -270,10 +270,45 @@ class FakeNode {
   replaceChildren(...nodes) {
     this.children = nodes;
   }
+  get firstChild() {
+    return this.children[0] ?? null;
+  }
   get textContent() {
     return this.children.map((c) => c.textContent ?? c.text).join("");
   }
 }
+
+test("loadOrShow shows the loader, with its label, while a first load is slow", async () => {
+  globalThis.document = {
+    createElement: (tag) => new FakeNode(tag),
+    createTextNode: (text) => ({ text }),
+  };
+  const root = new FakeNode("div");
+  const ctx = { toast() {}, live: () => true, label: "Loading the board…" };
+  let finish;
+  const pending = loadOrShow(
+    root,
+    ctx,
+    () => new Promise((resolve) => (finish = resolve)),
+    () => {},
+  );
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  const [shown] = root.children;
+  assert.equal(shown.attrs.role, "status");
+  assert.match(shown.textContent, /Loading the board…/);
+  finish("data");
+  assert.equal(await pending, "data");
+
+  const quick = new FakeNode("div");
+  await loadOrShow(
+    quick,
+    ctx,
+    async () => "fast",
+    () => {},
+  );
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  assert.equal(quick.children.length, 0, "a fast load never shows it");
+});
 
 test("loadOrShow passes data through and turns an API error into a toast and retry", async () => {
   globalThis.document = {

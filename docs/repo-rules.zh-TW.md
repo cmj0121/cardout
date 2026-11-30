@@ -129,7 +129,7 @@ agents:
 
 ## 設定儲存庫
 
-設定儲存庫的方式是註冊它的 git URL：在看板上（**Repo setup** → **Register a repository**），
+設定儲存庫的方式是註冊它的 git URL：在看板上（**Repo setup** → **Add repository** → **Manual**），
 或請 agent 為這個儲存庫設定 CardOut：
 
 ```sh

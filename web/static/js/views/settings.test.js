@@ -267,25 +267,29 @@ test("render reads the repo from the API and points demo data at serve --demo", 
   stop();
 });
 
-test("a chip toggle redraws the page but keeps the half-typed register form", async () => {
+test("a chip toggle redraws the page but keeps the add-URL form and register section", async () => {
   const { root, stop } = mount(createFakeApi({ repos: [demoRepo] }));
   await settle();
   const main = walk(root).find((n) => n.tag === "main");
   const forms = walk(root).filter((n) => n.tag === "form");
-  assert.equal(forms.length, 2, "add-URL and register forms");
-  const form = forms.find((n) => walk(n).some((c) => c.attrs.name === "name"));
-  const name = walk(form).find((n) => n.attrs.name === "name");
-  name.value = "me/ha";
-  form.listeners.input();
-  assert.ok("data-dirty" in form.attrs);
+  assert.equal(forms.length, 1, "the add-URL form; registering is in a dialog");
+  const url = walk(forms[0]).find((n) => n.attrs.name === "url");
+  url.value = "https://github.com/me/half";
+  const register = walk(root).find((n) => n.attrs.id === "setup-register");
   walk(root)
     .find((n) => n.className === "chip")
     .listeners.click();
   await settle();
   const after = walk(root);
-  const kept = after.filter((n) => n.tag === "form");
-  assert.ok(kept.length === 2 && kept.every((f, i) => f === forms[i]));
-  assert.equal(name.value, "me/ha");
+  assert.deepEqual(
+    after.filter((n) => n.tag === "form"),
+    forms,
+  );
+  assert.equal(url.value, "https://github.com/me/half");
+  assert.equal(
+    after.find((n) => n.attrs.id === "setup-register"),
+    register,
+  );
   assert.notEqual(
     after.find((n) => n.tag === "main"),
     main,
@@ -409,6 +413,10 @@ test("registerSection posts the repo and opens its setup", async () => {
   const api = createFakeApi({ repos: [demoRepo] });
   const went = [];
   const toasts = [];
+  const dialog = new FakeNode("dialog");
+  dialog.showModal = () => (dialog.open = true);
+  dialog.close = () => (dialog.open = false);
+  globalThis.document.getElementById = () => dialog;
   const el = registerSection({
     api,
     toast: (...a) => toasts.push(a),
@@ -416,7 +424,12 @@ test("registerSection posts the repo and opens its setup", async () => {
   });
   assert.match(el.textContent, /Register a repository/);
   assert.match(el.textContent, /by its git URL/);
-  const nodes = walk(el);
+  assert.ok(!walk(el).some((n) => n.tag === "form"));
+  walk(el)
+    .find((n) => n.tag === "button" && n.textContent === "Add repository")
+    .listeners.click();
+  assert.ok(dialog.open);
+  const nodes = walk(dialog);
   assert.ok(!nodes.some((n) => n.attrs.name === "hash"));
   nodes.find((n) => n.attrs.name === "url").value =
     "git@github.com:me/next.git";
@@ -431,6 +444,7 @@ test("registerSection posts the repo and opens its setup", async () => {
   assert.equal(created.name, "me/next");
   assert.deepEqual(toasts, [["Registered me/next"]]);
   assert.deepEqual(went, [`#/repo/settings?repo=${created.hash}`]);
+  assert.ok(!dialog.open);
 });
 
 const GH = "https://github.com/me/demo";

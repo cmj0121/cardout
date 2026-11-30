@@ -1,7 +1,16 @@
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 
-import { avatar, clear, h, icon, illustration } from "./dom.js";
+import {
+  avatar,
+  clear,
+  h,
+  icon,
+  illustration,
+  loader,
+  loadingIn,
+  setBusy,
+} from "./dom.js";
 
 class FakeNode {
   constructor(tag) {
@@ -27,8 +36,14 @@ class FakeNode {
   append(...nodes) {
     this.children.push(...nodes);
   }
+  removeAttribute(k) {
+    delete this.attrs[k];
+  }
   replaceChildren() {
     this.children = [];
+  }
+  get firstChild() {
+    return this.children[0] ?? null;
   }
 }
 
@@ -120,4 +135,48 @@ test("illustration builds an aria-hidden 64x48 SVG with classed parts", () => {
   assert.equal(el.attrs["aria-hidden"], "true");
   assert.ok(el.children.length > 2);
   assert.ok(el.children.every((c) => c.ns === el.ns && c.attrs.class));
+});
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("loader deals three hidden cards and reads its label as a status", () => {
+  const el = loader("Loading the board…");
+  assert.equal(el.className, "loader");
+  assert.equal(el.attrs.role, "status");
+  const [deck, label] = el.children;
+  assert.equal(deck.attrs["aria-hidden"], "true");
+  assert.deepEqual(
+    deck.children.map((c) => c.className),
+    ["loader-card", "loader-card", "loader-card"],
+  );
+  assert.deepEqual(label.children, [{ text: "Loading the board…" }]);
+});
+
+test("loadingIn paints the loader only into a root still empty after the delay", async () => {
+  const empty = new FakeNode("div");
+  loadingIn(empty, "Loading…", 5);
+  assert.equal(empty.children.length, 0, "nothing before the delay");
+  await wait(15);
+  assert.equal(empty.children[0].className, "loader");
+
+  const fast = new FakeNode("div");
+  loadingIn(fast, "Loading…", 5)();
+  await wait(15);
+  assert.equal(fast.children.length, 0, "a stopped load never flashes it");
+
+  const drawn = new FakeNode("div");
+  drawn.append(new FakeNode("main"));
+  loadingIn(drawn, "Loading…", 5);
+  await wait(15);
+  assert.equal(drawn.children.length, 1, "a redraw keeps what is shown");
+});
+
+test("setBusy disables the button and flags it aria-busy, then clears both", () => {
+  const b = new FakeNode("button");
+  setBusy(b, true);
+  assert.equal(b.disabled, true);
+  assert.equal(b.attrs["aria-busy"], "true");
+  setBusy(b, false);
+  assert.equal(b.disabled, false);
+  assert.ok(!("aria-busy" in b.attrs));
 });

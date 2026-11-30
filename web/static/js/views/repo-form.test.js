@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 
 import { createFakeApi } from "../../../testdata/fake-api.js";
 import { ApiError } from "../api.js";
-import { noRepos } from "./board.js";
 import {
   needsAttention,
   readBadge,
@@ -278,22 +277,6 @@ test("the write's own redraw is not held; a failed write holds again", async () 
   assert.ok(!t.form.hasAttribute("data-dirty"));
 });
 
-test("noRepos offers the register form and opens the new repo's board", async () => {
-  const api = createFakeApi();
-  const went = [];
-  const el = noRepos({ api, toast() {}, go: (hash) => went.push(hash) });
-  assert.match(el.textContent, /No repositories yet/);
-  assert.match(el.textContent, /by its git URL/);
-  assert.match(el.textContent, /cardout serve --demo/);
-  const nodes = walk(el);
-  const form = nodes.find((n) => n.tag === "form");
-  nodes.find((n) => n.attrs.name === "url").value = GH;
-  form.listeners.submit({ preventDefault() {} });
-  await settle();
-  const [repo] = await api.listRepos();
-  assert.deepEqual(went, [`#/board?repo=${repo.hash}`]);
-});
-
 test("readState names each read status; the board flags only stuck repos", () => {
   const at = (readStatus, extra) => ({ readStatus, ...extra });
   assert.deepEqual(readState(at("ok")), { tone: "ok", label: "Read" });
@@ -372,7 +355,7 @@ test("tokenForm starts hidden, needs a token and closes once saved", async () =>
   assert.equal(t.input("token").value, "");
 });
 
-test("the From GitHub button shows only while GitHub sign-in is on", () => {
+test("repoForm adds a Cancel button only with onCancel", () => {
   const api = createFakeApi();
   const buttons = (el) =>
     walk(el)
@@ -381,18 +364,11 @@ test("the From GitHub button shows only while GitHub sign-in is on", () => {
   assert.deepEqual(buttons(repoForm({ api, toast() {} })), [
     "Register repository",
   ]);
-  assert.deepEqual(buttons(repoForm({ api, toast() {}, github: true })), [
-    "From GitHub",
-    "Register repository",
-  ]);
-  const ctx = { api, toast() {}, go() {} };
-  assert.ok(!buttons(noRepos(ctx)).includes("From GitHub"));
-  assert.ok(
-    !buttons(noRepos({ ...ctx, session: { authEnabled: false } })).includes(
-      "From GitHub",
-    ),
-  );
-  const on = noRepos({ ...ctx, session: { authEnabled: true } });
-  assert.ok(buttons(on).includes("From GitHub"));
-  assert.match(on.textContent, /pick yours from GitHub/);
+  let cancelled = 0;
+  const form = repoForm({ api, toast() {}, onCancel: () => cancelled++ });
+  assert.deepEqual(buttons(form), ["Cancel", "Register repository"]);
+  walk(form)
+    .find((n) => n.textContent === "Cancel")
+    .listeners.click();
+  assert.equal(cancelled, 1);
 });
