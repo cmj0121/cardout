@@ -225,6 +225,11 @@ export function rulesRows(rules, hash) {
         : h("span", { class: "rules-none" }, "Not set, each agent's own"),
     },
     {
+      label: "Required skills",
+      key: "agents.skills",
+      value: skillList(rules.skills),
+    },
+    {
       label: "Merge check interval",
       key: "merge_check.interval",
       value: minutesText(rules.mergeIntervalMinutes),
@@ -249,6 +254,17 @@ function verifyList(commands) {
     "ol",
     { class: "rules-verify" },
     commands.map((cmd) => h("li", {}, h("code", {}, cmd))),
+  );
+}
+
+// The skills every agent invokes, in order, to work a card.
+function skillList(skills) {
+  if (!skills || skills.length === 0)
+    return h("span", { class: "rules-none" }, "None, each agent's own");
+  return h(
+    "ol",
+    { class: "rules-verify rules-skills" },
+    skills.map((name) => h("li", {}, h("code", {}, name))),
   );
 }
 

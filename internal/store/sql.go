@@ -1524,6 +1524,9 @@ func (s *SQL) rules(ctx context.Context, q querier, repo string) (Rules, error) 
 	if r.Parallel == 0 {
 		r.Parallel = DefaultRules().Parallel
 	}
+	if r.Skills == nil {
+		r.Skills = []string{}
+	}
 	return r, nil
 }
 

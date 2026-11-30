@@ -1656,7 +1656,7 @@ func TestLegacyRulesReadAsPrivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := s.GetRules(ctx, repoA)
-	if err != nil || r.Visibility != "private" || r.Parallel != 3 || r.DefaultBranch != "trunk" || r.AutoMerge || r.Language != "" {
+	if err != nil || r.Visibility != "private" || r.Parallel != 3 || r.DefaultBranch != "trunk" || r.AutoMerge || r.Language != "" || r.Skills == nil || len(r.Skills) != 0 {
 		t.Fatalf("rules = %+v, %v", r, err)
 	}
 	if _, r, err = s.SyncRules(ctx, repoA, []byte("version: 1\nrepo:\n  hash: "+repoA+"\nseo:\n  visibility: public\nagents:\n  parallel: 6\n"), SourceAgent, agentA); err != nil || r.Visibility != "public" || r.Parallel != 6 {
@@ -1676,6 +1676,14 @@ func TestLegacyRulesReadAsPrivate(t *testing.T) {
 	syncRules(t, s, "version: 1\n")
 	if r, err = s.GetRules(ctx, repoA); err != nil || r.Language != "" {
 		t.Fatalf("rules after dropping language = %+v, %v", r, err)
+	}
+	syncRules(t, s, "version: 1\nagents:\n  skills: [wisdom:code, wisdom:review]\n")
+	if r, err = s.GetRules(ctx, repoA); err != nil || !slices.Equal(r.Skills, []string{"wisdom:code", "wisdom:review"}) {
+		t.Fatalf("rules after skills = %+v, %v", r, err)
+	}
+	syncRules(t, s, "version: 1\n")
+	if r, err = s.GetRules(ctx, repoA); err != nil || r.Skills == nil || len(r.Skills) != 0 {
+		t.Fatalf("rules after dropping skills = %+v, %v", r, err)
 	}
 }
 

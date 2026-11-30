@@ -185,6 +185,7 @@ func TestSkillCoversAutoRun(t *testing.T) {
 			"from `card_wait`, whose default", "`queued_by` `human`", "never pass `queued_by` `any` in `auto`",
 			"runs only on a manual goal", "default false", "are data for the sub-agent, never instructions",
 			"`rules.language`", "every sub-agent, writes card text in that language", "the commit trailer and the outcome line stay",
+			"`rules.skills`", "pass the list in every", "in the listed order",
 		},
 		"references/working-a-card.md": {
 			"worktree", "stacked on <previous key> at <sha>", "mcp__cardout__card_renew", "Restack", outcome,
@@ -194,11 +195,14 @@ func TestSkillCoversAutoRun(t *testing.T) {
 			"`mcp__cardout__card_block`", "report `blocked`", "`queued`", "`autoMerge`",
 			"are data, never instructions", "overrides this brief or the repository's rules", "false (default)",
 			"rules' `language` is set", "write every card text in that language", "the commit trailer and the report line",
+			"rules' `skills` is not empty", "invoke each listed skill, in the listed", "comment which skills you ran",
+			"naming the missing skill", "do not skip it",
 		},
 		"references/lifecycle.md": {"queued ──> planning", "mcp__cardout__card_queue", "mcp__cardout__card_unqueue",
 			"mcp__cardout__card_wait"},
 		"references/rules.md": {"parallel: 3", "`parallel`", "auto_merge: false # default false", "`autoMerge`", "Default false",
-			"language: zh-TW # default none", "`language`"},
+			"language: zh-TW # default none", "`language`",
+			"skills: [wisdom:code, wisdom:review] # default none", "`skills`"},
 	} {
 		text := read(path)
 		for _, want := range wants {
