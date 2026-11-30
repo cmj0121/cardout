@@ -95,13 +95,15 @@ func WithAuth(cfg AuthConfig) Option {
 	return func(o *options) { o.auth = &cfg }
 }
 
-// WithGitHubAPI sets the GitHub API that sign-in and the repo picker go through.
+// WithGitHubAPI sets the GitHub API that sign-in, the repo picker and, with WithMergeCheck,
+// the issue sync go through.
 func WithGitHubAPI(api gitsrc.GitHubAPI) Option {
 	return func(o *options) { o.githubAPI = api }
 }
 
-// WithMergeCheck makes New start the scheduled merge check, which runs until ctx is done.
-// A non-nil wg is done when it has returned, so the caller can wait before closing the store.
+// WithMergeCheck makes New start the scheduled merge check and, with WithGitHubAPI, the issue
+// sync, which run until ctx is done. A non-nil wg is done when they have returned, so the
+// caller can wait before closing the store.
 func WithMergeCheck(ctx context.Context, wg *sync.WaitGroup) Option {
 	return func(o *options) { o.mergeLoop, o.mergeWG = ctx, wg }
 }
@@ -155,6 +157,14 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 			})
 		} else {
 			go mc.Run(o.mergeLoop)
+		}
+	}
+	if o.githubAPI != nil && o.mergeLoop != nil {
+		is := NewIssueSyncer(st, o.githubAPI, b, logger)
+		if o.mergeWG != nil {
+			o.mergeWG.Go(func() { is.Run(o.mergeLoop) })
+		} else {
+			go is.Run(o.mergeLoop)
 		}
 	}
 	var au *auth

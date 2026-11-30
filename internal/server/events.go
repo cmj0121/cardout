@@ -35,6 +35,7 @@ type Broker struct {
 	mu     sync.Mutex
 	subs   map[string]map[chan Change]struct{}
 	total  int
+	wake   []chan struct{} // Watch channels, signalled on every card change
 }
 
 func NewBroker(logger zerolog.Logger) *Broker {
@@ -47,6 +48,14 @@ func NewBroker(logger zerolog.Logger) *Broker {
 func (b *Broker) Publish(c Change) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if c.Kind == "cards" || c.Kind == "resync" {
+		for _, w := range b.wake {
+			select {
+			case w <- struct{}{}:
+			default:
+			}
+		}
+	}
 	for repo, subs := range b.subs {
 		if c.Kind != "repos" && repo != c.Repo {
 			continue
@@ -71,6 +80,15 @@ func deliver(ch chan Change, c Change, repo string) bool {
 		return true
 	}
 	return false
+}
+
+// Watch returns a channel that receives a signal, coalesced, after cards change in any repo.
+func (b *Broker) Watch() <-chan struct{} {
+	w := make(chan struct{}, 1)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.wake = append(b.wake, w)
+	return w
 }
 
 // Streams returns the number of open subscriptions.
@@ -348,12 +366,7 @@ func (n *notifying) SetVerifyBase(ctx context.Context, key string, sha *string) 
 	if err := n.st.SetVerifyBase(ctx, key, sha); err != nil {
 		return err
 	}
-	c, err := n.st.GetCard(ctx, key)
-	if err != nil {
-		n.b.logger.Warn().Err(err).Str("key", key).Msg("re-read after verify base failed; no change published")
-		return nil
-	}
-	n.card(c, nil)
+	n.republish(ctx, key, "verify base")
 	return nil
 }
 
@@ -448,6 +461,38 @@ func (n *notifying) merged(repo string) func(store.MergeResult, error) (store.Me
 		}
 		return res, err
 	}
+}
+
+func (n *notifying) IssueSyncDue(ctx context.Context, limit int) ([]store.IssueSync, error) {
+	return n.st.IssueSyncDue(ctx, limit)
+}
+
+// IssueSynced publishes the card only when it clears a failure the board shows.
+func (n *notifying) IssueSynced(ctx context.Context, key string, seq int64) (bool, error) {
+	cleared, err := n.st.IssueSynced(ctx, key, seq)
+	if err == nil && cleared {
+		n.republish(ctx, key, "issue sync")
+	}
+	return cleared, err
+}
+
+func (n *notifying) IssueSyncFailed(ctx context.Context, key, msg string, next time.Time) error {
+	if err := n.st.IssueSyncFailed(ctx, key, msg, next); err != nil {
+		return err
+	}
+	n.republish(ctx, key, "issue sync")
+	return nil
+}
+
+// republish re-reads key after a write that returns no card and publishes it; what is logged
+// as the write's name when the re-read fails.
+func (n *notifying) republish(ctx context.Context, key, what string) {
+	c, err := n.st.GetCard(ctx, key)
+	if err != nil {
+		n.b.logger.Warn().Err(err).Str("key", key).Msg("re-read after " + what + " failed; no change published")
+		return
+	}
+	n.card(c, nil)
 }
 
 func (n *notifying) SignIn(ctx context.Context, a store.GitHubAccount, ttl time.Duration) (string, error) {

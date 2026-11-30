@@ -1,6 +1,7 @@
 package gitsrc
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -329,21 +330,8 @@ func (g *github) fetch(ctx context.Context, src Source, u, accept string, cache 
 	case resp.StatusCode == http.StatusNotFound, resp.StatusCode == http.StatusUnprocessableEntity,
 		resp.StatusCode == http.StatusConflict:
 		return nil, "", false, nil
-	case resp.StatusCode == http.StatusTooManyRequests,
-		resp.StatusCode == http.StatusForbidden && (resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != ""):
-		until := g.retryAt(resp.Header)
-		now := g.now()
-		g.mu.Lock()
-		for k, t := range g.backoff {
-			if !now.Before(t) {
-				delete(g.backoff, k)
-			}
-		}
-		g.backoff[tokenKey(src.Token)] = until
-		g.mu.Unlock()
-		g.logger.Warn().Int("status", resp.StatusCode).Bool("token", src.Token != "").Time("until", until).
-			Msg("github rate limit: backing off")
-		return nil, "", false, readErr(ReasonRateLimited)
+	case rateLimited(resp):
+		return nil, "", false, g.limit(resp, src.Token)
 	case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusForbidden:
 		g.logger.Debug().Int("status", resp.StatusCode).Str("url", u).Msg("github refused the request")
 		return nil, "", false, readErr(ReasonAuth)
@@ -351,6 +339,29 @@ func (g *github) fetch(ctx context.Context, src Source, u, accept string, cache 
 		g.logger.Debug().Int("status", resp.StatusCode).Str("url", u).Msg("github request failed")
 		return nil, "", false, readErr(ReasonNetwork)
 	}
+}
+
+// rateLimited reports whether resp is GitHub's rate-limit answer.
+func rateLimited(resp *http.Response) bool {
+	return resp.StatusCode == http.StatusTooManyRequests ||
+		resp.StatusCode == http.StatusForbidden && (resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != "")
+}
+
+// limit backs token off until the rate limit resp names is over and returns the rate_limited error.
+func (g *github) limit(resp *http.Response, token string) error {
+	until := g.retryAt(resp.Header)
+	now := g.now()
+	g.mu.Lock()
+	for k, t := range g.backoff {
+		if !now.Before(t) {
+			delete(g.backoff, k)
+		}
+	}
+	g.backoff[tokenKey(token)] = until
+	g.mu.Unlock()
+	g.logger.Warn().Int("status", resp.StatusCode).Bool("token", token != "").Time("until", until).
+		Msg("github rate limit: backing off")
+	return readErr(ReasonRateLimited)
 }
 
 // retryAt reads Retry-After (seconds) or X-RateLimit-Reset (epoch seconds); one minute when neither is usable.
@@ -379,11 +390,24 @@ type GitHubAPI interface {
 	// RepoInfo returns the repository fullName ("owner/name") as token sees it; not_found when
 	// it is missing or token has no access.
 	RepoInfo(ctx context.Context, token, fullName string) (UserRepo, error)
+	// IssueOpen reports whether issue number of the repository fullName is open; not_found when
+	// it is missing or token has no access.
+	IssueOpen(ctx context.Context, token, fullName string, number int) (bool, error)
+	// CommentIssue adds a comment with Markdown body to issue number of fullName.
+	CommentIssue(ctx context.Context, token, fullName string, number int, body string) error
+	// CloseIssue closes issue number of fullName with reason CloseCompleted or CloseNotPlanned.
+	CloseIssue(ctx context.Context, token, fullName string, number int, reason string) error
 	// RepoIssues returns the open issues of the repository fullName ("owner/name"), pull requests
 	// included and marked, oldest first; not_found when it is missing or token has no access, and
 	// too_large past maxIssuePages pages.
 	RepoIssues(ctx context.Context, token, fullName string) ([]Issue, error)
 }
+
+// The reasons CloseIssue closes an issue with, as GitHub names them.
+const (
+	CloseCompleted  = "completed"
+	CloseNotPlanned = "not_planned"
+)
 
 // Issue is an open issue or, with PullRequest set, an open pull request; Body is GitHub's Markdown.
 type Issue struct {
@@ -588,4 +612,98 @@ func (g *github) RepoIssues(ctx context.Context, token, fullName string) ([]Issu
 		u = next
 	}
 	return issues, nil
+}
+
+// issueURL returns the API URL of issue number of fullName.
+func (g *github) issueURL(fullName string, number int) (string, bool) {
+	base, ok := g.fullNameBase(fullName)
+	if !ok || number <= 0 {
+		return "", false
+	}
+	return base + "/issues/" + strconv.Itoa(number), true
+}
+
+func (g *github) IssueOpen(ctx context.Context, token, fullName string, number int) (bool, error) {
+	u, ok := g.issueURL(fullName, number)
+	if !ok {
+		return false, readErr(ReasonUnsupported)
+	}
+	body, _, found, err := g.fetch(ctx, Source{Token: token}, u, "application/vnd.github+json", false)
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		return false, readErr(ReasonNotFound)
+	}
+	var is struct {
+		State string `json:"state"`
+	}
+	if json.Unmarshal(body, &is) != nil || is.State == "" {
+		return false, readErr(ReasonUnsupported)
+	}
+	return is.State == "open", nil
+}
+
+func (g *github) CommentIssue(ctx context.Context, token, fullName string, number int, body string) error {
+	u, ok := g.issueURL(fullName, number)
+	if !ok {
+		return readErr(ReasonUnsupported)
+	}
+	return g.send(ctx, token, http.MethodPost, u+"/comments", map[string]string{"body": body})
+}
+
+func (g *github) CloseIssue(ctx context.Context, token, fullName string, number int, reason string) error {
+	u, ok := g.issueURL(fullName, number)
+	if !ok || reason != CloseCompleted && reason != CloseNotPlanned {
+		return readErr(ReasonUnsupported)
+	}
+	return g.send(ctx, token, http.MethodPatch, u, map[string]string{"state": "closed", "state_reason": reason})
+}
+
+// send makes one write request with a JSON payload; any 2xx answer succeeds. Failures are
+// ReadErrors as fetch returns them: 404 and 410 not_found, 422 unsupported.
+func (g *github) send(ctx context.Context, token, method, u string, payload any) error {
+	g.mu.Lock()
+	until := g.backoff[tokenKey(token)]
+	g.mu.Unlock()
+	if g.now().Before(until) {
+		return readErr(ReasonRateLimited)
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return readErr(ReasonUnsupported)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, bytes.NewReader(data))
+	if err != nil {
+		return readErr(ReasonUnsupported)
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := g.hc.Do(req)
+	if err != nil {
+		g.logger.Debug().Err(err).Str("method", method).Str("url", u).Msg("github request failed")
+		return readErr(ReasonNetwork)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxBody))
+	switch {
+	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+		return nil
+	case rateLimited(resp):
+		return g.limit(resp, token)
+	case resp.StatusCode == http.StatusNotFound, resp.StatusCode == http.StatusGone:
+		return readErr(ReasonNotFound)
+	case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusForbidden:
+		g.logger.Debug().Int("status", resp.StatusCode).Str("method", method).Str("url", u).Msg("github refused the request")
+		return readErr(ReasonAuth)
+	case resp.StatusCode == http.StatusUnprocessableEntity:
+		return readErr(ReasonUnsupported)
+	default:
+		g.logger.Debug().Int("status", resp.StatusCode).Str("method", method).Str("url", u).Msg("github request failed")
+		return readErr(ReasonNetwork)
+	}
 }

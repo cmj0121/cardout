@@ -366,6 +366,25 @@ export function issueLink(issue) {
     : text;
 }
 
+// The GitHub issue field: its link and, while the sync to it fails, why and
+// when it is tried again.
+export function issueField(issue) {
+  const sync = issue.sync;
+  if (!sync) return issueLink(issue);
+  const tries = sync.attempts === 1 ? "1 attempt" : `${sync.attempts} attempts`;
+  return h(
+    "span",
+    { class: "issue-field" },
+    issueLink(issue),
+    h(
+      "span",
+      { class: "issue-sync" },
+      `Sync failing (${tries}): ${sync.error}`,
+      sync.nextAt ? [" · next try ", when(sync.nextAt)] : null,
+    ),
+  );
+}
+
 function statusValue(card) {
   if (!card.derived) return status(card.status);
   return h(
@@ -407,7 +426,7 @@ export function fields(card, parent = null) {
     card.model && ["Model", h("code", {}, card.model)],
     card.branch && ["Branch", h("code", {}, card.branch)],
     card.pr && ["Pull request", link(card.pr)],
-    card.issue && ["GitHub issue", issueLink(card.issue)],
+    card.issue && ["GitHub issue", issueField(card.issue)],
   ].filter(Boolean);
   return h(
     "dl",

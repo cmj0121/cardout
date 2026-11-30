@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +24,18 @@ func (fakeGitHubAPI) UserRepos(context.Context, string, int) ([]gitsrc.UserRepo,
 
 func (fakeGitHubAPI) RepoInfo(context.Context, string, string) (gitsrc.UserRepo, error) {
 	return gitsrc.UserRepo{}, &gitsrc.ReadError{Reason: gitsrc.ReasonUnsupported}
+}
+
+func (fakeGitHubAPI) IssueOpen(context.Context, string, string, int) (bool, error) {
+	return false, errors.New("unexpected issue read")
+}
+
+func (fakeGitHubAPI) CommentIssue(context.Context, string, string, int, string) error {
+	return errors.New("unexpected issue comment")
+}
+
+func (fakeGitHubAPI) CloseIssue(context.Context, string, string, int, string) error {
+	return errors.New("unexpected issue close")
 }
 
 func (fakeGitHubAPI) RepoIssues(context.Context, string, string) ([]gitsrc.Issue, error) {
