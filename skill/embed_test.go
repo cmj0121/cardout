@@ -192,6 +192,11 @@ func TestSkillCoversAutoRun(t *testing.T) {
 			"returns only once every one has reported and `card_wait` returns no card",
 			"names no epic or story", "lists the open epics", "recommends one", "a standalone card, before filing",
 			"already named a parent or asked for a standalone card", "files without asking",
+			"before every `card_file` or `card_file_tree`", "`initial` to `verifying`, and `blocked`",
+			"stops and asks the user instead of filing", "After filing, the filer searches again",
+			"names which one should be closed", "Replaces CO-<HASH>-<ID>", "asks the human to close",
+			"agents cannot close a card they do not hold", "never queues two cards flagged as duplicates",
+			"replaced by another open card", "`skipped (replaced by <key>)`",
 		},
 		"references/working-a-card.md": {
 			"worktree", "stacked on <previous key> at <sha>", "mcp__cardout__card_renew", "Restack", outcome,
