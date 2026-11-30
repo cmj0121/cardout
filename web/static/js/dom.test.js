@@ -6,6 +6,7 @@ import {
   clear,
   h,
   icon,
+  ICON_NAMES,
   illustration,
   loader,
   loadingIn,
@@ -155,6 +156,97 @@ test("picked icon is a tilted card drawn off a filled deck with a live dot", () 
 test("empty-column icons exist for every board column", () => {
   for (const name of ["tray", "plan", "working", "check", "merge", "chevron"])
     assert.ok(icon(name).children.length > 0, name);
+});
+
+const tree = (node) =>
+  node && typeof node === "object" && "tag" in node
+    ? { tag: node.tag, attrs: node.attrs, children: node.children.map(tree) }
+    : node;
+
+const walk = (node, out = []) => {
+  out.push(node);
+  for (const child of node.children ?? []) walk(child, out);
+  return out;
+};
+
+test("ICON_NAMES lists every icon once", () => {
+  assert.ok(ICON_NAMES.length > 20);
+  assert.equal(new Set(ICON_NAMES).size, ICON_NAMES.length);
+  assert.ok(Object.isFrozen(ICON_NAMES));
+});
+
+for (const name of ICON_NAMES) {
+  test(`icon ${name}: outline by default, unchanged by active: false`, () => {
+    const outline = icon(name);
+    assert.equal(outline.attrs.class, `icon icon-${name}`);
+    assert.equal(outline.attrs.fill, "none");
+    assert.ok(outline.children.length > 0);
+    assert.deepEqual(tree(icon(name, { active: false })), tree(outline));
+    assert.deepEqual(tree(icon(name, {})), tree(outline));
+    assert.ok(walk(outline).every((n) => n.tag !== "mask" && n.tag !== "g"));
+  });
+
+  test(`icon ${name}: solid when active, same 16px box`, () => {
+    const outline = icon(name);
+    const solid = icon(name, { active: true });
+    assert.equal(solid.attrs.class, `icon icon-${name} icon-solid`);
+    for (const k of ["viewBox", "width", "height", "stroke", "stroke-width"])
+      assert.equal(solid.attrs[k], outline.attrs[k], k);
+    assert.equal(solid.attrs["aria-hidden"], "true");
+    assert.notDeepEqual(tree(solid), tree(outline));
+
+    const body = solid.children.find((c) => c.tag === "g");
+    assert.ok(body, "a filled body group");
+    assert.equal(body.attrs.fill, "currentColor");
+    assert.ok(body.children.length > 0);
+
+    const nodes = walk(solid);
+    assert.ok(nodes.every((n) => n.ns === solid.ns));
+    const mask = solid.children.find((c) => c.tag === "mask");
+    if (mask) {
+      assert.equal(body.attrs.mask, `url(#${mask.attrs.id})`);
+      assert.equal(mask.attrs.maskUnits, "userSpaceOnUse");
+      const [ground, ...cuts] = mask.children;
+      assert.equal(ground.attrs.fill, "white");
+      assert.ok(cuts.length > 0);
+      assert.ok(
+        cuts.every(
+          (c) => c.attrs.fill === "black" || c.attrs.stroke === "black",
+        ),
+      );
+      assert.ok(cuts.every((c) => ["black", "none"].includes(c.attrs.stroke)));
+    } else assert.equal(body.attrs.mask, undefined);
+    // Cut-outs are transparent: no background colour is painted anywhere.
+    const inMask = new Set(mask ? walk(mask) : []);
+    const paints = nodes
+      .filter((n) => !inMask.has(n))
+      .flatMap((n) => [n.attrs.fill, n.attrs.stroke])
+      .filter((p) => p != null);
+    assert.ok(
+      paints.every((p) => p === "none" || p === "currentColor"),
+      name,
+    );
+  });
+}
+
+test("solid icons get their own mask ids", () => {
+  const id = (el) => el.children.find((c) => c.tag === "mask").attrs.id;
+  assert.notEqual(
+    id(icon("check", { active: true })),
+    id(icon("check", { active: true })),
+  );
+});
+
+test("solid picked keeps its pulsing dot as a cut-out", () => {
+  const mask = icon("picked", { active: true }).children.find(
+    (c) => c.tag === "mask",
+  );
+  const cuts = mask.children.slice(1);
+  assert.deepEqual(
+    cuts.map((c) => c.attrs.class),
+    ["pick-pulse", "pick-dot"],
+  );
+  assert.ok(cuts.every((c) => c.attrs.fill === "black"));
 });
 
 test("illustration builds an aria-hidden 64x48 SVG with classed parts", () => {
