@@ -229,6 +229,82 @@ const ICONS = {
   ],
 };
 
+export const ICON_NAMES = Object.freeze(Object.keys(ICONS));
+
+// Solid recipes over the outline shapes above: the same glyph, only filled.
+// Each list holds an ICONS index or an extra [tag, attrs] shape.
+//   fill: drawn filled with currentColor.
+//   cut:  knocked out of the fill through a mask, so the cut-out stays
+//         transparent on any background and theme.
+//   line: drawn as plain strokes on top.
+//   skip: outline indices left out.
+// Outline indices not named in fill, cut or skip are drawn as they are.
+const SOLID = {
+  working: { fill: [0] },
+  picked: { fill: [1], cut: [2, 3] },
+  gear: { fill: [0], cut: [1] },
+  // A bare cross has no face to fill: paired with check's ring, the solid
+  // close is a filled disc with the cross cut out.
+  close: {
+    fill: [["circle", { cx: 8, cy: 8, r: 5.75 }]],
+    cut: [["path", { d: "M5.75 5.75l4.5 4.5M10.25 5.75l-4.5 4.5" }]],
+    skip: [0, 1],
+  },
+  bell: { fill: [0] },
+  // The dots are already solid: paired with close's disc, the solid more is
+  // a filled pill with the three dots cut out.
+  more: {
+    fill: [["rect", { x: 1.5, y: 5, width: 13, height: 6, rx: 3 }]],
+    cut: [0, 1, 2],
+  },
+  chevron: { fill: [0] },
+  tray: {
+    fill: [0],
+    cut: [["path", { d: "M4.5 9.5h1l1 1.5h3l1-1.5h1" }]],
+    skip: [1],
+  },
+  plan: {
+    fill: [0],
+    cut: [["path", { d: "M6 7h4M6 10h2.5" }]],
+    line: [["path", { d: "M6 2.5h4" }]],
+    skip: [1],
+  },
+  check: { fill: [0], cut: [1] },
+  archive: { fill: [0, 1], cut: [2] },
+  merge: { fill: [0, 1, 2] },
+  add: { fill: [0], cut: [1] },
+  // Bare lines have no face to fill: the solid columns are filled bars of
+  // the same heights under the same header.
+  columns: {
+    fill: [
+      ["rect", { x: 3.5, y: 5.25, width: 1, height: 7.5, rx: 0.5 }],
+      ["rect", { x: 7.5, y: 5.25, width: 1, height: 5, rx: 0.5 }],
+      ["rect", { x: 11.5, y: 5.25, width: 1, height: 6.25, rx: 0.5 }],
+    ],
+    skip: [1],
+  },
+  comment: { fill: [0] },
+  edit: {
+    fill: [0],
+    cut: [["path", { d: "M9.3 4.8l1.9 1.9" }]],
+    skip: [1],
+  },
+  // The arrow keeps a gap from the filled tray it drops into or lifts from.
+  queue: {
+    fill: [0],
+    cut: [["path", { d: "M8 1.75v7.5M5 6.5l3 3 3-3", "stroke-width": 3.5 }]],
+  },
+  unqueue: {
+    fill: [0],
+    cut: [["path", { d: "M8 10.25V2.75M5 5.5l3-3 3 3", "stroke-width": 3.5 }]],
+  },
+  lock: { fill: [0], cut: [2] },
+  unblock: { fill: [0], cut: [2] },
+  alert: { fill: [0], cut: [1, 2] },
+  info: { fill: [0], cut: [1, 2] },
+  warning: { fill: [0], cut: [1, 2] },
+};
+
 // Larger spot illustrations (64x48); parts carry classes so CSS colours them.
 const ART = {
   "no-match": [
@@ -245,9 +321,12 @@ const make = (tag, attrs) => {
   return el;
 };
 
-export function icon(name) {
+let maskSeq = 0;
+
+// → the 16x16 icon: outline by default, its solid form when active.
+export function icon(name, { active = false } = {}) {
   const root = make("svg", {
-    class: `icon icon-${name}`,
+    class: active ? `icon icon-${name} icon-solid` : `icon icon-${name}`,
     viewBox: "0 0 16 16",
     width: 16,
     height: 16,
@@ -255,10 +334,50 @@ export function icon(name) {
     stroke: "currentColor",
     "stroke-width": 1.5,
     "stroke-linecap": "round",
+    ...(active && { "stroke-linejoin": "round" }),
     "aria-hidden": "true",
     focusable: "false",
   });
-  root.append(...ICONS[name].map(([tag, attrs]) => make(tag, attrs)));
+  const shapes = ICONS[name];
+  if (!active) {
+    root.append(...shapes.map(([tag, attrs]) => make(tag, attrs)));
+    return root;
+  }
+  const { fill = [], cut = [], line = [], skip = [] } = SOLID[name];
+  const shape = (s) => (typeof s === "number" ? shapes[s] : s);
+  const body = make("g", { fill: "currentColor" });
+  body.append(...fill.map(shape).map(([tag, attrs]) => make(tag, attrs)));
+  if (cut.length) {
+    const id = `icon-cut-${++maskSeq}`;
+    const mask = make("mask", {
+      id,
+      maskUnits: "userSpaceOnUse",
+      x: 0,
+      y: 0,
+      width: 16,
+      height: 16,
+    });
+    mask.append(
+      make("rect", { width: 16, height: 16, fill: "white", stroke: "none" }),
+      ...cut.map(shape).map(([tag, attrs]) =>
+        make(tag, {
+          ...attrs,
+          fill: attrs.fill && attrs.fill !== "none" ? "black" : "none",
+          stroke: attrs.stroke === "none" ? "none" : "black",
+        }),
+      ),
+    );
+    body.setAttribute("mask", `url(#${id})`);
+    root.append(mask);
+  }
+  const named = new Set([...fill, ...cut, ...skip]);
+  root.append(
+    body,
+    ...shapes
+      .filter((_, i) => !named.has(i))
+      .concat(line)
+      .map(([tag, attrs]) => make(tag, attrs)),
+  );
   return root;
 }
 
