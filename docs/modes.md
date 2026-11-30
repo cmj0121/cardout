@@ -408,6 +408,23 @@ the app. Repositories linked to the account then stop reading, public and privat
 and the repository list of **From GitHub** sends you back to sign-in; signing in again authorizes the app afresh and
 the linked repositories pick up the new token.
 
+### When GitHub refuses the borrowed token
+
+GitHub can revoke the token without telling the board: when the app is revoked as above, or when the same OAuth app
+has issued too many tokens to your account (GitHub keeps about ten and drops the oldest). A repository linked to the
+account then reads as unreadable with `repository unreadable: auth`, and its rules and merge checks wait, so passed
+cards stay in `verifying`.
+
+The board and **Repo setup** then explain this and show **Sign in to GitHub again**. It runs the usual GitHub
+sign-in without signing out first, stores the account's new token and brings you back to the page you were on. The
+server reads every repository linked to that account again right away: each one readable is `ok` again with its next
+merge check scheduled, and one still unreadable shows its new error. Other reasons (`not_found`, `network`,
+`rate_limited` and so on) do not offer a sign-in, since a new token would not help.
+
+A repository with a token of its own that GitHub refuses points to **Repo setup** instead, to replace that token.
+For a private repository the board must keep reading whoever signs in, give it a token of its own (a fine-grained
+token with read access to its contents is enough): it does not depend on your sign-in.
+
 ## Storage
 
 The server keeps cards in a database, and you choose which one:

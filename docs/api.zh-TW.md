@@ -64,7 +64,8 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 儲存庫以 `https://<host>/<path>` 的形式儲存。Hash 由伺服器產生（送出 `hash` 會被拒絕），
 伺服器會先讀取儲存庫再回應，因此無法讀取的儲存庫不會被註冊。已註冊的 URL 會回應 `conflict`，並指出它的 hash。
 `token` 是 GitHub access token，只接受 `github.com`，並以 `CARDOUT_SECRET` 加密儲存；回應中只會有 `hasToken`。
-儲存庫的 URL 一經設定就無法變更。每個儲存庫都帶有 `url`、`hasToken`、`defaultBranch`、
+儲存庫的 URL 一經設定就無法變更。每個儲存庫都帶有 `url`、`hasToken`、`tokenSource`（`none`；`repo` 表示它自己的 token；
+`login` 表示借用 GitHub 登入的 token；絕不含 token 或登入名稱）、`defaultBranch`、
 `readStatus`（`unknown`、`ok`、`unreadable` 或 `no_url`）、`lastReadError`、`lastReadAt` 與
 `rulesHash`（它的 `.cardout.yaml` 中舊版的 `repo.hash`，會被忽略；hash 由 git URL 產生）。`lastCheckAt` 是
 merge checker 最後一次讀取的時間，`nextCheckAt` 是該時間加上規則中的 merge 間隔；伺服器從未檢查或無法讀取該儲存庫時，

@@ -379,6 +379,21 @@ GitHub 觸及 rate limit 或無法連線時，選擇器會顯示原因，你可�
 之後連結到這個帳號的儲存庫，無論公開或私有，都無法讀取，直到你再次登入，**From GitHub** 的儲存庫清單也會把你送回登入頁；
 再次登入會重新授權這個 app，連結的儲存庫便會使用新的 token。
 
+### GitHub 拒絕借用的 token 時
+
+GitHub 可能在看板不知情的情況下撤銷 token：例如如上所述撤銷了 app，或同一個 OAuth app 對你的帳號核發了太多 token
+（GitHub 大約只保留十個，會丟掉最舊的）。此時連結到這個帳號的儲存庫會顯示無法讀取，錯誤是 `repository unreadable: auth`，
+它的規則與 merge check 都會停住，已通過的 card 會一直停在 `verifying`。
+
+看板與 **Repo setup** 這時會說明原因，並顯示 **Sign in to GitHub again** 按鈕。它會走一次一般的 GitHub 登入，不需要先登出，
+儲存該帳號的新 token，並帶你回到原本的頁面。伺服器會立刻重新讀取所有連結到這個帳號的儲存庫：可讀的會回到 `ok`，
+並排定下一次 merge check；仍然無法讀取的會顯示新的錯誤。其他原因（`not_found`、`network`、`rate_limited` 等）
+不會提供重新登入，因為換新 token 也沒有幫助。
+
+儲存庫使用自己的 token 而被 GitHub 拒絕時，則會提示到 **Repo setup** 更換那個 token。
+若私有儲存庫需要不論誰登入都能持續被看板讀取，請給它自己的 token（只需對內容有讀取權限的 fine-grained token）：
+這樣它就不依賴你的登入。
+
 ## 儲存
 
 伺服器將 card 保存在資料庫中，由你選擇使用哪一種：
