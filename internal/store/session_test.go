@@ -171,6 +171,68 @@ func TestLinkedRepoToken(t *testing.T) {
 	}
 }
 
+func TestLinkRepoLogin(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openAuth(t)
+	signIn(t, s, "octo", "tok")
+	signIn(t, s, "other", "tok_other")
+	link := func(hash, login string) (Repo, error) {
+		return s.UpdateRepo(ctx, hash, RepoPatch{SetTokenLogin: true, TokenLogin: login})
+	}
+
+	bare, err := s.CreateRepo(ctx, NewRepo{URL: "https://github.com/octo/imported"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRepoRead(ctx, bare.Hash, RepoRead{Status: ReadUnreadable, Error: "unreadable: not_found"}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		r, err := link(bare.Hash, "octo")
+		if err != nil || r.TokenSource != TokenFromLogin || r.TokenLogin != "octo" || r.ReadStatus != ReadUnknown || r.LastReadError != nil {
+			t.Fatalf("link = %+v, %v", r, err)
+		}
+	}
+	if tok, err := s.RepoToken(ctx, bare.Hash); err != nil || tok != "tok" {
+		t.Fatalf("RepoToken linked = %q, %v", tok, err)
+	}
+	_, err = link(bare.Hash, "other")
+	wantCode(t, err, Conflict)
+
+	own, err := s.CreateRepo(ctx, NewRepo{URL: "https://github.com/octo/own", Token: new("own")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = link(own.Hash, "octo")
+	wantCode(t, err, Conflict)
+	if tok, err := s.RepoToken(ctx, own.Hash); err != nil || tok != "own" {
+		t.Fatalf("RepoToken own after a refused link = %q, %v", tok, err)
+	}
+
+	lab, err := s.CreateRepo(ctx, NewRepo{URL: "https://gitlab.com/octo/x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ghost, err := s.CreateRepo(ctx, NewRepo{URL: "https://github.com/octo/ghost"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, try := range map[string]func() error{
+		"not github": func() error { _, err := link(lab.Hash, "octo"); return err },
+		"no account": func() error { _, err := link(ghost.Hash, "ghost"); return err },
+		"with token": func() error {
+			_, err := s.UpdateRepo(ctx, ghost.Hash, RepoPatch{SetToken: true, Token: new("t"), SetTokenLogin: true, TokenLogin: "octo"})
+			return err
+		},
+	} {
+		if err := try(); CodeOf(err) != Invalid {
+			t.Fatalf("%s: code = %q (err %v), want invalid", name, CodeOf(err), err)
+		}
+	}
+	_, err = link("NOPE0000", "octo")
+	wantCode(t, err, NotFound)
+}
+
 func TestAuthStoresNoSecrets(t *testing.T) {
 	s, _ := openAuth(t)
 	cookie := signIn(t, s, "octo", "ghp_plaintext_token")

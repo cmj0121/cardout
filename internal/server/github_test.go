@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -231,12 +232,17 @@ func TestGitHubImport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	mine, err := e.st.CreateRepo(ctx, store.NewRepo{URL: "https://github.com/octo/mine", Token: new("own")})
+	if err != nil {
+		t.Fatal(err)
+	}
 	e.rd.setFile("https://github.com/octo/private", "version: 1\ngit:\n  trailer: Card\n")
 
-	res := e.importRepos(t, "octo/public", "octo/private", "Octo/Old", "octo/gone", "octo/limited")
+	res := e.importRepos(t, "octo/public", "octo/private", "Octo/Old", "octo/gone", "octo/limited", "octo/mine")
 	want := []struct{ name, status, message string }{
-		{"octo/public", "created", ""}, {"octo/private", "created", ""}, {"Octo/Old", "exists", ""},
+		{"octo/public", "created", ""}, {"octo/private", "created", ""}, {"Octo/Old", "linked", ""},
 		{"octo/gone", "error", "not found or no access"}, {"octo/limited", "error", "GitHub rate limit reached; try again later"},
+		{"octo/mine", "exists", ""},
 	}
 	if len(res) != len(want) {
 		t.Fatalf("results = %+v", res)
@@ -251,10 +257,16 @@ func TestGitHubImport(t *testing.T) {
 			t.Errorf("result %d = %+v (message %q), want %+v", i, r, msg, w)
 		}
 	}
-	if res[2].Repo.Hash != old.Hash {
-		t.Errorf("exists repo = %s, want %s", res[2].Repo.Hash, old.Hash)
+	if res[2].Repo.Hash != old.Hash || res[2].Repo.TokenSource != store.TokenFromLogin {
+		t.Errorf("linked repo = %+v, want %s borrowing the sign-in token", res[2].Repo, old.Hash)
 	}
-	created := []store.Repo{*res[0].Repo, *res[1].Repo}
+	if r := res[5].Repo; r.Hash != mine.Hash || r.TokenSource != store.TokenFromRepo {
+		t.Errorf("exists repo = %+v, want %s keeping its own token", r, mine.Hash)
+	}
+	if tok, err := e.st.RepoToken(ctx, mine.Hash); err != nil || tok != "own" {
+		t.Errorf("RepoToken(%s) = %q, %v, want its own token kept", mine.Hash, tok, err)
+	}
+	created := []store.Repo{*res[0].Repo, *res[1].Repo, *res[2].Repo}
 	for _, r := range created {
 		if !r.HasToken || r.ReadStatus != store.ReadUnknown {
 			t.Errorf("created %s: hasToken %v readStatus %s, want linked and not read yet", r.Hash, r.HasToken, r.ReadStatus)
@@ -394,4 +406,89 @@ func TestReadLaterAfterDrainIsDropped(t *testing.T) {
 	if n, _ := rd.counts(); n != 0 {
 		t.Fatalf("%d reads running after drain", n)
 	}
+}
+
+// privateReader reads a repository only with a token, as GitHub does a private one.
+type privateReader struct{ *fakeReader }
+
+func (p privateReader) Probe(ctx context.Context, src gitsrc.Source) (string, error) {
+	if src.Token == "" {
+		return "", &gitsrc.ReadError{Reason: gitsrc.ReasonNotFound}
+	}
+	return p.fakeReader.Probe(ctx, src)
+}
+
+func TestGitHubLinkLogin(t *testing.T) {
+	api := newPickerAPI()
+	rd := privateReader{newFakeReader()}
+	e := newAuthEnv(t, api, WithReader(rd))
+	cookie := e.signIn(t)
+	ctx := context.Background()
+	create := func(url string, in store.NewRepo) store.Repo {
+		t.Helper()
+		in.URL = url
+		r, err := e.st.CreateRepo(ctx, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	imported := create("https://github.com/octo/imported", store.NewRepo{})
+	gone := create("https://github.com/octo/gone", store.NewRepo{})
+	own := create("https://github.com/octo/own", store.NewRepo{Token: new("own")})
+	lab := create("https://gitlab.com/octo/lab", store.NewRepo{})
+	for _, r := range []store.Repo{imported, gone} {
+		if err := e.st.SetRepoRead(ctx, r.Hash, store.RepoRead{Status: store.ReadUnreadable, Error: "unreadable: not_found"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(hash string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := e.do(t, req{method: "POST", path: "/api/v1/repos/" + hash + "/link-login", origin: canonical, cookies: cookies})
+		if strings.Contains(rec.Body.String(), testAccessToken) || strings.Contains(e.logs.String(), testAccessToken) {
+			t.Fatalf("the GitHub token leaked into a response or the log")
+		}
+		return rec
+	}
+	tokenOf := func(hash string) string {
+		t.Helper()
+		tok, err := e.st.RepoToken(ctx, hash)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+
+	if rec := link(imported.Hash); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("link without a session = %d %s", rec.Code, rec.Body.String())
+	}
+	if tokenOf(imported.Hash) != "" {
+		t.Fatal("a link without a session linked the repository")
+	}
+
+	rec := link(imported.Hash, cookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("link = %d %s", rec.Code, rec.Body.String())
+	}
+	var got store.Repo
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.TokenSource != store.TokenFromLogin || got.ReadStatus != store.ReadOK || got.LastCheckAt == nil {
+		t.Fatalf("linked repo = %+v, want read with the sign-in token", got)
+	}
+	if tokenOf(imported.Hash) != testAccessToken {
+		t.Fatal("the linked repository does not read with the sign-in token")
+	}
+
+	assertError(t, link(gone.Hash, cookie), "invalid")
+	if r, _ := findRepo(ctx, e.st, gone.Hash); r.TokenSource != store.TokenNone {
+		t.Fatalf("an unreadable repository was linked: %+v", r)
+	}
+	assertError(t, link(own.Hash, cookie), "conflict")
+	if tokenOf(own.Hash) != "own" {
+		t.Fatal("a link replaced the repository's own token")
+	}
+	assertError(t, link(lab.Hash, cookie), "invalid")
+	assertError(t, link("NOPE0000", cookie), "not_found")
 }

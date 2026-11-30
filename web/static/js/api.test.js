@@ -71,6 +71,7 @@ test("each method hits its endpoint with the documented body", async () => {
   await api.updateRepo("AB12CD34", { url: "git@host.test:me/two" });
   await api.updateRepo("AB12CD34", { token: null });
   await api.refreshRepo("AB12CD34");
+  await api.linkLogin("AB12CD34");
   await api.counts({ repo: "AB12CD34" });
   await api.rules({ repo: "AB12CD34" });
   await api.getCard(K);
@@ -109,6 +110,7 @@ test("each method hits its endpoint with the documented body", async () => {
       ["PATCH", "/api/v1/repos/AB12CD34", { url: "git@host.test:me/two" }],
       ["PATCH", "/api/v1/repos/AB12CD34", { token: null }],
       ["POST", "/api/v1/repos/AB12CD34/refresh", undefined],
+      ["POST", "/api/v1/repos/AB12CD34/link-login", undefined],
       ["GET", "/api/v1/repos/AB12CD34/counts", undefined],
       ["GET", "/api/v1/repos/AB12CD34/rules", undefined],
       ["GET", `/api/v1/cards/${K}`, undefined],
