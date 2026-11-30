@@ -476,7 +476,7 @@ func TestMigrateDownTo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, err := st.SchemaVersion(context.Background()); err != nil || v != 9 {
+	if v, err := st.SchemaVersion(context.Background()); err != nil || v != 10 {
 		t.Fatalf("SchemaVersion = %d, %v", v, err)
 	}
 	st.Close()

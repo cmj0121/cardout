@@ -157,9 +157,11 @@ func TestIssueSyncWritesEachCommentOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent := store.Actor{Kind: "agent", Name: "claude-1"}
-	if _, err := e.st.PickCard(ctx, e.linked, agent); err != nil {
+	picked, err := e.st.PickCard(ctx, e.linked, agent)
+	if err != nil {
 		t.Fatal(err)
 	}
+	agent.Token = picked.PickToken
 	if _, err := e.st.Comment(ctx, e.linked, "Working on it.", agent); err != nil {
 		t.Fatal(err)
 	}
