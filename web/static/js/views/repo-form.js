@@ -1,4 +1,4 @@
-import { h } from "../dom.js";
+import { h, setBusy } from "../dom.js";
 import { parseRepoURL } from "../repourl.js";
 import { sentence, trackDirty } from "./create.js";
 
@@ -118,7 +118,7 @@ function onSubmit(form, { inputs, values, check, error, button, toast, run }) {
       inputs[err.field]?.focus();
       return;
     }
-    button.disabled = true;
+    setBusy(button, true);
     dirty.clear();
     try {
       await run(input);
@@ -131,7 +131,7 @@ function onSubmit(form, { inputs, values, check, error, button, toast, run }) {
       const onToken = /token/i.test(err.message) || !inputs.url;
       (onToken ? inputs.token : inputs.url).focus();
     } finally {
-      button.disabled = false;
+      setBusy(button, false);
     }
   });
 }

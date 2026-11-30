@@ -1,4 +1,4 @@
-import { clear, h } from "../dom.js";
+import { clear, h, setBusy } from "../dom.js";
 import { TYPES } from "../model.js";
 import { LABELS } from "./board.js";
 
@@ -130,7 +130,10 @@ export function render(root, { api, session, toast, preset = {}, onCreated }) {
   async function submit(e) {
     e.preventDefault();
     const data = new FormData(e.currentTarget);
+    const button = e.currentTarget.querySelector?.("[type=submit]");
+    if (button?.disabled) return;
     error.textContent = "";
+    if (button) setBusy(button, true);
     dirty.clear();
     try {
       const card = await api.createCard(
@@ -152,6 +155,8 @@ export function render(root, { api, session, toast, preset = {}, onCreated }) {
       dirty.check();
       showError(err);
       if (/subject/.test(err.message)) subject.focus();
+    } finally {
+      if (button) setBusy(button, false);
     }
   }
 

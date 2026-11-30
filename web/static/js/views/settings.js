@@ -1,5 +1,5 @@
 import { csvFilename, downloadCSV, toCSV } from "../csv.js";
-import { clear, h } from "../dom.js";
+import { clear, h, setBusy } from "../dom.js";
 import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../model.js";
 import {
   LABELS,
@@ -444,7 +444,7 @@ function tokenLine(repo, { api, toast, form }) {
     const remove = smallButton(
       "Remove token",
       async () => {
-        remove.disabled = true;
+        setBusy(remove, true);
         keep.disabled = true;
         try {
           await api.updateRepo(repo.hash, { token: null });
@@ -565,7 +565,7 @@ export function render(
   };
 
   async function refresh(hash, button) {
-    button.disabled = true;
+    setBusy(button, true);
     button.textContent = "Refreshing";
     try {
       const repo = await api.refreshRepo(hash);
@@ -574,7 +574,7 @@ export function render(
     } catch (err) {
       toast(sentence(err.message), "error");
     } finally {
-      button.disabled = false;
+      setBusy(button, false);
       button.textContent = "Refresh rules";
     }
   }
@@ -584,7 +584,7 @@ export function render(
     const live = () => t === turn;
     const loaded = await loadOrShow(
       root,
-      { toast, live },
+      { toast, live, label: "Loading repo setup…" },
       async () => {
         const repos = await api.listRepos();
         if (repos.length === 0) return { repos };

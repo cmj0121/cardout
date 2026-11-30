@@ -174,3 +174,37 @@ export function illustration(name) {
   root.append(...ART[name].map(([tag, attrs]) => make(tag, attrs)));
   return root;
 }
+
+// The loading mark: three cards dealt into a fan, in turn, while label is
+// read out as a status. Motion only; CSS calms it under reduced motion.
+export function loader(label) {
+  return h(
+    "div",
+    { class: "loader", role: "status" },
+    h(
+      "span",
+      { class: "loader-deck", "aria-hidden": "true" },
+      h("span", { class: "loader-card" }),
+      h("span", { class: "loader-card" }),
+      h("span", { class: "loader-card" }),
+    ),
+    h("span", { class: "loader-label" }, label),
+  );
+}
+
+// Paints loader(label) into root if root is still empty after delay ms, so a
+// fast load never flashes it. → stop(), which cancels a pending paint.
+export function loadingIn(root, label, delay = 200) {
+  const timer = setTimeout(() => {
+    if (!root.firstChild) root.append(loader(label));
+  }, delay);
+  return () => clearTimeout(timer);
+}
+
+// A button whose request is in flight: disabled, and aria-busy, which CSS
+// animates. Its label stays, so the busy button keeps its width and name.
+export function setBusy(button, on) {
+  button.disabled = on;
+  if (on) button.setAttribute("aria-busy", "true");
+  else button.removeAttribute("aria-busy");
+}

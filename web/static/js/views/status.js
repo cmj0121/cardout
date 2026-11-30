@@ -104,7 +104,7 @@ export function render(root, { api, route, go, toast }) {
     const live = () => t === turn;
     const loaded = await loadOrShow(
       root,
-      { toast, live },
+      { toast, live, label: "Loading cards…" },
       async () => {
         const repos = await api.listRepos();
         if (repos.length === 0) return { repos };

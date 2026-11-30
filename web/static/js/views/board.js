@@ -1,4 +1,4 @@
-import { clear, h, icon, illustration } from "../dom.js";
+import { clear, h, icon, illustration, loadingIn } from "../dom.js";
 import { enableReorder } from "../dnd.js";
 import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../model.js";
 import { canClose } from "../rules.js";
@@ -505,8 +505,15 @@ export function loadError(err, onRetry) {
 }
 
 // Runs load(); on failure toasts the reason and paints loadError into root.
+// An empty root (a first load, not a redraw) shows the loader while it waits.
 // → the loaded value, or null when it failed.
-export async function loadOrShow(root, { toast, live }, load, onRetry) {
+export async function loadOrShow(
+  root,
+  { toast, live, label = "Loading…" },
+  load,
+  onRetry,
+) {
+  const stop = loadingIn(root, label);
   try {
     return await load();
   } catch (err) {
@@ -516,6 +523,8 @@ export async function loadOrShow(root, { toast, live }, load, onRetry) {
       root.append(loadError(err, onRetry));
     }
     return null;
+  } finally {
+    stop();
   }
 }
 
@@ -595,7 +604,7 @@ export function render(root, ctx) {
     const live = () => t === turn;
     const loaded = await loadOrShow(
       root,
-      { toast, live },
+      { toast, live, label: "Loading the board…" },
       async () => {
         const repos = await api.listRepos();
         if (repos.length === 0) return { repos };

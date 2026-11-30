@@ -9,7 +9,7 @@ import {
   signinHash,
 } from "./js/auth.js";
 import { createApi } from "./js/api.js";
-import { avatar, clear, h, icon } from "./js/dom.js";
+import { avatar, clear, h, icon, loadingIn } from "./js/dom.js";
 import { LIVE_TEXT, createFollower, editing, trackDrag } from "./js/live.js";
 import { go, onChange, parse } from "./js/router.js";
 import { toast } from "./js/toast.js";
@@ -236,12 +236,15 @@ function mount(ctx, hash) {
 }
 
 async function start() {
+  const stop = loadingIn(root, "Loading CardOut…");
   try {
     session = await fetchSession(api);
   } catch (err) {
     clear(root);
     root.append(boardView.loadError(err, start));
     return;
+  } finally {
+    stop();
   }
   render();
 }

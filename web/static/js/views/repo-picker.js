@@ -1,7 +1,7 @@
 // "From GitHub": pick repositories the signed-in account can reach and import
 // them in one request (PLAN D6). Rows are built once per repo and updated in
 // place, so focus and typed filter text survive every change.
-import { h } from "../dom.js";
+import { h, loader, setBusy } from "../dom.js";
 import { sentence } from "./create.js";
 
 export const MAX_IMPORT = 50;
@@ -137,6 +137,9 @@ export function repoPicker({ api, toast, onImported, onClose, titled = true }) {
 
   const error = h("p", { class: "form-error", role: "alert" });
   const status = h("p", { class: "gh-status", role: "status" });
+  // The first page's wait; later pages animate the Load more button instead.
+  const loading = loader("Loading your repositories…");
+  loading.setAttribute("hidden", "");
   const search = h("input", {
     type: "search",
     name: "filter",
@@ -243,22 +246,24 @@ export function repoPicker({ api, toast, onImported, onClose, titled = true }) {
     all.disabled = s.importing || !shown.some(picker.selectable);
     allLabel.textContent = `Select all ${shown.length} shown`;
     const n = s.selected.size;
-    submit.textContent = s.importing ? "Importing…" : importLabel(n);
-    submit.disabled = n === 0 || n > MAX_IMPORT || s.importing;
-    if (s.nextPage == null) more.setAttribute("hidden", "");
+    submit.textContent = s.importing ? "Importing" : importLabel(n);
+    setBusy(submit, s.importing);
+    if (!s.importing) submit.disabled = n === 0 || n > MAX_IMPORT;
+    const first = s.loading && s.repos.length === 0;
+    if (s.nextPage == null || first) more.setAttribute("hidden", "");
     else more.removeAttribute("hidden");
-    more.disabled = s.loading;
-    more.textContent = s.loading ? "Loading…" : "Load more";
-    status.textContent =
-      s.loading && s.repos.length === 0
-        ? "Loading your repositories…"
-        : s.repos.length === 0
-          ? "No repositories on this GitHub account."
-          : shown.length === 0
-            ? `No repository matches “${s.query.trim()}”.`
-            : n > MAX_IMPORT
-              ? `Pick at most ${MAX_IMPORT} at a time; ${n} are picked.`
-              : "";
+    setBusy(more, s.loading);
+    if (first) loading.removeAttribute("hidden");
+    else loading.setAttribute("hidden", "");
+    status.textContent = first
+      ? ""
+      : s.repos.length === 0
+        ? "No repositories on this GitHub account."
+        : shown.length === 0
+          ? `No repository matches “${s.query.trim()}”.`
+          : n > MAX_IMPORT
+            ? `Pick at most ${MAX_IMPORT} at a time; ${n} are picked.`
+            : "";
   }
 
   async function load() {
@@ -326,6 +331,7 @@ export function repoPicker({ api, toast, onImported, onClose, titled = true }) {
       h("label", { class: "gh-all" }, all, allLabel),
     ),
     list,
+    loading,
     status,
     more,
     error,
