@@ -214,6 +214,23 @@ again, then gets the full number of checks.
 The merge check's changes are written to the activity log as the system actor `merge-check`. A card that never
 lands is handed to a human the same way a card whose verification keeps failing is.
 
+### Stacked cards
+
+A card can be stacked on another task or bug of the same repository when its branch is built on that card's branch
+before it lands. The holder records the base with `card_link` `stacked_on`, and the card shows it as `stackedOn`;
+the board's card view links to the base.
+
+- **The merge check waits for the base.** While the base is not `merged`, the stacked card is not checked, counts no
+  check and its next check does not move, however long the base takes to land. The board marks the merge check as
+  paused.
+- **The count starts over.** When the base becomes `merged`, every passed card stacked on it gets the full number of
+  checks again, starting at once.
+- **A closed base blocks.** When the base is closed without merging, the open cards stacked on it move to `blocked`
+  with a comment naming the base; nothing is rebased for them.
+
+The old tip of the base branch, which a rebase needs, stays in the stacked card's `stacked on <key> at <sha>`
+comment: `stackedOn` names the base card, not a commit.
+
 ## Blocked always needs a human
 
 `blocked` is the one status an agent can enter but never leave. Only a human takes a card out of it: the human
