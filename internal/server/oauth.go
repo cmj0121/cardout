@@ -286,6 +286,9 @@ func (o *oauthServer) authorize(c *gin.Context) {
 	}
 	u, _ := url.Parse(req.RedirectURI)
 	c.Header("Cache-Control", "no-store")
+	// Under the server's no-referrer policy a browser sends the form's POST with Origin: null,
+	// which hostGuard refuses; same-origin keeps the real Origin here and sends nothing off-site.
+	c.Header("Referrer-Policy", "same-origin")
 	c.Header("Content-Type", "text/html; charset=utf-8")
 	c.Status(http.StatusOK)
 	_ = consentPage.Execute(c.Writer, consentData{Login: sess.Login, Return: u.Host, Req: req})
@@ -443,7 +446,6 @@ var consentPage = template.Must(template.New("consent").Parse(`<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="referrer" content="no-referrer">
 <title>Authorize · CardOut</title>
 <link rel="stylesheet" href="/style.css">
 </head>
