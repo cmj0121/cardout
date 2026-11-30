@@ -1,5 +1,6 @@
 import { clear, h, icon, illustration, loadingIn } from "../dom.js";
 import { afterCarry, carrying, enableDropZone, enableReorder } from "../dnd.js";
+import { agentLogo } from "../agents.js";
 import { REDUCED_MOTION, landingSeed, measure, play } from "../flip.js";
 import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../model.js";
 import {
@@ -410,10 +411,11 @@ function pickBadge(card, pick) {
       class: "pick-badge",
       tabindex: "0",
       role: "img",
-      "aria-label": "Picked",
+      "aria-label": `Picked by ${pick.agent}`,
       "aria-describedby": id,
     },
     icon("picked"),
+    agentLogo(pick.agent),
     h(
       "span",
       { class: "pick-tip", role: "tooltip", id },
