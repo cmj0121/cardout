@@ -4,9 +4,13 @@ import assert from "node:assert/strict";
 import { TYPES } from "../model.js";
 import { createFakeApi } from "../../../testdata/fake-api.js";
 import {
+  actionHash,
   activePick,
   boardHash,
+  carry,
   cardMenu,
+  dropAction,
+  heldRedraw,
   columnCounts,
   emptyCopy,
   expiryTimer,
@@ -425,4 +429,269 @@ test("loadOrShow passes data through and turns an API error into a toast and ret
   const stale = { ...ctx, live: () => false };
   assert.equal(await loadOrShow(root, stale, load("DEADBEEF"), retry), null);
   assert.equal(toasts.length, 1);
+});
+
+const BOARD = [
+  "initial",
+  "queued",
+  "planning",
+  "processing",
+  "verifying",
+  "merged",
+];
+const OK = (row) => BOARD.filter((to) => dropAction(...row(to)) !== null);
+
+test("dropAction: Queued queues an unpicked initial task or bug, Initial unqueues a queued one", () => {
+  for (const type of ["task", "bug"]) {
+    assert.equal(dropAction(tile(type, "initial"), "queued"), "queue");
+    assert.equal(dropAction(tile(type, "queued"), "initial"), "unqueue");
+    assert.deepEqual(
+      OK((to) => [tile(type, "initial"), to]),
+      ["queued"],
+    );
+    assert.deepEqual(
+      OK((to) => [tile(type, "queued"), to]),
+      ["initial"],
+    );
+  }
+  const picked = tile("task", "initial", {
+    pick: { agent: "a", at: "2026-11-20T00:00:00Z" },
+  });
+  assert.equal(dropAction(picked, "queued"), null);
+});
+
+test("dropAction: Planning, Processing, Verifying and Merged never accept", () => {
+  for (const from of [...BOARD, "blocked"])
+    for (const type of ["epic", "story", "task", "bug"])
+      for (const to of [
+        "planning",
+        "processing",
+        "verifying",
+        "merged",
+        "blocked",
+      ])
+        assert.equal(dropAction(tile(type, from), to), null, `${from}→${to}`);
+  for (const from of ["planning", "processing", "verifying", "merged"])
+    assert.deepEqual(
+      OK((to) => [tile("task", from), to]),
+      [],
+      from,
+    );
+});
+
+test("dropAction: an epic or story moves only when its descendants can", () => {
+  const kid = (status, extra) => tile("task", status, { key: "K", ...extra });
+  const epic = tile("epic", "initial");
+  assert.equal(dropAction(epic, "queued", []), null);
+  assert.equal(dropAction(epic, "queued", [kid("initial")]), "queue");
+  assert.equal(dropAction(epic, "initial", [kid("initial")]), null);
+  const story = tile("story", "queued");
+  assert.equal(dropAction(story, "initial", [kid("queued")]), "unqueue");
+  assert.equal(
+    dropAction(story, "initial", [
+      kid("queued", { pick: { agent: "a", at: "2026-11-20T00:00:00Z" } }),
+    ]),
+    null,
+  );
+});
+
+test("dropAction: Closed opens close for any card that may close", () => {
+  for (const from of [
+    "initial",
+    "queued",
+    "planning",
+    "processing",
+    "verifying",
+    "blocked",
+  ])
+    assert.equal(dropAction(tile("task", from), "closed"), "close", from);
+  assert.equal(dropAction(tile("task", "merged"), "closed"), null);
+  assert.equal(dropAction(tile("task", "closed"), "closed"), null);
+  assert.equal(dropAction(undefined, "closed"), null);
+});
+
+test("dropAction: a blocked card unblocks onto Initial or Queued, unless derived", () => {
+  assert.equal(dropAction(tile("bug", "blocked"), "initial"), "unblock");
+  assert.equal(dropAction(tile("task", "blocked"), "queued"), "unblock");
+  assert.deepEqual(
+    OK((to) => [tile("task", "blocked"), to]),
+    ["initial", "queued"],
+  );
+  const derived = tile("epic", "blocked", { derived: true });
+  assert.equal(dropAction(derived, "initial"), null);
+  assert.equal(dropAction(derived, "closed"), "close");
+});
+
+test("actionHash opens a form, with the unblock target when given", () => {
+  assert.equal(
+    actionHash("CO-3F9A1B2C-7", "close"),
+    "#/card/CO-3F9A1B2C-7?action=close",
+  );
+  assert.equal(
+    actionHash("CO-3F9A1B2C-7", "unblock", "queued"),
+    "#/card/CO-3F9A1B2C-7?action=unblock&to=queued",
+  );
+});
+
+function carryCtx(cards) {
+  const api = createFakeApi({
+    repos: [{ hash: "3F9A1B2C", name: "cmj/cardout" }],
+    cards: cards.map(([id, status, type = "task"]) => ({
+      id,
+      key: `CO-3F9A1B2C-${id}`,
+      repo: "3F9A1B2C",
+      type,
+      subject: `card ${id}`,
+      status,
+    })),
+  });
+  const toasts = [];
+  const hashes = [];
+  const ctx = {
+    api,
+    cards: Object.fromEntries(
+      cards.map(([id, status, type = "task"]) => [
+        id,
+        { key: k(id), status, type },
+      ]),
+    ),
+    actor: { kind: "human", name: "cmj" },
+    toast: (...a) => toasts.push(a),
+    go: (h) => hashes.push(h),
+  };
+  const order = async (status) =>
+    (await api.listCards({ repo: "3F9A1B2C" }))
+      .filter((c) => c.status === status)
+      .map((c) => c.id);
+  return { api, ctx, toasts, hashes, order };
+}
+
+const k = (id) => `CO-3F9A1B2C-${id}`;
+const c = (ctx, id) => ctx.cards[id];
+
+test("carry queues the card, then places it at the drop position", async () => {
+  const { ctx, toasts, order } = carryCtx([
+    [1, "initial"],
+    [2, "queued"],
+    [3, "queued"],
+  ]);
+  await carry(ctx, c(ctx, 1), "queue", "queued", { after: k(2) });
+  assert.deepEqual(await order("queued"), [2, 1, 3]);
+  assert.deepEqual(toasts, [["Card queued"]]);
+});
+
+test("carry unqueues the card, and keeps its rank with no target", async () => {
+  const a = carryCtx([
+    [1, "initial"],
+    [2, "queued"],
+  ]);
+  await carry(a.ctx, c(a.ctx, 2), "unqueue", "initial", { before: k(1) });
+  assert.deepEqual(await a.order("initial"), [2, 1]);
+  assert.deepEqual(a.toasts, [["Card unqueued"]]);
+
+  const b = carryCtx([[1, "queued"]]);
+  await carry(b.ctx, c(b.ctx, 1), "unqueue", "initial", null);
+  assert.deepEqual(await b.order("initial"), [1]);
+  assert.ok(!b.ctx.api.calls.some((c) => c.method === "moveCard"));
+});
+
+test("carry toasts a refused queue and does not move the card", async () => {
+  const { ctx, toasts } = carryCtx([
+    [1, "planning"],
+    [2, "queued"],
+  ]);
+  await carry(ctx, c(ctx, 1), "queue", "queued", { after: k(2) });
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0][1], "error");
+  assert.ok(!ctx.api.calls.some((c) => c.method === "moveCard"));
+});
+
+test("carry opens the close or unblock form instead of acting", async () => {
+  const { ctx, hashes } = carryCtx([[1, "blocked"]]);
+  await carry(ctx, c(ctx, 1), "close", "closed", null);
+  await carry(ctx, c(ctx, 1), "unblock", "queued", null);
+  assert.deepEqual(hashes, [
+    `#/card/${k(1)}?action=close`,
+    `#/card/${k(1)}?action=unblock&to=queued`,
+  ]);
+  assert.ok(!ctx.api.calls.some((c) => /close|unblock/.test(c.method)));
+});
+
+test("carry says a queued card was not placed when the move fails", async () => {
+  const { ctx, toasts, order } = carryCtx([
+    [1, "initial"],
+    [2, "queued"],
+  ]);
+  await carry(ctx, c(ctx, 1), "queue", "queued", { after: "CO-3F9A1B2C-99" });
+  assert.deepEqual(await order("queued"), [1, 2]);
+  assert.equal(toasts.length, 1);
+  assert.match(toasts[0][0], /^Card queued, but not placed there\. [A-Z]/);
+  assert.equal(toasts[0][1], "error");
+});
+
+test("carry queues an epic's descendants and leaves the epic's rank alone", async () => {
+  const { ctx, toasts, order } = carryCtx([
+    [1, "initial", "epic"],
+    [2, "queued"],
+  ]);
+  await ctx.api.createCard({
+    repo: "3F9A1B2C",
+    type: "task",
+    subject: "kid",
+    parent: k(1),
+  });
+  await carry(ctx, c(ctx, 1), "queue", "queued", { after: k(2) });
+  assert.deepEqual(toasts, [["Card queued"]]);
+  assert.ok(!ctx.api.calls.some((x) => x.method === "moveCard"));
+  // The epic now reads queued but keeps its rank ahead of 2.
+  assert.deepEqual(await order("queued"), [1, 2, 3]);
+});
+
+// A drag that the test starts and ends by hand.
+function fakeDrag() {
+  const waiting = new Set();
+  const drag = {
+    on: false,
+    carrying: () => drag.on,
+    afterCarry: (fn) => (drag.on ? waiting.add(fn) : fn()),
+    end() {
+      drag.on = false;
+      for (const fn of waiting) fn();
+      waiting.clear();
+    },
+  };
+  return drag;
+}
+
+test("heldRedraw holds live changes during a drag, then redraws once", () => {
+  const drag = fakeDrag();
+  let draws = 0;
+  const held = heldRedraw(() => draws++, drag);
+  held.onChange();
+  assert.equal(draws, 1, "no drag: at once");
+  drag.on = true;
+  held.onChange();
+  held.onChange();
+  assert.equal(draws, 1, "held while dragging");
+  drag.end();
+  assert.equal(draws, 2, "exactly one redraw after");
+  held.stop();
+  held.onChange();
+  assert.equal(draws, 2, "nothing after stop");
+});
+
+test("heldRedraw redraws once, after a dropped queue is placed", async () => {
+  const { ctx } = carryCtx([
+    [1, "initial"],
+    [2, "queued"],
+  ]);
+  const seen = [];
+  const held = heldRedraw(
+    () => seen.push(ctx.api.calls.map((x) => x.method)),
+    fakeDrag(),
+  );
+  ctx.api.subscribe(held.onChange);
+  await held.hold(carry(ctx, c(ctx, 1), "queue", "queued", { after: k(2) }));
+  assert.equal(seen.length, 1);
+  assert.deepEqual(seen[0].slice(-2), ["queueCard", "moveCard"]);
 });

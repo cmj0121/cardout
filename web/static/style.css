@@ -587,12 +587,50 @@ body:has(.board) #app,
   scroll-snap-align: start;
   transition:
     background-color 160ms ease,
-    box-shadow 160ms ease;
+    box-shadow 160ms ease,
+    opacity 160ms ease;
 }
 
 .pile:has(.stack.drag-over) {
   background: var(--panel-hot);
   box-shadow: inset 0 0 0 2px var(--panel-ring);
+}
+
+/* While a card is carried: lists that take it wait with a dashed ring,
+   lists that refuse it recede. */
+.pile.drop-ok,
+.side-link.drop-ok {
+  outline: 2px dashed var(--panel-ring);
+  outline-offset: -2px;
+}
+
+.side-link.drop-ok {
+  outline-offset: 1px;
+}
+
+.side-link.drag-over {
+  background: var(--panel-hot);
+  outline-style: solid;
+}
+
+.pile.drop-no,
+.side-link.drop-no {
+  opacity: 0.55;
+}
+
+/* Blocked page: the columns a carried blocked card can be unblocked to. */
+/* Its space is kept, so the toolbar does not shift under the drag. */
+.drop-rail {
+  display: inline-flex;
+  visibility: hidden;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.drop-rail:has(.drop-ok) {
+  visibility: visible;
 }
 
 .pile-title {
@@ -1195,13 +1233,19 @@ body:has(.board) #app,
   flex: none;
 }
 
-.board-card.lifting {
+.board-card.lifting,
+.blocked-row.lifting {
   scale: 1.02;
   box-shadow: var(--lift-shadow);
 }
 
-.board-card.dragging {
+.board-card.dragging,
+.blocked-row.dragging {
   opacity: 0.4;
+}
+
+.blocked-row[draggable="true"] {
+  cursor: grab;
 }
 
 .drop-slot {
@@ -2114,7 +2158,8 @@ a.button {
     transition: none;
   }
 
-  .board-card.lifting {
+  .board-card.lifting,
+  .blocked-row.lifting {
     scale: none;
   }
 }
