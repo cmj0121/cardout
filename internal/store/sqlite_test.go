@@ -2350,7 +2350,7 @@ func TestMigrationLegacyRepos(t *testing.T) {
 	}
 	defer s.Close()
 	repos, err := s.ListRepos(ctx)
-	want := []Repo{{Hash: repoA, Name: "old", NextID: 4, ReadStatus: ReadNoURL}}
+	want := []Repo{{Hash: repoA, Name: "old", NextID: 4, ReadStatus: ReadNoURL, TokenSource: TokenNone}}
 	if err != nil || !reflect.DeepEqual(repos, want) {
 		t.Fatalf("ListRepos = %+v, %v; want %+v", repos, err, want)
 	}

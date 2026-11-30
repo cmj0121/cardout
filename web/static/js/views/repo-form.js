@@ -1,3 +1,4 @@
+import { signInURL } from "../auth.js";
 import { h, setBusy } from "../dom.js";
 import { parseRepoURL } from "../repourl.js";
 import { sentence, trackDirty } from "./create.js";
@@ -46,6 +47,52 @@ export function readBadge(repo, href) {
 // The board flags a repo whose rules and merge checks are stuck.
 export const needsAttention = (repo) =>
   repo?.readStatus === "unreadable" || repo?.readStatus === "no_url";
+
+// What fixes a repo GitHub refused for its token: "relogin" when it borrows a
+// sign-in's token (and sign-in is on), "token" when it has its own, else null.
+export function authFix(repo, { signIn = true } = {}) {
+  if (repo?.readStatus !== "unreadable") return null;
+  if (!/unreadable: auth$/.test(repo.lastReadError ?? "")) return null;
+  if (repo.tokenSource === "login" && signIn) return "relogin";
+  if (repo.tokenSource === "repo") return "token";
+  return null;
+}
+
+// The plain explanation of an authFix, with the one action that fixes it:
+// sign in again (back to next), or Repo setup (setupHref; none when already there).
+export function authNotice(repo, { next, setupHref = null, signIn = true }) {
+  const fix = authFix(repo, { signIn });
+  if (fix === "relogin")
+    return h(
+      "div",
+      { class: "auth-notice", role: "status" },
+      h(
+        "p",
+        {},
+        "GitHub no longer accepts the sign-in token this repository reads with, so its rules and merge checks wait. Sign in to GitHub again to renew it; the server reads the repository again right after. A token of its own in Repo setup keeps it from depending on your sign-in.",
+      ),
+      h(
+        "a",
+        { class: "button button-primary", href: signInURL(next) },
+        "Sign in to GitHub again",
+      ),
+    );
+  if (fix === "token")
+    return h(
+      "div",
+      { class: "auth-notice", role: "status" },
+      h(
+        "p",
+        {},
+        setupHref
+          ? "GitHub no longer accepts this repository's access token, so its rules and merge checks wait. Replace the token in Repo setup."
+          : "GitHub no longer accepts this repository's access token, so its rules and merge checks wait. Replace the token below.",
+      ),
+      setupHref &&
+        h("a", { class: "button", href: setupHref }, "Open Repo setup"),
+    );
+  return null;
+}
 
 const TOKEN_HINT =
   "Optional, for a private GitHub repository. Stored encrypted; the board only shows whether one is set.";

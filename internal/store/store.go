@@ -37,6 +37,7 @@ type Repo struct {
 	NextID        int     `json:"nextId"`
 	URL           *string `json:"url"` // null for legacy repos
 	HasToken      bool    `json:"hasToken"`
+	TokenSource   string  `json:"tokenSource"`   // TokenNone | TokenFromRepo | TokenFromLogin; never the token or the login
 	DefaultBranch *string `json:"defaultBranch"` // discovered remotely; null until first read
 	ReadStatus    string  `json:"readStatus"`    // "unknown" | "ok" | "unreadable" | "no_url"
 	LastReadError *string `json:"lastReadError"`
@@ -45,10 +46,18 @@ type Repo struct {
 	LastCheckAt   *string `json:"lastCheckAt"` // last merge-check read; null when never checked or not readable
 	NextCheckAt   *string `json:"nextCheckAt"` // LastCheckAt + the rules' merge interval; null with LastCheckAt
 
-	CursorSHA string     `json:"-"` // last scanned commit; "" = none
-	CursorAt  *time.Time `json:"-"`
-	CheckAt   *time.Time `json:"-"` // last remote read (last_check_at); nil = never
+	TokenLogin string     `json:"-"` // the GitHub account whose token the repo borrows; "" = none
+	CursorSHA  string     `json:"-"` // last scanned commit; "" = none
+	CursorAt   *time.Time `json:"-"`
+	CheckAt    *time.Time `json:"-"` // last remote read (last_check_at); nil = never
 }
+
+// Where a repo's token comes from.
+const (
+	TokenNone      = "none"  // no token: public reads only
+	TokenFromRepo  = "repo"  // the repo's own token, set in Repo setup
+	TokenFromLogin = "login" // borrowed from a signed-in GitHub account; a new sign-in renews it
+)
 
 // Read statuses of a repo; ReadNoURL is derived for a repo without a URL.
 const (

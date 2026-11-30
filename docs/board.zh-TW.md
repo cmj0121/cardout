@@ -46,6 +46,9 @@
 - `blocked` 與 `closed` 是附計數的獨立檢視。blocked 檢視是給人類的工作佇列：每張 card 顯示被 block 的原因，
   並可透過 **Unblock…** 將它移回流程。
 - 窄螢幕上看板一次顯示一欄，並以狀態選擇器切換。
+- GitHub 拒絕 repo 的 token 時（`repository unreadable: auth`），看板與 **Repo setup** 會在工具列下方說明：
+  借用 GitHub 登入 token 的 repo 會提供 **Sign in to GitHub again**，它會更新 token、回到原本的頁面，並讓伺服器立刻重新讀取
+  repo；使用自己 token 的 repo 則連到 **Repo setup** 更換 token（見 [模式](modes.zh-TW.md#github-拒絕借用的-token-時)）。
 - **Repo setup**（工具列右側動作圖示中的齒輪）顯示該 repo 各狀態的 card 數量、它的 **Source**（URL、預設分支、
   讀取狀態與最近一次的錯誤，以及可新增、替換或移除的 access token）、生效中的規則（唯讀：請在預設分支的
   `.cardout.yaml` 中修改）與 **Refresh rules**；**Export CSV** 依看板順序下載該 repo 的 card；

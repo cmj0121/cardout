@@ -128,7 +128,7 @@ func TestLinkedRepoToken(t *testing.T) {
 	s, _ := openAuth(t)
 	signIn(t, s, "octo", "tok_one")
 	r, err := s.CreateRepo(ctx, NewRepo{URL: "https://github.com/octo/linked", TokenLogin: new("octo")})
-	if err != nil || !r.HasToken {
+	if err != nil || !r.HasToken || r.TokenSource != TokenFromLogin || r.TokenLogin != "octo" {
 		t.Fatalf("CreateRepo linked = %+v, %v", r, err)
 	}
 	signIn(t, s, "octo", "tok_two")
@@ -136,7 +136,8 @@ func TestLinkedRepoToken(t *testing.T) {
 		t.Fatalf("RepoToken = %q, %v", tok, err)
 	}
 
-	if r, err = s.UpdateRepo(ctx, r.Hash, RepoPatch{SetToken: true, Token: new("own")}); err != nil || !r.HasToken {
+	if r, err = s.UpdateRepo(ctx, r.Hash, RepoPatch{SetToken: true, Token: new("own")}); err != nil || !r.HasToken ||
+		r.TokenSource != TokenFromRepo || r.TokenLogin != "" {
 		t.Fatalf("UpdateRepo set = %+v, %v", r, err)
 	}
 	if tok, err := s.RepoToken(ctx, r.Hash); err != nil || tok != "own" {
@@ -151,7 +152,7 @@ func TestLinkedRepoToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r, err = s.UpdateRepo(ctx, linked.Hash, RepoPatch{SetToken: true}); err != nil || r.HasToken {
+	if r, err = s.UpdateRepo(ctx, linked.Hash, RepoPatch{SetToken: true}); err != nil || r.HasToken || r.TokenSource != TokenNone {
 		t.Fatalf("UpdateRepo clear = %+v, %v", r, err)
 	}
 	if tok, err := s.RepoToken(ctx, linked.Hash); err != nil || tok != "" {

@@ -69,6 +69,8 @@ type auth struct {
 	api    gitsrc.GitHubAPI
 	st     store.Store
 	logger zerolog.Logger
+	// onSignIn runs after a sign-in stored the account's new token; nil does nothing.
+	onSignIn func(ctx context.Context, login string)
 
 	mu      sync.Mutex
 	pending map[string]pendingLogin // state -> login in flight
@@ -355,6 +357,9 @@ func (au *auth) callback(c *gin.Context) {
 		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: au.secure(r),
 	})
 	au.logger.Info().Str("login", u.Login).Msg("github sign-in")
+	if au.onSignIn != nil {
+		au.onSignIn(ctx, u.Login)
+	}
 	redirect(c, "/"+p.next)
 }
 

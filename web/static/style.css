@@ -3145,6 +3145,39 @@ a.read-badge:hover {
   overflow-wrap: anywhere;
 }
 
+/* GitHub refused the repo's token: why, and the button that fixes it. */
+.auth-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem 1rem;
+  max-width: 48rem;
+  margin: 0 0 0.85rem;
+  padding: 0.6rem 0.85rem;
+  border-left: 0.2rem solid var(--alarm);
+  border-radius: 0.25rem;
+  background: var(--card);
+  color: var(--ink);
+}
+
+/* On the board it sits under the toolbar, on the toolbar's edges. */
+.toolbar + .auth-notice {
+  max-width: none;
+  margin: 0.2rem max(var(--gutter), calc((100% - var(--frame, 100%)) / 2))
+    0.6rem;
+}
+
+.auth-notice p {
+  flex: 1 1 18rem;
+  margin: 0;
+  text-wrap: pretty;
+}
+
+.auth-notice .button {
+  text-decoration: none;
+  white-space: nowrap;
+}
+
 .token-form {
   display: flex;
   flex-direction: column;

@@ -51,6 +51,10 @@ repository first.
 - `blocked` and `closed` are separate views with counters. The blocked view is a work queue for humans: each card
   shows why it is blocked, with **Unblock…** to move it back.
 - On a narrow screen the board shows one column at a time, with a status picker.
+- When GitHub refuses a repo's token (`repository unreadable: auth`), the board and **Repo setup** say so under
+  the toolbar: a repo reading with a GitHub sign-in's token offers **Sign in to GitHub again**, which renews the
+  token, returns to the page and has the server read the repo again at once; a repo with its own token links to
+  **Repo setup** to replace it (see [Modes](modes.md#when-github-refuses-the-borrowed-token)).
 - **Repo setup** (the gear in the toolbar's action icons) shows the repo's card counts, its **Source** (URL, default
   branch, read status with the last error, and its access token, which you can add, replace or remove), its rules
   in force (read-only: change them in `.cardout.yaml` on the default branch) with **Refresh rules**, **Export

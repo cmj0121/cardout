@@ -62,7 +62,8 @@ stored as `https://<host>/<path>`. The server generates the hash (sending `hash`
 before it answers, so an unreadable repository is not registered. A URL already registered answers `conflict`,
 naming its hash. `token` is a GitHub access token, accepted for `github.com` only and stored encrypted with
 `CARDOUT_SECRET`; responses carry only `hasToken`. A repository's URL cannot be changed once set. Each repository
-carries `url`, `hasToken`, `defaultBranch`, `readStatus` (`unknown`, `ok`, `unreadable` or `no_url`),
+carries `url`, `hasToken`, `tokenSource` (`none`, `repo` for its own token, or `login` for a token borrowed from a
+GitHub sign-in; never the token or the login), `defaultBranch`, `readStatus` (`unknown`, `ok`, `unreadable` or `no_url`),
 `lastReadError`, `lastReadAt` and `rulesHash` (the legacy `repo.hash` in its `.cardout.yaml`, ignored; the hash comes
 from the git URL). `lastCheckAt` is the merge checker's last read and `nextCheckAt` that time plus the rules' merge
 interval; both are null when the server never checked the repository or cannot read it.
