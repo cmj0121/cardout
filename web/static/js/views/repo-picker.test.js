@@ -282,9 +282,11 @@ test("import posts once, then marks each row with its result", async () => {
   t.click("org/gamma");
   const form = t.view.form;
   const done = form.listeners.submit({ preventDefault() {} });
-  assert.equal(t.submit().textContent, "Importing…");
+  assert.equal(t.submit().textContent, "Importing");
   assert.ok(t.submit().disabled);
+  assert.equal(t.submit().attrs["aria-busy"], "true");
   await done;
+  assert.ok(!t.submit().hasAttribute("aria-busy"));
   assert.equal(t.api.calls.filter((c) => c.method === "importRepos").length, 1);
   assert.match(t.rowOf("me/alpha").textContent, /Imported$/);
   assert.ok(t.box("me/alpha").disabled);
@@ -337,4 +339,31 @@ test("a failed list shows the server's reason", async () => {
   await t.view.ready;
   const err = t.nodes().find((n) => n.attrs.role === "alert");
   assert.equal(err.textContent, "GitHub sign-in is not configured");
+});
+
+test("the first page animates a loader, not a status line, then hides it", async () => {
+  const t = mountPicker({ github: GH, githubPerPage: 2 });
+  const loader = () => t.nodes().find((n) => n.className === "loader");
+  const more = () => t.nodes().find((n) => n.className === "button gh-more");
+  assert.ok(!loader().hasAttribute("hidden"));
+  assert.match(loader().textContent, /Loading your repositories/);
+  assert.equal(loader().attrs.role, "status");
+  assert.ok(more().hasAttribute("hidden"), "no Load more under the loader");
+  assert.equal(
+    t.nodes().find((n) => n.className === "gh-status").textContent,
+    "",
+  );
+  await t.view.ready;
+  assert.ok(loader().hasAttribute("hidden"));
+  assert.ok(!more().hasAttribute("hidden"));
+  more().listeners.click();
+  assert.equal(more().attrs["aria-busy"], "true");
+  assert.ok(more().disabled);
+  assert.equal(more().textContent, "Load more");
+  assert.ok(
+    loader().hasAttribute("hidden"),
+    "later pages busy the button only",
+  );
+  await settle();
+  assert.ok(!more().hasAttribute("aria-busy"));
 });
