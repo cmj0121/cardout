@@ -2220,7 +2220,7 @@ a.button {
 
 .rules-row .rules-key code {
   font-size: 0.75rem;
-  color: var(--faint);
+  color: var(--muted);
 }
 
 .rules-verify {
@@ -2431,7 +2431,7 @@ a.button {
   line-height: 1.5;
   white-space: nowrap;
   text-decoration: none;
-  color: var(--faint);
+  color: var(--muted);
 }
 
 .read-badge::before {
@@ -2768,7 +2768,7 @@ a.read-badge:hover {
 }
 
 .gh-note-muted {
-  color: var(--faint);
+  color: var(--muted);
 }
 
 .gh-note-alarm {
