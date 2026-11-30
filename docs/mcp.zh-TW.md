@@ -142,6 +142,10 @@ Claude Code。相同時不會額外提示。無法檢查時（伺服器連不到
 
 `parent` 只保留該 card 鍵值的直接子 card。
 
+這些工具回傳的每張 card 都帶有 `issue`：連結 GitHub issue 的 card 為 `{number, url}`，其他為 `null`。實作這種
+card 的 agent 會在每個 commit 的 trailer 旁加上 `Refs: #<number>`，並在 pull request 中列出該 issue；見
+[儲存庫規則](repo-rules.zh-TW.md#引用-issue)。
+
 `card_wait` 回傳 `{cards}`：依排序回傳所有未被認領、處於 `queued`、`planning`、`processing` 或 `verifying`、
 且鍵值不在 `exclude` 中的 task 與 bug；已有符合的 card 時立即回傳，否則一出現就回傳。它最多等待 `timeout_seconds`
 （1..120，預設 60）；`exclude` 最多 500 個鍵值。沒有 card 可以開始的協調者會呼叫它閒置等待，直到人類排入更多工作。
