@@ -1,0 +1,106 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/rs/zerolog"
+
+	"github.com/cmj0121/cardout/internal/store"
+)
+
+// ExportCmd writes the board as JSON. File "-" is stdout.
+type ExportCmd struct {
+	File string `required:"" help:"Path to write, or - for stdout. A path is created mode 0600."`
+}
+
+func (c *ExportCmd) Run(logger zerolog.Logger) error {
+	cfg, err := dbConfig()
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	st, err := openDB(ctx, cfg, nil, logger)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	board, err := st.ExportBoard(ctx)
+	if err != nil {
+		return err
+	}
+	if c.File == "-" {
+		return store.WriteBoard(os.Stdout, board)
+	}
+	f, err := os.OpenFile(c.File, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := f.Chmod(0o600); err != nil {
+		return err
+	}
+	return store.WriteBoard(f, board)
+}
+
+// ImportCmd reads a board JSON file. File "-" is stdin.
+type ImportCmd struct {
+	File       string `required:"" help:"Path to read, or - for stdin."`
+	OnConflict string `name:"on-conflict" default:"refuse" enum:"refuse,replace" help:"refuse leaves the database unchanged when a repository already exists. replace deletes each repository whose hash is already present, then imports it. A URL owned by a different hash is still refused. replace drops stored tokens for those repositories, because the file has none."`
+}
+
+func (c *ImportCmd) Run(logger zerolog.Logger) error {
+	if c.OnConflict == "" {
+		c.OnConflict = store.OnConflictRefuse
+	}
+	cfg, err := dbConfig()
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	release, err := store.TryLeader(ctx, cfg)
+	if err != nil {
+		if store.CodeOf(err) == store.Busy {
+			return errors.New("the server holds the database lock; stop it before import")
+		}
+		return err
+	}
+	defer release()
+	board, err := readBoardFile(c.File)
+	if err != nil {
+		return err
+	}
+	st, err := openDB(ctx, cfg, nil, logger)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	res, err := st.ImportBoard(ctx, board, c.OnConflict)
+	if err != nil {
+		return err
+	}
+	logger.Info().Int("repositories", res.Repositories).Int("replaced", res.Replaced).Msg("board imported")
+	return nil
+}
+
+func readBoardFile(path string) (store.BoardFile, error) {
+	var r io.Reader
+	if path == "-" {
+		r = os.Stdin
+	} else {
+		f, err := os.Open(path)
+		if err != nil {
+			return store.BoardFile{}, err
+		}
+		defer f.Close()
+		return store.ReadBoard(f)
+	}
+	board, err := store.ReadBoard(r)
+	if err != nil {
+		return store.BoardFile{}, fmt.Errorf("import: %w", err)
+	}
+	return board, nil
+}

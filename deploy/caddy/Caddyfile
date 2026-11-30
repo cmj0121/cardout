@@ -1,0 +1,29 @@
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+:8080 {
+	reverse_proxy cardout-blue:8080 cardout-green:8080 {
+		lb_try_duration 40s
+		lb_try_interval 200ms
+		fail_duration 1s
+		max_fails 1
+		health_uri /readyz
+		health_interval 500ms
+		health_timeout 1s
+		health_status 200
+		health_headers {
+			Host 127.0.0.1:8080
+		}
+		flush_interval -1
+		# host, not hostport, drops the port. The guard allows 127.0.0.1:8080, not 127.0.0.1.
+		header_up Host {http.request.hostport}
+		header_up X-Forwarded-For {client_ip}
+		header_up X-Forwarded-Proto {http.request.scheme}
+		transport http {
+			dial_timeout 2s
+		}
+	}
+}

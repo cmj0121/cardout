@@ -604,7 +604,8 @@ non-GitHub hosts. A bind mount in place of the volume must be writable by that u
   so the merge loop logs a fetch error for each of them; that is expected.
 - **`/metrics`.** In public mode, requests from the host reach the container through Docker's NAT, not loopback, so
   they get `404`; read the metrics from inside the container, for example
-  `docker compose exec cardout wget -qO- http://127.0.0.1:8080/metrics`. In service mode, scrape it from the host
+  `docker compose --profile green exec cardout-blue wget -qO- http://127.0.0.1:8080/metrics` (or `cardout-green`
+  when that color is the one serving). In service mode, scrape it from the host
   with the bearer token.
 - **GitHub sign-in only in service mode.** In public mode [sign-in](#github-sign-in) is loopback-only, so with the
   container's non-loopback `--listen` the server skips it with a warning; public mode stores no token, so
@@ -613,16 +614,52 @@ non-GitHub hosts. A bind mount in place of the volume must be writable by that u
 
 ### Compose
 
-`compose.yaml` runs the same image with SQLite in the `cardout-data` volume by default:
+`make up` is the way to start this stack. It builds `cardout:local`, starts Caddy on host port `CARDOUT_HOST_PORT`
+(default 8080) and one CardOut
+color, and waits until `http://127.0.0.1:<host port>/readyz` returns 200 before it prints the board URL
+(`CARDOUT_PUBLIC_URL`, or `http://localhost:8080`). `make down` stops and removes the containers. It does not pass
+`-v`, so the `cardout-data` and `pg-data-19` volumes stay, and the next `make up` still has the board.
 
 ```sh
-docker compose up -d
+make up
+make down
 ```
 
-It runs `serve --mode ${CARDOUT_MODE:-standalone} --listen 0.0.0.0:8080 --public-url
-${CARDOUT_PUBLIC_URL:-http://localhost:8080} --demo=${CARDOUT_DEMO:-false}`, read from the environment or from
-`.env` (`.env.example` lists them), so a plain `docker compose up` stays in public mode. Set `CARDOUT_DEMO=true` for
-the smoke test above.
+Caddy listens on port 8080, so it needs no extra capabilities. The image binary still has
+`cap_net_bind_service`, and `cap_drop: ALL` refuses to exec that file. The proxy copies it onto a tmpfs and runs the
+copy, which has no file capabilities, and keeps `read_only`, `cap_drop: ALL` and `no-new-privileges`. Caddy proxies
+`cardout-blue` and `cardout-green`. `cardout-green` is the `green` profile, so a plain
+`docker compose up` does not start both writers. Each process takes a leader lock before it opens the database and
+before it listens on 8080: `flock` on `<dsn>.leader.lock` for SQLite, and `pg_advisory_lock` on a dedicated
+connection for PostgreSQL. Until it holds the lock it listens only on 8081, where `/healthz` is 200 and `/readyz`
+is 503. Caddy retries a closed 8080 for 40 seconds (`lb_try_duration`) and checks `/readyz` with `Host:
+127.0.0.1:8080`, so a switch does not hand the client a 503 from the process that is not the writer. It forwards
+the request `Host` with its port. The guard allows the listen port inside the container (`127.0.0.1:8080` or
+`localhost:8080`), so `make up` probes with that `Host` even when `CARDOUT_HOST_PORT` is not 8080. A browser on
+another published port needs `CARDOUT_PUBLIC_URL` set to that origin.
+
+When a color is already running, `make up` builds again and starts the idle color with its restart policy set to
+`no`. It waits for that color's `8081/healthz`. If that check fails, it removes the new color and leaves the
+running one in place, and prints `make up: new version failed its healthcheck; the running version was left in
+place`. If the check passes, it stops the old color. The old process drains, closes the database and releases the
+lock. The new process then opens 8080. If that `/readyz` does not pass, `make up` starts the previous container
+again, removes the new one, and prints `make up: new version did not become ready; the previous version was started
+again`. A migration that already applied cannot be undone by starting the old binary; that case needs a person.
+After a successful switch the new color's restart policy is `unless-stopped`.
+
+The colors run `serve --mode ${CARDOUT_MODE:-standalone} --listen 0.0.0.0:8080 --standby-listen 0.0.0.0:8081
+--public-url ${CARDOUT_PUBLIC_URL:-http://localhost:8080} --demo=${CARDOUT_DEMO:-false}`, read from the environment
+or from `.env` (`.env.example` lists them), so `make up` stays in public mode unless `CARDOUT_MODE` is set. Set
+`CARDOUT_DEMO=true` for the smoke test above.
+
+`make export FILE=board.json` writes one `cardout-board` version 1 JSON file from the running color. The file has
+repositories, cards (activity, rank and stored status) and rules. It has no tokens, sessions or other secrets, and
+it is created mode `0600`. `make import FILE=board.json` stops the colors, runs `cardout import` once, and starts
+the color that was serving. Import refuses when a repository hash, or a URL owned by a different hash, is already
+there, and names the conflict. `make import FILE=board.json ON_CONFLICT=replace` deletes each repository whose hash
+is already present and imports it; a URL owned by a hash that is not being replaced is still refused. Replace drops
+stored tokens for those repositories, because the file has none. The same CLI on a host is `cardout export --file`
+and `cardout import --file` (`--file -` is stdout or stdin). See [Build from source](build.md).
 
 To run [service mode](#service-mode), set `CARDOUT_MODE=service` and the token in `.env`; without `CARDOUT_TOKEN`
 the container refuses to start. The API, `/mcp` and host-side `curl` need only the token. The board needs GitHub
@@ -662,8 +699,11 @@ POSTGRES_PASSWORD=<password>
 ```
 
 ```sh
-docker compose --profile pg up -d
+CARDOUT_DB_DRIVER=postgres make up
 ```
+
+`make up` adds the `pg` profile only when `CARDOUT_DB_DRIVER` is `postgres` (the shell value wins over `.env`).
+`make down` always includes that profile and the `green` profile, and still keeps the volumes.
 
 `POSTGRES_PASSWORD` defaults to the placeholder `change-me`; set your own before you use the profile, and use the
 same one in the DSN.
@@ -681,7 +721,7 @@ see [Pulled before dumping](#pulled-before-dumping).
    running 17 container holds and dump everything to a file:
 
    ```sh
-   docker compose --profile pg stop cardout
+   docker compose --profile pg --profile green stop cardout-blue cardout-green
    docker compose --profile pg exec -T postgres psql -U cardout -d cardout -c 'SELECT count(*) FROM cards'
    (umask 077; docker compose --profile pg exec -T postgres pg_dumpall -U cardout > cardout-pg17.sql)
    ```
@@ -702,7 +742,7 @@ see [Pulled before dumping](#pulled-before-dumping).
    docker compose --profile pg up -d postgres
    docker compose --profile pg exec -T postgres psql -U cardout -d cardout -f - < cardout-pg17.sql
    docker compose --profile pg exec -T postgres psql -U cardout -d cardout -c 'SELECT count(*) FROM cards'
-   docker compose --profile pg up -d
+   CARDOUT_DB_DRIVER=postgres make up
    ```
 
    Start only `postgres` first, so CardOut does not create its tables before the restore. `psql` reports that

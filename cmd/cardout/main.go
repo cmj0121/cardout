@@ -32,7 +32,9 @@ import (
 type CLI struct {
 	Version kong.VersionFlag `help:"Print version information and exit."`
 	Verbose int              `short:"v" type:"counter" help:"Increase log verbosity (-v for debug)."`
-	Serve   ServeCmd         `cmd:"" help:"Run the CardOut web server (loopback only unless --public-url is set). The master secret that encrypts stored GitHub tokens (at least 32 bytes, e.g. openssl rand -hex 32) is read from the CARDOUT_SECRET environment variable or .env only; without it no token can be stored. The database is chosen by CARDOUT_DB_DRIVER (sqlite, the default, or postgres) and CARDOUT_DB_DSN (the SQLite file, default cardout.db; required for postgres, e.g. postgres://user:pass@host:5432/cardout), read from the environment or .env only."`
+	Serve   ServeCmd         `cmd:"" help:"Run the CardOut web server (loopback only unless --public-url is set). The master secret that encrypts stored GitHub tokens (at least 32 bytes, e.g. openssl rand -hex 32) is read from the CARDOUT_SECRET environment variable or .env only; without it no token can be stored. The database is chosen by CARDOUT_DB_DRIVER (sqlite, the default, or postgres) and CARDOUT_DB_DSN (the SQLite file, default cardout.db; required for postgres, e.g. postgres://user:pass@host:5432/cardout), read from the environment or .env only. serve waits for the leader lock before it opens the database, so two processes never write one database."`
+	Export  ExportCmd        `cmd:"" help:"Write the whole board to one JSON file. Tokens, sessions and other secrets are omitted. Export does not take the leader lock, so it can run while serve is up."`
+	Import  ImportCmd        `cmd:"" help:"Read a board JSON file into the database. Refuses when a repository hash or URL is already there, unless --on-conflict=replace. Import takes the leader lock without waiting, so stop serve first."`
 	Migrate MigrateCmd       `cmd:"" help:"Manage the database schema; serve migrates it up on start. The database is chosen as for serve (CARDOUT_DB_DRIVER and CARDOUT_DB_DSN)."`
 }
 
@@ -49,6 +51,14 @@ func (c *MigrateDownToCmd) Run(logger zerolog.Logger) error {
 	if err != nil {
 		return err
 	}
+	release, err := store.TryLeader(context.Background(), cfg)
+	if err != nil {
+		if store.CodeOf(err) == store.Busy {
+			return errors.New("the server holds the database lock; stop it before migrate down-to")
+		}
+		return err
+	}
+	defer release()
 	v, err := store.MigrateDownTo(context.Background(), cfg, c.Version)
 	if err != nil {
 		return err
@@ -58,12 +68,13 @@ func (c *MigrateDownToCmd) Run(logger zerolog.Logger) error {
 }
 
 type ServeCmd struct {
-	Listen       string   `default:"127.0.0.1:8080" help:"Address to listen on; must be loopback unless --public-url is set."`
-	PublicURL    string   `name:"public-url" help:"Public origin for robots.txt, sitemaps and canonical links (e.g. https://cards.example.com); allows a non-loopback --listen where remote clients (and any request for that host) reach only robots.txt, sitemaps and /r/<hash>. No TLS built in; a proxy in front must set Host to the public host, should reject other Hosts and must add a forwarding header such as X-Forwarded-For (requests carrying one are limited to the same paths)."`
-	Demo         bool     `help:"Seed demo repositories and cards when the database is empty."`
-	DataDir      string   `name:"data-dir" default:"cardout-data" help:"Directory for server data such as the git caches of non-GitHub repositories (created 0700)."`
-	Mode         string   `enum:"standalone,service" default:"standalone" help:"standalone (loopback, or public mode with --public-url) or service: any peer reaching --public-url gets the board, API and MCP once it carries the bearer CARDOUT_TOKEN (at least 32 bytes) or a GitHub session of the account that has CARDOUT_OWNER (an email) verified, both read from the environment or .env only. Service mode needs --public-url."`
-	TrustedProxy []string `name:"trusted-proxy" placeholder:"CIDR" help:"Peer range (e.g. 10.0.0.0/8) whose X-Forwarded-Proto: https is believed; repeatable. Service mode only; without it, the comma-separated CARDOUT_TRUSTED_PROXY environment variable is read in service mode (and ignored otherwise)."`
+	Listen        string   `default:"127.0.0.1:8080" help:"Address to listen on; must be loopback unless --public-url is set. Stays closed until this process holds the leader lock."`
+	StandbyListen string   `name:"standby-listen" placeholder:"ADDR" help:"Address that answers /healthz before the leader lock is held. /readyz is 503 until the lock is held and the database is open. The main --listen port stays closed until then, so a proxy retrying a closed port does not receive a 503 from a process that is not the writer."`
+	PublicURL     string   `name:"public-url" help:"Public origin for robots.txt, sitemaps and canonical links (e.g. https://cards.example.com); allows a non-loopback --listen where remote clients (and any request for that host) reach only robots.txt, sitemaps and /r/<hash>. No TLS built in; a proxy in front must set Host to the public host, should reject other Hosts and must add a forwarding header such as X-Forwarded-For (requests carrying one are limited to the same paths)."`
+	Demo          bool     `help:"Seed demo repositories and cards when the database is empty."`
+	DataDir       string   `name:"data-dir" default:"cardout-data" help:"Directory for server data such as the git caches of non-GitHub repositories (created 0700)."`
+	Mode          string   `enum:"standalone,service" default:"standalone" help:"standalone (loopback, or public mode with --public-url) or service: any peer reaching --public-url gets the board, API and MCP once it carries the bearer CARDOUT_TOKEN (at least 32 bytes) or a GitHub session of the account that has CARDOUT_OWNER (an email) verified, both read from the environment or .env only. Service mode needs --public-url."`
+	TrustedProxy  []string `name:"trusted-proxy" placeholder:"CIDR" help:"Peer range (e.g. 10.0.0.0/8) whose X-Forwarded-Proto: https is believed; repeatable. Service mode only; without it, the comma-separated CARDOUT_TRUSTED_PROXY environment variable is read in service mode (and ignored otherwise)."`
 }
 
 func (c *ServeCmd) Run(logger zerolog.Logger) error {
@@ -143,6 +154,22 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) error {
 	if err != nil {
 		return err
 	}
+	var standby *standbyServer
+	if c.StandbyListen != "" {
+		standby, err = listenStandby(c.StandbyListen, lc.flag, logger)
+		if err != nil {
+			return err
+		}
+		defer standby.shutdown()
+	}
+	logger.Info().Str("driver", cfg.Driver).Msg("waiting for the leader lock")
+	release, err := store.AcquireLeader(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	// Close the database before the lock goes, so the next process cannot open it early.
+	defer release()
+	logger.Info().Msg("leader lock held")
 	st, err := openDB(ctx, cfg, box, logger)
 	if err != nil {
 		return err
@@ -161,6 +188,9 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) error {
 		} else {
 			logger.Info().Msg("demo skipped: database is not empty")
 		}
+	}
+	if standby != nil {
+		standby.markReady()
 	}
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("startup interrupted: %w", err)

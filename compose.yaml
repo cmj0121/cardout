@@ -1,61 +1,90 @@
-# CardOut in public mode by default: robots.txt, sitemaps and /r/<hash> only; the board, /api
-# and /mcp stay loopback-only. Map host port 8080 to 8080, or set CARDOUT_PUBLIC_URL to the
-# external origin, so the Host header passes the guard.
+# CardOut behind Caddy. `make up` builds cardout:local and starts proxy plus one
+# color. The idle color is cardout-green (profile green), so a plain compose up
+# does not start both writers. Only the process that holds the leader lock
+# listens on 8080; the other answers /healthz on 8081 until it can take over.
 #
-# CARDOUT_MODE=service (in .env) opens the board, /api and /mcp at CARDOUT_PUBLIC_URL to the
-# owner: it needs CARDOUT_TOKEN (the bearer for API, MCP and host-side curl, loopback
-# included), and the board needs GitHub sign-in (CARDOUT_SECRET, CARDOUT_GITHUB_CLIENT_ID,
-# CARDOUT_GITHUB_CLIENT_SECRET, and CARDOUT_OWNER: the owner's email, which must be verified
-# on their GitHub account). Without CARDOUT_TOKEN the container refuses to start; an http://
-# CARDOUT_PUBLIC_URL is refused unless its host is loopback (localhost), and an https:// one
-# with sign-in needs CARDOUT_TRUSTED_PROXY (the TLS proxy's range). CARDOUT_TRUSTED_PROXY is
-# read only in service mode; in the default mode GitHub sign-in is skipped with a warning.
+# CARDOUT_MODE=service (in .env) opens the board, /api and /mcp at CARDOUT_PUBLIC_URL
+# to the owner: it needs CARDOUT_TOKEN, and the board needs GitHub sign-in
+# (CARDOUT_SECRET, CARDOUT_GITHUB_CLIENT_ID, CARDOUT_GITHUB_CLIENT_SECRET, and
+# CARDOUT_OWNER). Without CARDOUT_TOKEN the container refuses to start.
 #
-#   docker compose up -d                  # SQLite in the cardout-data volume
-#   docker compose --profile pg up -d     # PostgreSQL; set CARDOUT_DB_DRIVER=postgres
-#                                         # and CARDOUT_DB_DSN in .env (see .env.example)
+#   make up                                   # SQLite in the cardout-data volume
+#   CARDOUT_DB_DRIVER=postgres make up        # also starts the pg profile
 #
-# POSTGRES_PASSWORD defaults to the placeholder change-me: set your own in .env before
-# using the pg profile.
+# POSTGRES_PASSWORD defaults to the placeholder change-me: set your own in .env
+# before using the pg profile. make down removes containers and keeps volumes.
+x-cardout: &cardout
+  image: cardout:local
+  build: .
+  command:
+    - serve
+    - --mode
+    - ${CARDOUT_MODE:-standalone}
+    - --listen
+    - 0.0.0.0:8080
+    - --standby-listen
+    - 0.0.0.0:8081
+    - --public-url
+    - ${CARDOUT_PUBLIC_URL:-http://localhost:8080}
+    - --demo=${CARDOUT_DEMO:-false}
+  environment:
+    CARDOUT_SECRET: ${CARDOUT_SECRET:-}
+    CARDOUT_DB_DRIVER: ${CARDOUT_DB_DRIVER:-sqlite}
+    CARDOUT_DB_DSN: ${CARDOUT_DB_DSN:-/data/cardout.db}
+    CARDOUT_TOKEN: ${CARDOUT_TOKEN:-}
+    CARDOUT_OWNER: ${CARDOUT_OWNER:-}
+    CARDOUT_TRUSTED_PROXY: ${CARDOUT_TRUSTED_PROXY:-}
+    CARDOUT_GITHUB_CLIENT_ID: ${CARDOUT_GITHUB_CLIENT_ID:-}
+    CARDOUT_GITHUB_CLIENT_SECRET: ${CARDOUT_GITHUB_CLIENT_SECRET:-}
+    CARDOUT_GITHUB_CALLBACK_URL: ${CARDOUT_GITHUB_CALLBACK_URL:-}
+  volumes:
+    - cardout-data:/data
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  depends_on:
+    postgres:
+      condition: service_healthy
+      required: false
+  # no until /readyz passes. unless-stopped would restart a crashing new
+  # color and let it take the leader lock after the old one was stopped.
+  # make up sets unless-stopped only after the new color is ready.
+  restart: "no"
+  # SIGTERM starts a 5s readiness drain and a 5s shutdown; Docker's default 10s would cut it.
+  stop_grace_period: 15s
+
 services:
-  cardout:
-    build: .
-    command:
-      - serve
-      - --mode
-      - ${CARDOUT_MODE:-standalone}
-      - --listen
-      - 0.0.0.0:8080
-      - --public-url
-      - ${CARDOUT_PUBLIC_URL:-http://localhost:8080}
-      - --demo=${CARDOUT_DEMO:-false}
+  proxy:
+    image: caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
     ports:
-      - 8080:8080
-    environment:
-      CARDOUT_SECRET: ${CARDOUT_SECRET:-}
-      CARDOUT_DB_DRIVER: ${CARDOUT_DB_DRIVER:-sqlite}
-      CARDOUT_DB_DSN: ${CARDOUT_DB_DSN:-/data/cardout.db}
-      CARDOUT_TOKEN: ${CARDOUT_TOKEN:-}
-      CARDOUT_OWNER: ${CARDOUT_OWNER:-}
-      CARDOUT_TRUSTED_PROXY: ${CARDOUT_TRUSTED_PROXY:-}
-      CARDOUT_GITHUB_CLIENT_ID: ${CARDOUT_GITHUB_CLIENT_ID:-}
-      CARDOUT_GITHUB_CLIENT_SECRET: ${CARDOUT_GITHUB_CLIENT_SECRET:-}
-      CARDOUT_GITHUB_CALLBACK_URL: ${CARDOUT_GITHUB_CALLBACK_URL:-}
+      - ${CARDOUT_HOST_PORT:-8080}:8080
     volumes:
-      - cardout-data:/data
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
     read_only: true
     tmpfs:
       - /tmp
+      - /data
+      - /config
+      # /usr/bin/caddy has cap_net_bind_service. cap_drop ALL then refuses to exec it.
+      # The copy on this tmpfs has no file capabilities, so the lock-down can stay.
+      - /opt/caddy:exec,nosuid,nodev
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
-    depends_on:
-      postgres:
-        condition: service_healthy
-        required: false
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - "cp /usr/bin/caddy /opt/caddy/caddy && exec /opt/caddy/caddy run --config /etc/caddy/Caddyfile --adapter caddyfile"
     restart: unless-stopped
-    # SIGTERM starts a 5s readiness drain and a 5s shutdown; Docker's default 10s would cut it.
-    stop_grace_period: 15s
+
+  cardout-blue:
+    <<: *cardout
+
+  cardout-green:
+    <<: *cardout
+    profiles: [green]
 
   postgres:
     image: postgres:19.0-alpine3.24@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f

@@ -19,6 +19,9 @@ bin/cardout serve --listen 127.0.0.1:9000   # 任何 loopback 位址皆可，其
 bin/cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com   # 公開模式，見下文
 bin/cardout serve --mode service --public-url https://cards.example.com   # service 模式，需要 CARDOUT_TOKEN
 bin/cardout serve --data-dir /var/lib/cardout   # 非 GitHub 儲存庫的 git 快取（預設 ./cardout-data）
+bin/cardout export --file board.json   # 一個 JSON 檔，不含 token 或 secret；--file - 寫到 stdout
+bin/cardout import --file board.json   # repository 的 hash 或 URL 已存在時拒絕
+bin/cardout import --file board.json --on-conflict=replace   # 取代那些 repository；它們的 token 會被丟掉
 ```
 
 開啟 `http://127.0.0.1:8080` 即可使用[網頁看板](board.zh-TW.md)。除非選擇其他[儲存](modes.zh-TW.md#儲存)方式，
@@ -32,6 +35,15 @@ card 都存放在 `./cardout.db`。
 `make run` 不需建置即可執行 `cardout serve`；`make test` 會執行 pre-commit、`gofmt`、`go vet`、`go test`
 與網頁介面測試（`node --test`，需 Node 22.7 以上）；`make test-pg` 會另外以 `CARDOUT_TEST_PG_DSN` 指定的
 PostgreSQL 資料庫執行 Go 測試；`make clean` 會移除 `bin/`。直接 `go build` 不會注入版本資訊，因此會顯示 `dev (unknown)`。
+
+`make up` 以 Docker 建置並啟動 CardOut；若已經在跑，則改為切換到這次的新版，並在 `/readyz` 通過後印出看板網址。
+`make down` 停止並移除容器，資料 volume 保留。`make export FILE=board.json` 與 `make import FILE=board.json`
+複製整面 board。`ON_CONFLICT=replace` 會取代 server 上已存在的 repository。見 [Docker](modes.zh-TW.md#docker)。
+
+`cardout serve` 在開啟資料庫之前先取得 leader lock，因此不會有兩個行程寫入同一個檔案。SQLite 以 `flock` 鎖住
+`<dsn>.leader.lock`。PostgreSQL 在自己的連線上持有 `pg_advisory_lock`。在拿到 lock 之前，主要的 `--listen` port
+保持關閉。`--standby-listen` 在等待期間回應 `/healthz`。server 持有 lock 時，`cardout import` 與
+`cardout migrate down-to` 會拒絕執行。`cardout export` 不取 lock，因此 server 在跑時也能匯出。
 
 ## 密鑰與登入
 
