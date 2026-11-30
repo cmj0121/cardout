@@ -664,3 +664,55 @@ func TestGitHubBackoffIsHashedAndPruned(t *testing.T) {
 		t.Fatalf("backoff = %v; want only the live entry", g.backoff)
 	}
 }
+
+func TestGitHubRepoIssues(t *testing.T) {
+	var queries []string
+	g, srv := newTestGitHub(t, nil)
+	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+testToken {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/repos/octo/a/issues":
+			q := r.URL.Query()
+			queries = append(queries, q.Encode())
+			if q.Get("page") == "" {
+				w.Header().Set("Link", fmt.Sprintf(`<%s/repos/octo/a/issues?page=2&per_page=100&state=open>; rel="next"`, srv.URL))
+				fmt.Fprint(w, `[{"number":1,"title":"Crash","body":"It **breaks**","html_url":"https://github.com/octo/a/issues/1","labels":[{"name":"bug"}]},
+					{"number":2,"title":"Fix it","body":null,"html_url":"https://github.com/octo/a/pull/2","labels":[],"pull_request":{"url":"x"}}]`)
+				return
+			}
+			fmt.Fprint(w, `[{"number":3,"title":"Idea","body":"","html_url":"https://github.com/octo/a/issues/3"}]`)
+		case "/repos/octo/endless/issues":
+			w.Header().Set("Link", fmt.Sprintf(`<%s/repos/octo/endless/issues?page=x>; rel="next"`, srv.URL))
+			fmt.Fprint(w, `[]`)
+		case "/repos/octo/broken/issues":
+			fmt.Fprint(w, `{"message":"no"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	got, err := g.RepoIssues(context.Background(), testToken, "octo/a")
+	want := []Issue{
+		{Number: 1, Title: "Crash", Body: "It **breaks**", URL: "https://github.com/octo/a/issues/1", Labels: []string{"bug"}},
+		{Number: 2, Title: "Fix it", URL: "https://github.com/octo/a/pull/2", Labels: []string{}, PullRequest: true},
+		{Number: 3, Title: "Idea", URL: "https://github.com/octo/a/issues/3", Labels: []string{}},
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("RepoIssues = %+v, %v", got, err)
+	}
+	if queries[0] != "direction=asc&per_page=100&sort=created&state=open" {
+		t.Fatalf("query = %s", queries[0])
+	}
+	_, err = g.RepoIssues(context.Background(), testToken, "octo/missing")
+	wantReason(t, err, ReasonNotFound)
+	_, err = g.RepoIssues(context.Background(), "revoked", "octo/a")
+	wantReason(t, err, ReasonAuth)
+	_, err = g.RepoIssues(context.Background(), testToken, "octo/broken")
+	wantReason(t, err, ReasonUnsupported)
+	_, err = g.RepoIssues(context.Background(), testToken, "octo")
+	wantReason(t, err, ReasonUnsupported)
+	_, err = g.RepoIssues(context.Background(), testToken, "octo/endless")
+	wantReason(t, err, ReasonTooLarge)
+}

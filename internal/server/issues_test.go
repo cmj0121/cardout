@@ -1,0 +1,235 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/rs/zerolog"
+
+	"github.com/cmj0121/cardout/internal/gitsrc"
+	"github.com/cmj0121/cardout/internal/store"
+)
+
+const ownToken = "ghp_ownREPOtoken456"
+
+// issuesAPI serves the open issues of octo/issues to testAccessToken, and refuses any other token.
+type issuesAPI struct {
+	*pickerAPI
+	mu     sync.Mutex
+	issues []gitsrc.Issue
+	err    error
+	tokens []string
+}
+
+func (f *issuesAPI) RepoIssues(_ context.Context, token, fullName string) ([]gitsrc.Issue, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.tokens = append(f.tokens, token)
+	if f.err != nil {
+		return nil, f.err
+	}
+	if token != testAccessToken {
+		return nil, &gitsrc.ReadError{Reason: gitsrc.ReasonAuth}
+	}
+	if fullName != "octo/issues" {
+		return nil, &gitsrc.ReadError{Reason: gitsrc.ReasonNotFound}
+	}
+	return f.issues, nil
+}
+
+func newIssuesAPI() *issuesAPI {
+	return &issuesAPI{pickerAPI: newPickerAPI(), issues: []gitsrc.Issue{
+		{Number: 4, Title: "  Crash   on start ", Body: "<!-- template note -->\r\nIt **breaks**.\r\n", URL: "https://github.com/octo/issues/issues/4", Labels: []string{"Bug", "p1"}},
+		{Number: 5, Title: "Fix the crash", URL: "https://github.com/octo/issues/pull/5", Labels: []string{}, PullRequest: true},
+		{Number: 6, Title: "Dark mode", Body: "Please.", URL: "https://github.com/octo/issues/issues/6", Labels: []string{"enhancement"}},
+	}}
+}
+
+type issuesOut struct {
+	Imported []store.Card `json:"imported"`
+	Skipped  int          `json:"skipped"`
+}
+
+// importIssues posts the import of hash as the signed-in octocat and returns the status and body.
+func (e *pickerEnv) importIssues(t *testing.T, hash string, r req) (int, string) {
+	t.Helper()
+	r.method, r.path = http.MethodPost, "/api/v1/repos/"+hash+"/issues/import"
+	rec := e.do(t, r)
+	body := rec.Body.String()
+	e.noToken(t, body)
+	if strings.Contains(body, ownToken) || strings.Contains(e.logs.String(), ownToken) {
+		t.Fatalf("the repository token leaked into a response or the log")
+	}
+	return rec.Code, body
+}
+
+func (e *pickerEnv) signedIn() req {
+	return req{origin: canonical, cookies: []*http.Cookie{e.cookie}}
+}
+
+func linkedRepo(t *testing.T, st store.Store, url string) store.Repo {
+	t.Helper()
+	login := octocat.Login
+	r, err := st.CreateRepo(context.Background(), store.NewRepo{URL: url, TokenLogin: &login})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestImportIssues(t *testing.T) {
+	api := newIssuesAPI()
+	e := newPickerEnv(t, api)
+	repo := linkedRepo(t, e.st, "https://github.com/octo/issues")
+
+	code, body := e.importIssues(t, repo.Hash, e.signedIn())
+	if code != http.StatusOK {
+		t.Fatalf("import = %d %s", code, body)
+	}
+	var out issuesOut
+	if err := json.Unmarshal([]byte(body), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Skipped != 0 || len(out.Imported) != 2 {
+		t.Fatalf("import = %s", body)
+	}
+	want := []struct {
+		typ, subject, summary string
+		issue                 store.Issue
+	}{
+		{"bug", "Crash on start", "It **breaks**.", store.Issue{Number: 4, URL: "https://github.com/octo/issues/issues/4"}},
+		{"task", "Dark mode", "Please.", store.Issue{Number: 6, URL: "https://github.com/octo/issues/issues/6"}},
+	}
+	for i, w := range want {
+		c := out.Imported[i]
+		if c.Status != "initial" || c.Type != w.typ || c.Subject != w.subject || c.Summary != w.summary || len(c.AC) != 0 {
+			t.Errorf("card %d = %+v", i, c)
+		}
+		if c.Issue == nil || *c.Issue != w.issue {
+			t.Errorf("card %d issue = %+v", i, c.Issue)
+		}
+		if a := c.Activity[0].Actor; a != (store.Actor{Kind: "human", Name: octocat.Login}) {
+			t.Errorf("card %d created by %+v", i, a)
+		}
+	}
+	rec := e.do(t, req{path: "/api/v1/cards/" + out.Imported[0].Key})
+	if !strings.Contains(rec.Body.String(), `"issue":{"number":4,"url":"https://github.com/octo/issues/issues/4"}`) {
+		t.Fatalf("GET card = %s", rec.Body.String())
+	}
+	if len(api.tokens) != 1 || api.tokens[0] != testAccessToken {
+		t.Fatalf("issues read with %d calls, want the borrowed token", len(api.tokens))
+	}
+
+	api.issues = append(api.issues, gitsrc.Issue{Number: 7, Title: "New", URL: "https://github.com/octo/issues/issues/7"})
+	code, body = e.importIssues(t, repo.Hash, e.signedIn())
+	if code != http.StatusOK {
+		t.Fatalf("import again = %d %s", code, body)
+	}
+	if err := json.Unmarshal([]byte(body), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Skipped != 2 || len(out.Imported) != 1 || out.Imported[0].Issue.Number != 7 {
+		t.Fatalf("import again = %s", body)
+	}
+	cards, err := e.st.ListCards(context.Background(), store.CardFilter{Repo: repo.Hash})
+	if err != nil || len(cards) != 3 {
+		t.Fatalf("cards = %d, %v", len(cards), err)
+	}
+}
+
+func TestImportIssuesNeedsASession(t *testing.T) {
+	api := newIssuesAPI()
+	e := newPickerEnv(t, api)
+	repo := linkedRepo(t, e.st, "https://github.com/octo/issues")
+	for _, r := range []req{
+		{},                  // a local client, such as an agent, without a session
+		{origin: canonical}, // a browser without a session
+		{header: map[string]string{"Authorization": "Bearer " + testAccessToken}},
+	} {
+		if code, body := e.importIssues(t, repo.Hash, r); code != http.StatusUnauthorized {
+			t.Errorf("import without a session = %d %s", code, body)
+		}
+	}
+	if len(api.tokens) != 0 {
+		t.Fatalf("GitHub was read %d times without a session", len(api.tokens))
+	}
+
+	off := &authEnv{h: newGuard(t, newTestServer(zerolog.Nop(), openStore(t), WithGitHubAPI(api)), "127.0.0.1:8080")}
+	rec := off.do(t, req{method: http.MethodPost, path: "/api/v1/repos/" + repo.Hash + "/issues/import"})
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "GitHub sign-in is not configured") {
+		t.Fatalf("import with sign-in off = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestImportIssuesFailsWithoutCards(t *testing.T) {
+	api := newIssuesAPI()
+	e := newPickerEnv(t, api)
+	ctx := context.Background()
+	bare, err := e.st.CreateRepo(ctx, store.NewRepo{URL: "https://github.com/octo/bare"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := ownToken
+	owned, err := e.st.CreateRepo(ctx, store.NewRepo{URL: "https://github.com/octo/owned", Token: &own})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := e.st.CreateRepo(ctx, store.NewRepo{URL: "https://gitlab.com/octo/issues"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := linkedRepo(t, e.st, "https://github.com/octo/missing")
+	limited := linkedRepo(t, e.st, "https://github.com/octo/issues")
+
+	for _, tc := range []struct {
+		name, hash string
+		err        error
+		code       int
+		message    string
+	}{
+		{"no token", bare.Hash, nil, http.StatusConflict, "this repository has no GitHub token"},
+		{"refused", owned.Hash, nil, http.StatusBadGateway, "GitHub refused the repository's token"},
+		{"not github", other.Hash, nil, http.StatusBadRequest, "only a repository on github.com"},
+		{"not found", missing.Hash, nil, http.StatusBadGateway, "GitHub cannot find the repository"},
+		{"rate limited", limited.Hash, &gitsrc.ReadError{Reason: gitsrc.ReasonRateLimited}, http.StatusBadGateway, "rate limit"},
+		{"too many", limited.Hash, &gitsrc.ReadError{Reason: gitsrc.ReasonTooLarge}, http.StatusBadGateway, "too many open issues"},
+		{"unknown repo", "FFFFFFFF", nil, http.StatusNotFound, "not found"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api.err = tc.err
+			code, body := e.importIssues(t, tc.hash, e.signedIn())
+			if code != tc.code || !strings.Contains(body, tc.message) {
+				t.Fatalf("import = %d %s, want %d %q", code, body, tc.code, tc.message)
+			}
+		})
+	}
+	for _, h := range []string{bare.Hash, owned.Hash, other.Hash, missing.Hash, limited.Hash} {
+		if cards, err := e.st.ListCards(ctx, store.CardFilter{Repo: h}); err != nil || len(cards) != 0 {
+			t.Errorf("repo %s has %d cards after a failed import, %v", h, len(cards), err)
+		}
+	}
+	if !strings.Contains(strings.Join(api.tokens, " "), ownToken) {
+		t.Fatalf("the repository's own token was not used")
+	}
+}
+
+func TestIssueCard(t *testing.T) {
+	long := strings.Repeat("é", store.MaxSubject+5)
+	got := issueCard(gitsrc.Issue{Number: 9, Title: long, Body: strings.Repeat("x", store.MaxSummary+1), URL: "https://github.com/o/r/issues/9", Labels: []string{"bugfix"}})
+	if got.Type != "task" || len([]rune(got.Subject)) != store.MaxSubject || !strings.HasSuffix(got.Subject, "…") {
+		t.Fatalf("long issue = %s %q", got.Type, got.Subject)
+	}
+	if len([]rune(got.Summary)) != store.MaxSummary {
+		t.Fatalf("summary runes = %d", len([]rune(got.Summary)))
+	}
+	if got := issueCard(gitsrc.Issue{Number: 3, Title: " \t "}); got.Subject != "Issue #3" || got.Summary != "" {
+		t.Fatalf("blank issue = %+v", got)
+	}
+	if got := issueSummary("a\r\n<!--\nhidden\n-->\r\nb <!-- x --> c"); got != "a\n\nb  c" {
+		t.Fatalf("summary = %q", got)
+	}
+}

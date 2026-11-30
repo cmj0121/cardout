@@ -63,6 +63,12 @@ func TestBoardRoundTrip(t *testing.T) {
 	if _, _, err := s.SyncRules(ctx, repo.Hash, rules, SourceAgent, bot); err != nil {
 		t.Fatal(err)
 	}
+	imported, err := s.ImportIssues(ctx, repo.Hash, []NewIssue{{
+		Issue: Issue{Number: 7, URL: "https://github.com/cmj/board-export/issues/7"}, Type: "bug", Subject: "from an issue",
+	}}, ada)
+	if err != nil || len(imported.Imported) != 1 {
+		t.Fatalf("ImportIssues = %+v, %v", imported, err)
+	}
 	cursor := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	if err := s.SetRepoRead(ctx, repo.Hash, RepoRead{
 		Status: ReadOK, DefaultBranch: "main", CursorSHA: sha, CursorAt: &cursor,
@@ -120,6 +126,10 @@ func TestBoardRoundTrip(t *testing.T) {
 	}
 	if len(got.Activity) == 0 || got.Activity[len(got.Activity)-1].Kind == "" {
 		t.Fatalf("activity = %+v", got.Activity)
+	}
+	linked, err := dst.GetCard(ctx, imported.Imported[0].Key)
+	if err != nil || linked.Issue == nil || *linked.Issue != (Issue{Number: 7, URL: "https://github.com/cmj/board-export/issues/7"}) {
+		t.Fatalf("imported issue card = %+v, %v", linked, err)
 	}
 	rulesOut, err := dst.GetRules(ctx, repo.Hash)
 	if err != nil || rulesOut.Language != "zh-TW" || rulesOut.Parallel != 2 {
