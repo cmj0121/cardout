@@ -375,7 +375,8 @@ func TestServiceModeValidation(t *testing.T) {
 		token, owner, id, callback string
 		want                       string
 	}{
-		{"missing token", "service", pub, nil, "", "", "", "", tokenEnv},
+		{"neither token nor sign-in", "service", pub, nil, "", "", "", "", tokenEnv},
+		{"short token with sign-in", "service", pub, []string{"10.0.0.0/8"}, "short-token", "alice@example.com", "id", "", "at least 32 bytes"},
 		{"short token", "service", pub, nil, "short-token", "", "", "", "at least 32 bytes"},
 		{"missing public URL", "service", "", nil, testToken, "", "", "", "--public-url"},
 		{"sign-in without owner", "service", pub, []string{"10.0.0.0/8"}, testToken, "", "id", "", ownerEnv},
@@ -433,6 +434,19 @@ func TestServiceModeStarts(t *testing.T) {
 				t.Fatal(tokenEnv + " is still set")
 			}
 		})
+	}
+}
+
+func TestServiceModeStartsWithoutToken(t *testing.T) {
+	serviceEnv(t, "", "alice@example.com", "id", "")
+	c := ServeCmd{Listen: "0.0.0.0:0", PublicURL: "https://cards.example.com", Mode: "service", TrustedProxy: []string{"10.0.0.0/8"}}
+	if err := startAborted(t, c, zerolog.Nop()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("run = %v, want context.Canceled", err)
+	}
+	t.Setenv(ownerEnv, "alice@example.com")
+	cfg, err := serviceConfig(true, nil, true)
+	if err != nil || cfg.Token != "" {
+		t.Fatalf("serviceConfig() without a token = %+v, %v", cfg, err)
 	}
 }
 

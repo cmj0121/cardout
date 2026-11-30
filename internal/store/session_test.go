@@ -232,3 +232,31 @@ func TestSessionOwnerEmail(t *testing.T) {
 		t.Fatalf("OwnerLogin(\"\") = %q, %v", login, err)
 	}
 }
+
+func TestIssueSession(t *testing.T) {
+	ctx := context.Background()
+	s, clock := openAuth(t)
+	_, err := s.IssueSession(ctx, "ghost", "", time.Hour)
+	wantCode(t, err, Invalid)
+	_, err = s.IssueSession(ctx, "octo", "", 0)
+	wantCode(t, err, Invalid)
+	browser := signIn(t, s, "octo", "tok_one")
+	tok, err := s.IssueSession(ctx, "octo", "owner@example.com", 2*time.Hour)
+	if err != nil || tok == "" || tok == browser {
+		t.Fatalf("IssueSession = %q, %v", tok, err)
+	}
+	got, err := s.Session(ctx, tok)
+	if err != nil || got.Login != "octo" || got.OwnerEmail != "owner@example.com" {
+		t.Fatalf("Session(issued) = %+v, %v", got, err)
+	}
+	if gh, err := s.SessionToken(ctx, tok); err != nil || gh != "tok_one" {
+		t.Fatalf("SessionToken(issued) = %q, %v", gh, err)
+	}
+	var n int
+	if err := s.db.QueryRow(s.q("SELECT count(*) FROM sessions WHERE id_hash = ?"), tok).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("the raw token is stored: %d, %v", n, err)
+	}
+	clock.advance(3 * time.Hour)
+	_, err = s.Session(ctx, tok)
+	wantCode(t, err, NotFound)
+}
