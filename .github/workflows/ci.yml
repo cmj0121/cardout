@@ -42,7 +42,7 @@ jobs:
     services:
       postgres:
         # Dependabot does not bump this; keep in sync with compose.yaml.
-        image: postgres:17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+        image: postgres:19.0-alpine3.24@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
           POSTGRES_DB: cardout_test

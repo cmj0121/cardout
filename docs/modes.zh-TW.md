@@ -581,7 +581,7 @@ compose 無法只在設定時才加上 `--trusted-proxy`，因此伺服器在 se
 且需要 `CARDOUT_SECRET`。
 它以唯讀的 root filesystem 執行（`/tmp` 是 tmpfs，`/data` 是 volume），移除所有 Linux capability，並設定 `no-new-privileges`。
 
-要使用 PostgreSQL，`pg` profile 會加入一個 `postgres:17.12-alpine3.24` 服務。在 `.env` 中設定下列變數，再啟動：
+要使用 PostgreSQL，`pg` profile 會加入一個 `postgres:19.0-alpine3.24` 服務。在 `.env` 中設定下列變數，再啟動：
 
 ```sh
 CARDOUT_DB_DRIVER=postgres
@@ -595,6 +595,54 @@ docker compose --profile pg up -d
 
 `POSTGRES_PASSWORD` 預設為佔位值 `change-me`；使用這個 profile 前請改成你自己的密碼，並在 DSN 中使用同一個。
 
+這個 profile 把資料存在 `pg-data-19` volume。PostgreSQL 18 起資料位於 `/var/lib/postgresql/<major>/docker`，
+因此 volume 掛載在 `/var/lib/postgresql`。
+
+### 從 PostgreSQL 17 升級
+
+PostgreSQL 19 無法讀取 17 的資料目錄，而這個 profile 不會就地升級。請改以 dump 搬移資料：
+
+1. 在 pull 這個版本**之前**，從執行中的 17 容器把所有資料 dump 到一個檔案：
+
+   ```sh
+   docker compose --profile pg exec -T postgres pg_dumpall -U cardout > cardout-pg17.sql
+   ```
+
+2. 停止整個 stack。舊的 `pg-data` volume 維持原樣；Docker 無法重新命名 volume。
+
+   ```sh
+   docker compose --profile pg down
+   ```
+
+3. Pull 這個版本並以 19 啟動，它會建立新的、空的 `pg-data-19` volume。把 dump 還原進去：
+
+   ```sh
+   docker compose --profile pg up -d postgres
+   docker compose --profile pg exec -T postgres psql -U cardout -d cardout -f - < cardout-pg17.sql
+   docker compose --profile pg up -d
+   ```
+
+   先只啟動 `postgres`，CardOut 才不會在還原前建立它的資料表。`psql` 會回報 role 與資料庫 `cardout` 已存在：
+   它們是映像檔建立的，這兩個錯誤是預期中的。
+
+4. 確認無誤後，移除舊的 volume。它的名稱帶有 compose 專案的前綴：
+
+   ```sh
+   docker volume ls --filter name=pg-data
+   docker volume rm <project>_pg-data
+   ```
+
+若要在步驟 4 之前 rollback，在 `compose.override.yaml` 中指定 17 的映像檔，並把舊的 volume 掛回原本的路徑，
+再重新啟動 stack：
+
+```yaml
+services:
+  postgres:
+    image: postgres:17.12-alpine3.24
+    volumes: !override
+      - pg-data:/var/lib/postgresql/data
+```
+
 ## CI 與發行
 
 `.github/workflows/ci.yml` 在每次 push 到 `main` 與每個 pull request 時執行：
@@ -602,7 +650,7 @@ docker compose --profile pg up -d
 | Job           | 檢查內容                                                                         |
 | ------------- | -------------------------------------------------------------------------------- |
 | `test`        | `make test`：pre-commit、`gofmt`、`go vet`、`go test` 與網頁介面測試。           |
-| `test-pg`     | 以 `postgres:17.12-alpine3.24` 服務執行 `make test-pg`。                         |
+| `test-pg`     | 以 `postgres:19.0-alpine3.24` 服務執行 `make test-pg`。                          |
 | `docker`      | `docker build`，執行容器並確認 `/robots.txt` 有回應，再以 service 模式執行，     |
 |               | 確認 `/api/v1/repos` 不帶 bearer token 時回應 `401`、帶上時回應 `200`。          |
 | `govulncheck` | 固定版本的 [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck)。 |

@@ -626,7 +626,7 @@ sign-in with a warning; the client ID and secret must still be set together, and
 with a read-only root filesystem (`/tmp` is a tmpfs, `/data` the volume), every Linux capability dropped and
 `no-new-privileges`.
 
-To use PostgreSQL, the `pg` profile adds a `postgres:17.12-alpine3.24` service. Set these in `.env`, then start it:
+To use PostgreSQL, the `pg` profile adds a `postgres:19.0-alpine3.24` service. Set these in `.env`, then start it:
 
 ```sh
 CARDOUT_DB_DRIVER=postgres
@@ -641,6 +641,56 @@ docker compose --profile pg up -d
 `POSTGRES_PASSWORD` defaults to the placeholder `change-me`; set your own before you use the profile, and use the
 same one in the DSN.
 
+The profile keeps its data in the `pg-data-19` volume. PostgreSQL 18 and later keep data under
+`/var/lib/postgresql/<major>/docker`, so the volume is mounted at `/var/lib/postgresql`.
+
+### Upgrading from PostgreSQL 17
+
+A PostgreSQL 19 server cannot read a 17 data directory, and the profile does not upgrade it in place. Move the data
+with a dump instead:
+
+1. **Before** you pull this version, dump everything from the running 17 container to a file:
+
+   ```sh
+   docker compose --profile pg exec -T postgres pg_dumpall -U cardout > cardout-pg17.sql
+   ```
+
+2. Stop the stack. The old `pg-data` volume is left as it is; Docker cannot rename volumes.
+
+   ```sh
+   docker compose --profile pg down
+   ```
+
+3. Pull this version and start it on 19, which creates the new, empty `pg-data-19` volume. Restore the dump into
+   it:
+
+   ```sh
+   docker compose --profile pg up -d postgres
+   docker compose --profile pg exec -T postgres psql -U cardout -d cardout -f - < cardout-pg17.sql
+   docker compose --profile pg up -d
+   ```
+
+   Start only `postgres` first, so CardOut does not create its tables before the restore. `psql` reports that
+   the role and the database `cardout` already exist: the image created them, and those two errors are expected.
+
+4. Once you are satisfied, remove the old volume. Its name carries the compose project's prefix:
+
+   ```sh
+   docker volume ls --filter name=pg-data
+   docker volume rm <project>_pg-data
+   ```
+
+To roll back before step 4, put the 17 image and the old volume at its old path in a `compose.override.yaml`, and
+start the stack again:
+
+```yaml
+services:
+  postgres:
+    image: postgres:17.12-alpine3.24
+    volumes: !override
+      - pg-data:/var/lib/postgresql/data
+```
+
 ## CI and releases
 
 `.github/workflows/ci.yml` runs on every push to `main` and on every pull request:
@@ -648,7 +698,7 @@ same one in the DSN.
 | Job           | What it checks                                                                         |
 | ------------- | -------------------------------------------------------------------------------------- |
 | `test`        | `make test`: pre-commit, `gofmt`, `go vet`, `go test` and the web UI tests.            |
-| `test-pg`     | `make test-pg` against a `postgres:17.12-alpine3.24` service.                          |
+| `test-pg`     | `make test-pg` against a `postgres:19.0-alpine3.24` service.                           |
 | `docker`      | `docker build`, a run that must answer `/robots.txt`, and a service-mode run whose     |
 |               | `/api/v1/repos` must answer `401` without the bearer token and `200` with it.          |
 | `govulncheck` | [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck), a pinned version. |
