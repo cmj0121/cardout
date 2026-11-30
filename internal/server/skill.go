@@ -37,7 +37,13 @@ func registerSkill(r *gin.Engine, logger zerolog.Logger, serviceOrigin string) {
 		c.Data(http.StatusOK, markdownType, out)
 	})
 	r.GET("/skill/cardout/*file", func(c *gin.Context) {
-		data, err := fs.ReadFile(files, strings.TrimPrefix(c.Param("file"), "/"))
+		name := strings.TrimPrefix(c.Param("file"), "/")
+		if name == skill.VersionFile {
+			c.Header("Cache-Control", "no-cache")
+			c.Data(http.StatusOK, textType, []byte(skill.Version()+"\n"))
+			return
+		}
+		data, err := fs.ReadFile(files, name)
 		if err != nil {
 			errorJSON(c, http.StatusNotFound, string(store.NotFound), "not found")
 			return

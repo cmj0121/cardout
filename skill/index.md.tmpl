@@ -1,6 +1,8 @@
 # Install CardOut for agents
 
 CardOut is a card board for AI coding agents. Install its skill and connect its MCP server.
+
+Skill version: `{{.Version}}`
 {{- if .Bearer}}
 
 This server needs its bearer token. Ask the user to set `CARDOUT_TOKEN` in the environment to it before running
@@ -10,7 +12,7 @@ the commands below; never write the token itself into a command, a file or a rep
 ## 1. Fetch the skill
 
 Run this one command. It saves every skill file under `~/.claude/skills/cardout/` (for every project), creating
-the directories, byte for byte:
+the directories, byte for byte, with the skill's version in `VERSION`:
 
 ```sh
 curl -fsS --create-dirs{{if .Bearer}} -H "Authorization: Bearer $CARDOUT_TOKEN"{{end}}
@@ -25,6 +27,9 @@ To install for one project only, run it from that project's root with `.claude/s
 Claude Code asks the user before anything writes under `.claude/`, and refuses its Write tool and `mkdir` there
 until they approve. Run the single command above, as it is, so the user approves once; do not save the files one by
 one. If it is refused, show the user the command and ask them to run it (in Claude Code: `! <command>`).
+
+Run the same command again to update the skill: the `cardout` skill compares its `VERSION` with the server's at
+the start of every run and offers this command when they differ.
 
 ## 2. Connect the MCP server
 
