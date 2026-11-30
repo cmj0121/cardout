@@ -16,7 +16,7 @@ import {
   closeMergedButton,
   closeMergedCopy,
   confirmCloseMerged,
-  CLOSE_MERGED_LABEL,
+  closeMergedLabel,
   dropAction,
   glideFrom,
   heldRedraw,
@@ -1124,11 +1124,11 @@ test("closeMergedButton shows only when the column has a card, named and with a 
   const button = closeMergedButton(2, () => opened++);
   assert.equal(button.tag, "button");
   assert.equal(button.attrs.type, "button");
-  assert.equal(button.attrs["aria-label"], CLOSE_MERGED_LABEL);
+  assert.equal(button.attrs["aria-label"], closeMergedLabel());
   assert.equal(button.attrs.title, undefined, "the tip names it, not a title");
   assert.equal(button.children[1].className, "tip");
-  assert.equal(button.children[1].textContent, CLOSE_MERGED_LABEL);
-  assert.equal(CLOSE_MERGED_LABEL, "Close all merged cards");
+  assert.equal(button.children[1].textContent, closeMergedLabel());
+  assert.equal(closeMergedLabel(), "Close all merged cards");
   assert.match(button.className, /icon-button/);
   assert.equal(button.children[0].attrs.class, "icon icon-archive");
   button.fire("click");
