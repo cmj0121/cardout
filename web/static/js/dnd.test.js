@@ -482,6 +482,135 @@ test("afterCarry runs once when the carry ends, or at once without one", async (
   assert.equal(runs, 2);
 });
 
+test("a drag that ends without a drop is not accepted and moves nothing", async () => {
+  const from = setup(["A", "B"]);
+  const no = setup(["P"], { accepts: () => false });
+  const seen = [];
+  const watch = () => afterCarry((ended) => seen.push(ended));
+
+  from.fire("dragstart", from.items[0]);
+  watch();
+  from.fire("dragover", from.items[1], 60); // back where A already sits
+  from.fire("drop", from.items[1], 60);
+  await Promise.resolve();
+  assert.deepEqual(from.moves, [], "own position sends no reorder");
+  assert.deepEqual(seen, [{ key: "A", accepted: false }]);
+
+  seen.length = 0;
+  from.fire("dragstart", from.items[0]);
+  watch();
+  no.fire("dragover", no.items[0], 10);
+  no.fire("drop", no.items[0], 10);
+  from.fire("dragend", from.items[0]);
+  await Promise.resolve();
+  assert.deepEqual(no.drops, [], "a refusing column takes nothing");
+  assert.deepEqual(from.moves, []);
+  assert.deepEqual(seen, [{ key: "A", accepted: false }]);
+
+  seen.length = 0;
+  from.fire("dragstart", from.items[0]);
+  watch();
+  from.fire("dragend", from.items[0]); // Escape, or a release outside
+  await Promise.resolve();
+  assert.deepEqual(from.moves, []);
+  assert.deepEqual(seen, [{ key: "A", accepted: false }]);
+  [from, no].forEach((s) => s.off());
+});
+
+test("a drop on an accepting list is accepted and still moves", async () => {
+  const from = setup(["E1"]);
+  const to = setup(["T1"], { accepts: () => true });
+  const seen = [];
+  from.fire("dragstart", from.items[0]);
+  afterCarry((ended) => seen.push(ended));
+  to.fire("dragover", to.items[0], 35);
+  to.fire("drop", to.list.children[1]);
+  await Promise.resolve();
+  assert.deepEqual(to.drops, [["E1", { after: "T1" }]]);
+  assert.deepEqual(from.moves, []);
+  assert.deepEqual(seen, [{ key: "E1", accepted: true }]);
+  [from, to].forEach((s) => s.off());
+});
+
+test("releasing outside every list is a handled drop and not a move", async () => {
+  const from = setup(["A"]);
+  const no = new FakeEl("section");
+  no.classList.add("drop-no");
+  from.fire("dragstart", from.items[0]);
+
+  const outside = event(document, 30, { clientX: 40 });
+  let prevented = false;
+  outside.preventDefault = () => (prevented = true);
+  document.fire("dragover", outside);
+  assert.equal(prevented, true);
+  assert.equal(outside.dataTransfer.dropEffect, "move");
+
+  const child = new FakeEl("li");
+  no.append(child);
+  const refused = event(child, 10, { clientX: 12 });
+  let refusedPrevented = false;
+  refused.preventDefault = () => (refusedPrevented = true);
+  document.fire("dragover", refused);
+  assert.equal(refusedPrevented, false, "a refusing column keeps no drop");
+  assert.equal(refused.dataTransfer.dropEffect, undefined);
+
+  document.fire("drop", event(document));
+  assert.deepEqual(from.moves, []);
+  assert.ok(carrying(), "zone handlers still see the carry");
+  await new Promise((r) => setTimeout(r));
+  assert.ok(!carrying());
+  assert.deepEqual(from.moves, [], "a release outside sends no reorder");
+});
+
+test("dragstart tells Firefox not to fly a cancelled drag back", () => {
+  const { list, items } = setup();
+  const dt = {
+    setData() {},
+    getData() {
+      return "";
+    },
+    mozShowFailAnimation: true,
+  };
+  list.fire("dragstart", {
+    target: items[0],
+    dataTransfer: dt,
+    clientX: 8,
+    clientY: 8,
+    preventDefault() {},
+  });
+  assert.equal(dt.mozShowFailAnimation, false);
+  assert.equal(dt.effectAllowed, "move");
+});
+
+test("Escape parks the card on the pointer so the fly-back has no distance", () => {
+  const { list, items } = setup();
+  items[0].box.left = 10;
+  items[0].box.width = 100;
+  list.fire("dragstart", event(items[0], 20, { clientX: 40 }));
+  list.fire("dragover", event(items[0], 80, { clientX: 200 }));
+  const frames = [];
+  const prev = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (fn) => frames.push(fn);
+  try {
+    const end = event(items[0], 80, { clientX: 200 });
+    end.dataTransfer.dropEffect = "none";
+    list.fire("dragend", end);
+    // Resting center is (60, 20); the pointer was (200, 80).
+    assert.equal(items[0].attrs.transform, "translate(140px, 60px)");
+    assert.equal(items[0].attrs.transition, "none");
+    assert.equal(frames.length, 1);
+    frames[0]();
+    assert.equal(items[0].attrs.transform, "");
+    assert.equal(items[0].attrs.transition, "");
+  } finally {
+    globalThis.requestAnimationFrame = prev;
+  }
+  assert.deepEqual(
+    list.children.map((c) => c.dataset.key),
+    ["A", "B", "C"],
+  );
+});
+
 test("a drop outside every zone ends the carry once the drop is handled", async () => {
   const from = setup(["E1"]);
   const to = setup(["T1"], { accepts: () => true });

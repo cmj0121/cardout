@@ -259,11 +259,15 @@ export async function carry(
 // Live redraws held while a drag carries a card (so its source stays in the
 // document) and while a held action runs (so a queued card does not jump to
 // its old rank before it is placed); one redraw follows once both end.
+// A drag that ended without an accepted drop leaves its key for the next
+// draw to skip, so that card is not animated when the held update lands.
 export function heldRedraw(draw, drag = { carrying, afterCarry }) {
   let holding = 0;
   let missed = false;
   let stopped = false;
-  const flush = () => {
+  let quiet = null;
+  const flush = (ended) => {
+    if (ended && ended.accepted === false) quiet = ended.key;
     if (stopped || holding || drag.carrying() || !missed) return;
     missed = false;
     draw();
@@ -284,7 +288,25 @@ export function heldRedraw(draw, drag = { carrying, afterCarry }) {
     stop() {
       stopped = true;
     },
+    // The card a cancelled drag must not animate, once.
+    quietKey() {
+      const key = quiet;
+      quiet = null;
+      return key;
+    },
   };
+}
+
+// Where a redraw glides from. A just-dropped card starts at its slot;
+// a drag that ended without a drop contributes no landing and is left
+// out, so that card stays put while the rest of the update still moves.
+export function glideFrom(before, landing, quietKey, now = Date.now()) {
+  const seed = landing && landing.key !== quietKey ? landing : null;
+  const seeded = landingSeed(before, seed, now);
+  if (!seeded || !quietKey || !seeded.has(quietKey)) return seeded;
+  const out = new Map(seeded);
+  out.delete(quietKey);
+  return out;
 }
 
 // Makes the lists (.stack[data-status]) and side links under `root` drop
@@ -729,10 +751,13 @@ export function render(root, ctx) {
   const reduced = window.matchMedia(REDUCED_MOTION);
 
   // Capture runs before the list's own drop handler removes the slot.
+  // A release that is not on the slotted list (outside, a refusing column,
+  // Escape) leaves no landing, so the card is not glided back from a slot.
   function onDropCapture(e) {
     const slot = root.querySelector(".drop-slot");
     const key = e.dataTransfer?.getData("text/plain");
-    if (!slot || !key) return;
+    const list = slot?.parentElement;
+    if (!slot || !key || !list?.contains(e.target)) return;
     const box = slot.getBoundingClientRect();
     landing = { key, left: box.left, top: box.top, at: Date.now() };
   }
@@ -846,7 +871,8 @@ export function render(root, ctx) {
       ),
     );
     const prev = root.querySelector(".board");
-    const first = prev && landingSeed(measure(prev), landing);
+    const quiet = held.quietKey();
+    const first = prev && glideFrom(measure(prev), landing, quiet);
     landing = null;
     const scroll = prev && {
       left: prev.scrollLeft,

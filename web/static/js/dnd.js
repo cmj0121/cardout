@@ -10,6 +10,12 @@
 // slot as a reorder and calls onDrop(key, {before}|{after}|null), null when it
 // has no items. Without `accepts` a list refuses every carried item, and a drag
 // inside one list reorders exactly as before.
+//
+// A drag that ends without a drop (released outside every list, on a refusing
+// zone, back on its own position, or with Escape) leaves the card where it
+// was: the release is a handled drop when the browser allows it, and a
+// cancelled one parks the source on the pointer so the fly-back has no
+// distance. afterCarry hears { key, accepted: false } and nothing is moved.
 
 // Target for moving `key` one place up (-1) or down (+1); null at either end.
 export function stepTarget(keys, key, dir) {
@@ -42,8 +48,11 @@ export function slotTarget(keys, over, side) {
 }
 
 // Every drop zone on the page, and the item a drag is carrying.
+// `accepted` is set only when a reorder or a zone actually takes the drop.
 const zones = new Set();
 let carried = null;
+// Last pointer seen during the carry, so a cancelled drag can park there.
+let pointer = null;
 
 function mark(z) {
   if (z.el !== carried.from)
@@ -58,26 +67,98 @@ function lift() {
 const idle = new Set();
 
 function land() {
+  // Only the call that ends the carry reports it. A second land (dragend
+  // after the drop, or the document's late drop) must not run the waiters
+  // again with an empty result.
+  const ended = carried
+    ? { key: carried.key, accepted: carried.accepted === true }
+    : null;
+  const ending = carried !== null;
   carried = null;
   for (const z of zones) {
     z.el.classList.remove("drop-ok", "drop-no", "drag-over");
     z.clear();
   }
-  if (idle.size === 0) return;
+  if (!ending || idle.size === 0) return;
   queueMicrotask(() => {
     if (carried) return;
     const fns = [...idle];
     idle.clear();
-    for (const fn of fns) fn();
+    for (const fn of fns) fn(ended);
   });
 }
 
 export const carrying = () => carried !== null;
 
-// Runs fn once no item is carried: now, or when the carry ends.
+// Runs fn once no item is carried: now (with null), or when the carry ends
+// with { key, accepted }. accepted is false when the drag ended without a
+// drop this page took.
 export function afterCarry(fn) {
   if (carried) idle.add(fn);
-  else fn();
+  else fn(null);
+}
+
+function notePointer(e) {
+  const x = e?.clientX;
+  const y = e?.clientY;
+  if (typeof x !== "number" || typeof y !== "number") return;
+  // Firefox reports 0,0 on drag events that are not over the window.
+  if (x === 0 && y === 0) return;
+  pointer = { x, y };
+}
+
+// True when `node` is inside a zone that refuses this card (.drop-no).
+function inRefusal(node) {
+  for (let el = node; el && el !== document; el = el.parentElement ?? el.parent)
+    if (el.classList?.contains?.("drop-no")) return true;
+  return false;
+}
+
+// A release the browser would treat as a failure flies the drag image back
+// to the source. Park the source on the pointer so that flight has no
+// distance, then put it back before the next paint.
+function park(el) {
+  if (!pointer || !el || typeof el.getBoundingClientRect !== "function") return;
+  if (typeof el.style?.setProperty !== "function") return;
+  const box = el.getBoundingClientRect();
+  if (!box.width || !box.height) return;
+  const dx = pointer.x - (box.left + box.width / 2);
+  const dy = pointer.y - (box.top + box.height / 2);
+  if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+  el.style.setProperty("transition", "none");
+  el.style.setProperty("transform", `translate(${dx}px, ${dy}px)`);
+  el.getBoundingClientRect();
+  const raf = globalThis.requestAnimationFrame ?? ((fn) => fn());
+  raf(() => {
+    el.style.setProperty("transform", "");
+    el.style.setProperty("transition", "");
+  });
+}
+
+function quietRelease(effect, el) {
+  if (effect !== "none") return;
+  park(el);
+}
+
+// Outside every zone, treat the release as a handled drop so the browser
+// does not play the cancelled-drag fly-back. A refusing zone is left alone
+// here: it keeps dropEffect none (no drop cursor) and quietRelease covers
+// the flight when the browser still counts that release as none.
+function acceptRelease(e) {
+  if (!carried) return;
+  notePointer(e);
+  if (e.defaultPrevented || inRefusal(e.target)) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+}
+
+function onDocDrop(e) {
+  if (carried && !e.defaultPrevented) {
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+  }
+  // After the zones' own drop handlers, which still need the carry.
+  setTimeout(land);
 }
 
 // A safety net for a carry whose source missed its own dragend. A drop ends
@@ -87,7 +168,9 @@ function hookDocument() {
   if (hooked) return;
   hooked = true;
   document.addEventListener("dragend", land, true);
-  document.addEventListener("drop", () => setTimeout(land), true);
+  document.addEventListener("drop", onDocDrop, true);
+  document.addEventListener("dragenter", acceptRelease);
+  document.addEventListener("dragover", acceptRelease);
 }
 
 // A zone built mid-drag (a redraw) is marked like the rest.
@@ -126,6 +209,7 @@ export function enableDropZone(el, { accepts, onDrop }) {
   const unlisten = listen(el, {
     dragover(e) {
       if (!carried) return;
+      notePointer(e);
       if (refuse(e, accepts)) return;
       el.classList.add("drag-over");
     },
@@ -136,6 +220,7 @@ export function enableDropZone(el, { accepts, onDrop }) {
       if (!carried || !accepts(carried.key) || !ours(e)) return;
       e.preventDefault();
       const { key } = carried;
+      carried.accepted = true;
       land();
       onDrop(key);
     },
@@ -227,8 +312,14 @@ export function enableReorder(
       dragKey = key;
       e.dataTransfer.effectAllowed = "move";
       e.dataTransfer.setData("text/plain", key);
+      // Firefox animates a cancelled drag back unless told not to. Other
+      // browsers are handled by acceptRelease and quietRelease.
+      if ("mozShowFailAnimation" in e.dataTransfer)
+        e.dataTransfer.mozShowFailAnimation = false;
       slot = makeSlot(height);
-      carried = { key, height, from: zone };
+      pointer = null;
+      notePointer(e);
+      carried = { key, height, from: zone, accepted: false };
       hookDocument();
       // The browser snapshots the drag image after this handler: lifted look
       // for the image, faded look for the source left behind. Zones are marked
@@ -242,6 +333,7 @@ export function enableReorder(
       });
     },
     dragover(e) {
+      notePointer(e);
       if (!dragKey || !onMove) return;
       e.preventDefault();
       e.dataTransfer.dropEffect = "move";
@@ -271,11 +363,15 @@ export function enableReorder(
       e.preventDefault();
       const key = dragKey;
       const target = pending;
+      if (target && carried) carried.accepted = true;
       reset();
       move(key, target);
     },
-    dragend() {
+    dragend(e) {
+      const el = source();
+      const effect = e.dataTransfer?.dropEffect;
       reset();
+      quietRelease(effect, el);
     },
     keydown(e) {
       if (!onMove) return;
@@ -300,6 +396,7 @@ export function enableReorder(
   const into = {
     dragover(e) {
       if (!foreign()) return;
+      notePointer(e);
       if (refuse(e, accepts)) return;
       listEl.classList.add("drag-over");
       inSlot ??= makeSlot(carried.height);
@@ -318,6 +415,7 @@ export function enableReorder(
       e.preventDefault();
       const { key } = carried;
       const target = inPending;
+      carried.accepted = true;
       land();
       onDrop(key, target);
     },
