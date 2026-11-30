@@ -60,12 +60,16 @@ export function absoluteTime(at) {
 
 export const unblockHash = (card) => `#/card/${card.key}?action=unblock`;
 
-function blockedRow(card) {
+export function blockedRow(card) {
   const reason = blockReason(card);
   const at = reason?.at ?? card.updatedAt;
   return h(
     "li",
-    { class: "blocked-row", dataset: { key: card.key }, draggable: "true" },
+    {
+      class: "blocked-row",
+      dataset: { key: card.key, type: card.type },
+      draggable: "true",
+    },
     h(
       "p",
       { class: "blocked-head" },

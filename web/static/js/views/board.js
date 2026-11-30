@@ -165,8 +165,15 @@ export function pickLabel(pick, now = new Date()) {
   return `picked at ${day}${time} by ${pick.agent}`;
 }
 
-export function typeMark(type) {
-  return h("span", { class: `type type-${type}` }, LABELS[type]);
+// The card's type: its icon, which tells the four apart by shape, then its
+// name. Solid when active (a type chip pressed), else the outline.
+export function typeMark(type, { active = false } = {}) {
+  return h(
+    "span",
+    { class: `type type-${type}` },
+    icon(type, { active }),
+    LABELS[type],
+  );
 }
 
 export const pickTip = (pick, now) => sentence(pickLabel(pick, now));
@@ -505,7 +512,7 @@ export function cardFace(card, opts = {}) {
     "li",
     {
       class: `board-card status-${card.status}${pick ? " picked" : ""}`,
-      dataset: { key: card.key },
+      dataset: { key: card.key, type: card.type },
       draggable: movable ? "true" : null,
     },
     h(
@@ -634,7 +641,7 @@ export function chips(label, all, selected, onToggle, mark) {
           "aria-pressed": String(shown.includes(v)),
           onClick: () => onToggle(v),
         },
-        mark ? mark(v) : LABELS[v],
+        mark ? mark(v, { active: shown.includes(v) }) : LABELS[v],
       ),
     ),
   );
