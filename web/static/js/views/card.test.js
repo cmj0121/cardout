@@ -5,10 +5,13 @@ import { createFakeApi } from "../../../testdata/fake-api.js";
 import {
   activity,
   activityHeading,
+  actionBar,
   actorName,
   baseHash,
   canEdit,
+  cardActions,
   checkEdit,
+  detail,
   editPatch,
   editValues,
   errorField,
@@ -17,9 +20,10 @@ import {
   link,
   moveLabel,
   onBackdrop,
+  openActionDialog,
   returnFocus,
-  placeForms,
   queueActions,
+  queueLabel,
   queueNote,
   safeHref,
   statusTargets,
@@ -74,15 +78,9 @@ test("moveLabel names the target in sentence case", () => {
   assert.equal(moveLabel("closed"), "Move to closed");
 });
 
-test("focusSelector targets the action form named by ?action=", () => {
-  assert.equal(focusSelector("comment"), '[data-action="comment"] textarea');
-  assert.equal(focusSelector("close"), '[data-action="close"] textarea');
-  assert.equal(focusSelector("unblock"), '[data-action="unblock"] textarea');
-});
-
-test("focusSelector targets the Queue and Unqueue buttons", () => {
-  assert.equal(focusSelector("queue"), '[data-action="queue"] button');
-  assert.equal(focusSelector("unqueue"), '[data-action="unqueue"] button');
+test("focusSelector targets the action button named by ?action=", () => {
+  for (const a of ["comment", "close", "unblock", "queue", "unqueue"])
+    assert.equal(focusSelector(a), `.modal-foot [data-action="${a}"]`);
 });
 
 test("activityHeading names queue and unqueue events", () => {
@@ -593,96 +591,6 @@ test("onBackdrop is true only outside the dialog box", () => {
   assert.equal(onBackdrop(rect, 50, 19), true);
 });
 
-class FakeForm {
-  constructor(action, value = "", targets) {
-    const dataset = targets ? { action, targets } : { action };
-    Object.assign(this, { dataset, attrs: {}, value });
-    this.parent = null;
-  }
-  hasAttribute(k) {
-    return k in this.attrs;
-  }
-  remove() {
-    this.parent.removed.push(this);
-    this.parent.children.splice(this.parent.children.indexOf(this), 1);
-    this.parent = null;
-  }
-}
-
-class FakeFoot {
-  constructor(...forms) {
-    this.children = [];
-    this.removed = [];
-    forms.forEach((f) => this.insertBefore(f, null));
-  }
-  insertBefore(node, ref) {
-    if (node.parent) node.remove();
-    node.parent = this;
-    const i = ref ? this.children.indexOf(ref) : this.children.length;
-    this.children.splice(i, 0, node);
-  }
-}
-
-const actionsOf = (foot) => foot.children.map((f) => f.dataset.action);
-
-test("placeForms swaps in fresh action forms when none is dirty", () => {
-  const foot = new FakeFoot(new FakeForm("comment"), new FakeForm("close"));
-  const fresh = [new FakeForm("comment"), new FakeForm("close")];
-  placeForms(foot, fresh);
-  assert.deepEqual(foot.children, fresh);
-});
-
-test("placeForms keeps a dirty form in place, never detaching it", () => {
-  const typed = new FakeForm("unblock", "half a reason");
-  typed.attrs["data-dirty"] = "";
-  const foot = new FakeFoot(
-    new FakeForm("comment"),
-    typed,
-    new FakeForm("close"),
-  );
-  const fresh = ["comment", "unblock", "close"].map((a) => new FakeForm(a));
-  placeForms(foot, fresh);
-  assert.deepEqual(actionsOf(foot), ["comment", "unblock", "close"]);
-  assert.equal(foot.children[1], typed);
-  assert.equal(typed.value, "half a reason");
-  assert.equal(foot.children[0], fresh[0]);
-  assert.equal(foot.children[2], fresh[2]);
-  assert.ok(!foot.removed.includes(typed));
-});
-
-test("placeForms drops a dirty form whose action no longer applies", () => {
-  const typed = new FakeForm("close", "done");
-  typed.attrs["data-dirty"] = "";
-  const foot = new FakeFoot(new FakeForm("comment"), typed);
-  const fresh = [new FakeForm("comment")];
-  placeForms(foot, fresh);
-  assert.deepEqual(foot.children, fresh);
-});
-
-test("placeForms replaces a kept form once its own submit clears data-dirty", () => {
-  const typed = new FakeForm("comment", "LGTM");
-  typed.attrs["data-dirty"] = "";
-  const foot = new FakeFoot(typed);
-  placeForms(foot, [new FakeForm("comment")]);
-  assert.equal(foot.children[0], typed);
-  delete typed.attrs["data-dirty"];
-  const fresh = [new FakeForm("comment")];
-  placeForms(foot, fresh);
-  assert.deepEqual(foot.children, fresh);
-  assert.equal(foot.children[0].value, "");
-});
-
-test("placeForms rebuilds a dirty unblock form whose status targets changed", () => {
-  const typed = new FakeForm("unblock", "unstuck", "backlog todo");
-  typed.attrs["data-dirty"] = "";
-  const foot = new FakeFoot(typed);
-  placeForms(foot, [new FakeForm("unblock", "", "backlog todo")]);
-  assert.equal(foot.children[0], typed);
-  const fresh = [new FakeForm("unblock", "", "todo")];
-  placeForms(foot, fresh);
-  assert.deepEqual(foot.children, fresh);
-});
-
 test("returnFocus prefers a connected opener inside the tile, else the subject", () => {
   const subject = { name: "subject" };
   const tile = (...inside) => ({
@@ -735,12 +643,343 @@ test("the detail fields list agent and model only when they are set", () => {
     return out;
   };
   try {
-    assert.deepEqual(terms(fields(base)), ["Status", "Type", "Branch"]);
+    assert.deepEqual(terms(fields(base)), ["Holder", "Branch"]);
     assert.deepEqual(
       terms(fields({ ...base, agent: "codex", model: "gpt-5" })),
-      ["Status", "Type", "Agent", "Model", "Branch"],
+      ["Holder", "Agent", "Model", "Branch"],
     );
   } finally {
     delete globalThis.document;
   }
 });
+
+// A small DOM for the views under test: elements keep attributes, children,
+// listeners and focus; `<dialog>` opens and closes like the browser's.
+function fakeDom() {
+  const doc = { activeElement: null };
+  const node = (tag) => {
+    const listeners = {};
+    const el = {
+      tag,
+      className: "",
+      attrs: {},
+      dataset: {},
+      children: [],
+      parent: null,
+      value: "",
+      disabled: false,
+      get isConnected() {
+        let n = el;
+        while (n.parent) n = n.parent;
+        return n === doc.root;
+      },
+      set textContent(text) {
+        el.children = text === "" ? [] : [{ text }];
+      },
+      get textContent() {
+        return el.children.map((c) => c.text ?? c.textContent).join("");
+      },
+      setAttribute(k, v) {
+        el.attrs[k] = String(v);
+      },
+      removeAttribute(k) {
+        delete el.attrs[k];
+      },
+      hasAttribute: (k) => k in el.attrs,
+      getAttribute: (k) => el.attrs[k] ?? null,
+      append(...kids) {
+        for (const c of kids) {
+          if (typeof c === "object") c.parent = el;
+          el.children.push(c);
+        }
+      },
+      replaceChildren(...kids) {
+        for (const c of el.children) if (typeof c === "object") c.parent = null;
+        el.children = [];
+        el.append(...kids);
+      },
+      addEventListener(type, fn, opts) {
+        (listeners[type] ??= []).push({ fn, once: opts?.once });
+      },
+      dispatch(type, event = {}) {
+        const run = listeners[type] ?? [];
+        listeners[type] = run.filter((l) => !l.once);
+        return Promise.all(run.map((l) => l.fn(event)));
+      },
+      focus() {
+        doc.activeElement = el;
+      },
+    };
+    if (tag === "dialog") {
+      el.open = false;
+      el.showModal = () => {
+        el.open = true;
+      };
+      el.close = () => {
+        if (!el.open) return;
+        el.open = false;
+        el.dispatch("close");
+      };
+    }
+    return el;
+  };
+  doc.createElement = node;
+  doc.createElementNS = (_, tag) => node(tag);
+  doc.createTextNode = (text) => ({ text });
+  doc.root = node("body");
+  return doc;
+}
+
+const all = (n, pred, out = []) => {
+  if (pred(n)) out.push(n);
+  for (const c of n.children ?? []) all(c, pred, out);
+  return out;
+};
+const first = (n, pred) => all(n, pred)[0];
+const text = (n) => n.text ?? (n.children ?? []).map((c) => text(c)).join("");
+
+function withDom(fn) {
+  const doc = fakeDom();
+  globalThis.document = doc;
+  return Promise.resolve(fn(doc)).finally(() => {
+    delete globalThis.document;
+  });
+}
+
+test("detail shows the card's basics first, then its criteria", () =>
+  withDom(() => {
+    const later = new Date(Date.now() + 3600_000).toISOString();
+    const card = {
+      ...base,
+      pick: {
+        agent: "claude-x",
+        at: "2026-11-30T01:00:00Z",
+        leaseUntil: later,
+      },
+    };
+    const article = detail(card, { key: "CO-A-1", subject: "The story" });
+    const parts = article.children.map((c) => c.className || c.tag);
+    assert.deepEqual(parts, [
+      "modal-kicker",
+      "modal-title card-title",
+      "fields",
+      "markdown summary",
+      "card-section",
+    ]);
+    const kicker = article.children[0];
+    assert.match(text(kicker), /Task/);
+    assert.match(text(kicker), /CO-A-2/);
+    assert.match(text(kicker), /Processing/);
+    assert.equal(text(article.children[1]), "Ship the board");
+    const terms = all(article, (n) => n.tag === "dt").map(text);
+    assert.deepEqual(terms, ["Parent", "Holder", "Branch"]);
+    const dds = all(article, (n) => n.tag === "dd").map(text);
+    assert.equal(dds[0], "CO-A-1 The story");
+    assert.match(dds[1], /claude-x/);
+    assert.equal(text(article.children[4].children[0]), "Acceptance criteria");
+  }));
+
+test("detail says nobody holds an unpicked task and skips the holder of an epic", () =>
+  withDom(() => {
+    const terms = (card) => all(detail(card), (n) => n.tag === "dt").map(text);
+    const dd = all(detail(base), (n) => n.tag === "dd").map(text);
+    assert.equal(dd[0], "Nobody");
+    assert.deepEqual(terms(base), ["Holder", "Branch"]);
+    assert.deepEqual(terms({ ...base, type: "epic", derived: true }), [
+      "Branch",
+    ]);
+  }));
+
+const names = (list) => list.map((a) => a.name);
+
+test("cardActions offers only the actions that apply", () => {
+  const task = { ...base, derived: false };
+  assert.deepEqual(names(cardActions({ ...task, status: "blocked" })), [
+    "edit",
+    "child",
+    "unblock",
+    "close",
+  ]);
+  assert.deepEqual(names(cardActions({ ...task, status: "initial" })), [
+    "edit",
+    "child",
+    "queue",
+    "close",
+  ]);
+  assert.deepEqual(names(cardActions({ ...task, status: "queued" })), [
+    "edit",
+    "child",
+    "unqueue",
+    "close",
+  ]);
+  assert.deepEqual(names(cardActions({ ...task, status: "closed" })), []);
+  const merged = names(cardActions({ ...task, status: "merged" }));
+  assert.ok(!merged.includes("edit"));
+  assert.ok(!merged.includes("unblock"));
+  const epic = { ...task, type: "epic", derived: true, status: "blocked" };
+  assert.ok(!names(cardActions(epic)).includes("unblock"));
+});
+
+test("queueLabel names the card, or how many an epic or story moves", () => {
+  assert.equal(queueLabel("queue", { type: "task" }, 1), "Queue card");
+  assert.equal(queueLabel("unqueue", { type: "bug" }, 1), "Unqueue card");
+  assert.equal(queueLabel("queue", { type: "epic" }, 3), "Queue 3 cards");
+  assert.equal(queueLabel("unqueue", { type: "story" }, 1), "Unqueue 1 card");
+});
+
+test("every action button has an accessible name and a matching tip", () =>
+  withDom(() => {
+    const list = cardActions({ ...base, status: "initial" });
+    const ran = [];
+    const bar = actionBar(list, (name) => ran.push(name));
+    assert.equal(bar.attrs.role, "toolbar");
+    const buttons = all(bar, (n) => n.tag === "button");
+    assert.deepEqual(
+      buttons.map((b) => [b.dataset.action, b.attrs["aria-label"]]),
+      [
+        ["edit", "Edit card"],
+        ["child", "Add child card"],
+        ["queue", "Queue card"],
+        ["close", "Close card"],
+      ],
+    );
+    for (const b of buttons) {
+      const tip = first(b, (n) => n.className === "icon-tip");
+      assert.equal(tip.attrs["aria-hidden"], "true");
+      assert.ok(text(tip).startsWith(b.attrs["aria-label"]));
+    }
+    assert.match(
+      text(first(buttons[2], (n) => n.className === "icon-tip")),
+      /Agents can pick it/,
+    );
+    buttons[3].dispatch("click");
+    assert.deepEqual(ran, ["close"]);
+  }));
+
+test("on a phone, more than three actions fold into More actions", () =>
+  withDom(() => {
+    const list = cardActions({ ...base, status: "blocked" });
+    const wide = actionBar(list, () => {});
+    assert.equal(
+      first(wide, (n) => n.tag === "details"),
+      undefined,
+    );
+    const phone = actionBar(list, () => {}, { phone: true });
+    const more = first(phone, (n) => n.tag === "details");
+    assert.ok(more);
+    const folded = all(more, (n) => n.tag === "button").map(
+      (b) => b.dataset.action,
+    );
+    assert.deepEqual(folded, ["edit", "child"]);
+    const out = phone.children
+      .filter((c) => c.tag === "button")
+      .map((b) => b.dataset.action);
+    assert.deepEqual(out, ["unblock", "close"]);
+  }));
+
+function commentDialog(doc, run) {
+  const dialog = doc.createElement("dialog");
+  const opener = doc.createElement("button");
+  const title = doc.createElement("h2");
+  doc.root.append(dialog, opener, title);
+  const toasts = [];
+  const form = openActionDialog(dialog, {
+    name: "comment",
+    title: "Comment on CO-A-2",
+    label: "Comment",
+    button: "Add comment",
+    primary: true,
+    run,
+    opener,
+    fallback: () => title,
+    toast: (...a) => toasts.push(a),
+  });
+  const textarea = first(form, (n) => n.tag === "textarea");
+  const submit = () => form.dispatch("submit", { preventDefault() {} });
+  return { dialog, opener, title, form, textarea, submit, toasts };
+}
+
+test("the Comment dialog opens on its text box and Cancel sends nothing", () =>
+  withDom(async (doc) => {
+    const sent = [];
+    const d = commentDialog(doc, async (t) => sent.push(t));
+    assert.equal(d.dialog.open, true);
+    assert.equal(d.dialog.children[0], d.form);
+    assert.equal(d.form.dataset.action, "comment");
+    assert.equal(doc.activeElement, d.textarea);
+    d.textarea.value = "half a thought";
+    const cancel = all(d.form, (n) => n.tag === "button").find(
+      (b) => text(b) === "Cancel",
+    );
+    await cancel.dispatch("click");
+    assert.equal(d.dialog.open, false);
+    assert.deepEqual(sent, []);
+    assert.equal(doc.activeElement, d.opener);
+  }));
+
+test("Escape closes the Comment dialog without sending", () =>
+  withDom(async (doc) => {
+    const sent = [];
+    const d = commentDialog(doc, async (t) => sent.push(t));
+    d.textarea.value = "not yet";
+    // The browser closes a modal dialog on Escape.
+    d.dialog.close();
+    assert.deepEqual(sent, []);
+    assert.equal(doc.activeElement, d.opener);
+  }));
+
+test("an empty comment is not sent", () =>
+  withDom(async (doc) => {
+    const sent = [];
+    const d = commentDialog(doc, async (t) => sent.push(t));
+    d.textarea.value = "   ";
+    await d.submit();
+    assert.deepEqual(sent, []);
+    assert.equal(d.dialog.open, true);
+    const error = first(d.form, (n) => n.className === "form-error");
+    assert.equal(text(error), "Comment is required");
+  }));
+
+test("a sent comment lands in the activity, closes the dialog and refocuses Comment", () =>
+  withDom(async (doc) => {
+    const api = createFakeApi({
+      repos: [{ hash: "A", name: "a" }],
+      cards: [{ ...base, parent: null, activity: [] }],
+    });
+    const actor = { kind: "human", name: "cmj" };
+    const d = commentDialog(doc, (t) => api.comment(base.key, t, actor));
+    d.textarea.value = "Looks **good**";
+    await d.form.dispatch("input");
+    assert.ok(d.form.hasAttribute("data-dirty"));
+    await d.submit();
+    assert.equal(d.dialog.open, false);
+    assert.ok(!d.form.hasAttribute("data-dirty"));
+    assert.equal(doc.activeElement, d.opener);
+    const card = await api.getCard(base.key);
+    const last = card.activity.at(-1);
+    assert.equal(last.kind, "comment");
+    assert.equal(last.text, "Looks **good**");
+  }));
+
+test("a refused comment keeps the dialog open with the error", () =>
+  withDom(async (doc) => {
+    const d = commentDialog(doc, async () => {
+      throw new Error("card is closed");
+    });
+    d.textarea.value = "late";
+    await d.submit();
+    assert.equal(d.dialog.open, true);
+    const error = first(d.form, (n) => n.className === "form-error");
+    assert.equal(text(error), "Card is closed");
+    assert.deepEqual(d.toasts, [["Card is closed", "error"]]);
+    assert.equal(doc.activeElement, d.textarea);
+  }));
+
+test("closing the dialog falls back to the title when the opener is gone", () =>
+  withDom(async (doc) => {
+    const d = commentDialog(doc, async () => {});
+    doc.root.children.splice(doc.root.children.indexOf(d.opener), 1);
+    d.opener.parent = null;
+    d.dialog.close();
+    assert.equal(doc.activeElement, d.title);
+  }));

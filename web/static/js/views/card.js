@@ -4,11 +4,14 @@ import { markdown } from "../markdown.js";
 import { canClose, toQueue, toUnqueue, unblockTargets } from "../rules.js";
 import {
   LABELS,
+  PHONE,
   activePick,
   assignMark,
   boardHash,
   expiryTimer,
-  pickLabel,
+  iconAction,
+  mediaQuery,
+  moreActions,
   pickTip,
   queuedText,
   typeMark,
@@ -178,22 +181,27 @@ export function errorField(message) {
   return ERROR_FIELDS.find(([re]) => re.test(message))?.[1] ?? null;
 }
 
-// One action: a required text box, optional controls, a submit button.
-// focusAfter(name) runs before the API call: the redraw it triggers restores focus.
-function actionForm({
-  name,
-  title,
-  label,
-  button,
-  primary,
-  controls,
-  targets,
-  run,
-  focusAfter,
-  toast,
-}) {
-  const id = `action-${name}`;
+// A Comment, Close or Unblock dialog in `dialog` (the shared #dialog): one
+// required text box under optional controls. Cancel or Escape sends nothing;
+// a sent one closes it. On close, focus goes back to `opener` while it is
+// still on the page, else to `fallback()`.
+export function openActionDialog(
+  dialog,
+  {
+    name,
+    title,
+    label,
+    button,
+    primary,
+    controls,
+    run,
+    opener,
+    fallback,
+    toast,
+  },
+) {
   const error = h("p", { class: "form-error", role: "alert" });
+  const text = h("textarea", { name: "text", rows: 4, required: true });
   const submit = h(
     "button",
     { type: "submit", class: `button${primary ? " button-primary" : ""}` },
@@ -202,43 +210,64 @@ function actionForm({
   const form = h(
     "form",
     {
-      class: "action-form",
-      dataset: { action: name, ...(targets && { targets }) },
+      class: "card-action",
+      dataset: { action: name },
       novalidate: true,
-      "aria-labelledby": id,
+      "aria-labelledby": "card-action-title",
+      onInput: () => {
+        if (text.value.trim()) form.setAttribute("data-dirty", "");
+        else form.removeAttribute("data-dirty");
+      },
       onSubmit: async (e) => {
         e.preventDefault();
-        const data = new FormData(form);
+        if (!text.value.trim()) {
+          error.textContent = `${label} is required`;
+          text.focus();
+          return;
+        }
         error.textContent = "";
         setBusy(submit, true);
-        focusAfter(name);
-        dirty.clear();
         try {
-          await run(data);
+          await run(text.value);
         } catch (err) {
-          dirty.check();
-          focusAfter(null);
+          setBusy(submit, false);
           error.textContent = sentence(err.message);
           toast(sentence(err.message), "error");
-          form.querySelector("textarea").focus();
-        } finally {
-          setBusy(submit, false);
+          text.focus();
+          return;
         }
+        setBusy(submit, false);
+        form.removeAttribute("data-dirty");
+        dialog.close();
       },
     },
-    h("h2", { class: "section-title", id }, title),
+    h("h2", { class: "dialog-title", id: "card-action-title" }, title),
     controls,
-    h(
-      "label",
-      { class: "field" },
-      h("span", { class: "field-label" }, label),
-      h("textarea", { name: "text", rows: 3, required: true }),
-    ),
+    field(label, text),
     error,
-    h("div", { class: "action-buttons" }, submit),
+    h(
+      "div",
+      { class: "dialog-actions" },
+      h(
+        "button",
+        { type: "button", class: "button", onClick: () => dialog.close() },
+        "Cancel",
+      ),
+      submit,
+    ),
   );
-  const dirty = trackDirty(form);
-  return { form, submit };
+  dialog.replaceChildren(form);
+  dialog.addEventListener(
+    "close",
+    () => {
+      form.removeAttribute("data-dirty");
+      (opener?.isConnected ? opener : fallback?.())?.focus();
+    },
+    { once: true },
+  );
+  dialog.showModal();
+  text.focus();
+  return form;
 }
 
 // The queue actions the detail offers and how many cards each would move;
@@ -266,47 +295,11 @@ export function queueNote(run, card, count) {
       : `Takes the ${count} queued tasks and bugs under it back to initial.`;
 }
 
-const QUEUE_TITLES = { queue: "Queue", unqueue: "Unqueue" };
-
-// Queue or Unqueue: a note and one button, no text to type.
-function queueForm({ name, note, run, focusAfter, toast }) {
-  const id = `action-${name}`;
-  const error = h("p", { class: "form-error", role: "alert" });
-  const submit = h(
-    "button",
-    { type: "submit", class: "button" },
-    QUEUE_TITLES[name],
-  );
-  const form = h(
-    "form",
-    {
-      class: "action-form",
-      dataset: { action: name },
-      "aria-labelledby": id,
-      onSubmit: async (e) => {
-        e.preventDefault();
-        error.textContent = "";
-        setBusy(submit, true);
-        // The card's other queue action is the control left after the move.
-        focusAfter(name === "queue" ? "unqueue" : "queue");
-        try {
-          await run();
-        } catch (err) {
-          focusAfter(null);
-          error.textContent = sentence(err.message);
-          toast(sentence(err.message), "error");
-          submit.focus();
-        } finally {
-          setBusy(submit, false);
-        }
-      },
-    },
-    h("h2", { class: "section-title", id }, QUEUE_TITLES[name]),
-    h("p", { class: "action-note" }, note),
-    error,
-    h("div", { class: "action-buttons" }, submit),
-  );
-  return form;
+// The accessible name of Queue or Unqueue; an epic or story moves `count` cards.
+export function queueLabel(run, card, count) {
+  const verb = run === "queue" ? "Queue" : "Unqueue";
+  if (card.type !== "epic" && card.type !== "story") return `${verb} card`;
+  return `${verb} ${count} ${count === 1 ? "card" : "cards"}`;
 }
 
 export function when(at) {
@@ -361,10 +354,33 @@ function statusValue(card) {
   );
 }
 
-export function fields(card) {
+// Who holds a task or bug now; epics and stories are never picked.
+function holder(card) {
+  const pick = activePick(card);
+  if (!pick) return h("span", { class: "field-none" }, "Nobody");
+  return h(
+    "span",
+    { class: "pick-label" },
+    icon("picked"),
+    agentLogo(pick.agent),
+    h("time", { datetime: pick.at }, pickTip(pick)),
+  );
+}
+
+// The card's facts under its title: where it sits and who holds it first,
+// then how it is assigned and where its work lives. `parent` is the
+// nearest ancestor ({ key, subject }), when there is one.
+export function fields(card, parent = null) {
   const rows = [
-    ["Status", statusValue(card)],
-    ["Type", typeMark(card.type)],
+    parent && [
+      "Parent",
+      h(
+        "a",
+        { class: "parent-link", href: `#/card/${parent.key}` },
+        `${parent.key} ${parent.subject}`,
+      ),
+    ],
+    !card.derived && ["Holder", holder(card)],
     card.agent && ["Agent", h("code", {}, card.agent)],
     card.model && ["Model", h("code", {}, card.model)],
     card.branch && ["Branch", h("code", {}, card.branch)],
@@ -375,6 +391,43 @@ export function fields(card) {
     { class: "fields" },
     rows.map(([term, value]) =>
       h("div", {}, h("dt", {}, term), h("dd", {}, value)),
+    ),
+  );
+}
+
+// The card itself, most important first: type, key and status, the subject,
+// its facts and summary, then the acceptance criteria.
+export function detail(card, parent = null) {
+  return h(
+    "article",
+    { class: "card-detail" },
+    h(
+      "p",
+      { class: "modal-kicker" },
+      typeMark(card.type),
+      h("span", { class: "card-key" }, card.key),
+      statusValue(card),
+    ),
+    h(
+      "h2",
+      {
+        class: "modal-title card-title",
+        id: "card-modal-title",
+        tabindex: "-1",
+      },
+      card.subject,
+    ),
+    fields(card, parent),
+    card.summary && markdown(card.summary, "summary"),
+    section(
+      "Acceptance criteria",
+      card.ac.length > 0
+        ? h(
+            "ul",
+            { class: "ac" },
+            card.ac.map((x) => h("li", {}, x)),
+          )
+        : h("p", { class: "empty" }, "No acceptance criteria yet"),
     ),
   );
 }
@@ -464,123 +517,65 @@ function section(title, ...body) {
   );
 }
 
-function actions(card, { api, toast, actor, focusAfter, below, to }) {
-  const forms = [];
-
-  forms.push(
-    actionForm({
-      name: "comment",
-      focusAfter,
-      toast,
-      title: "Review",
-      label: "Comment",
-      button: "Add comment",
-      primary: true,
-      run: async (data) => {
-        await api.comment(card.key, data.get("text"), actor);
-        toast("Comment added");
-      },
-    }).form,
-  );
-
-  for (const { name, count } of queueActions(card, below))
-    forms.push(
-      queueForm({
-        name,
-        focusAfter,
-        toast,
-        note: queueNote(name, card, count),
-        run: async () => {
-          const call = name === "queue" ? api.queueCard : api.unqueueCard;
-          const moved = await call(card.key, actor);
-          toast(queuedText(name, moved.length));
-        },
-      }),
-    );
-
-  const targets = statusTargets(card);
-  if (targets.length > 0) {
-    const choice = unblockChoice(targets, to);
-    const select = h(
-      "select",
-      { name: "to" },
-      targets.map((s) =>
-        h("option", { value: s, selected: s === choice }, LABELS[s]),
-      ),
-    );
-    const { form, submit } = actionForm({
+// The icon actions beside Comment, left to right; only those that apply.
+// `below` is every card nested under it (an epic or story queues those).
+export function cardActions(card, below = []) {
+  return [
+    canEdit(card) && { name: "edit", icon: "edit", label: "Edit card" },
+    card.status !== "closed" && {
+      name: "child",
+      icon: "add",
+      label: "Add child card",
+    },
+    ...queueActions(card, below).map(({ name, count }) => ({
+      name,
+      icon: name,
+      label: queueLabel(name, card, count),
+      tip: `${queueLabel(name, card, count)}. ${queueNote(name, card, count)}`,
+    })),
+    statusTargets(card).length > 0 && {
       name: "unblock",
-      focusAfter,
-      toast,
-      title: "Unblock",
-      label: "Reason",
-      button: moveLabel(choice),
-      targets: targets.join(" "),
-      controls: h(
-        "label",
-        { class: "field" },
-        h("span", { class: "field-label" }, "Move to"),
-        select,
-      ),
-      run: async (data) => {
-        const to = data.get("to");
-        await api.unblock(card.key, to, data.get("text"), actor);
-        toast(`Card moved to ${LABELS[to].toLowerCase()}`);
-      },
-    });
-    select.addEventListener("change", () => {
-      submit.textContent = moveLabel(select.value);
-    });
-    forms.push(form);
-  }
-
-  if (canClose(card))
-    forms.push(
-      actionForm({
-        name: "close",
-        focusAfter,
-        toast,
-        title: "Close",
-        label: "Reason",
-        button: "Close card",
-        run: async (data) => {
-          await api.close(card.key, data.get("text"), actor);
-          toast("Card closed");
-        },
-      }).form,
-    );
-
-  return forms;
+      icon: "unblock",
+      label: "Unblock card",
+    },
+    canClose(card) && { name: "close", icon: "archive", label: "Close card" },
+  ].filter(Boolean);
 }
 
-// Swaps in the fresh action forms but keeps a dirty one where it is: it is
-// never detached, so its typed text, error and focus survive the redraw.
-// A kept form built for other status targets is rebuilt instead.
-export function placeForms(foot, fresh) {
-  const kept = new Map(
-    [...foot.children]
-      .filter((f) => f.hasAttribute("data-dirty"))
-      .map((f) => [f.dataset.action, f]),
+// On a phone, more than three icons crowd the row: the earlier ones fold
+// into More actions and the last two stay out, as on the board toolbar.
+const PHONE_KEEP = 2;
+
+// The icon actions as labelled buttons; onAct(name) runs one.
+export function actionBar(list, onAct, { phone = false } = {}) {
+  const items = list.map((a) =>
+    iconAction("button", {
+      name: a.icon,
+      label: a.label,
+      tip: a.tip,
+      dataset: { action: a.name },
+      onClick: () => onAct(a.name),
+    }),
   );
-  const forms = fresh.map((f) => {
-    const k = kept.get(f.dataset.action);
-    return k && k.dataset.targets === f.dataset.targets ? k : f;
-  });
-  for (const old of [...foot.children]) if (!forms.includes(old)) old.remove();
-  forms.forEach((f, i) => {
-    if (foot.children[i] !== f) foot.insertBefore(f, foot.children[i] ?? null);
-  });
+  const fold = phone && items.length > PHONE_KEEP + 1;
+  return h(
+    "div",
+    { class: "card-actions", role: "toolbar", "aria-label": "Card actions" },
+    fold
+      ? [moreActions(items.slice(0, -PHONE_KEEP)), items.slice(-PHONE_KEEP)]
+      : items,
+  );
 }
 
-export const ACTIONS = ["comment", "close", "unblock", "queue", "unqueue"];
+// Comment, Close and Unblock take a text and open in a dialog.
+export const DIALOG_ACTIONS = ["comment", "close", "unblock"];
+export const ACTIONS = [...DIALOG_ACTIONS, "queue", "unqueue"];
 
-// The control a `?action=` query focuses on open; unknown actions focus the title.
-// Queue and Unqueue have no text box, so their button takes focus.
+// The control a `?action=` query focuses on open (its button; a dialog
+// action then opens over it); unknown actions focus the title.
 export function focusSelector(action) {
-  if (action === "queue" || action === "unqueue")
-    return `[data-action="${action}"] button`;
   return ACTIONS.includes(action)
-    ? `[data-action="${action}"] textarea`
+    ? `.modal-foot [data-action="${action}"]`
     : ".card-title";
 }
 
@@ -746,7 +741,7 @@ function editForm(card, cards, ctx, m) {
     formError.textContent = "";
     if (showErrors(checkEdit(patch))) return;
     if (Object.keys(patch).length === 0) {
-      stopEditing(m, ".card-edit-button");
+      stopEditing(m, EDIT_BUTTON);
       toast("No changes to save");
       return;
     }
@@ -822,7 +817,7 @@ function editForm(card, cards, ctx, m) {
         {
           type: "button",
           class: "button",
-          onClick: () => stopEditing(m, ".card-edit-button"),
+          onClick: () => stopEditing(m, EDIT_BUTTON),
         },
         "Cancel",
       ),
@@ -854,93 +849,120 @@ function stopEditing(m, want) {
   draw(m);
 }
 
-function content(card, ancestors, tree, ctx, m) {
-  const { api, toast, actor } = ctx;
-  const addChild = h(
-    "button",
-    {
-      type: "button",
-      class: "button",
-      onClick: () => openCreate(ctx, { repo: card.repo, parent: card.key }),
-    },
-    "Add child",
-  );
-  const edit =
-    canEdit(card) &&
-    h(
-      "button",
-      {
-        type: "button",
-        class: "button card-edit-button",
-        onClick: () => startEditing(m, card),
-      },
-      "Edit",
-    );
-  const detail =
-    m.edit ??
-    h(
-      "article",
-      { class: "card-detail" },
-      h(
-        "p",
-        { class: "modal-kicker" },
-        typeMark(card.type),
-        h("span", { class: "card-key" }, card.key),
-        edit,
-      ),
-      h(
-        "h2",
-        {
-          class: "modal-title card-title",
-          id: "card-modal-title",
-          tabindex: "-1",
-        },
-        card.subject,
-      ),
-      activePick(card) &&
-        h(
-          "p",
-          { class: "pick-label" },
-          icon("picked"),
-          agentLogo(card.pick.agent),
-          h("time", { datetime: card.pick.at }, pickLabel(card.pick)),
-        ),
-      fields(card),
-      card.summary && markdown(card.summary, "summary"),
-      section(
-        "Acceptance criteria",
-        card.ac.length > 0
-          ? h(
-              "ul",
-              { class: "ac" },
-              card.ac.map((x) => h("li", {}, x)),
-            )
-          : h("p", { class: "empty" }, "No acceptance criteria yet"),
-      ),
-    );
+function content(card, ancestors, tree, m) {
+  const below = descendants(tree);
   const body = [
-    detail,
+    m.edit ?? detail(card, ancestors.at(-1) ?? null),
     section(
       "Nested cards",
       tree.children.length > 0
         ? branch(tree.children)
         : h("p", { class: "empty" }, "No nested cards yet"),
-      h("p", {}, addChild),
     ),
     section("Activity", activity(card)),
   ];
-  const forms = actions(card, {
-    api,
-    toast,
-    actor,
-    below: descendants(tree),
-    to: m.to,
-    focusAfter: (name) => {
-      m.refocus = name;
-    },
+  const bar = actionBar(cardActions(card, below), (name) => act(m, name), {
+    phone: m.phone.matches,
   });
-  return { crumbs: breadcrumb(card, ancestors, m.base), body, forms };
+  return { crumbs: breadcrumb(card, ancestors, m.base), body, bar };
 }
+
+// Runs one action of the shown card: Comment, Close and Unblock open the
+// shared dialog; the rest act at once. A sent Close or Unblock removes its
+// own button, so the redraw it causes focuses the title instead.
+function act(m, name) {
+  const { card } = m.shown;
+  const { api, toast, actor } = m.ctx;
+  const button = m.foot.querySelector(`[data-action="${name}"]`);
+  button?.closest("details")?.removeAttribute("open");
+  const title = () => m.dialog.querySelector(".card-title");
+  const dialog = (spec) =>
+    openActionDialog(document.getElementById("dialog"), {
+      name,
+      toast,
+      opener: button,
+      fallback: title,
+      ...spec,
+    });
+
+  if (name === "edit") return startEditing(m, card);
+  if (name === "child")
+    return openCreate(m.ctx, { repo: card.repo, parent: card.key });
+  if (name === "queue" || name === "unqueue") return queueRun(m, name, button);
+  if (name === "comment")
+    return dialog({
+      title: `Comment on ${card.key}`,
+      label: "Comment",
+      button: "Add comment",
+      primary: true,
+      opener: m.comment,
+      run: async (text) => {
+        await api.comment(card.key, text, actor);
+        toast("Comment added");
+      },
+    });
+  if (name === "close")
+    return dialog({
+      title: `Close ${card.key}`,
+      label: "Reason",
+      button: "Close card",
+      run: async (text) => {
+        await api.close(card.key, text, actor);
+        m.want = ".card-title";
+        toast("Card closed");
+      },
+    });
+  if (name === "unblock") {
+    const targets = statusTargets(card);
+    const choice = unblockChoice(targets, m.to);
+    const select = h(
+      "select",
+      { name: "to" },
+      targets.map((s) =>
+        h("option", { value: s, selected: s === choice }, LABELS[s]),
+      ),
+    );
+    const form = dialog({
+      title: `Unblock ${card.key}`,
+      label: "Reason",
+      button: moveLabel(choice),
+      controls: field("Move to", select),
+      run: async (text) => {
+        const to = select.value;
+        await api.unblock(card.key, to, text, actor);
+        m.want = ".card-title";
+        toast(`Card moved to ${LABELS[to].toLowerCase()}`);
+      },
+    });
+    select.addEventListener("change", () => {
+      form.querySelector("button[type=submit]").textContent = moveLabel(
+        select.value,
+      );
+    });
+  }
+}
+
+// Queue or Unqueue: no text to type. Afterwards focus moves to the card's
+// other queue action, the control left after the move.
+async function queueRun(m, name, button) {
+  const { card } = m.shown;
+  const { api, toast, actor } = m.ctx;
+  setBusy(button, true);
+  m.refocus = name === "queue" ? "unqueue" : "queue";
+  try {
+    const call = name === "queue" ? api.queueCard : api.unqueueCard;
+    const moved = await call(card.key, actor);
+    toast(queuedText(name, moved.length));
+  } catch (err) {
+    m.refocus = null;
+    toast(sentence(err.message), "error");
+    button.focus();
+  } finally {
+    setBusy(button, false);
+  }
+}
+
+const EDIT_BUTTON = '.modal-foot [data-action="edit"]';
 
 const descendants = (node) =>
   node.children.flatMap((n) => [n.card, ...descendants(n)]);
@@ -964,8 +986,8 @@ function createModal(ctx) {
         {
           type: "button",
           class: "modal-close",
-          "aria-label": "Close card",
-          title: "Close card",
+          "aria-label": "Close view",
+          title: "Close view",
           onClick: () => dialog.close(),
         },
         icon("close"),
@@ -988,18 +1010,34 @@ function createModal(ctx) {
     refocus: null,
     want: null,
     edit: null,
+    shown: null,
+    comment: null,
+    phone: mediaQuery(PHONE),
     silent: false,
     turn: 0,
     unsubscribe: null,
     expiry: null,
   };
   m.expiry = expiryTimer(() => draw(m));
+  m.comment = h(
+    "button",
+    {
+      type: "button",
+      class: "button button-primary comment-button",
+      dataset: { action: "comment" },
+      onClick: () => act(m, "comment"),
+    },
+    icon("comment"),
+    "Comment",
+  );
+  m.redraw = () => draw(m);
+  m.phone.addEventListener("change", m.redraw);
 
   // While editing, Escape cancels the edit and the backdrop does nothing.
   dialog.addEventListener("cancel", (e) => {
     if (!m.edit) return;
     e.preventDefault();
-    stopEditing(m, ".card-edit-button");
+    stopEditing(m, EDIT_BUTTON);
   });
 
   // Backdrop: the press and the release both land outside the box.
@@ -1027,6 +1065,9 @@ function finish(m) {
   m.turn++;
   m.expiry.stop();
   m.unsubscribe();
+  m.phone.removeEventListener("change", m.redraw);
+  const action = document.getElementById("dialog");
+  if (action?.open && action.querySelector(".card-action")) action.close();
   m.dialog.remove();
   if (modal === m) modal = null;
   if (!m.silent) m.ctx.go(m.base);
@@ -1074,17 +1115,19 @@ async function draw(m) {
     m.focus || m.want ? [0, 0] : [m.body.scrollTop, m.dialog.scrollTop];
   m.dialog.className = `card-modal status-${card?.status ?? "missing"}${m.edit ? " editing" : ""}`;
   if (card) {
-    const parts = content(card, ancestors, tree, m.ctx, m);
+    const parts = content(card, ancestors, tree, m);
+    m.shown = { card, below: descendants(tree) };
     m.crumbs.replaceChildren(parts.crumbs);
     if (m.edit && m.body.firstChild === m.edit) {
       // Keep the open edit form (and its focus); refresh what follows it.
       while (m.edit.nextSibling) m.edit.nextSibling.remove();
       m.body.append(...parts.body.slice(1));
     } else m.body.replaceChildren(...parts.body);
-    placeForms(m.foot, parts.forms);
+    placeBar(m, m.edit ? null : parts.bar);
     m.expiry.set([card, ...descendants(tree)]);
   } else {
     m.edit = null;
+    m.shown = null;
     clear(m.crumbs);
     m.body.replaceChildren(notFound(key, () => m.dialog.close()));
     clear(m.foot);
@@ -1094,13 +1137,33 @@ async function draw(m) {
   const want =
     m.want ??
     (m.refocus ? focusSelector(m.refocus) : m.focus && focusSelector(m.focus));
+  const open =
+    card && !m.edit && DIALOG_ACTIONS.includes(m.focus) ? m.focus : null;
   m.want = null;
   m.refocus = null;
   m.focus = null;
-  if (want)
-    (
-      m.dialog.querySelector(want) ?? m.dialog.querySelector(".card-title")
-    )?.focus();
+  if (want) {
+    const title = m.dialog.querySelector(".card-title");
+    const el = m.dialog.querySelector(want) ?? title;
+    el?.focus();
+    // A control folded into a closed More menu cannot take focus.
+    if (document.activeElement !== el) title?.focus();
+  }
+  if (open && m.foot.querySelector(`[data-action="${open}"]`)) act(m, open);
+}
+
+// The foot: Comment, then the icon actions; none while editing. Comment is
+// one button for the modal's life, so a redraw never takes its focus.
+function placeBar(m, bar) {
+  if (!bar) return clear(m.foot);
+  if (m.foot.firstChild !== m.comment) m.foot.replaceChildren(m.comment);
+  const old = m.foot.querySelector(".card-actions");
+  const held =
+    old?.contains(document.activeElement) &&
+    document.activeElement.closest("[data-action]")?.dataset.action;
+  if (old) old.replaceWith(bar);
+  else m.foot.append(bar);
+  if (held) bar.querySelector(`[data-action="${held}"]`)?.focus();
 }
 
 // Opens the card modal for route #/card/:key over the list view at `base`,

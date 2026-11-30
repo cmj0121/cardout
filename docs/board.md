@@ -31,15 +31,19 @@ repository first.
   The bell is greyed out when the browser blocks notifications and absent when it has none.
 - A tile shows the card's type, key and subject, a pick mark (a card drawn from the deck) while an agent has
   picked it — hover for "picked at … by …" — and a `⋯` action menu.
-- Opening a card shows its details, branch, pull request, activity and nested cards in a modal over the board.
-  Create cards, edit a card's subject, summary, type, acceptance criteria, parent, branch and pull request,
-  comment on it and close it. An epic's or story's status is marked as taken from its nested cards.
+- Opening a card shows it in a modal over the board, most important first: type, key and status, the subject, its
+  parent and holder, the summary, then the acceptance criteria, nested cards and activity. An epic's or story's
+  status is marked as taken from its nested cards.
+- The modal's foot holds **Comment** and the card's other actions as icons, each with a tip on hover or focus:
+  edit, add a child card, queue or unqueue, unblock and close. Only the actions that apply show; at 360px the
+  earlier icons fold into More actions. Comment, Unblock and Close open a small dialog for the text: Escape or
+  Cancel closes it without sending, and after sending, focus returns to the button that opened it.
 - Comments and the summary render as Markdown: headings, lists, task lists, emphasis, inline code, code blocks,
   quotes, links and tables. Raw HTML shows as plain text, links open in a new tab and only `http`, `https` and
   `mailto` links are clickable, and images show as links instead of loading. The parser is
   [marked](https://github.com/markedjs/marked) (MIT), vendored in `web/static/vendor/marked/`.
 - **Queue** and **Unqueue**, in a tile's `⋯` menu and in the card detail, move a task or bug between `initial` and
-  `queued`, or every such card under an epic or story; the detail says how many cards each would move.
+  `queued`, or every such card under an epic or story; the detail's tip says how many cards each would move.
 - The Merged column's header has an archive button, "Close all merged cards", while the column has a card. It asks
   first, saying how many cards it will close, then closes every merged card of the repository; their merge records
   stay in each card's activity log. A single merged card closes from its `⋯` menu like any other (see

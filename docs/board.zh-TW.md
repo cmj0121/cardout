@@ -30,14 +30,16 @@
   選擇接收的分頁在隱藏時會保留即時連線。瀏覽器封鎖通知時鈴鐺會呈灰色停用，瀏覽器不支援通知時則不顯示。
 - 卡片顯示類型、card 鍵值與標題；agent 認領中的 card 會顯示 pick 標記（從牌堆抽出的一張 card），
   滑過可看到「picked at … by …」，並有 `⋯` 動作選單。
-- 開啟 card 會以 modal 疊在看板上顯示詳細內容、branch、pull request、活動紀錄與巢狀 card。
-  可建立 card，編輯 card 的 subject、summary、類型、acceptance criteria、上層、branch 與 pull request，
-  也可留言與關閉。Epic 與 story 的狀態會標示為取自其巢狀 card。
+- 開啟 card 會以 modal 疊在看板上，依重要程度顯示：類型、key 與狀態、subject、上層與 holder、summary，
+  其後是 acceptance criteria、巢狀 card 與活動紀錄。Epic 與 story 的狀態會標示為取自其巢狀 card。
+- modal 底部有 **Comment** 按鈕，其他操作則以圖示呈現，hover 或 focus 時顯示說明：編輯、新增子 card、
+  queue 或 unqueue、unblock 與關閉。只顯示適用的操作；360px 寬時前面的圖示會收進 More actions。
+  Comment、Unblock 與 Close 會開啟小視窗輸入文字：按 Esc 或 Cancel 關閉不送出，送出後 focus 回到開啟它的按鈕。
 - 留言與 summary 以 Markdown 顯示：標題、清單、待辦清單、粗體與斜體、行內程式碼、程式碼區塊、引言、連結與表格。
   原始 HTML 會以純文字顯示，連結在新分頁開啟且只有 `http`、`https` 與 `mailto` 連結可點，圖片以連結顯示而不載入。
   解析器為 [marked](https://github.com/markedjs/marked)（MIT），vendored 於 `web/static/vendor/marked/`。
 - 卡片的 `⋯` 選單與 card 詳細頁中的 **Queue** 與 **Unqueue**，會將 task 或 bug 在 `initial` 與 `queued` 之間移動，
-  或移動 epic 或 story 底下所有這樣的 card；詳細頁會說明每個動作將移動幾張 card。
+  或移動 epic 或 story 底下所有這樣的 card；詳細頁的說明會指出每個動作將移動幾張 card。
 - Merged 欄中有 card 時，欄標題會出現封存按鈕「Close all merged cards」。它會先詢問並說明將關閉幾張 card，
   再關閉該儲存庫所有 merged card；merge 紀錄仍保留在每張 card 的活動紀錄中。單張 merged card 則和其他 card 一樣
   從 `⋯` 選單關閉（見[生命週期](lifecycle.zh-TW.md#關閉-merged-card)）。

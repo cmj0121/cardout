@@ -563,11 +563,12 @@ export function sideLinks(counts, f, current = null) {
 // warning beside it (or Repo setup, when there is no warning) remain.
 const PHONE_KEEP = 2;
 
-// A labelled icon control. The tip repeats the accessible name for sighted
-// hover and focus; it is hidden from assistive tech so the name is read once.
+// A labelled icon control. The tip repeats the accessible name (or says
+// more, with `tip`) for sighted hover and focus; it is hidden from assistive
+// tech so the name is read once.
 export function iconAction(
   tag,
-  { name, label, className = "", type, ...rest },
+  { name, label, tip = label, className = "", type, ...rest },
 ) {
   return h(
     tag,
@@ -581,12 +582,12 @@ export function iconAction(
     h(
       "span",
       { class: "icon-tip", role: "tooltip", "aria-hidden": "true" },
-      label,
+      tip,
     ),
   );
 }
 
-function moreActions(actions) {
+export function moreActions(actions) {
   return h(
     "details",
     { class: "toolbar-more" },
