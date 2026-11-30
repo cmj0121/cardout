@@ -1,4 +1,4 @@
-import { clear, h, icon, illustration, loadingIn } from "../dom.js";
+import { clear, h, icon, illustration, loadingIn, setIcon } from "../dom.js";
 import { afterCarry, carrying, enableDropZone, enableReorder } from "../dnd.js";
 import { agentLogo } from "../agents.js";
 import {
@@ -522,6 +522,9 @@ export function cardFace(card, opts = {}) {
   );
 }
 
+// The off-board lists' icons, the same as their navbar views'.
+const SIDE_ICONS = { blocked: "lock", closed: "archive" };
+
 export function sideLinks(counts, f, current = null) {
   return h(
     "nav",
@@ -535,6 +538,7 @@ export function sideLinks(counts, f, current = null) {
           dataset: { status: s },
           "aria-current": s === current ? "page" : null,
         },
+        icon(SIDE_ICONS[s], { active: s === current }),
         LABELS[s],
         h("span", { class: "count" }, counts[s]),
       ),
@@ -972,6 +976,7 @@ export function notifyToggle(win = window) {
     button.setAttribute("aria-label", label);
     tip.textContent = label;
     button.setAttribute("aria-pressed", String(state === "on"));
+    setIcon(button, "bell", state === "on");
     if (state === "denied") button.setAttribute("aria-disabled", "true");
     else button.removeAttribute("aria-disabled");
   };
