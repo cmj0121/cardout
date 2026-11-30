@@ -45,6 +45,7 @@ export default {
   "field.ac": "驗收條件",
   "field.parent": "上層卡片",
   "field.stackedOn": "疊在",
+  "field.dependsOn": "相依",
   "field.holder": "持有者",
   "field.agent": "Agent",
   "field.model": "模型",
@@ -144,6 +145,8 @@ export default {
   "board.notPlaced": "{done}，但沒有放到該位置。{reason}",
   "board.assign.agent": "指定給 {agent} agent",
   "board.assign.model": "模型 {model}",
+  "board.waitingOn": "等待 {key}",
+  "board.depClosed": "相依 {key} 已關閉",
   "board.side": "看板外的卡片",
   "board.more": "更多動作",
   "board.unreadable": "無法讀取儲存庫",
@@ -187,6 +190,8 @@ export default {
   "card.crumbs": "上層卡片",
   "card.derived": "由子卡片推得",
   "card.stackPaused": "merge 檢查暫停，等 {key} merged",
+  "card.depWaiting": "等它 passed 或 merged 才會派出",
+  "card.depClosed": "已關閉：除非修改相依，這張卡不會被派出",
   "card.derivedTip": "Epic 與 Story 的狀態取決於底下的卡片",
   "card.nobody": "無人",
   "card.noAc": "還沒有驗收條件",
@@ -232,6 +237,7 @@ export default {
   "card.noChanges": "沒有要儲存的變更",
   "card.saved": "變更已儲存",
   "card.branchPlaceholder": "feat/short-name",
+  "card.dependsPlaceholder": "CO-1A2B3C4D-12, CO-1A2B3C4D-13",
 
   // Activity log
   "activity.moved": "{who} 把它從{from}移到{to}",

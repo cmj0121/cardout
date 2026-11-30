@@ -516,6 +516,28 @@ export function assignMark(card) {
   );
 }
 
+// What an unstarted card still waits on before the server dispatches it: one
+// line per dependency that has neither passed nor merged, a closed one marked
+// as the reason it will not be dispatched.
+export function waitMark(card) {
+  const waiting = card.waitingOn ?? [];
+  if (waiting.length === 0) return null;
+  const closed = new Set(card.closedDeps ?? []);
+  return h(
+    "span",
+    { class: "wait-mark" },
+    waiting.map((key) =>
+      closed.has(key)
+        ? h(
+            "span",
+            { class: "wait-dep wait-closed" },
+            t("board.depClosed", { key }),
+          )
+        : h("span", { class: "wait-dep" }, t("board.waitingOn", { key })),
+    ),
+  );
+}
+
 export function cardFace(card, opts = {}) {
   const { movable = false } = opts;
   const pick = activePick(card);
@@ -543,6 +565,7 @@ export function cardFace(card, opts = {}) {
       card.subject,
     ),
     assignMark(card),
+    waitMark(card),
     h(
       "span",
       { class: "tile-foot" },

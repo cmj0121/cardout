@@ -1485,6 +1485,20 @@ body:has(.board) #app,
   overflow-wrap: anywhere;
 }
 
+.wait-mark {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.wait-closed {
+  color: var(--alarm);
+  font-weight: 600;
+}
+
 .tile-key {
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
