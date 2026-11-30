@@ -381,6 +381,11 @@ export function icon(name, { active = false } = {}) {
   return root;
 }
 
+// Redraws host's leading icon: its solid form when active, else the outline.
+export function setIcon(host, name, active) {
+  host.replaceChild(icon(name, { active }), host.children[0]);
+}
+
 export function illustration(name) {
   const root = make("svg", {
     class: `art art-${name}`,

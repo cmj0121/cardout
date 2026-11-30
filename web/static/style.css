@@ -303,24 +303,6 @@ h1 {
   margin-left: 0;
 }
 
-/* The view on screen: its stamp sits on the page colour, underlined. */
-.nav-view[aria-current="page"],
-.nav-view[aria-current="page"]:hover {
-  background: var(--bg);
-  color: var(--ink);
-  box-shadow: inset 0 -2px 0 var(--card-back);
-}
-
-/* A folded current view marks More actions, so the place still shows. */
-.toolbar-more:has(.nav-view[aria-current="page"]) > summary {
-  box-shadow: inset 0 -2px 0 var(--card-back);
-}
-
-.toolbar-more-items .nav-view[aria-current="page"] {
-  font-weight: 600;
-  box-shadow: inset 2px 0 0 var(--card-back);
-}
-
 .icon-button[aria-disabled="true"] {
   opacity: 0.55;
   cursor: not-allowed;
@@ -868,14 +850,26 @@ body:has(.load-error) {
   cursor: pointer;
 }
 
-.chip[aria-pressed="true"] {
-  background: var(--card);
-  color: var(--ink);
-  box-shadow: var(--tile-shadow);
+/* A chip left out draws its type mark as an outline; one shown, solid. */
+.chip[aria-pressed="false"] .type::before {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--mark);
 }
 
-.chip[aria-pressed="false"] .type::before {
-  opacity: 0.4;
+.chip[aria-pressed="false"] .type-bug::before {
+  background: var(--mark);
+  box-shadow: none;
+  clip-path: polygon(
+    evenodd,
+    50% 0,
+    100% 100%,
+    0 100%,
+    50% 0,
+    50% 35%,
+    25.5% 84%,
+    74.5% 84%,
+    50% 35%
+  );
 }
 
 .side-links {
@@ -895,9 +889,12 @@ body:has(.load-error) {
   text-decoration: none;
 }
 
+.side-link .icon {
+  flex: none;
+}
+
 .side-link:hover,
-.back-link:hover,
-.side-link[aria-current="page"] {
+.back-link:hover {
   background: var(--card);
 }
 
@@ -927,12 +924,6 @@ body:has(.load-error) {
   box-shadow:
     0 0 0 2px var(--bg),
     0 0 0 3px var(--alarm);
-}
-
-.side-link.side-hot[aria-current="page"] {
-  box-shadow:
-    0 0 0 2px var(--bg),
-    0 0 0 4px var(--alarm);
 }
 
 .side-link.side-hot:focus-visible {
@@ -1693,23 +1684,24 @@ body:has(.board) #app,
 }
 
 .type::before {
+  --mark: var(--muted);
   content: "";
   width: 0.6rem;
   height: 0.6rem;
-  background: var(--muted);
+  background: var(--mark);
 }
 
 .type-epic::before {
+  --mark: var(--epic);
   width: 0.5rem;
   height: 0.5rem;
   margin: 0 0.05rem;
-  background: var(--epic);
   transform: rotate(45deg);
 }
 
 .type-story::before {
+  --mark: var(--story);
   border-radius: 50%;
-  background: var(--story);
 }
 
 .type-task::before {
@@ -1718,7 +1710,7 @@ body:has(.board) #app,
 }
 
 .type-bug::before {
-  background: var(--alarm);
+  --mark: var(--alarm);
   clip-path: polygon(50% 0, 100% 100%, 0 100%);
 }
 
@@ -1775,10 +1767,6 @@ body:has(.board) #app,
 .board-card.away-changed {
   outline: 2px solid var(--card-back);
   outline-offset: 2px;
-}
-
-.notify-toggle[aria-pressed="true"] {
-  color: var(--card-back);
 }
 
 .notify-toggle[aria-disabled="true"],

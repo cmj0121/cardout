@@ -1,7 +1,7 @@
 // The navbar every signed-in view shares. It is built once and kept while
 // the views below it change, so the bell, the merge checker's countdown and
 // the live badge carry on; a view switch only updates links and marks.
-import { h } from "../dom.js";
+import { h, setIcon } from "../dom.js";
 import {
   PHONE,
   attentionAction,
@@ -28,6 +28,10 @@ export const NAV_VIEWS = [
 
 // On a phone, the earlier actions fold into More actions; the last two stay.
 export const PHONE_KEEP = 2;
+
+const NAV_ICONS = Object.fromEntries(
+  NAV_VIEWS.map(([view, name]) => [view, name]),
+);
 
 // Which navbar view a route shows.
 export const currentView = (route) =>
@@ -105,7 +109,7 @@ export function createNavbar({
     onClick: create,
   });
   const more = moreActions([]);
-  const moreItems = more.children[1];
+  const [moreSummary, moreItems] = more.children;
   const actions = h("div", {
     class: "toolbar-actions navbar-actions",
     role: "toolbar",
@@ -148,7 +152,13 @@ export function createNavbar({
       Boolean,
     );
     const [head, tail] = foldActions(items, media.matches);
+    const view = route && currentView(route);
     moreItems.replaceChildren(...head);
+    setIcon(
+      moreSummary,
+      "more",
+      head.some((n) => n.dataset?.view === view),
+    );
     if (!head.length) more.open = false;
     actions.replaceChildren(...(head.length ? [more] : []), ...tail);
   }
@@ -193,6 +203,7 @@ export function createNavbar({
       link.setAttribute("href", viewHash(mine, filter));
       if (mine === view) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
+      setIcon(link, NAV_ICONS[mine], mine === view);
     }
     if (current()) newCard.removeAttribute("aria-disabled");
     else newCard.setAttribute("aria-disabled", "true");

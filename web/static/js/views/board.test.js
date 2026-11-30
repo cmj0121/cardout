@@ -40,6 +40,7 @@ import {
   settingsHash,
   sideCounts,
   sideHash,
+  sideLinks,
   toggleFilter,
 } from "./board.js";
 
@@ -777,6 +778,10 @@ class FaceNode {
   append(...nodes) {
     this.children.push(...nodes);
   }
+  replaceChild(next, old) {
+    this.children[this.children.indexOf(old)] = next;
+    return old;
+  }
   get textContent() {
     return this.children.map((c) => c.textContent ?? c.text ?? "").join("");
   }
@@ -883,13 +888,37 @@ test("notifyToggle is absent without Notification and asks only on click", async
   const win = notifyWindow("default");
   const button = notifyToggle(win);
   assert.equal(win.asked.length, 0, "building the board asks nothing");
+  const bell = () => button.children[0].attrs.class;
   assert.equal(button.attrs["aria-pressed"], "false");
+  assert.equal(bell(), "icon icon-bell");
   await button.listeners.click();
   assert.equal(win.asked.length, 1);
   assert.equal(button.attrs["aria-pressed"], "true");
+  assert.equal(bell(), "icon icon-bell icon-solid", "on draws a solid bell");
   await button.listeners.click();
   assert.equal(button.attrs["aria-pressed"], "false");
+  assert.equal(bell(), "icon icon-bell");
   assert.equal(win.asked.length, 1);
+});
+
+test("side links draw the current list's icon solid and the others outline", () => {
+  faceDocument();
+  const f = { repo: "3F9A1B2C", type: [] };
+  const counts = { blocked: 1, closed: 2 };
+  const icons = (current) =>
+    sideLinks(counts, f, current).children.map((a) => [
+      a.dataset.status,
+      a.attrs["aria-current"] ?? null,
+      a.children[0].attrs.class,
+    ]);
+  assert.deepEqual(icons(null), [
+    ["blocked", null, "icon icon-lock"],
+    ["closed", null, "icon icon-archive"],
+  ]);
+  assert.deepEqual(icons("closed"), [
+    ["blocked", null, "icon icon-lock"],
+    ["closed", "page", "icon icon-archive icon-solid"],
+  ]);
 });
 
 test("notifyToggle is disabled when the browser denied notifications", async () => {
