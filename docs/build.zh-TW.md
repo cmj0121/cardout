@@ -1,0 +1,82 @@
+# 從原始碼建置
+
+[English](build.md) | 繁體中文
+
+本文件以英文版 build.md 為準。
+
+`cardout` CLI 仍在早期階段：目前會印出版本、提供以 SQLite 或 PostgreSQL 儲存的 card API、
+透過 MCP 提供 agent 工具與可安裝的 skill，並以同一批 card 提供網頁看板。要改在容器中執行，請見 [Docker](modes.zh-TW.md#docker)。
+
+## 建置與執行
+
+```sh
+make build              # 建置 bin/cardout
+bin/cardout --version   # cardout <version> (<commit>)；version 來自 git describe，tag v0.1.0 時為 0.1.0
+bin/cardout -v serve    # -v / --verbose 開啟 debug 日誌
+bin/cardout serve       # 提供 http://127.0.0.1:8080（僅限 loopback），card 存於 ./cardout.db
+bin/cardout serve --demo   # 資料庫為空時，填入示範儲存庫與 card
+bin/cardout serve --listen 127.0.0.1:9000   # 任何 loopback 位址皆可，其他位址需要 --public-url
+bin/cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com   # 公開模式，見下文
+bin/cardout serve --mode service --public-url https://cards.example.com   # service 模式，需要 CARDOUT_TOKEN
+bin/cardout serve --data-dir /var/lib/cardout   # 非 GitHub 儲存庫的 git 快取（預設 ./cardout-data）
+```
+
+開啟 `http://127.0.0.1:8080` 即可使用[網頁看板](board.zh-TW.md)。除非選擇其他[儲存](modes.zh-TW.md#儲存)方式，
+card 都存放在 `./cardout.db`。
+
+`GET /api/version` 以 JSON 回傳建置資訊，例如 `{"commit":"<commit>","name":"cardout","version":"0.1.0"}`。
+`/healthz` 與 `/readyz` 回應 load balancer 或 orchestrator；請見 [Probe](modes.zh-TW.md#probe)。
+
+## Make 目標
+
+`make run` 不需建置即可執行 `cardout serve`；`make test` 會執行 pre-commit、`gofmt`、`go vet`、`go test`
+與網頁介面測試（`node --test`，需 Node 22.7 以上）；`make test-pg` 會另外以 `CARDOUT_TEST_PG_DSN` 指定的
+PostgreSQL 資料庫執行 Go 測試；`make clean` 會移除 `bin/`。直接 `go build` 不會注入版本資訊，因此會顯示 `dev (unknown)`。
+
+## 密鑰與登入
+
+伺服器會自行讀取儲存庫。GitHub 儲存庫不需要額外設定；其他 host 需要伺服器所在的機器安裝 `git` 執行檔，
+而且只能讀取其中的公開儲存庫。要為私有儲存庫儲存 GitHub access token，請在環境變數或 `.env` 中設定
+至少 32 bytes 的 `CARDOUT_SECRET`（見 `.env.example`）：
+
+```sh
+echo "CARDOUT_SECRET=$(openssl rand -hex 32)" > .env
+```
+
+沒有設定時伺服器仍能執行，但無法儲存任何 token。請見[憑證](modes.zh-TW.md#憑證)。
+
+要以 GitHub 登入看板，請註冊一個 GitHub OAuth App，callback URL 設為 `http://127.0.0.1:8080/auth/github/callback`
+（port 換成你的 `--listen` port），再把它的 client ID 與 secret 加在 `CARDOUT_SECRET` 旁邊；登入需要 `CARDOUT_SECRET`：
+
+```sh
+CARDOUT_GITHUB_CLIENT_ID=<app 的 client ID>
+CARDOUT_GITHUB_CLIENT_SECRET=<app 的 client secret>
+# CARDOUT_GITHUB_CALLBACK_URL=http://localhost:8080/auth/github/callback   # 選填，loopback host 上的 http://
+```
+
+在 service 模式以外，登入是身分，不是存取控制：讀取、不送 `Origin` header 的 script，以及 agent 工具仍對本機開放。
+`--listen` 不是 loopback 時，則會略過登入並記錄一則警告。在 service 模式下，它只讓已驗證 email `CARDOUT_OWNER`
+的 GitHub 帳號進入，且 callback 位於公開 URL 上。登入會要求 `repo`、`read:user` 與 `user:email` scope。
+OAuth App、`repo` scope，以及如何忘記或撤銷 token，請見 [GitHub 登入](modes.zh-TW.md#github-登入)。
+
+## Loopback 之外
+
+`--public-url` 會開啟公開模式：伺服器可監聽任何位址，但其他電腦只能存取 `/healthz`、`/readyz`、`/robots.txt`、
+`/sitemap.xml`、`/sitemap.txt` 與 `/r/<HASH>`，也就是 `.cardout.yaml` 設定 `seo.visibility: public` 的儲存庫的入口頁面。
+伺服器沒有內建 TLS，前方的 proxy 必須把 `Host` 設為公開 host，並加上 `X-Forwarded-For` 等轉送 header。
+使用前請先閱讀[公開模式](modes.zh-TW.md#公開模式)。
+
+[Service 模式](modes.zh-TW.md#service-模式)把 CardOut 放到伺服器上，供它唯一的擁有者使用。看板、API 與 agent 工具回應任何送出
+bearer token `CARDOUT_TOKEN`，或持有已驗證擁有者 email `CARDOUT_OWNER` 的 GitHub 帳號登入的電腦；probe、給搜尋引擎的頁面與登入保持開放，
+其他一切回應 `401` 或 `404`，loopback 也不例外：
+
+```sh
+echo "CARDOUT_TOKEN=$(openssl rand -hex 32)" >> .env
+cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.example.com \
+  --trusted-proxy 127.0.0.1/32   # 在同一台 host 的 TLS proxy 後方
+```
+
+要讓它持續執行，[`deploy/`](../deploy/README.zh-TW.md) 提供 systemd 與 launchd 範例，也包含 service 模式。
+收到第一個停止訊號時，伺服器會先 drain 5 秒（`/readyz` 回應 `503 draining`；第二個訊號可跳過）再關閉，
+而 `/metrics` 向 loopback 用戶端提供 Prometheus metrics，在 service 模式下則提供給帶有 bearer token 的用戶端。
+請見[停止](modes.zh-TW.md#停止)與 [Metrics](modes.zh-TW.md#metrics)。

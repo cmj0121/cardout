@@ -1,0 +1,83 @@
+# Card API
+
+[English](api.md) | 繁體中文
+
+本文件以英文版 api.md 為準。
+
+伺服器在 `/api/v1` 底下以 JSON 回應，與看板及 [`/mcp`](mcp.zh-TW.md) 位於同一個位址。看板使用它，任何 script 也可以使用。
+伺服器將儲存庫與 card 存放在哪裡，由[儲存](modes.zh-TW.md#儲存)設定決定。
+
+## 第一次使用
+
+先以 git URL 註冊儲存庫，再以伺服器產生的 hash 在其中建立並處理 card：
+
+```sh
+curl -s -X POST http://127.0.0.1:8080/api/v1/repos -d '{"url":"https://github.com/me/demo"}'
+# {"hash":"772154CE","name":"me/demo","nextId":1,"url":"https://github.com/me/demo","readStatus":"ok",...}
+curl -s -X POST http://127.0.0.1:8080/api/v1/repos/772154CE/cards -d '{"type":"task","subject":"Write docs"}'
+# {"key":"CO-772154CE-1","type":"task","status":"initial","subject":"Write docs",...}
+curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"text":"done"}'
+```
+
+## Endpoint
+
+| Endpoint                    | 作用                                                                         |
+| --------------------------- | ---------------------------------------------------------------------------- |
+| `GET /repos`                | 列出儲存庫。                                                                 |
+| `POST /repos`               | 以 git URL 註冊儲存庫：`url`，可選 `name`、`token`。                         |
+| `PATCH /repos/:hash`        | 編輯 `name` 或 `token`（`null` 為移除），或為舊的 repo 補上 `url`。          |
+| `POST /repos/:hash/refresh` | 重新讀取儲存庫：它的預設分支、規則與 merge。                                 |
+| `GET /repos/:hash/cards`    | 依排序列出該 repo 的 card；可用 `?status=`、`?type=`、`?q=` 篩選。           |
+| `GET /repos/:hash/counts`   | 依狀態統計該 repo 的 card 數量。                                             |
+| `GET /repos/:hash/rules`    | 回傳該 repo 生效中的規則（從未讀取則為預設值）。                             |
+| `GET /repos/:hash/events`   | 以 server-sent events 串流該 repo 的變更。                                   |
+| `POST /repos/:hash/cards`   | 建立 card：`type`、`subject`，可選 `summary`、`ac`、`parent`、`place`。      |
+| `GET /cards/:key`           | 回傳單張 card 及其活動紀錄。                                                 |
+| `PATCH /cards/:key`         | 編輯 `subject`、`summary`、`type`、`ac`、`parent`、`branch`、`pr` 任一欄位。 |
+| `GET /cards/:key/ancestors` | 沿樹狀結構向上列出 card 的上層。                                             |
+| `GET /cards/:key/tree`      | 回傳 card 及其巢狀 card。                                                    |
+| `POST /cards/:key/move`     | 將 card 移到另一張旁：`before` 或 `after` 擇一。                             |
+| `POST /cards/:key/comments` | 新增留言：`text`。                                                           |
+| `POST /cards/:key/close`    | 關閉 card：`text` 為原因。                                                   |
+| `POST /cards/:key/unblock`  | 將 `blocked` card 移回流程：`to`（狀態）與 `text`。                          |
+| `POST /cards/:key/queue`    | 將 card，或它底下每一個 `initial` 的 task 與 bug 排入佇列：可選的 `text`。   |
+| `POST /cards/:key/unqueue`  | 將 card，或它底下每一個未被認領的 `queued` card 移回 `initial`。             |
+| `GET /session`              | 回報 GitHub 登入是否開啟，以及目前登入的是誰。                               |
+| `GET /github/repos`         | 分頁列出登入帳號的 GitHub 儲存庫：`?page=`。                                 |
+| `POST /github/import`       | 匯入其中最多 50 個，並連結到該帳號：`repos`，每個為 `owner/name`。           |
+
+路徑皆位於 `/api/v1` 底下。`?status=` 與 `?type=` 可重複。`place` 為 `top` 或 `bottom`（預設）。
+在 `PATCH` 中傳入 `"parent": null` 即清除上層，
+傳入 `"branch": null` 或 `"pr": null` 則清除 branch 或 pull request；`pr` 必須是 `http` 或 `https` URL。
+`move` 接受一個 card 鍵值，並回傳該 repo 依新順序排列的 card。
+`unblock` 接受 `merged` 與 `blocked` 以外的任一狀態。`queue` 與 `unqueue` 回傳被移動的 card；
+處於其他狀態或已被 agent 持有的 task 或 bug 回傳 `forbidden`，沒有可移動 card 的 epic 或 story 回傳 `invalid`。
+
+## 儲存庫
+
+`url` 可以是 `https://`、`ssh://` 或 `git@host:owner/repo`；本機路徑與 `file://` 會被拒絕，
+儲存庫以 `https://<host>/<path>` 的形式儲存。Hash 由伺服器產生（送出 `hash` 會被拒絕），
+伺服器會先讀取儲存庫再回應，因此無法讀取的儲存庫不會被註冊。已註冊的 URL 會回應 `conflict`，並指出它的 hash。
+`token` 是 GitHub access token，只接受 `github.com`，並以 `CARDOUT_SECRET` 加密儲存；回應中只會有 `hasToken`。
+儲存庫的 URL 一經設定就無法變更。每個儲存庫都帶有 `url`、`hasToken`、`defaultBranch`、
+`readStatus`（`unknown`、`ok`、`unreadable` 或 `no_url`）、`lastReadError`、`lastReadAt` 與
+`rulesHash`（它的 `.cardout.yaml` 中舊版的 `repo.hash`，會被忽略；hash 由 git URL 產生）。
+
+## 即時事件
+
+`events` 是 `text/event-stream`，開頭送出 `retry: 3000` 與 `event: ready`；之後每當該 repo 的 card 或規則變更，
+不論來自 API 或 agent 透過 MCP，都會送出 `event: change`，資料例如
+`{"repo":"772154CE","kind":"cards","keys":["CO-772154CE-1"]}`。`kind` 為 `cards`、`rules`、`repos`
+（有儲存庫註冊或改名；會送到每條串流）或 `resync`（用戶端跟不上，應重新取得全部資料）。`keys` 僅供參考；
+請重新取得你所顯示的內容。閒置的串流每 25 秒會收到一則 `: ping` 註解。
+伺服器最多同時維持 64 條串流、每個 repo 16 條；超過時回應 `503`。
+
+## 身分與錯誤
+
+開啟 GitHub 登入時，帶有 `Origin` header 的寫入（看板的寫入都會帶）需要登入，並記錄為登入的 GitHub login。
+其他請求，例如不帶 `Origin` 的 `curl`，記錄為人類 `local`。在 service 模式下，每個請求都需要 bearer token
+或擁有者的 session，每個寫入都記錄為擁有者。`/github/*` 需要登入，登入未開啟時回應 `not_found`。
+Body 中的未知欄位會被拒絕。錯誤以 `{"error":{"code":"…","message":"…"}}` 回傳，`code` 為 `invalid` 或
+`cross_repo`（400）、`unauthorized`（401，請以 GitHub 登入，在 service 模式下也可送出 bearer token）、`not_found`（404）、
+`forbidden` 或 `conflict`（409）之一；儲存庫因可能會恢復的原因（例如網路失敗、rate limit 或逾時）
+而無法連線時，則為 `unavailable`（502）。

@@ -1,4 +1,4 @@
-// Live updates: one EventSource on a repo's /events stream (README "Card API").
+// Live updates: one EventSource on a repo's /events stream (docs/api.md).
 // The server sends `ready` on connect and `change` after each write, from the
 // web or MCP alike; both mean "refetch", so onChange gets a burst at once, at
 // most once per debounce window: { kinds, changes: [{ kind, keys }] }.

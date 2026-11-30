@@ -1,0 +1,44 @@
+# Web board
+
+English | [繁體中文](board.zh-TW.md)
+
+The web board is where humans file, order, queue and follow cards, live, next to the agents working them.
+
+## Opening the board
+
+Open `http://127.0.0.1:8080` after `bin/cardout serve` (or `make run`) to work the server's cards in a browser.
+Start with `--demo` to try it on sample repositories; on an empty server the board asks you to register a
+repository first.
+
+## Working on the board
+
+- With [GitHub sign-in](modes.md#github-sign-in) on, the board asks you to **Sign in with GitHub** and records
+  your changes as your GitHub login; the account menu shows your avatar, **Sign out**, and **Sign out and forget my
+  GitHub token**. Without it there is no sign-in, and every change from the board is recorded as the human `local`.
+- The repo switcher lists the server's repositories. The board shows the six statuses from `initial` to `merged`
+  as kanban columns in one row; `merged` folds its cards by default (the header shows "N cards hidden", click to
+  unfold). Filter by type, and drag a card to reorder it within its column.
+- The board updates live: when an agent files, picks or moves a card over MCP, it shows up without a reload. The
+  header's badge reads "Live" while the event stream is connected, "Reconnecting…" while it is not, and "Paused"
+  while the tab is hidden. Each visible board tab keeps one live connection, and browsers allow about six HTTP/1.1
+  connections per origin, so with many board windows open at once later requests wait; hidden tabs release theirs.
+- A tile shows the card's type, key and subject, a pick mark (a card drawn from the deck) while an agent has
+  picked it — hover for "picked at … by …" — and a `⋯` action menu.
+- Opening a card shows its details, branch, pull request, activity and nested cards in a modal over the board.
+  Create cards, edit a card's subject, summary, type, acceptance criteria, parent, branch and pull request,
+  comment on it and close it. An epic's or story's status is marked as taken from its nested cards.
+- **Queue** and **Unqueue**, in a tile's `⋯` menu and in the card detail, move a task or bug between `initial` and
+  `queued`, or every such card under an epic or story; the detail says how many cards each would move.
+- `blocked` and `closed` are separate views with counters. The blocked view is a work queue for humans: each card
+  shows why it is blocked, with **Unblock…** to move it back.
+- On a narrow screen the board shows one column at a time, with a status picker.
+- **Repo setup** (the gear next to the repo switcher) shows the repo's card counts, its **Source** (URL, default
+  branch, read status with the last error, and its access token, which you can add, replace or remove), its rules
+  in force (read-only: change them in `.cardout.yaml` on the default branch) with **Refresh rules**, **Export
+  CSV**, which downloads the repo's cards in board order, **Add repository**, a dialog with two tabs: **From
+  GitHub** picks and imports repositories your account can reach (shown but disabled until GitHub sign-in is on),
+  and **Manual** registers one by its git URL with an optional GitHub access token, **Install for agents**, with
+  copy buttons for the install prompt and the `claude mcp add` line for the board's address, and **Search
+  engines**, which shows the repo's `seo.visibility`, links to `robots.txt`, the sitemaps and, when public,
+  `/r/<hash>`, and a copyable
+  `seo:` snippet for `.cardout.yaml`. The version is in the account menu.

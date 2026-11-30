@@ -1,0 +1,83 @@
+# Card API
+
+English | [繁體中文](api.zh-TW.md)
+
+The server answers JSON under `/api/v1`, on the same address as the board and [`/mcp`](mcp.md). The board uses it,
+and so can any script. Where the server keeps repositories and cards is set by [Storage](modes.md#storage).
+
+## A first session
+
+Register a repository by its git URL, then file and work cards in it with the hash the server generates:
+
+```sh
+curl -s -X POST http://127.0.0.1:8080/api/v1/repos -d '{"url":"https://github.com/me/demo"}'
+# {"hash":"772154CE","name":"me/demo","nextId":1,"url":"https://github.com/me/demo","readStatus":"ok",...}
+curl -s -X POST http://127.0.0.1:8080/api/v1/repos/772154CE/cards -d '{"type":"task","subject":"Write docs"}'
+# {"key":"CO-772154CE-1","type":"task","status":"initial","subject":"Write docs",...}
+curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"text":"done"}'
+```
+
+## Endpoints
+
+| Endpoint                    | Does                                                                           |
+| --------------------------- | ------------------------------------------------------------------------------ |
+| `GET /repos`                | Lists repositories.                                                            |
+| `POST /repos`               | Registers a repository by git URL: `url`, optional `name`, `token`.            |
+| `PATCH /repos/:hash`        | Edits `name` or `token` (`null` removes it), or adds `url` to an old repo.     |
+| `POST /repos/:hash/refresh` | Reads the repository again: its default branch, rules and merges.              |
+| `GET /repos/:hash/cards`    | Lists the repo's cards in rank order; filter with `?status=`, `?type=`, `?q=`. |
+| `GET /repos/:hash/counts`   | Counts the repo's cards per status.                                            |
+| `GET /repos/:hash/rules`    | Returns the repo's rules in force (defaults if none read).                     |
+| `GET /repos/:hash/events`   | Streams the repo's changes as server-sent events.                              |
+| `POST /repos/:hash/cards`   | Files a card: `type`, `subject`, optional `summary`, `ac`, `parent`, `place`.  |
+| `GET /cards/:key`           | Returns one card with its activity log.                                        |
+| `PATCH /cards/:key`         | Edits any of `subject`, `summary`, `type`, `ac`, `parent`, `branch`, `pr`.     |
+| `GET /cards/:key/ancestors` | Lists the card's parents up the tree.                                          |
+| `GET /cards/:key/tree`      | Returns the card with its nested cards.                                        |
+| `POST /cards/:key/move`     | Reorders the card next to another: one of `before` or `after`.                 |
+| `POST /cards/:key/comments` | Adds a comment: `text`.                                                        |
+| `POST /cards/:key/close`    | Closes the card: `text`, the reason.                                           |
+| `POST /cards/:key/unblock`  | Moves a `blocked` card back: `to`, a status, and `text`.                       |
+| `POST /cards/:key/queue`    | Queues the card, or every `initial` task and bug under it: optional `text`.    |
+| `POST /cards/:key/unqueue`  | Takes the card, or every unpicked `queued` one under it, back to `initial`.    |
+| `GET /session`              | Says whether GitHub sign-in is on and who is signed in.                        |
+| `GET /github/repos`         | Lists the signed-in account's GitHub repositories, a page at a time: `?page=`. |
+| `POST /github/import`       | Imports up to 50 of them, linked to the account: `repos`, `owner/name` each.   |
+
+Paths are under `/api/v1`. `?status=` and `?type=` may repeat. `place` is `top` or `bottom` (the default).
+`"parent": null` in a `PATCH` clears the parent, and `"branch": null` or `"pr": null` clears the branch or pull
+request; `pr` must be an `http` or `https` URL. `move` takes a card key and returns the repo's cards in their new
+order. `unblock` accepts any status except `merged` and `blocked`. `queue` and `unqueue` return the cards they moved,
+and answer `forbidden` for a task or bug in another status or held by an agent, `invalid` for an epic or story with
+nothing to move.
+
+## Repositories
+
+`url` is `https://`, `ssh://` or `git@host:owner/repo`; local paths and `file://` are refused, and the repository is
+stored as `https://<host>/<path>`. The server generates the hash (sending `hash` is refused) and reads the repository
+before it answers, so an unreadable repository is not registered. A URL already registered answers `conflict`,
+naming its hash. `token` is a GitHub access token, accepted for `github.com` only and stored encrypted with
+`CARDOUT_SECRET`; responses carry only `hasToken`. A repository's URL cannot be changed once set. Each repository
+carries `url`, `hasToken`, `defaultBranch`, `readStatus` (`unknown`, `ok`, `unreadable` or `no_url`),
+`lastReadError`, `lastReadAt` and `rulesHash` (the legacy `repo.hash` in its `.cardout.yaml`, ignored; the hash comes
+from the git URL).
+
+## Live events
+
+`events` is a `text/event-stream` that opens with `retry: 3000` and an `event: ready`, then sends an
+`event: change` whenever the repo's cards or rules change, from the API or from agents over MCP, with data such as
+`{"repo":"772154CE","kind":"cards","keys":["CO-772154CE-1"]}`. `kind` is `cards`, `rules`, `repos` (a repository
+was registered or renamed; sent to every stream) or `resync` (the client fell behind and should refetch
+everything). `keys` is informational; refetch what you show. An idle stream gets a `: ping` comment every 25
+seconds. The server holds at most 64 streams, 16 per repo; past that it answers `503`.
+
+## Identity and errors
+
+With GitHub sign-in on, a write that carries an `Origin` header, as the board's do, needs a sign-in and is recorded
+as the signed-in GitHub login. Every other request, such as `curl` without `Origin`, is recorded as the human
+`local`. In service mode every request needs the bearer token or the owner's session, and every write is recorded
+as the owner. `/github/*` needs a sign-in, and answers `not_found` while sign-in is off. Unknown body fields are
+rejected. Errors come back as `{"error":{"code":"…","message":"…"}}` with `code` one of `invalid` or `cross_repo`
+(400), `unauthorized` (401, sign in with GitHub, or send the bearer token in service mode), `not_found` (404),
+`forbidden` or `conflict` (409), or `unavailable` (502) when the repository could not be reached for a reason that
+may pass, such as a network failure, a rate limit or a timeout.
