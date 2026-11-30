@@ -830,20 +830,20 @@ func TestLinkValidation(t *testing.T) {
 	ctx := context.Background()
 	giveAC(t, s, ka(3))
 	queue(t, s, ka(3))
-	mustPick(t, s, ka(3), agentA)
+	claude := hold(t, s, ka(3), agentA)
 	badBranches := []string{"", "  ", "-feat", "feat..x", "feat x", "feat~1", "fe@t", strings.Repeat("b", MaxBranch+1)}
 	badPRs := []string{"", "github.com/x/y/pull/1", "ftp://github.com/x", "https://", "javascript:alert(1)", "http://%zz",
 		"https://github.com/" + strings.Repeat("p", MaxPR)}
 	for _, b := range badBranches {
 		_, err := s.UpdateCard(ctx, ka(3), CardPatch{SetBranch: true, Branch: new(b)}, human)
 		wantCode(t, err, Invalid)
-		_, err = s.LinkCard(ctx, ka(3), new(b), nil, agentA)
+		_, err = s.LinkCard(ctx, ka(3), new(b), nil, claude)
 		wantCode(t, err, Invalid)
 	}
 	for _, p := range badPRs {
 		_, err := s.UpdateCard(ctx, ka(3), CardPatch{SetPR: true, PR: new(p)}, human)
 		wantCode(t, err, Invalid)
-		_, err = s.LinkCard(ctx, ka(3), nil, new(p), agentA)
+		_, err = s.LinkCard(ctx, ka(3), nil, new(p), claude)
 		wantCode(t, err, Invalid)
 	}
 	if _, err := s.UpdateCard(ctx, ka(3), CardPatch{SetBranch: true, Branch: new(strings.Repeat("b", MaxBranch))}, human); err != nil {
@@ -1147,6 +1147,13 @@ func mustPick(t *testing.T, s *SQL, key string, by Actor) Card {
 	return c
 }
 
+// hold picks key as by and returns by carrying its pick token, for the holder actions.
+func hold(t *testing.T, s *SQL, key string, by Actor) Actor {
+	t.Helper()
+	by.Token = mustPick(t, s, key, by).PickToken
+	return by
+}
+
 func plusMinutes(t *testing.T, at string, m int) string {
 	t.Helper()
 	ts, err := time.Parse(timeLayout, at)
@@ -1214,7 +1221,7 @@ func TestPickCard(t *testing.T) {
 		if c.Status != st || c.Pick == nil {
 			t.Fatalf("%s: card = %+v", st, c)
 		}
-		if _, err := s.ReleaseCard(ctx, ka(5), "", agentA); err != nil {
+		if _, err := s.ReleaseCard(ctx, ka(5), "", Actor{Kind: "agent", Name: "claude", Token: c.PickToken}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1259,7 +1266,7 @@ func TestHolderOnly(t *testing.T) {
 	ctx := context.Background()
 	giveAC(t, s, ka(3))
 	queue(t, s, ka(3))
-	mustPick(t, s, ka(3), agentA)
+	claude := hold(t, s, ka(3), agentA)
 	setStatus(t, s, ka(3), "verifying")
 
 	refused := map[string]func(by Actor) error{
@@ -1279,7 +1286,7 @@ func TestHolderOnly(t *testing.T) {
 			t.Fatalf("%s by non-holder changed the card: %+v", name, c)
 		}
 	}
-	_, err := s.Comment(ctx, ka(8), "x", agentA)
+	_, err := s.Comment(ctx, ka(8), "x", claude)
 	wantCode(t, err, Forbidden)
 
 	before, _ := s.GetCard(ctx, ka(3))
@@ -1290,7 +1297,7 @@ func TestHolderOnly(t *testing.T) {
 	if card.Pick.LeaseUntil != before.Pick.LeaseUntil {
 		t.Fatalf("human comment renewed the lease: %s -> %s", before.Pick.LeaseUntil, card.Pick.LeaseUntil)
 	}
-	card, err = s.Comment(ctx, ka(3), " progress ", agentA)
+	card, err = s.Comment(ctx, ka(3), " progress ", claude)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1305,15 +1312,15 @@ func TestSetStatusMoves(t *testing.T) {
 	ctx := context.Background()
 	giveAC(t, s, ka(3))
 	queue(t, s, ka(3))
-	mustPick(t, s, ka(3), agentA)
+	claude := hold(t, s, ka(3), agentA)
 
-	_, err := s.SetStatus(ctx, ka(3), "verifying", "skip", agentA)
+	_, err := s.SetStatus(ctx, ka(3), "verifying", "skip", claude)
 	wantCode(t, err, Invalid)
-	_, err = s.SetStatus(ctx, ka(3), "planning", " ", agentA)
+	_, err = s.SetStatus(ctx, ka(3), "planning", " ", claude)
 	wantCode(t, err, Invalid)
 
 	for _, step := range [][2]string{{"queued", "planning"}, {"planning", "processing"}, {"processing", "verifying"}, {"verifying", "processing"}} {
-		card, err := s.SetStatus(ctx, ka(3), step[1], "to "+step[1], agentA)
+		card, err := s.SetStatus(ctx, ka(3), step[1], "to "+step[1], claude)
 		if err != nil {
 			t.Fatalf("%v: %v", step, err)
 		}
@@ -1326,7 +1333,7 @@ func TestSetStatusMoves(t *testing.T) {
 		}
 	}
 	for _, to := range []string{"merged", "closed", "blocked", "initial", "queued", "bogus"} {
-		_, err = s.SetStatus(ctx, ka(3), to, "x", agentA)
+		_, err = s.SetStatus(ctx, ka(3), to, "x", claude)
 		wantCode(t, err, Invalid)
 	}
 }
@@ -1336,8 +1343,8 @@ func TestLeaseExpiry(t *testing.T) {
 	ctx := context.Background()
 	giveAC(t, s, ka(3))
 	queue(t, s, ka(3))
-	mustPick(t, s, ka(3), agentA)
-	if _, err := s.SetStatus(ctx, ka(3), "planning", "plan", agentA); err != nil {
+	claude := hold(t, s, ka(3), agentA)
+	if _, err := s.SetStatus(ctx, ka(3), "planning", "plan", claude); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1353,7 +1360,7 @@ func TestLeaseExpiry(t *testing.T) {
 	if list[2].Key != ka(3) || list[2].Pick != nil {
 		t.Fatalf("listed = %+v", list[2])
 	}
-	_, err = s.SetStatus(ctx, ka(3), "processing", "late", agentA)
+	_, err = s.SetStatus(ctx, ka(3), "processing", "late", claude)
 	wantCode(t, err, Forbidden)
 	if _, err := s.Comment(ctx, ka(3), "ping", human); err != nil {
 		t.Fatal(err)
@@ -1373,10 +1380,10 @@ func TestRenewCard(t *testing.T) {
 	ctx := context.Background()
 	giveAC(t, s, ka(3))
 	queue(t, s, ka(3))
-	mustPick(t, s, ka(3), agentA)
+	claude := hold(t, s, ka(3), agentA)
 
 	clock.advance(20 * time.Minute)
-	card, err := s.RenewCard(ctx, ka(3), agentA)
+	card, err := s.RenewCard(ctx, ka(3), claude)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1408,15 +1415,15 @@ func TestLinkCard(t *testing.T) {
 	ctx := context.Background()
 	giveAC(t, s, ka(3))
 	queue(t, s, ka(3))
-	mustPick(t, s, ka(3), agentA)
+	claude := hold(t, s, ka(3), agentA)
 
-	_, err := s.LinkCard(ctx, ka(3), nil, nil, agentA)
+	_, err := s.LinkCard(ctx, ka(3), nil, nil, claude)
 	wantCode(t, err, Invalid)
 	_, err = s.LinkCard(ctx, ka(3), new("feat/x"), nil, human)
 	wantCode(t, err, Invalid)
 
 	clock.advance(20 * time.Minute)
-	card, err := s.LinkCard(ctx, ka(3), new(" feat/x "), nil, agentA)
+	card, err := s.LinkCard(ctx, ka(3), new(" feat/x "), nil, claude)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1426,7 +1433,7 @@ func TestLinkCard(t *testing.T) {
 		t.Fatalf("event = %+v, card = %+v", e, card)
 	}
 
-	card, err = s.LinkCard(ctx, ka(3), nil, new("https://github.com/cmj/cardout/pull/7"), agentA)
+	card, err = s.LinkCard(ctx, ka(3), nil, new("https://github.com/cmj/cardout/pull/7"), claude)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1442,15 +1449,15 @@ func TestFailVerify(t *testing.T) {
 	ctx := context.Background()
 	giveAC(t, s, ka(3))
 	queue(t, s, ka(3))
-	mustPick(t, s, ka(3), agentA)
-	_, err := s.FailVerify(ctx, ka(3), "x", agentA)
+	claude := hold(t, s, ka(3), agentA)
+	_, err := s.FailVerify(ctx, ka(3), "x", claude)
 	wantCode(t, err, Invalid)
 	setStatus(t, s, ka(3), "verifying")
-	_, err = s.FailVerify(ctx, ka(3), "", agentA)
+	_, err = s.FailVerify(ctx, ka(3), "", claude)
 	wantCode(t, err, Invalid)
 
 	for i := 1; i <= 3; i++ {
-		card, err := s.FailVerify(ctx, ka(3), fmt.Sprintf("fail %d", i), agentA)
+		card, err := s.FailVerify(ctx, ka(3), fmt.Sprintf("fail %d", i), claude)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1466,7 +1473,7 @@ func TestFailVerify(t *testing.T) {
 			t.Fatalf("fail %d: pick = %+v", i, card.Pick)
 		}
 		if i < 3 {
-			if _, err := s.SetStatus(ctx, ka(3), "verifying", "retry", agentA); err != nil {
+			if _, err := s.SetStatus(ctx, ka(3), "verifying", "retry", claude); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -1478,12 +1485,12 @@ func TestPassCard(t *testing.T) {
 	ctx := context.Background()
 	giveAC(t, s, ka(3))
 	queue(t, s, ka(3))
-	mustPick(t, s, ka(3), agentA)
-	_, err := s.PassCard(ctx, ka(3), "ok", agentA)
+	claude := hold(t, s, ka(3), agentA)
+	_, err := s.PassCard(ctx, ka(3), "ok", claude)
 	wantCode(t, err, Invalid)
 	setStatus(t, s, ka(3), "verifying")
 
-	card, err := s.PassCard(ctx, ka(3), "all green", agentA)
+	card, err := s.PassCard(ctx, ka(3), "all green", claude)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1494,7 +1501,7 @@ func TestPassCard(t *testing.T) {
 		t.Fatalf("card = %+v, event = %+v", card, e)
 	}
 
-	card, err = s.SetStatus(ctx, ka(3), "processing", "change request", agentA)
+	card, err = s.SetStatus(ctx, ka(3), "processing", "change request", claude)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1506,15 +1513,16 @@ func TestPassCard(t *testing.T) {
 func TestBlockReleaseClose(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
+	held := map[string]Actor{}
 	for _, k := range []string{ka(3), ka(4), ka(5)} {
 		giveAC(t, s, k)
 		queue(t, s, k)
-		mustPick(t, s, k, agentA)
+		held[k] = hold(t, s, k, agentA)
 	}
 
-	_, err := s.BlockCard(ctx, ka(3), " ", agentA)
+	_, err := s.BlockCard(ctx, ka(3), " ", held[ka(3)])
 	wantCode(t, err, Invalid)
-	card, err := s.BlockCard(ctx, ka(3), "needs a decision", agentA)
+	card, err := s.BlockCard(ctx, ka(3), "needs a decision", held[ka(3)])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1523,7 +1531,7 @@ func TestBlockReleaseClose(t *testing.T) {
 		t.Fatalf("block: card = %+v, event = %+v", card, e)
 	}
 
-	card, err = s.ReleaseCard(ctx, ka(4), "", agentA)
+	card, err = s.ReleaseCard(ctx, ka(4), "", held[ka(4)])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1531,7 +1539,7 @@ func TestBlockReleaseClose(t *testing.T) {
 		t.Fatalf("release: card = %+v, event = %+v", card, e)
 	}
 
-	card, err = s.CloseCard(ctx, ka(5), "duplicate", agentA)
+	card, err = s.CloseCard(ctx, ka(5), "duplicate", held[ka(5)])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1545,18 +1553,18 @@ func TestUnblockResetsCounters(t *testing.T) {
 	ctx := context.Background()
 	giveAC(t, s, ka(3))
 	queue(t, s, ka(3))
-	mustPick(t, s, ka(3), agentA)
+	claude := hold(t, s, ka(3), agentA)
 	setStatus(t, s, ka(3), "verifying")
-	if _, err := s.PassCard(ctx, ka(3), "ok", agentA); err != nil {
+	if _, err := s.PassCard(ctx, ka(3), "ok", claude); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.FailVerify(ctx, ka(3), "flaky", agentA); err != nil {
+	if _, err := s.FailVerify(ctx, ka(3), "flaky", claude); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.db.Exec(s.q("UPDATE cards SET passed_at = 'x', merge_due_at = 'x', merge_checks = 2 WHERE key = ?"), ka(3)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.BlockCard(ctx, ka(3), "stuck", agentA); err != nil {
+	if _, err := s.BlockCard(ctx, ka(3), "stuck", claude); err != nil {
 		t.Fatal(err)
 	}
 	card, err := s.Unblock(ctx, ka(3), "processing", "go on", human)
@@ -1764,9 +1772,9 @@ func passed(t *testing.T, s *SQL, key string) Card {
 	t.Helper()
 	giveAC(t, s, key)
 	queue(t, s, key)
-	mustPick(t, s, key, agentA)
+	claude := hold(t, s, key, agentA)
 	setStatus(t, s, key, "verifying")
-	c, err := s.PassCard(context.Background(), key, "ok", agentA)
+	c, err := s.PassCard(context.Background(), key, "ok", claude)
 	if err != nil {
 		t.Fatalf("PassCard %s: %v", key, err)
 	}

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -43,6 +44,46 @@ type mcpTools struct {
 	logger  zerolog.Logger
 	drain   *Drain
 	waiters *atomic.Int64 // card_wait calls in progress
+	picks   pickTokens
+}
+
+// pickTokens keeps, in this process, the pick token the store issued at each card_pick, so
+// the holder tools can present it while they do not take one yet. It is lost on restart:
+// a holder is then refused until its lease expires and it picks again.
+type pickTokens struct {
+	mu sync.Mutex
+	by map[string]heldPick // card key -> its latest pick through this server
+}
+
+type heldPick struct{ agent, token string }
+
+func (p *pickTokens) put(key, agent, token string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.by == nil {
+		p.by = map[string]heldPick{}
+	}
+	p.by[key] = heldPick{agent: agent, token: token}
+}
+
+// token is the token of agent's pick on key, "" when this server did not issue one.
+func (p *pickTokens) token(key, agent string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if h, ok := p.by[key]; ok && h.agent == agent {
+		return h.token
+	}
+	return ""
+}
+
+// holder is the agent actor named name, carrying the token of its pick on key.
+func (m *mcpTools) holder(name, key string) (store.Actor, error) {
+	by, err := agentActor(name)
+	if err != nil {
+		return by, err
+	}
+	by.Token = m.picks.token(key, by.Name)
+	return by, nil
 }
 
 // newMCP returns the Streamable HTTP handler exposing the agent tools over st. In service
@@ -288,7 +329,7 @@ type cardFileTreeIn struct {
 // holderTool registers a tool that takes agent, key and text and calls a holder method.
 func holderTool(s *mcp.Server, m *mcpTools, name, desc string, fn func(context.Context, string, string, store.Actor) (store.Card, error)) {
 	addTool(s, m, name, desc, func(ctx context.Context, in agentKeyTextIn) (store.Card, error) {
-		by, err := agentActor(in.Agent)
+		by, err := m.holder(in.Agent, in.Key)
 		if err != nil {
 			return store.Card{}, err
 		}
@@ -412,7 +453,11 @@ func (m *mcpTools) register(s *mcp.Server) {
 			if err != nil {
 				return store.Card{}, err
 			}
-			return st.PickCard(ctx, in.Key, by)
+			c, err := st.PickCard(ctx, in.Key, by)
+			if err == nil && c.PickToken != "" {
+				m.picks.put(c.Key, by.Name, c.PickToken)
+			}
+			return c, err
 		})
 	queueTool := func(name, desc string, fn func(context.Context, string, string, store.Actor) ([]store.Card, error)) {
 		addTool(s, m, name, desc, func(ctx context.Context, in cardReleaseIn) (cardsOut, error) {
@@ -430,7 +475,7 @@ func (m *mcpTools) register(s *mcp.Server) {
 		m.wait)
 	addTool(s, m, "card_release", "Holder only. Give a card back without changing its status.",
 		func(ctx context.Context, in cardReleaseIn) (store.Card, error) {
-			by, err := agentActor(in.Agent)
+			by, err := m.holder(in.Agent, in.Key)
 			if err != nil {
 				return store.Card{}, err
 			}
@@ -438,7 +483,7 @@ func (m *mcpTools) register(s *mcp.Server) {
 		})
 	addTool(s, m, "card_renew", "Holder only. Extend your lease on a card you are still working on.",
 		func(ctx context.Context, in agentKeyIn) (store.Card, error) {
-			by, err := agentActor(in.Agent)
+			by, err := m.holder(in.Agent, in.Key)
 			if err != nil {
 				return store.Card{}, err
 			}
@@ -446,7 +491,7 @@ func (m *mcpTools) register(s *mcp.Server) {
 		})
 	addTool(s, m, "card_status", "Holder only. Move a card you hold to its next status, with a comment.",
 		func(ctx context.Context, in cardStatusIn) (store.Card, error) {
-			by, err := agentActor(in.Agent)
+			by, err := m.holder(in.Agent, in.Key)
 			if err != nil {
 				return store.Card{}, err
 			}
@@ -458,7 +503,7 @@ func (m *mcpTools) register(s *mcp.Server) {
 		})
 	addTool(s, m, "card_link", "Holder only. Record the branch and/or pull request URL of a card you hold.",
 		func(ctx context.Context, in cardLinkIn) (store.Card, error) {
-			by, err := agentActor(in.Agent)
+			by, err := m.holder(in.Agent, in.Key)
 			if err != nil {
 				return store.Card{}, err
 			}

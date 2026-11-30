@@ -81,10 +81,10 @@ func TestSeedDemoEmpty(t *testing.T) {
 		t.Errorf("parent/branch/pr = %v/%v/%v", c.Parent, c.Branch, c.PR)
 	}
 	wantActivity := []Event{
-		{At: "2026-11-05T08:10:00.000Z", Actor: Actor{"agent", "claude-code"}, Kind: "created", Text: "Created task"},
-		{At: "2026-11-20T14:05:00.000Z", Actor: Actor{"agent", "claude-code"}, Kind: "pick", Text: "picked at 2026-11-20T14:05:00Z by claude-code"},
-		{At: "2026-11-20T14:06:00.000Z", Actor: Actor{"agent", "claude-code"}, Kind: "status", Text: "Working on branch feat/oauth-callback", From: "initial", To: "processing"},
-		{At: "2026-11-21T09:30:00.000Z", Actor: Actor{"agent", "claude-code"}, Kind: "status", Text: "Opened PR #17; running review", From: "processing", To: "verifying"},
+		{At: "2026-11-05T08:10:00.000Z", Actor: Actor{Kind: "agent", Name: "claude-code"}, Kind: "created", Text: "Created task"},
+		{At: "2026-11-20T14:05:00.000Z", Actor: Actor{Kind: "agent", Name: "claude-code"}, Kind: "pick", Text: "picked at 2026-11-20T14:05:00Z by claude-code"},
+		{At: "2026-11-20T14:06:00.000Z", Actor: Actor{Kind: "agent", Name: "claude-code"}, Kind: "status", Text: "Working on branch feat/oauth-callback", From: "initial", To: "processing"},
+		{At: "2026-11-21T09:30:00.000Z", Actor: Actor{Kind: "agent", Name: "claude-code"}, Kind: "status", Text: "Opened PR #17; running review", From: "processing", To: "verifying"},
 	}
 	if !reflect.DeepEqual(c.Activity, wantActivity) {
 		t.Errorf("activity = %+v, want %+v", c.Activity, wantActivity)

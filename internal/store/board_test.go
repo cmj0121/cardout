@@ -36,23 +36,26 @@ func TestBoardRoundTrip(t *testing.T) {
 	if _, err := s.QueueCard(ctx, task.Key, "", ada); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.PickCard(ctx, task.Key, bot); err != nil {
+	picked, err := s.PickCard(ctx, task.Key, bot)
+	if err != nil {
 		t.Fatal(err)
 	}
+	holder := bot
+	holder.Token = picked.PickToken
 	for _, step := range []struct{ to, text string }{
 		{"planning", "plan"},
 		{"processing", "build"},
 		{"verifying", "check"},
 	} {
-		if _, err := s.SetStatus(ctx, task.Key, step.to, step.text, bot); err != nil {
+		if _, err := s.SetStatus(ctx, task.Key, step.to, step.text, holder); err != nil {
 			t.Fatalf("status %s: %v", step.to, err)
 		}
 	}
-	if _, err := s.PassCard(ctx, task.Key, "ok", bot); err != nil {
+	if _, err := s.PassCard(ctx, task.Key, "ok", holder); err != nil {
 		t.Fatal(err)
 	}
 	branch, pr := "feat/board", "https://example.invalid/pr/9"
-	if _, err := s.LinkCard(ctx, task.Key, &branch, &pr, bot); err != nil {
+	if _, err := s.LinkCard(ctx, task.Key, &branch, &pr, holder); err != nil {
 		t.Fatal(err)
 	}
 	sha := strings.Repeat("ab", 20)

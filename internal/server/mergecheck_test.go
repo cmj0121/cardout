@@ -29,11 +29,13 @@ type mcEnv struct {
 	rd  *fakeReader
 	mc  *MergeChecker
 	ctx context.Context
+
+	held map[string]store.Actor // card key -> worker carrying its pick token
 }
 
 func newMCEnv(t *testing.T, rules string) *mcEnv {
 	t.Helper()
-	e := &mcEnv{at: time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC), rd: newFakeReader(), ctx: context.Background()}
+	e := &mcEnv{at: time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC), rd: newFakeReader(), ctx: context.Background(), held: map[string]store.Actor{}}
 	st := openStoreAt(t, filepath.Join(t.TempDir(), "cardout.db"), store.WithClock(e.now))
 	b := NewBroker(zerolog.Nop())
 	e.st = Notifying(st, b)
@@ -85,23 +87,33 @@ func (e *mcEnv) verifying(t *testing.T, base *string) string {
 	if _, err := e.st.QueueCard(e.ctx, c.Key, "", worker); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.st.PickCard(e.ctx, c.Key, worker); err != nil {
-		t.Fatal(err)
-	}
-	for _, to := range []string{"planning", "processing", "verifying"} {
-		if _, err := e.st.SetStatus(e.ctx, c.Key, to, "to "+to, worker); err != nil {
-			t.Fatal(err)
-		}
-	}
+	e.pickToVerifying(t, c.Key)
 	if err := e.st.SetVerifyBase(e.ctx, c.Key, base); err != nil {
 		t.Fatal(err)
 	}
 	return c.Key
 }
 
+// pickToVerifying picks key as worker and moves it through to verifying.
+func (e *mcEnv) pickToVerifying(t *testing.T, key string) {
+	t.Helper()
+	c, err := e.st.PickCard(e.ctx, key, worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := worker
+	by.Token = c.PickToken
+	e.held[key] = by
+	for _, to := range []string{"planning", "processing", "verifying"} {
+		if _, err := e.st.SetStatus(e.ctx, key, to, "to "+to, by); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func (e *mcEnv) pass(t *testing.T, key string) {
 	t.Helper()
-	if _, err := e.st.PassCard(e.ctx, key, "green", worker); err != nil {
+	if _, err := e.st.PassCard(e.ctx, key, "green", e.held[key]); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -197,14 +209,7 @@ func TestMergeCheckIssueLinkedCard(t *testing.T) {
 	if _, err := e.st.QueueCard(e.ctx, key, "", human); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.st.PickCard(e.ctx, key, worker); err != nil {
-		t.Fatal(err)
-	}
-	for _, to := range []string{"planning", "processing", "verifying"} {
-		if _, err := e.st.SetStatus(e.ctx, key, to, "to "+to, worker); err != nil {
-			t.Fatal(err)
-		}
-	}
+	e.pickToVerifying(t, key)
 	if err := e.st.SetVerifyBase(e.ctx, key, &base); err != nil {
 		t.Fatal(err)
 	}
