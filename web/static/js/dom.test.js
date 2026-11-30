@@ -185,6 +185,26 @@ test("ICON_NAMES lists every icon once", () => {
   assert.ok(Object.isFrozen(ICON_NAMES));
 });
 
+test("the view icons are their own, apart from the action icons", () => {
+  for (const name of ["board", "blocked", "closed"])
+    assert.ok(ICON_NAMES.includes(name), name);
+  assert.ok(!ICON_NAMES.includes("columns"));
+  const pairs = [
+    ["closed", "archive"],
+    ["blocked", "unblock"],
+    ["blocked", "lock"],
+    ["board", "blocked"],
+    ["board", "closed"],
+    ["blocked", "closed"],
+  ];
+  for (const [a, b] of pairs)
+    assert.notDeepEqual(
+      tree(icon(a)).children,
+      tree(icon(b)).children,
+      `${a} vs ${b}`,
+    );
+});
+
 for (const name of ICON_NAMES) {
   test(`icon ${name}: outline by default, unchanged by active: false`, () => {
     const outline = icon(name);
@@ -249,12 +269,12 @@ test("solid icons get their own mask ids", () => {
 
 test("setIcon redraws only the leading icon, solid when active", () => {
   const tip = h("span", { class: "icon-tip" }, "Board");
-  const host = h("a", {}, icon("columns"), tip);
-  setIcon(host, "columns", true);
-  assert.equal(host.children[0].attrs.class, "icon icon-columns icon-solid");
+  const host = h("a", {}, icon("board"), tip);
+  setIcon(host, "board", true);
+  assert.equal(host.children[0].attrs.class, "icon icon-board icon-solid");
   assert.equal(host.children[1], tip);
-  setIcon(host, "columns", false);
-  assert.equal(host.children[0].attrs.class, "icon icon-columns");
+  setIcon(host, "board", false);
+  assert.equal(host.children[0].attrs.class, "icon icon-board");
   assert.equal(host.children.length, 2);
 });
 

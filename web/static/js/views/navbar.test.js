@@ -410,6 +410,33 @@ test("the current view's icon is solid and the others are outline", async () => 
   nav.stop();
 });
 
+test("Board, Blocked and Closed show their own view icons, solid when current", async () => {
+  assert.deepEqual(
+    NAV_VIEWS.map(([view, name]) => [view, name]),
+    [
+      ["board", "board"],
+      ["blocked", "blocked"],
+      ["closed", "closed"],
+      ["settings", "gear"],
+    ],
+  );
+  const { nav, show } = setup();
+  for (const [hash, view] of VIEWS) {
+    await show(hash);
+    const links = walk(nav.el).filter((n) => n.dataset.view);
+    for (const link of links) {
+      const mine = link.dataset.view;
+      const name = NAV_VIEWS.find(([v]) => v === mine)[1];
+      assert.equal(
+        link.children[0].attrs.class,
+        mine === view ? `icon icon-${name} icon-solid` : `icon icon-${name}`,
+        `${hash} ${mine}`,
+      );
+    }
+  }
+  nav.stop();
+});
+
 test("More actions turns solid while it holds the current view", async () => {
   const { nav, show, media } = setup({ repos: [REPOS[0]], phone: true });
   await show("#/board?repo=3F9A1B2C");
