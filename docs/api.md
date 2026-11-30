@@ -19,32 +19,33 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 
 ## Endpoints
 
-| Endpoint                         | Does                                                                           |
-| -------------------------------- | ------------------------------------------------------------------------------ |
-| `GET /repos`                     | Lists repositories.                                                            |
-| `POST /repos`                    | Registers a repository by git URL: `url`, optional `name`, `token`.            |
-| `PATCH /repos/:hash`             | Edits `name` or `token` (`null` removes it), or adds `url` to an old repo.     |
-| `POST /repos/:hash/refresh`      | Reads the repository again: its default branch, rules and merges.              |
-| `GET /repos/:hash/cards`         | Lists the repo's cards in rank order; filter with `?status=`, `?type=`, `?q=`. |
-| `GET /repos/:hash/counts`        | Counts the repo's cards per status.                                            |
-| `GET /repos/:hash/rules`         | Returns the repo's rules in force (defaults if none read).                     |
-| `GET /repos/:hash/events`        | Streams the repo's changes as server-sent events.                              |
-| `POST /repos/:hash/cards`        | Files a card: `type`, `subject`, optional `summary`, `ac`, `parent`, `place`.  |
-| `POST /repos/:hash/merged/close` | Closes every merged card of the repo, humans only: optional `text`.            |
-| `GET /cards/:key`                | Returns one card with its activity log.                                        |
-| `PATCH /cards/:key`              | Edits any of `subject`, `summary`, `type`, `ac`, `parent`, `branch`, `pr`.     |
-| `GET /cards/:key/ancestors`      | Lists the card's parents up the tree.                                          |
-| `GET /cards/:key/tree`           | Returns the card with its nested cards.                                        |
-| `POST /cards/:key/move`          | Reorders the card next to another: one of `before` or `after`.                 |
-| `POST /cards/:key/comments`      | Adds a comment: `text`.                                                        |
-| `POST /cards/:key/close`         | Closes the card: `text`, the reason.                                           |
-| `POST /cards/:key/unblock`       | Moves a `blocked` card back: `to`, a status, and `text`.                       |
-| `POST /cards/:key/queue`         | Queues the card, or every `initial` task and bug under it: optional `text`.    |
-| `POST /cards/:key/unqueue`       | Takes the card, or every unpicked `queued` one under it, back to `initial`.    |
-| `GET /session`                   | Says whether GitHub sign-in is on and who is signed in.                        |
-| `GET /github/repos`              | Lists the signed-in account's GitHub repositories, a page at a time: `?page=`. |
-| `POST /github/import`            | Imports up to 50 of them, linked to the account: `repos`, `owner/name` each.   |
-| `POST /repos/:hash/link-login`   | Links a repo with no token to the signed-in account, once its token reads it.  |
+| Endpoint                          | Does                                                                           |
+| --------------------------------- | ------------------------------------------------------------------------------ |
+| `GET /repos`                      | Lists repositories.                                                            |
+| `POST /repos`                     | Registers a repository by git URL: `url`, optional `name`, `token`.            |
+| `PATCH /repos/:hash`              | Edits `name` or `token` (`null` removes it), or adds `url` to an old repo.     |
+| `POST /repos/:hash/refresh`       | Reads the repository again: its default branch, rules and merges.              |
+| `GET /repos/:hash/cards`          | Lists the repo's cards in rank order; filter with `?status=`, `?type=`, `?q=`. |
+| `GET /repos/:hash/counts`         | Counts the repo's cards per status.                                            |
+| `GET /repos/:hash/rules`          | Returns the repo's rules in force (defaults if none read).                     |
+| `GET /repos/:hash/events`         | Streams the repo's changes as server-sent events.                              |
+| `POST /repos/:hash/cards`         | Files a card: `type`, `subject`, optional `summary`, `ac`, `parent`, `place`.  |
+| `POST /repos/:hash/merged/close`  | Closes every merged card of the repo, humans only: optional `text`.            |
+| `POST /repos/:hash/issues/import` | Files the repo's open GitHub issues as cards, signed-in only (see below).      |
+| `GET /cards/:key`                 | Returns one card with its activity log.                                        |
+| `PATCH /cards/:key`               | Edits any of `subject`, `summary`, `type`, `ac`, `parent`, `branch`, `pr`.     |
+| `GET /cards/:key/ancestors`       | Lists the card's parents up the tree.                                          |
+| `GET /cards/:key/tree`            | Returns the card with its nested cards.                                        |
+| `POST /cards/:key/move`           | Reorders the card next to another: one of `before` or `after`.                 |
+| `POST /cards/:key/comments`       | Adds a comment: `text`.                                                        |
+| `POST /cards/:key/close`          | Closes the card: `text`, the reason.                                           |
+| `POST /cards/:key/unblock`        | Moves a `blocked` card back: `to`, a status, and `text`.                       |
+| `POST /cards/:key/queue`          | Queues the card, or every `initial` task and bug under it: optional `text`.    |
+| `POST /cards/:key/unqueue`        | Takes the card, or every unpicked `queued` one under it, back to `initial`.    |
+| `GET /session`                    | Says whether GitHub sign-in is on and who is signed in.                        |
+| `GET /github/repos`               | Lists the signed-in account's GitHub repositories, a page at a time: `?page=`. |
+| `POST /github/import`             | Imports up to 50 of them, linked to the account: `repos`, `owner/name` each.   |
+| `POST /repos/:hash/link-login`    | Links a repo with no token to the signed-in account, once its token reads it.  |
 
 Paths are under `/api/v1`. `?status=` and `?type=` may repeat. `place` is `top` or `bottom` (the default).
 `"parent": null` in a `PATCH` clears the parent, and `"branch": null` or `"pr": null` clears the branch or pull
@@ -55,6 +56,21 @@ closes it. `merged/close` returns the cards it closed in rank order (`[]` when n
 close comment says they were closed with every merged card from the board. `unblock` accepts any status except
 `merged` and `blocked`. `queue` and `unqueue` return the cards they moved, and answer `forbidden` for a task or bug
 in another status or held by an agent, `invalid` for an epic or story with nothing to move.
+
+## GitHub issues
+
+`POST /repos/:hash/issues/import` files each open issue of a `github.com` repository as an `initial` card, appended
+at the bottom, oldest issue first: the title is the subject, the body the summary (HTML comments, such as the
+hidden notes of issue templates, are dropped) and a `bug` label makes it a `bug`, any other a `task`. Pull requests
+are left out. It needs a signed-in browser session, so an agent or an MCP client cannot import: without GitHub
+sign-in it answers `not_found`, without a session `unauthorized`. It reads with the repository's token, its own or
+the one it borrows from a GitHub sign-in; with neither it answers `conflict`, and when GitHub refuses or cannot be
+reached `unavailable` (502), each with a plain-language `message` and no card filed. It returns
+`{"imported": [cards], "skipped": n}`, where `skipped` counts the issues a card of the repository already links to,
+so importing again files only the new ones.
+
+Every card carries `issue`: `{"number": 12, "url": "https://github.com/owner/repo/issues/12"}` for a card filed from
+an issue, `null` otherwise. MCP's `card_get` returns the same field.
 
 ## Repositories
 

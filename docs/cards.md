@@ -91,6 +91,7 @@ Alongside its fields, every card keeps:
 | Record           | What it shows                                                        |
 | ---------------- | -------------------------------------------------------------------- |
 | **Branch or PR** | Where the work for the card lives while it is being built.           |
+| **GitHub issue** | The issue the card was imported from, when it was.                   |
 | **Activity log** | Every change to the card: who filed it, each status, each note left. |
 
 The holder records the branch and pull request as it works, and a human can set or clear them from the board.
@@ -124,9 +125,14 @@ Cards can be filed in two ways, and both produce the same kind of card:
 | --------------- | ----------------------------------------------------------------------------------------------- |
 | **Web board**   | A human writes the card directly, choosing its type, parent and place in the list.              |
 | **In a prompt** | A human discusses an idea with an agent, and the agent files the card, or a whole tree of them. |
+| **From GitHub** | A signed-in human imports the repository's open GitHub issues from **Repo setup**.              |
 
 When an agent files cards from a prompt, it writes the summary and acceptance criteria for each one, so every card
 is ready to be worked.
+
+An imported issue becomes an `initial` card linked to its issue: the title is its subject, the body its summary,
+and a `bug` label makes it a bug, anything else a task. It has no acceptance criteria yet, so add them before you
+queue it. Importing again skips every issue a card already links to. See [Card API](api.md#github-issues).
 
 ## Priority by ordering
 

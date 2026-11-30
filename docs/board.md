@@ -71,3 +71,8 @@ repository first.
   engines**, which shows the repo's `seo.visibility`, links to `robots.txt`, the sitemaps and, when public,
   `/r/<hash>`, and a copyable
   `seo:` snippet for `.cardout.yaml`. The version is in the account menu.
+- **Import GitHub issues**, in **Repo setup** of a `github.com` repository while GitHub sign-in is on, files the
+  repo's open issues as `initial` cards, read with the repo's token, and says how many it imported and how many it
+  skipped because a card already links to them; signed out, it offers **Sign in to import** instead. When the repo
+  has no token or GitHub refuses, it says why and files nothing (see [Card API](api.md#github-issues)). A card
+  filed from an issue shows **GitHub issue**, `#12` linking to it, in its detail.

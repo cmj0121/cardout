@@ -84,10 +84,11 @@ Acceptance criteria 是 card 在 `verifying` 時檢驗工作成果的依據，�
 
 除了欄位之外，每張 card 還會保存：
 
-| 紀錄          | 顯示內容                                                |
-| ------------- | ------------------------------------------------------- |
-| **分支或 PR** | card 在建置期間，工作成果所在的位置。                   |
-| **活動紀錄**  | card 的每一次變更：誰建立的、每個狀態、每則留下的備註。 |
+| 紀錄             | 顯示內容                                                |
+| ---------------- | ------------------------------------------------------- |
+| **分支或 PR**    | card 在建置期間，工作成果所在的位置。                   |
+| **GitHub issue** | card 從哪個 issue 匯入（若是匯入的）。                  |
+| **活動紀錄**     | card 的每一次變更：誰建立的、每個狀態、每則留下的備註。 |
 
 持有者在工作時記錄分支與 pull request，人類也可以在看板上設定或清除它們。
 
@@ -113,14 +114,19 @@ coordinator 會讓處理這張 card 的 sub-agent 使用該 model；無法使用
 
 ## 建立 card
 
-Card 有兩種建立方式，產生的 card 完全相同：
+Card 有三種建立方式，產生的 card 完全相同：
 
 | 方式             | 運作方式                                                            |
 | ---------------- | ------------------------------------------------------------------- |
 | **網頁看板**     | 人類直接撰寫 card，選擇類型、上層 card 與它在清單中的位置。         |
 | **在 prompt 中** | 人類與 agent 討論一個想法，由 agent 建立 card，甚至一整棵 card 樹。 |
+| **從 GitHub**    | 已登入的人在 **Repo setup** 匯入儲存庫的 open GitHub issue。        |
 
 Agent 從 prompt 建立 card 時，會為每一張寫好 summary 與 acceptance criteria，讓每張 card 都能直接開工。
+
+匯入的 issue 會成為一張連結到它的 `initial` card：標題是 subject，內文是 summary，有 `bug` label 的是 bug，
+其餘是 task。它還沒有 acceptance criteria，排入佇列前請先補上。再匯入一次會跳過已有 card 連結的 issue。
+見 [Card API](api.zh-TW.md#github-issue)。
 
 ## 以排序決定優先順序
 
