@@ -19,16 +19,22 @@ repository first.
   as kanban columns in one row; `merged` folds its cards by default (the header shows "N cards hidden", click to
   unfold). Filter by type, and drag a card to reorder it within its column.
 - The board updates live: when an agent files, picks or moves a card over MCP, it shows up without a reload. The
-  header's badge reads "Live" while the event stream is connected, "Reconnecting…" while it is not, and "Paused"
+  navbar's badge reads "Live" while the event stream is connected, "Reconnecting…" while it is not, and "Paused"
   while the tab is hidden. Each visible board tab keeps one live connection, and browsers allow about six HTTP/1.1
   connections per origin, so with many board windows open at once later requests wait; hidden tabs release theirs.
 - Coming back to a hidden tab shows a short notice of what changed meanwhile ("3 cards moved while you were
   away", with a dismiss button), and the moved cards glide from where you left them; with reduced motion they are
-  outlined instead. New card, the bell, the merge checker and Repo setup are matching icon buttons grouped on
-  the right of the toolbar; the repo switcher and the type, blocked and closed filters stay on the left. At 360px
-  the extra icons fold into More actions. The bell opts in to a browser notification while the tab is hidden: the
-  browser asks for permission only when you click it, and an opted-in tab keeps its live connection while hidden.
-  The bell is greyed out when the browser blocks notifications and absent when it has none.
+  outlined instead.
+- One navbar stays put across the board, Repo setup and the Blocked and Closed views: the brand and repo switcher
+  on the left; then the live badge, the merge checker, the bell, Board, Blocked, Closed, Repo setup and New card as
+  matching icon buttons; then the account menu. Switching views keeps it in place, so the bell and the merge
+  checker's countdown carry on, and switching repos keeps the view you are on. The view on screen is underlined.
+  Each view's own controls sit below it: the board's type filter and Blocked and Closed counters (also drop
+  targets), and the Blocked view's drop rail. At 360px the brand shows only its logo and the earlier icons fold
+  into More actions, keeping Repo setup (or the repository warning) and New card on the row.
+- The bell opts in to a browser notification while the tab is hidden: the browser asks for permission only when
+  you click it, and an opted-in tab keeps its live connection while hidden. The bell is greyed out when the browser
+  blocks notifications and absent when it has none.
 - A tile shows the card's type, key and subject, a pick mark (a card drawn from the deck) while an agent has
   picked it — hover for "picked at … by …" — and a `⋯` action menu.
 - Opening a card shows it in a modal over the board, most important first: type, key and status, the subject, its
@@ -52,10 +58,10 @@ repository first.
   shows why it is blocked, with **Unblock…** to move it back.
 - On a narrow screen the board shows one column at a time, with a status picker.
 - When GitHub refuses a repo's token (`repository unreadable: auth`), the board and **Repo setup** say so under
-  the toolbar: a repo reading with a GitHub sign-in's token offers **Sign in to GitHub again**, which renews the
+  the navbar: a repo reading with a GitHub sign-in's token offers **Sign in to GitHub again**, which renews the
   token, returns to the page and has the server read the repo again at once; a repo with its own token links to
   **Repo setup** to replace it (see [Modes](modes.md#when-github-refuses-the-borrowed-token)).
-- **Repo setup** (the gear in the toolbar's action icons) shows the repo's card counts, its **Source** (URL, default
+- **Repo setup** (the gear in the navbar) shows the repo's card counts, its **Source** (URL, default
   branch, read status with the last error, and its access token, which you can add, replace or remove), its rules
   in force (read-only: change them in `.cardout.yaml` on the default branch) with **Refresh rules**, **Export
   CSV**, which downloads the repo's cards in board order, **Add repository**, a dialog with two tabs: **From

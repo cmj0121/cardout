@@ -3,17 +3,11 @@ import { clear, h, setBusy } from "../dom.js";
 import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../model.js";
 import {
   LABELS,
-  PHONE,
-  boardHash,
   chips,
-  iconAction,
   loadOrShow,
-  mediaQuery,
   pickRepo,
-  repoPicker,
   settingsHash,
   toggleFilter,
-  toolbar,
   typeMark,
 } from "./board.js";
 import { addRepoButton } from "./add-repo.js";
@@ -24,22 +18,6 @@ import { authNotice, readBadge, sourceForm, tokenForm } from "./repo-form.js";
 export const SETUP_STATUSES = [...BOARD_STATUSES, ...SIDE_STATUSES];
 
 export const cardsText = (n) => `${n} card${n === 1 ? "" : "s"}`;
-
-// Repo setup toolbar: the picker stays on the left; returning to the board
-// is an icon on the right, same as every other general action.
-export function setupToolbar({ repos, hash, go, phone = false }) {
-  return toolbar(
-    [repoPicker(repos, hash, (next) => go(settingsHash(next)))],
-    [
-      iconAction("a", {
-        name: "columns",
-        label: "Back to board",
-        href: boardHash({ repo: hash }),
-      }),
-    ],
-    { phone },
-  );
-}
 
 export const exportedText = (n) => `Exported ${cardsText(n)}`;
 
@@ -602,8 +580,6 @@ export function render(
     }
   }
 
-  const phone = mediaQuery(PHONE);
-
   async function draw() {
     const t = ++turn;
     const live = () => t === turn;
@@ -647,7 +623,6 @@ export function render(
 
     clear(root);
     root.append(
-      setupToolbar({ repos, hash, go, phone: phone.matches }),
       h(
         "main",
         { class: "page setup-page" },
@@ -727,10 +702,8 @@ export function render(
 
   draw();
   const unsubscribe = api.subscribe(draw);
-  phone.addEventListener("change", draw);
   return () => {
     turn++;
     unsubscribe();
-    phone.removeEventListener("change", draw);
   };
 }

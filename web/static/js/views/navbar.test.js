@@ -1,0 +1,382 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { parse } from "../router.js";
+import {
+  NAV_VIEWS,
+  createNavbar,
+  currentView,
+  foldActions,
+  viewHash,
+} from "./navbar.js";
+
+// A DOM node with what the navbar touches, parent links included so moving
+// a node keeps one copy of it.
+class Node {
+  constructor(tag) {
+    Object.assign(this, {
+      tag,
+      attrs: {},
+      children: [],
+      listeners: {},
+      dataset: {},
+      className: "",
+      parentNode: null,
+    });
+  }
+  setAttribute(k, v) {
+    this.attrs[k] = String(v);
+  }
+  removeAttribute(k) {
+    delete this.attrs[k];
+  }
+  addEventListener(type, fn) {
+    this.listeners[type] = fn;
+  }
+  append(...nodes) {
+    for (const n of nodes) {
+      if (n instanceof Node) {
+        n.parentNode?.children.splice(n.parentNode.children.indexOf(n), 1);
+        n.parentNode = this;
+      }
+      this.children.push(n);
+    }
+  }
+  replaceChildren(...nodes) {
+    for (const c of this.children) if (c instanceof Node) c.parentNode = null;
+    this.children = [];
+    this.append(...nodes);
+  }
+  replaceWith(node) {
+    const parent = this.parentNode;
+    const at = parent.children.indexOf(this);
+    node.parentNode?.children.splice(node.parentNode.children.indexOf(node), 1);
+    parent.children[at] = node;
+    node.parentNode = parent;
+    this.parentNode = null;
+  }
+  get textContent() {
+    return this.children.map((c) => c.textContent ?? c.text ?? "").join("");
+  }
+  set textContent(text) {
+    this.children = text ? [{ text }] : [];
+  }
+}
+
+globalThis.document = {
+  createElement: (tag) => new Node(tag),
+  createElementNS: (_ns, tag) => new Node(tag),
+  createTextNode: (text) => ({ text }),
+};
+
+const walk = (node, out = []) => {
+  if (node instanceof Node) {
+    out.push(node);
+    node.children.forEach((c) => walk(c, out));
+  }
+  return out;
+};
+const labels = (node) =>
+  walk(node)
+    .filter((n) => n.attrs["aria-label"] && n.attrs.role !== "toolbar")
+    .map((n) => n.attrs["aria-label"]);
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+const REPOS = [
+  {
+    hash: "3F9A1B2C",
+    name: "cmj/cardout",
+    readStatus: "ok",
+    lastCheckAt: "2026-11-30T10:00:00Z",
+    nextCheckAt: "2026-11-30T10:05:00Z",
+  },
+  { hash: "A7C04E91", name: "cmj/wisdom", readStatus: "unreadable" },
+];
+
+function fakeMedia(matches = false) {
+  return {
+    matches,
+    addEventListener(_type, fn) {
+      this.fire = fn;
+    },
+    removeEventListener() {
+      this.fire = null;
+    },
+  };
+}
+
+function notifyWindow() {
+  return {
+    Notification: class {
+      static permission = "default";
+    },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+  };
+}
+
+function setup({ repos = REPOS, phone = false } = {}) {
+  const listeners = new Set();
+  const api = {
+    reads: 0,
+    repos,
+    async listRepos() {
+      this.reads++;
+      return structuredClone(this.repos);
+    },
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    change: () => listeners.forEach((fn) => fn()),
+  };
+  const went = [];
+  const opened = [];
+  const media = fakeMedia(phone);
+  const badge = new Node("span");
+  const nav = createNavbar({
+    api,
+    go: (hash) => went.push(hash),
+    badge,
+    win: notifyWindow(),
+    media,
+    open: (ctx, preset) => opened.push({ ctx, preset }),
+  });
+  const show = async (hash) => {
+    nav.show({ route: parse(hash), ctx: { api } });
+    await settle();
+  };
+  return { api, nav, went, opened, media, badge, show };
+}
+
+const actionsOf = (nav) =>
+  nav.el.children.find((n) => n.attrs.role === "toolbar");
+const current = (nav) =>
+  walk(nav.el)
+    .filter((n) => n.attrs["aria-current"] === "page")
+    .map((n) => n.dataset.view);
+
+const VIEWS = [
+  ["#/board?repo=A7C04E91&type=bug", "board"],
+  ["#/repo/settings?repo=A7C04E91", "settings"],
+  ["#/status/blocked?repo=A7C04E91", "blocked"],
+  ["#/status/closed?repo=A7C04E91", "closed"],
+];
+
+test("currentView and viewHash name the four navbar views", () => {
+  assert.deepEqual(
+    VIEWS.map(([hash]) => currentView(parse(hash))),
+    ["board", "settings", "blocked", "closed"],
+  );
+  const f = { repo: "A7C04E91", type: ["bug"] };
+  assert.deepEqual(
+    NAV_VIEWS.map(([view]) => viewHash(view, f)),
+    [
+      "#/board?repo=A7C04E91&type=bug",
+      "#/status/blocked?repo=A7C04E91&type=bug",
+      "#/status/closed?repo=A7C04E91&type=bug",
+      "#/repo/settings?repo=A7C04E91",
+    ],
+  );
+  assert.equal(viewHash("closed", { repo: null, type: [] }), "#/status/closed");
+});
+
+test("the navbar is the same on the board, Repo setup and the status pages", async () => {
+  const { nav, show, badge } = setup();
+  await show(VIEWS[0][0]);
+  const first = {
+    order: nav.el.children.map((n) => n.className),
+    nodes: walk(nav.el),
+    labels: labels(nav.el),
+  };
+  assert.deepEqual(first.order, [
+    "brand",
+    "repo-picker",
+    "spacer",
+    "",
+    "toolbar-actions navbar-actions",
+    "menu",
+  ]);
+  assert.equal(nav.el.children[3], badge);
+  assert.deepEqual(first.labels, [
+    "Merge checker",
+    "Notify me of changes while this tab is hidden",
+    "Board",
+    "Blocked",
+    "Closed",
+    "Repo setup",
+    "Repository unreadable",
+    "New card",
+  ]);
+
+  for (const [hash, view] of VIEWS) {
+    await show(hash);
+    assert.deepEqual(current(nav), [view], hash);
+    const nodes = walk(nav.el);
+    assert.equal(nodes.length, first.nodes.length, hash);
+    nodes.forEach((n, i) => assert.equal(n, first.nodes[i], `${hash} #${i}`));
+    assert.deepEqual(labels(nav.el), first.labels, hash);
+  }
+  nav.stop();
+});
+
+test("switching views keeps the checker and bell and does not reread repos", async () => {
+  const { nav, show, api } = setup();
+  await show("#/board?repo=3F9A1B2C");
+  const checker = walk(nav.el).find((n) => /check-badge/.test(n.className));
+  const bell = walk(nav.el).find((n) => /notify-toggle/.test(n.className));
+  assert.equal(api.reads, 1);
+  await show("#/repo/settings?repo=3F9A1B2C");
+  await show("#/status/blocked?repo=3F9A1B2C");
+  assert.equal(api.reads, 1);
+  assert.equal(
+    walk(nav.el).find((n) => /check-badge/.test(n.className)),
+    checker,
+  );
+  assert.equal(
+    walk(nav.el).find((n) => /notify-toggle/.test(n.className)),
+    bell,
+  );
+
+  api.change();
+  await settle();
+  assert.equal(api.reads, 2);
+  assert.equal(
+    walk(nav.el).find((n) => /check-badge/.test(n.className)),
+    checker,
+    "an unchanged repo keeps its checker",
+  );
+  api.repos = [{ ...REPOS[0], readStatus: "unreadable" }, REPOS[1]];
+  api.change();
+  await settle();
+  assert.notEqual(
+    walk(nav.el).find((n) => /check-badge/.test(n.className)),
+    checker,
+  );
+  assert.ok(labels(nav.el).includes("Repository unreadable"));
+  nav.stop();
+});
+
+test("links carry the repo and type filter; picking a repo stays in the view", async () => {
+  const { nav, show, went } = setup();
+  await show("#/board?repo=3F9A1B2C&type=bug");
+  const hrefs = Object.fromEntries(
+    walk(nav.el)
+      .filter((n) => n.dataset.view)
+      .map((n) => [n.dataset.view, n.attrs.href]),
+  );
+  assert.deepEqual(hrefs, {
+    board: "#/board?repo=3F9A1B2C&type=bug",
+    blocked: "#/status/blocked?repo=3F9A1B2C&type=bug",
+    closed: "#/status/closed?repo=3F9A1B2C&type=bug",
+    settings: "#/repo/settings?repo=3F9A1B2C",
+  });
+  const select = walk(nav.el).find((n) => n.tag === "select");
+  assert.deepEqual(
+    select.children.map((o) => [o.attrs.value, o.selected]),
+    [
+      ["3F9A1B2C", true],
+      ["A7C04E91", false],
+    ],
+  );
+  const pick = (hash) => select.listeners.change({ target: { value: hash } });
+  pick("A7C04E91");
+  await show("#/repo/settings?repo=3F9A1B2C");
+  pick("A7C04E91");
+  await show("#/status/closed?repo=3F9A1B2C");
+  pick("A7C04E91");
+  assert.deepEqual(went, [
+    "#/board?repo=A7C04E91&type=bug",
+    "#/repo/settings?repo=A7C04E91",
+    "#/status/closed?repo=A7C04E91",
+  ]);
+  nav.stop();
+});
+
+test("at 360px the earlier actions fold into More actions, keeping the last two", async () => {
+  const { nav, show, media } = setup({ repos: [REPOS[0]], phone: true });
+  await show("#/repo/settings?repo=3F9A1B2C");
+  const actions = actionsOf(nav);
+  const [more, ...row] = actions.children;
+  assert.equal(more.className, "toolbar-more");
+  assert.equal(more.children[0].attrs["aria-label"], "More actions");
+  assert.deepEqual(labels(more.children[1]), [
+    "Merge checker",
+    "Notify me of changes while this tab is hidden",
+    "Board",
+    "Blocked",
+    "Closed",
+  ]);
+  assert.deepEqual(
+    row.map((n) => n.attrs["aria-label"]),
+    ["Repo setup", "New card"],
+  );
+  assert.equal(
+    row[0].attrs["aria-current"],
+    "page",
+    "Repo setup stays marked on the row",
+  );
+
+  const kept = walk(actions);
+  media.matches = false;
+  media.fire();
+  assert.equal(
+    actions.children.some((n) => n.tag === "details"),
+    false,
+  );
+  assert.equal(actions.children.length, 7);
+  for (const n of actions.children) assert.ok(kept.includes(n));
+  nav.stop();
+});
+
+test("New card works on every view and only moves to the board from it", async () => {
+  const { nav, show, opened, went } = setup();
+  await show("#/repo/settings?repo=A7C04E91");
+  const neu = walk(nav.el).find((n) => n.attrs["aria-label"] === "New card");
+  assert.equal(neu.attrs["aria-disabled"], undefined);
+  neu.listeners.click();
+  assert.deepEqual(opened[0].preset, { repo: "A7C04E91" });
+  opened[0].ctx.onCreated({ repo: "3F9A1B2C", type: "task" });
+  assert.deepEqual(went, []);
+
+  await show("#/board?repo=A7C04E91&type=bug");
+  neu.listeners.click();
+  opened[1].ctx.onCreated({ repo: "A7C04E91", type: "task" });
+  assert.deepEqual(went, ["#/board?repo=A7C04E91"]);
+  nav.stop();
+});
+
+test("with no repository the picker hides and New card is disabled", async () => {
+  const { nav, show, opened } = setup({ repos: [] });
+  await show("#/board");
+  const picker = nav.el.children.find((n) => n.className === "repo-picker");
+  assert.equal(picker.hidden, true);
+  const neu = walk(nav.el).find((n) => n.attrs["aria-label"] === "New card");
+  assert.equal(neu.attrs["aria-disabled"], "true");
+  neu.listeners.click();
+  assert.equal(opened.length, 0);
+  assert.equal(
+    walk(nav.el).some((n) => /check-badge/.test(n.className)),
+    false,
+  );
+  nav.stop();
+});
+
+test("setMenu swaps the account menu in place", () => {
+  const { nav } = setup();
+  const menu = new Node("details");
+  menu.className = "menu";
+  nav.setMenu(menu);
+  assert.equal(nav.el.children.at(-1), menu);
+  nav.setMenu(menu);
+  assert.equal(nav.el.children.filter((n) => n === menu).length, 1);
+  nav.stop();
+});
+
+test("foldActions folds only when a phone row would hold more than three", () => {
+  assert.deepEqual(foldActions([1, 2, 3], true), [[], [1, 2, 3]]);
+  assert.deepEqual(foldActions([1, 2, 3, 4], false), [[], [1, 2, 3, 4]]);
+  assert.deepEqual(foldActions([1, 2, 3, 4], true), [
+    [1, 2],
+    [3, 4],
+  ]);
+});

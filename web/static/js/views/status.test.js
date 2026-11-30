@@ -6,7 +6,7 @@ import {
   blockReason,
   relativeTime,
   render,
-  statusToolbar,
+  statusBar,
   unblockHash,
 } from "./status.js";
 
@@ -86,7 +86,7 @@ test("render sends an empty server to the board", async () => {
   stop();
 });
 
-test("status toolbar keeps the picker and filters on the left and Board on the right", () => {
+test("status bar keeps the off-board links and drop rail; the navbar has the rest", () => {
   class Node {
     constructor(tag) {
       Object.assign(this, { tag, attrs: {}, children: [], dataset: {} });
@@ -112,36 +112,29 @@ test("status toolbar keeps the picker and filters on the left and Board on the r
     createElementNS: (_ns, tag) => new Node(tag),
     createTextNode: (text) => ({ text }),
   };
-  const repos = [{ hash: "AB12CD34", name: "me/demo" }];
   const filter = { repo: "AB12CD34", type: [] };
-  const bar = statusToolbar({
-    repos,
+  const bar = statusBar({
     filter,
     status: "blocked",
     side: [{ status: "blocked" }, { status: "closed" }, { status: "closed" }],
-    go() {},
-    phone: true,
   });
-  const [lead, actions] = bar.children;
+  assert.equal(bar.className, "toolbar subbar");
+  const [lead] = bar.children;
+  assert.equal(bar.children.length, 1);
   assert.equal(lead.className, "toolbar-lead");
-  assert.equal(actions.className, "toolbar-actions");
-  assert.ok(walk(lead).some((n) => n.className === "repo-picker"));
   assert.ok(walk(lead).some((n) => n.className === "side-links"));
   assert.ok(walk(lead).some((n) => n.className === "drop-rail"));
+  const current = walk(lead).find((n) => n.attrs["aria-current"] === "page");
+  assert.equal(current.dataset.status, "blocked");
   assert.equal(
-    walk(lead).some((n) => n.attrs["aria-label"] === "Board"),
+    walk(bar).some((n) => /repo-picker|icon-button/.test(n.className)),
     false,
   );
-  const back = walk(actions).find((n) => n.attrs["aria-label"] === "Board");
-  assert.equal(back.tag, "a");
-  assert.equal(back.attrs.href, "#/board?repo=AB12CD34");
-  assert.match(back.className, /icon-button/);
-  assert.equal(back.children[0].attrs.class, "icon icon-columns");
+  const closed = statusBar({ filter, status: "closed", side: [] });
   assert.equal(
-    back.children.find((c) => c.attrs.role === "tooltip").children[0].text,
-    "Board",
+    walk(closed).some((n) => n.className === "drop-rail"),
+    false,
   );
-  assert.equal(walk(bar).filter((n) => n.tag === "details").length, 0);
 });
 
 test("unblockHash opens the card modal on the unblock form", () => {

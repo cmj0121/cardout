@@ -3,21 +3,15 @@ import { enableDrag } from "../dnd.js";
 import { SIDE_STATUSES } from "../model.js";
 import {
   LABELS,
-  PHONE,
-  boardHash,
   carry,
   cardFace,
   enableDrops,
   heldRedraw,
-  iconAction,
   loadOrShow,
-  mediaQuery,
   parseBoardQuery,
-  repoPicker,
   sideCounts,
-  sideHash,
   sideLinks,
-  toolbar,
+  subbar,
   typeMark,
 } from "./board.js";
 
@@ -126,39 +120,17 @@ export function dropRail() {
   );
 }
 
-// Status toolbar: the repo and which off-board list, on the left; back to the
-// board as an icon on the right. The drop rail stays with the filters — it is
-// where a dragged card goes, not a general action.
-export function statusToolbar({
-  repos,
-  filter,
-  status,
-  side,
-  go,
-  phone = false,
-}) {
-  return toolbar(
-    [
-      repoPicker(repos, filter.repo, (repo) =>
-        go(sideHash(status, { ...filter, repo })),
-      ),
-      sideLinks(sideCounts(side), filter, status),
-      status === "blocked" && dropRail(),
-    ],
-    [
-      iconAction("a", {
-        name: "columns",
-        label: "Board",
-        href: boardHash(filter),
-      }),
-    ],
-    { phone },
+// The status page's own controls: which off-board list, and the drop rail
+// where a dragged card goes. The repo and general actions live in the navbar.
+export function statusBar({ filter, status, side }) {
+  return subbar(
+    sideLinks(sideCounts(side), filter, status),
+    status === "blocked" && dropRail(),
   );
 }
 
 export function render(root, { api, route, go, toast }) {
   const status = route.params.status;
-  const phone = mediaQuery(PHONE);
   let turn = 0;
   let detach = [];
   const unhook = () => {
@@ -196,14 +168,7 @@ export function render(root, { api, route, go, toast }) {
     unhook();
     clear(root);
     root.append(
-      statusToolbar({
-        repos,
-        filter: f,
-        status,
-        side,
-        go,
-        phone: phone.matches,
-      }),
+      statusBar({ filter: f, status, side }),
       h(
         "main",
         { class: `page status-page status-page-${status}` },
@@ -230,11 +195,9 @@ export function render(root, { api, route, go, toast }) {
   // A live change waits for a drag in progress, so its row stays put.
   const held = heldRedraw(() => draw());
   const unsubscribe = api.subscribe(held.onChange);
-  phone.addEventListener("change", draw);
   return () => {
     turn++;
     unsubscribe();
-    phone.removeEventListener("change", draw);
     held.stop();
     unhook();
   };
