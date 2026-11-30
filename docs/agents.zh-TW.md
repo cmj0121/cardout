@@ -185,6 +185,18 @@ Card 可以指定由哪一類 agent 處理，以及使用哪個 model（見 [Car
 最多 `agents.parallel` 個 sub-agent 同時工作，預設 3 個（見[儲存庫規則](repo-rules.zh-TW.md)）。
 你可以要求用得更少，例如「用 2 個 agent」，但不能更多；1 表示一次處理一張 card。
 
+只有尚未通過驗證的 sub-agent 佔用名額。Sub-agent 通過驗證、推送分支並開好 pull request 後，會告訴 coordinator
+`<key> landing: <PR>`：這張 card 進入 `landing`，它的 sub-agent 不再計入 `agents.parallel`，coordinator 立刻開始下一張
+card，那個 sub-agent 則繼續等 CI 並合併。同一時間最多 `agents.parallel` 個 sub-agent 處於 `landing`；超過時，
+landing 中的 sub-agent 仍佔著名額。`landing` 的 card 不會被重新開始，最終結果照下文處理；它仍計入「連續兩次失敗」
+以及 `auto` 執行的 20 張 card 或 3 小時上限。
+
+Card 在 `landing` 時，coordinator 會自己追蹤它的 pull request（`gh pr view`），即使 sub-agent 停住或結束，card 也能繼續前進。
+Pull request 合併後，coordinator 呼叫 `repo_sync`，讓伺服器立刻執行 merge check；coordinator 從不自己把 card 標為
+`merged`。Checks 失敗、pull request 未合併就關閉，或衝突未解決時，card 回到 `processing`：landing sub-agent
+仍在執行時由它自己記錄驗證失敗；它結束後，coordinator 在 card 的分支上啟動新的 sub-agent 修正並落地，
+每次執行只做一次，而這個 sub-agent 會重新佔用名額。
+
 | 項目           | 方式                                                                                            |
 | -------------- | ----------------------------------------------------------------------------------------------- |
 | **Worktree**   | Coordinator 為每張 card 在它的分支上建立一個 git worktree；sub-agent 只在其中工作。             |
