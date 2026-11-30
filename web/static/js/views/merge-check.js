@@ -80,7 +80,7 @@ export function mergeCheckBadge(
   const el = h(
     "span",
     {
-      class: "check-badge",
+      class: "icon-button check-badge",
       tabindex: "0",
       role: "img",
       "aria-label": "Merge checker",
@@ -97,7 +97,7 @@ export function mergeCheckBadge(
   };
   const paint = () => {
     const t = checkTip(repo, now());
-    el.className = `check-badge check-${t.state}`;
+    el.className = `icon-button check-badge check-${t.state}`;
     lines.forEach((line, i) => {
       line.textContent = t.lines[i] ?? "";
       line.hidden = i >= t.lines.length;

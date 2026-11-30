@@ -24,9 +24,11 @@ repository first.
   connections per origin, so with many board windows open at once later requests wait; hidden tabs release theirs.
 - Coming back to a hidden tab shows a short notice of what changed meanwhile ("3 cards moved while you were
   away", with a dismiss button), and the moved cards glide from where you left them; with reduced motion they are
-  outlined instead. The bell in the toolbar opts in to a browser notification while the tab is hidden: the browser
-  asks for permission only when you click it, and an opted-in tab keeps its live connection while hidden. The bell
-  is greyed out when the browser blocks notifications and absent when it has none.
+  outlined instead. New card, the bell, the merge checker and Repo setup are matching icon buttons grouped on
+  the right of the toolbar; the repo switcher and the type, blocked and closed filters stay on the left. At 360px
+  the extra icons fold into More actions. The bell opts in to a browser notification while the tab is hidden: the
+  browser asks for permission only when you click it, and an opted-in tab keeps its live connection while hidden.
+  The bell is greyed out when the browser blocks notifications and absent when it has none.
 - A tile shows the card's type, key and subject, a pick mark (a card drawn from the deck) while an agent has
   picked it — hover for "picked at … by …" — and a `⋯` action menu.
 - Opening a card shows its details, branch, pull request, activity and nested cards in a modal over the board.
@@ -45,7 +47,7 @@ repository first.
 - `blocked` and `closed` are separate views with counters. The blocked view is a work queue for humans: each card
   shows why it is blocked, with **Unblock…** to move it back.
 - On a narrow screen the board shows one column at a time, with a status picker.
-- **Repo setup** (the gear next to the repo switcher) shows the repo's card counts, its **Source** (URL, default
+- **Repo setup** (the gear in the toolbar's action icons) shows the repo's card counts, its **Source** (URL, default
   branch, read status with the last error, and its access token, which you can add, replace or remove), its rules
   in force (read-only: change them in `.cardout.yaml` on the default branch) with **Refresh rules**, **Export
   CSV**, which downloads the repo's cards in board order, **Add repository**, a dialog with two tabs: **From

@@ -473,6 +473,8 @@ h1 {
 }
 
 .toolbar {
+  position: relative;
+  z-index: 3;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -503,6 +505,35 @@ body:has(.load-error) {
   --frame: 32rem;
 }
 
+/* Choosing what to look at wraps; the action stamps stay one row, on the right. */
+.toolbar-lead {
+  display: flex;
+  flex: 1 1 16rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  min-width: 0;
+}
+
+.toolbar-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.25rem;
+  margin-left: auto;
+}
+
+@media (max-width: 22.5rem) {
+  .toolbar {
+    padding-inline: 0.7rem;
+  }
+
+  .toolbar-lead {
+    flex-basis: 100%;
+  }
+}
+
 .repo-picker select {
   font: inherit;
   padding: 0.35rem 0.5rem;
@@ -513,31 +544,38 @@ body:has(.load-error) {
   box-shadow: var(--tile-shadow);
 }
 
-.repo-switch {
-  position: relative;
-  z-index: 3;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-}
-
-/* The merge-checker icon; its tip hangs from the repo switch's left edge so it fits a phone. */
+/* One stamp size for every toolbar action, including the merge checker. */
+.icon-button,
 .check-badge {
+  position: relative;
   display: inline-grid;
   place-items: center;
   width: 2.25rem;
   height: 2.25rem;
+  padding: 0;
+  border: 0;
   border-radius: 0.4rem;
+  background: transparent;
   color: var(--muted);
-  cursor: help;
+  font: inherit;
+  line-height: 1;
+  text-decoration: none;
+  cursor: pointer;
 }
 
+.icon-button:hover,
+.icon-button:focus-visible,
 .check-badge:hover,
 .check-badge:focus-visible {
   background: var(--card);
   color: var(--ink);
 }
 
+.check-badge {
+  cursor: help;
+}
+
+.icon-button .icon,
 .check-badge .icon {
   width: 1.125rem;
   height: 1.125rem;
@@ -547,10 +585,18 @@ body:has(.load-error) {
   color: var(--landed);
 }
 
+.icon-button-alarm,
+.icon-button-alarm:hover,
+.icon-button-alarm:focus-visible {
+  color: var(--alarm);
+}
+
+.icon-tip,
 .check-tip {
   position: absolute;
   top: calc(100% + 0.35rem);
-  left: 0;
+  right: 0;
+  z-index: 4;
   width: max-content;
   max-width: min(17rem, calc(100vw - 2.3rem));
   padding: 0.35rem 0.6rem;
@@ -558,8 +604,11 @@ body:has(.load-error) {
   background: var(--ink);
   color: var(--bg);
   font-size: 0.75rem;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
+  text-align: left;
+  white-space: normal;
   pointer-events: none;
   opacity: 0;
   visibility: hidden;
@@ -576,6 +625,8 @@ body:has(.load-error) {
   display: none;
 }
 
+.icon-button:hover .icon-tip,
+.icon-button:focus-visible .icon-tip,
 .check-badge:hover .check-tip,
 .check-badge:focus-visible .check-tip {
   opacity: 1;
@@ -583,23 +634,79 @@ body:has(.load-error) {
   transition-delay: 0s;
 }
 
-.icon-button {
-  display: inline-grid;
-  place-items: center;
-  width: 2.25rem;
-  height: 2.25rem;
-  border-radius: 0.4rem;
-  color: var(--muted);
+@media (prefers-reduced-motion: reduce) {
+  .icon-tip,
+  .check-tip {
+    transition: none;
+  }
 }
 
-.icon-button:hover {
+/* Phone overflow: the same icon buttons, with their names written out. */
+.toolbar-more {
+  position: relative;
+  display: flex;
+}
+
+.toolbar-more > summary {
+  list-style: none;
+}
+
+.toolbar-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.toolbar-more[open] > summary .icon-tip {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.toolbar-more-items {
+  position: absolute;
+  top: calc(100% + 0.35rem);
+  right: 0;
+  z-index: 5;
+  display: none;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 12rem;
+  max-width: calc(100vw - 1.4rem);
+  padding: 0.35rem;
+  border: 1px solid var(--edge);
+  border-radius: 0.5rem;
   background: var(--card);
+  box-shadow: var(--tile-shadow);
+}
+
+.toolbar-more[open] .toolbar-more-items {
+  display: flex;
+}
+
+.toolbar-more-items .icon-button,
+.toolbar-more-items .check-badge {
+  width: auto;
+  height: auto;
+  min-height: 2.25rem;
+  grid-auto-flow: column;
+  justify-content: start;
+  gap: 0.5rem;
+  padding: 0.2rem 0.65rem;
   color: var(--ink);
 }
 
-.icon-button .icon {
-  width: 1.125rem;
-  height: 1.125rem;
+.toolbar-more-items .icon-button-alarm {
+  color: var(--alarm);
+}
+
+.toolbar-more-items .icon-tip,
+.toolbar-more-items .check-tip {
+  position: static;
+  opacity: 1;
+  visibility: visible;
+  max-width: none;
+  padding: 0;
+  background: none;
+  color: inherit;
+  white-space: normal;
 }
 
 .chips {
@@ -1532,8 +1639,10 @@ body:has(.board) #app,
   color: var(--card-back);
 }
 
-.notify-toggle:disabled {
-  opacity: 0.5;
+.notify-toggle[aria-disabled="true"],
+.notify-toggle[aria-disabled="true"]:hover {
+  background: transparent;
+  color: var(--quiet);
   cursor: not-allowed;
 }
 
