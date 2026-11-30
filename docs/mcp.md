@@ -91,7 +91,9 @@ and the server returns `source: "agent"`. A missing file applies the default rul
 
 `rules` carries every rule in force, `language` among them: the language tag agents write card text and comments
 in (`agents.language`, such as `zh-TW`), or `""` when the repository sets none. See
-[Repository rules](repo-rules.md#card-language).
+[Repository rules](repo-rules.md#card-language). `skills` lists the skills every sub-agent invokes, in order, to
+work a card (`agents.skills`, such as `["wisdom:code", "wisdom:review"]`), or `[]` when the repository sets none.
+See [Repository rules](repo-rules.md#required-skills).
 
 `repo_rules` returns the rules in force with one more field, `repo`: the repository as the board stored it. It does
 not read the repository, so an agent can check which repository a hash belongs to (its `url`) before it syncs.

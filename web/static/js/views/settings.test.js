@@ -336,6 +336,7 @@ const synced = {
   handleTimeMinutes: 90,
   parallel: 4,
   language: "zh-TW",
+  skills: ["wisdom:code", "wisdom:review"],
   mergeIntervalMinutes: 15,
   mergeLimit: 7,
   visibility: "public",
@@ -354,6 +355,7 @@ test("rulesRows covers every rule with its .cardout.yaml key", () => {
       "handle_time",
       "agents.parallel",
       "agents.language",
+      "agents.skills",
       "merge_check.interval",
       "merge_check.limit",
       "seo.visibility",
@@ -369,6 +371,7 @@ test("rulesRows covers every rule with its .cardout.yaml key", () => {
     "1 hour 30 minutes",
     "4",
     "zh-TW",
+    "wisdom:codewisdom:review",
     "15 minutes",
     "7",
     "Public",
@@ -389,6 +392,25 @@ test("rulesRows covers every rule with its .cardout.yaml key", () => {
     text(rulesRows({ ...DEFAULT_RULES, language: undefined }, "X")[7]),
     "Not set, each agent's own",
   );
+  const skills = rulesRows(synced, "AB12CD34")[8].value;
+  assert.equal(skills.tag, "ol");
+  assert.equal(skills.className, "rules-verify rules-skills");
+  assert.deepEqual(
+    skills.children.map((li) => [li.tag, li.children[0].tag, li.textContent]),
+    [
+      ["li", "code", "wisdom:code"],
+      ["li", "code", "wisdom:review"],
+    ],
+  );
+  for (const rules of [
+    DEFAULT_RULES,
+    { ...DEFAULT_RULES, skills: undefined },
+  ]) {
+    const none = rulesRows(rules, "X")[8].value;
+    assert.equal(none.tag, "span");
+    assert.equal(none.className, "rules-none");
+    assert.equal(none.textContent, "None, each agent's own");
+  }
 });
 
 test("rulesSection shows the rules read-only, verify as a code list, and where they come from", () => {
@@ -408,6 +430,8 @@ test("rulesSection shows the rules read-only, verify as a code list, and where t
     [
       ["code", "make test"],
       ["code", "go vet ./..."],
+      ["code", "wisdom:code"],
+      ["code", "wisdom:review"],
     ],
   );
   assert.ok(
@@ -416,6 +440,10 @@ test("rulesSection shows the rules read-only, verify as a code list, and where t
   assert.match(
     rulesSection(DEFAULT_RULES, "X").textContent,
     /None, acceptance criteria only/,
+  );
+  assert.match(
+    rulesSection(DEFAULT_RULES, "X").textContent,
+    /None, each agent's own/,
   );
   assert.match(
     rulesSection(null, "X").textContent,

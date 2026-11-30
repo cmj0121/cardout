@@ -51,9 +51,11 @@ A missing file is fine: the server applies the default rules. Use `rules` for th
 | `parallel`             | Most sub-agents working cards at once; a run may use fewer.      |
 | `autoMerge`            | Default false; true: after a pass the agent merges the PR.       |
 | `language`             | Empty: unset; a tag such as `zh-TW`: the language of card text.  |
+| `skills`               | Empty: none; else skills every sub-agent invokes, in order.      |
 
 With `language` set, every agent writes card subjects, summaries, acceptance criteria and comments in it, and
-keeps code, identifiers, keys and the commit trailer unchanged.
+keeps code, identifiers, keys and the commit trailer unchanged. With `skills` set, every sub-agent invokes each
+listed skill, in order, while it works its card, and blocks the card when one is missing.
 
 An `invalid` error names the bad field: report it to the user and do not work cards until the file on the default
 branch is fixed. `mcp__cardout__repo_rules` (`repo`) reads the rules in force and the stored repository without
@@ -85,6 +87,7 @@ agents:
   parallel: 3 # default 3; 1..8 — sub-agents working cards at the same time
   auto_merge: false # default false, a passed pull request waits for review; true: the agent merges it
   language: zh-TW # default none; a language tag — agents write card text and comments in it
+  skills: [wisdom:code, wisdom:review] # default none; up to 20 skill names of [A-Za-z0-9_:/-], invoked in order
 ```
 
 For a new file write `version` and `repo.name`, plus any rule the user asked for; leave the rest to the

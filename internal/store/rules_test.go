@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -40,6 +41,7 @@ agents:
   parallel: 8
   auto_merge: true
   language: zh-tw
+  skills: [wisdom:code, wisdom:review, plugin/skill_x-1]
 `
 	hash, name, r, err := ParseRules([]byte(text))
 	if err != nil {
@@ -48,7 +50,7 @@ agents:
 	want := Rules{
 		DefaultBranch: "trunk", Trailer: "Card-Out", Verify: []string{"make test", "go vet ./..."},
 		MaxRetries: 5, OnMissingAC: false, HandleTime: 120, MergeInterval: 1, MergeLimit: 100, Visibility: "public", Parallel: 8, AutoMerge: true,
-		Language: "zh-TW",
+		Language: "zh-TW", Skills: []string{"wisdom:code", "wisdom:review", "plugin/skill_x-1"},
 	}
 	if hash != "3F9A1B2C" || name != "cardout" || !reflect.DeepEqual(r, want) {
 		t.Fatalf("hash = %s, name = %q, rules = %+v", hash, name, r)
@@ -67,6 +69,8 @@ func TestParseRulesBounds(t *testing.T) {
 		"seo:\n  visibility: public", "seo:\n  visibility: private", "seo: {}",
 		"agents:\n  parallel: 1", "agents:\n  parallel: 8", "agents: {}",
 		"agents:\n  language: en", "agents:\n  language: zh-TW", "agents:\n  language: zh-Hant-TW", "agents:\n  language: ja",
+		"agents:\n  skills: []", "agents:\n  skills:\n    - wisdom:code\n    - code-review", "agents:\n  skills: [a/b:c_d-e]",
+		"agents:\n  skills: " + skillList(20), "agents:\n  skills: [" + strings.Repeat("s", 100) + "]",
 	}
 	for _, extra := range ok {
 		text := base + extra + "\n"
@@ -93,6 +97,11 @@ func TestParseRulesBounds(t *testing.T) {
 		"agents:\n  language: \"\"", "agents:\n  language: zh_TW", "agents:\n  language: Chinese", "agents:\n  language: english",
 		"agents:\n  language: und", "agents:\n  language: e", "agents:\n  language: \"zh TW\"", "agents:\n  language: 42",
 		"agents:\n  language: zh-TW-" + strings.Repeat("a", 30), "agents:\n  language: [en]",
+		"agents:\n  skills: wisdom:code", "agents:\n  skills: {wisdom: code}", "agents:\n  skills: [[a]]",
+		"agents:\n  skills: [\"\"]", "agents:\n  skills: [~]", "agents:\n  skills: [\"wisdom code\"]",
+		"agents:\n  skills: [\"wisdom.code\"]", "agents:\n  skills: [\"skill;rm\"]", "agents:\n  skills: [\"技能\"]",
+		"agents:\n  skills: [" + strings.Repeat("s", 101) + "]", "agents:\n  skills: " + skillList(21),
+		"agents:\n  skills: [wisdom:code, wisdom:code]",
 		"verify:\n" + strings.Repeat("  - x\n", 21), "verify:\n  - " + strings.Repeat("v", 1001), "verify:\n  - \" \"",
 	}
 	for _, extra := range bad {
@@ -185,5 +194,39 @@ func TestParseRulesLanguage(t *testing.T) {
 	_, _, _, err := ParseRules([]byte(base + "agents:\n  language: klingon\n"))
 	if err == nil || !strings.Contains(err.Error(), "agents.language must be a language tag") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// skillList is a YAML flow list of n distinct skill names.
+func skillList(n int) string {
+	names := make([]string, n)
+	for i := range names {
+		names[i] = fmt.Sprintf("s%d", i)
+	}
+	return "[" + strings.Join(names, ", ") + "]"
+}
+
+func TestParseRulesSkills(t *testing.T) {
+	base := "version: 1\n"
+	for extra, want := range map[string][]string{
+		"": {}, "agents: {}\n": {}, "agents:\n  skills: []\n": {}, "agents:\n  skills:\n": {},
+		"agents:\n  skills: [wisdom:code, wisdom:review]\n":            {"wisdom:code", "wisdom:review"},
+		"agents:\n  skills:\n    - wisdom:commit\n    - wisdom:code\n": {"wisdom:commit", "wisdom:code"},
+	} {
+		_, _, r, err := ParseRules([]byte(base + extra))
+		if err != nil || r.Skills == nil || !reflect.DeepEqual(r.Skills, want) {
+			t.Errorf("%q: skills = %#v, %v; want %v", extra, r.Skills, err, want)
+		}
+	}
+	for extra, msg := range map[string]string{
+		"agents:\n  skills: [\"wisdom code\"]\n":     "agents.skills must list skill names",
+		"agents:\n  skills: " + skillList(21) + "\n": "agents.skills has 21 items, the limit is 20",
+		"agents:\n  skills: [a, a]\n":                "agents.skills lists a twice",
+		"agents:\n  skills: wisdom:code\n":           "bad rules",
+	} {
+		_, _, _, err := ParseRules([]byte(base + extra))
+		if err == nil || !strings.Contains(err.Error(), msg) {
+			t.Errorf("%q: err = %v, want %q", extra, err, msg)
+		}
 	}
 }

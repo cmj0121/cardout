@@ -2,6 +2,7 @@ package store
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -24,6 +25,7 @@ type Rules struct {
 	Parallel      int      `json:"parallel"`   // sub-agents working cards at the same time, 1..8
 	AutoMerge     bool     `json:"autoMerge"`  // the agent merges a passed card's pull request itself
 	Language      string   `json:"language"`   // BCP 47 tag agents write card text in; "" leaves it to them
+	Skills        []string `json:"skills"`     // skills every agent invokes, in order, to work a card; never nil
 }
 
 // MaxRulesText is the largest .cardout.yaml accepted, in bytes.
@@ -42,6 +44,7 @@ func DefaultRules() Rules {
 		Visibility:    "private",
 		Parallel:      3,
 		AutoMerge:     false,
+		Skills:        []string{},
 	}
 }
 
@@ -69,9 +72,10 @@ type rulesFile struct {
 		Visibility *string `yaml:"visibility"`
 	} `yaml:"seo"`
 	Agents *struct {
-		Parallel  *int    `yaml:"parallel"`
-		AutoMerge *bool   `yaml:"auto_merge"`
-		Language  *string `yaml:"language"`
+		Parallel  *int      `yaml:"parallel"`
+		AutoMerge *bool     `yaml:"auto_merge"`
+		Language  *string   `yaml:"language"`
+		Skills    *[]string `yaml:"skills"`
 	} `yaml:"agents"`
 }
 
@@ -90,6 +94,30 @@ func parseLanguage(text string) (string, error) {
 		return "", fail(Invalid, "agents.language must be a language tag such as en or zh-TW")
 	}
 	return tag.String(), nil
+}
+
+// skillPattern is the shape of a skill name such as wisdom:code or plugin/skill.
+var skillPattern = regexp.MustCompile(`^[A-Za-z0-9_:/-]{1,100}$`)
+
+// MaxSkills is the most skills agents.skills may list.
+const MaxSkills = 20
+
+// parseSkills checks the agents.skills names, keeping their order.
+func parseSkills(names []string) ([]string, error) {
+	if len(names) > MaxSkills {
+		return nil, fail(Invalid, "agents.skills has %d items, the limit is %d", len(names), MaxSkills)
+	}
+	skills := make([]string, 0, len(names))
+	for _, name := range names {
+		if !skillPattern.MatchString(name) {
+			return nil, fail(Invalid, "agents.skills must list skill names of 1..100 [A-Za-z0-9_:/-], such as wisdom:code")
+		}
+		if slices.Contains(skills, name) {
+			return nil, fail(Invalid, "agents.skills lists %s twice", name)
+		}
+		skills = append(skills, name)
+	}
+	return skills, nil
 }
 
 // ParseRules parses .cardout.yaml text (≤ 64 KiB); errors are *Error{Code: Invalid}.
@@ -192,6 +220,11 @@ func ParseRules(text []byte) (yamlHash, name string, r Rules, err error) {
 	}
 	if f.Agents != nil && f.Agents.Language != nil {
 		if r.Language, err = parseLanguage(*f.Agents.Language); err != nil {
+			return "", "", Rules{}, err
+		}
+	}
+	if f.Agents != nil && f.Agents.Skills != nil {
+		if r.Skills, err = parseSkills(*f.Agents.Skills); err != nil {
 			return "", "", Rules{}, err
 		}
 	}

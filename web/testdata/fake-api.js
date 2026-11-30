@@ -51,6 +51,7 @@ export const DEFAULT_RULES = {
   handleTimeMinutes: 30,
   parallel: 3,
   language: "",
+  skills: [],
   mergeIntervalMinutes: 15,
   mergeLimit: 5,
   visibility: "private",

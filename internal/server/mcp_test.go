@@ -157,7 +157,7 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 	callFail(t, sess, "repo_register", a("name", "again", "url", "https://example.invalid/cmj/cardout.git"), "conflict")
 
 	synced := call[repoSyncOut](t, sess, "repo_sync", a("repo", repoA, "rules_yaml",
-		"version: 1\nrepo:\n  hash: "+repoA+"\nverify:\n  - make test\nblocked:\n  max_retries: 3\nagents:\n  language: zh-TW\n"))
+		"version: 1\nrepo:\n  hash: "+repoA+"\nverify:\n  - make test\nblocked:\n  max_retries: 3\nagents:\n  language: zh-TW\n  skills: [wisdom:code, wisdom:review]\n"))
 	if synced.Repo.Hash != repoA || synced.Source != "agent" || !slices.Equal(synced.Rules.Verify, []string{"make test"}) {
 		t.Fatalf("repo_sync = %+v", synced)
 	}
@@ -167,12 +167,18 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 	if synced.Rules.Language != "zh-TW" {
 		t.Errorf("repo_sync language = %q, want zh-TW", synced.Rules.Language)
 	}
+	if !slices.Equal(synced.Rules.Skills, []string{"wisdom:code", "wisdom:review"}) {
+		t.Errorf("repo_sync skills = %v", synced.Rules.Skills)
+	}
 	rules := call[repoRulesOut](t, sess, "repo_rules", map[string]any{"repo": repoA})
 	if rules.Parallel != 3 {
 		t.Errorf("repo_rules parallel = %d, want 3", rules.Parallel)
 	}
 	if rules.Language != "zh-TW" {
 		t.Errorf("repo_rules language = %q, want zh-TW", rules.Language)
+	}
+	if !slices.Equal(rules.Skills, []string{"wisdom:code", "wisdom:review"}) {
+		t.Errorf("repo_rules skills = %v", rules.Skills)
 	}
 	if rules.MaxRetries != 3 || rules.Repo.Hash != repoA || rules.Repo.URL == nil || rules.Repo.ReadStatus != "unreadable" {
 		t.Fatalf("repo_rules = %+v", rules)

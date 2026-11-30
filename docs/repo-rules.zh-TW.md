@@ -58,6 +58,7 @@
 | **平行 agent**               | 最多能有幾個 sub-agent 同時處理 card，例如 3 個。一次執行可以用得更少。      |
 | **自動 merge**               | card 通過驗證後，agent 是自行 merge 它的 pull request，還是留著等人。        |
 | **Card 語言**                | agent 撰寫 card 內容與留言所用的語言，例如 `zh-TW`。預設不設定。             |
+| **必用 skill**               | 每個 sub-agent 處理 card 時依序呼叫的 skill。預設沒有。                      |
 
 儲存庫 hash 由伺服器在儲存庫註冊時產生，永不變更。缺少必要 acceptance criteria 的 card 會在開始工作前就被設為 `blocked`。
 處理期限到期時，card 保持原本的狀態，任何 agent 都能再次認領它。
@@ -109,6 +110,7 @@ agents:
 | `agents.parallel`       | `3`       | 同時處理 card 的 sub-agent 數量，1..8。             |
 | `agents.auto_merge`     | `false`   | `true` 或 `false`。                                 |
 | `agents.language`       | 無        | BCP 47 語言標籤，例如 `en`、`ja` 或 `zh-TW`。       |
+| `agents.skills`         | 無        | 最多 20 個 skill 名稱，例如 `wisdom:code`。         |
 
 交付 card 的 commit 帶有 trailer `<trailer>: <key>`，例如 `Cardout: CO-3F9A1B2C-42`。時間長度寫成 `45m` 或
 `1h30m` 這樣的形式。
@@ -147,6 +149,22 @@ agents:
 sub-agent）都用這個語言撰寫 card 的 subject、summary、acceptance criteria 與留言。程式碼、識別字、檔案路徑、指令、
 card 鍵值與 commit trailer 保持原樣。看板上的 **Repo setup** 會在 **Card language** 下顯示這個語言。沒有這個鍵時，
 agent 照舊使用對話的語言。
+
+## 必用 skill
+
+每個 agent 處理 card 的方式各不相同。列出 skill，就能讓每張 card 都經過同樣的 skill：
+
+```yaml
+agents:
+  skills: [wisdom:code, wisdom:review, wisdom:commit]
+```
+
+每一項是一個 skill 名稱，由 1..100 個英文字母、數字、`-`、`_`、`:` 與 `/` 組成，例如 `wisdom:code`；最多 20 個，
+每個只能列一次。不是清單的值、不合格的名稱或重複的名稱，都會以 `invalid` 拒絕。coordinator 會把這份清單放進每個
+sub-agent 的 brief，每個 sub-agent 在處理 card 時依列出的順序呼叫這些 skill，讓每個 skill 負責它適合的部分，例如
+實作、審查或 commit，並在 card 留言中記錄它執行了哪些 skill。找不到某個列出的 skill 時，sub-agent 不會略過它，
+而是將 card 設為 blocked 並寫明缺少的 skill。看板上的 **Repo setup** 會在 **Required skills** 下顯示這份清單。
+沒有這個鍵時，agent 照舊處理 card。
 
 ## 搜尋引擎
 

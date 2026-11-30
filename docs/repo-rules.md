@@ -59,6 +59,7 @@ branch is not in force yet.
 | **Parallel agents**      | How many sub-agents may work cards at the same time, such as 3. A run may use fewer.      |
 | **Auto merge**           | Whether the agent merges a card's pull request itself once it passes, or leaves it.       |
 | **Card language**        | The language agents write card text and comments in, such as `zh-TW`. Unset by default.   |
+| **Required skills**      | The skills every sub-agent invokes, in order, to work a card. None by default.            |
 
 The server generates the repository hash when the repository is registered, and it never changes. A card that
 lacks required acceptance criteria is blocked before any work starts. When the handle time runs out, the card keeps
@@ -111,6 +112,7 @@ agents:
 | `agents.parallel`       | `3`       | 1..8 sub-agents working cards at the same time.                          |
 | `agents.auto_merge`     | `false`   | `true` or `false`.                                                       |
 | `agents.language`       | none      | A BCP 47 language tag, such as `en`, `ja` or `zh-TW`.                    |
+| `agents.skills`         | none      | Up to 20 skill names, such as `wisdom:code`.                             |
 
 A commit delivering a card carries the trailer `<trailer>: <key>`, such as `Cardout: CO-3F9A1B2C-42`. Durations are
 written like `45m` or `1h30m`.
@@ -154,6 +156,23 @@ makes every agent, the coordinator and each sub-agent, write card subjects, summ
 comments in that language. Code, identifiers, file paths, commands, card keys and the commit trailer stay as they
 are. **Repo setup** on the board shows the language under **Card language**. Without the key, agents keep writing in
 the language of the conversation, as before.
+
+## Required skills
+
+Each agent builds a card its own way. List skills to make every card go through the same ones:
+
+```yaml
+agents:
+  skills: [wisdom:code, wisdom:review, wisdom:commit]
+```
+
+Each entry is a skill name, 1..100 characters of letters, digits, `-`, `_`, `:` and `/`, such as `wisdom:code`; up
+to 20 of them, each listed once. A value that is not a list, a bad name or a duplicate is rejected as `invalid`.
+The coordinator passes the list in every sub-agent brief, and each sub-agent invokes the skills in the listed order
+while it works its card, letting each one do the part it fits, such as building, reviewing or committing. It
+records in a card comment which skills it ran. A sub-agent that cannot find a listed skill does not skip it: it
+blocks the card, naming the missing skill. **Repo setup** on the board shows the list under **Required skills**.
+Without the key, agents work cards as before.
 
 ## Search engines
 
