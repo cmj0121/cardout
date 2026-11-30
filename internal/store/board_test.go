@@ -72,6 +72,9 @@ func TestBoardRoundTrip(t *testing.T) {
 	if err != nil || len(imported.Imported) != 1 {
 		t.Fatalf("ImportIssues = %+v, %v", imported, err)
 	}
+	if _, err := s.StackCard(ctx, task.Key, &imported.Imported[0].Key, ada); err != nil {
+		t.Fatal(err)
+	}
 	cursor := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	if err := s.SetRepoRead(ctx, repo.Hash, RepoRead{
 		Status: ReadOK, DefaultBranch: "main", CursorSHA: sha, CursorAt: &cursor,
@@ -127,6 +130,9 @@ func TestBoardRoundTrip(t *testing.T) {
 	if got.Branch == nil || *got.Branch != branch || got.PR == nil || *got.PR != pr || got.VerifyBase == nil || *got.VerifyBase != sha {
 		t.Fatalf("links = %+v", got)
 	}
+	if got.StackedOn == nil || *got.StackedOn != imported.Imported[0].Key {
+		t.Fatalf("stackedOn = %v", got.StackedOn)
+	}
 	if len(got.Activity) == 0 || got.Activity[len(got.Activity)-1].Kind == "" {
 		t.Fatalf("activity = %+v", got.Activity)
 	}
@@ -177,10 +183,12 @@ func TestBoardRoundTrip(t *testing.T) {
 	for i := range clash.Repositories[0].Cards {
 		c := &clash.Repositories[0].Cards[i]
 		c.Key = fmt.Sprintf("CO-DEADBEEF-%d", c.ID)
-		if c.Parent != nil {
-			id := (*c.Parent)[strings.LastIndex(*c.Parent, "-")+1:]
-			parent := "CO-DEADBEEF-" + id
-			c.Parent = &parent
+		for _, ref := range []**string{&c.Parent, &c.StackedOn} {
+			if *ref != nil {
+				id := (**ref)[strings.LastIndex(**ref, "-")+1:]
+				moved := "CO-DEADBEEF-" + id
+				*ref = &moved
+			}
 		}
 	}
 	if _, err := dst.ImportBoard(ctx, clash, OnConflictReplace); CodeOf(err) != Conflict || !strings.Contains(err.Error(), "URL") {
@@ -228,6 +236,36 @@ func TestBoardRejectsBadFiles(t *testing.T) {
 	}
 	if _, err := s.ImportBoard(context.Background(), BoardFile{Format: BoardFormat, Version: 1, ExportedAt: at}, "merge"); CodeOf(err) != Invalid {
 		t.Fatalf("on-conflict = %v", err)
+	}
+}
+
+func TestBoardRejectsBadStacks(t *testing.T) {
+	at := "2026-06-01T00:00:00.000Z"
+	ada := Actor{Kind: "human", Name: "ada"}
+	card := func(id int, stacked string) BoardCard {
+		c := BoardCard{
+			Key: fmt.Sprintf("CO-00ABCDEF-%d", id), ID: id, Type: "task", Status: "initial", Subject: "s",
+			AC: []string{}, Rank: id, CreatedAt: at, UpdatedAt: at,
+			Activity: []Event{{At: at, Actor: ada, Kind: "created", Text: "Created task"}},
+		}
+		if stacked != "" {
+			c.StackedOn = &stacked
+		}
+		return c
+	}
+	for name, cards := range map[string][]BoardCard{
+		"self":    {card(1, "CO-00ABCDEF-1")},
+		"missing": {card(1, "CO-00ABCDEF-9")},
+		"other":   {card(1, "CO-11111111-1")},
+		"epic":    {card(1, "CO-00ABCDEF-2"), func() BoardCard { c := card(2, ""); c.Type = "epic"; return c }()},
+		"cycle":   {card(1, "CO-00ABCDEF-3"), card(2, "CO-00ABCDEF-1"), card(3, "CO-00ABCDEF-2")},
+	} {
+		b := BoardFile{Format: BoardFormat, Version: BoardVersion, ExportedAt: at, Repositories: []BoardRepo{{
+			Hash: "00ABCDEF", Name: "x", NextID: 10, ReadStatus: ReadUnknown, Cards: cards,
+		}}}
+		if _, err := open(t).ImportBoard(context.Background(), b, OnConflictRefuse); CodeOf(err) != Invalid || !strings.Contains(err.Error(), "stackedOn") {
+			t.Fatalf("%s: %v", name, err)
+		}
 	}
 }
 
