@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { createFakeApi } from "../../../testdata/fake-api.js";
 import { ApiError } from "../api.js";
 import {
+  authFix,
+  authNotice,
   needsAttention,
   readBadge,
   readState,
@@ -371,4 +373,80 @@ test("repoForm adds a Cancel button only with onCancel", () => {
     .find((n) => n.textContent === "Cancel")
     .listeners.click();
   assert.equal(cancelled, 1);
+});
+
+const refused = (extra = {}) => ({
+  hash: "AB12CD34",
+  url: GH,
+  hasToken: true,
+  tokenSource: "login",
+  readStatus: "unreadable",
+  lastReadError: "repository unreadable: auth",
+  ...extra,
+});
+
+test("authFix offers a re-login only for auth on a borrowed sign-in token", () => {
+  assert.equal(authFix(refused()), "relogin");
+  assert.equal(authFix(refused({ tokenSource: "repo" })), "token");
+  assert.equal(authFix(refused({ tokenSource: "none" })), null);
+  assert.equal(authFix(refused(), { signIn: false }), null);
+  for (const reason of ["not_found", "network", "rate_limited", "unsupported"])
+    assert.equal(
+      authFix(refused({ lastReadError: `repository unreadable: ${reason}` })),
+      null,
+      reason,
+    );
+  assert.equal(
+    authFix(refused({ readStatus: "ok", lastReadError: null })),
+    null,
+  );
+  assert.equal(authFix(refused({ lastReadError: null })), null);
+  assert.equal(authFix(undefined), null);
+});
+
+test("authNotice explains a refused sign-in token and links to sign in again", () => {
+  const el = authNotice(refused(), {
+    next: "#/board?repo=AB12CD34",
+    setupHref: "#/settings?repo=AB12CD34",
+  });
+  assert.equal(el.attrs.role, "status");
+  assert.match(el.textContent, /GitHub no longer accepts the sign-in token/);
+  assert.match(el.textContent, /token of its own in Repo setup/);
+  const links = walk(el).filter((n) => n.tag === "a");
+  assert.equal(links.length, 1);
+  assert.equal(links[0].textContent, "Sign in to GitHub again");
+  assert.equal(
+    links[0].attrs.href,
+    "/auth/github/login?next=%23%2Fboard%3Frepo%3DAB12CD34",
+  );
+  assert.ok(!el.textContent.includes("gho_"));
+});
+
+test("authNotice points a repo with its own token to Repo setup instead", () => {
+  const board = authNotice(refused({ tokenSource: "repo" }), {
+    next: "#/board",
+    setupHref: "#/settings?repo=AB12CD34",
+  });
+  const links = walk(board).filter((n) => n.tag === "a");
+  assert.deepEqual(
+    links.map((a) => [a.textContent, a.attrs.href]),
+    [["Open Repo setup", "#/settings?repo=AB12CD34"]],
+  );
+  assert.ok(!board.textContent.includes("Sign in"));
+
+  const setup = authNotice(refused({ tokenSource: "repo" }), {
+    next: "#/settings",
+  });
+  assert.match(setup.textContent, /Replace the token below/);
+  assert.equal(walk(setup).filter((n) => n.tag === "a").length, 0);
+});
+
+test("authNotice shows nothing for other read failures", () => {
+  for (const repo of [
+    refused({ lastReadError: "repository unreadable: not_found" }),
+    refused({ lastReadError: "repository unreadable: network" }),
+    refused({ readStatus: "ok", lastReadError: null }),
+    refused({ tokenSource: "none" }),
+  ])
+    assert.equal(authNotice(repo, { next: "#/board" }), null);
 });

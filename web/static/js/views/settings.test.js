@@ -539,7 +539,7 @@ const read = (extra = {}) => ({
   ...extra,
 });
 
-function sourceFixture(repo) {
+function sourceFixture(repo, { signIn = false } = {}) {
   const forms = {
     source: new FakeNode("form"),
     token: new FakeNode("form"),
@@ -551,6 +551,7 @@ function sourceFixture(repo) {
     api,
     toast: (...a) => toasts.push(a),
     forms,
+    signIn,
   });
   const button = (text) =>
     walk(el).find((n) => n.tag === "button" && n.textContent === text);
@@ -585,6 +586,34 @@ test("an unreadable repo shows its badge and the last error", () => {
     nodes.find((n) => n.className === "read-error").textContent,
     "Auth: bad credentials. Rules and merge checks stay on the last good read until it can.",
   );
+});
+
+test("a refused sign-in token offers to sign in to GitHub again", () => {
+  const repo = read({
+    hasToken: true,
+    tokenSource: "login",
+    readStatus: "unreadable",
+    lastReadError: "repository unreadable: auth",
+  });
+  const { el } = sourceFixture(repo, { signIn: true });
+  const relogin = walk(el).find(
+    (n) => n.tag === "a" && n.textContent === "Sign in to GitHub again",
+  );
+  assert.equal(
+    relogin.attrs.href,
+    "/auth/github/login?next=%23%2Frepo%2Fsettings%3Frepo%3DAB12CD34",
+  );
+  assert.ok(walk(el).some((n) => n.className === "auth-notice"));
+
+  const other = sourceFixture(
+    { ...repo, lastReadError: "repository unreadable: rate_limited" },
+    { signIn: true },
+  );
+  assert.ok(!walk(other.el).some((n) => n.className === "auth-notice"));
+
+  const own = sourceFixture({ ...repo, tokenSource: "repo" }, { signIn: true });
+  assert.match(own.el.textContent, /Replace the token below/);
+  assert.ok(!own.el.textContent.includes("Sign in to GitHub again"));
 });
 
 test("a GitHub token shows only as set or not set, with replace and remove", async () => {

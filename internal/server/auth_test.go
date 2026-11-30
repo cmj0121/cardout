@@ -706,3 +706,94 @@ func TestServiceSecureOnlyBehindTrustedProxy(t *testing.T) {
 		t.Fatalf("login from an untrusted peer = %d %q, want the public origin's sign-in page", rec.Code, rec.Header().Get("Location"))
 	}
 }
+
+// A sign-in renews the account's stored token and re-reads, at once, every repository that
+// borrows it; repositories with their own token or another account's are left alone.
+func TestSignInRereadsBorrowingRepos(t *testing.T) {
+	rd := newFakeReader()
+	e := newAuthEnv(t, fakeGitHubAPI{user: octocat}, WithReader(rd))
+	ctx := context.Background()
+	const oldToken = "gho_revokedtoken000"
+	for _, login := range []string{"octocat", "hubot"} {
+		if _, err := e.st.SignIn(ctx, store.GitHubAccount{Login: login, Token: oldToken}, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+	}
+	create := func(url string, in store.NewRepo) store.Repo {
+		in.URL = url
+		r, err := e.st.CreateRepo(ctx, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := e.st.SetRepoRead(ctx, r.Hash, store.RepoRead{Status: store.ReadUnreadable, Error: "repository unreadable: auth"}); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	octo, hubot, own := "octocat", "hubot", "ghp_ownrepotoken111"
+	borrowed := create("https://github.com/cmj/a", store.NewRepo{TokenLogin: &octo})
+	gone := create("https://github.com/cmj/b", store.NewRepo{TokenLogin: &octo})
+	other := create("https://github.com/cmj/c", store.NewRepo{TokenLogin: &hubot})
+	mine := create("https://github.com/cmj/d", store.NewRepo{Token: &own})
+	rd.setErr("https://github.com/cmj/b", &gitsrc.ReadError{Reason: gitsrc.ReasonNotFound})
+
+	var listed []map[string]any
+	body := e.do(t, req{path: "/api/v1/repos"}).Body.String()
+	if err := json.Unmarshal([]byte(body), &listed); err != nil {
+		t.Fatalf("repos = %s", body)
+	}
+	if strings.Contains(body, oldToken) || strings.Contains(body, own) || strings.Contains(body, "octocat") || strings.Contains(body, "hubot") {
+		t.Fatalf("repos leak a token or login: %s", body)
+	}
+	want := map[string]string{borrowed.Hash: store.TokenFromLogin, mine.Hash: store.TokenFromRepo, other.Hash: store.TokenFromLogin}
+	for _, r := range listed {
+		if w, ok := want[r["hash"].(string)]; ok && r["tokenSource"] != w {
+			t.Fatalf("repo %v tokenSource = %v, want %s", r["hash"], r["tokenSource"], w)
+		}
+	}
+
+	e.signIn(t)
+	if tok, err := e.st.RepoToken(ctx, borrowed.Hash); err != nil || tok != testAccessToken {
+		t.Fatalf("borrowed token = %q, %v; want the new sign-in's", tok, err)
+	}
+	read := func(hash string) store.Repo {
+		repos, err := e.st.ListRepos(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range repos {
+			if r.Hash == hash {
+				return r
+			}
+		}
+		t.Fatalf("repo %s missing", hash)
+		return store.Repo{}
+	}
+	waitUntil(t, "the borrowing repo readable again", func() bool { return read(borrowed.Hash).ReadStatus == store.ReadOK })
+	if r := read(borrowed.Hash); r.LastCheckAt == nil || r.NextCheckAt == nil {
+		t.Fatalf("merge check not rescheduled: %+v", r)
+	}
+	waitUntil(t, "the new read error", func() bool {
+		r := read(gone.Hash)
+		return r.LastReadError != nil && *r.LastReadError == "repository unreadable: not_found"
+	})
+	for _, src := range rd.probed() {
+		if src.URL == "https://github.com/cmj/c" || src.URL == "https://github.com/cmj/d" {
+			t.Fatalf("re-read a repo that does not borrow octocat's token: %s", src.URL)
+		}
+		if src.Token != testAccessToken {
+			t.Fatalf("re-read with token %q, want the new one", src.Token)
+		}
+	}
+	if r := read(other.Hash); r.ReadStatus != store.ReadUnreadable {
+		t.Fatalf("another account's repo = %s", r.ReadStatus)
+	}
+	for _, s := range []string{testAccessToken, oldToken, own} {
+		if strings.Contains(e.logs.String(), s) {
+			t.Fatalf("logs leak a token: %s", e.logs.String())
+		}
+	}
+	if !strings.Contains(e.logs.String(), "re-reading repositories with the new sign-in token") {
+		t.Fatalf("no re-read log: %s", e.logs.String())
+	}
+}
