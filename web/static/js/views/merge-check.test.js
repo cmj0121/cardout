@@ -152,7 +152,7 @@ test("mergeCheckBadge names itself and ticks its tip in place each second", () =
   const tip = badge.el.children[1];
   assert.equal(tip.attrs.role, "tooltip");
   assert.equal(badge.el.attrs["aria-describedby"], tip.attrs.id);
-  assert.equal(badge.el.className, "check-badge check-checked");
+  assert.equal(badge.el.className, "icon-button check-badge check-checked");
   assert.equal(lineText(badge)[1], "Next check in 0:02");
   assert.equal(clock.count(), 1);
 
@@ -160,7 +160,7 @@ test("mergeCheckBadge names itself and ticks its tip in place each second", () =
   assert.equal(lineText(badge)[1], "Next check in 0:01");
   clock.tick(1000);
   assert.equal(lineText(badge)[1], "The next check is due now");
-  assert.equal(badge.el.className, "check-badge check-due");
+  assert.equal(badge.el.className, "icon-button check-badge check-due");
   assert.equal(clock.count(), 0, "a due tip stops ticking");
   badge.stop();
 });

@@ -150,6 +150,24 @@ const ICONS = {
     ["circle", { cx: 11, cy: 8, r: 1.5 }],
     ["path", { d: "M5 5v6M5 5c0 3 2.5 3 4.5 3" }],
   ],
+  // A card with a plus: dealing one more card onto the board.
+  add: [
+    ["rect", { x: 2.75, y: 1.75, width: 10.5, height: 12.5, rx: 1.4 }],
+    ["path", { d: "M8 5.25v5.5M5.25 8h5.5" }],
+  ],
+  // A header and three columns of different heights: the board, not three dots.
+  columns: [
+    ["path", { d: "M1.75 2.75h12.5" }],
+    ["path", { d: "M4 5.25v7.5M8 5.25v5M12 5.25v6.25" }],
+  ],
+  alert: [
+    ["circle", { cx: 8, cy: 8, r: 6.25 }],
+    ["path", { d: "M8 4.6v4.2" }],
+    [
+      "circle",
+      { cx: 8, cy: 11.35, r: 0.7, fill: "currentColor", stroke: "none" },
+    ],
+  ],
 };
 
 // Larger spot illustrations (64x48); parts carry classes so CSS colours them.

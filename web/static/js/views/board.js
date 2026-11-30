@@ -24,7 +24,7 @@ import { addRepoButton } from "./add-repo.js";
 import { openCreate, sentence } from "./create.js";
 import { NOTICE_MS, notice } from "../toast.js";
 import { mergeCheckBadge } from "./merge-check.js";
-import { needsAttention, readBadge } from "./repo-form.js";
+import { needsAttention, readState } from "./repo-form.js";
 
 export const LABELS = {
   initial: "Initial",
@@ -111,7 +111,20 @@ export function foldHint(count) {
 
 // Narrow screens show one column; the pick lasts for this page session.
 export const NARROW = "(max-width: 40rem)";
+// A phone-width toolbar: the action icons must stay on one line.
+export const PHONE = "(max-width: 22.5rem)";
 let column = BOARD_STATUSES[0];
+
+// matchMedia where a window exists; a stub elsewhere so a view can render in tests.
+export function mediaQuery(query) {
+  const media = globalThis.window?.matchMedia?.(query);
+  if (media) return media;
+  return {
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+}
 
 export function columnCounts(cards) {
   return BOARD_STATUSES.map((s) => ({
@@ -545,6 +558,141 @@ export function sideLinks(counts, f, current = null) {
   );
 }
 
+// On a phone, more than three action icons crowd the row. The earlier ones
+// move into More actions; the last two stay out, so New card and the
+// warning beside it (or Repo setup, when there is no warning) remain.
+const PHONE_KEEP = 2;
+
+// A labelled icon control. The tip repeats the accessible name for sighted
+// hover and focus; it is hidden from assistive tech so the name is read once.
+export function iconAction(
+  tag,
+  { name, label, className = "", type, ...rest },
+) {
+  return h(
+    tag,
+    {
+      ...rest,
+      ...(tag === "button" ? { type: type ?? "button" } : {}),
+      class: className ? `icon-button ${className}` : "icon-button",
+      "aria-label": label,
+    },
+    icon(name),
+    h(
+      "span",
+      { class: "icon-tip", role: "tooltip", "aria-hidden": "true" },
+      label,
+    ),
+  );
+}
+
+function moreActions(actions) {
+  return h(
+    "details",
+    { class: "toolbar-more" },
+    h(
+      "summary",
+      { class: "icon-button", "aria-label": "More actions" },
+      icon("more"),
+      h(
+        "span",
+        { class: "icon-tip", role: "tooltip", "aria-hidden": "true" },
+        "More actions",
+      ),
+    ),
+    h("div", { class: "toolbar-more-items" }, actions),
+  );
+}
+
+// lead: repo picker and filters. actions: general operations, left to right,
+// nulls skipped. phone folds the earlier actions into More actions.
+export function toolbar(lead, actions, { phone = false } = {}) {
+  const items = actions.filter(Boolean);
+  const collapse = phone && items.length > PHONE_KEEP + 1;
+  const head = collapse ? items.slice(0, -PHONE_KEEP) : [];
+  const tail = collapse ? items.slice(-PHONE_KEEP) : items;
+  return h(
+    "div",
+    { class: "toolbar" },
+    h("div", { class: "toolbar-lead" }, lead),
+    h(
+      "div",
+      { class: "toolbar-actions", role: "toolbar", "aria-label": "Actions" },
+      head.length ? moreActions(head) : null,
+      tail,
+    ),
+  );
+}
+
+// The board's warning that this repo's rules and merge checks are stuck.
+// It links to the setup page, where the read error can be fixed.
+export function attentionAction(repo, href) {
+  const s = readState(repo);
+  const label =
+    s.tone === "alarm"
+      ? s.detail
+        ? `Repository unreadable. ${s.detail}`
+        : "Repository unreadable"
+      : "Repository has no URL";
+  return iconAction("a", {
+    name: "alert",
+    label,
+    className: "icon-button-alarm",
+    href,
+  });
+}
+
+// Board toolbar: what to look at on the left, general actions on the right.
+export function boardToolbar({
+  repos,
+  filter,
+  side,
+  go,
+  checker,
+  attention = null,
+  notify = null,
+  onCreate,
+  phone = false,
+}) {
+  return toolbar(
+    [
+      repoPicker(repos, filter.repo, (repo) =>
+        go(boardHash({ ...filter, repo })),
+      ),
+      chips(
+        "Types",
+        TYPES,
+        filter.type,
+        (v) =>
+          go(
+            boardHash({
+              ...filter,
+              type: toggleFilter(filter.type, v, TYPES),
+            }),
+          ),
+        typeMark,
+      ),
+      sideLinks(sideCounts(side), filter),
+    ],
+    [
+      checker,
+      notify,
+      iconAction("a", {
+        name: "gear",
+        label: "Repo setup",
+        href: settingsHash(filter.repo),
+      }),
+      attention,
+      iconAction("button", {
+        name: "add",
+        label: "New card",
+        onClick: onCreate,
+      }),
+    ],
+    { phone },
+  );
+}
+
 export function chips(label, all, selected, onToggle, mark) {
   const shown = selected.length ? selected : all;
   return h(
@@ -867,23 +1015,34 @@ const NOTIFY_TITLES = {
 // when it is clicked. None where the browser has no Notification.
 export function notifyToggle(win = window) {
   if (notifyState(win) === "unsupported") return null;
+  const tip = h("span", {
+    class: "icon-tip",
+    role: "tooltip",
+    "aria-hidden": "true",
+  });
   const button = h(
     "button",
     { type: "button", class: "icon-button notify-toggle" },
     icon("bell"),
+    tip,
   );
-  const show = (state) => {
-    button.setAttribute("aria-label", NOTIFY_TITLES[state]);
-    button.title = NOTIFY_TITLES[state];
+  let state = notifyState(win);
+  const show = (next) => {
+    state = next;
+    const label = NOTIFY_TITLES[state];
+    button.setAttribute("aria-label", label);
+    tip.textContent = label;
     button.setAttribute("aria-pressed", String(state === "on"));
-    button.disabled = state === "denied";
+    if (state === "denied") button.setAttribute("aria-disabled", "true");
+    else button.removeAttribute("aria-disabled");
   };
   button.addEventListener("click", async () => {
+    if (state === "denied") return;
     show(
       notifyState(win) === "on" ? disableNotify(win) : await enableNotify(win),
     );
   });
-  show(notifyState(win));
+  show(state);
   return button;
 }
 
@@ -912,7 +1071,8 @@ export function render(root, ctx) {
   // Where the last drop's slot was, so the dropped card glides from there.
   let landing = null;
 
-  const narrow = window.matchMedia(NARROW);
+  const narrow = mediaQuery(NARROW);
+  const phone = mediaQuery(PHONE);
   const reduced = window.matchMedia(REDUCED_MOTION);
   // A hidden tab keeps its last draw, so on return the cards glide from
   // where the user left them and a notice says what changed.
@@ -1059,42 +1219,19 @@ export function render(root, ctx) {
     clear(root);
     checker = mergeCheckBadge(current);
     root.append(
-      h(
-        "div",
-        { class: "toolbar" },
-        h(
-          "span",
-          { class: "repo-switch" },
-          repoPicker(repos, f.repo, (repo) => go(boardHash({ ...f, repo }))),
-          h(
-            "a",
-            {
-              class: "icon-button",
-              href: settingsHash(f.repo),
-              "aria-label": "Repo setup",
-              title: "Repo setup",
-            },
-            icon("gear"),
-          ),
-          checker.el,
-          notifyToggle(),
-          needsAttention(current) && readBadge(current, settingsHash(f.repo)),
-        ),
-        chips(
-          "Types",
-          TYPES,
-          f.type,
-          (v) => go(boardHash({ ...f, type: toggleFilter(f.type, v, TYPES) })),
-          typeMark,
-        ),
-        h("span", { class: "spacer" }),
-        sideLinks(sideCounts(side), f),
-        h(
-          "button",
-          { type: "button", class: "button button-primary", onClick: create },
-          "New card",
-        ),
-      ),
+      boardToolbar({
+        repos,
+        filter: f,
+        side,
+        go,
+        checker: checker.el,
+        attention: needsAttention(current)
+          ? attentionAction(current, settingsHash(f.repo))
+          : null,
+        notify: notifyToggle(),
+        onCreate: create,
+        phone: phone.matches,
+      }),
       ...(single ? [columnPicker(cards, pickColumn)] : []),
       board,
     );
@@ -1131,10 +1268,12 @@ export function render(root, ctx) {
   root.addEventListener("drop", onDropCapture, true);
   const unsubscribe = api.subscribe(hidden.onChange);
   narrow.addEventListener("change", draw);
+  phone.addEventListener("change", draw);
   return () => {
     turn++;
     unsubscribe();
     narrow.removeEventListener("change", draw);
+    phone.removeEventListener("change", draw);
     root.removeEventListener("drop", onDropCapture, true);
     held.stop();
     hidden.stop();
