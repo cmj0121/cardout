@@ -160,6 +160,43 @@ const ICONS = {
     ["path", { d: "M1.75 2.75h12.5" }],
     ["path", { d: "M4 5.25v7.5M8 5.25v5M12 5.25v6.25" }],
   ],
+  // A speech balloon with its tail at the lower left.
+  comment: [
+    [
+      "path",
+      {
+        d: "M3.5 2.75h9a1.75 1.75 0 0 1 1.75 1.75v5a1.75 1.75 0 0 1-1.75 1.75H7.25L4.25 13.5v-2.25H3.5A1.75 1.75 0 0 1 1.75 9.5v-5A1.75 1.75 0 0 1 3.5 2.75z",
+        "stroke-linejoin": "round",
+      },
+    ],
+  ],
+  // A pencil writing on a line.
+  edit: [
+    [
+      "path",
+      {
+        d: "M10.25 2.75l3 3-7.5 7.5H2.75v-3z",
+        "stroke-linejoin": "round",
+      },
+    ],
+    ["path", { d: "M8.75 4.25l3 3" }],
+  ],
+  // An arrow dropping into the tray: into the queue.
+  queue: [
+    ["path", { d: "M2.25 9.25v3.5a1 1 0 0 0 1 1h9.5a1 1 0 0 0 1-1v-3.5" }],
+    ["path", { d: "M8 1.75v7.5M5 6.5l3 3 3-3" }],
+  ],
+  // An arrow lifting out of the tray: back to initial.
+  unqueue: [
+    ["path", { d: "M2.25 9.25v3.5a1 1 0 0 0 1 1h9.5a1 1 0 0 0 1-1v-3.5" }],
+    ["path", { d: "M8 10.25V2.75M5 5.5l3-3 3 3" }],
+  ],
+  // An open padlock.
+  unblock: [
+    ["rect", { x: 2.75, y: 7.25, width: 10.5, height: 7, rx: 1.25 }],
+    ["path", { d: "M5.25 7.25V5a2.75 2.75 0 0 1 5.35-.9" }],
+    ["path", { d: "M8 10v1.5" }],
+  ],
   alert: [
     ["circle", { cx: 8, cy: 8, r: 6.25 }],
     ["path", { d: "M8 4.6v4.2" }],
