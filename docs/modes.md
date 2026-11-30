@@ -634,8 +634,11 @@ non-GitHub hosts. A bind mount in place of the volume must be writable by that u
 `make up` is the way to start this stack. It builds `cardout:local`, starts Caddy on host port `CARDOUT_HOST_PORT`
 (default 8080) and one CardOut
 color, and waits until `http://127.0.0.1:<host port>/readyz` returns 200 before it prints the board URL
-(`CARDOUT_PUBLIC_URL`, or `http://localhost:8080`). `make down` stops and removes the containers. It does not pass
-`-v`, so the `cardout-data` and `pg-data-19` volumes stay, and the next `make up` still has the board.
+(`CARDOUT_PUBLIC_URL`, or `http://localhost:<host port>`). `make down` stops and removes the containers. It does not
+pass `-v`, so the `cardout-data` and `pg-data-19` volumes stay, and the next `make up` still has the board. Both
+remove orphan containers, such as the single `cardout` service of an older `compose.yaml`, which would otherwise keep
+host port 8080. The proxy carries the `Caddyfile` checksum as a label, so `make up` recreates it after the `Caddyfile`
+changes and leaves it running otherwise.
 
 ```sh
 make up

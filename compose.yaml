@@ -61,6 +61,9 @@ services:
     image: caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
     ports:
       - ${CARDOUT_HOST_PORT:-8080}:8080
+    # make up sets this to the Caddyfile checksum, so an edited Caddyfile recreates the proxy.
+    labels:
+      cardout.caddyfile-sum: ${CARDOUT_CADDYFILE_SUM:-}
     volumes:
       - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
     read_only: true
