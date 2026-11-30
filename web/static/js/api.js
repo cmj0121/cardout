@@ -151,6 +151,13 @@ export function createApi({
     linkLogin: (hash) =>
       write("POST", `${repoPath(hash)}/link-login`, undefined, () => [REPOS]),
 
+    // → { imported, skipped }: the open GitHub issues no card links to yet,
+    // filed as initial cards; needs a signed-in session.
+    importIssues: (hash) =>
+      write("POST", `${repoPath(hash)}/issues/import`, undefined, (out) =>
+        (out?.imported ?? []).map((c) => c.key),
+      ),
+
     // Re-reads .cardout.yaml now; a read failure still answers with the repo.
     refreshRepo: (hash) =>
       write("POST", `${repoPath(hash)}/refresh`, undefined, () => [REPOS]),

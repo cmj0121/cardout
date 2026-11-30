@@ -379,7 +379,23 @@ type GitHubAPI interface {
 	// RepoInfo returns the repository fullName ("owner/name") as token sees it; not_found when
 	// it is missing or token has no access.
 	RepoInfo(ctx context.Context, token, fullName string) (UserRepo, error)
+	// RepoIssues returns the open issues of the repository fullName ("owner/name"), pull requests
+	// included and marked, oldest first; not_found when it is missing or token has no access, and
+	// too_large past maxIssuePages pages.
+	RepoIssues(ctx context.Context, token, fullName string) ([]Issue, error)
 }
+
+// Issue is an open issue or, with PullRequest set, an open pull request; Body is GitHub's Markdown.
+type Issue struct {
+	Number      int
+	Title, Body string
+	URL         string
+	Labels      []string
+	PullRequest bool
+}
+
+// maxIssuePages bounds RepoIssues to 50 pages of 100.
+const maxIssuePages = 50
 
 // UserRepo is a GitHub repository as the repo picker lists it; PushedAt is zero when never pushed.
 type UserRepo struct {
@@ -495,12 +511,20 @@ func (g *github) UserRepos(ctx context.Context, token string, page int) ([]UserR
 	return repos, nextPage, nil
 }
 
-func (g *github) RepoInfo(ctx context.Context, token, fullName string) (UserRepo, error) {
+// fullNameBase returns the API URL of the repository fullName ("owner/name").
+func (g *github) fullNameBase(fullName string) (string, bool) {
 	owner, name, ok := strings.Cut(fullName, "/")
 	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+		return "", false
+	}
+	return g.api + "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name), true
+}
+
+func (g *github) RepoInfo(ctx context.Context, token, fullName string) (UserRepo, error) {
+	u, ok := g.fullNameBase(fullName)
+	if !ok {
 		return UserRepo{}, readErr(ReasonUnsupported)
 	}
-	u := g.api + "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name)
 	body, _, found, err := g.fetch(ctx, Source{Token: token}, u, "application/vnd.github+json", false)
 	if err != nil {
 		return UserRepo{}, err
@@ -513,4 +537,55 @@ func (g *github) RepoInfo(ctx context.Context, token, fullName string) (UserRepo
 		return UserRepo{}, readErr(ReasonUnsupported)
 	}
 	return r.userRepo(), nil
+}
+
+type ghIssue struct {
+	Number      int     `json:"number"`
+	Title       string  `json:"title"`
+	Body        *string `json:"body"`
+	HTMLURL     string  `json:"html_url"`
+	PullRequest *struct {
+		URL string `json:"url"`
+	} `json:"pull_request"`
+	Labels []struct {
+		Name string `json:"name"`
+	} `json:"labels"`
+}
+
+func (g *github) RepoIssues(ctx context.Context, token, fullName string) ([]Issue, error) {
+	base, ok := g.fullNameBase(fullName)
+	if !ok {
+		return nil, readErr(ReasonUnsupported)
+	}
+	q := url.Values{"state": {"open"}, "per_page": {"100"}, "sort": {"created"}, "direction": {"asc"}}
+	issues := []Issue{}
+	u := base + "/issues?" + q.Encode()
+	for page := 0; u != ""; page++ {
+		if page == maxIssuePages {
+			return nil, readErr(ReasonTooLarge)
+		}
+		body, next, found, err := g.fetch(ctx, Source{Token: token}, u, "application/vnd.github+json", false)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return nil, readErr(ReasonNotFound)
+		}
+		var list []ghIssue
+		if json.Unmarshal(body, &list) != nil {
+			return nil, readErr(ReasonUnsupported)
+		}
+		for _, i := range list {
+			is := Issue{Number: i.Number, Title: i.Title, URL: i.HTMLURL, PullRequest: i.PullRequest != nil, Labels: []string{}}
+			if i.Body != nil {
+				is.Body = *i.Body
+			}
+			for _, l := range i.Labels {
+				is.Labels = append(is.Labels, l.Name)
+			}
+			issues = append(issues, is)
+		}
+		u = next
+	}
+	return issues, nil
 }

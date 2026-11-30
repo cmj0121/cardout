@@ -357,6 +357,15 @@ export function link(url) {
     : url;
 }
 
+// The GitHub issue a card was imported from, as #number linking to it.
+export function issueLink(issue) {
+  const text = `#${issue.number}`;
+  const href = safeHref(issue.url);
+  return href
+    ? h("a", { href, rel: "noopener noreferrer", target: "_blank" }, text)
+    : text;
+}
+
 function statusValue(card) {
   if (!card.derived) return status(card.status);
   return h(
@@ -398,6 +407,7 @@ export function fields(card, parent = null) {
     card.model && ["Model", h("code", {}, card.model)],
     card.branch && ["Branch", h("code", {}, card.branch)],
     card.pr && ["Pull request", link(card.pr)],
+    card.issue && ["GitHub issue", issueLink(card.issue)],
   ].filter(Boolean);
   return h(
     "dl",

@@ -35,7 +35,7 @@ const (
 	pragmas    = "_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate"
 	timeLayout = "2006-01-02T15:04:05.000Z"
 	cardCols   = "key, repo, id, type, status, subject, summary, ac, parent, rank, pick_at, pick_agent, branch, pr, created_at, updated_at, " +
-		"lease_at, passed_at, verify_failures, merge_checks, merge_due_at, verify_base, agent, model"
+		"lease_at, passed_at, verify_failures, merge_checks, merge_due_at, verify_base, agent, model, issue_number, issue_url"
 )
 
 var hashPattern = regexp.MustCompile(`^[0-9A-F]{8}$`)
@@ -1127,13 +1127,21 @@ func (s *SQL) insertRow(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) (
 	}
 	at := s.stamp()
 	key := fmt.Sprintf("CO-%s-%d", in.Repo, nextID)
+	var issueNumber *int
+	var issueURL *string
+	text := "Created " + in.Type
+	if in.Issue != nil {
+		issueNumber, issueURL = &in.Issue.Number, &in.Issue.URL
+		text += fmt.Sprintf(" from GitHub issue #%d", in.Issue.Number)
+	}
 	_, err = tx.ExecContext(ctx,
-		s.q("INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank, created_at, updated_at, agent, model) VALUES (?, ?, ?, ?, 'initial', ?, ?, ?, ?, 0, ?, ?, ?, ?)"),
-		key, in.Repo, nextID, in.Type, subject, in.Summary, string(acJSON), in.Parent, at, at, agent, model)
+		s.q("INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank, created_at, updated_at, agent, model, issue_number, issue_url) "+
+			"VALUES (?, ?, ?, ?, 'initial', ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)"),
+		key, in.Repo, nextID, in.Type, subject, in.Summary, string(acJSON), in.Parent, at, at, agent, model, issueNumber, issueURL)
 	if err != nil {
 		return "", err
 	}
-	return key, s.logEvent(ctx, tx, key, at, by, "created", "Created "+in.Type, "", "")
+	return key, s.logEvent(ctx, tx, key, at, by, "created", text, "", "")
 }
 
 func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor) (Card, error) {
@@ -2332,11 +2340,16 @@ func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...an
 	for rows.Next() {
 		var c Card
 		var ac string
-		var pickAt, pickAgent, leaseAt sql.NullString
+		var pickAt, pickAgent, leaseAt, issueURL sql.NullString
+		var issueNumber sql.NullInt64
 		if err := rows.Scan(&c.Key, &c.Repo, &c.ID, &c.Type, &c.Status, &c.Subject, &c.Summary, &ac,
 			&c.Parent, &c.Rank, &pickAt, &pickAgent, &c.Branch, &c.PR, &c.CreatedAt, &c.UpdatedAt,
-			&leaseAt, &c.PassedAt, &c.VerifyFailures, &c.MergeChecks, &c.MergeDueAt, &c.VerifyBase, &c.Agent, &c.Model); err != nil {
+			&leaseAt, &c.PassedAt, &c.VerifyFailures, &c.MergeChecks, &c.MergeDueAt, &c.VerifyBase, &c.Agent, &c.Model,
+			&issueNumber, &issueURL); err != nil {
 			return nil, err
+		}
+		if issueNumber.Valid {
+			c.Issue = &Issue{Number: int(issueNumber.Int64), URL: issueURL.String}
 		}
 		if err := json.Unmarshal([]byte(ac), &c.AC); err != nil {
 			return nil, fmt.Errorf("card %s ac: %w", c.Key, err)
