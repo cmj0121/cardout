@@ -905,11 +905,16 @@ function finish(m) {
   if (modal === m) modal = null;
   if (!m.silent) m.ctx.go(m.base);
   const tile = document.querySelector(`.view [data-key="${m.origin}"]`);
-  const opener = m.opener?.isConnected && m.opener;
-  (tile?.contains(opener)
-    ? opener
-    : tile?.querySelector(".card-subject")
-  )?.focus();
+  returnFocus(tile, m.opener)?.focus();
+}
+
+// Where focus goes when the modal closes: the control that opened it, while
+// it is still in the card's tile, else the tile's subject. A live redraw can
+// replace the tile, detaching the opener; that falls back, never throws.
+export function returnFocus(tile, opener) {
+  if (!tile) return null;
+  if (opener?.isConnected && tile.contains(opener)) return opener;
+  return tile.querySelector(".card-subject");
 }
 
 async function draw(m) {
