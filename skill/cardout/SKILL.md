@@ -100,8 +100,10 @@ the same run.
 Run up to `rules.parallel` sub-agents at once (default 3). The user may ask for fewer ("use 2 agents"), never more;
 1 means one at a time.
 
-- **Groups.** Cards sharing a parent form one group (`parent` null: the top-level group). Within a group run one
-  card at a time in rank order — never two cards of one group at once. Different groups run in parallel.
+- **Groups.** Cards sharing a parent form one group. Within a group run one card at a time in rank order — never
+  two cards of one group at once. Each task or bug with no parent (`parent` null) is its own group: standalone
+  cards run in parallel, up to `rules.parallel` at once, each from a fresh `origin/<default>`. Different groups run
+  in parallel.
 - **Refill.** Whenever a slot frees, re-read the board order (`card_list` / `card_tree`). First, when a base card
   this run saw `passed` is now `merged`, start the restack of each card stacked on it (step 6). Then start the next
   `pending` card in rank order whose group has nothing running and whose previous sibling has passed. Go on until
@@ -114,9 +116,10 @@ Run up to `rules.parallel` sub-agents at once (default 3). The user may ask for 
   then call again.
 - **Advance on pass.** The next card of a group starts once the previous one has **passed** (`verifying` with
   `passedAt`), not when it merges. Its base is the previous card's branch (stacked) while that is unlanded, else a
-  fresh `origin/<default>`. The first card of a group starts from `origin/<default>`.
+  fresh `origin/<default>`. The first card of a group starts from `origin/<default>`. A standalone card is never
+  stacked on another standalone card.
 - **Stop a group.** A card ending `blocked`, `closed`, `failed` or `skipped` stops the rest of its group: report
-  them `not started (group stopped at <key>)`.
+  them `not started (group stopped at <key>)`. A standalone card is a group of one, so it stops no other card.
 
 ### 4. Worktrees
 
