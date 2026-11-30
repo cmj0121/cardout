@@ -50,7 +50,9 @@ comment which skills it ran, and blocks the card naming a skill it cannot find. 
 
 Choose a run name `claude-<short random id>` and pass it as `agent` to your own write tools (`repo_register`,
 `repo_sync`, filing). Sub-agent n of the run uses `claude-<id>-<n>`, a new n for every sub-agent. The server
-records the name as the holder of the cards it picks; you, the coordinator, never pick.
+records the name as the holder of the cards it picks; you, the coordinator, never pick. Each pick returns a
+`pick_token` that only the sub-agent which picked keeps: you never see, ask for or pass on a `pick_token`, and you
+never call a holder tool on a sub-agent's card.
 
 ## Filing cards
 
@@ -248,15 +250,17 @@ Each sub-agent ends with `<key> <passed|landed|blocked|closed|skipped|failed>: <
 | `passed`                 | Its PR waits on an unlanded base, a review or `autoMerge` false.          |
 | `blocked`, `closed`      | Stop its group.                                                           |
 | `skipped`                | Someone else holds it. Stop its group: the sibling has not passed.        |
-| `failed`, crash, no line | Block it as below, record `failed`, remove the worktree, stop its group.  |
+| `failed`, crash, no line | Record `failed` (blocked as below), remove the worktree, stop its group.  |
 
 A `landing` card whose sub-agent ends `failed` or without a line: watch its PR first (step 3, Watch the PR). Merged,
-it is `landed`; not merged, start its land fix, and block it as below only when that land fix fails too.
+it is `landed`; not merged, start its land fix; it is blocked as below only when that land fix fails too.
 
 Record every outcome in the run list. A failed card is blocked, not released with `mcp__cardout__card_release`, so
-a restarted run never picks it again: call `mcp__cardout__card_block` as its sub-agent's name, with the reason.
-When that returns `forbidden` or `conflict` (the pick already ended), add the key to `exclude` and say in the
-report that it may be picked again.
+a restarted run never picks it again: its sub-agent blocks it itself before it reports `failed`, since only it holds
+the card's `pick_token`. Never block it yourself: you hold no pick token, so `mcp__cardout__card_block` would answer
+`forbidden`. When the sub-agent ended without a line, or a re-read (`mcp__cardout__card_get`) shows the card not
+`blocked`, add the key to `exclude` and say in the report that it is not blocked and may be picked again once its
+pick expires.
 
 **Restack.** Card B stacked on card A is restacked once A lands: when A reports `landed`, when a refill re-read
 shows A `merged`, or at step 1 of a later run. Start a restack sub-agent for B (a new agent name; it counts against

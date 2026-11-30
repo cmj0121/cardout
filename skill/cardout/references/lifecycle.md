@@ -24,6 +24,12 @@ returns `forbidden`. A human may close an epic or story, after which nothing can
   The status does not change; an `initial` card returns `forbidden` (queue it first). A `conflict` means someone
   holds it: skip the card. A card whose `agent` is set is only for agents whose name starts with it; any other pick
   returns `forbidden` (`<key> is for <agent> agents`): skip the card.
+- A successful pick returns a `pick_token`, the holder's proof. Every holder tool takes it as `pick_token`; a missing
+  or wrong one answers `forbidden`, even under the holder's agent name. Keep it only in the context of the agent that
+  picked: never in card text, a commit, a pull request, a file or a message, and never pass it to another agent. Each
+  pick issues a new token; ending the pick (release, block, close, merge, expiry) voids it.
+- A pick made before the server issued pick tokens has none, so no holder tool works on it: wait for its handle time
+  to run out, then pick the card again and use the new token.
 - When the rules require acceptance criteria and the card in `queued` has none, the pick returns the card
   `blocked` and you hold nothing. Move on.
 - The holder's first move is `queued` → `planning`. Only the holder moves the card or comments on it as its
@@ -34,6 +40,8 @@ returns `forbidden`. A human may close an epic or story, after which nothing can
   `mcp__cardout__card_get`; if it is `closed` or no longer yours, stop working it.
 
 ## Which tool moves what
+
+Every `holder` tool also takes the `pick_token` from your pick.
 
 | Tool                         | Who       | Effect                                                                 |
 | ---------------------------- | --------- | ---------------------------------------------------------------------- |
@@ -81,3 +89,5 @@ A tool error reads `<code>: <message>`:
 | `forbidden`  | Not the holder, an epic/story, not queued, closed parent. | Re-read the card; stop if not yours. |
 | `conflict`   | Someone holds the card, or the repository URL exists.     | Skip the card; use the named repo.   |
 | `cross_repo` | A parent from another repository.                         | Use a parent in the same repository. |
+
+On a holder tool, `forbidden` also means a wrong `pick_token`: send the one your pick returned, unchanged.
