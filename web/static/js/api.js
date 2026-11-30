@@ -174,6 +174,12 @@ export function createApi({
     rules: ({ repo } = {}) =>
       read(`${repoPath(repo)}/rules`).catch(orNull((e) => e.status === 404)),
 
+    // → the repo's newest run reports first; the server returns 10 by default.
+    listRuns: ({ repo, limit } = {}) =>
+      read(`${repoPath(repo)}/runs${limit ? `?limit=${limit}` : ""}`).then(
+        (out) => out?.runs ?? [],
+      ),
+
     getCard: (key) =>
       read(cardPath(key)).catch(orNull((e) => e.code === "not_found")),
 

@@ -275,6 +275,11 @@ export default {
   "status.noReason": "沒有記錄阻擋原因",
   "status.blockedAt": "{when}被阻擋",
 
+  // Run reports
+  "runs.title": "最近的 run",
+  "runs.empty": "還沒有 run 報告。",
+  "runs.reason": "結束原因：{reason}",
+
   // Merge checker
   "check.label": "合併檢查",
   "check.unreadable": "伺服器無法讀取這個儲存庫，合併檢查暫停中",

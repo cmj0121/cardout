@@ -15,6 +15,7 @@ import {
   typeMark,
 } from "./board.js";
 import { formatDate, getLocale, t } from "../i18n.js";
+import { markdown } from "../markdown.js";
 
 export const noReason = () => t("status.noReason");
 
@@ -100,6 +101,52 @@ export function blockedRow(card) {
   );
 }
 
+// One card's line in a run report: its key, outcome and why.
+function runCard(c) {
+  return h(
+    "li",
+    { class: "run-card", dataset: { outcome: c.outcome } },
+    h("a", { class: "tile-key", href: `#/card/${c.key}` }, c.key),
+    h("span", { class: "run-outcome" }, c.outcome),
+    c.reason ? h("span", { class: "run-card-reason" }, c.reason) : null,
+  );
+}
+
+// A coordinator's report of one run: its name, when, why it ended, its
+// Markdown text and each card's outcome.
+export function runReport(run) {
+  return h(
+    "li",
+    { class: "run-report", dataset: { id: String(run.id) } },
+    h(
+      "p",
+      { class: "run-head" },
+      h("span", { class: "run-name" }, run.run),
+      h(
+        "time",
+        { class: "run-when", datetime: run.at, title: absoluteTime(run.at) },
+        relativeTime(run.at),
+      ),
+    ),
+    h("p", { class: "run-reason" }, t("runs.reason", { reason: run.reason })),
+    run.text ? markdown(run.text, "run-text") : null,
+    run.cards.length > 0 &&
+      h("ul", { class: "run-cards" }, run.cards.map(runCard)),
+  );
+}
+
+// The repository's newest run reports, below the status list.
+export function runsSection(runs) {
+  return h(
+    "section",
+    { class: "runs", "aria-label": t("runs.title") },
+    h("h2", { class: "runs-title" }, t("runs.title")),
+    runs.length > 0
+      ? h("ol", { class: "run-list" }, runs.map(runReport))
+      : h("p", { class: "empty" }, t("runs.empty")),
+  );
+}
+
 // The columns a blocked card can be dropped on to unblock it; shown only
 // while a drag that one of them accepts runs (the row's Unblock… is the
 // keyboard way).
@@ -151,17 +198,16 @@ export function render(root, { api, route, go, toast }) {
         if (repos.length === 0) return { repos };
         const f = parseBoardQuery(route.query, repos);
         const type = f.type.length ? f.type : undefined;
-        const side = await api.listCards({
-          repo: f.repo,
-          status: SIDE_STATUSES,
-          type,
-        });
-        return { repos, f, side };
+        const [side, runs] = await Promise.all([
+          api.listCards({ repo: f.repo, status: SIDE_STATUSES, type }),
+          api.listRuns({ repo: f.repo }),
+        ]);
+        return { repos, f, side, runs };
       },
       draw,
     );
     if (!live() || !loaded) return;
-    const { repos, f, side } = loaded;
+    const { repos, f, side, runs } = loaded;
     if (repos.length === 0) return go("#/board");
     const cards = side.filter((c) => c.status === status);
     const blocked = status === "blocked";
@@ -178,6 +224,7 @@ export function render(root, { api, route, go, toast }) {
         cards.length > 0
           ? h("ol", { class: "stack status-list" }, cards.map(row))
           : h("p", { class: "empty" }, t(`status.empty.${status}`)),
+        runsSection(runs),
       ),
     );
     if (!blocked) return;
