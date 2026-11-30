@@ -46,6 +46,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `GET /session`                   | 回報 GitHub 登入是否開啟，以及目前登入的是誰。                               |
 | `GET /github/repos`              | 分頁列出登入帳號的 GitHub 儲存庫：`?page=`。                                 |
 | `POST /github/import`            | 匯入其中最多 50 個，並連結到該帳號：`repos`，每個為 `owner/name`。           |
+| `POST /repos/:hash/link-login`   | 登入帳號的 token 讀得到時，將沒有 token 的儲存庫連結到該帳號。               |
 
 路徑皆位於 `/api/v1` 底下。`?status=` 與 `?type=` 可重複。`place` 為 `top` 或 `bottom`（預設）。
 在 `PATCH` 中傳入 `"parent": null` 即清除上層，
@@ -70,6 +71,11 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 `rulesHash`（它的 `.cardout.yaml` 中舊版的 `repo.hash`，會被忽略；hash 由 git URL 產生）。`lastCheckAt` 是
 merge checker 最後一次讀取的時間，`nextCheckAt` 是該時間加上規則中的 merge 間隔；伺服器從未檢查或無法讀取該儲存庫時，
 兩者皆為 null。
+
+`link-login` 需要看板的 session（沒有時回 `401`，GitHub 登入未開啟時回 `404`），會把沒有 token 的 `github.com`
+儲存庫連結到登入的帳號，與匯入相同。它會先用該帳號的 token 讀一次儲存庫：讀不到時回 `invalid`，儲存庫已有自己的 token
+時回 `conflict`，那個 token 永遠不會被取代。之後重新讀取儲存庫並回傳它。匯入已在看板上、且沒有 token 的儲存庫時，
+也會以同樣方式連結，狀態為 `linked`。
 
 ## 即時事件
 

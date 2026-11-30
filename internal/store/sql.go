@@ -578,15 +578,23 @@ func (s *SQL) CreateRepo(ctx context.Context, in NewRepo) (Repo, error) {
 const resetRead = ", read_status = 'unknown', last_read_error = NULL"
 
 func (s *SQL) UpdateRepo(ctx context.Context, hash string, p RepoPatch) (Repo, error) {
-	// setting the URL claims it across repos, so it takes reposLock before the repo's own
-	lock := hash
-	if p.SetURL {
-		lock = reposLock
+	if p.SetToken && p.SetTokenLogin {
+		return Repo{}, fail(Invalid, "give a token or a linked GitHub account, not both")
 	}
+	// setting the URL claims it across repos, and linking an account keeps it from being
+	// forgotten meanwhile, so each takes its lock before the repo's own
+	var locks []string
+	if p.SetURL {
+		locks = append(locks, reposLock)
+	}
+	if p.SetTokenLogin {
+		locks = append(locks, sessionsLock)
+	}
+	locks = append(locks, hash)
 	var repo Repo
-	err := s.write(ctx, lock, func(tx *sql.Tx) error {
-		if p.SetURL {
-			if err := s.d.lock(ctx, tx, hash); err != nil {
+	err := s.write(ctx, locks[0], func(tx *sql.Tx) error {
+		for _, l := range locks[1:] {
+			if err := s.d.lock(ctx, tx, l); err != nil {
 				return err
 			}
 		}
@@ -644,10 +652,42 @@ func (s *SQL) UpdateRepo(ctx context.Context, hash string, p RepoPatch) (Repo, e
 				return err
 			}
 		}
+		if p.SetTokenLogin {
+			if err := s.linkLogin(ctx, tx, cur, p.TokenLogin); err != nil {
+				return err
+			}
+		}
 		repo, err = s.getRepo(ctx, tx, hash)
 		return err
 	})
 	return repo, err
+}
+
+// linkLogin links the GitHub account login to repo cur; see RepoPatch.SetTokenLogin.
+func (s *SQL) linkLogin(ctx context.Context, tx *sql.Tx, cur Repo, login string) error {
+	if cur.URL == nil {
+		return fail(Invalid, "add the repository URL before linking a GitHub account")
+	}
+	u, err := ParseRepoURL(*cur.URL)
+	if err != nil {
+		return err
+	}
+	if !u.GitHub {
+		return fail(Invalid, "a GitHub account is only linked to github.com repositories")
+	}
+	switch {
+	case cur.TokenSource == TokenFromRepo:
+		return fail(Conflict, "repository %s has its own token; remove it before using a GitHub sign-in", cur.Hash)
+	case cur.TokenLogin == login:
+		return nil
+	case cur.TokenLogin != "":
+		return fail(Conflict, "repository %s already reads with another GitHub sign-in", cur.Hash)
+	}
+	if err := s.mustAccount(ctx, tx, login); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, s.q("UPDATE repos SET token_login = ?"+resetRead+" WHERE hash = ? AND token_cipher IS NULL"), login, cur.Hash)
+	return err
 }
 
 func (s *SQL) RepoToken(ctx context.Context, hash string) (string, error) {

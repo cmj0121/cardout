@@ -464,6 +464,23 @@ export function createFakeApi({
       return clone(repo);
     },
 
+    // The fake has no sign-in token to probe with: it links any GitHub repo
+    // without a token.
+    linkLogin(hash) {
+      const repo = repoOf(hash);
+      const u = repo.url && parseURL(repo.url);
+      if (!u?.github)
+        fail(
+          "invalid",
+          "only a github.com repository reads with a GitHub sign-in",
+        );
+      if (repo.hasToken)
+        fail("conflict", `repository ${hash} already has a token`);
+      Object.assign(repo, { hasToken: true, tokenSource: "login" });
+      readRepo(repo);
+      return clone(repo);
+    },
+
     refreshRepo(hash) {
       const repo = repoOf(hash);
       if (!repo.url) fail("invalid", `repository ${hash} has no URL`);

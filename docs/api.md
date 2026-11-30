@@ -44,6 +44,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `GET /session`                   | Says whether GitHub sign-in is on and who is signed in.                        |
 | `GET /github/repos`              | Lists the signed-in account's GitHub repositories, a page at a time: `?page=`. |
 | `POST /github/import`            | Imports up to 50 of them, linked to the account: `repos`, `owner/name` each.   |
+| `POST /repos/:hash/link-login`   | Links a repo with no token to the signed-in account, once its token reads it.  |
 
 Paths are under `/api/v1`. `?status=` and `?type=` may repeat. `place` is `top` or `bottom` (the default).
 `"parent": null` in a `PATCH` clears the parent, and `"branch": null` or `"pr": null` clears the branch or pull
@@ -67,6 +68,12 @@ GitHub sign-in; never the token or the login), `defaultBranch`, `readStatus` (`u
 `lastReadError`, `lastReadAt` and `rulesHash` (the legacy `repo.hash` in its `.cardout.yaml`, ignored; the hash comes
 from the git URL). `lastCheckAt` is the merge checker's last read and `nextCheckAt` that time plus the rules' merge
 interval; both are null when the server never checked the repository or cannot read it.
+
+`link-login` needs a board session (`401` without one, `404` while GitHub sign-in is off) and links a
+`github.com` repository that has no token to the signed-in account, as an import does. It first reads the
+repository with the account's token: `invalid` when that token cannot read it, `conflict` when the repository has a
+token of its own, which is never replaced. It then reads the repository again and returns it. An import of a
+repository already on the board links it the same way when it has no token, with the status `linked`.
 
 ## Live events
 

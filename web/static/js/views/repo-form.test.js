@@ -6,6 +6,7 @@ import { ApiError } from "../api.js";
 import {
   authFix,
   authNotice,
+  linkSignIn,
   needsAttention,
   readBadge,
   readState,
@@ -450,4 +451,99 @@ test("authNotice shows nothing for other read failures", () => {
     refused({ tokenSource: "none" }),
   ])
     assert.equal(authNotice(repo, { next: "#/board" }), null);
+});
+
+// An imported private repo: GitHub does not show it to a read with no token.
+const hidden = (extra = {}) =>
+  refused({
+    hasToken: false,
+    tokenSource: "none",
+    lastReadError: "repository unreadable: not_found",
+    ...extra,
+  });
+
+test("authFix links the sign-in only for not_found on a GitHub repo with no token", () => {
+  assert.equal(authFix(hidden()), "link");
+  assert.equal(authFix(hidden(), { signIn: false }), "addtoken");
+  for (const repo of [
+    hidden({ tokenSource: "login" }),
+    hidden({ tokenSource: "repo" }),
+    hidden({ lastReadError: "repository unreadable: network" }),
+    hidden({ readStatus: "ok", lastReadError: null }),
+    hidden({ url: "https://gitlab.com/me/demo" }),
+  ])
+    assert.notEqual(authFix(repo), "link", JSON.stringify(repo));
+  assert.equal(authFix(hidden({ tokenSource: "login" })), null);
+  assert.equal(authFix(hidden({ url: "https://gitlab.com/me/demo" })), null);
+});
+
+test("authNotice offers the sign-in's token to a hidden repo", async () => {
+  let linked = 0;
+  const el = authNotice(hidden(), {
+    next: "#/board",
+    setupHref: "#/settings?repo=AB12CD34",
+    onLink: async () => linked++,
+  });
+  assert.equal(el.attrs.role, "status");
+  assert.match(el.textContent, /A private repository needs one/);
+  assert.match(el.textContent, /read it with your GitHub sign-in/);
+  const use = walk(el).find(
+    (n) => n.tag === "button" && n.textContent === "Use my GitHub sign-in",
+  );
+  assert.ok(use);
+  assert.deepEqual(
+    walk(el)
+      .filter((n) => n.tag === "a")
+      .map((a) => [a.textContent, a.attrs.href]),
+    [["Open Repo setup", "#/settings?repo=AB12CD34"]],
+  );
+  await use.listeners.click();
+  assert.equal(linked, 1);
+  assert.notEqual(use.disabled, true);
+
+  const setup = authNotice(hidden(), { next: "#/settings", onLink() {} });
+  assert.match(setup.textContent, /token of its own below/);
+  assert.equal(walk(setup).filter((n) => n.tag === "a").length, 0);
+
+  const off = authNotice(hidden(), {
+    next: "#/board",
+    setupHref: "#/settings?repo=AB12CD34",
+    signIn: false,
+  });
+  assert.match(off.textContent, /give it an access token in Repo setup/);
+  assert.equal(walk(off).filter((n) => n.tag === "button").length, 0);
+});
+
+test("authNotice shows no sign-in link for a repo that has a token", () => {
+  for (const repo of [
+    hidden({ tokenSource: "login" }),
+    hidden({ tokenSource: "repo" }),
+  ])
+    assert.equal(authNotice(repo, { next: "#/board", onLink() {} }), null);
+});
+
+test("linkSignIn links the repo and toasts the outcome", async () => {
+  const calls = [];
+  const toasts = [];
+  const toast = (...args) => toasts.push(args);
+  const repo = { hash: "AB12CD34", name: "me/demo" };
+  await linkSignIn({
+    api: { linkLogin: async (hash) => calls.push(hash) },
+    toast,
+    repo,
+  });
+  await linkSignIn({
+    api: {
+      linkLogin: async () => {
+        throw new Error("your GitHub sign-in cannot read me/demo");
+      },
+    },
+    toast,
+    repo,
+  });
+  assert.deepEqual(calls, ["AB12CD34"]);
+  assert.deepEqual(toasts, [
+    ["me/demo now reads with your GitHub sign-in"],
+    ["Your GitHub sign-in cannot read me/demo", "error"],
+  ]);
 });

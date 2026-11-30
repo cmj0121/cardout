@@ -430,8 +430,8 @@ The account menu has two ways out:
 
 - **Sign out** ends the board's session. The server keeps your token, so imported repositories keep reading.
 - **Sign out and forget my GitHub token** also deletes the token from the server and unlinks it from every
-  repository imported from GitHub. Private ones stop reading until you add a token to them in **Repo setup**;
-  importing them again finds them already on the board and does not link them.
+  repository imported from GitHub. Private ones stop reading until you link them again (see
+  [A repository with no token](#a-repository-with-no-token)) or add a token to them in **Repo setup**.
 
 Forgetting the token on the server does not revoke it at GitHub. To revoke it, open **Settings → Applications →
 Authorized OAuth Apps** ([github.com/settings/applications](https://github.com/settings/applications)) and revoke
@@ -455,6 +455,24 @@ merge check scheduled, and one still unreadable shows its new error. Other reaso
 A repository with a token of its own that GitHub refuses points to **Repo setup** instead, to replace that token.
 For a private repository the board must keep reading whoever signs in, give it a token of its own (a fine-grained
 token with read access to its contents is enough): it does not depend on your sign-in.
+
+### A repository with no token
+
+A repository with neither a token of its own nor a linked account reads GitHub without a token. For a private one
+GitHub answers as if it did not exist, so it reads as unreadable with `repository unreadable: not_found`, its rules
+and merge checks wait, and passed cards stay in `verifying`. A board brought over with `make import` is the usual
+case: [the export file](#compose) has no tokens, so its private repositories arrive with none.
+
+The board and **Repo setup** then explain that a private repository needs a token and show **Use my GitHub
+sign-in**. The server first reads the repository with your sign-in's token; when that token cannot read it either,
+nothing is linked and the board says why. Otherwise the repository is linked to your account, as if imported from
+GitHub, and read again right away: readable, it is `ok` again with its next merge check scheduled, and a passed
+card whose trailer has landed is marked `merged`. Importing it again with `POST /api/v1/github/import` links it
+the same way. A repository with a token of its own is never linked; a
+token that stopped working is replaced in **Repo setup** instead. Only a board session links a repository: agents
+over `/mcp` have no tool for it, and the token is never shown, logged or returned.
+
+Without GitHub sign-in the notice asks for an access token in **Repo setup** instead.
 
 ## Storage
 

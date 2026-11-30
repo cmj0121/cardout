@@ -400,7 +400,8 @@ GitHub 觸及 rate limit 或無法連線時，選擇器會顯示原因，你可�
 
 - **Sign out** 結束看板的 session。伺服器保留你的 token，匯入的儲存庫仍可繼續讀取。
 - **Sign out and forget my GitHub token** 還會從伺服器刪除 token，並從每個由 GitHub 匯入的儲存庫解除連結。
-  私有儲存庫在你於 **Repo setup** 為它加上 token 之前都無法讀取；再次匯入只會發現它已在看板上，不會重新連結。
+  私有儲存庫在你重新連結它（見[沒有 token 的儲存庫](#沒有-token-的儲存庫)）或於 **Repo setup** 為它加上 token
+  之前都無法讀取。
 
 在伺服器上忘記 token 並不會在 GitHub 撤銷它。要撤銷，請開啟 **Settings → Applications → Authorized OAuth Apps**
 （[github.com/settings/applications](https://github.com/settings/applications)）並撤銷這個 app。
@@ -421,6 +422,21 @@ GitHub 可能在看板不知情的情況下撤銷 token：例如如上所述撤�
 儲存庫使用自己的 token 而被 GitHub 拒絕時，則會提示到 **Repo setup** 更換那個 token。
 若私有儲存庫需要不論誰登入都能持續被看板讀取，請給它自己的 token（只需對內容有讀取權限的 fine-grained token）：
 這樣它就不依賴你的登入。
+
+### 沒有 token 的儲存庫
+
+既沒有自己的 token、也沒有連結帳號的儲存庫，會不帶 token 讀取 GitHub。私有儲存庫在這種情況下，GitHub 會回應得像它不存在，
+因此顯示無法讀取，錯誤是 `repository unreadable: not_found`，它的規則與 merge check 都會停住，已通過的 card 會一直停在
+`verifying`。最常見的情況是用 `make import` 搬過來的看板：[匯出檔](#compose)不含 token，所以私有儲存庫匯入後沒有任何 token。
+
+看板與 **Repo setup** 這時會說明私有儲存庫需要 token，並顯示 **Use my GitHub sign-in** 按鈕。伺服器會先用你登入的 token
+讀一次這個儲存庫；那個 token 也讀不到時，不會建立連結，並由看板說明原因。讀得到時，儲存庫會連結到你的帳號，就像從 GitHub
+匯入的一樣，並立刻重新讀取：可讀的會回到 `ok` 並排定下一次 merge check，trailer 已落地的已通過 card 會被標成 `merged`。
+以 `POST /api/v1/github/import` 再次匯入它，也會以同樣方式連結。已有自己 token
+的儲存庫永遠不會被改成連結；失效的 token 請改在 **Repo setup** 更換。只有看板的 session 能建立連結：透過 `/mcp`
+的 agent 沒有這個工具，token 也從不顯示、寫入 log 或出現在回應中。
+
+沒有開啟 GitHub 登入時，提示會改為請你在 **Repo setup** 加上 access token。
 
 ## 儲存
 

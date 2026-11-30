@@ -193,6 +193,11 @@ type RepoPatch struct {
 	Name     string
 	SetToken bool
 	Token    *string // nil clears the token; either way a linked account is unlinked
+	// SetTokenLogin links the GitHub account TokenLogin to a github.com repo without a token of
+	// its own: a repo with its own token, or linked to another account -> Conflict; relinking the
+	// same account is a no-op. Not with SetToken.
+	SetTokenLogin bool
+	TokenLogin    string
 }
 
 type NewCard struct {

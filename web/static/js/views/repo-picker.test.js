@@ -177,9 +177,17 @@ test("rowNote names each result and an already imported repo", () => {
     rowNote(repo, { status: "error", message: "not found or no access" }),
     { tone: "alarm", text: "Not found or no access" },
   );
+  assert.deepEqual(rowNote(repo, { status: "linked" }), {
+    tone: "ok",
+    text: "Now reads with your sign-in",
+  });
   assert.equal(
     summary([{ status: "exists" }, { status: "created" }]),
     "Imported 1 repository, 1 already on the board",
+  );
+  assert.equal(
+    summary([{ status: "linked" }, { status: "exists" }]),
+    "1 now read with your GitHub sign-in, 1 already on the board",
   );
 });
 

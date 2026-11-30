@@ -37,6 +37,7 @@ func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker
 	v1.POST("/repos", a.createRepo)
 	v1.PATCH("/repos/:hash", a.updateRepo)
 	v1.POST("/repos/:hash/refresh", a.refreshRepo)
+	v1.POST("/repos/:hash/link-login", p.linkLogin)
 	v1.GET("/repos/:hash/cards", a.listCards)
 	v1.GET("/repos/:hash/counts", a.counts)
 	v1.GET("/repos/:hash/rules", a.rules)
