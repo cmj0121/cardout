@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 
@@ -15,10 +16,10 @@ func sqliteMigrations() []*goose.Migration {
 	return []*goose.Migration{
 		goose.NewGoMigration(6,
 			&goose.GoFunc{RunDB: func(ctx context.Context, db *sql.DB) error {
-				return rebuildCards(ctx, db, statusesQueued, "")
+				return rebuildCards(ctx, db, statusesQueued, "", "UPDATE cards SET status = 'queued' WHERE status = 'initial' AND pick_agent IS NOT NULL")
 			}},
 			&goose.GoFunc{RunDB: func(ctx context.Context, db *sql.DB) error {
-				return rebuildCards(ctx, db, statusesNoQueue, "UPDATE cards SET status = 'initial' WHERE status = 'queued'")
+				return rebuildCards(ctx, db, statusesNoQueue, "UPDATE cards SET status = 'initial' WHERE status = 'queued'", "")
 			}}),
 	}
 }
@@ -29,8 +30,9 @@ const (
 )
 
 // rebuildCards recreates the cards table with the status CHECK over statuses, keeping
-// every row, after running before (when set), and fails unless foreign_key_check is clean.
-func rebuildCards(ctx context.Context, db *sql.DB, statuses, before string) (err error) {
+// every row, running before and after the rebuild (each when set) in its transaction, and
+// fails unless foreign_key_check is clean.
+func rebuildCards(ctx context.Context, db *sql.DB, statuses, before, after string) (err error) {
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return err
@@ -40,8 +42,11 @@ func rebuildCards(ctx context.Context, db *sql.DB, statuses, before string) (err
 		return err
 	}
 	defer func() {
-		if _, perr := conn.ExecContext(context.Background(), "PRAGMA foreign_keys=ON"); err == nil {
-			err = perr
+		if _, perr := conn.ExecContext(context.Background(), "PRAGMA foreign_keys=ON"); perr != nil {
+			discard(conn)
+			if err == nil {
+				err = perr
+			}
 		}
 	}()
 	tx, err := conn.BeginTx(ctx, nil)
@@ -84,6 +89,9 @@ func rebuildCards(ctx context.Context, db *sql.DB, statuses, before string) (err
 	if before != "" {
 		steps = append([]string{before}, steps...)
 	}
+	if after != "" {
+		steps = append(steps, after)
+	}
 	for _, q := range steps {
 		if _, err := tx.ExecContext(ctx, q); err != nil {
 			return err
@@ -100,4 +108,9 @@ func rebuildCards(ctx context.Context, db *sql.DB, statuses, before string) (err
 		return err
 	}
 	return tx.Commit()
+}
+
+// discard marks conn bad so the pool closes it instead of reusing it with foreign keys off.
+func discard(conn *sql.Conn) {
+	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 }

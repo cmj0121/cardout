@@ -39,7 +39,7 @@ func DefaultRules() Rules {
 		MergeLimit:    5,
 		Visibility:    "private",
 		Parallel:      3,
-		AutoMerge:     true,
+		AutoMerge:     false,
 	}
 }
 

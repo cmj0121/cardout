@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -36,17 +37,19 @@ func untilStop(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 type mcpTools struct {
-	st     store.Store
-	mc     *MergeChecker
-	logger zerolog.Logger
+	st      store.Store
+	mc      *MergeChecker
+	logger  zerolog.Logger
+	drain   *Drain
+	waiters *atomic.Int64 // card_wait calls in progress
 }
 
 // newMCP returns the Streamable HTTP handler exposing the agent tools over st. In service
 // mode the SDK's loopback Host check is off: hostGuard checks Host, and a same-host proxy
-// forwards the public one.
-func newMCP(st store.Store, mc *MergeChecker, logger zerolog.Logger, service bool) http.Handler {
+// forwards the public one. card_wait returns at once once d drains, and counts itself in waiters.
+func newMCP(st store.Store, mc *MergeChecker, logger zerolog.Logger, service bool, d *Drain, waiters *atomic.Int64) http.Handler {
 	s := mcp.NewServer(&mcp.Implementation{Name: "cardout", Version: version.Version}, nil)
-	m := &mcpTools{st: st, mc: mc, logger: logger}
+	m := &mcpTools{st: st, mc: mc, logger: logger, drain: d, waiters: waiters}
 	m.register(s)
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{
 		SessionTimeout:             30 * time.Minute,
@@ -217,6 +220,9 @@ type cardsOut struct {
 // waitPoll is how often card_wait re-reads the store.
 var waitPoll = 2 * time.Second
 
+// maxWaiters caps the card_wait calls in progress server-wide; more are Busy.
+var maxWaiters int64 = 16
+
 const (
 	maxWaitExclude = 500
 	maxWaitSeconds = 120
@@ -226,6 +232,7 @@ type cardWaitIn struct {
 	Repo           string   `json:"repo" jsonschema:"repository hash"`
 	Exclude        []string `json:"exclude,omitempty" jsonschema:"card keys to ignore (at most 500)"`
 	TimeoutSeconds int      `json:"timeout_seconds,omitempty" jsonschema:"how long to wait, 1..120 seconds; default 60"`
+	QueuedBy       string   `json:"queued_by,omitempty" jsonschema:"human (default): only cards last queued by a person; any: also cards an agent queued"`
 }
 
 type cardLinkIn struct {
@@ -404,7 +411,7 @@ func (m *mcpTools) register(s *mcp.Server) {
 	}
 	queueTool("card_queue", "Queue a task or bug (or every initial task/bug under an epic or story) so agents can pick it.", st.QueueCard)
 	queueTool("card_unqueue", "Take queued cards back to initial.", st.UnqueueCard)
-	addTool(s, m, "card_wait", "Wait until a repository has an unpicked queued, planning, processing or verifying task or bug not in exclude; returns them in rank order, or none on timeout.",
+	addTool(s, m, "card_wait", "Wait until a repository has an unpicked queued, planning, processing or verifying task or bug not in exclude (by default only ones a person queued); returns them in rank order, or none on timeout or server drain.",
 		m.wait)
 	addTool(s, m, "card_release", "Holder only. Give a card back without changing its status.",
 		func(ctx context.Context, in cardReleaseIn) (store.Card, error) {
@@ -455,7 +462,8 @@ func (m *mcpTools) register(s *mcp.Server) {
 	}
 }
 
-// wait polls the store every waitPoll for ready cards until there is one, the timeout or ctx ends.
+// wait polls the store every waitPoll for ready cards until there is one, the timeout,
+// the drain or server stop (both answer no cards), or ctx ends.
 func (m *mcpTools) wait(ctx context.Context, in cardWaitIn) (cardListOut, error) {
 	timeout := in.TimeoutSeconds
 	if timeout == 0 {
@@ -467,8 +475,25 @@ func (m *mcpTools) wait(ctx context.Context, in cardWaitIn) (cardListOut, error)
 	if len(in.Exclude) > maxWaitExclude {
 		return cardListOut{}, invalid(fmt.Sprintf("exclude may hold at most %d keys", maxWaitExclude))
 	}
+	anyQueuer := in.QueuedBy == "any"
+	if in.QueuedBy != "" && in.QueuedBy != "human" && !anyQueuer {
+		return cardListOut{}, invalid("queued_by must be human or any")
+	}
 	if _, err := findRepo(ctx, m.st, in.Repo); err != nil {
 		return cardListOut{}, err
+	}
+	if m.waiters.Add(1) > maxWaiters {
+		m.waiters.Add(-1)
+		return cardListOut{}, &store.Error{Code: store.Busy, Message: "too many waiters"}
+	}
+	defer m.waiters.Add(-1)
+	none := cardListOut{Cards: []listedCard{}}
+	if m.drain.Draining() {
+		return none, nil
+	}
+	var stop <-chan struct{}
+	if s, ok := ctx.Value(stopKey{}).(context.Context); ok {
+		stop = s.Done()
 	}
 	excluded := make(map[string]bool, len(in.Exclude))
 	for _, k := range in.Exclude {
@@ -479,27 +504,49 @@ func (m *mcpTools) wait(ctx context.Context, in cardWaitIn) (cardListOut, error)
 	tick := time.NewTicker(waitPoll)
 	defer tick.Stop()
 	for {
-		cards, err := m.st.ListCards(ctx, store.CardFilter{Repo: in.Repo, Status: store.Pickable, Type: []string{"task", "bug"}})
-		if err != nil {
-			return cardListOut{}, err
-		}
-		out := cardListOut{Cards: []listedCard{}}
-		for _, c := range cards {
-			if c.Pick == nil && !excluded[c.Key] {
-				out.Cards = append(out.Cards, listedCard{Card: c})
-			}
-		}
-		if len(out.Cards) > 0 {
-			return out, nil
+		out, err := m.ready(ctx, in.Repo, excluded, anyQueuer)
+		if err != nil || len(out.Cards) > 0 {
+			return out, err
 		}
 		select {
 		case <-ctx.Done():
 			return cardListOut{}, ctx.Err()
+		case <-m.drain.Done():
+			return none, nil
+		case <-stop:
+			return none, nil
 		case <-deadline.C:
-			return out, nil
+			return none, nil
 		case <-tick.C:
 		}
 	}
+}
+
+// ready lists repo's unpicked pickable tasks and bugs not in excluded, in rank order; unless
+// anyQueuer, only those whose latest queue event is not by an agent.
+func (m *mcpTools) ready(ctx context.Context, repo string, excluded map[string]bool, anyQueuer bool) (cardListOut, error) {
+	cards, err := m.st.ListCards(ctx, store.CardFilter{Repo: repo, Status: store.Pickable, Type: []string{"task", "bug"}})
+	if err != nil {
+		return cardListOut{}, err
+	}
+	out := cardListOut{Cards: []listedCard{}}
+	for _, c := range cards {
+		if c.Pick != nil || excluded[c.Key] || !anyQueuer && !humanQueued(c.Activity) {
+			continue
+		}
+		out.Cards = append(out.Cards, listedCard{Card: c})
+	}
+	return out, nil
+}
+
+// humanQueued reports whether the latest queue event in activity is by someone other than an agent.
+func humanQueued(activity []store.Event) bool {
+	for i := len(activity) - 1; i >= 0; i-- {
+		if activity[i].Kind == "queue" {
+			return activity[i].Actor.Kind != "agent"
+		}
+	}
+	return false
 }
 
 var errMergeMoved = invalid("the merge check now runs on the server; add this repository's URL on the board (Repo setup)")

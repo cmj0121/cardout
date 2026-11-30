@@ -81,20 +81,10 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*SQL, error) {
 	if err != nil {
 		return nil, err
 	}
-	fsys, err := fs.Sub(migrations, "migrations/"+d.name())
+	p, err := migrator(db, d)
 	if err != nil {
 		db.Close()
 		return nil, err
-	}
-	gopts, err := d.gooseOptions()
-	if err != nil {
-		db.Close()
-		return nil, fmt.Errorf("migrations: %w", err)
-	}
-	p, err := goose.NewProvider(d.goose(), db, fsys, gopts...)
-	if err != nil {
-		db.Close()
-		return nil, fmt.Errorf("migrations: %w", err)
 	}
 	if _, err := p.Up(ctx); err != nil {
 		db.Close()
@@ -108,6 +98,52 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*SQL, error) {
 		opt(s)
 	}
 	return s, nil
+}
+
+// MigrateDownTo rolls the database cfg names back to version with the migrations Open
+// applies, and returns the version it is at afterwards.
+func MigrateDownTo(ctx context.Context, cfg Config, version int64) (int64, error) {
+	db, d, err := connect(cfg)
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+	p, err := migrator(db, d)
+	if err != nil {
+		return 0, err
+	}
+	have, err := p.GetDBVersion(ctx)
+	if err != nil {
+		return 0, err
+	}
+	known := slices.ContainsFunc(p.ListSources(), func(s *goose.Source) bool { return s.Version == version })
+	if version < 1 || !known {
+		return 0, fail(Invalid, "no schema version %d to roll back to", version)
+	}
+	if version >= have {
+		return 0, fail(Invalid, "the schema is at version %d; roll back only to an earlier one", have)
+	}
+	if _, err := p.DownTo(ctx, version); err != nil {
+		return 0, fmt.Errorf("migrate %s database down to %d: %w", d.name(), version, err)
+	}
+	return p.GetDBVersion(ctx)
+}
+
+// migrator is the goose Provider over d's embedded migrations.
+func migrator(db *sql.DB, d dialect) (*goose.Provider, error) {
+	fsys, err := fs.Sub(migrations, "migrations/"+d.name())
+	if err != nil {
+		return nil, err
+	}
+	gopts, err := d.gooseOptions()
+	if err != nil {
+		return nil, fmt.Errorf("migrations: %w", err)
+	}
+	p, err := goose.NewProvider(d.goose(), db, fsys, gopts...)
+	if err != nil {
+		return nil, fmt.Errorf("migrations: %w", err)
+	}
+	return p, nil
 }
 
 func connect(cfg Config) (*sql.DB, dialect, error) {

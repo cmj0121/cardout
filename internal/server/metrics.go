@@ -3,6 +3,7 @@ package server
 import (
 	"net/http"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -35,7 +36,7 @@ type metrics struct {
 }
 
 // newMetrics registers the runtime, build, HTTP, stream, merge-check and drain collectors.
-func newMetrics(b *Broker, d *Drain) *metrics {
+func newMetrics(b *Broker, d *Drain, waiters *atomic.Int64) *metrics {
 	m := &metrics{
 		reg: prometheus.NewRegistry(),
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -68,6 +69,10 @@ func newMetrics(b *Broker, d *Drain) *metrics {
 			Name: "cardout_sse_streams",
 			Help: "Open event streams.",
 		}, func() float64 { return float64(b.Streams()) }),
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "cardout_mcp_waiters",
+			Help: "MCP card_wait calls in progress.",
+		}, func() float64 { return float64(waiters.Load()) }),
 		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 			Name: "cardout_draining",
 			Help: "1 once the server has begun draining, else 0.",

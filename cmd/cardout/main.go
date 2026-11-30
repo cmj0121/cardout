@@ -33,6 +33,28 @@ type CLI struct {
 	Version kong.VersionFlag `help:"Print version information and exit."`
 	Verbose int              `short:"v" type:"counter" help:"Increase log verbosity (-v for debug)."`
 	Serve   ServeCmd         `cmd:"" help:"Run the CardOut web server (loopback only unless --public-url is set). The master secret that encrypts stored GitHub tokens (at least 32 bytes, e.g. openssl rand -hex 32) is read from the CARDOUT_SECRET environment variable or .env only; without it no token can be stored. The database is chosen by CARDOUT_DB_DRIVER (sqlite, the default, or postgres) and CARDOUT_DB_DSN (the SQLite file, default cardout.db; required for postgres, e.g. postgres://user:pass@host:5432/cardout), read from the environment or .env only."`
+	Migrate MigrateCmd       `cmd:"" help:"Manage the database schema; serve migrates it up on start. The database is chosen as for serve (CARDOUT_DB_DRIVER and CARDOUT_DB_DSN)."`
+}
+
+type MigrateCmd struct {
+	DownTo MigrateDownToCmd `cmd:"" name:"down-to" help:"Roll the schema back to <version>, to run an older cardout binary (stop the server first)."`
+}
+
+type MigrateDownToCmd struct {
+	Version int64 `arg:"" help:"Schema version to roll back to (e.g. 5)."`
+}
+
+func (c *MigrateDownToCmd) Run(logger zerolog.Logger) error {
+	cfg, err := dbConfig()
+	if err != nil {
+		return err
+	}
+	v, err := store.MigrateDownTo(context.Background(), cfg, c.Version)
+	if err != nil {
+		return err
+	}
+	logger.Info().Str("driver", cfg.Driver).Int64("schema", v).Msg("database migrated down")
+	return nil
 }
 
 type ServeCmd struct {
