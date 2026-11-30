@@ -78,3 +78,32 @@ repository first.
   filed from an issue shows **GitHub issue**, `#12` linking to it, in its detail; its comments and its end
   (`merged` or `closed`) are written back to the issue, and while that sync fails the field says why and when it
   tries again (see [Card API](api.md#issue-sync)).
+
+## Language
+
+The board speaks English and Traditional Chinese (`zh-TW`). Only the board's own words change: a card's subject,
+summary, acceptance criteria and comments always show as they were written, and dates and times follow the
+chosen language.
+
+- **First visit:** a browser whose language is `zh-*` (`zh-TW`, `zh-HK`, `zh-CN`, …) gets `zh-TW`; any other
+  language gets English.
+- **Switching:** pick a language under **Language** in the account menu (the avatar or `⋯` at the right of the
+  navbar) or at the top of **Repo setup**. The board redraws in it at once, without a reload, and `<html lang>`
+  follows.
+- **Remembered:** the choice is kept in this browser (`localStorage` key `cardout.locale`) and wins over the
+  browser's language on every later visit. Clearing site data goes back to the browser's language.
+
+### Adding a language
+
+The strings live in `web/static/js/locales/`, one ES module per language, each a flat object of dotted keys such
+as `"board.add": "Add card"`. `{name}` marks a value filled in at run time, and a count's two forms end in `.one`
+and `.other`, picked by the language's plural rules. To add one, say Japanese:
+
+1. Copy `web/static/js/locales/en.js` to `web/static/js/locales/ja.js` and translate every value, keeping the keys
+   and every `{name}` as they are.
+2. Import it in `web/static/js/i18n.js` and add it to `LOCALES` with its name in its own language:
+   `ja: { name: "日本語", messages: ja }`.
+3. Teach `detectLocale` in the same file which browser languages map to it (for Japanese, `ja` and `ja-*`).
+4. Run `make test`: `web/static/js/i18n.test.js` checks every language in `LOCALES` against `en.js` and fails
+   when a key or a `{name}` is missing on either side. The files are embedded into the binary with the rest of
+   `web/static`, so there is no build step.
