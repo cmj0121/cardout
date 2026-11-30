@@ -1,0 +1,86 @@
+# Build from source
+
+English | [繁體中文](build.zh-TW.md)
+
+The `cardout` CLI is early: today it prints its version, serves a card API backed by SQLite or PostgreSQL, serves the
+agent tools over MCP with the skill to install, and serves the web board on the same cards. To run it in a container
+instead, see [Docker](modes.md#docker).
+
+## Build and run
+
+```sh
+make build              # builds bin/cardout
+bin/cardout --version   # cardout <version> (<commit>); version from git describe, 0.1.0 on tag v0.1.0
+bin/cardout -v serve    # -v / --verbose enables debug logging
+bin/cardout serve       # serves http://127.0.0.1:8080 (loopback only), cards in ./cardout.db
+bin/cardout serve --demo   # seeds demo repositories and cards when the database is empty
+bin/cardout serve --listen 127.0.0.1:9000   # any loopback address; others need --public-url
+bin/cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com   # public mode, see below
+bin/cardout serve --mode service --public-url https://cards.example.com   # service mode, needs CARDOUT_TOKEN
+bin/cardout serve --data-dir /var/lib/cardout   # git caches for non-GitHub repositories (default ./cardout-data)
+```
+
+Open `http://127.0.0.1:8080` to use the [web board](board.md). Cards live in `./cardout.db` unless you choose
+other [storage](modes.md#storage).
+
+`GET /api/version` returns the build as JSON, e.g. `{"commit":"<commit>","name":"cardout","version":"0.1.0"}`.
+`/healthz` and `/readyz` answer a load balancer or orchestrator; see [Probes](modes.md#probes).
+
+## Make targets
+
+`make run` runs `cardout serve` without building, `make test` runs pre-commit, `gofmt`, `go vet`, `go test`
+and the web UI tests (`node --test`, Node 22.7 or later), `make test-pg` runs the Go tests against the
+PostgreSQL database in `CARDOUT_TEST_PG_DSN` as well, and `make clean` removes `bin/`.
+A plain `go build` skips the version injection and reports `dev (unknown)`.
+
+## Secrets and sign-in
+
+The server reads repositories itself. GitHub repositories need nothing more; any other host needs the `git` binary
+on the server's machine, and only its public repositories can be read. To store GitHub access tokens for private
+repositories, set `CARDOUT_SECRET`, at least 32 bytes, in the environment or in `.env` (see `.env.example`):
+
+```sh
+echo "CARDOUT_SECRET=$(openssl rand -hex 32)" > .env
+```
+
+Without it the server runs, but no token can be stored. See [Credentials](modes.md#credentials).
+
+To sign in to the board with GitHub, register a GitHub OAuth App whose callback URL is
+`http://127.0.0.1:8080/auth/github/callback` (your `--listen` port), and add its client ID and secret next to
+`CARDOUT_SECRET`, which sign-in needs:
+
+```sh
+CARDOUT_GITHUB_CLIENT_ID=<the app's client ID>
+CARDOUT_GITHUB_CLIENT_SECRET=<the app's client secret>
+# CARDOUT_GITHUB_CALLBACK_URL=http://localhost:8080/auth/github/callback   # optional, http:// on a loopback host
+```
+
+Outside service mode, sign-in is identity, not access control: reads, scripts that send no `Origin` header and the
+agent tools stay open to the local machine, and a `--listen` that is not loopback skips sign-in with a warning. In
+service mode it lets in only the GitHub account with the email `CARDOUT_OWNER` verified, and the callback is on the
+public URL. Sign-in asks for the `repo`, `read:user` and `user:email` scopes. See
+[GitHub sign-in](modes.md#github-sign-in) for the app, the `repo` scope and how to forget or revoke the token.
+
+## Beyond loopback
+
+`--public-url` turns on public mode: the server may listen on any address, but other machines reach only
+`/healthz`, `/readyz`, `/robots.txt`, `/sitemap.xml`, `/sitemap.txt` and `/r/<HASH>`, the entry pages of
+repositories whose `.cardout.yaml` sets `seo.visibility: public`. There is no TLS built in; a proxy in front must
+set `Host` to the public host and add a forwarding header such as `X-Forwarded-For`. See
+[Public mode](modes.md#public-mode) before you use it.
+
+[Service mode](modes.md#service-mode) puts CardOut on a server for its one owner. The board, the API and the agent
+tools answer any machine that sends the bearer token `CARDOUT_TOKEN` or holds a GitHub sign-in of the account that
+has the owner's email, `CARDOUT_OWNER`, verified; the probes, the search-engine pages and sign-in stay open, and
+everything else answers `401` or `404`, loopback included:
+
+```sh
+echo "CARDOUT_TOKEN=$(openssl rand -hex 32)" >> .env
+cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.example.com \
+  --trusted-proxy 127.0.0.1/32   # behind a TLS proxy on the same host
+```
+
+To keep it running, [`deploy/`](../deploy/README.md) has systemd and launchd examples, service mode included. On the
+first stop signal the server drains for 5 seconds (`/readyz` answers `503 draining`; a second signal skips it) before
+it shuts down, and `/metrics` serves Prometheus metrics to loopback clients, or to the bearer token in service mode.
+See [Stopping](modes.md#stopping) and [Metrics](modes.md#metrics).

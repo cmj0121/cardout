@@ -1,4 +1,4 @@
-// Client for the server's card API (README "Card API"). Every method returns a
+// Client for the server's card API (docs/api.md). Every method returns a
 // Promise; failures reject with an ApiError carrying the server's error code.
 
 export class ApiError extends Error {

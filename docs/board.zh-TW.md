@@ -1,0 +1,43 @@
+# 網頁看板
+
+[English](board.md) | 繁體中文
+
+本文件以英文版 board.md 為準。
+
+網頁看板是人類建立、排序、排入佇列並即時追蹤 card 的地方，就在處理這些 card 的 agent 旁邊。
+
+## 開啟看板
+
+執行 `bin/cardout serve`（或 `make run`）後開啟 `http://127.0.0.1:8080`，即可在瀏覽器中處理伺服器上的 card。
+加上 `--demo` 啟動即可用示範儲存庫試用；伺服器上還沒有儲存庫時，看板會先請你註冊一個。
+
+## 在看板上工作
+
+- 開啟 [GitHub 登入](modes.zh-TW.md#github-登入)時，看板會請你 **Sign in with GitHub**，並把你的變更記錄為你的
+  GitHub login；帳號選單顯示你的頭像、**Sign out** 與 **Sign out and forget my GitHub token**。
+  未開啟時不需登入，看板上的每項變更都記錄為人類 `local`。
+- Repo 切換器列出伺服器上的儲存庫。看板以同一列的 kanban 欄位呈現 `initial` 到 `merged` 六個狀態；
+  `merged` 欄的 card 預設摺疊（欄首顯示「N cards hidden」，點擊即可展開）。可依類型篩選，並在同一欄內拖曳 card
+  調整順序。
+- 看板即時更新：agent 透過 MCP 建立、認領或移動 card 時，不必重新整理就會出現。事件串流連線時，
+  標頭的標記顯示「Live」，斷線時顯示「Reconnecting…」，分頁隱藏時顯示「Paused」。每個可見的看板分頁各占一條即時連線，
+  而瀏覽器對同一 origin 大約只允許六條 HTTP/1.1 連線，所以同時開啟許多看板視窗時，後續的請求會等待；
+  隱藏的分頁會釋出它的連線。
+- 卡片顯示類型、card 鍵值與標題；agent 認領中的 card 會顯示 pick 標記（從牌堆抽出的一張 card），
+  滑過可看到「picked at … by …」，並有 `⋯` 動作選單。
+- 開啟 card 會以 modal 疊在看板上顯示詳細內容、branch、pull request、活動紀錄與巢狀 card。
+  可建立 card，編輯 card 的 subject、summary、類型、acceptance criteria、上層、branch 與 pull request，
+  也可留言與關閉。Epic 與 story 的狀態會標示為取自其巢狀 card。
+- 卡片的 `⋯` 選單與 card 詳細頁中的 **Queue** 與 **Unqueue**，會將 task 或 bug 在 `initial` 與 `queued` 之間移動，
+  或移動 epic 或 story 底下所有這樣的 card；詳細頁會說明每個動作將移動幾張 card。
+- `blocked` 與 `closed` 是附計數的獨立檢視。blocked 檢視是給人類的工作佇列：每張 card 顯示被 block 的原因，
+  並可透過 **Unblock…** 將它移回流程。
+- 窄螢幕上看板一次顯示一欄，並以狀態選擇器切換。
+- **Repo setup**（repo 切換器旁的齒輪圖示）顯示該 repo 各狀態的 card 數量、它的 **Source**（URL、預設分支、
+  讀取狀態與最近一次的錯誤，以及可新增、替換或移除的 access token）、生效中的規則（唯讀：請在預設分支的
+  `.cardout.yaml` 中修改）與 **Refresh rules**；**Export CSV** 依看板順序下載該 repo 的 card；
+  **Add repository** 會開啟有兩個分頁的對話框：**From GitHub** 可挑選並匯入你的帳號能存取的儲存庫
+  （未啟用 GitHub sign-in 時顯示但無法使用），**Manual** 則以 git URL 註冊儲存庫，可選填 GitHub access token；
+  **Install for agents** 可一鍵複製安裝提示與依看板位址產生的 `claude mcp add` 那一行；**Search engines**
+  顯示該 repo 的 `seo.visibility`，連到 `robots.txt`、sitemap，公開時還有 `/r/<hash>`，並提供可複製到
+  `.cardout.yaml` 的 `seo:` 片段。版本資訊位於帳號選單中。

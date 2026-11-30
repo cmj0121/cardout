@@ -5,7 +5,7 @@ English | [繁體中文](modes.zh-TW.md)
 CardOut runs in standalone mode by default: the server runs on your own machine, for you and the agents on it.
 [Service mode](#service-mode) puts it on a server for its one owner, reachable from anywhere with a token or a
 GitHub sign-in. A service mode shared by a team, with access control, is planned (see
-[What's next](../README.md#whats-next)).
+[What's next](#whats-next)).
 
 ## Standalone
 
@@ -71,7 +71,7 @@ cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.
 ```
 
 The server still has no TLS built in: put a TLS proxy in front (see [Behind a TLS proxy](#behind-a-tls-proxy)).
-A service mode shared by a team, with access control, is planned (see [What's next](../README.md#whats-next)).
+A service mode shared by a team, with access control, is planned (see [What's next](#whats-next)).
 
 | Setting                 | Value                                                                                     |
 | ----------------------- | ----------------------------------------------------------------------------------------- |
@@ -380,7 +380,7 @@ In standalone and public mode, sign-in names who works on the board. It does not
 
 What keeps the board private is still that it answers only the local machine. In [service mode](#service-mode)
 every request needs the owner's session or the bearer token instead; access control for a team sharing one server
-is planned (see [What's next](../README.md#whats-next)).
+is planned (see [What's next](#whats-next)).
 
 ### Repositories from GitHub
 
@@ -429,6 +429,15 @@ Two variables choose it, read from the environment or from `.env` (`.env.example
 
 With SQLite, `cardout serve` keeps cards in `cardout.db` in the current directory, or in the file
 `CARDOUT_DB_DSN` names, and creates the file on first start.
+
+```sh
+CARDOUT_DB_DSN=cards.db bin/cardout serve
+CARDOUT_DB_DRIVER=postgres CARDOUT_DB_DSN='postgres://cardout:change-me@localhost:5432/cardout?sslmode=disable' \
+  bin/cardout serve
+```
+
+The `--db` flag is gone: `cardout serve --db cards.db` is now `CARDOUT_DB_DSN=cards.db cardout serve`, or
+`CARDOUT_DB_DSN=cards.db` in `.env`. The default file, `cardout.db`, is unchanged.
 
 To use PostgreSQL, create an empty database and a user that may create tables in it, then point the server at it:
 
@@ -765,3 +774,10 @@ GitHub. To check the release locally without publishing, run:
 ```sh
 goreleaser release --snapshot --clean
 ```
+
+## What's next
+
+| Capability            | Description                                                                               |
+| --------------------- | ----------------------------------------------------------------------------------------- |
+| **Team service mode** | Service mode for a whole team, not one owner, so the team and its agents share a board.   |
+| **Access control**    | Teams sharing one server control who sees and changes what; today one owner holds it all. |

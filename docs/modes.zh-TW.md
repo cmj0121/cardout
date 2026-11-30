@@ -6,7 +6,7 @@
 
 CardOut 預設以 standalone（單機）模式執行：伺服器在你自己的電腦上，供你與這台電腦上的 agent 使用。
 [Service 模式](#service-模式)把它放到伺服器上供一位擁有者使用，憑 token 或 GitHub 登入即可從任何地方存取。
-供團隊共用、具存取控制的 service 模式已列入規劃（見[接下來](../README.zh-TW.md#接下來)）。
+供團隊共用、具存取控制的 service 模式已列入規劃（見[接下來](#接下來)）。
 
 ## Standalone
 
@@ -65,7 +65,7 @@ cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.
 ```
 
 伺服器仍然沒有內建 TLS：請在前方放一個 TLS proxy（見[在 TLS proxy 後方](#在-tls-proxy-後方)）。
-供團隊共用、具存取控制的 service 模式已列入規劃（見[接下來](../README.zh-TW.md#接下來)）。
+供團隊共用、具存取控制的 service 模式已列入規劃（見[接下來](#接下來)）。
 
 | 設定                    | 值                                                                                      |
 | ----------------------- | --------------------------------------------------------------------------------------- |
@@ -356,7 +356,7 @@ port 取自 `--listen`（伺服器監聽 `[::1]` 時為 `http://[::1]:<port>/…
   讓你的瀏覽器以它選定的帳號登入看板。
 
 讓看板保持私密的，仍然是它只回應本機。在 [service 模式](#service-模式)下，每個請求改為需要擁有者的 session
-或 bearer token；供團隊共用一台伺服器的存取控制已列入規劃（見[接下來](../README.zh-TW.md#接下來)）。
+或 bearer token；供團隊共用一台伺服器的存取控制已列入規劃（見[接下來](#接下來)）。
 
 ### 從 GitHub 匯入儲存庫
 
@@ -400,6 +400,15 @@ GitHub 觸及 rate limit 或無法連線時，選擇器會顯示原因，你可�
 
 使用 SQLite 時，`cardout serve` 將 card 存放在目前目錄下的 `cardout.db`，或 `CARDOUT_DB_DSN` 指定的檔案，
 並在首次啟動時建立該檔案。
+
+```sh
+CARDOUT_DB_DSN=cards.db bin/cardout serve
+CARDOUT_DB_DRIVER=postgres CARDOUT_DB_DSN='postgres://cardout:change-me@localhost:5432/cardout?sslmode=disable' \
+  bin/cardout serve
+```
+
+`--db` 旗標已移除：`cardout serve --db cards.db` 改為 `CARDOUT_DB_DSN=cards.db cardout serve`，
+或在 `.env` 中寫入 `CARDOUT_DB_DSN=cards.db`。預設檔案 `cardout.db` 不變。
 
 要使用 PostgreSQL，請建立一個空的資料庫與可在其中建立資料表的使用者，再讓伺服器指向它：
 
@@ -711,3 +720,10 @@ Base image 以 tag 加 digest 固定，action 以 commit SHA 固定；Dependabot
 ```sh
 goreleaser release --snapshot --clean
 ```
+
+## 接下來
+
+| 功能                  | 說明                                                                               |
+| --------------------- | ---------------------------------------------------------------------------------- |
+| **團隊 service 模式** | 供整個團隊而非單一擁有者使用的 service 模式，讓團隊與其 agent 共用同一個看板。     |
+| **存取控制**          | 共用同一台伺服器的團隊可以控管誰能檢視與變更哪些內容；目前一位擁有者握有全部權限。 |
