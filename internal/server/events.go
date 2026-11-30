@@ -287,11 +287,21 @@ func (n *notifying) Unblock(ctx context.Context, key, to, text string, by store.
 }
 
 func (n *notifying) QueueCard(ctx context.Context, key, text string, by store.Actor) ([]store.Card, error) {
-	return n.st.QueueCard(ctx, key, text, by)
+	return n.cards(n.st.QueueCard(ctx, key, text, by))
 }
 
 func (n *notifying) UnqueueCard(ctx context.Context, key, text string, by store.Actor) ([]store.Card, error) {
-	return n.st.UnqueueCard(ctx, key, text, by)
+	return n.cards(n.st.UnqueueCard(ctx, key, text, by))
+}
+
+// cards publishes one change per returned card.
+func (n *notifying) cards(cards []store.Card, err error) ([]store.Card, error) {
+	if err == nil {
+		for _, c := range cards {
+			n.card(c, nil)
+		}
+	}
+	return cards, err
 }
 
 func (n *notifying) GetRules(ctx context.Context, repo string) (store.Rules, error) {

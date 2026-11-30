@@ -206,8 +206,26 @@ type cardReleaseIn struct {
 type cardStatusIn struct {
 	Agent string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
 	Key   string `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7"`
-	To    string `json:"to" jsonschema:"next status: planning, processing or verifying"`
+	To    string `json:"to" jsonschema:"next status: planning (from queued), processing or verifying"`
 	Text  string `json:"text" jsonschema:"comment explaining the move"`
+}
+
+type cardsOut struct {
+	Cards []store.Card `json:"cards"`
+}
+
+// waitPoll is how often card_wait re-reads the store.
+var waitPoll = 2 * time.Second
+
+const (
+	maxWaitExclude = 500
+	maxWaitSeconds = 120
+)
+
+type cardWaitIn struct {
+	Repo           string   `json:"repo" jsonschema:"repository hash"`
+	Exclude        []string `json:"exclude,omitempty" jsonschema:"card keys to ignore (at most 500)"`
+	TimeoutSeconds int      `json:"timeout_seconds,omitempty" jsonschema:"how long to wait, 1..120 seconds; default 60"`
 }
 
 type cardLinkIn struct {
@@ -374,6 +392,20 @@ func (m *mcpTools) register(s *mcp.Server) {
 			}
 			return st.PickCard(ctx, in.Key, by)
 		})
+	queueTool := func(name, desc string, fn func(context.Context, string, string, store.Actor) ([]store.Card, error)) {
+		addTool(s, m, name, desc, func(ctx context.Context, in cardReleaseIn) (cardsOut, error) {
+			by, err := agentActor(in.Agent)
+			if err != nil {
+				return cardsOut{}, err
+			}
+			cards, err := fn(ctx, in.Key, in.Text, by)
+			return cardsOut{Cards: cards}, err
+		})
+	}
+	queueTool("card_queue", "Queue a task or bug (or every initial task/bug under an epic or story) so agents can pick it.", st.QueueCard)
+	queueTool("card_unqueue", "Take queued cards back to initial.", st.UnqueueCard)
+	addTool(s, m, "card_wait", "Wait until a repository has an unpicked queued, planning, processing or verifying task or bug not in exclude; returns them in rank order, or none on timeout.",
+		m.wait)
 	addTool(s, m, "card_release", "Holder only. Give a card back without changing its status.",
 		func(ctx context.Context, in cardReleaseIn) (store.Card, error) {
 			by, err := agentActor(in.Agent)
@@ -420,6 +452,53 @@ func (m *mcpTools) register(s *mcp.Server) {
 	for _, name := range []string{"merge_due", "merge_report"} {
 		addTool(s, m, name, "Removed: the merge check now runs on the server.",
 			func(context.Context, map[string]any) (struct{}, error) { return struct{}{}, errMergeMoved })
+	}
+}
+
+// wait polls the store every waitPoll for ready cards until there is one, the timeout or ctx ends.
+func (m *mcpTools) wait(ctx context.Context, in cardWaitIn) (cardListOut, error) {
+	timeout := in.TimeoutSeconds
+	if timeout == 0 {
+		timeout = 60
+	}
+	if timeout < 1 || timeout > maxWaitSeconds {
+		return cardListOut{}, invalid(fmt.Sprintf("timeout_seconds must be 1..%d", maxWaitSeconds))
+	}
+	if len(in.Exclude) > maxWaitExclude {
+		return cardListOut{}, invalid(fmt.Sprintf("exclude may hold at most %d keys", maxWaitExclude))
+	}
+	if _, err := findRepo(ctx, m.st, in.Repo); err != nil {
+		return cardListOut{}, err
+	}
+	excluded := make(map[string]bool, len(in.Exclude))
+	for _, k := range in.Exclude {
+		excluded[k] = true
+	}
+	deadline := time.NewTimer(time.Duration(timeout) * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(waitPoll)
+	defer tick.Stop()
+	for {
+		cards, err := m.st.ListCards(ctx, store.CardFilter{Repo: in.Repo, Status: store.Pickable, Type: []string{"task", "bug"}})
+		if err != nil {
+			return cardListOut{}, err
+		}
+		out := cardListOut{Cards: []listedCard{}}
+		for _, c := range cards {
+			if c.Pick == nil && !excluded[c.Key] {
+				out.Cards = append(out.Cards, listedCard{Card: c})
+			}
+		}
+		if len(out.Cards) > 0 {
+			return out, nil
+		}
+		select {
+		case <-ctx.Done():
+			return cardListOut{}, ctx.Err()
+		case <-deadline.C:
+			return out, nil
+		case <-tick.C:
+		}
 	}
 }
 
