@@ -18,7 +18,7 @@ full tests), and avoid fixed ports and shared temp paths where the repository al
 | ----------------------------- | ----------------------------------------------------------------- |
 | `conflict`                    | Someone holds it. Stop and report `skipped`.                      |
 | The card `blocked`            | It lacks required acceptance criteria. Stop and report `blocked`. |
-| `initial`                     | Go to step 2.                                                     |
+| `queued`                      | Go to step 2.                                                     |
 | `planning`                    | Carry on shaping the approach from the comments; step 2.          |
 | `processing`                  | Carry on building from the comments; step 3.                      |
 | `verifying`, `passedAt` empty | Verify the work; step 4.                                          |
@@ -78,11 +78,11 @@ Comment where the work lives, then `mcp__cardout__card_release`. Do not check fo
 check marks the card `merged` once the commit is on the default branch. A review may still ask for changes before
 that.
 
-| Base                         | Land                                                                            |
-| ---------------------------- | ------------------------------------------------------------------------------- |
-| `origin/<default>`           | Merge it when the rules allow: `landed`; when a review must merge it: `passed`. |
-| `stacked on <key>`, unlanded | Leave the pull request for its base to land first; report `passed`.             |
-| A conflict at landing        | Rebase onto its base, verify again (step 4), then land.                         |
+| Base                         | Land                                                                        |
+| ---------------------------- | --------------------------------------------------------------------------- |
+| `origin/<default>`           | `autoMerge` true: merge it, `landed`; false: leave it for review, `passed`. |
+| `stacked on <key>`, unlanded | Leave the pull request for its base to land first; report `passed`.         |
+| A conflict at landing        | Rebase onto its base, verify again (step 4), then land.                     |
 
 ## Already passed
 
@@ -126,7 +126,7 @@ End with exactly one line for the coordinator:
 | Outcome   | When                                                                      |
 | --------- | ------------------------------------------------------------------------- |
 | `landed`  | The pull request merged into the default branch.                          |
-| `passed`  | Passed, the pull request waits on an unlanded base or a review.           |
+| `passed`  | Passed, the pull request waits on an unlanded base or `autoMerge` false.  |
 | `blocked` | The card is blocked: a human must act.                                    |
 | `closed`  | The card was closed as no longer needed.                                  |
 | `skipped` | The pick returned `conflict`: someone else holds it.                      |

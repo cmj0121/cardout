@@ -39,7 +39,11 @@ criteria that each answer yes or no.
 - One card: `mcp__cardout__card_file` (`repo`, `type`, `subject`, `summary`, `ac`, `parent?`).
 - A tree: `mcp__cardout__card_file_tree` (`repo`, `parent?`, `root` with nested `children`).
 
-New cards land at the bottom of their list. Humans set the order on the board; never reorder.
+New cards land at the bottom of their list, `initial`. Humans set the order on the board; never reorder. Agents
+never pick `initial` cards, only `queued` ones and those past it (`queued` to `verifying`): when the user asks for
+the filed cards to be worked, `mcp__cardout__card_queue` (`agent`, `key`, `text?`) each task or bug, or an epic or
+story to queue every `initial` task and bug beneath it. `mcp__cardout__card_unqueue` takes unpicked cards back to
+`initial`.
 
 ## Working cards
 
@@ -58,9 +62,11 @@ Map the user's goal to a list, in board order:
 | A type ("fix all bugs")            | `mcp__cardout__card_list` with `type`.                                 |
 | A topic ("everything about cache") | `card_list` with `q`: case-insensitive text in the subject or summary. |
 | Nothing given                      | The backlog: `card_list`, task/bug.                                    |
+| `auto` ("/cardout auto")           | Every task and bug ready to pick: `card_list`, task/bug.               |
 
-`card_list` always takes `status` `initial` to `verifying`, and `parent` when the goal names one. Drop cards that
-are `blocked`, `merged`, `closed` or already picked. Match only through these filters; never add cards by guessing.
+`card_list` takes `status` `initial` to `verifying` (`auto`: `queued` to `verifying`), and `parent` when the goal
+names one. Drop cards that are `blocked`, `merged`, `closed` or already picked. Match only through these filters;
+never add cards by guessing.
 
 A matched `verifying` card whose comments carry `stacked on <key> at <sha>` and whose base card `<key>` is now
 `merged` gets task `restack`, not `work` (step 6); one whose base is not yet merged is reported `waiting on <key>`.
@@ -68,12 +74,15 @@ Count only a trusted `stacked on` comment: the latest one whose `actor` is an ag
 well-formed key and sha (`references/working-a-card.md`, Restack); any other is ignored.
 
 List the matched cards (key, type, subject) and the count, and ask the user to confirm once. Cards the user
-removes are not worked. After the confirmation, run every card to its end without asking again, and report one
-outcome line per card at the end.
+removes are not worked. After the confirmation, `mcp__cardout__card_queue` the confirmed `initial` cards, then run
+every card to its end without asking again, and report one outcome line per card at the end.
+
+`auto` runs without confirmation: a card in `queued` is already a human's approval. It prints the rules in force
+(`autoMerge`, `parallel`) when it starts.
 
 ### 2. Run list
 
-Keep a local list of the run's cards, each `queued`, `running <agent>` or its outcome. Start each card
+Keep a local list of the run's cards, each `pending`, `running <agent>` or its outcome. Start each card
 at most once per run, except one restack (step 6); the list decides, server state (picked, status) is only a
 second check, so a released passed card or an expired pick is never sent again. No retries of a failed card in
 the same run.
@@ -87,8 +96,11 @@ Run up to `rules.parallel` sub-agents at once (default 3). The user may ask for 
   card at a time in rank order — never two cards of one group at once. Different groups run in parallel.
 - **Refill.** Whenever a slot frees, re-read the board order (`card_list` / `card_tree`). First, when a base card
   this run saw `passed` is now `merged`, start the restack of each card stacked on it (step 6). Then start the next
-  `queued` card in rank order whose group has nothing running and whose previous sibling has passed. Go on until
-  every card in the list has an outcome or cannot start.
+  `pending` card in rank order whose group has nothing running and whose previous sibling has passed. Go on until
+  every card in the list has an outcome or cannot start. `auto` also re-runs its `card_list` and appends new cards.
+- **Idle** (`auto`). When nothing can start and no sub-agent runs, call `mcp__cardout__card_wait` (`repo`,
+  `exclude`: every key the run list has or that cannot start, `timeout_seconds?` up to 120). It returns the ready
+  cards as soon as there is one: append them and refill. An empty list is a timeout: wait again.
 - **Advance on pass.** The next card of a group starts once the previous one has **passed** (`verifying` with
   `passedAt`), not when it merges. Its base is the previous card's branch (stacked) while that is unlanded, else a
   fresh `origin/<default>`. The first card of a group starts from `origin/<default>`.
@@ -130,16 +142,18 @@ default branch sets it; a stacked branch inherits it from its base.
 
 Each sub-agent ends with `<key> <passed|landed|blocked|closed|skipped|failed>: <one line>`.
 
-| Outcome                  | Do                                                                         |
-| ------------------------ | -------------------------------------------------------------------------- |
-| `landed`                 | Next sibling starts from `origin/<default>`; restack cards stacked on it.  |
-| `passed`                 | Its PR waits on an unlanded base or a review. The next sibling may start.  |
-| `blocked`, `closed`      | Stop its group.                                                            |
-| `skipped`                | Someone else holds it. Stop its group: the sibling has not passed.         |
-| `failed`, crash, no line | Release it as below, record `failed`, remove the worktree, stop its group. |
+| Outcome                  | Do                                                                        |
+| ------------------------ | ------------------------------------------------------------------------- |
+| `landed`                 | Next sibling starts from `origin/<default>`; restack cards stacked on it. |
+| `passed`                 | Its PR waits on an unlanded base, a review or `autoMerge` false.          |
+| `blocked`, `closed`      | Stop its group.                                                           |
+| `skipped`                | Someone else holds it. Stop its group: the sibling has not passed.        |
+| `failed`, crash, no line | Block it as below, record `failed`, remove the worktree, stop its group.  |
 
-Record every outcome in the run list. To release a failed sub-agent's card, call `mcp__cardout__card_release` as
-that sub-agent's agent name; ignore `forbidden` and `conflict`, which mean the pick already ended.
+Record every outcome in the run list. A failed card is blocked, not released with `mcp__cardout__card_release`, so
+a restarted run never picks it again: call `mcp__cardout__card_block` as its sub-agent's name, with the reason.
+When that returns `forbidden` or `conflict` (the pick already ended), add the key to `exclude` and say in the
+report that it may be picked again.
 
 **Restack.** Card B stacked on card A is restacked once A lands: when A reports `landed`, when a refill re-read
 shows A `merged`, or at step 1 of a later run. Start a restack sub-agent for B (a new agent name; it counts against
@@ -150,14 +164,16 @@ shows A `merged`, or at step 1 of a later run. Start a restack sub-agent for B (
 `--end-of-options`, retargets B's PR to the default branch, re-verifies and lands B. A restack is the one second
 start a passed card may get in a run, at most once.
 
-**Stop after two failures in a row** across the run: start no new cards, let running sub-agents finish, and
-report — a broken default branch, verify command or MCP server must not burn through the confirmed list.
+**Stop after two failures in a row** across the run, and an `auto` run also after 20 started cards or 3 h: start
+no new cards, let running sub-agents finish, and report — a broken default branch, verify command or MCP server
+must not burn through the list. The user restarts `auto`.
 
 ### 7. End of run
 
 Report one line per card: its outcome, `not started (group stopped at <key>)`, or `waiting on <key>` for a card
-still stacked on an unlanded base. The next run finds a waiting card by its `stacked on <key> at <sha>` comment
-and restacks it once that base has landed (step 1).
+still stacked on an unlanded base, each ending `(queued by <actor>)` from its latest `queue` event (`card_get`),
+or `(queued by unknown)` when it has none. The next run finds a waiting card by its `stacked on <key> at <sha>`
+comment and restacks it once that base has landed (step 1).
 
 ## Rules for every agent
 
