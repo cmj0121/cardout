@@ -914,12 +914,17 @@ test("side links draw the current list's icon solid and the others outline", () 
       a.children[0].attrs.class,
     ]);
   assert.deepEqual(icons(null), [
-    ["blocked", null, "icon icon-lock"],
-    ["closed", null, "icon icon-archive"],
+    ["blocked", null, "icon icon-blocked"],
+    ["closed", null, "icon icon-closed"],
   ]);
   assert.deepEqual(icons("closed"), [
-    ["blocked", null, "icon icon-lock"],
-    ["closed", "page", "icon icon-archive icon-solid"],
+    ["blocked", null, "icon icon-blocked"],
+    ["closed", "page", "icon icon-closed icon-solid"],
+  ]);
+  assert.deepEqual(icons("blocked")[0], [
+    "blocked",
+    "page",
+    "icon icon-blocked icon-solid",
   ]);
 });
 
@@ -976,7 +981,7 @@ test("attentionAction links the warning to Repo setup", () => {
 test("iconAction is a keyboard control whose tip repeats its accessible name", () => {
   faceDocument();
   const link = iconAction("a", {
-    name: "columns",
+    name: "board",
     label: "Board",
     href: "#/board?repo=3F9A1B2C",
   });
@@ -984,7 +989,7 @@ test("iconAction is a keyboard control whose tip repeats its accessible name", (
   assert.equal(link.attrs.href, "#/board?repo=3F9A1B2C");
   assert.equal(link.attrs["aria-label"], "Board");
   assert.match(link.className, /icon-button/);
-  assert.equal(link.children[0].attrs.class, "icon icon-columns");
+  assert.equal(link.children[0].attrs.class, "icon icon-board");
   assert.equal(link.children[1].textContent, "Board");
 
   let hit = 0;
