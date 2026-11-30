@@ -467,3 +467,33 @@ func TestSkillKeepsPickToken(t *testing.T) {
 		t.Error("SKILL.md still has the coordinator act as its sub-agent's holder")
 	}
 }
+
+func TestSkillReportsWhyRunStopped(t *testing.T) {
+	for path, wants := range map[string][]string{
+		"SKILL.md": {
+			"`stopped: two failures in a row (<key>, <key>)`", "`stopped: auto limit of 20 started cards`",
+			"`stopped: auto limit of 3 h`", "`<key> <outcome>: <reason>`",
+			"`failed`, `blocked`, `closed` and `skipped`", "`not started (run stopped: <reason>)`",
+			"`not started (group stopped at <key>)`", "**File the report.**", "`mcp__cardout__run_report`",
+			"takes no `pick_token`", "still print the whole report in the terminal",
+		},
+		"../docs/agents.md":       {"`run_report`", "the key, the outcome and why", "not started because the run stopped"},
+		"../docs/agents.zh-TW.md": {"`run_report`", "key、結果與原因", "因為停止而沒開始"},
+	} {
+		var data []byte
+		var err error
+		if strings.HasPrefix(path, "../") {
+			data, err = os.ReadFile(path)
+		} else {
+			data, err = fs.ReadFile(Files(), path)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range wants {
+			if !strings.Contains(string(data), want) {
+				t.Errorf("%s never mentions %q", path, want)
+			}
+		}
+	}
+}
