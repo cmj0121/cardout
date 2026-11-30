@@ -1,4 +1,5 @@
 import { clear, h, icon, loadingIn, setBusy } from "../dom.js";
+import { agentLogo } from "../agents.js";
 import { canClose, toQueue, toUnqueue, unblockTargets } from "../rules.js";
 import {
   LABELS,
@@ -386,6 +387,7 @@ function miniCard(card) {
             title: pickTip(pick),
           },
           icon("picked"),
+          agentLogo(pick.agent),
         ),
       status(card.status),
     ),
@@ -876,6 +878,7 @@ function content(card, ancestors, tree, ctx, m) {
           "p",
           { class: "pick-label" },
           icon("picked"),
+          agentLogo(card.pick.agent),
           h("time", { datetime: card.pick.at }, pickLabel(card.pick)),
         ),
       fields(card),

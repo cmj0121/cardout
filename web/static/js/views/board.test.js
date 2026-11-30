@@ -8,6 +8,7 @@ import {
   activePick,
   boardHash,
   carry,
+  cardFace,
   cardMenu,
   dropAction,
   heldRedraw,
@@ -694,4 +695,95 @@ test("heldRedraw redraws once, after a dropped queue is placed", async () => {
   await held.hold(carry(ctx, c(ctx, 1), "queue", "queued", { after: k(2) }));
   assert.equal(seen.length, 1);
   assert.deepEqual(seen[0].slice(-2), ["queueCard", "moveCard"]);
+});
+
+class FaceNode {
+  constructor(tag, ns) {
+    Object.assign(this, {
+      tag,
+      ns,
+      attrs: {},
+      children: [],
+      listeners: {},
+      dataset: {},
+      className: "",
+    });
+  }
+  setAttribute(k, v) {
+    this.attrs[k] = v;
+  }
+  addEventListener(type, fn) {
+    this.listeners[type] = fn;
+  }
+  append(...nodes) {
+    this.children.push(...nodes);
+  }
+}
+
+function faceDocument() {
+  globalThis.document = {
+    createElement: (tag) => new FaceNode(tag),
+    createElementNS: (ns, tag) => new FaceNode(tag, ns),
+    createTextNode: (text) => ({ text }),
+  };
+}
+
+const findAll = (node, keep, out = []) => {
+  if (node && typeof node === "object") {
+    if (keep(node)) out.push(node);
+    for (const c of node.children ?? []) findAll(c, keep, out);
+  }
+  return out;
+};
+const cls = (node) => node.className || node.attrs?.class || "";
+const badgeOf = (face) =>
+  findAll(face, (n) => cls(n) === "pick-badge")[0] ?? null;
+
+test("cardFace's pick badge shows the picked icon, the agent's logo and names the agent", () => {
+  faceDocument();
+  const at = new Date().toISOString();
+  for (const [agent, kind] of [
+    ["grok", "grok"],
+    ["claude-code", "claude"],
+    ["codex-cli", "codex"],
+    ["gemini", "generic"],
+  ]) {
+    const face = cardFace({
+      key: "CO-3F9A1B2C-7",
+      type: "task",
+      status: "processing",
+      subject: "s",
+      pick: { agent, at },
+    });
+    const badge = badgeOf(face);
+    assert.equal(badge.attrs["aria-label"], `Picked by ${agent}`);
+    assert.equal(badge.attrs.role, "img");
+    const [pickedIcon, logo] = badge.children;
+    assert.equal(pickedIcon.attrs.class, "icon icon-picked");
+    assert.equal(logo.attrs.class, `agent-logo agent-${kind}`);
+    const [tip] = findAll(badge, (n) => cls(n) === "pick-tip");
+    assert.equal(badge.attrs["aria-describedby"], tip.attrs.id);
+    const time = tip.children[0];
+    assert.match(
+      time.children[0].text,
+      new RegExp(`^Picked at .+ by ${agent}$`),
+    );
+  }
+});
+
+test("cardFace shows no pick badge once the lease has expired", () => {
+  faceDocument();
+  const face = cardFace({
+    key: "CO-3F9A1B2C-7",
+    type: "task",
+    status: "processing",
+    subject: "s",
+    pick: {
+      agent: "grok",
+      at: "2026-11-28T11:00:00Z",
+      leaseUntil: "2026-11-28T11:30:00Z",
+    },
+  });
+  assert.equal(badgeOf(face), null);
+  assert.equal(findAll(face, (n) => /agent-logo/.test(cls(n))).length, 0);
 });

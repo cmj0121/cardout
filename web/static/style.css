@@ -1057,8 +1057,18 @@ body:has(.board) #app,
 }
 
 .pick-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  width: auto;
+  padding-inline: 0.2rem;
   margin-right: -0.35rem;
   cursor: help;
+}
+
+.agent-logo {
+  flex: none;
+  overflow: visible;
 }
 
 .pick-tip {
@@ -1132,11 +1142,14 @@ body:has(.board) #app,
 
 .card-foot .pick-mark {
   display: inline-flex;
+  align-items: center;
+  gap: 0.1rem;
   margin-left: auto;
   color: var(--card-back);
 }
 
-.pick-mark .icon {
+.pick-mark .icon,
+.pick-mark .agent-logo {
   width: 0.875rem;
   height: 0.875rem;
 }
