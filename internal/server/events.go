@@ -286,6 +286,14 @@ func (n *notifying) Unblock(ctx context.Context, key, to, text string, by store.
 	return n.card(n.st.Unblock(ctx, key, to, text, by))
 }
 
+func (n *notifying) QueueCard(ctx context.Context, key, text string, by store.Actor) ([]store.Card, error) {
+	return n.st.QueueCard(ctx, key, text, by)
+}
+
+func (n *notifying) UnqueueCard(ctx context.Context, key, text string, by store.Actor) ([]store.Card, error) {
+	return n.st.UnqueueCard(ctx, key, text, by)
+}
+
 func (n *notifying) GetRules(ctx context.Context, repo string) (store.Rules, error) {
 	return n.st.GetRules(ctx, repo)
 }

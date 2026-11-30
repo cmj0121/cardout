@@ -15,7 +15,7 @@ type Actor struct {
 type Event struct {
 	At    string `json:"at"`
 	Actor Actor  `json:"actor"`
-	Kind  string `json:"kind"` // created | reorder | comment | close | status | edit | pick | release | renew | fail | pass | block | merge | rules | link
+	Kind  string `json:"kind"` // created | reorder | comment | close | status | edit | pick | release | renew | fail | pass | block | merge | rules | link | queue | unqueue
 	Text  string `json:"text"`
 	From  string `json:"from,omitempty"`
 	To    string `json:"to,omitempty"`
@@ -126,7 +126,14 @@ type Node struct {
 	Children []Node `json:"children"` // never nil
 }
 
-var Statuses = []string{"initial", "planning", "processing", "verifying", "merged", "closed", "blocked"}
+var Statuses = []string{"initial", "queued", "planning", "processing", "verifying", "merged", "closed", "blocked"}
+
+// Pickable are the statuses an agent may pick a task or bug in.
+var Pickable = []string{"queued", "planning", "processing", "verifying"}
+
+// OpenStatuses are the statuses that are not final: not merged, closed or blocked.
+var OpenStatuses = []string{"initial", "queued", "planning", "processing", "verifying"}
+
 var Types = []string{"epic", "story", "task", "bug"}
 
 // CardFilter selects cards of one repo; an empty slice means no filter.
@@ -242,6 +249,11 @@ type Store interface {
 	Comment(ctx context.Context, key, text string, by Actor) (Card, error)
 	CloseCard(ctx context.Context, key, text string, by Actor) (Card, error)
 	Unblock(ctx context.Context, key, to, text string, by Actor) (Card, error)
+	// QueueCard moves an initial, unpicked task or bug to queued; on an epic or story it moves every
+	// such task or bug beneath it, in rank order. It returns the moved cards.
+	QueueCard(ctx context.Context, key, text string, by Actor) ([]Card, error)
+	// UnqueueCard is QueueCard's inverse: queued, unpicked cards back to initial.
+	UnqueueCard(ctx context.Context, key, text string, by Actor) ([]Card, error)
 	GetRules(ctx context.Context, repo string) (Rules, error)
 	SyncRules(ctx context.Context, repo string, text []byte, source string, by Actor) (Repo, Rules, error) // nil text = no .cardout.yaml
 	CreateTree(ctx context.Context, repo string, parent *string, root NewTree, by Actor) (Node, error)     // one tx, appended at bottom in depth-first order
