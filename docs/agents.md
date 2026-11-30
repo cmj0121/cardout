@@ -195,6 +195,20 @@ refuses a pick that does not match the card's `agent`, so a card for Codex is ne
 Up to `agents.parallel` sub-agents work at once, 3 by default (see [Repository rules](repo-rules.md)). You may ask
 for fewer, such as "use 2 agents", never more; 1 means one card at a time.
 
+Only sub-agents that have not yet passed take a slot. Once a sub-agent passes its card, pushes the branch and opens
+the pull request, it tells the coordinator `<key> landing: <PR>`: the card is `landing`, and its sub-agent
+no longer counts against `agents.parallel`. The coordinator starts the next card at once while that sub-agent waits
+for CI and merges. At most `agents.parallel` sub-agents may be `landing` at once; past that, a landing sub-agent keeps
+its slot. A `landing` card is not started again, and its final outcome is handled as below; it still counts toward
+two failures in a row and the 20 cards or 3 hours of an `auto` run.
+
+While a card is `landing`, the coordinator watches its pull request itself (`gh pr view`), so the card moves on even
+if its sub-agent stalls or ends. A merged pull request makes the coordinator call `repo_sync`, which runs the
+server's merge check at once; the coordinator never marks a card `merged` itself. Failed checks, a pull request
+closed unmerged or an unresolved conflict send the card back to `processing`: the landing sub-agent fails the
+verification itself while it runs; once it has ended, the coordinator starts a fresh sub-agent on the card's branch
+to fix and land it, once per run, and that one takes a slot again.
+
 | What           | How                                                                                                |
 | -------------- | -------------------------------------------------------------------------------------------------- |
 | **Worktrees**  | The coordinator makes a git worktree on each card's branch; the sub-agent works only there.        |

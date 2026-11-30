@@ -2,6 +2,7 @@ package skill
 
 import (
 	"io/fs"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -268,6 +269,44 @@ func TestSkillAsksForMarkdownCardText(t *testing.T) {
 		},
 	} {
 		data, err := fs.ReadFile(Files(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range wants {
+			if !strings.Contains(string(data), want) {
+				t.Errorf("%s never mentions %q", path, want)
+			}
+		}
+	}
+}
+
+func TestSkillFreesSlotOnLanding(t *testing.T) {
+	for path, wants := range map[string][]string{
+		"SKILL.md": {
+			"`landing <agent>`", "Only sub-agents that have not passed count against `rules.parallel`",
+			"`<key> landing: <PR>`", "refill at once", "never started again, except one land fix",
+			"At most `rules.parallel` sub-agents are `landing` at once", "frees no slot",
+			"**Watch the PR.**", "`gh pr view <n> --json state,mergeable,statusCheckRollup`",
+			"never mark the card `merged` yourself", "call `mcp__cardout__repo_sync` so the server runs its merge check now",
+			"task `land`", "counts against `rules.parallel` again", "never pick the card yourself",
+			"`landing` cards count among the 20 started cards", "two failures in a row count `landing` cards",
+			"watch its PR first",
+		},
+		"references/working-a-card.md": {
+			"`SendMessage`", "`<key> landing: <PR>`", "still end with the outcome line",
+			"a failed check, a pull request closed unmerged or a conflict you cannot resolve",
+			"`mcp__cardout__card_fail`", "## Land", "Task `land`",
+		},
+		"../docs/agents.md":       {"`landing`", "no longer counts against `agents.parallel`", "the coordinator watches its pull request"},
+		"../docs/agents.zh-TW.md": {"`landing`", "不再計入 `agents.parallel`", "coordinator 會自己追蹤它的 pull request"},
+	} {
+		var data []byte
+		var err error
+		if strings.HasPrefix(path, "../") {
+			data, err = os.ReadFile(path)
+		} else {
+			data, err = fs.ReadFile(Files(), path)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
