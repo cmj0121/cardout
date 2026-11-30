@@ -16,6 +16,11 @@
 // was: the release is a handled drop when the browser allows it, and a
 // cancelled one parks the source on the pointer so the fly-back has no
 // distance. afterCarry hears { key, accepted: false } and nothing is moved.
+//
+// While a carry runs the body has .is-dragging, and every part of the page
+// but the carried item, its own list when that list reorders, the zones that
+// take it and [data-drag-keep] elements is marked .drag-dim. The marks go on
+// once, when the drag lifts, and come off as the carry ends.
 
 // Target for moving `key` one place up (-1) or down (+1); null at either end.
 export function stepTarget(keys, key, dir) {
@@ -59,8 +64,51 @@ function mark(z) {
     z.el.classList.add(z.accepts(carried.key) ? "drop-ok" : "drop-no");
 }
 
+// The parts of the page marked .drag-dim, and whether the marks are on.
+const dimmed = [];
+let focused = false;
+
+function dimOutside(el, keep, path) {
+  for (const child of el.children) {
+    if (keep.has(child)) continue;
+    if (path.has(child)) dimOutside(child, keep, path);
+    else {
+      child.classList.add("drag-dim");
+      dimmed.push(child);
+    }
+  }
+}
+
+// Marks the largest parts of the page that hold nothing kept: a blur on an
+// element blurs all inside it, so only those parts can recede.
+function focus() {
+  unfocus();
+  const body = document.body;
+  if (!body || !carried) return;
+  focused = true;
+  body.classList.add("is-dragging");
+  const keep = new Set([
+    carried.item,
+    carried.keep,
+    ...body.querySelectorAll("[data-drag-keep]"),
+  ]);
+  for (const z of zones) if (z.el.classList.contains("drop-ok")) keep.add(z.el);
+  const path = new Set();
+  for (const el of keep)
+    for (let up = el?.parentElement; up && !path.has(up); up = up.parentElement)
+      path.add(up);
+  if (path.has(body)) dimOutside(body, keep, path);
+}
+
+function unfocus() {
+  focused = false;
+  document.body?.classList.remove("is-dragging");
+  for (const el of dimmed.splice(0)) el.classList.remove("drag-dim");
+}
+
 function lift() {
   for (const z of zones) mark(z);
+  focus();
 }
 
 // Waiting for the carry to end: each runs once, after the drop's own handler.
@@ -75,6 +123,7 @@ function land() {
     : null;
   const ending = carried !== null;
   carried = null;
+  unfocus();
   for (const z of zones) {
     z.el.classList.remove("drop-ok", "drop-no", "drag-over");
     z.clear();
@@ -173,10 +222,19 @@ function hookDocument() {
   document.addEventListener("dragover", acceptRelease);
 }
 
-// A zone built mid-drag (a redraw) is marked like the rest.
+// A zone built mid-drag (a redraw) is marked like the rest, and the blur
+// is laid again once the redraw's zones are all in.
+let refocus = false;
 function addZone(zone) {
   zones.add(zone);
   if (carried) mark(zone);
+  if (focused && !refocus) {
+    refocus = true;
+    queueMicrotask(() => {
+      refocus = false;
+      if (focused) focus();
+    });
+  }
   return () => zones.delete(zone);
 }
 
@@ -319,7 +377,14 @@ export function enableReorder(
       slot = makeSlot(height);
       pointer = null;
       notePointer(e);
-      carried = { key, height, from: zone, accepted: false };
+      carried = {
+        key,
+        height,
+        from: zone,
+        accepted: false,
+        item,
+        keep: onMove ? zone : null,
+      };
       hookDocument();
       // The browser snapshots the drag image after this handler: lifted look
       // for the image, faded look for the source left behind. Zones are marked

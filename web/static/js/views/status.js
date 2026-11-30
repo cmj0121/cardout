@@ -109,7 +109,11 @@ export function dropRail() {
   return h(
     "div",
     { class: "drop-rail", "aria-hidden": "true" },
-    h("span", { class: "drop-rail-label" }, "Move to"),
+    h(
+      "span",
+      { class: "drop-rail-label", dataset: { dragKeep: "" } },
+      "Move to",
+    ),
     ["initial", "queued"].map((s) =>
       h(
         "span",

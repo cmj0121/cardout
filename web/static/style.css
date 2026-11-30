@@ -1739,6 +1739,26 @@ body:has(.board) #app,
   opacity: 0.4;
 }
 
+/* While a card is carried, the page recedes around it and the places it can
+   land (dnd.js marks the parts .drag-dim). The blur eases in by an animation,
+   so no transition of the marked part is replaced, and clears at once. */
+.drag-dim {
+  filter: blur(2px) brightness(0.8);
+  animation: drag-dim-in 160ms ease-out;
+}
+
+@keyframes drag-dim-in {
+  from {
+    filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drag-dim {
+    animation: none;
+  }
+}
+
 .blocked-row[draggable="true"] {
   cursor: grab;
 }
