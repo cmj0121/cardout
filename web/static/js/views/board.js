@@ -1,5 +1,6 @@
 import { clear, h, icon, illustration, loadingIn } from "../dom.js";
 import { afterCarry, carrying, enableDropZone, enableReorder } from "../dnd.js";
+import { REDUCED_MOTION, landingSeed, measure, play } from "../flip.js";
 import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../model.js";
 import {
   activePick,
@@ -716,8 +717,20 @@ export function render(root, ctx) {
   let focus = null;
   let moved = null;
   const expiry = expiryTimer(() => draw());
+  // Where the last drop's slot was, so the dropped card glides from there.
+  let landing = null;
 
   const narrow = window.matchMedia(NARROW);
+  const reduced = window.matchMedia(REDUCED_MOTION);
+
+  // Capture runs before the list's own drop handler removes the slot.
+  function onDropCapture(e) {
+    const slot = root.querySelector(".drop-slot");
+    const key = e.dataTransfer?.getData("text/plain");
+    if (!slot || !key) return;
+    const box = slot.getBoundingClientRect();
+    landing = { key, left: box.left, top: box.top, at: Date.now() };
+  }
 
   function pickColumn(status) {
     column = status;
@@ -826,6 +839,8 @@ export function render(root, ctx) {
       ),
     );
     const prev = root.querySelector(".board");
+    const first = prev && landingSeed(measure(prev), landing);
+    landing = null;
     const scroll = prev && {
       left: prev.scrollLeft,
       page: document.scrollingElement.scrollTop,
@@ -890,15 +905,20 @@ export function render(root, ctx) {
       restoreFocus(board, focus);
       focus = null;
     }
+    // Cards that moved glide from their old place (after scroll is restored,
+    // so both measures share one viewport).
+    play(board, first, { reduced: reduced.matches });
   }
 
   draw();
+  root.addEventListener("drop", onDropCapture, true);
   const unsubscribe = api.subscribe(held.onChange);
   narrow.addEventListener("change", draw);
   return () => {
     turn++;
     unsubscribe();
     narrow.removeEventListener("change", draw);
+    root.removeEventListener("drop", onDropCapture, true);
     held.stop();
     unhook();
     expiry.stop();
