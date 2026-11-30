@@ -54,6 +54,7 @@ expiry) voids it; after an expiry, pick again and use the new token.
 | ----------------------------- | ----------------------------------------------------------------- |
 | `conflict`                    | Someone holds it. Stop and report `skipped`.                      |
 | `forbidden`, `is for <agent>` | It is assigned to another agent. Stop and report `skipped`.       |
+| `forbidden`, `waits on <key>` | A dependency has not passed. Stop and report `skipped`.           |
 | The card `blocked`            | It lacks required acceptance criteria. Stop and report `blocked`. |
 | `queued`                      | Go to step 2.                                                     |
 | `planning`                    | Carry on shaping the approach from the comments; step 2.          |

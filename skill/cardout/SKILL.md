@@ -78,9 +78,13 @@ names which one should be closed. A card filed to replace an earlier one starts 
 agents cannot close a card they do not hold.
 
 - One card: `mcp__cardout__card_file` (`repo`, `type`, `subject`, `summary`, `ac`, `parent?`, `for_agent?`,
-  `model?`).
+  `model?`, `depends_on?`).
 - A tree: `mcp__cardout__card_file_tree` (`repo`, `parent?`, `root` with nested `children`, each node with
-  `for_agent?` and `model?`).
+  `for_agent?`, `model?` and `depends_on?`).
+
+**Dependencies.** When a task or bug needs another card's work first (a field, an API, a migration), set
+`depends_on` to that card's key when filing it: the server then dispatches it only after that card has passed or
+merged, whatever order the board shows. `depends_on` names existing cards only, so file the card it needs first.
 
 Set `for_agent` (the card's `agent`: an agent name prefix such as `claude` or `codex`) and `model` (such as `opus`,
 `sonnet`, `haiku` or a full model ID) only when the user asks for them; empty leaves the card open to any agent and
@@ -126,6 +130,11 @@ included, search `card_list` with `q` set to its key: a card that is replaced by
 summary says `Replaces <key>`, or its own summary names its replacement) is not worked. Leave it unpicked, add it to
 `exclude`, and report it `skipped (replaced by <key>)` so a human closes it.
 
+A matched `initial` or `queued` card whose `waitingOn` is not empty waits on those cards: the server refuses its pick
+and `card_wait` leaves it out. It stays `pending` until a re-read shows `waitingOn` empty, and is reported
+`waiting on <key>` if the run ends first; one whose `closedDeps` is not empty never starts and is reported
+`waiting on <key> (closed)` for a human to change its dependencies.
+
 A matched `verifying` card whose `stackedOn` names a base card `<key>` that is now `merged` gets task `restack`,
 not `work` (step 6); one whose base is not yet merged is reported `waiting on <key>`. The base comes from the
 `stackedOn` field, never from comment text; the restack takes only the old base tip from a
@@ -165,7 +174,8 @@ Run up to `rules.parallel` sub-agents at once (default 3). The user may ask for 
   in parallel.
 - **Refill.** Whenever a slot frees, re-read the board order (`card_list` / `card_tree`). First, when a base card
   this run saw `passed` is now `merged`, start the restack of each card stacked on it (step 6). Then start the next
-  `pending` card in rank order whose group has nothing running and whose previous sibling has passed. Go on until
+  `pending` card in rank order whose group has nothing running, whose previous sibling has passed, and whose
+  `waitingOn` is empty: the server's `waitingOn` decides the order, never the rank alone. Go on until
   every card in the list has an outcome or cannot start. `auto` also calls `card_wait` with `timeout_seconds` 1
   and appends what it returns.
 - **Idle** (`auto`). When nothing can start and no sub-agent runs, call `mcp__cardout__card_wait` once (`repo`,
@@ -197,7 +207,11 @@ Run up to `rules.parallel` sub-agents at once (default 3). The user may ask for 
   `passedAt`), not when it merges. Its base is the previous card's branch (stacked) while that is unlanded, else a
   fresh `origin/<default>`; a stacked card's sub-agent sets its `stacked_on` to the previous card with
   `card_link`. The first card of a group starts from `origin/<default>`. A standalone card is never
-  stacked on another standalone card.
+  stacked on another standalone card, except on a dependency.
+- **Base from dependencies.** A card with `dependsOn` takes its base from them first: exactly one dependency passed
+  but not `merged` makes it `stacked on <that key> at <sha>`, whatever its group; more than one unmerged keeps it
+  `pending` until only one is left. With every dependency `merged`, the rules above apply. `stacked_on` always names
+  the card whose branch the work is built on.
 - **Stop a group.** A card ending `blocked`, `closed`, `failed` or `skipped` stops the rest of its group: report
   them `not started (group stopped at <key>)`. A standalone card is a group of one, so it stops no other card.
 
@@ -283,6 +297,8 @@ Report one line per card, or `no queued cards` when an `auto` run started none: 
 `not started (group stopped at <key>)`, `skipped (replaced by <key>)`, `left for <agent> agents` for a card
 assigned to another kind of agent, or `waiting on <key>` for a card still stacked on an unlanded base, each ending
 `(queued by <actor>)` from its latest `queue` event (`card_get`), or `(queued by unknown)` when it has none.
+A card held back by its dependencies is reported `waiting on <key>`, naming its `waitingOn`, with `(closed)` after
+each key in its `closedDeps`.
 The next run finds a waiting card by its `stackedOn` field and restacks it once that base has landed (step 1).
 
 ## Rules for every agent
