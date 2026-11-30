@@ -19,9 +19,40 @@
   --panel-hot: #c9d5ea;
   --panel-ring: #5d6b8a;
   --picked-face: #e7edfc;
+  --radius-xs: 0.15rem;
+  --radius-sm: 0.25rem;
+  --radius-md: 0.375rem;
+  --radius-control: 0.5rem;
   --radius-card: 0.7rem;
   --radius-pile: 0.95rem;
-  --radius-control: 0.5rem;
+  --space-1: 0.125rem;
+  --space-2: 0.25rem;
+  --space-3: 0.375rem;
+  --space-4: 0.5rem;
+  --space-5: 0.625rem;
+  --space-6: 0.75rem;
+  --space-7: 0.875rem;
+  --space-8: 1rem;
+  --space-9: 1.25rem;
+  --space-10: 1.5rem;
+  --space-11: 1.75rem;
+  --space-12: 2rem;
+  --space-13: 2.5rem;
+  --space-14: 3rem;
+  --space-15: 5rem;
+  --text-1: 0.6875rem;
+  --text-2: 0.75rem;
+  --text-3: 0.8125rem;
+  --text-4: 0.875rem;
+  --text-5: 0.9375rem;
+  --text-6: 1rem;
+  --text-7: 1.0625rem;
+  --text-8: 1.25rem;
+  --text-9: 1.375rem;
+  --text-10: 1.625rem;
+  --text-11: 1.75rem;
+  --text-tagline: clamp(0.9375rem, 4vw, 1.375rem);
+  --text-display: clamp(3rem, 10vw, 5.5rem);
   --stripe: 3px;
   --gutter: 1.15rem;
   --board-gap: 0.85rem;
@@ -34,6 +65,20 @@
   --lift-shadow:
     0 22px 44px -20px rgb(26 33 51 / 0.42), 0 2px 8px rgb(26 33 51 / 0.06);
   --bar-shadow: 0 8px 18px -16px rgb(26 33 51 / 0.45);
+  --toast-edge: 0 0 0 1px color-mix(in srgb, var(--edge) 22%, transparent);
+  --deal-shadow: 0 0.75rem 1.5rem -0.75rem rgb(27 34 51 / 0.45);
+  --picked-bar: inset var(--space-2) 0 0 var(--card-back);
+  --hot-ring: 0 0 0 2px var(--bg), 0 0 0 var(--stripe) var(--alarm);
+  --stack-story: 0 10px 0 -5px var(--sheet), 0 10px 0 -4px var(--edge);
+  --stack-epic:
+    var(--stack-story), 0 19px 0 -9px var(--sheet), 0 19px 0 -8px var(--edge);
+  --scrim: rgb(19 25 38 / 0.45);
+  --scrim-strong: rgb(19 25 38 / 0.5);
+  /* An avatar's colour turns with the person's --hue (0-360): mixing this
+     colour with itself the long way round the hue wheel lands on that hue,
+     at the same saturation and lightness. */
+  --avatar-tint: hsl(0 55% 42%);
+  --on-avatar: #ffffff;
   --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
@@ -93,7 +138,7 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 3rem 1rem;
+  padding: var(--space-14) var(--space-8);
   text-align: center;
 }
 
@@ -101,13 +146,13 @@ body {
   position: relative;
   width: 7rem;
   height: 9.75rem;
-  margin-bottom: 3rem;
+  margin-bottom: var(--space-14);
 }
 
 .card {
   position: absolute;
   inset: 0;
-  border-radius: 0.6rem;
+  border-radius: var(--radius-card);
   border: 1px solid var(--edge);
 }
 
@@ -130,7 +175,7 @@ body {
 
 .card-picked {
   background: var(--card);
-  box-shadow: 0 0.75rem 1.5rem -0.75rem rgb(27 34 51 / 0.45);
+  box-shadow: var(--deal-shadow);
   transform: translate(2.2rem, -1.6rem) rotate(9deg);
   animation: pick 700ms cubic-bezier(0.2, 0.8, 0.2, 1) 200ms both;
 }
@@ -141,7 +186,7 @@ body {
   top: 0.45rem;
   left: 0.6rem;
   font-family: var(--serif);
-  font-size: 1.1rem;
+  font-size: var(--text-7);
   font-weight: 700;
   color: var(--card-back);
 }
@@ -155,16 +200,16 @@ body {
 h1 {
   margin: 0;
   font-family: var(--serif);
-  font-size: clamp(3rem, 10vw, 5.5rem);
+  font-size: var(--text-display);
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1;
 }
 
 .tagline {
-  margin: 1rem 0 0;
+  margin: var(--space-8) 0 0;
   font-family: var(--serif);
-  font-size: clamp(0.9375rem, 4vw, 1.375rem);
+  font-size: var(--text-tagline);
   text-wrap: balance;
   color: var(--muted);
 }
@@ -183,7 +228,7 @@ h1 {
 
 .button {
   font: inherit;
-  padding: 0.5rem 1rem;
+  padding: var(--space-4) var(--space-8);
   border: 1px solid transparent;
   border-radius: var(--radius-control);
   background: var(--panel);
@@ -204,38 +249,38 @@ h1 {
 }
 
 .signin-button {
-  margin-top: 2rem;
-  padding: 0.75rem 1.5rem;
+  margin-top: var(--space-12);
+  padding: var(--space-6) var(--space-10);
 }
 
 /* A failed sign-in: what happened, right above the button that retries it. */
 .signin-error {
   max-width: 26rem;
-  margin: 2rem 0 0;
-  padding: 0.6rem 0.85rem;
+  margin: var(--space-12) 0 0;
+  padding: var(--space-5) var(--space-7);
   border-left: 0.2rem solid var(--alarm);
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   background: var(--card);
   text-align: left;
   text-wrap: pretty;
 }
 
 .signin-error + .signin-button {
-  margin-top: 1rem;
+  margin-top: var(--space-8);
 }
 
 .signin-note {
   max-width: 24rem;
-  margin: 0.85rem 0 0;
-  font-size: 0.8125rem;
+  margin: var(--space-7) 0 0;
+  font-size: var(--text-3);
   color: var(--muted);
   text-wrap: balance;
 }
 
 /* No sign-in to offer: the note takes the button's place under the tagline. */
 .signin-locked {
-  margin-top: 2rem;
-  font-size: 0.9375rem;
+  margin-top: var(--space-12);
+  font-size: var(--text-5);
 }
 
 .avatar {
@@ -248,9 +293,13 @@ h1 {
   height: 2rem;
   border-radius: 50%;
   overflow: hidden;
-  background: hsl(var(--hue) 55% 42%);
-  color: #ffffff;
-  font-size: 0.8125rem;
+  background: color-mix(
+    in hsl longer hue,
+    var(--avatar-tint),
+    var(--avatar-tint) calc(var(--hue) * 100% / 360)
+  );
+  color: var(--on-avatar);
+  font-size: var(--text-3);
   font-weight: 600;
 }
 
@@ -276,7 +325,7 @@ h1 {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 0.75rem;
+  gap: var(--space-6);
   height: 3.5rem;
   padding: 0 var(--gutter);
   background: var(--card);
@@ -311,8 +360,8 @@ h1 {
 
 @media (max-width: 22.5rem) {
   .shell-header {
-    gap: 0.4rem;
-    padding: 0 0.7rem;
+    gap: var(--space-3);
+    padding: 0 var(--space-6);
   }
 
   .brand-name,
@@ -330,17 +379,17 @@ h1 {
   }
 
   .navbar .menu-toggle {
-    padding-inline: 0.25rem;
+    padding-inline: var(--space-2);
   }
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 0.55rem;
+  gap: var(--space-4);
   color: var(--ink);
   font-family: var(--serif);
-  font-size: 1.3rem;
+  font-size: var(--text-8);
   font-weight: 700;
   letter-spacing: -0.02em;
   text-decoration: none;
@@ -357,9 +406,9 @@ h1 {
 .menu-toggle {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.25rem 0.5rem;
-  border-radius: 0.4rem;
+  gap: var(--space-4);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
   cursor: pointer;
   list-style: none;
 }
@@ -372,7 +421,7 @@ h1 {
   content: "";
   border: 0.3rem solid transparent;
   border-top-color: var(--muted);
-  margin-top: 0.3rem;
+  margin-top: var(--space-2);
 }
 
 .menu-items {
@@ -382,8 +431,8 @@ h1 {
   display: flex;
   flex-direction: column;
   min-width: 11rem;
-  margin-top: 0.25rem;
-  padding: 0.25rem;
+  margin-top: var(--space-2);
+  padding: var(--space-2);
   border-radius: var(--radius-card);
   background: var(--raised);
   box-shadow: var(--lift-shadow);
@@ -392,9 +441,9 @@ h1 {
 .menu-items button,
 .menu-items a {
   font: inherit;
-  padding: 0.5rem 0.75rem;
+  padding: var(--space-4) var(--space-6);
   border: 0;
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   background: none;
   color: var(--ink);
   text-align: left;
@@ -425,9 +474,9 @@ h1 {
 .menu-account {
   display: flex;
   flex-direction: column;
-  margin: 0 0 0.25rem;
-  padding: 0.5rem 0.75rem 0.6rem;
-  border-radius: 0.25rem;
+  margin: 0 0 var(--space-2);
+  padding: var(--space-4) var(--space-6) var(--space-5);
+  border-radius: var(--radius-sm);
   background: var(--bg);
   line-height: 1.3;
 }
@@ -438,7 +487,7 @@ h1 {
 }
 
 .menu-login {
-  font-size: 0.8125rem;
+  font-size: var(--text-3);
   color: var(--muted);
   overflow-wrap: anywhere;
 }
@@ -448,9 +497,9 @@ h1 {
 }
 
 .menu-hint {
-  margin: -0.35rem 0 0.25rem;
-  padding: 0 0.75rem;
-  font-size: 0.75rem;
+  margin: calc(-1 * var(--space-3)) 0 var(--space-2);
+  padding: 0 var(--space-6);
+  font-size: var(--text-2);
   line-height: 1.4;
   color: var(--muted);
 }
@@ -459,15 +508,15 @@ h1 {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
-  padding: 0.35rem 0.75rem;
-  font-size: 0.8125rem;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-6);
+  font-size: var(--text-3);
   color: var(--muted);
 }
 
 .menu-language select {
   font: inherit;
-  padding: 0.2rem 0.4rem;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--edge);
   border-radius: var(--radius-control);
   background: var(--card);
@@ -475,9 +524,9 @@ h1 {
 }
 
 .menu-version {
-  margin: 0.25rem 0 0;
-  padding: 0.5rem 0.75rem 0.35rem;
-  font-size: 0.75rem;
+  margin: var(--space-2) 0 0;
+  padding: var(--space-4) var(--space-6) var(--space-3);
+  font-size: var(--text-2);
   font-variant-numeric: tabular-nums;
   color: var(--muted);
   overflow-wrap: anywhere;
@@ -485,7 +534,7 @@ h1 {
 
 .page {
   flex: 1;
-  padding: 2rem 1rem;
+  padding: var(--space-12) var(--space-8);
 }
 
 /* Toasts are cards dealt onto the table's top-right corner, below the header
@@ -497,7 +546,7 @@ h1 {
   z-index: 20;
   display: flex;
   flex-direction: column;
-  gap: 0.6rem;
+  gap: var(--space-5);
   width: min(calc(100vw - 2 * var(--gutter)), 22rem);
   pointer-events: none;
 }
@@ -505,15 +554,15 @@ h1 {
 .toast {
   --tone: var(--card-back);
   display: flex;
-  gap: 0.7rem;
+  gap: var(--space-6);
   align-items: flex-start;
-  padding: 0.7rem 0.55rem 0.7rem 0.95rem;
+  padding: var(--space-6) var(--space-4) var(--space-6) var(--space-8);
   border-radius: var(--radius-card);
   background: var(--raised);
   color: var(--ink);
   box-shadow:
     inset var(--stripe) 0 0 var(--tone),
-    0 0 0 1px color-mix(in srgb, var(--edge) 22%, transparent),
+    var(--toast-edge),
     var(--lift-shadow);
   pointer-events: auto;
   animation: toast-in 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -550,8 +599,8 @@ h1 {
   flex: 1;
   min-width: 0;
   margin: 0;
-  padding-top: 0.15rem;
-  font-size: 0.92rem;
+  padding-top: var(--space-1);
+  font-size: var(--text-5);
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
@@ -623,13 +672,14 @@ h1 {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.6rem 0.85rem;
-  padding: 0.8rem var(--inset) 0.55rem;
+  gap: var(--space-5) var(--space-7);
+  padding: var(--space-6) var(--inset) var(--space-4);
 }
 
 /* The view's own bar shares the edges of its content: --frame is that
    content's width, set per view; with none it keeps the gutter. */
-.toolbar {
+.toolbar,
+.toolbar + .auth-notice {
   --inset: max(var(--gutter), calc((100% - var(--frame, 100%)) / 2));
 }
 
@@ -655,7 +705,7 @@ body:has(.load-error) {
   flex: 1 1 16rem;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem 0.75rem;
+  gap: var(--space-4) var(--space-6);
   min-width: 0;
 }
 
@@ -664,13 +714,13 @@ body:has(.load-error) {
   flex: 0 0 auto;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 0.25rem;
+  gap: var(--space-2);
   margin-left: auto;
 }
 
 @media (max-width: 22.5rem) {
   .toolbar {
-    padding-inline: 0.7rem;
+    padding-inline: var(--space-6);
   }
 
   .toolbar-lead {
@@ -680,7 +730,7 @@ body:has(.load-error) {
 
 .repo-picker select {
   font: inherit;
-  padding: 0.35rem 0.5rem;
+  padding: var(--space-3) var(--space-4);
   border: 0;
   border-radius: var(--radius-control);
   background: var(--card);
@@ -698,7 +748,7 @@ body:has(.load-error) {
   height: 2.25rem;
   padding: 0;
   border: 0;
-  border-radius: 0.4rem;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--muted);
   font: inherit;
@@ -747,11 +797,11 @@ body:has(.load-error) {
   translate: var(--tip-dx, 0) 0;
   width: max-content;
   max-width: min(17rem, calc(100vw - 2.3rem));
-  padding: 0.35rem 0.6rem;
-  border-radius: 0.35rem;
+  padding: var(--space-3) var(--space-5);
+  border-radius: var(--radius-md);
   background: var(--ink);
   color: var(--bg);
-  font-size: 0.75rem;
+  font-size: var(--text-2);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
@@ -828,8 +878,8 @@ body:has(.load-error) {
   height: auto;
   min-height: 2.25rem;
   grid-auto-flow: column;
-  gap: 0.5rem;
-  padding: 0.5rem 1rem;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-8);
   font-weight: 600;
 }
 
@@ -904,12 +954,12 @@ body:has(.load-error) {
   z-index: 5;
   display: none;
   flex-direction: column;
-  gap: 0.15rem;
+  gap: var(--space-1);
   min-width: 12rem;
   max-width: calc(100vw - 1.4rem);
-  padding: 0.35rem;
+  padding: var(--space-3);
   border: 1px solid var(--edge);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-control);
   background: var(--card);
   box-shadow: var(--tile-shadow);
 }
@@ -926,8 +976,8 @@ body:has(.load-error) {
   min-height: 2.25rem;
   grid-auto-flow: column;
   justify-content: start;
-  gap: 0.5rem;
-  padding: 0.2rem 0.65rem;
+  gap: var(--space-4);
+  padding: var(--space-2) var(--space-5);
   color: var(--ink);
 }
 
@@ -962,15 +1012,15 @@ body:has(.load-error) {
 .chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.25rem;
+  gap: var(--space-2);
 }
 
 .chip {
   font: inherit;
-  font-size: 0.8125rem;
-  padding: 0.2rem 0.65rem;
+  font-size: var(--text-3);
+  padding: var(--space-2) var(--space-5);
   border: 1px solid transparent;
-  border-radius: 1rem;
+  border-radius: var(--radius-pile);
   background: none;
   color: var(--muted);
   cursor: pointer;
@@ -978,18 +1028,18 @@ body:has(.load-error) {
 
 .side-links {
   display: flex;
-  gap: 0.5rem;
+  gap: var(--space-4);
 }
 
 .side-link,
 .back-link {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  padding: 0.25rem 0.65rem;
-  border-radius: 0.4rem;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-5);
+  border-radius: var(--radius-md);
   color: var(--ink);
-  font-size: 0.8125rem;
+  font-size: var(--text-3);
   text-decoration: none;
 }
 
@@ -1025,9 +1075,7 @@ body:has(.load-error) {
 
 .side-link.side-hot:hover {
   background: var(--alarm);
-  box-shadow:
-    0 0 0 2px var(--bg),
-    0 0 0 3px var(--alarm);
+  box-shadow: var(--hot-ring);
 }
 
 .side-link.side-hot:focus-visible {
@@ -1045,7 +1093,7 @@ body:has(.board) #app,
   align-items: flex-start;
   gap: var(--board-gap);
   min-height: min(22rem, 70vh);
-  padding: 0.35rem var(--gutter) 1.4rem;
+  padding: var(--space-3) var(--gutter) var(--space-10);
   overflow-x: auto;
   scroll-padding-inline: var(--gutter);
   scroll-snap-type: x proximity;
@@ -1105,8 +1153,8 @@ body:has(.board) #app,
   display: inline-flex;
   visibility: hidden;
   align-items: center;
-  gap: 0.5rem;
-  font-size: 0.8125rem;
+  gap: var(--space-4);
+  font-size: var(--text-3);
   color: var(--muted);
 }
 
@@ -1120,11 +1168,11 @@ body:has(.board) #app,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: var(--space-4);
   margin: 0;
-  padding: 0.8rem 0.9rem 0.5rem;
+  padding: var(--space-6) var(--space-7) var(--space-4);
   color: var(--ink);
-  font-size: 0.9375rem;
+  font-size: var(--text-5);
   font-weight: 700;
   letter-spacing: -0.005em;
 }
@@ -1135,7 +1183,7 @@ body:has(.board) #app,
   align-self: stretch;
   width: 0.25rem;
   min-height: 1.1rem;
-  border-radius: 0.125rem;
+  border-radius: var(--radius-xs);
   background: var(--status);
 }
 
@@ -1145,28 +1193,28 @@ body:has(.board) #app,
 
 .pile-title .count {
   min-width: 1.6rem;
-  padding: 0 0.45rem;
-  border-radius: 0.75rem;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-card);
   background: color-mix(in srgb, var(--status) 16%, var(--card));
   color: var(--ink);
-  font-size: 0.75rem;
+  font-size: var(--text-2);
   font-weight: 700;
   line-height: 1.4rem;
   text-align: center;
 }
 
 .pile-title:has(.pile-toggle) {
-  padding: 0.35rem 0.4rem 0.25rem 0.9rem;
+  padding: var(--space-3) var(--space-3) var(--space-2) var(--space-7);
 }
 
 .pile-toggle {
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 0.35rem;
-  padding: 0.35rem 0.45rem;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
   border: 0;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-control);
   background: none;
   color: var(--ink);
   font: inherit;
@@ -1210,23 +1258,23 @@ body:has(.board) #app,
 }
 
 .close-merged-text {
-  margin: 0 0 1rem;
+  margin: 0 0 var(--space-8);
   color: var(--muted);
 }
 
 .fold-hint {
-  margin: 0 0.85rem 0.7rem;
+  margin: 0 var(--space-7) var(--space-6);
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-3);
 }
 
 /* Narrow screens: one column at a time, picked from a segmented row. */
 .column-picker {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem;
+  gap: var(--space-3);
   margin: 0;
-  padding: 0 1rem 0.6rem;
+  padding: 0 var(--space-8) var(--space-5);
   border: 0;
 }
 
@@ -1234,12 +1282,12 @@ body:has(.board) #app,
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  padding: 0.35rem 0.4rem 0.35rem 0.7rem;
-  border-radius: 0.5rem;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-6);
+  border-radius: var(--radius-control);
   background: var(--panel);
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-3);
   cursor: pointer;
 }
 
@@ -1270,10 +1318,10 @@ body:has(.board) #app,
 
 .column-option .count {
   min-width: 1.35rem;
-  padding: 0 0.35rem;
-  border-radius: 0.75rem;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-card);
   background: var(--card);
-  font-size: 0.75rem;
+  font-size: var(--text-2);
   font-weight: 600;
   line-height: 1.25rem;
   text-align: center;
@@ -1312,10 +1360,10 @@ body:has(.board) #app,
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: var(--space-4);
   min-height: 0;
   margin: 0;
-  padding: 0.15rem 0.5rem 0.5rem;
+  padding: var(--space-1) var(--space-4) var(--space-4);
   list-style: none;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -1328,10 +1376,10 @@ body:has(.board) #app,
 .empty-state {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  margin: 0.15rem 0.5rem 0.5rem;
-  padding: 0.6rem 0.6rem;
-  border-radius: 0.5rem;
+  gap: var(--space-4);
+  margin: var(--space-1) var(--space-4) var(--space-4);
+  padding: var(--space-5) var(--space-5);
+  border-radius: var(--radius-control);
   background: var(--panel-hot);
   color: var(--muted);
 }
@@ -1341,13 +1389,13 @@ body:has(.board) #app,
 }
 
 .empty-state .empty {
-  font-size: 0.875rem;
+  font-size: var(--text-4);
 }
 
 .empty-filtered {
   flex-direction: column;
-  gap: 0.4rem;
-  padding: 0.9rem 0.6rem 0.75rem;
+  gap: var(--space-3);
+  padding: var(--space-7) var(--space-5) var(--space-6);
   text-align: center;
 }
 
@@ -1376,7 +1424,7 @@ body:has(.board) #app,
 }
 
 .clear-filter {
-  margin-top: 0.2rem;
+  margin-top: var(--space-2);
 }
 
 .empty {
@@ -1387,7 +1435,7 @@ body:has(.board) #app,
 
 .add-card {
   flex: none;
-  margin: 0 0.5rem 0.5rem;
+  margin: 0 var(--space-4) var(--space-4);
 }
 
 /* Low in the column: its tip opens beside it, toward the column's middle. */
@@ -1407,8 +1455,8 @@ body:has(.board) #app,
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
-  padding: 0.7rem 0.8rem 0.5rem;
+  gap: var(--space-3);
+  padding: var(--space-6) var(--space-6) var(--space-4);
   border-radius: var(--radius-card);
   background: var(--card);
   box-shadow: var(--stack), var(--tile-shadow);
@@ -1422,7 +1470,7 @@ body:has(.board) #app,
   left: 0.8rem;
   width: 1.75rem;
   height: 0.25rem;
-  border-radius: 0 0 0.2rem 0.2rem;
+  border-radius: 0 0 var(--radius-xs) var(--radius-xs);
   background: var(--status);
 }
 
@@ -1447,18 +1495,18 @@ body:has(.board) #app,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: var(--space-4);
   min-height: 1.5rem;
 }
 
 .tile-head .type {
-  font-size: 0.75rem;
+  font-size: var(--text-2);
   font-weight: 500;
   color: var(--quiet);
 }
 
 .board-card .card-subject {
-  font-size: 1rem;
+  font-size: var(--text-6);
   letter-spacing: -0.011em;
 }
 
@@ -1466,27 +1514,27 @@ body:has(.board) #app,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
-  margin-right: -0.35rem;
+  gap: var(--space-4);
+  margin-right: calc(-1 * var(--space-3));
 }
 
 .assign-mark {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.25rem;
+  gap: var(--space-2);
 }
 
 .assign-mark code {
-  padding: 0.05rem 0.35rem;
-  border-radius: 0.25rem;
+  padding: 1px var(--space-3);
+  border-radius: var(--radius-sm);
   background: var(--panel);
-  font-size: 0.7rem;
+  font-size: var(--text-1);
   color: var(--quiet);
   overflow-wrap: anywhere;
 }
 
 .tile-key {
-  font-size: 0.75rem;
+  font-size: var(--text-2);
   font-variant-numeric: tabular-nums;
   color: var(--quiet);
   overflow-wrap: anywhere;
@@ -1502,7 +1550,7 @@ body:has(.board) #app,
   height: 1.5rem;
   padding: 0;
   border: 0;
-  border-radius: 0.3rem;
+  border-radius: var(--radius-sm);
   background: none;
   color: var(--quiet);
 }
@@ -1522,7 +1570,7 @@ body:has(.board) #app,
   inset: auto;
   min-width: 10rem;
   margin: 0;
-  padding: 0.25rem;
+  padding: var(--space-2);
   border: 0;
   border-radius: var(--radius-card);
   background: var(--raised);
@@ -1533,13 +1581,13 @@ body:has(.board) #app,
 .tile-menu [role="menuitem"] {
   display: block;
   width: 100%;
-  padding: 0.4rem 0.65rem;
+  padding: var(--space-3) var(--space-5);
   border: 0;
-  border-radius: 0.3rem;
+  border-radius: var(--radius-sm);
   background: none;
   color: var(--ink);
   font: inherit;
-  font-size: 0.875rem;
+  font-size: var(--text-4);
   text-align: left;
   text-decoration: none;
   cursor: pointer;
@@ -1549,7 +1597,7 @@ body:has(.board) #app,
   display: flex;
   align-items: center;
   justify-content: start;
-  gap: 0.5rem;
+  gap: var(--space-4);
   height: auto;
 }
 
@@ -1584,16 +1632,16 @@ body:has(.board) #app,
 }
 
 .tile-menu button[data-move="up"] {
-  margin-top: 0.5rem;
+  margin-top: var(--space-4);
 }
 
 .pick-badge {
   display: inline-flex;
   align-items: center;
-  gap: 0.15rem;
+  gap: var(--space-1);
   width: auto;
-  padding-inline: 0.2rem;
-  margin-right: -0.35rem;
+  padding-inline: var(--space-2);
+  margin-right: calc(-1 * var(--space-3));
   cursor: help;
 }
 
@@ -1603,19 +1651,13 @@ body:has(.board) #app,
 }
 
 .board-card.picked {
-  padding-left: 0.95rem;
+  padding-left: var(--space-8);
   background: var(--picked-face);
-  box-shadow:
-    inset 0.25rem 0 0 var(--card-back),
-    var(--stack),
-    var(--tile-shadow);
+  box-shadow: var(--picked-bar), var(--stack), var(--tile-shadow);
 }
 
 .board-card.picked:hover {
-  box-shadow:
-    inset 0.25rem 0 0 var(--card-back),
-    var(--stack),
-    var(--tile-shadow-hover);
+  box-shadow: var(--picked-bar), var(--stack), var(--tile-shadow-hover);
 }
 
 .board-card.picked .pick-badge {
@@ -1648,7 +1690,7 @@ body:has(.board) #app,
 .card-foot .pick-mark {
   display: inline-flex;
   align-items: center;
-  gap: 0.1rem;
+  gap: var(--space-1);
   margin-left: auto;
   color: var(--card-back);
 }
@@ -1660,7 +1702,7 @@ body:has(.board) #app,
 }
 
 .card-key {
-  font-size: 0.8125rem;
+  font-size: var(--text-3);
   font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
@@ -1716,7 +1758,7 @@ body:has(.board) #app,
 
 .card-subject {
   font-family: var(--serif);
-  font-size: 1rem;
+  font-size: var(--text-6);
   line-height: 1.35;
   color: var(--ink);
   text-decoration: none;
@@ -1742,7 +1784,7 @@ body:has(.board) #app,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: var(--space-4);
 }
 
 /* The type mark: an icon whose shape names the type, then its name. The
@@ -1751,8 +1793,8 @@ body:has(.board) #app,
   --mark: var(--muted);
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  font-size: 0.8125rem;
+  gap: var(--space-3);
+  font-size: var(--text-3);
   color: var(--muted);
 }
 
@@ -1784,33 +1826,31 @@ body:has(.board) #app,
 }
 
 [data-type="story"] {
-  --stack: 0 10px 0 -5px var(--sheet), 0 10px 0 -4px var(--edge);
+  --stack: var(--stack-story);
 }
 
 [data-type="epic"] {
-  --stack:
-    0 10px 0 -5px var(--sheet), 0 10px 0 -4px var(--edge),
-    0 19px 0 -9px var(--sheet), 0 19px 0 -8px var(--edge);
+  --stack: var(--stack-epic);
 }
 
 .board-card[data-type="story"],
 .blocked-row[data-type="story"],
 .mini-card[data-type="story"] {
-  margin-bottom: 0.25rem;
+  margin-bottom: var(--space-2);
 }
 
 .board-card[data-type="epic"],
 .blocked-row[data-type="epic"],
 .mini-card[data-type="epic"] {
-  margin-bottom: 0.6rem;
+  margin-bottom: var(--space-5);
 }
 
 .pick-label {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: var(--space-3);
   margin: 0;
-  font-size: 0.8125rem;
+  font-size: var(--text-3);
   color: var(--card-back);
   font-weight: 600;
 }
@@ -1858,7 +1898,7 @@ body:has(.board) #app,
   flex: none;
   height: var(--slot-height, 4rem);
   border: 2px dashed var(--panel-ring);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-control);
   background: var(--panel-hot);
   animation: open-slot 140ms ease-out;
 }
@@ -1903,8 +1943,8 @@ body:has(.board) #app,
 }
 
 .page-title {
-  margin: 0 0 1.25rem;
-  font-size: 1.75rem;
+  margin: 0 0 var(--space-9);
+  font-size: var(--text-11);
   letter-spacing: 0;
 }
 
@@ -1912,7 +1952,7 @@ body:has(.board) #app,
   width: 100%;
   max-width: 40rem;
   margin-inline: auto;
-  padding-top: 0.5rem;
+  padding-top: var(--space-4);
 }
 
 /* Blocked list: a queue of cards waiting on a human decision. */
@@ -1922,14 +1962,14 @@ body:has(.board) #app,
 }
 
 .status-list .blocked-row + .blocked-row {
-  margin-top: 0.25rem;
+  margin-top: var(--space-2);
 }
 
 .blocked-row {
   display: flex;
   flex-direction: column;
-  gap: 0.45rem;
-  padding: 0.75rem 0.9rem 0.8rem 1rem;
+  gap: var(--space-4);
+  padding: var(--space-6) var(--space-7) var(--space-6) var(--space-8);
   border-radius: var(--radius-card);
   background: var(--card);
   box-shadow:
@@ -1947,29 +1987,29 @@ body:has(.board) #app,
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.25rem 0.6rem;
+  gap: var(--space-2) var(--space-5);
   margin: 0;
 }
 
 .blocked-head .type {
-  font-size: 0.75rem;
+  font-size: var(--text-2);
   font-weight: 600;
 }
 
 .blocked-when {
   margin-left: auto;
-  font-size: 0.75rem;
+  font-size: var(--text-2);
   color: var(--alarm);
   font-variant-numeric: tabular-nums;
 }
 
 .blocked-row .card-subject {
-  font-size: 1rem;
+  font-size: var(--text-6);
 }
 
 .block-reason {
   margin: 0;
-  padding: 0.1rem 0 0.1rem 0.7rem;
+  padding: var(--space-1) 0 var(--space-1) var(--space-6);
   border-left: 2px solid var(--edge);
   font-family: var(--serif);
   line-height: 1.45;
@@ -1985,7 +2025,7 @@ body:has(.board) #app,
 .blocked-actions {
   display: flex;
   justify-content: flex-end;
-  margin: 0.1rem 0 0;
+  margin: var(--space-1) 0 0;
 }
 
 .unblock-button {
@@ -2000,17 +2040,17 @@ body:has(.board) #app,
 .breadcrumb ol {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.25rem 0.5rem;
-  margin: 0 0 1.25rem;
+  gap: var(--space-2) var(--space-4);
+  margin: 0 0 var(--space-9);
   padding: 0;
   list-style: none;
-  font-size: 0.8125rem;
+  font-size: var(--text-3);
   color: var(--muted);
 }
 
 .breadcrumb li + li::before {
   content: "/";
-  margin-right: 0.5rem;
+  margin-right: var(--space-4);
   color: var(--faint);
 }
 
@@ -2024,7 +2064,7 @@ body:has(.board) #app,
 }
 
 .card-title {
-  margin: 0 0 0.5rem;
+  margin: 0 0 var(--space-4);
   overflow-wrap: anywhere;
 }
 
@@ -2040,12 +2080,12 @@ body:has(.board) #app,
 .issue-field {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 0.25rem 0.5rem;
+  gap: var(--space-2) var(--space-4);
 }
 
 .issue-sync {
   color: var(--alarm);
-  font-size: 0.8125rem;
+  font-size: var(--text-3);
 }
 
 .parent-link {
@@ -2057,13 +2097,13 @@ body:has(.board) #app,
   display: inline-flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0.4rem;
+  gap: var(--space-3);
 }
 
 .stack-note {
   font-family: var(--serif);
   font-style: italic;
-  font-size: 0.875rem;
+  font-size: var(--text-4);
   color: var(--muted);
 }
 
@@ -2071,7 +2111,7 @@ body:has(.board) #app,
 .card-action {
   display: flex;
   flex-direction: column;
-  gap: 0.85rem;
+  gap: var(--space-7);
 }
 
 .card-action .dialog-title {
@@ -2085,8 +2125,8 @@ body:has(.board) #app,
 .fields {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem 1.5rem;
-  margin: 0 0 1rem;
+  gap: var(--space-4) var(--space-10);
+  margin: 0 0 var(--space-8);
 }
 
 .fields div {
@@ -2094,7 +2134,7 @@ body:has(.board) #app,
 }
 
 .fields dt {
-  font-size: 0.8125rem;
+  font-size: var(--text-3);
   color: var(--muted);
 }
 
@@ -2111,8 +2151,8 @@ body:has(.board) #app,
 .status-tag {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  font-size: 0.8125rem;
+  gap: var(--space-3);
+  font-size: var(--text-3);
   font-weight: 700;
 }
 
@@ -2120,7 +2160,7 @@ body:has(.board) #app,
   content: "";
   width: 0.6rem;
   height: 0.6rem;
-  border-radius: 0.15rem;
+  border-radius: var(--radius-xs);
   background: var(--status);
 }
 
@@ -2133,13 +2173,13 @@ body:has(.board) #app,
 }
 
 .summary {
-  margin: 0 0 1rem;
+  margin: 0 0 var(--space-8);
   font-family: var(--serif);
-  font-size: 1.0625rem;
+  font-size: var(--text-7);
 }
 
 .card-section {
-  margin-top: 1.5rem;
+  margin-top: var(--space-10);
 }
 
 .card-detail .card-section {
@@ -2147,18 +2187,18 @@ body:has(.board) #app,
 }
 
 .section-title {
-  margin: 0 0 0.5rem;
-  font-size: 1rem;
+  margin: 0 0 var(--space-4);
+  font-size: var(--text-6);
   font-weight: 600;
 }
 
 .ac {
-  margin: 0 0 1rem;
-  padding-left: 1.25rem;
+  margin: 0 0 var(--space-8);
+  padding-left: var(--space-9);
 }
 
 .card-detail .empty {
-  margin-bottom: 1rem;
+  margin-bottom: var(--space-8);
 }
 
 .status-tag.status-queued {
@@ -2168,33 +2208,31 @@ body:has(.board) #app,
 .tree {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: var(--space-4);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .tree .tree {
-  margin-top: 0.5rem;
-  padding-left: 1.25rem;
+  margin-top: var(--space-4);
+  padding-left: var(--space-9);
 }
 
 .mini-card {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 0.2rem;
-  padding: 0.45rem 0.75rem;
-  border-radius: 0.5rem;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-6);
+  border-radius: var(--radius-control);
   background: var(--bg);
   box-shadow: var(--stack);
 }
 
 .mini-card.picked {
   background: var(--picked-face);
-  box-shadow:
-    inset 0.25rem 0 0 var(--card-back),
-    var(--stack);
+  box-shadow: var(--picked-bar), var(--stack);
 }
 
 .mini-card:has(.card-subject:focus-visible) {
@@ -2203,7 +2241,7 @@ body:has(.board) #app,
 }
 
 .card-section > p {
-  margin: 0.75rem 0 0;
+  margin: var(--space-6) 0 0;
 }
 
 .activity {
@@ -2213,20 +2251,20 @@ body:has(.board) #app,
 }
 
 .event {
-  padding: 0.6rem 0;
+  padding: var(--space-5) 0;
 }
 
 .event + .event {
-  margin-top: 0.15rem;
+  margin-top: var(--space-1);
 }
 
 .event-head {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 0 1rem;
+  gap: 0 var(--space-8);
   margin: 0;
-  font-size: 0.8125rem;
+  font-size: var(--text-3);
   color: var(--muted);
 }
 
@@ -2235,7 +2273,7 @@ body:has(.board) #app,
 }
 
 .event-text {
-  margin: 0.15rem 0 0;
+  margin: var(--space-1) 0 0;
   overflow-wrap: anywhere;
 }
 
@@ -2255,11 +2293,11 @@ body:has(.board) #app,
 .markdown pre,
 .markdown blockquote,
 .markdown .md-table {
-  margin: 0.4rem 0;
+  margin: var(--space-3) 0;
 }
 
 .markdown .md-heading {
-  margin: 0.75rem 0 0.3rem;
+  margin: var(--space-6) 0 var(--space-2);
   font-size: 1em;
   font-weight: 700;
   line-height: 1.3;
@@ -2275,27 +2313,27 @@ body:has(.board) #app,
 
 .markdown ul,
 .markdown ol {
-  padding-left: 1.4rem;
+  padding-left: var(--space-10);
 }
 
 .markdown li + li {
-  margin-top: 0.15rem;
+  margin-top: var(--space-1);
 }
 
 .markdown .md-tasks {
-  padding-left: 0.2rem;
+  padding-left: var(--space-2);
   list-style: none;
 }
 
 .markdown .md-tasks input {
-  margin: 0 0.4rem 0 0;
+  margin: 0 var(--space-3) 0 0;
   vertical-align: -0.1em;
   accent-color: var(--card-back);
 }
 
 .markdown code {
   padding: 0.05em 0.3em;
-  border-radius: 0.3rem;
+  border-radius: var(--radius-sm);
   background: var(--panel);
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   font-size: 0.86em;
@@ -2303,7 +2341,7 @@ body:has(.board) #app,
 }
 
 .markdown pre {
-  padding: 0.55rem 0.75rem;
+  padding: var(--space-4) var(--space-6);
   border-left: var(--stripe) solid var(--card-back);
   border-radius: 0 var(--radius-control) var(--radius-control) 0;
   background: var(--panel);
@@ -2313,20 +2351,20 @@ body:has(.board) #app,
 .markdown pre code {
   padding: 0;
   background: none;
-  font-size: 0.8125rem;
+  font-size: var(--text-3);
   line-height: 1.5;
   white-space: pre;
   overflow-wrap: normal;
 }
 
 .markdown blockquote {
-  padding-left: 0.75rem;
+  padding-left: var(--space-6);
   border-left: var(--stripe) solid var(--edge);
   color: var(--muted);
 }
 
 .markdown hr {
-  margin: 0.75rem 0;
+  margin: var(--space-6) 0;
   border: 0;
   border-top: 1px solid var(--edge);
 }
@@ -2347,7 +2385,7 @@ body:has(.board) #app,
 
 .markdown th,
 .markdown td {
-  padding: 0.3rem 0.6rem;
+  padding: var(--space-2) var(--space-5);
   border: 1px solid var(--edge);
   text-align: left;
   vertical-align: top;
@@ -2378,7 +2416,7 @@ a.button {
 #dialog {
   width: min(calc(100% - 2rem), 34rem);
   max-height: calc(100% - 2rem);
-  padding: 1.35rem 1.4rem 1.25rem;
+  padding: var(--space-9) var(--space-10) var(--space-9);
   border: 0;
   border-radius: var(--radius-pile);
   background: var(--card);
@@ -2391,7 +2429,7 @@ a.button {
 }
 
 #dialog::backdrop {
-  background: rgb(19 25 38 / 0.45);
+  background: var(--scrim);
 }
 
 @keyframes deal {
@@ -2402,21 +2440,21 @@ a.button {
 }
 
 .dialog-title {
-  margin: 0 0 1rem;
+  margin: 0 0 var(--space-8);
   font-family: var(--serif);
-  font-size: 1.25rem;
+  font-size: var(--text-8);
 }
 
 .create-form {
   display: flex;
   flex-direction: column;
-  gap: 0.85rem;
+  gap: var(--space-7);
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: var(--space-2);
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -2424,12 +2462,12 @@ a.button {
 }
 
 .field-label {
-  font-size: 0.8125rem;
+  font-size: var(--text-3);
   font-weight: 600;
 }
 
 .field-hint {
-  font-size: 0.8125rem;
+  font-size: var(--text-3);
   color: var(--muted);
 }
 
@@ -2440,7 +2478,7 @@ a.button {
 .field textarea {
   width: 100%;
   font: inherit;
-  padding: 0.4rem 0.55rem;
+  padding: var(--space-3) var(--space-4);
   border: 1px solid var(--edge);
   border-radius: var(--radius-control);
   background: var(--card);
@@ -2459,19 +2497,19 @@ a.button {
   flex-direction: row;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.25rem 1rem;
+  gap: var(--space-2) var(--space-8);
 }
 
 .place legend {
   float: left;
   width: 100%;
-  margin-bottom: 0.25rem;
+  margin-bottom: var(--space-2);
 }
 
 .radio {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: var(--space-3);
 }
 
 .form-error {
@@ -2487,7 +2525,7 @@ a.button {
 .dialog-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 0.75rem;
+  gap: var(--space-6);
 }
 
 /* Card modal: the tile, lifted off its column and opened. */
@@ -2512,7 +2550,7 @@ a.button {
 }
 
 .card-modal::backdrop {
-  background: rgb(19 25 38 / 0.5);
+  background: var(--scrim-strong);
   animation: fade 180ms ease-out;
 }
 
@@ -2532,15 +2570,15 @@ a.button {
 .modal-head {
   display: flex;
   align-items: flex-start;
-  gap: 0.75rem;
-  padding: 0.7rem 0.75rem 0.6rem 1.5rem;
+  gap: var(--space-6);
+  padding: var(--space-6) var(--space-6) var(--space-5) var(--space-10);
   background: var(--bg);
 }
 
 .modal-crumbs {
   flex: 1;
   min-width: 0;
-  padding-top: 0.2rem;
+  padding-top: var(--space-2);
 }
 
 .modal-crumbs .breadcrumb ol {
@@ -2555,7 +2593,7 @@ a.button {
   height: 2rem;
   padding: 0;
   border: 0;
-  border-radius: 0.4rem;
+  border-radius: var(--radius-md);
   background: none;
   color: var(--muted);
   cursor: pointer;
@@ -2569,7 +2607,7 @@ a.button {
 .modal-body {
   flex: 1 1 auto;
   min-height: 0;
-  padding: 1.25rem 1.5rem 1.5rem;
+  padding: var(--space-9) var(--space-10) var(--space-10);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -2578,8 +2616,8 @@ a.button {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.25rem 0.75rem;
-  margin: 0 0 0.35rem;
+  gap: var(--space-2) var(--space-6);
+  margin: 0 0 var(--space-3);
 }
 
 .modal-kicker .type {
@@ -2588,7 +2626,7 @@ a.button {
 
 .modal-title {
   font-family: var(--serif);
-  font-size: 1.7rem;
+  font-size: var(--text-11);
   letter-spacing: -0.02em;
   line-height: 1.2;
 }
@@ -2598,7 +2636,7 @@ a.button {
 }
 
 .modal-body > .card-section:first-of-type {
-  margin-top: 0.5rem;
+  margin-top: var(--space-4);
 }
 
 /* One row of actions: Comment on the left, the icon stamps on the right. */
@@ -2606,8 +2644,8 @@ a.button {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.7rem 1rem 0.7rem 1.5rem;
+  gap: var(--space-6);
+  padding: var(--space-6) var(--space-8) var(--space-6) var(--space-10);
   background: var(--bg);
 }
 
@@ -2618,14 +2656,14 @@ a.button {
 .comment-button {
   display: inline-flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: var(--space-4);
 }
 
 .card-actions {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 0.25rem;
+  gap: var(--space-2);
   margin-left: auto;
 }
 
@@ -2636,7 +2674,7 @@ a.button {
 }
 
 .modal-missing .empty {
-  margin-bottom: 1rem;
+  margin-bottom: var(--space-8);
 }
 
 @media (max-width: 40rem) {
@@ -2656,13 +2694,13 @@ a.button {
     position: sticky;
     top: 0;
     z-index: 1;
-    padding-left: 1rem;
+    padding-left: var(--space-8);
     background: var(--card);
   }
 
   .modal-body {
     flex: none;
-    padding: 1rem 1rem 1.25rem;
+    padding: var(--space-8) var(--space-8) var(--space-9);
     overflow: visible;
   }
 
@@ -2670,11 +2708,11 @@ a.button {
     position: sticky;
     bottom: 0;
     z-index: 1;
-    padding: 0.6rem 0.75rem 0.75rem 1rem;
+    padding: var(--space-5) var(--space-6) var(--space-6) var(--space-8);
   }
 
   .modal-title {
-    font-size: 1.375rem;
+    font-size: var(--text-9);
   }
 }
 
@@ -2683,51 +2721,51 @@ a.button {
   width: 100%;
   max-width: 42rem;
   margin-inline: auto;
-  padding-top: 1.5rem;
+  padding-top: var(--space-10);
 }
 
 .setup-section {
-  margin: 0 0 1rem;
-  padding: 1rem 1.1rem 1.15rem;
+  margin: 0 0 var(--space-8);
+  padding: var(--space-8) var(--space-8) var(--space-9);
   border: 1px solid var(--edge);
   border-radius: var(--radius-pile);
   background: var(--panel);
 }
 
 .setup-title {
-  margin: 0 0 0.75rem;
-  font-size: 0.9375rem;
+  margin: 0 0 var(--space-6);
+  font-size: var(--text-5);
   font-weight: 600;
 }
 
 .setup-text,
 .setup-note {
   max-width: 34rem;
-  margin: 0 0 0.85rem;
+  margin: 0 0 var(--space-7);
   line-height: 1.5;
 }
 
 .setup-note {
-  margin: 0.85rem 0 0;
-  font-size: 0.8125rem;
+  margin: var(--space-7) 0 0;
+  font-size: var(--text-3);
   color: var(--muted);
 }
 
 .setup-fields {
-  margin-bottom: 0.85rem;
+  margin-bottom: var(--space-7);
 }
 
 .setup-counts {
-  padding: 0.85rem 0.9rem 0.9rem;
-  border-radius: 0.5rem;
+  padding: var(--space-7) var(--space-7) var(--space-7);
+  border-radius: var(--radius-control);
   background: var(--card);
   box-shadow: var(--tile-shadow);
 }
 
 .setup-total {
-  margin: 0 0 0.6rem;
+  margin: 0 0 var(--space-5);
   font-family: var(--serif);
-  font-size: 1.375rem;
+  font-size: var(--text-9);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -2736,8 +2774,8 @@ a.button {
   display: flex;
   gap: 2px;
   height: 0.6rem;
-  margin: 0 0 0.85rem;
-  border-radius: 0.3rem;
+  margin: 0 0 var(--space-7);
+  border-radius: var(--radius-sm);
   overflow: hidden;
   background: var(--panel);
 }
@@ -2755,17 +2793,17 @@ a.button {
 .status-counts {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
-  gap: 0.35rem 1rem;
+  gap: var(--space-3) var(--space-8);
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: 0.875rem;
+  font-size: var(--text-4);
 }
 
 .status-count {
   display: flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: var(--space-4);
 }
 
 .status-count .count {
@@ -2777,7 +2815,7 @@ a.button {
   flex: none;
   width: 0.6rem;
   height: 0.6rem;
-  border-radius: 0.15rem;
+  border-radius: var(--radius-xs);
   background: var(--swatch);
 }
 
@@ -2826,18 +2864,18 @@ a.button {
 }
 
 .setup-types {
-  margin: 0 0 0.85rem;
+  margin: 0 0 var(--space-7);
 }
 
 .setup-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem 0.75rem;
+  gap: var(--space-4) var(--space-6);
 }
 
 .setup-hint {
-  font-size: 0.8125rem;
+  font-size: var(--text-3);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -2845,7 +2883,7 @@ a.button {
 /* Install for agents: each line sits on a card face, ready to lift off. */
 .install-lines {
   display: grid;
-  gap: 0.75rem;
+  gap: var(--space-6);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -2853,18 +2891,18 @@ a.button {
 
 .install-label {
   display: block;
-  margin: 0 0 0.3rem;
-  font-size: 0.8125rem;
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-3);
   color: var(--muted);
 }
 
 .install-row {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.5rem 0.5rem 0.5rem 0.9rem;
+  gap: var(--space-6);
+  padding: var(--space-4) var(--space-4) var(--space-4) var(--space-7);
   border-left: 0.25rem solid var(--edge);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-control);
   background: var(--card);
   box-shadow: var(--tile-shadow);
 }
@@ -2877,7 +2915,7 @@ a.button {
   flex: 1;
   min-width: 0;
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 0.8125rem;
+  font-size: var(--text-3);
   line-height: 1.5;
   overflow-wrap: anywhere;
   user-select: all;
@@ -2890,8 +2928,8 @@ a.button {
 .seo-links {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem 1.25rem;
-  margin: 0 0 0.85rem;
+  gap: var(--space-3) var(--space-9);
+  margin: 0 0 var(--space-7);
   padding: 0;
   list-style: none;
 }
@@ -2938,16 +2976,16 @@ a.button {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding-top: 3rem;
+  padding-top: var(--space-14);
   text-align: center;
 }
 
 .repo-empty-slot {
   width: 4.5rem;
   height: 6.25rem;
-  margin-bottom: 1.75rem;
+  margin-bottom: var(--space-11);
   border: 1.5px dashed var(--panel-ring);
-  border-radius: 0.6rem;
+  border-radius: var(--radius-card);
   background: repeating-linear-gradient(
     45deg,
     transparent 0 6px,
@@ -2957,13 +2995,13 @@ a.button {
 }
 
 .repo-empty-title {
-  font-size: 1.75rem;
+  font-size: var(--text-11);
   letter-spacing: -0.01em;
 }
 
 .repo-empty-text {
   max-width: 28rem;
-  margin: 0.75rem 0 1.5rem;
+  margin: var(--space-6) 0 var(--space-10);
   color: var(--muted);
   text-wrap: balance;
 }
@@ -2971,9 +3009,9 @@ a.button {
 .repo-form {
   display: flex;
   flex-direction: column;
-  gap: 0.85rem;
+  gap: var(--space-7);
   width: min(100%, 24rem);
-  padding: 1rem 1.1rem 1.15rem;
+  padding: var(--space-8) var(--space-8) var(--space-9);
   border: 1px solid var(--edge);
   border-radius: var(--radius-pile);
   background: var(--panel);
@@ -2982,14 +3020,14 @@ a.button {
 
 .repo-empty-note {
   max-width: 28rem;
-  margin: 1.25rem 0 0;
-  font-size: 0.8125rem;
+  margin: var(--space-9) 0 0;
+  font-size: var(--text-3);
   color: var(--muted);
 }
 
 .repo-empty-note code,
 .setup-demo code {
-  font-size: 0.8125rem;
+  font-size: var(--text-3);
   overflow-wrap: anywhere;
 }
 
@@ -3001,14 +3039,14 @@ a.button {
 }
 
 .load-error-text {
-  margin: 0 0 1rem;
+  margin: 0 0 var(--space-8);
   color: var(--muted);
 }
 
 /* repo setup: the synced rules, read like the file they came from. */
 .rules-list {
   margin: 0;
-  padding: 0.25rem 0.9rem;
+  padding: var(--space-2) var(--space-7);
   border: 1px solid var(--edge);
   border-radius: var(--radius-card);
   background: var(--card);
@@ -3021,8 +3059,8 @@ a.button {
   grid-template-areas:
     "label value"
     "key value";
-  gap: 0.1rem 1rem;
-  padding: 0.6rem 0;
+  gap: var(--space-1) var(--space-8);
+  padding: var(--space-5) 0;
 }
 
 .rules-row + .rules-row {
@@ -3031,7 +3069,7 @@ a.button {
 
 .rules-row dt {
   grid-area: label;
-  font-size: 0.875rem;
+  font-size: var(--text-4);
 }
 
 .rules-row dd {
@@ -3049,17 +3087,17 @@ a.button {
 
 .rules-row code {
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 0.8125rem;
+  font-size: var(--text-3);
 }
 
 .rules-row .rules-key code {
-  font-size: 0.75rem;
+  font-size: var(--text-2);
   color: var(--muted);
 }
 
 .rules-verify {
   display: grid;
-  gap: 0.3rem;
+  gap: var(--space-2);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -3067,9 +3105,9 @@ a.button {
 }
 
 .rules-verify li {
-  padding: 0.2rem 0.5rem;
+  padding: var(--space-2) var(--space-4);
   border-left: 0.2rem solid var(--card-back);
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   background: var(--panel);
 }
 
@@ -3079,7 +3117,7 @@ a.button {
 }
 
 .setup-text code {
-  font-size: 0.875rem;
+  font-size: var(--text-4);
 }
 
 .setup-section .repo-form {
@@ -3102,9 +3140,9 @@ a.button {
 .live {
   display: inline-flex;
   align-items: center;
-  gap: 0.375rem;
+  gap: var(--space-3);
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-3);
 }
 
 .live[hidden] {
@@ -3140,7 +3178,7 @@ a.button {
 .card-edit {
   display: flex;
   flex-direction: column;
-  gap: 0.85rem;
+  gap: var(--space-7);
 }
 
 .card-edit .modal-kicker {
@@ -3149,22 +3187,22 @@ a.button {
 
 .edit-mark {
   margin-left: auto;
-  padding: 0.05rem 0.55rem;
-  border-radius: 1rem;
+  padding: 1px var(--space-4);
+  border-radius: var(--radius-pile);
   background: var(--picked-face);
   color: var(--card-back);
-  font-size: 0.8125rem;
+  font-size: var(--text-3);
   font-weight: 600;
 }
 
 .card-edit .field input.edit-subject {
-  padding: 0.15rem 0 0.25rem;
+  padding: var(--space-1) 0 var(--space-2);
   border: 0;
   border-bottom: 2px solid var(--edge);
   border-radius: 0;
   background: none;
   font-family: var(--serif);
-  font-size: 1.625rem;
+  font-size: var(--text-10);
   line-height: 1.2;
 }
 
@@ -3176,7 +3214,7 @@ a.button {
 .edit-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-  gap: 0.85rem 1rem;
+  gap: var(--space-7) var(--space-8);
 }
 
 .edit-row:has(.edit-branch),
@@ -3188,7 +3226,7 @@ a.button {
 .edit-field {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -3203,7 +3241,7 @@ a.button {
 .field-error {
   margin: 0;
   color: var(--alarm);
-  font-size: 0.8125rem;
+  font-size: var(--text-3);
   font-weight: 600;
 }
 
@@ -3212,21 +3250,21 @@ a.button {
 }
 
 .card-edit .dialog-actions {
-  padding-top: 0.25rem;
+  padding-top: var(--space-2);
 }
 
 .status-derived {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0.4rem;
+  gap: var(--space-3);
   cursor: help;
 }
 
 .derived-note {
   font-family: var(--serif);
   font-style: italic;
-  font-size: 0.875rem;
+  font-size: var(--text-4);
   color: var(--muted);
   text-decoration: underline dotted var(--faint);
   text-underline-offset: 0.2em;
@@ -3241,7 +3279,7 @@ a.button {
   }
 
   .card-edit .field input.edit-subject {
-    font-size: 1.375rem;
+    font-size: var(--text-9);
   }
 }
 
@@ -3254,11 +3292,11 @@ a.button {
 .read-badge {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  padding: 0.05rem 0.55rem;
+  gap: var(--space-3);
+  padding: 1px var(--space-4);
   border: 1px solid currentColor;
-  border-radius: 1rem;
-  font-size: 0.75rem;
+  border-radius: var(--radius-pile);
+  font-size: var(--text-2);
   font-weight: 600;
   line-height: 1.5;
   white-space: nowrap;
@@ -3295,22 +3333,22 @@ a.read-badge:hover {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.25rem 0.6rem;
+  gap: var(--space-2) var(--space-5);
 }
 
 .read-line time {
-  font-size: 0.8125rem;
+  font-size: var(--text-3);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
 .token-line .button {
-  padding: 0.2rem 0.65rem;
-  font-size: 0.8125rem;
+  padding: var(--space-2) var(--space-5);
+  font-size: var(--text-3);
 }
 
 .token-confirm {
-  font-size: 0.875rem;
+  font-size: var(--text-4);
   color: var(--alarm);
 }
 
@@ -3323,12 +3361,12 @@ a.read-badge:hover {
 
 .read-error {
   max-width: 34rem;
-  margin: 0 0 0.85rem;
-  padding: 0.5rem 0.7rem;
+  margin: 0 0 var(--space-7);
+  padding: var(--space-4) var(--space-6);
   border-left: 0.2rem solid var(--alarm);
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   background: var(--card);
-  font-size: 0.875rem;
+  font-size: var(--text-4);
   overflow-wrap: anywhere;
 }
 
@@ -3337,12 +3375,12 @@ a.read-badge:hover {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.6rem 1rem;
+  gap: var(--space-5) var(--space-8);
   max-width: 48rem;
-  margin: 0 0 0.85rem;
-  padding: 0.6rem 0.85rem;
+  margin: 0 0 var(--space-7);
+  padding: var(--space-5) var(--space-7);
   border-left: 0.2rem solid var(--alarm);
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   background: var(--card);
   color: var(--ink);
 }
@@ -3350,8 +3388,7 @@ a.read-badge:hover {
 /* On the board it sits under the toolbar, on the toolbar's edges. */
 .toolbar + .auth-notice {
   max-width: none;
-  margin: 0.2rem max(var(--gutter), calc((100% - var(--frame, 100%)) / 2))
-    0.6rem;
+  margin: var(--space-2) var(--inset) var(--space-5);
 }
 
 .auth-notice p {
@@ -3368,12 +3405,12 @@ a.read-badge:hover {
 .token-form {
   display: flex;
   flex-direction: column;
-  gap: 0.85rem;
+  gap: var(--space-7);
   max-width: 24rem;
 }
 
 .rules-refresh {
-  margin: 0 0 0.85rem;
+  margin: 0 0 var(--space-7);
 }
 
 /* The merge check's events: CardOut itself, marked with the setup gear. */
@@ -3382,7 +3419,7 @@ a.read-badge:hover {
   place-items: center;
   width: 1.25rem;
   height: 1.25rem;
-  margin-right: 0.4rem;
+  margin-right: var(--space-3);
   border-radius: 50%;
   background: var(--card-back);
   color: var(--on-accent);
@@ -3408,7 +3445,7 @@ a.read-badge:hover {
 .add-repo {
   display: flex;
   flex-direction: column;
-  gap: 0.85rem;
+  gap: var(--space-7);
 }
 
 .add-repo .dialog-title {
@@ -3417,19 +3454,19 @@ a.read-badge:hover {
 
 .add-repo-tabs {
   display: flex;
-  gap: 0.25rem;
+  gap: var(--space-2);
   border-bottom: 1px solid var(--edge);
 }
 
 .add-repo-tab {
   margin-bottom: -1px;
-  padding: 0.45rem 0.85rem;
+  padding: var(--space-4) var(--space-7);
   border: 0;
   border-bottom: 2px solid transparent;
   background: none;
   color: var(--muted);
   font: inherit;
-  font-size: 0.9375rem;
+  font-size: var(--text-5);
   cursor: pointer;
 }
 
@@ -3451,7 +3488,7 @@ a.read-badge:hover {
 .add-repo-tab:focus-visible {
   outline: 2px solid var(--card-back);
   outline-offset: -2px;
-  border-radius: 0.3rem 0.3rem 0 0;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
 }
 
 .add-repo-off {
@@ -3472,7 +3509,7 @@ a.read-badge:hover {
 .gh-picker {
   display: flex;
   flex-direction: column;
-  gap: 0.85rem;
+  gap: var(--space-7);
 }
 
 .gh-picker .dialog-title,
@@ -3484,7 +3521,7 @@ a.read-badge:hover {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem 1rem;
+  gap: var(--space-4) var(--space-8);
 }
 
 .gh-search {
@@ -3494,7 +3531,7 @@ a.read-badge:hover {
 .gh-search input {
   width: 100%;
   font: inherit;
-  padding: 0.4rem 0.55rem;
+  padding: var(--space-3) var(--space-4);
   border: 1px solid var(--edge);
   border-radius: var(--radius-control);
   background: var(--card);
@@ -3504,8 +3541,8 @@ a.read-badge:hover {
 .gh-all {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  font-size: 0.875rem;
+  gap: var(--space-3);
+  font-size: var(--text-4);
   white-space: nowrap;
 }
 
@@ -3517,12 +3554,12 @@ a.read-badge:hover {
 .gh-list {
   display: flex;
   flex-direction: column;
-  gap: 0.3rem;
+  gap: var(--space-2);
   max-height: min(50vh, 24rem);
   margin: 0;
-  padding: 0.35rem;
+  padding: var(--space-3);
   overflow-y: auto;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-control);
   background: var(--panel);
   list-style: none;
 }
@@ -3537,17 +3574,17 @@ a.read-badge:hover {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: start;
-  gap: 0.1rem 0.65rem;
-  padding: 0.5rem 0.65rem;
+  gap: var(--space-1) var(--space-5);
+  padding: var(--space-4) var(--space-5);
   border-left: 0.2rem solid transparent;
-  border-radius: 0.4rem;
+  border-radius: var(--radius-md);
   background: var(--card);
   box-shadow: var(--tile-shadow);
   cursor: pointer;
 }
 
 .gh-pick input {
-  margin: 0.3rem 0 0;
+  margin: var(--space-2) 0 0;
 }
 
 .gh-pick:hover {
@@ -3584,7 +3621,7 @@ a.read-badge:hover {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0.1rem 0.5rem;
+  gap: var(--space-1) var(--space-4);
 }
 
 .gh-name {
@@ -3593,11 +3630,11 @@ a.read-badge:hover {
 }
 
 .gh-private {
-  padding: 0 0.45rem;
+  padding: 0 var(--space-4);
   border: 1px solid currentColor;
-  border-radius: 1rem;
+  border-radius: var(--radius-pile);
   color: var(--epic);
-  font-size: 0.6875rem;
+  font-size: var(--text-1);
   font-weight: 600;
   line-height: 1.5;
 }
@@ -3605,15 +3642,15 @@ a.read-badge:hover {
 .gh-desc {
   display: -webkit-box;
   overflow: hidden;
-  font-size: 0.8125rem;
+  font-size: var(--text-3);
   color: var(--muted);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
 
 .gh-note {
-  padding-top: 0.15rem;
-  font-size: 0.75rem;
+  padding-top: var(--space-1);
+  font-size: var(--text-2);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -3638,7 +3675,7 @@ a.read-badge:hover {
 
 .gh-status {
   margin: 0;
-  font-size: 0.875rem;
+  font-size: var(--text-4);
   color: var(--muted);
 }
 
@@ -3665,10 +3702,10 @@ a.read-badge:hover {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 1rem;
-  padding: 5rem 1rem;
+  gap: var(--space-8);
+  padding: var(--space-15) var(--space-8);
   color: var(--muted);
-  font-size: 0.875rem;
+  font-size: var(--text-4);
   animation: loader-in 0.3s ease-out both;
 }
 
@@ -3689,9 +3726,9 @@ a.read-badge:hover {
   left: 50%;
   width: 1.6rem;
   height: 2.25rem;
-  margin-left: -0.8rem;
+  margin-left: calc(-1 * var(--space-6));
   border: 2px solid var(--card);
-  border-radius: 0.3rem;
+  border-radius: var(--radius-sm);
   background: var(--card-back);
   box-shadow: var(--tile-shadow);
   transform-origin: 50% 110%;
@@ -3731,7 +3768,7 @@ a.read-badge:hover {
 /* Inside a dialog the loader takes the list's place, not the page's. */
 dialog .loader,
 .modal-body .loader {
-  padding: 2.5rem 1rem;
+  padding: var(--space-13) var(--space-8);
 }
 
 /* A button whose request is in flight keeps its label and spins beside it. */
@@ -3787,8 +3824,8 @@ dialog .loader,
 
 .oauth-card {
   max-width: 28rem;
-  padding: 2rem;
-  border-radius: 0.75rem;
+  padding: var(--space-12);
+  border-radius: var(--radius-card);
   background: var(--card);
   box-shadow: var(--tile-shadow);
 }
@@ -3800,5 +3837,5 @@ dialog .loader,
 .oauth-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 0.5rem;
+  gap: var(--space-4);
 }
