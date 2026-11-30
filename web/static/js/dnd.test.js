@@ -1,7 +1,16 @@
-import { before, test } from "node:test";
+import { afterEach, before, test } from "node:test";
 import assert from "node:assert/strict";
 
-import { dropTarget, enableReorder, stepTarget } from "./dnd.js";
+import {
+  afterCarry,
+  carrying,
+  dropTarget,
+  enableDrag,
+  enableDropZone,
+  enableReorder,
+  slotTarget,
+  stepTarget,
+} from "./dnd.js";
 
 const keys = ["A", "B", "C"];
 
@@ -104,20 +113,48 @@ class FakeEl {
     return this.children.find((c) => c.dataset.key === key) ?? null;
   }
   addEventListener(type, fn) {
-    this.listeners[type] = fn;
+    (this.listeners[type] ??= []).push(fn);
   }
-  removeEventListener(type) {
-    delete this.listeners[type];
+  removeEventListener(type, fn) {
+    this.listeners[type] = this.listeners[type].filter((f) => f !== fn);
+  }
+  fire(type, e) {
+    for (const fn of this.listeners[type] ?? []) fn(e);
   }
 }
 
 before(() => {
   globalThis.Element = FakeEl;
-  globalThis.document = { createElement: (tag) => new FakeEl(tag) };
+  const doc = new FakeEl("document");
+  doc.createElement = (tag) => new FakeEl(tag);
+  globalThis.document = doc;
   globalThis.requestAnimationFrame = (fn) => fn();
 });
 
-function setup(keys = ["A", "B", "C"]) {
+// The drag's data, as the browser keeps it from dragstart to drop.
+let dragData = "";
+const event = (target, clientY = 0, extra = {}) => ({
+  target,
+  clientY,
+  dataTransfer: {
+    setData: (_, v) => (dragData = v),
+    getData: () => dragData,
+  },
+  preventDefault() {},
+  ...extra,
+});
+
+// Every test's drags end, so no carry leaks into the next test.
+const made = [];
+afterEach(() => {
+  for (const { list, off } of made.splice(0)) {
+    list.fire("dragend", event(list));
+    off();
+  }
+  dragData = "";
+});
+
+function setup(keys = ["A", "B", "C"], opts = {}) {
   const list = new FakeEl("ol");
   const items = keys.map((key, i) => {
     const li = new FakeEl("li");
@@ -127,18 +164,23 @@ function setup(keys = ["A", "B", "C"]) {
     return li;
   });
   const moves = [];
-  enableReorder(list, { onMove: (...args) => moves.push(args) });
-  const fire = (type, target, clientY = 0, extra = {}) =>
-    list.listeners[type]({
-      target,
-      clientY,
-      dataTransfer: { setData() {} },
-      preventDefault() {},
-      ...extra,
-    });
+  const drops = [];
+  const off = enableReorder(list, {
+    onMove: (...args) => moves.push(args),
+    onDrop: (...args) => drops.push(args),
+    ...opts,
+  });
+  const fire = (type, target, clientY = 0, extra = {}) => {
+    const e = event(target, clientY, extra);
+    let prevented = false;
+    e.preventDefault = () => (prevented = true);
+    list.fire(type, e);
+    return { prevented, dropEffect: e.dataTransfer.dropEffect };
+  };
   const order = () =>
     list.children.map((c) => c.dataset.key ?? (c.className && "slot"));
-  return { list, items, moves, fire, order };
+  made.push({ list, off });
+  return { list, items, moves, drops, fire, order, off };
 }
 
 test("dragging fades the source and highlights the list", () => {
@@ -226,4 +268,230 @@ test("a card dragged into another list neither shows a slot nor moves", () => {
   assert.ok(!to.list.classList.contains("drag-over"));
   assert.deepEqual(from.moves, []);
   assert.deepEqual(to.moves, []);
+});
+
+test("slotTarget lands before or after an item, else after the last", () => {
+  assert.deepEqual(slotTarget(keys, "B", "before"), { before: "B" });
+  assert.deepEqual(slotTarget(keys, "B", "after"), { after: "B" });
+  assert.deepEqual(slotTarget(keys, null), { after: "C" });
+  assert.equal(slotTarget([], null), null);
+});
+
+test("a drag marks the lists that accept the card and those that refuse it", () => {
+  const from = setup(["E1"]);
+  const yes = setup(["T1"], { accepts: (k) => k === "E1" });
+  const no = setup(["P1"]);
+  from.fire("dragstart", from.items[0]);
+  assert.ok(yes.list.classList.contains("drop-ok"));
+  assert.ok(no.list.classList.contains("drop-no"));
+  assert.ok(!from.list.classList.contains("drop-ok"), "not its own list");
+  assert.ok(!from.list.classList.contains("drop-no"));
+  from.fire("dragend", from.items[0]);
+  for (const s of [yes, no])
+    assert.ok(
+      !s.list.classList.contains("drop-ok") &&
+        !s.list.classList.contains("drop-no"),
+    );
+  [from, yes, no].forEach((s) => s.off());
+});
+
+test("a refusing list shows no drop and never takes the card", () => {
+  const from = setup(["E1"]);
+  const to = setup(["T1", "T2"], { accepts: () => false });
+  from.fire("dragstart", from.items[0]);
+  const over = to.fire("dragover", to.items[1], 85);
+  assert.equal(over.prevented, false);
+  assert.equal(over.dropEffect, "none");
+  to.fire("drop", to.items[1], 85);
+  assert.deepEqual(to.order(), ["T1", "T2"]);
+  assert.deepEqual(to.drops, []);
+  [from, to].forEach((s) => s.off());
+});
+
+test("an accepting list shows a slot and drops at its position", () => {
+  const from = setup(["E1"]);
+  const to = setup(["T1", "T2"], { accepts: () => true });
+  from.fire("dragstart", from.items[0]);
+  const over = to.fire("dragover", to.items[0], 35); // lower half of T1
+  assert.equal(over.prevented, true);
+  assert.equal(over.dropEffect, "move");
+  assert.deepEqual(to.order(), ["T1", "slot", "T2"]);
+  assert.ok(to.list.classList.contains("drag-over"));
+  to.fire("drop", to.list.children[1]);
+  assert.deepEqual(to.drops, [["E1", { after: "T1" }]]);
+  assert.deepEqual(to.order(), ["T1", "T2"]);
+  assert.ok(!to.list.classList.contains("drag-over"));
+  assert.deepEqual(from.moves, []);
+  [from, to].forEach((s) => s.off());
+});
+
+test("an accepting empty list drops with no target", () => {
+  const from = setup(["E1"]);
+  const to = setup([], { accepts: () => true });
+  from.fire("dragstart", from.items[0]);
+  to.fire("dragover", to.list, 10);
+  assert.deepEqual(to.order(), ["slot"]);
+  to.fire("drop", to.list.children[0]);
+  assert.deepEqual(to.drops, [["E1", null]]);
+  [from, to].forEach((s) => s.off());
+});
+
+test("leaving an accepting list removes its slot and highlight", () => {
+  const from = setup(["E1"]);
+  const to = setup(["T1"], { accepts: () => true });
+  from.fire("dragstart", from.items[0]);
+  to.fire("dragover", to.items[0], 35);
+  to.fire("dragleave", to.items[0], 0, { relatedTarget: null });
+  assert.deepEqual(to.order(), ["T1"]);
+  assert.ok(!to.list.classList.contains("drag-over"));
+  [from, to].forEach((s) => s.off());
+});
+
+test("a drop zone takes only the cards it accepts", () => {
+  const from = setup(["E1", "E2"]);
+  const zone = new FakeEl("a");
+  const got = [];
+  const off = enableDropZone(zone, {
+    accepts: (k) => k === "E1",
+    onDrop: (k) => got.push(k),
+  });
+  const fire = (type) => {
+    const e = event(zone);
+    let prevented = false;
+    e.preventDefault = () => (prevented = true);
+    zone.fire(type, e);
+    return { prevented, dropEffect: e.dataTransfer.dropEffect };
+  };
+  from.fire("dragstart", from.items[1]);
+  assert.ok(zone.classList.contains("drop-no"));
+  assert.equal(fire("dragover").dropEffect, "none");
+  fire("drop");
+  from.fire("dragend", from.items[1]);
+  from.fire("dragstart", from.items[0]);
+  assert.ok(zone.classList.contains("drop-ok"));
+  assert.equal(fire("dragover").prevented, true);
+  assert.ok(zone.classList.contains("drag-over"));
+  fire("drop");
+  assert.deepEqual(got, ["E1"]);
+  assert.ok(!zone.classList.contains("drag-over"));
+  off();
+  from.off();
+});
+
+test("enableDrag carries items out but never reorders them", () => {
+  const list = new FakeEl("ol");
+  for (const [i, key] of ["B1", "B2"].entries()) {
+    const li = new FakeEl("li");
+    li.dataset.key = key;
+    li.box = { top: i * 50, height: 40 };
+    list.append(li);
+  }
+  const off = enableDrag(list);
+  const e = event(list.children[0]);
+  list.fire("dragstart", e);
+  let prevented = false;
+  list.fire("dragover", {
+    ...event(list.children[1], 85),
+    preventDefault: () => (prevented = true),
+  });
+  assert.equal(prevented, false);
+  assert.equal(list.children.length, 2, "no slot");
+  list.fire("dragend", e);
+  off();
+});
+
+test("a list that accepts carried cards still reorders its own as before", () => {
+  const { list, items, moves, drops, fire, order, off } = setup(
+    ["A", "B", "C"],
+    { accepts: () => true },
+  );
+  fire("dragstart", items[0]);
+  assert.ok(!list.classList.contains("drop-ok"), "its own list is not marked");
+  fire("dragover", items[1], 60);
+  assert.deepEqual(order(), ["A", "B", "C"]);
+  fire("dragover", items[2], 130);
+  fire("drop", list.children[3]);
+  assert.deepEqual(moves, [["A", { after: "C" }, null]]);
+  assert.deepEqual(drops, []);
+  off();
+});
+
+test("a list detached mid-drag ends the carry at the source's dragend", () => {
+  const from = setup(["E1"]);
+  from.fire("dragstart", from.items[0]);
+  from.off(); // a redraw rebuilds every list while the drag runs
+  const to = setup(["T1"], { accepts: () => true });
+  assert.ok(to.list.classList.contains("drop-ok"), "a rebuilt zone is marked");
+  to.fire("dragover", to.items[0], 35);
+  to.fire("drop", to.list.children[1]);
+  assert.deepEqual(to.drops, [["E1", { after: "T1" }]], "the drag still lands");
+  to.off();
+
+  const again = setup(["E2"]);
+  again.fire("dragstart", again.items[0]);
+  again.off();
+  again.items[0].fire("dragend", event(again.items[0]));
+  const later = setup(["T1"], { accepts: () => true });
+  assert.ok(!later.list.classList.contains("drop-ok"), "nothing carried");
+  dragData = "some text";
+  const over = later.fire("dragover", later.items[0], 35);
+  assert.equal(over.prevented, false);
+  later.fire("drop", later.items[0], 35);
+  assert.deepEqual(later.drops, [], "no stale key lands");
+  later.off();
+});
+
+test("a drop whose data is not the carried card is refused", () => {
+  const from = setup(["E1"]);
+  const to = setup(["T1"], { accepts: () => true });
+  from.fire("dragstart", from.items[0]);
+  to.fire("dragover", to.items[0], 35);
+  dragData = "dragged-in text";
+  to.fire("drop", to.list.children[1]);
+  assert.deepEqual(to.drops, []);
+  from.fire("dragend", from.items[0]);
+  [from, to].forEach((s) => s.off());
+});
+
+test("the document's dragend ends a carry whose source missed its own", () => {
+  const from = setup(["E1"]);
+  const to = setup(["T1"], { accepts: () => true });
+  from.fire("dragstart", from.items[0]);
+  assert.ok(carrying());
+  from.list.children.splice(0); // the source left the document
+  document.fire("dragend", event(document));
+  assert.ok(!carrying());
+  assert.ok(!to.list.classList.contains("drop-ok"));
+  const over = to.fire("dragover", to.items[0], 35);
+  assert.equal(over.prevented, false, "no carry, no drop");
+});
+
+test("afterCarry runs once when the carry ends, or at once without one", async () => {
+  let runs = 0;
+  const fn = () => runs++;
+  afterCarry(fn);
+  assert.equal(runs, 1);
+  const from = setup(["E1"]);
+  from.fire("dragstart", from.items[0]);
+  afterCarry(fn);
+  afterCarry(fn);
+  await Promise.resolve();
+  assert.equal(runs, 1, "held while the drag runs");
+  from.fire("dragend", from.items[0]);
+  await Promise.resolve();
+  assert.equal(runs, 2);
+});
+
+test("a drop outside every zone ends the carry once the drop is handled", async () => {
+  const from = setup(["E1"]);
+  const to = setup(["T1"], { accepts: () => true });
+  const no = setup(["P1"]);
+  from.fire("dragstart", from.items[0]);
+  assert.ok(to.list.classList.contains("drop-ok"));
+  document.fire("drop", event(document));
+  assert.ok(carrying(), "zone handlers still see the carry");
+  await new Promise((r) => setTimeout(r));
+  assert.ok(!carrying());
+  assert.ok(!to.list.classList.contains("drop-ok"));
+  assert.ok(!no.list.classList.contains("drop-no"));
 });

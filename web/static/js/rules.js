@@ -15,7 +15,7 @@ export function activePick(card, now = new Date()) {
   return card.pick && !(until && new Date(until) <= now) ? card.pick : null;
 }
 
-const nests = (card) => card.type === "epic" || card.type === "story";
+export const nests = (card) => card.type === "epic" || card.type === "story";
 
 // Queue and Unqueue move unpicked tasks and bugs out of `from`. An epic or
 // story never moves by its own (derived) status: it acts on its descendants,

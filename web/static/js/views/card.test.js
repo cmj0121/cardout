@@ -22,6 +22,7 @@ import {
   queueNote,
   safeHref,
   statusTargets,
+  unblockChoice,
 } from "./card.js";
 
 const claude = { kind: "agent", name: "claude-code" };
@@ -623,4 +624,11 @@ test("returnFocus prefers a connected opener inside the tile, else the subject",
   assert.equal(returnFocus(tile(), null), subject);
   assert.equal(returnFocus(tile(), undefined), subject);
   assert.equal(returnFocus(null, menu), null, "no tile on this view");
+});
+
+test("unblockChoice takes the asked-for target, else the first", () => {
+  const targets = ["initial", "queued", "planning"];
+  assert.equal(unblockChoice(targets, "queued"), "queued");
+  assert.equal(unblockChoice(targets, null), "initial");
+  assert.equal(unblockChoice(targets, "merged"), "initial");
 });

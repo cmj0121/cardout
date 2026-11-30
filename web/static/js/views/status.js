@@ -1,9 +1,13 @@
 import { clear, h } from "../dom.js";
+import { enableDrag } from "../dnd.js";
 import { SIDE_STATUSES } from "../model.js";
 import {
   LABELS,
   boardHash,
+  carry,
   cardFace,
+  enableDrops,
+  heldRedraw,
   loadOrShow,
   parseBoardQuery,
   repoPicker,
@@ -63,7 +67,7 @@ function blockedRow(card) {
   const at = reason?.at ?? card.updatedAt;
   return h(
     "li",
-    { class: "blocked-row", dataset: { key: card.key } },
+    { class: "blocked-row", dataset: { key: card.key }, draggable: "true" },
     h(
       "p",
       { class: "blocked-head" },
@@ -75,7 +79,11 @@ function blockedRow(card) {
         `Blocked ${relativeTime(at)}`,
       ),
     ),
-    h("a", { class: "card-subject", href: `#/card/${card.key}` }, card.subject),
+    h(
+      "a",
+      { class: "card-subject", href: `#/card/${card.key}`, draggable: "false" },
+      card.subject,
+    ),
     reason?.text
       ? h("blockquote", { class: "block-reason" }, reason.text)
       : h("p", { class: "block-reason block-reason-none" }, NO_REASON),
@@ -87,6 +95,7 @@ function blockedRow(card) {
         {
           class: "button unblock-button",
           href: unblockHash(card),
+          draggable: "false",
           "aria-label": `Unblock ${card.key}`,
         },
         "Unblock…",
@@ -95,9 +104,32 @@ function blockedRow(card) {
   );
 }
 
+// The columns a blocked card can be dropped on to unblock it; shown only
+// while a drag that one of them accepts runs (the row's Unblock… is the
+// keyboard way).
+export function dropRail() {
+  return h(
+    "div",
+    { class: "drop-rail", "aria-hidden": "true" },
+    h("span", { class: "drop-rail-label" }, "Move to"),
+    ["initial", "queued"].map((s) =>
+      h(
+        "span",
+        { class: "side-link drop-target", dataset: { status: s } },
+        LABELS[s],
+      ),
+    ),
+  );
+}
+
 export function render(root, { api, route, go, toast }) {
   const status = route.params.status;
   let turn = 0;
+  let detach = [];
+  const unhook = () => {
+    for (const fn of detach) fn();
+    detach = [];
+  };
 
   async function draw() {
     const t = ++turn;
@@ -123,8 +155,10 @@ export function render(root, { api, route, go, toast }) {
     const { repos, f, side } = loaded;
     if (repos.length === 0) return go("#/board");
     const cards = side.filter((c) => c.status === status);
+    const blocked = status === "blocked";
 
-    const row = status === "blocked" ? blockedRow : (c) => cardFace(c);
+    const row = blocked ? blockedRow : (c) => cardFace(c);
+    unhook();
     clear(root);
     root.append(
       h(
@@ -135,6 +169,7 @@ export function render(root, { api, route, go, toast }) {
           go(sideHash(status, { ...f, repo })),
         ),
         h("span", { class: "spacer" }),
+        blocked && dropRail(),
         sideLinks(sideCounts(side), f, status),
       ),
       h(
@@ -146,12 +181,27 @@ export function render(root, { api, route, go, toast }) {
           : h("p", { class: "empty" }, EMPTY[status]),
       ),
     );
+    if (!blocked) return;
+    const list = root.querySelector(".status-list");
+    if (list) detach.push(enableDrag(list));
+    detach.push(
+      ...enableDrops(root, {
+        all: side,
+        below: () => [],
+        // A blocked card only opens the close or unblock form.
+        onCarry: (card, action, to) => carry({ go }, card, action, to, null),
+      }),
+    );
   }
 
   draw();
-  const unsubscribe = api.subscribe(draw);
+  // A live change waits for a drag in progress, so its row stays put.
+  const held = heldRedraw(() => draw());
+  const unsubscribe = api.subscribe(held.onChange);
   return () => {
     turn++;
     unsubscribe();
+    held.stop();
+    unhook();
   };
 }

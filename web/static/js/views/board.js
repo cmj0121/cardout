@@ -1,7 +1,14 @@
 import { clear, h, icon, illustration, loadingIn } from "../dom.js";
-import { enableReorder } from "../dnd.js";
+import { afterCarry, carrying, enableDropZone, enableReorder } from "../dnd.js";
 import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../model.js";
-import { activePick, canClose, canQueue, canUnqueue } from "../rules.js";
+import {
+  activePick,
+  canClose,
+  canQueue,
+  canUnqueue,
+  nests,
+  unblockTargets,
+} from "../rules.js";
 import { addRepoButton } from "./add-repo.js";
 import { openCreate, sentence } from "./create.js";
 import { needsAttention, readBadge } from "./repo-form.js";
@@ -192,6 +199,119 @@ export function cardMenu(card, { movable = false, first, last, below } = {}) {
   ].filter(Boolean);
 }
 
+// What dropping `card` on the `to` list does, or null when that list refuses
+// it: Queued queues and Initial unqueues (by the menu's rules), Closed opens
+// the close form, and a blocked card dropped on Initial or Queued opens the
+// unblock form. Planning, Processing, Verifying, Merged and Blocked belong to
+// agents and the lifecycle, so they take no drop.
+export function dropAction(card, to, below = []) {
+  if (!card) return null;
+  if (to === "closed") return canClose(card) ? "close" : null;
+  if (to !== "initial" && to !== "queued") return null;
+  if (card.status === "blocked")
+    return !card.derived && unblockTargets(card).includes(to)
+      ? "unblock"
+      : null;
+  if (to === "queued") return canQueue(card, below) ? "queue" : null;
+  return canUnqueue(card, below) ? "unqueue" : null;
+}
+
+// The card modal on one action's form; `to` preselects the unblock target.
+export function actionHash(key, action, to) {
+  const q = new URLSearchParams({ action });
+  if (to) q.set("to", to);
+  return `#/card/${key}?${q}`;
+}
+
+// Carries out a drop of `card` that dropAction allowed. Close and unblock
+// open their form, which asks for the reason; queue and unqueue act at once,
+// then place a task or bug at the drop `target` (rank is global) when there is
+// one. An epic or story only moves its descendants, so it keeps its place.
+export async function carry(
+  { api, actor, toast, go },
+  card,
+  action,
+  to,
+  target,
+) {
+  const { key } = card;
+  if (action === "close" || action === "unblock")
+    return go(actionHash(key, action, action === "unblock" ? to : null));
+  const call = action === "queue" ? api.queueCard : api.unqueueCard;
+  let done;
+  try {
+    done = queuedText(action, (await call(key, actor)).length);
+  } catch (err) {
+    return toast(sentence(err.message), "error");
+  }
+  if (!target || nests(card)) return toast(done);
+  try {
+    await api.moveCard(key, target, actor);
+    toast(done);
+  } catch (err) {
+    toast(`${done}, but not placed there. ${sentence(err.message)}`, "error");
+  }
+}
+
+// Live redraws held while a drag carries a card (so its source stays in the
+// document) and while a held action runs (so a queued card does not jump to
+// its old rank before it is placed); one redraw follows once both end.
+export function heldRedraw(draw, drag = { carrying, afterCarry }) {
+  let holding = 0;
+  let missed = false;
+  let stopped = false;
+  const flush = () => {
+    if (stopped || holding || drag.carrying() || !missed) return;
+    missed = false;
+    draw();
+  };
+  return {
+    onChange() {
+      missed = true;
+      drag.afterCarry(flush);
+    },
+    // → `work`; redraws it causes wait until it settles.
+    hold(work) {
+      holding++;
+      return Promise.resolve(work).finally(() => {
+        holding--;
+        flush();
+      });
+    },
+    stop() {
+      stopped = true;
+    },
+  };
+}
+
+// Makes the lists (.stack[data-status]) and side links under `root` drop
+// zones for the cards in `all`; lists still reorder by onMove. `below` is
+// every card nested under a key. → the detach functions.
+export function enableDrops(root, { all, below, onMove, onCarry }) {
+  const byKey = new Map(all.map((c) => [c.key, c]));
+  const zone = (el) => {
+    const to = el.dataset.status;
+    const action = (key) => dropAction(byKey.get(key), to, below(key));
+    return {
+      accepts: (key) => action(key) !== null,
+      onDrop: (key, target = null) =>
+        onCarry(byKey.get(key), action(key), to, target),
+    };
+  };
+  return [
+    ...[...root.querySelectorAll(".stack[data-status]")].map((list) =>
+      enableReorder(list, {
+        onMove,
+        zone: list.closest(".pile"),
+        ...zone(list),
+      }),
+    ),
+    ...[...root.querySelectorAll(".side-link[data-status]")].map((el) =>
+      enableDropZone(el, zone(el)),
+    ),
+  ];
+}
+
 function placeMenu(button, menu) {
   const box = button.getBoundingClientRect();
   const height = menu.offsetHeight;
@@ -361,6 +481,7 @@ export function sideLinks(counts, f, current = null) {
         {
           class: `side-link side-${s}${s === "blocked" && counts[s] > 0 ? " side-hot" : ""}`,
           href: sideHash(s, f),
+          dataset: { status: s },
           "aria-current": s === current ? "page" : null,
         },
         LABELS[s],
@@ -435,7 +556,12 @@ function pile(status, cards, { onAdd, onClear, onRun, below, single }) {
   const collapsible = foldable(status, single);
   const stack = h(
     "ol",
-    { class: "stack", id: stackId, "aria-labelledby": id },
+    {
+      class: "stack",
+      id: stackId,
+      "aria-labelledby": id,
+      dataset: { status },
+    },
     cards.map((c, i) =>
       cardFace(c, {
         movable: true,
@@ -619,6 +745,12 @@ export function render(root, ctx) {
     );
   }
 
+  const held = heldRedraw(() => draw());
+  function onCarry(card, action, to, target) {
+    if (action === "queue" || action === "unqueue") moved = card.key;
+    held.hold(carry({ api, actor, toast, go }, card, action, to, target));
+  }
+
   function onMove(key, target, button) {
     focus = { key, control: button?.dataset.move ?? null };
     moved = key;
@@ -740,7 +872,7 @@ export function render(root, ctx) {
       board,
     );
     const stacks = board.querySelectorAll(".stack");
-    for (const list of stacks) detach.push(enableReorder(list, { onMove }));
+    detach.push(...enableDrops(root, { all, below, onMove, onCarry }));
     // Every card: a hidden descendant's lapse changes an epic's queue actions.
     expiry.set(all);
     // A store change (say, a comment from the card modal) keeps the scroll.
@@ -761,12 +893,13 @@ export function render(root, ctx) {
   }
 
   draw();
-  const unsubscribe = api.subscribe(draw);
+  const unsubscribe = api.subscribe(held.onChange);
   narrow.addEventListener("change", draw);
   return () => {
     turn++;
     unsubscribe();
     narrow.removeEventListener("change", draw);
+    held.stop();
     unhook();
     expiry.stop();
   };

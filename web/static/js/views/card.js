@@ -70,6 +70,11 @@ export const canEdit = (card) =>
 export const statusTargets = (card) =>
   card.derived ? [] : unblockTargets(card);
 
+// The unblock form's starting target: the one asked for (a drop on a
+// column), else the first.
+export const unblockChoice = (targets, to) =>
+  targets.includes(to) ? to : targets[0];
+
 export const DERIVED_TIP =
   "Epics and stories take their status from their nested cards";
 
@@ -443,7 +448,7 @@ function section(title, ...body) {
   );
 }
 
-function actions(card, { api, toast, actor, focusAfter, below }) {
+function actions(card, { api, toast, actor, focusAfter, below, to }) {
   const forms = [];
 
   forms.push(
@@ -479,10 +484,13 @@ function actions(card, { api, toast, actor, focusAfter, below }) {
 
   const targets = statusTargets(card);
   if (targets.length > 0) {
+    const choice = unblockChoice(targets, to);
     const select = h(
       "select",
       { name: "to" },
-      targets.map((s) => h("option", { value: s }, LABELS[s])),
+      targets.map((s) =>
+        h("option", { value: s, selected: s === choice }, LABELS[s]),
+      ),
     );
     const { form, submit } = actionForm({
       name: "unblock",
@@ -490,7 +498,7 @@ function actions(card, { api, toast, actor, focusAfter, below }) {
       toast,
       title: "Unblock",
       label: "Reason",
-      button: moveLabel(targets[0]),
+      button: moveLabel(choice),
       targets: targets.join(" "),
       controls: h(
         "label",
@@ -899,6 +907,7 @@ function content(card, ancestors, tree, ctx, m) {
     toast,
     actor,
     below: descendants(tree),
+    to: m.to,
     focusAfter: (name) => {
       m.refocus = name;
     },
@@ -1081,6 +1090,7 @@ export function show(ctx, { base }) {
   m.origin ??= m.key;
   m.base = base;
   m.focus = route.query.get("action") || "title";
+  m.to = route.query.get("to");
   draw(m);
 }
 
