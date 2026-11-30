@@ -23,8 +23,7 @@ import {
 import { addRepoButton } from "./add-repo.js";
 import { openCreate, sentence } from "./create.js";
 import { NOTICE_MS, notice } from "../toast.js";
-import { mergeCheckBadge } from "./merge-check.js";
-import { authNotice, needsAttention, readState } from "./repo-form.js";
+import { authNotice, readState } from "./repo-form.js";
 
 export const LABELS = {
   initial: "Initial",
@@ -111,7 +110,7 @@ export function foldHint(count) {
 
 // Narrow screens show one column; the pick lasts for this page session.
 export const NARROW = "(max-width: 40rem)";
-// A phone-width toolbar: the action icons must stay on one line.
+// A phone-width navbar: the action icons must stay on one line.
 export const PHONE = "(max-width: 22.5rem)";
 let column = BOARD_STATUSES[0];
 
@@ -523,21 +522,6 @@ export function cardFace(card, opts = {}) {
   );
 }
 
-export function repoPicker(repos, current, onPick) {
-  return h(
-    "label",
-    { class: "repo-picker" },
-    h("span", { class: "visually-hidden" }, "Repository"),
-    h(
-      "select",
-      { onChange: (e) => onPick(e.target.value) },
-      repos.map((r) =>
-        h("option", { value: r.hash, selected: r.hash === current }, r.name),
-      ),
-    ),
-  );
-}
-
 export function sideLinks(counts, f, current = null) {
   return h(
     "nav",
@@ -557,11 +541,6 @@ export function sideLinks(counts, f, current = null) {
     ),
   );
 }
-
-// On a phone, more than three action icons crowd the row. The earlier ones
-// move into More actions; the last two stay out, so New card and the
-// warning beside it (or Repo setup, when there is no warning) remain.
-const PHONE_KEEP = 2;
 
 // A labelled icon control. The tip repeats the accessible name (or says
 // more, with `tip`) for sighted hover and focus; it is hidden from assistive
@@ -605,23 +584,12 @@ export function moreActions(actions) {
   );
 }
 
-// lead: repo picker and filters. actions: general operations, left to right,
-// nulls skipped. phone folds the earlier actions into More actions.
-export function toolbar(lead, actions, { phone = false } = {}) {
-  const items = actions.filter(Boolean);
-  const collapse = phone && items.length > PHONE_KEEP + 1;
-  const head = collapse ? items.slice(0, -PHONE_KEEP) : [];
-  const tail = collapse ? items.slice(-PHONE_KEEP) : items;
+// The view's own controls, in a bar below the navbar.
+export function subbar(...lead) {
   return h(
     "div",
-    { class: "toolbar" },
+    { class: "toolbar subbar" },
     h("div", { class: "toolbar-lead" }, lead),
-    h(
-      "div",
-      { class: "toolbar-actions", role: "toolbar", "aria-label": "Actions" },
-      head.length ? moreActions(head) : null,
-      tail,
-    ),
   );
 }
 
@@ -643,54 +611,24 @@ export function attentionAction(repo, href) {
   });
 }
 
-// Board toolbar: what to look at on the left, general actions on the right.
-export function boardToolbar({
-  repos,
-  filter,
-  side,
-  go,
-  checker,
-  attention = null,
-  notify = null,
-  onCreate,
-  phone = false,
-}) {
-  return toolbar(
-    [
-      repoPicker(repos, filter.repo, (repo) =>
-        go(boardHash({ ...filter, repo })),
-      ),
-      chips(
-        "Types",
-        TYPES,
-        filter.type,
-        (v) =>
-          go(
-            boardHash({
-              ...filter,
-              type: toggleFilter(filter.type, v, TYPES),
-            }),
-          ),
-        typeMark,
-      ),
-      sideLinks(sideCounts(side), filter),
-    ],
-    [
-      checker,
-      notify,
-      iconAction("a", {
-        name: "gear",
-        label: "Repo setup",
-        href: settingsHash(filter.repo),
-      }),
-      attention,
-      iconAction("button", {
-        name: "add",
-        label: "New card",
-        onClick: onCreate,
-      }),
-    ],
-    { phone },
+// The board's own controls: the type filter and the off-board lists, which
+// are also drop targets. The repo and general actions live in the navbar.
+export function boardBar({ filter, side, go }) {
+  return subbar(
+    chips(
+      "Types",
+      TYPES,
+      filter.type,
+      (v) =>
+        go(
+          boardHash({
+            ...filter,
+            type: toggleFilter(filter.type, v, TYPES),
+          }),
+        ),
+      typeMark,
+    ),
+    sideLinks(sideCounts(side), filter),
   );
 }
 
@@ -1067,13 +1005,10 @@ export function render(root, ctx) {
   let focus = null;
   let moved = null;
   const expiry = expiryTimer(() => draw());
-  // The merge-checker icon's countdown; each draw replaces it.
-  let checker = null;
   // Where the last drop's slot was, so the dropped card glides from there.
   let landing = null;
 
   const narrow = mediaQuery(NARROW);
-  const phone = mediaQuery(PHONE);
   const reduced = window.matchMedia(REDUCED_MOTION);
   // A hidden tab keeps its last draw, so on return the cards glide from
   // where the user left them and a notice says what changed.
@@ -1103,8 +1038,6 @@ export function render(root, ctx) {
   const unhook = () => {
     for (const fn of detach) fn();
     detach = [];
-    checker?.stop();
-    checker = null;
   };
 
   function onRun(key, run) {
@@ -1218,21 +1151,8 @@ export function render(root, ctx) {
     };
     unhook();
     clear(root);
-    checker = mergeCheckBadge(current);
     root.append(
-      boardToolbar({
-        repos,
-        filter: f,
-        side,
-        go,
-        checker: checker.el,
-        attention: needsAttention(current)
-          ? attentionAction(current, settingsHash(f.repo))
-          : null,
-        notify: notifyToggle(),
-        onCreate: create,
-        phone: phone.matches,
-      }),
+      boardBar({ filter: f, side, go }),
       ...[
         authNotice(current, {
           next: boardHash(f),
@@ -1276,12 +1196,10 @@ export function render(root, ctx) {
   root.addEventListener("drop", onDropCapture, true);
   const unsubscribe = api.subscribe(hidden.onChange);
   narrow.addEventListener("change", draw);
-  phone.addEventListener("change", draw);
   return () => {
     turn++;
     unsubscribe();
     narrow.removeEventListener("change", draw);
-    phone.removeEventListener("change", draw);
     root.removeEventListener("drop", onDropCapture, true);
     held.stop();
     hidden.stop();

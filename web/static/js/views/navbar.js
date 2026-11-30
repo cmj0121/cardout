@@ -1,0 +1,243 @@
+// The navbar every signed-in view shares. It is built once and kept while
+// the views below it change, so the bell, the merge checker's countdown and
+// the live badge carry on; a view switch only updates links and marks.
+import { h } from "../dom.js";
+import {
+  PHONE,
+  attentionAction,
+  boardHash,
+  iconAction,
+  mediaQuery,
+  moreActions,
+  notifyToggle,
+  parseBoardQuery,
+  settingsHash,
+  sideHash,
+} from "./board.js";
+import { openCreate } from "./create.js";
+import { mergeCheckBadge } from "./merge-check.js";
+import { needsAttention } from "./repo-form.js";
+
+// The views the navbar links to, in its order: [view, icon, label].
+export const NAV_VIEWS = [
+  ["board", "columns", "Board"],
+  ["blocked", "lock", "Blocked"],
+  ["closed", "archive", "Closed"],
+  ["settings", "gear", "Repo setup"],
+];
+
+// On a phone, the earlier actions fold into More actions; the last two stay.
+export const PHONE_KEEP = 2;
+
+// Which navbar view a route shows.
+export const currentView = (route) =>
+  route.name === "status" ? route.params.status : route.name;
+
+// The hash of `view` for filter f; without a repo, the view's bare path.
+export function viewHash(view, f) {
+  if (!f.repo)
+    return view === "board"
+      ? "#/board"
+      : view === "settings"
+        ? "#/repo/settings"
+        : `#/status/${view}`;
+  if (view === "board") return boardHash(f);
+  if (view === "settings") return settingsHash(f.repo);
+  return sideHash(view, f);
+}
+
+// Actions in navbar order split for the row: [folded into More, on the row].
+export function foldActions(items, phone) {
+  if (!phone || items.length <= PHONE_KEEP + 1) return [[], items];
+  return [items.slice(0, -PHONE_KEEP), items.slice(-PHONE_KEEP)];
+}
+
+// → { el, show({ route, ctx }), setMenu(node), stop() }.
+// ctx is what the create dialog needs: { api, session, toast, go }.
+export function createNavbar({
+  api,
+  go,
+  badge,
+  win = globalThis.window,
+  media = mediaQuery(PHONE),
+  open = openCreate,
+}) {
+  let repos = null;
+  let route = null;
+  let ctx = null;
+  let filter = { repo: null, type: [] };
+  let loads = 0;
+  let checker = null;
+  let attention = null;
+  let repoSig = null;
+  let listSig = null;
+  let menu = h("span", { class: "menu" });
+
+  const brand = h(
+    "a",
+    { class: "brand", href: "#/board" },
+    h("img", { src: "logo.svg", alt: "", width: 28, height: 28 }),
+    h("span", { class: "brand-name" }, "CardOut"),
+  );
+  const select = h("select", {
+    onChange: (e) =>
+      go(viewHash(currentView(route), { ...filter, repo: e.target.value })),
+  });
+  const picker = h(
+    "label",
+    { class: "repo-picker", hidden: true },
+    h("span", { class: "visually-hidden" }, "Repository"),
+    select,
+  );
+  const links = NAV_VIEWS.map(([view, name, label]) =>
+    iconAction("a", {
+      name,
+      label,
+      className: "nav-view",
+      dataset: { view },
+      href: viewHash(view, filter),
+    }),
+  );
+  const notify = win ? notifyToggle(win) : null;
+  const newCard = iconAction("button", {
+    name: "add",
+    label: "New card",
+    onClick: create,
+  });
+  const more = moreActions([]);
+  const moreItems = more.children[1];
+  const actions = h("div", {
+    class: "toolbar-actions navbar-actions",
+    role: "toolbar",
+    "aria-label": "Actions",
+  });
+  const el = h(
+    "header",
+    { class: "shell-header navbar" },
+    brand,
+    picker,
+    h("span", { class: "spacer" }),
+    badge,
+    actions,
+    menu,
+  );
+
+  const current = () => repos?.find((r) => r.hash === filter.repo) ?? null;
+
+  function create() {
+    const repo = current();
+    if (!repo || !ctx) return;
+    const view = currentView(route);
+    const f = filter;
+    open(
+      {
+        ...ctx,
+        onCreated: (card) => {
+          if (view !== "board") return;
+          const hideType = f.type.length > 0 && !f.type.includes(card.type);
+          if (card.repo !== f.repo || hideType)
+            go(boardHash({ repo: card.repo, type: hideType ? [] : f.type }));
+        },
+      },
+      { repo: repo.hash },
+    );
+  }
+
+  function layout() {
+    const items = [checker?.el, notify, ...links, attention, newCard].filter(
+      Boolean,
+    );
+    const [head, tail] = foldActions(items, media.matches);
+    moreItems.replaceChildren(...head);
+    if (!head.length) more.open = false;
+    actions.replaceChildren(...(head.length ? [more] : []), ...tail);
+  }
+
+  function paintPicker() {
+    const list = repos ?? [];
+    const sig = JSON.stringify(list.map((r) => [r.hash, r.name]));
+    if (sig !== listSig) {
+      listSig = sig;
+      select.replaceChildren(
+        ...list.map((r) => h("option", { value: r.hash }, r.name)),
+      );
+    }
+    list.forEach(
+      (r, i) => (select.children[i].selected = r.hash === filter.repo),
+    );
+    picker.hidden = list.length === 0;
+  }
+
+  function paintRepo() {
+    const repo = current();
+    const sig = JSON.stringify(repo);
+    if (sig === repoSig) return;
+    repoSig = sig;
+    checker?.stop();
+    checker = repo ? mergeCheckBadge(repo) : null;
+    attention =
+      repo && needsAttention(repo)
+        ? attentionAction(repo, settingsHash(repo.hash))
+        : null;
+  }
+
+  function paint() {
+    if (!route) return;
+    filter = repos?.length
+      ? parseBoardQuery(route.query, repos)
+      : { repo: null, type: [] };
+    const view = currentView(route);
+    brand.setAttribute("href", viewHash("board", filter));
+    for (const link of links) {
+      const mine = link.dataset.view;
+      link.setAttribute("href", viewHash(mine, filter));
+      if (mine === view) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    }
+    if (current()) newCard.removeAttribute("aria-disabled");
+    else newCard.setAttribute("aria-disabled", "true");
+    paintPicker();
+    paintRepo();
+    layout();
+  }
+
+  async function load() {
+    const turn = ++loads;
+    let next;
+    try {
+      next = await api.listRepos();
+    } catch {
+      return;
+    }
+    if (turn !== loads) return;
+    repos = next;
+    paint();
+  }
+
+  const unsubscribe = api.subscribe(load);
+  media.addEventListener("change", layout);
+  layout();
+
+  return {
+    el,
+    show(next) {
+      route = next.route;
+      ctx = next.ctx ?? ctx;
+      paint();
+      const want = route.query.get("repo");
+      if (repos === null || (want && !repos.some((r) => r.hash === want)))
+        return load();
+    },
+    setMenu(node) {
+      if (node === menu) return;
+      menu.replaceWith(node);
+      menu = node;
+    },
+    stop() {
+      loads++;
+      unsubscribe();
+      media.removeEventListener("change", layout);
+      checker?.stop();
+    },
+  };
+}

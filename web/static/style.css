@@ -266,15 +266,89 @@ h1 {
   object-fit: cover;
 }
 
+/* One navbar for every view: it keeps the page's full width and one height,
+   so nothing in it moves when the view below changes. */
 .shell-header {
+  position: sticky;
+  top: 0;
+  z-index: 4;
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 0.85rem;
-  position: relative;
-  z-index: 2;
-  padding: 0.7rem var(--inset);
+  gap: 0.75rem;
+  height: 3.5rem;
+  padding: 0 var(--gutter);
   background: var(--card);
   box-shadow: var(--bar-shadow);
+}
+
+.navbar .repo-picker {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.navbar .repo-picker[hidden] {
+  display: none;
+}
+
+.navbar .repo-picker select {
+  width: 100%;
+  max-width: 14rem;
+  background: var(--bg);
+  box-shadow: none;
+  text-overflow: ellipsis;
+}
+
+.navbar-actions {
+  margin-left: 0;
+}
+
+/* The view on screen: its stamp sits on the page colour, underlined. */
+.nav-view[aria-current="page"],
+.nav-view[aria-current="page"]:hover {
+  background: var(--bg);
+  color: var(--ink);
+  box-shadow: inset 0 -2px 0 var(--card-back);
+}
+
+/* A folded current view marks More actions, so the place still shows. */
+.toolbar-more:has(.nav-view[aria-current="page"]) > summary {
+  box-shadow: inset 0 -2px 0 var(--card-back);
+}
+
+.toolbar-more-items .nav-view[aria-current="page"] {
+  font-weight: 600;
+  box-shadow: inset 2px 0 0 var(--card-back);
+}
+
+.icon-button[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+@media (max-width: 22.5rem) {
+  .shell-header {
+    gap: 0.4rem;
+    padding: 0 0.7rem;
+  }
+
+  .brand-name,
+  .navbar .login {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .navbar .live {
+    font-size: 0;
+  }
+
+  .navbar .menu-toggle {
+    padding-inline: 0.25rem;
+  }
 }
 
 .brand {
@@ -551,9 +625,8 @@ h1 {
   padding: 0.8rem var(--inset) 0.55rem;
 }
 
-/* The header and toolbar share the edges of the view's content: --frame is
-   that content's width, set per view; with none they keep the gutter. */
-.shell-header,
+/* The view's own bar shares the edges of its content: --frame is that
+   content's width, set per view; with none it keeps the gutter. */
 .toolbar {
   --inset: max(var(--gutter), calc((100% - var(--frame, 100%)) / 2));
 }
@@ -2487,7 +2560,7 @@ a.button {
   width: 100%;
   max-width: 42rem;
   margin-inline: auto;
-  padding-top: 0.5rem;
+  padding-top: 1.5rem;
 }
 
 .setup-section {

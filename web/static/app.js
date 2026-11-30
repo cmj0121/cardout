@@ -17,6 +17,7 @@ import { toast } from "./js/toast.js";
 import * as boardView from "./js/views/board.js";
 import * as cardView from "./js/views/card.js";
 import { sentence } from "./js/views/create.js";
+import { createNavbar } from "./js/views/navbar.js";
 import * as settingsView from "./js/views/settings.js";
 import * as signinView from "./js/views/signin.js";
 import * as statusView from "./js/views/status.js";
@@ -51,7 +52,7 @@ let renders = 0;
 let mounted = null;
 let listHash = null;
 let versionText = "cardout version loading…";
-// One node for the stream's state, moved into each new header.
+// One node for the stream's state, kept in the navbar.
 const badge = h("span", {
   class: "live",
   id: "live",
@@ -78,9 +79,13 @@ const live = createFollower({
 });
 backgroundNotifier({ subscribe: api.subscribe, doc: document, win: window });
 
+// The navbar stays mounted across views; its account menu is rebuilt only
+// when the signed-in account changes.
+const navbar = createNavbar({ api, go, badge });
+let menuFor;
+
 // user: the signed-in GitHub account, or null while sign-in is off.
-function header(user, repo) {
-  const close = () => (menu.open = false);
+function accountMenu(user) {
   const menu = h(
     "details",
     { class: "menu" },
@@ -107,11 +112,6 @@ function header(user, repo) {
           h("span", { class: "menu-name" }, user.name),
           h("span", { class: "menu-login" }, `Signed in as ${user.login}`),
         ),
-      h(
-        "a",
-        { href: boardView.settingsHash(repo), onClick: close },
-        "Repo setup",
-      ),
       user &&
         h(
           "button",
@@ -138,19 +138,7 @@ function header(user, repo) {
       h("p", { class: "menu-version", id: "version" }, versionText),
     ),
   );
-  return h(
-    "header",
-    { class: "shell-header" },
-    h(
-      "a",
-      { class: "brand", href: "#/board" },
-      h("img", { src: "logo.svg", alt: "", width: 28, height: 28 }),
-      "CardOut",
-    ),
-    h("span", { class: "spacer" }),
-    badge,
-    menu,
-  );
+  return menu;
 }
 
 // After a session change: navigate, or re-render when already there.
@@ -213,8 +201,17 @@ function mount(ctx, hash) {
   if (shell) live.follow(route);
   else live.unwatch();
   cleanup?.();
-  clear(root);
-  if (shell) root.append(header(session.user, route.query.get("repo")));
+  for (const child of [...root.children])
+    if (child !== navbar.el) child.remove();
+  if (shell) {
+    const user = session.user?.login ?? null;
+    if (menuFor !== user) {
+      menuFor = user;
+      navbar.setMenu(accountMenu(session.user));
+    }
+    navbar.show({ route, ctx: { api, session: ctx, toast, go } });
+    if (navbar.el.parentNode !== root) root.prepend(navbar.el);
+  } else navbar.el.remove();
   const view = h("div", { class: "view" });
   root.append(view);
   cleanup =

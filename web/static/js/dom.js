@@ -191,6 +191,12 @@ const ICONS = {
     ["path", { d: "M2.25 9.25v3.5a1 1 0 0 0 1 1h9.5a1 1 0 0 0 1-1v-3.5" }],
     ["path", { d: "M8 10.25V2.75M5 5.5l3-3 3 3" }],
   ],
+  // A shut padlock.
+  lock: [
+    ["rect", { x: 2.75, y: 7.25, width: 10.5, height: 7, rx: 1.25 }],
+    ["path", { d: "M5.25 7.25V5a2.75 2.75 0 0 1 5.5 0v2.25" }],
+    ["path", { d: "M8 10v1.5" }],
+  ],
   // An open padlock.
   unblock: [
     ["rect", { x: 2.75, y: 7.25, width: 10.5, height: 7, rx: 1.25 }],
