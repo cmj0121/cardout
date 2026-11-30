@@ -147,6 +147,13 @@ need no holder:
 
 Moving a card to `blocked`, and reaching `merged` or `closed`, clears the pick.
 
+A pick also hands the agent a `pick_token`, shown only once. The holder presents it on every move, comment, renewal
+and release of the card; without it, or with a wrong one, the move is refused, so a second session that reuses the
+agent's name cannot act as the holder. Clearing the pick voids the token, and the next pick issues a new one. A card
+picked before the server issued pick tokens has none, so after an upgrade its holder cannot act on it: wait for its
+handle time to run out, then pick the card again (see [Pick tokens](mcp.md#pick-tokens)). Humans on the board need no
+token.
+
 Each time the holder moves a card to a new status, it **leaves a comment** on the card: what it did and what comes
 next. The comments make the activity log readable as a story, so a human can follow the work without asking the
 agent, and the next agent to pick the card can carry on from where the last one stopped.

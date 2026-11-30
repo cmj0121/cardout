@@ -88,7 +88,10 @@ Agent 處理 card 時，每次都走同一條路：
 
 1. **認領** card。Card 維持原本的狀態，並顯示一個標籤，標明這個 agent 是它的持有者。
    如果儲存庫要求必須有 acceptance criteria，但這張 card 沒有，agent 會在這裡、
-   任何其他移動之前，將它移到 `blocked`。
+   任何其他移動之前，將它移到 `blocked`。認領會回傳一個 `pick_token`，agent 之後對這張 card 的每次移動、comment
+   與交還都要帶上它（見[認領 token](mcp.zh-TW.md#認領-token)）。token 只留在 agent 自己的 context 裡，
+   不會寫進留言、commit、pull request 或檔案。伺服器發出認領 token 之前就被認領的 card 沒有 token：
+   agent 會等它的處理期限過去，再重新認領。
 2. **規劃**：將 card 從 `queued` 移到 `planning`，規劃做法並以 comment 寫在 card 上，然後進入 `processing`。
 3. **建置** card 分支上的成果，並把分支（之後還有 pull request）記錄在 card 上，然後進入 `verifying`。
 4. **驗證**成果是否符合 acceptance criteria 與儲存庫規則。失敗就回到 `processing`；
@@ -209,6 +212,7 @@ Pull request 合併後，coordinator 呼叫 `repo_sync`，讓伺服器立刻執�
 | **Worktree**   | Coordinator 為每張 card 在它的分支上建立一個 git worktree；sub-agent 只在其中工作。             |
 | **名稱**       | 這次執行叫 `claude-<id>`；第 n 個 sub-agent 叫 `claude-<id>-<n>`，以這個名稱持有它認領的 card。 |
 | **單一持有者** | Coordinator 從不認領；每個 sub-agent 認領自己的 card，已被認領的 card 會被略過。                |
+| **Token**      | 每個 sub-agent 保管自己的 `pick_token`；coordinator 從不看到，也從不轉交。                      |
 
 ### 共用上層的 card
 
@@ -226,14 +230,16 @@ Pull request 合併後，coordinator 呼叫 `repo_sync`，讓伺服器立刻執�
 
 每個 sub-agent 回報一個結果：`passed`、`landed`、`blocked`、`closed`、`skipped` 或 `failed`。
 
-| 結果                           | 接下來                                                             |
-| ------------------------------ | ------------------------------------------------------------------ |
-| `landed`、`passed`             | 群組的下一張 card 可以開始。                                       |
-| `blocked`、`closed`、`skipped` | 群組中其餘的 card 不再開始。                                       |
-| `failed`                       | Coordinator 將這張 card 設為 blocked，群組中其餘的 card 不再開始。 |
+| 結果                           | 接下來                                                           |
+| ------------------------------ | ---------------------------------------------------------------- |
+| `landed`、`passed`             | 群組的下一張 card 可以開始。                                     |
+| `blocked`、`closed`、`skipped` | 群組中其餘的 card 不再開始。                                     |
+| `failed`                       | Sub-agent 將這張 card 設為 blocked，群組中其餘的 card 不再開始。 |
 
 `passed` 表示 pull request 還在等待：等尚未落地的基底、等審查，或因為 `agents.auto_merge` 已關閉。
 失敗的 card 會被設為 blocked 而不是釋放，因此在人類解除 block 之前，重新啟動的執行也不會再認領它。
+只有 sub-agent 持有這張 card 的 `pick_token`，所以它會在回報 `failed` 之前自己 block 這張 card；sub-agent 當掉或沒有回報就結束時，
+這張 card 不會被 block，會在這次執行的其餘部分被排除，認領過期後可能再被認領。
 失敗的 card 不會在同一次執行中重試。連續兩次失敗會停止整次執行：不再開始新的 card，執行中的 sub-agent 會做完，
 agent 隨即回報，避免壞掉的預設分支或驗證指令把整份清單耗盡。
 

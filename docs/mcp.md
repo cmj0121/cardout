@@ -221,6 +221,25 @@ its children (see [Cards](cards.md#epic-and-story-status)). When verification fa
 the board: no tool closes one, singly or in bulk, and `card_close` on it answers `forbidden` (see
 [Lifecycle](lifecycle.md#closing-merged-cards)). Agents still merge their own pull requests when `autoMerge` is on.
 
+### Pick tokens
+
+A successful `card_pick` returns the picked card with one more field, `pick_token`: the holder's proof of the pick.
+It is the only time the server shows the token; it never appears in `card_get`, `card_list`, the REST API, the
+board's events or the server log, and the server keeps only its hash. Every "Holder only" tool takes it as a required
+`pick_token` input. A call without it is rejected as a bad input, and a wrong one answers `forbidden`, even under the
+holder's agent name, so another session that reuses an agent name cannot act on the card. A pick that comes back
+`blocked` carries no token.
+
+The agent that picked keeps the token in its own context only: never in a card comment, a commit, a pull request, a
+file or a message to another agent. Each pick issues a new token, and ending the pick (release, block, close,
+`merged`, or the handle time running out) voids it. The CardOut skill's coordinator never picks and never passes a
+token on: each sub-agent picks its own card and gets its own token.
+
+**Upgrading.** A server and skill from before pick tokens must be upgraded together: an older skill sends no
+`pick_token`, so every holder tool it calls is rejected. A card picked before the upgrade has no token, so its
+holder cannot act on it: wait for its handle time to run out, then pick the card again and use the new token.
+Humans on the board need no token.
+
 ### Merge check
 
 There is no merge tool: the server runs the merge check itself. When a card moves to `verifying`, the server records
@@ -259,17 +278,19 @@ A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..10
 | `card_queue`     | `agent`, `key`, `text?`                                            |
 | `card_unqueue`   | `agent`, `key`, `text?`                                            |
 | `card_pick`      | `agent`, `key`                                                     |
-| `card_release`   | `agent`, `key`, `text?`                                            |
-| `card_renew`     | `agent`, `key`                                                     |
-| `card_status`    | `agent`, `key`, `to`, `text`                                       |
-| `card_comment`   | `agent`, `key`, `text`                                             |
-| `card_link`      | `agent`, `key`, `branch?`, `pr?`, `stacked_on?`                    |
-| `card_fail`      | `agent`, `key`, `text`                                             |
-| `card_pass`      | `agent`, `key`, `text`                                             |
-| `card_block`     | `agent`, `key`, `text`                                             |
-| `card_close`     | `agent`, `key`, `text`                                             |
+| `card_release`   | `agent`, `key`, `pick_token`, `text?`                              |
+| `card_renew`     | `agent`, `key`, `pick_token`                                       |
+| `card_status`    | `agent`, `key`, `pick_token`, `to`, `text`                         |
+| `card_comment`   | `agent`, `key`, `pick_token`, `text`                               |
+| `card_link`      | `agent`, `key`, `pick_token`, `branch?`, `pr?`, `stacked_on?`      |
+| `card_fail`      | `agent`, `key`, `pick_token`, `text`                               |
+| `card_pass`      | `agent`, `key`, `pick_token`, `text`                               |
+| `card_block`     | `agent`, `key`, `pick_token`, `text`                               |
+| `card_close`     | `agent`, `key`, `pick_token`, `text`                               |
 
 `card_file` also takes `for_agent?` and `model?`, as each `card_file_tree` node does.
+
+`card_pick` returns the card plus `pick_token`, which every holder tool above takes (see [Pick tokens](#pick-tokens)).
 
 `card_list` `q` matches cards whose subject or summary contains the text, ignoring case, up to 200 characters.
 
@@ -281,12 +302,12 @@ through the `/api/v1` REST API.
 A tool that fails returns a tool error whose text is `<code>: <message>`, such as
 `forbidden: agent-1 does not hold CO-3F9A1B2C-7`.
 
-| Code         | Meaning                                                                                        |
-| ------------ | ---------------------------------------------------------------------------------------------- |
-| `invalid`    | A bad input: a missing field, a bad `agent`, a move that is not the next step, bad rules.      |
-| `not_found`  | No such repository or card.                                                                    |
-| `forbidden`  | Not allowed: you do not hold the card, it cannot be picked or queued, or its parent is closed. |
-| `conflict`   | Someone else holds the card, or the repository already exists.                                 |
-| `busy`       | Too many `card_wait` calls in progress; call again later.                                      |
-| `cross_repo` | The cards belong to different repositories.                                                    |
-| `internal`   | An unexpected server error; the details are in the server log.                                 |
+| Code         | Meaning                                                                                              |
+| ------------ | ---------------------------------------------------------------------------------------------------- |
+| `invalid`    | A bad input: a missing field, a bad `agent`, a move that is not the next step, bad rules.            |
+| `not_found`  | No such repository or card.                                                                          |
+| `forbidden`  | Not allowed: not the holder or a wrong `pick_token`, cannot be picked or queued, or a closed parent. |
+| `conflict`   | Someone else holds the card, or the repository already exists.                                       |
+| `busy`       | Too many `card_wait` calls in progress; call again later.                                            |
+| `cross_repo` | The cards belong to different repositories.                                                          |
+| `internal`   | An unexpected server error; the details are in the server log.                                       |

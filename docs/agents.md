@@ -91,7 +91,10 @@ When an agent works a card, it follows the same path every time:
 
 1. **Pick** the card. The card keeps its status and shows a label naming the agent as its holder. When the
    repository requires acceptance criteria and the card has none, the agent moves it to `blocked` here, before
-   any other move.
+   any other move. The pick returns a `pick_token` that the agent presents on every later move, comment and
+   release of the card (see [Pick tokens](mcp.md#pick-tokens)). The token stays in the agent's own context and is
+   never written into a comment, commit, pull request or file. A card picked before the server issued pick tokens
+   has none: the agent waits for its handle time to run out, then picks it again.
 2. **Plan**: move the card from `queued` to `planning`, shape the approach and comment it on the card, then move to
    `processing`.
 3. **Build** the work on the card's branch, recording the branch, and later the pull request, on the card, then
@@ -222,6 +225,7 @@ to fix and land it, once per run, and that one takes a slot again.
 | **Worktrees**  | The coordinator makes a git worktree on each card's branch; the sub-agent works only there.        |
 | **Names**      | The run is `claude-<id>`; sub-agent n is `claude-<id>-<n>`, and that name holds the card it picks. |
 | **One holder** | The coordinator never picks; each sub-agent picks its own card, and a picked card is skipped.      |
+| **Tokens**     | Each sub-agent keeps its own `pick_token`; the coordinator never sees one or passes one on.        |
 
 ### Cards that share a parent
 
@@ -241,14 +245,17 @@ ends `blocked`, `closed`, `skipped` or `failed` stops no other standalone card.
 
 Each sub-agent reports one outcome: `passed`, `landed`, `blocked`, `closed`, `skipped` or `failed`.
 
-| Outcome                        | What follows                                                               |
-| ------------------------------ | -------------------------------------------------------------------------- |
-| `landed`, `passed`             | The next card of the group may start.                                      |
-| `blocked`, `closed`, `skipped` | The rest of the group is not started.                                      |
-| `failed`                       | The coordinator blocks the card, and the rest of the group is not started. |
+| Outcome                        | What follows                                                             |
+| ------------------------------ | ------------------------------------------------------------------------ |
+| `landed`, `passed`             | The next card of the group may start.                                    |
+| `blocked`, `closed`, `skipped` | The rest of the group is not started.                                    |
+| `failed`                       | The sub-agent blocks the card, and the rest of the group is not started. |
 
 `passed` means the pull request waits: on an unlanded base, on a review, or because `agents.auto_merge` is off. A
-failed card is blocked, not released, so a restarted run never picks it again until a human unblocks it. A failed
+failed card is blocked, not released, so a restarted run never picks it again until a human unblocks it. Only the
+sub-agent holds the card's `pick_token`, so it blocks the card itself before it reports `failed`; a card whose
+sub-agent crashed or ended without a report is not blocked, is left out of the rest of the run, and may be picked
+again once its pick expires. A failed
 card is not retried in the same run. Two failures in a row stop the run: no new card starts, running
 sub-agents finish, and the agent reports, so a broken default branch or verify command does not burn through the
 list.

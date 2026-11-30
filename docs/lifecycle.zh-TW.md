@@ -146,6 +146,11 @@ Agent **認領**一張 card 來持有它。認領不會改變 card 的狀態：c
 
 將 card 移到 `blocked`，以及到達 `merged` 或 `closed`，都會清除認領。
 
+認領也會交給 agent 一個 `pick_token`，只顯示這一次。持有者對這張 card 的每次移動、comment、延長與交還都要出示它；
+沒帶或帶錯都會被拒，因此沿用同一 agent 名稱的另一個 session 無法以持有者身分操作。清除認領會讓 token 失效，下一次認領會發出新的。
+伺服器發出認領 token 之前就被認領的 card 沒有 token，因此升級後它的持有者無法操作它：等它的處理期限過去，再重新認領
+（見[認領 token](mcp.zh-TW.md#認領-token)）。看板上的人類不需要 token。
+
 持有者每次將 card 移到新的狀態時，都會在 card 上**留下一則 comment**：說明它做了什麼、接下來要做什麼。
 這些 comment 讓活動紀錄讀起來就像一段完整的經過，人類不必詢問 agent 就能掌握工作進度，
 下一個認領這張 card 的 agent 也能從上一個 agent 停下的地方接續。

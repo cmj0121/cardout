@@ -213,6 +213,21 @@ sub-agent 使用的 model（見 [Card](cards.zh-TW.md#agent-與-model)）；留�
 對它呼叫 `card_close` 會回應 `forbidden`（見[生命週期](lifecycle.zh-TW.md#關閉-merged-card)）。
 `autoMerge` 開啟時，agent 仍會合併自己的 pull request。
 
+### 認領 token
+
+`card_pick` 成功時，回傳的 card 會多一個欄位 `pick_token`：持有者認領這張 card 的憑證。伺服器只在這一次顯示 token；
+它不會出現在 `card_get`、`card_list`、REST API、看板的事件或伺服器 log 中，伺服器也只保存它的 hash。每個「僅限持有者」
+的工具都要求必填的 `pick_token` 輸入。沒帶它的呼叫會被當成錯誤的輸入拒絕，帶錯的會回應 `forbidden`，即使用的是持有者的
+agent 名稱也一樣，因此另一個沿用同一 agent 名稱的 session 無法操作這張 card。回傳 `blocked` 的認領不帶 token。
+
+認領的 agent 只把 token 留在自己的 context 裡：絕不寫進 card comment、commit、pull request、檔案或給其他 agent 的訊息。
+每次認領都會發出新的 token，結束認領（交還、block、關閉、`merged`，或處理期限過去）就會讓它失效。CardOut skill 的
+coordinator 從不認領，也從不轉交 token：每個 sub-agent 認領自己的 card，拿到自己的 token。
+
+**升級。** 認領 token 之前的伺服器與 skill 必須一起升級：舊的 skill 不會送 `pick_token`，它呼叫的每個持有者工具都會被拒。
+升級前就被認領的 card 沒有 token，它的持有者無法操作它：等它的處理期限過去，再重新認領並使用新的 token。看板上的人類不需要
+token。
+
 ### Merge 檢查
 
 沒有 merge 工具：merge 檢查由伺服器自己執行。card 移到 `verifying` 時，伺服器會記錄預設分支當下的 head，只有之後才進入
@@ -249,17 +264,19 @@ bug、不是 `closed`，而且不能形成環：不合格的 base 會回傳 `inv
 | `card_queue`     | `agent`, `key`, `text?`                                            |
 | `card_unqueue`   | `agent`, `key`, `text?`                                            |
 | `card_pick`      | `agent`, `key`                                                     |
-| `card_release`   | `agent`, `key`, `text?`                                            |
-| `card_renew`     | `agent`, `key`                                                     |
-| `card_status`    | `agent`, `key`, `to`, `text`                                       |
-| `card_comment`   | `agent`, `key`, `text`                                             |
-| `card_link`      | `agent`, `key`, `branch?`, `pr?`, `stacked_on?`                    |
-| `card_fail`      | `agent`, `key`, `text`                                             |
-| `card_pass`      | `agent`, `key`, `text`                                             |
-| `card_block`     | `agent`, `key`, `text`                                             |
-| `card_close`     | `agent`, `key`, `text`                                             |
+| `card_release`   | `agent`, `key`, `pick_token`, `text?`                              |
+| `card_renew`     | `agent`, `key`, `pick_token`                                       |
+| `card_status`    | `agent`, `key`, `pick_token`, `to`, `text`                         |
+| `card_comment`   | `agent`, `key`, `pick_token`, `text`                               |
+| `card_link`      | `agent`, `key`, `pick_token`, `branch?`, `pr?`, `stacked_on?`      |
+| `card_fail`      | `agent`, `key`, `pick_token`, `text`                               |
+| `card_pass`      | `agent`, `key`, `pick_token`, `text`                               |
+| `card_block`     | `agent`, `key`, `pick_token`, `text`                               |
+| `card_close`     | `agent`, `key`, `pick_token`, `text`                               |
 
 `card_file` 也接受 `for_agent?` 與 `model?`，`card_file_tree` 的每個節點亦同。
+
+`card_pick` 回傳 card 以及 `pick_token`，上面每個持有者工具都要帶上它（見[認領 token](#認領-token)）。
 
 `card_list` 的 `q` 比對 subject 或 summary 含有該文字的 card，不分大小寫，最多 200 個字元。
 
@@ -270,12 +287,12 @@ bug、不是 `closed`，而且不能形成環：不合格的 base 會回傳 `inv
 工具失敗時會回傳一個 tool error，內容為 `<code>: <message>`，例如
 `forbidden: agent-1 does not hold CO-3F9A1B2C-7`。
 
-| 代碼         | 意義                                                                        |
-| ------------ | --------------------------------------------------------------------------- |
-| `invalid`    | 輸入有誤：缺少欄位、`agent` 不正確、移動不是下一步，或規則有誤。            |
-| `not_found`  | 找不到該儲存庫或 card。                                                     |
-| `forbidden`  | 不允許：你沒有持有這張 card、它不能認領或排入佇列，或它的上層 card 已關閉。 |
-| `conflict`   | 已有其他人持有這張 card，或儲存庫已經存在。                                 |
-| `busy`       | 進行中的 `card_wait` 呼叫太多；請稍後再呼叫。                               |
-| `cross_repo` | 這些 card 屬於不同的儲存庫。                                                |
-| `internal`   | 非預期的伺服器錯誤；細節記錄在伺服器 log 中。                               |
+| 代碼         | 意義                                                                                           |
+| ------------ | ---------------------------------------------------------------------------------------------- |
+| `invalid`    | 輸入有誤：缺少欄位、`agent` 不正確、移動不是下一步，或規則有誤。                               |
+| `not_found`  | 找不到該儲存庫或 card。                                                                        |
+| `forbidden`  | 不允許：你沒有持有這張 card、`pick_token` 錯誤、它不能認領或排入佇列，或它的上層 card 已關閉。 |
+| `conflict`   | 已有其他人持有這張 card，或儲存庫已經存在。                                                    |
+| `busy`       | 進行中的 `card_wait` 呼叫太多；請稍後再呼叫。                                                  |
+| `cross_repo` | 這些 card 屬於不同的儲存庫。                                                                   |
+| `internal`   | 非預期的伺服器錯誤；細節記錄在伺服器 log 中。                                                  |

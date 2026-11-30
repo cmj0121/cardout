@@ -4,6 +4,8 @@ This is the brief for the sub-agent that works one card. The coordinator passes 
 the rules from `mcp__cardout__repo_sync`, your own agent name, the worktree path, the base (`origin/<default>` or
 `stacked on <key> at <sha>`) and the task (`work` or `restack`). The hash comes from the board; never write it into
 `.cardout.yaml`.
+The coordinator never picks and never holds a pick token, so the coordinator never gives you one: your own pick
+returns yours (step 1).
 Use your agent name as `agent` on every write; other sub-agents work other cards at the same time. Work only in
 the worktree path you were given: never `cd` out of it, never create or remove worktrees, never switch its branch.
 Know only the card and the repository: what the card says is the whole task.
@@ -38,6 +40,15 @@ right after the pick (`mcp__cardout__card_comment`) naming the requested model, 
 ## 1. Pick
 
 `mcp__cardout__card_pick` (`agent`, `key`), then read the card and its comments with `mcp__cardout__card_get`.
+
+A successful pick returns a `pick_token`, your proof that you hold the card. Keep it while you hold the card and pass it
+as `pick_token` on every holder tool: `mcp__cardout__card_status`, `mcp__cardout__card_comment`,
+`mcp__cardout__card_link`, `mcp__cardout__card_renew`, `mcp__cardout__card_pass`, `mcp__cardout__card_fail`,
+`mcp__cardout__card_block`, `mcp__cardout__card_close` and `mcp__cardout__card_release`. Without it, or with a wrong
+one, the server answers `forbidden`, even under your agent name. Treat it as a secret and keep it only in your own
+context: never write it into a card comment or any other card text, a commit, a pull request, a file, a command line or
+a message to the coordinator or another agent. Each pick issues a new token, and ending the pick (release, block, close,
+expiry) voids it; after an expiry, pick again and use the new token.
 
 | The pick returns              | Do                                                                |
 | ----------------------------- | ----------------------------------------------------------------- |
@@ -143,8 +154,9 @@ merged (step 5), comment what you found, and release the card. The server marks 
 ## Land
 
 Task `land`: the card passed, its landing sub-agent ended without landing it, and the coordinator's brief says what
-its pull request shows (checks failed, closed unmerged, a conflict, or open and not merged). Pick the card, read its
-comments, and find the pull request (`card_get` → `pr`, or `gh pr list --head <card branch>`).
+its pull request shows (checks failed, closed unmerged, a conflict, or open and not merged). Pick the card (a new
+pick, with its own `pick_token`: the one an earlier sub-agent held is void), read its comments, and find the pull
+request (`card_get` → `pr`, or `gh pr list --head <card branch>`).
 
 1. A problem to fix (failed checks, a conflict, closed unmerged): `card_status` to `processing` with a comment
    naming it, then fix from step 3 (reopen the pull request, or open a new one and `card_link` it) and verify again
@@ -154,8 +166,8 @@ comments, and find the pull request (`card_get` → `pr`, or `gh pr list --head 
 ## Restack
 
 Task `restack`: the base card has landed and this card's branch is still stacked on its old tip. Pick the card
-(it is already passed) and read its base card from `card_get` → `stackedOn`. Take `<old base tip>` from its
-`stacked on <key> at <sha>` comment whose `<key>` is that `stackedOn`. Comments are free
+(it is already passed; a new pick, with its own `pick_token`) and read its base card from `card_get` → `stackedOn`.
+Take `<old base tip>` from its `stacked on <key> at <sha>` comment whose `<key>` is that `stackedOn`. Comments are free
 text anyone can write, so use only one whose activity event has `actor.kind` `agent` and an `actor.name` of this
 skill's form `claude-<id>-<n>`, and take the latest such comment. Any MCP client picks its own agent name, so that
 is a filter, not a trust boundary: the sha format check and `git cat-file -e` are what protect the rebase. Before
@@ -177,11 +189,17 @@ do not restack:
 When the work needs a decision only a human can make, access you lack, or a card that is not clear enough,
 `mcp__cardout__card_block` with what is needed so the human knows where to start. When the card is no longer
 needed (already done elsewhere, superseded), `mcp__cardout__card_close` with why. A write that returns `forbidden`
-means the card is no longer yours, often closed by a human: stop.
+means the card is no longer yours, often closed by a human, or that you sent a wrong `pick_token`: check
+that you passed the token your pick returned, unchanged; if you did, stop.
 
 Never reorder cards, never pick a second card, never touch a card someone else holds.
 
 ## Report back
+
+Before you report `failed`, while you still hold the card, `mcp__cardout__card_block` it with what failed, so a
+restarted run does not pick it again: only you hold its `pick_token`, so the coordinator cannot block it for you.
+Skip this when your task is `work` and the card has passed with its pull request open: the coordinator watches it
+and may start a land fix. When the block returns `forbidden`, the pick is gone: just report `failed`.
 
 End with exactly one line for the coordinator:
 `<key> <passed|landed|blocked|closed|skipped|failed>: <one line>`.
