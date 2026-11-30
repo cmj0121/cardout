@@ -10,6 +10,8 @@ import (
 type Actor struct {
 	Kind string `json:"kind"`
 	Name string `json:"name"`
+	// Token is the pick token an agent presents on a holder action; it is never stored or serialised.
+	Token string `json:"-"`
 }
 
 type Event struct {
@@ -107,6 +109,9 @@ type Card struct {
 	MergeDueAt     *string `json:"mergeDueAt"` // null unless passed
 	VerifyBase     *string `json:"verifyBase"` // default-branch head when the card last entered verifying; null when unknown
 	Derived        bool    `json:"derived"`    // true for epic/story status (D4)
+
+	// PickToken is the holder's token, set only on the card PickCard returns; only its hash is stored.
+	PickToken string `json:"-"`
 }
 
 // Issue is the GitHub issue a card is linked to.

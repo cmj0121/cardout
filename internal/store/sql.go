@@ -3,8 +3,11 @@ package store
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
 	"embed"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -1619,7 +1622,7 @@ func (s *SQL) descendants(ctx context.Context, q querier, c Card) ([]Card, error
 
 // Extra assignments for setStatus.
 const (
-	dropPick   = ", pick_at = NULL, pick_agent = NULL, lease_at = NULL"
+	dropPick   = ", pick_at = NULL, pick_agent = NULL, lease_at = NULL, pick_token_hash = NULL"
 	resetMerge = ", passed_at = NULL, merge_checks = 0, merge_due_at = NULL"
 	keepLease  = ", lease_at = ?2" // renews the holder's lease at the event time
 )
@@ -1643,7 +1646,7 @@ func (s *SQL) writable(ctx context.Context, tx *sql.Tx, key string) (Card, error
 	if err != nil || c.Pick != nil {
 		return c, err
 	}
-	_, err = tx.ExecContext(ctx, s.q("UPDATE cards SET pick_at = NULL, pick_agent = NULL, lease_at = NULL WHERE key = ? AND pick_at IS NOT NULL"), key)
+	_, err = tx.ExecContext(ctx, s.q("UPDATE cards SET pick_at = NULL, pick_agent = NULL, lease_at = NULL, pick_token_hash = NULL WHERE key = ? AND pick_at IS NOT NULL"), key)
 	return c, err
 }
 
@@ -1656,8 +1659,10 @@ func agentActor(by Actor) (Actor, error) {
 	return Actor{Kind: "agent", Name: name}, err
 }
 
-// held loads a card for a write by its holder: Forbidden unless by holds a live pick on it.
+// held loads a card for a write by its holder: Forbidden unless by holds a live pick on it
+// and presents its pick token.
 func (s *SQL) held(ctx context.Context, tx *sql.Tx, key string, by Actor) (Card, Actor, error) {
+	token := by.Token
 	by, err := agentActor(by)
 	if err != nil {
 		return Card{}, by, err
@@ -1666,10 +1671,47 @@ func (s *SQL) held(ctx context.Context, tx *sql.Tx, key string, by Actor) (Card,
 	if err != nil {
 		return c, by, err
 	}
-	if c.Pick == nil || c.Pick.Agent != by.Name {
+	ok := c.Pick != nil && c.Pick.Agent == by.Name
+	if ok {
+		if ok, err = s.tokenMatches(ctx, tx, key, token); err != nil {
+			return c, by, err
+		}
+	}
+	if !ok {
 		return c, by, fail(Forbidden, "%s does not hold %s", by.Name, key)
 	}
 	return c, by, nil
+}
+
+// pickTokenBytes is the size of a pick token before encoding: 256 random bits.
+const pickTokenBytes = 32
+
+// newPickToken returns a fresh pick token and the hash stored for it.
+func (s *SQL) newPickToken() (token, hash string, err error) {
+	b := make([]byte, pickTokenBytes)
+	if _, err := io.ReadFull(s.rand, b); err != nil {
+		return "", "", err
+	}
+	token = base64.RawURLEncoding.EncodeToString(b)
+	return token, hashPickToken(token), nil
+}
+
+func hashPickToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+// tokenMatches reports whether token is the one issued at key's current pick. A pick
+// without a stored hash (made before tokens existed) matches no token.
+func (s *SQL) tokenMatches(ctx context.Context, tx *sql.Tx, key, token string) (bool, error) {
+	var stored sql.NullString
+	if err := tx.QueryRowContext(ctx, s.q("SELECT pick_token_hash FROM cards WHERE key = ?"), key).Scan(&stored); err != nil {
+		return false, err
+	}
+	if !stored.Valid || token == "" {
+		return false, nil
+	}
+	return subtle.ConstantTimeCompare([]byte(stored.String), []byte(hashPickToken(token))) == 1, nil
 }
 
 // renew restarts the holder's lease at the card's last update.
@@ -1901,11 +1943,19 @@ func (s *SQL) PickCard(ctx context.Context, key string, by Actor) (Card, error) 
 		if err := s.touch(ctx, tx, key, by, "pick", "Picked", "", ""); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET pick_at = updated_at, lease_at = updated_at, pick_agent = ? WHERE key = ?"), by.Name, key); err != nil {
+		token, hash, err := s.newPickToken()
+		if err != nil {
 			return err
 		}
-		card, err = s.mustFind(ctx, tx, key)
-		return err
+		if _, err := tx.ExecContext(ctx,
+			s.q("UPDATE cards SET pick_at = updated_at, lease_at = updated_at, pick_agent = ?, pick_token_hash = ? WHERE key = ?"), by.Name, hash, key); err != nil {
+			return err
+		}
+		if card, err = s.mustFind(ctx, tx, key); err != nil {
+			return err
+		}
+		card.PickToken = token
+		return nil
 	})
 	return card, err
 }
@@ -1939,7 +1989,7 @@ func (s *SQL) ReleaseCard(ctx context.Context, key, text string, by Actor) (Card
 		if err := s.touch(ctx, tx, key, by, "release", body, "", ""); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, s.q("UPDATE cards SET pick_at = NULL, pick_agent = NULL, lease_at = NULL WHERE key = ?"), key)
+		_, err := tx.ExecContext(ctx, s.q("UPDATE cards SET pick_at = NULL, pick_agent = NULL, lease_at = NULL, pick_token_hash = NULL WHERE key = ?"), key)
 		return err
 	})
 }
