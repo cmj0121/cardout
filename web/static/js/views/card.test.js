@@ -245,6 +245,42 @@ test("activity gives only system events the gear avatar", () => {
   }
 });
 
+test("activity renders comment text as Markdown", () => {
+  const node = (tag) => ({
+    tag,
+    attrs: {},
+    children: [],
+    setAttribute(k, v) {
+      this.attrs[k] = v;
+    },
+    append(...c) {
+      this.children.push(...c);
+    },
+  });
+  globalThis.document = {
+    createElement: (tag) => node(tag),
+    createElementNS: (_, tag) => node(tag),
+    createTextNode: (text) => ({ text }),
+  };
+  const find = (n, pred) =>
+    pred(n) ? n : (n.children ?? []).map((c) => find(c, pred)).find(Boolean);
+  try {
+    const at = "2026-11-28T01:00:00Z";
+    const list = activity({
+      activity: [
+        { at, actor: claude, kind: "comment", text: "- run `make test`" },
+      ],
+    });
+    const text = find(list, (n) => n.className === "markdown event-text");
+    assert.ok(text);
+    const code = find(text, (n) => n.tag === "code");
+    assert.deepEqual(code.children, [{ text: "make test" }]);
+    assert.ok(find(text, (n) => n.tag === "ul"));
+  } finally {
+    delete globalThis.document;
+  }
+});
+
 test("link opens http(s) pull requests in a new tab, else plain text", () => {
   const made = [];
   globalThis.document = {

@@ -32,6 +32,9 @@
 - 開啟 card 會以 modal 疊在看板上顯示詳細內容、branch、pull request、活動紀錄與巢狀 card。
   可建立 card，編輯 card 的 subject、summary、類型、acceptance criteria、上層、branch 與 pull request，
   也可留言與關閉。Epic 與 story 的狀態會標示為取自其巢狀 card。
+- 留言與 summary 以 Markdown 顯示：標題、清單、待辦清單、粗體與斜體、行內程式碼、程式碼區塊、引言、連結與表格。
+  原始 HTML 會以純文字顯示，連結在新分頁開啟且只有 `http`、`https` 與 `mailto` 連結可點，圖片以連結顯示而不載入。
+  解析器為 [marked](https://github.com/markedjs/marked)（MIT），vendored 於 `web/static/vendor/marked/`。
 - 卡片的 `⋯` 選單與 card 詳細頁中的 **Queue** 與 **Unqueue**，會將 task 或 bug 在 `initial` 與 `queued` 之間移動，
   或移動 epic 或 story 底下所有這樣的 card；詳細頁會說明每個動作將移動幾張 card。
 - `blocked` 與 `closed` 是附計數的獨立檢視。blocked 檢視是給人類的工作佇列：每張 card 顯示被 block 的原因，

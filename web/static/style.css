@@ -1795,6 +1795,133 @@ body:has(.board) #app,
   overflow-wrap: anywhere;
 }
 
+/* Markdown in comments and summaries: quiet, sized to the text around it,
+   with code set apart on the panel tone and a card-back stripe on blocks. */
+.markdown > :first-child {
+  margin-top: 0;
+}
+
+.markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown p,
+.markdown ul,
+.markdown ol,
+.markdown pre,
+.markdown blockquote,
+.markdown .md-table {
+  margin: 0.4rem 0;
+}
+
+.markdown .md-heading {
+  margin: 0.75rem 0 0.3rem;
+  font-size: 1em;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.markdown h1.md-heading {
+  font-size: 1.2em;
+}
+
+.markdown h2.md-heading {
+  font-size: 1.1em;
+}
+
+.markdown ul,
+.markdown ol {
+  padding-left: 1.4rem;
+}
+
+.markdown li + li {
+  margin-top: 0.15rem;
+}
+
+.markdown .md-tasks {
+  padding-left: 0.2rem;
+  list-style: none;
+}
+
+.markdown .md-tasks input {
+  margin: 0 0.4rem 0 0;
+  vertical-align: -0.1em;
+  accent-color: var(--card-back);
+}
+
+.markdown code {
+  padding: 0.05em 0.3em;
+  border-radius: 0.3rem;
+  background: var(--panel);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.86em;
+  overflow-wrap: anywhere;
+}
+
+.markdown pre {
+  padding: 0.55rem 0.75rem;
+  border-left: var(--stripe) solid var(--card-back);
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
+  background: var(--panel);
+  overflow-x: auto;
+}
+
+.markdown pre code {
+  padding: 0;
+  background: none;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+.markdown blockquote {
+  padding-left: 0.75rem;
+  border-left: var(--stripe) solid var(--edge);
+  color: var(--muted);
+}
+
+.markdown hr {
+  margin: 0.75rem 0;
+  border: 0;
+  border-top: 1px solid var(--edge);
+}
+
+.markdown a {
+  color: var(--card-back);
+  text-underline-offset: 0.15em;
+}
+
+.markdown .md-table {
+  overflow-x: auto;
+}
+
+.markdown table {
+  border-collapse: collapse;
+  font-size: 0.9em;
+}
+
+.markdown th,
+.markdown td {
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--edge);
+  text-align: left;
+  vertical-align: top;
+}
+
+.markdown th {
+  background: var(--panel);
+  font-weight: 700;
+}
+
+.markdown .align-center {
+  text-align: center;
+}
+
+.markdown .align-right {
+  text-align: right;
+}
+
 .actor-agent .event-head span {
   color: var(--card-back);
 }

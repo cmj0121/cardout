@@ -1,0 +1,197 @@
+import { before, test } from "node:test";
+import assert from "node:assert/strict";
+
+import { markdown, markdownHref } from "./markdown.js";
+
+class FakeEl {
+  constructor(tag) {
+    Object.assign(this, { tag, attrs: {}, children: [], className: "" });
+  }
+  setAttribute(k, v) {
+    this.attrs[k] = v;
+  }
+  addEventListener(type) {
+    throw new Error(`markdown must not add listeners (${type})`);
+  }
+  append(...nodes) {
+    this.children.push(...nodes);
+  }
+}
+
+before(() => {
+  globalThis.document = {
+    createElement: (tag) => new FakeEl(tag),
+    createTextNode: (text) => ({ text }),
+  };
+});
+
+// A compact markup-like view of the tree; text is escaped so a "<" in text
+// can never be confused with a real element.
+function html(node) {
+  if (!(node instanceof FakeEl))
+    return node.text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const cls = node.className ? ` class="${node.className}"` : "";
+  const attrs = Object.entries(node.attrs)
+    .map(([k, v]) => ` ${k}="${v}"`)
+    .join("");
+  return `<${node.tag}${cls}${attrs}>${node.children.map(html).join("")}</${node.tag}>`;
+}
+
+const md = (src) =>
+  html(markdown(src)).replace(/^<div class="markdown">|<\/div>$/g, "");
+
+const ALLOWED = new Set(
+  "p br strong em del code pre ul ol li blockquote hr h1 h2 h3 h4 h5 h6 a span input div table thead tbody tr th td".split(
+    " ",
+  ),
+);
+
+// Every element is allow-listed, no attribute is an event handler or style,
+// and every href is http(s) or mailto.
+function assertSafe(node) {
+  if (!(node instanceof FakeEl)) return;
+  assert.ok(ALLOWED.has(node.tag), `unexpected <${node.tag}>`);
+  for (const [k, v] of Object.entries(node.attrs)) {
+    assert.ok(!/^on/i.test(k), `event attribute ${k}`);
+    assert.notEqual(k, "style");
+    assert.notEqual(k, "src");
+    if (k === "href") assert.match(v, /^(https?:\/\/|mailto:)/);
+  }
+  if (node.tag === "a") {
+    assert.equal(node.attrs.target, "_blank");
+    assert.equal(node.attrs.rel, "noopener noreferrer");
+  }
+  node.children.forEach(assertSafe);
+}
+
+test("headings, emphasis and inline code render", () => {
+  assert.equal(md("## Plan"), '<h2 class="md-heading">Plan</h2>');
+  assert.equal(
+    md("**bold** *it* `make test` ~~old~~"),
+    "<p><strong>bold</strong> <em>it</em> <code>make test</code> <del>old</del></p>",
+  );
+});
+
+test("ordered, unordered and task lists render", () => {
+  assert.equal(md("- a\n- b"), "<ul><li>a</li><li>b</li></ul>");
+  assert.equal(md("3. a\n4. b"), '<ol start="3"><li>a</li><li>b</li></ol>');
+  assert.equal(md("1. a"), "<ol><li>a</li></ol>");
+  assert.equal(
+    md("- [x] done"),
+    '<ul class="md-tasks"><li><input type="checkbox" checked="" disabled="" aria-label="done"></input>done</li></ul>',
+  );
+});
+
+test("code blocks keep their text verbatim", () => {
+  assert.equal(
+    md("```go\nif a < b {\n}\n```"),
+    "<pre><code>if a &lt; b {\n}</code></pre>",
+  );
+});
+
+test("tables render with alignment classes", () => {
+  assert.equal(
+    md("| a | b |\n|:-|-:|\n| `c` | d |"),
+    '<div class="md-table"><table><thead><tr><th class="align-left">a</th><th class="align-right">b</th></tr></thead>' +
+      '<tbody><tr><td class="align-left"><code>c</code></td><td class="align-right">d</td></tr></tbody></table></div>',
+  );
+});
+
+test("links open in a new tab without an opener", () => {
+  assert.equal(
+    md("[PR](https://github.com/cmj0121/cardout/pull/1)"),
+    '<p><a href="https://github.com/cmj0121/cardout/pull/1" target="_blank" rel="noopener noreferrer">PR</a></p>',
+  );
+  assert.equal(
+    md("<https://x.test/a>"),
+    '<p><a href="https://x.test/a" target="_blank" rel="noopener noreferrer">https://x.test/a</a></p>',
+  );
+  assert.match(md("[m](mailto:a@b.test)"), /href="mailto:a@b.test"/);
+});
+
+test("plain text keeps its line breaks", () => {
+  assert.equal(md("Picked"), "<p>Picked</p>");
+  assert.equal(md("line one\nline two"), "<p>line one<br></br>line two</p>");
+  assert.equal(md("one\n\ntwo"), "<p>one</p><p>two</p>");
+  assert.equal(md("a & b < c"), "<p>a &amp; b &lt; c</p>");
+});
+
+test("className joins the markdown class", () => {
+  assert.equal(markdown("x", "event-text").className, "markdown event-text");
+});
+
+test("markdownHref allows only http, https and mailto", () => {
+  assert.equal(markdownHref("https://x.test/a"), "https://x.test/a");
+  assert.equal(markdownHref("mailto:a@b.test"), "mailto:a@b.test");
+  for (const bad of [
+    "javascript:alert(1)",
+    "JaVaScRiPt:alert(1)",
+    " javascript:alert(1)",
+    "java\tscript:alert(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "vbscript:msgbox(1)",
+    "file:///etc/passwd",
+    "/relative",
+    "//evil.test",
+    "http:evil",
+    "https:///x",
+    null,
+  ])
+    assert.equal(markdownHref(bad), null, String(bad));
+});
+
+const XSS = [
+  "<script>alert(1)</script>",
+  "<img src=x onerror=alert(1)>",
+  '<a href="javascript:alert(1)">x</a>',
+  '<div onclick="alert(1)">hi</div>',
+  "<svg onload=alert(1)>",
+  '<iframe src="https://evil.test"></iframe>',
+  "<style>body{display:none}</style>",
+  "[x](javascript:alert(1))",
+  "[x](JAVASCRIPT:alert(1))",
+  "[x](javascript&#58;alert(1))",
+  "[x](data:text/html;base64,PHNjcmlwdD4=)",
+  '[x](https://ok.test "a\\" onmouseover=\\"alert(1)")',
+  "![x](javascript:alert(1))",
+  "![x](https://evil.test/track.png)",
+  "<javascript:alert(1)>",
+  "[ref][1]\n\n[1]: javascript:alert(1)",
+  "**<b onmouseover=alert(1)>bold</b>**",
+  "| a |\n|-|\n| <img src=x onerror=alert(1)> |",
+  "- <script>alert(1)</script>",
+  "> <iframe srcdoc='<script>alert(1)</script>'>",
+  "`<script>`",
+];
+
+test("raw HTML, scripts, handlers and dangerous links never become live", () => {
+  for (const src of XSS) {
+    const el = markdown(src);
+    assertSafe(el);
+  }
+});
+
+test("raw HTML stays visible as text", () => {
+  assert.equal(
+    md("<script>alert(1)</script>"),
+    "<p>&lt;script>alert(1)&lt;/script></p>",
+  );
+  assert.equal(
+    md("hi <b onmouseover=x>there</b>"),
+    "<p>hi &lt;b onmouseover=x>there&lt;/b></p>",
+  );
+});
+
+test("dangerous links keep their text but lose the link", () => {
+  assert.equal(
+    md("[x](javascript:alert(1))"),
+    '<p><span class="md-unsafe-link">x</span></p>',
+  );
+});
+
+test("images show as a link to the image and never load", () => {
+  assert.equal(
+    md("![shot](https://x.test/a.png)"),
+    '<p><a href="https://x.test/a.png" target="_blank" rel="noopener noreferrer">shot</a></p>',
+  );
+});

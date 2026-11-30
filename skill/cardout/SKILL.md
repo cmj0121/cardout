@@ -29,6 +29,11 @@ every sub-agent, writes card text in that language: subjects, summaries, accepta
 card keys, the commit trailer and the outcome line stay exactly as they are. When `rules.language` is empty,
 nothing changes: write in the language of the conversation.
 
+**Card text format.** The board renders comments and summaries as Markdown, so every agent of the run, you and
+every sub-agent, writes them and the `text` of every card write in Markdown: lists for several points, a table for
+a comparison, a fenced code block for output, and inline code (backticks) for every file path, command,
+identifier and card key. Raw HTML shows as plain text and images show as links, so do not use either.
+
 **Required skills.** When `rules.skills` is not empty (skill names such as `wisdom:code`), pass the list in every
 sub-agent brief: each sub-agent invokes those skills, in the listed order, to work its card, records in a card
 comment which skills it ran, and blocks the card naming a skill it cannot find. When it is empty, nothing changes.

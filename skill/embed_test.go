@@ -226,3 +226,28 @@ func TestSkillCoversAutoRun(t *testing.T) {
 		t.Error("working-a-card.md still reports `released`")
 	}
 }
+
+func TestSkillAsksForMarkdownCardText(t *testing.T) {
+	for path, wants := range map[string][]string{
+		"SKILL.md": {
+			"**Card text format.**", "renders comments and summaries as Markdown",
+			"you and\nevery sub-agent, writes them and the `text` of every card write in Markdown",
+			"inline code (backticks) for every file path, command,\nidentifier and card key",
+		},
+		"references/working-a-card.md": {
+			"Write every comment and the `text` of every card write in Markdown",
+			"inline code (backticks) for every file path, command,\nidentifier and card key",
+			"a fenced code block for command output",
+		},
+	} {
+		data, err := fs.ReadFile(Files(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range wants {
+			if !strings.Contains(string(data), want) {
+				t.Errorf("%s never mentions %q", path, want)
+			}
+		}
+	}
+}
