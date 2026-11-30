@@ -11,7 +11,6 @@ import {
   exportedText,
   installLines,
   render,
-  setupToolbar,
   installSection,
   minutesText,
   readError,
@@ -240,37 +239,16 @@ function mount(api, query = "") {
 
 const demoRepo = { hash: "AB12CD34", name: "me/demo" };
 
-test("setup toolbar puts the repo picker on the left and Back to board on the right", () => {
-  const bar = setupToolbar({
-    repos: [demoRepo],
-    hash: demoRepo.hash,
-    go() {},
-    phone: true,
-  });
-  const [lead, actions] = bar.children;
-  assert.equal(lead.className, "toolbar-lead");
-  assert.equal(actions.className, "toolbar-actions");
-  assert.equal(actions.attrs["aria-label"], "Actions");
-  assert.ok(walk(lead).some((n) => n.className === "repo-picker"));
+test("repo setup draws no bar of its own: the navbar carries the picker and actions", async () => {
+  const api = createFakeApi({ repos: [demoRepo] });
+  const { root, stop } = mount(api);
+  await settle();
+  assert.equal(root.children[0].className, "page setup-page");
   assert.equal(
-    walk(lead).some((n) => n.attrs["aria-label"] === "Back to board"),
+    walk(root).some((n) => /toolbar|repo-picker/.test(n.className)),
     false,
   );
-  const back = walk(actions).find(
-    (n) => n.attrs["aria-label"] === "Back to board",
-  );
-  assert.equal(back.tag, "a");
-  assert.equal(back.attrs.href, "#/board?repo=AB12CD34");
-  assert.match(back.className, /icon-button/);
-  assert.equal(back.children[0].attrs.class, "icon icon-columns");
-  const tip = back.children.find((c) => c.attrs.role === "tooltip");
-  assert.equal(tip.children[0].text, "Back to board");
-  assert.equal(tip.attrs["aria-hidden"], "true");
-  assert.equal(
-    walk(bar).some((n) => n.tag === "details"),
-    false,
-    "one action does not need More actions",
-  );
+  stop();
 });
 
 test("render reads the repo from the API and points demo data at serve --demo", async () => {

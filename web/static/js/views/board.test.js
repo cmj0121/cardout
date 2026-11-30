@@ -2,7 +2,6 @@ import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 
 import { TYPES } from "../model.js";
-import { mergeCheckBadge } from "./merge-check.js";
 import { createFakeApi } from "../../../testdata/fake-api.js";
 import {
   actionHash,
@@ -20,10 +19,10 @@ import {
   glideFrom,
   heldRedraw,
   attentionAction,
-  boardToolbar,
+  boardBar,
   iconAction,
   notifyToggle,
-  toolbar,
+  subbar,
   columnCounts,
   emptyCopy,
   expiryTimer,
@@ -907,120 +906,40 @@ test("notifyToggle is disabled when the browser denied notifications", async () 
   assert.equal(win.asked.length, 0, "a blocked bell does not ask again");
 });
 
-const actionLabels = (node) =>
-  findAll(
-    node,
-    (n) => n.attrs?.["aria-label"] && n.attrs.role !== "toolbar",
-  ).map((n) => n.attrs["aria-label"]);
-
-function boardBar({ phone, attention = null, notify = true }) {
+test("board bar holds the type filter and off-board links, not the navbar's parts", () => {
   faceDocument();
-  const repos = [{ hash: "3F9A1B2C", name: "cmj/cardout" }];
-  const checker = mergeCheckBadge({ hash: "3F9A1B2C", readStatus: "ok" });
-  const bar = boardToolbar({
-    repos,
+  const bar = boardBar({
     filter: { repo: "3F9A1B2C", type: ["bug"] },
     side: [{ status: "blocked" }],
     go() {},
-    checker: checker.el,
-    attention,
-    notify: notify ? notifyToggle(notifyWindow("default")) : null,
-    onCreate() {},
-    phone,
   });
-  checker.stop();
-  return bar;
-}
-
-test("board toolbar keeps filters on the left and icon actions on the right", () => {
-  const bar = boardBar({
-    phone: false,
-    attention: attentionAction(
-      { readStatus: "unreadable", lastReadError: "auth: 401" },
-      "#/repo/settings?repo=3F9A1B2C",
-    ),
-  });
-  const [lead, actions] = bar.children;
+  assert.equal(bar.className, "toolbar subbar");
+  assert.equal(bar.children.length, 1);
+  const [lead] = bar.children;
   assert.equal(lead.className, "toolbar-lead");
-  assert.equal(actions.className, "toolbar-actions");
-  assert.equal(actions.attrs.role, "toolbar");
-  assert.equal(actions.attrs["aria-label"], "Actions");
-  assert.equal(findAll(lead, (n) => n.className === "repo-picker").length, 1);
-  assert.equal(findAll(lead, (n) => n.className === "chips").length, 1);
-  assert.equal(findAll(lead, (n) => n.className === "side-links").length, 1);
+  assert.deepEqual(
+    lead.children.map((n) => n.className),
+    ["chips", "side-links"],
+  );
   assert.equal(
-    findAll(lead, (n) => n.attrs?.["aria-label"] === "New card").length,
+    findAll(bar, (n) => /repo-picker|icon-button/.test(cls(n))).length,
     0,
   );
-  assert.equal(findAll(actions, (n) => n.tag === "details").length, 0);
-
-  const named = findAll(
-    actions,
-    (n) => n.attrs?.["aria-label"] && n.attrs.role !== "toolbar",
-  );
-  assert.deepEqual(actionLabels(actions), [
-    "Merge checker",
-    "Notify me of changes while this tab is hidden",
-    "Repo setup",
-    "Repository unreadable. auth: 401",
-    "New card",
-  ]);
-  for (const el of named) {
-    assert.match(el.className, /icon-button/);
-    const tip = el.children.find((c) => c.attrs?.role === "tooltip");
-    assert.equal(tip.attrs.role, "tooltip");
-    if (el.attrs["aria-label"] === "Merge checker") {
-      assert.equal(el.tag, "span");
-      assert.equal(el.attrs.role, "img");
-      assert.equal(el.attrs.tabindex, "0");
-      assert.equal(el.attrs["aria-describedby"], tip.attrs.id);
-    } else {
-      assert.ok(el.tag === "button" || el.tag === "a");
-      assert.equal(tip.attrs["aria-hidden"], "true");
-      assert.equal(tip.textContent, el.attrs["aria-label"]);
-    }
-  }
-  const neu = named.at(-1);
-  assert.equal(neu.attrs.type, "button");
-  assert.equal(neu.children[0].attrs.class, "icon icon-add");
-  assert.doesNotMatch(neu.className, /button-primary/);
-  const setup = named.find((n) => n.attrs["aria-label"] === "Repo setup");
-  assert.equal(setup.tag, "a");
-  assert.equal(setup.attrs.href, "#/repo/settings?repo=3F9A1B2C");
-  assert.equal(setup.children[0].attrs.class, "icon icon-gear");
+  const blocked = findAll(bar, (n) => n.dataset?.status === "blocked")[0];
+  assert.equal(blocked.attrs.href, "#/status/blocked?repo=3F9A1B2C&type=bug");
+  assert.match(blocked.className, /side-hot/);
 });
 
-test("phone toolbar folds earlier actions into More actions and keeps the last two", () => {
-  const bar = boardBar({ phone: true, notify: true });
-  const actions = bar.children[1];
-  const more = actions.children.find((n) => n.tag === "details");
-  assert.equal(more.className, "toolbar-more");
-  assert.equal(more.children[0].tag, "summary");
-  assert.equal(more.children[0].attrs["aria-label"], "More actions");
-  assert.equal(more.children[0].children[0].attrs.class, "icon icon-more");
-  assert.deepEqual(actionLabels(more.children[1]), [
-    "Merge checker",
-    "Notify me of changes while this tab is hidden",
-  ]);
-  assert.deepEqual(
-    actions.children
-      .filter((n) => n !== more)
-      .map((n) => n.attrs["aria-label"]),
-    ["Repo setup", "New card"],
+test("attentionAction links the warning to Repo setup", () => {
+  faceDocument();
+  const warn = attentionAction(
+    { readStatus: "unreadable", lastReadError: "auth: 401" },
+    "#/repo/settings?repo=3F9A1B2C",
   );
-  const bell = findAll(more, (n) => /notify-toggle/.test(n.className))[0];
-  assert.match(bell.attrs["aria-label"], /hidden/);
-});
-
-test("three phone actions stay on the row, with no More menu", () => {
-  const bar = boardBar({ phone: true, notify: false });
-  const actions = bar.children[1];
-  assert.equal(findAll(actions, (n) => n.tag === "details").length, 0);
-  assert.deepEqual(actionLabels(actions), [
-    "Merge checker",
-    "Repo setup",
-    "New card",
-  ]);
+  assert.equal(warn.tag, "a");
+  assert.equal(warn.attrs["aria-label"], "Repository unreadable. auth: 401");
+  assert.equal(warn.attrs.href, "#/repo/settings?repo=3F9A1B2C");
+  assert.match(warn.className, /icon-button-alarm/);
 });
 
 test("iconAction is a keyboard control whose tip repeats its accessible name", () => {
@@ -1047,14 +966,9 @@ test("iconAction is a keyboard control whose tip repeats its accessible name", (
   button.listeners.click();
   assert.equal(hit, 1);
 
-  const wide = toolbar(
-    [iconAction("a", { name: "columns", label: "Board", href: "#/b" })],
-    [iconAction("button", { name: "add", label: "New card" })],
-  );
-  assert.equal(wide.children[0].className, "toolbar-lead");
-  assert.equal(wide.children[1].className, "toolbar-actions");
-  assert.deepEqual(actionLabels(wide.children[0]), ["Board"]);
-  assert.deepEqual(actionLabels(wide.children[1]), ["New card"]);
+  const bar = subbar(link, null);
+  assert.equal(bar.children[0].className, "toolbar-lead");
+  assert.deepEqual(bar.children[0].children, [link]);
 });
 
 // A DOM node with what the close-merged button and dialog touch.
