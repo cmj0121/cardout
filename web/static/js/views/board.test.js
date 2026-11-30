@@ -11,6 +11,7 @@ import {
   cardFace,
   cardMenu,
   dropAction,
+  glideFrom,
   heldRedraw,
   columnCounts,
   emptyCopy,
@@ -655,9 +656,9 @@ function fakeDrag() {
     on: false,
     carrying: () => drag.on,
     afterCarry: (fn) => (drag.on ? waiting.add(fn) : fn()),
-    end() {
+    end(ended) {
       drag.on = false;
-      for (const fn of waiting) fn();
+      for (const fn of waiting) fn(ended);
       waiting.clear();
     },
   };
@@ -679,6 +680,47 @@ test("heldRedraw holds live changes during a drag, then redraws once", () => {
   held.stop();
   held.onChange();
   assert.equal(draws, 2, "nothing after stop");
+});
+
+test("heldRedraw keeps a cancelled drag's card out of the next animation", () => {
+  const drag = fakeDrag();
+  let draws = 0;
+  const held = heldRedraw(() => draws++, drag);
+  drag.on = true;
+  held.onChange();
+  assert.equal(draws, 0, "held while dragging");
+  drag.end({ key: "CO-1", accepted: false });
+  assert.equal(draws, 1, "the held update still redraws");
+  assert.equal(held.quietKey(), "CO-1");
+  assert.equal(held.quietKey(), null, "read once");
+
+  drag.on = true;
+  held.onChange();
+  drag.end({ key: "CO-2", accepted: true });
+  assert.equal(held.quietKey(), null, "an accepted drop still animates");
+});
+
+test("glideFrom drops a cancelled card and does not seed its landing", () => {
+  const before = new Map([
+    ["CO-1", { left: 10, top: 20 }],
+    ["CO-2", { left: 10, top: 120 }],
+  ]);
+  const landing = { key: "CO-1", left: 300, top: 60, at: 1000 };
+  const quiet = glideFrom(before, landing, "CO-1", 1200);
+  assert.equal(quiet.has("CO-1"), false, "that card is not animated");
+  assert.deepEqual(quiet.get("CO-2"), { left: 10, top: 120 });
+  assert.deepEqual(before.get("CO-1"), { left: 10, top: 20 }, "measure kept");
+
+  const seeded = glideFrom(before, landing, null, 1200);
+  assert.deepEqual(seeded.get("CO-1"), { left: 300, top: 60 });
+  assert.deepEqual(seeded.get("CO-2"), { left: 10, top: 120 });
+
+  const other = glideFrom(before, landing, "CO-2", 1200);
+  assert.deepEqual(other.get("CO-1"), { left: 300, top: 60 });
+  assert.equal(other.has("CO-2"), false);
+
+  assert.equal(glideFrom(null, landing, "CO-1", 1200), null);
+  assert.equal(glideFrom(before, null, null, 1200), before);
 });
 
 test("heldRedraw redraws once, after a dropped queue is placed", async () => {
