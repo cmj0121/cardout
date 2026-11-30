@@ -12,6 +12,8 @@ import {
   installLines,
   render,
   installSection,
+  importedIssuesText,
+  issuesSection,
   minutesText,
   readError,
   registerSection,
@@ -764,4 +766,135 @@ test("render shows the synced rules, the register form and exports every server 
     globalThis.URL.createObjectURL = realCreate;
     document.createElement = createElement;
   }
+});
+
+test("importedIssuesText counts what an issue import did", () => {
+  const cards = (n) => Array.from({ length: n }, (_, i) => ({ key: `k${i}` }));
+  assert.equal(
+    importedIssuesText({ imported: cards(2), skipped: 1 }),
+    "Imported 2 issues; skipped 1 issue already on a card",
+  );
+  assert.equal(
+    importedIssuesText({ imported: cards(1), skipped: 0 }),
+    "Imported 1 issue",
+  );
+  assert.equal(
+    importedIssuesText({ imported: [], skipped: 3 }),
+    "Nothing new: 3 issues already on a card",
+  );
+  assert.equal(
+    importedIssuesText({ imported: [], skipped: 0 }),
+    "No open issues to import",
+  );
+});
+
+const OCTO = { login: "octocat", name: "", avatarUrl: "" };
+
+function issuesFixture({ session, repo = read(), ...opts } = {}) {
+  const api = createFakeApi({
+    repos: [repo],
+    session,
+    ...opts,
+  });
+  const toasts = [];
+  const notes = [];
+  const el = issuesSection(repo, {
+    api,
+    session,
+    toast: (...a) => toasts.push(a),
+    onImported: (text) => notes.push(text),
+  });
+  return { el, api, toasts, notes };
+}
+
+test("issuesSection imports the open issues and shows the counts", async () => {
+  const session = { authEnabled: true, user: OCTO };
+  const issues = {
+    AB12CD34: [
+      { number: 1, title: "Crash", body: "It breaks", labels: ["bug"] },
+      { number: 2, title: "Fix", pullRequest: true },
+      { number: 3, title: "Idea" },
+    ],
+  };
+  const { el, api, toasts, notes } = issuesFixture({ session, issues });
+  assert.match(el.textContent, /^Import GitHub issues/);
+  assert.match(el.textContent, /Pull requests stay out/);
+  const button = walk(el).find(
+    (n) => n.tag === "button" && n.textContent === "Import issues",
+  );
+  await button.listeners.click();
+  assert.deepEqual(api.calls.at(-1), {
+    method: "importIssues",
+    args: ["AB12CD34"],
+  });
+  const line = "Imported 2 issues";
+  assert.equal(
+    walk(el).find((n) => n.attrs.role === "status").textContent,
+    line,
+  );
+  assert.deepEqual(toasts, [[line]]);
+  assert.deepEqual(notes, [line]);
+  const cards = await api.listCards({ repo: "AB12CD34" });
+  assert.deepEqual(
+    cards.map((c) => [c.type, c.subject, c.status, c.issue.number]),
+    [
+      ["bug", "Crash", "initial", 1],
+      ["task", "Idea", "initial", 3],
+    ],
+  );
+  assert.equal(button.disabled, false);
+
+  await button.listeners.click();
+  assert.deepEqual(toasts.at(-1), ["Nothing new: 2 issues already on a card"]);
+  assert.equal((await api.listCards({ repo: "AB12CD34" })).length, 2);
+});
+
+test("a failed issue import shows its reason and files nothing", async () => {
+  const session = { authEnabled: true, user: OCTO };
+  const { el, api, toasts, notes } = issuesFixture({
+    session,
+    issues: { AB12CD34: [{ number: 1, title: "Crash" }] },
+    issueErrors: {
+      AB12CD34:
+        "GitHub refused the repository's token: replace it under Source, or sign in with GitHub again",
+    },
+  });
+  await walk(el)
+    .find((n) => n.tag === "button" && n.textContent === "Import issues")
+    .listeners.click();
+  assert.deepEqual(toasts, [
+    [
+      "GitHub refused the repository's token: replace it under Source, or sign in with GitHub again",
+      "error",
+    ],
+  ]);
+  assert.deepEqual(notes, []);
+  assert.equal((await api.listCards({ repo: "AB12CD34" })).length, 0);
+});
+
+test("issuesSection asks to sign in first, and needs GitHub sign-in on a GitHub repo", () => {
+  const { el } = issuesFixture({ session: { authEnabled: true, user: null } });
+  const nodes = walk(el);
+  assert.ok(!nodes.some((n) => n.tag === "button"));
+  const link = nodes.find((n) => n.tag === "a");
+  assert.equal(link.attrs["aria-label"], "Sign in to import");
+  assert.match(link.attrs.href, /^\/auth\/github\/login\?next=/);
+  assert.equal(
+    issuesFixture({ session: { authEnabled: false, user: null } }).el,
+    null,
+  );
+  assert.equal(
+    issuesFixture({
+      session: { authEnabled: true, user: OCTO },
+      repo: read({ url: "https://gitlab.com/me/demo" }),
+    }).el,
+    null,
+  );
+  assert.equal(
+    issuesFixture({
+      session: { authEnabled: true, user: OCTO },
+      repo: read({ url: null, readStatus: "no_url" }),
+    }).el,
+    null,
+  );
 });

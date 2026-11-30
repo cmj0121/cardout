@@ -28,6 +28,7 @@ import {
   safeHref,
   statusTargets,
   unblockChoice,
+  issueLink,
 } from "./card.js";
 
 const claude = { kind: "agent", name: "claude-code" };
@@ -647,6 +648,23 @@ test("the detail fields list agent and model only when they are set", () => {
     assert.deepEqual(
       terms(fields({ ...base, agent: "codex", model: "gpt-5" })),
       ["Holder", "Agent", "Model", "Branch"],
+    );
+    const withIssue = fields({
+      ...base,
+      issue: { number: 4, url: "https://github.com/me/demo/issues/4" },
+    });
+    assert.deepEqual(terms(withIssue), ["Holder", "Branch", "GitHub issue"]);
+    const found = (n) =>
+      n.tag === "a" && n.attrs.href?.endsWith("/issues/4")
+        ? n
+        : (n.children ?? []).map(found).find(Boolean);
+    const a = found(withIssue);
+    assert.equal(a.children[0].text, "#4");
+    assert.equal(a.attrs.rel, "noopener noreferrer");
+    assert.equal(
+      issueLink({ number: 5, url: "javascript:alert(1)" }),
+      "#5",
+      "an unsafe URL stays plain text",
     );
   } finally {
     delete globalThis.document;

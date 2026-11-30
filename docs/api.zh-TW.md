@@ -21,32 +21,33 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 
 ## Endpoint
 
-| Endpoint                         | 作用                                                                         |
-| -------------------------------- | ---------------------------------------------------------------------------- |
-| `GET /repos`                     | 列出儲存庫。                                                                 |
-| `POST /repos`                    | 以 git URL 註冊儲存庫：`url`，可選 `name`、`token`。                         |
-| `PATCH /repos/:hash`             | 編輯 `name` 或 `token`（`null` 為移除），或為舊的 repo 補上 `url`。          |
-| `POST /repos/:hash/refresh`      | 重新讀取儲存庫：它的預設分支、規則與 merge。                                 |
-| `GET /repos/:hash/cards`         | 依排序列出該 repo 的 card；可用 `?status=`、`?type=`、`?q=` 篩選。           |
-| `GET /repos/:hash/counts`        | 依狀態統計該 repo 的 card 數量。                                             |
-| `GET /repos/:hash/rules`         | 回傳該 repo 生效中的規則（從未讀取則為預設值）。                             |
-| `GET /repos/:hash/events`        | 以 server-sent events 串流該 repo 的變更。                                   |
-| `POST /repos/:hash/cards`        | 建立 card：`type`、`subject`，可選 `summary`、`ac`、`parent`、`place`。      |
-| `POST /repos/:hash/merged/close` | 關閉該 repo 所有 merged card，僅限人類：可選 `text`。                        |
-| `GET /cards/:key`                | 回傳單張 card 及其活動紀錄。                                                 |
-| `PATCH /cards/:key`              | 編輯 `subject`、`summary`、`type`、`ac`、`parent`、`branch`、`pr` 任一欄位。 |
-| `GET /cards/:key/ancestors`      | 沿樹狀結構向上列出 card 的上層。                                             |
-| `GET /cards/:key/tree`           | 回傳 card 及其巢狀 card。                                                    |
-| `POST /cards/:key/move`          | 將 card 移到另一張旁：`before` 或 `after` 擇一。                             |
-| `POST /cards/:key/comments`      | 新增留言：`text`。                                                           |
-| `POST /cards/:key/close`         | 關閉 card：`text` 為原因。                                                   |
-| `POST /cards/:key/unblock`       | 將 `blocked` card 移回流程：`to`（狀態）與 `text`。                          |
-| `POST /cards/:key/queue`         | 將 card，或它底下每一個 `initial` 的 task 與 bug 排入佇列：可選的 `text`。   |
-| `POST /cards/:key/unqueue`       | 將 card，或它底下每一個未被認領的 `queued` card 移回 `initial`。             |
-| `GET /session`                   | 回報 GitHub 登入是否開啟，以及目前登入的是誰。                               |
-| `GET /github/repos`              | 分頁列出登入帳號的 GitHub 儲存庫：`?page=`。                                 |
-| `POST /github/import`            | 匯入其中最多 50 個，並連結到該帳號：`repos`，每個為 `owner/name`。           |
-| `POST /repos/:hash/link-login`   | 登入帳號的 token 讀得到時，將沒有 token 的儲存庫連結到該帳號。               |
+| Endpoint                          | 作用                                                                         |
+| --------------------------------- | ---------------------------------------------------------------------------- |
+| `GET /repos`                      | 列出儲存庫。                                                                 |
+| `POST /repos`                     | 以 git URL 註冊儲存庫：`url`，可選 `name`、`token`。                         |
+| `PATCH /repos/:hash`              | 編輯 `name` 或 `token`（`null` 為移除），或為舊的 repo 補上 `url`。          |
+| `POST /repos/:hash/refresh`       | 重新讀取儲存庫：它的預設分支、規則與 merge。                                 |
+| `GET /repos/:hash/cards`          | 依排序列出該 repo 的 card；可用 `?status=`、`?type=`、`?q=` 篩選。           |
+| `GET /repos/:hash/counts`         | 依狀態統計該 repo 的 card 數量。                                             |
+| `GET /repos/:hash/rules`          | 回傳該 repo 生效中的規則（從未讀取則為預設值）。                             |
+| `GET /repos/:hash/events`         | 以 server-sent events 串流該 repo 的變更。                                   |
+| `POST /repos/:hash/cards`         | 建立 card：`type`、`subject`，可選 `summary`、`ac`、`parent`、`place`。      |
+| `POST /repos/:hash/merged/close`  | 關閉該 repo 所有 merged card，僅限人類：可選 `text`。                        |
+| `POST /repos/:hash/issues/import` | 把該 repo 的 open GitHub issue 建成 card，僅限已登入的人（見下方）。         |
+| `GET /cards/:key`                 | 回傳單張 card 及其活動紀錄。                                                 |
+| `PATCH /cards/:key`               | 編輯 `subject`、`summary`、`type`、`ac`、`parent`、`branch`、`pr` 任一欄位。 |
+| `GET /cards/:key/ancestors`       | 沿樹狀結構向上列出 card 的上層。                                             |
+| `GET /cards/:key/tree`            | 回傳 card 及其巢狀 card。                                                    |
+| `POST /cards/:key/move`           | 將 card 移到另一張旁：`before` 或 `after` 擇一。                             |
+| `POST /cards/:key/comments`       | 新增留言：`text`。                                                           |
+| `POST /cards/:key/close`          | 關閉 card：`text` 為原因。                                                   |
+| `POST /cards/:key/unblock`        | 將 `blocked` card 移回流程：`to`（狀態）與 `text`。                          |
+| `POST /cards/:key/queue`          | 將 card，或它底下每一個 `initial` 的 task 與 bug 排入佇列：可選的 `text`。   |
+| `POST /cards/:key/unqueue`        | 將 card，或它底下每一個未被認領的 `queued` card 移回 `initial`。             |
+| `GET /session`                    | 回報 GitHub 登入是否開啟，以及目前登入的是誰。                               |
+| `GET /github/repos`               | 分頁列出登入帳號的 GitHub 儲存庫：`?page=`。                                 |
+| `POST /github/import`             | 匯入其中最多 50 個，並連結到該帳號：`repos`，每個為 `owner/name`。           |
+| `POST /repos/:hash/link-login`    | 登入帳號的 token 讀得到時，將沒有 token 的儲存庫連結到該帳號。               |
 
 路徑皆位於 `/api/v1` 底下。`?status=` 與 `?type=` 可重複。`place` 為 `top` 或 `bottom`（預設）。
 在 `PATCH` 中傳入 `"parent": null` 即清除上層，
@@ -58,6 +59,20 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 （沒有 merged card 時為 `[]`）；未提供 `text` 時，close comment 會說明是隨所有 merged card 一起從看板關閉。
 `unblock` 接受 `merged` 與 `blocked` 以外的任一狀態。`queue` 與 `unqueue` 回傳被移動的 card；
 處於其他狀態或已被 agent 持有的 task 或 bug 回傳 `forbidden`，沒有可移動 card 的 epic 或 story 回傳 `invalid`。
+
+## GitHub issue
+
+`POST /repos/:hash/issues/import` 把 `github.com` 儲存庫的每個 open issue 建成一張 `initial` card，從最舊的 issue 起
+依序排在最後：標題成為 subject，內文成為 summary（HTML 註解，例如 issue 範本的隱藏說明，會被移除），
+有 `bug` label 的是 `bug`，其餘是 `task`。Pull request 不會匯入。它需要已登入的瀏覽器 session，所以 agent 與
+MCP client 無法匯入：沒有開啟 GitHub 登入時回傳 `not_found`，沒有 session 時回傳 `unauthorized`。
+它以儲存庫的 token 讀取，即儲存庫自己的 token，或從 GitHub 登入借用的 token；兩者都沒有時回傳 `conflict`，
+GitHub 拒絕或無法連線時回傳 `unavailable`（502），都附上白話的 `message`，且不建立任何 card。
+它回傳 `{"imported": [cards], "skipped": n}`，`skipped` 是該儲存庫已有 card 連結的 issue 數，
+所以再匯入一次只會建立新的 issue。
+
+每張 card 都帶有 `issue`：從 issue 建立的 card 為 `{"number": 12, "url": "https://github.com/owner/repo/issues/12"}`，
+其他為 `null`。MCP 的 `card_get` 回傳同一個欄位。
 
 ## 儲存庫
 

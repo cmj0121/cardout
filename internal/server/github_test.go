@@ -25,6 +25,10 @@ func (fakeGitHubAPI) RepoInfo(context.Context, string, string) (gitsrc.UserRepo,
 	return gitsrc.UserRepo{}, &gitsrc.ReadError{Reason: gitsrc.ReasonUnsupported}
 }
 
+func (fakeGitHubAPI) RepoIssues(context.Context, string, string) ([]gitsrc.Issue, error) {
+	return nil, &gitsrc.ReadError{Reason: gitsrc.ReasonUnsupported}
+}
+
 // pickerAPI is a GitHub account octocat reaches through testAccessToken: pages of its repo
 // list, and per repository either a RepoInfo error, a hang until the deadline ("octo/slow")
 // or the repository itself.

@@ -96,6 +96,7 @@ type Card struct {
 	PR        *string  `json:"pr"`
 	Agent     *string  `json:"agent"` // agent name prefix that may pick it; null = any agent
 	Model     *string  `json:"model"` // model the working sub-agent should use; null = the coordinator's choice
+	Issue     *Issue   `json:"issue"` // the GitHub issue it was imported from; null = none
 	CreatedAt string   `json:"createdAt"`
 	UpdatedAt string   `json:"updatedAt"`
 	Activity  []Event  `json:"activity"` // never nil; ordered by insertion (seq)
@@ -106,6 +107,24 @@ type Card struct {
 	MergeDueAt     *string `json:"mergeDueAt"` // null unless passed
 	VerifyBase     *string `json:"verifyBase"` // default-branch head when the card last entered verifying; null when unknown
 	Derived        bool    `json:"derived"`    // true for epic/story status (D4)
+}
+
+// Issue is the GitHub issue a card is linked to.
+type Issue struct {
+	Number int    `json:"number"`
+	URL    string `json:"url"`
+}
+
+// NewIssue is one GitHub issue to import as an initial card.
+type NewIssue struct {
+	Issue
+	Type, Subject, Summary string
+}
+
+// IssueImport is what ImportIssues did.
+type IssueImport struct {
+	Imported []Card `json:"imported"` // the new cards, in rank order; never nil
+	Skipped  int    `json:"skipped"`  // issues already linked to a card of the repository
 }
 
 type NewTree struct {
@@ -206,6 +225,7 @@ type NewCard struct {
 	Parent                       *string
 	Agent, Model                 *string // nil or blank = none
 	Place                        string  // "top" | "bottom"; "" -> "bottom"
+	Issue                        *Issue  // set only by ImportIssues
 }
 
 // CardPatch edits a card; a nil field is unchanged.
@@ -285,6 +305,9 @@ type Store interface {
 	GetRules(ctx context.Context, repo string) (Rules, error)
 	SyncRules(ctx context.Context, repo string, text []byte, source string, by Actor) (Repo, Rules, error) // nil text = no .cardout.yaml
 	CreateTree(ctx context.Context, repo string, parent *string, root NewTree, by Actor) (Node, error)     // one tx, appended at bottom in depth-first order
+	// ImportIssues files, for a human only and in one transaction, an initial card linked to each issue
+	// that no card of repo links to yet, appended at the bottom in the given order; the rest are skipped.
+	ImportIssues(ctx context.Context, repo string, issues []NewIssue, by Actor) (IssueImport, error)
 	PickCard(ctx context.Context, key string, by Actor) (Card, error)
 	ReleaseCard(ctx context.Context, key, text string, by Actor) (Card, error)
 	RenewCard(ctx context.Context, key string, by Actor) (Card, error)

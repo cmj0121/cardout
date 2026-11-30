@@ -85,6 +85,7 @@ type BoardCard struct {
 	VerifyBase     *string    `json:"verifyBase"`
 	Agent          *string    `json:"agent,omitempty"`
 	Model          *string    `json:"model,omitempty"`
+	Issue          *Issue     `json:"issue,omitempty"`
 	Activity       []Event    `json:"activity"`
 }
 
@@ -197,7 +198,7 @@ func (s *SQL) exportCards(ctx context.Context, q querier, hash string) ([]BoardC
 	rows, err := q.QueryContext(ctx, s.q(`
 		SELECT key, id, type, status, subject, summary, ac, parent, rank, pick_at, pick_agent, lease_at,
 			branch, pr, created_at, updated_at, passed_at, verify_failures, merge_checks, merge_due_at, verify_base,
-			agent, model
+			agent, model, issue_number, issue_url
 		FROM cards WHERE repo = ? ORDER BY rank, id`), hash)
 	if err != nil {
 		return nil, err
@@ -207,11 +208,15 @@ func (s *SQL) exportCards(ctx context.Context, q querier, hash string) ([]BoardC
 	for rows.Next() {
 		var c BoardCard
 		var ac string
-		var parent, pickAt, pickAgent, leaseAt, branch, pr, passed, due, base, agent, model sql.NullString
+		var parent, pickAt, pickAgent, leaseAt, branch, pr, passed, due, base, agent, model, issueURL sql.NullString
+		var issueNumber sql.NullInt64
 		if err := rows.Scan(&c.Key, &c.ID, &c.Type, &c.Status, &c.Subject, &c.Summary, &ac, &parent, &c.Rank,
 			&pickAt, &pickAgent, &leaseAt, &branch, &pr, &c.CreatedAt, &c.UpdatedAt, &passed,
-			&c.VerifyFailures, &c.MergeChecks, &due, &base, &agent, &model); err != nil {
+			&c.VerifyFailures, &c.MergeChecks, &due, &base, &agent, &model, &issueNumber, &issueURL); err != nil {
 			return nil, err
+		}
+		if issueNumber.Valid {
+			c.Issue = &Issue{Number: int(issueNumber.Int64), URL: issueURL.String}
 		}
 		if err := json.Unmarshal([]byte(ac), &c.AC); err != nil {
 			return nil, fmt.Errorf("card %s ac: %w", c.Key, err)
@@ -435,18 +440,22 @@ func (s *SQL) insertImportedCard(ctx context.Context, tx *sql.Tx, hash string, c
 	if err != nil {
 		return err
 	}
-	var pickAt, pickAgent, leaseAt *string
+	var pickAt, pickAgent, leaseAt, issueURL *string
 	if c.Pick != nil {
 		pickAt, pickAgent, leaseAt = &c.Pick.At, &c.Pick.Agent, &c.Pick.LeaseAt
+	}
+	var issueNumber *int
+	if c.Issue != nil {
+		issueNumber, issueURL = &c.Issue.Number, &c.Issue.URL
 	}
 	if _, err := tx.ExecContext(ctx, s.q(`
 		INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank,
 			pick_at, pick_agent, lease_at, branch, pr, created_at, updated_at, passed_at,
-			verify_failures, merge_checks, merge_due_at, verify_base, agent, model)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+			verify_failures, merge_checks, merge_due_at, verify_base, agent, model, issue_number, issue_url)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 		c.Key, hash, c.ID, c.Type, c.Status, c.Subject, c.Summary, string(ac), c.Parent, c.Rank,
 		pickAt, pickAgent, leaseAt, c.Branch, c.PR, c.CreatedAt, c.UpdatedAt, c.PassedAt,
-		c.VerifyFailures, c.MergeChecks, c.MergeDueAt, c.VerifyBase, c.Agent, c.Model); err != nil {
+		c.VerifyFailures, c.MergeChecks, c.MergeDueAt, c.VerifyBase, c.Agent, c.Model, issueNumber, issueURL); err != nil {
 		return err
 	}
 	for _, e := range c.Activity {
@@ -639,6 +648,7 @@ func validateCards(hash string, nextID int, cards []BoardCard) error {
 	if nextID <= maxID {
 		return fail(Invalid, "repository %s nextId %d is not above card id %d", hash, nextID, maxID)
 	}
+	issues := map[int]bool{}
 	for i := range cards {
 		c := &cards[i]
 		agent, err := checkCardAgent(c.Agent)
@@ -650,6 +660,17 @@ func validateCards(hash string, nextID int, cards []BoardCard) error {
 			return err
 		}
 		c.Agent, c.Model = agent, model
+		if c.Issue != nil {
+			issue, err := checkIssue(*c.Issue)
+			if err != nil {
+				return fail(Invalid, "card %s %s", c.Key, err.Error())
+			}
+			if issues[issue.Number] {
+				return fail(Invalid, "card %s issue #%d is linked to another card", c.Key, issue.Number)
+			}
+			issues[issue.Number] = true
+			c.Issue = &issue
+		}
 		if c.Parent == nil {
 			continue
 		}

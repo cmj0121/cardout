@@ -72,6 +72,7 @@ test("each method hits its endpoint with the documented body", async () => {
   await api.updateRepo("AB12CD34", { token: null });
   await api.refreshRepo("AB12CD34");
   await api.linkLogin("AB12CD34");
+  await api.importIssues("AB12CD34");
   await api.counts({ repo: "AB12CD34" });
   await api.rules({ repo: "AB12CD34" });
   await api.getCard(K);
@@ -111,6 +112,7 @@ test("each method hits its endpoint with the documented body", async () => {
       ["PATCH", "/api/v1/repos/AB12CD34", { token: null }],
       ["POST", "/api/v1/repos/AB12CD34/refresh", undefined],
       ["POST", "/api/v1/repos/AB12CD34/link-login", undefined],
+      ["POST", "/api/v1/repos/AB12CD34/issues/import", undefined],
       ["GET", "/api/v1/repos/AB12CD34/counts", undefined],
       ["GET", "/api/v1/repos/AB12CD34/rules", undefined],
       ["GET", `/api/v1/cards/${K}`, undefined],
@@ -248,6 +250,34 @@ test("an import that created nothing expects no echo", async () => {
   api.watch("AB12CD34");
   await api.importRepos(["me/b"]);
   onChange({ changes: [{ kind: "repos" }] });
+  assert.equal(fired, 2);
+});
+
+test("an issue import expects the echo of the cards it filed", async () => {
+  const filed = ["CO-AB12CD34-7", "CO-AB12CD34-8"];
+  const { fn } = fakeFetch(() => [
+    200,
+    { imported: filed.map((key) => ({ key })), skipped: 1 },
+  ]);
+  let onChange;
+  const api = createApi({
+    fetchFn: fn,
+    connectFn: (opts) => {
+      onChange = opts.onChange;
+      return () => {};
+    },
+  });
+  let fired = 0;
+  api.subscribe(() => fired++);
+  api.watch("AB12CD34");
+  assert.deepEqual(await api.importIssues("AB12CD34"), {
+    imported: filed.map((key) => ({ key })),
+    skipped: 1,
+  });
+  assert.equal(fired, 1);
+  onChange({ changes: [{ kind: "cards", keys: filed }] });
+  assert.equal(fired, 1, "the import's own change is an echo");
+  onChange({ changes: [{ kind: "cards", keys: filed }] });
   assert.equal(fired, 2);
 });
 

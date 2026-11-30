@@ -1,3 +1,4 @@
+import { signInURL } from "../auth.js";
 import { csvFilename, downloadCSV, toCSV } from "../csv.js";
 import { clear, h, iconAction, setBusy } from "../dom.js";
 import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../model.js";
@@ -411,6 +412,63 @@ export function sourceSection(repo, { api, toast, forms, signIn = false }) {
   );
 }
 
+const issuesText = (n) => `${n} issue${n === 1 ? "" : "s"}`;
+
+// What an issue import did, as one line.
+export function importedIssuesText({ imported, skipped }) {
+  const skip = skipped > 0 ? `${issuesText(skipped)} already on a card` : "";
+  if (imported.length === 0)
+    return skip ? `Nothing new: ${skip}` : "No open issues to import";
+  return `Imported ${issuesText(imported.length)}${skip ? `; skipped ${skip}` : ""}`;
+}
+
+// Files the repo's open GitHub issues as cards, for a signed-in person only.
+// note: the last import's result line, kept by the caller across redraws.
+export function issuesSection(
+  repo,
+  { api, toast, session, note = "", onImported = () => {} },
+) {
+  const href = safeHref(repo.url);
+  if (!session?.authEnabled || !href || new URL(href).hostname !== "github.com")
+    return null;
+  const status = h("p", { class: "setup-hint", role: "status" }, note);
+  const action = session.user
+    ? iconAction("button", {
+        name: "tray",
+        label: "Import issues",
+        className: "icon-button-primary",
+        onClick: async () => {
+          setBusy(action, true);
+          try {
+            const text = importedIssuesText(await api.importIssues(repo.hash));
+            status.textContent = text;
+            onImported(text);
+            toast(text);
+          } catch (err) {
+            toast(sentence(err.message), "error");
+          } finally {
+            setBusy(action, false);
+          }
+        },
+      })
+    : iconAction("a", {
+        name: "signin",
+        label: "Sign in to import",
+        className: "icon-button-primary",
+        href: signInURL(settingsHash(repo.hash)),
+      });
+  return section(
+    "setup-issues",
+    "Import GitHub issues",
+    h(
+      "p",
+      { class: "setup-text" },
+      `File every open issue of ${repo.name} as an initial card linked to its issue: the title becomes the subject, the body the summary, and a bug label makes it a bug. Pull requests stay out, and an issue already on a card is skipped. Add acceptance criteria before you queue them.`,
+    ),
+    h("div", { class: "setup-actions" }, action, status),
+  );
+}
+
 // The last read error as a sentence without its final period.
 export const readError = (repo) =>
   sentence(
@@ -553,6 +611,8 @@ export function render(
   // One pair per repo, rebuilt when its URL or token state changes, so a
   // saved token gets a fresh, closed form.
   const forms = new Map();
+  // repo hash → the result line of its last issue import.
+  const issueNotes = new Map();
   const formsFor = (repo) => {
     const kept = forms.get(repo.hash);
     if (kept?.url === repo.url && kept.hasToken === repo.hasToken) return kept;
@@ -638,6 +698,13 @@ export function render(
         rulesSection(rules, hash, {
           repo,
           onRefresh: (button) => refresh(hash, button),
+        }),
+        issuesSection(repo, {
+          api,
+          toast,
+          session,
+          note: issueNotes.get(hash) ?? "",
+          onImported: (text) => issueNotes.set(hash, text),
         }),
         section(
           "setup-export",

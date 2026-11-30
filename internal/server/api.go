@@ -30,6 +30,7 @@ type api struct {
 func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker, mc *MergeChecker, au *auth, gh gitsrc.GitHubAPI, d *Drain) {
 	a := &api{st: st, broker: b, mc: mc, logger: logger, drain: d}
 	p := &picker{au: au, gh: gh, st: st, mc: mc, logger: logger}
+	ii := &issueImporter{api: a, au: au, gh: gh}
 	v1 := r.Group("/api/v1", au.gate)
 	v1.GET("/github/repos", p.list)
 	v1.POST("/github/import", p.importRepos)
@@ -44,6 +45,7 @@ func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker
 	v1.GET("/repos/:hash/events", a.events)
 	v1.POST("/repos/:hash/cards", a.createCard)
 	v1.POST("/repos/:hash/merged/close", a.closeMerged)
+	v1.POST("/repos/:hash/issues/import", ii.importIssues)
 	v1.GET("/cards/:key", a.getCard)
 	v1.PATCH("/cards/:key", a.updateCard)
 	v1.GET("/cards/:key/ancestors", a.ancestors)

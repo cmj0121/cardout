@@ -383,6 +383,18 @@ func (n *notifying) CreateTree(ctx context.Context, repo string, parent *string,
 	return node, err
 }
 
+func (n *notifying) ImportIssues(ctx context.Context, repo string, issues []store.NewIssue, by store.Actor) (store.IssueImport, error) {
+	out, err := n.st.ImportIssues(ctx, repo, issues, by)
+	if err == nil && len(out.Imported) > 0 {
+		keys := make([]string, len(out.Imported))
+		for i, c := range out.Imported {
+			keys[i] = c.Key
+		}
+		n.b.Publish(Change{Repo: repo, Kind: "cards", Keys: keys})
+	}
+	return out, err
+}
+
 func (n *notifying) PickCard(ctx context.Context, key string, by store.Actor) (store.Card, error) {
 	return n.card(n.st.PickCard(ctx, key, by))
 }

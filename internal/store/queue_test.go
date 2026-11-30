@@ -255,11 +255,11 @@ func TestMigrationQueued(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, err := s.SchemaVersion(ctx); err != nil || v != 7 {
+	if v, err := s.SchemaVersion(ctx); err != nil || v != 8 {
 		t.Fatalf("SchemaVersion = %d, %v", v, err)
 	}
-	if got := dumpRows(t, s.db, "SELECT DISTINCT agent, model FROM cards"); !slices.Equal(got, []string{"[<nil> <nil>]"}) {
-		t.Fatalf("agent and model of migrated cards = %v, want all NULL", got)
+	if got := dumpRows(t, s.db, "SELECT DISTINCT agent, model, issue_number, issue_url FROM cards"); !slices.Equal(got, []string{"[<nil> <nil> <nil> <nil>]"}) {
+		t.Fatalf("agent, model and issue of migrated cards = %v, want all NULL", got)
 	}
 	if err := s.Ready(ctx); err != nil {
 		t.Fatalf("Ready = %v", err)
@@ -280,7 +280,7 @@ func TestMigrationQueued(t *testing.T) {
 		t.Fatalf("foreign_keys = %d, %v", on, err)
 	}
 	idx := dumpRows(t, s.db, "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'cards' AND name NOT LIKE 'sqlite_%' ORDER BY name")
-	if !slices.Equal(idx, []string{"[cards_parent]", "[cards_repo_rank]"}) {
+	if !slices.Equal(idx, []string{"[cards_parent]", "[cards_repo_issue]", "[cards_repo_rank]"}) {
 		t.Fatalf("cards indexes = %v", idx)
 	}
 	if _, err := s.db.Exec("INSERT INTO cards (key, repo, id, type, status, subject, parent, rank, created_at, updated_at) VALUES ('" + ka(9) + "', '" + repoA + "', 9, 'task', 'initial', 'x', 'CO-00000000-1', 3, 'a', 'b')"); err == nil {
@@ -296,7 +296,7 @@ func TestMigrationQueued(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, v := range []int64{0, 7, 8, 99} {
+	for _, v := range []int64{0, 8, 9, 99} {
 		_, err := MigrateDownTo(ctx, Config{Driver: "sqlite", DSN: path}, v)
 		wantCode(t, err, Invalid)
 	}
