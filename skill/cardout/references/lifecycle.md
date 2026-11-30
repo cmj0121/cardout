@@ -48,7 +48,7 @@ returns `forbidden`. A human may close an epic or story, after which nothing can
 | `mcp__cardout__card_block`   | holder    | Hand the card to a human with what it needs. Clears the pick.          |
 | `mcp__cardout__card_close`   | holder    | End a card that is no longer needed, saying why. Clears the pick.      |
 | `mcp__cardout__card_release` | holder    | Let go of the card, with an optional note. Status unchanged.           |
-| `mcp__cardout__card_link`    | holder    | Record the card's branch and pull request.                             |
+| `mcp__cardout__card_link`    | holder    | Record the card's branch, pull request and `stacked_on` base card.     |
 
 Reading needs no holder: `mcp__cardout__card_list` (`repo`, `status?`, `type?`, `parent?`, in board order),
 `mcp__cardout__card_get` (`key`, with activity and comments), `mcp__cardout__card_tree` (`key`),
