@@ -340,16 +340,27 @@ func cardLock(key string) string {
 	return key
 }
 
-const repoCols = "r.hash, r.name, r.next_id, r.url, (r.token_cipher IS NOT NULL OR r.token_login IS NOT NULL), r.default_branch, r.read_status, r.last_read_error, r.last_read_at, r.rules_hash, r.cursor_sha, r.cursor_at, r.last_check_at, " +
+const repoCols = "r.hash, r.name, r.next_id, r.url, (r.token_cipher IS NOT NULL), r.token_login, r.default_branch, r.read_status, r.last_read_error, r.last_read_at, r.rules_hash, r.cursor_sha, r.cursor_at, r.last_check_at, " +
 	"(SELECT rx.rules FROM repo_rules rx WHERE rx.repo = r.hash)"
 
 func scanRepo(row interface{ Scan(...any) error }) (Repo, error) {
 	var r Repo
-	var cursorSHA, cursorAt, checkAt, rules sql.NullString
-	if err := row.Scan(&r.Hash, &r.Name, &r.NextID, &r.URL, &r.HasToken, &r.DefaultBranch, &r.ReadStatus,
+	var own bool
+	var tokenLogin, cursorSHA, cursorAt, checkAt, rules sql.NullString
+	if err := row.Scan(&r.Hash, &r.Name, &r.NextID, &r.URL, &own, &tokenLogin, &r.DefaultBranch, &r.ReadStatus,
 		&r.LastReadError, &r.LastReadAt, &r.RulesHash, &cursorSHA, &cursorAt, &checkAt, &rules); err != nil {
 		return Repo{}, err
 	}
+	r.TokenLogin = tokenLogin.String
+	switch {
+	case own:
+		r.TokenSource = TokenFromRepo
+	case tokenLogin.Valid:
+		r.TokenSource = TokenFromLogin
+	default:
+		r.TokenSource = TokenNone
+	}
+	r.HasToken = r.TokenSource != TokenNone
 	if r.URL == nil {
 		r.ReadStatus = ReadNoURL
 	}

@@ -80,6 +80,26 @@ func (m *MergeChecker) readLater(hash string) {
 	m.bg.Go(read)
 }
 
+// rereadLogin reads again, in the background, every repository that borrows the GitHub
+// account login's token, so a new sign-in's token takes effect at once.
+func (m *MergeChecker) rereadLogin(ctx context.Context, login string) {
+	repos, err := m.st.ListReadable(ctx)
+	if err != nil {
+		m.logger.Error().Err(err).Str("login", login).Msg("re-read after sign-in: list repositories")
+		return
+	}
+	n := 0
+	for _, r := range repos {
+		if r.TokenLogin == login {
+			m.readLater(r.Hash)
+			n++
+		}
+	}
+	if n > 0 {
+		m.logger.Info().Str("login", login).Int("repos", n).Msg("re-reading repositories with the new sign-in token")
+	}
+}
+
 // drain stops readLater taking new work and waits for the background reads in flight.
 func (m *MergeChecker) drain() {
 	m.bgMu.Lock()

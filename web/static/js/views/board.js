@@ -24,7 +24,7 @@ import { addRepoButton } from "./add-repo.js";
 import { openCreate, sentence } from "./create.js";
 import { NOTICE_MS, notice } from "../toast.js";
 import { mergeCheckBadge } from "./merge-check.js";
-import { needsAttention, readState } from "./repo-form.js";
+import { authNotice, needsAttention, readState } from "./repo-form.js";
 
 export const LABELS = {
   initial: "Initial",
@@ -1233,6 +1233,13 @@ export function render(root, ctx) {
         onCreate: create,
         phone: phone.matches,
       }),
+      ...[
+        authNotice(current, {
+          next: boardHash(f),
+          setupHref: settingsHash(f.repo),
+          signIn: session?.authEnabled === true,
+        }),
+      ].filter(Boolean),
       ...(single ? [columnPicker(cards, pickColumn)] : []),
       board,
     );

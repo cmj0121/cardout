@@ -160,6 +160,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	var au *auth
 	if o.auth != nil {
 		au = newAuth(*o.auth, o.githubAPI, st, logger)
+		au.onSignIn = mc.rereadLogin
 	}
 	if o.service != nil {
 		svc := &service{cfg: *o.service, au: au, assets: assets, logger: logger}

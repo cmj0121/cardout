@@ -19,7 +19,7 @@ import {
 import { addRepoButton } from "./add-repo.js";
 import { safeHref, when } from "./card.js";
 import { sentence } from "./create.js";
-import { readBadge, sourceForm, tokenForm } from "./repo-form.js";
+import { authNotice, readBadge, sourceForm, tokenForm } from "./repo-form.js";
 
 export const SETUP_STATUSES = [...BOARD_STATUSES, ...SIDE_STATUSES];
 
@@ -376,7 +376,7 @@ export function registerSection({ api, toast, go, session }) {
 
 // Where the server reads the repo from. forms: the repo's { source, token }
 // forms, built once by the caller so a redraw keeps what is typed in them.
-export function sourceSection(repo, { api, toast, forms }) {
+export function sourceSection(repo, { api, toast, forms, signIn = false }) {
   if (repo.readStatus === "no_url")
     return section(
       "setup-source",
@@ -430,6 +430,7 @@ export function sourceSection(repo, { api, toast, forms }) {
         readError(repo),
         ". Rules and merge checks stay on the last good read until it can.",
       ),
+    authNotice(repo, { next: settingsHash(repo.hash), signIn }),
     github && forms.token,
   );
 }
@@ -652,7 +653,12 @@ export function render(
         { class: "page setup-page" },
         h("h1", { class: "page-title" }, "Repo setup"),
         details(repo, statusRows(counts)),
-        sourceSection(repo, { api, toast, forms: formsFor(repo) }),
+        sourceSection(repo, {
+          api,
+          toast,
+          forms: formsFor(repo),
+          signIn: session?.authEnabled === true,
+        }),
         rulesSection(rules, hash, {
           repo,
           onRefresh: (button) => refresh(hash, button),
