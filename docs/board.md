@@ -79,6 +79,14 @@ repository first.
   (`merged` or `closed`) are written back to the issue, and while that sync fails the field says why and when it
   tries again (see [Card API](api.md#issue-sync)).
 
+## Run reports
+
+A coordinator holds no card, so the report it writes when a run stops or ends goes to the board instead, through
+the `run_report` MCP tool (see [MCP](mcp.md#run-reports)). Below the Blocked and Closed lists, **Recent runs** shows
+the repo's ten newest reports, newest first: each with the run's name, when it was filed (the exact time on hover),
+why it ended, its Markdown text, and every card it worked with its key (a link to the card), outcome and reason.
+A new report appears without a reload.
+
 ## Language
 
 The board speaks English and Traditional Chinese (`zh-TW`). Only the board's own words change: a card's subject,

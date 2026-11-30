@@ -30,6 +30,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `GET /repos/:hash/cards`          | 依排序列出該 repo 的 card；可用 `?status=`、`?type=`、`?q=` 篩選。           |
 | `GET /repos/:hash/counts`         | 依狀態統計該 repo 的 card 數量。                                             |
 | `GET /repos/:hash/rules`          | 回傳該 repo 生效中的規則（從未讀取則為預設值）。                             |
+| `GET /repos/:hash/runs`           | 依新到舊列出該 repo 的 run 報告：`?limit=`，1..100，預設 10。                |
 | `GET /repos/:hash/events`         | 以 server-sent events 串流該 repo 的變更。                                   |
 | `POST /repos/:hash/cards`         | 建立 card：`type`、`subject`，可選 `summary`、`ac`、`parent`、`place`。      |
 | `POST /repos/:hash/merged/close`  | 關閉該 repo 所有 merged card，僅限人類：可選 `text`。                        |
@@ -60,6 +61,8 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 （沒有 merged card 時為 `[]`）；未提供 `text` 時，close comment 會說明是隨所有 merged card 一起從看板關閉。
 `unblock` 接受 `merged` 與 `blocked` 以外的任一狀態。`queue` 與 `unqueue` 回傳被移動的 card；
 處於其他狀態或已被 agent 持有的 task 或 bug 回傳 `forbidden`，沒有可移動 card 的 epic 或 story 回傳 `invalid`。
+`runs` 回傳 `{runs}`，即 agent 以 MCP 工具 `run_report` 存入的報告（見 [MCP](mcp.zh-TW.md#run-報告)）；
+看板為每個 repo 保留最新的 100 筆。
 
 ## GitHub issue
 
@@ -119,7 +122,7 @@ merge checker 最後一次讀取的時間，`nextCheckAt` 是該時間加上規�
 
 `events` 是 `text/event-stream`，開頭送出 `retry: 3000` 與 `event: ready`；之後每當該 repo 的 card 或規則變更，
 不論來自 API 或 agent 透過 MCP，都會送出 `event: change`，資料例如
-`{"repo":"772154CE","kind":"cards","keys":["CO-772154CE-1"]}`。`kind` 為 `cards`、`rules`、`repos`
+`{"repo":"772154CE","kind":"cards","keys":["CO-772154CE-1"]}`。`kind` 為 `cards`、`rules`、`runs`（有新的 run 報告）、`repos`
 （有儲存庫註冊或改名；會送到每條串流）或 `resync`（用戶端跟不上，應重新取得全部資料）。`keys` 僅供參考；
 請重新取得你所顯示的內容。閒置的串流每 25 秒會收到一則 `: ping` 註解。
 伺服器最多同時維持 64 條串流、每個 repo 16 條；超過時回應 `503`。
