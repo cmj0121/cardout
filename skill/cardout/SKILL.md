@@ -43,6 +43,13 @@ Discuss until the goal and its limits are clear, then shape it: one task or bug 
 stories and tasks for a larger one. Every card gets a one-line subject, a summary of what and why, and acceptance
 criteria that each answer yes or no.
 
+**Where it goes.** When the user names no epic or story for a task, bug or story, the filer lists the open epics
+before filing: `mcp__cardout__card_list` with `type` `epic`, leaving out `merged` and `closed`, each as key and
+subject, with its open stories (`card_tree`) when the card fits a story. It recommends one, says why, and asks the
+user to pick it, another one, or a standalone card, before filing. When the user has
+already named a parent or asked for a standalone card, the filer files without asking. A new epic is top-level:
+never ask where it goes.
+
 - One card: `mcp__cardout__card_file` (`repo`, `type`, `subject`, `summary`, `ac`, `parent?`).
 - A tree: `mcp__cardout__card_file_tree` (`repo`, `parent?`, `root` with nested `children`).
 
@@ -109,11 +116,14 @@ Run up to `rules.parallel` sub-agents at once (default 3). The user may ask for 
   `pending` card in rank order whose group has nothing running and whose previous sibling has passed. Go on until
   every card in the list has an outcome or cannot start. `auto` also calls `card_wait` with `timeout_seconds` 1
   and appends what it returns.
-- **Idle** (`auto`). When nothing can start and no sub-agent runs, call `mcp__cardout__card_wait` (`repo`,
+- **Idle** (`auto`). When nothing can start and no sub-agent runs, call `mcp__cardout__card_wait` once (`repo`,
   `exclude`: every key the run list has or that cannot start, `timeout_seconds?` up to 120, `queued_by` left at
   its default `human`). It returns the ready cards at once when there are any, else as soon as one appears: append
-  them and refill. An empty list is a timeout or a server shutting down: wait again; a `busy` error: wait a minute,
-  then call again.
+  them and refill. A `busy` error: wait a minute, then call again. An empty list (a timeout or a server shutting
+  down) means the queue is empty: the coordinator ends the run with its end-of-run report (step 7,
+  `no queued cards` when it ran none) and returns to the user instead of waiting again; the user starts `auto`
+  again for cards queued later. Idle never applies while sub-agents still run: `auto` keeps refilling and
+  waiting for them, and returns only once every one has reported and `card_wait` returns no card.
 - **Advance on pass.** The next card of a group starts once the previous one has **passed** (`verifying` with
   `passedAt`), not when it merges. Its base is the previous card's branch (stacked) while that is unlanded, else a
   fresh `origin/<default>`. The first card of a group starts from `origin/<default>`. A standalone card is never
@@ -185,10 +195,11 @@ must not burn through the list. The user restarts `auto`.
 
 ### 7. End of run
 
-Report one line per card: its outcome, `not started (group stopped at <key>)`, or `waiting on <key>` for a card
-still stacked on an unlanded base, each ending `(queued by <actor>)` from its latest `queue` event (`card_get`),
-or `(queued by unknown)` when it has none. The next run finds a waiting card by its `stacked on <key> at <sha>`
-comment and restacks it once that base has landed (step 1).
+Report one line per card, or `no queued cards` when an `auto` run started none: its outcome,
+`not started (group stopped at <key>)`, or `waiting on <key>` for a card still stacked on an unlanded base, each
+ending `(queued by <actor>)` from its latest `queue` event (`card_get`), or `(queued by unknown)` when it has none.
+The next run finds a waiting card by its `stacked on <key> at <sha>` comment and restacks it once that base has
+landed (step 1).
 
 ## Rules for every agent
 

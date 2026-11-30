@@ -67,7 +67,10 @@ Agent 可以認領任何處於 `queued`、`planning`、`processing` 或 `verifyi
 
 1. **討論。** 你描述想要什麼；agent 會持續提問，直到目標與界線都清楚為止。
 2. **拆解。** Agent 拆解目標：小改動就是一張 card，較大的目標則是一個 epic 與底下的 story 和 task。
-3. **建立。** Agent 為每張 card 寫好 summary 與 acceptance criteria，並掛在正確的上層 card 之下。
+3. **定位。** 你沒有指定 epic 或 story 時，agent 會列出開放中的 epic（card 適合放在 story 下時一併列出其開放的
+   story），推薦其中一個，請你選它、選另一個，或建立 standalone card。一開始就指定上層 card 或要求 standalone，
+   它就不會詢問。
+4. **建立。** Agent 為每張 card 寫好 summary 與 acceptance criteria，並掛在選定的上層 card 之下。
 
 新的 card 會立刻出現在看板上的 `initial`，人類可以閱讀、編輯並調整順序。
 準備好之後，在看板上將它們排入佇列，或請 agent 處理它們。
@@ -136,9 +139,10 @@ task 與 bug，而且不要求確認：人類排入佇列的 card 就已經核�
 與 `agents.parallel`。
 
 只要還有工作，這次執行就會持續下去。每當一個 sub-agent 結束，它就再次詢問伺服器，接手開始之後才排入佇列的 card。
-沒有 card 可以開始時，它會在伺服器上等待（[MCP](mcp.zh-TW.md#讀取-card) 中的 `card_wait`），直到人類排入更多工作。
-它會在開始 20 張 card、連續兩次失敗或執行 3 小時後自行停止：執行中的 sub-agent 會做完，agent 隨即回報，
-你再次啟動 `auto` 即可繼續。
+沒有 card 可以開始、也沒有 sub-agent 在執行時，它會在伺服器上等待一次（[MCP](mcp.zh-TW.md#讀取-card) 中的
+`card_wait`），最多兩分鐘。仍沒有 card 進來，這次執行就結束：agent 回報（一張都沒處理時為 `no queued cards`），
+並把控制權交還給你。它也會在開始 20 張 card、連續兩次失敗或執行 3 小時後自行停止：執行中的 sub-agent 會做完，
+agent 隨即回報，你再次啟動 `auto` 即可繼續。
 
 Agent 依照人類排定的順序處理 card，因此在看板上調整順序，就會改變 agent 下一步要做什麼。
 
