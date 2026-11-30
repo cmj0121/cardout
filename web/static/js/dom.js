@@ -168,6 +168,22 @@ const ICONS = {
       { cx: 8, cy: 11.35, r: 0.7, fill: "currentColor", stroke: "none" },
     ],
   ],
+  info: [
+    ["circle", { cx: 8, cy: 8, r: 6.25 }],
+    ["path", { d: "M8 7.2v4.2" }],
+    [
+      "circle",
+      { cx: 8, cy: 4.65, r: 0.7, fill: "currentColor", stroke: "none" },
+    ],
+  ],
+  warning: [
+    ["path", { d: "M8 2.25l6.25 11H1.75z", "stroke-linejoin": "round" }],
+    ["path", { d: "M8 6.4v3.2" }],
+    [
+      "circle",
+      { cx: 8, cy: 11.4, r: 0.7, fill: "currentColor", stroke: "none" },
+    ],
+  ],
 };
 
 // Larger spot illustrations (64x48); parts carry classes so CSS colours them.
