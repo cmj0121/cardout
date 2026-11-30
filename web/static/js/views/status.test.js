@@ -2,7 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { createFakeApi } from "../../../testdata/fake-api.js";
+import { TYPES } from "../model.js";
 import {
+  blockedRow,
   blockReason,
   relativeTime,
   render,
@@ -142,4 +144,40 @@ test("unblockHash opens the card modal on the unblock form", () => {
     unblockHash({ key: "CO-3F9A1B2C-5" }),
     "#/card/CO-3F9A1B2C-5?action=unblock",
   );
+});
+
+test("a blocked row carries its type and leads with the type's icon", () => {
+  class Node {
+    constructor(tag) {
+      Object.assign(this, { tag, attrs: {}, children: [], dataset: {} });
+      this.className = "";
+    }
+    setAttribute(k, v) {
+      this.attrs[k] = v;
+    }
+    addEventListener() {}
+    append(...nodes) {
+      this.children.push(...nodes);
+    }
+  }
+  globalThis.document = {
+    createElement: (tag) => new Node(tag),
+    createElementNS: (_ns, tag) => new Node(tag),
+    createTextNode: (text) => ({ text }),
+  };
+  for (const type of TYPES) {
+    const row = blockedRow({
+      key: "CO-AB12CD34-5",
+      type,
+      status: "blocked",
+      subject: "s",
+      updatedAt: "2026-11-20T09:00:00Z",
+      activity: [],
+    });
+    assert.equal(row.dataset.type, type);
+    const [head] = row.children;
+    const [mark] = head.children;
+    assert.equal(mark.className, `type type-${type}`);
+    assert.equal(mark.children[0].attrs.class, `icon icon-${type}`);
+  }
 });
