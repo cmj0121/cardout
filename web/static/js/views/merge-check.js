@@ -1,4 +1,4 @@
-import { h, icon } from "../dom.js";
+import { h, icon, tip as tipEl } from "../dom.js";
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -76,7 +76,7 @@ export function mergeCheckBadge(
 ) {
   const id = `check-tip-${repo?.hash ?? "none"}`;
   const lines = [0, 1].map(() => h("span", { class: "check-line" }));
-  const tip = h("span", { class: "check-tip", role: "tooltip", id }, ...lines);
+  const tip = tipEl(lines, { id });
   const el = h(
     "span",
     {

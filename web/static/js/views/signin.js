@@ -1,5 +1,5 @@
 import { signInError, signInURL } from "../auth.js";
-import { h } from "../dom.js";
+import { h, iconAction } from "../dom.js";
 
 // The only screen a signed-out browser gets. A link, not a script: GitHub's
 // consent screen, then the server's callback, which only lets the owner in.
@@ -26,14 +26,13 @@ export function render(root, ctx) {
       error && h("p", { class: "signin-error", role: "alert" }, error),
       github
         ? [
-            h(
-              "a",
-              {
-                class: "button button-primary signin-button",
-                href: signInURL(ctx.route.query.get("next")),
-              },
-              error ? "Try signing in again" : "Sign in with GitHub",
-            ),
+            iconAction("a", {
+              name: "signin",
+              label: error ? "Try signing in again" : "Sign in with GitHub",
+              className:
+                "icon-button-primary icon-button-labelled signin-button",
+              href: signInURL(ctx.route.query.get("next")),
+            }),
             h(
               "p",
               { class: "signin-note" },

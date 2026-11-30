@@ -1,4 +1,13 @@
-import { clear, h, icon, illustration, loadingIn, setIcon } from "../dom.js";
+import {
+  clear,
+  h,
+  icon,
+  iconAction,
+  illustration,
+  loadingIn,
+  setIcon,
+  tip,
+} from "../dom.js";
 import { afterCarry, carrying, enableDropZone, enableReorder } from "../dnd.js";
 import { agentLogo } from "../agents.js";
 import {
@@ -369,36 +378,43 @@ function placeMenu(button, menu) {
   menu.style.setProperty("left", `${left}px`);
 }
 
+// Each menu item's icon, by its label.
+const MENU_ICONS = {
+  Open: "chevron",
+  Comment: "comment",
+  Queue: "queue",
+  Unqueue: "unqueue",
+  Close: "archive",
+  "Unblock…": "unblock",
+  "Move up": "up",
+  "Move down": "down",
+};
+
 function actionsMenu(card, opts) {
   const id = `menu-${card.key}`;
   const items = cardMenu(card, opts).map((m) =>
-    m.href
-      ? h("a", { role: "menuitem", href: m.href, draggable: "false" }, m.label)
-      : h(
-          "button",
-          {
-            type: "button",
-            role: "menuitem",
+    iconAction(m.href ? "a" : "button", {
+      name: MENU_ICONS[m.label],
+      label: m.label,
+      role: "menuitem",
+      ...(m.href
+        ? { href: m.href, draggable: "false" }
+        : {
             dataset: m.move && { move: m.move },
             disabled: m.disabled,
             onClick: m.run && (() => opts.onRun(card.key, m.run)),
-          },
-          m.label,
-        ),
+          }),
+    }),
   );
-  const button = h(
-    "button",
-    {
-      type: "button",
-      class: "tile-menu-button",
-      "aria-label": menuLabel(card),
-      "aria-haspopup": "menu",
-      "aria-expanded": "false",
-      "aria-controls": id,
-      title: "Card actions",
-    },
-    icon("more"),
-  );
+  const button = iconAction("button", {
+    name: "more",
+    label: menuLabel(card),
+    tip: "Card actions",
+    className: "tile-menu-button",
+    "aria-haspopup": "menu",
+    "aria-expanded": "false",
+    "aria-controls": id,
+  });
   const menu = h(
     "div",
     {
@@ -461,11 +477,7 @@ function pickBadge(card, pick) {
     },
     icon("picked"),
     agentLogo(pick.agent),
-    h(
-      "span",
-      { class: "pick-tip", role: "tooltip", id },
-      h("time", { datetime: pick.at }, pickTip(pick)),
-    ),
+    tip(h("time", { datetime: pick.at }, pickTip(pick)), { id }),
   );
 }
 
@@ -546,30 +558,6 @@ export function sideLinks(counts, f, current = null) {
   );
 }
 
-// A labelled icon control. The tip repeats the accessible name (or says
-// more, with `tip`) for sighted hover and focus; it is hidden from assistive
-// tech so the name is read once.
-export function iconAction(
-  tag,
-  { name, label, tip = label, className = "", type, ...rest },
-) {
-  return h(
-    tag,
-    {
-      ...rest,
-      ...(tag === "button" ? { type: type ?? "button" } : {}),
-      class: className ? `icon-button ${className}` : "icon-button",
-      "aria-label": label,
-    },
-    icon(name),
-    h(
-      "span",
-      { class: "icon-tip", role: "tooltip", "aria-hidden": "true" },
-      tip,
-    ),
-  );
-}
-
 export function moreActions(actions) {
   return h(
     "details",
@@ -578,11 +566,7 @@ export function moreActions(actions) {
       "summary",
       { class: "icon-button", "aria-label": "More actions" },
       icon("more"),
-      h(
-        "span",
-        { class: "icon-tip", role: "tooltip", "aria-hidden": "true" },
-        "More actions",
-      ),
+      tip("More actions", { "aria-hidden": "true" }),
     ),
     h("div", { class: "toolbar-more-items" }, actions),
   );
@@ -664,11 +648,12 @@ function emptyState(status, onClear) {
     copy.art ? illustration(copy.art) : icon(copy.icon),
     h("p", { class: "empty" }, copy.text),
     onClear &&
-      h(
-        "button",
-        { type: "button", class: "button clear-filter", onClick: onClear },
-        "Clear filter",
-      ),
+      iconAction("button", {
+        name: "unfilter",
+        label: "Clear filter",
+        className: "clear-filter",
+        onClick: onClear,
+      }),
   );
 }
 
@@ -689,17 +674,12 @@ export function closeMergedCopy(count) {
 // The Merged header's icon button; none when the column shows no card.
 export function closeMergedButton(shown, onOpen) {
   if (shown === 0) return null;
-  return h(
-    "button",
-    {
-      type: "button",
-      class: "icon-button pile-action close-merged",
-      "aria-label": CLOSE_MERGED_LABEL,
-      title: CLOSE_MERGED_LABEL,
-      onClick: onOpen,
-    },
-    icon("archive"),
-  );
+  return iconAction("button", {
+    name: "archive",
+    label: CLOSE_MERGED_LABEL,
+    className: "pile-action close-merged",
+    onClick: onOpen,
+  });
 }
 
 // Fills `dialog` with the confirm for closing every merged card of `repo`
@@ -709,14 +689,12 @@ export function confirmCloseMerged(dialog, { api, toast }, { repo, count }) {
   const copy = closeMergedCopy(count);
   const error = h("p", { class: "form-error", role: "alert" });
   const close = () => dialog.close();
-  const confirm = h(
-    "button",
-    {
-      type: "submit",
-      class: "button button-primary",
-    },
-    copy.confirm,
-  );
+  const confirm = iconAction("button", {
+    type: "submit",
+    name: "archive",
+    label: copy.confirm,
+    className: "icon-button-primary",
+  });
   const form = h(
     "form",
     {
@@ -738,16 +716,7 @@ export function confirmCloseMerged(dialog, { api, toast }, { repo, count }) {
     h("h2", { class: "dialog-title", id: "close-merged-title" }, copy.title),
     h("p", { class: "close-merged-text" }, copy.text),
     error,
-    h(
-      "div",
-      { class: "dialog-actions" },
-      h(
-        "button",
-        { type: "button", class: "button", onClick: close },
-        "Cancel",
-      ),
-      confirm,
-    ),
+    h("div", { class: "dialog-actions" }, cancelAction(close), confirm),
   );
   clear(dialog);
   dialog.setAttribute("aria-labelledby", "close-merged-title");
@@ -815,12 +784,12 @@ function pile(
     stack,
     cards.length === 0 && emptyState(status, onClear),
     onAdd &&
-      h(
-        "button",
-        { type: "button", class: "add-card", onClick: onAdd },
-        h("span", { class: "add-plus", "aria-hidden": "true" }, "+"),
-        "Add card",
-      ),
+      iconAction("button", {
+        name: "add",
+        label: "Add card",
+        className: "add-card",
+        onClick: onAdd,
+      }),
   ].filter(Boolean);
   const hint =
     collapsible && h("p", { class: "fold-hint" }, foldHint(cards.length));
@@ -874,6 +843,14 @@ function restoreFocus(root, focus) {
     .focus();
 }
 
+// A dialog's Cancel, as an icon: it closes the dialog untouched.
+export const cancelAction = (onClick) =>
+  iconAction("button", { name: "close", label: "Cancel", onClick });
+
+// Try again, as an icon.
+export const retryAction = (onClick) =>
+  iconAction("button", { name: "retry", label: "Try again", onClick });
+
 // What a view shows when its load fails: the reason and a retry.
 export function loadError(err, onRetry) {
   return h(
@@ -881,11 +858,7 @@ export function loadError(err, onRetry) {
     { class: "page load-error", role: "alert" },
     h("h1", { class: "page-title" }, "Cannot load this page"),
     h("p", { class: "load-error-text" }, sentence(err.message)),
-    h(
-      "button",
-      { type: "button", class: "button", onClick: onRetry },
-      "Try again",
-    ),
+    retryAction(onRetry),
   );
 }
 
@@ -958,23 +931,18 @@ const NOTIFY_TITLES = {
 // when it is clicked. None where the browser has no Notification.
 export function notifyToggle(win = window) {
   if (notifyState(win) === "unsupported") return null;
-  const tip = h("span", {
-    class: "icon-tip",
-    role: "tooltip",
-    "aria-hidden": "true",
-  });
+  const label = tip("", { "aria-hidden": "true" });
   const button = h(
     "button",
     { type: "button", class: "icon-button notify-toggle" },
     icon("bell"),
-    tip,
+    label,
   );
   let state = notifyState(win);
   const show = (next) => {
     state = next;
-    const label = NOTIFY_TITLES[state];
-    button.setAttribute("aria-label", label);
-    tip.textContent = label;
+    button.setAttribute("aria-label", NOTIFY_TITLES[state]);
+    label.textContent = NOTIFY_TITLES[state];
     button.setAttribute("aria-pressed", String(state === "on"));
     setIcon(button, "bell", state === "on");
     if (state === "denied") button.setAttribute("aria-disabled", "true");

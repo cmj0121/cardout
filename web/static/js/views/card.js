@@ -1,4 +1,12 @@
-import { clear, h, icon, loadingIn, setBusy } from "../dom.js";
+import {
+  clear,
+  h,
+  icon,
+  iconAction,
+  loadingIn,
+  relabel,
+  setBusy,
+} from "../dom.js";
 import { agentLogo } from "../agents.js";
 import { markdown } from "../markdown.js";
 import { canClose, toQueue, toUnqueue, unblockTargets } from "../rules.js";
@@ -8,12 +16,13 @@ import {
   activePick,
   assignMark,
   boardHash,
+  cancelAction,
   expiryTimer,
-  iconAction,
   mediaQuery,
   moreActions,
   pickTip,
   queuedText,
+  retryAction,
   typeMark,
 } from "./board.js";
 import { TYPES } from "../model.js";
@@ -181,6 +190,13 @@ export function errorField(message) {
   return ERROR_FIELDS.find(([re]) => re.test(message))?.[1] ?? null;
 }
 
+// Each dialog action's send button icon.
+const DIALOG_ICONS = {
+  comment: "comment",
+  close: "archive",
+  unblock: "unblock",
+};
+
 // A Comment, Close or Unblock dialog in `dialog` (the shared #dialog): one
 // required text box under optional controls. Cancel or Escape sends nothing;
 // a sent one closes it. On close, focus goes back to `opener` while it is
@@ -202,11 +218,12 @@ export function openActionDialog(
 ) {
   const error = h("p", { class: "form-error", role: "alert" });
   const text = h("textarea", { name: "text", rows: 4, required: true });
-  const submit = h(
-    "button",
-    { type: "submit", class: `button${primary ? " button-primary" : ""}` },
-    button,
-  );
+  const submit = iconAction("button", {
+    type: "submit",
+    name: DIALOG_ICONS[name],
+    label: button,
+    className: primary ? "icon-button-primary" : "",
+  });
   const form = h(
     "form",
     {
@@ -248,11 +265,7 @@ export function openActionDialog(
     h(
       "div",
       { class: "dialog-actions" },
-      h(
-        "button",
-        { type: "button", class: "button", onClick: () => dialog.close() },
-        "Cancel",
-      ),
+      cancelAction(() => dialog.close()),
       submit,
     ),
   );
@@ -606,11 +619,11 @@ function notFound(key, close) {
     h(
       "p",
       {},
-      h(
-        "button",
-        { type: "button", class: "button", onClick: close },
-        "Back to the board",
-      ),
+      iconAction("button", {
+        name: "columns",
+        label: "Back to the board",
+        onClick: close,
+      }),
     ),
   );
 }
@@ -629,15 +642,7 @@ function loadFailed(err, retry) {
       "Cannot load this card",
     ),
     h("p", { class: "empty" }, sentence(err.message)),
-    h(
-      "p",
-      {},
-      h(
-        "button",
-        { type: "button", class: "button", onClick: retry },
-        "Try again",
-      ),
-    ),
+    h("p", {}, retryAction(retry)),
   );
 }
 
@@ -714,11 +719,12 @@ function editForm(card, cards, ctx, m) {
   };
 
   const formError = h("p", { class: "form-error", role: "alert" });
-  const submit = h(
-    "button",
-    { type: "submit", class: "button button-primary" },
-    "Save changes",
-  );
+  const submit = iconAction("button", {
+    type: "submit",
+    name: "check",
+    label: "Save changes",
+    className: "icon-button-primary",
+  });
 
   function showErrors(found) {
     for (const name of EDIT_FIELDS) {
@@ -812,15 +818,7 @@ function editForm(card, cards, ctx, m) {
     h(
       "div",
       { class: "dialog-actions" },
-      h(
-        "button",
-        {
-          type: "button",
-          class: "button",
-          onClick: () => stopEditing(m, EDIT_BUTTON),
-        },
-        "Cancel",
-      ),
+      cancelAction(() => stopEditing(m, EDIT_BUTTON)),
       submit,
     ),
   );
@@ -935,8 +933,9 @@ function act(m, name) {
       },
     });
     select.addEventListener("change", () => {
-      form.querySelector("button[type=submit]").textContent = moveLabel(
-        select.value,
+      relabel(
+        form.querySelector("button[type=submit]"),
+        moveLabel(select.value),
       );
     });
   }
@@ -981,17 +980,12 @@ function createModal(ctx) {
       "header",
       { class: "modal-head" },
       crumbs,
-      h(
-        "button",
-        {
-          type: "button",
-          class: "modal-close",
-          "aria-label": "Close view",
-          title: "Close view",
-          onClick: () => dialog.close(),
-        },
-        icon("close"),
-      ),
+      iconAction("button", {
+        name: "close",
+        label: "Close view",
+        className: "modal-close",
+        onClick: () => dialog.close(),
+      }),
     ),
     body,
     foot,
@@ -1019,17 +1013,13 @@ function createModal(ctx) {
     expiry: null,
   };
   m.expiry = expiryTimer(() => draw(m));
-  m.comment = h(
-    "button",
-    {
-      type: "button",
-      class: "button button-primary comment-button",
-      dataset: { action: "comment" },
-      onClick: () => act(m, "comment"),
-    },
-    icon("comment"),
-    "Comment",
-  );
+  m.comment = iconAction("button", {
+    name: "comment",
+    label: "Comment",
+    className: "icon-button-primary comment-button",
+    dataset: { action: "comment" },
+    onClick: () => act(m, "comment"),
+  });
   m.redraw = () => draw(m);
   m.phone.addEventListener("change", m.redraw);
 

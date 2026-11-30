@@ -1,4 +1,4 @@
-import { clear, h } from "../dom.js";
+import { clear, h, iconAction } from "../dom.js";
 import { enableDrag } from "../dnd.js";
 import { SIDE_STATUSES } from "../model.js";
 import {
@@ -88,16 +88,14 @@ function blockedRow(card) {
     h(
       "p",
       { class: "blocked-actions" },
-      h(
-        "a",
-        {
-          class: "button unblock-button",
-          href: unblockHash(card),
-          draggable: "false",
-          "aria-label": `Unblock ${card.key}`,
-        },
-        "Unblock…",
-      ),
+      iconAction("a", {
+        name: "unblock",
+        label: `Unblock ${card.key}`,
+        tip: "Unblock…",
+        className: "unblock-button",
+        href: unblockHash(card),
+        draggable: "false",
+      }),
     ),
   );
 }
