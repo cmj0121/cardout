@@ -26,14 +26,30 @@ export function clear(el) {
   el.replaceChildren();
 }
 
-// Initials on the user's hue; the account menu lays the GitHub photo over them.
-export function avatar(user) {
+// Initials on the user's hue. With a photo only the photo shows (no hue
+// behind it); the initials and hue come back when the photo cannot load.
+export function avatar(user, photoUrl = "") {
   const el = h(
     "span",
-    { class: "avatar", "aria-hidden": "true" },
+    { class: photoUrl ? "avatar has-photo" : "avatar", "aria-hidden": "true" },
     user.initials,
   );
   el.style.setProperty("--hue", String(user.hue));
+  if (photoUrl) {
+    const photo = h("img", {
+      class: "avatar-photo",
+      src: photoUrl,
+      alt: "",
+      width: 32,
+      height: 32,
+      referrerpolicy: "no-referrer",
+      onError: () => {
+        photo.remove();
+        el.className = "avatar";
+      },
+    });
+    el.append(photo);
+  }
   return el;
 }
 

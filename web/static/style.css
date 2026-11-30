@@ -239,6 +239,11 @@ h1 {
   font-weight: 600;
 }
 
+.avatar.has-photo {
+  background: none;
+  color: transparent;
+}
+
 .avatar-photo {
   position: absolute;
   inset: 0;
