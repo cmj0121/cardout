@@ -121,6 +121,23 @@ agents:
 伺服器以嚴格方式讀取這個檔案（最多 64 KiB）：未知的鍵或超出範圍的值都會以 `invalid` 拒絕，
 生效中的規則維持不變。沒有 `.cardout.yaml` 的儲存庫使用預設值。新的處理期限會立即生效，已被認領的 card 也一樣。
 
+## 引用 issue
+
+從 GitHub issue 匯入的 card（`issue` 有值）會從兩邊互相引用。它的每個 commit 在同一個 trailer 區塊另帶
+`Refs: #<number>`；issue 在其他儲存庫時寫成 `Refs: <owner>/<repo>#<number>`。它的 pull request 內文列出 card
+鍵值並連結 issue，讓 GitHub 在 issue 上顯示這些 commit 與 pull request。冒號不能省略：區塊中一行沒有冒號的
+`Refs #12` 不是 trailer，git 便完全讀不到該區塊的 trailer。merge check 仍只找 `<trailer>: <key>`；`Refs:` 不影響
+card 何時成為 `merged`。沒有 issue 的 card 只帶原本的 trailer。
+
+```text
+feat(api): retry failed webhooks
+
+Retry a failed delivery three times before giving up.
+
+Refs: #12
+Cardout: CO-3F9A1B2C-42
+```
+
 ## 自動 merge
 
 `agents.auto_merge: false`（預設值）時，agent 會讓通過的 pull request 保持開啟，交由人類審查並 merge。

@@ -363,6 +363,9 @@ func TestParseTrailers(t *testing.T) {
 		{"not a trailer block", "feat: x\n\nsee CardOut: CO-A-1 here\nCardOut: CO-A-2", nil},
 		{"trailer only in body", "feat: x\n\nCardOut: CO-A-1\n\nfinal paragraph", nil},
 		{"crlf", "feat: x\r\n\r\nCardOut: CO-A-1\r\n", []string{"CO-A-1"}},
+		{"issue reference beside", "feat: x\n\nbody\n\nRefs: #12\nCardOut: CO-A-1", []string{"CO-A-1"}},
+		{"issue in another repo", "feat: x\n\nCardOut: CO-A-1\nRefs: octo/other#12", []string{"CO-A-1"}},
+		{"issue reference without colon", "feat: x\n\nRefs #12\nCardOut: CO-A-1", nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

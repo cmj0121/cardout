@@ -70,7 +70,8 @@ reached `unavailable` (502), each with a plain-language `message` and no card fi
 so importing again files only the new ones.
 
 Every card carries `issue`: `{"number": 12, "url": "https://github.com/owner/repo/issues/12"}` for a card filed from
-an issue, `null` otherwise. MCP's `card_get` returns the same field.
+an issue, `null` otherwise. MCP's `card_get` and `card_wait` return the same field, and an agent working the card
+references the issue from its commits and pull request (see [repository rules](repo-rules.md#issue-references)).
 
 ## Repositories
 

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -507,6 +508,51 @@ func TestMCPCardWaitQueuedBy(t *testing.T) {
 	}
 	if got := wait("any"); !slices.Equal(got, []string{ka(1), ka(2), ka(3), ka(4)}) {
 		t.Fatalf("card_wait queued_by any = %v", got)
+	}
+}
+
+// TestMCPCardIssue checks that card_get and card_wait hand an agent the linked GitHub issue, which its commits
+// and pull request then reference, and null for a card with no issue.
+func TestMCPCardIssue(t *testing.T) {
+	fastWait(t)
+	st := openStore(t)
+	sess := mcpSession(t, mcpServerOn(t, st).URL)
+	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/a"})
+	ctx := context.Background()
+	human := store.Actor{Kind: "human", Name: "local"}
+	issue := store.Issue{Number: 12, URL: "https://github.com/octo/issues/issues/12"}
+	if _, err := st.ImportIssues(ctx, repoA, []store.NewIssue{{Issue: issue, Type: "task", Subject: "linked"}}, human); err != nil {
+		t.Fatal(err)
+	}
+	call[store.Card](t, sess, "card_file", map[string]any{"agent": "bot", "repo": repoA, "type": "task", "subject": "plain", "ac": []string{"ok"}})
+	for _, k := range []string{ka(1), ka(2)} {
+		if _, err := st.QueueCard(ctx, k, "", human); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	raw := func(key string) map[string]any {
+		t.Helper()
+		res := callTool(t, sess, "card_get", map[string]any{"key": key})
+		if res.IsError {
+			t.Fatalf("card_get %s: %s", key, resultText(res))
+		}
+		return res.StructuredContent.(map[string]any)
+	}
+	want := map[string]any{"number": float64(12), "url": issue.URL}
+	if got := raw(ka(1))["issue"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("card_get linked issue = %#v, want %#v", got, want)
+	}
+	if got, ok := raw(ka(2))["issue"]; !ok || got != nil {
+		t.Fatalf("card_get unlinked issue = %#v (present %v), want null", got, ok)
+	}
+
+	cards := call[cardListOut](t, sess, "card_wait", map[string]any{"repo": repoA, "timeout_seconds": 1}).Cards
+	if len(cards) != 2 || cards[0].Key != ka(1) || cards[1].Key != ka(2) {
+		t.Fatalf("card_wait = %+v, want %s,%s", cards, ka(1), ka(2))
+	}
+	if cards[0].Issue == nil || *cards[0].Issue != issue || cards[1].Issue != nil {
+		t.Fatalf("card_wait issues = %+v, %+v; want %+v, nil", cards[0].Issue, cards[1].Issue, issue)
 	}
 }
 

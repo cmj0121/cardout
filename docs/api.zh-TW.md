@@ -72,7 +72,8 @@ GitHub 拒絕或無法連線時回傳 `unavailable`（502），都附上白話�
 所以再匯入一次只會建立新的 issue。
 
 每張 card 都帶有 `issue`：從 issue 建立的 card 為 `{"number": 12, "url": "https://github.com/owner/repo/issues/12"}`，
-其他為 `null`。MCP 的 `card_get` 回傳同一個欄位。
+其他為 `null`。MCP 的 `card_get` 與 `card_wait` 回傳同一個欄位，實作該 card 的 agent 會在 commit 與 pull request
+中引用這個 issue（見[儲存庫規則](repo-rules.zh-TW.md#引用-issue)）。
 
 ## 儲存庫
 

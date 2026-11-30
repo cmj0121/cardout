@@ -125,6 +125,24 @@ The server reads the file strictly, at most 64 KiB: an unknown key or a value ou
 and the rules in force stay as they were. A repository with no `.cardout.yaml` uses the defaults. A new handle time
 applies at once, to cards already picked too.
 
+## Issue references
+
+A card imported from a GitHub issue (its `issue` is set) is referenced from both sides. Each of its commits also
+carries `Refs: #<number>` in the same trailer block, or `Refs: <owner>/<repo>#<number>` when the issue lives in
+another repository, and its pull request body names the card key and links the issue, so GitHub shows the commits
+and the pull request on the issue. The colon matters: a bare `Refs #12` line in the block is not a trailer, and git
+then reads no trailer from it at all. The merge check still looks only for `<trailer>: <key>`; `Refs:` does not
+change when a card is `merged`. A card without an issue keeps the trailer alone.
+
+```text
+feat(api): retry failed webhooks
+
+Retry a failed delivery three times before giving up.
+
+Refs: #12
+Cardout: CO-3F9A1B2C-42
+```
+
 ## Auto merge
 
 With `agents.auto_merge: false`, the default, the agent leaves a passed pull request open for a human to review

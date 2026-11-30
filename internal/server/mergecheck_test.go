@@ -177,6 +177,45 @@ func TestMergeCheckMergeCommitLanding(t *testing.T) {
 	}
 }
 
+// TestMergeCheckIssueLinkedCard checks that a card linked to a GitHub issue is merged by its key alone: the
+// commit's `Refs: #12` trailer is not the configured trailer, so the reader drops it and the check ignores it.
+func TestMergeCheckIssueLinkedCard(t *testing.T) {
+	e := newMCEnv(t, "")
+	e.rd.push(mcURL, e.commit(1))
+	base := sha(1)
+	human := store.Actor{Kind: "human", Name: "local"}
+	out, err := e.st.ImportIssues(e.ctx, repoA, []store.NewIssue{{
+		Issue: store.Issue{Number: 12, URL: mcURL + "/issues/12"}, Type: "task", Subject: "linked",
+	}}, human)
+	if err != nil || len(out.Imported) != 1 {
+		t.Fatalf("ImportIssues = %+v, %v", out, err)
+	}
+	key := out.Imported[0].Key
+	if _, err := e.st.UpdateCard(e.ctx, key, store.CardPatch{AC: &[]string{"done"}}, human); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.QueueCard(e.ctx, key, "", human); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.PickCard(e.ctx, key, worker); err != nil {
+		t.Fatal(err)
+	}
+	for _, to := range []string{"planning", "processing", "verifying"} {
+		if _, err := e.st.SetStatus(e.ctx, key, to, "to "+to, worker); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.st.SetVerifyBase(e.ctx, key, &base); err != nil {
+		t.Fatal(err)
+	}
+	e.pass(t, key)
+	e.rd.push(mcURL, e.commit(2, key))
+	e.check(t)
+	if c := e.card(t, key); c.Status != "merged" || c.Issue == nil || c.Issue.Number != 12 {
+		t.Fatalf("card = %s %+v, want merged and still linked to #12", c.Status, c.Issue)
+	}
+}
+
 func TestMergeCheckNullBaseScansWindow(t *testing.T) {
 	e := newMCEnv(t, "")
 	key := e.passed(t, nil)

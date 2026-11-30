@@ -148,6 +148,10 @@ See [Skill version](#skill-version).
 
 `parent` keeps only the direct children of that card key.
 
+Every card these tools return carries `issue`: `{number, url}` for a card linked to a GitHub issue, `null`
+otherwise. An agent working such a card adds `Refs: #<number>` beside the trailer in each commit and names the
+issue in its pull request; see [Repository rules](repo-rules.md#issue-references).
+
 `card_wait` returns `{cards}`: every unpicked task and bug in `queued`, `planning`, `processing` or `verifying` whose
 key is not in `exclude`, in rank order, at once when there are any, else as soon as one appears. It waits up to
 `timeout_seconds` (1..120, 60 by default); `exclude` holds at most 500 keys. A coordinator that has nothing left to
