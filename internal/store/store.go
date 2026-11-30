@@ -111,8 +111,30 @@ type Card struct {
 
 // Issue is the GitHub issue a card is linked to.
 type Issue struct {
-	Number int    `json:"number"`
-	URL    string `json:"url"`
+	Number int        `json:"number"`
+	URL    string     `json:"url"`
+	Sync   *SyncState `json:"sync,omitempty"` // the last sync attempt's failure; absent while the sync is healthy
+}
+
+// SyncState is a failing sync of a card to its GitHub issue.
+type SyncState struct {
+	Error    string `json:"error"`    // why the last attempt failed; never a token
+	Attempts int    `json:"attempts"` // failed attempts in a row
+	NextAt   string `json:"nextAt"`   // when the next attempt is due
+}
+
+// IssueSync is one card's pending sync to its linked GitHub issue: the events after its sync cursor.
+type IssueSync struct {
+	Key, Repo string
+	Issue     Issue
+	Attempts  int         // failed attempts in a row so far
+	Events    []SyncEvent // in order; never empty
+}
+
+// SyncEvent is an activity event with its position in the activity log.
+type SyncEvent struct {
+	Seq int64
+	Event
 }
 
 // NewIssue is one GitHub issue to import as an initial card.
@@ -322,6 +344,15 @@ type Store interface {
 	// MergeCheck is MergeReport for the server's scan: a landed card merges only while it is a passed
 	// verifying card whose verify base is still the Base it was scanned from; otherwise it is skipped.
 	MergeCheck(ctx context.Context, repo string, scan MergeScan, by Actor) (MergeResult, error)
+	// IssueSyncDue returns, oldest first and at most limit, the cards linked to a GitHub issue
+	// that have events past their sync cursor and whose next attempt is due.
+	IssueSyncDue(ctx context.Context, limit int) ([]IssueSync, error)
+	// IssueSynced moves key's sync cursor forward to seq (never back) and clears a recorded
+	// failure; cleared reports whether there was one.
+	IssueSynced(ctx context.Context, key string, seq int64) (cleared bool, err error)
+	// IssueSyncFailed records a failed sync of key with msg, counts the attempt and makes the
+	// next one due at next.
+	IssueSyncFailed(ctx context.Context, key, msg string, next time.Time) error
 	// SignIn upserts the account with its new token and opens a session for ttl; it returns the cookie value.
 	SignIn(ctx context.Context, a GitHubAccount, ttl time.Duration) (string, error)
 	// IssueSession opens a session for ttl on the signed-in account login, admitted under ownerEmail, without

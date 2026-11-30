@@ -35,7 +35,8 @@ const (
 	pragmas    = "_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate"
 	timeLayout = "2006-01-02T15:04:05.000Z"
 	cardCols   = "key, repo, id, type, status, subject, summary, ac, parent, rank, pick_at, pick_agent, branch, pr, created_at, updated_at, " +
-		"lease_at, passed_at, verify_failures, merge_checks, merge_due_at, verify_base, agent, model, issue_number, issue_url"
+		"lease_at, passed_at, verify_failures, merge_checks, merge_due_at, verify_base, agent, model, issue_number, issue_url, " +
+		"issue_sync_error, issue_sync_attempts, issue_sync_at"
 )
 
 var hashPattern = regexp.MustCompile(`^[0-9A-F]{8}$`)
@@ -2342,14 +2343,19 @@ func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...an
 		var ac string
 		var pickAt, pickAgent, leaseAt, issueURL sql.NullString
 		var issueNumber sql.NullInt64
+		var syncError, syncAt sql.NullString
+		var syncAttempts int
 		if err := rows.Scan(&c.Key, &c.Repo, &c.ID, &c.Type, &c.Status, &c.Subject, &c.Summary, &ac,
 			&c.Parent, &c.Rank, &pickAt, &pickAgent, &c.Branch, &c.PR, &c.CreatedAt, &c.UpdatedAt,
 			&leaseAt, &c.PassedAt, &c.VerifyFailures, &c.MergeChecks, &c.MergeDueAt, &c.VerifyBase, &c.Agent, &c.Model,
-			&issueNumber, &issueURL); err != nil {
+			&issueNumber, &issueURL, &syncError, &syncAttempts, &syncAt); err != nil {
 			return nil, err
 		}
 		if issueNumber.Valid {
 			c.Issue = &Issue{Number: int(issueNumber.Int64), URL: issueURL.String}
+			if syncError.Valid {
+				c.Issue.Sync = &SyncState{Error: syncError.String, Attempts: syncAttempts, NextAt: syncAt.String}
+			}
 		}
 		if err := json.Unmarshal([]byte(ac), &c.AC); err != nil {
 			return nil, fmt.Errorf("card %s ac: %w", c.Key, err)

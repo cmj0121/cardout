@@ -465,7 +465,13 @@ func (s *SQL) insertImportedCard(ctx context.Context, tx *sql.Tx, hash string, c
 			return err
 		}
 	}
-	return nil
+	if c.Issue == nil {
+		return nil
+	}
+	// An imported card's history is not new: its issue sync starts after its last event.
+	_, err = tx.ExecContext(ctx, s.q(
+		"UPDATE cards SET issue_sync_seq = COALESCE((SELECT MAX(seq) FROM activity WHERE card = ?), 0) WHERE key = ?"), c.Key, c.Key)
+	return err
 }
 
 func validateBoard(b BoardFile) error {

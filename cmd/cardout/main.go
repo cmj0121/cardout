@@ -132,8 +132,9 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) error {
 		return errors.New("GitHub sign-in on an https:// --public-url needs --trusted-proxy (or " + trustedProxyEnv +
 			"): cardout serves no TLS, so the TLS proxy in front must be trusted for Secure cookies and the sign-in origin")
 	}
+	opts = append(opts, server.WithGitHubAPI(gitsrc.NewGitHubAPI(nil, "", logger)))
 	if auth != nil {
-		opts = append(opts, server.WithAuth(*auth), server.WithGitHubAPI(gitsrc.NewGitHubAPI(nil, "", logger)))
+		opts = append(opts, server.WithAuth(*auth))
 		logger.Info().Str("callback", auth.CallbackURL).Msg("GitHub sign-in enabled")
 	}
 	if svc != nil {
