@@ -14,13 +14,9 @@ import {
   subbar,
   typeMark,
 } from "./board.js";
+import { formatDate, getLocale, t } from "../i18n.js";
 
-const EMPTY = {
-  blocked: "Nothing needs a human right now.",
-  closed: "No closed cards yet.",
-};
-
-export const NO_REASON = "No block reason recorded";
+export const noReason = () => t("status.noReason");
 
 // The latest move into blocked: why and when, or null when there is none.
 export function blockReason(card) {
@@ -41,15 +37,15 @@ const UNITS = [
 
 export function relativeTime(at, now = new Date()) {
   const seconds = (new Date(at) - now) / 1000;
-  const fmt = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+  const fmt = new Intl.RelativeTimeFormat(getLocale(), { numeric: "auto" });
   for (const [unit, size] of UNITS)
     if (Math.abs(seconds) >= size)
       return fmt.format(Math.round(seconds / size), unit);
-  return "just now";
+  return t("time.justNow");
 }
 
 export function absoluteTime(at) {
-  return new Date(at).toLocaleString("en", {
+  return formatDate(at, {
     month: "short",
     day: "numeric",
     hour: "2-digit",
@@ -78,7 +74,7 @@ export function blockedRow(card) {
       h(
         "time",
         { class: "blocked-when", datetime: at, title: absoluteTime(at) },
-        `Blocked ${relativeTime(at)}`,
+        t("status.blockedAt", { when: relativeTime(at) }),
       ),
     ),
     h(
@@ -88,14 +84,14 @@ export function blockedRow(card) {
     ),
     reason?.text
       ? h("blockquote", { class: "block-reason" }, reason.text)
-      : h("p", { class: "block-reason block-reason-none" }, NO_REASON),
+      : h("p", { class: "block-reason block-reason-none" }, noReason()),
     h(
       "p",
       { class: "blocked-actions" },
       iconAction("a", {
         name: "unblock",
-        label: `Unblock ${card.key}`,
-        tip: "Unblock…",
+        label: t("card.unblockTitle", { key: card.key }),
+        tip: t("menu.unblock"),
         className: "unblock-button",
         href: unblockHash(card),
         draggable: "false",
@@ -114,7 +110,7 @@ export function dropRail() {
     h(
       "span",
       { class: "drop-rail-label", dataset: { dragKeep: "" } },
-      "Move to",
+      t("card.moveToField"),
     ),
     ["initial", "queued"].map((s) =>
       h(
@@ -145,11 +141,11 @@ export function render(root, { api, route, go, toast }) {
   };
 
   async function draw() {
-    const t = ++turn;
-    const live = () => t === turn;
+    const mine = ++turn;
+    const live = () => mine === turn;
     const loaded = await loadOrShow(
       root,
-      { toast, live, label: "Loading cards…" },
+      { toast, live, label: t("status.loading") },
       async () => {
         const repos = await api.listRepos();
         if (repos.length === 0) return { repos };
@@ -181,7 +177,7 @@ export function render(root, { api, route, go, toast }) {
         h("h1", { class: "page-title" }, LABELS[status]),
         cards.length > 0
           ? h("ol", { class: "stack status-list" }, cards.map(row))
-          : h("p", { class: "empty" }, EMPTY[status]),
+          : h("p", { class: "empty" }, t(`status.empty.${status}`)),
       ),
     );
     if (!blocked) return;

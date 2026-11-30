@@ -455,6 +455,25 @@ h1 {
   color: var(--muted);
 }
 
+.menu-language {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.35rem 0.75rem;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.menu-language select {
+  font: inherit;
+  padding: 0.2rem 0.4rem;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  color: var(--ink);
+}
+
 .menu-version {
   margin: 0.25rem 0 0;
   padding: 0.5rem 0.75rem 0.35rem;
@@ -2416,6 +2435,10 @@ a.button {
 
 .field textarea {
   resize: vertical;
+}
+
+.language-field {
+  max-width: 16rem;
 }
 
 .place {

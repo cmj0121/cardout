@@ -4,13 +4,13 @@
 import { clear, h, iconAction } from "../dom.js";
 import { repoForm } from "./repo-form.js";
 import { repoPicker } from "./repo-picker.js";
+import { labelTable, t } from "../i18n.js";
 
 export const TABS = ["github", "manual"];
 
-const TAB_LABEL = { github: "From GitHub", manual: "Manual" };
+const TAB_LABEL = labelTable("addRepo.tab", TABS);
 
-export const GITHUB_OFF_HINT =
-  "Importing from GitHub needs GitHub sign-in on this server; register by URL under Manual.";
+export const githubOffHint = () => t("addRepo.githubOff");
 
 // The tab a dialog opens on: the one asked for if it can be used, else GitHub
 // when sign-in is on, else Manual.
@@ -93,7 +93,7 @@ export function addRepoView({
     {
       role: "tablist",
       class: "add-repo-tabs",
-      "aria-label": "How to add a repository",
+      "aria-label": t("addRepo.how"),
       onKeydown: (e) => {
         const order = TABS.filter(usable);
         const at = order.indexOf(current);
@@ -115,13 +115,17 @@ export function addRepoView({
   const el = h(
     "div",
     { class: "add-repo", "aria-labelledby": "add-repo-title" },
-    h("h2", { class: "dialog-title", id: "add-repo-title" }, "Add repository"),
+    h(
+      "h2",
+      { class: "dialog-title", id: "add-repo-title" },
+      t("addRepo.title"),
+    ),
     list,
     !github &&
       h(
         "p",
         { class: "field-hint add-repo-off", id: "add-repo-off" },
-        GITHUB_OFF_HINT,
+        githubOffHint(),
       ),
     TABS.map((n) => panels[n]),
   );
@@ -164,7 +168,7 @@ export function openAddRepo(ctx) {
 export const addRepoButton = (ctx) =>
   iconAction("button", {
     name: "add",
-    label: "Add repository",
+    label: t("addRepo.title"),
     className: "icon-button-primary add-repo-open",
     onClick: () => openAddRepo(ctx),
   });

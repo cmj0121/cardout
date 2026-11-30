@@ -21,12 +21,14 @@ import {
   sourceForm,
   tokenForm,
 } from "./repo-form.js";
+import { languageField } from "./language.js";
+import { t, tn } from "../i18n.js";
 
 export const SETUP_STATUSES = [...BOARD_STATUSES, ...SIDE_STATUSES];
 
-export const cardsText = (n) => `${n} card${n === 1 ? "" : "s"}`;
+export const cardsText = (n) => tn("setup.cards", n);
 
-export const exportedText = (n) => `Exported ${cardsText(n)}`;
+export const exportedText = (n) => tn("setup.exported", n);
 
 // [] means every type, as on the board.
 export function exportCards(cards, type) {
@@ -43,13 +45,13 @@ export function statusRows(counts) {
 export function installLines(origin) {
   return [
     {
-      label: "Prompt for your agent",
-      what: "install prompt",
+      label: t("setup.install.prompt"),
+      what: t("setup.install.promptWhat"),
       text: `Read ${origin}/skill/ and install CardOut.`,
     },
     {
-      label: "MCP server only",
-      what: "MCP command",
+      label: t("setup.install.mcp"),
+      what: t("setup.install.mcpWhat"),
       text: `claude mcp add --transport http cardout ${origin}/mcp`,
     },
   ];
@@ -71,12 +73,8 @@ export async function copyText(
 export function installSection(origin, onCopy) {
   return section(
     "setup-install",
-    "Install for agents",
-    h(
-      "p",
-      { class: "setup-text" },
-      "Paste the prompt into your coding agent. It reads the index and installs the skill itself, MCP server included.",
-    ),
+    t("setup.install.title"),
+    h("p", { class: "setup-text" }, t("setup.install.text")),
     h(
       "ul",
       { class: "install-lines" },
@@ -103,7 +101,7 @@ export function installSection(origin, onCopy) {
 const copyAction = (id, onClick) =>
   iconAction("button", {
     name: "copy",
-    label: "Copy",
+    label: t("setup.copy"),
     className: "install-copy",
     "aria-describedby": id,
     onClick,
@@ -113,8 +111,8 @@ export const SEO_SNIPPET = "seo:\n  visibility: public";
 
 // rules is the parsed /rules body, or null when the server does not know the repo.
 export function visibilityText(rules) {
-  if (!rules) return "Private (not registered on this server)";
-  return rules.visibility === "public" ? "Public" : "Private";
+  if (!rules) return t("setup.private.unknown");
+  return rules.visibility === "public" ? t("setup.public") : t("setup.private");
 }
 
 export function seoLinks(origin, hash, visibility) {
@@ -124,25 +122,25 @@ export function seoLinks(origin, hash, visibility) {
     { label: "sitemap.txt", href: `${origin}/sitemap.txt` },
   ];
   if (visibility === "public")
-    links.push({ label: "Public repo page", href: `${origin}/r/${hash}` });
+    links.push({ label: t("setup.seo.page"), href: `${origin}/r/${hash}` });
   return links;
 }
 
 export function seoSection(origin, hash, rules, onCopy) {
-  const line = { text: SEO_SNIPPET, what: "YAML snippet" };
+  const line = { text: SEO_SNIPPET, what: t("setup.seo.what") };
   const id = "seo-snippet";
   const code = h("code", { class: "install-text seo-snippet", id }, line.text);
   return section(
     "setup-seo",
-    "Search engines",
+    t("setup.seo.title"),
     h(
       "dl",
       { class: "fields setup-fields" },
-      field("Visibility", visibilityText(rules)),
+      field(t("setup.seo.visibility"), visibilityText(rules)),
     ),
     h(
       "ul",
-      { class: "seo-links", "aria-label": "Search engine files" },
+      { class: "seo-links", "aria-label": t("setup.seo.files") },
       seoLinks(origin, hash, rules?.visibility).map((link) =>
         h(
           "li",
@@ -155,11 +153,7 @@ export function seoSection(origin, hash, rules, onCopy) {
         ),
       ),
     ),
-    h(
-      "p",
-      { class: "setup-text" },
-      "To make this repo public, add to .cardout.yaml and land it on the default branch; the agent syncs it on its next run.",
-    ),
+    h("p", { class: "setup-text" }, t("setup.seo.text")),
     h(
       "div",
       { class: "install-row" },
@@ -169,84 +163,88 @@ export function seoSection(origin, hash, rules, onCopy) {
   );
 }
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-
 export function minutesText(n) {
-  if (n < 60) return plural(n, "minute");
+  if (n < 60) return tn("time.minutes", n);
   const hours = Math.floor(n / 60);
   const rest = n % 60;
   return rest
-    ? `${plural(hours, "hour")} ${plural(rest, "minute")}`
-    : plural(hours, "hour");
+    ? t("time.hoursMinutes", {
+        hours: tn("time.hours", hours),
+        minutes: tn("time.minutes", rest),
+      })
+    : tn("time.hours", hours);
 }
 
 // The rules as the board reads them, in .cardout.yaml order; verify stays a list.
 export function rulesRows(rules, hash) {
   return [
     {
-      label: "Default branch",
+      label: t("rules.defaultBranch"),
       key: "git.default_branch",
       value: h("code", {}, rules.defaultBranch),
     },
     {
-      label: "Commit trailer",
+      label: t("rules.trailer"),
       key: "git.trailer",
       value: h("code", {}, `${rules.trailer}: CO-${hash}-42`),
     },
-    { label: "Verify commands", key: "verify", value: rules.verify },
+    { label: t("rules.verify"), key: "verify", value: rules.verify },
     {
-      label: "Failed verifications before blocked",
+      label: t("rules.maxRetries"),
       key: "blocked.max_retries",
       value: String(rules.maxRetries),
     },
     {
-      label: "Card without acceptance criteria",
+      label: t("rules.missingAc"),
       key: "blocked.on_missing_ac",
-      value: rules.onMissingAc ? "Blocked when picked" : "Worked as is",
+      value: rules.onMissingAc
+        ? t("rules.missingAc.block")
+        : t("rules.missingAc.work"),
     },
     {
-      label: "Handle time",
+      label: t("rules.handleTime"),
       key: "handle_time",
       value: minutesText(rules.handleTimeMinutes),
     },
     {
-      label: "Parallel agents",
+      label: t("rules.parallel"),
       key: "agents.parallel",
       value: String(rules.parallel),
     },
     {
-      label: "Card language",
+      label: t("rules.language"),
       key: "agents.language",
       value: rules.language
         ? h("code", { lang: rules.language }, rules.language)
-        : h("span", { class: "rules-none" }, "Not set, each agent's own"),
+        : h("span", { class: "rules-none" }, t("rules.language.none")),
     },
     {
-      label: "Required skills",
+      label: t("rules.skills"),
       key: "agents.skills",
       value: skillList(rules.skills),
     },
     {
-      label: "Merge check interval",
+      label: t("rules.mergeInterval"),
       key: "merge_check.interval",
       value: minutesText(rules.mergeIntervalMinutes),
     },
     {
-      label: "Merge checks before blocked",
+      label: t("rules.mergeLimit"),
       key: "merge_check.limit",
       value: String(rules.mergeLimit),
     },
     {
-      label: "Search visibility",
+      label: t("rules.visibility"),
       key: "seo.visibility",
-      value: rules.visibility === "public" ? "Public" : "Private",
+      value:
+        rules.visibility === "public" ? t("setup.public") : t("setup.private"),
     },
   ];
 }
 
 function verifyList(commands) {
   if (commands.length === 0)
-    return h("span", { class: "rules-none" }, "None, acceptance criteria only");
+    return h("span", { class: "rules-none" }, t("rules.verify.none"));
   return h(
     "ol",
     { class: "rules-verify" },
@@ -257,7 +255,7 @@ function verifyList(commands) {
 // The skills every agent invokes, in order, to work a card.
 function skillList(skills) {
   if (!skills || skills.length === 0)
-    return h("span", { class: "rules-none" }, "None, each agent's own");
+    return h("span", { class: "rules-none" }, t("rules.skills.none"));
   return h(
     "ol",
     { class: "rules-verify rules-skills" },
@@ -268,22 +266,22 @@ function skillList(skills) {
 const YAML = () => h("code", {}, ".cardout.yaml");
 
 const lastRead = (repo) =>
-  repo.lastReadAt ? ["Last read ", when(repo.lastReadAt)] : "Not read yet";
+  repo.lastReadAt
+    ? [t("setup.lastRead"), when(repo.lastReadAt)]
+    : t("repo.read.pending");
 
 // repo and onRefresh are given for a repo the server can read itself (it has a URL).
 export function rulesSection(rules, hash, { repo, onRefresh } = {}) {
   const remote = Boolean(repo?.url);
   return section(
     "setup-rules",
-    "Rules",
+    t("rules.title"),
     h(
       "p",
       { class: "setup-text" },
-      "Rules come from ",
+      t("rules.from"),
       YAML(),
-      remote
-        ? " on the default branch. The server reads it on register, on each merge check, and when you refresh."
-        : " on the default branch; the agent syncs them on each run.",
+      remote ? t("rules.from.remote") : t("rules.from.agent"),
     ),
     remote &&
       h(
@@ -291,7 +289,7 @@ export function rulesSection(rules, hash, { repo, onRefresh } = {}) {
         { class: "setup-actions rules-refresh" },
         iconAction("button", {
           name: "retry",
-          label: "Refresh rules",
+          label: t("rules.refresh"),
           onClick: (e) => onRefresh(e.currentTarget),
         }),
         h("span", { class: "setup-hint" }, lastRead(repo)),
@@ -314,29 +312,21 @@ export function rulesSection(rules, hash, { repo, onRefresh } = {}) {
             ),
           ),
         )
-      : h(
-          "p",
-          { class: "setup-text" },
-          "This server has no rules for the repository.",
-        ),
-    h(
-      "p",
-      { class: "setup-note" },
-      "To change a rule, edit .cardout.yaml and land it on the default branch. Editing rules here comes later.",
-    ),
+      : h("p", { class: "setup-text" }, t("rules.none")),
+    h("p", { class: "setup-note" }, t("rules.change")),
   );
 }
 
 export function registerSection({ api, toast, go, session }) {
   return section(
     "setup-register",
-    "Register a repository",
+    t("setup.register.title"),
     h(
       "p",
       { class: "setup-text" },
       session?.authEnabled
-        ? "Import several of yours from GitHub at once, or add one by its git URL. A repository added by URL opens its setup."
-        : "Add another repository to this server by its git URL. Its setup opens once it is registered.",
+        ? t("setup.register.github")
+        : t("setup.register.local"),
     ),
     addRepoButton({
       api,
@@ -353,13 +343,13 @@ export function sourceSection(repo, { api, toast, forms, signIn = false }) {
   if (repo.readStatus === "no_url")
     return section(
       "setup-source",
-      "Add repository URL",
+      t("setup.source.addTitle"),
       h(
         "p",
         { class: "setup-text" },
-        "This repository was registered without its git URL, so the server cannot read its ",
+        t("setup.source.noUrl.before"),
         YAML(),
-        " or check merges itself. Add the URL it is hosted at.",
+        t("setup.source.noUrl.after"),
       ),
       forms.source,
     );
@@ -367,22 +357,24 @@ export function sourceSection(repo, { api, toast, forms, signIn = false }) {
   const github = href !== null && new URL(href).hostname === "github.com";
   return section(
     "setup-source",
-    "Source",
+    t("setup.source.title"),
     h(
       "dl",
       { class: "fields setup-fields" },
       field(
-        "URL",
+        t("setup.source.url"),
         href
           ? h("a", { href, target: "_blank", rel: "noopener" }, repo.url)
           : h("code", {}, repo.url),
       ),
       field(
-        "Default branch",
-        repo.defaultBranch ? h("code", {}, repo.defaultBranch) : "Not read yet",
+        t("rules.defaultBranch"),
+        repo.defaultBranch
+          ? h("code", {}, repo.defaultBranch)
+          : t("repo.read.pending"),
       ),
       field(
-        "Read status",
+        t("setup.source.readStatus"),
         h(
           "span",
           { class: "read-line" },
@@ -392,7 +384,7 @@ export function sourceSection(repo, { api, toast, forms, signIn = false }) {
       ),
       github &&
         field(
-          "Access token",
+          t("repo.token"),
           tokenLine(repo, { api, toast, form: forms.token }),
         ),
     ),
@@ -401,7 +393,7 @@ export function sourceSection(repo, { api, toast, forms, signIn = false }) {
         "p",
         { class: "read-error", role: "status" },
         readError(repo),
-        ". Rules and merge checks stay on the last good read until it can.",
+        t("setup.source.readError"),
       ),
     authNotice(repo, {
       next: settingsHash(repo.hash),
@@ -412,14 +404,13 @@ export function sourceSection(repo, { api, toast, forms, signIn = false }) {
   );
 }
 
-const issuesText = (n) => `${n} issue${n === 1 ? "" : "s"}`;
-
 // What an issue import did, as one line.
 export function importedIssuesText({ imported, skipped }) {
-  const skip = skipped > 0 ? `${issuesText(skipped)} already on a card` : "";
+  const skip = skipped > 0 ? tn("issues.skip", skipped) : "";
   if (imported.length === 0)
-    return skip ? `Nothing new: ${skip}` : "No open issues to import";
-  return `Imported ${issuesText(imported.length)}${skip ? `; skipped ${skip}` : ""}`;
+    return skip ? t("issues.nothingNew", { skip }) : t("issues.none");
+  const done = tn("issues.imported", imported.length);
+  return skip ? t("issues.importedSkipped", { done, skip }) : done;
 }
 
 // Files the repo's open GitHub issues as cards, for a signed-in person only.
@@ -435,7 +426,7 @@ export function issuesSection(
   const action = session.user
     ? iconAction("button", {
         name: "tray",
-        label: "Import issues",
+        label: t("issues.import"),
         className: "icon-button-primary",
         onClick: async () => {
           setBusy(action, true);
@@ -453,27 +444,21 @@ export function issuesSection(
       })
     : iconAction("a", {
         name: "signin",
-        label: "Sign in to import",
+        label: t("issues.signIn"),
         className: "icon-button-primary",
         href: signInURL(settingsHash(repo.hash)),
       });
   return section(
     "setup-issues",
-    "Import GitHub issues",
-    h(
-      "p",
-      { class: "setup-text" },
-      `File every open issue of ${repo.name} as an initial card linked to its issue: the title becomes the subject, the body the summary, and a bug label makes it a bug. Pull requests stay out, and an issue already on a card is skipped. Add acceptance criteria before you queue them.`,
-    ),
+    t("issues.title"),
+    h("p", { class: "setup-text" }, t("issues.text", { name: repo.name })),
     h("div", { class: "setup-actions" }, action, status),
   );
 }
 
 // The last read error as a sentence without its final period.
 export const readError = (repo) =>
-  sentence(
-    repo.lastReadError ?? "the server could not read the repository",
-  ).replace(/\.$/, "");
+  sentence(repo.lastReadError ?? t("setup.readError")).replace(/\.$/, "");
 
 const smallAction = (name, label, onClick, className = "") =>
   iconAction("button", { name, label, onClick, className });
@@ -488,27 +473,28 @@ function tokenLine(repo, { api, toast, form }) {
   };
   // Returns the Remove button, where focus goes back after "Keep it".
   const idle = () => {
-    const remove = repo.hasToken && smallAction("trash", "Remove", ask);
+    const remove =
+      repo.hasToken && smallAction("trash", t("token.remove"), ask);
     show(
-      h("span", {}, repo.hasToken ? "Set" : "Not set"),
+      h("span", {}, repo.hasToken ? t("token.set") : t("token.notSet")),
       repo.hasToken
-        ? smallAction("edit", "Replace", open)
-        : smallAction("lock", "Add token", open),
+        ? smallAction("edit", t("token.replace"), open)
+        : smallAction("lock", t("token.add"), open),
       remove,
     );
     return remove;
   };
   function ask() {
-    const keep = smallAction("close", "Keep it", () => idle().focus());
+    const keep = smallAction("close", t("token.keep"), () => idle().focus());
     const remove = smallAction(
       "trash",
-      "Remove token",
+      t("token.removeConfirm"),
       async () => {
         setBusy(remove, true);
         keep.disabled = true;
         try {
           await api.updateRepo(repo.hash, { token: null });
-          toast("Removed the access token");
+          toast(t("token.removed"));
         } catch (err) {
           toast(sentence(err.message), "error");
           idle();
@@ -516,19 +502,21 @@ function tokenLine(repo, { api, toast, form }) {
       },
       "icon-button-danger",
     );
-    show(
-      h(
-        "span",
-        { class: "token-confirm" },
-        "Remove the token? A private repository becomes unreadable.",
-      ),
-      remove,
-      keep,
-    );
+    show(h("span", { class: "token-confirm" }, t("token.ask")), remove, keep);
     keep.focus();
   }
   idle();
   return line;
+}
+
+// The UI language, kept in this browser: a switch redraws at once.
+export function languageSection() {
+  return section(
+    "setup-language",
+    t("lang.title"),
+    h("p", { class: "setup-text" }, t("lang.text")),
+    languageField("setup-language-select"),
+  );
 }
 
 function section(id, title, ...body) {
@@ -564,13 +552,16 @@ function details(repo, rows) {
   const total = rows.reduce((n, r) => n + r.count, 0);
   return section(
     "setup-repo",
-    "Repository",
+    t("field.repo"),
     h(
       "dl",
       { class: "fields setup-fields" },
-      field("Name", repo.name),
-      field("Key prefix", h("code", {}, `CO-${repo.hash}`)),
-      field("Next card", h("code", {}, `CO-${repo.hash}-${repo.nextId}`)),
+      field(t("repo.name"), repo.name),
+      field(t("setup.keyPrefix"), h("code", {}, `CO-${repo.hash}`)),
+      field(
+        t("setup.nextCard"),
+        h("code", {}, `CO-${repo.hash}-${repo.nextId}`),
+      ),
     ),
     h(
       "div",
@@ -579,7 +570,7 @@ function details(repo, rows) {
       strip(rows, total),
       h(
         "ul",
-        { class: "status-counts", "aria-label": "Cards per status" },
+        { class: "status-counts", "aria-label": t("setup.perStatus") },
         rows.map((r) =>
           h(
             "li",
@@ -591,11 +582,7 @@ function details(repo, rows) {
         ),
       ),
     ),
-    h(
-      "p",
-      { class: "setup-note" },
-      "Editing repo settings comes with service mode.",
-    ),
+    h("p", { class: "setup-note" }, t("setup.editLater")),
   );
 }
 
@@ -628,25 +615,25 @@ export function render(
 
   async function refresh(hash, button) {
     setBusy(button, true);
-    button.textContent = "Refreshing";
+    button.textContent = t("rules.refreshing");
     try {
       const repo = await api.refreshRepo(hash);
       if (repo.readStatus === "unreadable") toast(readError(repo), "error");
-      else toast("Refreshed rules");
+      else toast(t("rules.refreshed"));
     } catch (err) {
       toast(sentence(err.message), "error");
     } finally {
       setBusy(button, false);
-      button.textContent = "Refresh rules";
+      button.textContent = t("rules.refresh");
     }
   }
 
   async function draw() {
-    const t = ++turn;
-    const live = () => t === turn;
+    const mine = ++turn;
+    const live = () => mine === turn;
     const loaded = await loadOrShow(
       root,
-      { toast, live, label: "Loading repo setup…" },
+      { toast, live, label: t("setup.loading") },
       async () => {
         const repos = await api.listRepos();
         if (repos.length === 0) return { repos };
@@ -673,13 +660,11 @@ export function render(
 
     async function copy(line, code) {
       if (await copyText(line.text)) {
-        toast(`Copied ${line.what}`);
+        toast(t("setup.copied", { what: line.what }));
         return;
       }
       getSelection().selectAllChildren(code);
-      toast(
-        "Copy blocked by the browser. The line is selected; copy it with your keyboard.",
-      );
+      toast(t("setup.copyBlocked"));
     }
 
     clear(root);
@@ -687,7 +672,8 @@ export function render(
       h(
         "main",
         { class: "page setup-page" },
-        h("h1", { class: "page-title" }, "Repo setup"),
+        h("h1", { class: "page-title" }, t("nav.settings")),
+        languageSection(),
         details(repo, statusRows(counts)),
         sourceSection(repo, {
           api,
@@ -708,17 +694,17 @@ export function render(
         }),
         section(
           "setup-export",
-          "Export cards",
+          t("export.title"),
           h(
             "p",
             { class: "setup-text" },
-            `Download the cards of ${repo.name} as a CSV file, in board order, closed and blocked cards included.`,
+            t("export.text", { name: repo.name }),
           ),
           h(
             "div",
             { class: "setup-types" },
             chips(
-              "Types to export",
+              t("export.types"),
               TYPES,
               type,
               (v) => {
@@ -733,7 +719,7 @@ export function render(
             { class: "setup-actions" },
             iconAction("button", {
               name: "download",
-              label: "Export CSV",
+              label: t("export.csv"),
               className: "icon-button-primary",
               onClick: () => {
                 downloadCSV(csvFilename(repo.name), toCSV(picked));
@@ -743,7 +729,7 @@ export function render(
             h(
               "span",
               { class: "setup-hint" },
-              `${cardsText(picked.length)} selected`,
+              t("export.selected", { cards: cardsText(picked.length) }),
             ),
           ),
         ),
@@ -753,9 +739,9 @@ export function render(
         h(
           "p",
           { class: "setup-note setup-demo" },
-          "Demo data comes from ",
+          t("setup.demo.before"),
           h("code", {}, "cardout serve --demo"),
-          ".",
+          t("setup.demo.after"),
         ),
       ),
     );

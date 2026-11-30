@@ -27,6 +27,8 @@ the author dreams of and needs, nothing more: DDD, Dream-Driven Development.
 - **Humans stay in charge**: agents work only the cards a human queued, and a `blocked` card always waits for one.
 - **Git decides `merged`**: a card is merged when a commit carrying its key lands on the default branch.
 - **Rules live with the code** in `.cardout.yaml`, read from the default branch.
+- **English and 繁體中文**: the board follows the browser's language, and a switch in the account menu or Repo
+  setup changes it at once ([adding a language](docs/board.md#adding-a-language)).
 - **One Go binary**, SQLite by default or PostgreSQL, local by default or [service mode](docs/modes.md#service-mode)
   for its owner from anywhere.
 

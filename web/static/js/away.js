@@ -1,3 +1,4 @@
+import { listText, t, tn } from "./i18n.js";
 // What changed on the board while its tab was hidden, and the opt-in browser
 // Notification for changes that arrive then. The board keeps its last draw
 // while hidden, so on return the cards glide from where the user left them.
@@ -19,22 +20,15 @@ export function awaySummary(before, after) {
   return { moved, added, removed };
 }
 
-const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-
 // "3 cards moved and 1 new card while you were away", or "" when nothing did.
 export function awayText({ moved, added, removed }) {
   const parts = [
-    moved.length && count(moved.length, "card moved", "cards moved"),
-    added.length && count(added.length, "new card", "new cards"),
-    removed.length &&
-      count(removed.length, "card left the board", "cards left the board"),
+    moved.length && tn("away.moved", moved.length),
+    added.length && tn("away.added", added.length),
+    removed.length && tn("away.removed", removed.length),
   ].filter(Boolean);
   if (parts.length === 0) return "";
-  const list =
-    parts.length === 1
-      ? parts[0]
-      : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
-  return `${list} while you were away`;
+  return t("away.text", { list: listText(parts) });
 }
 
 // Remembers the cards on screen when the tab hides; the first seen() once it
@@ -145,7 +139,7 @@ export function backgroundNotifier({
     sent = true;
     try {
       new win.Notification("CardOut", {
-        body: "The board changed while this tab was hidden",
+        body: t("away.notification"),
         tag: "cardout-away",
       });
     } catch {

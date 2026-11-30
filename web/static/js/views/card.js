@@ -27,9 +27,9 @@ import {
 } from "./board.js";
 import { TYPES } from "../model.js";
 import {
-  AC_HINT,
-  AGENT_HINT,
-  MODEL_HINT,
+  acHint,
+  agentHint,
+  modelHint,
   checkAssign,
   field,
   openCreate,
@@ -39,20 +39,23 @@ import {
   sentence,
   trackDirty,
 } from "./create.js";
+import { formatDate, getLocale, t, tn } from "../i18n.js";
 
-const VERBS = {
-  created: "created the card",
-  comment: "commented",
-  pick: "picked the card",
-  reorder: "reordered the card",
-  close: "closed the card",
-  edit: "edited the card",
-  link: "linked the card",
-  merge: "ran the merge check",
-  block: "blocked the card",
-  queue: "queued the card",
-  unqueue: "unqueued the card",
-};
+const VERBS = new Set([
+  "created",
+  "comment",
+  "pick",
+  "reorder",
+  "close",
+  "edit",
+  "link",
+  "merge",
+  "block",
+  "queue",
+  "unqueue",
+]);
+
+const lower = (label) => label.toLocaleLowerCase(getLocale());
 
 // The server's own writes (the merge check) carry kind "system".
 export const actorName = (actor) =>
@@ -61,8 +64,12 @@ export const actorName = (actor) =>
 export function activityHeading(a) {
   const who = actorName(a.actor);
   if (a.kind === "status" && a.from && a.to)
-    return `${who} moved it from ${LABELS[a.from].toLowerCase()} to ${LABELS[a.to].toLowerCase()}`;
-  return `${who} ${VERBS[a.kind] ?? "changed the card"}`;
+    return t("activity.moved", {
+      who,
+      from: lower(LABELS[a.from]),
+      to: lower(LABELS[a.to]),
+    });
+  return t(`activity.${VERBS.has(a.kind) ? a.kind : "changed"}`, { who });
 }
 
 // Only http(s) links with a host become hrefs. Like Go's url.Parse (the
@@ -78,7 +85,8 @@ export function safeHref(url) {
   }
 }
 
-export const moveLabel = (to) => `Move to ${LABELS[to].toLowerCase()}`;
+export const moveLabel = (to) =>
+  t("card.moveTo", { status: lower(LABELS[to]) });
 
 // The server refuses edits to a merged or closed card (UpdateCard).
 export const canEdit = (card) =>
@@ -93,8 +101,7 @@ export const statusTargets = (card) =>
 export const unblockChoice = (targets, to) =>
   targets.includes(to) ? to : targets[0];
 
-export const DERIVED_TIP =
-  "Epics and stories take their status from their nested cards";
+export const derivedTip = () => t("card.derivedTip");
 
 // The edit form's starting values, as the form controls hold them.
 export function editValues(card) {
@@ -142,33 +149,32 @@ const BRANCH = /^[A-Za-z0-9._/-]+$/;
 export function checkEdit(patch) {
   const errors = {};
   const tooLong = (text, what, max) =>
-    runes(text) > max &&
-    `${what} is ${runes(text)} characters, the limit is ${max}`;
+    runes(text) > max && t("form.tooLong", { what, n: runes(text), max });
   if (patch.subject !== undefined)
     errors.subject =
       patch.subject === ""
-        ? "Subject is required"
-        : tooLong(patch.subject, "Subject", 200);
+        ? t("form.subjectRequired")
+        : tooLong(patch.subject, t("field.subject"), 200);
   if (patch.summary !== undefined)
-    errors.summary = tooLong(patch.summary, "Summary", 20000);
+    errors.summary = tooLong(patch.summary, t("field.summary"), 20000);
   if (patch.ac !== undefined)
     errors.ac =
       patch.ac.length > 100
-        ? `There are ${patch.ac.length} criteria, the limit is 100`
+        ? t("form.tooManyAc", { n: patch.ac.length, max: 100 })
         : patch.ac
-            .map((x, i) => tooLong(x, `Criterion ${i + 1}`, 1000))
+            .map((x, i) => tooLong(x, t("form.criterion", { n: i + 1 }), 1000))
             .find(Boolean);
   if (patch.branch)
     errors.branch =
-      tooLong(patch.branch, "Branch", 200) ||
+      tooLong(patch.branch, t("field.branch"), 200) ||
       ((!BRANCH.test(patch.branch) ||
         patch.branch.startsWith("-") ||
         patch.branch.includes("..")) &&
-        "Branch takes letters, digits and . _ / - only, not a leading - or ..");
+        t("form.badBranch"));
   if (patch.pr)
     errors.pr =
-      tooLong(patch.pr, "Pull request", 2000) ||
-      (!safeHref(patch.pr) && "Pull request must be an http or https URL");
+      tooLong(patch.pr, t("field.pr"), 2000) ||
+      (!safeHref(patch.pr) && t("form.badPr"));
   Object.assign(errors, checkAssign(patch));
   return Object.fromEntries(Object.entries(errors).filter(([, v]) => v));
 }
@@ -238,7 +244,7 @@ export function openActionDialog(
       onSubmit: async (e) => {
         e.preventDefault();
         if (!text.value.trim()) {
-          error.textContent = `${label} is required`;
+          error.textContent = t("form.required", { what: label });
           text.focus();
           return;
         }
@@ -297,29 +303,25 @@ export function queueNote(run, card, count) {
   const nests = card.type === "epic" || card.type === "story";
   if (run === "queue")
     return !nests
-      ? "Agents can pick it once it is queued."
-      : count === 1
-        ? "Queues the one initial task or bug under it."
-        : `Queues the ${count} initial tasks and bugs under it.`;
+      ? t("card.queueNote.single")
+      : tn("card.queueNote.nested", count);
   return !nests
-    ? "Takes it back to initial, where agents cannot pick it."
-    : count === 1
-      ? "Takes the one queued task or bug under it back to initial."
-      : `Takes the ${count} queued tasks and bugs under it back to initial.`;
+    ? t("card.unqueueNote.single")
+    : tn("card.unqueueNote.nested", count);
 }
 
 // The accessible name of Queue or Unqueue; an epic or story moves `count` cards.
 export function queueLabel(run, card, count) {
-  const verb = run === "queue" ? "Queue" : "Unqueue";
-  if (card.type !== "epic" && card.type !== "story") return `${verb} card`;
-  return `${verb} ${count} ${count === 1 ? "card" : "cards"}`;
+  const key = run === "queue" ? "card.queueLabel" : "card.unqueueLabel";
+  if (card.type !== "epic" && card.type !== "story") return t(key);
+  return tn(`${key}.n`, count);
 }
 
 export function when(at) {
   return h(
     "time",
     { datetime: at },
-    new Date(at).toLocaleString("en", {
+    formatDate(at, {
       month: "short",
       day: "numeric",
       hour: "2-digit",
@@ -336,11 +338,11 @@ function status(s) {
 function breadcrumb(card, ancestors, base) {
   return h(
     "nav",
-    { class: "breadcrumb", "aria-label": "Parent cards" },
+    { class: "breadcrumb", "aria-label": t("card.crumbs") },
     h(
       "ol",
       {},
-      h("li", {}, h("a", { href: base }, "Board")),
+      h("li", {}, h("a", { href: base }, t("nav.board"))),
       ancestors.map((a) =>
         h("li", {}, h("a", { href: `#/card/${a.key}` }, a.key, " ", a.subject)),
       ),
@@ -371,7 +373,7 @@ export function issueLink(issue) {
 export function issueField(issue) {
   const sync = issue.sync;
   if (!sync) return issueLink(issue);
-  const tries = sync.attempts === 1 ? "1 attempt" : `${sync.attempts} attempts`;
+  const tries = tn("card.sync.attempts", sync.attempts);
   return h(
     "span",
     { class: "issue-field" },
@@ -379,8 +381,8 @@ export function issueField(issue) {
     h(
       "span",
       { class: "issue-sync" },
-      `Sync failing (${tries}): ${sync.error}`,
-      sync.nextAt ? [" · next try ", when(sync.nextAt)] : null,
+      t("card.sync.failing", { tries, error: sync.error }),
+      sync.nextAt ? [t("card.sync.next"), when(sync.nextAt)] : null,
     ),
   );
 }
@@ -389,16 +391,16 @@ function statusValue(card) {
   if (!card.derived) return status(card.status);
   return h(
     "span",
-    { class: "status-derived", title: DERIVED_TIP },
+    { class: "status-derived", title: derivedTip() },
     status(card.status),
-    h("span", { class: "derived-note" }, "derived from children"),
+    h("span", { class: "derived-note" }, t("card.derived")),
   );
 }
 
 // Who holds a task or bug now; epics and stories are never picked.
 function holder(card) {
   const pick = activePick(card);
-  if (!pick) return h("span", { class: "field-none" }, "Nobody");
+  if (!pick) return h("span", { class: "field-none" }, t("card.nobody"));
   return h(
     "span",
     { class: "pick-label" },
@@ -414,19 +416,19 @@ function holder(card) {
 export function fields(card, parent = null) {
   const rows = [
     parent && [
-      "Parent",
+      t("field.parent"),
       h(
         "a",
         { class: "parent-link", href: `#/card/${parent.key}` },
         `${parent.key} ${parent.subject}`,
       ),
     ],
-    !card.derived && ["Holder", holder(card)],
-    card.agent && ["Agent", h("code", {}, card.agent)],
-    card.model && ["Model", h("code", {}, card.model)],
-    card.branch && ["Branch", h("code", {}, card.branch)],
-    card.pr && ["Pull request", link(card.pr)],
-    card.issue && ["GitHub issue", issueField(card.issue)],
+    !card.derived && [t("field.holder"), holder(card)],
+    card.agent && [t("field.agent"), h("code", {}, card.agent)],
+    card.model && [t("field.model"), h("code", {}, card.model)],
+    card.branch && [t("field.branch"), h("code", {}, card.branch)],
+    card.pr && [t("field.pr"), link(card.pr)],
+    card.issue && [t("field.issue"), issueField(card.issue)],
   ].filter(Boolean);
   return h(
     "dl",
@@ -462,14 +464,14 @@ export function detail(card, parent = null) {
     fields(card, parent),
     card.summary && markdown(card.summary, "summary"),
     section(
-      "Acceptance criteria",
+      t("field.ac"),
       card.ac.length > 0
         ? h(
             "ul",
             { class: "ac" },
             card.ac.map((x) => h("li", {}, x)),
           )
-        : h("p", { class: "empty" }, "No acceptance criteria yet"),
+        : h("p", { class: "empty" }, t("card.noAc")),
     ),
   );
 }
@@ -510,12 +512,12 @@ function branch(children) {
   return h(
     "ol",
     { class: "tree" },
-    children.map((t) =>
+    children.map((n) =>
       h(
         "li",
         {},
-        miniCard(t.card),
-        t.children.length > 0 && branch(t.children),
+        miniCard(n.card),
+        n.children.length > 0 && branch(n.children),
       ),
     ),
   );
@@ -566,24 +568,31 @@ function section(title, ...body) {
 // `below` is every card nested under it (an epic or story queues those).
 export function cardActions(card, below = []) {
   return [
-    canEdit(card) && { name: "edit", icon: "edit", label: "Edit card" },
+    canEdit(card) && { name: "edit", icon: "edit", label: t("card.edit") },
     card.status !== "closed" && {
       name: "child",
       icon: "add",
-      label: "Add child card",
+      label: t("card.addChild"),
     },
     ...queueActions(card, below).map(({ name, count }) => ({
       name,
       icon: name,
       label: queueLabel(name, card, count),
-      tip: `${queueLabel(name, card, count)}. ${queueNote(name, card, count)}`,
+      tip: t("card.queueTip", {
+        label: queueLabel(name, card, count),
+        note: queueNote(name, card, count),
+      }),
     })),
     statusTargets(card).length > 0 && {
       name: "unblock",
       icon: "unblock",
-      label: "Unblock card",
+      label: t("card.unblock"),
     },
-    canClose(card) && { name: "close", icon: "archive", label: "Close card" },
+    canClose(card) && {
+      name: "close",
+      icon: "archive",
+      label: t("card.close"),
+    },
   ].filter(Boolean);
 }
 
@@ -605,7 +614,11 @@ export function actionBar(list, onAct, { phone = false } = {}) {
   const fold = phone && items.length > PHONE_KEEP + 1;
   return h(
     "div",
-    { class: "card-actions", role: "toolbar", "aria-label": "Card actions" },
+    {
+      class: "card-actions",
+      role: "toolbar",
+      "aria-label": t("board.menu.tip"),
+    },
     fold
       ? [moreActions(items.slice(0, -PHONE_KEEP)), items.slice(-PHONE_KEEP)]
       : items,
@@ -645,15 +658,15 @@ function notFound(key, close) {
         id: "card-modal-title",
         tabindex: "-1",
       },
-      "Card not found",
+      t("card.notFound"),
     ),
-    h("p", { class: "empty" }, `There is no card ${key} on this server.`),
+    h("p", { class: "empty" }, t("card.notFound.text", { key })),
     h(
       "p",
       {},
       iconAction("button", {
         name: "board",
-        label: "Back to the board",
+        label: t("card.backToBoard"),
         onClick: close,
       }),
     ),
@@ -671,7 +684,7 @@ function loadFailed(err, retry) {
         id: "card-modal-title",
         tabindex: "-1",
       },
-      "Cannot load this card",
+      t("card.loadError"),
     ),
     h("p", { class: "empty" }, sentence(err.message)),
     h("p", {}, retryAction(retry)),
@@ -715,8 +728,8 @@ function editForm(card, cards, ctx, m) {
   controls.type = h(
     "select",
     { name: "type" },
-    TYPES.map((t) =>
-      h("option", { value: t, selected: t === card.type }, LABELS[t]),
+    TYPES.map((v) =>
+      h("option", { value: v, selected: v === card.type }, LABELS[v]),
     ),
   );
   controls.parent = h(
@@ -731,7 +744,9 @@ function editForm(card, cards, ctx, m) {
   controls.summary.value = start.summary;
   controls.ac = h("textarea", { name: "ac", rows: 5 });
   controls.ac.value = start.ac;
-  controls.branch = text("branch", { placeholder: "feat/short-name" });
+  controls.branch = text("branch", {
+    placeholder: t("card.branchPlaceholder"),
+  });
   controls.pr = text("pr", {
     inputmode: "url",
     placeholder: "https://github.com/owner/repo/pull/1",
@@ -754,7 +769,7 @@ function editForm(card, cards, ctx, m) {
   const submit = iconAction("button", {
     type: "submit",
     name: "check",
-    label: "Save changes",
+    label: t("card.save"),
     className: "icon-button-primary",
   });
 
@@ -780,7 +795,7 @@ function editForm(card, cards, ctx, m) {
     if (showErrors(checkEdit(patch))) return;
     if (Object.keys(patch).length === 0) {
       stopEditing(m, EDIT_BUTTON);
-      toast("No changes to save");
+      toast(t("card.noChanges"));
       return;
     }
     setBusy(submit, true);
@@ -797,7 +812,7 @@ function editForm(card, cards, ctx, m) {
       toast(message, "error");
       return;
     }
-    toast("Changes saved");
+    toast(t("card.saved"));
     stopEditing(m, ".card-title");
   }
 
@@ -814,7 +829,7 @@ function editForm(card, cards, ctx, m) {
       { class: "modal-kicker" },
       typeMark(card.type),
       h("span", { class: "card-key" }, card.key),
-      h("span", { class: "edit-mark" }, "Editing"),
+      h("span", { class: "edit-mark" }, t("card.editing")),
     ),
     h(
       "h2",
@@ -823,28 +838,28 @@ function editForm(card, cards, ctx, m) {
         id: "card-modal-title",
         tabindex: "-1",
       },
-      `Edit ${card.key}`,
+      t("card.editTitle", { key: card.key }),
     ),
-    labelled("subject", "Subject"),
+    labelled("subject", t("field.subject")),
     h(
       "div",
       { class: "edit-row" },
-      labelled("type", "Type"),
-      labelled("parent", "Parent"),
+      labelled("type", t("field.type")),
+      labelled("parent", t("field.parent")),
     ),
-    labelled("summary", "Summary"),
-    labelled("ac", "Acceptance criteria", AC_HINT),
+    labelled("summary", t("field.summary")),
+    labelled("ac", t("field.ac"), acHint()),
     h(
       "div",
       { class: "edit-row" },
-      labelled("branch", "Branch"),
-      labelled("pr", "Pull request"),
+      labelled("branch", t("field.branch")),
+      labelled("pr", t("field.pr")),
     ),
     h(
       "div",
       { class: "edit-row" },
-      labelled("agent", "Agent", AGENT_HINT),
-      labelled("model", "Model", MODEL_HINT),
+      labelled("agent", t("field.agent"), agentHint()),
+      labelled("model", t("field.model"), modelHint()),
     ),
     formError,
     h(
@@ -884,12 +899,12 @@ function content(card, ancestors, tree, m) {
   const body = [
     m.edit ?? detail(card, ancestors.at(-1) ?? null),
     section(
-      "Nested cards",
+      t("card.nested"),
       tree.children.length > 0
         ? branch(tree.children)
-        : h("p", { class: "empty" }, "No nested cards yet"),
+        : h("p", { class: "empty" }, t("card.noNested")),
     ),
-    section("Activity", activity(card)),
+    section(t("card.activity"), activity(card)),
   ];
   const bar = actionBar(cardActions(card, below), (name) => act(m, name), {
     phone: m.phone.matches,
@@ -921,25 +936,25 @@ function act(m, name) {
   if (name === "queue" || name === "unqueue") return queueRun(m, name, button);
   if (name === "comment")
     return dialog({
-      title: `Comment on ${card.key}`,
-      label: "Comment",
-      button: "Add comment",
+      title: t("card.commentTitle", { key: card.key }),
+      label: t("card.comment"),
+      button: t("card.addComment"),
       primary: true,
       opener: m.comment,
       run: async (text) => {
         await api.comment(card.key, text, actor);
-        toast("Comment added");
+        toast(t("card.commentAdded"));
       },
     });
   if (name === "close")
     return dialog({
-      title: `Close ${card.key}`,
-      label: "Reason",
-      button: "Close card",
+      title: t("card.closeTitle", { key: card.key }),
+      label: t("card.reason"),
+      button: t("card.close"),
       run: async (text) => {
         await api.close(card.key, text, actor);
         m.want = ".card-title";
-        toast("Card closed");
+        toast(t("card.closed"));
       },
     });
   if (name === "unblock") {
@@ -953,15 +968,15 @@ function act(m, name) {
       ),
     );
     const form = dialog({
-      title: `Unblock ${card.key}`,
-      label: "Reason",
+      title: t("card.unblockTitle", { key: card.key }),
+      label: t("card.reason"),
       button: moveLabel(choice),
-      controls: field("Move to", select),
+      controls: field(t("card.moveToField"), select),
       run: async (text) => {
         const to = select.value;
         await api.unblock(card.key, to, text, actor);
         m.want = ".card-title";
-        toast(`Card moved to ${LABELS[to].toLowerCase()}`);
+        toast(t("card.moved", { status: lower(LABELS[to]) }));
       },
     });
     select.addEventListener("change", () => {
@@ -1014,7 +1029,7 @@ function createModal(ctx) {
       crumbs,
       iconAction("button", {
         name: "close",
-        label: "Close view",
+        label: t("card.closeView"),
         className: "modal-close",
         onClick: () => dialog.close(),
       }),
@@ -1047,7 +1062,7 @@ function createModal(ctx) {
   m.expiry = expiryTimer(() => draw(m));
   m.comment = iconAction("button", {
     name: "comment",
-    label: "Comment",
+    label: t("card.comment"),
     className: "icon-button-primary comment-button",
     dataset: { action: "comment" },
     onClick: () => act(m, "comment"),
@@ -1107,13 +1122,13 @@ export function returnFocus(tile, opener) {
 }
 
 async function draw(m) {
-  const t = ++m.turn;
+  const mine = ++m.turn;
   m.expiry.stop();
   const { api } = m.ctx;
   const key = m.key;
   let card, ancestors, tree;
   // An empty body (the modal just opened) shows the loader while it waits.
-  const stop = loadingIn(m.body, "Loading the card…");
+  const stop = loadingIn(m.body, t("card.loading"));
   try {
     card = await api.getCard(key);
     [ancestors, tree] = card
@@ -1121,7 +1136,7 @@ async function draw(m) {
       : [[], null];
   } catch (err) {
     stop();
-    if (t !== m.turn) return;
+    if (mine !== m.turn) return;
     m.ctx.toast(sentence(err.message), "error");
     clear(m.crumbs);
     m.body.replaceChildren(loadFailed(err, () => draw(m)));
@@ -1130,7 +1145,7 @@ async function draw(m) {
     return;
   }
   stop();
-  if (t !== m.turn) return;
+  if (mine !== m.turn) return;
 
   // The body scrolls on wide screens, the whole sheet on narrow ones.
   const scroll =
@@ -1207,8 +1222,14 @@ export function show(ctx, { base }) {
 }
 
 // Closes the modal without navigating (the route already left the card).
+// → a promise that settles once it is gone, or null when none was open.
 export function hide() {
-  if (!modal) return;
+  if (!modal) return null;
+  const { dialog } = modal;
   modal.silent = true;
-  modal.dialog.close();
+  const gone = new Promise((done) =>
+    dialog.addEventListener("close", () => done(), { once: true }),
+  );
+  dialog.close();
+  return gone;
 }

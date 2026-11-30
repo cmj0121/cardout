@@ -1,3 +1,4 @@
+import { labelTable, t } from "./i18n.js";
 // GitHub sign-in (PLAN D2, D3): the server owns the session cookie; the board
 // only asks who is signed in, links the browser to GitHub and signs out.
 
@@ -51,21 +52,19 @@ export function signOut(api, { forgetToken = false } = {}) {
 // The signed-in user's stand-in for views when sign-in is off (D5's actor).
 export const LOCAL_USER = { login: "local", name: "local", avatarUrl: "" };
 
-export const SIGNIN_ERRORS = {
-  denied:
-    "GitHub sign-in was cancelled. Sign in again and choose Authorize to use the board.",
-  state:
-    "That sign-in link expired or was already used. Start the sign-in again.",
-  exchange:
-    "GitHub did not accept the sign-in. Try again; if it keeps failing, check the server's GitHub OAuth app settings.",
-  profile:
-    "Signed in, but GitHub did not return your profile. Try again in a moment.",
-};
+export const SIGNIN_ERRORS = labelTable("signin.error", [
+  "denied",
+  "state",
+  "exchange",
+  "profile",
+]);
 
 // → the message for a callback error code, or null when there is none.
 export function signInError(code) {
   if (!code) return null;
-  return SIGNIN_ERRORS[code] ?? "GitHub sign-in failed. Try again.";
+  return Object.hasOwn(SIGNIN_ERRORS, code)
+    ? SIGNIN_ERRORS[code]
+    : t("signin.error.failed");
 }
 
 // Initials on a hue fixed by the login, shown until (or instead of) the photo.

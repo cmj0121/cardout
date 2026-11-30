@@ -1,4 +1,5 @@
 import { h, icon, tip as tipEl } from "../dom.js";
+import { formatDay, formatTime, t } from "../i18n.js";
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -7,10 +8,10 @@ const DAY = 24 * HOUR;
 
 // How long ago `ms` milliseconds was, coarsely: "just now", "3 min ago", "2 h ago", "4 d ago".
 export function agoText(ms) {
-  if (ms < MINUTE) return "just now";
-  if (ms < HOUR) return `${Math.floor(ms / MINUTE)} min ago`;
-  if (ms < DAY) return `${Math.floor(ms / HOUR)} h ago`;
-  return `${Math.floor(ms / DAY)} d ago`;
+  if (ms < MINUTE) return t("time.justNow");
+  if (ms < HOUR) return t("time.minAgo", { n: Math.floor(ms / MINUTE) });
+  if (ms < DAY) return t("time.hAgo", { n: Math.floor(ms / HOUR) });
+  return t("time.dAgo", { n: Math.floor(ms / DAY) });
 }
 
 // The time left, rounded up to the second: "4:05", or "1:02:03" past an hour.
@@ -24,13 +25,16 @@ export function countdown(ms) {
 
 // A local clock time, with the date when it is not today.
 export function localTime(at, now = new Date()) {
-  const time = at.toLocaleTimeString("en", {
+  const time = formatTime(at, {
     hour: "2-digit",
     minute: "2-digit",
     hourCycle: "h23",
   });
   if (at.toDateString() === now.toDateString()) return time;
-  return `${at.toLocaleDateString("en", { month: "short", day: "numeric" })}, ${time}`;
+  return t("time.dayTime", {
+    day: formatDay(at, { month: "short", day: "numeric" }),
+    time,
+  });
 }
 
 // What the merge-checker tip says about `repo` at `now`: its state
@@ -39,26 +43,28 @@ export function checkTip(repo, now = new Date()) {
   if (repo?.readStatus === "unreadable")
     return {
       state: "unreadable",
-      lines: ["The server cannot read this repository, so merge checks wait"],
+      lines: [t("check.unreadable")],
     };
   if (repo?.readStatus === "no_url")
     return {
       state: "never",
-      lines: ["No merge checks: the repository has no URL"],
+      lines: [t("check.noUrl")],
     };
   if (!repo?.lastCheckAt || !repo?.nextCheckAt)
     return {
       state: "never",
-      lines: ["The server has not checked this repository yet"],
+      lines: [t("check.never")],
     };
   const last = new Date(repo.lastCheckAt);
   const left = new Date(repo.nextCheckAt) - now;
-  const scanned = `Last scan ${localTime(last, now)} (${agoText(now - last)})`;
-  if (left <= 0)
-    return { state: "due", lines: [scanned, "The next check is due now"] };
+  const scanned = t("check.last", {
+    at: localTime(last, now),
+    ago: agoText(now - last),
+  });
+  if (left <= 0) return { state: "due", lines: [scanned, t("check.due")] };
   return {
     state: "checked",
-    lines: [scanned, `Next check in ${countdown(left)}`],
+    lines: [scanned, t("check.next", { left: countdown(left) })],
   };
 }
 
@@ -83,7 +89,7 @@ export function mergeCheckBadge(
       class: "icon-button check-badge",
       tabindex: "0",
       role: "img",
-      "aria-label": "Merge checker",
+      "aria-label": t("check.label"),
       "aria-describedby": id,
     },
     icon("merge"),
@@ -96,15 +102,15 @@ export function mergeCheckBadge(
     timer = null;
   };
   const paint = () => {
-    const t = checkTip(repo, now());
-    el.className = `icon-button check-badge check-${t.state}`;
+    const tipNow = checkTip(repo, now());
+    el.className = `icon-button check-badge check-${tipNow.state}`;
     lines.forEach((line, i) => {
-      line.textContent = t.lines[i] ?? "";
-      line.hidden = i >= t.lines.length;
+      line.textContent = tipNow.lines[i] ?? "";
+      line.hidden = i >= tipNow.lines.length;
     });
     // Once due, the times only change when a refetch redraws the board.
-    if (t.state !== "checked") halt();
-    return t.state;
+    if (tipNow.state !== "checked") halt();
+    return tipNow.state;
   };
   const start = () => {
     halt();

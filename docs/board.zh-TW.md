@@ -68,3 +68,28 @@
   （見 [Card API](api.zh-TW.md#github-issue)）。從 issue 建立的 card 在詳細頁顯示 **GitHub issue**，以 `#12` 連到該 issue；
   它的留言與結束（`merged` 或 `closed`）會寫回該 issue，同步失敗時這個欄位會說明原因與下次重試的時間
   （見 [Card API](api.zh-TW.md#同步到-issue)）。
+
+## 語言
+
+看板提供英文與繁體中文（`zh-TW`）。只有看板本身的文字會改變：card 的 subject、summary、acceptance criteria
+與留言一律照原本寫下的內容顯示；日期與時間則依所選語言格式化。
+
+- **第一次造訪：** 瀏覽器語言是 `zh-*`（`zh-TW`、`zh-HK`、`zh-CN`……）時顯示 `zh-TW`，其他語言顯示英文。
+- **切換：** 在帳號選單（navbar 最右側的頭像或 `⋯`）或 **儲存庫設定** 頁頂端的 **語言** 選擇語言。
+  看板會立即以該語言重繪，不需重新整理，`<html lang>` 也會跟著改變。
+- **記住選擇：** 選擇會存在這個瀏覽器（`localStorage` 的 `cardout.locale`），之後每次造訪都優先於瀏覽器語言。
+  清除網站資料後會回到瀏覽器語言。
+
+### 新增語系
+
+字串放在 `web/static/js/locales/`，每個語言一個 ES module，內容是以點分隔 key 的扁平物件，例如
+`"board.add": "Add card"`。`{name}` 標示執行時填入的值，數量的兩種形式以 `.one` 與 `.other` 結尾，
+依該語言的複數規則選用。以新增日文為例：
+
+1. 把 `web/static/js/locales/en.js` 複製成 `web/static/js/locales/ja.js`，翻譯每個值，key 與每個 `{name}` 保持不變。
+2. 在 `web/static/js/i18n.js` 匯入它，並加進 `LOCALES`，名稱用該語言本身書寫：
+   `ja: { name: "日本語", messages: ja }`。
+3. 在同一檔案的 `detectLocale` 加上對應的瀏覽器語言（日文為 `ja` 與 `ja-*`）。
+4. 執行 `make test`：`web/static/js/i18n.test.js` 會拿 `LOCALES` 中每個語言與 `en.js` 比對，任一邊缺少 key 或
+   `{name}` 時測試就會失敗。
+   這些檔案會和 `web/static` 其他檔案一起嵌入執行檔，不需要 build 步驟。

@@ -4,6 +4,7 @@
 // http, https and mailto targets, and images show as links instead of loading.
 import { Lexer } from "../vendor/marked/marked.esm.js";
 import { h } from "./dom.js";
+import { t as tr } from "./i18n.js";
 
 const SCHEMES = new Set(["http:", "https:", "mailto:"]);
 
@@ -54,7 +55,7 @@ function inline(tokens = []) {
           type: "checkbox",
           checked: t.checked,
           disabled: true,
-          "aria-label": t.checked ? "done" : "not done",
+          "aria-label": t.checked ? tr("markdown.done") : tr("markdown.todo"),
         });
       case "text":
         return t.tokens

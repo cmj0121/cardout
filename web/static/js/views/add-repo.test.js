@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { createFakeApi } from "../../../testdata/fake-api.js";
 import {
-  GITHUB_OFF_HINT,
+  githubOffHint,
   addRepoButton,
   addRepoView,
   firstTab,
@@ -134,7 +134,7 @@ test("with sign-in on, GitHub is selected and the picker loads", async () => {
   assert.equal(v.tabs.github.attrs.tabindex, "0");
   assert.equal(v.tabs.manual.attrs.tabindex, "-1");
   assert.ok(!v.tabs.github.hasAttribute("aria-disabled"));
-  assert.ok(!v.el.textContent.includes(GITHUB_OFF_HINT));
+  assert.ok(!v.el.textContent.includes(githubOffHint()));
   await settle();
   assert.match(v.picker.form.textContent, /me\/alpha/);
   // The dialog carries the title; the embedded picker drops its own.

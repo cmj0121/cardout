@@ -29,6 +29,8 @@ CardOut 中的每一項工作都是一張 **card**：一個被追蹤的項目（
 - **人類掌握主導權**：agent 只處理人類排入佇列的 card，`blocked` 的 card 一定等待人類。
 - **由 git 決定 `merged`**：帶有 card 鍵值的 commit 進入預設分支時，card 即為 merged。
 - **規則與程式碼放在一起**，寫在 `.cardout.yaml`，從預設分支讀取。
+- **English 與繁體中文**：看板依瀏覽器語言顯示，在帳號選單或儲存庫設定切換後立即生效
+  （[新增語系](docs/board.zh-TW.md#新增語系)）。
 - **單一 Go 執行檔**，預設使用 SQLite，也可用 PostgreSQL；預設只在本機，也可用
   [service 模式](docs/modes.zh-TW.md#service-模式)讓擁有者從任何地方使用。
 

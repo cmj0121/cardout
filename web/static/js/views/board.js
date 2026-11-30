@@ -29,25 +29,26 @@ import {
   nests,
   unblockTargets,
 } from "../rules.js";
+import { formatDay, formatTime, labelTable, t, tn } from "../i18n.js";
 import { addRepoButton } from "./add-repo.js";
 import { openCreate, sentence } from "./create.js";
 import { NOTICE_MS, notice } from "../toast.js";
 import { authNotice, linkSignIn, readState } from "./repo-form.js";
 
-export const LABELS = {
-  initial: "Initial",
-  queued: "Queued",
-  planning: "Planning",
-  processing: "Processing",
-  verifying: "Verifying",
-  merged: "Merged",
-  closed: "Closed",
-  blocked: "Blocked",
-  epic: "Epic",
-  story: "Story",
-  task: "Task",
-  bug: "Bug",
-};
+export const LABELS = labelTable("label", [
+  "initial",
+  "queued",
+  "planning",
+  "processing",
+  "verifying",
+  "merged",
+  "closed",
+  "blocked",
+  "epic",
+  "story",
+  "task",
+  "bug",
+]);
 
 export function pickRepo(query, repos) {
   const want = query.get("repo");
@@ -90,22 +91,21 @@ export function sideCounts(cards) {
 }
 
 const EMPTY = {
-  initial: ["chevron", "Queue a card to hand it to agents"],
-  queued: ["tray", "Agents take the top card"],
-  planning: ["plan", "Nothing being planned"],
-  processing: ["working", "No work in progress"],
-  verifying: ["check", "Nothing waiting for checks"],
-  merged: ["merge", "Landed work shows here"],
+  initial: "chevron",
+  queued: "tray",
+  planning: "plan",
+  processing: "working",
+  verifying: "check",
+  merged: "merge",
 };
 
 // What an empty column says: its own line, or a filter miss.
 export function emptyCopy(status, filtered) {
-  if (filtered) return { art: "no-match", text: "No cards match this filter" };
-  const [mark, text] = EMPTY[status];
-  return { icon: mark, text };
+  if (filtered) return { art: "no-match", text: t("board.empty.filtered") };
+  return { icon: EMPTY[status], text: t(`board.empty.${status}`) };
 }
 
-export const menuLabel = (card) => `Card actions for ${card.key}`;
+export const menuLabel = (card) => t("board.menu.label", { key: card.key });
 
 // Merged's card list starts folded on the wide board; the choice lasts for this page session.
 let mergedOpen = false;
@@ -113,8 +113,8 @@ let mergedOpen = false;
 export const foldable = (status, single) => status === "merged" && !single;
 
 export function foldHint(count) {
-  if (count === 0) return "No cards";
-  return `${count} ${count === 1 ? "card" : "cards"} hidden`;
+  if (count === 0) return t("board.fold.none");
+  return tn("board.fold.hidden", count);
 }
 
 // Narrow screens show one column; the pick lasts for this page session.
@@ -153,7 +153,7 @@ export function toggleFilter(selected, value, all) {
 
 export function pickLabel(pick, now = new Date()) {
   const at = new Date(pick.at);
-  const time = at.toLocaleTimeString("en", {
+  const time = formatTime(at, {
     hour: "2-digit",
     minute: "2-digit",
     hourCycle: "h23",
@@ -161,8 +161,10 @@ export function pickLabel(pick, now = new Date()) {
   const sameDay = at.toDateString() === now.toDateString();
   const day = sameDay
     ? ""
-    : `${at.toLocaleDateString("en", { month: "short", day: "numeric" })}, `;
-  return `picked at ${day}${time} by ${pick.agent}`;
+    : t("board.pick.day", {
+        day: formatDay(at, { month: "short", day: "numeric" }),
+      });
+  return t("board.pick.at", { day, time, agent: pick.agent });
 }
 
 // The card's type: its icon, which tells the four apart by shape, then its
@@ -190,8 +192,7 @@ export function nestedUnder(cards) {
 
 // The toast after Queue or Unqueue moved `count` cards.
 export function queuedText(run, count) {
-  const done = run === "queue" ? "queued" : "unqueued";
-  return count === 1 ? `Card ${done}` : `${count} cards ${done}`;
+  return tn(run === "queue" ? "board.queued" : "board.unqueued", count);
 }
 
 // setTimeout's longest delay; a longer one would fire at once.
@@ -229,14 +230,17 @@ export function cardMenu(card, { movable = false, first, last, below } = {}) {
   const href = (action) =>
     `#/card/${card.key}${action ? `?action=${action}` : ""}`;
   return [
-    { label: "Open", href: href() },
-    { label: "Comment", href: href("comment") },
-    canQueue(card, below) && { label: "Queue", run: "queue" },
-    canUnqueue(card, below) && { label: "Unqueue", run: "unqueue" },
-    canClose(card) && { label: "Close", href: href("close") },
-    card.status === "blocked" && { label: "Unblock…", href: href("unblock") },
-    movable && { label: "Move up", move: "up", disabled: first },
-    movable && { label: "Move down", move: "down", disabled: last },
+    { label: t("menu.open"), href: href() },
+    { label: t("menu.comment"), href: href("comment") },
+    canQueue(card, below) && { label: t("menu.queue"), run: "queue" },
+    canUnqueue(card, below) && { label: t("menu.unqueue"), run: "unqueue" },
+    canClose(card) && { label: t("menu.close"), href: href("close") },
+    card.status === "blocked" && {
+      label: t("menu.unblock"),
+      href: href("unblock"),
+    },
+    movable && { label: t("menu.up"), move: "up", disabled: first },
+    movable && { label: t("menu.down"), move: "down", disabled: last },
   ].filter(Boolean);
 }
 
@@ -290,7 +294,10 @@ export async function carry(
     await api.moveCard(key, target, actor);
     toast(done);
   } catch (err) {
-    toast(`${done}, but not placed there. ${sentence(err.message)}`, "error");
+    toast(
+      t("board.notPlaced", { done, reason: sentence(err.message) }),
+      "error",
+    );
   }
 }
 
@@ -385,23 +392,27 @@ function placeMenu(button, menu) {
   menu.style.setProperty("left", `${left}px`);
 }
 
-// Each menu item's icon, by its label.
+// Each menu item's icon, by what it does: its run, its move, or the form
+// its link opens (none: the card itself).
 const MENU_ICONS = {
-  Open: "chevron",
-  Comment: "comment",
-  Queue: "queue",
-  Unqueue: "unqueue",
-  Close: "archive",
-  "Unblock…": "unblock",
-  "Move up": "up",
-  "Move down": "down",
+  open: "chevron",
+  comment: "comment",
+  queue: "queue",
+  unqueue: "unqueue",
+  close: "archive",
+  unblock: "unblock",
+  up: "up",
+  down: "down",
 };
+
+const menuIcon = (m) =>
+  MENU_ICONS[m.run ?? m.move ?? m.href.split("action=")[1] ?? "open"];
 
 function actionsMenu(card, opts) {
   const id = `menu-${card.key}`;
   const items = cardMenu(card, opts).map((m) =>
     iconAction(m.href ? "a" : "button", {
-      name: MENU_ICONS[m.label],
+      name: menuIcon(m),
       label: m.label,
       role: "menuitem",
       ...(m.href
@@ -416,7 +427,7 @@ function actionsMenu(card, opts) {
   const button = iconAction("button", {
     name: "more",
     label: menuLabel(card),
-    tip: "Card actions",
+    tip: t("board.menu.tip"),
     className: "tile-menu-button",
     "aria-haspopup": "menu",
     "aria-expanded": "false",
@@ -428,7 +439,7 @@ function actionsMenu(card, opts) {
       class: "tile-menu",
       id,
       role: "menu",
-      "aria-label": `Actions for ${card.key}`,
+      "aria-label": t("board.menu.list", { key: card.key }),
       popover: "auto",
       onKeydown: (e) => {
         const live = items.filter((el) => !el.disabled);
@@ -479,7 +490,7 @@ function pickBadge(card, pick) {
       class: "pick-badge",
       tabindex: "0",
       role: "img",
-      "aria-label": `Picked by ${pick.agent}`,
+      "aria-label": t("board.pickedBy", { agent: pick.agent }),
       "aria-describedby": id,
     },
     icon("picked"),
@@ -492,11 +503,11 @@ function pickBadge(card, pick) {
 export function assignMark(card) {
   if (!card.agent && !card.model) return null;
   const tip = [
-    card.agent && `For ${card.agent} agents`,
-    card.model && `model ${card.model}`,
+    card.agent && t("board.assign.agent", { agent: card.agent }),
+    card.model && t("board.assign.model", { model: card.model }),
   ]
     .filter(Boolean)
-    .join(", ");
+    .join(t("list.sep"));
   return h(
     "span",
     { class: "assign-mark", title: tip, "aria-label": tip },
@@ -547,7 +558,7 @@ const SIDE_ICONS = { blocked: "blocked", closed: "closed" };
 export function sideLinks(counts, f, current = null) {
   return h(
     "nav",
-    { class: "side-links", "aria-label": "Cards off the board" },
+    { class: "side-links", "aria-label": t("board.side") },
     SIDE_STATUSES.map((s) =>
       h(
         "a",
@@ -571,9 +582,9 @@ export function moreActions(actions) {
     { class: "toolbar-more" },
     h(
       "summary",
-      { class: "icon-button", "aria-label": "More actions" },
+      { class: "icon-button", "aria-label": t("board.more") },
       icon("more"),
-      tip("More actions", { "aria-hidden": "true" }),
+      tip(t("board.more"), { "aria-hidden": "true" }),
     ),
     h("div", { class: "toolbar-more-items" }, actions),
   );
@@ -595,9 +606,9 @@ export function attentionAction(repo, href) {
   const label =
     s.tone === "alarm"
       ? s.detail
-        ? `Repository unreadable. ${s.detail}`
-        : "Repository unreadable"
-      : "Repository has no URL";
+        ? t("board.unreadable.detail", { detail: s.detail })
+        : t("board.unreadable")
+      : t("board.noUrl");
   return iconAction("a", {
     name: "alert",
     label,
@@ -611,7 +622,7 @@ export function attentionAction(repo, href) {
 export function boardBar({ filter, side, go }) {
   return subbar(
     chips(
-      "Types",
+      t("board.types"),
       TYPES,
       filter.type,
       (v) =>
@@ -657,24 +668,22 @@ function emptyState(status, onClear) {
     onClear &&
       iconAction("button", {
         name: "unfilter",
-        label: "Clear filter",
+        label: t("board.clearFilter"),
         className: "clear-filter",
         onClick: onClear,
       }),
   );
 }
 
-export const CLOSE_MERGED_LABEL = "Close all merged cards";
-
-const cardCount = (n) => `${n} ${n === 1 ? "card" : "cards"}`;
+export const closeMergedLabel = () => t("board.closeMerged.label");
 
 // The confirm dialog's question and its confirm button, for `count` cards.
 export function closeMergedCopy(count) {
   return {
-    title: `Close ${count === 1 ? "the merged card" : `all ${count} merged cards`}?`,
-    text: `This closes ${count === 1 ? "the merged card" : `the ${count} merged cards`} in this repository. Each keeps its merge record in its activity log.`,
-    confirm: `Close ${cardCount(count)}`,
-    done: count === 1 ? "Card closed" : `${count} cards closed`,
+    title: tn("board.closeMerged.title", count),
+    text: tn("board.closeMerged.text", count),
+    confirm: tn("board.closeMerged.confirm", count),
+    done: tn("board.closeMerged.done", count),
   };
 }
 
@@ -683,7 +692,7 @@ export function closeMergedButton(shown, onOpen) {
   if (shown === 0) return null;
   return iconAction("button", {
     name: "archive",
-    label: CLOSE_MERGED_LABEL,
+    label: closeMergedLabel(),
     className: "pile-action close-merged",
     onClick: onOpen,
   });
@@ -742,7 +751,7 @@ function columnPicker(cards, onPick) {
   return h(
     "fieldset",
     { class: "column-picker" },
-    h("legend", { class: "visually-hidden" }, "Column"),
+    h("legend", { class: "visually-hidden" }, t("board.column")),
     columnCounts(cards).map(({ status, count }) =>
       h(
         "label",
@@ -793,7 +802,7 @@ function pile(
     onAdd &&
       iconAction("button", {
         name: "add",
-        label: "Add card",
+        label: t("board.add"),
         className: "add-card",
         onClick: onAdd,
       }),
@@ -852,18 +861,18 @@ function restoreFocus(root, focus) {
 
 // A dialog's Cancel, as an icon: it closes the dialog untouched.
 export const cancelAction = (onClick) =>
-  iconAction("button", { name: "close", label: "Cancel", onClick });
+  iconAction("button", { name: "close", label: t("common.cancel"), onClick });
 
 // Try again, as an icon.
 export const retryAction = (onClick) =>
-  iconAction("button", { name: "retry", label: "Try again", onClick });
+  iconAction("button", { name: "retry", label: t("common.retry"), onClick });
 
 // What a view shows when its load fails: the reason and a retry.
 export function loadError(err, onRetry) {
   return h(
     "main",
     { class: "page load-error", role: "alert" },
-    h("h1", { class: "page-title" }, "Cannot load this page"),
+    h("h1", { class: "page-title" }, t("load.error")),
     h("p", { class: "load-error-text" }, sentence(err.message)),
     retryAction(onRetry),
   );
@@ -874,7 +883,7 @@ export function loadError(err, onRetry) {
 // → the loaded value, or null when it failed.
 export async function loadOrShow(
   root,
-  { toast, live, label = "Loading…" },
+  { toast, live, label = t("load.loading") },
   load,
   onRetry,
 ) {
@@ -903,14 +912,12 @@ export function noRepos({ api, toast, go, session }) {
     h(
       "h1",
       { class: "repo-empty-title", id: "repo-empty-title" },
-      "No repositories yet",
+      t("repos.empty.title"),
     ),
     h(
       "p",
       { class: "repo-empty-text" },
-      session?.authEnabled
-        ? "Pick yours from GitHub, or register a repository by its git URL, to open its board. Agents file cards into it over MCP."
-        : "Register a repository by its git URL to open its board. Agents file cards into it over MCP.",
+      session?.authEnabled ? t("repos.empty.github") : t("repos.empty.local"),
     ),
     addRepoButton({
       api,
@@ -921,18 +928,14 @@ export function noRepos({ api, toast, go, session }) {
     h(
       "p",
       { class: "repo-empty-note" },
-      "For sample repositories, start the server with ",
+      t("repos.empty.demo.before"),
       h("code", {}, "cardout serve --demo"),
-      ".",
+      t("repos.empty.demo.after"),
     ),
   );
 }
 
-const NOTIFY_TITLES = {
-  off: "Notify me of changes while this tab is hidden",
-  on: "Stop notifying me of changes while this tab is hidden",
-  denied: "Notifications are blocked for this site in the browser",
-};
+const NOTIFY_TITLES = labelTable("board.notify", ["off", "on", "denied"]);
 
 // The board's opt-in for background Notifications; permission is asked only
 // when it is clicked. None where the browser has no Notification.
@@ -1050,12 +1053,12 @@ export function render(root, ctx) {
   }
 
   async function draw() {
-    const t = ++turn;
+    const mine = ++turn;
     expiry.stop();
-    const live = () => t === turn;
+    const live = () => mine === turn;
     const loaded = await loadOrShow(
       root,
-      { toast, live, label: "Loading the board…" },
+      { toast, live, label: t("board.loading") },
       async () => {
         const repos = await api.listRepos();
         if (repos.length === 0) return { repos };
