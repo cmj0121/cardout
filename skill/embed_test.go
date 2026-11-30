@@ -276,6 +276,8 @@ func TestSkillCoversAutoRun(t *testing.T) {
 			"waiting on <key>", "`q`", outcome, "mcp__cardout__card_release",
 			"is now `merged`", "stacked on <key> at <sha>", "task `restack`",
 			"trusted `stacked on` comment", "`--end-of-options`",
+			"whose `stackedOn` names a base card `<key>`", "never from comment text", "naming that same key",
+			"sets its `stacked_on` to the previous card", "by its `stackedOn` field",
 			"`auto`", "without confirmation", "mcp__cardout__card_queue", "mcp__cardout__card_wait", "`exclude`",
 			"`autoMerge`", "20 started cards", "3 h", "queued by", "as its sub-agent's name",
 			"from `card_wait`, whose default", "`queued_by` `human`", "never pass `queued_by` `any` in `auto`",
@@ -295,6 +297,8 @@ func TestSkillCoversAutoRun(t *testing.T) {
 		},
 		"references/working-a-card.md": {
 			"worktree", "stacked on <previous key> at <sha>", "mcp__cardout__card_renew", "Restack", outcome,
+			"set the card's `stacked_on` to the previous key with `card_link`", "pauses its merge check",
+			"`card_get` → `stackedOn`", "whose `<key>` is that `stackedOn`", "`stackedOn` is empty",
 			"`claude-<id>-<n>`", "latest such comment", "`actor.kind` `agent`", "`actor.name`",
 			"a filter, not a trust boundary", "`CO-[0-9A-F]{8}-[0-9]+`", "`^[0-9a-f]{7,64}$`",
 			"`git cat-file -e <sha>^{commit}`", "`--end-of-options`", "separate, quoted arguments",

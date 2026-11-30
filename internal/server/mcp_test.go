@@ -1001,3 +1001,56 @@ func TestMCPCardAgentModel(t *testing.T) {
 		t.Fatalf("codex pick = %+v", c)
 	}
 }
+
+func TestMCPCardLinkStackedOn(t *testing.T) {
+	fastWait(t)
+	sess := mcpSession(t, mcpServer(t).URL)
+	const agent = "claude-run-1"
+	with := func(kv ...any) map[string]any {
+		m := map[string]any{"agent": agent}
+		for i := 0; i < len(kv); i += 2 {
+			m[kv[i].(string)] = kv[i+1]
+		}
+		return m
+	}
+	call[store.Repo](t, sess, "repo_register", with("url", "https://example.invalid/t/a"))
+	base := call[store.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "base", "ac", []string{"ok"}))
+	top := call[store.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "top", "ac", []string{"ok"}))
+	call[cardsOut](t, sess, "card_queue", with("key", top.Key))
+	tok := call[pickOut](t, sess, "card_pick", with("key", top.Key)).PickToken
+	link := func(kv ...any) map[string]any {
+		return with(append([]any{"key", top.Key, "pick_token", tok}, kv...)...)
+	}
+
+	callFail(t, sess, "card_link", link("stacked_on", top.Key), "invalid")
+	callFail(t, sess, "card_link", link("stacked_on", ka(99)), "not_found")
+	callFail(t, sess, "card_link", map[string]any{"agent": "other", "key": top.Key, "pick_token": tok, "stacked_on": base.Key}, "forbidden")
+
+	c := call[store.Card](t, sess, "card_link", link("stacked_on", base.Key))
+	if c.StackedOn == nil || *c.StackedOn != base.Key || c.Activity[len(c.Activity)-1].Text != "Stacked on "+base.Key {
+		t.Fatalf("card_link stacked_on = %v, %+v", c.StackedOn, c.Activity[len(c.Activity)-1])
+	}
+	if c := call[store.Card](t, sess, "card_link", link("branch", "feat/top")); c.StackedOn == nil || *c.StackedOn != base.Key {
+		t.Fatalf("card_link branch only changed stacked_on to %v", c.StackedOn)
+	}
+	if got := call[store.Card](t, sess, "card_get", map[string]any{"key": top.Key}); got.StackedOn == nil || *got.StackedOn != base.Key {
+		t.Fatalf("card_get stackedOn = %v", got.StackedOn)
+	}
+	listed := call[struct {
+		Cards []map[string]any `json:"cards"`
+	}](t, sess, "card_list", map[string]any{"repo": repoA, "q": "top"})
+	if len(listed.Cards) != 1 || listed.Cards[0]["stackedOn"] != base.Key {
+		t.Fatalf("card_list stackedOn = %+v", listed.Cards)
+	}
+
+	c = call[store.Card](t, sess, "card_link", link("stacked_on", "", "pr", "https://github.com/cmj/cardout/pull/8"))
+	if c.StackedOn != nil || c.PR == nil || c.Branch == nil || *c.Branch != "feat/top" {
+		t.Fatalf("card_link clear = %+v", c)
+	}
+	listed = call[struct {
+		Cards []map[string]any `json:"cards"`
+	}](t, sess, "card_list", map[string]any{"repo": repoA, "q": "top"})
+	if v, ok := listed.Cards[0]["stackedOn"]; !ok || v != nil {
+		t.Fatalf("card_list cleared stackedOn = %v, present %v", v, ok)
+	}
+}
