@@ -1,6 +1,7 @@
 import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 
+import { iconAction } from "../dom.js";
 import { TYPES } from "../model.js";
 import { createFakeApi } from "../../../testdata/fake-api.js";
 import {
@@ -20,7 +21,6 @@ import {
   heldRedraw,
   attentionAction,
   boardBar,
-  iconAction,
   notifyToggle,
   subbar,
   columnCounts,
@@ -391,6 +391,7 @@ class FakeNode {
 test("loadOrShow shows the loader, with its label, while a first load is slow", async () => {
   globalThis.document = {
     createElement: (tag) => new FakeNode(tag),
+    createElementNS: (_ns, tag) => new FakeNode(tag),
     createTextNode: (text) => ({ text }),
   };
   const root = new FakeNode("div");
@@ -423,6 +424,7 @@ test("loadOrShow shows the loader, with its label, while a first load is slow", 
 test("loadOrShow passes data through and turns an API error into a toast and retry", async () => {
   globalThis.document = {
     createElement: (tag) => new FakeNode(tag),
+    createElementNS: (_ns, tag) => new FakeNode(tag),
     createTextNode: (text) => ({ text }),
   };
   const api = createFakeApi({ repos: [{ hash: "AB12CD34", name: "me/demo" }] });
@@ -831,7 +833,7 @@ test("cardFace's pick badge shows the picked icon, the agent's logo and names th
     const [pickedIcon, logo] = badge.children;
     assert.equal(pickedIcon.attrs.class, "icon icon-picked");
     assert.equal(logo.attrs.class, `agent-logo agent-${kind}`);
-    const [tip] = findAll(badge, (n) => cls(n) === "pick-tip");
+    const [tip] = findAll(badge, (n) => cls(n) === "tip");
     assert.equal(badge.attrs["aria-describedby"], tip.attrs.id);
     const time = tip.children[0];
     assert.match(
@@ -1116,7 +1118,9 @@ test("closeMergedButton shows only when the column has a card, named and with a 
   assert.equal(button.tag, "button");
   assert.equal(button.attrs.type, "button");
   assert.equal(button.attrs["aria-label"], CLOSE_MERGED_LABEL);
-  assert.equal(button.attrs.title, CLOSE_MERGED_LABEL);
+  assert.equal(button.attrs.title, undefined, "the tip names it, not a title");
+  assert.equal(button.children[1].className, "tip");
+  assert.equal(button.children[1].textContent, CLOSE_MERGED_LABEL);
   assert.equal(CLOSE_MERGED_LABEL, "Close all merged cards");
   assert.match(button.className, /icon-button/);
   assert.equal(button.children[0].attrs.class, "icon icon-archive");

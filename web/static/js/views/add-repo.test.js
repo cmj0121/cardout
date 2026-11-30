@@ -66,6 +66,7 @@ let dialog;
 before(() => {
   globalThis.document = {
     createElement: (tag) => new FakeNode(tag),
+    createElementNS: (_ns, tag) => new FakeNode(tag),
     createTextNode: (text) => ({ text }),
     getElementById: (id) => (id === "dialog" ? dialog : null),
   };

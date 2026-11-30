@@ -6,12 +6,17 @@ import {
   clear,
   h,
   icon,
+  iconAction,
   ICON_NAMES,
   illustration,
   loader,
   loadingIn,
+  placeTip,
+  relabel,
   setBusy,
   setIcon,
+  tip,
+  tipFor,
 } from "./dom.js";
 
 class FakeNode {
@@ -316,4 +321,130 @@ test("setBusy disables the button and flags it aria-busy, then clears both", () 
   setBusy(b, false);
   assert.equal(b.disabled, false);
   assert.ok(!("aria-busy" in b.attrs));
+});
+
+test("tip is the one tooltip: a .tip with the tooltip role", () => {
+  const plain = tip("Merge checker", { id: "t1" });
+  assert.equal(plain.tag, "span");
+  assert.equal(plain.className, "tip");
+  assert.equal(plain.attrs.role, "tooltip");
+  assert.equal(plain.attrs.id, "t1");
+  assert.equal(plain.children[0].text, "Merge checker");
+  assert.equal(tip("x", { class: "other" }).className, "tip");
+});
+
+test("iconAction: an icon, an accessible name and a tip naming it", () => {
+  let hit = 0;
+  const button = iconAction("button", {
+    name: "retry",
+    label: "Try again",
+    className: "icon-button-primary",
+    onClick: () => hit++,
+  });
+  assert.equal(button.attrs.type, "button");
+  assert.equal(button.className, "icon-button icon-button-primary");
+  assert.equal(button.attrs["aria-label"], "Try again");
+  const [glyph, label] = button.children;
+  assert.equal(glyph.attrs.class, "icon icon-retry");
+  assert.equal(label.className, "tip");
+  assert.equal(label.attrs["aria-hidden"], "true");
+  assert.equal(label.children[0].text, "Try again");
+  button.listeners.click();
+  assert.equal(hit, 1);
+
+  const submit = iconAction("button", {
+    type: "submit",
+    name: "check",
+    label: "Save changes",
+  });
+  assert.equal(submit.attrs.type, "submit");
+
+  const link = iconAction("a", {
+    name: "gear",
+    label: "Open Repo setup",
+    tip: "Open Repo setup to replace the token",
+    href: "#/repo/settings",
+  });
+  assert.equal(link.attrs.type, undefined);
+  assert.equal(link.attrs.href, "#/repo/settings");
+  assert.equal(
+    link.children[1].children[0].text,
+    "Open Repo setup to replace the token",
+  );
+  const solid = iconAction("button", {
+    name: "bell",
+    label: "On",
+    active: true,
+  });
+  assert.match(solid.children[0].attrs.class, /icon-solid/);
+});
+
+test("relabel renames an icon control and its tip together", () => {
+  const button = iconAction("button", { name: "download", label: "Import 0" });
+  relabel(button, "Import 2 repositories");
+  assert.equal(button.attrs["aria-label"], "Import 2 repositories");
+  assert.equal(button.children[1].textContent, "Import 2 repositories");
+  assert.equal(button.children[0].attrs.class, "icon icon-download");
+});
+
+// A .tip whose box is `box` before any shift, in a `w` x `h` viewport.
+function placed(box, w = 360, ht = 640) {
+  const props = {};
+  const classes = new Set(["tip", "tip-above"]);
+  const el = {
+    style: {
+      setProperty: (k, v) => (props[k] = v),
+      removeProperty: (k) => delete props[k],
+    },
+    classList: {
+      add: (c) => classes.add(c),
+      remove: (...cs) => cs.forEach((c) => classes.delete(c)),
+    },
+    getBoundingClientRect: () => box,
+  };
+  placeTip(el, { innerWidth: w, innerHeight: ht });
+  return { dx: props["--tip-dx"], classes: [...classes].sort() };
+}
+
+test("placeTip keeps a tip inside a 360px viewport, beside its control", () => {
+  assert.deepEqual(placed({ left: 100, right: 220, top: 50, bottom: 80 }), {
+    dx: undefined,
+    classes: ["tip"],
+  });
+  // A tip hanging off the left edge shifts right by what it overhangs.
+  assert.deepEqual(
+    placed({ left: -150, right: 120, top: 50, bottom: 80 }).dx,
+    "158px",
+  );
+  // And one off the right edge shifts left.
+  assert.deepEqual(
+    placed({ left: 200, right: 400, top: 50, bottom: 80 }).dx,
+    "-48px",
+  );
+  // Off the bottom it moves above its control; off the top, below.
+  assert.deepEqual(
+    placed({ left: 100, right: 200, top: 620, bottom: 660 }).classes,
+    ["tip", "tip-above"],
+  );
+  assert.deepEqual(
+    placed({ left: 100, right: 200, top: -20, bottom: 10 }).classes,
+    ["tip", "tip-below"],
+  );
+});
+
+test("tipFor finds the tip of the control under the pointer or focus", () => {
+  const button = iconAction("button", { name: "copy", label: "Copy" });
+  const glyph = button.children[0];
+  const fake = (n, parent) => {
+    n.parentElement = parent;
+    n.classList = {
+      contains: (c) => (n.className ?? "").split(" ").includes(c),
+    };
+    for (const c of n.children ?? []) if (c.children) fake(c, n);
+    return n;
+  };
+  fake(button, null);
+  assert.equal(tipFor(glyph), button.children[1]);
+  assert.equal(tipFor(button), button.children[1]);
+  assert.equal(tipFor(fake(h("div"), null)), null);
 });
