@@ -2,7 +2,7 @@
   --bg: #e7eef8;
   --ink: #1a2133;
   --muted: #4c5770;
-  --faint: #556175;
+  --faint: #6b7489;
   --card: #ffffff;
   --card-back: #2f4fd8;
   --edge: #727c91;
@@ -34,7 +34,7 @@
     --bg: #101722;
     --ink: #e8edf7;
     --muted: #a3adc2;
-    --faint: #9aa6be;
+    --faint: #7e8696;
     --card: #243044;
     --card-back: #8fa4ff;
     --edge: #8a96b0;
@@ -58,10 +58,6 @@
 
 * {
   box-sizing: border-box;
-}
-
-html {
-  color-scheme: light dark;
 }
 
 html,
