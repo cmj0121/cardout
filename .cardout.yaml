@@ -10,3 +10,6 @@ blocked:
 agents:
   parallel: 3
   auto_merge: true
+  language: zh-TW
+  skills:
+    - wisdom:smith
