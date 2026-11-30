@@ -360,7 +360,7 @@ port 取自 `--listen`（伺服器監聽 `[::1]` 時為 `http://[::1]:<port>/…
 
 ### 從 GitHub 匯入儲存庫
 
-註冊儲存庫的表單上（位於 **Repo setup**，以及空的看板上）有 **From GitHub**，它依最近 push 的順序列出你的帳號能存取的
+**Add repository** 對話框（位於 **Repo setup**，以及空的看板上）的 **From GitHub** 分頁，依最近 push 的順序列出你的帳號能存取的
 儲存庫，並匯入你選取的那些。匯入的儲存庫無論公開或私有，都以登入帳號的 token 讀取 GitHub，因此讀取次數算在你的
 rate limit 上。它連結的是帳號而不是複製 token：當你再次登入、GitHub 核發新的 token 時，儲存庫就會使用新的。
 

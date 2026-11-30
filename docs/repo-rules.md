@@ -133,8 +133,8 @@ reach the server at all, see [public mode](modes.md#public-mode).
 
 ## Setting up a repository
 
-A repository is set up by registering its git URL, on the board (**Repo setup** → **Register a repository**) or by
-asking an agent to set the repository up for CardOut:
+A repository is set up by registering its git URL, on the board (**Repo setup** → **Add repository** →
+**Manual**) or by asking an agent to set the repository up for CardOut:
 
 ```sh
 curl -s -X POST http://127.0.0.1:8080/api/v1/repos -d '{"url":"https://github.com/me/demo"}'

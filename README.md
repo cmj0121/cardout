@@ -391,11 +391,12 @@ repository first.
 - **Repo setup** (the gear next to the repo switcher) shows the repo's card counts, its **Source** (URL, default
   branch, read status with the last error, and its access token, which you can add, replace or remove), its rules
   in force (read-only: change them in `.cardout.yaml` on the default branch) with **Refresh rules**, **Export
-  CSV**, which downloads the repo's cards in board order, a form to register another repository by its git URL,
-  with an optional GitHub access token, and, when signed in, **From GitHub** to pick and import repositories your
-  account can reach, **Install for agents**, with copy buttons for the
-  install prompt and the `claude mcp add` line for the board's address, and **Search engines**, which shows the
-  repo's `seo.visibility`, links to `robots.txt`, the sitemaps and, when public, `/r/<hash>`, and a copyable
+  CSV**, which downloads the repo's cards in board order, **Add repository**, a dialog with two tabs: **From
+  GitHub** picks and imports repositories your account can reach (shown but disabled until GitHub sign-in is on),
+  and **Manual** registers one by its git URL with an optional GitHub access token, **Install for agents**, with
+  copy buttons for the install prompt and the `claude mcp add` line for the board's address, and **Search
+  engines**, which shows the repo's `seo.visibility`, links to `robots.txt`, the sitemaps and, when public,
+  `/r/<hash>`, and a copyable
   `seo:` snippet for `.cardout.yaml`. The version is in the account menu.
 
 ## Learn more
