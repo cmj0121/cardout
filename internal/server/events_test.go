@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -582,6 +583,14 @@ func TestEventsRESTAndMCP(t *testing.T) {
 	post("/api/v1/repos/"+repoA+"/cards", `{"type":"task","subject":"c"}`)
 	if c := s.change(t); c.Keys[0] != ka(3) {
 		t.Errorf("change = %+v, want %s", c, ka(3))
+	}
+
+	call[store.Node](t, sess, "card_file_tree", map[string]any{"agent": "bot", "repo": repoA, "root": map[string]any{
+		"type": "epic", "subject": "epic",
+		"children": []any{map[string]any{"type": "task", "subject": "child", "ac": []string{"done"}}},
+	}})
+	if c := s.change(t); c.Repo != repoA || c.Kind != "cards" || !slices.Contains(c.Keys, ka(4)) || !slices.Contains(c.Keys, ka(5)) {
+		t.Errorf("MCP tree change = %+v, want cards %s and %s", c, ka(4), ka(5))
 	}
 }
 
