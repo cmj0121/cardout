@@ -46,6 +46,7 @@ export default {
   "field.summary": "Summary",
   "field.ac": "Acceptance criteria",
   "field.parent": "Parent",
+  "field.stackedOn": "Stacked on",
   "field.holder": "Holder",
   "field.agent": "Agent",
   "field.model": "Model",
@@ -189,6 +190,7 @@ export default {
   "card.closeView": "Close view",
   "card.crumbs": "Parent cards",
   "card.derived": "derived from children",
+  "card.stackPaused": "merge check paused until {key} merges",
   "card.derivedTip":
     "Epics and stories take their status from their nested cards",
   "card.nobody": "Nobody",

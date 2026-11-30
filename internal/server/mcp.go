@@ -279,6 +279,8 @@ type cardLinkIn struct {
 	PickToken string `json:"pick_token" jsonschema:"the pick_token your card_pick returned"`
 	Branch    string `json:"branch,omitempty" jsonschema:"git branch the work is on; empty leaves it unchanged"`
 	PR        string `json:"pr,omitempty" jsonschema:"pull request URL (http or https); empty leaves it unchanged"`
+	// StackedOn is a pointer so an empty string (clear) differs from leaving it out (unchanged).
+	StackedOn *string `json:"stacked_on,omitempty" jsonschema:"key of the card whose branch this card's branch is stacked on; an empty string clears it, leaving it out keeps it"`
 }
 
 type cardFileIn struct {
@@ -490,13 +492,26 @@ func (m *mcpTools) register(s *mcp.Server) {
 			}
 			return m.mc.recordBase(ctx, c), nil
 		})
-	addTool(s, m, "card_link", "Holder only. Record the branch and/or pull request URL of a card you hold.",
+	addTool(s, m, "card_link", "Holder only. Record the branch, pull request URL and/or stacked-on base card of a card you hold.",
 		func(ctx context.Context, in cardLinkIn) (store.Card, error) {
 			by, err := holderActor(in.Agent, in.PickToken)
 			if err != nil {
 				return store.Card{}, err
 			}
-			return st.LinkCard(ctx, in.Key, optional(in.Branch), optional(in.PR), by)
+			branch, pr := optional(in.Branch), optional(in.PR)
+			if branch == nil && pr == nil && in.StackedOn == nil {
+				return store.Card{}, invalid("branch, pr or stacked_on is required")
+			}
+			var c store.Card
+			if in.StackedOn != nil {
+				if c, err = st.StackCard(ctx, in.Key, in.StackedOn, by); err != nil {
+					return c, err
+				}
+			}
+			if branch != nil || pr != nil {
+				return st.LinkCard(ctx, in.Key, branch, pr, by)
+			}
+			return c, nil
 		})
 	holderTool(s, m, "card_comment", "Holder only. Add a comment to a card you hold.", st.Comment)
 	holderTool(s, m, "card_fail", "Holder only. Record a failed verification and send the card back to processing.", st.FailVerify)
