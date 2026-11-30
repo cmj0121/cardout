@@ -58,14 +58,15 @@ services:
     stop_grace_period: 15s
 
   postgres:
-    image: postgres:17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    image: postgres:19.0-alpine3.24@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
     profiles: [pg]
     environment:
       POSTGRES_USER: cardout
       POSTGRES_DB: cardout
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+    # PostgreSQL 18+ keeps data in /var/lib/postgresql/<major>/docker. pg-data (17) is kept for rollback.
     volumes:
-      - pg-data:/var/lib/postgresql/data
+      - pg-data-19:/var/lib/postgresql
     healthcheck:
       test: [CMD-SHELL, pg_isready -U cardout -d cardout]
       interval: 5s
@@ -76,3 +77,4 @@ services:
 volumes:
   cardout-data:
   pg-data:
+  pg-data-19:

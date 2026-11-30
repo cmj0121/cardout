@@ -626,7 +626,7 @@ sign-in with a warning; the client ID and secret must still be set together, and
 with a read-only root filesystem (`/tmp` is a tmpfs, `/data` the volume), every Linux capability dropped and
 `no-new-privileges`.
 
-To use PostgreSQL, the `pg` profile adds a `postgres:17.12-alpine3.24` service. Set these in `.env`, then start it:
+To use PostgreSQL, the `pg` profile adds a `postgres:19.0-alpine3.24` service. Set these in `.env`, then start it:
 
 ```sh
 CARDOUT_DB_DRIVER=postgres
@@ -641,6 +641,87 @@ docker compose --profile pg up -d
 `POSTGRES_PASSWORD` defaults to the placeholder `change-me`; set your own before you use the profile, and use the
 same one in the DSN.
 
+The profile keeps its data in the `pg-data-19` volume. PostgreSQL 18 and later keep data under
+`/var/lib/postgresql/<major>/docker`, so the volume is mounted at `/var/lib/postgresql`.
+
+### Upgrading from PostgreSQL 17
+
+A PostgreSQL 19 server cannot read a 17 data directory, and the profile does not upgrade it in place. Move the data
+with a dump instead. Do not pull this version first: it starts CardOut on a new, empty database. If you already did,
+see [Pulled before dumping](#pulled-before-dumping).
+
+1. **Before** you pull this version, stop CardOut so nothing writes while you dump, then note how many cards the
+   running 17 container holds and dump everything to a file:
+
+   ```sh
+   docker compose --profile pg stop cardout
+   docker compose --profile pg exec -T postgres psql -U cardout -d cardout -c 'SELECT count(*) FROM cards'
+   (umask 077; docker compose --profile pg exec -T postgres pg_dumpall -U cardout > cardout-pg17.sql)
+   ```
+
+   The dump holds all of your data and the role's password hash. Keep it outside the repository, readable only by
+   you (the `umask` above creates it with mode `600`), and delete it after step 4.
+
+2. Stop the stack. The old `pg-data` volume is left as it is; Docker cannot rename volumes.
+
+   ```sh
+   docker compose --profile pg down
+   ```
+
+3. Pull this version and start it on 19, which creates the new, empty `pg-data-19` volume. Restore the dump into
+   it:
+
+   ```sh
+   docker compose --profile pg up -d postgres
+   docker compose --profile pg exec -T postgres psql -U cardout -d cardout -f - < cardout-pg17.sql
+   docker compose --profile pg exec -T postgres psql -U cardout -d cardout -c 'SELECT count(*) FROM cards'
+   docker compose --profile pg up -d
+   ```
+
+   Start only `postgres` first, so CardOut does not create its tables before the restore. `psql` reports that
+   the role and the database `cardout` already exist: the image created them, and those two errors are expected.
+   `psql` carries on past errors, so read its output: if any other error appears, or the count differs from step 1,
+   the restore is incomplete. Stop there and roll back.
+
+4. Once you are satisfied, remove the old volume and the dump. The volume's name carries the compose project's
+   prefix:
+
+   ```sh
+   docker volume ls --filter name=pg-data
+   docker volume rm <project>_pg-data
+   rm cardout-pg17.sql
+   ```
+
+To roll back before step 4, put the 17 image and the old volume at its old path in a `compose.override.yaml`, and
+start the stack again:
+
+```yaml
+services:
+  postgres:
+    image: postgres:17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    volumes: !override
+      - pg-data:/var/lib/postgresql/data
+```
+
+Rolling back returns to the data as it was at step 1: every write made on 19 since the upgrade is lost. To keep
+those writes, dump them from 19 with `pg_dumpall` before you roll back.
+
+#### Pulled before dumping
+
+If the stack already started on 19, CardOut is running on the empty `pg-data-19` volume, and your data is still in
+`pg-data`. Recover it:
+
+1. Add the rollback override above and start the stack again, so it runs on 17 with your data.
+2. Run step 1 to dump it.
+3. Remove the override, then stop the stack and drop the empty 19 volume:
+
+   ```sh
+   docker compose --profile pg down
+   docker volume rm <project>_pg-data-19
+   ```
+
+4. Continue from step 3.
+
 ## CI and releases
 
 `.github/workflows/ci.yml` runs on every push to `main` and on every pull request:
@@ -648,7 +729,7 @@ same one in the DSN.
 | Job           | What it checks                                                                         |
 | ------------- | -------------------------------------------------------------------------------------- |
 | `test`        | `make test`: pre-commit, `gofmt`, `go vet`, `go test` and the web UI tests.            |
-| `test-pg`     | `make test-pg` against a `postgres:17.12-alpine3.24` service.                          |
+| `test-pg`     | `make test-pg` against a `postgres:19.0-alpine3.24` service.                           |
 | `docker`      | `docker build`, a run that must answer `/robots.txt`, and a service-mode run whose     |
 |               | `/api/v1/repos` must answer `401` without the bearer token and `200` with it.          |
 | `govulncheck` | [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck), a pinned version. |
