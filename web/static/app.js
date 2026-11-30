@@ -75,24 +75,6 @@ const live = createFollower({
   onStatus: setLive,
 });
 
-// The GitHub photo over initials; the initials stay when the photo cannot load.
-function accountAvatar(user) {
-  const el = avatar(avatarFace(user.login));
-  if (user.avatarUrl) {
-    const photo = h("img", {
-      class: "avatar-photo",
-      src: user.avatarUrl,
-      alt: "",
-      width: 32,
-      height: 32,
-      referrerpolicy: "no-referrer",
-      onError: () => photo.remove(),
-    });
-    el.append(photo);
-  }
-  return el;
-}
-
 // user: the signed-in GitHub account, or null while sign-in is off.
 function header(user, repo) {
   const close = () => (menu.open = false);
@@ -106,7 +88,10 @@ function header(user, repo) {
         "aria-label": user ? `Account menu for ${user.login}` : "Menu",
       },
       user
-        ? [accountAvatar(user), h("span", { class: "login" }, user.login)]
+        ? [
+            avatar(avatarFace(user.login), user.avatarUrl),
+            h("span", { class: "login" }, user.login),
+          ]
         : icon("more"),
     ),
     h(

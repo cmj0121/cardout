@@ -45,6 +45,9 @@ class FakeNode {
   get firstChild() {
     return this.children[0] ?? null;
   }
+  remove() {
+    this.removed = true;
+  }
 }
 
 before(() => {
@@ -93,6 +96,32 @@ test("avatar shows initials on the user's hue", () => {
   const el = avatar({ login: "cmj", initials: "CM", hue: 222 });
   assert.deepEqual(el.children, [{ text: "CM" }]);
   assert.equal(el.style.props["--hue"], "222");
+  assert.equal(el.className, "avatar");
+});
+
+test("avatar with a photo shows only the photo, without the hue behind it", () => {
+  const el = avatar(
+    { login: "cmj", initials: "CM", hue: 222 },
+    "https://avatars.example/cmj.png",
+  );
+  assert.equal(el.className, "avatar has-photo");
+  const photo = el.children[1];
+  assert.equal(photo.tag, "img");
+  assert.equal(photo.className, "avatar-photo");
+  assert.equal(photo.attrs.src, "https://avatars.example/cmj.png");
+  assert.equal(photo.attrs.alt, "");
+});
+
+test("avatar falls back to initials on the hue when the photo cannot load", () => {
+  const el = avatar(
+    { login: "cmj", initials: "CM", hue: 222 },
+    "https://avatars.example/cmj.png",
+  );
+  const photo = el.children[1];
+  photo.listeners.error();
+  assert.equal(photo.removed, true);
+  assert.equal(el.className, "avatar");
+  assert.deepEqual(el.children[0], { text: "CM" });
 });
 
 test("icon builds an aria-hidden SVG node by node", () => {
