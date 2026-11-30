@@ -75,6 +75,27 @@ GitHub 拒絕或無法連線時回傳 `unavailable`（502），都附上白話�
 其他為 `null`。MCP 的 `card_get` 與 `card_wait` 回傳同一個欄位，實作該 card 的 agent 會在 commit 與 pull request
 中引用這個 issue（見[儲存庫規則](repo-rules.zh-TW.md#引用-issue)）。
 
+### 同步到 issue
+
+伺服器會在背景把連結 card 上發生的事單向寫回它的 issue：
+
+| Card 上               | Issue 上                                    |
+| --------------------- | ------------------------------------------- |
+| 人或 agent 留下的留言 | 一則留言，標明 card key 與留言者。          |
+| 移到 `merged`         | 以 completed 關閉。                         |
+| 移到 `closed`         | 先留言說明關閉原因，再以 not planned 關閉。 |
+| 其他變更              | 不做任何事。                                |
+
+已經關閉的 issue 不會再被關閉一次。Issue 上的留言不會寫回 card。只有 card 連結之後（或伺服器升級之後）的留言與
+狀態變更會被寫入，且每筆只寫一次：card 的活動紀錄就是佇列，所以重新啟動後會從中斷處繼續。沒有連結 issue 的
+card 不會發出任何 GitHub 請求。
+
+同步以儲存庫的 token 寫入，即儲存庫自己的 token，或從 GitHub 登入借用的 token，因此該 token 需要 issue 的寫入
+權限。失敗（沒有 token、被拒絕、rate limit、GitHub 無法連線）不會讓 card 的寫入失敗：同步會在一分鐘後重試，
+每次等待加倍，最長一小時；在某次重試成功之前，card 的 `issue` 會帶有
+`"sync": {"error": "…", "attempts": n, "nextAt": "…"}`，同步正常時則沒有 `sync`。看板會在 **GitHub issue** 下顯示它。
+若伺服器在 GitHub 已接受寫入、但尚未記錄之前當掉，該筆事件可能會再寫一次。
+
 ## 儲存庫
 
 `url` 可以是 `https://`、`ssh://` 或 `git@host:owner/repo`；本機路徑與 `file://` 會被拒絕，

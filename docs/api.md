@@ -73,6 +73,28 @@ Every card carries `issue`: `{"number": 12, "url": "https://github.com/owner/rep
 an issue, `null` otherwise. MCP's `card_get` and `card_wait` return the same field, and an agent working the card
 references the issue from its commits and pull request (see [repository rules](repo-rules.md#issue-references)).
 
+### Issue sync
+
+The server writes what happens on a linked card back to its issue, one way, in the background:
+
+| On the card                     | On the issue                                                 |
+| ------------------------------- | ------------------------------------------------------------ |
+| A comment, by a person or agent | A comment naming the card key and who wrote it.              |
+| Moves to `merged`               | Closed as completed.                                         |
+| Moves to `closed`               | A comment with the close reason, then closed as not planned. |
+| Anything else                   | Nothing.                                                     |
+
+An issue that is already closed is not closed again. Comments on the issue never reach the card. Only comments and
+moves after the card is linked (or after the server is upgraded) are written, each once: the card's activity log is
+the queue, so a restart carries on where it stopped. A card with no linked issue makes no GitHub request.
+
+The sync writes with the repository's token, its own or the one it borrows from a GitHub sign-in, so that token needs
+write access to issues. A failure (no token, refused, rate limit, GitHub down) never fails the card write: the sync
+tries again after a minute, doubling the wait up to an hour, and the card's `issue` carries
+`"sync": {"error": "…", "attempts": n, "nextAt": "…"}` until a try succeeds; `sync` is absent while it is healthy.
+The board shows it under **GitHub issue**. A crash between GitHub taking a write and the server recording it can
+write that one event again.
+
 ## Repositories
 
 `url` is `https://`, `ssh://` or `git@host:owner/repo`; local paths and `file://` are refused, and the repository is
