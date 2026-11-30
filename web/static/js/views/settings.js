@@ -13,7 +13,13 @@ import {
 import { addRepoButton } from "./add-repo.js";
 import { safeHref, when } from "./card.js";
 import { sentence } from "./create.js";
-import { authNotice, readBadge, sourceForm, tokenForm } from "./repo-form.js";
+import {
+  authNotice,
+  linkSignIn,
+  readBadge,
+  sourceForm,
+  tokenForm,
+} from "./repo-form.js";
 
 export const SETUP_STATUSES = [...BOARD_STATUSES, ...SIDE_STATUSES];
 
@@ -396,7 +402,11 @@ export function sourceSection(repo, { api, toast, forms, signIn = false }) {
         readError(repo),
         ". Rules and merge checks stay on the last good read until it can.",
       ),
-    authNotice(repo, { next: settingsHash(repo.hash), signIn }),
+    authNotice(repo, {
+      next: settingsHash(repo.hash),
+      signIn,
+      onLink: () => linkSignIn({ api, toast, repo }),
+    }),
     github && forms.token,
   );
 }

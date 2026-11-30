@@ -32,7 +32,7 @@ import {
 import { addRepoButton } from "./add-repo.js";
 import { openCreate, sentence } from "./create.js";
 import { NOTICE_MS, notice } from "../toast.js";
-import { authNotice, readState } from "./repo-form.js";
+import { authNotice, linkSignIn, readState } from "./repo-form.js";
 
 export const LABELS = {
   initial: "Initial",
@@ -1131,6 +1131,7 @@ export function render(root, ctx) {
           next: boardHash(f),
           setupHref: settingsHash(f.repo),
           signIn: session?.authEnabled === true,
+          onLink: () => linkSignIn({ api, toast, repo: current }),
         }),
       ].filter(Boolean),
       ...(single ? [columnPicker(cards, pickColumn)] : []),

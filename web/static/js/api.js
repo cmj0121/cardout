@@ -122,12 +122,12 @@ export function createApi({
     // → { repos, nextPage }; 404 not_found while GitHub sign-in is off.
     githubRepos: ({ page = 1 } = {}) => read(`/github/repos?page=${page}`),
 
-    // → { results } in the order of fullNames, one per repo; each created
-    // repo publishes its own repos change, so each is an expected echo.
+    // → { results } in the order of fullNames, one per repo; each created or
+    // linked repo publishes its own repos change, so each is an expected echo.
     importRepos: (fullNames) =>
       write("POST", "/github/import", { repos: fullNames }, (out) =>
         (out?.results ?? [])
-          .filter((r) => r.status === "created")
+          .filter((r) => r.status === "created" || r.status === "linked")
           .map(() => REPOS),
       ),
 
@@ -145,6 +145,11 @@ export function createApi({
     // patch: { url?, name?, token?: string | null }; token null removes it.
     updateRepo: (hash, patch) =>
       write("PATCH", repoPath(hash), patch, () => [REPOS]),
+
+    // Links a repo without a token to the signed-in GitHub account's token
+    // once that token reads it, then reads it again; → the repo.
+    linkLogin: (hash) =>
+      write("POST", `${repoPath(hash)}/link-login`, undefined, () => [REPOS]),
 
     // Re-reads .cardout.yaml now; a read failure still answers with the repo.
     refreshRepo: (hash) =>

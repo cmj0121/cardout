@@ -142,7 +142,7 @@ func githubMessage(ctx context.Context, err error) string {
 
 type importResult struct {
 	FullName string      `json:"fullName"`
-	Status   string      `json:"status"` // "created" | "exists" | "error"
+	Status   string      `json:"status"` // "created" | "linked" | "exists" | "error"
 	Repo     *store.Repo `json:"repo"`
 	Message  *string     `json:"message"`
 }
@@ -182,7 +182,7 @@ func (p *picker) importRepos(c *gin.Context) {
 	wg.Wait()
 	c.JSON(http.StatusOK, gin.H{"results": results})
 	for _, r := range results {
-		if r.Status == "created" {
+		if r.Status == "created" || r.Status == "linked" {
 			p.mc.readLater(r.Repo.Hash)
 		}
 	}
@@ -207,7 +207,7 @@ func validImport(names []string) error {
 }
 
 // importOne checks that token reaches fullName, then creates it linked to login, or finds
-// the repo that already has its URL.
+// the repo that already has its URL and links it to login when it has no token at all.
 func (p *picker) importOne(parent context.Context, login, token, fullName string) importResult {
 	ctx, cancel := context.WithTimeout(parent, githubTimeout)
 	defer cancel()
@@ -242,7 +242,13 @@ func (p *picker) importOne(parent context.Context, login, token, fullName string
 	e, ok := errors.AsType[*store.Error](err)
 	if ok && e.Code == store.Conflict {
 		existing, found, lerr := repoByURL(ctx, p.st, u.Canonical)
-		if lerr == nil && found {
+		if lerr == nil && found && existing.TokenSource == store.TokenNone {
+			existing, lerr = p.st.UpdateRepo(ctx, existing.Hash, store.RepoPatch{SetTokenLogin: true, TokenLogin: login})
+			if lerr == nil {
+				res.Status, res.Repo = "linked", &existing
+				return res
+			}
+		} else if lerr == nil && found {
 			res.Status, res.Repo = "exists", &existing
 			return res
 		}
@@ -259,4 +265,70 @@ func (p *picker) importOne(parent context.Context, login, token, fullName string
 	}
 	p.logger.Error().Err(err).Str("repo", fullName).Msg("github import failed")
 	return fail("internal error")
+}
+
+// linkLogin links repository :hash, a github.com repo without a token of its own, to the
+// signed-in account once its token reads the repository, then reads it again at once. Only a
+// browser session reaches it; the token never leaves the server.
+func (p *picker) linkLogin(c *gin.Context) {
+	login, token, ok := p.signedIn(c)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), checkTimeout)
+	defer cancel()
+	hash := c.Param("hash")
+	repo, err := findRepo(ctx, p.st, hash)
+	if err != nil {
+		p.fail(c, err)
+		return
+	}
+	var u store.RepoURL
+	if repo.URL != nil {
+		u, err = store.ParseRepoURL(*repo.URL)
+	}
+	if repo.URL == nil || err != nil || !u.GitHub {
+		p.fail(c, invalid("only a github.com repository reads with a GitHub sign-in"))
+		return
+	}
+	if repo.TokenSource == store.TokenFromRepo {
+		p.fail(c, &store.Error{Code: store.Conflict, Message: "repository " + hash + " has its own token; remove it before using a GitHub sign-in"})
+		return
+	}
+	fullName := u.Owner + "/" + u.Name
+	gctx, gcancel := context.WithTimeout(ctx, githubTimeout)
+	_, err = p.gh.RepoInfo(gctx, token, fullName)
+	gcancel()
+	if err != nil {
+		ev := p.logger.Warn().Str("repo", hash).Str("login", login)
+		e, ok := errors.AsType[*gitsrc.ReadError](err)
+		if ok {
+			ev = ev.Str("reason", e.Reason)
+		} else {
+			ev = ev.Err(err)
+		}
+		ev.Msg("link sign-in: repository not readable")
+		msg := "your GitHub sign-in cannot read " + fullName + ": " + githubMessage(gctx, err)
+		if ok && (e.Reason == gitsrc.ReasonNotFound || e.Reason == gitsrc.ReasonAuth) {
+			p.fail(c, invalid(msg))
+		} else {
+			p.fail(c, &unavailableError{msg})
+		}
+		return
+	}
+	if _, err := p.st.UpdateRepo(ctx, hash, store.RepoPatch{SetTokenLogin: true, TokenLogin: login}); err != nil {
+		p.fail(c, err)
+		return
+	}
+	p.logger.Info().Str("repo", hash).Str("login", login).Msg("repository linked to a GitHub sign-in")
+	repo, _, err = p.mc.refresh(ctx, hash)
+	if err != nil {
+		p.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, repo)
+}
+
+func (p *picker) fail(c *gin.Context, err error) {
+	(&api{logger: p.logger}).fail(c, err)
 }

@@ -49,19 +49,91 @@ export const needsAttention = (repo) =>
   repo?.readStatus === "unreadable" || repo?.readStatus === "no_url";
 
 // What fixes a repo GitHub refused for its token: "relogin" when it borrows a
-// sign-in's token (and sign-in is on), "token" when it has its own, else null.
+// sign-in's token (and sign-in is on), "token" when it has its own. A GitHub
+// repo read with no token that GitHub does not show (a private one, say one
+// imported from an export): "link" to borrow the sign-in's token when sign-in
+// is on, else "addtoken". Anything else: null.
 export function authFix(repo, { signIn = true } = {}) {
   if (repo?.readStatus !== "unreadable") return null;
-  if (!/unreadable: auth$/.test(repo.lastReadError ?? "")) return null;
+  const error = repo.lastReadError ?? "";
+  if (
+    /unreadable: not_found$/.test(error) &&
+    repo.tokenSource === "none" &&
+    parseRepoURL(repo.url ?? "")?.github
+  )
+    return signIn ? "link" : "addtoken";
+  if (!/unreadable: auth$/.test(error)) return null;
   if (repo.tokenSource === "login" && signIn) return "relogin";
   if (repo.tokenSource === "repo") return "token";
   return null;
 }
 
-// The plain explanation of an authFix, with the one action that fixes it:
-// sign in again (back to next), or Repo setup (setupHref; none when already there).
-export function authNotice(repo, { next, setupHref = null, signIn = true }) {
+// Links repo to the signed-in GitHub account's token; the server checks the
+// token reads it first and reads it again right after.
+export async function linkSignIn({ api, toast, repo }) {
+  try {
+    await api.linkLogin(repo.hash);
+    toast(`${repo.name} now reads with your GitHub sign-in`);
+  } catch (err) {
+    toast(sentence(err.message), "error");
+  }
+}
+
+const NOT_SHOWN =
+  "GitHub does not show this repository to the server without a token, so its rules and merge checks wait. A private repository needs one";
+
+// The plain explanation of an authFix, with the action that fixes it: sign in
+// again (back to next), use the sign-in's token (onLink), or Repo setup
+// (setupHref; none when already there).
+export function authNotice(
+  repo,
+  { next, setupHref = null, signIn = true, onLink = null },
+) {
   const fix = authFix(repo, { signIn });
+  const setupLink = () =>
+    setupHref &&
+    iconAction("a", {
+      name: "gear",
+      label: "Open Repo setup",
+      href: setupHref,
+    });
+  if (fix === "link") {
+    const use = iconAction("button", {
+      name: "signin",
+      label: "Use my GitHub sign-in",
+      className: "icon-button-primary icon-button-labelled",
+      onClick: async () => {
+        setBusy(use, true);
+        try {
+          await onLink?.();
+        } finally {
+          setBusy(use, false);
+        }
+      },
+    });
+    return h(
+      "div",
+      { class: "auth-notice", role: "status" },
+      h(
+        "p",
+        {},
+        `${NOT_SHOWN}: read it with your GitHub sign-in, or give it a token of its own ${setupHref ? "in Repo setup" : "below"}.`,
+      ),
+      use,
+      setupLink(),
+    );
+  }
+  if (fix === "addtoken")
+    return h(
+      "div",
+      { class: "auth-notice", role: "status" },
+      h(
+        "p",
+        {},
+        `${NOT_SHOWN}: give it an access token ${setupHref ? "in Repo setup" : "below"}.`,
+      ),
+      setupLink(),
+    );
   if (fix === "relogin")
     return h(
       "div",
@@ -89,12 +161,7 @@ export function authNotice(repo, { next, setupHref = null, signIn = true }) {
           ? "GitHub no longer accepts this repository's access token, so its rules and merge checks wait. Replace the token in Repo setup."
           : "GitHub no longer accepts this repository's access token, so its rules and merge checks wait. Replace the token below.",
       ),
-      setupHref &&
-        iconAction("a", {
-          name: "gear",
-          label: "Open Repo setup",
-          href: setupHref,
-        }),
+      setupLink(),
     );
   return null;
 }

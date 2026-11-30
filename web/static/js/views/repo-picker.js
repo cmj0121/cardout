@@ -25,6 +25,8 @@ export function matches(repo, query) {
 // What a row shows after an import, or for a repo already on the server.
 export function rowNote(repo, result) {
   if (result?.status === "created") return { tone: "ok", text: "Imported" };
+  if (result?.status === "linked")
+    return { tone: "ok", text: "Now reads with your sign-in" };
   if (result?.status === "exists")
     return { tone: "muted", text: "Already on the board" };
   if (result?.status === "error")
@@ -48,7 +50,7 @@ export function createPicker(api) {
   const byName = (name) => s.repos.find((r) => r.fullName === name);
   const settled = (name) => {
     const st = s.results.get(name)?.status;
-    return st === "created" || st === "exists";
+    return st === "created" || st === "linked" || st === "exists";
   };
   const selectable = (repo) => !repo.imported && !settled(repo.fullName);
   const visible = () => s.repos.filter((r) => matches(r, s.query));
@@ -96,7 +98,7 @@ export function createPicker(api) {
     // In list order; the server takes at most MAX_IMPORT at once.
     picked: () =>
       s.repos.map((r) => r.fullName).filter((n) => s.selected.has(n)),
-    // → the results; created and exists rows leave the selection.
+    // → the results; created, linked and exists rows leave the selection.
     async importSelected() {
       const names = this.picked();
       if (names.length === 0 || s.importing) return [];
@@ -122,6 +124,8 @@ export function summary(results) {
     parts.push(
       `Imported ${n("created")} ${n("created") === 1 ? "repository" : "repositories"}`,
     );
+  if (n("linked"))
+    parts.push(`${n("linked")} now read with your GitHub sign-in`);
   if (n("exists")) parts.push(`${n("exists")} already on the board`);
   if (n("error")) parts.push(`${n("error")} failed`);
   return parts.join(", ");
