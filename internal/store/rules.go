@@ -46,7 +46,7 @@ func DefaultRules() Rules {
 type rulesFile struct {
 	Version *int `yaml:"version"`
 	Repo    *struct {
-		Hash *string `yaml:"hash"`
+		Hash any     `yaml:"hash"` // legacy: the board keeps the hash; any value is accepted and ignored
 		Name *string `yaml:"name"`
 	} `yaml:"repo"`
 	Git *struct {
@@ -75,7 +75,8 @@ type rulesFile struct {
 var trailerPattern = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
 
 // ParseRules parses .cardout.yaml text (≤ 64 KiB); errors are *Error{Code: Invalid}.
-// repo.hash is optional ("" when absent); when present it must be 8 hex digits.
+// repo.hash is legacy and never rejected: yamlHash is its upper-cased value when it is
+// 8 hex digits, "" otherwise. The board's hash comes from the git URL, not from the file.
 func ParseRules(text []byte) (yamlHash, name string, r Rules, err error) {
 	if len(text) > MaxRulesText {
 		return "", "", Rules{}, fail(Invalid, "rules are %d bytes, the limit is %d", len(text), MaxRulesText)
@@ -87,10 +88,9 @@ func ParseRules(text []byte) (yamlHash, name string, r Rules, err error) {
 	if f.Version == nil || *f.Version != 1 {
 		return "", "", Rules{}, fail(Invalid, "rules version must be 1")
 	}
-	if f.Repo != nil && f.Repo.Hash != nil {
-		yamlHash = strings.ToUpper(*f.Repo.Hash)
-		if !hashPattern.MatchString(yamlHash) {
-			return "", "", Rules{}, fail(Invalid, "bad repository hash %s", *f.Repo.Hash)
+	if f.Repo != nil {
+		if s, ok := f.Repo.Hash.(string); ok && hashPattern.MatchString(strings.ToUpper(s)) {
+			yamlHash = strings.ToUpper(s)
 		}
 	}
 	if f.Repo != nil && f.Repo.Name != nil {

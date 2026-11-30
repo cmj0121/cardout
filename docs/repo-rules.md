@@ -73,7 +73,6 @@ See [Cards](cards.md) for card keys and [Lifecycle](lifecycle.md) for how these 
 ```yaml
 version: 1
 repo:
-  hash: 3F9A1B2C
   name: me/demo
 git:
   default_branch: main
@@ -97,7 +96,7 @@ agents:
 | Key                     | Default   | Accepted values                                                          |
 | ----------------------- | --------- | ------------------------------------------------------------------------ |
 | `version`               | required  | `1`.                                                                     |
-| `repo.hash`             | none      | 8 hexadecimal characters; upper-cased when read. The agent writes it.    |
+| `repo.hash`             | none      | Legacy and ignored: the board generates the hash from the git URL.       |
 | `repo.name`             | unchanged | 1..200 characters. When present, it renames the repository on the board. |
 | `git.default_branch`    | `main`    | 1..200 characters, no whitespace.                                        |
 | `git.trailer`           | `Cardout` | 1..64 of `A-Z`, `a-z`, `0-9` and `-`.                                    |
@@ -114,10 +113,9 @@ agents:
 A commit delivering a card carries the trailer `<trailer>: <key>`, such as `Cardout: CO-3F9A1B2C-42`. Durations are
 written like `45m` or `1h30m`.
 
-`repo.hash` records the server's hash in the repository, so every clone can see which repository it is on the board.
-It never decides which repository the file belongs to: the git URL does. When the file has no `repo.hash`, or a
-different one, the board notes that the file still needs the server's hash, and the agent writes it on its next work
-branch. Cards use the server's hash either way.
+The repository hash lives on the board, not in the repository: the server generates it from the git URL when the
+repository is registered, and the URL alone says which repository the file belongs to. Nobody writes the hash into
+`.cardout.yaml`. An older file that still carries `repo.hash` is read as before and the key is ignored.
 
 The server reads the file strictly, at most 64 KiB: an unknown key or a value out of bounds is rejected as `invalid`,
 and the rules in force stay as they were. A repository with no `.cardout.yaml` uses the defaults. A new handle time
@@ -167,9 +165,6 @@ A private GitHub repository needs a GitHub access token (a personal access token
 contents). Enter it when you register, or later in **Repo setup**. The server stores it encrypted with
 `CARDOUT_SECRET` (see [Modes](modes.md#credentials)) and the board only shows whether one is set. Tokens are
 accepted for `github.com` only.
-
-The agent then writes `repo.hash` with the server's hash into `.cardout.yaml` on its next work branch, creating the
-file when there is none, and it reaches the default branch with that branch's pull request.
 
 A fork that wants its own cards registers its own URL and gets its own repository hash, so its cards never collide
 with the original's.

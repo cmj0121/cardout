@@ -93,9 +93,9 @@ and the server returns `source: "agent"`. A missing file applies the default rul
 not read the repository, so an agent can check which repository a hash belongs to (its `url`) before it syncs.
 
 Each repository in a result carries `url`, `defaultBranch`, `readStatus` (`unknown`, `ok`, `unreadable` or
-`no_url`), `lastReadError`, `lastReadAt` and `rulesHash`, the `repo.hash` in the `.cardout.yaml` last read (null
-when the file or the key is missing). When `rulesHash` is not `hash`, the file still needs the server's hash; agents
-use the server's hash in trailers either way.
+`no_url`), `lastReadError`, `lastReadAt` and `rulesHash`, the legacy `repo.hash` in the `.cardout.yaml` last read (null
+when the file or the key is missing). It is informational only: the server's `hash` comes from the git URL, nothing
+needs to write it into the file, and agents use the server's hash in trailers.
 
 ### Reading cards
 

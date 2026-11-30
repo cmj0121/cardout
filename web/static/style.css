@@ -2596,14 +2596,8 @@ a.read-badge:hover {
   max-width: 24rem;
 }
 
-.rules-refresh,
-.hash-note {
+.rules-refresh {
   margin: 0 0 0.85rem;
-}
-
-.hash-note code {
-  font-size: 0.8125rem;
-  overflow-wrap: anywhere;
 }
 
 /* The merge check's events: CardOut itself, marked with the setup gear. */

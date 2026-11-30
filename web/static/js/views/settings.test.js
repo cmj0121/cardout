@@ -9,7 +9,6 @@ import {
   copyText,
   exportCards,
   exportedText,
-  hashNote,
   installLines,
   render,
   installSection,
@@ -575,22 +574,6 @@ test("a legacy repo without a URL is prompted to add one", () => {
   assert.ok(walk(el).includes(forms.source));
 });
 
-test("hashNote appears when .cardout.yaml does not carry the server hash", () => {
-  assert.equal(hashNote(read()), null);
-  assert.equal(
-    hashNote(read({ readStatus: "unknown", rulesHash: null })),
-    null,
-  );
-  assert.match(
-    hashNote(read({ rulesHash: null })).textContent,
-    /^\.cardout\.yaml has no repo\.hash yet\. The agent writes repo\.hash: AB12CD34 to it on its next work branch/,
-  );
-  assert.match(
-    hashNote(read({ rulesHash: "0BADF00D" })).textContent,
-    /still has repo\.hash: 0BADF00D\. The agent writes repo\.hash: AB12CD34/,
-  );
-});
-
 test("rulesSection offers Refresh rules for a repo with a URL", () => {
   const refreshed = [];
   const el = rulesSection(DEFAULT_RULES, "AB12CD34", {
@@ -599,7 +582,7 @@ test("rulesSection offers Refresh rules for a repo with a URL", () => {
   });
   assert.match(el.textContent, /The server reads it on register/);
   assert.match(el.textContent, /Last read/);
-  assert.match(el.textContent, /has no repo\.hash yet/);
+  assert.doesNotMatch(el.textContent, /repo\.hash/);
   const button = walk(el).find(
     (n) => n.tag === "button" && n.textContent === "Refresh rules",
   );

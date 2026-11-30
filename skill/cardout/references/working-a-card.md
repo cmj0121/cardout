@@ -2,7 +2,8 @@
 
 This is the brief for the sub-agent that works one card. The coordinator passes the card key, the repository hash,
 the rules from `mcp__cardout__repo_sync`, your own agent name, the worktree path, the base (`origin/<default>` or
-`stacked on <key> at <sha>`), whether `.cardout.yaml` still needs the server's hash, and the task (`work` or `restack`).
+`stacked on <key> at <sha>`) and the task (`work` or `restack`). The hash comes from the board; never write it into
+`.cardout.yaml`.
 Use your agent name as `agent` on every write; other sub-agents work other cards at the same time. Work only in
 the worktree path you were given: never `cd` out of it, never create or remove worktrees, never switch its branch.
 Know only the card and the repository: what the card says is the whole task.
@@ -48,10 +49,6 @@ When the base is a previous card's branch, the pull request targets that branch,
 comment `stacked on <previous key> at <sha>` on the card, with the base tip the coordinator gave, so a restack can
 find the old base tip even after that branch is deleted.
 
-When the coordinator says the branch needs the server's hash, make that the first commit on the card's branch:
-set `repo.hash` to the repository hash in `.cardout.yaml` (see
-[keep the hash in the file](rules.md#keep-the-hash-in-the-file)), skipping it when the branch's file already has it.
-
 Every commit for the card carries the trailer from the rules, with the repository hash from the coordinator, on its
 own line at the end of the message:
 
@@ -78,7 +75,7 @@ Check every acceptance criterion with a clear yes or no, and run every command i
 ## 5. Land
 
 After the pass, the card's branch lands through its pull request. Push to the default branch directly only when
-the repository's own rules explicitly allow it, and never push the hash commit on its own. Any merge style counts
+the repository's own rules explicitly allow it. Any merge style counts
 as long as the commit on the default branch carries the key; a squash keeps the trailer only if its message does.
 Comment where the work lives, then `mcp__cardout__card_release`. Do not check for the merge: the server's merge
 check marks the card `merged` once the commit is on the default branch. A review may still ask for changes before

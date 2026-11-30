@@ -37,17 +37,17 @@ tool an agent can call.
 
 ## What an agent can do
 
-| Action                  | What happens                                                                               |
-| ----------------------- | ------------------------------------------------------------------------------------------ |
-| **File a card**         | Writes a new card with its subject, type, summary and acceptance criteria.                 |
-| **File a tree**         | Breaks an idea into an epic with its stories and tasks, filed as nested cards.             |
-| **List and find**       | Reads the backlog in priority order, filtered by type, by parent or by text.               |
-| **Queue a card**        | Moves a task or bug, or every one beneath an epic or story, from `initial` to `queued`.    |
-| **Pick a card**         | Puts a pick label on the card, making the agent its holder. The status stays as it is.     |
-| **Move a card**         | As the holder, moves the card to its next status, always with a comment.                   |
-| **Block a card**        | Hands the card to a human, with a note saying what it needs.                               |
-| **Close a card**        | As the holder, ends a card that is no longer needed, with a comment saying why.            |
-| **Set up a repository** | Registers the repository by its git URL and writes the server's hash into `.cardout.yaml`. |
+| Action                  | What happens                                                                            |
+| ----------------------- | --------------------------------------------------------------------------------------- |
+| **File a card**         | Writes a new card with its subject, type, summary and acceptance criteria.              |
+| **File a tree**         | Breaks an idea into an epic with its stories and tasks, filed as nested cards.          |
+| **List and find**       | Reads the backlog in priority order, filtered by type, by parent or by text.            |
+| **Queue a card**        | Moves a task or bug, or every one beneath an epic or story, from `initial` to `queued`. |
+| **Pick a card**         | Puts a pick label on the card, making the agent its holder. The status stays as it is.  |
+| **Move a card**         | As the holder, moves the card to its next status, always with a comment.                |
+| **Block a card**        | Hands the card to a human, with a note saying what it needs.                            |
+| **Close a card**        | As the holder, ends a card that is no longer needed, with a comment saying why.         |
+| **Set up a repository** | Registers the repository by its git URL; the server generates its hash from that URL.   |
 
 An agent can pick any card in `queued`, `planning`, `processing` or `verifying` that nobody holds, including a
 card another agent left partway through. It never picks a card in `initial`: a card is worked only once a human on

@@ -344,7 +344,8 @@ before it answers, so an unreadable repository is not registered. A URL already 
 naming its hash. `token` is a GitHub access token, accepted for `github.com` only and stored encrypted with
 `CARDOUT_SECRET`; responses carry only `hasToken`. A repository's URL cannot be changed once set. Each repository
 carries `url`, `hasToken`, `defaultBranch`, `readStatus` (`unknown`, `ok`, `unreadable` or `no_url`),
-`lastReadError`, `lastReadAt` and `rulesHash` (the `repo.hash` in its `.cardout.yaml`).
+`lastReadError`, `lastReadAt` and `rulesHash` (the legacy `repo.hash` in its `.cardout.yaml`, ignored; the hash comes
+from the git URL).
 
 `events` is a `text/event-stream` that opens with `retry: 3000` and an `event: ready`, then sends an
 `event: change` whenever the repo's cards or rules change, from the API or from agents over MCP, with data such as
