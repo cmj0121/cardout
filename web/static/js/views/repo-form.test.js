@@ -63,6 +63,7 @@ const walk = (node, out = []) => {
 before(() => {
   globalThis.document = {
     createElement: (tag) => new FakeNode(tag),
+    createElementNS: (_ns, tag) => new FakeNode(tag),
     createTextNode: (text) => ({ text }),
   };
   globalThis.FormData = class {

@@ -1,5 +1,5 @@
 import { signInURL } from "../auth.js";
-import { h, setBusy } from "../dom.js";
+import { h, iconAction, setBusy } from "../dom.js";
 import { parseRepoURL } from "../repourl.js";
 import { sentence, trackDirty } from "./create.js";
 
@@ -71,11 +71,12 @@ export function authNotice(repo, { next, setupHref = null, signIn = true }) {
         {},
         "GitHub no longer accepts the sign-in token this repository reads with, so its rules and merge checks wait. Sign in to GitHub again to renew it; the server reads the repository again right after. A token of its own in Repo setup keeps it from depending on your sign-in.",
       ),
-      h(
-        "a",
-        { class: "button button-primary", href: signInURL(next) },
-        "Sign in to GitHub again",
-      ),
+      iconAction("a", {
+        name: "signin",
+        label: "Sign in to GitHub again",
+        className: "icon-button-primary icon-button-labelled",
+        href: signInURL(next),
+      }),
     );
   if (fix === "token")
     return h(
@@ -89,7 +90,11 @@ export function authNotice(repo, { next, setupHref = null, signIn = true }) {
           : "GitHub no longer accepts this repository's access token, so its rules and merge checks wait. Replace the token below.",
       ),
       setupHref &&
-        h("a", { class: "button", href: setupHref }, "Open Repo setup"),
+        iconAction("a", {
+          name: "gear",
+          label: "Open Repo setup",
+          href: setupHref,
+        }),
     );
   return null;
 }
@@ -132,8 +137,13 @@ function label(text, control, hint, hintId) {
 
 const errorLine = () => h("p", { class: "form-error", role: "alert" });
 
-const primary = (text) =>
-  h("button", { type: "submit", class: "button button-primary" }, text);
+const primary = (name, label) =>
+  iconAction("button", {
+    type: "submit",
+    name,
+    label,
+    className: "icon-button-primary",
+  });
 
 // The token field shows only while the URL points at github.com;
 // then(parsed) also runs on each URL edit.
@@ -197,7 +207,7 @@ export function repoForm({ api, toast, onCreated, onCancel }) {
   });
   const token = tokenInput();
   const tokenField = tokenLabel("Access token", token);
-  const submit = primary("Register repository");
+  const submit = primary("add", "Register repository");
   watchURL(url, tokenField, (u) =>
     name.setAttribute("placeholder", u?.displayName ?? "owner/repo"),
   );
@@ -217,11 +227,11 @@ export function repoForm({ api, toast, onCreated, onCancel }) {
       "div",
       { class: "dialog-actions" },
       onCancel &&
-        h(
-          "button",
-          { type: "button", class: "button", onClick: onCancel },
-          "Cancel",
-        ),
+        iconAction("button", {
+          name: "close",
+          label: "Cancel",
+          onClick: onCancel,
+        }),
       submit,
     ),
   );
@@ -246,7 +256,7 @@ export function sourceForm({ api, toast, repo }) {
   const url = urlInput();
   const token = tokenInput();
   const tokenField = tokenLabel("Access token", token);
-  const submit = primary("Add URL");
+  const submit = primary("check", "Add URL");
   watchURL(url, tokenField);
   const form = h(
     "form",
@@ -274,7 +284,7 @@ export function sourceForm({ api, toast, repo }) {
 export function tokenForm({ api, toast, repo }) {
   const error = errorLine();
   const token = tokenInput();
-  const submit = primary("Save token");
+  const submit = primary("lock", "Save token");
   const form = h(
     "form",
     { class: "token-form", novalidate: true, hidden: true },

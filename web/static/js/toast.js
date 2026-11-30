@@ -1,4 +1,4 @@
-import { h, icon } from "./dom.js";
+import { h, icon, iconAction } from "./dom.js";
 
 export const TOAST_MS = 4000;
 export const NOTICE_MS = 8000;
@@ -69,17 +69,12 @@ function show(text, kind, ms) {
     },
     h("span", { class: "toast-icon" }, icon(ICONS[tone])),
     h("p", { class: "toast-text" }, text),
-    h(
-      "button",
-      {
-        type: "button",
-        class: "toast-dismiss",
-        "aria-label": "Dismiss",
-        title: "Dismiss",
-        onClick: close,
-      },
-      icon("close"),
-    ),
+    iconAction("button", {
+      name: "close",
+      label: "Dismiss",
+      className: "toast-dismiss",
+      onClick: close,
+    }),
   );
   toasts().append(el);
   run();

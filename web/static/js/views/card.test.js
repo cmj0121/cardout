@@ -844,12 +844,12 @@ test("every action button has an accessible name and a matching tip", () =>
       ],
     );
     for (const b of buttons) {
-      const tip = first(b, (n) => n.className === "icon-tip");
+      const tip = first(b, (n) => n.className === "tip");
       assert.equal(tip.attrs["aria-hidden"], "true");
       assert.ok(text(tip).startsWith(b.attrs["aria-label"]));
     }
     assert.match(
-      text(first(buttons[2], (n) => n.className === "icon-tip")),
+      text(first(buttons[2], (n) => n.className === "tip")),
       /Agents can pick it/,
     );
     buttons[3].dispatch("click");

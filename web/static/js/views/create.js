@@ -1,4 +1,4 @@
-import { clear, h, setBusy } from "../dom.js";
+import { clear, h, iconAction, setBusy } from "../dom.js";
 import { TYPES } from "../model.js";
 import { LABELS } from "./board.js";
 
@@ -291,16 +291,17 @@ export function render(root, { api, session, toast, preset = {}, onCreated }) {
     h(
       "div",
       { class: "dialog-actions" },
-      h(
-        "button",
-        { type: "button", class: "button", onClick: () => root.close?.() },
-        "Cancel",
-      ),
-      h(
-        "button",
-        { type: "submit", class: "button button-primary" },
-        "Create card",
-      ),
+      iconAction("button", {
+        name: "close",
+        label: "Cancel",
+        onClick: () => root.close?.(),
+      }),
+      iconAction("button", {
+        type: "submit",
+        name: "add",
+        label: "Create card",
+        className: "icon-button-primary",
+      }),
     ),
   );
 

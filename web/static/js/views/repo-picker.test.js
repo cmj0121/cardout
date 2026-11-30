@@ -61,6 +61,7 @@ const walk = (node, out = []) => {
 before(() => {
   globalThis.document = {
     createElement: (tag) => new FakeNode(tag),
+    createElementNS: (_ns, tag) => new FakeNode(tag),
     createTextNode: (text) => ({ text }),
   };
 });
@@ -344,7 +345,8 @@ test("a failed list shows the server's reason", async () => {
 test("the first page animates a loader, not a status line, then hides it", async () => {
   const t = mountPicker({ github: GH, githubPerPage: 2 });
   const loader = () => t.nodes().find((n) => n.className === "loader");
-  const more = () => t.nodes().find((n) => n.className === "button gh-more");
+  const more = () =>
+    t.nodes().find((n) => n.className === "icon-button gh-more");
   assert.ok(!loader().hasAttribute("hidden"));
   assert.match(loader().textContent, /Loading your repositories/);
   assert.equal(loader().attrs.role, "status");

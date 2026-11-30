@@ -536,7 +536,7 @@ h1 {
   overflow-wrap: anywhere;
 }
 
-.toast-dismiss {
+.icon-button.toast-dismiss {
   display: inline-grid;
   flex: none;
   place-items: center;
@@ -550,8 +550,8 @@ h1 {
   cursor: pointer;
 }
 
-.toast-dismiss:hover,
-.toast-dismiss:focus-visible {
+.icon-button.toast-dismiss:hover,
+.icon-button.toast-dismiss:focus-visible {
   background: color-mix(in srgb, var(--ink) 10%, transparent);
   color: var(--ink);
 }
@@ -715,12 +715,16 @@ body:has(.load-error) {
   color: var(--alarm);
 }
 
-.icon-tip,
-.check-tip {
+/* The one tooltip: a host shows its direct .tip child on hover and keyboard
+   focus. It sits beside the host, never over it; placeTip() (dom.js) shifts
+   it by --tip-dx to stay in the viewport and flips it to the other side
+   (.tip-above, .tip-below) when it would run off the top or bottom. */
+.tip {
   position: absolute;
   top: calc(100% + 0.35rem);
   right: 0;
   z-index: 4;
+  translate: var(--tip-dx, 0) 0;
   width: max-content;
   max-width: min(17rem, calc(100vw - 2.3rem));
   padding: 0.35rem 0.6rem;
@@ -749,19 +753,108 @@ body:has(.load-error) {
   display: none;
 }
 
-.icon-button:hover .icon-tip,
-.icon-button:focus-visible .icon-tip,
-.check-badge:hover .check-tip,
-.check-badge:focus-visible .check-tip {
+:hover > .tip,
+:focus-visible > .tip {
   opacity: 1;
   visibility: visible;
   transition-delay: 0s;
 }
 
+/* Actions at the foot of a dialog or the card view: tips open upward. */
+.dialog-actions .tip,
+.modal-foot .tip {
+  top: auto;
+  bottom: calc(100% + 0.35rem);
+}
+
+.tip.tip-above {
+  top: auto;
+  bottom: calc(100% + 0.35rem);
+}
+
+.tip.tip-below {
+  top: calc(100% + 0.35rem);
+  bottom: auto;
+}
+
+/* A primary action (a dialog's confirm): the accent stamp. */
+.icon-button-primary,
+.icon-button-primary:hover,
+.icon-button-primary:focus-visible {
+  background: var(--card-back);
+  color: var(--on-accent);
+}
+
+.icon-button-primary:hover,
+.icon-button-primary:focus-visible {
+  background: color-mix(in srgb, var(--card-back) 85%, var(--ink));
+}
+
+.icon-button-danger,
+.icon-button-danger:hover,
+.icon-button-danger:focus-visible {
+  background: var(--alarm);
+  color: var(--on-accent);
+}
+
+.icon-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* A page's one call to action: the icon with its name written out. */
+.icon-button-labelled {
+  width: auto;
+  height: auto;
+  min-height: 2.25rem;
+  grid-auto-flow: column;
+  gap: 0.5rem;
+  padding: 0.5rem 1rem;
+  font-weight: 600;
+}
+
+.icon-button-labelled > .tip {
+  position: static;
+  translate: none;
+  max-width: none;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  opacity: 1;
+  visibility: visible;
+}
+
+/* In flight: the icon gives way to a spinner; the name and size stay. */
+.icon-button[aria-busy="true"] {
+  cursor: progress;
+}
+
+.icon-button[aria-busy="true"] > .icon {
+  visibility: hidden;
+}
+
+.icon-button[aria-busy="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 0.9rem;
+  height: 0.9rem;
+  margin: auto;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: busy-spin 0.7s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .icon-tip,
-  .check-tip {
+  .tip {
     transition: none;
+  }
+
+  .icon-button[aria-busy="true"]::after {
+    animation: busy-breathe 1.6s ease-in-out infinite;
   }
 }
 
@@ -779,7 +872,7 @@ body:has(.load-error) {
   display: none;
 }
 
-.toolbar-more[open] > summary .icon-tip {
+.toolbar-more[open] > summary .tip {
   opacity: 0;
   visibility: hidden;
 }
@@ -806,7 +899,8 @@ body:has(.load-error) {
 }
 
 .toolbar-more-items .icon-button,
-.toolbar-more-items .check-badge {
+.toolbar-more-items .check-badge,
+.menu-items .icon-button {
   width: auto;
   height: auto;
   min-height: 2.25rem;
@@ -821,9 +915,16 @@ body:has(.load-error) {
   color: var(--alarm);
 }
 
-.toolbar-more-items .icon-tip,
-.toolbar-more-items .check-tip {
+.menu-items .icon-button.menu-forget {
+  color: var(--alarm);
+}
+
+/* In a menu the name is written out: the tip shows in place, always. */
+.toolbar-more-items .tip,
+.menu-items .tip,
+.tile-menu .tip {
   position: static;
+  translate: none;
   opacity: 1;
   visibility: visible;
   max-width: none;
@@ -831,6 +932,11 @@ body:has(.load-error) {
   background: none;
   color: inherit;
   white-space: normal;
+}
+
+.menu-items .tip,
+.tile-menu .tip {
+  font-size: inherit;
 }
 
 .chips {
@@ -1273,12 +1379,6 @@ body:has(.board) #app,
 
 .clear-filter {
   margin-top: 0.2rem;
-  padding: 0.3rem 0.75rem;
-  font-size: 0.8125rem;
-}
-
-.clear-filter:hover {
-  border-color: var(--card-back);
 }
 
 .empty {
@@ -1288,31 +1388,21 @@ body:has(.board) #app,
 }
 
 .add-card {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
+  flex: none;
   margin: 0 0.5rem 0.5rem;
-  padding: 0.45rem 0.5rem;
-  border: 0;
-  border-radius: 0.5rem;
-  background: none;
-  color: var(--muted);
-  font: inherit;
-  font-size: 0.875rem;
-  text-align: left;
-  cursor: pointer;
+}
+
+/* Low in the column: its tip opens beside it, toward the column's middle. */
+.add-card > .tip {
+  top: 50%;
+  right: auto;
+  left: calc(100% + 0.35rem);
+  translate: 0 -50%;
 }
 
 .add-card:hover {
   background: var(--panel-hot);
   color: var(--ink);
-}
-
-.add-plus {
-  width: 1rem;
-  font-size: 1.125rem;
-  line-height: 1;
-  text-align: center;
 }
 
 .board-card {
@@ -1469,6 +1559,26 @@ body:has(.board) #app,
   cursor: pointer;
 }
 
+.tile-menu .icon-button {
+  display: flex;
+  align-items: center;
+  justify-content: start;
+  gap: 0.5rem;
+  height: auto;
+}
+
+.tile-menu .icon-button:disabled {
+  opacity: 1;
+}
+
+/* Inside a tile (a scrolling column) the menu button's tip opens leftward,
+   across its own card, so the column never clips it. */
+.tile-menu-button > .tip {
+  top: 50%;
+  right: calc(100% + 0.35rem);
+  translate: 0 -50%;
+}
+
 .tile-menu [role="menuitem"]:hover:not(:disabled),
 .tile-menu [role="menuitem"]:focus-visible {
   background: var(--bg);
@@ -1504,34 +1614,6 @@ body:has(.board) #app,
 .agent-logo {
   flex: none;
   overflow: visible;
-}
-
-.pick-tip {
-  position: absolute;
-  top: calc(100% + 0.35rem);
-  right: 0;
-  z-index: 2;
-  width: max-content;
-  max-width: 15rem;
-  padding: 0.3rem 0.55rem;
-  border-radius: 0.35rem;
-  background: var(--ink);
-  color: var(--bg);
-  font-size: 0.75rem;
-  line-height: 1.35;
-  pointer-events: none;
-  opacity: 0;
-  visibility: hidden;
-  transition:
-    opacity 120ms ease,
-    visibility 0s linear 120ms;
-}
-
-.pick-badge:hover .pick-tip,
-.pick-badge:focus-visible .pick-tip {
-  opacity: 1;
-  visibility: visible;
-  transition-delay: 0s;
 }
 
 .board-card.picked {
@@ -1897,11 +1979,7 @@ body:has(.board) #app,
 }
 
 .unblock-button {
-  padding: 0.35rem 0.85rem;
-  border-color: var(--alarm);
   color: var(--alarm);
-  font-size: 0.875rem;
-  font-weight: 600;
 }
 
 .unblock-button:hover {
@@ -2510,14 +2588,9 @@ a.button {
 }
 
 /* The foot sits at the bottom: tips and the More menu open upward. */
-.card-actions .icon-tip,
 .card-actions .toolbar-more-items {
   top: auto;
   bottom: calc(100% + 0.35rem);
-}
-
-.card-actions .toolbar-more-items .icon-tip {
-  bottom: auto;
 }
 
 .modal-missing .empty {
@@ -2770,13 +2843,6 @@ a.button {
 
 .install-copy {
   flex: none;
-  padding: 0.35rem 0.8rem;
-  font-size: 0.875rem;
-}
-
-.install-copy:hover {
-  border-color: var(--panel-ring);
-  background: var(--panel-hot);
 }
 
 .seo-links {
@@ -2815,8 +2881,6 @@ a.button {
   }
 
   .pile,
-  .pick-tip,
-  .check-tip,
   .pile-toggle .icon {
     transition: none;
   }

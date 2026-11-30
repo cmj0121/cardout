@@ -1,5 +1,5 @@
 import { csvFilename, downloadCSV, toCSV } from "../csv.js";
-import { clear, h, setBusy } from "../dom.js";
+import { clear, h, iconAction, setBusy } from "../dom.js";
 import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../model.js";
 import {
   LABELS,
@@ -84,22 +84,23 @@ export function installSection(origin, onCopy) {
             "div",
             { class: "install-row" },
             code,
-            h(
-              "button",
-              {
-                type: "button",
-                class: "button install-copy",
-                "aria-describedby": id,
-                onClick: () => onCopy(line, code),
-              },
-              "Copy",
-            ),
+            copyAction(id, () => onCopy(line, code)),
           ),
         );
       }),
     ),
   );
 }
+
+// Copy, as an icon; `id` names the text it copies.
+const copyAction = (id, onClick) =>
+  iconAction("button", {
+    name: "copy",
+    label: "Copy",
+    className: "install-copy",
+    "aria-describedby": id,
+    onClick,
+  });
 
 export const SEO_SNIPPET = "seo:\n  visibility: public";
 
@@ -156,16 +157,7 @@ export function seoSection(origin, hash, rules, onCopy) {
       "div",
       { class: "install-row" },
       code,
-      h(
-        "button",
-        {
-          type: "button",
-          class: "button install-copy",
-          "aria-describedby": id,
-          onClick: () => onCopy(line, code),
-        },
-        "Copy",
-      ),
+      copyAction(id, () => onCopy(line, code)),
     ),
   );
 }
@@ -290,15 +282,11 @@ export function rulesSection(rules, hash, { repo, onRefresh } = {}) {
       h(
         "div",
         { class: "setup-actions rules-refresh" },
-        h(
-          "button",
-          {
-            type: "button",
-            class: "button",
-            onClick: (e) => onRefresh(e.currentTarget),
-          },
-          "Refresh rules",
-        ),
+        iconAction("button", {
+          name: "retry",
+          label: "Refresh rules",
+          onClick: (e) => onRefresh(e.currentTarget),
+        }),
         h("span", { class: "setup-hint" }, lastRead(repo)),
       ),
     rules
@@ -419,8 +407,8 @@ export const readError = (repo) =>
     repo.lastReadError ?? "the server could not read the repository",
   ).replace(/\.$/, "");
 
-const smallButton = (text, onClick, cls = "button") =>
-  h("button", { type: "button", class: cls, onClick }, text);
+const smallAction = (name, label, onClick, className = "") =>
+  iconAction("button", { name, label, onClick, className });
 
 // The token as set or not set, never its value. Remove asks once, in place.
 function tokenLine(repo, { api, toast, form }) {
@@ -432,17 +420,20 @@ function tokenLine(repo, { api, toast, form }) {
   };
   // Returns the Remove button, where focus goes back after "Keep it".
   const idle = () => {
-    const remove = repo.hasToken && smallButton("Remove", ask);
+    const remove = repo.hasToken && smallAction("trash", "Remove", ask);
     show(
       h("span", {}, repo.hasToken ? "Set" : "Not set"),
-      smallButton(repo.hasToken ? "Replace" : "Add token", open),
+      repo.hasToken
+        ? smallAction("edit", "Replace", open)
+        : smallAction("lock", "Add token", open),
       remove,
     );
     return remove;
   };
   function ask() {
-    const keep = smallButton("Keep it", () => idle().focus());
-    const remove = smallButton(
+    const keep = smallAction("close", "Keep it", () => idle().focus());
+    const remove = smallAction(
+      "trash",
       "Remove token",
       async () => {
         setBusy(remove, true);
@@ -455,7 +446,7 @@ function tokenLine(repo, { api, toast, form }) {
           idle();
         }
       },
-      "button button-danger",
+      "icon-button-danger",
     );
     show(
       h(
@@ -663,18 +654,15 @@ export function render(
           h(
             "div",
             { class: "setup-actions" },
-            h(
-              "button",
-              {
-                type: "button",
-                class: "button button-primary",
-                onClick: () => {
-                  downloadCSV(csvFilename(repo.name), toCSV(picked));
-                  toast(exportedText(picked.length));
-                },
+            iconAction("button", {
+              name: "download",
+              label: "Export CSV",
+              className: "icon-button-primary",
+              onClick: () => {
+                downloadCSV(csvFilename(repo.name), toCSV(picked));
+                toast(exportedText(picked.length));
               },
-              "Export CSV",
-            ),
+            }),
             h(
               "span",
               { class: "setup-hint" },

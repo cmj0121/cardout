@@ -1,7 +1,7 @@
 // "Add repository": one dialog, two tabs. From GitHub imports repositories the
 // signed-in account can reach; Manual registers one by its git URL. Without
 // GitHub sign-in the GitHub tab stays visible but disabled, with the reason.
-import { clear, h } from "../dom.js";
+import { clear, h, iconAction } from "../dom.js";
 import { repoForm } from "./repo-form.js";
 import { repoPicker } from "./repo-picker.js";
 
@@ -162,12 +162,9 @@ export function openAddRepo(ctx) {
 
 // The button that opens the dialog, for the empty board and the settings page.
 export const addRepoButton = (ctx) =>
-  h(
-    "button",
-    {
-      type: "button",
-      class: "button button-primary add-repo-open",
-      onClick: () => openAddRepo(ctx),
-    },
-    "Add repository",
-  );
+  iconAction("button", {
+    name: "add",
+    label: "Add repository",
+    className: "icon-button-primary add-repo-open",
+    onClick: () => openAddRepo(ctx),
+  });

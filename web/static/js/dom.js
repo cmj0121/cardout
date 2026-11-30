@@ -227,9 +227,58 @@ const ICONS = {
       { cx: 8, cy: 11.4, r: 0.7, fill: "currentColor", stroke: "none" },
     ],
   ],
+  // A circling arrow: do it again.
+  retry: [
+    ["path", { d: "M13.25 8A5.25 5.25 0 1 1 11.7 4.3" }],
+    ["path", { d: "M12 1.75v2.75H9.25", "stroke-linejoin": "round" }],
+  ],
+  // A sheet laid over another.
+  copy: [
+    ["rect", { x: 5.25, y: 5.25, width: 8.5, height: 8.5, rx: 1.25 }],
+    [
+      "path",
+      {
+        d: "M10.75 5.25V3.5a1.25 1.25 0 0 0-1.25-1.25H3.5A1.25 1.25 0 0 0 2.25 3.5v6a1.25 1.25 0 0 0 1.25 1.25h1.75",
+      },
+    ],
+  ],
+  // An arrow landing on a line: save to this device, or bring in.
+  download: [
+    ["path", { d: "M8 2.25v7.5M4.75 6.5L8 9.75l3.25-3.25" }],
+    ["path", { d: "M2.75 13.25h10.5" }],
+  ],
+  up: [["path", { d: "M8 13V3.5M4 7.5l4-4 4 4" }]],
+  down: [["path", { d: "M8 3v9.5M4 8.5l4 4 4-4" }]],
+  // A funnel struck through: the filter taken off.
+  unfilter: [
+    [
+      "path",
+      { d: "M2 2.75h12L9.5 8.25v4.5l-3 1.5v-6z", "stroke-linejoin": "round" },
+    ],
+    ["path", { d: "M1.75 1.75l12.5 12.5" }],
+  ],
+  // A bin with its lid and two ribs.
+  trash: [
+    ["path", { d: "M2.5 4.25h11" }],
+    ["path", { d: "M6 4.25v-1.5h4v1.5" }],
+    ["path", { d: "M3.75 4.25l.75 9a1 1 0 0 0 1 .9h5a1 1 0 0 0 1-.9l.75-9" }],
+    ["path", { d: "M6.75 7v4.5M9.25 7v4.5" }],
+  ],
+  // An arrow entering through a door.
+  signin: [
+    ["path", { d: "M9.5 2.75h2.75a1 1 0 0 1 1 1v8.5a1 1 0 0 1-1 1H9.5" }],
+    ["path", { d: "M2.25 8h7M6.5 5.25L9.25 8 6.5 10.75" }],
+  ],
+  // An arrow leaving through a door.
+  signout: [
+    ["path", { d: "M6.5 2.75H3.75a1 1 0 0 0-1 1v8.5a1 1 0 0 0 1 1H6.5" }],
+    ["path", { d: "M6.75 8h7M11 5.25L13.75 8 11 10.75" }],
+  ],
 };
 
 export const ICON_NAMES = Object.freeze(Object.keys(ICONS));
+
+const DISC = ["circle", { cx: 8, cy: 8, r: 6.25 }];
 
 // Solid recipes over the outline shapes above: the same glyph, only filled.
 // Each list holds an ICONS index or an extra [tag, attrs] shape.
@@ -303,6 +352,55 @@ const SOLID = {
   alert: { fill: [0], cut: [1, 2] },
   info: { fill: [0], cut: [1, 2] },
   warning: { fill: [0], cut: [1, 2] },
+  // Bare strokes have no face to fill: like close, the solid form is a
+  // filled disc with a smaller glyph cut out.
+  retry: {
+    fill: [DISC],
+    cut: [
+      ["path", { d: "M10.75 8A2.75 2.75 0 1 1 9.95 6.05" }],
+      ["path", { d: "M10.25 4.5v1.75H8.5" }],
+    ],
+    skip: [0, 1],
+  },
+  copy: { fill: [0] },
+  download: {
+    fill: [["rect", { x: 2.5, y: 1.5, width: 11, height: 9.5, rx: 2 }]],
+    cut: [["path", { d: "M8 3.5v5M6 6.75l2 2 2-2" }]],
+    skip: [0],
+  },
+  up: {
+    fill: [DISC],
+    cut: [["path", { d: "M8 11V5.25M5.5 7.75L8 5.25l2.5 2.5" }]],
+    skip: [0],
+  },
+  down: {
+    fill: [DISC],
+    cut: [["path", { d: "M8 5v5.75M5.5 8.25L8 10.75l2.5-2.5" }]],
+    skip: [0],
+  },
+  // The strike keeps a gap from the filled funnel it crosses.
+  unfilter: {
+    fill: [0],
+    cut: [["path", { d: "M1.75 1.75l12.5 12.5", "stroke-width": 3.5 }]],
+  },
+  trash: { fill: [2], cut: [3] },
+  // The door filled, the arrow entering it through a gap.
+  signin: {
+    fill: [["rect", { x: 7.5, y: 2, width: 6.5, height: 12, rx: 1.25 }]],
+    cut: [
+      [
+        "path",
+        { d: "M2.25 8h7M6.5 5.25L9.25 8 6.5 10.75", "stroke-width": 3.5 },
+      ],
+    ],
+    skip: [0],
+  },
+  // The door filled, the arrow leaving it through a gap.
+  signout: {
+    fill: [["rect", { x: 2, y: 2, width: 6.5, height: 12, rx: 1.25 }]],
+    cut: [["path", { d: "M6.75 8h3", "stroke-width": 3.5 }]],
+    skip: [0],
+  },
 };
 
 // Larger spot illustrations (64x48); parts carry classes so CSS colours them.
@@ -384,6 +482,82 @@ export function icon(name, { active = false } = {}) {
 // Redraws host's leading icon: its solid form when active, else the outline.
 export function setIcon(host, name, active) {
   host.replaceChild(icon(name, { active }), host.children[0]);
+}
+
+// The one tooltip. Its host shows it on hover and keyboard focus, as long as
+// the tip is the host's direct child (see .tip in style.css).
+export function tip(text, attrs = {}) {
+  return h("span", { ...attrs, class: "tip", role: "tooltip" }, text);
+}
+
+// A labelled icon control. The tip repeats the accessible name (or says
+// more, with `tip`) for sighted hover and focus; it is hidden from assistive
+// tech so the name is read once. It is always the control's last child.
+export function iconAction(
+  tag,
+  { name, label, tip: text = label, className = "", type, active, ...rest },
+) {
+  return h(
+    tag,
+    {
+      ...rest,
+      ...(tag === "button" ? { type: type ?? "button" } : {}),
+      class: className ? `icon-button ${className}` : "icon-button",
+      "aria-label": label,
+    },
+    icon(name, { active }),
+    tip(text, { "aria-hidden": "true" }),
+  );
+}
+
+// Renames an iconAction control: its accessible name and its tip.
+export function relabel(control, label, text = label) {
+  control.setAttribute("aria-label", label);
+  control.children[control.children.length - 1].textContent = text;
+}
+
+// The gap a tip keeps from the viewport's edges.
+const TIP_EDGE = 8;
+
+// Keeps `el` (a .tip) inside the viewport: shifted sideways, and moved to the
+// other side of its host when it would run off the top or bottom. It stays
+// beside its host, so it never covers the control it names.
+export function placeTip(el, view = globalThis.window) {
+  el.style.removeProperty("--tip-dx");
+  el.classList.remove("tip-above", "tip-below");
+  const box = el.getBoundingClientRect();
+  const right = view.innerWidth - TIP_EDGE;
+  const dx =
+    box.left < TIP_EDGE
+      ? TIP_EDGE - box.left
+      : box.right > right
+        ? right - box.right
+        : 0;
+  if (dx) el.style.setProperty("--tip-dx", `${Math.round(dx)}px`);
+  if (box.bottom > view.innerHeight - TIP_EDGE) el.classList.add("tip-above");
+  else if (box.top < TIP_EDGE) el.classList.add("tip-below");
+}
+
+// → the tip a pointer over, or focus on, `node` shows: the direct .tip child
+// of node or of its nearest ancestor that has one.
+export function tipFor(node) {
+  for (let n = node; n?.children; n = n.parentElement) {
+    const found = Array.from(n.children).find((c) =>
+      c.classList?.contains("tip"),
+    );
+    if (found) return found;
+  }
+  return null;
+}
+
+// Places each tip just before it shows, on hover and on focus.
+export function watchTips(doc = globalThis.document) {
+  const place = (e) => {
+    const el = tipFor(e.target);
+    if (el) placeTip(el, doc.defaultView);
+  };
+  doc.addEventListener("pointerover", place);
+  doc.addEventListener("focusin", place);
 }
 
 export function illustration(name) {

@@ -10,7 +10,15 @@ import {
 } from "./js/auth.js";
 import { createApi } from "./js/api.js";
 import { backgroundNotifier, notifyState } from "./js/away.js";
-import { avatar, clear, h, icon, loadingIn } from "./js/dom.js";
+import {
+  avatar,
+  clear,
+  h,
+  icon,
+  iconAction,
+  loadingIn,
+  watchTips,
+} from "./js/dom.js";
 import { LIVE_TEXT, createFollower, editing, trackDrag } from "./js/live.js";
 import { go, onChange, parse } from "./js/router.js";
 import { toast } from "./js/toast.js";
@@ -46,6 +54,7 @@ localStorage.removeItem("cardout.mock.data");
 localStorage.removeItem("cardout.mock.version");
 localStorage.removeItem("cardout.mock.session");
 const root = document.getElementById("app");
+watchTips(document);
 let cleanup = null;
 let renders = 0;
 // The list view on screen (board or status) and the last one the user chose.
@@ -113,22 +122,19 @@ function accountMenu(user) {
           h("span", { class: "menu-login" }, `Signed in as ${user.login}`),
         ),
       user &&
-        h(
-          "button",
-          { type: "button", onClick: () => signOutNow(false) },
-          "Sign out",
-        ),
+        iconAction("button", {
+          name: "signout",
+          label: "Sign out",
+          onClick: () => signOutNow(false),
+        }),
       user &&
-        h(
-          "button",
-          {
-            type: "button",
-            class: "menu-forget",
-            "aria-describedby": "menu-forget-hint",
-            onClick: () => signOutNow(true),
-          },
-          "Sign out and forget my GitHub token",
-        ),
+        iconAction("button", {
+          name: "trash",
+          label: "Sign out and forget my GitHub token",
+          className: "menu-forget",
+          "aria-describedby": "menu-forget-hint",
+          onClick: () => signOutNow(true),
+        }),
       user &&
         h(
           "p",

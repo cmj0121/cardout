@@ -1,12 +1,11 @@
 // The navbar every signed-in view shares. It is built once and kept while
 // the views below it change, so the bell, the merge checker's countdown and
 // the live badge carry on; a view switch only updates links and marks.
-import { h, setIcon } from "../dom.js";
+import { h, iconAction, setIcon } from "../dom.js";
 import {
   PHONE,
   attentionAction,
   boardHash,
-  iconAction,
   mediaQuery,
   moreActions,
   notifyToggle,

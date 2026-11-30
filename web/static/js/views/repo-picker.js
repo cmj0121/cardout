@@ -1,7 +1,7 @@
 // "From GitHub": pick repositories the signed-in account can reach and import
 // them in one request (PLAN D6). Rows are built once per repo and updated in
 // place, so focus and typed filter text survive every change.
-import { h, loader, setBusy } from "../dom.js";
+import { h, iconAction, loader, relabel, setBusy } from "../dom.js";
 import { sentence } from "./create.js";
 
 export const MAX_IMPORT = 50;
@@ -155,16 +155,19 @@ export function repoPicker({ api, toast, onImported, onClose, titled = true }) {
     id: "gh-list",
     "aria-label": "Your GitHub repositories",
   });
-  const more = h(
-    "button",
-    { type: "button", class: "button gh-more", hidden: true },
-    "Load more",
-  );
-  const submit = h(
-    "button",
-    { type: "submit", class: "button button-primary", disabled: true },
-    importLabel(0),
-  );
+  const more = iconAction("button", {
+    name: "down",
+    label: "Load more",
+    className: "gh-more",
+    hidden: true,
+  });
+  const submit = iconAction("button", {
+    type: "submit",
+    name: "download",
+    label: importLabel(0),
+    className: "icon-button-primary",
+    disabled: true,
+  });
 
   function row(repo) {
     const id = `gh-row-${++rowIds}`;
@@ -246,7 +249,7 @@ export function repoPicker({ api, toast, onImported, onClose, titled = true }) {
     all.disabled = s.importing || !shown.some(picker.selectable);
     allLabel.textContent = `Select all ${shown.length} shown`;
     const n = s.selected.size;
-    submit.textContent = s.importing ? "Importing" : importLabel(n);
+    relabel(submit, s.importing ? "Importing" : importLabel(n));
     setBusy(submit, s.importing);
     if (!s.importing) submit.disabled = n === 0 || n > MAX_IMPORT;
     const first = s.loading && s.repos.length === 0;
@@ -338,11 +341,7 @@ export function repoPicker({ api, toast, onImported, onClose, titled = true }) {
     h(
       "div",
       { class: "dialog-actions" },
-      h(
-        "button",
-        { type: "button", class: "button", onClick: onClose },
-        "Close",
-      ),
+      iconAction("button", { name: "close", label: "Close", onClick: onClose }),
       submit,
     ),
   );
