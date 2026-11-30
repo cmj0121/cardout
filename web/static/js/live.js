@@ -166,13 +166,32 @@ export function trackDrag(
 // Keeps one api.watch stream on the repo a route shows: ?repo= when it names a
 // known repo, else the one pickRepo(query, repos) falls back to. Routes not in
 // `routes`, or a server without repos, close the stream and report status null.
-export function createFollower({ api, pickRepo, routes, ...watchOpts }) {
+// While a followed route has no stream and no listRepos is pending, an api
+// change or a poll every pollMs follows it again, so a later repo opens one.
+export function createFollower({
+  api,
+  pickRepo,
+  routes,
+  pollMs = 5000,
+  ...watchOpts
+}) {
   let watching = null;
   let stop = null;
   let turn = 0;
+  let route = null;
+  let poll = null;
+  let loading = 0;
 
-  function unwatch() {
-    turn++;
+  function retry() {
+    if (route && !stop && !loading) follow(route);
+  }
+
+  function stopPoll() {
+    clearInterval(poll);
+    poll = null;
+  }
+
+  function close() {
     if (!stop) return;
     stop();
     stop = null;
@@ -180,20 +199,39 @@ export function createFollower({ api, pickRepo, routes, ...watchOpts }) {
     watchOpts.onStatus?.(null);
   }
 
-  async function follow(route) {
-    if (!routes.includes(route.name)) return unwatch();
+  function idle() {
+    close();
+    poll ??= setInterval(retry, pollMs);
+  }
+
+  function unwatch() {
+    turn++;
+    route = null;
+    stopPoll();
+    close();
+  }
+
+  async function follow(next) {
+    if (!routes.includes(next.name)) return unwatch();
+    route = next;
     const t = ++turn;
-    const want = route.query.get("repo");
+    const want = next.query.get("repo");
     if (want && want === watching) return;
+    loading = t;
     const repos = await api.listRepos().catch(() => null);
-    if (t !== turn || !repos) return;
-    if (repos.length === 0) return unwatch();
-    const repo = pickRepo(route.query, repos);
+    if (loading === t) loading = 0;
+    if (t !== turn) return;
+    if (!repos) return stop || idle();
+    if (repos.length === 0) return idle();
+    stopPoll();
+    const repo = pickRepo(next.query, repos);
     if (repo === watching) return;
     stop?.();
     watching = repo;
     stop = api.watch(repo, watchOpts);
   }
+
+  api.subscribe(retry);
 
   return { follow, unwatch, watching: () => watching };
 }

@@ -311,13 +311,20 @@ test("trackDrag: a drag never reported as ended clears after the timeout", (t) =
   assert.equal(dragging(), false);
 });
 
-// An api stand-in whose listRepos calls resolve when the test says so.
-function followerApi(repos) {
+// An api stand-in whose listRepos calls resolve when the test says so, with
+// the repos set at that moment; notify() fires the subscribers.
+function followerApi(initial) {
+  let repos = initial;
   const pending = [];
   const streams = [];
+  const listeners = new Set();
   const api = {
     listRepos: () =>
       new Promise((resolve) => pending.push(() => resolve(repos))),
+    subscribe: (fn) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
     watch: (repo, opts) => {
       const s = { repo, opts, stopped: false };
       streams.push(s);
@@ -328,7 +335,9 @@ function followerApi(repos) {
     pending[i]();
     await new Promise((r) => setImmediate(r));
   };
-  return { api, streams, settle };
+  const setRepos = (next) => (repos = next);
+  const notify = () => listeners.forEach((fn) => fn());
+  return { api, streams, settle, pending, setRepos, notify };
 }
 
 const pickFirst = (query, repos) =>
@@ -399,6 +408,112 @@ test("follower: other routes or no repos close the stream, status null", async (
   g.follow(at("board"));
   await empty.settle(0);
   assert.equal(empty.streams.length, 0);
+  g.unwatch();
+});
+
+test("follower: repos appearing plus an api change opens one stream", async () => {
+  const { api, streams, settle, pending, setRepos, notify } = followerApi([]);
+  const f = createFollower({ api, pickRepo: pickFirst, routes: ROUTES });
+  f.follow(at("board"));
+  await settle(0);
+  assert.equal(streams.length, 0);
+  setRepos([{ hash: "AAAAAAAA" }]);
+  notify();
+  await settle(1);
+  assert.deepEqual(
+    streams.map((s) => [s.repo, s.stopped]),
+    [["AAAAAAAA", false]],
+  );
+  notify();
+  assert.equal(pending.length, 2);
+  assert.equal(streams.length, 1);
+});
+
+test("follower: repos appearing without a notify are found by polling", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const { api, streams, settle, pending, setRepos } = followerApi([]);
+  const f = createFollower({
+    api,
+    pickRepo: pickFirst,
+    routes: ROUTES,
+    pollMs: 100,
+  });
+  f.follow(at("status"));
+  await settle(0);
+  t.mock.timers.tick(100);
+  await settle(1);
+  assert.equal(streams.length, 0);
+  setRepos([{ hash: "BBBBBBBB" }]);
+  t.mock.timers.tick(100);
+  await settle(2);
+  assert.deepEqual(
+    streams.map((s) => s.repo),
+    ["BBBBBBBB"],
+  );
+  t.mock.timers.tick(1000);
+  assert.equal(pending.length, 3);
+  assert.equal(streams[0].opts.pollMs, undefined);
+});
+
+test("follower: a listRepos slower than pollMs is not cut short by polls", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const { api, streams, settle, pending, setRepos, notify } = followerApi([]);
+  const f = createFollower({
+    api,
+    pickRepo: pickFirst,
+    routes: ROUTES,
+    pollMs: 100,
+  });
+  f.follow(at("board"));
+  await settle(0);
+  setRepos(REPOS);
+  t.mock.timers.tick(100);
+  t.mock.timers.tick(300);
+  notify();
+  assert.equal(pending.length, 2);
+  await settle(1);
+  assert.deepEqual(
+    streams.map((s) => [s.repo, s.stopped]),
+    [["AAAAAAAA", false]],
+  );
+});
+
+test("follower: after unwatch() neither a notify nor a poll opens a stream", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const { api, streams, settle, pending, setRepos, notify } = followerApi([]);
+  const f = createFollower({
+    api,
+    pickRepo: pickFirst,
+    routes: ROUTES,
+    pollMs: 100,
+  });
+  f.follow(at("board"));
+  await settle(0);
+  f.unwatch();
+  setRepos(REPOS);
+  notify();
+  t.mock.timers.tick(1000);
+  assert.equal(pending.length, 1);
+  assert.equal(streams.length, 0);
+});
+
+test("follower: a route not followed then a notify opens no stream", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const { api, streams, settle, pending, setRepos, notify } = followerApi([]);
+  const f = createFollower({
+    api,
+    pickRepo: pickFirst,
+    routes: ROUTES,
+    pollMs: 100,
+  });
+  f.follow(at("board"));
+  await settle(0);
+  f.follow(at("card"));
+  setRepos(REPOS);
+  notify();
+  t.mock.timers.tick(1000);
+  assert.equal(pending.length, 1);
+  assert.equal(streams.length, 0);
 });
 
 test("every status has indicator text", () => {
