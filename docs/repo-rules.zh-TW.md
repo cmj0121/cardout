@@ -71,7 +71,6 @@ Card 鍵值請見 [Card](cards.zh-TW.md)；這些規則如何影響 card 的路�
 ```yaml
 version: 1
 repo:
-  hash: 3F9A1B2C
   name: me/demo
 git:
   default_branch: main
@@ -95,7 +94,7 @@ agents:
 | 鍵                      | 預設值    | 可接受的值                                          |
 | ----------------------- | --------- | --------------------------------------------------- |
 | `version`               | 必填      | `1`。                                               |
-| `repo.hash`             | 無        | 8 個十六進位字元；讀取時轉為大寫。由 agent 寫入。   |
+| `repo.hash`             | 無        | 舊版鍵，會被忽略：hash 由看板依 git URL 產生。      |
 | `repo.name`             | 不變      | 1..200 個字元。有填寫時，會更新看板上的儲存庫名稱。 |
 | `git.default_branch`    | `main`    | 1..200 個字元，不含空白。                           |
 | `git.trailer`           | `Cardout` | 1..64 個 `A-Z`、`a-z`、`0-9` 與 `-`。               |
@@ -112,9 +111,8 @@ agents:
 交付 card 的 commit 帶有 trailer `<trailer>: <key>`，例如 `Cardout: CO-3F9A1B2C-42`。時間長度寫成 `45m` 或
 `1h30m` 這樣的形式。
 
-`repo.hash` 把伺服器的 hash 記錄在儲存庫中，讓每個 clone 都看得出它在看板上是哪個儲存庫。
-它從不決定這個檔案屬於哪個儲存庫：決定的是 git URL。檔案沒有 `repo.hash`，或填的是別的值時，
-看板會註明這個檔案仍需要伺服器的 hash，agent 會在下一個工作分支上寫入它。無論如何，card 都使用伺服器的 hash。
+儲存庫 hash 存在看板上，而不是儲存庫裡：伺服器在儲存庫註冊時依 git URL 產生它，而這個檔案屬於哪個儲存庫，
+只由 URL 決定。沒有人需要把 hash 寫入 `.cardout.yaml`。仍帶有 `repo.hash` 的舊檔案照常讀取，該鍵會被忽略。
 
 伺服器以嚴格方式讀取這個檔案（最多 64 KiB）：未知的鍵或超出範圍的值都會以 `invalid` 拒絕，
 生效中的規則維持不變。沒有 `.cardout.yaml` 的儲存庫使用預設值。新的處理期限會立即生效，已被認領的 card 也一樣。
@@ -160,9 +158,6 @@ URL 可以是 `https://`、`ssh://` 或 `git@host:owner/repo`；本機路徑與 
 私有的 GitHub 儲存庫需要 GitHub access token（能讀取儲存庫內容的 personal access token）。
 可以在註冊時輸入，或之後在 **Repo setup** 中設定。伺服器以 `CARDOUT_SECRET` 加密儲存它
 （見[模式](modes.zh-TW.md#憑證)），看板只顯示是否已設定。只有 `github.com` 接受 token。
-
-接著 agent 會在下一個工作分支上，把伺服器的 hash 寫入 `.cardout.yaml` 的 `repo.hash`（沒有檔案時會建立它），
-並隨著該分支的 pull request 進入預設分支。
 
 想要擁有自己 card 的 fork 會註冊自己的 URL、取得自己的儲存庫 hash，因此它的 card 永遠不會與原儲存庫的 card 衝突。
 

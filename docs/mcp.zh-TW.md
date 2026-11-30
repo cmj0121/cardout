@@ -91,9 +91,8 @@ Read https://cards.example.com/skill/ with the header "Authorization: Bearer $CA
 同步之前，先確認某個 hash 屬於哪個儲存庫（看它的 `url`）。
 
 結果中的每個儲存庫都帶有 `url`、`defaultBranch`、`readStatus`（`unknown`、`ok`、`unreadable` 或 `no_url`）、
-`lastReadError`、`lastReadAt` 與 `rulesHash`，也就是最後讀到的 `.cardout.yaml` 裡的 `repo.hash`（檔案或該鍵不存在時
-為 null）。`rulesHash` 與 `hash` 不同時，表示檔案還需要寫入伺服器的 hash；無論如何，agent 在 trailer 中都使用伺服器的
-hash。
+`lastReadError`、`lastReadAt` 與 `rulesHash`，也就是最後讀到的 `.cardout.yaml` 裡舊版的 `repo.hash`（檔案或該鍵不存在時
+為 null）。它僅供參考：伺服器的 `hash` 由 git URL 產生，不需要寫入檔案，agent 在 trailer 中使用的是伺服器的 hash。
 
 ### 讀取 card
 

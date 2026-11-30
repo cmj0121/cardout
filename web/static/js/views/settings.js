@@ -247,26 +247,6 @@ function verifyList(commands) {
 
 const YAML = () => h("code", {}, ".cardout.yaml");
 
-// Shown when the last read .cardout.yaml does not carry this server's hash;
-// null when it does, or when the file was not read.
-export function hashNote(repo) {
-  if (repo.readStatus !== "ok" || repo.rulesHash === repo.hash) return null;
-  const next = h("code", {}, `repo.hash: ${repo.hash}`);
-  return h(
-    "p",
-    { class: "setup-note hash-note" },
-    YAML(),
-    repo.rulesHash
-      ? [" still has ", h("code", {}, `repo.hash: ${repo.rulesHash}`), ". "]
-      : " has no repo.hash yet. ",
-    "The agent writes ",
-    next,
-    " to it on its next work branch; cards already use ",
-    h("code", {}, `CO-${repo.hash}`),
-    ".",
-  );
-}
-
 const lastRead = (repo) =>
   repo.lastReadAt ? ["Last read ", when(repo.lastReadAt)] : "Not read yet";
 
@@ -300,7 +280,6 @@ export function rulesSection(rules, hash, { repo, onRefresh } = {}) {
         ),
         h("span", { class: "setup-hint" }, lastRead(repo)),
       ),
-    remote && hashNote(repo),
     rules
       ? h(
           "dl",

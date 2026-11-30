@@ -96,7 +96,6 @@ func TestParseRulesBounds(t *testing.T) {
 	for _, text := range []string{
 		"version: 1\nrepo:\n  hash: 3F9A1B2C\n  extra: 1\n",
 		"", "version: 2\nrepo:\n  hash: 3F9A1B2C\n", "repo:\n  hash: 3F9A1B2C\n",
-		"version: 1\nrepo:\n  hash: 3F9A1B2\n", "version: 1\nrepo:\n  hash: 3F9A1B2G\n",
 		"version: 1\nrepo:\n  hash: 3F9A1B2C\n  name: \" \"\n",
 		"version: 1\nrepo:\n  hash: 3F9A1B2C\n  name: " + strings.Repeat("n", 201) + "\n",
 		"version: 1\nrepo: [\n",
@@ -131,6 +130,22 @@ func TestParseRulesHashOptional(t *testing.T) {
 	_, name, _, err := ParseRules([]byte("version: 1\nrepo:\n  name: cmj/cardout\n"))
 	if err != nil || name != "cmj/cardout" {
 		t.Errorf("name = %q, %v", name, err)
+	}
+}
+
+// An older file may still carry repo.hash: it is read without error and the key is ignored.
+func TestParseRulesLegacyHashIgnored(t *testing.T) {
+	for text, want := range map[string]string{
+		"version: 1\nrepo:\n  hash: 3f9a1b2c\n":      "3F9A1B2C",
+		"version: 1\nrepo:\n  hash: not-a-hash\n":    "",
+		"version: 1\nrepo:\n  hash: 12345678\n":      "",
+		"version: 1\nrepo:\n  hash: [a, b]\n":        "",
+		"version: 1\nrepo:\n  hash: ''\n  name: x\n": "",
+	} {
+		got, _, r, err := ParseRules([]byte(text))
+		if err != nil || got != want || r.Trailer != "Cardout" {
+			t.Errorf("%q: yaml hash = %q, %v; want %q", text, got, err, want)
+		}
 	}
 }
 

@@ -143,16 +143,19 @@ func TestSkillCoversWorkflow(t *testing.T) {
 	if !strings.Contains(text, "<trailer>: CO-<REPO-HASH>-<ID>") {
 		t.Error("skill does not give the commit trailer")
 	}
-	// The server finds the repository by its URL, keeps the hash, and runs the merge check itself.
+	// The server finds the repository by its URL alone, keeps the hash, and runs the merge check itself.
 	for _, want := range []string{
-		"git remote get-url origin", "rulesHash", "readStatus", "source",
-		"never send `rules_yaml` for a hash taken from the file alone", "through its pull request",
+		"git remote get-url origin", "readStatus", "source",
+		"never send `rules_yaml` for any hash but the one step 2 returned or named", "through its pull request",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("skill never mentions %q", want)
 		}
 	}
-	for _, gone := range []string{"merge_due", "merge_report", "merge-check.md", "git log origin/"} {
+	for _, gone := range []string{
+		"merge_due", "merge_report", "merge-check.md", "git log origin/",
+		"hash commit", "keep-the-hash-in-the-file", "rulesHash", "hash: 3F9A1B2C",
+	} {
 		if strings.Contains(text, gone) {
 			t.Errorf("skill still mentions %q", gone)
 		}

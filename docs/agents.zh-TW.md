@@ -48,7 +48,7 @@ Agent 會把 skill 檔案下載到 `~/.claude/skills/cardout/`，若只用於單
 | **移動 card**    | 以持有者身分將 card 移到下一個狀態，並且一定附上 comment。                      |
 | **Block card**   | 把 card 交給人類，並留下備註說明需要什麼。                                      |
 | **關閉 card**    | 以持有者身分結束一張不再需要的 card，並以 comment 說明原因。                    |
-| **設定儲存庫**   | 以 git URL 註冊儲存庫，並把伺服器的 hash 寫入 `.cardout.yaml`。                 |
+| **設定儲存庫**   | 以 git URL 註冊儲存庫；伺服器依該 URL 產生它的 hash。                           |
 
 Agent 可以認領任何處於 `queued`、`planning`、`processing` 或 `verifying` 且沒有人持有的 card，
 包括另一個 agent 做到一半留下的 card。它從不認領 `initial` 的 card：card 要由看板上的人類，或受託的 agent 排入佇列之後
