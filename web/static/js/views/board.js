@@ -1,13 +1,14 @@
 import { clear, h, icon, illustration, loadingIn } from "../dom.js";
 import { enableReorder } from "../dnd.js";
 import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../model.js";
-import { canClose } from "../rules.js";
+import { activePick, canClose, canQueue, canUnqueue } from "../rules.js";
 import { addRepoButton } from "./add-repo.js";
 import { openCreate, sentence } from "./create.js";
 import { needsAttention, readBadge } from "./repo-form.js";
 
 export const LABELS = {
   initial: "Initial",
+  queued: "Queued",
   planning: "Planning",
   processing: "Processing",
   verifying: "Verifying",
@@ -61,7 +62,8 @@ export function sideCounts(cards) {
 }
 
 const EMPTY = {
-  initial: ["tray", "Agents take the top card"],
+  initial: ["chevron", "Queue a card to hand it to agents"],
+  queued: ["tray", "Agents take the top card"],
   planning: ["plan", "Nothing being planned"],
   processing: ["working", "No work in progress"],
   verifying: ["check", "Nothing waiting for checks"],
@@ -128,10 +130,20 @@ export function typeMark(type) {
 
 export const pickTip = (pick, now) => sentence(pickLabel(pick, now));
 
-// The card's pick while its lease runs; an expired lease reads as unpicked.
-export function activePick(card, now = new Date()) {
-  const until = card.pick?.leaseUntil;
-  return card.pick && !(until && new Date(until) <= now) ? card.pick : null;
+export { activePick };
+
+// key → every card nested under it, at any depth, in `cards` order.
+export function nestedUnder(cards) {
+  const kids = Map.groupBy(cards, (c) => c.parent);
+  const below = (key) =>
+    (kids.get(key) ?? []).flatMap((c) => [c, ...below(c.key)]);
+  return below;
+}
+
+// The toast after Queue or Unqueue moved `count` cards.
+export function queuedText(run, count) {
+  const done = run === "queue" ? "queued" : "unqueued";
+  return count === 1 ? `Card ${done}` : `${count} cards ${done}`;
 }
 
 // setTimeout's longest delay; a longer one would fire at once.
@@ -163,13 +175,16 @@ export function expiryTimer(redraw) {
   };
 }
 
-// Tile menu entries; actions open the card detail focused on that form.
-export function cardMenu(card, { movable = false, first, last } = {}) {
+// Tile menu entries; actions open the card detail focused on that form, while
+// Queue and Unqueue (`run`) act at once. `below` is every card nested under it.
+export function cardMenu(card, { movable = false, first, last, below } = {}) {
   const href = (action) =>
     `#/card/${card.key}${action ? `?action=${action}` : ""}`;
   return [
     { label: "Open", href: href() },
     { label: "Comment", href: href("comment") },
+    canQueue(card, below) && { label: "Queue", run: "queue" },
+    canUnqueue(card, below) && { label: "Unqueue", run: "unqueue" },
     canClose(card) && { label: "Close", href: href("close") },
     card.status === "blocked" && { label: "Unblock…", href: href("unblock") },
     movable && { label: "Move up", move: "up", disabled: first },
@@ -197,8 +212,9 @@ function actionsMenu(card, opts) {
           {
             type: "button",
             role: "menuitem",
-            dataset: { move: m.move },
+            dataset: m.move && { move: m.move },
             disabled: m.disabled,
+            onClick: m.run && (() => opts.onRun(card.key, m.run)),
           },
           m.label,
         ),
@@ -285,7 +301,8 @@ function pickBadge(card, pick) {
   );
 }
 
-export function cardFace(card, { movable = false, first, last } = {}) {
+export function cardFace(card, opts = {}) {
+  const { movable = false } = opts;
   const pick = activePick(card);
   return h(
     "li",
@@ -314,7 +331,7 @@ export function cardFace(card, { movable = false, first, last } = {}) {
       "span",
       { class: "tile-foot" },
       h("span", { class: "tile-key" }, card.key),
-      actionsMenu(card, { movable, first, last }),
+      actionsMenu(card, opts),
     ),
   );
 }
@@ -412,7 +429,7 @@ function columnPicker(cards, onPick) {
   );
 }
 
-function pile(status, cards, { onAdd, onClear, single }) {
+function pile(status, cards, { onAdd, onClear, onRun, below, single }) {
   const id = `pile-${status}`;
   const stackId = `stack-${status}`;
   const collapsible = foldable(status, single);
@@ -424,6 +441,8 @@ function pile(status, cards, { onAdd, onClear, single }) {
         movable: true,
         first: i === 0,
         last: i === cards.length - 1,
+        below: below(c.key),
+        onRun,
       }),
     ),
   );
@@ -588,6 +607,18 @@ export function render(root, ctx) {
     detach = [];
   };
 
+  function onRun(key, run) {
+    focus = { key, control: "menu" };
+    const call = run === "queue" ? api.queueCard : api.unqueueCard;
+    call(key, actor).then(
+      (moved) => toast(queuedText(run, moved.length)),
+      (err) => {
+        focus = null;
+        toast(sentence(err.message), "error");
+      },
+    );
+  }
+
   function onMove(key, target, button) {
     focus = { key, control: button?.dataset.move ?? null };
     moved = key;
@@ -609,18 +640,19 @@ export function render(root, ctx) {
         const repos = await api.listRepos();
         if (repos.length === 0) return { repos };
         const f = parseBoardQuery(route.query, repos);
-        const type = f.type.length ? f.type : undefined;
-        const [cards, side] = await Promise.all([
-          api.listCards({ repo: f.repo, type }),
-          api.listCards({ repo: f.repo, status: SIDE_STATUSES, type }),
-        ]);
-        return { repos, f, cards, side };
+        // Every card, so an epic's menu sees descendants the filter hides.
+        const all = await api.listCards({ repo: f.repo });
+        const cards = f.type.length
+          ? all.filter((c) => f.type.includes(c.type))
+          : all;
+        const side = cards.filter((c) => SIDE_STATUSES.includes(c.status));
+        return { repos, f, all, cards, side };
       },
       draw,
     );
     if (!live()) return;
     if (!loaded) return unhook();
-    const { repos, f, cards, side } = loaded;
+    const { repos, f, all, cards, side } = loaded;
     if (repos.length === 0) {
       unhook();
       clear(root);
@@ -643,6 +675,7 @@ export function render(root, ctx) {
       );
     const clearFilter = () => go(boardHash({ repo: f.repo }));
     const single = narrow.matches;
+    const below = nestedUnder(all);
     const board = h(
       "main",
       { class: `board${single ? " board-single" : ""}` },
@@ -653,6 +686,8 @@ export function render(root, ctx) {
           {
             onAdd: s === "initial" ? create : null,
             onClear: f.type.length ? clearFilter : null,
+            onRun,
+            below,
             single,
           },
         ),
@@ -706,7 +741,8 @@ export function render(root, ctx) {
     );
     const stacks = board.querySelectorAll(".stack");
     for (const list of stacks) detach.push(enableReorder(list, { onMove }));
-    expiry.set(cards);
+    // Every card: a hidden descendant's lapse changes an epic's queue actions.
+    expiry.set(all);
     // A store change (say, a comment from the card modal) keeps the scroll.
     if (scroll) {
       board.scrollLeft = scroll.left;

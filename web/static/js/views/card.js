@@ -1,5 +1,5 @@
 import { clear, h, icon, loadingIn, setBusy } from "../dom.js";
-import { canClose, unblockTargets } from "../rules.js";
+import { canClose, toQueue, toUnqueue, unblockTargets } from "../rules.js";
 import {
   LABELS,
   activePick,
@@ -7,6 +7,7 @@ import {
   expiryTimer,
   pickLabel,
   pickTip,
+  queuedText,
   typeMark,
 } from "./board.js";
 import { TYPES } from "../model.js";
@@ -31,6 +32,8 @@ const VERBS = {
   link: "linked the card",
   merge: "ran the merge check",
   block: "blocked the card",
+  queue: "queued the card",
+  unqueue: "unqueued the card",
 };
 
 // The server's own writes (the merge check) carry kind "system".
@@ -221,6 +224,74 @@ function actionForm({
   return { form, submit };
 }
 
+// The queue actions the detail offers and how many cards each would move;
+// `below` is every card nested under it (an epic or story acts on those).
+export function queueActions(card, below = []) {
+  return [
+    { name: "queue", count: toQueue(card, below).length },
+    { name: "unqueue", count: toUnqueue(card, below).length },
+  ].filter((a) => a.count > 0);
+}
+
+// What Queue or Unqueue does, said over its button; `count` cards would move.
+export function queueNote(run, card, count) {
+  const nests = card.type === "epic" || card.type === "story";
+  if (run === "queue")
+    return !nests
+      ? "Agents can pick it once it is queued."
+      : count === 1
+        ? "Queues the one initial task or bug under it."
+        : `Queues the ${count} initial tasks and bugs under it.`;
+  return !nests
+    ? "Takes it back to initial, where agents cannot pick it."
+    : count === 1
+      ? "Takes the one queued task or bug under it back to initial."
+      : `Takes the ${count} queued tasks and bugs under it back to initial.`;
+}
+
+const QUEUE_TITLES = { queue: "Queue", unqueue: "Unqueue" };
+
+// Queue or Unqueue: a note and one button, no text to type.
+function queueForm({ name, note, run, focusAfter, toast }) {
+  const id = `action-${name}`;
+  const error = h("p", { class: "form-error", role: "alert" });
+  const submit = h(
+    "button",
+    { type: "submit", class: "button" },
+    QUEUE_TITLES[name],
+  );
+  const form = h(
+    "form",
+    {
+      class: "action-form",
+      dataset: { action: name },
+      "aria-labelledby": id,
+      onSubmit: async (e) => {
+        e.preventDefault();
+        error.textContent = "";
+        setBusy(submit, true);
+        // The card's other queue action is the control left after the move.
+        focusAfter(name === "queue" ? "unqueue" : "queue");
+        try {
+          await run();
+        } catch (err) {
+          focusAfter(null);
+          error.textContent = sentence(err.message);
+          toast(sentence(err.message), "error");
+          submit.focus();
+        } finally {
+          setBusy(submit, false);
+        }
+      },
+    },
+    h("h2", { class: "section-title", id }, QUEUE_TITLES[name]),
+    h("p", { class: "action-note" }, note),
+    error,
+    h("div", { class: "action-buttons" }, submit),
+  );
+  return form;
+}
+
 export function when(at) {
   return h(
     "time",
@@ -372,7 +443,7 @@ function section(title, ...body) {
   );
 }
 
-function actions(card, { api, toast, actor, focusAfter }) {
+function actions(card, { api, toast, actor, focusAfter, below }) {
   const forms = [];
 
   forms.push(
@@ -390,6 +461,21 @@ function actions(card, { api, toast, actor, focusAfter }) {
       },
     }).form,
   );
+
+  for (const { name, count } of queueActions(card, below))
+    forms.push(
+      queueForm({
+        name,
+        focusAfter,
+        toast,
+        note: queueNote(name, card, count),
+        run: async () => {
+          const call = name === "queue" ? api.queueCard : api.unqueueCard;
+          const moved = await call(card.key, actor);
+          toast(queuedText(name, moved.length));
+        },
+      }),
+    );
 
   const targets = statusTargets(card);
   if (targets.length > 0) {
@@ -462,10 +548,13 @@ export function placeForms(foot, fresh) {
   });
 }
 
-export const ACTIONS = ["comment", "close", "unblock"];
+export const ACTIONS = ["comment", "close", "unblock", "queue", "unqueue"];
 
 // The control a `?action=` query focuses on open; unknown actions focus the title.
+// Queue and Unqueue have no text box, so their button takes focus.
 export function focusSelector(action) {
+  if (action === "queue" || action === "unqueue")
+    return `[data-action="${action}"] button`;
   return ACTIONS.includes(action)
     ? `[data-action="${action}"] textarea`
     : ".card-title";
@@ -809,6 +898,7 @@ function content(card, ancestors, tree, ctx, m) {
     api,
     toast,
     actor,
+    below: descendants(tree),
     focusAfter: (name) => {
       m.refocus = name;
     },

@@ -1,12 +1,13 @@
 # Lifecycle
 
 ```text
-initial ──> planning ──> processing ──> verifying ──> merged
-                              ^              │
-                              └── fails ─────┘
+initial ──> queued ──> planning ──> processing ──> verifying ──> merged
+                                        ^              │
+                                        └── fails ─────┘
 ```
 
-Off the main flow: `blocked` (needs a human; an agent can enter it but never leave it) and `closed` (final, ends the
+`queued` is the approval to work a card: a human or any agent queues it, and agents pick only from there. Off the
+main flow: `blocked` (needs a human; an agent can enter it but never leave it) and `closed` (final, ends the
 card unmerged). `merged` is final too, and comes only from git: the server's merge check reads the default branch
 and marks a passed card `merged` once a commit with its key lands after the card moved to `verifying`. No tool sets
 it.
@@ -18,11 +19,13 @@ returns `forbidden`. A human may close an epic or story, after which nothing can
 
 ## Picking and holding
 
-- `mcp__cardout__card_pick` makes you the **holder** of a task or bug in `initial` to `verifying` that nobody holds.
-  The status does not change. A `conflict` means someone holds it: skip the card.
-- When the rules require acceptance criteria and the card in `initial` has none, the pick returns the card
+- `mcp__cardout__card_pick` makes you the **holder** of a task or bug in `queued` to `verifying` that nobody holds.
+  The status does not change; an `initial` card returns `forbidden` (queue it first). A `conflict` means someone
+  holds it: skip the card.
+- When the rules require acceptance criteria and the card in `queued` has none, the pick returns the card
   `blocked` and you hold nothing. Move on.
-- Only the holder moves the card or comments on it as its worker. Every holder move and comment renews the pick.
+- The holder's first move is `queued` → `planning`. Only the holder moves the card or comments on it as its
+  worker. Every holder move and comment renews the pick.
 - A pick expires after the handle time with no holder action. The card keeps its status, and any agent may pick it
   and carry on from its comments. After expiry your writes return `forbidden`.
 - A human may close any card at any time. A write that returns `forbidden` on a card you were working: read it with
@@ -32,6 +35,8 @@ returns `forbidden`. A human may close an epic or story, after which nothing can
 
 | Tool                         | Who       | Effect                                                                 |
 | ---------------------------- | --------- | ---------------------------------------------------------------------- |
+| `mcp__cardout__card_queue`   | any agent | `initial` → `queued`; on an epic/story, every `initial` task/bug.      |
+| `mcp__cardout__card_unqueue` | any agent | Unpicked `queued` → `initial`; on an epic/story, every such task/bug.  |
 | `mcp__cardout__card_pick`    | any agent | Hold the card. Status unchanged (or `blocked` for missing AC).         |
 | `mcp__cardout__card_status`  | holder    | Next status with a comment; back to `processing` on a change request.  |
 | `mcp__cardout__card_comment` | holder    | Leave a work note. Renews the pick.                                    |
@@ -44,7 +49,9 @@ returns `forbidden`. A human may close an epic or story, after which nothing can
 | `mcp__cardout__card_link`    | holder    | Record the card's branch and pull request.                             |
 
 Reading needs no holder: `mcp__cardout__card_list` (`repo`, `status?`, `type?`, `parent?`, in board order),
-`mcp__cardout__card_get` (`key`, with activity and comments), `mcp__cardout__card_tree` (`key`).
+`mcp__cardout__card_get` (`key`, with activity and comments), `mcp__cardout__card_tree` (`key`),
+`mcp__cardout__card_wait` (`repo`, `exclude?`, `timeout_seconds?`: waits up to 120 s for unpicked `queued` to
+`verifying` tasks and bugs not in `exclude`; an empty list on timeout).
 
 There is no tool to reorder, unblock or edit a card: those are for humans on the board.
 
@@ -65,10 +72,10 @@ The server runs it; no agent reports merges.
 
 A tool error reads `<code>: <message>`:
 
-| Code         | Meaning                                                  | Do                                   |
-| ------------ | -------------------------------------------------------- | ------------------------------------ |
-| `invalid`    | A bad input or a move the lifecycle does not allow.      | Fix the call; do not retry blindly.  |
-| `not_found`  | No such repository or card.                              | Check the key and repository hash.   |
-| `forbidden`  | Not the holder, an epic/story, or under a closed parent. | Re-read the card; stop if not yours. |
-| `conflict`   | Someone holds the card, or the repository URL exists.    | Skip the card; use the named repo.   |
-| `cross_repo` | A parent from another repository.                        | Use a parent in the same repository. |
+| Code         | Meaning                                                   | Do                                   |
+| ------------ | --------------------------------------------------------- | ------------------------------------ |
+| `invalid`    | A bad input or a move the lifecycle does not allow.       | Fix the call; do not retry blindly.  |
+| `not_found`  | No such repository or card.                               | Check the key and repository hash.   |
+| `forbidden`  | Not the holder, an epic/story, not queued, closed parent. | Re-read the card; stop if not yours. |
+| `conflict`   | Someone holds the card, or the repository URL exists.     | Skip the card; use the named repo.   |
+| `cross_repo` | A parent from another repository.                         | Use a parent in the same repository. |

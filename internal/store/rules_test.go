@@ -11,7 +11,7 @@ func TestParseRulesDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hash != "3F9A1B2C" || name != "" || !reflect.DeepEqual(r, DefaultRules()) || r.Verify == nil {
+	if hash != "3F9A1B2C" || name != "" || !reflect.DeepEqual(r, DefaultRules()) || r.Verify == nil || r.AutoMerge {
 		t.Fatalf("hash = %s, name = %q, rules = %+v", hash, name, r)
 	}
 }
@@ -38,6 +38,7 @@ seo:
   visibility: public
 agents:
   parallel: 8
+  auto_merge: true
 `
 	hash, name, r, err := ParseRules([]byte(text))
 	if err != nil {
@@ -45,7 +46,7 @@ agents:
 	}
 	want := Rules{
 		DefaultBranch: "trunk", Trailer: "Card-Out", Verify: []string{"make test", "go vet ./..."},
-		MaxRetries: 5, OnMissingAC: false, HandleTime: 120, MergeInterval: 1, MergeLimit: 100, Visibility: "public", Parallel: 8,
+		MaxRetries: 5, OnMissingAC: false, HandleTime: 120, MergeInterval: 1, MergeLimit: 100, Visibility: "public", Parallel: 8, AutoMerge: true,
 	}
 	if hash != "3F9A1B2C" || name != "cardout" || !reflect.DeepEqual(r, want) {
 		t.Fatalf("hash = %s, name = %q, rules = %+v", hash, name, r)

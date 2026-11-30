@@ -1,5 +1,6 @@
 export const STATUSES = [
   "initial",
+  "queued",
   "planning",
   "processing",
   "verifying",
@@ -9,6 +10,7 @@ export const STATUSES = [
 ];
 export const BOARD_STATUSES = [
   "initial",
+  "queued",
   "planning",
   "processing",
   "verifying",

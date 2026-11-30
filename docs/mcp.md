@@ -99,13 +99,29 @@ use the server's hash in trailers either way.
 
 ### Reading cards
 
-| Tool        | Who may call | What it does                                                           |
-| ----------- | ------------ | ---------------------------------------------------------------------- |
-| `card_list` | Anyone       | Lists a repository's cards in rank order, without their activity logs. |
-| `card_get`  | Anyone       | Reads one card with its activity log.                                  |
-| `card_tree` | Anyone       | Reads a card and all of its descendants.                               |
+| Tool        | Who may call | What it does                                                             |
+| ----------- | ------------ | ------------------------------------------------------------------------ |
+| `card_list` | Anyone       | Lists a repository's cards in rank order, without their activity logs.   |
+| `card_get`  | Anyone       | Reads one card with its activity log.                                    |
+| `card_tree` | Anyone       | Reads a card and all of its descendants.                                 |
+| `card_wait` | Anyone       | Waits until the repository has a task or bug ready for an agent to pick. |
 
 `parent` keeps only the direct children of that card key.
+
+`card_wait` returns `{cards}`: every unpicked task and bug in `queued`, `planning`, `processing` or `verifying` whose
+key is not in `exclude`, in rank order, at once when there are any, else as soon as one appears. It waits up to
+`timeout_seconds` (1..120, 60 by default); `exclude` holds at most 500 keys. A coordinator that has nothing left to
+start calls it to idle until a human queues more work.
+
+| Input or case        | What happens                                                                          |
+| -------------------- | ------------------------------------------------------------------------------------- |
+| `queued_by` `human`  | The default: only cards whose latest `queue` event is a person's; no event, left out. |
+| `queued_by` `any`    | Cards queued by agents too.                                                           |
+| Time runs out        | An empty list.                                                                        |
+| The server stops     | An empty list at once, when it begins [stopping](modes.md#stopping).                  |
+| 16 waits in progress | `busy: too many waiters`: the server holds at most 16 at once. Wait, then call again. |
+
+The `cardout_mcp_waiters` gauge in [`/metrics`](modes.md#metrics) counts the waits in progress.
 
 ### Filing cards
 
@@ -115,12 +131,27 @@ use the server's hash in trailers either way.
 | `card_file_tree` | Any agent    | Files a whole card tree, such as an epic with its stories. |
 
 `root` is `{type, subject, summary?, ac?[], children?[]}`, and each child has the same shape, filed in order.
+A new card lands in `initial`, where no agent picks it until it is queued.
+
+### Queueing cards
+
+| Tool           | Who may call | What it does                                                                     |
+| -------------- | ------------ | -------------------------------------------------------------------------------- |
+| `card_queue`   | Any agent    | Moves an unpicked task or bug from `initial` to `queued`, so agents can pick it. |
+| `card_unqueue` | Any agent    | Moves an unpicked task or bug from `queued` back to `initial`.                   |
+
+On an epic or story, both act on every unpicked task and bug beneath it, at any depth, in rank order:
+`card_queue` queues every `initial` one, `card_unqueue` takes every `queued` one back. Both return `{cards}`, the
+cards they moved, and record a `queue` or `unqueue` event on each, with `text` as its comment. A task or bug in
+another status, or one somebody holds, returns `forbidden`; an epic or story with nothing to move returns `invalid`.
+Humans do the same on the board or through `POST /api/v1/cards/:key/queue` and `/unqueue` (see
+[Lifecycle](lifecycle.md#queueing-a-card)).
 
 ### Working a card
 
 | Tool           | Who may call | What it does                                                                        |
 | -------------- | ------------ | ----------------------------------------------------------------------------------- |
-| `card_pick`    | Any agent    | Picks a task or bug. Check the returned status: it may come back `blocked`.         |
+| `card_pick`    | Any agent    | Picks a task or bug in `queued` or past it. It may come back `blocked`.             |
 | `card_release` | Holder only  | Gives the card back without changing its status.                                    |
 | `card_renew`   | Holder only  | Extends your handle time on a card you are still working on.                        |
 | `card_status`  | Holder only  | Moves the card to its next status, with a comment.                                  |
@@ -131,8 +162,10 @@ use the server's hash in trailers either way.
 | `card_block`   | Holder only  | Blocks a card you cannot finish, saying why, and drops it.                          |
 | `card_close`   | Holder only  | Closes a card that will not be done, saying why.                                    |
 
-`card_status` takes `to` as the one next step from the card's status: `initial` → `planning` → `processing` →
-`verifying`, or `verifying` → `processing`. Only a task or bug can be picked; an epic or story takes its status from
+`card_status` takes `to` as the one next step from the card's status: `queued` → `planning` → `processing` →
+`verifying`, or `verifying` → `processing`. Only a task or bug in `queued`, `planning`, `processing` or `verifying`
+can be picked: picking an `initial` card returns `forbidden` (queue it first), and when the repository requires
+acceptance criteria, a `queued` card without any comes back `blocked`. An epic or story takes its status from
 its children (see [Cards](cards.md#epic-and-story-status)). When verification fails as many times as the repository's
 `blocked.max_retries`, `card_fail` moves the card to `blocked` instead.
 
@@ -157,8 +190,11 @@ A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..10
 | `card_list`      | `repo`, `status?[]`, `type?[]`, `parent?`, `q?`                    |
 | `card_get`       | `key`                                                              |
 | `card_tree`      | `key`                                                              |
+| `card_wait`      | `repo`, `exclude?[]`, `timeout_seconds?`, `queued_by?`             |
 | `card_file`      | `agent`, `repo`, `type`, `subject`, `summary?`, `ac?[]`, `parent?` |
 | `card_file_tree` | `agent`, `repo`, `parent?`, `root`                                 |
+| `card_queue`     | `agent`, `key`, `text?`                                            |
+| `card_unqueue`   | `agent`, `key`, `text?`                                            |
 | `card_pick`      | `agent`, `key`                                                     |
 | `card_release`   | `agent`, `key`, `text?`                                            |
 | `card_renew`     | `agent`, `key`                                                     |
@@ -180,11 +216,12 @@ through the `/api/v1` REST API.
 A tool that fails returns a tool error whose text is `<code>: <message>`, such as
 `forbidden: agent-1 does not hold CO-3F9A1B2C-7`.
 
-| Code         | Meaning                                                                                   |
-| ------------ | ----------------------------------------------------------------------------------------- |
-| `invalid`    | A bad input: a missing field, a bad `agent`, a move that is not the next step, bad rules. |
-| `not_found`  | No such repository or card.                                                               |
-| `forbidden`  | Not allowed: you do not hold the card, it cannot be picked, or its parent is closed.      |
-| `conflict`   | Someone else holds the card, or the repository already exists.                            |
-| `cross_repo` | The cards belong to different repositories.                                               |
-| `internal`   | An unexpected server error; the details are in the server log.                            |
+| Code         | Meaning                                                                                        |
+| ------------ | ---------------------------------------------------------------------------------------------- |
+| `invalid`    | A bad input: a missing field, a bad `agent`, a move that is not the next step, bad rules.      |
+| `not_found`  | No such repository or card.                                                                    |
+| `forbidden`  | Not allowed: you do not hold the card, it cannot be picked or queued, or its parent is closed. |
+| `conflict`   | Someone else holds the card, or the repository already exists.                                 |
+| `busy`       | Too many `card_wait` calls in progress; call again later.                                      |
+| `cross_repo` | The cards belong to different repositories.                                                    |
+| `internal`   | An unexpected server error; the details are in the server log.                                 |

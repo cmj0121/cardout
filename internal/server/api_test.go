@@ -387,6 +387,35 @@ func TestCommentCloseUnblockAPI(t *testing.T) {
 	e.fail(t, "POST", "/api/v1/cards/CO-"+repoA+"-99/unblock", `{"to":"planning","text":"x"}`, "not_found")
 }
 
+func TestQueueUnqueueAPI(t *testing.T) {
+	e := newAPI(t)
+	e.seed(t)
+	card := func(id int, op string) string { return "/api/v1/cards/" + ka(id) + "/" + op }
+
+	got := ok[[]store.Card](t, e, "POST", card(1, "queue"), `{}`, 200)
+	if keys(got) != ka(2) || got[0].Status != "queued" {
+		t.Fatalf("queue epic = %+v", got)
+	}
+	if last := got[0].Activity[len(got[0].Activity)-1]; last.Kind != "queue" || last.Actor != localActor {
+		t.Errorf("queue event = %+v", last)
+	}
+	e.fail(t, "POST", card(1, "queue"), `{}`, "invalid")
+	e.fail(t, "POST", card(2, "queue"), `{}`, "forbidden")
+
+	got = ok[[]store.Card](t, e, "POST", card(3, "queue"), `{"text":"go"}`, 200)
+	if keys(got) != ka(3) || got[0].Activity[len(got[0].Activity)-1].Text != "go" {
+		t.Fatalf("queue bug = %+v", got)
+	}
+	got = ok[[]store.Card](t, e, "POST", card(3, "unqueue"), `{"text":"later"}`, 200)
+	if keys(got) != ka(3) || got[0].Status != "initial" {
+		t.Fatalf("unqueue bug = %+v", got)
+	}
+	e.fail(t, "POST", card(3, "unqueue"), `{}`, "forbidden")
+	e.fail(t, "POST", card(3, "queue"), `{"to":"x"}`, "invalid")
+	e.fail(t, "POST", "/api/v1/cards/CO-"+repoA+"-99/queue", `{}`, "not_found")
+	e.fail(t, "POST", "/api/v1/cards/CO-"+repoA+"-99/unqueue", `{}`, "not_found")
+}
+
 type brokenStore struct{ store.Store }
 
 func (brokenStore) ListRepos(context.Context) ([]store.Repo, error) {

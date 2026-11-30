@@ -215,6 +215,17 @@ func (f fakeStore) CloseCard(context.Context, string, string, store.Actor) (stor
 func (f fakeStore) Unblock(context.Context, string, string, string, store.Actor) (store.Card, error) {
 	return f.card()
 }
+func (f fakeStore) QueueCard(context.Context, string, string, store.Actor) ([]store.Card, error) {
+	return f.moved()
+}
+func (f fakeStore) UnqueueCard(context.Context, string, string, store.Actor) ([]store.Card, error) {
+	return f.moved()
+}
+
+// moved returns two cards of repoA, as an epic's queue fan-out does.
+func (f fakeStore) moved() ([]store.Card, error) {
+	return []store.Card{{Key: ka(2), Repo: repoA}, {Key: ka(3), Repo: repoA}}, f.err
+}
 func (f fakeStore) UpdateRepo(context.Context, string, store.RepoPatch) (store.Repo, error) {
 	return store.Repo{Hash: repoA}, f.err
 }
@@ -321,6 +332,32 @@ func TestNotifyingPublishesEveryMutator(t *testing.T) {
 					t.Errorf("%s got %+v", repoB, c)
 				}
 			}
+		})
+	}
+}
+
+func TestNotifyingQueuePublishesEveryMovedCard(t *testing.T) {
+	for name, fn := range map[string]func(store.Store) ([]store.Card, error){
+		"QueueCard": func(st store.Store) ([]store.Card, error) {
+			return st.QueueCard(context.Background(), ka(1), "", store.Actor{Kind: "local"})
+		},
+		"UnqueueCard": func(st store.Store) ([]store.Card, error) {
+			return st.UnqueueCard(context.Background(), ka(1), "", store.Actor{Kind: "local"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := NewBroker(zerolog.Nop())
+			ch, cancel := subscribe(t, b, repoA)
+			defer cancel()
+			if _, err := fn(Notifying(fakeStore{}, b)); err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{ka(2), ka(3)} {
+				if got := recv(t, ch); got.Kind != "cards" || !slices.Equal(got.Keys, []string{want}) {
+					t.Errorf("change = %+v, want cards %s", got, want)
+				}
+			}
+			assertEmpty(t, ch)
 		})
 	}
 }
@@ -587,11 +624,31 @@ func TestEventsRESTAndMCP(t *testing.T) {
 
 	call[store.Node](t, sess, "card_file_tree", map[string]any{"agent": "bot", "repo": repoA, "root": map[string]any{
 		"type": "epic", "subject": "epic",
-		"children": []any{map[string]any{"type": "task", "subject": "child", "ac": []string{"done"}}},
+		"children": []any{
+			map[string]any{"type": "task", "subject": "child", "ac": []string{"done"}},
+			map[string]any{"type": "bug", "subject": "child 2", "ac": []string{"done"}},
+		},
 	}})
 	if c := s.change(t); c.Repo != repoA || c.Kind != "cards" || !slices.Contains(c.Keys, ka(4)) || !slices.Contains(c.Keys, ka(5)) {
 		t.Errorf("MCP tree change = %+v, want cards %s and %s", c, ka(4), ka(5))
 	}
+
+	perCard := func(via string) {
+		t.Helper()
+		for _, want := range []string{ka(5), ka(6)} {
+			if c := s.change(t); c.Repo != repoA || c.Kind != "cards" || !slices.Equal(c.Keys, []string{want}) {
+				t.Errorf("%s change = %+v, want cards %s", via, c, want)
+			}
+		}
+	}
+	post("/api/v1/cards/"+ka(4)+"/queue", `{}`)
+	perCard("REST queue")
+	post("/api/v1/cards/"+ka(4)+"/unqueue", `{"text":"later"}`)
+	perCard("REST unqueue")
+	call[cardsOut](t, sess, "card_queue", map[string]any{"agent": "bot", "key": ka(4)})
+	perCard("MCP queue")
+	call[cardsOut](t, sess, "card_unqueue", map[string]any{"agent": "bot", "key": ka(4)})
+	perCard("MCP unqueue")
 }
 
 // runServer starts Run on a loopback port with one repo and returns its URL and stop function.

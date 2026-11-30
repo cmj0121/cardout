@@ -93,6 +93,8 @@ test("each method hits its endpoint with the documented body", async () => {
   await api.comment(K, "hi", actor);
   await api.close(K, "done", actor);
   await api.unblock(K, "planning", "fixed", actor);
+  await api.queueCard(K, actor);
+  await api.unqueueCard(K, actor);
   assert.deepEqual(
     calls.map((c) => [c.method, c.url, c.body]),
     [
@@ -127,6 +129,8 @@ test("each method hits its endpoint with the documented body", async () => {
       ["POST", `/api/v1/cards/${K}/comments`, { text: "hi" }],
       ["POST", `/api/v1/cards/${K}/close`, { text: "done" }],
       ["POST", `/api/v1/cards/${K}/unblock`, { to: "planning", text: "fixed" }],
+      ["POST", `/api/v1/cards/${K}/queue`, {}],
+      ["POST", `/api/v1/cards/${K}/unqueue`, {}],
     ],
   );
 });
@@ -225,6 +229,37 @@ test("an import that created nothing expects no echo", async () => {
   await api.importRepos(["me/b"]);
   onChange({ changes: [{ kind: "repos" }] });
   assert.equal(fired, 2);
+});
+
+test("queueing an epic expects one echo per card it moved", async () => {
+  const moved = ["CO-AB12CD34-3", "CO-AB12CD34-4"];
+  const { fn } = fakeFetch(() => [200, moved.map((key) => ({ key }))]);
+  let onChange;
+  const api = createApi({
+    fetchFn: fn,
+    connectFn: (opts) => {
+      onChange = opts.onChange;
+      return () => {};
+    },
+  });
+  let fired = 0;
+  api.subscribe(() => fired++);
+  api.watch("AB12CD34");
+  const out = await api.queueCard("CO-AB12CD34-1");
+  assert.deepEqual(
+    out.map((c) => c.key),
+    moved,
+  );
+  assert.equal(fired, 1);
+  for (const key of moved)
+    onChange({ changes: [{ kind: "cards", keys: [key] }] });
+  assert.equal(fired, 1, "each moved card's change is an echo");
+  onChange({ changes: [{ kind: "cards", keys: ["CO-AB12CD34-1"] }] });
+  assert.equal(fired, 2, "the epic itself was not moved");
+  await api.unqueueCard("CO-AB12CD34-1");
+  assert.equal(fired, 3);
+  onChange({ changes: [{ kind: "cards", keys: moved }] });
+  assert.equal(fired, 3, "one change carrying every moved key is an echo too");
 });
 
 test("non-2xx rejects with the server's code and message", async () => {
@@ -368,11 +403,12 @@ test("the shared fake rejects with the server's ApiError codes", async () => {
   assert.equal(fake.calls.at(-1).method, "createCard");
 });
 
-test("derive follows the server: done → merged/closed, started → processing", () => {
+test("derive follows the server: done → merged/closed, started → queued", () => {
   assert.equal(derive([]), "initial");
   assert.equal(derive(["initial", "initial"]), "initial");
-  assert.equal(derive(["initial", "planning"]), "processing");
-  assert.equal(derive(["merged", "blocked"]), "processing");
+  assert.equal(derive(["initial", "queued"]), "queued");
+  assert.equal(derive(["initial", "planning"]), "queued");
+  assert.equal(derive(["merged", "blocked"]), "queued");
   assert.equal(derive(["merged", "closed"]), "merged");
   assert.equal(derive(["closed", "closed"]), "closed");
 });
@@ -407,37 +443,86 @@ test("the shared fake derives epic/story status in every read", async () => {
       ]),
     );
   assert.deepEqual(await byKey({}), {
-    1: ["processing", true],
-    2: ["processing", true],
+    1: ["queued", true],
+    2: ["queued", true],
     3: ["planning", false],
     4: ["initial", false],
     5: ["initial", true],
     6: ["closed", false],
     7: ["merged", false],
   });
-  assert.deepEqual(Object.keys(await byKey({ status: "processing" })), [
-    "1",
-    "2",
-  ]);
+  assert.deepEqual(Object.keys(await byKey({ status: "queued" })), ["1", "2"]);
   assert.deepEqual(await fake.counts({ repo: R }), {
     initial: 2,
+    queued: 2,
     planning: 1,
-    processing: 2,
+    processing: 0,
     verifying: 0,
     merged: 1,
     closed: 1,
     blocked: 0,
   });
-  assert.equal((await fake.getCard(`CO-${R}-1`)).status, "processing");
+  assert.equal((await fake.getCard(`CO-${R}-1`)).status, "queued");
   const tree = await fake.getTree(`CO-${R}-1`);
   assert.deepEqual(
     [tree.card.derived, tree.children[0].card.status],
-    [true, "processing"],
+    [true, "queued"],
   );
 
   await fake.close(`CO-${R}-3`, "dropped");
   await fake.close(`CO-${R}-4`, "dropped");
   assert.equal((await fake.getCard(`CO-${R}-1`)).status, "closed");
+});
+
+test("the shared fake queues and unqueues like the server", async () => {
+  const R = "AB12CD34";
+  const card = (id, type, extra = {}) => ({
+    key: `CO-${R}-${id}`,
+    repo: R,
+    id,
+    type,
+    subject: `S${id}`,
+    ...extra,
+  });
+  const k = (id) => `CO-${R}-${id}`;
+  const picked = { agent: "codex", at: "2026-11-30T11:00:00Z" };
+  const fake = createFakeApi({
+    repos: [{ hash: R, name: "a" }],
+    cards: [
+      card(1, "epic"),
+      card(2, "story", { parent: k(1) }),
+      card(3, "task", { parent: k(2) }),
+      card(4, "bug", { parent: k(1) }),
+      card(5, "task", { parent: k(1), status: "planning" }),
+      card(6, "task", { status: "queued", pick: picked }),
+    ],
+  });
+  const keys = (cards) => cards.map((c) => c.key);
+
+  assert.deepEqual(keys(await fake.queueCard(k(1))), [k(3), k(4)]);
+  assert.equal((await fake.getCard(k(3))).status, "queued");
+  assert.deepEqual((await fake.getCard(k(4))).activity.at(-1), {
+    at: (await fake.getCard(k(4))).activity.at(-1).at,
+    actor: { kind: "human", name: "local" },
+    kind: "queue",
+    text: "Queued",
+    from: "initial",
+    to: "queued",
+  });
+  await assert.rejects(fake.queueCard(k(1)), { code: "invalid" });
+  await assert.rejects(fake.queueCard(k(5)), {
+    message: "cannot queue a planning card",
+  });
+  await assert.rejects(fake.unqueueCard(k(6)), {
+    message: `${k(6)} is held by codex`,
+  });
+
+  assert.deepEqual(keys(await fake.unqueueCard(k(3))), [k(3)]);
+  assert.equal((await fake.getCard(k(3))).status, "initial");
+  await assert.rejects(fake.unqueueCard(k(2)), {
+    message: "nothing to unqueue",
+  });
+  assert.deepEqual(keys(await fake.unqueueCard(k(1))), [k(4)]);
 });
 
 test("the shared fake rejects a closed parent like the server", async () => {

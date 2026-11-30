@@ -54,12 +54,13 @@ worked sooner. Humans set the order; agents follow it.
 A card moves through a clear set of statuses:
 
 ```text
-initial → planning → processing → verifying → merged
+initial → queued → planning → processing → verifying → merged
 ```
 
 | Status       | Meaning                                                                           |
 | ------------ | --------------------------------------------------------------------------------- |
-| `initial`    | Filed and waiting.                                                                |
+| `initial`    | Filed and waiting. No agent picks it.                                             |
+| `queued`     | Approved for work: agents pick it in priority order.                              |
 | `planning`   | The holder is shaping the approach.                                               |
 | `processing` | The work is being built.                                                          |
 | `verifying`  | The result is being checked against the acceptance criteria and repository rules. |
@@ -73,15 +74,20 @@ an agent holds it, when it is no longer needed; the agent holding a card can clo
 says why. Only a human can clear `blocked`, so an agent never talks its way
 past a problem it cannot solve.
 
+Queueing a card is the approval to work it. A human queues a card on the board, or asks an agent to; queueing an
+epic or story queues every `initial` task and bug beneath it, and **Unqueue** takes unpicked cards back to `initial`.
+See [Lifecycle](docs/lifecycle.md#queueing-a-card).
+
 ### Picking a card
 
 An agent **picks** a card to hold it. Picking does not change the card's status: the card stays where it is and
 shows a label, "picked at `<time>` by `<agent>`". The agent named on the label is the card's **holder**.
 
-| Status                                           | Pick                                              |
-| ------------------------------------------------ | ------------------------------------------------- |
-| `initial`, `planning`, `processing`, `verifying` | Any agent can pick the card when nobody holds it. |
-| `blocked`, `merged`, `closed`                    | The card carries no pick.                         |
+| Status                                          | Pick                                              |
+| ----------------------------------------------- | ------------------------------------------------- |
+| `queued`, `planning`, `processing`, `verifying` | Any agent can pick the card when nobody holds it. |
+| `initial`                                       | No agent picks it: queue it first.                |
+| `blocked`, `merged`, `closed`                   | The card carries no pick.                         |
 
 One card has one holder. Only the holder moves the card to another status and leaves work comments on it. The
 exceptions are a human closing a card or moving it out of `blocked`, and the merge check moving it to `merged`, or
@@ -92,12 +98,19 @@ also lets a later session take over a card that an agent left behind.
 
 - **Humans file cards on the web board.** They write the subject, summary and acceptance criteria, order the
   backlog, and watch cards move in real time.
+- **Humans queue the cards agents may work.** A new card waits in `initial`; **Queue** on the board moves it, or
+  every task and bug under an epic or story, to `queued`, and agents pick only from there on.
 - **Agents file and work cards through the CardOut skill and MCP.** The skill gives an agent such as Claude Code
   the workflow; MCP gives it direct access to the cards.
 - **Ideas become cards in the prompt.** Discuss an idea with the agent and it files the card for you, or a whole
   tree of nested cards: an epic with its stories and tasks, each with a summary and acceptance criteria.
 - **Hand the agent a goal, and it works every matching card.** A card, a story or epic, a type such as "fix all
-  bugs", or a topic: the agent lists the matching cards, asks you to confirm once, then runs each one to its end.
+  bugs", or a topic: the agent lists the matching cards, asks you to confirm once, queues them, then runs each one
+  to its end. `/cardout auto` skips the question and keeps working whatever a human queued, up to 20 cards, two
+  failures in a row or 3 hours.
+- **Agents can merge what passes.** Pull requests wait for your review by default; set `agents.auto_merge: true` in
+  `.cardout.yaml` and an agent merges a card's pull request once it passes (see
+  [Repository rules](docs/repo-rules.md#auto-merge)).
 - **Each card runs in its own sub-agent.** The skill hands every card to a fresh sub-agent with a clean context,
   so one card's work never bleeds into the next. Up to `agents.parallel` sub-agents (3 by default) work at once,
   each in its own git worktree.
@@ -312,6 +325,8 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `POST /cards/:key/comments` | Adds a comment: `text`.                                                        |
 | `POST /cards/:key/close`    | Closes the card: `text`, the reason.                                           |
 | `POST /cards/:key/unblock`  | Moves a `blocked` card back: `to`, a status, and `text`.                       |
+| `POST /cards/:key/queue`    | Queues the card, or every `initial` task and bug under it: optional `text`.    |
+| `POST /cards/:key/unqueue`  | Takes the card, or every unpicked `queued` one under it, back to `initial`.    |
 | `GET /session`              | Says whether GitHub sign-in is on and who is signed in.                        |
 | `GET /github/repos`         | Lists the signed-in account's GitHub repositories, a page at a time: `?page=`. |
 | `POST /github/import`       | Imports up to 50 of them, linked to the account: `repos`, `owner/name` each.   |
@@ -319,7 +334,9 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 Paths are under `/api/v1`. `?status=` and `?type=` may repeat. `place` is `top` or `bottom` (the default).
 `"parent": null` in a `PATCH` clears the parent, and `"branch": null` or `"pr": null` clears the branch or pull
 request; `pr` must be an `http` or `https` URL. `move` takes a card key and returns the repo's cards in their new
-order. `unblock` accepts any status except `merged` and `blocked`.
+order. `unblock` accepts any status except `merged` and `blocked`. `queue` and `unqueue` return the cards they moved,
+and answer `forbidden` for a task or bug in another status or held by an agent, `invalid` for an epic or story with
+nothing to move.
 
 `url` is `https://`, `ssh://` or `git@host:owner/repo`; local paths and `file://` are refused, and the repository is
 stored as `https://<host>/<path>`. The server generates the hash (sending `hash` is refused) and reads the repository
@@ -373,7 +390,7 @@ repository first.
 - With [GitHub sign-in](docs/modes.md#github-sign-in) on, the board asks you to **Sign in with GitHub** and records
   your changes as your GitHub login; the account menu shows your avatar, **Sign out**, and **Sign out and forget my
   GitHub token**. Without it there is no sign-in, and every change from the board is recorded as the human `local`.
-- The repo switcher lists the server's repositories. The board shows the five statuses from `initial` to `merged`
+- The repo switcher lists the server's repositories. The board shows the six statuses from `initial` to `merged`
   as kanban columns in one row; `merged` folds its cards by default (the header shows "N cards hidden", click to
   unfold). Filter by type, and drag a card to reorder it within its column.
 - The board updates live: when an agent files, picks or moves a card over MCP, it shows up without a reload. The
@@ -385,6 +402,8 @@ repository first.
 - Opening a card shows its details, branch, pull request, activity and nested cards in a modal over the board.
   Create cards, edit a card's subject, summary, type, acceptance criteria, parent, branch and pull request,
   comment on it and close it. An epic's or story's status is marked as taken from its nested cards.
+- **Queue** and **Unqueue**, in a tile's `⋯` menu and in the card detail, move a task or bug between `initial` and
+  `queued`, or every such card under an epic or story; the detail says how many cards each would move.
 - `blocked` and `closed` are separate views with counters. The blocked view is a work queue for humans: each card
   shows why it is blocked, with **Unblock…** to move it back.
 - On a narrow screen the board shows one column at a time, with a status picker.
@@ -404,7 +423,7 @@ repository first.
 | Document                               | What it covers                                                              |
 | -------------------------------------- | --------------------------------------------------------------------------- |
 | [Cards](docs/cards.md)                 | Card keys, types, fields and ordering.                                      |
-| [Lifecycle](docs/lifecycle.md)         | Statuses, transitions, picking, handle time and merging.                    |
+| [Lifecycle](docs/lifecycle.md)         | Statuses, transitions, queueing, picking, handle time and merging.          |
 | [Agents](docs/agents.md)               | How an agent files, picks and works cards.                                  |
 | [Repository rules](docs/repo-rules.md) | The per-repository rules and how they come into force.                      |
 | [MCP](docs/mcp.md)                     | The `/mcp` endpoint, installing for agents, and every tool.                 |

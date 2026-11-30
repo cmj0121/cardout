@@ -43,7 +43,10 @@ func (sqliteDialect) lock(context.Context, *sql.Tx, string) error { return nil }
 // keeps the no-op lock() valid.
 func (sqliteDialect) pool(db *sql.DB) { db.SetMaxOpenConns(1) }
 
-func (sqliteDialect) gooseOptions() ([]goose.ProviderOption, error) { return nil, nil }
+// gooseOptions registers the migrations SQLite runs in Go.
+func (sqliteDialect) gooseOptions() ([]goose.ProviderOption, error) {
+	return []goose.ProviderOption{goose.WithGoMigrations(sqliteMigrations()...)}, nil
+}
 
 type postgresDialect struct{}
 

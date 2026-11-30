@@ -456,6 +456,50 @@ func TestServiceConfig(t *testing.T) {
 	}
 }
 
+func TestMigrateDownTo(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cardout.db")
+	st, err := store.OpenSQLite(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, err := st.SchemaVersion(context.Background()); err != nil || v != 6 {
+		t.Fatalf("SchemaVersion = %d, %v", v, err)
+	}
+	st.Close()
+	t.Setenv(dbDriverEnv, "sqlite")
+	t.Setenv(dbDSNEnv, path)
+
+	var cli CLI
+	p, err := kong.New(&cli, kong.Name("cardout"), kong.Exit(func(int) {}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, err := p.Parse([]string{"migrate", "down-to", "5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	ctx.Bind(zerolog.New(&logs))
+	if err := ctx.Run(); err != nil {
+		t.Fatalf("migrate down-to 5: %v", err)
+	}
+	if !strings.Contains(logs.String(), `"schema":5`) {
+		t.Fatalf("log = %s", logs.String())
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var v int64
+	if err := db.QueryRow("SELECT max(version_id) FROM goose_db_version").Scan(&v); err != nil || v != 5 {
+		t.Fatalf("schema after down-to = %d, %v", v, err)
+	}
+	if _, err := p.Parse([]string{"migrate", "down-to", "x"}); err == nil {
+		t.Fatal("migrate down-to x was accepted")
+	}
+}
+
 func TestModeFlag(t *testing.T) {
 	var cli CLI
 	p, err := kong.New(&cli, kong.Name("cardout"), kong.Exit(func(int) {}))

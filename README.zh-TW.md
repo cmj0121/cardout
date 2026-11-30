@@ -56,12 +56,13 @@ CardOut 沒有優先等級標籤。Card 在清單中的位置就是它的優先�
 Card 會依照一組明確的狀態推進：
 
 ```text
-initial → planning → processing → verifying → merged
+initial → queued → planning → processing → verifying → merged
 ```
 
 | 狀態         | 說明                                                |
 | ------------ | --------------------------------------------------- |
-| `initial`    | 已建立，等待處理。                                  |
+| `initial`    | 已建立，等待處理。agent 不會認領它。                |
+| `queued`     | 已核准處理：agent 依優先順序認領它。                |
 | `planning`   | 持有者正在規劃做法。                                |
 | `processing` | 工作正在進行中。                                    |
 | `verifying`  | 正在依照 acceptance criteria 與儲存庫規則檢查成果。 |
@@ -74,15 +75,20 @@ initial → planning → processing → verifying → merged
 兩種情況都以 comment 說明原因。
 只有人類能解除 `blocked`，因此 agent 絕不會硬闖它無法解決的問題。
 
+將 card 排入佇列（queue）就是核准處理它。人類在看板上將 card 排入佇列，或請 agent 代為排入；
+將 epic 或 story 排入佇列，會排入它底下所有 `initial` 的 task 與 bug，**Unqueue** 則將未被認領的 card 移回 `initial`。
+見[生命週期](docs/lifecycle.zh-TW.md#將-card-排入佇列)。
+
 ### 認領 card
 
 Agent **認領**一張 card 來持有它。認領不會改變 card 的狀態：card 留在原本的狀態，
 並顯示一個標籤：「由 `<agent>` 於 `<time>` 認領」。標籤上的 agent 就是這張 card 的**持有者**。
 
-| 狀態                                             | 認領                                         |
-| ------------------------------------------------ | -------------------------------------------- |
-| `initial`、`planning`、`processing`、`verifying` | 沒有人持有時，任何 agent 都能認領這張 card。 |
-| `blocked`、`merged`、`closed`                    | card 不帶有認領。                            |
+| 狀態                                            | 認領                                         |
+| ----------------------------------------------- | -------------------------------------------- |
+| `queued`、`planning`、`processing`、`verifying` | 沒有人持有時，任何 agent 都能認領這張 card。 |
+| `initial`                                       | agent 不會認領它：請先將它排入佇列。         |
+| `blocked`、`merged`、`closed`                   | card 不帶有認領。                            |
 
 一張 card 只有一個持有者。只有持有者能將 card 移到另一個狀態，並在上面留下工作 comment。
 例外是人類關閉 card 或將它移出 `blocked`，以及 merge 檢查將它移到 `merged`，
@@ -92,12 +98,17 @@ Agent **認領**一張 card 來持有它。認領不會改變 card 的狀態：c
 ## 運作方式
 
 - **人類在網頁看板上建立 card。** 撰寫 subject、summary 與 acceptance criteria，排列待辦清單，並即時看著 card 推進。
+- **人類將 agent 可以處理的 card 排入佇列。** 新的 card 停在 `initial`；看板上的 **Queue** 會將它，或 epic 或 story
+  底下的每一個 task 與 bug 移到 `queued`，agent 只從那裡開始認領。
 - **Agent 透過 CardOut skill 與 MCP 建立並處理 card。** Skill 為 Claude Code 等 agent 提供工作流程；
   MCP 則讓它能直接存取 card。
 - **在 prompt 中把想法變成 card。** 與 agent 討論一個想法，它就會替你建立 card，甚至一整組巢狀 card：
   一個 epic 與底下的 story 和 task，每張都附上 summary 與 acceptance criteria。
 - **交給 agent 一個目標，它就處理每一張符合的 card。** 一張 card、一個 story 或 epic、一種類型（例如「修正所有 bug」）
-  或一個主題：agent 列出符合的 card，請你確認一次，接著把每一張都處理到底。
+  或一個主題：agent 列出符合的 card，請你確認一次，將它們排入佇列，接著把每一張都處理到底。
+  `/cardout auto` 則不詢問，持續處理所有由人類排入佇列的 card，直到 20 張 card、連續兩次失敗或 3 小時為止。
+- **Agent 可以 merge 通過的成果。** Pull request 預設會等你審查；在 `.cardout.yaml` 中設定 `agents.auto_merge: true`，
+  card 通過後 agent 就會 merge 它的 pull request（見[儲存庫規則](docs/repo-rules.zh-TW.md#自動-merge)）。
 - **每張 card 都在獨立的 sub-agent 中執行。** Skill 將每張 card 交給一個全新、context 乾淨的 sub-agent，
   讓各張 card 的工作互不干擾。最多 `agents.parallel` 個 sub-agent（預設 3 個）同時工作，各自在自己的 git worktree 中。
 - **儲存庫以 git URL 註冊。** 任何 host 都可以；每個 card 鍵值所帶的儲存庫 hash 由伺服器產生。
@@ -300,6 +311,8 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `POST /cards/:key/comments` | 新增留言：`text`。                                                           |
 | `POST /cards/:key/close`    | 關閉 card：`text` 為原因。                                                   |
 | `POST /cards/:key/unblock`  | 將 `blocked` card 移回流程：`to`（狀態）與 `text`。                          |
+| `POST /cards/:key/queue`    | 將 card，或它底下每一個 `initial` 的 task 與 bug 排入佇列：可選的 `text`。   |
+| `POST /cards/:key/unqueue`  | 將 card，或它底下每一個未被認領的 `queued` card 移回 `initial`。             |
 | `GET /session`              | 回報 GitHub 登入是否開啟，以及目前登入的是誰。                               |
 | `GET /github/repos`         | 分頁列出登入帳號的 GitHub 儲存庫：`?page=`。                                 |
 | `POST /github/import`       | 匯入其中最多 50 個，並連結到該帳號：`repos`，每個為 `owner/name`。           |
@@ -308,7 +321,8 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 在 `PATCH` 中傳入 `"parent": null` 即清除上層，
 傳入 `"branch": null` 或 `"pr": null` 則清除 branch 或 pull request；`pr` 必須是 `http` 或 `https` URL。
 `move` 接受一個 card 鍵值，並回傳該 repo 依新順序排列的 card。
-`unblock` 接受 `merged` 與 `blocked` 以外的任一狀態。
+`unblock` 接受 `merged` 與 `blocked` 以外的任一狀態。`queue` 與 `unqueue` 回傳被移動的 card；
+處於其他狀態或已被 agent 持有的 task 或 bug 回傳 `forbidden`，沒有可移動 card 的 epic 或 story 回傳 `invalid`。
 
 `url` 可以是 `https://`、`ssh://` 或 `git@host:owner/repo`；本機路徑與 `file://` 會被拒絕，
 儲存庫以 `https://<host>/<path>` 的形式儲存。Hash 由伺服器產生（送出 `hash` 會被拒絕），
@@ -359,7 +373,7 @@ Read http://127.0.0.1:8080/skill/ and install CardOut.
 - 開啟 [GitHub 登入](docs/modes.zh-TW.md#github-登入)時，看板會請你 **Sign in with GitHub**，並把你的變更記錄為你的
   GitHub login；帳號選單顯示你的頭像、**Sign out** 與 **Sign out and forget my GitHub token**。
   未開啟時不需登入，看板上的每項變更都記錄為人類 `local`。
-- Repo 切換器列出伺服器上的儲存庫。看板以同一列的 kanban 欄位呈現 `initial` 到 `merged` 五個狀態；
+- Repo 切換器列出伺服器上的儲存庫。看板以同一列的 kanban 欄位呈現 `initial` 到 `merged` 六個狀態；
   `merged` 欄的 card 預設摺疊（欄首顯示「N cards hidden」，點擊即可展開）。可依類型篩選，並在同一欄內拖曳 card
   調整順序。
 - 看板即時更新：agent 透過 MCP 建立、認領或移動 card 時，不必重新整理就會出現。事件串流連線時，
@@ -371,6 +385,8 @@ Read http://127.0.0.1:8080/skill/ and install CardOut.
 - 開啟 card 會以 modal 疊在看板上顯示詳細內容、branch、pull request、活動紀錄與巢狀 card。
   可建立 card，編輯 card 的 subject、summary、類型、acceptance criteria、上層、branch 與 pull request，
   也可留言與關閉。Epic 與 story 的狀態會標示為取自其巢狀 card。
+- 卡片的 `⋯` 選單與 card 詳細頁中的 **Queue** 與 **Unqueue**，會將 task 或 bug 在 `initial` 與 `queued` 之間移動，
+  或移動 epic 或 story 底下所有這樣的 card；詳細頁會說明每個動作將移動幾張 card。
 - `blocked` 與 `closed` 是附計數的獨立檢視。blocked 檢視是給人類的工作佇列：每張 card 顯示被 block 的原因，
   並可透過 **Unblock…** 將它移回流程。
 - 窄螢幕上看板一次顯示一欄，並以狀態選擇器切換。
@@ -388,7 +404,7 @@ Read http://127.0.0.1:8080/skill/ and install CardOut.
 | 文件                                   | 內容                                                                |
 | -------------------------------------- | ------------------------------------------------------------------- |
 | [Card](docs/cards.zh-TW.md)            | Card 的鍵值、類型、欄位與排序。                                     |
-| [生命週期](docs/lifecycle.zh-TW.md)    | 狀態、轉換、認領、處理期限與 merge。                                |
+| [生命週期](docs/lifecycle.zh-TW.md)    | 狀態、轉換、排入佇列、認領、處理期限與 merge。                      |
 | [Agent](docs/agents.zh-TW.md)          | Agent 如何建立、認領並處理 card。                                   |
 | [儲存庫規則](docs/repo-rules.zh-TW.md) | 各儲存庫的規則，以及它們如何生效。                                  |
 | [MCP](docs/mcp.zh-TW.md)               | `/mcp` 端點、為 agent 安裝，以及每個工具。                          |

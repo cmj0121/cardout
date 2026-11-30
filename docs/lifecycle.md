@@ -8,22 +8,52 @@ is no longer needed. The status tells everyone, at a glance, where a card stands
 ## The main flow
 
 ```text
-┌─────────┐   starts   ┌──────────┐  approach set  ┌────────────┐  work built  ┌───────────┐  lands  ┌────────┐
-│ initial │ ─────────> │ planning │ ─────────────> │ processing │ ───────────> │ verifying │ ──────> │ merged │
-└─────────┘            └──────────┘                └────────────┘ <─────────── └───────────┘         └────────┘
-                                                                     fails
+┌─────────┐  queue   ┌────────┐  starts  ┌──────────┐  approach set  ┌────────────┐
+│ initial │ <──────> │ queued │ ───────> │ planning │ ─────────────> │ processing │
+└─────────┘ unqueue  └────────┘          └──────────┘                └────────────┘
+                                                                        │     ^
+                                                             work built │     │ fails
+                                                                        v     │
+                                                  ┌────────┐  lands  ┌───────────┐
+                                                  │ merged │ <────── │ verifying │
+                                                  └────────┘         └───────────┘
 ```
 
 | Status       | What is happening                                        | Waiting on                               |
 | ------------ | -------------------------------------------------------- | ---------------------------------------- |
-| `initial`    | Filed, and sitting in the backlog in its priority order. | The holder, or the next agent to pick it |
+| `initial`    | Filed, and sitting in the backlog. No agent picks it.    | A human or an agent to queue it          |
+| `queued`     | Approved for work, waiting in its priority order.        | The holder, or the next agent to pick it |
 | `planning`   | The holder is shaping the approach.                      | The holder, or the next agent to pick it |
 | `processing` | The holder is building the work on the card's branch.    | The holder, or the next agent to pick it |
 | `verifying`  | The work is checked against the criteria and repo rules. | The holder, or the next agent to pick it |
 | `merged`     | Its commit, carrying the card's key, has landed.         | Nobody                                   |
 
-A card in `initial`, `planning`, `processing` or `verifying` is held by at most one agent. It waits on the holder,
+A card in `queued`, `planning`, `processing` or `verifying` is held by at most one agent. It waits on the holder,
 or on the next agent to pick it when nobody holds it.
+
+## Queueing a card
+
+Queueing a card is the approval to work it: agents pick only cards in `queued` and past it, never in `initial`. A
+new card lands in `initial`, so you decide what agents take on, and when.
+
+| Who        | Queue or unqueue                                                                               |
+| ---------- | ---------------------------------------------------------------------------------------------- |
+| A human    | **Queue** or **Unqueue** in a tile's `⋯` menu or in the card detail, on the board.             |
+| An agent   | `card_queue` or `card_unqueue` over [MCP](mcp.md#queueing-cards).                              |
+| Any client | `POST /api/v1/cards/:key/queue` or `POST /api/v1/cards/:key/unqueue`, with an optional `text`. |
+
+Queue moves a task or bug from `initial` to `queued`; unqueue moves it back. Only a card nobody holds moves. Queue an
+epic or story and every `initial` task and bug beneath it, at any depth, is queued in board order; unqueue it and
+every unpicked `queued` task and bug beneath it goes back to `initial`. Once the holder takes a card to `planning`,
+it can no longer be unqueued: close it instead.
+
+Each move is written to the card's activity log as a `queue` or `unqueue` event, naming who queued it. Who queued
+a card matters: an [`auto` run](agents.md#auto-mode) takes only cards a human queued last, while a card an agent
+queued runs only on a goal a human confirmed.
+
+Upgrading from a release without `queued` leaves every unpicked card that was in `initial` there, so agents stop
+picking them: queue the ones agents should work. A card an agent held while in `initial` moves to `queued`, and cards
+already in `planning` or later carry on as before.
 
 ## Off the main flow
 
@@ -43,18 +73,20 @@ full record of how it got there.
 
 ## Transitions
 
-| From                          | To           | When                                                               |
-| ----------------------------- | ------------ | ------------------------------------------------------------------ |
-| `initial`                     | `planning`   | The holder starts shaping the approach.                            |
-| `planning`                    | `processing` | The holder has settled on an approach.                             |
-| `processing`                  | `verifying`  | The holder has built the work.                                     |
-| `verifying`                   | `processing` | Verification fails, and the holder goes back to fix the work.      |
-| `verifying`, passed           | `merged`     | The merge check finds a commit carrying the card's key.            |
-| `initial`                     | `blocked`    | The repository requires acceptance criteria and the card has none. |
-| `initial` through `verifying` | `blocked`    | The holder cannot go on alone, following the repo rules.           |
-| `verifying`                   | `blocked`    | The card passed, but the last merge check still finds no commit.   |
-| `blocked`                     | any status   | A human resolves it, comments and moves it; never to `merged`.     |
-| any status except `merged`    | `closed`     | A human, or the holder, ends it with a comment saying why.         |
+| From                         | To           | When                                                               |
+| ---------------------------- | ------------ | ------------------------------------------------------------------ |
+| `initial`                    | `queued`     | A human or an agent queues the card, or an epic or story above it. |
+| `queued`                     | `initial`    | A human or an agent unqueues it, while nobody holds it.            |
+| `queued`                     | `planning`   | The holder starts shaping the approach.                            |
+| `planning`                   | `processing` | The holder has settled on an approach.                             |
+| `processing`                 | `verifying`  | The holder has built the work.                                     |
+| `verifying`                  | `processing` | Verification fails, and the holder goes back to fix the work.      |
+| `verifying`, passed          | `merged`     | The merge check finds a commit carrying the card's key.            |
+| `queued`                     | `blocked`    | The repository requires acceptance criteria and the card has none. |
+| `queued` through `verifying` | `blocked`    | The holder cannot go on alone, following the repo rules.           |
+| `verifying`                  | `blocked`    | The card passed, but the last merge check still finds no commit.   |
+| `blocked`                    | any status   | A human resolves it, comments and moves it; never to `merged`.     |
+| any status except `merged`   | `closed`     | A human, or the holder, ends it with a comment saying why.         |
 
 A card that lacks required acceptance criteria is blocked by the first agent to pick it, before any work starts.
 
@@ -68,23 +100,25 @@ Every transition is written to the card's activity log, with who made it and why
 An agent **picks** a card to hold it. Picking does not change the card's status: the card stays where it is and
 shows a label, "picked at `<time>` by `<agent>`". The agent named on the label is the card's **holder**.
 
-| Status                                           | Pick                                              |
-| ------------------------------------------------ | ------------------------------------------------- |
-| `initial`, `planning`, `processing`, `verifying` | Any agent can pick the card when nobody holds it. |
-| `blocked`, `merged`, `closed`                    | The card carries no pick.                         |
+| Status                                          | Pick                                              |
+| ----------------------------------------------- | ------------------------------------------------- |
+| `queued`, `planning`, `processing`, `verifying` | Any agent can pick the card when nobody holds it. |
+| `initial`                                       | No agent picks it: queue it first.                |
+| `blocked`, `merged`, `closed`                   | The card carries no pick.                         |
 
 Only tasks and bugs are picked. An epic or story is never picked or held: its status is worked out from its
 children each time it is read, unless a human closed it (see [Cards](cards.md#epic-and-story-status)).
 
 One card has one holder. Only the holder moves the card to another status and leaves work comments on it, so the
-holder is the one who takes a card from `initial` to `planning` when it starts shaping the approach. Three moves
+holder is the one who takes a card from `queued` to `planning` when it starts shaping the approach. Four moves
 need no holder:
 
-| Move                                                              | Made by         |
-| ----------------------------------------------------------------- | --------------- |
-| Close a card, at any time                                         | A human         |
-| Move a card out of `blocked`                                      | A human         |
-| Mark a card `merged`, or `blocked` when a passed card never lands | The merge check |
+| Move                                                              | Made by          |
+| ----------------------------------------------------------------- | ---------------- |
+| Queue or unqueue a card nobody holds                              | A human or agent |
+| Close a card, at any time                                         | A human          |
+| Move a card out of `blocked`                                      | A human          |
+| Mark a card `merged`, or `blocked` when a passed card never lands | The merge check  |
 
 Moving a card to `blocked`, and reaching `merged` or `closed`, clears the pick.
 
@@ -129,9 +163,9 @@ passed verification in `verifying` and a commit carrying its key as a commit tra
   missed, and the card ends up `blocked`.
 - **Any way of merging works.** A direct push, a merged pull request or a squash all count, as long as the commit
   on the default branch carries the key.
-- **Only passed cards are checked.** A card in `initial`, `planning` or `processing`, or in `verifying` before it
-  passed, is never marked `merged`, even when its commit has landed. A `closed` card is never handled again, and a
-  `blocked` card waits for a human.
+- **Only passed cards are checked.** A card in `initial`, `queued`, `planning` or `processing`, or in `verifying`
+  before it passed, is never marked `merged`, even when its commit has landed. A `closed` card is never handled
+  again, and a `blocked` card waits for a human.
 
 Passing verification does not make a card merged. The holder comments that the card passed, and the card stays in
 `verifying` until its commit is on the default branch, which leaves room for a review, by a human or another
@@ -160,7 +194,7 @@ lands is handed to a human the same way a card whose verification keeps failing 
 `blocked` is the one status an agent can enter but never leave. Only a human takes a card out of it: the human
 moves the card to any status except `merged` and leaves a comment.
 
-An agent holding a card may move it to `blocked` from `initial`, `planning`, `processing` or `verifying`, and the
+An agent holding a card may move it to `blocked` from `queued`, `planning`, `processing` or `verifying`, and the
 merge check moves a passed card there when it never lands. The pick is cleared either way. A card becomes blocked
 when:
 

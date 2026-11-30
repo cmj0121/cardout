@@ -132,7 +132,7 @@ func TestSEOEntryPage(t *testing.T) {
 		`<meta name="description"`,
 		`<link rel="canonical" href="http://127.0.0.1:8080/r/` + repoB + `">`,
 		"<h1>cmj/wisdom&lt;b&gt;</h1>",
-		"<li>initial: 1</li>",
+		"<li>initial: 1</li>\n<li>queued: 0</li>",
 		"<li>closed: 0</li>",
 	} {
 		if !strings.Contains(body, s) {

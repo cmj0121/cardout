@@ -21,6 +21,7 @@ type Rules struct {
 	MergeLimit    int      `json:"mergeLimit"`
 	Visibility    string   `json:"visibility"` // "public" or "private"
 	Parallel      int      `json:"parallel"`   // sub-agents working cards at the same time, 1..8
+	AutoMerge     bool     `json:"autoMerge"`  // the agent merges a passed card's pull request itself
 }
 
 // MaxRulesText is the largest .cardout.yaml accepted, in bytes.
@@ -38,6 +39,7 @@ func DefaultRules() Rules {
 		MergeLimit:    5,
 		Visibility:    "private",
 		Parallel:      3,
+		AutoMerge:     false,
 	}
 }
 
@@ -65,7 +67,8 @@ type rulesFile struct {
 		Visibility *string `yaml:"visibility"`
 	} `yaml:"seo"`
 	Agents *struct {
-		Parallel *int `yaml:"parallel"`
+		Parallel  *int  `yaml:"parallel"`
+		AutoMerge *bool `yaml:"auto_merge"`
 	} `yaml:"agents"`
 }
 
@@ -165,6 +168,9 @@ func ParseRules(text []byte) (yamlHash, name string, r Rules, err error) {
 			return "", "", Rules{}, fail(Invalid, "agents.parallel must be 1..8")
 		}
 		r.Parallel = *f.Agents.Parallel
+	}
+	if f.Agents != nil && f.Agents.AutoMerge != nil {
+		r.AutoMerge = *f.Agents.AutoMerge
 	}
 	return yamlHash, name, r, nil
 }

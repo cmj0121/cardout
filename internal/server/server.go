@@ -45,14 +45,35 @@ type options struct {
 }
 
 // Drain is the flag a graceful stop sets when it begins: from then on /readyz answers
-// 503 draining and new event and MCP streams are refused, while other routes keep serving.
-type Drain struct{ on atomic.Bool }
+// 503 draining, new event and MCP streams are refused and card_wait returns at once,
+// while other routes keep serving.
+type Drain struct {
+	on   atomic.Bool
+	once sync.Once
+	done chan struct{}
+}
+
+func (d *Drain) init() { d.once.Do(func() { d.done = make(chan struct{}) }) }
 
 // Start begins the drain; it cannot be undone.
-func (d *Drain) Start() { d.on.Store(true) }
+func (d *Drain) Start() {
+	d.init()
+	if d.on.CompareAndSwap(false, true) {
+		close(d.done)
+	}
+}
 
 // Draining reports whether the drain has begun; a nil Drain never drains.
 func (d *Drain) Draining() bool { return d != nil && d.on.Load() }
+
+// Done is closed once the drain begins; a nil Drain's is never closed.
+func (d *Drain) Done() <-chan struct{} {
+	if d == nil {
+		return nil
+	}
+	d.init()
+	return d.done
+}
 
 // WithDrain makes the server report and honour d.
 func WithDrain(d *Drain) Option {
@@ -107,7 +128,8 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	b := NewBroker(logger)
-	met := newMetrics(b, o.drain)
+	waiters := new(atomic.Int64)
+	met := newMetrics(b, o.drain, waiters)
 	r.Use(requestLog(logger), met.middleware(), gin.CustomRecoveryWithWriter(io.Discard, func(c *gin.Context, err any) {
 		logger.Error().
 			Interface("panic", err).
@@ -165,7 +187,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	registerSEO(r, logger, st, o.publicURL)
 	registerProbes(r, logger, st, o.drain)
 	met.register(r)
-	mcpH := gin.WrapH(newMCP(st, mc, logger, o.service != nil))
+	mcpH := gin.WrapH(newMCP(st, mc, logger, o.service != nil, o.drain, waiters))
 	r.Any("/mcp", func(c *gin.Context) {
 		if c.Request.Method == http.MethodGet && o.drain.Draining() {
 			refuseDraining(c)

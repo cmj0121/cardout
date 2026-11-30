@@ -58,7 +58,7 @@ CO-3F9A1B2C-1   Epic   Offline mode
 | ------------------------------------------------ | -------------------- |
 | 還沒有                                           | `initial`            |
 | 全部是 `initial`                                 | `initial`            |
-| 有子 card 已越過 `initial`，但尚未全部結束       | `processing`         |
+| 有子 card 已越過 `initial`，但尚未全部結束       | `queued`             |
 | 全部是 `merged` 或 `closed`，且至少一張 `merged` | `merged`             |
 | 全部是 `closed`                                  | `closed`             |
 

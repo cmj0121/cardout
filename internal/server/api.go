@@ -50,6 +50,8 @@ func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker
 	v1.POST("/cards/:key/comments", a.comment)
 	v1.POST("/cards/:key/close", a.closeCard)
 	v1.POST("/cards/:key/unblock", a.unblock)
+	v1.POST("/cards/:key/queue", a.queue)
+	v1.POST("/cards/:key/unqueue", a.unqueue)
 }
 
 func errorJSON(c *gin.Context, status int, code, message string) {
@@ -505,4 +507,22 @@ func (a *api) unblock(c *gin.Context) {
 		card = a.mc.recordBase(c.Request.Context(), card)
 	}
 	respond(a, c, http.StatusOK, card, err)
+}
+
+func (a *api) queue(c *gin.Context) {
+	a.queueWith(c, a.st.QueueCard)
+}
+
+func (a *api) unqueue(c *gin.Context) {
+	a.queueWith(c, a.st.UnqueueCard)
+}
+
+func (a *api) queueWith(c *gin.Context, fn func(context.Context, string, string, store.Actor) ([]store.Card, error)) {
+	var in textBody
+	if err := bind(c, &in); err != nil {
+		a.fail(c, err)
+		return
+	}
+	cards, err := fn(c.Request.Context(), c.Param("key"), in.Text, actor(c))
+	respond(a, c, http.StatusOK, cards, err)
 }

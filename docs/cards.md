@@ -61,7 +61,7 @@ the card is read:
 | ----------------------------------------------- | ----------------------- |
 | None yet                                        | `initial`               |
 | All `initial`                                   | `initial`               |
-| Any child past `initial`, not all of them done  | `processing`            |
+| Any child past `initial`, not all of them done  | `queued`                |
 | All `merged` or `closed`, at least one `merged` | `merged`                |
 | All `closed`                                    | `closed`                |
 

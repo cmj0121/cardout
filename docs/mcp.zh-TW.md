@@ -97,13 +97,28 @@ hash。
 
 ### 讀取 card
 
-| 工具        | 誰能呼叫 | 作用                                    |
-| ----------- | -------- | --------------------------------------- |
-| `card_list` | 任何人   | 依排序列出儲存庫的 card，不含活動紀錄。 |
-| `card_get`  | 任何人   | 讀取一張 card 及其活動紀錄。            |
-| `card_tree` | 任何人   | 讀取一張 card 與它底下所有的 card。     |
+| 工具        | 誰能呼叫 | 作用                                        |
+| ----------- | -------- | ------------------------------------------- |
+| `card_list` | 任何人   | 依排序列出儲存庫的 card，不含活動紀錄。     |
+| `card_get`  | 任何人   | 讀取一張 card 及其活動紀錄。                |
+| `card_tree` | 任何人   | 讀取一張 card 與它底下所有的 card。         |
+| `card_wait` | 任何人   | 等到儲存庫有可供 agent 認領的 task 或 bug。 |
 
 `parent` 只保留該 card 鍵值的直接子 card。
+
+`card_wait` 回傳 `{cards}`：依排序回傳所有未被認領、處於 `queued`、`planning`、`processing` 或 `verifying`、
+且鍵值不在 `exclude` 中的 task 與 bug；已有符合的 card 時立即回傳，否則一出現就回傳。它最多等待 `timeout_seconds`
+（1..120，預設 60）；`exclude` 最多 500 個鍵值。沒有 card 可以開始的協調者會呼叫它閒置等待，直到人類排入更多工作。
+
+| 輸入或情況           | 結果                                                                   |
+| -------------------- | ---------------------------------------------------------------------- |
+| `queued_by` `human`  | 預設：只回傳最後一筆 `queue` 事件由人類進行的 card；沒有事件的不納入。 |
+| `queued_by` `any`    | 也包含由 agent 排入佇列的 card。                                       |
+| 時間到               | 空清單。                                                               |
+| 伺服器停止           | 伺服器開始[停止](modes.zh-TW.md#停止)時，立即回傳空清單。              |
+| 已有 16 個等待進行中 | `busy: too many waiters`：伺服器同時最多保留 16 個。請稍候再呼叫。     |
+
+[`/metrics`](modes.zh-TW.md#metrics) 中的 `cardout_mcp_waiters` gauge 會計算進行中的等待數量。
 
 ### 建立 card
 
@@ -113,24 +128,40 @@ hash。
 | `card_file_tree` | 任何 agent | 一次建立整棵 card 樹，例如一個 epic 與它的 story。 |
 
 `root` 是 `{type, subject, summary?, ac?[], children?[]}`，每個子 card 形狀相同，並依序建立。
+新的 card 落在 `initial`，在排入佇列之前不會有 agent 認領它。
+
+### 將 card 排入佇列
+
+| 工具           | 誰能呼叫   | 作用                                                                     |
+| -------------- | ---------- | ------------------------------------------------------------------------ |
+| `card_queue`   | 任何 agent | 將未被認領的 task 或 bug 從 `initial` 移到 `queued`，讓 agent 能認領它。 |
+| `card_unqueue` | 任何 agent | 將未被認領的 task 或 bug 從 `queued` 移回 `initial`。                    |
+
+對 epic 或 story 呼叫時，兩者都會依排序作用在它底下任何層級中所有未被認領的 task 與 bug：
+`card_queue` 排入每一張 `initial` 的，`card_unqueue` 移回每一張 `queued` 的。兩者都回傳 `{cards}`，即被移動的 card，
+並在每張 card 上記錄一筆 `queue` 或 `unqueue` 事件，以 `text` 作為 comment。處於其他狀態或已被持有的 task 或 bug
+回傳 `forbidden`；沒有可移動 card 的 epic 或 story 回傳 `invalid`。人類可以在看板上，或透過
+`POST /api/v1/cards/:key/queue` 與 `/unqueue` 做同樣的事（見[生命週期](lifecycle.zh-TW.md#將-card-排入佇列)）。
 
 ### 處理 card
 
-| 工具           | 誰能呼叫   | 作用                                                           |
-| -------------- | ---------- | -------------------------------------------------------------- |
-| `card_pick`    | 任何 agent | 認領一個 task 或 bug。請檢查回傳的狀態：它可能回傳 `blocked`。 |
-| `card_release` | 僅限持有者 | 交還 card，不改變它的狀態。                                    |
-| `card_renew`   | 僅限持有者 | 延長你仍在處理的 card 的處理期限。                             |
-| `card_status`  | 僅限持有者 | 將 card 移到下一個狀態，並附上 comment。                       |
-| `card_comment` | 僅限持有者 | 在 card 上留下 comment。                                       |
-| `card_link`    | 僅限持有者 | 記錄 card 的 branch 和／或 pull request URL。                  |
-| `card_fail`    | 僅限持有者 | 記錄一次驗證失敗，並將 card 送回 `processing`。                |
-| `card_pass`    | 僅限持有者 | 記錄驗證通過；card 留在 `verifying`，等待伺服器的 merge 檢查。 |
-| `card_block`   | 僅限持有者 | Block 一張你無法完成的 card，說明原因，並放下它。              |
-| `card_close`   | 僅限持有者 | 關閉一張不會完成的 card，並說明原因。                          |
+| 工具           | 誰能呼叫   | 作用                                                                   |
+| -------------- | ---------- | ---------------------------------------------------------------------- |
+| `card_pick`    | 任何 agent | 認領一個處於 `queued` 或其後狀態的 task 或 bug。它可能回傳 `blocked`。 |
+| `card_release` | 僅限持有者 | 交還 card，不改變它的狀態。                                            |
+| `card_renew`   | 僅限持有者 | 延長你仍在處理的 card 的處理期限。                                     |
+| `card_status`  | 僅限持有者 | 將 card 移到下一個狀態，並附上 comment。                               |
+| `card_comment` | 僅限持有者 | 在 card 上留下 comment。                                               |
+| `card_link`    | 僅限持有者 | 記錄 card 的 branch 和／或 pull request URL。                          |
+| `card_fail`    | 僅限持有者 | 記錄一次驗證失敗，並將 card 送回 `processing`。                        |
+| `card_pass`    | 僅限持有者 | 記錄驗證通過；card 留在 `verifying`，等待伺服器的 merge 檢查。         |
+| `card_block`   | 僅限持有者 | Block 一張你無法完成的 card，說明原因，並放下它。                      |
+| `card_close`   | 僅限持有者 | 關閉一張不會完成的 card，並說明原因。                                  |
 
-`card_status` 的 `to` 是從 card 目前狀態往下的唯一一步：`initial` → `planning` → `processing` → `verifying`，
-或 `verifying` → `processing`。只有 task 或 bug 能被認領；epic 或 story 的狀態由它的子 card 決定
+`card_status` 的 `to` 是從 card 目前狀態往下的唯一一步：`queued` → `planning` → `processing` → `verifying`，
+或 `verifying` → `processing`。只有處於 `queued`、`planning`、`processing` 或 `verifying` 的 task 或 bug 能被認領：
+認領 `initial` 的 card 會回傳 `forbidden`（請先排入佇列）；儲存庫要求 acceptance criteria 時，沒有 acceptance criteria
+的 `queued` card 會回傳 `blocked`。epic 或 story 的狀態由它的子 card 決定
 （見 [Card](cards.zh-TW.md#epic-與-story-的狀態)）。當驗證失敗的次數達到儲存庫的 `blocked.max_retries`，
 `card_fail` 會改將 card 移到 `blocked`。
 
@@ -154,8 +185,11 @@ blocked。因此，在 card 進入 `verifying` 之前就合併的 pull request �
 | `card_list`      | `repo`, `status?[]`, `type?[]`, `parent?`, `q?`                    |
 | `card_get`       | `key`                                                              |
 | `card_tree`      | `key`                                                              |
+| `card_wait`      | `repo`, `exclude?[]`, `timeout_seconds?`, `queued_by?`             |
 | `card_file`      | `agent`, `repo`, `type`, `subject`, `summary?`, `ac?[]`, `parent?` |
 | `card_file_tree` | `agent`, `repo`, `parent?`, `root`                                 |
+| `card_queue`     | `agent`, `key`, `text?`                                            |
+| `card_unqueue`   | `agent`, `key`, `text?`                                            |
 | `card_pick`      | `agent`, `key`                                                     |
 | `card_release`   | `agent`, `key`, `text?`                                            |
 | `card_renew`     | `agent`, `key`                                                     |
@@ -176,11 +210,12 @@ blocked。因此，在 card 進入 `verifying` 之前就合併的 pull request �
 工具失敗時會回傳一個 tool error，內容為 `<code>: <message>`，例如
 `forbidden: agent-1 does not hold CO-3F9A1B2C-7`。
 
-| 代碼         | 意義                                                                |
-| ------------ | ------------------------------------------------------------------- |
-| `invalid`    | 輸入有誤：缺少欄位、`agent` 不正確、移動不是下一步，或規則有誤。    |
-| `not_found`  | 找不到該儲存庫或 card。                                             |
-| `forbidden`  | 不允許：你沒有持有這張 card、它不能被認領，或它的上層 card 已關閉。 |
-| `conflict`   | 已有其他人持有這張 card，或儲存庫已經存在。                         |
-| `cross_repo` | 這些 card 屬於不同的儲存庫。                                        |
-| `internal`   | 非預期的伺服器錯誤；細節記錄在伺服器 log 中。                       |
+| 代碼         | 意義                                                                          |
+| ------------ | ----------------------------------------------------------------------------- |
+| `invalid`    | 輸入有誤：缺少欄位、`agent` 不正確、移動不是下一步，或規則有誤。              |
+| `not_found`  | 找不到該儲存庫或 card。                                                       |
+| `forbidden`  | 不允許：你沒有持有這張 card、它不能被認領或排入佇列，或它的上層 card 已關閉。 |
+| `conflict`   | 已有其他人持有這張 card，或儲存庫已經存在。                                   |
+| `busy`       | 進行中的 `card_wait` 呼叫太多；請稍後再呼叫。                                 |
+| `cross_repo` | 這些 card 屬於不同的儲存庫。                                                  |
+| `internal`   | 非預期的伺服器錯誤；細節記錄在伺服器 log 中。                                 |

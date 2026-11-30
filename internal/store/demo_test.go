@@ -34,8 +34,8 @@ func TestSeedDemoEmpty(t *testing.T) {
 	}
 
 	wantStatus := map[string][]string{
-		repoA: {"processing", "processing", "verifying", "processing", "blocked", "merged", "merged", "closed", "initial", "initial", "planning"},
-		repoB: {"processing", "initial", "blocked", "merged", "closed", "initial"},
+		repoA: {"queued", "queued", "verifying", "processing", "blocked", "merged", "merged", "closed", "initial", "initial", "planning"},
+		repoB: {"queued", "initial", "blocked", "merged", "closed", "initial"},
 	}
 	for repo, want := range wantStatus {
 		cards, err := s.ListCards(ctx, CardFilter{Repo: repo})

@@ -81,31 +81,69 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*SQL, error) {
 	if err != nil {
 		return nil, err
 	}
-	d.pool(db)
-	fsys, err := fs.Sub(migrations, "migrations/"+d.name())
+	p, err := migrator(db, d)
 	if err != nil {
 		db.Close()
 		return nil, err
-	}
-	gopts, err := d.gooseOptions()
-	if err != nil {
-		db.Close()
-		return nil, fmt.Errorf("migrations: %w", err)
-	}
-	p, err := goose.NewProvider(d.goose(), db, fsys, gopts...)
-	if err != nil {
-		db.Close()
-		return nil, fmt.Errorf("migrations: %w", err)
 	}
 	if _, err := p.Up(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate %s database: %w", d.name(), err) // the DSN may hold a password
 	}
+	// The pool is set after migrating: goose holds a connection for the whole run, and a
+	// SQLite Go migration takes a second one.
+	d.pool(db)
 	s := &SQL{db: db, d: d, migrations: p, now: time.Now, rand: rand.Reader}
 	for _, opt := range opts {
 		opt(s)
 	}
 	return s, nil
+}
+
+// MigrateDownTo rolls the database cfg names back to version with the migrations Open
+// applies, and returns the version it is at afterwards.
+func MigrateDownTo(ctx context.Context, cfg Config, version int64) (int64, error) {
+	db, d, err := connect(cfg)
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+	p, err := migrator(db, d)
+	if err != nil {
+		return 0, err
+	}
+	have, err := p.GetDBVersion(ctx)
+	if err != nil {
+		return 0, err
+	}
+	known := slices.ContainsFunc(p.ListSources(), func(s *goose.Source) bool { return s.Version == version })
+	if version < 1 || !known {
+		return 0, fail(Invalid, "no schema version %d to roll back to", version)
+	}
+	if version >= have {
+		return 0, fail(Invalid, "the schema is at version %d; roll back only to an earlier one", have)
+	}
+	if _, err := p.DownTo(ctx, version); err != nil {
+		return 0, fmt.Errorf("migrate %s database down to %d: %w", d.name(), version, err)
+	}
+	return p.GetDBVersion(ctx)
+}
+
+// migrator is the goose Provider over d's embedded migrations.
+func migrator(db *sql.DB, d dialect) (*goose.Provider, error) {
+	fsys, err := fs.Sub(migrations, "migrations/"+d.name())
+	if err != nil {
+		return nil, err
+	}
+	gopts, err := d.gooseOptions()
+	if err != nil {
+		return nil, fmt.Errorf("migrations: %w", err)
+	}
+	p, err := goose.NewProvider(d.goose(), db, fsys, gopts...)
+	if err != nil {
+		return nil, fmt.Errorf("migrations: %w", err)
+	}
+	return p, nil
 }
 
 func connect(cfg Config) (*sql.DB, dialect, error) {
@@ -776,7 +814,7 @@ func derive(children []string) string {
 	case done:
 		return "closed"
 	case started:
-		return "processing"
+		return "queued"
 	}
 	return "initial"
 }
@@ -1284,6 +1322,100 @@ func (s *SQL) Unblock(ctx context.Context, key, to, text string, by Actor) (Card
 	return card, err
 }
 
+func (s *SQL) QueueCard(ctx context.Context, key, text string, by Actor) ([]Card, error) {
+	return s.queue(ctx, key, text, by, "initial", "queued", "queue", "Queued")
+}
+
+func (s *SQL) UnqueueCard(ctx context.Context, key, text string, by Actor) ([]Card, error) {
+	return s.queue(ctx, key, text, by, "queued", "initial", "unqueue", "Unqueued")
+}
+
+// queue moves unpicked from-cards to status to: a task or bug itself, an epic or story every
+// task or bug beneath it, in rank order, logging one kind event per moved card.
+func (s *SQL) queue(ctx context.Context, key, text string, by Actor, from, to, kind, fallback string) ([]Card, error) {
+	if by.Kind == "agent" {
+		var err error
+		if by, err = agentActor(by); err != nil {
+			return nil, err
+		}
+	}
+	if err := maxRunes(text, "comment", MaxEventText); err != nil {
+		return nil, err
+	}
+	body := strings.TrimSpace(text)
+	if body == "" {
+		body = fallback
+	}
+	out := []Card{}
+	err := s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
+		c, err := s.writable(ctx, tx, key)
+		if err != nil {
+			return err
+		}
+		var targets []Card
+		if c.Type == "task" || c.Type == "bug" {
+			if c.Status != from {
+				return fail(Forbidden, "cannot %s a %s card", kind, c.Status)
+			}
+			if c.Pick != nil {
+				return fail(Forbidden, "%s is held by %s", key, c.Pick.Agent)
+			}
+			targets = []Card{c}
+		} else {
+			if targets, err = s.descendants(ctx, tx, c); err != nil {
+				return err
+			}
+			targets = slices.DeleteFunc(targets, func(d Card) bool {
+				return (d.Type != "task" && d.Type != "bug") || d.Status != from || d.Pick != nil
+			})
+			if len(targets) == 0 {
+				return fail(Invalid, "nothing to %s", kind)
+			}
+		}
+		for _, t := range targets {
+			moved, err := s.setStatus(ctx, tx, t, to, kind, body, by, dropPick)
+			if err != nil {
+				return err
+			}
+			out = append(out, moved)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// descendants returns every card beneath c at any depth, in rank order.
+func (s *SQL) descendants(ctx context.Context, q querier, c Card) ([]Card, error) {
+	cards, err := s.ranked(ctx, q, c.Repo)
+	if err != nil {
+		return nil, err
+	}
+	parent := make(map[string]string, len(cards))
+	for _, d := range cards {
+		if d.Parent != nil {
+			parent[d.Key] = *d.Parent
+		}
+	}
+	under := func(key string) bool {
+		for p, ok := parent[key]; ok; p, ok = parent[p] {
+			if p == c.Key {
+				return true
+			}
+		}
+		return false
+	}
+	out := []Card{}
+	for _, d := range cards {
+		if under(d.Key) {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+
 // Extra assignments for setStatus.
 const (
 	dropPick   = ", pick_at = NULL, pick_agent = NULL, lease_at = NULL"
@@ -1354,7 +1486,7 @@ func (s *SQL) rules(ctx context.Context, q querier, repo string) (Rules, error) 
 	if err != nil {
 		return Rules{}, err
 	}
-	var r Rules
+	r := DefaultRules()
 	if err := json.Unmarshal([]byte(text), &r); err != nil {
 		return Rules{}, fmt.Errorf("repo %s rules: %w", repo, err)
 	}
@@ -1539,7 +1671,10 @@ func (s *SQL) PickCard(ctx context.Context, key string, by Actor) (Card, error) 
 		if c.Type != "task" && c.Type != "bug" {
 			return fail(Forbidden, "only a task or bug can be picked")
 		}
-		if !slices.Contains(Statuses[:4], c.Status) {
+		if c.Status == "initial" {
+			return fail(Forbidden, "cannot pick an initial card: queue it first")
+		}
+		if !slices.Contains(Pickable, c.Status) {
 			return fail(Forbidden, "cannot pick a %s card", c.Status)
 		}
 		if c.Pick != nil {
@@ -1549,7 +1684,7 @@ func (s *SQL) PickCard(ctx context.Context, key string, by Actor) (Card, error) 
 		if err != nil {
 			return err
 		}
-		if c.Status == "initial" && r.OnMissingAC && len(c.AC) == 0 {
+		if c.Status == "queued" && r.OnMissingAC && len(c.AC) == 0 {
 			card, err = s.setStatus(ctx, tx, c, "blocked", "block", "missing acceptance criteria", by, dropPick)
 			return err
 		}
@@ -1610,7 +1745,7 @@ func (s *SQL) RenewCard(ctx context.Context, key string, by Actor) (Card, error)
 
 // holderMoves are the status moves a holder may make with SetStatus.
 var holderMoves = map[string]string{
-	"initial":    "planning",
+	"queued":     "planning",
 	"planning":   "processing",
 	"processing": "verifying",
 	"verifying":  "processing",
@@ -1746,7 +1881,7 @@ func (s *SQL) MergeDue(ctx context.Context, repo string) ([]Card, []string, erro
 			return err
 		}
 		rows, err := q.QueryContext(ctx,
-			s.q("SELECT key FROM cards WHERE repo = ? AND type IN ('task', 'bug') AND status IN ('initial', 'planning', 'processing', 'verifying') ORDER BY rank, id"),
+			s.q("SELECT key FROM cards WHERE repo = ? AND type IN ('task', 'bug') AND status IN ('initial', 'queued', 'planning', 'processing', 'verifying') ORDER BY rank, id"),
 			repo)
 		if err != nil {
 			return err
@@ -1817,7 +1952,7 @@ func (s *SQL) mergeReport(ctx context.Context, repo string, scan MergeScan, stri
 			if ok && strict {
 				ok = c.Status == "verifying" && c.PassedAt != nil && equalPtr(c.VerifyBase, l.Base)
 			}
-			if !ok || !slices.Contains(Statuses[:4], c.Status) {
+			if !ok || !slices.Contains(OpenStatuses, c.Status) {
 				res.Skipped = append(res.Skipped, key)
 				continue
 			}

@@ -18,6 +18,8 @@ import {
   onBackdrop,
   returnFocus,
   placeForms,
+  queueActions,
+  queueNote,
   safeHref,
   statusTargets,
 } from "./card.js";
@@ -74,6 +76,77 @@ test("focusSelector targets the action form named by ?action=", () => {
   assert.equal(focusSelector("comment"), '[data-action="comment"] textarea');
   assert.equal(focusSelector("close"), '[data-action="close"] textarea');
   assert.equal(focusSelector("unblock"), '[data-action="unblock"] textarea');
+});
+
+test("focusSelector targets the Queue and Unqueue buttons", () => {
+  assert.equal(focusSelector("queue"), '[data-action="queue"] button');
+  assert.equal(focusSelector("unqueue"), '[data-action="unqueue"] button');
+});
+
+test("activityHeading names queue and unqueue events", () => {
+  const head = (kind) =>
+    activityHeading({ kind, actor: { kind: "human", name: "cmj" } });
+  assert.equal(head("queue"), "cmj queued the card");
+  assert.equal(head("unqueue"), "cmj unqueued the card");
+});
+
+const node = (type, status, pick = null) => ({ type, status, pick });
+
+test("queueActions offers an initial task/bug Queue and a queued one Unqueue", () => {
+  for (const type of ["task", "bug"]) {
+    assert.deepEqual(queueActions(node(type, "initial")), [
+      { name: "queue", count: 1 },
+    ]);
+    assert.deepEqual(queueActions(node(type, "queued")), [
+      { name: "unqueue", count: 1 },
+    ]);
+    const held = { agent: "codex", at: "2026-11-30T11:00:00Z" };
+    assert.deepEqual(queueActions(node(type, "queued", held)), []);
+    assert.deepEqual(queueActions(node(type, "processing")), []);
+  }
+});
+
+test("queueActions offers an epic or story both by its descendants, never its derived status", () => {
+  const below = [
+    node("story", "initial"),
+    node("task", "initial"),
+    node("bug", "initial"),
+    node("task", "queued"),
+    node("task", "verifying"),
+  ];
+  for (const type of ["epic", "story"])
+    for (const status of ["initial", "queued"]) {
+      assert.deepEqual(queueActions(node(type, status), below), [
+        { name: "queue", count: 2 },
+        { name: "unqueue", count: 1 },
+      ]);
+      assert.deepEqual(queueActions(node(type, status), []), []);
+    }
+});
+
+test("queueNote says what the action moves", () => {
+  const task = node("task", "initial");
+  const epic = node("epic", "initial");
+  assert.equal(
+    queueNote("queue", task, 1),
+    "Agents can pick it once it is queued.",
+  );
+  assert.equal(
+    queueNote("unqueue", task, 1),
+    "Takes it back to initial, where agents cannot pick it.",
+  );
+  assert.equal(
+    queueNote("queue", epic, 1),
+    "Queues the one initial task or bug under it.",
+  );
+  assert.equal(
+    queueNote("queue", epic, 3),
+    "Queues the 3 initial tasks and bugs under it.",
+  );
+  assert.equal(
+    queueNote("unqueue", epic, 2),
+    "Takes the 2 queued tasks and bugs under it back to initial.",
+  );
 });
 
 test("focusSelector falls back to the card title", () => {
