@@ -168,6 +168,18 @@ Agent (coordinator)
 - **每張 card 都能獨立成立。** Sub-agent 只知道 card 上寫的內容，因此寫得好的 card 就足以完成工作，
   寫得不夠清楚的 card 也會及早被發現。
 
+### 指定給其他 agent 或 model 的 card
+
+Card 可以指定由哪一類 agent 處理，以及使用哪個 model（見 [Card](cards.zh-TW.md#agent-與-model)）：
+
+| Card 欄位 | Coordinator 的做法                                                                        |
+| --------- | ----------------------------------------------------------------------------------------- |
+| `agent`   | 只在自己的執行名稱以它開頭時接下這張 card；否則留下它，報告為 `left for <agent> agents`。 |
+| `model`   | 讓這張 card 的 sub-agent 使用該 model；無法使用時，sub-agent 會留言說明改用的 model。     |
+
+在 `auto` 中，coordinator 會把自己的執行名稱傳給 `card_wait`，只等待自己能認領的 card。伺服器會拒絕與 card 的
+`agent` 不符的認領，因此指定給 Codex 的 card 不會被 Claude 誤接。
+
 ### 平行 sub-agent
 
 最多 `agents.parallel` 個 sub-agent 同時工作，預設 3 個（見[儲存庫規則](repo-rules.zh-TW.md)）。

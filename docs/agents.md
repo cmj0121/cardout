@@ -177,6 +177,19 @@ This brings two things:
 - **Cards that stand on their own.** A sub-agent knows only what the card says, so a well-written card is all it
   takes to get the work done, and a card that is not clear enough is found out early.
 
+### Cards for another agent or model
+
+A card can name the kind of agent that works it and the model it runs on (see
+[Cards](cards.md#agent-and-model)):
+
+| Card field | What the coordinator does                                                                        |
+| ---------- | ------------------------------------------------------------------------------------------------ |
+| `agent`    | Takes the card only when its run name starts with it; else reports `left for <agent> agents`.    |
+| `model`    | Starts the sub-agent on that model; when it cannot, the sub-agent comments the model it runs on. |
+
+In `auto`, the coordinator passes its run name to `card_wait`, so it only waits for cards it may pick. The server
+refuses a pick that does not match the card's `agent`, so a card for Codex is never worked by Claude by mistake.
+
 ### Parallel sub-agents
 
 Up to `agents.parallel` sub-agents work at once, 3 by default (see [Repository rules](repo-rules.md)). You may ask

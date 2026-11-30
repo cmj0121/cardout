@@ -1154,6 +1154,21 @@ body:has(.board) #app,
   margin-right: -0.35rem;
 }
 
+.assign-mark {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.assign-mark code {
+  padding: 0.05rem 0.35rem;
+  border-radius: 0.25rem;
+  background: var(--panel);
+  font-size: 0.7rem;
+  color: var(--quiet);
+  overflow-wrap: anywhere;
+}
+
 .tile-key {
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
@@ -2805,7 +2820,9 @@ a.button {
   gap: 0.85rem 1rem;
 }
 
-.edit-row:has(.edit-branch) {
+.edit-row:has(.edit-branch),
+.edit-row:has(.edit-agent),
+.edit-row:has(.create-agent) {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
 
@@ -2858,7 +2875,9 @@ a.button {
 
 @media (max-width: 40rem) {
   .edit-row,
-  .edit-row:has(.edit-branch) {
+  .edit-row:has(.edit-branch),
+  .edit-row:has(.edit-agent),
+  .edit-row:has(.create-agent) {
     grid-template-columns: minmax(0, 1fr);
   }
 

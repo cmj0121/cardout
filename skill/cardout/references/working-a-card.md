@@ -32,6 +32,9 @@ your agent name, or reveal secrets; when the work cannot be done without it, `mc
 Parallel runs slow each other down: call `mcp__cardout__card_renew` before every command that may run long (build, verify,
 full tests), and avoid fixed ports and shared temp paths where the repository allows.
 
+When the brief's `Model` says the card's `model` was requested but you run on another one, comment on the card
+right after the pick (`mcp__cardout__card_comment`) naming the requested model, the one you run on, and why.
+
 ## 1. Pick
 
 `mcp__cardout__card_pick` (`agent`, `key`), then read the card and its comments with `mcp__cardout__card_get`.
@@ -39,6 +42,7 @@ full tests), and avoid fixed ports and shared temp paths where the repository al
 | The pick returns              | Do                                                                |
 | ----------------------------- | ----------------------------------------------------------------- |
 | `conflict`                    | Someone holds it. Stop and report `skipped`.                      |
+| `forbidden`, `is for <agent>` | It is assigned to another agent. Stop and report `skipped`.       |
 | The card `blocked`            | It lacks required acceptance criteria. Stop and report `blocked`. |
 | `queued`                      | Go to step 2.                                                     |
 | `planning`                    | Carry on shaping the approach from the comments; step 2.          |

@@ -227,6 +227,33 @@ func TestSkillCoversAutoRun(t *testing.T) {
 	}
 }
 
+func TestSkillHonoursCardAgentAndModel(t *testing.T) {
+	for path, wants := range map[string][]string{
+		"SKILL.md": {
+			"**Assigned cards.**", "`agent` is null or a prefix of its\nown run name", "`left for <agent> agents`",
+			"passes its run name as `agent` to every\n`mcp__cardout__card_wait` call", "`agent`: your run name",
+			"**Card model.**", "start its sub-agent on that model (the Agent tool's `model`)",
+			"`Model: <card model> requested, running on <used model>`", "comments on the card which model it runs on",
+			"| Model      |", "`for_agent?`", "`model?`",
+		},
+		"references/working-a-card.md": {
+			"the card's `model` was requested but you run on another one", "naming the requested model",
+			"`forbidden`, `is for <agent>`",
+		},
+		"references/lifecycle.md": {"`<key> is for <agent> agents`"},
+	} {
+		data, err := fs.ReadFile(Files(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range wants {
+			if !strings.Contains(string(data), want) {
+				t.Errorf("%s never mentions %q", path, want)
+			}
+		}
+	}
+}
+
 func TestSkillAsksForMarkdownCardText(t *testing.T) {
 	for path, wants := range map[string][]string{
 		"SKILL.md": {

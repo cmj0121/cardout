@@ -476,7 +476,14 @@ To roll back to an older release, move the database back to its table version fi
 reports not ready on a newer one. Stop the server, run `cardout migrate down-to <version>` with the same
 `CARDOUT_DB_DRIVER` and `CARDOUT_DB_DSN` the server uses, then start the old binary. `cardout serve` still upgrades
 the tables on start, so starting the newer binary again moves them back up. A release from before the `queued`
-status has table version 5; going down to it moves every `queued` card back to `initial`:
+status has table version 5; going down to it moves every `queued` card back to `initial`. Version 7 adds the
+cards' [agent and model](cards.md#agent-and-model) columns, which `down-to 6` drops along with their values:
+
+```sh
+bin/cardout migrate down-to 6
+```
+
+Going down to 5 for a release from before the `queued` status:
 
 ```sh
 bin/cardout migrate down-to 5

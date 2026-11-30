@@ -457,6 +457,23 @@ function pickBadge(card, pick) {
   );
 }
 
+// The card's agent and model, when set: who may pick it and what it runs on.
+export function assignMark(card) {
+  if (!card.agent && !card.model) return null;
+  const tip = [
+    card.agent && `For ${card.agent} agents`,
+    card.model && `model ${card.model}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+  return h(
+    "span",
+    { class: "assign-mark", title: tip, "aria-label": tip },
+    card.agent && h("code", { class: "assign-agent" }, card.agent),
+    card.model && h("code", { class: "assign-model" }, card.model),
+  );
+}
+
 export function cardFace(card, opts = {}) {
   const { movable = false } = opts;
   const pick = activePick(card);
@@ -483,6 +500,7 @@ export function cardFace(card, opts = {}) {
       },
       card.subject,
     ),
+    assignMark(card),
     h(
       "span",
       { class: "tile-foot" },

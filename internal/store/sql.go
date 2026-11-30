@@ -35,7 +35,7 @@ const (
 	pragmas    = "_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate"
 	timeLayout = "2006-01-02T15:04:05.000Z"
 	cardCols   = "key, repo, id, type, status, subject, summary, ac, parent, rank, pick_at, pick_agent, branch, pr, created_at, updated_at, " +
-		"lease_at, passed_at, verify_failures, merge_checks, merge_due_at, verify_base"
+		"lease_at, passed_at, verify_failures, merge_checks, merge_due_at, verify_base, agent, model"
 )
 
 var hashPattern = regexp.MustCompile(`^[0-9A-F]{8}$`)
@@ -944,6 +944,9 @@ func (s *SQL) insertCard(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) 
 	if err := validateFields(in.Type, in.Subject, in.Summary, in.AC); err != nil {
 		return "", err
 	}
+	if _, _, err := checkAssign(in.Agent, in.Model); err != nil {
+		return "", err
+	}
 	place := in.Place
 	if place == "" {
 		place = "bottom"
@@ -1000,6 +1003,57 @@ func validateFields(typ, subject, summary string, ac []string) error {
 	return checkAC(ac)
 }
 
+var (
+	cardAgentPattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+	modelPattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]*$`)
+)
+
+// checkCardAgent lower-cases a card's agent name prefix; blank clears it (nil).
+func checkCardAgent(agent *string) (*string, error) {
+	if agent == nil || strings.TrimSpace(*agent) == "" {
+		return nil, nil
+	}
+	a := strings.ToLower(strings.TrimSpace(*agent))
+	if err := maxRunes(a, "agent", MaxCardAgent); err != nil {
+		return nil, err
+	}
+	if !cardAgentPattern.MatchString(a) {
+		return nil, fail(Invalid, "agent must start with a letter and hold only letters, digits and -")
+	}
+	return &a, nil
+}
+
+// checkModel trims a card's model; blank clears it (nil).
+func checkModel(model *string) (*string, error) {
+	if model == nil || strings.TrimSpace(*model) == "" {
+		return nil, nil
+	}
+	m := strings.TrimSpace(*model)
+	if err := maxRunes(m, "model", MaxModel); err != nil {
+		return nil, err
+	}
+	if !modelPattern.MatchString(m) {
+		return nil, fail(Invalid, "model must start with a letter or digit and hold only letters, digits and . _ : / @ [ ] -")
+	}
+	return &m, nil
+}
+
+// checkAssign normalises a new card's agent and model.
+func checkAssign(agent, model *string) (*string, *string, error) {
+	a, err := checkCardAgent(agent)
+	if err != nil {
+		return nil, nil, err
+	}
+	m, err := checkModel(model)
+	return a, m, err
+}
+
+// AgentMatches reports whether the agent named name may pick a card assigned to agent:
+// any agent when agent is nil, else one whose name starts with it, ignoring case.
+func AgentMatches(agent *string, name string) bool {
+	return agent == nil || strings.HasPrefix(strings.ToLower(strings.TrimSpace(name)), *agent)
+}
+
 // insertRow inserts in's row and created event, leaving the rank to the caller;
 // the repo, fields and parent are already checked.
 func (s *SQL) insertRow(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) (string, error) {
@@ -1016,11 +1070,15 @@ func (s *SQL) insertRow(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) (
 	if err := tx.QueryRowContext(ctx, s.q("UPDATE repos SET next_id = next_id + 1 WHERE hash = ? RETURNING next_id - 1"), in.Repo).Scan(&nextID); err != nil {
 		return "", err
 	}
+	agent, model, err := checkAssign(in.Agent, in.Model)
+	if err != nil {
+		return "", err
+	}
 	at := s.stamp()
 	key := fmt.Sprintf("CO-%s-%d", in.Repo, nextID)
 	_, err = tx.ExecContext(ctx,
-		s.q("INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank, created_at, updated_at) VALUES (?, ?, ?, ?, 'initial', ?, ?, ?, ?, 0, ?, ?)"),
-		key, in.Repo, nextID, in.Type, subject, in.Summary, string(acJSON), in.Parent, at, at)
+		s.q("INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank, created_at, updated_at, agent, model) VALUES (?, ?, ?, ?, 'initial', ?, ?, ?, ?, 0, ?, ?, ?, ?)"),
+		key, in.Repo, nextID, in.Type, subject, in.Summary, string(acJSON), in.Parent, at, at, agent, model)
 	if err != nil {
 		return "", err
 	}
@@ -1111,6 +1169,26 @@ func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor)
 				changed = append(changed, linkText("Pull request", pr))
 			}
 		}
+		if p.SetAgent {
+			agent, err := checkCardAgent(p.Agent)
+			if err != nil {
+				return err
+			}
+			if !equalPtr(agent, c.Agent) {
+				next.Agent = agent
+				changed = append(changed, linkText("Agent", agent))
+			}
+		}
+		if p.SetModel {
+			model, err := checkModel(p.Model)
+			if err != nil {
+				return err
+			}
+			if !equalPtr(model, c.Model) {
+				next.Model = model
+				changed = append(changed, linkText("Model", model))
+			}
+		}
 		if len(changed) == 0 {
 			card = c
 			return nil
@@ -1121,8 +1199,8 @@ func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor)
 		}
 		at := s.stamp()
 		_, err = tx.ExecContext(ctx,
-			s.q("UPDATE cards SET subject = ?, summary = ?, ac = ?, type = ?, parent = ?, branch = ?, pr = ?, updated_at = ? WHERE key = ?"),
-			next.Subject, next.Summary, string(acJSON), next.Type, next.Parent, next.Branch, next.PR, at, key)
+			s.q("UPDATE cards SET subject = ?, summary = ?, ac = ?, type = ?, parent = ?, branch = ?, pr = ?, agent = ?, model = ?, updated_at = ? WHERE key = ?"),
+			next.Subject, next.Summary, string(acJSON), next.Type, next.Parent, next.Branch, next.PR, next.Agent, next.Model, at, key)
 		if err != nil {
 			return err
 		}
@@ -1669,6 +1747,9 @@ func validateTree(t NewTree) error {
 	if err := validateFields(t.Type, t.Subject, t.Summary, t.AC); err != nil {
 		return err
 	}
+	if _, _, err := checkAssign(t.Agent, t.Model); err != nil {
+		return err
+	}
 	for _, c := range t.Children {
 		if err := validateTree(c); err != nil {
 			return err
@@ -1698,7 +1779,7 @@ func (s *SQL) CreateTree(ctx context.Context, repo string, parent *string, root 
 		}
 		var insert func(t NewTree, parent *string) (string, error)
 		insert = func(t NewTree, parent *string) (string, error) {
-			key, err := s.insertRow(ctx, tx, NewCard{Repo: repo, Type: t.Type, Subject: t.Subject, Summary: t.Summary, AC: t.AC, Parent: parent}, by)
+			key, err := s.insertRow(ctx, tx, NewCard{Repo: repo, Type: t.Type, Subject: t.Subject, Summary: t.Summary, AC: t.AC, Parent: parent, Agent: t.Agent, Model: t.Model}, by)
 			if err != nil {
 				return "", err
 			}
@@ -1745,6 +1826,9 @@ func (s *SQL) PickCard(ctx context.Context, key string, by Actor) (Card, error) 
 		}
 		if c.Pick != nil {
 			return fail(Conflict, "%s is held by %s", key, c.Pick.Agent)
+		}
+		if !AgentMatches(c.Agent, by.Name) {
+			return fail(Forbidden, "%s is for %s agents", key, *c.Agent)
 		}
 		r, err := s.rules(ctx, tx, c.Repo)
 		if err != nil {
@@ -2200,7 +2284,7 @@ func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...an
 		var pickAt, pickAgent, leaseAt sql.NullString
 		if err := rows.Scan(&c.Key, &c.Repo, &c.ID, &c.Type, &c.Status, &c.Subject, &c.Summary, &ac,
 			&c.Parent, &c.Rank, &pickAt, &pickAgent, &c.Branch, &c.PR, &c.CreatedAt, &c.UpdatedAt,
-			&leaseAt, &c.PassedAt, &c.VerifyFailures, &c.MergeChecks, &c.MergeDueAt, &c.VerifyBase); err != nil {
+			&leaseAt, &c.PassedAt, &c.VerifyFailures, &c.MergeChecks, &c.MergeDueAt, &c.VerifyBase, &c.Agent, &c.Model); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(ac), &c.AC); err != nil {

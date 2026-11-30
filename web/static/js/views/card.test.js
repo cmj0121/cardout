@@ -12,6 +12,7 @@ import {
   editPatch,
   editValues,
   errorField,
+  fields,
   focusSelector,
   link,
   moveLabel,
@@ -354,6 +355,47 @@ test("editPatch clears parent, branch and pull request with null", () => {
   );
 });
 
+test("editPatch sets, normalises and clears agent and model", () => {
+  const assigned = { ...base, agent: "codex", model: "gpt-5" };
+  assert.deepEqual(editValues(base).agent, "");
+  assert.deepEqual(editValues(assigned).model, "gpt-5");
+  assert.deepEqual(
+    editPatch(base, {
+      ...editValues(base),
+      agent: " Claude ",
+      model: " haiku ",
+    }),
+    { agent: "claude", model: "haiku" },
+  );
+  assert.deepEqual(
+    editPatch(assigned, { ...editValues(assigned), agent: "CODEX" }),
+    {},
+  );
+  assert.deepEqual(
+    editPatch(assigned, { ...editValues(assigned), agent: " ", model: "" }),
+    { agent: null, model: null },
+  );
+});
+
+test("checkEdit rejects a bad agent or model beside its field", () => {
+  assert.deepEqual(checkEdit({ agent: null, model: null }), {});
+  assert.deepEqual(checkEdit({ agent: "codex", model: "sonnet" }), {});
+  assert.deepEqual(Object.keys(checkEdit({ agent: "co dex", model: "a b" })), [
+    "agent",
+    "model",
+  ]);
+  assert.equal(
+    errorField(
+      "agent must start with a letter and hold only letters, digits and -",
+    ),
+    "agent",
+  );
+  assert.equal(
+    errorField("model is 101 characters, the limit is 100"),
+    "model",
+  );
+});
+
 test("checkEdit mirrors the server's field rules", () => {
   assert.deepEqual(checkEdit({}), {});
   assert.deepEqual(
@@ -667,4 +709,38 @@ test("unblockChoice takes the asked-for target, else the first", () => {
   assert.equal(unblockChoice(targets, "queued"), "queued");
   assert.equal(unblockChoice(targets, null), "initial");
   assert.equal(unblockChoice(targets, "merged"), "initial");
+});
+
+test("the detail fields list agent and model only when they are set", () => {
+  const node = (tag) => ({
+    tag,
+    className: "",
+    attrs: {},
+    children: [],
+    setAttribute(k, v) {
+      this.attrs[k] = v;
+    },
+    append(...c) {
+      this.children.push(...c);
+    },
+  });
+  globalThis.document = {
+    createElement: (tag) => node(tag),
+    createElementNS: (_, tag) => node(tag),
+    createTextNode: (text) => ({ text }),
+  };
+  const terms = (n, out = []) => {
+    if (n.tag === "dt") out.push(n.children[0].text);
+    for (const c of n.children ?? []) terms(c, out);
+    return out;
+  };
+  try {
+    assert.deepEqual(terms(fields(base)), ["Status", "Type", "Branch"]);
+    assert.deepEqual(
+      terms(fields({ ...base, agent: "codex", model: "gpt-5" })),
+      ["Status", "Type", "Agent", "Model", "Branch"],
+    );
+  } finally {
+    delete globalThis.document;
+  }
 });

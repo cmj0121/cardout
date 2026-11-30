@@ -47,12 +47,13 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 
 Paths are under `/api/v1`. `?status=` and `?type=` may repeat. `place` is `top` or `bottom` (the default).
 `"parent": null` in a `PATCH` clears the parent, and `"branch": null` or `"pr": null` clears the branch or pull
-request; `pr` must be an `http` or `https` URL. `move` takes a card key and returns the repo's cards in their new
-order. `close` refuses a `closed` card, and a `merged` one unless a human closes it. `merged/close` returns the cards
-it closed in rank order (`[]` when none was merged); without `text` their close comment says they were closed with
-every merged card from the board. `unblock` accepts any status except `merged` and `blocked`. `queue` and `unqueue`
-return the cards they moved, and answer `forbidden` for a task or bug in another status or held by an agent,
-`invalid` for an epic or story with nothing to move.
+request; `pr` must be an `http` or `https` URL. Filing and `PATCH` also take `agent` and `model`, the card's
+[agent and model](cards.md#agent-and-model); `null` or an empty string clears them. `move` takes a card key and
+returns the repo's cards in their new order. `close` refuses a `closed` card, and a `merged` one unless a human
+closes it. `merged/close` returns the cards it closed in rank order (`[]` when none was merged); without `text` their
+close comment says they were closed with every merged card from the board. `unblock` accepts any status except
+`merged` and `blocked`. `queue` and `unqueue` return the cards they moved, and answer `forbidden` for a task or bug
+in another status or held by an agent, `invalid` for an epic or story with nothing to move.
 
 ## Repositories
 

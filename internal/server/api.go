@@ -359,6 +359,8 @@ func (a *api) createCard(c *gin.Context) {
 		Summary string   `json:"summary"`
 		AC      []string `json:"ac"`
 		Parent  *string  `json:"parent"`
+		Agent   *string  `json:"agent"`
+		Model   *string  `json:"model"`
 		Place   string   `json:"place"`
 	}
 	if err := bind(c, &in); err != nil {
@@ -372,6 +374,8 @@ func (a *api) createCard(c *gin.Context) {
 		Summary: in.Summary,
 		AC:      in.AC,
 		Parent:  in.Parent,
+		Agent:   in.Agent,
+		Model:   in.Model,
 		Place:   in.Place,
 	}, actor(c))
 	respond(a, c, http.StatusCreated, card, err)
@@ -401,11 +405,15 @@ func clearable(p *store.CardPatch, name string) (**string, *bool) {
 		return &p.Branch, &p.SetBranch
 	case "pr":
 		return &p.PR, &p.SetPR
+	case "agent":
+		return &p.Agent, &p.SetAgent
+	case "model":
+		return &p.Model, &p.SetModel
 	}
 	return nil, nil
 }
 
-// bindPatch decodes a PATCH body; only "parent", "branch" and "pr" may be null (null clears them).
+// bindPatch decodes a PATCH body; only "parent", "branch", "pr", "agent" and "model" may be null (null clears them).
 func bindPatch(c *gin.Context) (store.CardPatch, error) {
 	var p store.CardPatch
 	fields, err := decodeObject(c)

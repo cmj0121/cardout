@@ -125,6 +125,7 @@ start calls it to idle until a human queues more work.
 | -------------------- | ------------------------------------------------------------------------------------- |
 | `queued_by` `human`  | The default: only cards whose latest `queue` event is a person's; no event, left out. |
 | `queued_by` `any`    | Cards queued by agents too.                                                           |
+| `agent` set          | Only cards with no `agent`, or whose `agent` that name starts with (ignoring case).   |
 | Time runs out        | An empty list.                                                                        |
 | The server stops     | An empty list at once, when it begins [stopping](modes.md#stopping).                  |
 | 16 waits in progress | `busy: too many waiters`: the server holds at most 16 at once. Wait, then call again. |
@@ -138,8 +139,12 @@ The `cardout_mcp_waiters` gauge in [`/metrics`](modes.md#metrics) counts the wai
 | `card_file`      | Any agent    | Files one new card at the bottom of the backlog.           |
 | `card_file_tree` | Any agent    | Files a whole card tree, such as an epic with its stories. |
 
-`root` is `{type, subject, summary?, ac?[], children?[]}`, and each child has the same shape, filed in order.
-A new card lands in `initial`, where no agent picks it until it is queued.
+`root` is `{type, subject, summary?, ac?[], for_agent?, model?, children?[]}`, and each child has the same shape,
+filed in order. A new card lands in `initial`, where no agent picks it until it is queued.
+
+`for_agent` sets the card's `agent`, the agent name prefix that may pick it (`agent` already names the caller), and
+`model` the model its sub-agent runs on (see [Cards](cards.md#agent-and-model)); empty leaves either unset. Every
+card the tools return carries `agent` and `model`, `null` when unset.
 
 ### Queueing cards
 
@@ -172,7 +177,8 @@ Humans do the same on the board or through `POST /api/v1/cards/:key/queue` and `
 
 `card_status` takes `to` as the one next step from the card's status: `queued` → `planning` → `processing` →
 `verifying`, or `verifying` → `processing`. Only a task or bug in `queued`, `planning`, `processing` or `verifying`
-can be picked: picking an `initial` card returns `forbidden` (queue it first), and when the repository requires
+can be picked: picking an `initial` card returns `forbidden` (queue it first), so does picking a card whose `agent`
+your name does not start with (`<key> is for <agent> agents`), and when the repository requires
 acceptance criteria, a `queued` card without any comes back `blocked`. An epic or story takes its status from
 its children (see [Cards](cards.md#epic-and-story-status)). When verification fails as many times as the repository's
 `blocked.max_retries`, `card_fail` moves the card to `blocked` instead. A `merged` card is closed only by a human on
@@ -200,7 +206,7 @@ A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..10
 | `card_list`      | `repo`, `status?[]`, `type?[]`, `parent?`, `q?`                    |
 | `card_get`       | `key`                                                              |
 | `card_tree`      | `key`                                                              |
-| `card_wait`      | `repo`, `exclude?[]`, `timeout_seconds?`, `queued_by?`             |
+| `card_wait`      | `repo`, `exclude?[]`, `timeout_seconds?`, `queued_by?`, `agent?`   |
 | `card_file`      | `agent`, `repo`, `type`, `subject`, `summary?`, `ac?[]`, `parent?` |
 | `card_file_tree` | `agent`, `repo`, `parent?`, `root`                                 |
 | `card_queue`     | `agent`, `key`, `text?`                                            |
@@ -215,6 +221,8 @@ A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..10
 | `card_pass`      | `agent`, `key`, `text`                                             |
 | `card_block`     | `agent`, `key`, `text`                                             |
 | `card_close`     | `agent`, `key`, `text`                                             |
+
+`card_file` also takes `for_agent?` and `model?`, as each `card_file_tree` node does.
 
 `card_list` `q` matches cards whose subject or summary contains the text, ignoring case, up to 200 characters.
 

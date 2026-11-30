@@ -5,6 +5,7 @@ import { canClose, toQueue, toUnqueue, unblockTargets } from "../rules.js";
 import {
   LABELS,
   activePick,
+  assignMark,
   boardHash,
   expiryTimer,
   pickLabel,
@@ -15,6 +16,9 @@ import {
 import { TYPES } from "../model.js";
 import {
   AC_HINT,
+  AGENT_HINT,
+  MODEL_HINT,
+  checkAssign,
   field,
   openCreate,
   parentChoices,
@@ -90,6 +94,8 @@ export function editValues(card) {
     parent: card.parent ?? "",
     branch: card.branch ?? "",
     pr: card.pr ?? "",
+    agent: card.agent ?? "",
+    model: card.model ?? "",
   };
 }
 
@@ -97,7 +103,7 @@ const sameList = (a, b) =>
   a.length === b.length && a.every((x, i) => x === b[i]);
 
 // The PATCH body: only the fields whose value differs from the card.
-// Empty parent, branch or pull request clear it (null).
+// Empty parent, branch, pull request, agent or model clear it (null).
 export function editPatch(card, values) {
   const patch = {};
   const subject = values.subject.trim();
@@ -109,8 +115,9 @@ export function editPatch(card, values) {
   if (!sameList(ac, parseAC((card.ac ?? []).join("\n")))) patch.ac = ac;
   const parent = values.parent || null;
   if (parent !== (card.parent ?? null)) patch.parent = parent;
-  for (const name of ["branch", "pr"]) {
-    const value = values[name].trim() || null;
+  for (const name of ["branch", "pr", "agent", "model"]) {
+    let value = values[name].trim() || null;
+    if (name === "agent" && value) value = value.toLowerCase();
     if (value !== (card[name] ?? null)) patch[name] = value;
   }
   return patch;
@@ -150,6 +157,7 @@ export function checkEdit(patch) {
     errors.pr =
       tooLong(patch.pr, "Pull request", 2000) ||
       (!safeHref(patch.pr) && "Pull request must be an http or https URL");
+  Object.assign(errors, checkAssign(patch));
   return Object.fromEntries(Object.entries(errors).filter(([, v]) => v));
 }
 
@@ -161,6 +169,8 @@ const ERROR_FIELDS = [
   [/\bparent\b/, "parent"],
   [/\bbranch\b/, "branch"],
   [/^pr\b/, "pr"],
+  [/^agent\b/, "agent"],
+  [/^model\b/, "model"],
 ];
 
 // The edit field a server error message is about, or null for the whole form.
@@ -351,10 +361,12 @@ function statusValue(card) {
   );
 }
 
-function fields(card) {
+export function fields(card) {
   const rows = [
     ["Status", statusValue(card)],
     ["Type", typeMark(card.type)],
+    card.agent && ["Agent", h("code", {}, card.agent)],
+    card.model && ["Model", h("code", {}, card.model)],
     card.branch && ["Branch", h("code", {}, card.branch)],
     card.pr && ["Pull request", link(card.pr)],
   ].filter(Boolean);
@@ -374,6 +386,7 @@ function miniCard(card) {
     { class: `mini-card status-${card.status}${pick ? " picked" : ""}` },
     h("span", { class: "card-key" }, card.key),
     h("a", { class: "card-subject", href: `#/card/${card.key}` }, card.subject),
+    assignMark(card),
     h(
       "span",
       { class: "card-foot" },
@@ -641,6 +654,8 @@ const EDIT_FIELDS = [
   "ac",
   "branch",
   "pr",
+  "agent",
+  "model",
 ];
 
 // The card's own fields as a form over the detail; Save sends only what changed.
@@ -689,6 +704,8 @@ function editForm(card, cards, ctx, m) {
     inputmode: "url",
     placeholder: "https://github.com/owner/repo/pull/1",
   });
+  controls.agent = text("agent", { placeholder: "claude" });
+  controls.model = text("model", { placeholder: "sonnet" });
 
   const labelled = (name, label, hint) => {
     errors[name] = h("p", { class: "field-error", id: id(name) });
@@ -789,6 +806,12 @@ function editForm(card, cards, ctx, m) {
       { class: "edit-row" },
       labelled("branch", "Branch"),
       labelled("pr", "Pull request"),
+    ),
+    h(
+      "div",
+      { class: "edit-row" },
+      labelled("agent", "Agent", AGENT_HINT),
+      labelled("model", "Model", MODEL_HINT),
     ),
     formError,
     h(
