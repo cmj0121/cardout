@@ -108,6 +108,7 @@ type Card struct {
 	MergeChecks    int     `json:"mergeChecks"`
 	MergeDueAt     *string `json:"mergeDueAt"` // null unless passed
 	VerifyBase     *string `json:"verifyBase"` // default-branch head when the card last entered verifying; null when unknown
+	StackedOn      *string `json:"stackedOn"`  // the card whose branch this one is stacked on; null when none
 	Derived        bool    `json:"derived"`    // true for epic/story status (D4)
 
 	// PickToken is the holder's token, set only on the card PickCard returns; only its hash is stored.
@@ -178,7 +179,9 @@ type MergeResult struct {
 	Merged  []string `json:"merged"`  // landed → merged
 	Counted []string `json:"counted"` // not landed, count+1, next due set
 	Blocked []string `json:"blocked"` // count reached the limit
-	Skipped []string `json:"skipped"` // closed, blocked, merged, unknown, not due, epic/story
+	Skipped []string `json:"skipped"` // closed, blocked, merged, unknown, not due, epic/story, waiting on its base
+	// Restarted are passed cards stacked on a card that merged: their merge checks start over.
+	Restarted []string `json:"restarted"`
 }
 
 type Node struct {
@@ -344,6 +347,10 @@ type Store interface {
 	BlockCard(ctx context.Context, key, text string, by Actor) (Card, error)
 	LinkCard(ctx context.Context, key string, branch, pr *string, by Actor) (Card, error) // nil = unchanged; at least one set
 	SetVerifyBase(ctx context.Context, key string, sha *string) error                     // after a move to verifying; plain update, no event
+	// StackCard records the card key's branch as stacked on base's (nil clears it); an agent must
+	// hold key. base must be another task or bug of the same repository that is not closed, and the
+	// stack must not loop. While base is not merged the merge check waits on key.
+	StackCard(ctx context.Context, key string, base *string, by Actor) (Card, error)
 	MergeDue(ctx context.Context, repo string) (due []Card, open []string, err error)
 	MergeReport(ctx context.Context, repo string, landed, checked []string, by Actor) (MergeResult, error)
 	// MergeCheck is MergeReport for the server's scan: a landed card merges only while it is a passed

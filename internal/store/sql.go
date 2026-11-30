@@ -39,7 +39,7 @@ const (
 	timeLayout = "2006-01-02T15:04:05.000Z"
 	cardCols   = "key, repo, id, type, status, subject, summary, ac, parent, rank, pick_at, pick_agent, branch, pr, created_at, updated_at, " +
 		"lease_at, passed_at, verify_failures, merge_checks, merge_due_at, verify_base, agent, model, issue_number, issue_url, " +
-		"issue_sync_error, issue_sync_attempts, issue_sync_at"
+		"issue_sync_error, issue_sync_attempts, issue_sync_at, stacked_on"
 )
 
 var hashPattern = regexp.MustCompile(`^[0-9A-F]{8}$`)
@@ -1637,7 +1637,65 @@ func (s *SQL) setStatus(ctx context.Context, tx *sql.Tx, c Card, to, kind, text 
 	if err := s.logEvent(ctx, tx, c.Key, at, by, kind, text, c.Status, to); err != nil {
 		return Card{}, err
 	}
+	if to == "closed" && c.Status != "merged" {
+		if err := s.blockStacked(ctx, tx, c.Key, by); err != nil {
+			return Card{}, err
+		}
+	}
 	return s.mustFind(ctx, tx, c.Key)
+}
+
+// blockStacked blocks the open cards stacked on base, which was closed without merging: their
+// branches build on work that will not land, and only a human can say where they go now.
+func (s *SQL) blockStacked(ctx context.Context, tx *sql.Tx, base string, by Actor) error {
+	cards, err := s.loadCards(ctx, tx, "stacked_on = ? AND status IN ('initial', 'queued', 'planning', 'processing', 'verifying')", base)
+	if err != nil {
+		return err
+	}
+	text := fmt.Sprintf("Base %s was closed without merging; restack this card onto the default branch or close it", base)
+	for _, c := range cards {
+		if _, err := s.setStatus(ctx, tx, c, "blocked", "block", text, by, dropPick); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// restartStacked starts the merge checks over for the passed cards stacked on base, which has
+// just merged, and returns their keys in rank order.
+func (s *SQL) restartStacked(ctx context.Context, tx *sql.Tx, base string, by Actor) ([]string, error) {
+	keys, err := s.keys(ctx, tx, "stacked_on = ? AND status = 'verifying' AND passed_at IS NOT NULL", base)
+	if err != nil {
+		return nil, err
+	}
+	at := s.stamp()
+	for _, key := range keys {
+		if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET updated_at = ?1, merge_checks = 0, merge_due_at = ?1 WHERE key = ?2"), at, key); err != nil {
+			return nil, err
+		}
+		if err := s.logEvent(ctx, tx, key, at, by, "merge", fmt.Sprintf("Base %s merged; merge checks start over", base), "", ""); err != nil {
+			return nil, err
+		}
+	}
+	return keys, nil
+}
+
+// keys returns the keys of the cards matching where, in rank order.
+func (s *SQL) keys(ctx context.Context, q querier, where string, args ...any) ([]string, error) {
+	rows, err := q.QueryContext(ctx, s.q("SELECT key FROM cards WHERE "+where+" ORDER BY rank, id"), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	keys := []string{}
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return nil, err
+		}
+		keys = append(keys, k)
+	}
+	return keys, rows.Err()
 }
 
 // writable loads a card for a write and clears an expired pick.
@@ -2113,6 +2171,87 @@ func (s *SQL) LinkCard(ctx context.Context, key string, branch, pr *string, by A
 	})
 }
 
+func (s *SQL) StackCard(ctx context.Context, key string, base *string, by Actor) (Card, error) {
+	var card Card
+	err := s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
+		var c Card
+		var err error
+		if by.Kind == "agent" {
+			c, by, err = s.held(ctx, tx, key, by)
+		} else {
+			c, err = s.writable(ctx, tx, key)
+		}
+		if err != nil {
+			return err
+		}
+		if c.Type != "task" && c.Type != "bug" {
+			return fail(Invalid, "only a task or bug can be stacked")
+		}
+		if c.Status == "merged" || c.Status == "closed" {
+			return fail(Forbidden, "cannot stack a %s card", c.Status)
+		}
+		var b *string
+		if base != nil && strings.TrimSpace(*base) != "" {
+			k := strings.ToUpper(strings.TrimSpace(*base))
+			if err := s.checkStack(ctx, tx, c, k); err != nil {
+				return err
+			}
+			b = &k
+		}
+		if equalPtr(b, c.StackedOn) {
+			card = c
+			return nil
+		}
+		text := "Stack cleared"
+		if b != nil {
+			text = "Stacked on " + *b
+		}
+		if err := s.touch(ctx, tx, key, by, "link", text, "", ""); err != nil {
+			return err
+		}
+		renew := ""
+		if by.Kind == "agent" {
+			renew = ", lease_at = updated_at"
+		}
+		if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET stacked_on = ?"+renew+" WHERE key = ?"), b, key); err != nil {
+			return err
+		}
+		card, err = s.mustFind(ctx, tx, key)
+		return err
+	})
+	return card, err
+}
+
+// checkStack rejects a base that is c itself, missing, in another repo, not a task or bug,
+// closed, or stacked (through any chain) on c.
+func (s *SQL) checkStack(ctx context.Context, q querier, c Card, base string) error {
+	if base == c.Key {
+		return fail(Invalid, "a card cannot be stacked on itself")
+	}
+	b, err := s.mustFind(ctx, q, base)
+	if err != nil {
+		return err
+	}
+	if b.Repo != c.Repo {
+		return fail(CrossRepo, "base must be in the same repository")
+	}
+	if b.Type != "task" && b.Type != "bug" {
+		return fail(Invalid, "base %s is not a task or bug", base)
+	}
+	if b.Status == "closed" {
+		return fail(Invalid, "base %s is closed", base)
+	}
+	for seen := map[string]bool{b.Key: true}; b.StackedOn != nil; seen[b.Key] = true {
+		if *b.StackedOn == c.Key || seen[*b.StackedOn] {
+			return fail(Invalid, "stacking on %s would create a cycle", base)
+		}
+		if b, err = s.mustFind(ctx, q, *b.StackedOn); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 var shaPattern = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 
 // SetVerifyBase records the default-branch head at the card's move to verifying; nil clears it. No event is logged.
@@ -2135,7 +2274,7 @@ func (s *SQL) MergeDue(ctx context.Context, repo string) ([]Card, []string, erro
 		}
 		var err error
 		due, err = s.loadCards(ctx, q,
-			"repo = ? AND type IN ('task', 'bug') AND status = 'verifying' AND passed_at IS NOT NULL AND merge_due_at <= ?",
+			"repo = ? AND type IN ('task', 'bug') AND status = 'verifying' AND passed_at IS NOT NULL AND merge_due_at <= ? AND NOT "+waiting,
 			repo, s.stamp())
 		if err != nil {
 			return err
@@ -2162,6 +2301,10 @@ func (s *SQL) MergeDue(ctx context.Context, repo string) ([]Card, []string, erro
 	return due, open, nil
 }
 
+// waiting matches a card stacked on a base that has not merged (nor been closed): its merge
+// check waits for the base, so it is not due and counts no check.
+const waiting = "EXISTS (SELECT 1 FROM cards b WHERE b.key = cards.stacked_on AND b.status NOT IN ('merged', 'closed'))"
+
 func (s *SQL) MergeReport(ctx context.Context, repo string, landed, checked []string, by Actor) (MergeResult, error) {
 	scan := MergeScan{Checked: checked}
 	for _, k := range landed {
@@ -2181,7 +2324,7 @@ func (s *SQL) mergeReport(ctx context.Context, repo string, scan MergeScan, stri
 	if err != nil {
 		return MergeResult{}, err
 	}
-	res := MergeResult{Merged: []string{}, Counted: []string{}, Blocked: []string{}, Skipped: []string{}}
+	res := MergeResult{Merged: []string{}, Counted: []string{}, Blocked: []string{}, Skipped: []string{}, Restarted: []string{}}
 	err = s.write(ctx, repo, func(tx *sql.Tx) error {
 		if err := s.mustRepo(ctx, tx, repo); err != nil {
 			return err
@@ -2220,6 +2363,11 @@ func (s *SQL) mergeReport(ctx context.Context, repo string, scan MergeScan, stri
 				return err
 			}
 			res.Merged = append(res.Merged, key)
+			restarted, err := s.restartStacked(ctx, tx, key, by)
+			if err != nil {
+				return err
+			}
+			res.Restarted = append(res.Restarted, restarted...)
 		}
 		for _, key := range scan.Checked {
 			if slices.Contains(landed, key) {
@@ -2232,7 +2380,15 @@ func (s *SQL) mergeReport(ctx context.Context, repo string, scan MergeScan, stri
 			now := s.now().UTC()
 			at := now.Format(timeLayout)
 			if ok {
-				ok = c.Status == "verifying" && c.PassedAt != nil && c.MergeDueAt != nil && *c.MergeDueAt <= at
+				ok = c.Status == "verifying" && c.PassedAt != nil && c.MergeDueAt != nil && *c.MergeDueAt <= at &&
+					!slices.Contains(res.Restarted, key)
+			}
+			if ok && c.StackedOn != nil {
+				wait, err := s.keys(ctx, tx, "key = ? AND "+waiting, key)
+				if err != nil {
+					return err
+				}
+				ok = len(wait) == 0
 			}
 			if !ok {
 				res.Skipped = append(res.Skipped, key)
@@ -2398,7 +2554,7 @@ func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...an
 		if err := rows.Scan(&c.Key, &c.Repo, &c.ID, &c.Type, &c.Status, &c.Subject, &c.Summary, &ac,
 			&c.Parent, &c.Rank, &pickAt, &pickAgent, &c.Branch, &c.PR, &c.CreatedAt, &c.UpdatedAt,
 			&leaseAt, &c.PassedAt, &c.VerifyFailures, &c.MergeChecks, &c.MergeDueAt, &c.VerifyBase, &c.Agent, &c.Model,
-			&issueNumber, &issueURL, &syncError, &syncAttempts, &syncAt); err != nil {
+			&issueNumber, &issueURL, &syncError, &syncAttempts, &syncAt, &c.StackedOn); err != nil {
 			return nil, err
 		}
 		if issueNumber.Valid {

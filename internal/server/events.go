@@ -440,6 +440,10 @@ func (n *notifying) LinkCard(ctx context.Context, key string, branch, pr *string
 	return n.card(n.st.LinkCard(ctx, key, branch, pr, by))
 }
 
+func (n *notifying) StackCard(ctx context.Context, key string, base *string, by store.Actor) (store.Card, error) {
+	return n.card(n.st.StackCard(ctx, key, base, by))
+}
+
 func (n *notifying) MergeDue(ctx context.Context, repo string) ([]store.Card, []string, error) {
 	return n.st.MergeDue(ctx, repo)
 }
@@ -457,6 +461,7 @@ func (n *notifying) merged(repo string) func(store.MergeResult, error) (store.Me
 	return func(res store.MergeResult, err error) (store.MergeResult, error) {
 		if err == nil {
 			keys := append(append(append([]string{}, res.Merged...), res.Counted...), res.Blocked...)
+			keys = append(keys, res.Restarted...)
 			n.b.Publish(Change{Repo: repo, Kind: "cards", Keys: keys})
 		}
 		return res, err

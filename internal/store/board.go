@@ -83,6 +83,7 @@ type BoardCard struct {
 	MergeChecks    int        `json:"mergeChecks"`
 	MergeDueAt     *string    `json:"mergeDueAt"`
 	VerifyBase     *string    `json:"verifyBase"`
+	StackedOn      *string    `json:"stackedOn,omitempty"`
 	Agent          *string    `json:"agent,omitempty"`
 	Model          *string    `json:"model,omitempty"`
 	Issue          *Issue     `json:"issue,omitempty"`
@@ -198,7 +199,7 @@ func (s *SQL) exportCards(ctx context.Context, q querier, hash string) ([]BoardC
 	rows, err := q.QueryContext(ctx, s.q(`
 		SELECT key, id, type, status, subject, summary, ac, parent, rank, pick_at, pick_agent, lease_at,
 			branch, pr, created_at, updated_at, passed_at, verify_failures, merge_checks, merge_due_at, verify_base,
-			agent, model, issue_number, issue_url
+			agent, model, issue_number, issue_url, stacked_on
 		FROM cards WHERE repo = ? ORDER BY rank, id`), hash)
 	if err != nil {
 		return nil, err
@@ -208,11 +209,11 @@ func (s *SQL) exportCards(ctx context.Context, q querier, hash string) ([]BoardC
 	for rows.Next() {
 		var c BoardCard
 		var ac string
-		var parent, pickAt, pickAgent, leaseAt, branch, pr, passed, due, base, agent, model, issueURL sql.NullString
+		var parent, pickAt, pickAgent, leaseAt, branch, pr, passed, due, base, agent, model, issueURL, stacked sql.NullString
 		var issueNumber sql.NullInt64
 		if err := rows.Scan(&c.Key, &c.ID, &c.Type, &c.Status, &c.Subject, &c.Summary, &ac, &parent, &c.Rank,
 			&pickAt, &pickAgent, &leaseAt, &branch, &pr, &c.CreatedAt, &c.UpdatedAt, &passed,
-			&c.VerifyFailures, &c.MergeChecks, &due, &base, &agent, &model, &issueNumber, &issueURL); err != nil {
+			&c.VerifyFailures, &c.MergeChecks, &due, &base, &agent, &model, &issueNumber, &issueURL, &stacked); err != nil {
 			return nil, err
 		}
 		if issueNumber.Valid {
@@ -226,7 +227,7 @@ func (s *SQL) exportCards(ctx context.Context, q querier, hash string) ([]BoardC
 		}
 		c.Parent, c.Branch, c.PR = nullStr(parent), nullStr(branch), nullStr(pr)
 		c.PassedAt, c.MergeDueAt, c.VerifyBase = nullStr(passed), nullStr(due), nullStr(base)
-		c.Agent, c.Model = nullStr(agent), nullStr(model)
+		c.Agent, c.Model, c.StackedOn = nullStr(agent), nullStr(model), nullStr(stacked)
 		if pickAt.Valid {
 			lease := leaseAt.String
 			if lease == "" {
@@ -451,11 +452,11 @@ func (s *SQL) insertImportedCard(ctx context.Context, tx *sql.Tx, hash string, c
 	if _, err := tx.ExecContext(ctx, s.q(`
 		INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank,
 			pick_at, pick_agent, lease_at, branch, pr, created_at, updated_at, passed_at,
-			verify_failures, merge_checks, merge_due_at, verify_base, agent, model, issue_number, issue_url)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+			verify_failures, merge_checks, merge_due_at, verify_base, agent, model, issue_number, issue_url, stacked_on)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 		c.Key, hash, c.ID, c.Type, c.Status, c.Subject, c.Summary, string(ac), c.Parent, c.Rank,
 		pickAt, pickAgent, leaseAt, c.Branch, c.PR, c.CreatedAt, c.UpdatedAt, c.PassedAt,
-		c.VerifyFailures, c.MergeChecks, c.MergeDueAt, c.VerifyBase, c.Agent, c.Model, issueNumber, issueURL); err != nil {
+		c.VerifyFailures, c.MergeChecks, c.MergeDueAt, c.VerifyBase, c.Agent, c.Model, issueNumber, issueURL, c.StackedOn); err != nil {
 		return err
 	}
 	for _, e := range c.Activity {
@@ -684,8 +685,40 @@ func validateCards(hash string, nextID int, cards []BoardCard) error {
 			return fail(Invalid, "card %s parent %s is not in this repository", c.Key, *c.Parent)
 		}
 	}
+	if err := checkStacks(cards); err != nil {
+		return err
+	}
 	if _, err := orderCards(cards); err != nil {
 		return err
+	}
+	return nil
+}
+
+// checkStacks rejects a stackedOn that names the card itself or anything but another task or bug
+// of its repository, or that closes a loop.
+func checkStacks(cards []BoardCard) error {
+	types := map[string]string{}
+	for _, c := range cards {
+		types[c.Key] = c.Type
+	}
+	stacked := map[string]string{}
+	for _, c := range cards {
+		if c.StackedOn == nil {
+			continue
+		}
+		if t := types[*c.StackedOn]; *c.StackedOn == c.Key || (t != "task" && t != "bug") {
+			return fail(Invalid, "card %s stackedOn %s is not another task or bug of this repository", c.Key, *c.StackedOn)
+		}
+		stacked[c.Key] = *c.StackedOn
+	}
+	for key := range stacked {
+		seen := map[string]bool{key: true}
+		for b, ok := stacked[key]; ok; b, ok = stacked[b] {
+			if seen[b] {
+				return fail(Invalid, "card %s stackedOn forms a cycle", key)
+			}
+			seen[b] = true
+		}
 	}
 	return nil
 }

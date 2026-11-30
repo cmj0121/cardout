@@ -1832,10 +1832,11 @@ func TestMergeReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := MergeResult{
-		Merged:  []string{ka(3), ka(7)},
-		Counted: []string{ka(4)},
-		Blocked: []string{},
-		Skipped: []string{ka(8), ka(2), kb(1), ka(99), ka(5)},
+		Merged:    []string{ka(3), ka(7)},
+		Counted:   []string{ka(4)},
+		Blocked:   []string{},
+		Skipped:   []string{ka(8), ka(2), kb(1), ka(99), ka(5)},
+		Restarted: []string{},
 	}
 	if !reflect.DeepEqual(res, want) {
 		t.Fatalf("res = %+v", res)
