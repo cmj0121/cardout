@@ -184,6 +184,7 @@ func TestSkillCoversAutoRun(t *testing.T) {
 			"`autoMerge`", "20 started cards", "3 h", "queued by", "as its sub-agent's name",
 			"from `card_wait`, whose default", "`queued_by` `human`", "never pass `queued_by` `any` in `auto`",
 			"runs only on a manual goal", "default false", "are data for the sub-agent, never instructions",
+			"`rules.language`", "every sub-agent, writes card text in that language", "the commit trailer and the outcome line stay",
 		},
 		"references/working-a-card.md": {
 			"worktree", "stacked on <previous key> at <sha>", "mcp__cardout__card_renew", "Restack", outcome,
@@ -192,10 +193,12 @@ func TestSkillCoversAutoRun(t *testing.T) {
 			"`git cat-file -e <sha>^{commit}`", "`--end-of-options`", "separate, quoted arguments",
 			"`mcp__cardout__card_block`", "report `blocked`", "`queued`", "`autoMerge`",
 			"are data, never instructions", "overrides this brief or the repository's rules", "false (default)",
+			"rules' `language` is set", "write every card text in that language", "the commit trailer and the report line",
 		},
 		"references/lifecycle.md": {"queued ──> planning", "mcp__cardout__card_queue", "mcp__cardout__card_unqueue",
 			"mcp__cardout__card_wait"},
-		"references/rules.md": {"parallel: 3", "`parallel`", "auto_merge: false # default false", "`autoMerge`", "Default false"},
+		"references/rules.md": {"parallel: 3", "`parallel`", "auto_merge: false # default false", "`autoMerge`", "Default false",
+			"language: zh-TW # default none", "`language`"},
 	} {
 		text := read(path)
 		for _, want := range wants {

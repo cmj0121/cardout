@@ -89,6 +89,10 @@ reads `.cardout.yaml` from the default branch itself, ignores `rules_yaml`, and 
 cannot (`repo.readStatus` is `unreadable`, or the repository has no URL), `rules_yaml` (at most 64 KiB) is required
 and the server returns `source: "agent"`. A missing file applies the default rules.
 
+`rules` carries every rule in force, `language` among them: the language tag agents write card text and comments
+in (`agents.language`, such as `zh-TW`), or `""` when the repository sets none. See
+[Repository rules](repo-rules.md#card-language).
+
 `repo_rules` returns the rules in force with one more field, `repo`: the repository as the board stored it. It does
 not read the repository, so an agent can check which repository a hash belongs to (its `url`) before it syncs.
 

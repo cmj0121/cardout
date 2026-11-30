@@ -50,6 +50,7 @@ export const DEFAULT_RULES = {
   onMissingAc: true,
   handleTimeMinutes: 30,
   parallel: 3,
+  language: "",
   mergeIntervalMinutes: 15,
   mergeLimit: 5,
   visibility: "private",

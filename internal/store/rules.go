@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/goccy/go-yaml"
+	"golang.org/x/text/language"
 )
 
 // Rules is the normalized .cardout.yaml of one repo.
@@ -22,6 +23,7 @@ type Rules struct {
 	Visibility    string   `json:"visibility"` // "public" or "private"
 	Parallel      int      `json:"parallel"`   // sub-agents working cards at the same time, 1..8
 	AutoMerge     bool     `json:"autoMerge"`  // the agent merges a passed card's pull request itself
+	Language      string   `json:"language"`   // BCP 47 tag agents write card text in; "" leaves it to them
 }
 
 // MaxRulesText is the largest .cardout.yaml accepted, in bytes.
@@ -67,12 +69,28 @@ type rulesFile struct {
 		Visibility *string `yaml:"visibility"`
 	} `yaml:"seo"`
 	Agents *struct {
-		Parallel  *int  `yaml:"parallel"`
-		AutoMerge *bool `yaml:"auto_merge"`
+		Parallel  *int    `yaml:"parallel"`
+		AutoMerge *bool   `yaml:"auto_merge"`
+		Language  *string `yaml:"language"`
 	} `yaml:"agents"`
 }
 
 var trailerPattern = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
+
+// languagePattern is the shape of a BCP 47 tag: a 2..3 letter language and hyphenated subtags.
+var languagePattern = regexp.MustCompile(`^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$`)
+
+// parseLanguage checks a BCP 47 language tag and returns its canonical form, such as zh-TW.
+func parseLanguage(text string) (string, error) {
+	if len(text) > 35 || !languagePattern.MatchString(text) {
+		return "", fail(Invalid, "agents.language must be a language tag such as en or zh-TW")
+	}
+	tag, err := language.Parse(text)
+	if err != nil || tag == language.Und {
+		return "", fail(Invalid, "agents.language must be a language tag such as en or zh-TW")
+	}
+	return tag.String(), nil
+}
 
 // ParseRules parses .cardout.yaml text (≤ 64 KiB); errors are *Error{Code: Invalid}.
 // repo.hash is legacy and never rejected: yamlHash is its upper-cased value when it is
@@ -171,6 +189,11 @@ func ParseRules(text []byte) (yamlHash, name string, r Rules, err error) {
 	}
 	if f.Agents != nil && f.Agents.AutoMerge != nil {
 		r.AutoMerge = *f.Agents.AutoMerge
+	}
+	if f.Agents != nil && f.Agents.Language != nil {
+		if r.Language, err = parseLanguage(*f.Agents.Language); err != nil {
+			return "", "", Rules{}, err
+		}
 	}
 	return yamlHash, name, r, nil
 }

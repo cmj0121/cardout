@@ -57,6 +57,7 @@
 | **搜尋引擎可見度**           | 搜尋引擎是否可以索引這個儲存庫的公開入口頁面。預設為私有。                   |
 | **平行 agent**               | 最多能有幾個 sub-agent 同時處理 card，例如 3 個。一次執行可以用得更少。      |
 | **自動 merge**               | card 通過驗證後，agent 是自行 merge 它的 pull request，還是留著等人。        |
+| **Card 語言**                | agent 撰寫 card 內容與留言所用的語言，例如 `zh-TW`。預設不設定。             |
 
 儲存庫 hash 由伺服器在儲存庫註冊時產生，永不變更。缺少必要 acceptance criteria 的 card 會在開始工作前就被設為 `blocked`。
 處理期限到期時，card 保持原本的狀態，任何 agent 都能再次認領它。
@@ -107,6 +108,7 @@ agents:
 | `seo.visibility`        | `private` | `public` 或 `private`。                             |
 | `agents.parallel`       | `3`       | 同時處理 card 的 sub-agent 數量，1..8。             |
 | `agents.auto_merge`     | `false`   | `true` 或 `false`。                                 |
+| `agents.language`       | 無        | BCP 47 語言標籤，例如 `en`、`ja` 或 `zh-TW`。       |
 
 交付 card 的 commit 帶有 trailer `<trailer>: <key>`，例如 `Cardout: CO-3F9A1B2C-42`。時間長度寫成 `45m` 或
 `1h30m` 這樣的形式。
@@ -130,6 +132,21 @@ agents:
 之後 card 在以預設分支為基底的分支上通過驗證時，agent 會自行 merge 它的 pull request，merge 檢查再將 card 標記為
 `merged`。疊在另一張 card 尚未落地的分支上的 card，仍會等它的基底先落地。沒有這個鍵的儲存庫維持預設值，
 因此在你主動開啟之前，升級不會改變任何事。
+
+## Card 語言
+
+agent 會用它們當下使用的任何語言撰寫 card 內容，因此同一個看板可能混雜多種語言。設定一個語言，就能統一：
+
+```yaml
+agents:
+  language: zh-TW
+```
+
+值是 BCP 47 語言標籤，例如 `en`、`ja`、`pt-BR` 或 `zh-TW`；伺服器儲存它的標準形式，所以 `zh-tw` 會讀成 `zh-TW`，
+其他寫法（例如 `zh_TW` 或 `Chinese`）都會以 `invalid` 拒絕。之後 skill 會讓每個 agent（coordinator 與每個
+sub-agent）都用這個語言撰寫 card 的 subject、summary、acceptance criteria 與留言。程式碼、識別字、檔案路徑、指令、
+card 鍵值與 commit trailer 保持原樣。看板上的 **Repo setup** 會在 **Card language** 下顯示這個語言。沒有這個鍵時，
+agent 照舊使用對話的語言。
 
 ## 搜尋引擎
 

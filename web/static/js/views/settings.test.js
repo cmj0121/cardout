@@ -335,6 +335,7 @@ const synced = {
   onMissingAc: false,
   handleTimeMinutes: 90,
   parallel: 4,
+  language: "zh-TW",
   mergeIntervalMinutes: 15,
   mergeLimit: 7,
   visibility: "public",
@@ -352,6 +353,7 @@ test("rulesRows covers every rule with its .cardout.yaml key", () => {
       "blocked.on_missing_ac",
       "handle_time",
       "agents.parallel",
+      "agents.language",
       "merge_check.interval",
       "merge_check.limit",
       "seo.visibility",
@@ -366,6 +368,7 @@ test("rulesRows covers every rule with its .cardout.yaml key", () => {
     "Worked as is",
     "1 hour 30 minutes",
     "4",
+    "zh-TW",
     "15 minutes",
     "7",
     "Public",
@@ -375,6 +378,17 @@ test("rulesRows covers every rule with its .cardout.yaml key", () => {
     "Blocked when picked",
   );
   assert.equal(text(rulesRows(DEFAULT_RULES, "AB12CD34")[6]), "3");
+  const language = rulesRows(synced, "AB12CD34")[7].value;
+  assert.equal(language.tag, "code");
+  assert.equal(language.attrs.lang, "zh-TW");
+  const unset = rulesRows(DEFAULT_RULES, "AB12CD34")[7].value;
+  assert.equal(unset.tag, "span");
+  assert.equal(unset.className, "rules-none");
+  assert.equal(unset.textContent, "Not set, each agent's own");
+  assert.equal(
+    text(rulesRows({ ...DEFAULT_RULES, language: undefined }, "X")[7]),
+    "Not set, each agent's own",
+  );
 });
 
 test("rulesSection shows the rules read-only, verify as a code list, and where they come from", () => {
