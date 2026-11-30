@@ -163,6 +163,11 @@ cards queued since it started. When nothing is left to start and no sub-agent ru
 cards, after two failures in a row, or after 3 hours: running sub-agents finish, the agent reports, and you start
 `auto` again to go on.
 
+The report says why the run ended or stopped, and for every card the key, the outcome and why: a `failed`,
+`blocked`, `closed` or `skipped` card gives its reason, and a card not started because the run stopped says so. The
+agent also files the same report on the board with the `run_report` MCP tool (see [MCP](mcp.md#run-reports)); when
+that call fails, it says so and still prints the whole report in the terminal.
+
 The agent follows the order humans gave the cards, so changing the order on the board changes what it does next.
 
 ## One sub-agent per card

@@ -154,6 +154,10 @@ task 與 bug，而且不要求確認：人類排入佇列的 card 就已經核�
 並把控制權交還給你。它也會在開始 20 張 card、連續兩次失敗或執行 3 小時後自行停止：執行中的 sub-agent 會做完，
 agent 隨即回報，你再次啟動 `auto` 即可繼續。
 
+報告會說明這次執行為何結束或停下，並逐張列出 key、結果與原因：`failed`、`blocked`、`closed` 或 `skipped` 的 card
+附上原因，因為停止而沒開始的 card 也會標明。Agent 也會用 MCP 工具 `run_report` 把同一份報告存到看板（見
+[MCP](mcp.zh-TW.md#run-報告)）；呼叫失敗時，它會說明，並照樣在 terminal 印出完整報告。
+
 Agent 依照人類排定的順序處理 card，因此在看板上調整順序，就會改變 agent 下一步要做什麼。
 
 ## 每張 card 一個 sub-agent
