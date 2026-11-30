@@ -561,7 +561,9 @@ curl -H "Authorization: Bearer $CARDOUT_TOKEN" http://localhost:8080/api/v1/repo
   因此 sitemap 是空的，每個 `/r/<hash>` 都回應 `404`。它們的 remote 位於 `example.invalid`，
   所以 merge loop 會為每個儲存庫記錄 fetch 錯誤；這是預期中的行為。
 - **`/metrics`。** 在公開模式下，來自 host 的請求經由 Docker 的 NAT 而非 loopback 進入容器，因此會得到 `404`；
-  請在容器內讀取 metrics，例如 `docker compose exec cardout wget -qO- http://127.0.0.1:8080/metrics`。
+  請在容器內讀取 metrics，例如
+  `docker compose --profile green exec cardout-blue wget -qO- http://127.0.0.1:8080/metrics`
+  （正在服務的若是 `cardout-green`，就改對它執行）。
   在 service 模式下，可從 host 帶著 bearer token 讀取。
 - **GitHub 登入只在 service 模式下可用。** 在公開模式下，[登入](#github-登入)只限 loopback，因此容器的
   `--listen` 不是 loopback 時，伺服器會略過登入並記錄一則警告；公開模式不儲存任何 token，因此 `CARDOUT_SECRET` 為選填。在 service 模式下，看板需要登入，
@@ -569,16 +571,48 @@ curl -H "Authorization: Bearer $CARDOUT_TOKEN" http://localhost:8080/api/v1/repo
 
 ### Compose
 
-`compose.yaml` 以同一個映像檔執行，預設將 SQLite 存在 `cardout-data` volume：
+以 `make up` 啟動這個 stack。它會建置 `cardout:local`，在 host 的 `CARDOUT_HOST_PORT`（預設 8080）啟動 Caddy
+與一個 CardOut 顏色，並等到 `http://127.0.0.1:<host port>/readyz` 回 200 後才印出看板網址（`CARDOUT_PUBLIC_URL`，否則為
+`http://localhost:8080`）。`make down` 停止並移除容器。它不加 `-v`，因此 `cardout-data` 與 `pg-data-19` volume
+都保留，下一次 `make up` 時 board 仍在。
 
 ```sh
-docker compose up -d
+make up
+make down
 ```
 
-它執行 `serve --mode ${CARDOUT_MODE:-standalone} --listen 0.0.0.0:8080 --public-url
-${CARDOUT_PUBLIC_URL:-http://localhost:8080} --demo=${CARDOUT_DEMO:-false}`，從環境變數或 `.env` 讀取
-（`.env.example` 列出這些變數），因此單純的 `docker compose up` 仍維持公開模式。設定 `CARDOUT_DEMO=true`
+Caddy 聽 8080，不需要額外的 capability。映像裡的執行檔仍帶有 `cap_net_bind_service`，`cap_drop: ALL` 會拒絕執行該檔。
+Proxy 把它複製到 tmpfs 再執行，複本沒有 file capability，並保留 `read_only`、`cap_drop: ALL` 與 `no-new-privileges`。
+Caddy 把流量轉給 `cardout-blue` 與 `cardout-green`。`cardout-green` 屬於 `green` profile，因此單純的
+`docker compose up` 不會同時啟動兩個寫入者。每個行程在開啟資料庫、以及在 8080 上監聽之前，都會先取得 leader lock：
+SQLite 對 `<dsn>.leader.lock` 做 `flock`，PostgreSQL 則在專用連線上做 `pg_advisory_lock`。拿到 lock 之前，
+它只在 8081 監聽，`/healthz` 為 200、`/readyz` 為 503。Caddy 對關閉的 8080 會重試 40 秒（`lb_try_duration`），
+並以 `Host: 127.0.0.1:8080` 檢查 `/readyz`，因此切換時不會把非寫入者的 503 交給用戶端。它轉送請求的 `Host` 時保留
+埠號。Guard 允許容器內的監聽埠（`127.0.0.1:8080` 或 `localhost:8080`），所以即使 `CARDOUT_HOST_PORT` 不是 8080，
+`make up` 仍用這個 `Host` 探測。瀏覽器若走別的發佈埠，要把 `CARDOUT_PUBLIC_URL` 設成那個 origin。
+
+已經有一個顏色在跑時，`make up` 會重新建置，並以 restart policy `no` 啟動閒置的那一色。它等待該色的
+`8081/healthz`。若失敗，就移除新色、留下正在跑的那一色，並印出
+`make up: new version failed its healthcheck; the running version was left in place`。若通過，就停止舊色。
+舊行程會 drain、關閉資料庫並放開 lock，新行程才開啟 8080。若新的 `/readyz` 沒有通過，`make up` 會再啟動先前的
+容器、移除新色，並印出
+`make up: new version did not become ready; the previous version was started again`。
+已經套用的 migration 無法靠啟動舊版還原；那種情況需要人處理。切換成功後，新色的 restart policy 改為
+`unless-stopped`。
+
+兩個顏色執行 `serve --mode ${CARDOUT_MODE:-standalone} --listen 0.0.0.0:8080 --standby-listen 0.0.0.0:8081
+--public-url ${CARDOUT_PUBLIC_URL:-http://localhost:8080} --demo=${CARDOUT_DEMO:-false}`，從環境變數或 `.env` 讀取
+（`.env.example` 列出這些變數），因此除非設定了 `CARDOUT_MODE`，`make up` 仍維持公開模式。設定 `CARDOUT_DEMO=true`
 即可執行上述 smoke test。
+
+`make export FILE=board.json` 從正在服務的顏色寫出一份 `cardout-board` 版本 1 的 JSON 檔。檔案含有 repositories、
+cards（activity、rank 與儲存的狀態）與 rules。它不含 token、session 或其他 secret，並以 `0600` 權限建立。
+`make import FILE=board.json` 會先停止兩個顏色，執行一次 `cardout import`，再啟動原先正在服務的顏色。
+若 repository 的 hash 已存在，或 URL 屬於另一個 hash，匯入會拒絕並說明衝突。
+`make import FILE=board.json ON_CONFLICT=replace` 會刪除 hash 已存在的 repository 再匯入；URL 若屬於這次沒有一併
+取代的 hash，仍然拒絕。replace 會丟掉那些 repository 已儲存的 token，因為檔案裡沒有 token。在 host 上的同一組
+CLI 是 `cardout export --file` 與 `cardout import --file`（`--file -` 代表 stdout 或 stdin）。見
+[從原始碼建置](build.zh-TW.md)。
 
 要以 [service 模式](#service-模式)執行，請在 `.env` 中設定 `CARDOUT_MODE=service` 與 token；沒有 `CARDOUT_TOKEN`
 時容器會拒絕啟動。API、`/mcp` 與 host 上的 `curl` 只需要 token。看板還需要 GitHub 登入，因為瀏覽器無法送出
@@ -616,8 +650,11 @@ POSTGRES_PASSWORD=<password>
 ```
 
 ```sh
-docker compose --profile pg up -d
+CARDOUT_DB_DRIVER=postgres make up
 ```
+
+只有 `CARDOUT_DB_DRIVER` 為 `postgres` 時，`make up` 才會加上 `pg` profile（shell 的值優先於 `.env`）。
+`make down` 一律帶上該 profile 與 `green` profile，並且仍然保留 volume。
 
 `POSTGRES_PASSWORD` 預設為佔位值 `change-me`；使用這個 profile 前請改成你自己的密碼，並在 DSN 中使用同一個。
 
@@ -633,7 +670,7 @@ PostgreSQL 19 無法讀取 17 的資料目錄，而這個 profile 不會就地�
    並把所有資料 dump 到一個檔案：
 
    ```sh
-   docker compose --profile pg stop cardout
+   docker compose --profile pg --profile green stop cardout-blue cardout-green
    docker compose --profile pg exec -T postgres psql -U cardout -d cardout -c 'SELECT count(*) FROM cards'
    (umask 077; docker compose --profile pg exec -T postgres pg_dumpall -U cardout > cardout-pg17.sql)
    ```
@@ -653,7 +690,7 @@ PostgreSQL 19 無法讀取 17 的資料目錄，而這個 profile 不會就地�
    docker compose --profile pg up -d postgres
    docker compose --profile pg exec -T postgres psql -U cardout -d cardout -f - < cardout-pg17.sql
    docker compose --profile pg exec -T postgres psql -U cardout -d cardout -c 'SELECT count(*) FROM cards'
-   docker compose --profile pg up -d
+   CARDOUT_DB_DRIVER=postgres make up
    ```
 
    先只啟動 `postgres`，CardOut 才不會在還原前建立它的資料表。`psql` 會回報 role 與資料庫 `cardout` 已存在：

@@ -51,10 +51,11 @@ With Docker, `compose.yaml` runs CardOut in service mode on `http://localhost:80
    EOF
    ```
 
-3. Start it, then open `http://localhost:8080` and **Sign in with GitHub**:
+3. Start it. `make up` builds the image, starts CardOut and waits until it is ready, then prints the board URL.
+   Open that URL (`http://localhost:8080` unless `CARDOUT_PUBLIC_URL` is set) and **Sign in with GitHub**:
 
    ```sh
-   docker compose up -d --build
+   make up
    ```
 
 4. Connect Claude Code with the token from `.env`, then ask it to install the skill:
@@ -69,10 +70,13 @@ With Docker, `compose.yaml` runs CardOut in service mode on `http://localhost:80
    Read http://localhost:8080/skill/ with the header "Authorization: Bearer $CARDOUT_TOKEN" and install CardOut.
    ```
 
-Host port 8080 must be free. Stop it with `docker compose down`; the cards stay in the `cardout-data` volume. To run
-the binary on your own machine instead, with no sign-in or token, `make build && bin/cardout serve` serves the
-board on `http://127.0.0.1:8080` (see [Build from source](docs/build.md)). [Docker](docs/modes.md#docker) covers
-`docker run`, PostgreSQL, a TLS proxy and releases.
+Host port 8080 must be free. `make down` stops and removes the containers and keeps the `cardout-data` volume, so a
+later `make up` still has the cards. `make export FILE=board.json` writes the board to one JSON file, with no tokens
+or secrets, and `make import FILE=board.json` loads that file. Import refuses when a repository is already there;
+`make import FILE=board.json ON_CONFLICT=replace` replaces those repositories. To run the binary on your own machine
+instead, with no sign-in or token, `make build && bin/cardout serve` serves the board on `http://127.0.0.1:8080`
+(see [Build from source](docs/build.md)). [Docker](docs/modes.md#docker) covers `docker run`, PostgreSQL, a TLS proxy
+and releases.
 
 ## Documentation
 

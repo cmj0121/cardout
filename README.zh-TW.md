@@ -53,10 +53,11 @@ CardOut 中的每一項工作都是一張 **card**：一個被追蹤的項目（
    EOF
    ```
 
-3. 啟動它，再開啟 `http://localhost:8080` 並 **Sign in with GitHub**：
+3. 啟動它。`make up` 會建置映像檔、啟動 CardOut，等到就緒後才印出看板網址。
+   開啟該網址（未設定 `CARDOUT_PUBLIC_URL` 時為 `http://localhost:8080`）並 **Sign in with GitHub**：
 
    ```sh
-   docker compose up -d --build
+   make up
    ```
 
 4. 以 `.env` 中的 token 連接 Claude Code，再請它安裝 skill：
@@ -71,10 +72,13 @@ CardOut 中的每一項工作都是一張 **card**：一個被追蹤的項目（
    Read http://localhost:8080/skill/ with the header "Authorization: Bearer $CARDOUT_TOKEN" and install CardOut.
    ```
 
-Host 的 8080 port 必須未被占用。以 `docker compose down` 停止；card 保留在 `cardout-data` volume 中。
-若想改在自己的電腦上直接執行執行檔、不需登入也不需 token，`make build && bin/cardout serve` 會在
-`http://127.0.0.1:8080` 提供看板（見[從原始碼建置](docs/build.zh-TW.md)）。`docker run`、PostgreSQL、TLS proxy
-與發行，請見 [Docker](docs/modes.zh-TW.md#docker)。
+Host 的 8080 port 必須未被占用。`make down` 會停止並移除容器，並保留 `cardout-data` volume，因此之後再執行
+`make up` 時 card 仍在。`make export FILE=board.json` 把整面 board 寫成一個 JSON 檔，不含 token 或 secret；
+`make import FILE=board.json` 讀回該檔。若 server 上已有相同的 repository，匯入會拒絕；
+`make import FILE=board.json ON_CONFLICT=replace` 才會取代那些 repository。若想改在自己的電腦上直接執行執行檔、
+不需登入也不需 token，`make build && bin/cardout serve` 會在 `http://127.0.0.1:8080` 提供看板
+（見[從原始碼建置](docs/build.zh-TW.md)）。`docker run`、PostgreSQL、TLS proxy 與發行，請見
+[Docker](docs/modes.zh-TW.md#docker)。
 
 ## 文件
 

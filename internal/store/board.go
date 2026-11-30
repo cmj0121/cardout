@@ -1,0 +1,766 @@
+package store
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"io"
+	"slices"
+	"time"
+)
+
+const (
+	// BoardFormat is the format field of an exported board file.
+	BoardFormat = "cardout-board"
+	// BoardVersion is the only file version this binary reads and writes.
+	BoardVersion = 1
+
+	// OnConflictRefuse leaves the database unchanged when a repository is already there.
+	OnConflictRefuse = "refuse"
+	// OnConflictReplace deletes each repository whose hash is already present, then imports it.
+	// A URL that belongs to a different hash is still refused.
+	OnConflictReplace = "replace"
+
+	maxBoardBytes = 64 << 20
+)
+
+// BoardFile is one board, without tokens, sessions or other secrets.
+type BoardFile struct {
+	Format       string      `json:"format"`
+	Version      int         `json:"version"`
+	ExportedAt   string      `json:"exportedAt"`
+	Repositories []BoardRepo `json:"repositories"`
+}
+
+// BoardRepo is one repository and the cards on it. Rules is null when none were stored.
+type BoardRepo struct {
+	Hash          string      `json:"hash"`
+	Name          string      `json:"name"`
+	NextID        int         `json:"nextId"`
+	URL           *string     `json:"url"`
+	DefaultBranch *string     `json:"defaultBranch"`
+	ReadStatus    string      `json:"readStatus"`
+	LastReadError *string     `json:"lastReadError"`
+	LastReadAt    *string     `json:"lastReadAt"`
+	RulesHash     *string     `json:"rulesHash"`
+	CursorSHA     string      `json:"cursorSha,omitempty"`
+	CursorAt      *string     `json:"cursorAt"`
+	LastCheckAt   *string     `json:"lastCheckAt"`
+	Rules         *Rules      `json:"rules"`
+	RulesSyncedAt string      `json:"rulesSyncedAt,omitempty"`
+	RulesSyncedBy string      `json:"rulesSyncedBy,omitempty"`
+	Cards         []BoardCard `json:"cards"`
+}
+
+// BoardPick is a card's holder. LeaseAt is the stored lease, not the computed end.
+type BoardPick struct {
+	At      string `json:"at"`
+	Agent   string `json:"agent"`
+	LeaseAt string `json:"leaseAt"`
+}
+
+// BoardCard is a card as stored, including its activity in insertion order.
+// Status is the stored status: an epic's derived status is not written here.
+type BoardCard struct {
+	Key            string     `json:"key"`
+	ID             int        `json:"id"`
+	Type           string     `json:"type"`
+	Status         string     `json:"status"`
+	Subject        string     `json:"subject"`
+	Summary        string     `json:"summary"`
+	AC             []string   `json:"ac"`
+	Parent         *string    `json:"parent"`
+	Rank           int        `json:"rank"`
+	Pick           *BoardPick `json:"pick,omitempty"`
+	Branch         *string    `json:"branch"`
+	PR             *string    `json:"pr"`
+	CreatedAt      string     `json:"createdAt"`
+	UpdatedAt      string     `json:"updatedAt"`
+	PassedAt       *string    `json:"passedAt"`
+	VerifyFailures int        `json:"verifyFailures"`
+	MergeChecks    int        `json:"mergeChecks"`
+	MergeDueAt     *string    `json:"mergeDueAt"`
+	VerifyBase     *string    `json:"verifyBase"`
+	Agent          *string    `json:"agent,omitempty"`
+	Model          *string    `json:"model,omitempty"`
+	Activity       []Event    `json:"activity"`
+}
+
+// ImportResult counts what an import wrote.
+type ImportResult struct {
+	Repositories int
+	Replaced     int
+}
+
+// ReadBoard parses one board file. Unknown fields are rejected, so a token key cannot be ignored.
+func ReadBoard(r io.Reader) (BoardFile, error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxBoardBytes+1))
+	if err != nil {
+		return BoardFile{}, err
+	}
+	if len(data) > maxBoardBytes {
+		return BoardFile{}, fail(Invalid, "board file is larger than %d bytes", maxBoardBytes)
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	var b BoardFile
+	if err := dec.Decode(&b); err != nil {
+		return BoardFile{}, fail(Invalid, "board file: %s", err.Error())
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return BoardFile{}, fail(Invalid, "board file has trailing data")
+	}
+	return b, nil
+}
+
+// WriteBoard writes b as indented JSON.
+func WriteBoard(w io.Writer, b BoardFile) error {
+	data, err := json.MarshalIndent(b, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	_, err = w.Write(data)
+	return err
+}
+
+// ExportBoard reads the whole board in one snapshot. Tokens and sessions are not read.
+func (s *SQL) ExportBoard(ctx context.Context) (BoardFile, error) {
+	var out BoardFile
+	err := s.read(ctx, func(q querier) error {
+		repos, err := s.exportRepos(ctx, q)
+		if err != nil {
+			return err
+		}
+		out = BoardFile{Format: BoardFormat, Version: BoardVersion, ExportedAt: s.stamp(), Repositories: repos}
+		return nil
+	})
+	return out, err
+}
+
+func (s *SQL) exportRepos(ctx context.Context, q querier) ([]BoardRepo, error) {
+	rows, err := q.QueryContext(ctx, `
+		SELECT hash, name, next_id, url, default_branch, read_status, last_read_error, last_read_at,
+			rules_hash, cursor_sha, cursor_at, last_check_at,
+			(SELECT rules FROM repo_rules rr WHERE rr.repo = repos.hash),
+			(SELECT synced_at FROM repo_rules rr WHERE rr.repo = repos.hash),
+			(SELECT synced_by FROM repo_rules rr WHERE rr.repo = repos.hash)
+		FROM repos ORDER BY hash`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []BoardRepo{}
+	for rows.Next() {
+		var r BoardRepo
+		var url, branch, readErr, readAt, rulesHash, cursorSHA, cursorAt, checkAt, rules, syncedAt, syncedBy sql.NullString
+		if err := rows.Scan(&r.Hash, &r.Name, &r.NextID, &url, &branch, &r.ReadStatus, &readErr, &readAt,
+			&rulesHash, &cursorSHA, &cursorAt, &checkAt, &rules, &syncedAt, &syncedBy); err != nil {
+			return nil, err
+		}
+		r.URL, r.DefaultBranch, r.LastReadError, r.LastReadAt = nullStr(url), nullStr(branch), nullStr(readErr), nullStr(readAt)
+		r.RulesHash, r.CursorAt, r.LastCheckAt = nullStr(rulesHash), nullStr(cursorAt), nullStr(checkAt)
+		r.CursorSHA = cursorSHA.String
+		if rules.Valid {
+			parsed, err := normalizeRules(rules.String)
+			if err != nil {
+				return nil, err
+			}
+			r.Rules = &parsed
+			r.RulesSyncedAt = syncedAt.String
+			r.RulesSyncedBy = syncedBy.String
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Close before the per-repo queries. pgx cannot run another statement on this
+	// transaction while these rows are open; SQLite can, so the tests still passed.
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		cards, err := s.exportCards(ctx, q, out[i].Hash)
+		if err != nil {
+			return nil, err
+		}
+		out[i].Cards = cards
+	}
+	return out, nil
+}
+
+func (s *SQL) exportCards(ctx context.Context, q querier, hash string) ([]BoardCard, error) {
+	rows, err := q.QueryContext(ctx, s.q(`
+		SELECT key, id, type, status, subject, summary, ac, parent, rank, pick_at, pick_agent, lease_at,
+			branch, pr, created_at, updated_at, passed_at, verify_failures, merge_checks, merge_due_at, verify_base,
+			agent, model
+		FROM cards WHERE repo = ? ORDER BY rank, id`), hash)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []BoardCard{}
+	for rows.Next() {
+		var c BoardCard
+		var ac string
+		var parent, pickAt, pickAgent, leaseAt, branch, pr, passed, due, base, agent, model sql.NullString
+		if err := rows.Scan(&c.Key, &c.ID, &c.Type, &c.Status, &c.Subject, &c.Summary, &ac, &parent, &c.Rank,
+			&pickAt, &pickAgent, &leaseAt, &branch, &pr, &c.CreatedAt, &c.UpdatedAt, &passed,
+			&c.VerifyFailures, &c.MergeChecks, &due, &base, &agent, &model); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(ac), &c.AC); err != nil {
+			return nil, fmt.Errorf("card %s ac: %w", c.Key, err)
+		}
+		if c.AC == nil {
+			c.AC = []string{}
+		}
+		c.Parent, c.Branch, c.PR = nullStr(parent), nullStr(branch), nullStr(pr)
+		c.PassedAt, c.MergeDueAt, c.VerifyBase = nullStr(passed), nullStr(due), nullStr(base)
+		c.Agent, c.Model = nullStr(agent), nullStr(model)
+		if pickAt.Valid {
+			lease := leaseAt.String
+			if lease == "" {
+				lease = pickAt.String
+			}
+			c.Pick = &BoardPick{At: pickAt.String, Agent: pickAgent.String, LeaseAt: lease}
+		}
+		out = append(out, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		activity, err := s.exportActivity(ctx, q, out[i].Key)
+		if err != nil {
+			return nil, err
+		}
+		out[i].Activity = activity
+	}
+	return out, nil
+}
+
+func (s *SQL) exportActivity(ctx context.Context, q querier, key string) ([]Event, error) {
+	rows, err := q.QueryContext(ctx, s.q(`
+		SELECT at, actor_kind, actor_name, kind, text, from_status, to_status
+		FROM activity WHERE card = ? ORDER BY seq`), key)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Event{}
+	for rows.Next() {
+		var e Event
+		var from, to sql.NullString
+		if err := rows.Scan(&e.At, &e.Actor.Kind, &e.Actor.Name, &e.Kind, &e.Text, &from, &to); err != nil {
+			return nil, err
+		}
+		e.From, e.To = from.String, to.String
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+func nullStr(v sql.NullString) *string {
+	if !v.Valid {
+		return nil
+	}
+	s := v.String
+	return &s
+}
+
+// ImportBoard writes b in one transaction. onConflict is OnConflictRefuse or OnConflictReplace.
+func (s *SQL) ImportBoard(ctx context.Context, b BoardFile, onConflict string) (ImportResult, error) {
+	if onConflict != OnConflictRefuse && onConflict != OnConflictReplace {
+		return ImportResult{}, fail(Invalid, "on-conflict must be %s or %s", OnConflictRefuse, OnConflictReplace)
+	}
+	if err := validateBoard(b); err != nil {
+		return ImportResult{}, err
+	}
+	var res ImportResult
+	err := s.write(ctx, reposLock, func(tx *sql.Tx) error {
+		if s.d.name() == "sqlite" {
+			if _, err := tx.ExecContext(ctx, "PRAGMA defer_foreign_keys = ON"); err != nil {
+				return err
+			}
+		}
+		var err error
+		res, err = s.importTx(ctx, tx, b, onConflict)
+		return err
+	})
+	return res, err
+}
+
+func (s *SQL) importTx(ctx context.Context, tx *sql.Tx, b BoardFile, onConflict string) (ImportResult, error) {
+	have := map[string]string{}
+	byURL := map[string]string{}
+	rows, err := tx.QueryContext(ctx, "SELECT hash, url FROM repos")
+	if err != nil {
+		return ImportResult{}, err
+	}
+	for rows.Next() {
+		var hash string
+		var url sql.NullString
+		if err := rows.Scan(&hash, &url); err != nil {
+			rows.Close()
+			return ImportResult{}, err
+		}
+		have[hash] = url.String
+		if url.Valid {
+			byURL[url.String] = hash
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return ImportResult{}, err
+	}
+	rows.Close()
+
+	var clashes []string
+	var replace []string
+	replaced := map[string]bool{}
+	for _, r := range b.Repositories {
+		if _, ok := have[r.Hash]; ok {
+			if onConflict == OnConflictReplace {
+				replace = append(replace, r.Hash)
+				replaced[r.Hash] = true
+			} else {
+				clashes = append(clashes, fmt.Sprintf("repository %s already exists", r.Hash))
+			}
+		}
+	}
+	for _, r := range b.Repositories {
+		if r.URL == nil {
+			continue
+		}
+		other, ok := byURL[*r.URL]
+		if ok && other != r.Hash && !replaced[other] {
+			clashes = append(clashes, fmt.Sprintf("repository URL %s is already %s", *r.URL, other))
+		}
+	}
+	if len(clashes) > 0 {
+		hint := ""
+		if onConflict == OnConflictRefuse {
+			hint = "; pass --on-conflict=replace to replace a repository that already exists"
+		}
+		return ImportResult{}, fail(Conflict, "import refused: %s%s", joinClashes(clashes), hint)
+	}
+	for _, hash := range replace {
+		if err := s.deleteRepo(ctx, tx, hash); err != nil {
+			return ImportResult{}, err
+		}
+	}
+	for _, r := range b.Repositories {
+		if err := s.insertRepo(ctx, tx, r); err != nil {
+			return ImportResult{}, err
+		}
+	}
+	return ImportResult{Repositories: len(b.Repositories), Replaced: len(replace)}, nil
+}
+
+func joinClashes(items []string) string {
+	out := items[0]
+	for _, s := range items[1:] {
+		out += "; " + s
+	}
+	return out
+}
+
+func (s *SQL) deleteRepo(ctx context.Context, tx *sql.Tx, hash string) error {
+	if s.d.name() != "sqlite" {
+		if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET parent = NULL WHERE repo = ?"), hash); err != nil {
+			return err
+		}
+	}
+	steps := []string{
+		"DELETE FROM activity WHERE card IN (SELECT key FROM cards WHERE repo = ?)",
+		"DELETE FROM cards WHERE repo = ?",
+		"DELETE FROM repo_rules_log WHERE repo = ?",
+		"DELETE FROM repo_rules WHERE repo = ?",
+		"DELETE FROM repos WHERE hash = ?",
+	}
+	for _, q := range steps {
+		if _, err := tx.ExecContext(ctx, s.q(q), hash); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *SQL) insertRepo(ctx context.Context, tx *sql.Tx, r BoardRepo) error {
+	status := r.ReadStatus
+	if status == "" || status == ReadNoURL {
+		status = ReadUnknown
+	}
+	if _, err := tx.ExecContext(ctx, s.q(`
+		INSERT INTO repos (hash, name, next_id, url, default_branch, read_status, last_read_error, last_read_at,
+			rules_hash, cursor_sha, cursor_at, last_check_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+		r.Hash, r.Name, r.NextID, r.URL, r.DefaultBranch, status, r.LastReadError, r.LastReadAt,
+		r.RulesHash, nullable(r.CursorSHA), r.CursorAt, r.LastCheckAt); err != nil {
+		return err
+	}
+	if r.Rules != nil {
+		raw, err := json.Marshal(normalizeStoredRules(*r.Rules))
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, s.q(
+			"INSERT INTO repo_rules (repo, rules, synced_at, synced_by) VALUES (?, ?, ?, ?)"),
+			r.Hash, string(raw), r.RulesSyncedAt, r.RulesSyncedBy); err != nil {
+			return err
+		}
+	}
+	cards, err := orderCards(r.Cards)
+	if err != nil {
+		return err
+	}
+	for _, c := range cards {
+		if err := s.insertImportedCard(ctx, tx, r.Hash, c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *SQL) insertImportedCard(ctx context.Context, tx *sql.Tx, hash string, c BoardCard) error {
+	ac, err := json.Marshal(c.AC)
+	if err != nil {
+		return err
+	}
+	var pickAt, pickAgent, leaseAt *string
+	if c.Pick != nil {
+		pickAt, pickAgent, leaseAt = &c.Pick.At, &c.Pick.Agent, &c.Pick.LeaseAt
+	}
+	if _, err := tx.ExecContext(ctx, s.q(`
+		INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank,
+			pick_at, pick_agent, lease_at, branch, pr, created_at, updated_at, passed_at,
+			verify_failures, merge_checks, merge_due_at, verify_base, agent, model)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+		c.Key, hash, c.ID, c.Type, c.Status, c.Subject, c.Summary, string(ac), c.Parent, c.Rank,
+		pickAt, pickAgent, leaseAt, c.Branch, c.PR, c.CreatedAt, c.UpdatedAt, c.PassedAt,
+		c.VerifyFailures, c.MergeChecks, c.MergeDueAt, c.VerifyBase, c.Agent, c.Model); err != nil {
+		return err
+	}
+	for _, e := range c.Activity {
+		if _, err := tx.ExecContext(ctx, s.q(
+			"INSERT INTO activity (card, at, actor_kind, actor_name, kind, text, from_status, to_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"),
+			c.Key, e.At, e.Actor.Kind, e.Actor.Name, e.Kind, e.Text, nullable(e.From), nullable(e.To)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateBoard(b BoardFile) error {
+	if b.Format != BoardFormat {
+		return fail(Invalid, "board format %q is not %s", b.Format, BoardFormat)
+	}
+	if b.Version != BoardVersion {
+		return fail(Invalid, "board version %d is not supported", b.Version)
+	}
+	if _, err := parseStamp(b.ExportedAt, "exportedAt"); err != nil {
+		return err
+	}
+	seenHash := map[string]bool{}
+	seenURL := map[string]string{}
+	for i := range b.Repositories {
+		r := &b.Repositories[i]
+		if !hashPattern.MatchString(r.Hash) {
+			return fail(Invalid, "repository hash %q is not 8 hex digits", r.Hash)
+		}
+		if seenHash[r.Hash] {
+			return fail(Invalid, "repository %s is listed twice", r.Hash)
+		}
+		seenHash[r.Hash] = true
+		if _, err := requireText(r.Name, "name", MaxRepoName); err != nil {
+			return err
+		}
+		if r.URL != nil {
+			u, err := ParseRepoURL(*r.URL)
+			if err != nil {
+				return err
+			}
+			r.URL = &u.Canonical
+			if other, ok := seenURL[u.Canonical]; ok {
+				return fail(Invalid, "repository URL %s is used by %s and %s", u.Canonical, other, r.Hash)
+			}
+			seenURL[u.Canonical] = r.Hash
+		}
+		if r.ReadStatus != "" && r.ReadStatus != ReadUnknown && r.ReadStatus != ReadOK && r.ReadStatus != ReadUnreadable && r.ReadStatus != ReadNoURL {
+			return fail(Invalid, "repository %s has read status %s", r.Hash, r.ReadStatus)
+		}
+		for _, p := range []struct {
+			v    *string
+			what string
+		}{
+			{r.LastReadAt, "lastReadAt"},
+			{r.CursorAt, "cursorAt"},
+			{r.LastCheckAt, "lastCheckAt"},
+		} {
+			if p.v != nil {
+				if _, err := parseStamp(*p.v, p.what); err != nil {
+					return err
+				}
+			}
+		}
+		if (r.CursorSHA == "") != (r.CursorAt == nil) {
+			return fail(Invalid, "repository %s cursor needs both cursorSha and cursorAt, or neither", r.Hash)
+		}
+		if r.Rules != nil {
+			if _, err := parseStamp(r.RulesSyncedAt, "rulesSyncedAt"); err != nil {
+				return err
+			}
+			if _, err := requireText(r.RulesSyncedBy, "rulesSyncedBy", MaxAgentName); err != nil {
+				return err
+			}
+			*r.Rules = normalizeStoredRules(*r.Rules)
+		} else if r.RulesSyncedAt != "" || r.RulesSyncedBy != "" {
+			return fail(Invalid, "repository %s has rules sync fields but no rules", r.Hash)
+		}
+		if err := validateCards(r.Hash, r.NextID, r.Cards); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateCards(hash string, nextID int, cards []BoardCard) error {
+	if nextID < 1 {
+		return fail(Invalid, "repository %s nextId must be at least 1", hash)
+	}
+	ids := map[int]bool{}
+	keys := map[string]bool{}
+	maxID := 0
+	for i := range cards {
+		c := &cards[i]
+		if c.ID < 1 || ids[c.ID] {
+			return fail(Invalid, "repository %s has a bad card id %d", hash, c.ID)
+		}
+		ids[c.ID] = true
+		if c.ID > maxID {
+			maxID = c.ID
+		}
+		want := fmt.Sprintf("CO-%s-%d", hash, c.ID)
+		if c.Key != want {
+			return fail(Invalid, "card key %s does not match %s", c.Key, want)
+		}
+		if keys[c.Key] {
+			return fail(Invalid, "card %s is listed twice", c.Key)
+		}
+		keys[c.Key] = true
+		if !slices.Contains(Types, c.Type) {
+			return fail(Invalid, "card %s has type %s", c.Key, c.Type)
+		}
+		if !slices.Contains(Statuses, c.Status) {
+			return fail(Invalid, "card %s has status %s", c.Key, c.Status)
+		}
+		if _, err := requireText(c.Subject, "subject", MaxSubject); err != nil {
+			return err
+		}
+		if err := maxRunes(c.Summary, "summary", MaxSummary); err != nil {
+			return err
+		}
+		if c.AC == nil {
+			c.AC = []string{}
+		}
+		if err := checkAC(c.AC); err != nil {
+			return err
+		}
+		if c.VerifyFailures < 0 || c.MergeChecks < 0 {
+			return fail(Invalid, "card %s has a negative counter", c.Key)
+		}
+		for _, p := range []struct {
+			v    *string
+			what string
+		}{
+			{c.Branch, "branch"},
+			{c.PR, "pr"},
+		} {
+			if p.v != nil {
+				limit := MaxBranch
+				if p.what == "pr" {
+					limit = MaxPR
+				}
+				if _, err := requireText(*p.v, p.what, limit); err != nil {
+					return err
+				}
+			}
+		}
+		for _, p := range []struct {
+			v    *string
+			what string
+		}{
+			{c.PassedAt, "passedAt"},
+			{c.MergeDueAt, "mergeDueAt"},
+		} {
+			if p.v != nil {
+				if _, err := parseStamp(*p.v, p.what); err != nil {
+					return err
+				}
+			}
+		}
+		if c.VerifyBase != nil && *c.VerifyBase == "" {
+			return fail(Invalid, "card %s verifyBase is empty", c.Key)
+		}
+		if _, err := parseStamp(c.CreatedAt, "createdAt"); err != nil {
+			return err
+		}
+		if _, err := parseStamp(c.UpdatedAt, "updatedAt"); err != nil {
+			return err
+		}
+		if c.Pick != nil {
+			if _, err := parseStamp(c.Pick.At, "pick.at"); err != nil {
+				return err
+			}
+			if _, err := parseStamp(c.Pick.LeaseAt, "pick.leaseAt"); err != nil {
+				return err
+			}
+			if _, err := requireText(c.Pick.Agent, "pick.agent", MaxAgentName); err != nil {
+				return err
+			}
+		}
+		if c.Activity == nil {
+			c.Activity = []Event{}
+		}
+		for _, e := range c.Activity {
+			if err := validateEvent(c.Key, e); err != nil {
+				return err
+			}
+		}
+	}
+	if nextID <= maxID {
+		return fail(Invalid, "repository %s nextId %d is not above card id %d", hash, nextID, maxID)
+	}
+	for i := range cards {
+		c := &cards[i]
+		agent, err := checkCardAgent(c.Agent)
+		if err != nil {
+			return err
+		}
+		model, err := checkModel(c.Model)
+		if err != nil {
+			return err
+		}
+		c.Agent, c.Model = agent, model
+		if c.Parent == nil {
+			continue
+		}
+		if *c.Parent == c.Key || !keys[*c.Parent] {
+			return fail(Invalid, "card %s parent %s is not in this repository", c.Key, *c.Parent)
+		}
+	}
+	if _, err := orderCards(cards); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateEvent(key string, e Event) error {
+	if _, err := parseStamp(e.At, "activity.at"); err != nil {
+		return err
+	}
+	switch e.Actor.Kind {
+	case "human", "agent", "system":
+	default:
+		return fail(Invalid, "card %s has activity actor %s", key, e.Actor.Kind)
+	}
+	if _, err := requireText(e.Actor.Name, "activity actor", MaxAgentName); err != nil {
+		return err
+	}
+	if !eventKinds[e.Kind] {
+		return fail(Invalid, "card %s has activity kind %s", key, e.Kind)
+	}
+	if err := maxRunes(e.Text, "activity", MaxEventText); err != nil {
+		return err
+	}
+	for _, st := range []string{e.From, e.To} {
+		if st != "" && !slices.Contains(Statuses, st) {
+			return fail(Invalid, "card %s has activity status %s", key, st)
+		}
+	}
+	return nil
+}
+
+var eventKinds = map[string]bool{
+	"created": true, "reorder": true, "comment": true, "close": true, "status": true,
+	"edit": true, "pick": true, "release": true, "renew": true, "fail": true,
+	"pass": true, "block": true, "merge": true, "rules": true, "link": true,
+	"queue": true, "unqueue": true,
+}
+
+func orderCards(cards []BoardCard) ([]BoardCard, error) {
+	byKey := map[string]BoardCard{}
+	for _, c := range cards {
+		byKey[c.Key] = c
+	}
+	seen := map[string]bool{}
+	var out []BoardCard
+	var visit func(c BoardCard, stack map[string]bool) error
+	visit = func(c BoardCard, stack map[string]bool) error {
+		if seen[c.Key] {
+			return nil
+		}
+		if stack[c.Key] {
+			return fail(Invalid, "card %s has a parent cycle", c.Key)
+		}
+		stack[c.Key] = true
+		if c.Parent != nil {
+			if err := visit(byKey[*c.Parent], stack); err != nil {
+				return err
+			}
+		}
+		delete(stack, c.Key)
+		seen[c.Key] = true
+		out = append(out, c)
+		return nil
+	}
+	for _, c := range cards {
+		if err := visit(c, map[string]bool{}); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func parseStamp(v, what string) (time.Time, error) {
+	t, err := time.Parse(timeLayout, v)
+	if err != nil {
+		return time.Time{}, fail(Invalid, "%s must be a UTC timestamp such as 2026-01-02T03:04:05.000Z", what)
+	}
+	return t, nil
+}
+
+func normalizeRules(text string) (Rules, error) {
+	if len(text) > MaxRulesText {
+		return Rules{}, fail(Invalid, "rules are %d bytes, the limit is %d", len(text), MaxRulesText)
+	}
+	r := DefaultRules()
+	if err := json.Unmarshal([]byte(text), &r); err != nil {
+		return Rules{}, fmt.Errorf("rules: %w", err)
+	}
+	return normalizeStoredRules(r), nil
+}
+
+func normalizeStoredRules(r Rules) Rules {
+	if r.Verify == nil {
+		r.Verify = []string{}
+	}
+	if r.Skills == nil {
+		r.Skills = []string{}
+	}
+	if r.Visibility == "" {
+		r.Visibility = "private"
+	}
+	if r.Parallel == 0 {
+		r.Parallel = DefaultRules().Parallel
+	}
+	return r
+}

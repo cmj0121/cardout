@@ -1,0 +1,323 @@
+#!/bin/bash
+# make up / make down / make export / make import.
+# The idle color does not listen on 8080 until it holds the leader lock.
+# A failed new color is removed and the previous color is left serving.
+set -euo pipefail
+
+cd "$(cd "$(dirname "$0")" && pwd)/.."
+
+if ! command -v docker >/dev/null 2>&1; then
+	echo "make: docker is required" >&2
+	exit 1
+fi
+if ! command -v curl >/dev/null 2>&1; then
+	echo "make: curl is required" >&2
+	exit 1
+fi
+
+env_file_value() {
+	local key=$1
+	local val=${!key-}
+	if [ -n "$val" ]; then
+		printf '%s' "$val"
+		return
+	fi
+	if [ ! -f .env ]; then
+		return
+	fi
+	local line
+	line=$(grep -E "^${key}=" .env | tail -n 1 || true)
+	line=${line#"${key}="}
+	case "$line" in
+	\"*\")
+		line=${line#\"}
+		line=${line%\"}
+		;;
+	\'*\')
+		line=${line#\'}
+		line=${line%\'}
+		;;
+	esac
+	printf '%s' "$line"
+}
+
+db_driver() {
+	local driver
+	driver=$(env_file_value CARDOUT_DB_DRIVER)
+	if [ -z "$driver" ]; then
+		driver=sqlite
+	fi
+	printf '%s' "$driver"
+}
+
+public_url() {
+	local url
+	url=$(env_file_value CARDOUT_PUBLIC_URL)
+	if [ -z "$url" ]; then
+		url=http://localhost:8080
+	fi
+	printf '%s' "$url"
+}
+
+host_port() {
+	local port
+	port=$(env_file_value CARDOUT_HOST_PORT)
+	if [ -z "$port" ]; then
+		port=8080
+	fi
+	printf '%s' "$port"
+}
+
+compose() {
+	local profiles=(--profile green)
+	if [ "$(db_driver)" = "postgres" ]; then
+		profiles+=(--profile pg)
+	fi
+	docker compose "${profiles[@]}" "$@"
+}
+
+running_service() {
+	local svc=$1
+	local list
+	list=$(compose ps --status running --services 2>/dev/null || true)
+	printf '%s\n' "$list" | grep -x "$svc" >/dev/null 2>&1
+}
+
+container_id() {
+	local svc=$1
+	compose ps -q "$svc" | head -n 1
+}
+
+# probe reads a URL inside the container. Empty or a non-matching body is failure.
+probe() {
+	local svc=$1 port=$2 path=$3 needle=$4
+	local body
+	body=$(compose exec -T "$svc" wget -qO- "http://127.0.0.1:${port}${path}" 2>/dev/null || true)
+	case "$body" in
+	*"$needle"*) return 0 ;;
+	esac
+	return 1
+}
+
+wait_exec() {
+	local svc=$1 port=$2 path=$3 needle=$4 tries=$5
+	local i=0
+	while [ "$i" -lt "$tries" ]; do
+		if probe "$svc" "$port" "$path" "$needle"; then
+			return 0
+		fi
+		i=$((i + 1))
+		sleep 0.5
+	done
+	return 1
+}
+
+wait_url() {
+	local url=$1 tries=$2
+	local i=0
+	while [ "$i" -lt "$tries" ]; do
+		# Host is the port inside the container. Caddy forwards it, and the server allows it.
+		if curl -fsS --max-time 2 -o /dev/null -H "Host: 127.0.0.1:8080" "$url"; then
+			return 0
+		fi
+		i=$((i + 1))
+		sleep 0.5
+	done
+	return 1
+}
+
+color_ready() {
+	probe "$1" 8080 /readyz '"status":"ready"'
+}
+
+drop_color() {
+	local svc=$1
+	compose stop -t 20 "$svc" >/dev/null 2>&1 || true
+	compose rm -f "$svc" >/dev/null 2>&1 || true
+}
+
+hold_restart() {
+	local id=$1
+	if [ -z "$id" ]; then
+		return 0
+	fi
+	docker update --restart=unless-stopped "$id" >/dev/null
+}
+
+start_id() {
+	local id=$1
+	if [ -z "$id" ]; then
+		return 0
+	fi
+	docker start "$id" >/dev/null
+	hold_restart "$id"
+}
+
+fail_health() {
+	echo "make up: new version failed its healthcheck; the running version was left in place" >&2
+	drop_color "$1"
+	exit 1
+}
+
+fail_ready() {
+	local new=$1 old_id=$2
+	echo "make up: new version did not become ready; the previous version was started again" >&2
+	drop_color "$new"
+	start_id "$old_id"
+	exit 1
+}
+
+switch_to() {
+	local old=$1 new=$2
+	local old_id
+	old_id=$(container_id "$old")
+	compose up -d --no-build proxy >/dev/null
+	# The service restart policy is no, so a color that exits is not started again.
+	compose up -d --no-build --no-deps --force-recreate "$new" >/dev/null
+	local id
+	id=$(container_id "$new")
+	if [ -z "$id" ]; then
+		echo "make up: $new did not start" >&2
+		exit 1
+	fi
+	if ! wait_exec "$new" 8081 /healthz '"status":"ok"' 60; then
+		fail_health "$new"
+	fi
+	compose stop -t 20 "$old" >/dev/null
+	if ! wait_exec "$new" 8080 /readyz '"status":"ready"' 120; then
+		fail_ready "$new" "$old_id"
+	fi
+	if ! wait_url "http://127.0.0.1:$(host_port)/readyz" 60; then
+		fail_ready "$new" "$old_id"
+	fi
+	hold_restart "$id"
+}
+
+fresh_blue() {
+	local services=(proxy cardout-blue)
+	if [ "$(db_driver)" = "postgres" ]; then
+		services=(postgres proxy cardout-blue)
+	fi
+	compose up -d --no-build "${services[@]}"
+	if ! wait_url "http://127.0.0.1:$(host_port)/readyz" 120; then
+		echo "make up: CardOut did not become ready" >&2
+		exit 1
+	fi
+	hold_restart "$(container_id cardout-blue)"
+}
+
+active_color() {
+	if running_service cardout-blue && color_ready cardout-blue; then
+		printf '%s\n' cardout-blue
+		return 0
+	fi
+	if running_service cardout-green && color_ready cardout-green; then
+		printf '%s\n' cardout-green
+		return 0
+	fi
+	return 1
+}
+
+cmd_up() {
+	echo "make up: building cardout:local" >&2
+	docker build -t cardout:local -f Dockerfile .
+	local blue=0 green=0
+	if running_service cardout-blue; then
+		blue=1
+	fi
+	if running_service cardout-green; then
+		green=1
+	fi
+	if [ "$blue" -eq 1 ] && [ "$green" -eq 1 ]; then
+		if color_ready cardout-blue; then
+			drop_color cardout-green
+			green=0
+		elif color_ready cardout-green; then
+			drop_color cardout-blue
+			blue=0
+		else
+			drop_color cardout-blue
+			drop_color cardout-green
+			blue=0
+			green=0
+		fi
+	fi
+	if [ "$blue" -eq 0 ] && [ "$green" -eq 0 ]; then
+		fresh_blue
+	elif [ "$blue" -eq 1 ]; then
+		switch_to cardout-blue cardout-green
+	else
+		switch_to cardout-green cardout-blue
+	fi
+	echo "CardOut is ready at $(public_url)"
+}
+
+cmd_down() {
+	docker compose --profile green --profile pg down
+}
+
+cmd_export() {
+	local file=$1
+	if [ -z "$file" ]; then
+		echo "make export: set FILE=board.json" >&2
+		exit 1
+	fi
+	local active
+	if ! active=$(active_color); then
+		echo "make export: CardOut is not running; run make up first" >&2
+		exit 1
+	fi
+	local tmp
+	tmp=$(mktemp "${file}.XXXXXX")
+	chmod 600 "$tmp"
+	if ! compose exec -T "$active" cardout export --file - >"$tmp"; then
+		rm -f "$tmp"
+		exit 1
+	fi
+	mv "$tmp" "$file"
+	chmod 600 "$file"
+	echo "exported $file" >&2
+}
+
+cmd_import() {
+	local file=$1 mode=${2:-refuse}
+	if [ -z "$file" ] || [ ! -f "$file" ]; then
+		echo "make import: set FILE to an existing board file" >&2
+		exit 1
+	fi
+	case "$mode" in
+	refuse | replace) ;;
+	*)
+		echo "make import: ON_CONFLICT must be refuse or replace" >&2
+		exit 1
+		;;
+	esac
+	local active_id=""
+	if running_service cardout-blue && color_ready cardout-blue; then
+		active_id=$(container_id cardout-blue)
+	elif running_service cardout-green && color_ready cardout-green; then
+		active_id=$(container_id cardout-green)
+	elif running_service cardout-blue; then
+		active_id=$(container_id cardout-blue)
+	elif running_service cardout-green; then
+		active_id=$(container_id cardout-green)
+	fi
+	compose stop -t 20 cardout-blue cardout-green >/dev/null 2>&1 || true
+	set +e
+	compose run --rm --no-deps --pull never -T cardout-blue import --file - --on-conflict="$mode" <"$file"
+	local rc=$?
+	set -e
+	start_id "$active_id"
+	exit "$rc"
+}
+
+case "${1:-}" in
+up) cmd_up ;;
+down) cmd_down ;;
+export) cmd_export "${2:-}" ;;
+import) cmd_import "${2:-}" "${3:-}" ;;
+*)
+	echo "usage: scripts/compose.sh up|down|export FILE|import FILE [refuse|replace]" >&2
+	exit 1
+	;;
+esac

@@ -5,7 +5,7 @@ COMMIT  ?= $(shell git rev-parse --short=8 HEAD 2>/dev/null || echo unknown)
 LDFLAGS := -X github.com/cmj0121/cardout/internal/version.Version=$(VERSION) \
            -X github.com/cmj0121/cardout/internal/version.Commit=$(COMMIT)
 
-.PHONY: all clean test test-pg run build upgrade help $(SUBDIR)
+.PHONY: all clean test test-pg run build upgrade help up down export import $(SUBDIR)
 
 all: $(SUBDIR) 		# default action
 	@[ -f .git/hooks/pre-commit ] || pre-commit install --install-hooks
@@ -34,6 +34,18 @@ build:				# build the binary/library
 
 upgrade:			# upgrade all the necessary packages
 	pre-commit autoupdate
+
+up:				# build and start CardOut, or switch to the new build
+	bash scripts/compose.sh up
+
+down:				# stop and remove containers, keep data volumes
+	bash scripts/compose.sh down
+
+export:				# write the board to FILE
+	bash scripts/compose.sh export "$(FILE)"
+
+import:				# read FILE; ON_CONFLICT=replace to replace
+	bash scripts/compose.sh import "$(FILE)" "$(ON_CONFLICT)"
 
 help:				# show this message
 	@printf "Usage: make [OPTION]\n"

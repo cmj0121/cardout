@@ -18,6 +18,9 @@ bin/cardout serve --listen 127.0.0.1:9000   # any loopback address; others need 
 bin/cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com   # public mode, see below
 bin/cardout serve --mode service --public-url https://cards.example.com   # service mode, needs CARDOUT_TOKEN
 bin/cardout serve --data-dir /var/lib/cardout   # git caches for non-GitHub repositories (default ./cardout-data)
+bin/cardout export --file board.json   # one JSON file; no tokens or secrets; --file - writes stdout
+bin/cardout import --file board.json   # refuses when a repository hash or URL is already there
+bin/cardout import --file board.json --on-conflict=replace   # replace those repositories; their tokens are dropped
 ```
 
 Open `http://127.0.0.1:8080` to use the [web board](board.md). Cards live in `./cardout.db` unless you choose
@@ -32,6 +35,17 @@ other [storage](modes.md#storage).
 and the web UI tests (`node --test`, Node 22.7 or later), `make test-pg` runs the Go tests against the
 PostgreSQL database in `CARDOUT_TEST_PG_DSN` as well, and `make clean` removes `bin/`.
 A plain `go build` skips the version injection and reports `dev (unknown)`.
+
+`make up` builds and starts CardOut in Docker, or switches to that new build when one is already running, and
+prints the board URL once `/readyz` passes. `make down` stops and removes the containers and keeps the data
+volumes. `make export FILE=board.json` and `make import FILE=board.json` copy the board.
+`ON_CONFLICT=replace` replaces a repository that is already on the server. See [Docker](modes.md#docker).
+
+`cardout serve` takes a leader lock before it opens the database, so two processes never write one file. SQLite
+locks `<dsn>.leader.lock` with `flock`. PostgreSQL holds `pg_advisory_lock` on its own connection. The main
+`--listen` port stays closed until the lock is held. `--standby-listen` answers `/healthz` while the process
+waits. `cardout import` and `cardout migrate down-to` refuse when the server holds the lock. `cardout export`
+does not take it, so it can run while the server is up.
 
 ## Secrets and sign-in
 
