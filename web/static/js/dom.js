@@ -138,6 +138,12 @@ const ICONS = {
     ["circle", { cx: 8, cy: 8, r: 5.75 }],
     ["path", { d: "M5.5 8.2l1.8 1.8 3.3-3.6" }],
   ],
+  // An archive box: the lid, the box and its handle.
+  archive: [
+    ["rect", { x: 2, y: 3, width: 12, height: 3, rx: 0.75 }],
+    ["path", { d: "M3 6v6.5a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6" }],
+    ["path", { d: "M6.5 9h3" }],
+  ],
   merge: [
     ["circle", { cx: 5, cy: 3.5, r: 1.5 }],
     ["circle", { cx: 5, cy: 12.5, r: 1.5 }],

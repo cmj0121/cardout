@@ -62,14 +62,16 @@ Two more statuses sit outside the main flow:
 | Status    | What it means                                 | Who sets it                    | Way out              |
 | --------- | --------------------------------------------- | ------------------------------ | -------------------- |
 | `blocked` | The card cannot move forward without a human. | The holder, or the merge check | A human moves it out |
-| `closed`  | The card ends unmerged: no longer needed.     | A human, or the holder         | None: it is final    |
+| `closed`  | The card ends: no longer needed, or cleared.  | A human, or the holder         | None: it is final    |
 
 `blocked` is the only status that needs a human. Everything else an agent can do: plan, build, verify and close.
 The check in `verifying` is done by the holder. Humans take part through review comments: anyone may comment on a
 card at any time, and the holder, or the next agent to pick the card, reads the comments and moves the card.
 
-`merged` and `closed` are both final. A card that reaches either one stays there, and its activity log keeps the
-full record of how it got there.
+`closed` is final: a card that reaches it stays there. `merged` is final for agents and the merge check: only a
+human on the board can move a merged card on, to `closed`, to clear finished work off the board (see
+[Closing merged cards](#closing-merged-cards)). Either way the activity log keeps the full record of how the card
+got there, its `merge` event included, so a `closed` card no longer always means it ended unmerged.
 
 ## Transitions
 
@@ -87,11 +89,34 @@ full record of how it got there.
 | `verifying`                  | `blocked`    | The card passed, but the last merge check still finds no commit.   |
 | `blocked`                    | any status   | A human resolves it, comments and moves it; never to `merged`.     |
 | any status except `merged`   | `closed`     | A human, or the holder, ends it with a comment saying why.         |
+| `merged`                     | `closed`     | A human on the board closes it, alone or with every merged card.   |
 
 A card that lacks required acceptance criteria is blocked by the first agent to pick it, before any work starts.
 
-A human can close a card at any time, from any status except `merged`, when it is no longer needed. That includes a
-card an agent holds: the pick is cleared, and the former holder stops working the card.
+A human can close a card at any time, from any status, when it is no longer needed. That includes a card an agent
+holds: the pick is cleared, and the former holder stops working the card. Only a human closes a `merged` card.
+
+## Closing merged cards
+
+The Merged column fills up with finished cards. A human clears them off the board in two ways:
+
+| How               | What it does                                                                        |
+| ----------------- | ----------------------------------------------------------------------------------- |
+| One card          | **Close** in its tile menu or detail, with a reason, or a drop on the Closed link.  |
+| Every merged card | The archive button in the Merged column's header, shown while the column has cards. |
+
+The confirm says how many cards it will close; **Cancel** or `Esc` changes nothing. **Close** closes every merged
+card of the repository, epics and stories whose status is `merged` included, whatever the board's type filter
+shows, and the column empties as the change arrives. Over the API the bulk close is
+`POST /api/v1/repos/:hash/merged/close` (see [API](api.md)).
+
+Each closed card keeps its `merge` event and gains a `close` event naming the human. Only a human can do either:
+
+- No MCP tool closes a merged card or runs the bulk close, and `card_close` on a merged card answers `forbidden`.
+- The server refuses both from an agent, an MCP caller or the merge check, whatever route they take.
+
+This limit covers only closing merged cards. Agents still merge their own pull requests when the repository's
+`autoMerge` is on, and the merge check still marks those cards `merged`, exactly as before.
 
 Every transition is written to the card's activity log, with who made it and why.
 

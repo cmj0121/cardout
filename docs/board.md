@@ -38,6 +38,10 @@ repository first.
   [marked](https://github.com/markedjs/marked) (MIT), vendored in `web/static/vendor/marked/`.
 - **Queue** and **Unqueue**, in a tile's `⋯` menu and in the card detail, move a task or bug between `initial` and
   `queued`, or every such card under an epic or story; the detail says how many cards each would move.
+- The Merged column's header has an archive button, "Close all merged cards", while the column has a card. It asks
+  first, saying how many cards it will close, then closes every merged card of the repository; their merge records
+  stay in each card's activity log. A single merged card closes from its `⋯` menu like any other (see
+  [Lifecycle](lifecycle.md#closing-merged-cards)).
 - `blocked` and `closed` are separate views with counters. The blocked view is a work queue for humans: each card
   shows why it is blocked, with **Unblock…** to move it back.
 - On a narrow screen the board shows one column at a time, with a status picker.

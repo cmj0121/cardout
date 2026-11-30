@@ -8,7 +8,8 @@ initial ──> queued ──> planning ──> processing ──> verifying ─
 
 `queued` is the approval to work a card: a human or any agent queues it, and agents pick only from there. Off the
 main flow: `blocked` (needs a human; an agent can enter it but never leave it) and `closed` (final, ends the
-card unmerged). `merged` is final too, and comes only from git: the server's merge check reads the default branch
+card). `merged` is final for agents (only a human on the board may close a merged card; `card_close` on one
+answers `forbidden`), and comes only from git: the server's merge check reads the default branch
 and marks a passed card `merged` once a commit with its key lands after the card moved to `verifying`. No tool sets
 it.
 

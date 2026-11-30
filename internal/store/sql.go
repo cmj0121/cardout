@@ -1310,7 +1310,7 @@ func (s *SQL) CloseCard(ctx context.Context, key, text string, by Actor) (Card, 
 		if err != nil {
 			return err
 		}
-		if c.Status == "merged" || c.Status == "closed" {
+		if c.Status == "closed" || (c.Status == "merged" && by.Kind != "human") {
 			return fail(Forbidden, "cannot close a %s card", c.Status)
 		}
 		reason, err := requireText(text, "reason", MaxEventText)
@@ -1323,6 +1323,41 @@ func (s *SQL) CloseCard(ctx context.Context, key, text string, by Actor) (Card, 
 		return nil
 	})
 	return card, err
+}
+
+func (s *SQL) CloseMerged(ctx context.Context, repo, text string, by Actor) ([]Card, error) {
+	if by.Kind != "human" {
+		return nil, fail(Forbidden, "only a human can close merged cards")
+	}
+	reason, err := requireText(text, "reason", MaxEventText)
+	if err != nil {
+		return nil, err
+	}
+	out := []Card{}
+	err = s.write(ctx, repo, func(tx *sql.Tx) error {
+		if err := s.mustRepo(ctx, tx, repo); err != nil {
+			return err
+		}
+		cards, err := s.ranked(ctx, tx, repo)
+		if err != nil {
+			return err
+		}
+		for _, c := range cards {
+			if c.Status != "merged" {
+				continue
+			}
+			closed, err := s.setStatus(ctx, tx, c, "closed", "close", reason, by, dropPick)
+			if err != nil {
+				return err
+			}
+			out = append(out, closed)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (s *SQL) Unblock(ctx context.Context, key, to, text string, by Actor) (Card, error) {

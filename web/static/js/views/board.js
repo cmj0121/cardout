@@ -16,6 +16,7 @@ import {
   canClose,
   canQueue,
   canUnqueue,
+  mergedCount,
   nests,
   unblockTargets,
 } from "../rules.js";
@@ -562,6 +563,96 @@ function emptyState(status, onClear) {
   );
 }
 
+export const CLOSE_MERGED_LABEL = "Close all merged cards";
+
+const cardCount = (n) => `${n} ${n === 1 ? "card" : "cards"}`;
+
+// The confirm dialog's question and its confirm button, for `count` cards.
+export function closeMergedCopy(count) {
+  return {
+    title: `Close ${count === 1 ? "the merged card" : `all ${count} merged cards`}?`,
+    text: `This closes ${count === 1 ? "the merged card" : `the ${count} merged cards`} in this repository. Each keeps its merge record in its activity log.`,
+    confirm: `Close ${cardCount(count)}`,
+    done: count === 1 ? "Card closed" : `${count} cards closed`,
+  };
+}
+
+// The Merged header's icon button; none when the column shows no card.
+export function closeMergedButton(shown, onOpen) {
+  if (shown === 0) return null;
+  return h(
+    "button",
+    {
+      type: "button",
+      class: "icon-button pile-action close-merged",
+      "aria-label": CLOSE_MERGED_LABEL,
+      title: CLOSE_MERGED_LABEL,
+      onClick: onOpen,
+    },
+    icon("archive"),
+  );
+}
+
+// Fills `dialog` with the confirm for closing every merged card of `repo`
+// (`count` of them) and opens it. Cancel and Escape close it untouched;
+// Confirm closes the cards, and the board empties the column on the change.
+export function confirmCloseMerged(dialog, { api, toast }, { repo, count }) {
+  const copy = closeMergedCopy(count);
+  const error = h("p", { class: "form-error", role: "alert" });
+  const close = () => dialog.close();
+  const confirm = h(
+    "button",
+    {
+      type: "submit",
+      class: "button button-primary",
+    },
+    copy.confirm,
+  );
+  const form = h(
+    "form",
+    {
+      class: "close-merged-form",
+      onSubmit: async (e) => {
+        e.preventDefault();
+        confirm.disabled = true;
+        error.textContent = "";
+        try {
+          const closed = await api.closeMerged(repo);
+          close();
+          toast(closeMergedCopy(closed.length).done);
+        } catch (err) {
+          confirm.disabled = false;
+          error.textContent = sentence(err.message);
+        }
+      },
+    },
+    h("h2", { class: "dialog-title", id: "close-merged-title" }, copy.title),
+    h("p", { class: "close-merged-text" }, copy.text),
+    error,
+    h(
+      "div",
+      { class: "dialog-actions" },
+      h(
+        "button",
+        { type: "button", class: "button", onClick: close },
+        "Cancel",
+      ),
+      confirm,
+    ),
+  );
+  clear(dialog);
+  dialog.setAttribute("aria-labelledby", "close-merged-title");
+  dialog.addEventListener(
+    "close",
+    () => dialog.removeAttribute("aria-labelledby"),
+    { once: true },
+  );
+  dialog.append(form);
+  dialog.showModal();
+  confirm.focus();
+  return form;
+}
+
 function columnPicker(cards, onPick) {
   return h(
     "fieldset",
@@ -585,7 +676,11 @@ function columnPicker(cards, onPick) {
   );
 }
 
-function pile(status, cards, { onAdd, onClear, onRun, below, single }) {
+function pile(
+  status,
+  cards,
+  { onAdd, onClear, onRun, onCloseMerged, below, single },
+) {
   const id = `pile-${status}`;
   const stackId = `stack-${status}`;
   const collapsible = foldable(status, single);
@@ -645,6 +740,7 @@ function pile(status, cards, { onAdd, onClear, onRun, below, single }) {
             count,
           )
         : [h("span", { id }, LABELS[status]), count],
+      onCloseMerged && closeMergedButton(cards.length, onCloseMerged),
     ),
     hint,
     body,
@@ -906,6 +1002,12 @@ export function render(root, ctx) {
         { repo: f.repo },
       );
     const clearFilter = () => go(boardHash({ repo: f.repo }));
+    const closeMerged = () =>
+      confirmCloseMerged(
+        document.getElementById("dialog"),
+        { api, toast },
+        { repo: f.repo, count: mergedCount(all) },
+      );
     const single = narrow.matches;
     const below = nestedUnder(all);
     const board = h(
@@ -919,6 +1021,7 @@ export function render(root, ctx) {
             onAdd: s === "initial" ? create : null,
             onClear: f.type.length ? clearFilter : null,
             onRun,
+            onCloseMerged: s === "merged" ? closeMerged : null,
             below,
             single,
           },

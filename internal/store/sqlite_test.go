@@ -566,15 +566,87 @@ func TestCloseCard(t *testing.T) {
 		t.Fatalf("event = %+v", e)
 	}
 
-	setStatus(t, s, ka(7), "merged")
-	_, err = s.CloseCard(ctx, ka(7), "no", human)
-	wantCode(t, err, Forbidden)
 	_, err = s.CloseCard(ctx, ka(3), "no", human)
 	wantCode(t, err, Forbidden)
 	_, err = s.CloseCard(ctx, ka(4), " ", human)
 	wantCode(t, err, Invalid)
 	_, err = s.CloseCard(ctx, ka(99), "x", human)
 	wantCode(t, err, NotFound)
+}
+
+func TestCloseMergedCardHumanOnly(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	setStatus(t, s, ka(7), "merged")
+	for _, by := range []Actor{agentA, System} {
+		_, err := s.CloseCard(ctx, ka(7), "tidy", by)
+		wantCode(t, err, Forbidden)
+	}
+	card, err := s.CloseCard(ctx, ka(7), "tidy", human)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := last(card); card.Status != "closed" || e.Kind != "close" || e.From != "merged" || e.Actor != human {
+		t.Fatalf("card = %+v", card)
+	}
+	_, err = s.CloseCard(ctx, ka(7), "again", human)
+	wantCode(t, err, Forbidden)
+}
+
+func TestCloseMerged(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	passed(t, s, ka(3))
+	res, err := s.MergeCheck(ctx, repoA, MergeScan{Landed: []Landing{{Key: ka(3)}}, Checked: []string{ka(3)}}, System)
+	if err != nil || !slices.Equal(res.Merged, []string{ka(3)}) {
+		t.Fatalf("agent-merged PR not marked merged: %+v, %v", res, err)
+	}
+	setStatus(t, s, ka(4), "merged")
+	setStatus(t, s, ka(5), "closed")
+	setStatus(t, s, ka(7), "verifying")
+	setStatus(t, s, ka(8), "merged")
+	setStatus(t, s, kb(1), "merged")
+
+	for _, by := range []Actor{agentA, System} {
+		_, err := s.CloseMerged(ctx, repoA, "tidy", by)
+		wantCode(t, err, Forbidden)
+	}
+	if c, _ := s.GetCard(ctx, ka(3)); c.Status != "merged" {
+		t.Fatalf("refused bulk close changed %s: %s", ka(3), c.Status)
+	}
+	_, err = s.CloseMerged(ctx, repoA, " ", human)
+	wantCode(t, err, Invalid)
+	_, err = s.CloseMerged(ctx, "00000000", "tidy", human)
+	wantCode(t, err, Invalid)
+
+	closed, err := s.CloseMerged(ctx, repoA, "  tidy up ", human)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Story 2 derives merged from 3, 4 (merged) and 5 (closed).
+	if !slices.Equal(keys(closed), []string{ka(2), ka(3), ka(4), ka(8)}) {
+		t.Fatalf("closed = %v", keys(closed))
+	}
+	for _, k := range keys(closed) {
+		c, _ := s.GetCard(ctx, k)
+		e := last(c)
+		if c.Status != "closed" || e.Kind != "close" || e.From != "merged" || e.To != "closed" || e.Text != "tidy up" || e.Actor != human {
+			t.Fatalf("%s = %s, last %+v", k, c.Status, e)
+		}
+	}
+	c3, _ := s.GetCard(ctx, ka(3))
+	if !slices.ContainsFunc(c3.Activity, func(e Event) bool { return e.Kind == "merge" && e.To == "merged" }) {
+		t.Fatalf("merge event lost: %+v", c3.Activity)
+	}
+	if c, _ := s.GetCard(ctx, ka(7)); c.Status != "verifying" {
+		t.Fatalf("%s = %s", ka(7), c.Status)
+	}
+	if c, _ := s.GetCard(ctx, kb(1)); c.Status != "merged" {
+		t.Fatalf("other repo's card = %s", c.Status)
+	}
+	if again, err := s.CloseMerged(ctx, repoA, "tidy", human); err != nil || again == nil || len(again) != 0 {
+		t.Fatalf("second bulk close = %v, %v", again, err)
+	}
 }
 
 func TestUnblock(t *testing.T) {

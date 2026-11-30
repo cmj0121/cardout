@@ -93,6 +93,8 @@ test("each method hits its endpoint with the documented body", async () => {
   await api.comment(K, "hi", actor);
   await api.close(K, "done", actor);
   await api.unblock(K, "planning", "fixed", actor);
+  await api.closeMerged("AB12CD34");
+  await api.closeMerged("AB12CD34", "tidy");
   await api.queueCard(K, actor);
   await api.unqueueCard(K, actor);
   assert.deepEqual(
@@ -129,6 +131,8 @@ test("each method hits its endpoint with the documented body", async () => {
       ["POST", `/api/v1/cards/${K}/comments`, { text: "hi" }],
       ["POST", `/api/v1/cards/${K}/close`, { text: "done" }],
       ["POST", `/api/v1/cards/${K}/unblock`, { to: "planning", text: "fixed" }],
+      ["POST", "/api/v1/repos/AB12CD34/merged/close", {}],
+      ["POST", "/api/v1/repos/AB12CD34/merged/close", { text: "tidy" }],
       ["POST", `/api/v1/cards/${K}/queue`, {}],
       ["POST", `/api/v1/cards/${K}/unqueue`, {}],
     ],
@@ -382,7 +386,7 @@ test("the shared fake rejects with the server's ApiError codes", async () => {
         repo: "AB12CD34",
         id: 2,
         type: "task",
-        status: "merged",
+        status: "closed",
       },
     ],
   });
@@ -486,6 +490,72 @@ test("the shared fake derives epic/story status in every read", async () => {
   await fake.close(`CO-${R}-3`, "dropped");
   await fake.close(`CO-${R}-4`, "dropped");
   assert.equal((await fake.getCard(`CO-${R}-1`)).status, "closed");
+});
+
+test("the shared fake closes merged cards like the server", async () => {
+  const R = "AB12CD34";
+  const k = (id) => `CO-${R}-${id}`;
+  const fake = createFakeApi({
+    repos: [{ hash: R, name: "a" }],
+    cards: [
+      { key: k(1), repo: R, id: 1, type: "story", subject: "S1" },
+      {
+        key: k(2),
+        repo: R,
+        id: 2,
+        type: "task",
+        subject: "S2",
+        parent: k(1),
+        status: "merged",
+      },
+      {
+        key: k(3),
+        repo: R,
+        id: 3,
+        type: "bug",
+        subject: "S3",
+        status: "verifying",
+      },
+      {
+        key: k(4),
+        repo: R,
+        id: 4,
+        type: "task",
+        subject: "S4",
+        status: "merged",
+      },
+    ],
+  });
+  const closed = await fake.closeMerged(R);
+  assert.deepEqual(
+    closed.map((c) => [c.key, c.status]),
+    [
+      [k(1), "closed"],
+      [k(2), "closed"],
+      [k(4), "closed"],
+    ],
+  );
+  assert.deepEqual(
+    closed.map((c) => c.activity.at(-1).from),
+    ["merged", "merged", "merged"],
+  );
+  assert.equal((await fake.getCard(k(3))).status, "verifying");
+  assert.deepEqual(await fake.closeMerged(R), []);
+  await assert.rejects(fake.closeMerged("00000000"), { code: "invalid" });
+  const single = createFakeApi({
+    repos: [{ hash: R, name: "a" }],
+    cards: [
+      {
+        key: k(1),
+        repo: R,
+        id: 1,
+        type: "task",
+        subject: "S",
+        status: "merged",
+      },
+    ],
+  });
+  assert.equal((await single.close(k(1), "done")).status, "closed");
 });
 
 test("the shared fake queues and unqueues like the server", async () => {

@@ -10,6 +10,10 @@ import {
   carry,
   cardFace,
   cardMenu,
+  closeMergedButton,
+  closeMergedCopy,
+  confirmCloseMerged,
+  CLOSE_MERGED_LABEL,
   dropAction,
   glideFrom,
   heldRedraw,
@@ -113,7 +117,11 @@ test("cardMenu opens the card, with an action for each form", () => {
 });
 
 test("cardMenu offers Close only when allowed and Unblock only when blocked", () => {
-  assert.deepEqual(labels(cardMenu(card("merged"))), ["Open", "Comment"]);
+  assert.deepEqual(labels(cardMenu(card("merged"))), [
+    "Open",
+    "Comment",
+    "Close",
+  ]);
   assert.deepEqual(labels(cardMenu(card("closed"))), ["Open", "Comment"]);
   const blocked = cardMenu(card("blocked"));
   assert.deepEqual(labels(blocked), ["Open", "Comment", "Close", "Unblock…"]);
@@ -505,10 +513,10 @@ test("dropAction: Closed opens close for any card that may close", () => {
     "planning",
     "processing",
     "verifying",
+    "merged",
     "blocked",
   ])
     assert.equal(dropAction(tile("task", from), "closed"), "close", from);
-  assert.equal(dropAction(tile("task", "merged"), "closed"), null);
   assert.equal(dropAction(tile("task", "closed"), "closed"), null);
   assert.equal(dropAction(undefined, "closed"), null);
 });
@@ -875,4 +883,220 @@ test("notifyToggle is disabled when the browser denied notifications", () => {
   const button = notifyToggle(notifyWindow("denied"));
   assert.equal(button.disabled, true);
   assert.match(button.title, /blocked/);
+});
+
+// A DOM node with what the close-merged button and dialog touch.
+class DialogNode {
+  constructor(tag, ns) {
+    Object.assign(this, {
+      tag,
+      ns,
+      attrs: {},
+      children: [],
+      listeners: {},
+      dataset: {},
+      className: "",
+      open: false,
+      disabled: false,
+      focused: false,
+      ownText: "",
+    });
+  }
+  setAttribute(k, v) {
+    this.attrs[k] = v;
+  }
+  removeAttribute(k) {
+    delete this.attrs[k];
+  }
+  addEventListener(type, fn) {
+    (this.listeners[type] ??= []).push(fn);
+  }
+  fire(type, e = {}) {
+    for (const fn of this.listeners[type] ?? []) fn(e);
+  }
+  append(...nodes) {
+    this.children.push(...nodes);
+  }
+  replaceChildren(...nodes) {
+    this.children = nodes;
+  }
+  focus() {
+    this.focused = true;
+  }
+  showModal() {
+    this.open = true;
+  }
+  close() {
+    if (!this.open) return;
+    this.open = false;
+    this.fire("close");
+  }
+  set textContent(text) {
+    this.ownText = text;
+    this.children = [];
+  }
+  get textContent() {
+    return (
+      this.ownText +
+      this.children.map((c) => c.textContent ?? c.text ?? "").join("")
+    );
+  }
+}
+
+function dialogDocument() {
+  globalThis.document = {
+    createElement: (tag) => new DialogNode(tag),
+    createElementNS: (ns, tag) => new DialogNode(tag, ns),
+    createTextNode: (text) => ({ text }),
+  };
+}
+
+const byTag = (node, tag) => findAll(node, (n) => n.tag === tag);
+const buttonNamed = (node, text) =>
+  byTag(node, "button").find((b) => b.textContent === text);
+
+function mergedFake() {
+  const R = "3F9A1B2C";
+  const k = (id) => `CO-${R}-${id}`;
+  const api = createFakeApi({
+    repos: [{ hash: R, name: "cmj/cardout" }],
+    cards: [
+      {
+        key: k(1),
+        repo: R,
+        id: 1,
+        type: "task",
+        subject: "a",
+        status: "merged",
+      },
+      {
+        key: k(2),
+        repo: R,
+        id: 2,
+        type: "bug",
+        subject: "b",
+        status: "merged",
+      },
+      {
+        key: k(3),
+        repo: R,
+        id: 3,
+        type: "task",
+        subject: "c",
+        status: "queued",
+      },
+    ],
+  });
+  return { R, k, api };
+}
+
+test("closeMergedButton shows only when the column has a card, named and with a tooltip", () => {
+  dialogDocument();
+  assert.equal(
+    closeMergedButton(0, () => {}),
+    null,
+  );
+  let opened = 0;
+  const button = closeMergedButton(2, () => opened++);
+  assert.equal(button.tag, "button");
+  assert.equal(button.attrs.type, "button");
+  assert.equal(button.attrs["aria-label"], CLOSE_MERGED_LABEL);
+  assert.equal(button.attrs.title, CLOSE_MERGED_LABEL);
+  assert.equal(CLOSE_MERGED_LABEL, "Close all merged cards");
+  assert.match(button.className, /icon-button/);
+  assert.equal(button.children[0].attrs.class, "icon icon-archive");
+  button.fire("click");
+  assert.equal(opened, 1);
+});
+
+test("closeMergedCopy states how many cards will be closed", () => {
+  assert.deepEqual(closeMergedCopy(1), {
+    title: "Close the merged card?",
+    text: "This closes the merged card in this repository. Each keeps its merge record in its activity log.",
+    confirm: "Close 1 card",
+    done: "Card closed",
+  });
+  const many = closeMergedCopy(3);
+  assert.equal(many.title, "Close all 3 merged cards?");
+  assert.equal(many.confirm, "Close 3 cards");
+  assert.equal(many.done, "3 cards closed");
+});
+
+test("confirmCloseMerged: Cancel and Escape change nothing", async () => {
+  dialogDocument();
+  const { R, k, api } = mergedFake();
+  const dialog = new DialogNode("dialog");
+  const toasts = [];
+  const ctx = { api, toast: (...a) => toasts.push(a) };
+
+  const form = confirmCloseMerged(dialog, ctx, { repo: R, count: 2 });
+  assert.equal(dialog.open, true);
+  assert.equal(dialog.attrs["aria-labelledby"], "close-merged-title");
+  assert.match(form.textContent, /Close all 2 merged cards\?/);
+  assert.match(
+    form.textContent,
+    /This closes the 2 merged cards in this repository/,
+  );
+  assert.equal(buttonNamed(form, "Close 2 cards").focused, true);
+  buttonNamed(form, "Cancel").fire("click");
+  assert.equal(dialog.open, false);
+  assert.equal(dialog.attrs["aria-labelledby"], undefined);
+
+  // Escape: the browser closes the modal dialog without a submit.
+  confirmCloseMerged(dialog, ctx, { repo: R, count: 2 });
+  dialog.close();
+  assert.equal(dialog.open, false);
+  assert.deepEqual(
+    api.calls.map((c) => c.method),
+    [],
+  );
+  assert.equal((await api.getCard(k(1))).status, "merged");
+  assert.deepEqual(toasts, []);
+});
+
+test("confirmCloseMerged: Confirm closes every merged card and notifies the board", async () => {
+  dialogDocument();
+  const { R, k, api } = mergedFake();
+  const dialog = new DialogNode("dialog");
+  const toasts = [];
+  let changes = 0;
+  api.subscribe(() => changes++);
+  const form = confirmCloseMerged(
+    dialog,
+    { api, toast: (...a) => toasts.push(a) },
+    { repo: R, count: 2 },
+  );
+  await form.listeners.submit[0]({ preventDefault() {} });
+  assert.deepEqual(
+    api.calls.map((c) => [c.method, c.args[0]]),
+    [["closeMerged", R]],
+  );
+  assert.equal(dialog.open, false);
+  assert.deepEqual(toasts, [["2 cards closed"]]);
+  assert.equal(changes, 1, "the board redraws on the change");
+  const merged = await api.listCards({ repo: R, status: "merged" });
+  assert.deepEqual(merged, []);
+  const closed = await api.getCard(k(2));
+  assert.equal(closed.status, "closed");
+  assert.equal(closed.activity.at(-1).from, "merged");
+  assert.equal((await api.getCard(k(3))).status, "queued");
+});
+
+test("confirmCloseMerged keeps the dialog open with the reason when the close fails", async () => {
+  dialogDocument();
+  const dialog = new DialogNode("dialog");
+  const api = {
+    closeMerged: async () => {
+      throw new Error("only a human can close merged cards");
+    },
+  };
+  const form = confirmCloseMerged(
+    dialog,
+    { api, toast: () => assert.fail("no toast") },
+    { repo: "3F9A1B2C", count: 1 },
+  );
+  await form.listeners.submit[0]({ preventDefault() {} });
+  assert.equal(dialog.open, true);
+  assert.match(form.textContent, /Only a human can close merged cards/);
+  assert.equal(buttonNamed(form, "Close 1 card").disabled, false);
 });

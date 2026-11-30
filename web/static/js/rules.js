@@ -1,8 +1,11 @@
 // Human action rules (docs/lifecycle.md), shared by the board and the card detail.
 import { STATUSES } from "./model.js";
 
-export const canClose = (card) =>
-  card.status !== "merged" && card.status !== "closed";
+// A merged card too: only a human closes it, and the board is a human's.
+export const canClose = (card) => card.status !== "closed";
+
+export const mergedCount = (cards) =>
+  cards.filter((c) => c.status === "merged").length;
 
 export const unblockTargets = (card) =>
   card.status === "blocked"

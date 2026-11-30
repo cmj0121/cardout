@@ -387,6 +387,43 @@ func TestCommentCloseUnblockAPI(t *testing.T) {
 	e.fail(t, "POST", "/api/v1/cards/CO-"+repoA+"-99/unblock", `{"to":"planning","text":"x"}`, "not_found")
 }
 
+func TestCloseMergedAPI(t *testing.T) {
+	e := newAPI(t)
+	e.seed(t)
+	path := "/api/v1/repos/" + repoA + "/merged/close"
+
+	if got := ok[[]store.Card](t, e, "POST", path, `{}`, 200); len(got) != 0 {
+		t.Fatalf("nothing merged = %+v", got)
+	}
+	e.setStatus(t, ka(2), "merged")
+	e.setStatus(t, ka(3), "merged")
+	e.setStatus(t, "CO-"+repoB+"-1", "merged")
+	got := ok[[]store.Card](t, e, "POST", path, `{}`, 200)
+	// Bug 3 was filed at the top; epic 1 derives merged from task 2.
+	if keys(got) != ka(3)+","+ka(1)+","+ka(2) {
+		t.Fatalf("closed = %s", keys(got))
+	}
+	for _, c := range got {
+		if last := c.Activity[len(c.Activity)-1]; c.Status != "closed" || last.Kind != "close" || last.From != "merged" ||
+			last.Text != closeMergedText || last.Actor != localActor {
+			t.Errorf("%s = %s, last %+v", c.Key, c.Status, last)
+		}
+	}
+	if c := ok[store.Card](t, e, "GET", "/api/v1/cards/CO-"+repoB+"-1", "", 200); c.Status != "merged" {
+		t.Errorf("other repo's card = %s", c.Status)
+	}
+
+	got = ok[[]store.Card](t, e, "POST", "/api/v1/repos/"+repoB+"/merged/close", `{"text":"tidy"}`, 200)
+	if keys(got) != "CO-"+repoB+"-1" || got[0].Activity[len(got[0].Activity)-1].Text != "tidy" {
+		t.Fatalf("closed with text = %+v", got)
+	}
+	e.fail(t, "POST", path, `{"to":"x"}`, "invalid")
+	e.fail(t, "POST", "/api/v1/repos/00000000/merged/close", `{}`, "invalid")
+
+	e.setStatus(t, ka(2), "merged")
+	ok[store.Card](t, e, "POST", "/api/v1/cards/"+ka(2)+"/close", `{"text":"done"}`, 200)
+}
+
 func TestQueueUnqueueAPI(t *testing.T) {
 	e := newAPI(t)
 	e.seed(t)

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  mergedCount,
   activePick,
   canClose,
   canQueue,
@@ -11,17 +12,17 @@ import {
   unblockTargets,
 } from "./rules.js";
 
-test("canClose allows any card that is not merged or closed", () => {
+test("canClose allows any card that is not closed, merged included", () => {
   for (const status of [
     "initial",
     "queued",
     "planning",
     "processing",
     "verifying",
+    "merged",
     "blocked",
   ])
     assert.equal(canClose({ status }), true, status);
-  assert.equal(canClose({ status: "merged" }), false);
   assert.equal(canClose({ status: "closed" }), false);
 });
 
@@ -100,4 +101,17 @@ test("toQueue and toUnqueue list the cards the action would move", () => {
   assert.deepEqual(toUnqueue(leaf("story", "queued"), below, now), [c]);
   assert.deepEqual(toQueue(a, below, now), [a]);
   assert.deepEqual(toUnqueue(a, below, now), []);
+});
+
+test("mergedCount counts the merged cards, derived epics and stories included", () => {
+  assert.equal(mergedCount([]), 0);
+  assert.equal(
+    mergedCount([
+      { status: "merged" },
+      { status: "merged", derived: true },
+      { status: "closed" },
+      { status: "verifying" },
+    ]),
+    2,
+  );
 });

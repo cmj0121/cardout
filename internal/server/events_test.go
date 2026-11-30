@@ -212,6 +212,9 @@ func (f fakeStore) Comment(context.Context, string, string, store.Actor) (store.
 func (f fakeStore) CloseCard(context.Context, string, string, store.Actor) (store.Card, error) {
 	return f.card()
 }
+func (f fakeStore) CloseMerged(context.Context, string, string, store.Actor) ([]store.Card, error) {
+	return f.moved()
+}
 func (f fakeStore) Unblock(context.Context, string, string, string, store.Actor) (store.Card, error) {
 	return f.card()
 }

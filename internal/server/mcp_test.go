@@ -834,3 +834,41 @@ func TestMCPSSEOutlivesReadTimeout(t *testing.T) {
 		t.Fatal("SSE stream still open after shutdown")
 	}
 }
+
+// An agent's own merged pull request still marks its card merged, and no MCP caller can close it after.
+func TestMCPMergedCardStaysForHumans(t *testing.T) {
+	st := openStore(t)
+	sess := mcpSession(t, mcpServerOn(t, st, WithReader(newFakeReader())).URL)
+	ctx := context.Background()
+	k := func(kv ...any) map[string]any {
+		m := map[string]any{"agent": "claude", "key": ka(1)}
+		for i := 0; i < len(kv); i += 2 {
+			m[kv[i].(string)] = kv[i+1]
+		}
+		return m
+	}
+	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "claude", "name": "cardout", "url": "https://example.invalid/cmj/cardout"})
+	call[store.Card](t, sess, "card_file", map[string]any{"agent": "claude", "repo": repoA, "type": "task", "subject": "t", "ac": []string{"a"}})
+	if _, err := st.QueueCard(ctx, ka(1), "", localActor); err != nil {
+		t.Fatal(err)
+	}
+	call[store.Card](t, sess, "card_pick", k())
+	for _, to := range []string{"planning", "processing", "verifying"} {
+		call[store.Card](t, sess, "card_status", k("to", to, "text", to))
+	}
+	c := call[store.Card](t, sess, "card_pass", k("text", "green"))
+
+	res, err := st.MergeCheck(ctx, repoA, store.MergeScan{Landed: []store.Landing{{Key: ka(1), Base: c.VerifyBase}}, Checked: []string{ka(1)}}, store.System)
+	if err != nil || !slices.Equal(res.Merged, []string{ka(1)}) {
+		t.Fatalf("merge check = %+v, %v", res, err)
+	}
+	callFail(t, sess, "card_close", k("text", "tidy"), "forbidden")
+	callFail(t, sess, "card_pick", k(), "forbidden")
+	if got := call[store.Card](t, sess, "card_get", map[string]any{"key": ka(1)}); got.Status != "merged" {
+		t.Fatalf("status = %s", got.Status)
+	}
+	_, err = st.CloseMerged(ctx, repoA, "tidy", store.Actor{Kind: "agent", Name: "claude"})
+	if store.CodeOf(err) != store.Forbidden {
+		t.Fatalf("agent bulk close err = %v", err)
+	}
+}

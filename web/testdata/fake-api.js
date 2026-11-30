@@ -584,10 +584,28 @@ export function createFakeApi({
     close(key, text) {
       const card = mustFind(key);
       const { status } = effective(card);
-      if (status === "merged" || status === "closed")
-        forbidden(`cannot close a ${status} card`);
+      if (status === "closed") forbidden(`cannot close a ${status} card`);
       setStatus(card, "closed", "close", requireText(text, "text"));
       return present(card);
+    },
+
+    // The server's CloseMerged: every merged card of the repo, in rank order.
+    closeMerged(repo, text) {
+      if (!data.repos.some((r) => r.hash === repo))
+        fail("invalid", `unknown repository ${repo}`);
+      const reason = requireText(
+        text || "Closed with every merged card from the board",
+        "text",
+      );
+      const merged = ranked(repo).filter(
+        (c) => effective(c).status === "merged",
+      );
+      for (const c of merged) {
+        c.status = "closed";
+        c.pick = null;
+        log(c, "close", reason, { from: "merged", to: "closed" });
+      }
+      return merged.map(present);
     },
 
     unblock(key, to, text) {
