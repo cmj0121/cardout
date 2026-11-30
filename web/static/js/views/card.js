@@ -620,7 +620,7 @@ function notFound(key, close) {
       "p",
       {},
       iconAction("button", {
-        name: "columns",
+        name: "board",
         label: "Back to the board",
         onClick: close,
       }),

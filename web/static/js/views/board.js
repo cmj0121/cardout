@@ -535,7 +535,7 @@ export function cardFace(card, opts = {}) {
 }
 
 // The off-board lists' icons, the same as their navbar views'.
-const SIDE_ICONS = { blocked: "lock", closed: "archive" };
+const SIDE_ICONS = { blocked: "blocked", closed: "closed" };
 
 export function sideLinks(counts, f, current = null) {
   return h(

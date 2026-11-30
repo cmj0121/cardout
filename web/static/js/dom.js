@@ -155,10 +155,44 @@ const ICONS = {
     ["rect", { x: 2.75, y: 1.75, width: 10.5, height: 12.5, rx: 1.4 }],
     ["path", { d: "M8 5.25v5.5M5.25 8h5.5" }],
   ],
-  // A header and three columns of different heights: the board, not three dots.
-  columns: [
-    ["path", { d: "M1.75 2.75h12.5" }],
-    ["path", { d: "M4 5.25v7.5M8 5.25v5M12 5.25v6.25" }],
+  // A kanban board: a frame split into three columns, cards stacked in each.
+  board: [
+    ["rect", { x: 1.25, y: 2.25, width: 13.5, height: 11.5, rx: 1.5 }],
+    ["path", { d: "M5.75 2.25v11.5M10.25 2.25v11.5" }],
+    ...[
+      [2.5, 4],
+      [2.5, 6.75],
+      [7, 4],
+      [11.5, 4],
+      [11.5, 6.75],
+    ].map(([x, y]) => [
+      "rect",
+      {
+        x,
+        y,
+        width: 2,
+        height: 1.75,
+        rx: 0.5,
+        fill: "currentColor",
+        stroke: "none",
+      },
+    ]),
+  ],
+  // A no-entry sign: stuck until someone clears the way.
+  blocked: [
+    ["circle", { cx: 8, cy: 8, r: 6.25 }],
+    ["path", { d: "M4.75 8h6.5" }],
+  ],
+  // A finish flag on its pole: the card's run is over.
+  closed: [
+    ["path", { d: "M3.25 14.25V1.75" }],
+    [
+      "path",
+      {
+        d: "M3.25 2.5h9.5l-2.25 3.25 2.25 3.25h-9.5",
+        "stroke-linejoin": "round",
+      },
+    ],
   ],
   // A speech balloon with its tail at the lower left.
   comment: [
@@ -322,16 +356,15 @@ const SOLID = {
   archive: { fill: [0, 1], cut: [2] },
   merge: { fill: [0, 1, 2] },
   add: { fill: [0], cut: [1] },
-  // Bare lines have no face to fill: the solid columns are filled bars of
-  // the same heights under the same header.
-  columns: {
-    fill: [
-      ["rect", { x: 3.5, y: 5.25, width: 1, height: 7.5, rx: 0.5 }],
-      ["rect", { x: 7.5, y: 5.25, width: 1, height: 5, rx: 0.5 }],
-      ["rect", { x: 11.5, y: 5.25, width: 1, height: 6.25, rx: 0.5 }],
-    ],
+  // The frame filled, its column rules and cards cut out.
+  board: { fill: [0], cut: [1, 2, 3, 4, 5, 6] },
+  // The bar cut wider, as on a road sign.
+  blocked: {
+    fill: [0],
+    cut: [["path", { d: "M4.75 8h6.5", "stroke-width": 2.5 }]],
     skip: [1],
   },
+  closed: { fill: [1] },
   comment: { fill: [0] },
   edit: {
     fill: [0],

@@ -19,9 +19,9 @@ import { needsAttention } from "./repo-form.js";
 
 // The views the navbar links to, in its order: [view, icon, label].
 export const NAV_VIEWS = [
-  ["board", "columns", "Board"],
-  ["blocked", "lock", "Blocked"],
-  ["closed", "archive", "Closed"],
+  ["board", "board", "Board"],
+  ["blocked", "blocked", "Blocked"],
+  ["closed", "closed", "Closed"],
   ["settings", "gear", "Repo setup"],
 ];
 
