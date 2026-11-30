@@ -208,6 +208,20 @@ card 就變成 `merged`。
 Merge 檢查所做的變更會以系統 actor `merge-check` 寫入活動紀錄。
 始終沒有進入預設分支的 card 會交給人類，方式與驗證一再失敗的 card 相同。
 
+### 疊著的 card
+
+card 的 branch 建在同一儲存庫另一張 task 或 bug 尚未進入預設分支的 branch 上時，可以疊在那張 card 上。持有者以
+`card_link` 的 `stacked_on` 記錄 base，card 以 `stackedOn` 顯示它；看板的 card 檢視會連到 base。
+
+- **Merge 檢查等待 base。** base 還不是 `merged` 時，疊著的 card 不檢查、不計次，下一次檢查的時間也不前進，
+  不論 base 多久才進入預設分支。看板會標示 merge 檢查已暫停。
+- **次數從頭計算。** base 變成 `merged` 時，疊在它上面且已通過的 card 會重新擁有完整的檢查次數，並立即開始檢查。
+- **base 被關閉會 block。** base 沒有 merge 就被關閉時，疊在它上面、尚未結束的 card 會移到 `blocked`，
+  並附上指出 base 的 comment；不會替它們 rebase。
+
+rebase 需要的 base branch 舊 tip 仍留在疊著的 card 的 `stacked on <key> at <sha>` comment 中：
+`stackedOn` 指的是 base card，不是 commit。
+
 ## Blocked 一定需要人類
 
 `blocked` 是 agent 唯一能進入、卻永遠無法自行離開的狀態。只有人類能讓 card 離開它：

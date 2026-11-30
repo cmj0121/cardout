@@ -197,7 +197,7 @@ sub-agent 使用的 model（見 [Card](cards.zh-TW.md#agent-與-model)）；留�
 | `card_renew`   | 僅限持有者 | 延長你仍在處理的 card 的處理期限。                                     |
 | `card_status`  | 僅限持有者 | 將 card 移到下一個狀態，並附上 comment。                               |
 | `card_comment` | 僅限持有者 | 在 card 上留下 comment。                                               |
-| `card_link`    | 僅限持有者 | 記錄 card 的 branch 和／或 pull request URL。                          |
+| `card_link`    | 僅限持有者 | 記錄 card 的 branch、pull request URL 和／或疊在哪張 base card 上。    |
 | `card_fail`    | 僅限持有者 | 記錄一次驗證失敗，並將 card 送回 `processing`。                        |
 | `card_pass`    | 僅限持有者 | 記錄驗證通過；card 留在 `verifying`，等待伺服器的 merge 檢查。         |
 | `card_block`   | 僅限持有者 | Block 一張你無法完成的 card，說明原因，並放下它。                      |
@@ -220,6 +220,15 @@ sub-agent 使用的 model（見 [Card](cards.zh-TW.md#agent-與-model)）；留�
 `<trailer>: CO-<HASH>-<ID>` 的 commit；找到就把 card 標記為 `merged`，檢查 `merge_check.limit` 次仍找不到就設為
 blocked。因此，在 card 進入 `verifying` 之前就合併的 pull request 不會被算到。伺服器讀不到儲存庫而無法進行的檢查不計次。
 這些變更記錄的操作者是 kind 為 `system` 的 `merge-check`。
+
+### 疊著的 card
+
+branch 建在另一張 card 尚未進入預設分支的 branch 上的 card，就是疊在那張 card 上。以 `card_link` 把 `stacked_on`
+設為 base card 的 key 來記錄；`stacked_on` 為空字串會清除它，不傳則保持不變。base 必須是同一儲存庫的另一張 task 或
+bug、不是 `closed`，而且不能形成環：不合格的 base 會回傳 `invalid`、`not_found` 或 `cross_repo`。`card_get` 與
+`card_list` 以 `stackedOn` 回傳 base（沒有時為 `null`）。base 還不是 `merged` 時，merge 檢查會略過疊著的 card、
+不計次；base 變成 `merged` 後，疊著的 card 的檢查次數從頭計算。base 沒有 merge 就被關閉時，疊在它上面的 card 會變成
+`blocked`（見[生命週期](lifecycle.zh-TW.md#疊著的-card)）。
 
 ### 輸入
 
@@ -244,7 +253,7 @@ blocked。因此，在 card 進入 `verifying` 之前就合併的 pull request �
 | `card_renew`     | `agent`, `key`                                                     |
 | `card_status`    | `agent`, `key`, `to`, `text`                                       |
 | `card_comment`   | `agent`, `key`, `text`                                             |
-| `card_link`      | `agent`, `key`, `branch?`, `pr?`                                   |
+| `card_link`      | `agent`, `key`, `branch?`, `pr?`, `stacked_on?`                    |
 | `card_fail`      | `agent`, `key`, `text`                                             |
 | `card_pass`      | `agent`, `key`, `text`                                             |
 | `card_block`     | `agent`, `key`, `text`                                             |

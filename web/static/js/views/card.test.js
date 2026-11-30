@@ -31,6 +31,7 @@ import {
   unblockChoice,
   issueField,
   issueLink,
+  stackField,
 } from "./card.js";
 
 const claude = { kind: "agent", name: "claude-code" };
@@ -819,6 +820,37 @@ test("detail shows the card's basics first, then its criteria", () =>
     assert.equal(dds[0], "CO-A-1 The story");
     assert.match(dds[1], /claude-x/);
     assert.equal(text(article.children[4].children[0]), "Acceptance criteria");
+  }));
+
+test("detail links a stacked card's base and notes the paused merge check", () =>
+  withDom(() => {
+    const card = { ...base, status: "verifying", stackedOn: "CO-A-1" };
+    const open = { key: "CO-A-1", subject: "The base", status: "verifying" };
+    const article = detail(card, null, open);
+    const terms = all(article, (n) => n.tag === "dt").map(text);
+    assert.deepEqual(terms, ["Stacked on", "Holder", "Branch"]);
+    const [dd] = all(article, (n) => n.tag === "dd");
+    const [a] = all(dd, (n) => n.tag === "a");
+    assert.equal(a.attrs.href, "#/card/CO-A-1");
+    assert.equal(text(a), "CO-A-1 The base");
+    assert.match(text(dd), /merge check paused until CO-A-1 merges/);
+
+    const closed = stackField(card, { ...open, status: "closed" });
+    assert.equal(closed.tag, "a", "a closed base blocks the card instead");
+    const merged = stackField(card, { ...open, status: "merged" });
+    assert.equal(merged.tag, "a", "a merged base needs no note");
+    assert.equal(
+      text(stackField({ ...card, status: "merged" }, open)),
+      "CO-A-1 The base",
+    );
+    const unread = stackField(card, null);
+    assert.equal(unread.tag, "a");
+    assert.equal(text(unread), "CO-A-1", "an unread base shows its key only");
+    assert.deepEqual(
+      all(detail(base), (n) => n.tag === "dt").map(text),
+      ["Holder", "Branch"],
+      "an unstacked card has no stacked-on row",
+    );
   }));
 
 test("detail says nobody holds an unpicked task and skips the holder of an epic", () =>

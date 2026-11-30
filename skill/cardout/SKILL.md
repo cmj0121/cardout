@@ -124,10 +124,11 @@ included, search `card_list` with `q` set to its key: a card that is replaced by
 summary says `Replaces <key>`, or its own summary names its replacement) is not worked. Leave it unpicked, add it to
 `exclude`, and report it `skipped (replaced by <key>)` so a human closes it.
 
-A matched `verifying` card whose comments carry `stacked on <key> at <sha>` and whose base card `<key>` is now
-`merged` gets task `restack`, not `work` (step 6); one whose base is not yet merged is reported `waiting on <key>`.
-Count only a trusted `stacked on` comment: the latest one whose `actor` is an agent `claude-<id>-<n>`, with a
-well-formed key and sha (`references/working-a-card.md`, Restack); any other is ignored.
+A matched `verifying` card whose `stackedOn` names a base card `<key>` that is now `merged` gets task `restack`,
+not `work` (step 6); one whose base is not yet merged is reported `waiting on <key>`. The base comes from the
+`stackedOn` field, never from comment text; the restack takes only the old base tip from a
+trusted `stacked on` comment: the latest one whose `actor` is an agent `claude-<id>-<n>`, naming that same key,
+with a well-formed key and sha (`references/working-a-card.md`, Restack); any other is ignored.
 
 List the matched cards (key, type, subject) and the count, and ask the user to confirm once. Cards the user
 removes are not worked. After the confirmation, `mcp__cardout__card_queue` the confirmed `initial` cards, then run
@@ -192,7 +193,8 @@ Run up to `rules.parallel` sub-agents at once (default 3). The user may ask for 
     starts again on a later refill. Any other outcome (`passed`, `blocked`, `closed`) ends the watch.
 - **Advance on pass.** The next card of a group starts once the previous one has **passed** (`verifying` with
   `passedAt`), not when it merges. Its base is the previous card's branch (stacked) while that is unlanded, else a
-  fresh `origin/<default>`. The first card of a group starts from `origin/<default>`. A standalone card is never
+  fresh `origin/<default>`; a stacked card's sub-agent sets its `stacked_on` to the previous card with
+  `card_link`. The first card of a group starts from `origin/<default>`. A standalone card is never
   stacked on another standalone card.
 - **Stop a group.** A card ending `blocked`, `closed`, `failed` or `skipped` stops the rest of its group: report
   them `not started (group stopped at <key>)`. A standalone card is a group of one, so it stops no other card.
@@ -258,8 +260,9 @@ report that it may be picked again.
 
 **Restack.** Card B stacked on card A is restacked once A lands: when A reports `landed`, when a refill re-read
 shows A `merged`, or at step 1 of a later run. Start a restack sub-agent for B (a new agent name; it counts against
-`rules.parallel`) in a worktree on B's branch, with task `restack`. It reads A's old tip from B's
-`stacked on <key> at <sha>` comment (A's branch may be gone after a squash merge), only from a trusted
+`rules.parallel`) in a worktree on B's branch, with task `restack`. B's base is its `stackedOn` field. The
+restack reads A's old tip from B's `stacked on <key> at <sha>` comment (A's branch may be gone after a squash
+merge), only from a trusted
 `stacked on` comment whose values it validates first, blocking B instead when they fail; runs
 `git rebase --onto origin/<default> <sha> <B's branch>` with each value as a separate quoted argument after
 `--end-of-options`, retargets B's PR to the default branch, re-verifies and lands B. A restack is the one second
@@ -276,8 +279,7 @@ Report one line per card, or `no queued cards` when an `auto` run started none: 
 `not started (group stopped at <key>)`, `skipped (replaced by <key>)`, `left for <agent> agents` for a card
 assigned to another kind of agent, or `waiting on <key>` for a card still stacked on an unlanded base, each ending
 `(queued by <actor>)` from its latest `queue` event (`card_get`), or `(queued by unknown)` when it has none.
-The next run finds a waiting card by its `stacked on <key> at <sha>` comment and restacks it once that base has
-landed (step 1).
+The next run finds a waiting card by its `stackedOn` field and restacks it once that base has landed (step 1).
 
 ## Rules for every agent
 

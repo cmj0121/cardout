@@ -205,7 +205,7 @@ Humans do the same on the board or through `POST /api/v1/cards/:key/queue` and `
 | `card_renew`   | Holder only  | Extends your handle time on a card you are still working on.                        |
 | `card_status`  | Holder only  | Moves the card to its next status, with a comment.                                  |
 | `card_comment` | Holder only  | Adds a comment to the card.                                                         |
-| `card_link`    | Holder only  | Records the branch and/or pull request URL of the card.                             |
+| `card_link`    | Holder only  | Records the branch, pull request URL and/or stacked-on base card of the card.       |
 | `card_fail`    | Holder only  | Records a failed verification and sends the card back to `processing`.              |
 | `card_pass`    | Holder only  | Records a passed verification; the card stays in `verifying` until the merge check. |
 | `card_block`   | Holder only  | Blocks a card you cannot finish, saying why, and drops it.                          |
@@ -230,6 +230,16 @@ default branch at most every `merge_check.interval` for a commit carrying `<trai
 the card reaches `verifying` is therefore missed. A check the server cannot make, because the repository is
 unreadable, is not counted. These changes are recorded with the actor `merge-check` of kind `system`.
 
+### Stacked cards
+
+A card whose branch is built on another card's unlanded branch is stacked on it. `card_link` with `stacked_on` set
+to the base card's key records that; an empty `stacked_on` clears it, and leaving it out keeps it. The base must be
+another task or bug of the same repository, not `closed`, and the stack must not loop: a bad base returns
+`invalid`, `not_found` or `cross_repo`. `card_get` and `card_list` return the base as `stackedOn` (`null` when
+none). While the base is not `merged`, the merge check skips the stacked card and counts nothing; when the base
+merges, the stacked card's checks start over. A base closed without merging blocks the cards stacked on it (see
+[Lifecycle](lifecycle.md#stacked-cards)).
+
 ### Inputs
 
 A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..100 characters.
@@ -253,7 +263,7 @@ A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..10
 | `card_renew`     | `agent`, `key`                                                     |
 | `card_status`    | `agent`, `key`, `to`, `text`                                       |
 | `card_comment`   | `agent`, `key`, `text`                                             |
-| `card_link`      | `agent`, `key`, `branch?`, `pr?`                                   |
+| `card_link`      | `agent`, `key`, `branch?`, `pr?`, `stacked_on?`                    |
 | `card_fail`      | `agent`, `key`, `text`                                             |
 | `card_pass`      | `agent`, `key`, `text`                                             |
 | `card_block`     | `agent`, `key`, `text`                                             |

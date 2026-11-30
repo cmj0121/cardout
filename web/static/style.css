@@ -2053,6 +2053,20 @@ body:has(.board) #app,
   font-variant-numeric: tabular-nums;
 }
 
+.stack-field {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.4rem;
+}
+
+.stack-note {
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
 /* A Comment, Close or Unblock dialog over the card. */
 .card-action {
   display: flex;

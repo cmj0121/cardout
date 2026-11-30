@@ -410,10 +410,31 @@ function holder(card) {
   );
 }
 
+// The card a stacked card's branch is built on, linked, with a note while
+// its merge check waits for that base to merge. `base` is the base card, or
+// null when it could not be read (then only its key is shown).
+export function stackField(card, base = null) {
+  const key = card.stackedOn;
+  const link = h(
+    "a",
+    { class: "parent-link", href: `#/card/${key}` },
+    base ? `${key} ${base.subject}` : key,
+  );
+  const ended = (c) => c.status === "merged" || c.status === "closed";
+  if (!base || ended(base) || ended(card)) return link;
+  return h(
+    "span",
+    { class: "stack-field" },
+    link,
+    h("span", { class: "stack-note" }, t("card.stackPaused", { key })),
+  );
+}
+
 // The card's facts under its title: where it sits and who holds it first,
 // then how it is assigned and where its work lives. `parent` is the
-// nearest ancestor ({ key, subject }), when there is one.
-export function fields(card, parent = null) {
+// nearest ancestor ({ key, subject }), when there is one; `base` is the card
+// it is stacked on, when it is.
+export function fields(card, parent = null, base = null) {
   const rows = [
     parent && [
       t("field.parent"),
@@ -423,6 +444,7 @@ export function fields(card, parent = null) {
         `${parent.key} ${parent.subject}`,
       ),
     ],
+    card.stackedOn && [t("field.stackedOn"), stackField(card, base)],
     !card.derived && [t("field.holder"), holder(card)],
     card.agent && [t("field.agent"), h("code", {}, card.agent)],
     card.model && [t("field.model"), h("code", {}, card.model)],
@@ -441,7 +463,7 @@ export function fields(card, parent = null) {
 
 // The card itself, most important first: type, key and status, the subject,
 // its facts and summary, then the acceptance criteria.
-export function detail(card, parent = null) {
+export function detail(card, parent = null, base = null) {
   return h(
     "article",
     { class: "card-detail" },
@@ -461,7 +483,7 @@ export function detail(card, parent = null) {
       },
       card.subject,
     ),
-    fields(card, parent),
+    fields(card, parent, base),
     card.summary && markdown(card.summary, "summary"),
     section(
       t("field.ac"),
@@ -894,10 +916,10 @@ function stopEditing(m, want) {
   draw(m);
 }
 
-function content(card, ancestors, tree, m) {
+function content(card, ancestors, tree, base, m) {
   const below = descendants(tree);
   const body = [
-    m.edit ?? detail(card, ancestors.at(-1) ?? null),
+    m.edit ?? detail(card, ancestors.at(-1) ?? null, base),
     section(
       t("card.nested"),
       tree.children.length > 0
@@ -1126,14 +1148,18 @@ async function draw(m) {
   m.expiry.stop();
   const { api } = m.ctx;
   const key = m.key;
-  let card, ancestors, tree;
+  let card, ancestors, tree, base;
   // An empty body (the modal just opened) shows the loader while it waits.
   const stop = loadingIn(m.body, t("card.loading"));
   try {
     card = await api.getCard(key);
-    [ancestors, tree] = card
-      ? await Promise.all([api.getAncestors(key), api.getTree(key)])
-      : [[], null];
+    [ancestors, tree, base] = card
+      ? await Promise.all([
+          api.getAncestors(key),
+          api.getTree(key),
+          card.stackedOn ? api.getCard(card.stackedOn) : null,
+        ])
+      : [[], null, null];
   } catch (err) {
     stop();
     if (mine !== m.turn) return;
@@ -1152,7 +1178,7 @@ async function draw(m) {
     m.focus || m.want ? [0, 0] : [m.body.scrollTop, m.dialog.scrollTop];
   m.dialog.className = `card-modal status-${card?.status ?? "missing"}${m.edit ? " editing" : ""}`;
   if (card) {
-    const parts = content(card, ancestors, tree, m);
+    const parts = content(card, ancestors, tree, base, m);
     m.shown = { card, below: descendants(tree) };
     m.crumbs.replaceChildren(parts.crumbs);
     if (m.edit && m.body.firstChild === m.edit) {

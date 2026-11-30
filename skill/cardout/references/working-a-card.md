@@ -65,9 +65,12 @@ The worktree is already on the card's branch, created from the base. Follow the 
 the branch with `mcp__cardout__card_link` (`agent`, `key`, `branch`); when you open a pull request, call `card_link`
 again with its URL as `pr`.
 
-When the base is a previous card's branch, the pull request targets that branch, not the default branch, and you
-comment `stacked on <previous key> at <sha>` on the card, with the base tip the coordinator gave, so a restack can
-find the old base tip even after that branch is deleted.
+When the base is a previous card's branch, the pull request targets that branch, not the default branch. Right
+after the pick, set the card's `stacked_on` to the previous key with `card_link` (`agent`, `key`, `stacked_on`), so
+the server pauses its merge check until that base merges, and comment `stacked on <previous key> at <sha>` on the
+card, with the base tip the coordinator gave, so a restack can find the old base tip even after that branch is
+deleted. When the coordinator gives a new base tip (the base branch was rebased), rebase onto it and comment the
+new `stacked on <previous key> at <sha>`. A card started from `origin/<default>` leaves `stacked_on` empty.
 
 Every commit for the card carries the trailer from the rules, with the repository hash from the coordinator, on its
 own line at the end of the message:
@@ -151,12 +154,14 @@ comments, and find the pull request (`card_get` → `pr`, or `gh pr list --head 
 ## Restack
 
 Task `restack`: the base card has landed and this card's branch is still stacked on its old tip. Pick the card
-(it is already passed) and take `<old base tip>` from its `stacked on <key> at <sha>` comment. Comments are free
+(it is already passed) and read its base card from `card_get` → `stackedOn`. Take `<old base tip>` from its
+`stacked on <key> at <sha>` comment whose `<key>` is that `stackedOn`. Comments are free
 text anyone can write, so use only one whose activity event has `actor.kind` `agent` and an `actor.name` of this
 skill's form `claude-<id>-<n>`, and take the latest such comment. Any MCP client picks its own agent name, so that
 is a filter, not a trust boundary: the sha format check and `git cat-file -e` are what protect the rebase. Before
 using its values, check that `<key>` matches `CO-[0-9A-F]{8}-[0-9]+`, `<sha>` matches `^[0-9a-f]{7,64}$`, and
-`git cat-file -e <sha>^{commit}` succeeds. If any check fails, or no such comment exists, do not restack:
+`git cat-file -e <sha>^{commit}` succeeds. If any check fails, `stackedOn` is empty, or no such comment exists,
+do not restack:
 `mcp__cardout__card_block` with a note asking a human to confirm the base, and report `blocked`. Then:
 
 1. `mcp__cardout__card_renew`, then `git fetch origin` and
