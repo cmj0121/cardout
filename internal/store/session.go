@@ -44,11 +44,10 @@ func (s *SQL) SignIn(ctx context.Context, a GitHubAccount, ttl time.Duration) (s
 	if err != nil {
 		return "", err
 	}
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
+	cookie, err := newSessionValue()
+	if err != nil {
 		return "", err
 	}
-	cookie := base64.RawURLEncoding.EncodeToString(b)
 	now := s.now().UTC()
 	at := now.Format(timeLayout)
 	err = s.write(ctx, sessionsLock, func(tx *sql.Tx) error {
@@ -69,6 +68,46 @@ func (s *SQL) SignIn(ctx context.Context, a GitHubAccount, ttl time.Duration) (s
 		return "", err
 	}
 	return cookie, nil
+}
+
+func (s *SQL) IssueSession(ctx context.Context, login, ownerEmail string, ttl time.Duration) (string, error) {
+	login, err := requireText(login, "login", MaxRepoName)
+	if err != nil {
+		return "", err
+	}
+	if ttl <= 0 {
+		return "", fail(Invalid, "a session needs a positive lifetime")
+	}
+	cookie, err := newSessionValue()
+	if err != nil {
+		return "", err
+	}
+	now := s.now().UTC()
+	at := now.Format(timeLayout)
+	err = s.write(ctx, sessionsLock, func(tx *sql.Tx) error {
+		if err := s.mustAccount(ctx, tx, login); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, s.q("DELETE FROM sessions WHERE expires_at <= ?"), at); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, s.q("INSERT INTO sessions (id_hash, login, created_at, expires_at, owner_email) VALUES (?, ?, ?, ?, ?)"),
+			sessionID(cookie), login, at, now.Add(ttl).Format(timeLayout), strings.TrimSpace(ownerEmail))
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	return cookie, nil
+}
+
+// newSessionValue is a fresh random session value: 32 bytes, base64url.
+func newSessionValue() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
 // sessionRow reads the live session of cookie with its account's sealed token.

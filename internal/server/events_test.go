@@ -187,6 +187,9 @@ func (f fakeStore) SignIn(context.Context, store.GitHubAccount, time.Duration) (
 func (f fakeStore) Session(context.Context, string) (store.Session, error) {
 	return store.Session{}, f.err
 }
+func (f fakeStore) IssueSession(context.Context, string, string, time.Duration) (string, error) {
+	return "", f.err
+}
 func (f fakeStore) SessionToken(context.Context, string) (string, error) { return "", f.err }
 func (f fakeStore) OwnerLogin(context.Context, string) (string, error)   { return "", f.err }
 func (f fakeStore) SignOut(context.Context, string, bool) error          { return f.err }
@@ -280,7 +283,7 @@ var readOnly = map[string]bool{
 	"ListRepos": true, "PublicRepos": true, "PublicRepo": true, "ListCards": true, "Counts": true,
 	"GetCard": true, "Ancestors": true, "Tree": true, "GetRules": true, "MergeDue": true, "Close": true,
 	"RepoToken": true, "ListReadable": true, "Ready": true,
-	"SignIn": true, "Session": true, "SessionToken": true, "OwnerLogin": true,
+	"SignIn": true, "IssueSession": true, "Session": true, "SessionToken": true, "OwnerLogin": true,
 	"SignOut": true, // called with forgetToken false; it publishes only when it forgets the token
 }
 

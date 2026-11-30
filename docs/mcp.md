@@ -33,8 +33,17 @@ shows both lines, ready to copy, for the address you opened it on.
 
 ### In service mode
 
-In [service mode](modes.md#service-mode) `/mcp` and `/skill/` answer any machine, but only with the bearer token.
-Set `CARDOUT_TOKEN` in the agent's environment to the server's token, then register the public URL with the header:
+In [service mode](modes.md#service-mode) `/mcp` and `/skill/` answer any machine, but only with a credential. With
+GitHub sign-in on, register the public URL alone, then run `/mcp` in Claude Code and sign in from the browser (see
+[Clients that sign in with OAuth](modes.md#clients-that-sign-in-with-oauth)):
+
+```sh
+claude mcp add --transport http cardout https://cards.example.com/mcp
+```
+
+An agent's web fetch cannot sign in, so without a static token install the skill from a checkout of this repository
+(`cp -R skill/cardout ~/.claude/skills/`). With the optional static token, set `CARDOUT_TOKEN` in the agent's
+environment to the server's token, then register the public URL with the header:
 
 ```sh
 claude mcp add --transport http cardout https://cards.example.com/mcp \
@@ -47,8 +56,9 @@ Read https://cards.example.com/skill/ with the header "Authorization: Bearer $CA
 
 The install index then names the public URL, and its `curl` and `claude mcp add` commands send the same header. It
 never contains the token itself. Without the header, or with a wrong token, `/mcp` and `/skill/` answer
-`401 unauthorized` with `WWW-Authenticate: Bearer`. MCP connectors that sign in only with OAuth, such as those of
-claude.ai and the Claude mobile apps, cannot send the header and are not supported.
+`401 unauthorized` with `WWW-Authenticate: Bearer` (with GitHub sign-in on, carrying `resource_metadata`). OAuth
+redirects only to loopback, so connectors that redirect to a web origin, such as those of claude.ai and the Claude
+mobile apps, are not supported.
 
 ### Skill version
 

@@ -105,7 +105,8 @@ ENV
 
 Register the OAuth App with the callback `https://cards.example.com/auth/github/callback`, on your public URL.
 `CARDOUT_OWNER` is an email, not a login: only the GitHub account that lists it as verified can sign in.
-Without the GitHub variables the API and MCP still work with the token, but the board cannot sign in.
+The token is optional with GitHub sign-in on: agents then sign in to `/mcp` with OAuth. Without the GitHub variables
+the API and MCP work only with the token, and the board cannot sign in.
 
 Then override `ExecStart` with `sudo systemctl edit cardout`:
 

@@ -73,7 +73,7 @@ type ServeCmd struct {
 	PublicURL     string   `name:"public-url" help:"Public origin for robots.txt, sitemaps and canonical links (e.g. https://cards.example.com); allows a non-loopback --listen where remote clients (and any request for that host) reach only robots.txt, sitemaps and /r/<hash>. No TLS built in; a proxy in front must set Host to the public host, should reject other Hosts and must add a forwarding header such as X-Forwarded-For (requests carrying one are limited to the same paths)."`
 	Demo          bool     `help:"Seed demo repositories and cards when the database is empty."`
 	DataDir       string   `name:"data-dir" default:"cardout-data" help:"Directory for server data such as the git caches of non-GitHub repositories (created 0700)."`
-	Mode          string   `enum:"standalone,service" default:"standalone" help:"standalone (loopback, or public mode with --public-url) or service: any peer reaching --public-url gets the board, API and MCP once it carries the bearer CARDOUT_TOKEN (at least 32 bytes) or a GitHub session of the account that has CARDOUT_OWNER (an email) verified, both read from the environment or .env only. Service mode needs --public-url."`
+	Mode          string   `enum:"standalone,service" default:"standalone" help:"standalone (loopback, or public mode with --public-url) or service: any peer reaching --public-url gets the board, API and MCP once it carries an OAuth access token or a GitHub session of the account that has CARDOUT_OWNER (an email) verified, or the optional static bearer CARDOUT_TOKEN (at least 32 bytes) for clients that cannot sign in; both are read from the environment or .env only. Service mode needs --public-url, and GitHub sign-in or CARDOUT_TOKEN."`
 	TrustedProxy  []string `name:"trusted-proxy" placeholder:"CIDR" help:"Peer range (e.g. 10.0.0.0/8) whose X-Forwarded-Proto: https is believed; repeatable. Service mode only; without it, the comma-separated CARDOUT_TRUSTED_PROXY environment variable is read in service mode (and ignored otherwise)."`
 }
 
@@ -396,9 +396,9 @@ func serviceConfig(service bool, proxies []string, signIn bool) (*server.Service
 		return nil, nil
 	}
 	switch {
-	case token == "":
-		return nil, errors.New("--mode service needs " + tokenEnv + " (e.g. openssl rand -hex 32)")
-	case len(token) < minTokenLen:
+	case token == "" && !signIn:
+		return nil, errors.New("--mode service needs GitHub sign-in (clients then sign in with OAuth) or " + tokenEnv + " (e.g. openssl rand -hex 32)")
+	case token != "" && len(token) < minTokenLen:
 		return nil, fmt.Errorf("%s must be at least %d bytes (e.g. openssl rand -hex 32)", tokenEnv, minTokenLen)
 	case signIn && owner == "":
 		return nil, errors.New("GitHub sign-in in service mode needs " + ownerEnv + " (the owner's email, verified on their GitHub account)")

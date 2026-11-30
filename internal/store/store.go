@@ -296,6 +296,9 @@ type Store interface {
 	MergeCheck(ctx context.Context, repo string, scan MergeScan, by Actor) (MergeResult, error)
 	// SignIn upserts the account with its new token and opens a session for ttl; it returns the cookie value.
 	SignIn(ctx context.Context, a GitHubAccount, ttl time.Duration) (string, error)
+	// IssueSession opens a session for ttl on the signed-in account login, admitted under ownerEmail, without
+	// a new GitHub token; it returns the session value. Invalid when the account is not signed in.
+	IssueSession(ctx context.Context, login, ownerEmail string, ttl time.Duration) (string, error)
 	Session(ctx context.Context, cookie string) (Session, error)     // NotFound when missing or expired
 	SessionToken(ctx context.Context, cookie string) (string, error) // the session account's token; NotFound as Session
 	// OwnerLogin is the login of the newest session admitted under ownerEmail (case-insensitive), "" when none.

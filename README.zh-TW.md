@@ -45,7 +45,6 @@ CardOut 中的每一項工作都是一張 **card**：一個被追蹤的項目（
    git clone https://github.com/cmj0121/cardout.git && cd cardout
    cat > .env <<EOF
    CARDOUT_MODE=service
-   CARDOUT_TOKEN=$(openssl rand -hex 32)
    CARDOUT_SECRET=$(openssl rand -hex 32)
    CARDOUT_GITHUB_CLIENT_ID=<app 的 client ID>
    CARDOUT_GITHUB_CLIENT_SECRET=<app 的 client secret>
@@ -60,17 +59,17 @@ CardOut 中的每一項工作都是一張 **card**：一個被追蹤的項目（
    make up
    ```
 
-4. 以 `.env` 中的 token 連接 Claude Code，再請它安裝 skill：
+4. 從這份 checkout 安裝 skill 並連接 Claude Code，接著在 Claude Code 執行 `/mcp`、選 `cardout` 並登入：
+   瀏覽器會開啟，需要時以 GitHub 登入，再按 **Allow** 核准存取：
 
    ```sh
-   export CARDOUT_TOKEN=<.env 中的 CARDOUT_TOKEN>
-   claude mcp add --transport http cardout http://localhost:8080/mcp \
-     --header "Authorization: Bearer $CARDOUT_TOKEN"
+   cp -R skill/cardout ~/.claude/skills/
+   claude mcp add --transport http cardout http://localhost:8080/mcp
    ```
 
-   ```text
-   Read http://localhost:8080/skill/ with the header "Authorization: Bearer $CARDOUT_TOKEN" and install CardOut.
-   ```
+   Script 這類無法以 OAuth 登入的用戶端，使用選用的靜態 token：在 `.env` 加入
+   `CARDOUT_TOKEN=$(openssl rand -hex 32)`，並送出 `Authorization: Bearer $CARDOUT_TOKEN`
+   （見 [Service 模式](docs/modes.zh-TW.md#使用-bearer-token-的用戶端)）。
 
 Host 的 8080 port 必須未被占用。`make down` 會停止並移除容器，並保留 `cardout-data` volume，因此之後再執行
 `make up` 時 card 仍在。`make export FILE=board.json` 把整面 board 寫成一個 JSON 檔，不含 token 或 secret；

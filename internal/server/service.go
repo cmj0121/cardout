@@ -16,9 +16,11 @@ import (
 )
 
 // ServiceConfig turns on service mode: every request outside the probes, the SEO surface
-// and the sign-in surface must carry the bearer Token or a session of Owner, whatever its peer.
+// and the sign-in surface must carry the bearer Token, an OAuth access token or a session of
+// Owner, whatever its peer.
 type ServiceConfig struct {
-	// Token is the bearer credential, compared in constant time.
+	// Token is the optional static bearer credential, compared in constant time; empty turns it
+	// off, and then clients sign in with OAuth (which needs GitHub sign-in).
 	Token string
 	// Owner is the owner's email, compared case-insensitively: only a GitHub account that lists it
 	// verified signs in, and only sessions admitted under it authenticate.
@@ -42,15 +44,18 @@ type service struct {
 	logger zerolog.Logger
 }
 
-// authenticate returns the owner actor and the credential ("bearer" or "session") r carries.
-// cred is empty when r carries none; an Authorization header that is not the token is errBadCredential.
-// A bearer acts as the login of the owner's newest sign-in, or "owner" before any.
+// authenticate returns the owner actor and the credential ("bearer", "oauth" or "session") r carries.
+// cred is empty when r carries none; an Authorization header that is neither the token nor a live
+// OAuth access token is errBadCredential. The static bearer acts as the login of the owner's newest
+// sign-in, or "owner" before any; an OAuth token acts as the login that granted it.
 func (s *service) authenticate(r *http.Request) (a store.Actor, cred string, err error) {
 	if h, ok := r.Header["Authorization"]; ok {
 		scheme, tok, _ := strings.Cut(h[0], " ")
-		if len(h) != 1 || !strings.EqualFold(scheme, "Bearer") || s.cfg.Token == "" ||
-			subtle.ConstantTimeCompare([]byte(tok), []byte(s.cfg.Token)) != 1 {
+		if len(h) != 1 || !strings.EqualFold(scheme, "Bearer") || tok == "" {
 			return store.Actor{}, "", errBadCredential
+		}
+		if s.cfg.Token == "" || subtle.ConstantTimeCompare([]byte(tok), []byte(s.cfg.Token)) != 1 {
+			return s.oauthBearer(r, tok)
 		}
 		name := "owner"
 		if s.au != nil && s.cfg.Owner != "" {
@@ -75,6 +80,21 @@ func (s *service) authenticate(r *http.Request) (a store.Actor, cred string, err
 		return store.Actor{}, "", err
 	}
 	return store.Actor{Kind: "human", Name: sess.Login}, "session", nil
+}
+
+// oauthBearer authenticates tok as an OAuth access token: a live session admitted under the owner.
+func (s *service) oauthBearer(r *http.Request, tok string) (store.Actor, string, error) {
+	if s.au == nil {
+		return store.Actor{}, "", errBadCredential
+	}
+	sess, err := s.au.lookup(r.Context(), tok)
+	if err != nil {
+		if e, ok := errors.AsType[*store.Error](err); ok && e.Code == store.NotFound {
+			return store.Actor{}, "", errBadCredential
+		}
+		return store.Actor{}, "", err
+	}
+	return store.Actor{Kind: "human", Name: sess.Login}, "oauth", nil
 }
 
 // gate lets an authenticated request through as the owner and logs its non-read requests; an
@@ -128,7 +148,14 @@ func (s *service) unauthorized(c *gin.Context, reason string) {
 	r := c.Request
 	s.forwardedFor(r, s.logger.Warn().Str("reason", reason).Str("method", r.Method).Str("path", r.URL.Path)).
 		Msg("unauthenticated request refused")
-	c.Header("WWW-Authenticate", "Bearer")
+	challenge := "Bearer"
+	if s.au != nil {
+		challenge += ` resource_metadata="` + resourceMetadataURL(s.scheme(r), r.Host) + `"`
+		if reason == "bad_bearer" {
+			challenge += `, error="invalid_token"`
+		}
+	}
+	c.Header("WWW-Authenticate", challenge)
 	if isAPIPath(c.Request.URL.Path) {
 		errorJSON(c, http.StatusUnauthorized, "unauthorized", "authentication required")
 		return
@@ -169,12 +196,15 @@ func (s *service) scheme(r *http.Request) string {
 }
 
 // openPath reports whether r is on the surface service mode leaves open: the probes,
-// the SEO pages, the sign-in routes, the session read and the board's files (/, and any
-// file in the assets FS).
+// the SEO pages, the sign-in routes, the OAuth routes (with GitHub sign-in), the session read
+// and the board's files (/, and any file in the assets FS).
 func (s *service) openPath(r *http.Request) bool {
 	p := r.URL.Path
 	switch p {
 	case "/auth/github/login", "/auth/github/callback", "/auth/logout":
+		return true
+	}
+	if s.au != nil && oauthPath(p) {
 		return true
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {

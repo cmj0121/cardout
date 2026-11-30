@@ -164,8 +164,12 @@ func TestServiceGateRoutes(t *testing.T) {
 			if want != 401 {
 				continue
 			}
-			if got := rec.Header().Get("WWW-Authenticate"); got != "Bearer" {
-				t.Errorf("%s %s %s WWW-Authenticate = %q, want Bearer", cl.name, rt.method, rt.path, got)
+			wantChallenge := `Bearer resource_metadata="http://` + cl.host + `/.well-known/oauth-protected-resource"`
+			if cl.bad {
+				wantChallenge += `, error="invalid_token"`
+			}
+			if got := rec.Header().Get("WWW-Authenticate"); got != wantChallenge {
+				t.Errorf("%s %s %s WWW-Authenticate = %q, want %q", cl.name, rt.method, rt.path, got, wantChallenge)
 			}
 			if isAPIPath(rt.path) {
 				var body struct{ Error struct{ Code string } }

@@ -106,7 +106,8 @@ ENV
 
 在公開 URL 上以 callback `https://cards.example.com/auth/github/callback` 註冊 OAuth App。
 `CARDOUT_OWNER` 是 email 而不是 login：只有把它列為已驗證 email 的 GitHub 帳號才能登入。
-沒有 GitHub 變數時，API 與 MCP 仍可憑 token 使用，但看板無法登入。
+開啟 GitHub 登入時 token 可省略：agent 會以 OAuth 登入 `/mcp`。沒有 GitHub 變數時，API 與 MCP 只能憑 token 使用，
+且看板無法登入。
 
 接著以 `sudo systemctl edit cardout` 覆寫 `ExecStart`：
 
