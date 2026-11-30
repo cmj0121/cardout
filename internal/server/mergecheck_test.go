@@ -348,6 +348,45 @@ func TestMergeCheckLimitBlocks(t *testing.T) {
 	}
 }
 
+func TestMergeCheckWaitsForStackedBase(t *testing.T) {
+	e := newMCEnv(t, "version: 1\nmerge_check:\n  interval: 1m\n  limit: 2\n")
+	e.rd.push(mcURL, e.commit(1))
+	start := sha(1)
+	base := e.verifying(t, &start)
+	top := e.passed(t, &start)
+	if _, err := e.st.StackCard(e.ctx, top, &base, e.held[top]); err != nil {
+		t.Fatal(err)
+	}
+	// The base takes far longer than limit × interval to land.
+	for range 10 {
+		e.check(t)
+		e.advance(time.Minute)
+	}
+	if c := e.card(t, top); c.Status != "verifying" || c.MergeChecks != 0 {
+		t.Fatalf("stacked card while its base waits: status %s, checks %d", c.Status, c.MergeChecks)
+	}
+
+	e.pass(t, base)
+	e.rd.push(mcURL, e.commit(2, base))
+	e.check(t)
+	if c := e.card(t, base); c.Status != "merged" {
+		t.Fatalf("base = %s", c.Status)
+	}
+	if c := e.card(t, top); c.Status != "verifying" || c.MergeChecks != 0 {
+		t.Fatalf("stacked card after its base merged: status %s, checks %d", c.Status, c.MergeChecks)
+	}
+	e.check(t)
+	if c := e.card(t, top); c.MergeChecks != 1 {
+		t.Fatalf("first check after the base merged = %d, want 1", c.MergeChecks)
+	}
+	e.advance(time.Minute)
+	e.rd.push(mcURL, e.commit(3, top))
+	e.check(t)
+	if c := e.card(t, top); c.Status != "merged" {
+		t.Fatalf("stacked card = %s", c.Status)
+	}
+}
+
 func TestMergeCheckUnreadableCountsNothing(t *testing.T) {
 	e := newMCEnv(t, "")
 	e.rd.push(mcURL, e.commit(1))

@@ -274,6 +274,9 @@ func (f fakeStore) BlockCard(context.Context, string, string, store.Actor) (stor
 func (f fakeStore) LinkCard(context.Context, string, *string, *string, store.Actor) (store.Card, error) {
 	return f.card()
 }
+func (f fakeStore) StackCard(context.Context, string, *string, store.Actor) (store.Card, error) {
+	return f.card()
+}
 func (f fakeStore) MergeReport(context.Context, string, []string, []string, store.Actor) (store.MergeResult, error) {
 	return store.MergeResult{Merged: []string{ka(1)}}, f.err
 }
