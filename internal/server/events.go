@@ -282,6 +282,18 @@ func (n *notifying) CloseCard(ctx context.Context, key, text string, by store.Ac
 	return n.card(n.st.CloseCard(ctx, key, text, by))
 }
 
+func (n *notifying) CloseMerged(ctx context.Context, repo, text string, by store.Actor) ([]store.Card, error) {
+	cards, err := n.st.CloseMerged(ctx, repo, text, by)
+	if err == nil && len(cards) > 0 {
+		keys := make([]string, len(cards))
+		for i, c := range cards {
+			keys[i] = c.Key
+		}
+		n.b.Publish(Change{Repo: repo, Kind: "cards", Keys: keys})
+	}
+	return cards, err
+}
+
 func (n *notifying) Unblock(ctx context.Context, key, to, text string, by store.Actor) (store.Card, error) {
 	return n.card(n.st.Unblock(ctx, key, to, text, by))
 }

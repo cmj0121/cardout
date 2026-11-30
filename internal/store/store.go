@@ -249,7 +249,11 @@ type Store interface {
 	UpdateCard(ctx context.Context, key string, p CardPatch, by Actor) (Card, error)
 	MoveCard(ctx context.Context, key string, t Target, by Actor) ([]Card, error)
 	Comment(ctx context.Context, key, text string, by Actor) (Card, error)
+	// CloseCard ends a card with a reason; a merged card only a human may close.
 	CloseCard(ctx context.Context, key, text string, by Actor) (Card, error)
+	// CloseMerged closes, for a human only, every card of repo whose status is merged, in rank
+	// order, and returns them; none merged returns an empty list.
+	CloseMerged(ctx context.Context, repo, text string, by Actor) ([]Card, error)
 	Unblock(ctx context.Context, key, to, text string, by Actor) (Card, error)
 	// QueueCard moves an initial, unpicked task or bug to queued; on an epic or story it moves every
 	// such task or bug beneath it, in rank order. It returns the moved cards.

@@ -42,6 +42,7 @@ func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker
 	v1.GET("/repos/:hash/rules", a.rules)
 	v1.GET("/repos/:hash/events", a.events)
 	v1.POST("/repos/:hash/cards", a.createCard)
+	v1.POST("/repos/:hash/merged/close", a.closeMerged)
 	v1.GET("/cards/:key", a.getCard)
 	v1.PATCH("/cards/:key", a.updateCard)
 	v1.GET("/cards/:key/ancestors", a.ancestors)
@@ -491,6 +492,22 @@ func (a *api) closeCard(c *gin.Context) {
 	}
 	card, err := a.st.CloseCard(c.Request.Context(), c.Param("key"), in.Text, actor(c))
 	respond(a, c, http.StatusOK, card, err)
+}
+
+// closeMergedText is the close comment of a bulk close sent without one.
+const closeMergedText = "Closed with every merged card from the board"
+
+func (a *api) closeMerged(c *gin.Context) {
+	var in textBody
+	if err := bind(c, &in); err != nil {
+		a.fail(c, err)
+		return
+	}
+	if strings.TrimSpace(in.Text) == "" {
+		in.Text = closeMergedText
+	}
+	cards, err := a.st.CloseMerged(c.Request.Context(), c.Param("hash"), in.Text, actor(c))
+	respond(a, c, http.StatusOK, cards, err)
 }
 
 func (a *api) unblock(c *gin.Context) {

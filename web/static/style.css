@@ -816,6 +816,27 @@ body:has(.board) #app,
   flex: 1;
 }
 
+/* A column's own action, such as closing every merged card, beside its count. */
+.pile-action {
+  flex: none;
+  width: 1.85rem;
+  height: 1.85rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.pile-action:hover {
+  background: var(--panel-hot);
+  color: var(--ink);
+}
+
+.close-merged-text {
+  margin: 0 0 1rem;
+  color: var(--muted);
+}
+
 .fold-hint {
   margin: 0 0.85rem 0.7rem;
   color: var(--muted);

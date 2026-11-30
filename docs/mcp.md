@@ -175,7 +175,9 @@ Humans do the same on the board or through `POST /api/v1/cards/:key/queue` and `
 can be picked: picking an `initial` card returns `forbidden` (queue it first), and when the repository requires
 acceptance criteria, a `queued` card without any comes back `blocked`. An epic or story takes its status from
 its children (see [Cards](cards.md#epic-and-story-status)). When verification fails as many times as the repository's
-`blocked.max_retries`, `card_fail` moves the card to `blocked` instead.
+`blocked.max_retries`, `card_fail` moves the card to `blocked` instead. A `merged` card is closed only by a human on
+the board: no tool closes one, singly or in bulk, and `card_close` on it answers `forbidden` (see
+[Lifecycle](lifecycle.md#closing-merged-cards)). Agents still merge their own pull requests when `autoMerge` is on.
 
 ### Merge check
 

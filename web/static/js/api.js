@@ -185,6 +185,15 @@ export function createApi({
     close: (key, text) =>
       write("POST", `${cardPath(key)}/close`, { text }, () => [key]),
 
+    // → every merged card of the repo, now closed; each key expects one echo.
+    closeMerged: (repo, text) =>
+      write(
+        "POST",
+        `${repoPath(repo)}/merged/close`,
+        text ? { text } : {},
+        movedKeys,
+      ),
+
     unblock: (key, to, text) =>
       write("POST", `${cardPath(key)}/unblock`, { to, text }, () => [key]),
 

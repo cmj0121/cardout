@@ -61,16 +61,18 @@ Queue 將 task 或 bug 從 `initial` 移到 `queued`；unqueue 則將它移回�
 
 另有兩個狀態位於主要流程之外：
 
-| 狀態      | 意義                                 | 由誰設定              | 如何離開         |
-| --------- | ------------------------------------ | --------------------- | ---------------- |
-| `blocked` | 沒有人類介入，card 就無法繼續推進。  | 持有者，或 merge 檢查 | 由人類移出       |
-| `closed`  | card 未經 merge 即結束：已不再需要。 | 人類，或持有者        | 無：這是最終狀態 |
+| 狀態      | 意義                                         | 由誰設定              | 如何離開         |
+| --------- | -------------------------------------------- | --------------------- | ---------------- |
+| `blocked` | 沒有人類介入，card 就無法繼續推進。          | 持有者，或 merge 檢查 | 由人類移出       |
+| `closed`  | card 結束：已不再需要，或在 merge 後被收起。 | 人類，或持有者        | 無：這是最終狀態 |
 
 `blocked` 是唯一需要人類的狀態。其餘的事 agent 都能做：規劃、建置、驗證與關閉。
 `verifying` 中的檢查由持有者進行。人類則透過審查 comment 參與：任何人隨時都能在 card 上留下 comment，
 由持有者或下一個認領這張 card 的 agent 讀取後移動 card。
 
-`merged` 與 `closed` 都是最終狀態。Card 到達其中之一後就停在那裡，活動紀錄則完整保留它一路走來的經過。
+`closed` 是最終狀態：card 到達後就停在那裡。`merged` 對 agent 與 merge 檢查而言是最終狀態：只有看板上的人類能把
+merged card 再移到 `closed`，把已完成的工作從看板上收起（見[關閉 merged card](#關閉-merged-card)）。不論哪一種，
+活動紀錄都完整保留 card 一路走來的經過，包括它的 `merge` 事件，因此 `closed` 不再一定代表未經 merge 即結束。
 
 ## 狀態轉換
 
@@ -88,11 +90,33 @@ Queue 將 task 或 bug 從 `initial` 移到 `queued`；unqueue 則將它移回�
 | `verifying`             | `blocked`    | card 已通過驗證，但最後一次 merge 檢查仍找不到 commit。       |
 | `blocked`               | 任何狀態     | 人類解決問題、移動 card 並留下 comment；不能移到 `merged`。   |
 | `merged` 以外的任何狀態 | `closed`     | 人類或持有者結束它，並以 comment 說明原因。                   |
+| `merged`                | `closed`     | 看板上的人類關閉它，單張或連同所有 merged card 一起。         |
 
 缺少必要 acceptance criteria 的 card，會由第一個認領它的 agent 在任何工作開始之前設為 blocked。
 
-card 不再需要時，人類隨時都能從 `merged` 以外的任何狀態關閉它，包括正被 agent 持有的 card：
-認領會被清除，原本的持有者也會停止處理這張 card。
+card 不再需要時，人類隨時都能從任何狀態關閉它，包括正被 agent 持有的 card：
+認領會被清除，原本的持有者也會停止處理這張 card。只有人類能關閉 `merged` card。
+
+## 關閉 merged card
+
+Merged 欄會逐漸堆滿已完成的 card。人類可以用兩種方式把它們從看板上收起：
+
+| 方式             | 作用                                                                                |
+| ---------------- | ----------------------------------------------------------------------------------- |
+| 單張 card        | 在 merged card 的 `⋯` 選單或詳細頁按 **Close** 並填寫原因，或拖放到 Closed 連結上。 |
+| 所有 merged card | Merged 欄標題中的封存按鈕（欄中有 card 時才顯示），確認後執行。                     |
+
+確認框會說明將關閉幾張 card；按 **Cancel** 或 `Esc` 不會有任何變更。按 **Close** 會關閉該儲存庫所有
+merged card，包括狀態為 `merged` 的 epic 與 story，不受看板類型篩選影響，變更送達後該欄隨即清空。
+透過 API 的批次關閉為 `POST /api/v1/repos/:hash/merged/close`（見 [API](api.zh-TW.md)）。
+
+每張被關閉的 card 都保留它的 `merge` 事件，並新增一筆記名該人類的 `close` 事件。兩種方式都只有人類能做：
+
+- 沒有任何 MCP 工具能關閉 merged card 或執行批次關閉，對 merged card 呼叫 `card_close` 會回應 `forbidden`。
+- 不論走哪條路徑，伺服器都會拒絕來自 agent、MCP 呼叫端或 merge 檢查的這兩種操作。
+
+這項限制只涵蓋關閉 merged card。儲存庫的 `autoMerge` 開啟時，agent 仍會合併自己的 pull request，
+merge 檢查也仍會像以往一樣把這些 card 標記為 `merged`。
 
 每一次狀態轉換都會寫入 card 的活動紀錄，包含由誰轉換、為什麼轉換。
 

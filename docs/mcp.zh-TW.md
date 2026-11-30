@@ -169,7 +169,9 @@ Read https://cards.example.com/skill/ with the header "Authorization: Bearer $CA
 認領 `initial` 的 card 會回傳 `forbidden`（請先排入佇列）；儲存庫要求 acceptance criteria 時，沒有 acceptance criteria
 的 `queued` card 會回傳 `blocked`。epic 或 story 的狀態由它的子 card 決定
 （見 [Card](cards.zh-TW.md#epic-與-story-的狀態)）。當驗證失敗的次數達到儲存庫的 `blocked.max_retries`，
-`card_fail` 會改將 card 移到 `blocked`。
+`card_fail` 會改將 card 移到 `blocked`。`merged` card 只能由看板上的人類關閉：沒有任何工具能單張或批次關閉它，
+對它呼叫 `card_close` 會回應 `forbidden`（見[生命週期](lifecycle.zh-TW.md#關閉-merged-card)）。
+`autoMerge` 開啟時，agent 仍會合併自己的 pull request。
 
 ### Merge 檢查
 
