@@ -33,8 +33,17 @@ Read http://127.0.0.1:8080/skill/ and install CardOut.
 
 ### Service 模式下
 
-在 [service 模式](modes.zh-TW.md#service-模式)下，`/mcp` 與 `/skill/` 回應任何電腦，但只接受帶有 bearer token 的請求。
-請在 agent 的環境中把 `CARDOUT_TOKEN` 設為伺服器的 token，再以公開 URL 加上 header 註冊：
+在 [service 模式](modes.zh-TW.md#service-模式)下，`/mcp` 與 `/skill/` 回應任何電腦，但只接受帶有憑證的請求。
+開啟 GitHub 登入時，只需註冊公開 URL，再於 Claude Code 執行 `/mcp` 並在瀏覽器中登入
+（見[以 OAuth 登入的用戶端](modes.zh-TW.md#以-oauth-登入的用戶端)）：
+
+```sh
+claude mcp add --transport http cardout https://cards.example.com/mcp
+```
+
+Agent 的 web fetch 無法登入，因此沒有靜態 token 時，請從本儲存庫的 checkout 安裝 skill
+（`cp -R skill/cardout ~/.claude/skills/`）。使用選用的靜態 token 時，請在 agent 的環境中把 `CARDOUT_TOKEN`
+設為伺服器的 token，再以公開 URL 加上 header 註冊：
 
 ```sh
 claude mcp add --transport http cardout https://cards.example.com/mcp \
@@ -46,8 +55,9 @@ Read https://cards.example.com/skill/ with the header "Authorization: Bearer $CA
 ```
 
 此時安裝索引會以公開 URL 為 origin，其中的 `curl` 與 `claude mcp add` 指令也會送出同一個 header；索引從不包含 token 本身。
-沒有 header 或 token 錯誤時，`/mcp` 與 `/skill/` 回應 `401 unauthorized` 並帶有 `WWW-Authenticate: Bearer`。
-只以 OAuth 登入的 MCP connector，例如 claude.ai 與 Claude 行動 app 的 connector，無法送出這個 header，因此不支援。
+沒有 header 或 token 錯誤時，`/mcp` 與 `/skill/` 回應 `401 unauthorized` 並帶有 `WWW-Authenticate: Bearer`
+（開啟 GitHub 登入時另帶 `resource_metadata`）。OAuth 只 redirect 到 loopback，因此 redirect 到網頁 origin 的
+connector，例如 claude.ai 與 Claude 行動 app 的 connector，不支援。
 
 ### Skill 版本
 

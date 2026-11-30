@@ -55,11 +55,12 @@ cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com
 ## Service 模式
 
 Service 模式把 CardOut 放到伺服器上，供一位擁有者（owner）使用：你可以從任何電腦存取看板、API 與 agent 工具，
-而除了 probe、給搜尋引擎的頁面與登入之外，每個請求都必須證明是你。告訴伺服器它的公開 URL 並給它一個 token，
-它就可以監聽任何位址：
+而除了 probe、給搜尋引擎的頁面與登入之外，每個請求都必須證明是你。告訴伺服器它的公開 URL，並設定
+[GitHub 登入](#service-模式下的登入)、靜態 token 或兩者，它就可以監聽任何位址。開啟 GitHub 登入時，Claude Code
+這類 agent 以 OAuth 登入（見[以 OAuth 登入的用戶端](#以-oauth-登入的用戶端)）；token 只留給無法登入的用戶端：
 
 ```sh
-echo "CARDOUT_TOKEN=$(openssl rand -hex 32)" >> .env
+echo "CARDOUT_TOKEN=$(openssl rand -hex 32)" >> .env   # 開啟 GitHub 登入時可省略
 cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.example.com \
   --trusted-proxy 127.0.0.1/32
 ```
@@ -74,7 +75,8 @@ cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.
 |                         | 必須是 `https://`；只有 `localhost`、`127.0.0.1` 或 `[::1]` 可用 `http://`。            |
 | `--trusted-proxy`       | 一個 peer 範圍，例如 `10.0.0.0/8` 或 `127.0.0.1/32`，採信它送來的 `X-Forwarded-Proto`。 |
 |                         | 可重複。只限 service 模式：在 standalone 或公開模式下，這個旗標會讓伺服器停止。         |
-| `CARDOUT_TOKEN`         | 必要：bearer token，至少 32 bytes。讀取後即從環境變數中移除。                           |
+| `CARDOUT_TOKEN`         | 選用的靜態 bearer token，至少 32 bytes；未開啟 GitHub 登入時必要。                      |
+|                         | 讀取後即從環境變數中移除。                                                              |
 | `CARDOUT_OWNER`         | 擁有者的 email 地址，須在其 GitHub 帳號上已驗證，比對時不分大小寫。                     |
 |                         | 開啟 GitHub 登入時必要，未開啟時不使用。                                                |
 | `CARDOUT_TRUSTED_PROXY` | 以逗號分隔的範圍，未給 `--trusted-proxy` 旗標時代替它。只在 `--mode service` 時讀取，   |
@@ -87,7 +89,7 @@ cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.
 - `--mode service needs an https:// --public-url (http:// only on a loopback host such as localhost), got <url>`
 - `--trusted-proxy needs --mode service`
 - `--trusted-proxy "<value>" is not a CIDR (e.g. 10.0.0.0/8)`，旗標與變數皆同
-- `--mode service needs CARDOUT_TOKEN (e.g. openssl rand -hex 32)`
+- `--mode service needs GitHub sign-in (clients then sign in with OAuth) or CARDOUT_TOKEN (e.g. openssl rand -hex 32)`
 - `CARDOUT_TOKEN must be at least 32 bytes (e.g. openssl rand -hex 32)`
 - `GitHub sign-in in service mode needs CARDOUT_OWNER (the owner's email, verified on their GitHub account)`
 - `CARDOUT_OWNER must be the owner's email address (verified on their GitHub account), not a GitHub login`
@@ -104,14 +106,16 @@ cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.
 
 請求帶有下列任一憑證，即視為已驗證：
 
-- `Authorization: Bearer <token>`，且與 `CARDOUT_TOKEN` 相同。API、`/mcp`、`/skill/` 與 `/metrics` 都接受它，
-  供 script、agent 與 scraper 使用。
+- `Authorization: Bearer <access token>`，擁有者核准的 OAuth access token（見
+  [以 OAuth 登入的用戶端](#以-oauth-登入的用戶端)）。API、`/mcp`、`/skill/` 與 `/metrics` 都接受它。
+- `Authorization: Bearer <token>`，且在有設定時與 `CARDOUT_TOKEN` 相同。API、`/mcp`、`/skill/` 與 `/metrics`
+  都接受它，供 script、agent 與 scraper 使用。
 - 看板的 session cookie `cardout_session`，且該 session 是 service 模式以擁有者的 email 准許的登入。
   看板需要 [GitHub 登入](#github-登入)，因為瀏覽器無法送出 bearer token。每個請求都會檢查擁有者，而不只在登入時，
   因此其他任何 session，例如在 standalone 模式下留下的，或在升級為以 email 識別擁有者之前建立的，
   在擁有者重新登入前一律視為未登入。
 
-`Authorization` header 若不完全等於該 token，除了 `/api` 以外的開放頁面之外，在每條路徑上都回應 `401`；
+`Authorization` header 若既不是該 token、也不是有效的 access token，除了 `/api` 以外的開放頁面之外，在每條路徑上都回應 `401`；
 這些開放頁面在檢查任何憑證之前就會放行。Cookie 帶不帶
 `Origin` 都有效；若帶了 `Origin`，它必須是公開 origin 或伺服器 port 上的 loopback origin，`Host` 也一樣，
 否則請求會以 `403 forbidden` 拒絕。
@@ -124,6 +128,7 @@ cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.
 | `/robots.txt`、`/sitemap.xml`、`/sitemap.txt`、`/r/<HASH>` | `GET`、`HEAD`，與[公開模式](#公開模式)相同。 |
 | `/auth/github/login`、`/auth/github/callback`              | 登入；callback 只讓擁有者進入。              |
 | `/auth/logout`                                             | `POST`，遵循它原本的 `Origin` 規則。         |
+| `/.well-known/oauth-*`, `/oauth/*`                         | 開啟登入時，供 agent 以 OAuth 登入。         |
 | `/api/v1/session`                                          | `GET`、`HEAD`，回應未登入。                  |
 | `/` 與看板的檔案，例如 `/index.html`、`/app.js`            | `GET`、`HEAD`：看板，讓它能顯示登入畫面。    |
 
@@ -136,7 +141,9 @@ cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.
 | 其他路徑                                 | `404 not found`。                                               |
 
 `/api/version` 同樣在 `/api` 之下。看板的檔案是內建在執行檔中的那些；其他路徑都不開放。
-每個 `401` 都帶有 `WWW-Authenticate: Bearer`，伺服器會以 warn 等級將它記錄為 `unauthenticated request refused`，
+每個 `401` 都帶有 `WWW-Authenticate: Bearer`；開啟 GitHub 登入時還帶有
+`resource_metadata="<origin>/.well-known/oauth-protected-resource"`（bearer 錯誤時另加 `error="invalid_token"`），
+讓 OAuth 用戶端找到登入入口。伺服器會以 warn 等級將它記錄為 `unauthenticated request refused`，
 包含 `reason`（`missing` 表示沒有憑證，`bad_bearer` 表示 token 錯誤）、method、路徑，以及來自受信任 proxy 時的
 `forwarded_for`；從不記錄收到的 token。看板收到 `401` 時只顯示登入畫面；
 GitHub 登入未開啟時，該畫面會說明看板是私有的，且不提供登入連結。
@@ -155,7 +162,31 @@ curl -H "Authorization: Bearer $CARDOUT_TOKEN" http://127.0.0.1:8080/api/v1/repo
 **寫入記錄為擁有者。** 每個已驗證的寫入都以 GitHub login 記錄為人類擁有者：session 以它自己的 login 寫入，
 bearer 則以擁有者最近一次登入的 login 寫入；尚未有任何登入或未開啟登入時為 `owner`。Service 模式下不會有任何記錄為 `local` 的寫入。MCP 的寫入工具仍記錄
 傳入的 `agent`。伺服器會把 `GET`、`HEAD`、`OPTIONS` 以外的每個已驗證請求記錄為 `authenticated request`，
-包含 `cred`（`bearer` 或 `session`）、actor、method、路徑、狀態碼，以及來自受信任 proxy 時的 `forwarded_for`。
+包含 `cred`（`bearer`、`oauth` 或 `session`）、actor、method、路徑、狀態碼，以及來自受信任 proxy 時的 `forwarded_for`。
+
+### 以 OAuth 登入的用戶端
+
+開啟 GitHub 登入時，CardOut 也依 MCP authorization 規格，作為自己 `/mcp` 的 OAuth authorization server，
+因此 agent 不帶 header 也能連線，並在瀏覽器中登入：
+
+```sh
+claude mcp add --transport http cardout https://cards.example.com/mcp
+```
+
+接著在 Claude Code 執行 `/mcp`，選 `cardout` 進行驗證。用戶端讀取 `401` 的 `resource_metadata` 與
+`/.well-known/oauth-authorization-server` 的 metadata，在 `/oauth/register` 註冊自己，並在瀏覽器開啟
+`/oauth/authorize`。瀏覽器沒有 session 時，擁有者先以 GitHub 登入，接著同意頁詢問 **Allow** 或 **Deny**。
+Allow 會把一次性的 code 送回用戶端，用戶端再以 PKCE verifier 在 `/oauth/token` 換得 access token。
+
+- 只接受 redirect 為 `http` loopback（`localhost`、`127.0.0.1` 或 `[::1]`，任何 port）的 public client，
+  因此 code 只能送到擁有者電腦上的程式；必須使用 PKCE `S256`。Code 有效 5 分鐘，只能使用一次。
+- Access token 是擁有者的一個 session：有效 30 天，資料庫只存它的 SHA-256，並以核准它的 login 行事。
+  不提供 refresh token：過期後用戶端會要求重新登入。
+- 在看板上以 **Forget token** 登出會刪除帳號，連同它核准的所有 access token。
+- 瀏覽器的部分在 session cookie 所在的公開 origin 上進行；protected-resource metadata 指向用戶端所用 host 的 `/mcp`。
+
+Access token 無法安裝 skill：agent 的 web fetch 無法登入。沒有 `CARDOUT_TOKEN` 時，請從本儲存庫的 checkout 安裝
+（`cp -R skill/cardout ~/.claude/skills/`），或以 token 讀取 `/skill/`。
 
 ### 使用 bearer token 的用戶端
 
@@ -172,9 +203,6 @@ curl -H "Authorization: Bearer $CARDOUT_TOKEN" https://cards.example.com/metrics
 Service 模式下的 `/skill/` 以公開 URL 作為 origin，其中的 `curl` 與 `claude mcp add` 指令會送出
 `Authorization: Bearer $CARDOUT_TOKEN`。它從不包含 token 本身，而是請你先在 agent 的環境中設定 `CARDOUT_TOKEN`。
 Agent 讀取 `/skill/` 本身也需要這個 token（見 [MCP](mcp.zh-TW.md#安裝)）。
-
-不支援：只以 OAuth 登入的 MCP connector，例如 claude.ai 與 Claude 行動 app 的 connector，無法送出 bearer header，
-因此無法存取 `/mcp`。可以自訂 header 的用戶端，例如 Claude Code，則可以使用。
 
 要輪替 token，請修改 `CARDOUT_TOKEN` 並重新啟動伺服器；之後每個用戶端都需要新的 token。同一時間只有一個 token。
 看板的登入在重新啟動後依然有效。
@@ -631,16 +659,17 @@ cards（activity、rank 與儲存的狀態）與 rules。它不含 token、sessi
 CLI 是 `cardout export --file` 與 `cardout import --file`（`--file -` 代表 stdout 或 stdin）。見
 [從原始碼建置](build.zh-TW.md)。
 
-要以 [service 模式](#service-模式)執行，請在 `.env` 中設定 `CARDOUT_MODE=service` 與 token；沒有 `CARDOUT_TOKEN`
-時容器會拒絕啟動。API、`/mcp` 與 host 上的 `curl` 只需要 token。看板還需要 GitHub 登入，因為瀏覽器無法送出
-bearer token：註冊一個 callback 為 `<CARDOUT_PUBLIC_URL>/auth/github/callback` 的 OAuth App（只在 host 上使用時，
+要以 [service 模式](#service-模式)執行，請在 `.env` 中設定 `CARDOUT_MODE=service`，以及 GitHub 登入、token 或兩者；
+兩者皆無時容器會拒絕啟動。開啟 GitHub 登入時 agent 以 OAuth 登入，token 可省略；host 上的 `curl` 與其他無法登入的
+用戶端需要 token。看板需要 GitHub 登入，因為瀏覽器無法送出 bearer token：
+註冊一個 callback 為 `<CARDOUT_PUBLIC_URL>/auth/github/callback` 的 OAuth App（只在 host 上使用時，
 例如 `http://localhost:8080/auth/github/callback`），並設定它的 client ID 與 secret、`CARDOUT_SECRET` 與
 `CARDOUT_OWNER`（你在 GitHub 上已驗證的 email）。其他 `http://` 的公開 URL 會被拒絕，而開啟登入時 `https://` 的
 公開 URL 需要 `CARDOUT_TRUSTED_PROXY`：
 
 ```sh
 CARDOUT_MODE=service
-CARDOUT_TOKEN=<64 個十六進位字元>
+CARDOUT_TOKEN=<64 個十六進位字元，選用>
 CARDOUT_PUBLIC_URL=https://cards.example.com
 CARDOUT_TRUSTED_PROXY=172.16.0.0/12
 CARDOUT_SECRET=<64 個十六進位字元>

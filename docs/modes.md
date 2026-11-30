@@ -62,10 +62,12 @@ Rules for `--public-url`:
 
 Service mode puts CardOut on a server for one owner: you reach the board, the API and the agent tools from any
 machine, and every request but the probes, the search-engine pages and sign-in must prove it is you. Give the server
-its public URL and a token, and it may listen on any address:
+its public URL and [GitHub sign-in](#sign-in-in-service-mode), a static token, or both, and it may listen on any
+address. With GitHub sign-in on, agents such as Claude Code sign in with OAuth (see
+[Clients that sign in with OAuth](#clients-that-sign-in-with-oauth)); the token is only for clients that cannot:
 
 ```sh
-echo "CARDOUT_TOKEN=$(openssl rand -hex 32)" >> .env
+echo "CARDOUT_TOKEN=$(openssl rand -hex 32)" >> .env   # optional with GitHub sign-in on
 cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.example.com \
   --trusted-proxy 127.0.0.1/32
 ```
@@ -80,7 +82,8 @@ A service mode shared by a team, with access control, is planned (see [What's ne
 |                         | It must be `https://`; `http://` only on `localhost`, `127.0.0.1` or `[::1]`.             |
 | `--trusted-proxy`       | A peer range, such as `10.0.0.0/8` or `127.0.0.1/32`, whose `X-Forwarded-Proto` counts.   |
 |                         | Repeatable. Service mode only: in standalone or public mode the flag stops the server.    |
-| `CARDOUT_TOKEN`         | Required: the bearer token, at least 32 bytes. Removed from the environment once read.    |
+| `CARDOUT_TOKEN`         | Optional static bearer token, at least 32 bytes; required when GitHub sign-in is off.     |
+|                         | Removed from the environment once read.                                                   |
 | `CARDOUT_OWNER`         | The owner's email address, verified on their GitHub account, compared case-insensitively. |
 |                         | Required with GitHub sign-in on, unused without it.                                       |
 | `CARDOUT_TRUSTED_PROXY` | Comma-separated ranges, read in place of `--trusted-proxy` when no flag is given. Read    |
@@ -93,7 +96,7 @@ stays out of the process list. A bad setting stops the server at start with one 
 - `--mode service needs an https:// --public-url (http:// only on a loopback host such as localhost), got <url>`
 - `--trusted-proxy needs --mode service`
 - `--trusted-proxy "<value>" is not a CIDR (e.g. 10.0.0.0/8)`, for the flag and the variable alike
-- `--mode service needs CARDOUT_TOKEN (e.g. openssl rand -hex 32)`
+- `--mode service needs GitHub sign-in (clients then sign in with OAuth) or CARDOUT_TOKEN (e.g. openssl rand -hex 32)`
 - `CARDOUT_TOKEN must be at least 32 bytes (e.g. openssl rand -hex 32)`
 - `GitHub sign-in in service mode needs CARDOUT_OWNER (the owner's email, verified on their GitHub account)`
 - `CARDOUT_OWNER must be the owner's email address (verified on their GitHub account), not a GitHub login`
@@ -108,17 +111,20 @@ never the token.
 
 ### Who gets in
 
-A request is authenticated when it carries either credential:
+A request is authenticated when it carries one of these credentials:
 
-- `Authorization: Bearer <token>`, equal to `CARDOUT_TOKEN`. The API, `/mcp`, `/skill/` and `/metrics` take it,
-  from scripts, agents and scrapers.
+- `Authorization: Bearer <access token>`, an OAuth access token the owner granted (see
+  [Clients that sign in with OAuth](#clients-that-sign-in-with-oauth)). The API, `/mcp`, `/skill/` and `/metrics`
+  take it.
+- `Authorization: Bearer <token>`, equal to `CARDOUT_TOKEN` when it is set. The API, `/mcp`, `/skill/` and
+  `/metrics` take it, from scripts, agents and scrapers.
 - The board's session cookie, `cardout_session`, of a sign-in that service mode admitted under the owner's email.
   The board needs [GitHub sign-in](#github-sign-in), because a browser cannot send the bearer token. The owner is
   checked on every request, not only at sign-in, so any other session, such as one left from use in standalone mode
   or from before the upgrade that brought owner emails, counts as signed out until the owner signs in again.
 
-An `Authorization` header that is not exactly the token answers `401` on every path but the open pages outside
-`/api`, which pass before any credential is looked at. A cookie
+An `Authorization` header that is neither the token nor a live access token answers `401` on every path but the
+open pages outside `/api`, which pass before any credential is looked at. A cookie
 works with or without `Origin`; an `Origin`, when present, must be the public origin or a loopback one at the
 server's port, as must `Host`, or the request is refused with `403 forbidden`.
 
@@ -130,6 +136,7 @@ Without a credential, a request reaches only the open surface:
 | `/robots.txt`, `/sitemap.xml`, `/sitemap.txt`, `/r/<HASH>`  | `GET`, `HEAD`, as in [public mode](#public-mode). |
 | `/auth/github/login`, `/auth/github/callback`               | Sign-in; the callback lets in only the owner.     |
 | `/auth/logout`                                              | `POST`, which follows its `Origin` rule.          |
+| `/.well-known/oauth-*`, `/oauth/*`                          | OAuth for agents, with sign-in on.                |
 | `/api/v1/session`                                           | `GET`, `HEAD`, which answer signed-out.           |
 | `/` and the board's files, such as `/index.html`, `/app.js` | `GET`, `HEAD`: the board, so it can sign in.      |
 
@@ -142,7 +149,9 @@ Everything else needs a credential:
 | Anything else                            | `404 not found`.                                               |
 
 `/api/version` is under `/api` too. The board's files are the ones built into the binary; any other path is not
-open. Each `401` carries `WWW-Authenticate: Bearer`, and the server logs it at warn as
+open. Each `401` carries `WWW-Authenticate: Bearer`, with GitHub sign-in on also
+`resource_metadata="<origin>/.well-known/oauth-protected-resource"` (and `error="invalid_token"` for a wrong bearer),
+so an OAuth client finds where to sign in; and the server logs it at warn as
 `unauthenticated request refused`, with `reason` `missing` (no credential) or `bad_bearer` (a wrong token), the
 method, the path and, from a trusted proxy, `forwarded_for`; never the token it was sent. The board answers a `401` by
 showing only its sign-in screen; with GitHub sign-in off, that screen says the board is private and has no sign-in
@@ -163,8 +172,34 @@ The image's `HEALTHCHECK` probes `/readyz`, which stays open.
 writes as its own login, and the bearer as the login of the owner's newest sign-in, or `owner` before any sign-in
 or with sign-in off. Nothing is recorded as
 `local` in service mode. MCP write tools still record the `agent` they are given. The server logs each
-authenticated request other than `GET`, `HEAD` and `OPTIONS` as `authenticated request`, with `cred` (`bearer` or
-`session`), the actor, the method, the path, the status and, from a trusted proxy, `forwarded_for`.
+authenticated request other than `GET`, `HEAD` and `OPTIONS` as `authenticated request`, with `cred` (`bearer`,
+`oauth` or `session`), the actor, the method, the path, the status and, from a trusted proxy, `forwarded_for`.
+
+### Clients that sign in with OAuth
+
+With GitHub sign-in on, CardOut is also an OAuth authorization server for its own `/mcp`, after the MCP authorization
+spec, so an agent connects with no header and signs in from the browser:
+
+```sh
+claude mcp add --transport http cardout https://cards.example.com/mcp
+```
+
+Then run `/mcp` in Claude Code and pick `cardout` to authenticate. The client reads the `401`'s `resource_metadata`,
+the server's metadata at `/.well-known/oauth-authorization-server`, registers itself at `/oauth/register` and opens
+`/oauth/authorize` in the browser. There the owner signs in with GitHub when the browser has no session, and a
+consent page asks to **Allow** or **Deny**. Allow sends a one-time code back to the client, which trades it at
+`/oauth/token` with its PKCE verifier for an access token.
+
+- Only public clients with `http` loopback redirects (`localhost`, `127.0.0.1` or `[::1]`, any port) register, so a
+  code can reach only a program on the owner's machine; PKCE `S256` is required. Codes last 5 minutes and work once.
+- The access token is a session of the owner: it lasts 30 days, the database keeps only its SHA-256, and it acts as
+  the login that granted it. There are no refresh tokens: when it expires the client asks to sign in again.
+- Signing out of the board with **Forget token** deletes the account and with it every access token it granted.
+- The browser part runs on the public origin, where the session cookie lives; the protected-resource metadata
+  names the `/mcp` of the host the client used.
+
+The access token does not install the skill: an agent's web fetch cannot sign in. Without `CARDOUT_TOKEN`, install it
+from a checkout of this repository (`cp -R skill/cardout ~/.claude/skills/`), or fetch `/skill/` with the token.
 
 ### Clients with the bearer token
 
@@ -181,10 +216,6 @@ curl -H "Authorization: Bearer $CARDOUT_TOKEN" https://cards.example.com/metrics
 `/skill/` in service mode names the public URL as its origin, and its `curl` and `claude mcp add` commands send
 `Authorization: Bearer $CARDOUT_TOKEN`. It never contains the token: it asks for `CARDOUT_TOKEN` to be set in the
 agent's environment first. The agent needs the token to read `/skill/` itself, too (see [MCP](mcp.md#install)).
-
-Not supported: MCP connectors that sign in only with OAuth, such as those of claude.ai and the Claude mobile apps,
-cannot send a bearer header, so they cannot reach `/mcp`. Clients that let you set a header, such as Claude Code,
-work.
 
 To rotate the token, change `CARDOUT_TOKEN` and restart the server; every client then needs the new one. There is
 one token at a time. Board sign-ins survive the restart.
@@ -681,16 +712,17 @@ is already present and imports it; a URL owned by a hash that is not being repla
 stored tokens for those repositories, because the file has none. The same CLI on a host is `cardout export --file`
 and `cardout import --file` (`--file -` is stdout or stdin). See [Build from source](build.md).
 
-To run [service mode](#service-mode), set `CARDOUT_MODE=service` and the token in `.env`; without `CARDOUT_TOKEN`
-the container refuses to start. The API, `/mcp` and host-side `curl` need only the token. The board needs GitHub
-sign-in too, because a browser cannot send the bearer token: register an OAuth App whose callback is
+To run [service mode](#service-mode), set `CARDOUT_MODE=service` and GitHub sign-in, the token, or both, in `.env`;
+with neither the container refuses to start. With GitHub sign-in on, agents sign in with OAuth and the token is
+optional; host-side `curl` and other clients that cannot sign in need the token. The board needs GitHub sign-in,
+because a browser cannot send the bearer token: register an OAuth App whose callback is
 `<CARDOUT_PUBLIC_URL>/auth/github/callback`, such as `http://localhost:8080/auth/github/callback` for use on the
 host alone, and set its client ID and secret, `CARDOUT_SECRET` and `CARDOUT_OWNER`, your email verified on GitHub.
 Any other `http://` public URL is refused, and an `https://` one with sign-in needs `CARDOUT_TRUSTED_PROXY`:
 
 ```sh
 CARDOUT_MODE=service
-CARDOUT_TOKEN=<64 hex characters>
+CARDOUT_TOKEN=<64 hex characters, optional>
 CARDOUT_PUBLIC_URL=https://cards.example.com
 CARDOUT_TRUSTED_PROXY=172.16.0.0/12
 CARDOUT_SECRET=<64 hex characters>

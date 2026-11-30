@@ -43,7 +43,6 @@ With Docker, `compose.yaml` runs CardOut in service mode on `http://localhost:80
    git clone https://github.com/cmj0121/cardout.git && cd cardout
    cat > .env <<EOF
    CARDOUT_MODE=service
-   CARDOUT_TOKEN=$(openssl rand -hex 32)
    CARDOUT_SECRET=$(openssl rand -hex 32)
    CARDOUT_GITHUB_CLIENT_ID=<the app's client ID>
    CARDOUT_GITHUB_CLIENT_SECRET=<the app's client secret>
@@ -58,17 +57,17 @@ With Docker, `compose.yaml` runs CardOut in service mode on `http://localhost:80
    make up
    ```
 
-4. Connect Claude Code with the token from `.env`, then ask it to install the skill:
+4. Install the skill from this checkout and connect Claude Code, then run `/mcp` in Claude Code, pick `cardout` and
+   sign in: the browser opens, you sign in with GitHub when needed and **Allow** the access:
 
    ```sh
-   export CARDOUT_TOKEN=<CARDOUT_TOKEN from .env>
-   claude mcp add --transport http cardout http://localhost:8080/mcp \
-     --header "Authorization: Bearer $CARDOUT_TOKEN"
+   cp -R skill/cardout ~/.claude/skills/
+   claude mcp add --transport http cardout http://localhost:8080/mcp
    ```
 
-   ```text
-   Read http://localhost:8080/skill/ with the header "Authorization: Bearer $CARDOUT_TOKEN" and install CardOut.
-   ```
+   Clients that cannot sign in with OAuth, such as scripts, use an optional static token: add
+   `CARDOUT_TOKEN=$(openssl rand -hex 32)` to `.env` and send `Authorization: Bearer $CARDOUT_TOKEN`
+   (see [Service mode](docs/modes.md#clients-with-the-bearer-token)).
 
 Host port 8080 must be free. `make down` stops and removes the containers and keeps the `cardout-data` volume, so a
 later `make up` still has the cards. `make export FILE=board.json` writes the board to one JSON file, with no tokens
