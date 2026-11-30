@@ -455,11 +455,14 @@ export function detail(card, parent = null) {
   );
 }
 
-function miniCard(card) {
+export function miniCard(card) {
   const pick = activePick(card);
   return h(
     "div",
-    { class: `mini-card status-${card.status}${pick ? " picked" : ""}` },
+    {
+      class: `mini-card status-${card.status}${pick ? " picked" : ""}`,
+      dataset: { type: card.type },
+    },
     h("span", { class: "card-key" }, card.key),
     h("a", { class: "card-subject", href: `#/card/${card.key}` }, card.subject),
     assignMark(card),

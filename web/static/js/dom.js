@@ -308,6 +308,43 @@ const ICONS = {
     ["path", { d: "M6.5 2.75H3.75a1 1 0 0 0-1 1v8.5a1 1 0 0 0 1 1H6.5" }],
     ["path", { d: "M6.75 8h7M11 5.25L13.75 8 11 10.75" }],
   ],
+  // Card types, told apart by shape alone. Epic: a stack of layers.
+  epic: [
+    [
+      "path",
+      { d: "M8 1.75l6.25 3.25L8 8.25 1.75 5z", "stroke-linejoin": "round" },
+    ],
+    ["path", { d: "M1.75 8.25L8 11.5l6.25-3.25", "stroke-linejoin": "round" }],
+    ["path", { d: "M1.75 11.25L8 14.5l6.25-3.25", "stroke-linejoin": "round" }],
+  ],
+  // Story: an open book.
+  story: [
+    [
+      "path",
+      {
+        d: "M8 4.25C6.5 3 4.5 2.6 1.75 2.75v9.5c2.75-.15 4.75.25 6.25 1.5 1.5-1.25 3.5-1.65 6.25-1.5v-9.5C11.5 2.6 9.5 3 8 4.25z",
+        "stroke-linejoin": "round",
+      },
+    ],
+    ["path", { d: "M8 4.25v9.5" }],
+  ],
+  // Task: a ticked box.
+  task: [
+    ["rect", { x: 2.25, y: 2.25, width: 11.5, height: 11.5, rx: 2 }],
+    ["path", { d: "M5.25 8.25l1.9 1.9 3.6-4", "stroke-linejoin": "round" }],
+  ],
+  // Bug: a beetle, its head, six legs and the split of its wings.
+  bug: [
+    ["rect", { x: 4.5, y: 5.5, width: 7, height: 8.75, rx: 3.5 }],
+    ["path", { d: "M6 5.5a2 2 0 0 1 4 0" }],
+    [
+      "path",
+      {
+        d: "M4.5 8.5H2M4.5 11.5H2.5M11.5 8.5H14M11.5 11.5h2M5.25 5.75L3.5 4M10.75 5.75L12.5 4",
+      },
+    ],
+    ["path", { d: "M8 7.5v6.75" }],
+  ],
 };
 
 export const ICON_NAMES = Object.freeze(Object.keys(ICONS));
@@ -434,6 +471,10 @@ const SOLID = {
     cut: [["path", { d: "M6.75 8h3", "stroke-width": 3.5 }]],
     skip: [0],
   },
+  epic: { fill: [0] },
+  story: { fill: [0], cut: [1] },
+  task: { fill: [0], cut: [1] },
+  bug: { fill: [0, 1], cut: [3] },
 };
 
 // Larger spot illustrations (64x48); parts carry classes so CSS colours them.

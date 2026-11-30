@@ -18,6 +18,7 @@ import {
   fields,
   focusSelector,
   link,
+  miniCard,
   moveLabel,
   onBackdrop,
   openActionDialog,
@@ -1000,4 +1001,22 @@ test("closing the dialog falls back to the title when the opener is gone", () =>
     d.opener.parent = null;
     d.dialog.close();
     assert.equal(doc.activeElement, d.title);
+  }));
+
+test("the detail header and a mini card show the card's type icon; the mini card carries its type", () =>
+  withDom(() => {
+    for (const type of ["epic", "story", "task", "bug"]) {
+      const card = { ...base, type };
+      const [kicker] = detail(card).children;
+      const [mark] = kicker.children;
+      assert.equal(mark.className, `type type-${type}`);
+      assert.equal(mark.children[0].attrs.class, `icon icon-${type}`);
+
+      const mini = miniCard(card);
+      assert.equal(mini.dataset.type, type);
+      const [glyph] = all(mini, (n) =>
+        /^icon icon-/.test(n.attrs?.class ?? ""),
+      );
+      assert.equal(glyph.attrs.class, `icon icon-${type}`);
+    }
   }));

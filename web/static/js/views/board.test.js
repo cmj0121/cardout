@@ -12,6 +12,7 @@ import {
   carry,
   cardFace,
   cardMenu,
+  chips,
   closeMergedButton,
   closeMergedCopy,
   confirmCloseMerged,
@@ -42,6 +43,7 @@ import {
   sideHash,
   sideLinks,
   toggleFilter,
+  typeMark,
 } from "./board.js";
 
 const repos = [
@@ -1256,4 +1258,49 @@ test("cardFace shows the card's agent and model only when they are set", () => {
     findAll(model, (n) => cls(n) === "assign-agent"),
     [],
   );
+});
+
+test("typeMark shows each type's own icon before its name, solid when active", () => {
+  faceDocument();
+  const label = { epic: "Epic", story: "Story", task: "Task", bug: "Bug" };
+  for (const type of TYPES) {
+    const mark = typeMark(type);
+    assert.equal(cls(mark), `type type-${type}`);
+    const [glyph, name] = mark.children;
+    assert.equal(glyph.attrs.class, `icon icon-${type}`);
+    assert.equal(name.text, label[type]);
+    const solid = typeMark(type, { active: true }).children[0];
+    assert.equal(solid.attrs.class, `icon icon-${type} icon-solid`);
+  }
+});
+
+test("a type chip draws its icon solid while pressed and as an outline when left out", () => {
+  faceDocument();
+  const group = chips("Types", TYPES, ["bug"], () => {}, typeMark);
+  const glyphs = group.children.map((chip) => chip.children[0].children[0]);
+  assert.deepEqual(
+    glyphs.map((g) => g.attrs.class),
+    TYPES.map((t) =>
+      t === "bug" ? `icon icon-${t} icon-solid` : `icon icon-${t}`,
+    ),
+  );
+  const none = chips("Types", TYPES, [], () => {}, typeMark);
+  for (const chip of none.children)
+    assert.match(chip.children[0].children[0].attrs.class, /icon-solid$/);
+});
+
+test("cardFace carries its type for the stacked container look and shows its type icon", () => {
+  faceDocument();
+  for (const type of TYPES) {
+    const face = cardFace({
+      key: "CO-3F9A1B2C-7",
+      type,
+      status: "closed",
+      subject: "s",
+    });
+    assert.equal(face.dataset.type, type);
+    assert.equal(face.dataset.key, "CO-3F9A1B2C-7");
+    const [glyph] = findAll(face, (n) => cls(n).startsWith("icon icon-"));
+    assert.equal(glyph.attrs.class, `icon icon-${type}`);
+  }
 });
