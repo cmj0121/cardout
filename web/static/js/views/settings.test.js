@@ -93,6 +93,7 @@ const ORIGIN = "http://127.0.0.1:8080";
 test("SETUP_STATUSES lists board columns, then blocked and closed", () => {
   assert.deepEqual(SETUP_STATUSES, [
     "initial",
+    "queued",
     "planning",
     "processing",
     "verifying",

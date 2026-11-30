@@ -429,7 +429,7 @@ func TestListCardsFiltersAndCounts(t *testing.T) {
 	if err != nil || !slices.Equal(keys(merged), []string{ka(6), ka(7)}) {
 		t.Fatalf("merged = %v, %v", keys(merged), err)
 	}
-	mixed, _ := s.ListCards(ctx, CardFilter{Repo: repoA, Status: []string{"blocked", "processing"}, Type: []string{"bug", "epic"}})
+	mixed, _ := s.ListCards(ctx, CardFilter{Repo: repoA, Status: []string{"blocked", "queued"}, Type: []string{"bug", "epic"}})
 	if !slices.Equal(keys(mixed), []string{ka(1), ka(5)}) {
 		t.Fatalf("mixed = %v", keys(mixed))
 	}
@@ -594,6 +594,11 @@ func TestUnblock(t *testing.T) {
 	_, err = s.Unblock(ctx, ka(99), "planning", "x", human)
 	wantCode(t, err, NotFound)
 
+	setStatus(t, s, ka(4), "blocked")
+	if c, err := s.Unblock(ctx, ka(4), "queued", "ready again", human); err != nil || c.Status != "queued" {
+		t.Fatalf("unblock to queued = %+v, %v", c, err)
+	}
+
 	card, err := s.Unblock(ctx, ka(5), "planning", "Only #/ paths are allowed", human)
 	if err != nil {
 		t.Fatal(err)
@@ -752,6 +757,7 @@ func TestLinkValidation(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
 	giveAC(t, s, ka(3))
+	queue(t, s, ka(3))
 	mustPick(t, s, ka(3), agentA)
 	badBranches := []string{"", "  ", "-feat", "feat..x", "feat x", "feat~1", "fe@t", strings.Repeat("b", MaxBranch+1)}
 	badPRs := []string{"", "github.com/x/y/pull/1", "ftp://github.com/x", "https://", "javascript:alert(1)", "http://%zz",
@@ -771,7 +777,7 @@ func TestLinkValidation(t *testing.T) {
 	if _, err := s.UpdateCard(ctx, ka(3), CardPatch{SetBranch: true, Branch: new(strings.Repeat("b", MaxBranch))}, human); err != nil {
 		t.Fatalf("branch at the limit: %v", err)
 	}
-	if c, _ := s.GetCard(ctx, ka(3)); len(c.Activity) != 4 {
+	if c, _ := s.GetCard(ctx, ka(3)); len(c.Activity) != 5 {
 		t.Fatalf("rejected links logged activity: %+v", c.Activity)
 	}
 }
@@ -1052,6 +1058,14 @@ func giveAC(t *testing.T, s *SQL, key string) {
 	}
 }
 
+// queue moves an initial task or bug to queued, as a human would.
+func queue(t *testing.T, s *SQL, key string) {
+	t.Helper()
+	if _, err := s.QueueCard(context.Background(), key, "", human); err != nil {
+		t.Fatalf("QueueCard %s: %v", key, err)
+	}
+}
+
 func mustPick(t *testing.T, s *SQL, key string, by Actor) Card {
 	t.Helper()
 	c, err := s.PickCard(context.Background(), key, by)
@@ -1087,6 +1101,7 @@ func TestPickCard(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
 	giveAC(t, s, ka(3))
+	queue(t, s, ka(3))
 
 	card, err := s.PickCard(ctx, ka(3), Actor{Kind: "agent", Name: "  claude "})
 	if err != nil {
@@ -1096,7 +1111,7 @@ func TestPickCard(t *testing.T) {
 	if card.Pick == nil || card.Pick.Agent != "claude" || card.Pick.At != e.At || card.Pick.LeaseUntil != plusMinutes(t, e.At, 30) {
 		t.Fatalf("pick = %+v, event = %+v", card.Pick, e)
 	}
-	if card.Status != "initial" || e.Kind != "pick" || e.Actor != agentA || card.UpdatedAt != e.At {
+	if card.Status != "queued" || e.Kind != "pick" || e.Actor != agentA || card.UpdatedAt != e.At {
 		t.Fatalf("card = %+v, event = %+v", card, e)
 	}
 	_, err = s.PickCard(ctx, ka(3), agentB)
@@ -1108,6 +1123,14 @@ func TestPickCard(t *testing.T) {
 	wantCode(t, err, Forbidden)
 	_, err = s.PickCard(ctx, ka(2), agentA)
 	wantCode(t, err, Forbidden)
+	_, err = s.PickCard(ctx, ka(4), agentA)
+	wantCode(t, err, Forbidden)
+	if err == nil || !strings.Contains(err.Error(), "queue it first") {
+		t.Fatalf("initial pick err = %v", err)
+	}
+	if c, _ := s.GetCard(ctx, ka(4)); c.Status != "initial" || c.Pick != nil {
+		t.Fatalf("refused initial pick changed the card: %+v", c)
+	}
 	for _, st := range []string{"merged", "closed", "blocked"} {
 		setStatus(t, s, ka(4), st)
 		_, err = s.PickCard(ctx, ka(4), agentA)
@@ -1128,6 +1151,7 @@ func TestPickCard(t *testing.T) {
 		_, err = s.PickCard(ctx, ka(8), by)
 		wantCode(t, err, Invalid)
 	}
+	queue(t, s, ka(8))
 	mustPick(t, s, ka(8), Actor{Kind: "agent", Name: strings.Repeat("é", MaxAgentName)})
 	_, err = s.PickCard(ctx, ka(99), agentA)
 	wantCode(t, err, NotFound)
@@ -1136,12 +1160,13 @@ func TestPickCard(t *testing.T) {
 func TestPickMissingACBlocks(t *testing.T) {
 	s := fixture(t)
 
+	queue(t, s, ka(3))
 	card := mustPick(t, s, ka(3), agentA)
 	e := last(card)
 	if card.Status != "blocked" || card.Pick != nil {
 		t.Fatalf("card = %+v", card)
 	}
-	if e.Kind != "block" || e.From != "initial" || e.To != "blocked" || e.Text != "missing acceptance criteria" || e.Actor != agentA {
+	if e.Kind != "block" || e.From != "queued" || e.To != "blocked" || e.Text != "missing acceptance criteria" || e.Actor != agentA {
 		t.Fatalf("event = %+v", e)
 	}
 
@@ -1151,7 +1176,8 @@ func TestPickMissingACBlocks(t *testing.T) {
 	}
 
 	syncRules(t, s, "version: 1\nrepo:\n  hash: "+repoA+"\nblocked:\n  on_missing_ac: false\n")
-	if c := mustPick(t, s, ka(5), agentA); c.Status != "initial" || c.Pick == nil {
+	queue(t, s, ka(5))
+	if c := mustPick(t, s, ka(5), agentA); c.Status != "queued" || c.Pick == nil {
 		t.Fatalf("on_missing_ac false = %+v", c)
 	}
 }
@@ -1160,6 +1186,7 @@ func TestHolderOnly(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
 	giveAC(t, s, ka(3))
+	queue(t, s, ka(3))
 	mustPick(t, s, ka(3), agentA)
 	setStatus(t, s, ka(3), "verifying")
 
@@ -1205,6 +1232,7 @@ func TestSetStatusMoves(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
 	giveAC(t, s, ka(3))
+	queue(t, s, ka(3))
 	mustPick(t, s, ka(3), agentA)
 
 	_, err := s.SetStatus(ctx, ka(3), "verifying", "skip", agentA)
@@ -1212,7 +1240,7 @@ func TestSetStatusMoves(t *testing.T) {
 	_, err = s.SetStatus(ctx, ka(3), "planning", " ", agentA)
 	wantCode(t, err, Invalid)
 
-	for _, step := range [][2]string{{"initial", "planning"}, {"planning", "processing"}, {"processing", "verifying"}, {"verifying", "processing"}} {
+	for _, step := range [][2]string{{"queued", "planning"}, {"planning", "processing"}, {"processing", "verifying"}, {"verifying", "processing"}} {
 		card, err := s.SetStatus(ctx, ka(3), step[1], "to "+step[1], agentA)
 		if err != nil {
 			t.Fatalf("%v: %v", step, err)
@@ -1225,7 +1253,7 @@ func TestSetStatusMoves(t *testing.T) {
 			t.Fatalf("%v: pick = %+v", step, card.Pick)
 		}
 	}
-	for _, to := range []string{"merged", "closed", "blocked", "initial", "bogus"} {
+	for _, to := range []string{"merged", "closed", "blocked", "initial", "queued", "bogus"} {
 		_, err = s.SetStatus(ctx, ka(3), to, "x", agentA)
 		wantCode(t, err, Invalid)
 	}
@@ -1235,6 +1263,7 @@ func TestLeaseExpiry(t *testing.T) {
 	s, clock := fixtureClock(t)
 	ctx := context.Background()
 	giveAC(t, s, ka(3))
+	queue(t, s, ka(3))
 	mustPick(t, s, ka(3), agentA)
 	if _, err := s.SetStatus(ctx, ka(3), "planning", "plan", agentA); err != nil {
 		t.Fatal(err)
@@ -1271,6 +1300,7 @@ func TestRenewCard(t *testing.T) {
 	s, clock := fixtureClock(t)
 	ctx := context.Background()
 	giveAC(t, s, ka(3))
+	queue(t, s, ka(3))
 	mustPick(t, s, ka(3), agentA)
 
 	clock.advance(20 * time.Minute)
@@ -1293,6 +1323,7 @@ func TestRenewCard(t *testing.T) {
 
 	syncRules(t, s, "version: 1\nrepo:\n  hash: "+repoA+"\nhandle_time: 5m\n")
 	giveAC(t, s, ka(4))
+	queue(t, s, ka(4))
 	mustPick(t, s, ka(4), agentA)
 	clock.advance(5 * time.Minute)
 	if c, _ := s.GetCard(ctx, ka(4)); c.Pick != nil {
@@ -1304,6 +1335,7 @@ func TestLinkCard(t *testing.T) {
 	s, clock := fixtureClock(t)
 	ctx := context.Background()
 	giveAC(t, s, ka(3))
+	queue(t, s, ka(3))
 	mustPick(t, s, ka(3), agentA)
 
 	_, err := s.LinkCard(ctx, ka(3), nil, nil, agentA)
@@ -1337,6 +1369,7 @@ func TestFailVerify(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
 	giveAC(t, s, ka(3))
+	queue(t, s, ka(3))
 	mustPick(t, s, ka(3), agentA)
 	_, err := s.FailVerify(ctx, ka(3), "x", agentA)
 	wantCode(t, err, Invalid)
@@ -1372,6 +1405,7 @@ func TestPassCard(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
 	giveAC(t, s, ka(3))
+	queue(t, s, ka(3))
 	mustPick(t, s, ka(3), agentA)
 	_, err := s.PassCard(ctx, ka(3), "ok", agentA)
 	wantCode(t, err, Invalid)
@@ -1402,6 +1436,7 @@ func TestBlockReleaseClose(t *testing.T) {
 	ctx := context.Background()
 	for _, k := range []string{ka(3), ka(4), ka(5)} {
 		giveAC(t, s, k)
+		queue(t, s, k)
 		mustPick(t, s, k, agentA)
 	}
 
@@ -1412,7 +1447,7 @@ func TestBlockReleaseClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := last(card)
-	if card.Status != "blocked" || card.Pick != nil || e.Kind != "block" || e.From != "initial" || e.To != "blocked" || e.Text != "needs a decision" {
+	if card.Status != "blocked" || card.Pick != nil || e.Kind != "block" || e.From != "queued" || e.To != "blocked" || e.Text != "needs a decision" {
 		t.Fatalf("block: card = %+v, event = %+v", card, e)
 	}
 
@@ -1420,7 +1455,7 @@ func TestBlockReleaseClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e := last(card); card.Pick != nil || card.Status != "initial" || e.Kind != "release" || e.Text != "Released" {
+	if e := last(card); card.Pick != nil || card.Status != "queued" || e.Kind != "release" || e.Text != "Released" {
 		t.Fatalf("release: card = %+v, event = %+v", card, e)
 	}
 
@@ -1437,6 +1472,7 @@ func TestUnblockResetsCounters(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
 	giveAC(t, s, ka(3))
+	queue(t, s, ka(3))
 	mustPick(t, s, ka(3), agentA)
 	setStatus(t, s, ka(3), "verifying")
 	if _, err := s.PassCard(ctx, ka(3), "ok", agentA); err != nil {
@@ -1620,14 +1656,18 @@ func TestLegacyRulesReadAsPrivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := s.GetRules(ctx, repoA)
-	if err != nil || r.Visibility != "private" || r.Parallel != 3 || r.DefaultBranch != "trunk" {
+	if err != nil || r.Visibility != "private" || r.Parallel != 3 || r.DefaultBranch != "trunk" || r.AutoMerge {
 		t.Fatalf("rules = %+v, %v", r, err)
 	}
 	if _, r, err = s.SyncRules(ctx, repoA, []byte("version: 1\nrepo:\n  hash: "+repoA+"\nseo:\n  visibility: public\nagents:\n  parallel: 6\n"), SourceAgent, agentA); err != nil || r.Visibility != "public" || r.Parallel != 6 {
 		t.Fatalf("sync = %+v, %v", r, err)
 	}
-	if r, err = s.GetRules(ctx, repoA); err != nil || r.Visibility != "public" || r.Parallel != 6 {
+	if r, err = s.GetRules(ctx, repoA); err != nil || r.Visibility != "public" || r.Parallel != 6 || r.AutoMerge {
 		t.Fatalf("rules after sync = %+v, %v", r, err)
+	}
+	syncRules(t, s, "version: 1\nrepo:\n  hash: "+repoA+"\nagents:\n  auto_merge: true\n")
+	if r, err = s.GetRules(ctx, repoA); err != nil || !r.AutoMerge {
+		t.Fatalf("rules after auto_merge true = %+v, %v", r, err)
 	}
 }
 
@@ -1635,6 +1675,7 @@ func TestLegacyRulesReadAsPrivate(t *testing.T) {
 func passed(t *testing.T, s *SQL, key string) Card {
 	t.Helper()
 	giveAC(t, s, key)
+	queue(t, s, key)
 	mustPick(t, s, key, agentA)
 	setStatus(t, s, key, "verifying")
 	c, err := s.PassCard(context.Background(), key, "ok", agentA)
@@ -1654,6 +1695,8 @@ func TestMergeDue(t *testing.T) {
 	setStatus(t, s, ka(5), "blocked")
 	setStatus(t, s, ka(7), "planning")
 	setStatus(t, s, ka(8), "merged")
+	mustCreate(t, s, NewCard{Repo: repoA, Type: "task", Subject: "task 9"})
+	queue(t, s, ka(9))
 	if _, err := s.db.Exec(s.q("UPDATE cards SET merge_due_at = '2099-01-01T00:00:00.000Z' WHERE key = ?"), ka(7)); err != nil {
 		t.Fatal(err)
 	}
@@ -1662,7 +1705,7 @@ func TestMergeDue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(keys(due), []string{ka(3)}) || !slices.Equal(open, []string{ka(3), ka(7)}) {
+	if !slices.Equal(keys(due), []string{ka(3)}) || !slices.Equal(open, []string{ka(3), ka(7), ka(9)}) {
 		t.Fatalf("due = %v, open = %v", keys(due), open)
 	}
 	if _, err := s.MergeReport(ctx, repoA, nil, []string{ka(3)}, agentA); err != nil {
@@ -1753,11 +1796,15 @@ func TestDerivedStatus(t *testing.T) {
 		t.Fatalf("task = %s, %v", st, d)
 	}
 
+	queue(t, s, ka(4))
+	if st, _ := status(ka(2)); st != "queued" {
+		t.Fatalf("story with a queued child = %s", st)
+	}
 	setStatus(t, s, ka(4), "planning")
-	if st, _ := status(ka(2)); st != "processing" {
+	if st, _ := status(ka(2)); st != "queued" {
 		t.Fatalf("story with a started child = %s", st)
 	}
-	if st, _ := status(ka(1)); st != "processing" {
+	if st, _ := status(ka(1)); st != "queued" {
 		t.Fatalf("epic with a started grandchild = %s", st)
 	}
 
@@ -1788,12 +1835,12 @@ func TestDerivedStatus(t *testing.T) {
 	tree, _ := s.Tree(ctx, ka(1))
 	anc, _ := s.Ancestors(ctx, ka(3))
 	list, _ := s.ListCards(ctx, CardFilter{Repo: repoA, Type: []string{"epic"}})
-	if tree.Card.Status != "processing" || anc[0].Status != "processing" || anc[1].Status != "merged" ||
-		list[0].Status != "processing" || !list[0].Derived {
+	if tree.Card.Status != "queued" || anc[0].Status != "queued" || anc[1].Status != "merged" ||
+		list[0].Status != "queued" || !list[0].Derived {
 		t.Fatalf("tree = %s, ancestors = %+v, list = %+v", tree.Card.Status, anc, list)
 	}
 	counts, _ := s.Counts(ctx, repoA)
-	if counts["processing"] != 3 || counts["blocked"] != 0 || counts["merged"] != 2 || counts["closed"] != 3 {
+	if counts["processing"] != 2 || counts["queued"] != 1 || counts["blocked"] != 0 || counts["merged"] != 2 || counts["closed"] != 3 {
 		t.Fatalf("counts = %v", counts)
 	}
 

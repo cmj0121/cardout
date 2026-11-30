@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -21,8 +22,8 @@ import (
 
 var d8Tools = []string{
 	"card_block", "card_close", "card_comment", "card_fail", "card_file", "card_file_tree",
-	"card_get", "card_link", "card_list", "card_pass", "card_pick", "card_release", "card_renew",
-	"card_status", "card_tree", "merge_due", "merge_report", "repo_register", "repo_rules",
+	"card_get", "card_link", "card_list", "card_pass", "card_pick", "card_queue", "card_release", "card_renew",
+	"card_status", "card_tree", "card_unqueue", "card_wait", "merge_due", "merge_report", "repo_register", "repo_rules",
 	"repo_sync",
 }
 
@@ -35,8 +36,14 @@ func mcpServer(t *testing.T) *httptest.Server {
 // mcpServerWith is mcpServer reading repositories through rd.
 func mcpServerWith(t *testing.T, rd *fakeReader) *httptest.Server {
 	t.Helper()
+	return mcpServerOn(t, openStore(t), WithReader(rd))
+}
+
+// mcpServerOn is mcpServer over st with opts.
+func mcpServerOn(t *testing.T, st store.Store, opts ...Option) *httptest.Server {
+	t.Helper()
 	srv := httptest.NewUnstartedServer(nil)
-	guard, err := hostGuard(newTestServer(zerolog.Nop(), openStore(t), WithReader(rd)), srv.Listener.Addr().String(), "", zerolog.Nop())
+	guard, err := hostGuard(newTestServer(zerolog.Nop(), st, opts...), srv.Listener.Addr().String(), "", zerolog.Nop())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,6 +208,22 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 
 	key := ka(1)
 	k := func(kv ...any) map[string]any { return a(append([]any{"key", key}, kv...)...) }
+	callFail(t, sess, "card_pick", k(), "forbidden")
+	if q := call[cardsOut](t, sess, "card_queue", k("text", "ready")); len(q.Cards) != 1 || q.Cards[0].Key != key || q.Cards[0].Status != "queued" ||
+		q.Cards[0].Activity[len(q.Cards[0].Activity)-1].Text != "ready" {
+		t.Fatalf("card_queue = %+v", q)
+	}
+	callFail(t, sess, "card_queue", k(), "forbidden")
+	if q := call[cardsOut](t, sess, "card_unqueue", k()); len(q.Cards) != 1 || q.Cards[0].Status != "initial" {
+		t.Fatalf("card_unqueue = %+v", q)
+	}
+	callFail(t, sess, "card_unqueue", k(), "forbidden")
+	callFail(t, sess, "card_queue", map[string]any{"agent": " ", "key": key}, "invalid")
+	call[cardsOut](t, sess, "card_queue", k())
+	if q := call[cardsOut](t, sess, "card_queue", a("key", ka(2))); len(q.Cards) != 1 || q.Cards[0].Key != ka(3) {
+		t.Fatalf("card_queue epic = %+v", q)
+	}
+	callFail(t, sess, "card_queue", a("key", ka(2)), "invalid")
 	if c := call[store.Card](t, sess, "card_pick", k()); c.Pick == nil || c.Pick.Agent != agent {
 		t.Fatalf("card_pick = %+v", c)
 	}
@@ -249,6 +272,7 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 	}
 
 	key = call[store.Card](t, sess, "card_file", a("repo", repoA, "type", "bug", "subject", "bug", "ac", []string{"fixed"})).Key
+	call[cardsOut](t, sess, "card_queue", k())
 	call[store.Card](t, sess, "card_pick", k())
 	if c := call[store.Card](t, sess, "card_close", k("text", "wontfix")); c.Status != "closed" {
 		t.Fatalf("card_close = %+v", c)
@@ -321,6 +345,252 @@ func TestMCPRepoRegisterReadsRemote(t *testing.T) {
 		t.Fatalf("repo_rules = %+v", got)
 	}
 	callFail(t, sess, "repo_rules", map[string]any{"repo": repoC}, "not_found")
+}
+
+// fastWait makes card_wait poll every millisecond for the test.
+func fastWait(t *testing.T) {
+	t.Helper()
+	old := waitPoll
+	waitPoll = time.Millisecond
+	t.Cleanup(func() { waitPoll = old })
+}
+
+func TestMCPCardWait(t *testing.T) {
+	fastWait(t)
+	sess := mcpSession(t, mcpServer(t).URL)
+	with := func(kv ...any) map[string]any {
+		m := map[string]any{"agent": "bot"}
+		for i := 0; i < len(kv); i += 2 {
+			m[kv[i].(string)] = kv[i+1]
+		}
+		return m
+	}
+	call[store.Repo](t, sess, "repo_register", with("url", "https://example.invalid/t/a"))
+	for _, typ := range []string{"task", "bug", "story", "task"} {
+		call[store.Card](t, sess, "card_file", with("repo", repoA, "type", typ, "subject", typ, "ac", []string{"ok"}))
+	}
+	wait := func(kv ...any) []string {
+		t.Helper()
+		m := map[string]any{"repo": repoA, "timeout_seconds": 1, "queued_by": "any"}
+		for i := 0; i < len(kv); i += 2 {
+			m[kv[i].(string)] = kv[i+1]
+		}
+		out := call[cardListOut](t, sess, "card_wait", m)
+		var keys []string
+		for _, c := range out.Cards {
+			if c.Activity != nil {
+				t.Errorf("card_wait %s includes activity", c.Key)
+			}
+			keys = append(keys, c.Key)
+		}
+		return keys
+	}
+
+	start := time.Now()
+	if got := wait(); got != nil {
+		t.Fatalf("card_wait with only initial cards = %v", got)
+	}
+	if d := time.Since(start); d < time.Second {
+		t.Errorf("card_wait timed out after %v, want 1s", d)
+	}
+
+	call[cardsOut](t, sess, "card_queue", with("key", ka(1)))
+	call[cardsOut](t, sess, "card_queue", with("key", ka(2)))
+	call[cardsOut](t, sess, "card_queue", with("key", ka(4)))
+	call[store.Card](t, sess, "card_pick", with("key", ka(4)))
+	start = time.Now()
+	if got := wait(); !slices.Equal(got, []string{ka(1), ka(2)}) {
+		t.Fatalf("card_wait = %v, want %s,%s (unpicked tasks and bugs only)", got, ka(1), ka(2))
+	}
+	if d := time.Since(start); d > 500*time.Millisecond {
+		t.Errorf("card_wait took %v with cards ready", d)
+	}
+	if got := wait("exclude", []string{ka(1)}); !slices.Equal(got, []string{ka(2)}) {
+		t.Fatalf("card_wait exclude = %v", got)
+	}
+	if got := wait("exclude", []string{ka(1), ka(2)}); got != nil {
+		t.Fatalf("card_wait all excluded = %v", got)
+	}
+
+	released := make(chan error, 1)
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{Name: "card_release", Arguments: with("key", ka(4))})
+		if err == nil && res.IsError {
+			err = errors.New(resultText(res))
+		}
+		released <- err
+	}()
+	if got := wait("exclude", []string{ka(1), ka(2)}, "timeout_seconds", 5); !slices.Equal(got, []string{ka(4)}) {
+		t.Fatalf("card_wait mid-wait = %v, want %s", got, ka(4))
+	}
+	if err := <-released; err != nil {
+		t.Fatalf("card_release: %v", err)
+	}
+
+	for _, s := range []int{-1, 121} {
+		callFail(t, sess, "card_wait", map[string]any{"repo": repoA, "timeout_seconds": s}, "invalid")
+	}
+	callFail(t, sess, "card_wait", map[string]any{"repo": repoA, "exclude": make([]string, 501)}, "invalid")
+	callFail(t, sess, "card_wait", map[string]any{"repo": repoA, "queued_by": "agent"}, "invalid")
+	callFail(t, sess, "card_wait", map[string]any{"repo": repoB}, "not_found")
+}
+
+func TestMCPCardWaitQueuedBy(t *testing.T) {
+	fastWait(t)
+	st := openStore(t)
+	sess := mcpSession(t, mcpServerOn(t, st).URL)
+	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/a"})
+	for range 4 {
+		call[store.Card](t, sess, "card_file", map[string]any{"agent": "bot", "repo": repoA, "type": "task", "subject": "t", "ac": []string{"ok"}})
+	}
+	ctx := context.Background()
+	human, bot := store.Actor{Kind: "human", Name: "local"}, store.Actor{Kind: "agent", Name: "bot"}
+	steps := []struct {
+		key string
+		fn  func(context.Context, string, string, store.Actor) ([]store.Card, error)
+		by  store.Actor
+	}{
+		{ka(1), st.QueueCard, human},
+		{ka(2), st.QueueCard, bot},
+		{ka(3), st.QueueCard, human}, {ka(3), st.UnqueueCard, human}, {ka(3), st.QueueCard, bot},
+		{ka(4), st.QueueCard, bot}, {ka(4), st.UnqueueCard, bot}, {ka(4), st.QueueCard, human},
+	}
+	for _, s := range steps {
+		if _, err := s.fn(ctx, s.key, "", s.by); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wait := func(queuedBy string) []string {
+		t.Helper()
+		m := map[string]any{"repo": repoA, "timeout_seconds": 1}
+		if queuedBy != "" {
+			m["queued_by"] = queuedBy
+		}
+		var keys []string
+		for _, c := range call[cardListOut](t, sess, "card_wait", m).Cards {
+			keys = append(keys, c.Key)
+		}
+		return keys
+	}
+	for _, by := range []string{"", "human"} {
+		if got := wait(by); !slices.Equal(got, []string{ka(1), ka(4)}) {
+			t.Fatalf("card_wait queued_by %q = %v, want %s,%s (last queued by a person)", by, got, ka(1), ka(4))
+		}
+	}
+	if got := wait("any"); !slices.Equal(got, []string{ka(1), ka(2), ka(3), ka(4)}) {
+		t.Fatalf("card_wait queued_by any = %v", got)
+	}
+}
+
+// waitersGauge reads cardout_mcp_waiters from srv's metrics.
+func waitersGauge(t *testing.T, srv *httptest.Server) string {
+	t.Helper()
+	res, err := http.Get(srv.URL + metricsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(string(b)) {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "cardout_mcp_waiters "); ok {
+			return v
+		}
+	}
+	t.Fatalf("no cardout_mcp_waiters in %s", b)
+	return ""
+}
+
+// untilGauge waits for the waiters gauge to read want.
+func untilGauge(t *testing.T, srv *httptest.Server, want string) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if waitersGauge(t, srv) == want {
+			return
+		}
+	}
+	t.Fatalf("cardout_mcp_waiters = %s, want %s", waitersGauge(t, srv), want)
+}
+
+func TestMCPCardWaitCapAndDrain(t *testing.T) {
+	fastWait(t)
+	old := maxWaiters
+	maxWaiters = 1
+	t.Cleanup(func() { maxWaiters = old })
+	d := &Drain{}
+	srv := mcpServerOn(t, openStore(t), WithDrain(d))
+	sess := mcpSession(t, srv.URL)
+	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/a"})
+	args := map[string]any{"repo": repoA, "timeout_seconds": 30}
+
+	type result struct {
+		out cardListOut
+		d   time.Duration
+	}
+	done := make(chan result, 1)
+	go func() {
+		start := time.Now()
+		res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{Name: "card_wait", Arguments: args})
+		var out cardListOut
+		if err == nil && !res.IsError {
+			b, _ := json.Marshal(res.StructuredContent)
+			err = json.Unmarshal(b, &out)
+		}
+		if err != nil || res.IsError {
+			out.Cards = nil
+		}
+		done <- result{out, time.Since(start)}
+	}()
+	untilGauge(t, srv, "1")
+	callFail(t, sess, "card_wait", args, "busy")
+
+	d.Start()
+	select {
+	case r := <-done:
+		if r.out.Cards == nil || len(r.out.Cards) != 0 {
+			t.Fatalf("card_wait on drain = %+v, want an empty list", r.out)
+		}
+		if r.d > 10*time.Second {
+			t.Fatalf("card_wait on drain took %v", r.d)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("card_wait did not return on drain")
+	}
+	untilGauge(t, srv, "0")
+
+	call[store.Card](t, sess, "card_file", map[string]any{"agent": "bot", "repo": repoA, "type": "task", "subject": "t", "ac": []string{"ok"}})
+	call[cardsOut](t, sess, "card_queue", map[string]any{"agent": "bot", "key": ka(1)})
+	start := time.Now()
+	out := call[cardListOut](t, sess, "card_wait", map[string]any{"repo": repoA, "queued_by": "any", "timeout_seconds": 30})
+	if len(out.Cards) != 0 || time.Since(start) > time.Second {
+		t.Fatalf("card_wait while draining = %+v after %v, want an empty list at once", out, time.Since(start))
+	}
+}
+
+func TestMCPCardWaitStop(t *testing.T) {
+	fastWait(t)
+	stop, stopNow := context.WithCancel(context.Background())
+	defer stopNow()
+	srv := httptest.NewUnstartedServer(nil)
+	guard, err := hostGuard(newTestServer(zerolog.Nop(), openStore(t)), srv.Listener.Addr().String(), "", zerolog.Nop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Config.Handler = securityHeaders(guard)
+	srv.Config.BaseContext = func(net.Listener) context.Context { return context.WithValue(context.Background(), stopKey{}, stop) }
+	srv.Start()
+	t.Cleanup(srv.Close)
+	sess := mcpSession(t, srv.URL)
+	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/a"})
+	time.AfterFunc(100*time.Millisecond, stopNow)
+	start := time.Now()
+	out := call[cardListOut](t, sess, "card_wait", map[string]any{"repo": repoA, "timeout_seconds": 30})
+	if out.Cards == nil || len(out.Cards) != 0 || time.Since(start) > 10*time.Second {
+		t.Fatalf("card_wait on stop = %+v after %v, want an empty list at once", out, time.Since(start))
+	}
 }
 
 const initBody = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"raw","version":"0"}}}`

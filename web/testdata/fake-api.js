@@ -31,7 +31,7 @@ export function derive(children) {
   if (children.length === 0) return "initial";
   const done = children.every((s) => s === "merged" || s === "closed");
   if (done) return children.includes("merged") ? "merged" : "closed";
-  return children.some((s) => s !== "initial") ? "processing" : "initial";
+  return children.some((s) => s !== "initial") ? "queued" : "initial";
 }
 const asList = (v) => (v == null ? null : [v].flat());
 
@@ -274,6 +274,27 @@ export function createFakeApi({
     card.status = to;
     card.pick = null;
     log(card, kind, text, { from, to });
+  };
+  const below = (key) =>
+    ranked(find(key).repo)
+      .filter((c) => c.parent === key)
+      .flatMap((c) => [c, ...below(c.key)]);
+  // The server's QueueCard/UnqueueCard: a task/bug moves itself; an epic or
+  // story moves every matching task/bug beneath it, in rank order.
+  const requeue = (key, from, to, kind) => {
+    const card = mustFind(key);
+    const nests = (c) => c.type === "epic" || c.type === "story";
+    const fits = (c) => !nests(c) && c.status === from && !c.pick;
+    if (!nests(card)) {
+      if (card.pick) forbidden(`${key} is held by ${card.pick.agent}`);
+      if (card.status !== from)
+        forbidden(`cannot ${kind} a ${card.status} card`);
+    }
+    const moved = nests(card) ? below(key).filter(fits) : [card];
+    if (moved.length === 0) fail("invalid", `nothing to ${kind}`);
+    const text = kind === "queue" ? "Queued" : "Unqueued";
+    for (const c of moved) setStatus(c, to, kind, text);
+    return moved.map(present);
   };
 
   const ghURL = (fullName) => `https://github.com/${fullName.toLowerCase()}`;
@@ -576,6 +597,10 @@ export function createFakeApi({
       setStatus(card, to, "status", requireText(text, "text"));
       return present(card);
     },
+
+    queueCard: (key) => requeue(key, "initial", "queued", "queue"),
+
+    unqueueCard: (key) => requeue(key, "queued", "initial", "unqueue"),
   };
 
   const record =

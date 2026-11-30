@@ -82,6 +82,9 @@ func (e *mcEnv) verifying(t *testing.T, base *string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := e.st.QueueCard(e.ctx, c.Key, "", worker); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := e.st.PickCard(e.ctx, c.Key, worker); err != nil {
 		t.Fatal(err)
 	}
@@ -396,6 +399,7 @@ func TestStatusRecordsVerifyBase(t *testing.T) {
 	call[store.Repo](t, sess, "repo_register", a("url", mcURL))
 	key := call[store.Card](t, sess, "card_file", a("repo", repoA, "type", "task", "subject", "t", "ac", []string{"done"})).Key
 	k := func(kv ...any) map[string]any { return a(append([]any{"key", key}, kv...)...) }
+	call[cardsOut](t, sess, "card_queue", k())
 	call[store.Card](t, sess, "card_pick", k())
 	var c store.Card
 	for _, to := range []string{"planning", "processing", "verifying"} {

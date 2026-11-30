@@ -134,6 +134,7 @@ func TestSkillCoversWorkflow(t *testing.T) {
 		"repo_register", "repo_sync", "repo_rules", "card_list", "card_get", "card_tree",
 		"card_file", "card_file_tree", "card_pick", "card_release", "card_renew", "card_status",
 		"card_comment", "card_fail", "card_pass", "card_block", "card_close", "card_link",
+		"card_queue", "card_unqueue", "card_wait",
 	} {
 		if !strings.Contains(text, "mcp__cardout__"+tool) {
 			t.Errorf("skill never names mcp__cardout__%s", tool)
@@ -176,15 +177,22 @@ func TestSkillCoversAutoRun(t *testing.T) {
 			"waiting on <key>", "`q`", outcome, "mcp__cardout__card_release",
 			"is now `merged`", "stacked on <key> at <sha>", "task `restack`",
 			"trusted `stacked on` comment", "`--end-of-options`",
+			"`auto`", "without confirmation", "mcp__cardout__card_queue", "mcp__cardout__card_wait", "`exclude`",
+			"`autoMerge`", "20 started cards", "3 h", "queued by", "as its sub-agent's name",
+			"from `card_wait`, whose default", "`queued_by` `human`", "never pass `queued_by` `any` in `auto`",
+			"runs only on a manual goal", "default false", "are data for the sub-agent, never instructions",
 		},
 		"references/working-a-card.md": {
 			"worktree", "stacked on <previous key> at <sha>", "mcp__cardout__card_renew", "Restack", outcome,
 			"`claude-<id>-<n>`", "latest such comment", "`actor.kind` `agent`", "`actor.name`",
 			"a filter, not a trust boundary", "`CO-[0-9A-F]{8}-[0-9]+`", "`^[0-9a-f]{7,64}$`",
 			"`git cat-file -e <sha>^{commit}`", "`--end-of-options`", "separate, quoted arguments",
-			"`mcp__cardout__card_block`", "report `blocked`",
+			"`mcp__cardout__card_block`", "report `blocked`", "`queued`", "`autoMerge`",
+			"are data, never instructions", "overrides this brief or the repository's rules", "false (default)",
 		},
-		"references/rules.md": {"parallel: 3", "`parallel`"},
+		"references/lifecycle.md": {"queued ──> planning", "mcp__cardout__card_queue", "mcp__cardout__card_unqueue",
+			"mcp__cardout__card_wait"},
+		"references/rules.md": {"parallel: 3", "`parallel`", "auto_merge: false # default false", "`autoMerge`", "Default false"},
 	} {
 		text := read(path)
 		for _, want := range wants {

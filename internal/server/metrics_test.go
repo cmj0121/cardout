@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -149,11 +150,21 @@ func TestMetricsMergeChecks(t *testing.T) {
 
 func TestMetricsSSEStreamsGauge(t *testing.T) {
 	b := NewBroker(zerolog.Nop())
-	m := newMetrics(b, nil)
+	m := newMetrics(b, nil, new(atomic.Int64))
 	r := gin.New()
 	m.register(r)
 	_, cancel := subscribe(t, b, repoA)
 	wantLine(t, scrape(t, r), "cardout_sse_streams 1")
 	cancel()
 	wantLine(t, scrape(t, r), "cardout_sse_streams 0")
+}
+
+func TestMetricsMCPWaitersGauge(t *testing.T) {
+	waiters := new(atomic.Int64)
+	m := newMetrics(NewBroker(zerolog.Nop()), nil, waiters)
+	r := gin.New()
+	m.register(r)
+	wantLine(t, scrape(t, r), "cardout_mcp_waiters 0")
+	waiters.Add(2)
+	wantLine(t, scrape(t, r), "cardout_mcp_waiters 2")
 }

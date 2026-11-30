@@ -14,11 +14,13 @@ import {
   foldable,
   loadOrShow,
   menuLabel,
+  nestedUnder,
   nextExpiry,
   parseBoardQuery,
   pickLabel,
   pickRepo,
   pickTip,
+  queuedText,
   settingsHash,
   sideCounts,
   sideHash,
@@ -111,6 +113,87 @@ test("cardMenu offers Close only when allowed and Unblock only when blocked", ()
   assert.equal(blocked[3].href, "#/card/CO-3F9A1B2C-7?action=unblock");
 });
 
+const tile = (type, status, extra = {}) => ({
+  key: "CO-3F9A1B2C-7",
+  type,
+  status,
+  pick: null,
+  ...extra,
+});
+
+test("cardMenu offers Queue on an initial task or bug and Unqueue on a queued one", () => {
+  for (const type of ["task", "bug"]) {
+    const queue = cardMenu(tile(type, "initial"));
+    assert.deepEqual(labels(queue), ["Open", "Comment", "Queue", "Close"]);
+    assert.equal(queue[2].run, "queue");
+    assert.equal(queue[2].href, undefined, "it acts at once");
+    const unqueue = cardMenu(tile(type, "queued"));
+    assert.deepEqual(labels(unqueue), ["Open", "Comment", "Unqueue", "Close"]);
+    assert.equal(unqueue[2].run, "unqueue");
+  }
+  const picked = { agent: "codex", at: "2026-11-30T11:00:00Z" };
+  assert.deepEqual(labels(cardMenu(tile("task", "queued", { pick: picked }))), [
+    "Open",
+    "Comment",
+    "Close",
+  ]);
+  assert.deepEqual(labels(cardMenu(tile("task", "planning"))), [
+    "Open",
+    "Comment",
+    "Close",
+  ]);
+});
+
+test("cardMenu offers an epic or story Queue/Unqueue by its descendants only", () => {
+  const below = [tile("task", "initial"), tile("bug", "queued")];
+  for (const type of ["epic", "story"]) {
+    for (const status of ["initial", "queued"]) {
+      assert.deepEqual(
+        labels(cardMenu(tile(type, status, { derived: true }), { below })),
+        ["Open", "Comment", "Queue", "Unqueue", "Close"],
+        `${type} ${status}`,
+      );
+      assert.deepEqual(
+        labels(cardMenu(tile(type, status, { derived: true }))),
+        ["Open", "Comment", "Close"],
+        `${type} ${status} with nothing below`,
+      );
+    }
+    assert.deepEqual(
+      labels(
+        cardMenu(tile(type, "queued"), {
+          below: [tile("story", "initial"), tile("task", "processing")],
+        }),
+      ),
+      ["Open", "Comment", "Close"],
+    );
+  }
+});
+
+test("nestedUnder lists every card below a key, at any depth", () => {
+  const c = (key, parent = null) => ({ key, parent });
+  const below = nestedUnder([
+    c("E"),
+    c("S1", "E"),
+    c("T1", "S1"),
+    c("T2", "E"),
+    c("X"),
+  ]);
+  assert.deepEqual(
+    below("E").map((x) => x.key),
+    ["S1", "T1", "T2"],
+  );
+  assert.deepEqual(below("T1"), []);
+  assert.deepEqual(below("missing"), []);
+});
+
+test("queuedText counts what Queue or Unqueue moved", () => {
+  assert.equal(queuedText("queue", 1), "Card queued");
+  assert.equal(queuedText("queue", 3), "3 cards queued");
+  assert.equal(queuedText("unqueue", 1), "Card unqueued");
+  assert.equal(queuedText("unqueue", 2), "2 cards unqueued");
+});
+
 test("cardMenu adds move up/down for movable tiles, disabled at the ends", () => {
   const items = cardMenu(card("initial"), {
     movable: true,
@@ -154,9 +237,13 @@ test("sideCounts counts blocked and closed among the given cards", () => {
 });
 
 test("emptyCopy gives each column its own line and a filter miss its own", () => {
-  assert.deepEqual(emptyCopy("initial", false), {
+  assert.deepEqual(emptyCopy("queued", false), {
     icon: "tray",
     text: "Agents take the top card",
+  });
+  assert.deepEqual(emptyCopy("initial", false), {
+    icon: "chevron",
+    text: "Queue a card to hand it to agents",
   });
   assert.equal(emptyCopy("planning", false).text, "Nothing being planned");
   assert.equal(emptyCopy("processing", false).text, "No work in progress");
@@ -178,9 +265,11 @@ test("columnCounts counts each board column in order", () => {
     { status: "merged" },
     { status: "initial" },
     { status: "blocked" },
+    { status: "queued" },
   ];
   assert.deepEqual(columnCounts(cards), [
     { status: "initial", count: 2 },
+    { status: "queued", count: 1 },
     { status: "planning", count: 0 },
     { status: "processing", count: 0 },
     { status: "verifying", count: 0 },
@@ -191,7 +280,7 @@ test("columnCounts counts each board column in order", () => {
 test("foldable folds only Merged, and only on the wide board", () => {
   assert.equal(foldable("merged", false), true);
   assert.equal(foldable("merged", true), false);
-  for (const s of ["initial", "planning", "processing", "verifying"])
+  for (const s of ["initial", "queued", "planning", "processing", "verifying"])
     assert.equal(foldable(s, false), false, s);
 });
 
