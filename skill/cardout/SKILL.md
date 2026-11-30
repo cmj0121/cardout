@@ -286,7 +286,10 @@ landed (step 1).
 - **Comment every move.** Every status change carries a comment: what was done, what comes next.
 - **Block instead of guess.** A decision or access you lack goes to a human with `mcp__cardout__card_block`.
 - **Land with the key.** The commit carries the trailer `<trailer>: CO-<REPO-HASH>-<ID>` (`Cardout` by default),
-  with the server's hash; the hash is never written into `.cardout.yaml`.
+  with the server's hash; the hash is never written into `.cardout.yaml`. A card linked to a GitHub issue
+  (`card_get` → `issue`) also carries `Refs: #<number>` (`Refs: <owner>/<repo>#<number>` for an issue in another
+  repository) in the same trailer block, and its pull request body names both the card key and the issue; see
+  [working a card](references/working-a-card.md#3-build).
 - **Verify before it lands.** Move a card to `verifying` before its final pull request merges. The server's merge
   check counts only commits that land after that move; it marks the card `merged`, so never check merges yourself.
 

@@ -76,7 +76,21 @@ own line at the end of the message:
 <trailer>: CO-<REPO-HASH>-<ID>
 ```
 
-For example `Cardout: CO-3F9A1B2C-42` with the default trailer. Comment progress at milestones. During a long
+For example `Cardout: CO-3F9A1B2C-42` with the default trailer.
+
+When the card is linked to a GitHub issue (`card_get` → `issue`, `{number, url}`), every commit also carries a
+`Refs:` trailer in the same block, so the issue lists the commit. Write `Refs: #<number>` when the issue's URL
+(`github.com/<owner>/<repo>/issues/<number>`) names the repository you work in (`git remote get-url
+origin`), else `Refs: <owner>/<repo>#<number>`. Keep the colon: a bare `Refs #12` line in the block makes git, and
+the merge check, miss the card's trailer. The card's trailer alone marks it `merged`. With `issue` `null`, the
+commit carries the card's trailer only.
+
+```text
+Refs: #12
+Cardout: CO-3F9A1B2C-42
+```
+
+Comment progress at milestones. During a long
 build or test run, call `mcp__cardout__card_renew` before the handle time (`handleTimeMinutes`) runs out. When the
 work is built, `card_status` to `verifying` with a comment on what was built and where (branch or pull request).
 
@@ -97,9 +111,10 @@ Check every acceptance criterion with a clear yes or no, and run every command i
 After the pass, the card's branch lands through its pull request. Push to the default branch directly only when
 the repository's own rules explicitly allow it. Any merge style counts
 as long as the commit on the default branch carries the key; a squash keeps the trailer only if its message does.
-Comment where the work lives, then `mcp__cardout__card_release`. Do not check for the merge: the server's merge
-check marks the card `merged` once the commit is on the default branch. A review may still ask for changes before
-that.
+For a card linked to an issue, the pull request body names both the card key and the issue, as `Refs <issue url>`,
+so the issue shows the pull request. Comment where the work lives, then `mcp__cardout__card_release`. Do not
+check for the merge: the server's merge check marks the card `merged` once the commit is on the default branch. A
+review may still ask for changes before that.
 
 Once `card_pass` is recorded, the branch pushed and the pull request open, first send the coordinator one line with
 `SendMessage`: `<key> landing: <PR>`, with the pull request URL. It frees your slot in the coordinator's pool while
