@@ -483,10 +483,11 @@ func TestStatusRecordsVerifyBase(t *testing.T) {
 	key := call[store.Card](t, sess, "card_file", a("repo", repoA, "type", "task", "subject", "t", "ac", []string{"done"})).Key
 	k := func(kv ...any) map[string]any { return a(append([]any{"key", key}, kv...)...) }
 	call[cardsOut](t, sess, "card_queue", k())
-	call[store.Card](t, sess, "card_pick", k())
+	tok := call[pickOut](t, sess, "card_pick", k()).PickToken
+	h := func(kv ...any) map[string]any { return k(append([]any{"pick_token", tok}, kv...)...) }
 	var c store.Card
 	for _, to := range []string{"planning", "processing", "verifying"} {
-		c = call[store.Card](t, sess, "card_status", k("to", to, "text", "to "+to))
+		c = call[store.Card](t, sess, "card_status", h("to", to, "text", "to "+to))
 		if to != "verifying" && c.VerifyBase != nil {
 			t.Fatalf("%s: verify base %v", to, *c.VerifyBase)
 		}
@@ -495,13 +496,13 @@ func TestStatusRecordsVerifyBase(t *testing.T) {
 		t.Fatalf("verify base = %v", c.VerifyBase)
 	}
 
-	call[store.Card](t, sess, "card_fail", k("text", "red"))
+	call[store.Card](t, sess, "card_fail", h("text", "red"))
 	rd.push(mcURL, gitsrc.Commit{SHA: sha(2)})
-	if c = call[store.Card](t, sess, "card_status", k("to", "verifying", "text", "again")); c.VerifyBase == nil || *c.VerifyBase != sha(2) {
+	if c = call[store.Card](t, sess, "card_status", h("to", "verifying", "text", "again")); c.VerifyBase == nil || *c.VerifyBase != sha(2) {
 		t.Fatalf("re-entered verify base = %v", c.VerifyBase)
 	}
 
-	call[store.Card](t, sess, "card_block", k("text", "stuck"))
+	call[store.Card](t, sess, "card_block", h("text", "stuck"))
 	rd.setErr(mcURL, &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork})
 	req, err := http.NewRequest("POST", srv.URL+"/api/v1/cards/"+key+"/unblock", strings.NewReader(`{"to":"verifying","text":"retry"}`))
 	if err != nil {

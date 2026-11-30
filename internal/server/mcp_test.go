@@ -229,6 +229,8 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 
 	key := ka(1)
 	k := func(kv ...any) map[string]any { return a(append([]any{"key", key}, kv...)...) }
+	var tok string
+	h := func(kv ...any) map[string]any { return k(append([]any{"pick_token", tok}, kv...)...) }
 	callFail(t, sess, "card_pick", k(), "forbidden")
 	if q := call[cardsOut](t, sess, "card_queue", k("text", "ready")); len(q.Cards) != 1 || q.Cards[0].Key != key || q.Cards[0].Status != "queued" ||
 		q.Cards[0].Activity[len(q.Cards[0].Activity)-1].Text != "ready" {
@@ -245,36 +247,38 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 		t.Fatalf("card_queue epic = %+v", q)
 	}
 	callFail(t, sess, "card_queue", a("key", ka(2)), "invalid")
-	if c := call[store.Card](t, sess, "card_pick", k()); c.Pick == nil || c.Pick.Agent != agent {
-		t.Fatalf("card_pick = %+v", c)
+	picked := call[pickOut](t, sess, "card_pick", k())
+	if picked.Pick == nil || picked.Pick.Agent != agent || picked.PickToken == "" {
+		t.Fatalf("card_pick = %+v", picked)
 	}
+	tok = picked.PickToken
 	callFail(t, sess, "card_pick", map[string]any{"agent": "other", "key": key}, "conflict")
-	callFail(t, sess, "card_status", map[string]any{"agent": "other", "key": key, "to": "planning", "text": "x"}, "forbidden")
-	call[store.Card](t, sess, "card_renew", k())
-	callFail(t, sess, "card_link", map[string]any{"agent": "other", "key": key, "branch": "feat/x"}, "forbidden")
-	callFail(t, sess, "card_link", k(), "invalid")
-	callFail(t, sess, "card_link", k("branch", "-x"), "invalid")
-	callFail(t, sess, "card_link", k("pr", "not a url"), "invalid")
-	if c := call[store.Card](t, sess, "card_link", k("branch", "feat/x")); c.Branch == nil || *c.Branch != "feat/x" || c.PR != nil {
+	callFail(t, sess, "card_status", map[string]any{"agent": "other", "key": key, "pick_token": tok, "to": "planning", "text": "x"}, "forbidden")
+	call[store.Card](t, sess, "card_renew", h())
+	callFail(t, sess, "card_link", map[string]any{"agent": "other", "key": key, "pick_token": tok, "branch": "feat/x"}, "forbidden")
+	callFail(t, sess, "card_link", h(), "invalid")
+	callFail(t, sess, "card_link", h("branch", "-x"), "invalid")
+	callFail(t, sess, "card_link", h("pr", "not a url"), "invalid")
+	if c := call[store.Card](t, sess, "card_link", h("branch", "feat/x")); c.Branch == nil || *c.Branch != "feat/x" || c.PR != nil {
 		t.Fatalf("card_link branch = %+v", c)
 	}
 	pr := "https://github.com/cmj/cardout/pull/7"
-	if c := call[store.Card](t, sess, "card_link", k("pr", pr)); *c.Branch != "feat/x" || c.PR == nil || *c.PR != pr ||
+	if c := call[store.Card](t, sess, "card_link", h("pr", pr)); *c.Branch != "feat/x" || c.PR == nil || *c.PR != pr ||
 		c.Activity[len(c.Activity)-1].Kind != "link" {
 		t.Fatalf("card_link pr = %+v", c)
 	}
 	for _, to := range []string{"planning", "processing", "verifying"} {
-		if c := call[store.Card](t, sess, "card_status", k("to", to, "text", "to "+to)); c.Status != to {
+		if c := call[store.Card](t, sess, "card_status", h("to", to, "text", "to "+to)); c.Status != to {
 			t.Fatalf("card_status %s = %s", to, c.Status)
 		}
 	}
-	callFail(t, sess, "card_status", k("to", "merged", "text", "no"), "invalid")
-	call[store.Card](t, sess, "card_comment", k("text", "note"))
-	if c := call[store.Card](t, sess, "card_fail", k("text", "red")); c.Status != "processing" || c.VerifyFailures != 1 {
+	callFail(t, sess, "card_status", h("to", "merged", "text", "no"), "invalid")
+	call[store.Card](t, sess, "card_comment", h("text", "note"))
+	if c := call[store.Card](t, sess, "card_fail", h("text", "red")); c.Status != "processing" || c.VerifyFailures != 1 {
 		t.Fatalf("card_fail = %+v", c)
 	}
-	call[store.Card](t, sess, "card_status", k("to", "verifying", "text", "again"))
-	if c := call[store.Card](t, sess, "card_pass", k("text", "green")); c.PassedAt == nil {
+	call[store.Card](t, sess, "card_status", h("to", "verifying", "text", "again"))
+	if c := call[store.Card](t, sess, "card_pass", h("text", "green")); c.PassedAt == nil {
 		t.Fatalf("card_pass = %+v", c)
 	}
 	got := call[store.Card](t, sess, "card_get", map[string]any{"key": key})
@@ -283,19 +287,19 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 	}
 
 	key = ka(3)
-	call[store.Card](t, sess, "card_pick", k())
-	if c := call[store.Card](t, sess, "card_release", k()); c.Pick != nil {
+	tok = call[pickOut](t, sess, "card_pick", k()).PickToken
+	if c := call[store.Card](t, sess, "card_release", h()); c.Pick != nil {
 		t.Fatalf("card_release = %+v", c)
 	}
-	call[store.Card](t, sess, "card_pick", k())
-	if c := call[store.Card](t, sess, "card_block", k("text", "stuck")); c.Status != "blocked" {
+	tok = call[pickOut](t, sess, "card_pick", k()).PickToken
+	if c := call[store.Card](t, sess, "card_block", h("text", "stuck")); c.Status != "blocked" {
 		t.Fatalf("card_block = %+v", c)
 	}
 
 	key = call[store.Card](t, sess, "card_file", a("repo", repoA, "type", "bug", "subject", "bug", "ac", []string{"fixed"})).Key
 	call[cardsOut](t, sess, "card_queue", k())
-	call[store.Card](t, sess, "card_pick", k())
-	if c := call[store.Card](t, sess, "card_close", k("text", "wontfix")); c.Status != "closed" {
+	tok = call[pickOut](t, sess, "card_pick", k()).PickToken
+	if c := call[store.Card](t, sess, "card_close", h("text", "wontfix")); c.Status != "closed" {
 		t.Fatalf("card_close = %+v", c)
 	}
 }
@@ -425,7 +429,7 @@ func TestMCPCardWait(t *testing.T) {
 	call[cardsOut](t, sess, "card_queue", with("key", ka(1)))
 	call[cardsOut](t, sess, "card_queue", with("key", ka(2)))
 	call[cardsOut](t, sess, "card_queue", with("key", ka(4)))
-	call[store.Card](t, sess, "card_pick", with("key", ka(4)))
+	tok := call[pickOut](t, sess, "card_pick", with("key", ka(4))).PickToken
 	start = time.Now()
 	if got := wait(); !slices.Equal(got, []string{ka(1), ka(2)}) {
 		t.Fatalf("card_wait = %v, want %s,%s (unpicked tasks and bugs only)", got, ka(1), ka(2))
@@ -443,7 +447,7 @@ func TestMCPCardWait(t *testing.T) {
 	released := make(chan error, 1)
 	go func() {
 		time.Sleep(100 * time.Millisecond)
-		res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{Name: "card_release", Arguments: with("key", ka(4))})
+		res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{Name: "card_release", Arguments: with("key", ka(4), "pick_token", tok)})
 		if err == nil && res.IsError {
 			err = errors.New(resultText(res))
 		}
@@ -906,17 +910,17 @@ func TestMCPMergedCardStaysForHumans(t *testing.T) {
 	if _, err := st.QueueCard(ctx, ka(1), "", localActor); err != nil {
 		t.Fatal(err)
 	}
-	call[store.Card](t, sess, "card_pick", k())
+	tok := call[pickOut](t, sess, "card_pick", k()).PickToken
 	for _, to := range []string{"planning", "processing", "verifying"} {
-		call[store.Card](t, sess, "card_status", k("to", to, "text", to))
+		call[store.Card](t, sess, "card_status", k("pick_token", tok, "to", to, "text", to))
 	}
-	c := call[store.Card](t, sess, "card_pass", k("text", "green"))
+	c := call[store.Card](t, sess, "card_pass", k("pick_token", tok, "text", "green"))
 
 	res, err := st.MergeCheck(ctx, repoA, store.MergeScan{Landed: []store.Landing{{Key: ka(1), Base: c.VerifyBase}}, Checked: []string{ka(1)}}, store.System)
 	if err != nil || !slices.Equal(res.Merged, []string{ka(1)}) {
 		t.Fatalf("merge check = %+v, %v", res, err)
 	}
-	callFail(t, sess, "card_close", k("text", "tidy"), "forbidden")
+	callFail(t, sess, "card_close", k("pick_token", tok, "text", "tidy"), "forbidden")
 	callFail(t, sess, "card_pick", k(), "forbidden")
 	if got := call[store.Card](t, sess, "card_get", map[string]any{"key": ka(1)}); got.Status != "merged" {
 		t.Fatalf("status = %s", got.Status)
