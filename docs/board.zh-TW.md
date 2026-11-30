@@ -20,13 +20,18 @@
   `merged` 欄的 card 預設摺疊（欄首顯示「N cards hidden」，點擊即可展開）。可依類型篩選，並在同一欄內拖曳 card
   調整順序。
 - 看板即時更新：agent 透過 MCP 建立、認領或移動 card 時，不必重新整理就會出現。事件串流連線時，
-  標頭的標記顯示「Live」，斷線時顯示「Reconnecting…」，分頁隱藏時顯示「Paused」。每個可見的看板分頁各占一條即時連線，
+  navbar 的標記顯示「Live」，斷線時顯示「Reconnecting…」，分頁隱藏時顯示「Paused」。每個可見的看板分頁各占一條即時連線，
   而瀏覽器對同一 origin 大約只允許六條 HTTP/1.1 連線，所以同時開啟許多看板視窗時，後續的請求會等待；
   隱藏的分頁會釋出它的連線。
 - 回到隱藏過的分頁時，會出現一則簡短提示說明期間的變化（例如「3 cards moved while you were away」，附關閉按鈕），
-  移動過的 card 會從你離開時的位置滑到新位置；開啟減少動態效果時改以外框標示。New card、鈴鐺、merge checker
-  與 Repo setup 是工具列右側同一尺寸的圖示按鈕；repo 切換器與類型、blocked、closed 篩選留在左側。寬度 360px
-  時多出來的圖示收進 More actions。鈴鐺可選擇在分頁隱藏時接收瀏覽器通知：只有點擊時瀏覽器才會詢問權限，
+  移動過的 card 會從你離開時的位置滑到新位置；開啟減少動態效果時改以外框標示。
+- 看板、Repo setup 與 Blocked、Closed 檢視共用同一條固定的 navbar：左側是品牌與 repo 切換器；接著是 live 標記，
+  以及 merge checker、鈴鐺、Board、Blocked、Closed、Repo setup 與 New card 等同一尺寸的圖示按鈕；最右側是帳號選單。
+  切換檢視時 navbar 留在原位，鈴鐺與 merge checker 的倒數不會重設；切換 repo 時留在目前的檢視。目前的檢視以底線標示。
+  各檢視自己的控制項放在 navbar 下方：看板的類型篩選與 Blocked、Closed 計數（也是拖放目標），以及 Blocked
+  檢視的 drop rail。寬度 360px 時品牌只顯示 logo，較前面的圖示收進 More actions，Repo setup（或 repo 警告）
+  與 New card 留在列上。
+- 鈴鐺可選擇在分頁隱藏時接收瀏覽器通知：只有點擊時瀏覽器才會詢問權限，
   選擇接收的分頁在隱藏時會保留即時連線。瀏覽器封鎖通知時鈴鐺會呈灰色停用，瀏覽器不支援通知時則不顯示。
 - 卡片顯示類型、card 鍵值與標題；agent 認領中的 card 會顯示 pick 標記（從牌堆抽出的一張 card），
   滑過可看到「picked at … by …」，並有 `⋯` 動作選單。
@@ -46,10 +51,10 @@
 - `blocked` 與 `closed` 是附計數的獨立檢視。blocked 檢視是給人類的工作佇列：每張 card 顯示被 block 的原因，
   並可透過 **Unblock…** 將它移回流程。
 - 窄螢幕上看板一次顯示一欄，並以狀態選擇器切換。
-- GitHub 拒絕 repo 的 token 時（`repository unreadable: auth`），看板與 **Repo setup** 會在工具列下方說明：
+- GitHub 拒絕 repo 的 token 時（`repository unreadable: auth`），看板與 **Repo setup** 會在 navbar 下方說明：
   借用 GitHub 登入 token 的 repo 會提供 **Sign in to GitHub again**，它會更新 token、回到原本的頁面，並讓伺服器立刻重新讀取
   repo；使用自己 token 的 repo 則連到 **Repo setup** 更換 token（見 [模式](modes.zh-TW.md#github-拒絕借用的-token-時)）。
-- **Repo setup**（工具列右側動作圖示中的齒輪）顯示該 repo 各狀態的 card 數量、它的 **Source**（URL、預設分支、
+- **Repo setup**（navbar 中的齒輪）顯示該 repo 各狀態的 card 數量、它的 **Source**（URL、預設分支、
   讀取狀態與最近一次的錯誤，以及可新增、替換或移除的 access token）、生效中的規則（唯讀：請在預設分支的
   `.cardout.yaml` 中修改）與 **Refresh rules**；**Export CSV** 依看板順序下載該 repo 的 card；
   **Add repository** 會開啟有兩個分頁的對話框：**From GitHub** 可挑選並匯入你的帳號能存取的儲存庫
