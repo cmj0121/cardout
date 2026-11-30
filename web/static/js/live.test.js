@@ -75,6 +75,7 @@ function setup(t, opts = {}) {
     EventSourceImpl: es.FakeEventSource,
     doc,
     ...(opts.authorized && { authorized: opts.authorized }),
+    ...(opts.keepHidden && { keepHidden: opts.keepHidden }),
   });
   return { es, doc, changes, statuses, stop };
 }
@@ -135,6 +136,24 @@ test("a hidden tab closes the stream; showing it reopens and refetches", (t) => 
     changes.map((c) => c.kinds),
     [["ready"]],
   );
+});
+
+test("keepHidden keeps the stream open while hidden, still refetching", (t) => {
+  let keep = true;
+  const { es, doc, changes, statuses } = setup(t, { keepHidden: () => keep });
+  es.sources[0].emit("ready", "{}");
+  t.mock.timers.tick(250);
+  doc.show("hidden");
+  assert.equal(es.open().length, 1);
+  assert.notEqual(statuses.at(-1), "paused");
+  es.sources[0].emit("change", change("cards", ["CO-3F9A1B2C-1"]));
+  t.mock.timers.tick(250);
+  assert.equal(changes.length, 2);
+  doc.show("visible");
+  assert.equal(es.sources.length, 1, "no second stream on return");
+  keep = false;
+  doc.show("hidden");
+  assert.equal(es.open().length, 0);
 });
 
 test("a tab hidden from the start opens no stream until shown", (t) => {

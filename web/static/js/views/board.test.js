@@ -13,6 +13,7 @@ import {
   dropAction,
   glideFrom,
   heldRedraw,
+  notifyToggle,
   columnCounts,
   emptyCopy,
   expiryTimer,
@@ -828,4 +829,50 @@ test("cardFace shows no pick badge once the lease has expired", () => {
   });
   assert.equal(badgeOf(face), null);
   assert.equal(findAll(face, (n) => /agent-logo/.test(cls(n))).length, 0);
+});
+
+// A window whose Notification records each permission request.
+function notifyWindow(permission, answer = "granted") {
+  const asked = [];
+  const data = new Map();
+  class Notification {
+    static permission = permission;
+    static async requestPermission() {
+      asked.push(true);
+      Notification.permission = answer;
+      return answer;
+    }
+  }
+  return {
+    Notification,
+    asked,
+    localStorage: {
+      getItem: (k) => data.get(k) ?? null,
+      setItem: (k, v) => data.set(k, v),
+      removeItem: (k) => data.delete(k),
+    },
+  };
+}
+
+test("notifyToggle is absent without Notification and asks only on click", async () => {
+  faceDocument();
+  assert.equal(notifyToggle({}), null);
+
+  const win = notifyWindow("default");
+  const button = notifyToggle(win);
+  assert.equal(win.asked.length, 0, "building the board asks nothing");
+  assert.equal(button.attrs["aria-pressed"], "false");
+  await button.listeners.click();
+  assert.equal(win.asked.length, 1);
+  assert.equal(button.attrs["aria-pressed"], "true");
+  await button.listeners.click();
+  assert.equal(button.attrs["aria-pressed"], "false");
+  assert.equal(win.asked.length, 1);
+});
+
+test("notifyToggle is disabled when the browser denied notifications", () => {
+  faceDocument();
+  const button = notifyToggle(notifyWindow("denied"));
+  assert.equal(button.disabled, true);
+  assert.match(button.title, /blocked/);
 });

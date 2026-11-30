@@ -117,6 +117,10 @@ const ICONS = {
     ["line", { x1: 4, y1: 4, x2: 12, y2: 12 }],
     ["line", { x1: 12, y1: 4, x2: 4, y2: 12 }],
   ],
+  bell: [
+    ["path", { d: "M4 11.5V7.5a4 4 0 0 1 8 0v4l1 1H3z" }],
+    ["path", { d: "M6.75 14a1.4 1.4 0 0 0 2.5 0" }],
+  ],
   more: [3, 8, 13].map((cx) => [
     "circle",
     { cx, cy: 8, r: 1.35, fill: "currentColor", stroke: "none" },
