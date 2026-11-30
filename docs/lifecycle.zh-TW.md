@@ -128,6 +128,7 @@ Agent **認領**一張 card 來持有它。認領不會改變 card 的狀態：c
 | 狀態                                            | 認領                                         |
 | ----------------------------------------------- | -------------------------------------------- |
 | `queued`、`planning`、`processing`、`verifying` | 沒有人持有時，任何 agent 都能認領這張 card。 |
+| `queued`，相依尚未滿足                          | 相依通過驗證之前，agent 不會認領它。         |
 | `initial`                                       | agent 不會認領它：請先將它排入佇列。         |
 | `blocked`、`merged`、`closed`                   | card 不帶有認領。                            |
 
@@ -154,6 +155,24 @@ Agent **認領**一張 card 來持有它。認領不會改變 card 的狀態：c
 持有者每次將 card 移到新的狀態時，都會在 card 上**留下一則 comment**：說明它做了什麼、接下來要做什麼。
 這些 comment 讓活動紀錄讀起來就像一段完整的經過，人類不必詢問 agent 就能掌握工作進度，
 下一個認領這張 card 的 agent 也能從上一個 agent 停下的地方接續。
+
+## 相依
+
+task 或 bug 可以**相依**同一儲存庫的其他 task 或 bug：它的 `dependsOn` 列出這些 card 的 key。伺服器依相依關係派卡，
+不看 rank，所以人在看板上把 card 拖到它需要的 card 之前，它仍會等那張 card。
+
+- **相依何時算完成。** 相依的 card **通過驗證**（`verifying` 且有 `passedAt`）或 `merged` 就算滿足。接受通過驗證，
+  是因為下一張 card 可以疊在它尚未落地的 branch 上（見[疊著的 card](#疊著的-card)），merge 檢查會等 base。
+- **誰會等待。** 相依尚未滿足的 `initial` 或 `queued` card 會在 `waitingOn` 列出它。`card_wait` 不回傳這種 card，
+  認領它會回應 `forbidden`（`<key> waits on <deps>`）。已經開始（`planning` 或之後）的 card 不受影響。
+- **相依的 card 被關閉。** 它永遠不會通過，所以 card 留在 `queued` 等待，不會被派出；card 會在 `closedDeps`
+  列出它，看板顯示原因。由人類移除或替換這個相依。
+- **設定方式。** 建立時（`card_file`、`card_file_tree` 的每個節點）、持有者以 `card_link` 的 `depends_on`，
+  或人類在看板的 card 編輯表單、`PATCH` 的 `dependsOn`。每個相依都必須存在、在同一儲存庫、是另一張 task 或 bug、
+  不是 `closed`，而且相依關係不能形成環。
+
+`dependsOn` 決定 card **何時**派出；`stackedOn` 記錄它的 branch 建在**哪個 git base** 上。協調者從相依推導 base：
+唯一尚未 merge 的相依已通過驗證時，card 就疊在它上面，持有者再以 `card_link` 的 `stacked_on` 記錄。
 
 ## 處理期限
 

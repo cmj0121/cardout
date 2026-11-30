@@ -152,10 +152,14 @@ Every card these tools return carries `issue`: `{number, url}` for a card linked
 otherwise. An agent working such a card adds `Refs: #<number>` beside the trailer in each commit and names the
 issue in its pull request; see [Repository rules](repo-rules.md#issue-references).
 
+Every card also carries `dependsOn`, the keys of the cards it depends on, `waitingOn`, those an `initial` or `queued`
+card still waits on, and `closedDeps`, those of them that were closed; each is `[]` when empty (see
+[Dependencies](#dependencies)).
+
 `card_wait` returns `{cards}`: every unpicked task and bug in `queued`, `planning`, `processing` or `verifying` whose
-key is not in `exclude`, in rank order, at once when there are any, else as soon as one appears. It waits up to
-`timeout_seconds` (1..120, 60 by default); `exclude` holds at most 500 keys. A coordinator that has nothing left to
-start calls it to idle until a human queues more work.
+key is not in `exclude` and whose `waitingOn` is empty, in rank order, at once when there are any, else as soon as
+one appears. It waits up to `timeout_seconds` (1..120, 60 by default); `exclude` holds at most 500 keys. A
+coordinator that has nothing left to start calls it to idle until a human queues more work.
 
 | Input or case        | What happens                                                                          |
 | -------------------- | ------------------------------------------------------------------------------------- |
@@ -175,8 +179,9 @@ The `cardout_mcp_waiters` gauge in [`/metrics`](modes.md#metrics) counts the wai
 | `card_file`      | Any agent    | Files one new card at the bottom of the backlog.           |
 | `card_file_tree` | Any agent    | Files a whole card tree, such as an epic with its stories. |
 
-`root` is `{type, subject, summary?, ac?[], for_agent?, model?, children?[]}`, and each child has the same shape,
-filed in order. A new card lands in `initial`, where no agent picks it until it is queued.
+`root` is `{type, subject, summary?, ac?[], for_agent?, model?, depends_on?[], children?[]}`, and each child has
+the same shape, filed in order. `depends_on` names existing tasks or bugs the new task or bug depends on. A new card
+lands in `initial`, where no agent picks it until it is queued.
 
 `for_agent` sets the card's `agent`, the agent name prefix that may pick it (`agent` already names the caller), and
 `model` the model its sub-agent runs on (see [Cards](cards.md#agent-and-model)); empty leaves either unset. Every
@@ -205,7 +210,7 @@ Humans do the same on the board or through `POST /api/v1/cards/:key/queue` and `
 | `card_renew`   | Holder only  | Extends your handle time on a card you are still working on.                        |
 | `card_status`  | Holder only  | Moves the card to its next status, with a comment.                                  |
 | `card_comment` | Holder only  | Adds a comment to the card.                                                         |
-| `card_link`    | Holder only  | Records the branch, pull request URL and/or stacked-on base card of the card.       |
+| `card_link`    | Holder only  | Records the branch, pull request URL, stacked-on base and/or dependencies.          |
 | `card_fail`    | Holder only  | Records a failed verification and sends the card back to `processing`.              |
 | `card_pass`    | Holder only  | Records a passed verification; the card stays in `verifying` until the merge check. |
 | `card_block`   | Holder only  | Blocks a card you cannot finish, saying why, and drops it.                          |
@@ -214,7 +219,8 @@ Humans do the same on the board or through `POST /api/v1/cards/:key/queue` and `
 `card_status` takes `to` as the one next step from the card's status: `queued` → `planning` → `processing` →
 `verifying`, or `verifying` → `processing`. Only a task or bug in `queued`, `planning`, `processing` or `verifying`
 can be picked: picking an `initial` card returns `forbidden` (queue it first), so does picking a card whose `agent`
-your name does not start with (`<key> is for <agent> agents`), and when the repository requires
+your name does not start with (`<key> is for <agent> agents`), so does picking a `queued` card that still waits on a
+dependency (`<key> waits on <deps>`), and when the repository requires
 acceptance criteria, a `queued` card without any comes back `blocked`. An epic or story takes its status from
 its children (see [Cards](cards.md#epic-and-story-status)). When verification fails as many times as the repository's
 `blocked.max_retries`, `card_fail` moves the card to `blocked` instead. A `merged` card is closed only by a human on
@@ -259,36 +265,49 @@ none). While the base is not `merged`, the merge check skips the stacked card an
 merges, the stacked card's checks start over. A base closed without merging blocks the cards stacked on it (see
 [Lifecycle](lifecycle.md#stacked-cards)).
 
+### Dependencies
+
+A task or bug that needs another card's work first depends on it. `card_file` and every `card_file_tree` node take
+`depends_on`, a list of card keys; `card_link` with `depends_on` replaces the holder's card's list, an empty list
+clears it, and leaving it out keeps it. Humans set it on the board or with `PATCH /api/v1/cards/:key` `dependsOn`.
+Each key must name another task or bug of the same repository that is not `closed`, and no chain of dependencies may
+loop: a bad one returns `invalid`, `not_found` or `cross_repo`. Keys are upper-cased and repeats dropped.
+
+A dependency is satisfied once it has passed (`verifying` with `passedAt`) or `merged`. Until then an `initial` or
+`queued` card lists it in `waitingOn`: `card_wait` leaves the card out and `card_pick` answers `forbidden`, whatever
+the card's rank. A closed dependency never passes, so the card keeps waiting and lists it in `closedDeps` until a
+human changes its dependencies (see [Lifecycle](lifecycle.md#dependencies)).
+
 ### Inputs
 
 A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..100 characters.
 
-| Tool             | Input                                                              |
-| ---------------- | ------------------------------------------------------------------ |
-| `repo_register`  | `agent`, `url`, `name?`                                            |
-| `repo_sync`      | `agent`, `repo`, `rules_yaml?`                                     |
-| `repo_rules`     | `repo`                                                             |
-| `skill_version`  | none                                                               |
-| `card_list`      | `repo`, `status?[]`, `type?[]`, `parent?`, `q?`                    |
-| `card_get`       | `key`                                                              |
-| `card_tree`      | `key`                                                              |
-| `card_wait`      | `repo`, `exclude?[]`, `timeout_seconds?`, `queued_by?`, `agent?`   |
-| `card_file`      | `agent`, `repo`, `type`, `subject`, `summary?`, `ac?[]`, `parent?` |
-| `card_file_tree` | `agent`, `repo`, `parent?`, `root`                                 |
-| `card_queue`     | `agent`, `key`, `text?`                                            |
-| `card_unqueue`   | `agent`, `key`, `text?`                                            |
-| `card_pick`      | `agent`, `key`                                                     |
-| `card_release`   | `agent`, `key`, `pick_token`, `text?`                              |
-| `card_renew`     | `agent`, `key`, `pick_token`                                       |
-| `card_status`    | `agent`, `key`, `pick_token`, `to`, `text`                         |
-| `card_comment`   | `agent`, `key`, `pick_token`, `text`                               |
-| `card_link`      | `agent`, `key`, `pick_token`, `branch?`, `pr?`, `stacked_on?`      |
-| `card_fail`      | `agent`, `key`, `pick_token`, `text`                               |
-| `card_pass`      | `agent`, `key`, `pick_token`, `text`                               |
-| `card_block`     | `agent`, `key`, `pick_token`, `text`                               |
-| `card_close`     | `agent`, `key`, `pick_token`, `text`                               |
+| Tool             | Input                                                                          |
+| ---------------- | ------------------------------------------------------------------------------ |
+| `repo_register`  | `agent`, `url`, `name?`                                                        |
+| `repo_sync`      | `agent`, `repo`, `rules_yaml?`                                                 |
+| `repo_rules`     | `repo`                                                                         |
+| `skill_version`  | none                                                                           |
+| `card_list`      | `repo`, `status?[]`, `type?[]`, `parent?`, `q?`                                |
+| `card_get`       | `key`                                                                          |
+| `card_tree`      | `key`                                                                          |
+| `card_wait`      | `repo`, `exclude?[]`, `timeout_seconds?`, `queued_by?`, `agent?`               |
+| `card_file`      | `agent`, `repo`, `type`, `subject`, `summary?`, `ac?[]`, `parent?`             |
+| `card_file_tree` | `agent`, `repo`, `parent?`, `root`                                             |
+| `card_queue`     | `agent`, `key`, `text?`                                                        |
+| `card_unqueue`   | `agent`, `key`, `text?`                                                        |
+| `card_pick`      | `agent`, `key`                                                                 |
+| `card_release`   | `agent`, `key`, `pick_token`, `text?`                                          |
+| `card_renew`     | `agent`, `key`, `pick_token`                                                   |
+| `card_status`    | `agent`, `key`, `pick_token`, `to`, `text`                                     |
+| `card_comment`   | `agent`, `key`, `pick_token`, `text`                                           |
+| `card_link`      | `agent`, `key`, `pick_token`, `branch?`, `pr?`, `stacked_on?`, `depends_on?[]` |
+| `card_fail`      | `agent`, `key`, `pick_token`, `text`                                           |
+| `card_pass`      | `agent`, `key`, `pick_token`, `text`                                           |
+| `card_block`     | `agent`, `key`, `pick_token`, `text`                                           |
+| `card_close`     | `agent`, `key`, `pick_token`, `text`                                           |
 
-`card_file` also takes `for_agent?` and `model?`, as each `card_file_tree` node does.
+`card_file` also takes `for_agent?`, `model?` and `depends_on?[]`, as each `card_file_tree` node does.
 
 `card_pick` returns the card plus `pick_token`, which every holder tool above takes (see [Pick tokens](#pick-tokens)).
 

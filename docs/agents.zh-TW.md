@@ -226,6 +226,16 @@ Pull request 合併後，coordinator 呼叫 `repo_sync`，讓伺服器立刻執�
 3. 基底 card merge 之後，疊上去的分支會 restack 到預設分支上，重新驗證後落地。
    仍在等待基底的 card 會回報 `waiting on <key>`；之後的執行會替它 restack。
 
+### 相依其他 card 的 card
+
+順序以伺服器為準，不看看板上的 rank：`dependsOn` 尚未滿足（`waitingOn` 不為空）的 card 不能開始，`card_wait`
+不回傳它，認領也會被拒（見[生命週期](lifecycle.zh-TW.md#相依)）。協調者只在伺服器允許後才開始這種 card，
+在那之前回報 `waiting on <key>`；相依的 card 被關閉時也會回報，交給人類修改。
+
+它的 base 由相依推導。恰好一張相依已通過驗證但尚未 merge 時，card 疊在那張 card 的 branch 上，sub-agent 以
+`card_link` 的 `stacked_on` 記錄 base；有兩張以上尚未 merge 時，等到只剩一張。所有相依都已 merge，或沒有相依時，
+從預設分支開始，或如上疊在群組的前一張 card 上。
+
 ### Card 結束時
 
 每個 sub-agent 回報一個結果：`passed`、`landed`、`blocked`、`closed`、`skipped` 或 `failed`。

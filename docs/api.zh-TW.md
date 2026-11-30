@@ -53,7 +53,8 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 在 `PATCH` 中傳入 `"parent": null` 即清除上層，
 傳入 `"branch": null` 或 `"pr": null` 則清除 branch 或 pull request；`pr` 必須是 `http` 或 `https` URL。
 建立 card 與 `PATCH` 也接受 `agent` 與 `model`，即 card 的 [agent 與 model](cards.zh-TW.md#agent-與-model)；
-傳入 `null` 或空字串則清除。
+傳入 `null` 或空字串則清除。兩者也接受 `dependsOn`，即 card [相依](lifecycle.zh-TW.md#相依)的 card 鍵值清單；
+傳入 `[]` 則清除。
 `move` 接受一個 card 鍵值，並回傳該 repo 依新順序排列的 card。
 `close` 拒絕 `closed` card；`merged` card 只有人類能關閉。`merged/close` 依排序回傳它關閉的 card
 （沒有 merged card 時為 `[]`）；未提供 `text` 時，close comment 會說明是隨所有 merged card 一起從看板關閉。

@@ -128,6 +128,7 @@ shows a label, "picked at `<time>` by `<agent>`". The agent named on the label i
 | Status                                          | Pick                                              |
 | ----------------------------------------------- | ------------------------------------------------- |
 | `queued`, `planning`, `processing`, `verifying` | Any agent can pick the card when nobody holds it. |
+| `queued`, waiting on a dependency               | No agent picks it until its dependencies pass.    |
 | `initial`                                       | No agent picks it: queue it first.                |
 | `blocked`, `merged`, `closed`                   | The card carries no pick.                         |
 
@@ -157,6 +158,28 @@ token.
 Each time the holder moves a card to a new status, it **leaves a comment** on the card: what it did and what comes
 next. The comments make the activity log readable as a story, so a human can follow the work without asking the
 agent, and the next agent to pick the card can carry on from where the last one stopped.
+
+## Dependencies
+
+A task or bug can **depend on** other tasks or bugs of the same repository: its `dependsOn` lists their keys. The
+server dispatches cards by these dependencies, not by rank, so a card a human dragged above the card it needs still
+waits for it.
+
+- **When a dependency counts as done.** A dependency is satisfied once it has **passed** (`verifying` with
+  `passedAt`) or `merged`. Passed is enough because the next card can be stacked on its unlanded branch (see
+  [Stacked cards](#stacked-cards)); the merge check then waits for the base.
+- **What waits.** An `initial` or `queued` card with an unsatisfied dependency shows it in `waitingOn`. `card_wait`
+  leaves such a card out, and picking it answers `forbidden` (`<key> waits on <deps>`). A card that has already
+  started (`planning` or later) is not held back.
+- **A closed dependency.** It never passes, so the card keeps waiting in `queued` and is never dispatched; the card
+  lists it in `closedDeps`, and the board shows the reason. A human removes or replaces the dependency.
+- **Setting it.** On filing (`card_file`, each `card_file_tree` node), by the holder with `card_link`
+  `depends_on`, or by a human on the board's card edit form or `PATCH` `dependsOn`. Each dependency must exist, be in
+  the same repository, be another task or bug, not be `closed`, and no chain of dependencies may loop.
+
+`dependsOn` decides **when** a card is dispatched; `stackedOn` records **what git base** its branch is built on.
+The coordinator derives the base from the dependencies: a card whose one unmerged dependency has passed is stacked on
+it, and the holder records that with `card_link` `stacked_on`.
 
 ## Handle time
 
