@@ -1,4 +1,6 @@
 version: 1
+repo:
+  hash: 09956572
 git:
   default_branch: main
   trailer: Cardout
