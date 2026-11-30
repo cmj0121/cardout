@@ -218,6 +218,13 @@ export function rulesRows(rules, hash) {
       value: String(rules.parallel),
     },
     {
+      label: "Card language",
+      key: "agents.language",
+      value: rules.language
+        ? h("code", { lang: rules.language }, rules.language)
+        : h("span", { class: "rules-none" }, "Not set, each agent's own"),
+    },
+    {
       label: "Merge check interval",
       key: "merge_check.interval",
       value: minutesText(rules.mergeIntervalMinutes),

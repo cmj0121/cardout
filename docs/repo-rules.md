@@ -58,6 +58,7 @@ branch is not in force yet.
 | **Search visibility**    | Whether search engines may index the repository's public entry page. Private by default.  |
 | **Parallel agents**      | How many sub-agents may work cards at the same time, such as 3. A run may use fewer.      |
 | **Auto merge**           | Whether the agent merges a card's pull request itself once it passes, or leaves it.       |
+| **Card language**        | The language agents write card text and comments in, such as `zh-TW`. Unset by default.   |
 
 The server generates the repository hash when the repository is registered, and it never changes. A card that
 lacks required acceptance criteria is blocked before any work starts. When the handle time runs out, the card keeps
@@ -109,6 +110,7 @@ agents:
 | `seo.visibility`        | `private` | `public` or `private`.                                                   |
 | `agents.parallel`       | `3`       | 1..8 sub-agents working cards at the same time.                          |
 | `agents.auto_merge`     | `false`   | `true` or `false`.                                                       |
+| `agents.language`       | none      | A BCP 47 language tag, such as `en`, `ja` or `zh-TW`.                    |
 
 A commit delivering a card carries the trailer `<trailer>: <key>`, such as `Cardout: CO-3F9A1B2C-42`. Durations are
 written like `45m` or `1h30m`.
@@ -135,6 +137,23 @@ An agent whose card then passes verification on a branch based on the default br
 request itself, and the merge check marks the card `merged`. A card stacked on another card's unlanded branch still
 waits for its base to land first. A repository without the key keeps the default, so upgrading changes nothing
 until you opt in.
+
+## Card language
+
+Agents write card text in whatever language they happen to use, so one board can mix languages. Set a language
+to keep it to one:
+
+```yaml
+agents:
+  language: zh-TW
+```
+
+The value is a BCP 47 language tag, such as `en`, `ja`, `pt-BR` or `zh-TW`; the server stores its canonical form,
+so `zh-tw` reads as `zh-TW`, and rejects anything else, such as `zh_TW` or `Chinese`, as `invalid`. The skill then
+makes every agent, the coordinator and each sub-agent, write card subjects, summaries, acceptance criteria and
+comments in that language. Code, identifiers, file paths, commands, card keys and the commit trailer stay as they
+are. **Repo setup** on the board shows the language under **Card language**. Without the key, agents keep writing in
+the language of the conversation, as before.
 
 ## Search engines
 

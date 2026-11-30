@@ -39,6 +39,7 @@ seo:
 agents:
   parallel: 8
   auto_merge: true
+  language: zh-tw
 `
 	hash, name, r, err := ParseRules([]byte(text))
 	if err != nil {
@@ -47,6 +48,7 @@ agents:
 	want := Rules{
 		DefaultBranch: "trunk", Trailer: "Card-Out", Verify: []string{"make test", "go vet ./..."},
 		MaxRetries: 5, OnMissingAC: false, HandleTime: 120, MergeInterval: 1, MergeLimit: 100, Visibility: "public", Parallel: 8, AutoMerge: true,
+		Language: "zh-TW",
 	}
 	if hash != "3F9A1B2C" || name != "cardout" || !reflect.DeepEqual(r, want) {
 		t.Fatalf("hash = %s, name = %q, rules = %+v", hash, name, r)
@@ -64,6 +66,7 @@ func TestParseRulesBounds(t *testing.T) {
 		"repo:\n  hash: 3F9A1B2C\n  name: " + strings.Repeat("n", 200),
 		"seo:\n  visibility: public", "seo:\n  visibility: private", "seo: {}",
 		"agents:\n  parallel: 1", "agents:\n  parallel: 8", "agents: {}",
+		"agents:\n  language: en", "agents:\n  language: zh-TW", "agents:\n  language: zh-Hant-TW", "agents:\n  language: ja",
 	}
 	for _, extra := range ok {
 		text := base + extra + "\n"
@@ -87,6 +90,9 @@ func TestParseRulesBounds(t *testing.T) {
 		"git:\n  default_branch: x.lock",
 		"seo:\n  visibility: Public", "seo:\n  visibility: \"\"", "seo:\n  visibility: hidden", "seo:\n  index: true",
 		"agents:\n  parallel: 0", "agents:\n  parallel: 9", "agents:\n  parallel: -1", "agents:\n  parallel: two", "agents:\n  serial: 1",
+		"agents:\n  language: \"\"", "agents:\n  language: zh_TW", "agents:\n  language: Chinese", "agents:\n  language: english",
+		"agents:\n  language: und", "agents:\n  language: e", "agents:\n  language: \"zh TW\"", "agents:\n  language: 42",
+		"agents:\n  language: zh-TW-" + strings.Repeat("a", 30), "agents:\n  language: [en]",
 		"verify:\n" + strings.Repeat("  - x\n", 21), "verify:\n  - " + strings.Repeat("v", 1001), "verify:\n  - \" \"",
 	}
 	for _, extra := range bad {
@@ -162,5 +168,22 @@ func TestParseRulesParallel(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "agents.parallel must be 1..8") {
 			t.Errorf("parallel %s: err = %v", n, err)
 		}
+	}
+}
+
+func TestParseRulesLanguage(t *testing.T) {
+	base := "version: 1\n"
+	for extra, want := range map[string]string{
+		"": "", "agents: {}\n": "", "agents:\n  language: zh-TW\n": "zh-TW", "agents:\n  language: zh-tw\n": "zh-TW",
+		"agents:\n  language: EN\n": "en", "agents:\n  language: pt-BR\n": "pt-BR",
+	} {
+		_, _, r, err := ParseRules([]byte(base + extra))
+		if err != nil || r.Language != want {
+			t.Errorf("%q: language = %q, %v; want %q", extra, r.Language, err, want)
+		}
+	}
+	_, _, _, err := ParseRules([]byte(base + "agents:\n  language: klingon\n"))
+	if err == nil || !strings.Contains(err.Error(), "agents.language must be a language tag") {
+		t.Fatalf("err = %v", err)
 	}
 }

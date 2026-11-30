@@ -87,6 +87,9 @@ Read https://cards.example.com/skill/ with the header "Authorization: Bearer $CA
 `.cardout.yaml`，忽略 `rules_yaml`，並回傳 `source: "remote"`。讀不到時（`repo.readStatus` 為 `unreadable`，
 或儲存庫沒有 URL），必須提供 `rules_yaml`（最多 64 KiB），伺服器回傳 `source: "agent"`。檔案不存在時套用預設規則。
 
+`rules` 帶有所有生效中的規則，其中包括 `language`：agent 撰寫 card 內容與留言所用的語言標籤（`agents.language`，
+例如 `zh-TW`），儲存庫沒有設定時為 `""`。請見[儲存庫規則](repo-rules.zh-TW.md#card-語言)。
+
 `repo_rules` 回傳目前套用的規則，並多一個欄位 `repo`：看板所儲存的儲存庫資料。它不會讀取儲存庫，因此 agent 可以在
 同步之前，先確認某個 hash 屬於哪個儲存庫（看它的 `url`）。
 
