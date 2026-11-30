@@ -1,6 +1,14 @@
 import { clear, h, icon, illustration, loadingIn } from "../dom.js";
 import { afterCarry, carrying, enableDropZone, enableReorder } from "../dnd.js";
 import { agentLogo } from "../agents.js";
+import {
+  awayText,
+  awayTracker,
+  deferHidden,
+  disableNotify,
+  enableNotify,
+  notifyState,
+} from "../away.js";
 import { REDUCED_MOTION, landingSeed, measure, play } from "../flip.js";
 import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../model.js";
 import {
@@ -13,6 +21,7 @@ import {
 } from "../rules.js";
 import { addRepoButton } from "./add-repo.js";
 import { openCreate, sentence } from "./create.js";
+import { NOTICE_MS, notice } from "../toast.js";
 import { mergeCheckBadge } from "./merge-check.js";
 import { needsAttention, readBadge } from "./repo-form.js";
 
@@ -734,6 +743,48 @@ export function noRepos({ api, toast, go, session }) {
   );
 }
 
+const NOTIFY_TITLES = {
+  off: "Notify me of changes while this tab is hidden",
+  on: "Stop notifying me of changes while this tab is hidden",
+  denied: "Notifications are blocked for this site in the browser",
+};
+
+// The board's opt-in for background Notifications; permission is asked only
+// when it is clicked. None where the browser has no Notification.
+export function notifyToggle(win = window) {
+  if (notifyState(win) === "unsupported") return null;
+  const button = h(
+    "button",
+    { type: "button", class: "icon-button notify-toggle" },
+    icon("bell"),
+  );
+  const show = (state) => {
+    button.setAttribute("aria-label", NOTIFY_TITLES[state]);
+    button.title = NOTIFY_TITLES[state];
+    button.setAttribute("aria-pressed", String(state === "on"));
+    button.disabled = state === "denied";
+  };
+  button.addEventListener("click", async () => {
+    show(
+      notifyState(win) === "on" ? disableNotify(win) : await enableNotify(win),
+    );
+  });
+  show(notifyState(win));
+  return button;
+}
+
+// Under reduced motion the cards that changed while the tab was hidden are
+// marked for as long as the notice shows, instead of gliding.
+function highlight(board, keys) {
+  const els = keys
+    .map((key) => board.querySelector(`.board-card[data-key="${key}"]`))
+    .filter(Boolean);
+  for (const el of els) el.classList.add("away-changed");
+  setTimeout(() => {
+    for (const el of els) el.classList.remove("away-changed");
+  }, NOTICE_MS);
+}
+
 export function render(root, ctx) {
   const { api, session, route, go, toast } = ctx;
   const actor = { kind: "human", name: session.user.login };
@@ -749,6 +800,9 @@ export function render(root, ctx) {
 
   const narrow = window.matchMedia(NARROW);
   const reduced = window.matchMedia(REDUCED_MOTION);
+  // A hidden tab keeps its last draw, so on return the cards glide from
+  // where the user left them and a notice says what changed.
+  const away = awayTracker(document);
 
   // Capture runs before the list's own drop handler removes the slot.
   // A release that is not on the slotted list (outside, a refusing column,
@@ -791,6 +845,7 @@ export function render(root, ctx) {
   }
 
   const held = heldRedraw(() => draw());
+  const hidden = deferHidden(held.onChange, document);
   function onCarry(card, action, to, target) {
     if (action === "queue" || action === "unqueue") moved = card.key;
     held.hold(carry({ api, actor, toast, go }, card, action, to, target));
@@ -901,6 +956,7 @@ export function render(root, ctx) {
             icon("gear"),
           ),
           checker.el,
+          notifyToggle(),
           needsAttention(current) && readBadge(current, settingsHash(f.repo)),
         ),
         chips(
@@ -943,11 +999,16 @@ export function render(root, ctx) {
     // Cards that moved glide from their old place (after scroll is restored,
     // so both measures share one viewport).
     play(board, first, { reduced: reduced.matches });
+    const back = away.seen(f.repo, cards);
+    if (back) {
+      if (reduced.matches) highlight(board, [...back.moved, ...back.added]);
+      notice(awayText(back));
+    }
   }
 
   draw();
   root.addEventListener("drop", onDropCapture, true);
-  const unsubscribe = api.subscribe(held.onChange);
+  const unsubscribe = api.subscribe(hidden.onChange);
   narrow.addEventListener("change", draw);
   return () => {
     turn++;
@@ -955,6 +1016,8 @@ export function render(root, ctx) {
     narrow.removeEventListener("change", draw);
     root.removeEventListener("drop", onDropCapture, true);
     held.stop();
+    hidden.stop();
+    away.stop();
     unhook();
     expiry.stop();
   };

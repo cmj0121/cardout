@@ -210,6 +210,20 @@ test("an import notifies once and drops one repos echo per created repo", async 
   assert.equal(fired, 2);
 });
 
+test("watch passes keepHidden through to the stream", () => {
+  let got;
+  const api = createApi({
+    fetchFn: async () => {},
+    connectFn: (opts) => {
+      got = opts;
+      return () => {};
+    },
+  });
+  const keepHidden = () => true;
+  api.watch("AB12CD34", { keepHidden });
+  assert.equal(got.keepHidden, keepHidden);
+});
+
 test("an import that created nothing expects no echo", async () => {
   const { fn } = fakeFetch(() => [
     200,

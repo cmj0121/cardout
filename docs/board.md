@@ -22,6 +22,11 @@ repository first.
   header's badge reads "Live" while the event stream is connected, "Reconnecting…" while it is not, and "Paused"
   while the tab is hidden. Each visible board tab keeps one live connection, and browsers allow about six HTTP/1.1
   connections per origin, so with many board windows open at once later requests wait; hidden tabs release theirs.
+- Coming back to a hidden tab shows a short notice of what changed meanwhile ("3 cards moved while you were
+  away", with a dismiss button), and the moved cards glide from where you left them; with reduced motion they are
+  outlined instead. The bell in the toolbar opts in to a browser notification while the tab is hidden: the browser
+  asks for permission only when you click it, and an opted-in tab keeps its live connection while hidden. The bell
+  is greyed out when the browser blocks notifications and absent when it has none.
 - A tile shows the card's type, key and subject, a pick mark (a card drawn from the deck) while an agent has
   picked it — hover for "picked at … by …" — and a `⋯` action menu.
 - Opening a card shows its details, branch, pull request, activity and nested cards in a modal over the board.

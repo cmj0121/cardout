@@ -203,7 +203,7 @@ export function createApi({
     // Streams `repo`'s changes into the subscribers; one stream at a time, so
     // watching another repo closes the previous one. While busy() is true a
     // change waits, so a redraw does not wipe a drag or half-typed input.
-    watch(repo, { busy = () => false, onStatus } = {}) {
+    watch(repo, { busy = () => false, onStatus, keepHidden } = {}) {
       stopWatch?.();
       let held = null;
       const fire = () => {
@@ -222,7 +222,13 @@ export function createApi({
           () => true,
           (err) => err.status !== 401,
         );
-      const close = connectFn({ repo, onChange, onStatus, authorized });
+      const close = connectFn({
+        repo,
+        onChange,
+        onStatus,
+        authorized,
+        keepHidden,
+      });
       const stop = () => {
         close();
         clearTimeout(held);

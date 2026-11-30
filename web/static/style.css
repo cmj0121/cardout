@@ -428,6 +428,32 @@ h1 {
   color: var(--bg);
 }
 
+.toast-notice {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.toast-dismiss {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0.3rem;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.toast-dismiss:hover,
+.toast-dismiss:focus-visible {
+  background: color-mix(in srgb, currentColor 18%, transparent);
+}
+
 .toast-error {
   background: var(--alarm);
   color: var(--on-accent);
@@ -1425,6 +1451,21 @@ body:has(.board) #app,
 
 .board-card.settled {
   animation: settle 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* A card that changed while the tab was hidden, under reduced motion. */
+.board-card.away-changed {
+  outline: 2px solid var(--card-back);
+  outline-offset: 2px;
+}
+
+.notify-toggle[aria-pressed="true"] {
+  color: var(--card-back);
+}
+
+.notify-toggle:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 /* A moving tile's inert copy, gliding over the columns' scroll boxes. */

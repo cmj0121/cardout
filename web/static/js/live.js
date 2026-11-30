@@ -10,11 +10,14 @@ const CLOSED = 2; // EventSource.CLOSED
 // onStatus(state): "connecting" | "live" | "reconnecting" | "paused", or null
 // once authorized() resolves false after a closed stream: a 401 the
 // EventSource cannot see, so the stream stops for good instead of retrying.
+// keepHidden() true when the tab hides keeps the stream open (the user opted
+// in to background notifications).
 export function connect({
   repo,
   onChange,
   onStatus = () => {},
   authorized = async () => true,
+  keepHidden = () => false,
   EventSourceImpl = globalThis.EventSource,
   doc = globalThis.document,
   debounceMs = 250,
@@ -99,6 +102,7 @@ export function connect({
   // `ready` that follows refetches whatever changed meanwhile.
   function onVisibility() {
     if (doc.visibilityState === "hidden") {
+      if (keepHidden()) return;
       close();
       stopRetry();
       onStatus("paused");

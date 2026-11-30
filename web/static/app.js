@@ -9,6 +9,7 @@ import {
   signinHash,
 } from "./js/auth.js";
 import { createApi } from "./js/api.js";
+import { backgroundNotifier, notifyState } from "./js/away.js";
 import { avatar, clear, h, icon, loadingIn } from "./js/dom.js";
 import { LIVE_TEXT, createFollower, editing, trackDrag } from "./js/live.js";
 import { go, onChange, parse } from "./js/router.js";
@@ -73,7 +74,9 @@ const live = createFollower({
   routes: ["board", "status", "settings"],
   busy: () => dragging() || editing(document),
   onStatus: setLive,
+  keepHidden: () => notifyState(window) === "on",
 });
+backgroundNotifier({ subscribe: api.subscribe, doc: document, win: window });
 
 // user: the signed-in GitHub account, or null while sign-in is off.
 function header(user, repo) {
