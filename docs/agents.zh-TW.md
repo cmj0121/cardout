@@ -178,6 +178,8 @@ Agent (coordinator)
 ### 共用上層的 card
 
 上層 card 相同的 card 組成一個群組。同一群組一次只處理一張 card，依排序進行；不同群組則並行處理。
+沒有上層的 task 或 bug 自成一個群組：這些獨立 card 會並行處理，一次最多 `agents.parallel` 張，各自從預設分支開始。
+獨立 card 絕不會疊在另一張獨立 card 上；其中一張以 `blocked`、`closed`、`skipped` 或 `failed` 結束，也不會停掉其他獨立 card。
 
 1. 群組的第一張 card 從預設分支開始。
 2. 前一張 card **通過驗證**後，下一張就開始，不必等它 merge。前一張的分支尚未落地時，新分支會**疊在**（stacked）

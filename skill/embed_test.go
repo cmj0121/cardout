@@ -175,7 +175,8 @@ func TestSkillCoversAutoRun(t *testing.T) {
 		"SKILL.md": {
 			"confirm once", "`rules.parallel`", "claude-<id>-<n>", "git worktree add -b \"<card branch>\" --end-of-options \"<path>\" \"<base>\"",
 			"git worktree add --end-of-options \"<path>\" \"<card branch>\"",
-			"git worktree remove", "never two cards of one group", "stacked on <key>", "at most once",
+			"git worktree remove", "two cards of one group at once", "with no parent (`parent` null) is its own group",
+			"stacked on another standalone card", "A standalone card is a group of one, so it stops no other card", "stacked on <key>", "at most once",
 			"git rebase --onto origin/<default>", "two failures in a row", "not started (group stopped at <key>)",
 			"waiting on <key>", "`q`", outcome, "mcp__cardout__card_release",
 			"is now `merged`", "stacked on <key> at <sha>", "task `restack`",

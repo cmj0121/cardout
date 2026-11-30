@@ -186,7 +186,9 @@ for fewer, such as "use 2 agents", never more; 1 means one card at a time.
 ### Cards that share a parent
 
 Cards with the same parent form a group. A group runs one card at a time, in rank order; different groups run side
-by side.
+by side. A task or bug with no parent is a group of its own: standalone cards run side by side, up to
+`agents.parallel` at once, each from the default branch. A standalone card is never stacked on another, and one that
+ends `blocked`, `closed`, `skipped` or `failed` stops no other standalone card.
 
 1. The first card of a group starts from the default branch.
 2. The next card starts once the previous one has **passed**, without waiting for it to merge. While the previous
