@@ -130,15 +130,21 @@ confirmation. `auto` prints the rules in force (`autoMerge`, default false; `par
 
 ### 2. Run list
 
-Keep a local list of the run's cards, each `pending`, `running <agent>` or its outcome. Start each card
-at most once per run, except one restack (step 6); the list decides, server state (picked, status) is only a
-second check, so a released passed card or an expired pick is never sent again. No retries of a failed card in
-the same run.
+Keep a local list of the run's cards, each `pending`, `running <agent>`, `landing <agent>` or its outcome. Start
+each card at most once per run, except one restack (step 6) and one land fix (step 3); the list decides, server
+state (picked, status) is only a second check, so a released passed card or an expired pick is never sent again.
+No retries of a failed card in the same run.
+
+A card is `landing <agent>` from its sub-agent's `<key> landing: <PR>` message until that sub-agent's outcome
+line, or, when it ends `failed` or without a line, until the PR watch settles it (step 3).
+A `landing` card is never started again, except one land fix; its final report (`landed`, `passed`, `failed` or
+none) goes through the Outcomes (step 6) like any other.
 
 ### 3. Pool
 
 Run up to `rules.parallel` sub-agents at once (default 3). The user may ask for fewer ("use 2 agents"), never more;
-1 means one at a time.
+1 means one at a time. Only sub-agents that have not passed count against `rules.parallel`: one that has sent
+`<key> landing: <PR>` is only waiting for CI and the merge, and no longer holds a slot.
 
 - **Groups.** Cards sharing a parent form one group. Within a group run one card at a time in rank order — never
   two cards of one group at once. Each task or bug with no parent (`parent` null) is its own group: standalone
@@ -158,6 +164,22 @@ Run up to `rules.parallel` sub-agents at once (default 3). The user may ask for 
   returns to the user instead of waiting again; the user starts `auto` again for cards queued later.
   Idle never applies while sub-agents still run: `auto` keeps refilling and waiting for them, and
   returns only once every one has reported and `card_wait` returns no card.
+- **Landing.** On a sub-agent's `<key> landing: <PR>` message, mark its card `landing <agent>`: its slot frees,
+  so refill at once; the group's next card starts by Advance on pass.
+  At most `rules.parallel` sub-agents are `landing` at once: while that many already land, a new `landing`
+  message frees no slot, and its sub-agent stays `running <agent>` until one of them reports.
+- **Watch the PR.** On every refill, check each `landing` card's pull request yourself, so the card moves on even
+  when its sub-agent stalls or ends: `gh pr view <n> --json state,mergeable,statusCheckRollup`.
+  - Merged: never mark the card `merged` yourself;
+    call `mcp__cardout__repo_sync` so the server runs its merge check now. A card that check already counted once
+    is marked at its next check.
+  - Checks failed, closed unmerged, or a conflict: while the landing sub-agent still runs, it fixes that itself
+    (`card_fail` sends the card back to `processing`); leave it.
+  - The sub-agent has ended `failed` or without a line and the pull request is not merged: start a land fix, a
+    fresh sub-agent in a worktree on the card's branch with task `land` and what the watch found. It has a new
+    agent name and counts against `rules.parallel` again; never pick the card yourself. At most one land fix per
+    card per run; one that reports `skipped` (the old pick has not expired yet) leaves the card `landing`, and
+    starts again on a later refill. Any other outcome (`passed`, `blocked`, `closed`) ends the watch.
 - **Advance on pass.** The next card of a group starts once the previous one has **passed** (`verifying` with
   `passedAt`), not when it merges. Its base is the previous card's branch (stacked) while that is unlanded, else a
   fresh `origin/<default>`. The first card of a group starts from `origin/<default>`. A standalone card is never
@@ -190,7 +212,7 @@ Start the sub-agent with the brief in [working a card](references/working-a-card
 | Agent      | Its own `claude-<id>-<n>`.                                          |
 | Worktree   | The path you made; it works only there.                             |
 | Base       | `origin/<default>`, or `stacked on <key> at <sha>`: branch and tip. |
-| Task       | `work`, or `restack` (step 6).                                      |
+| Task       | `work`, `restack` (step 6), or `land` (step 3) with what was found. |
 | Language   | `rules.language` when it is set: the card text language.            |
 | Skills     | `rules.skills` when not empty: the skills to invoke, in order.      |
 | Model      | The card's `model` when set, and the model the sub-agent runs on.   |
@@ -216,6 +238,9 @@ Each sub-agent ends with `<key> <passed|landed|blocked|closed|skipped|failed>: <
 | `skipped`                | Someone else holds it. Stop its group: the sibling has not passed.        |
 | `failed`, crash, no line | Block it as below, record `failed`, remove the worktree, stop its group.  |
 
+A `landing` card whose sub-agent ends `failed` or without a line: watch its PR first (step 3, Watch the PR). Merged,
+it is `landed`; not merged, start its land fix, and block it as below only when that land fix fails too.
+
 Record every outcome in the run list. A failed card is blocked, not released with `mcp__cardout__card_release`, so
 a restarted run never picks it again: call `mcp__cardout__card_block` as its sub-agent's name, with the reason.
 When that returns `forbidden` or `conflict` (the pick already ended), add the key to `exclude` and say in the
@@ -232,7 +257,8 @@ start a passed card may get in a run, at most once.
 
 **Stop after two failures in a row** across the run, and an `auto` run also after 20 started cards or 3 h: start
 no new cards, let running sub-agents finish, and report — a broken default branch, verify command or MCP server
-must not burn through the list. The user restarts `auto`.
+must not burn through the list. The user restarts `auto`. The two failures in a row count `landing` cards'
+outcomes, and `landing` cards count among the 20 started cards; a land fix is not a new started card.
 
 ### 7. End of run
 

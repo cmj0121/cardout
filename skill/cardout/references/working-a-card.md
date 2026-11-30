@@ -101,6 +101,15 @@ Comment where the work lives, then `mcp__cardout__card_release`. Do not check fo
 check marks the card `merged` once the commit is on the default branch. A review may still ask for changes before
 that.
 
+Once `card_pass` is recorded, the branch pushed and the pull request open, first send the coordinator one line with
+`SendMessage`: `<key> landing: <PR>`, with the pull request URL. It frees your slot in the coordinator's pool while
+you wait for CI and the merge; it is not your report, so go on landing as below and still end with the outcome line.
+Without `SendMessage`, skip the message.
+While landing, a failed check, a pull request closed unmerged or a conflict you cannot resolve:
+`mcp__cardout__card_fail` with what failed, which sends the card back to `processing`; then fix it from step 3 and
+verify again (step 4). The coordinator watches the pull request too, and starts a land fix when you end `failed`
+or without a line.
+
 | Base                         | Land                                                                       |
 | ---------------------------- | -------------------------------------------------------------------------- |
 | `origin/<default>`           | `autoMerge` true: merge it, `landed`; false (default): leave it, `passed`. |
@@ -112,6 +121,17 @@ that.
 Look for comments after the pass. A comment asking for changes: `card_status` to `processing` with a comment
 naming the request, and carry on from step 3. Otherwise do not redo the work: make sure its pull request is open or
 merged (step 5), comment what you found, and release the card. The server marks it `merged`.
+
+## Land
+
+Task `land`: the card passed, its landing sub-agent ended without landing it, and the coordinator's brief says what
+its pull request shows (checks failed, closed unmerged, a conflict, or open and not merged). Pick the card, read its
+comments, and find the pull request (`card_get` → `pr`, or `gh pr list --head <card branch>`).
+
+1. A problem to fix (failed checks, a conflict, closed unmerged): `card_status` to `processing` with a comment
+   naming it, then fix from step 3 (reopen the pull request, or open a new one and `card_link` it) and verify again
+   (step 4).
+2. Nothing to fix: verify again (step 4) only when the default branch moved under it; then land (step 5).
 
 ## Restack
 
