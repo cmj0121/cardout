@@ -16,6 +16,7 @@ import {
   link,
   moveLabel,
   onBackdrop,
+  returnFocus,
   placeForms,
   safeHref,
   statusTargets,
@@ -528,4 +529,25 @@ test("placeForms rebuilds a dirty unblock form whose status targets changed", ()
   const fresh = [new FakeForm("unblock", "", "todo")];
   placeForms(foot, fresh);
   assert.deepEqual(foot.children, fresh);
+});
+
+test("returnFocus prefers a connected opener inside the tile, else the subject", () => {
+  const subject = { name: "subject" };
+  const tile = (...inside) => ({
+    contains(node) {
+      if (!(node && typeof node === "object"))
+        throw new TypeError("parameter 1 is not of type 'Node'");
+      return inside.includes(node);
+    },
+    querySelector: (sel) => (sel === ".card-subject" ? subject : null),
+  });
+  const menu = { isConnected: true };
+  assert.equal(returnFocus(tile(menu), menu), menu);
+  assert.equal(returnFocus(tile(), menu), subject, "opener outside the tile");
+  // A live redraw replaced the tile: the old opener is detached.
+  const stale = { isConnected: false };
+  assert.equal(returnFocus(tile(stale), stale), subject);
+  assert.equal(returnFocus(tile(), null), subject);
+  assert.equal(returnFocus(tile(), undefined), subject);
+  assert.equal(returnFocus(null, menu), null, "no tile on this view");
 });
