@@ -3660,3 +3660,31 @@ dialog .loader,
     animation: busy-breathe 1.6s ease-in-out infinite;
   }
 }
+
+/* The OAuth consent page the server renders for an agent's sign-in. */
+.oauth-page {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.oauth-card {
+  max-width: 28rem;
+  padding: 2rem;
+  border-radius: 0.75rem;
+  background: var(--card);
+  box-shadow: var(--tile-shadow);
+}
+
+.oauth-note {
+  color: var(--muted);
+}
+
+.oauth-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}

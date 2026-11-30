@@ -442,6 +442,10 @@ func (n *notifying) SignIn(ctx context.Context, a store.GitHubAccount, ttl time.
 	return n.st.SignIn(ctx, a, ttl)
 }
 
+func (n *notifying) IssueSession(ctx context.Context, login, ownerEmail string, ttl time.Duration) (string, error) {
+	return n.st.IssueSession(ctx, login, ownerEmail, ttl)
+}
+
 func (n *notifying) Session(ctx context.Context, cookie string) (store.Session, error) {
 	return n.st.Session(ctx, cookie)
 }

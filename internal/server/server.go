@@ -162,8 +162,9 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 		au = newAuth(*o.auth, o.githubAPI, st, logger)
 		au.onSignIn = mc.rereadLogin
 	}
+	var svc *service
 	if o.service != nil {
-		svc := &service{cfg: *o.service, au: au, assets: assets, logger: logger}
+		svc = &service{cfg: *o.service, au: au, assets: assets, logger: logger}
 		if au != nil {
 			au.owner = o.service.Owner
 			au.scheme = svc.scheme
@@ -179,12 +180,15 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 		})
 	})
 	registerAuth(r, au)
+	if svc != nil && au != nil {
+		registerOAuth(r, newOAuth(au, svc.scheme, logger))
+	}
 	registerAPI(r, logger, st, b, mc, au, o.githubAPI, o.drain)
 	var serviceOrigin string
 	if o.service != nil {
 		serviceOrigin = o.publicURL
 	}
-	registerSkill(r, logger, serviceOrigin)
+	registerSkill(r, logger, serviceOrigin, o.service != nil && o.service.Token != "")
 	registerSEO(r, logger, st, o.publicURL)
 	registerProbes(r, logger, st, o.drain)
 	met.register(r)
@@ -260,7 +264,7 @@ func Run(ctx context.Context, listen string, h http.Handler, logger zerolog.Logg
 	logger.Info().Msgf("listening on http://%s", ln.Addr())
 	if o.service != nil {
 		logger.Info().Str("public_url", o.publicURL).
-			Msg("service mode: every request but the probes, the SEO pages and sign-in needs the bearer token or the owner's session")
+			Msg("service mode: every request but the probes, the SEO pages and sign-in needs the bearer token, an OAuth access token or the owner's session")
 	} else if public {
 		logger.Info().Str("public_url", o.publicURL).
 			Msg("public mode: only robots.txt, sitemaps, /r/<hash>, /healthz and /readyz are reachable from remote clients")

@@ -137,7 +137,13 @@ func (au *auth) current(r *http.Request) (store.Session, error) {
 	if err != nil || ck.Value == "" {
 		return store.Session{}, &store.Error{Code: store.NotFound, Message: "no session"}
 	}
-	s, err := au.st.Session(r.Context(), ck.Value)
+	return au.lookup(r.Context(), ck.Value)
+}
+
+// lookup returns the live session of value (a cookie or an OAuth access token); with an owner
+// set, one not admitted under the owner's email counts as none.
+func (au *auth) lookup(ctx context.Context, value string) (store.Session, error) {
+	s, err := au.st.Session(ctx, value)
 	if err == nil && au.owner != "" && !strings.EqualFold(s.OwnerEmail, au.owner) {
 		return store.Session{}, &store.Error{Code: store.NotFound, Message: "not the owner"}
 	}
@@ -225,18 +231,38 @@ func (au *auth) login(c *gin.Context) {
 	redirect(c, au.cfg.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier)))
 }
 
-// safeNext keeps a board route (#/…, not the sign-in page) of printable ASCII, else #/board.
+// safeNext keeps a board route (#/…, not the sign-in page) or an OAuth authorization request
+// (/oauth/authorize?…) of printable ASCII, else #/board.
 func safeNext(next string) string {
+	if strings.HasPrefix(next, oauthAuthorizePath+"?") && len(next) <= 4096 && printable(next) {
+		return next
+	}
 	if len(next) > 512 || !strings.HasPrefix(next, "#/") || next == "#/signin" ||
 		strings.HasPrefix(next, "#/signin?") || strings.HasPrefix(next, "#/signin/") {
 		return "#/board"
 	}
-	for _, ch := range []byte(next) {
-		if ch <= 0x20 || ch >= 0x7f {
-			return "#/board"
-		}
+	if !printable(next) {
+		return "#/board"
 	}
 	return next
+}
+
+// printable reports whether s is printable ASCII without spaces.
+func printable(s string) bool {
+	for _, ch := range []byte(s) {
+		if ch <= 0x20 || ch >= 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// nextURL is the path a finished sign-in goes to: a board route under /, or the OAuth request itself.
+func nextURL(next string) string {
+	if strings.HasPrefix(next, "/") {
+		return next
+	}
+	return "/" + next
 }
 
 func (au *auth) addPending(state string, p pendingLogin) {
@@ -360,7 +386,7 @@ func (au *auth) callback(c *gin.Context) {
 	if au.onSignIn != nil {
 		au.onSignIn(ctx, u.Login)
 	}
-	redirect(c, "/"+p.next)
+	redirect(c, nextURL(p.next))
 }
 
 // logout ends the session ({"forgetToken": true} also forgets the GitHub account); it needs

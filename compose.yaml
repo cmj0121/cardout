@@ -4,9 +4,10 @@
 # listens on 8080; the other answers /healthz on 8081 until it can take over.
 #
 # CARDOUT_MODE=service (in .env) opens the board, /api and /mcp at CARDOUT_PUBLIC_URL
-# to the owner: it needs CARDOUT_TOKEN, and the board needs GitHub sign-in
-# (CARDOUT_SECRET, CARDOUT_GITHUB_CLIENT_ID, CARDOUT_GITHUB_CLIENT_SECRET, and
-# CARDOUT_OWNER). Without CARDOUT_TOKEN the container refuses to start.
+# to the owner: the board needs GitHub sign-in (CARDOUT_SECRET,
+# CARDOUT_GITHUB_CLIENT_ID, CARDOUT_GITHUB_CLIENT_SECRET, and CARDOUT_OWNER), and
+# agents then sign in with OAuth. CARDOUT_TOKEN is an optional static bearer for
+# clients that cannot; with neither the container refuses to start.
 #
 #   make up                                   # SQLite in the cardout-data volume
 #   CARDOUT_DB_DRIVER=postgres make up        # also starts the pg profile
