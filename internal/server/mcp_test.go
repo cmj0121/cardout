@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -1052,5 +1053,110 @@ func TestMCPCardLinkStackedOn(t *testing.T) {
 	}](t, sess, "card_list", map[string]any{"repo": repoA, "q": "top"})
 	if v, ok := listed.Cards[0]["stackedOn"]; !ok || v != nil {
 		t.Fatalf("card_list cleared stackedOn = %v, present %v", v, ok)
+	}
+}
+
+// TestMCPDependsOn: A ranks before B but depends on it; the server dispatches B first.
+func TestMCPDependsOn(t *testing.T) {
+	fastWait(t)
+	st := openStore(t)
+	sess := mcpSession(t, mcpServerOn(t, st, WithReader(newFakeReader())).URL)
+	const agent = "claude-run-1"
+	with := func(kv ...any) map[string]any {
+		m := map[string]any{"agent": agent}
+		for i := 0; i < len(kv); i += 2 {
+			m[kv[i].(string)] = kv[i+1]
+		}
+		return m
+	}
+	call[store.Repo](t, sess, "repo_register", with("url", "https://example.invalid/t/a"))
+	b := call[store.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "base", "ac", []string{"ok"}))
+	a := call[store.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "after", "ac", []string{"ok"}, "depends_on", []string{b.Key}))
+	if !slices.Equal(a.DependsOn, []string{b.Key}) {
+		t.Fatalf("card_file depends_on = %v", a.DependsOn)
+	}
+	callFail(t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "x", "depends_on", []string{ka(99)}), "not_found")
+	if _, err := st.MoveCard(context.Background(), a.Key, store.Target{Before: b.Key}, store.Actor{Kind: "human", Name: "ada"}); err != nil {
+		t.Fatal(err)
+	}
+	call[cardsOut](t, sess, "card_queue", with("key", a.Key))
+	call[cardsOut](t, sess, "card_queue", with("key", b.Key))
+
+	wait := func() []string {
+		t.Helper()
+		out := call[cardListOut](t, sess, "card_wait", map[string]any{"repo": repoA, "timeout_seconds": 1, "queued_by": "any"})
+		var keys []string
+		for _, c := range out.Cards {
+			keys = append(keys, c.Key)
+		}
+		return keys
+	}
+	if got := wait(); !slices.Equal(got, []string{b.Key}) {
+		t.Fatalf("card_wait = %v, want only %s", got, b.Key)
+	}
+	callFail(t, sess, "card_pick", with("key", a.Key), "forbidden")
+	got := call[store.Card](t, sess, "card_get", map[string]any{"key": a.Key})
+	if got.Rank >= call[store.Card](t, sess, "card_get", map[string]any{"key": b.Key}).Rank || !slices.Equal(got.WaitingOn, []string{b.Key}) {
+		t.Fatalf("card_get = rank %d, waitingOn %v", got.Rank, got.WaitingOn)
+	}
+	listed := call[struct {
+		Cards []map[string]any `json:"cards"`
+	}](t, sess, "card_list", map[string]any{"repo": repoA, "q": "after"})
+	if len(listed.Cards) != 1 || fmt.Sprint(listed.Cards[0]["dependsOn"]) != "["+b.Key+"]" || fmt.Sprint(listed.Cards[0]["waitingOn"]) != "["+b.Key+"]" {
+		t.Fatalf("card_list = %+v", listed.Cards)
+	}
+
+	tok := call[pickOut](t, sess, "card_pick", with("key", b.Key)).PickToken
+	held := func(kv ...any) map[string]any { return with(append([]any{"key", b.Key, "pick_token", tok}, kv...)...) }
+	for _, to := range []string{"planning", "processing", "verifying"} {
+		call[store.Card](t, sess, "card_status", held("to", to, "text", "go"))
+	}
+	if got := wait(); got != nil {
+		t.Fatalf("card_wait before the pass = %v", got)
+	}
+	call[store.Card](t, sess, "card_pass", held("text", "ok"))
+	if got := wait(); !slices.Equal(got, []string{a.Key}) {
+		t.Fatalf("card_wait after the pass = %v, want %s", got, a.Key)
+	}
+	call[pickOut](t, sess, "card_pick", with("key", a.Key))
+}
+
+func TestMCPCardLinkDependsOn(t *testing.T) {
+	sess := mcpSession(t, mcpServer(t).URL)
+	const agent = "claude-run-1"
+	with := func(kv ...any) map[string]any {
+		m := map[string]any{"agent": agent}
+		for i := 0; i < len(kv); i += 2 {
+			m[kv[i].(string)] = kv[i+1]
+		}
+		return m
+	}
+	call[store.Repo](t, sess, "repo_register", with("url", "https://example.invalid/t/a"))
+	base := call[store.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "base", "ac", []string{"ok"}))
+	top := call[store.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "top", "ac", []string{"ok"}))
+	call[cardsOut](t, sess, "card_queue", with("key", top.Key))
+	tok := call[pickOut](t, sess, "card_pick", with("key", top.Key)).PickToken
+	link := func(kv ...any) map[string]any {
+		return with(append([]any{"key", top.Key, "pick_token", tok}, kv...)...)
+	}
+	callFail(t, sess, "card_link", link(), "invalid")
+	callFail(t, sess, "card_link", link("depends_on", []string{top.Key}), "invalid")
+	callFail(t, sess, "card_link", with("key", top.Key, "pick_token", "nope", "depends_on", []string{base.Key}), "forbidden")
+	c := call[store.Card](t, sess, "card_link", link("depends_on", []string{base.Key}, "branch", "feat/top"))
+	if !slices.Equal(c.DependsOn, []string{base.Key}) || c.Branch == nil || *c.Branch != "feat/top" {
+		t.Fatalf("card_link depends_on = %v, branch %v", c.DependsOn, c.Branch)
+	}
+	if c = call[store.Card](t, sess, "card_link", link("branch", "feat/top2")); !slices.Equal(c.DependsOn, []string{base.Key}) {
+		t.Fatalf("card_link branch only changed depends_on to %v", c.DependsOn)
+	}
+	if c = call[store.Card](t, sess, "card_link", link("depends_on", []string{})); len(c.DependsOn) != 0 {
+		t.Fatalf("card_link clear = %v", c.DependsOn)
+	}
+
+	tree := call[store.Node](t, sess, "card_file_tree", with("repo", repoA, "root", map[string]any{
+		"type": "story", "subject": "s", "children": []map[string]any{{"type": "task", "subject": "t", "depends_on": []string{base.Key}}},
+	}))
+	if !slices.Equal(tree.Children[0].Card.DependsOn, []string{base.Key}) {
+		t.Fatalf("card_file_tree depends_on = %v", tree.Children[0].Card.DependsOn)
 	}
 }

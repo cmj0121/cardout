@@ -241,6 +241,18 @@ ends `blocked`, `closed`, `skipped` or `failed` stops no other standalone card.
 3. Once the base card merges, the stacked branch is restacked onto the default branch, verified again and landed.
    A card still waiting on its base is reported `waiting on <key>`; a later run restacks it.
 
+### Cards that depend on others
+
+The order comes from the server, not from the board's rank: a card whose `dependsOn` is not yet satisfied (its
+`waitingOn` is not empty) cannot start, `card_wait` leaves it out and its pick is refused (see
+[Lifecycle](lifecycle.md#dependencies)). The coordinator starts such a card only once the server says it may, and
+reports it `waiting on <key>` until then; a dependency that was closed is reported too, for a human to change.
+
+Its base comes from its dependencies. When exactly one dependency has passed but not merged, the card is stacked on
+that card's branch, and its sub-agent records the base with `card_link` `stacked_on`; with more than one unmerged,
+it waits until only one is left. With every dependency merged, or none, it starts from the default branch, or
+stacked on the previous card of its group as above.
+
 ### When a card ends
 
 Each sub-agent reports one outcome: `passed`, `landed`, `blocked`, `closed`, `skipped` or `failed`.

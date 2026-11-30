@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -75,6 +76,9 @@ func TestBoardRoundTrip(t *testing.T) {
 	if _, err := s.StackCard(ctx, task.Key, &imported.Imported[0].Key, ada); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.DependCard(ctx, task.Key, []string{imported.Imported[0].Key}, ada); err != nil {
+		t.Fatal(err)
+	}
 	cursor := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	if err := s.SetRepoRead(ctx, repo.Hash, RepoRead{
 		Status: ReadOK, DefaultBranch: "main", CursorSHA: sha, CursorAt: &cursor,
@@ -133,6 +137,9 @@ func TestBoardRoundTrip(t *testing.T) {
 	if got.StackedOn == nil || *got.StackedOn != imported.Imported[0].Key {
 		t.Fatalf("stackedOn = %v", got.StackedOn)
 	}
+	if !slices.Equal(got.DependsOn, []string{imported.Imported[0].Key}) {
+		t.Fatalf("dependsOn = %v", got.DependsOn)
+	}
 	if len(got.Activity) == 0 || got.Activity[len(got.Activity)-1].Kind == "" {
 		t.Fatalf("activity = %+v", got.Activity)
 	}
@@ -189,6 +196,9 @@ func TestBoardRoundTrip(t *testing.T) {
 				moved := "CO-DEADBEEF-" + id
 				*ref = &moved
 			}
+		}
+		for j, d := range c.DependsOn {
+			c.DependsOn[j] = "CO-DEADBEEF-" + d[strings.LastIndex(d, "-")+1:]
 		}
 	}
 	if _, err := dst.ImportBoard(ctx, clash, OnConflictReplace); CodeOf(err) != Conflict || !strings.Contains(err.Error(), "URL") {
@@ -266,6 +276,42 @@ func TestBoardRejectsBadStacks(t *testing.T) {
 		if _, err := open(t).ImportBoard(context.Background(), b, OnConflictRefuse); CodeOf(err) != Invalid || !strings.Contains(err.Error(), "stackedOn") {
 			t.Fatalf("%s: %v", name, err)
 		}
+	}
+}
+
+func TestBoardRejectsBadDepends(t *testing.T) {
+	at := "2026-06-01T00:00:00.000Z"
+	ada := Actor{Kind: "human", Name: "ada"}
+	card := func(id int, deps ...string) BoardCard {
+		return BoardCard{
+			Key: fmt.Sprintf("CO-00ABCDEF-%d", id), ID: id, Type: "task", Status: "initial", Subject: "s",
+			AC: []string{}, Rank: id, CreatedAt: at, UpdatedAt: at, DependsOn: deps,
+			Activity: []Event{{At: at, Actor: ada, Kind: "created", Text: "Created task"}},
+		}
+	}
+	epic := func(id int, deps ...string) BoardCard { c := card(id, deps...); c.Type = "epic"; return c }
+	for name, cards := range map[string][]BoardCard{
+		"self":    {card(1, "CO-00ABCDEF-1")},
+		"missing": {card(1, "CO-00ABCDEF-9")},
+		"other":   {card(1, "CO-11111111-1")},
+		"repeat":  {card(1, "CO-00ABCDEF-2", "CO-00ABCDEF-2"), card(2)},
+		"on epic": {card(1, "CO-00ABCDEF-2"), epic(2)},
+		"epic":    {epic(1, "CO-00ABCDEF-2"), card(2)},
+		"cycle":   {card(1, "CO-00ABCDEF-3"), card(2, "CO-00ABCDEF-1"), card(3, "CO-00ABCDEF-4", "CO-00ABCDEF-2"), card(4)},
+	} {
+		b := BoardFile{Format: BoardFormat, Version: BoardVersion, ExportedAt: at, Repositories: []BoardRepo{{
+			Hash: "00ABCDEF", Name: "x", NextID: 10, ReadStatus: ReadUnknown, Cards: cards,
+		}}}
+		if _, err := open(t).ImportBoard(context.Background(), b, OnConflictRefuse); CodeOf(err) != Invalid || !strings.Contains(err.Error(), "dependsOn") {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	diamond := BoardFile{Format: BoardFormat, Version: BoardVersion, ExportedAt: at, Repositories: []BoardRepo{{
+		Hash: "00ABCDEF", Name: "x", NextID: 10, ReadStatus: ReadUnknown,
+		Cards: []BoardCard{card(1, "CO-00ABCDEF-2", "CO-00ABCDEF-3"), card(2, "CO-00ABCDEF-4"), card(3, "CO-00ABCDEF-4"), card(4)},
+	}}}
+	if _, err := open(t).ImportBoard(context.Background(), diamond, OnConflictRefuse); err != nil {
+		t.Fatalf("diamond: %v", err)
 	}
 }
 

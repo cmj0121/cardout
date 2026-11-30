@@ -8,6 +8,7 @@ import {
   actionHash,
   activePick,
   assignMark,
+  waitMark,
   boardHash,
   carry,
   cardFace,
@@ -1257,6 +1258,39 @@ test("cardFace shows the card's agent and model only when they are set", () => {
   assert.deepEqual(
     findAll(model, (n) => cls(n) === "assign-agent"),
     [],
+  );
+});
+
+test("cardFace marks what a card waits on, and a closed dependency as the reason", () => {
+  faceDocument();
+  const base = {
+    key: "CO-3F9A1B2C-7",
+    type: "task",
+    status: "queued",
+    subject: "s",
+  };
+  const marks = (face) => findAll(face, (n) => cls(n) === "wait-mark");
+  const lines = (face) =>
+    findAll(face, (n) => /^wait-dep/.test(cls(n))).map((n) => [
+      cls(n),
+      n.children[0].text,
+    ]);
+  assert.equal(marks(cardFace(base)).length, 0);
+  assert.equal(marks(cardFace({ ...base, waitingOn: [] })).length, 0);
+  assert.equal(waitMark(base), null);
+  assert.deepEqual(
+    lines(
+      cardFace({
+        ...base,
+        dependsOn: ["CO-3F9A1B2C-5", "CO-3F9A1B2C-6", "CO-3F9A1B2C-8"],
+        waitingOn: ["CO-3F9A1B2C-5", "CO-3F9A1B2C-6"],
+        closedDeps: ["CO-3F9A1B2C-6"],
+      }),
+    ),
+    [
+      ["wait-dep", "Waiting on CO-3F9A1B2C-5"],
+      ["wait-dep wait-closed", "CO-3F9A1B2C-6 was closed"],
+    ],
   );
 });
 

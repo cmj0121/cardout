@@ -30,6 +30,10 @@ returns `forbidden`. A human may close an epic or story, after which nothing can
   pick issues a new token; ending the pick (release, block, close, merge, expiry) voids it.
 - A pick made before the server issued pick tokens has none, so no holder tool works on it: wait for its handle time
   to run out, then pick the card again and use the new token.
+- A card whose `dependsOn` names cards that have neither passed (`verifying` with `passedAt`) nor `merged` lists
+  them in `waitingOn` while it is `initial` or `queued`: its pick returns `forbidden` (`<key> waits on <deps>`) and
+  `mcp__cardout__card_wait` leaves it out, whatever its rank. A closed dependency (`closedDeps`) keeps it waiting
+  until a human changes its dependencies. `depends_on` is set on `card_file`, `card_file_tree` or `card_link`.
 - When the rules require acceptance criteria and the card in `queued` has none, the pick returns the card
   `blocked` and you hold nothing. Move on.
 - The holder's first move is `queued` → `planning`. Only the holder moves the card or comments on it as its
@@ -56,7 +60,7 @@ Every `holder` tool also takes the `pick_token` from your pick.
 | `mcp__cardout__card_block`   | holder    | Hand the card to a human with what it needs. Clears the pick.          |
 | `mcp__cardout__card_close`   | holder    | End a card that is no longer needed, saying why. Clears the pick.      |
 | `mcp__cardout__card_release` | holder    | Let go of the card, with an optional note. Status unchanged.           |
-| `mcp__cardout__card_link`    | holder    | Record the card's branch, pull request and `stacked_on` base card.     |
+| `mcp__cardout__card_link`    | holder    | Record the branch, pull request, `stacked_on` base and `depends_on`.   |
 
 Reading needs no holder: `mcp__cardout__card_list` (`repo`, `status?`, `type?`, `parent?`, in board order),
 `mcp__cardout__card_get` (`key`, with activity and comments), `mcp__cardout__card_tree` (`key`),

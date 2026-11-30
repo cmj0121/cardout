@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -360,6 +361,34 @@ func TestPatchCardAPI(t *testing.T) {
 
 	ok[store.Card](t, e, "POST", "/api/v1/cards/"+ka(3)+"/close", `{"text":"done"}`, 200)
 	e.fail(t, "PATCH", "/api/v1/cards/"+ka(3), `{"subject":"x"}`, "forbidden")
+}
+
+func TestDependsOnAPI(t *testing.T) {
+	e := newAPI(t)
+	e.seed(t)
+	c := ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"task","subject":"After","dependsOn":["`+ka(2)+`"]}`, 201)
+	if !slices.Equal(c.DependsOn, []string{ka(2)}) || !slices.Equal(c.WaitingOn, []string{ka(2)}) {
+		t.Fatalf("created = %v, waiting %v", c.DependsOn, c.WaitingOn)
+	}
+	url := "/api/v1/cards/" + c.Key
+	c = ok[store.Card](t, e, "PATCH", url, `{"dependsOn":["`+ka(3)+`","`+ka(2)+`"]}`, 200)
+	if !slices.Equal(c.DependsOn, []string{ka(3), ka(2)}) || c.Activity[len(c.Activity)-1].Text != "Depends on "+ka(3)+", "+ka(2) {
+		t.Fatalf("patched = %v, %+v", c.DependsOn, c.Activity[len(c.Activity)-1])
+	}
+	if c = ok[store.Card](t, e, "PATCH", url, `{"dependsOn":[]}`, 200); len(c.DependsOn) != 0 {
+		t.Fatalf("cleared = %v", c.DependsOn)
+	}
+	for _, tt := range []struct{ body, code string }{
+		{`{"dependsOn":["` + c.Key + `"]}`, "invalid"},
+		{`{"dependsOn":["` + ka(1) + `"]}`, "invalid"},
+		{`{"dependsOn":["CO-` + repoB + `-1"]}`, "cross_repo"},
+		{`{"dependsOn":["CO-` + repoA + `-99"]}`, "not_found"},
+		{`{"dependsOn":null}`, "invalid"},
+		{`{"dependsOn":"x"}`, "invalid"},
+	} {
+		e.fail(t, "PATCH", url, tt.body, tt.code)
+	}
+	e.fail(t, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"epic","subject":"E","dependsOn":["`+ka(2)+`"]}`, "invalid")
 }
 
 func TestMoveAPI(t *testing.T) {

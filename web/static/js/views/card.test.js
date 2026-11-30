@@ -32,6 +32,8 @@ import {
   issueField,
   issueLink,
   stackField,
+  dependsField,
+  parseDeps,
 } from "./card.js";
 
 const claude = { kind: "agent", name: "claude-code" };
@@ -852,6 +854,67 @@ test("detail links a stacked card's base and notes the paused merge check", () =
       "an unstacked card has no stacked-on row",
     );
   }));
+
+test("detail lists a card's dependencies and why it still waits on each", () =>
+  withDom(() => {
+    const card = {
+      ...base,
+      status: "queued",
+      dependsOn: ["CO-A-5", "CO-A-6", "CO-A-7"],
+      waitingOn: ["CO-A-5", "CO-A-6"],
+      closedDeps: ["CO-A-6"],
+    };
+    const deps = { "CO-A-5": { key: "CO-A-5", subject: "The store" } };
+    const article = detail(card, null, null, deps);
+    const terms = all(article, (n) => n.tag === "dt").map(text);
+    assert.deepEqual(terms, ["Depends on", "Holder", "Branch"]);
+    const [list] = all(article, (n) => n.className === "depends-field");
+    const items = all(list, (n) => n.tag === "li");
+    assert.deepEqual(
+      items.map((li) => all(li, (n) => n.tag === "a")[0].attrs.href),
+      ["#/card/CO-A-5", "#/card/CO-A-6", "#/card/CO-A-7"],
+    );
+    assert.equal(
+      text(items[0]),
+      "CO-A-5 The storenot dispatched until it passes or merges",
+    );
+    assert.match(text(items[1]), /^CO-A-6closed: this card is not dispatched/);
+    assert.equal(
+      text(items[2]),
+      "CO-A-7",
+      "a satisfied dependency has no note",
+    );
+    assert.equal(
+      dependsField({ ...card, waitingOn: [], closedDeps: [] }).children.length,
+      3,
+    );
+  }));
+
+test("editPatch sets, normalises and clears the dependencies", () => {
+  const deps = { ...base, dependsOn: ["CO-A-5"] };
+  assert.equal(editValues(base).dependsOn, "");
+  assert.equal(editValues(deps).dependsOn, "CO-A-5");
+  assert.deepEqual(parseDeps(" co-a-5,CO-A-6  CO-A-5 ,, "), [
+    "CO-A-5",
+    "CO-A-6",
+  ]);
+  assert.deepEqual(
+    editPatch(base, { ...editValues(base), dependsOn: "co-a-5, CO-A-6" }),
+    { dependsOn: ["CO-A-5", "CO-A-6"] },
+  );
+  assert.deepEqual(
+    editPatch(deps, { ...editValues(deps), dependsOn: " co-a-5 " }),
+    {},
+  );
+  assert.deepEqual(editPatch(deps, { ...editValues(deps), dependsOn: "" }), {
+    dependsOn: [],
+  });
+  assert.equal(
+    errorField("depending on CO-A-5 would create a cycle"),
+    "dependsOn",
+  );
+  assert.equal(errorField("dependency CO-A-5 is closed"), "dependsOn");
+});
 
 test("detail says nobody holds an unpicked task and skips the holder of an epic", () =>
   withDom(() => {

@@ -115,7 +115,18 @@ export function editValues(card) {
     pr: card.pr ?? "",
     agent: card.agent ?? "",
     model: card.model ?? "",
+    dependsOn: (card.dependsOn ?? []).join(", "),
   };
+}
+
+// Card keys typed into the "Depends on" field: split on commas or spaces,
+// upper-cased, without repeats.
+export function parseDeps(text) {
+  const keys = text
+    .split(/[\s,]+/)
+    .map((k) => k.trim().toUpperCase())
+    .filter(Boolean);
+  return [...new Set(keys)];
 }
 
 const sameList = (a, b) =>
@@ -139,6 +150,8 @@ export function editPatch(card, values) {
     if (name === "agent" && value) value = value.toLowerCase();
     if (value !== (card[name] ?? null)) patch[name] = value;
   }
+  const deps = parseDeps(values.dependsOn);
+  if (!sameList(deps, card.dependsOn ?? [])) patch.dependsOn = deps;
   return patch;
 }
 
@@ -189,6 +202,7 @@ const ERROR_FIELDS = [
   [/^pr\b/, "pr"],
   [/^agent\b/, "agent"],
   [/^model\b/, "model"],
+  [/\bdepend/, "dependsOn"],
 ];
 
 // The edit field a server error message is about, or null for the whole form.
@@ -430,11 +444,40 @@ export function stackField(card, base = null) {
   );
 }
 
+// The cards this one depends on, each linked, with why it still waits on
+// one: not yet passed or merged, or closed. `deps` are the dependency cards
+// read so far (key -> card); a missing one shows only its key.
+export function dependsField(card, deps = {}) {
+  const waiting = new Set(card.waitingOn ?? []);
+  const closed = new Set(card.closedDeps ?? []);
+  return h(
+    "ul",
+    { class: "depends-field" },
+    card.dependsOn.map((key) => {
+      const dep = deps[key];
+      const note = closed.has(key)
+        ? h("span", { class: "stack-note wait-closed" }, t("card.depClosed"))
+        : waiting.has(key) &&
+          h("span", { class: "stack-note" }, t("card.depWaiting"));
+      return h(
+        "li",
+        { class: "stack-field" },
+        h(
+          "a",
+          { class: "parent-link", href: `#/card/${key}` },
+          dep ? `${key} ${dep.subject}` : key,
+        ),
+        note,
+      );
+    }),
+  );
+}
+
 // The card's facts under its title: where it sits and who holds it first,
 // then how it is assigned and where its work lives. `parent` is the
 // nearest ancestor ({ key, subject }), when there is one; `base` is the card
-// it is stacked on, when it is.
-export function fields(card, parent = null, base = null) {
+// it is stacked on, when it is; `deps` the cards it depends on (key -> card).
+export function fields(card, parent = null, base = null, deps = {}) {
   const rows = [
     parent && [
       t("field.parent"),
@@ -445,6 +488,10 @@ export function fields(card, parent = null, base = null) {
       ),
     ],
     card.stackedOn && [t("field.stackedOn"), stackField(card, base)],
+    card.dependsOn?.length > 0 && [
+      t("field.dependsOn"),
+      dependsField(card, deps),
+    ],
     !card.derived && [t("field.holder"), holder(card)],
     card.agent && [t("field.agent"), h("code", {}, card.agent)],
     card.model && [t("field.model"), h("code", {}, card.model)],
@@ -463,7 +510,7 @@ export function fields(card, parent = null, base = null) {
 
 // The card itself, most important first: type, key and status, the subject,
 // its facts and summary, then the acceptance criteria.
-export function detail(card, parent = null, base = null) {
+export function detail(card, parent = null, base = null, deps = {}) {
   return h(
     "article",
     { class: "card-detail" },
@@ -483,7 +530,7 @@ export function detail(card, parent = null, base = null) {
       },
       card.subject,
     ),
-    fields(card, parent, base),
+    fields(card, parent, base, deps),
     card.summary && markdown(card.summary, "summary"),
     section(
       t("field.ac"),
@@ -723,6 +770,7 @@ const EDIT_FIELDS = [
   "pr",
   "agent",
   "model",
+  "dependsOn",
 ];
 
 // The card's own fields as a form over the detail; Save sends only what changed.
@@ -775,6 +823,9 @@ function editForm(card, cards, ctx, m) {
   });
   controls.agent = text("agent", { placeholder: "claude" });
   controls.model = text("model", { placeholder: "sonnet" });
+  controls.dependsOn = text("dependsOn", {
+    placeholder: t("card.dependsPlaceholder"),
+  });
 
   const labelled = (name, label, hint) => {
     errors[name] = h("p", { class: "field-error", id: id(name) });
@@ -883,6 +934,7 @@ function editForm(card, cards, ctx, m) {
       labelled("agent", t("field.agent"), agentHint()),
       labelled("model", t("field.model"), modelHint()),
     ),
+    labelled("dependsOn", t("field.dependsOn")),
     formError,
     h(
       "div",
@@ -916,10 +968,10 @@ function stopEditing(m, want) {
   draw(m);
 }
 
-function content(card, ancestors, tree, base, m) {
+function content(card, ancestors, tree, base, deps, m) {
   const below = descendants(tree);
   const body = [
-    m.edit ?? detail(card, ancestors.at(-1) ?? null, base),
+    m.edit ?? detail(card, ancestors.at(-1) ?? null, base, deps),
     section(
       t("card.nested"),
       tree.children.length > 0
@@ -1143,23 +1195,33 @@ export function returnFocus(tile, opener) {
   return tile.querySelector(".card-subject");
 }
 
+// The cards card depends on, key -> card; one that cannot be read is left out.
+async function readDeps(api, card) {
+  const keys = card.dependsOn ?? [];
+  const read = await Promise.all(
+    keys.map((k) => api.getCard(k).catch(() => null)),
+  );
+  return Object.fromEntries(read.filter(Boolean).map((c) => [c.key, c]));
+}
+
 async function draw(m) {
   const mine = ++m.turn;
   m.expiry.stop();
   const { api } = m.ctx;
   const key = m.key;
-  let card, ancestors, tree, base;
+  let card, ancestors, tree, base, deps;
   // An empty body (the modal just opened) shows the loader while it waits.
   const stop = loadingIn(m.body, t("card.loading"));
   try {
     card = await api.getCard(key);
-    [ancestors, tree, base] = card
+    [ancestors, tree, base, deps] = card
       ? await Promise.all([
           api.getAncestors(key),
           api.getTree(key),
           card.stackedOn ? api.getCard(card.stackedOn) : null,
+          readDeps(api, card),
         ])
-      : [[], null, null];
+      : [[], null, null, {}];
   } catch (err) {
     stop();
     if (mine !== m.turn) return;
@@ -1178,7 +1240,7 @@ async function draw(m) {
     m.focus || m.want ? [0, 0] : [m.body.scrollTop, m.dialog.scrollTop];
   m.dialog.className = `card-modal status-${card?.status ?? "missing"}${m.edit ? " editing" : ""}`;
   if (card) {
-    const parts = content(card, ancestors, tree, base, m);
+    const parts = content(card, ancestors, tree, base, deps, m);
     m.shown = { card, below: descendants(tree) };
     m.crumbs.replaceChildren(parts.crumbs);
     if (m.edit && m.body.firstChild === m.edit) {

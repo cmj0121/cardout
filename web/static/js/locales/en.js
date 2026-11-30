@@ -47,6 +47,7 @@ export default {
   "field.ac": "Acceptance criteria",
   "field.parent": "Parent",
   "field.stackedOn": "Stacked on",
+  "field.dependsOn": "Depends on",
   "field.holder": "Holder",
   "field.agent": "Agent",
   "field.model": "Model",
@@ -147,6 +148,8 @@ export default {
   "board.notPlaced": "{done}, but not placed there. {reason}",
   "board.assign.agent": "For {agent} agents",
   "board.assign.model": "model {model}",
+  "board.waitingOn": "Waiting on {key}",
+  "board.depClosed": "{key} was closed",
   "board.side": "Cards off the board",
   "board.more": "More actions",
   "board.unreadable": "Repository unreadable",
@@ -191,6 +194,9 @@ export default {
   "card.crumbs": "Parent cards",
   "card.derived": "derived from children",
   "card.stackPaused": "merge check paused until {key} merges",
+  "card.depWaiting": "not dispatched until it passes or merges",
+  "card.depClosed":
+    "closed: this card is not dispatched until its dependencies change",
   "card.derivedTip":
     "Epics and stories take their status from their nested cards",
   "card.nobody": "Nobody",
@@ -240,6 +246,7 @@ export default {
   "card.noChanges": "No changes to save",
   "card.saved": "Changes saved",
   "card.branchPlaceholder": "feat/short-name",
+  "card.dependsPlaceholder": "CO-1A2B3C4D-12, CO-1A2B3C4D-13",
 
   // Activity log
   "activity.moved": "{who} moved it from {from} to {to}",

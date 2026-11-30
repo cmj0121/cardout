@@ -357,29 +357,31 @@ func (a *api) rules(c *gin.Context) {
 
 func (a *api) createCard(c *gin.Context) {
 	var in struct {
-		Type    string   `json:"type"`
-		Subject string   `json:"subject"`
-		Summary string   `json:"summary"`
-		AC      []string `json:"ac"`
-		Parent  *string  `json:"parent"`
-		Agent   *string  `json:"agent"`
-		Model   *string  `json:"model"`
-		Place   string   `json:"place"`
+		Type      string   `json:"type"`
+		Subject   string   `json:"subject"`
+		Summary   string   `json:"summary"`
+		AC        []string `json:"ac"`
+		Parent    *string  `json:"parent"`
+		Agent     *string  `json:"agent"`
+		Model     *string  `json:"model"`
+		DependsOn []string `json:"dependsOn"`
+		Place     string   `json:"place"`
 	}
 	if err := bind(c, &in); err != nil {
 		a.fail(c, err)
 		return
 	}
 	card, err := a.st.CreateCard(c.Request.Context(), store.NewCard{
-		Repo:    c.Param("hash"),
-		Type:    in.Type,
-		Subject: in.Subject,
-		Summary: in.Summary,
-		AC:      in.AC,
-		Parent:  in.Parent,
-		Agent:   in.Agent,
-		Model:   in.Model,
-		Place:   in.Place,
+		Repo:      c.Param("hash"),
+		Type:      in.Type,
+		Subject:   in.Subject,
+		Summary:   in.Summary,
+		AC:        in.AC,
+		Parent:    in.Parent,
+		Agent:     in.Agent,
+		Model:     in.Model,
+		DependsOn: in.DependsOn,
+		Place:     in.Place,
 	}, actor(c))
 	respond(a, c, http.StatusCreated, card, err)
 }
@@ -448,6 +450,9 @@ func bindPatch(c *gin.Context) (store.CardPatch, error) {
 		case "ac":
 			p.AC = new([]string)
 			dst = p.AC
+		case "dependsOn":
+			p.DependsOn = new([]string)
+			dst = p.DependsOn
 		default:
 			return p, invalid("unknown field " + name)
 		}
