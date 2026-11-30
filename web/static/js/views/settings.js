@@ -12,9 +12,10 @@ import {
   toggleFilter,
   typeMark,
 } from "./board.js";
+import { addRepoButton } from "./add-repo.js";
 import { safeHref, when } from "./card.js";
 import { sentence } from "./create.js";
-import { readBadge, repoForm, sourceForm, tokenForm } from "./repo-form.js";
+import { readBadge, sourceForm, tokenForm } from "./repo-form.js";
 
 export const SETUP_STATUSES = [...BOARD_STATUSES, ...SIDE_STATUSES];
 
@@ -339,10 +340,10 @@ export function registerSection({ api, toast, go, session }) {
       "p",
       { class: "setup-text" },
       session?.authEnabled
-        ? "Add another repository to this server by its git URL, or import several of yours from GitHub at once. A repository registered by URL opens its setup."
+        ? "Import several of yours from GitHub at once, or add one by its git URL. A repository added by URL opens its setup."
         : "Add another repository to this server by its git URL. Its setup opens once it is registered.",
     ),
-    repoForm({
+    addRepoButton({
       api,
       toast,
       onCreated: (repo) => go(settingsHash(repo.hash)),

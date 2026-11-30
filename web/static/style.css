@@ -2522,8 +2522,74 @@ a.read-badge:hover {
 }
 
 /* GitHub picker: rows are cards in a tray; a picked one shows the picked face. */
-#dialog:has(.gh-picker) {
+#dialog:has(.gh-picker),
+#dialog:has(.add-repo) {
   width: min(calc(100% - 2rem), 40rem);
+}
+
+/* Add repository: one dialog, a From GitHub and a Manual tab. */
+.add-repo {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.add-repo .dialog-title {
+  margin: 0;
+}
+
+.add-repo-tabs {
+  display: flex;
+  gap: 0.25rem;
+  border-bottom: 1px solid var(--edge);
+}
+
+.add-repo-tab {
+  margin-bottom: -1px;
+  padding: 0.45rem 0.85rem;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.9375rem;
+  cursor: pointer;
+}
+
+.add-repo-tab:hover:not([aria-disabled="true"]) {
+  color: var(--ink);
+}
+
+.add-repo-tab[aria-selected="true"] {
+  border-bottom-color: var(--card-back);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.add-repo-tab[aria-disabled="true"] {
+  color: var(--faint);
+  cursor: not-allowed;
+}
+
+.add-repo-tab:focus-visible {
+  outline: 2px solid var(--card-back);
+  outline-offset: -2px;
+  border-radius: 0.3rem 0.3rem 0 0;
+}
+
+.add-repo-off {
+  margin: 0;
+}
+
+.add-repo-panel[hidden] {
+  display: none;
+}
+
+/* The Manual tab's form sits in the dialog, not on a panel of its own. */
+.add-repo-panel .repo-form {
+  width: auto;
+  padding: 0;
+  background: none;
 }
 
 .gh-picker {
@@ -2705,10 +2771,6 @@ a.read-badge:hover {
 
 .gh-more {
   align-self: center;
-}
-
-.gh-open {
-  margin-right: auto;
 }
 
 @media (max-width: 30rem) {

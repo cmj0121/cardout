@@ -1,7 +1,7 @@
 // "From GitHub": pick repositories the signed-in account can reach and import
 // them in one request (PLAN D6). Rows are built once per repo and updated in
 // place, so focus and typed filter text survive every change.
-import { clear, h } from "../dom.js";
+import { h } from "../dom.js";
 import { sentence } from "./create.js";
 
 export const MAX_IMPORT = 50;
@@ -128,8 +128,9 @@ export function summary(results) {
 }
 
 // Builds the picker form and loads the first page; ready settles once it is in.
-// onImported(results) runs after each import.
-export function repoPicker({ api, toast, onImported, onClose }) {
+// onImported(results) runs after each import. titled: false drops the heading,
+// for a host that labels the picker itself (the add-repo dialog's tab).
+export function repoPicker({ api, toast, onImported, onClose, titled = true }) {
   const picker = createPicker(api);
   const s = picker.state;
   const rows = new Map();
@@ -287,7 +288,7 @@ export function repoPicker({ api, toast, onImported, onClose }) {
     {
       class: "gh-picker",
       novalidate: true,
-      "aria-labelledby": "gh-title",
+      "aria-labelledby": titled ? "gh-title" : null,
       onSubmit: async (e) => {
         e.preventDefault();
         error.textContent = "";
@@ -306,7 +307,8 @@ export function repoPicker({ api, toast, onImported, onClose }) {
         sync();
       },
     },
-    h("h2", { class: "dialog-title", id: "gh-title" }, "Import from GitHub"),
+    titled &&
+      h("h2", { class: "dialog-title", id: "gh-title" }, "Import from GitHub"),
     h(
       "p",
       { class: "field-hint gh-lead" },
@@ -339,14 +341,4 @@ export function repoPicker({ api, toast, onImported, onClose }) {
     ),
   );
   return { form, picker, ready: load() };
-}
-
-// Opens the shared <dialog id="dialog"> with the picker.
-export function openRepoPicker(ctx) {
-  const dialog = document.getElementById("dialog");
-  const { form } = repoPicker({ ...ctx, onClose: () => dialog.close() });
-  clear(dialog);
-  dialog.append(form);
-  dialog.showModal();
-  form.querySelector("[name=filter]").focus();
 }

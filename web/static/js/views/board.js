@@ -2,8 +2,9 @@ import { clear, h, icon, illustration } from "../dom.js";
 import { enableReorder } from "../dnd.js";
 import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../model.js";
 import { canClose } from "../rules.js";
+import { addRepoButton } from "./add-repo.js";
 import { openCreate, sentence } from "./create.js";
-import { needsAttention, readBadge, repoForm } from "./repo-form.js";
+import { needsAttention, readBadge } from "./repo-form.js";
 
 export const LABELS = {
   initial: "Initial",
@@ -518,7 +519,7 @@ export async function loadOrShow(root, { toast, live }, load, onRetry) {
   }
 }
 
-// An empty server: register the first repository, then open its board.
+// An empty server: add the first repository, then open its board.
 // With GitHub sign-in on, the picker's import redraws into the first board.
 export function noRepos({ api, toast, go, session }) {
   return h(
@@ -534,10 +535,10 @@ export function noRepos({ api, toast, go, session }) {
       "p",
       { class: "repo-empty-text" },
       session?.authEnabled
-        ? "Register a repository by its git URL, or pick yours from GitHub, to open its board. Agents file cards into it over MCP."
+        ? "Pick yours from GitHub, or register a repository by its git URL, to open its board. Agents file cards into it over MCP."
         : "Register a repository by its git URL to open its board. Agents file cards into it over MCP.",
     ),
-    repoForm({
+    addRepoButton({
       api,
       toast,
       onCreated: (repo) => go(boardHash({ repo: repo.hash })),
