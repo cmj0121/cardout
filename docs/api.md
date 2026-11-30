@@ -60,7 +60,8 @@ naming its hash. `token` is a GitHub access token, accepted for `github.com` onl
 `CARDOUT_SECRET`; responses carry only `hasToken`. A repository's URL cannot be changed once set. Each repository
 carries `url`, `hasToken`, `defaultBranch`, `readStatus` (`unknown`, `ok`, `unreadable` or `no_url`),
 `lastReadError`, `lastReadAt` and `rulesHash` (the legacy `repo.hash` in its `.cardout.yaml`, ignored; the hash comes
-from the git URL).
+from the git URL). `lastCheckAt` is the merge checker's last read and `nextCheckAt` that time plus the rules' merge
+interval; both are null when the server never checked the repository or cannot read it.
 
 ## Live events
 

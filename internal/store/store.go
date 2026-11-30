@@ -41,7 +41,9 @@ type Repo struct {
 	ReadStatus    string  `json:"readStatus"`    // "unknown" | "ok" | "unreadable" | "no_url"
 	LastReadError *string `json:"lastReadError"`
 	LastReadAt    *string `json:"lastReadAt"`
-	RulesHash     *string `json:"rulesHash"` // repo.hash in the last-read yaml; null when the file is missing or has no hash
+	RulesHash     *string `json:"rulesHash"`   // repo.hash in the last-read yaml; null when the file is missing or has no hash
+	LastCheckAt   *string `json:"lastCheckAt"` // last merge-check read; null when never checked or not readable
+	NextCheckAt   *string `json:"nextCheckAt"` // LastCheckAt + the rules' merge interval; null with LastCheckAt
 
 	CursorSHA string     `json:"-"` // last scanned commit; "" = none
 	CursorAt  *time.Time `json:"-"`

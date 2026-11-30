@@ -340,13 +340,14 @@ func cardLock(key string) string {
 	return key
 }
 
-const repoCols = "r.hash, r.name, r.next_id, r.url, (r.token_cipher IS NOT NULL OR r.token_login IS NOT NULL), r.default_branch, r.read_status, r.last_read_error, r.last_read_at, r.rules_hash, r.cursor_sha, r.cursor_at, r.last_check_at"
+const repoCols = "r.hash, r.name, r.next_id, r.url, (r.token_cipher IS NOT NULL OR r.token_login IS NOT NULL), r.default_branch, r.read_status, r.last_read_error, r.last_read_at, r.rules_hash, r.cursor_sha, r.cursor_at, r.last_check_at, " +
+	"(SELECT rx.rules FROM repo_rules rx WHERE rx.repo = r.hash)"
 
 func scanRepo(row interface{ Scan(...any) error }) (Repo, error) {
 	var r Repo
-	var cursorSHA, cursorAt, checkAt sql.NullString
+	var cursorSHA, cursorAt, checkAt, rules sql.NullString
 	if err := row.Scan(&r.Hash, &r.Name, &r.NextID, &r.URL, &r.HasToken, &r.DefaultBranch, &r.ReadStatus,
-		&r.LastReadError, &r.LastReadAt, &r.RulesHash, &cursorSHA, &cursorAt, &checkAt); err != nil {
+		&r.LastReadError, &r.LastReadAt, &r.RulesHash, &cursorSHA, &cursorAt, &checkAt, &rules); err != nil {
 		return Repo{}, err
 	}
 	if r.URL == nil {
@@ -367,7 +368,34 @@ func scanRepo(row interface{ Scan(...any) error }) (Repo, error) {
 		}
 		r.CheckAt = &at
 	}
+	if r.CheckAt != nil && r.ReadStatus == ReadOK {
+		interval, err := mergeInterval(rules)
+		if err != nil {
+			return Repo{}, fmt.Errorf("repo %s rules: %w", r.Hash, err)
+		}
+		r.LastCheckAt = new(r.CheckAt.UTC().Format(timeLayout))
+		r.NextCheckAt = new(r.CheckAt.Add(time.Duration(interval) * time.Minute).UTC().Format(timeLayout))
+	}
 	return r, nil
+}
+
+// mergeInterval reads the merge interval in minutes from a repo's stored rules JSON; no rules
+// (or no interval) means the default.
+func mergeInterval(rules sql.NullString) (int, error) {
+	def := DefaultRules().MergeInterval
+	if !rules.Valid {
+		return def, nil
+	}
+	var r struct {
+		MergeInterval int `json:"mergeIntervalMinutes"`
+	}
+	if err := json.Unmarshal([]byte(rules.String), &r); err != nil {
+		return 0, err
+	}
+	if r.MergeInterval <= 0 {
+		return def, nil
+	}
+	return r.MergeInterval, nil
 }
 
 func (s *SQL) scanRepos(ctx context.Context, q querier, query string, args ...any) ([]Repo, error) {

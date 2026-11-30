@@ -2162,6 +2162,69 @@ func TestSetRepoReadAndListReadable(t *testing.T) {
 	}
 }
 
+func TestRepoCheckTimes(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	addRepo(t, s, repoA, "a")
+	legacyRepo(t, s, repoB)
+
+	r, _ := s.getRepo(ctx, s.db, repoA)
+	if r.LastCheckAt != nil || r.NextCheckAt != nil {
+		t.Fatalf("never checked = %v, %v", r.LastCheckAt, r.NextCheckAt)
+	}
+	js, _ := json.Marshal(r)
+	if !bytes.Contains(js, []byte(`"lastCheckAt":null`)) || !bytes.Contains(js, []byte(`"nextCheckAt":null`)) {
+		t.Fatalf("never-checked JSON: %s", js)
+	}
+
+	// The default 15-minute interval before any rules are synced.
+	if err := s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadOK}); err != nil {
+		t.Fatal(err)
+	}
+	r, _ = s.getRepo(ctx, s.db, repoA)
+	if r.LastCheckAt == nil || r.NextCheckAt == nil || *r.LastCheckAt != r.CheckAt.UTC().Format(timeLayout) {
+		t.Fatalf("checked = %v, %v (check at %v)", r.LastCheckAt, r.NextCheckAt, r.CheckAt)
+	}
+	last, _ := time.Parse(timeLayout, *r.LastCheckAt)
+	next, _ := time.Parse(timeLayout, *r.NextCheckAt)
+	if next.Sub(last) != 15*time.Minute {
+		t.Fatalf("default interval = %v", next.Sub(last))
+	}
+
+	// The synced rules' interval, on every way a repo is read.
+	text := "version: 1\nrepo:\n  hash: " + repoA + "\nmerge_check:\n  interval: 5m\nseo:\n  visibility: public\n"
+	if _, _, err := s.SyncRules(ctx, repoA, []byte(text), SourceAgent, agentA); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadOK}); err != nil {
+		t.Fatal(err)
+	}
+	all, _ := s.ListRepos(ctx)
+	public, _ := s.PublicRepos(ctx)
+	one, _ := s.PublicRepo(ctx, repoA)
+	for _, r := range []Repo{all[0], public[0], one} {
+		if r.LastCheckAt == nil || r.NextCheckAt == nil {
+			t.Fatalf("synced = %+v", r)
+		}
+		last, _ := time.Parse(timeLayout, *r.LastCheckAt)
+		next, _ := time.Parse(timeLayout, *r.NextCheckAt)
+		if next.Sub(last) != 5*time.Minute {
+			t.Fatalf("synced interval = %v", next.Sub(last))
+		}
+	}
+	if all[1].LastCheckAt != nil || all[1].NextCheckAt != nil {
+		t.Fatalf("no-url repo = %+v", all[1])
+	}
+
+	// An unreadable repository has no check times to show.
+	if err := s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadUnreadable, Error: "network"}); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ = s.getRepo(ctx, s.db, repoA); r.CheckAt == nil || r.LastCheckAt != nil || r.NextCheckAt != nil {
+		t.Fatalf("unreadable = %+v", r)
+	}
+}
+
 func TestMigrationLegacyRepos(t *testing.T) {
 	sqliteOnly(t)
 	ctx := context.Background()

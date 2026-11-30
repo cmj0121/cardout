@@ -96,6 +96,8 @@ Read https://cards.example.com/skill/ with the header "Authorization: Bearer $CA
 結果中的每個儲存庫都帶有 `url`、`defaultBranch`、`readStatus`（`unknown`、`ok`、`unreadable` 或 `no_url`）、
 `lastReadError`、`lastReadAt` 與 `rulesHash`，也就是最後讀到的 `.cardout.yaml` 裡舊版的 `repo.hash`（檔案或該鍵不存在時
 為 null）。它僅供參考：伺服器的 `hash` 由 git URL 產生，不需要寫入檔案，agent 在 trailer 中使用的是伺服器的 hash。
+`lastCheckAt` 是 merge checker 最後一次讀取的時間，`nextCheckAt` 是該時間加上規則中的 merge 間隔；伺服器從未檢查或
+無法讀取該儲存庫時，兩者皆為 null。
 
 ### 讀取 card
 

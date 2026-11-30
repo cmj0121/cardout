@@ -99,7 +99,9 @@ not read the repository, so an agent can check which repository a hash belongs t
 Each repository in a result carries `url`, `defaultBranch`, `readStatus` (`unknown`, `ok`, `unreadable` or
 `no_url`), `lastReadError`, `lastReadAt` and `rulesHash`, the legacy `repo.hash` in the `.cardout.yaml` last read (null
 when the file or the key is missing). It is informational only: the server's `hash` comes from the git URL, nothing
-needs to write it into the file, and agents use the server's hash in trailers.
+needs to write it into the file, and agents use the server's hash in trailers. `lastCheckAt` is the merge checker's
+last read and `nextCheckAt` that time plus the rules' merge interval; both are null when the server never checked the
+repository or cannot read it.
 
 ### Reading cards
 

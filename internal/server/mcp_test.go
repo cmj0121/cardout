@@ -328,6 +328,13 @@ func TestMCPRepoRegisterReadsRemote(t *testing.T) {
 	if synced.Source != "remote" || !slices.Equal(synced.Rules.Verify, []string{"make test"}) || synced.Repo.RulesHash != nil {
 		t.Fatalf("repo_sync remote = %+v", synced)
 	}
+	if synced.Repo.LastCheckAt == nil || synced.Repo.NextCheckAt == nil || *synced.Repo.NextCheckAt <= *synced.Repo.LastCheckAt {
+		t.Fatalf("repo_sync check times = %v, %v", synced.Repo.LastCheckAt, synced.Repo.NextCheckAt)
+	}
+	if got := call[repoRulesOut](t, sess, "repo_rules", map[string]any{"repo": repoA}); got.Repo.NextCheckAt == nil ||
+		*got.Repo.NextCheckAt != *synced.Repo.NextCheckAt {
+		t.Fatalf("repo_rules check times = %v, want %v", got.Repo.NextCheckAt, *synced.Repo.NextCheckAt)
+	}
 
 	rd.setErr(url, &gitsrc.ReadError{Reason: gitsrc.ReasonAuth})
 	callFail(t, sess, "repo_sync", map[string]any{"agent": "a", "repo": repoA}, "invalid")
