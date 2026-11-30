@@ -32,6 +32,10 @@ repository first.
 - Opening a card shows its details, branch, pull request, activity and nested cards in a modal over the board.
   Create cards, edit a card's subject, summary, type, acceptance criteria, parent, branch and pull request,
   comment on it and close it. An epic's or story's status is marked as taken from its nested cards.
+- Comments and the summary render as Markdown: headings, lists, task lists, emphasis, inline code, code blocks,
+  quotes, links and tables. Raw HTML shows as plain text, links open in a new tab and only `http`, `https` and
+  `mailto` links are clickable, and images show as links instead of loading. The parser is
+  [marked](https://github.com/markedjs/marked) (MIT), vendored in `web/static/vendor/marked/`.
 - **Queue** and **Unqueue**, in a tile's `⋯` menu and in the card detail, move a task or bug between `initial` and
   `queued`, or every such card under an epic or story; the detail says how many cards each would move.
 - `blocked` and `closed` are separate views with counters. The blocked view is a work queue for humans: each card

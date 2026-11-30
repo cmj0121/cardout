@@ -14,6 +14,10 @@ criteria you write, even when the card itself is in another language. Keep code,
 commands, card keys, the commit trailer and the report line exactly as they are. With no `language`, nothing
 changes.
 
+Write every comment and the `text` of every card write in Markdown, which the board renders: lists for several
+points, a fenced code block for command output, and inline code (backticks) for every file path, command,
+identifier and card key. Raw HTML shows as plain text and images show as links, so use neither.
+
 When the rules' `skills` is not empty (skill names such as `wisdom:code`), invoke each listed skill, in the listed
 order, while you work the card: let each one do the part of the work it fits, such as building, reviewing or
 committing, within this brief and the repository's rules. Before you move the card to `verifying`, record in a card

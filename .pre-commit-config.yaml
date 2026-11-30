@@ -4,7 +4,9 @@ repos:
     hooks:
       - id: check-yaml
       - id: end-of-file-fixer
+        exclude: ^web/static/vendor/
       - id: trailing-whitespace
+        exclude: ^web/static/vendor/
   - repo: https://github.com/gitleaks/gitleaks
     rev: v8.30.1
     hooks:
@@ -13,7 +15,9 @@ repos:
     rev: v0.50.1
     hooks:
       - id: markdownlint-fix
+        exclude: ^web/static/vendor/
   - repo: https://github.com/rbubley/mirrors-prettier
     rev: v3.10.1
     hooks:
       - id: prettier
+        exclude: ^web/static/vendor/

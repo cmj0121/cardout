@@ -1,5 +1,6 @@
 import { clear, h, icon, loadingIn, setBusy } from "../dom.js";
 import { agentLogo } from "../agents.js";
+import { markdown } from "../markdown.js";
 import { canClose, toQueue, toUnqueue, unblockTargets } from "../rules.js";
 import {
   LABELS,
@@ -435,7 +436,7 @@ export function activity(card) {
             ),
             when(a.at),
           ),
-          a.text && h("p", { class: "event-text" }, a.text),
+          a.text && markdown(a.text, "event-text"),
         ),
       ),
   );
@@ -882,7 +883,7 @@ function content(card, ancestors, tree, ctx, m) {
           h("time", { datetime: card.pick.at }, pickLabel(card.pick)),
         ),
       fields(card),
-      card.summary && h("p", { class: "summary" }, card.summary),
+      card.summary && markdown(card.summary, "summary"),
       section(
         "Acceptance criteria",
         card.ac.length > 0
