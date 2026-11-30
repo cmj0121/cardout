@@ -69,7 +69,10 @@ into cards:
 1. **Discuss.** You describe what you want; the agent asks until the goal and its limits are clear.
 2. **Shape.** The agent breaks the goal down: one card for a small change, or an epic with stories and tasks for
    a larger one.
-3. **File.** The agent files every card with a summary and acceptance criteria, nested under the right parent.
+3. **Place.** When you name no epic or story, the agent lists the open epics, with their open stories when the
+   card fits one, recommends one and asks you to pick it, another one, or a standalone card. Name a parent or ask
+   for a standalone card up front and it does not ask.
+4. **File.** The agent files every card with a summary and acceptance criteria, nested under the parent chosen.
 
 The new cards appear on the board right away, in `initial`, where humans can read them, edit them and change their
 order. Queue them on the board, or ask the agent to work them, when they are ready.
@@ -143,9 +146,11 @@ an agent queued, or one with no queue event at all, is left out of `auto`; it ru
 run starts by printing the rules in force, `agents.auto_merge` (false by default) and `agents.parallel`.
 
 The run keeps going as long as there is work. Each time a sub-agent finishes, it asks the server again and picks up
-cards queued since it started. When nothing is left to start, it waits on the server (`card_wait` in
-[MCP](mcp.md#reading-cards)) until a human queues more. It stops on its own after 20 started cards, after two failures
-in a row, or after 3 hours: running sub-agents finish, the agent reports, and you start `auto` again to go on.
+cards queued since it started. When nothing is left to start and no sub-agent runs, it waits on the server once
+(`card_wait` in [MCP](mcp.md#reading-cards)), up to two minutes. If no card arrives, the run ends: the agent reports
+(`no queued cards` when it worked none) and hands control back to you. It also stops on its own after 20 started
+cards, after two failures in a row, or after 3 hours: running sub-agents finish, the agent reports, and you start
+`auto` again to go on.
 
 The agent follows the order humans gave the cards, so changing the order on the board changes what it does next.
 

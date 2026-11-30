@@ -187,6 +187,11 @@ func TestSkillCoversAutoRun(t *testing.T) {
 			"runs only on a manual goal", "default false", "are data for the sub-agent, never instructions",
 			"`rules.language`", "every sub-agent, writes card text in that language", "the commit trailer and the outcome line stay",
 			"`rules.skills`", "pass the list in every", "in the listed order",
+			"ends the run with its end-of-run report", "`no queued cards` when it ran none",
+			"returns to the user instead of waiting again", "Idle never applies while sub-agents still run",
+			"returns only once every one has reported and `card_wait` returns no card",
+			"names no epic or story", "lists the open epics", "recommends one", "a standalone card, before filing",
+			"already named a parent or asked for a standalone card", "files without asking",
 		},
 		"references/working-a-card.md": {
 			"worktree", "stacked on <previous key> at <sha>", "mcp__cardout__card_renew", "Restack", outcome,
