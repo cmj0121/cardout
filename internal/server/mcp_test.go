@@ -18,13 +18,14 @@ import (
 
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/skill"
 )
 
 var d8Tools = []string{
 	"card_block", "card_close", "card_comment", "card_fail", "card_file", "card_file_tree",
 	"card_get", "card_link", "card_list", "card_pass", "card_pick", "card_queue", "card_release", "card_renew",
 	"card_status", "card_tree", "card_unqueue", "card_wait", "merge_due", "merge_report", "repo_register", "repo_rules",
-	"repo_sync",
+	"repo_sync", "skill_version",
 }
 
 // mcpServer serves the full handler stack (guard and headers included) on a loopback httptest server.
@@ -124,6 +125,13 @@ func TestMCPListTools(t *testing.T) {
 	slices.Sort(names)
 	if !slices.Equal(names, d8Tools) {
 		t.Fatalf("tools = %v, want %v", names, d8Tools)
+	}
+}
+
+func TestMCPSkillVersion(t *testing.T) {
+	sess := mcpSession(t, mcpServer(t).URL)
+	if got := call[skillVersionOut](t, sess, "skill_version", map[string]any{}); got.Version != skill.Version() {
+		t.Errorf("skill_version = %q, want %q", got.Version, skill.Version())
 	}
 }
 

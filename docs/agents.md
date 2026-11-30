@@ -35,6 +35,14 @@ After a restart of Claude Code, ask it, in a repository, to set the repository u
 The board's **Repo setup** shows both lines for your own address. See [MCP](mcp.md) for the endpoint and every
 tool an agent can call.
 
+### Updating the skill
+
+The install saves the skill's version as `VERSION` next to `SKILL.md`. At the start of every run the skill compares
+it with the server's (`skill_version`). When the server serves a newer skill, or the local `VERSION` is missing, the
+agent tells you and offers the install index's `curl` command; update, restart Claude Code, or tell it to go on with
+the installed skill. When it cannot check, it says so in one line and carries on. See
+[MCP](mcp.md#skill-version).
+
 ## What an agent can do
 
 | Action                  | What happens                                                                            |

@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/rs/zerolog"
+
+	"github.com/cmj0121/cardout/skill"
 )
 
 func TestSkillIndexUsesRequestHost(t *testing.T) {
@@ -82,8 +84,12 @@ func TestSkillServesEveryListedFile(t *testing.T) {
 			t.Errorf("GET %s = %d", m[1], rec.Code)
 			continue
 		}
-		if got := rec.Header().Get("Content-Type"); got != markdownType {
-			t.Errorf("GET %s Content-Type = %q", m[1], got)
+		want := markdownType
+		if m[1] == "/skill/cardout/VERSION" {
+			want = textType
+		}
+		if got := rec.Header().Get("Content-Type"); got != want {
+			t.Errorf("GET %s Content-Type = %q, want %q", m[1], got, want)
 		}
 		if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
 			t.Errorf("GET %s Cache-Control = %q", m[1], got)
@@ -91,6 +97,21 @@ func TestSkillServesEveryListedFile(t *testing.T) {
 		if rec.Body.Len() == 0 {
 			t.Errorf("GET %s is empty", m[1])
 		}
+	}
+}
+
+func TestSkillServesItsVersion(t *testing.T) {
+	h := newTestServer(zerolog.Nop(), openStore(t))
+	index := serveWith(t, zerolog.Nop(), h, "/skill/", nil).Body.String()
+	if !strings.Contains(index, "Skill version: `"+skill.Version()+"`") {
+		t.Errorf("index does not name skill version %s:\n%s", skill.Version(), index)
+	}
+	if !strings.Contains(index, "-o ~/.claude/skills/cardout/VERSION http://127.0.0.1:8080/skill/cardout/VERSION") {
+		t.Errorf("index does not install VERSION:\n%s", index)
+	}
+	rec := serveWith(t, zerolog.Nop(), h, "/skill/cardout/VERSION", nil)
+	if rec.Code != http.StatusOK || rec.Body.String() != skill.Version()+"\n" {
+		t.Errorf("GET VERSION = %d %q, want %q", rec.Code, rec.Body, skill.Version()+"\n")
 	}
 }
 

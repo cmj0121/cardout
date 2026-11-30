@@ -50,6 +50,20 @@ never contains the token itself. Without the header, or with a wrong token, `/mc
 `401 unauthorized` with `WWW-Authenticate: Bearer`. MCP connectors that sign in only with OAuth, such as those of
 claude.ai and the Claude mobile apps, cannot send the header and are not supported.
 
+### Skill version
+
+The server gives the skill it serves a version: the first 12 hex characters of a SHA-256 over every skill file's
+path and content. It stays the same while the files do and changes when any skill file is added, removed, renamed
+or edited. The install index shows it (`Skill version: <version>`), and its `curl` command also saves it as
+`VERSION` next to `SKILL.md`, from `GET /skill/cardout/VERSION` (`text/plain`), so an installed skill carries the
+version it was installed at. The `skill_version` tool returns the server's version.
+
+At the start of every run the skill compares its `VERSION` with `skill_version`. When they differ, or the local
+`VERSION` is missing (an install older than the check), it tells you a newer skill is available and offers the
+install index's `curl` command to update, then waits for you to update or go on; restart Claude Code after the
+update. When they match it says nothing. When it cannot check (the server is unreachable or too old to have
+`skill_version`), it says the version could not be confirmed and carries on.
+
 ## The endpoint
 
 | Property      | Value                                                                                                |
@@ -104,6 +118,14 @@ when the file or the key is missing). It is informational only: the server's `ha
 needs to write it into the file, and agents use the server's hash in trailers. `lastCheckAt` is the merge checker's
 last read and `nextCheckAt` that time plus the rules' merge interval; both are null when the server never checked the
 repository or cannot read it.
+
+### Skill
+
+| Tool            | Who may call | What it does                                                                   |
+| --------------- | ------------ | ------------------------------------------------------------------------------ |
+| `skill_version` | Anyone       | Returns `{version}`, the version of the skill this server serves at `/skill/`. |
+
+See [Skill version](#skill-version).
 
 ### Reading cards
 
@@ -203,6 +225,7 @@ A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..10
 | `repo_register`  | `agent`, `url`, `name?`                                            |
 | `repo_sync`      | `agent`, `repo`, `rules_yaml?`                                     |
 | `repo_rules`     | `repo`                                                             |
+| `skill_version`  | none                                                               |
 | `card_list`      | `repo`, `status?[]`, `type?[]`, `parent?`, `q?`                    |
 | `card_get`       | `key`                                                              |
 | `card_tree`      | `key`                                                              |

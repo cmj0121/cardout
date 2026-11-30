@@ -18,6 +18,7 @@ import (
 
 	"github.com/cmj0121/cardout/internal/store"
 	"github.com/cmj0121/cardout/internal/version"
+	"github.com/cmj0121/cardout/skill"
 )
 
 // mcpMaxBody caps one MCP request body.
@@ -161,6 +162,10 @@ type repoSyncOut struct {
 	Repo   store.Repo  `json:"repo"`
 	Rules  store.Rules `json:"rules"`
 	Source string      `json:"source" jsonschema:"remote when the server read the repository itself, agent when it used rules_yaml"`
+}
+
+type skillVersionOut struct {
+	Version string `json:"version" jsonschema:"version of the skill this server serves at /skill/; compare it with the installed skill's VERSION file"`
 }
 
 type repoIn struct {
@@ -344,6 +349,11 @@ func (m *mcpTools) register(s *mcp.Server) {
 			}
 			rules, err := st.GetRules(ctx, in.Repo)
 			return repoRulesOut{Rules: rules, Repo: repo}, err
+		})
+
+	addTool(s, m, "skill_version", "Read the version of the CardOut skill this server serves; an installed skill whose VERSION differs is out of date.",
+		func(context.Context, struct{}) (skillVersionOut, error) {
+			return skillVersionOut{Version: skill.Version()}, nil
 		})
 
 	addTool(s, m, "card_list", "List a repository's cards in rank order; filter by status, type, parent or text.",

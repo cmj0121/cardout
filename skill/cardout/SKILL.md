@@ -14,14 +14,24 @@ reads `.cardout.yaml` from the default branch itself, and runs the merge check t
 
 ## Every run
 
-1. **Repository.** Identify it by `git remote get-url origin` alone: register the URL with
+1. **Skill version.** Read `VERSION` next to this `SKILL.md` (the installed skill's version) and call
+   `mcp__cardout__skill_version` (the version the server serves). Never let this check stop the run.
+   - **Same:** say nothing and go on.
+   - **Different, or no local `VERSION`** (an install older than the version check): tell the user a newer skill
+     is available, with both versions, and offer the update command: the single `curl` command on the server's
+     `/skill/` install index, whose origin is the `cardout` MCP server's URL without `/mcp`
+     (`claude mcp get cardout`), saving into this skill's directory. Wait for the user to update or to go on, then
+     continue; an update takes effect after a Claude Code restart.
+   - **Cannot check** (the tool call fails, the server is unreachable or answers no `version`): tell the user in
+     one line that the skill version could not be confirmed, and go on.
+2. **Repository.** Identify it by `git remote get-url origin` alone: register the URL with
    `mcp__cardout__repo_register` (`agent`, `url`), and on a `conflict` use the hash the error names. The hash
    lives on the board, never in the repository. Never make up a hash. See
    [rules](references/rules.md#find-the-repository).
-2. **Rules.** `mcp__cardout__repo_sync` (`agent`, `repo`) makes the server re-read `.cardout.yaml`. Send
+3. **Rules.** `mcp__cardout__repo_sync` (`agent`, `repo`) makes the server re-read `.cardout.yaml`. Send
    `rules_yaml` only when the server cannot read the repository. The returned rules (trailer, verify commands,
    retries, handle time, merge check, language, skills) are the ones in force.
-3. Then do what the user asked: file cards, or work cards.
+4. Then do what the user asked: file cards, or work cards.
 
 **Card language.** When `rules.language` is set (a language tag such as `zh-TW`), every agent of the run, you and
 every sub-agent, writes card text in that language: subjects, summaries, acceptance criteria, comments and the

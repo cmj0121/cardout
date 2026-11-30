@@ -49,6 +49,18 @@ Read https://cards.example.com/skill/ with the header "Authorization: Bearer $CA
 沒有 header 或 token 錯誤時，`/mcp` 與 `/skill/` 回應 `401 unauthorized` 並帶有 `WWW-Authenticate: Bearer`。
 只以 OAuth 登入的 MCP connector，例如 claude.ai 與 Claude 行動 app 的 connector，無法送出這個 header，因此不支援。
 
+### Skill 版本
+
+伺服器為它提供的 skill 產生一個版本值：對每個 skill 檔案的路徑與內容計算 SHA-256，取前 12 個 hex 字元。檔案不變時
+版本不變；任何 skill 檔案新增、刪除、改名或修改時版本就會改變。安裝索引會顯示它（`Skill version: <version>`），
+索引中的 `curl` 指令也會從 `GET /skill/cardout/VERSION`（`text/plain`）把它存成 `SKILL.md` 旁的 `VERSION`，
+因此安裝好的 skill 帶著安裝當時的版本。`skill_version` 工具回傳伺服器的版本。
+
+skill 每次執行開始時，會比對本機的 `VERSION` 與 `skill_version`。兩者不同，或本機沒有 `VERSION`（早於版本檢查的
+舊安裝）時，它會告訴你有新版 skill，並提供安裝索引上的 `curl` 指令供你更新，等你決定更新或繼續；更新後請重新啟動
+Claude Code。相同時不會額外提示。無法檢查時（伺服器連不到，或舊版伺服器沒有 `skill_version`），它只說明無法確認
+版本，然後繼續執行。
+
 ## 端點
 
 | 屬性         | 值                                                                                               |
@@ -100,6 +112,14 @@ Read https://cards.example.com/skill/ with the header "Authorization: Bearer $CA
 為 null）。它僅供參考：伺服器的 `hash` 由 git URL 產生，不需要寫入檔案，agent 在 trailer 中使用的是伺服器的 hash。
 `lastCheckAt` 是 merge checker 最後一次讀取的時間，`nextCheckAt` 是該時間加上規則中的 merge 間隔；伺服器從未檢查或
 無法讀取該儲存庫時，兩者皆為 null。
+
+### Skill
+
+| 工具            | 誰能呼叫 | 作用                                                         |
+| --------------- | -------- | ------------------------------------------------------------ |
+| `skill_version` | 任何人   | 回傳 `{version}`，即此伺服器在 `/skill/` 提供的 skill 版本。 |
+
+請見 [Skill 版本](#skill-版本)。
 
 ### 讀取 card
 
@@ -196,6 +216,7 @@ blocked。因此，在 card 進入 `verifying` 之前就合併的 pull request �
 | `repo_register`  | `agent`, `url`, `name?`                                            |
 | `repo_sync`      | `agent`, `repo`, `rules_yaml?`                                     |
 | `repo_rules`     | `repo`                                                             |
+| `skill_version`  | 無                                                                 |
 | `card_list`      | `repo`, `status?[]`, `type?[]`, `parent?`, `q?`                    |
 | `card_get`       | `key`                                                              |
 | `card_tree`      | `key`                                                              |

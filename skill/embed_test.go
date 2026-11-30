@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 func TestIndexListsEveryFile(t *testing.T) {
@@ -37,6 +38,70 @@ func TestIndexListsEveryFile(t *testing.T) {
 	}
 	if strings.Contains(text, "Authorization") || strings.Contains(text, "CARDOUT_TOKEN") {
 		t.Errorf("standalone index names a bearer header:\n%s", text)
+	}
+}
+
+func TestVersionIsStableHash(t *testing.T) {
+	v := Version()
+	if !regexp.MustCompile(`^[0-9a-f]{12}$`).MatchString(v) {
+		t.Fatalf("Version() = %q, want 12 hex characters", v)
+	}
+	if again := hashFiles(Files()); again != v {
+		t.Errorf("hashFiles(Files()) = %q, Version() = %q", again, v)
+	}
+}
+
+func TestVersionChangesWithAnyFile(t *testing.T) {
+	base := func() fstest.MapFS {
+		return fstest.MapFS{
+			"SKILL.md":         {Data: []byte("skill")},
+			"references/a.md":  {Data: []byte("a")},
+			"references/ab.md": {Data: []byte("b")},
+		}
+	}
+	v := hashFiles(base())
+	if hashFiles(base()) != v {
+		t.Fatal("same files hash differently")
+	}
+	edited := base()
+	edited["references/a.md"] = &fstest.MapFile{Data: []byte("a2")}
+	renamed := base()
+	renamed["references/c.md"] = renamed["references/a.md"]
+	delete(renamed, "references/a.md")
+	added := base()
+	added["references/new.md"] = &fstest.MapFile{Data: []byte("")}
+	removed := base()
+	delete(removed, "references/ab.md")
+	// One file whose content spells out the next file's path and content must not collide.
+	shifted := base()
+	delete(shifted, "references/ab.md")
+	shifted["references/a.md"] = &fstest.MapFile{Data: []byte("areferences/ab.mdb")}
+	for name, fsys := range map[string]fstest.MapFS{
+		"edited": edited, "renamed": renamed, "added": added, "removed": removed, "shifted": shifted,
+	} {
+		if hashFiles(fsys) == v {
+			t.Errorf("%s files keep version %s", name, v)
+		}
+	}
+}
+
+func TestIndexInstallsVersion(t *testing.T) {
+	out, err := Index("http://example.test:9000", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(out)
+	for _, want := range []string{
+		"Skill version: `" + Version() + "`",
+		"-o ~/.claude/skills/cardout/VERSION http://example.test:9000/skill/cardout/VERSION",
+		"Run the same command again to update the skill",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("index missing %q:\n%s", want, text)
+		}
+	}
+	if _, err := fs.Stat(Files(), VersionFile); err == nil {
+		t.Errorf("%s is an embedded file; it must stay outside the hash", VersionFile)
 	}
 }
 
@@ -135,7 +200,7 @@ func TestSkillCoversWorkflow(t *testing.T) {
 		"repo_register", "repo_sync", "repo_rules", "card_list", "card_get", "card_tree",
 		"card_file", "card_file_tree", "card_pick", "card_release", "card_renew", "card_status",
 		"card_comment", "card_fail", "card_pass", "card_block", "card_close", "card_link",
-		"card_queue", "card_unqueue", "card_wait",
+		"card_queue", "card_unqueue", "card_wait", "skill_version",
 	} {
 		if !strings.Contains(text, "mcp__cardout__"+tool) {
 			t.Errorf("skill never names mcp__cardout__%s", tool)
@@ -159,6 +224,35 @@ func TestSkillCoversWorkflow(t *testing.T) {
 	} {
 		if strings.Contains(text, gone) {
 			t.Errorf("skill still mentions %q", gone)
+		}
+	}
+}
+
+func TestSkillChecksItsVersionFirst(t *testing.T) {
+	data, err := fs.ReadFile(Files(), "SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	_, run, ok := strings.Cut(text, "## Every run\n\n")
+	if !ok || !strings.HasPrefix(run, "1. **Skill version.**") {
+		t.Fatal("Every run does not start with the skill version check")
+	}
+	step, _, _ := strings.Cut(run, "\n2. **Repository.**")
+	for _, want := range []string{
+		"`VERSION` next to this `SKILL.md`", "`mcp__cardout__skill_version`", "Never let this check stop the run",
+		"**Same:** say nothing", "**Different, or no local `VERSION`**", "newer skill\n     is available",
+		"offer the update command", "`/skill/` install index", "`claude mcp get cardout`",
+		"Wait for the user to update or to go on",
+		"**Cannot check**", "could not be confirmed, and go on",
+	} {
+		if !strings.Contains(step, want) {
+			t.Errorf("skill version step never mentions %q:\n%s", want, step)
+		}
+	}
+	for _, want := range []string{"\n3. **Rules.**", "\n4. Then do what the user asked"} {
+		if !strings.Contains(run, want) {
+			t.Errorf("Every run lost %q", want)
 		}
 	}
 }

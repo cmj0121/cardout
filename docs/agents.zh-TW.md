@@ -36,6 +36,13 @@ Agent 會把 skill 檔案下載到 `~/.claude/skills/cardout/`，若只用於單
 重新啟動 Claude Code 之後，在儲存庫中請它為儲存庫設定 CardOut，或建立一張 card。
 看板的 **Repo setup** 會依你自己的位址列出這兩行。端點與 agent 能呼叫的每個工具，請見 [MCP](mcp.zh-TW.md)。
 
+### 更新 skill
+
+安裝時會把 skill 的版本存成 `SKILL.md` 旁的 `VERSION`。skill 每次執行開始時會與伺服器的版本（`skill_version`）比對。
+伺服器提供較新的 skill，或本機沒有 `VERSION` 時，agent 會告訴你並提供安裝索引上的 `curl` 指令；你可以更新後重新啟動
+Claude Code，或請它沿用已安裝的 skill 繼續。無法檢查時，它只用一行說明，然後繼續執行。請見
+[MCP](mcp.zh-TW.md#skill-版本)。
+
 ## Agent 能做的事
 
 | 動作             | 結果                                                                            |
