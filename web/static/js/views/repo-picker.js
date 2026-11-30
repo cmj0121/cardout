@@ -3,6 +3,7 @@
 // place, so focus and typed filter text survive every change.
 import { h, iconAction, loader, relabel, setBusy } from "../dom.js";
 import { sentence } from "./create.js";
+import { t, tn } from "../i18n.js";
 
 export const MAX_IMPORT = 50;
 
@@ -10,9 +11,7 @@ export const MAX_IMPORT = 50;
 let rowIds = 0;
 
 export const importLabel = (n) =>
-  n === 0
-    ? "Import repositories"
-    : `Import ${n} ${n === 1 ? "repository" : "repositories"}`;
+  n === 0 ? t("picker.import") : tn("picker.importN", n);
 
 export function matches(repo, query) {
   const q = query.trim().toLowerCase();
@@ -24,14 +23,18 @@ export function matches(repo, query) {
 
 // What a row shows after an import, or for a repo already on the server.
 export function rowNote(repo, result) {
-  if (result?.status === "created") return { tone: "ok", text: "Imported" };
+  if (result?.status === "created")
+    return { tone: "ok", text: t("picker.note.created") };
   if (result?.status === "linked")
-    return { tone: "ok", text: "Now reads with your sign-in" };
+    return { tone: "ok", text: t("picker.note.linked") };
   if (result?.status === "exists")
-    return { tone: "muted", text: "Already on the board" };
+    return { tone: "muted", text: t("picker.note.exists") };
   if (result?.status === "error")
-    return { tone: "alarm", text: sentence(result.message ?? "import failed") };
-  if (repo.imported) return { tone: "muted", text: "On the board" };
+    return {
+      tone: "alarm",
+      text: sentence(result.message ?? t("picker.note.failed")),
+    };
+  if (repo.imported) return { tone: "muted", text: t("picker.note.onBoard") };
   return null;
 }
 
@@ -120,15 +123,11 @@ export function createPicker(api) {
 export function summary(results) {
   const n = (st) => results.filter((r) => r.status === st).length;
   const parts = [];
-  if (n("created"))
-    parts.push(
-      `Imported ${n("created")} ${n("created") === 1 ? "repository" : "repositories"}`,
-    );
-  if (n("linked"))
-    parts.push(`${n("linked")} now read with your GitHub sign-in`);
-  if (n("exists")) parts.push(`${n("exists")} already on the board`);
-  if (n("error")) parts.push(`${n("error")} failed`);
-  return parts.join(", ");
+  if (n("created")) parts.push(tn("picker.sum.created", n("created")));
+  if (n("linked")) parts.push(tn("picker.sum.linked", n("linked")));
+  if (n("exists")) parts.push(tn("picker.sum.exists", n("exists")));
+  if (n("error")) parts.push(tn("picker.sum.error", n("error")));
+  return parts.join(t("list.sep"));
 }
 
 // Builds the picker form and loads the first page; ready settles once it is in.
@@ -142,26 +141,26 @@ export function repoPicker({ api, toast, onImported, onClose, titled = true }) {
   const error = h("p", { class: "form-error", role: "alert" });
   const status = h("p", { class: "gh-status", role: "status" });
   // The first page's wait; later pages animate the Load more button instead.
-  const loading = loader("Loading your repositories…");
+  const loading = loader(t("picker.loading"));
   loading.setAttribute("hidden", "");
   const search = h("input", {
     type: "search",
     name: "filter",
     autocomplete: "off",
     spellcheck: "false",
-    placeholder: "Filter by name or description",
+    placeholder: t("picker.filter"),
     "aria-controls": "gh-list",
   });
   const all = h("input", { type: "checkbox", name: "all" });
-  const allLabel = h("span", {}, "Select all shown");
+  const allLabel = h("span", {}, t("picker.all"));
   const list = h("ul", {
     class: "gh-list",
     id: "gh-list",
-    "aria-label": "Your GitHub repositories",
+    "aria-label": t("picker.list"),
   });
   const more = iconAction("button", {
     name: "down",
-    label: "Load more",
+    label: t("picker.more"),
     className: "gh-more",
     hidden: true,
   });
@@ -197,7 +196,8 @@ export function repoPicker({ api, toast, onImported, onClose, titled = true }) {
             "span",
             { class: "gh-head" },
             h("span", { class: "gh-name" }, repo.fullName),
-            repo.private && h("span", { class: "gh-private" }, "Private"),
+            repo.private &&
+              h("span", { class: "gh-private" }, t("picker.private")),
           ),
           repo.description && h("span", { class: "gh-desc" }, repo.description),
         ),
@@ -251,9 +251,9 @@ export function repoPicker({ api, toast, onImported, onClose, titled = true }) {
     all.checked = state === "all";
     all.indeterminate = state === "some";
     all.disabled = s.importing || !shown.some(picker.selectable);
-    allLabel.textContent = `Select all ${shown.length} shown`;
+    allLabel.textContent = t("picker.allN", { n: shown.length });
     const n = s.selected.size;
-    relabel(submit, s.importing ? "Importing" : importLabel(n));
+    relabel(submit, s.importing ? t("picker.importing") : importLabel(n));
     setBusy(submit, s.importing);
     if (!s.importing) submit.disabled = n === 0 || n > MAX_IMPORT;
     const first = s.loading && s.repos.length === 0;
@@ -265,11 +265,11 @@ export function repoPicker({ api, toast, onImported, onClose, titled = true }) {
     status.textContent = first
       ? ""
       : s.repos.length === 0
-        ? "No repositories on this GitHub account."
+        ? t("picker.none")
         : shown.length === 0
-          ? `No repository matches “${s.query.trim()}”.`
+          ? t("picker.noMatch", { query: s.query.trim() })
           : n > MAX_IMPORT
-            ? `Pick at most ${MAX_IMPORT} at a time; ${n} are picked.`
+            ? t("picker.tooMany", { max: MAX_IMPORT, n })
             : "";
   }
 
@@ -320,19 +320,15 @@ export function repoPicker({ api, toast, onImported, onClose, titled = true }) {
       },
     },
     titled &&
-      h("h2", { class: "dialog-title", id: "gh-title" }, "Import from GitHub"),
-    h(
-      "p",
-      { class: "field-hint gh-lead" },
-      "Repositories your GitHub account can reach, most recently pushed first. Imports read with your sign-in, private ones included.",
-    ),
+      h("h2", { class: "dialog-title", id: "gh-title" }, t("picker.title")),
+    h("p", { class: "field-hint gh-lead" }, t("picker.lead")),
     h(
       "div",
       { class: "gh-tools" },
       h(
         "label",
         { class: "gh-search" },
-        h("span", { class: "visually-hidden" }, "Filter repositories"),
+        h("span", { class: "visually-hidden" }, t("picker.filterLabel")),
         search,
       ),
       h("label", { class: "gh-all" }, all, allLabel),
@@ -345,7 +341,11 @@ export function repoPicker({ api, toast, onImported, onClose, titled = true }) {
     h(
       "div",
       { class: "dialog-actions" },
-      iconAction("button", { name: "close", label: "Close", onClick: onClose }),
+      iconAction("button", {
+        name: "close",
+        label: t("common.close"),
+        onClick: onClose,
+      }),
       submit,
     ),
   );

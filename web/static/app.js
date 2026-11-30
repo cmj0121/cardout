@@ -20,11 +20,13 @@ import {
   watchTips,
 } from "./js/dom.js";
 import { LIVE_TEXT, createFollower, editing, trackDrag } from "./js/live.js";
+import { browserStorage, initLocale, onLocaleChange, t } from "./js/i18n.js";
 import { go, onChange, parse } from "./js/router.js";
 import { toast } from "./js/toast.js";
 import * as boardView from "./js/views/board.js";
 import * as cardView from "./js/views/card.js";
 import { sentence } from "./js/views/create.js";
+import { languageSelect } from "./js/views/language.js";
 import { createNavbar } from "./js/views/navbar.js";
 import * as settingsView from "./js/views/settings.js";
 import * as signinView from "./js/views/signin.js";
@@ -36,6 +38,15 @@ const VIEWS = {
   status: statusView,
   settings: settingsView,
 };
+
+// A stored pick wins; else the browser's languages (zh-* → zh-TW, else en).
+initLocale({
+  doc: document,
+  storage: browserStorage(),
+  languages: navigator.languages?.length
+    ? navigator.languages
+    : [navigator.language],
+});
 
 // { authEnabled, user, locked? } from the server; null until the first answer.
 let session = null;
@@ -60,7 +71,9 @@ let renders = 0;
 // The list view on screen (board or status) and the last one the user chose.
 let mounted = null;
 let listHash = null;
-let versionText = "cardout version loading…";
+// The version line: null while loading, false when unavailable.
+let version = null;
+let liveState = null;
 // One node for the stream's state, kept in the navbar.
 const badge = h("span", {
   class: "live",
@@ -71,6 +84,7 @@ const badge = h("span", {
 });
 
 function setLive(state) {
+  liveState = state;
   badge.className = state ? `live live-${state}` : "live";
   badge.hidden = !state;
   badge.textContent = LIVE_TEXT[state] ?? "";
@@ -90,7 +104,7 @@ backgroundNotifier({ subscribe: api.subscribe, doc: document, win: window });
 
 // The navbar stays mounted across views; its account menu is rebuilt only
 // when the signed-in account changes.
-const navbar = createNavbar({ api, go, badge });
+let navbar = createNavbar({ api, go, badge });
 let menuFor;
 
 // user: the signed-in GitHub account, or null while sign-in is off.
@@ -102,7 +116,9 @@ function accountMenu(user) {
       "summary",
       {
         class: "menu-toggle",
-        "aria-label": user ? `Account menu for ${user.login}` : "Menu",
+        "aria-label": user
+          ? t("menu.account", { login: user.login })
+          : t("menu.menu"),
       },
       user
         ? [
@@ -119,18 +135,22 @@ function accountMenu(user) {
           "p",
           { class: "menu-account" },
           h("span", { class: "menu-name" }, user.name),
-          h("span", { class: "menu-login" }, `Signed in as ${user.login}`),
+          h(
+            "span",
+            { class: "menu-login" },
+            t("menu.signedInAs", { login: user.login }),
+          ),
         ),
       user &&
         iconAction("button", {
           name: "signout",
-          label: "Sign out",
+          label: t("menu.signOut"),
           onClick: () => signOutNow(false),
         }),
       user &&
         iconAction("button", {
           name: "trash",
-          label: "Sign out and forget my GitHub token",
+          label: t("menu.forget"),
           className: "menu-forget",
           "aria-describedby": "menu-forget-hint",
           onClick: () => signOutNow(true),
@@ -139,9 +159,15 @@ function accountMenu(user) {
         h(
           "p",
           { class: "menu-hint", id: "menu-forget-hint" },
-          "Also unlinks it from repositories imported from GitHub; private ones stop reading until they get a token again.",
+          t("menu.forgetHint"),
         ),
-      h("p", { class: "menu-version", id: "version" }, versionText),
+      h(
+        "label",
+        { class: "menu-language" },
+        h("span", {}, t("lang.label")),
+        languageSelect(),
+      ),
+      h("p", { class: "menu-version", id: "version" }, versionText()),
     ),
   );
   return menu;
@@ -161,7 +187,7 @@ async function signOutNow(forgetToken) {
     return;
   }
   session = { ...session, user: null };
-  toast(forgetToken ? "Signed out and forgot your GitHub token" : "Signed out");
+  toast(forgetToken ? t("menu.forgotten") : t("menu.signedOut"));
   goFresh("#/signin");
 }
 
@@ -227,7 +253,7 @@ function mount(ctx, hash) {
 }
 
 async function start() {
-  const stop = loadingIn(root, "Loading CardOut…");
+  const stop = loadingIn(root, t("load.app"));
   try {
     session = await fetchSession(api);
   } catch (err) {
@@ -248,15 +274,34 @@ async function showVersion() {
     if (!version || !commit) throw new Error("incomplete version info");
     setVersion(`cardout ${version} (${commit})`);
   } catch {
-    setVersion("cardout version unavailable");
+    setVersion(false);
   }
 }
 
-function setVersion(text) {
-  versionText = text;
-  const el = document.getElementById("version");
-  if (el) el.textContent = text;
+function versionText() {
+  if (version === null) return t("menu.versionLoading");
+  return version === false ? t("menu.versionUnavailable") : version;
 }
+
+function setVersion(next) {
+  version = next;
+  const el = document.getElementById("version");
+  if (el) el.textContent = versionText();
+}
+
+// A new language redraws everything on screen in it, with no reload: the
+// navbar and its menu are rebuilt, and the view (and card modal) remounted.
+onLocaleChange(() => {
+  setLive(liveState);
+  const old = navbar;
+  navbar = createNavbar({ api, go, badge });
+  old.stop();
+  if (old.el.parentNode) old.el.replaceWith(navbar.el);
+  menuFor = undefined;
+  mounted = null;
+  // An open card modal closes first, so render() opens a fresh one.
+  Promise.resolve(cardView.hide()).then(() => session && render());
+});
 
 onChange(() => session && render());
 start();

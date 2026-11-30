@@ -1,4 +1,5 @@
 import { h, icon, iconAction } from "./dom.js";
+import { t } from "./i18n.js";
 
 export const TOAST_MS = 4000;
 export const NOTICE_MS = 8000;
@@ -71,7 +72,7 @@ function show(text, kind, ms) {
     h("p", { class: "toast-text" }, text),
     iconAction("button", {
       name: "close",
-      label: "Dismiss",
+      label: t("toast.dismiss"),
       className: "toast-dismiss",
       onClick: close,
     }),

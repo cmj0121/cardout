@@ -10,9 +10,8 @@ export class ApiError extends Error {
   }
 }
 
+import { t } from "./i18n.js";
 import { connect } from "./live.js";
-
-const NETWORK_MESSAGE = "cannot reach the CardOut server";
 
 // How often a live change held back by busy() checks again.
 const HOLD_MS = 500;
@@ -53,7 +52,7 @@ export function createApi({
         body: body === undefined ? undefined : JSON.stringify(body),
       });
     } catch {
-      throw new ApiError("network", NETWORK_MESSAGE, 0);
+      throw new ApiError("network", t("api.network"), 0);
     }
     const data = await res.json().catch(() => null);
     if (!res.ok) {
@@ -61,7 +60,7 @@ export function createApi({
       const err = data?.error;
       throw new ApiError(
         err?.code ?? "http",
-        err?.message ?? `request failed with HTTP ${res.status}`,
+        err?.message ?? t("api.http", { status: res.status }),
         res.status,
       );
     }

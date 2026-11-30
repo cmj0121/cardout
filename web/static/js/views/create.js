@@ -1,6 +1,7 @@
 import { clear, h, iconAction, setBusy } from "../dom.js";
 import { TYPES } from "../model.js";
 import { LABELS } from "./board.js";
+import { t } from "../i18n.js";
 
 export function parseAC(text) {
   return String(text ?? "")
@@ -51,18 +52,16 @@ export function parentOptions(
 // The parent <select> both forms share: "No parent", then parentOptions.
 export function parentChoices(options, selected) {
   return [
-    h("option", { value: "" }, "No parent"),
+    h("option", { value: "" }, t("create.noParent")),
     ...options.map((o) =>
       h("option", { value: o.value, selected: o.value === selected }, o.label),
     ),
   ];
 }
 
-export const AC_HINT = "One per line";
-export const AGENT_HINT =
-  "Agent name prefix, e.g. claude or codex; empty for any";
-export const MODEL_HINT =
-  "e.g. opus, sonnet or a full model ID; empty for the default";
+export const acHint = () => t("create.acHint");
+export const agentHint = () => t("create.agentHint");
+export const modelHint = () => t("create.modelHint");
 
 const AGENT = /^[a-z][a-z0-9-]*$/;
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]*$/;
@@ -75,16 +74,22 @@ export function checkAssign({ agent, model }) {
   if (a)
     errors.agent =
       ([...a].length > 40 &&
-        `Agent is ${[...a].length} characters, the limit is 40`) ||
-      (!AGENT.test(a) &&
-        "Agent must start with a letter and hold only letters, digits and -");
+        t("form.tooLong", {
+          what: t("field.agent"),
+          n: [...a].length,
+          max: 40,
+        })) ||
+      (!AGENT.test(a) && t("form.badAgent"));
   const m = (model ?? "").trim();
   if (m)
     errors.model =
       ([...m].length > 100 &&
-        `Model is ${[...m].length} characters, the limit is 100`) ||
-      (!MODEL.test(m) &&
-        "Model must start with a letter or digit and hold only letters, digits and . _ : / @ [ ] -");
+        t("form.tooLong", {
+          what: t("field.model"),
+          n: [...m].length,
+          max: 100,
+        })) ||
+      (!MODEL.test(m) && t("form.badModel"));
   return Object.fromEntries(Object.entries(errors).filter(([, v]) => v));
 }
 
@@ -180,9 +185,9 @@ export function render(root, { api, session, toast, preset = {}, onCreated }) {
   }
 
   async function fillParents(repo, selected = null) {
-    const t = ++turn;
+    const mine = ++turn;
     const cards = await api.listCards({ repo });
-    if (t !== turn) return;
+    if (mine !== turn) return;
     parentSelect.replaceChildren(
       ...parentChoices(parentOptions(cards, repo), selected),
     );
@@ -214,7 +219,7 @@ export function render(root, { api, session, toast, preset = {}, onCreated }) {
         actor,
       );
       root.close?.();
-      toast("Card created");
+      toast(t("create.created"));
       onCreated?.(card);
     } catch (err) {
       dirty.check();
@@ -233,26 +238,22 @@ export function render(root, { api, session, toast, preset = {}, onCreated }) {
       "aria-labelledby": "create-title",
       onSubmit: submit,
     },
-    h("h2", { class: "dialog-title", id: "create-title" }, "New card"),
-    field("Repository", repoSelect),
+    h("h2", { class: "dialog-title", id: "create-title" }, t("create.title")),
+    field(t("field.repo"), repoSelect),
     field(
-      "Type",
+      t("field.type"),
       h(
         "select",
         { name: "type" },
-        TYPES.map((t) =>
-          h("option", { value: t, selected: t === "task" }, LABELS[t]),
+        TYPES.map((v) =>
+          h("option", { value: v, selected: v === "task" }, LABELS[v]),
         ),
       ),
     ),
-    field("Subject", subject),
-    field("Summary", h("textarea", { name: "summary", rows: 3 })),
-    field(
-      "Acceptance criteria",
-      h("textarea", { name: "ac", rows: 4 }),
-      AC_HINT,
-    ),
-    field("Parent", parentSelect),
+    field(t("field.subject"), subject),
+    field(t("field.summary"), h("textarea", { name: "summary", rows: 3 })),
+    field(t("field.ac"), h("textarea", { name: "ac", rows: 4 }), acHint()),
+    field(t("field.parent"), parentSelect),
     h(
       "div",
       { class: "edit-row" },
@@ -261,9 +262,9 @@ export function render(root, { api, session, toast, preset = {}, onCreated }) {
           "div",
           { class: `edit-field create-${name}` },
           field(
-            name === "agent" ? "Agent" : "Model",
+            t(`field.${name}`),
             assign[name],
-            name === "agent" ? AGENT_HINT : MODEL_HINT,
+            name === "agent" ? agentHint() : modelHint(),
           ),
           assignErrors[name],
         ),
@@ -272,7 +273,7 @@ export function render(root, { api, session, toast, preset = {}, onCreated }) {
     h(
       "fieldset",
       { class: "field place" },
-      h("legend", { class: "field-label" }, "Place in the list"),
+      h("legend", { class: "field-label" }, t("create.place")),
       ["top", "bottom"].map((p) =>
         h(
           "label",
@@ -283,7 +284,7 @@ export function render(root, { api, session, toast, preset = {}, onCreated }) {
             value: p,
             checked: p === "bottom",
           }),
-          p === "top" ? "Top" : "Bottom",
+          t(`create.place.${p}`),
         ),
       ),
     ),
@@ -293,13 +294,13 @@ export function render(root, { api, session, toast, preset = {}, onCreated }) {
       { class: "dialog-actions" },
       iconAction("button", {
         name: "close",
-        label: "Cancel",
+        label: t("common.cancel"),
         onClick: () => root.close?.(),
       }),
       iconAction("button", {
         type: "submit",
         name: "add",
-        label: "Create card",
+        label: t("create.submit"),
         className: "icon-button-primary",
       }),
     ),
@@ -316,8 +317,7 @@ export function render(root, { api, session, toast, preset = {}, onCreated }) {
   api
     .listRepos()
     .then((repos) => {
-      if (repos.length === 0)
-        throw new Error("No repositories to add a card to");
+      if (repos.length === 0) throw new Error(t("create.noRepos"));
       const repo = repos.some((r) => r.hash === preset.repo)
         ? preset.repo
         : repos[0].hash;

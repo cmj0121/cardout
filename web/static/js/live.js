@@ -1,3 +1,4 @@
+import { labelTable } from "./i18n.js";
 // Live updates: one EventSource on a repo's /events stream (docs/api.md).
 // The server sends `ready` on connect and `change` after each write, from the
 // web or MCP alike; both mean "refetch", so onChange gets a burst at once, at
@@ -240,9 +241,9 @@ export function createFollower({
   return { follow, unwatch, watching: () => watching };
 }
 
-export const LIVE_TEXT = {
-  connecting: "Connecting…",
-  live: "Live",
-  reconnecting: "Reconnecting…",
-  paused: "Paused",
-};
+export const LIVE_TEXT = labelTable("live", [
+  "connecting",
+  "live",
+  "reconnecting",
+  "paused",
+]);

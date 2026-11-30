@@ -2,6 +2,7 @@ import { signInURL } from "../auth.js";
 import { h, iconAction, setBusy } from "../dom.js";
 import { parseRepoURL } from "../repourl.js";
 import { sentence, trackDirty } from "./create.js";
+import { t } from "../i18n.js";
 
 const invalid = (message, field) =>
   Object.assign(new Error(message), { field });
@@ -10,13 +11,13 @@ const invalid = (message, field) =>
 // server validates the rest. A token goes only with a github.com URL, the one host that takes one.
 export function repoInput({ url, name = "", token = "" }) {
   const raw = String(url ?? "").trim();
-  if (raw === "") throw invalid("repository URL is required", "url");
+  if (raw === "") throw invalid(t("repo.urlRequired"), "url");
   const n = String(name).trim();
-  const t = String(token).trim();
+  const secret = String(token).trim();
   return {
     url: raw,
     ...(n ? { name: n } : {}),
-    ...(t && parseRepoURL(raw)?.github ? { token: t } : {}),
+    ...(secret && parseRepoURL(raw)?.github ? { token: secret } : {}),
   };
 }
 
@@ -24,13 +25,17 @@ export function repoInput({ url, name = "", token = "" }) {
 export function readState(repo) {
   switch (repo.readStatus) {
     case "ok":
-      return { tone: "ok", label: "Read" };
+      return { tone: "ok", label: t("repo.read.ok") };
     case "unreadable":
-      return { tone: "alarm", label: "Unreadable", detail: repo.lastReadError };
+      return {
+        tone: "alarm",
+        label: t("repo.read.unreadable"),
+        detail: repo.lastReadError,
+      };
     case "no_url":
-      return { tone: "warn", label: "No URL" };
+      return { tone: "warn", label: t("repo.read.noUrl") };
     default:
-      return { tone: "pending", label: "Not read yet" };
+      return { tone: "pending", label: t("repo.read.pending") };
   }
 }
 
@@ -73,14 +78,11 @@ export function authFix(repo, { signIn = true } = {}) {
 export async function linkSignIn({ api, toast, repo }) {
   try {
     await api.linkLogin(repo.hash);
-    toast(`${repo.name} now reads with your GitHub sign-in`);
+    toast(t("repo.linked", { name: repo.name }));
   } catch (err) {
     toast(sentence(err.message), "error");
   }
 }
-
-const NOT_SHOWN =
-  "GitHub does not show this repository to the server without a token, so its rules and merge checks wait. A private repository needs one";
 
 // The plain explanation of an authFix, with the action that fixes it: sign in
 // again (back to next), use the sign-in's token (onLink), or Repo setup
@@ -94,13 +96,13 @@ export function authNotice(
     setupHref &&
     iconAction("a", {
       name: "gear",
-      label: "Open Repo setup",
+      label: t("repo.openSetup"),
       href: setupHref,
     });
   if (fix === "link") {
     const use = iconAction("button", {
       name: "signin",
-      label: "Use my GitHub sign-in",
+      label: t("repo.useSignIn"),
       className: "icon-button-primary icon-button-labelled",
       onClick: async () => {
         setBusy(use, true);
@@ -117,7 +119,7 @@ export function authNotice(
       h(
         "p",
         {},
-        `${NOT_SHOWN}: read it with your GitHub sign-in, or give it a token of its own ${setupHref ? "in Repo setup" : "below"}.`,
+        t(setupHref ? "repo.notice.link.setup" : "repo.notice.link.below"),
       ),
       use,
       setupLink(),
@@ -130,7 +132,11 @@ export function authNotice(
       h(
         "p",
         {},
-        `${NOT_SHOWN}: give it an access token ${setupHref ? "in Repo setup" : "below"}.`,
+        t(
+          setupHref
+            ? "repo.notice.addtoken.setup"
+            : "repo.notice.addtoken.below",
+        ),
       ),
       setupLink(),
     );
@@ -138,14 +144,10 @@ export function authNotice(
     return h(
       "div",
       { class: "auth-notice", role: "status" },
-      h(
-        "p",
-        {},
-        "GitHub no longer accepts the sign-in token this repository reads with, so its rules and merge checks wait. Sign in to GitHub again to renew it; the server reads the repository again right after. A token of its own in Repo setup keeps it from depending on your sign-in.",
-      ),
+      h("p", {}, t("repo.notice.relogin")),
       iconAction("a", {
         name: "signin",
-        label: "Sign in to GitHub again",
+        label: t("repo.signInAgain"),
         className: "icon-button-primary icon-button-labelled",
         href: signInURL(next),
       }),
@@ -157,17 +159,12 @@ export function authNotice(
       h(
         "p",
         {},
-        setupHref
-          ? "GitHub no longer accepts this repository's access token, so its rules and merge checks wait. Replace the token in Repo setup."
-          : "GitHub no longer accepts this repository's access token, so its rules and merge checks wait. Replace the token below.",
+        t(setupHref ? "repo.notice.token.setup" : "repo.notice.token.below"),
       ),
       setupLink(),
     );
   return null;
 }
-
-const TOKEN_HINT =
-  "Optional, for a private GitHub repository. Stored encrypted; the board only shows whether one is set.";
 
 // The token is typed once and never shown again.
 const tokenInput = () =>
@@ -190,7 +187,7 @@ const urlInput = () =>
   });
 
 const tokenLabel = (text, token) =>
-  label(text, token, TOKEN_HINT, "repo-token-hint");
+  label(text, token, t("repo.tokenHint"), "repo-token-hint");
 
 function label(text, control, hint, hintId) {
   return h(
@@ -273,21 +270,16 @@ export function repoForm({ api, toast, onCreated, onCancel }) {
     "aria-describedby": "repo-name-hint",
   });
   const token = tokenInput();
-  const tokenField = tokenLabel("Access token", token);
-  const submit = primary("add", "Register repository");
+  const tokenField = tokenLabel(t("repo.token"), token);
+  const submit = primary("add", t("repo.register"));
   watchURL(url, tokenField, (u) =>
     name.setAttribute("placeholder", u?.displayName ?? "owner/repo"),
   );
   const form = h(
     "form",
     { class: "repo-form", novalidate: true },
-    label("Repository URL", url),
-    label(
-      "Name",
-      name,
-      "Optional. Defaults to owner/repo from the URL.",
-      "repo-name-hint",
-    ),
+    label(t("repo.url"), url),
+    label(t("repo.name"), name, t("repo.nameHint"), "repo-name-hint"),
     tokenField,
     error,
     h(
@@ -296,7 +288,7 @@ export function repoForm({ api, toast, onCreated, onCancel }) {
       onCancel &&
         iconAction("button", {
           name: "close",
-          label: "Cancel",
+          label: t("common.cancel"),
           onClick: onCancel,
         }),
       submit,
@@ -310,7 +302,7 @@ export function repoForm({ api, toast, onCreated, onCancel }) {
     toast,
     async run(input) {
       const repo = await api.createRepo(input);
-      toast(`Registered ${repo.name}`);
+      toast(t("repo.registered", { name: repo.name }));
       onCreated?.(repo);
     },
   });
@@ -322,13 +314,13 @@ export function sourceForm({ api, toast, repo }) {
   const error = errorLine();
   const url = urlInput();
   const token = tokenInput();
-  const tokenField = tokenLabel("Access token", token);
-  const submit = primary("check", "Add URL");
+  const tokenField = tokenLabel(t("repo.token"), token);
+  const submit = primary("check", t("repo.addUrl"));
   watchURL(url, tokenField);
   const form = h(
     "form",
     { class: "repo-form source-form", novalidate: true },
-    label("Repository URL", url),
+    label(t("repo.url"), url),
     tokenField,
     error,
     h("div", { class: "dialog-actions" }, submit),
@@ -341,7 +333,7 @@ export function sourceForm({ api, toast, repo }) {
     toast,
     async run(patch) {
       await api.updateRepo(repo.hash, patch);
-      toast(`Added the URL to ${repo.name}`);
+      toast(t("repo.urlAdded", { name: repo.name }));
     },
   });
   return form;
@@ -351,11 +343,11 @@ export function sourceForm({ api, toast, repo }) {
 export function tokenForm({ api, toast, repo }) {
   const error = errorLine();
   const token = tokenInput();
-  const submit = primary("lock", "Save token");
+  const submit = primary("lock", t("repo.saveToken"));
   const form = h(
     "form",
     { class: "token-form", novalidate: true, hidden: true },
-    tokenLabel(repo.hasToken ? "New access token" : "Access token", token),
+    tokenLabel(t(repo.hasToken ? "repo.newToken" : "repo.token"), token),
     error,
     h("div", { class: "dialog-actions" }, submit),
   );
@@ -363,14 +355,14 @@ export function tokenForm({ api, toast, repo }) {
     inputs: { token },
     values: () => ({ url: repo.url, token: token.value }),
     check: (input) => {
-      if (!input.token) throw invalid("enter the token to save", "token");
+      if (!input.token) throw invalid(t("repo.tokenRequired"), "token");
     },
     error,
     button: submit,
     toast,
-    async run({ token: t }) {
-      await api.updateRepo(repo.hash, { token: t });
-      toast("Saved the access token");
+    async run({ token: secret }) {
+      await api.updateRepo(repo.hash, { token: secret });
+      toast(t("repo.tokenSaved"));
       form.setAttribute("hidden", "");
     },
   });

@@ -16,13 +16,14 @@ import {
 import { openCreate } from "./create.js";
 import { mergeCheckBadge } from "./merge-check.js";
 import { needsAttention } from "./repo-form.js";
+import { t } from "../i18n.js";
 
-// The views the navbar links to, in its order: [view, icon, label].
+// The views the navbar links to, in its order: [view, icon, label key].
 export const NAV_VIEWS = [
-  ["board", "board", "Board"],
-  ["blocked", "blocked", "Blocked"],
-  ["closed", "closed", "Closed"],
-  ["settings", "gear", "Repo setup"],
+  ["board", "board", "nav.board"],
+  ["blocked", "blocked", "label.blocked"],
+  ["closed", "closed", "label.closed"],
+  ["settings", "gear", "nav.settings"],
 ];
 
 // On a phone, the earlier actions fold into More actions; the last two stay.
@@ -89,13 +90,13 @@ export function createNavbar({
   const picker = h(
     "label",
     { class: "repo-picker", hidden: true },
-    h("span", { class: "visually-hidden" }, "Repository"),
+    h("span", { class: "visually-hidden" }, t("field.repo")),
     select,
   );
   const links = NAV_VIEWS.map(([view, name, label]) =>
     iconAction("a", {
       name,
-      label,
+      label: t(label),
       className: "nav-view",
       dataset: { view },
       href: viewHash(view, filter),
@@ -104,7 +105,7 @@ export function createNavbar({
   const notify = win ? notifyToggle(win) : null;
   const newCard = iconAction("button", {
     name: "add",
-    label: "New card",
+    label: t("create.title"),
     onClick: create,
   });
   const more = moreActions([]);
@@ -112,7 +113,7 @@ export function createNavbar({
   const actions = h("div", {
     class: "toolbar-actions navbar-actions",
     role: "toolbar",
-    "aria-label": "Actions",
+    "aria-label": t("nav.actions"),
   });
   const el = h(
     "header",

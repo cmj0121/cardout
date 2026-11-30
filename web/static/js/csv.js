@@ -1,4 +1,6 @@
-// Write-only RFC 4180 CSV with a spreadsheet formula-injection guard.
+// Write-only RFC 4180 CSV with a spreadsheet formula-injection guard. The
+// column titles are the file's format, like its status and type values, so
+// they stay in English whatever the UI language.
 export const CSV_COLUMNS = [
   { title: "Key", get: (c) => c.key },
   { title: "Type", get: (c) => c.type },
