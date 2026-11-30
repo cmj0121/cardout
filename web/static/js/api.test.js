@@ -57,6 +57,18 @@ test("listCards repeats status and type query params", async () => {
   );
 });
 
+test("listRuns reads the repo's runs, with an optional limit", async () => {
+  const run = { id: 1, run: "nightly", cards: [] };
+  const { fn, calls } = fakeFetch(() => [200, { runs: [run] }]);
+  const api = createApi({ fetchFn: fn });
+  assert.deepEqual(await api.listRuns({ repo: "AB12CD34" }), [run]);
+  await api.listRuns({ repo: "AB12CD34", limit: 3 });
+  assert.deepEqual(
+    calls.map((c) => c.url),
+    ["/api/v1/repos/AB12CD34/runs", "/api/v1/repos/AB12CD34/runs?limit=3"],
+  );
+});
+
 test("each method hits its endpoint with the documented body", async () => {
   const { fn, calls } = fakeFetch(() => [200, {}]);
   const api = createApi({ fetchFn: fn });

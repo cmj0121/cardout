@@ -27,7 +27,7 @@ var d8Tools = []string{
 	"card_block", "card_close", "card_comment", "card_fail", "card_file", "card_file_tree",
 	"card_get", "card_link", "card_list", "card_pass", "card_pick", "card_queue", "card_release", "card_renew",
 	"card_status", "card_tree", "card_unqueue", "card_wait", "merge_due", "merge_report", "repo_register", "repo_rules",
-	"repo_sync", "skill_version",
+	"repo_sync", "run_report", "skill_version",
 }
 
 // mcpServer serves the full handler stack (guard and headers included) on a loopback httptest server.
@@ -1158,5 +1158,54 @@ func TestMCPCardLinkDependsOn(t *testing.T) {
 	}))
 	if !slices.Equal(tree.Children[0].Card.DependsOn, []string{base.Key}) {
 		t.Fatalf("card_file_tree depends_on = %v", tree.Children[0].Card.DependsOn)
+	}
+}
+
+func TestMCPRunReport(t *testing.T) {
+	srv := mcpServer(t)
+	sess := mcpSession(t, srv.URL)
+	const agent = "claude-run"
+	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": agent, "url": "https://example.invalid/t/a"})
+	c := call[store.Card](t, sess, "card_file", map[string]any{"agent": agent, "repo": repoA, "type": "task", "subject": "s", "ac": []string{"ok"}})
+	report := func(kv ...any) map[string]any {
+		m := map[string]any{"agent": agent, "repo": repoA, "reason": "backlog empty"}
+		for i := 0; i < len(kv); i += 2 {
+			m[kv[i].(string)] = kv[i+1]
+		}
+		return m
+	}
+
+	r := call[store.RunReport](t, sess, "run_report", report("run", "nightly", "text", "## Run\n\n- one card",
+		"cards", []map[string]any{{"key": c.Key, "outcome": "blocked", "reason": "needs a human"}}))
+	want := []store.RunCard{{Key: c.Key, Outcome: "blocked", Reason: "needs a human"}}
+	if r.ID == 0 || r.Run != "nightly" || r.Agent != agent || r.Reason != "backlog empty" || r.Text != "## Run\n\n- one card" || !slices.Equal(r.Cards, want) {
+		t.Fatalf("run_report = %+v", r)
+	}
+	if r := call[store.RunReport](t, sess, "run_report", report()); r.Run != agent || len(r.Cards) != 0 {
+		t.Fatalf("run_report without run or cards = %+v", r)
+	}
+
+	callFail(t, sess, "run_report", report("repo", "0000000F"), "not_found")
+	callFail(t, sess, "run_report", report("text", strings.Repeat("x", store.MaxRunText+1)), "invalid")
+	many := make([]map[string]any, store.MaxRunCards+1)
+	for i := range many {
+		many[i] = map[string]any{"key": c.Key, "outcome": "landed"}
+	}
+	callFail(t, sess, "run_report", report("cards", many), "invalid")
+	callFail(t, sess, "run_report", report("reason", ""), "invalid")
+	callFail(t, sess, "run_report", report("agent", ""), "invalid")
+	callFail(t, sess, "run_report", report("cards", []map[string]any{{"key": "CO-" + repoB + "-1", "outcome": "landed"}}), "invalid")
+
+	res, err := http.Get(srv.URL + "/api/v1/repos/" + repoA + "/runs?limit=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var listed struct {
+		Runs []store.RunReport `json:"runs"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&listed); err != nil || res.StatusCode != http.StatusOK ||
+		len(listed.Runs) != 1 || listed.Runs[0].Run != agent {
+		t.Fatalf("GET runs = %d %+v, %v", res.StatusCode, listed, err)
 	}
 }

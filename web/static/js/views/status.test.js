@@ -8,6 +8,8 @@ import {
   blockReason,
   relativeTime,
   render,
+  runReport,
+  runsSection,
   statusBar,
   unblockHash,
 } from "./status.js";
@@ -180,4 +182,132 @@ test("a blocked row carries its type and leads with the type's icon", () => {
     assert.equal(mark.className, `type type-${type}`);
     assert.equal(mark.children[0].attrs.class, `icon icon-${type}`);
   }
+});
+
+// A minimal DOM for the view's h() calls; text() reads a node's text back.
+function stubDocument() {
+  class Node {
+    constructor(tag) {
+      Object.assign(this, { tag, attrs: {}, children: [], dataset: {} });
+      this.className = "";
+    }
+    setAttribute(k, v) {
+      this.attrs[k] = v;
+    }
+    addEventListener() {}
+    append(...nodes) {
+      this.children.push(...nodes);
+    }
+  }
+  globalThis.document = {
+    createElement: (tag) => new Node(tag),
+    createElementNS: (_ns, tag) => new Node(tag),
+    createTextNode: (text) => ({ text }),
+  };
+  const all = (node, out = []) => {
+    if (node instanceof Node) {
+      out.push(node);
+      node.children.forEach((c) => all(c, out));
+    }
+    return out;
+  };
+  const text = (node) =>
+    node instanceof Node ? node.children.map(text).join("") : node.text;
+  const find = (root, cls) =>
+    all(root).filter((n) => n.className.split(" ").includes(cls));
+  return { find, text };
+}
+
+const RUN = {
+  id: 7,
+  repo: "AB12CD34",
+  agent: "claude-m3x9",
+  run: "nightly",
+  reason: "backlog empty",
+  text: "## Summary\n\nTwo cards worked.",
+  cards: [
+    { key: "CO-AB12CD34-5", outcome: "landed" },
+    { key: "CO-AB12CD34-6", outcome: "blocked", reason: "needs a human" },
+  ],
+  at: "2026-11-30T09:00:00Z",
+};
+
+test("a run report shows its name, time, reason, text and each card", () => {
+  const { find, text } = stubDocument();
+  const el = runReport(RUN);
+  assert.equal(el.dataset.id, "7");
+  assert.equal(text(find(el, "run-name")[0]), "nightly");
+  const [when] = find(el, "run-when");
+  assert.equal(when.attrs.datetime, RUN.at);
+  assert.ok(when.attrs.title);
+  assert.equal(text(find(el, "run-reason")[0]), "Ended: backlog empty");
+  assert.match(text(find(el, "run-text")[0]), /Two cards worked/);
+  const cards = find(el, "run-card");
+  assert.deepEqual(
+    cards.map((c) => [
+      c.dataset.outcome,
+      text(find(c, "tile-key")[0]),
+      find(c, "tile-key")[0].attrs.href,
+      text(find(c, "run-outcome")[0]),
+      find(c, "run-card-reason").map(text).join(""),
+    ]),
+    [
+      ["landed", "CO-AB12CD34-5", "#/card/CO-AB12CD34-5", "landed", ""],
+      [
+        "blocked",
+        "CO-AB12CD34-6",
+        "#/card/CO-AB12CD34-6",
+        "blocked",
+        "needs a human",
+      ],
+    ],
+  );
+});
+
+test("a run report without text or cards shows only its head and reason", () => {
+  const { find } = stubDocument();
+  const el = runReport({ ...RUN, text: "", cards: [] });
+  assert.equal(find(el, "run-text").length, 0);
+  assert.equal(find(el, "run-cards").length, 0);
+  assert.equal(find(el, "run-reason").length, 1);
+});
+
+test("the runs section lists reports or says there are none", () => {
+  const { find, text } = stubDocument();
+  const listed = runsSection([RUN, { ...RUN, id: 8 }]);
+  assert.equal(text(find(listed, "runs-title")[0]), "Recent runs");
+  assert.equal(find(listed, "run-report").length, 2);
+  const empty = runsSection([]);
+  assert.equal(find(empty, "run-report").length, 0);
+  assert.equal(text(find(empty, "empty")[0]), "No run reports yet.");
+});
+
+test("render shows the repo's runs below the closed list", async () => {
+  const { find, text } = stubDocument();
+  const api = createFakeApi({
+    repos: [{ hash: "AB12CD34", name: "a" }],
+    runs: { AB12CD34: [RUN] },
+  });
+  const root = document.createElement("div");
+  root.replaceChildren = function () {
+    this.children = [];
+  };
+  root.querySelector = () => null;
+  const stop = render(root, {
+    api,
+    route: {
+      params: { status: "closed" },
+      query: new URLSearchParams("repo=AB12CD34"),
+    },
+    go() {},
+    toast() {},
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  stop();
+  assert.ok(api.calls.some((c) => c.method === "listRuns"));
+  const [report] = find(root, "run-report");
+  assert.equal(text(find(report, "run-name")[0]), "nightly");
+  await assert.rejects(api.listRuns({ repo: "FFFFFFFF" }), {
+    code: "not_found",
+  });
 });

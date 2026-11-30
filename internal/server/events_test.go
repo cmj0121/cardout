@@ -290,6 +290,13 @@ func (f fakeStore) IssueSyncFailed(context.Context, string, string, time.Time) e
 	return f.err
 }
 
+func (f fakeStore) CreateRunReport(context.Context, store.NewRunReport, store.Actor) (store.RunReport, error) {
+	return store.RunReport{Repo: repoA}, f.err
+}
+func (f fakeStore) ListRunReports(context.Context, string, int) ([]store.RunReport, error) {
+	return nil, f.err
+}
+
 func (f fakeStore) MergeCheck(context.Context, string, store.MergeScan, store.Actor) (store.MergeResult, error) {
 	return store.MergeResult{Merged: []string{ka(1)}}, f.err
 }
@@ -298,7 +305,7 @@ func (f fakeStore) MergeCheck(context.Context, string, store.MergeScan, store.Ac
 var readOnly = map[string]bool{
 	"ListRepos": true, "PublicRepos": true, "PublicRepo": true, "ListCards": true, "Counts": true,
 	"GetCard": true, "Ancestors": true, "Tree": true, "GetRules": true, "MergeDue": true, "Close": true,
-	"RepoToken": true, "ListReadable": true, "Ready": true, "IssueSyncDue": true,
+	"RepoToken": true, "ListReadable": true, "Ready": true, "IssueSyncDue": true, "ListRunReports": true,
 	"SignIn": true, "IssueSession": true, "Session": true, "SessionToken": true, "OwnerLogin": true,
 	"SignOut": true, // called with forgetToken false; it publishes only when it forgets the token
 }
