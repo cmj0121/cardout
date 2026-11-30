@@ -146,7 +146,7 @@ func TestOAuthRegister(t *testing.T) {
 
 func TestOAuthFlow(t *testing.T) {
 	e := newSvcEnv(t)
-	h := e.wrapped(t, e.listen)
+	h := securityHeaders(e.wrapped(t, e.listen)) // as Run serves it, so the consent page's policy must win
 	q := authorizeQuery(oauthRedirect).Encode()
 
 	rec := serveOAuth(h, oauthReq("GET", oauthAuthorizePath+"?"+q, "", nil, nil))
@@ -156,6 +156,17 @@ func TestOAuthFlow(t *testing.T) {
 	rec = serveOAuth(h, oauthReq("GET", oauthAuthorizePath+"?"+q, "", e.owner, nil))
 	if body := rec.Body.String(); rec.Code != 200 || !strings.Contains(body, "octocat") || !strings.Contains(body, "localhost:53682") {
 		t.Fatalf("consent page = %d %s", rec.Code, body)
+	}
+	// The browser sends the consent POST's Origin only under a policy that allows it; no-referrer sends null.
+	if rp := rec.Header().Get("Referrer-Policy"); rp != "same-origin" || strings.Contains(rec.Body.String(), "no-referrer") {
+		t.Fatalf("consent page Referrer-Policy = %q, want same-origin", rp)
+	}
+	form := authorizeQuery(oauthRedirect)
+	form.Set("decision", "approve")
+	if rec := serveOAuth(h, oauthReq("POST", oauthAuthorizePath, form.Encode(), e.owner, map[string]string{
+		"Origin": "null", "Content-Type": "application/x-www-form-urlencoded",
+	})); rec.Code != http.StatusForbidden {
+		t.Fatalf("consent with Origin null = %d, want 403", rec.Code)
 	}
 
 	code := approve(t, h, e.owner, "approve").Query().Get("code")
