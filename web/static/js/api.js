@@ -35,6 +35,14 @@ export function createApi({
     for (const fn of listeners) fn(info);
   };
   let stopWatch = null;
+  // The workspace slug the board shows, set only while the caller has more than one;
+  // null shows every repo, as before workspaces.
+  let workspace = null;
+  const inWorkspace = (r) => (r.workspace || "default") === workspace;
+  const scope = (repos) =>
+    workspace == null || !Array.isArray(repos)
+      ? repos
+      : repos.filter(inWorkspace);
   // Echoes still expected: card key (or REPOS) → one expiry time per own write.
   const expected = new Map();
 
@@ -131,14 +139,42 @@ export function createApi({
           .map(() => REPOS),
       ),
 
-    listRepos: () => read("/repos"),
+    // → [{ slug, name, role, createdAt }]: the default workspace first, then
+    // the caller's.
+    listWorkspaces: () => read("/workspaces"),
+
+    // The board shows workspace `slug`'s repos only; null shows all of them.
+    setWorkspace(slug) {
+      workspace = slug ?? null;
+    },
+
+    workspace: () => workspace,
+
+    createWorkspace: ({ slug, name } = {}) =>
+      write("POST", "/workspaces", { slug, ...(name ? { name } : {}) }, () => [
+        REPOS,
+      ]),
+
+    // Deletes the workspace with every repo and card in it; → null (204).
+    deleteWorkspace: (slug, confirm) =>
+      write("DELETE", `/w/${encodeURIComponent(slug)}`, { confirm }, () => [
+        REPOS,
+      ]),
+
+    listRepos: () => read("/repos").then(scope),
 
     // The token goes out once and never comes back: a repo carries only hasToken.
+    // A repo added while a workspace other than the default one shows goes there.
     createRepo: ({ url, name, token } = {}) =>
       write(
         "POST",
         "/repos",
-        { url, ...(name ? { name } : {}), ...(token ? { token } : {}) },
+        {
+          url,
+          ...(name ? { name } : {}),
+          ...(token ? { token } : {}),
+          ...(workspace && workspace !== "default" ? { workspace } : {}),
+        },
         () => [REPOS],
       ),
 
@@ -178,7 +214,15 @@ export function createApi({
     counts: ({ repo } = {}) => read(`${repoPath(repo)}/counts`),
 
     // → every repo in listRepos order with its task and bug counts and blocked ones.
-    overview: () => read("/overview").then((out) => out?.repos ?? []),
+    // A workspace shown keeps the rows of its own repos.
+    async overview() {
+      const rows = (await read("/overview"))?.repos ?? [];
+      if (workspace == null) return rows;
+      const mine = new Set(
+        (await read("/repos")).filter(inWorkspace).map((r) => r.hash),
+      );
+      return rows.filter((r) => mine.has(r.hash));
+    },
 
     rules: ({ repo } = {}) =>
       read(`${repoPath(repo)}/rules`).catch(orNull((e) => e.status === 404)),

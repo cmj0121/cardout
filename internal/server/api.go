@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -22,18 +23,23 @@ import (
 const maxBody = 1 << 20
 
 type api struct {
-	st     store.Store
-	broker *Broker
-	mc     *MergeChecker
-	logger zerolog.Logger
-	drain  *Drain
+	st      store.Store
+	broker  *Broker
+	mc      *MergeChecker
+	logger  zerolog.Logger
+	drain   *Drain
+	perUser int   // how many workspaces one login may own; 0 turns creating them off
+	au      *auth // nil while GitHub sign-in is off
 }
 
-func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker, mc *MergeChecker, au *auth, gh gitsrc.GitHubAPI, d *Drain) {
-	a := &api{st: st, broker: b, mc: mc, logger: logger, drain: d}
+func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker, mc *MergeChecker, au *auth, gh gitsrc.GitHubAPI, d *Drain, perUser int) {
+	a := &api{st: st, broker: b, mc: mc, logger: logger, drain: d, perUser: perUser, au: au}
 	p := &picker{au: au, gh: gh, st: st, mc: mc, logger: logger}
 	ii := &issueImporter{api: a, au: au, gh: gh}
 	v1 := r.Group("/api/v1", au.gate)
+	v1.GET("/workspaces", a.listWorkspaces)
+	v1.POST("/workspaces", a.createWorkspace)
+	v1.DELETE("/w/:slug", a.deleteWorkspace)
 	v1.GET("/github/repos", p.list)
 	v1.POST("/github/import", p.importRepos)
 	v1.GET("/overview", a.overview)
@@ -75,6 +81,7 @@ var codeStatus = map[store.Code]int{
 	store.Forbidden: http.StatusConflict,
 	store.Conflict:  http.StatusConflict,
 	store.Busy:      http.StatusServiceUnavailable,
+	store.Quota:     http.StatusConflict,
 }
 
 func (a *api) fail(c *gin.Context, err error) {
@@ -174,10 +181,11 @@ func (a *api) overview(c *gin.Context) {
 
 func (a *api) createRepo(c *gin.Context) {
 	var in struct {
-		Hash  *string `json:"hash"`
-		URL   string  `json:"url"`
-		Name  string  `json:"name"`
-		Token *string `json:"token"`
+		Hash      *string `json:"hash"`
+		URL       string  `json:"url"`
+		Name      string  `json:"name"`
+		Token     *string `json:"token"`
+		Workspace string  `json:"workspace"` // a slug; "" or "default" = the default workspace
 	}
 	if err := bind(c, &in); err != nil {
 		a.fail(c, err)
@@ -194,7 +202,22 @@ func (a *api) createRepo(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), checkTimeout)
 	defer cancel()
-	if err := claimed(ctx, a.st, u.Canonical); err != nil {
+	slug := workspaceSlug(in.Workspace)
+	if err := a.manages(ctx, c, slug); err != nil {
+		a.fail(c, err)
+		return
+	}
+	workspace, err := a.st.WorkspaceID(ctx, slug)
+	if err != nil {
+		a.fail(c, err)
+		return
+	}
+	// the host is checked before the probe reaches it
+	if err := a.st.CheckGitHost(ctx, slug, u.Host); err != nil {
+		a.fail(c, err)
+		return
+	}
+	if err := claimed(ctx, a.st, slug, u.Canonical); err != nil {
 		a.fail(c, err)
 		return
 	}
@@ -202,30 +225,39 @@ func (a *api) createRepo(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
-	repo, err := a.st.CreateRepo(ctx, store.NewRepo{URL: in.URL, Name: in.Name, Token: in.Token})
+	repo, err := a.st.CreateRepo(ctx, store.NewRepo{URL: in.URL, Name: in.Name, Token: in.Token, Workspace: workspace})
 	if err == nil {
 		repo, _, err = a.mc.refresh(ctx, repo.Hash)
 	}
 	respond(a, c, http.StatusCreated, repo, err)
 }
 
-// claimed returns the store's Conflict when a repository already has the canonical URL.
-func claimed(ctx context.Context, st store.Store, canonical string) error {
-	r, found, err := repoByURL(ctx, st, canonical)
-	if err != nil || !found {
+// claimed returns the store's Conflict when a repository of workspace slug ("" = default)
+// already has the canonical URL.
+func claimed(ctx context.Context, st store.Store, slug, canonical string) error {
+	repos, err := st.ListRepos(ctx)
+	if err != nil {
 		return err
 	}
+	i := slices.IndexFunc(repos, func(r store.Repo) bool {
+		return r.Workspace == slug && r.URL != nil && *r.URL == canonical
+	})
+	if i < 0 {
+		return nil
+	}
+	r := repos[i]
 	return &store.Error{Code: store.Conflict, Message: "repository " + canonical + " already exists as " + r.Hash}
 }
 
-// repoByURL returns the repository whose URL is canonical; found is false when there is none.
+// repoByURL returns the default workspace's repository whose URL is canonical; found is false
+// when there is none.
 func repoByURL(ctx context.Context, st store.Store, canonical string) (store.Repo, bool, error) {
 	repos, err := st.ListRepos(ctx)
 	if err != nil {
 		return store.Repo{}, false, err
 	}
 	for _, r := range repos {
-		if r.URL != nil && *r.URL == canonical {
+		if r.Workspace == "" && r.URL != nil && *r.URL == canonical {
 			return r, true, nil
 		}
 	}
@@ -328,7 +360,10 @@ func (a *api) probePatch(ctx context.Context, hash string, cur store.Repo, p sto
 		return err
 	}
 	if cur.URL == nil {
-		if err := claimed(ctx, a.st, u.Canonical); err != nil {
+		if err := a.st.CheckGitHost(ctx, cur.Workspace, u.Host); err != nil {
+			return err
+		}
+		if err := claimed(ctx, a.st, cur.Workspace, u.Canonical); err != nil {
 			return err
 		}
 	}

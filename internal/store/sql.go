@@ -57,6 +57,8 @@ type SQL struct {
 	now        func() time.Time
 	box        *secret.Box // nil: tokens cannot be stored or read
 	rand       io.Reader   // source of generated repo hashes
+	gitHosts   []string    // hosts a repo may use once workspaces are shared; nil = DefaultGitHosts
+	single     bool        // the database holds only the default workspace (SQLite)
 }
 
 var _ Store = (*SQL)(nil)
@@ -71,6 +73,19 @@ func WithClock(now func() time.Time) Option {
 // WithSecret sets the box that seals repository tokens.
 func WithSecret(box *secret.Box) Option {
 	return func(s *SQL) { s.box = box }
+}
+
+// WithGitHosts sets the hosts a repository URL may name while the server has more than one
+// workspace, or for a repo outside the default one; empty keeps DefaultGitHosts.
+func WithGitHosts(hosts []string) Option {
+	return func(s *SQL) {
+		s.gitHosts = nil
+		for _, h := range hosts {
+			if h = strings.ToLower(strings.TrimSpace(h)); h != "" {
+				s.gitHosts = append(s.gitHosts, h)
+			}
+		}
+	}
 }
 
 // WithRand replaces the random source of generated repo hashes.
@@ -102,7 +117,7 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*SQL, error) {
 	// The pool is set after migrating: goose holds a connection for the whole run, and a
 	// SQLite Go migration takes a second one.
 	d.pool(db)
-	s := &SQL{db: db, d: d, migrations: p, now: time.Now, rand: rand.Reader}
+	s := &SQL{db: db, d: d, migrations: p, now: time.Now, rand: rand.Reader, single: d.name() == "sqlite"}
 	for _, opt := range opts {
 		opt(s)
 	}
@@ -361,17 +376,19 @@ const repoCols = "r.hash, r.name, r.next_id, r.url, (r.token_cipher IS NOT NULL)
 	"(SELECT rx.rules FROM repo_rules rx WHERE rx.repo = r.hash), r.rules_file, " +
 	"(SELECT rx.source FROM repo_rules rx WHERE rx.repo = r.hash), " +
 	"(SELECT rx.synced_by FROM repo_rules rx WHERE rx.repo = r.hash), " +
-	"(SELECT rx.synced_at FROM repo_rules rx WHERE rx.repo = r.hash)"
+	"(SELECT rx.synced_at FROM repo_rules rx WHERE rx.repo = r.hash), " +
+	"(SELECT w.slug FROM workspaces w WHERE w.id = r.workspace_id AND w.id <> 1)"
 
 func scanRepo(row interface{ Scan(...any) error }) (Repo, error) {
 	var r Repo
 	var own bool
-	var tokenLogin, cursorSHA, cursorAt, checkAt, rules sql.NullString
+	var tokenLogin, cursorSHA, cursorAt, checkAt, rules, workspace sql.NullString
 	if err := row.Scan(&r.Hash, &r.Name, &r.NextID, &r.URL, &own, &tokenLogin, &r.DefaultBranch, &r.ReadStatus,
 		&r.LastReadError, &r.LastReadAt, &r.RulesHash, &cursorSHA, &cursorAt, &checkAt, &rules,
-		&r.RulesFile, &r.RulesSource, &r.RulesSyncedBy, &r.RulesSyncedAt); err != nil {
+		&r.RulesFile, &r.RulesSource, &r.RulesSyncedBy, &r.RulesSyncedAt, &workspace); err != nil {
 		return Repo{}, err
 	}
+	r.Workspace = workspace.String
 	r.TokenLogin = tokenLogin.String
 	switch {
 	case own:
@@ -550,6 +567,9 @@ func (s *SQL) CreateRepo(ctx context.Context, in NewRepo) (Repo, error) {
 	workspace := cmp.Or(in.Workspace, DefaultWorkspace)
 	var repo Repo
 	err = s.write(ctx, reposLock, func(tx *sql.Tx) error {
+		if err := s.gitHost(ctx, tx, workspace, u.Host); err != nil {
+			return err
+		}
 		if err := s.claimURL(ctx, tx, workspace, u.Canonical); err != nil {
 			return err
 		}
@@ -635,6 +655,9 @@ func (s *SQL) UpdateRepo(ctx context.Context, hash string, p RepoPatch) (Repo, e
 			if cur.URL == nil {
 				var workspace int64
 				if err := tx.QueryRowContext(ctx, s.q("SELECT workspace_id FROM repos WHERE hash = ?"), hash).Scan(&workspace); err != nil {
+					return err
+				}
+				if err := s.gitHost(ctx, tx, workspace, u.Host); err != nil {
 					return err
 				}
 				if err := s.claimURL(ctx, tx, workspace, u.Canonical); err != nil {

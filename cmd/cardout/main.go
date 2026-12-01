@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -136,7 +137,11 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 		return errors.New("GitHub sign-in on an https:// --public-url needs --trusted-proxy (or " + trustedProxyEnv +
 			"): cardout serves no TLS, so the TLS proxy in front must be trusted for Secure cookies and the sign-in origin")
 	}
-	opts = append(opts, server.WithGitHubAPI(gitsrc.NewGitHubAPI(nil, "", logger)))
+	perUser, err := workspacesPerUser()
+	if err != nil {
+		return err
+	}
+	opts = append(opts, server.WithWorkspaces(perUser), server.WithGitHubAPI(gitsrc.NewGitHubAPI(nil, "", logger)))
 	if auth != nil {
 		opts = append(opts, server.WithAuth(*auth))
 		logger.Info().Str("callback", auth.CallbackURL).Msg("GitHub sign-in enabled")
@@ -379,6 +384,26 @@ const (
 	trustedProxyEnv = "CARDOUT_TRUSTED_PROXY"
 )
 
+// Workspace settings, read from the environment or .env.
+const (
+	workspacesEnv = "CARDOUT_WORKSPACES_PER_USER"
+	gitHostsEnv   = "CARDOUT_GIT_HOSTS"
+)
+
+// workspacesPerUser reads how many workspaces one login may own: server.DefaultWorkspacesPerUser
+// when unset, 0 to turn creating them off.
+func workspacesPerUser() (int, error) {
+	v := strings.TrimSpace(os.Getenv(workspacesEnv))
+	if v == "" {
+		return server.DefaultWorkspacesPerUser, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("%s=%q is not a whole number of 0 or more", workspacesEnv, v)
+	}
+	return n, nil
+}
+
 // envList splits a comma-separated environment variable, dropping blanks.
 func envList(name string) []string {
 	var out []string
@@ -469,7 +494,7 @@ func openDB(ctx context.Context, cfg store.Config, box *secret.Box, logger zerol
 		}
 		where = abs
 	}
-	st, err := store.Open(ctx, cfg, store.WithSecret(box))
+	st, err := store.Open(ctx, cfg, store.WithSecret(box), store.WithGitHosts(envList(gitHostsEnv)))
 	if err != nil {
 		return nil, fmt.Errorf("open %s database %s: %w", cfg.Driver, where, err)
 	}

@@ -34,14 +34,15 @@ var (
 type Option func(*options)
 
 type options struct {
-	publicURL string
-	reader    gitsrc.Reader
-	mergeLoop context.Context
-	mergeWG   *sync.WaitGroup
-	auth      *AuthConfig
-	githubAPI gitsrc.GitHubAPI
-	drain     *Drain
-	service   *ServiceConfig
+	publicURL  string
+	reader     gitsrc.Reader
+	mergeLoop  context.Context
+	mergeWG    *sync.WaitGroup
+	auth       *AuthConfig
+	githubAPI  gitsrc.GitHubAPI
+	drain      *Drain
+	service    *ServiceConfig
+	workspaces int // how many workspaces one login may own
 }
 
 // Drain is the flag a graceful stop sets when it begins: from then on /readyz answers
@@ -123,7 +124,7 @@ func WithPublicURL(u string) Option {
 
 // New returns the gin handler serving the API and the embedded web assets.
 func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) http.Handler {
-	var o options
+	o := options{workspaces: DefaultWorkspacesPerUser}
 	for _, opt := range opts {
 		opt(&o)
 	}
@@ -193,7 +194,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	if svc != nil && au != nil {
 		registerOAuth(r, newOAuth(au, svc.scheme, logger))
 	}
-	registerAPI(r, logger, st, b, mc, au, o.githubAPI, o.drain)
+	registerAPI(r, logger, st, b, mc, au, o.githubAPI, o.drain, o.workspaces)
 	var serviceOrigin string
 	if o.service != nil {
 		serviceOrigin = o.publicURL
