@@ -122,7 +122,7 @@ const TEXT_PAIRS = [
   ...each(
     ["alarm"],
     ["bg", "card", "raised", "panel"],
-    ".form-error, .menu-forget, .side-blocked .count, .setup-danger .setup-title",
+    ".form-error, .menu-forget, .side-blocked .count, .setup-danger .setup-title, .setup-tab-marked",
   ),
   ...each(
     ["landed", "epic", "queued"],
@@ -161,7 +161,7 @@ const NON_TEXT_PAIRS = [
   ...each(
     [...STATUSES, "edge"],
     ["panel", "card"],
-    "status swatch, strip and notch (--status, --swatch)",
+    "status swatch, strip and notch (--status, --swatch), .setup-tab-mark",
   ),
   ...["card-back", "landed", "queued", "alarm"].map((t) => [
     v(t),

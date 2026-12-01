@@ -22,6 +22,13 @@ test("parse maps each hash route to its name, params and query", () => {
     ["#/status/closed", "status", { status: "closed" }, {}],
     ["#/repo/settings?repo=A7C04E91", "settings", {}, { repo: "A7C04E91" }],
     ["#/repo/settings", "settings", {}, {}],
+    [
+      "#/repo/settings/rules?repo=A7C04E91",
+      "settings",
+      { tab: "rules" },
+      { repo: "A7C04E91" },
+    ],
+    ["#/repo/settings/danger", "settings", { tab: "danger" }, {}],
     ["#/card/CO-3F9A1B2C-42", "card", { key: "CO-3F9A1B2C-42" }, {}],
     ["#/card/CO-42", "card", { key: "CO-42" }, {}],
     [

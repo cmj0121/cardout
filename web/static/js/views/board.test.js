@@ -260,6 +260,11 @@ test("settingsHash points at the repo setup route for that repo", () => {
   assert.equal(settingsHash("a&b"), "#/repo/settings?repo=a%26b");
   assert.equal(settingsHash(null), "#/repo/settings");
   assert.equal(settingsHash(""), "#/repo/settings");
+  assert.equal(
+    settingsHash("A7C04E91", "rules"),
+    "#/repo/settings/rules?repo=A7C04E91",
+  );
+  assert.equal(settingsHash(null, "data"), "#/repo/settings/data");
 });
 
 test("menuLabel names the card key", () => {
