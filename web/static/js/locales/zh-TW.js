@@ -219,7 +219,8 @@ export default {
   "card.stackPaused": "merge 檢查暫停，等 {key} merged",
   "card.depWaiting": "等它 passed 或 merged 才會派出",
   "card.depClosed": "已關閉：除非修改相依，這張卡不會被派出",
-  "card.derivedTip": "Epic 與 Story 的狀態取決於底下的卡片",
+  "card.derivedTip":
+    "Epic 與 Story 的狀態取決於底下的卡片，做完後再驗收自己的驗收條件",
   "card.nobody": "無人",
   "card.noAc": "還沒有驗收條件",
   "card.nested": "子卡片",

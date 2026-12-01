@@ -59,14 +59,29 @@ CO-3F9A1B2C-1   Epic   Offline mode
 | 還沒有                                           | `initial`            |
 | 全部是 `initial`                                 | `initial`            |
 | 有子 card 已越過 `initial`，但尚未全部結束       | `queued`             |
-| 全部是 `merged` 或 `closed`，且至少一張 `merged` | `merged`             |
+| 全部是 `merged` 或 `closed`，且至少一張 `merged` | `verifying`          |
 | 全部是 `closed`                                  | `closed`             |
 
 本身是 story 的子 card 以它自己推導出的狀態計算，因此 epic 跟隨它的 story，story 則跟隨它的 task 與 bug。
 狀態由推導而來的 card，在 API 中會顯示 `"derived": true`。
 
-Epic 或 story 不能被認領，因此永遠沒有持有者，也不會有 agent 移動它的狀態：認領它會得到 `forbidden`。
-它仍可在同層 card 之間調整順序，人類也仍可關閉不再需要的 epic 或 story。
+### 目標驗收
+
+Epic 或 story 自己的驗收條件就是它的目標，子 card 做完不代表目標已達成。因此當所有子 card 都結束、且至少一張
+`merged` 時，它顯示為 `verifying`，由 agent 驗收目標：agent 認領這張 epic 或 story（只有 `verifying` 的能被認領，
+其他狀態認領會得到 `forbidden`），對照已 merge 的工作、程式碼與文件逐條檢查它的驗收條件，不寫程式。
+
+- **全部符合：** agent 以每一條的證據讓它通過，它變成 `merged`。
+- **有缺口：** agent 將它 block。block 的說明逐條列出未達成的驗收條件與缺口，並為每個缺口提出要補的 task
+  （subject、summary、驗收條件、`depends_on`），寫成 `card_file_tree` 可直接建卡的 JSON。不會自動幫你建卡：由你決定。
+  在它底下建卡會讓它重新進行，新的 card 都結束後再次成為 `verifying`。你也可以在 board 上 unblock 它：改回
+  `verifying` 重新驗收，或改成 `merged` 直接接受；也可以關閉它。
+
+Story 先驗收，epic 後驗收：只有底下每個 story 都是 `merged` 或 `closed` 時，epic 才會成為 `verifying`。
+在目標驗收推出前就已經 `merged` 的 epic 或 story 維持 `merged`。
+
+Epic 或 story 不會像 task 一樣被處理：除了目標驗收，沒有 agent 會移動它的狀態。它仍可在同層 card 之間調整順序，
+人類也仍可關閉不再需要的 epic 或 story。
 已關閉的 epic 或 story 無論子 card 如何都維持 `closed`，也不能在它底下建立或移入 card；已關閉的 task 或 bug 也一樣。
 
 ## 欄位

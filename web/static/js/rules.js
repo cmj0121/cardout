@@ -7,10 +7,13 @@ export const canClose = (card) => card.status !== "closed";
 export const mergedCount = (cards) =>
   cards.filter((c) => c.status === "merged").length;
 
-export const unblockTargets = (card) =>
-  card.status === "blocked"
-    ? STATUSES.filter((s) => s !== "merged" && s !== "blocked")
-    : [];
+// A blocked epic or story failed its goal verification: a human sends it to
+// verifying for another check, or accepts it as merged.
+export const unblockTargets = (card) => {
+  if (card.status !== "blocked") return [];
+  if (nests(card)) return ["verifying", "merged"];
+  return STATUSES.filter((s) => s !== "merged" && s !== "blocked");
+};
 
 // The card's pick while its lease runs; an expired lease reads as unpicked.
 export function activePick(card, now = new Date()) {

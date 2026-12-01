@@ -624,6 +624,12 @@ session 的值也不能當 bearer 憑證。
 
 版本 20 新增 agent token；`down-to 19` 會刪除它們，並使之後發出的 OAuth access token 失效。
 
+### 目標驗收
+
+版本 22 為 epic 與 story 加入[目標驗收](cards.zh-TW.md#目標驗收)。底下 card 全部結束且至少一張 merged 的 epic 或 story，
+以前顯示為 `merged`；升級時會把它存成 `merged`，所以它維持 merged，不會再被驗收一次。`down-to 21` 會刪除所有儲存的
+驗收結果：每個 epic 與 story 回到和以前一樣，由底下的 card 推導狀態。
+
 ## Probe
 
 兩個 endpoint 讓 load balancer 或 orchestrator 得知伺服器的狀態。兩者都回應 `GET` 與 `HEAD`，
@@ -762,9 +768,10 @@ SQLite 對 `<dsn>.leader.lock` 做 `flock`，PostgreSQL 則在專用連線上做
 （`.env.example` 列出這些變數），因此除非設定了 `CARDOUT_MODE`，`make up` 仍維持公開模式。設定 `CARDOUT_DEMO=true`
 即可執行上述 smoke test。
 
-`make export FILE=board.json` 從正在服務的顏色寫出一份 `cardout-board` 版本 1 的 JSON 檔。檔案含有 repositories、
+`make export FILE=board.json` 從正在服務的顏色寫出一份 `cardout-board` 版本 2 的 JSON 檔。檔案含有 repositories、
 cards（activity、rank 與儲存的狀態）與 rules。它不含 token、session 或其他 secret，並以 `0600` 權限建立。
 `make import FILE=board.json` 會先停止兩個顏色，執行一次 `cardout import`，再啟動原先正在服務的顏色。
+目標驗收推出前的版本 1 檔案仍可匯入：底下 card 全部結束且至少一張 merged 的 epic 或 story 會以 `merged` 匯入。
 若 repository 的 hash 已存在，或 URL 屬於另一個 hash，匯入會拒絕並說明衝突。
 `make import FILE=board.json ON_CONFLICT=replace` 會刪除 hash 已存在的 repository 再匯入；URL 若屬於這次沒有一併
 取代的 hash，仍然拒絕。replace 會丟掉那些 repository 已儲存的 token，因為檔案裡沒有 token。在 host 上的同一組

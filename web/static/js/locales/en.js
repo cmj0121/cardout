@@ -227,7 +227,7 @@ export default {
   "card.depClosed":
     "closed: this card is not dispatched until its dependencies change",
   "card.derivedTip":
-    "Epics and stories take their status from their nested cards",
+    "Epics and stories take their status from their nested cards, then verify their own criteria",
   "card.nobody": "Nobody",
   "card.noAc": "No acceptance criteria yet",
   "card.nested": "Nested cards",

@@ -16,8 +16,11 @@ import (
 const (
 	// BoardFormat is the format field of an exported board file.
 	BoardFormat = "cardout-board"
-	// BoardVersion is the only file version this binary reads and writes.
-	BoardVersion = 1
+	// BoardVersion is the file version this binary writes. It also reads LegacyBoardVersion.
+	BoardVersion = 2
+	// LegacyBoardVersion is a file from before goal verification: an epic or story whose children
+	// had all ended with one merged was merged, and its import keeps it merged (keepLegacyMerged).
+	LegacyBoardVersion = 1
 
 	// OnConflictRefuse leaves the database unchanged when a repository is already there.
 	OnConflictRefuse = "refuse"
@@ -381,6 +384,11 @@ func (s *SQL) importTx(ctx context.Context, tx *sql.Tx, b BoardFile, onConflict 
 		if err := s.insertRepo(ctx, tx, r); err != nil {
 			return ImportResult{}, err
 		}
+		if b.Version == LegacyBoardVersion {
+			if err := keepLegacyMerged(ctx, tx, s.q, r.Hash); err != nil {
+				return ImportResult{}, err
+			}
+		}
 	}
 	return ImportResult{Repositories: len(b.Repositories), Replaced: len(replace)}, nil
 }
@@ -489,7 +497,7 @@ func validateBoard(b BoardFile) error {
 	if b.Format != BoardFormat {
 		return fail(Invalid, "board format %q is not %s", b.Format, BoardFormat)
 	}
-	if b.Version != BoardVersion {
+	if b.Version != BoardVersion && b.Version != LegacyBoardVersion {
 		return fail(Invalid, "board version %d is not supported", b.Version)
 	}
 	if _, err := parseStamp(b.ExportedAt, "exportedAt"); err != nil {

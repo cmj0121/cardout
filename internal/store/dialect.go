@@ -89,13 +89,13 @@ func (postgresDialect) pool(db *sql.DB) {
 }
 
 // gooseOptions holds a session lock while migrating, so two instances starting
-// together never race the migrations.
+// together never race the migrations, and registers the migrations PostgreSQL runs in Go.
 func (postgresDialect) gooseOptions() ([]goose.ProviderOption, error) {
 	l, err := lock.NewPostgresSessionLocker()
 	if err != nil {
 		return nil, err
 	}
-	return []goose.ProviderOption{goose.WithSessionLocker(l)}, nil
+	return []goose.ProviderOption{goose.WithSessionLocker(l), goose.WithGoMigrations(goalsMigration(postgresDialect{}))}, nil
 }
 
 var errMixedPlaceholders = errors.New("query mixes ? and ?N placeholders")

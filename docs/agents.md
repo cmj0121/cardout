@@ -193,8 +193,8 @@ Hand the agent a goal and it works every matching card to its end. The goal deci
 | Goal                                    | The agent works                                                       |
 | --------------------------------------- | --------------------------------------------------------------------- |
 | A task or bug (`CO-<ID>`, e.g. `CO-86`) | That one card, resolved with the repository's hash.                   |
-| A story                                 | Every task and bug beneath the story, in priority order.              |
-| An epic                                 | Every story beneath the epic, and every card beneath those stories.   |
+| A story                                 | Every task and bug beneath the story, in priority order, then it.     |
+| An epic                                 | Every story beneath the epic, every card beneath them, then the epic. |
 | A type, such as "fix all bugs"          | Every card of that type in the backlog.                               |
 | A topic, such as "the cache"            | Every card whose subject or summary contains the text, ignoring case. |
 | Nothing                                 | The backlog's tasks and bugs.                                         |
@@ -237,6 +237,17 @@ agent also files the same report on the board with the `run_report` MCP tool (se
 that call fails, it says so and still prints the whole report in the terminal.
 
 The agent follows the order humans gave the cards, so changing the order on the board changes what it does next.
+
+### Goal verification
+
+Once every card beneath an epic or story has ended with one merged, the epic or story is `verifying` (see
+[Cards](cards.md#goal-verification)), and the coordinator starts a `verify-goal` sub-agent for it: `auto` asks
+`card_wait` for these with `goals` `true`, and a goal that names the epic or story verifies it once its cards are
+done. That sub-agent only verifies, never writes code or opens a pull request: it checks each of the epic's or
+story's own acceptance criteria against the merged work, the code and the docs, then passes it with the evidence
+(`merged`), or blocks it listing each unmet criterion, its gap and the tasks it proposes as JSON for
+`card_file_tree`. Nothing is filed for you: you decide which proposals to file. A story is verified before its
+epic. A skill installed before goal verification never asks for `goals`, so it keeps working tasks and bugs only.
 
 ### Several repositories
 

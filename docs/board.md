@@ -64,7 +64,8 @@ repository first.
 - Opening a card shows it in a modal over the board, most important first: type, key and status, the subject, its
   parent, the card it is stacked on, its dependencies, holder, agent, model, branch, pull request and GitHub issue
   when set, the summary, then the acceptance criteria, nested cards and activity. An epic's or story's
-  status is marked as taken from its nested cards.
+  status is marked as taken from its nested cards; it shows `verifying` while its own goal waits to be verified,
+  with its holder while an agent verifies it, and `blocked` when that check found gaps.
 - The modal's foot holds **Comment** and the card's other actions as icons, each with a tip on hover or focus:
   edit, add a child card, queue or unqueue, unblock and close. Only the actions that apply show; at 360px the
   earlier icons fold into More actions. Comment, Unblock and Close open a small dialog for the text: Escape or
@@ -84,7 +85,8 @@ repository first.
   stay in each card's activity log. A single merged card closes from its `⋯` menu like any other (see
   [Lifecycle](lifecycle.md#closing-merged-cards)).
 - `blocked` and `closed` are separate views with counters. The blocked view is a work queue for humans: each card
-  shows why it is blocked, with **Unblock…** to move it back.
+  shows why it is blocked, with **Unblock…** to move it back. A blocked epic or story shows the gaps and the tasks
+  its goal verification proposed; **Unblock…** sends it to `verifying` for another check or to `merged` to accept it.
 - On a narrow screen the board shows one column at a time, with a status picker.
 - When GitHub refuses a repo's token (`repository unreadable: auth`), the board and **Repo setup** say so under
   the navbar: a repo reading with a GitHub sign-in's token offers **Sign in to GitHub again**, which renews the

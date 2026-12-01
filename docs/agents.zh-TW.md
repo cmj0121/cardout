@@ -178,15 +178,15 @@ Agent 也可以將自己持有的 card 移到 `closed` 來結束它，並以 com
 
 交給 agent 一個目標，它就會把每一張符合的 card 處理到底。目標決定處理哪些 card：
 
-| 目標                                        | Agent 處理的範圍                                          |
-| ------------------------------------------- | --------------------------------------------------------- |
-| 一個 task 或 bug（`CO-<ID>`，例如 `CO-86`） | 就是那一張 card，以儲存庫的 hash 解析。                   |
-| 一個 story                                  | story 底下的每一個 task 與 bug，依優先順序處理。          |
-| 一個 epic                                   | epic 底下的每一個 story，以及這些 story 底下的每張 card。 |
-| 一種類型，例如「修正所有 bug」              | 待辦清單中該類型的每一張 card。                           |
-| 一個主題，例如「cache」                     | subject 或 summary 含有該文字的每一張 card，不分大小寫。  |
-| 沒有指定                                    | 待辦清單中的 task 與 bug。                                |
-| `auto`，例如 `/cardout auto`                | `card_wait` 依 `agents.auto_queued_by` 回傳的 card。      |
+| 目標                                        | Agent 處理的範圍                                           |
+| ------------------------------------------- | ---------------------------------------------------------- |
+| 一個 task 或 bug（`CO-<ID>`，例如 `CO-86`） | 就是那一張 card，以儲存庫的 hash 解析。                    |
+| 一個 story                                  | story 底下的每一個 task 與 bug，依優先順序處理，再驗收它。 |
+| 一個 epic                                   | epic 底下的每一個 story 與其下每張 card，再驗收 epic。     |
+| 一種類型，例如「修正所有 bug」              | 待辦清單中該類型的每一張 card。                            |
+| 一個主題，例如「cache」                     | subject 或 summary 含有該文字的每一張 card，不分大小寫。   |
+| 沒有指定                                    | 待辦清單中的 task 與 bug。                                 |
+| `auto`，例如 `/cardout auto`                | `card_wait` 依 `agents.auto_queued_by` 回傳的 card。       |
 
 人可以用 `CO-<ID>` 指定一張 card，例如 `CO-86`。Agent 以儲存庫的 hash 把這個簡寫解析成完整 key
 `CO-<REPO-HASH>-<ID>`，然後才呼叫 MCP。對人的報告、結果行與 card 留言可以用 `CO-<ID>`。MCP 呼叫、
@@ -205,6 +205,15 @@ Agent 也可以將自己持有的 card 移到 `closed` 來結束它，並以 com
 時，`auto` 也接手 agent 排入佇列的 card，這些 card 在 `auto` 中不再經人確認。手動 goal 仍會列出符合的 card 並請你
 確認一次；`any` 不改變這一步。這次執行一開始會印出生效中的規則：`agents.auto_merge`（預設 false）、`agents.parallel`
 與 `agents.auto_queued_by`（預設 `human`）。
+
+### 目標驗收
+
+當 epic 或 story 底下的 card 全部結束、且至少一張 merged，它就成為 `verifying`（見 [Card](cards.zh-TW.md#目標驗收)），
+coordinator 會為它啟動一個 `verify-goal` sub-agent：`auto` 以 `goals` `true` 向 `card_wait` 取得這些 card，
+指定 epic 或 story 為目標時，它底下的 card 做完後也會驗收它。這個 sub-agent 只驗收，不寫程式、也不開 pull request：
+它對照已 merge 的工作、程式碼與文件逐條檢查 epic 或 story 自己的驗收條件，全部符合就附上證據讓它通過（`merged`），
+否則將它 block，逐條列出未達成的條件、缺口，以及以 `card_file_tree` 可用的 JSON 提出的 task。不會自動幫你建卡：
+要建哪些提案由你決定。Story 先驗收，epic 後驗收。目標驗收推出前安裝的 skill 不會帶 `goals`，所以仍只處理 task 與 bug。
 
 只要還有工作，這次執行就會持續下去。每收到 sub-agent 的訊息、每釋出一個名額，以及 sub-agent 仍在執行但名額未滿時，
 它都會再次詢問伺服器（`card_wait`），接手開始之後才排入佇列的 card，不必等名額釋出。每次補位都會開始所有可以開始的

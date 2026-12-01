@@ -15,12 +15,33 @@ it.
 
 ## Epics and stories
 
-Only tasks and bugs are picked and moved. An epic's or story's status is derived from its children; picking one
-returns `forbidden`. A human may close an epic or story, after which nothing can be filed under it.
+An epic's or story's status is derived from its children: `initial`, `queued` while any child has started, `closed`
+when every child is closed. Once every child has ended (`merged` or `closed`) and one merged, it is `verifying`, not
+`merged`: its own acceptance criteria wait for a **goal verification**. A story verifies first; an epic is
+`verifying` only once every story beneath it is `merged` or `closed`.
+
+```text
+children working ──> verifying ──(card_pass)──> merged
+                        │  ^
+               card_block  └── a card filed beneath it, then ends
+                        v      (or a human unblocks to verifying)
+                     blocked ──(human)──> merged or closed
+```
+
+- An epic or story is picked only while it is `verifying`, for its goal verification (task `verify-goal`); any other
+  pick returns `forbidden`. The pick, `pick_token`, `agent` prefix and `onMissingAc` work as for a task.
+- `card_pass` with the evidence for each criterion makes it `merged`; no merge check runs for it.
+- `card_block` makes it `blocked`, with the unmet criteria, their gaps and the proposed tasks in the text; nothing is
+  filed automatically. `card_fail` and `card_status` on an epic or story answer `invalid`.
+- Filing a card beneath a `verifying`, `blocked` or `merged` epic or story (or above it in the tree) reopens it: it
+  derives its status from its children again, and is `verifying` once they have ended.
+- A human may unblock a blocked epic or story to `verifying` or `merged`, or close it, after which nothing can be
+  filed under it. An epic or story that was `merged` before goal verification existed stays `merged`.
 
 ## Picking and holding
 
-- `mcp__cardout__card_pick` makes you the **holder** of a task or bug in `queued` to `verifying` that nobody holds.
+- `mcp__cardout__card_pick` makes you the **holder** of a task or bug in `queued` to `verifying`, or of a
+  `verifying` epic or story, that nobody holds.
   The status does not change; an `initial` card returns `forbidden` (queue it first). A `conflict` means someone
   holds it: skip the card. A card whose `agent` is set is only for agents whose name starts with it; any other pick
   returns `forbidden` (`<key> is for <agent> agents`): skip the card.
@@ -57,6 +78,7 @@ Every `holder` tool also takes the `pick_token` from your pick.
 | `mcp__cardout__card_renew`   | holder    | Renew the pick without a move or comment.                              |
 | `mcp__cardout__card_fail`    | holder    | Verification failed: back to `processing`; `blocked` at `maxRetries`.  |
 | `mcp__cardout__card_pass`    | holder    | Verification passed. Stays `verifying`; the server's merge check runs. |
+|                              |           | An epic or story: `merged`.                                            |
 | `mcp__cardout__card_block`   | holder    | Hand the card to a human with what it needs. Clears the pick.          |
 | `mcp__cardout__card_close`   | holder    | End a card that is no longer needed, saying why. Clears the pick.      |
 | `mcp__cardout__card_release` | holder    | Let go of the card, with an optional note. Status unchanged.           |
@@ -65,7 +87,8 @@ Every `holder` tool also takes the `pick_token` from your pick.
 Reading needs no holder: `mcp__cardout__card_list` (`repo`, `status?`, `type?`, `parent?`, in board order),
 `mcp__cardout__card_get` (`key`, with activity and comments), `mcp__cardout__card_tree` (`key`),
 `mcp__cardout__card_wait` (`repo`, `exclude?`, `timeout_seconds?`: waits up to 120 s for unpicked `queued` to
-`verifying` tasks and bugs not in `exclude`; an empty list on timeout).
+`verifying` tasks and bugs not in `exclude`; with `goals` `true` also unpicked `verifying` epics and stories; an
+empty list on timeout).
 
 There is no tool to reorder, unblock or edit a card: those are for humans on the board.
 
@@ -86,12 +109,13 @@ The server runs it; no agent reports merges.
 
 A tool error reads `<code>: <message>`:
 
-| Code         | Meaning                                                   | Do                                   |
-| ------------ | --------------------------------------------------------- | ------------------------------------ |
-| `invalid`    | A bad input or a move the lifecycle does not allow.       | Fix the call; do not retry blindly.  |
-| `not_found`  | No such repository or card.                               | Check the key and repository hash.   |
-| `forbidden`  | Not the holder, an epic/story, not queued, closed parent. | Re-read the card; stop if not yours. |
-| `conflict`   | Someone holds the card, or the repository URL exists.     | Skip the card; use the named repo.   |
-| `cross_repo` | A parent from another repository.                         | Use a parent in the same repository. |
+| Code         | Meaning                                                  | Do                                   |
+| ------------ | -------------------------------------------------------- | ------------------------------------ |
+| `invalid`    | A bad input or a move the lifecycle does not allow.      | Fix the call; do not retry blindly.  |
+| `not_found`  | No such repository or card.                              | Check the key and repository hash.   |
+| `forbidden`  | Not the holder, not queued, closed parent, an epic/story | Re-read the card; stop if not yours. |
+|              | that is not `verifying`.                                 |                                      |
+| `conflict`   | Someone holds the card, or the repository URL exists.    | Skip the card; use the named repo.   |
+| `cross_repo` | A parent from another repository.                        | Use a parent in the same repository. |
 
 On a holder tool, `forbidden` also means a wrong `pick_token`: send the one your pick returned, unchanged.

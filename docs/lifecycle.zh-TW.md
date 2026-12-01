@@ -134,8 +134,9 @@ Agent **認領**一張 card 來持有它。認領不會改變 card 的狀態：c
 | `initial`                                       | agent 不會認領它：請先將它排入佇列。         |
 | `blocked`、`merged`、`closed`                   | card 不帶有認領。                            |
 
-只有 task 與 bug 會被認領。Epic 或 story 從不被認領或持有：除非人類關閉了它，
-它的狀態會在每次讀取時由子 card 推導而來（見 [Card](cards.zh-TW.md#epic-與-story-的狀態)）。
+Task 與 bug 被認領來處理。Epic 或 story 只有在 `verifying` 時才能被認領，用來驗收它的目標，也就是它自己的驗收條件；
+除此之外，除非人類關閉了它，它的狀態會在每次讀取時由子 card 推導而來（見 [Card](cards.zh-TW.md#目標驗收)）。
+agent 讓它通過（`merged`），或將它 block 並列出缺口與建議的 task；不會用其他方式移動它。
 
 一張 card 只有一個持有者。只有持有者能將 card 移到另一個狀態，並在上面留下工作 comment，
 因此將 card 從 `queued` 移到 `planning` 的，是開始規劃做法的持有者。有四種移動不需要持有者：
@@ -251,7 +252,9 @@ rebase 需要的 base branch 舊 tip 仍留在疊著的 card 的 `stacked on <ke
 ## Blocked 一定需要人類
 
 `blocked` 是 agent 唯一能進入、卻永遠無法自行離開的狀態。只有人類能讓 card 離開它：
-人類將 card 移到 `merged` 以外的任何狀態，並留下 comment。
+人類將 card 移到 `merged` 以外的任何狀態，並留下 comment。Blocked 的 epic 或 story 是目標驗收沒有通過：
+人類將它移回 `verifying` 重新驗收、移到 `merged` 直接接受、在它底下建立補缺口的 task（它會重新進行，
+這些 task 結束後再次成為 `verifying`），或關閉它。
 
 持有 card 的 agent 可以從 `queued`、`planning`、`processing` 或 `verifying` 將它移到 `blocked`；
 已通過的 card 始終沒有落地時，merge 檢查也會將它移到 `blocked`。兩種情況都會清除認領。

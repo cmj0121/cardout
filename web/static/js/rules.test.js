@@ -38,6 +38,15 @@ test("unblockTargets lists every status but merged and blocked, only when blocke
   assert.deepEqual(unblockTargets({ status: "processing" }), []);
 });
 
+test("unblockTargets sends a blocked epic or story to verifying or merged", () => {
+  for (const type of ["epic", "story"])
+    assert.deepEqual(
+      unblockTargets({ type, status: "blocked", derived: true }),
+      ["verifying", "merged"],
+    );
+  assert.deepEqual(unblockTargets({ type: "story", status: "verifying" }), []);
+});
+
 const now = new Date("2026-11-30T12:00:00Z");
 const held = { agent: "codex", at: "2026-11-30T11:00:00Z" };
 const leaf = (type, status, pick = null) => ({ type, status, pick });

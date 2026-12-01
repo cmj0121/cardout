@@ -134,8 +134,10 @@ shows a label, "picked at `<time>` by `<agent>`". The agent named on the label i
 | `initial`                                       | No agent picks it: queue it first.                |
 | `blocked`, `merged`, `closed`                   | The card carries no pick.                         |
 
-Only tasks and bugs are picked. An epic or story is never picked or held: its status is worked out from its
-children each time it is read, unless a human closed it (see [Cards](cards.md#epic-and-story-status)).
+Tasks and bugs are picked to be worked. An epic or story is picked only while it is `verifying`, to verify its
+goal, its own acceptance criteria: its status is otherwise worked out from its children each time it is read,
+unless a human closed it (see [Cards](cards.md#goal-verification)). The agent passes it (`merged`) or blocks it with
+the gaps and the tasks it proposes; it never moves it any other way.
 
 One card has one holder. Only the holder moves the card to another status and leaves work comments on it, so the
 holder is the one who takes a card from `queued` to `planning` when it starts shaping the approach. Four moves
@@ -267,7 +269,9 @@ comment: `stackedOn` names the base card, not a commit.
 ## Blocked always needs a human
 
 `blocked` is the one status an agent can enter but never leave. Only a human takes a card out of it: the human
-moves the card to any status except `merged` and leaves a comment.
+moves the card to any status except `merged` and leaves a comment. A blocked epic or story failed its goal
+verification: the human moves it to `verifying` for another check or to `merged` to accept it, files the tasks that
+close its gaps beneath it (it reopens, and is `verifying` again once they have ended), or closes it.
 
 An agent holding a card may move it to `blocked` from `queued`, `planning`, `processing` or `verifying`, and the
 merge check moves a passed card there when it never lands. The pick is cleared either way. A card becomes blocked

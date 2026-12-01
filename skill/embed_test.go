@@ -839,3 +839,58 @@ func TestSkillWorksSeveralRepositories(t *testing.T) {
 		}
 	}
 }
+
+// TestSkillVerifiesGoals checks the goal verification of epics and stories: the coordinator asks card_wait for
+// verifying goals and dispatches a verify-only task, whose brief blocks with each gap and proposes tasks a human
+// can file with card_file_tree as they are, filing nothing itself.
+func TestSkillVerifiesGoals(t *testing.T) {
+	for path, wants := range map[string][]string{
+		"SKILL.md": {
+			"**Goal verification.**", "`goals` `true`", "task `verify-goal`", "only\nverifies, never writes code",
+			"files nothing", "verifies before its epic", "`git worktree add --detach --end-of-options",
+			"`verify-goal`.",
+		},
+		"references/working-a-card.md": {
+			"## Verify goal", "Task `verify-goal`", "**only verify, never write code**",
+			"never file, queue or edit a card", "one by one, with a clear yes or no",
+			"`mcp__cardout__card_pass` with the evidence, one line per criterion",
+			"`mcp__cardout__card_block`, never `card_fail`", "lists each unmet criterion with its gap",
+			"proposes the tasks to\n   create for each gap", "**Nothing is filed automatically**",
+			"never file the proposals yourself, a human decides", "a one-line `subject`", "a short `summary` (what and why)",
+			"draft `ac` that each answer yes or\n   no", "suggested `depends_on`", "fenced `json` block holding one JSON array",
+			"a `root` that\n   `mcp__cardout__card_file_tree` takes with the epic or story as `parent`",
+			`"depends_on": []`,
+		},
+		"references/lifecycle.md": {
+			"## Epics and stories", "it is `verifying`, not\n`merged`", "**goal verification**",
+			"picked only while it is `verifying`", "`card_pass` with the evidence for each criterion makes it `merged`",
+			"`card_block` makes it `blocked`", "nothing is\n  filed automatically",
+			"`card_fail` and `card_status` on an epic or story answer `invalid`", "reopens it",
+			"stays `merged`", "with `goals` `true` also unpicked `verifying` epics and stories",
+		},
+		"../docs/cards.md":           {"### Goal verification", "Nothing is filed for you"},
+		"../docs/cards.zh-TW.md":     {"### 目標驗收", "不會自動幫你建卡"},
+		"../docs/agents.md":          {"### Goal verification", "`verify-goal`", "`goals` `true`"},
+		"../docs/agents.zh-TW.md":    {"### 目標驗收", "`verify-goal`", "`goals` `true`"},
+		"../docs/mcp.md":             {"With `goals` `true`", "`goals?`"},
+		"../docs/mcp.zh-TW.md":       {"帶 `goals` `true` 時", "`goals?`"},
+		"../docs/lifecycle.md":       {"picked only while it is `verifying`"},
+		"../docs/lifecycle.zh-TW.md": {"只有在 `verifying` 時才能被認領"},
+	} {
+		var data []byte
+		var err error
+		if strings.HasPrefix(path, "../") {
+			data, err = os.ReadFile(path)
+		} else {
+			data, err = fs.ReadFile(Files(), path)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range wants {
+			if !strings.Contains(string(data), want) {
+				t.Errorf("%s never mentions %q", path, want)
+			}
+		}
+	}
+}

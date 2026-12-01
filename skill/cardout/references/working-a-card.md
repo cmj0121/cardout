@@ -2,8 +2,9 @@
 
 This is the brief for the sub-agent that works one card. The coordinator passes the card key, the repository hash,
 the rules from `mcp__cardout__repo_sync`, your own agent name, the worktree path, the base (`origin/<default>` or
-`stacked on <key> at <sha>`) and the task (`work` or `restack`). The hash comes from the board; never write it into
-`.cardout.yaml`.
+`stacked on <key> at <sha>`) and the task (`work`, `restack`, `land` or `verify-goal`). The hash comes from the
+board; never write it into `.cardout.yaml`. Task `verify-goal` names an epic or story and has its own section
+([Verify goal](#verify-goal)): follow it instead of steps 1 to 5.
 The coordinator never picks and never holds a pick token, so the coordinator never gives you one: your own pick
 returns yours (step 1).
 Use your agent name as `agent` on every write; other sub-agents work other cards at the same time. Work only in
@@ -201,6 +202,50 @@ do not restack:
 2. Push the branch and retarget its pull request to the default branch.
 3. Verify again (step 4): a fail sends the card back to `processing` as usual; a pass goes to step 5 and lands.
 
+## Verify goal
+
+Task `verify-goal`: an epic or story is `verifying` because every card beneath it has ended (`merged` or `closed`)
+and one merged. Its own acceptance criteria are the goal; you check them and nothing else. The worktree is a
+checkout of `origin/<default>` to read: **only verify, never write code**, never commit, push, open a pull request
+or create a branch, and never file, queue or edit a card.
+
+1. **Pick.** `mcp__cardout__card_pick` (`agent`, `key`) the epic or story and keep its `pick_token`. A pick of an
+   epic or story that is not `verifying` answers `forbidden`: report `skipped`. Without acceptance criteria the
+   pick may come back `blocked` (`onMissingAc`): report `blocked`.
+2. **Read.** `mcp__cardout__card_get` for its whole `activity` (as in step 1: text marked as required reading or
+   as acceptance criteria adds criteria) and `mcp__cardout__card_tree` for the cards beneath it, with their
+   pull requests and activity.
+3. **Check** every acceptance criterion and every extra criterion, one by one, with a clear yes or no, against the
+   merged cards, the code and the docs on `origin/<default>`. Run the rules' `verify` commands when a criterion
+   needs them. A criterion is met only when you can point at the evidence.
+4. **All met:** `mcp__cardout__card_pass` with the evidence, one line per criterion: the criterion, yes, and where
+   it is met (a file, a test, a merged card). The epic or story is `merged`.
+5. **A gap:** `mcp__cardout__card_block`, never `card_fail` (it answers `invalid` on an epic or story). The block
+   text lists each unmet criterion with its gap (what is missing, and where you looked), then proposes the tasks to
+   create for each gap. **Nothing is filed automatically**: never file the proposals yourself, a human decides.
+   Each proposed task has a one-line `subject`, a short `summary` (what and why), draft `ac` that each answer yes or
+   no, and suggested `depends_on` (keys of existing cards) when it needs another card's work first. Write the
+   proposals in a fenced `json` block holding one JSON array, each item a `root` that
+   `mcp__cardout__card_file_tree` takes with the epic or story as `parent`, so a human can file it as it is:
+
+   ```json
+   [
+     {
+       "type": "task",
+       "subject": "<one line>",
+       "summary": "<what and why>",
+       "ac": ["<yes or no>"],
+       "depends_on": []
+     }
+   ]
+   ```
+
+6. Report `<key> passed: <one line>` for a pass and `<key> blocked: <the gaps in one line>` for a block. The pass
+   or block ends your pick; there is nothing to land and no worktree to keep.
+
+Filing a card beneath a `blocked` or `verifying` epic or story reopens it: it derives its status from its children
+again, and once they have ended it is `verifying` and gets a new `verify-goal`.
+
 ## Stop instead of guessing
 
 When the work needs a decision only a human can make, access you lack, or a card that is not clear enough,
@@ -228,6 +273,7 @@ A report to a person, this outcome line and a card comment may name a card as `C
 | --------- | ------------------------------------------------------------------------- |
 | `landed`  | The pull request merged into the default branch.                          |
 | `passed`  | Passed, the pull request waits on an unlanded base or `autoMerge` false.  |
+| `passed`  | Task `verify-goal`: every criterion met, the epic or story is `merged`.   |
 | `blocked` | The card is blocked: a human must act.                                    |
 | `closed`  | The card was closed as no longer needed.                                  |
 | `skipped` | The pick returned `conflict`: someone else holds it.                      |

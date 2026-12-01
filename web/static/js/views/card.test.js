@@ -457,8 +457,15 @@ test("canEdit follows the server: merged and closed cards are read-only", () => 
   assert.equal(canEdit({ status: "closed" }), false);
 });
 
-test("statusTargets offers no status moves on a derived status", () => {
-  assert.deepEqual(statusTargets({ status: "blocked", derived: true }), []);
+test("statusTargets offers a blocked epic or story only verifying or merged", () => {
+  assert.deepEqual(
+    statusTargets({ type: "epic", status: "blocked", derived: true }),
+    ["verifying", "merged"],
+  );
+  assert.deepEqual(
+    statusTargets({ type: "story", status: "queued", derived: true }),
+    [],
+  );
   assert.ok(statusTargets({ status: "blocked", derived: false }).length > 0);
   assert.deepEqual(statusTargets({ status: "processing" }), []);
 });
@@ -923,13 +930,17 @@ test("editPatch sets, normalises and clears the dependencies", () => {
   assert.equal(errorField("dependency CO-A-5 is closed"), "dependsOn");
 });
 
-test("detail says nobody holds an unpicked task and skips the holder of an epic", () =>
+test("detail says nobody holds an unpicked task and shows an epic's holder only while picked", () =>
   withDom(() => {
     const terms = (card) => all(detail(card), (n) => n.tag === "dt").map(text);
     const dd = all(detail(base), (n) => n.tag === "dd").map(text);
     assert.equal(dd[0], "Nobody");
     assert.deepEqual(terms(base), ["Holder", "Branch"]);
-    assert.deepEqual(terms({ ...base, type: "epic", derived: true }), [
+    const epic = { ...base, type: "epic", derived: true };
+    assert.deepEqual(terms(epic), ["Branch"]);
+    const pick = { at: "2026-12-01T00:00:00Z", agent: "claude-1" };
+    assert.deepEqual(terms({ ...epic, status: "verifying", pick }), [
+      "Holder",
       "Branch",
     ]);
   }));
@@ -961,7 +972,9 @@ test("cardActions offers only the actions that apply", () => {
   assert.ok(!merged.includes("edit"));
   assert.ok(!merged.includes("unblock"));
   const epic = { ...task, type: "epic", derived: true, status: "blocked" };
-  assert.ok(!names(cardActions(epic)).includes("unblock"));
+  assert.ok(names(cardActions(epic)).includes("unblock"));
+  const queuedEpic = { ...epic, status: "queued" };
+  assert.ok(!names(cardActions(queuedEpic)).includes("unblock"));
 });
 
 test("queueLabel names the card, or how many an epic or story moves", () => {

@@ -28,6 +28,7 @@ func sqliteMigrations() []*goose.Migration {
 			&goose.GoFunc{RunDB: func(ctx context.Context, db *sql.DB) error {
 				return withoutForeignKeys(ctx, db, workspacesDown)
 			}}),
+		goalsMigration(sqliteDialect{}),
 	}
 }
 
