@@ -4,3 +4,4 @@ dist/
 cardout.db*
 .env
 cardout-data/
+coverage.out

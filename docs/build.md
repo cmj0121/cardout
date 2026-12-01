@@ -31,9 +31,10 @@ other [storage](modes.md#storage).
 
 ## Make targets
 
-`make run` runs `cardout serve` without building, `make test` runs pre-commit, `gofmt`, `go vet`, `go test`
-and the web UI tests (`node --test`, Node 22.7 or later), `make test-pg` runs the Go tests against the
-PostgreSQL database in `CARDOUT_TEST_PG_DSN` as well, and `make clean` removes `bin/`.
+`make run` runs `cardout serve` without building, `make test` runs pre-commit, `gofmt`, `go vet`, `make cover`
+(the Go tests and the web UI tests, Node 22.8 or later) and the `scripts/compose.sh` tests, `make test-pg` runs
+the Go tests against the PostgreSQL database in `CARDOUT_TEST_PG_DSN` as well, and `make clean` removes `bin/`
+and `coverage.out`.
 A plain `go build` skips the version injection and reports `dev (unknown)`.
 
 `make up` builds and starts CardOut in Docker, or switches to that new build when one is already running, and
@@ -46,6 +47,28 @@ locks `<dsn>.leader.lock` with `flock`. PostgreSQL holds `pg_advisory_lock` on i
 `--listen` port stays closed until the lock is held. `--standby-listen` answers `/healthz` while the process
 waits. `cardout import` and `cardout migrate down-to` refuse when the server holds the lock. `cardout export`
 does not take it, so it can run while the server is up.
+
+## Coverage
+
+`make cover` runs `scripts/coverage.sh`, which fails when any of these is below 85%:
+
+- each Go package that has tests, as `go test -cover ./...` prints it;
+- the Go total, from `go tool cover -func=coverage.out`;
+- the web UI line coverage, from `node --test --experimental-test-coverage --test-coverage-lines=85 web/static/js/`.
+
+The script prints every package that falls short, then exits non-zero. `make test` runs it, so CI checks it on
+every push. `COVER_MIN=90 make cover` tries another threshold; change the default only together with the
+tests that reach it.
+
+To see what a package misses, open the Go profile the gate leaves behind:
+
+```bash
+make cover
+go tool cover -func=coverage.out | sort -k3 -n | head   # least covered functions
+go tool cover -html=coverage.out                        # line by line, in a browser
+```
+
+The JS report lists each file's uncovered lines at the end of the `node --test` output.
 
 ## Secrets and sign-in
 

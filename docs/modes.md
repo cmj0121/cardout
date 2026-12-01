@@ -865,7 +865,7 @@ If the stack already started on 19, CardOut is running on the empty `pg-data-19`
 
 | Job           | What it checks                                                                         |
 | ------------- | -------------------------------------------------------------------------------------- |
-| `test`        | `make test`: pre-commit, `gofmt`, `go vet`, `go test` and the web UI tests.            |
+| `test`        | `make test`: pre-commit, `gofmt`, `go vet`, the tests and the 85% coverage gate.       |
 | `test-pg`     | `make test-pg` against a `postgres:19.0-alpine3.24` service.                           |
 | `docker`      | `docker build`, a run that must answer `/robots.txt`, and a service-mode run whose     |
 |               | `/api/v1/repos` must answer `401` without the bearer token and `200` with it.          |

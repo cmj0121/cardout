@@ -42,17 +42,13 @@ func (b *Box) Seal(plain, aad []byte) (ciphertext, salt, nonce []byte, err error
 		return nil, nil, nil, ErrNoSecret
 	}
 	salt = make([]byte, saltSize)
-	if _, err := rand.Read(salt); err != nil {
-		return nil, nil, nil, err
-	}
+	_, _ = rand.Read(salt) // never fails since Go 1.24
 	aead, err := b.aead(salt)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	nonce = make([]byte, aead.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return nil, nil, nil, err
-	}
+	_, _ = rand.Read(nonce)
 	return aead.Seal(nil, nonce, plain, aad), salt, nonce, nil
 }
 

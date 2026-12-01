@@ -802,7 +802,7 @@ Rollback 會回到步驟 1 當時的資料：升級後在 19 上做的所有寫�
 
 | Job           | 檢查內容                                                                         |
 | ------------- | -------------------------------------------------------------------------------- |
-| `test`        | `make test`：pre-commit、`gofmt`、`go vet`、`go test` 與網頁介面測試。           |
+| `test`        | `make test`：pre-commit、`gofmt`、`go vet`、測試與 85% 覆蓋率門檻。              |
 | `test-pg`     | 以 `postgres:19.0-alpine3.24` 服務執行 `make test-pg`。                          |
 | `docker`      | `docker build`，執行容器並確認 `/robots.txt` 有回應，再以 service 模式執行，     |
 |               | 確認 `/api/v1/repos` 不帶 bearer token 時回應 `401`、帶上時回應 `200`。          |
