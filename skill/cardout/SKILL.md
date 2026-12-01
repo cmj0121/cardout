@@ -180,12 +180,20 @@ Run up to `rules.parallel` sub-agents at once (default 3). The user may ask for 
   two cards of one group at once. Each task or bug with no parent (`parent` null) is its own group: standalone
   cards run in parallel, up to `rules.parallel` at once, each from a fresh `origin/<default>`. Different groups run
   in parallel.
-- **Refill.** Whenever a slot frees, re-read the board order (`card_list` / `card_tree`). First, when a base card
-  this run saw `passed` is now `merged`, start the restack of each card stacked on it (step 6). Then start the next
-  `pending` card in rank order whose group has nothing running, whose previous sibling has passed, and whose
-  `waitingOn` is empty: the server's `waitingOn` decides the order, never the rank alone. Go on until
-  every card in the list has an outcome or cannot start. `auto` also calls `card_wait` with `timeout_seconds` 1
-  and `queued_by` `rules.autoQueuedBy`, and appends what it returns.
+- **Refill.** Refill whenever a slot frees, on every sub-agent message (a `<key> landing: <PR>` message or an
+  outcome line), and whenever `card_wait` returns cards. `auto` first calls `card_wait` with `timeout_seconds` 1
+  and `queued_by` `rules.autoQueuedBy`, and appends what it returns. Then re-read the board order (`card_list` /
+  `card_tree`). First, when a base card this run saw `passed` is now `merged`, start the restack of each card
+  stacked on it (step 6). Then start each `pending` card in rank order whose group has nothing running, whose
+  previous sibling has passed, and whose `waitingOn` is empty: the server's
+  `waitingOn` decides the order, never the rank alone. One refill starts every card that can start, until every
+  slot is full or no card can start, never just one card per refill. The run goes on until every card in the list
+  has an outcome or cannot start.
+- **Wait while running** (`auto`). While sub-agents still run and a slot is free, do not only wait for their
+  messages: call `mcp__cardout__card_wait` again and again, with the same arguments as Idle (`timeout_seconds` up
+  to 120); an empty list only means none arrived yet, so call it again, and a `busy` error is handled as in Idle.
+  Cards it returns are appended and refilled at once, without waiting for a slot to free; sub-agent messages are
+  handled between the calls. Only while every slot is full does `auto` wait for sub-agent messages alone.
 - **Idle** (`auto`). When nothing can start and no sub-agent runs, call `mcp__cardout__card_wait` once (`repo`,
   `agent`: your run name, `exclude`: every key the run list has or that cannot start, `timeout_seconds?` up to
   120, `queued_by` `rules.autoQueuedBy`). It returns the ready cards at once when there are any, else as
@@ -193,7 +201,7 @@ Run up to `rules.parallel` sub-agents at once (default 3). The user may ask for 
   (a timeout or a server shutting down) means the queue is empty: the coordinator
   ends the run with its end-of-run report (step 7, `no queued cards` when it ran none) and
   returns to the user instead of waiting again; the user starts `auto` again for cards queued later.
-  Idle never applies while sub-agents still run: `auto` keeps refilling and waiting for them, and
+  Idle never applies while sub-agents still run: `auto` keeps refilling and waits while running (above), and
   returns only once every one has reported and `card_wait` returns no card.
 - **Landing.** On a sub-agent's `<key> landing: <PR>` message, mark its card `landing <agent>`: its slot frees,
   so refill at once; the group's next card starts by Advance on pass.
