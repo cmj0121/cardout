@@ -44,9 +44,10 @@
 | agent      | 透過 [MCP](mcp.zh-TW.md#將-card-排入佇列) 的 `card_queue` 或 `card_unqueue`。         |
 | 任何客戶端 | `POST /api/v1/cards/:key/queue` 或 `POST /api/v1/cards/:key/unqueue`，可附上 `text`。 |
 
-Queue 將 task 或 bug 從 `initial` 移到 `queued`；unqueue 則將它移回。只有沒有人持有的 card 會移動。
-對 epic 或 story 執行 queue，它底下任何層級中所有 `initial` 的 task 與 bug 都會依看板順序排入佇列；
-執行 unqueue，它底下所有未被認領的 `queued` task 與 bug 都會回到 `initial`。
+Queue 將 task 或 bug 從 `initial` 移到 `queued`；unqueue 則將它移回。底下沒有任何 card（已關閉的也算）的 epic 或
+story 是**空目標**（empty goal）：它也以相同方式排入或移出佇列，以便規劃成 task（見[規劃空目標](#規劃空目標)）。
+只有沒有人持有的 card 會移動。對底下有 card 的 epic 或 story 執行 queue，它底下任何層級中所有 `initial` 的 task、bug
+與空 story 都會依看板順序排入佇列；執行 unqueue，它們之中所有未被認領的 `queued` card 都會回到 `initial`。
 持有者將 card 移到 `planning` 之後，就無法再移出佇列：請改為關閉它。
 
 對 epic 或 story 執行 queue 時，還會依 `depends_on` 排序這次排入的 card，讓佇列順序與實際能做的順序一致：
@@ -87,23 +88,28 @@ merged card 再移到 `closed`，把已完成的工作從看板上收起（見[�
 
 ## 狀態轉換
 
-| 從                       | 到           | 時機                                                          |
-| ------------------------ | ------------ | ------------------------------------------------------------- |
-| `initial`                | `queued`     | 人類或 agent 將這張 card，或它上層的 epic 或 story 排入佇列。 |
-| `queued`                 | `initial`    | 沒有人持有時，人類或 agent 將它移出佇列。                     |
-| `queued`                 | `planning`   | 持有者開始規劃做法。                                          |
-| `planning`               | `processing` | 持有者已決定做法。                                            |
-| `processing`             | `verifying`  | 持有者已完成建置。                                            |
-| `verifying`              | `processing` | 驗證失敗，持有者回頭修正成果。                                |
-| `verifying`，已通過      | `merged`     | Merge 檢查找到帶有 card 鍵值的 commit。                       |
-| `queued`                 | `blocked`    | 儲存庫要求必須有 acceptance criteria，但這張 card 沒有。      |
-| `queued` 到 `verifying`  | `blocked`    | 持有者無法獨力繼續，依循儲存庫規則。                          |
-| `verifying`              | `blocked`    | 驗證失敗的次數達到儲存庫允許的上限。                          |
-| `verifying`              | `blocked`    | card 已通過驗證，但最後一次 merge 檢查仍找不到 commit。       |
-| `initial` 到 `verifying` | `blocked`    | 它疊著的 card 沒有 merge 就被關閉。                           |
-| `blocked`                | 任何狀態     | 人類解決問題、移動 card 並留下 comment；不能移到 `merged`。   |
-| `merged` 以外的任何狀態  | `closed`     | 人類或持有者結束它，並以 comment 說明原因。                   |
-| `merged`                 | `closed`     | 看板上的人類關閉它，單張或連同所有 merged card 一起。         |
+| 從                         | 到           | 時機                                                          |
+| -------------------------- | ------------ | ------------------------------------------------------------- |
+| `initial`                  | `queued`     | 人類或 agent 將這張 card，或它上層的 epic 或 story 排入佇列。 |
+| `queued`                   | `initial`    | 沒有人持有時，人類或 agent 將它移出佇列。                     |
+| `queued`                   | `planning`   | 持有者開始規劃做法，或開始規劃空目標。                        |
+| `planning`                 | `processing` | task 或 bug 的持有者已決定做法。                              |
+| `processing`               | `verifying`  | 持有者已完成建置。                                            |
+| `verifying`                | `processing` | 驗證失敗，持有者回頭修正成果。                                |
+| `verifying`，已通過        | `merged`     | Merge 檢查找到帶有 card 鍵值的 commit。                       |
+| `queued`                   | `blocked`    | 儲存庫要求必須有 acceptance criteria，但這張 card 沒有。      |
+| `queued` 到 `verifying`    | `blocked`    | 持有者無法獨力繼續，依循儲存庫規則。                          |
+| `verifying`                | `blocked`    | 驗證失敗的次數達到儲存庫允許的上限。                          |
+| `verifying`                | `blocked`    | card 已通過驗證，但最後一次 merge 檢查仍找不到 commit。       |
+| `initial` 到 `verifying`   | `blocked`    | 它疊著的 card 沒有 merge 就被關閉。                           |
+| `planning`，空目標         | `blocked`    | 持有者提出目標的 task 提案，或修訂提案。                      |
+| `blocked`                  | 任何狀態     | 人類解決問題、移動 card 並留下 comment；不能移到 `merged`。   |
+| `blocked`，空目標          | `queued`     | 人類將它解除 block，這會記下一筆由該人類發出的 `queue` 事件。 |
+| `blocked`，空目標          | `initial`    | 人類將它解除 block，之後再排入佇列。                          |
+| 非 `closed` 的空目標       | `initial`    | 有 card 建立在它底下；此後它的狀態由它的 card 推導。          |
+| 非 `closed` 的 epic、story | `initial`    | 它最後一張 card 被移走，成為空目標。                          |
+| `merged` 以外的任何狀態    | `closed`     | 人類或持有者結束它，並以 comment 說明原因。                   |
+| `merged`                   | `closed`     | 看板上的人類關閉它，單張或連同所有 merged card 一起。         |
 
 缺少必要 acceptance criteria 的 card，會由第一個認領它的 agent 在任何工作開始之前設為 blocked。
 
@@ -141,23 +147,49 @@ Agent **認領**一張 card 來持有它。認領不會改變 card 的狀態：c
 | 狀態                                            | 認領                                         |
 | ----------------------------------------------- | -------------------------------------------- |
 | `queued`、`planning`、`processing`、`verifying` | 沒有人持有時，任何 agent 都能認領這張 card。 |
+| `queued`、`planning`，空目標                    | 沒有人持有時，任何 agent 都能認領它來規劃。  |
 | `queued`，相依尚未滿足                          | 相依通過驗證之前，agent 不會認領它。         |
 | `initial`                                       | agent 不會認領它：請先將它排入佇列。         |
 | `blocked`、`merged`、`closed`                   | card 不帶有認領。                            |
 
-Task 與 bug 被認領來處理。Epic 或 story 只有在 `verifying` 時才能被認領，用來驗收它的目標，也就是它自己的驗收條件；
-除此之外，除非人類關閉了它，它的狀態會在每次讀取時由子 card 推導而來（見 [Card](cards.zh-TW.md#目標驗收)）。
-agent 讓它通過（`merged`），或將它 block 並列出缺口與建議的 task；不會用其他方式移動它。
+Task 與 bug 被認領來處理。底下有 card 的 epic 或 story 只有在 `verifying` 時才能被認領，用來驗收它的目標，
+也就是它自己的驗收條件；除此之外，除非人類關閉了它，它的狀態會在每次讀取時由子 card 推導而來
+（見 [Card](cards.zh-TW.md#目標驗收)）。agent 讓它通過（`merged`），或將它 block 並列出缺口與建議的 task；
+不會用其他方式移動它。空目標沒有子 card 可供推導狀態，因此保留它被設定的狀態，並在 `queued` 或 `planning`
+時被認領來規劃，如下所述。
+
+### 規劃空目標
+
+空目標只會被規劃與建立 task，從不被建置：它的狀態只會是 `initial`、`queued`、`planning`、`blocked` 或 `closed`。
+認領它的 agent 將它從 `queued` 移到 `planning`，並閱讀它的完整活動紀錄。要提案還是要建立 task，
+由活動紀錄決定，而不是由 agent 判斷：
+
+- **上次 block 之後沒有人類排入佇列。** 第一輪，或目標從未被 block 時，agent 提出它會建立的 task，
+  並將目標 block，提案寫在 block 的 comment 中。它在建立任何 card 之前一定先以提案 block。
+- **人類在最近一次 block 之後排入佇列。** 目標最近一次的 `block` 事件之後，跟著一筆由人類發出的 `queue` 事件。
+  agent 先以 comment 寫下摘要，再以一次 `card_file_tree` 呼叫、以目標為 `parent`，建立 comment 中討論定案的 task。
+  若 comment 仍留有未解決的問題，它改為以修訂後的提案再次 block。
+
+兩輪之間，人類在 comment 中討論提案，並再次將目標排入佇列：將它解除 block 到 `queued`，這會記下一筆由該人類發出的
+`queue` 事件；或將它解除 block 到 `initial`，之後再排入佇列。空目標離開 `blocked` 時只能到 `queued` 或 `initial`。
+
+在空目標底下建立 card 會結束它的認領：它儲存的狀態回到 `initial`，此後它的狀態就像其他 epic 或 story 一樣，
+由它的 card 推導。因此持有者最後才建立 task，之後不再動這個目標。任何其他人（人類或另一個 agent）在它底下建立
+card，也同樣結束它的規劃。
+
+反過來說，最後一張 card 被移到其他上層的 epic 或 story 會成為空目標：除非它是 `closed`，否則它的狀態重設為
+`initial`，要再次排入佇列才會被規劃。
 
 一張 card 只有一個持有者。只有持有者能將 card 移到另一個狀態，並在上面留下工作 comment，
-因此將 card 從 `queued` 移到 `planning` 的，是開始規劃做法的持有者。有四種移動不需要持有者：
+因此將 card 從 `queued` 移到 `planning` 的，是開始規劃做法的持有者。有五種移動不需要持有者：
 
-| 移動                                                                    | 由誰進行     |
-| ----------------------------------------------------------------------- | ------------ |
-| 將沒有人持有的 card 排入或移出佇列                                      | 人類或 agent |
-| 隨時關閉 card                                                           | 人類         |
-| 將 card 移出 `blocked`                                                  | 人類         |
-| 將 card 標記為 `merged`，或在已通過的 card 始終沒有落地時設為 `blocked` | merge 檢查   |
+| 移動                                                                    | 由誰進行         |
+| ----------------------------------------------------------------------- | ---------------- |
+| 將沒有人持有的 card 排入或移出佇列                                      | 人類或 agent     |
+| 隨時關閉 card                                                           | 人類             |
+| 將 card 移出 `blocked`                                                  | 人類             |
+| 在空目標底下建立 card，使它回到 `initial` 並清除認領                    | 人類或任何 agent |
+| 將 card 標記為 `merged`，或在已通過的 card 始終沒有落地時設為 `blocked` | merge 檢查       |
 
 將 card 移到 `blocked`，以及到達 `merged` 或 `closed`，都會清除認領。
 
@@ -263,9 +295,10 @@ rebase 需要的 base branch 舊 tip 仍留在疊著的 card 的 `stacked on <ke
 ## Blocked 一定需要人類
 
 `blocked` 是 agent 唯一能進入、卻永遠無法自行離開的狀態。只有人類能讓 card 離開它：
-人類將 card 移到 `merged` 以外的任何狀態，並留下 comment。Blocked 的 epic 或 story 是目標驗收沒有通過：
+人類將 card 移到 `merged` 以外的任何狀態，並留下 comment。底下有 card 的 blocked epic 或 story 是目標驗收沒有通過：
 人類將它移回 `verifying` 重新驗收、移到 `merged` 直接接受、在它底下建立補缺口的 task（它會重新進行，
-這些 task 結束後再次成為 `verifying`），或關閉它。
+這些 task 結束後再次成為 `verifying`），或關閉它。Blocked 的空目標在等待它的 task 提案被討論：人類將它移到
+`queued` 或 `initial`（見[規劃空目標](#規劃空目標)），或關閉它。
 
 持有 card 的 agent 可以從 `queued`、`planning`、`processing` 或 `verifying` 將它移到 `blocked`；
 已通過的 card 始終沒有落地時，merge 檢查也會將它移到 `blocked`。兩種情況都會清除認領。

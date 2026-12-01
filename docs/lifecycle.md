@@ -42,9 +42,11 @@ new card lands in `initial`, so you decide what agents take on, and when.
 | An agent   | `card_queue` or `card_unqueue` over [MCP](mcp.md#queueing-cards).                              |
 | Any client | `POST /api/v1/cards/:key/queue` or `POST /api/v1/cards/:key/unqueue`, with an optional `text`. |
 
-Queue moves a task or bug from `initial` to `queued`; unqueue moves it back. Only a card nobody holds moves. Queue an
-epic or story and every `initial` task and bug beneath it, at any depth, is queued in board order; unqueue it and
-every unpicked `queued` task and bug beneath it goes back to `initial`. Once the holder takes a card to `planning`,
+Queue moves a task or bug from `initial` to `queued`; unqueue moves it back. An epic or story with no cards beneath
+it, closed ones included, is an **empty goal**: it queues and unqueues the same way, to be planned into tasks (see
+[Planning an empty goal](#planning-an-empty-goal)). Only a card nobody holds moves. Queue an epic or story that has
+cards beneath it and every `initial` task, bug and empty story beneath it, at any depth, is queued in board order;
+unqueue it and every unpicked `queued` one of them goes back to `initial`. Once the holder takes a card to `planning`,
 it can no longer be unqueued: close it instead.
 
 Queueing an epic or story also orders the cards it queues by their `depends_on`, so the queue follows the order the
@@ -88,23 +90,28 @@ got there, its `merge` event included, so a `closed` card no longer always means
 
 ## Transitions
 
-| From                          | To           | When                                                               |
-| ----------------------------- | ------------ | ------------------------------------------------------------------ |
-| `initial`                     | `queued`     | A human or an agent queues the card, or an epic or story above it. |
-| `queued`                      | `initial`    | A human or an agent unqueues it, while nobody holds it.            |
-| `queued`                      | `planning`   | The holder starts shaping the approach.                            |
-| `planning`                    | `processing` | The holder has settled on an approach.                             |
-| `processing`                  | `verifying`  | The holder has built the work.                                     |
-| `verifying`                   | `processing` | Verification fails, and the holder goes back to fix the work.      |
-| `verifying`, passed           | `merged`     | The merge check finds a commit carrying the card's key.            |
-| `queued`                      | `blocked`    | The repository requires acceptance criteria and the card has none. |
-| `queued` through `verifying`  | `blocked`    | The holder cannot go on alone, following the repo rules.           |
-| `verifying`                   | `blocked`    | Verification fails as many times as the repository allows.         |
-| `verifying`                   | `blocked`    | The card passed, but the last merge check still finds no commit.   |
-| `initial` through `verifying` | `blocked`    | The card it is stacked on is closed without merging.               |
-| `blocked`                     | any status   | A human resolves it, comments and moves it; never to `merged`.     |
-| any status except `merged`    | `closed`     | A human, or the holder, ends it with a comment saying why.         |
-| `merged`                      | `closed`     | A human on the board closes it, alone or with every merged card.   |
+| From                           | To           | When                                                               |
+| ------------------------------ | ------------ | ------------------------------------------------------------------ |
+| `initial`                      | `queued`     | A human or an agent queues the card, or an epic or story above it. |
+| `queued`                       | `initial`    | A human or an agent unqueues it, while nobody holds it.            |
+| `queued`                       | `planning`   | The holder starts shaping the approach, or planning an empty goal. |
+| `planning`                     | `processing` | The holder of a task or bug has settled on an approach.            |
+| `processing`                   | `verifying`  | The holder has built the work.                                     |
+| `verifying`                    | `processing` | Verification fails, and the holder goes back to fix the work.      |
+| `verifying`, passed            | `merged`     | The merge check finds a commit carrying the card's key.            |
+| `queued`                       | `blocked`    | The repository requires acceptance criteria and the card has none. |
+| `queued` through `verifying`   | `blocked`    | The holder cannot go on alone, following the repo rules.           |
+| `verifying`                    | `blocked`    | Verification fails as many times as the repository allows.         |
+| `verifying`                    | `blocked`    | The card passed, but the last merge check still finds no commit.   |
+| `initial` through `verifying`  | `blocked`    | The card it is stacked on is closed without merging.               |
+| `planning`, an empty goal      | `blocked`    | The holder proposes the goal's tasks, or revises its proposal.     |
+| `blocked`                      | any status   | A human resolves it, comments and moves it; never to `merged`.     |
+| `blocked`, an empty goal       | `queued`     | A human unblocks it, which logs a `queue` event by the human.      |
+| `blocked`, an empty goal       | `initial`    | A human unblocks it, to queue it later.                            |
+| an empty goal, not `closed`    | `initial`    | A card is filed beneath it; its status then follows its cards.     |
+| an epic or story, not `closed` | `initial`    | Its last card is moved away, and it becomes an empty goal.         |
+| any status except `merged`     | `closed`     | A human, or the holder, ends it with a comment saying why.         |
+| `merged`                       | `closed`     | A human on the board closes it, alone or with every merged card.   |
 
 A card that lacks required acceptance criteria is blocked by the first agent to pick it, before any work starts.
 
@@ -140,28 +147,57 @@ Every transition is written to the card's activity log, with who made it and why
 An agent **picks** a card to hold it. Picking does not change the card's status: the card stays where it is and
 shows a label, "picked at `<time>` by `<agent>`". The agent named on the label is the card's **holder**.
 
-| Status                                          | Pick                                              |
-| ----------------------------------------------- | ------------------------------------------------- |
-| `queued`, `planning`, `processing`, `verifying` | Any agent can pick the card when nobody holds it. |
-| `queued`, waiting on a dependency               | No agent picks it until its dependencies pass.    |
-| `initial`                                       | No agent picks it: queue it first.                |
-| `blocked`, `merged`, `closed`                   | The card carries no pick.                         |
+| Status                                          | Pick                                                    |
+| ----------------------------------------------- | ------------------------------------------------------- |
+| `queued`, `planning`, `processing`, `verifying` | Any agent can pick the card when nobody holds it.       |
+| `queued`, `planning`, an empty goal             | Any agent can pick it when nobody holds it, to plan it. |
+| `queued`, waiting on a dependency               | No agent picks it until its dependencies pass.          |
+| `initial`                                       | No agent picks it: queue it first.                      |
+| `blocked`, `merged`, `closed`                   | The card carries no pick.                               |
 
-Tasks and bugs are picked to be worked. An epic or story is picked only while it is `verifying`, to verify its
-goal, its own acceptance criteria: its status is otherwise worked out from its children each time it is read,
-unless a human closed it (see [Cards](cards.md#goal-verification)). The agent passes it (`merged`) or blocks it with
-the gaps and the tasks it proposes; it never moves it any other way.
+Tasks and bugs are picked to be worked. An epic or story with cards beneath it is picked only while it is
+`verifying`, to verify its goal, its own acceptance criteria: its status is otherwise worked out from its children
+each time it is read, unless a human closed it (see [Cards](cards.md#goal-verification)). The agent passes it
+(`merged`) or blocks it with the gaps and the tasks it proposes; it never moves it any other way. An empty goal has
+no children to work its status out from, so it keeps the status it was given, and is picked in `queued` or
+`planning` to be planned, as below.
+
+### Planning an empty goal
+
+An empty goal is planned and filed, never built: its status is only ever `initial`, `queued`, `planning`, `blocked`
+or `closed`. The agent that picks it moves it from `queued` to `planning` and reads its whole activity. Whether to
+propose or to file is read from that activity, not judged:
+
+- **No human queue since the last block.** On the first pass, or when the goal was never blocked, the agent proposes
+  the tasks it would file and blocks the goal with that proposal in the block comment. It always blocks with a
+  proposal before it files anything.
+- **A human queued it after its latest block.** The goal's latest `block` event is followed by a `queue` event made
+  by a human. The agent files the tasks the discussion in the comments settled, with one `card_file_tree` call that
+  has the goal as its `parent`, after it comments its summary. When the comments still leave a question open, it
+  blocks again with a revised proposal instead.
+
+Between the passes, a human discusses the proposal in comments and queues the goal again: either unblock it to
+`queued`, which logs a `queue` event by that human, or unblock it to `initial` and queue it later. An empty goal
+leaves `blocked` only for `queued` or `initial`.
+
+Filing a card beneath an empty goal ends its pick: its stored status goes back to `initial` and, from then on, its
+status follows its cards like any other epic or story. The holder therefore files last and does not touch the goal
+again. A card filed beneath it by anyone else, a human or another agent, ends its planning the same way.
+
+The other way round, an epic or story whose last card is moved to another parent becomes an empty goal: its status
+resets to `initial`, unless it is `closed`, and it is queued again to be planned.
 
 One card has one holder. Only the holder moves the card to another status and leaves work comments on it, so the
-holder is the one who takes a card from `queued` to `planning` when it starts shaping the approach. Four moves
+holder is the one who takes a card from `queued` to `planning` when it starts shaping the approach. Five moves
 need no holder:
 
-| Move                                                              | Made by          |
-| ----------------------------------------------------------------- | ---------------- |
-| Queue or unqueue a card nobody holds                              | A human or agent |
-| Close a card, at any time                                         | A human          |
-| Move a card out of `blocked`                                      | A human          |
-| Mark a card `merged`, or `blocked` when a passed card never lands | The merge check  |
+| Move                                                                               | Made by              |
+| ---------------------------------------------------------------------------------- | -------------------- |
+| Queue or unqueue a card nobody holds                                               | A human or agent     |
+| Close a card, at any time                                                          | A human              |
+| Move a card out of `blocked`                                                       | A human              |
+| File a card beneath an empty goal, which resets it to `initial` and drops its pick | A human or any agent |
+| Mark a card `merged`, or `blocked` when a passed card never lands                  | The merge check      |
 
 Moving a card to `blocked`, and reaching `merged` or `closed`, clears the pick.
 
@@ -282,9 +318,11 @@ comment: `stackedOn` names the base card, not a commit.
 ## Blocked always needs a human
 
 `blocked` is the one status an agent can enter but never leave. Only a human takes a card out of it: the human
-moves the card to any status except `merged` and leaves a comment. A blocked epic or story failed its goal
-verification: the human moves it to `verifying` for another check or to `merged` to accept it, files the tasks that
-close its gaps beneath it (it reopens, and is `verifying` again once they have ended), or closes it.
+moves the card to any status except `merged` and leaves a comment. A blocked epic or story with cards beneath it
+failed its goal verification: the human moves it to `verifying` for another check or to `merged` to accept it, files
+the tasks that close its gaps beneath it (it reopens, and is `verifying` again once they have ended), or closes it. A
+blocked empty goal waits on its task proposal: the human moves it to `queued` or `initial` (see
+[Planning an empty goal](#planning-an-empty-goal)), or closes it.
 
 An agent holding a card may move it to `blocked` from `queued`, `planning`, `processing` or `verifying`, and the
 merge check moves a passed card there when it never lands. The pick is cleared either way. A card becomes blocked
