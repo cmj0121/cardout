@@ -115,7 +115,9 @@ them yourself and add their entries to the map by hand, in the format above.
 
 An agent can pick any card in `queued`, `planning`, `processing` or `verifying` that nobody holds, including a
 card another agent left partway through. It never picks a card in `initial`: a card is worked only once a human on
-the board, or an agent asked to, has queued it (see [Lifecycle](lifecycle.md#queueing-a-card)).
+the board, or an agent asked to, has queued it (see [Lifecycle](lifecycle.md#queueing-a-card)). An epic or story with no
+cards beneath it, an empty goal, is queued like a task too, and picked in `queued` or `planning` to be planned (see
+[Planning an empty goal](#planning-an-empty-goal)).
 
 `blocked` is the only status that needs a human: an agent can enter it but never leave it. Several agents may work
 at once, each on its own card (see [Parallel sub-agents](#parallel-sub-agents)); the pick keeps every card to one
@@ -253,6 +255,25 @@ story's own acceptance criteria against the merged work, the code and the docs, 
 (`merged`), or blocks it listing each unmet criterion, its gap and the tasks it proposes as JSON for
 `card_file_tree`. Nothing is filed for you: you decide which proposals to file. A story is verified before its
 epic. A skill installed before goal verification never asks for `goals`, so it keeps working tasks and bugs only.
+
+### Planning an empty goal
+
+An empty goal, an epic or story with no cards beneath it, is planned into tasks, never built (see
+[Cards](cards.md#planning-an-empty-goal)). `auto` asks `card_wait` for the empty goals in `queued` or `planning` with
+`plan` `true`, under the same `queued_by` rule as its tasks and bugs, and the coordinator starts a `plan-goal`
+sub-agent for each. That sub-agent only plans, never writes code or opens a pull request: it picks the goal, moves it
+to `planning` and reads its whole activity, which tells it which pass it is on (see
+[Lifecycle](lifecycle.md#planning-an-empty-goal)):
+
+| The goal's activity                     | The `plan-goal` sub-agent                                         |
+| --------------------------------------- | ----------------------------------------------------------------- |
+| No human `queue` after its latest block | Proposes the tasks as `card_file_tree` JSON and blocks with them. |
+| A human `queue` after its latest block  | Comments its summary, then files the settled tasks with one call. |
+| The same, with a question still open    | Blocks again with a revised proposal.                             |
+
+So the first pass always blocks, and you discuss the proposal in comments before you queue the goal again. Filing
+ends the pick: the goal goes back to `initial` and follows its cards from then on, so the sub-agent files last and
+does not touch the goal again. A skill installed before this never asks for `plan`, so it never picks an empty goal.
 
 ### Several repositories
 

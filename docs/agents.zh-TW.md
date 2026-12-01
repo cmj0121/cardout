@@ -109,7 +109,8 @@ clone 的 `origin`（git config 中寫的值）必須是該儲存庫的 URL。�
 
 Agent 可以認領任何處於 `queued`、`planning`、`processing` 或 `verifying` 且沒有人持有的 card，
 包括另一個 agent 做到一半留下的 card。它從不認領 `initial` 的 card：card 要由看板上的人類，或受託的 agent 排入佇列之後
-才會被處理（見[生命週期](lifecycle.zh-TW.md#將-card-排入佇列)）。
+才會被處理（見[生命週期](lifecycle.zh-TW.md#將-card-排入佇列)）。底下沒有任何 card 的 epic 或 story，即空目標，
+也像 task 一樣被排入佇列，並在 `queued` 或 `planning` 時被認領以進行規劃（見[規劃空目標](#規劃空目標)）。
 
 `blocked` 是唯一需要人類的狀態：agent 能進入，卻無法自行離開。
 多個 agent 可以同時工作，各自處理自己的 card（見[平行 sub-agent](#平行-sub-agent)）；認領讓每張 card 只有一個持有者。
@@ -210,15 +211,6 @@ Agent 也可以將自己持有的 card 移到 `closed` 來結束它，並以 com
 確認一次；`any` 不改變這一步。這次執行一開始會印出生效中的規則：`agents.auto_merge`（預設 false）、`agents.parallel`
 與 `agents.auto_queued_by`（預設 `human`）。
 
-### 目標驗收
-
-當 epic 或 story 底下的 card 全部結束、且至少一張 merged，它就成為 `verifying`（見 [Card](cards.zh-TW.md#目標驗收)），
-coordinator 會為它啟動一個 `verify-goal` sub-agent：`auto` 以 `goals` `true` 向 `card_wait` 取得這些 card，
-指定 epic 或 story 為目標時，它底下的 card 做完後也會驗收它。這個 sub-agent 只驗收，不寫程式、也不開 pull request：
-它對照已 merge 的工作、程式碼與文件逐條檢查 epic 或 story 自己的驗收條件，全部符合就附上證據讓它通過（`merged`），
-否則將它 block，逐條列出未達成的條件、缺口，以及以 `card_file_tree` 可用的 JSON 提出的 task。不會自動幫你建卡：
-要建哪些提案由你決定。Story 先驗收，epic 後驗收。目標驗收推出前安裝的 skill 不會帶 `goals`，所以仍只處理 task 與 bug。
-
 只要還有工作，這次執行就會持續下去。每收到 sub-agent 的訊息、每釋出一個名額，以及 sub-agent 仍在執行但名額未滿時，
 它都會再次詢問伺服器（`card_wait`），接手開始之後才排入佇列的 card，不必等名額釋出。每次補位都會開始所有可以開始的
 card，直到名額全滿或沒有 card 可以開始。
@@ -232,6 +224,33 @@ agent 隨即回報，你再次啟動 `auto` 即可繼續。
 [MCP](mcp.zh-TW.md#run-報告)）；呼叫失敗時，它會說明，並照樣在 terminal 印出完整報告。
 
 Agent 依照人類排定的順序處理 card，因此在看板上調整順序，就會改變 agent 下一步要做什麼。
+
+### 目標驗收
+
+當 epic 或 story 底下的 card 全部結束、且至少一張 merged，它就成為 `verifying`（見 [Card](cards.zh-TW.md#目標驗收)），
+coordinator 會為它啟動一個 `verify-goal` sub-agent：`auto` 以 `goals` `true` 向 `card_wait` 取得這些 card，
+指定 epic 或 story 為目標時，它底下的 card 做完後也會驗收它。這個 sub-agent 只驗收，不寫程式、也不開 pull request：
+它對照已 merge 的工作、程式碼與文件逐條檢查 epic 或 story 自己的驗收條件，全部符合就附上證據讓它通過（`merged`），
+否則將它 block，逐條列出未達成的條件、缺口，以及以 `card_file_tree` 可用的 JSON 提出的 task。不會自動幫你建卡：
+要建哪些提案由你決定。Story 先驗收，epic 後驗收。目標驗收推出前安裝的 skill 不會帶 `goals`，所以仍只處理 task 與 bug。
+
+### 規劃空目標
+
+空目標，即底下沒有任何 card 的 epic 或 story，只會被規劃成 task，從不被建置（見 [Card](cards.zh-TW.md#規劃空目標)）。
+`auto` 以 `plan` `true` 向 `card_wait` 取得處於 `queued` 或 `planning` 的空目標，`queued_by` 規則與它的 task、bug
+相同，coordinator 會為每一個啟動一個 `plan-goal` sub-agent。這個 sub-agent 只規劃，不寫程式、也不開 pull request：
+它認領目標、將它移到 `planning`，並閱讀它的完整活動紀錄，由此得知這是第幾輪
+（見[生命週期](lifecycle.zh-TW.md#規劃空目標)）：
+
+| 目標的活動紀錄                        | `plan-goal` sub-agent                                           |
+| ------------------------------------- | --------------------------------------------------------------- |
+| 最近一次 block 之後沒有人類的 `queue` | 以 `card_file_tree` 的 JSON 提出 task，並附上它們將目標 block。 |
+| 最近一次 block 之後有人類的 `queue`   | 先以 comment 寫下摘要，再以一次呼叫建立討論定案的 task。        |
+| 同上，但仍留有未解決的問題            | 以修訂後的提案再次 block。                                      |
+
+因此第一輪一定會 block，你在 comment 中討論提案之後，再將目標排入佇列。建立 task 會結束認領：目標回到 `initial`，
+此後跟隨它的 card，因此 sub-agent 最後才建立 task，之後不再動這個目標。在這之前安裝的 skill 不會帶 `plan`，
+所以從不認領空目標。
 
 ### 多個儲存庫
 
