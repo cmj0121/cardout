@@ -623,8 +623,8 @@ func TestCloseMerged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Story 2 derives merged from 3, 4 (merged) and 5 (closed).
-	if !slices.Equal(keys(closed), []string{ka(2), ka(3), ka(4), ka(8)}) {
+	// Story 2 of 3, 4 (merged) and 5 (closed) is verifying its goal, not merged.
+	if !slices.Equal(keys(closed), []string{ka(3), ka(4), ka(8)}) {
 		t.Fatalf("closed = %v", keys(closed))
 	}
 	for _, k := range keys(closed) {
@@ -1922,12 +1922,26 @@ func TestDerivedStatus(t *testing.T) {
 	setStatus(t, s, ka(4), "merged")
 	setStatus(t, s, ka(7), "merged")
 	setStatus(t, s, ka(8), "closed")
-	if st, _ := status(ka(1)); st != "merged" {
-		t.Fatalf("epic of done children = %s", st)
+	for _, k := range []string{ka(2), ka(6)} {
+		if st, _ := status(k); st != "verifying" {
+			t.Fatalf("story %s of done children = %s, want verifying", k, st)
+		}
+	}
+	if st, _ := status(ka(1)); st != "queued" {
+		t.Fatalf("epic of verifying stories = %s, want queued", st)
+	}
+	setStatus(t, s, ka(2), "merged")
+	setStatus(t, s, ka(6), "merged")
+	if st, _ := status(ka(1)); st != "verifying" {
+		t.Fatalf("epic of merged stories = %s, want verifying", st)
+	}
+	setStatus(t, s, ka(1), "processing")
+	if st, _ := status(ka(1)); st != "verifying" {
+		t.Fatalf("stored non-outcome status leaked: %s", st)
 	}
 	setStatus(t, s, ka(1), "blocked")
-	if st, _ := status(ka(1)); st != "merged" {
-		t.Fatalf("stored non-closed status leaked: %s", st)
+	if st, _ := status(ka(1)); st != "blocked" {
+		t.Fatalf("epic blocked by its goal verification = %s", st)
 	}
 
 	setStatus(t, s, ka(6), "closed")

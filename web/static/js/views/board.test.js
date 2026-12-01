@@ -647,7 +647,7 @@ test("dropAction: Closed opens close for any card that may close", () => {
   assert.equal(dropAction(undefined, "closed"), null);
 });
 
-test("dropAction: a blocked card unblocks onto Initial or Queued, unless derived", () => {
+test("dropAction: a blocked card unblocks onto Initial or Queued, an epic or story not", () => {
   assert.equal(dropAction(tile("bug", "blocked"), "initial"), "unblock");
   assert.equal(dropAction(tile("task", "blocked"), "queued"), "unblock");
   assert.deepEqual(

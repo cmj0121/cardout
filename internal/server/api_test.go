@@ -571,8 +571,8 @@ func TestCloseMergedAPI(t *testing.T) {
 	e.setStatus(t, ka(3), "merged")
 	e.setStatus(t, "CO-"+repoB+"-1", "merged")
 	got := ok[[]store.Card](t, e, "POST", path, `{}`, 200)
-	// Bug 3 was filed at the top; epic 1 derives merged from task 2.
-	if keys(got) != ka(3)+","+ka(1)+","+ka(2) {
+	// Bug 3 was filed at the top; epic 1 of task 2 waits for its goal verification.
+	if keys(got) != ka(3)+","+ka(2) {
 		t.Fatalf("closed = %s", keys(got))
 	}
 	for _, c := range got {

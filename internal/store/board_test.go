@@ -240,7 +240,7 @@ func TestBoardRejectsBadFiles(t *testing.T) {
 		t.Fatalf("format = %v", err)
 	}
 	bad.Format = BoardFormat
-	bad.Version = 2
+	bad.Version = BoardVersion + 1
 	if _, err := s.ImportBoard(context.Background(), bad, OnConflictRefuse); CodeOf(err) != Invalid {
 		t.Fatalf("version = %v", err)
 	}
