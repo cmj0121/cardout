@@ -212,6 +212,27 @@ agent 隨即回報，你再次啟動 `auto` 即可繼續。
 
 Agent 依照人類排定的順序處理 card，因此在看板上調整順序，就會改變 agent 下一步要做什麼。
 
+### 多個儲存庫
+
+一次執行可以處理多個儲存庫的 card。它處理你指名的儲存庫；`auto`、依類型、依主題或處理 backlog 而沒有指名時，則是
+token 能存取的全部儲存庫。單張 card、story 或 epic 仍在它自己的儲存庫。只有一個儲存庫時，執行方式與以前完全相同。
+
+| 項目         | 有多個儲存庫時                                                                    |
+| ------------ | --------------------------------------------------------------------------------- |
+| Card         | `card_list` 與 `card_wait` 使用 `repos`；回傳的每張 card 都標明它的 `repo`。      |
+| 規則         | 每個儲存庫的 `.cardout.yaml` 套用在自己的 card：verify、trailer、語言、skills。   |
+| Clone        | 目前的儲存庫使用這個 clone；其他儲存庫從[本機 clone](#本機-clone) 找。            |
+| 平行         | 目前儲存庫的 `agents.parallel` 以所有儲存庫的 sub-agent 合計計算。                |
+| 各儲存庫上限 | 每個儲存庫自己的 `agents.parallel` 仍限制它自己的 sub-agent。                     |
+| 順序         | Group、stack、restack 與依相依決定的 base 都不跨儲存庫。                          |
+| 報告         | terminal 上印一份報告；看板上，這次執行中有 card 的儲存庫，每個儲存庫各一份報告。 |
+
+`~/.config/cardout/repos.yaml` 中沒有該儲存庫的 card 不會開始，並回報 `no local clone`，提示執行
+`cardout clone <hash>`。在對照到的 clone 建立 worktree 之前，coordinator 會以 `git config --get remote.origin.url`
+讀取 clone 的 `origin`，並和 `cardout clone` 一樣，以伺服器儲存的形式與儲存庫的 URL 比較。`origin` 不同、沒有
+`origin`，或儲存庫沒有 URL 時，回報 `clone mismatch` 且不開始該 card，因此一個儲存庫的 `verify` 指令絕不會在另一個
+儲存庫的 clone 中執行。只有每個儲存庫都設定 `agents.auto_queued_by: any` 時，`auto` 才接手 agent 排入佇列的 card。
+
 ## 每張 card 一個 sub-agent
 
 Skill 從不在自己擁擠的 context 中處理 card。它會把每張 card 交給一個全新、context 乾淨的 **sub-agent**：

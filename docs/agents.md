@@ -229,6 +229,30 @@ that call fails, it says so and still prints the whole report in the terminal.
 
 The agent follows the order humans gave the cards, so changing the order on the board changes what it does next.
 
+### Several repositories
+
+One run can work cards of several repositories. It takes the repositories you name; for `auto`, a type, a topic or
+the backlog with none named, every repository the token can access. A single card, a story or an epic stays in its
+own repository. With one repository the run works exactly as before.
+
+| What         | With several repositories                                                                      |
+| ------------ | ---------------------------------------------------------------------------------------------- |
+| Cards        | `card_list` and `card_wait` take `repos`; each card returned names its `repo`.                 |
+| Rules        | Each repository's `.cardout.yaml` applies to its own cards: verify, trailer, language, skills. |
+| Clones       | The current repository uses this clone; any other comes from [local clones](#local-clones).    |
+| Parallel     | The current repository's `agents.parallel` counts the sub-agents of every repository together. |
+| Per-repo cap | Each repository's own `agents.parallel` still limits its own sub-agents.                       |
+| Order        | Groups, stacks, restacks and dependency bases never cross repositories.                        |
+| Report       | One report on the terminal; on the board, one report per repository that had cards in the run. |
+
+A card whose repository has no entry in `~/.config/cardout/repos.yaml` is not started and is reported
+`no local clone`, with the hint to run `cardout clone <hash>`. Before it makes a worktree in a mapped clone, the
+coordinator reads the clone's `origin` with `git config --get remote.origin.url` and compares it with the
+repository's URL in the form the server stores, as `cardout clone` does. A different `origin`, none, or a repository
+with no URL is reported `clone mismatch` and the card is not started, so one repository's `verify` commands never
+run in another repository's clone. `auto` takes cards an agent queued only when every repository sets
+`agents.auto_queued_by: any`.
+
 ## One sub-agent per card
 
 The skill never works a card in its own crowded context. It hands each card to a fresh **sub-agent** with a clean
