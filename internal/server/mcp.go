@@ -210,6 +210,12 @@ type skillVersionOut struct {
 	Version string `json:"version" jsonschema:"version of the skill this server serves at /skill/; compare it with the installed skill's VERSION file"`
 }
 
+type skillInstallOut struct {
+	Version string   `json:"version" jsonschema:"version of the skill the command installs; the same as skill_version"`
+	Files   []string `json:"files" jsonschema:"every file the command writes, relative to the skill's directory, VERSION last"`
+	Command string   `json:"command" jsonschema:"one sh script; run it from the skill's directory (cd <dir> && <command>) to write every skill file and VERSION; it carries no credential"`
+}
+
 type runReportIn struct {
 	Agent  string          `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the reporter"`
 	Repo   string          `json:"repo" jsonschema:"repository hash"`
@@ -474,6 +480,10 @@ func (m *mcpTools) register(s *mcp.Server) {
 	addTool(s, m, "skill_version", "Read the version of the CardOut skill this server serves; an installed skill whose VERSION differs is out of date.",
 		func(context.Context, struct{}) (skillVersionOut, error) {
 			return skillVersionOut{Version: skill.Version()}, nil
+		})
+	addTool(s, m, "skill_install", "Read the command that installs or updates the CardOut skill this server serves: one sh script, run from the skill's directory, that writes every skill file and VERSION; it needs no token.",
+		func(context.Context, struct{}) (skillInstallOut, error) {
+			return skillInstallOut{Version: skill.Version(), Files: skill.InstallFiles(), Command: skill.InstallCommand()}, nil
 		})
 
 	addTool(s, m, "card_list", "List a repository's cards in rank order; filter by status, type, parent or text.",

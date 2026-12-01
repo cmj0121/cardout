@@ -28,8 +28,9 @@ Claude Code asks the user before anything writes under `.claude/`, and refuses i
 until they approve. Run the single command above, as it is, so the user approves once; do not save the files one by
 one. If it is refused, show the user the command and ask them to run it (in Claude Code: `! <command>`).
 
-Run the same command again to update the skill: the `cardout` skill compares its `VERSION` with the server's at
-the start of every run and offers this command when they differ.
+Run the same command again to update the skill. The `cardout` skill compares its `VERSION` with the server's at
+the start of every run and, when they differ and the user agrees, updates itself through the `skill_install` MCP
+tool, which needs no token.
 
 ## 2. Connect the MCP server
 
