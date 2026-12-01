@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -509,10 +510,10 @@ func (s *SQL) seal(hash, token string) (sealedToken, error) {
 	return sealedToken{c, salt, nonce}, err
 }
 
-// claimURL fails with Conflict when another repo already has the canonical URL.
-func (s *SQL) claimURL(ctx context.Context, q querier, canonical string) error {
+// claimURL fails with Conflict when another repo in workspace already has the canonical URL.
+func (s *SQL) claimURL(ctx context.Context, q querier, workspace int64, canonical string) error {
 	var other string
-	err := q.QueryRowContext(ctx, s.q("SELECT hash FROM repos WHERE url = ?"), canonical).Scan(&other)
+	err := q.QueryRowContext(ctx, s.q("SELECT hash FROM repos WHERE workspace_id = ? AND url = ?"), workspace, canonical).Scan(&other)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -546,9 +547,10 @@ func (s *SQL) CreateRepo(ctx context.Context, in NewRepo) (Repo, error) {
 	if in.TokenLogin != nil && !u.GitHub {
 		return Repo{}, fail(Invalid, "a GitHub account is only linked to github.com repositories")
 	}
+	workspace := cmp.Or(in.Workspace, DefaultWorkspace)
 	var repo Repo
 	err = s.write(ctx, reposLock, func(tx *sql.Tx) error {
-		if err := s.claimURL(ctx, tx, u.Canonical); err != nil {
+		if err := s.claimURL(ctx, tx, workspace, u.Canonical); err != nil {
 			return err
 		}
 		if in.TokenLogin != nil {
@@ -582,8 +584,8 @@ func (s *SQL) CreateRepo(ctx context.Context, in NewRepo) (Repo, error) {
 				}
 			}
 			if _, err := tx.ExecContext(ctx,
-				s.q("INSERT INTO repos (hash, name, next_id, url, token_cipher, token_salt, token_nonce, token_login) VALUES (?, ?, 1, ?, ?, ?, ?, ?)"),
-				hash, name, u.Canonical, tok.cipher, tok.salt, tok.nonce, in.TokenLogin); err != nil {
+				s.q("INSERT INTO repos (hash, workspace_id, name, next_id, url, token_cipher, token_salt, token_nonce, token_login) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)"),
+				hash, workspace, name, u.Canonical, tok.cipher, tok.salt, tok.nonce, in.TokenLogin); err != nil {
 				return err
 			}
 			repo, err = s.getRepo(ctx, tx, hash)
@@ -631,7 +633,11 @@ func (s *SQL) UpdateRepo(ctx context.Context, hash string, p RepoPatch) (Repo, e
 				return fail(Invalid, "repository %s already has a URL; it cannot be changed", hash)
 			}
 			if cur.URL == nil {
-				if err := s.claimURL(ctx, tx, u.Canonical); err != nil {
+				var workspace int64
+				if err := tx.QueryRowContext(ctx, s.q("SELECT workspace_id FROM repos WHERE hash = ?"), hash).Scan(&workspace); err != nil {
+					return err
+				}
+				if err := s.claimURL(ctx, tx, workspace, u.Canonical); err != nil {
 					return err
 				}
 				if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET url = ?"+resetRead+" WHERE hash = ?"), u.Canonical, hash); err != nil {
