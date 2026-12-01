@@ -192,6 +192,8 @@ Agent 也可以將自己持有的 card 移到 `closed` 來結束它，並以 com
 | 一個主題，例如「cache」                     | subject 或 summary 含有該文字的每一張 card，不分大小寫。   |
 | 沒有指定                                    | 待辦清單中的 task 與 bug。                                 |
 | `auto`，例如 `/cardout auto`                | `card_wait` 依 `agents.auto_queued_by` 回傳的 card。       |
+| `/cardout auto stop`                        | 不處理新 card：停止執行中的 `auto` loop（見下文）。        |
+| `/cardout auto resume`                      | 已停止的 `auto` 執行，從停下的地方接續（見下文）。         |
 
 人可以用 `CO-<ID>` 指定一張 card，例如 `CO-86`。Agent 以儲存庫的 hash 把這個簡寫解析成完整 key
 `CO-<REPO-HASH>-<ID>`，然後才呼叫 MCP。對人的報告、結果行與 card 留言可以用 `CO-<ID>`。MCP 呼叫、
@@ -214,10 +216,24 @@ Agent 也可以將自己持有的 card 移到 `closed` 來結束它，並以 com
 只要還有工作，這次執行就會持續下去。每收到 sub-agent 的訊息、每釋出一個名額，以及 sub-agent 仍在執行但名額未滿時，
 它都會再次詢問伺服器（`card_wait`），接手開始之後才排入佇列的 card，不必等名額釋出。每次補位都會開始所有可以開始的
 card，直到名額全滿或沒有 card 可以開始。
-沒有 card 可以開始、也沒有 sub-agent 在執行時，它會在伺服器上等待一次（[MCP](mcp.zh-TW.md#讀取-card) 中的
-`card_wait`），最多兩分鐘。仍沒有 card 進來，這次執行就結束：agent 回報（一張都沒處理時為 `no queued cards`），
-並把控制權交還給你。它也會在開始 20 張 card、連續兩次失敗或執行 3 小時後自行停止：執行中的 sub-agent 會做完，
-agent 隨即回報，你再次啟動 `auto` 即可繼續。
+
+`auto` 是一個 loop：佇列空了也不會結束這次執行。沒有 card 可以開始、也沒有 sub-agent 在執行時，它會以每輪 25 秒在
+伺服器上等待（[MCP](mcp.zh-TW.md#讀取-card) 中的 `card_wait`），因為等待一分鐘以上時 MCP client 會逾時，期間排入佇列的
+card 都會被接手。在 Claude Code 中以 `/loop /cardout auto` 執行時，agent 改用 `ScheduleWakeup` 排定每一輪閒置等待，
+兩輪之間把 prompt 交還給你。Loop 開始時與每一輪閒置等待前，它都會印出一行提示：
+
+```text
+auto loop running (run <run name>): stop with /cardout auto stop, resume later with /cardout auto resume
+```
+
+- **停止。** `/cardout auto stop`，或對執行中的 loop 說 `stop`：不再開始新 card、不再等待；執行中的 sub-agent
+  做完後，agent 以 `stopped by the user` 回報並存檔報告。
+- **恢復。** `/cardout auto resume` 接續已停止的執行：同一個執行名稱、含每張結果的 run list、排除的 card、已開始的
+  card 數與 3 小時計時。已開始過的 card 不會再開始。Agent 把這份狀態存在 `~/.config/cardout/auto/<repo hash>.json`，
+  每次變動後寫入，其中不含 token 或其他機密。
+
+它也會在開始 20 張 card、連續兩次失敗或執行 3 小時後自行停止：執行中的 sub-agent 會做完，agent 隨即回報並印出
+提示行。之後以 `/cardout auto resume` 用同一份 run list 在新的上限區間繼續，card 數、失敗次數與計時都歸零。
 
 報告會說明這次執行為何結束或停下，並逐張列出 key、結果與原因：`failed`、`blocked`、`closed` 或 `skipped` 的 card
 附上原因，因為停止而沒開始的 card 也會標明。Agent 也會用 MCP 工具 `run_report` 把同一份報告存到看板（見
