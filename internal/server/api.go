@@ -49,16 +49,16 @@ func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker
 	v1.POST("/repos/:hash/cards", a.createCard)
 	v1.POST("/repos/:hash/merged/close", a.closeMerged)
 	v1.POST("/repos/:hash/issues/import", ii.importIssues)
-	v1.GET("/cards/:key", a.getCard)
-	v1.PATCH("/cards/:key", a.updateCard)
-	v1.GET("/cards/:key/ancestors", a.ancestors)
-	v1.GET("/cards/:key/tree", a.tree)
-	v1.POST("/cards/:key/move", a.move)
-	v1.POST("/cards/:key/comments", a.comment)
-	v1.POST("/cards/:key/close", a.closeCard)
-	v1.POST("/cards/:key/unblock", a.unblock)
-	v1.POST("/cards/:key/queue", a.queue)
-	v1.POST("/cards/:key/unqueue", a.unqueue)
+	v1.GET("/cards/:key", a.resolveKey, a.getCard)
+	v1.PATCH("/cards/:key", a.resolveKey, a.updateCard)
+	v1.GET("/cards/:key/ancestors", a.resolveKey, a.ancestors)
+	v1.GET("/cards/:key/tree", a.resolveKey, a.tree)
+	v1.POST("/cards/:key/move", a.resolveKey, a.move)
+	v1.POST("/cards/:key/comments", a.resolveKey, a.comment)
+	v1.POST("/cards/:key/close", a.resolveKey, a.closeCard)
+	v1.POST("/cards/:key/unblock", a.resolveKey, a.unblock)
+	v1.POST("/cards/:key/queue", a.resolveKey, a.queue)
+	v1.POST("/cards/:key/unqueue", a.resolveKey, a.unqueue)
 }
 
 func errorJSON(c *gin.Context, status int, code, message string) {
@@ -404,6 +404,20 @@ func (a *api) createCard(c *gin.Context) {
 		Place:     in.Place,
 	}, actor(c))
 	respond(a, c, http.StatusCreated, card, err)
+}
+
+// resolveKey turns a short :key CO-<ID> into its full key, in the ?repo= repository when given.
+func (a *api) resolveKey(c *gin.Context) {
+	key, err := a.st.ResolveKey(c.Request.Context(), c.Param("key"), c.Query("repo"))
+	if err != nil {
+		a.fail(c, err)
+		return
+	}
+	for i := range c.Params {
+		if c.Params[i].Key == "key" {
+			c.Params[i].Value = key
+		}
+	}
 }
 
 func (a *api) getCard(c *gin.Context) {
