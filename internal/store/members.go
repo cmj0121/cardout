@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
 )
 
 // Member is one person in a workspace, identified by their GitHub user id: a login can be
@@ -185,6 +186,10 @@ func (s *SQL) RemoveMember(ctx context.Context, workspace int64, by string, user
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, s.q("DELETE FROM members WHERE workspace_id = ? AND user_id = ?"), workspace, user); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, s.q("DELETE FROM repo_grants WHERE workspace_id = ? AND subject_kind = ? AND subject = ?"),
+			workspace, GrantMember, strconv.FormatInt(user, 10)); err != nil {
 			return err
 		}
 		return s.revokeMemberTokens(ctx, tx, workspace, user)

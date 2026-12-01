@@ -14,11 +14,11 @@ import (
 )
 
 // managedWorkspace returns the request's workspace when the caller (role, recorded by enter) may
-// manage its members, an owner or admin; else it answers forbidden and ok is false.
-func (a *api) managedWorkspace(c *gin.Context) (id int64, role string, ok bool) {
+// manage its members or grants (what), an owner or admin; else it answers forbidden and ok is false.
+func (a *api) managedWorkspace(c *gin.Context, what string) (id int64, role string, ok bool) {
 	role = c.GetString(roleKey)
 	if role != store.RoleOwner && role != store.RoleAdmin {
-		a.fail(c, &store.Error{Code: store.Forbidden, Message: "only an owner or admin of this workspace can manage its members"})
+		a.fail(c, &store.Error{Code: store.Forbidden, Message: "only an owner or admin of this workspace can manage its " + what})
 		return 0, "", false
 	}
 	id, _ = store.WorkspaceOf(c.Request.Context())
@@ -26,7 +26,7 @@ func (a *api) managedWorkspace(c *gin.Context) (id int64, role string, ok bool) 
 }
 
 func (a *api) listMembers(c *gin.Context) {
-	id, _, ok := a.managedWorkspace(c)
+	id, _, ok := a.managedWorkspace(c, "members")
 	if !ok {
 		return
 	}
@@ -37,7 +37,7 @@ func (a *api) listMembers(c *gin.Context) {
 // addMember adds {"login", "role"?} (default member) to the workspace at once, with no step to
 // accept. The login is read from GitHub for its user id, which identifies the member from then on.
 func (a *api) addMember(c *gin.Context) {
-	id, by, ok := a.managedWorkspace(c)
+	id, by, ok := a.managedWorkspace(c, "members")
 	if !ok {
 		return
 	}
@@ -106,7 +106,7 @@ func memberID(c *gin.Context) (int64, error) {
 
 // setMemberRole changes member :id's role to {"role"}.
 func (a *api) setMemberRole(c *gin.Context) {
-	ws, by, ok := a.managedWorkspace(c)
+	ws, by, ok := a.managedWorkspace(c, "members")
 	if !ok {
 		return
 	}
@@ -129,7 +129,7 @@ func (a *api) setMemberRole(c *gin.Context) {
 // removeMember removes member :id; their next request to the workspace answers not_found, and
 // their open event streams of it end.
 func (a *api) removeMember(c *gin.Context) {
-	ws, by, ok := a.managedWorkspace(c)
+	ws, by, ok := a.managedWorkspace(c, "members")
 	if !ok {
 		return
 	}

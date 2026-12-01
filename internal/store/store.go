@@ -482,6 +482,19 @@ type Store interface {
 	// RemoveMember removes user from workspace and revokes their agent tokens in it, with the
 	// errors of SetMemberRole.
 	RemoveMember(ctx context.Context, workspace int64, by string, user int64) error
+	// ListGrants returns workspace's repo grants by subject kind, subject and repo.
+	ListGrants(ctx context.Context, workspace int64) ([]Grant, error)
+	// SetGrant gives g.Subject g.Access to g.Repo, replacing an earlier grant of that repo:
+	// Invalid for a bad kind, subject or access, NotFound when the member or the repo is not
+	// in workspace.
+	SetGrant(ctx context.Context, workspace int64, g Grant) (Grant, error)
+	// RemoveGrant takes subject's grant of repo back; NotFound when there is none.
+	RemoveGrant(ctx context.Context, workspace int64, kind, subject, repo string) error
+	// RepoAccess is subject's access to repo in workspace: AccessRead, AccessWrite or "" for none.
+	RepoAccess(ctx context.Context, workspace int64, kind, subject, repo string) (string, error)
+	// RepoWorkspace is the id of the workspace owning repo hash, whatever ctx is scoped to;
+	// NotFound when there is no such repo.
+	RepoWorkspace(ctx context.Context, hash string) (int64, error)
 	// EnsureOwner makes user (login) an owner of workspace, adding them when missing.
 	EnsureOwner(ctx context.Context, workspace, user int64, login string) error
 	// CheckGitHost fails with Invalid when a repo in workspace slug ("" = default) may not use

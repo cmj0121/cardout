@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"net/http"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 
@@ -53,7 +54,21 @@ func (a *api) enter(c *gin.Context, slug string) {
 		}
 	}
 	c.Set(roleKey, role)
-	c.Request = c.Request.WithContext(store.InWorkspace(ctx, id))
+	c.Request = c.Request.WithContext(a.limit(store.InWorkspace(ctx, id), c, role))
+}
+
+// limit returns ctx, scoped to a workspace, limited to the repositories granted to the caller
+// when their role there needs grants (member, viewer); owners and admins see every repository.
+func (a *api) limit(ctx context.Context, c *gin.Context, role string) context.Context {
+	if !needsGrant(role) {
+		return ctx
+	}
+	return store.AsGrantee(ctx, store.GrantMember, strconv.FormatInt(a.caller(c).ID, 10))
+}
+
+// needsGrant reports whether role reaches a repository only through a grant.
+func needsGrant(role string) bool {
+	return role != store.RoleOwner && role != store.RoleAdmin
 }
 
 // role is the caller's role in workspace slug ("" = default); NotFound when they are not a

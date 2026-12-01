@@ -216,7 +216,7 @@ func TestIssueSyncRetriesAFailureAndShowsIt(t *testing.T) {
 	e := newSyncEnv(t)
 	ctx := context.Background()
 	e.run(t)
-	ch, cancel, _ := e.b.Subscribe(e.card(t, e.linked).Repo)
+	ch, cancel, _ := e.b.Subscribe(Subscriber{Workspace: store.DefaultWorkspace, Repo: e.card(t, e.linked).Repo})
 	defer cancel()
 	e.api.fail = &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork}
 	if _, err := e.st.Comment(ctx, e.linked, "first", ada); err != nil {

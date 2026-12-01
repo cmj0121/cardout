@@ -41,7 +41,7 @@ func assertEmpty(t *testing.T, ch <-chan Change) {
 
 func subscribe(t *testing.T, b *Broker, repo string) (<-chan Change, func()) {
 	t.Helper()
-	ch, cancel, ok := b.Subscribe(repo)
+	ch, cancel, ok := b.Subscribe(Subscriber{Workspace: store.DefaultWorkspace, Repo: repo})
 	if !ok {
 		t.Fatalf("subscribe %s refused", repo)
 	}
@@ -66,19 +66,19 @@ func (l *logBuf) String() string {
 	return l.b.String()
 }
 
-func setCaps(t *testing.T, total, perRepo int) {
+func setCaps(t *testing.T, total, perWorkspace, perMember, perRepo int) {
 	t.Helper()
-	oldT, oldR := maxStreams, maxRepoStreams
-	maxStreams, maxRepoStreams = total, perRepo
-	t.Cleanup(func() { maxStreams, maxRepoStreams = oldT, oldR })
+	oldT, oldW, oldM, oldR := maxStreams, maxWorkspaceStreams, maxMemberStreams, maxRepoStreams
+	maxStreams, maxWorkspaceStreams, maxMemberStreams, maxRepoStreams = total, perWorkspace, perMember, perRepo
+	t.Cleanup(func() { maxStreams, maxWorkspaceStreams, maxMemberStreams, maxRepoStreams = oldT, oldW, oldM, oldR })
 }
 
 func TestBrokerStreamCaps(t *testing.T) {
-	setCaps(t, 3, 2)
+	setCaps(t, 100, 3, 100, 2)
 	b := NewBroker(zerolog.Nop())
 	refused := func(repo string) {
 		t.Helper()
-		if _, _, ok := b.Subscribe(repo); ok {
+		if _, _, ok := b.Subscribe(Subscriber{Workspace: store.DefaultWorkspace, Repo: repo}); ok {
 			t.Fatalf("subscribe %s accepted over the cap", repo)
 		}
 	}
@@ -106,13 +106,13 @@ func TestBrokerRoutesByRepo(t *testing.T) {
 	other, cancelB := subscribe(t, b, repoB)
 	defer cancelB()
 
-	b.Publish(Change{Repo: repoA, Kind: "cards", Keys: []string{ka(1)}})
+	b.Publish(Change{Workspace: store.DefaultWorkspace, Repo: repoA, Kind: "cards", Keys: []string{ka(1)}})
 	if c := recv(t, a); c.Repo != repoA || c.Kind != "cards" || len(c.Keys) != 1 {
 		t.Errorf("got %+v", c)
 	}
 	assertEmpty(t, other)
 
-	b.Publish(Change{Kind: "repos"})
+	b.Publish(Change{Workspace: store.DefaultWorkspace, Kind: "repos"})
 	if recv(t, a).Kind != "repos" || recv(t, other).Kind != "repos" {
 		t.Error(`"repos" did not reach every subscriber`)
 	}
@@ -123,9 +123,9 @@ func TestBrokerAllRepos(t *testing.T) {
 	all, cancel := subscribe(t, b, AllRepos)
 	defer cancel()
 
-	b.Publish(Change{Repo: repoA, Kind: "cards", Keys: []string{ka(1)}})
-	b.Publish(Change{Repo: repoB, Kind: "rules"})
-	b.Publish(Change{Kind: "repos"})
+	b.Publish(Change{Workspace: store.DefaultWorkspace, Repo: repoA, Kind: "cards", Keys: []string{ka(1)}})
+	b.Publish(Change{Workspace: store.DefaultWorkspace, Repo: repoB, Kind: "rules"})
+	b.Publish(Change{Workspace: store.DefaultWorkspace, Kind: "repos"})
 	if c := recv(t, all); c.Repo != repoA || c.Kind != "cards" {
 		t.Errorf("first = %+v, want cards of %s", c, repoA)
 	}
@@ -171,7 +171,7 @@ func TestBrokerOverflowResync(t *testing.T) {
 	ch, cancel := subscribe(t, b, repoA)
 	defer cancel()
 	for range subscriberBuffer * 2 {
-		b.Publish(Change{Repo: repoA, Kind: "cards"})
+		b.Publish(Change{Workspace: store.DefaultWorkspace, Repo: repoA, Kind: "cards"})
 	}
 	for i := range subscriberBuffer - 1 {
 		if c := recv(t, ch); c.Kind != "cards" {
@@ -186,7 +186,7 @@ func TestBrokerOverflowResync(t *testing.T) {
 		t.Errorf("logged %d resyncs, want 1: %s", n, logs.String())
 	}
 
-	b.Publish(Change{Repo: repoA, Kind: "rules"})
+	b.Publish(Change{Workspace: store.DefaultWorkspace, Repo: repoA, Kind: "rules"})
 	if c := recv(t, ch); c.Kind != "rules" {
 		t.Fatalf("after drain = %+v, want delivery to resume", c)
 	}
@@ -197,7 +197,7 @@ func TestBrokerUnsubscribe(t *testing.T) {
 	ch, cancel := subscribe(t, b, repoA)
 	cancel()
 	cancel()
-	b.Publish(Change{Repo: repoA, Kind: "cards"})
+	b.Publish(Change{Workspace: store.DefaultWorkspace, Repo: repoA, Kind: "cards"})
 	if _, open := <-ch; open {
 		t.Fatal("channel still open after unsubscribe")
 	}
@@ -232,7 +232,20 @@ func (f fakeStore) CreateWorkspace(context.Context, store.NewWorkspace) (store.W
 }
 func (f fakeStore) DeleteWorkspace(context.Context, string, string, int64) error { return f.err }
 func (f fakeStore) CheckGitHost(context.Context, string, string) error           { return f.err }
-func (f fakeStore) WorkspaceID(context.Context, string) (int64, error)           { return 0, f.err }
+func (f fakeStore) WorkspaceID(context.Context, string) (int64, error) {
+	return store.DefaultWorkspace, f.err
+}
+func (f fakeStore) ListGrants(context.Context, int64) ([]store.Grant, error) { return nil, f.err }
+func (f fakeStore) SetGrant(context.Context, int64, store.Grant) (store.Grant, error) {
+	return store.Grant{}, f.err
+}
+func (f fakeStore) RemoveGrant(context.Context, int64, string, string, string) error { return f.err }
+func (f fakeStore) RepoAccess(context.Context, int64, string, string, string) (string, error) {
+	return store.AccessWrite, f.err
+}
+func (f fakeStore) RepoWorkspace(context.Context, string) (int64, error) {
+	return store.DefaultWorkspace, f.err
+}
 func (f fakeStore) ListCards(context.Context, store.CardFilter) ([]store.Card, error) {
 	return nil, f.err
 }
@@ -379,8 +392,10 @@ var readOnly = map[string]bool{
 	"SignIn": true, "IssueSession": true, "Session": true, "SessionToken": true, "OwnerLogin": true,
 	"ListWorkspaces": true, "CheckGitHost": true, "WorkspaceID": true,
 	"MultiWorkspace": true, "MemberOf": true, "ListMembers": true,
-	"EnsureOwner": true, // the owner's own row: it changes no one's access
-	"SignOut":     true, // called with forgetToken false; it publishes only when it forgets the token
+	"ListGrants": true, "RepoAccess": true, "RepoWorkspace": true,
+	"CreateWorkspace": true, // tells only its owner's streams; see TestNotifyingWorkspaceChanges
+	"EnsureOwner":     true, // the owner's own row: it changes no one's access
+	"SignOut":         true, // called with forgetToken false; it publishes only when it forgets the token
 }
 
 // callStore calls method name of st with a background context, repoA for
@@ -394,6 +409,8 @@ func callStore(st store.Store, m reflect.Method) {
 			args[i] = reflect.ValueOf(context.Background())
 		case in.Kind() == reflect.String:
 			args[i] = reflect.ValueOf(repoA)
+		case in == reflect.TypeFor[int64]():
+			args[i] = reflect.ValueOf(store.DefaultWorkspace)
 		default:
 			args[i] = reflect.Zero(in)
 		}
@@ -472,6 +489,10 @@ type moveStore struct {
 
 func (m moveStore) MoveCard(context.Context, string, store.Target, store.Actor) ([]store.Card, error) {
 	return m.moved, nil
+}
+
+func (m moveStore) RepoWorkspace(context.Context, string) (int64, error) {
+	return store.DefaultWorkspace, nil
 }
 
 func TestNotifyingSignOutForgetPublishesRepos(t *testing.T) {
@@ -561,7 +582,7 @@ func TestEventsUnknownRepo(t *testing.T) {
 }
 
 func TestEventsStreamCap(t *testing.T) {
-	setCaps(t, 64, 1)
+	setCaps(t, 64, 64, 64, 1)
 	var logs logBuf
 	st := openStore(t)
 	if _, err := st.CreateRepo(context.Background(), store.NewRepo{URL: "https://example.invalid/t/a"}); err != nil {
@@ -620,7 +641,16 @@ func openEvents(t *testing.T, url, repo string) *sseStream {
 
 func openStream(t *testing.T, url string) *sseStream {
 	t.Helper()
-	resp, err := http.Get(url)
+	req, err := http.NewRequest("GET", url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return openStreamOf(t, req)
+}
+
+func openStreamOf(t *testing.T, req *http.Request) *sseStream {
+	t.Helper()
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

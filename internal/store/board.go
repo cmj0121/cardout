@@ -155,7 +155,7 @@ func (s *SQL) exportRepos(ctx context.Context, q querier) ([]BoardRepo, error) {
 			(SELECT synced_at FROM repo_rules rr WHERE rr.repo = repos.hash),
 			(SELECT synced_by FROM repo_rules rr WHERE rr.repo = repos.hash),
 			(SELECT source FROM repo_rules rr WHERE rr.repo = repos.hash)
-		FROM repos ORDER BY hash`)
+		FROM repos WHERE TRUE`+repoScope(ctx, "")+` ORDER BY hash`)
 	if err != nil {
 		return nil, err
 	}
@@ -395,6 +395,7 @@ func (s *SQL) deleteRepo(ctx context.Context, tx *sql.Tx, hash string) error {
 		"DELETE FROM run_reports WHERE repo = ?",
 		"DELETE FROM repo_rules_log WHERE repo = ?",
 		"DELETE FROM repo_rules WHERE repo = ?",
+		"DELETE FROM repo_grants WHERE repo = ?",
 		"DELETE FROM repos WHERE hash = ?",
 	}
 	for _, q := range steps {

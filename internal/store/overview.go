@@ -47,7 +47,7 @@ func (s *SQL) Overview(ctx context.Context) ([]RepoOverview, error) {
 	var out []RepoOverview
 	err := s.read(ctx, func(q querier) error {
 		out = []RepoOverview{}
-		rows, err := q.QueryContext(ctx, s.q(fmt.Sprintf(overviewCountsSQL, repoScope(ctx, "r.workspace_id"))+" ORDER BY r.name"+s.d.collate()+", r.hash"))
+		rows, err := q.QueryContext(ctx, s.q(fmt.Sprintf(overviewCountsSQL, repoScope(ctx, "r."))+" ORDER BY r.name"+s.d.collate()+", r.hash"))
 		if err != nil {
 			return err
 		}

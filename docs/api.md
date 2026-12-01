@@ -53,6 +53,9 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `GET /workspaces`                 | Lists the caller's workspaces with the caller's role, the default one first.   |
 | `POST /workspaces`                | Creates a workspace the signed-in caller owns: `slug`, optional `name`.        |
 | `DELETE /w/:slug`                 | Deletes the workspace and everything in it, its owners only: `confirm`.        |
+| `GET /grants`                     | Lists which members may read or write which repos; owners and admins only.     |
+| `PUT /grants`                     | Gives a member `read` or `write` on a repo: `subject`, `repo`, `access`.       |
+| `DELETE /grants`                  | Takes a member's grant of a repo back: `subject`, `repo`.                      |
 
 Paths are under `/api/v1`. `GET /repos` lists the repositories by name. `?status=` and `?type=` may repeat; `?q=`
 keeps the cards whose subject or summary holds its text, ignoring case. `place` is `top` or `bottom` (the default).
@@ -171,7 +174,7 @@ repository already on the board links it the same way when it has no token, with
 trimmed and at most 200 characters; an empty one goes back to `owner/repo` from the URL (`invalid` for an old repo
 without a URL). Only a person on the board may rename, as for `DELETE` below: the bearer token, an OAuth access token
 or a client without an `Origin` answers `forbidden`. A `repo.name` in `.cardout.yaml` replaces the name at the next
-read. A `repos` change goes to every event stream.
+read. A `repos` change goes to every event stream of the workspace that sees the repository.
 
 `DELETE /repos/:hash` removes the repository for good, in one transaction, with its cards and their activity,
 links and dependencies, its run reports, the rules read from it and its stored token; the git repository itself is
@@ -179,19 +182,23 @@ untouched. It answers `204` with no body, `not_found` when there is no such repo
 may delete: in service mode the request needs the owner's session cookie, and the bearer token or an OAuth access
 token answers `forbidden`; otherwise it needs a browser's `Origin` (and with GitHub sign-in on, a session), so
 `curl` without `Origin` or an agent answers `forbidden` too. MCP has no tool for it. A `repos` change goes to every
-event stream, and the merge check never reads the repository again.
+event stream of the workspace that saw it, and the merge check never reads the repository again.
 
 ## Live events
 
 `events` is a `text/event-stream` that opens with `retry: 3000` and an `event: ready`, then sends an
 `event: change` whenever the repo's cards or rules change, from the API or from agents over MCP, with data such as
 `{"repo":"772154CE","kind":"cards","keys":["CO-772154CE-1"]}`. `kind` is `cards`, `rules`, `runs` (a run report
-was filed), `repos` (a repository was registered, edited, read or deleted; sent to every stream, with `repo` `""`)
-or `resync` (the client fell behind and should refetch everything). `keys` is informational; refetch what you show.
-An idle stream gets a `: ping` comment every 25 seconds. The server holds at most 64 streams, 16 per repo; past that,
-or while it shuts down, it answers `unavailable` (503).
-`GET /events` is the same stream for every repo at once, as the board's overview follows it; its changes name their
-repo, and it counts as one more repo (`""`) toward the per-repo cap.
+was filed), `repos` (a repository was registered, edited, read or deleted, or the caller's workspaces or grants
+changed; sent to every stream of its workspace that sees the repository, with `repo` `""`) or `resync` (the client
+fell behind and should refetch everything). `keys` is informational; refetch what you show.
+An idle stream gets a `: ping` comment every 25 seconds. Streams are kept apart per workspace: a stream gets only its
+own workspace's changes, and of them only those of repositories its caller sees (see [Grants](#grants)). Each
+workspace holds at most 64 streams, each member 32 of them and each repo 16, below a server-wide 1024, so one
+workspace at its cap leaves the others theirs; past a cap, or while the server shuts down, it answers `unavailable`
+(503). `GET /events` is the same stream for every repo at once, as the board's overview follows it; its changes name
+their repo, and it counts as one more repo (`""`) toward the per-repo cap. A stream ends once its caller is no
+longer a member of the workspace, and a repo's stream once its grant is taken back.
 
 ### Workspaces
 
@@ -233,7 +240,26 @@ An admin cannot add, change or remove an owner (`forbidden`); demoting or removi
 `conflict`, as does adding someone already a member. A login GitHub does not know answers `invalid`, and a GitHub
 that could not be reached `unavailable`; with GitHub sign-in off, adding answers `invalid`. A member takes effect at
 once, with no step to accept: an added login sees the workspace from its next sign-in, and a removed member's next
-request answers `not_found`.
+request answers `not_found`. Removing a member also takes back their grants.
+
+### Grants
+
+Owners and admins reach every repository of their workspace, and only they register, edit (`PATCH /repos/:hash`,
+`link-login`) and delete one. A `member` or `viewer` reaches only the repositories granted to them: any other is
+left out of `GET /repos`, the overview, a short key `CO-<ID>`, `?q=` searches and event streams, and its hash, cards
+and events answer `not_found`, as for one that does not exist. A grant's `access` is `read` or `write`: `read` reads
+the repository and its cards, and every write to them answers `forbidden`; `write` also files, edits, comments on,
+queues, reorders, unblocks and closes its cards. A `viewer` only reads, even under a `write` grant.
+
+`GET /grants` lists the workspace's grants as `[{subjectKind, subject, repo, access}]`; `PUT /grants` gives
+`{"subject": "583231", "repo": "772154CE", "access": "read"}` and answers with the grant, replacing the subject's
+earlier grant of that repository; `DELETE /grants` takes one back (`204`), named by `subject` and `repo` in the body
+or the query (`?subject=583231&repo=772154CE`). `subject` is the member's GitHub user id, as a string, and
+`subjectKind` is `member` (the default; `token` is kept for agent tokens and answers `invalid` until they exist).
+Like the members routes, these work under `/api/v1/w/:slug/...` or on `/api/v1/...` for `default`, for owners and
+admins only. A subject that is not a member of the workspace, or a repository outside it, answers `not_found`; a bad
+`subjectKind`, `subject` or `access` answers `invalid`. A grant is read on every request, so one taken back is gone
+from the caller's next request, and their open streams read what they see again at once.
 
 ## Identity and errors
 
