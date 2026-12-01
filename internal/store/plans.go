@@ -80,15 +80,17 @@ func (s *SQL) SetPlan(ctx context.Context, p Plan) (Plan, error) {
 		}
 		if n, err := res.RowsAffected(); err != nil {
 			return err
-		} else if n > 0 {
-			return s.settleAll(ctx, tx, p.Name)
+		} else if n == 0 {
+			if _, err = tx.ExecContext(ctx, s.q("INSERT INTO plans (name, max_repos, max_members, max_cards) VALUES (?, ?, ?, ?)"),
+				p.Name, p.MaxRepos, p.MaxMembers, p.MaxCards); err != nil {
+				return err
+			}
 		}
-		_, err = tx.ExecContext(ctx, s.q("INSERT INTO plans (name, max_repos, max_members, max_cards) VALUES (?, ?, ?, ?)"),
-			p.Name, p.MaxRepos, p.MaxMembers, p.MaxCards)
-		if err != nil {
+		if err := s.audit(ctx, tx, 0, AuditPlanSet, p); err != nil {
 			return err
 		}
-		// a workspace may name a plan before it is defined, held to PlanFree's limits until then
+		// a new plan settles too: a workspace may name a plan before it is defined, held to
+		// PlanFree's limits until then
 		return s.settleAll(ctx, tx, p.Name)
 	})
 	if err != nil {
@@ -106,7 +108,8 @@ func (s *SQL) AssignPlan(ctx context.Context, slug, plan string) (WorkspacePlan,
 		if _, err := s.plan(ctx, tx, plan); err != nil {
 			return err
 		}
-		err := tx.QueryRowContext(ctx, s.q("SELECT id FROM workspaces WHERE slug = ?"), cmpSlug(slug)).Scan(&id)
+		var from string
+		err := tx.QueryRowContext(ctx, s.q("SELECT id, plan FROM workspaces WHERE slug = ?"), cmpSlug(slug)).Scan(&id, &from)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fail(NotFound, "workspace %s not found", cmpSlug(slug))
 		}
@@ -114,6 +117,9 @@ func (s *SQL) AssignPlan(ctx context.Context, slug, plan string) (WorkspacePlan,
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, s.q("UPDATE workspaces SET plan = ? WHERE id = ?"), plan, id); err != nil {
+			return err
+		}
+		if err := s.audit(ctx, tx, id, AuditPlanAssign, map[string]string{"workspace": cmpSlug(slug), "from": from, "to": plan}); err != nil {
 			return err
 		}
 		_, err = s.settle(ctx, tx, id)

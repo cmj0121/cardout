@@ -4633,3 +4633,37 @@ dialog .loader,
 .plan-banner-read-only strong {
   color: var(--alarm);
 }
+
+/* Audit log: one row per change, newest first, its detail in small monospace under it. */
+.audit-list {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-7);
+  padding: 0;
+  list-style: none;
+}
+
+.audit-row {
+  padding: var(--space-4) var(--space-4) var(--space-4) var(--space-7);
+  border-left: 0.25rem solid var(--edge);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  box-shadow: var(--tile-shadow);
+}
+
+.audit-main {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.audit-meta,
+.audit-empty {
+  font-size: var(--text-3);
+  color: var(--muted);
+}
+
+.audit-detail {
+  font-size: var(--text-3);
+  overflow-wrap: anywhere;
+}

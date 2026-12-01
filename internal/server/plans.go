@@ -42,17 +42,6 @@ func (a *api) admin(c *gin.Context) {
 	}
 }
 
-// audit logs an admin action: who did it, what and on what.
-func (a *api) audit(c *gin.Context, action string, detail any) {
-	who := a.caller(c)
-	a.logger.Info().
-		Str("actor", who.Login).
-		Int64("actor_id", who.ID).
-		Str("action", action).
-		Interface("detail", detail).
-		Msg("admin action")
-}
-
 // setPlan defines plan :name, or changes its limits, from {"maxRepos", "maxMembers",
 // "maxCards"}; a limit null or left out is no limit.
 func (a *api) setPlan(c *gin.Context) {
@@ -66,9 +55,6 @@ func (a *api) setPlan(c *gin.Context) {
 		return
 	}
 	p, err := a.st.SetPlan(c.Request.Context(), store.Plan{Name: c.Param("name"), MaxRepos: in.MaxRepos, MaxMembers: in.MaxMembers, MaxCards: in.MaxCards})
-	if err == nil {
-		a.audit(c, "plan.set", p)
-	}
 	respond(a, c, http.StatusOK, p, err)
 }
 
@@ -82,9 +68,6 @@ func (a *api) assignPlan(c *gin.Context) {
 		return
 	}
 	wp, err := a.st.AssignPlan(c.Request.Context(), workspaceSlug(c.Param("slug")), in.Plan)
-	if err == nil {
-		a.audit(c, "workspace.plan", gin.H{"workspace": wp.Workspace, "plan": wp.Plan.Name})
-	}
 	respond(a, c, http.StatusOK, wp, err)
 }
 

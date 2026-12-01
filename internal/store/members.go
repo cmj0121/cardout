@@ -110,9 +110,11 @@ func (s *SQL) AddMember(ctx context.Context, workspace int64, by string, m Membe
 		if err := s.memberQuota(ctx, tx, workspace); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, s.q("INSERT INTO members (workspace_id, user_id, login, role) VALUES (?, ?, ?, ?)"),
-			workspace, m.UserID, m.Login, m.Role)
-		return err
+		if _, err := tx.ExecContext(ctx, s.q("INSERT INTO members (workspace_id, user_id, login, role) VALUES (?, ?, ?, ?)"),
+			workspace, m.UserID, m.Login, m.Role); err != nil {
+			return err
+		}
+		return s.audit(ctx, tx, workspace, AuditMemberAdd, m)
 	})
 	if err != nil {
 		return Member{}, err
@@ -169,9 +171,10 @@ func (s *SQL) SetMemberRole(ctx context.Context, workspace int64, by string, use
 			role, workspace, user); err != nil {
 			return err
 		}
+		from := m.Role
 		m.Role = role
 		out = m
-		return nil
+		return s.audit(ctx, tx, workspace, AuditMemberRole, memberChange{Member: m, From: from})
 	})
 	return out, err
 }
@@ -191,6 +194,9 @@ func (s *SQL) RemoveMember(ctx context.Context, workspace int64, by string, user
 		if _, err := tx.ExecContext(ctx, s.q("DELETE FROM members WHERE workspace_id = ? AND user_id = ?"), workspace, user); err != nil {
 			return err
 		}
+		if err := s.audit(ctx, tx, workspace, AuditMemberRemove, m); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, s.q("DELETE FROM repo_grants WHERE workspace_id = ? AND subject_kind = ? AND subject = ?"),
 			workspace, GrantMember, strconv.FormatInt(user, 10)); err != nil {
 			return err
@@ -208,16 +214,29 @@ func (s *SQL) EnsureOwner(ctx context.Context, workspace, user int64, login stri
 		return fail(Invalid, "an owner needs a GitHub user id and login")
 	}
 	return s.write(ctx, workspacesLock, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, s.q("UPDATE members SET role = ?, login = ? WHERE workspace_id = ? AND user_id = ?"),
-			RoleOwner, login, workspace, user)
-		if err != nil {
+		m, err := s.memberRow(ctx, tx, workspace, user)
+		switch {
+		case err == nil:
+			if _, err := tx.ExecContext(ctx, s.q("UPDATE members SET role = ?, login = ? WHERE workspace_id = ? AND user_id = ?"),
+				RoleOwner, login, workspace, user); err != nil || m.Role == RoleOwner {
+				return err
+			}
+			return s.audit(ctx, tx, workspace, AuditMemberRole, memberChange{Member: Member{UserID: user, Login: login, Role: RoleOwner}, From: m.Role})
+		case CodeOf(err) != NotFound:
 			return err
 		}
-		if n, err := res.RowsAffected(); err != nil || n > 0 {
+		owner := Member{UserID: user, Login: login, Role: RoleOwner}
+		if _, err := tx.ExecContext(ctx, s.q("INSERT INTO members (workspace_id, user_id, login, role) VALUES (?, ?, ?, ?)"),
+			workspace, user, login, RoleOwner); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, s.q("INSERT INTO members (workspace_id, user_id, login, role) VALUES (?, ?, ?, ?)"),
-			workspace, user, login, RoleOwner)
-		return err
+		return s.audit(ctx, tx, workspace, AuditMemberAdd, owner)
 	})
+}
+
+// memberChange is the audit detail of a role change: the member as they are now, and the role
+// they had.
+type memberChange struct {
+	Member
+	From string `json:"from"`
 }

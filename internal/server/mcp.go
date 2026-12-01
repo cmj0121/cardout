@@ -422,10 +422,11 @@ func (m *mcpTools) register(s *mcp.Server) {
 
 	addTool(s, m, "repo_register", "Register a repository on the board by its git URL; the server generates its hash and reads its rules.",
 		func(ctx context.Context, in repoRegisterIn) (store.Repo, error) {
-			if _, err := agentActor(in.Agent); err != nil {
+			by, err := agentActor(in.Agent)
+			if err != nil {
 				return store.Repo{}, err
 			}
-			ctx, cancel := context.WithTimeout(ctx, checkTimeout)
+			ctx, cancel := context.WithTimeout(store.AuditAs(ctx, by), checkTimeout)
 			defer cancel()
 			repo, err := st.CreateRepo(ctx, store.NewRepo{URL: in.URL, Name: in.Name})
 			if err != nil {

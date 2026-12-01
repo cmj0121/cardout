@@ -221,6 +221,12 @@ export function createApi({
     linkInstallation: ({ installationId, state }) =>
       write("POST", "/installation", { installationId, state }, () => []),
 
+    // → { entries: [{ seq, at, actor: { kind, name, member? }, action, detail }], next } of
+    // the shown workspace's audit log, newest first, from before `before` (a seq) when given;
+    // next is the before of the next page, null on the last. Owners and admins only.
+    audit: (before) =>
+      read(before ? `/audit?before=${encodeURIComponent(before)}` : "/audit"),
+
     // → the caller's own agent tokens in the workspace shown, without their values.
     listTokens: () => read("/tokens"),
 

@@ -545,6 +545,11 @@ type Store interface {
 	// SettleWorkspaces moves every workspace to the state its usage and plan call for now (see
 	// StateGrace) and returns the ones whose state changed.
 	SettleWorkspaces(ctx context.Context) ([]WorkspacePlan, error)
+	// ListAudit returns workspace's audit log (0 = the server-wide rows), newest first, the rows
+	// before seq before (0 = from the newest), at most limit (DefaultAuditPage when 0 or less,
+	// MaxAuditPage at most). The rows are written by each change's own transaction, as the actor
+	// AuditAs put in its ctx, and stay until their workspace is deleted.
+	ListAudit(ctx context.Context, workspace, before int64, limit int) (AuditPage, error)
 	Ready(ctx context.Context) error
 	Close() error
 }

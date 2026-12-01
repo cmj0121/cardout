@@ -94,12 +94,15 @@ func (s *SQL) SetGrant(ctx context.Context, workspace int64, g Grant) (Grant, er
 		if err != nil {
 			return err
 		}
-		if n, err := res.RowsAffected(); err != nil || n > 0 {
+		if n, err := res.RowsAffected(); err != nil {
 			return err
+		} else if n == 0 {
+			if _, err = tx.ExecContext(ctx, s.q("INSERT INTO repo_grants (workspace_id, subject_kind, subject, repo, access) VALUES (?, ?, ?, ?, ?)"),
+				workspace, g.SubjectKind, g.Subject, g.Repo, g.Access); err != nil {
+				return err
+			}
 		}
-		_, err = tx.ExecContext(ctx, s.q("INSERT INTO repo_grants (workspace_id, subject_kind, subject, repo, access) VALUES (?, ?, ?, ?, ?)"),
-			workspace, g.SubjectKind, g.Subject, g.Repo, g.Access)
-		return err
+		return s.audit(ctx, tx, workspace, AuditGrantSet, g)
 	})
 	if err != nil {
 		return Grant{}, err
@@ -114,7 +117,10 @@ func (s *SQL) RemoveGrant(ctx context.Context, workspace int64, kind, subject, r
 	return s.writeIn(ctx, workspace, workspacesLock, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, s.q("DELETE FROM repo_grants WHERE workspace_id = ? AND subject_kind = ? AND subject = ? AND repo = ?"),
 			workspace, kind, subject, repo)
-		return mustAffect(res, err, "no grant of %s to %s %s", repo, kind, subject)
+		if err := mustAffect(res, err, "no grant of %s to %s %s", repo, kind, subject); err != nil {
+			return err
+		}
+		return s.audit(ctx, tx, workspace, AuditGrantRemove, Grant{SubjectKind: kind, Subject: subject, Repo: repo})
 	})
 }
 

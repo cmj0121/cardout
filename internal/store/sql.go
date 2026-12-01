@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/rand"
@@ -662,8 +663,12 @@ func (s *SQL) CreateRepo(ctx context.Context, in NewRepo) (Repo, error) {
 				hash, workspace, name, u.Canonical, tok.cipher, tok.salt, tok.nonce, tokenDataKey, in.TokenLogin); err != nil {
 				return err
 			}
-			repo, err = s.getRepo(ctx, tx, hash)
-			return err
+			if repo, err = s.getRepo(ctx, tx, hash); err != nil {
+				return err
+			}
+			return s.audit(ctx, tx, workspace, AuditRepoCreate, map[string]any{
+				"repo": hash, "name": name, "url": u.Canonical, "token": in.Token != nil, "tokenLogin": in.TokenLogin != nil,
+			})
 		}
 		return fmt.Errorf("no free repository hash after %d attempts", hashAttempts)
 	})
@@ -792,10 +797,15 @@ func (s *SQL) DeleteRepo(ctx context.Context, hash string, by Actor) error {
 			return err
 		}
 		var workspace int64
-		if err := tx.QueryRowContext(ctx, s.q("SELECT workspace_id FROM repos WHERE hash = ?"), hash).Scan(&workspace); err != nil {
+		var name string
+		if err := tx.QueryRowContext(ctx, s.q("SELECT workspace_id, name FROM repos WHERE hash = ?"), hash).Scan(&workspace, &name); err != nil {
 			return err
 		}
 		if err := s.deleteRepo(ctx, tx, hash); err != nil {
+			return err
+		}
+		by.Member = cmp.Or(by.Member, tokenMember(ctx))
+		if err := s.auditBy(ctx, tx, workspace, by, AuditRepoDelete, map[string]string{"repo": hash, "name": name}); err != nil {
 			return err
 		}
 		_, err := s.settle(ctx, tx, workspace)
@@ -2338,6 +2348,9 @@ func (s *SQL) storeRules(ctx context.Context, tx *sql.Tx, repo string, row rules
 		repo, at, by.Kind, by.Name, cmp.Or(by.Member, tokenMember(ctx)), row.rules, string(newJSON), source); err != nil {
 		return Rules{}, err
 	}
+	if err := s.auditRules(ctx, tx, repo, row.rules, newJSON, yamlHash, source, by); err != nil {
+		return Rules{}, err
+	}
 	if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET rules_hash = ? WHERE hash = ?"), nullable(yamlHash), repo); err != nil {
 		return Rules{}, err
 	}
@@ -2347,6 +2360,57 @@ func (s *SQL) storeRules(ctx context.Context, tx *sql.Tx, repo string, row rules
 		}
 	}
 	return r, nil
+}
+
+// auditRules writes, when the rules of repo change from old to next, a rules.change row naming
+// the keys that changed, where the rules came from and who sent them, and a repo.visibility row
+// when its visibility changed. The texts themselves stay in repo_rules_log.
+func (s *SQL) auditRules(ctx context.Context, tx *sql.Tx, repo string, old sql.NullString, next []byte, yamlHash, source string, by Actor) error {
+	var before, after map[string]json.RawMessage
+	if old.Valid {
+		if err := json.Unmarshal([]byte(old.String), &before); err != nil {
+			return err
+		}
+	}
+	if err := json.Unmarshal(next, &after); err != nil {
+		return err
+	}
+	changed := []string{}
+	for k, v := range after {
+		if !bytes.Equal(before[k], v) {
+			changed = append(changed, k)
+		}
+	}
+	for k := range before {
+		if _, ok := after[k]; !ok {
+			changed = append(changed, k)
+		}
+	}
+	if len(changed) == 0 {
+		return nil
+	}
+	slices.Sort(changed)
+	var workspace int64
+	if err := tx.QueryRowContext(ctx, s.q("SELECT workspace_id FROM repos WHERE hash = ?"), repo).Scan(&workspace); err != nil {
+		return err
+	}
+	by.Member = cmp.Or(by.Member, tokenMember(ctx))
+	if err := s.auditBy(ctx, tx, workspace, by, AuditRulesChange, map[string]any{
+		"repo": repo, "source": source, "rulesHash": yamlHash, "changed": changed,
+	}); err != nil {
+		return err
+	}
+	from, to := "private", "private"
+	if wasPublic(old) {
+		from = "public"
+	}
+	if wasPublic(sql.NullString{String: string(next), Valid: true}) {
+		to = "public"
+	}
+	if from == to {
+		return nil
+	}
+	return s.auditBy(ctx, tx, workspace, by, AuditRepoVisibility, map[string]string{"repo": repo, "source": source, "from": from, "to": to})
 }
 
 // visibilityKey is the RuleKeys entry of seo.visibility.

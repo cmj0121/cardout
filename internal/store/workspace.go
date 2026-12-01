@@ -114,9 +114,11 @@ func (s *SQL) CreateWorkspace(ctx context.Context, in NewWorkspace) (Workspace, 
 				return err
 			}
 		}
-		_, err := tx.ExecContext(ctx, s.q("INSERT INTO members (workspace_id, user_id, login, role) VALUES (?, ?, ?, ?)"),
-			id, in.OwnerID, in.Owner, RoleOwner)
-		return err
+		if _, err := tx.ExecContext(ctx, s.q("INSERT INTO members (workspace_id, user_id, login, role) VALUES (?, ?, ?, ?)"),
+			id, in.OwnerID, in.Owner, RoleOwner); err != nil {
+			return err
+		}
+		return s.audit(ctx, tx, id, AuditWorkspaceCreate, map[string]any{"slug": w.Slug, "name": w.Name, "owner": in.Owner, "ownerId": in.OwnerID})
 	})
 	if err != nil {
 		return Workspace{}, err
@@ -171,8 +173,10 @@ func (s *SQL) DeleteWorkspace(ctx context.Context, slug, confirm string, user in
 		if _, err := tx.ExecContext(ctx, s.q("DELETE FROM members WHERE workspace_id = ?"), id); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, s.q("DELETE FROM workspaces WHERE id = ?"), id)
-		return err
+		if _, err = tx.ExecContext(ctx, s.q("DELETE FROM workspaces WHERE id = ?"), id); err != nil {
+			return err
+		}
+		return s.audit(ctx, tx, 0, AuditWorkspaceDelete, map[string]any{"slug": slug, "workspaceId": id, "repos": len(hashes)})
 	})
 }
 

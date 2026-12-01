@@ -29,6 +29,7 @@ import { planSection } from "./plan.js";
 import { tokensSection } from "./tokens.js";
 import { appSection } from "./github-app.js";
 import { accessSection, canManage, membersSection } from "./members.js";
+import { auditSection } from "./audit.js";
 import { landing } from "./overview.js";
 import { parseRepoURL } from "../repourl.js";
 import { trackDirty } from "./create.js";
@@ -802,6 +803,7 @@ export const SETUP_TABS = [
   "agents",
   "members",
   "access",
+  "audit",
   "source",
   "issues",
   "data",
@@ -1025,6 +1027,8 @@ export function render(
   // The Members and Access sections; built on the first draw that shows them, then kept.
   let members = null;
   let access = null;
+  // The audit log; built and loaded on the first draw that shows it, then kept.
+  let audit = null;
   // The GitHub App section; built, and loaded with the URL's query, on the first draw that
   // shows the Members tab.
   let app = null;
@@ -1144,6 +1148,15 @@ export function render(
       return [access.node];
     }
 
+    function auditFor() {
+      if (!manage) return null;
+      if (!audit) {
+        audit = auditSection({ api, toast });
+        audit.load();
+      }
+      return [audit.node];
+    }
+
     async function copy(line, code) {
       if (await copyText(line.text)) {
         toast(t("setup.copied", { what: line.what }));
@@ -1212,6 +1225,7 @@ export function render(
       agents: [installSection(origin, copy), register, tokensFor(repos)],
       members: membersFor(),
       access: accessFor(),
+      audit: auditFor(),
       source: [
         sourceSection(repo, {
           api,

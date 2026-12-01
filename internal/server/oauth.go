@@ -575,16 +575,18 @@ func (o *oauthServer) token(c *gin.Context) {
 		oauthError(c, http.StatusBadRequest, "invalid_grant", "sign in again")
 		return
 	}
+	ctx := store.AuditAs(r.Context(), store.Actor{Kind: "human", Name: g.login})
 	// the owner owns the default workspace whatever its member rows say, as on the board
 	if g.owner && g.workspace == store.DefaultWorkspace {
-		if err := o.au.st.EnsureOwner(r.Context(), store.DefaultWorkspace, g.user, g.login); err != nil {
+		if err := o.au.st.EnsureOwner(ctx, store.DefaultWorkspace, g.user, g.login); err != nil {
 			o.logger.Error().Err(err).Msg("oauth: owner not recorded as a member of the default workspace")
 			oauthError(c, http.StatusInternalServerError, "server_error", "internal error")
 			return
 		}
 	}
-	t, tok, err := o.au.st.CreateAgentToken(r.Context(), g.workspace, store.NewAgentToken{
+	t, tok, err := o.au.st.CreateAgentToken(ctx, g.workspace, store.NewAgentToken{
 		UserID: g.user, Name: oauthTokenName(g.clientID), Access: g.access, AllRepos: g.allRepos, Repos: g.repos, TTL: oauthTokenTTL,
+		Via: "oauth",
 	})
 	if err != nil {
 		switch store.CodeOf(err) {
