@@ -26,6 +26,7 @@ import {
 } from "./repo-form.js";
 import { languageField } from "./language.js";
 import { tokensSection } from "./tokens.js";
+import { accessSection, canManage, membersSection } from "./members.js";
 import { landing } from "./overview.js";
 import { parseRepoURL } from "../repourl.js";
 import { trackDirty } from "./create.js";
@@ -785,11 +786,34 @@ export const SETUP_TABS = [
   "general",
   "rules",
   "agents",
+  "members",
+  "access",
   "source",
   "issues",
   "data",
   "danger",
 ];
+
+// The caller's role in the workspace shown, and its members and grants when that role
+// manages them (owner, admin); null without GitHub sign-in, for anyone else, or when a read
+// fails, so the page shows without the Members and Access tabs.
+export async function manageData(api, session) {
+  if (!session?.authEnabled || !session.user) return null;
+  try {
+    const slug = api.workspace() ?? "default";
+    const role = (await api.listWorkspaces()).find(
+      (w) => w.slug === slug,
+    )?.role;
+    if (!canManage(role)) return null;
+    const [members, grants] = await Promise.all([
+      api.listMembers(),
+      api.listGrants(),
+    ]);
+    return { role, members, grants };
+  } catch {
+    return null;
+  }
+}
 
 // The tab to open: the one the URL names when it is shown, else Connection
 // when the repo needs attention there, else General.
@@ -984,6 +1008,12 @@ export function render(
   const register = registerSection({ api, toast, go, session });
   // A signed-in member's own agent tokens; built on the first draw, then kept.
   let tokens = null;
+  // The Members and Access sections; built on the first draw that shows them, then kept.
+  let members = null;
+  let access = null;
+  const keepFocus = (selector) => {
+    focus = selector;
+  };
   // One pair per repo, rebuilt when its URL or token state changes, so a
   // saved token gets a fresh, closed form.
   const forms = new Map();
@@ -1050,17 +1080,18 @@ export function render(
         const repos = await api.listRepos();
         if (repos.length === 0) return { repos };
         const hash = pickRepo(route.query, repos);
-        const [cards, counts, rules] = await Promise.all([
+        const [cards, counts, rules, manage] = await Promise.all([
           api.listCards({ repo: hash }),
           api.counts({ repo: hash }),
           api.rules({ repo: hash }),
+          manageData(api, session),
         ]);
-        return { repos, hash, cards, counts, rules };
+        return { repos, hash, cards, counts, rules, manage };
       },
       draw,
     );
     if (!live() || !loaded) return;
-    const { repos, hash, cards, counts, rules } = loaded;
+    const { repos, hash, cards, counts, rules, manage } = loaded;
     if (repos.length === 0) return go("#/board");
     const repo = repos.find((r) => r.hash === hash);
 
@@ -1075,6 +1106,20 @@ export function render(
       tokens ??= tokensSection({ api, toast, copy });
       tokens.update(list);
       return tokens.node;
+    }
+
+    function membersFor() {
+      if (!manage) return null;
+      members ??= membersSection({ api, toast, keepFocus });
+      members.update({ ...manage, me: session.user.login });
+      return [members.node];
+    }
+
+    function accessFor() {
+      if (!manage) return null;
+      access ??= accessSection({ api, toast, keepFocus });
+      access.update({ ...manage, repos });
+      return [access.node];
     }
 
     async function copy(line, code) {
@@ -1142,6 +1187,8 @@ export function render(
         }),
       ],
       agents: [installSection(origin, copy), register, tokensFor(repos)],
+      members: membersFor(),
+      access: accessFor(),
       source: [
         sourceSection(repo, {
           api,
