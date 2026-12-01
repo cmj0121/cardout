@@ -445,7 +445,6 @@ export default {
   "setup.keyPrefix": "Key prefix",
   "setup.nextCard": "Next card",
   "setup.perStatus": "Cards per status",
-  "setup.editLater": "Editing repo settings comes with service mode.",
   "setup.install.title": "Install for agents",
   "setup.install.text":
     "Paste the prompt into your coding agent. It reads the index and installs the skill itself, MCP server included.",
@@ -556,6 +555,16 @@ export default {
   "export.types": "Types to export",
   "export.csv": "Export CSV",
   "export.selected": "{cards} selected",
+
+  // Rename repository
+  "rename.button": "Save name",
+  "rename.hint":
+    "Shown on the board only; the hash and card keys stay. Leave it empty for {fallback}.",
+  "rename.hintNoUrl": "Shown on the board only; the hash and card keys stay.",
+  "rename.yaml": "A repo.name in .cardout.yaml replaces it at the next read.",
+  "rename.required": "Name is required until the repository has a URL",
+  "rename.tooLong": "Name is {n} characters, the limit is {max}",
+  "rename.done": "Renamed to {name}",
 
   // Delete repository
   "delete.title": "Delete repository",

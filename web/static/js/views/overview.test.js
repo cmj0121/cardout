@@ -335,3 +335,24 @@ test("render draws the table and redraws live, keeping open lists and focus", as
     "a stopped view does not reload",
   );
 });
+
+test("a rename redraws the overview with the new name", async () => {
+  const api = createFakeApi({
+    repos: [
+      { hash: A, name: "cmj/cardout", url: "https://github.com/cmj/cardout" },
+      { hash: B, name: "cmj/baton", url: "https://github.com/cmj/baton" },
+    ],
+  });
+  const root = new Node("div");
+  const stop = render(root, { api, go() {}, toast() {} });
+  await settle();
+  assert.match(root.textContent, /cmj\/baton/);
+  await api.updateRepo(B, { name: "Baton" });
+  await settle();
+  assert.match(root.textContent, /Baton/);
+  assert.doesNotMatch(root.textContent, /cmj\/baton/);
+  await api.updateRepo(B, { name: "" });
+  await settle();
+  assert.match(root.textContent, /cmj\/baton/, "a blank name is owner/repo");
+  stop();
+});

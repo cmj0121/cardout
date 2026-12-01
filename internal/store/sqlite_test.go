@@ -2201,10 +2201,49 @@ func TestUpdateRepo(t *testing.T) {
 
 	_, err = s.UpdateRepo(ctx, repoB, RepoPatch{SetToken: true, Token: new("tok")})
 	wantCode(t, err, Invalid) // example.invalid is not GitHub
-	_, err = s.UpdateRepo(ctx, repoB, RepoPatch{SetName: true, Name: " "})
-	wantCode(t, err, Invalid)
 	_, err = s.UpdateRepo(ctx, "FFFFFFFF", RepoPatch{SetName: true, Name: "x"})
 	wantCode(t, err, NotFound)
+}
+
+func TestRenameRepo(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	repo := addRepo(t, s, repoA, "first")
+	legacyRepo(t, s, repoB)
+	if _, err := s.CreateCard(ctx, NewCard{Repo: repoA, Type: "task", Subject: "kept"}, Actor{Kind: "human", Name: "local"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadUnreadable, Error: "auth"}); err != nil {
+		t.Fatal(err)
+	}
+
+	r, err := s.UpdateRepo(ctx, repoA, RepoPatch{SetName: true, Name: "  Renamed  "})
+	if err != nil || r.Hash != repoA || r.Name != "Renamed" || r.ReadStatus != ReadUnreadable {
+		t.Fatalf("rename an unreadable repo = %+v, %v", r, err)
+	}
+	if c, err := s.GetCard(ctx, "CO-"+repoA+"-1"); err != nil || c.Subject != "kept" {
+		t.Fatalf("card after rename = %+v, %v", c, err)
+	}
+
+	u, err := ParseRepoURL(*repo.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, blank := range []string{"", "   "} {
+		r, err = s.UpdateRepo(ctx, repoA, RepoPatch{SetName: true, Name: blank})
+		if err != nil || r.Name != u.DisplayName() {
+			t.Fatalf("blank %q = %+v, %v, want %q", blank, r, err, u.DisplayName())
+		}
+	}
+
+	_, err = s.UpdateRepo(ctx, repoA, RepoPatch{SetName: true, Name: strings.Repeat("x", MaxRepoName+1)})
+	wantCode(t, err, Invalid)
+	if r, _ := s.getRepo(ctx, s.db, repoA); r.Name != u.DisplayName() {
+		t.Fatalf("a refused name changed it to %q", r.Name)
+	}
+	// A repo without a URL has no owner/repo to go back to.
+	_, err = s.UpdateRepo(ctx, repoB, RepoPatch{SetName: true, Name: " "})
+	wantCode(t, err, Invalid)
 }
 
 func TestSetRepoReadAndListReadable(t *testing.T) {

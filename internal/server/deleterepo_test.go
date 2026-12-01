@@ -14,9 +14,10 @@ import (
 )
 
 // doOrigin sends a request as the board's browser does, with an Origin header.
-func (e *apiEnv) doOrigin(t *testing.T, method, path string) *httptest.ResponseRecorder {
+func (e *apiEnv) doOrigin(t *testing.T, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(method, path, nil)
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", "http://127.0.0.1:8080")
 	rec := httptest.NewRecorder()
 	e.h.ServeHTTP(rec, req)
@@ -33,7 +34,7 @@ func TestDeleteRepoLocal(t *testing.T) {
 	if msg := assertError(t, e.do(t, "DELETE", "/api/v1/repos/"+repoA, ""), "forbidden"); !strings.Contains(msg, "board") {
 		t.Errorf("forbidden message = %q", msg)
 	}
-	if rec := e.doOrigin(t, "DELETE", "/api/v1/repos/"+repoA); rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
+	if rec := e.doOrigin(t, "DELETE", "/api/v1/repos/"+repoA, ""); rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
 		t.Fatalf("delete = %d %s, want 204", rec.Code, rec.Body.String())
 	}
 	repos := ok[[]store.Repo](t, e, "GET", "/api/v1/repos", "", 200)
@@ -41,7 +42,7 @@ func TestDeleteRepoLocal(t *testing.T) {
 		t.Fatalf("repos after delete = %+v", repos)
 	}
 	assertError(t, e.do(t, "GET", "/api/v1/cards/CO-"+repoA+"-1", ""), "not_found")
-	assertError(t, e.doOrigin(t, "DELETE", "/api/v1/repos/"+repoA), "not_found")
+	assertError(t, e.doOrigin(t, "DELETE", "/api/v1/repos/"+repoA, ""), "not_found")
 }
 
 func TestDeleteRepoSignedIn(t *testing.T) {

@@ -505,3 +505,23 @@ test("More actions turns solid while it holds the current view", async () => {
   assert.equal(solid(more()), false, "nothing is folded on a wide row");
   nav.stop();
 });
+
+test("a renamed repo shows its new name in the picker on the next change", async () => {
+  const { nav, show, api } = setup();
+  await show("#/board?repo=A7C04E91");
+  const options = () =>
+    walk(nav.el)
+      .find((n) => n.tag === "select")
+      .children.map((o) => [o.attrs.value, o.textContent]);
+  assert.deepEqual(options()[1], ["A7C04E91", "cmj/wisdom"]);
+  api.repos = REPOS.map((r) =>
+    r.hash === "A7C04E91" ? { ...r, name: "Wisdom" } : r,
+  );
+  api.change();
+  await settle();
+  assert.deepEqual(options(), [
+    ["3F9A1B2C", "cmj/cardout"],
+    ["A7C04E91", "Wisdom"],
+  ]);
+  nav.stop();
+});

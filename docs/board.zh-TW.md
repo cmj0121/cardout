@@ -76,6 +76,9 @@
   **Install for agents** 可一鍵複製安裝提示與依看板位址產生的 `claude mcp add` 那一行；**Search engines**
   顯示該 repo 的 `seo.visibility`，連到 `robots.txt`、sitemap，公開時還有 `/r/<hash>`，並提供可複製到
   `.cardout.yaml` 的 `seo:` 片段。版本資訊位於帳號選單中。
+- **Name** 位於 **Repo setup** 最前面，不論 repo 的讀取狀態都會顯示，可修改 repo 在看板上的名稱；hash 與 card
+  key 不變。欄位留空再按 **Save name** 會回到 `owner/repo`；超過 200 個字元的名稱會在欄位旁顯示錯誤且不送出。
+  navbar 的 repo 選單、總覽與其他開著的看板會立刻顯示新名稱。`.cardout.yaml` 的 `repo.name` 會在下次讀取時取代它。
 - **Delete repository** 位於 **Repo setup** 最後，不論 repo 的讀取狀態都會顯示（包括 unreadable 的 repo），
   會把 repo 從 CardOut 永久移除：它列出會刪除的內容（card 與其留言和歷程、card 的連結與依賴關係、run 報告、規則與
   儲存的 token），建議先用 **Export CSV** 匯出，並且要完全照樣輸入 repo 名稱後 **Delete repository** 才能按下。

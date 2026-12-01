@@ -245,6 +245,7 @@ func (a *api) probe(ctx context.Context, u store.RepoURL, token *string) error {
 }
 
 // updateRepo applies {"url"?, "name"?, "token"?: string|null}; a new URL or token is probed first.
+// Only a person on the board may rename; a blank name goes back to owner/repo.
 func (a *api) updateRepo(c *gin.Context) {
 	fields, err := decodeObject(c)
 	if err != nil {
@@ -274,6 +275,10 @@ func (a *api) updateRepo(c *gin.Context) {
 			a.fail(c, invalid("invalid "+name+": "+err.Error()))
 			return
 		}
+	}
+	if p.SetName && !boardSession(c) {
+		a.fail(c, &store.Error{Code: store.Forbidden, Message: "only a person on the board can rename a repository"})
+		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), checkTimeout)
 	defer cancel()

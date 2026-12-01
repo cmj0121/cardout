@@ -285,7 +285,7 @@ type RepoPatch struct {
 	SetURL   bool
 	URL      string // set the URL only when it is NULL (a legacy repo); changing a URL that is set -> Invalid
 	SetName  bool
-	Name     string
+	Name     string // blank -> the URL's DisplayName(); a repo without a URL -> Invalid
 	SetToken bool
 	Token    *string // nil clears the token; either way a linked account is unlinked
 	// SetTokenLogin links the GitHub account TokenLogin to a github.com repo without a token of

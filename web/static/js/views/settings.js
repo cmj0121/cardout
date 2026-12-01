@@ -25,6 +25,7 @@ import {
 } from "./repo-form.js";
 import { languageField } from "./language.js";
 import { landing } from "./overview.js";
+import { parseRepoURL } from "../repourl.js";
 import { trackDirty } from "./create.js";
 import { t, tn } from "../i18n.js";
 
@@ -523,6 +524,96 @@ function tokenLine(repo, { api, toast, form }) {
   return line;
 }
 
+// The longest display name the server takes, in characters.
+export const MAX_REPO_NAME = 200;
+
+// What the rename sends for `typed`: the trimmed name, "" to go back to
+// owner/repo. Throws for a name the server would refuse, so nothing is sent.
+export function renameInput(repo, typed) {
+  const name = String(typed ?? "").trim();
+  if (name === "" && !repo.url) throw new Error(t("rename.required"));
+  const n = [...name].length;
+  if (n > MAX_REPO_NAME)
+    throw new Error(t("rename.tooLong", { n, max: MAX_REPO_NAME }));
+  return { name };
+}
+
+// The rename form: the display name, blank for owner/repo. Built once per
+// repo name by the caller, so a live redraw keeps what is typed.
+export function renameForm({ api, toast, repo }) {
+  const id = `rename-${repo.hash}`;
+  const fallback = repo.url ? parseRepoURL(repo.url)?.displayName : null;
+  const input = h("input", {
+    id,
+    name: "name",
+    type: "text",
+    autocomplete: "off",
+    spellcheck: "false",
+    placeholder: fallback ?? "",
+    "aria-describedby": `${id}-hint ${id}-error`,
+  });
+  input.value = repo.name;
+  const error = h("p", {
+    class: "form-error",
+    id: `${id}-error`,
+    role: "alert",
+  });
+  const button = iconAction("button", {
+    type: "submit",
+    name: "check",
+    label: t("rename.button"),
+    className: "icon-button-primary icon-button-labelled",
+  });
+  const form = h(
+    "form",
+    { class: "rename-form", novalidate: true },
+    h(
+      "label",
+      { class: "field", for: id },
+      h("span", { class: "field-label" }, t("repo.name")),
+      h(
+        "span",
+        { class: "field-hint", id: `${id}-hint` },
+        fallback ? t("rename.hint", { fallback }) : t("rename.hintNoUrl"),
+        " ",
+        t("rename.yaml"),
+      ),
+      input,
+    ),
+    error,
+    h("div", { class: "setup-actions" }, button),
+  );
+  const dirty = trackDirty(form);
+  input.addEventListener("input", () => {
+    error.textContent = "";
+    input.removeAttribute("aria-invalid");
+  });
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    let patch;
+    try {
+      patch = renameInput(repo, input.value);
+    } catch (err) {
+      error.textContent = err.message;
+      input.setAttribute("aria-invalid", "true");
+      input.focus();
+      return;
+    }
+    setBusy(button, true);
+    try {
+      const renamed = await api.updateRepo(repo.hash, patch);
+      dirty.clear();
+      toast(t("rename.done", { name: renamed?.name ?? patch.name }));
+    } catch (err) {
+      error.textContent = sentence(err.message);
+      toast(sentence(err.message), "error");
+    } finally {
+      setBusy(button, false);
+    }
+  });
+  return form;
+}
+
 // True once `typed` names the repo exactly, as the delete asks.
 export const confirmsDelete = (repo, typed) => typed.trim() === repo.name;
 
@@ -670,15 +761,16 @@ function strip(rows, total) {
   );
 }
 
-function details(repo, rows) {
+// rename: the repo's rename form, built by the caller.
+function details(repo, rows, rename) {
   const total = rows.reduce((n, r) => n + r.count, 0);
   return section(
     "setup-repo",
     t("field.repo"),
+    rename,
     h(
       "dl",
       { class: "fields setup-fields" },
-      field(t("repo.name"), repo.name),
       field(t("setup.keyPrefix"), h("code", {}, `CO-${repo.hash}`)),
       field(
         t("setup.nextCard"),
@@ -704,7 +796,6 @@ function details(repo, rows) {
         ),
       ),
     ),
-    h("p", { class: "setup-note" }, t("setup.editLater")),
   );
 }
 
@@ -734,6 +825,15 @@ export function render(
       onDeleted: async () => go(await landing(api)),
     });
     deleteForms.set(repo.hash, { name: repo.name, form });
+    return form;
+  };
+  // repo hash → its rename form, rebuilt once the name changes.
+  const renameForms = new Map();
+  const renameFormFor = (repo) => {
+    const kept = renameForms.get(repo.hash);
+    if (kept?.name === repo.name && kept.url === repo.url) return kept.form;
+    const form = renameForm({ api, toast, repo });
+    renameForms.set(repo.hash, { name: repo.name, url: repo.url, form });
     return form;
   };
   const formsFor = (repo) => {
@@ -810,7 +910,7 @@ export function render(
         { class: "page setup-page" },
         h("h1", { class: "page-title" }, t("nav.settings")),
         languageSection(),
-        details(repo, statusRows(counts)),
+        details(repo, statusRows(counts), renameFormFor(repo)),
         sourceSection(repo, {
           api,
           toast,
