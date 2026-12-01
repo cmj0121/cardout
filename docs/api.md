@@ -38,8 +38,8 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `POST /repos/:hash/issues/import` | Files the repo's open GitHub issues as cards, signed-in only (see below).      |
 | `GET /cards/:key`                 | Returns one card with its activity log.                                        |
 | `PATCH /cards/:key`               | Edits any of `subject`, `summary`, `type`, `ac`, `parent`, `branch`, `pr`.     |
-| `GET /cards/:key/ancestors`       | Lists the card's parents up the tree.                                          |
-| `GET /cards/:key/tree`            | Returns the card with its nested cards.                                        |
+| `GET /cards/:key/ancestors`       | Lists the card's parents up the tree, the root first.                          |
+| `GET /cards/:key/tree`            | Returns the card with its nested cards: `{card, children}` at each level.      |
 | `POST /cards/:key/move`           | Reorders the card next to another: one of `before` or `after`.                 |
 | `POST /cards/:key/comments`       | Adds a comment: `text`.                                                        |
 | `POST /cards/:key/close`          | Closes the card: `text`, the reason.                                           |
@@ -51,16 +51,19 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `POST /github/import`             | Imports up to 50 of them, linked to the account: `repos`, `owner/name` each.   |
 | `POST /repos/:hash/link-login`    | Links a repo with no token to the signed-in account, once its token reads it.  |
 
-Paths are under `/api/v1`. `?status=` and `?type=` may repeat. `place` is `top` or `bottom` (the default).
+Paths are under `/api/v1`. `GET /repos` lists the repositories by name. `?status=` and `?type=` may repeat; `?q=`
+keeps the cards whose subject or summary holds its text, ignoring case. `place` is `top` or `bottom` (the default).
 `"parent": null` in a `PATCH` clears the parent, and `"branch": null` or `"pr": null` clears the branch or pull
 request; `pr` must be an `http` or `https` URL. Filing and `PATCH` also take `agent` and `model`, the card's
 [agent and model](cards.md#agent-and-model); `null` or an empty string clears them. They also take `dependsOn`, a
-list of card keys the card [depends on](lifecycle.md#dependencies); `[]` clears it. `move` takes a card key and
-returns the repo's cards in their new order. `close` refuses a `closed` card, and a `merged` one unless a human
-closes it. `merged/close` returns the cards it closed in rank order (`[]` when none was merged); without `text` their
-close comment says they were closed with every merged card from the board. `unblock` accepts any status except
-`merged` and `blocked`. `queue` and `unqueue` return the cards they moved, and answer `forbidden` for a task or bug
-in another status or held by an agent, `invalid` for an epic or story with nothing to move.
+list of card keys the card [depends on](lifecycle.md#dependencies); `[]` clears it. `PATCH` answers `forbidden` for
+a `merged` or `closed` card, and `invalid` when it would turn a card with dependencies, or one another card depends
+on, into an epic or story. `move` takes a card key and returns the repo's cards in their new order. `close` refuses
+a `closed` card, and a `merged` one unless a human closes it. `merged/close` returns the cards it closed in rank
+order (`[]` when none was merged); without `text` their close comment says they were closed with every merged card
+from the board. `unblock` accepts any status except `merged` and `blocked`. `queue` and `unqueue` return the cards
+they moved, and answer `forbidden` for a task or bug in another status or held by an agent, `invalid` for an epic or
+story with nothing to move.
 `runs` returns `{runs}`, the reports agents filed with the `run_report` MCP tool (see
 [MCP](mcp.md#run-reports)); the board keeps the newest 100 of each repo.
 `:key` in a `/cards/:key` path may also be the short key `CO-<ID>`, resolved as the MCP tools do (see
@@ -70,6 +73,35 @@ in another status or held by an agent, `invalid` for an epic or story with nothi
 `blocked`, `0` when none; epics and stories are not counted. `blocked` lists the repo's blocked tasks and bugs in
 rank order, each with `key`, `subject`, and the `reason` and `at` of its last move to `blocked` (`""` and `null`
 when none is recorded); `[]` when none is blocked.
+`session` returns `{"authEnabled": true, "user": {"login", "name", "avatarUrl"}}`, `user` being `null` when nobody is
+signed in. `github/repos` returns `{repos, nextPage}`: each repository's `fullName`, `url`, `private`, `description`,
+`pushedAt` and `imported` (its hash when it is already on the board, else `null`), and `nextPage` `null` on the last
+page. `github/import` takes 1 to 50 distinct names and returns `{results}`, one per name with `fullName`, `status`
+(`created`, `linked`, `exists` or `error`), `repo` and `message` (why it failed, else `null`).
+
+## Cards
+
+Every endpoint that returns a card returns the same fields:
+
+| Field                                  | Holds                                                                       |
+| -------------------------------------- | --------------------------------------------------------------------------- |
+| `key`, `shortKey`, `repo`, `id`        | The full key, `CO-<ID>`, the repository hash and the card's number.         |
+| `type`, `status`, `derived`            | `derived` is `true` when the status is an epic's or story's, worked out.    |
+| `subject`, `summary`, `ac`             | The card's text; `ac` is `[]` when it has no acceptance criteria.           |
+| `parent`, `rank`                       | The parent's key or `null`, and the card's place in the repo's order.       |
+| `pick`                                 | `{at, agent, leaseUntil}` while an agent holds the card, else `null`.       |
+| `branch`, `pr`, `agent`, `model`       | Where the work lives and who works it; `null` when unset.                   |
+| `issue`                                | The linked GitHub issue, else `null` (see [GitHub issues](#github-issues)). |
+| `dependsOn`, `waitingOn`, `closedDeps` | Its [dependencies](lifecycle.md#dependencies): all, not yet done, closed.   |
+| `stackedOn`                            | The card its branch is [stacked on](lifecycle.md#stacked-cards), or `null`. |
+| `passedAt`, `verifyFailures`           | When it passed verification (`null` until then); its failed tries.          |
+| `mergeChecks`, `mergeDueAt`            | The merge checks made, and when the next one is due.                        |
+| `verifyBase`                           | The default branch's head when the card last entered `verifying`.           |
+| `createdAt`, `updatedAt`               | Timestamps.                                                                 |
+| `activity`                             | Every event, oldest first: `at`, `actor` (`kind`, `name`), `kind`, `text`.  |
+
+An event's `actor.kind` is `human`, `agent` or `system`, and its `kind` names what happened, such as `comment`,
+`status`, `pick` or `merge`; a status move also carries `from` and `to`.
 
 ## GitHub issues
 
@@ -77,9 +109,10 @@ when none is recorded); `[]` when none is blocked.
 at the bottom, oldest issue first: the title is the subject, the body the summary (HTML comments, such as the
 hidden notes of issue templates, are dropped) and a `bug` label makes it a `bug`, any other a `task`. Pull requests
 are left out. It needs a signed-in browser session, so an agent or an MCP client cannot import: without GitHub
-sign-in it answers `not_found`, without a session `unauthorized`. It reads with the repository's token, its own or
-the one it borrows from a GitHub sign-in; with neither it answers `conflict`, and when GitHub refuses or cannot be
-reached `unavailable` (502), each with a plain-language `message` and no card filed. It returns
+sign-in it answers `not_found`, without a session `unauthorized`, and for a repository not on `github.com`
+`invalid`. It reads with the repository's token, its own or the one it borrows from a GitHub sign-in; with neither it
+answers `conflict`, and when GitHub refuses or cannot be reached `unavailable` (502), each with a plain-language
+`message` and no card filed. It returns
 `{"imported": [cards], "skipped": n}`, where `skipped` counts the issues a card of the repository already links to,
 so importing again files only the new ones.
 
@@ -119,8 +152,11 @@ naming its hash. `token` is a GitHub access token, accepted for `github.com` onl
 carries `url`, `hasToken`, `tokenSource` (`none`, `repo` for its own token, or `login` for a token borrowed from a
 GitHub sign-in; never the token or the login), `defaultBranch`, `readStatus` (`unknown`, `ok`, `unreadable` or `no_url`),
 `lastReadError`, `lastReadAt` and `rulesHash` (the legacy `repo.hash` in its `.cardout.yaml`, ignored; the hash comes
-from the git URL). `lastCheckAt` is the merge checker's last read and `nextCheckAt` that time plus the rules' merge
-interval; both are null when the server never checked the repository or cannot read it.
+from the git URL). `rulesFile` is `present` or `missing`, as the last read found `.cardout.yaml` on the default branch,
+and `rulesSource` (`remote` or `agent`), `rulesSyncedBy` and `rulesSyncedAt` say where the rules in force came from
+(see [Repository rules](repo-rules.md#which-rules-are-in-force)); each is null until known. `lastCheckAt` is the
+merge checker's last read and `nextCheckAt` that time plus the rules' merge interval; both are null when the server
+never checked the repository or cannot read it.
 
 `link-login` needs a board session (`401` without one, `404` while GitHub sign-in is off) and links a
 `github.com` repository that has no token to the signed-in account, as an import does. It first reads the
@@ -147,9 +183,10 @@ event stream, and the merge check never reads the repository again.
 `events` is a `text/event-stream` that opens with `retry: 3000` and an `event: ready`, then sends an
 `event: change` whenever the repo's cards or rules change, from the API or from agents over MCP, with data such as
 `{"repo":"772154CE","kind":"cards","keys":["CO-772154CE-1"]}`. `kind` is `cards`, `rules`, `runs` (a run report
-was filed), `repos` (a repository was registered, renamed or deleted; sent to every stream) or `resync` (the client fell
-behind and should refetch everything). `keys` is informational; refetch what you show. An idle stream gets a
-`: ping` comment every 25 seconds. The server holds at most 64 streams, 16 per repo; past that it answers `503`.
+was filed), `repos` (a repository was registered, edited, read or deleted; sent to every stream, with `repo` `""`)
+or `resync` (the client fell behind and should refetch everything). `keys` is informational; refetch what you show.
+An idle stream gets a `: ping` comment every 25 seconds. The server holds at most 64 streams, 16 per repo; past that,
+or while it shuts down, it answers `unavailable` (503).
 `GET /events` is the same stream for every repo at once, as the board's overview follows it; its changes name their
 repo, and it counts as one more repo (`""`) toward the per-repo cap.
 
@@ -157,9 +194,10 @@ repo, and it counts as one more repo (`""`) toward the per-repo cap.
 
 With GitHub sign-in on, a write that carries an `Origin` header, as the board's do, needs a sign-in and is recorded
 as the signed-in GitHub login. Every other request, such as `curl` without `Origin`, is recorded as the human
-`local`. In service mode every request needs the bearer token or the owner's session, and every write is recorded
-as the owner. `/github/*` needs a sign-in, and answers `not_found` while sign-in is off. Unknown body fields are
-rejected. Errors come back as `{"error":{"code":"…","message":"…"}}` with `code` one of `invalid` or `cross_repo`
-(400), `unauthorized` (401, sign in with GitHub, or send the bearer token in service mode), `not_found` (404),
-`forbidden` or `conflict` (409), or `unavailable` (502) when the repository could not be reached for a reason that
-may pass, such as a network failure, a rate limit or a timeout.
+`local`. In service mode every request but `GET /session` needs the bearer token, an OAuth access token or the
+owner's session, and every write is recorded as the owner. `/github/*` needs a sign-in, and answers `not_found`
+while sign-in is off. Unknown body fields are rejected. Errors come back as `{"error":{"code":"…","message":"…"}}`
+with `code` one of `invalid` or `cross_repo` (400), `unauthorized` (401, sign in with GitHub, or send the bearer
+token in service mode), `not_found` (404), `forbidden` or `conflict` (409), `unavailable` (502) when the repository
+could not be reached for a reason that may pass, such as a network failure, a rate limit or a timeout, `busy` (503)
+when the database stayed locked too long to write (try again), or `internal` (500).

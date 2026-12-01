@@ -31,7 +31,7 @@ cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com
 | `/r/<HASH>`    | The public repository's entry page: its name and card counts per status.                  |
 | `/healthz`     | The liveness probe (see [Probes](#probes)).                                               |
 | `/readyz`      | The readiness probe (see [Probes](#probes)).                                              |
-| Anything else  | `404 not found`: the board, `/api/*`, `/mcp` and `/skill/*`.                              |
+| Anything else  | `404 not found`: the board, `/api/*`, `/mcp`, `/skill/*` and `/metrics`.                  |
 
 Only `GET` and `HEAD` of those paths reach the server from another machine, from any client whose `Host`
 is the public host, or from any request that carries a forwarding header (`X-Forwarded-For`, `X-Forwarded-Host`,
@@ -194,7 +194,8 @@ consent page asks to **Allow** or **Deny**. Allow sends a one-time code back to 
   code can reach only a program on the owner's machine; PKCE `S256` is required. Codes last 5 minutes and work once.
 - The access token is a session of the owner: it lasts 30 days, the database keeps only its SHA-256, and it acts as
   the login that granted it. There are no refresh tokens: when it expires the client asks to sign in again.
-- Signing out of the board with **Forget token** deletes the account and with it every access token it granted.
+- Signing out of the board with **Sign out and forget my GitHub token** deletes the account and with it every
+  access token it granted.
 - The browser part runs on the public origin, where the session cookie lives; the protected-resource metadata
   names the `/mcp` of the host the client used.
 
@@ -213,9 +214,10 @@ claude mcp add --transport http cardout https://cards.example.com/mcp \
 curl -H "Authorization: Bearer $CARDOUT_TOKEN" https://cards.example.com/metrics
 ```
 
-`/skill/` in service mode names the public URL as its origin, and its `curl` and `claude mcp add` commands send
-`Authorization: Bearer $CARDOUT_TOKEN`. It never contains the token: it asks for `CARDOUT_TOKEN` to be set in the
-agent's environment first. The agent needs the token to read `/skill/` itself, too (see [MCP](mcp.md#install)).
+`/skill/` in service mode names the public URL as its origin, and with `CARDOUT_TOKEN` set its `curl` and
+`claude mcp add` commands send `Authorization: Bearer $CARDOUT_TOKEN`. It never contains the token: it asks for
+`CARDOUT_TOKEN` to be set in the agent's environment first. The agent needs the token to read `/skill/` itself,
+too (see [MCP](mcp.md#install)).
 
 To rotate the token, change `CARDOUT_TOKEN` and restart the server; every client then needs the new one. There is
 one token at a time. Board sign-ins survive the restart.
@@ -579,6 +581,23 @@ bin/cardout migrate down-to 3
 Going down to 3 drops the GitHub accounts, the sessions and the link from imported repositories to the account, so
 repositories imported from GitHub lose their token. Add a token again in **Repo setup** for each private one.
 
+The current table version is 15 (above). Versions 8 to 14 each add columns or a table; going down past one drops what it
+added, with its values. For a release from before version N, go down to N − 1:
+
+| Version | Adds                                                                               |
+| ------- | ---------------------------------------------------------------------------------- |
+| 8       | The GitHub issue a card was imported from.                                         |
+| 9       | The sync of a card to its GitHub issue.                                            |
+| 10      | The hash of the pick token handed to a card's holder.                              |
+| 11      | The card a card's branch is stacked on.                                            |
+| 12      | The cards a card depends on.                                                       |
+| 13      | The coordinators' run reports.                                                     |
+| 14      | Where a repository's rules came from, and whether `.cardout.yaml` was found on it. |
+
+```sh
+bin/cardout migrate down-to 7
+```
+
 ## Probes
 
 Two endpoints tell a load balancer or orchestrator how the server is. Both answer `GET` and `HEAD`, and both are
@@ -684,7 +703,7 @@ non-GitHub hosts. A bind mount in place of the volume must be writable by that u
 - **GitHub sign-in only in service mode.** In public mode [sign-in](#github-sign-in) is loopback-only, so with the
   container's non-loopback `--listen` the server skips it with a warning; public mode stores no token, so
   `CARDOUT_SECRET` is optional. In service mode the board needs sign-in, with its callback at
-  `<--public-url>/auth/github/callback`; the API and the agent tools need only the token.
+  `<--public-url>/auth/github/callback`; the API and the agent tools take the token or an OAuth access token.
 
 ### Compose
 
@@ -884,7 +903,7 @@ Pushing a tag that starts with `v` runs `.github/workflows/release.yml`, which r
 GitHub release with:
 
 - six binaries, for Linux, macOS and Windows on `amd64` and `arm64`, in `tar.gz` archives (`zip` on Windows)
-  that include the READMEs;
+  that include the READMEs and the license;
 - `checksums.txt` and a changelog from the git history;
 - a multi-arch image (`linux/amd64`, `linux/arm64`), `ghcr.io/cmj0121/cardout:<version>`, also tagged `latest`
   unless the tag is a prerelease.

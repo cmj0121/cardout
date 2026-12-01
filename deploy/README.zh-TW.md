@@ -4,10 +4,13 @@
 
 本文件以英文版 README.md 為準。
 
-兩個範例都以本機模式（只限 loopback，`127.0.0.1:8080`）執行 `cardout serve`，並在失敗時重新啟動：
+兩個範例都以 standalone 模式（只限 loopback，`127.0.0.1:8080`）執行 `cardout serve`，並在失敗時重新啟動：
 
 - [`systemd/cardout.service`](systemd/cardout.service) — 以專屬 `cardout` 使用者執行的 Linux 系統服務。
 - [`launchd/com.cardout.server.plist`](launchd/com.cardout.server.plist) — 為你的使用者執行的 macOS LaunchAgent。
+
+[`caddy/Caddyfile`](caddy/Caddyfile) 不是服務：它設定 `compose.yaml` 在 CardOut 前方執行的 Caddy proxy
+（見 [Compose](../docs/modes.zh-TW.md#compose)）。
 
 兩者都從環境變數讀取設定，從不使用 flag，因此 secret 不會出現在行程列表中：
 `CARDOUT_SECRET`（至少 32 bytes，例如 `openssl rand -hex 32`）、`CARDOUT_DB_DRIVER`（`sqlite` 為預設值，
@@ -79,7 +82,7 @@ sudo userdel cardout
 ### 強化說明
 
 此 unit 不具任何 capability，`/var/lib/cardout` 以外的檔案系統皆為唯讀，`/tmp` 與 `/dev` 為私有，
-只允許 IPv4/IPv6/Unix socket，並使用 `@system-service` system-call 集合。`ProtectHome=yes` 會隱藏
+只允許 IPv4/IPv6/Unix socket，並使用排除 `@privileged` 的 `@system-service` system-call 集合。`ProtectHome=yes` 會隱藏
 `/home`、`/root` 與 `/run/user`；cardout 只透過 https 擷取 git 儲存庫，且它的 `HOME` 是
 `/var/lib/cardout`，因此不需要那些路徑。若你的環境需要（例如使用 ssh git URL，金鑰放在某使用者的
 `~/.ssh`），請移除那一行。可用 `systemd-analyze security cardout` 檢查結果。

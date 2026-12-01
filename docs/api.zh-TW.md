@@ -40,8 +40,8 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `POST /repos/:hash/issues/import` | 把該 repo 的 open GitHub issue 建成 card，僅限已登入的人（見下方）。         |
 | `GET /cards/:key`                 | 回傳單張 card 及其活動紀錄。                                                 |
 | `PATCH /cards/:key`               | 編輯 `subject`、`summary`、`type`、`ac`、`parent`、`branch`、`pr` 任一欄位。 |
-| `GET /cards/:key/ancestors`       | 沿樹狀結構向上列出 card 的上層。                                             |
-| `GET /cards/:key/tree`            | 回傳 card 及其巢狀 card。                                                    |
+| `GET /cards/:key/ancestors`       | 沿樹狀結構向上列出 card 的上層，根在最前。                                   |
+| `GET /cards/:key/tree`            | 回傳 card 及其巢狀 card：每一層都是 `{card, children}`。                     |
 | `POST /cards/:key/move`           | 將 card 移到另一張旁：`before` 或 `after` 擇一。                             |
 | `POST /cards/:key/comments`       | 新增留言：`text`。                                                           |
 | `POST /cards/:key/close`          | 關閉 card：`text` 為原因。                                                   |
@@ -53,12 +53,14 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `POST /github/import`             | 匯入其中最多 50 個，並連結到該帳號：`repos`，每個為 `owner/name`。           |
 | `POST /repos/:hash/link-login`    | 登入帳號的 token 讀得到時，將沒有 token 的儲存庫連結到該帳號。               |
 
-路徑皆位於 `/api/v1` 底下。`?status=` 與 `?type=` 可重複。`place` 為 `top` 或 `bottom`（預設）。
+路徑皆位於 `/api/v1` 底下。`GET /repos` 依名稱列出儲存庫。`?status=` 與 `?type=` 可重複；`?q=` 只保留 subject 或
+summary 含有該文字（不分大小寫）的 card。`place` 為 `top` 或 `bottom`（預設）。
 在 `PATCH` 中傳入 `"parent": null` 即清除上層，
 傳入 `"branch": null` 或 `"pr": null` 則清除 branch 或 pull request；`pr` 必須是 `http` 或 `https` URL。
 建立 card 與 `PATCH` 也接受 `agent` 與 `model`，即 card 的 [agent 與 model](cards.zh-TW.md#agent-與-model)；
 傳入 `null` 或空字串則清除。兩者也接受 `dependsOn`，即 card [相依](lifecycle.zh-TW.md#相依)的 card 鍵值清單；
-傳入 `[]` 則清除。
+傳入 `[]` 則清除。`PATCH` 對 `merged` 或 `closed` card 回應 `forbidden`；若會把有相依、或被其他 card 相依的 card
+改成 epic 或 story，則回應 `invalid`。
 `move` 接受一個 card 鍵值，並回傳該 repo 依新順序排列的 card。
 `close` 拒絕 `closed` card；`merged` card 只有人類能關閉。`merged/close` 依排序回傳它關閉的 card
 （沒有 merged card 時為 `[]`）；未提供 `text` 時，close comment 會說明是隨所有 merged card 一起從看板關閉。
@@ -72,13 +74,43 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 `counts` 是處於 `queued`、`planning`、`processing`、`verifying` 與 `blocked` 的 task 與 bug 數量，沒有時為 `0`；
 epic 與 story 不計入。`blocked` 依排序列出該 repo 被 blocked 的 task 與 bug，各有 `key`、`subject`，
 以及最後一次移到 `blocked` 的 `reason` 與 `at`（沒有紀錄時為 `""` 與 `null`）；沒有 blocked card 時為 `[]`。
+`session` 回傳 `{"authEnabled": true, "user": {"login", "name", "avatarUrl"}}`，沒有人登入時 `user` 為 `null`。
+`github/repos` 回傳 `{repos, nextPage}`：每個儲存庫的 `fullName`、`url`、`private`、`description`、`pushedAt` 與
+`imported`（已在看板上時為它的 hash，否則為 `null`），最後一頁的 `nextPage` 為 `null`。`github/import` 接受 1 到 50
+個不重複的名稱，回傳 `{results}`，每個名稱一筆，含 `fullName`、`status`（`created`、`linked`、`exists` 或 `error`）、
+`repo` 與 `message`（失敗原因，否則為 `null`）。
+
+## Card
+
+每個回傳 card 的 endpoint 都回傳相同的欄位：
+
+| 欄位                                   | 內容                                                                    |
+| -------------------------------------- | ----------------------------------------------------------------------- |
+| `key`、`shortKey`、`repo`、`id`        | 完整鍵值、`CO-<ID>`、儲存庫 hash 與 card 編號。                         |
+| `type`、`status`、`derived`            | 狀態是推導出的 epic 或 story 狀態時，`derived` 為 `true`。              |
+| `subject`、`summary`、`ac`             | card 的文字；沒有 acceptance criteria 時 `ac` 為 `[]`。                 |
+| `parent`、`rank`                       | 上層的鍵值或 `null`，以及 card 在該 repo 排序中的位置。                 |
+| `pick`                                 | agent 持有 card 時為 `{at, agent, leaseUntil}`，否則為 `null`。         |
+| `branch`、`pr`、`agent`、`model`       | 工作成果的位置與由誰處理；未設定時為 `null`。                           |
+| `issue`                                | 連結的 [GitHub issue](#github-issue)，否則為 `null`。                   |
+| `dependsOn`、`waitingOn`、`closedDeps` | 它的[相依](lifecycle.zh-TW.md#相依)：全部、尚未完成的、已關閉的。       |
+| `stackedOn`                            | [疊著的](lifecycle.zh-TW.md#疊著的-card) base card，否則為 `null`。     |
+| `passedAt`、`verifyFailures`           | 通過驗證的時間（之前為 `null`）；驗證失敗的次數。                       |
+| `mergeChecks`、`mergeDueAt`            | 已做的 merge 檢查次數，以及下一次檢查的時間。                           |
+| `verifyBase`                           | card 最後一次進入 `verifying` 時預設分支的 head。                       |
+| `createdAt`、`updatedAt`               | 時間戳記。                                                              |
+| `activity`                             | 每一筆事件，由舊到新：`at`、`actor`（`kind`、`name`）、`kind`、`text`。 |
+
+事件的 `actor.kind` 為 `human`、`agent` 或 `system`；`kind` 說明發生了什麼，例如 `comment`、`status`、`pick` 或
+`merge`；狀態移動還帶有 `from` 與 `to`。
 
 ## GitHub issue
 
 `POST /repos/:hash/issues/import` 把 `github.com` 儲存庫的每個 open issue 建成一張 `initial` card，從最舊的 issue 起
 依序排在最後：標題成為 subject，內文成為 summary（HTML 註解，例如 issue 範本的隱藏說明，會被移除），
 有 `bug` label 的是 `bug`，其餘是 `task`。Pull request 不會匯入。它需要已登入的瀏覽器 session，所以 agent 與
-MCP client 無法匯入：沒有開啟 GitHub 登入時回傳 `not_found`，沒有 session 時回傳 `unauthorized`。
+MCP client 無法匯入：沒有開啟 GitHub 登入時回傳 `not_found`，沒有 session 時回傳 `unauthorized`，
+儲存庫不在 `github.com` 上時回傳 `invalid`。
 它以儲存庫的 token 讀取，即儲存庫自己的 token，或從 GitHub 登入借用的 token；兩者都沒有時回傳 `conflict`，
 GitHub 拒絕或無法連線時回傳 `unavailable`（502），都附上白話的 `message`，且不建立任何 card。
 它回傳 `{"imported": [cards], "skipped": n}`，`skipped` 是該儲存庫已有 card 連結的 issue 數，
@@ -118,7 +150,10 @@ card 不會發出任何 GitHub 請求。
 儲存庫的 URL 一經設定就無法變更。每個儲存庫都帶有 `url`、`hasToken`、`tokenSource`（`none`；`repo` 表示它自己的 token；
 `login` 表示借用 GitHub 登入的 token；絕不含 token 或登入名稱）、`defaultBranch`、
 `readStatus`（`unknown`、`ok`、`unreadable` 或 `no_url`）、`lastReadError`、`lastReadAt` 與
-`rulesHash`（它的 `.cardout.yaml` 中舊版的 `repo.hash`，會被忽略；hash 由 git URL 產生）。`lastCheckAt` 是
+`rulesHash`（它的 `.cardout.yaml` 中舊版的 `repo.hash`，會被忽略；hash 由 git URL 產生）。`rulesFile` 為 `present` 或
+`missing`，表示上次讀取時預設分支上有沒有 `.cardout.yaml`；`rulesSource`（`remote` 或 `agent`）、`rulesSyncedBy` 與
+`rulesSyncedAt` 說明生效中的規則從何而來（見[儲存庫規則](repo-rules.zh-TW.md#哪些規則生效)）；尚未得知時皆為 null。
+`lastCheckAt` 是
 merge checker 最後一次讀取的時間，`nextCheckAt` 是該時間加上規則中的 merge 間隔；伺服器從未檢查或無法讀取該儲存庫時，
 兩者皆為 null。
 
@@ -143,18 +178,19 @@ run 報告、從它讀到的規則與儲存的 token；git 儲存庫本身不受
 `events` 是 `text/event-stream`，開頭送出 `retry: 3000` 與 `event: ready`；之後每當該 repo 的 card 或規則變更，
 不論來自 API 或 agent 透過 MCP，都會送出 `event: change`，資料例如
 `{"repo":"772154CE","kind":"cards","keys":["CO-772154CE-1"]}`。`kind` 為 `cards`、`rules`、`runs`（有新的 run 報告）、`repos`
-（有儲存庫註冊、改名或刪除；會送到每條串流）或 `resync`（用戶端跟不上，應重新取得全部資料）。`keys` 僅供參考；
+（有儲存庫註冊、編輯、讀取或刪除；會送到每條串流，`repo` 為 `""`）或 `resync`（用戶端跟不上，應重新取得全部資料）。`keys` 僅供參考；
 請重新取得你所顯示的內容。閒置的串流每 25 秒會收到一則 `: ping` 註解。
-伺服器最多同時維持 64 條串流、每個 repo 16 條；超過時回應 `503`。
+伺服器最多同時維持 64 條串流、每個 repo 16 條；超過時，或伺服器正在關閉時，回應 `unavailable`（503）。
 `GET /events` 是一次涵蓋所有 repo 的同一種串流，看板的總覽就跟著它；每則變更都帶有所屬 repo，
 它在每 repo 上限中算作另一個 repo（`""`）。
 
 ## 身分與錯誤
 
 開啟 GitHub 登入時，帶有 `Origin` header 的寫入（看板的寫入都會帶）需要登入，並記錄為登入的 GitHub login。
-其他請求，例如不帶 `Origin` 的 `curl`，記錄為人類 `local`。在 service 模式下，每個請求都需要 bearer token
-或擁有者的 session，每個寫入都記錄為擁有者。`/github/*` 需要登入，登入未開啟時回應 `not_found`。
+其他請求，例如不帶 `Origin` 的 `curl`，記錄為人類 `local`。在 service 模式下，除了 `GET /session`，每個請求都需要
+bearer token、OAuth access token 或擁有者的 session，每個寫入都記錄為擁有者。`/github/*` 需要登入，登入未開啟時回應 `not_found`。
 Body 中的未知欄位會被拒絕。錯誤以 `{"error":{"code":"…","message":"…"}}` 回傳，`code` 為 `invalid` 或
 `cross_repo`（400）、`unauthorized`（401，請以 GitHub 登入，在 service 模式下也可送出 bearer token）、`not_found`（404）、
 `forbidden` 或 `conflict`（409）之一；儲存庫因可能會恢復的原因（例如網路失敗、rate limit 或逾時）
-而無法連線時，則為 `unavailable`（502）。
+而無法連線時，則為 `unavailable`（502）；資料庫鎖定太久而無法寫入時為 `busy`（503，請稍後再試）；
+其他錯誤為 `internal`（500）。

@@ -42,8 +42,9 @@ claude mcp add --transport http cardout https://cards.example.com/mcp
 ```
 
 An agent's web fetch cannot sign in, so without a static token install the skill from a checkout of this repository
-(`cp -R skill/cardout ~/.claude/skills/`). With the optional static token, set `CARDOUT_TOKEN` in the agent's
-environment to the server's token, then register the public URL with the header:
+(`cp -R skill/cardout ~/.claude/skills/`), or, once `/mcp` is signed in, have the agent run the `skill_install`
+command in `~/.claude/skills/cardout/` (see [Skill version](#skill-version)). With the optional static token, set
+`CARDOUT_TOKEN` in the agent's environment to the server's token, then register the public URL with the header:
 
 ```sh
 claude mcp add --transport http cardout https://cards.example.com/mcp \
@@ -56,7 +57,8 @@ Read https://cards.example.com/skill/ with the header "Authorization: Bearer $CA
 
 The install index then names the public URL, and its `curl` and `claude mcp add` commands send the same header. It
 never contains the token itself. Without the header, or with a wrong token, `/mcp` and `/skill/` answer
-`401 unauthorized` with `WWW-Authenticate: Bearer` (with GitHub sign-in on, carrying `resource_metadata`). OAuth
+`401 unauthorized` with `WWW-Authenticate: Bearer` (with GitHub sign-in on, carrying `resource_metadata`, and
+`error="invalid_token"` for a wrong token). OAuth
 redirects only to loopback, so connectors that redirect to a web origin, such as those of claude.ai and the Claude
 mobile apps, are not supported.
 
@@ -88,15 +90,15 @@ be confirmed and carries on.
 | ------------- | ---------------------------------------------------------------------------------------------------- |
 | **Path**      | `/mcp`, on the same address as the board and `/api/v1`.                                              |
 | **Transport** | Streamable HTTP.                                                                                     |
-| **Listener**  | Loopback only, as in standalone [mode](modes.md); any machine with the token in service mode.        |
+| **Listener**  | Loopback only, as in standalone [mode](modes.md); any machine with a credential in service mode.     |
 | **Guard**     | `Host`, and any `Origin`, must be the listen address or `127.0.0.1`, `localhost`, `::1` on its port. |
 | **Identity**  | No sign-in. Every write tool takes `agent`, your agent name, recorded as the actor.                  |
-| **Token**     | Service mode only: `Authorization: Bearer <CARDOUT_TOKEN>` on every request, loopback ones too.      |
+| **Token**     | Service mode only: `Authorization: Bearer` with `CARDOUT_TOKEN` or an OAuth token, loopback too.     |
 
 A request with any other `Host` or `Origin` is refused with `403 forbidden`, so a web page in your browser cannot
 reach the tools. In [public mode](modes.md#public-mode) the `--public-url` host is accepted too, but `/mcp`
 answers `404` to every client that is not on the same machine or that uses the public host. In service mode the
-public host is accepted from any machine, and `/mcp` needs the bearer token instead.
+public host is accepted from any machine, and `/mcp` needs the bearer token or an OAuth access token instead.
 
 ## Tools
 
@@ -144,7 +146,9 @@ not read the repository, so an agent can check which repository a hash belongs t
 Each repository in a result carries `url`, `defaultBranch`, `readStatus` (`unknown`, `ok`, `unreadable` or
 `no_url`), `lastReadError`, `lastReadAt` and `rulesHash`, the legacy `repo.hash` in the `.cardout.yaml` last read (null
 when the file or the key is missing). It is informational only: the server's `hash` comes from the git URL, nothing
-needs to write it into the file, and agents use the server's hash in trailers. `rulesFile` is `present` or `missing`
+needs to write it into the file, and agents use the server's hash in trailers. `hasToken` says whether the server
+holds a read token for it and `tokenSource` where that comes from (`none`, `repo` or `login`), never the token itself.
+`rulesFile` is `present` or `missing`
 from the last read (null before one), `rulesSource` is `remote` or `agent` for the rules in force (null before any
 sync), and `rulesSyncedBy` and `rulesSyncedAt` name who synced them (an agent's name, or `merge-check` for the
 server's own read) and when. `lastCheckAt` is the merge checker's
@@ -241,7 +245,8 @@ The `cardout_mcp_waiters` gauge in [`/metrics`](modes.md#metrics) counts the wai
 
 `root` is `{type, subject, summary?, ac?[], for_agent?, model?, depends_on?[], children?[]}`, and each child has
 the same shape, filed in order. `depends_on` names existing tasks or bugs the new task or bug depends on. A new card
-lands in `initial`, where no agent picks it until it is queued.
+lands in `initial`, where no agent picks it until it is queued. A tree holds at most 200 cards, 4 levels deep, and a
+card depends on at most 50 others.
 
 `for_agent` sets the card's `agent`, the agent name prefix that may pick it (`agent` already names the caller), and
 `model` the model its sub-agent runs on (see [Cards](cards.md#agent-and-model)); empty leaves either unset. Every
@@ -308,12 +313,21 @@ Humans on the board need no token.
 
 ### Merge check
 
-There is no merge tool: the server runs the merge check itself. When a card moves to `verifying`, the server records
-the default branch's head, and only commits that land after it count for the card. For each passed card it reads the
-default branch at most every `merge_check.interval` for a commit carrying `<trailer>: CO-<HASH>-<ID>`, marks the card
-`merged` when it finds one, and blocks it after `merge_check.limit` checks without one. A pull request merged before
-the card reaches `verifying` is therefore missed. A check the server cannot make, because the repository is
-unreadable, is not counted. These changes are recorded with the actor `merge-check` of kind `system`.
+There is no working merge tool: the server runs the merge check itself. When a card moves to `verifying`, the
+server records the default branch's head, and only commits that land after it count for the card. For each passed
+card it reads the default branch at most every `merge_check.interval` for a commit carrying
+`<trailer>: CO-<HASH>-<ID>`, marks the card `merged` when it finds one, and blocks it after `merge_check.limit`
+checks without one. A pull request merged before the card reaches `verifying` is therefore missed. A check the
+server cannot make, because the repository is unreadable, is not counted. These changes are recorded with the actor
+`merge-check` of kind `system`.
+
+| Tool           | Who may call | What it does                                                     |
+| -------------- | ------------ | ---------------------------------------------------------------- |
+| `merge_due`    | Anyone       | Removed: kept only so older skills get a clear error; see below. |
+| `merge_report` | Anyone       | Removed: kept only so older skills get a clear error; see below. |
+
+Both take any input and always answer
+`invalid: the merge check now runs on the server; add this repository's URL on the board (Repo setup)`.
 
 ### Stacked cards
 
@@ -368,6 +382,8 @@ A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..10
 | `card_pass`      | `agent`, `key`, `pick_token`, `text`                                           |
 | `card_block`     | `agent`, `key`, `pick_token`, `text`                                           |
 | `card_close`     | `agent`, `key`, `pick_token`, `text`                                           |
+| `merge_due`      | any, ignored                                                                   |
+| `merge_report`   | any, ignored                                                                   |
 
 `card_file` also takes `for_agent?`, `model?` and `depends_on?[]`, as each `card_file_tree` node does.
 
@@ -392,6 +408,6 @@ A tool that fails returns a tool error whose text is `<code>: <message>`, such a
 | `not_found`  | No such repository or card.                                                                          |
 | `forbidden`  | Not allowed: not the holder or a wrong `pick_token`, cannot be picked or queued, or a closed parent. |
 | `conflict`   | Someone else holds the card, or the repository already exists.                                       |
-| `busy`       | Too many `card_wait` calls in progress; call again later.                                            |
+| `busy`       | Too many `card_wait` calls, or the repository is busy with another write; call again later.          |
 | `cross_repo` | The cards belong to different repositories.                                                          |
 | `internal`   | An unexpected server error; the details are in the server log.                                       |

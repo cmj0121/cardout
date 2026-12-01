@@ -36,19 +36,25 @@ repository first.
 - Coming back to a hidden tab shows a short notice of what changed meanwhile ("3 cards moved while you were
   away", with a dismiss button), and the moved cards glide from where you left them; with reduced motion they are
   outlined instead.
-- One navbar stays put across the board, Repo setup and the Blocked and Closed views: the brand and repo switcher
-  on the left; then the live badge, the merge checker, the bell, Board, Blocked, Closed, Repo setup and New card as
-  matching icon buttons; then the account menu. Switching views keeps it in place, so the bell and the merge
-  checker's countdown carry on, and switching repos keeps the view you are on. The view on screen is underlined.
+- One navbar stays put across the overview, the board, Repo setup and the Blocked and Closed views: the brand and
+  repo switcher on the left; then the live badge, the merge checker, the bell, Overview (with two or more
+  repositories), Board, Blocked, Closed, Repo setup and New card as matching icon buttons; then the account menu.
+  Switching views keeps it in place, so the bell and the merge checker's countdown carry on, and switching repos
+  keeps the view you are on. The view on screen is underlined.
   Each view's own controls sit below it: the board's type filter and Blocked and Closed counters (also drop
   targets), and the Blocked view's drop rail. At 360px the brand shows only its logo and the earlier icons fold
   into More actions, keeping Repo setup (or the repository warning) and New card on the row.
   The brand leads home: the overview while there are two or more repositories, else the current board.
+- The overview (`#/overview`) has one row per repository: its name, linking to its board, and its tasks and bugs
+  per status from `queued` to `verifying` plus `blocked`. Each count opens that column of the board, or the Blocked
+  view; a toggle by the blocked count lists those cards with their block reasons. It updates live.
 - The bell opts in to a browser notification while the tab is hidden: the browser asks for permission only when
   you click it, and an opted-in tab keeps its live connection while hidden. The bell is greyed out when the browser
   blocks notifications and absent when it has none.
 - A tile shows the card's type, short key and subject, a pick mark (a card drawn from the deck) while an agent has
-  picked it — hover for "picked at … by …" — and a `⋯` action menu.
+  picked it — hover for "picked at … by …" — and a `⋯` action menu. A card for one agent or model shows them, and
+  a card that depends on another shows "Waiting on `CO-<ID>`" until that card passes or merges ("… was closed" when
+  it was closed instead).
 - The board, the card modal, its activity and its dialogs show a card by its short key `CO-<ID>` (`CO-86` for
   `CO-3F9A1B2C-86`); the full key stays in the URL, and the modal shows it beside a button that copies it.
   `#/card/CO-<ID>` opens the card in the repository of its `?repo=`, else of the board you came from, else the only
@@ -56,7 +62,8 @@ repository first.
 - The board's search box finds a card by `CO-86`, `86`, `#86` or its full key, or by words of its subject, and
   hides the other tiles as you type; `#/board?q=CO-86` opens the board with it filled in.
 - Opening a card shows it in a modal over the board, most important first: type, key and status, the subject, its
-  parent and holder, the summary, then the acceptance criteria, nested cards and activity. An epic's or story's
+  parent, the card it is stacked on, its dependencies, holder, agent, model, branch, pull request and GitHub issue
+  when set, the summary, then the acceptance criteria, nested cards and activity. An epic's or story's
   status is marked as taken from its nested cards.
 - The modal's foot holds **Comment** and the card's other actions as icons, each with a tip on hover or focus:
   edit, add a child card, queue or unqueue, unblock and close. Only the actions that apply show; at 360px the
@@ -67,6 +74,9 @@ repository first.
   `mailto` links are clickable, and images show as links instead of loading. A full card key, or a short key
   `CO-<ID>` of the same repository, links to that card, except inside code and links. The parser is
   [marked](https://github.com/markedjs/marked) (MIT), vendored in `web/static/vendor/marked/`.
+- **New card** in the navbar, or **Add card** at the foot of the `initial` column, opens a form for the repository,
+  type, subject, summary, acceptance criteria (one per line), parent, agent, model and place in the list (top or
+  bottom, bottom by default). A new card starts in `initial`.
 - **Queue** and **Unqueue**, in a tile's `⋯` menu and in the card detail, move a task or bug between `initial` and
   `queued`, or every such card under an epic or story; the detail's tip says how many cards each would move.
 - The Merged column's header has an archive button, "Close all merged cards", while the column has a card. It asks
@@ -129,10 +139,10 @@ The board speaks English and Traditional Chinese (`zh-TW`). Only the board's own
 summary, acceptance criteria and comments always show as they were written, and dates and times follow the
 chosen language.
 
-- **First visit:** a browser whose language is `zh-*` (`zh-TW`, `zh-HK`, `zh-CN`, …) gets `zh-TW`; any other
-  language gets English.
+- **First visit:** the first `zh` or `en` language in the browser's list decides: `zh-*` (`zh-TW`, `zh-HK`,
+  `zh-CN`, …) gets `zh-TW`, `en-*` English; a browser with neither gets English.
 - **Switching:** pick a language under **Language** in the account menu (the avatar or `⋯` at the right of the
-  navbar) or at the top of **Repo setup**. The board redraws in it at once, without a reload, and `<html lang>`
+  navbar) or in **Repo setup**'s **General** tab. The board redraws in it at once, without a reload, and `<html lang>`
   follows.
 - **Remembered:** the choice is kept in this browser (`localStorage` key `cardout.locale`) and wins over the
   browser's language on every later visit. Clearing site data goes back to the browser's language.

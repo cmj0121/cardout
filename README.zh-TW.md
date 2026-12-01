@@ -36,7 +36,8 @@ CardOut 中的每一項工作都是一張 **card**：一個被追蹤的項目（
 
 ## 快速開始
 
-使用 Docker 時，`compose.yaml` 以 service 模式在 `http://localhost:8080` 執行 CardOut，SQLite 存於 volume。
+使用 Docker 時，`compose.yaml` 在 Caddy proxy 後方以 `http://localhost:8080` 執行 CardOut，SQLite 存於 volume；
+下方的 `.env` 讓它以 service 模式執行。
 
 1. 註冊一個 [GitHub OAuth App](https://github.com/settings/developers)，**Homepage URL** 設為
    `http://localhost:8080`，**Authorization callback URL** 設為 `http://localhost:8080/auth/github/callback`，

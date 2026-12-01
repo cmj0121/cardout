@@ -5,7 +5,8 @@
 本文件以英文版 build.md 為準。
 
 `cardout` CLI 仍在早期階段：目前會印出版本、提供以 SQLite 或 PostgreSQL 儲存的 card API、
-透過 MCP 提供 agent 工具與可安裝的 skill，並以同一批 card 提供網頁看板。要改在容器中執行，請見 [Docker](modes.zh-TW.md#docker)。
+透過 MCP 提供 agent 工具與可安裝的 skill、以同一批 card 提供網頁看板、匯出與匯入整面看板，
+並可為較舊的版本降回資料庫。要改在容器中執行，請見 [Docker](modes.zh-TW.md#docker)。
 
 ## 建置與執行
 
@@ -17,15 +18,17 @@ bin/cardout serve       # 提供 http://127.0.0.1:8080（僅限 loopback），ca
 bin/cardout serve --demo   # 資料庫為空時，填入示範儲存庫與 card
 bin/cardout serve --listen 127.0.0.1:9000   # 任何 loopback 位址皆可，其他位址需要 --public-url
 bin/cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com   # 公開模式，見下文
-bin/cardout serve --mode service --public-url https://cards.example.com   # service 模式，需要 CARDOUT_TOKEN
+bin/cardout serve --mode service --public-url https://cards.example.com   # service 模式，需要 GitHub 登入或 CARDOUT_TOKEN
 bin/cardout serve --data-dir /var/lib/cardout   # 非 GitHub 儲存庫的 git 快取（預設 ./cardout-data）
+bin/cardout serve --standby-listen 127.0.0.1:8081   # 等待 leader lock 期間回應 /healthz
 bin/cardout export --file board.json   # 一個 JSON 檔，不含 token 或 secret；--file - 寫到 stdout
 bin/cardout import --file board.json   # repository 的 hash 或 URL 已存在時拒絕
 bin/cardout import --file board.json --on-conflict=replace   # 取代那些 repository；它們的 token 會被丟掉
+bin/cardout migrate down-to 6   # 為較舊的版本把資料表降回版本 6；請先停止 serve
 ```
 
 開啟 `http://127.0.0.1:8080` 即可使用[網頁看板](board.zh-TW.md)。除非選擇其他[儲存](modes.zh-TW.md#儲存)方式，
-card 都存放在 `./cardout.db`。
+card 都存放在 `./cardout.db`；`migrate down-to` 也在該節說明。
 
 `GET /api/version` 以 JSON 回傳建置資訊，例如 `{"commit":"<commit>","name":"cardout","version":"0.1.0"}`。
 `/healthz` 與 `/readyz` 回應 load balancer 或 orchestrator；請見 [Probe](modes.zh-TW.md#probe)。
@@ -35,6 +38,8 @@ card 都存放在 `./cardout.db`。
 `make run` 不需建置即可執行 `cardout serve`；`make test` 會執行 pre-commit、`gofmt`、`go vet`、`make cover`
 （Go 測試與網頁介面測試，需 Node 22.8 以上）以及 `scripts/compose.sh` 的測試；`make test-pg` 會另外以
 `CARDOUT_TEST_PG_DSN` 指定的 PostgreSQL 資料庫執行 Go 測試；`make clean` 會移除 `bin/` 與 `coverage.out`。
+單純執行 `make` 會安裝 pre-commit hook 並設定 git commit template，`make upgrade` 會執行
+`pre-commit autoupdate`，`make help` 列出所有目標。
 直接 `go build` 不會注入版本資訊，因此會顯示 `dev (unknown)`。
 
 `make up` 以 Docker 建置並啟動 CardOut；若已經在跑，則改為切換到這次的新版，並在 `/readyz` 通過後印出看板網址。
@@ -56,6 +61,7 @@ card 都存放在 `./cardout.db`。
 
 腳本會列出每個未達標的 package，然後以非零值結束。`make test` 會執行它，因此每次 push 時 CI 都會檢查。
 `COVER_MIN=90 make cover` 可試別的門檻；要改預設值，請連同能達到它的測試一起改。
+`COVER_PROFILE` 指定 Go profile 的檔名，預設為 `coverage.out`。
 
 想知道某個 package 漏測哪裡，打開 gate 留下的 Go profile：
 

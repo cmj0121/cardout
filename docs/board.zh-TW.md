@@ -33,22 +33,28 @@
   隱藏的分頁會釋出它的連線。
 - 回到隱藏過的分頁時，會出現一則簡短提示說明期間的變化（例如「3 cards moved while you were away」，附關閉按鈕），
   移動過的 card 會從你離開時的位置滑到新位置；開啟減少動態效果時改以外框標示。
-- 看板、Repo setup 與 Blocked、Closed 檢視共用同一條固定的 navbar：左側是品牌與 repo 切換器；接著是 live 標記，
-  以及 merge checker、鈴鐺、Board、Blocked、Closed、Repo setup 與 New card 等同一尺寸的圖示按鈕；最右側是帳號選單。
+- 總覽、看板、Repo setup 與 Blocked、Closed 檢視共用同一條固定的 navbar：左側是品牌與 repo 切換器；接著是 live 標記，
+  以及 merge checker、鈴鐺、Overview（有兩個以上 repo 時）、Board、Blocked、Closed、Repo setup 與 New card
+  等同一尺寸的圖示按鈕；最右側是帳號選單。
   切換檢視時 navbar 留在原位，鈴鐺與 merge checker 的倒數不會重設；切換 repo 時留在目前的檢視。目前的檢視以底線標示。
   各檢視自己的控制項放在 navbar 下方：看板的類型篩選與 Blocked、Closed 計數（也是拖放目標），以及 Blocked
   檢視的 drop rail。寬度 360px 時品牌只顯示 logo，較前面的圖示收進 More actions，Repo setup（或 repo 警告）
   與 New card 留在列上。品牌連到首頁：有兩個以上 repo 時是總覽頁，否則是目前的看板。
+- 總覽頁（`#/overview`）每個 repo 一列：名稱連到它的看板，以及從 `queued` 到 `verifying` 再加上 `blocked`
+  各狀態的 task 與 bug 數量。點數量會開啟看板上的該欄，或 Blocked 檢視；blocked 數量旁的切換鈕會列出這些 card
+  與被 block 的原因。總覽頁即時更新。
 - 鈴鐺可選擇在分頁隱藏時接收瀏覽器通知：只有點擊時瀏覽器才會詢問權限，
   選擇接收的分頁在隱藏時會保留即時連線。瀏覽器封鎖通知時鈴鐺會呈灰色停用，瀏覽器不支援通知時則不顯示。
 - 卡片顯示類型、簡寫 key 與標題；agent 認領中的 card 會顯示 pick 標記（從牌堆抽出的一張 card），
-  滑過可看到「picked at … by …」，並有 `⋯` 動作選單。
+  滑過可看到「picked at … by …」，並有 `⋯` 動作選單。指定給某個 agent 或 model 的 card 會顯示它們；
+  依賴其他 card 的 card 會顯示「Waiting on `CO-<ID>`」，直到該 card 通過或 merged（該 card 被關閉時改為「… was closed」）。
 - 看板、card modal、活動紀錄與各個小視窗以簡寫 `CO-<ID>` 顯示 card（`CO-3F9A1B2C-86` 顯示為 `CO-86`）；
   網址仍使用完整 key，modal 會顯示完整 key 並附複製按鈕。`#/card/CO-<ID>` 會在 `?repo=` 指定的 repo、
   否則在你來自的看板的 repo、再否則在唯一有該 ID 的 repo 中開啟該 card，並導向完整 key 的網址；完整 key 的網址照常可用。
 - 看板的搜尋框可用 `CO-86`、`86`、`#86`、完整 key 或標題中的字找到 card，輸入時隱藏其他卡片；
   `#/board?q=CO-86` 開啟看板時會預先填入。
-- 開啟 card 會以 modal 疊在看板上，依重要程度顯示：類型、key 與狀態、subject、上層與 holder、summary，
+- 開啟 card 會以 modal 疊在看板上，依重要程度顯示：類型、key 與狀態、subject、有設定時的上層、疊在其上的 card、依賴、holder、
+  agent、model、分支、pull request 與 GitHub issue，接著是 summary，
   其後是 acceptance criteria、巢狀 card 與活動紀錄。Epic 與 story 的狀態會標示為取自其巢狀 card。
 - modal 底部有 **Comment** 按鈕，其他操作則以圖示呈現，hover 或 focus 時顯示說明：編輯、新增子 card、
   queue 或 unqueue、unblock 與關閉。只顯示適用的操作；360px 寬時前面的圖示會收進 More actions。
@@ -57,6 +63,8 @@
   原始 HTML 會以純文字顯示，連結在新分頁開啟且只有 `http`、`https` 與 `mailto` 連結可點，圖片以連結顯示而不載入。
   完整 card key 與同一 repo 的簡寫 `CO-<ID>` 會成為連到該 card 的連結（程式碼與連結內除外）。
   解析器為 [marked](https://github.com/markedjs/marked)（MIT），vendored 於 `web/static/vendor/marked/`。
+- navbar 的 **New card**，或 `initial` 欄底部的 **Add card**，會開啟表單填寫儲存庫、類型、subject、summary、
+  acceptance criteria（每行一項）、上層、agent、model，以及在清單中的位置（頂端或底端，預設底端）。新 card 從 `initial` 開始。
 - 卡片的 `⋯` 選單與 card 詳細頁中的 **Queue** 與 **Unqueue**，會將 task 或 bug 在 `initial` 與 `queued` 之間移動，
   或移動 epic 或 story 底下所有這樣的 card；詳細頁的說明會指出每個動作將移動幾張 card。
 - Merged 欄中有 card 時，欄標題會出現封存按鈕「Close all merged cards」。它會先詢問並說明將關閉幾張 card，
@@ -109,8 +117,9 @@ coordinator 不持有 card，所以 run 停下或結束時寫的報告改存到�
 看板提供英文與繁體中文（`zh-TW`）。只有看板本身的文字會改變：card 的 subject、summary、acceptance criteria
 與留言一律照原本寫下的內容顯示；日期與時間則依所選語言格式化。
 
-- **第一次造訪：** 瀏覽器語言是 `zh-*`（`zh-TW`、`zh-HK`、`zh-CN`……）時顯示 `zh-TW`，其他語言顯示英文。
-- **切換：** 在帳號選單（navbar 最右側的頭像或 `⋯`）或 **儲存庫設定** 頁頂端的 **語言** 選擇語言。
+- **第一次造訪：** 由瀏覽器語言清單中第一個 `zh` 或 `en` 語言決定：`zh-*`（`zh-TW`、`zh-HK`、`zh-CN`……）顯示
+  `zh-TW`，`en-*` 顯示英文；兩者皆無時顯示英文。
+- **切換：** 在帳號選單（navbar 最右側的頭像或 `⋯`）或 **Repo setup** 的 **General** tab 中的 **語言** 選擇語言。
   看板會立即以該語言重繪，不需重新整理，`<html lang>` 也會跟著改變。
 - **記住選擇：** 選擇會存在這個瀏覽器（`localStorage` 的 `cardout.locale`），之後每次造訪都優先於瀏覽器語言。
   清除網站資料後會回到瀏覽器語言。

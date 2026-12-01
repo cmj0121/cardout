@@ -123,7 +123,7 @@ agents:
 | `version`               | required  | `1`.                                                                     |
 | `repo.hash`             | none      | Legacy and ignored: the board generates the hash from the git URL.       |
 | `repo.name`             | unchanged | 1..200 characters. When present, it renames the repository on the board. |
-| `git.default_branch`    | `main`    | 1..200 characters, no whitespace.                                        |
+| `git.default_branch`    | `main`    | A git branch name: 1..200 of `A-Za-z0-9._/-`, no `..`.                   |
 | `git.trailer`           | `Cardout` | 1..64 of `A-Z`, `a-z`, `0-9` and `-`.                                    |
 | `verify`                | none      | Up to 20 commands, each 1..1000 characters.                              |
 | `blocked.max_retries`   | `3`       | 1..20 failed verifications before the card is `blocked`.                 |

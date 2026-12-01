@@ -42,7 +42,8 @@ claude mcp add --transport http cardout https://cards.example.com/mcp
 ```
 
 Agent 的 web fetch 無法登入，因此沒有靜態 token 時，請從本儲存庫的 checkout 安裝 skill
-（`cp -R skill/cardout ~/.claude/skills/`）。使用選用的靜態 token 時，請在 agent 的環境中把 `CARDOUT_TOKEN`
+（`cp -R skill/cardout ~/.claude/skills/`），或在 `/mcp` 登入後，請 agent 在 `~/.claude/skills/cardout/` 執行
+`skill_install` 的指令（見 [Skill 版本](#skill-版本)）。使用選用的靜態 token 時，請在 agent 的環境中把 `CARDOUT_TOKEN`
 設為伺服器的 token，再以公開 URL 加上 header 註冊：
 
 ```sh
@@ -56,8 +57,8 @@ Read https://cards.example.com/skill/ with the header "Authorization: Bearer $CA
 
 此時安裝索引會以公開 URL 為 origin，其中的 `curl` 與 `claude mcp add` 指令也會送出同一個 header；索引從不包含 token 本身。
 沒有 header 或 token 錯誤時，`/mcp` 與 `/skill/` 回應 `401 unauthorized` 並帶有 `WWW-Authenticate: Bearer`
-（開啟 GitHub 登入時另帶 `resource_metadata`）。OAuth 只 redirect 到 loopback，因此 redirect 到網頁 origin 的
-connector，例如 claude.ai 與 Claude 行動 app 的 connector，不支援。
+（開啟 GitHub 登入時另帶 `resource_metadata`，token 錯誤時再帶 `error="invalid_token"`）。OAuth 只 redirect 到
+loopback，因此 redirect 到網頁 origin 的 connector，例如 claude.ai 與 Claude 行動 app 的 connector，不支援。
 
 ### Skill 版本
 
@@ -79,19 +80,19 @@ skill 每次執行開始時，會比對本機的 `VERSION` 與 `skill_version`�
 
 ## 端點
 
-| 屬性         | 值                                                                                               |
-| ------------ | ------------------------------------------------------------------------------------------------ |
-| **路徑**     | `/mcp`，與看板及 `/api/v1` 位於同一個位址。                                                      |
-| **傳輸方式** | Streamable HTTP。                                                                                |
-| **監聽**     | 只限 loopback，與 standalone [模式](modes.zh-TW.md)相同；service 模式下為帶有 token 的任何電腦。 |
-| **防護**     | `Host` 與任何 `Origin` 都必須是監聽位址，或同一連接埠上的 `127.0.0.1`、`localhost`、`::1`。      |
-| **身分**     | 不需登入。每個寫入工具都接受 `agent`，也就是你的 agent 名稱，記錄為操作者。                      |
-| **Token**    | 只限 service 模式：每個請求都帶 `Authorization: Bearer <CARDOUT_TOKEN>`，loopback 也一樣。       |
+| 屬性         | 值                                                                                            |
+| ------------ | --------------------------------------------------------------------------------------------- |
+| **路徑**     | `/mcp`，與看板及 `/api/v1` 位於同一個位址。                                                   |
+| **傳輸方式** | Streamable HTTP。                                                                             |
+| **監聽**     | 只限 loopback，與 standalone [模式](modes.zh-TW.md)相同；service 模式下為帶有憑證的任何電腦。 |
+| **防護**     | `Host` 與任何 `Origin` 都必須是監聽位址，或同一連接埠上的 `127.0.0.1`、`localhost`、`::1`。   |
+| **身分**     | 不需登入。每個寫入工具都接受 `agent`，也就是你的 agent 名稱，記錄為操作者。                   |
+| **Token**    | 只限 service 模式：`Authorization: Bearer` 帶 `CARDOUT_TOKEN` 或 OAuth token，loopback 亦同。 |
 
 `Host` 或 `Origin` 不符的請求會以 `403 forbidden` 拒絕，因此瀏覽器中的網頁無法存取這些工具。
 在[公開模式](modes.zh-TW.md#公開模式)下也接受 `--public-url` 的 host，
 但 `/mcp` 對不在同一台電腦上、或使用公開 host 的用戶端一律回應 `404`。在 service 模式下，任何電腦都可使用公開 host，
-`/mcp` 則改為需要 bearer token。
+`/mcp` 則改為需要 bearer token 或 OAuth access token。
 
 ## 工具
 
@@ -136,7 +137,8 @@ skill 每次執行開始時，會比對本機的 `VERSION` 與 `skill_version`�
 結果中的每個儲存庫都帶有 `url`、`defaultBranch`、`readStatus`（`unknown`、`ok`、`unreadable` 或 `no_url`）、
 `lastReadError`、`lastReadAt` 與 `rulesHash`，也就是最後讀到的 `.cardout.yaml` 裡舊版的 `repo.hash`（檔案或該鍵不存在時
 為 null）。它僅供參考：伺服器的 `hash` 由 git URL 產生，不需要寫入檔案，agent 在 trailer 中使用的是伺服器的 hash。
-`rulesFile` 是最後一次讀取的 `present` 或 `missing`（尚未讀取時為 null），
+`hasToken` 表示伺服器是否持有讀取它的 token，`tokenSource` 表示 token 的來源（`none`、`repo` 或 `login`），絕不包含
+token 本身。`rulesFile` 是最後一次讀取的 `present` 或 `missing`（尚未讀取時為 null），
 `rulesSource` 是生效規則的來源 `remote` 或 `agent`（從未同步時為 null），`rulesSyncedBy` 與 `rulesSyncedAt` 則是同步者
 （agent 名稱，伺服器自己讀取時為 `merge-check`）與時間。
 `lastCheckAt` 是 merge checker 最後一次讀取的時間，`nextCheckAt` 是該時間加上規則中的 merge 間隔；伺服器從未檢查或
@@ -229,7 +231,8 @@ agent 排入佇列的 card 在 `auto` 中不再經人確認。手動 goal 的確
 
 `root` 是 `{type, subject, summary?, ac?[], for_agent?, model?, depends_on?[], children?[]}`，每個子 card
 形狀相同，並依序建立。`depends_on` 列出新 task 或 bug 相依的既有 task 或 bug。
-新的 card 落在 `initial`，在排入佇列之前不會有 agent 認領它。
+新的 card 落在 `initial`，在排入佇列之前不會有 agent 認領它。一棵樹最多 200 張 card、4 層深，一張 card 最多相依
+50 張 card。
 
 `for_agent` 設定 card 的 `agent`，即可以認領它的 agent 名稱前綴（`agent` 已用來指呼叫者）；`model` 設定處理它的
 sub-agent 使用的 model（見 [Card](cards.zh-TW.md#agent-與-model)）；留空則不設定。工具回傳的每張 card 都帶有
@@ -290,11 +293,19 @@ token。
 
 ### Merge 檢查
 
-沒有 merge 工具：merge 檢查由伺服器自己執行。card 移到 `verifying` 時，伺服器會記錄預設分支當下的 head，只有之後才進入
+沒有可用的 merge 工具：merge 檢查由伺服器自己執行。card 移到 `verifying` 時，伺服器會記錄預設分支當下的 head，只有之後才進入
 預設分支的 commit 才算數。對每張已通過的 card，伺服器最多每隔 `merge_check.interval` 讀取一次預設分支，尋找帶有
 `<trailer>: CO-<HASH>-<ID>` 的 commit；找到就把 card 標記為 `merged`，檢查 `merge_check.limit` 次仍找不到就設為
 blocked。因此，在 card 進入 `verifying` 之前就合併的 pull request 不會被算到。伺服器讀不到儲存庫而無法進行的檢查不計次。
 這些變更記錄的操作者是 kind 為 `system` 的 `merge-check`。
+
+| 工具           | 誰能呼叫 | 作用                                                    |
+| -------------- | -------- | ------------------------------------------------------- |
+| `merge_due`    | 任何人   | 已移除：只為讓舊版 skill 得到明確的錯誤而保留；見下方。 |
+| `merge_report` | 任何人   | 已移除：只為讓舊版 skill 得到明確的錯誤而保留；見下方。 |
+
+兩者接受任何輸入，並一律回應
+`invalid: the merge check now runs on the server; add this repository's URL on the board (Repo setup)`。
 
 ### 疊著的 card
 
@@ -347,6 +358,8 @@ bug、不是 `closed`，而且不能形成環：不合格的 base 會回傳 `inv
 | `card_pass`      | `agent`, `key`, `pick_token`, `text`                                           |
 | `card_block`     | `agent`, `key`, `pick_token`, `text`                                           |
 | `card_close`     | `agent`, `key`, `pick_token`, `text`                                           |
+| `merge_due`      | 任意，忽略                                                                     |
+| `merge_report`   | 任意，忽略                                                                     |
 
 `card_file` 也接受 `for_agent?`、`model?` 與 `depends_on?[]`，`card_file_tree` 的每個節點亦同。
 
@@ -369,6 +382,6 @@ bug、不是 `closed`，而且不能形成環：不合格的 base 會回傳 `inv
 | `not_found`  | 找不到該儲存庫或 card。                                                                        |
 | `forbidden`  | 不允許：你沒有持有這張 card、`pick_token` 錯誤、它不能認領或排入佇列，或它的上層 card 已關閉。 |
 | `conflict`   | 已有其他人持有這張 card，或儲存庫已經存在。                                                    |
-| `busy`       | 進行中的 `card_wait` 呼叫太多；請稍後再呼叫。                                                  |
+| `busy`       | 進行中的 `card_wait` 呼叫太多，或儲存庫正忙於另一筆寫入；請稍後再呼叫。                        |
 | `cross_repo` | 這些 card 屬於不同的儲存庫。                                                                   |
 | `internal`   | 非預期的伺服器錯誤；細節記錄在伺服器 log 中。                                                  |
