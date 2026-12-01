@@ -173,12 +173,15 @@ type repoSyncIn struct {
 	Agent     string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
 	Repo      string `json:"repo" jsonschema:"repository hash"`
 	RulesYAML string `json:"rules_yaml,omitempty" jsonschema:"full text of the repository's .cardout.yaml (at most 64 KiB); used only when the server cannot read the repository (then required) or the default branch has no .cardout.yaml (rulesFile missing)"`
+	// DefaultsYAML is the agent's home ~/.cardout.yaml; leaving it out clears the defaults stored.
+	DefaultsYAML string `json:"defaults_yaml,omitempty" jsonschema:"full text of the global defaults file in your home directory, ~/.cardout.yaml or ~/.cardout.yml (at most 64 KiB), laid under the repository's .cardout.yaml key by key; leave it out when there is none, which clears the defaults an earlier sync sent"`
 }
 
 // repoRulesOut is the rules in force, flattened, plus the repository as the board stored it.
 type repoRulesOut struct {
 	store.Rules
-	Repo store.Repo `json:"repo"`
+	Repo    store.Repo        `json:"repo"`
+	Sources map[string]string `json:"sources,omitempty" jsonschema:"where each key in force comes from: built-in, home (the defaults_yaml an agent sent) or repo; present only while home defaults apply"`
 }
 
 type repoSyncOut struct {
@@ -188,6 +191,8 @@ type repoSyncOut struct {
 	// RulesFile is RulesFilePresent or RulesFileMissing from the read just made, or rulesFileUnknown
 	// when the server could not read the repository.
 	RulesFile string `json:"rulesFile" jsonschema:"present or missing: whether the default branch has .cardout.yaml; unknown when the server cannot read the repository. With missing, send the local .cardout.yaml as rules_yaml"`
+	// Sources is set only when the sync sent defaults_yaml, so a sync without it answers as before.
+	Sources map[string]string `json:"sources,omitempty" jsonschema:"where each key in force comes from: built-in, home (defaults_yaml) or repo (.cardout.yaml); present only when defaults_yaml was sent"`
 }
 
 // rulesFileUnknown is repo_sync's rulesFile when the server could not read the repository.
@@ -428,39 +433,33 @@ func (m *mcpTools) register(s *mcp.Server) {
 			repo, _, err = m.mc.refresh(ctx, repo.Hash)
 			return repo, err
 		})
-	addTool(s, m, "repo_sync", "Refresh the board's rules for a repository: the server re-reads .cardout.yaml, or uses rules_yaml when it cannot read the repository or the default branch has no .cardout.yaml; do this before working.",
+	addTool(s, m, "repo_sync", "Refresh the board's rules for a repository: the server re-reads .cardout.yaml, or uses rules_yaml when it cannot read the repository or the default branch has no .cardout.yaml, and lays it over the home defaults sent as defaults_yaml; do this before working.",
 		func(ctx context.Context, in repoSyncIn) (repoSyncOut, error) {
 			by, err := agentActor(in.Agent)
 			if err != nil {
 				return repoSyncOut{}, err
 			}
+			var defaults []byte
+			if in.DefaultsYAML != "" {
+				defaults = []byte(in.DefaultsYAML)
+				if err := store.ParseDefaults(defaults); err != nil {
+					return repoSyncOut{}, err
+				}
+			}
 			ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 			defer cancel()
-			repo, err := findRepo(ctx, st, in.Repo)
+			out, err := m.syncRules(ctx, in, by)
 			if err != nil {
 				return repoSyncOut{}, err
 			}
-			if repo.URL != nil {
-				var read bool
-				if repo, read, err = m.mc.refresh(ctx, in.Repo); err != nil {
-					return repoSyncOut{}, err
-				}
-				if read && (in.RulesYAML == "" || !rulesMissing(repo)) {
-					rules, err := st.GetRules(ctx, in.Repo)
-					return repoSyncOut{Repo: repo, Rules: rules, Source: rulesSource(repo),
-						RulesFile: cmp.Or(deref(repo.RulesFile), rulesFileUnknown)}, err
-				}
-				if read {
-					repo, rules, err := st.SyncRules(ctx, in.Repo, []byte(in.RulesYAML), store.SourceAgent, by)
-					return repoSyncOut{Repo: repo, Rules: rules, Source: store.SourceAgent,
-						RulesFile: store.RulesFileMissing}, err
-				}
+			// The home defaults go on top of whichever repository file the sync just took.
+			if _, out.Rules, err = st.SyncDefaults(ctx, in.Repo, defaults, by); err != nil {
+				return repoSyncOut{}, err
 			}
-			if in.RulesYAML == "" {
-				return repoSyncOut{}, invalid("rules_yaml is required: the server cannot read repository " + in.Repo)
+			if defaults != nil {
+				out.Sources, _, err = st.RulesSources(ctx, in.Repo)
 			}
-			repo, rules, err := st.SyncRules(ctx, in.Repo, []byte(in.RulesYAML), store.SourceAgent, by)
-			return repoSyncOut{Repo: repo, Rules: rules, Source: store.SourceAgent, RulesFile: rulesFileUnknown}, err
+			return out, err
 		})
 	addTool(s, m, "repo_rules", "Read the rules the board applies to a repository, and the repository as the board stored it (URL, read status, rulesHash); it does not read the repository.",
 		func(ctx context.Context, in repoIn) (repoRulesOut, error) {
@@ -469,7 +468,16 @@ func (m *mcpTools) register(s *mcp.Server) {
 				return repoRulesOut{}, err
 			}
 			rules, err := st.GetRules(ctx, in.Repo)
-			return repoRulesOut{Rules: rules, Repo: repo}, err
+			if err != nil {
+				return repoRulesOut{}, err
+			}
+			out := repoRulesOut{Rules: rules, Repo: repo}
+			if sources, by, err := st.RulesSources(ctx, in.Repo); err != nil {
+				return repoRulesOut{}, err
+			} else if by != "" {
+				out.Sources = sources
+			}
+			return out, nil
 		})
 
 	addTool(s, m, "run_report", "File a run's report on the board: why the run ended, a Markdown report and each card's outcome. Not a holder tool: it needs no pick token. The board keeps the newest 100 reports of a repository.",
@@ -851,3 +859,34 @@ func lastQueue(activity []store.Event) (store.Event, bool) {
 }
 
 var errMergeMoved = invalid("the merge check now runs on the server; add this repository's URL on the board (Repo setup)")
+
+// syncRules is repo_sync before the home defaults: the server re-reads .cardout.yaml, or takes
+// rules_yaml when it cannot read the repository or the default branch has none.
+func (m *mcpTools) syncRules(ctx context.Context, in repoSyncIn, by store.Actor) (repoSyncOut, error) {
+	st := m.st
+	repo, err := findRepo(ctx, st, in.Repo)
+	if err != nil {
+		return repoSyncOut{}, err
+	}
+	if repo.URL != nil {
+		var read bool
+		if repo, read, err = m.mc.refresh(ctx, in.Repo); err != nil {
+			return repoSyncOut{}, err
+		}
+		if read && (in.RulesYAML == "" || !rulesMissing(repo)) {
+			rules, err := st.GetRules(ctx, in.Repo)
+			return repoSyncOut{Repo: repo, Rules: rules, Source: rulesSource(repo),
+				RulesFile: cmp.Or(deref(repo.RulesFile), rulesFileUnknown)}, err
+		}
+		if read {
+			repo, rules, err := st.SyncRules(ctx, in.Repo, []byte(in.RulesYAML), store.SourceAgent, by)
+			return repoSyncOut{Repo: repo, Rules: rules, Source: store.SourceAgent,
+				RulesFile: store.RulesFileMissing}, err
+		}
+	}
+	if in.RulesYAML == "" {
+		return repoSyncOut{}, invalid("rules_yaml is required: the server cannot read repository " + in.Repo)
+	}
+	repo, rules, err := st.SyncRules(ctx, in.Repo, []byte(in.RulesYAML), store.SourceAgent, by)
+	return repoSyncOut{Repo: repo, Rules: rules, Source: store.SourceAgent, RulesFile: rulesFileUnknown}, err
+}

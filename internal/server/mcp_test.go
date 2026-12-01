@@ -1434,3 +1434,68 @@ func TestMCPRepoSyncLocalRules(t *testing.T) {
 		t.Fatalf("repo_sync after the file was removed = %+v", synced)
 	}
 }
+
+// TestMCPRepoSyncHomeDefaults: defaults_yaml lies under the repository's .cardout.yaml key by key,
+// the response names each key's source, and a sync without it answers as before and clears them.
+func TestMCPRepoSyncHomeDefaults(t *testing.T) {
+	rd := newFakeReader()
+	const url = "https://github.com/cmj/cardout"
+	sess := mcpSession(t, mcpServerWith(t, rd).URL)
+	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "url": url})
+	const home = "version: 1\nverify:\n  - make test\nagents:\n  parallel: 5\n  language: zh-TW\n"
+
+	before := callTool(t, sess, "repo_sync", map[string]any{"agent": "a", "repo": repoA})
+	if strings.Contains(resultText(before), `"sources"`) {
+		t.Fatalf("repo_sync without defaults_yaml names sources: %s", resultText(before))
+	}
+
+	// Home defaults only: the built-in defaults plus the home file.
+	synced := call[repoSyncOut](t, sess, "repo_sync", map[string]any{"agent": "claude-x-1", "repo": repoA, "defaults_yaml": home})
+	if synced.Rules.Parallel != 5 || synced.Rules.Language != "zh-TW" || !slices.Equal(synced.Rules.Verify, []string{"make test"}) ||
+		synced.Sources["agents.parallel"] != "home" || synced.Sources["git.trailer"] != "built-in" {
+		t.Fatalf("repo_sync with home defaults = %+v", synced)
+	}
+	rules := call[repoRulesOut](t, sess, "repo_rules", map[string]any{"repo": repoA})
+	if rules.Parallel != 5 || rules.Sources["agents.language"] != "home" {
+		t.Fatalf("repo_rules under home defaults = %+v", rules)
+	}
+
+	// The local file sent as rules_yaml, with no file on the default branch, is the repo layer too.
+	synced = call[repoSyncOut](t, sess, "repo_sync", map[string]any{"agent": "claude-x-1", "repo": repoA, "defaults_yaml": home,
+		"rules_yaml": "version: 1\nagents:\n  parallel: 1\n"})
+	if synced.Source != "agent" || synced.Rules.Parallel != 1 || synced.Rules.Language != "zh-TW" || synced.Sources["agents.parallel"] != "repo" {
+		t.Fatalf("repo_sync with local rules and home defaults = %+v", synced)
+	}
+
+	// Both: the repository file wins key by key, its list replaces the home one.
+	rd.setFile(url, "version: 1\nverify:\n  - go test ./...\nagents:\n  parallel: 2\n")
+	synced = call[repoSyncOut](t, sess, "repo_sync", map[string]any{"agent": "claude-x-1", "repo": repoA, "defaults_yaml": home})
+	if synced.Rules.Parallel != 2 || synced.Rules.Language != "zh-TW" || !slices.Equal(synced.Rules.Verify, []string{"go test ./..."}) ||
+		synced.Sources["agents.parallel"] != "repo" || synced.Sources["verify"] != "repo" || synced.Sources["agents.language"] != "home" {
+		t.Fatalf("repo_sync with both = %+v", synced)
+	}
+
+	// inherit: false leaves the home defaults out.
+	rd.setFile(url, "version: 1\ninherit: false\nagents:\n  parallel: 2\n")
+	synced = call[repoSyncOut](t, sess, "repo_sync", map[string]any{"agent": "claude-x-1", "repo": repoA, "defaults_yaml": home})
+	if synced.Rules.Parallel != 2 || synced.Rules.Language != "" || len(synced.Rules.Verify) != 0 || synced.Sources["agents.language"] != "built-in" {
+		t.Fatalf("repo_sync with inherit: false = %+v", synced)
+	}
+
+	// Bad home defaults: invalid, naming the file and the key, and the rules stay.
+	res := callTool(t, sess, "repo_sync", map[string]any{"agent": "a", "repo": repoA, "defaults_yaml": "version: 1\nagents:\n  parallel: 99\n"})
+	if !res.IsError || !strings.HasPrefix(resultText(res), "invalid: defaults_yaml (the agent's ~/.cardout.yaml or ~/.cardout.yml): agents.parallel") {
+		t.Fatalf("bad defaults: %q", resultText(res))
+	}
+
+	// A sync without defaults_yaml, as an older skill makes, answers exactly as before and clears them.
+	rd.setFile(url, "version: 1\nagents:\n  parallel: 2\n")
+	call[repoSyncOut](t, sess, "repo_sync", map[string]any{"agent": "a", "repo": repoA, "defaults_yaml": home})
+	synced = call[repoSyncOut](t, sess, "repo_sync", map[string]any{"agent": "a", "repo": repoA})
+	if synced.Sources != nil || synced.Rules.Language != "" || synced.Rules.Parallel != 2 || len(synced.Rules.Verify) != 0 {
+		t.Fatalf("repo_sync without defaults = %+v", synced)
+	}
+	if rules := call[repoRulesOut](t, sess, "repo_rules", map[string]any{"repo": repoA}); rules.Sources != nil {
+		t.Fatalf("repo_rules after clearing = %+v", rules)
+	}
+}

@@ -3664,6 +3664,19 @@ a.button {
   color: var(--muted);
 }
 
+.rules-origin {
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  font-size: var(--text-2);
+  color: var(--muted);
+}
+
+.rules-origin-home {
+  color: var(--ink);
+  font-weight: 600;
+}
+
 .setup-text code {
   font-size: var(--text-4);
 }

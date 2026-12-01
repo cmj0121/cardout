@@ -736,6 +736,19 @@ func (n *notifying) SyncRules(ctx context.Context, repo string, text []byte, sou
 	return r, rules, err
 }
 
+func (n *notifying) SyncDefaults(ctx context.Context, repo string, defaults []byte, by store.Actor) (store.Repo, store.Rules, error) {
+	r, rules, err := n.st.SyncDefaults(ctx, repo, defaults, by)
+	if err == nil {
+		n.inRepo(ctx, Change{Repo: r.Hash, Kind: "rules"})
+		n.repos(ctx, r.Hash)
+	}
+	return r, rules, err
+}
+
+func (n *notifying) RulesSources(ctx context.Context, repo string) (map[string]string, string, error) {
+	return n.st.RulesSources(ctx, repo)
+}
+
 func (n *notifying) CreateTree(ctx context.Context, repo string, parent *string, root store.NewTree, by store.Actor) (store.Node, error) {
 	node, err := n.st.CreateTree(ctx, repo, parent, root, by)
 	if err == nil {

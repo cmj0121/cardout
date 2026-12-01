@@ -222,6 +222,21 @@ export function rulesRows(rules, hash) {
       value: skillList(rules.skills),
     },
     {
+      label: t("rules.autoMerge"),
+      key: "agents.auto_merge",
+      value: rules.autoMerge
+        ? t("rules.autoMerge.on")
+        : t("rules.autoMerge.off"),
+    },
+    {
+      label: t("rules.autoQueuedBy"),
+      key: "agents.auto_queued_by",
+      value:
+        rules.autoQueuedBy === "any"
+          ? t("rules.autoQueuedBy.any")
+          : t("rules.autoQueuedBy.human"),
+    },
+    {
       label: t("rules.mergeInterval"),
       key: "merge_check.interval",
       value: minutesText(rules.mergeIntervalMinutes),
@@ -290,6 +305,21 @@ export function rulesSource(repo) {
   );
 }
 
+// Where one rule in force comes from: built-in, home (an agent's
+// ~/.cardout.yaml) or repo; nothing for rules synced before sources were kept.
+const ORIGINS = ["built-in", "home", "repo"];
+export function ruleOrigin(from) {
+  if (!ORIGINS.includes(from)) return null;
+  return [
+    " ",
+    h(
+      "span",
+      { class: `rules-origin rules-origin-${from}` },
+      t(`rules.origin.${from}`),
+    ),
+  ];
+}
+
 // repo and onRefresh are given for a repo the server can read itself (it has a URL).
 export function rulesSection(rules, hash, { repo, onRefresh } = {}) {
   const remote = Boolean(repo?.url);
@@ -315,6 +345,13 @@ export function rulesSection(rules, hash, { repo, onRefresh } = {}) {
         }),
         h("span", { class: "setup-hint" }, lastRead(repo)),
       ),
+    rules?.defaultsBy &&
+      h(
+        "p",
+        { class: "setup-hint rules-defaults" },
+        t("rules.defaultsBy"),
+        h("code", {}, rules.defaultsBy),
+      ),
     rules
       ? h(
           "dl",
@@ -329,7 +366,12 @@ export function rulesSection(rules, hash, { repo, onRefresh } = {}) {
                 {},
                 Array.isArray(row.value) ? verifyList(row.value) : row.value,
               ),
-              h("dd", { class: "rules-key" }, h("code", {}, row.key)),
+              h(
+                "dd",
+                { class: "rules-key" },
+                h("code", {}, row.key),
+                ruleOrigin(rules.sources?.[row.key]),
+              ),
             ),
           ),
         )

@@ -31,7 +31,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `POST /repos/:hash/refresh`       | 重新讀取儲存庫：它的預設分支、規則與 merge。                                 |
 | `GET /repos/:hash/cards`          | 依排序列出該 repo 的 card；可用 `?status=`、`?type=`、`?q=` 篩選。           |
 | `GET /repos/:hash/counts`         | 依狀態統計該 repo 的 card 數量。                                             |
-| `GET /repos/:hash/rules`          | 回傳該 repo 生效中的規則（從未讀取則為預設值）。                             |
+| `GET /repos/:hash/rules`          | 回傳該 repo 生效中的規則（從未讀取則為預設值），附 `sources`。               |
 | `GET /repos/:hash/runs`           | 依新到舊列出該 repo 的 run 報告：`?limit=`，1..100，預設 10。                |
 | `GET /repos/:hash/events`         | 以 server-sent events 串流該 repo 的變更。                                   |
 | `GET /events`                     | 以 server-sent events 串流所有 repo 的變更，供總覽使用。                     |

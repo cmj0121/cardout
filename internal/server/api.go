@@ -444,7 +444,21 @@ func (a *api) rules(c *gin.Context) {
 		return
 	}
 	r, err := a.st.GetRules(ctx, c.Param("hash"))
-	respond(a, c, http.StatusOK, r, err)
+	if err != nil {
+		a.fail(c, err)
+		return
+	}
+	sources, by, err := a.st.RulesSources(ctx, c.Param("hash"))
+	respond(a, c, http.StatusOK, rulesOut{Rules: r, Sources: sources, DefaultsBy: by}, err)
+}
+
+// rulesOut is GET /repos/:hash/rules: the rules in force, where each key comes from (built-in,
+// home or repo; absent for rules synced before sources were kept) and, while a key comes from the
+// home defaults, the agent that sent them.
+type rulesOut struct {
+	store.Rules
+	Sources    map[string]string `json:"sources,omitempty"`
+	DefaultsBy string            `json:"defaultsBy,omitempty"`
 }
 
 // runsLimit is how many run reports GET /repos/:hash/runs returns without ?limit.

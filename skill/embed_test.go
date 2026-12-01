@@ -235,6 +235,39 @@ func TestSkillCoversWorkflow(t *testing.T) {
 	}
 }
 
+// TestSkillSendsHomeDefaults: step 3 reads the home defaults and sends them with every repo_sync.
+func TestSkillSendsHomeDefaults(t *testing.T) {
+	read := func(path string) string {
+		data, err := fs.ReadFile(Files(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	_, run, _ := strings.Cut(read("SKILL.md"), "\n3. **Rules.**")
+	step, _, _ := strings.Cut(run, "\n4. Then do what the user asked")
+	for _, want := range []string{
+		"global defaults in this machine's home directory", "`~/.cardout.yaml`, else\n   `~/.cardout.yml`",
+		"use `~/.cardout.yaml` and tell the user the `.yml` one is ignored", "send no defaults",
+		"as `defaults_yaml`", "Send `defaults_yaml` on every `repo_sync` call", "`sources`",
+		"(`built-in`, `home` or `repo`)", "naming `defaults_yaml` is the home file", "references/rules.md#home-defaults",
+	} {
+		if !strings.Contains(step, want) {
+			t.Errorf("SKILL.md step 3 never mentions %q:\n%s", want, step)
+		}
+	}
+	rules := read("references/rules.md")
+	for _, want := range []string{
+		"## Home defaults", "never the CardOut server's", "clears the defaults an earlier sync sent",
+		"replaces the whole list, never appends to it", "`inherit: false`", "without `repo` and `inherit`",
+		"inherit: true # default true",
+	} {
+		if !strings.Contains(rules, want) {
+			t.Errorf("references/rules.md never mentions %q", want)
+		}
+	}
+}
+
 func TestSkillChecksItsVersionFirst(t *testing.T) {
 	data, err := fs.ReadFile(Files(), "SKILL.md")
 	if err != nil {

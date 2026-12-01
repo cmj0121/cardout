@@ -29,7 +29,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `POST /repos/:hash/refresh`       | Reads the repository again: its default branch, rules and merges.              |
 | `GET /repos/:hash/cards`          | Lists the repo's cards in rank order; filter with `?status=`, `?type=`, `?q=`. |
 | `GET /repos/:hash/counts`         | Counts the repo's cards per status.                                            |
-| `GET /repos/:hash/rules`          | Returns the repo's rules in force (defaults if none read).                     |
+| `GET /repos/:hash/rules`          | Returns the repo's rules in force (defaults if none read), with `sources`.     |
 | `GET /repos/:hash/runs`           | Lists the repo's newest run reports first: `?limit=`, 1..100, default 10.      |
 | `GET /repos/:hash/events`         | Streams the repo's changes as server-sent events.                              |
 | `GET /events`                     | Streams every repo's changes as server-sent events, for the overview.          |
