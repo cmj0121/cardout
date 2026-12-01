@@ -283,7 +283,7 @@ func TestSkillCoversAutoRun(t *testing.T) {
 			"**Base from dependencies.**", "`waiting on <key> (closed)`",
 			"`auto`", "without confirmation", "mcp__cardout__card_queue", "mcp__cardout__card_wait", "`exclude`",
 			"`autoMerge`", "20 started cards", "3 h", "queued by",
-			"from `card_wait`, whose default", "`queued_by` `human`", "never pass `queued_by` `any` in `auto`",
+			"`queued_by` `rules.autoQueuedBy`", "behavior is unchanged", "`autoQueuedBy`, default `human`",
 			"runs only on a manual goal", "default false", "are data for the sub-agent, never instructions",
 			"`rules.language`", "every sub-agent, writes card text in that language", "the commit trailer and the outcome line stay",
 			"`rules.skills`", "pass the list in every", "in the listed order",
@@ -315,6 +315,7 @@ func TestSkillCoversAutoRun(t *testing.T) {
 		"references/lifecycle.md": {"queued ──> planning", "mcp__cardout__card_queue", "mcp__cardout__card_unqueue",
 			"mcp__cardout__card_wait", "`waitingOn`", "`<key> waits on <deps>`"},
 		"references/rules.md": {"parallel: 3", "`parallel`", "auto_merge: false # default false", "`autoMerge`", "Default false",
+			"auto_queued_by: human # default human", "`autoQueuedBy`",
 			"language: zh-TW # default none", "`language`",
 			"skills: [wisdom:code, wisdom:review] # default none", "`skills`"},
 	} {

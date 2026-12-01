@@ -112,7 +112,9 @@ Claude Code。相同時不會額外提示。無法檢查時（伺服器連不到
 `rules` 帶有所有生效中的規則，其中包括 `language`：agent 撰寫 card 內容與留言所用的語言標籤（`agents.language`，
 例如 `zh-TW`），儲存庫沒有設定時為 `""`。請見[儲存庫規則](repo-rules.zh-TW.md#card-語言)。`skills` 列出每個 sub-agent
 處理 card 時依序呼叫的 skill（`agents.skills`，例如 `["wisdom:code", "wisdom:review"]`），儲存庫沒有設定時為 `[]`。
-請見[儲存庫規則](repo-rules.zh-TW.md#必用-skill)。
+請見[儲存庫規則](repo-rules.zh-TW.md#必用-skill)。`autoQueuedBy` 為 `human` 或 `any`（預設 `human`）：`auto` 傳給
+`card_wait` 的 `queued_by`（`agents.auto_queued_by`）。`any` 代表 agent 排入佇列的 card 在 `auto` 中不再經人確認；
+手動 goal 仍會要求那一次確認。請見[儲存庫規則](repo-rules.zh-TW.md#自動佇列)。
 
 `repo_rules` 回傳目前套用的規則，並多一個欄位 `repo`：看板所儲存的儲存庫資料。它不會讀取儲存庫，因此 agent 可以在
 同步之前，先確認某個 hash 屬於哪個儲存庫（看它的 `url`）。
@@ -194,6 +196,9 @@ card 的 agent 會在每個 commit 的 trailer 旁加上 `Refs: #<number>`，並
 | 時間到               | 空清單。                                                               |
 | 伺服器停止           | 伺服器開始[停止](modes.zh-TW.md#停止)時，立即回傳空清單。              |
 | 已有 16 個等待進行中 | `busy: too many waiters`：伺服器同時最多保留 16 個。請稍候再呼叫。     |
+
+`auto` 會把 `rules.autoQueuedBy` 當作 `queued_by` 傳入（見[自動佇列](repo-rules.zh-TW.md#自動佇列)）。`any` 時，
+agent 排入佇列的 card 在 `auto` 中不再經人確認。手動 goal 的確認流程不變。
 
 [`/metrics`](modes.zh-TW.md#metrics) 中的 `cardout_mcp_waiters` gauge 會計算進行中的等待數量。
 

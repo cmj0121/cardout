@@ -58,6 +58,7 @@ branch is not in force yet.
 | **Search visibility**    | Whether search engines may index the repository's public entry page. Private by default.  |
 | **Parallel agents**      | How many sub-agents may work cards at the same time, such as 3. A run may use fewer.      |
 | **Auto merge**           | Whether the agent merges a card's pull request itself once it passes, or leaves it.       |
+| **Auto queue**           | Which queued cards `auto` takes: a person's only (`human`), or an agent's too (`any`).    |
 | **Card language**        | The language agents write card text and comments in, such as `zh-TW`. Unset by default.   |
 | **Required skills**      | The skills every sub-agent invokes, in order, to work a card. None by default.            |
 
@@ -93,6 +94,7 @@ seo:
 agents:
   parallel: 3
   auto_merge: false
+  auto_queued_by: human
 ```
 
 | Key                     | Default   | Accepted values                                                          |
@@ -111,6 +113,7 @@ agents:
 | `seo.visibility`        | `private` | `public` or `private`.                                                   |
 | `agents.parallel`       | `3`       | 1..8 sub-agents working cards at the same time.                          |
 | `agents.auto_merge`     | `false`   | `true` or `false`.                                                       |
+| `agents.auto_queued_by` | `human`   | `human` or `any`.                                                        |
 | `agents.language`       | none      | A BCP 47 language tag, such as `en`, `ja` or `zh-TW`.                    |
 | `agents.skills`         | none      | Up to 20 skill names, such as `wisdom:code`.                             |
 
@@ -156,6 +159,24 @@ agents:
 An agent whose card then passes verification on a branch based on the default branch merges the card's pull
 request itself, and the merge check marks the card `merged`. A card stacked on another card's unlanded branch still
 waits for its base to land first. A repository without the key keeps the default, so upgrading changes nothing
+until you opt in.
+
+## Auto queue
+
+`agents.auto_queued_by` decides which queued cards `/cardout auto` takes. The server returns it as `autoQueuedBy`,
+and `auto` passes that value as `queued_by` to `card_wait`.
+
+- `human`, the default: only cards whose latest `queue` event is a person's. A card an agent queued runs only on a
+  manual goal, after its one confirmation.
+- `any`: cards an agent queued too. Those cards are no longer confirmed by a person before `auto` works them. A
+  manual goal still asks for its one confirmation.
+
+```yaml
+agents:
+  auto_queued_by: any
+```
+
+Any other value is rejected as `invalid`. A repository without the key keeps `human`, so upgrading changes nothing
 until you opt in.
 
 ## Card language

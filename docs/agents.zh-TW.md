@@ -135,7 +135,7 @@ Agent 也可以將自己持有的 card 移到 `closed` 來結束它，並以 com
 | 一種類型，例如「修正所有 bug」              | 待辦清單中該類型的每一張 card。                           |
 | 一個主題，例如「cache」                     | subject 或 summary 含有該文字的每一張 card，不分大小寫。  |
 | 沒有指定                                    | 待辦清單中的 task 與 bug。                                |
-| `auto`，例如 `/cardout auto`                | 每一個由人類排入佇列的 task 與 bug，隨到隨做（見下文）。  |
+| `auto`，例如 `/cardout auto`                | `card_wait` 依 `agents.auto_queued_by` 回傳的 card。      |
 
 人可以用 `CO-<ID>` 指定一張 card，例如 `CO-86`。Agent 以儲存庫的 hash 把這個簡寫解析成完整 key
 `CO-<REPO-HASH>-<ID>`，然後才呼叫 MCP。對人的報告、結果行與 card 留言可以用 `CO-<ID>`。MCP 呼叫、
@@ -147,10 +147,13 @@ Agent 也可以將自己持有的 card 移到 `closed` 來結束它，並以 com
 
 ### Auto 模式
 
-`auto` 處理的是佇列，而不是某個目標。它會接手每一個處於 `queued` 到 `verifying`、沒有人持有、且最後由人類排入佇列的
-task 與 bug，而且不要求確認：人類排入佇列的 card 就已經核准了。由 agent 排入佇列，或完全沒有 queue 事件的 card
-不會進入 `auto`；它只會在你確認過的目標中執行。這次執行一開始會印出生效中的規則 `agents.auto_merge`（預設 false）
-與 `agents.parallel`。
+`auto` 處理的是佇列，而不是某個目標。它不要求確認，並接手每一個處於 `queued` 到 `verifying`、沒有人持有、且
+`card_wait` 依 `queued_by` `rules.autoQueuedBy` 回傳的 task 與 bug（`.cardout.yaml` 的 `agents.auto_queued_by`：
+`human` 或 `any`，預設 `human`）。`human` 時行為不變：只接手最後一筆 `queue` 事件由人進行的 card，因為人排入佇列
+就已經核准。由 agent 排入佇列，或完全沒有 queue 事件的 card 不會進入 `auto`；它只會在你確認過的目標中執行。`any`
+時，`auto` 也接手 agent 排入佇列的 card，這些 card 在 `auto` 中不再經人確認。手動 goal 仍會列出符合的 card 並請你
+確認一次；`any` 不改變這一步。這次執行一開始會印出生效中的規則：`agents.auto_merge`（預設 false）、`agents.parallel`
+與 `agents.auto_queued_by`（預設 `human`）。
 
 只要還有工作，這次執行就會持續下去。每當一個 sub-agent 結束，它就再次詢問伺服器，接手開始之後才排入佇列的 card。
 沒有 card 可以開始、也沒有 sub-agent 在執行時，它會在伺服器上等待一次（[MCP](mcp.zh-TW.md#讀取-card) 中的

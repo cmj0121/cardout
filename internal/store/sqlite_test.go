@@ -1736,7 +1736,7 @@ func TestLegacyRulesReadAsPrivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := s.GetRules(ctx, repoA)
-	if err != nil || r.Visibility != "private" || r.Parallel != 3 || r.DefaultBranch != "trunk" || r.AutoMerge || r.Language != "" || r.Skills == nil || len(r.Skills) != 0 {
+	if err != nil || r.Visibility != "private" || r.Parallel != 3 || r.DefaultBranch != "trunk" || r.AutoMerge || r.AutoQueuedBy != "human" || r.Language != "" || r.Skills == nil || len(r.Skills) != 0 {
 		t.Fatalf("rules = %+v, %v", r, err)
 	}
 	if _, r, err = s.SyncRules(ctx, repoA, []byte("version: 1\nrepo:\n  hash: "+repoA+"\nseo:\n  visibility: public\nagents:\n  parallel: 6\n"), SourceAgent, agentA); err != nil || r.Visibility != "public" || r.Parallel != 6 {
@@ -1748,6 +1748,14 @@ func TestLegacyRulesReadAsPrivate(t *testing.T) {
 	syncRules(t, s, "version: 1\nrepo:\n  hash: "+repoA+"\nagents:\n  auto_merge: true\n")
 	if r, err = s.GetRules(ctx, repoA); err != nil || !r.AutoMerge {
 		t.Fatalf("rules after auto_merge true = %+v, %v", r, err)
+	}
+	syncRules(t, s, "version: 1\nagents:\n  auto_queued_by: any\n")
+	if r, err = s.GetRules(ctx, repoA); err != nil || r.AutoQueuedBy != "any" {
+		t.Fatalf("rules after auto_queued_by any = %+v, %v", r, err)
+	}
+	syncRules(t, s, "version: 1\n")
+	if r, err = s.GetRules(ctx, repoA); err != nil || r.AutoQueuedBy != "human" {
+		t.Fatalf("rules after dropping auto_queued_by = %+v, %v", r, err)
 	}
 	syncRules(t, s, "version: 1\nagents:\n  language: zh-TW\n")
 	if r, err = s.GetRules(ctx, repoA); err != nil || r.Language != "zh-TW" {

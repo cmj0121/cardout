@@ -10,6 +10,7 @@ blocked:
 agents:
   parallel: 3
   auto_merge: true
+  auto_queued_by: any
   language: zh-TW
   skills:
     - wisdom:architecture

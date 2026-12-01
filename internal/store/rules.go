@@ -21,11 +21,12 @@ type Rules struct {
 	HandleTime    int      `json:"handleTimeMinutes"`
 	MergeInterval int      `json:"mergeIntervalMinutes"`
 	MergeLimit    int      `json:"mergeLimit"`
-	Visibility    string   `json:"visibility"` // "public" or "private"
-	Parallel      int      `json:"parallel"`   // sub-agents working cards at the same time, 1..8
-	AutoMerge     bool     `json:"autoMerge"`  // the agent merges a passed card's pull request itself
-	Language      string   `json:"language"`   // BCP 47 tag agents write card text in; "" leaves it to them
-	Skills        []string `json:"skills"`     // skills every agent invokes, in order, to work a card; never nil
+	Visibility    string   `json:"visibility"`   // "public" or "private"
+	Parallel      int      `json:"parallel"`     // sub-agents working cards at the same time, 1..8
+	AutoMerge     bool     `json:"autoMerge"`    // the agent merges a passed card's pull request itself
+	AutoQueuedBy  string   `json:"autoQueuedBy"` // human or any: queued_by that auto passes to card_wait
+	Language      string   `json:"language"`     // BCP 47 tag agents write card text in; "" leaves it to them
+	Skills        []string `json:"skills"`       // skills every agent invokes, in order, to work a card; never nil
 }
 
 // MaxRulesText is the largest .cardout.yaml accepted, in bytes.
@@ -44,6 +45,7 @@ func DefaultRules() Rules {
 		Visibility:    "private",
 		Parallel:      3,
 		AutoMerge:     false,
+		AutoQueuedBy:  "human",
 		Skills:        []string{},
 	}
 }
@@ -72,10 +74,11 @@ type rulesFile struct {
 		Visibility *string `yaml:"visibility"`
 	} `yaml:"seo"`
 	Agents *struct {
-		Parallel  *int      `yaml:"parallel"`
-		AutoMerge *bool     `yaml:"auto_merge"`
-		Language  *string   `yaml:"language"`
-		Skills    *[]string `yaml:"skills"`
+		Parallel     *int      `yaml:"parallel"`
+		AutoMerge    *bool     `yaml:"auto_merge"`
+		AutoQueuedBy *string   `yaml:"auto_queued_by"`
+		Language     *string   `yaml:"language"`
+		Skills       *[]string `yaml:"skills"`
 	} `yaml:"agents"`
 }
 
@@ -217,6 +220,14 @@ func ParseRules(text []byte) (yamlHash, name string, r Rules, err error) {
 	}
 	if f.Agents != nil && f.Agents.AutoMerge != nil {
 		r.AutoMerge = *f.Agents.AutoMerge
+	}
+	if f.Agents != nil && f.Agents.AutoQueuedBy != nil {
+		switch *f.Agents.AutoQueuedBy {
+		case "human", "any":
+			r.AutoQueuedBy = *f.Agents.AutoQueuedBy
+		default:
+			return "", "", Rules{}, fail(Invalid, "agents.auto_queued_by must be human or any")
+		}
 	}
 	if f.Agents != nil && f.Agents.Language != nil {
 		if r.Language, err = parseLanguage(*f.Agents.Language); err != nil {

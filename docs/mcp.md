@@ -117,7 +117,10 @@ and the server returns `source: "agent"`. A missing file applies the default rul
 in (`agents.language`, such as `zh-TW`), or `""` when the repository sets none. See
 [Repository rules](repo-rules.md#card-language). `skills` lists the skills every sub-agent invokes, in order, to
 work a card (`agents.skills`, such as `["wisdom:code", "wisdom:review"]`), or `[]` when the repository sets none.
-See [Repository rules](repo-rules.md#required-skills).
+See [Repository rules](repo-rules.md#required-skills). `autoQueuedBy` is `human` or `any` (default `human`): the
+`queued_by` that `auto` passes to `card_wait` (`agents.auto_queued_by`). `any` means a card an agent queued is no
+longer confirmed by a person before `auto` works it; a manual goal still asks for its one confirmation. See
+[Repository rules](repo-rules.md#auto-queue).
 
 `repo_rules` returns the rules in force with one more field, `repo`: the repository as the board stored it. It does
 not read the repository, so an agent can check which repository a hash belongs to (its `url`) before it syncs.
@@ -203,6 +206,9 @@ coordinator that has nothing left to start calls it to idle until a human queues
 | Time runs out        | An empty list.                                                                        |
 | The server stops     | An empty list at once, when it begins [stopping](modes.md#stopping).                  |
 | 16 waits in progress | `busy: too many waiters`: the server holds at most 16 at once. Wait, then call again. |
+
+`auto` passes `rules.autoQueuedBy` as `queued_by` (see [Auto queue](repo-rules.md#auto-queue)). With `any`, cards an
+agent queued are no longer confirmed by a person before `auto` works them. A manual goal's confirmation is unchanged.
 
 The `cardout_mcp_waiters` gauge in [`/metrics`](modes.md#metrics) counts the waits in progress.
 

@@ -142,7 +142,7 @@ Hand the agent a goal and it works every matching card to its end. The goal deci
 | A type, such as "fix all bugs"          | Every card of that type in the backlog.                               |
 | A topic, such as "the cache"            | Every card whose subject or summary contains the text, ignoring case. |
 | Nothing                                 | The backlog's tasks and bugs.                                         |
-| `auto`, such as `/cardout auto`         | Every task and bug a human queued, as it comes (see below).           |
+| `auto`, such as `/cardout auto`         | Cards `card_wait` returns for `agents.auto_queued_by` (see below).    |
 
 A person may name one card as `CO-<ID>`, for example `CO-86`. The agent resolves that short form with the
 repository's hash into the full key `CO-<REPO-HASH>-<ID>` before any MCP call. A report to a person, the outcome
@@ -156,10 +156,15 @@ every card to its end without asking again, and reports one outcome line per car
 
 ### Auto mode
 
-`auto` works the queue instead of a goal. It takes every task and bug in `queued` through `verifying` that nobody
-holds and that a human queued last, and asks for no confirmation: a card a human queued is already approved. A card
-an agent queued, or one with no queue event at all, is left out of `auto`; it runs only on a goal you confirm. The
-run starts by printing the rules in force, `agents.auto_merge` (false by default) and `agents.parallel`.
+`auto` works the queue instead of a goal. It asks for no confirmation and takes every task and bug in `queued`
+through `verifying` that nobody holds and that `card_wait` returns for `queued_by` `rules.autoQueuedBy`
+(`agents.auto_queued_by` in `.cardout.yaml`: `human` or `any`, default `human`). With `human`, behavior is unchanged:
+only a card whose latest `queue` event is a person's is taken, because a card a human queued is already approved. A
+card an agent queued, or one with no queue event, stays out of `auto` and runs only on a goal you confirm. With
+`any`, `auto` also takes cards an agent queued, so those cards are no longer confirmed by a person before `auto`
+works them. A manual goal still lists the matched cards and asks you to confirm once; `any` does not change that.
+The run starts by printing the rules in force: `agents.auto_merge` (false by default), `agents.parallel` and
+`agents.auto_queued_by` (`human` by default).
 
 The run keeps going as long as there is work. Each time a sub-agent finishes, it asks the server again and picks up
 cards queued since it started. When nothing is left to start and no sub-agent runs, it waits on the server once

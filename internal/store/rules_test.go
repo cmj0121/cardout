@@ -40,6 +40,7 @@ seo:
 agents:
   parallel: 8
   auto_merge: true
+  auto_queued_by: any
   language: zh-tw
   skills: [wisdom:code, wisdom:review, plugin/skill_x-1]
 `
@@ -50,7 +51,7 @@ agents:
 	want := Rules{
 		DefaultBranch: "trunk", Trailer: "Card-Out", Verify: []string{"make test", "go vet ./..."},
 		MaxRetries: 5, OnMissingAC: false, HandleTime: 120, MergeInterval: 1, MergeLimit: 100, Visibility: "public", Parallel: 8, AutoMerge: true,
-		Language: "zh-TW", Skills: []string{"wisdom:code", "wisdom:review", "plugin/skill_x-1"},
+		AutoQueuedBy: "any", Language: "zh-TW", Skills: []string{"wisdom:code", "wisdom:review", "plugin/skill_x-1"},
 	}
 	if hash != "3F9A1B2C" || name != "cardout" || !reflect.DeepEqual(r, want) {
 		t.Fatalf("hash = %s, name = %q, rules = %+v", hash, name, r)
@@ -68,6 +69,7 @@ func TestParseRulesBounds(t *testing.T) {
 		"repo:\n  hash: 3F9A1B2C\n  name: " + strings.Repeat("n", 200),
 		"seo:\n  visibility: public", "seo:\n  visibility: private", "seo: {}",
 		"agents:\n  parallel: 1", "agents:\n  parallel: 8", "agents: {}",
+		"agents:\n  auto_queued_by: human", "agents:\n  auto_queued_by: any",
 		"agents:\n  language: en", "agents:\n  language: zh-TW", "agents:\n  language: zh-Hant-TW", "agents:\n  language: ja",
 		"agents:\n  skills: []", "agents:\n  skills:\n    - wisdom:code\n    - code-review", "agents:\n  skills: [a/b:c_d-e]",
 		"agents:\n  skills: " + skillList(20), "agents:\n  skills: [" + strings.Repeat("s", 100) + "]",
@@ -94,6 +96,8 @@ func TestParseRulesBounds(t *testing.T) {
 		"git:\n  default_branch: x.lock",
 		"seo:\n  visibility: Public", "seo:\n  visibility: \"\"", "seo:\n  visibility: hidden", "seo:\n  index: true",
 		"agents:\n  parallel: 0", "agents:\n  parallel: 9", "agents:\n  parallel: -1", "agents:\n  parallel: two", "agents:\n  serial: 1",
+		"agents:\n  auto_queued_by: agent", "agents:\n  auto_queued_by: \"\"", "agents:\n  auto_queued_by: Human",
+		"agents:\n  auto_queued_by: [human]",
 		"agents:\n  language: \"\"", "agents:\n  language: zh_TW", "agents:\n  language: Chinese", "agents:\n  language: english",
 		"agents:\n  language: und", "agents:\n  language: e", "agents:\n  language: \"zh TW\"", "agents:\n  language: 42",
 		"agents:\n  language: zh-TW-" + strings.Repeat("a", 30), "agents:\n  language: [en]",
@@ -177,6 +181,23 @@ func TestParseRulesParallel(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "agents.parallel must be 1..8") {
 			t.Errorf("parallel %s: err = %v", n, err)
 		}
+	}
+}
+
+func TestParseRulesAutoQueuedBy(t *testing.T) {
+	base := "version: 1\n"
+	for extra, want := range map[string]string{
+		"": "human", "agents: {}\n": "human", "agents:\n  auto_queued_by: human\n": "human",
+		"agents:\n  auto_queued_by: any\n": "any",
+	} {
+		_, _, r, err := ParseRules([]byte(base + extra))
+		if err != nil || r.AutoQueuedBy != want {
+			t.Errorf("%q: autoQueuedBy = %q, %v; want %q", extra, r.AutoQueuedBy, err, want)
+		}
+	}
+	_, _, _, err := ParseRules([]byte(base + "agents:\n  auto_queued_by: agent\n"))
+	if err == nil || !strings.Contains(err.Error(), "agents.auto_queued_by must be human or any") {
+		t.Fatalf("err = %v", err)
 	}
 }
 

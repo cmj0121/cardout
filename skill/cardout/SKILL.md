@@ -151,10 +151,12 @@ List the matched cards (key, type, subject) and the count, and ask the user to c
 removes are not worked. After the confirmation, `mcp__cardout__card_queue` the confirmed `initial` cards, then run
 every card to its end without asking again, and report one outcome line per card at the end.
 
-`auto` runs without confirmation: a card a human queued is already a human's approval. It takes candidates only
-from `card_wait`, whose default `queued_by` `human` returns only cards whose latest `queue` event is a person's;
-never pass `queued_by` `any` in `auto`. A card an agent queued therefore runs only on a manual goal, after its one
-confirmation. `auto` prints the rules in force (`autoMerge`, default false; `parallel`) when it starts.
+`auto` runs without confirmation. It takes candidates only from `card_wait`, passing `queued_by`
+`rules.autoQueuedBy` (`human` or `any`, default `human`). With `human`, behavior is unchanged: only cards whose
+latest `queue` event is a person's are returned, and a card an agent queued runs only on a manual goal, after its
+one confirmation. With `any`, `auto` also takes cards an agent queued, so those cards are no longer confirmed by a
+person; a manual goal still asks for its one confirmation. `auto` prints the rules in force (`autoMerge`, default false;
+`parallel`; `autoQueuedBy`, default `human`) when it starts.
 
 ### 2. Run list
 
@@ -183,10 +185,10 @@ Run up to `rules.parallel` sub-agents at once (default 3). The user may ask for 
   `pending` card in rank order whose group has nothing running, whose previous sibling has passed, and whose
   `waitingOn` is empty: the server's `waitingOn` decides the order, never the rank alone. Go on until
   every card in the list has an outcome or cannot start. `auto` also calls `card_wait` with `timeout_seconds` 1
-  and appends what it returns.
+  and `queued_by` `rules.autoQueuedBy`, and appends what it returns.
 - **Idle** (`auto`). When nothing can start and no sub-agent runs, call `mcp__cardout__card_wait` once (`repo`,
   `agent`: your run name, `exclude`: every key the run list has or that cannot start, `timeout_seconds?` up to
-  120, `queued_by` left at its default `human`). It returns the ready cards at once when there are any, else as
+  120, `queued_by` `rules.autoQueuedBy`). It returns the ready cards at once when there are any, else as
   soon as one appears: append them and refill. A `busy` error: wait a minute, then call again. An empty list
   (a timeout or a server shutting down) means the queue is empty: the coordinator
   ends the run with its end-of-run report (step 7, `no queued cards` when it ran none) and
