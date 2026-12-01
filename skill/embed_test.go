@@ -601,3 +601,49 @@ func TestSkillRefillsWhileRunning(t *testing.T) {
 		}
 	}
 }
+
+func TestSkillNamesCardBranches(t *testing.T) {
+	for path, wants := range map[string][]string{
+		"SKILL.md": {
+			"**Branch name.** A new card branch is `<type>/<slug>`",
+			"never the card key: no `CO-<HASH>-<ID>` and no `CO-<ID>`",
+			"only `[a-z0-9-]`",
+			"`git ls-remote --exit-code --heads origin",
+			"add `-2`, `-3` and so on until the name is free",
+			"keeps that name: never rename it",
+			"<trailer>: CO-<REPO-HASH>-<ID>",
+		},
+		"references/working-a-card.md": {
+			"The coordinator named the branch: never rename it and never add the card key to it.",
+			"The trailer and the pull request body always name the full key `CO-<REPO-HASH>-<ID>`",
+		},
+		"../docs/agents.md": {
+			"A new card's branch is `<type>/<slug>`",
+			"never the card key",
+			"`-2`, `-3`",
+			"keeps its branch",
+		},
+		"../docs/agents.zh-TW.md": {
+			"新 card 的 branch 名稱為 `<type>/<slug>`",
+			"不帶 card key",
+			"`-2`、`-3`",
+			"沿用原本的 branch",
+		},
+	} {
+		var data []byte
+		var err error
+		if strings.HasPrefix(path, "../") {
+			data, err = os.ReadFile(path)
+		} else {
+			data, err = fs.ReadFile(Files(), path)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range wants {
+			if !strings.Contains(string(data), want) {
+				t.Errorf("%s never mentions %q", path, want)
+			}
+		}
+	}
+}

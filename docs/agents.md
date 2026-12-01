@@ -252,6 +252,11 @@ to fix and land it, once per run, and that one takes a slot again.
 | **One holder** | The coordinator never picks; each sub-agent picks its own card, and a picked card is skipped.      |
 | **Tokens**     | Each sub-agent keeps its own `pick_token`; the coordinator never sees one or passes one on.        |
 
+A new card's branch is `<type>/<slug>`, such as `feat/delete-repo`: the conventional commit type, then a few
+lowercase words from the subject in `[a-z0-9-]`, never the card key. The card's `branch` and the commit trailer
+link the two. A name already taken, locally or on `origin`, gets `-2`, `-3` and so on. A card that already has a
+branch keeps its branch, so restacks, land fixes and review changes work as before.
+
 ### Cards that share a parent
 
 Cards with the same parent form a group. A group runs one card at a time, in rank order; different groups run side

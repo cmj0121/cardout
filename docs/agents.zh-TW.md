@@ -234,6 +234,11 @@ Pull request 合併後，coordinator 呼叫 `repo_sync`，讓伺服器立刻執�
 | **單一持有者** | Coordinator 從不認領；每個 sub-agent 認領自己的 card，已被認領的 card 會被略過。                |
 | **Token**      | 每個 sub-agent 保管自己的 `pick_token`；coordinator 從不看到，也從不轉交。                      |
 
+新 card 的 branch 名稱為 `<type>/<slug>`，例如 `feat/delete-repo`：先是 conventional commit 類型，再接取自 subject
+的幾個英文小寫字，只用 `[a-z0-9-]`，不帶 card key。card 的 `branch` 欄位與 commit trailer 負責兩者的對應。本機或
+`origin` 已有同名 branch 時，依序加上 `-2`、`-3`。已有 branch 的 card 沿用原本的 branch，因此 restack、land fix
+與 review 修改的流程不變。
+
 ### 共用上層的 card
 
 上層 card 相同的 card 組成一個群組。同一群組一次只處理一張 card，依排序進行；不同群組則並行處理。
