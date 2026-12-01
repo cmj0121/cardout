@@ -633,7 +633,15 @@ func (s *SQL) UpdateRepo(ctx context.Context, hash string, p RepoPatch) (Repo, e
 			}
 		}
 		if p.SetName {
-			name, err := requireText(p.Name, "name", MaxRepoName)
+			name := p.Name
+			if strings.TrimSpace(name) == "" && cur.URL != nil {
+				u, err := ParseRepoURL(*cur.URL)
+				if err != nil {
+					return err
+				}
+				name = u.DisplayName()
+			}
+			name, err := requireText(name, "name", MaxRepoName)
 			if err != nil {
 				return err
 			}

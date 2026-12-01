@@ -4279,6 +4279,14 @@ dialog .loader,
   margin-bottom: var(--space-7);
 }
 
+.rename-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  max-width: 24rem;
+  margin-bottom: var(--space-7);
+}
+
 .delete-form {
   display: flex;
   flex-direction: column;

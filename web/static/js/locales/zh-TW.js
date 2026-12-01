@@ -431,7 +431,6 @@ export default {
   "setup.keyPrefix": "Key 前綴",
   "setup.nextCard": "下一張卡片",
   "setup.perStatus": "各狀態的卡片數",
-  "setup.editLater": "編輯儲存庫設定將隨 service mode 推出。",
   "setup.install.title": "為 agent 安裝",
   "setup.install.text":
     "把提示貼到你的 coding agent。它會讀取索引並自行安裝 skill，包含 MCP server。",
@@ -539,6 +538,16 @@ export default {
   "export.types": "要匯出的類型",
   "export.csv": "匯出 CSV",
   "export.selected": "已選 {cards}",
+
+  // Rename repository
+  "rename.button": "儲存名稱",
+  "rename.hint":
+    "只顯示在 board 上；hash 與卡片 key 不變。留空則使用 {fallback}。",
+  "rename.hintNoUrl": "只顯示在 board 上；hash 與卡片 key 不變。",
+  "rename.yaml": ".cardout.yaml 的 repo.name 會在下次讀取時取代它。",
+  "rename.required": "儲存庫加入網址之前，名稱不可留空",
+  "rename.tooLong": "名稱有 {n} 個字元，上限是 {max}",
+  "rename.done": "已改名為 {name}",
 
   // Delete repository
   "delete.title": "刪除儲存庫",
