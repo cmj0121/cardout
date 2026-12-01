@@ -29,6 +29,7 @@ import * as cardView from "./js/views/card.js";
 import { sentence } from "./js/views/create.js";
 import { languageSelect } from "./js/views/language.js";
 import { createNavbar } from "./js/views/navbar.js";
+import { planBanner } from "./js/views/plan.js";
 import * as overviewView from "./js/views/overview.js";
 import * as settingsView from "./js/views/settings.js";
 import * as signinView from "./js/views/signin.js";
@@ -263,6 +264,20 @@ async function render() {
   mount(ctx, location.hash);
 }
 
+// A slot under the navbar for the workspace's plan banner, filled once /plan answers; a
+// workspace within its plan, or a failed read, leaves it empty.
+function bannerSlot() {
+  const slot = h("div", { class: "plan-banner-slot" });
+  api
+    .plan()
+    .then((plan) => {
+      const banner = planBanner(plan);
+      if (banner) slot.append(banner);
+    })
+    .catch(() => {});
+  return slot;
+}
+
 // Mounts the view for `hash`; the one already on screen is kept, so opening
 // and closing a card modal leaves the board (and its scroll) as it was.
 function mount(ctx, hash) {
@@ -282,6 +297,7 @@ function mount(ctx, hash) {
     }
     navbar.show({ route, ctx: { api, session: ctx, toast, go } });
     if (navbar.el.parentNode !== root) root.prepend(navbar.el);
+    root.append(bannerSlot());
   } else navbar.el.remove();
   const view = h("div", { class: "view" });
   root.append(view);

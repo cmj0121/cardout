@@ -678,3 +678,17 @@ func TestGitHubAppConfigErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestGraceDays(t *testing.T) {
+	for _, tc := range []struct {
+		env  string
+		want int
+		bad  bool
+	}{{"", store.DefaultGraceDays, false}, {" 7 ", 7, false}, {"0", 0, false}, {"-1", 0, true}, {"soon", 0, true}} {
+		t.Setenv(graceDaysEnv, tc.env)
+		got, err := graceDays()
+		if (err != nil) != tc.bad || got != tc.want {
+			t.Errorf("%q = %d, %v; want %d, bad %v", tc.env, got, err, tc.want, tc.bad)
+		}
+	}
+}

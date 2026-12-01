@@ -32,6 +32,16 @@ export default {
   "plan.state.grace": "超出方案：寬限期中",
   "plan.state.graceUntil": "超出方案：寬限期至 {at}",
   "plan.state.read_only": "唯讀：超出方案",
+  "plan.banner.grace": "這個 workspace 已超出方案。",
+  "plan.banner.graceText":
+    "寬限期內功能照常；請在變成唯讀前移除 repository 或成員，或請 CardOut 管理員更換較大的方案。",
+  "plan.banner.graceDay":
+    "功能還能照常使用 1 天；請在變成唯讀前移除 repository 或成員，或請 CardOut 管理員更換較大的方案。",
+  "plan.banner.graceDays":
+    "功能還能照常使用 {days} 天；請在變成唯讀前移除 repository 或成員，或請 CardOut 管理員更換較大的方案。",
+  "plan.banner.readOnly": "這個 workspace 目前唯讀。",
+  "plan.banner.readOnlyText":
+    "寬限期結束仍超出方案：卡片與 repository 仍可讀取與匯出，merge check 照常執行，但無法做任何變更。owner 或 admin 可以移除 repository 或成員，或由 CardOut 管理員更換方案；回到方案限制內就立即恢復可寫入。",
 
   // Loading
   "load.app": "正在載入 CardOut…",

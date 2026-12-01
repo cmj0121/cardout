@@ -861,6 +861,8 @@ Each setting is read from the environment or `.env`:
 | Setting                        | Value                                                                           |
 | ------------------------------ | ------------------------------------------------------------------------------- |
 | `CARDOUT_ADMINS`               | Comma-separated GitHub logins of the CardOut admins; unset, the server's owner. |
+| `CARDOUT_GRACE_DAYS`           | Days a workspace over its plan stays writable before it turns read only;        |
+|                                | default `14`, `0` for none.                                                     |
 | `CARDOUT_RATE_LIMIT_TOKEN`     | Requests per minute of one credential (agent token, bearer token or session's   |
 |                                | account); default `600`.                                                        |
 | `CARDOUT_RATE_LIMIT_WORKSPACE` | Requests per minute to one workspace, in service mode; default `3000`.          |

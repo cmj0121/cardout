@@ -107,6 +107,7 @@ var codeStatus = map[store.Code]int{
 	store.Conflict:  http.StatusConflict,
 	store.Busy:      http.StatusServiceUnavailable,
 	store.Quota:     http.StatusConflict,
+	store.ReadOnly:  http.StatusLocked,
 }
 
 func (a *api) fail(c *gin.Context, err error) {

@@ -39,6 +39,8 @@ type hookEnv struct {
 	h    http.Handler
 	acme int64
 	repo map[int64]string // workspace -> its repo of hookURL
+
+	dbPath string
 }
 
 func newHookEnv(t *testing.T) *hookEnv {
@@ -59,7 +61,7 @@ func newHookEnv(t *testing.T) *hookEnv {
 		t.Fatal(err)
 	}
 	b := NewBroker(zerolog.Nop())
-	e := &hookEnv{st: Notifying(raw, b), acme: acme, repo: map[int64]string{},
+	e := &hookEnv{st: Notifying(raw, b), acme: acme, repo: map[int64]string{}, dbPath: path,
 		rd: &installReader{fakeReader: newFakeReader(), private: map[string]bool{hookURL: true}}}
 	e.mc = NewMergeChecker(e.st, e.rd, b, zerolog.Nop())
 	e.mc.creds.app = newAppTokens(&fakeApp{})

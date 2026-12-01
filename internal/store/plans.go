@@ -68,18 +68,28 @@ func (s *SQL) SetPlan(ctx context.Context, p Plan) (Plan, error) {
 	if err := checkLimit(p.MaxCards, "maxCards", 0); err != nil {
 		return Plan{}, err
 	}
-	err := s.write(ctx, plansLock, func(tx *sql.Tx) error {
+	// workspacesLock first, as AssignPlan takes it: the change settles every workspace on p
+	err := s.writeAlways(ctx, workspacesLock, func(tx *sql.Tx) error {
+		if err := s.d.lock(ctx, tx, plansLock); err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, s.q("UPDATE plans SET max_repos = ?, max_members = ?, max_cards = ? WHERE name = ?"),
 			p.MaxRepos, p.MaxMembers, p.MaxCards, p.Name)
 		if err != nil {
 			return err
 		}
-		if n, err := res.RowsAffected(); err != nil || n > 0 {
+		if n, err := res.RowsAffected(); err != nil {
 			return err
+		} else if n > 0 {
+			return s.settleAll(ctx, tx, p.Name)
 		}
 		_, err = tx.ExecContext(ctx, s.q("INSERT INTO plans (name, max_repos, max_members, max_cards) VALUES (?, ?, ?, ?)"),
 			p.Name, p.MaxRepos, p.MaxMembers, p.MaxCards)
-		return err
+		if err != nil {
+			return err
+		}
+		// a workspace may name a plan before it is defined, held to PlanFree's limits until then
+		return s.settleAll(ctx, tx, p.Name)
 	})
 	if err != nil {
 		return Plan{}, err
@@ -89,7 +99,7 @@ func (s *SQL) SetPlan(ctx context.Context, p Plan) (Plan, error) {
 
 func (s *SQL) AssignPlan(ctx context.Context, slug, plan string) (WorkspacePlan, error) {
 	var id int64
-	err := s.write(ctx, workspacesLock, func(tx *sql.Tx) error {
+	err := s.writeAlways(ctx, workspacesLock, func(tx *sql.Tx) error {
 		if err := s.d.lock(ctx, tx, plansLock); err != nil {
 			return err
 		}
@@ -103,7 +113,10 @@ func (s *SQL) AssignPlan(ctx context.Context, slug, plan string) (WorkspacePlan,
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, s.q("UPDATE workspaces SET plan = ? WHERE id = ?"), plan, id)
+		if _, err = tx.ExecContext(ctx, s.q("UPDATE workspaces SET plan = ? WHERE id = ?"), plan, id); err != nil {
+			return err
+		}
+		_, err = s.settle(ctx, tx, id)
 		return err
 	})
 	if err != nil {

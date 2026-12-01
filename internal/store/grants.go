@@ -78,7 +78,7 @@ func (s *SQL) SetGrant(ctx context.Context, workspace int64, g Grant) (Grant, er
 	if g.Access != AccessRead && g.Access != AccessWrite {
 		return Grant{}, fail(Invalid, "access must be read or write")
 	}
-	err := s.write(ctx, workspacesLock, func(tx *sql.Tx) error {
+	err := s.writeIn(ctx, workspace, workspacesLock, func(tx *sql.Tx) error {
 		if err := s.granteeIn(ctx, tx, workspace, g.SubjectKind, g.Subject); err != nil {
 			return err
 		}
@@ -111,7 +111,7 @@ func (s *SQL) RemoveGrant(ctx context.Context, workspace int64, kind, subject, r
 	if err := checkGrantee(kind, subject); err != nil {
 		return err
 	}
-	return s.write(ctx, workspacesLock, func(tx *sql.Tx) error {
+	return s.writeIn(ctx, workspace, workspacesLock, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, s.q("DELETE FROM repo_grants WHERE workspace_id = ? AND subject_kind = ? AND subject = ? AND repo = ?"),
 			workspace, kind, subject, repo)
 		return mustAffect(res, err, "no grant of %s to %s %s", repo, kind, subject)

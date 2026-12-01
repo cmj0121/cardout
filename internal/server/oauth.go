@@ -591,6 +591,9 @@ func (o *oauthServer) token(c *gin.Context) {
 		case store.Quota:
 			oauthError(c, http.StatusBadRequest, "invalid_grant", "you hold too many agent tokens: revoke one on the board")
 			return
+		case store.ReadOnly:
+			oauthError(c, http.StatusBadRequest, "invalid_grant", "the workspace is read only: it is over its plan")
+			return
 		case store.NotFound, store.Invalid:
 			oauthError(c, http.StatusBadRequest, "invalid_grant", "you no longer reach the workspace or repositories chosen")
 			return

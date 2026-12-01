@@ -348,6 +348,7 @@ const (
 	Conflict  Code = "conflict"
 	Busy      Code = "busy" // a write lock was not granted in time; retry later
 	Quota     Code = "quota_exceeded"
+	ReadOnly  Code = "read_only" // the workspace is over its plan past its grace period; see Settle
 )
 
 type Error struct {
@@ -541,6 +542,9 @@ type Store interface {
 	// WebhookDelivery records webhook delivery id and reports whether it is new: false when the
 	// same id arrived within WebhookReplayWindow. Invalid for an empty or overlong id.
 	WebhookDelivery(ctx context.Context, id string) (fresh bool, err error)
+	// SettleWorkspaces moves every workspace to the state its usage and plan call for now (see
+	// StateGrace) and returns the ones whose state changed.
+	SettleWorkspaces(ctx context.Context) ([]WorkspacePlan, error)
 	Ready(ctx context.Context) error
 	Close() error
 }

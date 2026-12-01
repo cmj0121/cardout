@@ -35,6 +35,16 @@ export default {
   "plan.state.grace": "Over its plan: in a grace period",
   "plan.state.graceUntil": "Over its plan: in a grace period until {at}",
   "plan.state.read_only": "Read only: over its plan",
+  "plan.banner.grace": "This workspace is over its plan.",
+  "plan.banner.graceText":
+    "Everything still works during a grace period; remove repositories or members, or ask a CardOut admin for a larger plan, before it turns read only.",
+  "plan.banner.graceDay":
+    "Everything still works for 1 more day; remove repositories or members, or ask a CardOut admin for a larger plan, before it turns read only.",
+  "plan.banner.graceDays":
+    "Everything still works for {days} more days; remove repositories or members, or ask a CardOut admin for a larger plan, before it turns read only.",
+  "plan.banner.readOnly": "This workspace is read only.",
+  "plan.banner.readOnlyText":
+    "It stayed over its plan past the grace period: cards and repositories can be read and exported, and the merge check goes on, but nothing can be changed. An owner or admin may remove repositories or members, or a CardOut admin may change its plan; back within the plan it is writable at once.",
 
   // Loading
   "load.app": "Loading CardOut…",
