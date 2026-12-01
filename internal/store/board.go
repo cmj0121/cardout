@@ -389,6 +389,10 @@ func (s *SQL) importTx(ctx context.Context, tx *sql.Tx, b BoardFile, onConflict 
 				return ImportResult{}, err
 			}
 		}
+		// A board exported before empty goals kept their status may store one its derived initial hid.
+		if _, err := s.resetEmptyGoals(ctx, tx, "repo = ?", r.Hash); err != nil {
+			return ImportResult{}, err
+		}
 	}
 	return ImportResult{Repositories: len(b.Repositories), Replaced: len(replace)}, nil
 }

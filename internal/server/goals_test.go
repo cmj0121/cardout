@@ -122,3 +122,66 @@ func TestMCPGoalVerification(t *testing.T) {
 		t.Fatalf("passed story = %s, pick %+v", passed.Status, passed.Pick)
 	}
 }
+
+// TestMCPCardWaitPlan checks card_wait with plan: it lists an unpicked empty epic or story in queued
+// or planning only when asked, under the same queued_by rule as a task, never a goal with cards
+// beneath it, and leaves the goals listing of a verifying story unchanged.
+func TestMCPCardWaitPlan(t *testing.T) {
+	fastWait(t)
+	st := openStore(t)
+	sess := mcpSession(t, mcpServerOn(t, st).URL)
+	ctx := context.Background()
+	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/a"})
+	file := func(typ string) string {
+		t.Helper()
+		return call[store.Card](t, sess, "card_file", map[string]any{"agent": "bot", "repo": repoA, "type": typ, "subject": typ, "ac": []string{"ok"}}).Key
+	}
+	humanEpic, botStory, pickedEpic := file("epic"), file("story"), file("epic")
+	tree := call[store.Node](t, sess, "card_file_tree", map[string]any{"agent": "bot", "repo": repoA, "root": map[string]any{
+		"type": "story", "subject": "full", "ac": []string{"ok"},
+		"children": []map[string]any{{"type": "task", "subject": "build", "ac": []string{"built"}}},
+	}})
+	fullStory, task := tree.Card.Key, tree.Children[0].Card.Key
+	human, bot := store.Actor{Kind: "human", Name: "local"}, store.Actor{Kind: "agent", Name: "bot"}
+	for _, q := range []struct {
+		key string
+		by  store.Actor
+	}{{humanEpic, human}, {botStory, bot}, {pickedEpic, human}, {fullStory, human}} {
+		if _, err := st.QueueCard(ctx, q.key, "", q.by); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out := call[pickOut](t, sess, "card_pick", map[string]any{"agent": "claude-1", "key": pickedEpic}); out.PickToken == "" {
+		t.Fatalf("pick of the empty epic = %s, no token", out.Status)
+	}
+	wait := func(args map[string]any) []string {
+		t.Helper()
+		args["repo"], args["timeout_seconds"] = repoA, 1
+		var keys []string
+		for _, c := range call[cardListOut](t, sess, "card_wait", args).Cards {
+			keys = append(keys, c.Key)
+		}
+		return keys
+	}
+	for _, args := range []map[string]any{{}, {"goals": true}, {"queued_by": "any"}} {
+		if got := wait(args); !slices.Equal(got, []string{task}) {
+			t.Fatalf("card_wait %v = %v, want only %s", args, got, task)
+		}
+	}
+	if got := wait(map[string]any{"plan": true}); !slices.Equal(got, []string{humanEpic, task}) {
+		t.Fatalf("card_wait plan = %v, want %s,%s", got, humanEpic, task)
+	}
+	if got := wait(map[string]any{"plan": true, "goals": true, "queued_by": "any"}); !slices.Equal(got, []string{humanEpic, botStory, task}) {
+		t.Fatalf("card_wait plan queued_by any = %v, want %s,%s,%s", got, humanEpic, botStory, task)
+	}
+
+	if _, err := st.MergeReport(ctx, repoA, []string{task}, nil, store.System); err != nil {
+		t.Fatal(err)
+	}
+	if got := wait(map[string]any{"goals": true}); !slices.Equal(got, []string{fullStory}) {
+		t.Fatalf("card_wait goals = %v, want %s", got, fullStory)
+	}
+	if got := wait(map[string]any{"goals": true, "plan": true}); !slices.Equal(got, []string{humanEpic, fullStory}) {
+		t.Fatalf("card_wait goals plan = %v, want %s,%s", got, humanEpic, fullStory)
+	}
+}

@@ -12,9 +12,46 @@ import (
 // ended, and then it waits in verifying for an agent to check its own acceptance criteria. The
 // outcome of that check is the goal's stored status, merged or blocked, which stands only while
 // every child has ended: a child filed beneath it later reopens it (reopenGoals).
+//
+// An epic or story with no card beneath it at all, closed ones included, is an empty goal: its
+// status is its stored one, not derived, and it is queued, picked and planned into tasks. Filing a
+// card beneath it ends its planning; moving its last card away makes it an empty goal again.
 
 // isGoal reports whether c is an epic or story.
 func isGoal(c Card) bool { return c.Type == "epic" || c.Type == "story" }
+
+// emptyGoal is the condition on cards of an epic or story with no card beneath it, closed ones
+// included. Migration 29 copies it to reset the empty goals that were not closed.
+const emptyGoal = "type IN ('epic', 'story') AND NOT EXISTS (SELECT 1 FROM cards AS c WHERE c.parent = cards.key)"
+
+// isEmptyGoal reports whether c is an empty goal, whose status is its stored one.
+func (s *SQL) isEmptyGoal(ctx context.Context, q querier, c Card) (bool, error) {
+	if !isGoal(c) {
+		return false, nil
+	}
+	var n int
+	err := q.QueryRowContext(ctx, s.q("SELECT COUNT(*) FROM cards WHERE key = ? AND "+emptyGoal), c.Key).Scan(&n)
+	return n > 0, err
+}
+
+// resetEmptyGoals stores initial, without a pick or a pass, on the empty goals matching where
+// that are not closed, as migration 29 did, and returns how many it reset.
+func (s *SQL) resetEmptyGoals(ctx context.Context, tx *sql.Tx, where string, args ...any) (int64, error) {
+	res, err := tx.ExecContext(ctx, s.q("UPDATE cards SET status = 'initial', passed_at = NULL, "+clearPick+" WHERE ("+where+") AND status <> 'closed' AND "+emptyGoal), args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// emptied resets goal to initial without a pick, unless it is closed, once it has just become
+// an empty goal, and logs text: its stored status shows from now on.
+func (s *SQL) emptied(ctx context.Context, tx *sql.Tx, goal, text string, by Actor) error {
+	if n, err := s.resetEmptyGoals(ctx, tx, "key = ?", goal); err != nil || n == 0 {
+		return err
+	}
+	return s.touch(ctx, tx, goal, by, "edit", text, "", "")
+}
 
 // goalStatus is an epic's or story's status from its children's derived status and its own
 // stored one: a stored merged or blocked outcome of a goal verification replaces verifying.
@@ -28,7 +65,8 @@ func goalStatus(derived, stored string) string {
 // reopenGoals starts the goal verification over for parent and every epic or story above it,
 // as a card key was just filed or moved beneath them: a stored merged or blocked outcome goes
 // back to initial, so the goal derives its status from its children again, and a verifier's
-// pick on it is dropped.
+// pick on it is dropped. A parent that was an empty goal, key its first card, likewise goes back
+// to initial from queued, planning or blocked: its planning ends and its pick is dropped.
 func (s *SQL) reopenGoals(ctx context.Context, tx *sql.Tx, parent *string, key string, by Actor) error {
 	seen := map[string]bool{}
 	for p := parent; p != nil && !seen[*p]; {
@@ -38,8 +76,25 @@ func (s *SQL) reopenGoals(ctx context.Context, tx *sql.Tx, parent *string, key s
 		if err := tx.QueryRowContext(ctx, s.q("SELECT type, status, parent FROM cards WHERE key = ?"), *p).Scan(&typ, &status, &next); err != nil {
 			return err
 		}
+		planned := false
+		if p == parent && (status == "queued" || status == "planning" || status == "blocked") {
+			var others int
+			if err := tx.QueryRowContext(ctx, s.q("SELECT COUNT(*) FROM cards WHERE parent = ? AND key <> ?"), *p, key).Scan(&others); err != nil {
+				return err
+			}
+			planned = others == 0
+		}
 		if typ == "epic" || typ == "story" {
-			if status == "merged" || status == "blocked" {
+			if planned {
+				at := s.stamp()
+				if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET status = 'initial', updated_at = ?, "+clearPick+" WHERE key = ?"), at, *p); err != nil {
+					return err
+				}
+				text := fmt.Sprintf("Planned: %s was filed beneath it; its status now follows its cards", key)
+				if err := s.logEvent(ctx, tx, *p, at, by, "edit", text, "", ""); err != nil {
+					return err
+				}
+			} else if status == "merged" || status == "blocked" {
 				at := s.stamp()
 				if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET status = 'initial', updated_at = ?, passed_at = NULL, "+clearPick+" WHERE key = ?"), at, *p); err != nil {
 					return err
@@ -150,10 +205,21 @@ func goalsMigration(d dialect) *goose.Migration {
 }
 
 // unblockGoal moves a blocked epic or story to verifying, for its goal to be verified again, or
-// to merged, a human accepting it as it is; the result is stored in *card.
+// to merged, a human accepting it as it is; the result is stored in *card. A blocked empty goal
+// moves to queued, for its planning to go on, or to initial, to be queued later; unblocking it to
+// queued also logs a queue event by the human, which the planning agent reads as the go-ahead.
 func (s *SQL) unblockGoal(ctx context.Context, tx *sql.Tx, c Card, to, text string, by Actor, card *Card) error {
+	empty, err := s.isEmptyGoal(ctx, tx, c)
+	if err != nil {
+		return err
+	}
 	stored := map[string]string{"verifying": "initial", "merged": "merged"}[to]
-	if stored == "" {
+	if empty {
+		stored = map[string]string{"queued": "queued", "initial": "initial"}[to]
+		if stored == "" {
+			return fail(Invalid, "an empty epic or story unblocks only to queued or initial, not %s", to)
+		}
+	} else if stored == "" {
 		return fail(Invalid, "an epic or story unblocks only to verifying or merged, not %s", to)
 	}
 	reason, err := requireText(text, "reason", MaxEventText)
@@ -166,6 +232,11 @@ func (s *SQL) unblockGoal(ctx context.Context, tx *sql.Tx, c Card, to, text stri
 	}
 	if err := s.logEvent(ctx, tx, c.Key, at, by, "status", reason, c.Status, to); err != nil {
 		return err
+	}
+	if empty && to == "queued" {
+		if err := s.logEvent(ctx, tx, c.Key, at, by, "queue", "Queued", "", ""); err != nil {
+			return err
+		}
 	}
 	*card, err = s.mustFind(ctx, tx, c.Key)
 	return err

@@ -977,7 +977,7 @@ func (s *SQL) Counts(ctx context.Context, repo string) (map[string]int, error) {
 			return err
 		}
 		var err error
-		status, err = s.effective(ctx, q, repo)
+		status, _, err = s.effective(ctx, q, repo)
 		return err
 	})
 	if err != nil {
@@ -994,11 +994,12 @@ func (s *SQL) Counts(ctx context.Context, repo string) (map[string]int, error) {
 }
 
 // effective returns the status of every card in repo, an epic's or story's derived
-// from its children (D4) unless it is stored as closed.
-func (s *SQL) effective(ctx context.Context, q querier, repo string) (map[string]string, error) {
+// from its children (D4) unless it is stored as closed or it has none (an empty goal), and
+// the keys of the epics and stories whose status was derived.
+func (s *SQL) effective(ctx context.Context, q querier, repo string) (map[string]string, map[string]bool, error) {
 	rows, err := q.QueryContext(ctx, s.q("SELECT key, type, status, parent FROM cards WHERE repo = ?"), repo)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer closeQuietly(rows)
 	type row struct{ typ, status string }
@@ -1009,7 +1010,7 @@ func (s *SQL) effective(ctx context.Context, q querier, repo string) (map[string
 		var r row
 		var parent sql.NullString
 		if err := rows.Scan(&key, &r.typ, &r.status, &parent); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		cards[key] = r
 		if parent.Valid {
@@ -1017,9 +1018,10 @@ func (s *SQL) effective(ctx context.Context, q querier, repo string) (map[string
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := make(map[string]string, len(cards))
+	derived := map[string]bool{}
 	var status func(key string) string
 	status = func(key string) string {
 		if st, ok := out[key]; ok {
@@ -1027,12 +1029,12 @@ func (s *SQL) effective(ctx context.Context, q querier, repo string) (map[string
 		}
 		r := cards[key]
 		st := r.status
-		if (r.typ == "epic" || r.typ == "story") && st != "closed" {
+		if (r.typ == "epic" || r.typ == "story") && st != "closed" && len(children[key]) > 0 {
 			kids := make([]string, len(children[key]))
 			for i, k := range children[key] {
 				kids[i] = status(k)
 			}
-			st = goalStatus(derive(kids), r.status)
+			st, derived[key] = goalStatus(derive(kids), r.status), true
 		}
 		out[key] = st
 		return st
@@ -1040,7 +1042,7 @@ func (s *SQL) effective(ctx context.Context, q querier, repo string) (map[string
 	for key := range cards {
 		status(key)
 	}
-	return out, nil
+	return out, derived, nil
 }
 
 // derive is an epic's or story's status from its children's statuses (D4): verifying once
@@ -1510,6 +1512,17 @@ func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor)
 			if err := s.reopenGoals(ctx, tx, next.Parent, key, by); err != nil {
 				return err
 			}
+			if c.Parent != nil {
+				text := fmt.Sprintf("%s, its last card, was moved away: it is an empty goal again", key)
+				if err := s.emptied(ctx, tx, *c.Parent, text, by); err != nil {
+					return err
+				}
+			}
+		}
+		if next.Type != c.Type && isGoal(next) {
+			if err := s.emptied(ctx, tx, key, "Now an empty goal: its status starts over from initial", by); err != nil {
+				return err
+			}
 		}
 		card, err = s.mustFind(ctx, tx, key)
 		return err
@@ -1766,9 +1779,9 @@ func (s *SQL) UnqueueCard(ctx context.Context, key, text string, by Actor) ([]Ca
 	return s.queue(ctx, key, text, by, "queued", "initial", "unqueue", "Unqueued")
 }
 
-// queue moves unpicked from-cards to status to: a task or bug itself, an epic or story every
-// task or bug beneath it, in rank order, logging one kind event per moved card. Queuing an epic
-// or story first orders those cards by their depends_on (see orderByDeps).
+// queue moves unpicked from-cards to status to: a task, bug or empty goal itself, an epic or story
+// every task, bug or empty goal beneath it, in rank order, logging one kind event per moved card.
+// Queuing an epic or story first orders those cards by their depends_on (see orderByDeps).
 func (s *SQL) queue(ctx context.Context, key, text string, by Actor, from, to, kind, fallback string) ([]Card, error) {
 	if by.Kind == "agent" {
 		var err error
@@ -1790,7 +1803,11 @@ func (s *SQL) queue(ctx context.Context, key, text string, by Actor, from, to, k
 			return err
 		}
 		var targets []Card
-		if c.Type == "task" || c.Type == "bug" {
+		empty, err := s.isEmptyGoal(ctx, tx, c)
+		if err != nil {
+			return err
+		}
+		if c.Type == "task" || c.Type == "bug" || empty {
 			if c.Status != from {
 				return fail(Forbidden, "cannot %s a %s card", kind, c.Status)
 			}
@@ -1799,12 +1816,24 @@ func (s *SQL) queue(ctx context.Context, key, text string, by Actor, from, to, k
 			}
 			targets = []Card{c}
 		} else {
-			if targets, err = s.descendants(ctx, tx, c); err != nil {
+			below, err := s.descendants(ctx, tx, c)
+			if err != nil {
 				return err
 			}
-			targets = slices.DeleteFunc(targets, func(d Card) bool {
-				return (d.Type != "task" && d.Type != "bug") || d.Status != from || d.Pick != nil
-			})
+			for _, d := range below {
+				if d.Status != from || d.Pick != nil {
+					continue
+				}
+				target := d.Type == "task" || d.Type == "bug"
+				if !target {
+					if target, err = s.isEmptyGoal(ctx, tx, d); err != nil {
+						return err
+					}
+				}
+				if target {
+					targets = append(targets, d)
+				}
+			}
 			if len(targets) == 0 {
 				return fail(Invalid, "nothing to %s", kind)
 			}
@@ -2545,7 +2574,14 @@ func (s *SQL) PickCard(ctx context.Context, key string, by Actor) (Card, error) 
 		if err != nil {
 			return err
 		}
-		if isGoal(c) && c.Status != "verifying" {
+		empty, err := s.isEmptyGoal(ctx, tx, c)
+		if err != nil {
+			return err
+		}
+		if empty && c.Status != "initial" && c.Status != "queued" && c.Status != "planning" {
+			return fail(Forbidden, "an empty epic or story can be picked only to plan it, while it is queued or planning")
+		}
+		if isGoal(c) && !empty && c.Status != "verifying" {
 			return fail(Forbidden, "an epic or story can be picked only to verify its goal, while it is verifying")
 		}
 		if c.Status == "initial" {
@@ -2644,7 +2680,14 @@ var holderMoves = map[string]string{
 
 func (s *SQL) SetStatus(ctx context.Context, key, to, text string, by Actor) (Card, error) {
 	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
-		if isGoal(c) {
+		empty, err := s.isEmptyGoal(ctx, tx, c)
+		if err != nil {
+			return err
+		}
+		if empty && (c.Status != "queued" || to != "planning") {
+			return fail(Invalid, "an empty epic or story is planned and filed, not built: it moves only from queued to planning")
+		}
+		if isGoal(c) && !empty {
 			return fail(Invalid, "an epic's or story's status is derived: pass or block its goal verification")
 		}
 		if holderMoves[c.Status] != to {
@@ -3181,6 +3224,7 @@ func (s *SQL) loadCards(ctx context.Context, q querier, where string, args ...an
 		return nil, err
 	}
 	statuses := map[string]map[string]string{}
+	derived := map[string]map[string]bool{}
 	index := make(map[string]int, len(cards))
 	for i := range cards {
 		c := &cards[i]
@@ -3190,12 +3234,12 @@ func (s *SQL) loadCards(ctx context.Context, q querier, where string, args ...an
 		}
 		m, ok := statuses[c.Repo]
 		if !ok {
-			if m, err = s.effective(ctx, q, c.Repo); err != nil {
+			if m, derived[c.Repo], err = s.effective(ctx, q, c.Repo); err != nil {
 				return nil, err
 			}
 			statuses[c.Repo] = m
 		}
-		c.Status, c.Derived = m[c.Key], true
+		c.Status, c.Derived = m[c.Key], derived[c.Repo][c.Key]
 	}
 	rows, err := q.QueryContext(ctx,
 		s.q("SELECT card, at, actor_kind, actor_name, actor_member, kind, text, from_status, to_status FROM activity WHERE card IN (SELECT key FROM cards WHERE "+where+") ORDER BY seq"),

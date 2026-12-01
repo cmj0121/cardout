@@ -210,12 +210,37 @@ test("cardMenu offers an epic or story Queue/Unqueue by its descendants only", (
     }
     assert.deepEqual(
       labels(
-        cardMenu(tile(type, "queued"), {
-          below: [tile("story", "initial"), tile("task", "processing")],
+        cardMenu(tile(type, "queued", { derived: true }), {
+          below: [
+            tile("story", "initial", { derived: true }),
+            tile("task", "processing"),
+          ],
         }),
       ),
       ["Open", "Comment", "Close"],
     );
+  }
+});
+
+test("cardMenu offers an empty goal Queue or Unqueue by its own status", () => {
+  for (const type of ["epic", "story"]) {
+    assert.deepEqual(labels(cardMenu(tile(type, "initial"))), [
+      "Open",
+      "Comment",
+      "Queue",
+      "Close",
+    ]);
+    assert.deepEqual(labels(cardMenu(tile(type, "queued"))), [
+      "Open",
+      "Comment",
+      "Unqueue",
+      "Close",
+    ]);
+    assert.deepEqual(labels(cardMenu(tile(type, "planning"))), [
+      "Open",
+      "Comment",
+      "Close",
+    ]);
   }
 });
 
@@ -618,11 +643,11 @@ test("dropAction: Planning, Processing, Verifying and Merged never accept", () =
 
 test("dropAction: an epic or story moves only when its descendants can", () => {
   const kid = (status, extra) => tile("task", status, { key: "K", ...extra });
-  const epic = tile("epic", "initial");
+  const epic = tile("epic", "initial", { derived: true });
   assert.equal(dropAction(epic, "queued", []), null);
   assert.equal(dropAction(epic, "queued", [kid("initial")]), "queue");
   assert.equal(dropAction(epic, "initial", [kid("initial")]), null);
-  const story = tile("story", "queued");
+  const story = tile("story", "queued", { derived: true });
   assert.equal(dropAction(story, "initial", [kid("queued")]), "unqueue");
   assert.equal(
     dropAction(story, "initial", [
@@ -630,6 +655,31 @@ test("dropAction: an epic or story moves only when its descendants can", () => {
     ]),
     null,
   );
+});
+
+test("dropAction: an empty goal drags to Queued and back like a task", () => {
+  for (const type of ["epic", "story"]) {
+    assert.equal(dropAction(tile(type, "initial"), "queued"), "queue", type);
+    assert.equal(dropAction(tile(type, "queued"), "initial"), "unqueue", type);
+    assert.equal(dropAction(tile(type, "initial"), "initial"), null, type);
+    assert.equal(dropAction(tile(type, "planning"), "queued"), null, type);
+  }
+  const epic = tile("epic", "initial", { derived: true });
+  assert.equal(
+    dropAction(epic, "queued", [tile("story", "initial")]),
+    "queue",
+    "an epic queues its empty story",
+  );
+});
+
+test("dropAction: a blocked empty goal unblocks onto Initial or Queued", () => {
+  for (const type of ["epic", "story"])
+    assert.deepEqual(
+      OK((to) => [tile(type, "blocked"), to]),
+      ["initial", "queued"],
+      type,
+    );
+  assert.equal(dropAction(tile("story", "blocked"), "queued"), "unblock");
 });
 
 test("dropAction: Closed opens close for any card that may close", () => {
@@ -777,11 +827,22 @@ test("carry queues an epic's descendants and leaves the epic's rank alone", asyn
     subject: "kid",
     parent: k(1),
   });
-  await carry(ctx, c(ctx, 1), "queue", "queued", { after: k(2) });
+  const epic = { ...c(ctx, 1), derived: true };
+  await carry(ctx, epic, "queue", "queued", { after: k(2) });
   assert.deepEqual(toasts, [["Card queued"]]);
   assert.ok(!ctx.api.calls.some((x) => x.method === "moveCard"));
   // The epic now reads queued but keeps its rank ahead of 2.
   assert.deepEqual(await order("queued"), [1, 2, 3]);
+});
+
+test("carry queues an empty story and places it like a task", async () => {
+  const { ctx, toasts, order } = carryCtx([
+    [1, "initial", "story"],
+    [2, "queued"],
+  ]);
+  await carry(ctx, c(ctx, 1), "queue", "queued", { after: k(2) });
+  assert.deepEqual(toasts, [["Card queued"]]);
+  assert.deepEqual(await order("queued"), [2, 1]);
 });
 
 // A drag that the test starts and ends by hand.

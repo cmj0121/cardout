@@ -22,8 +22,9 @@ repository first.
   Blocked and Closed views' titles show what the status means, who moves the card on and what comes next, as
   described in [Lifecycle](lifecycle.md). A screen reader reads it as the name's description.
 - The keyboard does the same: with focus on a card, `Alt+↑`/`Alt+↓` moves it within its column, and
-  `Alt+←`/`Alt+→` moves it to the column beside it when a drop there is allowed (`initial` ⇄ `queued`); a refused
-  move calls nothing and says why. Focus stays on the card, and a screen reader hears its new column and place.
+  `Alt+←`/`Alt+→` moves it to the column beside it when a drop there is allowed (`initial` ⇄ `queued`, for an empty
+  epic or story too); a refused move calls nothing and says why. Focus stays on the card, and a screen reader hears
+  its new column and place.
   Hovering the card's subject shows these keys.
 - Every view works from the keyboard: Tab and Shift+Tab reach every control in reading order, and the focused one
   always shows an accent ring with at least 3:1 contrast on its background. A dialog keeps Tab inside it while open,
@@ -65,7 +66,8 @@ repository first.
   parent, the card it is stacked on, its dependencies, holder, agent, model, branch, pull request and GitHub issue
   when set, the summary, then the acceptance criteria, nested cards and activity. An epic's or story's
   status is marked as taken from its nested cards; it shows `verifying` while its own goal waits to be verified,
-  with its holder while an agent verifies it, and `blocked` when that check found gaps.
+  with its holder while an agent verifies it, and `blocked` when that check found gaps. An epic or story with no
+  cards beneath it yet, an [empty goal](cards.md#planning-an-empty-goal), shows its own status instead, unmarked.
 - The modal's foot holds **Comment** and the card's other actions as icons, each with a tip on hover or focus:
   edit, add a child card, queue or unqueue, unblock and close. Only the actions that apply show; at 360px the
   earlier icons fold into More actions. Comment, Unblock and Close open a small dialog for the text: Escape or
@@ -78,8 +80,10 @@ repository first.
 - **New card** in the navbar, or **Add card** at the foot of the `initial` column, opens a form for the repository,
   type, subject, summary, acceptance criteria (one per line), parent, agent, model and place in the list (top or
   bottom, bottom by default). A new card starts in `initial`.
-- **Queue** and **Unqueue**, in a tile's `⋯` menu and in the card detail, move a task or bug between `initial` and
-  `queued`, or every such card under an epic or story; the detail's tip says how many cards each would move.
+- **Queue** and **Unqueue**, in a tile's `⋯` menu and in the card detail, move a task, a bug or an empty epic or
+  story between `initial` and `queued`, or every such card under an epic or story that has cards; the detail's tip
+  says how many cards each would move. Dragging one of those cards between the two columns does the same. A queued
+  empty goal waits for an agent to plan it into tasks.
 - The Merged column's header has an archive button, "Close all merged cards", while the column has a card. It asks
   first, saying how many cards it will close, then closes every merged card of the repository; their merge records
   stay in each card's activity log. A single merged card closes from its `⋯` menu like any other (see
@@ -87,6 +91,8 @@ repository first.
 - `blocked` and `closed` are separate views with counters. The blocked view is a work queue for humans: each card
   shows why it is blocked, with **Unblock…** to move it back. A blocked epic or story shows the gaps and the tasks
   its goal verification proposed; **Unblock…** sends it to `verifying` for another check or to `merged` to accept it.
+  A blocked empty goal waits on the tasks its planning agent proposed; **Unblock…** sends it to `queued`, the go-ahead
+  for the agent to file them, or to `initial` to queue it later.
 - On a narrow screen the board shows one column at a time, with a status picker.
 - When GitHub refuses a repo's token (`repository unreadable: auth`), the board and **Repo setup** say so under
   the navbar: a repo reading with a GitHub sign-in's token offers **Sign in to GitHub again**, which renews the

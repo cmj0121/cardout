@@ -9,7 +9,8 @@ How CardOut fits together: who does what, and where the server, the agents, the 
 - **Humans file cards on the web board.** They write the subject, summary and acceptance criteria, order the
   backlog, and watch cards move in real time.
 - **Humans queue the cards agents may work.** A new card waits in `initial`; **Queue** on the board moves it, or
-  every task and bug under an epic or story, to `queued`, and agents pick only from there on.
+  every task and bug under an epic or story, to `queued`, and agents pick only from there on. A queued epic or story
+  with no cards yet is planned: an agent proposes its tasks and files them once a human queues it again.
 - **Agents file and work cards through the CardOut skill and MCP.** The skill gives an agent such as Claude Code
   the workflow; MCP gives it direct access to the cards.
 - **Ideas become cards in the prompt.** Discuss an idea with the agent and it files the card for you, or a whole

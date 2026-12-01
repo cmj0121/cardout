@@ -348,6 +348,7 @@ type cardWaitIn struct {
 	QueuedBy       string   `json:"queued_by,omitempty" jsonschema:"human (default): only cards last queued by a person; any: also cards an agent queued"`
 	Agent          string   `json:"agent,omitempty" jsonschema:"your agent name; when set, only cards with no agent or whose agent your name starts with"`
 	Goals          bool     `json:"goals,omitempty" jsonschema:"true: also unpicked verifying epics and stories, whose own acceptance criteria wait for a goal verification; queued_by then looks at the tasks and bugs beneath each"`
+	Plan           bool     `json:"plan,omitempty" jsonschema:"true: also unpicked empty epics and stories, with no cards beneath them, queued or planning to be planned into tasks; queued_by looks at each one's own queue event, as for a task"`
 }
 
 type cardLinkIn struct {
@@ -607,7 +608,7 @@ func (m *mcpTools) register(s *mcp.Server) {
 	}
 	queueTool("card_queue", "Queue a task or bug (or every initial task/bug under an epic or story) so agents can pick it.", st.QueueCard)
 	queueTool("card_unqueue", "Take queued cards back to initial.", st.UnqueueCard)
-	addTool(s, m, "card_wait", "Wait until one of the repositories has an unpicked queued, planning, processing or verifying task or bug not in exclude and not waiting on its depends_on (by default only ones a person queued; with agent, only ones that agent may pick; with goals, also verifying epics and stories waiting for a goal verification); returns them in rank order within each repository, interleaved across repositories by when each was last queued, or none on timeout or server drain.",
+	addTool(s, m, "card_wait", "Wait until one of the repositories has an unpicked queued, planning, processing or verifying task or bug not in exclude and not waiting on its depends_on (by default only ones a person queued; with agent, only ones that agent may pick; with goals, also verifying epics and stories waiting for a goal verification; with plan, also queued or planning empty epics and stories, with no cards beneath them, waiting to be planned); returns them in rank order within each repository, interleaved across repositories by when each was last queued, or none on timeout or server drain.",
 		m.wait)
 	addTool(s, m, "card_release", "Holder only. Give a card back without changing its status.",
 		func(ctx context.Context, in holderReleaseIn) (store.Card, error) {
@@ -749,7 +750,7 @@ func (m *mcpTools) wait(ctx context.Context, in cardWaitIn) (cardListOut, error)
 				return cardListOut{}, err
 			}
 		}
-		out, err := m.ready(ctx, repos, excluded, anyQueuer, in.Agent, in.Goals)
+		out, err := m.ready(ctx, repos, excluded, anyQueuer, in.Agent, in.Goals, in.Plan)
 		if err != nil || len(out.Cards) > 0 {
 			return out, err
 		}
@@ -819,13 +820,18 @@ type readyCard struct {
 // a dependency, each repository's in rank order, interleaved by when each was last queued; unless
 // anyQueuer, only those whose latest queue event is not by an agent; with agent, only those it may pick.
 // With goals it also lists the unpicked verifying epics and stories, each queued as the latest
-// queue event of the tasks and bugs beneath it.
-func (m *mcpTools) ready(ctx context.Context, repos []string, excluded map[string]bool, anyQueuer bool, agent string, goals bool) (cardListOut, error) {
+// queue event of the tasks and bugs beneath it. With plan it also lists the unpicked empty epics
+// and stories in queued or planning, not waiting on a dependency, each queued as its own latest
+// queue event.
+func (m *mcpTools) ready(ctx context.Context, repos []string, excluded map[string]bool, anyQueuer bool, agent string, goals, plan bool) (cardListOut, error) {
 	queues := make([][]readyCard, 0, len(repos))
 	for _, repo := range repos {
 		f := store.CardFilter{Repo: repo, Status: store.Pickable, Type: []string{"task", "bug"}}
-		if goals {
+		switch {
+		case goals:
 			f = store.CardFilter{Repo: repo}
+		case plan:
+			f.Type = append(f.Type, "epic", "story")
 		}
 		cards, err := m.st.ListCards(ctx, f)
 		if err != nil {
@@ -839,8 +845,13 @@ func (m *mcpTools) ready(ctx context.Context, repos []string, excluded map[strin
 			var queued store.Event
 			var ok bool
 			switch {
+			case plan && (c.Type == "epic" || c.Type == "story") && !c.Derived && (c.Status == "queued" || c.Status == "planning"):
+				if len(c.WaitingOn) > 0 {
+					continue
+				}
+				queued, ok = lastQueue(c.Activity)
 			case c.Type == "epic" || c.Type == "story":
-				if c.Status != "verifying" {
+				if !goals || c.Status != "verifying" {
 					continue
 				}
 				queued, ok = lastQueueBeneath(cards, c.Key)

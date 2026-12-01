@@ -246,6 +246,9 @@ card 的 agent 會在每個 commit 的 trailer 旁加上 `Refs: #<number>`，並
 （1..120，預設 60）；`exclude` 最多 500 個鍵值。沒有 card 可以開始的協調者會呼叫它閒置等待，直到人類排入更多工作。
 帶 `goals` `true` 時，它也回傳每個未被認領、處於 `verifying`、等待[目標驗收](cards.zh-TW.md#目標驗收)的 epic 與 story，
 與 task、bug 一起依排序；此時 `queued_by` 看的是它底下 task 與 bug 最新的 `queue` 事件。不帶 `goals` 時只回傳 task 與 bug，
+與舊版 skill 預期的相同。帶 `plan` `true` 時，它也回傳每個未被認領、處於 `queued` 或 `planning`、
+等待規劃的[空目標](cards.zh-TW.md#規劃空目標)，即底下沒有任何 card 的 epic 或 story，與 task、bug 一起回傳；
+跨儲存庫時依它自己最新的 `queue` 事件排列，`queued_by` 看的也是這筆事件，與 task 相同。不帶 `plan` 時不回傳空目標，
 與舊版 skill 預期的相同。
 
 | 輸入或情況           | 結果                                                                   |
@@ -280,46 +283,57 @@ sub-agent 使用的 model（見 [Card](cards.zh-TW.md#agent-與-model)）；留�
 
 ### 將 card 排入佇列
 
-| 工具           | 誰能呼叫   | 作用                                                                     |
-| -------------- | ---------- | ------------------------------------------------------------------------ |
-| `card_queue`   | 任何 agent | 將未被認領的 task 或 bug 從 `initial` 移到 `queued`，讓 agent 能認領它。 |
-| `card_unqueue` | 任何 agent | 將未被認領的 task 或 bug 從 `queued` 移回 `initial`。                    |
+| 工具           | 誰能呼叫   | 作用                                                        |
+| -------------- | ---------- | ----------------------------------------------------------- |
+| `card_queue`   | 任何 agent | 將未被認領的 task、bug 或空目標從 `initial` 移到 `queued`。 |
+| `card_unqueue` | 任何 agent | 將未被認領的 task、bug 或空目標從 `queued` 移回 `initial`。 |
 
-對 epic 或 story 呼叫時，兩者都會依排序作用在它底下任何層級中所有未被認領的 task 與 bug：
+空目標，即底下沒有任何 card 的 epic 或 story，會像 task 一樣，自己被排入佇列或移出佇列，讓 agent 能認領它來規劃
+（見 [Card](cards.zh-TW.md#規劃空目標)）。對底下有 card 的 epic 或 story 呼叫時，兩者都會依排序作用在它底下
+任何層級中所有未被認領的 task、bug 與空 story：
 `card_queue` 排入每一張 `initial` 的，`card_unqueue` 移回每一張 `queued` 的。兩者都回傳 `{cards}`，即被移動的 card，
-並在每張 card 上記錄一筆 `queue` 或 `unqueue` 事件，以 `text` 作為 comment。處於其他狀態或已被持有的 task 或 bug
-回傳 `forbidden`；沒有可移動 card 的 epic 或 story 回傳 `invalid`。對 epic 或 story 呼叫 `card_queue` 時，會先在
-這批 card 自己的看板位置內依 `depends_on` 排序，並依該順序回傳；這批 card 之間有循環依賴時回傳 `invalid`，不排入任何
-card。人類可以在看板上，或透過
+並在每張 card 上記錄一筆 `queue` 或 `unqueue` 事件，以 `text` 作為 comment。處於其他狀態或已被持有的 task、bug
+或空目標回傳 `forbidden`；沒有可移動 card 的 epic 或 story 回傳 `invalid`。對 epic 或 story 呼叫 `card_queue` 時，
+會先在這批 card 自己的看板位置內依 `depends_on` 排序，並依該順序回傳；這批 card 之間有循環依賴時回傳 `invalid`，
+不排入任何 card。人類可以在看板上，或透過
 `POST /api/v1/cards/:key/queue` 與 `/unqueue` 做同樣的事（見[生命週期](lifecycle.zh-TW.md#將-card-排入佇列)）。
 
 ### 處理 card
 
-| 工具           | 誰能呼叫   | 作用                                                                        |
-| -------------- | ---------- | --------------------------------------------------------------------------- |
-| `card_pick`    | 任何 agent | 認領處於 `queued` 或其後狀態的 task 或 bug，或 `verifying` 的 epic、story。 |
-| `card_release` | 僅限持有者 | 交還 card，不改變它的狀態。                                                 |
-| `card_renew`   | 僅限持有者 | 延長你仍在處理的 card 的處理期限。                                          |
-| `card_status`  | 僅限持有者 | 將 card 移到下一個狀態，並附上 comment。                                    |
-| `card_comment` | 僅限持有者 | 在 card 上留下 comment。                                                    |
-| `card_link`    | 僅限持有者 | 記錄 card 的 branch、pull request URL、疊在哪張 base 和／或相依。           |
-| `card_fail`    | 僅限持有者 | 記錄一次驗證失敗，並將 card 送回 `processing`。                             |
-| `card_pass`    | 僅限持有者 | 記錄驗證通過；task 或 bug 留在 `verifying`，等待伺服器的 merge 檢查。       |
-| `card_block`   | 僅限持有者 | Block 一張你無法完成的 card，說明原因，並放下它。                           |
-| `card_close`   | 僅限持有者 | 關閉一張不會完成的 card，並說明原因。                                       |
+| 工具           | 誰能呼叫   | 作用                                                                       |
+| -------------- | ---------- | -------------------------------------------------------------------------- |
+| `card_pick`    | 任何 agent | 認領處於 `queued` 或其後狀態的 task 或 bug，或要規劃或驗收的 epic、story。 |
+| `card_release` | 僅限持有者 | 交還 card，不改變它的狀態。                                                |
+| `card_renew`   | 僅限持有者 | 延長你仍在處理的 card 的處理期限。                                         |
+| `card_status`  | 僅限持有者 | 將 card 移到下一個狀態，並附上 comment。                                   |
+| `card_comment` | 僅限持有者 | 在 card 上留下 comment。                                                   |
+| `card_link`    | 僅限持有者 | 記錄 card 的 branch、pull request URL、疊在哪張 base 和／或相依。          |
+| `card_fail`    | 僅限持有者 | 記錄一次驗證失敗，並將 card 送回 `processing`。                            |
+| `card_pass`    | 僅限持有者 | 記錄驗證通過；task 或 bug 留在 `verifying`，等待伺服器的 merge 檢查。      |
+| `card_block`   | 僅限持有者 | Block 一張你無法完成的 card，說明原因，並放下它。                          |
+| `card_close`   | 僅限持有者 | 關閉一張不會完成的 card，並說明原因。                                      |
 
 `card_status` 的 `to` 是從 card 目前狀態往下的唯一一步：`queued` → `planning` → `processing` → `verifying`，
 或 `verifying` → `processing`。只有處於 `queued`、`planning`、`processing` 或 `verifying` 的 task 或 bug 能被認領：
 認領 `initial` 的 card 會回傳 `forbidden`（請先排入佇列），認領 `agent` 不是你名稱開頭的 card 也會
 （`<key> is for <agent> agents`），認領仍在等待相依的 `queued` card 也會（`<key> waits on <deps>`）；
-儲存庫要求 acceptance criteria 時，沒有 acceptance criteria 的 `queued` card 會回傳 `blocked`。epic 或 story 的狀態由它的子 card 決定
-（見 [Card](cards.zh-TW.md#epic-與-story-的狀態)），且只有在 `verifying` 時才能為[目標驗收](cards.zh-TW.md#目標驗收)而認領：
-其他認領會回傳 `forbidden`，沒有 acceptance criteria 的也依同一條規則回傳 `blocked`。對 epic 或 story，
+儲存庫要求 acceptance criteria 時，沒有 acceptance criteria 的 `queued` card 會回傳 `blocked`。
+底下有 card 的 epic 或 story，狀態由這些 card 決定（見 [Card](cards.zh-TW.md#epic-與-story-的狀態)），
+且只有在 `verifying` 時才能為[目標驗收](cards.zh-TW.md#目標驗收)而認領：
+其他認領會回傳 `forbidden`，沒有 acceptance criteria 的也依同一條規則回傳 `blocked`。對這樣的 epic 或 story，
 帶證據的 `card_pass` 會立即讓它變成 `merged`（不經 merge 檢查），帶缺口的 `card_block` 讓它變成 `blocked`，
 `card_status` 與 `card_fail` 則回應 `invalid`。當驗證失敗的次數達到儲存庫的 `blocked.max_retries`，
 `card_fail` 會改將 card 移到 `blocked`。`merged` card 只能由看板上的人類關閉：沒有任何工具能單張或批次關閉它，
 對它呼叫 `card_close` 會回應 `forbidden`（見[生命週期](lifecycle.zh-TW.md#關閉-merged-card)）。
 `autoMerge` 開啟時，agent 仍會合併自己的 pull request。
+
+空目標在 `queued` 或 `planning` 時被認領，以進行規劃（見[生命週期](lifecycle.zh-TW.md#規劃空目標)）；`agent` 與
+acceptance criteria 的規則對它的適用方式與 `queued` 的 task 相同。持有者只能以 `card_status` 將它從 `queued` 移到
+`planning`：`planning` → `processing` 會回應 `invalid`，因為空目標只會被規劃與建立 task，從不被建置；`card_pass` 與
+`card_fail` 也會被拒絕。`card_block` 在它的 `text` 中帶著 task 提案，寫成 `card_file_tree` 可直接建卡的 JSON。人類將它
+解除 block 到 `queued`，這會記下一筆由該人類發出的 `queue` 事件；或解除 block 到 `initial`。以 `card_file` 或
+`card_file_tree` 並以目標為 `parent` 在它底下建立 card，會結束認領：目標回到 `initial`，此後狀態由它的 card 決定。
+因此持有者先以 comment 寫下摘要，最後才建立 task；任何其他人在它底下建立 card，也同樣結束它的規劃。
 
 ### 認領 token
 
@@ -377,34 +391,34 @@ bug、不是 `closed`，而且不能形成環：不合格的 base 會回傳 `inv
 
 `?` 表示可選的輸入，`[]` 表示清單。`agent` 是你的 agent 名稱，1..100 個字元。
 
-| 工具             | 輸入                                                                                    |
-| ---------------- | --------------------------------------------------------------------------------------- |
-| `repo_register`  | `agent`, `url`, `name?`                                                                 |
-| `repo_sync`      | `agent`, `repo`, `rules_yaml?`, `defaults_yaml?`                                        |
-| `repo_rules`     | `repo`                                                                                  |
-| `skill_version`  | 無                                                                                      |
-| `skill_install`  | 無                                                                                      |
-| `run_report`     | `agent`, `repo`, `run?`, `reason`, `text?`, `cards?[]`                                  |
-| `card_list`      | `repo?`, `repos?[]`, `status?[]`, `type?[]`, `parent?`, `q?`                            |
-| `card_get`       | `key`                                                                                   |
-| `card_tree`      | `key`                                                                                   |
-| `card_wait`      | `repo?`, `repos?[]`, `exclude?[]`, `timeout_seconds?`, `queued_by?`, `agent?`, `goals?` |
-| `card_file`      | `agent`, `repo`, `type`, `subject`, `summary?`, `ac?[]`, `parent?`                      |
-| `card_file_tree` | `agent`, `repo`, `parent?`, `root`                                                      |
-| `card_queue`     | `agent`, `key`, `text?`                                                                 |
-| `card_unqueue`   | `agent`, `key`, `text?`                                                                 |
-| `card_pick`      | `agent`, `key`                                                                          |
-| `card_release`   | `agent`, `key`, `pick_token`, `text?`                                                   |
-| `card_renew`     | `agent`, `key`, `pick_token`                                                            |
-| `card_status`    | `agent`, `key`, `pick_token`, `to`, `text`                                              |
-| `card_comment`   | `agent`, `key`, `pick_token`, `text`                                                    |
-| `card_link`      | `agent`, `key`, `pick_token`, `branch?`, `pr?`, `stacked_on?`, `depends_on?[]`          |
-| `card_fail`      | `agent`, `key`, `pick_token`, `text`                                                    |
-| `card_pass`      | `agent`, `key`, `pick_token`, `text`                                                    |
-| `card_block`     | `agent`, `key`, `pick_token`, `text`                                                    |
-| `card_close`     | `agent`, `key`, `pick_token`, `text`                                                    |
-| `merge_due`      | 任意，忽略                                                                              |
-| `merge_report`   | 任意，忽略                                                                              |
+| 工具             | 輸入                                                                                             |
+| ---------------- | ------------------------------------------------------------------------------------------------ |
+| `repo_register`  | `agent`, `url`, `name?`                                                                          |
+| `repo_sync`      | `agent`, `repo`, `rules_yaml?`, `defaults_yaml?`                                                 |
+| `repo_rules`     | `repo`                                                                                           |
+| `skill_version`  | 無                                                                                               |
+| `skill_install`  | 無                                                                                               |
+| `run_report`     | `agent`, `repo`, `run?`, `reason`, `text?`, `cards?[]`                                           |
+| `card_list`      | `repo?`, `repos?[]`, `status?[]`, `type?[]`, `parent?`, `q?`                                     |
+| `card_get`       | `key`                                                                                            |
+| `card_tree`      | `key`                                                                                            |
+| `card_wait`      | `repo?`, `repos?[]`, `exclude?[]`, `timeout_seconds?`, `queued_by?`, `agent?`, `goals?`, `plan?` |
+| `card_file`      | `agent`, `repo`, `type`, `subject`, `summary?`, `ac?[]`, `parent?`                               |
+| `card_file_tree` | `agent`, `repo`, `parent?`, `root`                                                               |
+| `card_queue`     | `agent`, `key`, `text?`                                                                          |
+| `card_unqueue`   | `agent`, `key`, `text?`                                                                          |
+| `card_pick`      | `agent`, `key`                                                                                   |
+| `card_release`   | `agent`, `key`, `pick_token`, `text?`                                                            |
+| `card_renew`     | `agent`, `key`, `pick_token`                                                                     |
+| `card_status`    | `agent`, `key`, `pick_token`, `to`, `text`                                                       |
+| `card_comment`   | `agent`, `key`, `pick_token`, `text`                                                             |
+| `card_link`      | `agent`, `key`, `pick_token`, `branch?`, `pr?`, `stacked_on?`, `depends_on?[]`                   |
+| `card_fail`      | `agent`, `key`, `pick_token`, `text`                                                             |
+| `card_pass`      | `agent`, `key`, `pick_token`, `text`                                                             |
+| `card_block`     | `agent`, `key`, `pick_token`, `text`                                                             |
+| `card_close`     | `agent`, `key`, `pick_token`, `text`                                                             |
+| `merge_due`      | 任意，忽略                                                                                       |
+| `merge_report`   | 任意，忽略                                                                                       |
 
 `card_file` 也接受 `for_agent?`、`model?` 與 `depends_on?[]`，`card_file_tree` 的每個節點亦同。
 

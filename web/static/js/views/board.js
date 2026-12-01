@@ -27,6 +27,7 @@ import {
   canClose,
   canQueue,
   canUnqueue,
+  leaf,
   mergedCount,
   nests,
   unblockTargets,
@@ -345,8 +346,9 @@ export function actionHash(key, action, to) {
 
 // Carries out a drop of `card` that dropAction allowed. Close and unblock
 // open their form, which asks for the reason; queue and unqueue act at once,
-// then place a task or bug at the drop `target` (rank is global) when there is
-// one. An epic or story only moves its descendants, so it keeps its place.
+// then place a task, bug or empty goal at the drop `target` (rank is global)
+// when there is one. An epic or story with cards only moves its descendants,
+// so it keeps its place.
 export async function carry({ api, toast, go }, card, action, to, target) {
   const { key } = card;
   if (action === "close" || action === "unblock")
@@ -358,7 +360,7 @@ export async function carry({ api, toast, go }, card, action, to, target) {
   } catch (err) {
     return toast(sentence(err.message), "error");
   }
-  if (!target || nests(card)) return toast(done);
+  if (!target || !leaf(card)) return toast(done);
   try {
     await api.moveCard(key, target);
     toast(done);

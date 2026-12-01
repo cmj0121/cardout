@@ -271,7 +271,10 @@ holds at most 500 keys. A coordinator that has nothing left to start calls it to
 work. With `goals` `true` it also returns every unpicked `verifying` epic and story, waiting for its
 [goal verification](cards.md#goal-verification), in rank order among the tasks and bugs; `queued_by` then looks at
 the latest `queue` event of the tasks and bugs beneath it. Without `goals` it returns tasks and bugs only, as an
-older skill expects.
+older skill expects. With `plan` `true` it also returns every unpicked
+[empty goal](cards.md#planning-an-empty-goal), an epic or story with no cards beneath it, in `queued` or `planning`,
+waiting to be planned, among the tasks and bugs; its own latest `queue` event places it across repositories and is
+the one `queued_by` looks at, as for a task. Without `plan` it returns no empty goal, as an older skill expects.
 
 | Input or case        | What happens                                                                          |
 | -------------------- | ------------------------------------------------------------------------------------- |
@@ -305,50 +308,62 @@ card the tools return carries `agent` and `model`, `null` when unset.
 
 ### Queueing cards
 
-| Tool           | Who may call | What it does                                                                     |
-| -------------- | ------------ | -------------------------------------------------------------------------------- |
-| `card_queue`   | Any agent    | Moves an unpicked task or bug from `initial` to `queued`, so agents can pick it. |
-| `card_unqueue` | Any agent    | Moves an unpicked task or bug from `queued` back to `initial`.                   |
+| Tool           | Who may call | What it does                                                               |
+| -------------- | ------------ | -------------------------------------------------------------------------- |
+| `card_queue`   | Any agent    | Moves an unpicked task, bug or empty goal from `initial` to `queued`.      |
+| `card_unqueue` | Any agent    | Moves an unpicked task, bug or empty goal from `queued` back to `initial`. |
 
-On an epic or story, both act on every unpicked task and bug beneath it, at any depth, in rank order:
-`card_queue` queues every `initial` one, `card_unqueue` takes every `queued` one back. Both return `{cards}`, the
-cards they moved, and record a `queue` or `unqueue` event on each, with `text` as its comment. A task or bug in
-another status, or one somebody holds, returns `forbidden`; an epic or story with nothing to move returns `invalid`.
-`card_queue` on an epic or story first orders the cards it queues by their `depends_on` within that batch, in their
-own board positions, and returns them in that order; a dependency cycle within the batch returns `invalid` and queues
-nothing (see [Lifecycle](lifecycle.md#queueing-a-card)).
+An empty goal, an epic or story with no cards beneath it, is queued and unqueued itself, like a task, so an agent can
+pick it to plan it (see [Cards](cards.md#planning-an-empty-goal)). On an epic or story with cards beneath it, both act
+on every unpicked task, bug and empty story beneath it, at any depth, in rank order: `card_queue` queues every `initial`
+one, `card_unqueue` takes every `queued` one back. Both return `{cards}`, the cards they moved, and record a `queue` or
+`unqueue` event on each, with `text` as its comment. A task, bug or empty goal in another status, or one somebody holds,
+returns `forbidden`; an epic or story with nothing to move returns `invalid`. `card_queue` on an epic or story first
+orders the cards it queues by their `depends_on` within that batch, in their own board positions, and returns them in
+that order; a dependency cycle within the batch returns `invalid` and queues nothing (see
+[Lifecycle](lifecycle.md#queueing-a-card)).
 Humans do the same on the board or through `POST /api/v1/cards/:key/queue` and `/unqueue` (see
 [Lifecycle](lifecycle.md#queueing-a-card)).
 
 ### Working a card
 
-| Tool           | Who may call | What it does                                                                |
-| -------------- | ------------ | --------------------------------------------------------------------------- |
-| `card_pick`    | Any agent    | Picks a task or bug in `queued` or past it, or a `verifying` epic or story. |
-| `card_release` | Holder only  | Gives the card back without changing its status.                            |
-| `card_renew`   | Holder only  | Extends your handle time on a card you are still working on.                |
-| `card_status`  | Holder only  | Moves the card to its next status, with a comment.                          |
-| `card_comment` | Holder only  | Adds a comment to the card.                                                 |
-| `card_link`    | Holder only  | Records the branch, pull request URL, stacked-on base and/or dependencies.  |
-| `card_fail`    | Holder only  | Records a failed verification and sends the card back to `processing`.      |
-| `card_pass`    | Holder only  | Records a passed verification; a task or bug waits for the merge check.     |
-| `card_block`   | Holder only  | Blocks a card you cannot finish, saying why, and drops it.                  |
-| `card_close`   | Holder only  | Closes a card that will not be done, saying why.                            |
+| Tool           | Who may call | What it does                                                                       |
+| -------------- | ------------ | ---------------------------------------------------------------------------------- |
+| `card_pick`    | Any agent    | Picks a task or bug in `queued` or past it, or an epic or story to plan or verify. |
+| `card_release` | Holder only  | Gives the card back without changing its status.                                   |
+| `card_renew`   | Holder only  | Extends your handle time on a card you are still working on.                       |
+| `card_status`  | Holder only  | Moves the card to its next status, with a comment.                                 |
+| `card_comment` | Holder only  | Adds a comment to the card.                                                        |
+| `card_link`    | Holder only  | Records the branch, pull request URL, stacked-on base and/or dependencies.         |
+| `card_fail`    | Holder only  | Records a failed verification and sends the card back to `processing`.             |
+| `card_pass`    | Holder only  | Records a passed verification; a task or bug waits for the merge check.            |
+| `card_block`   | Holder only  | Blocks a card you cannot finish, saying why, and drops it.                         |
+| `card_close`   | Holder only  | Closes a card that will not be done, saying why.                                   |
 
 `card_status` takes `to` as the one next step from the card's status: `queued` → `planning` → `processing` →
 `verifying`, or `verifying` → `processing`. Only a task or bug in `queued`, `planning`, `processing` or `verifying`
 can be picked: picking an `initial` card returns `forbidden` (queue it first), so does picking a card whose `agent`
 your name does not start with (`<key> is for <agent> agents`), so does picking a `queued` card that still waits on a
 dependency (`<key> waits on <deps>`), and when the repository requires
-acceptance criteria, a `queued` card without any comes back `blocked`. An epic or story takes its status from
-its children (see [Cards](cards.md#epic-and-story-status)), and is picked only while it is `verifying`, for its
+acceptance criteria, a `queued` card without any comes back `blocked`. An epic or story with cards beneath it takes
+its status from them (see [Cards](cards.md#epic-and-story-status)), and is picked only while it is `verifying`, for its
 [goal verification](cards.md#goal-verification): any other pick returns `forbidden`, and one without acceptance
-criteria comes back `blocked` under the same rule. On an epic or story `card_pass` with the evidence makes it
-`merged` at once (no merge check), `card_block` with the gaps makes it `blocked`, and `card_status` and `card_fail`
+criteria comes back `blocked` under the same rule. On such an epic or story `card_pass` with the evidence makes
+it `merged` at once (no merge check), `card_block` with the gaps makes it `blocked`, and `card_status` and `card_fail`
 answer `invalid`. When verification fails as many times as the repository's
 `blocked.max_retries`, `card_fail` moves the card to `blocked` instead. A `merged` card is closed only by a human on
 the board: no tool closes one, singly or in bulk, and `card_close` on it answers `forbidden` (see
 [Lifecycle](lifecycle.md#closing-merged-cards)). Agents still merge their own pull requests when `autoMerge` is on.
+
+An empty goal is picked in `queued` or `planning`, to be planned (see
+[Lifecycle](lifecycle.md#planning-an-empty-goal)); the `agent` and acceptance criteria rules apply to it as to a
+`queued` task. Its holder moves it with `card_status` only from `queued` to `planning`: `planning` → `processing`
+answers `invalid`, because an empty goal is planned and filed, never built, and `card_pass` and `card_fail` are
+refused too. `card_block` carries the task proposal in its `text`, as JSON that `card_file_tree` files as it is. A
+human unblocks it to `queued`, which logs a `queue` event by that human, or to `initial`. Filing a card beneath it,
+with `card_file` or `card_file_tree` and the goal as `parent`, ends the pick: the goal goes back to `initial` and
+from then on takes its status from its cards. The holder therefore comments its summary first and files last, and a
+card anyone else files beneath it ends its planning the same way.
 
 ### Pick tokens
 
@@ -414,34 +429,34 @@ human changes its dependencies (see [Lifecycle](lifecycle.md#dependencies)).
 
 A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..100 characters.
 
-| Tool             | Input                                                                                   |
-| ---------------- | --------------------------------------------------------------------------------------- |
-| `repo_register`  | `agent`, `url`, `name?`                                                                 |
-| `repo_sync`      | `agent`, `repo`, `rules_yaml?`, `defaults_yaml?`                                        |
-| `repo_rules`     | `repo`                                                                                  |
-| `skill_version`  | none                                                                                    |
-| `skill_install`  | none                                                                                    |
-| `run_report`     | `agent`, `repo`, `run?`, `reason`, `text?`, `cards?[]`                                  |
-| `card_list`      | `repo?`, `repos?[]`, `status?[]`, `type?[]`, `parent?`, `q?`                            |
-| `card_get`       | `key`                                                                                   |
-| `card_tree`      | `key`                                                                                   |
-| `card_wait`      | `repo?`, `repos?[]`, `exclude?[]`, `timeout_seconds?`, `queued_by?`, `agent?`, `goals?` |
-| `card_file`      | `agent`, `repo`, `type`, `subject`, `summary?`, `ac?[]`, `parent?`                      |
-| `card_file_tree` | `agent`, `repo`, `parent?`, `root`                                                      |
-| `card_queue`     | `agent`, `key`, `text?`                                                                 |
-| `card_unqueue`   | `agent`, `key`, `text?`                                                                 |
-| `card_pick`      | `agent`, `key`                                                                          |
-| `card_release`   | `agent`, `key`, `pick_token`, `text?`                                                   |
-| `card_renew`     | `agent`, `key`, `pick_token`                                                            |
-| `card_status`    | `agent`, `key`, `pick_token`, `to`, `text`                                              |
-| `card_comment`   | `agent`, `key`, `pick_token`, `text`                                                    |
-| `card_link`      | `agent`, `key`, `pick_token`, `branch?`, `pr?`, `stacked_on?`, `depends_on?[]`          |
-| `card_fail`      | `agent`, `key`, `pick_token`, `text`                                                    |
-| `card_pass`      | `agent`, `key`, `pick_token`, `text`                                                    |
-| `card_block`     | `agent`, `key`, `pick_token`, `text`                                                    |
-| `card_close`     | `agent`, `key`, `pick_token`, `text`                                                    |
-| `merge_due`      | any, ignored                                                                            |
-| `merge_report`   | any, ignored                                                                            |
+| Tool             | Input                                                                                            |
+| ---------------- | ------------------------------------------------------------------------------------------------ |
+| `repo_register`  | `agent`, `url`, `name?`                                                                          |
+| `repo_sync`      | `agent`, `repo`, `rules_yaml?`, `defaults_yaml?`                                                 |
+| `repo_rules`     | `repo`                                                                                           |
+| `skill_version`  | none                                                                                             |
+| `skill_install`  | none                                                                                             |
+| `run_report`     | `agent`, `repo`, `run?`, `reason`, `text?`, `cards?[]`                                           |
+| `card_list`      | `repo?`, `repos?[]`, `status?[]`, `type?[]`, `parent?`, `q?`                                     |
+| `card_get`       | `key`                                                                                            |
+| `card_tree`      | `key`                                                                                            |
+| `card_wait`      | `repo?`, `repos?[]`, `exclude?[]`, `timeout_seconds?`, `queued_by?`, `agent?`, `goals?`, `plan?` |
+| `card_file`      | `agent`, `repo`, `type`, `subject`, `summary?`, `ac?[]`, `parent?`                               |
+| `card_file_tree` | `agent`, `repo`, `parent?`, `root`                                                               |
+| `card_queue`     | `agent`, `key`, `text?`                                                                          |
+| `card_unqueue`   | `agent`, `key`, `text?`                                                                          |
+| `card_pick`      | `agent`, `key`                                                                                   |
+| `card_release`   | `agent`, `key`, `pick_token`, `text?`                                                            |
+| `card_renew`     | `agent`, `key`, `pick_token`                                                                     |
+| `card_status`    | `agent`, `key`, `pick_token`, `to`, `text`                                                       |
+| `card_comment`   | `agent`, `key`, `pick_token`, `text`                                                             |
+| `card_link`      | `agent`, `key`, `pick_token`, `branch?`, `pr?`, `stacked_on?`, `depends_on?[]`                   |
+| `card_fail`      | `agent`, `key`, `pick_token`, `text`                                                             |
+| `card_pass`      | `agent`, `key`, `pick_token`, `text`                                                             |
+| `card_block`     | `agent`, `key`, `pick_token`, `text`                                                             |
+| `card_close`     | `agent`, `key`, `pick_token`, `text`                                                             |
+| `merge_due`      | any, ignored                                                                                     |
+| `merge_report`   | any, ignored                                                                                     |
 
 `card_file` also takes `for_agent?`, `model?` and `depends_on?[]`, as each `card_file_tree` node does.
 

@@ -55,11 +55,11 @@ beneath it.
 ## Epic and story status
 
 Only tasks and bugs are worked directly. An epic or story takes its status from its children, worked out each time
-the card is read:
+the card is read; one with no children yet is an empty goal and keeps its own status (see
+[Planning an empty goal](#planning-an-empty-goal)):
 
 | Children                                        | The epic or story reads |
 | ----------------------------------------------- | ----------------------- |
-| None yet                                        | `initial`               |
 | All `initial`                                   | `initial`               |
 | Any child past `initial`, not all of them done  | `queued`                |
 | All `merged` or `closed`, at least one `merged` | `verifying`             |
@@ -72,7 +72,8 @@ follow their tasks and bugs. A card whose status is derived shows `"derived": tr
 
 An epic's or story's own acceptance criteria are its goal, and finishing its cards does not prove them. So once
 every child has ended with one merged it reads `verifying`, and an agent verifies the goal: it picks the epic or
-story (only a `verifying` one can be picked; any other pick is `forbidden`), checks each of its acceptance criteria
+story (only a `verifying` one can be picked, besides an empty goal queued for planning; any other pick is `forbidden`),
+checks each of its acceptance criteria
 against the merged work, the code and the docs, and writes no code.
 
 - **Every criterion met:** the agent passes it with the evidence for each criterion, and it is `merged`.
@@ -85,10 +86,31 @@ against the merged work, the code and the docs, and writes no code.
 A story is verified before its epic: an epic is `verifying` only once every story beneath it is `merged` or
 `closed`. An epic or story that was `merged` before goal verification existed stays `merged`.
 
-An epic or story is never worked like a task: no agent moves its status except through the goal verification. You
-can still order it among its siblings, and a human can still close one that is no longer needed.
+An epic or story is never worked like a task: no agent moves its status except through the goal verification, or,
+for an empty goal, through its planning below. You can still order it among its siblings, and a human can still
+close one that is no longer needed.
 A closed epic or story stays `closed` whatever its children do, and no card can be filed or moved under it, nor
 under a closed task or bug.
+
+### Planning an empty goal
+
+An empty goal is an epic or story with no cards beneath it at all; a closed card beneath it still counts, so a goal
+whose cards are all closed is not empty. Its status is the one it was given, not derived: `initial`, `queued`,
+`planning`, `blocked` or `closed`. You can queue it like a task, and an agent picks it to plan it into tasks. It is
+planned and filed, never built, in two passes, with your discussion between them:
+
+1. **The agent proposes.** It moves the goal to `planning`, reads its whole activity and always blocks it first,
+   with the tasks it would file (subject, summary, acceptance criteria, `depends_on`) as JSON that
+   `card_file_tree` files as it is.
+2. **You discuss and queue it again.** Talk the proposal through in comments, then unblock it to `queued`, or to
+   `initial` and queue it later.
+3. **The agent files.** Seeing your queue after its latest block, it comments its summary and files the tasks the
+   discussion settled beneath the goal, one `card_file_tree` call per root, back to back. When the comments still
+   leave a question open, it blocks again with a revised proposal instead.
+
+Filing a card beneath an empty goal ends the pick: the goal goes back to `initial` and from then on follows its
+cards like any other epic or story, through to goal verification. The exact rules, such as how the agent tells the
+two passes apart, are in [Lifecycle](lifecycle.md#planning-an-empty-goal).
 
 ## Fields
 

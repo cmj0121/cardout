@@ -52,11 +52,11 @@ CO-3F9A1B2C-1   Epic   Offline mode
 
 ## Epic 與 story 的狀態
 
-只有 task 與 bug 會被直接處理。Epic 或 story 的狀態來自它的子 card，每次讀取 card 時重新計算：
+只有 task 與 bug 會被直接處理。Epic 或 story 的狀態來自它的子 card，每次讀取 card 時重新計算；還沒有子 card 的
+是空目標，保留它自己的狀態（見[規劃空目標](#規劃空目標)）：
 
 | 子 card                                          | Epic 或 story 顯示為 |
 | ------------------------------------------------ | -------------------- |
-| 還沒有                                           | `initial`            |
 | 全部是 `initial`                                 | `initial`            |
 | 有子 card 已越過 `initial`，但尚未全部結束       | `queued`             |
 | 全部是 `merged` 或 `closed`，且至少一張 `merged` | `verifying`          |
@@ -69,7 +69,7 @@ CO-3F9A1B2C-1   Epic   Offline mode
 
 Epic 或 story 自己的驗收條件就是它的目標，子 card 做完不代表目標已達成。因此當所有子 card 都結束、且至少一張
 `merged` 時，它顯示為 `verifying`，由 agent 驗收目標：agent 認領這張 epic 或 story（只有 `verifying` 的能被認領，
-其他狀態認領會得到 `forbidden`），對照已 merge 的工作、程式碼與文件逐條檢查它的驗收條件，不寫程式。
+待規劃的空目標除外；其他狀態認領會得到 `forbidden`），對照已 merge 的工作、程式碼與文件逐條檢查它的驗收條件，不寫程式。
 
 - **全部符合：** agent 以每一條的證據讓它通過，它變成 `merged`。
 - **有缺口：** agent 將它 block。block 的說明逐條列出未達成的驗收條件與缺口，並為每個缺口提出要補的 task
@@ -80,9 +80,25 @@ Epic 或 story 自己的驗收條件就是它的目標，子 card 做完不代�
 Story 先驗收，epic 後驗收：只有底下每個 story 都是 `merged` 或 `closed` 時，epic 才會成為 `verifying`。
 在目標驗收推出前就已經 `merged` 的 epic 或 story 維持 `merged`。
 
-Epic 或 story 不會像 task 一樣被處理：除了目標驗收，沒有 agent 會移動它的狀態。它仍可在同層 card 之間調整順序，
-人類也仍可關閉不再需要的 epic 或 story。
+Epic 或 story 不會像 task 一樣被處理：除了目標驗收，以及空目標的規劃（見下文），沒有 agent 會移動它的狀態。
+它仍可在同層 card 之間調整順序，人類也仍可關閉不再需要的 epic 或 story。
 已關閉的 epic 或 story 無論子 card 如何都維持 `closed`，也不能在它底下建立或移入 card；已關閉的 task 或 bug 也一樣。
+
+### 規劃空目標
+
+空目標是底下完全沒有 card 的 epic 或 story；底下已關閉的 card 仍然算數，所以 card 全都關閉的目標不是空目標。
+它的狀態是它被設定的狀態，而非推導而來：`initial`、`queued`、`planning`、`blocked` 或 `closed`。你可以像 task
+一樣將它排入佇列，agent 會認領它，把它規劃成 task。它只會被規劃與建立 task，從不被建置，分成兩輪，中間是你的討論：
+
+1. **agent 提案。** 它將目標移到 `planning`，閱讀它的完整活動紀錄，並一定先將它 block，附上它會建立的 task
+   （subject、summary、驗收條件、`depends_on`），寫成 `card_file_tree` 可直接建卡的 JSON。
+2. **你討論後再次排入佇列。** 在 comment 中討論提案，然後將它解除 block 到 `queued`，或到 `initial` 之後再排入佇列。
+3. **agent 建立 task。** 看到你在它最近一次 block 之後排入佇列，agent 先以 comment 寫下摘要，再為每個 root
+   各呼叫一次 `card_file_tree`，一個接一個，在目標底下建立討論定案的 task。若 comment 仍留有未解決的問題，它改為以修訂後的提案
+   再次 block。
+
+在空目標底下建立 card 會結束認領：目標回到 `initial`，此後就像其他 epic 或 story 一樣跟隨它的 card，直到目標驗收。
+完整規則，例如 agent 如何分辨兩輪，見[生命週期](lifecycle.zh-TW.md#規劃空目標)。
 
 ## 欄位
 

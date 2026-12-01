@@ -7,6 +7,7 @@ import {
   canClose,
   canQueue,
   canUnqueue,
+  emptyGoal,
   toQueue,
   toUnqueue,
   unblockTargets,
@@ -50,6 +51,8 @@ test("unblockTargets sends a blocked epic or story to verifying or merged", () =
 const now = new Date("2026-11-30T12:00:00Z");
 const held = { agent: "codex", at: "2026-11-30T11:00:00Z" };
 const leaf = (type, status, pick = null) => ({ type, status, pick });
+// An epic or story with cards beneath it: its status is derived.
+const goal = (type, status) => ({ type, status, pick: null, derived: true });
 
 test("an initial task or bug offers Queue, a queued one Unqueue", () => {
   for (const type of ["task", "bug"]) {
@@ -75,20 +78,20 @@ test("a picked card offers neither; an expired lease reads as unpicked", () => {
 test("an epic or story offers Queue and Unqueue by its descendants, not its own status", () => {
   for (const type of ["epic", "story"]) {
     // The derived status reads initial or queued; only the descendants count.
-    const parent = leaf(type, "queued");
+    const parent = goal(type, "queued");
     assert.equal(canQueue(parent, [], now), false, `${type} with none`);
     assert.equal(canUnqueue(parent, [], now), false, `${type} with none`);
     const below = [
-      leaf("story", "initial"),
+      goal("story", "initial"),
       leaf("task", "initial"),
       leaf("bug", "queued", held),
     ];
     assert.equal(canQueue(parent, below, now), true, type);
     assert.equal(canUnqueue(parent, below, now), false, `${type}: picked`);
     below.push(leaf("bug", "queued"));
-    assert.equal(canUnqueue(leaf(type, "initial"), below, now), true, type);
+    assert.equal(canUnqueue(goal(type, "initial"), below, now), true, type);
     assert.equal(
-      canQueue(parent, [leaf("story", "initial"), leaf("task", "merged")], now),
+      canQueue(parent, [goal("story", "initial"), leaf("task", "merged")], now),
       false,
       `${type}: a nested story's own status never counts`,
     );
@@ -100,16 +103,65 @@ test("toQueue and toUnqueue list the cards the action would move", () => {
   const b = leaf("bug", "initial");
   const c = leaf("task", "queued");
   const below = [
-    leaf("story", "initial"),
+    goal("story", "initial"),
     a,
     c,
     b,
     leaf("bug", "queued", held),
   ];
-  assert.deepEqual(toQueue(leaf("epic", "queued"), below, now), [a, b]);
-  assert.deepEqual(toUnqueue(leaf("story", "queued"), below, now), [c]);
+  assert.deepEqual(toQueue(goal("epic", "queued"), below, now), [a, b]);
+  assert.deepEqual(toUnqueue(goal("story", "queued"), below, now), [c]);
   assert.deepEqual(toQueue(a, below, now), [a]);
   assert.deepEqual(toUnqueue(a, below, now), []);
+});
+
+test("emptyGoal is an epic or story the server does not derive", () => {
+  for (const type of ["epic", "story"]) {
+    assert.equal(emptyGoal({ type, derived: false }), true, type);
+    assert.equal(emptyGoal({ type }), true, type);
+    assert.equal(emptyGoal({ type, derived: true }), false, type);
+  }
+  assert.equal(emptyGoal({ type: "task", derived: false }), false);
+});
+
+test("an empty goal offers Queue and Unqueue by its own status, like a task", () => {
+  for (const type of ["epic", "story"]) {
+    const initial = leaf(type, "initial");
+    assert.equal(canQueue(initial, [], now), true, type);
+    assert.equal(canUnqueue(initial, [], now), false, type);
+    assert.deepEqual(toQueue(initial, [], now), [initial]);
+    const queued = leaf(type, "queued");
+    assert.equal(canQueue(queued, [], now), false, type);
+    assert.deepEqual(toUnqueue(queued, [], now), [queued]);
+    assert.equal(canUnqueue(leaf(type, "queued", held), [], now), false);
+    for (const status of ["planning", "blocked", "closed"]) {
+      assert.equal(canQueue(leaf(type, status), [], now), false, status);
+      assert.equal(canUnqueue(leaf(type, status), [], now), false, status);
+    }
+  }
+});
+
+test("an epic with cards queues its empty stories with its tasks", () => {
+  const empty = leaf("story", "initial");
+  const task = leaf("task", "initial");
+  const below = [
+    empty,
+    goal("story", "initial"),
+    task,
+    leaf("story", "initial", held),
+    leaf("story", "planning"),
+  ];
+  assert.deepEqual(toQueue(goal("epic", "initial"), below, now), [empty, task]);
+  const queued = leaf("story", "queued");
+  assert.deepEqual(toUnqueue(goal("epic", "queued"), [queued], now), [queued]);
+});
+
+test("unblockTargets sends a blocked empty goal to initial or queued", () => {
+  for (const type of ["epic", "story"])
+    assert.deepEqual(unblockTargets({ type, status: "blocked" }), [
+      "initial",
+      "queued",
+    ]);
 });
 
 test("mergedCount counts the merged cards, derived epics and stories included", () => {
