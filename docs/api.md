@@ -28,6 +28,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `GET /repos/:hash/cards`          | Lists the repo's cards in rank order; filter with `?status=`, `?type=`, `?q=`. |
 | `GET /repos/:hash/counts`         | Counts the repo's cards per status.                                            |
 | `GET /repos/:hash/rules`          | Returns the repo's rules in force (defaults if none read).                     |
+| `GET /repos/:hash/runs`           | Lists the repo's newest run reports first: `?limit=`, 1..100, default 10.      |
 | `GET /repos/:hash/events`         | Streams the repo's changes as server-sent events.                              |
 | `POST /repos/:hash/cards`         | Files a card: `type`, `subject`, optional `summary`, `ac`, `parent`, `place`.  |
 | `POST /repos/:hash/merged/close`  | Closes every merged card of the repo, humans only: optional `text`.            |
@@ -57,6 +58,8 @@ closes it. `merged/close` returns the cards it closed in rank order (`[]` when n
 close comment says they were closed with every merged card from the board. `unblock` accepts any status except
 `merged` and `blocked`. `queue` and `unqueue` return the cards they moved, and answer `forbidden` for a task or bug
 in another status or held by an agent, `invalid` for an epic or story with nothing to move.
+`runs` returns `{runs}`, the reports agents filed with the `run_report` MCP tool (see
+[MCP](mcp.md#run-reports)); the board keeps the newest 100 of each repo.
 
 ## GitHub issues
 
@@ -119,10 +122,10 @@ repository already on the board links it the same way when it has no token, with
 
 `events` is a `text/event-stream` that opens with `retry: 3000` and an `event: ready`, then sends an
 `event: change` whenever the repo's cards or rules change, from the API or from agents over MCP, with data such as
-`{"repo":"772154CE","kind":"cards","keys":["CO-772154CE-1"]}`. `kind` is `cards`, `rules`, `repos` (a repository
-was registered or renamed; sent to every stream) or `resync` (the client fell behind and should refetch
-everything). `keys` is informational; refetch what you show. An idle stream gets a `: ping` comment every 25
-seconds. The server holds at most 64 streams, 16 per repo; past that it answers `503`.
+`{"repo":"772154CE","kind":"cards","keys":["CO-772154CE-1"]}`. `kind` is `cards`, `rules`, `runs` (a run report
+was filed), `repos` (a repository was registered or renamed; sent to every stream) or `resync` (the client fell
+behind and should refetch everything). `keys` is informational; refetch what you show. An idle stream gets a
+`: ping` comment every 25 seconds. The server holds at most 64 streams, 16 per repo; past that it answers `503`.
 
 ## Identity and errors
 

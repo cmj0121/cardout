@@ -232,6 +232,21 @@ func TestRulesAPI(t *testing.T) {
 	e.fail(t, "GET", "/api/v1/repos/nope/rules", "", "not_found")
 }
 
+func TestRunsAPI(t *testing.T) {
+	e := newAPI(t)
+	e.seed(t)
+	type runs struct {
+		Runs []store.RunReport `json:"runs"`
+	}
+	if got := ok[runs](t, e, "GET", "/api/v1/repos/"+repoA+"/runs", "", 200); got.Runs == nil || len(got.Runs) != 0 {
+		t.Fatalf("runs of a repo without reports = %+v", got)
+	}
+	e.fail(t, "GET", "/api/v1/repos/00000000/runs", "", "not_found")
+	for _, limit := range []string{"x", "0", "101"} {
+		e.fail(t, "GET", "/api/v1/repos/"+repoA+"/runs?limit="+limit, "", "invalid")
+	}
+}
+
 func TestCreateCardAPI(t *testing.T) {
 	e := newAPI(t)
 	e.seed(t)

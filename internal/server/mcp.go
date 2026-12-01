@@ -175,6 +175,21 @@ type skillVersionOut struct {
 	Version string `json:"version" jsonschema:"version of the skill this server serves at /skill/; compare it with the installed skill's VERSION file"`
 }
 
+type runReportIn struct {
+	Agent  string          `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the reporter"`
+	Repo   string          `json:"repo" jsonschema:"repository hash"`
+	Run    string          `json:"run,omitempty" jsonschema:"the run's name (at most 100 characters); defaults to agent"`
+	Reason string          `json:"reason" jsonschema:"why the run ended (1..1000 characters), e.g. backlog empty or stopped by the user"`
+	Text   string          `json:"text,omitempty" jsonschema:"the run's report in Markdown (at most 20000 characters)"`
+	Cards  []runReportCard `json:"cards,omitempty" jsonschema:"each card the run worked, in report order (at most 200)"`
+}
+
+type runReportCard struct {
+	Key     string `json:"key" jsonschema:"card key of the repository, e.g. CO-1A2B3C4D-7"`
+	Outcome string `json:"outcome" jsonschema:"the card's outcome (1..40 characters), e.g. landed, passed, blocked, closed, skipped or failed"`
+	Reason  string `json:"reason,omitempty" jsonschema:"one line on why (at most 1000 characters)"`
+}
+
 type repoIn struct {
 	Repo string `json:"repo" jsonschema:"repository hash"`
 }
@@ -388,6 +403,19 @@ func (m *mcpTools) register(s *mcp.Server) {
 			}
 			rules, err := st.GetRules(ctx, in.Repo)
 			return repoRulesOut{Rules: rules, Repo: repo}, err
+		})
+
+	addTool(s, m, "run_report", "File a run's report on the board: why the run ended, a Markdown report and each card's outcome. Not a holder tool: it needs no pick token. The board keeps the newest 100 reports of a repository.",
+		func(ctx context.Context, in runReportIn) (store.RunReport, error) {
+			by, err := agentActor(in.Agent)
+			if err != nil {
+				return store.RunReport{}, err
+			}
+			cards := make([]store.RunCard, len(in.Cards))
+			for i, c := range in.Cards {
+				cards[i] = store.RunCard(c)
+			}
+			return st.CreateRunReport(ctx, store.NewRunReport{Repo: in.Repo, Run: in.Run, Reason: in.Reason, Text: in.Text, Cards: cards}, by)
 		})
 
 	addTool(s, m, "skill_version", "Read the version of the CardOut skill this server serves; an installed skill whose VERSION differs is out of date.",

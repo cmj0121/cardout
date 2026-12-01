@@ -154,6 +154,7 @@ const REPO_FIELDS = ["url", "name", "token"];
 // null while sign-in is off; githubErrors: fullName → that import's message.
 // issues: repo hash → its open GitHub issues ({ number, title, body?, labels?,
 // pullRequest? }); issueErrors: repo hash → the message its import fails with.
+// runs: repo hash → its run reports, newest first, as GET /repos/:hash/runs lists them.
 export function createFakeApi({
   repos = [],
   cards = [],
@@ -166,8 +167,10 @@ export function createFakeApi({
   githubErrors = {},
   issues = {},
   issueErrors = {},
+  runs = {},
 } = {}) {
   const data = {
+    runs: clone(runs),
     rules: clone(rules),
     repos: clone(repos).map(repoDefaults),
     cards: clone(cards).map((c, i) => ({
@@ -356,6 +359,11 @@ export function createFakeApi({
       return data.repos.some((r) => r.hash === repo)
         ? clone(data.rules[repo] ?? DEFAULT_RULES)
         : null;
+    },
+
+    listRuns({ repo, limit = 10 } = {}) {
+      repoOf(repo);
+      return clone((data.runs[repo] ?? []).slice(0, limit));
     },
 
     getCard: (key) => (find(key) ? present(find(key)) : null),

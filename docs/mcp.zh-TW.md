@@ -131,6 +131,23 @@ Claude Code。相同時不會額外提示。無法檢查時（伺服器連不到
 
 請見 [Skill 版本](#skill-版本)。
 
+### Run 報告
+
+| 工具         | 誰能呼叫   | 作用                                                          |
+| ------------ | ---------- | ------------------------------------------------------------- |
+| `run_report` | 任何 agent | 把一次 run 的報告存到看板：結束原因、內文、每張 card 的結果。 |
+
+coordinator 不持有 card，無法在 card 上留言；run 停下或結束時，它用 `run_report` 留下報告。這不是持有者工具，
+不需要 `pick_token`。`run` 是 run 的名稱（最多 100 個字元；省略時為 agent 名稱），`reason` 說明 run 為何結束
+（1..1000 個字元），`text` 是 Markdown 格式的報告（最多 20000 個字元）。`cards` 列出 run 處理過的每張 card，最多
+200 張，每張為 `{key, outcome, reason?}`：`key` 必須是該儲存庫的 card 鍵值，`outcome` 為 1..40 個字元（例如
+`landed`、`passed`、`blocked`、`closed`、`skipped` 或 `failed`），`reason` 最多 1000 個字元。超過任一上限回傳
+`invalid`；儲存庫不存在回傳 `not_found`。
+
+它回傳存下的報告：`{id, repo, agent, run, reason, text, cards, at}`。看板為每個儲存庫保留最新的 100 筆報告，
+更舊的會被刪除，並在 Blocked 與 Closed 清單下方顯示最新的幾筆（見[看板](board.zh-TW.md#run-報告)）；
+`GET /api/v1/repos/:hash/runs` 會列出它們（見 [Card API](api.zh-TW.md)）。
+
 ### 讀取 card
 
 | 工具        | 誰能呼叫 | 作用                                        |
@@ -271,6 +288,7 @@ bug、不是 `closed`，而且不能形成環：不合格的 base 會回傳 `inv
 | `repo_sync`      | `agent`, `repo`, `rules_yaml?`                                                 |
 | `repo_rules`     | `repo`                                                                         |
 | `skill_version`  | 無                                                                             |
+| `run_report`     | `agent`, `repo`, `run?`, `reason`, `text?`, `cards?[]`                         |
 | `card_list`      | `repo`, `status?[]`, `type?[]`, `parent?`, `q?`                                |
 | `card_get`       | `key`                                                                          |
 | `card_tree`      | `key`                                                                          |

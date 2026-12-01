@@ -192,6 +192,31 @@ type MergeResult struct {
 	Restarted []string `json:"restarted"`
 }
 
+// RunReport is a coordinator's report of one run over a repository.
+type RunReport struct {
+	ID     int64     `json:"id"`
+	Repo   string    `json:"repo"`
+	Agent  string    `json:"agent"`  // who filed it
+	Run    string    `json:"run"`    // the run's name
+	Reason string    `json:"reason"` // why the run ended
+	Text   string    `json:"text"`   // Markdown; "" when none
+	Cards  []RunCard `json:"cards"`  // never nil; in the given order
+	At     string    `json:"at"`
+}
+
+// RunCard is the outcome of one card in a run.
+type RunCard struct {
+	Key     string `json:"key"`
+	Outcome string `json:"outcome"`          // e.g. landed, passed, blocked, closed, skipped, failed
+	Reason  string `json:"reason,omitempty"` // one line on why
+}
+
+// NewRunReport files a run report; Run "" takes the filing agent's name.
+type NewRunReport struct {
+	Repo, Run, Reason, Text string
+	Cards                   []RunCard
+}
+
 type Node struct {
 	Card     Card   `json:"card"`
 	Children []Node `json:"children"` // never nil
@@ -380,6 +405,11 @@ type Store interface {
 	// IssueSyncFailed records a failed sync of key with msg, counts the attempt and makes the
 	// next one due at next.
 	IssueSyncFailed(ctx context.Context, key, msg string, next time.Time) error
+	// CreateRunReport files an agent's run report on repo (NotFound when it does not exist),
+	// keeping only the newest MaxRunReports of the repository.
+	CreateRunReport(ctx context.Context, in NewRunReport, by Actor) (RunReport, error)
+	// ListRunReports returns repo's newest run reports first, at most limit (1..MaxRunReports).
+	ListRunReports(ctx context.Context, repo string, limit int) ([]RunReport, error)
 	// SignIn upserts the account with its new token and opens a session for ttl; it returns the cookie value.
 	SignIn(ctx context.Context, a GitHubAccount, ttl time.Duration) (string, error)
 	// IssueSession opens a session for ttl on the signed-in account login, admitted under ownerEmail, without
@@ -412,6 +442,16 @@ const (
 	MaxCardAgent = 40  // a card's agent name prefix
 	MaxModel     = 100 // a card's model
 	MaxDepends   = 50  // keys in a card's dependsOn
+)
+
+// Run report limits, in runes after trimming, and the reports kept per repository.
+const (
+	MaxRunName    = 100
+	MaxRunReason  = 1000
+	MaxRunText    = 20000
+	MaxRunCards   = 200
+	MaxRunOutcome = 40
+	MaxRunReports = 100
 )
 
 // CreateTree limits: cards per tree and levels, the root being level 1.

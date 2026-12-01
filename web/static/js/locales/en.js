@@ -284,6 +284,11 @@ export default {
   "status.noReason": "No block reason recorded",
   "status.blockedAt": "Blocked {when}",
 
+  // Run reports
+  "runs.title": "Recent runs",
+  "runs.empty": "No run reports yet.",
+  "runs.reason": "Ended: {reason}",
+
   // Merge checker
   "check.label": "Merge checker",
   "check.unreadable":

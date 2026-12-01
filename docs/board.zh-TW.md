@@ -69,6 +69,13 @@
   它的留言與結束（`merged` 或 `closed`）會寫回該 issue，同步失敗時這個欄位會說明原因與下次重試的時間
   （見 [Card API](api.zh-TW.md#同步到-issue)）。
 
+## Run 報告
+
+coordinator 不持有 card，所以 run 停下或結束時寫的報告改存到看板，透過 MCP 工具 `run_report`
+（見 [MCP](mcp.zh-TW.md#run-報告)）。Blocked 與 Closed 清單下方的 **最近的 run** 依新到舊顯示該 repo 最新的十筆報告：
+每筆有 run 的名稱、存入的時間（滑鼠移上去可看到確切時間）、結束原因、Markdown 內文，以及它處理過的每張 card 的鍵值
+（連到該 card）、結果與原因。新的報告不需重新整理就會出現。
+
 ## 語言
 
 看板提供英文與繁體中文（`zh-TW`）。只有看板本身的文字會改變：card 的 subject、summary、acceptance criteria

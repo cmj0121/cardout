@@ -137,6 +137,24 @@ repository or cannot read it.
 
 See [Skill version](#skill-version).
 
+### Run reports
+
+| Tool         | Who may call | What it does                                                             |
+| ------------ | ------------ | ------------------------------------------------------------------------ |
+| `run_report` | Any agent    | Files a run's report on the board: why it ended, its text, each outcome. |
+
+A coordinator holds no card, so it cannot comment on one; `run_report` is where it leaves its report when a run stops
+or ends. It is not a holder tool and takes no `pick_token`. `run` names the run (at most 100 characters; the agent
+name when left out), `reason` says why the run ended (1..1000 characters), and `text` is the report in Markdown (at
+most 20000 characters). `cards` lists each card the run worked, at most 200, as `{key, outcome, reason?}`: `key`
+must be a card key of the repository, `outcome` is 1..40 characters (such as `landed`, `passed`, `blocked`,
+`closed`, `skipped` or `failed`) and `reason` at most 1000. A report over a limit returns `invalid`; an unknown
+repository returns `not_found`.
+
+It returns the stored report: `{id, repo, agent, run, reason, text, cards, at}`. The board keeps the newest 100
+reports of each repository, drops older ones, and shows the newest below the Blocked and Closed lists (see
+[Board](board.md#run-reports)); `GET /api/v1/repos/:hash/runs` lists them (see [Card API](api.md)).
+
 ### Reading cards
 
 | Tool        | Who may call | What it does                                                             |
@@ -288,6 +306,7 @@ A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..10
 | `repo_sync`      | `agent`, `repo`, `rules_yaml?`                                                 |
 | `repo_rules`     | `repo`                                                                         |
 | `skill_version`  | none                                                                           |
+| `run_report`     | `agent`, `repo`, `run?`, `reason`, `text?`, `cards?[]`                         |
 | `card_list`      | `repo`, `status?[]`, `type?[]`, `parent?`, `q?`                                |
 | `card_get`       | `key`                                                                          |
 | `card_tree`      | `key`                                                                          |

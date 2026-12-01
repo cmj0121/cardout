@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -42,6 +44,7 @@ func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker
 	v1.GET("/repos/:hash/cards", a.listCards)
 	v1.GET("/repos/:hash/counts", a.counts)
 	v1.GET("/repos/:hash/rules", a.rules)
+	v1.GET("/repos/:hash/runs", a.runs)
 	v1.GET("/repos/:hash/events", a.events)
 	v1.POST("/repos/:hash/cards", a.createCard)
 	v1.POST("/repos/:hash/merged/close", a.closeMerged)
@@ -353,6 +356,23 @@ func (a *api) rules(c *gin.Context) {
 	}
 	r, err := a.st.GetRules(ctx, c.Param("hash"))
 	respond(a, c, http.StatusOK, r, err)
+}
+
+// runsLimit is how many run reports GET /repos/:hash/runs returns without ?limit.
+const runsLimit = 10
+
+func (a *api) runs(c *gin.Context) {
+	limit := runsLimit
+	if v := c.Query("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			a.fail(c, invalid(fmt.Sprintf("limit must be 1..%d", store.MaxRunReports)))
+			return
+		}
+		limit = n
+	}
+	r, err := a.st.ListRunReports(c.Request.Context(), c.Param("hash"), limit)
+	respond(a, c, http.StatusOK, gin.H{"runs": r}, err)
 }
 
 func (a *api) createCard(c *gin.Context) {
