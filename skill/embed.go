@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"io/fs"
+	"slices"
 	"sync"
 	"text/template"
 )
@@ -40,43 +41,42 @@ var Version = sync.OnceValue(func() string { return hashFiles(Files()) })
 
 func hashFiles(fsys fs.FS) string {
 	h := sha256.New()
-	err := fs.WalkDir(fsys, ".", func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
+	for _, path := range fileNames(fsys) {
 		data, err := fs.ReadFile(fsys, path)
 		if err != nil {
-			return err
+			panic(err)
 		}
 		for _, part := range [][]byte{[]byte(path), data} {
 			h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(part))))
 			h.Write(part)
 		}
-		return nil
-	})
-	if err != nil {
-		panic(err)
 	}
 	return hex.EncodeToString(h.Sum(nil))[:12]
 }
 
+// fileNames lists the regular files of fsys in path order. The embedded files cannot fail
+// to walk, so an error is a broken build and panics, as in Files.
+func fileNames(fsys fs.FS) []string {
+	var names []string
+	err := fs.WalkDir(fsys, ".", func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			names = append(names, path)
+		}
+		return err
+	})
+	if err != nil {
+		panic(err)
+	}
+	return names
+}
+
+// embeddedNames is fileNames of Files, listed once.
+var embeddedNames = sync.OnceValue(func() []string { return fileNames(Files()) })
+
 // Index renders the install index, naming every skill file under origin and the MCP endpoint.
 // With bearer, every command sends Authorization: Bearer $CARDOUT_TOKEN; the token is never rendered.
 func Index(origin string, bearer bool) ([]byte, error) {
-	var names []string
-	err := fs.WalkDir(Files(), ".", func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if !d.IsDir() {
-			names = append(names, path)
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	names = append(names, VersionFile)
+	names := append(slices.Clone(embeddedNames()), VersionFile)
 
 	var buf bytes.Buffer
 	if err := index.Execute(&buf, struct {
