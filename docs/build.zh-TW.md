@@ -32,9 +32,10 @@ card 都存放在 `./cardout.db`。
 
 ## Make 目標
 
-`make run` 不需建置即可執行 `cardout serve`；`make test` 會執行 pre-commit、`gofmt`、`go vet`、`go test`
-與網頁介面測試（`node --test`，需 Node 22.7 以上）；`make test-pg` 會另外以 `CARDOUT_TEST_PG_DSN` 指定的
-PostgreSQL 資料庫執行 Go 測試；`make clean` 會移除 `bin/`。直接 `go build` 不會注入版本資訊，因此會顯示 `dev (unknown)`。
+`make run` 不需建置即可執行 `cardout serve`；`make test` 會執行 pre-commit、`gofmt`、`go vet`、`make cover`
+（Go 測試與網頁介面測試，需 Node 22.8 以上）以及 `scripts/compose.sh` 的測試；`make test-pg` 會另外以
+`CARDOUT_TEST_PG_DSN` 指定的 PostgreSQL 資料庫執行 Go 測試；`make clean` 會移除 `bin/` 與 `coverage.out`。
+直接 `go build` 不會注入版本資訊，因此會顯示 `dev (unknown)`。
 
 `make up` 以 Docker 建置並啟動 CardOut；若已經在跑，則改為切換到這次的新版，並在 `/readyz` 通過後印出看板網址。
 `make down` 停止並移除容器，資料 volume 保留。`make export FILE=board.json` 與 `make import FILE=board.json`
@@ -44,6 +45,27 @@ PostgreSQL 資料庫執行 Go 測試；`make clean` 會移除 `bin/`。直接 `g
 `<dsn>.leader.lock`。PostgreSQL 在自己的連線上持有 `pg_advisory_lock`。在拿到 lock 之前，主要的 `--listen` port
 保持關閉。`--standby-listen` 在等待期間回應 `/healthz`。server 持有 lock 時，`cardout import` 與
 `cardout migrate down-to` 會拒絕執行。`cardout export` 不取 lock，因此 server 在跑時也能匯出。
+
+## 覆蓋率
+
+`make cover` 執行 `scripts/coverage.sh`，以下任一項低於 85% 就失敗：
+
+- 每個有測試的 Go package，以 `go test -cover ./...` 印出的數字為準；
+- Go 整體，取自 `go tool cover -func=coverage.out`；
+- 網頁介面的行覆蓋率，取自 `node --test --experimental-test-coverage --test-coverage-lines=85 web/static/js/`。
+
+腳本會列出每個未達標的 package，然後以非零值結束。`make test` 會執行它，因此每次 push 時 CI 都會檢查。
+`COVER_MIN=90 make cover` 可試別的門檻；要改預設值，請連同能達到它的測試一起改。
+
+想知道某個 package 漏測哪裡，打開 gate 留下的 Go profile：
+
+```bash
+make cover
+go tool cover -func=coverage.out | sort -k3 -n | head   # 覆蓋率最低的函式
+go tool cover -html=coverage.out                        # 在瀏覽器逐行查看
+```
+
+JS 報告在 `node --test` 輸出的最後列出每個檔案未覆蓋的行。
 
 ## 密鑰與登入
 
