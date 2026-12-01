@@ -968,6 +968,23 @@ body:has(.load-error) {
   display: flex;
 }
 
+/* In the navbar the menu hangs from the bar's right edge, not from its own
+   button: the account menu sits to its right, so a wide menu would run off
+   the left of a phone screen. */
+.navbar .toolbar-more {
+  position: static;
+}
+
+.navbar .toolbar-more-items {
+  right: var(--gutter);
+}
+
+@media (max-width: 22.5rem) {
+  .navbar .toolbar-more-items {
+    right: var(--space-6);
+  }
+}
+
 .toolbar-more-items .icon-button,
 .toolbar-more-items .check-badge,
 .menu-items .icon-button {
@@ -2161,6 +2178,8 @@ body:has(.board) #app,
 }
 
 .breadcrumb a {
+  /* Inline padding grows the tap target to 24px without moving the text. */
+  padding-block: var(--space-2);
   color: var(--ink);
   overflow-wrap: anywhere;
 }
@@ -2478,6 +2497,7 @@ body:has(.board) #app,
 .markdown a {
   color: var(--card-back);
   text-underline-offset: 0.15em;
+  overflow-wrap: anywhere;
 }
 
 .markdown .md-table {
@@ -3609,6 +3629,7 @@ a.read-badge:hover {
 .add-repo-panel .repo-form {
   width: auto;
   padding: 0;
+  border: 0;
   background: none;
 }
 
