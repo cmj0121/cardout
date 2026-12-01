@@ -741,3 +741,68 @@ func TestEverySkillFileEndsInNewline(t *testing.T) {
 		}
 	}
 }
+
+func TestSkillWorksSeveralRepositories(t *testing.T) {
+	for path, wants := range map[string][]string{
+		"SKILL.md": {
+			"### 8. Several repositories",
+			"With one repository, everything above applies exactly as written",
+			"`card_list` and `card_wait` with `repos`",
+			"each card follows its own repository's rules",
+			"`queued_by` `any` only when every repository's `rules.autoQueuedBy` is `any`",
+			"`~/.config/cardout/repos.yaml`",
+			"expand a leading `~`",
+			"`no local clone (run cardout clone <hash>)`",
+			"**Check the clone's origin** before making a worktree in a mapped clone",
+			"Run `gh pr view` in the card's clone, or pass `--repo` with its repository",
+			"`git -C \"<clone>\" config --get remote.origin.url`",
+			"not `git remote get-url origin`, which applies `url.insteadOf` rewrites",
+			"`clone mismatch (<hash>: <clone path>)`",
+			"Never run a card's `verify` commands in another repository's clone.",
+			"counting the sub-agents of every repository together",
+			"each repository's own `rules.parallel` still caps its own sub-agents",
+			"never cross repositories",
+			"never gives it a base",
+			"resolves with the repository of the card it was started on",
+			"`run_report` is filed once per repository",
+		},
+		"../docs/agents.md": {
+			"### Several repositories",
+			"With one repository the run works exactly as before",
+			"`no local clone`",
+			"`clone mismatch`",
+			"`git config --get remote.origin.url`",
+			"counts the sub-agents of every repository together",
+			"never cross repositories",
+			"one report per repository",
+		},
+		"../docs/agents.zh-TW.md": {
+			"### 多個儲存庫",
+			"只有一個儲存庫時，執行方式與以前完全相同",
+			"`no local clone`",
+			"`clone mismatch`",
+			"`git config --get remote.origin.url`",
+			"所有儲存庫的 sub-agent 合計",
+			"不跨儲存庫",
+			"每個儲存庫各一份報告",
+		},
+	} {
+		var data []byte
+		var err error
+		if strings.HasPrefix(path, "../") {
+			data, err = os.ReadFile(path)
+		} else {
+			data, err = fs.ReadFile(Files(), path)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Line wrapping is free: compare with every run of white space as one space.
+		text := strings.Join(strings.Fields(string(data)), " ")
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s never mentions %q", path, want)
+			}
+		}
+	}
+}
