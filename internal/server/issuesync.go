@@ -70,12 +70,14 @@ func (s *IssueSyncer) syncAll(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
+			// listed across workspaces, each card is then synced within its repo's
+			wctx := store.InWorkspace(ctx, d.Workspace)
 			t, ok := targets[d.Repo]
 			if !ok {
-				t = s.target(ctx, d.Repo)
+				t = s.target(wctx, d.Repo)
 				targets[d.Repo] = t
 			}
-			s.syncCard(ctx, t, d)
+			s.syncCard(wctx, t, d)
 		}
 		if len(due) < issueSyncBatch {
 			return

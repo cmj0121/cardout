@@ -153,6 +153,7 @@ type SyncState struct {
 // IssueSync is one card's pending sync to its linked GitHub issue: the events after its sync cursor.
 type IssueSync struct {
 	Key, Repo string
+	Workspace int64 // the id of the workspace owning Repo
 	Issue     Issue
 	Attempts  int         // failed attempts in a row so far
 	Events    []SyncEvent // in order; never empty
@@ -259,7 +260,8 @@ const DefaultWorkspace int64 = 1
 
 // NewRepo creates a repo; the hash is always generated.
 type NewRepo struct {
-	// Workspace owns the repo, and its URL must be free within it; 0 = DefaultWorkspace.
+	// Workspace owns the repo, and its URL must be free within it; 0 = the context's workspace
+	// (InWorkspace), else DefaultWorkspace.
 	Workspace int64
 	URL       string  // required, parsed by ParseRepoURL
 	Name      string  // "" -> DisplayName()

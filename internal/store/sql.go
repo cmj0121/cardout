@@ -303,10 +303,14 @@ func (s *SQL) q(query string) string { return s.d.rebind(query) }
 
 // write runs fn in one write transaction holding the lock on key: a repo hash,
 // reposLock for repo-wide changes, or sessionsLock for accounts and sessions. Locks
-// taken inside fn follow the order reposLock, sessionsLock, repo hash.
+// taken inside fn follow the order workspacesLock, reposLock, sessionsLock, repo hash.
 func (s *SQL) write(ctx context.Context, key string, fn func(tx *sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
+		return err
+	}
+	if err := s.scope(ctx, tx); err != nil {
+		rollback(tx)
 		return err
 	}
 	if err := s.d.lock(ctx, tx, key); err != nil {
@@ -345,6 +349,9 @@ func (s *SQL) read(ctx context.Context, fn func(q querier) error) error {
 		return err
 	}
 	defer rollback(tx)
+	if err := s.scope(ctx, tx); err != nil {
+		return err
+	}
 	if err := fn(tx); err != nil {
 		return err
 	}
@@ -465,7 +472,7 @@ func (s *SQL) scanRepos(ctx context.Context, q querier, query string, args ...an
 }
 
 func (s *SQL) getRepo(ctx context.Context, q querier, hash string) (Repo, error) {
-	r, err := scanRepo(q.QueryRowContext(ctx, s.q("SELECT "+repoCols+" FROM repos r WHERE r.hash = ?"), hash))
+	r, err := scanRepo(q.QueryRowContext(ctx, s.q("SELECT "+repoCols+" FROM repos r WHERE r.hash = ?"+repoScope(ctx, "r.workspace_id")), hash))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Repo{}, fail(NotFound, "repository %s not found", hash)
 	}
@@ -473,11 +480,23 @@ func (s *SQL) getRepo(ctx context.Context, q querier, hash string) (Repo, error)
 }
 
 func (s *SQL) ListRepos(ctx context.Context) ([]Repo, error) {
-	return s.scanRepos(ctx, s.db, "SELECT "+repoCols+" FROM repos r ORDER BY r.name"+s.d.collate()+", r.hash")
+	return s.listRepos(ctx, "TRUE")
 }
 
 func (s *SQL) ListReadable(ctx context.Context) ([]Repo, error) {
-	return s.scanRepos(ctx, s.db, "SELECT "+repoCols+" FROM repos r WHERE r.url IS NOT NULL ORDER BY r.name"+s.d.collate()+", r.hash")
+	return s.listRepos(ctx, "r.url IS NOT NULL")
+}
+
+// listRepos returns the repos matching where within ctx's workspace, in ListRepos order.
+func (s *SQL) listRepos(ctx context.Context, where string) ([]Repo, error) {
+	var out []Repo
+	err := s.read(ctx, func(q querier) error {
+		var err error
+		out, err = s.scanRepos(ctx, q, "SELECT "+repoCols+" FROM repos r WHERE "+where+repoScope(ctx, "r.workspace_id")+
+			" ORDER BY r.name"+s.d.collate()+", r.hash")
+		return err
+	})
+	return out, err
 }
 
 func (s *SQL) PublicRepos(ctx context.Context) ([]Repo, error) {
@@ -564,9 +583,14 @@ func (s *SQL) CreateRepo(ctx context.Context, in NewRepo) (Repo, error) {
 	if in.TokenLogin != nil && !u.GitHub {
 		return Repo{}, fail(Invalid, "a GitHub account is only linked to github.com repositories")
 	}
-	workspace := cmp.Or(in.Workspace, DefaultWorkspace)
+	scoped, _ := WorkspaceOf(ctx)
+	workspace := cmp.Or(in.Workspace, scoped, DefaultWorkspace)
 	var repo Repo
-	err = s.write(ctx, reposLock, func(tx *sql.Tx) error {
+	// workspacesLock keeps a workspace from being created while the host is checked
+	err = s.write(ctx, workspacesLock, func(tx *sql.Tx) error {
+		if err := s.d.lock(ctx, tx, reposLock); err != nil {
+			return err
+		}
 		if err := s.gitHost(ctx, tx, workspace, u.Host); err != nil {
 			return err
 		}
@@ -627,7 +651,7 @@ func (s *SQL) UpdateRepo(ctx context.Context, hash string, p RepoPatch) (Repo, e
 	// forgotten meanwhile, so each takes its lock before the repo's own
 	var locks []string
 	if p.SetURL {
-		locks = append(locks, reposLock)
+		locks = append(locks, workspacesLock, reposLock)
 	}
 	if p.SetTokenLogin {
 		locks = append(locks, sessionsLock)
@@ -768,7 +792,7 @@ func (s *SQL) RepoToken(ctx context.Context, hash string) (string, error) {
 	var own, linked sealedToken
 	var login sql.NullString
 	err := s.db.QueryRowContext(ctx, s.q("SELECT r.token_cipher, r.token_salt, r.token_nonce, a.login, a.token_ct, a.token_salt, a.token_nonce "+
-		"FROM repos r LEFT JOIN github_accounts a ON a.login = r.token_login WHERE r.hash = ?"), hash).
+		"FROM repos r LEFT JOIN github_accounts a ON a.login = r.token_login WHERE r.hash = ?"+repoScope(ctx, "r.workspace_id")), hash).
 		Scan(&own.cipher, &own.salt, &own.nonce, &login, &linked.cipher, &linked.salt, &linked.nonce)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", fail(NotFound, "repository %s not found", hash)
@@ -828,7 +852,7 @@ func mustAffect(res sql.Result, err error, format string, args ...any) error {
 
 func (s *SQL) repoExists(ctx context.Context, q querier, hash string) (bool, error) {
 	var n int
-	err := q.QueryRowContext(ctx, s.q("SELECT count(*) FROM repos WHERE hash = ?"), hash).Scan(&n)
+	err := q.QueryRowContext(ctx, s.q("SELECT count(*) FROM repos WHERE hash = ?"+repoScope(ctx, "workspace_id")), hash).Scan(&n)
 	return n > 0, err
 }
 
@@ -838,6 +862,11 @@ func (s *SQL) mustRepo(ctx context.Context, q querier, hash string) error {
 		return err
 	}
 	if !ok {
+		// a workspace other than the default answers a repo it cannot see as missing, the same
+		// for one that does not exist and one of another workspace
+		if id, scoped := WorkspaceOf(ctx); scoped && id != DefaultWorkspace {
+			return fail(NotFound, "repository %s not found", hash)
+		}
 		return fail(Invalid, "unknown repository %s", hash)
 	}
 	return nil
@@ -1813,7 +1842,7 @@ func (s *SQL) restartStacked(ctx context.Context, tx *sql.Tx, base string, by Ac
 
 // keys returns the keys of the cards matching where, in rank order.
 func (s *SQL) keys(ctx context.Context, q querier, where string, args ...any) ([]string, error) {
-	rows, err := q.QueryContext(ctx, s.q("SELECT key FROM cards WHERE "+where+" ORDER BY rank, id"), args...)
+	rows, err := q.QueryContext(ctx, s.q("SELECT key FROM cards WHERE ("+where+")"+hashScope(ctx, "repo")+" ORDER BY rank, id"), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -2759,6 +2788,7 @@ func (s *SQL) ranked(ctx context.Context, q querier, repo string) ([]Card, error
 // loadCards returns the cards matching where in rank order, each with its activity
 // and an epic's or story's derived status.
 func (s *SQL) loadCards(ctx context.Context, q querier, where string, args ...any) ([]Card, error) {
+	where = "(" + where + ")" + hashScope(ctx, "repo")
 	cards, err := s.scanCards(ctx, q, "SELECT "+cardCols+" FROM cards WHERE "+where+" ORDER BY rank, id", args...)
 	if err != nil {
 		return nil, err

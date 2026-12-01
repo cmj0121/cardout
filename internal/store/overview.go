@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 )
 
 // OverviewStatuses are the statuses RepoOverview counts, in board order.
@@ -32,20 +33,21 @@ const overviewCountsSQL = `SELECT r.hash, r.name,
 	COALESCE(SUM(CASE WHEN c.status = 'verifying' THEN 1 ELSE 0 END), 0),
 	COALESCE(SUM(CASE WHEN c.status = 'blocked' THEN 1 ELSE 0 END), 0)
 	FROM repos r LEFT JOIN cards c ON c.repo = r.hash AND c.type IN ('task', 'bug')
+	WHERE TRUE%s
 	GROUP BY r.hash, r.name`
 
 // overviewBlockedSQL lists every blocked task and bug with its last move to blocked.
 const overviewBlockedSQL = `SELECT c.repo, c.key, c.subject, a.text, a.at
 	FROM cards c LEFT JOIN activity a ON a.seq =
 		(SELECT MAX(b.seq) FROM activity b WHERE b.card = c.key AND b.to_status = 'blocked')
-	WHERE c.status = 'blocked' AND c.type IN ('task', 'bug')
+	WHERE c.status = 'blocked' AND c.type IN ('task', 'bug')%s
 	ORDER BY c.repo, c.rank`
 
 func (s *SQL) Overview(ctx context.Context) ([]RepoOverview, error) {
 	var out []RepoOverview
 	err := s.read(ctx, func(q querier) error {
 		out = []RepoOverview{}
-		rows, err := q.QueryContext(ctx, s.q(overviewCountsSQL+" ORDER BY r.name"+s.d.collate()+", r.hash"))
+		rows, err := q.QueryContext(ctx, s.q(fmt.Sprintf(overviewCountsSQL, repoScope(ctx, "r.workspace_id"))+" ORDER BY r.name"+s.d.collate()+", r.hash"))
 		if err != nil {
 			return err
 		}
@@ -69,7 +71,7 @@ func (s *SQL) Overview(ctx context.Context) ([]RepoOverview, error) {
 		if err := rows.Close(); err != nil {
 			return err
 		}
-		blocked, err := q.QueryContext(ctx, s.q(overviewBlockedSQL))
+		blocked, err := q.QueryContext(ctx, s.q(fmt.Sprintf(overviewBlockedSQL, hashScope(ctx, "c.repo"))))
 		if err != nil {
 			return err
 		}

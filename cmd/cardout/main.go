@@ -503,6 +503,15 @@ func openDB(ctx context.Context, cfg store.Config, box *secret.Box, logger zerol
 		return nil, errors.Join(err, st.Close())
 	}
 	logger.Info().Str("driver", cfg.Driver).Str("db", where).Int64("schema", schema).Bool("tokens", box != nil).Msg("database ready")
+	if cfg.Driver == "postgres" {
+		on, err := st.RowSecurity(ctx)
+		if err != nil {
+			return nil, errors.Join(err, st.Close())
+		}
+		if !on {
+			logger.Warn().Msg("the database role is a superuser or has BYPASSRLS, so PostgreSQL skips the row-level security between workspaces; connect as a role without them")
+		}
+	}
 	return st, nil
 }
 

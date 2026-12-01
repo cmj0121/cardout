@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"net/http"
+	"slices"
 
 	"github.com/gin-gonic/gin"
 
@@ -23,6 +24,41 @@ func workspaceSlug(slug string) string {
 		return ""
 	}
 	return slug
+}
+
+// inDefault scopes the request to the default workspace: the /api/v1/... routes, every agent
+// token and MCP.
+func (a *api) inDefault(c *gin.Context) {
+	c.Request = c.Request.WithContext(store.InWorkspace(c.Request.Context(), store.DefaultWorkspace))
+}
+
+// inWorkspace scopes the request to workspace :slug. One that does not exist, or that the caller
+// is not a member of, answers not_found, as does every workspace but the default for an agent.
+func (a *api) inWorkspace(c *gin.Context) {
+	ctx := c.Request.Context()
+	slug := workspaceSlug(c.Param("slug"))
+	if slug != "" {
+		list, err := a.workspaces(ctx, c)
+		if err != nil {
+			a.fail(c, err)
+			return
+		}
+		if !slices.ContainsFunc(list, func(w store.Workspace) bool { return w.Slug == slug }) {
+			a.fail(c, &store.Error{Code: store.NotFound, Message: "workspace " + slug + " not found"})
+			return
+		}
+	}
+	id, err := a.st.WorkspaceID(ctx, slug)
+	if err != nil {
+		a.fail(c, err)
+		return
+	}
+	c.Request = c.Request.WithContext(store.InWorkspace(ctx, id))
+}
+
+// routeSlug is the workspace the request's route names: "" for /api/v1/... and the default one.
+func routeSlug(c *gin.Context) string {
+	return workspaceSlug(c.Param("slug"))
 }
 
 // callerLogin is the GitHub login of the request's person, or "" for none (local mode without

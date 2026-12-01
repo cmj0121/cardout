@@ -145,7 +145,7 @@ func (a *api) events(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
-	a.stream(c, hash)
+	a.stream(c, hash, nil)
 }
 
 // allEvents streams the Changes of every repo as Server-Sent Events.
@@ -154,12 +154,47 @@ func (a *api) allEvents(c *gin.Context) {
 		refuseDraining(c)
 		return
 	}
-	a.stream(c, AllRepos)
+	v := &visible{st: a.st}
+	if err := v.load(c.Request.Context()); err != nil {
+		a.fail(c, err)
+		return
+	}
+	a.stream(c, AllRepos, v)
 }
 
-// stream sends hash's Changes (AllRepos for every repo's) until the client goes
-// away or the server begins shutting down; no stream starts once the drain has begun.
-func (a *api) stream(c *gin.Context, hash string) {
+// visible is the set of repos a request's workspace sees, so a stream of every repo's Changes
+// sends only theirs; it is read again on each change to the repositories.
+type visible struct {
+	st     store.Store
+	hashes map[string]bool
+}
+
+func (v *visible) load(ctx context.Context) error {
+	repos, err := v.st.ListRepos(ctx)
+	if err != nil {
+		return err
+	}
+	v.hashes = make(map[string]bool, len(repos))
+	for _, r := range repos {
+		v.hashes[r.Hash] = true
+	}
+	return nil
+}
+
+// sees reports whether ch belongs on the stream: a change to the repositories, or a resync,
+// always does, and reloads the set; a change to one repo only when the workspace sees it.
+func (v *visible) sees(ctx context.Context, ch Change) bool {
+	if ch.Repo == "" || ch.Kind == "repos" {
+		_ = v.load(ctx) // a failed read keeps the set as it was
+		return true
+	}
+	return v.hashes[ch.Repo]
+}
+
+// stream sends hash's Changes (AllRepos for every repo's, those v sees when v is set) until
+// the client goes away or the server begins shutting down; no stream starts once the drain has
+// begun.
+func (a *api) stream(c *gin.Context, hash string, v *visible) {
 	ctx := c.Request.Context()
 	changes, cancel, ok := a.broker.Subscribe(hash)
 	if !ok {
@@ -207,6 +242,9 @@ func (a *api) stream(c *gin.Context, hash string) {
 			reason = "server stop"
 			return
 		case ch := <-changes:
+			if v != nil && !v.sees(ctx, ch) {
+				continue
+			}
 			data, _ := json.Marshal(ch)
 			block = "event: change\ndata: " + string(data) + "\n\n"
 		case <-ping.C:

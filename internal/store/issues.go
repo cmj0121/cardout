@@ -126,8 +126,8 @@ func (s *SQL) IssueSyncDue(ctx context.Context, limit int) ([]IssueSync, error) 
 	err := s.read(ctx, func(q querier) error {
 		out = out[:0]
 		rows, err := q.QueryContext(ctx, s.q(`
-			SELECT c.key, c.repo, c.issue_number, c.issue_url, c.issue_sync_seq, c.issue_sync_attempts
-			FROM cards c
+			SELECT c.key, c.repo, r.workspace_id, c.issue_number, c.issue_url, c.issue_sync_seq, c.issue_sync_attempts
+			FROM cards c JOIN repos r ON r.hash = c.repo
 			WHERE c.issue_number IS NOT NULL AND (c.issue_sync_at IS NULL OR c.issue_sync_at <= ?)
 				AND EXISTS (SELECT 1 FROM activity a WHERE a.card = c.key AND a.seq > c.issue_sync_seq)
 			ORDER BY c.updated_at, c.key LIMIT ?`), s.stamp(), limit)
@@ -138,7 +138,7 @@ func (s *SQL) IssueSyncDue(ctx context.Context, limit int) ([]IssueSync, error) 
 		for rows.Next() {
 			var is IssueSync
 			var cursor int64
-			if err := rows.Scan(&is.Key, &is.Repo, &is.Issue.Number, &is.Issue.URL, &cursor, &is.Attempts); err != nil {
+			if err := rows.Scan(&is.Key, &is.Repo, &is.Workspace, &is.Issue.Number, &is.Issue.URL, &cursor, &is.Attempts); err != nil {
 				closeQuietly(rows)
 				return err
 			}

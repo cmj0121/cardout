@@ -34,6 +34,7 @@ type picker struct {
 	st     store.Store
 	mc     *MergeChecker
 	logger zerolog.Logger
+	api    *api // checks the caller may add repositories to the route's workspace
 }
 
 // signedIn returns the session's login and GitHub token, or answers 404 when sign-in is not
@@ -161,6 +162,11 @@ func (p *picker) importRepos(c *gin.Context) {
 	}
 	if err != nil {
 		errorJSON(c, http.StatusBadRequest, string(store.Invalid), err.Error())
+		return
+	}
+	// the repos go to the route's workspace, which the request is scoped to
+	if err := p.api.manages(c.Request.Context(), c, routeSlug(c)); err != nil {
+		p.api.fail(c, err)
 		return
 	}
 	ctx, cancel := untilStop(c.Request.Context())
