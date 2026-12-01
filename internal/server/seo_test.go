@@ -18,13 +18,15 @@ import (
 const repoC = "C0FFEE00"
 
 type seoEnv struct {
-	h  http.Handler
-	st store.Store
+	h    http.Handler
+	st   store.Store
+	path string
 }
 
 func newSEO(t *testing.T, opts ...Option) *seoEnv {
 	t.Helper()
-	st := openStore(t)
+	path := filepath.Join(t.TempDir(), "cardout.db")
+	st := openStoreAt(t, path)
 	ctx := context.Background()
 	for _, r := range []store.NewRepo{
 		{URL: "https://example.invalid/cmj/cardout"},
@@ -38,7 +40,25 @@ func newSEO(t *testing.T, opts ...Option) *seoEnv {
 	if _, err := st.CreateCard(ctx, store.NewCard{Repo: repoB, Type: "task", Subject: "one"}, localActor); err != nil {
 		t.Fatal(err)
 	}
-	return &seoEnv{h: newTestServer(zerolog.Nop(), st, opts...), st: st}
+	return &seoEnv{h: newTestServer(zerolog.Nop(), st, opts...), st: st, path: path}
+}
+
+// move puts repo hash in a new workspace slug; SQLite creates no workspace of its own.
+func (e *seoEnv) move(t *testing.T, hash, slug string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", e.path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, q := range []string{
+		"INSERT INTO workspaces (slug, name, created_at) VALUES ('" + slug + "', '" + slug + "', '2026-12-01T00:00:00.000Z')",
+		"UPDATE repos SET workspace_id = (SELECT id FROM workspaces WHERE slug = '" + slug + "') WHERE hash = '" + hash + "'",
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
 }
 
 func (e *seoEnv) visibility(t *testing.T, hash, v string) {
@@ -108,12 +128,23 @@ func TestSEOPublicRepos(t *testing.T) {
 	e.visibility(t, repoA, "public")
 	e.visibility(t, repoB, "public")
 	e.visibility(t, repoC, "private")
+	e.move(t, repoB, "acme")
 	const o = "http://127.0.0.1:8080"
+	a, b := "/w/default/r/"+repoA, "/w/acme/r/"+repoB
 	e.want(t, "/robots.txt", textType,
-		"User-agent: *\nDisallow: /\nAllow: /r/"+repoA+"$\nAllow: /r/"+repoB+"$\nSitemap: "+o+"/sitemap.xml\n")
-	e.want(t, "/sitemap.txt", textType, o+"/r/"+repoA+"\n"+o+"/r/"+repoB+"\n")
-	if got := strings.Join(sitemapLocs(t, e.get(t, "/sitemap.xml")), ","); got != o+"/r/"+repoA+","+o+"/r/"+repoB {
+		"User-agent: *\nDisallow: /\nAllow: "+a+"$\nAllow: "+b+"$\nSitemap: "+o+"/sitemap.xml\n")
+	e.want(t, "/sitemap.txt", textType, o+a+"\n"+o+b+"\n")
+	if got := strings.Join(sitemapLocs(t, e.get(t, "/sitemap.xml")), ","); got != o+a+","+o+b {
 		t.Errorf("sitemap.xml locs = %s", got)
+	}
+	if rec := e.get(t, b); rec.Code != 200 || !strings.Contains(rec.Body.String(), `<link rel="canonical" href="`+o+b+`">`) {
+		t.Errorf("GET %s = %d:\n%s", b, rec.Code, rec.Body.String())
+	}
+	if rec := e.get(t, "/r/"+repoB); rec.Code != http.StatusMovedPermanently || rec.Header().Get("Location") != b {
+		t.Errorf("GET /r/%s = %d %q, want 301 %s", repoB, rec.Code, rec.Header().Get("Location"), b)
+	}
+	if rec := e.get(t, "/w/default/r/"+repoB); rec.Code != 404 {
+		t.Errorf("GET under the wrong workspace = %d, want 404", rec.Code)
 	}
 }
 
@@ -122,7 +153,8 @@ func TestSEOEntryPage(t *testing.T) {
 	e.visibility(t, repoB, "public")
 	e.visibility(t, repoC, "private")
 
-	rec := e.get(t, "/r/"+repoB)
+	page := "/w/default/r/" + repoB
+	rec := e.get(t, page)
 	body := rec.Body.String()
 	if rec.Code != 200 || rec.Header().Get("Content-Type") != htmlType {
 		t.Fatalf("entry = %d %q", rec.Code, rec.Header().Get("Content-Type"))
@@ -130,7 +162,7 @@ func TestSEOEntryPage(t *testing.T) {
 	for _, s := range []string{
 		"<title>cmj/wisdom&lt;b&gt; — CardOut</title>",
 		`<meta name="description"`,
-		`<link rel="canonical" href="http://127.0.0.1:8080/r/` + repoB + `">`,
+		`<link rel="canonical" href="http://127.0.0.1:8080` + page + `">`,
 		"<h1>cmj/wisdom&lt;b&gt;</h1>",
 		"<li>initial: 1</li>\n<li>queued: 0</li>",
 		"<li>closed: 0</li>",
@@ -145,13 +177,22 @@ func TestSEOEntryPage(t *testing.T) {
 		}
 	}
 
-	rec = e.get(t, "/r/"+strings.ToLower(repoB))
-	if rec.Code != http.StatusMovedPermanently || rec.Header().Get("Location") != "/r/"+repoB {
-		t.Errorf("lowercase = %d %q", rec.Code, rec.Header().Get("Location"))
+	for _, old := range []string{"/r/" + repoB, "/r/" + strings.ToLower(repoB), "/w/default/r/" + strings.ToLower(repoB)} {
+		rec = e.get(t, old)
+		if rec.Code != http.StatusMovedPermanently || rec.Header().Get("Location") != page {
+			t.Errorf("GET %s = %d %q, want 301 %s", old, rec.Code, rec.Header().Get("Location"), page)
+		}
 	}
 
-	private, unknown := e.get(t, "/r/"+repoC), e.get(t, "/r/00000000")
-	for _, rec := range []*httptest.ResponseRecorder{private, unknown, e.get(t, "/r/"+repoA), e.get(t, "/r/"+strings.ToLower(repoC))} {
+	var hidden []*httptest.ResponseRecorder
+	for _, path := range []string{
+		"/r/" + repoC, "/r/00000000", "/r/" + repoA, "/r/" + strings.ToLower(repoC),
+		"/w/default/r/" + repoC, "/w/default/r/00000000", "/w/default/r/" + repoA,
+		"/w/acme/r/" + repoB, "/w/DEFAULT/r/" + repoB,
+	} {
+		hidden = append(hidden, e.get(t, path))
+	}
+	for _, rec := range hidden {
 		if rec.Code != 404 || rec.Body.String() != "not found" || rec.Header().Get("Content-Type") != textType {
 			t.Errorf("hidden = %d %q %q", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
 		}
@@ -162,12 +203,13 @@ func TestSEOPublicURL(t *testing.T) {
 	e := newSEO(t, WithPublicURL("https://cards.example.com"))
 	e.visibility(t, repoA, "public")
 	const o = "https://cards.example.com"
-	e.want(t, "/robots.txt", textType, "User-agent: *\nDisallow: /\nAllow: /r/"+repoA+"$\nSitemap: "+o+"/sitemap.xml\n")
-	e.want(t, "/sitemap.txt", textType, o+"/r/"+repoA+"\n")
-	if got := sitemapLocs(t, e.get(t, "/sitemap.xml")); len(got) != 1 || got[0] != o+"/r/"+repoA {
+	const page = "/w/default/r/" + repoA
+	e.want(t, "/robots.txt", textType, "User-agent: *\nDisallow: /\nAllow: "+page+"$\nSitemap: "+o+"/sitemap.xml\n")
+	e.want(t, "/sitemap.txt", textType, o+page+"\n")
+	if got := sitemapLocs(t, e.get(t, "/sitemap.xml")); len(got) != 1 || got[0] != o+page {
 		t.Errorf("sitemap.xml locs = %v", got)
 	}
-	if body := e.get(t, "/r/"+repoA).Body.String(); !strings.Contains(body, `<link rel="canonical" href="`+o+`/r/`+repoA+`">`) {
+	if body := e.get(t, page).Body.String(); !strings.Contains(body, `<link rel="canonical" href="`+o+page+`">`) {
 		t.Errorf("canonical missing:\n%s", body)
 	}
 }
