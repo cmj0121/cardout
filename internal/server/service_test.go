@@ -140,6 +140,7 @@ func TestServiceGateRoutes(t *testing.T) {
 		{"GET", "/auth/github/login", "", "open", http.StatusFound},
 		{"GET", "/api/version", "", "api", 200},
 		{"GET", "/api/v1/repos", "", "api", 200},
+		{"GET", "/api/v1/overview", "", "api", 200},
 		{"POST", "/api/v1/repos/" + e.repo + "/cards", `{"type":"task","subject":"x"}`, "api", 201},
 		{"POST", "/mcp", initBody, "protected", 200},
 		{"GET", "/skill/", "", "protected", 200},

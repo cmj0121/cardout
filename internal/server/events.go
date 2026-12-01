@@ -249,6 +249,10 @@ func (n *notifying) Counts(ctx context.Context, repo string) (map[string]int, er
 	return n.st.Counts(ctx, repo)
 }
 
+func (n *notifying) Overview(ctx context.Context) ([]store.RepoOverview, error) {
+	return n.st.Overview(ctx)
+}
+
 func (n *notifying) GetCard(ctx context.Context, key string) (store.Card, error) {
 	return n.st.GetCard(ctx, key)
 }

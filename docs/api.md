@@ -21,6 +21,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 
 | Endpoint                          | Does                                                                           |
 | --------------------------------- | ------------------------------------------------------------------------------ |
+| `GET /overview`                   | Every repo's task and bug counts per status, and its blocked cards.            |
 | `GET /repos`                      | Lists repositories.                                                            |
 | `POST /repos`                     | Registers a repository by git URL: `url`, optional `name`, `token`.            |
 | `PATCH /repos/:hash`              | Edits `name` or `token` (`null` removes it), or adds `url` to an old repo.     |
@@ -62,6 +63,11 @@ in another status or held by an agent, `invalid` for an epic or story with nothi
 [MCP](mcp.md#run-reports)); the board keeps the newest 100 of each repo.
 `:key` in a `/cards/:key` path may also be the short key `CO-<ID>`, resolved as the MCP tools do (see
 [Short keys](mcp.md#short-keys)), with `?repo=` naming the repository; every card carries its `shortKey`.
+`overview` returns `{repos}`, every repository in the `GET /repos` order, each with `hash`, `name`, `counts` and
+`blocked`. `counts` holds the number of tasks and bugs in `queued`, `planning`, `processing`, `verifying` and
+`blocked`, `0` when none; epics and stories are not counted. `blocked` lists the repo's blocked tasks and bugs in
+rank order, each with `key`, `subject`, and the `reason` and `at` of its last move to `blocked` (`""` and `null`
+when none is recorded); `[]` when none is blocked.
 
 ## GitHub issues
 
