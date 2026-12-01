@@ -322,8 +322,15 @@ func TestGitHubBacksOffAfterRateLimit(t *testing.T) {
 
 	_, err := g.Probe(context.Background(), ghSrc)
 	wantReason(t, err, ReasonRateLimited)
+	want := now.Add(60 * time.Second)
+	if e, _ := errors.AsType[*ReadError](err); !e.Until.Equal(want) {
+		t.Fatalf("Until = %v, want %v", e.Until, want)
+	}
 	_, err = g.Probe(context.Background(), ghSrc)
 	wantReason(t, err, ReasonRateLimited)
+	if e, _ := errors.AsType[*ReadError](err); !e.Until.Equal(want) {
+		t.Fatalf("Until during backoff = %v, want %v", e.Until, want)
+	}
 	if hits.Load() != 1 {
 		t.Fatalf("hits during backoff = %d, want 1", hits.Load())
 	}
