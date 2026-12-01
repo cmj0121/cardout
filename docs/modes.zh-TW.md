@@ -23,21 +23,23 @@ Standalone 是最簡單的 CardOut。伺服器在你的電腦上執行，只接�
 cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com
 ```
 
-| 路徑           | 遠端用戶端得到的內容                                                           |
-| -------------- | ------------------------------------------------------------------------------ |
-| `/robots.txt`  | `Disallow: /`，每個公開儲存庫各一行 `Allow: /r/<HASH>$`，以及一行 `Sitemap:`。 |
-| `/sitemap.xml` | sitemaps.org 格式的 `urlset`，每個公開儲存庫一個 `/r/<HASH>` URL。             |
-| `/sitemap.txt` | 同樣的 URL，一行一個。                                                         |
-| `/r/<HASH>`    | 公開儲存庫的入口頁面：名稱與各狀態的 card 數量。                               |
-| `/healthz`     | Liveness probe（見 [Probe](#probe)）。                                         |
-| `/readyz`      | Readiness probe（見 [Probe](#probe)）。                                        |
-| 其他路徑       | `404 not found`：看板、`/api/*`、`/mcp`、`/skill/*` 與 `/metrics`。            |
+| 路徑                 | 遠端用戶端得到的內容                                                                    |
+| -------------------- | --------------------------------------------------------------------------------------- |
+| `/robots.txt`        | `Disallow: /`，每個公開儲存庫各一行 `Allow: /w/<slug>/r/<HASH>$`，以及一行 `Sitemap:`。 |
+| `/sitemap.xml`       | sitemaps.org 格式的 `urlset`，每個公開儲存庫一個 `/w/<slug>/r/<HASH>` URL。             |
+| `/sitemap.txt`       | 同樣的 URL，一行一個。                                                                  |
+| `/w/<slug>/r/<HASH>` | 公開儲存庫的入口頁面：名稱與各狀態的 card 數量。                                        |
+| `/r/<HASH>`          | 以 `301` 轉址到該公開儲存庫的 `/w/<slug>/r/<HASH>`。                                    |
+| `/healthz`           | Liveness probe（見 [Probe](#probe)）。                                                  |
+| `/readyz`            | Readiness probe（見 [Probe](#probe)）。                                                 |
+| 其他路徑             | `404 not found`：看板、`/api/*`、`/mcp`、`/skill/*` 與 `/metrics`。                     |
 
 從其他電腦、`Host` 為公開 host 的任何用戶端，或帶有轉送 header（`X-Forwarded-For`、`X-Forwarded-Host`、
 `X-Forwarded-Proto`、`Forwarded` 或 `X-Real-IP`）的任何請求，只能以 `GET` 與 `HEAD` 存取上述路徑；
 以 loopback `Host` 連線且不帶這些 header 的本機用戶端仍可完整存取。
 檔案中的 URL 與入口頁面的 canonical 連結以 `--public-url` 開頭；未設定這個旗標時則使用請求的 `Host`。
-`/r/<hash>` 中的小寫 hash 會轉址到大寫版本；未知或私有的 hash 回應 `404`。
+`<slug>` 是擁有該儲存庫的 workspace 的 slug，預設 workspace 為 `default`。小寫 hash 會轉址到大寫的
+`/w/<slug>/r/<HASH>`；未知或私有的 hash，或 `<slug>` 不是該儲存庫所屬的 workspace，都回應 `404`。
 
 `--public-url` 的規則：
 
@@ -122,15 +124,16 @@ cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.
 
 沒有憑證的請求只能存取開放的部分：
 
-| 路徑                                                       | 開放內容                                     |
-| ---------------------------------------------------------- | -------------------------------------------- |
-| `/healthz`、`/readyz`                                      | `GET`、`HEAD`：[probe](#probe)。             |
-| `/robots.txt`、`/sitemap.xml`、`/sitemap.txt`、`/r/<HASH>` | `GET`、`HEAD`，與[公開模式](#公開模式)相同。 |
-| `/auth/github/login`、`/auth/github/callback`              | 登入；callback 只讓擁有者進入。              |
-| `/auth/logout`                                             | `POST`，遵循它原本的 `Origin` 規則。         |
-| `/.well-known/oauth-*`, `/oauth/*`                         | 開啟登入時，供 agent 以 OAuth 登入。         |
-| `/api/v1/session`                                          | `GET`、`HEAD`，回應未登入。                  |
-| `/` 與看板的檔案，例如 `/index.html`、`/app.js`            | `GET`、`HEAD`：看板，讓它能顯示登入畫面。    |
+| 路徑                                            | 開放內容                                     |
+| ----------------------------------------------- | -------------------------------------------- |
+| `/healthz`、`/readyz`                           | `GET`、`HEAD`：[probe](#probe)。             |
+| `/robots.txt`、`/sitemap.xml`、`/sitemap.txt`   | `GET`、`HEAD`，與[公開模式](#公開模式)相同。 |
+| `/w/<slug>/r/<HASH>`、`/r/<HASH>`               | `GET`、`HEAD`，與[公開模式](#公開模式)相同。 |
+| `/auth/github/login`、`/auth/github/callback`   | 登入；callback 只讓擁有者進入。              |
+| `/auth/logout`                                  | `POST`，遵循它原本的 `Origin` 規則。         |
+| `/.well-known/oauth-*`, `/oauth/*`              | 開啟登入時，供 agent 以 OAuth 登入。         |
+| `/api/v1/session`                               | `GET`、`HEAD`，回應未登入。                  |
+| `/` 與看板的檔案，例如 `/index.html`、`/app.js` | `GET`、`HEAD`：看板，讓它能顯示登入畫面。    |
 
 其他一切都需要憑證：
 
@@ -663,7 +666,7 @@ curl -H "Authorization: Bearer $CARDOUT_TOKEN" http://localhost:8080/api/v1/repo
   映像檔的 `HEALTHCHECK` 探測 `http://127.0.0.1:8080/readyz`，因此假設伺服器監聽 8080，且只有資料庫有回應時容器才算 healthy。
   `/readyz` 在 service 模式下保持開放，因此這項檢查不需要 token。
 - **`--demo` 只是 smoke test。** 它會在空的資料庫中填入示範儲存庫與 card，但沒有一個是公開的，
-  因此 sitemap 是空的，每個 `/r/<hash>` 都回應 `404`。它們的 remote 位於 `example.invalid`，
+  因此 sitemap 是空的，每個 `/w/<slug>/r/<hash>` 與 `/r/<hash>` 都回應 `404`。它們的 remote 位於 `example.invalid`，
   所以 merge loop 會為每個儲存庫記錄 fetch 錯誤；這是預期中的行為。
 - **`/metrics`。** 在公開模式下，來自 host 的請求經由 Docker 的 NAT 而非 loopback 進入容器，因此會得到 `404`；
   請在容器內讀取 metrics，例如

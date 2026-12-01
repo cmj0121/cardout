@@ -221,9 +221,10 @@ sub-agent 的 brief，每個 sub-agent 在處理 card 時依列出的順序呼�
 
 ## 搜尋引擎
 
-`seo.visibility: public` 讓搜尋引擎找得到這個儲存庫。伺服器會把它的入口頁面 `/r/<HASH>` 列入
-`robots.txt`、`sitemap.xml` 與 `sitemap.txt`，並提供這個頁面：只有儲存庫名稱與各狀態的 card 數量。
-`private`（預設值）的儲存庫不會出現在這三個檔案中，它的入口頁面回應 `404`。
+`seo.visibility: public` 讓搜尋引擎找得到這個儲存庫。伺服器會把它的入口頁面 `/w/<slug>/r/<HASH>`
+（`<slug>` 是儲存庫所屬 workspace 的 slug，預設 workspace 為 `default`）列入 `robots.txt`、`sitemap.xml` 與
+`sitemap.txt`，並提供這個頁面：只有儲存庫名稱與各狀態的 card 數量。舊的 `/r/<HASH>` 以 `301` 轉址到新網址。
+`private`（預設值）的儲存庫不會出現在這三個檔案中，兩個路徑都回應 `404`。
 沒有任何公開儲存庫時，`robots.txt` 禁止索引所有路徑。
 
 和其他規則一樣，只有預設分支上的檔案改變、且伺服器讀取之後，可見度才會改變。

@@ -237,9 +237,10 @@ Without the key, agents work cards as before.
 ## Search engines
 
 `seo.visibility: public` lets search engines find the repository. The server then lists its entry page,
-`/r/<HASH>`, in `robots.txt`, `sitemap.xml` and `sitemap.txt`, and serves that page: the repository name and its
-card counts per status, nothing else. A `private` repository, the default, stays out of all three files and its
-entry page answers `404`. With no public repository, `robots.txt` disallows everything.
+`/w/<slug>/r/<HASH>` (`<slug>` is the slug of the repository's workspace, `default` for the default one), in
+`robots.txt`, `sitemap.xml` and `sitemap.txt`, and serves that page: the repository name and its card counts per
+status, nothing else. The old `/r/<HASH>` answers `301` to it. A `private` repository, the default, stays out of
+all three files and both paths answer `404`. With no public repository, `robots.txt` disallows everything.
 
 Like every other rule, visibility changes only when the file on the default branch changes and the server reads it.
 `private` is not access control: anyone who can reach the server's API sees every repository. To let search engines

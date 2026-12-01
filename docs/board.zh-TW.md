@@ -88,7 +88,7 @@
   **Add repository** 會開啟有兩個分頁的對話框：**From GitHub** 可挑選並匯入你的帳號能存取的儲存庫
   （未啟用 GitHub sign-in 時顯示但無法使用），**Manual** 則以 git URL 註冊儲存庫，可選填 GitHub access token；
   **Install for agents** 可一鍵複製安裝提示與依看板位址產生的 `claude mcp add` 那一行；**Search engines**
-  顯示該 repo 的 `seo.visibility`，連到 `robots.txt`、sitemap，公開時還有 `/r/<hash>`，並提供可複製到
+  顯示該 repo 的 `seo.visibility`，連到 `robots.txt`、sitemap，公開時還有 `/w/<slug>/r/<hash>`，並提供可複製到
   `.cardout.yaml` 的 `seo:` 片段。版本資訊位於帳號選單中。
 - **Name** 位於 **Repo setup** 的 **General** tab，不論 repo 的讀取狀態都會顯示，可修改 repo 在看板上的名稱；hash 與 card
   key 不變。欄位留空再按 **Save name** 會回到 `owner/repo`；超過 200 個字元的名稱會在欄位旁顯示錯誤且不送出。
