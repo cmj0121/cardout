@@ -145,7 +145,9 @@ card 不會發出任何 GitHub 請求。
 權限。失敗（沒有 token、被拒絕、rate limit、GitHub 無法連線）不會讓 card 的寫入失敗：同步會在一分鐘後重試，
 每次等待加倍，最長一小時；在某次重試成功之前，card 的 `issue` 會帶有
 `"sync": {"error": "…", "attempts": n, "nextAt": "…"}`，同步正常時則沒有 `sync`。看板會在 **GitHub issue** 下顯示它。
-若伺服器在 GitHub 已接受寫入、但尚未記錄之前當掉，該筆事件可能會再寫一次。
+若伺服器在 GitHub 已接受寫入、但尚未記錄之前當掉，該筆事件可能會再寫一次。留言或關閉理由送出前，會在可能 mention 他人或連結 issue 的 `@`、`#` 與 `GH-`
+後插入 zero-width joiner，寫入者名稱也放在任何反引號都無法提早結束的 code span 中，所以 card 內容不會以 repo 的
+token 或 App 身分通知任何人。
 
 ## 儲存庫
 
@@ -286,6 +288,16 @@ maxCards}, usage: {repos, members, cards}, state, graceUntil}`；限制為 `null
 每個憑證（agent token、bearer token 或 session 的帳號）、每個 workspace（service 模式下）以及每個未帶憑證之請求的
 位址，每分鐘各有請求額度（見[方案與 rate limit](modes.zh-TW.md#方案與-rate-limit)）。超過時回 `rate_limited`（429）
 並帶 `Retry-After`（秒）。在 service 模式以外，loopback 用戶端不受限制；probe 與看板本身的檔案一律不受限制。
+
+### GitHub App
+
+`GET /installation` 回傳 workspace 的 `{"configured": bool, "installation": {installationId, account, createdAt} |
+null}`，只限 owner 與 admin。`POST /installation/start` 回傳 `{"url"}`：App 的安裝頁面，帶著綁定呼叫者 session 與
+workspace 的一次性 `state`（十分鐘）；GitHub 接著把瀏覽器送到 `GET /github/app/setup`，再把 `installation_id` 與
+`state` 交給看板。`POST /installation` 帶 `{"installationId", "state"}` 完成連結，只接受看板 session：state 不是
+呼叫者在這個 workspace 的有效 state，或呼叫者自己的登入在 `GET /user/installations` 中看不到該 installation，都回
+`forbidden` 且不寫入；已連到其他 workspace 的回 `conflict`。伺服器沒有 GitHub App 或沒有 GitHub 登入時，三者都回
+`not_found`。任何 token 都不會回傳。
 
 ## 身分與錯誤
 

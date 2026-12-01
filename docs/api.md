@@ -146,7 +146,9 @@ write access to issues. A failure (no token, refused, rate limit, GitHub down) n
 tries again after a minute, doubling the wait up to an hour, and the card's `issue` carries
 `"sync": {"error": "…", "attempts": n, "nextAt": "…"}` until a try succeeds; `sync` is absent while it is healthy.
 The board shows it under **GitHub issue**. A crash between GitHub taking a write and the server recording it can
-write that one event again.
+write that one event again. Before a comment or close reason goes out, a zero-width joiner goes after each `@`, `#`
+and `GH-` that would mention someone or link an issue, and the writer's name is a code span no backtick in it can
+close, so a card's text never notifies anyone under the repository's token or App.
 
 ## Repositories
 
@@ -313,6 +315,17 @@ address of a request without a credential has a budget of requests per minute (s
 [Plans and rate limits](modes.md#plans-and-rate-limits)). Past it a request answers `rate_limited` (429) with
 `Retry-After`, in seconds. Outside service mode a loopback client is never limited, and the probes and the board's
 own files never are.
+
+### GitHub App
+
+`GET /installation` answers `{"configured": bool, "installation": {installationId, account, createdAt} | null}` for
+the workspace, to its owners and admins. `POST /installation/start` answers `{"url"}`, the App's install page with a
+one-time `state` bound to the caller's session and the workspace (ten minutes); GitHub then sends the browser to
+`GET /github/app/setup`, which hands `installation_id` and `state` to the board. `POST /installation` with
+`{"installationId", "state"}` links it, from a board session only: a state that is not the caller's live one for this
+workspace, or an installation `GET /user/installations` does not list for the caller's own sign-in, answers
+`forbidden` and writes nothing; one linked to another workspace answers `conflict`. All three answer `not_found`
+while the server has no GitHub App or no GitHub sign-in. No token is ever returned.
 
 ## Identity and errors
 

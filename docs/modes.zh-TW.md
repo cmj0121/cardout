@@ -448,6 +448,31 @@ GitHub 可能在看板不知情的情況下撤銷 token：例如如上所述撤�
 
 沒有開啟 GitHub 登入時，提示會改為請你在 **Repo setup** 加上 access token。
 
+### 以 GitHub App 取代個人 token
+
+Workspace 可以透過安裝在其帳號或組織上的 GitHub App 讀取 repo，不再需要 repo 自己的 token 或成員的登入。註冊一個
+GitHub App，給它 contents 與 metadata 的讀取權限（要同步 [GitHub issue](api.zh-TW.md#同步到-issue) 時再加 issues
+的寫入權限），把 **Setup URL** 設成 `<看板 origin>/github/app/setup`、**Callback URL** 設成上面的登入 callback，
+並產生 private key。三個變數必須一起設定；只設部分時伺服器停止並指出缺少哪些：
+
+| 變數                            | 值                                                    |
+| ------------------------------- | ----------------------------------------------------- |
+| `CARDOUT_GITHUB_APP_ID`         | App 的數字 id。                                       |
+| `CARDOUT_GITHUB_APP_KEY`        | App 的 PEM private key；`\n` 代表換行。讀取後即移除。 |
+| `CARDOUT_GITHUB_WEBHOOK_SECRET` | App 的 webhook secret。讀取後即移除。                 |
+
+連結時會檢查連結者自己能存取的 installation，所以 GitHub 登入必須使用 App 自己的 client ID 與 secret
+（`CARDOUT_GITHUB_CLIENT_ID`、`CARDOUT_GITHUB_CLIENT_SECRET`）。owner 或 admin 在 **Repo 設定 → 成員 → GitHub
+App** 按 **安裝或連結 GitHub App**：GitHub 完成安裝後把瀏覽器導回看板，帶著綁定該 session 與 workspace 的一次性
+state，看板在確認這個人自己的登入能存取該 installation 後才連結。state 過期、已用過、屬於其他 session 或
+workspace，或這個人無法存取的 installation，都不會連結（`forbidden`）。一個 installation 只服務一個 workspace：
+再連到第二個會回 `conflict`。
+
+installation 涵蓋的 repo 之後以短效的 installation token 讀取規則、commit 與 issue；token 只存在記憶體，從不儲存、
+記錄或回傳。未涵蓋的 repo 退回 repo 自己的 token，再退回借用的登入；只有帳號是該 repo 所屬 workspace 的成員時
+（或在沒有成員的 default workspace）才會借用，而且在有多個 workspace 的伺服器上，已連結 installation 的
+workspace 不借用任何登入。
+
 ## 儲存
 
 伺服器將 card 保存在資料庫中，由你選擇使用哪一種：
