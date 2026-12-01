@@ -62,14 +62,31 @@ the card is read:
 | None yet                                        | `initial`               |
 | All `initial`                                   | `initial`               |
 | Any child past `initial`, not all of them done  | `queued`                |
-| All `merged` or `closed`, at least one `merged` | `merged`                |
+| All `merged` or `closed`, at least one `merged` | `verifying`             |
 | All `closed`                                    | `closed`                |
 
 A child that is itself a story counts with its own derived status, so an epic follows its stories, and the stories
 follow their tasks and bugs. A card whose status is derived shows `"derived": true` in the API.
 
-An epic or story cannot be picked, so it never has a holder and no agent moves its status: picking one is
-`forbidden`. You can still order it among its siblings, and a human can still close one that is no longer needed.
+### Goal verification
+
+An epic's or story's own acceptance criteria are its goal, and finishing its cards does not prove them. So once
+every child has ended with one merged it reads `verifying`, and an agent verifies the goal: it picks the epic or
+story (only a `verifying` one can be picked; any other pick is `forbidden`), checks each of its acceptance criteria
+against the merged work, the code and the docs, and writes no code.
+
+- **Every criterion met:** the agent passes it with the evidence for each criterion, and it is `merged`.
+- **A gap:** the agent blocks it. The block lists each unmet criterion and what is missing, and proposes the tasks to
+  close each gap (subject, summary, acceptance criteria, `depends_on`) as JSON that `card_file_tree` files as it is.
+  Nothing is filed for you: you decide. Filing a card beneath it reopens it, and when the new cards have ended it is
+  `verifying` again. You can also unblock it on the board, to `verifying` for another check or to `merged` to accept
+  it as it is, or close it.
+
+A story is verified before its epic: an epic is `verifying` only once every story beneath it is `merged` or
+`closed`. An epic or story that was `merged` before goal verification existed stays `merged`.
+
+An epic or story is never worked like a task: no agent moves its status except through the goal verification. You
+can still order it among its siblings, and a human can still close one that is no longer needed.
 A closed epic or story stays `closed` whatever its children do, and no card can be filed or moved under it, nor
 under a closed task or bug.
 

@@ -686,6 +686,13 @@ kind of its own: it is no board session, nor is a session's value a bearer crede
 
 Version 20 adds the agent tokens; `down-to 19` drops them, and ends the OAuth access tokens issued since.
 
+### Goal verification
+
+Version 22 adds the [goal verification](cards.md#goal-verification) of epics and stories. An epic or story whose
+cards had all ended with one merged read `merged` before; the upgrade stores it as `merged`, so it stays merged and
+is not verified again. `down-to 21` drops every stored verification outcome: each epic and story is derived from its
+cards again, as before.
+
 ## Probes
 
 Two endpoints tell a load balancer or orchestrator how the server is. Both answer `GET` and `HEAD`, and both are
@@ -836,13 +843,14 @@ The colors run `serve --mode ${CARDOUT_MODE:-standalone} --listen 0.0.0.0:8080 -
 or from `.env` (`.env.example` lists them), so `make up` stays in public mode unless `CARDOUT_MODE` is set. Set
 `CARDOUT_DEMO=true` for the smoke test above.
 
-`make export FILE=board.json` writes one `cardout-board` version 1 JSON file from the running color. The file has
+`make export FILE=board.json` writes one `cardout-board` version 2 JSON file from the running color. The file has
 repositories, cards (activity, rank and stored status) and rules. It has no tokens, sessions or other secrets, and
-it is created mode `0600`. `make import FILE=board.json` stops the colors, runs `cardout import` once, and starts
-the color that was serving. Import refuses when a repository hash, or a URL owned by a different hash, is already
-there, and names the conflict. `make import FILE=board.json ON_CONFLICT=replace` deletes each repository whose hash
-is already present and imports it; a URL owned by a hash that is not being replaced is still refused. Replace drops
-stored tokens for those repositories, because the file has none. The same CLI on a host is `cardout export --file`
+it is created mode `0600`. `make import FILE=board.json` stops the colors, runs `cardout import` once, and starts the
+color that was serving. A version 1 file, from before goal verification, still imports: an epic or story whose cards had
+all ended with one merged comes in `merged`. Import refuses when a repository hash, or a URL owned by a different hash,
+is already there, and names the conflict. `make import FILE=board.json ON_CONFLICT=replace` deletes each repository
+whose hash is already present and imports it; a URL owned by a hash that is not being replaced is still refused. Replace
+drops stored tokens for those repositories, because the file has none. The same CLI on a host is `cardout export --file`
 and `cardout import --file` (`--file -` is stdout or stdin). See [Build from source](build.md).
 
 To run [service mode](#service-mode), set `CARDOUT_MODE=service` and GitHub sign-in, the token, or both, in `.env`;

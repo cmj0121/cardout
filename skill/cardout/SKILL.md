@@ -123,8 +123,8 @@ Map the user's goal to a list, in board order:
 | Goal                                    | Cards                                                                  |
 | --------------------------------------- | ---------------------------------------------------------------------- |
 | A task or bug (`CO-<ID>`, e.g. `CO-86`) | That card. Resolve `CO-<ID>` with the current repository's hash.       |
-| A story                                 | Every task and bug beneath it (`mcp__cardout__card_tree`).             |
-| An epic ("the epic CO-…-12")            | Every card beneath its stories, depth first (`card_tree`).             |
+| A story                                 | Every task and bug beneath it (`mcp__cardout__card_tree`), then it.    |
+| An epic ("the epic CO-…-12")            | Every card beneath its stories, depth first (`card_tree`), then it.    |
 | A type ("fix all bugs")                 | `mcp__cardout__card_list` with `type`.                                 |
 | A topic ("everything about cache")      | `card_list` with `q`: case-insensitive text in the subject or summary. |
 | Nothing given                           | The backlog: `card_list`, task/bug.                                    |
@@ -170,12 +170,23 @@ cards (key, type, subject, and any such activity text in one line) and the count
 Cards the user removes are not worked. After the confirmation, `mcp__cardout__card_queue` the confirmed `initial` cards,
 then run every card to its end without asking again, and report one outcome line per card at the end.
 
-`auto` runs without confirmation. It takes candidates only from `card_wait`, passing `queued_by`
-`rules.autoQueuedBy` (`human` or `any`, default `human`). With `human`, behavior is unchanged: only cards whose
-latest `queue` event is a person's are returned, and a card an agent queued runs only on a manual goal, after its
-one confirmation. With `any`, `auto` also takes cards an agent queued, so those cards are no longer confirmed by a
-person; a manual goal still asks for its one confirmation. `auto` prints the rules in force (`autoMerge`, default false;
+`auto` runs without confirmation. It takes candidates only from `card_wait`, passing `queued_by` `rules.autoQueuedBy`
+(`human` or `any`, default `human`) and `goals` `true`. With `human`, behavior is unchanged: only cards whose latest
+`queue` event is a person's are returned, and a card an agent queued runs only on a manual goal, after its one
+confirmation. With `any`, `auto` also takes cards an agent queued, so those cards are no longer confirmed by a person; a
+manual goal still asks for its one confirmation. `auto` prints the rules in force (`autoMerge`, default false;
 `parallel`; `autoQueuedBy`, default `human`) when it starts.
+
+**Goal verification.** An epic or story whose cards have all ended (`merged` or `closed`, one merged) is
+`verifying`: its own acceptance criteria wait for a goal verification. A matched or returned epic or story that is
+`verifying` and unpicked gets task `verify-goal` (`references/working-a-card.md`, Verify goal): a sub-agent that only
+verifies, never writes code, passes it (`merged`) or blocks it with the gaps and proposed tasks, and files nothing.
+A story or epic named as the goal is matched too: once its cards have ended and a re-read shows it `verifying`, it
+gets its `verify-goal`. Each `verify-goal` is a group of its own, counts against `rules.parallel` and stops no other
+group; its worktree is a detached checkout of `origin/<default>`
+(`git worktree add --detach --end-of-options "<path>" "origin/<default>"`), never a card branch. A story
+verifies before its epic: the server keeps an epic out of `verifying` until every story beneath it is `merged` or
+`closed`.
 
 ### 2. Run list
 
@@ -200,10 +211,10 @@ Run up to `rules.parallel` sub-agents at once (default 3). The user may ask for 
   cards run in parallel, up to `rules.parallel` at once, each from a fresh `origin/<default>`. Different groups run
   in parallel.
 - **Refill.** Refill whenever a slot frees, on every sub-agent message (a `<key> landing: <PR>` message or an
-  outcome line), and whenever `card_wait` returns cards. `auto` first calls `card_wait` with `timeout_seconds` 1
-  and `queued_by` `rules.autoQueuedBy`, and appends what it returns. Then re-read the board order (`card_list` /
-  `card_tree`). First, when a base card this run saw `passed` is now `merged`, start the restack of each card
-  stacked on it (step 6). Then start each `pending` card in rank order whose group has nothing running, whose
+  outcome line), and whenever `card_wait` returns cards. `auto` first calls `card_wait` with `timeout_seconds` 1,
+  `queued_by` `rules.autoQueuedBy` and `goals` `true`, and appends what it returns. Then re-read the board order
+  (`card_list` / `card_tree`). First, when a base card this run saw `passed` is now `merged`, start the restack of
+  each card stacked on it (step 6). Then start each `pending` card in rank order whose group has nothing running, whose
   previous sibling has passed, and whose `waitingOn` is empty: the server's
   `waitingOn` decides the order, never the rank alone. One refill starts every card that can start, until every
   slot is full or no card can start, never just one card per refill. The run goes on until every card in the list
@@ -215,7 +226,7 @@ Run up to `rules.parallel` sub-agents at once (default 3). The user may ask for 
   handled between the calls. Only while every slot is full does `auto` wait for sub-agent messages alone.
 - **Idle** (`auto`). When nothing can start and no sub-agent runs, call `mcp__cardout__card_wait` once (`repo`,
   `agent`: your run name, `exclude`: every key the run list has or that cannot start, `timeout_seconds?` up to
-  120, `queued_by` `rules.autoQueuedBy`). It returns the ready cards at once when there are any, else as
+  120, `queued_by` `rules.autoQueuedBy`, `goals` `true`). It returns the ready cards at once when there are any, else as
   soon as one appears: append them and refill. A `busy` error: wait a minute, then call again. An empty list
   (a timeout or a server shutting down) means the queue is empty: the coordinator
   ends the run with its end-of-run report (step 7, `no queued cards` when it ran none) and
@@ -285,7 +296,7 @@ Start the sub-agent with the brief in [working a card](references/working-a-card
 | Agent      | Its own `claude-<id>-<n>`.                                          |
 | Worktree   | The path you made; it works only there.                             |
 | Base       | `origin/<default>`, or `stacked on <key> at <sha>`: branch and tip. |
-| Task       | `work`, `restack` (step 6), or `land` (step 3) with what was found. |
+| Task       | `work`, `restack` (step 6), `land` (step 3), or `verify-goal`.      |
 | Language   | `rules.language` when it is set: the card text language.            |
 | Skills     | `rules.skills` when not empty: the skills to invoke, in order.      |
 | Model      | The card's `model` when set, and the model the sub-agent runs on.   |

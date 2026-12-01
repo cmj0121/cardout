@@ -55,7 +55,8 @@
   `#/board?q=CO-86` 開啟看板時會預先填入。
 - 開啟 card 會以 modal 疊在看板上，依重要程度顯示：類型、key 與狀態、subject、有設定時的上層、疊在其上的 card、依賴、holder、
   agent、model、分支、pull request 與 GitHub issue，接著是 summary，
-  其後是 acceptance criteria、巢狀 card 與活動紀錄。Epic 與 story 的狀態會標示為取自其巢狀 card。
+  其後是 acceptance criteria、巢狀 card 與活動紀錄。Epic 與 story 的狀態會標示為取自其巢狀 card；它自己的目標等待驗收時
+  顯示 `verifying`，agent 驗收時顯示持有者，驗收發現缺口時顯示 `blocked`。
 - modal 底部有 **Comment** 按鈕，其他操作則以圖示呈現，hover 或 focus 時顯示說明：編輯、新增子 card、
   queue 或 unqueue、unblock 與關閉。只顯示適用的操作；360px 寬時前面的圖示會收進 More actions。
   Comment、Unblock 與 Close 會開啟小視窗輸入文字：按 Esc 或 Cancel 關閉不送出，送出後 focus 回到開啟它的按鈕。
@@ -71,7 +72,8 @@
   再關閉該儲存庫所有 merged card；merge 紀錄仍保留在每張 card 的活動紀錄中。單張 merged card 則和其他 card 一樣
   從 `⋯` 選單關閉（見[生命週期](lifecycle.zh-TW.md#關閉-merged-card)）。
 - `blocked` 與 `closed` 是附計數的獨立檢視。blocked 檢視是給人類的工作佇列：每張 card 顯示被 block 的原因，
-  並可透過 **Unblock…** 將它移回流程。
+  並可透過 **Unblock…** 將它移回流程。Blocked 的 epic 或 story 會顯示目標驗收找到的缺口與建議的 task；
+  **Unblock…** 可將它移到 `verifying` 重新驗收，或移到 `merged` 直接接受。
 - 窄螢幕上看板一次顯示一欄，並以狀態選擇器切換。
 - GitHub 拒絕 repo 的 token 時（`repository unreadable: auth`），看板與 **Repo setup** 會在 navbar 下方說明：
   借用 GitHub 登入 token 的 repo 會提供 **Sign in to GitHub again**，它會更新 token、回到原本的頁面，並讓伺服器立刻重新讀取
