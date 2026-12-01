@@ -16,7 +16,7 @@ import {
 import { openCreate } from "./create.js";
 import { mergeCheckBadge } from "./merge-check.js";
 import { needsAttention } from "./repo-form.js";
-import { OVERVIEW, many } from "./overview.js";
+import { OVERVIEW, home, many } from "./overview.js";
 import { t } from "../i18n.js";
 
 // The views the navbar links to, in its order: [view, icon, label key].
@@ -212,7 +212,7 @@ export function createNavbar({
       ? parseBoardQuery(route.query, repos)
       : { repo: null, type: [] };
     const view = currentView(route);
-    brand.setAttribute("href", viewHash("board", filter));
+    brand.setAttribute("href", home(repos, viewHash("board", filter)));
     for (const link of links) {
       const mine = link.dataset.view;
       link.setAttribute("href", viewHash(mine, filter));
