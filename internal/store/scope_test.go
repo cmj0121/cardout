@@ -122,14 +122,22 @@ func TestRowSecurityPolicies(t *testing.T) {
 		t.Skip("postgres only")
 	}
 	s := shared(t)
-	acme, _, other := twoWorkspaces(t, s)
+	acme, def, other := twoWorkspaces(t, s)
 	ctx := context.Background()
+	for ws, repo := range map[int64]string{DefaultWorkspace: def, acme: other} {
+		if _, err := s.AddMember(ctx, ws, RoleOwner, Member{UserID: alice, Login: "alice", Role: RoleMember}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.SetGrant(ctx, ws, Grant{SubjectKind: GrantMember, Subject: strconv.FormatInt(alice, 10), Repo: repo, Access: AccessRead}); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	var forced int
 	if err := s.db.QueryRow(`SELECT count(*) FROM pg_class WHERE relrowsecurity AND relforcerowsecurity
 		AND relnamespace = current_schema()::regnamespace
-		AND relname IN ('repos', 'cards', 'activity', 'repo_rules', 'repo_rules_log', 'run_reports')`).Scan(&forced); err != nil || forced != 6 {
-		t.Fatalf("tables with forced row security = %d, %v; want 6", forced, err)
+		AND relname IN ('repos', 'cards', 'activity', 'repo_rules', 'repo_rules_log', 'run_reports', 'repo_grants')`).Scan(&forced); err != nil || forced != 7 {
+		t.Fatalf("tables with forced row security = %d, %v; want 7", forced, err)
 	}
 
 	on, err := s.RowSecurity(ctx)
@@ -195,6 +203,7 @@ func TestRowSecurityPolicies(t *testing.T) {
 		{"repo_rules", "repo = '" + other + "'"},
 		{"repo_rules_log", "repo = '" + other + "'"},
 		{"run_reports", "repo = '" + other + "'"},
+		{"repo_grants", "repo = '" + other + "'"},
 	} {
 		all := count("", "SELECT count(*) FROM "+tc.table)
 		own := count("", "SELECT count(*) FROM "+tc.table+" WHERE "+tc.own)
