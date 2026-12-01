@@ -1705,7 +1705,8 @@ func (s *SQL) UnqueueCard(ctx context.Context, key, text string, by Actor) ([]Ca
 }
 
 // queue moves unpicked from-cards to status to: a task or bug itself, an epic or story every
-// task or bug beneath it, in rank order, logging one kind event per moved card.
+// task or bug beneath it, in rank order, logging one kind event per moved card. Queuing an epic
+// or story first orders those cards by their depends_on (see orderByDeps).
 func (s *SQL) queue(ctx context.Context, key, text string, by Actor, from, to, kind, fallback string) ([]Card, error) {
 	if by.Kind == "agent" {
 		var err error
@@ -1745,6 +1746,11 @@ func (s *SQL) queue(ctx context.Context, key, text string, by Actor, from, to, k
 			if len(targets) == 0 {
 				return fail(Invalid, "nothing to %s", kind)
 			}
+			if kind == "queue" {
+				if targets, err = s.orderByDeps(ctx, tx, targets, c.Key, by); err != nil {
+					return err
+				}
+			}
 		}
 		for _, t := range targets {
 			moved, err := s.setStatus(ctx, tx, t, to, kind, body, by, dropPick)
@@ -1759,6 +1765,75 @@ func (s *SQL) queue(ctx context.Context, key, text string, by Actor, from, to, k
 		return nil, err
 	}
 	return out, nil
+}
+
+// orderByDeps puts cards, given in rank order, in a stable topological order of their depends_on
+// within the set: each card goes after the cards of the set it depends on, and among the cards
+// ready at each step the earliest in rank goes first. Dependencies outside the set are ignored.
+// The cards take over the set's own rank slots, so no other card moves, and each card whose rank
+// changes logs a reorder event. A cycle within the set is Invalid and names its keys.
+func (s *SQL) orderByDeps(ctx context.Context, tx *sql.Tx, cards []Card, queued string, by Actor) ([]Card, error) {
+	in := make(map[string]bool, len(cards))
+	for _, c := range cards {
+		in[c.Key] = true
+	}
+	done := make(map[string]bool, len(cards))
+	ready := func(c Card) bool {
+		for _, d := range c.DependsOn {
+			if in[d] && !done[d] {
+				return false
+			}
+		}
+		return true
+	}
+	order := make([]Card, 0, len(cards))
+	for len(order) < len(cards) {
+		i := slices.IndexFunc(cards, func(c Card) bool { return !done[c.Key] && ready(c) })
+		if i < 0 {
+			return nil, fail(Invalid, "dependency cycle: %s", strings.Join(depCycle(cards, in, done), " -> "))
+		}
+		done[cards[i].Key] = true
+		order = append(order, cards[i])
+	}
+	text := "Ordered by depends_on when queuing " + queued
+	for i := range order {
+		rank := cards[i].Rank
+		if order[i].Rank == rank {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET rank = ? WHERE key = ?"), rank, order[i].Key); err != nil {
+			return nil, err
+		}
+		if err := s.touch(ctx, tx, order[i].Key, by, "reorder", text, "", ""); err != nil {
+			return nil, err
+		}
+		order[i].Rank = rank
+	}
+	return order, nil
+}
+
+// depCycle follows the depends_on of the cards not yet done, each of which waits on another such
+// card in the set, until a key repeats, and returns that cycle with its first key repeated last.
+func depCycle(cards []Card, in, done map[string]bool) []string {
+	byKey := make(map[string]Card, len(cards))
+	for _, c := range cards {
+		byKey[c.Key] = c
+	}
+	i := slices.IndexFunc(cards, func(c Card) bool { return !done[c.Key] })
+	path := []string{cards[i].Key}
+	for {
+		next := ""
+		for _, d := range byKey[path[len(path)-1]].DependsOn {
+			if in[d] && !done[d] {
+				next = d
+				break
+			}
+		}
+		if at := slices.Index(path, next); at >= 0 {
+			return append(path[at:], next)
+		}
+		path = append(path, next)
+	}
 }
 
 // descendants returns every card beneath c at any depth, in rank order.

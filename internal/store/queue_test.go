@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -116,6 +117,146 @@ func TestQueueEpicAndStory(t *testing.T) {
 	if err != nil || !slices.Equal(keys(moved), []string{ka(8), ka(7)}) {
 		t.Fatalf("unqueue epic = %v, %v", keys(moved), err)
 	}
+}
+
+// ranks returns every card's rank by key.
+func ranks(t *testing.T, s *SQL) map[string]int {
+	t.Helper()
+	cards, err := s.loadCards(context.Background(), s.db, "1 = 1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]int{}
+	for _, c := range cards {
+		out[c.Key] = c.Rank
+	}
+	return out
+}
+
+// reorders returns the reorder events in c's activity.
+func reorders(c Card) []Event {
+	var out []Event
+	for _, e := range c.Activity {
+		if e.Kind == "reorder" {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// wantSameRanks fails when any of keys has a rank other than in before.
+func wantSameRanks(t *testing.T, s *SQL, before map[string]int, keys ...string) {
+	t.Helper()
+	after := ranks(t, s)
+	for _, k := range keys {
+		if after[k] != before[k] {
+			t.Fatalf("%s rank %d -> %d", k, before[k], after[k])
+		}
+	}
+}
+
+func TestQueueStoryOrdersByDepends(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	depend(t, s, ka(3), human, ka(5))
+	before := ranks(t, s)
+
+	moved, err := s.QueueCard(ctx, ka(2), "", human)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(keys(moved), []string{ka(4), ka(5), ka(3)}) {
+		t.Fatalf("queued = %v", keys(moved))
+	}
+	after := ranks(t, s)
+	if after[ka(5)] >= after[ka(3)] {
+		t.Fatalf("dependency %s rank %d not before %s rank %d", ka(5), after[ka(5)], ka(3), after[ka(3)])
+	}
+	slots := []int{before[ka(3)], before[ka(4)], before[ka(5)]}
+	for i, c := range moved {
+		if c.Rank != slots[i] || after[c.Key] != slots[i] || c.Status != "queued" {
+			t.Fatalf("%s rank %d (stored %d) status %s, want rank %d queued", c.Key, c.Rank, after[c.Key], c.Status, slots[i])
+		}
+		r := reorders(c)
+		if len(r) != 1 || r[0].Text != "Ordered by depends_on when queuing "+ka(2) || r[0].Actor != human {
+			t.Fatalf("%s reorder events = %+v", c.Key, r)
+		}
+		if e := last(c); e.Kind != "queue" {
+			t.Fatalf("%s last event = %+v", c.Key, e)
+		}
+	}
+	wantSameRanks(t, s, before, ka(1), ka(2), ka(6), ka(7), ka(8), kb(1))
+}
+
+func TestQueueEpicOrdersByDepends(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	depend(t, s, ka(3), human, ka(7)) // across stories
+	depend(t, s, ka(4), human, ka(5)) // ka(5) is not queued with the rest
+	setStatus(t, s, ka(5), "planning")
+	before := ranks(t, s)
+
+	moved, err := s.QueueCard(ctx, ka(1), "", human)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// ka(4) waits only outside the set and ka(8) on nothing: they keep their order.
+	if !slices.Equal(keys(moved), []string{ka(4), ka(7), ka(3), ka(8)}) {
+		t.Fatalf("queued = %v", keys(moved))
+	}
+	slots := []int{before[ka(3)], before[ka(4)], before[ka(7)], before[ka(8)]}
+	for i, c := range moved {
+		if c.Rank != slots[i] {
+			t.Fatalf("%s rank %d, want %d", c.Key, c.Rank, slots[i])
+		}
+		if n := len(reorders(c)); (c.Key == ka(8)) != (n == 0) {
+			t.Fatalf("%s has %d reorder events", c.Key, n)
+		}
+	}
+	wantSameRanks(t, s, before, ka(1), ka(2), ka(5), ka(6), kb(1))
+}
+
+func TestQueueDependsCycle(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	depend(t, s, ka(3), human, ka(4))
+	if _, err := s.db.Exec(s.q("UPDATE cards SET depends_on = ? WHERE key = ?"), `["`+ka(5)+`"]`, ka(4)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(s.q("UPDATE cards SET depends_on = ? WHERE key = ?"), `["`+ka(3)+`"]`, ka(5)); err != nil {
+		t.Fatal(err)
+	}
+	before := ranks(t, s)
+
+	_, err := s.QueueCard(ctx, ka(1), "", human)
+	wantCode(t, err, Invalid)
+	want := "dependency cycle: " + ka(3) + " -> " + ka(4) + " -> " + ka(5) + " -> " + ka(3)
+	if err == nil || err.Error() != want {
+		t.Fatalf("cycle err = %v, want %q", err, want)
+	}
+	for _, k := range []string{ka(3), ka(4), ka(5), ka(7), ka(8)} {
+		c, _ := s.GetCard(ctx, k)
+		if c.Status != "initial" || len(reorders(c)) != 0 {
+			t.Fatalf("%s after refused queue: status %s, reorders %+v", k, c.Status, reorders(c))
+		}
+	}
+	wantSameRanks(t, s, before, slices.Collect(maps.Keys(before))...)
+}
+
+func TestQueueTaskIgnoresDepends(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	depend(t, s, ka(3), human, ka(4))
+	before := ranks(t, s)
+
+	moved, err := s.QueueCard(ctx, ka(3), "", human)
+	if err != nil || !slices.Equal(keys(moved), []string{ka(3)}) {
+		t.Fatalf("queue task = %v, %v", keys(moved), err)
+	}
+	if len(reorders(moved[0])) != 0 {
+		t.Fatalf("task reorders = %+v", reorders(moved[0]))
+	}
+	wantSameRanks(t, s, before, slices.Collect(maps.Keys(before))...)
 }
 
 func TestQueuedCardMerges(t *testing.T) {

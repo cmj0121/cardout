@@ -284,7 +284,9 @@ sub-agent 使用的 model（見 [Card](cards.zh-TW.md#agent-與-model)）；留�
 對 epic 或 story 呼叫時，兩者都會依排序作用在它底下任何層級中所有未被認領的 task 與 bug：
 `card_queue` 排入每一張 `initial` 的，`card_unqueue` 移回每一張 `queued` 的。兩者都回傳 `{cards}`，即被移動的 card，
 並在每張 card 上記錄一筆 `queue` 或 `unqueue` 事件，以 `text` 作為 comment。處於其他狀態或已被持有的 task 或 bug
-回傳 `forbidden`；沒有可移動 card 的 epic 或 story 回傳 `invalid`。人類可以在看板上，或透過
+回傳 `forbidden`；沒有可移動 card 的 epic 或 story 回傳 `invalid`。對 epic 或 story 呼叫 `card_queue` 時，會先在
+這批 card 自己的看板位置內依 `depends_on` 排序，並依該順序回傳；這批 card 之間有循環依賴時回傳 `invalid`，不排入任何
+card。人類可以在看板上，或透過
 `POST /api/v1/cards/:key/queue` 與 `/unqueue` 做同樣的事（見[生命週期](lifecycle.zh-TW.md#將-card-排入佇列)）。
 
 ### 處理 card

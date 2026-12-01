@@ -49,6 +49,17 @@ Queue 將 task 或 bug 從 `initial` 移到 `queued`；unqueue 則將它移回�
 執行 unqueue，它底下所有未被認領的 `queued` task 與 bug 都會回到 `initial`。
 持有者將 card 移到 `planning` 之後，就無法再移出佇列：請改為關閉它。
 
+對 epic 或 story 執行 queue 時，還會依 `depends_on` 排序這次排入的 card，讓佇列順序與實際能做的順序一致：
+
+- 每張 card 排在它在同一批中所依賴的 card 之後，同一個 epic 底下跨 story 的依賴也一樣。彼此沒有依賴關係的 card
+  維持原本的看板順序；依賴到這批以外的 card（已 merged、在其他 story、或這次沒有排入）不影響順序。
+- 這批 card 只互換自己原本的看板位置：看板上其他 card 都不會移動。每張被移動的 card 會記錄一筆 `reorder` 事件
+  `Ordered by depends_on when queuing <key>`，看板也會立即顯示新順序。
+- 這批 card 之間有循環依賴時回傳 `invalid`，並指出循環中的 key（`dependency cycle: <a> -> <b> -> <a>`），
+  不會排入任何 card。
+
+單獨排入一張 task 或 bug 時不會改變任何順序。
+
 每一次移動都會以 `queue` 或 `unqueue` 事件寫入 card 的活動紀錄，並記下由誰排入佇列。由誰排入佇列很重要：
 [`auto` 執行](agents.zh-TW.md#auto-模式)只接手最後由人類排入佇列的 card，由 agent 排入佇列的 card
 只會在人類確認過的目標中執行。

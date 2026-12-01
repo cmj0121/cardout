@@ -840,6 +840,43 @@ func TestSkillWorksSeveralRepositories(t *testing.T) {
 	}
 }
 
+// TestSkillQueueOrdersByDepends checks that queueing an epic or story is documented to order its batch by
+// depends_on, in the batch's own positions, refusing a cycle.
+func TestSkillQueueOrdersByDepends(t *testing.T) {
+	for path, wants := range map[string][]string{
+		"references/lifecycle.md": {
+			"orders the cards it queues by their `depends_on`", "a `reorder` event", "a dependency cycle within the batch",
+			"queues nothing", "Queueing one task or bug never reorders",
+		},
+		"../docs/lifecycle.md": {
+			"orders the cards it queues by their `depends_on`", "`Ordered by depends_on when queuing <key>`",
+			"no other card on the board moves", "`dependency cycle: <a> -> <b> -> <a>`", "never reorders anything",
+		},
+		"../docs/lifecycle.zh-TW.md": {
+			"依 `depends_on` 排序這次排入的 card", "`Ordered by depends_on when queuing <key>`",
+			"看板上其他 card 都不會移動", "`dependency cycle: <a> -> <b> -> <a>`", "不會改變任何順序",
+		},
+		"../docs/mcp.md":       {"orders the cards it queues by their `depends_on`"},
+		"../docs/mcp.zh-TW.md": {"依 `depends_on` 排序"},
+	} {
+		var data []byte
+		var err error
+		if strings.HasPrefix(path, "../") {
+			data, err = os.ReadFile(path)
+		} else {
+			data, err = fs.ReadFile(Files(), path)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range wants {
+			if !strings.Contains(string(data), want) {
+				t.Errorf("%s never mentions %q", path, want)
+			}
+		}
+	}
+}
+
 // TestSkillVerifiesGoals checks the goal verification of epics and stories: the coordinator asks card_wait for
 // verifying goals and dispatches a verify-only task, whose brief blocks with each gap and proposes tasks a human
 // can file with card_file_tree as they are, filing nothing itself.

@@ -68,6 +68,10 @@ children working ──> verifying ──(card_pass)──> merged
 
 Every `holder` tool also takes the `pick_token` from your pick.
 
+Queueing an epic or story orders the cards it queues by their `depends_on` within that batch, in the batch's own
+board positions, logging a `reorder` event on each card that moves; a dependency cycle within the batch returns
+`invalid` naming its keys and queues nothing. Queueing one task or bug never reorders.
+
 | Tool                         | Who       | Effect                                                                 |
 | ---------------------------- | --------- | ---------------------------------------------------------------------- |
 | `mcp__cardout__card_queue`   | any agent | `initial` → `queued`; on an epic/story, every `initial` task/bug.      |
