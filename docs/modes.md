@@ -358,6 +358,30 @@ Without `CARDOUT_SECRET` the server still runs, but no token can be stored and G
 A secret shorter than 32 bytes stops the server at start. Keep the same secret across restarts: a token sealed with
 another secret cannot be read, and the board asks for it again.
 
+### Data keys
+
+Each workspace has a data key of its own, made when the workspace is created and stored wrapped with
+`CARDOUT_SECRET` (prefixed with its format version, `v1:`). A repository's token is sealed with its workspace's data
+key and bound to the workspace and the repository, so a token copied to another repository or workspace does not
+open. Account tokens belong to people, not workspaces, and stay sealed with `CARDOUT_SECRET`. The GitHub App
+installation linked to a workspace stores no secret. Deleting a workspace deletes its data key and its
+repositories' tokens with it.
+
+At each start, before it serves, the server brings the stored keys up to date and logs how many it changed, never
+a key or a token: a workspace without a data key gets one, and a token stored by a version before data keys is
+sealed again with its workspace's data key (the `default` workspace's after an upgrade). Without `CARDOUT_SECRET`
+this waits for a start with it; a token the secret cannot open stays as it is, logged as unreadable.
+
+To rotate `CARDOUT_SECRET`, start the server once with the new secret in `CARDOUT_SECRET` and the old one in
+`CARDOUT_SECRET_PREVIOUS`. It opens the data keys and account tokens with whichever secret sealed them and seals
+them again with the new one; repository tokens stay as they are, since only their data keys change. Then remove
+`CARDOUT_SECRET_PREVIOUS`, read and removed from the environment like `CARDOUT_SECRET`.
+
+```sh
+CARDOUT_SECRET=<new secret>
+CARDOUT_SECRET_PREVIOUS=<old secret>
+```
+
 ## GitHub sign-in
 
 GitHub sign-in gives the board a real identity: you sign in with your GitHub account, the board shows your avatar
@@ -1202,5 +1226,4 @@ goreleaser release --snapshot --clean
 | ---------------- | --------------------------------------------------------------------------------------------- |
 | **Webhooks**     | The linked GitHub App's webhooks reach the server, so it reacts to pushes and issues at once. |
 | **Grace period** | A workspace over its plan's limits gets a grace period, then turns read-only.                 |
-| **Data keys**    | Each workspace's secrets are encrypted with a key of its own.                                 |
 | **Audit log**    | Owners and admins read who changed members, grants, tokens and settings in a workspace.       |

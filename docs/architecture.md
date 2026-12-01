@@ -128,7 +128,7 @@ that never made another, so a single-owner server works as it always did. In
 | `internal/store`            | Workspaces, members, tokens, cards, repositories and rules, on SQLite or PostgreSQL. |
 | `internal/store/migrations` | The schema migrations, one folder per database; `serve` runs them on start.          |
 | `internal/gitsrc`           | Reads a repository's remote: the GitHub REST API, else the `git` binary.             |
-| `internal/secret`           | Encrypts stored access tokens with `CARDOUT_SECRET`.                                 |
+| `internal/secret`           | Encrypts stored tokens with per-workspace data keys that `CARDOUT_SECRET` wraps.     |
 | `internal/version`          | The build version, set at link time.                                                 |
 | `web`                       | The board: plain JavaScript and CSS in `web/static`, embedded in the binary.         |
 | `skill`                     | The CardOut skill for agents, embedded and served under `/skill/`.                   |

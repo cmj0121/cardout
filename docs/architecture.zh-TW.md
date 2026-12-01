@@ -121,7 +121,7 @@ Workspace 收納儲存庫與它們的 card。每台伺服器都有 `default`，�
 | `internal/store`            | Workspace、成員、token、card、儲存庫與規則，存放在 SQLite 或 PostgreSQL。 |
 | `internal/store/migrations` | 資料庫 schema 的 migration，每種資料庫一個資料夾；`serve` 啟動時執行。    |
 | `internal/gitsrc`           | 讀取儲存庫的 remote：GitHub REST API，其他 host 則用 `git` 執行檔。       |
-| `internal/secret`           | 以 `CARDOUT_SECRET` 加密儲存的 access token。                             |
+| `internal/secret`           | 以 workspace 的 data key 加密 token，key 由 `CARDOUT_SECRET` 封裝。       |
 | `internal/version`          | 建置版本，於 link 時設定。                                                |
 | `web`                       | 看板：`web/static` 中的純 JavaScript 與 CSS，嵌入執行檔。                 |
 | `skill`                     | 給 agent 的 CardOut skill，嵌入執行檔並在 `/skill/` 下提供。              |
