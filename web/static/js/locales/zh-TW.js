@@ -18,6 +18,21 @@ export default {
   "lang.title": "語言",
   "lang.text": "這個瀏覽器中看板使用的語言。卡片內容維持原本寫下的文字。",
 
+  // Plan
+  "plan.title": "方案",
+  "plan.text": "這個 workspace 可以容納的量。只有 CardOut 管理員能更換方案。",
+  "plan.name": "方案",
+  "plan.repos": "Repository",
+  "plan.members": "成員",
+  "plan.cards": "卡片",
+  "plan.of": "{used}／{max}",
+  "plan.unlimitedOf": "{used}（不限）",
+  "plan.state": "狀態",
+  "plan.state.ok": "正常",
+  "plan.state.grace": "超出方案：寬限期中",
+  "plan.state.graceUntil": "超出方案：寬限期至 {at}",
+  "plan.state.read_only": "唯讀：超出方案",
+
   // Loading
   "load.app": "正在載入 CardOut…",
   "load.loading": "載入中…",

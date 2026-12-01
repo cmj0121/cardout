@@ -52,7 +52,7 @@ func (e *seoEnv) move(t *testing.T, hash, slug string) {
 	}
 	defer db.Close()
 	for _, q := range []string{
-		"INSERT INTO workspaces (slug, name, created_at) VALUES ('" + slug + "', '" + slug + "', '2026-12-01T00:00:00.000Z')",
+		"INSERT INTO workspaces (slug, name, plan, created_at) VALUES ('" + slug + "', '" + slug + "', 'unlimited', '2026-12-01T00:00:00.000Z')",
 		"UPDATE repos SET workspace_id = (SELECT id FROM workspaces WHERE slug = '" + slug + "') WHERE hash = '" + hash + "'",
 	} {
 		if _, err := db.Exec(q); err != nil {

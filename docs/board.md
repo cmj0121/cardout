@@ -92,11 +92,11 @@ repository first.
   the navbar: a repo reading with a GitHub sign-in's token offers **Sign in to GitHub again**, which renews the
   token, returns to the page and has the server read the repo again at once; a repo with its own token links to
   **Repo setup** to replace it (see [Modes](modes.md#when-github-refuses-the-borrowed-token)).
-- **Repo setup** sorts its sections into tabs: **General** (name, key and card counts, and the UI language),
-  **Rules**, **Agents** (install, register, and, when signed in, your own agent tokens), **Members** and **Access**
-  (shown only to a signed-in owner or admin of the workspace), **Connection** (source and token), **Integrations**
-  (GitHub issues, shown only when they can be imported), **Data** (export and search engines) and **Danger zone**
-  (delete).
+- **Repo setup** sorts its sections into tabs: **General** (name, key and card counts, the workspace's plan and
+  usage, and the UI language), **Rules**, **Agents** (install, register, and, when signed in, your own agent
+  tokens), **Members** and **Access** (shown only to a signed-in owner or admin of the workspace), **Connection**
+  (source and token), **Integrations** (GitHub issues, shown only when they can be imported), **Data** (export and
+  search engines) and **Danger zone** (delete).
   The open tab is in the URL, `#/repo/settings/<tab>?repo=<hash>`, so a reload or a shared link opens it again;
   without one, a repo that is unreadable or has no URL opens on **Connection**, marked with a dot, and any other
   repo on **General**. The tabs follow the WAI-ARIA tabs pattern: the arrow keys, Home and End move between them,

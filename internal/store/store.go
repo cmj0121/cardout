@@ -519,6 +519,13 @@ type Store interface {
 	// host, and with NotFound when there is no such workspace; see WithGitHosts.
 	CheckGitHost(ctx context.Context, workspace, host string) error
 	WorkspaceID(ctx context.Context, slug string) (int64, error) // NotFound when missing; "" = default
+	// SetPlan defines plan p.Name or changes its limits: Invalid for a bad name or limit,
+	// Conflict for a built-in plan (PlanFree, PlanUnlimited).
+	SetPlan(ctx context.Context, p Plan) (Plan, error)
+	// AssignPlan puts workspace slug ("" = default) on plan; NotFound when either is missing.
+	AssignPlan(ctx context.Context, slug, plan string) (WorkspacePlan, error)
+	// WorkspacePlan is workspace's plan with its usage and state; NotFound when it is missing.
+	WorkspacePlan(ctx context.Context, workspace int64) (WorkspacePlan, error)
 	Ready(ctx context.Context) error
 	Close() error
 }

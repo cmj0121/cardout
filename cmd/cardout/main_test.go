@@ -19,6 +19,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/server"
 	"github.com/cmj0121/cardout/internal/store"
 )
 
@@ -476,7 +477,7 @@ func TestMigrateDownTo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, err := st.SchemaVersion(context.Background()); err != nil || v != 23 {
+	if v, err := st.SchemaVersion(context.Background()); err != nil || v != 24 {
 		t.Fatalf("SchemaVersion = %d, %v", v, err)
 	}
 	st.Close()
@@ -586,6 +587,22 @@ func TestWorkspacesPerUser(t *testing.T) {
 		got, err := workspacesPerUser()
 		if (err != nil) != tc.bad || got != tc.want {
 			t.Errorf("%q = %d, %v; want %d, bad %v", tc.env, got, err, tc.want, tc.bad)
+		}
+	}
+}
+
+func TestRateLimits(t *testing.T) {
+	t.Setenv(rateTokenEnv, "")
+	t.Setenv(rateWorkspaceEnv, " 0 ")
+	t.Setenv(rateIPEnv, "30")
+	got, err := rateLimits()
+	if err != nil || got != (server.RateLimits{Token: server.DefaultRateLimits.Token, Workspace: 0, IP: 30}) {
+		t.Fatalf("rateLimits = %+v, %v", got, err)
+	}
+	for _, v := range []string{"-1", "lots"} {
+		t.Setenv(rateTokenEnv, v)
+		if _, err := rateLimits(); err == nil || !strings.Contains(err.Error(), rateTokenEnv) {
+			t.Errorf("%q = %v, want an error naming %s", v, err, rateTokenEnv)
 		}
 	}
 }

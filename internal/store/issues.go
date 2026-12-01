@@ -79,6 +79,9 @@ func (s *SQL) ImportIssues(ctx context.Context, repo string, issues []NewIssue, 
 		if len(keys) == 0 {
 			return nil
 		}
+		if err := s.cardQuota(ctx, tx, repo, 0); err != nil {
+			return err
+		}
 		if err := s.renumber(ctx, tx, append(order, keys...)); err != nil {
 			return err
 		}

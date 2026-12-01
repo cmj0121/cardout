@@ -78,7 +78,7 @@
 - GitHub 拒絕 repo 的 token 時（`repository unreadable: auth`），看板與 **Repo setup** 會在 navbar 下方說明：
   借用 GitHub 登入 token 的 repo 會提供 **Sign in to GitHub again**，它會更新 token、回到原本的頁面，並讓伺服器立刻重新讀取
   repo；使用自己 token 的 repo 則連到 **Repo setup** 更換 token（見 [模式](modes.zh-TW.md#github-拒絕借用的-token-時)）。
-- **Repo setup** 依用途分成幾個 tab：**General**（名稱、key、card 數量與介面語言）、**Rules**、
+- **Repo setup** 依用途分成幾個 tab：**General**（名稱、key、card 數量、workspace 的方案與用量，以及介面語言）、**Rules**、
   **Agents**（安裝、註冊，登入時還有你自己的 agent token）、**Members** 與 **Access**（只對已登入的 workspace owner 或 admin 顯示）、
   **Connection**（來源與 token）、**Integrations**（GitHub issue，只在可以匯入時出現）、**Data**（匯出與搜尋引擎）與
   **Danger zone**（刪除）。目前的 tab 記在 URL 中（`#/repo/settings/<tab>?repo=<hash>`），

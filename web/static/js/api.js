@@ -176,6 +176,10 @@ export function createApi({
 
     listRepos: () => read("/repos"),
 
+    // → { workspace, plan: { name, maxRepos, maxMembers, maxCards }, usage: { repos,
+    // members, cards }, state, graceUntil } for the workspace shown; a null limit is none.
+    plan: () => read("/plan"),
+
     // The shown workspace's members, [{ userId, login, role }], owners first; owners and
     // admins only. Member and grant writes publish no card or repos change, so none
     // expects an echo.

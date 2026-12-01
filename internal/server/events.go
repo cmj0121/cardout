@@ -703,6 +703,18 @@ func (n *notifying) WorkspaceID(ctx context.Context, slug string) (int64, error)
 	return n.st.WorkspaceID(ctx, slug)
 }
 
+func (n *notifying) SetPlan(ctx context.Context, p store.Plan) (store.Plan, error) {
+	return n.st.SetPlan(ctx, p)
+}
+
+func (n *notifying) AssignPlan(ctx context.Context, slug, plan string) (store.WorkspacePlan, error) {
+	return n.st.AssignPlan(ctx, slug, plan)
+}
+
+func (n *notifying) WorkspacePlan(ctx context.Context, workspace int64) (store.WorkspacePlan, error) {
+	return n.st.WorkspacePlan(ctx, workspace)
+}
+
 func (n *notifying) RepoToken(ctx context.Context, hash string) (string, error) {
 	return n.st.RepoToken(ctx, hash)
 }

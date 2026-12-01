@@ -109,7 +109,7 @@ func TestMigrationWorkspaces(t *testing.T) {
 // addWorkspace adds a workspace by hand, as the workspace API does not exist yet.
 func addWorkspace(t *testing.T, s *SQL, slug string) int64 {
 	t.Helper()
-	if _, err := s.db.Exec(s.q("INSERT INTO workspaces (slug, name, created_at) VALUES (?, ?, 't')"), slug, slug); err != nil {
+	if _, err := s.db.Exec(s.q("INSERT INTO workspaces (slug, name, plan, created_at) VALUES (?, ?, 'unlimited', 't')"), slug, slug); err != nil {
 		t.Fatal(err)
 	}
 	var id int64

@@ -597,6 +597,9 @@ func (s *SQL) CreateRepo(ctx context.Context, in NewRepo) (Repo, error) {
 		if err := s.claimURL(ctx, tx, workspace, u.Canonical); err != nil {
 			return err
 		}
+		if err := s.repoQuota(ctx, tx, workspace); err != nil {
+			return err
+		}
 		if in.TokenLogin != nil {
 			// sessionsLock keeps the account from being forgotten before the link is written
 			if err := s.d.lock(ctx, tx, sessionsLock); err != nil {
@@ -1132,6 +1135,9 @@ func (s *SQL) insertCard(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) 
 		return "", err
 	}
 	if err := validateFields(in.Type, in.Subject, in.Summary, in.AC); err != nil {
+		return "", err
+	}
+	if err := s.cardQuota(ctx, tx, in.Repo, 1); err != nil {
 		return "", err
 	}
 	if _, _, err := checkAssign(in.Agent, in.Model); err != nil {
@@ -2317,6 +2323,15 @@ func wasPublic(rules sql.NullString) bool {
 }
 
 // checkTree rejects a tree of more than MaxTreeNodes cards or MaxTreeDepth levels.
+// treeSize is how many cards root holds, itself included.
+func treeSize(root NewTree) int {
+	n := 1
+	for _, c := range root.Children {
+		n += treeSize(c)
+	}
+	return n
+}
+
 func checkTree(root NewTree) error {
 	n := 0
 	var walk func(t NewTree, depth int) error
@@ -2363,6 +2378,9 @@ func (s *SQL) CreateTree(ctx context.Context, repo string, parent *string, root 
 			return err
 		}
 		if err := validateTree(root); err != nil {
+			return err
+		}
+		if err := s.cardQuota(ctx, tx, repo, treeSize(root)); err != nil {
 			return err
 		}
 		if err := s.checkNewParent(ctx, tx, repo, parent); err != nil {

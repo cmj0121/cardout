@@ -157,6 +157,8 @@ const REPO_FIELDS = ["url", "name", "token"];
 // runs: repo hash → its run reports, newest first, as GET /repos/:hash/runs lists them.
 // members, grants: the shown workspace's, as GET /members and GET /grants list them;
 // githubUsers: login → GitHub user id, the accounts an invite can find.
+// plan: the shown workspace's plan, { name, maxRepos, maxMembers, maxCards }, with state and
+// graceUntil; its usage is counted from the data.
 export function createFakeApi({
   repos = [],
   cards = [],
@@ -173,6 +175,14 @@ export function createFakeApi({
   members = [],
   grants = [],
   githubUsers = {},
+  plan = {
+    name: "unlimited",
+    maxRepos: null,
+    maxMembers: null,
+    maxCards: null,
+    state: "ok",
+    graceUntil: null,
+  },
   workspaces = [
     {
       slug: "default",
@@ -369,6 +379,23 @@ export function createFakeApi({
     },
 
     listRepos: () => clone(scope(data.repos)),
+
+    plan() {
+      const { state, graceUntil, ...limits } = plan;
+      const repos = scope(data.repos);
+      const hashes = new Set(repos.map((r) => r.hash));
+      return {
+        workspace: workspace ?? "default",
+        plan: clone(limits),
+        usage: {
+          repos: repos.length,
+          members: data.members.length,
+          cards: data.cards.filter((c) => hashes.has(c.repo)).length,
+        },
+        state,
+        graceUntil,
+      };
+    },
 
     listWorkspaces: () => clone(data.workspaces),
 

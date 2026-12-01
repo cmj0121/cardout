@@ -235,6 +235,13 @@ func (f fakeStore) CheckGitHost(context.Context, string, string) error          
 func (f fakeStore) WorkspaceID(context.Context, string) (int64, error) {
 	return store.DefaultWorkspace, f.err
 }
+func (f fakeStore) SetPlan(_ context.Context, p store.Plan) (store.Plan, error) { return p, f.err }
+func (f fakeStore) AssignPlan(context.Context, string, string) (store.WorkspacePlan, error) {
+	return store.WorkspacePlan{}, f.err
+}
+func (f fakeStore) WorkspacePlan(context.Context, int64) (store.WorkspacePlan, error) {
+	return store.WorkspacePlan{}, f.err
+}
 func (f fakeStore) ListGrants(context.Context, int64) ([]store.Grant, error) { return nil, f.err }
 func (f fakeStore) SetGrant(context.Context, int64, store.Grant) (store.Grant, error) {
 	return store.Grant{}, f.err
@@ -410,6 +417,9 @@ var readOnly = map[string]bool{
 	"EnsureOwner":      true, // the owner's own row: it changes no one's access
 	"CreateAgentToken": true, // a new token changes no one's open stream
 	"SignOut":          true, // called with forgetToken false; it publishes only when it forgets the token
+	"WorkspacePlan":    true,
+	"SetPlan":          true, // a plan's limits change no card, repository or access
+	"AssignPlan":       true, // as SetPlan: the board reads the plan when it draws
 }
 
 // callStore calls method name of st with a background context, repoA for
