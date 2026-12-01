@@ -22,7 +22,8 @@ wants its own cards registers its own URL.
 ## Refresh at every run
 
 Only then call `mcp__cardout__repo_sync` (`agent`, `repo`) with the hash from finding the repository. The server
-reads `.cardout.yaml` from the default branch. It returns `{repo, rules, source, rulesFile}`: `source` is `remote`
+reads `.cardout.yaml` from the default branch. It returns `{repo, rules, source, rulesFile}`, plus `sources` when
+it was sent `defaults_yaml` ([home defaults](#home-defaults)): `source` is `remote`
 when the rules in force come from the default branch (or are the defaults) and `agent` when they come from text an
 agent sent; `rulesFile` is `present` or `missing` (whether the default branch has `.cardout.yaml`), or `unknown`
 when the server cannot read the repository.
@@ -50,6 +51,28 @@ A repository may keep `.cardout.yaml` off the remote, for example listed in `.gi
   rules.
 
 With `rulesFile: present` the default branch's copy always wins, and the server ignores `rules_yaml`.
+
+## Home defaults
+
+Settings shared by every repository an agent machine works, such as `agents.parallel`, `agents.skills`,
+`agents.language` or `verify`, can live once in a global defaults file in the home directory of the machine the
+agent runs on (never the CardOut server's): `~/.cardout.yaml`, else `~/.cardout.yml`. When both exist, use
+`~/.cardout.yaml` and tell the user the `.yml` one is ignored.
+
+- **Send it on every sync:** pass the file's text, unchanged, as `defaults_yaml` on every `repo_sync` call (also
+  the one that sends `rules_yaml`). A sync without `defaults_yaml` clears the defaults an earlier sync sent, so
+  with no home file the rules are exactly the repository's.
+- **Merge:** the built-in defaults, then the home file, then the repository's `.cardout.yaml` (or the
+  `rules_yaml` sent), each over the one before, key by key: maps such as `agents` merge level by level, and a
+  list such as `verify` or `agents.skills` replaces the whole list, never appends to it.
+- **Opt out:** a repository's `.cardout.yaml` with the top-level `inherit: false` takes no home defaults: only
+  the built-in defaults and the repository file apply.
+- **Format:** the home file is a `.cardout.yaml` v1 without `repo` and `inherit`.
+- **Sources:** with `defaults_yaml` sent, the answer carries `sources`, the source of each key in force:
+  `built-in`, `home` or `repo`. The board's Rules show them too, so every agent and person sees which keys the
+  home defaults set.
+- **Errors:** an `invalid` error starting `defaults_yaml` is the home file; it names the key. Tell the user the
+  file you read and the key, and do not work cards until it is fixed. The server changes nothing on that error.
 
 ## Rules in force
 
@@ -86,6 +109,7 @@ Every key is optional except `version`. Unknown keys are rejected.
 
 ```yaml
 version: 1 # must be 1
+inherit: true # default true; false: the home defaults never apply (only in a repository's file)
 repo:
   name: cardout # optional; 1..200 characters
 git:

@@ -34,11 +34,18 @@ reads `.cardout.yaml` from the default branch itself, and runs the merge check t
    `mcp__cardout__repo_register` (`agent`, `url`), and on a `conflict` use the hash the error names. The hash
    lives on the board, never in the repository. Never make up a hash. See
    [rules](references/rules.md#find-the-repository).
-3. **Rules.** `mcp__cardout__repo_sync` (`agent`, `repo`) makes the server re-read `.cardout.yaml`. Send
+3. **Rules.** First read the global defaults in this machine's home directory: `~/.cardout.yaml`, else
+   `~/.cardout.yml`. When both exist, use `~/.cardout.yaml` and tell the user the `.yml` one is ignored; when
+   neither exists, send no defaults. `mcp__cardout__repo_sync` (`agent`, `repo`, and the home file's text,
+   unchanged, as `defaults_yaml`) makes the server re-read `.cardout.yaml` and lay it over those defaults key by
+   key. Send `defaults_yaml` on every `repo_sync` call of the run. Send
    `rules_yaml` only when the server cannot read the repository, or when it answers `rulesFile: missing` and the
    repository root has a local `.cardout.yaml` (one kept off the remote, for example in `.gitignore`): then call
    `repo_sync` again with that file's text. The returned rules (trailer, verify commands, retries, handle time,
-   merge check, language, skills) are the ones in force. See [rules](references/rules.md#rules-kept-local).
+   merge check, language, skills) are the ones in force; with `defaults_yaml` sent, `sources` names where each
+   key comes from (`built-in`, `home` or `repo`). An `invalid` error naming `defaults_yaml` is the home file: tell
+   the user which file and key, and fix it before working cards. See
+   [rules](references/rules.md#home-defaults).
 4. Then do what the user asked: file cards, or work cards.
 
 **Card language.** When `rules.language` is set (a language tag such as `zh-TW`), every agent of the run, you and
