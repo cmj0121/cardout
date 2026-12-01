@@ -19,6 +19,7 @@ import { sentence } from "./create.js";
 import {
   authNotice,
   linkSignIn,
+  needsAttention,
   readBadge,
   sourceForm,
   tokenForm,
@@ -411,7 +412,7 @@ export function sourceSection(repo, { api, toast, forms, signIn = false }) {
         t("setup.source.readError"),
       ),
     authNotice(repo, {
-      next: settingsHash(repo.hash),
+      next: settingsHash(repo.hash, "source"),
       signIn,
       onLink: () => linkSignIn({ api, toast, repo }),
     }),
@@ -461,7 +462,7 @@ export function issuesSection(
         name: "signin",
         label: t("issues.signIn"),
         className: "icon-button-primary",
-        href: signInURL(settingsHash(repo.hash)),
+        href: signInURL(settingsHash(repo.hash, "issues")),
       });
   return section(
     "setup-issues",
@@ -732,6 +733,118 @@ export function languageSection() {
   );
 }
 
+// The Repo setup tabs, in the order they show.
+export const SETUP_TABS = [
+  "general",
+  "rules",
+  "agents",
+  "source",
+  "issues",
+  "data",
+  "danger",
+];
+
+// The tab to open: the one the URL names when it is shown, else Connection
+// when the repo needs attention there, else General.
+export function initialTab(asked, shown, repo) {
+  if (shown.includes(asked)) return asked;
+  return needsAttention(repo) && shown.includes("source")
+    ? "source"
+    : "general";
+}
+
+const KEYS = { ArrowLeft: -1, ArrowRight: 1 };
+
+// The WAI-ARIA tabs pattern: a tablist whose arrow keys, Home and End move
+// the selection and focus together, and one panel per tab.
+// tabs: [{ id, label, text, mark, wide, body }]; onSelect(id) runs on each change.
+export function tabbed(tabs, selected, onSelect = () => {}) {
+  const ids = tabs.map((tab) => tab.id);
+  const buttons = tabs.map((tab) =>
+    h(
+      "button",
+      {
+        type: "button",
+        role: "tab",
+        id: `setup-tab-${tab.id}`,
+        class: tab.mark ? "setup-tab setup-tab-marked" : "setup-tab",
+        "aria-controls": `setup-panel-${tab.id}`,
+        onClick: () => select(tab.id),
+      },
+      h("span", { class: "setup-tab-label" }, tab.label),
+      tab.mark && [
+        h("span", { class: "setup-tab-mark", "aria-hidden": "true" }),
+        h(
+          "span",
+          { class: "visually-hidden" },
+          `, ${t("setup.tab.attention")}`,
+        ),
+      ],
+    ),
+  );
+  const panels = tabs.map((tab) =>
+    h(
+      "div",
+      {
+        role: "tabpanel",
+        id: `setup-panel-${tab.id}`,
+        class: `setup-panel setup-panel-${tab.id}`,
+        "aria-labelledby": `setup-tab-${tab.id}`,
+        tabindex: "0",
+      },
+      h("p", { class: "setup-intro" }, tab.text),
+      h(
+        "div",
+        { class: tab.wide ? "setup-cols setup-cols-2" : "setup-cols" },
+        tab.body,
+      ),
+    ),
+  );
+  const tablist = h(
+    "div",
+    {
+      role: "tablist",
+      class: "setup-tabs",
+      "aria-label": t("setup.tabs"),
+      onKeydown: (e) => {
+        const at = buttons.indexOf(e.target);
+        if (at === -1) return;
+        let next;
+        if (e.key in KEYS)
+          next = (at + KEYS[e.key] + buttons.length) % buttons.length;
+        else if (e.key === "Home") next = 0;
+        else if (e.key === "End") next = buttons.length - 1;
+        else return;
+        e.preventDefault();
+        select(ids[next]);
+        buttons[next].focus();
+      },
+    },
+    buttons,
+  );
+  let current = null;
+  function select(id) {
+    if (!ids.includes(id) || id === current) return;
+    const first = current === null;
+    current = id;
+    buttons.forEach((button, i) => {
+      const on = ids[i] === id;
+      button.setAttribute("aria-selected", String(on));
+      button.setAttribute("tabindex", on ? "0" : "-1");
+      if (on) panels[i].removeAttribute("hidden");
+      else panels[i].setAttribute("hidden", "");
+    });
+    // A narrow tab row scrolls: keep the open tab in view.
+    buttons[ids.indexOf(id)].scrollIntoView?.({
+      block: "nearest",
+      inline: "nearest",
+    });
+    if (!first) onSelect(id);
+  }
+  select(selected);
+  return { tablist, panels, select, selected: () => current };
+}
+
 function section(id, title, ...body) {
   return h(
     "section",
@@ -799,13 +912,27 @@ function details(repo, rows, rename) {
   );
 }
 
+// The address bar shows the tab without a hashchange, so switching tabs
+// neither remounts the view nor drops what is typed in it.
+const replaceHash = (next) => history.replaceState(null, "", next);
+
 export function render(
   root,
-  { api, route, go, toast, session, origin = location.origin },
+  {
+    api,
+    route,
+    go,
+    toast,
+    session,
+    origin = location.origin,
+    setHash = replaceHash,
+  },
 ) {
   let turn = 0;
   let type = [];
   let focus = null;
+  // The tab on screen; the URL's until the first draw settles it.
+  let tab = route.params?.tab ?? null;
   // Built once: redraws re-attach it, so typed values and errors survive.
   const register = registerSection({ api, toast, go, session });
   // One pair per repo, rebuilt when its URL or token state changes, so a
@@ -903,86 +1030,112 @@ export function render(
       toast(t("setup.copyBlocked"));
     }
 
-    clear(root);
-    root.append(
+    const exportSection = section(
+      "setup-export",
+      t("export.title"),
+      h("p", { class: "setup-text" }, t("export.text", { name: repo.name })),
       h(
-        "main",
-        { class: "page setup-page" },
-        h("h1", { class: "page-title" }, t("nav.settings")),
-        languageSection(),
+        "div",
+        { class: "setup-types" },
+        chips(
+          t("export.types"),
+          TYPES,
+          type,
+          (v) => {
+            type = toggleFilter(type, v, TYPES);
+            redraw(`.setup-types .chip:nth-child(${TYPES.indexOf(v) + 1})`);
+          },
+          typeMark,
+        ),
+      ),
+      h(
+        "div",
+        { class: "setup-actions" },
+        iconAction("button", {
+          name: "download",
+          label: t("export.csv"),
+          className: "icon-button-primary",
+          onClick: () => {
+            downloadCSV(csvFilename(repo.name), toCSV(picked));
+            toast(exportedText(picked.length));
+          },
+        }),
+        h(
+          "span",
+          { class: "setup-hint" },
+          t("export.selected", { cards: cardsText(picked.length) }),
+        ),
+      ),
+    );
+    const issues = issuesSection(repo, {
+      api,
+      toast,
+      session,
+      note: issueNotes.get(hash) ?? "",
+      onImported: (text) => issueNotes.set(hash, text),
+    });
+    const bodies = {
+      general: [
         details(repo, statusRows(counts), renameFormFor(repo)),
+        languageSection(),
+      ],
+      rules: [
+        rulesSection(rules, hash, {
+          repo,
+          onRefresh: (button) => refresh(hash, button),
+        }),
+      ],
+      agents: [installSection(origin, copy), register],
+      source: [
         sourceSection(repo, {
           api,
           toast,
           forms: formsFor(repo),
           signIn: session?.authEnabled === true,
         }),
-        rulesSection(rules, hash, {
-          repo,
-          onRefresh: (button) => refresh(hash, button),
-        }),
-        issuesSection(repo, {
-          api,
-          toast,
-          session,
-          note: issueNotes.get(hash) ?? "",
-          onImported: (text) => issueNotes.set(hash, text),
-        }),
-        section(
-          "setup-export",
-          t("export.title"),
-          h(
-            "p",
-            { class: "setup-text" },
-            t("export.text", { name: repo.name }),
-          ),
-          h(
-            "div",
-            { class: "setup-types" },
-            chips(
-              t("export.types"),
-              TYPES,
-              type,
-              (v) => {
-                type = toggleFilter(type, v, TYPES);
-                redraw(`.setup-types .chip:nth-child(${TYPES.indexOf(v) + 1})`);
-              },
-              typeMark,
-            ),
-          ),
-          h(
-            "div",
-            { class: "setup-actions" },
-            iconAction("button", {
-              name: "download",
-              label: t("export.csv"),
-              className: "icon-button-primary",
-              onClick: () => {
-                downloadCSV(csvFilename(repo.name), toCSV(picked));
-                toast(exportedText(picked.length));
-              },
-            }),
-            h(
-              "span",
-              { class: "setup-hint" },
-              t("export.selected", { cards: cardsText(picked.length) }),
-            ),
-          ),
-        ),
-        register,
-        installSection(origin, copy),
-        seoSection(origin, hash, rules, copy),
+      ],
+      issues: issues && [issues],
+      data: [exportSection, seoSection(origin, hash, rules, copy)],
+      danger: [
         deleteSection(repo, {
           total: statusRows(counts).reduce((n, r) => n + r.count, 0),
           form: deleteFormFor(repo),
           onExport: () => {
-            const csv = root.querySelector(
-              "[aria-labelledby='setup-export'] .icon-button-primary",
-            );
-            csv?.scrollIntoView({ block: "center" });
-            csv?.focus();
+            tabs.select("data");
+            exportSection.querySelector(".icon-button-primary")?.focus();
           },
         }),
+      ],
+    };
+    const shown = SETUP_TABS.filter((id) => bodies[id]);
+    tab = initialTab(tab, shown, repo);
+    const tabs = tabbed(
+      shown.map((id) => ({
+        id,
+        label: t(`setup.tab.${id}`),
+        text: t(`setup.tab.${id}.text`),
+        mark: id === "source" && needsAttention(repo),
+        wide: bodies[id].length > 1,
+        body: bodies[id],
+      })),
+      tab,
+      (id) => {
+        tab = id;
+        setHash(settingsHash(hash, id));
+      },
+    );
+
+    // A live redraw keeps focus on the tab it was on.
+    const focusedTab = root.querySelector("[role='tab']:focus")?.id;
+    if (focusedTab) focus ??= `#${focusedTab}`;
+    clear(root);
+    root.append(
+      h(
+        "main",
+        { class: "page setup-page" },
+        h("h1", { class: "page-title" }, t("nav.settings")),
+        tabs.tablist,
+        tabs.panels,
         h(
           "p",
           { class: "setup-note setup-demo" },
