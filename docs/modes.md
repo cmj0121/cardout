@@ -625,7 +625,17 @@ from pointing the server at an internal address. A server with only `default` ke
 self-hosted git server still works there; add its host to `CARDOUT_GIT_HOSTS` before creating a second workspace.
 Paging through the GitHub API follows only links on the API's own host.
 
+Each request works in one workspace: the board's from its URL (`/api/v1/w/<slug>/...`), every agent's in
+`default`. On PostgreSQL, version 17 adds row-level security to the repositories, cards, activity, rules, rules log
+and run reports: each request's transaction sets `app.workspace_id`, and PostgreSQL then hides every other
+workspace's rows even from a query that forgets to filter them. The merge check and the issue sync list every
+workspace's repositories and then work on each within its own. A superuser, or a role with `BYPASSRLS`, skips the
+policies, and the server logs a warning at start when it connects as one: give CardOut a role of its own that owns
+its tables, as the `pg` profile's `POSTGRES_USER` does not (it is a superuser). SQLite has no row-level security and
+only `default`.
+
 Version 16 adds the workspaces' members; `down-to 15` drops them, so do it only before creating a workspace.
+`down-to 16` drops the row-level security.
 
 ## Probes
 
