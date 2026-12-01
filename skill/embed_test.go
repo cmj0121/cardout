@@ -307,7 +307,7 @@ func TestSkillCoversAutoRun(t *testing.T) {
 		}
 		return string(data)
 	}
-	outcome := "`<key> <passed|landed|blocked|closed|skipped|failed>: <one line>`"
+	outcome := "`<key> <passed|landed|filed|blocked|closed|skipped|failed>: <one line>`"
 	for path, wants := range map[string][]string{
 		"SKILL.md": {
 			"confirm once", "`rules.parallel`", "claude-<id>-<n>", "git worktree add -b \"<card branch>\" --end-of-options \"<path>\" \"<base>\"",
@@ -911,8 +911,53 @@ func TestSkillVerifiesGoals(t *testing.T) {
 		"../docs/agents.zh-TW.md":    {"### 目標驗收", "`verify-goal`", "`goals` `true`"},
 		"../docs/mcp.md":             {"With `goals` `true`", "`goals?`"},
 		"../docs/mcp.zh-TW.md":       {"帶 `goals` `true` 時", "`goals?`"},
-		"../docs/lifecycle.md":       {"picked only while it is `verifying`"},
+		"../docs/lifecycle.md":       {"picked only while it is\n`verifying`"},
 		"../docs/lifecycle.zh-TW.md": {"只有在 `verifying` 時才能被認領"},
+	} {
+		var data []byte
+		var err error
+		if strings.HasPrefix(path, "../") {
+			data, err = os.ReadFile(path)
+		} else {
+			data, err = fs.ReadFile(Files(), path)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range wants {
+			if !strings.Contains(string(data), want) {
+				t.Errorf("%s never mentions %q", path, want)
+			}
+		}
+	}
+}
+
+// TestSkillPlansEmptyGoals checks the planning of empty goals: auto asks card_wait for them with plan, and the
+// plan-goal brief tells its passes apart from the activity, proposes and blocks on the first, and on the second
+// comments its summary and files the settled tasks beneath the goal, touching it no more.
+func TestSkillPlansEmptyGoals(t *testing.T) {
+	for path, wants := range map[string][]string{
+		"SKILL.md": {
+			"**Goal planning.**", "`goals` `true` and `plan` `true`", "`goals` `true`, `plan` `true`",
+			"gets task `plan-goal`", "only plans, never writes code", "`verify-goal` or `plan-goal`",
+			"| `filed`", "Each `plan-goal` is a group of its\nown",
+		},
+		"references/working-a-card.md": {
+			"## Plan goal", "Task `plan-goal`", "**only\nplan, never write code**",
+			"`mcp__cardout__card_status` to `planning`", "Read it from the activity, never judge it",
+			"followed by a `queue` event whose actor is\n     a human", "Never file on the first pass.",
+			"Report `<key> blocked: proposed <n> tasks`", "with a revised proposal",
+			"first `mcp__cardout__card_comment` the summary", "the goal as `parent`",
+			"Do not touch the goal afterwards", "Report `<key> filed: <n> tasks`",
+			"| `filed`   | Task `plan-goal`, second pass",
+		},
+		"references/lifecycle.md": {
+			"## Empty goals", "picked in `queued` or `planning` for its planning (task `plan-goal`)",
+			"latest `block` event is followed by a `queue`\n  event by a human",
+			"with\n`plan` `true` also unpicked empty goals in `queued` or `planning`",
+		},
+		"../docs/agents.md":       {"`passed`, `landed`, `filed`, `blocked`", "| `filed`", "`blocked`, from `plan-goal`"},
+		"../docs/agents.zh-TW.md": {"`passed`、`landed`、`filed`、`blocked`", "| `filed`", "`blocked`，來自 `plan-goal`"},
 	} {
 		var data []byte
 		var err error

@@ -303,14 +303,15 @@ export function createFakeApi({
     card.activity.push({ at, actor: { ...LOCAL }, kind, text, ...extra });
     card.updatedAt = at;
   };
-  // Epics and stories not stored as closed take their status from their children.
+  // Epics and stories not stored as closed take their status from their
+  // children; an empty one (no children at all) keeps its stored status.
+  const nests = (c) => c.type === "epic" || c.type === "story";
+  const kidsOf = (key) => data.cards.filter((c) => c.parent === key);
+  const emptyGoal = (c) => nests(c) && kidsOf(c.key).length === 0;
   const effective = (card) => {
-    if (
-      (card.type !== "epic" && card.type !== "story") ||
-      card.status === "closed"
-    )
+    const kids = kidsOf(card.key);
+    if (!nests(card) || card.status === "closed" || kids.length === 0)
       return { status: card.status, derived: false };
-    const kids = data.cards.filter((c) => c.parent === card.key);
     return {
       status: derive(kids.map((c) => effective(c).status)),
       derived: true,
@@ -340,18 +341,19 @@ export function createFakeApi({
     ranked(find(key).repo)
       .filter((c) => c.parent === key)
       .flatMap((c) => [c, ...below(c.key)]);
-  // The server's QueueCard/UnqueueCard: a task/bug moves itself; an epic or
-  // story moves every matching task/bug beneath it, in rank order.
+  // The server's QueueCard/UnqueueCard: a task, bug or empty goal moves
+  // itself; an epic or story with children moves every matching task, bug or
+  // empty goal beneath it, in rank order.
   const requeue = (key, from, to, kind) => {
     const card = mustFind(key);
-    const nests = (c) => c.type === "epic" || c.type === "story";
-    const fits = (c) => !nests(c) && c.status === from && !c.pick;
-    if (!nests(card)) {
+    const leaf = (c) => !nests(c) || emptyGoal(c);
+    const fits = (c) => leaf(c) && c.status === from && !c.pick;
+    if (leaf(card)) {
       if (card.pick) forbidden(`${key} is held by ${card.pick.agent}`);
       if (card.status !== from)
         forbidden(`cannot ${kind} a ${card.status} card`);
     }
-    const moved = nests(card) ? below(key).filter(fits) : [card];
+    const moved = leaf(card) ? [card] : below(key).filter(fits);
     if (moved.length === 0) fail("invalid", `nothing to ${kind}`);
     const text = kind === "queue" ? "Queued" : "Unqueued";
     for (const c of moved) setStatus(c, to, kind, text);
@@ -947,9 +949,12 @@ export function createFakeApi({
       const card = mustFind(key);
       if (effective(card).status !== "blocked")
         forbidden("only a blocked card can be unblocked");
+      if (emptyGoal(card) && to !== "initial" && to !== "queued")
+        fail("invalid", "an empty goal unblocks to initial or queued");
       if (!STATUSES.includes(to) || to === "merged" || to === "blocked")
         fail("invalid", `cannot unblock to ${to}`);
       setStatus(card, to, "status", requireText(text, "text"));
+      if (emptyGoal(card) && to === "queued") log(card, "queue", "Queued");
       return present(card);
     },
 

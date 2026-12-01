@@ -117,7 +117,7 @@ test("queueActions offers an initial task/bug Queue and a queued one Unqueue", (
 
 test("queueActions offers an epic or story both by its descendants, never its derived status", () => {
   const below = [
-    node("story", "initial"),
+    { ...node("story", "initial"), derived: true },
     node("task", "initial"),
     node("bug", "initial"),
     node("task", "queued"),
@@ -125,20 +125,53 @@ test("queueActions offers an epic or story both by its descendants, never its de
   ];
   for (const type of ["epic", "story"])
     for (const status of ["initial", "queued"]) {
-      assert.deepEqual(queueActions(node(type, status), below), [
+      const parent = { ...node(type, status), derived: true };
+      assert.deepEqual(queueActions(parent, below), [
         { name: "queue", count: 2 },
         { name: "unqueue", count: 1 },
       ]);
-      assert.deepEqual(queueActions(node(type, status), []), []);
+      assert.deepEqual(queueActions(parent, []), []);
     }
+});
+
+test("queueActions offers an empty goal Queue or Unqueue by its own status", () => {
+  for (const type of ["epic", "story"]) {
+    assert.deepEqual(queueActions(node(type, "initial")), [
+      { name: "queue", count: 1 },
+    ]);
+    assert.deepEqual(queueActions(node(type, "queued")), [
+      { name: "unqueue", count: 1 },
+    ]);
+    assert.deepEqual(queueActions(node(type, "planning")), []);
+  }
+  const epic = { ...node("epic", "initial"), derived: true };
+  assert.deepEqual(queueActions(epic, [node("story", "initial")]), [
+    { name: "queue", count: 1 },
+  ]);
+});
+
+test("statusTargets unblocks an empty goal to initial or queued, a goal with cards to verifying or merged", () => {
+  assert.deepEqual(statusTargets(node("story", "blocked")), [
+    "initial",
+    "queued",
+  ]);
+  assert.deepEqual(
+    statusTargets({ ...node("epic", "blocked"), derived: true }),
+    ["verifying", "merged"],
+  );
 });
 
 test("queueNote says what the action moves", () => {
   const task = node("task", "initial");
-  const epic = node("epic", "initial");
+  const epic = { ...node("epic", "initial"), derived: true };
   assert.equal(
     queueNote("queue", task, 1),
     "Agents can pick it once it is queued.",
+  );
+  assert.equal(
+    queueNote("queue", node("story", "initial"), 1),
+    "Agents can pick it once it is queued.",
+    "an empty story moves itself",
   );
   assert.equal(
     queueNote("unqueue", task, 1),
@@ -146,15 +179,15 @@ test("queueNote says what the action moves", () => {
   );
   assert.equal(
     queueNote("queue", epic, 1),
-    "Queues the one initial task or bug under it.",
+    "Queues the one initial card under it.",
   );
   assert.equal(
     queueNote("queue", epic, 3),
-    "Queues the 3 initial tasks and bugs under it.",
+    "Queues the 3 initial cards under it.",
   );
   assert.equal(
     queueNote("unqueue", epic, 2),
-    "Takes the 2 queued tasks and bugs under it back to initial.",
+    "Takes the 2 queued cards under it back to initial.",
   );
 });
 
@@ -980,8 +1013,10 @@ test("cardActions offers only the actions that apply", () => {
 test("queueLabel names the card, or how many an epic or story moves", () => {
   assert.equal(queueLabel("queue", { type: "task" }, 1), "Queue card");
   assert.equal(queueLabel("unqueue", { type: "bug" }, 1), "Unqueue card");
-  assert.equal(queueLabel("queue", { type: "epic" }, 3), "Queue 3 cards");
-  assert.equal(queueLabel("unqueue", { type: "story" }, 1), "Unqueue 1 card");
+  const goal = (type) => ({ type, derived: true });
+  assert.equal(queueLabel("queue", goal("epic"), 3), "Queue 3 cards");
+  assert.equal(queueLabel("unqueue", goal("story"), 1), "Unqueue 1 card");
+  assert.equal(queueLabel("queue", { type: "story" }, 1), "Queue card");
 });
 
 test("every action button has an accessible name and a matching tip", () =>

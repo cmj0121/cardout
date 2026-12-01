@@ -500,7 +500,7 @@ test("derive follows the server: done → merged/closed, started → queued", ()
   assert.equal(derive(["closed", "closed"]), "closed");
 });
 
-test("the shared fake derives epic/story status in every read", async () => {
+test("the shared fake derives epic/story status in every read, an empty one keeps its own", async () => {
   const R = "AB12CD34";
   const card = (id, type, extra = {}) => ({
     key: `CO-${R}-${id}`,
@@ -534,7 +534,7 @@ test("the shared fake derives epic/story status in every read", async () => {
     2: ["queued", true],
     3: ["planning", false],
     4: ["initial", false],
-    5: ["initial", true],
+    5: ["initial", false],
     6: ["closed", false],
     7: ["merged", false],
   });
@@ -676,6 +676,67 @@ test("the shared fake queues and unqueues like the server", async () => {
     message: "nothing to unqueue",
   });
   assert.deepEqual(keys(await fake.unqueueCard(k(1))), [k(4)]);
+});
+
+test("the shared fake queues an empty goal itself and an epic's empty stories with its tasks", async () => {
+  const R = "AB12CD34";
+  const k = (id) => `CO-${R}-${id}`;
+  const card = (id, type, extra = {}) => ({
+    key: k(id),
+    repo: R,
+    id,
+    type,
+    subject: `S${id}`,
+    ...extra,
+  });
+  const picked = { agent: "codex", at: "2026-11-30T11:00:00Z" };
+  const fake = createFakeApi({
+    repos: [{ hash: R, name: "a" }],
+    cards: [
+      card(1, "epic"),
+      card(2, "story", { parent: k(1) }),
+      card(3, "task", { parent: k(1) }),
+      card(4, "story", { parent: k(1), status: "queued", pick: picked }),
+      card(5, "story", { status: "planning" }),
+    ],
+  });
+  const keys = (cards) => cards.map((c) => c.key);
+
+  assert.deepEqual(keys(await fake.queueCard(k(1))), [k(2), k(3)]);
+  assert.deepEqual(
+    [(await fake.getCard(k(2))).status, (await fake.getCard(k(2))).derived],
+    ["queued", false],
+  );
+  assert.deepEqual(keys(await fake.unqueueCard(k(2))), [k(2)]);
+  assert.deepEqual(keys(await fake.queueCard(k(2))), [k(2)]);
+  await assert.rejects(fake.unqueueCard(k(4)), {
+    message: `${k(4)} is held by codex`,
+  });
+  await assert.rejects(fake.queueCard(k(5)), {
+    message: "cannot queue a planning card",
+  });
+});
+
+test("the shared fake unblocks an empty goal only to initial or queued", async () => {
+  const R = "AB12CD34";
+  const k = (id) => `CO-${R}-${id}`;
+  const fake = createFakeApi({
+    repos: [{ hash: R, name: "a" }],
+    cards: [
+      { key: k(1), repo: R, id: 1, type: "story", status: "blocked" },
+      { key: k(2), repo: R, id: 2, type: "epic", status: "blocked" },
+    ],
+  });
+  await assert.rejects(fake.unblock(k(1), "verifying", "why"), {
+    code: "invalid",
+  });
+  const back = await fake.unblock(k(1), "queued", "agreed");
+  assert.equal(back.status, "queued");
+  assert.equal(back.activity.at(-1).kind, "queue");
+  assert.equal(
+    (await fake.unblock(k(2), "initial", "later")).status,
+    "initial",
+  );
 });
 
 test("the shared fake rejects a closed parent like the server", async () => {
