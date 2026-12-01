@@ -18,6 +18,10 @@ repository first.
 - The repo switcher lists the server's repositories. The board shows the six statuses from `initial` to `merged`
   as kanban columns in one row; `merged` folds its cards by default (the header shows "N cards hidden", click to
   unfold). Filter by type, and drag a card to reorder it within its column.
+- The keyboard does the same: with focus on a card, `Alt+↑`/`Alt+↓` moves it within its column, and
+  `Alt+←`/`Alt+→` moves it to the column beside it when a drop there is allowed (`initial` ⇄ `queued`); a refused
+  move calls nothing and says why. Focus stays on the card, and a screen reader hears its new column and place.
+  Hovering the card's subject shows these keys.
 - The board updates live: when an agent files, picks or moves a card over MCP, it shows up without a reload. The
   navbar's badge reads "Live" while the event stream is connected, "Reconnecting…" while it is not, and "Paused"
   while the tab is hidden. Each visible board tab keeps one live connection, and browsers allow about six HTTP/1.1
