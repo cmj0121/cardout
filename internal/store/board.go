@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -51,6 +52,7 @@ type BoardRepo struct {
 	Rules         *Rules      `json:"rules"`
 	RulesSyncedAt string      `json:"rulesSyncedAt,omitempty"`
 	RulesSyncedBy string      `json:"rulesSyncedBy,omitempty"`
+	RulesSource   string      `json:"rulesSource,omitempty"` // SourceRemote | SourceAgent; empty = remote
 	Cards         []BoardCard `json:"cards"`
 }
 
@@ -150,7 +152,8 @@ func (s *SQL) exportRepos(ctx context.Context, q querier) ([]BoardRepo, error) {
 			rules_hash, cursor_sha, cursor_at, last_check_at,
 			(SELECT rules FROM repo_rules rr WHERE rr.repo = repos.hash),
 			(SELECT synced_at FROM repo_rules rr WHERE rr.repo = repos.hash),
-			(SELECT synced_by FROM repo_rules rr WHERE rr.repo = repos.hash)
+			(SELECT synced_by FROM repo_rules rr WHERE rr.repo = repos.hash),
+			(SELECT source FROM repo_rules rr WHERE rr.repo = repos.hash)
 		FROM repos ORDER BY hash`)
 	if err != nil {
 		return nil, err
@@ -159,9 +162,9 @@ func (s *SQL) exportRepos(ctx context.Context, q querier) ([]BoardRepo, error) {
 	out := []BoardRepo{}
 	for rows.Next() {
 		var r BoardRepo
-		var url, branch, readErr, readAt, rulesHash, cursorSHA, cursorAt, checkAt, rules, syncedAt, syncedBy sql.NullString
+		var url, branch, readErr, readAt, rulesHash, cursorSHA, cursorAt, checkAt, rules, syncedAt, syncedBy, source sql.NullString
 		if err := rows.Scan(&r.Hash, &r.Name, &r.NextID, &url, &branch, &r.ReadStatus, &readErr, &readAt,
-			&rulesHash, &cursorSHA, &cursorAt, &checkAt, &rules, &syncedAt, &syncedBy); err != nil {
+			&rulesHash, &cursorSHA, &cursorAt, &checkAt, &rules, &syncedAt, &syncedBy, &source); err != nil {
 			return nil, err
 		}
 		r.URL, r.DefaultBranch, r.LastReadError, r.LastReadAt = nullStr(url), nullStr(branch), nullStr(readErr), nullStr(readAt)
@@ -175,6 +178,7 @@ func (s *SQL) exportRepos(ctx context.Context, q querier) ([]BoardRepo, error) {
 			r.Rules = &parsed
 			r.RulesSyncedAt = syncedAt.String
 			r.RulesSyncedBy = syncedBy.String
+			r.RulesSource = source.String
 		}
 		out = append(out, r)
 	}
@@ -426,8 +430,8 @@ func (s *SQL) insertRepo(ctx context.Context, tx *sql.Tx, r BoardRepo) error {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, s.q(
-			"INSERT INTO repo_rules (repo, rules, synced_at, synced_by) VALUES (?, ?, ?, ?)"),
-			r.Hash, string(raw), r.RulesSyncedAt, r.RulesSyncedBy); err != nil {
+			"INSERT INTO repo_rules (repo, rules, synced_at, synced_by, source) VALUES (?, ?, ?, ?, ?)"),
+			r.Hash, string(raw), r.RulesSyncedAt, r.RulesSyncedBy, cmp.Or(r.RulesSource, SourceRemote)); err != nil {
 			return err
 		}
 	}
@@ -548,8 +552,11 @@ func validateBoard(b BoardFile) error {
 			if _, err := requireText(r.RulesSyncedBy, "rulesSyncedBy", MaxAgentName); err != nil {
 				return err
 			}
+			if r.RulesSource != "" && r.RulesSource != SourceRemote && r.RulesSource != SourceAgent {
+				return fail(Invalid, "repository %s has a bad rulesSource %s", r.Hash, r.RulesSource)
+			}
 			*r.Rules = normalizeStoredRules(*r.Rules)
-		} else if r.RulesSyncedAt != "" || r.RulesSyncedBy != "" {
+		} else if r.RulesSyncedAt != "" || r.RulesSyncedBy != "" || r.RulesSource != "" {
 			return fail(Invalid, "repository %s has rules sync fields but no rules", r.Hash)
 		}
 		if err := validateCards(r.Hash, r.NextID, r.Cards); err != nil {

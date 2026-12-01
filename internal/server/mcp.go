@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -156,7 +157,7 @@ type repoRegisterIn struct {
 type repoSyncIn struct {
 	Agent     string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
 	Repo      string `json:"repo" jsonschema:"repository hash"`
-	RulesYAML string `json:"rules_yaml,omitempty" jsonschema:"full text of the repository's .cardout.yaml (at most 64 KiB); used only when the server cannot read the repository, and then required"`
+	RulesYAML string `json:"rules_yaml,omitempty" jsonschema:"full text of the repository's .cardout.yaml (at most 64 KiB); used only when the server cannot read the repository (then required) or the default branch has no .cardout.yaml (rulesFile missing)"`
 }
 
 // repoRulesOut is the rules in force, flattened, plus the repository as the board stored it.
@@ -168,7 +169,31 @@ type repoRulesOut struct {
 type repoSyncOut struct {
 	Repo   store.Repo  `json:"repo"`
 	Rules  store.Rules `json:"rules"`
-	Source string      `json:"source" jsonschema:"remote when the server read the repository itself, agent when it used rules_yaml"`
+	Source string      `json:"source" jsonschema:"remote when the rules in force come from the default branch's .cardout.yaml (or the defaults), agent when they come from rules_yaml"`
+	// RulesFile is RulesFilePresent or RulesFileMissing from the read just made, or rulesFileUnknown
+	// when the server could not read the repository.
+	RulesFile string `json:"rulesFile" jsonschema:"present or missing: whether the default branch has .cardout.yaml; unknown when the server cannot read the repository. With missing, send the local .cardout.yaml as rules_yaml"`
+}
+
+// rulesFileUnknown is repo_sync's rulesFile when the server could not read the repository.
+const rulesFileUnknown = "unknown"
+
+// deref returns *p, or "" for nil.
+func deref(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+// rulesMissing reports whether the last read found no .cardout.yaml on repo's default branch.
+func rulesMissing(repo store.Repo) bool {
+	return deref(repo.RulesFile) == store.RulesFileMissing
+}
+
+// rulesSource is where repo's rules in force came from; remote (the defaults) before any sync.
+func rulesSource(repo store.Repo) string {
+	return cmp.Or(deref(repo.RulesSource), store.SourceRemote)
 }
 
 type skillVersionOut struct {
@@ -379,7 +404,7 @@ func (m *mcpTools) register(s *mcp.Server) {
 			repo, _, err = m.mc.refresh(ctx, repo.Hash)
 			return repo, err
 		})
-	addTool(s, m, "repo_sync", "Refresh the board's rules for a repository: the server re-reads .cardout.yaml, or uses rules_yaml when it cannot read the repository; do this before working.",
+	addTool(s, m, "repo_sync", "Refresh the board's rules for a repository: the server re-reads .cardout.yaml, or uses rules_yaml when it cannot read the repository or the default branch has no .cardout.yaml; do this before working.",
 		func(ctx context.Context, in repoSyncIn) (repoSyncOut, error) {
 			by, err := agentActor(in.Agent)
 			if err != nil {
@@ -396,16 +421,22 @@ func (m *mcpTools) register(s *mcp.Server) {
 				if repo, read, err = m.mc.refresh(ctx, in.Repo); err != nil {
 					return repoSyncOut{}, err
 				}
-				if read {
+				if read && (in.RulesYAML == "" || !rulesMissing(repo)) {
 					rules, err := st.GetRules(ctx, in.Repo)
-					return repoSyncOut{Repo: repo, Rules: rules, Source: store.SourceRemote}, err
+					return repoSyncOut{Repo: repo, Rules: rules, Source: rulesSource(repo),
+						RulesFile: cmp.Or(deref(repo.RulesFile), rulesFileUnknown)}, err
+				}
+				if read {
+					repo, rules, err := st.SyncRules(ctx, in.Repo, []byte(in.RulesYAML), store.SourceAgent, by)
+					return repoSyncOut{Repo: repo, Rules: rules, Source: store.SourceAgent,
+						RulesFile: store.RulesFileMissing}, err
 				}
 			}
 			if in.RulesYAML == "" {
 				return repoSyncOut{}, invalid("rules_yaml is required: the server cannot read repository " + in.Repo)
 			}
 			repo, rules, err := st.SyncRules(ctx, in.Repo, []byte(in.RulesYAML), store.SourceAgent, by)
-			return repoSyncOut{Repo: repo, Rules: rules, Source: store.SourceAgent}, err
+			return repoSyncOut{Repo: repo, Rules: rules, Source: store.SourceAgent, RulesFile: rulesFileUnknown}, err
 		})
 	addTool(s, m, "repo_rules", "Read the rules the board applies to a repository, and the repository as the board stored it (URL, read status, rulesHash); it does not read the repository.",
 		func(ctx context.Context, in repoIn) (repoRulesOut, error) {

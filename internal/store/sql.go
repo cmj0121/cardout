@@ -349,14 +349,18 @@ func cardLock(key string) string {
 }
 
 const repoCols = "r.hash, r.name, r.next_id, r.url, (r.token_cipher IS NOT NULL), r.token_login, r.default_branch, r.read_status, r.last_read_error, r.last_read_at, r.rules_hash, r.cursor_sha, r.cursor_at, r.last_check_at, " +
-	"(SELECT rx.rules FROM repo_rules rx WHERE rx.repo = r.hash)"
+	"(SELECT rx.rules FROM repo_rules rx WHERE rx.repo = r.hash), r.rules_file, " +
+	"(SELECT rx.source FROM repo_rules rx WHERE rx.repo = r.hash), " +
+	"(SELECT rx.synced_by FROM repo_rules rx WHERE rx.repo = r.hash), " +
+	"(SELECT rx.synced_at FROM repo_rules rx WHERE rx.repo = r.hash)"
 
 func scanRepo(row interface{ Scan(...any) error }) (Repo, error) {
 	var r Repo
 	var own bool
 	var tokenLogin, cursorSHA, cursorAt, checkAt, rules sql.NullString
 	if err := row.Scan(&r.Hash, &r.Name, &r.NextID, &r.URL, &own, &tokenLogin, &r.DefaultBranch, &r.ReadStatus,
-		&r.LastReadError, &r.LastReadAt, &r.RulesHash, &cursorSHA, &cursorAt, &checkAt, &rules); err != nil {
+		&r.LastReadError, &r.LastReadAt, &r.RulesHash, &cursorSHA, &cursorAt, &checkAt, &rules,
+		&r.RulesFile, &r.RulesSource, &r.RulesSyncedBy, &r.RulesSyncedAt); err != nil {
 		return Repo{}, err
 	}
 	r.TokenLogin = tokenLogin.String
@@ -730,6 +734,9 @@ func (s *SQL) SetRepoRead(ctx context.Context, hash string, st RepoRead) error {
 	if (st.CursorSHA == "") != (st.CursorAt == nil) {
 		return fail(Invalid, "a cursor needs both its SHA and its time")
 	}
+	if st.RulesFile != "" && st.RulesFile != RulesFilePresent && st.RulesFile != RulesFileMissing {
+		return fail(Invalid, "bad rules file state %s", st.RulesFile)
+	}
 	var cursorAt *string
 	if st.CursorAt != nil {
 		cursorAt = new(st.CursorAt.UTC().Format(timeLayout))
@@ -738,8 +745,9 @@ func (s *SQL) SetRepoRead(ctx context.Context, hash string, st RepoRead) error {
 		res, err := tx.ExecContext(ctx,
 			s.q("UPDATE repos SET read_status = ?1, last_read_error = ?2, last_read_at = ?3, last_check_at = ?3, "+
 				"default_branch = coalesce(?4, default_branch), cursor_sha = coalesce(?5, cursor_sha), "+
-				"cursor_at = coalesce(?6, cursor_at) WHERE hash = ?7"),
-			st.Status, nullable(st.Error), s.stamp(), nullable(st.DefaultBranch), nullable(st.CursorSHA), cursorAt, hash)
+				"cursor_at = coalesce(?6, cursor_at), rules_file = coalesce(?7, rules_file) WHERE hash = ?8"),
+			st.Status, nullable(st.Error), s.stamp(), nullable(st.DefaultBranch), nullable(st.CursorSHA), cursorAt,
+			nullable(st.RulesFile), hash)
 		return mustAffect(res, err, "repository %s not found", hash)
 	})
 }
@@ -1919,15 +1927,23 @@ func (s *SQL) SyncRules(ctx context.Context, repo string, text []byte, source st
 		if err := s.mustRepo(ctx, tx, repo); err != nil {
 			return err
 		}
-		var old sql.NullString
-		err := tx.QueryRowContext(ctx, s.q("SELECT rules FROM repo_rules WHERE repo = ?"), repo).Scan(&old)
+		var old, oldSource sql.NullString
+		err := tx.QueryRowContext(ctx, s.q("SELECT rules, source FROM repo_rules WHERE repo = ?"), repo).Scan(&old, &oldSource)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if source == SourceRemote && text == nil && oldSource.String == SourceAgent {
+			// The default branch has no .cardout.yaml: the rules an agent sent stay in force.
+			if r, err = s.rules(ctx, tx, repo); err != nil {
+				return err
+			}
+			out, err = s.getRepo(ctx, tx, repo)
 			return err
 		}
 		at := s.stamp()
 		if _, err := tx.ExecContext(ctx,
-			s.q("INSERT INTO repo_rules (repo, rules, synced_at, synced_by) VALUES (?, ?, ?, ?) ON CONFLICT (repo) DO UPDATE SET rules = excluded.rules, synced_at = excluded.synced_at, synced_by = excluded.synced_by"),
-			repo, string(newJSON), at, by.Name); err != nil {
+			s.q("INSERT INTO repo_rules (repo, rules, synced_at, synced_by, source) VALUES (?, ?, ?, ?, ?) ON CONFLICT (repo) DO UPDATE SET rules = excluded.rules, synced_at = excluded.synced_at, synced_by = excluded.synced_by, source = excluded.source"),
+			repo, string(newJSON), at, by.Name, source); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx,

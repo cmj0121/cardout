@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -601,5 +602,44 @@ func TestMergeCheckIgnoresShortKeyTrailer(t *testing.T) {
 	e.check(t)
 	if c := e.card(t, key); c.Status != "merged" {
 		t.Fatalf("after the full-key trailer: status %s", c.Status)
+	}
+}
+
+// TestMergeCheckKeepsAgentRulesWithoutRemoteFile: with no .cardout.yaml on the default branch,
+// the merge check keeps the rules an agent sent and the repository stays readable; once the
+// file is pushed, the remote rules take over.
+func TestMergeCheckKeepsAgentRulesWithoutRemoteFile(t *testing.T) {
+	e := newMCEnv(t, "")
+	e.check(t)
+	r := e.repo(t)
+	if r.ReadStatus != store.ReadOK || deref(r.RulesFile) != store.RulesFileMissing || deref(r.RulesSource) != store.SourceRemote {
+		t.Fatalf("repo without a rules file = %+v", r)
+	}
+
+	if _, _, err := e.st.SyncRules(e.ctx, repoA, []byte("version: 1\nverify:\n  - from agent\n"), store.SourceAgent, worker); err != nil {
+		t.Fatal(err)
+	}
+	e.advance(time.Hour)
+	e.check(t)
+	r = e.repo(t)
+	rules, err := e.st.GetRules(e.ctx, repoA)
+	if err != nil || !slices.Equal(rules.Verify, []string{"from agent"}) {
+		t.Fatalf("rules after a check without a file = %+v, %v", rules, err)
+	}
+	if r.ReadStatus != store.ReadOK || r.LastReadError != nil || deref(r.RulesSource) != store.SourceAgent ||
+		deref(r.RulesSyncedBy) != worker.Name || deref(r.RulesFile) != store.RulesFileMissing {
+		t.Fatalf("repo after a check without a file = %+v", r)
+	}
+
+	e.rd.setFile(mcURL, "version: 1\nverify:\n  - from remote\n")
+	e.advance(time.Hour)
+	e.check(t)
+	r = e.repo(t)
+	rules, err = e.st.GetRules(e.ctx, repoA)
+	if err != nil || !slices.Equal(rules.Verify, []string{"from remote"}) {
+		t.Fatalf("rules after the file was pushed = %+v, %v", rules, err)
+	}
+	if deref(r.RulesSource) != store.SourceRemote || deref(r.RulesFile) != store.RulesFilePresent {
+		t.Fatalf("repo after the file was pushed = %+v", r)
 	}
 }

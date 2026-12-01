@@ -351,7 +351,8 @@ func TestMCPRepoRegisterReadsRemote(t *testing.T) {
 
 	rd.setFile(url, "version: 1\nverify:\n  - make test\n")
 	synced := call[repoSyncOut](t, sess, "repo_sync", map[string]any{"agent": "a", "repo": repoA, "rules_yaml": "version: 1\nverify:\n  - ignored\n"})
-	if synced.Source != "remote" || !slices.Equal(synced.Rules.Verify, []string{"make test"}) || synced.Repo.RulesHash != nil {
+	if synced.Source != "remote" || synced.RulesFile != "present" || !slices.Equal(synced.Rules.Verify, []string{"make test"}) ||
+		synced.Repo.RulesHash != nil {
 		t.Fatalf("repo_sync remote = %+v", synced)
 	}
 	if synced.Repo.LastCheckAt == nil || synced.Repo.NextCheckAt == nil || *synced.Repo.NextCheckAt <= *synced.Repo.LastCheckAt {
@@ -365,7 +366,7 @@ func TestMCPRepoRegisterReadsRemote(t *testing.T) {
 	rd.setErr(url, &gitsrc.ReadError{Reason: gitsrc.ReasonAuth})
 	callFail(t, sess, "repo_sync", map[string]any{"agent": "a", "repo": repoA}, "invalid")
 	synced = call[repoSyncOut](t, sess, "repo_sync", map[string]any{"agent": "a", "repo": repoA, "rules_yaml": "version: 1\nverify:\n  - from agent\n"})
-	if synced.Source != "agent" || !slices.Equal(synced.Rules.Verify, []string{"from agent"}) ||
+	if synced.Source != "agent" || synced.RulesFile != "unknown" || !slices.Equal(synced.Rules.Verify, []string{"from agent"}) ||
 		synced.Repo.ReadStatus != "unreadable" || synced.Repo.LastReadError == nil || !strings.Contains(*synced.Repo.LastReadError, "auth") {
 		t.Fatalf("repo_sync agent = %+v", synced)
 	}
@@ -1272,5 +1273,43 @@ func TestMCPShortKey(t *testing.T) {
 	full := call[store.Card](t, sess, "card_get", map[string]any{"key": ka(1)})
 	if full.Status != "planning" || full.Activity[len(full.Activity)-1].Kind != "release" {
 		t.Fatalf("card %s after short-key holder calls: status %s, activity %+v", ka(1), full.Status, full.Activity)
+	}
+}
+
+// TestMCPRepoSyncLocalRules: with no .cardout.yaml on the default branch, repo_sync says so and
+// takes rules_yaml as the agent's rules; a pushed file takes over again.
+func TestMCPRepoSyncLocalRules(t *testing.T) {
+	rd := newFakeReader()
+	const url = "https://github.com/cmj/cardout"
+	sess := mcpSession(t, mcpServerWith(t, rd).URL)
+	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "url": url})
+
+	synced := call[repoSyncOut](t, sess, "repo_sync", map[string]any{"agent": "a", "repo": repoA})
+	if synced.Source != "remote" || synced.RulesFile != "missing" || synced.Repo.ReadStatus != "ok" {
+		t.Fatalf("repo_sync without a file = %+v", synced)
+	}
+	synced = call[repoSyncOut](t, sess, "repo_sync", map[string]any{"agent": "claude-x-1", "repo": repoA,
+		"rules_yaml": "version: 1\nverify:\n  - from local\n"})
+	if synced.Source != "agent" || synced.RulesFile != "missing" || !slices.Equal(synced.Rules.Verify, []string{"from local"}) ||
+		synced.Repo.ReadStatus != "ok" || synced.Repo.RulesSource == nil || *synced.Repo.RulesSource != "agent" ||
+		synced.Repo.RulesSyncedBy == nil || *synced.Repo.RulesSyncedBy != "claude-x-1" || synced.Repo.RulesSyncedAt == nil {
+		t.Fatalf("repo_sync with local rules = %+v", synced)
+	}
+	// A later sync without rules_yaml keeps them: the server's read finds no file.
+	synced = call[repoSyncOut](t, sess, "repo_sync", map[string]any{"agent": "a", "repo": repoA})
+	if synced.Source != "agent" || synced.RulesFile != "missing" || !slices.Equal(synced.Rules.Verify, []string{"from local"}) {
+		t.Fatalf("repo_sync after local rules = %+v", synced)
+	}
+
+	rd.setFile(url, "version: 1\nverify:\n  - from remote\n")
+	synced = call[repoSyncOut](t, sess, "repo_sync", map[string]any{"agent": "a", "repo": repoA,
+		"rules_yaml": "version: 1\nverify:\n  - from local\n"})
+	if synced.Source != "remote" || synced.RulesFile != "present" || !slices.Equal(synced.Rules.Verify, []string{"from remote"}) {
+		t.Fatalf("repo_sync with a pushed file = %+v", synced)
+	}
+	rd.dropFile(url)
+	synced = call[repoSyncOut](t, sess, "repo_sync", map[string]any{"agent": "a", "repo": repoA})
+	if synced.Source != "remote" || synced.RulesFile != "missing" || len(synced.Rules.Verify) != 0 {
+		t.Fatalf("repo_sync after the file was removed = %+v", synced)
 	}
 }

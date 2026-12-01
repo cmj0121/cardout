@@ -236,8 +236,21 @@ func TestMigrationQueued(t *testing.T) {
 		}
 	}
 	tables := []string{"repos", "cards", "activity", "repo_rules", "github_accounts", "sessions"}
+	cols := map[string]string{} // the columns each table had before the migrations; later ones add more
+	for _, tbl := range tables {
+		rows, err := db.Query("SELECT * FROM " + tbl + " LIMIT 0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		names, err := rows.Columns()
+		rows.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cols[tbl] = strings.Join(names, ", ")
+	}
 	dump := func(db *sql.DB, tbl string) []string {
-		q := "SELECT * FROM " + tbl
+		q := "SELECT " + cols[tbl] + " FROM " + tbl
 		if tbl == "cards" {
 			q = "SELECT " + cardColsV6 + " FROM cards WHERE key <> '" + ka(4) + "'"
 		}
@@ -255,7 +268,7 @@ func TestMigrationQueued(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, err := s.SchemaVersion(ctx); err != nil || v != 13 {
+	if v, err := s.SchemaVersion(ctx); err != nil || v != 14 {
 		t.Fatalf("SchemaVersion = %d, %v", v, err)
 	}
 	if got := dumpRows(t, s.db, "SELECT DISTINCT agent, model, issue_number, issue_url FROM cards"); !slices.Equal(got, []string{"[<nil> <nil> <nil> <nil>]"}) {
@@ -296,7 +309,7 @@ func TestMigrationQueued(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, v := range []int64{0, 13, 14, 99} {
+	for _, v := range []int64{0, 14, 15, 99} {
 		_, err := MigrateDownTo(ctx, Config{Driver: "sqlite", DSN: path}, v)
 		wantCode(t, err, Invalid)
 	}

@@ -29,8 +29,10 @@ reads `.cardout.yaml` from the default branch itself, and runs the merge check t
    lives on the board, never in the repository. Never make up a hash. See
    [rules](references/rules.md#find-the-repository).
 3. **Rules.** `mcp__cardout__repo_sync` (`agent`, `repo`) makes the server re-read `.cardout.yaml`. Send
-   `rules_yaml` only when the server cannot read the repository. The returned rules (trailer, verify commands,
-   retries, handle time, merge check, language, skills) are the ones in force.
+   `rules_yaml` only when the server cannot read the repository, or when it answers `rulesFile: missing` and the
+   repository root has a local `.cardout.yaml` (one kept off the remote, for example in `.gitignore`): then call
+   `repo_sync` again with that file's text. The returned rules (trailer, verify commands, retries, handle time,
+   merge check, language, skills) are the ones in force. See [rules](references/rules.md#rules-kept-local).
 4. Then do what the user asked: file cards, or work cards.
 
 **Card language.** When `rules.language` is set (a language tag such as `zh-TW`), every agent of the run, you and

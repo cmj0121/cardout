@@ -494,6 +494,12 @@ export default {
     " on the default branch. The server reads it on register, on each merge check, and when you refresh.",
   "rules.from.agent":
     " on the default branch; the agent syncs them on each run.",
+  "rules.source": "Source: ",
+  "rules.source.sentBy": ", sent by ",
+  "rules.source.agent":
+    ". The default branch has no .cardout.yaml, so the copy an agent sent with repo_sync stays in force until one is pushed.",
+  "rules.source.missing":
+    ". The default branch has no .cardout.yaml: the defaults apply until an agent sends its local copy.",
   "rules.refresh": "Refresh rules",
   "rules.refreshing": "Refreshing",
   "rules.refreshed": "Refreshed rules",

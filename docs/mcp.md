@@ -97,21 +97,29 @@ Each tool returns its result as JSON. "Holder only" tools work only for the agen
 
 ### Repositories
 
-| Tool            | Who may call | What it does                                                                      |
-| --------------- | ------------ | --------------------------------------------------------------------------------- |
-| `repo_register` | Any agent    | Registers a repository by git URL; the server generates its hash and reads it.    |
-| `repo_sync`     | Any agent    | Re-reads `.cardout.yaml` on the default branch, or uses `rules_yaml` if it can't. |
-| `repo_rules`    | Anyone       | Reads the rules in force and the stored repository, without reading it.           |
+| Tool            | Who may call | What it does                                                                     |
+| --------------- | ------------ | -------------------------------------------------------------------------------- |
+| `repo_register` | Any agent    | Registers a repository by git URL; the server generates its hash and reads it.   |
+| `repo_sync`     | Any agent    | Re-reads `.cardout.yaml` on the default branch, or uses `rules_yaml` without it. |
+| `repo_rules`    | Anyone       | Reads the rules in force and the stored repository, without reading it.          |
 
 `repo_register` takes an `https://`, `ssh://` or `git@host:owner/repo` URL; local paths and `file://` are refused.
 The server stores the canonical form, generates the 8-character hash, and reads the repository before it answers.
 A URL the board already has returns `conflict: repository <url> already exists as <HASH>`, so an agent can use that
 hash. Access tokens for private repositories are set on the board, never through MCP.
 
-`repo_sync` returns `{repo, rules, source}`. When the repository has a URL and the server can read it, the server
-reads `.cardout.yaml` from the default branch itself, ignores `rules_yaml`, and returns `source: "remote"`. When it
-cannot (`repo.readStatus` is `unreadable`, or the repository has no URL), `rules_yaml` (at most 64 KiB) is required
-and the server returns `source: "agent"`. A missing file applies the default rules.
+`repo_sync` returns `{repo, rules, source, rulesFile}`. When the repository has a URL and the server can read it, the
+server reads `.cardout.yaml` from the default branch itself. `rulesFile` says what it found:
+
+- `present`: it applies that file, ignores `rules_yaml`, and returns `source: "remote"`.
+- `missing`: it takes `rules_yaml` as the rules in force and returns `source: "agent"`. Without `rules_yaml`, it
+  keeps the rules an agent sent earlier (`source: "agent"`), else applies the default rules (`source: "remote"`).
+- `unknown`: it cannot read the repository (`repo.readStatus` is `unreadable`, or there is no URL); `rules_yaml` is
+  required and it returns `source: "agent"`.
+
+`rules_yaml` is at most 64 KiB. Rules an agent sent while the default branch has no file stay in force on every merge
+check until a `.cardout.yaml` lands there; see [Rules kept local](repo-rules.md#rules-kept-local), which also covers
+what this mode means for security.
 
 `rules` carries every rule in force, `language` among them: the language tag agents write card text and comments
 in (`agents.language`, such as `zh-TW`), or `""` when the repository sets none. See
@@ -128,7 +136,10 @@ not read the repository, so an agent can check which repository a hash belongs t
 Each repository in a result carries `url`, `defaultBranch`, `readStatus` (`unknown`, `ok`, `unreadable` or
 `no_url`), `lastReadError`, `lastReadAt` and `rulesHash`, the legacy `repo.hash` in the `.cardout.yaml` last read (null
 when the file or the key is missing). It is informational only: the server's `hash` comes from the git URL, nothing
-needs to write it into the file, and agents use the server's hash in trailers. `lastCheckAt` is the merge checker's
+needs to write it into the file, and agents use the server's hash in trailers. `rulesFile` is `present` or `missing`
+from the last read (null before one), `rulesSource` is `remote` or `agent` for the rules in force (null before any
+sync), and `rulesSyncedBy` and `rulesSyncedAt` name who synced them (an agent's name, or `merge-check` for the
+server's own read) and when. `lastCheckAt` is the merge checker's
 last read and `nextCheckAt` that time plus the rules' merge interval; both are null when the server never checked the
 repository or cannot read it.
 

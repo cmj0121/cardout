@@ -42,6 +42,27 @@ When the server cannot read a repository, the board shows it as unreadable with 
 text of `.cardout.yaml` it read from the default branch instead. A rule on a branch that has not reached the default
 branch is not in force yet.
 
+### Rules kept local
+
+A repository may keep `.cardout.yaml` off its remote, for example listed in `.gitignore`. When the default branch
+has no `.cardout.yaml`, the server records that (`rulesFile: missing`) and an agent may send the copy in its working
+tree instead:
+
+| Default branch        | Rules in force                                                                            |
+| --------------------- | ----------------------------------------------------------------------------------------- |
+| **Has the file**      | That file, as always. Text an agent sends is ignored.                                     |
+| **Has no file**       | The copy the last agent sent with `repo_sync` (`source: agent`); until then the defaults. |
+| **File pushed later** | The pushed file takes over on the next read; the agent's copy is no longer used.          |
+
+A merge check that finds no file keeps the agent's rules: the repository stays readable and the rules do not fall back
+to the defaults. **Repo setup** shows the source of the rules in force (`remote` or `agent`), and for an agent's copy
+the agent that sent it and when.
+
+**Security.** In this mode the rules are not reviewed in git: any agent that can reach the server's MCP endpoint (in
+service mode, anyone holding a valid bearer token) can replace them, `verify` commands and `skills` included, and
+every later run follows them. Keep the file in the repository when the rules must go through review, and keep
+`/mcp` behind its token.
+
 ## What the rules cover
 
 | Rule                     | What it decides                                                                           |
