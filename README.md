@@ -34,7 +34,8 @@ the author dreams of and needs, nothing more: DDD, Dream-Driven Development.
 
 ## Quick start
 
-With Docker, `compose.yaml` runs CardOut in service mode on `http://localhost:8080`, with SQLite in a volume.
+With Docker, `compose.yaml` runs CardOut behind a Caddy proxy on `http://localhost:8080`, with SQLite in a volume;
+the `.env` below puts it in service mode.
 
 1. Register a [GitHub OAuth App](https://github.com/settings/developers) with the **Homepage URL**
    `http://localhost:8080` and the **Authorization callback URL** `http://localhost:8080/auth/github/callback`, and

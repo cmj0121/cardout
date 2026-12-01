@@ -2,10 +2,13 @@
 
 English | [繁體中文](README.zh-TW.md)
 
-Two examples run `cardout serve` in local mode (loopback only, `127.0.0.1:8080`) and restart it when it fails:
+Two examples run `cardout serve` in standalone mode (loopback only, `127.0.0.1:8080`) and restart it when it fails:
 
 - [`systemd/cardout.service`](systemd/cardout.service) — a Linux system service under its own `cardout` user.
 - [`launchd/com.cardout.server.plist`](launchd/com.cardout.server.plist) — a macOS LaunchAgent for your user.
+
+[`caddy/Caddyfile`](caddy/Caddyfile) is not a service: it configures the Caddy proxy that `compose.yaml` runs in
+front of CardOut (see [Compose](../docs/modes.md#compose)).
 
 Both read settings from the environment, never flags, so the secret stays out of the process list:
 `CARDOUT_SECRET` (at least 32 bytes, e.g. `openssl rand -hex 32`), `CARDOUT_DB_DRIVER` (`sqlite`, the default,
@@ -78,9 +81,9 @@ sudo userdel cardout
 ### Hardening notes
 
 The unit runs with no capabilities, a read-only file system outside `/var/lib/cardout`, private `/tmp` and
-`/dev`, IPv4/IPv6/Unix sockets only and the `@system-service` system-call set. `ProtectHome=yes` hides
-`/home`, `/root` and `/run/user`; cardout fetches git repositories over https only and its `HOME` is
-`/var/lib/cardout`, so it needs nothing there. Drop that line if your setup does (for example ssh git URLs
+`/dev`, IPv4/IPv6/Unix sockets only and the `@system-service` system-call set without `@privileged`.
+`ProtectHome=yes` hides `/home`, `/root` and `/run/user`; cardout fetches git repositories over https only and its
+`HOME` is `/var/lib/cardout`, so it needs nothing there. Drop that line if your setup does (for example ssh git URLs
 with keys under a user's `~/.ssh`). Check the result with `systemd-analyze security cardout`.
 
 To serve in public mode instead, change `ExecStart` to `--listen 0.0.0.0:8080 --public-url https://...`

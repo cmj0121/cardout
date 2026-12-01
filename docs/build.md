@@ -3,8 +3,9 @@
 English | [繁體中文](build.zh-TW.md)
 
 The `cardout` CLI is early: today it prints its version, serves a card API backed by SQLite or PostgreSQL, serves the
-agent tools over MCP with the skill to install, and serves the web board on the same cards. To run it in a container
-instead, see [Docker](modes.md#docker).
+agent tools over MCP with the skill to install, serves the web board on the same cards, exports and imports the
+board, and rolls the database back for an older release. To run it in a container instead, see
+[Docker](modes.md#docker).
 
 ## Build and run
 
@@ -16,15 +17,17 @@ bin/cardout serve       # serves http://127.0.0.1:8080 (loopback only), cards in
 bin/cardout serve --demo   # seeds demo repositories and cards when the database is empty
 bin/cardout serve --listen 127.0.0.1:9000   # any loopback address; others need --public-url
 bin/cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com   # public mode, see below
-bin/cardout serve --mode service --public-url https://cards.example.com   # service mode, needs CARDOUT_TOKEN
+bin/cardout serve --mode service --public-url https://cards.example.com   # service mode, needs sign-in or CARDOUT_TOKEN
 bin/cardout serve --data-dir /var/lib/cardout   # git caches for non-GitHub repositories (default ./cardout-data)
+bin/cardout serve --standby-listen 127.0.0.1:8081   # answers /healthz while it waits for the leader lock
 bin/cardout export --file board.json   # one JSON file; no tokens or secrets; --file - writes stdout
 bin/cardout import --file board.json   # refuses when a repository hash or URL is already there
 bin/cardout import --file board.json --on-conflict=replace   # replace those repositories; their tokens are dropped
+bin/cardout migrate down-to 6   # roll the tables back to version 6 for an older release; stop serve first
 ```
 
 Open `http://127.0.0.1:8080` to use the [web board](board.md). Cards live in `./cardout.db` unless you choose
-other [storage](modes.md#storage).
+other [storage](modes.md#storage), which also covers `migrate down-to`.
 
 `GET /api/version` returns the build as JSON, e.g. `{"commit":"<commit>","name":"cardout","version":"0.1.0"}`.
 `/healthz` and `/readyz` answer a load balancer or orchestrator; see [Probes](modes.md#probes).
@@ -35,6 +38,8 @@ other [storage](modes.md#storage).
 (the Go tests and the web UI tests, Node 22.8 or later) and the `scripts/compose.sh` tests, `make test-pg` runs
 the Go tests against the PostgreSQL database in `CARDOUT_TEST_PG_DSN` as well, and `make clean` removes `bin/`
 and `coverage.out`.
+A plain `make` installs the pre-commit hook and sets the git commit template, `make upgrade` runs
+`pre-commit autoupdate`, and `make help` lists the targets.
 A plain `go build` skips the version injection and reports `dev (unknown)`.
 
 `make up` builds and starts CardOut in Docker, or switches to that new build when one is already running, and
@@ -58,7 +63,7 @@ does not take it, so it can run while the server is up.
 
 The script prints every package that falls short, then exits non-zero. `make test` runs it, so CI checks it on
 every push. `COVER_MIN=90 make cover` tries another threshold; change the default only together with the
-tests that reach it.
+tests that reach it. `COVER_PROFILE` names the Go profile, `coverage.out` by default.
 
 To see what a package misses, open the Go profile the gate leaves behind:
 

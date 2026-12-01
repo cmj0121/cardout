@@ -70,7 +70,8 @@ follow their tasks and bugs. A card whose status is derived shows `"derived": tr
 
 An epic or story cannot be picked, so it never has a holder and no agent moves its status: picking one is
 `forbidden`. You can still order it among its siblings, and a human can still close one that is no longer needed.
-A closed epic or story stays `closed` whatever its children do, and no new card can be filed under it.
+A closed epic or story stays `closed` whatever its children do, and no card can be filed or moved under it, nor
+under a closed task or bug.
 
 ## Fields
 
@@ -81,6 +82,9 @@ A closed epic or story stays `closed` whatever its children do, and no new card 
 | **Summary**             | What the work is and why it matters.    | Someone new to the card understands the intent. |
 | **Acceptance criteria** | The conditions that make the card done. | Each one can be checked with a clear yes or no. |
 
+A subject is at most 200 characters and a summary 20,000; a card holds up to 100 acceptance criteria of up to 1,000
+characters each.
+
 Acceptance criteria are what the work on a card is checked against in `verifying`, by the holder, with humans
 taking part through review comments. That check is the normal path before the work lands. A repository can require
 acceptance criteria, so that a card without them goes to a human before any work starts (see
@@ -88,11 +92,12 @@ acceptance criteria, so that a card without them goes to a human before any work
 
 Alongside its fields, every card keeps:
 
-| Record           | What it shows                                                        |
-| ---------------- | -------------------------------------------------------------------- |
-| **Branch or PR** | Where the work for the card lives while it is being built.           |
-| **GitHub issue** | The issue the card was imported from, when it was.                   |
-| **Activity log** | Every change to the card: who filed it, each status, each note left. |
+| Record           | What it shows                                                                |
+| ---------------- | ---------------------------------------------------------------------------- |
+| **Branch or PR** | Where the work for the card lives while it is being built.                   |
+| **GitHub issue** | The issue the card was imported from, when it was.                           |
+| **Dependencies** | The cards it [waits on](lifecycle.md#dependencies) before an agent picks it. |
+| **Activity log** | Every change to the card: who filed it, each status, each note left.         |
 
 The holder records the branch and pull request as it works, and a human can set or clear them from the board.
 
@@ -119,7 +124,7 @@ The activity log is the card's story. Anyone can open a card and see how it got 
 
 ## Filing cards
 
-Cards can be filed in two ways, and both produce the same kind of card:
+Cards can be filed in three ways, and all produce the same kind of card:
 
 | Way             | How it works                                                                                    |
 | --------------- | ----------------------------------------------------------------------------------------------- |

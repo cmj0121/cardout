@@ -67,7 +67,7 @@ CO-3F9A1B2C-1   Epic   Offline mode
 
 Epic 或 story 不能被認領，因此永遠沒有持有者，也不會有 agent 移動它的狀態：認領它會得到 `forbidden`。
 它仍可在同層 card 之間調整順序，人類也仍可關閉不再需要的 epic 或 story。
-已關閉的 epic 或 story 無論子 card 如何都維持 `closed`，也不能再在它底下建立新的 card。
+已關閉的 epic 或 story 無論子 card 如何都維持 `closed`，也不能在它底下建立或移入 card；已關閉的 task 或 bug 也一樣。
 
 ## 欄位
 
@@ -78,17 +78,21 @@ Epic 或 story 不能被認領，因此永遠沒有持有者，也不會有 agen
 | **Summary**             | 這項工作是什麼、為什麼重要。 | 第一次看到的人也能理解用意。       |
 | **Acceptance criteria** | 讓 card 算完成的條件。       | 每一條都能以「是」或「否」來檢查。 |
 
+Subject 最多 200 個字元，summary 最多 20,000 個字元；一張 card 最多有 100 條 acceptance criteria，每條最多
+1,000 個字元。
+
 Acceptance criteria 是 card 在 `verifying` 時檢驗工作成果的依據，由持有者檢驗，人類則透過 card 上的審查 comment 參與。
 這項檢驗是工作成果進入預設分支前的正常流程。儲存庫可以要求必須填寫 acceptance criteria，
 讓缺少它的 card 在開始工作前先交給人類處理（見[儲存庫規則](repo-rules.zh-TW.md)）。
 
 除了欄位之外，每張 card 還會保存：
 
-| 紀錄             | 顯示內容                                                |
-| ---------------- | ------------------------------------------------------- |
-| **分支或 PR**    | card 在建置期間，工作成果所在的位置。                   |
-| **GitHub issue** | card 從哪個 issue 匯入（若是匯入的）。                  |
-| **活動紀錄**     | card 的每一次變更：誰建立的、每個狀態、每則留下的備註。 |
+| 紀錄             | 顯示內容                                                       |
+| ---------------- | -------------------------------------------------------------- |
+| **分支或 PR**    | card 在建置期間，工作成果所在的位置。                          |
+| **GitHub issue** | card 從哪個 issue 匯入（若是匯入的）。                         |
+| **相依**         | agent 認領它之前，它要[等待](lifecycle.zh-TW.md#相依)的 card。 |
+| **活動紀錄**     | card 的每一次變更：誰建立的、每個狀態、每則留下的備註。        |
 
 持有者在工作時記錄分支與 pull request，人類也可以在看板上設定或清除它們。
 

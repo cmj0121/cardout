@@ -39,9 +39,9 @@ Agent 會把 skill 檔案下載到 `~/.claude/skills/cardout/`，若只用於單
 ### 更新 skill
 
 安裝時會把 skill 的版本存成 `SKILL.md` 旁的 `VERSION`。skill 每次執行開始時會與伺服器的版本（`skill_version`）比對。
-伺服器提供較新的 skill，或本機沒有 `VERSION` 時，agent 會告訴你兩個版本並詢問是否更新。你同意後，它透過不需 token 的
-`skill_install` MCP 工具取得安裝指令，在 skill 目錄執行一次；之後請重新啟動 Claude Code，或請它沿用已安裝的 skill
-繼續。安裝索引上的 `curl` 指令仍然可用。無法檢查時，它只用一行說明，然後繼續執行。請見
+兩者不同，或本機沒有 `VERSION` 時，agent 會告訴你兩個版本，並詢問要更新還是繼續。你同意後，它透過不需 token 的
+`skill_install` MCP 工具取得安裝指令，在 skill 目錄執行一次；更新在你重新啟動 Claude Code 後生效，這次 run 則以已載入的
+skill 繼續。安裝索引上的 `curl` 指令仍然可用。無法檢查時，它只用一行說明，然後繼續執行。請見
 [MCP](mcp.zh-TW.md#skill-版本)。
 
 ### 只留在本機的規則

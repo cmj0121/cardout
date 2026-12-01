@@ -16,8 +16,8 @@ How CardOut fits together: who does what, and where the server, the agents, the 
   tree of nested cards: an epic with its stories and tasks, each with a summary and acceptance criteria.
 - **Hand the agent a goal, and it works every matching card.** A card, a story or epic, a type such as "fix all
   bugs", or a topic: the agent lists the matching cards, asks you to confirm once, queues them, then runs each one
-  to its end. `/cardout auto` skips the question and keeps working whatever a human queued, up to 20 cards, two
-  failures in a row or 3 hours.
+  to its end. `/cardout auto` skips the question and keeps working whatever a human queued, up to 20 started cards,
+  two failures in a row or 3 hours.
 - **Agents can merge what passes.** Pull requests wait for your review by default; set `agents.auto_merge: true` in
   `.cardout.yaml` and an agent merges a card's pull request once it passes (see
   [Repository rules](repo-rules.md#auto-merge)).
@@ -25,7 +25,8 @@ How CardOut fits together: who does what, and where the server, the agents, the 
   so one card's work never bleeds into the next. Up to `agents.parallel` sub-agents (3 by default) work at once,
   each in its own git worktree.
 - **Repositories are registered by git URL.** Any host works; the server generates the repository hash that every
-  card key carries. A private GitHub repository takes a GitHub access token, stored encrypted.
+  card key carries. A private GitHub repository reads with a GitHub access token, stored encrypted, or with the
+  token of your GitHub sign-in.
 - **Git is the single source of truth for `merged`.** Once a card has passed verification, the server checks the
   default branch, and when a commit carrying the card's key as a commit trailer lands there after the card reached
   `verifying`, the card is merged. A `closed` card is never handled again, and a `blocked` card waits for a human.
@@ -71,3 +72,18 @@ The skill works in your local clone: it builds, commits and pushes there. The se
 the repository's remote, `.cardout.yaml` and the commit trailers on the default branch: GitHub through its REST API,
 any other host through the `git` binary over `https`, with a minimal fetch and no clone. See
 [Modes](modes.md#where-your-code-is-read).
+
+## Code layout
+
+| Path                        | What it holds                                                                     |
+| --------------------------- | --------------------------------------------------------------------------------- |
+| `cmd/cardout`               | The binary: `serve`, `export`, `import` and `migrate`.                            |
+| `internal/server`           | The HTTP server: the board's JSON API, MCP, sign-in, the merge check and metrics. |
+| `internal/store`            | Cards, repositories and rules, on SQLite or PostgreSQL.                           |
+| `internal/store/migrations` | The schema migrations, one folder per database; `serve` runs them on start.       |
+| `internal/gitsrc`           | Reads a repository's remote: the GitHub REST API, else the `git` binary.          |
+| `internal/secret`           | Encrypts stored access tokens with `CARDOUT_SECRET`.                              |
+| `internal/version`          | The build version, set at link time.                                              |
+| `web`                       | The board: plain JavaScript and CSS in `web/static`, embedded in the binary.      |
+| `skill`                     | The CardOut skill for agents, embedded and served under `/skill/`.                |
+| `scripts`, `deploy`         | The `make up` and coverage scripts; Caddy, systemd and launchd files.             |

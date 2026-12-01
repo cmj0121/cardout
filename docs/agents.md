@@ -38,11 +38,11 @@ tool an agent can call.
 ### Updating the skill
 
 The install saves the skill's version as `VERSION` next to `SKILL.md`. At the start of every run the skill compares
-it with the server's (`skill_version`). When the server serves a newer skill, or the local `VERSION` is missing, the
-agent tells you, with both versions, and asks whether to update. When you agree, it fetches the install command
-through the `skill_install` MCP tool, which needs no token, and runs it once in the skill's directory; restart
-Claude Code afterwards, or tell it to go on with the installed skill. The install index's `curl` command still
-works too. When it cannot check, it says so in one line and carries on. See
+it with the server's (`skill_version`). When they differ, or the local `VERSION` is missing, the agent tells you,
+with both versions, and asks whether to update or go on. When you agree, it fetches the install command through the
+`skill_install` MCP tool, which needs no token, and runs it once in the skill's directory; the update takes effect
+after you restart Claude Code, and the run goes on with the skill already loaded. The install index's `curl`
+command still works too. When it cannot check, it says so in one line and carries on. See
 [MCP](mcp.md#skill-version).
 
 ### Rules kept local

@@ -75,21 +75,23 @@ got there, its `merge` event included, so a `closed` card no longer always means
 
 ## Transitions
 
-| From                         | To           | When                                                               |
-| ---------------------------- | ------------ | ------------------------------------------------------------------ |
-| `initial`                    | `queued`     | A human or an agent queues the card, or an epic or story above it. |
-| `queued`                     | `initial`    | A human or an agent unqueues it, while nobody holds it.            |
-| `queued`                     | `planning`   | The holder starts shaping the approach.                            |
-| `planning`                   | `processing` | The holder has settled on an approach.                             |
-| `processing`                 | `verifying`  | The holder has built the work.                                     |
-| `verifying`                  | `processing` | Verification fails, and the holder goes back to fix the work.      |
-| `verifying`, passed          | `merged`     | The merge check finds a commit carrying the card's key.            |
-| `queued`                     | `blocked`    | The repository requires acceptance criteria and the card has none. |
-| `queued` through `verifying` | `blocked`    | The holder cannot go on alone, following the repo rules.           |
-| `verifying`                  | `blocked`    | The card passed, but the last merge check still finds no commit.   |
-| `blocked`                    | any status   | A human resolves it, comments and moves it; never to `merged`.     |
-| any status except `merged`   | `closed`     | A human, or the holder, ends it with a comment saying why.         |
-| `merged`                     | `closed`     | A human on the board closes it, alone or with every merged card.   |
+| From                          | To           | When                                                               |
+| ----------------------------- | ------------ | ------------------------------------------------------------------ |
+| `initial`                     | `queued`     | A human or an agent queues the card, or an epic or story above it. |
+| `queued`                      | `initial`    | A human or an agent unqueues it, while nobody holds it.            |
+| `queued`                      | `planning`   | The holder starts shaping the approach.                            |
+| `planning`                    | `processing` | The holder has settled on an approach.                             |
+| `processing`                  | `verifying`  | The holder has built the work.                                     |
+| `verifying`                   | `processing` | Verification fails, and the holder goes back to fix the work.      |
+| `verifying`, passed           | `merged`     | The merge check finds a commit carrying the card's key.            |
+| `queued`                      | `blocked`    | The repository requires acceptance criteria and the card has none. |
+| `queued` through `verifying`  | `blocked`    | The holder cannot go on alone, following the repo rules.           |
+| `verifying`                   | `blocked`    | Verification fails as many times as the repository allows.         |
+| `verifying`                   | `blocked`    | The card passed, but the last merge check still finds no commit.   |
+| `initial` through `verifying` | `blocked`    | The card it is stacked on is closed without merging.               |
+| `blocked`                     | any status   | A human resolves it, comments and moves it; never to `merged`.     |
+| any status except `merged`    | `closed`     | A human, or the holder, ends it with a comment saying why.         |
+| `merged`                      | `closed`     | A human on the board closes it, alone or with every merged card.   |
 
 A card that lacks required acceptance criteria is blocked by the first agent to pick it, before any work starts.
 
@@ -175,7 +177,8 @@ waits for it.
   lists it in `closedDeps`, and the board shows the reason. A human removes or replaces the dependency.
 - **Setting it.** On filing (`card_file`, each `card_file_tree` node), by the holder with `card_link`
   `depends_on`, or by a human on the board's card edit form or `PATCH` `dependsOn`. Each dependency must exist, be in
-  the same repository, be another task or bug, not be `closed`, and no chain of dependencies may loop.
+  the same repository, be another task or bug, not be `closed`, and no chain of dependencies may loop. A card has at
+  most 50, and those of a `merged` or `closed` card no longer change.
 
 `dependsOn` decides **when** a card is dispatched; `stackedOn` records **what git base** its branch is built on.
 The coordinator derives the base from the dependencies: a card whose one unmerged dependency has passed is stacked on
@@ -196,7 +199,7 @@ When the handle time runs out, CardOut clears the pick label:
 | What             | After the handle time runs out                                         |
 | ---------------- | ---------------------------------------------------------------------- |
 | **Status**       | Unchanged: the card stays in the status it is in.                      |
-| **Pick label**   | Cleared, and the clearing is written to the activity log.              |
+| **Pick label**   | Cleared, with no event in the activity log.                            |
 | **Former agent** | No longer the holder: it cannot move the card or comment as one.       |
 | **Next agent**   | Any agent can pick the card and carry on from the comments left on it. |
 
@@ -233,8 +236,8 @@ A card that passed does not wait forever. The server checks it a limited number 
 interval, and both come from the [repository rules](repo-rules.md): for example at most every 15 minutes, 5 times.
 A check the server cannot make, because it cannot read the repository, is not counted, so a card is never blocked
 while nobody could check it; the board shows the repository as unreadable instead. When a human moves a card out of
-`blocked`, its pass and its check count are cleared, so a card returned to `verifying` is verified and passed
-again, then gets the full number of checks.
+`blocked`, its pass, its check count and its failed verifications are cleared, so a card returned to `verifying` is
+verified and passed again, then gets the full number of checks.
 
 | Merge check result                 | What happens to the card                                                       |
 | ---------------------------------- | ------------------------------------------------------------------------------ |
@@ -272,7 +275,7 @@ when:
 
 | Reason                         | Example                                                                           |
 | ------------------------------ | --------------------------------------------------------------------------------- |
-| **Verification keeps failing** | The work fails verification more times than the repository allows.                |
+| **Verification keeps failing** | The work fails verification as many times as the repository allows.               |
 | **The work never lands**       | The card passed verification, but the last merge check still finds no commit.     |
 | **The card is incomplete**     | The repository requires acceptance criteria, and the card has none.               |
 | **The agent needs a decision** | The work depends on a choice only a human can make, or on access the agent lacks. |

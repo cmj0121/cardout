@@ -31,7 +31,7 @@ cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com
 | `/r/<HASH>`    | 公開儲存庫的入口頁面：名稱與各狀態的 card 數量。                               |
 | `/healthz`     | Liveness probe（見 [Probe](#probe)）。                                         |
 | `/readyz`      | Readiness probe（見 [Probe](#probe)）。                                        |
-| 其他路徑       | `404 not found`：看板、`/api/*`、`/mcp` 與 `/skill/*`。                        |
+| 其他路徑       | `404 not found`：看板、`/api/*`、`/mcp`、`/skill/*` 與 `/metrics`。            |
 
 從其他電腦、`Host` 為公開 host 的任何用戶端，或帶有轉送 header（`X-Forwarded-For`、`X-Forwarded-Host`、
 `X-Forwarded-Proto`、`Forwarded` 或 `X-Real-IP`）的任何請求，只能以 `GET` 與 `HEAD` 存取上述路徑；
@@ -182,7 +182,7 @@ Allow 會把一次性的 code 送回用戶端，用戶端再以 PKCE verifier �
   因此 code 只能送到擁有者電腦上的程式；必須使用 PKCE `S256`。Code 有效 5 分鐘，只能使用一次。
 - Access token 是擁有者的一個 session：有效 30 天，資料庫只存它的 SHA-256，並以核准它的 login 行事。
   不提供 refresh token：過期後用戶端會要求重新登入。
-- 在看板上以 **Forget token** 登出會刪除帳號，連同它核准的所有 access token。
+- 在看板上以 **Sign out and forget my GitHub token** 登出會刪除帳號，連同它核准的所有 access token。
 - 瀏覽器的部分在 session cookie 所在的公開 origin 上進行；protected-resource metadata 指向用戶端所用 host 的 `/mcp`。
 
 Access token 無法安裝 skill：agent 的 web fetch 無法登入。沒有 `CARDOUT_TOKEN` 時，請從本儲存庫的 checkout 安裝
@@ -200,8 +200,8 @@ claude mcp add --transport http cardout https://cards.example.com/mcp \
 curl -H "Authorization: Bearer $CARDOUT_TOKEN" https://cards.example.com/metrics
 ```
 
-Service 模式下的 `/skill/` 以公開 URL 作為 origin，其中的 `curl` 與 `claude mcp add` 指令會送出
-`Authorization: Bearer $CARDOUT_TOKEN`。它從不包含 token 本身，而是請你先在 agent 的環境中設定 `CARDOUT_TOKEN`。
+Service 模式下的 `/skill/` 以公開 URL 作為 origin；設定了 `CARDOUT_TOKEN` 時，其中的 `curl` 與 `claude mcp add`
+指令會送出 `Authorization: Bearer $CARDOUT_TOKEN`。它從不包含 token 本身，而是請你先在 agent 的環境中設定 `CARDOUT_TOKEN`。
 Agent 讀取 `/skill/` 本身也需要這個 token（見 [MCP](mcp.zh-TW.md#安裝)）。
 
 要輪替 token，請修改 `CARDOUT_TOKEN` 並重新啟動伺服器；之後每個用戶端都需要新的 token。同一時間只有一個 token。
@@ -535,6 +535,23 @@ bin/cardout migrate down-to 3
 降到 3 會刪除 GitHub 帳號、session，以及匯入的儲存庫與帳號之間的連結，因此由 GitHub 匯入的儲存庫會失去 token。
 請在 **Repo setup** 為每個私有儲存庫重新加上 token。
 
+目前的資料表版本為 15（見上方）。版本 8 到 14 各自加入欄位或資料表；降到它之前，會連同其值刪除它加入的內容。
+要退回版本 N 之前的版本，請降到 N − 1：
+
+| 版本 | 加入的內容                                             |
+| ---- | ------------------------------------------------------ |
+| 8    | Card 匯入來源的 GitHub issue。                         |
+| 9    | Card 與其 GitHub issue 的同步狀態。                    |
+| 10   | 交給 card 持有者的 pick token 的 hash。                |
+| 11   | Card 的分支所疊在其上的 card。                         |
+| 12   | Card 所相依的 card。                                   |
+| 13   | Coordinator 的執行報告。                               |
+| 14   | 儲存庫的規則來源，以及是否在其上找到 `.cardout.yaml`。 |
+
+```sh
+bin/cardout migrate down-to 7
+```
+
 ## Probe
 
 兩個 endpoint 讓 load balancer 或 orchestrator 得知伺服器的狀態。兩者都回應 `GET` 與 `HEAD`，
@@ -633,7 +650,7 @@ curl -H "Authorization: Bearer $CARDOUT_TOKEN" http://localhost:8080/api/v1/repo
   在 service 模式下，可從 host 帶著 bearer token 讀取。
 - **GitHub 登入只在 service 模式下可用。** 在公開模式下，[登入](#github-登入)只限 loopback，因此容器的
   `--listen` 不是 loopback 時，伺服器會略過登入並記錄一則警告；公開模式不儲存任何 token，因此 `CARDOUT_SECRET` 為選填。在 service 模式下，看板需要登入，
-  callback 位於 `<--public-url>/auth/github/callback`；API 與 agent 工具只需要 token。
+  callback 位於 `<--public-url>/auth/github/callback`；API 與 agent 工具接受 token 或 OAuth access token。
 
 ### Compose
 
@@ -819,7 +836,7 @@ Push 以 `v` 開頭的 tag 會執行 `.github/workflows/release.yml`，它先執
 通過後再以 `.goreleaser.yaml` 執行 [GoReleaser](https://goreleaser.com)，發布一個 GitHub release，內含：
 
 - 六個執行檔，涵蓋 Linux、macOS 與 Windows 的 `amd64` 與 `arm64`，打包為 `tar.gz`（Windows 為 `zip`），
-  內附 README；
+  內附 README 與授權條款；
 - `checksums.txt`，以及由 git 歷史產生的 changelog；
 - 多架構（`linux/amd64`、`linux/arm64`）映像檔 `ghcr.io/cmj0121/cardout:<version>`，非 prerelease 時另加 `latest` tag。
 

@@ -76,21 +76,23 @@ merged card 再移到 `closed`，把已完成的工作從看板上收起（見[�
 
 ## 狀態轉換
 
-| 從                      | 到           | 時機                                                          |
-| ----------------------- | ------------ | ------------------------------------------------------------- |
-| `initial`               | `queued`     | 人類或 agent 將這張 card，或它上層的 epic 或 story 排入佇列。 |
-| `queued`                | `initial`    | 沒有人持有時，人類或 agent 將它移出佇列。                     |
-| `queued`                | `planning`   | 持有者開始規劃做法。                                          |
-| `planning`              | `processing` | 持有者已決定做法。                                            |
-| `processing`            | `verifying`  | 持有者已完成建置。                                            |
-| `verifying`             | `processing` | 驗證失敗，持有者回頭修正成果。                                |
-| `verifying`，已通過     | `merged`     | Merge 檢查找到帶有 card 鍵值的 commit。                       |
-| `queued`                | `blocked`    | 儲存庫要求必須有 acceptance criteria，但這張 card 沒有。      |
-| `queued` 到 `verifying` | `blocked`    | 持有者無法獨力繼續，依循儲存庫規則。                          |
-| `verifying`             | `blocked`    | card 已通過驗證，但最後一次 merge 檢查仍找不到 commit。       |
-| `blocked`               | 任何狀態     | 人類解決問題、移動 card 並留下 comment；不能移到 `merged`。   |
-| `merged` 以外的任何狀態 | `closed`     | 人類或持有者結束它，並以 comment 說明原因。                   |
-| `merged`                | `closed`     | 看板上的人類關閉它，單張或連同所有 merged card 一起。         |
+| 從                       | 到           | 時機                                                          |
+| ------------------------ | ------------ | ------------------------------------------------------------- |
+| `initial`                | `queued`     | 人類或 agent 將這張 card，或它上層的 epic 或 story 排入佇列。 |
+| `queued`                 | `initial`    | 沒有人持有時，人類或 agent 將它移出佇列。                     |
+| `queued`                 | `planning`   | 持有者開始規劃做法。                                          |
+| `planning`               | `processing` | 持有者已決定做法。                                            |
+| `processing`             | `verifying`  | 持有者已完成建置。                                            |
+| `verifying`              | `processing` | 驗證失敗，持有者回頭修正成果。                                |
+| `verifying`，已通過      | `merged`     | Merge 檢查找到帶有 card 鍵值的 commit。                       |
+| `queued`                 | `blocked`    | 儲存庫要求必須有 acceptance criteria，但這張 card 沒有。      |
+| `queued` 到 `verifying`  | `blocked`    | 持有者無法獨力繼續，依循儲存庫規則。                          |
+| `verifying`              | `blocked`    | 驗證失敗的次數達到儲存庫允許的上限。                          |
+| `verifying`              | `blocked`    | card 已通過驗證，但最後一次 merge 檢查仍找不到 commit。       |
+| `initial` 到 `verifying` | `blocked`    | 它疊著的 card 沒有 merge 就被關閉。                           |
+| `blocked`                | 任何狀態     | 人類解決問題、移動 card 並留下 comment；不能移到 `merged`。   |
+| `merged` 以外的任何狀態  | `closed`     | 人類或持有者結束它，並以 comment 說明原因。                   |
+| `merged`                 | `closed`     | 看板上的人類關閉它，單張或連同所有 merged card 一起。         |
 
 缺少必要 acceptance criteria 的 card，會由第一個認領它的 agent 在任何工作開始之前設為 blocked。
 
@@ -169,7 +171,7 @@ task 或 bug 可以**相依**同一儲存庫的其他 task 或 bug：它的 `dep
   列出它，看板顯示原因。由人類移除或替換這個相依。
 - **設定方式。** 建立時（`card_file`、`card_file_tree` 的每個節點）、持有者以 `card_link` 的 `depends_on`，
   或人類在看板的 card 編輯表單、`PATCH` 的 `dependsOn`。每個相依都必須存在、在同一儲存庫、是另一張 task 或 bug、
-  不是 `closed`，而且相依關係不能形成環。
+  不是 `closed`，而且相依關係不能形成環。一張 card 最多 50 個相依，`merged` 或 `closed` card 的相依不能再變更。
 
 `dependsOn` 決定 card **何時**派出；`stackedOn` 記錄它的 branch 建在**哪個 git base** 上。協調者從相依推導 base：
 唯一尚未 merge 的相依已通過驗證時，card 就疊在它上面，持有者再以 `card_link` 的 `stacked_on` 記錄。
@@ -189,7 +191,7 @@ card 則留在原本的狀態，等待下一個 agent。
 | 項目             | 處理期限到期之後                                              |
 | ---------------- | ------------------------------------------------------------- |
 | **狀態**         | 不變：card 留在原本的狀態。                                   |
-| **認領標籤**     | 被清除，清除的紀錄會寫入活動紀錄。                            |
+| **認領標籤**     | 被清除，活動紀錄中不會留下事件。                              |
 | **原本的 agent** | 不再是持有者：無法再以持有者身分移動 card 或留下 comment。    |
 | **下一個 agent** | 任何 agent 都能認領這張 card，並依據留在上面的 comment 接續。 |
 
@@ -221,7 +223,7 @@ card 就變成 `merged`。
 通過驗證的 card 不會無止境地等下去。伺服器檢查它的次數有限，每個間隔內最多一次，
 兩者都來自[儲存庫規則](repo-rules.zh-TW.md)：例如最多每 15 分鐘一次，共 5 次。
 伺服器因為讀不到儲存庫而無法進行的檢查不會計入次數，因此 card 不會在無法檢查的期間被設為 blocked；
-看板會改為將該儲存庫顯示為無法讀取。人類將 card 移出 `blocked` 時，它的通過紀錄與檢查次數都會清除，
+看板會改為將該儲存庫顯示為無法讀取。人類將 card 移出 `blocked` 時，它的通過紀錄、檢查次數與驗證失敗次數都會清除，
 因此回到 `verifying` 的 card 要重新驗證、通過之後，才會重新擁有完整的檢查次數。
 
 | merge 檢查的結果       | card 會如何                                                              |
@@ -257,7 +259,7 @@ Card 會在下列情況變成 blocked：
 
 | 原因                 | 例子                                                        |
 | -------------------- | ----------------------------------------------------------- |
-| **驗證一再失敗**     | 成果驗證失敗的次數超過儲存庫允許的上限。                    |
+| **驗證一再失敗**     | 成果驗證失敗的次數達到儲存庫允許的上限。                    |
 | **成果始終沒有落地** | card 已通過驗證，但最後一次 merge 檢查仍找不到 commit。     |
 | **card 內容不完整**  | 儲存庫要求必須有 acceptance criteria，但這張 card 沒有。    |
 | **agent 需要決策**   | 工作取決於只有人類能做的選擇，或需要 agent 沒有的存取權限。 |
