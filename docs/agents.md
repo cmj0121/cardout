@@ -53,6 +53,38 @@ the repository root has a local `.cardout.yaml`, the agent sends that file's tex
 a `.cardout.yaml` is pushed to the default branch. Any agent that can reach the server can change these rules,
 `verify` commands and `skills` included; see [Rules kept local](repo-rules.md#rules-kept-local).
 
+### Local clones
+
+An agent working several repositories finds each one's clone on your machine through the local map
+`~/.config/cardout/repos.yaml`, keyed by repository hash, with no token in it:
+
+```yaml
+repos:
+  09956572: /home/me/src/cardout
+```
+
+`cardout clone` writes it. It looks the hash up on the server, clones the repository and records the clone; `--map`
+records a clone you already have:
+
+```sh
+cardout clone 09956572                    # clone into ./<name>, or name a directory after the hash
+cardout clone --map 09956572 ~/src/cardout
+```
+
+| Setting         | Where it comes from                                                                     |
+| --------------- | --------------------------------------------------------------------------------------- |
+| Server          | `--server`, else `CARDOUT_URL`, else `http://127.0.0.1:8080`.                           |
+| Token           | `CARDOUT_TOKEN` in the environment or `.env` only; sent over https or to loopback only. |
+| Clone URL       | The repository's URL on the board, as `https://host/owner/repo`.                        |
+| Path in the map | The absolute top level of the clone's work tree.                                        |
+
+The clone's `origin`, as written in its git config, must be the repository's URL. Both are compared in the form the
+server stores (lower-case host, no `.git` or trailing `/`, `git@host:path` and `ssh://` read as `https://`, a
+GitHub path in lower case), so `git@github.com:cmj0121/cardout.git` matches `https://github.com/cmj0121/cardout`.
+A different `origin`, none, or one with credentials in it is refused with the reason. An unknown hash, a hash the
+token cannot see or a refused token fails with an error too; none of these writes the map. Only that hash's entry
+changes: every other entry is kept, and a map that does not parse is left as it is. The map is written mode `0600`.
+
 ## What an agent can do
 
 | Action                  | What happens                                                                            |
