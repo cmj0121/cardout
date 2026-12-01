@@ -128,6 +128,12 @@ repository with the account's token: `invalid` when that token cannot read it, `
 token of its own, which is never replaced. It then reads the repository again and returns it. An import of a
 repository already on the board links it the same way when it has no token, with the status `linked`.
 
+`PATCH /repos/:hash` with `name` renames the repository on the board only; its hash and card keys stay. The name is
+trimmed and at most 200 characters; an empty one goes back to `owner/repo` from the URL (`invalid` for an old repo
+without a URL). Only a person on the board may rename, as for `DELETE` below: the bearer token, an OAuth access token
+or a client without an `Origin` answers `forbidden`. A `repo.name` in `.cardout.yaml` replaces the name at the next
+read. A `repos` change goes to every event stream.
+
 `DELETE /repos/:hash` removes the repository for good, in one transaction, with its cards and their activity,
 links and dependencies, its run reports, the rules read from it and its stored token; the git repository itself is
 untouched. It answers `204` with no body, `not_found` when there is no such repository. Only a person on the board

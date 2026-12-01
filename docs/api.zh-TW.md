@@ -127,6 +127,11 @@ merge checker 最後一次讀取的時間，`nextCheckAt` 是該時間加上規�
 時回 `conflict`，那個 token 永遠不會被取代。之後重新讀取儲存庫並回傳它。匯入已在看板上、且沒有 token 的儲存庫時，
 也會以同樣方式連結，狀態為 `linked`。
 
+`PATCH /repos/:hash` 帶 `name` 只改儲存庫在看板上的名稱；hash 與 card key 不變。名稱會去掉前後空白，最多 200
+個字元；留空則回到 URL 的 `owner/repo`（沒有 URL 的舊 repo 回 `invalid`）。與下方的 `DELETE` 相同，只有看板上的人
+能改名：bearer token、OAuth access token 或不帶 `Origin` 的用戶端回 `forbidden`。`.cardout.yaml` 的 `repo.name`
+會在下次讀取時取代這個名稱。改名後每條事件串流都會收到 `repos` 變更。
+
 `DELETE /repos/:hash` 在單一 transaction 中永久移除儲存庫，連同它的 card 與 card 的 activity、連結與依賴關係、
 run 報告、從它讀到的規則與儲存的 token；git 儲存庫本身不受影響。成功時回 `204` 且沒有 body，儲存庫不存在時回
 `not_found`。只有看板上的人能刪除：service 模式下請求需要擁有者的 session cookie，bearer token 或 OAuth access token

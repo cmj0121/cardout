@@ -90,6 +90,10 @@ repository first.
   engines**, which shows the repo's `seo.visibility`, links to `robots.txt`, the sitemaps and, when public,
   `/r/<hash>`, and a copyable
   `seo:` snippet for `.cardout.yaml`. The version is in the account menu.
+- **Name**, first in **Repo setup** and shown whatever the repo's read status, renames the repo on the board; the
+  hash and card keys stay. **Save name** with the field empty goes back to `owner/repo`; a name over 200 characters
+  shows its error by the field and is not sent. The navbar's repo picker, the overview and every other open board
+  show the new name at once. A `repo.name` in `.cardout.yaml` replaces it at the next read.
 - **Delete repository**, last in **Repo setup** and shown whatever the repo's read status (an unreadable one
   included), removes the repo from CardOut for good: it lists what goes (its cards with their comments and history,
   their links and dependencies, its run reports, rules and stored token), points at **Export CSV** first, and
