@@ -43,22 +43,23 @@
 
 ## 規則涵蓋的範圍
 
-| 規則                         | 決定的事                                                                     |
-| ---------------------------- | ---------------------------------------------------------------------------- |
-| **儲存庫 hash**              | 每個 card 鍵值中的 8 個十六進位字元，例如 `CO-3F9A1B2C-42` 中的 `3F9A1B2C`。 |
-| **預設分支**                 | card 的 commit 必須進入哪個分支，card 才算 `merged`。                        |
-| **Commit trailer**           | commit 如何註明它交付的是哪張 card。                                         |
-| **驗證**                     | card 在 `verifying` 時，除了 acceptance criteria 之外還必須通過的檢查。      |
-| **重試上限**                 | 驗證可以失敗幾次，超過就將 card 設為 `blocked`。                             |
-| **缺少 acceptance criteria** | 沒有 acceptance criteria 的 card 是否由第一個認領它的 agent 設為 `blocked`。 |
-| **處理期限**                 | 持有者持有已認領的 card 而不採取行動，最多能持續多久，認領才會被清除。       |
-| **Merge 檢查間隔**           | 對通過驗證的 card，伺服器兩次 merge 檢查之間的最短間隔，例如 15 分鐘。       |
-| **Merge 檢查上限**           | 已通過的 card 最多能有幾次 merge 檢查，之後就設為 `blocked`，例如 5 次。     |
-| **搜尋引擎可見度**           | 搜尋引擎是否可以索引這個儲存庫的公開入口頁面。預設為私有。                   |
-| **平行 agent**               | 最多能有幾個 sub-agent 同時處理 card，例如 3 個。一次執行可以用得更少。      |
-| **自動 merge**               | card 通過驗證後，agent 是自行 merge 它的 pull request，還是留著等人。        |
-| **Card 語言**                | agent 撰寫 card 內容與留言所用的語言，例如 `zh-TW`。預設不設定。             |
-| **必用 skill**               | 每個 sub-agent 處理 card 時依序呼叫的 skill。預設沒有。                      |
+| 規則                         | 決定的事                                                                            |
+| ---------------------------- | ----------------------------------------------------------------------------------- |
+| **儲存庫 hash**              | 每個 card 鍵值中的 8 個十六進位字元，例如 `CO-3F9A1B2C-42` 中的 `3F9A1B2C`。        |
+| **預設分支**                 | card 的 commit 必須進入哪個分支，card 才算 `merged`。                               |
+| **Commit trailer**           | commit 如何註明它交付的是哪張 card。                                                |
+| **驗證**                     | card 在 `verifying` 時，除了 acceptance criteria 之外還必須通過的檢查。             |
+| **重試上限**                 | 驗證可以失敗幾次，超過就將 card 設為 `blocked`。                                    |
+| **缺少 acceptance criteria** | 沒有 acceptance criteria 的 card 是否由第一個認領它的 agent 設為 `blocked`。        |
+| **處理期限**                 | 持有者持有已認領的 card 而不採取行動，最多能持續多久，認領才會被清除。              |
+| **Merge 檢查間隔**           | 對通過驗證的 card，伺服器兩次 merge 檢查之間的最短間隔，例如 15 分鐘。              |
+| **Merge 檢查上限**           | 已通過的 card 最多能有幾次 merge 檢查，之後就設為 `blocked`，例如 5 次。            |
+| **搜尋引擎可見度**           | 搜尋引擎是否可以索引這個儲存庫的公開入口頁面。預設為私有。                          |
+| **平行 agent**               | 最多能有幾個 sub-agent 同時處理 card，例如 3 個。一次執行可以用得更少。             |
+| **自動 merge**               | card 通過驗證後，agent 是自行 merge 它的 pull request，還是留著等人。               |
+| **自動佇列**                 | `auto` 接手哪些已排入佇列的 card：只有人的（`human`），或也包含 agent 的（`any`）。 |
+| **Card 語言**                | agent 撰寫 card 內容與留言所用的語言，例如 `zh-TW`。預設不設定。                    |
+| **必用 skill**               | 每個 sub-agent 處理 card 時依序呼叫的 skill。預設沒有。                             |
 
 儲存庫 hash 由伺服器在儲存庫註冊時產生，永不變更。缺少必要 acceptance criteria 的 card 會在開始工作前就被設為 `blocked`。
 處理期限到期時，card 保持原本的狀態，任何 agent 都能再次認領它。
@@ -91,6 +92,7 @@ seo:
 agents:
   parallel: 3
   auto_merge: false
+  auto_queued_by: human
 ```
 
 | 鍵                      | 預設值    | 可接受的值                                          |
@@ -109,6 +111,7 @@ agents:
 | `seo.visibility`        | `private` | `public` 或 `private`。                             |
 | `agents.parallel`       | `3`       | 同時處理 card 的 sub-agent 數量，1..8。             |
 | `agents.auto_merge`     | `false`   | `true` 或 `false`。                                 |
+| `agents.auto_queued_by` | `human`   | `human` 或 `any`。                                  |
 | `agents.language`       | 無        | BCP 47 語言標籤，例如 `en`、`ja` 或 `zh-TW`。       |
 | `agents.skills`         | 無        | 最多 20 個 skill 名稱，例如 `wisdom:code`。         |
 
@@ -151,6 +154,21 @@ agents:
 之後 card 在以預設分支為基底的分支上通過驗證時，agent 會自行 merge 它的 pull request，merge 檢查再將 card 標記為
 `merged`。疊在另一張 card 尚未落地的分支上的 card，仍會等它的基底先落地。沒有這個鍵的儲存庫維持預設值，
 因此在你主動開啟之前，升級不會改變任何事。
+
+## 自動佇列
+
+`agents.auto_queued_by` 決定 `/cardout auto` 接手哪些已排入佇列的 card。伺服器以 `autoQueuedBy` 回傳它，
+`auto` 把這個值當作 `queued_by` 傳給 `card_wait`。
+
+- `human`（預設）：只接手最後一筆 `queue` 事件由人進行的 card。agent 排入佇列的 card 只會在手動 goal 經一次確認後執行。
+- `any`：也接手 agent 排入佇列的 card。這些 card 在 `auto` 中不再經人確認。手動 goal 仍會要求那一次確認。
+
+```yaml
+agents:
+  auto_queued_by: any
+```
+
+其他值會以 `invalid` 拒絕。沒有這個鍵的儲存庫維持 `human`，因此在你主動改為 `any` 之前，升級不會改變任何事。
 
 ## Card 語言
 

@@ -1868,6 +1868,9 @@ func (s *SQL) rules(ctx context.Context, q querier, repo string) (Rules, error) 
 	if r.Skills == nil {
 		r.Skills = []string{}
 	}
+	if r.AutoQueuedBy == "" {
+		r.AutoQueuedBy = DefaultRules().AutoQueuedBy
+	}
 	return r, nil
 }
 
