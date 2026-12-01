@@ -51,35 +51,46 @@ func DefaultRules() Rules {
 }
 
 type rulesFile struct {
-	Version *int `yaml:"version"`
+	Version *int  `yaml:"version"`
+	Inherit *bool `yaml:"inherit"` // false: the home defaults never apply; only in a repository's file
 	Repo    *struct {
 		Hash any     `yaml:"hash"` // legacy: the board keeps the hash; any value is accepted and ignored
 		Name *string `yaml:"name"`
 	} `yaml:"repo"`
-	Git *struct {
-		DefaultBranch *string `yaml:"default_branch"`
-		Trailer       *string `yaml:"trailer"`
-	} `yaml:"git"`
-	Verify  []string `yaml:"verify"`
-	Blocked *struct {
-		MaxRetries  *int  `yaml:"max_retries"`
-		OnMissingAC *bool `yaml:"on_missing_ac"`
-	} `yaml:"blocked"`
-	HandleTime *string `yaml:"handle_time"`
-	MergeCheck *struct {
-		Interval *string `yaml:"interval"`
-		Limit    *int    `yaml:"limit"`
-	} `yaml:"merge_check"`
-	SEO *struct {
-		Visibility *string `yaml:"visibility"`
-	} `yaml:"seo"`
-	Agents *struct {
-		Parallel     *int      `yaml:"parallel"`
-		AutoMerge    *bool     `yaml:"auto_merge"`
-		AutoQueuedBy *string   `yaml:"auto_queued_by"`
-		Language     *string   `yaml:"language"`
-		Skills       *[]string `yaml:"skills"`
-	} `yaml:"agents"`
+	Git        *rulesGit        `yaml:"git"`
+	Verify     *[]string        `yaml:"verify"`
+	Blocked    *rulesBlocked    `yaml:"blocked"`
+	HandleTime *string          `yaml:"handle_time"`
+	MergeCheck *rulesMergeCheck `yaml:"merge_check"`
+	SEO        *rulesSEO        `yaml:"seo"`
+	Agents     *rulesAgents     `yaml:"agents"`
+}
+
+type rulesGit struct {
+	DefaultBranch *string `yaml:"default_branch"`
+	Trailer       *string `yaml:"trailer"`
+}
+
+type rulesBlocked struct {
+	MaxRetries  *int  `yaml:"max_retries"`
+	OnMissingAC *bool `yaml:"on_missing_ac"`
+}
+
+type rulesMergeCheck struct {
+	Interval *string `yaml:"interval"`
+	Limit    *int    `yaml:"limit"`
+}
+
+type rulesSEO struct {
+	Visibility *string `yaml:"visibility"`
+}
+
+type rulesAgents struct {
+	Parallel     *int      `yaml:"parallel"`
+	AutoMerge    *bool     `yaml:"auto_merge"`
+	AutoQueuedBy *string   `yaml:"auto_queued_by"`
+	Language     *string   `yaml:"language"`
+	Skills       *[]string `yaml:"skills"`
 }
 
 var trailerPattern = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
@@ -127,16 +138,30 @@ func parseSkills(names []string) ([]string, error) {
 // repo.hash is legacy and never rejected: yamlHash is its upper-cased value when it is
 // 8 hex digits, "" otherwise. The board's hash comes from the git URL, not from the file.
 func ParseRules(text []byte) (yamlHash, name string, r Rules, err error) {
+	f, err := parseFile(text)
+	if err != nil {
+		return "", "", Rules{}, err
+	}
+	return f.apply()
+}
+
+// parseFile decodes rules text strictly and checks its size and version.
+func parseFile(text []byte) (rulesFile, error) {
 	if len(text) > MaxRulesText {
-		return "", "", Rules{}, fail(Invalid, "rules are %d bytes, the limit is %d", len(text), MaxRulesText)
+		return rulesFile{}, fail(Invalid, "rules are %d bytes, the limit is %d", len(text), MaxRulesText)
 	}
 	var f rulesFile
 	if err := yaml.UnmarshalWithOptions(text, &f, yaml.Strict()); err != nil {
-		return "", "", Rules{}, fail(Invalid, "bad rules: %s", yaml.FormatError(err, false, false))
+		return rulesFile{}, fail(Invalid, "bad rules: %s", yaml.FormatError(err, false, false))
 	}
 	if f.Version == nil || *f.Version != 1 {
-		return "", "", Rules{}, fail(Invalid, "rules version must be 1")
+		return rulesFile{}, fail(Invalid, "rules version must be 1")
 	}
+	return f, nil
+}
+
+// apply checks every key the file sets and lays them over the built-in defaults.
+func (f rulesFile) apply() (yamlHash, name string, r Rules, err error) {
 	if f.Repo != nil {
 		if s, ok := f.Repo.Hash.(string); ok && hashPattern.MatchString(strings.ToUpper(s)) {
 			yamlHash = strings.ToUpper(s)
@@ -166,10 +191,10 @@ func ParseRules(text []byte) (yamlHash, name string, r Rules, err error) {
 		}
 	}
 	if f.Verify != nil {
-		if len(f.Verify) > 20 {
-			return "", "", Rules{}, fail(Invalid, "verify has %d items, the limit is 20", len(f.Verify))
+		if len(*f.Verify) > 20 {
+			return "", "", Rules{}, fail(Invalid, "verify has %d items, the limit is 20", len(*f.Verify))
 		}
-		for _, cmd := range f.Verify {
+		for _, cmd := range *f.Verify {
 			c, err := requireText(cmd, "verify command", 1000)
 			if err != nil {
 				return "", "", Rules{}, err
@@ -249,4 +274,153 @@ func minutes(text, what string, lo, hi int) (int, error) {
 		return 0, fail(Invalid, "%s must be whole minutes from %dm to %dh", what, lo, hi/60)
 	}
 	return int(d / time.Minute), nil
+}
+
+// Where one rules key in force comes from.
+const (
+	FromBuiltIn = "built-in" // no file sets it
+	FromHome    = "home"     // the agent's home ~/.cardout.yaml, sent as repo_sync's defaults_yaml
+	FromRepo    = "repo"     // the repository's .cardout.yaml
+)
+
+// RuleKeys are the .cardout.yaml keys a source is reported for, in file order.
+var RuleKeys = []string{
+	"git.default_branch", "git.trailer", "verify", "blocked.max_retries", "blocked.on_missing_ac",
+	"handle_time", "merge_check.interval", "merge_check.limit", "seo.visibility", "agents.parallel",
+	"agents.auto_merge", "agents.auto_queued_by", "agents.language", "agents.skills",
+}
+
+// sets reports which RuleKeys the file sets.
+func (f rulesFile) sets() map[string]bool {
+	m := map[string]bool{"verify": f.Verify != nil, "handle_time": f.HandleTime != nil}
+	if g := f.Git; g != nil {
+		m["git.default_branch"], m["git.trailer"] = g.DefaultBranch != nil, g.Trailer != nil
+	}
+	if b := f.Blocked; b != nil {
+		m["blocked.max_retries"], m["blocked.on_missing_ac"] = b.MaxRetries != nil, b.OnMissingAC != nil
+	}
+	if c := f.MergeCheck; c != nil {
+		m["merge_check.interval"], m["merge_check.limit"] = c.Interval != nil, c.Limit != nil
+	}
+	if f.SEO != nil {
+		m["seo.visibility"] = f.SEO.Visibility != nil
+	}
+	if a := f.Agents; a != nil {
+		m["agents.parallel"], m["agents.auto_merge"] = a.Parallel != nil, a.AutoMerge != nil
+		m["agents.auto_queued_by"], m["agents.language"] = a.AutoQueuedBy != nil, a.Language != nil
+		m["agents.skills"] = a.Skills != nil
+	}
+	return m
+}
+
+// over returns repo when it is set, else home.
+func over[T any](home, repo *T) *T {
+	if repo != nil {
+		return repo
+	}
+	return home
+}
+
+// both merges two optional maps of keys with m when both are set.
+func both[T any](home, repo *T, m func(h, r T) T) *T {
+	if home == nil || repo == nil {
+		return over(home, repo)
+	}
+	v := m(*home, *repo)
+	return &v
+}
+
+// overlay lays repo over home key by key: maps merge level by level, a list replaces the whole list.
+func overlay(home, repo rulesFile) rulesFile {
+	out := repo
+	out.Verify = over(home.Verify, repo.Verify)
+	out.HandleTime = over(home.HandleTime, repo.HandleTime)
+	out.Git = both(home.Git, repo.Git, func(h, r rulesGit) rulesGit {
+		return rulesGit{DefaultBranch: over(h.DefaultBranch, r.DefaultBranch), Trailer: over(h.Trailer, r.Trailer)}
+	})
+	out.Blocked = both(home.Blocked, repo.Blocked, func(h, r rulesBlocked) rulesBlocked {
+		return rulesBlocked{MaxRetries: over(h.MaxRetries, r.MaxRetries), OnMissingAC: over(h.OnMissingAC, r.OnMissingAC)}
+	})
+	out.MergeCheck = both(home.MergeCheck, repo.MergeCheck, func(h, r rulesMergeCheck) rulesMergeCheck {
+		return rulesMergeCheck{Interval: over(h.Interval, r.Interval), Limit: over(h.Limit, r.Limit)}
+	})
+	out.SEO = both(home.SEO, repo.SEO, func(h, r rulesSEO) rulesSEO {
+		return rulesSEO{Visibility: over(h.Visibility, r.Visibility)}
+	})
+	out.Agents = both(home.Agents, repo.Agents, func(h, r rulesAgents) rulesAgents {
+		return rulesAgents{
+			Parallel: over(h.Parallel, r.Parallel), AutoMerge: over(h.AutoMerge, r.AutoMerge),
+			AutoQueuedBy: over(h.AutoQueuedBy, r.AutoQueuedBy), Language: over(h.Language, r.Language),
+			Skills: over(h.Skills, r.Skills),
+		}
+	})
+	return out
+}
+
+// defaultsFile names the home defaults in their errors.
+const defaultsFile = "defaults_yaml (the agent's ~/.cardout.yaml or ~/.cardout.yml)"
+
+// ParseDefaults checks the home defaults text on its own; errors are *Error{Code: Invalid}
+// naming the file and the key. The file takes every key a repository's does but repo and inherit.
+func ParseDefaults(text []byte) error {
+	_, err := parseDefaults(text)
+	return err
+}
+
+func parseDefaults(text []byte) (rulesFile, error) {
+	f, err := parseFile(text)
+	switch {
+	case err != nil:
+	case f.Repo != nil:
+		err = fail(Invalid, "repo applies only to a repository's .cardout.yaml")
+	case f.Inherit != nil:
+		err = fail(Invalid, "inherit applies only to a repository's .cardout.yaml")
+	default:
+		_, _, _, err = f.apply()
+	}
+	if err != nil {
+		return rulesFile{}, fail(Invalid, "%s: %s", defaultsFile, err.Error())
+	}
+	return f, nil
+}
+
+// MergeRules builds the rules in force from the built-in defaults, the home defaults (nil = none)
+// and the repository's .cardout.yaml (nil = no file), each over the one before, and reports
+// each of RuleKeys' source. A repository file with inherit: false leaves the home defaults out.
+// The repository file's errors read as ParseRules'; the home defaults' as ParseDefaults'.
+func MergeRules(defaults, text []byte) (yamlHash, name string, r Rules, sources map[string]string, err error) {
+	one := 1
+	repo := rulesFile{Version: &one}
+	if text != nil {
+		if repo, err = parseFile(text); err != nil {
+			return "", "", Rules{}, nil, err
+		}
+		if _, _, _, err = repo.apply(); err != nil {
+			return "", "", Rules{}, nil, err
+		}
+	}
+	f, home := repo, rulesFile{}
+	inherit := defaults != nil && (repo.Inherit == nil || *repo.Inherit)
+	if inherit {
+		if home, err = parseDefaults(defaults); err != nil {
+			return "", "", Rules{}, nil, err
+		}
+		f = overlay(home, repo)
+	}
+	if yamlHash, name, r, err = f.apply(); err != nil {
+		return "", "", Rules{}, nil, err
+	}
+	fromRepo, fromHome := repo.sets(), home.sets()
+	sources = make(map[string]string, len(RuleKeys))
+	for _, k := range RuleKeys {
+		switch {
+		case fromRepo[k]:
+			sources[k] = FromRepo
+		case fromHome[k]:
+			sources[k] = FromHome
+		default:
+			sources[k] = FromBuiltIn
+		}
+	}
+	return yamlHash, name, r, sources, nil
 }

@@ -407,6 +407,13 @@ type Store interface {
 	// SyncRules stores the rules parsed from text (nil = no .cardout.yaml: the defaults) as from source.
 	// A remote sync with nil text keeps the rules in force when an agent sent them.
 	SyncRules(ctx context.Context, repo string, text []byte, source string, by Actor) (Repo, Rules, error)
+	// SyncDefaults stores the home defaults an agent sent with repo_sync (nil = none) and rebuilds the
+	// rules in force: the built-in defaults, then these, then the repository's .cardout.yaml.
+	SyncDefaults(ctx context.Context, repo string, defaults []byte, by Actor) (Repo, Rules, error)
+	// RulesSources returns where each of RuleKeys in force comes from (FromBuiltIn, FromHome or
+	// FromRepo; nil for rules synced before sources were kept) and, when a key comes from the home
+	// defaults, the agent that sent them.
+	RulesSources(ctx context.Context, repo string) (map[string]string, string, error)
 	CreateTree(ctx context.Context, repo string, parent *string, root NewTree, by Actor) (Node, error) // one tx, appended at bottom in depth-first order
 	// ImportIssues files, for a human only and in one transaction, an initial card linked to each issue
 	// that no card of repo links to yet, appended at the bottom in the given order; the rest are skipped.

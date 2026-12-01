@@ -2015,27 +2015,22 @@ func (s *SQL) SyncRules(ctx context.Context, repo string, text []byte, source st
 	if source != SourceRemote && source != SourceAgent {
 		return Repo{}, Rules{}, fail(Invalid, "bad rules source %s", source)
 	}
-	yamlHash, name, r := "", "", DefaultRules()
 	if text != nil {
-		if yamlHash, name, r, err = ParseRules(text); err != nil {
+		if _, _, _, err := ParseRules(text); err != nil {
 			return Repo{}, Rules{}, err
 		}
 	}
-	newJSON, err := json.Marshal(r)
-	if err != nil {
-		return Repo{}, Rules{}, err
-	}
 	var out Repo
+	var r Rules
 	err = s.write(ctx, repo, func(tx *sql.Tx) error {
 		if err := s.mustRepo(ctx, tx, repo); err != nil {
 			return err
 		}
-		var old, oldSource sql.NullString
-		err := tx.QueryRowContext(ctx, s.q("SELECT rules, source FROM repo_rules WHERE repo = ?"), repo).Scan(&old, &oldSource)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		row, err := s.rulesRow(ctx, tx, repo)
+		if err != nil {
 			return err
 		}
-		if source == SourceRemote && text == nil && oldSource.String == SourceAgent {
+		if source == SourceRemote && text == nil && row.source.String == SourceAgent {
 			// The default branch has no .cardout.yaml: the rules an agent sent stay in force.
 			if r, err = s.rules(ctx, tx, repo); err != nil {
 				return err
@@ -2043,24 +2038,8 @@ func (s *SQL) SyncRules(ctx context.Context, repo string, text []byte, source st
 			out, err = s.getRepo(ctx, tx, repo)
 			return err
 		}
-		at := s.stamp()
-		if _, err := tx.ExecContext(ctx,
-			s.q("INSERT INTO repo_rules (repo, rules, synced_at, synced_by, source) VALUES (?, ?, ?, ?, ?) ON CONFLICT (repo) DO UPDATE SET rules = excluded.rules, synced_at = excluded.synced_at, synced_by = excluded.synced_by, source = excluded.source"),
-			repo, string(newJSON), at, by.Name, source); err != nil {
+		if r, err = s.storeRules(ctx, tx, repo, row, text, nullBytes(row.defaults), row.defaultsBy.String, source, by); err != nil {
 			return err
-		}
-		if _, err := tx.ExecContext(ctx,
-			s.q("INSERT INTO repo_rules_log (repo, at, actor_kind, actor_name, old_rules, new_rules, source) VALUES (?, ?, ?, ?, ?, ?, ?)"),
-			repo, at, by.Kind, by.Name, old, string(newJSON), source); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET rules_hash = ? WHERE hash = ?"), nullable(yamlHash), repo); err != nil {
-			return err
-		}
-		if name != "" {
-			if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET name = ? WHERE hash = ?"), name, repo); err != nil {
-				return err
-			}
 		}
 		out, err = s.getRepo(ctx, tx, repo)
 		return err
@@ -2069,6 +2048,163 @@ func (s *SQL) SyncRules(ctx context.Context, repo string, text []byte, source st
 		return Repo{}, Rules{}, err
 	}
 	return out, r, nil
+}
+
+// SyncDefaults stores the home defaults an agent sent (nil = none) and rebuilds the rules in force
+// from them and the repository file they were last built from. Unchanged defaults write nothing;
+// rows synced before the file was kept get the defaults on their next SyncRules.
+func (s *SQL) SyncDefaults(ctx context.Context, repo string, defaults []byte, by Actor) (Repo, Rules, error) {
+	by, err := workerActor(by)
+	if err != nil {
+		return Repo{}, Rules{}, err
+	}
+	if defaults != nil {
+		if err := ParseDefaults(defaults); err != nil {
+			return Repo{}, Rules{}, err
+		}
+	}
+	var out Repo
+	var r Rules
+	err = s.write(ctx, repo, func(tx *sql.Tx) error {
+		if err := s.mustRepo(ctx, tx, repo); err != nil {
+			return err
+		}
+		row, err := s.rulesRow(ctx, tx, repo)
+		if err != nil {
+			return err
+		}
+		switch {
+		case row.defaults.Valid == (defaults != nil) && row.defaults.String == string(defaults):
+			r, err = s.rules(ctx, tx, repo)
+		case row.exists && !row.text.Valid:
+			if _, err = tx.ExecContext(ctx, s.q("UPDATE repo_rules SET defaults = ?, defaults_by = ? WHERE repo = ?"),
+				nullable(string(defaults)), by.Name, repo); err == nil {
+				r, err = s.rules(ctx, tx, repo)
+			}
+		default:
+			source := cmp.Or(row.source.String, SourceRemote)
+			r, err = s.storeRules(ctx, tx, repo, row, nullBytes(row.text), defaults, by.Name, source, by)
+		}
+		if err != nil {
+			return err
+		}
+		out, err = s.getRepo(ctx, tx, repo)
+		return err
+	})
+	if err != nil {
+		return Repo{}, Rules{}, err
+	}
+	return out, r, nil
+}
+
+// RulesSources returns the source of each of RuleKeys in force, and the agent that sent the home
+// defaults when a key in force comes from them; sources is nil for rules synced before sources
+// were kept.
+func (s *SQL) RulesSources(ctx context.Context, repo string) (sources map[string]string, defaultsBy string, err error) {
+	err = s.read(ctx, func(q querier) error {
+		if err := s.mustRepo(ctx, q, repo); err != nil {
+			return err
+		}
+		var raw, by sql.NullString
+		err := q.QueryRowContext(ctx, s.q("SELECT sources, defaults_by FROM repo_rules WHERE repo = ?"), repo).Scan(&raw, &by)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			sources = builtInSources()
+			return nil
+		case err != nil || !raw.Valid:
+			return err
+		}
+		if json.Unmarshal([]byte(raw.String), &sources) != nil {
+			sources = nil
+		}
+		for _, from := range sources {
+			if from == FromHome {
+				defaultsBy = by.String
+			}
+		}
+		return nil
+	})
+	return sources, defaultsBy, err
+}
+
+// builtInSources is RulesSources for a repository never synced.
+func builtInSources() map[string]string {
+	m := make(map[string]string, len(RuleKeys))
+	for _, k := range RuleKeys {
+		m[k] = FromBuiltIn
+	}
+	return m
+}
+
+// rulesRow is the stored repo_rules row of a repository; exists is false when none.
+type rulesRow struct {
+	exists                                    bool
+	rules, source, text, defaults, defaultsBy sql.NullString
+}
+
+func (s *SQL) rulesRow(ctx context.Context, tx *sql.Tx, repo string) (rulesRow, error) {
+	var row rulesRow
+	err := tx.QueryRowContext(ctx, s.q("SELECT rules, source, text, defaults, defaults_by FROM repo_rules WHERE repo = ?"), repo).
+		Scan(&row.rules, &row.source, &row.text, &row.defaults, &row.defaultsBy)
+	if errors.Is(err, sql.ErrNoRows) {
+		return rulesRow{}, nil
+	}
+	row.exists = err == nil
+	return row, err
+}
+
+// nullBytes is a nullable text column as MergeRules input: nil for NULL or the empty file.
+func nullBytes(v sql.NullString) []byte {
+	if !v.Valid || v.String == "" {
+		return nil
+	}
+	return []byte(v.String)
+}
+
+// storeRules builds the rules from defaults (sent by defaultsBy) and text, nil = none, and writes
+// them, both texts and each key's source over row, logging the change.
+func (s *SQL) storeRules(ctx context.Context, tx *sql.Tx, repo string, row rulesRow, text, defaults []byte,
+	defaultsBy, source string, by Actor) (Rules, error) {
+	yamlHash, name, r, sources, err := MergeRules(defaults, text)
+	if err != nil {
+		return Rules{}, err
+	}
+	newJSON, err := json.Marshal(r)
+	if err != nil {
+		return Rules{}, err
+	}
+	sourcesJSON, err := json.Marshal(sources)
+	if err != nil {
+		return Rules{}, err
+	}
+	var defaultsText, sentBy *string
+	if defaults != nil {
+		defaultsText, sentBy = new(string(defaults)), &defaultsBy
+	}
+	at := s.stamp()
+	if _, err := tx.ExecContext(ctx,
+		s.q(`INSERT INTO repo_rules (repo, rules, synced_at, synced_by, source, text, defaults, defaults_by, sources)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (repo) DO UPDATE SET rules = excluded.rules,
+			synced_at = excluded.synced_at, synced_by = excluded.synced_by, source = excluded.source,
+			text = excluded.text, defaults = excluded.defaults, defaults_by = excluded.defaults_by,
+			sources = excluded.sources`),
+		repo, string(newJSON), at, by.Name, source, string(text), defaultsText, sentBy, string(sourcesJSON)); err != nil {
+		return Rules{}, err
+	}
+	if _, err := tx.ExecContext(ctx,
+		s.q("INSERT INTO repo_rules_log (repo, at, actor_kind, actor_name, old_rules, new_rules, source) VALUES (?, ?, ?, ?, ?, ?, ?)"),
+		repo, at, by.Kind, by.Name, row.rules, string(newJSON), source); err != nil {
+		return Rules{}, err
+	}
+	if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET rules_hash = ? WHERE hash = ?"), nullable(yamlHash), repo); err != nil {
+		return Rules{}, err
+	}
+	if name != "" {
+		if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET name = ? WHERE hash = ?"), name, repo); err != nil {
+			return Rules{}, err
+		}
+	}
+	return r, nil
 }
 
 // checkTree rejects a tree of more than MaxTreeNodes cards or MaxTreeDepth levels.
