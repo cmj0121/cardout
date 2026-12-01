@@ -93,13 +93,19 @@ repository first.
   token, returns to the page and has the server read the repo again at once; a repo with its own token links to
   **Repo setup** to replace it (see [Modes](modes.md#when-github-refuses-the-borrowed-token)).
 - **Repo setup** sorts its sections into tabs: **General** (name, key and card counts, and the UI language),
-  **Rules**, **Agents** (install, register, and, when signed in, your own agent tokens), **Connection** (source and
-  token), **Integrations** (GitHub issues, shown only when they can be imported), **Data** (export and search
-  engines) and **Danger zone** (delete).
+  **Rules**, **Agents** (install, register, and, when signed in, your own agent tokens), **Members** and **Access**
+  (shown only to a signed-in owner or admin of the workspace), **Connection** (source and token), **Integrations**
+  (GitHub issues, shown only when they can be imported), **Data** (export and search engines) and **Danger zone**
+  (delete).
   The open tab is in the URL, `#/repo/settings/<tab>?repo=<hash>`, so a reload or a shared link opens it again;
   without one, a repo that is unreadable or has no URL opens on **Connection**, marked with a dot, and any other
   repo on **General**. The tabs follow the WAI-ARIA tabs pattern: the arrow keys, Home and End move between them,
   and on a narrow screen the tab row scrolls on its own.
+- **Members** lists the workspace's members with their roles: invite a GitHub login as owner, admin, member or
+  viewer, change a role, or remove a member after confirming once. The only owner's role and Remove are disabled,
+  with the reason beside them, as are an owner's for an admin, who cannot make owners either. **Access** gives each
+  member and viewer **No access**, **Read** or **Read and write** per repository (a viewer only reads, so write is
+  not offered); owners and admins reach every repository. Both apply at once (see [API](api.md#members)).
 - **Repo setup** (the gear in the navbar) shows the repo's card counts, its **Source** (URL, default
   branch, read status with the last error, and its access token, which you can add, replace or remove), its rules
   in force (read-only: change them in `.cardout.yaml` on the default branch) with **Refresh rules**, **Export
