@@ -374,7 +374,10 @@ type Store interface {
 	// DeleteRepo removes, for a human only and in one transaction, repo hash with its cards, their
 	// activity and dependencies, its run reports, rules and token. NotFound when there is no such repo.
 	DeleteRepo(ctx context.Context, hash string, by Actor) error
-	RepoToken(ctx context.Context, hash string) (string, error) // own token, else the linked account's, "" when none; for gitsrc only
+	// RepoToken is the repo's own token, else the one it borrows from a linked GitHub account
+	// while that account is a member of the repo's workspace (or of no one's, in a default
+	// workspace without members), "" when none; for gitsrc only.
+	RepoToken(ctx context.Context, hash string) (string, error)
 	SetRepoRead(ctx context.Context, hash string, st RepoRead) error
 	ListReadable(ctx context.Context) ([]Repo, error) // repos with a URL, ListRepos order
 	ListCards(ctx context.Context, f CardFilter) ([]Card, error)
@@ -526,6 +529,12 @@ type Store interface {
 	AssignPlan(ctx context.Context, slug, plan string) (WorkspacePlan, error)
 	// WorkspacePlan is workspace's plan with its usage and state; NotFound when it is missing.
 	WorkspacePlan(ctx context.Context, workspace int64) (WorkspacePlan, error)
+	// LinkInstallation links GitHub App installation in.ID, on account in.Account, to workspace,
+	// replacing the one it had: Invalid for a bad id or account, Conflict when another workspace
+	// has linked it.
+	LinkInstallation(ctx context.Context, workspace int64, in Installation) (Installation, error)
+	// WorkspaceInstallation is the installation linked to workspace; NotFound when none.
+	WorkspaceInstallation(ctx context.Context, workspace int64) (Installation, error)
 	Ready(ctx context.Context) error
 	Close() error
 }

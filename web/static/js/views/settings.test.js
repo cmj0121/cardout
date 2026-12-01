@@ -1462,7 +1462,7 @@ test("render sorts every section into its tab, the delete alone in the danger zo
     general: ["setup-repo", "setup-plan", "setup-language"],
     rules: ["setup-rules"],
     agents: ["setup-install", "setup-register", "setup-tokens"],
-    members: ["setup-members"],
+    members: ["setup-members", "setup-app"],
     access: ["setup-access"],
     source: ["setup-source"],
     issues: ["setup-issues"],

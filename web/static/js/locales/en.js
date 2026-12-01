@@ -524,6 +524,18 @@ export default {
   "setup.tab.access": "Access",
   "setup.tab.access.text":
     "Which repositories each member and viewer reaches. Owners and admins reach every one.",
+  "app.title": "GitHub App",
+  "app.text":
+    "Install the GitHub App on your account or organization and link it here: the repositories it covers then read with the App, without anyone's personal token.",
+  "app.install": "Install or link the GitHub App",
+  "app.off": "This server has no GitHub App configured.",
+  "app.none": "No installation is linked to this workspace yet.",
+  "app.linked": "Linked to the installation on {account}.",
+  "app.done": "Linked the GitHub App installation on {account}",
+  "app.expired":
+    "That install link expired or belongs to another session; start it again here.",
+  "app.requested":
+    "GitHub asked an organization owner to approve the install; link it here once they have.",
   "members.title": "Members",
   "members.text":
     "Owners manage everything; admins manage members, grants and repositories but not owners; members work the repositories granted to them; viewers only read them.",

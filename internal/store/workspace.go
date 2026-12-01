@@ -160,6 +160,9 @@ func (s *SQL) DeleteWorkspace(ctx context.Context, slug, confirm string, user in
 		if _, err := tx.ExecContext(ctx, s.q("DELETE FROM agent_tokens WHERE workspace_id = ?"), id); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, s.q("DELETE FROM installations WHERE workspace_id = ?"), id); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, s.q("DELETE FROM members WHERE workspace_id = ?"), id); err != nil {
 			return err
 		}

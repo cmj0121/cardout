@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rsa"
 	"errors"
 	"fmt"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -148,6 +150,19 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	}
 	opts = append(opts, server.WithWorkspaces(perUser), server.WithGitHubAPI(gitsrc.NewGitHubAPI(nil, "", logger)),
 		server.WithAdmins(envList(adminsEnv)), server.WithRateLimits(limits))
+	app, err := githubAppConfig()
+	if err != nil {
+		return err
+	}
+	if app != nil {
+		opts = append(opts, server.WithGitHubApp(gitsrc.NewApp(nil, "", app.id, app.key, logger), app.webhookSecret))
+		ev := logger.Info()
+		if auth == nil {
+			ev = logger.Warn()
+		}
+		ev.Int64("app_id", app.id).Bool("sign_in", auth != nil).
+			Msg("GitHub App enabled; workspaces link an installation from the board, which needs GitHub sign-in")
+	}
 	if auth != nil {
 		opts = append(opts, server.WithAuth(*auth))
 		logger.Info().Str("callback", auth.CallbackURL).Msg("GitHub sign-in enabled")
@@ -378,6 +393,55 @@ func hostPort(u *url.URL) string {
 		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
 	}
 	return net.JoinHostPort(strings.ToLower(u.Hostname()), port)
+}
+
+// GitHub App settings; like the secret they are environment-only, and the three go together.
+const (
+	githubAppIDEnv         = "CARDOUT_GITHUB_APP_ID"
+	githubAppKeyEnv        = "CARDOUT_GITHUB_APP_KEY"
+	githubWebhookSecretEnv = "CARDOUT_GITHUB_WEBHOOK_SECRET"
+)
+
+type githubApp struct {
+	id            int64
+	key           *rsa.PrivateKey
+	webhookSecret string
+}
+
+// githubAppConfig reads the GitHub App settings and removes the key and the webhook secret
+// from the environment; nil when none is set, and an error naming the missing ones when only
+// some are. The key is the App's PEM private key; a literal \n in it reads as a newline.
+func githubAppConfig() (*githubApp, error) {
+	id, key, secret := os.Getenv(githubAppIDEnv), os.Getenv(githubAppKeyEnv), os.Getenv(githubWebhookSecretEnv)
+	for _, name := range []string{githubAppKeyEnv, githubWebhookSecretEnv} {
+		if err := os.Unsetenv(name); err != nil {
+			return nil, err
+		}
+	}
+	var missing []string
+	for name, v := range map[string]string{githubAppIDEnv: id, githubAppKeyEnv: key, githubWebhookSecretEnv: secret} {
+		if strings.TrimSpace(v) == "" {
+			missing = append(missing, name)
+		}
+	}
+	switch len(missing) {
+	case 3:
+		return nil, nil
+	case 0:
+	default:
+		slices.Sort(missing)
+		return nil, fmt.Errorf("the GitHub App needs %s, %s and %s together; missing %s",
+			githubAppIDEnv, githubAppKeyEnv, githubWebhookSecretEnv, strings.Join(missing, ", "))
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(id), 10, 64)
+	if err != nil || n <= 0 {
+		return nil, fmt.Errorf("%s=%q is not a GitHub App id (a positive whole number)", githubAppIDEnv, id)
+	}
+	pk, err := gitsrc.ParseAppKey([]byte(strings.ReplaceAll(key, `\n`, "\n")))
+	if err != nil {
+		return nil, errors.New(githubAppKeyEnv + " is not a PEM RSA private key")
+	}
+	return &githubApp{id: n, key: pk, webhookSecret: secret}, nil
 }
 
 // Service-mode credentials; like the secret they are environment-only.

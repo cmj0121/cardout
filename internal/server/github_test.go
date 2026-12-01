@@ -38,6 +38,10 @@ func (fakeGitHubAPI) CloseIssue(context.Context, string, string, int, string) er
 	return errors.New("unexpected issue close")
 }
 
+func (fakeGitHubAPI) UserInstallations(context.Context, string) ([]gitsrc.UserInstallation, error) {
+	return nil, &gitsrc.ReadError{Reason: gitsrc.ReasonUnsupported}
+}
+
 func (fakeGitHubAPI) RepoIssues(context.Context, string, string) ([]gitsrc.Issue, error) {
 	return nil, &gitsrc.ReadError{Reason: gitsrc.ReasonUnsupported}
 }

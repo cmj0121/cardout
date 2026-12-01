@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"database/sql"
 	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"net/url"
 	"os"
@@ -477,7 +480,7 @@ func TestMigrateDownTo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, err := st.SchemaVersion(context.Background()); err != nil || v != 24 {
+	if v, err := st.SchemaVersion(context.Background()); err != nil || v != 25 {
 		t.Fatalf("SchemaVersion = %d, %v", v, err)
 	}
 	st.Close()
@@ -603,6 +606,61 @@ func TestRateLimits(t *testing.T) {
 		t.Setenv(rateTokenEnv, v)
 		if _, err := rateLimits(); err == nil || !strings.Contains(err.Error(), rateTokenEnv) {
 			t.Errorf("%q = %v, want an error naming %s", v, err, rateTokenEnv)
+		}
+	}
+}
+
+func setAppEnv(t *testing.T, id, key, secret string) {
+	t.Helper()
+	t.Setenv(githubAppIDEnv, id)
+	t.Setenv(githubAppKeyEnv, key)
+	t.Setenv(githubWebhookSecretEnv, secret)
+}
+
+func testAppPEM(t *testing.T) string {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
+}
+
+func TestGitHubAppConfig(t *testing.T) {
+	setAppEnv(t, "", "", "")
+	if app, err := githubAppConfig(); app != nil || err != nil {
+		t.Fatalf("none set = %+v, %v", app, err)
+	}
+	key := testAppPEM(t)
+	for _, k := range []string{key, strings.ReplaceAll(key, "\n", `\n`)} {
+		setAppEnv(t, "42", k, "whsec_xyz")
+		app, err := githubAppConfig()
+		if err != nil || app.id != 42 || app.key == nil || app.webhookSecret != "whsec_xyz" {
+			t.Fatalf("githubAppConfig = %+v, %v", app, err)
+		}
+		for _, name := range []string{githubAppKeyEnv, githubWebhookSecretEnv} {
+			if _, ok := os.LookupEnv(name); ok {
+				t.Fatalf("%s is still set", name)
+			}
+		}
+	}
+}
+
+func TestGitHubAppConfigErrors(t *testing.T) {
+	key := testAppPEM(t)
+	for _, tc := range []struct{ id, key, secret, want string }{
+		{"42", "", "", "missing CARDOUT_GITHUB_APP_KEY, CARDOUT_GITHUB_WEBHOOK_SECRET"},
+		{"", key, "", "missing CARDOUT_GITHUB_APP_ID, CARDOUT_GITHUB_WEBHOOK_SECRET"},
+		{"", "", "whsec_xyz", "missing CARDOUT_GITHUB_APP_ID, CARDOUT_GITHUB_APP_KEY"},
+		{"42", key, " ", "missing CARDOUT_GITHUB_WEBHOOK_SECRET"},
+		{"abc", key, "whsec_xyz", "not a GitHub App id"},
+		{"-1", key, "whsec_xyz", "not a GitHub App id"},
+		{"42", string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: []byte("nope")})), "whsec_xyz", "not a PEM RSA private key"},
+	} {
+		setAppEnv(t, tc.id, tc.key, tc.secret)
+		_, err := githubAppConfig()
+		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "whsec_xyz") || strings.Contains(err.Error(), "BEGIN") {
+			t.Errorf("%s/%q: err = %v, want %q", tc.id, tc.secret, err, tc.want)
 		}
 	}
 }

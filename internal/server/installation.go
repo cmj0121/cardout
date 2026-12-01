@@ -1,0 +1,293 @@
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"net/url"
+	"strconv"
+	"sync"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/cmj0121/cardout/internal/gitsrc"
+	"github.com/cmj0121/cardout/internal/store"
+)
+
+// appSetupPath is the GitHub App's setup URL: GitHub sends the browser there after an install.
+const appSetupPath = "/github/app/setup"
+
+// installer links a GitHub App installation to a workspace. Linking needs the one-time state
+// of an install its owner or admin started on the board, in the same session, and the
+// installation must be one that person's own GitHub sign-in reaches.
+type installer struct {
+	*api
+	app    GitHubApp
+	tokens *appTokens
+
+	mu      sync.Mutex
+	pending map[string]pendingInstall // hex SHA-256 of the state -> the install in flight
+}
+
+// pendingInstall is an install started on the board, bound to its session and workspace.
+type pendingInstall struct {
+	state     string
+	session   string // hex SHA-256 of the session cookie
+	workspace int64
+	slug      string // the workspace's route slug: "" for the default one
+	at        int64  // Unix seconds, from authNow
+}
+
+func registerInstallation(r *gin.Engine, a *api, app GitHubApp) {
+	in := &installer{api: a, app: app, tokens: a.mc.creds.app, pending: map[string]pendingInstall{}}
+	r.GET(appSetupPath, in.setup)
+	v1 := r.Group("/api/v1", a.au.gate)
+	for _, g := range []*gin.RouterGroup{v1.Group("", a.inDefault), v1.Group("/w/:slug", a.inWorkspace)} {
+		g.GET("/installation", in.status)
+		g.POST("/installation/start", in.start)
+		g.POST("/installation", in.link)
+	}
+}
+
+func digest(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+// configured answers 404 unless both the GitHub App and GitHub sign-in are on.
+func (in *installer) configured(c *gin.Context) bool {
+	if in.app == nil || in.au == nil {
+		errorJSON(c, http.StatusNotFound, string(store.NotFound), "the GitHub App is not configured")
+		return false
+	}
+	return true
+}
+
+// manager checks the caller is an owner or admin of the route's workspace, on the board in a
+// signed-in session, and returns that session's cookie value.
+func (in *installer) manager(c *gin.Context) (cookie string, ok bool) {
+	if !boardSession(c) {
+		in.fail(c, &store.Error{Code: store.Forbidden, Message: "only a person on the board can link a GitHub App"})
+		return "", false
+	}
+	ck, err := c.Request.Cookie(sessionCookie)
+	if err == nil && ck.Value != "" {
+		_, err = in.au.lookup(c.Request.Context(), ck.Value)
+	} else {
+		err = &store.Error{Code: store.NotFound, Message: "no session"}
+	}
+	if err != nil {
+		in.au.unauthorized(c, err)
+		return "", false
+	}
+	if !in.managesApp(c) {
+		return "", false
+	}
+	return ck.Value, true
+}
+
+// managesApp answers and reports false unless the caller is an owner or admin of the route's
+// workspace.
+func (in *installer) managesApp(c *gin.Context) bool {
+	role, err := in.role(c.Request.Context(), c, routeSlug(c))
+	if err == nil && role != store.RoleOwner && role != store.RoleAdmin {
+		err = &store.Error{Code: store.Forbidden, Message: "only an owner or admin of this workspace manages its GitHub App"}
+	}
+	if err != nil {
+		in.fail(c, err)
+		return false
+	}
+	return true
+}
+
+// status reports whether the App is configured and which installation the workspace linked,
+// to its owners and admins; a browser's GET carries no Origin, so no board session is needed.
+func (in *installer) status(c *gin.Context) {
+	if in.app == nil || in.au == nil {
+		c.JSON(http.StatusOK, gin.H{"configured": false, "installation": nil})
+		return
+	}
+	if !in.managesApp(c) {
+		return
+	}
+	ws, _ := store.WorkspaceOf(c.Request.Context())
+	inst, err := in.st.WorkspaceInstallation(c.Request.Context(), ws)
+	switch {
+	case err == nil:
+		c.JSON(http.StatusOK, gin.H{"configured": true, "installation": inst})
+	case store.CodeOf(err) == store.NotFound:
+		c.JSON(http.StatusOK, gin.H{"configured": true, "installation": nil})
+	default:
+		in.fail(c, err)
+	}
+}
+
+// start begins an install: it returns the App's install page with a new one-time state bound
+// to the caller's session and the route's workspace.
+func (in *installer) start(c *gin.Context) {
+	if !in.configured(c) {
+		return
+	}
+	cookie, ok := in.manager(c)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), githubTimeout)
+	defer cancel()
+	slug, err := in.app.Slug(ctx)
+	if err != nil {
+		in.logger.Warn().Err(err).Msg("github app: slug unreadable")
+		in.fail(c, &unavailableError{"GitHub App: " + githubMessage(ctx, err)})
+		return
+	}
+	b := make([]byte, 32)
+	_, _ = rand.Read(b) // crypto/rand.Read never returns an error
+	state := hex.EncodeToString(b)
+	ws, _ := store.WorkspaceOf(c.Request.Context())
+	in.addPending(pendingInstall{state: state, session: digest(cookie), workspace: ws, slug: routeSlug(c), at: authNow().Unix()})
+	c.JSON(http.StatusOK, gin.H{"url": "https://github.com/apps/" + url.PathEscape(slug) + "/installations/new?state=" + state})
+}
+
+func (in *installer) addPending(p pendingInstall) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	var oldest string
+	for k, q := range in.pending {
+		if p.at-q.at >= int64(pendingTTL.Seconds()) {
+			delete(in.pending, k)
+		} else if oldest == "" || q.at < in.pending[oldest].at {
+			oldest = k
+		}
+	}
+	if len(in.pending) >= pendingCap {
+		delete(in.pending, oldest)
+	}
+	in.pending[digest(p.state)] = p
+}
+
+// find returns the live install of state; take also consumes it.
+func (in *installer) find(state string, take bool) (pendingInstall, bool) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	key := digest(state)
+	p, ok := in.pending[key]
+	if take {
+		delete(in.pending, key)
+	}
+	live := ok && authNow().Unix()-p.at < int64(pendingTTL.Seconds())
+	return p, live && subtle.ConstantTimeCompare([]byte(p.state), []byte(state)) == 1
+}
+
+// boardMembers is the board's Members tab of workspace slug ("" = default).
+func boardMembers(slug string) string {
+	if slug == "" {
+		return "/#/repo/settings/members"
+	}
+	return "/#/w/" + slug + "/repo/settings/members"
+}
+
+// setup is where GitHub sends the browser after an install: it hands the installation and
+// the state to the board's Members tab, which links them with POST .../installation.
+func (in *installer) setup(c *gin.Context) {
+	if in.app == nil || in.au == nil {
+		errorJSON(c, http.StatusNotFound, string(store.NotFound), "the GitHub App is not configured")
+		return
+	}
+	q := c.Request.URL.Query()
+	state := q.Get("state")
+	p, ok := in.find(state, false)
+	if !ok {
+		redirect(c, boardMembers("")+"?appError=state")
+		return
+	}
+	id, err := strconv.ParseInt(q.Get("installation_id"), 10, 64)
+	if err != nil || id <= 0 {
+		why := "installation"
+		if q.Get("setup_action") == "request" {
+			why = "requested" // an organization owner must approve the install first
+		}
+		redirect(c, boardMembers(p.slug)+"?appError="+why)
+		return
+	}
+	redirect(c, boardMembers(p.slug)+"?"+url.Values{"installation_id": {strconv.FormatInt(id, 10)}, "state": {state}}.Encode())
+}
+
+// link links {"installationId", "state"} to the route's workspace once the state is the
+// caller's live one for it and their own GitHub sign-in reaches the installation; anything
+// else is forbidden and writes nothing. The state is used up either way.
+func (in *installer) link(c *gin.Context) {
+	if !in.configured(c) {
+		return
+	}
+	var body struct {
+		InstallationID int64  `json:"installationId"`
+		State          string `json:"state"`
+	}
+	if err := bind(c, &body); err != nil {
+		in.fail(c, err)
+		return
+	}
+	if body.InstallationID <= 0 || body.State == "" {
+		in.fail(c, invalid("installationId and state are required"))
+		return
+	}
+	cookie, ok := in.manager(c)
+	if !ok {
+		return
+	}
+	ctx := c.Request.Context()
+	ws, _ := store.WorkspaceOf(ctx)
+	p, live := in.find(body.State, true)
+	if !live || subtle.ConstantTimeCompare([]byte(p.session), []byte(digest(cookie))) != 1 || p.workspace != ws {
+		in.logger.Warn().Bool("live", live).Msg("github app link refused: missing, expired, reused or foreign state")
+		in.fail(c, &store.Error{Code: store.Forbidden, Message: "this install link expired or belongs to another session or workspace; start again"})
+		return
+	}
+	token, err := in.st.SessionToken(ctx, cookie)
+	if err != nil {
+		in.au.unauthorized(c, err)
+		return
+	}
+	gctx, cancel := context.WithTimeout(ctx, githubTimeout)
+	defer cancel()
+	list, err := in.gh.UserInstallations(gctx, token)
+	if err != nil {
+		if e, ok := errors.AsType[*gitsrc.ReadError](err); ok && e.Reason == gitsrc.ReasonAuth {
+			errorJSON(c, http.StatusUnauthorized, "unauthorized", "sign in with GitHub")
+			return
+		}
+		in.logger.Warn().Err(err).Msg("github app: user installations unreadable")
+		in.fail(c, &unavailableError{githubMessage(gctx, err)})
+		return
+	}
+	var found *gitsrc.UserInstallation
+	for i := range list {
+		if list[i].ID == body.InstallationID {
+			found = &list[i]
+		}
+	}
+	if found == nil {
+		in.logger.Warn().Int64("installation", body.InstallationID).Msg("github app link refused: the caller's sign-in cannot reach the installation")
+		in.fail(c, &store.Error{Code: store.Forbidden, Message: "your GitHub account cannot reach installation " + strconv.FormatInt(body.InstallationID, 10)})
+		return
+	}
+	inst, err := in.st.LinkInstallation(ctx, ws, store.Installation{ID: found.ID, Account: found.Account})
+	if err != nil {
+		in.fail(c, err)
+		return
+	}
+	in.tokens.forget(inst.ID)
+	in.logger.Info().Int64("installation", inst.ID).Str("account", inst.Account).Int64("workspace", ws).Msg("github app installation linked")
+	c.JSON(http.StatusOK, inst)
+	if repos, err := in.st.ListRepos(ctx); err == nil {
+		for _, r := range repos {
+			if r.URL != nil {
+				in.mc.readLater(r.Hash)
+			}
+		}
+	}
+}

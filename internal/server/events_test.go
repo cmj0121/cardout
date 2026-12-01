@@ -242,6 +242,12 @@ func (f fakeStore) AssignPlan(context.Context, string, string) (store.WorkspaceP
 func (f fakeStore) WorkspacePlan(context.Context, int64) (store.WorkspacePlan, error) {
 	return store.WorkspacePlan{}, f.err
 }
+func (f fakeStore) LinkInstallation(_ context.Context, _ int64, in store.Installation) (store.Installation, error) {
+	return in, f.err
+}
+func (f fakeStore) WorkspaceInstallation(context.Context, int64) (store.Installation, error) {
+	return store.Installation{}, f.err
+}
 func (f fakeStore) ListGrants(context.Context, int64) ([]store.Grant, error) { return nil, f.err }
 func (f fakeStore) SetGrant(context.Context, int64, store.Grant) (store.Grant, error) {
 	return store.Grant{}, f.err
@@ -413,13 +419,15 @@ var readOnly = map[string]bool{
 	"ListWorkspaces": true, "CheckGitHost": true, "WorkspaceID": true,
 	"MultiWorkspace": true, "MemberOf": true, "ListMembers": true,
 	"ListGrants": true, "RepoAccess": true, "RepoWorkspace": true,
-	"CreateWorkspace":  true, // tells only its owner's streams; see TestNotifyingWorkspaceChanges
-	"EnsureOwner":      true, // the owner's own row: it changes no one's access
-	"CreateAgentToken": true, // a new token changes no one's open stream
-	"SignOut":          true, // called with forgetToken false; it publishes only when it forgets the token
-	"WorkspacePlan":    true,
-	"SetPlan":          true, // a plan's limits change no card, repository or access
-	"AssignPlan":       true, // as SetPlan: the board reads the plan when it draws
+	"CreateWorkspace":       true, // tells only its owner's streams; see TestNotifyingWorkspaceChanges
+	"EnsureOwner":           true, // the owner's own row: it changes no one's access
+	"CreateAgentToken":      true, // a new token changes no one's open stream
+	"SignOut":               true, // called with forgetToken false; it publishes only when it forgets the token
+	"WorkspacePlan":         true,
+	"SetPlan":               true, // a plan's limits change no card, repository or access
+	"AssignPlan":            true, // as SetPlan: the board reads the plan when it draws
+	"LinkInstallation":      true, // the repos it covers are read again, which publishes their changes
+	"WorkspaceInstallation": true,
 }
 
 // callStore calls method name of st with a background context, repoA for

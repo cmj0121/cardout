@@ -183,6 +183,9 @@ export function createFakeApi({
     state: "ok",
     graceUntil: null,
   },
+  // The GitHub App: null when the server has none, else { installs } — the installation ids
+  // the signed-in account reaches, by id → account — with the workspace's linked one.
+  app = null,
   workspaces = [
     {
       slug: "default",
@@ -409,6 +412,38 @@ export function createFakeApi({
     listGrants() {
       manager();
       return clone(data.grants);
+    },
+
+    installation() {
+      manager();
+      return clone({
+        configured: app != null,
+        installation: app?.linked ?? null,
+      });
+    },
+
+    startInstallation() {
+      manager();
+      if (!app) fail("not_found", "the GitHub App is not configured");
+      app.state = "f".repeat(64);
+      return {
+        url: `https://github.com/apps/cardout/installations/new?state=${app.state}`,
+      };
+    },
+
+    linkInstallation({ installationId, state } = {}) {
+      manager();
+      if (!app) fail("not_found", "the GitHub App is not configured");
+      const live = state === app.state;
+      app.state = null;
+      if (!live) forbidden("this install link expired; start again");
+      const account = app.installs?.[installationId];
+      if (!account)
+        forbidden(
+          `your GitHub account cannot reach installation ${installationId}`,
+        );
+      app.linked = { installationId, account, createdAt: now() };
+      return clone(app.linked);
     },
 
     // The signed-in caller's agent tokens, newest first, never their values.

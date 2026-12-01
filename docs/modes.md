@@ -494,6 +494,34 @@ over `/mcp` have no tool for it, and the token is never shown, logged or returne
 
 Without GitHub sign-in the notice asks for an access token in **Repo setup** instead.
 
+### A GitHub App instead of personal tokens
+
+A workspace can read its repositories through a GitHub App installed on its account or organization, instead of a
+token of its own or a member's sign-in. Register a GitHub App with read access to contents and metadata (and write
+access to issues for the [issue sync](api.md#issue-sync)), set its **Setup URL** to `<board origin>/github/app/setup`
+and its **Callback URL** to the sign-in callback above, and generate a private key. Then set all three variables
+together; some without the others stop the server and name the missing ones:
+
+| Variable                        | Value                                                                       |
+| ------------------------------- | --------------------------------------------------------------------------- |
+| `CARDOUT_GITHUB_APP_ID`         | The App's numeric id.                                                       |
+| `CARDOUT_GITHUB_APP_KEY`        | The App's PEM private key; `\n` stands for a line break. Removed once read. |
+| `CARDOUT_GITHUB_WEBHOOK_SECRET` | The App's webhook secret. Removed once read.                                |
+
+Linking checks the installations of the person who links it, so GitHub sign-in must use the App's own client ID and
+secret (`CARDOUT_GITHUB_CLIENT_ID`, `CARDOUT_GITHUB_CLIENT_SECRET`). An owner or admin opens **Repo setup → Members →
+GitHub App** and chooses **Install or link the GitHub App**: GitHub installs it, sends the browser back to the board
+with a one-time state bound to that session and workspace, and the board links it once that person's own sign-in
+reaches the installation. A state that expired, was used, or belongs to another session or workspace, and an
+installation the person cannot reach, link nothing (`forbidden`). One installation serves one workspace: linking it
+to a second answers `conflict`.
+
+A repository the installation covers then reads its rules, commits and issues with a short-lived installation token,
+kept in memory only and never stored, logged or returned. One it does not cover falls back to its own token, then to
+a sign-in it borrows; a sign-in is only borrowed while its account is a member of the repository's workspace (or of
+a default workspace that has no members), and on a server with several workspaces a workspace that linked an
+installation borrows none.
+
 ## Storage
 
 The server keeps cards in a database, and you choose which one:

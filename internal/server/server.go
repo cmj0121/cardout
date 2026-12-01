@@ -45,6 +45,9 @@ type options struct {
 	workspaces int // how many workspaces one login may own
 	admins     []string
 	limits     RateLimits
+
+	app           GitHubApp // nil without a GitHub App
+	webhookSecret string
 }
 
 // Drain is the flag a graceful stop sets when it begins: from then on /readyz answers
@@ -151,6 +154,9 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	}
 	mc := NewMergeChecker(st, rd, b, logger)
 	mc.metrics = met
+	if o.app != nil {
+		mc.creds.app = newAppTokens(o.app)
+	}
 	if o.mergeLoop != nil {
 		mc.loop = o.mergeLoop
 		if o.mergeWG != nil {
@@ -164,6 +170,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	}
 	if o.githubAPI != nil && o.mergeLoop != nil {
 		is := NewIssueSyncer(st, o.githubAPI, b, logger)
+		is.creds = mc.creds
 		if o.mergeWG != nil {
 			o.mergeWG.Go(func() { is.Run(o.mergeLoop) })
 		} else {
@@ -199,7 +206,8 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	if svc != nil && au != nil {
 		registerOAuth(r, newOAuth(au, svc.scheme, logger))
 	}
-	registerAPI(r, logger, st, b, mc, au, o.githubAPI, o.drain, o.workspaces, o.service != nil, o.admins, lim)
+	a := registerAPI(r, logger, st, b, mc, au, o.githubAPI, o.drain, o.workspaces, o.service != nil, o.admins, lim)
+	registerInstallation(r, a, o.app)
 	var serviceOrigin string
 	if o.service != nil {
 		serviceOrigin = o.publicURL

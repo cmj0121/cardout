@@ -37,7 +37,7 @@ type api struct {
 }
 
 func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker, mc *MergeChecker, au *auth, gh gitsrc.GitHubAPI, d *Drain,
-	perUser int, service bool, admins []string, lim *limiter) {
+	perUser int, service bool, admins []string, lim *limiter) *api {
 	a := &api{st: st, broker: b, mc: mc, logger: logger, drain: d, perUser: perUser, au: au, gh: gh, service: service, admins: admins, limits: lim}
 	p := &picker{au: au, gh: gh, st: st, mc: mc, logger: logger, api: a}
 	ii := &issueImporter{api: a, au: au, gh: gh}
@@ -92,6 +92,7 @@ func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker
 		g.POST("/tokens", a.createToken)
 		g.DELETE("/tokens/:id", a.revokeToken)
 	}
+	return a
 }
 
 func errorJSON(c *gin.Context, status int, code, message string) {

@@ -108,10 +108,11 @@ func (f fakeGitHubAPI) User(_ context.Context, token string) (gitsrc.GitHubUser,
 }
 
 type authEnv struct {
-	h     http.Handler
-	oauth *fakeOAuth
-	st    store.Store
-	logs  *logBuf
+	h      http.Handler
+	dbPath string // the SQLite file of st
+	oauth  *fakeOAuth
+	st     store.Store
+	logs   *logBuf
 	// base is the canonical origin; host, remote and header are every request's defaults.
 	base, host, remote string
 	header             map[string]string
@@ -123,7 +124,8 @@ func newAuthEnv(t *testing.T, api gitsrc.GitHubAPI, opts ...Option) *authEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := openStoreAt(t, t.TempDir()+"/cardout.db", store.WithSecret(box))
+	path := t.TempDir() + "/cardout.db"
+	st := openStoreAt(t, path, store.WithSecret(box))
 	f := newFakeOAuth(t)
 	logs := &logBuf{}
 	logger := zerolog.New(logs).Level(zerolog.DebugLevel)
@@ -131,7 +133,7 @@ func newAuthEnv(t *testing.T, api gitsrc.GitHubAPI, opts ...Option) *authEnv {
 		ClientID: testClientID, ClientSecret: testClientSecret, CallbackURL: canonical + "/auth/github/callback",
 		Endpoint: oauth2.Endpoint{AuthURL: f.URL + "/authorize", TokenURL: f.URL + "/token", AuthStyle: oauth2.AuthStyleInParams},
 	})}, opts...)...)
-	return &authEnv{h: newGuard(t, h, "127.0.0.1:8080"), oauth: f, st: st, logs: logs, base: canonical}
+	return &authEnv{h: newGuard(t, h, "127.0.0.1:8080"), dbPath: path, oauth: f, st: st, logs: logs, base: canonical}
 }
 
 const svcProxy = "10.0.0.5:4000"

@@ -197,7 +197,7 @@ func TestIssueSyncClosesClosedAsNotPlannedWithTheReason(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantCalls(t, e.run(t), "open? #4",
-		"comment #4 Card `"+e.linked+"` was closed as not planned by `ada`:\n\nDuplicate of #3.",
+		"comment #4 Card `"+e.linked+"` was closed as not planned by `ada`:\n\nDuplicate of #\u200d3.",
 		"close #4 not_planned")
 	wantCalls(t, e.run(t))
 }
@@ -351,5 +351,32 @@ func TestServerRunsTheIssueSync(t *testing.T) {
 	}
 	if got := api.take(); len(got) != 1 || !strings.HasPrefix(got[0], "comment #4 ") || !strings.HasSuffix(got[0], "\n\nhello") {
 		t.Fatalf("calls = %q", got)
+	}
+}
+
+func TestIssueSyncKeepsCardTextInert(t *testing.T) {
+	e := newSyncEnv(t)
+	ctx := context.Background()
+	if _, err := e.st.Comment(ctx, e.linked, "cc @octocat, see #1, GH-2 and octo/repo#3; mail a@b.c; tag #v2", ada); err != nil {
+		t.Fatal(err)
+	}
+	const z = "‍"
+	wantCalls(t, e.run(t), "comment #4 Comment by `ada` on card `"+e.linked+"`:\n\n"+
+		"cc @"+z+"octocat, see #"+z+"1, GH-"+z+"2 and octo/repo#"+z+"3; mail a@"+z+"b.c; tag #v2")
+}
+
+func TestActorNameCodeSpan(t *testing.T) {
+	for name, want := range map[string]string{
+		"ada":       "`ada`",
+		"a`b":       "``a`b``",
+		"`@x`":      "`` `@x` ``",
+		"x``y @all": "```x``y @all```",
+	} {
+		if got := actorName(store.Actor{Kind: "human", Name: name}); got != want {
+			t.Errorf("actorName(%q) = %q, want %q", name, got, want)
+		}
+	}
+	if got := actorName(store.Actor{Kind: "agent", Name: "c`1"}); got != "agent ``c`1``" {
+		t.Errorf("agent actorName = %q", got)
 	}
 }
