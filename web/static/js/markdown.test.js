@@ -37,8 +37,11 @@ function html(node) {
   return `<${node.tag}${cls}${attrs}>${node.children.map(html).join("")}</${node.tag}>`;
 }
 
-const md = (src) =>
-  html(markdown(src)).replace(/^<div class="markdown">|<\/div>$/g, "");
+const md = (src, opts) =>
+  html(markdown(src, "", opts)).replace(
+    /^<div class="markdown">|<\/div>$/g,
+    "",
+  );
 
 const ALLOWED = new Set(
   "p br strong em del code pre ul ol li blockquote hr h1 h2 h3 h4 h5 h6 a span input div table thead tbody tr th td".split(
@@ -47,17 +50,22 @@ const ALLOWED = new Set(
 );
 
 // Every element is allow-listed, no attribute is an event handler or style,
-// and every href is http(s) or mailto.
+// and every href is http(s), mailto or a card on this board.
 function assertSafe(node) {
   if (!(node instanceof FakeEl)) return;
   assert.ok(ALLOWED.has(node.tag), `unexpected <${node.tag}>`);
+  const ref = node.className === "card-ref";
   for (const [k, v] of Object.entries(node.attrs)) {
     assert.ok(!/^on/i.test(k), `event attribute ${k}`);
     assert.notEqual(k, "style");
     assert.notEqual(k, "src");
-    if (k === "href") assert.match(v, /^(https?:\/\/|mailto:)/);
+    if (k === "href")
+      assert.match(
+        v,
+        ref ? /^#\/card\/CO-[0-9A-F]{8}-\d+$/ : /^(https?:\/\/|mailto:)/,
+      );
   }
-  if (node.tag === "a") {
+  if (node.tag === "a" && !ref) {
     assert.equal(node.attrs.target, "_blank");
     assert.equal(node.attrs.rel, "noopener noreferrer");
   }
@@ -194,4 +202,33 @@ test("images show as a link to the image and never load", () => {
     md("![shot](https://x.test/a.png)"),
     '<p><a href="https://x.test/a.png" target="_blank" rel="noopener noreferrer">shot</a></p>',
   );
+});
+
+test("card keys link to their card; short ones only with a repo", () => {
+  const ref = (key, text) =>
+    `<a class="card-ref" href="#/card/${key}">${text}</a>`;
+  assert.equal(
+    md("see CO-3F9A1B2C-42 and CO-7", { repo: "A7C04E91" }),
+    `<p>see ${ref("CO-3F9A1B2C-42", "CO-3F9A1B2C-42")} and ${ref("CO-A7C04E91-7", "CO-7")}</p>`,
+  );
+  assert.equal(
+    md("CO-7 and CO-3F9A1B2C-42"),
+    `<p>CO-7 and ${ref("CO-3F9A1B2C-42", "CO-3F9A1B2C-42")}</p>`,
+  );
+  assert.equal(
+    md("- **CO-7** done", { repo: "A7C04E91" }),
+    `<ul><li><strong>${ref("CO-A7C04E91-7", "CO-7")}</strong> done</li></ul>`,
+  );
+});
+
+test("card keys in code and links stay as they are", () => {
+  const opts = { repo: "A7C04E91" };
+  assert.equal(md("`CO-7`", opts), "<p><code>CO-7</code></p>");
+  assert.equal(
+    md("[CO-7](https://x.test/7)", opts),
+    '<p><a href="https://x.test/7" target="_blank" rel="noopener noreferrer">CO-7</a></p>',
+  );
+  assert.equal(md("CO-7-x and XCO-7", opts), "<p>CO-7-x and XCO-7</p>");
+  const node = markdown("CO-7 <b>CO-3F9A1B2C-1</b>", "", opts);
+  assertSafe(node);
 });

@@ -252,14 +252,8 @@ test("a run report shows its name, time, reason, text and each card", () => {
       find(c, "run-card-reason").map(text).join(""),
     ]),
     [
-      ["landed", "CO-AB12CD34-5", "#/card/CO-AB12CD34-5", "landed", ""],
-      [
-        "blocked",
-        "CO-AB12CD34-6",
-        "#/card/CO-AB12CD34-6",
-        "blocked",
-        "needs a human",
-      ],
+      ["landed", "CO-5", "#/card/CO-AB12CD34-5", "landed", ""],
+      ["blocked", "CO-6", "#/card/CO-AB12CD34-6", "blocked", "needs a human"],
     ],
   );
 });

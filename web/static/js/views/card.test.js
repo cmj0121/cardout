@@ -9,6 +9,9 @@ import {
   actorName,
   baseHash,
   canEdit,
+  cardHash,
+  copyKey,
+  shortKeyRepo,
   cardActions,
   checkEdit,
   detail,
@@ -1138,3 +1141,142 @@ test("the detail header and a mini card show the card's type icon; the mini card
       assert.equal(glyph.attrs.class, `icon icon-${type}`);
     }
   }));
+
+// A full key; a named constant keeps secret scanners quiet.
+const FULL86 = "CO-3F9A1B2C-86";
+
+const FULL = {
+  ...base,
+  key: FULL86,
+  shortKey: "CO-86",
+  repo: "3F9A1B2C",
+  parent: null,
+  summary: "Follows CO-85 and CO-A7C04E91-4.",
+};
+
+test("detail shows the short key, and the full key with a button that copies it", () =>
+  withDom(() => {
+    const copied = [];
+    const article = detail(FULL, null, null, {}, (...a) => copied.push(a));
+    const kicker = article.children[0];
+    assert.equal(
+      text(first(kicker, (n) => n.className === "card-key")),
+      "CO-86",
+    );
+    const code = first(kicker, (n) => n.className === "card-full-key");
+    assert.equal(text(code), "CO-3F9A1B2C-86");
+    const button = first(kicker, (n) => /copy-key/.test(n.className));
+    assert.equal(
+      button.attrs["aria-label"],
+      "Copy the full key CO-3F9A1B2C-86",
+    );
+    button.dispatch("click");
+    assert.deepEqual(copied, [["CO-3F9A1B2C-86", code]]);
+  }));
+
+test("detail links the card keys in its summary, short ones in its own repo", () =>
+  withDom(() => {
+    const article = detail(FULL);
+    const refs = all(article, (n) => n.className === "card-ref");
+    assert.deepEqual(
+      refs.map((n) => [text(n), n.attrs.href]),
+      [
+        ["CO-85", "#/card/CO-3F9A1B2C-85"],
+        ["CO-A7C04E91-4", "#/card/CO-A7C04E91-4"],
+      ],
+    );
+  }));
+
+test("activity links the card keys in a comment", () =>
+  withDom(() => {
+    const card = {
+      ...FULL,
+      activity: [
+        {
+          at: "2026-11-30T01:00:00Z",
+          actor: { kind: "agent", name: "claude-x" },
+          kind: "comment",
+          text: "Blocked by CO-7",
+        },
+      ],
+    };
+    const ref = first(activity(card), (n) => n.className === "card-ref");
+    assert.equal(text(ref), "CO-7");
+    assert.equal(ref.attrs.href, "#/card/CO-3F9A1B2C-7");
+  }));
+
+test("copyKey copies the full key, or selects it and says how when refused", async () => {
+  const toasts = [];
+  const toast = (m) => toasts.push(m);
+  const written = [];
+  const ok = { writeText: async (x) => written.push(x) };
+  assert.equal(await copyKey("CO-3F9A1B2C-86", {}, toast, ok), true);
+  assert.deepEqual(written, ["CO-3F9A1B2C-86"]);
+  assert.equal(toasts.at(-1), "Copied CO-3F9A1B2C-86");
+  const selected = [];
+  globalThis.getSelection = () => ({
+    selectAllChildren: (n) => selected.push(n),
+  });
+  try {
+    const refuse = { writeText: async () => Promise.reject(new Error("no")) };
+    const code = { tag: "code" };
+    assert.equal(await copyKey("CO-3F9A1B2C-86", code, toast, refuse), false);
+    assert.deepEqual(selected, [code]);
+    assert.match(toasts.at(-1), /blocked/i);
+  } finally {
+    delete globalThis.getSelection;
+  }
+});
+
+test("a short key URL resolves in its own ?repo=, else the list view's repo", () => {
+  const q = (s) => new URLSearchParams(s);
+  assert.equal(
+    shortKeyRepo(q("repo=A7C04E91"), "#/board?repo=3F9A1B2C"),
+    "A7C04E91",
+  );
+  assert.equal(
+    shortKeyRepo(q(""), "#/board?repo=3F9A1B2C&type=bug"),
+    "3F9A1B2C",
+  );
+  assert.equal(shortKeyRepo(q(""), "#/status/blocked"), null);
+  assert.equal(shortKeyRepo(q(""), null), null);
+});
+
+test("cardHash moves to the full key and keeps the query but its repo", () => {
+  const q = (s) => new URLSearchParams(s);
+  assert.equal(cardHash("CO-3F9A1B2C-86", q("")), "#/card/CO-3F9A1B2C-86");
+  assert.equal(
+    cardHash("CO-3F9A1B2C-86", q("repo=3F9A1B2C&action=comment")),
+    "#/card/CO-3F9A1B2C-86?action=comment",
+  );
+});
+
+test("the fake API resolves a short key like the server, in a repo or the only match", async () => {
+  const api = createFakeApi({
+    repos: [
+      { hash: "3F9A1B2C", name: "me/one" },
+      { hash: "A7C04E91", name: "me/two" },
+    ],
+  });
+  const actor = { kind: "human", name: "cmj" };
+  const file = (repo) =>
+    api.createCard(
+      {
+        repo,
+        type: "task",
+        subject: repo,
+        summary: "",
+        ac: ["a"],
+        parent: null,
+      },
+      actor,
+    );
+  const one = await file("3F9A1B2C");
+  await file("A7C04E91");
+  const two = await file("A7C04E91");
+  assert.equal(one.shortKey, "CO-1");
+  assert.equal((await api.getCard("CO-1", { repo: "3F9A1B2C" })).key, one.key);
+  assert.equal((await api.getCard("CO-2")).key, two.key);
+  assert.equal(await api.getCard("CO-9", { repo: "3F9A1B2C" }), null);
+  await assert.rejects(api.getCard("CO-1"), /ambiguous/);
+});
