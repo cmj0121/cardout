@@ -28,8 +28,9 @@ children working ──> verifying ──(card_pass)──> merged
                      blocked ──(human)──> merged or closed
 ```
 
-- An epic or story is picked only while it is `verifying`, for its goal verification (task `verify-goal`); any other
-  pick returns `forbidden`. The pick, `pick_token`, `agent` prefix and `onMissingAc` work as for a task.
+- An epic or story with cards beneath it is picked only while it is `verifying`, for its goal verification (task
+  `verify-goal`); any other pick returns `forbidden`. The pick, `pick_token`, `agent` prefix and `onMissingAc` work
+  as for a task.
 - `card_pass` with the evidence for each criterion makes it `merged`; no merge check runs for it.
 - `card_block` makes it `blocked`, with the unmet criteria, their gaps and the proposed tasks in the text; nothing is
   filed automatically. `card_fail` and `card_status` on an epic or story answer `invalid`.
@@ -38,10 +39,31 @@ children working ──> verifying ──(card_pass)──> merged
 - A human may unblock a blocked epic or story to `verifying` or `merged`, or close it, after which nothing can be
   filed under it. An epic or story that was `merged` before goal verification existed stays `merged`.
 
+## Empty goals
+
+An epic or story with no cards beneath it at all (a closed card counts) is an **empty goal**: it keeps the status
+it was given, `initial`, `queued`, `planning`, `blocked` or `closed`, and is planned and filed, never built.
+
+```text
+initial ──> queued ──> planning ──(card_block, proposal)──> blocked ──(human)──> queued or initial
+                          │
+                          └──(card_file_tree beneath it)──> initial, then follows its cards
+```
+
+- It is queued and unqueued like a task, and picked in `queued` or `planning` for its planning (task `plan-goal`).
+  The holder moves it with `card_status` only from `queued` to `planning`; `processing` answers `invalid`, and
+  `card_pass` and `card_fail` are refused.
+- Which pass it is on is read from the activity: when the goal's latest `block` event is followed by a `queue`
+  event by a human, the holder files the tasks the discussion settled (or, if the comments leave a question open,
+  blocks again with a revised proposal); otherwise it proposes the tasks as `card_file_tree` JSON and blocks.
+- A human unblocks it to `queued`, which logs a `queue` event by that human, or to `initial`.
+- Filing a card beneath it, by anyone, resets it to `initial` and drops its pick: the holder comments its summary
+  first, files last, and does not touch the goal again.
+
 ## Picking and holding
 
 - `mcp__cardout__card_pick` makes you the **holder** of a task or bug in `queued` to `verifying`, or of a
-  `verifying` epic or story, that nobody holds.
+  `verifying` epic or story, or of an empty goal in `queued` or `planning`, that nobody holds.
   The status does not change; an `initial` card returns `forbidden` (queue it first). A `conflict` means someone
   holds it: skip the card. A card whose `agent` is set is only for agents whose name starts with it; any other pick
   returns `forbidden` (`<key> is for <agent> agents`): skip the card.
@@ -75,7 +97,9 @@ board positions, logging a `reorder` event on each card that moves; a dependency
 | Tool                         | Who       | Effect                                                                 |
 | ---------------------------- | --------- | ---------------------------------------------------------------------- |
 | `mcp__cardout__card_queue`   | any agent | `initial` → `queued`; on an epic/story, every `initial` task/bug.      |
+|                              |           | An empty goal: itself.                                                 |
 | `mcp__cardout__card_unqueue` | any agent | Unpicked `queued` → `initial`; on an epic/story, every such task/bug.  |
+|                              |           | An empty goal: itself.                                                 |
 | `mcp__cardout__card_pick`    | any agent | Hold the card. Status unchanged (or `blocked` for missing AC).         |
 | `mcp__cardout__card_status`  | holder    | Next status with a comment; back to `processing` on a change request.  |
 | `mcp__cardout__card_comment` | holder    | Leave a work note. Renews the pick.                                    |
@@ -91,8 +115,8 @@ board positions, logging a `reorder` event on each card that moves; a dependency
 Reading needs no holder: `mcp__cardout__card_list` (`repo`, `status?`, `type?`, `parent?`, in board order),
 `mcp__cardout__card_get` (`key`, with activity and comments), `mcp__cardout__card_tree` (`key`),
 `mcp__cardout__card_wait` (`repo`, `exclude?`, `timeout_seconds?`: waits up to 120 s for unpicked `queued` to
-`verifying` tasks and bugs not in `exclude`; with `goals` `true` also unpicked `verifying` epics and stories; an
-empty list on timeout).
+`verifying` tasks and bugs not in `exclude`; with `goals` `true` also unpicked `verifying` epics and stories; with
+`plan` `true` also unpicked empty goals in `queued` or `planning`; an empty list on timeout).
 
 There is no tool to reorder, unblock or edit a card: those are for humans on the board.
 
@@ -118,7 +142,7 @@ A tool error reads `<code>: <message>`:
 | `invalid`    | A bad input or a move the lifecycle does not allow.      | Fix the call; do not retry blindly.  |
 | `not_found`  | No such repository or card.                              | Check the key and repository hash.   |
 | `forbidden`  | Not the holder, not queued, closed parent, an epic/story | Re-read the card; stop if not yours. |
-|              | that is not `verifying`.                                 |                                      |
+|              | that is not `verifying` nor an empty goal to plan.       |                                      |
 | `conflict`   | Someone holds the card, or the repository URL exists.    | Skip the card; use the named repo.   |
 | `cross_repo` | A parent from another repository.                        | Use a parent in the same repository. |
 

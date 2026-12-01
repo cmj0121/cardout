@@ -2,9 +2,9 @@
 
 This is the brief for the sub-agent that works one card. The coordinator passes the card key, the repository hash,
 the rules from `mcp__cardout__repo_sync`, your own agent name, the worktree path, the base (`origin/<default>` or
-`stacked on <key> at <sha>`) and the task (`work`, `restack`, `land` or `verify-goal`). The hash comes from the
-board; never write it into `.cardout.yaml`. Task `verify-goal` names an epic or story and has its own section
-([Verify goal](#verify-goal)): follow it instead of steps 1 to 5.
+`stacked on <key> at <sha>`) and the task (`work`, `restack`, `land`, `verify-goal` or `plan-goal`). The hash comes
+from the board; never write it into `.cardout.yaml`. Tasks `verify-goal` and `plan-goal` name an epic or story and
+each has its own section ([Verify goal](#verify-goal), [Plan goal](#plan-goal)): follow it instead of steps 1 to 5.
 The coordinator never picks and never holds a pick token, so the coordinator never gives you one: your own pick
 returns yours (step 1).
 Use your agent name as `agent` on every write; other sub-agents work other cards at the same time. Work only in
@@ -246,6 +246,47 @@ or create a branch, and never file, queue or edit a card.
 Filing a card beneath a `blocked` or `verifying` epic or story reopens it: it derives its status from its children
 again, and once they have ended it is `verifying` and gets a new `verify-goal`.
 
+## Plan goal
+
+Task `plan-goal`: an empty goal, an epic or story with no cards beneath it, is `queued` or `planning` to be planned
+into tasks. It is planned and filed, never built. The worktree is a checkout of `origin/<default>` to read: **only
+plan, never write code**, never commit, push, open a pull request or create a branch, and never queue or edit a
+card. The only cards you file are the goal's settled tasks, on the second pass below.
+
+1. **Pick.** `mcp__cardout__card_pick` (`agent`, `key`) the epic or story and keep its `pick_token`. A `conflict` or
+   a `forbidden` pick (someone holds it, it is for other agents, or it is no longer an empty goal in `queued` or
+   `planning`): report `skipped`. Without acceptance criteria the pick may come back `blocked` (`onMissingAc`):
+   report `blocked`.
+2. **Move to planning.** When it is `queued`, `mcp__cardout__card_status` to `planning` with a comment that you are
+   planning it. When it is already `planning`, an earlier pick expired: carry on from its comments. Never move it
+   any other way: `processing` answers `invalid`, and `card_pass` and `card_fail` are refused.
+3. **Read.** `mcp__cardout__card_get` for its subject, summary, acceptance criteria, comments and whole `activity`
+   (as in step 1: every event that carries a `text`, and text marked as required reading or as acceptance criteria
+   adds criteria), and read the repository on `origin/<default>`: the code and docs the goal touches. Renew the pick
+   (`mcp__cardout__card_renew`) while you read.
+4. **Which pass.** Read it from the activity, never judge it: find the goal's latest `block` event.
+   - **No human queue since the last block:** no `block` event, or the latest `block` event is not followed by a
+     `queue` event whose actor is a human. This is the first pass: go to step 5. Never file on the first pass.
+   - **A human queued it after its latest block:** that `block` event is followed by a `queue` event whose actor is
+     a human. This is the second pass: go to step 6.
+5. **Propose.** `mcp__cardout__card_block` with the tasks you would file, so a human can discuss them: each task
+   has a one-line `subject`, a short `summary` (what and why), draft `ac` that each answer yes or no, and suggested
+   `depends_on` (keys of existing cards) when it needs another card's work first. Write them in a fenced `json`
+   block holding one JSON array, each item a `root` that `mcp__cardout__card_file_tree` takes with the goal as
+   `parent`, in the format of [Verify goal](#verify-goal) step 5. Say in the text which questions the discussion
+   should settle. Report `<key> blocked: proposed <n> tasks`.
+6. **File.** Take the tasks the discussion in the comments settled.
+   - A question is still open: `mcp__cardout__card_block` again with a revised proposal, as in step 5, naming the
+     open question. Report `<key> blocked: <the open question in one line>`.
+   - Settled: first `mcp__cardout__card_comment` the summary of what you file and why. Then file the settled tasks
+     with `mcp__cardout__card_file_tree` (`agent`, `repo`, the goal as `parent`, `root`), one call per root of the
+     settled array, back to back with nothing in between. Filing beneath the goal ends your pick: the goal goes
+     back to `initial` and from then on follows its cards. Do not touch the goal afterwards: no status, comment,
+     block or release. Report `<key> filed: <n> tasks`.
+
+A block ends your pick too; there is nothing to land and no worktree to keep. A card filed beneath the goal by
+anyone else ends its planning the same way: a write that then answers `forbidden` means stop and report `skipped`.
+
 ## Stop instead of guessing
 
 When the work needs a decision only a human can make, access you lack, or a card that is not clear enough,
@@ -264,7 +305,7 @@ Skip this when your task is `work` and the card has passed with its pull request
 and may start a land fix. When the block returns `forbidden`, the pick is gone: just report `failed`.
 
 End with exactly one line for the coordinator:
-`<key> <passed|landed|blocked|closed|skipped|failed>: <one line>`.
+`<key> <passed|landed|filed|blocked|closed|skipped|failed>: <one line>`.
 
 A report to a person, this outcome line and a card comment may name a card as `CO-<ID>`. MCP calls and the
 `stacked on <key> at <sha>` comment still use the full key.
@@ -274,7 +315,9 @@ A report to a person, this outcome line and a card comment may name a card as `C
 | `landed`  | The pull request merged into the default branch.                          |
 | `passed`  | Passed, the pull request waits on an unlanded base or `autoMerge` false.  |
 | `passed`  | Task `verify-goal`: every criterion met, the epic or story is `merged`.   |
+| `filed`   | Task `plan-goal`, second pass: the settled tasks are filed beneath it.    |
 | `blocked` | The card is blocked: a human must act.                                    |
+| `blocked` | Task `plan-goal`, first pass or an open question: the proposal waits.     |
 | `closed`  | The card was closed as no longer needed.                                  |
 | `skipped` | The pick returned `conflict`: someone else holds it.                      |
 | `failed`  | Anything else that stopped you (a write `forbidden`, a broken tool): why. |

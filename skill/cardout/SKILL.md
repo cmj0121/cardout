@@ -171,11 +171,11 @@ Cards the user removes are not worked. After the confirmation, `mcp__cardout__ca
 then run every card to its end without asking again, and report one outcome line per card at the end.
 
 `auto` runs without confirmation. It takes candidates only from `card_wait`, passing `queued_by` `rules.autoQueuedBy`
-(`human` or `any`, default `human`) and `goals` `true`. With `human`, behavior is unchanged: only cards whose latest
-`queue` event is a person's are returned, and a card an agent queued runs only on a manual goal, after its one
-confirmation. With `any`, `auto` also takes cards an agent queued, so those cards are no longer confirmed by a person; a
-manual goal still asks for its one confirmation. `auto` prints the rules in force (`autoMerge`, default false;
-`parallel`; `autoQueuedBy`, default `human`) when it starts.
+(`human` or `any`, default `human`), `goals` `true` and `plan` `true`. With `human`, behavior is unchanged: only
+cards whose latest `queue` event is a person's are returned, and a card an agent queued runs only on a manual goal,
+after its one confirmation. With `any`, `auto` also takes cards an agent queued, so those cards are no longer
+confirmed by a person; a manual goal still asks for its one confirmation. `auto` prints the rules in force
+(`autoMerge`, default false; `parallel`; `autoQueuedBy`, default `human`) when it starts.
 
 **Goal verification.** An epic or story whose cards have all ended (`merged` or `closed`, one merged) is
 `verifying`: its own acceptance criteria wait for a goal verification. A matched or returned epic or story that is
@@ -187,6 +187,15 @@ group; its worktree is a detached checkout of `origin/<default>`
 (`git worktree add --detach --end-of-options "<path>" "origin/<default>"`), never a card branch. A story
 verifies before its epic: the server keeps an epic out of `verifying` until every story beneath it is `merged` or
 `closed`.
+
+**Goal planning.** An empty goal, an epic or story with no cards beneath it, is queued to be planned into tasks,
+never built. A returned or matched epic or story that is `queued` or `planning`, unpicked and has no cards beneath it
+gets task `plan-goal` (`references/working-a-card.md`, Plan goal): a sub-agent that only plans, never writes code.
+On its first pass it proposes the tasks and blocks the goal; once a human has discussed the proposal and queued
+the goal again, it comments its summary and files the settled tasks beneath the goal (`filed`), or blocks again
+with a revised proposal. `auto` asks `card_wait` for these with `plan` `true`. Each `plan-goal` is a group of its
+own, counts against `rules.parallel` and stops no other group; its worktree is a detached checkout of
+`origin/<default>`, as for `verify-goal`. The tasks it files land in `initial`: a human queues them.
 
 ### 2. Run list
 
@@ -212,10 +221,10 @@ Run up to `rules.parallel` sub-agents at once (default 3). The user may ask for 
   in parallel.
 - **Refill.** Refill whenever a slot frees, on every sub-agent message (a `<key> landing: <PR>` message or an
   outcome line), and whenever `card_wait` returns cards. `auto` first calls `card_wait` with `timeout_seconds` 1,
-  `queued_by` `rules.autoQueuedBy` and `goals` `true`, and appends what it returns. Then re-read the board order
-  (`card_list` / `card_tree`). First, when a base card this run saw `passed` is now `merged`, start the restack of
-  each card stacked on it (step 6). Then start each `pending` card in rank order whose group has nothing running, whose
-  previous sibling has passed, and whose `waitingOn` is empty: the server's
+  `queued_by` `rules.autoQueuedBy`, `goals` `true` and `plan` `true`, and appends what it returns. Then re-read the
+  board order (`card_list` / `card_tree`). First, when a base card this run saw `passed` is now `merged`, start the
+  restack of each card stacked on it (step 6). Then start each `pending` card in rank order whose group has nothing
+  running, whose previous sibling has passed, and whose `waitingOn` is empty: the server's
   `waitingOn` decides the order, never the rank alone. One refill starts every card that can start, until every
   slot is full or no card can start, never just one card per refill. The run goes on until every card in the list
   has an outcome or cannot start.
@@ -226,9 +235,9 @@ Run up to `rules.parallel` sub-agents at once (default 3). The user may ask for 
   handled between the calls. Only while every slot is full does `auto` wait for sub-agent messages alone.
 - **Idle** (`auto`). When nothing can start and no sub-agent runs, call `mcp__cardout__card_wait` once (`repo`,
   `agent`: your run name, `exclude`: every key the run list has or that cannot start, `timeout_seconds?` up to
-  120, `queued_by` `rules.autoQueuedBy`, `goals` `true`). It returns the ready cards at once when there are any, else as
-  soon as one appears: append them and refill. A `busy` error: wait a minute, then call again. An empty list
-  (a timeout or a server shutting down) means the queue is empty: the coordinator
+  120, `queued_by` `rules.autoQueuedBy`, `goals` `true`, `plan` `true`). It returns the ready cards at once when
+  there are any, else as soon as one appears: append them and refill. A `busy` error: wait a minute, then call
+  again. An empty list (a timeout or a server shutting down) means the queue is empty: the coordinator
   ends the run with its end-of-run report (step 7, `no queued cards` when it ran none) and
   returns to the user instead of waiting again; the user starts `auto` again for cards queued later.
   Idle never applies while sub-agents still run: `auto` keeps refilling and waits while running (above), and
@@ -289,17 +298,17 @@ changes go on as before.
 
 Start the sub-agent with the brief in [working a card](references/working-a-card.md) and pass:
 
-| Item       | Value                                                               |
-| ---------- | ------------------------------------------------------------------- |
-| Card       | The key.                                                            |
-| Repository | The hash and the rules from `repo_sync`.                            |
-| Agent      | Its own `claude-<id>-<n>`.                                          |
-| Worktree   | The path you made; it works only there.                             |
-| Base       | `origin/<default>`, or `stacked on <key> at <sha>`: branch and tip. |
-| Task       | `work`, `restack` (step 6), `land` (step 3), or `verify-goal`.      |
-| Language   | `rules.language` when it is set: the card text language.            |
-| Skills     | `rules.skills` when not empty: the skills to invoke, in order.      |
-| Model      | The card's `model` when set, and the model the sub-agent runs on.   |
+| Item       | Value                                                                      |
+| ---------- | -------------------------------------------------------------------------- |
+| Card       | The key.                                                                   |
+| Repository | The hash and the rules from `repo_sync`.                                   |
+| Agent      | Its own `claude-<id>-<n>`.                                                 |
+| Worktree   | The path you made; it works only there.                                    |
+| Base       | `origin/<default>`, or `stacked on <key> at <sha>`: branch and tip.        |
+| Task       | `work`, `restack` (step 6), `land` (step 3), `verify-goal` or `plan-goal`. |
+| Language   | `rules.language` when it is set: the card text language.                   |
+| Skills     | `rules.skills` when not empty: the skills to invoke, in order.             |
+| Model      | The card's `model` when set, and the model the sub-agent runs on.          |
 
 **Card model.** When the card's `model` is set, start its sub-agent on that model (the Agent tool's `model`). When
 that model cannot be used (the tool does not offer it, or the start fails), start the sub-agent on the closest model
@@ -314,7 +323,7 @@ extra acceptance criteria (`references/working-a-card.md`, Pick).
 
 ### 6. Outcomes
 
-Each sub-agent ends with `<key> <passed|landed|blocked|closed|skipped|failed>: <one line>`.
+Each sub-agent ends with `<key> <passed|landed|filed|blocked|closed|skipped|failed>: <one line>`.
 `<key>` may be `CO-<ID>`; resolve it with the current repository's hash before matching the run list
 (see **Short keys**).
 
@@ -322,6 +331,7 @@ Each sub-agent ends with `<key> <passed|landed|blocked|closed|skipped|failed>: <
 | ------------------------ | ------------------------------------------------------------------------- |
 | `landed`                 | Next sibling starts from `origin/<default>`; restack cards stacked on it. |
 | `passed`                 | Its PR waits on an unlanded base, a review or `autoMerge` false.          |
+| `filed`                  | A `plan-goal` filed its tasks; they wait in `initial` for a human queue.  |
 | `blocked`, `closed`      | Stop its group.                                                           |
 | `skipped`                | Someone else holds it. Stop its group: the sibling has not passed.        |
 | `failed`, crash, no line | Record `failed` (blocked as below), remove the worktree, stop its group.  |
