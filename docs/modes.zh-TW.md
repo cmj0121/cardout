@@ -535,7 +535,7 @@ bin/cardout migrate down-to 3
 降到 3 會刪除 GitHub 帳號、session，以及匯入的儲存庫與帳號之間的連結，因此由 GitHub 匯入的儲存庫會失去 token。
 請在 **Repo setup** 為每個私有儲存庫重新加上 token。
 
-目前的資料表版本為 15（見上方）。版本 8 到 14 各自加入欄位或資料表；降到它之前，會連同其值刪除它加入的內容。
+目前的資料表版本為 16（見上方與 [Workspace](#workspace)）。版本 8 到 14 各自加入欄位或資料表；降到它之前，會連同其值刪除它加入的內容。
 要退回版本 N 之前的版本，請降到 N − 1：
 
 | 版本 | 加入的內容                                             |
@@ -551,6 +551,28 @@ bin/cardout migrate down-to 3
 ```sh
 bin/cardout migrate down-to 7
 ```
+
+## Workspace
+
+Workspace 收納儲存庫，供一個團隊或組織使用。每台伺服器都有 `default` workspace，workspace 出現之前的儲存庫，以及
+註冊時未指定其他 workspace 的儲存庫，都屬於它。已登入的 GitHub 帳號可用 `POST /api/v1/workspaces` 建立更多
+workspace（見 [API](api.zh-TW.md#workspace)）並成為 owner；看板接著會顯示 workspace 切換器，網址帶上目前的
+workspace（`#/w/<slug>/board`）。只有 `default` 的伺服器不顯示切換器，網址也不變。
+
+多個 workspace 需要 PostgreSQL：在 SQLite 上建立會回 `conflict`。以下兩個設定與其他設定一樣，從環境變數或 `.env` 讀取：
+
+| 設定                          | 值                                                                      |
+| ----------------------------- | ----------------------------------------------------------------------- |
+| `CARDOUT_WORKSPACES_PER_USER` | 每個帳號最多擁有幾個 workspace，預設 `3`；`0` 關閉建立。                |
+| `CARDOUT_GIT_HOSTS`           | 以逗號分隔、workspace 共用時儲存庫 URL 可用的 host；預設 `github.com`。 |
+
+伺服器有多個 workspace 時，以及在 `default` 以外註冊儲存庫時，儲存庫 URL（來自看板、API 或 `repo_register`）必須是
+`CARDOUT_GIT_HOSTS` 其中之一；其他 host 會在伺服器讀取任何內容之前回 `invalid`，並列出允許的 host。這可避免某個
+workspace 的成員讓伺服器連到內部位址。只有 `default` 的伺服器沿用原本的 URL 規則，自架的 git 伺服器照常可用；
+建立第二個 workspace 之前，請先把它的 host 加入 `CARDOUT_GIT_HOSTS`。翻閱 GitHub API 的分頁時，只會跟隨 API
+本身 host 上的連結。
+
+版本 16 加入 workspace 的成員；`down-to 15` 會刪除它們，請只在建立 workspace 之前這麼做。
 
 ## Probe
 

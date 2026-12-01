@@ -52,6 +52,9 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `GET /github/repos`               | 分頁列出登入帳號的 GitHub 儲存庫：`?page=`。                                 |
 | `POST /github/import`             | 匯入其中最多 50 個，並連結到該帳號：`repos`，每個為 `owner/name`。           |
 | `POST /repos/:hash/link-login`    | 登入帳號的 token 讀得到時，將沒有 token 的儲存庫連結到該帳號。               |
+| `GET /workspaces`                 | 列出呼叫者所屬的 workspace 與其角色，`default` 在最前面。                    |
+| `POST /workspaces`                | 建立由登入的呼叫者擁有的 workspace：`slug`，可選 `name`。                    |
+| `DELETE /w/:slug`                 | 刪除 workspace 與其中的一切，只限其 owner：`confirm`。                       |
 
 路徑皆位於 `/api/v1` 底下。`GET /repos` 依名稱列出儲存庫。`?status=` 與 `?type=` 可重複；`?q=` 只保留 subject 或
 summary 含有該文字（不分大小寫）的 card。`place` 為 `top` 或 `bottom`（預設）。
@@ -184,6 +187,19 @@ run 報告、從它讀到的規則與儲存的 token；git 儲存庫本身不受
 `GET /events` 是一次涵蓋所有 repo 的同一種串流，看板的總覽就跟著它；每則變更都帶有所屬 repo，
 它在每 repo 上限中算作另一個 repo（`""`）。
 
+### Workspace
+
+Workspace 收納儲存庫；每台伺服器都有 `default`，未指定 workspace 註冊的儲存庫都屬於它。`workspaces` 回傳
+`[{slug, name, role, createdAt}]`，`role` 為 `owner`、`admin`、`member` 或 `viewer`；伺服器放行的每個人都是 `default`
+的 owner。`slug` 為 3 到 40 個 `a-z`、`0-9` 與 `-`，以字母開頭、全站唯一且不可更改；`name` 預設為 slug。建立需要
+GitHub 登入（沒有時回 `forbidden`）；slug 不合法回 `invalid`、已被使用回 `conflict`；呼叫者已擁有
+`CARDOUT_WORKSPACES_PER_USER` 個或該值為 `0` 時回 `quota_exceeded`（409）；在 SQLite 上回 `conflict`：多個 workspace
+需要 PostgreSQL（見 [Workspace](modes.zh-TW.md#workspace)）。`DELETE /w/:slug` 需要等於 slug 的 `confirm`，放在 body
+（`{"confirm": "acme"}`）或 query（`?confirm=acme`）；它在同一個交易中移除該 workspace 的儲存庫及其 card、活動紀錄、
+規則與執行報告，其他 workspace 不受影響。呼叫者不屬於該 workspace 時回 `not_found`，非 owner 或不是看板上的人回
+`forbidden`，`confirm` 不符回 `invalid`，`default` 回 `conflict`。`POST /repos` 接受 `workspace`（slug），把儲存庫註冊到
+該 workspace；呼叫者必須是它的 owner 或 admin。`default` 以外的儲存庫帶有 `workspace`（其 slug），`default` 的沒有。
+
 ## 身分與錯誤
 
 開啟 GitHub 登入時，帶有 `Origin` header 的寫入（看板的寫入都會帶）需要登入，並記錄為登入的 GitHub login。
@@ -191,6 +207,6 @@ run 報告、從它讀到的規則與儲存的 token；git 儲存庫本身不受
 bearer token、OAuth access token 或擁有者的 session，每個寫入都記錄為擁有者。`/github/*` 需要登入，登入未開啟時回應 `not_found`。
 Body 中的未知欄位會被拒絕。錯誤以 `{"error":{"code":"…","message":"…"}}` 回傳，`code` 為 `invalid` 或
 `cross_repo`（400）、`unauthorized`（401，請以 GitHub 登入，在 service 模式下也可送出 bearer token）、`not_found`（404）、
-`forbidden` 或 `conflict`（409）之一；儲存庫因可能會恢復的原因（例如網路失敗、rate limit 或逾時）
+`forbidden`、`conflict` 或 `quota_exceeded`（409）之一；儲存庫因可能會恢復的原因（例如網路失敗、rate limit 或逾時）
 而無法連線時，則為 `unavailable`（502）；資料庫鎖定太久而無法寫入時為 `busy`（503，請稍後再試）；
 其他錯誤為 `internal`（500）。

@@ -581,8 +581,8 @@ bin/cardout migrate down-to 3
 Going down to 3 drops the GitHub accounts, the sessions and the link from imported repositories to the account, so
 repositories imported from GitHub lose their token. Add a token again in **Repo setup** for each private one.
 
-The current table version is 15 (above). Versions 8 to 14 each add columns or a table; going down past one drops what it
-added, with its values. For a release from before version N, go down to N − 1:
+The current table version is 16 (above, and [Workspaces](#workspaces)). Versions 8 to 14 each add columns or a table;
+going down past one drops what it added, with its values. For a release from before version N, go down to N − 1:
 
 | Version | Adds                                                                               |
 | ------- | ---------------------------------------------------------------------------------- |
@@ -597,6 +597,32 @@ added, with its values. For a release from before version N, go down to N − 1:
 ```sh
 bin/cardout migrate down-to 7
 ```
+
+## Workspaces
+
+A workspace holds repositories, for a team or an organization. Every server has the `default` workspace, which
+owns every repository from before workspaces and every one registered without naming another. A signed-in GitHub
+account creates more with `POST /api/v1/workspaces` (see [API](api.md#workspaces)) and becomes their owner; the
+board then shows a workspace switcher, and its URLs name the workspace shown (`#/w/<slug>/board`). A server with
+only `default` shows no switcher and keeps its URLs.
+
+More than one workspace needs PostgreSQL: on SQLite, creating one answers `conflict`. Two settings, read from the
+environment or `.env` like the others:
+
+| Setting                       | Value                                                                               |
+| ----------------------------- | ----------------------------------------------------------------------------------- |
+| `CARDOUT_WORKSPACES_PER_USER` | How many workspaces one account may own; default `3`. `0` turns creating them off.  |
+| `CARDOUT_GIT_HOSTS`           | Comma-separated hosts a repository URL may name once workspaces are shared; default |
+|                               | `github.com`.                                                                       |
+
+While the server has more than one workspace, and for any repository registered outside `default`, a repository
+URL (from the board, the API or `repo_register`) must name one of `CARDOUT_GIT_HOSTS`; another host answers
+`invalid`, naming the hosts allowed, before the server reads anything from it. That keeps one workspace's members
+from pointing the server at an internal address. A server with only `default` keeps the usual URL rules, so a
+self-hosted git server still works there; add its host to `CARDOUT_GIT_HOSTS` before creating a second workspace.
+Paging through the GitHub API follows only links on the API's own host.
+
+Version 16 adds the workspaces' members; `down-to 15` drops them, so do it only before creating a workspace.
 
 ## Probes
 
