@@ -6,6 +6,7 @@ import { parse } from "../router.js";
 import {
   COUNTED,
   countHash,
+  home,
   landing,
   many,
   overviewTable,
@@ -118,6 +119,15 @@ test("many counts two or more repos", () => {
   assert.equal(many(null), false);
   assert.equal(many([CARDOUT]), false);
   assert.equal(many([CARDOUT, BATON]), true);
+});
+
+test("home is the overview with many repos, else the board it is given", () => {
+  const board = "#/board?repo=" + A;
+  assert.equal(home([CARDOUT, BATON], board), "#/overview");
+  assert.equal(home([CARDOUT], board), board);
+  assert.equal(home([], board), board);
+  assert.equal(home(null), "#/board");
+  assert.equal(home([CARDOUT]), "#/board");
 });
 
 test("landing is the overview with many repos, else the board", async () => {
