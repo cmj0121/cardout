@@ -27,6 +27,7 @@ import {
 import { languageField } from "./language.js";
 import { planSection } from "./plan.js";
 import { tokensSection } from "./tokens.js";
+import { appSection } from "./github-app.js";
 import { accessSection, canManage, membersSection } from "./members.js";
 import { landing } from "./overview.js";
 import { parseRepoURL } from "../repourl.js";
@@ -782,6 +783,18 @@ export function languageSection() {
   );
 }
 
+// Drops the query from the URL without a new history entry or a redraw.
+function dropQuery() {
+  const { history, location } = globalThis;
+  if (!history?.replaceState || !location) return;
+  const [path] = location.hash.split("?");
+  history.replaceState(
+    history.state,
+    "",
+    location.pathname + location.search + path,
+  );
+}
+
 // The Repo setup tabs, in the order they show.
 export const SETUP_TABS = [
   "general",
@@ -1012,6 +1025,9 @@ export function render(
   // The Members and Access sections; built on the first draw that shows them, then kept.
   let members = null;
   let access = null;
+  // The GitHub App section; built, and loaded with the URL's query, on the first draw that
+  // shows the Members tab.
+  let app = null;
   const keepFocus = (selector) => {
     focus = selector;
   };
@@ -1114,7 +1130,11 @@ export function render(
       if (!manage) return null;
       members ??= membersSection({ api, toast, keepFocus });
       members.update({ ...manage, me: session.user.login });
-      return [members.node];
+      if (!app) {
+        app = appSection({ api, toast, clear: dropQuery });
+        app.load(route.query);
+      }
+      return [members.node, app.node];
     }
 
     function accessFor() {

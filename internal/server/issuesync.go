@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -28,6 +30,7 @@ const issueSyncBatch = 50
 type IssueSyncer struct {
 	st     store.Store
 	gh     gitsrc.GitHubAPI
+	creds  *repoCreds // picks the token each repository writes with
 	wake   <-chan struct{}
 	logger zerolog.Logger
 	now    func() time.Time
@@ -37,7 +40,7 @@ type IssueSyncer struct {
 // NewIssueSyncer returns a sync over st (which should publish its changes) writing through gh,
 // woken by every card change b publishes.
 func NewIssueSyncer(st store.Store, gh gitsrc.GitHubAPI, b *Broker, logger zerolog.Logger) *IssueSyncer {
-	return &IssueSyncer{st: st, gh: gh, wake: b.Watch(), logger: logger, now: time.Now, tick: issueSyncTick}
+	return &IssueSyncer{st: st, gh: gh, creds: &repoCreds{st: st}, wake: b.Watch(), logger: logger, now: time.Now, tick: issueSyncTick}
 }
 
 // Run syncs the due cards at start, after every card change and once per tick, until ctx is done.
@@ -92,8 +95,8 @@ type issueTarget struct {
 	err             error
 }
 
-// target returns where the issues of repository hash are written: the repo's own token, or
-// the one it borrows from a signed-in account.
+// target returns where the issues of repository hash are written: the token of the GitHub App
+// installation covering it, the repo's own token, or the one it borrows from a member's sign-in.
 func (s *IssueSyncer) target(ctx context.Context, hash string) issueTarget {
 	repo, err := findRepo(ctx, s.st, hash)
 	if err != nil {
@@ -106,7 +109,10 @@ func (s *IssueSyncer) target(ctx context.Context, hash string) issueTarget {
 	if repo.URL == nil || err != nil || !u.GitHub || u.Owner == "" {
 		return issueTarget{err: errors.New("the repository is not on github.com")}
 	}
-	token, err := s.st.RepoToken(ctx, hash)
+	token, err := s.creds.token(ctx, hash, u)
+	if _, ok := errors.AsType[*gitsrc.ReadError](err); ok {
+		return issueTarget{err: err}
+	}
 	if err != nil {
 		return issueTarget{err: errors.New("the stored token cannot be decrypted; enter it again")}
 	}
@@ -156,14 +162,14 @@ func (s *IssueSyncer) syncCard(ctx context.Context, t issueTarget, d store.Issue
 func (s *IssueSyncer) apply(ctx context.Context, t issueTarget, d store.IssueSync, e store.SyncEvent) (wrote bool, err error) {
 	switch {
 	case e.Kind == "comment":
-		body := fmt.Sprintf("Comment by %s on card `%s`:\n\n%s", actorName(e.Actor), d.Key, e.Text)
+		body := fmt.Sprintf("Comment by %s on card `%s`:\n\n%s", actorName(e.Actor), d.Key, inert(e.Text))
 		return true, s.call(ctx, func(c context.Context) error {
 			return s.gh.CommentIssue(c, t.token, t.fullName, d.Issue.Number, body)
 		})
 	case e.To == "merged":
 		return true, s.close(ctx, t, d, gitsrc.CloseCompleted, "")
 	case e.To == "closed":
-		why := fmt.Sprintf("Card `%s` was closed as not planned by %s:\n\n%s", d.Key, actorName(e.Actor), e.Text)
+		why := fmt.Sprintf("Card `%s` was closed as not planned by %s:\n\n%s", d.Key, actorName(e.Actor), inert(e.Text))
 		return true, s.close(ctx, t, d, gitsrc.CloseNotPlanned, why)
 	}
 	return false, nil
@@ -256,10 +262,42 @@ func syncMessage(err error) string {
 	return err.Error()
 }
 
-// actorName names who wrote an event: `name` and, for an agent, the word agent.
+// actorName names who wrote an event as a code span and, for an agent, the word agent.
 func actorName(a store.Actor) string {
 	if a.Kind == "agent" {
-		return "agent `" + a.Name + "`"
+		return "agent " + codeSpan(a.Name)
 	}
-	return "`" + a.Name + "`"
+	return codeSpan(a.Name)
+}
+
+// codeSpan wraps s in a Markdown code span whose fence is longer than any run of backticks in
+// s, padded with a space when s starts or ends with one, so s cannot close it early.
+func codeSpan(s string) string {
+	longest, run := 0, 0
+	for _, r := range s {
+		if r == '`' {
+			run++
+			longest = max(longest, run)
+		} else {
+			run = 0
+		}
+	}
+	fence := strings.Repeat("`", longest+1)
+	if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") {
+		s = " " + s + " "
+	}
+	return fence + s + fence
+}
+
+// zwj is the zero-width joiner inert puts between a mention or reference sign and its name.
+const zwj = "\u200d"
+
+// mentionOrRef is an @login mention, or a #123 or GH-123 issue reference, as GitHub links them.
+var mentionOrRef = regexp.MustCompile(`(@)([A-Za-z0-9])|(#)([0-9])|(?i:(\bGH-)([0-9]))`)
+
+// inert keeps card text that goes to GitHub from notifying anyone or linking an issue under
+// the App's or the token's name: a zero-width joiner after each @ and # (and GH-) breaks the
+// mention or reference while it still reads the same.
+func inert(text string) string {
+	return mentionOrRef.ReplaceAllString(text, "${1}${3}${5}"+zwj+"${2}${4}${6}")
 }

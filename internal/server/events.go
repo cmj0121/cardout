@@ -978,3 +978,12 @@ func (n *notifying) RevokeAgentToken(ctx context.Context, workspace, user, id in
 func (n *notifying) AgentTokenAuth(ctx context.Context, value string) (store.TokenAuth, error) {
 	return n.st.AgentTokenAuth(ctx, value)
 }
+
+// LinkInstallation changes no repo or card, so it publishes nothing.
+func (n *notifying) LinkInstallation(ctx context.Context, workspace int64, in store.Installation) (store.Installation, error) {
+	return n.st.LinkInstallation(ctx, workspace, in)
+}
+
+func (n *notifying) WorkspaceInstallation(ctx context.Context, workspace int64) (store.Installation, error) {
+	return n.st.WorkspaceInstallation(ctx, workspace)
+}

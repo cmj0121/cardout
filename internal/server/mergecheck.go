@@ -37,7 +37,8 @@ type MergeChecker struct {
 	now    func() time.Time
 	tick   time.Duration
 
-	metrics *metrics // counts each refresh's result; nil counts nothing
+	metrics *metrics   // counts each refresh's result; nil counts nothing
+	creds   *repoCreds // picks the token each repository reads with
 
 	loop  context.Context // the merge loop's context; background reads stop with it
 	reads chan struct{}   // slots of background reads in flight
@@ -53,7 +54,7 @@ const maxBackgroundReads = 4
 // NewMergeChecker returns a checker over st (which should publish its changes) reading through rd.
 func NewMergeChecker(st store.Store, rd gitsrc.Reader, pub *Broker, logger zerolog.Logger) *MergeChecker {
 	return &MergeChecker{st: st, rd: rd, pub: pub, logger: logger, now: time.Now, tick: mergeTick,
-		loop: context.Background(), reads: make(chan struct{}, maxBackgroundReads)}
+		creds: &repoCreds{st: st}, loop: context.Background(), reads: make(chan struct{}, maxBackgroundReads)}
 }
 
 // readLater runs the first read of repository hash in the background on the merge loop's
@@ -249,9 +250,13 @@ func (m *MergeChecker) logRead(hash, prev string, read store.RepoRead, cause err
 	}
 }
 
-// source returns the gitsrc source of the repository at u with its stored token.
+// source returns the gitsrc source of the repository at u with the token it reads with.
 func (m *MergeChecker) source(ctx context.Context, hash string, u store.RepoURL) (gitsrc.Source, error) {
-	token, err := m.st.RepoToken(ctx, hash)
+	token, err := m.creds.token(ctx, hash, u)
+	if e, ok := errors.AsType[*gitsrc.ReadError](err); ok {
+		m.logger.Warn().Str("repo", hash).Str("reason", e.Reason).Msg("github app installation token unavailable")
+		return gitsrc.Source{}, err
+	}
 	if err != nil {
 		m.logger.Warn().Err(err).Str("repo", hash).Msg("repository token unreadable")
 		return gitsrc.Source{}, errors.New("the stored token cannot be decrypted; enter it again")

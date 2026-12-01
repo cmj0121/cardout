@@ -791,11 +791,18 @@ func (s *SQL) linkLogin(ctx context.Context, tx *sql.Tx, cur Repo, login string)
 	return err
 }
 
+// borrowable is the condition under which repo r may read with the token of account a, which
+// linked itself to it: a is a member of r's workspace, or r is in a default workspace without
+// members, which everyone the server lets in owns. A member of another workspace lends nothing.
+var borrowable = "(EXISTS (SELECT 1 FROM members m WHERE m.workspace_id = r.workspace_id AND " +
+	"(m.user_id = a.user_id OR (m.user_id IS NULL AND m.login = a.login))) OR " +
+	"(r.workspace_id = " + strconv.FormatInt(DefaultWorkspace, 10) + " AND NOT EXISTS (SELECT 1 FROM members m WHERE m.workspace_id = r.workspace_id)))"
+
 func (s *SQL) RepoToken(ctx context.Context, hash string) (string, error) {
 	var own, linked sealedToken
 	var login sql.NullString
 	err := s.db.QueryRowContext(ctx, s.q("SELECT r.token_cipher, r.token_salt, r.token_nonce, a.login, a.token_ct, a.token_salt, a.token_nonce "+
-		"FROM repos r LEFT JOIN github_accounts a ON a.login = r.token_login WHERE r.hash = ?"+repoScope(ctx, "r.")), hash).
+		"FROM repos r LEFT JOIN github_accounts a ON a.login = r.token_login AND "+borrowable+" WHERE r.hash = ?"+repoScope(ctx, "r.")), hash).
 		Scan(&own.cipher, &own.salt, &own.nonce, &login, &linked.cipher, &linked.salt, &linked.nonce)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", fail(NotFound, "repository %s not found", hash)

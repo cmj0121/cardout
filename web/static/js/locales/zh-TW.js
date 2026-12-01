@@ -506,6 +506,16 @@ export default {
   "setup.tab.access": "授權",
   "setup.tab.access.text":
     "每位 member 與 viewer 能存取哪些 repo。owner 與 admin 可存取全部 repo。",
+  "app.title": "GitHub App",
+  "app.text":
+    "在你的帳號或組織安裝 GitHub App 並在這裡連結：它涵蓋的 repo 之後以 App 讀取，不需要任何人的個人 token。",
+  "app.install": "安裝或連結 GitHub App",
+  "app.off": "這個伺服器沒有設定 GitHub App。",
+  "app.none": "這個 workspace 還沒有連結 installation。",
+  "app.linked": "已連結 {account} 上的 installation。",
+  "app.done": "已連結 {account} 上的 GitHub App installation",
+  "app.expired": "這個安裝連結已過期或屬於另一個 session；請在這裡重新開始。",
+  "app.requested": "GitHub 已請組織 owner 核准安裝；核准後再回到這裡連結。",
   "members.title": "成員",
   "members.text":
     "owner 管理一切；admin 管理成員、授權與 repo，但不能變更 owner；member 處理授權給他的 repo；viewer 只能讀取。",

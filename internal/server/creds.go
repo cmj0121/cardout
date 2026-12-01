@@ -1,0 +1,133 @@
+package server
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/cmj0121/cardout/internal/gitsrc"
+	"github.com/cmj0121/cardout/internal/store"
+)
+
+// GitHubApp is the GitHub App the server reads installed repositories through; *gitsrc.App
+// is the real one.
+type GitHubApp interface {
+	// Slug names the App's install page.
+	Slug(ctx context.Context) (string, error)
+	// InstallationToken creates a short-lived token of installation id.
+	InstallationToken(ctx context.Context, id int64) (gitsrc.InstallationToken, error)
+	// InstallationRepos lists the full names of the repositories an installation token reaches.
+	InstallationRepos(ctx context.Context, token string) ([]string, error)
+}
+
+// WithGitHubApp enables the GitHub App: workspaces link an installation of app, and the
+// repositories it covers read with its tokens. webhookSecret verifies its webhooks.
+func WithGitHubApp(app GitHubApp, webhookSecret string) Option {
+	return func(o *options) { o.app, o.webhookSecret = app, webhookSecret }
+}
+
+// appTokenSlack renews an installation token this long before it expires.
+const appTokenSlack = 5 * time.Minute
+
+// appTokens keeps, in memory only, one live token per installation with the repositories it
+// covers. A token is never stored, logged or returned.
+type appTokens struct {
+	app GitHubApp
+	now func() time.Time
+
+	mu    sync.Mutex
+	cache map[int64]appToken
+}
+
+type appToken struct {
+	token   string
+	expires time.Time
+	repos   map[string]bool // lower-cased owner/name
+}
+
+func newAppTokens(app GitHubApp) *appTokens {
+	return &appTokens{app: app, now: time.Now, cache: map[int64]appToken{}}
+}
+
+// forRepo returns installation id's token when it covers fullName ("owner/name").
+func (t *appTokens) forRepo(ctx context.Context, id int64, fullName string) (token string, covered bool, err error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	tok, ok := t.cache[id]
+	if !ok || !t.now().Add(appTokenSlack).Before(tok.expires) {
+		it, err := t.app.InstallationToken(ctx, id)
+		if err != nil {
+			delete(t.cache, id)
+			return "", false, err
+		}
+		names, err := t.app.InstallationRepos(ctx, it.Token)
+		if err != nil {
+			delete(t.cache, id)
+			return "", false, err
+		}
+		tok = appToken{token: it.Token, expires: it.ExpiresAt, repos: map[string]bool{}}
+		for _, n := range names {
+			tok.repos[strings.ToLower(n)] = true
+		}
+		t.cache[id] = tok
+	}
+	if !tok.repos[strings.ToLower(fullName)] {
+		return "", false, nil
+	}
+	return tok.token, true, nil
+}
+
+// forget drops installation id's token, so its next use reads the covered repositories again.
+func (t *appTokens) forget(id int64) {
+	t.mu.Lock()
+	delete(t.cache, id)
+	t.mu.Unlock()
+}
+
+// repoCreds picks the token a repository reads and writes issues with: the token of the
+// installation linked to its workspace when that covers it, else its own token, else the one it
+// borrows from a member's sign-in. On a server with many workspaces, a workspace that linked an
+// installation borrows no sign-in at all.
+type repoCreds struct {
+	st  store.Store
+	app *appTokens // nil without a GitHub App
+}
+
+// token returns the token for repository hash at u; "" reads anonymously. A failure of the
+// App is a *gitsrc.ReadError; any other error is the stored token's.
+func (r *repoCreds) token(ctx context.Context, hash string, u store.RepoURL) (string, error) {
+	linked := false
+	if r.app != nil && u.GitHub && u.Owner != "" {
+		ws, err := r.st.RepoWorkspace(ctx, hash)
+		if err != nil {
+			return "", err
+		}
+		inst, err := r.st.WorkspaceInstallation(ctx, ws)
+		switch {
+		case err == nil:
+			tok, covered, err := r.app.forRepo(ctx, inst.ID, u.Owner+"/"+u.Name)
+			if err != nil {
+				return "", err
+			}
+			if covered {
+				return tok, nil
+			}
+			linked = true
+		case store.CodeOf(err) != store.NotFound:
+			return "", err
+		}
+	}
+	token, err := r.st.RepoToken(ctx, hash)
+	if err != nil || token == "" || !linked || !r.st.MultiWorkspace() {
+		return token, err
+	}
+	repo, err := findRepo(ctx, r.st, hash)
+	if err != nil {
+		return "", err
+	}
+	if repo.TokenSource == store.TokenFromLogin {
+		return "", nil
+	}
+	return token, nil
+}

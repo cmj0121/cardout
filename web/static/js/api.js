@@ -207,6 +207,20 @@ export function createApi({
     removeGrant: ({ subject, repo }) =>
       write("DELETE", "/grants", { subject, repo }, () => []),
 
+    // → { configured, installation }: whether the server has a GitHub App, and the
+    // installation linked to the workspace shown ({ installationId, account, createdAt })
+    // or null; owners and admins only.
+    installation: () => read("/installation"),
+
+    // Starts an install of the GitHub App; → { url } of its install page, whose one-time
+    // state is bound to this session and the workspace shown.
+    startInstallation: () =>
+      write("POST", "/installation/start", undefined, () => []),
+
+    // Links the installation GitHub sent back, with that install's state; → the installation.
+    linkInstallation: ({ installationId, state }) =>
+      write("POST", "/installation", { installationId, state }, () => []),
+
     // → the caller's own agent tokens in the workspace shown, without their values.
     listTokens: () => read("/tokens"),
 

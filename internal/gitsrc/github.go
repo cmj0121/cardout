@@ -421,6 +421,9 @@ type GitHubAPI interface {
 	// included and marked, oldest first; not_found when it is missing or token has no access, and
 	// too_large past maxIssuePages pages.
 	RepoIssues(ctx context.Context, token, fullName string) ([]Issue, error)
+	// UserInstallations returns the GitHub App installations token's user can reach
+	// (GET /user/installations, a GitHub App user token); too_large past 50 pages.
+	UserInstallations(ctx context.Context, token string) ([]UserInstallation, error)
 }
 
 // The reasons CloseIssue closes an issue with, as GitHub names them.
