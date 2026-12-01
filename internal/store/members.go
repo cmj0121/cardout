@@ -196,10 +196,6 @@ func (s *SQL) RemoveMember(ctx context.Context, workspace int64, by string, user
 	})
 }
 
-// revokeMemberTokens revokes the agent tokens user holds in workspace. There are none yet:
-// the agent tokens (CO-09956572-125) delete theirs here, in the removal's transaction.
-func (s *SQL) revokeMemberTokens(context.Context, *sql.Tx, int64, int64) error { return nil }
-
 func (s *SQL) EnsureOwner(ctx context.Context, workspace, user int64, login string) error {
 	if user <= 0 || login == "" {
 		return fail(Invalid, "an owner needs a GitHub user id and login")

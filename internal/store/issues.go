@@ -165,7 +165,7 @@ func (s *SQL) IssueSyncDue(ctx context.Context, limit int) ([]IssueSync, error) 
 // eventsAfter returns the events of key past seq, in order.
 func (s *SQL) eventsAfter(ctx context.Context, q querier, key string, seq int64) ([]SyncEvent, error) {
 	rows, err := q.QueryContext(ctx, s.q(
-		"SELECT seq, at, actor_kind, actor_name, kind, text, from_status, to_status FROM activity WHERE card = ? AND seq > ? ORDER BY seq"),
+		"SELECT seq, at, actor_kind, actor_name, actor_member, kind, text, from_status, to_status FROM activity WHERE card = ? AND seq > ? ORDER BY seq"),
 		key, seq)
 	if err != nil {
 		return nil, err
@@ -175,7 +175,7 @@ func (s *SQL) eventsAfter(ctx context.Context, q querier, key string, seq int64)
 	for rows.Next() {
 		var e SyncEvent
 		var from, to sql.NullString
-		if err := rows.Scan(&e.Seq, &e.At, &e.Actor.Kind, &e.Actor.Name, &e.Kind, &e.Text, &from, &to); err != nil {
+		if err := rows.Scan(&e.Seq, &e.At, &e.Actor.Kind, &e.Actor.Name, &e.Actor.Member, &e.Kind, &e.Text, &from, &to); err != nil {
 			return nil, err
 		}
 		e.From, e.To = from.String, to.String

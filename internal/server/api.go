@@ -82,6 +82,9 @@ func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker
 		g.PUT("/grants", a.setGrant)
 		g.DELETE("/grants", a.removeGrant)
 		g.DELETE("/members/:id", a.removeMember)
+		g.GET("/tokens", a.listTokens)
+		g.POST("/tokens", a.createToken)
+		g.DELETE("/tokens/:id", a.revokeToken)
 	}
 }
 

@@ -2746,8 +2746,8 @@ func (s *SQL) touch(ctx context.Context, tx *sql.Tx, key string, by Actor, kind,
 
 func (s *SQL) logEvent(ctx context.Context, tx *sql.Tx, key, at string, by Actor, kind, text, from, to string) error {
 	_, err := tx.ExecContext(ctx,
-		s.q("INSERT INTO activity (card, at, actor_kind, actor_name, kind, text, from_status, to_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"),
-		key, at, by.Kind, by.Name, kind, text, nullable(from), nullable(to))
+		s.q("INSERT INTO activity (card, at, actor_kind, actor_name, actor_member, kind, text, from_status, to_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"),
+		key, at, by.Kind, by.Name, cmp.Or(by.Member, tokenMember(ctx)), kind, text, nullable(from), nullable(to))
 	return err
 }
 
@@ -2812,7 +2812,7 @@ func (s *SQL) loadCards(ctx context.Context, q querier, where string, args ...an
 		c.Status, c.Derived = m[c.Key], true
 	}
 	rows, err := q.QueryContext(ctx,
-		s.q("SELECT card, at, actor_kind, actor_name, kind, text, from_status, to_status FROM activity WHERE card IN (SELECT key FROM cards WHERE "+where+") ORDER BY seq"),
+		s.q("SELECT card, at, actor_kind, actor_name, actor_member, kind, text, from_status, to_status FROM activity WHERE card IN (SELECT key FROM cards WHERE "+where+") ORDER BY seq"),
 		args...)
 	if err != nil {
 		return nil, err
@@ -2822,7 +2822,7 @@ func (s *SQL) loadCards(ctx context.Context, q querier, where string, args ...an
 		var key string
 		var e Event
 		var from, to sql.NullString
-		if err := rows.Scan(&key, &e.At, &e.Actor.Kind, &e.Actor.Name, &e.Kind, &e.Text, &from, &to); err != nil {
+		if err := rows.Scan(&key, &e.At, &e.Actor.Kind, &e.Actor.Name, &e.Actor.Member, &e.Kind, &e.Text, &from, &to); err != nil {
 			return nil, err
 		}
 		e.From, e.To = from.String, to.String

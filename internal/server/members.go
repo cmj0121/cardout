@@ -17,6 +17,10 @@ import (
 // manage its members or grants (what), an owner or admin; else it answers forbidden and ok is false.
 func (a *api) managedWorkspace(c *gin.Context, what string) (id int64, role string, ok bool) {
 	role = c.GetString(roleKey)
+	if a.caller(c).Token != nil {
+		a.fail(c, &store.Error{Code: store.Forbidden, Message: "an agent token cannot manage a workspace's " + what})
+		return 0, "", false
+	}
 	if role != store.RoleOwner && role != store.RoleAdmin {
 		a.fail(c, &store.Error{Code: store.Forbidden, Message: "only an owner or admin of this workspace can manage its " + what})
 		return 0, "", false

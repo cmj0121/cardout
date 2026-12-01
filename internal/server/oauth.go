@@ -5,7 +5,8 @@ package server
 // from the 401's resource_metadata (RFC 9728) and its metadata (RFC 8414), registers a loopback
 // redirect (RFC 7591), sends the owner through /oauth/authorize (GitHub sign-in when there is no
 // session, then a consent page) with PKCE S256, and trades the code at /oauth/token for an
-// access token. The token is a new owner session, so the database keeps only its hash.
+// access token. The token is an agent token of the owner (for the default workspace, every
+// repository, write access), never a session, so the database keeps only its hash.
 //
 // Registration is stateless: every client is public and may only redirect to loopback, so the
 // code can reach only a program on the owner's own machine, and PKCE binds it to the client that
@@ -57,6 +58,7 @@ func oauthPath(p string) bool {
 type oauthGrant struct {
 	clientID, redirectURI, challenge string
 	login, ownerEmail                string
+	user                             int64
 	at                               time.Time
 }
 
@@ -356,7 +358,7 @@ func (o *oauthServer) decide(c *gin.Context) {
 	codeValue := base64.RawURLEncoding.EncodeToString(b)
 	o.addCode(codeValue, oauthGrant{
 		clientID: req.ClientID, redirectURI: req.RedirectURI, challenge: req.Challenge,
-		login: sess.Login, ownerEmail: sess.OwnerEmail, at: authNow(),
+		login: sess.Login, ownerEmail: sess.OwnerEmail, user: sess.UserID, at: authNow(),
 	})
 	o.logger.Info().Str("login", sess.Login).Msg("oauth: access granted")
 	o.back(c, req, map[string]string{"code": codeValue})
@@ -403,7 +405,8 @@ func pkceMatch(verifier, challenge string) bool {
 	return subtle.ConstantTimeCompare([]byte(base64.RawURLEncoding.EncodeToString(sum[:])), []byte(challenge)) == 1
 }
 
-// token trades an authorization code for an access token: a new session of the owner.
+// token trades an authorization code for an access token: a new agent token of the owner.
+// Choosing its workspace, repositories and access on the consent page is left to a later change.
 func (o *oauthServer) token(c *gin.Context) {
 	r := c.Request
 	r.Body = http.MaxBytesReader(c.Writer, r.Body, oauthFormMax)
@@ -431,17 +434,29 @@ func (o *oauthServer) token(c *gin.Context) {
 		oauthError(c, http.StatusBadRequest, "invalid_grant", "the code was not granted by the owner")
 		return
 	}
-	tok, err := o.au.st.IssueSession(r.Context(), g.login, g.ownerEmail, oauthTokenTTL)
+	if g.user <= 0 {
+		oauthError(c, http.StatusBadRequest, "invalid_grant", "the owner must sign in again")
+		return
+	}
+	// the owner owns the default workspace whatever its member rows say, as on the board
+	if err := o.au.st.EnsureOwner(r.Context(), store.DefaultWorkspace, g.user, g.login); err != nil {
+		o.logger.Error().Err(err).Msg("oauth: owner not recorded as a member of the default workspace")
+		oauthError(c, http.StatusInternalServerError, "server_error", "internal error")
+		return
+	}
+	t, tok, err := o.au.st.CreateAgentToken(r.Context(), store.DefaultWorkspace, store.NewAgentToken{
+		UserID: g.user, Name: oauthTokenName(g.clientID), Access: store.AccessWrite, AllRepos: true, TTL: oauthTokenTTL,
+	})
 	if err != nil {
-		if e, ok := errors.AsType[*store.Error](err); ok && e.Code == store.Invalid {
-			oauthError(c, http.StatusBadRequest, "invalid_grant", "the owner is no longer signed in")
+		if store.CodeOf(err) == store.Quota {
+			oauthError(c, http.StatusBadRequest, "invalid_grant", "the owner holds too many agent tokens: revoke one on the board")
 			return
 		}
 		o.logger.Error().Err(err).Msg("oauth: token not stored")
 		oauthError(c, http.StatusInternalServerError, "server_error", "internal error")
 		return
 	}
-	o.logger.Info().Str("login", g.login).Msg("oauth: access token issued")
+	o.logger.Info().Str("login", g.login).Int64("token", t.ID).Msg("oauth: access token issued")
 	c.Header("Cache-Control", "no-store")
 	c.Header("Pragma", "no-cache")
 	c.JSON(http.StatusOK, gin.H{
@@ -449,6 +464,14 @@ func (o *oauthServer) token(c *gin.Context) {
 		"token_type":   "Bearer",
 		"expires_in":   int(oauthTokenTTL / time.Second),
 	})
+}
+
+// oauthTokenName names the agent token issued to client: by its id when that is short printable ASCII.
+func oauthTokenName(client string) string {
+	if len(client) > 64 || !printable(client) {
+		return "OAuth client"
+	}
+	return "OAuth " + client
 }
 
 type consentData struct {

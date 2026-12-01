@@ -266,7 +266,7 @@ func (s *SQL) exportCards(ctx context.Context, q querier, hash string) ([]BoardC
 
 func (s *SQL) exportActivity(ctx context.Context, q querier, key string) ([]Event, error) {
 	rows, err := q.QueryContext(ctx, s.q(`
-		SELECT at, actor_kind, actor_name, kind, text, from_status, to_status
+		SELECT at, actor_kind, actor_name, actor_member, kind, text, from_status, to_status
 		FROM activity WHERE card = ? ORDER BY seq`), key)
 	if err != nil {
 		return nil, err
@@ -276,7 +276,7 @@ func (s *SQL) exportActivity(ctx context.Context, q querier, key string) ([]Even
 	for rows.Next() {
 		var e Event
 		var from, to sql.NullString
-		if err := rows.Scan(&e.At, &e.Actor.Kind, &e.Actor.Name, &e.Kind, &e.Text, &from, &to); err != nil {
+		if err := rows.Scan(&e.At, &e.Actor.Kind, &e.Actor.Name, &e.Actor.Member, &e.Kind, &e.Text, &from, &to); err != nil {
 			return nil, err
 		}
 		e.From, e.To = from.String, to.String
@@ -471,8 +471,8 @@ func (s *SQL) insertImportedCard(ctx context.Context, tx *sql.Tx, hash string, c
 	}
 	for _, e := range c.Activity {
 		if _, err := tx.ExecContext(ctx, s.q(
-			"INSERT INTO activity (card, at, actor_kind, actor_name, kind, text, from_status, to_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"),
-			c.Key, e.At, e.Actor.Kind, e.Actor.Name, e.Kind, e.Text, nullable(e.From), nullable(e.To)); err != nil {
+			"INSERT INTO activity (card, at, actor_kind, actor_name, actor_member, kind, text, from_status, to_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"),
+			c.Key, e.At, e.Actor.Kind, e.Actor.Name, e.Actor.Member, e.Kind, e.Text, nullable(e.From), nullable(e.To)); err != nil {
 			return err
 		}
 	}
@@ -801,6 +801,9 @@ func validateEvent(key string, e Event) error {
 		return fail(Invalid, "card %s has activity actor %s", key, e.Actor.Kind)
 	}
 	if _, err := requireText(e.Actor.Name, "activity actor", MaxAgentName); err != nil {
+		return err
+	}
+	if err := maxRunes(e.Actor.Member, "activity member", MaxRepoName); err != nil {
 		return err
 	}
 	if !eventKinds[e.Kind] {

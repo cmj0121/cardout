@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"strconv"
@@ -59,7 +60,11 @@ func (a *api) enter(c *gin.Context, slug string) {
 
 // limit returns ctx, scoped to a workspace, limited to the repositories granted to the caller
 // when their role there needs grants (member, viewer); owners and admins see every repository.
+// An agent token is limited to what both it and its member reach.
 func (a *api) limit(ctx context.Context, c *gin.Context, role string) context.Context {
+	if t := a.caller(c).Token; t != nil {
+		return tokenLimit(ctx, t, role)
+	}
 	if !needsGrant(role) {
 		return ctx
 	}
@@ -72,8 +77,16 @@ func needsGrant(role string) bool {
 }
 
 // role is the caller's role in workspace slug ("" = default); NotFound when they are not a
-// member of it, or it does not exist.
+// member of it, or it does not exist. An agent token reaches its own workspace alone, with its
+// member's role there as of the request.
 func (a *api) role(ctx context.Context, c *gin.Context, slug string) (string, error) {
+	if t := a.caller(c).Token; t != nil {
+		id, err := a.st.WorkspaceID(ctx, slug)
+		if err == nil && id != t.Workspace {
+			err = &store.Error{Code: store.NotFound, Message: "workspace " + cmp.Or(slug, "default") + " not found"}
+		}
+		return t.Role, err
+	}
 	if slug == "" && !a.service {
 		return store.RoleOwner, nil
 	}
@@ -117,7 +130,7 @@ func (a *api) caller(c *gin.Context) caller {
 
 // workspaces lists the caller's workspaces with their role in each. Outside service mode
 // everyone the server lets in owns the default one; in service mode its members do, and the
-// owner always owns it.
+// owner always owns it. An agent token lists its own workspace alone.
 func (a *api) workspaces(ctx context.Context, c *gin.Context) ([]store.Workspace, error) {
 	who := a.caller(c)
 	list, err := a.st.ListWorkspaces(ctx, who.ID)
@@ -129,9 +142,15 @@ func (a *api) workspaces(ctx context.Context, c *gin.Context) ([]store.Workspace
 		if w.Slug == "default" && (!a.service || who.Owner) {
 			w.Role = store.RoleOwner
 		}
-		if w.Role != "" {
-			out = append(out, w)
+		if w.Role == "" {
+			continue
 		}
+		if who.Token != nil {
+			if id, err := a.st.WorkspaceID(ctx, workspaceSlug(w.Slug)); err != nil || id != who.Token.Workspace {
+				continue
+			}
+		}
+		out = append(out, w)
 	}
 	return out, nil
 }
@@ -142,6 +161,9 @@ func (a *api) manages(ctx context.Context, c *gin.Context, slug string) error {
 	role, err := a.role(ctx, c, slug)
 	if err != nil {
 		return err
+	}
+	if t := a.caller(c).Token; t != nil && (!t.AllRepos || t.Access != store.AccessWrite) {
+		return &store.Error{Code: store.Forbidden, Message: "only an agent token with write access to every repository can register one"}
 	}
 	if role == store.RoleOwner || role == store.RoleAdmin {
 		return nil
@@ -165,6 +187,10 @@ func (a *api) createWorkspace(c *gin.Context) {
 		return
 	}
 	who := a.caller(c)
+	if who.Token != nil {
+		a.fail(c, &store.Error{Code: store.Forbidden, Message: "an agent token cannot create a workspace"})
+		return
+	}
 	w, err := a.st.CreateWorkspace(c.Request.Context(), store.NewWorkspace{
 		Slug: in.Slug, Name: in.Name, OwnerID: who.ID, Owner: who.Login, Limit: a.perUser,
 	})

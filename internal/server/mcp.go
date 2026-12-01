@@ -108,9 +108,12 @@ func addTool[In, Out any](s *mcp.Server, m *mcpTools, name, desc string, fn func
 
 // addSchemaTool registers a tool whose schemas may be preset (for recursive types).
 func addSchemaTool[In, Out any](s *mcp.Server, m *mcpTools, t *mcp.Tool, fn func(context.Context, In) (Out, error)) {
-	mcp.AddTool(s, t, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
-		// every agent token, CARDOUT_TOKEN and OAuth alike, belongs to the default workspace
-		out, err := fn(store.InWorkspace(ctx, store.DefaultWorkspace), in)
+	mcp.AddTool(s, t, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
+		ctx, err := m.scope(ctx, req, t.Name, in)
+		var out Out
+		if err == nil {
+			out, err = fn(ctx, in)
+		}
 		if err != nil {
 			var zero Out
 			return nil, zero, m.toolError(t.Name, err)
