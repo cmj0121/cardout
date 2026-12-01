@@ -579,3 +579,27 @@ func TestMergeCheckLogsReadStatusChanges(t *testing.T) {
 		t.Fatalf("a rules error mentioning rate_limited logged %s", s)
 	}
 }
+
+// TestMergeCheckIgnoresShortKeyTrailer checks that a trailer naming only the short key CO-<ID> does not merge
+// the card: the merge check reads the full key CO-<HASH>-<ID> alone.
+func TestMergeCheckIgnoresShortKeyTrailer(t *testing.T) {
+	e := newMCEnv(t, "")
+	e.rd.push(mcURL, e.commit(1))
+	base := sha(1)
+	key := e.passed(t, &base)
+	e.advance(time.Minute)
+	e.rd.push(mcURL, e.commit(2, "CO-1"))
+	e.advance(15 * time.Minute)
+	e.check(t)
+	if c := e.card(t, key); c.Status != "verifying" || c.MergeChecks != 1 {
+		t.Fatalf("after a short-key trailer: status %s, checks %d", c.Status, c.MergeChecks)
+	}
+
+	e.advance(time.Minute)
+	e.rd.push(mcURL, e.commit(3, key))
+	e.advance(15 * time.Minute)
+	e.check(t)
+	if c := e.card(t, key); c.Status != "merged" {
+		t.Fatalf("after the full-key trailer: status %s", c.Status)
+	}
+}

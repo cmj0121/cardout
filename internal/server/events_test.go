@@ -169,8 +169,9 @@ func (f fakeStore) PublicRepo(context.Context, string) (store.Repo, error) {
 func (f fakeStore) ListCards(context.Context, store.CardFilter) ([]store.Card, error) {
 	return nil, f.err
 }
-func (f fakeStore) Counts(context.Context, string) (map[string]int, error) { return nil, f.err }
-func (f fakeStore) GetCard(context.Context, string) (store.Card, error)    { return f.card() }
+func (f fakeStore) Counts(context.Context, string) (map[string]int, error)      { return nil, f.err }
+func (f fakeStore) GetCard(context.Context, string) (store.Card, error)         { return f.card() }
+func (f fakeStore) ResolveKey(_ context.Context, key, _ string) (string, error) { return key, f.err }
 func (f fakeStore) Ancestors(context.Context, string) ([]store.Card, error) {
 	return nil, f.err
 }
@@ -304,7 +305,7 @@ func (f fakeStore) MergeCheck(context.Context, string, store.MergeScan, store.Ac
 // readOnly lists the Store methods that must not publish; every other method is a mutator.
 var readOnly = map[string]bool{
 	"ListRepos": true, "PublicRepos": true, "PublicRepo": true, "ListCards": true, "Counts": true,
-	"GetCard": true, "Ancestors": true, "Tree": true, "GetRules": true, "MergeDue": true, "Close": true,
+	"GetCard": true, "ResolveKey": true, "Ancestors": true, "Tree": true, "GetRules": true, "MergeDue": true, "Close": true,
 	"RepoToken": true, "ListReadable": true, "Ready": true, "IssueSyncDue": true, "ListRunReports": true,
 	"SignIn": true, "IssueSession": true, "Session": true, "SessionToken": true, "OwnerLogin": true,
 	"SignOut": true, // called with forgetToken false; it publishes only when it forgets the token

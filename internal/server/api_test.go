@@ -301,6 +301,29 @@ func TestCardReadAPI(t *testing.T) {
 	e.fail(t, "DELETE", "/api/v1/cards/"+ka(1), "", "not_found")
 }
 
+func TestCardShortKeyAPI(t *testing.T) {
+	e := newAPI(t)
+	e.seed(t)
+	kb1 := "CO-" + repoB + "-1"
+	if c := ok[store.Card](t, e, "GET", "/api/v1/cards/CO-2", "", 200); c.Key != ka(2) || c.ShortKey != "CO-2" {
+		t.Errorf("GET CO-2 = %s (%s), want %s (CO-2)", c.Key, c.ShortKey, ka(2))
+	}
+	if c := ok[store.Card](t, e, "GET", "/api/v1/cards/CO-1?repo="+repoB, "", 200); c.Key != kb1 {
+		t.Errorf("GET CO-1 in %s = %s, want %s", repoB, c.Key, kb1)
+	}
+	if got := keys(ok[[]store.Card](t, e, "GET", "/api/v1/cards/CO-2/ancestors", "", 200)); got != ka(1) {
+		t.Errorf("ancestors of CO-2 = %s", got)
+	}
+	if c := ok[store.Card](t, e, "POST", "/api/v1/cards/CO-1/comments?repo="+repoA, `{"text":"hi"}`, 200); c.Key != ka(1) {
+		t.Errorf("comment on CO-1 in %s = %s, want %s", repoA, c.Key, ka(1))
+	}
+	msg := assertError(t, e.do(t, "GET", "/api/v1/cards/CO-1", ""), "invalid")
+	if !strings.Contains(msg, ka(1)) || !strings.Contains(msg, kb1) {
+		t.Errorf("ambiguous CO-1 message = %q, want both keys", msg)
+	}
+	e.fail(t, "GET", "/api/v1/cards/CO-99", "", "not_found")
+}
+
 func TestPatchCardAPI(t *testing.T) {
 	e := newAPI(t)
 	e.seed(t)
