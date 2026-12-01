@@ -32,7 +32,7 @@ func (s *SQL) LinkInstallation(ctx context.Context, workspace int64, in Installa
 	// The installation may be linked to another workspace, which a scoped transaction cannot
 	// see; the caller has already been checked to manage workspace.
 	ctx = context.WithValue(ctx, scopeKey{}, nil)
-	err = s.write(ctx, installationsLock, func(tx *sql.Tx) error {
+	err = s.writeIn(ctx, workspace, installationsLock, func(tx *sql.Tx) error {
 		var linked int64
 		var created string
 		err := tx.QueryRowContext(ctx, s.q("SELECT workspace_id, created_at FROM installations WHERE installation_id = ?"), in.ID).

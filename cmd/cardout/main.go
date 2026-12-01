@@ -465,6 +465,7 @@ const (
 	gitHostsEnv    = "CARDOUT_GIT_HOSTS"
 	adminsEnv      = "CARDOUT_ADMINS"
 	workerShareEnv = "CARDOUT_WORKER_SHARE"
+	graceDaysEnv   = "CARDOUT_GRACE_DAYS"
 )
 
 // Request rate limits per minute, read from the environment or .env; 0 turns one off.
@@ -518,6 +519,20 @@ func workerShare() (int, error) {
 	n, err := strconv.Atoi(v)
 	if err != nil || n < 1 {
 		return 0, fmt.Errorf("%s=%q is not a whole number of 1 or more", workerShareEnv, v)
+	}
+	return n, nil
+}
+
+// graceDays reads how many days a workspace over its plan stays writable:
+// store.DefaultGraceDays when unset, 0 to turn it read only at once.
+func graceDays() (int, error) {
+	v := strings.TrimSpace(os.Getenv(graceDaysEnv))
+	if v == "" {
+		return store.DefaultGraceDays, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("%s=%q is not a whole number of 0 or more", graceDaysEnv, v)
 	}
 	return n, nil
 }
@@ -612,7 +627,11 @@ func openDB(ctx context.Context, cfg store.Config, box *secret.Box, logger zerol
 		}
 		where = abs
 	}
-	st, err := store.Open(ctx, cfg, store.WithSecret(box), store.WithGitHosts(envList(gitHostsEnv)))
+	grace, err := graceDays()
+	if err != nil {
+		return nil, err
+	}
+	st, err := store.Open(ctx, cfg, store.WithSecret(box), store.WithGitHosts(envList(gitHostsEnv)), store.WithGraceDays(grace))
 	if err != nil {
 		return nil, fmt.Errorf("open %s database %s: %w", cfg.Driver, where, err)
 	}

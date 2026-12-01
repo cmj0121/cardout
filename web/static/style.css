@@ -4606,3 +4606,30 @@ dialog .loader,
   font-size: inherit;
   overflow-wrap: anywhere;
 }
+
+.plan-banner {
+  margin: var(--space-4) var(--gutter) 0;
+  padding: var(--space-5) var(--space-8);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  font-size: var(--text-4);
+}
+
+.plan-banner-grace {
+  border-color: var(--queued);
+  background: color-mix(in srgb, var(--queued) 8%, var(--card));
+}
+
+.plan-banner-grace strong {
+  color: var(--queued);
+}
+
+.plan-banner-read-only {
+  border-color: var(--alarm);
+  background: color-mix(in srgb, var(--alarm) 8%, var(--card));
+}
+
+.plan-banner-read-only strong {
+  color: var(--alarm);
+}

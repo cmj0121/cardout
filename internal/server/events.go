@@ -715,6 +715,10 @@ func (n *notifying) WorkspacePlan(ctx context.Context, workspace int64) (store.W
 	return n.st.WorkspacePlan(ctx, workspace)
 }
 
+func (n *notifying) SettleWorkspaces(ctx context.Context) ([]store.WorkspacePlan, error) {
+	return n.st.SettleWorkspaces(ctx)
+}
+
 func (n *notifying) RepoToken(ctx context.Context, hash string) (string, error) {
 	return n.st.RepoToken(ctx, hash)
 }

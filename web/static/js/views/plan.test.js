@@ -77,3 +77,49 @@ test("the section shows the plan in the current language", () => {
   assert.match(text, /正常/);
   assert.equal(walk(node).filter((n) => n.className === "plan-full").length, 2);
 });
+
+test("the banner counts the grace days left, and says read only", async () => {
+  const { graceDaysLeft, planBanner } = await import("./plan.js");
+  const now = Date.parse("2026-12-01T00:00:00.000Z");
+  assert.equal(graceDaysLeft("2026-12-15T00:00:00.000Z", now), 14);
+  assert.equal(graceDaysLeft("2026-12-01T06:00:00.000Z", now), 1);
+  assert.equal(graceDaysLeft("2026-11-30T00:00:00.000Z", now), 0);
+  assert.equal(graceDaysLeft("soon", now), 0);
+
+  assert.equal(planBanner(free, now), null);
+  assert.equal(planBanner(null, now), null);
+
+  const grace = planBanner(
+    { ...free, state: "grace", graceUntil: "2026-12-15T00:00:00.000Z" },
+    now,
+  );
+  assert.equal(grace.attrs.role, "status");
+  assert.match(grace.className, /plan-banner-grace/);
+  assert.match(grace.textContent, /over its plan.*14 more days/);
+  const lastDay = planBanner(
+    { ...free, state: "grace", graceUntil: "2026-12-01T06:00:00.000Z" },
+    now,
+  );
+  assert.match(lastDay.textContent, /1 more day;/);
+  assert.match(
+    planBanner({ ...free, state: "grace" }, now).textContent,
+    /grace period/,
+  );
+
+  const ro = planBanner({ ...free, state: "read_only" }, now);
+  assert.equal(ro.attrs.role, "alert");
+  assert.match(ro.textContent, /read only/);
+
+  setLocale("zh-TW");
+  assert.match(
+    planBanner(
+      { ...free, state: "grace", graceUntil: "2026-12-15T00:00:00.000Z" },
+      now,
+    ).textContent,
+    /14 天/,
+  );
+  assert.match(
+    planBanner({ ...free, state: "read_only" }, now).textContent,
+    /唯讀/,
+  );
+});

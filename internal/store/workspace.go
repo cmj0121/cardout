@@ -120,7 +120,7 @@ func (s *SQL) CreateWorkspace(ctx context.Context, in NewWorkspace) (Workspace, 
 }
 
 func (s *SQL) DeleteWorkspace(ctx context.Context, slug, confirm string, user int64) error {
-	return s.write(ctx, workspacesLock, func(tx *sql.Tx) error {
+	return s.writeAlways(ctx, workspacesLock, func(tx *sql.Tx) error {
 		if err := s.d.lock(ctx, tx, reposLock); err != nil {
 			return err
 		}

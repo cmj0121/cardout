@@ -108,8 +108,8 @@ func WithGitHubAPI(api gitsrc.GitHubAPI) Option {
 	return func(o *options) { o.githubAPI = api }
 }
 
-// WithMergeCheck makes New start the scheduled merge check and, with WithGitHubAPI, the issue
-// sync, which run until ctx is done. A non-nil wg is done when they have returned, so the
+// WithMergeCheck makes New start the scheduled merge check, the workspaces' plan settling and,
+// with WithGitHubAPI, the issue sync, which run until ctx is done. A non-nil wg is done when they have returned, so the
 // caller can wait before closing the store.
 func WithMergeCheck(ctx context.Context, wg *sync.WaitGroup) Option {
 	return func(o *options) { o.mergeLoop, o.mergeWG = ctx, wg }
@@ -168,6 +168,13 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 			})
 		} else {
 			go mc.Run(o.mergeLoop)
+		}
+	}
+	if o.mergeLoop != nil {
+		if o.mergeWG != nil {
+			o.mergeWG.Go(func() { settleLoop(o.mergeLoop, st, logger) })
+		} else {
+			go settleLoop(o.mergeLoop, st, logger)
 		}
 	}
 	if o.githubAPI != nil && o.mergeLoop != nil {

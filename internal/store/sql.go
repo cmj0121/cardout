@@ -55,10 +55,11 @@ type SQL struct {
 	d          dialect
 	migrations *goose.Provider
 	now        func() time.Time
-	box        *secret.Box // nil: tokens cannot be stored or read
-	rand       io.Reader   // source of generated repo hashes
-	gitHosts   []string    // hosts a repo may use once workspaces are shared; nil = DefaultGitHosts
-	single     bool        // the database holds only the default workspace (SQLite)
+	box        *secret.Box   // nil: tokens cannot be stored or read
+	rand       io.Reader     // source of generated repo hashes
+	gitHosts   []string      // hosts a repo may use once workspaces are shared; nil = DefaultGitHosts
+	single     bool          // the database holds only the default workspace (SQLite)
+	grace      time.Duration // how long a workspace over its plan stays writable; see WithGraceDays
 }
 
 var _ Store = (*SQL)(nil)
@@ -86,6 +87,12 @@ func WithGitHosts(hosts []string) Option {
 			}
 		}
 	}
+}
+
+// WithGraceDays sets how many days a workspace over its plan stays writable before it turns
+// read only; 0 turns it read only at once. The default is DefaultGraceDays.
+func WithGraceDays(days int) Option {
+	return func(s *SQL) { s.grace = time.Duration(max(days, 0)) * 24 * time.Hour }
 }
 
 // WithRand replaces the random source of generated repo hashes.
@@ -117,7 +124,8 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*SQL, error) {
 	// The pool is set after migrating: goose holds a connection for the whole run, and a
 	// SQLite Go migration takes a second one.
 	d.pool(db)
-	s := &SQL{db: db, d: d, migrations: p, now: time.Now, rand: rand.Reader, single: d.name() == "sqlite"}
+	s := &SQL{db: db, d: d, migrations: p, now: time.Now, rand: rand.Reader, single: d.name() == "sqlite",
+		grace: DefaultGraceDays * 24 * time.Hour}
 	for _, opt := range opts {
 		opt(s)
 	}
@@ -304,7 +312,26 @@ func (s *SQL) q(query string) string { return s.d.rebind(query) }
 // write runs fn in one write transaction holding the lock on key: a repo hash,
 // reposLock for repo-wide changes, or sessionsLock for accounts and sessions. Locks
 // taken inside fn follow the order workspacesLock, reposLock, sessionsLock, repo hash.
+// A write in a workspace ctx is scoped to fails with ReadOnly while that workspace is read
+// only, unless ctx carries AllowReadOnly; writeAlways is the exceptions' entry point.
 func (s *SQL) write(ctx context.Context, key string, fn func(tx *sql.Tx) error) error {
+	return s.writeTx(ctx, key, true, 0, fn)
+}
+
+// writeIn is write for a change to workspace, which the read-only check covers too, whatever
+// ctx is scoped to: the methods naming their workspace may run unscoped (OAuth's token grant).
+func (s *SQL) writeIn(ctx context.Context, workspace int64, key string, fn func(tx *sql.Tx) error) error {
+	return s.writeTx(ctx, key, true, workspace, fn)
+}
+
+// writeAlways is write without the read-only check, for the changes a read-only workspace
+// still takes: removing repositories, members and agent tokens, deleting the workspace and
+// changing plans. Each caller is listed in readonly.go.
+func (s *SQL) writeAlways(ctx context.Context, key string, fn func(tx *sql.Tx) error) error {
+	return s.writeTx(ctx, key, false, 0, fn)
+}
+
+func (s *SQL) writeTx(ctx context.Context, key string, gate bool, workspace int64, fn func(tx *sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -316,6 +343,12 @@ func (s *SQL) write(ctx context.Context, key string, fn func(tx *sql.Tx) error) 
 	if err := s.d.lock(ctx, tx, key); err != nil {
 		rollback(tx)
 		return pgCode(err)
+	}
+	if gate {
+		if err := s.notReadOnly(ctx, tx, workspace); err != nil {
+			rollback(tx)
+			return err
+		}
 	}
 	if err := fn(tx); err != nil {
 		rollback(tx)
@@ -753,14 +786,22 @@ func (s *SQL) DeleteRepo(ctx context.Context, hash string, by Actor) error {
 	if by.Kind != "human" {
 		return fail(Forbidden, "only a human can delete a repository")
 	}
-	return s.write(ctx, reposLock, func(tx *sql.Tx) error {
+	return s.writeAlways(ctx, reposLock, func(tx *sql.Tx) error {
 		if err := s.d.lock(ctx, tx, hash); err != nil {
 			return err
 		}
 		if err := s.foundRepo(ctx, tx, hash); err != nil {
 			return err
 		}
-		return s.deleteRepo(ctx, tx, hash)
+		var workspace int64
+		if err := tx.QueryRowContext(ctx, s.q("SELECT workspace_id FROM repos WHERE hash = ?"), hash).Scan(&workspace); err != nil {
+			return err
+		}
+		if err := s.deleteRepo(ctx, tx, hash); err != nil {
+			return err
+		}
+		_, err := s.settle(ctx, tx, workspace)
+		return err
 	})
 }
 

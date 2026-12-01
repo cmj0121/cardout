@@ -80,8 +80,9 @@ func (s *IssueSyncer) syncAll(ctx context.Context) {
 		}
 		for _, hash := range repos {
 			cards := byRepo[hash]
-			// listed across workspaces, each card is then synced within its repo's
-			wctx := store.InWorkspace(ctx, cards[0].Workspace)
+			// listed across workspaces, each card is then synced within its repo's; a read-only
+			// workspace still mirrors its merge check's events
+			wctx := store.AllowReadOnly(store.InWorkspace(ctx, cards[0].Workspace))
 			s.pool.run(ctx, cards[0].Workspace, hash, false, func() { s.syncRepo(wctx, hash, cards) })
 		}
 		s.pool.wait()

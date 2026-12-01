@@ -246,8 +246,11 @@ func (m *MergeChecker) CheckRepo(ctx context.Context, hash string) error {
 }
 
 // refresh does CheckRepo and returns the repo as stored afterwards and whether the read succeeded.
+// It runs while the repository's workspace is read only too, whatever starts it: its schedule, a
+// webhook or a person's refresh.
 func (m *MergeChecker) refresh(ctx context.Context, hash string) (_ store.Repo, readOK bool, err error) {
 	defer func() { m.metrics.mergeCheck(checkResult(readOK, err)) }()
+	ctx = store.AllowReadOnly(ctx)
 	repo, err := findRepo(ctx, m.st, hash)
 	if err != nil {
 		return store.Repo{}, false, err
@@ -453,6 +456,7 @@ func (m *MergeChecker) recordBase(ctx context.Context, card store.Card) store.Ca
 	if card.Status != "verifying" {
 		return card
 	}
+	ctx = store.AllowReadOnly(ctx)
 	base, err := m.head(ctx, card.Repo)
 	if err == nil {
 		err = m.st.SetVerifyBase(ctx, card.Key, base)

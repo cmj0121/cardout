@@ -95,7 +95,7 @@ func (s *SQL) AddMember(ctx context.Context, workspace int64, by string, m Membe
 		return Member{}, err
 	}
 	m.Login = login
-	err = s.write(ctx, workspacesLock, func(tx *sql.Tx) error {
+	err = s.writeIn(ctx, workspace, workspacesLock, func(tx *sql.Tx) error {
 		if err := s.mustWorkspace(ctx, tx, workspace); err != nil {
 			return err
 		}
@@ -152,7 +152,7 @@ func (s *SQL) SetMemberRole(ctx context.Context, workspace int64, by string, use
 		return Member{}, fail(Invalid, "role must be owner, admin, member or viewer")
 	}
 	var out Member
-	err := s.write(ctx, workspacesLock, func(tx *sql.Tx) error {
+	err := s.writeIn(ctx, workspace, workspacesLock, func(tx *sql.Tx) error {
 		m, err := s.memberRow(ctx, tx, workspace, user)
 		if err != nil {
 			return err
@@ -177,7 +177,7 @@ func (s *SQL) SetMemberRole(ctx context.Context, workspace int64, by string, use
 }
 
 func (s *SQL) RemoveMember(ctx context.Context, workspace int64, by string, user int64) error {
-	return s.write(ctx, workspacesLock, func(tx *sql.Tx) error {
+	return s.writeAlways(ctx, workspacesLock, func(tx *sql.Tx) error {
 		m, err := s.memberRow(ctx, tx, workspace, user)
 		if err != nil {
 			return err
@@ -195,7 +195,11 @@ func (s *SQL) RemoveMember(ctx context.Context, workspace int64, by string, user
 			workspace, GrantMember, strconv.FormatInt(user, 10)); err != nil {
 			return err
 		}
-		return s.revokeMemberTokens(ctx, tx, workspace, user)
+		if err := s.revokeMemberTokens(ctx, tx, workspace, user); err != nil {
+			return err
+		}
+		_, err = s.settle(ctx, tx, workspace)
+		return err
 	})
 }
 

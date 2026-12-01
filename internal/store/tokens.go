@@ -125,7 +125,7 @@ func (s *SQL) CreateAgentToken(ctx context.Context, workspace int64, in NewAgent
 		Workspace: workspace, UserID: in.UserID, Name: name, Access: in.Access, AllRepos: in.AllRepos, Repos: repos,
 		CreatedAt: now.Format(timeLayout), ExpiresAt: now.Add(ttl).Format(timeLayout),
 	}
-	err = s.write(ctx, tokensLock, func(tx *sql.Tx) error {
+	err = s.writeIn(ctx, workspace, tokensLock, func(tx *sql.Tx) error {
 		m, err := s.memberRow(ctx, tx, workspace, in.UserID)
 		if err != nil {
 			return err
@@ -240,7 +240,7 @@ func (s *SQL) tokenRepos(ctx context.Context, workspace, id int64) ([]string, er
 }
 
 func (s *SQL) RevokeAgentToken(ctx context.Context, workspace, user, id int64) error {
-	return s.write(ctx, tokensLock, func(tx *sql.Tx) error {
+	return s.writeAlways(ctx, tokensLock, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, s.q("DELETE FROM agent_tokens WHERE workspace_id = ? AND user_id = ? AND id = ?"), workspace, user, id)
 		if err := mustAffect(res, err, "agent token %d not found", id); err != nil {
 			return err
