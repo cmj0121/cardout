@@ -69,11 +69,11 @@ func TestDeleteRepoService(t *testing.T) {
 	path := "/api/v1/repos/" + e.repo
 	for _, cl := range []svcClient{
 		{name: "bearer", remote: svcRemote, host: svcHost, header: map[string]string{"Authorization": "Bearer " + svcToken, "Origin": svcPublic}},
-		{name: "oauth", remote: svcRemote, host: svcHost, header: map[string]string{"Authorization": "Bearer " + e.owner.Value, "Origin": svcPublic}},
+		{name: "session-as-bearer", remote: svcRemote, host: svcHost, header: map[string]string{"Authorization": "Bearer " + e.owner.Value, "Origin": svcPublic}},
 		{name: "none", remote: svcRemote, host: svcHost, header: map[string]string{"Origin": svcPublic}},
 	} {
 		rec := e.do(t, h, cl, "DELETE", path, "")
-		if want := map[string]int{"bearer": 409, "oauth": 409, "none": 401}[cl.name]; rec.Code != want {
+		if want := map[string]int{"bearer": 409, "session-as-bearer": 401, "none": 401}[cl.name]; rec.Code != want {
 			t.Errorf("%s delete = %d %s, want %d", cl.name, rec.Code, rec.Body.String(), want)
 		}
 	}

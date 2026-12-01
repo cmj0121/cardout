@@ -188,6 +188,10 @@ test("the merge check's system actor reads as CardOut", () => {
   assert.equal(actorName(system), "CardOut");
   assert.equal(actorName(claude), "claude-code");
   assert.equal(
+    actorName({ kind: "agent", name: "claude-b7r2-1", member: "cmj0121" }),
+    "cmj0121 / claude-b7r2-1",
+  );
+  assert.equal(
     activityHeading({ kind: "merge", actor: system }),
     "CardOut ran the merge check",
   );
