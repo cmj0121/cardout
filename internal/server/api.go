@@ -36,6 +36,7 @@ func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker
 	v1 := r.Group("/api/v1", au.gate)
 	v1.GET("/github/repos", p.list)
 	v1.POST("/github/import", p.importRepos)
+	v1.GET("/overview", a.overview)
 	v1.GET("/repos", a.listRepos)
 	v1.POST("/repos", a.createRepo)
 	v1.PATCH("/repos/:hash", a.updateRepo)
@@ -162,6 +163,11 @@ func respond[T any](a *api, c *gin.Context, status int, v T, err error) {
 func (a *api) listRepos(c *gin.Context) {
 	repos, err := a.st.ListRepos(c.Request.Context())
 	respond(a, c, http.StatusOK, repos, err)
+}
+
+func (a *api) overview(c *gin.Context) {
+	repos, err := a.st.Overview(c.Request.Context())
+	respond(a, c, http.StatusOK, gin.H{"repos": repos}, err)
 }
 
 func (a *api) createRepo(c *gin.Context) {

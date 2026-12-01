@@ -350,6 +350,9 @@ type Store interface {
 	ListReadable(ctx context.Context) ([]Repo, error) // repos with a URL, ListRepos order
 	ListCards(ctx context.Context, f CardFilter) ([]Card, error)
 	Counts(ctx context.Context, repo string) (map[string]int, error)
+	// Overview returns every repository in ListRepos order with its tasks' and bugs' counts per
+	// OverviewStatuses status and its blocked ones, from set-based queries rather than one per repo.
+	Overview(ctx context.Context) ([]RepoOverview, error)
 	GetCard(ctx context.Context, key string) (Card, error)
 	// ResolveKey returns the full key a short key CO-<ID> names: in repo when set, else the one card with that ID
 	// (Invalid naming the candidates when several repos have one). Any other key comes back unchanged.
