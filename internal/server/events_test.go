@@ -213,15 +213,26 @@ func (f fakeStore) PublicRepos(context.Context) ([]store.Repo, error) { return n
 func (f fakeStore) PublicRepo(context.Context, string) (store.Repo, error) {
 	return store.Repo{}, f.err
 }
-func (f fakeStore) ListWorkspaces(context.Context, string) ([]store.Workspace, error) {
+func (f fakeStore) ListWorkspaces(context.Context, int64) ([]store.Workspace, error) {
 	return nil, f.err
 }
+func (f fakeStore) MultiWorkspace() bool                                       { return false }
+func (f fakeStore) MemberOf(context.Context, int64, string) (int, error)       { return 0, f.err }
+func (f fakeStore) ListMembers(context.Context, int64) ([]store.Member, error) { return nil, f.err }
+func (f fakeStore) AddMember(context.Context, int64, string, store.Member) (store.Member, error) {
+	return store.Member{}, f.err
+}
+func (f fakeStore) SetMemberRole(context.Context, int64, string, int64, string) (store.Member, error) {
+	return store.Member{}, f.err
+}
+func (f fakeStore) RemoveMember(context.Context, int64, string, int64) error { return f.err }
+func (f fakeStore) EnsureOwner(context.Context, int64, int64, string) error  { return f.err }
 func (f fakeStore) CreateWorkspace(context.Context, store.NewWorkspace) (store.Workspace, error) {
 	return store.Workspace{}, f.err
 }
-func (f fakeStore) DeleteWorkspace(context.Context, string, string, string) error { return f.err }
-func (f fakeStore) CheckGitHost(context.Context, string, string) error            { return f.err }
-func (f fakeStore) WorkspaceID(context.Context, string) (int64, error)            { return 0, f.err }
+func (f fakeStore) DeleteWorkspace(context.Context, string, string, int64) error { return f.err }
+func (f fakeStore) CheckGitHost(context.Context, string, string) error           { return f.err }
+func (f fakeStore) WorkspaceID(context.Context, string) (int64, error)           { return 0, f.err }
 func (f fakeStore) ListCards(context.Context, store.CardFilter) ([]store.Card, error) {
 	return nil, f.err
 }
@@ -248,11 +259,11 @@ func (f fakeStore) Session(context.Context, string) (store.Session, error) {
 func (f fakeStore) IssueSession(context.Context, string, string, time.Duration) (string, error) {
 	return "", f.err
 }
-func (f fakeStore) SessionToken(context.Context, string) (string, error) { return "", f.err }
-func (f fakeStore) OwnerLogin(context.Context, string) (string, error)   { return "", f.err }
-func (f fakeStore) SignOut(context.Context, string, bool) error          { return f.err }
-func (f fakeStore) Ready(context.Context) error                          { return f.err }
-func (f fakeStore) Close() error                                         { return f.err }
+func (f fakeStore) SessionToken(context.Context, string) (string, error)      { return "", f.err }
+func (f fakeStore) OwnerLogin(context.Context, string) (string, int64, error) { return "", 0, f.err }
+func (f fakeStore) SignOut(context.Context, string, bool) error               { return f.err }
+func (f fakeStore) Ready(context.Context) error                               { return f.err }
+func (f fakeStore) Close() error                                              { return f.err }
 
 func (f fakeStore) CreateRepo(context.Context, store.NewRepo) (store.Repo, error) {
 	return store.Repo{Hash: repoA}, f.err
@@ -367,7 +378,9 @@ var readOnly = map[string]bool{
 	"RepoToken": true, "ListReadable": true, "Ready": true, "IssueSyncDue": true, "ListRunReports": true,
 	"SignIn": true, "IssueSession": true, "Session": true, "SessionToken": true, "OwnerLogin": true,
 	"ListWorkspaces": true, "CheckGitHost": true, "WorkspaceID": true,
-	"SignOut": true, // called with forgetToken false; it publishes only when it forgets the token
+	"MultiWorkspace": true, "MemberOf": true, "ListMembers": true,
+	"EnsureOwner": true, // the owner's own row: it changes no one's access
+	"SignOut":     true, // called with forgetToken false; it publishes only when it forgets the token
 }
 
 // callStore calls method name of st with a background context, repoA for
@@ -413,11 +426,11 @@ func TestNotifyingPublishesEveryMutator(t *testing.T) {
 				return
 			}
 			got := recv(t, ch)
-			if got.Kind != "repos" && got.Repo != repoA {
+			if got.Kind != "repos" && got.Kind != "members" && got.Repo != repoA {
 				t.Errorf("change = %+v, want one for %s", got, repoA)
 			}
 			for len(other) > 0 {
-				if c := <-other; c.Kind != "repos" {
+				if c := <-other; c.Kind != "repos" && c.Kind != "members" {
 					t.Errorf("%s got %+v", repoB, c)
 				}
 			}

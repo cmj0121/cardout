@@ -129,7 +129,7 @@ cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.
 | `/healthz`、`/readyz`                           | `GET`、`HEAD`：[probe](#probe)。             |
 | `/robots.txt`、`/sitemap.xml`、`/sitemap.txt`   | `GET`、`HEAD`，與[公開模式](#公開模式)相同。 |
 | `/w/<slug>/r/<HASH>`、`/r/<HASH>`               | `GET`、`HEAD`，與[公開模式](#公開模式)相同。 |
-| `/auth/github/login`、`/auth/github/callback`   | 登入；callback 只讓擁有者進入。              |
+| `/auth/github/login`、`/auth/github/callback`   | 登入；callback 只讓擁有者與成員進入。        |
 | `/auth/logout`                                  | `POST`，遵循它原本的 `Origin` 規則。         |
 | `/.well-known/oauth-*`, `/oauth/*`              | 開啟登入時，供 agent 以 OAuth 登入。         |
 | `/api/v1/session`                               | `GET`、`HEAD`，回應未登入。                  |
@@ -212,16 +212,19 @@ Agent 讀取 `/skill/` 本身也需要這個 token（見 [MCP](mcp.zh-TW.md#安�
 
 ### Service 模式下的登入
 
-Service 模式下的 [GitHub 登入](#github-登入)在公開 origin 上進行，且只讓擁有者進入：
+Service 模式下的 [GitHub 登入](#github-登入)在公開 origin 上進行，讓擁有者與其 [workspace](#workspace) 的成員進入：
 
 - Callback 預設為 `<--public-url>/auth/github/callback`，例如 `https://cards.example.com/auth/github/callback`；
   請在 OAuth App 上註冊這個 URL，並以公開 URL 作為 **Homepage URL**。`CARDOUT_GITHUB_CALLBACK_URL` 可以覆寫它，
   但只能在公開 host 與 port 上，使用 `https://`（只有 loopback host 可用 `http://`），路徑為 `/auth/github/callback`，
   且沒有 query、fragment 或使用者資訊。
 - `CARDOUT_OWNER` 為必要，且是擁有者的 email 地址，而不是 GitHub login：login 可以改名後被他人取走，
-  已驗證的 email 則不行。Callback 會向 GitHub 讀取該帳號的 email，只有其中一個等於 `CARDOUT_OWNER`
-  （比對時不分大小寫）且已驗證時才准許登入。其他帳號會得到 `403 forbidden: this server signs in only its owner`，
-  此時尚未儲存任何 token 或 session。
+  已驗證的 email 則不行。Callback 會向 GitHub 讀取該帳號的 email，其中一個等於 `CARDOUT_OWNER`
+  （比對時不分大小寫）且已驗證時，以擁有者身分准許登入。擁有者永遠是 `default` workspace 的 owner，登入時會把他列入成員。
+- 其他帳號只要至少屬於一個 workspace，或可以自行建立 workspace（PostgreSQL，且 `CARDOUT_WORKSPACES_PER_USER` 大於
+  `0`）就能登入；否則得到 `403 forbidden: this account is not a member of any workspace on this server`，此時尚未儲存
+  任何 token 或 session。每個請求都會重新檢查，因此把成員從他最後一個 workspace 移除，他就會被登出。在 SQLite 上，或
+  `CARDOUT_WORKSPACES_PER_USER=0` 時，擁有者沒有加入任何成員的伺服器仍然只讓擁有者登入，與先前相同。
 - 登入只會在 callback 的 origin 上開始。在 TLS proxy 後方，伺服器看到的是純 HTTP，因此只有在
   [受信任的 proxy](#在-tls-proxy-後方) 送來 `X-Forwarded-Proto: https` 時，它才認定 origin 是 `https`。
   因此公開 URL 為 `https`、開啟登入卻沒有 `--trusted-proxy` 時，伺服器會在啟動時停止；proxy 在同一台 host 上時，
@@ -231,8 +234,9 @@ Service 模式下的 [GitHub 登入](#github-登入)在公開 origin 上進行�
   `Strict-Transport-Security: max-age=31536000`。
 - 升級為以 email 識別擁有者之前建立的 session，在 service 模式下會被拒絕；擁有者需要再登入一次。
 
-在 service 模式下，登入就是存取控制：看板與它的讀取、寫入都需要擁有者的 session，
-[登入是身分，不是存取控制](#登入是身分不是存取控制)中的規則並不適用。
+在 service 模式下，登入就是存取控制：看板與它的讀取、寫入都需要擁有者或成員的 session，每個 workspace 只回應它的成員，
+[登入是身分，不是存取控制](#登入是身分不是存取控制)中的規則並不適用。MCP、OAuth access token、skill 與 metrics
+仍只屬於擁有者：成員的 session 在那裡會得到 `forbidden`。
 
 ### 在 TLS proxy 後方
 
@@ -538,7 +542,7 @@ bin/cardout migrate down-to 3
 降到 3 會刪除 GitHub 帳號、session，以及匯入的儲存庫與帳號之間的連結，因此由 GitHub 匯入的儲存庫會失去 token。
 請在 **Repo setup** 為每個私有儲存庫重新加上 token。
 
-目前的資料表版本為 16（見上方與 [Workspace](#workspace)）。版本 8 到 14 各自加入欄位或資料表；降到它之前，會連同其值刪除它加入的內容。
+目前的資料表版本為 18（見上方與 [Workspace](#workspace)）。版本 8 到 14 各自加入欄位或資料表；降到它之前，會連同其值刪除它加入的內容。
 要退回版本 N 之前的版本，請降到 N − 1：
 
 | 版本 | 加入的內容                                             |
@@ -585,6 +589,20 @@ merge check 與 issue sync 會列出所有 workspace 的儲存庫，再在各自
 
 版本 16 加入 workspace 的成員；`down-to 15` 會刪除它們，請只在建立 workspace 之前這麼做。`down-to 16` 會移除
 row-level security。
+
+### 成員
+
+每個 workspace 都有成員，各自是 `owner`、`admin`、`member` 或 `viewer`。它的 owner 與 admin 以 GitHub login 加入成員
+（見 [API](api.zh-TW.md#成員)）：伺服器向 GitHub 查出該帳號的數字 user id 並保存，成員下次登入就看得到該 workspace，
+不需要接受的步驟。成員以這個 id 識別，而不是 login：改名的帳號仍是同一位成員，註冊別人放棄的 login 的人也不會因此成為
+成員。顯示的 login 會隨每次登入更新。Workspace 永遠保留一位 owner，admin 可以管理 owner 以外的所有人。被移除的成員
+對該 workspace 的下一個請求會回 `not_found`，他開啟中的事件串流也會結束。
+
+在 service 模式以外，伺服器放行的每個人都是 `default` 的 owner，與先前相同；在 service 模式下，`default` 與其他
+workspace 一樣有自己的成員，而擁有者（`CARDOUT_OWNER`）永遠是它的 owner 之一。
+
+版本 18 保存每個帳號與成員的 GitHub user id。在它之前加入的成員，會在其 login 下次登入時取得 id，除非該 login 在這之間
+已以另一個帳號登入過。`down-to 17` 會刪除這些 id；若某個 workspace 有兩位同 login 的成員（一位改名、一位新的），它會失敗。
 
 ## Probe
 

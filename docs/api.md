@@ -197,7 +197,8 @@ repo, and it counts as one more repo (`""`) toward the per-repo cap.
 
 A workspace holds repositories; every server has the `default` one, which owns every repository registered
 without one. `workspaces` returns `[{slug, name, role, createdAt}]`, `role` being `owner`, `admin`, `member` or
-`viewer`; everyone the server lets in owns `default`. A `slug` is 3 to 40 of `a-z`, `0-9` and `-`, starting with a
+`viewer`; outside service mode everyone the server lets in owns `default`, and in service mode its members and the
+owner see it (see [Members](#members)). A `slug` is 3 to 40 of `a-z`, `0-9` and `-`, starting with a
 letter, unique on the server and never changed; `name` defaults to the slug. Creating one needs a GitHub sign-in
 (`forbidden` without), and answers `invalid` for a bad slug, `conflict` for a slug in use, `quota_exceeded` (409)
 once the caller owns `CARDOUT_WORKSPACES_PER_USER` workspaces or when that is `0`, and `conflict` on SQLite: more
@@ -220,13 +221,28 @@ answers `invalid`. `POST /github/import` imports into the route's workspace on t
 row-level security keeps each request's queries inside its workspace as well (see
 [Workspaces](modes.md#workspaces)).
 
+### Members
+
+`GET /members` lists the workspace's members as `[{userId, login, role}]`, owners first; `POST /members` adds
+`{"login": "octocat", "role": "admin"}` (`role` defaults to `member`) and answers `201` with the member;
+`PATCH /members/:id` sets `{"role": …}`; `DELETE /members/:id` removes one (`204`). `:id` is the member's GitHub
+user id, which identifies them: a login is read from GitHub once, when added, and only shown after that, following
+the member's sign-ins. Each route works under `/api/v1/w/:slug/...` for workspace `:slug`, or on `/api/v1/...` for
+`default`, and only for its owners and admins: a `member` or `viewer` gets `forbidden`, anyone else `not_found`.
+An admin cannot add, change or remove an owner (`forbidden`); demoting or removing the last owner answers
+`conflict`, as does adding someone already a member. A login GitHub does not know answers `invalid`, and a GitHub
+that could not be reached `unavailable`; with GitHub sign-in off, adding answers `invalid`. A member takes effect at
+once, with no step to accept: an added login sees the workspace from its next sign-in, and a removed member's next
+request answers `not_found`.
+
 ## Identity and errors
 
 With GitHub sign-in on, a write that carries an `Origin` header, as the board's do, needs a sign-in and is recorded as
 the signed-in GitHub login. Every other request, such as `curl` without `Origin`, is recorded as the human `local`. In
-service mode every request but `GET /session` needs the bearer token, an OAuth access token or the owner's session, and
-every write is recorded as the owner. `/github/*` needs a sign-in, and answers `not_found` while sign-in is off. Unknown
-body fields are rejected. Errors come back as `{"error":{"code":"…","message":"…"}}` with `code` one of `invalid` or
+service mode every request but `GET /session` needs the bearer token, an OAuth access token, the owner's session or a
+member's, and every write is recorded as the signed-in login (the owner's for a token). `/github/*` needs a sign-in,
+and answers `not_found` while sign-in is off. Unknown body fields are rejected. Errors come back as
+`{"error":{"code":"…","message":"…"}}` with `code` one of `invalid` or
 `cross_repo` (400), `unauthorized` (401, sign in with GitHub, or send the bearer token in service mode), `not_found`
 (404), `forbidden`, `conflict` or `quota_exceeded` (409), `unavailable` (502) when the repository could not be reached
 for a reason that may pass, such as a network failure, a rate limit or a timeout, `busy` (503) when the database stayed

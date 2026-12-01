@@ -132,16 +132,16 @@ server's port, as must `Host`, or the request is refused with `403 forbidden`.
 
 Without a credential, a request reaches only the open surface:
 
-| Path                                                        | What is open                                      |
-| ----------------------------------------------------------- | ------------------------------------------------- |
-| `/healthz`, `/readyz`                                       | `GET`, `HEAD`: the [probes](#probes).             |
-| `/robots.txt`, `/sitemap.xml`, `/sitemap.txt`               | `GET`, `HEAD`, as in [public mode](#public-mode). |
-| `/w/<slug>/r/<HASH>`, `/r/<HASH>`                           | `GET`, `HEAD`, as in [public mode](#public-mode). |
-| `/auth/github/login`, `/auth/github/callback`               | Sign-in; the callback lets in only the owner.     |
-| `/auth/logout`                                              | `POST`, which follows its `Origin` rule.          |
-| `/.well-known/oauth-*`, `/oauth/*`                          | OAuth for agents, with sign-in on.                |
-| `/api/v1/session`                                           | `GET`, `HEAD`, which answer signed-out.           |
-| `/` and the board's files, such as `/index.html`, `/app.js` | `GET`, `HEAD`: the board, so it can sign in.      |
+| Path                                                        | What is open                                         |
+| ----------------------------------------------------------- | ---------------------------------------------------- |
+| `/healthz`, `/readyz`                                       | `GET`, `HEAD`: the [probes](#probes).                |
+| `/robots.txt`, `/sitemap.xml`, `/sitemap.txt`               | `GET`, `HEAD`, as in [public mode](#public-mode).    |
+| `/w/<slug>/r/<HASH>`, `/r/<HASH>`                           | `GET`, `HEAD`, as in [public mode](#public-mode).    |
+| `/auth/github/login`, `/auth/github/callback`               | Sign-in; the callback lets in the owner and members. |
+| `/auth/logout`                                              | `POST`, which follows its `Origin` rule.             |
+| `/.well-known/oauth-*`, `/oauth/*`                          | OAuth for agents, with sign-in on.                   |
+| `/api/v1/session`                                           | `GET`, `HEAD`, which answer signed-out.              |
+| `/` and the board's files, such as `/index.html`, `/app.js` | `GET`, `HEAD`: the board, so it can sign in.         |
 
 Everything else needs a credential:
 
@@ -227,7 +227,8 @@ one token at a time. Board sign-ins survive the restart.
 
 ### Sign-in in service mode
 
-[GitHub sign-in](#github-sign-in) in service mode runs on the public origin and lets in only the owner:
+[GitHub sign-in](#github-sign-in) in service mode runs on the public origin and lets in the owner and the members of
+its [workspaces](#workspaces):
 
 - The callback defaults to `<--public-url>/auth/github/callback`, such as
   `https://cards.example.com/auth/github/callback`; register that one on the OAuth App, with the public URL as its
@@ -236,8 +237,14 @@ one token at a time. Board sign-ins survive the restart.
   user info.
 - `CARDOUT_OWNER` is required, and is the owner's email address, not a GitHub login: a login can be renamed and
   then claimed by someone else, a verified email cannot. The callback reads the account's emails from GitHub and
-  admits it only when one of them equals `CARDOUT_OWNER`, compared case-insensitively, and is verified. Any other
-  account gets `403 forbidden: this server signs in only its owner`, before any token or session is stored.
+  admits it as the owner when one of them equals `CARDOUT_OWNER`, compared case-insensitively, and is verified. The
+  owner always owns the `default` workspace, and their sign-in lists them among its members.
+- Any other account signs in when it is a member of at least one workspace, or when it may create one (PostgreSQL,
+  and `CARDOUT_WORKSPACES_PER_USER` above `0`); else it gets
+  `403 forbidden: this account is not a member of any workspace on this server`, before any token or session is
+  stored. This is checked again on every request, so removing a member from their last workspace signs them out.
+  On SQLite, or with `CARDOUT_WORKSPACES_PER_USER=0`, a server whose owner added no members signs in only its owner,
+  as before.
 - Signing in starts only on the callback's origin. Behind a TLS proxy the server sees plain HTTP, so it believes
   the origin is `https` only when a [trusted proxy](#behind-a-tls-proxy) sends `X-Forwarded-Proto: https`. An
   `https` public URL with sign-in on and no `--trusted-proxy` therefore stops the server at start; for a proxy on
@@ -247,8 +254,10 @@ one token at a time. Board sign-ins survive the restart.
   `Strict-Transport-Security: max-age=31536000`.
 - Sessions from before the upgrade to owner emails are refused in service mode; the owner signs in once again.
 
-In service mode sign-in is access control: the board, its reads and its writes need the owner's session, and the
-rules of [Sign-in is identity, not access control](#sign-in-is-identity-not-access-control) do not apply.
+In service mode sign-in is access control: the board, its reads and its writes need the owner's session or a
+member's, each workspace answers only its members, and the rules of
+[Sign-in is identity, not access control](#sign-in-is-identity-not-access-control) do not apply. MCP, OAuth access
+tokens, the skill and the metrics stay the owner's: a member's session gets `forbidden` there.
 
 ### Behind a TLS proxy
 
@@ -584,7 +593,7 @@ bin/cardout migrate down-to 3
 Going down to 3 drops the GitHub accounts, the sessions and the link from imported repositories to the account, so
 repositories imported from GitHub lose their token. Add a token again in **Repo setup** for each private one.
 
-The current table version is 16 (above, and [Workspaces](#workspaces)). Versions 8 to 14 each add columns or a table;
+The current table version is 18 (above, and [Workspaces](#workspaces)). Versions 8 to 14 each add columns or a table;
 going down past one drops what it added, with its values. For a release from before version N, go down to N − 1:
 
 | Version | Adds                                                                               |
@@ -636,6 +645,23 @@ only `default`.
 
 Version 16 adds the workspaces' members; `down-to 15` drops them, so do it only before creating a workspace.
 `down-to 16` drops the row-level security.
+
+### Members
+
+Each workspace has members, each an `owner`, `admin`, `member` or `viewer`. Its owners and admins add a member by
+GitHub login (see [API](api.md#members)): the server asks GitHub for the account's numeric user id and keeps that,
+and the member sees the workspace from their next sign-in, with no step to accept. Members are known by that id, not
+their login: a renamed account stays the same member, and whoever registers a login someone gave up does not
+become a member. The login shown follows each sign-in. A workspace always keeps one owner, and admins manage
+everyone but owners. A removed member's next request to the workspace answers `not_found`, and their open event
+streams of it end.
+
+Outside service mode everyone the server lets in owns `default`, as before; in service mode `default` has members
+like any other workspace, with the owner (`CARDOUT_OWNER`) always among its owners.
+
+Version 18 keeps the GitHub user id of every account and member. A member added before it gets their id when their
+login next signs in, unless that login has meanwhile signed in as another account. `down-to 17` drops the ids; it
+fails when a workspace holds two members of the same login (one renamed, one new).
 
 ## Probes
 

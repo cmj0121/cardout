@@ -399,6 +399,9 @@ func (g *github) retryAt(h http.Header) time.Time {
 type GitHubAPI interface {
 	// User returns the profile of token's user (GET /user).
 	User(ctx context.Context, token string) (GitHubUser, error)
+	// UserByLogin returns the public profile of the account named login (GET /users/{login}),
+	// read with token ("" reads without one); not_found when there is none.
+	UserByLogin(ctx context.Context, token, login string) (GitHubUser, error)
 	// UserEmails returns the email addresses of token's user (GET /user/emails, scope user:email).
 	UserEmails(ctx context.Context, token string) ([]GitHubEmail, error)
 	// UserRepos returns one page (from 1) of the repositories token's user owns, collaborates on
@@ -463,6 +466,7 @@ func (r ghRepo) userRepo() UserRepo {
 
 // GitHubUser is a GitHub profile; Name is empty when the user set none.
 type GitHubUser struct {
+	ID                     int64 // GitHub's numeric user id, which a rename keeps
 	Login, Name, AvatarURL string
 }
 
@@ -483,7 +487,22 @@ func NewGitHubAPI(hc *http.Client, base string, logger zerolog.Logger) GitHubAPI
 }
 
 func (g *github) User(ctx context.Context, token string) (GitHubUser, error) {
-	body, _, found, err := g.fetch(ctx, Source{Token: token}, g.api+"/user", "application/vnd.github+json", false)
+	return g.user(ctx, token, g.api+"/user")
+}
+
+func (g *github) UserByLogin(ctx context.Context, token, login string) (GitHubUser, error) {
+	if !loginPattern.MatchString(login) {
+		return GitHubUser{}, readErr(ReasonNotFound)
+	}
+	return g.user(ctx, token, g.api+"/users/"+login)
+}
+
+// loginPattern is a GitHub login: 1 to 39 letters, digits and single hyphens, not at either end.
+var loginPattern = regexp.MustCompile(`^[A-Za-z0-9](?:-?[A-Za-z0-9]){0,38}$`)
+
+// user reads the profile at url.
+func (g *github) user(ctx context.Context, token, url string) (GitHubUser, error) {
+	body, _, found, err := g.fetch(ctx, Source{Token: token}, url, "application/vnd.github+json", false)
 	if err != nil {
 		return GitHubUser{}, err
 	}
@@ -491,14 +510,15 @@ func (g *github) User(ctx context.Context, token string) (GitHubUser, error) {
 		return GitHubUser{}, readErr(ReasonNotFound)
 	}
 	var u struct {
+		ID        int64  `json:"id"`
 		Login     string `json:"login"`
 		Name      string `json:"name"`
 		AvatarURL string `json:"avatar_url"`
 	}
-	if json.Unmarshal(body, &u) != nil || u.Login == "" {
+	if json.Unmarshal(body, &u) != nil || u.Login == "" || u.ID <= 0 {
 		return GitHubUser{}, readErr(ReasonUnsupported)
 	}
-	return GitHubUser{Login: u.Login, Name: u.Name, AvatarURL: u.AvatarURL}, nil
+	return GitHubUser{ID: u.ID, Login: u.Login, Name: u.Name, AvatarURL: u.AvatarURL}, nil
 }
 
 func (g *github) UserEmails(ctx context.Context, token string) ([]GitHubEmail, error) {
