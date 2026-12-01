@@ -779,6 +779,7 @@ CardOut 管理員可以定義更多方案並更換 workspace 的方案；請求�
 | 設定                           | 值                                                                                  |
 | ------------------------------ | ----------------------------------------------------------------------------------- |
 | `CARDOUT_ADMINS`               | 以逗號分隔的 CardOut 管理員 GitHub login；未設定時為伺服器的擁有者。                |
+| `CARDOUT_GRACE_DAYS`           | 超出方案的 workspace 在變成唯讀前仍可寫入的天數；預設 `14`，`0` 表示沒有寬限期。    |
 | `CARDOUT_RATE_LIMIT_TOKEN`     | 每個憑證（agent token、bearer token 或 session 的帳號）每分鐘的請求數；預設 `600`。 |
 | `CARDOUT_RATE_LIMIT_WORKSPACE` | service 模式下每個 workspace 每分鐘的請求數；預設 `3000`。                          |
 | `CARDOUT_RATE_LIMIT_IP`        | 每個未帶憑證的位址每分鐘的請求數；預設 `120`。                                      |

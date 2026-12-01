@@ -286,6 +286,20 @@ maxCards}, usage: {repos, members, cards}, state, graceUntil}`；限制為 `null
 `not_found`。管理員路由只接受在看板上登入的人（帶 `Origin` 的 session）：bearer token、agent token，以及不是管理員的人
 （包括 workspace 的 owner）都回 `forbidden`。每次管理員操作都會寫入 log（`admin action`，含操作者）。
 
+### 超出方案：寬限期與唯讀
+
+workspace 的用量超過方案（例如被換到較小的方案）時有 `state`：在方案內為 `ok`；超過時進入 `grace`，持續
+`CARDOUT_GRACE_DAYS` 天（預設 14；見[方案與 rate limit](modes.zh-TW.md#方案與-rate-limit)），`graceUntil` 為結束時間；
+寬限期結束仍超過則變成 `read_only`。`grace` 期間功能照常，看板顯示剩餘天數。`read_only` 時，所有屬於該 workspace 的
+寫入都回 `read_only`（423），看板、API、MCP（包括 `card_pick`）與 OAuth 發 token 都一樣；讀取與匯出照常。以下仍可執行：
+
+- merge check：不論由排程、webhook 或 refresh 觸發，都照常把 card 標為 `merged`，issue sync 也照常同步；
+- owner 或 admin 移除儲存庫（`DELETE /repos/:hash`）或成員（`DELETE /members/:id`）、撤銷 agent token
+  （`DELETE /tokens/:id`），以及刪除 workspace；
+- CardOut 管理員變更方案（`PUT /admin/plans/:name`、`PUT /admin/w/:slug/plan`）。
+
+透過上述任一方式回到方案限制內時，workspace 立即回到 `ok`；伺服器也每分鐘檢查一次所有 workspace。
+
 ### Rate limit
 
 每個憑證（agent token、bearer token 或 session 的帳號）、每個 workspace（service 模式下）以及每個未帶憑證之請求的
@@ -316,6 +330,7 @@ bearer token、agent token（OAuth access token 也是 agent token）、擁有�
 login（bearer token 則為擁有者；agent token 見 [Agent token](#agent-token)）。`/github/*` 需要登入，登入未開啟時回應 `not_found`。
 Body 中的未知欄位會被拒絕。錯誤以 `{"error":{"code":"…","message":"…"}}` 回傳，`code` 為 `invalid` 或
 `cross_repo`（400）、`unauthorized`（401，請以 GitHub 登入，在 service 模式下也可送出 bearer token）、`not_found`（404）、
-`forbidden`、`conflict` 或 `quota_exceeded`（409）、`rate_limited`（429，見 [Rate limit](#rate-limit)）之一；
+`forbidden`、`conflict` 或 `quota_exceeded`（409）、`read_only`（423，見[超出方案](#超出方案寬限期與唯讀)）、
+`rate_limited`（429，見 [Rate limit](#rate-limit)）之一；
 儲存庫因可能會恢復的原因（例如網路失敗、rate limit 或逾時）而無法連線時，則為 `unavailable`（502）；資料庫鎖定太久而無法寫入時為 `busy`（503，請稍後再試）；
 其他錯誤為 `internal`（500）。

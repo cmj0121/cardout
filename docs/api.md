@@ -312,6 +312,24 @@ plans answer `conflict`. `PUT /admin/w/:slug/plan` puts workspace `:slug` on `{"
 the board (a session sent with an `Origin`): the bearer token, an agent token and anyone who is not an admin,
 a workspace's owner included, answer `forbidden`. Each admin action is logged (`admin action`, with its actor).
 
+### Over a plan: grace and read only
+
+A workspace that holds more than its plan allows, put on a smaller plan say, has a `state`: `ok` within its plan,
+`grace` while over it for `CARDOUT_GRACE_DAYS` (default 14; see [Plans and rate limits](modes.md#plans-and-rate-limits)),
+with `graceUntil` its end, and `read_only` once it ends with the workspace still over. In `grace` everything works
+and the board shows the days left. In `read_only` every write scoped to the workspace answers `read_only` (423),
+from the board, the API, MCP (`card_pick` included) and OAuth's token grant alike, while reads and exports go on. These
+still go through:
+
+- the merge check, which still marks cards `merged`, whatever starts it (its schedule, a webhook or a refresh), and
+  the issue sync that mirrors it;
+- an owner or admin removing a repository (`DELETE /repos/:hash`) or a member (`DELETE /members/:id`), and revoking an
+  agent token (`DELETE /tokens/:id`); deleting the workspace;
+- a CardOut admin changing a plan (`PUT /admin/plans/:name`, `PUT /admin/w/:slug/plan`).
+
+Back within its plan, by any of these, a workspace is `ok` at once; the server also settles every workspace each
+minute.
+
 ### Rate limits
 
 Each credential (an agent token, the bearer token or a session's account), each workspace (in service mode) and each
@@ -347,7 +365,8 @@ for the bearer token; see [Agent tokens](#agent-tokens) for theirs). `/github/*`
 and answers `not_found` while sign-in is off. Unknown body fields are rejected. Errors come back as
 `{"error":{"code":"…","message":"…"}}` with `code` one of `invalid` or
 `cross_repo` (400), `unauthorized` (401, sign in with GitHub, or send the bearer token in service mode), `not_found`
-(404), `forbidden`, `conflict` or `quota_exceeded` (409), `rate_limited` (429, see [Rate limits](#rate-limits)),
+(404), `forbidden`, `conflict` or `quota_exceeded` (409), `read_only` (423, see
+[Over a plan](#over-a-plan-grace-and-read-only)), `rate_limited` (429, see [Rate limits](#rate-limits)),
 `unavailable` (502) when the repository could not be reached for a reason that may pass, such as a network failure,
 a rate limit or a timeout, `busy` (503) when the database stayed locked too long to write (try again), or `internal`
 (500).
