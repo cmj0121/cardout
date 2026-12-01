@@ -80,12 +80,16 @@ type ServeCmd struct {
 func (c *ServeCmd) Run(logger zerolog.Logger) error {
 	sigs := make(chan os.Signal, 2)
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
-	defer signal.Stop(sigs)
+	defer func() {
+		// Stop guarantees no more sends, so closing ends watchSignals' goroutine.
+		signal.Stop(sigs)
+		close(sigs)
+	}()
 	return c.run(watchSignals(sigs, logger), logger)
 }
 
 // run starts the server and serves until lc stops it; a drain begun during startup aborts it.
-func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) error {
+func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	var opts []server.Option
 	service := c.Mode == "service"
 	var publicURL string
@@ -175,7 +179,7 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) error {
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer closeInto(&err, st)
 	if err := upgradeWarnings(ctx, st, logger, box != nil); err != nil {
 		return err
 	}
@@ -471,8 +475,7 @@ func openDB(ctx context.Context, cfg store.Config, box *secret.Box, logger zerol
 	}
 	schema, err := st.SchemaVersion(ctx)
 	if err != nil {
-		st.Close()
-		return nil, err
+		return nil, errors.Join(err, st.Close())
 	}
 	logger.Info().Str("driver", cfg.Driver).Str("db", where).Int64("schema", schema).Bool("tokens", box != nil).Msg("database ready")
 	return st, nil
@@ -540,7 +543,7 @@ func serve(lc lifecycle, listen string, st store.Store, logger zerolog.Logger, o
 }
 
 func main() {
-	_ = godotenv.Load()
+	_ = godotenv.Load() // .env is optional; without one the environment alone is read
 	var cli CLI
 	parser := kong.Must(&cli,
 		kong.Name("cardout"),
