@@ -196,6 +196,7 @@ repo 的授權被撤銷時，該 repo 的串流也會結束。
 
 ### Workspace
 
+Workspace、成員、授權、agent token 與方案如何搭配，見[團隊 service 模式](modes.zh-TW.md#團隊-service-模式)。
 Workspace 收納儲存庫；每台伺服器都有 `default`，未指定 workspace 註冊的儲存庫都屬於它。`workspaces` 回傳
 `[{slug, name, role, createdAt}]`，`role` 為 `owner`、`admin`、`member` 或 `viewer`；在 service 模式以外，伺服器放行的
 每個人都是 `default` 的 owner，在 service 模式下則只有它的成員與擁有者看得到它（見[成員](#成員)）。
@@ -213,7 +214,9 @@ GitHub 登入（沒有時回 `forbidden`）；slug 不合法回 `invalid`、已�
 `/api/v1/w/default/...` 又是 `default`。請求只看得到自己的 workspace：其他 workspace 的儲存庫 hash、card key、活動
 紀錄與事件一律回 `not_found`（不回 `forbidden`），不存在或呼叫者不屬於的 workspace 也是。短 key `CO-<ID>` 在該
 workspace 內解析，`GET /events` 只送它的儲存庫的變更。使用 `CARDOUT_TOKEN` 的 MCP 在 `default` 中工作；agent token
-在它自己的 workspace 中工作（見 [Agent token](#agent-token)）。`POST /repos` 把儲存庫註冊到路由的 workspace；只有 `/api/v1/repos` 仍接受先前的 `workspace`（slug）。呼叫者
+在它自己的 workspace 中工作（見 [Agent token](#agent-token)），所以在 API 上它使用該 workspace 的
+`/api/v1/w/:slug/...` 路由，只有該 workspace 是 `default` 時才用一般的 `/api/v1/...`。
+`POST /repos` 把儲存庫註冊到路由的 workspace；只有 `/api/v1/repos` 仍接受先前的 `workspace`（slug）。呼叫者
 必須是該 workspace 的 owner 或 admin，`workspace` 與路由不同時回 `invalid`。`POST /github/import` 依同樣規則匯入到
 路由的 workspace。在 PostgreSQL 上，row-level security 也讓每個請求的查詢只留在它的 workspace 內（見
 [Workspace](modes.zh-TW.md#workspace)）。
@@ -263,7 +266,7 @@ Token 只能進它自己的 workspace（其他回 `not_found`），並在其中�
 token）都在 token 的下一個請求生效。Token 不能管理成員、授權、token 或 workspace，只有 owner 或 admin 的全部儲存庫
 token 能註冊儲存庫。在 API 上 token 的寫入以它的名稱代表成員記錄（`hubot / ci`）；在 MCP 上以工具的 `agent` 記錄，
 旁邊附上成員（`hubot / claude-1`）。Agent token 不能當 session cookie，session 的值也不能當 bearer 憑證：兩者都回
-`401`。OAuth access token 是擁有者的 agent token（見[以 OAuth 登入的用戶端](modes.zh-TW.md#以-oauth-登入的用戶端)）。
+`401`。OAuth access token 是同意授權的成員的 agent token（見[以 OAuth 登入的用戶端](modes.zh-TW.md#以-oauth-登入的用戶端)）。
 
 ### 方案
 

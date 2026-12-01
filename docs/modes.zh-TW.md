@@ -5,8 +5,9 @@
 本文件以英文版 modes.md 為準。
 
 CardOut 預設以 standalone（單機）模式執行：伺服器在你自己的電腦上，供你與這台電腦上的 agent 使用。
-[Service 模式](#service-模式)把它放到伺服器上供一位擁有者使用，憑 token 或 GitHub 登入即可從任何地方存取。
-供團隊共用、具存取控制的 service 模式已列入規劃（見[接下來](#接下來)）。
+[Service 模式](#service-模式)把它放到伺服器上，憑 token 或 GitHub 登入即可從任何地方存取：供擁有者一人使用，或在
+[團隊 service 模式](#團隊-service-模式)下供多個團隊使用，每個團隊在自己的 workspace 中工作，有成員、角色、儲存庫授權與
+agent token。
 
 ## Standalone
 
@@ -56,8 +57,9 @@ cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com
 
 ## Service 模式
 
-Service 模式把 CardOut 放到伺服器上，供一位擁有者（owner）使用：你可以從任何電腦存取看板、API 與 agent 工具，
-而除了 probe、給搜尋引擎的頁面與登入之外，每個請求都必須證明是你。告訴伺服器它的公開 URL，並設定
+Service 模式把 CardOut 放到伺服器上，供擁有者（owner），以及在[團隊 service 模式](#團隊-service-模式)下供其 workspace
+的成員使用：你可以從任何電腦存取看板、API 與 agent 工具，而除了 probe、給搜尋引擎的頁面與登入之外，每個請求都必須
+證明自己是誰。告訴伺服器它的公開 URL，並設定
 [GitHub 登入](#service-模式下的登入)、靜態 token 或兩者，它就可以監聽任何位址。開啟 GitHub 登入時，Claude Code
 這類 agent 以 OAuth 登入（見[以 OAuth 登入的用戶端](#以-oauth-登入的用戶端)）；token 只留給無法登入的用戶端：
 
@@ -68,7 +70,7 @@ cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.
 ```
 
 伺服器仍然沒有內建 TLS：請在前方放一個 TLS proxy（見[在 TLS proxy 後方](#在-tls-proxy-後方)）。
-供團隊共用、具存取控制的 service 模式已列入規劃（見[接下來](#接下來)）。
+要與團隊共用伺服器，見[團隊 service 模式](#團隊-service-模式)。
 
 | 設定                    | 值                                                                                      |
 | ----------------------- | --------------------------------------------------------------------------------------- |
@@ -163,10 +165,12 @@ curl -H "Authorization: Bearer $CARDOUT_TOKEN" http://127.0.0.1:8080/api/v1/repo
 
 映像檔的 `HEALTHCHECK` 探測的是 `/readyz`，它保持開放。
 
-**寫入記錄為擁有者。** 每個已驗證的寫入都以 GitHub login 記錄為人類擁有者：session 以它自己的 login 寫入，
-bearer 則以擁有者最近一次登入的 login 寫入；尚未有任何登入或未開啟登入時為 `owner`。Service 模式下不會有任何記錄為 `local` 的寫入。MCP 的寫入工具仍記錄
-傳入的 `agent`。伺服器會把 `GET`、`HEAD`、`OPTIONS` 以外的每個已驗證請求記錄為 `authenticated request`，
-包含 `cred`（`bearer`、`oauth` 或 `session`）、actor、method、路徑、狀態碼，以及來自受信任 proxy 時的 `forwarded_for`。
+**寫入記錄為某個人。** 每個已驗證的寫入都以 GitHub login 記錄為人類：session 以它自己的 login 寫入，可能是擁有者或成員；
+bearer 以擁有者最近一次登入的 login 寫入，尚未有任何登入或未開啟登入時為 `owner`；agent token 在 API 上以它自己的名稱、
+代表其成員寫入（見 [API](api.zh-TW.md#agent-token)）。Service 模式下不會有任何記錄為 `local` 的寫入。MCP 的寫入工具仍記錄
+傳入的 `agent`，使用 agent token 時旁邊附上其成員。伺服器會把 `GET`、`HEAD`、`OPTIONS` 以外的每個已驗證請求記錄為
+`authenticated request`，包含 `cred`（`bearer`、`agent`（agent token 或 OAuth access token）或 `session`）、actor、
+method、路徑、狀態碼，以及來自受信任 proxy 時的 `forwarded_for`。
 
 ### 以 OAuth 登入的用戶端
 
@@ -393,8 +397,8 @@ port 取自 `--listen`（伺服器監聽 `[::1]` 時為 `http://[::1]:<port>/…
   因此 `127.0.0.1` 上的其他本機伺服器也看得到它。由其他 port 提供的網頁也能設定這個 cookie，
   讓你的瀏覽器以它選定的帳號登入看板。
 
-讓看板保持私密的，仍然是它只回應本機。在 [service 模式](#service-模式)下，每個請求改為需要擁有者的 session
-或 bearer token；供團隊共用一台伺服器的存取控制已列入規劃（見[接下來](#接下來)）。
+讓看板保持私密的，仍然是它只回應本機。在 [service 模式](#service-模式)下，每個請求改為需要憑證，而每個 workspace
+只回應自己的成員（見[團隊 service 模式](#團隊-service-模式)）。
 
 ### 從 GitHub 匯入儲存庫
 
@@ -570,8 +574,8 @@ bin/cardout migrate down-to 3
 降到 3 會刪除 GitHub 帳號、session，以及匯入的儲存庫與帳號之間的連結，因此由 GitHub 匯入的儲存庫會失去 token。
 請在 **Repo setup** 為每個私有儲存庫重新加上 token。
 
-目前的資料表版本為 18（見上方與 [Workspace](#workspace)）。版本 8 到 14 各自加入欄位或資料表；降到它之前，會連同其值刪除它加入的內容。
-要退回版本 N 之前的版本，請降到 N − 1：
+目前的資料表版本為 25（見上方與 [Workspace](#workspace)）。版本 8 到 25 各自加入欄位、資料表或 policy；降到它之前，
+會連同其值刪除它加入的內容。要退回版本 N 之前的版本，請降到 N − 1：
 
 | 版本 | 加入的內容                                             |
 | ---- | ------------------------------------------------------ |
@@ -582,10 +586,90 @@ bin/cardout migrate down-to 3
 | 12   | Card 所相依的 card。                                   |
 | 13   | Coordinator 的執行報告。                               |
 | 14   | 儲存庫的規則來源，以及是否在其上找到 `.cardout.yaml`。 |
+| 15   | Workspace；每個儲存庫移入 `default`。                  |
+| 16   | Workspace 的成員。                                     |
+| 17   | PostgreSQL 上的 row-level security（SQLite 無變化）。  |
+| 18   | 每個帳號與成員的 GitHub user id。                      |
+| 19   | 儲存庫授權。                                           |
+| 20   | Agent token。                                          |
+| 21   | 隨 `repo_sync` 送來的家目錄預設規則。                  |
+| 22   | Epic 與 story 的目標驗收。                             |
+| 23   | 規則紀錄中 agent 旁的成員。                            |
+| 24   | 方案。                                                 |
+| 25   | 每個 workspace 連結的 GitHub App installation。        |
 
 ```sh
 bin/cardout migrate down-to 7
 ```
+
+## 團隊 service 模式
+
+一台 [service 模式](#service-模式)的伺服器可以容納多個團隊。每個團隊在一個 workspace 中工作：有自己的儲存庫與 card、
+自己的成員與他們的 agent token，與其他 workspace 互相隔離。從未建立第二個 workspace 的伺服器，會像以前一樣只供它的
+擁有者使用（見[從單一擁有者的伺服器升級](#從單一擁有者的伺服器升級)）。各部分如何搭配，見
+[架構](architecture.zh-TW.md#workspace)。
+
+| 部分                                    | 是什麼                                                                  |
+| --------------------------------------- | ----------------------------------------------------------------------- |
+| [Workspace](#workspace)                 | 收納儲存庫與 card；`default` 一定存在，更多 workspace 需要 PostgreSQL。 |
+| [角色](#成員)                           | 每個 workspace 中的 `owner`、`admin`、`member` 或 `viewer`。            |
+| [授權](#授權)                           | 給 member 與 viewer 的單一儲存庫 `read` 或 `write` 權限。               |
+| [Agent token](#agent-token)             | 每位成員自己的 bearer token，用於某一個 workspace 的 MCP 與 API。       |
+| [OAuth 登入](#以-oauth-登入的用戶端)    | Claude Code 從瀏覽器登入；同意頁面選擇 workspace、儲存庫與權限。        |
+| [方案與 rate limit](#方案與-rate-limit) | 儲存庫、成員與 card 數量的上限；每分鐘請求數。                          |
+| [執行](agents.zh-TW.md#多個儲存庫)      | 一次 agent 執行可處理 token 所屬 workspace 中多個儲存庫的 card。        |
+| [GitHub App][app]                       | Workspace 以它自己的 App installation 讀取儲存庫。                      |
+| [公開頁面](#公開模式)                   | 公開儲存庫的頁面位於 `/w/<slug>/r/<HASH>`。                             |
+
+[app]: #以-github-app-取代個人-token
+
+### 設定團隊
+
+1. 以 [GitHub 登入](#service-模式下的登入)在 PostgreSQL 上執行 service 模式（見[儲存](#儲存)），並使用擁有自身資料表、
+   不是 superuser 的 role，row-level security 才會生效。
+2. 決定誰可以建立 workspace：`CARDOUT_WORKSPACES_PER_USER`（預設 `3`）。大於 `0` 時，任何 GitHub 帳號都可以登入並建立
+   一個 `free` 方案的 workspace；設為 `0` 則只放行擁有者與你加入的成員。先把自架 git 的 host 加入 `CARDOUT_GIT_HOSTS`，
+   並在 `CARDOUT_ADMINS` 指定 CardOut 管理員（見 [Workspace](#workspace) 與[方案與 rate limit](#方案與-rate-limit)）。
+3. 已登入的帳號從看板的 workspace 切換器，或以 `POST /api/v1/workspaces`（見 [API](api.zh-TW.md#workspace)）建立
+   workspace，並成為它的 owner。需要時由 CardOut 管理員把它換到更大的方案。
+4. 它的 owner 與 admin 註冊儲存庫，在 **Repo setup → Members** 以 GitHub login 加入成員，並在 **Repo setup → Access**
+   把儲存庫授權給 member 與 viewer（見[網頁看板](board.zh-TW.md)）。設定了 GitHub App 時，他們在
+   **Repo setup → Members → GitHub App** 連結它的 installation，workspace 便不需任何人的個人 token 就能讀取儲存庫（見
+   [以 GitHub App 取代個人 token](#以-github-app-取代個人-token)）。
+5. 每位成員連接自己的 agent：`claude mcp add --transport http cardout <公開 URL>/mcp`，再於 Claude Code 執行 `/mcp`
+   登入，並選擇 workspace、儲存庫與權限（見[以 OAuth 登入的用戶端](#以-oauth-登入的用戶端)）；或使用看板 **Agents**
+   分頁建立的 agent token，以 `Authorization: Bearer` 送出。
+6. 之後 agent 處理該 workspace 的 card，一次執行可處理一個或多個儲存庫，各自在 `~/.config/cardout/repos.yaml` 記錄的
+   本機 clone 中進行（見 [Agent](agents.zh-TW.md#多個儲存庫) 與[本機 clone](agents.zh-TW.md#本機-clone)）。
+
+### 從單一擁有者的伺服器升級
+
+升級方式與任何版本相同（見[儲存](#儲存)）：備份資料庫、停止舊伺服器、啟動新的執行檔或映像檔；`cardout serve` 啟動時
+會把 migration 執行到目前的資料表版本。不需要手動搬移或設定任何東西，只要 `default` 是唯一的 workspace，看板就照舊運作：
+
+- 每個儲存庫與 card 都移入 `default` workspace。Card key、儲存庫 hash、分支、commit trailer 與 pull request 都維持
+  原樣，merge check 也是。
+- `default` 使用 `unlimited` 方案，所以升級後的伺服器不會超過任何上限。
+- 擁有者（`CARDOUT_OWNER`）是 `default` 的 owner，登入方式不變；`CARDOUT_TOKEN` 仍可存取一切、在 `default` 中工作，
+  並以擁有者的身分寫入。只要 `default` 是唯一的 workspace，看板就不顯示 workspace 切換器，網址也不變。
+- Agent 照常工作：只指定單一 `repo` 的 skill 與以前一樣可用，屬於 `default` 的 `/api/v1/...` 路由也是。重新安裝 skill
+  才能一次執行多個儲存庫（見 [MCP](mcp.zh-TW.md#skill-版本)）。
+- 版本 20 之前發出的 OAuth access token 是 session；它們隨升級結束，agent 需以 `/mcp` 重新登入。owner email 之前
+  （版本 5）的 session 也會結束。
+- Rate limit 預設開啟（每個憑證每分鐘 600 個請求）；負載重的 script 請調高 `CARDOUT_RATE_LIMIT_TOKEN`，或設為 `0`。
+  在 service 模式以外，loopback 用戶端從不受限。
+- 儲存庫照舊以自己的 token 或連結的登入讀取，不需要 GitHub App。只有帳號是該儲存庫所屬 workspace 的成員，或 `default`
+  沒有成員時，才會借用它的登入；把成員加入 `default` 之後，連結到非成員登入的私有儲存庫，請給它自己的 token，或連結
+  GitHub App installation。
+- Standalone 與公開模式不變：伺服器放行的每個人都是 `default` 的 owner。
+
+建立第二個 workspace 或加入成員之前，請先檢查[設定團隊](#設定團隊)中的項目：使用非 superuser role 的 PostgreSQL、
+`github.com` 以外的 host 要加入 `CARDOUT_GIT_HOSTS`，以及以 `CARDOUT_WORKSPACES_PER_USER` 決定誰可以登入。在 SQLite
+上伺服器維持單一 workspace，但擁有者仍可把成員加入 `default` 並授權儲存庫給他們。
+
+要回復，請停止伺服器，再執行較舊版本所需的 `cardout migrate down-to <version>`（見[儲存](#儲存)中的表格）；
+`down-to 14` 會完全移除 workspace。往下降會刪除每個版本加入的內容，所以請在 workspace 有你想保留的成員、授權或
+agent token 之前進行。
 
 ## Workspace
 
@@ -607,8 +691,9 @@ workspace 的成員讓伺服器連到內部位址。只有 `default` 的伺服�
 建立第二個 workspace 之前，請先把它的 host 加入 `CARDOUT_GIT_HOSTS`。翻閱 GitHub API 的分頁時，只會跟隨 API
 本身 host 上的連結。
 
-每個請求只在一個 workspace 中運作：看板的請求由網址（`/api/v1/w/<slug>/...`）決定，所有 agent 的請求都在
-`default`。在 PostgreSQL 上，版本 17 為儲存庫、card、活動紀錄、規則、規則紀錄與執行報告加上 row-level security：
+每個請求只在一個 workspace 中運作：看板的請求由網址（`/api/v1/w/<slug>/...`）決定，agent token（包括 OAuth access
+token）的請求在 token 自己的 workspace，bearer token 的請求，以及 service 模式以外所有 agent 的請求，都在 `default`。
+在 PostgreSQL 上，版本 17 為儲存庫、card、活動紀錄、規則、規則紀錄與執行報告加上 row-level security：
 每個請求的交易都會設定 `app.workspace_id`，PostgreSQL 便會隱藏其他 workspace 的資料列，即使查詢忘了過濾也一樣。
 merge check 與 issue sync 會列出所有 workspace 的儲存庫，再在各自的 workspace 中處理每一個。superuser 或具
 `BYPASSRLS` 的 role 會略過這些 policy，伺服器以這種 role 連線時會在啟動時記錄警告：請給 CardOut 一個擁有自身資料表
@@ -977,7 +1062,9 @@ goreleaser release --snapshot --clean
 
 ## 接下來
 
-| 功能                  | 說明                                                                               |
-| --------------------- | ---------------------------------------------------------------------------------- |
-| **團隊 service 模式** | 供整個團隊而非單一擁有者使用的 service 模式，讓團隊與其 agent 共用同一個看板。     |
-| **存取控制**          | 共用同一台伺服器的團隊可以控管誰能檢視與變更哪些內容；目前一位擁有者握有全部權限。 |
+| 功能         | 說明                                                                  |
+| ------------ | --------------------------------------------------------------------- |
+| **Webhook**  | 連結的 GitHub App 的 webhook 送達伺服器，讓它立即回應 push 與 issue。 |
+| **寬限期**   | 超過方案上限的 workspace 有一段寬限期，之後轉為唯讀。                 |
+| **資料金鑰** | 每個 workspace 的 secret 以它自己的金鑰加密。                         |
+| **稽核日誌** | Owner 與 admin 可查看誰變更了 workspace 的成員、授權、token 與設定。  |

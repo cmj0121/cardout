@@ -204,6 +204,9 @@ longer a member of the workspace, and a repo's stream once its grant is taken ba
 
 ### Workspaces
 
+How workspaces, members, grants, agent tokens and plans fit together is in
+[Team service mode](modes.md#team-service-mode).
+
 A workspace holds repositories; every server has the `default` one, which owns every repository registered
 without one. `workspaces` returns `[{slug, name, role, createdAt}]`, `role` being `owner`, `admin`, `member` or
 `viewer`; outside service mode everyone the server lets in owns `default`, and in service mode its members and the
@@ -224,7 +227,8 @@ under `/api/v1/w/:slug/...` (for example `GET /api/v1/w/acme/repos` or `GET /api
 repository hash, card key, activity and events answer `not_found` (never `forbidden`), as does a workspace that does
 not exist or that the caller is not in. A short key `CO-<ID>` resolves within the workspace, and `GET /events` sends
 only its repositories' changes. MCP with `CARDOUT_TOKEN` works in `default`; an agent token works in its own
-workspace (see [Agent tokens](#agent-tokens)). `POST /repos`
+workspace (see [Agent tokens](#agent-tokens)), so on the API it uses the `/api/v1/w/:slug/...` routes of that
+workspace, and the plain `/api/v1/...` ones only when that workspace is `default`. `POST /repos`
 registers the repository in the route's workspace, or, on `/api/v1/repos` only, in `workspace`, a slug, kept from
 before these routes; the caller must own or administer that workspace, and a `workspace` other than the route's
 answers `invalid`. `POST /github/import` imports into the route's workspace on the same terms. On PostgreSQL,
@@ -285,7 +289,7 @@ revokes their tokens) applies from the token's next request. A token never manag
 workspaces, and only an owner's or admin's token for every repository registers one. On the API a token's writes
 are recorded under its name on behalf of its member (`hubot / ci`); over MCP under the tool's `agent`, with the
 member beside it (`hubot / claude-1`). An agent token is no session cookie, and a session's value is no bearer
-credential: either answers `401`. OAuth access tokens are agent tokens of the owner (see
+credential: either answers `401`. OAuth access tokens are agent tokens of the member who consented (see
 [Clients that sign in with OAuth](modes.md#clients-that-sign-in-with-oauth)).
 
 ### Plans

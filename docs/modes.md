@@ -3,9 +3,9 @@
 English | [繁體中文](modes.zh-TW.md)
 
 CardOut runs in standalone mode by default: the server runs on your own machine, for you and the agents on it.
-[Service mode](#service-mode) puts it on a server for its one owner, reachable from anywhere with a token or a
-GitHub sign-in. A service mode shared by a team, with access control, is planned (see
-[What's next](#whats-next)).
+[Service mode](#service-mode) puts it on a server reachable from anywhere with a token or a GitHub sign-in, for its
+owner alone or, in [team service mode](#team-service-mode), for teams that each work in a workspace of their own, with
+members, roles, repository grants and agent tokens.
 
 ## Standalone
 
@@ -62,8 +62,9 @@ Rules for `--public-url`:
 
 ## Service mode
 
-Service mode puts CardOut on a server for one owner: you reach the board, the API and the agent tools from any
-machine, and every request but the probes, the search-engine pages and sign-in must prove it is you. Give the server
+Service mode puts CardOut on a server for its owner and, in [team service mode](#team-service-mode), the members of
+its workspaces: you reach the board, the API and the agent tools from any machine, and every request but the probes,
+the search-engine pages and sign-in must prove who it is. Give the server
 its public URL and [GitHub sign-in](#sign-in-in-service-mode), a static token, or both, and it may listen on any
 address. With GitHub sign-in on, agents such as Claude Code sign in with OAuth (see
 [Clients that sign in with OAuth](#clients-that-sign-in-with-oauth)); the token is only for clients that cannot:
@@ -75,7 +76,7 @@ cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.
 ```
 
 The server still has no TLS built in: put a TLS proxy in front (see [Behind a TLS proxy](#behind-a-tls-proxy)).
-A service mode shared by a team, with access control, is planned (see [What's next](#whats-next)).
+To share the server with teams, see [Team service mode](#team-service-mode).
 
 | Setting                 | Value                                                                                     |
 | ----------------------- | ----------------------------------------------------------------------------------------- |
@@ -172,12 +173,14 @@ curl -H "Authorization: Bearer $CARDOUT_TOKEN" http://127.0.0.1:8080/api/v1/repo
 
 The image's `HEALTHCHECK` probes `/readyz`, which stays open.
 
-**Writes name the owner.** Every authenticated write is recorded as the human owner, by GitHub login: a session
-writes as its own login, and the bearer as the login of the owner's newest sign-in, or `owner` before any sign-in
-or with sign-in off. Nothing is recorded as
-`local` in service mode. MCP write tools still record the `agent` they are given. The server logs each
-authenticated request other than `GET`, `HEAD` and `OPTIONS` as `authenticated request`, with `cred` (`bearer`,
-`oauth` or `session`), the actor, the method, the path, the status and, from a trusted proxy, `forwarded_for`.
+**Writes name a person.** Every authenticated write is recorded as a human, by GitHub login: a session writes as
+its own login, the owner's or a member's; the bearer as the login of the owner's newest sign-in, or `owner` before
+any sign-in or with sign-in off; an agent token on the API under its own name on behalf of its member (see
+[API](api.md#agent-tokens)). Nothing is recorded as `local` in service mode. MCP write tools still record the
+`agent` they are given, with an agent token's member beside it. The server logs each authenticated request other
+than `GET`, `HEAD` and `OPTIONS` as `authenticated request`, with `cred` (`bearer`, `agent` for an agent token or an
+OAuth access token, or `session`), the actor, the method, the path, the status and, from a trusted proxy,
+`forwarded_for`.
 
 ### Clients that sign in with OAuth
 
@@ -430,8 +433,8 @@ In standalone and public mode, sign-in names who works on the board. It does not
   signing your browser in to the board as an account of its choosing.
 
 What keeps the board private is still that it answers only the local machine. In [service mode](#service-mode)
-every request needs the owner's session or the bearer token instead; access control for a team sharing one server
-is planned (see [What's next](#whats-next)).
+every request needs a credential instead, and each workspace answers only its members (see
+[Team service mode](#team-service-mode)).
 
 ### Repositories from GitHub
 
@@ -627,8 +630,9 @@ bin/cardout migrate down-to 3
 Going down to 3 drops the GitHub accounts, the sessions and the link from imported repositories to the account, so
 repositories imported from GitHub lose their token. Add a token again in **Repo setup** for each private one.
 
-The current table version is 18 (above, and [Workspaces](#workspaces)). Versions 8 to 14 each add columns or a table;
-going down past one drops what it added, with its values. For a release from before version N, go down to N − 1:
+The current table version is 25 (above, and [Workspaces](#workspaces)). Versions 8 to 25 each add columns, a table
+or a policy; going down past one drops what it added, with its values. For a release from before version N, go down
+to N − 1:
 
 | Version | Adds                                                                               |
 | ------- | ---------------------------------------------------------------------------------- |
@@ -639,10 +643,99 @@ going down past one drops what it added, with its values. For a release from bef
 | 12      | The cards a card depends on.                                                       |
 | 13      | The coordinators' run reports.                                                     |
 | 14      | Where a repository's rules came from, and whether `.cardout.yaml` was found on it. |
+| 15      | Workspaces; every repository moves into `default`.                                 |
+| 16      | The workspaces' members.                                                           |
+| 17      | Row-level security on PostgreSQL (nothing on SQLite).                              |
+| 18      | The GitHub user id of every account and member.                                    |
+| 19      | Repository grants.                                                                 |
+| 20      | Agent tokens.                                                                      |
+| 21      | Home default rules sent with `repo_sync`.                                          |
+| 22      | The goal verification of epics and stories.                                        |
+| 23      | The member beside an agent in the rules log.                                       |
+| 24      | Plans.                                                                             |
+| 25      | The GitHub App installation linked to each workspace.                              |
 
 ```sh
 bin/cardout migrate down-to 7
 ```
+
+## Team service mode
+
+One server in [service mode](#service-mode) can hold several teams. Each team works in a workspace: its own
+repositories and cards, its own members and their agent tokens, kept apart from every other workspace's. A server
+that never creates a second workspace keeps working as it did for its one owner (see
+[Upgrading from a single-owner server](#upgrading-from-a-single-owner-server)).
+[Architecture](architecture.md#workspaces) shows how the pieces fit together.
+
+| Piece                                     | What it is                                                             |
+| ----------------------------------------- | ---------------------------------------------------------------------- |
+| [Workspace](#workspaces)                  | Repositories and cards; `default` always exists, more need PostgreSQL. |
+| [Roles](#members)                         | `owner`, `admin`, `member` or `viewer`, per workspace.                 |
+| [Grants](#grants)                         | `read` or `write` on single repositories, for members and viewers.     |
+| [Agent tokens](#agent-tokens)             | A member's own bearer tokens for MCP and the API, in one workspace.    |
+| [OAuth](#clients-that-sign-in-with-oauth) | Claude Code signs in, picking workspace, repositories and access.      |
+| [Plans, limits](#plans-and-rate-limits)   | Bounds on repositories, members and cards; requests per minute.        |
+| [Runs](agents.md#several-repositories)    | One run works several repositories of the token's workspace.           |
+| [GitHub App][app]                         | A workspace reads its repositories with its own App installation.      |
+| [Public pages](#public-mode)              | A public repository's page lives at `/w/<slug>/r/<HASH>`.              |
+
+[app]: #a-github-app-instead-of-personal-tokens
+
+### Setting up a team
+
+1. Run service mode with [GitHub sign-in](#sign-in-in-service-mode) on PostgreSQL (see [Storage](#storage)), under a
+   role that owns its tables and is no superuser, so row-level security applies.
+2. Decide who may create workspaces: `CARDOUT_WORKSPACES_PER_USER` (default `3`). While it is above `0`, any GitHub
+   account may sign in to create one, on the `free` plan; set it to `0` to admit only the owner and members you add.
+   Add a self-hosted git host to `CARDOUT_GIT_HOSTS` first, and name the CardOut admins in `CARDOUT_ADMINS` (see
+   [Workspaces](#workspaces) and [Plans and rate limits](#plans-and-rate-limits)).
+3. A signed-in account creates a workspace from the board's workspace switcher, or with `POST /api/v1/workspaces`
+   (see [API](api.md#workspaces)), and owns it. A CardOut admin moves it to a larger plan when it needs one.
+4. Its owners and admins register repositories, add members by GitHub login in **Repo setup → Members**, and give
+   members and viewers repositories in **Repo setup → Access** (see [Web board](board.md)). With a GitHub App
+   configured, they link its installation in **Repo setup → Members → GitHub App**, so the workspace reads its
+   repositories without anyone's personal token (see
+   [A GitHub App instead of personal tokens](#a-github-app-instead-of-personal-tokens)).
+5. Each member connects their agent: `claude mcp add --transport http cardout <public URL>/mcp`, then `/mcp` in
+   Claude Code to sign in and choose the workspace, repositories and access (see
+   [Clients that sign in with OAuth](#clients-that-sign-in-with-oauth)); or an agent token from the board's
+   **Agents** tab, sent as `Authorization: Bearer`.
+6. An agent then works the workspace's cards, of one repository or several in one run, each in its own local clone
+   recorded in `~/.config/cardout/repos.yaml` (see [Agents](agents.md#several-repositories) and
+   [Local clones](agents.md#local-clones)).
+
+### Upgrading from a single-owner server
+
+Upgrade as for any release (see [Storage](#storage)): back up the database, stop the old server, start the new
+binary or image; `cardout serve` runs the migrations up to the current table version on start. Nothing has to be
+moved or set by hand, and the board works as before while `default` is the only workspace:
+
+- Every repository and card moves into the `default` workspace. Card keys, repository hashes, branches, commit
+  trailers and pull requests stay as they were, and so does the merge check.
+- `default` goes on the `unlimited` plan, so an upgraded server is never over a limit.
+- The owner (`CARDOUT_OWNER`) owns `default` and signs in as before; `CARDOUT_TOKEN` still reaches everything, works
+  in `default`, and writes as the owner. The board shows no workspace switcher and keeps its URLs while `default` is
+  the only workspace.
+- Agents keep working: a skill that names a single `repo` works as before, and so do the `/api/v1/...` routes, which
+  are `default`'s. Re-install the skill to get runs over several repositories (see [MCP](mcp.md#skill-version)).
+- OAuth access tokens issued before version 20 were sessions; they end with the upgrade, and the agent signs in
+  again with `/mcp`. Sessions from before owner emails (version 5) end too.
+- Rate limits are on by default (600 requests per minute per credential); raise `CARDOUT_RATE_LIMIT_TOKEN` for a
+  heavy script, or set it to `0`. Outside service mode, loopback clients are never limited.
+- Repositories keep reading with their own token or a linked sign-in, and no GitHub App is needed. A sign-in is
+  borrowed only while its account is a member of the repository's workspace, or `default` has no members; once you
+  add members to `default`, give a private repository linked to a non-member's sign-in a token of its own, or link a
+  GitHub App installation.
+- Standalone and public mode are unchanged: everyone the server lets in owns `default`.
+
+Before you create a second workspace or add a member, check the list in
+[Setting up a team](#setting-up-a-team): PostgreSQL with a non-superuser role, `CARDOUT_GIT_HOSTS` for any host
+other than `github.com`, and `CARDOUT_WORKSPACES_PER_USER` for who may sign in. On SQLite the server stays
+single-workspace, but its owner may still add members to `default` and grant them repositories.
+
+To roll back, stop the server and run `cardout migrate down-to <version>` for the older release (see the table in
+[Storage](#storage)); `down-to 14` removes workspaces altogether. Going down drops what each version added, so do it
+before the workspace has members, grants or agent tokens you want to keep.
 
 ## Workspaces
 
@@ -668,7 +761,8 @@ from pointing the server at an internal address. A server with only `default` ke
 self-hosted git server still works there; add its host to `CARDOUT_GIT_HOSTS` before creating a second workspace.
 Paging through the GitHub API follows only links on the API's own host.
 
-Each request works in one workspace: the board's from its URL (`/api/v1/w/<slug>/...`), every agent's in
+Each request works in one workspace: the board's from its URL (`/api/v1/w/<slug>/...`), an agent token's (an
+OAuth access token too) in the token's own, and the bearer token's, and every agent's outside service mode, in
 `default`. On PostgreSQL, version 17 adds row-level security to the repositories, cards, activity, rules, rules log
 and run reports: each request's transaction sets `app.workspace_id`, and PostgreSQL then hides every other
 workspace's rows even from a query that forgets to filter them. The merge check and the issue sync list every
@@ -1070,7 +1164,9 @@ goreleaser release --snapshot --clean
 
 ## What's next
 
-| Capability            | Description                                                                               |
-| --------------------- | ----------------------------------------------------------------------------------------- |
-| **Team service mode** | Service mode for a whole team, not one owner, so the team and its agents share a board.   |
-| **Access control**    | Teams sharing one server control who sees and changes what; today one owner holds it all. |
+| Capability       | Description                                                                                   |
+| ---------------- | --------------------------------------------------------------------------------------------- |
+| **Webhooks**     | The linked GitHub App's webhooks reach the server, so it reacts to pushes and issues at once. |
+| **Grace period** | A workspace over its plan's limits gets a grace period, then turns read-only.                 |
+| **Data keys**    | Each workspace's secrets are encrypted with a key of its own.                                 |
+| **Audit log**    | Owners and admins read who changed members, grants, tokens and settings in a workspace.       |

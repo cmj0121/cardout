@@ -89,6 +89,10 @@ clone 的 `origin`（git config 中寫的值）必須是該儲存庫的 URL。�
 或 `origin` 中帶有憑證時都會拒絕並說明原因。未知的 hash、token 看不到的 hash 或 token 被拒時也會回錯誤；這些情況都
 不會寫入對照檔。只會更改該 hash 的項目：其他項目都保留，無法解析的對照檔維持原樣。對照檔以 `0600` 權限寫入。
 
+`cardout clone` 在 `GET /api/v1/repos`，也就是 `default` workspace 的清單中查詢 hash（見 [API](api.zh-TW.md#workspace)）。
+在 service 模式下，請把 `CARDOUT_TOKEN` 設為伺服器的 token，或 `default` 的 agent token。其他 workspace 的 agent token
+在那裡會回 `not_found`，所以那個 workspace 的儲存庫請自行 clone，再依上面的格式手動把項目加入對照檔。
+
 ## Agent 能做的事
 
 | 動作             | 結果                                                                            |
@@ -233,6 +237,8 @@ Agent 依照人類排定的順序處理 card，因此在看板上調整順序，
 
 一次執行可以處理多個儲存庫的 card。它處理你指名的儲存庫；`auto`、依類型、依主題或處理 backlog 而沒有指名時，則是
 token 能存取的全部儲存庫。單張 card、story 或 epic 仍在它自己的儲存庫。只有一個儲存庫時，執行方式與以前完全相同。
+在供團隊共用的伺服器上，「全部儲存庫」指 token 所屬 workspace 中，token 與其成員都能存取的每一個（見
+[團隊 service 模式](modes.zh-TW.md#團隊-service-模式)）；一次執行不會跨 workspace。
 
 | 項目         | 有多個儲存庫時                                                                    |
 | ------------ | --------------------------------------------------------------------------------- |

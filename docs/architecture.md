@@ -24,6 +24,9 @@ How CardOut fits together: who does what, and where the server, the agents, the 
 - **Each card runs in its own sub-agent.** The skill hands every card to a fresh sub-agent with a clean context,
   so one card's work never bleeds into the next. Up to `agents.parallel` sub-agents (3 by default) work at once,
   each in its own git worktree.
+- **Teams share one server in workspaces.** In [service mode](modes.md#team-service-mode) each team works in a
+  workspace of its own, with members in roles, grants on single repositories, and agent tokens each member creates;
+  a workspace sees only its own repositories and cards (see [Workspaces](#workspaces)).
 - **Repositories are registered by git URL.** Any host works; the server generates the repository hash that every
   card key carries. A private GitHub repository reads with a GitHub access token, stored encrypted, or with the
   token of your GitHub sign-in.
@@ -73,17 +76,60 @@ the repository's remote, `.cardout.yaml` and the commit trailers on the default 
 any other host through the `git` binary over `https`, with a minimal fetch and no clone. See
 [Modes](modes.md#where-your-code-is-read).
 
+## Workspaces
+
+A workspace holds repositories and their cards. Every server has `default`, which holds everything on a server
+that never made another, so a single-owner server works as it always did. In
+[team service mode](modes.md#team-service-mode) more workspaces, on PostgreSQL, let teams share the server:
+
+```text
+ Browser (board session)              Agent (agent token, OAuth)
+            │                                     │
+            │ one workspace                       │ token's workspace
+            ▼                                     ▼
+┌───────────────────────────────────────────────────────────────────┐
+│                          CardOut server                           │
+│        row-level security keeps each request in its workspace     │
+└─────────────────┬─────────────────────────────────┬───────────────┘
+                  ▼                                 ▼
+┌───────────────────────────────────┐   ┌───────────────────────────┐
+│ workspace "default", plan         │   │ workspace "acme", plan    │
+└─────────────────┬─────────────────┘   └───────────────────────────┘
+                  │                       (same shape as "default")
+                  ├── Members: owner, admin, member, viewer
+                  │     ├── Grants ──read or write──> Repositories
+                  │     └── Agent tokens ──reach──> Repositories
+                  ├── Repositories ──hold──> Cards
+                  └── GitHub App installation ──reads──> Repositories
+```
+
+- **Members** belong to a workspace as `owner`, `admin`, `member` or `viewer`. Owners and admins reach every
+  repository; members and viewers reach those granted to them, `read` or `write` (see [Members](modes.md#members)
+  and [Grants](modes.md#grants)).
+- **Agent tokens** belong to a member and to one workspace, and reach at most what that member reaches, at each
+  request. An agent that signs in with OAuth gets one, for the workspace, repositories and access chosen on the
+  consent page (see [Agent tokens](modes.md#agent-tokens)).
+- **Each request works in one workspace**: the board's from its URL, an agent token's in its own, the bearer
+  token's in `default`. On PostgreSQL, row-level security hides every other workspace's rows as well.
+- **A GitHub App** installation linked to a workspace reads its repositories with short-lived installation tokens,
+  so no member's personal token is needed (see
+  [A GitHub App instead of personal tokens](modes.md#a-github-app-instead-of-personal-tokens)).
+- **Plans** bound each workspace's repositories, members and cards, and rate limits bound requests (see
+  [Plans and rate limits](modes.md#plans-and-rate-limits)).
+- **One agent run can work several repositories** of its token's workspace, each in its own local clone that
+  `cardout clone` records (see [Several repositories](agents.md#several-repositories)).
+
 ## Code layout
 
-| Path                        | What it holds                                                                     |
-| --------------------------- | --------------------------------------------------------------------------------- |
-| `cmd/cardout`               | The binary: `serve`, `export`, `import` and `migrate`.                            |
-| `internal/server`           | The HTTP server: the board's JSON API, MCP, sign-in, the merge check and metrics. |
-| `internal/store`            | Cards, repositories and rules, on SQLite or PostgreSQL.                           |
-| `internal/store/migrations` | The schema migrations, one folder per database; `serve` runs them on start.       |
-| `internal/gitsrc`           | Reads a repository's remote: the GitHub REST API, else the `git` binary.          |
-| `internal/secret`           | Encrypts stored access tokens with `CARDOUT_SECRET`.                              |
-| `internal/version`          | The build version, set at link time.                                              |
-| `web`                       | The board: plain JavaScript and CSS in `web/static`, embedded in the binary.      |
-| `skill`                     | The CardOut skill for agents, embedded and served under `/skill/`.                |
-| `scripts`, `deploy`         | The `make up` and coverage scripts; Caddy, systemd and launchd files.             |
+| Path                        | What it holds                                                                        |
+| --------------------------- | ------------------------------------------------------------------------------------ |
+| `cmd/cardout`               | The binary: `serve`, `export`, `import`, `migrate` and `clone`.                      |
+| `internal/server`           | The HTTP server: the board's JSON API, MCP, sign-in, the merge check and metrics.    |
+| `internal/store`            | Workspaces, members, tokens, cards, repositories and rules, on SQLite or PostgreSQL. |
+| `internal/store/migrations` | The schema migrations, one folder per database; `serve` runs them on start.          |
+| `internal/gitsrc`           | Reads a repository's remote: the GitHub REST API, else the `git` binary.             |
+| `internal/secret`           | Encrypts stored access tokens with `CARDOUT_SECRET`.                                 |
+| `internal/version`          | The build version, set at link time.                                                 |
+| `web`                       | The board: plain JavaScript and CSS in `web/static`, embedded in the binary.         |
+| `skill`                     | The CardOut skill for agents, embedded and served under `/skill/`.                   |
+| `scripts`, `deploy`         | The `make up` and coverage scripts; Caddy, systemd and launchd files.                |
