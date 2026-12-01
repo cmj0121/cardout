@@ -1,6 +1,8 @@
 // Reorder the [data-key] items of one list: native drag-and-drop, Alt+↑/↓ on a
 // focused item, and [data-move="up"|"down"] buttons inside an item.
 // onMove(key, {before}|{after}, button) — button is the [data-move] clicked, else null.
+// Alt+←/→ on a focused item asks to carry it to the list on that side:
+// onCross(key, -1|+1), when given; the caller decides whether that list takes it.
 //
 // A drag may also carry an item out of its list onto another drop zone: a list
 // (enableReorder with `accepts`) or a plain element (enableDropZone). A zone
@@ -289,6 +291,10 @@ export function enableDropZone(el, { accepts, onDrop }) {
   };
 }
 
+// Alt+arrow keys: a step within the list, or a carry to the list beside it.
+const STEPS = { ArrowUp: -1, ArrowDown: 1 };
+const CROSSES = { ArrowLeft: -1, ArrowRight: 1 };
+
 function sideOf(item, clientY) {
   const box = item.getBoundingClientRect();
   return clientY < box.top + box.height / 2 ? "before" : "after";
@@ -308,7 +314,7 @@ function makeSlot(height) {
 // the column around a list that is hidden while empty.
 export function enableReorder(
   listEl,
-  { onMove, accepts = () => false, onDrop, zone = listEl },
+  { onMove, accepts = () => false, onDrop, onCross, zone = listEl },
 ) {
   let dragKey = null;
   let pending = null;
@@ -439,13 +445,16 @@ export function enableReorder(
       quietRelease(effect, el);
     },
     keydown(e) {
-      if (!onMove) return;
-      if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+      if (!onMove || !e.altKey) return;
+      const step = STEPS[e.key];
+      const cross = CROSSES[e.key];
+      if (!step && !(cross && onCross)) return;
       const item = itemOf(e.target);
       if (!item) return;
       e.preventDefault();
       const key = item.dataset.key;
-      move(key, stepTarget(keys(), key, e.key === "ArrowUp" ? -1 : 1));
+      if (step) move(key, stepTarget(keys(), key, step));
+      else onCross(key, cross);
     },
     click(e) {
       const button =
