@@ -93,12 +93,16 @@ be confirmed and carries on.
 | **Listener**  | Loopback only, as in standalone [mode](modes.md); any machine with a credential in service mode.     |
 | **Guard**     | `Host`, and any `Origin`, must be the listen address or `127.0.0.1`, `localhost`, `::1` on its port. |
 | **Identity**  | No sign-in. Every write tool takes `agent`, your agent name, recorded as the actor.                  |
-| **Token**     | Service mode only: `Authorization: Bearer` with `CARDOUT_TOKEN` or an OAuth token, loopback too.     |
+| **Token**     | Service mode only: `Authorization: Bearer` with `CARDOUT_TOKEN` or an agent token, loopback too.     |
 
 A request with any other `Host` or `Origin` is refused with `403 forbidden`, so a web page in your browser cannot
 reach the tools. In [public mode](modes.md#public-mode) the `--public-url` host is accepted too, but `/mcp`
 answers `404` to every client that is not on the same machine or that uses the public host. In service mode the
-public host is accepted from any machine, and `/mcp` needs the bearer token or an OAuth access token instead.
+public host is accepted from any machine, and `/mcp` needs the bearer token or an agent token instead (an OAuth
+access token is one). With an agent token every tool works in the token's workspace, on the repositories both the
+token and its member reach; a read-only token, or one whose member only reads a repository, gets `forbidden` from
+the tools that change something, and each event names the member beside `agent` (see
+[API](api.md#agent-tokens)).
 
 ## Tools
 

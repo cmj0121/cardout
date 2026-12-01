@@ -108,8 +108,9 @@ cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.
 
 請求帶有下列任一憑證，即視為已驗證：
 
-- `Authorization: Bearer <access token>`，擁有者核准的 OAuth access token（見
-  [以 OAuth 登入的用戶端](#以-oauth-登入的用戶端)）。API、`/mcp`、`/skill/` 與 `/metrics` 都接受它。
+- `Authorization: Bearer <agent token>`，成員自己的 agent token（見 [API](api.zh-TW.md#agent-token)），或擁有者
+  核准的 OAuth access token，它也是 agent token（見[以 OAuth 登入的用戶端](#以-oauth-登入的用戶端)）。API、`/mcp`
+  與 `/skill/` 接受它，範圍限於該 token 的 workspace、儲存庫與權限；`/metrics` 回 `forbidden`。
 - `Authorization: Bearer <token>`，且在有設定時與 `CARDOUT_TOKEN` 相同。API、`/mcp`、`/skill/` 與 `/metrics`
   都接受它，供 script、agent 與 scraper 使用。
 - 看板的 session cookie `cardout_session`，且該 session 是 service 模式以擁有者的 email 准許的登入。
@@ -117,7 +118,7 @@ cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.
   因此其他任何 session，例如在 standalone 模式下留下的，或在升級為以 email 識別擁有者之前建立的，
   在擁有者重新登入前一律視為未登入。
 
-`Authorization` header 若既不是該 token、也不是有效的 access token，除了 `/api` 以外的開放頁面之外，在每條路徑上都回應 `401`；
+`Authorization` header 若既不是該 token、也不是有效的 agent token，除了 `/api` 以外的開放頁面之外，在每條路徑上都回應 `401`；
 這些開放頁面在檢查任何憑證之前就會放行。Cookie 帶不帶
 `Origin` 都有效；若帶了 `Origin`，它必須是公開 origin 或伺服器 port 上的 loopback origin，`Host` 也一樣，
 否則請求會以 `403 forbidden` 拒絕。
@@ -183,9 +184,9 @@ Allow 會把一次性的 code 送回用戶端，用戶端再以 PKCE verifier �
 
 - 只接受 redirect 為 `http` loopback（`localhost`、`127.0.0.1` 或 `[::1]`，任何 port）的 public client，
   因此 code 只能送到擁有者電腦上的程式；必須使用 PKCE `S256`。Code 有效 5 分鐘，只能使用一次。
-- Access token 是擁有者的一個 session：有效 30 天，資料庫只存它的 SHA-256，並以核准它的 login 行事。
-  不提供 refresh token：過期後用戶端會要求重新登入。
-- 在看板上以 **Sign out and forget my GitHub token** 登出會刪除帳號，連同它核准的所有 access token。
+- Access token 是擁有者的 agent token，不是 session：可讀寫 `default` workspace 的全部儲存庫，有效 30 天，資料庫只存
+  它的 SHA-256，並列在看板上擁有者的 token 中，可在那裡撤銷。不提供 refresh token：過期後用戶端會要求重新登入。
+  版本 20 之前發出的 access token 是 session，升級後即失效。
 - 瀏覽器的部分在 session cookie 所在的公開 origin 上進行；protected-resource metadata 指向用戶端所用 host 的 `/mcp`。
 
 Access token 無法安裝 skill：agent 的 web fetch 無法登入。沒有 `CARDOUT_TOKEN` 時，請從本儲存庫的 checkout 安裝
@@ -235,8 +236,8 @@ Service 模式下的 [GitHub 登入](#github-登入)在公開 origin 上進行�
 - 升級為以 email 識別擁有者之前建立的 session，在 service 模式下會被拒絕；擁有者需要再登入一次。
 
 在 service 模式下，登入就是存取控制：看板與它的讀取、寫入都需要擁有者或成員的 session，每個 workspace 只回應它的成員，
-[登入是身分，不是存取控制](#登入是身分不是存取控制)中的規則並不適用。MCP、OAuth access token、skill 與 metrics
-仍只屬於擁有者：成員的 session 在那裡會得到 `forbidden`。
+[登入是身分，不是存取控制](#登入是身分不是存取控制)中的規則並不適用。MCP 與 skill 接受擁有者的憑證與成員的
+agent token；metrics 仍只屬於擁有者：成員的 session 在那裡會得到 `forbidden`。
 
 ### 在 TLS proxy 後方
 
@@ -612,6 +613,16 @@ owner 與 admin 看得到 workspace 中的每個儲存庫。`member` 或 `viewer
 一個 workspace 的串流既收不到、也擠不掉其他 workspace 的串流。
 
 版本 19 新增授權；`down-to 18` 會刪除它們。
+
+### Agent token
+
+每位成員在看板的 **Agents** 分頁建立自己的 agent token（見 [API](api.zh-TW.md#agent-token)）：名稱、唯讀或讀寫、
+他能存取的全部儲存庫或其中幾個，以及 1 到 365 天的效期（預設 90 天）。Token 只顯示一次；伺服器只保存它的 SHA-256，
+以 constant-time 比對，並記錄最後使用時間。每個請求它最多只能存取成員當下能存取的範圍，所以撤銷授權、降級或移除成員
+（同時撤銷他的 token）都立即生效，它的寫入也會在 agent 旁記錄成員。Agent token 是獨立的一種憑證：它不是看板 session，
+session 的值也不能當 bearer 憑證。
+
+版本 20 新增 agent token；`down-to 19` 會刪除它們，並使之後發出的 OAuth access token 失效。
 
 ## Probe
 

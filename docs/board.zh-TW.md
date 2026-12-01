@@ -77,8 +77,8 @@
   借用 GitHub 登入 token 的 repo 會提供 **Sign in to GitHub again**，它會更新 token、回到原本的頁面，並讓伺服器立刻重新讀取
   repo；使用自己 token 的 repo 則連到 **Repo setup** 更換 token（見 [模式](modes.zh-TW.md#github-拒絕借用的-token-時)）。
 - **Repo setup** 依用途分成幾個 tab：**General**（名稱、key、card 數量與介面語言）、**Rules**、
-  **Agents**（安裝與註冊）、**Connection**（來源與 token）、**Integrations**（GitHub issue，只在可以匯入時出現）、
-  **Data**（匯出與搜尋引擎）與 **Danger zone**（刪除）。目前的 tab 記在 URL 中（`#/repo/settings/<tab>?repo=<hash>`），
+  **Agents**（安裝、註冊，登入時還有你自己的 agent token）、**Connection**（來源與 token）、
+  **Integrations**（GitHub issue，只在可以匯入時出現）、**Data**（匯出與搜尋引擎）與 **Danger zone**（刪除）。目前的 tab 記在 URL 中（`#/repo/settings/<tab>?repo=<hash>`），
   重新整理或分享連結時會停在同一個 tab；URL 沒有指定時，unreadable 或沒有 URL 的 repo 會開在 **Connection**，
   並在該 tab 上加上提示點，其他 repo 則開在 **General**。tab 採用 WAI-ARIA tabs pattern，可用方向鍵、Home 與 End
   切換；窄螢幕上 tab 列會自行水平捲動。

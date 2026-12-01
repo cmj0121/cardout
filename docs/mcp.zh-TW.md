@@ -87,12 +87,14 @@ skill 每次執行開始時，會比對本機的 `VERSION` 與 `skill_version`�
 | **監聽**     | 只限 loopback，與 standalone [模式](modes.zh-TW.md)相同；service 模式下為帶有憑證的任何電腦。 |
 | **防護**     | `Host` 與任何 `Origin` 都必須是監聽位址，或同一連接埠上的 `127.0.0.1`、`localhost`、`::1`。   |
 | **身分**     | 不需登入。每個寫入工具都接受 `agent`，也就是你的 agent 名稱，記錄為操作者。                   |
-| **Token**    | 只限 service 模式：`Authorization: Bearer` 帶 `CARDOUT_TOKEN` 或 OAuth token，loopback 亦同。 |
+| **Token**    | 只限 service 模式：`Authorization: Bearer` 帶 `CARDOUT_TOKEN` 或 agent token，loopback 亦同。 |
 
 `Host` 或 `Origin` 不符的請求會以 `403 forbidden` 拒絕，因此瀏覽器中的網頁無法存取這些工具。
 在[公開模式](modes.zh-TW.md#公開模式)下也接受 `--public-url` 的 host，
 但 `/mcp` 對不在同一台電腦上、或使用公開 host 的用戶端一律回應 `404`。在 service 模式下，任何電腦都可使用公開 host，
-`/mcp` 則改為需要 bearer token 或 OAuth access token。
+`/mcp` 則改為需要 bearer token 或 agent token（OAuth access token 也是一種）。使用 agent token 時，每個工具都在該 token 的
+workspace 中、只對 token 與其成員都能存取的儲存庫作用；唯讀 token，或成員對該儲存庫只有讀取權時，會改變內容的工具回
+`forbidden`，每筆事件也會在 `agent` 旁記錄成員（見 [API](api.zh-TW.md#agent-token)）。
 
 ## 工具
 
