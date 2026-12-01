@@ -155,7 +155,9 @@ Agent 也可以將自己持有的 card 移到 `closed` 來結束它，並以 com
 確認一次；`any` 不改變這一步。這次執行一開始會印出生效中的規則：`agents.auto_merge`（預設 false）、`agents.parallel`
 與 `agents.auto_queued_by`（預設 `human`）。
 
-只要還有工作，這次執行就會持續下去。每當一個 sub-agent 結束，它就再次詢問伺服器，接手開始之後才排入佇列的 card。
+只要還有工作，這次執行就會持續下去。每收到 sub-agent 的訊息、每釋出一個名額，以及 sub-agent 仍在執行但名額未滿時，
+它都會再次詢問伺服器（`card_wait`），接手開始之後才排入佇列的 card，不必等名額釋出。每次補位都會開始所有可以開始的
+card，直到名額全滿或沒有 card 可以開始。
 沒有 card 可以開始、也沒有 sub-agent 在執行時，它會在伺服器上等待一次（[MCP](mcp.zh-TW.md#讀取-card) 中的
 `card_wait`），最多兩分鐘。仍沒有 card 進來，這次執行就結束：agent 回報（一張都沒處理時為 `no queued cards`），
 並把控制權交還給你。它也會在開始 20 張 card、連續兩次失敗或執行 3 小時後自行停止：執行中的 sub-agent 會做完，

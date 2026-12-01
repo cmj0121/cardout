@@ -555,3 +555,45 @@ func TestSkillAcceptsShortCardKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestSkillRefillsWhileRunning(t *testing.T) {
+	for path, wants := range map[string][]string{
+		"SKILL.md": {
+			"on every sub-agent message (a `<key> landing: <PR>` message or an\n  outcome line)",
+			"whenever `card_wait` returns cards",
+			"One refill starts every card that can start, until every\n  slot is full or no card can start",
+			"never just one card per refill",
+			"**Wait while running** (`auto`). While sub-agents still run and a slot is free",
+			"call `mcp__cardout__card_wait` again and again",
+			"without waiting for a slot to free",
+			"sub-agent messages are\n  handled between the calls",
+			"Only while every slot is full does `auto` wait for sub-agent messages alone",
+		},
+		"../docs/agents.md": {
+			"On every sub-agent message, each time a slot frees, and while\nsub-agents still run with a slot free",
+			"without waiting for a slot to free",
+			"Each refill starts every card that can start, until every slot is full\nor no card can start",
+		},
+		"../docs/agents.zh-TW.md": {
+			"每收到 sub-agent 的訊息、每釋出一個名額，以及 sub-agent 仍在執行但名額未滿時",
+			"不必等名額釋出",
+			"每次補位都會開始所有可以開始的\ncard，直到名額全滿或沒有 card 可以開始",
+		},
+	} {
+		var data []byte
+		var err error
+		if strings.HasPrefix(path, "../") {
+			data, err = os.ReadFile(path)
+		} else {
+			data, err = fs.ReadFile(Files(), path)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range wants {
+			if !strings.Contains(string(data), want) {
+				t.Errorf("%s never mentions %q", path, want)
+			}
+		}
+	}
+}
