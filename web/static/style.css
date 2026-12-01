@@ -1536,8 +1536,8 @@ body:has(.board) #app,
 .wait-mark {
   display: flex;
   flex-direction: column;
-  gap: 0.15rem;
-  font-size: 0.75rem;
+  gap: var(--space-1);
+  font-size: var(--text-2);
   color: var(--muted);
   overflow-wrap: anywhere;
 }
