@@ -3,7 +3,7 @@
   --ink: #1a2133;
   --muted: #4c5770;
   --faint: #6b7489;
-  --quiet: #5f6880;
+  --quiet: #596278;
   --card: #ffffff;
   --raised: #ffffff;
   --card-back: #2f4fd8;
@@ -77,7 +77,7 @@
   /* An avatar's colour turns with the person's --hue (0-360): mixing this
      colour with itself the long way round the hue wheel lands on that hue,
      at the same saturation and lightness. */
-  --avatar-tint: hsl(0 55% 42%);
+  --avatar-tint: hsl(0 50% 31%);
   --on-avatar: #ffffff;
   --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
