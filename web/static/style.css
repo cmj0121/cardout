@@ -3422,6 +3422,57 @@ a.button {
   flex: none;
 }
 
+/* Agent tokens: one row each, its name over what it reaches and when it was used. */
+.token-list {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-7);
+  padding: 0;
+  list-style: none;
+}
+
+.token-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  padding: var(--space-4) var(--space-4) var(--space-4) var(--space-7);
+  border-left: 0.25rem solid var(--edge);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  box-shadow: var(--tile-shadow);
+}
+
+.token-main {
+  display: grid;
+  flex: 1;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.token-meta,
+.token-empty {
+  font-size: var(--text-3);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.token-created {
+  margin: 0 0 var(--space-7);
+}
+
+.token-form .field,
+.token-all,
+.token-repos {
+  margin: 0 0 var(--space-4);
+}
+
+.token-repos {
+  display: grid;
+  gap: var(--space-2);
+  border: 0;
+  padding: 0;
+}
+
 .seo-links {
   display: flex;
   flex-wrap: wrap;

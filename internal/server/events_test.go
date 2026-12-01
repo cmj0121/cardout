@@ -269,8 +269,15 @@ func (f fakeStore) SignIn(context.Context, store.GitHubAccount, time.Duration) (
 func (f fakeStore) Session(context.Context, string) (store.Session, error) {
 	return store.Session{}, f.err
 }
-func (f fakeStore) IssueSession(context.Context, string, string, time.Duration) (string, error) {
-	return "", f.err
+func (f fakeStore) CreateAgentToken(context.Context, int64, store.NewAgentToken) (store.AgentToken, string, error) {
+	return store.AgentToken{}, "", f.err
+}
+func (f fakeStore) ListAgentTokens(context.Context, int64, int64) ([]store.AgentToken, error) {
+	return nil, f.err
+}
+func (f fakeStore) RevokeAgentToken(context.Context, int64, int64, int64) error { return f.err }
+func (f fakeStore) AgentTokenAuth(context.Context, string) (store.TokenAuth, error) {
+	return store.TokenAuth{}, f.err
 }
 func (f fakeStore) SessionToken(context.Context, string) (string, error)      { return "", f.err }
 func (f fakeStore) OwnerLogin(context.Context, string) (string, int64, error) { return "", 0, f.err }
@@ -389,13 +396,14 @@ var readOnly = map[string]bool{
 	"ListRepos": true, "PublicRepos": true, "PublicRepo": true, "ListCards": true, "Counts": true, "Overview": true,
 	"GetCard": true, "ResolveKey": true, "Ancestors": true, "Tree": true, "GetRules": true, "MergeDue": true, "Close": true,
 	"RepoToken": true, "ListReadable": true, "Ready": true, "IssueSyncDue": true, "ListRunReports": true,
-	"SignIn": true, "IssueSession": true, "Session": true, "SessionToken": true, "OwnerLogin": true,
+	"SignIn": true, "AgentTokenAuth": true, "ListAgentTokens": true, "Session": true, "SessionToken": true, "OwnerLogin": true,
 	"ListWorkspaces": true, "CheckGitHost": true, "WorkspaceID": true,
 	"MultiWorkspace": true, "MemberOf": true, "ListMembers": true,
 	"ListGrants": true, "RepoAccess": true, "RepoWorkspace": true,
-	"CreateWorkspace": true, // tells only its owner's streams; see TestNotifyingWorkspaceChanges
-	"EnsureOwner":     true, // the owner's own row: it changes no one's access
-	"SignOut":         true, // called with forgetToken false; it publishes only when it forgets the token
+	"CreateWorkspace":  true, // tells only its owner's streams; see TestNotifyingWorkspaceChanges
+	"EnsureOwner":      true, // the owner's own row: it changes no one's access
+	"CreateAgentToken": true, // a new token changes no one's open stream
+	"SignOut":          true, // called with forgetToken false; it publishes only when it forgets the token
 }
 
 // callStore calls method name of st with a background context, repoA for

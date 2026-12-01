@@ -10,6 +10,8 @@ import (
 type Actor struct {
 	Kind string `json:"kind"`
 	Name string `json:"name"`
+	// Member is the login of the member whose agent token the agent acted with; "" otherwise.
+	Member string `json:"member,omitempty"`
 	// Token is the pick token an agent presents on a holder action; it is never stored or serialised.
 	Token string `json:"-"`
 }
@@ -448,9 +450,6 @@ type Store interface {
 	ListRunReports(ctx context.Context, repo string, limit int) ([]RunReport, error)
 	// SignIn upserts the account with its new token and opens a session for ttl; it returns the cookie value.
 	SignIn(ctx context.Context, a GitHubAccount, ttl time.Duration) (string, error)
-	// IssueSession opens a session for ttl on the signed-in account login, admitted under ownerEmail, without
-	// a new GitHub token; it returns the session value. Invalid when the account is not signed in.
-	IssueSession(ctx context.Context, login, ownerEmail string, ttl time.Duration) (string, error)
 	Session(ctx context.Context, cookie string) (Session, error)     // NotFound when missing or expired
 	SessionToken(ctx context.Context, cookie string) (string, error) // the session account's token; NotFound as Session
 	// OwnerLogin is the login and user id of the newest session admitted under ownerEmail
@@ -495,6 +494,18 @@ type Store interface {
 	// RepoWorkspace is the id of the workspace owning repo hash, whatever ctx is scoped to;
 	// NotFound when there is no such repo.
 	RepoWorkspace(ctx context.Context, hash string) (int64, error)
+	// CreateAgentToken gives member in.UserID of workspace a new agent token and returns it with
+	// its value, which is not kept: Invalid for a bad name, access, lifetime or repos, NotFound
+	// when the member is not in workspace or a repo is not one they may reach, Quota past
+	// MaxMemberTokens.
+	CreateAgentToken(ctx context.Context, workspace int64, in NewAgentToken) (AgentToken, string, error)
+	// ListAgentTokens returns user's agent tokens in workspace, newest first, expired ones too.
+	ListAgentTokens(ctx context.Context, workspace, user int64) ([]AgentToken, error)
+	// RevokeAgentToken deletes user's agent token id in workspace; NotFound when it is not theirs.
+	RevokeAgentToken(ctx context.Context, workspace, user, id int64) error
+	// AgentTokenAuth returns the live agent token of value with its member's current role, and
+	// records its use; NotFound when it is unknown, expired, revoked or its member is gone.
+	AgentTokenAuth(ctx context.Context, value string) (TokenAuth, error)
 	// EnsureOwner makes user (login) an owner of workspace, adding them when missing.
 	EnsureOwner(ctx context.Context, workspace, user int64, login string) error
 	// CheckGitHost fails with Invalid when a repo in workspace slug ("" = default) may not use

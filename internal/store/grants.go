@@ -57,11 +57,11 @@ func checkGrantee(kind, subject string) error {
 	return nil
 }
 
-// granteeIn fails with NotFound unless kind subject belongs to workspace. Agent tokens
-// (CO-09956572-125) are not there yet, so a token grant is Invalid until they are.
+// granteeIn fails with NotFound unless kind subject belongs to workspace. An agent token's
+// repositories are chosen by its member when creating it, so a token grant here is Invalid.
 func (s *SQL) granteeIn(ctx context.Context, tx *sql.Tx, workspace int64, kind, subject string) error {
 	if kind == GrantToken {
-		return fail(Invalid, "agent tokens cannot be granted yet")
+		return fail(Invalid, "an agent token's repositories are chosen when its member creates it")
 	}
 	user, err := strconv.ParseInt(subject, 10, 64)
 	if err != nil || user <= 0 {

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 
@@ -21,16 +22,13 @@ const (
 // repoAccess gates a route that names a repository by :hash, or a card by :key (after
 // resolveKey), on the caller's role and grants in the request's workspace. Owners and admins
 // pass. A member or viewer without a grant of the repository gets not_found, as for one that
-// does not exist; with only read access, or as a viewer, a write gets forbidden. The grant is
-// read on every request, so one taken back is gone from the next.
+// does not exist; with only read access, or as a viewer, a write gets forbidden. An agent token
+// is held to what both it and its member reach, and a read token to reads. The grants are read
+// on every request, so one taken back is gone from the next.
 func (a *api) repoAccess(n need) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		role := c.GetString(roleKey)
-		if !needsGrant(role) {
-			return
-		}
-		if n == needManage {
-			a.fail(c, &store.Error{Code: store.Forbidden, Message: "only an owner or admin of this workspace can change a repository's setup"})
+		role, t := c.GetString(roleKey), a.caller(c).Token
+		if !needsGrant(role) && t == nil {
 			return
 		}
 		hash, what := c.Param("hash"), "repository "+c.Param("hash")
@@ -43,17 +41,39 @@ func (a *api) repoAccess(n need) gin.HandlerFunc {
 			what = "card " + key
 		}
 		ctx := c.Request.Context()
-		ws, _ := store.WorkspaceOf(ctx)
-		access, err := a.st.RepoAccess(ctx, ws, store.GrantMember, strconv.FormatInt(a.caller(c).ID, 10), hash)
+		var may need
+		var reach bool
+		var err error
+		if t != nil {
+			may, reach, err = tokenRepoAccess(ctx, a.st, t, role, hash)
+		} else {
+			may, reach, err = a.memberRepoAccess(ctx, a.caller(c).ID, role, hash)
+		}
 		switch {
 		case err != nil:
 			a.fail(c, err)
-		case access == "":
+		case n == needManage && may < needManage:
+			a.fail(c, &store.Error{Code: store.Forbidden, Message: "only an owner or admin of this workspace can change a repository's setup"})
+		case !reach:
 			a.fail(c, &store.Error{Code: store.NotFound, Message: what + " not found"})
-		case n == needWrite && (role == store.RoleViewer || access != store.AccessWrite):
+		case n == needWrite && may < needWrite:
 			a.fail(c, &store.Error{Code: store.Forbidden, Message: "read-only access to repository " + hash})
 		}
 	}
+}
+
+// memberRepoAccess is what a member or viewer (user, of role) may do to repo hash: needRead or
+// needWrite, or reach false without a grant of it.
+func (a *api) memberRepoAccess(ctx context.Context, user int64, role, hash string) (need, bool, error) {
+	ws, _ := store.WorkspaceOf(ctx)
+	access, err := a.st.RepoAccess(ctx, ws, store.GrantMember, strconv.FormatInt(user, 10), hash)
+	if err != nil || access == "" {
+		return needRead, false, err
+	}
+	if role == store.RoleViewer || access != store.AccessWrite {
+		return needRead, true, nil
+	}
+	return needWrite, true, nil
 }
 
 func (a *api) listGrants(c *gin.Context) {

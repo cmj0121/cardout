@@ -221,7 +221,8 @@ under `/api/v1/w/:slug/...` (for example `GET /api/v1/w/acme/repos` or `GET /api
 `:slug`'s, and `/api/v1/w/default/...` is `default`'s again. A request sees only its workspace: another workspace's
 repository hash, card key, activity and events answer `not_found` (never `forbidden`), as does a workspace that does
 not exist or that the caller is not in. A short key `CO-<ID>` resolves within the workspace, and `GET /events` sends
-only its repositories' changes. Agents (MCP, `CARDOUT_TOKEN` and OAuth tokens alike) work in `default`. `POST /repos`
+only its repositories' changes. MCP with `CARDOUT_TOKEN` works in `default`; an agent token works in its own
+workspace (see [Agent tokens](#agent-tokens)). `POST /repos`
 registers the repository in the route's workspace, or, on `/api/v1/repos` only, in `workspace`, a slug, kept from
 before these routes; the caller must own or administer that workspace, and a `workspace` other than the route's
 answers `invalid`. `POST /github/import` imports into the route's workspace on the same terms. On PostgreSQL,
@@ -255,18 +256,43 @@ queues, reorders, unblocks and closes its cards. A `viewer` only reads, even und
 `{"subject": "583231", "repo": "772154CE", "access": "read"}` and answers with the grant, replacing the subject's
 earlier grant of that repository; `DELETE /grants` takes one back (`204`), named by `subject` and `repo` in the body
 or the query (`?subject=583231&repo=772154CE`). `subject` is the member's GitHub user id, as a string, and
-`subjectKind` is `member` (the default; `token` is kept for agent tokens and answers `invalid` until they exist).
+`subjectKind` is `member` (the default; an agent token's repositories are chosen when it is created, so `token`
+answers `invalid` here).
 Like the members routes, these work under `/api/v1/w/:slug/...` or on `/api/v1/...` for `default`, for owners and
 admins only. A subject that is not a member of the workspace, or a repository outside it, answers `not_found`; a bad
 `subjectKind`, `subject` or `access` answers `invalid`. A grant is read on every request, so one taken back is gone
 from the caller's next request, and their open streams read what they see again at once.
 
+### Agent tokens
+
+Each member holds their own agent tokens: bearer credentials for MCP and the API in one workspace, for service mode.
+`GET /tokens` lists the caller's own as `[{id, userId, login, name, access, allRepos, repos, createdAt, expiresAt,
+lastUsedAt}]`, newest first, expired ones too; `POST /tokens` creates one from `{"name": "ci", "access": "write",
+"allRepos": true}` or `{"name": "ci", "access": "read", "repos": ["772154CE"]}`, with `expiresInDays` (1..365,
+default 90), and answers `201` with the token and its value in `token` (`cot_…`), shown this once: the server keeps
+only its SHA-256. `DELETE /tokens/:id` revokes one at once (`204`); its next request answers `401`. Only a person on
+the board manages their tokens, and only their own: the bearer token, an agent token or another member's id answers
+`forbidden` or `not_found`. A repository the member cannot reach answers `not_found`; a member holds at most 50
+tokens in a workspace (`quota_exceeded`).
+
+A token reaches its own workspace alone (any other answers `not_found`) and, there, what both it and its member
+reach right now: the repositories granted to the member when their role needs grants, and those named by the token
+unless `allRepos`. It writes only when its `access` is `write`, the member is not a `viewer`, and every grant on the
+way is `write`; else a write answers `forbidden`. Taking a grant back, demoting the member or removing them (which
+revokes their tokens) applies from the token's next request. A token never manages members, grants, tokens or
+workspaces, and only an owner's or admin's token for every repository registers one. On the API a token's writes
+are recorded under its name on behalf of its member (`hubot / ci`); over MCP under the tool's `agent`, with the
+member beside it (`hubot / claude-1`). An agent token is no session cookie, and a session's value is no bearer
+credential: either answers `401`. OAuth access tokens are agent tokens of the owner (see
+[Clients that sign in with OAuth](modes.md#clients-that-sign-in-with-oauth)).
+
 ## Identity and errors
 
 With GitHub sign-in on, a write that carries an `Origin` header, as the board's do, needs a sign-in and is recorded as
 the signed-in GitHub login. Every other request, such as `curl` without `Origin`, is recorded as the human `local`. In
-service mode every request but `GET /session` needs the bearer token, an OAuth access token, the owner's session or a
-member's, and every write is recorded as the signed-in login (the owner's for a token). `/github/*` needs a sign-in,
+service mode every request but `GET /session` needs the bearer token, an agent token (OAuth access tokens are
+agent tokens), the owner's session or a member's, and every write is recorded as the signed-in login (the owner's
+for the bearer token; see [Agent tokens](#agent-tokens) for theirs). `/github/*` needs a sign-in,
 and answers `not_found` while sign-in is off. Unknown body fields are rejected. Errors come back as
 `{"error":{"code":"…","message":"…"}}` with `code` one of `invalid` or
 `cross_repo` (400), `unauthorized` (401, sign in with GitHub, or send the bearer token in service mode), `not_found`

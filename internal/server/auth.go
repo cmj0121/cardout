@@ -42,7 +42,7 @@ const (
 	signInTimeout = 20 * time.Second
 	actorKey      = "cardout.actor"
 	callerKey     = "cardout.caller" // the person the request was authenticated as: a caller
-	credKey       = "cardout.cred"   // the credential the request was authenticated by: "session", "bearer" or "oauth"
+	credKey       = "cardout.cred"   // the credential the request was authenticated by: "session", "bearer" or "agent"
 )
 
 var localActor = store.Actor{Kind: "human", Name: "local"}
@@ -50,10 +50,13 @@ var localActor = store.Actor{Kind: "human", Name: "local"}
 // caller is the person a request was authenticated as. ID is their GitHub user id (0 when
 // unknown, as for an account signed in before user ids were kept); Owner is the server's owner:
 // the account with CARDOUT_OWNER verified, the static bearer token, or anyone outside service mode.
+// Token is the agent token a request authenticated by one acts with, which limits it to the
+// token's workspace, repositories and access; nil for anything else.
 type caller struct {
 	ID    int64
 	Login string
 	Owner bool
+	Token *store.TokenAuth
 }
 
 var authNow = time.Now // the clock of pending logins
@@ -187,7 +190,7 @@ func (au *auth) current(r *http.Request) (store.Session, error) {
 	return au.lookup(r.Context(), ck.Value)
 }
 
-// lookup returns the live session of value (a cookie or an OAuth access token); with an owner
+// lookup returns the live session of value, a cookie; with an owner
 // set, one neither the owner's nor of an account the server admits counts as none, checked on
 // every request, so a member removed from their last workspace is out at once.
 func (au *auth) lookup(ctx context.Context, value string) (store.Session, error) {

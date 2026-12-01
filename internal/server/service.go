@@ -16,11 +16,11 @@ import (
 )
 
 // ServiceConfig turns on service mode: every request outside the probes, the SEO surface
-// and the sign-in surface must carry the bearer Token, an OAuth access token or a session of
-// Owner, whatever its peer.
+// and the sign-in surface must carry the bearer Token, an agent token (OAuth access tokens are
+// agent tokens) or a board session, whatever its peer.
 type ServiceConfig struct {
 	// Token is the optional static bearer credential, compared in constant time; empty turns it
-	// off, and then clients sign in with OAuth (which needs GitHub sign-in).
+	// off, and then clients use agent tokens or sign in with OAuth (which needs GitHub sign-in).
 	Token string
 	// Owner is the owner's email, compared case-insensitively: only a GitHub account that lists it
 	// verified signs in, and only sessions admitted under it authenticate.
@@ -40,15 +40,17 @@ var errBadCredential = errors.New("bad credential")
 type service struct {
 	cfg    ServiceConfig
 	au     *auth
+	st     store.Store
 	assets fs.FS // the board's files, open so a signed-out browser can show the sign-in screen
 	logger zerolog.Logger
 }
 
-// authenticate returns the person r carries and the credential ("bearer", "oauth" or "session").
+// authenticate returns the person r carries and the credential ("bearer", "agent" or "session").
 // cred is empty when r carries none; an Authorization header that is neither the token nor a live
-// OAuth access token is errBadCredential. The static bearer acts as the owner, by the login of
-// the owner's newest sign-in, or "owner" before any; an OAuth token acts as the owner who granted
-// it; a session as its account, the owner or a member of some workspace.
+// agent token is errBadCredential. The static bearer acts as the owner, by the login of the
+// owner's newest sign-in, or "owner" before any; an agent token as its member, limited to the
+// token; a session as its account, the owner or a member of some workspace. A session's value is
+// never a bearer credential, nor an agent token a session cookie.
 func (s *service) authenticate(r *http.Request) (who caller, cred string, err error) {
 	if h, ok := r.Header["Authorization"]; ok {
 		scheme, tok, _ := strings.Cut(h[0], " ")
@@ -56,7 +58,7 @@ func (s *service) authenticate(r *http.Request) (who caller, cred string, err er
 			return caller{}, "", errBadCredential
 		}
 		if s.cfg.Token == "" || subtle.ConstantTimeCompare([]byte(tok), []byte(s.cfg.Token)) != 1 {
-			return s.oauthBearer(r, tok)
+			return s.agentBearer(r, tok)
 		}
 		who := caller{Login: "owner", Owner: true}
 		if s.au != nil && s.cfg.Owner != "" {
@@ -83,28 +85,31 @@ func (s *service) authenticate(r *http.Request) (who caller, cred string, err er
 	return s.au.caller(sess), "session", nil
 }
 
-// oauthBearer authenticates tok as an OAuth access token: a live session admitted under the owner.
-// Members other than the owner get no OAuth token, so one of theirs counts as a bad credential.
-func (s *service) oauthBearer(r *http.Request, tok string) (caller, string, error) {
-	if s.au == nil {
+// agentBearer authenticates tok as an agent token: a live one whose member is still in its
+// workspace. Anything else, a session's value included, is a bad credential.
+func (s *service) agentBearer(r *http.Request, tok string) (caller, string, error) {
+	t, err := s.st.AgentTokenAuth(r.Context(), tok)
+	if store.CodeOf(err) == store.NotFound {
 		return caller{}, "", errBadCredential
 	}
-	sess, err := s.au.lookup(r.Context(), tok)
 	if err != nil {
-		if store.CodeOf(err) == store.NotFound {
-			return caller{}, "", errBadCredential
-		}
 		return caller{}, "", err
 	}
-	if !s.au.isOwner(sess) {
-		return caller{}, "", errBadCredential
+	return caller{ID: t.UserID, Login: t.Login, Token: &t}, "agent", nil
+}
+
+// reaches reports whether who may use p outside the API: the owner everything, an agent token
+// MCP and the skill, anyone else none of it.
+func reaches(who caller, p string) bool {
+	if who.Owner || isAPIPath(p) || !protectedPath(p) {
+		return true
 	}
-	return s.au.caller(sess), "oauth", nil
+	return who.Token != nil && (p == "/mcp" || p == "/skill" || strings.HasPrefix(p, "/skill/"))
 }
 
 // gate lets an authenticated request through as its person and logs its non-read requests; a
-// member who is not the owner reaches only the API, where each workspace checks its members, and
-// gets forbidden from MCP, the skill and metrics. An unauthenticated request reaches only the
+// member who is not the owner reaches only the API, where each workspace checks its members, and,
+// with an agent token, MCP and the skill; the rest of MCP, the skill and metrics answer forbidden. An unauthenticated request reaches only the
 // open surface: 401 for the API, MCP, skill and metrics, else 404.
 // The open pages outside the API pass before any credential is looked at, so they never reach the store.
 func (s *service) gate(c *gin.Context) {
@@ -124,11 +129,17 @@ func (s *service) gate(c *gin.Context) {
 		s.logger.Error().Err(err).Str("path", r.URL.Path).Msg("session lookup failed")
 		errorJSON(c, http.StatusInternalServerError, "internal", "internal error")
 		return
-	case cred != "" && !who.Owner && !isAPIPath(r.URL.Path) && protectedPath(r.URL.Path):
+	case cred != "" && !reaches(who, r.URL.Path):
 		errorJSON(c, http.StatusForbidden, "forbidden", "only the server's owner can use this")
 		return
 	case cred != "":
 		c.Set(actorKey, store.Actor{Kind: "human", Name: who.Login})
+		if who.Token != nil {
+			// on the API an agent token acts under its own name, on behalf of its member, as a
+			// person's script would; MCP tools name their agent themselves
+			c.Set(actorKey, store.Actor{Kind: "human", Name: who.Token.Name, Member: who.Login})
+			c.Request = c.Request.WithContext(withToken(store.ByTokenOf(r.Context(), who.Login), who.Token))
+		}
 		c.Set(callerKey, who)
 		c.Set(credKey, cred)
 		c.Next()

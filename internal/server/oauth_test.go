@@ -197,16 +197,23 @@ func TestOAuthFlow(t *testing.T) {
 		t.Fatalf("code reused = %d, want 400", rec.Code)
 	}
 
+	// the access token is an agent token of octocat's, kept as a hash, and no session cookie
+	if !strings.HasPrefix(tok.AccessToken, "cot_") {
+		t.Fatalf("access token %q is not an agent token", tok.AccessToken)
+	}
+	if rec := serveOAuth(h, oauthReq("GET", "/api/v1/repos", "", &http.Cookie{Name: sessionCookie, Value: tok.AccessToken}, nil)); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("access token as a cookie = %d, want 401", rec.Code)
+	}
 	bearer := map[string]string{"Authorization": "Bearer " + tok.AccessToken}
 	if rec := serveOAuth(h, oauthReq("GET", "/api/v1/repos", "", nil, bearer)); rec.Code != 200 {
 		t.Fatalf("API with the access token = %d %s", rec.Code, rec.Body.String())
 	}
-	// Writes are logged with their credential, so the access token shows as oauth, acting as octocat.
+	// Writes are logged with their credential: the access token is an agent token of octocat.
 	serveOAuth(h, oauthReq("POST", "/api/v1/repos/"+e.repo+"/cards", `{}`, nil, map[string]string{
 		"Authorization": "Bearer " + tok.AccessToken, "Content-Type": "application/json",
 	}))
-	if logs := e.logs.String(); !strings.Contains(logs, `"cred":"oauth","actor":"octocat"`) {
-		t.Fatalf("a write with the access token logs %s, want cred oauth as octocat", logs)
+	if logs := e.logs.String(); !strings.Contains(logs, `"cred":"agent","actor":"octocat"`) {
+		t.Fatalf("a write with the access token logs %s, want cred agent as octocat", logs)
 	}
 }
 

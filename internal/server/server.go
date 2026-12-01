@@ -176,7 +176,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	}
 	var svc *service
 	if o.service != nil {
-		svc = &service{cfg: *o.service, au: au, assets: assets, logger: logger}
+		svc = &service{cfg: *o.service, au: au, st: st, assets: assets, logger: logger}
 		if au != nil {
 			au.owner = o.service.Owner
 			au.scheme = svc.scheme
@@ -204,10 +204,15 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	registerSEO(r, logger, st, o.publicURL)
 	registerProbes(r, logger, st, o.drain)
 	met.register(r)
-	mcpH := gin.WrapH(newMCP(st, mc, logger, o.service != nil, o.drain, waiters))
+	mcpRaw := newMCP(st, mc, logger, o.service != nil, o.drain, waiters)
+	mcpH, mcpToken := gin.WrapH(mcpRaw), gin.WrapH(mcpAgentToken(mcpRaw))
 	r.Any("/mcp", func(c *gin.Context) {
 		if c.Request.Method == http.MethodGet && o.drain.Draining() {
 			refuseDraining(c)
+			return
+		}
+		if tokenOf(c.Request.Context()) != nil {
+			mcpToken(c)
 			return
 		}
 		mcpH(c)

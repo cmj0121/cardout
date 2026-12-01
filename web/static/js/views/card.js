@@ -61,9 +61,12 @@ const VERBS = new Set([
 
 const lower = (label) => label.toLocaleLowerCase(getLocale());
 
-// The server's own writes (the merge check) carry kind "system".
-export const actorName = (actor) =>
-  actor.kind === "system" ? "CardOut" : actor.name;
+// The server's own writes (the merge check) carry kind "system"; an agent
+// working with a member's agent token shows as "member / agent".
+export const actorName = (actor) => {
+  if (actor.kind === "system") return "CardOut";
+  return actor.member ? `${actor.member} / ${actor.name}` : actor.name;
+};
 
 export function activityHeading(a) {
   const who = actorName(a.actor);

@@ -210,8 +210,8 @@ GitHub 登入（沒有時回 `forbidden`）；slug 不合法回 `invalid`、已�
 之下（例如 `GET /api/v1/w/acme/repos` 或 `GET /api/v1/w/acme/cards/:key`）則屬於 workspace `:slug`，而
 `/api/v1/w/default/...` 又是 `default`。請求只看得到自己的 workspace：其他 workspace 的儲存庫 hash、card key、活動
 紀錄與事件一律回 `not_found`（不回 `forbidden`），不存在或呼叫者不屬於的 workspace 也是。短 key `CO-<ID>` 在該
-workspace 內解析，`GET /events` 只送它的儲存庫的變更。Agent（MCP、`CARDOUT_TOKEN` 與 OAuth token 皆同）在 `default`
-中工作。`POST /repos` 把儲存庫註冊到路由的 workspace；只有 `/api/v1/repos` 仍接受先前的 `workspace`（slug）。呼叫者
+workspace 內解析，`GET /events` 只送它的儲存庫的變更。使用 `CARDOUT_TOKEN` 的 MCP 在 `default` 中工作；agent token
+在它自己的 workspace 中工作（見 [Agent token](#agent-token)）。`POST /repos` 把儲存庫註冊到路由的 workspace；只有 `/api/v1/repos` 仍接受先前的 `workspace`（slug）。呼叫者
 必須是該 workspace 的 owner 或 admin，`workspace` 與路由不同時回 `invalid`。`POST /github/import` 依同樣規則匯入到
 路由的 workspace。在 PostgreSQL 上，row-level security 也讓每個請求的查詢只留在它的 workspace 內（見
 [Workspace](modes.zh-TW.md#workspace)）。
@@ -239,16 +239,36 @@ card，對它們的寫入都回 `forbidden`；`write` 還能新增、編輯、�
 `GET /grants` 以 `[{subjectKind, subject, repo, access}]` 列出 workspace 的授權；`PUT /grants` 給予
 `{"subject": "583231", "repo": "772154CE", "access": "read"}` 並回傳該授權，取代該對象對同一儲存庫先前的授權；
 `DELETE /grants` 撤銷一筆（`204`），以 body 或 query（`?subject=583231&repo=772154CE`）中的 `subject` 與 `repo` 指定。
-`subject` 是成員的 GitHub user id（字串），`subjectKind` 為 `member`（預設；`token` 保留給 agent token，在它推出前回
-`invalid`）。與成員路由相同，這些路由在 `/api/v1/w/:slug/...` 或 `/api/v1/...`（`default`）下作用，只開放給 owner 與 admin。
+`subject` 是成員的 GitHub user id（字串），`subjectKind` 為 `member`（預設；agent token 的儲存庫在建立時選定，
+所以這裡的 `token` 回 `invalid`）。與成員路由相同，這些路由在 `/api/v1/w/:slug/...` 或 `/api/v1/...`（`default`）下作用，只開放給 owner 與 admin。
 對象不是該 workspace 的成員、或儲存庫不在其中時回 `not_found`；`subjectKind`、`subject` 或 `access` 不合法時回 `invalid`。
 每個請求都會重新讀取授權，所以撤銷後呼叫者的下一個請求就失去存取，開著的串流也會立即重新讀取它看得到的內容。
+
+### Agent token
+
+每位成員持有自己的 agent token：service 模式下用於單一 workspace 的 MCP 與 API 的 bearer 憑證。`GET /tokens` 以
+`[{id, userId, login, name, access, allRepos, repos, createdAt, expiresAt, lastUsedAt}]` 列出呼叫者自己的 token，
+新的在前，已到期的也會列出；`POST /tokens` 以 `{"name": "ci", "access": "write", "allRepos": true}` 或
+`{"name": "ci", "access": "read", "repos": ["772154CE"]}` 建立一把，可帶 `expiresInDays`（1..365，預設 90），
+回 `201` 與該 token，值放在 `token`（`cot_…`），只顯示這一次：伺服器只保存它的 SHA-256。`DELETE /tokens/:id`
+立即撤銷（`204`），它的下一個請求回 `401`。只有看板上的人能管理 token，而且只能管理自己的：bearer token、agent token
+或其他成員的 id 會回 `forbidden` 或 `not_found`。成員存取不到的儲存庫回 `not_found`；每位成員在一個 workspace
+最多 50 把（`quota_exceeded`）。
+
+Token 只能進它自己的 workspace（其他回 `not_found`），並在其中只能存取「它」與「它的成員」此刻都能存取的範圍：
+成員的角色需要授權時取成員的授權，非 `allRepos` 時再取 token 指定的儲存庫。只有 `access` 為 `write`、成員不是
+`viewer`、而且沿途每筆授權都是 `write` 時才能寫入，否則寫入回 `forbidden`。撤銷授權、降級或移除成員（同時撤銷他的
+token）都在 token 的下一個請求生效。Token 不能管理成員、授權、token 或 workspace，只有 owner 或 admin 的全部儲存庫
+token 能註冊儲存庫。在 API 上 token 的寫入以它的名稱代表成員記錄（`hubot / ci`）；在 MCP 上以工具的 `agent` 記錄，
+旁邊附上成員（`hubot / claude-1`）。Agent token 不能當 session cookie，session 的值也不能當 bearer 憑證：兩者都回
+`401`。OAuth access token 是擁有者的 agent token（見[以 OAuth 登入的用戶端](modes.zh-TW.md#以-oauth-登入的用戶端)）。
 
 ## 身分與錯誤
 
 開啟 GitHub 登入時，帶有 `Origin` header 的寫入（看板的寫入都會帶）需要登入，並記錄為登入的 GitHub login。
 其他請求，例如不帶 `Origin` 的 `curl`，記錄為人類 `local`。在 service 模式下，除了 `GET /session`，每個請求都需要
-bearer token、OAuth access token、擁有者或成員的 session，每個寫入都記錄為登入的 login（token 則為擁有者）。`/github/*` 需要登入，登入未開啟時回應 `not_found`。
+bearer token、agent token（OAuth access token 也是 agent token）、擁有者或成員的 session，每個寫入都記錄為登入的
+login（bearer token 則為擁有者；agent token 見 [Agent token](#agent-token)）。`/github/*` 需要登入，登入未開啟時回應 `not_found`。
 Body 中的未知欄位會被拒絕。錯誤以 `{"error":{"code":"…","message":"…"}}` 回傳，`code` 為 `invalid` 或
 `cross_repo`（400）、`unauthorized`（401，請以 GitHub 登入，在 service 模式下也可送出 bearer token）、`not_found`（404）、
 `forbidden`、`conflict` 或 `quota_exceeded`（409）之一；儲存庫因可能會恢復的原因（例如網路失敗、rate limit 或逾時）

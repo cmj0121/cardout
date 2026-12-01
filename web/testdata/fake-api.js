@@ -184,6 +184,7 @@ export function createFakeApi({
     workspace == null ? repos : repos.filter(inWorkspace);
   const data = {
     workspaces: clone(workspaces),
+    tokens: [],
     runs: clone(runs),
     rules: clone(rules),
     repos: clone(repos).map(repoDefaults),
@@ -363,6 +364,13 @@ export function createFakeApi({
     listRepos: () => clone(scope(data.repos)),
 
     listWorkspaces: () => clone(data.workspaces),
+
+    // The signed-in caller's agent tokens, newest first, never their values.
+    listTokens() {
+      if (!session.user)
+        throw new ApiError("unauthorized", "sign in with GitHub", 401);
+      return clone([...data.tokens].reverse());
+    },
 
     listCards({ repo, status, type } = {}) {
       repoOf(repo);
@@ -802,6 +810,46 @@ export function createFakeApi({
       data.repos = data.repos.filter((r) => !gone.has(r.hash));
       data.cards = data.cards.filter((c) => !gone.has(c.repo));
       data.workspaces = data.workspaces.filter((x) => x !== w);
+      return null;
+    },
+
+    createToken({
+      name,
+      access,
+      allRepos = false,
+      repos = [],
+      expiresInDays = 90,
+    }) {
+      if (!session.user)
+        throw new ApiError("unauthorized", "sign in with GitHub", 401);
+      if (!String(name ?? "").trim()) fail("invalid", "name is required");
+      if (access !== "read" && access !== "write")
+        fail("invalid", "access must be read or write");
+      if (allRepos === repos.length > 0)
+        fail("invalid", "name the token's repos, or allRepos");
+      for (const hash of repos) repoOf(hash);
+      const at = now();
+      const token = {
+        id: (data.tokens.at(-1)?.id ?? 0) + 1,
+        login: session.user.login,
+        name: name.trim(),
+        access,
+        allRepos,
+        repos: [...repos].sort(),
+        createdAt: at,
+        expiresAt: new Date(
+          Date.parse(at) + expiresInDays * 86400000,
+        ).toISOString(),
+        lastUsedAt: null,
+      };
+      data.tokens.push(token);
+      return { ...clone(token), token: `cot_fake${token.id}` };
+    },
+
+    revokeToken(id) {
+      const at = data.tokens.findIndex((tok) => tok.id === id);
+      if (at === -1) fail("not_found", `agent token ${id} not found`);
+      data.tokens.splice(at, 1);
       return null;
     },
 

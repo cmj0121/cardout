@@ -175,6 +175,17 @@ export function createApi({
 
     listRepos: () => read("/repos"),
 
+    // → the caller's own agent tokens in the workspace shown, without their values.
+    listTokens: () => read("/tokens"),
+
+    // body: { name, access, allRepos? , repos?, expiresInDays? } → the token with its
+    // value in `token`, shown this once.
+    createToken: (body) => write("POST", "/tokens", body, () => []),
+
+    // Revokes the caller's token `id` at once; → null (204).
+    revokeToken: (id) =>
+      write("DELETE", `/tokens/${encodeURIComponent(id)}`, undefined, () => []),
+
     // The token goes out once and never comes back: a repo carries only hasToken.
     // A repo added goes to the workspace shown.
     createRepo: ({ url, name, token } = {}) =>

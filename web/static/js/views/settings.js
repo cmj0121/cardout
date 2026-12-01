@@ -25,6 +25,7 @@ import {
   tokenForm,
 } from "./repo-form.js";
 import { languageField } from "./language.js";
+import { tokensSection } from "./tokens.js";
 import { landing } from "./overview.js";
 import { parseRepoURL } from "../repourl.js";
 import { trackDirty } from "./create.js";
@@ -939,6 +940,8 @@ export function render(
   let tab = route.params?.tab ?? null;
   // Built once: redraws re-attach it, so typed values and errors survive.
   const register = registerSection({ api, toast, go, session });
+  // A signed-in member's own agent tokens; built on the first draw, then kept.
+  let tokens = null;
   // One pair per repo, rebuilt when its URL or token state changes, so a
   // saved token gets a fresh, closed form.
   const forms = new Map();
@@ -1025,6 +1028,13 @@ export function render(
       draw();
     };
 
+    function tokensFor(list) {
+      if (!session?.user) return null;
+      tokens ??= tokensSection({ api, toast, copy });
+      tokens.update(list);
+      return tokens.node;
+    }
+
     async function copy(line, code) {
       if (await copyText(line.text)) {
         toast(t("setup.copied", { what: line.what }));
@@ -1089,7 +1099,7 @@ export function render(
           onRefresh: (button) => refresh(hash, button),
         }),
       ],
-      agents: [installSection(origin, copy), register],
+      agents: [installSection(origin, copy), register, tokensFor(repos)],
       source: [
         sourceSection(repo, {
           api,
@@ -1114,6 +1124,7 @@ export function render(
         }),
       ],
     };
+    bodies.agents = bodies.agents.filter(Boolean);
     const shown = SETUP_TABS.filter((id) => bodies[id]);
     tab = initialTab(tab, shown, repo);
     const tabs = tabbed(

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"regexp"
 	"strconv"
+	"strings"
 )
 
 // scopeKey carries, in a context, the workspace a request may see.
@@ -40,30 +41,42 @@ var subjectPattern = regexp.MustCompile(`^[0-9A-Za-z_-]{1,64}$`)
 
 // AsGrantee limits ctx, scoped to a workspace, to the repositories granted to kind (GrantMember
 // or GrantToken) subject: the others answer as missing, from every list and count too. Owners and
-// admins see every repository, so their requests carry no grantee.
+// admins see every repository, so their requests carry no member grantee. Each call adds to the
+// grantees ctx already has, and a repository must be granted to all of them: an agent token sees
+// what is granted both to it and to its member.
 func AsGrantee(ctx context.Context, kind, subject string) context.Context {
-	return context.WithValue(ctx, granteeKey{}, Grantee{Kind: kind, Subject: subject})
+	prev := grantees(ctx)
+	next := make([]Grantee, len(prev), len(prev)+1)
+	copy(next, prev)
+	return context.WithValue(ctx, granteeKey{}, append(next, Grantee{Kind: kind, Subject: subject}))
 }
 
-// GranteeOf returns the grantee ctx is limited to; ok is false when it sees every repository.
+// GranteeOf returns the first grantee ctx is limited to; ok is false when it sees every repository.
 func GranteeOf(ctx context.Context) (g Grantee, ok bool) {
-	g, ok = ctx.Value(granteeKey{}).(Grantee)
-	return g, ok
+	if list := grantees(ctx); len(list) > 0 {
+		return list[0], true
+	}
+	return Grantee{}, false
+}
+
+func grantees(ctx context.Context) []Grantee {
+	list, _ := ctx.Value(granteeKey{}).([]Grantee)
+	return list
 }
 
 // grantScope is a condition on the repo hash column col keeping a grantee's context to the
-// repositories granted to it; "" without one. A malformed grantee sees nothing.
+// repositories granted to every one of its grantees; "" without one. A malformed grantee sees nothing.
 func grantScope(ctx context.Context, col string) string {
-	g, ok := GranteeOf(ctx)
-	if !ok {
-		return ""
-	}
-	if (g.Kind != GrantMember && g.Kind != GrantToken) || !subjectPattern.MatchString(g.Subject) {
-		return " AND FALSE"
-	}
 	ws, _ := WorkspaceOf(ctx)
-	return " AND " + col + " IN (SELECT repo FROM repo_grants WHERE workspace_id = " + strconv.FormatInt(ws, 10) +
-		" AND subject_kind = '" + g.Kind + "' AND subject = '" + g.Subject + "')"
+	var out strings.Builder
+	for _, g := range grantees(ctx) {
+		if (g.Kind != GrantMember && g.Kind != GrantToken) || !subjectPattern.MatchString(g.Subject) {
+			return " AND FALSE"
+		}
+		out.WriteString(" AND " + col + " IN (SELECT repo FROM repo_grants WHERE workspace_id = " + strconv.FormatInt(ws, 10) +
+			" AND subject_kind = '" + g.Kind + "' AND subject = '" + g.Subject + "')")
+	}
+	return out.String()
 }
 
 // repoScope is a condition on the repos table, as alias ("r." or ""), keeping a scoped context

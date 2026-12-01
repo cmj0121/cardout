@@ -115,9 +115,10 @@ never the token.
 
 A request is authenticated when it carries one of these credentials:
 
-- `Authorization: Bearer <access token>`, an OAuth access token the owner granted (see
-  [Clients that sign in with OAuth](#clients-that-sign-in-with-oauth)). The API, `/mcp`, `/skill/` and `/metrics`
-  take it.
+- `Authorization: Bearer <agent token>`, a member's own agent token (see [API](api.md#agent-tokens)) or an OAuth
+  access token the owner granted, which is one too (see
+  [Clients that sign in with OAuth](#clients-that-sign-in-with-oauth)). The API, `/mcp` and `/skill/` take it,
+  within the token's workspace, repositories and access; `/metrics` answers `forbidden`.
 - `Authorization: Bearer <token>`, equal to `CARDOUT_TOKEN` when it is set. The API, `/mcp`, `/skill/` and
   `/metrics` take it, from scripts, agents and scrapers.
 - The board's session cookie, `cardout_session`, of a sign-in that service mode admitted under the owner's email.
@@ -125,7 +126,7 @@ A request is authenticated when it carries one of these credentials:
   checked on every request, not only at sign-in, so any other session, such as one left from use in standalone mode
   or from before the upgrade that brought owner emails, counts as signed out until the owner signs in again.
 
-An `Authorization` header that is neither the token nor a live access token answers `401` on every path but the
+An `Authorization` header that is neither the token nor a live agent token answers `401` on every path but the
 open pages outside `/api`, which pass before any credential is looked at. A cookie
 works with or without `Origin`; an `Origin`, when present, must be the public origin or a loopback one at the
 server's port, as must `Host`, or the request is refused with `403 forbidden`.
@@ -195,10 +196,10 @@ consent page asks to **Allow** or **Deny**. Allow sends a one-time code back to 
 
 - Only public clients with `http` loopback redirects (`localhost`, `127.0.0.1` or `[::1]`, any port) register, so a
   code can reach only a program on the owner's machine; PKCE `S256` is required. Codes last 5 minutes and work once.
-- The access token is a session of the owner: it lasts 30 days, the database keeps only its SHA-256, and it acts as
-  the login that granted it. There are no refresh tokens: when it expires the client asks to sign in again.
-- Signing out of the board with **Sign out and forget my GitHub token** deletes the account and with it every
-  access token it granted.
+- The access token is an agent token of the owner, never a session: it reaches the `default` workspace's every
+  repository with write access, lasts 30 days, the database keeps only its SHA-256, and it lists among the owner's
+  tokens on the board, where it is revoked. There are no refresh tokens: when it expires the client asks to sign in
+  again. Access tokens issued before version 20 were sessions; they end with the upgrade.
 - The browser part runs on the public origin, where the session cookie lives; the protected-resource metadata
   names the `/mcp` of the host the client used.
 
@@ -256,8 +257,9 @@ its [workspaces](#workspaces):
 
 In service mode sign-in is access control: the board, its reads and its writes need the owner's session or a
 member's, each workspace answers only its members, and the rules of
-[Sign-in is identity, not access control](#sign-in-is-identity-not-access-control) do not apply. MCP, OAuth access
-tokens, the skill and the metrics stay the owner's: a member's session gets `forbidden` there.
+[Sign-in is identity, not access control](#sign-in-is-identity-not-access-control) do not apply. MCP and the skill
+take the owner's credentials and members' agent tokens; the metrics stay the owner's: a member's session gets
+`forbidden` there.
 
 ### Behind a TLS proxy
 
@@ -672,6 +674,17 @@ on every request, so one taken back is gone from the next. Event streams are kep
 per workspace and member, so one workspace's streams neither reach nor crowd out another's.
 
 Version 19 adds the grants; `down-to 18` drops them.
+
+### Agent tokens
+
+Each member creates their own agent tokens on the board's **Agents** tab (see [API](api.md#agent-tokens)): a name,
+read or write, every repository they reach or some of them, and a lifetime of 1 to 365 days (90 by default). The
+token shows once; the server keeps only its SHA-256, compares it in constant time, and records when it was last used.
+It reaches at most what its member reaches at each request, so a grant taken back, a demotion or a removal (which
+revokes the member's tokens) applies at once, and its writes name the member beside the agent. An agent token is a
+kind of its own: it is no board session, nor is a session's value a bearer credential.
+
+Version 20 adds the agent tokens; `down-to 19` drops them, and ends the OAuth access tokens issued since.
 
 ## Probes
 

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -263,9 +264,22 @@ func (v *visible) sees(ch Change) bool {
 }
 
 // recheck reads the caller's role in the stream's workspace again, with the repos it now sees:
-// false when they are no longer a member, or no longer see the stream's repo. changed reports
-// whether the set of repos changed. A failed read keeps the stream as it was.
+// false when they are no longer a member, their agent token is revoked or expired, or they no
+// longer see the stream's repo. changed reports whether the set of repos changed. A failed read
+// keeps the stream as it was.
 func (a *api) recheck(c *gin.Context, base context.Context, hash string, v *visible) (ok, changed bool) {
+	if who := a.caller(c); who.Token != nil {
+		_, value, _ := strings.Cut(c.Request.Header.Get("Authorization"), " ")
+		t, err := a.st.AgentTokenAuth(base, value)
+		if store.CodeOf(err) == store.NotFound {
+			return false, false
+		}
+		if err != nil {
+			return true, false
+		}
+		who.Token = &t
+		c.Set(callerKey, who)
+	}
 	role, err := a.role(base, c, routeSlug(c))
 	if store.CodeOf(err) == store.NotFound {
 		return false, false
@@ -859,10 +873,6 @@ func (n *notifying) SignIn(ctx context.Context, a store.GitHubAccount, ttl time.
 	return n.st.SignIn(ctx, a, ttl)
 }
 
-func (n *notifying) IssueSession(ctx context.Context, login, ownerEmail string, ttl time.Duration) (string, error) {
-	return n.st.IssueSession(ctx, login, ownerEmail, ttl)
-}
-
 func (n *notifying) Session(ctx context.Context, cookie string) (store.Session, error) {
 	return n.st.Session(ctx, cookie)
 }
@@ -921,4 +931,25 @@ func (n *notifying) RepoAccess(ctx context.Context, workspace int64, kind, subje
 
 func (n *notifying) RepoWorkspace(ctx context.Context, hash string) (int64, error) {
 	return n.st.RepoWorkspace(ctx, hash)
+}
+
+func (n *notifying) CreateAgentToken(ctx context.Context, workspace int64, in store.NewAgentToken) (store.AgentToken, string, error) {
+	return n.st.CreateAgentToken(ctx, workspace, in)
+}
+
+func (n *notifying) ListAgentTokens(ctx context.Context, workspace, user int64) ([]store.AgentToken, error) {
+	return n.st.ListAgentTokens(ctx, workspace, user)
+}
+
+// RevokeAgentToken publishes an access change: the token's open streams end.
+func (n *notifying) RevokeAgentToken(ctx context.Context, workspace, user, id int64) error {
+	err := n.st.RevokeAgentToken(ctx, workspace, user, id)
+	if err == nil {
+		n.access(workspace)
+	}
+	return err
+}
+
+func (n *notifying) AgentTokenAuth(ctx context.Context, value string) (store.TokenAuth, error) {
+	return n.st.AgentTokenAuth(ctx, value)
 }
