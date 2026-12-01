@@ -43,8 +43,14 @@ repository first.
 - The bell opts in to a browser notification while the tab is hidden: the browser asks for permission only when
   you click it, and an opted-in tab keeps its live connection while hidden. The bell is greyed out when the browser
   blocks notifications and absent when it has none.
-- A tile shows the card's type, key and subject, a pick mark (a card drawn from the deck) while an agent has
+- A tile shows the card's type, short key and subject, a pick mark (a card drawn from the deck) while an agent has
   picked it — hover for "picked at … by …" — and a `⋯` action menu.
+- The board, the card modal, its activity and its dialogs show a card by its short key `CO-<ID>` (`CO-86` for
+  `CO-3F9A1B2C-86`); the full key stays in the URL, and the modal shows it beside a button that copies it.
+  `#/card/CO-<ID>` opens the card in the repository of its `?repo=`, else of the board you came from, else the only
+  repository with that ID, and moves to the full key's URL; full-key URLs work as before.
+- The board's search box finds a card by `CO-86`, `86`, `#86` or its full key, or by words of its subject, and
+  hides the other tiles as you type; `#/board?q=CO-86` opens the board with it filled in.
 - Opening a card shows it in a modal over the board, most important first: type, key and status, the subject, its
   parent and holder, the summary, then the acceptance criteria, nested cards and activity. An epic's or story's
   status is marked as taken from its nested cards.
@@ -54,7 +60,8 @@ repository first.
   Cancel closes it without sending, and after sending, focus returns to the button that opened it.
 - Comments and the summary render as Markdown: headings, lists, task lists, emphasis, inline code, code blocks,
   quotes, links and tables. Raw HTML shows as plain text, links open in a new tab and only `http`, `https` and
-  `mailto` links are clickable, and images show as links instead of loading. The parser is
+  `mailto` links are clickable, and images show as links instead of loading. A full card key, or a short key
+  `CO-<ID>` of the same repository, links to that card, except inside code and links. The parser is
   [marked](https://github.com/markedjs/marked) (MIT), vendored in `web/static/vendor/marked/`.
 - **Queue** and **Unqueue**, in a tile's `⋯` menu and in the card detail, move a task or bug between `initial` and
   `queued`, or every such card under an epic or story; the detail's tip says how many cards each would move.
