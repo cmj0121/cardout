@@ -987,3 +987,12 @@ func (n *notifying) LinkInstallation(ctx context.Context, workspace int64, in st
 func (n *notifying) WorkspaceInstallation(ctx context.Context, workspace int64) (store.Installation, error) {
 	return n.st.WorkspaceInstallation(ctx, workspace)
 }
+
+func (n *notifying) InstallationWorkspace(ctx context.Context, id int64) (int64, error) {
+	return n.st.InstallationWorkspace(ctx, id)
+}
+
+// WebhookDelivery changes no repo or card, so it publishes nothing.
+func (n *notifying) WebhookDelivery(ctx context.Context, id string) (bool, error) {
+	return n.st.WebhookDelivery(ctx, id)
+}

@@ -480,7 +480,7 @@ func TestMigrateDownTo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, err := st.SchemaVersion(context.Background()); err != nil || v != 25 {
+	if v, err := st.SchemaVersion(context.Background()); err != nil || v != 26 {
 		t.Fatalf("SchemaVersion = %d, %v", v, err)
 	}
 	st.Close()
@@ -606,6 +606,20 @@ func TestRateLimits(t *testing.T) {
 		t.Setenv(rateTokenEnv, v)
 		if _, err := rateLimits(); err == nil || !strings.Contains(err.Error(), rateTokenEnv) {
 			t.Errorf("%q = %v, want an error naming %s", v, err, rateTokenEnv)
+		}
+	}
+}
+
+func TestWorkerShare(t *testing.T) {
+	for _, tc := range []struct {
+		env  string
+		want int
+		bad  bool
+	}{{"", 2, false}, {" 4 ", 4, false}, {"1", 1, false}, {"0", 0, true}, {"-1", 0, true}, {"some", 0, true}} {
+		t.Setenv(workerShareEnv, tc.env)
+		got, err := workerShare()
+		if (err != nil) != tc.bad || got != tc.want {
+			t.Errorf("%q = %d, %v; want %d, bad %v", tc.env, got, err, tc.want, tc.bad)
 		}
 	}
 }

@@ -26,7 +26,7 @@ func scrape(t *testing.T, h http.Handler) string {
 
 func gated(t *testing.T, h http.Handler, method, remote string) *httptest.ResponseRecorder {
 	t.Helper()
-	g, err := remoteGate(h, "", zerolog.Nop())
+	g, err := remoteGate(h, "", false, zerolog.Nop())
 	if err != nil {
 		t.Fatal(err)
 	}

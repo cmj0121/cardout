@@ -535,6 +535,12 @@ type Store interface {
 	LinkInstallation(ctx context.Context, workspace int64, in Installation) (Installation, error)
 	// WorkspaceInstallation is the installation linked to workspace; NotFound when none.
 	WorkspaceInstallation(ctx context.Context, workspace int64) (Installation, error)
+	// InstallationWorkspace is the id of the workspace installation id is linked to, whatever
+	// ctx is scoped to; NotFound when none.
+	InstallationWorkspace(ctx context.Context, id int64) (int64, error)
+	// WebhookDelivery records webhook delivery id and reports whether it is new: false when the
+	// same id arrived within WebhookReplayWindow. Invalid for an empty or overlong id.
+	WebhookDelivery(ctx context.Context, id string) (fresh bool, err error)
 	Ready(ctx context.Context) error
 	Close() error
 }

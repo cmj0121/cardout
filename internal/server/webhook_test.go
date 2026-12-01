@@ -1,0 +1,554 @@
+package server
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/rs/zerolog"
+	"golang.org/x/time/rate"
+
+	"github.com/cmj0121/cardout/internal/gitsrc"
+	"github.com/cmj0121/cardout/internal/secret"
+	"github.com/cmj0121/cardout/internal/store"
+)
+
+const (
+	hookSecret = "whsec_test"
+	hookURL    = "https://github.com/octo/private" // private: only the installation token reads it
+)
+
+// hookEnv is the webhook handler over a SQLite store holding the default workspace and acme,
+// to which installation 7 is linked; both register hookURL.
+type hookEnv struct {
+	st   store.Store
+	rd   *installReader
+	mc   *MergeChecker
+	hook *webhooks
+	h    http.Handler
+	acme int64
+	repo map[int64]string // workspace -> its repo of hookURL
+}
+
+func newHookEnv(t *testing.T) *hookEnv {
+	t.Helper()
+	ctx := context.Background()
+	box, err := secret.New(strings.Repeat("k", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "cardout.db")
+	raw := openStoreAt(t, path, store.WithSecret(box))
+	execAt(t, path, "INSERT INTO workspaces (slug, name, created_at) VALUES ('acme', 'Acme', 't')")
+	acme, err := raw.WorkspaceID(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.LinkInstallation(ctx, acme, store.Installation{ID: 7, Account: "octo"}); err != nil {
+		t.Fatal(err)
+	}
+	b := NewBroker(zerolog.Nop())
+	e := &hookEnv{st: Notifying(raw, b), acme: acme, repo: map[int64]string{},
+		rd: &installReader{fakeReader: newFakeReader(), private: map[string]bool{hookURL: true}}}
+	e.mc = NewMergeChecker(e.st, e.rd, b, zerolog.Nop())
+	e.mc.creds.app = newAppTokens(&fakeApp{})
+	gin.SetMode(gin.ReleaseMode)
+	r := gin.New()
+	e.hook = registerWebhook(r, e.st, e.mc, &fakeApp{}, hookSecret, zerolog.Nop())
+	e.h = r
+	for _, ws := range []int64{store.DefaultWorkspace, acme} {
+		repo, err := e.st.CreateRepo(ctx, store.NewRepo{URL: hookURL, Workspace: ws})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.repo[ws] = repo.Hash
+	}
+	e.rd.push(hookURL, gitsrc.Commit{SHA: sha(1), At: time.Now().Add(-time.Hour)})
+	return e
+}
+
+// passed files a task in repo, moves it to verifying on base sha(1) and passes it.
+func passedIn(t *testing.T, st store.Store, repo string) string {
+	t.Helper()
+	ctx := context.Background()
+	c, err := st.CreateCard(ctx, store.NewCard{Repo: repo, Type: "task", Subject: "task", AC: []string{"done"}}, worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.QueueCard(ctx, c.Key, "", worker); err != nil {
+		t.Fatal(err)
+	}
+	c, err = st.PickCard(ctx, c.Key, worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := worker
+	by.Token = c.PickToken
+	for _, to := range []string{"planning", "processing", "verifying"} {
+		if _, err := st.SetStatus(ctx, c.Key, to, "to "+to, by); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := sha(1)
+	if err := st.SetVerifyBase(ctx, c.Key, &base); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.PassCard(ctx, c.Key, "green", by); err != nil {
+		t.Fatal(err)
+	}
+	return c.Key
+}
+
+func signBody(secret, body string) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(body))
+	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+func pushBody(ref string, installation int64) string {
+	return `{"ref":"` + ref + `","repository":{"full_name":"Octo/Private","default_branch":"main"},"installation":{"id":` +
+		jsonInt(installation) + `}}`
+}
+
+func jsonInt(n int64) string { b, _ := json.Marshal(n); return string(b) }
+
+// send posts body as webhook event with delivery id, signed with sig ("" sends no signature).
+func (e *hookEnv) send(t *testing.T, event, delivery, body, sig string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, webhookPath, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-GitHub-Event", event)
+	if delivery != "" {
+		req.Header.Set("X-GitHub-Delivery", delivery)
+	}
+	if sig != "" {
+		req.Header.Set("X-Hub-Signature-256", sig)
+	}
+	rec := httptest.NewRecorder()
+	e.h.ServeHTTP(rec, req)
+	return rec
+}
+
+func (e *hookEnv) push(t *testing.T, delivery string) *httptest.ResponseRecorder {
+	t.Helper()
+	body := pushBody("refs/heads/main", 7)
+	return e.send(t, "push", delivery, body, signBody(hookSecret, body))
+}
+
+// reads is how many reads reached the reader; the pool has finished every check first.
+func (e *hookEnv) reads() int {
+	e.mc.pool.wait()
+	e.rd.mu.Lock()
+	defer e.rd.mu.Unlock()
+	return len(e.rd.tokens)
+}
+
+func (e *hookEnv) status(t *testing.T, key string) string {
+	t.Helper()
+	c, err := e.st.GetCard(context.Background(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c.Status
+}
+
+// TestWebhookPushMergesWithinItsWorkspace: a signed push to the default branch merges, at once,
+// the card of the installation's workspace whose trailer landed, reading with the installation
+// token; the copy of the URL in the default workspace is not checked.
+func TestWebhookPushMergesWithinItsWorkspace(t *testing.T) {
+	e := newHookEnv(t)
+	acmeKey := passedIn(t, e.st, e.repo[e.acme])
+	defKey := passedIn(t, e.st, e.repo[store.DefaultWorkspace])
+	e.rd.push(hookURL, gitsrc.Commit{SHA: sha(2), Trailers: []string{acmeKey, defKey}, At: time.Now()})
+
+	start := time.Now()
+	rec := e.push(t, "d-1")
+	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"checks":1`) {
+		t.Fatalf("push = %d %s", rec.Code, rec.Body)
+	}
+	e.mc.pool.wait()
+	if got := e.status(t, acmeKey); got != "merged" || time.Since(start) > time.Minute {
+		t.Fatalf("acme card = %s after %v; want merged within a minute", got, time.Since(start))
+	}
+	if got := e.status(t, defKey); got != "verifying" {
+		t.Fatalf("default workspace card = %s; another installation's push must not check it", got)
+	}
+	e.rd.mu.Lock()
+	defer e.rd.mu.Unlock()
+	for _, tok := range e.rd.tokens {
+		if tok != instToken {
+			t.Fatalf("read with %q, want the installation token", tok)
+		}
+	}
+}
+
+// TestWebhookTriggersNothingUnsigned: a missing, wrong or SHA-1-only signature answers 401,
+// starts no read and does not record the delivery; nor does a body over 1 MiB, a replay or a
+// request past the rate limit start anything.
+func TestWebhookTriggersNothingUnsigned(t *testing.T) {
+	e := newHookEnv(t)
+	passedIn(t, e.st, e.repo[e.acme])
+	body := pushBody("refs/heads/main", 7)
+	for name, sig := range map[string]string{
+		"missing":       "",
+		"wrong secret":  signBody("other", body),
+		"other body":    signBody(hookSecret, body+" "),
+		"not hex":       "sha256=zz",
+		"sha1 prefix":   "sha1=" + strings.TrimPrefix(signBody(hookSecret, body), "sha256="),
+		"empty sha256=": "sha256=",
+	} {
+		if rec := e.send(t, "push", "d-1", body, sig); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	// the legacy SHA-1 header alone is not accepted
+	req := httptest.NewRequest(http.MethodPost, webhookPath, strings.NewReader(body))
+	req.Header.Set("X-GitHub-Event", "push")
+	req.Header.Set("X-GitHub-Delivery", "d-1")
+	req.Header.Set("X-Hub-Signature", "sha1=0000")
+	rec := httptest.NewRecorder()
+	e.h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("X-Hub-Signature only = %d", rec.Code)
+	}
+
+	big := `{"pad":"` + strings.Repeat("x", maxWebhookBody) + `"}`
+	if rec := e.send(t, "push", "d-1", big, signBody(hookSecret, big)); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("body over 1 MiB = %d", rec.Code)
+	}
+	if n := e.reads(); n != 0 {
+		t.Fatalf("reads after refused webhooks = %d, want 0", n)
+	}
+
+	// none of them recorded d-1: signed, it is taken; replayed, it is not
+	if rec := e.push(t, "d-1"); rec.Code != http.StatusAccepted {
+		t.Fatalf("signed push = %d %s", rec.Code, rec.Body)
+	}
+	n := e.reads()
+	if n == 0 {
+		t.Fatal("the signed push read nothing")
+	}
+	if rec := e.push(t, "d-1"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "duplicate") {
+		t.Fatalf("replay = %d %s", rec.Code, rec.Body)
+	}
+	if got := e.reads(); got != n {
+		t.Fatalf("reads after the replay = %d, want %d", got, n)
+	}
+	if rec := e.push(t, ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("no delivery id = %d", rec.Code)
+	}
+
+	e.hook.limit = rate.NewLimiter(0, 0)
+	if rec := e.push(t, "d-2"); rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("past the rate limit = %d", rec.Code)
+	}
+	if got := e.reads(); got != n {
+		t.Fatalf("reads past the rate limit = %d, want %d", got, n)
+	}
+}
+
+// TestWebhookIgnores: a ping, another event, a push to another branch, by an unlinked
+// installation or without one starts nothing.
+func TestWebhookIgnores(t *testing.T) {
+	e := newHookEnv(t)
+	passedIn(t, e.st, e.repo[e.acme])
+	if rec := e.send(t, "ping", "p-1", `{}`, signBody(hookSecret, `{}`)); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "pong") {
+		t.Fatalf("ping = %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.send(t, "issues", "i-1", `{}`, signBody(hookSecret, `{}`)); rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), "ignored") {
+		t.Fatalf("issues = %d %s", rec.Code, rec.Body)
+	}
+	for i, body := range []string{
+		pushBody("refs/heads/feature", 7),
+		pushBody("refs/tags/v1", 7),
+		pushBody("refs/heads/main", 8),
+		`{"ref":"refs/heads/main","repository":{"full_name":"octo/private"}}`,
+		strings.Replace(pushBody("refs/heads/main", 7), "Octo/Private", "octo/other", 1),
+	} {
+		rec := e.send(t, "push", "x-"+jsonInt(int64(i)), body, signBody(hookSecret, body))
+		if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"checks":0`) {
+			t.Fatalf("push %d = %d %s", i, rec.Code, rec.Body)
+		}
+	}
+	if rec := e.send(t, "push", "bad-json", `{`, signBody(hookSecret, `{`)); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad JSON = %d", rec.Code)
+	}
+	if n := e.reads(); n != 0 {
+		t.Fatalf("reads = %d, want 0", n)
+	}
+}
+
+// TestMergeCheckCountsOnlyItsHash: with the same URL in two workspaces, a commit marks only the
+// card whose key, with its repository's hash, is in the trailer.
+func TestMergeCheckCountsOnlyItsHash(t *testing.T) {
+	e := newHookEnv(t)
+	token := ownToken
+	ctx := context.Background()
+	// the default workspace's copy reads with a token of its own, so polling checks both
+	if _, err := e.st.UpdateRepo(ctx, e.repo[store.DefaultWorkspace], store.RepoPatch{SetToken: true, Token: &token}); err != nil {
+		t.Fatal(err)
+	}
+	e.rd.private = map[string]bool{}
+	acmeKey := passedIn(t, e.st, e.repo[e.acme])
+	defKey := passedIn(t, e.st, e.repo[store.DefaultWorkspace])
+	e.rd.push(hookURL, gitsrc.Commit{SHA: sha(2), Trailers: []string{acmeKey}, At: time.Now()})
+	e.mc.checkAll(ctx)
+	if got := e.status(t, acmeKey); got != "merged" {
+		t.Fatalf("acme card = %s, want merged", got)
+	}
+	if got := e.status(t, defKey); got != "verifying" {
+		t.Fatalf("default card = %s; a trailer of another hash must not merge it", got)
+	}
+}
+
+// blockingReader blocks every Probe of the URLs in slow until release is closed, counting how
+// many run at once.
+type blockingReader struct {
+	*fakeReader
+	slow    map[string]bool
+	release chan struct{}
+	running atomic.Int32
+	peak    atomic.Int32
+}
+
+func (b *blockingReader) Probe(ctx context.Context, src gitsrc.Source) (string, error) {
+	if b.slow[src.URL] {
+		n := b.running.Add(1)
+		defer b.running.Add(-1)
+		for {
+			p := b.peak.Load()
+			if n <= p || b.peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+		select {
+		case <-b.release:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	return b.fakeReader.Probe(ctx, src)
+}
+
+// TestWorkerShareKeepsWorkspacesApart: while every check of a workspace with many slow
+// repositories hangs, at most its share run at once, and another workspace's check still runs
+// and merges its card.
+func TestWorkerShareKeepsWorkspacesApart(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "cardout.db")
+	raw := openStoreAt(t, path)
+	execAt(t, path, "INSERT INTO workspaces (slug, name, created_at) VALUES ('busy', 'Busy', 't')")
+	busy, err := raw.WorkspaceID(ctx, "busy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.AssignPlan(ctx, "busy", "unlimited"); err != nil {
+		t.Fatal(err)
+	}
+	b := NewBroker(zerolog.Nop())
+	st := Notifying(raw, b)
+	rd := &blockingReader{fakeReader: newFakeReader(), slow: map[string]bool{}, release: make(chan struct{})}
+	mc := NewMergeChecker(st, rd, b, zerolog.Nop())
+	const share = 3
+	mc.pool = newFairPool(share)
+	for i := range 10 {
+		u := "https://github.com/busy/r" + jsonInt(int64(i))
+		repo, err := st.CreateRepo(ctx, store.NewRepo{URL: u, Workspace: busy})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.CreateCard(ctx, store.NewCard{Repo: repo.Hash, Type: "task", Subject: "open"}, worker); err != nil {
+			t.Fatal(err)
+		}
+		rd.slow[u] = true
+	}
+	const calm = "https://github.com/calm/repo"
+	repo, err := st.CreateRepo(ctx, store.NewRepo{URL: calm})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rd.push(calm, gitsrc.Commit{SHA: sha(1), At: time.Now().Add(-time.Hour)})
+	key := passedIn(t, st, repo.Hash)
+	rd.push(calm, gitsrc.Commit{SHA: sha(2), Trailers: []string{key}, At: time.Now()})
+
+	loop, stop := context.WithCancel(ctx)
+	defer stop()
+	mc.dispatchDue(loop)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		c, err := st.GetCard(ctx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.Status == "merged" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("calm card = %s while busy's checks hang; want merged", c.Status)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := rd.running.Load(); got != share {
+		t.Fatalf("busy checks running = %d, want its share %d", got, share)
+	}
+	// a second tick while they hang queues none of them again
+	mc.dispatchDue(loop)
+	close(rd.release)
+	mc.pool.wait()
+	if got := rd.peak.Load(); got != share {
+		t.Fatalf("busy checks at once = %d, want at most %d", got, share)
+	}
+}
+
+func TestFairPool(t *testing.T) {
+	p := newFairPool(0)
+	if p.share != DefaultWorkerShare {
+		t.Fatalf("share = %d, want the default %d", p.share, DefaultWorkerShare)
+	}
+	ctx := context.Background()
+	gate, started := make(chan struct{}), make(chan struct{}, 2)
+	var mu sync.Mutex
+	runs := 0
+	job := func() {
+		started <- struct{}{}
+		<-gate
+		mu.Lock()
+		runs++
+		mu.Unlock()
+	}
+	if !p.run(ctx, 1, "k", false, job) {
+		t.Fatal("first run not started")
+	}
+	<-started // a rerun asked for before the job starts is the job itself
+	if p.run(ctx, 1, "k", false, job) {
+		t.Fatal("a busy key started again")
+	}
+	if p.run(ctx, 1, "k", true, job) {
+		t.Fatal("a busy key with rerun started a second job")
+	}
+	close(gate)
+	p.wait()
+	if runs != 2 {
+		t.Fatalf("runs = %d, want 2 (the job, then once more for the rerun)", runs)
+	}
+
+	// a job still waiting for a slot when ctx ends does not run
+	cctx, cancel := context.WithCancel(ctx)
+	hold := make(chan struct{})
+	p = newFairPool(1)
+	p.run(cctx, 1, "a", false, func() { started <- struct{}{}; <-hold })
+	<-started
+	var ran atomic.Bool
+	p.run(cctx, 1, "b", false, func() { ran.Store(true) })
+	cancel()
+	close(hold)
+	p.wait()
+	if ran.Load() {
+		t.Fatal("a job ran after its context ended")
+	}
+}
+
+// TestRateLimitPausesOnlyItsInstallation: a rate limit on an installation's token pauses the
+// reads of its repositories until it ends, without calling GitHub, while a repository reading
+// with another token goes on.
+func TestRateLimitPausesOnlyItsInstallation(t *testing.T) {
+	e := newHookEnv(t)
+	ctx := context.Background()
+	token := ownToken
+	def := e.repo[store.DefaultWorkspace]
+	if _, err := e.st.UpdateRepo(ctx, def, store.RepoPatch{SetToken: true, Token: &token}); err != nil {
+		t.Fatal(err)
+	}
+	e.rd.private = map[string]bool{}
+	acme := e.repo[e.acme]
+	actx := store.InWorkspace(ctx, e.acme)
+	until := time.Now().Add(time.Hour)
+	e.rd.setErr(hookURL, &gitsrc.ReadError{Reason: gitsrc.ReasonRateLimited, Until: until})
+	if err := e.mc.CheckRepo(actx, acme); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.mc.creds.app.pausedUntil(7); !got.Equal(until) {
+		t.Fatalf("installation 7 paused until %v, want %v", got, until)
+	}
+	e.rd.setErr(hookURL, nil)
+	before := len(e.rd.probed())
+	if err := e.mc.CheckRepo(actx, acme); err != nil {
+		t.Fatal(err)
+	}
+	r, err := findRepo(actx, e.st, acme)
+	if err != nil || r.ReadStatus != store.ReadUnreadable || !strings.Contains(deref(r.LastReadError), gitsrc.ReasonRateLimited) {
+		t.Fatalf("paused repo = %s %q, %v", r.ReadStatus, deref(r.LastReadError), err)
+	}
+	if got := len(e.rd.probed()); got != before {
+		t.Fatalf("probes while paused = %d, want %d", got, before)
+	}
+	// the repository of another credential reads on
+	if err := e.mc.CheckRepo(ctx, def); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(e.rd.probed()); got != before+1 {
+		t.Fatalf("probes of the other repo = %d, want %d", got, before+1)
+	}
+	// a pause ends on its own
+	e.mc.creds.app.now = func() time.Time { return until.Add(time.Second) }
+	if got := e.mc.creds.app.pausedUntil(7); !got.IsZero() {
+		t.Fatalf("pause after its end = %v", got)
+	}
+	e.mc.creds.app.pause(9, time.Time{})
+	if got := e.mc.creds.app.pausedUntil(9); !got.Equal(until.Add(time.Second + appPauseDefault)) {
+		t.Fatalf("pause without an end = %v", got)
+	}
+}
+
+// TestWebhookThroughTheGates: GitHub reaches the webhook without a credential in service mode
+// and, with the App set, from a remote peer in public mode; without the App it stays closed.
+func TestWebhookThroughTheGates(t *testing.T) {
+	post := func(h http.Handler, host, remote string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, webhookPath, strings.NewReader(`{}`))
+		req.Host, req.RemoteAddr = host, remote
+		req.Header.Set("X-GitHub-Event", "ping")
+		req.Header.Set("X-GitHub-Delivery", "g-1")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	signatureRefused := func(rec *httptest.ResponseRecorder) bool {
+		return rec.Code == http.StatusUnauthorized && strings.Contains(rec.Body.String(), "signature")
+	}
+
+	// GitHub's deliveries come without a credential: the per-address cap does not count them
+	svc := newTestServer(zerolog.Nop(), openStore(t), WithGitHubApp(&fakeApp{}, hookSecret), WithPublicURL(svcPublic),
+		WithService(ServiceConfig{Token: svcToken, Owner: svcOwner}), WithRateLimits(RateLimits{IP: 1}))
+	for i := range 3 {
+		if rec := post(serviceGate(svc), svcHost, "203.0.113.9:4000"); !signatureRefused(rec) {
+			t.Fatalf("service mode, delivery %d = %d %s; want the webhook's own signature check", i, rec.Code, rec.Body)
+		}
+	}
+
+	const public = "https://cards.example.com"
+	for _, app := range []bool{true, false} {
+		opts := []Option{WithPublicURL(public)}
+		if app {
+			opts = append(opts, WithGitHubApp(&fakeApp{}, hookSecret))
+		}
+		h, err := remoteGate(newTestServer(zerolog.Nop(), openStore(t), opts...), public, app, zerolog.Nop())
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := post(h, "cards.example.com", "203.0.113.9:4000")
+		if app && !signatureRefused(rec) || !app && rec.Code != http.StatusNotFound {
+			t.Fatalf("public mode, app %v = %d %s", app, rec.Code, rec.Body)
+		}
+	}
+}

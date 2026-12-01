@@ -248,6 +248,10 @@ func (f fakeStore) LinkInstallation(_ context.Context, _ int64, in store.Install
 func (f fakeStore) WorkspaceInstallation(context.Context, int64) (store.Installation, error) {
 	return store.Installation{}, f.err
 }
+func (f fakeStore) InstallationWorkspace(context.Context, int64) (int64, error) {
+	return store.DefaultWorkspace, f.err
+}
+func (f fakeStore) WebhookDelivery(context.Context, string) (bool, error)    { return true, f.err }
 func (f fakeStore) ListGrants(context.Context, int64) ([]store.Grant, error) { return nil, f.err }
 func (f fakeStore) SetGrant(context.Context, int64, store.Grant) (store.Grant, error) {
 	return store.Grant{}, f.err
@@ -428,6 +432,8 @@ var readOnly = map[string]bool{
 	"AssignPlan":            true, // as SetPlan: the board reads the plan when it draws
 	"LinkInstallation":      true, // the repos it covers are read again, which publishes their changes
 	"WorkspaceInstallation": true,
+	"InstallationWorkspace": true,
+	"WebhookDelivery":       true, // a delivery id changes no repo or card
 }
 
 // callStore calls method name of st with a background context, repoA for

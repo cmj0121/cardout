@@ -525,6 +525,38 @@ a sign-in it borrows; a sign-in is only borrowed while its account is a member o
 a default workspace that has no members), and on a server with several workspaces a workspace that linked an
 installation borrows none.
 
+#### Webhooks
+
+Set the App's **Webhook URL** to `<board origin>/webhooks/github`, its secret to `CARDOUT_GITHUB_WEBHOOK_SECRET`, and
+subscribe it to **Push** events. A push to a repository's default branch (or its `git.default_branch`) then starts that
+repository's merge check at once, so a card whose trailer landed turns `merged` within a minute instead of at the
+next polling check. The polling check stays as the fallback, every `merge.interval_minutes`.
+
+- The server takes a webhook only when `X-Hub-Signature-256` is the HMAC-SHA256 of the raw body under the secret,
+  compared in constant time; a missing or wrong signature, or only the SHA-1 `X-Hub-Signature`, answers `401` and
+  starts nothing. A body over 1 MiB answers `413`, and past 10 webhooks a second (bursts of 100) it answers `429`
+  with `Retry-After`; the polling check makes up for any delivery dropped that way. The path counts against no
+  per-address limit.
+- Each `X-GitHub-Delivery` id is taken once in 24 hours: a replay answers `200` `duplicate` and starts nothing.
+- A webhook is only a signal. It starts checks only for the repositories of the workspace its `installation.id` is
+  linked to whose URL names the pushed repository; a copy of that URL in another workspace waits for its own
+  installation's webhook or for polling. The check reads the commits from GitHub itself with the installation token
+  and counts only trailers that carry its own repository's hash, so nothing in the payload is trusted.
+- `ping` answers `200`; other events answer `202` and do nothing.
+
+In service mode the path is open without the bearer token; in public mode it is open to remote peers while the App
+is set. Locally, forward webhooks to the loopback listener with a tunnel.
+
+#### Fair background work
+
+The merge check and the issue sync run each workspace's repositories side by side, at most
+`CARDOUT_WORKER_SHARE` (default `2`, at least `1`) merge checks and as many issue syncs per workspace at a time, so
+a workspace with many or slow repositories holds only its own share and another's checks still run on time. A
+check already running is not started twice; a webhook for it runs it once more afterwards. When GitHub answers an
+installation token with its rate limit, that installation's repositories pause until the limit's
+`Retry-After` or `X-RateLimit-Reset` passes, without calling GitHub, while every other installation and token goes
+on.
+
 ## Storage
 
 The server keeps cards in a database, and you choose which one:

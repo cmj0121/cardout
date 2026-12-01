@@ -230,7 +230,7 @@ func TestRemoteGate(t *testing.T) {
 	e := newSEO(t)
 	e.visibility(t, repoB, "public")
 	var buf bytes.Buffer
-	h, err := remoteGate(e.h, "https://cards.example.com", zerolog.New(&buf))
+	h, err := remoteGate(e.h, "https://cards.example.com", false, zerolog.New(&buf))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +344,7 @@ func TestRemoteGateForwarded(t *testing.T) {
 	}
 	seo := []string{"/robots.txt", "/sitemap.xml", "/sitemap.txt", "/w/default/r/" + repoB}
 	for _, publicURL := range []string{"https://cards.example.com", ""} {
-		h, err := remoteGate(e.h, publicURL, zerolog.Nop())
+		h, err := remoteGate(e.h, publicURL, false, zerolog.Nop())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -390,7 +390,7 @@ func TestRemoteGateWriteDeadline(t *testing.T) {
 		time.Sleep(150 * time.Millisecond)
 		io.WriteString(w, "late")
 	})
-	h, err := remoteGate(slow, "https://cards.example.com", zerolog.Nop())
+	h, err := remoteGate(slow, "https://cards.example.com", false, zerolog.Nop())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -804,7 +804,7 @@ func TestReadyz(t *testing.T) {
 }
 
 func TestProbesThroughRemoteGate(t *testing.T) {
-	h, err := remoteGate(newTestServer(zerolog.Nop(), openStore(t)), "https://cards.example.com", zerolog.Nop())
+	h, err := remoteGate(newTestServer(zerolog.Nop(), openStore(t)), "https://cards.example.com", false, zerolog.Nop())
 	if err != nil {
 		t.Fatal(err)
 	}

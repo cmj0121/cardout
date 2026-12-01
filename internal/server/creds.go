@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"time"
@@ -36,8 +37,9 @@ type appTokens struct {
 	app GitHubApp
 	now func() time.Time
 
-	mu    sync.Mutex
-	cache map[int64]appToken
+	mu     sync.Mutex
+	cache  map[int64]appToken
+	paused map[int64]time.Time // installation id -> when GitHub's rate limit on it ends
 }
 
 type appToken struct {
@@ -47,7 +49,7 @@ type appToken struct {
 }
 
 func newAppTokens(app GitHubApp) *appTokens {
-	return &appTokens{app: app, now: time.Now, cache: map[int64]appToken{}}
+	return &appTokens{app: app, now: time.Now, cache: map[int64]appToken{}, paused: map[int64]time.Time{}}
 }
 
 // forRepo returns installation id's token when it covers fullName ("owner/name").
@@ -78,6 +80,34 @@ func (t *appTokens) forRepo(ctx context.Context, id int64, fullName string) (tok
 	return tok.token, true, nil
 }
 
+// appPauseDefault is how long an installation pauses after a rate limit that names no end.
+const appPauseDefault = time.Minute
+
+// pause stops every read and write through installation id until until (appPauseDefault from now
+// when zero): GitHub's rate limit on it holds back its own repositories only.
+func (t *appTokens) pause(id int64, until time.Time) {
+	if until.IsZero() {
+		until = t.now().Add(appPauseDefault)
+	}
+	t.mu.Lock()
+	if until.After(t.paused[id]) {
+		t.paused[id] = until
+	}
+	t.mu.Unlock()
+}
+
+// pausedUntil is when installation id's pause ends; zero when it is not paused.
+func (t *appTokens) pausedUntil(id int64) time.Time {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	until, ok := t.paused[id]
+	if ok && !t.now().Before(until) {
+		delete(t.paused, id)
+		return time.Time{}
+	}
+	return until
+}
+
 // forget drops installation id's token, so its next use reads the covered repositories again.
 func (t *appTokens) forget(id int64) {
 	t.mu.Lock()
@@ -97,37 +127,57 @@ type repoCreds struct {
 // token returns the token for repository hash at u; "" reads anonymously. A failure of the
 // App is a *gitsrc.ReadError; any other error is the stored token's.
 func (r *repoCreds) token(ctx context.Context, hash string, u store.RepoURL) (string, error) {
+	token, _, err := r.tokenOf(ctx, hash, u)
+	return token, err
+}
+
+// tokenOf is token with the installation the token is from; 0 for any other token. While that
+// installation is paused by a rate limit it answers rate_limited without calling GitHub.
+func (r *repoCreds) tokenOf(ctx context.Context, hash string, u store.RepoURL) (string, int64, error) {
 	linked := false
 	if r.app != nil && u.GitHub && u.Owner != "" {
 		ws, err := r.st.RepoWorkspace(ctx, hash)
 		if err != nil {
-			return "", err
+			return "", 0, err
 		}
 		inst, err := r.st.WorkspaceInstallation(ctx, ws)
 		switch {
 		case err == nil:
+			if until := r.app.pausedUntil(inst.ID); !until.IsZero() {
+				return "", inst.ID, &gitsrc.ReadError{Reason: gitsrc.ReasonRateLimited, Until: until}
+			}
 			tok, covered, err := r.app.forRepo(ctx, inst.ID, u.Owner+"/"+u.Name)
 			if err != nil {
-				return "", err
+				return "", 0, err
 			}
 			if covered {
-				return tok, nil
+				return tok, inst.ID, nil
 			}
 			linked = true
 		case store.CodeOf(err) != store.NotFound:
-			return "", err
+			return "", 0, err
 		}
 	}
 	token, err := r.st.RepoToken(ctx, hash)
 	if err != nil || token == "" || !linked || !r.st.MultiWorkspace() {
-		return token, err
+		return token, 0, err
 	}
 	repo, err := findRepo(ctx, r.st, hash)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	if repo.TokenSource == store.TokenFromLogin {
-		return "", nil
+		return "", 0, nil
 	}
-	return token, nil
+	return token, 0, nil
+}
+
+// rateLimited pauses installation inst when cause is GitHub's rate limit on its token.
+func (r *repoCreds) rateLimited(inst int64, cause error) {
+	if r.app == nil || inst == 0 {
+		return
+	}
+	if e, ok := errors.AsType[*gitsrc.ReadError](cause); ok && e.Reason == gitsrc.ReasonRateLimited {
+		r.app.pause(inst, e.Until)
+	}
 }

@@ -230,6 +230,9 @@ func (s *service) openPath(r *http.Request) bool {
 	if s.au != nil && oauthPath(p) {
 		return true
 	}
+	if openWebhook(r) {
+		return true // signed with the webhook secret, which the webhook handler checks
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
 	}
@@ -258,6 +261,11 @@ func isAPIPath(p string) bool { return p == "/api" || strings.HasPrefix(p, "/api
 // every gate lets through.
 func openRead(r *http.Request) bool {
 	return (r.Method == http.MethodGet || r.Method == http.MethodHead) && (isSEOPath(r.URL.Path) || isProbePath(r.URL.Path))
+}
+
+// openWebhook reports whether r is a GitHub App webhook, which GitHub sends without a credential.
+func openWebhook(r *http.Request) bool {
+	return r.Method == http.MethodPost && r.URL.Path == webhookPath
 }
 
 // gateDeadline gives a request a gate let through the gateWriteTimeout write deadline. A

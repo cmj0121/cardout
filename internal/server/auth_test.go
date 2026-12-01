@@ -564,7 +564,7 @@ func TestAuthDisabled(t *testing.T) {
 
 func TestAuthIsLocalOnly(t *testing.T) {
 	e := newAuthEnv(t, fakeGitHubAPI{user: octocat})
-	h, err := remoteGate(e.h, "", zerolog.Nop())
+	h, err := remoteGate(e.h, "", false, zerolog.Nop())
 	if err != nil {
 		t.Fatal(err)
 	}

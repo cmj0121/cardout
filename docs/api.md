@@ -331,6 +331,12 @@ workspace, or an installation `GET /user/installations` does not list for the ca
 `forbidden` and writes nothing; one linked to another workspace answers `conflict`. All three answer `not_found`
 while the server has no GitHub App or no GitHub sign-in. No token is ever returned.
 
+`POST /webhooks/github`, outside `/api/v1`, takes the App's webhooks: `401` without a valid `X-Hub-Signature-256`,
+`413` over 1 MiB, `429` past the webhook rate limit, `400` without `X-GitHub-Delivery`, `200` `{"status":
+"duplicate"}` for a delivery already taken in 24 hours, `200` `{"status": "pong"}` for `ping`, `202` `{"status":
+"accepted", "checks": n}` for `push` and `202` `{"status": "ignored"}` for any other event. It is served only while the
+GitHub App is set; see [Webhooks](modes.md#webhooks).
+
 ## Identity and errors
 
 With GitHub sign-in on, a write that carries an `Origin` header, as the board's do, needs a sign-in and is recorded as
