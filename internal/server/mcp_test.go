@@ -9,9 +9,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -532,6 +535,113 @@ func TestMCPCardWaitQueuedBy(t *testing.T) {
 	if got := wait("any"); !slices.Equal(got, []string{ka(1), ka(2), ka(3), ka(4)}) {
 		t.Fatalf("card_wait queued_by any = %v", got)
 	}
+}
+
+// TestMCPCardWaitRepos checks card_wait and card_list over several repositories: only ones the caller
+// can access, every one of them when none is named, and card_wait interleaving them by queue time.
+func TestMCPCardWaitRepos(t *testing.T) {
+	fastWait(t)
+	var tick atomic.Int64
+	clock := func() time.Time {
+		return time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(tick.Add(1)) * time.Second)
+	}
+	path := filepath.Join(t.TempDir(), "cardout.db")
+	st := openStoreAt(t, path, store.WithClock(clock))
+	sess := mcpSession(t, mcpServerOn(t, st).URL)
+	for _, u := range []string{"a", "b", "c"} {
+		call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/" + u})
+	}
+	kb := func(id int) string { return "CO-" + repoB + "-" + strconv.Itoa(id) }
+	kc := "CO-" + repoC + "-1"
+	for _, repo := range []string{repoA, repoA, repoA, repoB, repoB, repoC} {
+		call[store.Card](t, sess, "card_file", map[string]any{"agent": "bot", "repo": repo, "type": "task", "subject": "t", "ac": []string{"ok"}})
+	}
+	ctx := context.Background()
+	human := store.Actor{Kind: "human", Name: "local"}
+	for _, k := range []string{ka(1), kb(1), ka(2), kb(2), ka(3), kc} {
+		if _, err := st.QueueCard(ctx, k, "", human); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// repoC moves to another workspace, out of the agent token's reach
+	ws := &wsEnv{path: path}
+	ws.addWorkspace(t, "acme", nil)
+	ws.exec(t, "UPDATE repos SET workspace_id = (SELECT id FROM workspaces WHERE slug = 'acme') WHERE hash = ?", repoC)
+
+	keys := func(tool string, args map[string]any) []string {
+		t.Helper()
+		var out []string
+		for _, c := range call[cardListOut](t, sess, tool, args).Cards {
+			if !strings.HasPrefix(c.Key, "CO-"+c.Repo+"-") {
+				t.Errorf("%s: %s carries repo %q", tool, c.Key, c.Repo)
+			}
+			out = append(out, c.Key)
+		}
+		return out
+	}
+	wait := func(kv ...any) []string {
+		t.Helper()
+		m := map[string]any{"timeout_seconds": 1}
+		for i := 0; i < len(kv); i += 2 {
+			m[kv[i].(string)] = kv[i+1]
+		}
+		return keys("card_wait", m)
+	}
+
+	interleaved := []string{ka(1), kb(1), ka(2), kb(2), ka(3)}
+	for _, args := range [][]any{
+		{"repos", []string{repoA, repoB}},
+		{"repos", []string{repoB, repoA}},
+		{"repo", repoA, "repos", []string{repoB, repoA}},
+		{},
+		{"repos", []string{}},
+	} {
+		if got := wait(args...); !slices.Equal(got, interleaved) {
+			t.Fatalf("card_wait %v = %v, want %v (interleaved by queue time)", args, got, interleaved)
+		}
+	}
+	if got := wait("repo", repoA); !slices.Equal(got, []string{ka(1), ka(2), ka(3)}) {
+		t.Fatalf("card_wait repo = %v", got)
+	}
+	if got := wait("repos", []string{repoB}, "exclude", []string{kb(1)}); !slices.Equal(got, []string{kb(2)}) {
+		t.Fatalf("card_wait repos exclude = %v", got)
+	}
+	added := make(chan string, 1)
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		var c store.Card
+		r, err := st.CreateRepo(ctx, store.NewRepo{URL: "https://github.com/t/d"})
+		if err == nil {
+			c, err = st.CreateCard(ctx, store.NewCard{Repo: r.Hash, Type: "task", Subject: "t", AC: []string{"ok"}}, human)
+		}
+		if err == nil {
+			_, err = st.QueueCard(ctx, c.Key, "", human)
+		}
+		if err != nil {
+			t.Error(err)
+		}
+		added <- c.Key
+	}()
+	kd := <-added
+	if got := wait("exclude", interleaved, "timeout_seconds", 5); len(got) != 1 || got[0] != kd {
+		t.Fatalf("card_wait over every repository missed one registered mid-wait: %v", got)
+	}
+	callFail(t, sess, "card_wait", map[string]any{"repos": []string{repoC}, "timeout_seconds": 1}, "not_found")
+	callFail(t, sess, "card_wait", map[string]any{"repos": []string{repoA, repoC}, "timeout_seconds": 1}, "not_found")
+	callFail(t, sess, "card_wait", map[string]any{"repos": make([]string, 101), "timeout_seconds": 1}, "invalid")
+
+	concatenated := []string{ka(1), ka(2), ka(3), kb(1), kb(2)}
+	if got := keys("card_list", map[string]any{"repos": []string{repoA, repoB}}); !slices.Equal(got, concatenated) {
+		t.Fatalf("card_list repos = %v, want %v", got, concatenated)
+	}
+	if got, want := keys("card_list", map[string]any{}), append(concatenated, kd); !slices.Equal(got, want) {
+		t.Fatalf("card_list every repository = %v, want %v", got, want)
+	}
+	if got := keys("card_list", map[string]any{"repo": repoB}); !slices.Equal(got, []string{kb(1), kb(2)}) {
+		t.Fatalf("card_list repo = %v", got)
+	}
+	callFail(t, sess, "card_list", map[string]any{"repos": []string{repoA, repoC}}, "invalid")
+	callFail(t, sess, "card_list", map[string]any{"repos": make([]string, 101)}, "invalid")
 }
 
 // TestMCPCardIssue checks that card_get and card_wait hand an agent the linked GitHub issue, which its commits
