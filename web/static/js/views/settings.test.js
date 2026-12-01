@@ -18,8 +18,11 @@ import {
   importedIssuesText,
   issuesSection,
   minutesText,
+  MAX_REPO_NAME,
   readError,
   registerSection,
+  renameForm,
+  renameInput,
   rulesRows,
   rulesSection,
   rulesSource,
@@ -293,10 +296,10 @@ test("a chip toggle redraws the page but keeps the add-URL form and register sec
   const forms = walk(root).filter((n) => n.tag === "form");
   assert.equal(
     forms.length,
-    2,
-    "the add-URL form and the delete form; registering is in a dialog",
+    3,
+    "the rename, add-URL and delete forms; registering is in a dialog",
   );
-  const url = walk(forms[0]).find((n) => n.attrs.name === "url");
+  const url = walk(root).find((n) => n.attrs.name === "url");
   url.value = "https://github.com/me/half";
   const register = walk(root).find((n) => n.attrs.id === "setup-register");
   walk(root)
@@ -1088,5 +1091,156 @@ test("a redraw keeps the delete form and what is typed in it", async () => {
   const again = walk(root).find((n) => n.className === "delete-form");
   assert.equal(again, form);
   assert.equal(walk(again).find((n) => n.tag === "input").value, "me/de");
+  stop();
+});
+
+test("renameInput trims the name, sends blank for owner/repo and refuses too long", () => {
+  const repo = {
+    hash: "AB12CD34",
+    name: "me/demo",
+    url: "https://github.com/me/demo",
+  };
+  assert.deepEqual(renameInput(repo, "  Demo board  "), { name: "Demo board" });
+  assert.deepEqual(renameInput(repo, "   "), { name: "" });
+  assert.deepEqual(renameInput(repo, "x".repeat(MAX_REPO_NAME)), {
+    name: "x".repeat(MAX_REPO_NAME),
+  });
+  assert.deepEqual(renameInput(repo, "名".repeat(MAX_REPO_NAME)), {
+    name: "名".repeat(MAX_REPO_NAME),
+  });
+  assert.throws(
+    () => renameInput(repo, "x".repeat(MAX_REPO_NAME + 1)),
+    /Name is 201 characters, the limit is 200/,
+  );
+  assert.throws(
+    () => renameInput({ hash: "AB12CD34", name: "legacy", url: null }, ""),
+    /Name is required until the repository has a URL/,
+  );
+});
+
+// The rename form of repo, with what it called and toasted.
+function renameFixture(repo, api = createFakeApi({ repos: [repo] })) {
+  const toasts = [];
+  const form = renameForm({
+    api,
+    toast: (...args) => toasts.push(args),
+    repo,
+  });
+  const input = walk(form).find((n) => n.tag === "input");
+  const error = walk(form).find((n) => n.className === "form-error");
+  const type = (text) => {
+    input.value = text;
+    input.listeners.input();
+  };
+  const submit = () => form.listeners.submit({ preventDefault() {} });
+  const sent = () => api.calls.filter((c) => c.method === "updateRepo");
+  return { api, form, input, error, type, submit, toasts, sent };
+}
+
+const namedRepo = {
+  hash: "AB12CD34",
+  name: "me/demo",
+  url: "https://github.com/me/demo",
+};
+
+test("the rename form saves the new name and keeps the hash", async () => {
+  const d = renameFixture({ ...namedRepo });
+  assert.equal(d.input.value, "me/demo");
+  assert.equal(d.input.attrs.placeholder, "me/demo");
+  assert.match(d.form.textContent, /Leave it empty for me\/demo/);
+  assert.match(d.form.textContent, /repo\.name in \.cardout\.yaml/);
+  d.type("  Demo board ");
+  await d.submit();
+  assert.deepEqual(d.sent(), [
+    { method: "updateRepo", args: ["AB12CD34", { name: "Demo board" }] },
+  ]);
+  const [repo] = await d.api.listRepos();
+  assert.equal(repo.hash, "AB12CD34");
+  assert.equal(repo.name, "Demo board");
+  assert.deepEqual(d.toasts, [["Renamed to Demo board"]]);
+  assert.equal(d.error.textContent, "");
+});
+
+test("an empty name goes back to owner/repo", async () => {
+  const d = renameFixture({ ...namedRepo, name: "Demo board" });
+  d.type("");
+  await d.submit();
+  assert.deepEqual(d.sent(), [
+    { method: "updateRepo", args: ["AB12CD34", { name: "" }] },
+  ]);
+  assert.equal((await d.api.listRepos())[0].name, "me/demo");
+  assert.deepEqual(d.toasts, [["Renamed to me/demo"]]);
+});
+
+test("an invalid name shows its error by the field and is not sent", async () => {
+  const d = renameFixture({ ...namedRepo });
+  d.type("x".repeat(MAX_REPO_NAME + 1));
+  await d.submit();
+  assert.deepEqual(d.sent(), []);
+  assert.match(d.error.textContent, /the limit is 200/);
+  assert.equal(d.input.attrs["aria-invalid"], "true");
+  assert.ok(d.input.focused);
+  assert.match(d.input.attrs["aria-describedby"], /rename-AB12CD34-error/);
+  d.type("ok");
+  assert.equal(d.error.textContent, "");
+  assert.equal("aria-invalid" in d.input.attrs, false);
+
+  const legacy = renameFixture({ hash: "AB12CD34", name: "legacy", url: null });
+  legacy.type(" ");
+  await legacy.submit();
+  assert.deepEqual(legacy.sent(), []);
+  assert.match(legacy.error.textContent, /Name is required/);
+});
+
+test("a refused rename says why by the field", async () => {
+  const api = createFakeApi({ repos: [{ ...namedRepo }] });
+  api.updateRepo = async () => {
+    throw new Error("only a person on the board can rename a repository");
+  };
+  const d = renameFixture({ ...namedRepo }, api);
+  d.type("Other");
+  await d.submit();
+  assert.match(d.error.textContent, /Only a person on the board/);
+  assert.deepEqual(d.toasts, [
+    ["Only a person on the board can rename a repository", "error"],
+  ]);
+});
+
+test("an unreadable repo can be renamed from settings and the page shows the new name", async () => {
+  const api = createFakeApi({
+    repos: [{ ...namedRepo, name: "me/broken", readStatus: "unreadable" }],
+  });
+  const { root, toasts, stop } = mount(api, "repo=AB12CD34");
+  await settle();
+  const form = walk(root).find((n) => n.className === "rename-form");
+  assert.ok(form, "the rename form shows for an unreadable repo");
+  const input = walk(form).find((n) => n.tag === "input");
+  input.value = "Broken but named";
+  input.listeners.input();
+  await form.listeners.submit({ preventDefault() {} });
+  await settle();
+  assert.deepEqual(toasts, [["Renamed to Broken but named"]]);
+  const again = walk(root).find((n) => n.className === "rename-form");
+  assert.notEqual(again, form, "a new name gets a fresh form");
+  assert.equal(
+    walk(again).find((n) => n.tag === "input").value,
+    "Broken but named",
+  );
+  assert.match(root.textContent, /Type Broken but named to confirm/);
+  stop();
+});
+
+test("a redraw keeps the rename form and what is typed in it", async () => {
+  const { root, stop } = mount(createFakeApi({ repos: [{ ...namedRepo }] }));
+  await settle();
+  const form = walk(root).find((n) => n.className === "rename-form");
+  walk(form).find((n) => n.tag === "input").value = "half typ";
+  walk(root)
+    .find((n) => n.className === "chip")
+    .listeners.click();
+  await settle();
+  const again = walk(root).find((n) => n.className === "rename-form");
+  assert.equal(again, form);
+  assert.equal(walk(again).find((n) => n.tag === "input").value, "half typ");
   stop();
 });

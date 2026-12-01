@@ -554,7 +554,12 @@ export function createFakeApi({
         if (!u) fail("invalid", "add the repository URL before a token");
         checkToken(u, token);
       }
-      if (name !== undefined) repo.name = requireText(name, "name");
+      // A blank name goes back to owner/repo, as the server does.
+      if (name !== undefined)
+        repo.name = requireText(
+          String(name).trim() === "" && u ? u.displayName : name,
+          "name",
+        );
       if (u) repo.url = u.canonical;
       // The token itself is never kept: like the server's JSON, only hasToken.
       if (token !== undefined) repo.hasToken = token !== null;

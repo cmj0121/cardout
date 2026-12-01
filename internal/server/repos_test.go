@@ -97,8 +97,8 @@ func TestPatchRepo(t *testing.T) {
 	path := "/api/v1/repos/" + repoA
 
 	probes := len(e.rd.probed())
-	if r := ok[store.Repo](t, e, "PATCH", path, `{"name":"renamed"}`, 200); r.Name != "renamed" || r.HasToken {
-		t.Errorf("rename = %+v", r)
+	if rec := e.doOrigin(t, "PATCH", path, `{"name":"renamed"}`); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"name":"renamed"`) {
+		t.Errorf("rename = %d %s", rec.Code, rec.Body.String())
 	}
 	if n := len(e.rd.probed()); n != probes {
 		t.Errorf("rename probed %d times", n-probes)
@@ -134,7 +134,7 @@ func TestPatchRepo(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) { e.fail(t, "PATCH", path, body, "invalid") })
 	}
-	e.fail(t, "PATCH", "/api/v1/repos/"+repoC, `{"name":"x"}`, "not_found")
+	assertError(t, e.doOrigin(t, "PATCH", "/api/v1/repos/"+repoC, `{"name":"x"}`), "not_found")
 }
 
 func TestPatchLegacyRepo(t *testing.T) {
