@@ -305,3 +305,44 @@ test("render shows the repo's runs below the closed list", async () => {
     code: "not_found",
   });
 });
+
+test("the Blocked and Closed pages' title explains its status on hover and focus", async () => {
+  for (const status of ["blocked", "closed"]) {
+    const { find, text } = stubDocument();
+    const api = createFakeApi({ repos: [{ hash: "AB12CD34", name: "a" }] });
+    const root = document.createElement("div");
+    root.replaceChildren = function () {
+      this.children = [];
+    };
+    root.querySelector = () => null;
+    root.querySelectorAll = () => [];
+    const stop = render(root, {
+      api,
+      route: {
+        params: { status },
+        query: new URLSearchParams("repo=AB12CD34"),
+      },
+      go() {},
+      toast() {},
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    stop();
+    const [title] = find(root, "page-title");
+    const [host] = title.children;
+    assert.equal(host.className, "stage");
+    assert.equal(host.attrs.tabindex, "0");
+    const id = `stage-tip-page-${status}`;
+    assert.equal(host.attrs["aria-describedby"], id);
+    const tip = host.children.find((c) => c.className === "tip");
+    assert.equal(tip.attrs.id, id);
+    assert.equal(tip.attrs["aria-hidden"], "true");
+    assert.equal(
+      host.children[0].text,
+      status === "blocked" ? "Blocked" : "Closed",
+    );
+    assert.match(
+      text(tip),
+      status === "blocked" ? /without a human/ : /it is final/,
+    );
+  }
+});
