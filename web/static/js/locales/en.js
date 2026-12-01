@@ -39,6 +39,24 @@ export default {
   "label.task": "Task",
   "label.bug": "Bug",
 
+  // What each status means, who moves a card on and what comes next
+  "stage.initial":
+    "Filed and waiting in the backlog; no agent picks it. A human or an agent queues it to approve the work.",
+  "stage.queued":
+    "Approved for work and waiting in priority order for an agent to pick it. While nobody holds it, a human or an agent can unqueue it back to Initial.",
+  "stage.planning":
+    "The agent holding it is shaping the approach. It moves the card to Processing once the approach is set.",
+  "stage.processing":
+    "The agent holding it is building the work on the card's branch. It moves the card to Verifying once the work is built.",
+  "stage.verifying":
+    "The agent holding it checks the work against the acceptance criteria and the repository rules; a fail sends it back to Processing. Once passed, the merge check marks it Merged when its commit lands.",
+  "stage.merged":
+    "Its commit, carrying the card's key, has landed on the default branch. Final for agents; only a human can close it to clear the board.",
+  "stage.blocked":
+    "Cannot move forward without a human. The agent holding it or the merge check sets it; only a human moves it out, to any status but Merged.",
+  "stage.closed":
+    "Ended: no longer needed, or cleared off the board. A human, or the agent holding it, closes it with a reason; it is final.",
+
   // Card fields
   "field.repo": "Repository",
   "field.type": "Type",

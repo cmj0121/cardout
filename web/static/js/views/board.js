@@ -52,6 +52,28 @@ export const LABELS = labelTable("label", [
   "bug",
 ]);
 
+// What a status means, who moves a card on and what comes next: the tip
+// beside its name. Hidden from the host's name; the host's aria-describedby
+// reads it as the description.
+export function stageTip(status, id) {
+  return tip(t(`stage.${status}`), { id, "aria-hidden": "true" });
+}
+
+// A status's name that explains it on hover and keyboard focus.
+export function stageName(status, { tipId, className, ...attrs }) {
+  return h(
+    "span",
+    {
+      ...attrs,
+      class: className ? `stage ${className}` : "stage",
+      tabindex: "0",
+      "aria-describedby": tipId,
+    },
+    LABELS[status],
+    stageTip(status, tipId),
+  );
+}
+
 export function pickRepo(query, repos) {
   const want = query.get("repo");
   return (repos.find((r) => r.hash === want) ?? repos[0]).hash;
@@ -910,12 +932,13 @@ function columnPicker(cards, onPick) {
   );
 }
 
-function pile(
+export function pile(
   status,
   cards,
   { onAdd, onClear, onRun, onCloseMerged, below, single },
 ) {
   const id = `pile-${status}`;
+  const tipId = `stage-tip-${status}`;
   const stackId = `stack-${status}`;
   const collapsible = foldable(status, single);
   const stack = h(
@@ -967,13 +990,15 @@ function pile(
               class: "pile-toggle",
               id,
               "aria-controls": stackId,
+              "aria-describedby": tipId,
               onClick: () => setOpen(!mergedOpen),
             },
             icon("chevron"),
             h("span", { class: "pile-name" }, LABELS[status]),
             count,
+            stageTip(status, tipId),
           )
-        : [h("span", { id }, LABELS[status]), count],
+        : [stageName(status, { id, tipId }), count],
       onCloseMerged && closeMergedButton(cards.length, onCloseMerged),
     ),
     hint,

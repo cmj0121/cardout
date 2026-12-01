@@ -26,6 +26,7 @@ import {
   pickTip,
   queuedText,
   retryAction,
+  stageName,
   typeMark,
 } from "./board.js";
 import { TYPES } from "../model.js";
@@ -344,8 +345,8 @@ export function when(at) {
   );
 }
 
-function status(s) {
-  return h("span", { class: `status-tag status-${s}` }, LABELS[s]);
+function status(s, tipId) {
+  return stageName(s, { tipId, className: `status-tag status-${s}` });
 }
 
 function breadcrumb(card, ancestors, base) {
@@ -405,11 +406,12 @@ export function issueField(issue) {
 }
 
 function statusValue(card) {
-  if (!card.derived) return status(card.status);
+  const tipId = `stage-tip-${card.key}`;
+  if (!card.derived) return status(card.status, tipId);
   return h(
     "span",
     { class: "status-derived", title: derivedTip() },
-    status(card.status),
+    status(card.status, tipId),
     h("span", { class: "derived-note" }, t("card.derived")),
   );
 }
@@ -617,7 +619,7 @@ export function miniCard(card) {
           icon("picked"),
           agentLogo(pick.agent),
         ),
-      status(card.status),
+      status(card.status, `stage-tip-mini-${card.key}`),
     ),
   );
 }

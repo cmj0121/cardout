@@ -1280,3 +1280,24 @@ test("the fake API resolves a short key like the server, in a repo or the only m
   assert.equal(await api.getCard("CO-9", { repo: "3F9A1B2C" }), null);
   await assert.rejects(api.getCard("CO-1"), /ambiguous/);
 });
+
+test("the detail's and a mini card's status tag explain the status on hover and focus", () =>
+  withDom(() => {
+    for (const card of [base, { ...base, status: "queued", derived: true }]) {
+      for (const [root, tipId] of [
+        [detail(card), `stage-tip-${card.key}`],
+        [miniCard(card), `stage-tip-mini-${card.key}`],
+      ]) {
+        const tag = first(root, (n) =>
+          /\bstatus-tag\b/.test(n.className ?? ""),
+        );
+        assert.equal(tag.className, `stage status-tag status-${card.status}`);
+        assert.equal(tag.attrs.tabindex, "0");
+        assert.equal(tag.attrs["aria-describedby"], tipId);
+        const tip = tag.children.find((c) => c.className === "tip");
+        assert.equal(tip.attrs.id, tipId);
+        assert.equal(tip.attrs["aria-hidden"], "true");
+        assert.match(text(tip), /^(Approved|The agent holding it)/);
+      }
+    }
+  }));

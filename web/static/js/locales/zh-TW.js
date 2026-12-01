@@ -37,6 +37,23 @@ export default {
   "label.task": "Task",
   "label.bug": "Bug",
 
+  // 每個狀態的意思、誰移動卡片與下一步
+  "stage.initial":
+    "已建立，待在待辦清單中，agent 不會 pick。由人或 agent 排入佇列（queue），即核准處理。",
+  "stage.queued":
+    "已核准處理，依優先順序等 agent pick。沒有人持有時，人或 agent 可以把它移回初始（unqueue）。",
+  "stage.planning": "持有它的 agent 正在規劃做法；做法定下後，由它移到處理中。",
+  "stage.processing":
+    "持有它的 agent 正在 card 的分支上建置成果；建置完成後，由它移到驗證中。",
+  "stage.verifying":
+    "持有它的 agent 依驗收條件與儲存庫規則檢查成果；未通過就回到處理中。通過後，等帶有 card 鍵值的 commit 進入預設分支，由 merge check 標成已合併。",
+  "stage.merged":
+    "帶有 card 鍵值的 commit 已進入預設分支。對 agent 而言是終點；只有人可以把它關閉、清出 board。",
+  "stage.blocked":
+    "沒有人介入就無法前進。由持有它的 agent 或 merge check 設定；只有人可以把它移出，移到已合併以外的任何狀態。",
+  "stage.closed":
+    "已結束：不再需要，或已清出 board。由人或持有它的 agent 附上原因關閉；這是終點。",
+
   // Card fields
   "field.repo": "儲存庫",
   "field.type": "類型",

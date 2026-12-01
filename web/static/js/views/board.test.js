@@ -52,9 +52,17 @@ import {
   sideCounts,
   sideHash,
   sideLinks,
+  LABELS,
+  pile,
+  stageName,
+  stageTip,
   toggleFilter,
   typeMark,
 } from "./board.js";
+import { BOARD_STATUSES, SIDE_STATUSES } from "../model.js";
+import { setLocale, t } from "../i18n.js";
+import en from "../locales/en.js";
+import zhTW from "../locales/zh-TW.js";
 
 const repos = [
   { hash: "3F9A1B2C", name: "cmj/cardout" },
@@ -1537,4 +1545,85 @@ test("applySearch hides the tiles a search misses and says how many match", () =
     [false, false],
   );
   assert.equal(status.textContent, "");
+});
+
+const STAGES = [...BOARD_STATUSES, ...SIDE_STATUSES];
+const stageKeys = (messages) =>
+  Object.keys(messages)
+    .filter((k) => k.startsWith("stage."))
+    .sort();
+
+test("every status has a stage explanation, in en and zh-TW alike", () => {
+  const want = STAGES.map((s) => `stage.${s}`).sort();
+  assert.deepEqual(stageKeys(en), want);
+  assert.deepEqual(stageKeys(zhTW), want);
+  for (const messages of [en, zhTW])
+    for (const key of want) assert.ok(messages[key].trim().length > 20, key);
+});
+
+// The tip is the host's direct child, hidden from its name and linked as
+// its description, so hover and keyboard focus both show it.
+function assertStageHost(host, status) {
+  const tips = host.children.filter((c) => cls(c) === "tip");
+  assert.equal(tips.length, 1, status);
+  const [tip] = tips;
+  assert.equal(tip.attrs.role, "tooltip");
+  assert.equal(tip.attrs["aria-hidden"], "true");
+  assert.ok(tip.attrs.id);
+  assert.equal(host.attrs["aria-describedby"], tip.attrs.id);
+  assert.equal(tip.textContent, t(`stage.${status}`));
+}
+
+test("stageName names a status and explains it on hover and keyboard focus", () => {
+  faceDocument();
+  for (const status of STAGES) {
+    const host = stageName(status, {
+      tipId: `tip-${status}`,
+      className: "extra",
+      id: "named",
+    });
+    assert.equal(host.className, "stage extra");
+    assert.equal(host.attrs.tabindex, "0");
+    assert.equal(host.attrs.id, "named");
+    assert.equal(host.children[0].text, LABELS[status]);
+    assertStageHost(host, status);
+  }
+  assert.equal(stageName("queued", { tipId: "x" }).className, "stage");
+  assert.equal(stageTip("merged", "y").attrs.id, "y");
+});
+
+test("stage explanations follow the locale", () => {
+  faceDocument();
+  try {
+    setLocale("zh-TW");
+    const tip = stageTip("verifying", "z");
+    assert.equal(tip.textContent, zhTW["stage.verifying"]);
+  } finally {
+    setLocale("en");
+  }
+});
+
+test("every column header explains its status, the folding Merged one too", () => {
+  faceDocument();
+  FaceNode.prototype.querySelector = function (sel) {
+    return findAll(this, (n) => `.${cls(n)}` === sel)[0] ?? null;
+  };
+  try {
+    const opts = { below: () => null, single: false };
+    for (const status of BOARD_STATUSES) {
+      const panel = pile(status, [], opts);
+      const title = findAll(panel, (n) => cls(n) === "pile-title")[0];
+      const host =
+        status === "merged"
+          ? findAll(title, (n) => cls(n) === "pile-toggle")[0]
+          : findAll(title, (n) => cls(n) === "stage")[0];
+      assert.equal(host.attrs.id, `pile-${status}`);
+      assert.equal(panel.attrs["aria-labelledby"], `pile-${status}`);
+      assertStageHost(host, status);
+      if (status === "merged") assert.equal(host.tag, "button");
+      else assert.equal(host.attrs.tabindex, "0");
+    }
+  } finally {
+    delete FaceNode.prototype.querySelector;
+  }
 });
