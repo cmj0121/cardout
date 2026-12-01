@@ -22,6 +22,10 @@ repository first.
   `Alt+←`/`Alt+→` moves it to the column beside it when a drop there is allowed (`initial` ⇄ `queued`); a refused
   move calls nothing and says why. Focus stays on the card, and a screen reader hears its new column and place.
   Hovering the card's subject shows these keys.
+- Every view works from the keyboard: Tab and Shift+Tab reach every control in reading order, and the focused one
+  always shows an accent ring with at least 3:1 contrast on its background. A dialog keeps Tab inside it while open,
+  and on close focus returns to the control that opened it. With reduced motion set in the system, nothing on the
+  page animates or transitions.
 - The board updates live: when an agent files, picks or moves a card over MCP, it shows up without a reload. The
   navbar's badge reads "Live" while the event stream is connected, "Reconnecting…" while it is not, and "Paused"
   while the tab is hidden. Each visible board tab keeps one live connection, and browsers allow about six HTTP/1.1
