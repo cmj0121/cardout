@@ -107,7 +107,7 @@ story to queue every `initial` task and bug beneath it. `mcp__cardout__card_unqu
 ## Working cards
 
 You are the **coordinator**. You choose the cards and hand each to a fresh sub-agent with a clean context; you
-never work a card in your own context.
+never work a card in your own context. A run over several repositories also follows step 8.
 
 ### 1. Goal to cards
 
@@ -361,6 +361,53 @@ name), `repo`, `run` (your run name), `reason` (the report's first line), `text`
 `cards` (`{key, outcome, reason}` for each card line, with `outcome` the card's outcome or `not started`). It is not
 a holder tool and takes no `pick_token`. When the call fails, say so in one line with its error, and
 still print the whole report in the terminal; never let it stop or shorten the report.
+
+### 8. Several repositories
+
+A run works one repository or several. Its repositories are the ones the user names (hashes, or "all
+repositories"); for `auto`, a type, a topic or the backlog with none named, every repository the token can access.
+A single card, a story or an epic keeps its own repository. With one repository, everything above applies exactly as
+written: every call takes `repo`, and nothing in this step changes the run. With several:
+
+- **Read the board.** Call `card_list` and `card_wait` with `repos` (at most 100 hashes; none or `[]` means every
+  repository you can access) instead of `repo`. Every card they return carries `repo`: use it for every other call
+  about that card (`card_get`, `card_tree`, the `q` search for replacements) and to resolve its short key.
+- **Rules per repository.** Before the first card of a repository starts, `mcp__cardout__repo_sync` (`agent`,
+  `repo`) that repository, as in step 3 of Every run, and keep the rules apart: each card follows its own
+  repository's rules (`verify`, trailer, language, skills, `autoMerge`, default branch, required acceptance
+  criteria), and its brief passes that repository's hash and rules. `auto` prints the rules of each repository,
+  and passes `queued_by` `any` only when every repository's `rules.autoQueuedBy` is `any`, else `human`.
+- **Find the clone.** The current repository (step 2 of Every run) uses this clone. Any other repository's clone
+  comes from the local map `~/.config/cardout/repos.yaml` (`repos:`, hash to the clone's absolute path, written by
+  `cardout clone`): match the hash ignoring case, and expand a leading `~` to the home directory. No entry, or a
+  path that is not a git work tree: do not start the card, add it to `exclude`, and report it
+  `no local clone (run cardout clone <hash>)`.
+- **Check the clone's origin** before making a worktree in a mapped clone, every time: read
+  `git -C "<clone>" config --get remote.origin.url` (not `git remote get-url origin`, which applies `url.insteadOf`
+  rewrites) and compare it with the repository's `url` (`mcp__cardout__repo_rules` → `repo.url`), both in the form
+  the server stores: lower-case host, no `.git` or trailing `/`, `git@host:path` and `ssh://` read as https, a
+  GitHub path in lower case. When they differ, the clone has no `origin`, or the repository has no URL: do not start
+  the card, add it to `exclude`, report it `clone mismatch (<hash>: <clone path>)`, and tell the user to fix the
+  entry with `cardout clone --map <hash> <path>`, which checks the same. Never run a card's `verify` commands in
+  another repository's clone.
+- **Worktrees.** Step 4 runs in the card's clone (`git -C "<clone>" fetch origin`,
+  `git -C "<clone>" worktree add ...`), from that repository's `origin/<default>`; remove the worktree there.
+- **Watch the PR.** Run `gh pr view` in the card's clone, or pass `--repo` with its repository, and call
+  `repo_sync` with the card's `repo`: `gh` reads the repository from the directory it runs in.
+- **Pool.** The run's limit is the current repository's `rules.parallel` (3 without a current repository; the user
+  may ask for fewer), counting the sub-agents of every repository together, `landing` ones included as in step 3;
+  each repository's own `rules.parallel` still caps its own sub-agents.
+- **Within one repository.** Groups, Advance on pass, stacks, restacks and Base from dependencies
+  never cross repositories: a card is stacked only on a card of its own repository. A dependency in another
+  repository only holds the card back (the server's `waitingOn`) and never gives it a base: the card starts from
+  its own `origin/<default>`.
+- **Run-wide stops.** Two failures in a row, 20 started cards and 3 h count across all repositories.
+- **Outcomes.** A sub-agent's outcome line naming `CO-<ID>`
+  resolves with the repository of the card it was started on. The report names cards by full key, since a short
+  key may match a card in each repository.
+- **Report.** Print one report with every card. `run_report` is filed once per repository that has a card line,
+  with that `repo`, the same `reason`, and only that repository's `cards` and lines in `text`; with no card line,
+  once for the current repository, as with one repository.
 
 ## Rules for every agent
 
