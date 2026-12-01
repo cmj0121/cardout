@@ -309,6 +309,9 @@ On an epic or story, both act on every unpicked task and bug beneath it, at any 
 `card_queue` queues every `initial` one, `card_unqueue` takes every `queued` one back. Both return `{cards}`, the
 cards they moved, and record a `queue` or `unqueue` event on each, with `text` as its comment. A task or bug in
 another status, or one somebody holds, returns `forbidden`; an epic or story with nothing to move returns `invalid`.
+`card_queue` on an epic or story first orders the cards it queues by their `depends_on` within that batch, in their
+own board positions, and returns them in that order; a dependency cycle within the batch returns `invalid` and queues
+nothing (see [Lifecycle](lifecycle.md#queueing-a-card)).
 Humans do the same on the board or through `POST /api/v1/cards/:key/queue` and `/unqueue` (see
 [Lifecycle](lifecycle.md#queueing-a-card)).
 

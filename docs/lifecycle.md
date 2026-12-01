@@ -47,6 +47,19 @@ epic or story and every `initial` task and bug beneath it, at any depth, is queu
 every unpicked `queued` task and bug beneath it goes back to `initial`. Once the holder takes a card to `planning`,
 it can no longer be unqueued: close it instead.
 
+Queueing an epic or story also orders the cards it queues by their `depends_on`, so the queue follows the order the
+work can be done in:
+
+- Each card goes after the cards of the same batch it depends on, across stories under one epic too. Cards with no
+  dependency between them keep their board order; a dependency outside the batch (merged, in another story, or not
+  queued this time) does not change the order.
+- The batch reuses its own board positions: no other card on the board moves. Each card that moves gets a `reorder`
+  event, `Ordered by depends_on when queuing <key>`, and the board shows the new order at once.
+- A dependency cycle within the batch returns `invalid`, naming the keys in the cycle
+  (`dependency cycle: <a> -> <b> -> <a>`), and queues nothing.
+
+Queueing a single task or bug never reorders anything.
+
 Each move is written to the card's activity log as a `queue` or `unqueue` event, naming who queued it. Who queued
 a card matters: an [`auto` run](agents.md#auto-mode) takes only cards a human queued last, while a card an agent
 queued runs only on a goal a human confirmed.
