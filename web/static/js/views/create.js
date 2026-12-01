@@ -1,4 +1,4 @@
-import { clear, h, iconAction, setBusy } from "../dom.js";
+import { clear, h, iconAction, modalFocus, setBusy } from "../dom.js";
 import { TYPES } from "../model.js";
 import { LABELS } from "./board.js";
 import { t } from "../i18n.js";
@@ -341,9 +341,11 @@ export function render(root, { api, session, toast, preset = {}, onCreated }) {
 
 // Opens the shared <dialog id="dialog"> with the create form.
 export function openCreate(ctx, preset = {}) {
+  const opener = document.activeElement;
   const dialog = document.getElementById("dialog");
   const cleanup = render(dialog, { ...ctx, preset });
   dialog.addEventListener("close", () => cleanup(), { once: true });
+  modalFocus(dialog, { opener });
   dialog.showModal();
   dialog.querySelector("[name=subject]").focus();
 }

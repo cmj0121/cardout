@@ -1,7 +1,7 @@
 // "Add repository": one dialog, two tabs. From GitHub imports repositories the
 // signed-in account can reach; Manual registers one by its git URL. Without
 // GitHub sign-in the GitHub tab stays visible but disabled, with the reason.
-import { clear, h, iconAction } from "../dom.js";
+import { clear, h, iconAction, modalFocus } from "../dom.js";
 import { repoForm } from "./repo-form.js";
 import { repoPicker } from "./repo-picker.js";
 import { labelTable, t } from "../i18n.js";
@@ -147,6 +147,7 @@ export function addRepoView({
 // Opens the shared <dialog id="dialog"> on the add-repo view. A manual
 // register closes it before onCreated runs, since that usually navigates.
 export function openAddRepo(ctx) {
+  const opener = document.activeElement;
   const dialog = document.getElementById("dialog");
   const close = () => dialog.close();
   const view = addRepoView({
@@ -159,6 +160,7 @@ export function openAddRepo(ctx) {
   });
   clear(dialog);
   dialog.append(view.el);
+  modalFocus(dialog, { opener });
   dialog.showModal();
   view.select(view.current)?.focus();
   return view;

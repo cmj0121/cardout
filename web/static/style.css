@@ -922,10 +922,6 @@ body:has(.load-error) {
   .tip {
     transition: none;
   }
-
-  .icon-button[aria-busy="true"]::after {
-    animation: busy-breathe 1.6s ease-in-out infinite;
-  }
 }
 
 /* Phone overflow: the same icon buttons, with their names written out. */
@@ -3332,9 +3328,11 @@ a.button {
   line-height: 1.2;
 }
 
+/* Its ring is the underline: it turns the accent and doubles in weight. */
 .card-edit .field input.edit-subject:focus-visible {
   outline: none;
   border-bottom-color: var(--card-back);
+  box-shadow: 0 2px 0 var(--card-back);
 }
 
 .edit-row {
@@ -3922,20 +3920,9 @@ dialog .loader,
   }
 }
 
-@keyframes busy-breathe {
-  50% {
-    opacity: 0.35;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .loader-card {
     transform: rotate(var(--fan));
-    animation: busy-breathe 1.6s ease-in-out infinite;
-  }
-
-  .button[aria-busy="true"]::after {
-    animation: busy-breathe 1.6s ease-in-out infinite;
   }
 }
 
@@ -3965,4 +3952,18 @@ dialog .loader,
   display: flex;
   justify-content: flex-end;
   gap: var(--space-4);
+}
+
+/* Reduced motion: nothing moves. The rules above calm their own parts; this
+   one stops every animation and transition, a new one included, so a change
+   still lands at once in its final state. JS motion (flip.js) checks the
+   same query. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
+  ::backdrop {
+    animation: none !important;
+    transition: none !important;
+  }
 }
