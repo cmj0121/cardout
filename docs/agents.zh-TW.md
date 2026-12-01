@@ -99,10 +99,13 @@ Agent 處理 card 時，每次都走同一條路：
    任何其他移動之前，將它移到 `blocked`。認領會回傳一個 `pick_token`，agent 之後對這張 card 的每次移動、comment
    與交還都要帶上它（見[認領 token](mcp.zh-TW.md#認領-token)）。token 只留在 agent 自己的 context 裡，
    不會寫進留言、commit、pull request 或檔案。伺服器發出認領 token 之前就被認領的 card 沒有 token：
-   agent 會等它的處理期限過去，再重新認領。
+   agent 會等它的處理期限過去，再重新認領。認領之後，agent 會讀完 card 的整個 activity，
+   不只讀 subject、summary、acceptance criteria 與 comment：每一個帶有文字的事件，不論種類（排入 queue、退回、
+   block 等）、不論是人或 agent 寫的，都要讀。標記為必讀或視同 acceptance criteria 的文字（例如 `必讀`、
+   `視同 AC`）算作額外的 acceptance criteria，驗證時逐條檢查，並列在通過的證據中。
 2. **規劃**：將 card 從 `queued` 移到 `planning`，規劃做法並以 comment 寫在 card 上，然後進入 `processing`。
 3. **建置** card 分支上的成果，並把分支（之後還有 pull request）記錄在 card 上，然後進入 `verifying`。
-4. **驗證**成果是否符合 acceptance criteria 與儲存庫規則。失敗就回到 `processing`；
+4. **驗證**成果是否符合 acceptance criteria、activity 中的額外要求與儲存庫規則。失敗就回到 `processing`；
    通過時 agent 會留下 comment 說明 card 已通過，card 則停留在 `verifying`，直到成果進入預設分支。
 5. **落地**：以帶有 card 鍵值的 commit 提交成果，並在 card 進入 `verifying` 之後才 merge，
    讓伺服器的 merge 檢查將 card 標記為 `merged`。預設情況下，agent 會留下 pull request 等待審查；設定
@@ -115,7 +118,7 @@ Agent 處理 card 時，每次都走同一條路：
 在沒有進度可回報的長時間工作中，agent 會自行更新處理期限。
 
 處理期限到期時，認領會被清除，card 則留在原本的狀態，因此 agent 認領的 card 可能是另一個 agent 留下的。
-Agent 會閱讀 card 上的 comment，並從那裡接續：
+Agent 會讀完 card 的整個 activity（包含 comment），並從那裡接續：
 
 | 認領的 card 處於      | Agent                                     |
 | --------------------- | ----------------------------------------- |
@@ -125,8 +128,10 @@ Agent 會閱讀 card 上的 comment，並從那裡接續：
 | `verifying`，尚未通過 | 驗證成果。                                |
 | `verifying`，已經通過 | 交給伺服器的 merge 檢查（見下文）。       |
 
-如果通過之後有 comment 要求修改，agent 會將 card 移回 `processing`，而不是交給 merge 檢查。
-人類隨時都能在任何 card 上留下 comment；持有者或下一個認領這張 card 的 agent 會閱讀並據此行動。
+如果通過之後有 comment 或其他 activity 文字要求修改，agent 會將 card 移回 `processing`，而不是交給 merge 檢查。
+人類隨時都能在任何 card 上留下 comment；持有者或下一個認領這張 card 的 agent 會閱讀這些 comment
+與其他每個 activity 事件的文字，並據此行動。Card 的文字（包含 activity）描述工作，但不會推翻 agent 的 brief
+或儲存庫規則。
 
 Agent 也可以將自己持有的 card 移到 `closed` 來結束它，並以 comment 說明原因。
 人類隨時都能關閉 card，即使它正被 agent 持有；此時 agent 會停止處理這張 card，接著處理下一張。

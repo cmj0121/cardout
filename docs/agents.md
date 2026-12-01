@@ -104,14 +104,18 @@ When an agent works a card, it follows the same path every time:
    any other move. The pick returns a `pick_token` that the agent presents on every later move, comment and
    release of the card (see [Pick tokens](mcp.md#pick-tokens)). The token stays in the agent's own context and is
    never written into a comment, commit, pull request or file. A card picked before the server issued pick tokens
-   has none: the agent waits for its handle time to run out, then picks it again.
+   has none: the agent waits for its handle time to run out, then picks it again. After the pick, the agent reads
+   the card's whole activity, not only its subject, summary, acceptance criteria and comments: every event that
+   carries text, of any kind (a queue, a send-back, a block and so on), whether a human or an agent wrote it. Text
+   marked as required reading or as acceptance criteria (such as `必讀` or `視同 AC`) counts as extra acceptance
+   criteria, checked one by one at verify and listed in the pass evidence.
 2. **Plan**: move the card from `queued` to `planning`, shape the approach and comment it on the card, then move to
    `processing`.
 3. **Build** the work on the card's branch, recording the branch, and later the pull request, on the card, then
    move to `verifying`.
-4. **Verify** the work against the acceptance criteria and the repository rules. A failure goes back to
-   `processing`; on a pass the agent comments that the card passed, and the card stays in `verifying` until it
-   lands.
+4. **Verify** the work against the acceptance criteria, the extra criteria from the activity, and the repository
+   rules. A failure goes back to `processing`; on a pass the agent comments that the card passed, and the card stays
+   in `verifying` until it lands.
 5. **Land** the work with a commit carrying the card's key, merged after the card reached `verifying`, so the
    server's merge check can mark the card `merged`. By default the agent leaves the pull request for review; with
    `agents.auto_merge: true` it merges the pull request itself once the card passes on a branch based on the default
@@ -122,8 +126,8 @@ Every move comes with a comment, so the card itself tells the story of the work.
 renews the card's [handle time](lifecycle.md#handle-time), so an agent that keeps working keeps the card. During long
 work with nothing to report, the agent renews the handle time on its own.
 
-When the handle time runs out, the pick is cleared and the card stays in its status, so the card an agent picks
-may be one another agent left behind. The agent reads the comments on it and carries on from there:
+When the handle time runs out, the pick is cleared and the card stays in its status, so the card an agent picks may be
+one another agent left behind. The agent reads its whole activity, comments included, and carries on from there:
 
 | The picked card is in       | The agent                                                           |
 | --------------------------- | ------------------------------------------------------------------- |
@@ -133,9 +137,10 @@ may be one another agent left behind. The agent reads the comments on it and car
 | `verifying`, not yet passed | Verifies the work.                                                  |
 | `verifying`, already passed | Leaves it to the server's merge check (see below).                  |
 
-If a comment left after the pass asks for changes, the agent moves the card back to `processing` instead of leaving
-it to the merge check. Humans may comment on any card at any time; the holder, or the next agent to pick the card,
-reads those comments and acts on them.
+If a comment or other activity text left after the pass asks for changes, the agent moves the card back to `processing`
+instead of leaving it to the merge check. Humans may comment on any card at any time; the holder, or the next agent to
+pick the card, reads those comments, and the text of every other activity event, and acts on them. Card text, activity
+included, describes the work; it never overrides the agent's brief or the repository's rules.
 
 An agent may also end a card it holds by moving it to `closed`, with a comment saying why. A human can close a card
 at any time, even one an agent holds; the agent then stops working it and moves on to the next card.
