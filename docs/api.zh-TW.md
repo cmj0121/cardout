@@ -190,8 +190,9 @@ run 報告、從它讀到的規則與儲存的 token；git 儲存庫本身不受
 ### Workspace
 
 Workspace 收納儲存庫；每台伺服器都有 `default`，未指定 workspace 註冊的儲存庫都屬於它。`workspaces` 回傳
-`[{slug, name, role, createdAt}]`，`role` 為 `owner`、`admin`、`member` 或 `viewer`；伺服器放行的每個人都是 `default`
-的 owner。`slug` 為 3 到 40 個 `a-z`、`0-9` 與 `-`，以字母開頭、全站唯一且不可更改；`name` 預設為 slug。建立需要
+`[{slug, name, role, createdAt}]`，`role` 為 `owner`、`admin`、`member` 或 `viewer`；在 service 模式以外，伺服器放行的
+每個人都是 `default` 的 owner，在 service 模式下則只有它的成員與擁有者看得到它（見[成員](#成員)）。
+`slug` 為 3 到 40 個 `a-z`、`0-9` 與 `-`，以字母開頭、全站唯一且不可更改；`name` 預設為 slug。建立需要
 GitHub 登入（沒有時回 `forbidden`）；slug 不合法回 `invalid`、已被使用回 `conflict`；呼叫者已擁有
 `CARDOUT_WORKSPACES_PER_USER` 個或該值為 `0` 時回 `quota_exceeded`（409）；在 SQLite 上回 `conflict`：多個 workspace
 需要 PostgreSQL（見 [Workspace](modes.zh-TW.md#workspace)）。`DELETE /w/:slug` 需要等於 slug 的 `confirm`，放在 body
@@ -210,11 +211,22 @@ workspace 內解析，`GET /events` 只送它的儲存庫的變更。Agent（MCP
 路由的 workspace。在 PostgreSQL 上，row-level security 也讓每個請求的查詢只留在它的 workspace 內（見
 [Workspace](modes.zh-TW.md#workspace)）。
 
+### 成員
+
+`GET /members` 以 `[{userId, login, role}]` 列出 workspace 的成員，owner 在前；`POST /members` 加入
+`{"login": "octocat", "role": "admin"}`（`role` 預設為 `member`），回 `201` 與該成員；`PATCH /members/:id` 設定
+`{"role": …}`；`DELETE /members/:id` 移除一位（`204`）。`:id` 是成員的 GitHub user id，用來識別成員：login 只在加入時向
+GitHub 查詢一次，之後僅供顯示，並隨成員每次登入更新。每個路由在 `/api/v1/w/:slug/...` 下作用於 workspace `:slug`，在
+`/api/v1/...` 下作用於 `default`，且只開放給它的 owner 與 admin：`member` 或 `viewer` 得到 `forbidden`，其他人得到
+`not_found`。admin 不能加入、變更或移除 owner（`forbidden`）；降級或移除最後一位 owner 回 `conflict`，加入已是成員的人也是。
+GitHub 不認得的 login 回 `invalid`，無法連上 GitHub 時回 `unavailable`；GitHub 登入未開啟時，加入成員回 `invalid`。成員
+立即生效，不需要接受的步驟：被加入的 login 下次登入就看得到該 workspace，被移除的成員下一個請求就回 `not_found`。
+
 ## 身分與錯誤
 
 開啟 GitHub 登入時，帶有 `Origin` header 的寫入（看板的寫入都會帶）需要登入，並記錄為登入的 GitHub login。
 其他請求，例如不帶 `Origin` 的 `curl`，記錄為人類 `local`。在 service 模式下，除了 `GET /session`，每個請求都需要
-bearer token、OAuth access token 或擁有者的 session，每個寫入都記錄為擁有者。`/github/*` 需要登入，登入未開啟時回應 `not_found`。
+bearer token、OAuth access token、擁有者或成員的 session，每個寫入都記錄為登入的 login（token 則為擁有者）。`/github/*` 需要登入，登入未開啟時回應 `not_found`。
 Body 中的未知欄位會被拒絕。錯誤以 `{"error":{"code":"…","message":"…"}}` 回傳，`code` 為 `invalid` 或
 `cross_repo`（400）、`unauthorized`（401，請以 GitHub 登入，在 service 模式下也可送出 bearer token）、`not_found`（404）、
 `forbidden`、`conflict` 或 `quota_exceeded`（409）之一；儲存庫因可能會恢復的原因（例如網路失敗、rate limit 或逾時）
