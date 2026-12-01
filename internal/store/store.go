@@ -252,11 +252,17 @@ type CardFilter struct {
 	Query        string // trimmed; "" = no filter; case-insensitive substring of subject or summary
 }
 
+// DefaultWorkspace is the id of the workspace slugged "default": it owns every repo created
+// before workspaces, and every repo created without one.
+const DefaultWorkspace int64 = 1
+
 // NewRepo creates a repo; the hash is always generated.
 type NewRepo struct {
-	URL   string  // required, parsed by ParseRepoURL
-	Name  string  // "" -> DisplayName()
-	Token *string // github.com only; nil = none; non-nil with a nil box -> Invalid "set CARDOUT_SECRET to store a token"
+	// Workspace owns the repo, and its URL must be free within it; 0 = DefaultWorkspace.
+	Workspace int64
+	URL       string  // required, parsed by ParseRepoURL
+	Name      string  // "" -> DisplayName()
+	Token     *string // github.com only; nil = none; non-nil with a nil box -> Invalid "set CARDOUT_SECRET to store a token"
 	// TokenLogin links a GitHub account whose current token the repo reads with; github.com only,
 	// mutually exclusive with Token, must name an existing account.
 	TokenLogin *string

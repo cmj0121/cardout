@@ -507,6 +507,13 @@ CARDOUT_DB_DSN=postgres://cardout:change-me@localhost:5432/cardout?sslmode=disab
 bin/cardout migrate down-to 6
 ```
 
+版本 15 加入 workspace：每個儲存庫都移入 `default` workspace，儲存庫 URL 改為在所屬 workspace 內唯一。
+其他都不變：card key 與儲存庫 hash 維持原樣。`down-to 14` 會刪除 workspace：
+
+```sh
+bin/cardout migrate down-to 14
+```
+
 `queued` 狀態之前的版本請降到 5：
 
 ```sh

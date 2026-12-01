@@ -318,7 +318,8 @@ func (s *SQL) ImportBoard(ctx context.Context, b BoardFile, onConflict string) (
 func (s *SQL) importTx(ctx context.Context, tx *sql.Tx, b BoardFile, onConflict string) (ImportResult, error) {
 	have := map[string]string{}
 	byURL := map[string]string{}
-	rows, err := tx.QueryContext(ctx, "SELECT hash, url FROM repos")
+	// imported repos join the default workspace, so only its URLs can clash; hashes are global
+	rows, err := tx.QueryContext(ctx, s.q("SELECT hash, CASE WHEN workspace_id = ? THEN url END FROM repos"), DefaultWorkspace)
 	if err != nil {
 		return ImportResult{}, err
 	}

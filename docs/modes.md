@@ -549,6 +549,14 @@ cards' [agent and model](cards.md#agent-and-model) columns, which `down-to 6` dr
 bin/cardout migrate down-to 6
 ```
 
+Version 15 adds workspaces: every repository moves into the `default` workspace, and a repository URL is unique
+within its workspace. Nothing else changes: card keys and repository hashes stay as they were. `down-to 14` drops
+the workspaces:
+
+```sh
+bin/cardout migrate down-to 14
+```
+
 Going down to 5 for a release from before the `queued` status:
 
 ```sh
