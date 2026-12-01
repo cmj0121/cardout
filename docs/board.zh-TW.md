@@ -39,8 +39,13 @@
   與 New card 留在列上。
 - 鈴鐺可選擇在分頁隱藏時接收瀏覽器通知：只有點擊時瀏覽器才會詢問權限，
   選擇接收的分頁在隱藏時會保留即時連線。瀏覽器封鎖通知時鈴鐺會呈灰色停用，瀏覽器不支援通知時則不顯示。
-- 卡片顯示類型、card 鍵值與標題；agent 認領中的 card 會顯示 pick 標記（從牌堆抽出的一張 card），
+- 卡片顯示類型、簡寫 key 與標題；agent 認領中的 card 會顯示 pick 標記（從牌堆抽出的一張 card），
   滑過可看到「picked at … by …」，並有 `⋯` 動作選單。
+- 看板、card modal、活動紀錄與各個小視窗以簡寫 `CO-<ID>` 顯示 card（`CO-3F9A1B2C-86` 顯示為 `CO-86`）；
+  網址仍使用完整 key，modal 會顯示完整 key 並附複製按鈕。`#/card/CO-<ID>` 會在 `?repo=` 指定的 repo、
+  否則在你來自的看板的 repo、再否則在唯一有該 ID 的 repo 中開啟該 card，並導向完整 key 的網址；完整 key 的網址照常可用。
+- 看板的搜尋框可用 `CO-86`、`86`、`#86`、完整 key 或標題中的字找到 card，輸入時隱藏其他卡片；
+  `#/board?q=CO-86` 開啟看板時會預先填入。
 - 開啟 card 會以 modal 疊在看板上，依重要程度顯示：類型、key 與狀態、subject、上層與 holder、summary，
   其後是 acceptance criteria、巢狀 card 與活動紀錄。Epic 與 story 的狀態會標示為取自其巢狀 card。
 - modal 底部有 **Comment** 按鈕，其他操作則以圖示呈現，hover 或 focus 時顯示說明：編輯、新增子 card、
@@ -48,6 +53,7 @@
   Comment、Unblock 與 Close 會開啟小視窗輸入文字：按 Esc 或 Cancel 關閉不送出，送出後 focus 回到開啟它的按鈕。
 - 留言與 summary 以 Markdown 顯示：標題、清單、待辦清單、粗體與斜體、行內程式碼、程式碼區塊、引言、連結與表格。
   原始 HTML 會以純文字顯示，連結在新分頁開啟且只有 `http`、`https` 與 `mailto` 連結可點，圖片以連結顯示而不載入。
+  完整 card key 與同一 repo 的簡寫 `CO-<ID>` 會成為連到該 card 的連結（程式碼與連結內除外）。
   解析器為 [marked](https://github.com/markedjs/marked)（MIT），vendored 於 `web/static/vendor/marked/`。
 - 卡片的 `⋯` 選單與 card 詳細頁中的 **Queue** 與 **Unqueue**，會將 task 或 bug 在 `initial` 與 `queued` 之間移動，
   或移動 epic 或 story 底下所有這樣的 card；詳細頁的說明會指出每個動作將移動幾張 card。

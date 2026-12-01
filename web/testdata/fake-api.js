@@ -242,6 +242,20 @@ export function createFakeApi({
     data.repos.find((r) => r.hash === hash) ??
     fail("not_found", `repository ${hash} not found`);
   const find = (key) => data.cards.find((c) => c.key === key);
+  // A short key CO-<ID> to its full key, in `repo` or the only repo with it.
+  const resolve = (key, repo) => {
+    const m = /^CO-(\d+)$/.exec(key);
+    if (!m) return key;
+    const hits = data.cards.filter(
+      (c) => c.id === Number(m[1]) && (!repo || c.repo === repo),
+    );
+    if (hits.length > 1)
+      fail(
+        "invalid",
+        `${key} is ambiguous: ${hits.map((c) => c.key).join(", ")}`,
+      );
+    return hits[0]?.key ?? key;
+  };
   const mustFind = (key) =>
     find(key) ?? fail("not_found", `card ${key} not found`);
   const ranked = (repo) =>
@@ -366,7 +380,10 @@ export function createFakeApi({
       return clone((data.runs[repo] ?? []).slice(0, limit));
     },
 
-    getCard: (key) => (find(key) ? present(find(key)) : null),
+    getCard: (key, { repo } = {}) => {
+      const card = find(resolve(key, repo));
+      return card ? present(card) : null;
+    },
 
     getAncestors(key) {
       const out = [];
@@ -557,6 +574,7 @@ export function createFakeApi({
       const id = repo.nextId++;
       const card = {
         key: `CO-${repo.hash}-${id}`,
+        shortKey: `CO-${id}`,
         repo: repo.hash,
         id,
         type,

@@ -1028,6 +1028,26 @@ body:has(.load-error) {
   gap: var(--space-2);
 }
 
+.board-search {
+  flex: 0 1 14rem;
+  min-width: 0;
+}
+
+.board-search-input {
+  width: 100%;
+  font: inherit;
+  font-size: var(--text-3);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  color: var(--ink);
+}
+
+.board-card[hidden] {
+  display: none;
+}
+
 .chip {
   font: inherit;
   font-size: var(--text-3);
@@ -1732,6 +1752,25 @@ body:has(.board) #app,
   font-size: var(--text-3);
   font-variant-numeric: tabular-nums;
   color: var(--muted);
+}
+
+/* The full key sits quietly at the kicker's end, beside its copy button. */
+.full-key {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-inline-start: auto;
+  min-width: 0;
+}
+
+.card-full-key {
+  font-size: var(--text-2);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.copy-key {
+  flex: none;
 }
 
 .pile-initial,

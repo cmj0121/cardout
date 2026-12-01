@@ -23,6 +23,13 @@ test("parse maps each hash route to its name, params and query", () => {
     ["#/repo/settings?repo=A7C04E91", "settings", {}, { repo: "A7C04E91" }],
     ["#/repo/settings", "settings", {}, {}],
     ["#/card/CO-3F9A1B2C-42", "card", { key: "CO-3F9A1B2C-42" }, {}],
+    ["#/card/CO-42", "card", { key: "CO-42" }, {}],
+    [
+      "#/card/CO-42?repo=3F9A1B2C",
+      "card",
+      { key: "CO-42" },
+      { repo: "3F9A1B2C" },
+    ],
   ];
   for (const [hash, name, params, query] of cases) {
     const route = parse(hash);
@@ -40,6 +47,9 @@ test("parse returns unknown for anything else", () => {
     "#/nope",
     "#/status/merged",
     "#/card/42",
+    "#/card/CO-",
+    "#/card/CO-3f9a1b2c-42",
+    "#/card/CO-3F9A1B2C",
     "#/board/x",
     "#/repo",
     "#/repo/settings/x",

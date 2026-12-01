@@ -1,6 +1,8 @@
 import { signInURL } from "../auth.js";
 import { csvFilename, downloadCSV, toCSV } from "../csv.js";
-import { clear, h, iconAction, setBusy } from "../dom.js";
+import { clear, copyText, h, iconAction, setBusy } from "../dom.js";
+
+export { copyText };
 import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../model.js";
 import {
   LABELS,
@@ -55,19 +57,6 @@ export function installLines(origin) {
       text: `claude mcp add --transport http cardout ${origin}/mcp`,
     },
   ];
-}
-
-// false when the clipboard is missing (insecure origin) or refuses.
-export async function copyText(
-  text,
-  clipboard = globalThis.navigator?.clipboard,
-) {
-  try {
-    await clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 export function installSection(origin, onCopy) {

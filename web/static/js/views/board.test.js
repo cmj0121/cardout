@@ -28,6 +28,9 @@ import {
   heldRedraw,
   attentionAction,
   boardBar,
+  applySearch,
+  searchBox,
+  searchHits,
   notifyToggle,
   subbar,
   columnCounts,
@@ -243,7 +246,7 @@ test("settingsHash points at the repo setup route for that repo", () => {
 });
 
 test("menuLabel names the card key", () => {
-  assert.equal(menuLabel(card("initial")), "Card actions for CO-3F9A1B2C-7");
+  assert.equal(menuLabel(card("initial")), "Card actions for CO-7");
 });
 
 test("sideHash keeps the repo and type filter for the list views", () => {
@@ -1378,8 +1381,8 @@ test("cardFace marks what a card waits on, and a closed dependency as the reason
       }),
     ),
     [
-      ["wait-dep", "Waiting on CO-3F9A1B2C-5"],
-      ["wait-dep wait-closed", "CO-3F9A1B2C-6 was closed"],
+      ["wait-dep", "Waiting on CO-5"],
+      ["wait-dep wait-closed", "CO-6 was closed"],
     ],
   );
 });
@@ -1445,4 +1448,84 @@ test("announce writes into one polite live region kept across calls", () => {
   assert.equal(again.attrs["aria-live"], "polite");
   assert.equal(again.attrs.role, "status");
   assert.equal(again.textContent, "Initial, card 3 of 3");
+});
+
+// A full key; a named constant keeps secret scanners quiet.
+const FULL86 = "CO-3F9A1B2C-86";
+
+test("a tile shows the short key CO-<ID> and keeps the full key for its link and data", () => {
+  faceDocument();
+  const face = cardFace({
+    key: FULL86,
+    shortKey: "CO-86",
+    type: "task",
+    status: "queued",
+    subject: "s",
+  });
+  const key = findAll(face, (n) => cls(n) === "tile-key")[0];
+  assert.equal(key.textContent, "CO-86");
+  assert.equal(key.attrs.title, FULL86);
+  assert.equal(face.dataset.key, FULL86);
+  const link = findAll(face, (n) => cls(n) === "card-subject")[0];
+  assert.equal(link.attrs.href, "#/card/CO-3F9A1B2C-86");
+});
+
+test("the board bar holds the search box between the type filter and the off-board links", () => {
+  faceDocument();
+  const searched = [];
+  const search = searchBox("CO-86", (q) => searched.push(q));
+  const bar = boardBar({
+    filter: { repo: "3F9A1B2C", type: [] },
+    side: [],
+    go() {},
+    search,
+  });
+  assert.deepEqual(
+    bar.children[0].children.map((n) => cls(n)),
+    ["chips", "board-search", "side-links"],
+  );
+  assert.equal(search.attrs.role, "search");
+  const input = findAll(search, (n) => n.tag === "input")[0];
+  assert.equal(input.attrs.type, "search");
+  assert.equal(input.attrs["aria-label"], "Search cards");
+  assert.equal(input.value ?? input.attrs.value, "CO-86");
+  input.value = "86";
+  input.listeners.input();
+  assert.deepEqual(searched, ["86"]);
+});
+
+const SEARCHED = [
+  { key: FULL86, repo: "3F9A1B2C", id: 86, subject: "Short keys" },
+  { key: "CO-3F9A1B2C-8", repo: "3F9A1B2C", id: 8, subject: "Search box" },
+];
+
+test("searchHits keeps the cards a search names by CO-<ID>, ID or subject", () => {
+  assert.deepEqual([...searchHits(SEARCHED, "CO-86")], [FULL86]);
+  assert.deepEqual([...searchHits(SEARCHED, "86")], [FULL86]);
+  assert.deepEqual([...searchHits(SEARCHED, "search")], ["CO-3F9A1B2C-8"]);
+  assert.equal(searchHits(SEARCHED, "").size, 2);
+});
+
+test("applySearch hides the tiles a search misses and says how many match", () => {
+  const tile = (key) => ({ dataset: { key }, hidden: false });
+  const tiles = SEARCHED.map((c) => tile(c.key));
+  const status = { textContent: "" };
+  const root = {
+    querySelectorAll: (sel) => (sel === ".board-card" ? tiles : []),
+    querySelector: () => status,
+  };
+  assert.equal(applySearch(root, SEARCHED, "CO-86"), 1);
+  assert.deepEqual(
+    tiles.map((t) => t.hidden),
+    [false, true],
+  );
+  assert.equal(status.textContent, "1 card matches");
+  assert.equal(applySearch(root, SEARCHED, "CO-99"), 0);
+  assert.equal(status.textContent, "0 cards match");
+  assert.equal(applySearch(root, SEARCHED, ""), 2);
+  assert.deepEqual(
+    tiles.map((t) => t.hidden),
+    [false, false],
+  );
+  assert.equal(status.textContent, "");
 });

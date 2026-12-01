@@ -88,6 +88,7 @@ test("each method hits its endpoint with the documented body", async () => {
   await api.counts({ repo: "AB12CD34" });
   await api.rules({ repo: "AB12CD34" });
   await api.getCard(K);
+  await api.getCard("CO-3", { repo: "AB12CD34" });
   await api.getAncestors(K);
   await api.getTree(K);
   await api.createCard(
@@ -128,6 +129,7 @@ test("each method hits its endpoint with the documented body", async () => {
       ["GET", "/api/v1/repos/AB12CD34/counts", undefined],
       ["GET", "/api/v1/repos/AB12CD34/rules", undefined],
       ["GET", `/api/v1/cards/${K}`, undefined],
+      ["GET", "/api/v1/cards/CO-3?repo=AB12CD34", undefined],
       ["GET", `/api/v1/cards/${K}/ancestors`, undefined],
       ["GET", `/api/v1/cards/${K}/tree`, undefined],
       [

@@ -5,6 +5,7 @@
 import { Lexer } from "../vendor/marked/marked.esm.js";
 import { h } from "./dom.js";
 import { t as tr } from "./i18n.js";
+import { keyParts } from "./cardkey.js";
 
 const SCHEMES = new Set(["http:", "https:", "mailto:"]);
 
@@ -33,21 +34,32 @@ const ENTITIES = {
 const unescape = (s) =>
   s.replace(/&(?:amp|lt|gt|quot|#39);/g, (e) => ENTITIES[e]);
 
-function inline(tokens = []) {
+// Plain text with each card key in it linked to that card; `ctx.repo` lets a
+// short key CO-<ID> link too, and `ctx.linked` (inside a link) links none.
+function keyed(text, ctx) {
+  if (ctx.linked) return text;
+  return keyParts(text, ctx.repo).map((p) =>
+    typeof p === "string"
+      ? p
+      : h("a", { class: "card-ref", href: `#/card/${p.key}` }, p.text),
+  );
+}
+
+function inline(tokens = [], ctx = {}) {
   return tokens.map((t) => {
     switch (t.type) {
       case "strong":
-        return h("strong", {}, inline(t.tokens));
+        return h("strong", {}, inline(t.tokens, ctx));
       case "em":
-        return h("em", {}, inline(t.tokens));
+        return h("em", {}, inline(t.tokens, ctx));
       case "del":
-        return h("del", {}, inline(t.tokens));
+        return h("del", {}, inline(t.tokens, ctx));
       case "codespan":
         return h("code", {}, t.text);
       case "br":
         return h("br");
       case "link":
-        return link(t.href, inline(t.tokens));
+        return link(t.href, inline(t.tokens, { ...ctx, linked: true }));
       case "image":
         return link(t.href, t.text || t.href);
       case "checkbox":
@@ -59,10 +71,8 @@ function inline(tokens = []) {
         });
       case "text":
         return t.tokens
-          ? inline(t.tokens)
-          : t.escaped
-            ? unescape(t.text)
-            : t.text;
+          ? inline(t.tokens, ctx)
+          : keyed(t.escaped ? unescape(t.text) : t.text, ctx);
       default:
         return t.text ?? t.raw ?? "";
     }
@@ -85,23 +95,23 @@ const ALIGN = {
   right: "align-right",
 };
 
-function cell(tag, c) {
-  return h(tag, { class: ALIGN[c.align] }, inline(c.tokens));
+function cell(tag, c, ctx) {
+  return h(tag, { class: ALIGN[c.align] }, inline(c.tokens, ctx));
 }
 
-function blocks(tokens = []) {
+function blocks(tokens = [], ctx = {}) {
   return tokens.map((t) => {
     switch (t.type) {
       case "heading":
-        return h(`h${t.depth}`, { class: "md-heading" }, inline(t.tokens));
+        return h(`h${t.depth}`, { class: "md-heading" }, inline(t.tokens, ctx));
       case "paragraph":
-        return h("p", {}, inline(t.tokens));
+        return h("p", {}, inline(t.tokens, ctx));
       case "text":
-        return t.tokens ? inline(t.tokens) : t.text;
+        return t.tokens ? inline(t.tokens, ctx) : keyed(t.text, ctx);
       case "code":
         return h("pre", {}, h("code", {}, t.text));
       case "blockquote":
-        return h("blockquote", {}, blocks(t.tokens));
+        return h("blockquote", {}, blocks(t.tokens, ctx));
       case "hr":
         return h("hr");
       case "list":
@@ -112,7 +122,7 @@ function blocks(tokens = []) {
               t.ordered && t.start !== "" && t.start !== 1 ? t.start : null,
             class: t.items.some((i) => i.task) ? "md-tasks" : null,
           },
-          t.items.map((i) => h("li", {}, blocks(i.tokens))),
+          t.items.map((i) => h("li", {}, blocks(i.tokens, ctx))),
         );
       case "table":
         return h(
@@ -127,7 +137,7 @@ function blocks(tokens = []) {
               h(
                 "tr",
                 {},
-                t.header.map((c) => cell("th", c)),
+                t.header.map((c) => cell("th", c, ctx)),
               ),
             ),
             h(
@@ -137,14 +147,14 @@ function blocks(tokens = []) {
                 h(
                   "tr",
                   {},
-                  r.map((c) => cell("td", c)),
+                  r.map((c) => cell("td", c, ctx)),
                 ),
               ),
             ),
           ),
         );
       case "checkbox":
-        return inline([t]);
+        return inline([t], ctx);
       case "html":
         return t.block ? h("p", {}, t.text.trimEnd()) : t.text;
       case "space":
@@ -157,14 +167,16 @@ function blocks(tokens = []) {
 }
 
 // Renders text as Markdown into a div classed "markdown" plus className.
-export function markdown(text, className = "") {
+// Card keys in it link to their card; `repo` is the repository a short key
+// CO-<ID> is in.
+export function markdown(text, className = "", { repo } = {}) {
   const source = String(text ?? "");
   const attrs = { class: className ? `markdown ${className}` : "markdown" };
   try {
     return h(
       "div",
       attrs,
-      blocks(new Lexer({ gfm: true, breaks: true }).lex(source)),
+      blocks(new Lexer({ gfm: true, breaks: true }).lex(source), { repo }),
     );
   } catch {
     return h("div", attrs, h("p", {}, source));

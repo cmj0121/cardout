@@ -584,6 +584,19 @@ export function iconAction(
   );
 }
 
+// false when the clipboard is missing (insecure origin) or refuses.
+export async function copyText(
+  text,
+  clipboard = globalThis.navigator?.clipboard,
+) {
+  try {
+    await clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // Renames an iconAction control: its accessible name and its tip.
 export function relabel(control, label, text = label) {
   control.setAttribute("aria-label", label);
