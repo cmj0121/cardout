@@ -53,6 +53,15 @@ the repository root has a local `.cardout.yaml`, the agent sends that file's tex
 a `.cardout.yaml` is pushed to the default branch. Any agent that can reach the server can change these rules,
 `verify` commands and `skills` included; see [Rules kept local](repo-rules.md#rules-kept-local).
 
+### Home defaults
+
+Rules you want in every repository, such as `agents.parallel`, `agents.skills`, `agents.language` or `verify`, can
+live once in `~/.cardout.yaml` (or `~/.cardout.yml`; with both, the skill uses `.yaml` and says so) in the home
+directory of the machine the agent runs on. The skill reads it and sends it with every `repo_sync`; each
+repository's `.cardout.yaml` overrides it key by key, or ignores it with `inherit: false`. Without the file nothing
+changes. **Repo setup** shows which keys came from it (`home`) and which agent sent it; see
+[Home defaults](repo-rules.md#home-defaults).
+
 ### Local clones
 
 An agent working several repositories finds each one's clone on your machine through the local map

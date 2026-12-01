@@ -63,6 +63,35 @@ service mode, anyone holding a valid bearer token) can replace them, `verify` co
 every later run follows them. Keep the file in the repository when the rules must go through review, and keep
 `/mcp` behind its token.
 
+### Home defaults
+
+Rules shared by every repository you work, such as `agents.parallel`, `agents.skills`, `agents.language` or
+`verify`, can live once in a global defaults file in the home directory of the machine the agent runs on (not the
+CardOut server's): `~/.cardout.yaml`, else `~/.cardout.yml`. When both exist, the skill uses `~/.cardout.yaml` and
+says the `.yml` one is ignored. The skill sends the file's text with every `repo_sync` (`defaults_yaml`), and each
+repository's `.cardout.yaml` only writes what differs:
+
+| Layer                                               | Wins over             |
+| --------------------------------------------------- | --------------------- |
+| **Built-in defaults**                               | Nothing.              |
+| **Home defaults** (`~/.cardout.yaml`)               | The built-in defaults |
+| **Repository** (`.cardout.yaml`, or the local copy) | Both                  |
+
+- **Key by key.** Maps such as `agents` or `merge_check` merge level by level; a list such as `verify` or
+  `agents.skills` replaces the whole list, it is never appended to.
+- **Opting out.** A repository's file with the top-level `inherit: false` takes no home defaults: only the built-in
+  defaults and that file apply.
+- **Format.** The home file is a `.cardout.yaml` v1 without `repo` and `inherit`. An invalid one is refused as
+  `invalid` naming the file (`defaults_yaml`) and the key, and nothing changes.
+- **One set per repository.** The board keeps the defaults the last `repo_sync` sent and applies them on every
+  merge check too. A sync without `defaults_yaml` (no home file, or an older skill) clears them, so the rules are
+  exactly the repository's again.
+- **Sources.** `repo_sync` (when it was sent `defaults_yaml`) and **Repo setup** show where each key in force
+  comes from: `built-in`, `home` or `repo`. **Repo setup** also names the agent that sent the home defaults.
+
+The home defaults have the same security caveat as [rules kept local](#rules-kept-local): any agent that can reach
+the server's MCP endpoint can send them, and only a repository with `inherit: false` is immune.
+
 ## What the rules cover
 
 | Rule                     | What it decides                                                                           |
@@ -96,6 +125,7 @@ See [Cards](cards.md) for card keys and [Lifecycle](lifecycle.md) for how these 
 
 ```yaml
 version: 1
+inherit: true
 repo:
   name: me/demo
 git:
@@ -121,6 +151,7 @@ agents:
 | Key                     | Default   | Accepted values                                                          |
 | ----------------------- | --------- | ------------------------------------------------------------------------ |
 | `version`               | required  | `1`.                                                                     |
+| `inherit`               | `true`    | `false`: the [home defaults](#home-defaults) never apply.                |
 | `repo.hash`             | none      | Legacy and ignored: the board generates the hash from the git URL.       |
 | `repo.name`             | unchanged | 1..200 characters. When present, it renames the repository on the board. |
 | `git.default_branch`    | `main`    | A git branch name: 1..200 of `A-Za-z0-9._/-`, no `..`.                   |

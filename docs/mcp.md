@@ -122,7 +122,8 @@ The server stores the canonical form, generates the 8-character hash, and reads 
 A URL the board already has returns `conflict: repository <url> already exists as <HASH>`, so an agent can use that
 hash. Access tokens for private repositories are set on the board, never through MCP.
 
-`repo_sync` returns `{repo, rules, source, rulesFile}`. When the repository has a URL and the server can read it, the
+`repo_sync` returns `{repo, rules, source, rulesFile}`, plus `sources` when it was sent `defaults_yaml`. When the
+repository has a URL and the server can read it, the
 server reads `.cardout.yaml` from the default branch itself. `rulesFile` says what it found:
 
 - `present`: it applies that file, ignores `rules_yaml`, and returns `source: "remote"`.
@@ -135,6 +136,15 @@ server reads `.cardout.yaml` from the default branch itself. `rulesFile` says wh
 check until a `.cardout.yaml` lands there; see [Rules kept local](repo-rules.md#rules-kept-local), which also covers
 what this mode means for security.
 
+`defaults_yaml` (at most 64 KiB) is the text of the agent machine's global defaults file, `~/.cardout.yaml` or
+`~/.cardout.yml`. The server lays the built-in defaults, then `defaults_yaml`, then the repository's file (or
+`rules_yaml`) over each other key by key: maps merge, a list replaces the whole list, and a repository file with
+`inherit: false` takes no defaults. It keeps them for the repository's merge checks until the next `repo_sync`; a
+sync without `defaults_yaml` clears them, so an older skill gets exactly the answer it always did. An invalid file is
+refused with `invalid: defaults_yaml (...): <key> ...` and changes nothing. With `defaults_yaml` sent, the answer also
+carries `sources`: for each key such as `agents.parallel`, where its value comes from, `built-in`, `home` or `repo`.
+See [Home defaults](repo-rules.md#home-defaults).
+
 `rules` carries every rule in force, `language` among them: the language tag agents write card text and comments
 in (`agents.language`, such as `zh-TW`), or `""` when the repository sets none. See
 [Repository rules](repo-rules.md#card-language). `skills` lists the skills every sub-agent invokes, in order, to
@@ -144,8 +154,9 @@ See [Repository rules](repo-rules.md#required-skills). `autoQueuedBy` is `human`
 longer confirmed by a person before `auto` works it; a manual goal still asks for its one confirmation. See
 [Repository rules](repo-rules.md#auto-queue).
 
-`repo_rules` returns the rules in force with one more field, `repo`: the repository as the board stored it. It does
-not read the repository, so an agent can check which repository a hash belongs to (its `url`) before it syncs.
+`repo_rules` returns the rules in force with one more field, `repo`: the repository as the board stored it, and
+`sources` (as in `repo_sync`) while home defaults apply. It does not read the repository, so an agent can check which
+repository a hash belongs to (its `url`) before it syncs.
 
 Each repository in a result carries `url`, `defaultBranch`, `readStatus` (`unknown`, `ok`, `unreadable` or
 `no_url`), `lastReadError`, `lastReadAt` and `rulesHash`, the legacy `repo.hash` in the `.cardout.yaml` last read (null
@@ -379,7 +390,7 @@ A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..10
 | Tool             | Input                                                                          |
 | ---------------- | ------------------------------------------------------------------------------ |
 | `repo_register`  | `agent`, `url`, `name?`                                                        |
-| `repo_sync`      | `agent`, `repo`, `rules_yaml?`                                                 |
+| `repo_sync`      | `agent`, `repo`, `rules_yaml?`, `defaults_yaml?`                               |
 | `repo_rules`     | `repo`                                                                         |
 | `skill_version`  | none                                                                           |
 | `skill_install`  | none                                                                           |

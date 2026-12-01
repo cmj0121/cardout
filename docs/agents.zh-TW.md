@@ -51,6 +51,14 @@ skill 繼續。安裝索引上的 `curl` 指令仍然可用。無法檢查時，
 內容，這些規則會一直生效，直到有人把 `.cardout.yaml` push 到預設分支。任何能連到伺服器的 agent 都能修改這些規則，
 包括 `verify` 指令與 `skills`；請見[只留在本機的規則](repo-rules.zh-TW.md#只留在本機的規則)。
 
+### Home 全域預設
+
+想在每個儲存庫都套用的規則，例如 `agents.parallel`、`agents.skills`、`agents.language` 或 `verify`，可以只寫一次，放在
+agent 所在機器 home 目錄的 `~/.cardout.yaml`（或 `~/.cardout.yml`；兩者都存在時 skill 使用 `.yaml` 並提示）。skill 會讀取它，
+並在每次 `repo_sync` 時送出；各儲存庫的 `.cardout.yaml` 逐 key 覆寫它，或以 `inherit: false` 完全不用它。沒有這個檔案時
+行為不變。**Repo setup** 會顯示哪些 key 來自它（`home`）以及送出它的 agent；請見
+[Home 全域預設](repo-rules.zh-TW.md#home-全域預設)。
+
 ### 本機 clone
 
 同時處理多個儲存庫的 agent，透過本機對照檔 `~/.config/cardout/repos.yaml` 找到每個儲存庫在你電腦上的 clone。

@@ -59,6 +59,31 @@ merge check 讀到沒有檔案時，會沿用 agent 的規則：儲存庫仍是�
 bearer token 的人）都能替換規則，包括 `verify` 指令與 `skills`，之後每一次執行都會照著做。規則必須經過審查時，
 請把檔案留在儲存庫中，並讓 `/mcp` 維持在 token 保護之後。
 
+### Home 全域預設
+
+每個儲存庫都相同的規則，例如 `agents.parallel`、`agents.skills`、`agents.language` 或 `verify`，可以只寫一次，放在
+agent 所在機器（不是 CardOut 伺服器）home 目錄的全域預設檔：`~/.cardout.yaml`，沒有時用 `~/.cardout.yml`。兩個都存在時，
+skill 使用 `~/.cardout.yaml` 並說明 `.yml` 那份被忽略。skill 每次 `repo_sync` 都會送出該檔案的內容（`defaults_yaml`），
+各儲存庫的 `.cardout.yaml` 只需寫不同的地方：
+
+| 層級                                       | 覆寫     |
+| ------------------------------------------ | -------- |
+| **內建預設**                               | 無。     |
+| **Home 全域預設**（`~/.cardout.yaml`）     | 內建預設 |
+| **儲存庫**（`.cardout.yaml` 或本機的版本） | 兩者     |
+
+- **逐 key 合併。** `agents`、`merge_check` 等 map 逐層合併；`verify`、`agents.skills` 等清單整個取代，不會串接。
+- **整份取代。** 儲存庫檔案的頂層寫 `inherit: false` 時，完全不使用 home 全域預設：只套用內建預設與該檔案。
+- **格式。** Home 檔案是不含 `repo` 與 `inherit` 的 `.cardout.yaml` v1。無效時回 `invalid`，指出檔案（`defaults_yaml`）
+  與 key，規則不會改變。
+- **每個儲存庫一份。** 看板保存最後一次 `repo_sync` 送來的預設，merge check 時也會套用。沒帶 `defaults_yaml` 的
+  sync（沒有 home 檔案，或舊版 skill）會清除它們，規則就回到只有儲存庫的版本。
+- **來源。** `repo_sync`（有送 `defaults_yaml` 時）與 **Repo setup** 會顯示每個生效 key 的來源：`built-in`、`home` 或
+  `repo`。**Repo setup** 也會顯示送出 home 全域預設的 agent。
+
+Home 全域預設與[只留在本機的規則](#只留在本機的規則)有相同的安全考量：任何能連到伺服器 MCP 端點的 agent 都能送出，
+只有寫了 `inherit: false` 的儲存庫不受影響。
+
 ## 規則涵蓋的範圍
 
 | 規則                         | 決定的事                                                                            |
@@ -91,6 +116,7 @@ Card 鍵值請見 [Card](cards.zh-TW.md)；這些規則如何影響 card 的路�
 
 ```yaml
 version: 1
+inherit: true
 repo:
   name: me/demo
 git:
@@ -116,6 +142,7 @@ agents:
 | 鍵                      | 預設值    | 可接受的值                                           |
 | ----------------------- | --------- | ---------------------------------------------------- |
 | `version`               | 必填      | `1`。                                                |
+| `inherit`               | `true`    | `false`：完全不套用 home 全域預設。                  |
 | `repo.hash`             | 無        | 舊版鍵，會被忽略：hash 由看板依 git URL 產生。       |
 | `repo.name`             | 不變      | 1..200 個字元。有填寫時，會更新看板上的儲存庫名稱。  |
 | `git.default_branch`    | `main`    | git 分支名稱：1..200 個 `A-Za-z0-9._/-`，不含 `..`。 |

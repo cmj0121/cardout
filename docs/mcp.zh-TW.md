@@ -114,7 +114,7 @@ workspace 中、只對 token 與其成員都能存取的儲存庫作用；唯讀
 `conflict: repository <url> already exists as <HASH>`，agent 可直接使用該 hash。私有儲存庫的 access token
 只能在看板上設定，不能透過 MCP。
 
-`repo_sync` 回傳 `{repo, rules, source, rulesFile}`。儲存庫有 URL 且伺服器讀得到時，伺服器會自己從預設分支讀取
+`repo_sync` 回傳 `{repo, rules, source, rulesFile}`，有送 `defaults_yaml` 時另帶 `sources`。儲存庫有 URL 且伺服器讀得到時，伺服器會自己從預設分支讀取
 `.cardout.yaml`。`rulesFile` 說明它讀到什麼：
 
 - `present`：套用該檔案，忽略 `rules_yaml`，回傳 `source: "remote"`。
@@ -126,6 +126,13 @@ workspace 中、只對 token 與其成員都能存取的儲存庫作用；唯讀
 `rules_yaml` 最多 64 KiB。預設分支沒有檔案時 agent 送出的規則，在每次 merge check 都會沿用，直到預設分支上出現
 `.cardout.yaml`；請見[只留在本機的規則](repo-rules.zh-TW.md#只留在本機的規則)，其中也說明此模式的安全影響。
 
+`defaults_yaml`（最多 64 KiB）是 agent 機器上全域預設檔 `~/.cardout.yaml` 或 `~/.cardout.yml` 的內容。伺服器依序以
+內建預設、`defaults_yaml`、儲存庫的檔案（或 `rules_yaml`）逐 key 覆寫：map 逐層合併，清單整個取代；儲存庫檔案寫
+`inherit: false` 時不使用這些預設。伺服器會保存它們，供該儲存庫的 merge check 使用，直到下一次 `repo_sync`；沒帶
+`defaults_yaml` 的 sync 會清除它們，因此舊版 skill 得到的回應與以前完全相同。無效的檔案會以
+`invalid: defaults_yaml (...): <key> ...` 拒絕，且不改變任何東西。有送 `defaults_yaml` 時，回應另帶 `sources`：每個 key
+（例如 `agents.parallel`）的值來自 `built-in`、`home` 或 `repo`。請見[Home 全域預設](repo-rules.zh-TW.md#home-全域預設)。
+
 `rules` 帶有所有生效中的規則，其中包括 `language`：agent 撰寫 card 內容與留言所用的語言標籤（`agents.language`，
 例如 `zh-TW`），儲存庫沒有設定時為 `""`。請見[儲存庫規則](repo-rules.zh-TW.md#card-語言)。`skills` 列出每個 sub-agent
 處理 card 時依序呼叫的 skill（`agents.skills`，例如 `["wisdom:code", "wisdom:review"]`），儲存庫沒有設定時為 `[]`。
@@ -133,7 +140,8 @@ workspace 中、只對 token 與其成員都能存取的儲存庫作用；唯讀
 `card_wait` 的 `queued_by`（`agents.auto_queued_by`）。`any` 代表 agent 排入佇列的 card 在 `auto` 中不再經人確認；
 手動 goal 仍會要求那一次確認。請見[儲存庫規則](repo-rules.zh-TW.md#自動佇列)。
 
-`repo_rules` 回傳目前套用的規則，並多一個欄位 `repo`：看板所儲存的儲存庫資料。它不會讀取儲存庫，因此 agent 可以在
+`repo_rules` 回傳目前套用的規則，並多一個欄位 `repo`：看板所儲存的儲存庫資料；home 全域預設生效時另帶 `sources`
+（與 `repo_sync` 相同）。它不會讀取儲存庫，因此 agent 可以在
 同步之前，先確認某個 hash 屬於哪個儲存庫（看它的 `url`）。
 
 結果中的每個儲存庫都帶有 `url`、`defaultBranch`、`readStatus`（`unknown`、`ok`、`unreadable` 或 `no_url`）、
@@ -351,7 +359,7 @@ bug、不是 `closed`，而且不能形成環：不合格的 base 會回傳 `inv
 | 工具             | 輸入                                                                           |
 | ---------------- | ------------------------------------------------------------------------------ |
 | `repo_register`  | `agent`, `url`, `name?`                                                        |
-| `repo_sync`      | `agent`, `repo`, `rules_yaml?`                                                 |
+| `repo_sync`      | `agent`, `repo`, `rules_yaml?`, `defaults_yaml?`                               |
 | `repo_rules`     | `repo`                                                                         |
 | `skill_version`  | 無                                                                             |
 | `skill_install`  | 無                                                                             |
