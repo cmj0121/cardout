@@ -108,7 +108,7 @@ cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.
 
 請求帶有下列任一憑證，即視為已驗證：
 
-- `Authorization: Bearer <agent token>`，成員自己的 agent token（見 [API](api.zh-TW.md#agent-token)），或擁有者
+- `Authorization: Bearer <agent token>`，成員自己的 agent token（見 [API](api.zh-TW.md#agent-token)），或成員
   核准的 OAuth access token，它也是 agent token（見[以 OAuth 登入的用戶端](#以-oauth-登入的用戶端)）。API、`/mcp`
   與 `/skill/` 接受它，範圍限於該 token 的 workspace、儲存庫與權限；`/metrics` 回 `forbidden`。
 - `Authorization: Bearer <token>`，且在有設定時與 `CARDOUT_TOKEN` 相同。API、`/mcp`、`/skill/` 與 `/metrics`
@@ -179,13 +179,15 @@ claude mcp add --transport http cardout https://cards.example.com/mcp
 
 接著在 Claude Code 執行 `/mcp`，選 `cardout` 進行驗證。用戶端讀取 `401` 的 `resource_metadata` 與
 `/.well-known/oauth-authorization-server` 的 metadata，在 `/oauth/register` 註冊自己，並在瀏覽器開啟
-`/oauth/authorize`。瀏覽器沒有 session 時，擁有者先以 GitHub 登入，接著同意頁詢問 **Allow** 或 **Deny**。
+`/oauth/authorize`。瀏覽器沒有 session 時，成員先以 GitHub 登入，接著在同意頁選擇自己所屬的一個 workspace（**Switch** 切換）、該處能存取
+的全部或部分儲存庫，以及讀取或寫入權限（viewer 只能給讀取），再選 **Allow** 或 **Deny**。
 Allow 會把一次性的 code 送回用戶端，用戶端再以 PKCE verifier 在 `/oauth/token` 換得 access token。
 
 - 只接受 redirect 為 `http` loopback（`localhost`、`127.0.0.1` 或 `[::1]`，任何 port）的 public client，
-  因此 code 只能送到擁有者電腦上的程式；必須使用 PKCE `S256`。Code 有效 5 分鐘，只能使用一次。
-- Access token 是擁有者的 agent token，不是 session：可讀寫 `default` workspace 的全部儲存庫，有效 30 天，資料庫只存
-  它的 SHA-256，並列在看板上擁有者的 token 中，可在那裡撤銷。不提供 refresh token：過期後用戶端會要求重新登入。
+  因此 code 只能送到成員電腦上的程式；必須使用 PKCE `S256`。Code 有效 5 分鐘，只能使用一次。
+- Access token 是同意者的 agent token，不是 session：只能用在所選的 workspace、儲存庫與權限，且不超過該成員在那裡的
+  權限；有效 30 天，資料庫只存它的 SHA-256，並列在看板上該成員的 token 中，可在那裡撤銷。任何 workspace 成員都能同意；
+  換發 code 時伺服器會再確認對方仍是成員、仍能存取所選的儲存庫。不提供 refresh token：過期後用戶端會要求重新登入。
   版本 20 之前發出的 access token 是 session，升級後即失效。
 - 瀏覽器的部分在 session cookie 所在的公開 origin 上進行；protected-resource metadata 指向用戶端所用 host 的 `/mcp`。
 
