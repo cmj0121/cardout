@@ -807,8 +807,8 @@ CardOut 管理員可以定義更多方案並更換 workspace 的方案；請求�
 
 設為 `0` 關閉該項限制。每項限制都是在一分鐘內平均補充的 bucket，保存在伺服器記憶體中；超過時回 `429` 並帶
 `Retry-After`。probe 與看板本身的檔案一律不受限制；在 service 模式以外，loopback 用戶端也不受限制；在受信任的 proxy（`--trusted-proxy`）之後，位址取 proxy
-加在 `X-Forwarded-For` 的最後一個。管理員路由只接受在看板上登入的管理員，不接受 bearer 或 agent token，每次管理員操作都以
-`admin action` 與操作者寫入 log。
+加在 `X-Forwarded-For` 的最後一個。管理員路由只接受在看板上登入的管理員，不接受 bearer 或 agent token，每次管理員操作都寫入
+稽核紀錄（見[稽核紀錄](api.zh-TW.md#稽核紀錄)）。
 
 ## Probe
 

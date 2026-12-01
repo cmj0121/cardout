@@ -896,7 +896,7 @@ Each setting is read from the environment or `.env`:
 past it a request answers `429` with `Retry-After`. The probes and the board's own files are never limited, nor,
 outside service mode, is a loopback client; behind a trusted proxy (`--trusted-proxy`) an address is the last one
 the proxy adds to `X-Forwarded-For`. The admin routes take only an admin signed in on the board, never the bearer or
-an agent token, and each admin action is logged as `admin action` with its actor.
+an agent token, and each admin action is written to the audit log (see [Audit log](api.md#audit-log)).
 
 ## Probes
 
