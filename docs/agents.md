@@ -206,6 +206,8 @@ Hand the agent a goal and it works every matching card to its end. The goal deci
 | A topic, such as "the cache"            | Every card whose subject or summary contains the text, ignoring case. |
 | Nothing                                 | The backlog's tasks and bugs.                                         |
 | `auto`, such as `/cardout auto`         | Cards `card_wait` returns for `agents.auto_queued_by` (see below).    |
+| `/cardout auto stop`                    | Nothing new: stops the running `auto` loop (see below).               |
+| `/cardout auto resume`                  | The stopped `auto` run, where it left off (see below).                |
 
 A person may name one card as `CO-<ID>`, for example `CO-86`. The agent resolves that short form with the
 repository's hash into the full key `CO-<REPO-HASH>-<ID>` before any MCP call. A report to a person, the outcome
@@ -232,11 +234,28 @@ The run starts by printing the rules in force: `agents.auto_merge` (false by def
 The run keeps going as long as there is work. On every sub-agent message, each time a slot frees, and while
 sub-agents still run with a slot free, it asks the server again (`card_wait`) and picks up cards queued since it
 started, without waiting for a slot to free. Each refill starts every card that can start, until every slot is full
-or no card can start. When nothing is left to start and no sub-agent runs, it waits on the server once
-(`card_wait` in [MCP](mcp.md#reading-cards)), up to two minutes. If no card arrives, the run ends: the agent reports
-(`no queued cards` when it worked none) and hands control back to you. It also stops on its own after 20 started
-cards, after two failures in a row, or after 3 hours: running sub-agents finish, the agent reports, and you start
-`auto` again to go on.
+or no card can start.
+
+`auto` is a loop: an empty queue does not end the run. When nothing is left to start and no sub-agent runs, it
+waits on the server (`card_wait` in [MCP](mcp.md#reading-cards)) in rounds of 25 seconds, since the MCP client times
+out on a wait of a minute or more, and takes any card queued meanwhile. Run it as `/loop /cardout auto` in Claude
+Code and the agent schedules each idle round with `ScheduleWakeup` instead, handing the prompt back to you between
+rounds. When the loop starts and before every idle round it prints one hint line:
+
+```text
+auto loop running (run <run name>): stop with /cardout auto stop, resume later with /cardout auto resume
+```
+
+- **Stop.** `/cardout auto stop`, or saying `stop` to the running loop, starts no new card and waits no more:
+  running sub-agents finish, then the agent reports with `stopped by the user` and files the report.
+- **Resume.** `/cardout auto resume` goes on with the stopped run: the same run name, the run list with every
+  outcome, the excluded cards, the started-card count and the 3-hour clock. A card it already started is never
+  started again. The agent keeps this state in `~/.config/cardout/auto/<repo hash>.json`, written after every change,
+  with no token or other secret in it.
+
+It also stops on its own after 20 started cards, after two failures in a row, or after 3 hours: running sub-agents
+finish, the agent reports and prints the hint line. `/cardout auto resume` then goes on with the same run list in
+a new limit window, with the card count, the failures and the clock back to zero.
 
 The report says why the run ended or stopped, and for every card the key, the outcome and why: a `failed`,
 `blocked`, `closed` or `skipped` card gives its reason, and a card not started because the run stopped says so. The

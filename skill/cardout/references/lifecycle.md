@@ -117,6 +117,7 @@ Reading needs no holder: `mcp__cardout__card_list` (`repo`, `status?`, `type?`, 
 `mcp__cardout__card_wait` (`repo`, `exclude?`, `timeout_seconds?`: waits up to 120 s for unpicked `queued` to
 `verifying` tasks and bugs not in `exclude`; with `goals` `true` also unpicked `verifying` epics and stories; with
 `plan` `true` also unpicked empty goals in `queued` or `planning`; an empty list on timeout).
+`auto` passes `timeout_seconds` 25: the MCP client times out on 60 or more.
 
 There is no tool to reorder, unblock or edit a card: those are for humans on the board.
 
