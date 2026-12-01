@@ -261,6 +261,40 @@ test("move buttons and Alt+arrows step one place and pass the button", () => {
   ]);
 });
 
+test("Alt+left and right ask to carry the item to the list on that side", () => {
+  const crosses = [];
+  const { items, moves, fire } = setup(undefined, {
+    onCross: (...args) => crosses.push(args),
+  });
+  const left = fire("keydown", items[1], 0, { altKey: true, key: "ArrowLeft" });
+  const right = fire("keydown", items[2], 0, {
+    altKey: true,
+    key: "ArrowRight",
+  });
+  assert.deepEqual(crosses, [
+    ["B", -1],
+    ["C", 1],
+  ]);
+  assert.ok(left.prevented && right.prevented);
+  assert.deepEqual(moves, []);
+});
+
+test("Alt+left and right do nothing without onCross or without Alt", () => {
+  const crosses = [];
+  const plain = setup();
+  const off = plain.fire("keydown", plain.items[0], 0, {
+    altKey: true,
+    key: "ArrowRight",
+  });
+  assert.ok(!off.prevented);
+  const { items, fire } = setup(["X"], {
+    onCross: (...args) => crosses.push(args),
+  });
+  const bare = fire("keydown", items[0], 0, { key: "ArrowLeft" });
+  assert.ok(!bare.prevented);
+  assert.deepEqual(crosses, []);
+});
+
 // Each status column is its own list, so no card (derived epic/story
 // included) changes status by drag-and-drop.
 test("a card dragged into another list neither shows a slot nor moves", () => {

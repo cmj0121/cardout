@@ -19,6 +19,11 @@ import {
   confirmCloseMerged,
   closeMergedLabel,
   dropAction,
+  announce,
+  crossRefused,
+  crossTarget,
+  keyCross,
+  placeText,
   glideFrom,
   heldRedraw,
   attentionAction,
@@ -462,6 +467,91 @@ const BOARD = [
   "merged",
 ];
 const OK = (row) => BOARD.filter((to) => dropAction(...row(to)) !== null);
+
+test("crossTarget: Alt+right queues an initial card, Alt+left unqueues a queued one", () => {
+  assert.deepEqual(crossTarget(tile("task", "initial"), "initial", 1), {
+    to: "queued",
+    action: "queue",
+  });
+  assert.deepEqual(crossTarget(tile("bug", "queued"), "queued", -1), {
+    to: "initial",
+    action: "unqueue",
+  });
+});
+
+test("crossTarget: a column that refuses the drop refuses the key too", () => {
+  assert.deepEqual(crossTarget(tile("task", "queued"), "queued", 1), {
+    to: "planning",
+    action: null,
+  });
+  const picked = tile("task", "queued", {
+    pick: {
+      agent: "a",
+      at: new Date().toISOString(),
+      leaseUntil: "2999-01-01T00:00:00Z",
+    },
+  });
+  assert.equal(
+    crossTarget(picked, "queued", -1).action,
+    dropAction(picked, "initial"),
+  );
+  for (const from of ["planning", "processing", "verifying", "merged"])
+    for (const dir of [-1, 1])
+      assert.equal(
+        crossTarget(tile("task", from), from, dir)?.action ?? null,
+        null,
+        `${from} ${dir}`,
+      );
+});
+
+test("crossTarget: no column past either end", () => {
+  assert.equal(crossTarget(tile("task", "initial"), "initial", -1), null);
+  assert.equal(crossTarget(tile("task", "merged"), "merged", 1), null);
+  assert.equal(crossTarget(tile("task", "closed"), "closed", 1), null);
+});
+
+test("keyCross carries an allowed move like a drop, at the card's own rank", () => {
+  const carried = [];
+  const toasts = [];
+  const card = tile("task", "initial");
+  keyCross(
+    { toast: (...a) => toasts.push(a), onCarry: (...a) => carried.push(a) },
+    card,
+    { to: "queued", action: "queue" },
+  );
+  assert.deepEqual(carried, [[card, "queue", "queued", null]]);
+  assert.deepEqual(toasts, []);
+});
+
+test("keyCross refuses without calling the API, and says why", async () => {
+  const api = createFakeApi();
+  const toasts = [];
+  const card = tile("task", "queued");
+  for (const cross of [{ to: "planning", action: null }, null])
+    keyCross(
+      {
+        toast: (...a) => toasts.push(a),
+        onCarry: (...a) => carry({ api, actor: {}, toast() {}, go() {} }, ...a),
+      },
+      card,
+      cross,
+    );
+  assert.deepEqual(api.calls, []);
+  assert.deepEqual(
+    toasts.map(([, kind]) => kind),
+    ["warning", "warning"],
+  );
+  assert.match(toasts[0][0], /Planning/i);
+});
+
+test("crossRefused names the refusing column, or says there is none", () => {
+  assert.match(crossRefused({ to: "planning", action: null }), /Planning/i);
+  assert.match(crossRefused(null), /No column/);
+});
+
+test("placeText says the column and the place, counted from one", () => {
+  assert.equal(placeText("queued", 1, 5), "Queued, card 2 of 5");
+});
 
 test("dropAction: Queued queues an unpicked initial task or bug, Initial unqueues a queued one", () => {
   for (const type of ["task", "bug"]) {
@@ -1337,4 +1427,22 @@ test("cardFace carries its type for the stacked container look and shows its typ
     const [glyph] = findAll(face, (n) => cls(n).startsWith("icon icon-"));
     assert.equal(glyph.attrs.class, `icon icon-${type}`);
   }
+});
+
+test("announce writes into one polite live region kept across calls", () => {
+  globalThis.document = {
+    createElement: (tag) => new FakeNode(tag),
+    createElementNS: (_ns, tag) => new FakeNode(tag),
+    createTextNode: (text) => ({ text }),
+  };
+  const body = new FakeNode("body");
+  const doc = { ...globalThis.document, body };
+  const first = announce("Queued, card 1 of 2", doc);
+  first.isConnected = true;
+  const again = announce("Initial, card 3 of 3", doc);
+  assert.equal(first, again);
+  assert.equal(body.children.length, 1);
+  assert.equal(again.attrs["aria-live"], "polite");
+  assert.equal(again.attrs.role, "status");
+  assert.equal(again.textContent, "Initial, card 3 of 3");
 });
