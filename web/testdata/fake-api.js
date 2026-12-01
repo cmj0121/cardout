@@ -155,6 +155,8 @@ const REPO_FIELDS = ["url", "name", "token"];
 // issues: repo hash → its open GitHub issues ({ number, title, body?, labels?,
 // pullRequest? }); issueErrors: repo hash → the message its import fails with.
 // runs: repo hash → its run reports, newest first, as GET /repos/:hash/runs lists them.
+// members, grants: the shown workspace's, as GET /members and GET /grants list them;
+// githubUsers: login → GitHub user id, the accounts an invite can find.
 export function createFakeApi({
   repos = [],
   cards = [],
@@ -168,6 +170,9 @@ export function createFakeApi({
   issues = {},
   issueErrors = {},
   runs = {},
+  members = [],
+  grants = [],
+  githubUsers = {},
   workspaces = [
     {
       slug: "default",
@@ -185,6 +190,8 @@ export function createFakeApi({
   const data = {
     workspaces: clone(workspaces),
     tokens: [],
+    members: clone(members),
+    grants: clone(grants),
     runs: clone(runs),
     rules: clone(rules),
     repos: clone(repos).map(repoDefaults),
@@ -365,6 +372,18 @@ export function createFakeApi({
 
     listWorkspaces: () => clone(data.workspaces),
 
+    listMembers() {
+      manager();
+      const rank = (m) =>
+        ["owner", "admin", "member", "viewer"].indexOf(m.role);
+      return clone([...data.members].sort((a, b) => rank(a) - rank(b)));
+    },
+
+    listGrants() {
+      manager();
+      return clone(data.grants);
+    },
+
     // The signed-in caller's agent tokens, newest first, never their values.
     listTokens() {
       if (!session.user)
@@ -460,7 +479,92 @@ export function createFakeApi({
     },
   };
 
+  // The caller's role in the shown workspace; members and grants are its owners' and admins'.
+  const callerRole = () =>
+    data.workspaces.find((w) => w.slug === (workspace ?? "default"))?.role;
+  const manager = () => {
+    const role = callerRole();
+    if (role !== "owner" && role !== "admin")
+      forbidden("only an owner or admin of this workspace can manage it");
+    return role;
+  };
+  const ROLES = ["owner", "admin", "member", "viewer"];
+  const checkRole = (role) => {
+    if (!ROLES.includes(role)) fail("invalid", `unknown role ${role}`);
+  };
+  const memberOf = (id) =>
+    data.members.find((m) => m.userId === id) ??
+    fail("not_found", `member ${id} not found`);
+  const conflict = (message) => {
+    throw new ApiError("conflict", message, 409);
+  };
+  // Demoting or removing `m` must leave an owner; an admin never touches an owner.
+  const mayChange = (by, m, role) => {
+    if (by !== "owner" && (m.role === "owner" || role === "owner"))
+      forbidden("only an owner can change an owner");
+    const owners = data.members.filter((x) => x.role === "owner").length;
+    if (m.role === "owner" && role !== "owner" && owners === 1)
+      conflict("a workspace keeps at least one owner");
+  };
+
   const writes = {
+    addMember({ login, role = "member" } = {}) {
+      const by = manager();
+      checkRole(role);
+      const name = String(login ?? "").trim();
+      const id = githubUsers[name.toLowerCase()];
+      if (id == null) fail("invalid", `GitHub account ${name} not found`);
+      if (by !== "owner" && role === "owner")
+        forbidden("only an owner can add an owner");
+      if (data.members.some((m) => m.userId === id))
+        conflict(`${name} is already a member`);
+      const m = { userId: id, login: name, role };
+      data.members.push(m);
+      return clone(m);
+    },
+
+    setMemberRole(userId, role) {
+      const by = manager();
+      checkRole(role);
+      const m = memberOf(userId);
+      mayChange(by, m, role);
+      m.role = role;
+      return clone(m);
+    },
+
+    removeMember(userId) {
+      const by = manager();
+      const m = memberOf(userId);
+      mayChange(by, m, null);
+      data.members = data.members.filter((x) => x !== m);
+      data.grants = data.grants.filter((g) => g.subject !== String(userId));
+      return null;
+    },
+
+    setGrant({ subject, repo, access } = {}) {
+      manager();
+      if (access !== "read" && access !== "write")
+        fail("invalid", "access must be read or write");
+      memberOf(Number(subject));
+      repoOf(repo);
+      data.grants = data.grants.filter(
+        (g) => !(g.subject === subject && g.repo === repo),
+      );
+      const g = { subjectKind: "member", subject, repo, access };
+      data.grants.push(g);
+      return clone(g);
+    },
+
+    removeGrant({ subject, repo } = {}) {
+      manager();
+      memberOf(Number(subject));
+      repoOf(repo);
+      data.grants = data.grants.filter(
+        (g) => !(g.subject === subject && g.repo === repo),
+      );
+      return null;
+    },
+
     importRepos(fullNames) {
       if (!github) ghOff();
       if (
