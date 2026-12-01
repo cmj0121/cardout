@@ -331,6 +331,27 @@ echo "CARDOUT_SECRET=$(openssl rand -hex 32)" > .env
 短於 32 bytes 的密鑰會讓伺服器在啟動時停止。重新啟動時請沿用同一個密鑰：以其他密鑰加密的 token 無法讀取，
 看板會要求重新輸入。
 
+### 資料金鑰
+
+每個 workspace 都有自己的 data key，在建立 workspace 時產生，以 `CARDOUT_SECRET` 封裝後儲存（前綴為格式版本
+`v1:`）。儲存庫的 token 以所屬 workspace 的 data key 加密，並綁定該 workspace 與儲存庫，因此複製到其他儲存庫或
+workspace 的 token 無法解開。帳號 token 屬於個人而非 workspace，仍以 `CARDOUT_SECRET` 加密。workspace 連結的
+GitHub App installation 不儲存任何 secret。刪除 workspace 時，它的 data key 與其儲存庫的 token 一併刪除。
+
+伺服器每次啟動、開始服務前，會更新儲存的金鑰並記錄變更的數量，從不記錄金鑰或 token：沒有 data key 的 workspace
+會得到一把，舊版（data key 之前）儲存的 token 會以所屬 workspace 的 data key 重新加密（升級後即 `default`
+workspace 的）。沒有 `CARDOUT_SECRET` 時，這一步會等到帶著它啟動時才進行；密鑰打不開的 token 保持原樣，並記錄為
+無法讀取。
+
+要輪替 `CARDOUT_SECRET`，以新密鑰設定 `CARDOUT_SECRET`、舊密鑰設定 `CARDOUT_SECRET_PREVIOUS`，啟動伺服器一次。
+伺服器會以當初加密的密鑰打開 data key 與帳號 token，再以新密鑰重新封裝；儲存庫的 token 保持不變，因為只有它們的
+data key 被重新封裝。之後移除 `CARDOUT_SECRET_PREVIOUS`；它和 `CARDOUT_SECRET` 一樣，讀取後即從環境變數中移除。
+
+```sh
+CARDOUT_SECRET=<新密鑰>
+CARDOUT_SECRET_PREVIOUS=<舊密鑰>
+```
+
 ## GitHub 登入
 
 GitHub 登入讓看板有真實的身分：你以 GitHub 帳號登入，看板在帳號選單中顯示你的頭像與 login，
@@ -1095,5 +1116,4 @@ goreleaser release --snapshot --clean
 | ------------ | --------------------------------------------------------------------- |
 | **Webhook**  | 連結的 GitHub App 的 webhook 送達伺服器，讓它立即回應 push 與 issue。 |
 | **寬限期**   | 超過方案上限的 workspace 有一段寬限期，之後轉為唯讀。                 |
-| **資料金鑰** | 每個 workspace 的 secret 以它自己的金鑰加密。                         |
 | **稽核日誌** | Owner 與 admin 可查看誰變更了 workspace 的成員、授權、token 與設定。  |

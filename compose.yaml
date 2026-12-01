@@ -30,6 +30,7 @@ x-cardout: &cardout
     - --demo=${CARDOUT_DEMO:-false}
   environment:
     CARDOUT_SECRET: ${CARDOUT_SECRET:-}
+    CARDOUT_SECRET_PREVIOUS: ${CARDOUT_SECRET_PREVIOUS:-}
     CARDOUT_DB_DRIVER: ${CARDOUT_DB_DRIVER:-sqlite}
     CARDOUT_DB_DSN: ${CARDOUT_DB_DSN:-/data/cardout.db}
     CARDOUT_TOKEN: ${CARDOUT_TOKEN:-}

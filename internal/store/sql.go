@@ -573,12 +573,6 @@ func (s *SQL) checkToken(u RepoURL, token string) (string, error) {
 	return t, nil
 }
 
-// seal encrypts a checked token bound to its repo hash, so a row-swapped cipher does not open.
-func (s *SQL) seal(hash, token string) (sealedToken, error) {
-	c, salt, nonce, err := s.box.Seal([]byte(token), []byte(hash))
-	return sealedToken{c, salt, nonce}, err
-}
-
 // claimURL fails with Conflict when another repo in workspace already has the canonical URL.
 func (s *SQL) claimURL(ctx context.Context, q querier, workspace int64, canonical string) error {
 	var other string
@@ -659,13 +653,13 @@ func (s *SQL) CreateRepo(ctx context.Context, in NewRepo) (Repo, error) {
 			}
 			var tok sealedToken
 			if in.Token != nil {
-				if tok, err = s.seal(hash, token); err != nil {
+				if tok, err = s.seal(ctx, tx, workspace, hash, token); err != nil {
 					return err
 				}
 			}
 			if _, err := tx.ExecContext(ctx,
-				s.q("INSERT INTO repos (hash, workspace_id, name, next_id, url, token_cipher, token_salt, token_nonce, token_login) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)"),
-				hash, workspace, name, u.Canonical, tok.cipher, tok.salt, tok.nonce, in.TokenLogin); err != nil {
+				s.q("INSERT INTO repos (hash, workspace_id, name, next_id, url, token_cipher, token_salt, token_nonce, token_version, token_login) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?)"),
+				hash, workspace, name, u.Canonical, tok.cipher, tok.salt, tok.nonce, tokenDataKey, in.TokenLogin); err != nil {
 				return err
 			}
 			repo, err = s.getRepo(ctx, tx, hash)
@@ -760,12 +754,16 @@ func (s *SQL) UpdateRepo(ctx context.Context, hash string, p RepoPatch) (Repo, e
 				if err != nil {
 					return err
 				}
-				if tok, err = s.seal(hash, t); err != nil {
+				var workspace int64
+				if err := tx.QueryRowContext(ctx, s.q("SELECT workspace_id FROM repos WHERE hash = ?"), hash).Scan(&workspace); err != nil {
+					return err
+				}
+				if tok, err = s.seal(ctx, tx, workspace, hash, t); err != nil {
 					return err
 				}
 			}
-			if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET token_cipher = ?, token_salt = ?, token_nonce = ?, token_login = NULL"+resetRead+" WHERE hash = ?"),
-				tok.cipher, tok.salt, tok.nonce, hash); err != nil {
+			if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET token_cipher = ?, token_salt = ?, token_nonce = ?, token_version = ?, token_login = NULL"+resetRead+" WHERE hash = ?"),
+				tok.cipher, tok.salt, tok.nonce, tokenDataKey, hash); err != nil {
 				return err
 			}
 		}
@@ -842,9 +840,13 @@ var borrowable = "(EXISTS (SELECT 1 FROM members m WHERE m.workspace_id = r.work
 func (s *SQL) RepoToken(ctx context.Context, hash string) (string, error) {
 	var own, linked sealedToken
 	var login sql.NullString
-	err := s.db.QueryRowContext(ctx, s.q("SELECT r.token_cipher, r.token_salt, r.token_nonce, a.login, a.token_ct, a.token_salt, a.token_nonce "+
-		"FROM repos r LEFT JOIN github_accounts a ON a.login = r.token_login AND "+borrowable+" WHERE r.hash = ?"+repoScope(ctx, "r.")), hash).
-		Scan(&own.cipher, &own.salt, &own.nonce, &login, &linked.cipher, &linked.salt, &linked.nonce)
+	var workspace int64
+	var version int
+	var wrapped []byte
+	err := s.db.QueryRowContext(ctx, s.q("SELECT r.workspace_id, r.token_version, w.key_cipher, r.token_cipher, r.token_salt, r.token_nonce, "+
+		"a.login, a.token_ct, a.token_salt, a.token_nonce FROM repos r JOIN workspaces w ON w.id = r.workspace_id "+
+		"LEFT JOIN github_accounts a ON a.login = r.token_login AND "+borrowable+" WHERE r.hash = ?"+repoScope(ctx, "r.")), hash).
+		Scan(&workspace, &version, &wrapped, &own.cipher, &own.salt, &own.nonce, &login, &linked.cipher, &linked.salt, &linked.nonce)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", fail(NotFound, "repository %s not found", hash)
 	}
@@ -853,11 +855,7 @@ func (s *SQL) RepoToken(ctx context.Context, hash string) (string, error) {
 	}
 	switch {
 	case own.cipher != nil:
-		plain, err := s.box.Open(own.cipher, own.salt, own.nonce, []byte(hash))
-		if err != nil {
-			return "", fmt.Errorf("repository %s token: %w", hash, err)
-		}
-		return string(plain), nil
+		return s.openRepoToken(workspace, hash, version, wrapped, own)
 	case login.Valid:
 		return s.openAccount(login.String, linked)
 	}
