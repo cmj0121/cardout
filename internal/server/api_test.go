@@ -59,13 +59,15 @@ type apiEnv struct {
 	h    http.Handler
 	path string
 	rd   *fakeReader
+	st   store.Store
 }
 
 func newAPI(t *testing.T, opts ...store.Option) *apiEnv {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "cardout.db")
 	rd := newFakeReader()
-	return &apiEnv{h: newTestServer(zerolog.Nop(), openStoreAt(t, path, opts...), WithReader(rd)), path: path, rd: rd}
+	st := openStoreAt(t, path, opts...)
+	return &apiEnv{h: newTestServer(zerolog.Nop(), st, WithReader(rd)), path: path, rd: rd, st: st}
 }
 
 func (e *apiEnv) do(t *testing.T, method, path, body string) *httptest.ResponseRecorder {
@@ -227,6 +229,20 @@ func TestRulesAPI(t *testing.T) {
 	e.seed(t)
 	if got := ok[store.Rules](t, e, "GET", "/api/v1/repos/"+repoA+"/rules", "", 200); !reflect.DeepEqual(got, store.DefaultRules()) {
 		t.Errorf("rules = %+v, want defaults", got)
+	}
+	type withSources struct {
+		Sources    map[string]string `json:"sources"`
+		DefaultsBy string            `json:"defaultsBy"`
+	}
+	if got := ok[withSources](t, e, "GET", "/api/v1/repos/"+repoA+"/rules", "", 200); got.Sources["agents.parallel"] != "built-in" || got.DefaultsBy != "" {
+		t.Errorf("rules sources = %+v", got)
+	}
+	agent := store.Actor{Kind: "agent", Name: "claude-x-1"}
+	if _, _, err := e.st.SyncDefaults(context.Background(), repoA, []byte("version: 1\nagents:\n  parallel: 5\n"), agent); err != nil {
+		t.Fatal(err)
+	}
+	if got := ok[withSources](t, e, "GET", "/api/v1/repos/"+repoA+"/rules", "", 200); got.Sources["agents.parallel"] != "home" || got.DefaultsBy != "claude-x-1" {
+		t.Errorf("rules sources under home defaults = %+v", got)
 	}
 	e.fail(t, "GET", "/api/v1/repos/00000000/rules", "", "not_found")
 	e.fail(t, "GET", "/api/v1/repos/nope/rules", "", "not_found")

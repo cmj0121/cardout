@@ -23,6 +23,7 @@ import {
   registerSection,
   renameForm,
   renameInput,
+  ruleOrigin,
   rulesRows,
   rulesSection,
   rulesSource,
@@ -368,6 +369,8 @@ const synced = {
   trailer: "Card-Key",
   verify: ["make test", "go vet ./..."],
   maxRetries: 2,
+  autoMerge: true,
+  autoQueuedBy: "any",
   onMissingAc: false,
   handleTimeMinutes: 90,
   parallel: 4,
@@ -392,6 +395,8 @@ test("rulesRows covers every rule with its .cardout.yaml key", () => {
       "agents.parallel",
       "agents.language",
       "agents.skills",
+      "agents.auto_merge",
+      "agents.auto_queued_by",
       "merge_check.interval",
       "merge_check.limit",
       "seo.visibility",
@@ -408,6 +413,8 @@ test("rulesRows covers every rule with its .cardout.yaml key", () => {
     "4",
     "zh-TW",
     "wisdom:codewisdom:review",
+    "Yes, the agent merges",
+    "Queued by anyone",
     "15 minutes",
     "7",
     "Public",
@@ -417,6 +424,8 @@ test("rulesRows covers every rule with its .cardout.yaml key", () => {
     "Blocked when picked",
   );
   assert.equal(text(rulesRows(DEFAULT_RULES, "AB12CD34")[6]), "3");
+  assert.equal(text(rulesRows(DEFAULT_RULES, "X")[9]), "No, left for a human");
+  assert.equal(text(rulesRows(DEFAULT_RULES, "X")[10]), "Queued by a human");
   const language = rulesRows(synced, "AB12CD34")[7].value;
   assert.equal(language.tag, "code");
   assert.equal(language.attrs.lang, "zh-TW");
@@ -485,6 +494,44 @@ test("rulesSection shows the rules read-only, verify as a code list, and where t
     rulesSection(null, "X").textContent,
     /no rules for the repository/,
   );
+});
+
+test("rulesSection names each rule's source and who sent the home defaults", () => {
+  const sources = Object.fromEntries(
+    rulesRows(synced, "X").map((r) => [r.key, "built-in"]),
+  );
+  sources["agents.parallel"] = "home";
+  sources["verify"] = "repo";
+  const el = rulesSection(
+    { ...synced, sources, defaultsBy: "claude-x-1" },
+    "AB12CD34",
+  );
+  const origins = walk(el).filter((n) =>
+    String(n.className ?? "").startsWith("rules-origin"),
+  );
+  assert.equal(origins.length, rulesRows(synced, "X").length);
+  assert.deepEqual(
+    origins
+      .filter((n) => n.className !== "rules-origin rules-origin-built-in")
+      .map((n) => [n.className, n.textContent]),
+    [
+      ["rules-origin rules-origin-repo", "repo"],
+      ["rules-origin rules-origin-home", "home"],
+    ],
+  );
+  assert.match(
+    el.textContent,
+    /home defaults \(~\/\.cardout\.yaml\) sent by claude-x-1/,
+  );
+  // Rules synced before sources were kept show none.
+  const legacy = rulesSection(synced, "AB12CD34");
+  assert.ok(
+    !walk(legacy).some((n) =>
+      String(n.className ?? "").startsWith("rules-origin"),
+    ),
+  );
+  assert.doesNotMatch(legacy.textContent, /home defaults/);
+  assert.equal(ruleOrigin("elsewhere"), null);
 });
 
 test("registerSection posts the repo and opens its setup", async () => {

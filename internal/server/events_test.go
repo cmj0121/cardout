@@ -329,6 +329,12 @@ func (f fakeStore) RepoToken(context.Context, string) (string, error)         { 
 func (f fakeStore) SetRepoRead(context.Context, string, store.RepoRead) error { return f.err }
 func (f fakeStore) ListReadable(context.Context) ([]store.Repo, error)        { return nil, f.err }
 func (f fakeStore) SetVerifyBase(context.Context, string, *string) error      { return f.err }
+func (f fakeStore) SyncDefaults(context.Context, string, []byte, store.Actor) (store.Repo, store.Rules, error) {
+	return store.Repo{Hash: repoA}, store.Rules{}, f.err
+}
+func (f fakeStore) RulesSources(context.Context, string) (map[string]string, string, error) {
+	return nil, "", f.err
+}
 func (f fakeStore) SyncRules(context.Context, string, []byte, string, store.Actor) (store.Repo, store.Rules, error) {
 	return store.Repo{Hash: repoA}, store.Rules{}, f.err
 }
@@ -394,7 +400,7 @@ func (f fakeStore) MergeCheck(context.Context, string, store.MergeScan, store.Ac
 // readOnly lists the Store methods that must not publish; every other method is a mutator.
 var readOnly = map[string]bool{
 	"ListRepos": true, "PublicRepos": true, "PublicRepo": true, "ListCards": true, "Counts": true, "Overview": true,
-	"GetCard": true, "ResolveKey": true, "Ancestors": true, "Tree": true, "GetRules": true, "MergeDue": true, "Close": true,
+	"GetCard": true, "ResolveKey": true, "Ancestors": true, "Tree": true, "GetRules": true, "RulesSources": true, "MergeDue": true, "Close": true,
 	"RepoToken": true, "ListReadable": true, "Ready": true, "IssueSyncDue": true, "ListRunReports": true,
 	"SignIn": true, "AgentTokenAuth": true, "ListAgentTokens": true, "Session": true, "SessionToken": true, "OwnerLogin": true,
 	"ListWorkspaces": true, "CheckGitHost": true, "WorkspaceID": true,
