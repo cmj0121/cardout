@@ -338,6 +338,24 @@ test("Overview shows only while there are two or more repos", async () => {
   nav.stop();
 });
 
+test("the logo leads home: the overview with many repos, else the board", async () => {
+  const { nav, show, api } = setup({ repos: [REPOS[0]] });
+  const brand = () => nav.el.children.find((n) => n.className === "brand");
+  await show("#/board?repo=3F9A1B2C&type=bug");
+  assert.equal(brand().attrs.href, "#/board?repo=3F9A1B2C&type=bug");
+  api.repos = REPOS;
+  api.change();
+  await settle();
+  assert.equal(brand().attrs.href, "#/overview");
+  await show("#/status/blocked?repo=A7C04E91");
+  assert.equal(brand().attrs.href, "#/overview");
+  api.repos = [REPOS[1]];
+  api.change();
+  await settle();
+  assert.equal(brand().attrs.href, "#/board?repo=A7C04E91");
+  nav.stop();
+});
+
 test("at 360px the earlier actions fold into More actions, keeping the last two", async () => {
   const { nav, show, media } = setup({ repos: [REPOS[0]], phone: true });
   await show("#/repo/settings?repo=3F9A1B2C");

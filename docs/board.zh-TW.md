@@ -38,7 +38,7 @@
   切換檢視時 navbar 留在原位，鈴鐺與 merge checker 的倒數不會重設；切換 repo 時留在目前的檢視。目前的檢視以底線標示。
   各檢視自己的控制項放在 navbar 下方：看板的類型篩選與 Blocked、Closed 計數（也是拖放目標），以及 Blocked
   檢視的 drop rail。寬度 360px 時品牌只顯示 logo，較前面的圖示收進 More actions，Repo setup（或 repo 警告）
-  與 New card 留在列上。
+  與 New card 留在列上。品牌連到首頁：有兩個以上 repo 時是總覽頁，否則是目前的看板。
 - 鈴鐺可選擇在分頁隱藏時接收瀏覽器通知：只有點擊時瀏覽器才會詢問權限，
   選擇接收的分頁在隱藏時會保留即時連線。瀏覽器封鎖通知時鈴鐺會呈灰色停用，瀏覽器不支援通知時則不顯示。
 - 卡片顯示類型、簡寫 key 與標題；agent 認領中的 card 會顯示 pick 標記（從牌堆抽出的一張 card），

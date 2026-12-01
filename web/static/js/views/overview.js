@@ -21,10 +21,14 @@ export const OVERVIEW = "#/overview";
 
 export const many = (repos) => (repos?.length ?? 0) >= MANY;
 
-// Where the board opens: the overview for many repos, else the board.
+// Home: the overview for many repos, else `board`. The landing route and the
+// navbar's logo both lead here.
+export const home = (repos, board = "#/board") =>
+  many(repos) ? OVERVIEW : board;
+
+// Where the board opens.
 export async function landing(api) {
-  const repos = await api.listRepos().catch(() => null);
-  return many(repos) ? OVERVIEW : "#/board";
+  return home(await api.listRepos().catch(() => null));
 }
 
 // The board of `repo` with `status`'s column in front; blocked is its own page.
