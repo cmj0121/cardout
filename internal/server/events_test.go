@@ -118,6 +118,53 @@ func TestBrokerRoutesByRepo(t *testing.T) {
 	}
 }
 
+func TestBrokerAllRepos(t *testing.T) {
+	b := NewBroker(zerolog.Nop())
+	all, cancel := subscribe(t, b, AllRepos)
+	defer cancel()
+
+	b.Publish(Change{Repo: repoA, Kind: "cards", Keys: []string{ka(1)}})
+	b.Publish(Change{Repo: repoB, Kind: "rules"})
+	b.Publish(Change{Kind: "repos"})
+	if c := recv(t, all); c.Repo != repoA || c.Kind != "cards" {
+		t.Errorf("first = %+v, want cards of %s", c, repoA)
+	}
+	if c := recv(t, all); c.Repo != repoB || c.Kind != "rules" {
+		t.Errorf("second = %+v, want rules of %s", c, repoB)
+	}
+	if c := recv(t, all); c.Kind != "repos" {
+		t.Errorf("third = %+v, want repos", c)
+	}
+	assertEmpty(t, all)
+}
+
+func TestAllEventsStream(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	for _, u := range []string{"https://example.invalid/t/a", "https://example.invalid/t/b"} {
+		if _, err := st.CreateRepo(ctx, store.NewRepo{URL: u}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := httptest.NewServer(newTestServer(zerolog.Nop(), st))
+	t.Cleanup(srv.Close)
+	s := openStream(t, srv.URL+"/api/v1/events")
+	for _, repo := range []string{repoA, repoB} {
+		resp, err := http.Post(srv.URL+"/api/v1/repos/"+repo+"/cards", "application/json",
+			strings.NewReader(`{"type":"task","subject":"s"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("create in %s = %d", repo, resp.StatusCode)
+		}
+		if b := s.next(t); !strings.Contains(b, `"repo":"`+repo+`"`) || !strings.Contains(b, `"kind":"cards"`) {
+			t.Errorf("change for %s = %q", repo, b)
+		}
+	}
+}
+
 func TestBrokerOverflowResync(t *testing.T) {
 	var logs logBuf
 	b := NewBroker(zerolog.New(&logs))
@@ -544,7 +591,12 @@ type sseStream struct {
 
 func openEvents(t *testing.T, url, repo string) *sseStream {
 	t.Helper()
-	resp, err := http.Get(url + "/api/v1/repos/" + repo + "/events")
+	return openStream(t, url+"/api/v1/repos/"+repo+"/events")
+}
+
+func openStream(t *testing.T, url string) *sseStream {
+	t.Helper()
+	resp, err := http.Get(url)
 	if err != nil {
 		t.Fatal(err)
 	}

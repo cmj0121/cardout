@@ -39,6 +39,14 @@ test("reads go to /api/v1 with JSON headers", async () => {
   assert.equal(calls[0].body, undefined);
 });
 
+test("overview reads every repo's counts and blocked cards", async () => {
+  const repo = { hash: "AB12CD34", name: "a", counts: {}, blocked: [] };
+  const { fn, calls } = fakeFetch(() => [200, { repos: [repo] }]);
+  const api = createApi({ fetchFn: fn });
+  assert.deepEqual(await api.overview(), [repo]);
+  assert.equal(calls[0].url, "/api/v1/overview");
+});
+
 test("listCards repeats status and type query params", async () => {
   const { fn, calls } = fakeFetch(() => [200, []]);
   const api = createApi({ fetchFn: fn, base: "/x" });
@@ -737,6 +745,16 @@ test("a watched stream asks a plain read whether it is still signed in", async (
   status = 401;
   assert.equal(await authorized(), false);
   assert.equal(unauthorized, 1);
+});
+
+test("watching every repo streams with a null repo and checks the repo list", async () => {
+  const live = fakeConnect();
+  const { fn, calls } = fakeFetch(() => [200, []]);
+  const api = createApi({ fetchFn: fn, connectFn: live.fn });
+  api.watch(null);
+  assert.equal(live.streams[0].repo, null);
+  assert.equal(await live.streams[0].authorized(), true);
+  assert.equal(calls[0].url, "/api/v1/repos");
 });
 
 test("watching another repo closes the previous stream", () => {

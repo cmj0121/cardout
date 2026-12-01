@@ -67,8 +67,8 @@ test("signInURL points at the server's login with a safe next", () => {
     ["#/card/CO-3F9A1B2C-42", "#/signin?next=%23%2Fboard", null].map(signInURL),
     [
       "/auth/github/login?next=%23%2Fcard%2FCO-3F9A1B2C-42",
-      "/auth/github/login?next=%23%2Fboard",
-      "/auth/github/login?next=%23%2Fboard",
+      "/auth/github/login?next=%23%2F",
+      "/auth/github/login?next=%23%2F",
     ],
   );
 });
@@ -115,8 +115,13 @@ test("safeNext accepts only in-app hashes outside sign-in", () => {
     "#/signin",
     "#/signin?error=state",
   ]) {
-    assert.equal(safeNext(bad), "#/board", String(bad));
+    assert.equal(safeNext(bad), "#/", String(bad));
   }
+});
+
+test("sign-in with no page to return to lands on the landing route", () => {
+  assert.equal(signInURL(null), "/auth/github/login?next=%23%2F");
+  assert.equal(signinHash("#/"), "#/signin?next=%23%2F");
 });
 
 test("signInError has a message for each callback code", () => {

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   LIVE_TEXT,
   connect,
+  EVERY,
   createFollower,
   editing,
   trackDrag,
@@ -69,7 +70,7 @@ function setup(t, opts = {}) {
   const changes = [];
   const statuses = [];
   const stop = connect({
-    repo: opts.repo ?? "3F9A1B2C",
+    repo: "repo" in opts ? opts.repo : "3F9A1B2C",
     onChange: (c) => changes.push(c),
     onStatus: (s) => statuses.push(s),
     EventSourceImpl: es.FakeEventSource,
@@ -87,6 +88,14 @@ test("opens the repo's events stream", (t) => {
   const { es } = setup(t, { repo: "a/b" });
   assert.equal(es.sources.length, 1);
   assert.equal(es.sources[0].url, "/api/v1/repos/a%2Fb/events");
+});
+
+test("a null repo opens the every-repo events stream", (t) => {
+  const { es } = setup(t, { repo: null });
+  assert.deepEqual(
+    es.sources.map((s) => s.url),
+    ["/api/v1/events"],
+  );
 });
 
 test("ready and change events refetch, debounced into one call", (t) => {
@@ -400,6 +409,41 @@ test("follower: a newer route cancels a follow still loading repos", async () =>
   assert.deepEqual(
     streams.map((s) => [s.repo, s.stopped]),
     [["BBBBBBBB", false]],
+  );
+});
+
+test("follower: a wide route watches every repo on one stream", async () => {
+  const { api, streams, settle } = followerApi(REPOS);
+  const f = createFollower({
+    api,
+    pickRepo: pickFirst,
+    routes: ROUTES,
+    wide: ["overview"],
+  });
+  f.follow(at("overview"));
+  f.follow(at("overview"));
+  assert.equal(f.watching(), EVERY);
+  assert.deepEqual(
+    streams.map((s) => [s.repo, s.stopped]),
+    [[null, false]],
+  );
+  f.follow(at("board", "BBBBBBBB"));
+  await settle(0);
+  assert.deepEqual(
+    streams.map((s) => [s.repo, s.stopped]),
+    [
+      [null, true],
+      ["BBBBBBBB", false],
+    ],
+  );
+  f.follow(at("overview"));
+  assert.deepEqual(
+    streams.map((s) => [s.repo, s.stopped]),
+    [
+      [null, true],
+      ["BBBBBBBB", true],
+      [null, false],
+    ],
   );
 });
 

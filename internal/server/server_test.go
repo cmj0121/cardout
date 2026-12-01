@@ -931,6 +931,7 @@ func TestDraining(t *testing.T) {
 		{http.MethodGet, "/healthz", http.StatusOK, `{"status":"ok"}`},
 		{http.MethodGet, "/api/v1/repos", http.StatusOK, ""},
 		{http.MethodGet, "/api/v1/repos/" + repoA + "/events", http.StatusServiceUnavailable, ""},
+		{http.MethodGet, "/api/v1/events", http.StatusServiceUnavailable, ""},
 		{http.MethodGet, "/mcp", http.StatusServiceUnavailable, ""},
 	} {
 		rec := get(tt.method, tt.path)
@@ -947,8 +948,8 @@ func TestDraining(t *testing.T) {
 			refused++
 		}
 	}
-	if refused != 4 {
-		t.Errorf("got %d info request logs, want 4 (the draining 503s)", refused)
+	if refused != 5 {
+		t.Errorf("got %d info request logs, want 5 (the draining 503s)", refused)
 	}
 }
 

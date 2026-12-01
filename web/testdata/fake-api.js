@@ -369,6 +369,37 @@ export function createFakeApi({
       return out;
     },
 
+    // The server's Overview: tasks and bugs only, blocked ones with their last block.
+    overview() {
+      const counted = [
+        "queued",
+        "planning",
+        "processing",
+        "verifying",
+        "blocked",
+      ];
+      return data.repos.map((r) => {
+        const cards = ranked(r.hash).filter(
+          (c) => c.type === "task" || c.type === "bug",
+        );
+        const counts = Object.fromEntries(
+          counted.map((s) => [s, cards.filter((c) => c.status === s).length]),
+        );
+        const blocked = cards
+          .filter((c) => c.status === "blocked")
+          .map((c) => {
+            const move = c.activity.findLast((a) => a.to === "blocked");
+            return {
+              key: c.key,
+              subject: c.subject,
+              reason: move?.text ?? "",
+              at: move?.at ?? null,
+            };
+          });
+        return { hash: r.hash, name: r.name, counts, blocked };
+      });
+    },
+
     rules({ repo } = {}) {
       return data.repos.some((r) => r.hash === repo)
         ? clone(data.rules[repo] ?? DEFAULT_RULES)

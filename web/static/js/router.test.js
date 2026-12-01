@@ -30,6 +30,7 @@ test("parse maps each hash route to its name, params and query", () => {
       { key: "CO-42" },
       { repo: "3F9A1B2C" },
     ],
+    ["#/overview", "overview", {}, {}],
   ];
   for (const [hash, name, params, query] of cases) {
     const route = parse(hash);
