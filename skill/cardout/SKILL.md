@@ -287,19 +287,38 @@ merge), only from a trusted
 start a passed card may get in a run, at most once.
 
 **Stop after two failures in a row** across the run, and an `auto` run also after 20 started cards or 3 h: start
-no new cards, let running sub-agents finish, and report — a broken default branch, verify command or MCP server
-must not burn through the list. The user restarts `auto`. The two failures in a row count `landing` cards'
+no new cards, let running sub-agents finish, and report (step 7) — a broken default branch, verify command or MCP
+server must not burn through the list. Record why it stopped for the report:
+`stopped: two failures in a row (<key>, <key>)`, `stopped: auto limit of 20 started cards` or
+`stopped: auto limit of 3 h`. The user restarts `auto`. The two failures in a row count `landing` cards'
 outcomes, and `landing` cards count among the 20 started cards; a land fix is not a new started card.
 
 ### 7. End of run
 
-Report one line per card, or `no queued cards` when an `auto` run started none: its outcome,
+The report opens with one line on why the run ended: `ended: no queued cards left`, `stopped by the user`, or the
+stop reason from step 6 (`stopped: two failures in a row (<key>, <key>)`, `stopped: auto limit of 20 started cards`,
+`stopped: auto limit of 3 h`).
+
+Then report one line per card, or `no queued cards` when an `auto` run started none: its outcome,
 `not started (group stopped at <key>)`, `skipped (replaced by <key>)`, `left for <agent> agents` for a card
 assigned to another kind of agent, or `waiting on <key>` for a card still stacked on an unlanded base, each ending
 `(queued by <actor>)` from its latest `queue` event (`card_get`), or `(queued by unknown)` when it has none.
 A card held back by its dependencies is reported `waiting on <key>`, naming its `waitingOn`, with `(closed)` after
 each key in its `closedDeps`.
 The next run finds a waiting card by its `stackedOn` field and restacks it once that base has landed (step 1).
+
+- **Say why each card stopped.** Cards that ended `failed`, `blocked`, `closed` and `skipped` each get
+  `<key> <outcome>: <reason>`, with the reason from its sub-agent's outcome line (or, for one that ended without
+  a line, that it ended without one and is not blocked). Name each card behind a stop: the two in a row, and the
+  card a group stopped at.
+- **Say which cards never started.** A card of a stopped group is `not started (group stopped at <key>)`; a card
+  left in the run list when the run stopped (step 6) is `not started (run stopped: <reason>)`.
+
+**File the report.** Whenever the run ends or stops, call `mcp__cardout__run_report` once with `agent` (your run
+name), `repo`, `run` (your run name), `reason` (the report's first line), `text` (the whole report in Markdown) and
+`cards` (`{key, outcome, reason}` for each card line, with `outcome` the card's outcome or `not started`). It is not
+a holder tool and takes no `pick_token`. When the call fails, say so in one line with its error, and
+still print the whole report in the terminal; never let it stop or shorten the report.
 
 ## Rules for every agent
 
