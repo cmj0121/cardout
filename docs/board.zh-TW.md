@@ -79,7 +79,7 @@
   借用 GitHub 登入 token 的 repo 會提供 **Sign in to GitHub again**，它會更新 token、回到原本的頁面，並讓伺服器立刻重新讀取
   repo；使用自己 token 的 repo 則連到 **Repo setup** 更換 token（見 [模式](modes.zh-TW.md#github-拒絕借用的-token-時)）。
 - **Repo setup** 依用途分成幾個 tab：**General**（名稱、key、card 數量、workspace 的方案與用量，以及介面語言）、**Rules**、
-  **Agents**（安裝、註冊，登入時還有你自己的 agent token）、**Members** 與 **Access**（只對已登入的 workspace owner 或 admin 顯示）、
+  **Agents**（安裝、註冊，登入時還有你自己的 agent token）、**Members**、**Access** 與 **Audit log**（只對已登入的 workspace owner 或 admin 顯示）、
   **Connection**（來源與 token）、**Integrations**（GitHub issue，只在可以匯入時出現）、**Data**（匯出與搜尋引擎）與
   **Danger zone**（刪除）。目前的 tab 記在 URL 中（`#/repo/settings/<tab>?repo=<hash>`），
   重新整理或分享連結時會停在同一個 tab；URL 沒有指定時，unreadable 或沒有 URL 的 repo 會開在 **Connection**，
@@ -89,6 +89,8 @@
   唯一 owner 的角色與移除按鈕會停用並在旁說明原因；admin 看到的 owner 亦同，admin 也不能指派 owner。**Access** 為每位 member 與
   viewer 逐一設定各 repo 的 **No access**、**Read** 或 **Read and write**（viewer 只能讀取，因此不提供讀寫）；owner 與 admin
   可存取全部 repo。兩者都立即生效（見 [API](api.zh-TW.md#成員)）。
+- **Audit log** 由新到舊列出誰在何時變更了 workspace 的成員、角色、授權、agent token、installation、方案、金鑰、規則與 repo；
+  **Load more** 讀取下一頁（見 [API](api.zh-TW.md#稽核紀錄)）。
 - **Repo setup**（navbar 中的齒輪）顯示該 repo 各狀態的 card 數量、它的 **Source**（URL、預設分支、
   讀取狀態與最近一次的錯誤，以及可新增、替換或移除的 access token）、生效中的規則（唯讀：請在預設分支的
   `.cardout.yaml` 中修改）與 **Refresh rules**；**Export CSV** 依看板順序下載該 repo 的 card；

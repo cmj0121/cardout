@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -173,6 +174,9 @@ func TestUpgradeKeysReseals(t *testing.T) {
 	}
 	if tok, err := s.RepoToken(ctx, r.Hash); err != nil || tok != "ghp_old" {
 		t.Fatalf("RepoToken after the upgrade = %q, %v", tok, err)
+	}
+	if got := actions(auditOf(t, s, DefaultWorkspace)); !slices.Equal(got[len(got)-2:], []string{AuditDataKeyReplace, AuditDataKeyReseal}) {
+		t.Fatalf("audit after the upgrade = %q", got)
 	}
 	c, v := tokenRow(t, s, r.Hash)
 	if v != tokenDataKey || bytes.Equal(c, legacy) {

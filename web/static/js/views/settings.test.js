@@ -1449,6 +1449,7 @@ test("render sorts every section into its tab, the delete alone in the danger zo
       "Agents",
       "Members",
       "Access",
+      "Audit log",
       "Connection",
       "Integrations",
       "Data",
@@ -1464,6 +1465,7 @@ test("render sorts every section into its tab, the delete alone in the danger zo
     agents: ["setup-install", "setup-register", "setup-tokens"],
     members: ["setup-members", "setup-app"],
     access: ["setup-access"],
+    audit: ["setup-audit"],
     source: ["setup-source"],
     issues: ["setup-issues"],
     data: ["setup-export", "setup-seo"],
@@ -1586,7 +1588,12 @@ test("render leaves Members and Access out for a member, a viewer and sign-in of
     await settle();
     await settle();
     const ids = tabIds(root);
-    assert.ok(!ids.includes("members") && !ids.includes("access"), role);
+    assert.ok(
+      !ids.includes("members") &&
+        !ids.includes("access") &&
+        !ids.includes("audit"),
+      role,
+    );
     // The URL's members tab is not shown, so the page opens its usual tab.
     assert.equal(
       walk(root).find((n) => n.attrs["aria-selected"] === "true").attrs.id,

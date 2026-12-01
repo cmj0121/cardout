@@ -53,6 +53,7 @@ type NewAgentToken struct {
 	AllRepos bool
 	Repos    []string
 	TTL      time.Duration
+	Via      string // how it was issued, for the audit log: "" on the board or API, "oauth"
 }
 
 // TokenAuth is a live agent token with its member's current role in the token's workspace.
@@ -159,7 +160,10 @@ func (s *SQL) CreateAgentToken(ctx context.Context, workspace int64, in NewAgent
 				return err
 			}
 		}
-		return nil
+		return s.audit(ctx, tx, workspace, AuditTokenCreate, tokenAudit{
+			ID: out.ID, Name: name, UserID: in.UserID, Login: m.Login, Access: in.Access, AllRepos: in.AllRepos, Repos: repos,
+			ExpiresAt: out.ExpiresAt, Via: in.Via,
+		})
 	})
 	if err != nil {
 		return AgentToken{}, "", err
@@ -241,25 +245,65 @@ func (s *SQL) tokenRepos(ctx context.Context, workspace, id int64) ([]string, er
 
 func (s *SQL) RevokeAgentToken(ctx context.Context, workspace, user, id int64) error {
 	return s.writeAlways(ctx, tokensLock, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, s.q("DELETE FROM agent_tokens WHERE workspace_id = ? AND user_id = ? AND id = ?"), workspace, user, id)
-		if err := mustAffect(res, err, "agent token %d not found", id); err != nil {
+		t := tokenAudit{ID: id, UserID: user}
+		err := tx.QueryRowContext(ctx, s.q("SELECT name, login FROM agent_tokens WHERE workspace_id = ? AND user_id = ? AND id = ?"),
+			workspace, user, id).Scan(&t.Name, &t.Login)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fail(NotFound, "agent token %d not found", id)
+		}
+		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, s.q("DELETE FROM repo_grants WHERE workspace_id = ? AND subject_kind = ? AND subject = ?"),
-			workspace, GrantToken, strconv.FormatInt(id, 10))
-		return err
+		if _, err := tx.ExecContext(ctx, s.q("DELETE FROM agent_tokens WHERE workspace_id = ? AND user_id = ? AND id = ?"), workspace, user, id); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, s.q("DELETE FROM repo_grants WHERE workspace_id = ? AND subject_kind = ? AND subject = ?"),
+			workspace, GrantToken, strconv.FormatInt(id, 10)); err != nil {
+			return err
+		}
+		return s.audit(ctx, tx, workspace, AuditTokenRevoke, t)
 	})
+}
+
+// tokenAudit is the audit detail of an agent token: what it is, never its value.
+type tokenAudit struct {
+	ID        int64    `json:"id"`
+	Name      string   `json:"name"`
+	UserID    int64    `json:"userId"`
+	Login     string   `json:"login"`
+	Access    string   `json:"access,omitempty"`
+	AllRepos  bool     `json:"allRepos,omitempty"`
+	Repos     []string `json:"repos,omitempty"`
+	ExpiresAt string   `json:"expiresAt,omitempty"`
+	Via       string   `json:"via,omitempty"`
+	Reason    string   `json:"reason,omitempty"`
 }
 
 // revokeMemberTokens revokes the agent tokens user holds in workspace, with their grants, in the
 // member's removal's transaction.
 func (s *SQL) revokeMemberTokens(ctx context.Context, tx *sql.Tx, workspace, user int64) error {
+	var revoked []tokenAudit
+	err := eachRow(ctx, tx, s.q("SELECT id, name, login FROM agent_tokens WHERE workspace_id = ? AND user_id = ? ORDER BY id"),
+		func(scan func(...any) error) error {
+			t := tokenAudit{UserID: user, Reason: "member removed"}
+			err := scan(&t.ID, &t.Name, &t.Login)
+			revoked = append(revoked, t)
+			return err
+		}, workspace, user)
+	if err != nil {
+		return err
+	}
+	for _, t := range revoked {
+		if err := s.audit(ctx, tx, workspace, AuditTokenRevoke, t); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, s.q("DELETE FROM repo_grants WHERE workspace_id = ? AND subject_kind = ? AND subject IN "+
 		"(SELECT CAST(id AS TEXT) FROM agent_tokens WHERE workspace_id = ? AND user_id = ?)"),
 		workspace, GrantToken, workspace, user); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, s.q("DELETE FROM agent_tokens WHERE workspace_id = ? AND user_id = ?"), workspace, user)
+	_, err = tx.ExecContext(ctx, s.q("DELETE FROM agent_tokens WHERE workspace_id = ? AND user_id = ?"), workspace, user)
 	return err
 }
 

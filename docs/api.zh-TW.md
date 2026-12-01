@@ -284,7 +284,26 @@ maxCards}, usage: {repos, members, cards}, state, graceUntil}`；限制為 `null
 開頭）；限制為 `null` 或省略表示不限，`maxMembers` 至少為 1。內建方案回 `conflict`。`PUT /admin/w/:slug/plan` 以
 `{"plan": "pro"}` 指定 workspace `:slug` 的方案，並回傳與 `GET /plan` 相同的內容；不存在的方案或 workspace 回
 `not_found`。管理員路由只接受在看板上登入的人（帶 `Origin` 的 session）：bearer token、agent token，以及不是管理員的人
-（包括 workspace 的 owner）都回 `forbidden`。每次管理員操作都會寫入 log（`admin action`，含操作者）。
+（包括 workspace 的 owner）都回 `forbidden`。每次管理員操作都會寫入稽核紀錄（見下）。
+
+### 稽核紀錄
+
+workspace 的成員與角色、repo 授權、agent token（不含 token 值）、GitHub App installation、方案與方案狀態、資料金鑰、
+規則與 repo 的每次變更，都在該變更的同一個 transaction 中寫入稽核紀錄：誰（`actor`：`{kind, name, member?}`，agent
+token 記其名稱與所屬成員）、做了什麼（`action` 與 `detail` 物件）、何時（`at`）。紀錄沒有筆數上限且不可修改：資料庫拒絕
+更新，只有刪除 workspace 時才移除它的紀錄。
+
+`GET /audit`（或 `GET /w/:slug/audit`）讓 workspace 的 owner 與 admin 讀取 `{entries: [{seq, at, actor, action,
+detail}], next}`，由新到舊，最多 `?limit=` 筆（1 到 200，預設 50）；以 `?before=<next>` 讀下一頁，最後一頁的 `next`
+為 `null`。member、viewer 與 agent token 回 `forbidden`。action 有 `workspace.create`、`workspace.state`、
+`member.add`、`member.role`、`member.remove`、`grant.set`、`grant.remove`、`token.create`（OAuth 同意發出的帶
+`via: "oauth"`）、`token.revoke`、`installation.link`（含被取代的 `replaced`）、`plan.assign`、`datakey.create`、
+`datakey.rewrap`、`datakey.replace`、`datakey.reseal`、`rules.change`（`changed` 的 key、`source` 與送出的 agent
+及成員；完整文字留在規則 log）、`repo.visibility`、`repo.create` 與 `repo.delete`。伺服器在啟動或排程時自行做的變更，
+actor 為 `{kind: "system", name: "cardout"}`。
+
+`GET /admin/audit` 與其他管理員路由一樣只給 CardOut 管理員，以相同格式回傳全伺服器的紀錄：`plan.set` 與
+`workspace.delete`，它們在所指的 workspace 刪除後仍保留。
 
 ### 超出方案：寬限期與唯讀
 

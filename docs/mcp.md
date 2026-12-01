@@ -150,7 +150,8 @@ an owner's or admin's may send `rules_yaml` or `defaults_yaml`; any other answer
 leaves the home defaults stored as they were. Rules an agent sends (`rules_yaml` or `defaults_yaml`) never make a
 repository public: `seo.visibility: public` from them stays `private` unless the repository already was public, which
 only the default branch's `.cardout.yaml` can make it. Each change of the rules is logged with the agent and the
-token's member.
+token's member, and written to the workspace's [audit log](api.md#audit-log) (`rules.change`, and `repo.visibility`
+when it turns public or private).
 
 `defaults_yaml` (at most 64 KiB) is the text of the agent machine's global defaults file, `~/.cardout.yaml` or
 `~/.cardout.yml`. The server lays the built-in defaults, then `defaults_yaml`, then the repository's file (or

@@ -41,12 +41,13 @@ func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker
 	a := &api{st: st, broker: b, mc: mc, logger: logger, drain: d, perUser: perUser, au: au, gh: gh, service: service, admins: admins, limits: lim}
 	p := &picker{au: au, gh: gh, st: st, mc: mc, logger: logger, api: a}
 	ii := &issueImporter{api: a, au: au, gh: gh}
-	v1 := r.Group("/api/v1", au.gate)
+	v1 := r.Group("/api/v1", au.gate, a.audited)
 	v1.GET("/workspaces", a.listWorkspaces)
 	v1.POST("/workspaces", a.createWorkspace)
 	v1.DELETE("/w/:slug", a.deleteWorkspace)
 	v1.PUT("/admin/plans/:name", a.admin, a.setPlan)
 	v1.PUT("/admin/w/:slug/plan", a.admin, a.assignPlan)
+	v1.GET("/admin/audit", a.admin, a.serverAudit)
 	// /api/v1/... is the default workspace; /api/v1/w/:slug/... the workspace :slug
 	scoped := []*gin.RouterGroup{v1.Group("", a.inDefault), v1.Group("/w/:slug", a.inWorkspace)}
 	for _, g := range scoped {
@@ -91,6 +92,7 @@ func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker
 		g.GET("/tokens", a.listTokens)
 		g.POST("/tokens", a.createToken)
 		g.DELETE("/tokens/:id", a.revokeToken)
+		g.GET("/audit", a.workspaceAudit)
 	}
 	return a
 }

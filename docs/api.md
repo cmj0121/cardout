@@ -310,7 +310,28 @@ defines plan `:name` (2 to 40 of `a-z`, `0-9` and `-`, starting with a letter) o
 plans answer `conflict`. `PUT /admin/w/:slug/plan` puts workspace `:slug` on `{"plan": "pro"}` and answers with its
 `GET /plan` body; an unknown plan or workspace answers `not_found`. The admin routes take only a person signed in on
 the board (a session sent with an `Origin`): the bearer token, an agent token and anyone who is not an admin,
-a workspace's owner included, answer `forbidden`. Each admin action is logged (`admin action`, with its actor).
+a workspace's owner included, answer `forbidden`. Each admin action is in the audit log (below).
+
+### Audit log
+
+Every change to a workspace's members and roles, repository grants, agent tokens (never their values), GitHub App
+installation, plan and plan state, data key, rules and repositories is written to the audit log in the change's own
+transaction: who (`actor`: `{kind, name, member?}`, an agent token's name with its member), what (`action`, with a
+`detail` object) and when (`at`). Rows have no limit and never change; the database refuses to update them, and only
+deleting the workspace removes its rows.
+
+`GET /audit` (or `GET /w/:slug/audit`) answers the workspace's owners and admins with `{entries: [{seq, at, actor,
+action, detail}], next}`, newest first, at most `?limit=` rows (1 to 200, default 50); `?before=<next>` reads the next
+page, and `next` is `null` on the last. A member, a viewer and an agent token answer `forbidden`. The actions are
+`workspace.create`, `workspace.state`, `member.add`, `member.role`, `member.remove`, `grant.set`, `grant.remove`,
+`token.create` (`via: "oauth"` for an OAuth consent), `token.revoke`, `installation.link` (with the installation it
+`replaced`), `plan.assign`, `datakey.create`, `datakey.rewrap`, `datakey.replace`, `datakey.reseal`, `rules.change`
+(the keys `changed`, their `source` and the agent and member that sent them; the texts stay in the rules log),
+`repo.visibility`, `repo.create` and `repo.delete`. The server's own changes, at start or on schedule, have the actor
+`{kind: "system", name: "cardout"}`.
+
+`GET /admin/audit` answers a CardOut admin, as the other admin routes, with the server-wide rows in the same shape:
+`plan.set` and `workspace.delete`, which outlive the workspace they name.
 
 ### Over a plan: grace and read only
 

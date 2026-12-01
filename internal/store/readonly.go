@@ -125,8 +125,14 @@ func (s *SQL) settle(ctx context.Context, tx *sql.Tx, workspace int64) (bool, er
 	if next == state && nextUntil == until {
 		return false, nil
 	}
-	_, err = tx.ExecContext(ctx, s.q("UPDATE workspaces SET state = ?, grace_until = ? WHERE id = ?"), next, nextUntil, workspace)
-	return err == nil, err
+	if _, err = tx.ExecContext(ctx, s.q("UPDATE workspaces SET state = ?, grace_until = ? WHERE id = ?"), next, nextUntil, workspace); err != nil {
+		return false, err
+	}
+	detail := map[string]any{"from": state, "to": next, "usage": u}
+	if nextUntil.Valid {
+		detail["graceUntil"] = nextUntil.String
+	}
+	return true, s.audit(ctx, tx, workspace, AuditWorkspaceState, detail)
 }
 
 // settleAll settles every workspace on plan.

@@ -55,8 +55,10 @@ func (s *SQL) dataKey(ctx context.Context, tx *sql.Tx, workspace int64) (*secret
 	if err != nil {
 		return nil, err
 	}
-	if n, err := res.RowsAffected(); err != nil || n == 1 {
-		return k, err
+	if n, err := res.RowsAffected(); err != nil {
+		return nil, err
+	} else if n == 1 {
+		return k, s.audit(ctx, tx, workspace, AuditDataKeyCreate, struct{}{})
 	}
 	return s.dataKey(ctx, tx, workspace)
 }
@@ -150,6 +152,7 @@ func (s *SQL) upgradeDataKeys(ctx context.Context, tx *sql.Tx, out *KeyUpgrade) 
 	for _, r := range all {
 		var k *secret.DataKey
 		stale := r.wrapped == nil
+		action := AuditDataKeyCreate
 		if r.wrapped != nil {
 			if k, stale, err = s.box.Unwrap(r.wrapped, workspaceKeyAAD(r.id)); err != nil {
 				// a key no secret opens is replaced only while it seals nothing
@@ -163,8 +166,10 @@ func (s *SQL) upgradeDataKeys(ctx context.Context, tx *sql.Tx, out *KeyUpgrade) 
 					continue
 				}
 				k, stale = nil, true
+				action = AuditDataKeyReplace
 			} else if stale {
 				out.Rewrapped++
+				action = AuditDataKeyRewrap
 			}
 		}
 		if k == nil {
@@ -174,6 +179,9 @@ func (s *SQL) upgradeDataKeys(ctx context.Context, tx *sql.Tx, out *KeyUpgrade) 
 		keys[r.id] = k
 		if !stale {
 			continue
+		}
+		if err := s.audit(ctx, tx, r.id, action, struct{}{}); err != nil {
+			return nil, err
 		}
 		wrapped, err := s.box.Wrap(k, workspaceKeyAAD(r.id))
 		if err != nil {
@@ -260,6 +268,9 @@ func (s *SQL) upgradeRepoTokens(ctx context.Context, tx *sql.Tx, keys map[int64]
 		}
 		if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET token_cipher = ?, token_salt = ?, token_nonce = ?, token_version = ? WHERE hash = ?"),
 			c, salt, nonce, tokenDataKey, r.hash); err != nil {
+			return err
+		}
+		if err := s.audit(ctx, tx, r.workspace, AuditDataKeyReseal, map[string]string{"repo": r.hash}); err != nil {
 			return err
 		}
 		out.Resealed++

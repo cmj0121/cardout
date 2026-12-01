@@ -255,6 +255,9 @@ func (f fakeStore) WebhookDelivery(context.Context, string) (bool, error) { retu
 func (f fakeStore) SettleWorkspaces(context.Context) ([]store.WorkspacePlan, error) {
 	return nil, f.err
 }
+func (f fakeStore) ListAudit(context.Context, int64, int64, int) (store.AuditPage, error) {
+	return store.AuditPage{}, f.err
+}
 func (f fakeStore) ListGrants(context.Context, int64) ([]store.Grant, error) { return nil, f.err }
 func (f fakeStore) SetGrant(context.Context, int64, store.Grant) (store.Grant, error) {
 	return store.Grant{}, f.err
@@ -425,7 +428,7 @@ var readOnly = map[string]bool{
 	"SignIn": true, "AgentTokenAuth": true, "ListAgentTokens": true, "Session": true, "SessionToken": true, "OwnerLogin": true,
 	"ListWorkspaces": true, "CheckGitHost": true, "WorkspaceID": true,
 	"MultiWorkspace": true, "MemberOf": true, "ListMembers": true,
-	"ListGrants": true, "RepoAccess": true, "RepoWorkspace": true,
+	"ListGrants": true, "RepoAccess": true, "RepoWorkspace": true, "ListAudit": true,
 	"CreateWorkspace":       true, // tells only its owner's streams; see TestNotifyingWorkspaceChanges
 	"EnsureOwner":           true, // the owner's own row: it changes no one's access
 	"CreateAgentToken":      true, // a new token changes no one's open stream

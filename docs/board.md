@@ -94,7 +94,7 @@ repository first.
   **Repo setup** to replace it (see [Modes](modes.md#when-github-refuses-the-borrowed-token)).
 - **Repo setup** sorts its sections into tabs: **General** (name, key and card counts, the workspace's plan and
   usage, and the UI language), **Rules**, **Agents** (install, register, and, when signed in, your own agent
-  tokens), **Members** and **Access** (shown only to a signed-in owner or admin of the workspace), **Connection**
+  tokens), **Members**, **Access** and **Audit log** (shown only to a signed-in owner or admin of the workspace), **Connection**
   (source and token), **Integrations** (GitHub issues, shown only when they can be imported), **Data** (export and
   search engines) and **Danger zone** (delete).
   The open tab is in the URL, `#/repo/settings/<tab>?repo=<hash>`, so a reload or a shared link opens it again;
@@ -106,6 +106,8 @@ repository first.
   with the reason beside them, as are an owner's for an admin, who cannot make owners either. **Access** gives each
   member and viewer **No access**, **Read** or **Read and write** per repository (a viewer only reads, so write is
   not offered); owners and admins reach every repository. Both apply at once (see [API](api.md#members)).
+- **Audit log** lists who changed the workspace's members, roles, access, agent tokens, installation, plan, keys,
+  rules and repositories, and when, newest first; **Load more** reads the next page (see [API](api.md#audit-log)).
 - **Repo setup** (the gear in the navbar) shows the repo's card counts, its **Source** (URL, default
   branch, read status with the last error, and its access token, which you can add, replace or remove), its rules
   in force (read-only: change them in `.cardout.yaml` on the default branch) with **Refresh rules**, **Export

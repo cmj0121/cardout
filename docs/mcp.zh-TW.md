@@ -137,7 +137,7 @@ workspace 中、只對 token 與其成員都能存取的儲存庫作用；唯讀
 的 token 能送 `rules_yaml` 或 `defaults_yaml`，其他 token 回 `forbidden`；成員的 sync 不會改動已存的 home 全域預設。
 agent 送來的規則（`rules_yaml` 或 `defaults_yaml`）不會讓儲存庫變成公開：其中的 `seo.visibility: public` 仍為
 `private`，除非儲存庫原本已是公開，而這只能由預設分支的 `.cardout.yaml` 設定。每次規則變更都會記錄 agent 與 token
-所屬的成員。
+所屬的成員，並寫入 workspace 的[稽核紀錄](api.zh-TW.md#稽核紀錄)（`rules.change`，公開狀態改變時另有 `repo.visibility`）。
 
 `defaults_yaml`（最多 64 KiB）是 agent 機器上全域預設檔 `~/.cardout.yaml` 或 `~/.cardout.yml` 的內容。伺服器依序以
 內建預設、`defaults_yaml`、儲存庫的檔案（或 `rules_yaml`）逐 key 覆寫：map 逐層合併，清單整個取代；儲存庫檔案寫

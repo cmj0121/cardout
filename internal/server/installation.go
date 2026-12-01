@@ -45,7 +45,7 @@ type pendingInstall struct {
 func registerInstallation(r *gin.Engine, a *api, app GitHubApp) {
 	in := &installer{api: a, app: app, tokens: a.mc.creds.app, pending: map[string]pendingInstall{}}
 	r.GET(appSetupPath, in.setup)
-	v1 := r.Group("/api/v1", a.au.gate)
+	v1 := r.Group("/api/v1", a.au.gate, a.audited)
 	for _, g := range []*gin.RouterGroup{v1.Group("", a.inDefault), v1.Group("/w/:slug", a.inWorkspace)} {
 		g.GET("/installation", in.status)
 		g.POST("/installation/start", in.start)

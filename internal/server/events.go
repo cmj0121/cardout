@@ -1000,3 +1000,7 @@ func (n *notifying) InstallationWorkspace(ctx context.Context, id int64) (int64,
 func (n *notifying) WebhookDelivery(ctx context.Context, id string) (bool, error) {
 	return n.st.WebhookDelivery(ctx, id)
 }
+
+func (n *notifying) ListAudit(ctx context.Context, workspace, before int64, limit int) (store.AuditPage, error) {
+	return n.st.ListAudit(ctx, workspace, before, limit)
+}

@@ -47,12 +47,23 @@ func (s *SQL) LinkInstallation(ctx context.Context, workspace int64, in Installa
 		case !errors.Is(err, sql.ErrNoRows):
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, s.q("DELETE FROM installations WHERE workspace_id = ?"), workspace); err != nil {
+		detail := installationAudit{ID: in.ID, Account: account}
+		var old installationAudit
+		err = tx.QueryRowContext(ctx, s.q("SELECT installation_id, account FROM installations WHERE workspace_id = ?"), workspace).Scan(&old.ID, &old.Account)
+		switch {
+		case err == nil:
+			detail.Replaced = &old
+			if _, err := tx.ExecContext(ctx, s.q("DELETE FROM installations WHERE workspace_id = ?"), workspace); err != nil {
+				return err
+			}
+		case !errors.Is(err, sql.ErrNoRows):
 			return err
 		}
-		_, err = tx.ExecContext(ctx, s.q("INSERT INTO installations (installation_id, workspace_id, account, created_at) VALUES (?, ?, ?, ?)"),
-			in.ID, workspace, account, out.CreatedAt)
-		return err
+		if _, err = tx.ExecContext(ctx, s.q("INSERT INTO installations (installation_id, workspace_id, account, created_at) VALUES (?, ?, ?, ?)"),
+			in.ID, workspace, account, out.CreatedAt); err != nil {
+			return err
+		}
+		return s.audit(ctx, tx, workspace, AuditInstallationLink, detail)
 	})
 	if err != nil {
 		return Installation{}, err
@@ -68,4 +79,11 @@ func (s *SQL) WorkspaceInstallation(ctx context.Context, workspace int64) (Insta
 		return Installation{}, fail(NotFound, "no GitHub App installation is linked to this workspace")
 	}
 	return in, err
+}
+
+// installationAudit is the audit detail of linking an installation: it and the one it unlinked.
+type installationAudit struct {
+	ID       int64              `json:"installationId"`
+	Account  string             `json:"account"`
+	Replaced *installationAudit `json:"replaced,omitempty"`
 }
