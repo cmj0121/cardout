@@ -102,7 +102,8 @@ OAuth App、`repo` scope，以及如何忘記或撤銷 token，請見 [GitHub �
 ## Loopback 之外
 
 `--public-url` 會開啟公開模式：伺服器可監聽任何位址，但其他電腦只能存取 `/healthz`、`/readyz`、`/robots.txt`、
-`/sitemap.xml`、`/sitemap.txt` 與 `/r/<HASH>`，也就是 `.cardout.yaml` 設定 `seo.visibility: public` 的儲存庫的入口頁面。
+`/sitemap.xml`、`/sitemap.txt` 與 `/w/<slug>/r/<HASH>`，也就是 `.cardout.yaml` 設定 `seo.visibility: public` 的儲存庫的入口頁面
+（舊的 `/r/<HASH>` 會轉址到這裡）。
 伺服器沒有內建 TLS，前方的 proxy 必須把 `Host` 設為公開 host，並加上 `X-Forwarded-For` 等轉送 header。
 使用前請先閱讀[公開模式](modes.zh-TW.md#公開模式)。
 

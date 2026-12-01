@@ -105,7 +105,7 @@ repository first.
   and **Manual** registers one by its git URL with an optional GitHub access token, **Install for agents**, with
   copy buttons for the install prompt and the `claude mcp add` line for the board's address, and **Search
   engines**, which shows the repo's `seo.visibility`, links to `robots.txt`, the sitemaps and, when public,
-  `/r/<hash>`, and a copyable
+  `/w/<slug>/r/<hash>`, and a copyable
   `seo:` snippet for `.cardout.yaml`. The version is in the account menu.
 - **Name**, in **Repo setup**'s **General** tab and shown whatever the repo's read status, renames the repo on the
   board; the hash and card keys stay. **Save name** with the field empty goes back to `owner/repo`; a name over 200 characters

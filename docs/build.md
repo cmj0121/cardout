@@ -106,10 +106,10 @@ public URL. Sign-in asks for the `repo`, `read:user` and `user:email` scopes. Se
 ## Beyond loopback
 
 `--public-url` turns on public mode: the server may listen on any address, but other machines reach only
-`/healthz`, `/readyz`, `/robots.txt`, `/sitemap.xml`, `/sitemap.txt` and `/r/<HASH>`, the entry pages of
-repositories whose `.cardout.yaml` sets `seo.visibility: public`. There is no TLS built in; a proxy in front must
-set `Host` to the public host and add a forwarding header such as `X-Forwarded-For`. See
-[Public mode](modes.md#public-mode) before you use it.
+`/healthz`, `/readyz`, `/robots.txt`, `/sitemap.xml`, `/sitemap.txt` and `/w/<slug>/r/<HASH>`, the entry pages
+of repositories whose `.cardout.yaml` sets `seo.visibility: public` (the old `/r/<HASH>` redirects there). There
+is no TLS built in; a proxy in front must set `Host` to the public host and add a forwarding header such as
+`X-Forwarded-For`. See [Public mode](modes.md#public-mode) before you use it.
 
 [Service mode](modes.md#service-mode) puts CardOut on a server for its one owner. The board, the API and the agent
 tools answer any machine that sends the bearer token `CARDOUT_TOKEN` or holds a GitHub sign-in of the account that

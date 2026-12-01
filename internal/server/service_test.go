@@ -415,7 +415,7 @@ func TestServiceOpenPagesSkipSessionLookup(t *testing.T) {
 		WithPublicURL(svcPublic), WithService(ServiceConfig{Token: svcToken, Owner: svcOwner}))
 	cl := svcClient{remote: svcRemote, host: svcHost, cookie: &http.Cookie{Name: sessionCookie, Value: "stale"}}
 	e := &svcEnv{}
-	for _, p := range []string{"/", "/index.html", "/robots.txt", "/sitemap.xml", "/r/ABCDEF12", "/healthz", "/readyz", "/auth/github/login"} {
+	for _, p := range []string{"/", "/index.html", "/robots.txt", "/sitemap.xml", "/r/ABCDEF12", "/w/default/r/ABCDEF12", "/healthz", "/readyz", "/auth/github/login"} {
 		e.do(t, h, cl, "GET", p, "")
 	}
 	if n := st.sessions.Load(); n != 0 {

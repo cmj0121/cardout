@@ -248,15 +248,17 @@ func TestRemoteGate(t *testing.T) {
 	}
 	const remote = "203.0.113.9:4321"
 
-	for path, typ := range map[string]string{"/robots.txt": textType, "/sitemap.xml": xmlType, "/sitemap.txt": textType, "/r/" + repoB: htmlType} {
+	for path, typ := range map[string]string{"/robots.txt": textType, "/sitemap.xml": xmlType, "/sitemap.txt": textType, "/w/default/r/" + repoB: htmlType} {
 		for _, method := range []string{http.MethodGet, http.MethodHead} {
 			if rec := do(method, path, remote, nil); rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != typ {
 				t.Errorf("remote %s %s = %d %q, want 200 %q", method, path, rec.Code, rec.Header().Get("Content-Type"), typ)
 			}
 		}
 	}
-	if rec := do(http.MethodGet, "/r/"+strings.ToLower(repoB), remote, nil); rec.Code != http.StatusMovedPermanently {
-		t.Errorf("remote lowercase /r = %d, want 301", rec.Code)
+	for _, path := range []string{"/r/" + repoB, "/r/" + strings.ToLower(repoB), "/w/default/r/" + strings.ToLower(repoB)} {
+		if rec := do(http.MethodGet, path, remote, nil); rec.Code != http.StatusMovedPermanently || rec.Header().Get("Location") != "/w/default/r/"+repoB {
+			t.Errorf("remote GET %s = %d %q, want 301", path, rec.Code, rec.Header().Get("Location"))
+		}
 	}
 
 	buf.Reset()
@@ -273,6 +275,13 @@ func TestRemoteGate(t *testing.T) {
 		{http.MethodGet, "/r/"},
 		{http.MethodGet, "/r/" + repoB + "/x"},
 		{http.MethodGet, "/r/.."},
+		{http.MethodGet, "/w/default"},
+		{http.MethodGet, "/w/default/r/"},
+		{http.MethodGet, "/w//r/" + repoB},
+		{http.MethodGet, "/w/../r/" + repoB},
+		{http.MethodGet, "/w/default/r/" + repoB + "/x"},
+		{http.MethodGet, "/w/a/b/r/" + repoB},
+		{http.MethodPost, "/w/default/r/" + repoB},
 		{http.MethodGet, "/robots.txt/"},
 		{http.MethodGet, "/ROBOTS.TXT"},
 	}
@@ -309,7 +318,7 @@ func TestRemoteGate(t *testing.T) {
 
 	// A same-host proxy makes every peer loopback: the public Host is gated too.
 	for _, host = range []string{"cards.example.com", "CARDS.example.com", "cards.example.com:443"} {
-		for _, path := range []string{"/robots.txt", "/sitemap.xml", "/sitemap.txt", "/r/" + repoB} {
+		for _, path := range []string{"/robots.txt", "/sitemap.xml", "/sitemap.txt", "/w/default/r/" + repoB} {
 			if rec := do(http.MethodGet, path, "127.0.0.1:5555", nil); rec.Code != http.StatusOK {
 				t.Errorf("loopback peer Host %s GET %s = %d, want 200", host, path, rec.Code)
 			}
@@ -333,7 +342,7 @@ func TestRemoteGateForwarded(t *testing.T) {
 		{http.MethodGet, "/"}, {http.MethodGet, "/api/v1/repos"}, {http.MethodPost, "/api/v1/repos"},
 		{http.MethodPost, "/mcp"}, {http.MethodGet, "/mcp"},
 	}
-	seo := []string{"/robots.txt", "/sitemap.xml", "/sitemap.txt", "/r/" + repoB}
+	seo := []string{"/robots.txt", "/sitemap.xml", "/sitemap.txt", "/w/default/r/" + repoB}
 	for _, publicURL := range []string{"https://cards.example.com", ""} {
 		h, err := remoteGate(e.h, publicURL, zerolog.Nop())
 		if err != nil {

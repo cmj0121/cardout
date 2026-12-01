@@ -205,7 +205,11 @@ test("seoLinks lists the crawler files, plus the repo page when public", () => {
   assert.equal(seoLinks(ORIGIN, "AB12", undefined).length, 3);
   assert.equal(
     seoLinks(ORIGIN, "AB12", "public").at(-1).href,
-    `${ORIGIN}/r/AB12`,
+    `${ORIGIN}/w/default/r/AB12`,
+  );
+  assert.equal(
+    seoLinks(ORIGIN, "AB12", "public", "acme").at(-1).href,
+    `${ORIGIN}/w/acme/r/AB12`,
   );
 });
 

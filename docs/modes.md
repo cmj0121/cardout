@@ -23,15 +23,16 @@ server the URL it is reached at, and it may listen on any address:
 cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com
 ```
 
-| Path           | What a remote client gets                                                                 |
-| -------------- | ----------------------------------------------------------------------------------------- |
-| `/robots.txt`  | `Disallow: /`, plus `Allow: /r/<HASH>$` for each public repository and a `Sitemap:` line. |
-| `/sitemap.xml` | A sitemaps.org `urlset` with one `/r/<HASH>` URL per public repository.                   |
-| `/sitemap.txt` | The same URLs, one per line.                                                              |
-| `/r/<HASH>`    | The public repository's entry page: its name and card counts per status.                  |
-| `/healthz`     | The liveness probe (see [Probes](#probes)).                                               |
-| `/readyz`      | The readiness probe (see [Probes](#probes)).                                              |
-| Anything else  | `404 not found`: the board, `/api/*`, `/mcp`, `/skill/*` and `/metrics`.                  |
+| Path                 | What a remote client gets                                                                    |
+| -------------------- | -------------------------------------------------------------------------------------------- |
+| `/robots.txt`        | `Disallow: /`, an `Allow: /w/<slug>/r/<HASH>$` per public repository, and a `Sitemap:` line. |
+| `/sitemap.xml`       | A sitemaps.org `urlset` with one `/w/<slug>/r/<HASH>` URL per public repository.             |
+| `/sitemap.txt`       | The same URLs, one per line.                                                                 |
+| `/w/<slug>/r/<HASH>` | The public repository's entry page: its name and card counts per status.                     |
+| `/r/<HASH>`          | `301` to the public repository's `/w/<slug>/r/<HASH>`.                                       |
+| `/healthz`           | The liveness probe (see [Probes](#probes)).                                                  |
+| `/readyz`            | The readiness probe (see [Probes](#probes)).                                                 |
+| Anything else        | `404 not found`: the board, `/api/*`, `/mcp`, `/skill/*` and `/metrics`.                     |
 
 Only `GET` and `HEAD` of those paths reach the server from another machine, from any client whose `Host`
 is the public host, or from any request that carries a forwarding header (`X-Forwarded-For`, `X-Forwarded-Host`,
@@ -39,8 +40,9 @@ is the public host, or from any request that carries a forwarding header (`X-For
 headers keep full access.
 
 URLs in the files and the entry page's canonical link start with `--public-url`; without the flag they use the
-request's `Host`. A lower-case hash in `/r/<hash>` redirects to the upper-case one; an unknown or private
-hash answers `404`.
+request's `Host`. `<slug>` is the slug of the workspace that owns the repository, `default` for the default
+workspace. A lower-case hash redirects to the upper-case `/w/<slug>/r/<HASH>`; an unknown or private hash, or a
+`<slug>` other than the repository's workspace, answers `404`.
 
 Rules for `--public-url`:
 
@@ -133,7 +135,8 @@ Without a credential, a request reaches only the open surface:
 | Path                                                        | What is open                                      |
 | ----------------------------------------------------------- | ------------------------------------------------- |
 | `/healthz`, `/readyz`                                       | `GET`, `HEAD`: the [probes](#probes).             |
-| `/robots.txt`, `/sitemap.xml`, `/sitemap.txt`, `/r/<HASH>`  | `GET`, `HEAD`, as in [public mode](#public-mode). |
+| `/robots.txt`, `/sitemap.xml`, `/sitemap.txt`               | `GET`, `HEAD`, as in [public mode](#public-mode). |
+| `/w/<slug>/r/<HASH>`, `/r/<HASH>`                           | `GET`, `HEAD`, as in [public mode](#public-mode). |
 | `/auth/github/login`, `/auth/github/callback`               | Sign-in; the callback lets in only the owner.     |
 | `/auth/logout`                                              | `POST`, which follows its `Origin` rule.          |
 | `/.well-known/oauth-*`, `/oauth/*`                          | OAuth for agents, with sign-in on.                |
@@ -719,8 +722,8 @@ non-GitHub hosts. A bind mount in place of the volume must be writable by that u
   `http://127.0.0.1:8080/readyz`, so it assumes the server listens on 8080, and a container is healthy only while
   its database answers. `/readyz` stays open in service mode, so the check needs no token.
 - **`--demo` is a smoke test only.** It seeds demo repositories and cards into an empty database, but none of them
-  is public, so the sitemaps are empty and every `/r/<hash>` answers `404`. Their remotes are on `example.invalid`,
-  so the merge loop logs a fetch error for each of them; that is expected.
+  is public, so the sitemaps are empty and every `/w/<slug>/r/<hash>` and `/r/<hash>` answers `404`. Their remotes
+  are on `example.invalid`, so the merge loop logs a fetch error for each of them; that is expected.
 - **`/metrics`.** In public mode, requests from the host reach the container through Docker's NAT, not loopback, so
   they get `404`; read the metrics from inside the container, for example
   `docker compose --profile green exec cardout-blue wget -qO- http://127.0.0.1:8080/metrics` (or `cardout-green`
