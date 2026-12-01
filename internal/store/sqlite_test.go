@@ -1739,7 +1739,7 @@ func TestLegacyRulesReadAsPrivate(t *testing.T) {
 	if err != nil || r.Visibility != "private" || r.Parallel != 3 || r.DefaultBranch != "trunk" || r.AutoMerge || r.AutoQueuedBy != "human" || r.Language != "" || r.Skills == nil || len(r.Skills) != 0 {
 		t.Fatalf("rules = %+v, %v", r, err)
 	}
-	if _, r, err = s.SyncRules(ctx, repoA, []byte("version: 1\nrepo:\n  hash: "+repoA+"\nseo:\n  visibility: public\nagents:\n  parallel: 6\n"), SourceAgent, agentA); err != nil || r.Visibility != "public" || r.Parallel != 6 {
+	if _, r, err = s.SyncRules(ctx, repoA, []byte("version: 1\nrepo:\n  hash: "+repoA+"\nseo:\n  visibility: public\nagents:\n  parallel: 6\n"), SourceRemote, agentA); err != nil || r.Visibility != "public" || r.Parallel != 6 {
 		t.Fatalf("sync = %+v, %v", r, err)
 	}
 	if r, err = s.GetRules(ctx, repoA); err != nil || r.Visibility != "public" || r.Parallel != 6 || r.AutoMerge {
@@ -2006,7 +2006,7 @@ func TestPublicRepos(t *testing.T) {
 		t.Fatal(err)
 	}
 	for hash, v := range map[string]string{repoB: "public", "C0FFEE00": "public", "E0E0E0E0": "private"} {
-		if _, _, err := s.SyncRules(ctx, hash, []byte("version: 1\nrepo:\n  hash: "+hash+"\nseo:\n  visibility: "+v+"\n"), SourceAgent, agentA); err != nil {
+		if _, _, err := s.SyncRules(ctx, hash, []byte("version: 1\nrepo:\n  hash: "+hash+"\nseo:\n  visibility: "+v+"\n"), SourceRemote, agentA); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -2343,7 +2343,7 @@ func TestRepoCheckTimes(t *testing.T) {
 
 	// The synced rules' interval, on every way a repo is read.
 	text := "version: 1\nrepo:\n  hash: " + repoA + "\nmerge_check:\n  interval: 5m\nseo:\n  visibility: public\n"
-	if _, _, err := s.SyncRules(ctx, repoA, []byte(text), SourceAgent, agentA); err != nil {
+	if _, _, err := s.SyncRules(ctx, repoA, []byte(text), SourceRemote, agentA); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadOK}); err != nil {

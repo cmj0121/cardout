@@ -64,7 +64,8 @@ func (e *seoEnv) move(t *testing.T, hash, slug string) {
 func (e *seoEnv) visibility(t *testing.T, hash, v string) {
 	t.Helper()
 	text := "version: 1\nrepo:\n  hash: " + hash + "\nseo:\n  visibility: " + v + "\n"
-	if _, _, err := e.st.SyncRules(context.Background(), hash, []byte(text), store.SourceAgent, store.Actor{Kind: "agent", Name: "claude"}); err != nil {
+	// only the default branch's .cardout.yaml makes a repository public
+	if _, _, err := e.st.SyncRules(context.Background(), hash, []byte(text), store.SourceRemote, store.Actor{Kind: "agent", Name: "claude"}); err != nil {
 		t.Fatal(err)
 	}
 }

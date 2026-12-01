@@ -254,10 +254,10 @@ func TestServiceSignInMembers(t *testing.T) {
 	if list, err := e.st.ListMembers(context.Background(), store.DefaultWorkspace); err != nil || len(list) != 1 || list[0].Role != store.RoleMember {
 		t.Fatalf("a member's sign-in changed the members: %+v, %v", list, err)
 	}
-	// a member gets no OAuth grant: MCP stays the owner's until agent tokens
+	// a member may connect an application too, within their own workspaces
 	rec = e.do(t, req{path: "/oauth/authorize?" + authorizeQuery(oauthRedirect).Encode(), cookies: []*http.Cookie{s}})
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("member's OAuth authorize = %d, want 403", rec.Code)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("member's OAuth authorize = %d, want 200", rec.Code)
 	}
 }
 
