@@ -5,6 +5,7 @@ import {
   iconAction,
   illustration,
   loadingIn,
+  modalFocus,
   setIcon,
   tip,
 } from "../dom.js";
@@ -819,6 +820,7 @@ export function confirmCloseMerged(dialog, { api, toast }, { repo, count }) {
     { once: true },
   );
   dialog.append(form);
+  modalFocus(dialog, { opener: document.activeElement });
   dialog.showModal();
   confirm.focus();
   return form;

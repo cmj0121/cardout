@@ -4,6 +4,7 @@ import {
   icon,
   iconAction,
   loadingIn,
+  modalFocus,
   relabel,
   setBusy,
 } from "../dom.js";
@@ -290,14 +291,10 @@ export function openActionDialog(
     ),
   );
   dialog.replaceChildren(form);
-  dialog.addEventListener(
-    "close",
-    () => {
-      form.removeAttribute("data-dirty");
-      (opener?.isConnected ? opener : fallback?.())?.focus();
-    },
-    { once: true },
-  );
+  dialog.addEventListener("close", () => form.removeAttribute("data-dirty"), {
+    once: true,
+  });
+  modalFocus(dialog, { opener, fallback });
   dialog.showModal();
   text.focus();
   return form;
@@ -1168,6 +1165,7 @@ function createModal(ctx) {
 
   m.unsubscribe = ctx.api.subscribe(() => draw(m));
   document.body.append(dialog);
+  modalFocus(dialog, { opener: null });
   dialog.showModal();
   return m;
 }

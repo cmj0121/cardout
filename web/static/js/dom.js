@@ -650,8 +650,62 @@ export function illustration(name) {
   return root;
 }
 
+const TABBABLE =
+  "a[href], button, input, select, textarea, summary, [tabindex]";
+
+// The controls under `root` that Tab reaches, in order: shown, enabled and
+// not taken out of the order by tabindex="-1" (a roving tab set's others).
+export function tabbables(root) {
+  return [...root.querySelectorAll(TABBABLE)].filter(
+    (el) =>
+      !el.disabled &&
+      el.type !== "hidden" &&
+      el.getAttribute("tabindex") !== "-1" &&
+      el.getClientRects().length > 0,
+  );
+}
+
+// Where Tab (Shift+Tab when `back`) from `active` goes so focus stays among
+// `items`: past the last to the first, before the first to the last, and in
+// from anywhere else (the dialog, its title). → null when Tab may go on.
+export function tabWrap(items, active, back = false) {
+  if (items.length === 0) return null;
+  const edge = back ? items[0] : items.at(-1);
+  if (items.includes(active) && active !== edge) return null;
+  return back ? items.at(-1) : items[0];
+}
+
+// The dialogs that already keep Tab inside; the shared #dialog opens often.
+const trapped = new WeakSet();
+
+// Keeps Tab inside the modal `dialog` and, once it closes, puts focus back on
+// `opener` while it is still on the page, else on `fallback()`. Call it
+// before showModal(), while the opener has focus; opener null with no
+// fallback leaves the return to the caller.
+export function modalFocus(
+  dialog,
+  { opener = dialog.ownerDocument?.activeElement, fallback } = {},
+) {
+  if (!trapped.has(dialog)) {
+    trapped.add(dialog);
+    dialog.addEventListener("keydown", (e) => {
+      if (e.key !== "Tab" || e.altKey || e.ctrlKey || e.metaKey) return;
+      const active = dialog.ownerDocument?.activeElement;
+      const to = tabWrap(tabbables(dialog), active, e.shiftKey);
+      if (!to) return;
+      e.preventDefault();
+      to.focus();
+    });
+  }
+  dialog.addEventListener(
+    "close",
+    () => (opener?.isConnected ? opener : fallback?.())?.focus(),
+    { once: true },
+  );
+}
+
 // The loading mark: three cards dealt into a fan, in turn, while label is
-// read out as a status. Motion only; CSS calms it under reduced motion.
+// read out as a status. Motion only; CSS stills it under reduced motion.
 export function loader(label) {
   return h(
     "div",
@@ -677,7 +731,8 @@ export function loadingIn(root, label, delay = 200) {
 }
 
 // A button whose request is in flight: disabled, and aria-busy, which CSS
-// animates. Its label stays, so the busy button keeps its width and name.
+// marks with a spinner, held still under reduced motion. Its label stays, so
+// the busy button keeps its width and name.
 export function setBusy(button, on) {
   button.disabled = on;
   if (on) button.setAttribute("aria-busy", "true");
