@@ -6,7 +6,10 @@ import { STATUSES } from "../model.js";
 import {
   SETUP_STATUSES,
   cardsText,
+  confirmsDelete,
   copyText,
+  deleteForm,
+  deleteSection,
   exportCards,
   exportedText,
   installLines,
@@ -288,7 +291,11 @@ test("a chip toggle redraws the page but keeps the add-URL form and register sec
   await settle();
   const main = walk(root).find((n) => n.tag === "main");
   const forms = walk(root).filter((n) => n.tag === "form");
-  assert.equal(forms.length, 1, "the add-URL form; registering is in a dialog");
+  assert.equal(
+    forms.length,
+    2,
+    "the add-URL form and the delete form; registering is in a dialog",
+  );
   const url = walk(forms[0]).find((n) => n.attrs.name === "url");
   url.value = "https://github.com/me/half";
   const register = walk(root).find((n) => n.attrs.id === "setup-register");
@@ -938,4 +945,148 @@ test("rulesSection shows where the rules came from and who sent them", () => {
   );
   assert.equal(rulesSource(read()), null);
   assert.equal(rulesSource(undefined), null);
+});
+
+test("confirmsDelete wants the repo name exactly, spaces around it aside", () => {
+  const repo = { hash: "AB12CD34", name: "me/demo" };
+  assert.equal(confirmsDelete(repo, ""), false);
+  assert.equal(confirmsDelete(repo, "me/dem"), false);
+  assert.equal(confirmsDelete(repo, "ME/DEMO"), false);
+  assert.equal(confirmsDelete(repo, "AB12CD34"), false);
+  assert.equal(confirmsDelete(repo, " me/demo "), true);
+});
+
+// The delete form of repo, with what it called and where it went.
+function deleteFixture(repo, api = createFakeApi({ repos: [repo] })) {
+  const toasts = [];
+  let deleted = 0;
+  const form = deleteForm({
+    api,
+    toast: (...args) => toasts.push(args),
+    repo,
+    onDeleted: () => deleted++,
+  });
+  const input = walk(form).find((n) => n.tag === "input");
+  const button = walk(form).find((n) => n.tag === "button");
+  const type = (text) => {
+    input.value = text;
+    input.listeners.input();
+  };
+  const submit = () => form.listeners.submit({ preventDefault() {} });
+  return {
+    api,
+    form,
+    input,
+    button,
+    type,
+    submit,
+    toasts,
+    deleted: () => deleted,
+  };
+}
+
+test("Delete stays off until the repo name is typed, and asks the server only then", async () => {
+  const repo = { hash: "AB12CD34", name: "me/demo" };
+  const d = deleteFixture(repo);
+  assert.match(d.form.textContent, /Type me\/demo to confirm/);
+  assert.equal(d.button.attrs["aria-label"], "Delete repository");
+  assert.ok("disabled" in d.button.attrs || d.button.disabled);
+  d.type("me/dem");
+  assert.equal(d.button.disabled, true);
+  await d.submit();
+  assert.match(d.form.textContent, /Type the repository name exactly/);
+  assert.deepEqual(
+    d.api.calls.filter((c) => c.method === "deleteRepo"),
+    [],
+  );
+
+  d.type("me/demo");
+  assert.equal(d.button.disabled, false);
+  await d.submit();
+  assert.deepEqual(
+    d.api.calls.filter((c) => c.method === "deleteRepo"),
+    [{ method: "deleteRepo", args: ["AB12CD34"] }],
+  );
+  assert.deepEqual(await d.api.listRepos(), []);
+  assert.deepEqual(d.toasts, [["Deleted me/demo"]]);
+  assert.equal(d.deleted(), 1);
+});
+
+test("a refused delete says why and leaves the repo", async () => {
+  const repo = { hash: "AB12CD34", name: "me/demo" };
+  const api = createFakeApi({ repos: [repo] });
+  api.deleteRepo = async () => {
+    throw new Error("only a person on the board can delete a repository");
+  };
+  const d = deleteFixture(repo, api);
+  d.type("me/demo");
+  await d.submit();
+  assert.deepEqual(d.toasts, [
+    ["Only a person on the board can delete a repository", "error"],
+  ]);
+  assert.match(d.form.textContent, /Only a person on the board/);
+  assert.equal(d.button.disabled, false);
+  assert.equal(d.deleted(), 0);
+});
+
+test("deleteSection says what goes, points at the export and holds the form", () => {
+  const repo = { hash: "AB12CD34", name: "me/demo" };
+  let exported = 0;
+  const form = new FakeNode("form");
+  const el = deleteSection(repo, {
+    total: 3,
+    form,
+    onExport: () => exported++,
+  });
+  const text = el.textContent;
+  assert.match(text, /Delete repository/);
+  assert.match(text, /Removes me\/demo from CardOut for good/);
+  assert.match(text, /its 3 cards, with their comments and history/);
+  assert.match(text, /stored access token/);
+  assert.ok(el.children.includes(form));
+  walk(el)
+    .find((n) => n.tag === "button" && n.attrs["aria-label"] === "Export cards")
+    .listeners.click();
+  assert.equal(exported, 1);
+});
+
+test("an unreadable repo can be deleted from settings, and the page then leaves for home", async () => {
+  const api = createFakeApi({
+    repos: [
+      { hash: "AB12CD34", name: "me/broken", readStatus: "unreadable" },
+      { hash: "CD34EF56", name: "me/other" },
+      { hash: "EF56AB12", name: "me/third" },
+    ],
+  });
+  const { root, went, stop } = mount(api, "repo=AB12CD34");
+  await settle();
+  const section = walk(root).find((n) => n.attrs.id === "setup-delete");
+  assert.ok(section, "the delete section shows for an unreadable repo");
+  const form = walk(root).find((n) => n.className === "delete-form");
+  const input = walk(form).find((n) => n.tag === "input");
+  input.value = "me/broken";
+  input.listeners.input();
+  await form.listeners.submit({ preventDefault() {} });
+  await settle();
+  assert.deepEqual(
+    (await api.listRepos()).map((r) => r.hash),
+    ["CD34EF56", "EF56AB12"],
+  );
+  assert.deepEqual(went, ["#/overview"]);
+  stop();
+});
+
+test("a redraw keeps the delete form and what is typed in it", async () => {
+  const { root, stop } = mount(createFakeApi({ repos: [demoRepo] }));
+  await settle();
+  const form = walk(root).find((n) => n.className === "delete-form");
+  walk(form).find((n) => n.tag === "input").value = "me/de";
+  walk(root)
+    .find((n) => n.className === "chip")
+    .listeners.click();
+  await settle();
+  const again = walk(root).find((n) => n.className === "delete-form");
+  assert.equal(again, form);
+  assert.equal(walk(again).find((n) => n.tag === "input").value, "me/de");
+  stop();
 });

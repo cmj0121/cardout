@@ -364,7 +364,7 @@ function followerApi(initial) {
     await new Promise((r) => setImmediate(r));
   };
   const setRepos = (next) => (repos = next);
-  const notify = () => listeners.forEach((fn) => fn());
+  const notify = (info) => listeners.forEach((fn) => fn(info));
   return { api, streams, settle, pending, setRepos, notify };
 }
 
@@ -577,6 +577,35 @@ test("follower: a route not followed then a notify opens no stream", async (t) =
   t.mock.timers.tick(1000);
   assert.equal(pending.length, 1);
   assert.equal(streams.length, 0);
+});
+
+test("follower: a repos change moves a stream off a deleted repo", async () => {
+  const { api, streams, settle, pending, setRepos, notify } =
+    followerApi(REPOS);
+  const f = createFollower({ api, pickRepo: pickFirst, routes: ROUTES });
+  f.follow(at("board", "AAAAAAAA"));
+  await settle(0);
+  notify({ repos: false });
+  assert.equal(pending.length, 1, "a card change lists no repos");
+  notify({ repos: true });
+  await settle(1);
+  assert.deepEqual(
+    streams.map((s) => [s.repo, s.stopped]),
+    [["AAAAAAAA", false]],
+    "the repo is still there: the stream stays",
+  );
+  setRepos([{ hash: "BBBBBBBB" }]);
+  notify({ repos: true });
+  await settle(2);
+  await settle(3);
+  assert.deepEqual(
+    streams.map((s) => [s.repo, s.stopped]),
+    [
+      ["AAAAAAAA", true],
+      ["BBBBBBBB", false],
+    ],
+  );
+  assert.equal(f.watching(), "BBBBBBBB");
 });
 
 test("every status has indicator text", () => {
