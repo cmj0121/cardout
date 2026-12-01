@@ -87,12 +87,15 @@ func (s *SQL) ImportIssues(ctx context.Context, repo string, issues []NewIssue, 
 			added[k] = true
 		}
 		cards, err := s.loadCards(ctx, tx, "repo = ? AND issue_number IS NOT NULL", repo)
+		if err != nil {
+			return err
+		}
 		for _, c := range cards {
 			if added[c.Key] {
 				out.Imported = append(out.Imported, c)
 			}
 		}
-		return err
+		return nil
 	})
 	return out, err
 }
@@ -103,7 +106,7 @@ func (s *SQL) linkedIssues(ctx context.Context, q querier, repo string) (map[int
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuietly(rows)
 	linked := map[int]bool{}
 	for rows.Next() {
 		var n int
@@ -136,14 +139,17 @@ func (s *SQL) IssueSyncDue(ctx context.Context, limit int) ([]IssueSync, error) 
 			var is IssueSync
 			var cursor int64
 			if err := rows.Scan(&is.Key, &is.Repo, &is.Issue.Number, &is.Issue.URL, &cursor, &is.Attempts); err != nil {
-				rows.Close()
+				closeQuietly(rows)
 				return err
 			}
 			out = append(out, is)
 			cursors = append(cursors, cursor)
 		}
-		rows.Close()
 		if err := rows.Err(); err != nil {
+			closeQuietly(rows)
+			return err
+		}
+		if err := rows.Close(); err != nil {
 			return err
 		}
 		for i := range out {
@@ -164,7 +170,7 @@ func (s *SQL) eventsAfter(ctx context.Context, q querier, key string, seq int64)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuietly(rows)
 	var out []SyncEvent
 	for rows.Next() {
 		var e SyncEvent

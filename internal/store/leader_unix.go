@@ -18,39 +18,31 @@ func lockFile(ctx context.Context, path string, block bool) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	how := unix.LOCK_EX | unix.LOCK_NB
-	if block {
-		for {
-			err = unix.Flock(int(f.Fd()), how)
-			if err == nil {
-				return releaseOnce(func() {
-					_ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
-					_ = f.Close()
-				}), nil
-			}
-			if !errors.Is(err, unix.EAGAIN) && !errors.Is(err, unix.EWOULDBLOCK) {
+	for {
+		err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		if err == nil {
+			return releaseOnce(func() {
+				// Closing the file drops the lock even when the unlock fails, and the
+				// release has no caller left to report either error to.
+				_ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
 				_ = f.Close()
-				return nil, err
-			}
-			timer := time.NewTimer(50 * time.Millisecond)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				_ = f.Close()
-				return nil, ctx.Err()
-			case <-timer.C:
-			}
+			}), nil
 		}
-	}
-	if err := unix.Flock(int(f.Fd()), how); err != nil {
-		_ = f.Close()
-		if errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EWOULDBLOCK) {
+		if !errors.Is(err, unix.EAGAIN) && !errors.Is(err, unix.EWOULDBLOCK) {
+			closeQuietly(f)
+			return nil, err
+		}
+		if !block {
+			closeQuietly(f)
 			return nil, fail(Busy, "another cardout process holds the database lock")
 		}
-		return nil, err
+		timer := time.NewTimer(50 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			closeQuietly(f)
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
 	}
-	return releaseOnce(func() {
-		_ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
-		_ = f.Close()
-	}), nil
 }

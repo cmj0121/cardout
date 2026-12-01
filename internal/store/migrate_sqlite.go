@@ -41,7 +41,7 @@ func rebuildCards(ctx context.Context, db *sql.DB, statuses, before, after strin
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
+	defer closeQuietly(conn)
 	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys=OFF"); err != nil {
 		return err
 	}
@@ -57,7 +57,7 @@ func rebuildCards(ctx context.Context, db *sql.DB, statuses, before, after strin
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer rollback(tx)
 	steps := []string{
 		`CREATE TABLE cards_new (
     key             TEXT PRIMARY KEY,
@@ -115,6 +115,7 @@ func rebuildCards(ctx context.Context, db *sql.DB, statuses, before, after strin
 }
 
 // discard marks conn bad so the pool closes it instead of reusing it with foreign keys off.
+// Raw answers the driver.ErrBadConn it is handed, so its error is expected.
 func discard(conn *sql.Conn) {
 	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 }
