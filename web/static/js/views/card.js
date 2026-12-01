@@ -99,9 +99,8 @@ export const moveLabel = (to) =>
 export const canEdit = (card) =>
   card.status !== "merged" && card.status !== "closed";
 
-// An epic's or story's derived status moves only with its children: no unblock.
-export const statusTargets = (card) =>
-  card.derived ? [] : unblockTargets(card);
+// A blocked epic or story unblocks only to verifying or merged (rules.js).
+export const statusTargets = (card) => unblockTargets(card);
 
 // The unblock form's starting target: the one asked for (a drop on a
 // column), else the first.
@@ -419,7 +418,7 @@ function statusValue(card) {
   );
 }
 
-// Who holds a task or bug now; epics and stories are never picked.
+// Who holds the card now; an epic or story only while its goal is verified.
 function holder(card) {
   const pick = activePick(card);
   if (!pick) return h("span", { class: "field-none" }, t("card.nobody"));
@@ -504,7 +503,7 @@ export function fields(card, parent = null, base = null, deps = {}) {
       t("field.dependsOn"),
       dependsField(card, deps),
     ],
-    !card.derived && [t("field.holder"), holder(card)],
+    (!card.derived || activePick(card)) && [t("field.holder"), holder(card)],
     card.agent && [t("field.agent"), h("code", {}, card.agent)],
     card.model && [t("field.model"), h("code", {}, card.model)],
     card.branch && [t("field.branch"), h("code", {}, card.branch)],

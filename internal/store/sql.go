@@ -973,7 +973,7 @@ func (s *SQL) effective(ctx context.Context, q querier, repo string) (map[string
 			for i, k := range children[key] {
 				kids[i] = status(k)
 			}
-			st = derive(kids)
+			st = goalStatus(derive(kids), r.status)
 		}
 		out[key] = st
 		return st
@@ -984,7 +984,8 @@ func (s *SQL) effective(ctx context.Context, q querier, repo string) (map[string
 	return out, nil
 }
 
-// derive is an epic's or story's status from its children's statuses (D4).
+// derive is an epic's or story's status from its children's statuses (D4): verifying once
+// every child has ended and one merged, so its own acceptance criteria are checked next.
 func derive(children []string) string {
 	if len(children) == 0 {
 		return "initial"
@@ -997,7 +998,7 @@ func derive(children []string) string {
 	}
 	switch {
 	case done && merged:
-		return "merged"
+		return "verifying"
 	case done:
 		return "closed"
 	case started:
@@ -1157,6 +1158,9 @@ func (s *SQL) insertCard(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) 
 	}
 	key, err := s.insertRow(ctx, tx, in, by)
 	if err != nil {
+		return "", err
+	}
+	if err := s.reopenGoals(ctx, tx, in.Parent, key, by); err != nil {
 		return "", err
 	}
 	if place == "top" {
@@ -1440,6 +1444,11 @@ func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor)
 				return err
 			}
 		}
+		if !equalPtr(next.Parent, c.Parent) {
+			if err := s.reopenGoals(ctx, tx, next.Parent, key, by); err != nil {
+				return err
+			}
+		}
 		card, err = s.mustFind(ctx, tx, key)
 		return err
 	})
@@ -1668,6 +1677,9 @@ func (s *SQL) Unblock(ctx context.Context, key, to, text string, by Actor) (Card
 		}
 		if c.Status != "blocked" {
 			return fail(Forbidden, "only a blocked card can be unblocked")
+		}
+		if isGoal(c) {
+			return s.unblockGoal(ctx, tx, c, to, text, by, &card)
 		}
 		if !slices.Contains(Statuses, to) || to == "merged" || to == "blocked" {
 			return fail(Invalid, "cannot unblock to %s", to)
@@ -2285,6 +2297,9 @@ func (s *SQL) CreateTree(ctx context.Context, repo string, parent *string, root 
 		if err != nil {
 			return err
 		}
+		if err := s.reopenGoals(ctx, tx, parent, key, by); err != nil {
+			return err
+		}
 		if err := s.renumber(ctx, tx, order); err != nil {
 			return err
 		}
@@ -2305,8 +2320,8 @@ func (s *SQL) PickCard(ctx context.Context, key string, by Actor) (Card, error) 
 		if err != nil {
 			return err
 		}
-		if c.Type != "task" && c.Type != "bug" {
-			return fail(Forbidden, "only a task or bug can be picked")
+		if isGoal(c) && c.Status != "verifying" {
+			return fail(Forbidden, "an epic or story can be picked only to verify its goal, while it is verifying")
 		}
 		if c.Status == "initial" {
 			return fail(Forbidden, "cannot pick an initial card: queue it first")
@@ -2327,7 +2342,7 @@ func (s *SQL) PickCard(ctx context.Context, key string, by Actor) (Card, error) 
 		if err != nil {
 			return err
 		}
-		if c.Status == "queued" && r.OnMissingAC && len(c.AC) == 0 {
+		if (c.Status == "queued" || isGoal(c)) && r.OnMissingAC && len(c.AC) == 0 {
 			card, err = s.setStatus(ctx, tx, c, "blocked", "block", "missing acceptance criteria", by, dropPick)
 			return err
 		}
@@ -2404,6 +2419,9 @@ var holderMoves = map[string]string{
 
 func (s *SQL) SetStatus(ctx context.Context, key, to, text string, by Actor) (Card, error) {
 	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
+		if isGoal(c) {
+			return fail(Invalid, "an epic's or story's status is derived: pass or block its goal verification")
+		}
 		if holderMoves[c.Status] != to {
 			return fail(Invalid, "cannot move %s to %s", c.Status, to)
 		}
@@ -2422,6 +2440,9 @@ func (s *SQL) SetStatus(ctx context.Context, key, to, text string, by Actor) (Ca
 
 func (s *SQL) FailVerify(ctx context.Context, key, text string, by Actor) (Card, error) {
 	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
+		if isGoal(c) {
+			return fail(Invalid, "a goal verification that fails blocks the epic or story: use card_block with the gaps")
+		}
 		if c.Status != "verifying" {
 			return fail(Invalid, "only a verifying card can fail verification")
 		}
@@ -2450,6 +2471,10 @@ func (s *SQL) PassCard(ctx context.Context, key, text string, by Actor) (Card, e
 		}
 		body, err := requireText(text, "comment", MaxEventText)
 		if err != nil {
+			return err
+		}
+		if isGoal(c) {
+			_, err := s.setStatus(ctx, tx, c, "merged", "pass", body, by, dropPick+", passed_at = ?2")
 			return err
 		}
 		if err := s.touch(ctx, tx, key, by, "pass", body, "", ""); err != nil {

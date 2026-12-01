@@ -286,9 +286,7 @@ export function dropAction(card, to, below = []) {
   if (to === "closed") return canClose(card) ? "close" : null;
   if (to !== "initial" && to !== "queued") return null;
   if (card.status === "blocked")
-    return !card.derived && unblockTargets(card).includes(to)
-      ? "unblock"
-      : null;
+    return unblockTargets(card).includes(to) ? "unblock" : null;
   if (to === "queued") return canQueue(card, below) ? "queue" : null;
   return canUnqueue(card, below) ? "unqueue" : null;
 }
