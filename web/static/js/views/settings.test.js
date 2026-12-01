@@ -19,6 +19,7 @@ import {
   registerSection,
   rulesRows,
   rulesSection,
+  rulesSource,
   SEO_SNIPPET,
   seoLinks,
   seoSection,
@@ -897,4 +898,44 @@ test("issuesSection asks to sign in first, and needs GitHub sign-in on a GitHub 
     }).el,
     null,
   );
+});
+
+test("rulesSection shows where the rules came from and who sent them", () => {
+  const agent = rulesSection(DEFAULT_RULES, "AB12CD34", {
+    repo: read({
+      rulesFile: "missing",
+      rulesSource: "agent",
+      rulesSyncedBy: "claude-x-1",
+      rulesSyncedAt: "2026-11-28T02:00:00Z",
+    }),
+    onRefresh: () => {},
+  });
+  const line = walk(agent).find(
+    (n) => n.className === "setup-hint rules-source",
+  );
+  assert.ok(line);
+  assert.match(line.textContent, /^Source: agent, sent by claude-x-1 /);
+  assert.match(
+    line.textContent,
+    /default branch has no \.cardout\.yaml, so the copy an agent sent/,
+  );
+  assert.ok(walk(line).some((n) => n.tag === "time"));
+
+  const remote = rulesSource(
+    read({
+      rulesFile: "present",
+      rulesSource: "remote",
+      rulesSyncedBy: "merge-check",
+    }),
+  );
+  assert.equal(remote.textContent, "Source: remote");
+  const missing = rulesSource(
+    read({ rulesFile: "missing", rulesSource: "remote" }),
+  );
+  assert.match(
+    missing.textContent,
+    /^Source: remote\. The default branch has no \.cardout\.yaml: the defaults apply/,
+  );
+  assert.equal(rulesSource(read()), null);
+  assert.equal(rulesSource(undefined), null);
 });

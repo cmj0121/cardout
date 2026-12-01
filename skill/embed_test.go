@@ -213,6 +213,10 @@ func TestSkillCoversWorkflow(t *testing.T) {
 	for _, want := range []string{
 		"git remote get-url origin", "readStatus", "source",
 		"never send `rules_yaml` for any hash but the one step 2 returned or named", "through its pull request",
+		// A .cardout.yaml kept off the remote: the server says so and the agent sends the local copy.
+		"`rulesFile: missing`", "repository root has a local `.cardout.yaml`", "`.gitignore`",
+		"call `repo_sync` again with its text, unchanged, as `rules_yaml`",
+		"With `rulesFile: present` the default branch's copy always wins",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("skill never mentions %q", want)

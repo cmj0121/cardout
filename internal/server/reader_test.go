@@ -44,6 +44,13 @@ func (f *fakeReader) setFile(url, text string) {
 	f.files[url] = []byte(text)
 }
 
+// dropFile removes the .cardout.yaml of url: ReadFile then finds no file.
+func (f *fakeReader) dropFile(url string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.files, url)
+}
+
 func (f *fakeReader) setErr(url string, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
