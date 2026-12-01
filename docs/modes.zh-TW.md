@@ -477,6 +477,34 @@ installation 涵蓋的 repo 之後以短效的 installation token 讀取規則�
 （或在沒有成員的 default workspace）才會借用，而且在有多個 workspace 的伺服器上，已連結 installation 的
 workspace 不借用任何登入。
 
+#### Webhook
+
+把 App 的 **Webhook URL** 設成 `<看板 origin>/webhooks/github`、secret 設成 `CARDOUT_GITHUB_WEBHOOK_SECRET`，並訂閱
+**Push** 事件。推送到 repo 預設分支（或其 `git.default_branch`）後會立即觸發該 repo 的 merge check，trailer 已合入的
+card 在一分鐘內就變成 `merged`，不必等下一次 polling。polling merge check 仍保留為備援，間隔為
+`merge.interval_minutes`。
+
+- 只有 `X-Hub-Signature-256` 等於以 secret 對原始 body 計算的 HMAC-SHA256（constant-time 比較）時才接受；缺少或錯誤
+  的簽章、或只有 SHA-1 的 `X-Hub-Signature`，回 `401` 且不觸發任何工作。body 超過 1 MiB 回 `413`；每秒超過 10 個
+  webhook（瞬間上限 100）回 `429` 並帶 `Retry-After`，因此被擋下的 delivery 由 polling 補上。這個路徑不計入
+  per-address 的限制。
+- 每個 `X-GitHub-Delivery` id 在 24 小時內只處理一次：重放回 `200` `duplicate`，不觸發任何工作。
+- webhook 只是觸發訊號。它只觸發 `installation.id` 所連結 workspace 中、URL 指向被推送 repo 的那些 repo；同一個 URL
+  在其他 workspace 的副本由各自 installation 的 webhook 或 polling 處理。merge check 自己以 installation token 向
+  GitHub 讀取 commit，且只計算帶有自身 repo hash 的 trailer，因此不信任 payload 的任何內容。
+- `ping` 回 `200`；其他事件回 `202` 且不做任何事。
+
+service mode 下這個路徑不需要 bearer token；public mode 下只要設定了 App，遠端也能連到。在本機請用 tunnel 把 webhook
+轉送到 loopback listener。
+
+#### 背景工作公平分配
+
+merge check 與 issue sync 會並行處理各 workspace 的 repo，每個 workspace 同時最多 `CARDOUT_WORKER_SHARE`（預設
+`2`，至少 `1`）個 merge check，issue sync 亦同；repo 很多或很慢的 workspace 只佔用自己的名額，其他 workspace 的
+merge check 仍會按時執行。正在執行的 check 不會重複啟動；執行期間收到該 repo 的 webhook 時，結束後會再執行一次。
+GitHub 對某個 installation token 回 rate limit 時，只有該 installation 的 repo 暫停到 `Retry-After` 或
+`X-RateLimit-Reset` 指定的時間，期間不呼叫 GitHub；其他 installation 與 token 照常進行。
+
 ## 儲存
 
 伺服器將 card 保存在資料庫中，由你選擇使用哪一種：

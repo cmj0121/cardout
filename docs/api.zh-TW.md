@@ -302,6 +302,12 @@ workspace 的一次性 `state`（十分鐘）；GitHub 接著把瀏覽器送到 
 `forbidden` 且不寫入；已連到其他 workspace 的回 `conflict`。伺服器沒有 GitHub App 或沒有 GitHub 登入時，三者都回
 `not_found`。任何 token 都不會回傳。
 
+`POST /webhooks/github`（不在 `/api/v1` 之下）接收 App 的 webhook：沒有有效的 `X-Hub-Signature-256` 回 `401`，超過
+1 MiB 回 `413`，超過 webhook rate limit 回 `429`，缺少 `X-GitHub-Delivery` 回 `400`，24 小時內已處理過的 delivery 回
+`200` `{"status": "duplicate"}`，`ping` 回 `200` `{"status": "pong"}`，`push` 回 `202` `{"status": "accepted",
+"checks": n}`，其他事件回 `202` `{"status": "ignored"}`。只有設定 GitHub App 時才提供；見
+[Webhook](modes.zh-TW.md#webhook)。
+
 ## 身分與錯誤
 
 開啟 GitHub 登入時，帶有 `Origin` header 的寫入（看板的寫入都會帶）需要登入，並記錄為登入的 GitHub login。
