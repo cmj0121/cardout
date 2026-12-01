@@ -13,3 +13,12 @@ func TestAssetsContainsStaticFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestMustSubPanicsOnInvalidDir(t *testing.T) {
+	defer func() {
+		if r := recover(); r == nil {
+			t.Fatal("mustSub(\"../static\") did not panic")
+		}
+	}()
+	mustSub(static, "../static")
+}
