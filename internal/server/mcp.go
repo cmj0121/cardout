@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -237,7 +238,8 @@ type repoIn struct {
 }
 
 type cardListIn struct {
-	Repo   string   `json:"repo" jsonschema:"repository hash"`
+	Repo   string   `json:"repo,omitempty" jsonschema:"repository hash; the same as repos with one hash"`
+	Repos  []string `json:"repos,omitempty" jsonschema:"repository hashes (at most 100), with repo if set; with neither, every repository you can access"`
 	Status []string `json:"status,omitempty" jsonschema:"keep only these statuses"`
 	Type   []string `json:"type,omitempty" jsonschema:"keep only these card types"`
 	Parent string   `json:"parent,omitempty" jsonschema:"keep only direct children of this card key"`
@@ -327,10 +329,12 @@ var maxWaiters int64 = 16
 const (
 	maxWaitExclude = 500
 	maxWaitSeconds = 120
+	maxRepos       = 100
 )
 
 type cardWaitIn struct {
-	Repo           string   `json:"repo" jsonschema:"repository hash"`
+	Repo           string   `json:"repo,omitempty" jsonschema:"repository hash; the same as repos with one hash"`
+	Repos          []string `json:"repos,omitempty" jsonschema:"repository hashes (at most 100), with repo if set; with neither, every repository you can access"`
 	Exclude        []string `json:"exclude,omitempty" jsonschema:"card keys to ignore (at most 500)"`
 	TimeoutSeconds int      `json:"timeout_seconds,omitempty" jsonschema:"how long to wait, 1..120 seconds; default 60"`
 	QueuedBy       string   `json:"queued_by,omitempty" jsonschema:"human (default): only cards last queued by a person; any: also cards an agent queued"`
@@ -487,18 +491,27 @@ func (m *mcpTools) register(s *mcp.Server) {
 			return skillInstallOut{Version: skill.Version(), Files: skill.InstallFiles(), Command: skill.InstallCommand()}, nil
 		})
 
-	addTool(s, m, "card_list", "List a repository's cards in rank order; filter by status, type, parent or text.",
+	addTool(s, m, "card_list", "List the cards of one or more repositories, each repository's in rank order; filter by status, type, parent or text.",
 		func(ctx context.Context, in cardListIn) (cardListOut, error) {
-			cards, err := st.ListCards(ctx, store.CardFilter{Repo: in.Repo, Status: in.Status, Type: in.Type, Query: in.Q})
+			repos, access, err := m.repos(ctx, in.Repo, in.Repos)
 			if err != nil {
 				return cardListOut{}, err
 			}
 			out := cardListOut{Cards: []listedCard{}}
-			for _, c := range cards {
-				if in.Parent != "" && (c.Parent == nil || *c.Parent != in.Parent) {
-					continue
+			for _, repo := range repos {
+				cards, err := st.ListCards(ctx, store.CardFilter{Repo: repo, Status: in.Status, Type: in.Type, Query: in.Q})
+				if err != nil {
+					return cardListOut{}, err
 				}
-				out.Cards = append(out.Cards, listedCard{Card: c})
+				if !access[repo] {
+					return cardListOut{}, repoNotFound(repo)
+				}
+				for _, c := range cards {
+					if in.Parent != "" && (c.Parent == nil || *c.Parent != in.Parent) {
+						continue
+					}
+					out.Cards = append(out.Cards, listedCard{Card: c})
+				}
 			}
 			return out, nil
 		})
@@ -574,7 +587,7 @@ func (m *mcpTools) register(s *mcp.Server) {
 	}
 	queueTool("card_queue", "Queue a task or bug (or every initial task/bug under an epic or story) so agents can pick it.", st.QueueCard)
 	queueTool("card_unqueue", "Take queued cards back to initial.", st.UnqueueCard)
-	addTool(s, m, "card_wait", "Wait until a repository has an unpicked queued, planning, processing or verifying task or bug not in exclude and not waiting on its depends_on (by default only ones a person queued; with agent, only ones that agent may pick); returns them in rank order, or none on timeout or server drain.",
+	addTool(s, m, "card_wait", "Wait until one of the repositories has an unpicked queued, planning, processing or verifying task or bug not in exclude and not waiting on its depends_on (by default only ones a person queued; with agent, only ones that agent may pick); returns them in rank order within each repository, interleaved across repositories by when each was last queued, or none on timeout or server drain.",
 		m.wait)
 	addTool(s, m, "card_release", "Holder only. Give a card back without changing its status.",
 		func(ctx context.Context, in holderReleaseIn) (store.Card, error) {
@@ -681,8 +694,14 @@ func (m *mcpTools) wait(ctx context.Context, in cardWaitIn) (cardListOut, error)
 			return cardListOut{}, err
 		}
 	}
-	if _, err := findRepo(ctx, m.st, in.Repo); err != nil {
+	repos, access, err := m.repos(ctx, in.Repo, in.Repos)
+	if err != nil {
 		return cardListOut{}, err
+	}
+	for _, repo := range repos {
+		if !access[repo] {
+			return cardListOut{}, repoNotFound(repo)
+		}
 	}
 	if m.waiters.Add(1) > maxWaiters {
 		m.waiters.Add(-1)
@@ -702,8 +721,15 @@ func (m *mcpTools) wait(ctx context.Context, in cardWaitIn) (cardListOut, error)
 	defer deadline.Stop()
 	tick := time.NewTicker(waitPoll)
 	defer tick.Stop()
+	every := in.Repo == "" && len(in.Repos) == 0
 	for {
-		out, err := m.ready(ctx, in.Repo, excluded, anyQueuer, in.Agent)
+		if every {
+			// with none named, follow the repositories registered or deleted while waiting
+			if repos, _, err = m.repos(ctx, "", nil); err != nil {
+				return cardListOut{}, err
+			}
+		}
+		out, err := m.ready(ctx, repos, excluded, anyQueuer, in.Agent)
 		if err != nil || len(out.Cards) > 0 {
 			return out, err
 		}
@@ -721,32 +747,104 @@ func (m *mcpTools) wait(ctx context.Context, in cardWaitIn) (cardListOut, error)
 	}
 }
 
-// ready lists repo's unpicked pickable tasks and bugs not in excluded and not waiting on a
-// dependency, in rank order; unless
-// anyQueuer, only those whose latest queue event is not by an agent; with agent, only those it may pick.
-func (m *mcpTools) ready(ctx context.Context, repo string, excluded map[string]bool, anyQueuer bool, agent string) (cardListOut, error) {
-	cards, err := m.st.ListCards(ctx, store.CardFilter{Repo: repo, Status: store.Pickable, Type: []string{"task", "bug"}})
-	if err != nil {
-		return cardListOut{}, err
-	}
-	out := cardListOut{Cards: []listedCard{}}
-	for _, c := range cards {
-		if c.Pick != nil || len(c.WaitingOn) > 0 || excluded[c.Key] || !anyQueuer && !humanQueued(c.Activity) || agent != "" && !store.AgentMatches(c.Agent, agent) {
-			continue
-		}
-		out.Cards = append(out.Cards, listedCard{Card: c})
-	}
-	return out, nil
+// accessibleRepos lists the repositories the caller may read, in ListRepos order: today every
+// repository of its workspace. Per-repository grants narrow the list here.
+func (m *mcpTools) accessibleRepos(ctx context.Context) ([]store.Repo, error) {
+	return m.st.ListRepos(ctx)
 }
 
-// humanQueued reports whether the latest queue event in activity is by someone other than an agent.
-func humanQueued(activity []store.Event) bool {
-	for i := len(activity) - 1; i >= 0; i-- {
-		if activity[i].Kind == "queue" {
-			return activity[i].Actor.Kind != "agent"
+// repos returns the hashes repo and repos name, repo first and without repeats, or every
+// accessible repository when both are empty, with the set of hashes the caller may read.
+func (m *mcpTools) repos(ctx context.Context, repo string, repos []string) ([]string, map[string]bool, error) {
+	if len(repos) > maxRepos {
+		return nil, nil, invalid(fmt.Sprintf("repos may hold at most %d hashes", maxRepos))
+	}
+	accessible, err := m.accessibleRepos(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	access := make(map[string]bool, len(accessible))
+	all := make([]string, 0, len(accessible))
+	for _, r := range accessible {
+		access[r.Hash] = true
+		all = append(all, r.Hash)
+	}
+	named := repos
+	if repo != "" {
+		named = append([]string{repo}, repos...)
+	}
+	if len(named) == 0 {
+		return all, access, nil
+	}
+	out := make([]string, 0, len(named))
+	for _, h := range named {
+		if !slices.Contains(out, h) {
+			out = append(out, h)
 		}
 	}
-	return false
+	return out, access, nil
+}
+
+func repoNotFound(hash string) error {
+	return &store.Error{Code: store.NotFound, Message: "repository " + hash + " not found"}
+}
+
+// readyCard is a card card_wait may return, with when it was last queued.
+type readyCard struct {
+	listedCard
+	queuedAt string
+}
+
+// ready lists the unpicked pickable tasks and bugs of repos not in excluded and not waiting on
+// a dependency, each repository's in rank order, interleaved by when each was last queued; unless
+// anyQueuer, only those whose latest queue event is not by an agent; with agent, only those it may pick.
+func (m *mcpTools) ready(ctx context.Context, repos []string, excluded map[string]bool, anyQueuer bool, agent string) (cardListOut, error) {
+	queues := make([][]readyCard, 0, len(repos))
+	for _, repo := range repos {
+		cards, err := m.st.ListCards(ctx, store.CardFilter{Repo: repo, Status: store.Pickable, Type: []string{"task", "bug"}})
+		if err != nil {
+			return cardListOut{}, err
+		}
+		var queue []readyCard
+		for _, c := range cards {
+			queued, ok := lastQueue(c.Activity)
+			if c.Pick != nil || len(c.WaitingOn) > 0 || excluded[c.Key] || !anyQueuer && (!ok || queued.Actor.Kind == "agent") || agent != "" && !store.AgentMatches(c.Agent, agent) {
+				continue
+			}
+			queue = append(queue, readyCard{listedCard{Card: c}, queued.At})
+		}
+		queues = append(queues, queue)
+	}
+	return cardListOut{Cards: interleave(queues)}, nil
+}
+
+// interleave merges queues, each in rank order, taking at each step the head queued earliest
+// (on a tie, the one of the earlier queue), so one busy repository cannot fill the list.
+func interleave(queues [][]readyCard) []listedCard {
+	out := []listedCard{}
+	for {
+		next := -1
+		for i, q := range queues {
+			if len(q) > 0 && (next < 0 || q[0].queuedAt < queues[next][0].queuedAt) {
+				next = i
+			}
+		}
+		if next < 0 {
+			return out
+		}
+		out = append(out, queues[next][0].listedCard)
+		queues[next] = queues[next][1:]
+	}
+}
+
+// lastQueue returns the latest queue event in activity, and whether there is one.
+func lastQueue(activity []store.Event) (store.Event, bool) {
+	for i := len(activity) - 1; i >= 0; i-- {
+		if activity[i].Kind == "queue" {
+			return activity[i], true
+		}
+	}
+	return store.Event{}, false
 }
 
 var errMergeMoved = invalid("the merge check now runs on the server; add this repository's URL on the board (Repo setup)")
