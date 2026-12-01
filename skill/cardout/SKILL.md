@@ -247,6 +247,16 @@ a separate, quoted argument, never interpolated into a longer shell line. Never 
 `isolation: "worktree"`: it branches from your HEAD. After reading the outcome, `git worktree remove <path>`; the
 branch stays pushed for review changes.
 
+**Branch name.** A new card branch is `<type>/<slug>`, for example `feat/delete-repo` or
+`fix/refill-while-running`. `<type>` is the conventional commit type of the work (`feat`, `fix`, `docs`, ...);
+`<slug>` is a few lowercase English words from the subject joined by `-`, using only `[a-z0-9-]`. The name is
+never the card key: no `CO-<HASH>-<ID>` and no `CO-<ID>`. The card's `branch` (set with `card_link`) and the commit
+trailer tie the branch to the card. When the name is taken, locally
+(`git show-ref --verify --quiet "refs/heads/<name>"`) or on origin
+(`git ls-remote --exit-code --heads origin "<name>"`), add `-2`, `-3` and so on until the name is free. A card that
+already has a branch (`card_get` → `branch`) keeps that name: never rename it, so a restack, a land fix and review
+changes go on as before.
+
 ### 5. Brief
 
 Start the sub-agent with the brief in [working a card](references/working-a-card.md) and pass:

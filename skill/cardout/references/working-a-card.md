@@ -73,9 +73,10 @@ acceptance criterion will be checked. Then `card_status` to `processing`.
 
 ## 3. Build
 
-The worktree is already on the card's branch, created from the base. Follow the repository's conventions. Record
-the branch with `mcp__cardout__card_link` (`agent`, `key`, `branch`); when you open a pull request, call `card_link`
-again with its URL as `pr`.
+The worktree is already on the card's branch, created from the base.
+The coordinator named the branch: never rename it and never add the card key to it.
+Follow the repository's conventions. Record the branch with `mcp__cardout__card_link` (`agent`, `key`, `branch`);
+when you open a pull request, call `card_link` again with its URL as `pr`.
 
 When the base is a previous card's branch, the pull request targets that branch, not the default branch. Right
 after the pick, set the card's `stacked_on` to the previous key with `card_link` (`agent`, `key`, `stacked_on`), so
