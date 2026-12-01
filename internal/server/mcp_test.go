@@ -27,7 +27,7 @@ var d8Tools = []string{
 	"card_block", "card_close", "card_comment", "card_fail", "card_file", "card_file_tree",
 	"card_get", "card_link", "card_list", "card_pass", "card_pick", "card_queue", "card_release", "card_renew",
 	"card_status", "card_tree", "card_unqueue", "card_wait", "merge_due", "merge_report", "repo_register", "repo_rules",
-	"repo_sync", "run_report", "skill_version",
+	"repo_sync", "run_report", "skill_install", "skill_version",
 }
 
 // mcpServer serves the full handler stack (guard and headers included) on a loopback httptest server.
@@ -134,6 +134,17 @@ func TestMCPSkillVersion(t *testing.T) {
 	sess := mcpSession(t, mcpServer(t).URL)
 	if got := call[skillVersionOut](t, sess, "skill_version", map[string]any{}); got.Version != skill.Version() {
 		t.Errorf("skill_version = %q, want %q", got.Version, skill.Version())
+	}
+}
+
+func TestMCPSkillInstall(t *testing.T) {
+	sess := mcpSession(t, mcpServer(t).URL)
+	got := call[skillInstallOut](t, sess, "skill_install", map[string]any{})
+	if got.Version != skill.Version() || got.Command != skill.InstallCommand() || !slices.Equal(got.Files, skill.InstallFiles()) {
+		t.Fatalf("skill_install = {%q, %v, %d bytes}, want the embedded skill", got.Version, got.Files, len(got.Command))
+	}
+	if got.Files[len(got.Files)-1] != skill.VersionFile {
+		t.Errorf("files = %v, want %s last", got.Files, skill.VersionFile)
 	}
 }
 

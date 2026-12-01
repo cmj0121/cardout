@@ -68,11 +68,19 @@ or edited. The install index shows it (`Skill version: <version>`), and its `cur
 `VERSION` next to `SKILL.md`, from `GET /skill/cardout/VERSION` (`text/plain`), so an installed skill carries the
 version it was installed at. The `skill_version` tool returns the server's version.
 
+The `skill_install` tool returns `{version, files, command}`: the same version, every file an install writes
+(`VERSION` last), and one `sh` script that, run from the skill's directory (`cd <dir> && <command>`), writes every
+skill file byte for byte and `VERSION`. Each file goes through a quoted heredoc, so nothing in it is expanded. The
+script names no host and carries no token, so an agent signed in through OAuth, which holds no token of its own,
+can update its skill through the MCP session alone, without reading `/skill/`.
+
 At the start of every run the skill compares its `VERSION` with `skill_version`. When they differ, or the local
-`VERSION` is missing (an install older than the check), it tells you a newer skill is available and offers the
-install index's `curl` command to update, then waits for you to update or go on; restart Claude Code after the
-update. When they match it says nothing. When it cannot check (the server is unreachable or too old to have
-`skill_version`), it says the version could not be confirmed and carries on.
+`VERSION` is missing (an install older than the check), it tells you a newer skill is available, with both
+versions, and asks whether to update. When you agree, it runs the `skill_install` command once, so you approve a
+single write (if that is refused, it shows you the line to run yourself); otherwise it goes on. Restart Claude Code
+after the update. The install index's `curl` command still updates the skill too. When they match it says nothing.
+When it cannot check (the server is unreachable or too old to have `skill_version`), it says the version could not
+be confirmed and carries on.
 
 ## The endpoint
 
@@ -148,6 +156,7 @@ repository or cannot read it.
 | Tool            | Who may call | What it does                                                                   |
 | --------------- | ------------ | ------------------------------------------------------------------------------ |
 | `skill_version` | Anyone       | Returns `{version}`, the version of the skill this server serves at `/skill/`. |
+| `skill_install` | Anyone       | Returns `{version, files, command}`: a script writing the skill; no token.     |
 
 See [Skill version](#skill-version).
 
@@ -339,6 +348,7 @@ A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..10
 | `repo_sync`      | `agent`, `repo`, `rules_yaml?`                                                 |
 | `repo_rules`     | `repo`                                                                         |
 | `skill_version`  | none                                                                           |
+| `skill_install`  | none                                                                           |
 | `run_report`     | `agent`, `repo`, `run?`, `reason`, `text?`, `cards?[]`                         |
 | `card_list`      | `repo`, `status?[]`, `type?[]`, `parent?`, `q?`                                |
 | `card_get`       | `key`                                                                          |

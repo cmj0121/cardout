@@ -18,10 +18,16 @@ reads `.cardout.yaml` from the default branch itself, and runs the merge check t
    `mcp__cardout__skill_version` (the version the server serves). Never let this check stop the run.
    - **Same:** say nothing and go on.
    - **Different, or no local `VERSION`** (an install older than the version check): tell the user a newer skill
-     is available, with both versions, and offer the update command: the single `curl` command on the server's
-     `/skill/` install index, whose origin is the `cardout` MCP server's URL without `/mcp`
-     (`claude mcp get cardout`), saving into this skill's directory. Wait for the user to update or to go on, then
-     continue; an update takes effect after a Claude Code restart.
+     is available, with both versions, and offer the update command: ask whether to update this skill's
+     directory now. Wait for the user to update or to go on. When they agree, call
+     `mcp__cardout__skill_install`: it needs no token and no request to the server's `/skill/` page, and returns
+     the `command` that writes every skill file and `VERSION`. Run it once, unchanged, from this skill's
+     directory, as `cd <dir> && <command>`, so the user approves a single write; if it is refused, show the user
+     that one line to run themselves (in Claude Code: `! <command>`). Never put a token into the command. Then
+     tell the user the update takes effect after a Claude Code restart, and continue the run with the skill
+     already loaded. The single `curl` command on the server's `/skill/` install index (origin: the `cardout`
+     MCP server's URL without `/mcp`, `claude mcp get cardout`) still works for a user who holds the server's
+     token.
    - **Cannot check** (the tool call fails, the server is unreachable or answers no `version`): tell the user in
      one line that the skill version could not be confirmed, and go on.
 2. **Repository.** Identify it by `git remote get-url origin` alone: register the URL with

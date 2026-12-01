@@ -3,7 +3,10 @@ package skill
 import (
 	"io/fs"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -200,7 +203,7 @@ func TestSkillCoversWorkflow(t *testing.T) {
 		"repo_register", "repo_sync", "repo_rules", "card_list", "card_get", "card_tree",
 		"card_file", "card_file_tree", "card_pick", "card_release", "card_renew", "card_status",
 		"card_comment", "card_fail", "card_pass", "card_block", "card_close", "card_link",
-		"card_queue", "card_unqueue", "card_wait", "skill_version",
+		"card_queue", "card_unqueue", "card_wait", "skill_version", "skill_install",
 	} {
 		if !strings.Contains(text, "mcp__cardout__"+tool) {
 			t.Errorf("skill never names mcp__cardout__%s", tool)
@@ -247,7 +250,9 @@ func TestSkillChecksItsVersionFirst(t *testing.T) {
 		"`VERSION` next to this `SKILL.md`", "`mcp__cardout__skill_version`", "Never let this check stop the run",
 		"**Same:** say nothing", "**Different, or no local `VERSION`**", "newer skill\n     is available",
 		"offer the update command", "`/skill/` install index", "`claude mcp get cardout`",
-		"Wait for the user to update or to go on",
+		"Wait for the user to update or to go on", "`mcp__cardout__skill_install`", "needs no token",
+		"Run it once, unchanged, from this skill's\n     directory, as `cd <dir> && <command>`", "Never put a token into the command",
+		"takes effect after a Claude Code restart",
 		"**Cannot check**", "could not be confirmed, and go on",
 	} {
 		if !strings.Contains(step, want) {
@@ -644,6 +649,89 @@ func TestSkillNamesCardBranches(t *testing.T) {
 			if !strings.Contains(string(data), want) {
 				t.Errorf("%s never mentions %q", path, want)
 			}
+		}
+	}
+}
+
+func TestInstallCommandWritesEverySkillFile(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	cmd := InstallCommand()
+	for _, secret := range []string{"Authorization", "CARDOUT_TOKEN", "Bearer", "http://", "https://"} {
+		if strings.Contains(cmd, secret) {
+			t.Errorf("install command names %q; it must carry no credential and no host", secret)
+		}
+	}
+
+	dir := t.TempDir()
+	// An older install: a stale file is overwritten, and VERSION is replaced.
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("old skill"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run := exec.Command(sh, "-c", cmd)
+	run.Dir = dir
+	if out, err := run.CombinedOutput(); err != nil {
+		t.Fatalf("install command failed: %v\n%s", err, out)
+	}
+
+	for _, name := range embeddedNames() {
+		want, err := fs.ReadFile(Files(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
+		if err != nil {
+			t.Errorf("%s not written: %v", name, err)
+			continue
+		}
+		if string(got) != string(want) {
+			t.Errorf("%s differs from the embedded file", name)
+		}
+	}
+	version, err := os.ReadFile(filepath.Join(dir, VersionFile))
+	if err != nil || string(version) != Version()+"\n" {
+		t.Errorf("VERSION = %q, %v; want %q", version, err, Version()+"\n")
+	}
+	if got := InstallFiles(); !slices.Equal(got, append(slices.Clone(embeddedNames()), VersionFile)) {
+		t.Errorf("InstallFiles() = %v", got)
+	}
+}
+
+func TestInstallScriptQuotesAnyContent(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	files := fstest.MapFS{
+		"SKILL.md":        {Data: []byte("CARDOUT_EOF\n$HOME `id` 'q' \"d\" \\n\n")},
+		"references/a.md": {Data: []byte("CARDOUT_EOF_\nCARDOUT_EOF\n")},
+		"empty.md":        {Data: nil},
+	}
+	dir := t.TempDir()
+	run := exec.Command(sh, "-c", installScript(files, "abc123def456"))
+	run.Dir = dir
+	if out, err := run.CombinedOutput(); err != nil {
+		t.Fatalf("install script failed: %v\n%s", err, out)
+	}
+	for name, f := range files {
+		got, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
+		if err != nil || string(got) != string(f.Data) {
+			t.Errorf("%s = %q, %v; want %q", name, got, err, f.Data)
+		}
+	}
+}
+
+func TestEverySkillFileEndsInNewline(t *testing.T) {
+	// The install command writes each file through a heredoc, which always ends in a newline.
+	for _, name := range embeddedNames() {
+		data, err := fs.ReadFile(Files(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(data) > 0 && !strings.HasSuffix(string(data), "\n") {
+			t.Errorf("%s does not end in a newline", name)
 		}
 	}
 }

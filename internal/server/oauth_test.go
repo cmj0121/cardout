@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/rs/zerolog"
+
+	"github.com/cmj0121/cardout/skill"
 )
 
 const (
@@ -290,5 +292,40 @@ func TestSafeNextOAuth(t *testing.T) {
 	}
 	if nextURL("/oauth/authorize?x") != "/oauth/authorize?x" || nextURL("#/board") != "/#/board" {
 		t.Error("nextURL")
+	}
+}
+
+// An agent signed in through OAuth holds no token of its own, so it updates its skill through the MCP
+// session alone: skill_install returns the install command without any request to /skill/.
+func TestOAuthSkillInstallOverMCP(t *testing.T) {
+	e := newSvcEnv(t)
+	h := e.wrapped(t, e.listen)
+	code := approve(t, h, e.owner, "approve").Query().Get("code")
+	var tok struct {
+		AccessToken string `json:"access_token"`
+	}
+	if rec := exchange(h, code, oauthVerifier); rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &tok) != nil {
+		t.Fatalf("token = %d %s", rec.Code, rec.Body.String())
+	}
+	header := map[string]string{
+		"Authorization": "Bearer " + tok.AccessToken, "Accept": "application/json, text/event-stream",
+		"Content-Type": "application/json",
+	}
+	rec := serveOAuth(h, oauthReq("POST", "/mcp", initBody, nil, header))
+	session := rec.Header().Get("Mcp-Session-Id")
+	if rec.Code != 200 || session == "" {
+		t.Fatalf("initialize = %d %s", rec.Code, rec.Body.String())
+	}
+	header["Mcp-Session-Id"] = session
+	serveOAuth(h, oauthReq("POST", "/mcp", `{"jsonrpc":"2.0","method":"notifications/initialized"}`, nil, header))
+	rec = serveOAuth(h, oauthReq("POST", "/mcp", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"skill_install","arguments":{}}}`, nil, header))
+	body := rec.Body.String()
+	if rec.Code != 200 || !strings.Contains(body, `\"version\":\"`+skill.Version()+`\"`) || !strings.Contains(body, "CARDOUT_EOF") {
+		t.Fatalf("skill_install over OAuth = %d %s", rec.Code, body)
+	}
+	for _, secret := range []string{tok.AccessToken, svcToken, "CARDOUT_TOKEN", "Authorization"} {
+		if strings.Contains(body, secret) {
+			t.Errorf("skill_install output names %q", secret)
+		}
 	}
 }
