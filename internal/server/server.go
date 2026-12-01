@@ -275,7 +275,7 @@ func Run(ctx context.Context, listen string, h http.Handler, logger zerolog.Logg
 			Msg("service mode: every request but the probes, the SEO pages and sign-in needs the bearer token, an OAuth access token or the owner's session")
 	} else if public {
 		logger.Info().Str("public_url", o.publicURL).
-			Msg("public mode: only robots.txt, sitemaps, /r/<hash>, /healthz and /readyz are reachable from remote clients")
+			Msg("public mode: only robots.txt, sitemaps, /r/<hash>, /w/<slug>/r/<hash>, /healthz and /readyz are reachable from remote clients")
 	}
 
 	select {
@@ -531,8 +531,20 @@ func isSEOPath(path string) bool {
 	case "/robots.txt", "/sitemap.xml", "/sitemap.txt":
 		return true
 	}
-	hash, ok := strings.CutPrefix(path, "/r/")
-	return ok && hash != "" && hash != "." && hash != ".." && !strings.Contains(hash, "/")
+	if hash, ok := strings.CutPrefix(path, "/r/"); ok {
+		return isSegment(hash)
+	}
+	rest, ok := strings.CutPrefix(path, "/w/")
+	if !ok {
+		return false
+	}
+	slug, hash, ok := strings.Cut(rest, "/r/")
+	return ok && isSegment(slug) && isSegment(hash)
+}
+
+// isSegment reports whether s is one non-empty path segment other than "." and "..".
+func isSegment(s string) bool {
+	return s != "" && s != "." && s != ".." && !strings.Contains(s, "/")
 }
 
 func requestLog(logger zerolog.Logger) gin.HandlerFunc {

@@ -108,18 +108,22 @@ export function visibilityText(rules) {
   return rules.visibility === "public" ? t("setup.public") : t("setup.private");
 }
 
-export function seoLinks(origin, hash, visibility) {
+// workspace is the repo's workspace slug; "" or undefined is the default one.
+export function seoLinks(origin, hash, visibility, workspace) {
   const links = [
     { label: "robots.txt", href: `${origin}/robots.txt` },
     { label: "sitemap.xml", href: `${origin}/sitemap.xml` },
     { label: "sitemap.txt", href: `${origin}/sitemap.txt` },
   ];
   if (visibility === "public")
-    links.push({ label: t("setup.seo.page"), href: `${origin}/r/${hash}` });
+    links.push({
+      label: t("setup.seo.page"),
+      href: `${origin}/w/${workspace || "default"}/r/${hash}`,
+    });
   return links;
 }
 
-export function seoSection(origin, hash, rules, onCopy) {
+export function seoSection(origin, hash, rules, onCopy, workspace) {
   const line = { text: SEO_SNIPPET, what: t("setup.seo.what") };
   const id = "seo-snippet";
   const code = h("code", { class: "install-text seo-snippet", id }, line.text);
@@ -134,7 +138,7 @@ export function seoSection(origin, hash, rules, onCopy) {
     h(
       "ul",
       { class: "seo-links", "aria-label": t("setup.seo.files") },
-      seoLinks(origin, hash, rules?.visibility).map((link) =>
+      seoLinks(origin, hash, rules?.visibility, workspace).map((link) =>
         h(
           "li",
           {},
@@ -1095,7 +1099,10 @@ export function render(
         }),
       ],
       issues: issues && [issues],
-      data: [exportSection, seoSection(origin, hash, rules, copy)],
+      data: [
+        exportSection,
+        seoSection(origin, hash, rules, copy, repo.workspace),
+      ],
       danger: [
         deleteSection(repo, {
           total: statusRows(counts).reduce((n, r) => n + r.count, 0),

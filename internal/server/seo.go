@@ -94,8 +94,20 @@ type statusCount struct {
 	N      int
 }
 
-// registerSEO serves robots.txt, the sitemaps and the /r/:hash entry pages of
-// public repos. The origin is publicURL, else the request Host (hostGuard checked it).
+// slugOf is the slug of the workspace owning repo; Repo.Workspace leaves the default one empty.
+func slugOf(repo store.Repo) string {
+	if repo.Workspace == "" {
+		return "default"
+	}
+	return repo.Workspace
+}
+
+// pagePath is the entry page path of repo: /w/<slug>/r/<HASH>.
+func pagePath(repo store.Repo) string { return "/w/" + slugOf(repo) + "/r/" + repo.Hash }
+
+// registerSEO serves robots.txt, the sitemaps and the /w/:slug/r/:hash entry pages of
+// public repos, and redirects the old /r/:hash to them. The origin is publicURL, else
+// the request Host (hostGuard checked it).
 func registerSEO(r *gin.Engine, logger zerolog.Logger, st store.Store, publicURL string) {
 	getHead := []string{http.MethodGet, http.MethodHead}
 	origin := func(c *gin.Context) string {
@@ -129,7 +141,7 @@ func registerSEO(r *gin.Engine, logger zerolog.Logger, st store.Store, publicURL
 		var b strings.Builder
 		b.WriteString("User-agent: *\nDisallow: /\n")
 		for _, repo := range repos {
-			b.WriteString("Allow: /r/" + repo.Hash + "$\n")
+			b.WriteString("Allow: " + pagePath(repo) + "$\n")
 		}
 		if len(repos) > 0 {
 			b.WriteString("Sitemap: " + origin(c) + "/sitemap.xml\n")
@@ -144,7 +156,7 @@ func registerSEO(r *gin.Engine, logger zerolog.Logger, st store.Store, publicURL
 		}
 		set := urlset{Xmlns: "http://www.sitemaps.org/schemas/sitemap/0.9"}
 		for _, repo := range repos {
-			set.URLs = append(set.URLs, sitemapURL{Loc: origin(c) + "/r/" + repo.Hash})
+			set.URLs = append(set.URLs, sitemapURL{Loc: origin(c) + pagePath(repo)})
 		}
 		out, err := xml.MarshalIndent(set, "", "  ")
 		if err != nil {
@@ -161,28 +173,49 @@ func registerSEO(r *gin.Engine, logger zerolog.Logger, st store.Store, publicURL
 		}
 		var b strings.Builder
 		for _, repo := range repos {
-			b.WriteString(origin(c) + "/r/" + repo.Hash + "\n")
+			b.WriteString(origin(c) + pagePath(repo) + "\n")
 		}
 		serve(c, http.StatusOK, textType, []byte(b.String()))
 	})
 
-	r.Match(getHead, "/r/:hash", func(c *gin.Context) {
-		hash := strings.ToUpper(c.Param("hash"))
-		repo, err := st.PublicRepo(c.Request.Context(), hash)
+	// lookup finds the public repo of the :hash param; when there is none it has answered.
+	lookup := func(c *gin.Context) (store.Repo, bool) {
+		repo, err := st.PublicRepo(c.Request.Context(), strings.ToUpper(c.Param("hash")))
 		if store.CodeOf(err) == store.NotFound {
 			serve(c, http.StatusNotFound, textType, []byte("not found"))
-			return
+			return store.Repo{}, false
 		}
 		if err != nil {
 			internal(c, err)
+			return store.Repo{}, false
+		}
+		return repo, true
+	}
+	redirect := func(c *gin.Context, repo store.Repo) {
+		c.Header("Cache-Control", "no-cache")
+		c.Redirect(http.StatusMovedPermanently, pagePath(repo))
+	}
+
+	r.Match(getHead, "/r/:hash", func(c *gin.Context) {
+		if repo, ok := lookup(c); ok {
+			redirect(c, repo)
+		}
+	})
+
+	r.Match(getHead, "/w/:slug/r/:hash", func(c *gin.Context) {
+		repo, ok := lookup(c)
+		if !ok {
 			return
 		}
-		if c.Param("hash") != hash {
-			c.Header("Cache-Control", "no-cache")
-			c.Redirect(http.StatusMovedPermanently, "/r/"+hash)
+		if c.Param("slug") != slugOf(repo) {
+			serve(c, http.StatusNotFound, textType, []byte("not found"))
 			return
 		}
-		counts, err := st.Counts(c.Request.Context(), hash)
+		if c.Param("hash") != repo.Hash {
+			redirect(c, repo)
+			return
+		}
+		counts, err := st.Counts(c.Request.Context(), repo.Hash)
 		if err != nil {
 			internal(c, err)
 			return
@@ -191,7 +224,7 @@ func registerSEO(r *gin.Engine, logger zerolog.Logger, st store.Store, publicURL
 			Name, Canonical string
 			Total           int
 			Counts          []statusCount
-		}{Name: repo.Name, Canonical: origin(c) + "/r/" + hash}
+		}{Name: repo.Name, Canonical: origin(c) + pagePath(repo)}
 		for _, s := range store.Statuses {
 			data.Counts = append(data.Counts, statusCount{s, counts[s]})
 			data.Total += counts[s]
