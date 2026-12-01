@@ -185,7 +185,7 @@ func TestServeDrain(t *testing.T) {
 }
 
 func TestRunAbortsOnSignalDuringStartup(t *testing.T) {
-	for _, k := range []string{secretEnv, githubClientIDEnv, githubClientSecretEnv, githubCallbackEnv, dbDriverEnv} {
+	for _, k := range []string{secretEnv, secretPreviousEnv, githubClientIDEnv, githubClientSecretEnv, githubCallbackEnv, dbDriverEnv} {
 		t.Setenv(k, "")
 	}
 	t.Setenv(dbDSNEnv, filepath.Join(t.TempDir(), "cardout.db"))

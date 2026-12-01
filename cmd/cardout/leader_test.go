@@ -18,7 +18,7 @@ import (
 )
 
 func TestLeaderBeforeListen(t *testing.T) {
-	for _, k := range []string{secretEnv, githubClientIDEnv, githubClientSecretEnv, githubCallbackEnv, tokenEnv, ownerEnv, trustedProxyEnv} {
+	for _, k := range []string{secretEnv, secretPreviousEnv, githubClientIDEnv, githubClientSecretEnv, githubCallbackEnv, tokenEnv, ownerEnv, trustedProxyEnv} {
 		t.Setenv(k, "")
 	}
 	dir := t.TempDir()
