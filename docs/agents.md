@@ -166,8 +166,10 @@ works them. A manual goal still lists the matched cards and asks you to confirm 
 The run starts by printing the rules in force: `agents.auto_merge` (false by default), `agents.parallel` and
 `agents.auto_queued_by` (`human` by default).
 
-The run keeps going as long as there is work. Each time a sub-agent finishes, it asks the server again and picks up
-cards queued since it started. When nothing is left to start and no sub-agent runs, it waits on the server once
+The run keeps going as long as there is work. On every sub-agent message, each time a slot frees, and while
+sub-agents still run with a slot free, it asks the server again (`card_wait`) and picks up cards queued since it
+started, without waiting for a slot to free. Each refill starts every card that can start, until every slot is full
+or no card can start. When nothing is left to start and no sub-agent runs, it waits on the server once
 (`card_wait` in [MCP](mcp.md#reading-cards)), up to two minutes. If no card arrives, the run ends: the agent reports
 (`no queued cards` when it worked none) and hands control back to you. It also stops on its own after 20 started
 cards, after two failures in a row, or after 3 hours: running sub-agents finish, the agent reports, and you start
