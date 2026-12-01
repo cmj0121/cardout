@@ -19,6 +19,8 @@
 - Repo 切換器列出伺服器上的儲存庫。看板以同一列的 kanban 欄位呈現 `initial` 到 `merged` 六個狀態；
   `merged` 欄的 card 預設摺疊（欄首顯示「N cards hidden」，點擊即可展開）。可依類型篩選，並在同一欄內拖曳 card
   調整順序。
+- 每個狀態名稱在滑過或鍵盤 focus 時都會說明自己：每一欄的欄首、card 的狀態標記，以及 Blocked、Closed 檢視的標題，
+  會顯示該狀態代表什麼、誰會移動 card 與下一步，內容依 [生命週期](lifecycle.zh-TW.md)。螢幕閱讀器會把它讀成名稱的描述。
 - 鍵盤也能做到：focus 在 card 上時，`Alt+↑`／`Alt+↓` 在同一欄內移動，`Alt+←`／`Alt+→` 在拖放允許時移到旁邊的欄
   （`initial` ⇄ `queued`）；不允許的移動不會呼叫 API，並提示原因。移動後 focus 仍在該 card，螢幕閱讀器會讀出新的欄與位置。
   滑過 card 標題即可看到這些快捷鍵。

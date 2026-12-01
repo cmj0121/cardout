@@ -18,6 +18,9 @@ repository first.
 - The repo switcher lists the server's repositories. The board shows the six statuses from `initial` to `merged`
   as kanban columns in one row; `merged` folds its cards by default (the header shows "N cards hidden", click to
   unfold). Filter by type, and drag a card to reorder it within its column.
+- Every status name explains itself on hover or keyboard focus: each column header, a card's status tag and the
+  Blocked and Closed views' titles show what the status means, who moves the card on and what comes next, as
+  described in [Lifecycle](lifecycle.md). A screen reader reads it as the name's description.
 - The keyboard does the same: with focus on a card, `Alt+↑`/`Alt+↓` moves it within its column, and
   `Alt+←`/`Alt+→` moves it to the column beside it when a drop there is allowed (`initial` ⇄ `queued`); a refused
   move calls nothing and says why. Focus stays on the card, and a screen reader hears its new column and place.
