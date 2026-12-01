@@ -129,6 +129,8 @@ Map the user's goal to a list, in board order:
 | A topic ("everything about cache")      | `card_list` with `q`: case-insensitive text in the subject or summary. |
 | Nothing given                           | The backlog: `card_list`, task/bug.                                    |
 | `auto` ("/cardout auto")                | Only what `mcp__cardout__card_wait` returns (step 3, Idle).            |
+| `auto stop` ("/cardout auto stop")      | None: stop the running `auto` loop (step 3, Stop and resume).          |
+| `auto resume` ("/cardout auto resume")  | The stopped `auto` run, from its state file (step 3, Stop and resume). |
 
 **Short keys.** A person may name one card as `CO-<ID>`, for example `CO-86`. Resolve that short form with the
 current repository's hash from step 2, so `CO-86` becomes the full key `CO-<REPO-HASH>-<ID>`. Call every MCP tool
@@ -229,19 +231,23 @@ Run up to `rules.parallel` sub-agents at once (default 3). The user may ask for 
   slot is full or no card can start, never just one card per refill. The run goes on until every card in the list
   has an outcome or cannot start.
 - **Wait while running** (`auto`). While sub-agents still run and a slot is free, do not only wait for their
-  messages: call `mcp__cardout__card_wait` again and again, with the same arguments as Idle (`timeout_seconds` up
-  to 120); an empty list only means none arrived yet, so call it again, and a `busy` error is handled as in Idle.
+  messages: call `mcp__cardout__card_wait` again and again, with the same arguments as Idle (`timeout_seconds`
+  25); an empty list only means none arrived yet, so call it again, and a `busy` error is handled as in Idle.
   Cards it returns are appended and refilled at once, without waiting for a slot to free; sub-agent messages are
   handled between the calls. Only while every slot is full does `auto` wait for sub-agent messages alone.
-- **Idle** (`auto`). When nothing can start and no sub-agent runs, call `mcp__cardout__card_wait` once (`repo`,
-  `agent`: your run name, `exclude`: every key the run list has or that cannot start, `timeout_seconds?` up to
-  120, `queued_by` `rules.autoQueuedBy`, `goals` `true`, `plan` `true`). It returns the ready cards at once when
-  there are any, else as soon as one appears: append them and refill. A `busy` error: wait a minute, then call
-  again. An empty list (a timeout or a server shutting down) means the queue is empty: the coordinator
-  ends the run with its end-of-run report (step 7, `no queued cards` when it ran none) and
-  returns to the user instead of waiting again; the user starts `auto` again for cards queued later.
-  Idle never applies while sub-agents still run: `auto` keeps refilling and waits while running (above), and
-  returns only once every one has reported and `card_wait` returns no card.
+- **Idle** (`auto`). When nothing can start and no sub-agent runs, the run does not end: `auto` is a loop that
+  waits for new cards until the user stops it or a limit stops it (step 6). Print the hint line (Stop and resume)
+  and call `mcp__cardout__card_wait` (`repo`, `agent`: your run name, `exclude`: every key the run list has or that
+  cannot start, `timeout_seconds` 25, `queued_by` `rules.autoQueuedBy`, `goals` `true`, `plan` `true`).
+  Never pass `timeout_seconds` of 60 or more: the MCP client times out before the server answers. It returns the
+  ready cards at once when there are any, else as soon as one appears: append them and refill. A `busy` error: wait
+  a minute, then call again. An empty list (a timeout or a server shutting down) only means no card arrived yet:
+  wait again. A `/cardout auto` that arrives while this conversation already runs an `auto` loop, such as a
+  `/loop` wakeup, goes on with that run: never start a second run. Idle never applies while sub-agents still run:
+  `auto` keeps refilling and waits while running (above). Between idle rounds, with Claude Code's `ScheduleWakeup`
+  tool (the `/loop` dynamic mode, as in `/loop /cardout auto`), schedule the next idle round 60 to 270 s later and
+  end the turn, so the user can type between rounds; without it, call `card_wait` again at once, and a user message
+  typed meanwhile arrives between the calls.
 - **Landing.** On a sub-agent's `<key> landing: <PR>` message, mark its card `landing <agent>`: its slot frees,
   so refill at once; the group's next card starts by Advance on pass.
   At most `rules.parallel` sub-agents are `landing` at once: while that many already land, a new `landing`
@@ -269,6 +275,57 @@ Run up to `rules.parallel` sub-agents at once (default 3). The user may ask for 
   the card whose branch the work is built on.
 - **Stop a group.** A card ending `blocked`, `closed`, `failed` or `skipped` stops the rest of its group: report
   them `not started (group stopped at <key>)`. A standalone card is a group of one, so it stops no other card.
+
+#### Stop and resume
+
+`auto` prints one hint line when the loop starts and before every Idle `card_wait`, in the conversation's
+language, keeping the two commands as they are:
+
+```text
+auto loop running (run <run name>): stop with /cardout auto stop, resume later with /cardout auto resume
+```
+
+- **Stop.** On `/cardout auto stop`, or the user saying `stop` to a running `auto` loop: start no new card,
+  call `card_wait` no more and schedule no wakeup, let running sub-agents (`landing` ones included) finish and
+  handle their outcomes (step 6), then end the run with its end-of-run report (step 7)
+  opening `stopped by the user`, and file it with `mcp__cardout__run_report`. Cards still `pending` are
+  `not started (run stopped: stopped by the user)`. A wakeup scheduled before the stop finds the run stopped and
+  does nothing.
+- **State file.** `auto` keeps its run in `~/.config/cardout/auto/<repo hash>.json`, with the current
+  repository's hash (step 2 of Every run), and writes it after every change to the run list and when the run stops.
+  Never write a `pick_token`, a token or any other secret into it.
+
+  ```json
+  {
+    "run": "claude-<id>",
+    "repos": ["<hash>"],
+    "nextAgent": 4,
+    "startedAt": "<RFC 3339: the start of the current limit window>",
+    "startedCards": 7,
+    "failuresInARow": ["<key>"],
+    "stopped": "<the report's first line; empty while the loop runs>",
+    "exclude": ["<key>"],
+    "cards": [
+      {
+        "key": "<key>",
+        "repo": "<hash>",
+        "state": "<pending, running <agent>, landing <agent> or its outcome>",
+        "reason": "<one line>",
+        "pr": "<url or empty>"
+      }
+    ]
+  }
+  ```
+
+- **Resume.** On `/cardout auto resume`, run Every run, read the state file and go on with that run:
+  the same run name and the next sub-agent number, the run list with every outcome, `exclude`, and
+  the started-card count, the failures in a row and the 3 h clock from `startedAt`. A card the file lists past
+  `pending` is never started again (step 2). One listed `running` or `landing`, whose sub-agent is gone, counts as
+  ended without a line: watch its pull request when it has one (Watch the PR), else add it to `exclude` and report
+  it not blocked. A run stopped by a limit (step 6) resumes with a new limit window: `startedAt` now, the
+  started-card count and the failures in a row back to zero; the run list, outcomes and `exclude` stay. Then print
+  the hint line and refill. A state file whose `stopped` is empty may belong to a loop still running in another
+  session: ask the user before resuming it. With no state file, say so in one line and start a new `auto` run.
 
 ### 4. Worktrees
 
@@ -360,13 +417,15 @@ start a passed card may get in a run, at most once.
 no new cards, let running sub-agents finish, and report (step 7) — a broken default branch, verify command or MCP
 server must not burn through the list. Record why it stopped for the report:
 `stopped: two failures in a row (<key>, <key>)`, `stopped: auto limit of 20 started cards` or
-`stopped: auto limit of 3 h`. The user restarts `auto`. The two failures in a row count `landing` cards'
-outcomes, and `landing` cards count among the 20 started cards; a land fix is not a new started card.
+`stopped: auto limit of 3 h`. Print the hint line too: the user resumes with `/cardout auto resume` (step 3,
+Stop and resume). The two failures in a row count `landing` cards' outcomes, and
+`landing` cards count among the 20 started cards; a land fix is not a new started card.
 
 ### 7. End of run
 
-The report opens with one line on why the run ended: `ended: no queued cards left`, `stopped by the user`, or the
-stop reason from step 6 (`stopped: two failures in a row (<key>, <key>)`, `stopped: auto limit of 20 started cards`,
+The report opens with one line on why the run ended: `ended: no queued cards left` (a manual goal;
+`auto` never ends on an empty queue), `stopped by the user`, or the stop reason from step 6
+(`stopped: two failures in a row (<key>, <key>)`, `stopped: auto limit of 20 started cards`,
 `stopped: auto limit of 3 h`).
 
 Then report one line per card, or `no queued cards` when an `auto` run started none: its outcome,
