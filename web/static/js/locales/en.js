@@ -274,15 +274,14 @@ export default {
   "card.unqueueLabel.n.one": "Unqueue {n} card",
   "card.unqueueLabel.n.other": "Unqueue {n} cards",
   "card.queueNote.single": "Agents can pick it once it is queued.",
-  "card.queueNote.nested.one": "Queues the one initial task or bug under it.",
-  "card.queueNote.nested.other":
-    "Queues the {n} initial tasks and bugs under it.",
+  "card.queueNote.nested.one": "Queues the one initial card under it.",
+  "card.queueNote.nested.other": "Queues the {n} initial cards under it.",
   "card.unqueueNote.single":
     "Takes it back to initial, where agents cannot pick it.",
   "card.unqueueNote.nested.one":
-    "Takes the one queued task or bug under it back to initial.",
+    "Takes the one queued card under it back to initial.",
   "card.unqueueNote.nested.other":
-    "Takes the {n} queued tasks and bugs under it back to initial.",
+    "Takes the {n} queued cards under it back to initial.",
   "card.queueTip": "{label}. {note}",
   "card.moveTo": "Move to {status}",
   "card.moveToField": "Move to",

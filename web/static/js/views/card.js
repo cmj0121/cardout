@@ -12,7 +12,13 @@ import {
 import { agentLogo } from "../agents.js";
 import { markdown } from "../markdown.js";
 import { shortKey } from "../cardkey.js";
-import { canClose, toQueue, toUnqueue, unblockTargets } from "../rules.js";
+import {
+  canClose,
+  leaf,
+  toQueue,
+  toUnqueue,
+  unblockTargets,
+} from "../rules.js";
 import {
   LABELS,
   PHONE,
@@ -99,7 +105,8 @@ export const moveLabel = (to) =>
 export const canEdit = (card) =>
   card.status !== "merged" && card.status !== "closed";
 
-// A blocked epic or story unblocks only to verifying or merged (rules.js).
+// A blocked epic or story with cards unblocks only to verifying or merged, an
+// empty one only to initial or queued (rules.js).
 export const statusTargets = (card) => unblockTargets(card);
 
 // The unblock form's starting target: the one asked for (a drop on a
@@ -306,7 +313,8 @@ export function openActionDialog(
 }
 
 // The queue actions the detail offers and how many cards each would move;
-// `below` is every card nested under it (an epic or story acts on those).
+// `below` is every card nested under it (an epic or story with cards acts on
+// those; an empty one moves itself).
 export function queueActions(card, below = []) {
   return [
     { name: "queue", count: toQueue(card, below).length },
@@ -316,20 +324,20 @@ export function queueActions(card, below = []) {
 
 // What Queue or Unqueue does, said over its button; `count` cards would move.
 export function queueNote(run, card, count) {
-  const nests = card.type === "epic" || card.type === "story";
   if (run === "queue")
-    return !nests
+    return leaf(card)
       ? t("card.queueNote.single")
       : tn("card.queueNote.nested", count);
-  return !nests
+  return leaf(card)
     ? t("card.unqueueNote.single")
     : tn("card.unqueueNote.nested", count);
 }
 
-// The accessible name of Queue or Unqueue; an epic or story moves `count` cards.
+// The accessible name of Queue or Unqueue; an epic or story with cards moves
+// `count` cards.
 export function queueLabel(run, card, count) {
   const key = run === "queue" ? "card.queueLabel" : "card.unqueueLabel";
-  if (card.type !== "epic" && card.type !== "story") return t(key);
+  if (leaf(card)) return t(key);
   return tn(`${key}.n`, count);
 }
 
