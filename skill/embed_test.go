@@ -497,3 +497,60 @@ func TestSkillReportsWhyRunStopped(t *testing.T) {
 		}
 	}
 }
+
+func TestSkillAcceptsShortCardKeys(t *testing.T) {
+	for path, wants := range map[string][]string{
+		"SKILL.md": {
+			"A task or bug (`CO-<ID>`, e.g. `CO-86`)",
+			"Resolve `CO-<ID>` with the current repository's hash",
+			"`CO-<ID>`, for example `CO-86`",
+			"current repository's hash from step 2",
+			"full key `CO-<REPO-HASH>-<ID>`",
+			"Call every MCP tool",
+			"with the full key",
+			"may name a card by `CO-<ID>`",
+			"commit trailer and the pull request body keep the full key",
+			"checks that comment for `CO-[0-9A-F]{8}-[0-9]+`",
+			"`<key>` may be `CO-<ID>`",
+			"never write `CO-<ID>` in the trailer or the pull request body",
+		},
+		"references/working-a-card.md": {
+			"always name the full key `CO-<REPO-HASH>-<ID>`, never the short form `CO-<ID>`",
+			"A short form `CO-<ID>` fails that check",
+			"may name a card as `CO-<ID>`",
+			"`stacked on <key> at <sha>` comment still use the full key",
+		},
+		"../docs/agents.md": {
+			"A task or bug (`CO-<ID>`, e.g. `CO-86`)",
+			"resolved with the repository's hash",
+			"`CO-<ID>`, for example `CO-86`",
+			"repository's hash into the full key `CO-<REPO-HASH>-<ID>`",
+			"may use `CO-<ID>`",
+			"the commit trailer\nand the pull request body use the full key",
+		},
+		"../docs/agents.zh-TW.md": {
+			"一個 task 或 bug（`CO-<ID>`，例如 `CO-86`）",
+			"以儲存庫的 hash 解析",
+			"`CO-<ID>` 指定一張 card，例如 `CO-86`",
+			"以儲存庫的 hash 把這個簡寫解析成完整 key",
+			"可以用 `CO-<ID>`",
+			"`stacked on <key> at <sha>` 留言、commit trailer 與 pull request 內文仍用完整 key",
+		},
+	} {
+		var data []byte
+		var err error
+		if strings.HasPrefix(path, "../") {
+			data, err = os.ReadFile(path)
+		} else {
+			data, err = fs.ReadFile(Files(), path)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range wants {
+			if !strings.Contains(string(data), want) {
+				t.Errorf("%s never mentions %q", path, want)
+			}
+		}
+	}
+}

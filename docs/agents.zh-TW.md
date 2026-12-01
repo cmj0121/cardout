@@ -127,15 +127,19 @@ Agent 也可以將自己持有的 card 移到 `closed` 來結束它，並以 com
 
 交給 agent 一個目標，它就會把每一張符合的 card 處理到底。目標決定處理哪些 card：
 
-| 目標                           | Agent 處理的範圍                                          |
-| ------------------------------ | --------------------------------------------------------- |
-| 一個 task 或 bug               | 就是那一張 card。                                         |
-| 一個 story                     | story 底下的每一個 task 與 bug，依優先順序處理。          |
-| 一個 epic                      | epic 底下的每一個 story，以及這些 story 底下的每張 card。 |
-| 一種類型，例如「修正所有 bug」 | 待辦清單中該類型的每一張 card。                           |
-| 一個主題，例如「cache」        | subject 或 summary 含有該文字的每一張 card，不分大小寫。  |
-| 沒有指定                       | 待辦清單中的 task 與 bug。                                |
-| `auto`，例如 `/cardout auto`   | 每一個由人類排入佇列的 task 與 bug，隨到隨做（見下文）。  |
+| 目標                                        | Agent 處理的範圍                                          |
+| ------------------------------------------- | --------------------------------------------------------- |
+| 一個 task 或 bug（`CO-<ID>`，例如 `CO-86`） | 就是那一張 card，以儲存庫的 hash 解析。                   |
+| 一個 story                                  | story 底下的每一個 task 與 bug，依優先順序處理。          |
+| 一個 epic                                   | epic 底下的每一個 story，以及這些 story 底下的每張 card。 |
+| 一種類型，例如「修正所有 bug」              | 待辦清單中該類型的每一張 card。                           |
+| 一個主題，例如「cache」                     | subject 或 summary 含有該文字的每一張 card，不分大小寫。  |
+| 沒有指定                                    | 待辦清單中的 task 與 bug。                                |
+| `auto`，例如 `/cardout auto`                | 每一個由人類排入佇列的 task 與 bug，隨到隨做（見下文）。  |
+
+人可以用 `CO-<ID>` 指定一張 card，例如 `CO-86`。Agent 以儲存庫的 hash 把這個簡寫解析成完整 key
+`CO-<REPO-HASH>-<ID>`，然後才呼叫 MCP。對人的報告、結果行與 card 留言可以用 `CO-<ID>`。MCP 呼叫、
+`stacked on <key> at <sha>` 留言、commit trailer 與 pull request 內文仍用完整 key。
 
 只有未結束的 card 會被納入：`blocked`、`merged`、`closed` 與已被認領的 card 都會排除，agent 也絕不靠猜測加入 card。
 它會列出符合的 card 與數量，請你確認一次；你移除的 card 不會被處理。你的確認就是核准：agent 會將確認過、仍在 `initial`

@@ -134,15 +134,20 @@ at any time, even one an agent holds; the agent then stops working it and moves 
 
 Hand the agent a goal and it works every matching card to its end. The goal decides the cards:
 
-| Goal                            | The agent works                                                       |
-| ------------------------------- | --------------------------------------------------------------------- |
-| A task or bug                   | That one card.                                                        |
-| A story                         | Every task and bug beneath the story, in priority order.              |
-| An epic                         | Every story beneath the epic, and every card beneath those stories.   |
-| A type, such as "fix all bugs"  | Every card of that type in the backlog.                               |
-| A topic, such as "the cache"    | Every card whose subject or summary contains the text, ignoring case. |
-| Nothing                         | The backlog's tasks and bugs.                                         |
-| `auto`, such as `/cardout auto` | Every task and bug a human queued, as it comes (see below).           |
+| Goal                                    | The agent works                                                       |
+| --------------------------------------- | --------------------------------------------------------------------- |
+| A task or bug (`CO-<ID>`, e.g. `CO-86`) | That one card, resolved with the repository's hash.                   |
+| A story                                 | Every task and bug beneath the story, in priority order.              |
+| An epic                                 | Every story beneath the epic, and every card beneath those stories.   |
+| A type, such as "fix all bugs"          | Every card of that type in the backlog.                               |
+| A topic, such as "the cache"            | Every card whose subject or summary contains the text, ignoring case. |
+| Nothing                                 | The backlog's tasks and bugs.                                         |
+| `auto`, such as `/cardout auto`         | Every task and bug a human queued, as it comes (see below).           |
+
+A person may name one card as `CO-<ID>`, for example `CO-86`. The agent resolves that short form with the
+repository's hash into the full key `CO-<REPO-HASH>-<ID>` before any MCP call. A report to a person, the outcome
+line and a card comment may use `CO-<ID>`. MCP calls, the `stacked on <key> at <sha>` comment, the commit trailer
+and the pull request body use the full key.
 
 Only open cards count: `blocked`, `merged`, `closed` and already picked cards are left out, and the agent never adds
 a card by guessing. It lists the matched cards with their count and asks you to confirm once; cards you remove are
