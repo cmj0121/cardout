@@ -54,6 +54,9 @@ func (a *api) enter(c *gin.Context, slug string) {
 			return
 		}
 	}
+	if a.service && c.GetString(credKey) != "" && !a.limits.inWorkspace(c, id) {
+		return
+	}
 	c.Set(roleKey, role)
 	c.Request = c.Request.WithContext(a.limit(store.InWorkspace(ctx, id), c, role))
 }

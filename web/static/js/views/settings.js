@@ -25,6 +25,7 @@ import {
   tokenForm,
 } from "./repo-form.js";
 import { languageField } from "./language.js";
+import { planSection } from "./plan.js";
 import { tokensSection } from "./tokens.js";
 import { accessSection, canManage, membersSection } from "./members.js";
 import { landing } from "./overview.js";
@@ -1080,18 +1081,19 @@ export function render(
         const repos = await api.listRepos();
         if (repos.length === 0) return { repos };
         const hash = pickRepo(route.query, repos);
-        const [cards, counts, rules, manage] = await Promise.all([
+        const [cards, counts, rules, manage, plan] = await Promise.all([
           api.listCards({ repo: hash }),
           api.counts({ repo: hash }),
           api.rules({ repo: hash }),
           manageData(api, session),
+          api.plan().catch(() => null),
         ]);
-        return { repos, hash, cards, counts, rules, manage };
+        return { repos, hash, cards, counts, rules, manage, plan };
       },
       draw,
     );
     if (!live() || !loaded) return;
-    const { repos, hash, cards, counts, rules, manage } = loaded;
+    const { repos, hash, cards, counts, rules, manage, plan } = loaded;
     if (repos.length === 0) return go("#/board");
     const repo = repos.find((r) => r.hash === hash);
 
@@ -1178,8 +1180,9 @@ export function render(
     const bodies = {
       general: [
         details(repo, statusRows(counts), renameFormFor(repo)),
+        plan && planSection(plan),
         languageSection(),
-      ],
+      ].filter(Boolean),
       rules: [
         rulesSection(rules, hash, {
           repo,

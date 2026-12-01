@@ -142,7 +142,12 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	if err != nil {
 		return err
 	}
-	opts = append(opts, server.WithWorkspaces(perUser), server.WithGitHubAPI(gitsrc.NewGitHubAPI(nil, "", logger)))
+	limits, err := rateLimits()
+	if err != nil {
+		return err
+	}
+	opts = append(opts, server.WithWorkspaces(perUser), server.WithGitHubAPI(gitsrc.NewGitHubAPI(nil, "", logger)),
+		server.WithAdmins(envList(adminsEnv)), server.WithRateLimits(limits))
 	if auth != nil {
 		opts = append(opts, server.WithAuth(*auth))
 		logger.Info().Str("callback", auth.CallbackURL).Msg("GitHub sign-in enabled")
@@ -389,7 +394,35 @@ const (
 const (
 	workspacesEnv = "CARDOUT_WORKSPACES_PER_USER"
 	gitHostsEnv   = "CARDOUT_GIT_HOSTS"
+	adminsEnv     = "CARDOUT_ADMINS"
 )
+
+// Request rate limits per minute, read from the environment or .env; 0 turns one off.
+const (
+	rateTokenEnv     = "CARDOUT_RATE_LIMIT_TOKEN"
+	rateWorkspaceEnv = "CARDOUT_RATE_LIMIT_WORKSPACE"
+	rateIPEnv        = "CARDOUT_RATE_LIMIT_IP"
+)
+
+// rateLimits reads the request rate limits, each server.DefaultRateLimits' when unset.
+func rateLimits() (server.RateLimits, error) {
+	l := server.DefaultRateLimits
+	for _, f := range []struct {
+		env string
+		dst *int
+	}{{rateTokenEnv, &l.Token}, {rateWorkspaceEnv, &l.Workspace}, {rateIPEnv, &l.IP}} {
+		v := strings.TrimSpace(os.Getenv(f.env))
+		if v == "" {
+			continue
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return l, fmt.Errorf("%s=%q is not a whole number of 0 or more", f.env, v)
+		}
+		*f.dst = n
+	}
+	return l, nil
+}
 
 // workspacesPerUser reads how many workspaces one login may own: server.DefaultWorkspacesPerUser
 // when unset, 0 to turn creating them off.

@@ -31,23 +31,29 @@ type api struct {
 	perUser int   // how many workspaces one login may own; 0 turns creating them off
 	au      *auth // nil while GitHub sign-in is off
 	gh      gitsrc.GitHubAPI
-	service bool // service mode: the default workspace has members of its own
+	service bool     // service mode: the default workspace has members of its own
+	admins  []string // the CardOut admins' GitHub logins; none = the server's owner
+	limits  *limiter
 }
 
-func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker, mc *MergeChecker, au *auth, gh gitsrc.GitHubAPI, d *Drain, perUser int, service bool) {
-	a := &api{st: st, broker: b, mc: mc, logger: logger, drain: d, perUser: perUser, au: au, gh: gh, service: service}
+func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker, mc *MergeChecker, au *auth, gh gitsrc.GitHubAPI, d *Drain,
+	perUser int, service bool, admins []string, lim *limiter) {
+	a := &api{st: st, broker: b, mc: mc, logger: logger, drain: d, perUser: perUser, au: au, gh: gh, service: service, admins: admins, limits: lim}
 	p := &picker{au: au, gh: gh, st: st, mc: mc, logger: logger, api: a}
 	ii := &issueImporter{api: a, au: au, gh: gh}
 	v1 := r.Group("/api/v1", au.gate)
 	v1.GET("/workspaces", a.listWorkspaces)
 	v1.POST("/workspaces", a.createWorkspace)
 	v1.DELETE("/w/:slug", a.deleteWorkspace)
+	v1.PUT("/admin/plans/:name", a.admin, a.setPlan)
+	v1.PUT("/admin/w/:slug/plan", a.admin, a.assignPlan)
 	// /api/v1/... is the default workspace; /api/v1/w/:slug/... the workspace :slug
 	scoped := []*gin.RouterGroup{v1.Group("", a.inDefault), v1.Group("/w/:slug", a.inWorkspace)}
 	for _, g := range scoped {
 		g.GET("/github/repos", p.list)
 		g.POST("/github/import", p.importRepos)
 		g.GET("/overview", a.overview)
+		g.GET("/plan", a.workspacePlan)
 		g.GET("/events", a.allEvents)
 		g.GET("/repos", a.listRepos)
 		g.POST("/repos", a.createRepo)

@@ -3252,6 +3252,14 @@ a.button {
   margin-bottom: var(--space-7);
 }
 
+.plan-fields dd {
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-full dd {
+  font-weight: 600;
+}
+
 .setup-counts {
   padding: var(--space-7) var(--space-7) var(--space-7);
   border-radius: var(--radius-control);

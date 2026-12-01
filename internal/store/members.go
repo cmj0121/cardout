@@ -107,6 +107,9 @@ func (s *SQL) AddMember(ctx context.Context, workspace int64, by string, m Membe
 		if n > 0 {
 			return fail(Conflict, "%s is already a member", m.Login)
 		}
+		if err := s.memberQuota(ctx, tx, workspace); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, s.q("INSERT INTO members (workspace_id, user_id, login, role) VALUES (?, ?, ?, ?)"),
 			workspace, m.UserID, m.Login, m.Role)
 		return err

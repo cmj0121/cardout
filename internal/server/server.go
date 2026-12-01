@@ -43,6 +43,8 @@ type options struct {
 	drain      *Drain
 	service    *ServiceConfig
 	workspaces int // how many workspaces one login may own
+	admins     []string
+	limits     RateLimits
 }
 
 // Drain is the flag a graceful stop sets when it begins: from then on /readyz answers
@@ -124,7 +126,7 @@ func WithPublicURL(u string) Option {
 
 // New returns the gin handler serving the API and the embedded web assets.
 func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) http.Handler {
-	o := options{workspaces: DefaultWorkspacesPerUser}
+	o := options{workspaces: DefaultWorkspacesPerUser, limits: DefaultRateLimits}
 	for _, opt := range opts {
 		opt(&o)
 	}
@@ -183,6 +185,8 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 		}
 		r.Use(svc.gate)
 	}
+	lim := newLimiter(o.limits, svc)
+	r.Use(lim.middleware)
 
 	r.GET("/api/version", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
@@ -195,7 +199,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	if svc != nil && au != nil {
 		registerOAuth(r, newOAuth(au, svc.scheme, logger))
 	}
-	registerAPI(r, logger, st, b, mc, au, o.githubAPI, o.drain, o.workspaces, o.service != nil)
+	registerAPI(r, logger, st, b, mc, au, o.githubAPI, o.drain, o.workspaces, o.service != nil, o.admins, lim)
 	var serviceOrigin string
 	if o.service != nil {
 		serviceOrigin = o.publicURL

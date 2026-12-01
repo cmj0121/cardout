@@ -20,6 +20,22 @@ export default {
   "lang.text":
     "The board's language in this browser. Card text stays as it was written.",
 
+  // Plan
+  "plan.title": "Plan",
+  "plan.text":
+    "What this workspace may hold. A CardOut admin puts it on another plan.",
+  "plan.name": "Plan",
+  "plan.repos": "Repositories",
+  "plan.members": "Members",
+  "plan.cards": "Cards",
+  "plan.of": "{used} of {max}",
+  "plan.unlimitedOf": "{used} (no limit)",
+  "plan.state": "State",
+  "plan.state.ok": "Active",
+  "plan.state.grace": "Over its plan: in a grace period",
+  "plan.state.graceUntil": "Over its plan: in a grace period until {at}",
+  "plan.state.read_only": "Read only: over its plan",
+
   // Loading
   "load.app": "Loading CardOut…",
   "load.loading": "Loading…",
