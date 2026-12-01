@@ -84,6 +84,7 @@ const (
 
 type Card struct {
 	Key       string   `json:"key"`
+	ShortKey  string   `json:"shortKey"` // CO-<ID>, the key without its repo hash; unique only within the repo
 	Repo      string   `json:"repo"`
 	ID        int      `json:"id"`
 	Type      string   `json:"type"`
@@ -350,6 +351,9 @@ type Store interface {
 	ListCards(ctx context.Context, f CardFilter) ([]Card, error)
 	Counts(ctx context.Context, repo string) (map[string]int, error)
 	GetCard(ctx context.Context, key string) (Card, error)
+	// ResolveKey returns the full key a short key CO-<ID> names: in repo when set, else the one card with that ID
+	// (Invalid naming the candidates when several repos have one). Any other key comes back unchanged.
+	ResolveKey(ctx context.Context, key, repo string) (string, error)
 	Ancestors(ctx context.Context, key string) ([]Card, error)
 	Tree(ctx context.Context, key string) (Node, error)
 	CreateCard(ctx context.Context, in NewCard, by Actor) (Card, error)
