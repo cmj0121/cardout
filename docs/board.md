@@ -43,6 +43,7 @@ repository first.
   Each view's own controls sit below it: the board's type filter and Blocked and Closed counters (also drop
   targets), and the Blocked view's drop rail. At 360px the brand shows only its logo and the earlier icons fold
   into More actions, keeping Repo setup (or the repository warning) and New card on the row.
+  The brand leads home: the overview while there are two or more repositories, else the current board.
 - The bell opts in to a browser notification while the tab is hidden: the browser asks for permission only when
   you click it, and an opted-in tab keeps its live connection while hidden. The bell is greyed out when the browser
   blocks notifications and absent when it has none.
