@@ -27,6 +27,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `GET /repos`                      | 列出儲存庫。                                                                 |
 | `POST /repos`                     | 以 git URL 註冊儲存庫：`url`，可選 `name`、`token`。                         |
 | `PATCH /repos/:hash`              | 編輯 `name` 或 `token`（`null` 為移除），或為舊的 repo 補上 `url`。          |
+| `DELETE /repos/:hash`             | 永久刪除儲存庫與它所有的 card，只能從看板操作。                              |
 | `POST /repos/:hash/refresh`       | 重新讀取儲存庫：它的預設分支、規則與 merge。                                 |
 | `GET /repos/:hash/cards`          | 依排序列出該 repo 的 card；可用 `?status=`、`?type=`、`?q=` 篩選。           |
 | `GET /repos/:hash/counts`         | 依狀態統計該 repo 的 card 數量。                                             |
@@ -126,12 +127,18 @@ merge checker 最後一次讀取的時間，`nextCheckAt` 是該時間加上規�
 時回 `conflict`，那個 token 永遠不會被取代。之後重新讀取儲存庫並回傳它。匯入已在看板上、且沒有 token 的儲存庫時，
 也會以同樣方式連結，狀態為 `linked`。
 
+`DELETE /repos/:hash` 在單一 transaction 中永久移除儲存庫，連同它的 card 與 card 的 activity、連結與依賴關係、
+run 報告、從它讀到的規則與儲存的 token；git 儲存庫本身不受影響。成功時回 `204` 且沒有 body，儲存庫不存在時回
+`not_found`。只有看板上的人能刪除：service 模式下請求需要擁有者的 session cookie，bearer token 或 OAuth access token
+回 `forbidden`；其他模式下需要瀏覽器的 `Origin`（開啟 GitHub 登入時還需要 session），所以不帶 `Origin` 的 `curl`
+或 agent 也回 `forbidden`。MCP 沒有對應的工具。刪除後每條事件串流都會收到 `repos` 變更，merge check 也不會再讀取該儲存庫。
+
 ## 即時事件
 
 `events` 是 `text/event-stream`，開頭送出 `retry: 3000` 與 `event: ready`；之後每當該 repo 的 card 或規則變更，
 不論來自 API 或 agent 透過 MCP，都會送出 `event: change`，資料例如
 `{"repo":"772154CE","kind":"cards","keys":["CO-772154CE-1"]}`。`kind` 為 `cards`、`rules`、`runs`（有新的 run 報告）、`repos`
-（有儲存庫註冊或改名；會送到每條串流）或 `resync`（用戶端跟不上，應重新取得全部資料）。`keys` 僅供參考；
+（有儲存庫註冊、改名或刪除；會送到每條串流）或 `resync`（用戶端跟不上，應重新取得全部資料）。`keys` 僅供參考；
 請重新取得你所顯示的內容。閒置的串流每 25 秒會收到一則 `: ping` 註解。
 伺服器最多同時維持 64 條串流、每個 repo 16 條；超過時回應 `503`。
 `GET /events` 是一次涵蓋所有 repo 的同一種串流，看板的總覽就跟著它；每則變更都帶有所屬 repo，

@@ -73,7 +73,7 @@ func (m *MergeChecker) readLater(hash string) {
 		defer func() { <-m.reads }()
 		ctx, cancel := context.WithTimeout(m.loop, checkTimeout)
 		defer cancel()
-		if _, _, err := m.refresh(ctx, hash); err != nil {
+		if _, _, err := m.refresh(ctx, hash); err != nil && !m.deleted(ctx, hash) {
 			m.logger.Error().Err(err).Str("repo", hash).Msg("first read failed")
 		}
 	}
@@ -136,7 +136,9 @@ func (m *MergeChecker) checkAll(ctx context.Context) {
 		}
 		due, err := m.due(ctx, repo)
 		if err != nil {
-			m.logger.Error().Err(err).Str("repo", repo.Hash).Msg("merge check: schedule")
+			if !m.deleted(ctx, repo.Hash) {
+				m.logger.Error().Err(err).Str("repo", repo.Hash).Msg("merge check: schedule")
+			}
 			continue
 		}
 		if !due {
@@ -145,10 +147,21 @@ func (m *MergeChecker) checkAll(ctx context.Context) {
 		cctx, cancel := context.WithTimeout(ctx, checkTimeout)
 		err = m.CheckRepo(cctx, repo.Hash)
 		cancel()
-		if err != nil {
+		if err != nil && !m.deleted(ctx, repo.Hash) {
 			m.logger.Error().Err(err).Str("repo", repo.Hash).Msg("merge check failed")
 		}
 	}
+}
+
+// deleted reports whether repository hash no longer exists, as when it is deleted while it is
+// read: its check then simply ends, with nothing to record and no failure to log.
+func (m *MergeChecker) deleted(ctx context.Context, hash string) bool {
+	_, err := findRepo(ctx, m.st, hash)
+	if store.CodeOf(err) != store.NotFound {
+		return false
+	}
+	m.logger.Debug().Str("repo", hash).Msg("merge check: repository deleted")
+	return true
 }
 
 // due reports whether repo has a due passed card or any open card, and its interval has passed.

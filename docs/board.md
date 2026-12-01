@@ -90,6 +90,12 @@ repository first.
   engines**, which shows the repo's `seo.visibility`, links to `robots.txt`, the sitemaps and, when public,
   `/r/<hash>`, and a copyable
   `seo:` snippet for `.cardout.yaml`. The version is in the account menu.
+- **Delete repository**, last in **Repo setup** and shown whatever the repo's read status (an unreadable one
+  included), removes the repo from CardOut for good: it lists what goes (its cards with their comments and history,
+  their links and dependencies, its run reports, rules and stored token), points at **Export CSV** first, and
+  enables **Delete repository** only once you type the repo's name exactly. The git repository is untouched. Then
+  the page goes home, to the overview with many repos or the board, and every other open board drops the repo at
+  once (see [Card API](api.md#repositories)).
 - **Import GitHub issues**, in **Repo setup** of a `github.com` repository while GitHub sign-in is on, files the
   repo's open issues as `initial` cards, read with the repo's token, and says how many it imported and how many it
   skipped because a card already links to them; signed out, it offers **Sign in to import** instead. When the repo

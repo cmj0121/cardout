@@ -91,6 +91,7 @@ test("each method hits its endpoint with the documented body", async () => {
   await api.updateRepo("AB12CD34", { url: "git@host.test:me/two" });
   await api.updateRepo("AB12CD34", { token: null });
   await api.refreshRepo("AB12CD34");
+  await api.deleteRepo("AB12CD34");
   await api.linkLogin("AB12CD34");
   await api.importIssues("AB12CD34");
   await api.counts({ repo: "AB12CD34" });
@@ -132,6 +133,7 @@ test("each method hits its endpoint with the documented body", async () => {
       ["PATCH", "/api/v1/repos/AB12CD34", { url: "git@host.test:me/two" }],
       ["PATCH", "/api/v1/repos/AB12CD34", { token: null }],
       ["POST", "/api/v1/repos/AB12CD34/refresh", undefined],
+      ["DELETE", "/api/v1/repos/AB12CD34", undefined],
       ["POST", "/api/v1/repos/AB12CD34/link-login", undefined],
       ["POST", "/api/v1/repos/AB12CD34/issues/import", undefined],
       ["GET", "/api/v1/repos/AB12CD34/counts", undefined],
@@ -798,6 +800,24 @@ test("a live change waits while busy and fires once when it ends", (t) => {
   busy = false;
   t.mock.timers.tick(5000);
   assert.equal(fired, 1);
+});
+
+test("a live change says whether the repositories changed, kept while busy", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const live = fakeConnect();
+  const api = createApi({ fetchFn: async () => {}, connectFn: live.fn });
+  const seen = [];
+  api.subscribe((info) => seen.push(info));
+  let busy = false;
+  api.watch("AB12CD34", { busy: () => busy });
+  live.streams[0].onChange({ changes: [{ kind: "cards", keys: ["x"] }] });
+  live.streams[0].onChange({ changes: [{ kind: "repos", keys: [] }] });
+  busy = true;
+  live.streams[0].onChange({ changes: [{ kind: "repos", keys: [] }] });
+  live.streams[0].onChange({ changes: [{ kind: "cards", keys: ["y"] }] });
+  busy = false;
+  t.mock.timers.tick(500);
+  assert.deepEqual(seen, [{ repos: false }, { repos: true }, { repos: true }]);
 });
 
 test("own writes notify subscribers even while busy", async () => {

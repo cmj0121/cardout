@@ -41,6 +41,7 @@ func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker
 	v1.GET("/repos", a.listRepos)
 	v1.POST("/repos", a.createRepo)
 	v1.PATCH("/repos/:hash", a.updateRepo)
+	v1.DELETE("/repos/:hash", a.deleteRepo)
 	v1.POST("/repos/:hash/refresh", a.refreshRepo)
 	v1.POST("/repos/:hash/link-login", p.linkLogin)
 	v1.GET("/repos/:hash/cards", a.listCards)
@@ -331,6 +332,19 @@ func (a *api) probePatch(ctx context.Context, hash string, cur store.Repo, p sto
 		token = p.Token
 	}
 	return a.probe(ctx, u, token)
+}
+
+// deleteRepo removes the repository and all its cards for good; only a person on the board may.
+func (a *api) deleteRepo(c *gin.Context) {
+	if !boardSession(c) {
+		a.fail(c, &store.Error{Code: store.Forbidden, Message: "only a person on the board can delete a repository"})
+		return
+	}
+	if err := a.st.DeleteRepo(c.Request.Context(), c.Param("hash"), actor(c)); err != nil {
+		a.fail(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
 }
 
 func (a *api) refreshRepo(c *gin.Context) {

@@ -675,6 +675,27 @@ func (s *SQL) UpdateRepo(ctx context.Context, hash string, p RepoPatch) (Repo, e
 	return repo, err
 }
 
+// DeleteRepo removes repo hash for good, with its cards, their activity and dependencies, its
+// run reports, rules and token, in one transaction; only a human may. NotFound when it is gone.
+func (s *SQL) DeleteRepo(ctx context.Context, hash string, by Actor) error {
+	if by.Kind != "human" {
+		return fail(Forbidden, "only a human can delete a repository")
+	}
+	return s.write(ctx, reposLock, func(tx *sql.Tx) error {
+		if err := s.d.lock(ctx, tx, hash); err != nil {
+			return err
+		}
+		ok, err := s.repoExists(ctx, tx, hash)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fail(NotFound, "repository %s not found", hash)
+		}
+		return s.deleteRepo(ctx, tx, hash)
+	})
+}
+
 // linkLogin links the GitHub account login to repo cur; see RepoPatch.SetTokenLogin.
 func (s *SQL) linkLogin(ctx context.Context, tx *sql.Tx, cur Repo, login string) error {
 	if cur.URL == nil {

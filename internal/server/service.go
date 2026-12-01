@@ -119,6 +119,7 @@ func (s *service) gate(c *gin.Context) {
 		return
 	case cred != "":
 		c.Set(actorKey, a)
+		c.Set(credKey, cred)
 		c.Next()
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
 			s.forwardedFor(r, s.logger.Info().

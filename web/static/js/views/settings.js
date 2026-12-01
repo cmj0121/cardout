@@ -24,6 +24,8 @@ import {
   tokenForm,
 } from "./repo-form.js";
 import { languageField } from "./language.js";
+import { landing } from "./overview.js";
+import { trackDirty } from "./create.js";
 import { t, tn } from "../i18n.js";
 
 export const SETUP_STATUSES = [...BOARD_STATUSES, ...SIDE_STATUSES];
@@ -521,6 +523,114 @@ function tokenLine(repo, { api, toast, form }) {
   return line;
 }
 
+// True once `typed` names the repo exactly, as the delete asks.
+export const confirmsDelete = (repo, typed) => typed.trim() === repo.name;
+
+// Text with {name} replaced by node, for a label that shows the name as code.
+function withName(text, node) {
+  const [before, after = ""] = text.split("{name}");
+  return [before, node, after];
+}
+
+// The delete's confirmation form: the repo's name typed in full enables the
+// button. Built once per repo by the caller, so a live redraw keeps what is typed.
+// onDeleted runs after the server deleted the repo.
+export function deleteForm({ api, toast, repo, onDeleted }) {
+  const id = `delete-confirm-${repo.hash}`;
+  const input = h("input", {
+    id,
+    name: "confirm",
+    type: "text",
+    autocomplete: "off",
+    spellcheck: "false",
+    autocapitalize: "off",
+    "aria-describedby": `${id}-error`,
+  });
+  const error = h("p", {
+    class: "form-error",
+    id: `${id}-error`,
+    role: "alert",
+  });
+  const button = iconAction("button", {
+    type: "submit",
+    name: "trash",
+    label: t("delete.button"),
+    className: "icon-button-danger icon-button-labelled",
+    disabled: true,
+  });
+  const form = h(
+    "form",
+    { class: "delete-form", novalidate: true },
+    h(
+      "label",
+      { class: "field", for: id },
+      h(
+        "span",
+        { class: "field-label" },
+        withName(t("delete.confirm"), h("code", {}, repo.name)),
+      ),
+      input,
+    ),
+    error,
+    h("div", { class: "setup-actions" }, button),
+  );
+  const dirty = trackDirty(form);
+  input.addEventListener("input", () => {
+    button.disabled = !confirmsDelete(repo, input.value);
+    error.textContent = "";
+  });
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!confirmsDelete(repo, input.value)) {
+      error.textContent = t("delete.mismatch");
+      input.focus();
+      return;
+    }
+    setBusy(button, true);
+    try {
+      await api.deleteRepo(repo.hash);
+      dirty.clear();
+      toast(t("delete.done", { name: repo.name }));
+      await onDeleted();
+    } catch (err) {
+      error.textContent = sentence(err.message);
+      toast(sentence(err.message), "error");
+      setBusy(button, false);
+    }
+  });
+  return form;
+}
+
+// Deleting the repo for good: what goes, a pointer to the export, and the
+// typed-name form (built by the caller). Shown whatever the repo's read status.
+export function deleteSection(repo, { total, form, onExport }) {
+  return h(
+    "section",
+    { class: "setup-section setup-danger", "aria-labelledby": "setup-delete" },
+    h("h2", { class: "setup-title", id: "setup-delete" }, t("delete.title")),
+    h("p", { class: "setup-text" }, t("delete.text", { name: repo.name })),
+    h(
+      "ul",
+      { class: "delete-list" },
+      h("li", {}, t("delete.what.cards", { cards: cardsText(total) })),
+      h("li", {}, t("delete.what.links")),
+      h("li", {}, t("delete.what.runs")),
+      h("li", {}, t("delete.what.token")),
+    ),
+    h(
+      "div",
+      { class: "setup-actions delete-export" },
+      h("span", { class: "setup-hint" }, t("delete.export")),
+      iconAction("button", {
+        name: "download",
+        label: t("delete.exportLink"),
+        onClick: onExport,
+      }),
+    ),
+    form,
+  );
+}
+
 // The UI language, kept in this browser: a switch redraws at once.
 export function languageSection() {
   return section(
@@ -612,6 +722,20 @@ export function render(
   const forms = new Map();
   // repo hash → the result line of its last issue import.
   const issueNotes = new Map();
+  // repo hash → its delete form, kept so a live redraw keeps the typed name.
+  const deleteForms = new Map();
+  const deleteFormFor = (repo) => {
+    const kept = deleteForms.get(repo.hash);
+    if (kept?.name === repo.name) return kept.form;
+    const form = deleteForm({
+      api,
+      toast,
+      repo,
+      onDeleted: async () => go(await landing(api)),
+    });
+    deleteForms.set(repo.hash, { name: repo.name, form });
+    return form;
+  };
   const formsFor = (repo) => {
     const kept = forms.get(repo.hash);
     if (kept?.url === repo.url && kept.hasToken === repo.hasToken) return kept;
@@ -748,6 +872,17 @@ export function render(
         register,
         installSection(origin, copy),
         seoSection(origin, hash, rules, copy),
+        deleteSection(repo, {
+          total: statusRows(counts).reduce((n, r) => n + r.count, 0),
+          form: deleteFormFor(repo),
+          onExport: () => {
+            const csv = root.querySelector(
+              "[aria-labelledby='setup-export'] .icon-button-primary",
+            );
+            csv?.scrollIntoView({ block: "center" });
+            csv?.focus();
+          },
+        }),
         h(
           "p",
           { class: "setup-note setup-demo" },

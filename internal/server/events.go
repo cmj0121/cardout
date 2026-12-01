@@ -371,6 +371,14 @@ func (n *notifying) UpdateRepo(ctx context.Context, hash string, p store.RepoPat
 	return r, err
 }
 
+func (n *notifying) DeleteRepo(ctx context.Context, hash string, by store.Actor) error {
+	err := n.st.DeleteRepo(ctx, hash, by)
+	if err == nil {
+		n.b.Publish(Change{Kind: "repos"})
+	}
+	return err
+}
+
 func (n *notifying) RepoToken(ctx context.Context, hash string) (string, error) {
 	return n.st.RepoToken(ctx, hash)
 }

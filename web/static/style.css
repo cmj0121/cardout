@@ -4257,3 +4257,36 @@ dialog .loader,
     transition: none !important;
   }
 }
+
+/* Delete repository: the one section that cannot be undone, edged in the alarm tone. */
+.setup-danger {
+  border-color: color-mix(in srgb, var(--alarm) 55%, var(--edge));
+}
+
+.setup-danger .setup-title {
+  color: var(--alarm);
+}
+
+.delete-list {
+  max-width: 34rem;
+  margin: calc(-1 * var(--space-4)) 0 var(--space-7);
+  padding-left: var(--space-8);
+  line-height: 1.5;
+}
+
+.delete-export {
+  max-width: 34rem;
+  margin-bottom: var(--space-7);
+}
+
+.delete-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  max-width: 24rem;
+}
+
+.delete-form .field-label code {
+  font-size: inherit;
+  overflow-wrap: anywhere;
+}

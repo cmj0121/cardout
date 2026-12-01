@@ -122,7 +122,7 @@ const TEXT_PAIRS = [
   ...each(
     ["alarm"],
     ["bg", "card", "raised", "panel"],
-    ".form-error, .menu-forget, .side-blocked .count",
+    ".form-error, .menu-forget, .side-blocked .count, .setup-danger .setup-title",
   ),
   ...each(
     ["landed", "epic", "queued"],

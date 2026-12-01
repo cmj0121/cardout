@@ -284,6 +284,7 @@ func (f fakeStore) moved() ([]store.Card, error) {
 func (f fakeStore) UpdateRepo(context.Context, string, store.RepoPatch) (store.Repo, error) {
 	return store.Repo{Hash: repoA}, f.err
 }
+func (f fakeStore) DeleteRepo(context.Context, string, store.Actor) error     { return f.err }
 func (f fakeStore) RepoToken(context.Context, string) (string, error)         { return "", f.err }
 func (f fakeStore) SetRepoRead(context.Context, string, store.RepoRead) error { return f.err }
 func (f fakeStore) ListReadable(context.Context) ([]store.Repo, error)        { return nil, f.err }

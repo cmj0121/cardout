@@ -199,6 +199,17 @@ export function createFollower({
     if (route && !stop && !loading) follow(route);
   }
 
+  // After a repos change, a stream on a repo that is gone (deleted) moves to
+  // the one the route now falls back to.
+  async function recheck() {
+    if (!route || !stop || loading || watching === EVERY) return;
+    const t = turn;
+    const repos = await api.listRepos().catch(() => null);
+    if (t !== turn || !repos || repos.some((r) => r.hash === watching)) return;
+    close();
+    follow(route);
+  }
+
   function stopPoll() {
     clearInterval(poll);
     poll = null;
@@ -254,7 +265,7 @@ export function createFollower({
     stop = api.watch(repo, watchOpts);
   }
 
-  api.subscribe(retry);
+  api.subscribe((info) => (info?.repos ? recheck() : retry()));
 
   return { follow, unwatch, watching: () => watching };
 }

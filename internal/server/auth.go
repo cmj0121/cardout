@@ -41,11 +41,23 @@ const (
 	pendingCap    = 256
 	signInTimeout = 20 * time.Second
 	actorKey      = "cardout.actor"
+	credKey       = "cardout.cred" // the credential the request was authenticated by: "session", "bearer" or "oauth"
 )
 
 var localActor = store.Actor{Kind: "human", Name: "local"}
 
 var authNow = time.Now // the clock of pending logins
+
+// boardSession reports whether c comes from a person on the board: a request authenticated by a
+// session cookie, or, with no credential checked (local mode), a browser's, which carries an Origin
+// that hostGuard has already pinned to the listener. A bearer or OAuth token, or a client without
+// an Origin such as an agent's script, is not one.
+func boardSession(c *gin.Context) bool {
+	if v, ok := c.Get(credKey); ok {
+		return v == "session"
+	}
+	return c.Request.Header.Get("Origin") != ""
+}
 
 // actor is the signed-in GitHub login the gate recorded for c, else local.
 func actor(c *gin.Context) store.Actor {
@@ -128,6 +140,7 @@ func (au *auth) gate(c *gin.Context) {
 		return
 	}
 	c.Set(actorKey, store.Actor{Kind: "human", Name: s.Login})
+	c.Set(credKey, "session")
 }
 
 // current returns the session r's cookie names; with an owner set, a session not admitted

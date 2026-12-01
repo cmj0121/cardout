@@ -562,6 +562,14 @@ export function createFakeApi({
       return clone(repo);
     },
 
+    // Deletes the repo with its cards, as the server does; → null (204).
+    deleteRepo(hash) {
+      repoOf(hash);
+      data.repos = data.repos.filter((r) => r.hash !== hash);
+      data.cards = data.cards.filter((c) => c.repo !== hash);
+      return null;
+    },
+
     // The fake has no sign-in token to probe with: it links any GitHub repo
     // without a token.
     linkLogin(hash) {

@@ -76,6 +76,11 @@
   **Install for agents** 可一鍵複製安裝提示與依看板位址產生的 `claude mcp add` 那一行；**Search engines**
   顯示該 repo 的 `seo.visibility`，連到 `robots.txt`、sitemap，公開時還有 `/r/<hash>`，並提供可複製到
   `.cardout.yaml` 的 `seo:` 片段。版本資訊位於帳號選單中。
+- **Delete repository** 位於 **Repo setup** 最後，不論 repo 的讀取狀態都會顯示（包括 unreadable 的 repo），
+  會把 repo 從 CardOut 永久移除：它列出會刪除的內容（card 與其留言和歷程、card 的連結與依賴關係、run 報告、規則與
+  儲存的 token），建議先用 **Export CSV** 匯出，並且要完全照樣輸入 repo 名稱後 **Delete repository** 才能按下。
+  git 儲存庫本身不受影響。刪除後頁面會回到首頁（repo 多時為總覽，否則為看板），其他開著的看板也會立刻移除該 repo
+  （見 [Card API](api.zh-TW.md#儲存庫)）。
 - 開啟 GitHub 登入時，`github.com` 儲存庫的 **Repo setup** 有 **Import GitHub issues**：以該 repo 的 token
   把它的 open issue 建成 `initial` card，並說明匯入了幾個、因已有 card 連結而跳過了幾個；未登入時則改為顯示
   **Sign in to import**。repo 沒有 token 或 GitHub 拒絕時，會說明原因且不建立任何 card
