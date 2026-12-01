@@ -197,7 +197,7 @@ func (m *mcpTools) scope(ctx context.Context, req *mcp.CallToolRequest, tool str
 	if t == nil {
 		return store.InWorkspace(ctx, store.DefaultWorkspace), nil
 	}
-	ctx = tokenLimit(store.ByTokenOf(store.InWorkspace(ctx, t.Workspace), t.Login), t, t.Role)
+	ctx = tokenLimit(store.ByTokenOf(store.InWorkspace(withToken(ctx, t), t.Workspace), t.Login), t, t.Role)
 	if readTools[tool] {
 		return ctx, nil
 	}
@@ -225,6 +225,18 @@ func (m *mcpTools) scope(ctx context.Context, req *mcp.CallToolRequest, tool str
 	}
 	return ctx, nil
 }
+
+// setsRules reports whether the agent token of ctx's tool call, if any, may send the rules of a
+// repository (repo_sync's rules_yaml and defaults_yaml): only an owner's or admin's may, as the
+// rules decide what every member's agents run on their own machines (verify, skills).
+func setsRules(ctx context.Context) bool {
+	t := tokenOf(ctx)
+	return t == nil || !needsGrant(t.Role)
+}
+
+// errRulesByManager answers a member's or viewer's agent token sending rules.
+var errRulesByManager = &store.Error{Code: store.Forbidden,
+	Message: "only an owner's or admin's agent token can send rules_yaml or defaults_yaml"}
 
 // callRepo is the repository a tool's input names: its card key's, else its repo; "" for neither.
 func (m *mcpTools) callRepo(ctx context.Context, in any) (string, error) {
