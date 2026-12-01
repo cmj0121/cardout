@@ -48,6 +48,7 @@ type options struct {
 
 	app           GitHubApp // nil without a GitHub App
 	webhookSecret string
+	workerShare   int // background jobs of a kind one workspace runs at a time; 0 = DefaultWorkerShare
 }
 
 // Drain is the flag a graceful stop sets when it begins: from then on /readyz answers
@@ -154,6 +155,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	}
 	mc := NewMergeChecker(st, rd, b, logger)
 	mc.metrics = met
+	mc.pool = newFairPool(o.workerShare)
 	if o.app != nil {
 		mc.creds.app = newAppTokens(o.app)
 	}
@@ -171,6 +173,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	if o.githubAPI != nil && o.mergeLoop != nil {
 		is := NewIssueSyncer(st, o.githubAPI, b, logger)
 		is.creds = mc.creds
+		is.pool = newFairPool(o.workerShare)
 		if o.mergeWG != nil {
 			o.mergeWG.Go(func() { is.Run(o.mergeLoop) })
 		} else {
@@ -208,6 +211,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	}
 	a := registerAPI(r, logger, st, b, mc, au, o.githubAPI, o.drain, o.workspaces, o.service != nil, o.admins, lim)
 	registerInstallation(r, a, o.app)
+	registerWebhook(r, st, mc, o.app, o.webhookSecret, logger)
 	var serviceOrigin string
 	if o.service != nil {
 		serviceOrigin = o.publicURL
@@ -272,7 +276,7 @@ func Run(ctx context.Context, listen string, h http.Handler, logger zerolog.Logg
 	var gate http.Handler
 	if o.service != nil {
 		gate = serviceGate(h)
-	} else if gate, err = remoteGate(h, o.publicURL, logger); err != nil {
+	} else if gate, err = remoteGate(h, o.publicURL, o.webhookSecret != "", logger); err != nil {
 		return errors.Join(err, ln.Close())
 	}
 	guard, err := hostGuard(gate, ln.Addr().String(), o.publicURL, logger)
@@ -427,13 +431,14 @@ func publicHosts(u *url.URL) []string {
 	return []string{host}
 }
 
-// remoteGate serves only GET/HEAD of the SEO surface and the probes to non-loopback peers and,
+// remoteGate serves only GET/HEAD of the SEO surface and the probes, and with webhook the GitHub
+// App's POST /webhooks/github, to non-loopback peers and,
 // in public mode, to any request whose Host is publicURL's or that carries a
 // forwarding header (a same-host proxy makes every peer loopback); everything
 // else gets a plain 404. Requests it lets through get a
 // gateWriteTimeout write deadline. RemoteAddr is the TCP peer: forwarding
 // headers are not trusted, and an unparseable address counts as remote.
-func remoteGate(next http.Handler, publicURL string, logger zerolog.Logger) (http.Handler, error) {
+func remoteGate(next http.Handler, publicURL string, webhook bool, logger zerolog.Logger) (http.Handler, error) {
 	public := map[string]bool{}
 	if publicURL != "" {
 		u, err := url.Parse(publicURL)
@@ -449,7 +454,7 @@ func remoteGate(next http.Handler, publicURL string, logger zerolog.Logger) (htt
 			next.ServeHTTP(w, r)
 			return
 		}
-		if openRead(r) {
+		if openRead(r) || webhook && openWebhook(r) {
 			gateDeadline(w)
 			next.ServeHTTP(w, r)
 			return

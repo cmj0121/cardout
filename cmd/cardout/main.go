@@ -148,7 +148,12 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	if err != nil {
 		return err
 	}
-	opts = append(opts, server.WithWorkspaces(perUser), server.WithGitHubAPI(gitsrc.NewGitHubAPI(nil, "", logger)),
+	share, err := workerShare()
+	if err != nil {
+		return err
+	}
+	opts = append(opts, server.WithWorkspaces(perUser), server.WithWorkerShare(share),
+		server.WithGitHubAPI(gitsrc.NewGitHubAPI(nil, "", logger)),
 		server.WithAdmins(envList(adminsEnv)), server.WithRateLimits(limits))
 	app, err := githubAppConfig()
 	if err != nil {
@@ -456,9 +461,10 @@ const (
 
 // Workspace settings, read from the environment or .env.
 const (
-	workspacesEnv = "CARDOUT_WORKSPACES_PER_USER"
-	gitHostsEnv   = "CARDOUT_GIT_HOSTS"
-	adminsEnv     = "CARDOUT_ADMINS"
+	workspacesEnv  = "CARDOUT_WORKSPACES_PER_USER"
+	gitHostsEnv    = "CARDOUT_GIT_HOSTS"
+	adminsEnv      = "CARDOUT_ADMINS"
+	workerShareEnv = "CARDOUT_WORKER_SHARE"
 )
 
 // Request rate limits per minute, read from the environment or .env; 0 turns one off.
@@ -498,6 +504,20 @@ func workspacesPerUser() (int, error) {
 	n, err := strconv.Atoi(v)
 	if err != nil || n < 0 {
 		return 0, fmt.Errorf("%s=%q is not a whole number of 0 or more", workspacesEnv, v)
+	}
+	return n, nil
+}
+
+// workerShare reads how many merge checks, and how many issue syncs, one workspace runs at a
+// time: server.DefaultWorkerShare when unset, else a whole number of 1 or more.
+func workerShare() (int, error) {
+	v := strings.TrimSpace(os.Getenv(workerShareEnv))
+	if v == "" {
+		return server.DefaultWorkerShare, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 {
+		return 0, fmt.Errorf("%s=%q is not a whole number of 1 or more", workerShareEnv, v)
 	}
 	return n, nil
 }

@@ -298,7 +298,7 @@ func (g *github) fetch(ctx context.Context, src Source, u, accept string, cache 
 		prev = cached{}
 	}
 	if g.now().Before(until) {
-		return nil, "", false, readErr(ReasonRateLimited)
+		return nil, "", false, &ReadError{Reason: ReasonRateLimited, Until: until}
 	}
 
 	req, err := newAPIRequest(ctx, http.MethodGet, u, accept, src.Token, nil)
@@ -378,7 +378,7 @@ func (g *github) limit(resp *http.Response, token string) error {
 	g.mu.Unlock()
 	g.logger.Warn().Int("status", resp.StatusCode).Bool("token", token != "").Time("until", until).
 		Msg("github rate limit: backing off")
-	return readErr(ReasonRateLimited)
+	return &ReadError{Reason: ReasonRateLimited, Until: until}
 }
 
 // retryAt reads Retry-After (seconds) or X-RateLimit-Reset (epoch seconds); one minute when neither is usable.
@@ -705,7 +705,7 @@ func (g *github) send(ctx context.Context, token, method, u string, payload any)
 	until := g.backoff[tokenKey(token)]
 	g.mu.Unlock()
 	if g.now().Before(until) {
-		return readErr(ReasonRateLimited)
+		return &ReadError{Reason: ReasonRateLimited, Until: until}
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {

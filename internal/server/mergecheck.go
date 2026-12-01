@@ -39,6 +39,7 @@ type MergeChecker struct {
 
 	metrics *metrics   // counts each refresh's result; nil counts nothing
 	creds   *repoCreds // picks the token each repository reads with
+	pool    *fairPool  // runs the checks, a share per workspace
 
 	loop  context.Context // the merge loop's context; background reads stop with it
 	reads chan struct{}   // slots of background reads in flight
@@ -54,7 +55,8 @@ const maxBackgroundReads = 4
 // NewMergeChecker returns a checker over st (which should publish its changes) reading through rd.
 func NewMergeChecker(st store.Store, rd gitsrc.Reader, pub *Broker, logger zerolog.Logger) *MergeChecker {
 	return &MergeChecker{st: st, rd: rd, pub: pub, logger: logger, now: time.Now, tick: mergeTick,
-		creds: &repoCreds{st: st}, loop: context.Background(), reads: make(chan struct{}, maxBackgroundReads)}
+		creds: &repoCreds{st: st}, pool: newFairPool(DefaultWorkerShare), loop: context.Background(),
+		reads: make(chan struct{}, maxBackgroundReads)}
 }
 
 // readLater runs the first read of repository hash in the background on the merge loop's
@@ -101,15 +103,18 @@ func (m *MergeChecker) rereadLogin(ctx context.Context, login string) {
 	}
 }
 
-// drain stops readLater taking new work and waits for the background reads in flight.
+// drain stops readLater and trigger taking new work and waits for the background reads and
+// checks in flight.
 func (m *MergeChecker) drain() {
 	m.bgMu.Lock()
 	m.stopped = true
 	m.bgMu.Unlock()
 	m.bg.Wait()
+	m.pool.wait()
 }
 
-// Run checks every due repository once per tick until ctx is done.
+// Run starts, once per tick until ctx is done, a check of every due repository not already
+// being checked.
 func (m *MergeChecker) Run(ctx context.Context) {
 	t := time.NewTicker(m.tick)
 	defer t.Stop()
@@ -118,14 +123,53 @@ func (m *MergeChecker) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			m.checkAll(ctx)
+			m.dispatchDue(ctx)
 		}
 	}
 }
 
-// checkAll runs CheckRepo on every repository with a URL that has an open card and whose last
-// check is at least its rules' merge interval ago.
+// checkAll runs dispatchDue and waits for every check it started.
 func (m *MergeChecker) checkAll(ctx context.Context) {
+	m.dispatchDue(ctx)
+	m.pool.wait()
+}
+
+// trigger starts a check of repository hash of workspace ws now, whatever its merge interval,
+// when it has an open card: a push to its default branch may have landed one. A check already
+// running is run once more afterwards. It reports whether a check was started or asked for.
+func (m *MergeChecker) trigger(ws int64, hash string) bool {
+	m.bgMu.Lock()
+	defer m.bgMu.Unlock()
+	if m.stopped || m.loop.Err() != nil {
+		return false
+	}
+	ctx := store.InWorkspace(m.loop, ws)
+	m.pool.run(m.loop, ws, hash, true, func() {
+		due, open, err := m.st.MergeDue(ctx, hash)
+		if err != nil || len(due) == 0 && len(open) == 0 {
+			if err != nil && !m.deleted(ctx, hash) {
+				m.logger.Error().Err(err).Str("repo", hash).Msg("merge check: schedule")
+			}
+			return
+		}
+		m.check(ctx, hash)
+	})
+	return true
+}
+
+// check runs CheckRepo on hash under checkTimeout, logging a failure.
+func (m *MergeChecker) check(ctx context.Context, hash string) {
+	cctx, cancel := context.WithTimeout(ctx, checkTimeout)
+	defer cancel()
+	if err := m.CheckRepo(cctx, hash); err != nil && !m.deleted(ctx, hash) {
+		m.logger.Error().Err(err).Str("repo", hash).Msg("merge check failed")
+	}
+}
+
+// dispatchDue starts, through the pool, CheckRepo on every repository with a URL that has an
+// open card, whose last check is at least its rules' merge interval ago and that is not being
+// checked already.
+func (m *MergeChecker) dispatchDue(ctx context.Context) {
 	repos, err := m.st.ListReadable(ctx)
 	if err != nil {
 		m.logger.Error().Err(err).Msg("merge check: list repositories")
@@ -136,7 +180,7 @@ func (m *MergeChecker) checkAll(ctx context.Context) {
 			return
 		}
 		// listed across workspaces, each repo is then checked within its own
-		wctx, err := m.inRepoWorkspace(ctx, repo)
+		ws, wctx, err := m.inRepoWorkspace(ctx, repo)
 		if err != nil {
 			if !m.deleted(ctx, repo.Hash) {
 				m.logger.Error().Err(err).Str("repo", repo.Hash).Msg("merge check: workspace")
@@ -153,22 +197,17 @@ func (m *MergeChecker) checkAll(ctx context.Context) {
 		if !due {
 			continue
 		}
-		cctx, cancel := context.WithTimeout(wctx, checkTimeout)
-		err = m.CheckRepo(cctx, repo.Hash)
-		cancel()
-		if err != nil && !m.deleted(ctx, repo.Hash) {
-			m.logger.Error().Err(err).Str("repo", repo.Hash).Msg("merge check failed")
-		}
+		m.pool.run(ctx, ws, repo.Hash, false, func() { m.check(wctx, repo.Hash) })
 	}
 }
 
-// inRepoWorkspace scopes ctx to the workspace owning repo.
-func (m *MergeChecker) inRepoWorkspace(ctx context.Context, repo store.Repo) (context.Context, error) {
+// inRepoWorkspace returns the id of the workspace owning repo and ctx scoped to it.
+func (m *MergeChecker) inRepoWorkspace(ctx context.Context, repo store.Repo) (int64, context.Context, error) {
 	id, err := m.st.WorkspaceID(ctx, repo.Workspace)
 	if err != nil {
-		return nil, err
+		return 0, nil, err
 	}
-	return store.InWorkspace(ctx, id), nil
+	return id, store.InWorkspace(ctx, id), nil
 }
 
 // deleted reports whether repository hash no longer exists, as when it is deleted while it is
@@ -220,11 +259,12 @@ func (m *MergeChecker) refresh(ctx context.Context, hash string) (_ store.Repo, 
 	if err != nil {
 		return store.Repo{}, false, err
 	}
-	src, read, cause := m.read(ctx, hash, u)
+	src, inst, read, cause := m.read(ctx, hash, u)
 	var scanErr error
 	if read.Status == store.ReadOK {
 		read, cause, scanErr = m.scan(ctx, repo, src, read)
 	}
+	m.creds.rateLimited(inst, cause)
 	if err := m.st.SetRepoRead(ctx, hash, read); err != nil {
 		return store.Repo{}, false, err
 	}
@@ -250,34 +290,36 @@ func (m *MergeChecker) logRead(hash, prev string, read store.RepoRead, cause err
 	}
 }
 
-// source returns the gitsrc source of the repository at u with the token it reads with.
-func (m *MergeChecker) source(ctx context.Context, hash string, u store.RepoURL) (gitsrc.Source, error) {
-	token, err := m.creds.token(ctx, hash, u)
+// source returns the gitsrc source of the repository at u with the token it reads with, and the
+// GitHub App installation that token is from (0 for none).
+func (m *MergeChecker) source(ctx context.Context, hash string, u store.RepoURL) (gitsrc.Source, int64, error) {
+	token, inst, err := m.creds.tokenOf(ctx, hash, u)
 	if e, ok := errors.AsType[*gitsrc.ReadError](err); ok {
 		m.logger.Warn().Str("repo", hash).Str("reason", e.Reason).Msg("github app installation token unavailable")
-		return gitsrc.Source{}, err
+		return gitsrc.Source{}, inst, err
 	}
 	if err != nil {
 		m.logger.Warn().Err(err).Str("repo", hash).Msg("repository token unreadable")
-		return gitsrc.Source{}, errors.New("the stored token cannot be decrypted; enter it again")
+		return gitsrc.Source{}, 0, errors.New("the stored token cannot be decrypted; enter it again")
 	}
-	return gitsrc.Source{URL: u.Canonical, GitHub: u.GitHub, Token: token}, nil
+	return gitsrc.Source{URL: u.Canonical, GitHub: u.GitHub, Token: token}, inst, nil
 }
 
 // read probes the repository and syncs its rules; the result is what SetRepoRead records, with
 // whether the default branch has .cardout.yaml, and cause the failure behind an unreadable result.
-func (m *MergeChecker) read(ctx context.Context, hash string, u store.RepoURL) (gitsrc.Source, store.RepoRead, error) {
-	src, err := m.source(ctx, hash, u)
+// inst is the GitHub App installation it read through, 0 for none.
+func (m *MergeChecker) read(ctx context.Context, hash string, u store.RepoURL) (src gitsrc.Source, inst int64, _ store.RepoRead, _ error) {
+	src, inst, err := m.source(ctx, hash, u)
 	if err != nil {
-		return src, store.RepoRead{Status: store.ReadUnreadable, Error: err.Error()}, err
+		return src, inst, store.RepoRead{Status: store.ReadUnreadable, Error: err.Error()}, err
 	}
 	branch, err := m.rd.Probe(ctx, src)
 	if err != nil {
-		return src, store.RepoRead{Status: store.ReadUnreadable, Error: err.Error()}, err
+		return src, inst, store.RepoRead{Status: store.ReadUnreadable, Error: err.Error()}, err
 	}
 	text, err := m.rd.ReadFile(ctx, src, branch, rulesFile)
 	if err != nil {
-		return src, store.RepoRead{Status: store.ReadUnreadable, Error: err.Error(), DefaultBranch: branch}, err
+		return src, inst, store.RepoRead{Status: store.ReadUnreadable, Error: err.Error(), DefaultBranch: branch}, err
 	}
 	file := store.RulesFilePresent
 	if text == nil {
@@ -290,9 +332,9 @@ func (m *MergeChecker) read(ctx context.Context, hash string, u store.RepoURL) (
 		} else {
 			m.logger.Error().Err(err).Str("repo", hash).Msg("rules sync failed")
 		}
-		return src, store.RepoRead{Status: store.ReadUnreadable, Error: msg, DefaultBranch: branch, RulesFile: file}, err
+		return src, inst, store.RepoRead{Status: store.ReadUnreadable, Error: msg, DefaultBranch: branch, RulesFile: file}, err
 	}
-	return src, store.RepoRead{Status: store.ReadOK, DefaultBranch: branch, RulesFile: file}, nil
+	return src, inst, store.RepoRead{Status: store.ReadOK, DefaultBranch: branch, RulesFile: file}, nil
 }
 
 // scanBranch is the branch trailers land on: the rules' git.default_branch when it is set
@@ -443,7 +485,7 @@ func (m *MergeChecker) head(ctx context.Context, hash string) (*string, error) {
 	if err != nil {
 		return nil, err
 	}
-	src, err := m.source(ctx, hash, u)
+	src, inst, err := m.source(ctx, hash, u)
 	if err != nil {
 		return fallback()
 	}
@@ -455,6 +497,7 @@ func (m *MergeChecker) head(ctx context.Context, hash string) (*string, error) {
 	hctx, cancel := context.WithTimeout(ctx, headTimeout)
 	defer cancel()
 	sha, err := m.rd.Head(hctx, src, scanBranch(rules, discovered))
+	m.creds.rateLimited(inst, err)
 	if err != nil {
 		m.logger.Warn().Err(err).Str("repo", hash).Msg("default-branch head unreadable; using the scan cursor")
 		return fallback()

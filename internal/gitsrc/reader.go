@@ -48,7 +48,10 @@ const (
 )
 
 // ReadError marks the repository unreadable for Reason. It never carries the token.
-type ReadError struct{ Reason string }
+type ReadError struct {
+	Reason string
+	Until  time.Time // a rate limit: when GitHub takes the token again; zero when unknown
+}
 
 func (e *ReadError) Error() string { return "repository unreadable: " + e.Reason }
 

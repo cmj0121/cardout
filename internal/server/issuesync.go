@@ -31,6 +31,7 @@ type IssueSyncer struct {
 	st     store.Store
 	gh     gitsrc.GitHubAPI
 	creds  *repoCreds // picks the token each repository writes with
+	pool   *fairPool  // syncs the repositories, a share per workspace
 	wake   <-chan struct{}
 	logger zerolog.Logger
 	now    func() time.Time
@@ -40,7 +41,7 @@ type IssueSyncer struct {
 // NewIssueSyncer returns a sync over st (which should publish its changes) writing through gh,
 // woken by every card change b publishes.
 func NewIssueSyncer(st store.Store, gh gitsrc.GitHubAPI, b *Broker, logger zerolog.Logger) *IssueSyncer {
-	return &IssueSyncer{st: st, gh: gh, creds: &repoCreds{st: st}, wake: b.Watch(), logger: logger, now: time.Now, tick: issueSyncTick}
+	return &IssueSyncer{st: st, gh: gh, creds: &repoCreds{st: st}, pool: newFairPool(DefaultWorkerShare), wake: b.Watch(), logger: logger, now: time.Now, tick: issueSyncTick}
 }
 
 // Run syncs the due cards at start, after every card change and once per tick, until ctx is done.
@@ -58,7 +59,8 @@ func (s *IssueSyncer) Run(ctx context.Context) {
 	}
 }
 
-// syncAll syncs every due card, a batch at a time.
+// syncAll syncs every due card, a batch at a time: within a batch each repository's cards in
+// order, the repositories through the pool, so one workspace's slow ones hold only its share.
 func (s *IssueSyncer) syncAll(ctx context.Context) {
 	for ctx.Err() == nil {
 		due, err := s.st.IssueSyncDue(ctx, issueSyncBatch)
@@ -68,23 +70,35 @@ func (s *IssueSyncer) syncAll(ctx context.Context) {
 			}
 			return
 		}
-		targets := map[string]issueTarget{}
+		var repos []string
+		byRepo := map[string][]store.IssueSync{}
 		for _, d := range due {
-			if ctx.Err() != nil {
-				return
+			if byRepo[d.Repo] == nil {
+				repos = append(repos, d.Repo)
 			}
-			// listed across workspaces, each card is then synced within its repo's
-			wctx := store.InWorkspace(ctx, d.Workspace)
-			t, ok := targets[d.Repo]
-			if !ok {
-				t = s.target(wctx, d.Repo)
-				targets[d.Repo] = t
-			}
-			s.syncCard(wctx, t, d)
+			byRepo[d.Repo] = append(byRepo[d.Repo], d)
 		}
+		for _, hash := range repos {
+			cards := byRepo[hash]
+			// listed across workspaces, each card is then synced within its repo's
+			wctx := store.InWorkspace(ctx, cards[0].Workspace)
+			s.pool.run(ctx, cards[0].Workspace, hash, false, func() { s.syncRepo(wctx, hash, cards) })
+		}
+		s.pool.wait()
 		if len(due) < issueSyncBatch {
 			return
 		}
+	}
+}
+
+// syncRepo syncs cards, all of repository hash, in order.
+func (s *IssueSyncer) syncRepo(ctx context.Context, hash string, cards []store.IssueSync) {
+	t := s.target(ctx, hash)
+	for _, d := range cards {
+		if ctx.Err() != nil {
+			return
+		}
+		s.syncCard(ctx, t, d)
 	}
 }
 
@@ -92,6 +106,7 @@ func (s *IssueSyncer) syncAll(ctx context.Context) {
 // err says why there is none.
 type issueTarget struct {
 	fullName, token string
+	installation    int64 // the GitHub App installation token is from; 0 for none
 	err             error
 }
 
@@ -109,7 +124,7 @@ func (s *IssueSyncer) target(ctx context.Context, hash string) issueTarget {
 	if repo.URL == nil || err != nil || !u.GitHub || u.Owner == "" {
 		return issueTarget{err: errors.New("the repository is not on github.com")}
 	}
-	token, err := s.creds.token(ctx, hash, u)
+	token, inst, err := s.creds.tokenOf(ctx, hash, u)
 	if _, ok := errors.AsType[*gitsrc.ReadError](err); ok {
 		return issueTarget{err: err}
 	}
@@ -119,7 +134,7 @@ func (s *IssueSyncer) target(ctx context.Context, hash string) issueTarget {
 	if token == "" {
 		return issueTarget{err: errors.New("the repository has no GitHub token: add one under Source, or sign in with GitHub to lend it yours")}
 	}
-	return issueTarget{fullName: u.Owner + "/" + u.Name, token: token}
+	return issueTarget{fullName: u.Owner + "/" + u.Name, token: token, installation: inst}
 }
 
 // syncCard writes d's events to its issue in order, moving the cursor past each one GitHub
@@ -142,6 +157,7 @@ func (s *IssueSyncer) syncCard(ctx context.Context, t issueTarget, d store.Issue
 			if done > 0 {
 				d.Attempts = 0 // progress made: the failures in a row start again
 			}
+			s.creds.rateLimited(t.installation, err)
 			s.failed(ctx, d, err)
 			return
 		}
