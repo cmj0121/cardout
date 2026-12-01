@@ -663,6 +663,16 @@ Version 18 keeps the GitHub user id of every account and member. A member added 
 login next signs in, unless that login has meanwhile signed in as another account. `down-to 17` drops the ids; it
 fails when a workspace holds two members of the same login (one renamed, one new).
 
+### Grants
+
+Owners and admins reach every repository of their workspace. A `member` or `viewer` reaches only the repositories
+an owner or admin granted them, each `read` or `write` (see [API](api.md#grants)); a viewer only reads. Every other
+repository is left out of what they list, search, count, export and stream, and answers `not_found`. A grant is read
+on every request, so one taken back is gone from the next. Event streams are kept apart per workspace and capped
+per workspace and member, so one workspace's streams neither reach nor crowd out another's.
+
+Version 19 adds the grants; `down-to 18` drops them.
+
 ## Probes
 
 Two endpoints tell a load balancer or orchestrator how the server is. Both answer `GET` and `HEAD`, and both are

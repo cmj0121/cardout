@@ -55,6 +55,9 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `GET /workspaces`                 | 列出呼叫者所屬的 workspace 與其角色，`default` 在最前面。                    |
 | `POST /workspaces`                | 建立由登入的呼叫者擁有的 workspace：`slug`，可選 `name`。                    |
 | `DELETE /w/:slug`                 | 刪除 workspace 與其中的一切，只限其 owner：`confirm`。                       |
+| `GET /grants`                     | 列出哪些成員可讀寫哪些 repo；只限 owner 與 admin。                           |
+| `PUT /grants`                     | 給成員某個 repo 的 `read` 或 `write`：`subject`、`repo`、`access`。          |
+| `DELETE /grants`                  | 撤銷成員對某個 repo 的授權：`subject`、`repo`。                              |
 
 路徑皆位於 `/api/v1` 底下。`GET /repos` 依名稱列出儲存庫。`?status=` 與 `?type=` 可重複；`?q=` 只保留 subject 或
 summary 含有該文字（不分大小寫）的 card。`place` 為 `top` 或 `bottom`（預設）。
@@ -168,24 +171,26 @@ merge checker 最後一次讀取的時間，`nextCheckAt` 是該時間加上規�
 `PATCH /repos/:hash` 帶 `name` 只改儲存庫在看板上的名稱；hash 與 card key 不變。名稱會去掉前後空白，最多 200
 個字元；留空則回到 URL 的 `owner/repo`（沒有 URL 的舊 repo 回 `invalid`）。與下方的 `DELETE` 相同，只有看板上的人
 能改名：bearer token、OAuth access token 或不帶 `Origin` 的用戶端回 `forbidden`。`.cardout.yaml` 的 `repo.name`
-會在下次讀取時取代這個名稱。改名後每條事件串流都會收到 `repos` 變更。
+會在下次讀取時取代這個名稱。改名後，該 workspace 中看得到這個儲存庫的每條事件串流都會收到 `repos` 變更。
 
 `DELETE /repos/:hash` 在單一 transaction 中永久移除儲存庫，連同它的 card 與 card 的 activity、連結與依賴關係、
 run 報告、從它讀到的規則與儲存的 token；git 儲存庫本身不受影響。成功時回 `204` 且沒有 body，儲存庫不存在時回
 `not_found`。只有看板上的人能刪除：service 模式下請求需要擁有者的 session cookie，bearer token 或 OAuth access token
 回 `forbidden`；其他模式下需要瀏覽器的 `Origin`（開啟 GitHub 登入時還需要 session），所以不帶 `Origin` 的 `curl`
-或 agent 也回 `forbidden`。MCP 沒有對應的工具。刪除後每條事件串流都會收到 `repos` 變更，merge check 也不會再讀取該儲存庫。
+或 agent 也回 `forbidden`。MCP 沒有對應的工具。刪除後，該 workspace 中看得到它的每條事件串流都會收到 `repos` 變更，merge check 也不會再讀取該儲存庫。
 
 ## 即時事件
 
 `events` 是 `text/event-stream`，開頭送出 `retry: 3000` 與 `event: ready`；之後每當該 repo 的 card 或規則變更，
 不論來自 API 或 agent 透過 MCP，都會送出 `event: change`，資料例如
 `{"repo":"772154CE","kind":"cards","keys":["CO-772154CE-1"]}`。`kind` 為 `cards`、`rules`、`runs`（有新的 run 報告）、`repos`
-（有儲存庫註冊、編輯、讀取或刪除；會送到每條串流，`repo` 為 `""`）或 `resync`（用戶端跟不上，應重新取得全部資料）。`keys` 僅供參考；
-請重新取得你所顯示的內容。閒置的串流每 25 秒會收到一則 `: ping` 註解。
-伺服器最多同時維持 64 條串流、每個 repo 16 條；超過時，或伺服器正在關閉時，回應 `unavailable`（503）。
-`GET /events` 是一次涵蓋所有 repo 的同一種串流，看板的總覽就跟著它；每則變更都帶有所屬 repo，
-它在每 repo 上限中算作另一個 repo（`""`）。
+（有儲存庫註冊、編輯、讀取或刪除，或呼叫者的 workspace 或授權有變；送到該 workspace 中看得到該儲存庫的每條串流，`repo` 為 `""`）
+或 `resync`（用戶端跟不上，應重新取得全部資料）。`keys` 僅供參考；請重新取得你所顯示的內容。閒置的串流每 25 秒會收到一則
+`: ping` 註解。串流依 workspace 分開：一條串流只收到自己 workspace 的變更，而且只有呼叫者看得到的儲存庫的變更（見[授權](#授權)）。
+每個 workspace 最多 64 條串流、每位成員 32 條、每個 repo 16 條，全站另有 1024 條的上限，所以一個 workspace 用滿不影響其他
+workspace；超過上限，或伺服器正在關閉時，回應 `unavailable`（503）。`GET /events` 是一次涵蓋所有 repo 的同一種串流，看板的總覽
+就跟著它；每則變更都帶有所屬 repo，它在每 repo 上限中算作另一個 repo（`""`）。呼叫者不再是 workspace 成員時串流結束，某個
+repo 的授權被撤銷時，該 repo 的串流也會結束。
 
 ### Workspace
 
@@ -220,7 +225,24 @@ GitHub 查詢一次，之後僅供顯示，並隨成員每次登入更新。每�
 `/api/v1/...` 下作用於 `default`，且只開放給它的 owner 與 admin：`member` 或 `viewer` 得到 `forbidden`，其他人得到
 `not_found`。admin 不能加入、變更或移除 owner（`forbidden`）；降級或移除最後一位 owner 回 `conflict`，加入已是成員的人也是。
 GitHub 不認得的 login 回 `invalid`，無法連上 GitHub 時回 `unavailable`；GitHub 登入未開啟時，加入成員回 `invalid`。成員
-立即生效，不需要接受的步驟：被加入的 login 下次登入就看得到該 workspace，被移除的成員下一個請求就回 `not_found`。
+立即生效，不需要接受的步驟：被加入的 login 下次登入就看得到該 workspace，被移除的成員下一個請求就回 `not_found`。移除成員
+也會撤銷他的授權。
+
+### 授權
+
+owner 與 admin 看得到 workspace 中的每個儲存庫，也只有他們能註冊、編輯（`PATCH /repos/:hash`、`link-login`）與刪除儲存庫。
+`member` 或 `viewer` 只看得到被授權的儲存庫：其他儲存庫不會出現在 `GET /repos`、總覽、短 key `CO-<ID>`、`?q=` 搜尋與事件串流中，
+它的 hash、card 與事件都回 `not_found`，與不存在的儲存庫相同。授權的 `access` 為 `read` 或 `write`：`read` 可讀取儲存庫與其
+card，對它們的寫入都回 `forbidden`；`write` 還能新增、編輯、留言、排入 queue、排序、解除 blocked 與關閉 card。`viewer`
+即使有 `write` 授權也只能讀。
+
+`GET /grants` 以 `[{subjectKind, subject, repo, access}]` 列出 workspace 的授權；`PUT /grants` 給予
+`{"subject": "583231", "repo": "772154CE", "access": "read"}` 並回傳該授權，取代該對象對同一儲存庫先前的授權；
+`DELETE /grants` 撤銷一筆（`204`），以 body 或 query（`?subject=583231&repo=772154CE`）中的 `subject` 與 `repo` 指定。
+`subject` 是成員的 GitHub user id（字串），`subjectKind` 為 `member`（預設；`token` 保留給 agent token，在它推出前回
+`invalid`）。與成員路由相同，這些路由在 `/api/v1/w/:slug/...` 或 `/api/v1/...`（`default`）下作用，只開放給 owner 與 admin。
+對象不是該 workspace 的成員、或儲存庫不在其中時回 `not_found`；`subjectKind`、`subject` 或 `access` 不合法時回 `invalid`。
+每個請求都會重新讀取授權，所以撤銷後呼叫者的下一個請求就失去存取，開著的串流也會立即重新讀取它看得到的內容。
 
 ## 身分與錯誤
 

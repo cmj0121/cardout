@@ -604,6 +604,15 @@ workspace 一樣有自己的成員，而擁有者（`CARDOUT_OWNER`）永遠是�
 版本 18 保存每個帳號與成員的 GitHub user id。在它之前加入的成員，會在其 login 下次登入時取得 id，除非該 login 在這之間
 已以另一個帳號登入過。`down-to 17` 會刪除這些 id；若某個 workspace 有兩位同 login 的成員（一位改名、一位新的），它會失敗。
 
+### 授權
+
+owner 與 admin 看得到 workspace 中的每個儲存庫。`member` 或 `viewer` 只看得到 owner 或 admin 授權給他的儲存庫，每筆為 `read`
+或 `write`（見 [API](api.zh-TW.md#授權)）；viewer 只能讀。其他儲存庫不會出現在他的清單、搜尋、數量、匯出與串流中，直接存取回
+`not_found`。每個請求都會重新讀取授權，所以撤銷後下一個請求就生效。事件串流依 workspace 分開，並依 workspace 與成員設定上限，
+一個 workspace 的串流既收不到、也擠不掉其他 workspace 的串流。
+
+版本 19 新增授權；`down-to 18` 會刪除它們。
+
 ## Probe
 
 兩個 endpoint 讓 load balancer 或 orchestrator 得知伺服器的狀態。兩者都回應 `GET` 與 `HEAD`，
