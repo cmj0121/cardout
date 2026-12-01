@@ -155,6 +155,12 @@ const ICONS = {
     ["rect", { x: 2.75, y: 1.75, width: 10.5, height: 12.5, rx: 1.4 }],
     ["path", { d: "M8 5.25v5.5M5.25 8h5.5" }],
   ],
+  // Every repo at a glance: a table of rows, a name leading each.
+  overview: [
+    ["rect", { x: 1.25, y: 2.25, width: 13.5, height: 11.5, rx: 1.5 }],
+    ["path", { d: "M1.25 6.1h13.5M1.25 9.9h13.5" }],
+    ["path", { d: "M3.75 4.2h4M3.75 8h4M3.75 11.8h4" }],
+  ],
   // A kanban board: a frame split into three columns, cards stacked in each.
   board: [
     ["rect", { x: 1.25, y: 2.25, width: 13.5, height: 11.5, rx: 1.5 }],
@@ -395,6 +401,7 @@ const SOLID = {
   add: { fill: [0], cut: [1] },
   // The frame filled, its column rules and cards cut out.
   board: { fill: [0], cut: [1, 2, 3, 4, 5, 6] },
+  overview: { fill: [0], cut: [1, 2] },
   // The bar cut wider, as on a road sign.
   blocked: {
     fill: [0],

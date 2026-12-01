@@ -29,12 +29,14 @@ import * as cardView from "./js/views/card.js";
 import { sentence } from "./js/views/create.js";
 import { languageSelect } from "./js/views/language.js";
 import { createNavbar } from "./js/views/navbar.js";
+import * as overviewView from "./js/views/overview.js";
 import * as settingsView from "./js/views/settings.js";
 import * as signinView from "./js/views/signin.js";
 import * as statusView from "./js/views/status.js";
 
 const VIEWS = {
   signin: signinView,
+  overview: overviewView,
   board: boardView,
   status: statusView,
   settings: settingsView,
@@ -69,7 +71,8 @@ const root = document.getElementById("app");
 watchTips(document);
 let cleanup = null;
 let renders = 0;
-// The list view on screen (board or status) and the last one the user chose.
+// The list view on screen (overview, board or status) and the last one the user chose.
+const LISTS = ["overview", "board", "status"];
 let mounted = null;
 let listHash = null;
 // The version line: null while loading, false when unavailable.
@@ -97,6 +100,7 @@ const live = createFollower({
   api,
   pickRepo: boardView.pickRepo,
   routes: ["board", "status", "settings"],
+  wide: ["overview"],
   busy: () => dragging() || editing(document),
   onStatus: setLive,
   keepHidden: () => notifyState(window) === "on",
@@ -203,7 +207,12 @@ async function render() {
   } else if (needsSignIn(session)) {
     return go(signinHash(location.hash));
   }
-  if (route.name === "unknown") return go("#/board");
+  // The landing page: the overview with many repos, else the board.
+  if (route.name === "unknown") {
+    const hash = await overviewView.landing(api);
+    if (turn === renders) go(hash);
+    return;
+  }
   // Views name the human actor; with sign-in off that is "local" (PLAN D5).
   const ctx = { ...session, user: session.user ?? LOCAL_USER };
 
@@ -230,8 +239,7 @@ async function render() {
   }
 
   cardView.hide();
-  if (route.name === "board" || route.name === "status")
-    listHash = location.hash;
+  if (LISTS.includes(route.name)) listHash = location.hash;
   mount(ctx, location.hash);
 }
 
@@ -260,7 +268,7 @@ function mount(ctx, hash) {
   cleanup =
     VIEWS[route.name].render(view, { api, session: ctx, route, go, toast }) ??
     null;
-  mounted = route.name === "board" || route.name === "status" ? hash : null;
+  mounted = LISTS.includes(route.name) ? hash : null;
 }
 
 async function start() {

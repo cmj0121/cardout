@@ -1,6 +1,7 @@
 // Hash routes, see PLAN D3. parse() is pure; go/onChange touch location only when called.
 const ROUTES = [
   [/^\/signin$/, "signin"],
+  [/^\/overview$/, "overview"],
   [/^\/board$/, "board"],
   [/^\/status\/(blocked|closed)$/, "status", ["status"]],
   [/^\/repo\/settings$/, "settings"],

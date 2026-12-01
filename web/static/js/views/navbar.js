@@ -16,10 +16,13 @@ import {
 import { openCreate } from "./create.js";
 import { mergeCheckBadge } from "./merge-check.js";
 import { needsAttention } from "./repo-form.js";
+import { OVERVIEW, many } from "./overview.js";
 import { t } from "../i18n.js";
 
 // The views the navbar links to, in its order: [view, icon, label key].
+// The overview shows only while the server has many repos.
 export const NAV_VIEWS = [
+  ["overview", "overview", "nav.overview"],
   ["board", "board", "nav.board"],
   ["blocked", "blocked", "label.blocked"],
   ["closed", "closed", "label.closed"],
@@ -39,6 +42,7 @@ export const currentView = (route) =>
 
 // The hash of `view` for filter f; without a repo, the view's bare path.
 export function viewHash(view, f) {
+  if (view === "overview") return OVERVIEW;
   if (!f.repo)
     return view === "board"
       ? "#/board"
@@ -83,9 +87,17 @@ export function createNavbar({
     h("img", { src: "logo.svg", alt: "", width: 28, height: 28 }),
     h("span", { class: "brand-name" }, "CardOut"),
   );
+  // On the overview, a repo picked opens its board.
   const select = h("select", {
-    onChange: (e) =>
-      go(viewHash(currentView(route), { ...filter, repo: e.target.value })),
+    onChange: (e) => {
+      const view = currentView(route);
+      go(
+        viewHash(view === "overview" ? "board" : view, {
+          ...filter,
+          repo: e.target.value,
+        }),
+      );
+    },
   });
   const picker = h(
     "label",
@@ -148,7 +160,10 @@ export function createNavbar({
   }
 
   function layout() {
-    const items = [checker?.el, notify, ...links, attention, newCard].filter(
+    const shown = links.filter(
+      (l) => l.dataset.view !== "overview" || many(repos),
+    );
+    const items = [checker?.el, notify, ...shown, attention, newCard].filter(
       Boolean,
     );
     const [head, tail] = foldActions(items, media.matches);

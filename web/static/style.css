@@ -2088,6 +2088,238 @@ body:has(.board) #app,
   color: var(--muted);
 }
 
+/* The overview: every repo on one sheet, a row each. Zero counts fade so the
+   work in flight stands out; a blocked count turns into the alarm. */
+body:has(.overview-page) {
+  --frame: 52rem;
+}
+
+.overview-page {
+  width: 100%;
+  max-width: 52rem;
+  margin-inline: auto;
+  padding-top: var(--space-4);
+}
+
+.overview {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  border-radius: var(--radius-card);
+  background: var(--card);
+  box-shadow: var(--tile-shadow);
+  font-variant-numeric: tabular-nums;
+}
+
+.overview [hidden] {
+  display: none;
+}
+
+.overview th,
+.overview td {
+  padding: var(--space-5) var(--space-6);
+  text-align: right;
+  vertical-align: middle;
+}
+
+.overview thead th {
+  font-size: var(--text-2);
+  font-weight: 600;
+  color: var(--muted);
+  border-bottom: 1px solid var(--edge);
+}
+
+.overview thead th:first-child,
+.overview .overview-name {
+  text-align: left;
+}
+
+.overview-repo + .overview-repo .overview-row > * {
+  border-top: 1px solid color-mix(in srgb, var(--edge) 35%, transparent);
+}
+
+.overview-name a {
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.overview-name a:hover {
+  text-decoration: underline;
+}
+
+.overview-count {
+  display: inline-block;
+  min-width: 2.25rem;
+  padding: var(--space-1) var(--space-4);
+  border-radius: var(--radius-md);
+  color: var(--ink);
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+}
+
+.overview-count:hover {
+  background: var(--panel);
+}
+
+.overview-count.is-zero {
+  color: var(--faint);
+  font-weight: 400;
+}
+
+.overview-count.is-hot {
+  background: var(--alarm);
+  color: var(--on-accent);
+}
+
+.overview-count.is-hot:hover {
+  box-shadow: var(--hot-ring);
+}
+
+.overview-blocked-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
+
+.overview-toggle .icon {
+  transition: transform 0.15s ease-out;
+}
+
+.overview-toggle[aria-expanded="true"] .icon {
+  transform: rotate(90deg);
+}
+
+.overview-detail > td {
+  padding-top: 0;
+  text-align: left;
+}
+
+.overview-blocked-list {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.overview-blocked-item {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-6) var(--space-4) var(--space-7);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  box-shadow: inset var(--stripe) 0 0 var(--alarm);
+}
+
+.overview-blocked-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-5);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.overview-blocked-link:hover .overview-subject {
+  text-decoration: underline;
+}
+
+.overview-subject {
+  overflow-wrap: anywhere;
+}
+
+.overview-blocked-item .block-reason {
+  font-size: var(--text-4);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .overview-toggle .icon {
+    transition: none;
+  }
+}
+
+/* On a phone each repo is a card: its name, then the counts labelled. */
+@media (max-width: 30rem) {
+  .overview,
+  .overview tbody,
+  .overview tr,
+  .overview th,
+  .overview td {
+    display: block;
+  }
+
+  .overview {
+    background: none;
+    box-shadow: none;
+  }
+
+  .overview thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .overview-repo {
+    margin-bottom: var(--space-6);
+    border-radius: var(--radius-card);
+    background: var(--card);
+    box-shadow: var(--tile-shadow);
+  }
+
+  .overview-repo + .overview-repo .overview-row > * {
+    border-top: 0;
+  }
+
+  .overview .overview-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-2);
+    padding: var(--space-5) var(--space-6);
+  }
+
+  .overview .overview-row > th,
+  .overview .overview-row > td {
+    padding: 0;
+    text-align: left;
+  }
+
+  .overview-name {
+    grid-column: 1 / -1;
+    margin-bottom: var(--space-2);
+  }
+
+  .overview .overview-cell {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .overview-cell::before {
+    content: attr(data-label);
+    font-size: var(--text-1);
+    color: var(--muted);
+  }
+
+  .overview-blocked-count {
+    justify-content: flex-start;
+  }
+
+  .overview-count:not(.is-hot) {
+    min-width: 0;
+    padding-inline: 0;
+  }
+
+  .overview-detail > td {
+    padding: 0 var(--space-6) var(--space-5);
+  }
+}
+
 .blocked-actions {
   display: flex;
   justify-content: flex-end;

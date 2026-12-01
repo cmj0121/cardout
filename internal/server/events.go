@@ -42,8 +42,11 @@ func NewBroker(logger zerolog.Logger) *Broker {
 	return &Broker{logger: logger, subs: map[string]map[chan Change]struct{}{}}
 }
 
-// Publish delivers c to the subscribers of c.Repo, or to every subscriber for
-// Kind "repos", without blocking. A subscriber that falls behind loses changes
+// AllRepos subscribes to the Changes of every repo, as the overview's stream does.
+const AllRepos = ""
+
+// Publish delivers c to the subscribers of c.Repo and of AllRepos, or to every
+// subscriber for Kind "repos", without blocking. A subscriber that falls behind loses changes
 // and gets one Kind "resync" in their place.
 func (b *Broker) Publish(c Change) {
 	b.mu.Lock()
@@ -57,7 +60,7 @@ func (b *Broker) Publish(c Change) {
 		}
 	}
 	for repo, subs := range b.subs {
-		if c.Kind != "repos" && repo != c.Repo {
+		if c.Kind != "repos" && repo != c.Repo && repo != AllRepos {
 			continue
 		}
 		for ch := range subs {
@@ -131,19 +134,33 @@ func (b *Broker) Subscribe(repo string) (_ <-chan Change, cancel func(), ok bool
 	}, true
 }
 
-// events streams a repo's Changes as Server-Sent Events until the client goes
-// away or the server begins shutting down; no stream starts once the drain has begun.
+// events streams a repo's Changes as Server-Sent Events.
 func (a *api) events(c *gin.Context) {
 	if a.drain.Draining() {
 		refuseDraining(c)
 		return
 	}
-	ctx := c.Request.Context()
 	hash := c.Param("hash")
-	if _, err := findRepo(ctx, a.st, hash); err != nil {
+	if _, err := findRepo(c.Request.Context(), a.st, hash); err != nil {
 		a.fail(c, err)
 		return
 	}
+	a.stream(c, hash)
+}
+
+// allEvents streams the Changes of every repo as Server-Sent Events.
+func (a *api) allEvents(c *gin.Context) {
+	if a.drain.Draining() {
+		refuseDraining(c)
+		return
+	}
+	a.stream(c, AllRepos)
+}
+
+// stream sends hash's Changes (AllRepos for every repo's) until the client goes
+// away or the server begins shutting down; no stream starts once the drain has begun.
+func (a *api) stream(c *gin.Context, hash string) {
+	ctx := c.Request.Context()
 	changes, cancel, ok := a.broker.Subscribe(hash)
 	if !ok {
 		a.logger.Debug().Str("repo", hash).Msg("event stream refused: too many live streams")

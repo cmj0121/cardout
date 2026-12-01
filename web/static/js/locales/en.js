@@ -82,6 +82,7 @@ export default {
   "time.hoursMinutes": "{hours} {minutes}",
 
   // Navbar and account menu
+  "nav.overview": "Overview",
   "nav.board": "Board",
   "nav.settings": "Repo setup",
   "nav.actions": "Actions",
@@ -291,6 +292,14 @@ export default {
 
   // Status pages
   "status.loading": "Loading cards…",
+  "overview.title": "Overview",
+  "overview.loading": "Loading repositories…",
+  "overview.repo": "Repository",
+  "overview.open": "Open the {repo} board",
+  "overview.count": "{repo}, {status}: {n}",
+  "overview.show": "Show blocked cards in {repo}",
+  "overview.hide": "Hide blocked cards in {repo}",
+  "overview.list": "Blocked cards in {repo}",
   "status.empty.blocked": "Nothing needs a human right now.",
   "status.empty.closed": "No closed cards yet.",
   "status.noReason": "No block reason recorded",
