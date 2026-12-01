@@ -47,6 +47,19 @@ test("overview reads every repo's counts and blocked cards", async () => {
   assert.equal(calls[0].url, "/api/v1/overview");
 });
 
+test("plan reads the shown workspace's plan and usage", async () => {
+  const plan = { workspace: "acme", plan: { name: "free" }, usage: {} };
+  const { fn, calls } = fakeFetch(() => [200, plan]);
+  const api = createApi({ fetchFn: fn });
+  assert.deepEqual(await api.plan(), plan);
+  api.setWorkspace("acme");
+  await api.plan();
+  assert.deepEqual(
+    calls.map((c) => c.url),
+    ["/api/v1/plan", "/api/v1/w/acme/plan"],
+  );
+});
+
 test("listCards repeats status and type query params", async () => {
   const { fn, calls } = fakeFetch(() => [200, []]);
   const api = createApi({ fetchFn: fn, base: "/x" });

@@ -296,6 +296,7 @@ test("render reads the repo from the API and points demo data at serve --demo", 
     "counts",
     "listCards",
     "listRepos",
+    "plan",
     "rules",
   ]);
   stop();
@@ -1458,7 +1459,7 @@ test("render sorts every section into its tab, the delete alone in the danger zo
     SETUP_TABS.map((id) => [id, sectionIds(panelOf(root, id))]),
   );
   assert.deepEqual(inTab, {
-    general: ["setup-repo", "setup-language"],
+    general: ["setup-repo", "setup-plan", "setup-language"],
     rules: ["setup-rules"],
     agents: ["setup-install", "setup-register", "setup-tokens"],
     members: ["setup-members"],

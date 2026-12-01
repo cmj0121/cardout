@@ -84,7 +84,7 @@ func (e *wsEnv) exec(t *testing.T, q string, args ...any) {
 // addWorkspace adds workspace slug with login as role, as PostgreSQL's CreateWorkspace would.
 func (e *wsEnv) addWorkspace(t *testing.T, slug string, members map[string]string) {
 	t.Helper()
-	e.exec(t, "INSERT INTO workspaces (slug, name, created_at) VALUES (?, ?, '2026-12-01T00:00:00.000Z')", slug, strings.ToUpper(slug))
+	e.exec(t, "INSERT INTO workspaces (slug, name, plan, created_at) VALUES (?, ?, 'unlimited', '2026-12-01T00:00:00.000Z')", slug, strings.ToUpper(slug))
 	for login, role := range members {
 		e.exec(t, "INSERT INTO members (workspace_id, user_id, login, role) SELECT id, ?, ?, ? FROM workspaces WHERE slug = ?", ghID(login), login, role, slug)
 	}

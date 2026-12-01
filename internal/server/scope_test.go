@@ -198,7 +198,7 @@ func TestBackgroundJobsAcrossWorkspaces(t *testing.T) {
 	}
 	path := filepath.Join(t.TempDir(), "cardout.db")
 	raw := openStoreAt(t, path, store.WithSecret(box))
-	execAt(t, path, "INSERT INTO workspaces (slug, name, created_at) VALUES ('acme', 'Acme', 't')")
+	execAt(t, path, "INSERT INTO workspaces (slug, name, plan, created_at) VALUES ('acme', 'Acme', 'unlimited', 't')")
 	acme, err := raw.WorkspaceID(ctx, "acme")
 	if err != nil {
 		t.Fatal(err)

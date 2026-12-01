@@ -80,7 +80,7 @@ func newTokEnv(t *testing.T) *tokEnv {
 		t.Fatal(err)
 	}
 	for _, q := range []string{
-		"INSERT INTO workspaces (slug, name, created_at) VALUES ('acme', 'ACME', '2026-12-01T00:00:00.000Z')",
+		"INSERT INTO workspaces (slug, name, plan, created_at) VALUES ('acme', 'ACME', 'unlimited', '2026-12-01T00:00:00.000Z')",
 		"INSERT INTO members (workspace_id, user_id, login, role) SELECT id, " + strconv.FormatInt(ghID("hubot"), 10) + ", 'hubot', 'owner' FROM workspaces WHERE slug = 'acme'",
 	} {
 		if _, err := db.Exec(q); err != nil {
