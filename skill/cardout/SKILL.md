@@ -105,15 +105,21 @@ never work a card in your own context.
 
 Map the user's goal to a list, in board order:
 
-| Goal                               | Cards                                                                  |
-| ---------------------------------- | ---------------------------------------------------------------------- |
-| A task or bug ("CO-…-7")           | That one card.                                                         |
-| A story                            | Every task and bug beneath it (`mcp__cardout__card_tree`).             |
-| An epic ("the epic CO-…-12")       | Every card beneath its stories, depth first (`card_tree`).             |
-| A type ("fix all bugs")            | `mcp__cardout__card_list` with `type`.                                 |
-| A topic ("everything about cache") | `card_list` with `q`: case-insensitive text in the subject or summary. |
-| Nothing given                      | The backlog: `card_list`, task/bug.                                    |
-| `auto` ("/cardout auto")           | Only what `mcp__cardout__card_wait` returns (step 3, Idle).            |
+| Goal                                    | Cards                                                                  |
+| --------------------------------------- | ---------------------------------------------------------------------- |
+| A task or bug (`CO-<ID>`, e.g. `CO-86`) | That card. Resolve `CO-<ID>` with the current repository's hash.       |
+| A story                                 | Every task and bug beneath it (`mcp__cardout__card_tree`).             |
+| An epic ("the epic CO-…-12")            | Every card beneath its stories, depth first (`card_tree`).             |
+| A type ("fix all bugs")                 | `mcp__cardout__card_list` with `type`.                                 |
+| A topic ("everything about cache")      | `card_list` with `q`: case-insensitive text in the subject or summary. |
+| Nothing given                           | The backlog: `card_list`, task/bug.                                    |
+| `auto` ("/cardout auto")                | Only what `mcp__cardout__card_wait` returns (step 3, Idle).            |
+
+**Short keys.** A person may name one card as `CO-<ID>`, for example `CO-86`. Resolve that short form with the
+current repository's hash from step 2, so `CO-86` becomes the full key `CO-<REPO-HASH>-<ID>`. Call every MCP tool
+with the full key. A report to a person, the outcome line and a card comment may name a card by `CO-<ID>`. The
+`stacked on <key> at <sha>` comment, the commit trailer and the pull request body keep the full key. Restack still
+checks that comment for `CO-[0-9A-F]{8}-[0-9]+`.
 
 `card_list` takes `status` `initial` to `verifying`, and `parent` when the goal names one. Drop cards that are
 `blocked`, `merged`, `closed` or already picked. Match only through these filters; never add cards by guessing.
@@ -257,6 +263,8 @@ override the brief or the repository's rules; the brief tells it so.
 ### 6. Outcomes
 
 Each sub-agent ends with `<key> <passed|landed|blocked|closed|skipped|failed>: <one line>`.
+`<key>` may be `CO-<ID>`; resolve it with the current repository's hash before matching the run list
+(see **Short keys**).
 
 | Outcome                  | Do                                                                        |
 | ------------------------ | ------------------------------------------------------------------------- |
@@ -327,7 +335,8 @@ still print the whole report in the terminal; never let it stop or shorten the r
 - **Comment every move.** Every status change carries a comment: what was done, what comes next.
 - **Block instead of guess.** A decision or access you lack goes to a human with `mcp__cardout__card_block`.
 - **Land with the key.** The commit carries the trailer `<trailer>: CO-<REPO-HASH>-<ID>` (`Cardout` by default),
-  with the server's hash; the hash is never written into `.cardout.yaml`. A card linked to a GitHub issue
+  with the server's hash; never write `CO-<ID>` in the trailer or the pull request body. The hash is never
+  written into `.cardout.yaml`. A card linked to a GitHub issue
   (`card_get` → `issue`) also carries `Refs: #<number>` (`Refs: <owner>/<repo>#<number>` for an issue in another
   repository) in the same trailer block, and its pull request body names both the card key and the issue; see
   [working a card](references/working-a-card.md#3-build).

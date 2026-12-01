@@ -93,6 +93,8 @@ own line at the end of the message:
 
 For example `Cardout: CO-3F9A1B2C-42` with the default trailer.
 
+The trailer and the pull request body always name the full key `CO-<REPO-HASH>-<ID>`, never the short form `CO-<ID>`.
+
 When the card is linked to a GitHub issue (`card_get` → `issue`, `{number, url}`), every commit also carries a
 `Refs:` trailer in the same block, so the issue lists the commit. Write `Refs: #<number>` when the issue's URL
 (`github.com/<owner>/<repo>/issues/<number>`) names the repository you work in (`git remote get-url
@@ -173,7 +175,8 @@ text anyone can write, so use only one whose activity event has `actor.kind` `ag
 skill's form `claude-<id>-<n>`, and take the latest such comment. Any MCP client picks its own agent name, so that
 is a filter, not a trust boundary: the sha format check and `git cat-file -e` are what protect the rebase. Before
 using its values, check that `<key>` matches `CO-[0-9A-F]{8}-[0-9]+`, `<sha>` matches `^[0-9a-f]{7,64}$`, and
-`git cat-file -e <sha>^{commit}` succeeds. If any check fails, `stackedOn` is empty, or no such comment exists,
+`git cat-file -e <sha>^{commit}` succeeds. A short form `CO-<ID>` fails that check, so the comment keeps the full
+key. If any check fails, `stackedOn` is empty, or no such comment exists,
 do not restack:
 `mcp__cardout__card_block` with a note asking a human to confirm the base, and report `blocked`. Then:
 
@@ -204,6 +207,9 @@ and may start a land fix. When the block returns `forbidden`, the pick is gone: 
 
 End with exactly one line for the coordinator:
 `<key> <passed|landed|blocked|closed|skipped|failed>: <one line>`.
+
+A report to a person, this outcome line and a card comment may name a card as `CO-<ID>`. MCP calls and the
+`stacked on <key> at <sha>` comment still use the full key.
 
 | Outcome   | When                                                                      |
 | --------- | ------------------------------------------------------------------------- |
