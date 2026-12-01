@@ -247,6 +247,69 @@ func TestRunsAPI(t *testing.T) {
 	}
 }
 
+func TestOverviewAPI(t *testing.T) {
+	e := newAPI(t)
+	type overview struct {
+		Repos []store.RepoOverview `json:"repos"`
+	}
+	if got := ok[overview](t, e, "GET", "/api/v1/overview", "", 200); got.Repos == nil || len(got.Repos) != 0 {
+		t.Fatalf("overview of an empty board = %+v", got)
+	}
+	e.seed(t)
+	ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"url":"https://example.invalid/cmj/empty"}`, 201)
+	ok[[]store.Card](t, e, "POST", "/api/v1/cards/"+ka(2)+"/queue", "{}", 200)
+	e.setStatus(t, ka(3), "blocked")
+	db, err := sql.Open("sqlite", e.path+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO activity (card, at, actor_kind, actor_name, kind, text, from_status, to_status)
+		VALUES (?, '2026-12-01T00:00:00Z', 'agent', 'claude', 'block', 'needs a human', 'processing', 'blocked')`, ka(3)); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := e.do(t, "GET", "/api/v1/overview", "")
+	if rec.Code != 200 {
+		t.Fatalf("overview = %d %s", rec.Code, rec.Body.String())
+	}
+	var raw struct {
+		Repos []map[string]json.RawMessage `json:"repos"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil || len(raw.Repos) != 3 {
+		t.Fatalf("overview body = %s", rec.Body.String())
+	}
+	for _, r := range raw.Repos {
+		for _, k := range []string{"hash", "name", "counts", "blocked"} {
+			if _, has := r[k]; !has {
+				t.Errorf("repo %s lacks %q", r["hash"], k)
+			}
+		}
+	}
+	got := ok[overview](t, e, "GET", "/api/v1/overview", "", 200).Repos
+	if got[0].Hash != repoA || got[1].Hash != repoC || got[2].Hash != repoB ||
+		got[0].Name != "cmj/cardout" || got[1].Name != "cmj/empty" || got[2].Name != "cmj/wisdom" {
+		t.Fatalf("overview repos = %+v", got)
+	}
+	for i, want := range []map[string]int{
+		{"queued": 1, "planning": 0, "processing": 0, "verifying": 0, "blocked": 1},
+		{"queued": 0, "planning": 0, "processing": 0, "verifying": 0, "blocked": 0},
+		{"queued": 0, "planning": 0, "processing": 0, "verifying": 0, "blocked": 0},
+	} {
+		if !reflect.DeepEqual(got[i].Counts, want) {
+			t.Errorf("%s counts = %v, want %v", got[i].Hash, got[i].Counts, want)
+		}
+	}
+	b := got[0].Blocked
+	if len(b) != 1 || b[0].Key != ka(3) || b[0].Subject != "Bug" || b[0].Reason != "needs a human" ||
+		b[0].At == nil || *b[0].At != "2026-12-01T00:00:00Z" {
+		t.Errorf("blocked = %+v", b)
+	}
+	if got[1].Blocked == nil || len(got[1].Blocked) != 0 {
+		t.Errorf("blocked of a repo without cards = %+v", got[1].Blocked)
+	}
+}
+
 func TestCreateCardAPI(t *testing.T) {
 	e := newAPI(t)
 	e.seed(t)
