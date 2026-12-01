@@ -109,6 +109,11 @@ func (s *SQL) CreateWorkspace(ctx context.Context, in NewWorkspace) (Workspace, 
 			w.Slug, w.Name, w.CreatedAt).Scan(&id); err != nil {
 			return err
 		}
+		if s.box != nil {
+			if _, err := s.dataKey(ctx, tx, id); err != nil {
+				return err
+			}
+		}
 		_, err := tx.ExecContext(ctx, s.q("INSERT INTO members (workspace_id, user_id, login, role) VALUES (?, ?, ?, ?)"),
 			id, in.OwnerID, in.Owner, RoleOwner)
 		return err

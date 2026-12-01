@@ -117,12 +117,14 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	if service && len(proxies) == 0 {
 		proxies = envList(trustedProxyEnv)
 	}
-	box, err := secret.New(os.Getenv(secretEnv))
+	box, err := secret.New(os.Getenv(secretEnv), os.Getenv(secretPreviousEnv))
 	if err != nil {
 		return err
 	}
-	if err := os.Unsetenv(secretEnv); err != nil {
-		return err
+	for _, k := range []string{secretEnv, secretPreviousEnv} {
+		if err := os.Unsetenv(k); err != nil {
+			return err
+		}
 	}
 	var servicePublic string
 	if service {
@@ -211,6 +213,9 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 		return err
 	}
 	defer closeInto(&err, st)
+	if err := upgradeKeys(ctx, st, logger); err != nil {
+		return err
+	}
 	if err := upgradeWarnings(ctx, st, logger, box != nil); err != nil {
 		return err
 	}
@@ -282,6 +287,10 @@ func watchSignals(sigs <-chan os.Signal, logger zerolog.Logger) lifecycle {
 // secretEnv names the master secret; it is read from the environment (or .env) only, never a
 // flag, so it does not show in the process list.
 const secretEnv = "CARDOUT_SECRET"
+
+// secretPreviousEnv names the secret CARDOUT_SECRET replaced, set while rotating it: the data
+// keys and account tokens it sealed are sealed again with the new one at start.
+const secretPreviousEnv = "CARDOUT_SECRET_PREVIOUS"
 
 // GitHub sign-in settings; like the secret they are environment-only.
 const (
@@ -664,6 +673,23 @@ func redactDSN(dsn string) string {
 		user += ":xxxxx"
 	}
 	return fmt.Sprintf("postgres://%s@%s/%s", user, net.JoinHostPort(c.Host, fmt.Sprint(c.Port)), c.Database)
+}
+
+// upgradeKeys brings the stored keys and tokens up to the current secret and logs how many it
+// changed, never a key or a token.
+func upgradeKeys(ctx context.Context, st *store.SQL, logger zerolog.Logger) error {
+	up, err := st.UpgradeKeys(ctx)
+	if err != nil {
+		return fmt.Errorf("upgrade data keys: %w", err)
+	}
+	if up.Created+up.Rewrapped+up.Resealed > 0 {
+		logger.Info().Int("created", up.Created).Int("rewrapped", up.Rewrapped).Int("resealed", up.Resealed).Msg("data keys upgraded")
+	}
+	if up.Unreadable > 0 {
+		logger.Warn().Int("unreadable", up.Unreadable).
+			Msg("some stored keys or tokens open with neither " + secretEnv + " nor " + secretPreviousEnv + "; they stay unreadable until the secret they were stored with is set")
+	}
+	return nil
 }
 
 // upgradeWarnings logs what an upgrade left for the operator: legacy repositories (no URL)
