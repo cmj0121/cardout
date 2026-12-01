@@ -168,6 +168,11 @@ export default {
   "board.closeMerged.confirm.other": "Close {n} cards",
   "board.closeMerged.done.one": "Card closed",
   "board.closeMerged.done.other": "{n} cards closed",
+  "board.keys":
+    "Alt+↑/↓ moves the card within its column; Alt+←/→ moves it to the column beside it",
+  "board.place": "{column}, card {n} of {count}",
+  "board.cross.refused": "This card can't move to {column}",
+  "board.cross.edge": "No column on that side",
   "board.column": "Column",
   "board.add": "Add card",
   "board.notify.off": "Notify me of changes while this tab is hidden",

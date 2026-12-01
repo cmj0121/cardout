@@ -261,6 +261,51 @@ export function dropAction(card, to, below = []) {
   return canUnqueue(card, below) ? "unqueue" : null;
 }
 
+// Where Alt+←/→ carries `card` from the `from` column: the column on that side
+// (`dir` -1 or +1) and what dropping it there does, by the drop's own rules.
+// `action` is null when that column refuses the card; null when there is no
+// column on that side.
+export function crossTarget(card, from, dir, below = []) {
+  const at = BOARD_STATUSES.indexOf(from);
+  const to = at === -1 ? undefined : BOARD_STATUSES[at + dir];
+  if (!to) return null;
+  return { to, action: dropAction(card, to, below) };
+}
+
+// Alt+←/→: the same action as a drop on that column (onCarry), at the card's
+// own rank; a refused one only toasts why and calls no API.
+export function keyCross({ toast, onCarry }, card, cross) {
+  if (!cross?.action) return toast(crossRefused(cross), "warning");
+  onCarry(card, cross.action, cross.to, null);
+}
+
+// The hint for an Alt+←/→ that crossTarget refused.
+export function crossRefused(cross) {
+  return cross
+    ? t("board.cross.refused", { column: LABELS[cross.to] })
+    : t("board.cross.edge");
+}
+
+// What a screen reader hears after a keyboard move: the card's column and place.
+export function placeText(status, at, count) {
+  return t("board.place", { column: LABELS[status], n: at + 1, count });
+}
+
+// One polite live region, kept across redraws so a new text is read out.
+let liveRegion = null;
+export function announce(text, doc = document) {
+  if (!liveRegion?.isConnected) {
+    liveRegion = h("div", {
+      class: "visually-hidden",
+      role: "status",
+      "aria-live": "polite",
+    });
+    doc.body.append(liveRegion);
+  }
+  liveRegion.replaceChildren(doc.createTextNode(text));
+  return liveRegion;
+}
+
 // The card modal on one action's form; `to` preselects the unblock target.
 export function actionHash(key, action, to) {
   const q = new URLSearchParams({ action });
@@ -355,9 +400,10 @@ export function glideFrom(before, landing, quietKey, now = Date.now()) {
 }
 
 // Makes the lists (.stack[data-status]) and side links under `root` drop
-// zones for the cards in `all`; lists still reorder by onMove. `below` is
-// every card nested under a key. → the detach functions.
-export function enableDrops(root, { all, below, onMove, onCarry }) {
+// zones for the cards in `all`; lists still reorder by onMove, and Alt+←/→
+// on a card calls onCross(card, crossTarget(…)). `below` is every card nested
+// under a key. → the detach functions.
+export function enableDrops(root, { all, below, onMove, onCarry, onCross }) {
   const byKey = new Map(all.map((c) => [c.key, c]));
   const zone = (el) => {
     const to = el.dataset.status;
@@ -372,6 +418,11 @@ export function enableDrops(root, { all, below, onMove, onCarry }) {
     ...[...root.querySelectorAll(".stack[data-status]")].map((list) =>
       enableReorder(list, {
         onMove,
+        onCross: (key, dir) =>
+          onCross?.(
+            byKey.get(key),
+            crossTarget(byKey.get(key), list.dataset.status, dir, below(key)),
+          ),
         zone: list.closest(".pile"),
         ...zone(list),
       }),
@@ -560,7 +611,10 @@ export function cardFace(card, opts = {}) {
         class: "card-subject",
         href: `#/card/${card.key}`,
         draggable: "false",
-        "aria-keyshortcuts": movable ? "Alt+ArrowUp Alt+ArrowDown" : null,
+        title: movable ? t("board.keys") : null,
+        "aria-keyshortcuts": movable
+          ? "Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight"
+          : null,
       },
       card.subject,
     ),
@@ -874,12 +928,17 @@ function pile(
   return panel;
 }
 
-// After a move, focus returns to the tile's menu button (menu moves) or link (Alt+arrows).
+// After a move, focus returns to the tile's menu button (menu moves) or link
+// (Alt+arrows), and a move announces the card's column and place.
 function restoreFocus(root, focus) {
   const item = root.querySelector(`[data-key="${focus.key}"]`);
   item
     ?.querySelector(focus.control ? ".tile-menu-button" : ".card-subject")
     .focus();
+  const list = item?.parentElement;
+  if (!focus.announce || !list?.dataset.status) return;
+  const keys = [...list.children].filter((el) => el.dataset.key);
+  announce(placeText(list.dataset.status, keys.indexOf(item), keys.length));
 }
 
 // A dialog's Cancel, as an icon: it closes the dialog untouched.
@@ -1066,13 +1125,22 @@ export function render(root, ctx) {
   }
 
   function onMove(key, target, button) {
-    focus = { key, control: button?.dataset.move ?? null };
+    focus = { key, control: button?.dataset.move ?? null, announce: true };
     moved = key;
     api.moveCard(key, target, actor).then(null, (err) => {
       focus = null;
       moved = null;
       toast(sentence(err.message), "error");
     });
+  }
+
+  // After an Alt+←/→ carry, focus and the narrow board follow the card.
+  function onCross(card, cross) {
+    if (cross?.action) {
+      focus = { key: card.key, control: null, announce: true };
+      column = cross.to;
+    }
+    keyCross({ toast, onCarry }, card, cross);
   }
 
   async function draw() {
@@ -1171,7 +1239,7 @@ export function render(root, ctx) {
       board,
     );
     const stacks = board.querySelectorAll(".stack");
-    detach.push(...enableDrops(root, { all, below, onMove, onCarry }));
+    detach.push(...enableDrops(root, { all, below, onMove, onCarry, onCross }));
     // Every card: a hidden descendant's lapse changes an epic's queue actions.
     expiry.set(all);
     // A store change (say, a comment from the card modal) keeps the scroll.
