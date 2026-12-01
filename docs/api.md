@@ -50,6 +50,9 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `GET /github/repos`               | Lists the signed-in account's GitHub repositories, a page at a time: `?page=`. |
 | `POST /github/import`             | Imports up to 50 of them, linked to the account: `repos`, `owner/name` each.   |
 | `POST /repos/:hash/link-login`    | Links a repo with no token to the signed-in account, once its token reads it.  |
+| `GET /workspaces`                 | Lists the caller's workspaces with the caller's role, the default one first.   |
+| `POST /workspaces`                | Creates a workspace the signed-in caller owns: `slug`, optional `name`.        |
+| `DELETE /w/:slug`                 | Deletes the workspace and everything in it, its owners only: `confirm`.        |
 
 Paths are under `/api/v1`. `GET /repos` lists the repositories by name. `?status=` and `?type=` may repeat; `?q=`
 keeps the cards whose subject or summary holds its text, ignoring case. `place` is `top` or `bottom` (the default).
@@ -190,14 +193,30 @@ or while it shuts down, it answers `unavailable` (503).
 `GET /events` is the same stream for every repo at once, as the board's overview follows it; its changes name their
 repo, and it counts as one more repo (`""`) toward the per-repo cap.
 
+### Workspaces
+
+A workspace holds repositories; every server has the `default` one, which owns every repository registered
+without one. `workspaces` returns `[{slug, name, role, createdAt}]`, `role` being `owner`, `admin`, `member` or
+`viewer`; everyone the server lets in owns `default`. A `slug` is 3 to 40 of `a-z`, `0-9` and `-`, starting with a
+letter, unique on the server and never changed; `name` defaults to the slug. Creating one needs a GitHub sign-in
+(`forbidden` without), and answers `invalid` for a bad slug, `conflict` for a slug in use, `quota_exceeded` (409)
+once the caller owns `CARDOUT_WORKSPACES_PER_USER` workspaces or when that is `0`, and `conflict` on SQLite: more
+than one workspace needs PostgreSQL (see [Workspaces](modes.md#workspaces)). `DELETE /w/:slug` takes `confirm`,
+equal to the slug, in the body (`{"confirm": "acme"}`) or the query (`?confirm=acme`); it removes the workspace's
+repositories with their cards, activity, rules and run reports in one transaction, and leaves every other
+workspace as it was. It answers `not_found` for a workspace the caller is not in, `forbidden` to anyone but its
+owners and to anything but a person on the board, `invalid` when `confirm` differs, and `conflict` for `default`.
+`POST /repos` takes `workspace`, a slug, to register the repository there; the caller must own or administer it.
+A repository outside `default` carries `workspace`, its slug; one in `default` has none.
+
 ## Identity and errors
 
-With GitHub sign-in on, a write that carries an `Origin` header, as the board's do, needs a sign-in and is recorded
-as the signed-in GitHub login. Every other request, such as `curl` without `Origin`, is recorded as the human
-`local`. In service mode every request but `GET /session` needs the bearer token, an OAuth access token or the
-owner's session, and every write is recorded as the owner. `/github/*` needs a sign-in, and answers `not_found`
-while sign-in is off. Unknown body fields are rejected. Errors come back as `{"error":{"code":"…","message":"…"}}`
-with `code` one of `invalid` or `cross_repo` (400), `unauthorized` (401, sign in with GitHub, or send the bearer
-token in service mode), `not_found` (404), `forbidden` or `conflict` (409), `unavailable` (502) when the repository
-could not be reached for a reason that may pass, such as a network failure, a rate limit or a timeout, `busy` (503)
-when the database stayed locked too long to write (try again), or `internal` (500).
+With GitHub sign-in on, a write that carries an `Origin` header, as the board's do, needs a sign-in and is recorded as
+the signed-in GitHub login. Every other request, such as `curl` without `Origin`, is recorded as the human `local`. In
+service mode every request but `GET /session` needs the bearer token, an OAuth access token or the owner's session, and
+every write is recorded as the owner. `/github/*` needs a sign-in, and answers `not_found` while sign-in is off. Unknown
+body fields are rejected. Errors come back as `{"error":{"code":"…","message":"…"}}` with `code` one of `invalid` or
+`cross_repo` (400), `unauthorized` (401, sign in with GitHub, or send the bearer token in service mode), `not_found`
+(404), `forbidden`, `conflict` or `quota_exceeded` (409), `unavailable` (502) when the repository could not be reached
+for a reason that may pass, such as a network failure, a rate limit or a timeout, `busy` (503) when the database stayed
+locked too long to write (try again), or `internal` (500).

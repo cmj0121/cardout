@@ -377,15 +377,25 @@ func TestParseTrailers(t *testing.T) {
 }
 
 func TestGitHubDoesNotFollowLinkToAnotherHost(t *testing.T) {
-	var hits atomic.Int32
-	g, _ := newTestGitHub(t, func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
-		w.Header().Set("Link", `<https://evil.example/steal?page=2>; rel="next"`)
-		fmt.Fprint(w, `[{"sha":"c1","commit":{"message":"x","committer":{"date":"2026-11-01T00:00:00Z"}}}]`)
-	})
-	cs, _, err := g.Commits(context.Background(), ghSrc, "trunk", "CardOut", time.Time{}, Cursor{})
-	if err != nil || len(cs) != 1 || hits.Load() != 1 {
-		t.Fatalf("commits = %+v, %v after %d requests", cs, err, hits.Load())
+	// %s is the API base: a page link must stay on its host, look-alikes included
+	for _, link := range []string{"https://evil.example/steal?page=2", "%s.evil.example/steal?page=2", "%s@evil.example/steal", "%s:1/steal"} {
+		t.Run(link, func(t *testing.T) {
+			var hits atomic.Int32
+			var g *github
+			g, _ = newTestGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				next := link
+				if strings.Contains(link, "%s") {
+					next = fmt.Sprintf(link, g.api)
+				}
+				w.Header().Set("Link", "<"+next+`>; rel="next"`)
+				fmt.Fprint(w, `[{"sha":"c1","commit":{"message":"x","committer":{"date":"2026-11-01T00:00:00Z"}}}]`)
+			})
+			cs, _, err := g.Commits(context.Background(), ghSrc, "trunk", "CardOut", time.Time{}, Cursor{})
+			if err != nil || len(cs) != 1 || hits.Load() != 1 {
+				t.Fatalf("commits = %+v, %v after %d requests", cs, err, hits.Load())
+			}
+		})
 	}
 }
 

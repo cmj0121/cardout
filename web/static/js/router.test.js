@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { parse } from "./router.js";
+import { parse, scoped } from "./router.js";
 
 test("parse maps each hash route to its name, params and query", () => {
   const cases = [
@@ -66,4 +66,36 @@ test("parse returns unknown for anything else", () => {
   ]) {
     assert.equal(parse(hash).name, "unknown", hash);
   }
+});
+
+test("parse reads the workspace a route sits under", () => {
+  const cases = [
+    ["#/board?repo=3F9A1B2C", "board", null],
+    ["#/w/acme/board?repo=3F9A1B2C", "board", "acme"],
+    ["#/w/acme-2/status/blocked", "status", "acme-2"],
+    ["#/w/default/card/CO-42", "card", "default"],
+    ["#/w/acme", "unknown", "acme"],
+    ["#/w/acme/", "unknown", "acme"],
+    ["#/w/ab/board", "unknown", null],
+    ["#/w/Acme/board", "unknown", null],
+    ["#/w/acmex/nope", "unknown", "acmex"],
+  ];
+  for (const [hash, name, workspace] of cases) {
+    const route = parse(hash);
+    assert.equal(route.name, name, hash);
+    assert.equal(route.workspace, workspace, hash);
+  }
+  assert.equal(parse("#/w/acme/board?repo=A").query.get("repo"), "A");
+});
+
+test("scoped puts a hash under a workspace", () => {
+  assert.equal(scoped("#/board?repo=A", "acme"), "#/w/acme/board?repo=A");
+  assert.equal(scoped("#/w/acme/board", "beta"), "#/w/beta/board");
+  assert.equal(scoped("#/", "acme"), "#/w/acme");
+  assert.equal(scoped("", "acme"), "#/w/acme");
+  assert.equal(scoped("#/w/acme", "default"), "#/w/default");
+  assert.equal(
+    scoped("#/card/CO-42?repo=A", "acme"),
+    "#/w/acme/card/CO-42?repo=A",
+  );
 });

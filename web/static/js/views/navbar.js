@@ -62,15 +62,18 @@ export function foldActions(items, phone) {
 
 // → { el, show({ route, ctx }), setMenu(node), stop() }.
 // ctx is what the create dialog needs: { api, session, toast, go }.
+// switcher: the workspace switcher's element, placed after the brand.
 export function createNavbar({
   api,
   go,
   badge,
+  switcher = null,
   win = globalThis.window,
   media = mediaQuery(PHONE),
   open = openCreate,
 }) {
   let repos = null;
+  let shownIn; // the workspace repos were loaded for
   let route = null;
   let ctx = null;
   let filter = { repo: null, type: [] };
@@ -131,6 +134,7 @@ export function createNavbar({
     "header",
     { class: "shell-header navbar" },
     brand,
+    switcher,
     picker,
     h("span", { class: "spacer" }),
     badge,
@@ -251,8 +255,15 @@ export function createNavbar({
       ctx = next.ctx ?? ctx;
       paint();
       const want = route.query.get("repo");
-      if (repos === null || (want && !repos.some((r) => r.hash === want)))
+      const ws = api.workspace?.() ?? null;
+      if (
+        repos === null ||
+        ws !== shownIn ||
+        (want && !repos.some((r) => r.hash === want))
+      ) {
+        shownIn = ws;
         return load();
+      }
     },
     setMenu(node) {
       if (node === menu) return;

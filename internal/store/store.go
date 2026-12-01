@@ -44,13 +44,14 @@ type Repo struct {
 	ReadStatus    string  `json:"readStatus"`    // "unknown" | "ok" | "unreadable" | "no_url"
 	LastReadError *string `json:"lastReadError"`
 	LastReadAt    *string `json:"lastReadAt"`
-	RulesHash     *string `json:"rulesHash"`     // repo.hash in the last-read yaml; null when the file is missing or has no hash
-	LastCheckAt   *string `json:"lastCheckAt"`   // last merge-check read; null when never checked or not readable
-	NextCheckAt   *string `json:"nextCheckAt"`   // LastCheckAt + the rules' merge interval; null with LastCheckAt
-	RulesFile     *string `json:"rulesFile"`     // RulesFilePresent | RulesFileMissing on the default branch at the last read; null until read
-	RulesSource   *string `json:"rulesSource"`   // SourceRemote | SourceAgent of the rules in force; null when none were synced
-	RulesSyncedBy *string `json:"rulesSyncedBy"` // who synced the rules in force: an agent name, or merge-check for a remote read
-	RulesSyncedAt *string `json:"rulesSyncedAt"` // when the rules in force were synced
+	RulesHash     *string `json:"rulesHash"`           // repo.hash in the last-read yaml; null when the file is missing or has no hash
+	LastCheckAt   *string `json:"lastCheckAt"`         // last merge-check read; null when never checked or not readable
+	NextCheckAt   *string `json:"nextCheckAt"`         // LastCheckAt + the rules' merge interval; null with LastCheckAt
+	RulesFile     *string `json:"rulesFile"`           // RulesFilePresent | RulesFileMissing on the default branch at the last read; null until read
+	RulesSource   *string `json:"rulesSource"`         // SourceRemote | SourceAgent of the rules in force; null when none were synced
+	RulesSyncedBy *string `json:"rulesSyncedBy"`       // who synced the rules in force: an agent name, or merge-check for a remote read
+	RulesSyncedAt *string `json:"rulesSyncedAt"`       // when the rules in force were synced
+	Workspace     string  `json:"workspace,omitempty"` // the slug of the workspace owning the repo; "" for the default one
 
 	TokenLogin string     `json:"-"` // the GitHub account whose token the repo borrows; "" = none
 	CursorSHA  string     `json:"-"` // last scanned commit; "" = none
@@ -340,6 +341,7 @@ const (
 	Forbidden Code = "forbidden"
 	Conflict  Code = "conflict"
 	Busy      Code = "busy" // a write lock was not granted in time; retry later
+	Quota     Code = "quota_exceeded"
 )
 
 type Error struct {
@@ -452,6 +454,15 @@ type Store interface {
 	// SignOut ends the session; forgetToken also deletes the account, its sessions and its repo links. Idempotent.
 	SignOut(ctx context.Context, cookie string, forgetToken bool) error
 	// Ready reports whether the database answers and its schema is the one this binary embeds.
+	ListWorkspaces(ctx context.Context, login string) ([]Workspace, error) // default first, then login's by creation
+	CreateWorkspace(ctx context.Context, in NewWorkspace) (Workspace, error)
+	// DeleteWorkspace removes workspace slug with every repo in it and their data, in one tx;
+	// only an owner of it who confirms the slug may.
+	DeleteWorkspace(ctx context.Context, slug, confirm, login string) error
+	// CheckGitHost fails with Invalid when a repo in workspace slug ("" = default) may not use
+	// host, and with NotFound when there is no such workspace; see WithGitHosts.
+	CheckGitHost(ctx context.Context, workspace, host string) error
+	WorkspaceID(ctx context.Context, slug string) (int64, error) // NotFound when missing; "" = default
 	Ready(ctx context.Context) error
 	Close() error
 }

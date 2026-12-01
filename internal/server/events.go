@@ -385,6 +385,36 @@ func (n *notifying) DeleteRepo(ctx context.Context, hash string, by store.Actor)
 	return err
 }
 
+func (n *notifying) ListWorkspaces(ctx context.Context, login string) ([]store.Workspace, error) {
+	return n.st.ListWorkspaces(ctx, login)
+}
+
+// CreateWorkspace publishes a repos change, so an open board offers the new workspace.
+func (n *notifying) CreateWorkspace(ctx context.Context, in store.NewWorkspace) (store.Workspace, error) {
+	w, err := n.st.CreateWorkspace(ctx, in)
+	if err == nil {
+		n.b.Publish(Change{Kind: "repos"})
+	}
+	return w, err
+}
+
+// DeleteWorkspace publishes a repos change: the workspace's repos went with it.
+func (n *notifying) DeleteWorkspace(ctx context.Context, slug, confirm, login string) error {
+	err := n.st.DeleteWorkspace(ctx, slug, confirm, login)
+	if err == nil {
+		n.b.Publish(Change{Kind: "repos"})
+	}
+	return err
+}
+
+func (n *notifying) CheckGitHost(ctx context.Context, workspace, host string) error {
+	return n.st.CheckGitHost(ctx, workspace, host)
+}
+
+func (n *notifying) WorkspaceID(ctx context.Context, slug string) (int64, error) {
+	return n.st.WorkspaceID(ctx, slug)
+}
+
 func (n *notifying) RepoToken(ctx context.Context, hash string) (string, error) {
 	return n.st.RepoToken(ctx, hash)
 }

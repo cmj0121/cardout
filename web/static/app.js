@@ -21,7 +21,7 @@ import {
 } from "./js/dom.js";
 import { LIVE_TEXT, createFollower, editing, trackDrag } from "./js/live.js";
 import { browserStorage, initLocale, onLocaleChange, t } from "./js/i18n.js";
-import { go, onChange, parse } from "./js/router.js";
+import { go, onChange, parse, scoped } from "./js/router.js";
 import { isShortKey } from "./js/cardkey.js";
 import { toast } from "./js/toast.js";
 import * as boardView from "./js/views/board.js";
@@ -33,6 +33,7 @@ import * as overviewView from "./js/views/overview.js";
 import * as settingsView from "./js/views/settings.js";
 import * as signinView from "./js/views/signin.js";
 import * as statusView from "./js/views/status.js";
+import { switches, workspaceSwitcher } from "./js/views/workspace.js";
 
 const VIEWS = {
   signin: signinView,
@@ -53,6 +54,8 @@ initLocale({
 
 // { authEnabled, user, locked? } from the server; null until the first answer.
 let session = null;
+// The caller's workspaces; with more than one, every view sits under #/w/<slug>.
+let workspaces = [];
 
 // A 401 means the session ended (expired, or signed out in another tab), or a
 // service-mode server wants credentials the board does not have.
@@ -113,7 +116,8 @@ backgroundNotifier({ subscribe: api.subscribe, doc: document, win: window });
 
 // The navbar stays mounted across views; its account menu is rebuilt only
 // when the signed-in account changes.
-let navbar = createNavbar({ api, go, badge });
+let switcher = workspaceSwitcher({ go });
+let navbar = createNavbar({ api, go, badge, switcher: switcher.el });
 let menuFor;
 
 // user: the signed-in GitHub account, or null while sign-in is off.
@@ -211,6 +215,18 @@ async function render() {
   } else if (needsSignIn(session)) {
     return go(signinHash(location.hash));
   }
+  // With many workspaces the URL names the one shown: a hash without one stays in
+  // the workspace on screen, and one the caller is not in falls back to the default.
+  if (route.name !== "signin") {
+    if (switches(workspaces)) {
+      const want = route.workspace ?? api.workspace() ?? "default";
+      const slug = workspaces.some((w) => w.slug === want) ? want : "default";
+      if (route.workspace !== slug)
+        return location.replace(scoped(location.hash, slug));
+      api.setWorkspace(slug);
+    } else api.setWorkspace(null);
+    switcher.paint(workspaces, api.workspace());
+  }
   // The landing page: the overview with many repos, else the board.
   if (route.name === "unknown") {
     const hash = await overviewView.landing(api);
@@ -279,6 +295,7 @@ async function start() {
   const stop = loadingIn(root, t("load.app"));
   try {
     session = await fetchSession(api);
+    if (!needsSignIn(session)) await loadWorkspaces();
   } catch (err) {
     clear(root);
     root.append(boardView.loadError(err, start));
@@ -288,6 +305,19 @@ async function start() {
   }
   render();
 }
+
+// A failed read keeps the board as before workspaces: no switcher, every repo.
+async function loadWorkspaces() {
+  workspaces = await api.listWorkspaces().catch(() => []);
+}
+
+// A workspace created or deleted elsewhere changes the switcher.
+api.subscribe(async (info) => {
+  if (!info?.repos || !session || needsSignIn(session)) return;
+  const before = JSON.stringify(workspaces);
+  await loadWorkspaces();
+  if (JSON.stringify(workspaces) !== before) render();
+});
 
 async function showVersion() {
   try {
@@ -317,7 +347,8 @@ function setVersion(next) {
 onLocaleChange(() => {
   setLive(liveState);
   const old = navbar;
-  navbar = createNavbar({ api, go, badge });
+  switcher = workspaceSwitcher({ go });
+  navbar = createNavbar({ api, go, badge, switcher: switcher.el });
   old.stop();
   if (old.el.parentNode) old.el.replaceWith(navbar.el);
   menuFor = undefined;

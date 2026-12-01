@@ -476,7 +476,7 @@ func TestMigrateDownTo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, err := st.SchemaVersion(context.Background()); err != nil || v != 15 {
+	if v, err := st.SchemaVersion(context.Background()); err != nil || v != 16 {
 		t.Fatalf("SchemaVersion = %d, %v", v, err)
 	}
 	st.Close()
@@ -574,4 +574,18 @@ func TestTrustedProxyEnv(t *testing.T) {
 			t.Fatalf("run = %v, want context.Canceled", err)
 		}
 	})
+}
+
+func TestWorkspacesPerUser(t *testing.T) {
+	for _, tc := range []struct {
+		env  string
+		want int
+		bad  bool
+	}{{"", 3, false}, {" 5 ", 5, false}, {"0", 0, false}, {"-1", 0, true}, {"many", 0, true}} {
+		t.Setenv(workspacesEnv, tc.env)
+		got, err := workspacesPerUser()
+		if (err != nil) != tc.bad || got != tc.want {
+			t.Errorf("%q = %d, %v; want %d, bad %v", tc.env, got, err, tc.want, tc.bad)
+		}
+	}
 }

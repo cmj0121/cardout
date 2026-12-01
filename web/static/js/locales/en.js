@@ -101,6 +101,7 @@ export default {
 
   // Navbar and account menu
   "nav.overview": "Overview",
+  "workspace.label": "Workspace",
   "nav.board": "Board",
   "nav.settings": "Repo setup",
   "nav.actions": "Actions",
