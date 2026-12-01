@@ -442,6 +442,28 @@ export default {
   "setup.cards.other": "{n} cards",
   "setup.exported.one": "Exported {n} card",
   "setup.exported.other": "Exported {n} cards",
+  "setup.tabs": "Repo setup sections",
+  "setup.tab.attention": "needs attention",
+  "setup.tab.general": "General",
+  "setup.tab.general.text":
+    "This repository's name, key and cards, and the language this browser shows.",
+  "setup.tab.rules": "Rules",
+  "setup.tab.rules.text":
+    "The rules agents follow when they work this repository's cards.",
+  "setup.tab.agents": "Agents",
+  "setup.tab.agents.text":
+    "Connect a coding agent to this server, or register another repository.",
+  "setup.tab.source": "Connection",
+  "setup.tab.source.text":
+    "Where the server reads this repository from, and the token it reads with.",
+  "setup.tab.issues": "Integrations",
+  "setup.tab.issues.text":
+    "Bring this repository's open GitHub issues onto the board.",
+  "setup.tab.data": "Data",
+  "setup.tab.data.text":
+    "Take the cards out as CSV, and choose what search engines see.",
+  "setup.tab.danger": "Danger zone",
+  "setup.tab.danger.text": "What happens here cannot be undone.",
   "setup.keyPrefix": "Key prefix",
   "setup.nextCard": "Next card",
   "setup.perStatus": "Cards per status",

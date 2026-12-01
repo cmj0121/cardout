@@ -27,6 +27,9 @@ import {
   rulesSection,
   rulesSource,
   SEO_SNIPPET,
+  SETUP_TABS,
+  initialTab,
+  tabbed,
   seoLinks,
   seoSection,
   sourceSection,
@@ -232,18 +235,21 @@ test("seoSection shows visibility, new-tab links and a copyable snippet", () => 
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function mount(api, query = "") {
+function mount(api, query = "", { params = {}, session } = {}) {
   const root = new FakeNode("div");
   const went = [];
   const toasts = [];
+  const hashes = [];
   const stop = render(root, {
     api,
-    route: { query: new URLSearchParams(query) },
+    route: { params, query: new URLSearchParams(query) },
     go: (hash) => went.push(hash),
     toast: (...args) => toasts.push(args),
+    session,
     origin: ORIGIN,
+    setHash: (hash) => hashes.push(hash),
   });
-  return { root, went, toasts, stop };
+  return { root, went, toasts, hashes, stop };
 }
 
 const demoRepo = { hash: "AB12CD34", name: "me/demo" };
@@ -592,7 +598,7 @@ test("a refused sign-in token offers to sign in to GitHub again", () => {
   );
   assert.equal(
     relogin.attrs.href,
-    "/auth/github/login?next=%23%2Frepo%2Fsettings%3Frepo%3DAB12CD34",
+    "/auth/github/login?next=%23%2Frepo%2Fsettings%2Fsource%3Frepo%3DAB12CD34",
   );
   assert.ok(walk(el).some((n) => n.className === "auth-notice"));
 
@@ -889,7 +895,10 @@ test("issuesSection asks to sign in first, and needs GitHub sign-in on a GitHub 
   assert.ok(!nodes.some((n) => n.tag === "button"));
   const link = nodes.find((n) => n.tag === "a");
   assert.equal(link.attrs["aria-label"], "Sign in to import");
-  assert.match(link.attrs.href, /^\/auth\/github\/login\?next=/);
+  assert.equal(
+    link.attrs.href,
+    "/auth/github/login?next=%23%2Frepo%2Fsettings%2Fissues%3Frepo%3DAB12CD34",
+  );
   assert.equal(
     issuesFixture({ session: { authEnabled: false, user: null } }).el,
     null,
@@ -1242,5 +1251,262 @@ test("a redraw keeps the rename form and what is typed in it", async () => {
   const again = walk(root).find((n) => n.className === "rename-form");
   assert.equal(again, form);
   assert.equal(walk(again).find((n) => n.tag === "input").value, "half typ");
+  stop();
+});
+
+const tabFixture = (selected = "b") => {
+  const picked = [];
+  const ui = tabbed(
+    ["a", "b", "c"].map((id) => ({
+      id,
+      label: id.toUpperCase(),
+      text: `about ${id}`,
+      mark: id === "c",
+      wide: id === "a",
+      body: [new FakeNode("section")],
+    })),
+    selected,
+    (id) => picked.push(id),
+  );
+  const tabs = ui.tablist.children;
+  const shownPanels = () =>
+    ui.panels.filter((p) => !("hidden" in p.attrs)).map((p) => p.attrs.id);
+  const key = (target, k) => {
+    let prevented = false;
+    ui.tablist.listeners.keydown({
+      key: k,
+      target,
+      preventDefault: () => (prevented = true),
+    });
+    return prevented;
+  };
+  return { ui, tabs, picked, shownPanels, key };
+};
+
+test("tabbed builds a WAI-ARIA tablist with one labelled panel per tab", () => {
+  const { ui, tabs, shownPanels, picked } = tabFixture();
+  assert.equal(ui.tablist.attrs.role, "tablist");
+  assert.equal(ui.tablist.attrs["aria-label"], "Repo setup sections");
+  assert.deepEqual(
+    tabs.map((b) => [
+      b.attrs.role,
+      b.attrs.id,
+      b.attrs["aria-controls"],
+      b.attrs["aria-selected"],
+      b.attrs.tabindex,
+    ]),
+    [
+      ["tab", "setup-tab-a", "setup-panel-a", "false", "-1"],
+      ["tab", "setup-tab-b", "setup-panel-b", "true", "0"],
+      ["tab", "setup-tab-c", "setup-panel-c", "false", "-1"],
+    ],
+  );
+  assert.deepEqual(
+    ui.panels.map((p) => [p.attrs.role, p.attrs["aria-labelledby"]]),
+    [
+      ["tabpanel", "setup-tab-a"],
+      ["tabpanel", "setup-tab-b"],
+      ["tabpanel", "setup-tab-c"],
+    ],
+  );
+  assert.deepEqual(shownPanels(), ["setup-panel-b"]);
+  assert.equal(ui.panels[0].children[0].textContent, "about a");
+  assert.equal(ui.panels[0].children[1].className, "setup-cols setup-cols-2");
+  assert.equal(ui.panels[1].children[1].className, "setup-cols");
+  assert.equal(ui.selected(), "b");
+  assert.deepEqual(picked, [], "the first selection is not a change");
+});
+
+test("tabbed marks a tab for a sighted and a screen reader user alike", () => {
+  const { tabs } = tabFixture();
+  assert.equal(tabs[2].className, "setup-tab setup-tab-marked");
+  assert.equal(tabs[2].textContent, "C, needs attention");
+  assert.equal(tabs[0].className, "setup-tab");
+  assert.equal(tabs[0].textContent, "A");
+});
+
+test("tabbed switches on a click and reports each change once", () => {
+  const { ui, tabs, picked, shownPanels } = tabFixture();
+  tabs[0].listeners.click();
+  assert.deepEqual(shownPanels(), ["setup-panel-a"]);
+  assert.equal(tabs[0].attrs["aria-selected"], "true");
+  assert.equal(tabs[1].attrs.tabindex, "-1");
+  tabs[0].listeners.click();
+  ui.select("nope");
+  assert.deepEqual(picked, ["a"]);
+});
+
+test("tabbed moves selection and focus with the arrow keys, Home and End", () => {
+  const { ui, tabs, picked, key } = tabFixture();
+  assert.equal(key(tabs[1], "ArrowRight"), true);
+  assert.equal(ui.selected(), "c");
+  assert.equal(tabs[2].focused, true);
+  key(tabs[2], "ArrowRight");
+  assert.equal(ui.selected(), "a", "the right arrow wraps to the first tab");
+  key(tabs[0], "ArrowLeft");
+  assert.equal(ui.selected(), "c", "the left arrow wraps to the last tab");
+  key(tabs[2], "Home");
+  assert.equal(ui.selected(), "a");
+  key(tabs[0], "End");
+  assert.equal(ui.selected(), "c");
+  assert.deepEqual(picked, ["c", "a", "c", "a", "c"]);
+  assert.equal(key(tabs[2], "Enter"), false, "other keys keep their default");
+  assert.equal(key(ui.tablist, "ArrowLeft"), false, "only a tab moves");
+  assert.equal(ui.selected(), "c");
+});
+
+test("initialTab opens the URL's tab, else Connection for a repo with a problem", () => {
+  const all = SETUP_TABS;
+  const ok = { readStatus: "ok" };
+  const bad = { readStatus: "unreadable" };
+  assert.equal(initialTab("rules", all, ok), "rules");
+  assert.equal(initialTab("rules", all, bad), "rules");
+  assert.equal(initialTab(null, all, ok), "general");
+  assert.equal(initialTab(null, all, bad), "source");
+  assert.equal(initialTab(null, all, { readStatus: "no_url" }), "source");
+  assert.equal(initialTab("issues", ["general", "source"], ok), "general");
+  assert.equal(initialTab("nope", all, bad), "source");
+});
+
+const sectionIds = (root) =>
+  walk(root)
+    .filter((n) => n.tag === "section")
+    .map((n) => n.attrs["aria-labelledby"]);
+
+const panelOf = (root, id) =>
+  walk(root).find((n) => n.attrs.id === `setup-panel-${id}`);
+
+test("render sorts every section into its tab, the delete alone in the danger zone", async () => {
+  const repo = { ...demoRepo, url: "https://github.com/me/demo" };
+  const { root, stop } = mount(createFakeApi({ repos: [repo] }), "", {
+    session: { authEnabled: true, user: null },
+  });
+  await settle();
+  const tabs = walk(root).filter((n) => n.attrs.role === "tab");
+  assert.deepEqual(
+    tabs.map((n) => n.attrs.id.replace("setup-tab-", "")),
+    SETUP_TABS,
+  );
+  assert.deepEqual(
+    tabs.map((n) => n.textContent),
+    [
+      "General",
+      "Rules",
+      "Agents",
+      "Connection",
+      "Integrations",
+      "Data",
+      "Danger zone",
+    ],
+  );
+  const inTab = Object.fromEntries(
+    SETUP_TABS.map((id) => [id, sectionIds(panelOf(root, id))]),
+  );
+  assert.deepEqual(inTab, {
+    general: ["setup-repo", "setup-language"],
+    rules: ["setup-rules"],
+    agents: ["setup-install", "setup-register"],
+    source: ["setup-source"],
+    issues: ["setup-issues"],
+    data: ["setup-export", "setup-seo"],
+    danger: ["setup-delete"],
+  });
+  assert.equal(
+    walk(root)
+      .find((n) => n.tag === "main")
+      .children.at(-1).className,
+    "setup-note setup-demo",
+  );
+  stop();
+});
+
+test("render leaves the Integrations tab out when there is nothing to import", async () => {
+  const { root, stop } = mount(createFakeApi({ repos: [demoRepo] }));
+  await settle();
+  assert.equal(
+    walk(root).some((n) => n.attrs.id === "setup-tab-issues"),
+    false,
+  );
+  stop();
+});
+
+test("render opens the URL's tab and writes a switch to the URL without remounting", async () => {
+  const api = createFakeApi({ repos: [demoRepo] });
+  const { root, hashes, went, stop } = mount(api, "repo=AB12CD34", {
+    params: { tab: "rules" },
+  });
+  await settle();
+  const selected = () =>
+    walk(root).find(
+      (n) => n.attrs.role === "tab" && n.attrs["aria-selected"] === "true",
+    ).attrs.id;
+  assert.equal(selected(), "setup-tab-rules");
+  assert.equal("hidden" in panelOf(root, "rules").attrs, false);
+  assert.equal("hidden" in panelOf(root, "general").attrs, true);
+  const calls = api.calls.length;
+  walk(root)
+    .find((n) => n.attrs.id === "setup-tab-data")
+    .listeners.click();
+  assert.deepEqual(hashes, ["#/repo/settings/data?repo=AB12CD34"]);
+  assert.deepEqual(went, []);
+  assert.equal(api.calls.length, calls, "a switch fetches nothing");
+  assert.equal(selected(), "setup-tab-data");
+  // A live redraw keeps the tab on screen.
+  walk(root)
+    .find((n) => n.className === "chip")
+    .listeners.click();
+  await settle();
+  assert.equal(selected(), "setup-tab-data");
+  stop();
+});
+
+test("render marks Connection and opens it for an unreadable repo", async () => {
+  const repo = {
+    ...demoRepo,
+    url: "https://example.invalid/me/demo",
+    readStatus: "unreadable",
+    lastReadError: "unreadable: not_found",
+  };
+  const { root, stop } = mount(createFakeApi({ repos: [repo] }));
+  await settle();
+  const source = walk(root).find((n) => n.attrs.id === "setup-tab-source");
+  assert.equal(source.attrs["aria-selected"], "true");
+  assert.equal(source.className, "setup-tab setup-tab-marked");
+  assert.match(source.textContent, /needs attention/);
+  assert.equal(
+    walk(root).filter((n) => /setup-tab-marked/.test(n.className ?? "")).length,
+    1,
+  );
+  stop();
+});
+
+test("render's delete points at the export by opening the Data tab", async () => {
+  const { root, hashes, stop } = mount(createFakeApi({ repos: [demoRepo] }));
+  await settle();
+  const exportButton = walk(panelOf(root, "danger")).find(
+    (n) => n.tag === "button" && n.textContent === "Export cards",
+  );
+  assert.ok(exportButton, "the delete's export button");
+  exportButton.listeners.click();
+  assert.equal("hidden" in panelOf(root, "data").attrs, false);
+  assert.deepEqual(hashes, ["#/repo/settings/data?repo=AB12CD34"]);
+  stop();
+});
+
+test("render keeps focus on the focused tab across a live redraw", async () => {
+  const api = createFakeApi({ repos: [demoRepo] });
+  const { root, stop } = mount(api);
+  await settle();
+  root.querySelector = (selector) => {
+    if (selector === "[role='tab']:focus") return { id: "setup-tab-rules" };
+    const id = selector.startsWith("#") ? selector.slice(1) : null;
+    return walk(root).find((n) => id && n.attrs.id === id) ?? null;
+  };
+  await api.updateRepo("AB12CD34", { name: "me/demo" });
+  await settle();
+  assert.equal(
+    walk(root).find((n) => n.attrs.id === "setup-tab-rules").focused,
+    true,
+  );
   stop();
 });

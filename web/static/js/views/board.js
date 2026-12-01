@@ -100,8 +100,9 @@ export function parseBoardQuery(query, repos) {
   };
 }
 
-export const settingsHash = (repo) =>
-  `#/repo/settings${repo ? `?repo=${encodeURIComponent(repo)}` : ""}`;
+// tab: the Repo setup tab to open; none opens the default one.
+export const settingsHash = (repo, tab) =>
+  `#/repo/settings${tab ? `/${tab}` : ""}${repo ? `?repo=${encodeURIComponent(repo)}` : ""}`;
 
 function query({ repo, type = [] }) {
   const q = new URLSearchParams({ repo });

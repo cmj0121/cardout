@@ -80,6 +80,13 @@ repository first.
   the navbar: a repo reading with a GitHub sign-in's token offers **Sign in to GitHub again**, which renews the
   token, returns to the page and has the server read the repo again at once; a repo with its own token links to
   **Repo setup** to replace it (see [Modes](modes.md#when-github-refuses-the-borrowed-token)).
+- **Repo setup** sorts its sections into tabs: **General** (name, key and card counts, and the UI language),
+  **Rules**, **Agents** (install and register), **Connection** (source and token), **Integrations** (GitHub
+  issues, shown only when they can be imported), **Data** (export and search engines) and **Danger zone** (delete).
+  The open tab is in the URL, `#/repo/settings/<tab>?repo=<hash>`, so a reload or a shared link opens it again;
+  without one, a repo that is unreadable or has no URL opens on **Connection**, marked with a dot, and any other
+  repo on **General**. The tabs follow the WAI-ARIA tabs pattern: the arrow keys, Home and End move between them,
+  and on a narrow screen the tab row scrolls on its own.
 - **Repo setup** (the gear in the navbar) shows the repo's card counts, its **Source** (URL, default
   branch, read status with the last error, and its access token, which you can add, replace or remove), its rules
   in force (read-only: change them in `.cardout.yaml` on the default branch) with **Refresh rules**, **Export
@@ -90,16 +97,16 @@ repository first.
   engines**, which shows the repo's `seo.visibility`, links to `robots.txt`, the sitemaps and, when public,
   `/r/<hash>`, and a copyable
   `seo:` snippet for `.cardout.yaml`. The version is in the account menu.
-- **Name**, first in **Repo setup** and shown whatever the repo's read status, renames the repo on the board; the
-  hash and card keys stay. **Save name** with the field empty goes back to `owner/repo`; a name over 200 characters
+- **Name**, in **Repo setup**'s **General** tab and shown whatever the repo's read status, renames the repo on the
+  board; the hash and card keys stay. **Save name** with the field empty goes back to `owner/repo`; a name over 200 characters
   shows its error by the field and is not sent. The navbar's repo picker, the overview and every other open board
   show the new name at once. A `repo.name` in `.cardout.yaml` replaces it at the next read.
-- **Delete repository**, last in **Repo setup** and shown whatever the repo's read status (an unreadable one
-  included), removes the repo from CardOut for good: it lists what goes (its cards with their comments and history,
-  their links and dependencies, its run reports, rules and stored token), points at **Export CSV** first, and
-  enables **Delete repository** only once you type the repo's name exactly. The git repository is untouched. Then
-  the page goes home, to the overview with many repos or the board, and every other open board drops the repo at
-  once (see [Card API](api.md#repositories)).
+- **Delete repository**, in **Repo setup**'s **Danger zone** tab and shown whatever the repo's read status (an
+  unreadable one included), removes the repo from CardOut for good: it lists what goes (its cards with their
+  comments and history, their links and dependencies, its run reports, rules and stored token), points at **Export
+  CSV** first, and enables **Delete repository** only once you type the repo's name exactly. The git repository
+  is untouched. Then the page goes home, to the overview with many repos or the board, and every other open board
+  drops the repo at once (see [Card API](api.md#repositories)).
 - **Import GitHub issues**, in **Repo setup** of a `github.com` repository while GitHub sign-in is on, files the
   repo's open issues as `initial` cards, read with the repo's token, and says how many it imported and how many it
   skipped because a card already links to them; signed out, it offers **Sign in to import** instead. When the repo

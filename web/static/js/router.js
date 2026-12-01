@@ -5,6 +5,11 @@ const ROUTES = [
   [/^\/board$/, "board"],
   [/^\/status\/(blocked|closed)$/, "status", ["status"]],
   [/^\/repo\/settings$/, "settings"],
+  [
+    /^\/repo\/settings\/(general|rules|agents|source|issues|data|danger)$/,
+    "settings",
+    ["tab"],
+  ],
   // A full key, or the short key CO-<ID> that app.js resolves to one.
   [/^\/card\/(CO-(?:[0-9A-F]{8}-)?\d+)$/, "card", ["key"]],
 ];

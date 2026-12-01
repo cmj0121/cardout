@@ -68,6 +68,12 @@
 - GitHub 拒絕 repo 的 token 時（`repository unreadable: auth`），看板與 **Repo setup** 會在 navbar 下方說明：
   借用 GitHub 登入 token 的 repo 會提供 **Sign in to GitHub again**，它會更新 token、回到原本的頁面，並讓伺服器立刻重新讀取
   repo；使用自己 token 的 repo 則連到 **Repo setup** 更換 token（見 [模式](modes.zh-TW.md#github-拒絕借用的-token-時)）。
+- **Repo setup** 依用途分成幾個 tab：**General**（名稱、key、card 數量與介面語言）、**Rules**、
+  **Agents**（安裝與註冊）、**Connection**（來源與 token）、**Integrations**（GitHub issue，只在可以匯入時出現）、
+  **Data**（匯出與搜尋引擎）與 **Danger zone**（刪除）。目前的 tab 記在 URL 中（`#/repo/settings/<tab>?repo=<hash>`），
+  重新整理或分享連結時會停在同一個 tab；URL 沒有指定時，unreadable 或沒有 URL 的 repo 會開在 **Connection**，
+  並在該 tab 上加上提示點，其他 repo 則開在 **General**。tab 採用 WAI-ARIA tabs pattern，可用方向鍵、Home 與 End
+  切換；窄螢幕上 tab 列會自行水平捲動。
 - **Repo setup**（navbar 中的齒輪）顯示該 repo 各狀態的 card 數量、它的 **Source**（URL、預設分支、
   讀取狀態與最近一次的錯誤，以及可新增、替換或移除的 access token）、生效中的規則（唯讀：請在預設分支的
   `.cardout.yaml` 中修改）與 **Refresh rules**；**Export CSV** 依看板順序下載該 repo 的 card；
@@ -76,10 +82,10 @@
   **Install for agents** 可一鍵複製安裝提示與依看板位址產生的 `claude mcp add` 那一行；**Search engines**
   顯示該 repo 的 `seo.visibility`，連到 `robots.txt`、sitemap，公開時還有 `/r/<hash>`，並提供可複製到
   `.cardout.yaml` 的 `seo:` 片段。版本資訊位於帳號選單中。
-- **Name** 位於 **Repo setup** 最前面，不論 repo 的讀取狀態都會顯示，可修改 repo 在看板上的名稱；hash 與 card
+- **Name** 位於 **Repo setup** 的 **General** tab，不論 repo 的讀取狀態都會顯示，可修改 repo 在看板上的名稱；hash 與 card
   key 不變。欄位留空再按 **Save name** 會回到 `owner/repo`；超過 200 個字元的名稱會在欄位旁顯示錯誤且不送出。
   navbar 的 repo 選單、總覽與其他開著的看板會立刻顯示新名稱。`.cardout.yaml` 的 `repo.name` 會在下次讀取時取代它。
-- **Delete repository** 位於 **Repo setup** 最後，不論 repo 的讀取狀態都會顯示（包括 unreadable 的 repo），
+- **Delete repository** 位於 **Repo setup** 的 **Danger zone** tab，不論 repo 的讀取狀態都會顯示（包括 unreadable 的 repo），
   會把 repo 從 CardOut 永久移除：它列出會刪除的內容（card 與其留言和歷程、card 的連結與依賴關係、run 報告、規則與
   儲存的 token），建議先用 **Export CSV** 匯出，並且要完全照樣輸入 repo 名稱後 **Delete repository** 才能按下。
   git 儲存庫本身不受影響。刪除後頁面會回到首頁（repo 多時為總覽，否則為看板），其他開著的看板也會立刻移除該 repo
