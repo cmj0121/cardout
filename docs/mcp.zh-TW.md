@@ -66,9 +66,15 @@ connector，例如 claude.ai 與 Claude 行動 app 的 connector，不支援。
 索引中的 `curl` 指令也會從 `GET /skill/cardout/VERSION`（`text/plain`）把它存成 `SKILL.md` 旁的 `VERSION`，
 因此安裝好的 skill 帶著安裝當時的版本。`skill_version` 工具回傳伺服器的版本。
 
+`skill_install` 工具回傳 `{version, files, command}`：相同的版本、安裝會寫入的所有檔案（`VERSION` 在最後），以及一段
+`sh` 指令；在 skill 目錄執行它（`cd <dir> && <command>`）會逐位元組寫入每個 skill 檔案與 `VERSION`。每個檔案都經由
+quoted heredoc 寫入，內容不會被展開。這段指令不含主機名稱也不含 token，因此以 OAuth 登入、手上沒有 token 的 agent，
+只靠 MCP session 就能更新 skill，不需讀取 `/skill/`。
+
 skill 每次執行開始時，會比對本機的 `VERSION` 與 `skill_version`。兩者不同，或本機沒有 `VERSION`（早於版本檢查的
-舊安裝）時，它會告訴你有新版 skill，並提供安裝索引上的 `curl` 指令供你更新，等你決定更新或繼續；更新後請重新啟動
-Claude Code。相同時不會額外提示。無法檢查時（伺服器連不到，或舊版伺服器沒有 `skill_version`），它只說明無法確認
+舊安裝）時，它會告訴你有新版 skill 與兩個版本，並詢問是否更新。你同意後，它執行一次 `skill_install` 的指令，你只需
+核准一次寫入（若被拒絕，它會顯示那一行指令讓你自己執行）；否則繼續執行。更新後請重新啟動 Claude Code。安裝索引上的
+`curl` 指令同樣可以更新 skill。相同時不會額外提示。無法檢查時（伺服器連不到，或舊版伺服器沒有 `skill_version`），它只說明無法確認
 版本，然後繼續執行。
 
 ## 端點
@@ -138,9 +144,10 @@ Claude Code。相同時不會額外提示。無法檢查時（伺服器連不到
 
 ### Skill
 
-| 工具            | 誰能呼叫 | 作用                                                         |
-| --------------- | -------- | ------------------------------------------------------------ |
-| `skill_version` | 任何人   | 回傳 `{version}`，即此伺服器在 `/skill/` 提供的 skill 版本。 |
+| 工具            | 誰能呼叫 | 作用                                                            |
+| --------------- | -------- | --------------------------------------------------------------- |
+| `skill_version` | 任何人   | 回傳 `{version}`，即此伺服器在 `/skill/` 提供的 skill 版本。    |
+| `skill_install` | 任何人   | 回傳 `{version, files, command}`：寫入 skill 的指令，免 token。 |
 
 請見 [Skill 版本](#skill-版本)。
 
@@ -320,6 +327,7 @@ bug、不是 `closed`，而且不能形成環：不合格的 base 會回傳 `inv
 | `repo_sync`      | `agent`, `repo`, `rules_yaml?`                                                 |
 | `repo_rules`     | `repo`                                                                         |
 | `skill_version`  | 無                                                                             |
+| `skill_install`  | 無                                                                             |
 | `run_report`     | `agent`, `repo`, `run?`, `reason`, `text?`, `cards?[]`                         |
 | `card_list`      | `repo`, `status?[]`, `type?[]`, `parent?`, `q?`                                |
 | `card_get`       | `key`                                                                          |
