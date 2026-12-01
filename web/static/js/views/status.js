@@ -11,6 +11,7 @@ import {
   parseBoardQuery,
   sideCounts,
   sideLinks,
+  stageName,
   subbar,
   typeMark,
 } from "./board.js";
@@ -225,7 +226,11 @@ export function render(root, { api, route, go, toast }) {
       h(
         "main",
         { class: `page status-page status-page-${status}` },
-        h("h1", { class: "page-title" }, LABELS[status]),
+        h(
+          "h1",
+          { class: "page-title" },
+          stageName(status, { tipId: `stage-tip-page-${status}` }),
+        ),
         cards.length > 0
           ? h("ol", { class: "stack status-list" }, cards.map(row))
           : h("p", { class: "empty" }, t(`status.empty.${status}`)),

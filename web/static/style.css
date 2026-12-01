@@ -815,6 +815,25 @@ body:has(.load-error) {
     visibility 0s linear 120ms;
 }
 
+/* A status's name hosts the tip saying what the status means. */
+.stage,
+.pile-toggle {
+  position: relative;
+}
+
+.stage {
+  cursor: help;
+}
+
+/* Opens from the name's start, so a dialog's edge never clips it, and keeps
+   the tip's own face under a serif title. */
+.stage > .tip {
+  right: auto;
+  left: 0;
+  font-family: var(--sans);
+  letter-spacing: normal;
+}
+
 .check-line {
   display: block;
 }
