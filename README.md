@@ -29,8 +29,11 @@ the author dreams of and needs, nothing more: DDD, Dream-Driven Development.
 - **Rules live with the code** in `.cardout.yaml`, read from the default branch.
 - **English and 繁體中文**: the board follows the browser's language, and a switch in the account menu or Repo
   setup changes it at once ([adding a language](docs/board.md#adding-a-language)).
+- **Teams share one server**: [team service mode](docs/modes.md#team-service-mode) gives each team a workspace with
+  members in roles, grants on single repositories, its own agent tokens and a plan; one agent run can work cards of
+  several of its repositories.
 - **One Go binary**, SQLite by default or PostgreSQL, local by default or [service mode](docs/modes.md#service-mode)
-  for its owner from anywhere.
+  for its owner, or for teams, from anywhere.
 
 ## Quick start
 
@@ -72,6 +75,10 @@ the `.env` below puts it in service mode.
    `CARDOUT_TOKEN=$(openssl rand -hex 32)` to `.env` and send `Authorization: Bearer $CARDOUT_TOKEN`
    (see [Service mode](docs/modes.md#clients-with-the-bearer-token)).
 
+5. To share the board, add members to the `default` workspace in **Repo setup → Members** and grant them
+   repositories in **Repo setup → Access**. Separate workspaces for several teams need PostgreSQL (the `pg` profile);
+   see [Team service mode](docs/modes.md#team-service-mode), which also covers upgrading a single-owner server.
+
 Host port 8080 must be free. `make down` stops and removes the containers and keeps the `cardout-data` volume, so a
 later `make up` still has the cards. `make export FILE=board.json` writes the board to one JSON file, with no tokens
 or secrets, and `make import FILE=board.json` loads that file. Import refuses when a repository is already there;
@@ -82,18 +89,18 @@ and releases.
 
 ## Documentation
 
-| Document                               | What it covers                                                              |
-| -------------------------------------- | --------------------------------------------------------------------------- |
-| [Architecture](docs/architecture.md)   | How it works: the board, the agents, the server and git.                    |
-| [Cards](docs/cards.md)                 | Card keys, types, fields and ordering.                                      |
-| [Lifecycle](docs/lifecycle.md)         | Statuses, transitions, queueing, picking, handle time and merging.          |
-| [Web board](docs/board.md)             | Working cards in the browser.                                               |
-| [Agents](docs/agents.md)               | How an agent files, picks and works cards.                                  |
-| [Repository rules](docs/repo-rules.md) | The per-repository rules and how they come into force.                      |
-| [MCP](docs/mcp.md)                     | The `/mcp` endpoint, installing for agents, and every tool.                 |
-| [Card API](docs/api.md)                | The JSON API under `/api/v1` and its live events.                           |
-| [Modes](docs/modes.md)                 | Standalone, public and service mode, credentials, sign-in, storage, Docker. |
-| [Build from source](docs/build.md)     | Building and running the binary, and the make targets.                      |
+| Document                               | What it covers                                                           |
+| -------------------------------------- | ------------------------------------------------------------------------ |
+| [Architecture](docs/architecture.md)   | How it works: the board, the agents, the server and git.                 |
+| [Cards](docs/cards.md)                 | Card keys, types, fields and ordering.                                   |
+| [Lifecycle](docs/lifecycle.md)         | Statuses, transitions, queueing, picking, handle time and merging.       |
+| [Web board](docs/board.md)             | Working cards in the browser.                                            |
+| [Agents](docs/agents.md)               | How an agent files, picks and works cards.                               |
+| [Repository rules](docs/repo-rules.md) | The per-repository rules and how they come into force.                   |
+| [MCP](docs/mcp.md)                     | The `/mcp` endpoint, installing for agents, and every tool.              |
+| [Card API](docs/api.md)                | The JSON API under `/api/v1` and its live events.                        |
+| [Modes](docs/modes.md)                 | Standalone, public, service and team mode, credentials, storage, Docker. |
+| [Build from source](docs/build.md)     | Building and running the binary, and the make targets.                   |
 
 ## License
 

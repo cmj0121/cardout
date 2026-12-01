@@ -31,8 +31,10 @@ CardOut 中的每一項工作都是一張 **card**：一個被追蹤的項目（
 - **規則與程式碼放在一起**，寫在 `.cardout.yaml`，從預設分支讀取。
 - **English 與繁體中文**：看板依瀏覽器語言顯示，在帳號選單或儲存庫設定切換後立即生效
   （[新增語系](docs/board.zh-TW.md#新增語系)）。
+- **團隊共用一台伺服器**：[團隊 service 模式](docs/modes.zh-TW.md#團隊-service-模式)讓每個團隊有自己的
+  workspace，成員各有角色、可只授權單一儲存庫，並有自己的 agent token 與方案；一次 agent 執行可處理其中多個儲存庫的 card。
 - **單一 Go 執行檔**，預設使用 SQLite，也可用 PostgreSQL；預設只在本機，也可用
-  [service 模式](docs/modes.zh-TW.md#service-模式)讓擁有者從任何地方使用。
+  [service 模式](docs/modes.zh-TW.md#service-模式)讓擁有者或團隊從任何地方使用。
 
 ## 快速開始
 
@@ -74,6 +76,10 @@ CardOut 中的每一項工作都是一張 **card**：一個被追蹤的項目（
    `CARDOUT_TOKEN=$(openssl rand -hex 32)`，並送出 `Authorization: Bearer $CARDOUT_TOKEN`
    （見 [Service 模式](docs/modes.zh-TW.md#使用-bearer-token-的用戶端)）。
 
+5. 要共用看板，請在 **Repo setup → Members** 把成員加入 `default` workspace，並在 **Repo setup → Access** 授權儲存庫給他們。
+   為多個團隊分開 workspace 需要 PostgreSQL（`pg` profile）；見[團隊 service 模式](docs/modes.zh-TW.md#團隊-service-模式)，
+   其中也說明如何升級單一擁有者的伺服器。
+
 Host 的 8080 port 必須未被占用。`make down` 會停止並移除容器，並保留 `cardout-data` volume，因此之後再執行
 `make up` 時 card 仍在。`make export FILE=board.json` 把整面 board 寫成一個 JSON 檔，不含 token 或 secret；
 `make import FILE=board.json` 讀回該檔。若 server 上已有相同的 repository，匯入會拒絕；
@@ -84,18 +90,18 @@ Host 的 8080 port 必須未被占用。`make down` 會停止並移除容器，�
 
 ## 文件
 
-| 文件                                   | 內容                                                                |
-| -------------------------------------- | ------------------------------------------------------------------- |
-| [架構](docs/architecture.zh-TW.md)     | 運作方式：看板、agent、伺服器與 git。                               |
-| [Card](docs/cards.zh-TW.md)            | Card 的鍵值、類型、欄位與排序。                                     |
-| [生命週期](docs/lifecycle.zh-TW.md)    | 狀態、轉換、排入佇列、認領、處理期限與 merge。                      |
-| [網頁看板](docs/board.zh-TW.md)        | 在瀏覽器中處理 card。                                               |
-| [Agent](docs/agents.zh-TW.md)          | Agent 如何建立、認領並處理 card。                                   |
-| [儲存庫規則](docs/repo-rules.zh-TW.md) | 各儲存庫的規則，以及它們如何生效。                                  |
-| [MCP](docs/mcp.zh-TW.md)               | `/mcp` 端點、為 agent 安裝，以及每個工具。                          |
-| [Card API](docs/api.zh-TW.md)          | `/api/v1` 底下的 JSON API 與它的即時事件。                          |
-| [模式](docs/modes.zh-TW.md)            | Standalone、公開與 service 模式、憑證、GitHub 登入、儲存與 Docker。 |
-| [從原始碼建置](docs/build.zh-TW.md)    | 建置與執行執行檔，以及 make 目標。                                  |
+| 文件                                   | 內容                                                        |
+| -------------------------------------- | ----------------------------------------------------------- |
+| [架構](docs/architecture.zh-TW.md)     | 運作方式：看板、agent、伺服器與 git。                       |
+| [Card](docs/cards.zh-TW.md)            | Card 的鍵值、類型、欄位與排序。                             |
+| [生命週期](docs/lifecycle.zh-TW.md)    | 狀態、轉換、排入佇列、認領、處理期限與 merge。              |
+| [網頁看板](docs/board.zh-TW.md)        | 在瀏覽器中處理 card。                                       |
+| [Agent](docs/agents.zh-TW.md)          | Agent 如何建立、認領並處理 card。                           |
+| [儲存庫規則](docs/repo-rules.zh-TW.md) | 各儲存庫的規則，以及它們如何生效。                          |
+| [MCP](docs/mcp.zh-TW.md)               | `/mcp` 端點、為 agent 安裝，以及每個工具。                  |
+| [Card API](docs/api.zh-TW.md)          | `/api/v1` 底下的 JSON API 與它的即時事件。                  |
+| [模式](docs/modes.zh-TW.md)            | Standalone、公開、service 與團隊模式、憑證、儲存與 Docker。 |
+| [從原始碼建置](docs/build.zh-TW.md)    | 建置與執行執行檔，以及 make 目標。                          |
 
 ## 授權
 

@@ -94,6 +94,11 @@ A different `origin`, none, or one with credentials in it is refused with the re
 token cannot see or a refused token fails with an error too; none of these writes the map. Only that hash's entry
 changes: every other entry is kept, and a map that does not parse is left as it is. The map is written mode `0600`.
 
+`cardout clone` looks the hash up in `GET /api/v1/repos`, the `default` workspace's list (see
+[API](api.md#workspaces)). In service mode set `CARDOUT_TOKEN` to the server's token or to an agent token of
+`default`. An agent token of another workspace answers `not_found` there, so for that workspace's repositories clone
+them yourself and add their entries to the map by hand, in the format above.
+
 ## What an agent can do
 
 | Action                  | What happens                                                                            |
@@ -253,7 +258,9 @@ epic. A skill installed before goal verification never asks for `goals`, so it k
 
 One run can work cards of several repositories. It takes the repositories you name; for `auto`, a type, a topic or
 the backlog with none named, every repository the token can access. A single card, a story or an epic stays in its
-own repository. With one repository the run works exactly as before.
+own repository. With one repository the run works exactly as before. On a server shared by teams, "every repository"
+is every one of the token's workspace that the token and its member reach (see
+[Team service mode](modes.md#team-service-mode)); a run never crosses workspaces.
 
 | What         | With several repositories                                                                      |
 | ------------ | ---------------------------------------------------------------------------------------------- |
