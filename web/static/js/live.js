@@ -1,9 +1,9 @@
-import { labelTable } from "./i18n.js";
 // Live updates: one EventSource on a repo's /events stream, or with a null
 // repo on the every-repo /events stream (docs/api.md).
 // The server sends `ready` on connect and `change` after each write, from the
 // web or MCP alike; both mean "refetch", so onChange gets a burst at once, at
 // most once per debounce window: { kinds, changes: [{ kind, keys }] }.
+import { labelTable } from "./i18n.js";
 
 const FIRST_RETRY_MS = 1000;
 const MAX_RETRY_MS = 30000;

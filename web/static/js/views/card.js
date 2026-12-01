@@ -842,7 +842,7 @@ const EDIT_FIELDS = [
 
 // The card's own fields as a form over the detail; Save sends only what changed.
 function editForm(card, cards, ctx, m) {
-  const { api, toast, actor } = ctx;
+  const { api, toast } = ctx;
   const start = editValues(card);
   const errors = {};
   const controls = {};
@@ -941,7 +941,7 @@ function editForm(card, cards, ctx, m) {
     setBusy(submit, true);
     dirty.clear();
     try {
-      await api.updateCard(card.key, patch, actor);
+      await api.updateCard(card.key, patch);
     } catch (err) {
       dirty.check();
       setBusy(submit, false);
@@ -1061,7 +1061,7 @@ function content(card, ancestors, tree, base, deps, m) {
 // own button, so the redraw it causes focuses the title instead.
 function act(m, name) {
   const { card } = m.shown;
-  const { api, toast, actor } = m.ctx;
+  const { api, toast } = m.ctx;
   const button = m.foot.querySelector(`[data-action="${name}"]`);
   button?.closest("details")?.removeAttribute("open");
   const title = () => m.dialog.querySelector(".card-title");
@@ -1086,7 +1086,7 @@ function act(m, name) {
       primary: true,
       opener: m.comment,
       run: async (text) => {
-        await api.comment(card.key, text, actor);
+        await api.comment(card.key, text);
         toast(t("card.commentAdded"));
       },
     });
@@ -1096,7 +1096,7 @@ function act(m, name) {
       label: t("card.reason"),
       button: t("card.close"),
       run: async (text) => {
-        await api.close(card.key, text, actor);
+        await api.close(card.key, text);
         m.want = ".card-title";
         toast(t("card.closed"));
       },
@@ -1118,7 +1118,7 @@ function act(m, name) {
       controls: field(t("card.moveToField"), select),
       run: async (text) => {
         const to = select.value;
-        await api.unblock(card.key, to, text, actor);
+        await api.unblock(card.key, to, text);
         m.want = ".card-title";
         toast(t("card.moved", { status: lower(LABELS[to]) }));
       },
@@ -1136,12 +1136,12 @@ function act(m, name) {
 // other queue action, the control left after the move.
 async function queueRun(m, name, button) {
   const { card } = m.shown;
-  const { api, toast, actor } = m.ctx;
+  const { api, toast } = m.ctx;
   setBusy(button, true);
   m.refocus = name === "queue" ? "unqueue" : "queue";
   try {
     const call = name === "queue" ? api.queueCard : api.unqueueCard;
-    const moved = await call(card.key, actor);
+    const moved = await call(card.key);
     toast(queuedText(name, moved.length));
   } catch (err) {
     m.refocus = null;
@@ -1366,8 +1366,7 @@ function placeBar(m, bar) {
 // or swaps the open modal to that card.
 export function show(ctx, { base }) {
   const { route, session } = ctx;
-  const actor = { kind: "human", name: session.user.login };
-  const m = modal ?? (modal = createModal({ ...ctx, actor }));
+  const m = modal ?? (modal = createModal(ctx));
   if (m.key !== route.params.key) {
     m.edit = null;
     clear(m.foot);

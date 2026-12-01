@@ -136,8 +136,7 @@ export function field(label, control, hint) {
 }
 
 // ctx.preset = { repo, parent }; ctx.onCreated(card) runs after the toast.
-export function render(root, { api, session, toast, preset = {}, onCreated }) {
-  const actor = { kind: "human", name: session.user.login };
+export function render(root, { api, toast, preset = {}, onCreated }) {
   let turn = 0;
 
   const error = h("p", { class: "form-error", role: "alert" });
@@ -204,20 +203,17 @@ export function render(root, { api, session, toast, preset = {}, onCreated }) {
     if (button) setBusy(button, true);
     dirty.clear();
     try {
-      const card = await api.createCard(
-        {
-          repo: data.get("repo"),
-          type: data.get("type"),
-          subject: data.get("subject"),
-          summary: data.get("summary").trim(),
-          ac: parseAC(data.get("ac")),
-          parent: data.get("parent") || null,
-          agent: values.agent.trim() || null,
-          model: values.model.trim() || null,
-          place: data.get("place"),
-        },
-        actor,
-      );
+      const card = await api.createCard({
+        repo: data.get("repo"),
+        type: data.get("type"),
+        subject: data.get("subject"),
+        summary: data.get("summary").trim(),
+        ac: parseAC(data.get("ac")),
+        parent: data.get("parent") || null,
+        agent: values.agent.trim() || null,
+        model: values.model.trim() || null,
+        place: data.get("place"),
+      });
       root.close?.();
       toast(t("create.created"));
       onCreated?.(card);

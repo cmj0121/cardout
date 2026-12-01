@@ -1,5 +1,7 @@
 // Client for the server's card API (docs/api.md). Every method returns a
 // Promise; failures reject with an ApiError carrying the server's error code.
+import { t } from "./i18n.js";
+import { connect } from "./live.js";
 
 export class ApiError extends Error {
   constructor(code, message, status) {
@@ -9,9 +11,6 @@ export class ApiError extends Error {
     this.status = status;
   }
 }
-
-import { t } from "./i18n.js";
-import { connect } from "./live.js";
 
 // How often a live change held back by busy() checks again.
 const HOLD_MS = 500;
@@ -41,7 +40,7 @@ export function createApi({
 
   const request = (method, path, body) => send(method, base + path, body);
 
-  // A 401 means sign-in is on and the session is gone (PLAN D3).
+  // A 401 means sign-in is on and the session is gone.
   async function send(method, url, body) {
     let res;
     try {
