@@ -575,7 +575,16 @@ workspace 的成員讓伺服器連到內部位址。只有 `default` 的伺服�
 建立第二個 workspace 之前，請先把它的 host 加入 `CARDOUT_GIT_HOSTS`。翻閱 GitHub API 的分頁時，只會跟隨 API
 本身 host 上的連結。
 
-版本 16 加入 workspace 的成員；`down-to 15` 會刪除它們，請只在建立 workspace 之前這麼做。
+每個請求只在一個 workspace 中運作：看板的請求由網址（`/api/v1/w/<slug>/...`）決定，所有 agent 的請求都在
+`default`。在 PostgreSQL 上，版本 17 為儲存庫、card、活動紀錄、規則、規則紀錄與執行報告加上 row-level security：
+每個請求的交易都會設定 `app.workspace_id`，PostgreSQL 便會隱藏其他 workspace 的資料列，即使查詢忘了過濾也一樣。
+merge check 與 issue sync 會列出所有 workspace 的儲存庫，再在各自的 workspace 中處理每一個。superuser 或具
+`BYPASSRLS` 的 role 會略過這些 policy，伺服器以這種 role 連線時會在啟動時記錄警告：請給 CardOut 一個擁有自身資料表
+的專用 role；`pg` profile 的 `POSTGRES_USER` 是 superuser，並不符合。SQLite 沒有 row-level security，也只有
+`default`。
+
+版本 16 加入 workspace 的成員；`down-to 15` 會刪除它們，請只在建立 workspace 之前這麼做。`down-to 16` 會移除
+row-level security。
 
 ## Probe
 

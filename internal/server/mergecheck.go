@@ -134,7 +134,15 @@ func (m *MergeChecker) checkAll(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		due, err := m.due(ctx, repo)
+		// listed across workspaces, each repo is then checked within its own
+		wctx, err := m.inRepoWorkspace(ctx, repo)
+		if err != nil {
+			if !m.deleted(ctx, repo.Hash) {
+				m.logger.Error().Err(err).Str("repo", repo.Hash).Msg("merge check: workspace")
+			}
+			continue
+		}
+		due, err := m.due(wctx, repo)
 		if err != nil {
 			if !m.deleted(ctx, repo.Hash) {
 				m.logger.Error().Err(err).Str("repo", repo.Hash).Msg("merge check: schedule")
@@ -144,13 +152,22 @@ func (m *MergeChecker) checkAll(ctx context.Context) {
 		if !due {
 			continue
 		}
-		cctx, cancel := context.WithTimeout(ctx, checkTimeout)
+		cctx, cancel := context.WithTimeout(wctx, checkTimeout)
 		err = m.CheckRepo(cctx, repo.Hash)
 		cancel()
 		if err != nil && !m.deleted(ctx, repo.Hash) {
 			m.logger.Error().Err(err).Str("repo", repo.Hash).Msg("merge check failed")
 		}
 	}
+}
+
+// inRepoWorkspace scopes ctx to the workspace owning repo.
+func (m *MergeChecker) inRepoWorkspace(ctx context.Context, repo store.Repo) (context.Context, error) {
+	id, err := m.st.WorkspaceID(ctx, repo.Workspace)
+	if err != nil {
+		return nil, err
+	}
+	return store.InWorkspace(ctx, id), nil
 }
 
 // deleted reports whether repository hash no longer exists, as when it is deleted while it is

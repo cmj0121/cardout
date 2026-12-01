@@ -159,14 +159,21 @@ func TestWorkspaceDelete(t *testing.T) {
 			t.Fatalf("create in %q: %d %s", ws, rec.Code, rec.Body)
 		}
 	}
+	// each workspace lists its own repos; a deleted one is not found
 	repos := func() []string {
-		var list []store.Repo
-		if err := json.Unmarshal(e.as(t, nil, "GET", "/api/v1/repos", "").Body.Bytes(), &list); err != nil {
-			t.Fatal(err)
-		}
 		var out []string
-		for _, r := range list {
-			out = append(out, r.Workspace)
+		for _, base := range []string{"/api/v1/w/acme", "/api/v1/w/beta", "/api/v1"} {
+			rec := e.as(t, e.owner, "GET", base+"/repos", "")
+			if rec.Code == http.StatusNotFound {
+				continue
+			}
+			var list []store.Repo
+			if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range list {
+				out = append(out, r.Workspace)
+			}
 		}
 		return out
 	}
@@ -223,8 +230,9 @@ func TestRepoInWorkspace(t *testing.T) {
 	}
 
 	e.exec(t, "INSERT INTO repos (hash, workspace_id, name) SELECT '0000000E', id, 'legacy' FROM workspaces WHERE slug = 'acme'")
-	wantError(t, e.as(t, e.owner, "PATCH", "/api/v1/repos/0000000E", `{"url":"https://169.254.169.254/o/r"}`), http.StatusBadRequest, "invalid")
-	if rec := e.as(t, e.owner, "PATCH", "/api/v1/repos/0000000E", `{"url":"https://github.com/o/legacy"}`); rec.Code != http.StatusOK {
+	wantError(t, e.as(t, e.owner, "PATCH", "/api/v1/repos/0000000E", `{"url":"https://github.com/o/legacy"}`), http.StatusNotFound, "not_found")
+	wantError(t, e.as(t, e.owner, "PATCH", "/api/v1/w/acme/repos/0000000E", `{"url":"https://169.254.169.254/o/r"}`), http.StatusBadRequest, "invalid")
+	if rec := e.as(t, e.owner, "PATCH", "/api/v1/w/acme/repos/0000000E", `{"url":"https://github.com/o/legacy"}`); rec.Code != http.StatusOK {
 		t.Fatalf("patch: %d %s", rec.Code, rec.Body)
 	}
 }

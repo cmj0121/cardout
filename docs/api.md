@@ -206,8 +206,19 @@ equal to the slug, in the body (`{"confirm": "acme"}`) or the query (`?confirm=a
 repositories with their cards, activity, rules and run reports in one transaction, and leaves every other
 workspace as it was. It answers `not_found` for a workspace the caller is not in, `forbidden` to anyone but its
 owners and to anything but a person on the board, `invalid` when `confirm` differs, and `conflict` for `default`.
-`POST /repos` takes `workspace`, a slug, to register the repository there; the caller must own or administer it.
 A repository outside `default` carries `workspace`, its slug; one in `default` has none.
+
+Every repository, card, overview, event and GitHub picker route above is the `default` workspace's; the same route
+under `/api/v1/w/:slug/...` (for example `GET /api/v1/w/acme/repos` or `GET /api/v1/w/acme/cards/:key`) is workspace
+`:slug`'s, and `/api/v1/w/default/...` is `default`'s again. A request sees only its workspace: another workspace's
+repository hash, card key, activity and events answer `not_found` (never `forbidden`), as does a workspace that does
+not exist or that the caller is not in. A short key `CO-<ID>` resolves within the workspace, and `GET /events` sends
+only its repositories' changes. Agents (MCP, `CARDOUT_TOKEN` and OAuth tokens alike) work in `default`. `POST /repos`
+registers the repository in the route's workspace, or, on `/api/v1/repos` only, in `workspace`, a slug, kept from
+before these routes; the caller must own or administer that workspace, and a `workspace` other than the route's
+answers `invalid`. `POST /github/import` imports into the route's workspace on the same terms. On PostgreSQL,
+row-level security keeps each request's queries inside its workspace as well (see
+[Workspaces](modes.md#workspaces)).
 
 ## Identity and errors
 

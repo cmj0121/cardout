@@ -36,17 +36,20 @@ export function createApi({
   };
   let stopWatch = null;
   // The workspace slug the board shows, set only while the caller has more than one;
-  // null shows every repo, as before workspaces.
+  // null is the default workspace, as before workspaces.
   let workspace = null;
-  const inWorkspace = (r) => (r.workspace || "default") === workspace;
-  const scope = (repos) =>
-    workspace == null || !Array.isArray(repos)
-      ? repos
-      : repos.filter(inWorkspace);
+  // The server serves the default workspace under base and any other under base/w/<slug>.
+  const scope = () =>
+    workspace == null || workspace === "default"
+      ? base
+      : `${base}/w/${encodeURIComponent(workspace)}`;
   // Echoes still expected: card key (or REPOS) → one expiry time per own write.
   const expected = new Map();
 
-  const request = (method, path, body) => send(method, base + path, body);
+  // scoped: the path is the shown workspace's; else it is the server's own (session,
+  // workspaces).
+  const request = (method, path, body, scoped = true) =>
+    send(method, (scoped ? scope() : base) + path, body);
 
   // A 401 means sign-in is on and the session is gone.
   async function send(method, url, body) {
@@ -76,11 +79,11 @@ export function createApi({
     return data;
   }
 
-  const read = (path) => request("GET", path);
+  const read = (path, scoped = true) => request("GET", path, undefined, scoped);
 
   // touched(out) → the card keys the write changed, or one REPOS per repos change.
-  async function write(method, path, body, touched) {
-    const out = await request(method, path, body);
+  async function write(method, path, body, touched, scoped = true) {
+    const out = await request(method, path, body, scoped);
     const until = Date.now() + ECHO_MS;
     for (const k of touched(out)) expected.set(k, [...pending(k), until]);
     notify();
@@ -121,7 +124,7 @@ export function createApi({
   };
 
   return {
-    session: () => read("/session"),
+    session: () => read("/session", false),
 
     // → 204; forgetToken also unlinks the GitHub token from picker imports.
     logout: ({ forgetToken = false } = {}) =>
@@ -141,9 +144,10 @@ export function createApi({
 
     // → [{ slug, name, role, createdAt }]: the default workspace first, then
     // the caller's.
-    listWorkspaces: () => read("/workspaces"),
+    listWorkspaces: () => read("/workspaces", false),
 
-    // The board shows workspace `slug`'s repos only; null shows all of them.
+    // The board shows workspace `slug`: every later call goes to its routes; null is
+    // the default workspace.
     setWorkspace(slug) {
       workspace = slug ?? null;
     },
@@ -151,20 +155,28 @@ export function createApi({
     workspace: () => workspace,
 
     createWorkspace: ({ slug, name } = {}) =>
-      write("POST", "/workspaces", { slug, ...(name ? { name } : {}) }, () => [
-        REPOS,
-      ]),
+      write(
+        "POST",
+        "/workspaces",
+        { slug, ...(name ? { name } : {}) },
+        () => [REPOS],
+        false,
+      ),
 
     // Deletes the workspace with every repo and card in it; → null (204).
     deleteWorkspace: (slug, confirm) =>
-      write("DELETE", `/w/${encodeURIComponent(slug)}`, { confirm }, () => [
-        REPOS,
-      ]),
+      write(
+        "DELETE",
+        `/w/${encodeURIComponent(slug)}`,
+        { confirm },
+        () => [REPOS],
+        false,
+      ),
 
-    listRepos: () => read("/repos").then(scope),
+    listRepos: () => read("/repos"),
 
     // The token goes out once and never comes back: a repo carries only hasToken.
-    // A repo added while a workspace other than the default one shows goes there.
+    // A repo added goes to the workspace shown.
     createRepo: ({ url, name, token } = {}) =>
       write(
         "POST",
@@ -173,7 +185,6 @@ export function createApi({
           url,
           ...(name ? { name } : {}),
           ...(token ? { token } : {}),
-          ...(workspace && workspace !== "default" ? { workspace } : {}),
         },
         () => [REPOS],
       ),
@@ -214,15 +225,7 @@ export function createApi({
     counts: ({ repo } = {}) => read(`${repoPath(repo)}/counts`),
 
     // → every repo in listRepos order with its task and bug counts and blocked ones.
-    // A workspace shown keeps the rows of its own repos.
-    async overview() {
-      const rows = (await read("/overview"))?.repos ?? [];
-      if (workspace == null) return rows;
-      const mine = new Set(
-        (await read("/repos")).filter(inWorkspace).map((r) => r.hash),
-      );
-      return rows.filter((r) => mine.has(r.hash));
-    },
+    overview: () => read("/overview").then((out) => out?.repos ?? []),
 
     rules: ({ repo } = {}) =>
       read(`${repoPath(repo)}/rules`).catch(orNull((e) => e.status === 404)),
@@ -311,6 +314,7 @@ export function createApi({
           (err) => err.status !== 401,
         );
       const close = connectFn({
+        base: scope(),
         repo,
         onChange,
         onStatus,

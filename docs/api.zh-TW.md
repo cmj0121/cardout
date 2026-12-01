@@ -197,8 +197,18 @@ GitHub 登入（沒有時回 `forbidden`）；slug 不合法回 `invalid`、已�
 需要 PostgreSQL（見 [Workspace](modes.zh-TW.md#workspace)）。`DELETE /w/:slug` 需要等於 slug 的 `confirm`，放在 body
 （`{"confirm": "acme"}`）或 query（`?confirm=acme`）；它在同一個交易中移除該 workspace 的儲存庫及其 card、活動紀錄、
 規則與執行報告，其他 workspace 不受影響。呼叫者不屬於該 workspace 時回 `not_found`，非 owner 或不是看板上的人回
-`forbidden`，`confirm` 不符回 `invalid`，`default` 回 `conflict`。`POST /repos` 接受 `workspace`（slug），把儲存庫註冊到
-該 workspace；呼叫者必須是它的 owner 或 admin。`default` 以外的儲存庫帶有 `workspace`（其 slug），`default` 的沒有。
+`forbidden`，`confirm` 不符回 `invalid`，`default` 回 `conflict`。`default` 以外的儲存庫帶有 `workspace`（其 slug），
+`default` 的沒有。
+
+上面所有儲存庫、card、總覽、事件與 GitHub 選取器的路由都屬於 `default` workspace；同一路由放在 `/api/v1/w/:slug/...`
+之下（例如 `GET /api/v1/w/acme/repos` 或 `GET /api/v1/w/acme/cards/:key`）則屬於 workspace `:slug`，而
+`/api/v1/w/default/...` 又是 `default`。請求只看得到自己的 workspace：其他 workspace 的儲存庫 hash、card key、活動
+紀錄與事件一律回 `not_found`（不回 `forbidden`），不存在或呼叫者不屬於的 workspace 也是。短 key `CO-<ID>` 在該
+workspace 內解析，`GET /events` 只送它的儲存庫的變更。Agent（MCP、`CARDOUT_TOKEN` 與 OAuth token 皆同）在 `default`
+中工作。`POST /repos` 把儲存庫註冊到路由的 workspace；只有 `/api/v1/repos` 仍接受先前的 `workspace`（slug）。呼叫者
+必須是該 workspace 的 owner 或 admin，`workspace` 與路由不同時回 `invalid`。`POST /github/import` 依同樣規則匯入到
+路由的 workspace。在 PostgreSQL 上，row-level security 也讓每個請求的查詢只留在它的 workspace 內（見
+[Workspace](modes.zh-TW.md#workspace)）。
 
 ## 身分與錯誤
 

@@ -917,55 +917,56 @@ test("workspaces are listed, created and deleted under /api/v1", async () => {
   );
 });
 
-test("a workspace shown scopes repos, the overview and new repos to it", async () => {
-  const repos = [
-    { hash: "AAAAAAAA" },
-    { hash: "BBBBBBBB", workspace: "acme" },
-    { hash: "CCCCCCCC", workspace: "beta" },
-  ];
-  const rows = repos.map((r) => ({ hash: r.hash, counts: {}, blocked: [] }));
-  const { fn, calls } = fakeFetch((url) =>
+test("a workspace shown sends every repo and card call to its routes", async () => {
+  const { fn, calls } = fakeFetch((url, init) =>
     url.endsWith("/overview")
-      ? [200, { repos: rows }]
-      : [200, url.endsWith("/repos") ? repos : {}],
+      ? [200, { repos: [] }]
+      : [init.method === "POST" ? 201 : 200, []],
   );
-  const api = createApi({ fetchFn: fn });
-  const hashes = (list) => list.map((r) => r.hash);
+  const streams = [];
+  const api = createApi({
+    fetchFn: fn,
+    connectFn: (opts) => {
+      streams.push(opts);
+      return () => {};
+    },
+  });
+  const urls = () => calls.splice(0).map((c) => `${c.method} ${c.url}`);
 
   assert.equal(api.workspace(), null);
-  assert.deepEqual(hashes(await api.listRepos()), [
-    "AAAAAAAA",
-    "BBBBBBBB",
-    "CCCCCCCC",
-  ]);
-  assert.deepEqual(hashes(await api.overview()), [
-    "AAAAAAAA",
-    "BBBBBBBB",
-    "CCCCCCCC",
-  ]);
+  await api.listRepos();
+  await api.overview();
+  api.watch(null);
+  assert.deepEqual(urls(), ["GET /api/v1/repos", "GET /api/v1/overview"]);
+  assert.equal(streams.at(-1).base, "/api/v1");
 
   api.setWorkspace("acme");
   assert.equal(api.workspace(), "acme");
-  assert.deepEqual(hashes(await api.listRepos()), ["BBBBBBBB"]);
-  assert.deepEqual(hashes(await api.overview()), ["BBBBBBBB"]);
+  await api.listRepos();
+  await api.overview();
+  await api.getCard("CO-1", { repo: "BBBBBBBB" });
   await api.createRepo({ url: "https://github.com/o/r" });
-  assert.deepEqual(calls.at(-1).body, {
-    url: "https://github.com/o/r",
-    workspace: "acme",
-  });
+  await api.githubRepos();
+  await api.listWorkspaces();
+  await api.session();
+  api.watch("BBBBBBBB");
+  assert.deepEqual(urls(), [
+    "GET /api/v1/w/acme/repos",
+    "GET /api/v1/w/acme/overview",
+    "GET /api/v1/w/acme/cards/CO-1?repo=BBBBBBBB",
+    "POST /api/v1/w/acme/repos",
+    "GET /api/v1/w/acme/github/repos?page=1",
+    "GET /api/v1/workspaces",
+    "GET /api/v1/session",
+  ]);
+  assert.deepEqual(calls.length, 0);
+  assert.equal(streams.at(-1).base, "/api/v1/w/acme");
 
   api.setWorkspace("default");
-  assert.deepEqual(hashes(await api.listRepos()), ["AAAAAAAA"]);
-  assert.deepEqual(hashes(await api.overview()), ["AAAAAAAA"]);
-  await api.createRepo({ url: "https://github.com/o/r" });
-  assert.deepEqual(calls.at(-1).body, { url: "https://github.com/o/r" });
-
+  await api.listRepos();
   api.setWorkspace(null);
-  assert.deepEqual(hashes(await api.listRepos()), [
-    "AAAAAAAA",
-    "BBBBBBBB",
-    "CCCCCCCC",
-  ]);
+  await api.listRepos();
+  assert.deepEqual(urls(), ["GET /api/v1/repos", "GET /api/v1/repos"]);
 });
 
 test("the shared fake scopes and manages workspaces as the server does", async () => {

@@ -1,5 +1,6 @@
 // Live updates: one EventSource on a repo's /events stream, or with a null
-// repo on the every-repo /events stream (docs/api.md).
+// repo on the every-repo /events stream (docs/api.md), under base: /api/v1 for
+// the default workspace, /api/v1/w/<slug> for another.
 // The server sends `ready` on connect and `change` after each write, from the
 // web or MCP alike; both mean "refetch", so onChange gets a burst at once, at
 // most once per debounce window: { kinds, changes: [{ kind, keys }] }.
@@ -15,6 +16,7 @@ const CLOSED = 2; // EventSource.CLOSED
 // keepHidden() true when the tab hides keeps the stream open (the user opted
 // in to background notifications).
 export function connect({
+  base = "/api/v1",
   repo,
   onChange,
   onStatus = () => {},
@@ -26,8 +28,8 @@ export function connect({
 }) {
   const url =
     repo == null
-      ? "/api/v1/events"
-      : `/api/v1/repos/${encodeURIComponent(repo)}/events`;
+      ? `${base}/events`
+      : `${base}/repos/${encodeURIComponent(repo)}/events`;
   let source = null;
   let flushTimer = null;
   let retryTimer = null;

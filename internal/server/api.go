@@ -34,40 +34,44 @@ type api struct {
 
 func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker, mc *MergeChecker, au *auth, gh gitsrc.GitHubAPI, d *Drain, perUser int) {
 	a := &api{st: st, broker: b, mc: mc, logger: logger, drain: d, perUser: perUser, au: au}
-	p := &picker{au: au, gh: gh, st: st, mc: mc, logger: logger}
+	p := &picker{au: au, gh: gh, st: st, mc: mc, logger: logger, api: a}
 	ii := &issueImporter{api: a, au: au, gh: gh}
 	v1 := r.Group("/api/v1", au.gate)
 	v1.GET("/workspaces", a.listWorkspaces)
 	v1.POST("/workspaces", a.createWorkspace)
 	v1.DELETE("/w/:slug", a.deleteWorkspace)
-	v1.GET("/github/repos", p.list)
-	v1.POST("/github/import", p.importRepos)
-	v1.GET("/overview", a.overview)
-	v1.GET("/events", a.allEvents)
-	v1.GET("/repos", a.listRepos)
-	v1.POST("/repos", a.createRepo)
-	v1.PATCH("/repos/:hash", a.updateRepo)
-	v1.DELETE("/repos/:hash", a.deleteRepo)
-	v1.POST("/repos/:hash/refresh", a.refreshRepo)
-	v1.POST("/repos/:hash/link-login", p.linkLogin)
-	v1.GET("/repos/:hash/cards", a.listCards)
-	v1.GET("/repos/:hash/counts", a.counts)
-	v1.GET("/repos/:hash/rules", a.rules)
-	v1.GET("/repos/:hash/runs", a.runs)
-	v1.GET("/repos/:hash/events", a.events)
-	v1.POST("/repos/:hash/cards", a.createCard)
-	v1.POST("/repos/:hash/merged/close", a.closeMerged)
-	v1.POST("/repos/:hash/issues/import", ii.importIssues)
-	v1.GET("/cards/:key", a.resolveKey, a.getCard)
-	v1.PATCH("/cards/:key", a.resolveKey, a.updateCard)
-	v1.GET("/cards/:key/ancestors", a.resolveKey, a.ancestors)
-	v1.GET("/cards/:key/tree", a.resolveKey, a.tree)
-	v1.POST("/cards/:key/move", a.resolveKey, a.move)
-	v1.POST("/cards/:key/comments", a.resolveKey, a.comment)
-	v1.POST("/cards/:key/close", a.resolveKey, a.closeCard)
-	v1.POST("/cards/:key/unblock", a.resolveKey, a.unblock)
-	v1.POST("/cards/:key/queue", a.resolveKey, a.queue)
-	v1.POST("/cards/:key/unqueue", a.resolveKey, a.unqueue)
+	// /api/v1/... is the default workspace; /api/v1/w/:slug/... the workspace :slug
+	scoped := []*gin.RouterGroup{v1.Group("", a.inDefault), v1.Group("/w/:slug", a.inWorkspace)}
+	for _, g := range scoped {
+		g.GET("/github/repos", p.list)
+		g.POST("/github/import", p.importRepos)
+		g.GET("/overview", a.overview)
+		g.GET("/events", a.allEvents)
+		g.GET("/repos", a.listRepos)
+		g.POST("/repos", a.createRepo)
+		g.PATCH("/repos/:hash", a.updateRepo)
+		g.DELETE("/repos/:hash", a.deleteRepo)
+		g.POST("/repos/:hash/refresh", a.refreshRepo)
+		g.POST("/repos/:hash/link-login", p.linkLogin)
+		g.GET("/repos/:hash/cards", a.listCards)
+		g.GET("/repos/:hash/counts", a.counts)
+		g.GET("/repos/:hash/rules", a.rules)
+		g.GET("/repos/:hash/runs", a.runs)
+		g.GET("/repos/:hash/events", a.events)
+		g.POST("/repos/:hash/cards", a.createCard)
+		g.POST("/repos/:hash/merged/close", a.closeMerged)
+		g.POST("/repos/:hash/issues/import", ii.importIssues)
+		g.GET("/cards/:key", a.resolveKey, a.getCard)
+		g.PATCH("/cards/:key", a.resolveKey, a.updateCard)
+		g.GET("/cards/:key/ancestors", a.resolveKey, a.ancestors)
+		g.GET("/cards/:key/tree", a.resolveKey, a.tree)
+		g.POST("/cards/:key/move", a.resolveKey, a.move)
+		g.POST("/cards/:key/comments", a.resolveKey, a.comment)
+		g.POST("/cards/:key/close", a.resolveKey, a.closeCard)
+		g.POST("/cards/:key/unblock", a.resolveKey, a.unblock)
+		g.POST("/cards/:key/queue", a.resolveKey, a.queue)
+		g.POST("/cards/:key/unqueue", a.resolveKey, a.unqueue)
+	}
 }
 
 func errorJSON(c *gin.Context, status int, code, message string) {
@@ -202,7 +206,16 @@ func (a *api) createRepo(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), checkTimeout)
 	defer cancel()
-	slug := workspaceSlug(in.Workspace)
+	// the route names the workspace; "workspace" in the body, kept from before /api/v1/w/:slug,
+	// may name it on /api/v1/repos only
+	slug := routeSlug(c)
+	if in.Workspace != "" {
+		if c.Param("slug") != "" && workspaceSlug(in.Workspace) != slug {
+			a.fail(c, invalid("workspace "+in.Workspace+" is not the one the URL names"))
+			return
+		}
+		slug = workspaceSlug(in.Workspace)
+	}
 	if err := a.manages(ctx, c, slug); err != nil {
 		a.fail(c, err)
 		return
@@ -212,6 +225,7 @@ func (a *api) createRepo(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
+	ctx = store.InWorkspace(ctx, workspace)
 	// the host is checked before the probe reaches it
 	if err := a.st.CheckGitHost(ctx, slug, u.Host); err != nil {
 		a.fail(c, err)
@@ -233,7 +247,7 @@ func (a *api) createRepo(c *gin.Context) {
 }
 
 // claimed returns the store's Conflict when a repository of workspace slug ("" = default)
-// already has the canonical URL.
+// already has the canonical URL; ctx is scoped to that workspace, so only its repos are read.
 func claimed(ctx context.Context, st store.Store, slug, canonical string) error {
 	repos, err := st.ListRepos(ctx)
 	if err != nil {
@@ -249,7 +263,7 @@ func claimed(ctx context.Context, st store.Store, slug, canonical string) error 
 	return &store.Error{Code: store.Conflict, Message: "repository " + canonical + " already exists as " + r.Hash}
 }
 
-// repoByURL returns the default workspace's repository whose URL is canonical; found is false
+// repoByURL returns the repository of ctx's workspace whose URL is canonical; found is false
 // when there is none.
 func repoByURL(ctx context.Context, st store.Store, canonical string) (store.Repo, bool, error) {
 	repos, err := st.ListRepos(ctx)
@@ -257,7 +271,7 @@ func repoByURL(ctx context.Context, st store.Store, canonical string) (store.Rep
 		return store.Repo{}, false, err
 	}
 	for _, r := range repos {
-		if r.Workspace == "" && r.URL != nil && *r.URL == canonical {
+		if r.URL != nil && *r.URL == canonical {
 			return r, true, nil
 		}
 	}
