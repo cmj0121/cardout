@@ -104,7 +104,7 @@ func (s *SQL) ListRunReports(ctx context.Context, repo string, limit int) ([]Run
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
+		defer closeQuietly(rows)
 		for rows.Next() {
 			var r RunReport
 			var cards string

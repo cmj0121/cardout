@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -158,7 +159,7 @@ func (s *SQL) exportRepos(ctx context.Context, q querier) ([]BoardRepo, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuietly(rows)
 	out := []BoardRepo{}
 	for rows.Next() {
 		var r BoardRepo
@@ -209,7 +210,7 @@ func (s *SQL) exportCards(ctx context.Context, q querier, hash string) ([]BoardC
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuietly(rows)
 	out := []BoardCard{}
 	for rows.Next() {
 		var c BoardCard
@@ -270,7 +271,7 @@ func (s *SQL) exportActivity(ctx context.Context, q querier, key string) ([]Even
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuietly(rows)
 	out := []Event{}
 	for rows.Next() {
 		var e Event
@@ -325,7 +326,7 @@ func (s *SQL) importTx(ctx context.Context, tx *sql.Tx, b BoardFile, onConflict 
 		var hash string
 		var url sql.NullString
 		if err := rows.Scan(&hash, &url); err != nil {
-			rows.Close()
+			closeQuietly(rows)
 			return ImportResult{}, err
 		}
 		have[hash] = url.String
@@ -334,10 +335,12 @@ func (s *SQL) importTx(ctx context.Context, tx *sql.Tx, b BoardFile, onConflict 
 		}
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		closeQuietly(rows)
 		return ImportResult{}, err
 	}
-	rows.Close()
+	if err := rows.Close(); err != nil {
+		return ImportResult{}, err
+	}
 
 	var clashes []string
 	var replace []string
@@ -366,7 +369,7 @@ func (s *SQL) importTx(ctx context.Context, tx *sql.Tx, b BoardFile, onConflict 
 		if onConflict == OnConflictRefuse {
 			hint = "; pass --on-conflict=replace to replace a repository that already exists"
 		}
-		return ImportResult{}, fail(Conflict, "import refused: %s%s", joinClashes(clashes), hint)
+		return ImportResult{}, fail(Conflict, "import refused: %s%s", strings.Join(clashes, "; "), hint)
 	}
 	for _, hash := range replace {
 		if err := s.deleteRepo(ctx, tx, hash); err != nil {
@@ -379,14 +382,6 @@ func (s *SQL) importTx(ctx context.Context, tx *sql.Tx, b BoardFile, onConflict 
 		}
 	}
 	return ImportResult{Repositories: len(b.Repositories), Replaced: len(replace)}, nil
-}
-
-func joinClashes(items []string) string {
-	out := items[0]
-	for _, s := range items[1:] {
-		out += "; " + s
-	}
-	return out
 }
 
 // deleteRepo removes repo hash and everything keyed by it: its cards (their parents first, so

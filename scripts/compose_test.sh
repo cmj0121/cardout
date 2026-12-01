@@ -119,7 +119,7 @@ running() { [ -e "$FAKE/running/$1" ]; }
 logged() { grep -q -- "$1" "$FAKE/log"; }
 
 setup fresh
-if ! run_up; then fail "exit $?: $(cat "$FAKE/out")"; fi
+run_up || fail "exit $?: $(cat "$FAKE/out")"
 running cardout-blue || fail "cardout-blue is not running"
 running proxy || fail "proxy is not running"
 logged "up -d --no-build --remove-orphans proxy cardout-blue" || fail "fresh start keeps orphans"

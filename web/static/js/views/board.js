@@ -348,26 +348,20 @@ export function actionHash(key, action, to) {
 // open their form, which asks for the reason; queue and unqueue act at once,
 // then place a task or bug at the drop `target` (rank is global) when there is
 // one. An epic or story only moves its descendants, so it keeps its place.
-export async function carry(
-  { api, actor, toast, go },
-  card,
-  action,
-  to,
-  target,
-) {
+export async function carry({ api, toast, go }, card, action, to, target) {
   const { key } = card;
   if (action === "close" || action === "unblock")
     return go(actionHash(key, action, action === "unblock" ? to : null));
   const call = action === "queue" ? api.queueCard : api.unqueueCard;
   let done;
   try {
-    done = queuedText(action, (await call(key, actor)).length);
+    done = queuedText(action, (await call(key)).length);
   } catch (err) {
     return toast(sentence(err.message), "error");
   }
   if (!target || nests(card)) return toast(done);
   try {
-    await api.moveCard(key, target, actor);
+    await api.moveCard(key, target);
     toast(done);
   } catch (err) {
     toast(
@@ -1152,7 +1146,6 @@ function highlight(board, keys) {
 
 export function render(root, ctx) {
   const { api, session, route, go, toast } = ctx;
-  const actor = { kind: "human", name: session.user.login };
   let turn = 0;
   let detach = [];
   let focus = null;
@@ -1166,7 +1159,7 @@ export function render(root, ctx) {
   if (front) column = front;
 
   const narrow = mediaQuery(NARROW);
-  const reduced = window.matchMedia(REDUCED_MOTION);
+  const reduced = mediaQuery(REDUCED_MOTION);
   // The search box lives as long as the view, so a redraw keeps what is
   // typed and its focus; `?q=` starts it.
   let query = route.query.get("q") ?? "";
@@ -1208,7 +1201,7 @@ export function render(root, ctx) {
   function onRun(key, run) {
     focus = { key, control: "menu" };
     const call = run === "queue" ? api.queueCard : api.unqueueCard;
-    call(key, actor).then(
+    call(key).then(
       (moved) => toast(queuedText(run, moved.length)),
       (err) => {
         focus = null;
@@ -1221,13 +1214,13 @@ export function render(root, ctx) {
   const hidden = deferHidden(held.onChange, document);
   function onCarry(card, action, to, target) {
     if (action === "queue" || action === "unqueue") moved = card.key;
-    held.hold(carry({ api, actor, toast, go }, card, action, to, target));
+    held.hold(carry({ api, toast, go }, card, action, to, target));
   }
 
   function onMove(key, target, button) {
     focus = { key, control: button?.dataset.move ?? null, announce: true };
     moved = key;
-    api.moveCard(key, target, actor).then(null, (err) => {
+    api.moveCard(key, target).then(null, (err) => {
       focus = null;
       moved = null;
       toast(sentence(err.message), "error");

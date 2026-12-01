@@ -357,7 +357,7 @@ func (m *MergeChecker) landed(ctx context.Context, src gitsrc.Source, branch, ke
 				}
 			}
 			if set = ranges[base]; set == nil {
-				sc.Notes[c.Key] = fmt.Sprintf("verify base %s is no longer on %s", base[:7], branch)
+				sc.Notes[c.Key] = fmt.Sprintf("verify base %s is no longer on %s", base[:min(len(base), 7)], branch)
 			}
 		}
 		if set[c.Key] {
@@ -429,10 +429,7 @@ func (m *MergeChecker) head(ctx context.Context, hash string) (*string, error) {
 	if err != nil {
 		return nil, err
 	}
-	discovered := ""
-	if repo.DefaultBranch != nil {
-		discovered = *repo.DefaultBranch
-	}
+	discovered := deref(repo.DefaultBranch)
 	hctx, cancel := context.WithTimeout(ctx, headTimeout)
 	defer cancel()
 	sha, err := m.rd.Head(hctx, src, scanBranch(rules, discovered))

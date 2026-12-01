@@ -50,7 +50,6 @@ db_driver() {
 	printf '%s' "$driver"
 }
 
-
 host_port() {
 	local port
 	port=$(env_file_value CARDOUT_HOST_PORT)
@@ -89,7 +88,7 @@ running_service() {
 	local svc=$1
 	local list
 	list=$(compose ps --status running --services 2>/dev/null || true)
-	printf '%s\n' "$list" | grep -x "$svc" >/dev/null 2>&1
+	printf '%s\n' "$list" | grep -qx -- "$svc"
 }
 
 container_id() {

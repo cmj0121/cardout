@@ -165,7 +165,7 @@ func (au *auth) lookup(ctx context.Context, value string) (store.Session, error)
 
 // unauthorized answers 401 for a missing session and 500 for any other store failure.
 func (au *auth) unauthorized(c *gin.Context, err error) {
-	if e, ok := errors.AsType[*store.Error](err); ok && e.Code == store.NotFound {
+	if store.CodeOf(err) == store.NotFound {
 		errorJSON(c, http.StatusUnauthorized, "unauthorized", "sign in with GitHub")
 		return
 	}
@@ -185,7 +185,7 @@ func (au *auth) session(c *gin.Context) {
 		s, err := au.current(c.Request)
 		if err == nil {
 			out["user"] = sessionUser{Login: s.Login, Name: s.Name, AvatarURL: s.AvatarURL}
-		} else if e, ok := errors.AsType[*store.Error](err); !ok || e.Code != store.NotFound {
+		} else if store.CodeOf(err) != store.NotFound {
 			au.unauthorized(c, err)
 			return
 		}
@@ -233,7 +233,7 @@ func (au *auth) login(c *gin.Context) {
 		return
 	}
 	b := make([]byte, 32)
-	_, _ = rand.Read(b)
+	_, _ = rand.Read(b) // crypto/rand.Read never returns an error
 	state := hex.EncodeToString(b)
 	verifier := oauth2.GenerateVerifier()
 	au.addPending(state, pendingLogin{verifier: verifier, next: safeNext(c.Query("next")), at: authNow()})

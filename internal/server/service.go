@@ -74,7 +74,7 @@ func (s *service) authenticate(r *http.Request) (a store.Actor, cred string, err
 	}
 	sess, err := s.au.current(r)
 	if err != nil {
-		if e, ok := errors.AsType[*store.Error](err); ok && e.Code == store.NotFound {
+		if store.CodeOf(err) == store.NotFound {
 			return store.Actor{}, "", nil
 		}
 		return store.Actor{}, "", err
@@ -89,7 +89,7 @@ func (s *service) oauthBearer(r *http.Request, tok string) (store.Actor, string,
 	}
 	sess, err := s.au.lookup(r.Context(), tok)
 	if err != nil {
-		if e, ok := errors.AsType[*store.Error](err); ok && e.Code == store.NotFound {
+		if store.CodeOf(err) == store.NotFound {
 			return store.Actor{}, "", errBadCredential
 		}
 		return store.Actor{}, "", err
@@ -232,13 +232,25 @@ func protectedPath(p string) bool {
 
 func isAPIPath(p string) bool { return p == "/api" || strings.HasPrefix(p, "/api/") }
 
+// openRead reports whether r is a GET or HEAD of the SEO surface or the probes, the reads
+// every gate lets through.
+func openRead(r *http.Request) bool {
+	return (r.Method == http.MethodGet || r.Method == http.MethodHead) && (isSEOPath(r.URL.Path) || isProbePath(r.URL.Path))
+}
+
+// gateDeadline gives a request a gate let through the gateWriteTimeout write deadline. A
+// writer that cannot take one answers ErrNotSupported and the request runs without it.
+func gateDeadline(w http.ResponseWriter) {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(gateWriteTimeout))
+}
+
 // serviceGate gives GET/HEAD of the SEO surface and the probes a gateWriteTimeout write
 // deadline; every other request, streams included, runs without one. New's service gate
 // does the authentication.
 func serviceGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && (isSEOPath(r.URL.Path) || isProbePath(r.URL.Path)) {
-			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(gateWriteTimeout))
+		if openRead(r) {
+			gateDeadline(w)
 		}
 		next.ServeHTTP(w, r)
 	})

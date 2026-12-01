@@ -166,7 +166,7 @@ func (o *oauthServer) register(c *gin.Context) {
 		return
 	}
 	id := make([]byte, 16)
-	_, _ = rand.Read(id)
+	_, _ = rand.Read(id) // crypto/rand.Read never returns an error
 	name := in.ClientName
 	if len(name) > 128 {
 		name = name[:128]
@@ -195,7 +195,7 @@ func validChallenge(s string) bool {
 		return false
 	}
 	for _, ch := range []byte(s) {
-		if !(ch >= 'A' && ch <= 'Z' || ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9' || strings.IndexByte("-._~", ch) >= 0) {
+		if (ch < 'A' || ch > 'Z') && (ch < 'a' || ch > 'z') && (ch < '0' || ch > '9') && strings.IndexByte("-._~", ch) < 0 {
 			return false
 		}
 	}
@@ -244,6 +244,8 @@ func oauthPage(c *gin.Context, status int, msg string) {
 	c.Header("Cache-Control", "no-store")
 	c.Status(status)
 	c.Header("Content-Type", "text/html; charset=utf-8")
+	// The status is already sent and the template is fixed, so a failure is a client that
+	// left mid-page, with no one left to tell.
 	_ = consentPage.Execute(c.Writer, consentData{Error: msg})
 	c.Abort()
 }
@@ -251,7 +253,7 @@ func oauthPage(c *gin.Context, status int, msg string) {
 // owner is the owner's session r carries; ok is false without one. err is a store failure.
 func (o *oauthServer) owner(r *http.Request) (s store.Session, ok bool, err error) {
 	s, err = o.au.current(r)
-	if e, isStore := errors.AsType[*store.Error](err); isStore && e.Code == store.NotFound {
+	if store.CodeOf(err) == store.NotFound {
 		return store.Session{}, false, nil
 	}
 	return s, err == nil, err
@@ -291,7 +293,7 @@ func (o *oauthServer) authorize(c *gin.Context) {
 	c.Header("Referrer-Policy", "same-origin")
 	c.Header("Content-Type", "text/html; charset=utf-8")
 	c.Status(http.StatusOK)
-	_ = consentPage.Execute(c.Writer, consentData{Login: sess.Login, Return: u.Host, Req: req})
+	_ = consentPage.Execute(c.Writer, consentData{Login: sess.Login, Return: u.Host, Req: req}) // as in oauthPage
 }
 
 // decide takes the consent form: it needs this server's Origin (hostGuard checked its value)
@@ -335,7 +337,7 @@ func (o *oauthServer) decide(c *gin.Context) {
 		return
 	}
 	b := make([]byte, 32)
-	_, _ = rand.Read(b)
+	_, _ = rand.Read(b) // crypto/rand.Read never returns an error
 	codeValue := base64.RawURLEncoding.EncodeToString(b)
 	o.addCode(codeValue, oauthGrant{
 		clientID: req.ClientID, redirectURI: req.RedirectURI, challenge: req.Challenge,

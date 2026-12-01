@@ -260,6 +260,28 @@ func cacheKey(u, token string) string {
 
 var linkNext = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)
 
+// newAPIRequest builds a GitHub API request accepting accept, authorised by token when set.
+func newAPIRequest(ctx context.Context, method, u, accept, token string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, u, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", accept)
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	return req, nil
+}
+
+// closeBody drains what is left of a response body, so its connection can be reused, and
+// closes it. The answer has already been read or judged by its status, so neither the drain
+// nor the close has an error worth reporting.
+func closeBody(body io.ReadCloser) {
+	_, _ = io.Copy(io.Discard, io.LimitReader(body, maxBody))
+	_ = body.Close()
+}
+
 // get fetches u, revalidating a cached response with If-None-Match. found is false on 404 / 422
 // (unknown path or ref) and on 409 (an empty repository); next is the Link rel="next" URL.
 func (g *github) get(ctx context.Context, src Source, u, accept string) (body []byte, next string, found bool, err error) {
@@ -279,14 +301,9 @@ func (g *github) fetch(ctx context.Context, src Source, u, accept string, cache 
 		return nil, "", false, readErr(ReasonRateLimited)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	req, err := newAPIRequest(ctx, http.MethodGet, u, accept, src.Token, nil)
 	if err != nil {
 		return nil, "", false, readErr(ReasonUnsupported)
-	}
-	req.Header.Set("Accept", accept)
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	if src.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+src.Token)
 	}
 	if prev.etag != "" {
 		req.Header.Set("If-None-Match", prev.etag)
@@ -296,7 +313,7 @@ func (g *github) fetch(ctx context.Context, src Source, u, accept string, cache 
 		g.logger.Debug().Err(err).Str("url", u).Msg("github request failed")
 		return nil, "", false, readErr(ReasonNetwork)
 	}
-	defer resp.Body.Close()
+	defer closeBody(resp.Body)
 
 	switch {
 	case resp.StatusCode == http.StatusNotModified && prev.etag != "":
@@ -458,9 +475,7 @@ type GitHubEmail struct {
 // NewGitHubAPI returns a GitHubAPI on the API at base ("" for api.github.com) through hc
 // (nil uses a client with a 60 s timeout).
 func NewGitHubAPI(hc *http.Client, base string, logger zerolog.Logger) GitHubAPI {
-	if hc == nil {
-		hc = &http.Client{Timeout: 60 * time.Second}
-	}
+	hc = orDefaultClient(hc)
 	if base == "" {
 		base = defaultAPI
 	}
@@ -673,23 +688,17 @@ func (g *github) send(ctx context.Context, token, method, u string, payload any)
 	if err != nil {
 		return readErr(ReasonUnsupported)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, u, bytes.NewReader(data))
+	req, err := newAPIRequest(ctx, method, u, "application/vnd.github+json", token, bytes.NewReader(data))
 	if err != nil {
 		return readErr(ReasonUnsupported)
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
 	resp, err := g.hc.Do(req)
 	if err != nil {
 		g.logger.Debug().Err(err).Str("method", method).Str("url", u).Msg("github request failed")
 		return readErr(ReasonNetwork)
 	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxBody))
+	closeBody(resp.Body)
 	switch {
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
 		return nil

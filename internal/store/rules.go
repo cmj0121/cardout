@@ -153,7 +153,7 @@ func ParseRules(text []byte) (yamlHash, name string, r Rules, err error) {
 			if !validBranch(*v) {
 				return "", "", Rules{}, fail(Invalid, "git.default_branch must be a safe branch name of [A-Za-z0-9._/-]")
 			}
-			if err := maxRunes(*v, "git.default_branch", 200); err != nil {
+			if err := maxRunes(*v, "git.default_branch", MaxBranch); err != nil {
 				return "", "", Rules{}, err
 			}
 			r.DefaultBranch = *v

@@ -49,7 +49,7 @@ func (s *SQL) Overview(ctx context.Context) ([]RepoOverview, error) {
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
+		defer closeQuietly(rows)
 		at := map[string]int{}
 		for rows.Next() {
 			o := RepoOverview{Counts: make(map[string]int, len(OverviewStatuses)), Blocked: []BlockedSummary{}}
@@ -66,12 +66,14 @@ func (s *SQL) Overview(ctx context.Context) ([]RepoOverview, error) {
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		rows.Close()
+		if err := rows.Close(); err != nil {
+			return err
+		}
 		blocked, err := q.QueryContext(ctx, s.q(overviewBlockedSQL))
 		if err != nil {
 			return err
 		}
-		defer blocked.Close()
+		defer closeQuietly(blocked)
 		for blocked.Next() {
 			var repo string
 			var b BlockedSummary

@@ -59,7 +59,7 @@ func writeProbe(w http.ResponseWriter, r *http.Request, code int, body string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	if r.Method != http.MethodHead {
-		_, _ = w.Write([]byte(body))
+		_, _ = w.Write([]byte(body)) // a probe that hung up has nothing to be told
 	}
 }
 
@@ -68,5 +68,7 @@ func (s *standbyServer) markReady() { s.ready.Store(true) }
 func (s *standbyServer) shutdown() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
+	// Shutdown closes the listener before it waits, so the port is free for the main
+	// server even when an open probe outlives the timeout.
 	_ = s.srv.Shutdown(ctx)
 }

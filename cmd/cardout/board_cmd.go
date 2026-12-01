@@ -17,7 +17,7 @@ type ExportCmd struct {
 	File string `required:"" help:"Path to write, or - for stdout. A path is created mode 0600."`
 }
 
-func (c *ExportCmd) Run(logger zerolog.Logger) error {
+func (c *ExportCmd) Run(logger zerolog.Logger) (err error) {
 	cfg, err := dbConfig()
 	if err != nil {
 		return err
@@ -27,7 +27,7 @@ func (c *ExportCmd) Run(logger zerolog.Logger) error {
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer closeInto(&err, st)
 	board, err := st.ExportBoard(ctx)
 	if err != nil {
 		return err
@@ -39,7 +39,7 @@ func (c *ExportCmd) Run(logger zerolog.Logger) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer closeInto(&err, f)
 	if err := f.Chmod(0o600); err != nil {
 		return err
 	}
@@ -52,10 +52,7 @@ type ImportCmd struct {
 	OnConflict string `name:"on-conflict" default:"refuse" enum:"refuse,replace" help:"refuse leaves the database unchanged when a repository already exists. replace deletes each repository whose hash is already present, then imports it. A URL owned by a different hash is still refused. replace drops stored tokens for those repositories, because the file has none."`
 }
 
-func (c *ImportCmd) Run(logger zerolog.Logger) error {
-	if c.OnConflict == "" {
-		c.OnConflict = store.OnConflictRefuse
-	}
+func (c *ImportCmd) Run(logger zerolog.Logger) (err error) {
 	cfg, err := dbConfig()
 	if err != nil {
 		return err
@@ -77,7 +74,7 @@ func (c *ImportCmd) Run(logger zerolog.Logger) error {
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer closeInto(&err, st)
 	res, err := st.ImportBoard(ctx, board, c.OnConflict)
 	if err != nil {
 		return err
@@ -86,21 +83,25 @@ func (c *ImportCmd) Run(logger zerolog.Logger) error {
 	return nil
 }
 
-func readBoardFile(path string) (store.BoardFile, error) {
-	var r io.Reader
-	if path == "-" {
-		r = os.Stdin
-	} else {
-		f, err := os.Open(path)
-		if err != nil {
-			return store.BoardFile{}, err
+func readBoardFile(path string) (_ store.BoardFile, err error) {
+	if path != "-" {
+		f, openErr := os.Open(path)
+		if openErr != nil {
+			return store.BoardFile{}, openErr
 		}
-		defer f.Close()
+		defer closeInto(&err, f)
 		return store.ReadBoard(f)
 	}
-	board, err := store.ReadBoard(r)
+	board, err := store.ReadBoard(os.Stdin)
 	if err != nil {
 		return store.BoardFile{}, fmt.Errorf("import: %w", err)
 	}
 	return board, nil
+}
+
+// closeInto closes c and keeps its error in *err unless an earlier error is already there.
+func closeInto(err *error, c io.Closer) {
+	if cerr := c.Close(); *err == nil {
+		*err = cerr
+	}
 }

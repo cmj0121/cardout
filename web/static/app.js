@@ -64,9 +64,13 @@ function unauthorized() {
 
 const api = createApi({ onUnauthorized: unauthorized });
 // The old mock kept cards and its fake sign-in in this browser; both live on the server now.
-localStorage.removeItem("cardout.mock.data");
-localStorage.removeItem("cardout.mock.version");
-localStorage.removeItem("cardout.mock.session");
+// Blocked storage throws, and there is then nothing to clear.
+try {
+  for (const k of ["data", "version", "session"])
+    localStorage.removeItem(`cardout.mock.${k}`);
+} catch {
+  // nothing to clear
+}
 const root = document.getElementById("app");
 watchTips(document);
 let cleanup = null;
@@ -213,7 +217,7 @@ async function render() {
     if (turn === renders) go(hash);
     return;
   }
-  // Views name the human actor; with sign-in off that is "local" (PLAN D5).
+  // Views name the human actor; with sign-in off that is "local".
   const ctx = { ...session, user: session.user ?? LOCAL_USER };
 
   // A short key CO-<ID> opens under its full key's URL, in the repo shown.

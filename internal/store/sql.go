@@ -91,11 +91,11 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*SQL, error) {
 	}
 	p, err := migrator(db, d)
 	if err != nil {
-		db.Close()
+		closeQuietly(db)
 		return nil, err
 	}
 	if _, err := p.Up(ctx); err != nil {
-		db.Close()
+		closeQuietly(db)
 		return nil, fmt.Errorf("migrate %s database: %w", d.name(), err) // the DSN may hold a password
 	}
 	// The pool is set after migrating: goose holds a connection for the whole run, and a
@@ -115,7 +115,7 @@ func MigrateDownTo(ctx context.Context, cfg Config, version int64) (int64, error
 	if err != nil {
 		return 0, err
 	}
-	defer db.Close()
+	defer closeQuietly(db)
 	p, err := migrator(db, d)
 	if err != nil {
 		return 0, err
@@ -282,7 +282,7 @@ func checkAC(ac []string) error {
 
 func (s *SQL) stamp() string { return s.now().UTC().Format(timeLayout) }
 
-// q rewrites a query's placeholders for the dialect; every SQL string goes through it.
+// q rewrites a query's placeholders for the dialect; every SQL string with ? placeholders goes through it.
 func (s *SQL) q(query string) string { return s.d.rebind(query) }
 
 // write runs fn in one write transaction holding the lock on key: a repo hash,
@@ -294,11 +294,11 @@ func (s *SQL) write(ctx context.Context, key string, fn func(tx *sql.Tx) error) 
 		return err
 	}
 	if err := s.d.lock(ctx, tx, key); err != nil {
-		tx.Rollback()
+		rollback(tx)
 		return pgCode(err)
 	}
 	if err := fn(tx); err != nil {
-		tx.Rollback()
+		rollback(tx)
 		return pgCode(err)
 	}
 	return pgCode(tx.Commit())
@@ -328,12 +328,20 @@ func (s *SQL) read(ctx context.Context, fn func(q querier) error) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer rollback(tx)
 	if err := fn(tx); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
+
+// closeQuietly closes c where its error adds nothing: on a path that already returns an
+// error, or for rows a full read has already closed, whose failure rows.Err reports.
+func closeQuietly(c io.Closer) { _ = c.Close() }
+
+// rollback ends tx on a path that already returns an error, or after Commit, where it only
+// answers sql.ErrTxDone; either way its error adds nothing.
+func rollback(tx *sql.Tx) { _ = tx.Rollback() }
 
 // reposLock is the write lock of changes that span repositories, such as claiming a URL.
 const reposLock = "repos"
@@ -426,7 +434,7 @@ func (s *SQL) scanRepos(ctx context.Context, q querier, query string, args ...an
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuietly(rows)
 	out := []Repo{}
 	for rows.Next() {
 		r, err := scanRepo(rows)
@@ -693,12 +701,8 @@ func (s *SQL) DeleteRepo(ctx context.Context, hash string, by Actor) error {
 		if err := s.d.lock(ctx, tx, hash); err != nil {
 			return err
 		}
-		ok, err := s.repoExists(ctx, tx, hash)
-		if err != nil {
+		if err := s.foundRepo(ctx, tx, hash); err != nil {
 			return err
-		}
-		if !ok {
-			return fail(NotFound, "repository %s not found", hash)
 		}
 		return s.deleteRepo(ctx, tx, hash)
 	})
@@ -878,7 +882,7 @@ func (s *SQL) effective(ctx context.Context, q querier, repo string) (map[string
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuietly(rows)
 	type row struct{ typ, status string }
 	cards := map[string]row{}
 	children := map[string][]string{}
@@ -1452,7 +1456,7 @@ func checkLink(v *string, check func(string) (string, error)) (*string, error) {
 	return &t, err
 }
 
-// linkText describes setting or clearing a branch or pull request.
+// linkText describes setting or clearing a card field such as a branch, pull request, agent or model.
 func linkText(what string, v *string) string {
 	if v == nil {
 		return what + " cleared"
@@ -1517,12 +1521,7 @@ func (s *SQL) Comment(ctx context.Context, key, text string, by Actor) (Card, er
 	var card Card
 	err := s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
 		var err error
-		if by.Kind == "agent" {
-			_, by, err = s.held(ctx, tx, key, by)
-		} else {
-			_, err = s.writable(ctx, tx, key)
-		}
-		if err != nil {
+		if _, by, err = s.actorWritable(ctx, tx, key, by); err != nil {
 			return err
 		}
 		body, err := requireText(text, "comment", MaxEventText)
@@ -1546,16 +1545,11 @@ func (s *SQL) Comment(ctx context.Context, key, text string, by Actor) (Card, er
 func (s *SQL) CloseCard(ctx context.Context, key, text string, by Actor) (Card, error) {
 	var card Card
 	err := s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
-		var c Card
-		var err error
-		if by.Kind == "agent" {
-			c, by, err = s.held(ctx, tx, key, by)
-		} else {
-			c, err = s.writable(ctx, tx, key)
-		}
+		c, held, err := s.actorWritable(ctx, tx, key, by)
 		if err != nil {
 			return err
 		}
+		by = held
 		if c.Status == "closed" || (c.Status == "merged" && by.Kind != "human") {
 			return fail(Forbidden, "cannot close a %s card", c.Status)
 		}
@@ -1725,9 +1719,12 @@ func (s *SQL) descendants(ctx context.Context, q querier, c Card) ([]Card, error
 	return out, nil
 }
 
+// clearPick drops a card's pick and its token.
+const clearPick = "pick_at = NULL, pick_agent = NULL, lease_at = NULL, pick_token_hash = NULL"
+
 // Extra assignments for setStatus.
 const (
-	dropPick   = ", pick_at = NULL, pick_agent = NULL, lease_at = NULL, pick_token_hash = NULL"
+	dropPick   = ", " + clearPick
 	resetMerge = ", passed_at = NULL, merge_checks = 0, merge_due_at = NULL"
 	keepLease  = ", lease_at = ?2" // renews the holder's lease at the event time
 )
@@ -1791,7 +1788,7 @@ func (s *SQL) keys(ctx context.Context, q querier, where string, args ...any) ([
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuietly(rows)
 	keys := []string{}
 	for rows.Next() {
 		var k string
@@ -1803,13 +1800,31 @@ func (s *SQL) keys(ctx context.Context, q querier, where string, args ...any) ([
 	return keys, rows.Err()
 }
 
+// actorWritable loads a card for a write by: an agent must hold it (and comes back with the
+// holder's name), anyone else goes through writable.
+func (s *SQL) actorWritable(ctx context.Context, tx *sql.Tx, key string, by Actor) (Card, Actor, error) {
+	if by.Kind == "agent" {
+		return s.held(ctx, tx, key, by)
+	}
+	c, err := s.writable(ctx, tx, key)
+	return c, by, err
+}
+
+// leaseRenew is the extra assignment that renews an agent holder's lease with its write.
+func leaseRenew(by Actor) string {
+	if by.Kind == "agent" {
+		return ", lease_at = updated_at"
+	}
+	return ""
+}
+
 // writable loads a card for a write and clears an expired pick.
 func (s *SQL) writable(ctx context.Context, tx *sql.Tx, key string) (Card, error) {
 	c, err := s.mustFind(ctx, tx, key)
 	if err != nil || c.Pick != nil {
 		return c, err
 	}
-	_, err = tx.ExecContext(ctx, s.q("UPDATE cards SET pick_at = NULL, pick_agent = NULL, lease_at = NULL, pick_token_hash = NULL WHERE key = ? AND pick_at IS NOT NULL"), key)
+	_, err = tx.ExecContext(ctx, s.q("UPDATE cards SET "+clearPick+" WHERE key = ? AND pick_at IS NOT NULL"), key)
 	return c, err
 }
 
@@ -2170,7 +2185,7 @@ func (s *SQL) ReleaseCard(ctx context.Context, key, text string, by Actor) (Card
 		if err := s.touch(ctx, tx, key, by, "release", body, "", ""); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, s.q("UPDATE cards SET pick_at = NULL, pick_agent = NULL, lease_at = NULL, pick_token_hash = NULL WHERE key = ?"), key)
+		_, err := tx.ExecContext(ctx, s.q("UPDATE cards SET "+clearPick+" WHERE key = ?"), key)
 		return err
 	})
 }
@@ -2297,16 +2312,11 @@ func (s *SQL) LinkCard(ctx context.Context, key string, branch, pr *string, by A
 func (s *SQL) StackCard(ctx context.Context, key string, base *string, by Actor) (Card, error) {
 	var card Card
 	err := s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
-		var c Card
-		var err error
-		if by.Kind == "agent" {
-			c, by, err = s.held(ctx, tx, key, by)
-		} else {
-			c, err = s.writable(ctx, tx, key)
-		}
+		c, held, err := s.actorWritable(ctx, tx, key, by)
 		if err != nil {
 			return err
 		}
+		by = held
 		if c.Type != "task" && c.Type != "bug" {
 			return fail(Invalid, "only a task or bug can be stacked")
 		}
@@ -2332,10 +2342,7 @@ func (s *SQL) StackCard(ctx context.Context, key string, base *string, by Actor)
 		if err := s.touch(ctx, tx, key, by, "link", text, "", ""); err != nil {
 			return err
 		}
-		renew := ""
-		if by.Kind == "agent" {
-			renew = ", lease_at = updated_at"
-		}
+		renew := leaseRenew(by)
 		if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET stacked_on = ?"+renew+" WHERE key = ?"), b, key); err != nil {
 			return err
 		}
@@ -2378,16 +2385,11 @@ func (s *SQL) checkStack(ctx context.Context, q querier, c Card, base string) er
 func (s *SQL) DependCard(ctx context.Context, key string, deps []string, by Actor) (Card, error) {
 	var card Card
 	err := s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
-		var c Card
-		var err error
-		if by.Kind == "agent" {
-			c, by, err = s.held(ctx, tx, key, by)
-		} else {
-			c, err = s.writable(ctx, tx, key)
-		}
+		c, held, err := s.actorWritable(ctx, tx, key, by)
 		if err != nil {
 			return err
 		}
+		by = held
 		if c.Status == "merged" || c.Status == "closed" {
 			return fail(Forbidden, "cannot change the dependencies of a %s card", c.Status)
 		}
@@ -2402,10 +2404,7 @@ func (s *SQL) DependCard(ctx context.Context, key string, deps []string, by Acto
 		if err := s.touch(ctx, tx, key, by, "link", dependsText(d), "", ""); err != nil {
 			return err
 		}
-		renew := ""
-		if by.Kind == "agent" {
-			renew = ", lease_at = updated_at"
-		}
+		renew := leaseRenew(by)
 		j, err := depsJSON(d)
 		if err != nil {
 			return err
@@ -2544,21 +2543,9 @@ func (s *SQL) MergeDue(ctx context.Context, repo string) ([]Card, []string, erro
 		if err != nil {
 			return err
 		}
-		rows, err := q.QueryContext(ctx,
-			s.q("SELECT key FROM cards WHERE repo = ? AND type IN ('task', 'bug') AND status IN ('initial', 'queued', 'planning', 'processing', 'verifying') ORDER BY rank, id"),
-			repo)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var k string
-			if err := rows.Scan(&k); err != nil {
-				return err
-			}
-			open = append(open, k)
-		}
-		return rows.Err()
+		open, err = s.keys(ctx, q,
+			"repo = ? AND type IN ('task', 'bug') AND status IN ('initial', 'queued', 'planning', 'processing', 'verifying')", repo)
+		return err
 	})
 	if err != nil {
 		return nil, nil, err
@@ -2713,20 +2700,7 @@ func nullable(s string) *string {
 }
 
 func (s *SQL) rankedKeys(ctx context.Context, q querier, repo string) ([]string, error) {
-	rows, err := q.QueryContext(ctx, s.q("SELECT key FROM cards WHERE repo = ? ORDER BY rank, id"), repo)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var keys []string
-	for rows.Next() {
-		var k string
-		if err := rows.Scan(&k); err != nil {
-			return nil, err
-		}
-		keys = append(keys, k)
-	}
-	return keys, rows.Err()
+	return s.keys(ctx, q, "repo = ?", repo)
 }
 
 func (s *SQL) renumber(ctx context.Context, tx *sql.Tx, order []string) error {
@@ -2783,7 +2757,7 @@ func (s *SQL) loadCards(ctx context.Context, q querier, where string, args ...an
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuietly(rows)
 	for rows.Next() {
 		var key string
 		var e Event
@@ -2806,7 +2780,7 @@ func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...an
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeQuietly(rows)
 	cards := []Card{}
 	var leases []sql.NullString
 	for rows.Next() {
@@ -2852,7 +2826,9 @@ func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...an
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows.Close()
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
 	if err := s.waiting(ctx, q, cards); err != nil {
 		return nil, err
 	}
@@ -2882,7 +2858,7 @@ func (s *SQL) waiting(ctx context.Context, q querier, cards []Card) error {
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer closeQuietly(rows)
 	done, closed := map[string]bool{}, map[string]bool{}
 	for rows.Next() {
 		var k, status string

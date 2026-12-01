@@ -1,5 +1,5 @@
 // "From GitHub": pick repositories the signed-in account can reach and import
-// them in one request (PLAN D6). Rows are built once per repo and updated in
+// them in one request. Rows are built once per repo and updated in
 // place, so focus and typed filter text survive every change.
 import { h, iconAction, loader, relabel, setBusy } from "../dom.js";
 import { sentence } from "./create.js";

@@ -137,10 +137,7 @@ func (g *gitCLI) ReadFile(ctx context.Context, src Source, branch, path string) 
 		return nil, readErr(ReasonTooLarge)
 	}
 	out, _, err := g.run(ctx, repo, "show", obj)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
+	return out, err
 }
 
 func (g *gitCLI) Commits(ctx context.Context, src Source, branch, key string, since time.Time, cur Cursor) ([]Commit, Cursor, error) {
@@ -324,7 +321,8 @@ func (g *gitCLI) create(ctx context.Context, repo, rawURL string) error {
 	if err != nil {
 		return readErr(ReasonUnsupported)
 	}
-	defer os.RemoveAll(tmp)
+	// After the rename tmp is gone; on failure a leftover is swept by the next New.
+	defer func() { _ = os.RemoveAll(tmp) }()
 	if _, _, err := g.run(ctx, "", "init", "--quiet", "--bare", "--", tmp); err != nil {
 		return err
 	}
@@ -481,11 +479,7 @@ type limitedBuffer struct {
 
 func (l *limitedBuffer) Write(p []byte) (int, error) {
 	if room := l.max - l.buf.Len(); room > 0 {
-		if len(p) > room {
-			l.buf.Write(p[:room])
-		} else {
-			l.buf.Write(p)
-		}
+		l.buf.Write(p[:min(len(p), room)])
 	}
 	return len(p), nil
 }

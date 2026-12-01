@@ -18,25 +18,27 @@ func lockPostgres(ctx context.Context, dsn string, block bool) (func(), error) {
 	if err != nil {
 		return nil, fmt.Errorf("leader lock: %w", err)
 	}
+	// drop closes conn on a path that already returns an error, or when releasing; closing
+	// the session ends the lock even when the unlock fails, so neither error adds anything.
+	drop := func() { _ = conn.Close(context.Background()) }
 	if block {
 		if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", leaderLockID); err != nil {
-			conn.Close(context.Background())
+			drop()
 			return nil, err
 		}
 	} else {
 		var got bool
 		if err := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", leaderLockID).Scan(&got); err != nil {
-			conn.Close(context.Background())
+			drop()
 			return nil, err
 		}
 		if !got {
-			conn.Close(context.Background())
+			drop()
 			return nil, fail(Busy, "another cardout process holds the database lock")
 		}
 	}
 	return releaseOnce(func() {
-		ctx := context.Background()
-		_, _ = conn.Exec(ctx, "SELECT pg_advisory_unlock($1)", leaderLockID)
-		conn.Close(ctx)
+		_, _ = conn.Exec(context.Background(), "SELECT pg_advisory_unlock($1)", leaderLockID) // drop ends the lock anyway
+		drop()
 	}), nil
 }

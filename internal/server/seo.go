@@ -104,14 +104,13 @@ func registerSEO(r *gin.Engine, logger zerolog.Logger, st store.Store, publicURL
 		}
 		return "http://" + c.Request.Host
 	}
-	internal := func(c *gin.Context, err error) {
-		logger.Error().Err(err).Str("path", c.Request.URL.Path).Msg("seo request failed")
-		c.Header("Cache-Control", "no-cache")
-		c.Data(http.StatusInternalServerError, textType, []byte("internal error\n"))
-	}
 	serve := func(c *gin.Context, status int, typ string, body []byte) {
 		c.Header("Cache-Control", "no-cache")
 		c.Data(status, typ, body)
+	}
+	internal := func(c *gin.Context, err error) {
+		logger.Error().Err(err).Str("path", c.Request.URL.Path).Msg("seo request failed")
+		serve(c, http.StatusInternalServerError, textType, []byte("internal error\n"))
 	}
 	public := func(c *gin.Context) ([]store.Repo, bool) {
 		repos, err := st.PublicRepos(c.Request.Context())

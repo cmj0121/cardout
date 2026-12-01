@@ -288,6 +288,21 @@ func TestMergeCheckBaseGone(t *testing.T) {
 	}
 }
 
+// An imported card may carry a verify base shorter than a commit SHA; its note must not panic.
+func TestMergeCheckShortBaseGone(t *testing.T) {
+	e := newMCEnv(t, "")
+	e.rd.push(mcURL, e.commit(1))
+	short := "abc"
+	due := []store.Card{{Key: "CO-1", CreatedAt: e.now().Format(time.RFC3339), VerifyBase: &short}}
+	sc, _, err := e.mc.landed(e.ctx, gitsrc.Source{URL: mcURL}, "main", "Cardout", due)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := sc.Notes["CO-1"], "verify base abc is no longer on main"; got != want {
+		t.Fatalf("note = %q, want %q", got, want)
+	}
+}
+
 func TestMergeCheckLandedMustStillMatch(t *testing.T) {
 	e := newMCEnv(t, "")
 	base, other := sha(1), sha(2)
