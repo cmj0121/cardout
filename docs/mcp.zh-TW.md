@@ -166,6 +166,22 @@ card 的 agent 會在每個 commit 的 trailer 旁加上 `Refs: #<number>`，並
 每張 card 也帶有 `dependsOn`（它相依的 card 鍵值）、`waitingOn`（`initial` 或 `queued` 的 card 仍在等待的相依）
 與 `closedDeps`（其中已被關閉的）；沒有時都是 `[]`（見[相依](#相依)）。
 
+### 簡寫鍵值
+
+每張 card 也帶有 `shortKey`，即去掉儲存庫 hash 的鍵值：`CO-3F9A1B2C-86` 的簡寫為 `CO-86`。每個接受 `key` 的工具
+也接受簡寫，並可選擇帶上 `repo`（儲存庫 hash）：
+
+| 輸入                      | 解析結果                                                                |
+| ------------------------- | ----------------------------------------------------------------------- |
+| `CO-<ID>` 與 `repo`       | `CO-<repo>-<ID>`；該儲存庫沒有 `<ID>` 時回傳 `not_found`。              |
+| `CO-<ID>`，只在一個儲存庫 | 該 card 的完整鍵值。                                                    |
+| `CO-<ID>`，在多個儲存庫   | `invalid`，並列出所有候選完整鍵值：請帶上 `repo` 或改用完整鍵值再呼叫。 |
+| `CO-<ID>`，不在任何儲存庫 | `not_found`，與先前相同。                                               |
+| 完整鍵值 `CO-<HASH>-<ID>` | 原樣使用；忽略 `repo`。                                                 |
+
+簡寫只用於工具的 `key` 輸入：`stacked_on`、`depends_on`、`parent` 與 `exclude` 仍須使用完整鍵值；
+[merge 檢查](#merge-檢查)也只認完整鍵值的 trailer，因此 `Cardout: CO-86` 絕不會讓 card 變成 merged。
+
 `card_wait` 回傳 `{cards}`：依排序回傳所有未被認領、處於 `queued`、`planning`、`processing` 或 `verifying`、
 鍵值不在 `exclude` 中且 `waitingOn` 為空的 task 與 bug；已有符合的 card 時立即回傳，否則一出現就回傳。它最多等待 `timeout_seconds`
 （1..120，預設 60）；`exclude` 最多 500 個鍵值。沒有 card 可以開始的協調者會呼叫它閒置等待，直到人類排入更多工作。
@@ -311,6 +327,8 @@ bug、不是 `closed`，而且不能形成環：不合格的 base 會回傳 `inv
 `card_file` 也接受 `for_agent?`、`model?` 與 `depends_on?[]`，`card_file_tree` 的每個節點亦同。
 
 `card_pick` 回傳 card 以及 `pick_token`，上面每個持有者工具都要帶上它（見[認領 token](#認領-token)）。
+
+上面每個接受 `key` 的工具也接受 `repo?`，即簡寫鍵值 `CO-<ID>` 所在的儲存庫（見[簡寫鍵值](#簡寫鍵值)）。
 
 `card_list` 的 `q` 比對 subject 或 summary 含有該文字的 card，不分大小寫，最多 200 個字元。
 

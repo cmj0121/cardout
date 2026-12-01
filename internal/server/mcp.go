@@ -213,46 +213,53 @@ type cardListOut struct {
 }
 
 type keyIn struct {
-	Key string `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7"`
+	Key  string `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7, or its short form CO-7 with repo or when only one repository has card 7"`
+	Repo string `json:"repo,omitempty" jsonschema:"repository hash the short key CO-<ID> is in; optional"`
 }
 
 type agentKeyIn struct {
 	Agent string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
-	Key   string `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7"`
+	Key   string `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7, or its short form CO-7 with repo or when only one repository has card 7"`
+	Repo  string `json:"repo,omitempty" jsonschema:"repository hash the short key CO-<ID> is in; optional"`
 }
 
 // holderKeyIn names a card a holder tool acts on, with the token of its pick.
 type holderKeyIn struct {
 	Agent     string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
-	Key       string `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7"`
+	Key       string `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7, or its short form CO-7 with repo or when only one repository has card 7"`
+	Repo      string `json:"repo,omitempty" jsonschema:"repository hash the short key CO-<ID> is in; optional"`
 	PickToken string `json:"pick_token" jsonschema:"the pick_token your card_pick returned"`
 }
 
 // holderTextIn is holderKeyIn with a comment.
 type holderTextIn struct {
 	Agent     string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
-	Key       string `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7"`
+	Key       string `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7, or its short form CO-7 with repo or when only one repository has card 7"`
+	Repo      string `json:"repo,omitempty" jsonschema:"repository hash the short key CO-<ID> is in; optional"`
 	PickToken string `json:"pick_token" jsonschema:"the pick_token your card_pick returned"`
 	Text      string `json:"text" jsonschema:"comment recorded on the card"`
 }
 
 type cardReleaseIn struct {
 	Agent string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
-	Key   string `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7"`
+	Key   string `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7, or its short form CO-7 with repo or when only one repository has card 7"`
+	Repo  string `json:"repo,omitempty" jsonschema:"repository hash the short key CO-<ID> is in; optional"`
 	Text  string `json:"text,omitempty" jsonschema:"optional comment recorded on the card"`
 }
 
 // holderReleaseIn is holderKeyIn with an optional comment.
 type holderReleaseIn struct {
 	Agent     string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
-	Key       string `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7"`
+	Key       string `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7, or its short form CO-7 with repo or when only one repository has card 7"`
+	Repo      string `json:"repo,omitempty" jsonschema:"repository hash the short key CO-<ID> is in; optional"`
 	PickToken string `json:"pick_token" jsonschema:"the pick_token your card_pick returned"`
 	Text      string `json:"text,omitempty" jsonschema:"optional comment recorded on the card"`
 }
 
 type cardStatusIn struct {
 	Agent     string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
-	Key       string `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7"`
+	Key       string `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7, or its short form CO-7 with repo or when only one repository has card 7"`
+	Repo      string `json:"repo,omitempty" jsonschema:"repository hash the short key CO-<ID> is in; optional"`
 	PickToken string `json:"pick_token" jsonschema:"the pick_token your card_pick returned"`
 	To        string `json:"to" jsonschema:"next status: planning (from queued), processing or verifying"`
 	Text      string `json:"text" jsonschema:"comment explaining the move"`
@@ -290,7 +297,8 @@ type cardWaitIn struct {
 
 type cardLinkIn struct {
 	Agent     string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
-	Key       string `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7"`
+	Key       string `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7, or its short form CO-7 with repo or when only one repository has card 7"`
+	Repo      string `json:"repo,omitempty" jsonschema:"repository hash the short key CO-<ID> is in; optional"`
 	PickToken string `json:"pick_token" jsonschema:"the pick_token your card_pick returned"`
 	Branch    string `json:"branch,omitempty" jsonschema:"git branch the work is on; empty leaves it unchanged"`
 	PR        string `json:"pr,omitempty" jsonschema:"pull request URL (http or https); empty leaves it unchanged"`
@@ -346,7 +354,11 @@ func holderTool(s *mcp.Server, m *mcpTools, name, desc string, fn func(context.C
 		if err != nil {
 			return store.Card{}, err
 		}
-		return fn(ctx, in.Key, in.Text, by)
+		key, err := m.st.ResolveKey(ctx, in.Key, in.Repo)
+		if err != nil {
+			return store.Card{}, err
+		}
+		return fn(ctx, key, in.Text, by)
 	})
 }
 
@@ -440,12 +452,20 @@ func (m *mcpTools) register(s *mcp.Server) {
 		})
 	addTool(s, m, "card_get", "Read one card with its activity log.",
 		func(ctx context.Context, in keyIn) (store.Card, error) {
-			return st.GetCard(ctx, in.Key)
+			key, err := st.ResolveKey(ctx, in.Key, in.Repo)
+			if err != nil {
+				return store.Card{}, err
+			}
+			return st.GetCard(ctx, key)
 		})
 	nodeSchema := recursiveSchema[store.Node, store.Node]("node")
 	addSchemaTool(s, m, &mcp.Tool{Name: "card_tree", Description: "Read a card and all of its descendants.", OutputSchema: nodeSchema},
 		func(ctx context.Context, in keyIn) (store.Node, error) {
-			return st.Tree(ctx, in.Key)
+			key, err := st.ResolveKey(ctx, in.Key, in.Repo)
+			if err != nil {
+				return store.Node{}, err
+			}
+			return st.Tree(ctx, key)
 		})
 
 	addTool(s, m, "card_file", "File one new card at the bottom of the repository's backlog.",
@@ -479,7 +499,11 @@ func (m *mcpTools) register(s *mcp.Server) {
 			if err != nil {
 				return pickOut{}, err
 			}
-			c, err := st.PickCard(ctx, in.Key, by)
+			key, err := st.ResolveKey(ctx, in.Key, in.Repo)
+			if err != nil {
+				return pickOut{}, err
+			}
+			c, err := st.PickCard(ctx, key, by)
 			return pickOut{Card: c, PickToken: c.PickToken}, err
 		})
 	queueTool := func(name, desc string, fn func(context.Context, string, string, store.Actor) ([]store.Card, error)) {
@@ -488,7 +512,11 @@ func (m *mcpTools) register(s *mcp.Server) {
 			if err != nil {
 				return cardsOut{}, err
 			}
-			cards, err := fn(ctx, in.Key, in.Text, by)
+			key, err := st.ResolveKey(ctx, in.Key, in.Repo)
+			if err != nil {
+				return cardsOut{}, err
+			}
+			cards, err := fn(ctx, key, in.Text, by)
 			return cardsOut{Cards: cards}, err
 		})
 	}
@@ -502,7 +530,11 @@ func (m *mcpTools) register(s *mcp.Server) {
 			if err != nil {
 				return store.Card{}, err
 			}
-			return st.ReleaseCard(ctx, in.Key, in.Text, by)
+			key, err := st.ResolveKey(ctx, in.Key, in.Repo)
+			if err != nil {
+				return store.Card{}, err
+			}
+			return st.ReleaseCard(ctx, key, in.Text, by)
 		})
 	addTool(s, m, "card_renew", "Holder only. Extend your lease on a card you are still working on.",
 		func(ctx context.Context, in holderKeyIn) (store.Card, error) {
@@ -510,7 +542,11 @@ func (m *mcpTools) register(s *mcp.Server) {
 			if err != nil {
 				return store.Card{}, err
 			}
-			return st.RenewCard(ctx, in.Key, by)
+			key, err := st.ResolveKey(ctx, in.Key, in.Repo)
+			if err != nil {
+				return store.Card{}, err
+			}
+			return st.RenewCard(ctx, key, by)
 		})
 	addTool(s, m, "card_status", "Holder only. Move a card you hold to its next status, with a comment.",
 		func(ctx context.Context, in cardStatusIn) (store.Card, error) {
@@ -518,7 +554,11 @@ func (m *mcpTools) register(s *mcp.Server) {
 			if err != nil {
 				return store.Card{}, err
 			}
-			c, err := st.SetStatus(ctx, in.Key, in.To, in.Text, by)
+			key, err := st.ResolveKey(ctx, in.Key, in.Repo)
+			if err != nil {
+				return store.Card{}, err
+			}
+			c, err := st.SetStatus(ctx, key, in.To, in.Text, by)
 			if err != nil {
 				return c, err
 			}
@@ -534,19 +574,23 @@ func (m *mcpTools) register(s *mcp.Server) {
 			if branch == nil && pr == nil && in.StackedOn == nil && in.DependsOn == nil {
 				return store.Card{}, invalid("branch, pr, stacked_on or depends_on is required")
 			}
+			key, err := st.ResolveKey(ctx, in.Key, in.Repo)
+			if err != nil {
+				return store.Card{}, err
+			}
 			var c store.Card
 			if in.DependsOn != nil {
-				if c, err = st.DependCard(ctx, in.Key, *in.DependsOn, by); err != nil {
+				if c, err = st.DependCard(ctx, key, *in.DependsOn, by); err != nil {
 					return c, err
 				}
 			}
 			if in.StackedOn != nil {
-				if c, err = st.StackCard(ctx, in.Key, in.StackedOn, by); err != nil {
+				if c, err = st.StackCard(ctx, key, in.StackedOn, by); err != nil {
 					return c, err
 				}
 			}
 			if branch != nil || pr != nil {
-				return st.LinkCard(ctx, in.Key, branch, pr, by)
+				return st.LinkCard(ctx, key, branch, pr, by)
 			}
 			return c, nil
 		})

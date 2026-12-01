@@ -253,6 +253,10 @@ func (n *notifying) GetCard(ctx context.Context, key string) (store.Card, error)
 	return n.st.GetCard(ctx, key)
 }
 
+func (n *notifying) ResolveKey(ctx context.Context, key, repo string) (string, error) {
+	return n.st.ResolveKey(ctx, key, repo)
+}
+
 func (n *notifying) Ancestors(ctx context.Context, key string) ([]store.Card, error) {
 	return n.st.Ancestors(ctx, key)
 }

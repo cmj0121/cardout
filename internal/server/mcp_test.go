@@ -1209,3 +1209,62 @@ func TestMCPRunReport(t *testing.T) {
 		t.Fatalf("GET runs = %d %+v, %v", res.StatusCode, listed, err)
 	}
 }
+
+func TestMCPShortKey(t *testing.T) {
+	sess := mcpSession(t, mcpServer(t).URL)
+	kb := func(id int) string { return "CO-" + repoB + "-" + fmt.Sprint(id) }
+	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "name": "A", "url": "https://example.invalid/t/a"})
+	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "name": "B", "url": "https://example.invalid/t/b"})
+	for _, repo := range []string{repoA, repoA, repoB} {
+		call[store.Card](t, sess, "card_file", map[string]any{"agent": "a", "repo": repo, "type": "task", "subject": "t", "ac": []string{"ok"}})
+	}
+
+	got := call[store.Card](t, sess, "card_get", map[string]any{"key": "CO-2"})
+	if got.Key != ka(2) || got.ShortKey != "CO-2" {
+		t.Fatalf("card_get CO-2 = %s (%s), want %s (CO-2)", got.Key, got.ShortKey, ka(2))
+	}
+	if got := call[store.Card](t, sess, "card_get", map[string]any{"key": "CO-1", "repo": repoB}); got.Key != kb(1) {
+		t.Fatalf("card_get CO-1 in %s = %s, want %s", repoB, got.Key, kb(1))
+	}
+	if got := call[store.Node](t, sess, "card_tree", map[string]any{"key": "CO-2"}); got.Card.Key != ka(2) {
+		t.Fatalf("card_tree CO-2 = %s, want %s", got.Card.Key, ka(2))
+	}
+	res := callTool(t, sess, "card_get", map[string]any{"key": "CO-1"})
+	if text := resultText(res); !res.IsError || !strings.HasPrefix(text, "invalid: ") || !strings.Contains(text, ka(1)) || !strings.Contains(text, kb(1)) {
+		t.Fatalf("card_get CO-1 = %q, want invalid naming %s and %s", text, ka(1), kb(1))
+	}
+	callFail(t, sess, "card_get", map[string]any{"key": "CO-9"}, "not_found")
+
+	short := map[string]any{"agent": "a", "key": "CO-1", "repo": repoA}
+	with := func(kv ...any) map[string]any {
+		m := map[string]any{}
+		for k, v := range short {
+			m[k] = v
+		}
+		for i := 0; i < len(kv); i += 2 {
+			m[kv[i].(string)] = kv[i+1]
+		}
+		return m
+	}
+	if cards := call[cardsOut](t, sess, "card_queue", short).Cards; len(cards) != 1 || cards[0].Key != ka(1) {
+		t.Fatalf("card_queue CO-1 = %+v", cards)
+	}
+	picked := call[pickOut](t, sess, "card_pick", short)
+	if picked.Key != ka(1) || picked.ShortKey != "CO-1" || picked.PickToken == "" {
+		t.Fatalf("card_pick CO-1 = %s (%s), token set %v", picked.Key, picked.ShortKey, picked.PickToken != "")
+	}
+	tok := picked.PickToken
+	call[store.Card](t, sess, "card_status", with("pick_token", tok, "to", "planning", "text", "plan"))
+	call[store.Card](t, sess, "card_comment", with("pick_token", tok, "text", "note"))
+	call[store.Card](t, sess, "card_renew", with("pick_token", tok))
+	if c := call[store.Card](t, sess, "card_link", with("pick_token", tok, "branch", "feat/short")); c.Key != ka(1) || c.Branch == nil || *c.Branch != "feat/short" {
+		t.Fatalf("card_link CO-1 = %+v", c)
+	}
+	if c := call[store.Card](t, sess, "card_release", with("pick_token", tok)); c.Key != ka(1) || c.Pick != nil {
+		t.Fatalf("card_release CO-1 = %+v", c)
+	}
+	full := call[store.Card](t, sess, "card_get", map[string]any{"key": ka(1)})
+	if full.Status != "planning" || full.Activity[len(full.Activity)-1].Kind != "release" {
+		t.Fatalf("card %s after short-key holder calls: status %s, activity %+v", ka(1), full.Status, full.Activity)
+	}
+}

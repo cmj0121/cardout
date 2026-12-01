@@ -63,6 +63,8 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 處於其他狀態或已被 agent 持有的 task 或 bug 回傳 `forbidden`，沒有可移動 card 的 epic 或 story 回傳 `invalid`。
 `runs` 回傳 `{runs}`，即 agent 以 MCP 工具 `run_report` 存入的報告（見 [MCP](mcp.zh-TW.md#run-報告)）；
 看板為每個 repo 保留最新的 100 筆。
+`/cards/:key` 路徑中的 `:key` 也可以是簡寫鍵值 `CO-<ID>`，解析方式與 MCP 工具相同（見[簡寫鍵值](mcp.zh-TW.md#簡寫鍵值)），
+可用 `?repo=` 指定儲存庫；每張 card 都帶有 `shortKey`。
 
 ## GitHub issue
 

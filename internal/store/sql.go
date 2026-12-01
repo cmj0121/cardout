@@ -18,6 +18,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -43,6 +44,9 @@ const (
 )
 
 var hashPattern = regexp.MustCompile(`^[0-9A-F]{8}$`)
+
+// shortKeyPattern is a card key without its repo hash, CO-<ID>.
+var shortKeyPattern = regexp.MustCompile(`^CO-([1-9][0-9]*)$`)
 
 // SQL is the Store backed by a SQL database; d holds what differs between databases.
 type SQL struct {
@@ -918,6 +922,36 @@ func (s *SQL) GetCard(ctx context.Context, key string) (Card, error) {
 		return err
 	})
 	return c, err
+}
+
+func (s *SQL) ResolveKey(ctx context.Context, key, repo string) (string, error) {
+	m := shortKeyPattern.FindStringSubmatch(key)
+	if m == nil {
+		return key, nil
+	}
+	if repo != "" {
+		return "CO-" + repo + "-" + m[1], nil
+	}
+	id, err := strconv.ParseInt(m[1], 10, 32)
+	if err != nil {
+		return key, nil // beyond the id column's range: no card has it, so the lookup fails as not found
+	}
+	var keys []string
+	err = s.read(ctx, func(q querier) error {
+		var err error
+		keys, err = s.keys(ctx, q, "id = ?", id)
+		return err
+	})
+	switch {
+	case err != nil:
+		return "", err
+	case len(keys) == 1:
+		return keys[0], nil
+	case len(keys) > 1:
+		slices.Sort(keys)
+		return "", fail(Invalid, "%s is in several repositories (%s); pass repo or the full key", key, strings.Join(keys, ", "))
+	}
+	return key, nil
 }
 
 func (s *SQL) Ancestors(ctx context.Context, key string) ([]Card, error) {
@@ -2741,6 +2775,7 @@ func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...an
 			&issueNumber, &issueURL, &syncError, &syncAttempts, &syncAt, &c.StackedOn, &deps); err != nil {
 			return nil, err
 		}
+		c.ShortKey = "CO-" + strconv.Itoa(c.ID)
 		c.DependsOn, c.WaitingOn, c.ClosedDeps = []string{}, []string{}, []string{}
 		if deps.Valid {
 			if err := json.Unmarshal([]byte(deps.String), &c.DependsOn); err != nil {
