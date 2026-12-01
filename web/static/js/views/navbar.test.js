@@ -168,21 +168,23 @@ const current = (nav) =>
     .map((n) => n.dataset.view);
 
 const VIEWS = [
+  ["#/overview", "overview"],
   ["#/board?repo=A7C04E91&type=bug", "board"],
   ["#/repo/settings?repo=A7C04E91", "settings"],
   ["#/status/blocked?repo=A7C04E91", "blocked"],
   ["#/status/closed?repo=A7C04E91", "closed"],
 ];
 
-test("currentView and viewHash name the four navbar views", () => {
+test("currentView and viewHash name the five navbar views", () => {
   assert.deepEqual(
     VIEWS.map(([hash]) => currentView(parse(hash))),
-    ["board", "settings", "blocked", "closed"],
+    ["overview", "board", "settings", "blocked", "closed"],
   );
   const f = { repo: "A7C04E91", type: ["bug"] };
   assert.deepEqual(
     NAV_VIEWS.map(([view]) => viewHash(view, f)),
     [
+      "#/overview",
       "#/board?repo=A7C04E91&type=bug",
       "#/status/blocked?repo=A7C04E91&type=bug",
       "#/status/closed?repo=A7C04E91&type=bug",
@@ -190,11 +192,12 @@ test("currentView and viewHash name the four navbar views", () => {
     ],
   );
   assert.equal(viewHash("closed", { repo: null, type: [] }), "#/status/closed");
+  assert.equal(viewHash("overview", { repo: null, type: [] }), "#/overview");
 });
 
-test("the navbar is the same on the board, Repo setup and the status pages", async () => {
+test("the navbar is the same on the overview, board, Repo setup and status pages", async () => {
   const { nav, show, badge } = setup();
-  await show(VIEWS[0][0]);
+  await show(VIEWS[1][0]);
   const first = {
     order: nav.el.children.map((n) => n.className),
     nodes: frame(nav.el),
@@ -212,6 +215,7 @@ test("the navbar is the same on the board, Repo setup and the status pages", asy
   assert.deepEqual(first.labels, [
     "Merge checker",
     "Notify me of changes while this tab is hidden",
+    "Overview",
     "Board",
     "Blocked",
     "Closed",
@@ -220,7 +224,8 @@ test("the navbar is the same on the board, Repo setup and the status pages", asy
     "New card",
   ]);
 
-  for (const [hash, view] of VIEWS) {
+  // The overview names no repo, so it shows the first one's actions.
+  for (const [hash, view] of VIEWS.slice(1)) {
     await show(hash);
     assert.deepEqual(current(nav), [view], hash);
     const nodes = frame(nav.el);
@@ -228,6 +233,8 @@ test("the navbar is the same on the board, Repo setup and the status pages", asy
     nodes.forEach((n, i) => assert.equal(n, first.nodes[i], `${hash} #${i}`));
     assert.deepEqual(labels(nav.el), first.labels, hash);
   }
+  await show("#/overview");
+  assert.deepEqual(current(nav), ["overview"]);
   nav.stop();
 });
 
@@ -277,6 +284,7 @@ test("links carry the repo and type filter; picking a repo stays in the view", a
       .map((n) => [n.dataset.view, n.attrs.href]),
   );
   assert.deepEqual(hrefs, {
+    overview: "#/overview",
     board: "#/board?repo=3F9A1B2C&type=bug",
     blocked: "#/status/blocked?repo=3F9A1B2C&type=bug",
     closed: "#/status/closed?repo=3F9A1B2C&type=bug",
@@ -296,11 +304,37 @@ test("links carry the repo and type filter; picking a repo stays in the view", a
   pick("A7C04E91");
   await show("#/status/closed?repo=3F9A1B2C");
   pick("A7C04E91");
+  await show("#/overview");
+  pick("A7C04E91");
   assert.deepEqual(went, [
     "#/board?repo=A7C04E91&type=bug",
     "#/repo/settings?repo=A7C04E91",
     "#/status/closed?repo=A7C04E91",
+    "#/board?repo=A7C04E91",
   ]);
+  nav.stop();
+});
+
+test("Overview shows only while there are two or more repos", async () => {
+  const { nav, show, api } = setup({ repos: [REPOS[0]] });
+  const overview = () =>
+    walk(nav.el).find((n) => n.dataset.view === "overview");
+  await show("#/board?repo=3F9A1B2C");
+  assert.equal(overview(), undefined);
+  api.repos = REPOS;
+  api.change();
+  await settle();
+  assert.equal(overview().attrs.href, "#/overview");
+  assert.equal(overview().attrs["aria-label"], "Overview");
+  assert.equal(
+    overview().children.at(-1).className,
+    "tip",
+    "a tip names it on hover and focus",
+  );
+  api.repos = [REPOS[1]];
+  api.change();
+  await settle();
+  assert.equal(overview(), undefined);
   nav.stop();
 });
 
@@ -410,10 +444,11 @@ test("the current view's icon is solid and the others are outline", async () => 
   nav.stop();
 });
 
-test("Board, Blocked and Closed show their own view icons, solid when current", async () => {
+test("Overview, Board, Blocked and Closed show their own view icons, solid when current", async () => {
   assert.deepEqual(
     NAV_VIEWS.map(([view, name]) => [view, name]),
     [
+      ["overview", "overview"],
       ["board", "board"],
       ["blocked", "blocked"],
       ["closed", "closed"],

@@ -17,8 +17,8 @@ import (
 // metricsPath is where the Prometheus metrics are served; remoteGate keeps it loopback only, and service mode needs authentication.
 const metricsPath = "/metrics"
 
-// eventsRoute is the route template of the SSE event stream.
-const eventsRoute = "/api/v1/repos/:hash/events"
+// eventsRoute and allEventsRoute are the route templates of the SSE event streams.
+const eventsRoute, allEventsRoute = "/api/v1/repos/:hash/events", "/api/v1/events"
 
 // Merge-check results, the only values of cardout_merge_checks_total's result label.
 const (
@@ -133,7 +133,7 @@ func checkResult(read bool, err error) string {
 
 // isStream reports whether a request to route is a long-lived SSE stream.
 func isStream(method, route string) bool {
-	return route == eventsRoute || route == "/mcp" && method == http.MethodGet
+	return route == eventsRoute || route == allEventsRoute || route == "/mcp" && method == http.MethodGet
 }
 
 // normalizeMethod bounds the method label to the standard methods and "other".

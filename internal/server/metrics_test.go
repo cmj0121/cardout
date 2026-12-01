@@ -104,6 +104,7 @@ func TestMetricsStreamsExcludedFromHistogram(t *testing.T) {
 		want          bool
 	}{
 		{http.MethodGet, eventsRoute, true},
+		{http.MethodGet, allEventsRoute, true},
 		{http.MethodGet, "/mcp", true},
 		{http.MethodPost, "/mcp", false},
 		{http.MethodGet, "/api/v1/repos/:hash/cards", false},

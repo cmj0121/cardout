@@ -79,6 +79,7 @@ export default {
   "time.hoursMinutes": "{hours} {minutes}",
 
   // Navbar and account menu
+  "nav.overview": "總覽",
   "nav.board": "看板",
   "nav.settings": "儲存庫設定",
   "nav.actions": "動作",
@@ -281,6 +282,14 @@ export default {
 
   // Status pages
   "status.loading": "正在載入卡片…",
+  "overview.title": "總覽",
+  "overview.loading": "正在載入儲存庫…",
+  "overview.repo": "儲存庫",
+  "overview.open": "開啟 {repo} 的看板",
+  "overview.count": "{repo}，{status}：{n}",
+  "overview.show": "展開 {repo} 被阻擋的卡片",
+  "overview.hide": "收合 {repo} 被阻擋的卡片",
+  "overview.list": "{repo} 被阻擋的卡片",
   "status.empty.blocked": "目前沒有需要人處理的卡片。",
   "status.empty.closed": "還沒有已關閉的卡片。",
   "status.noReason": "沒有記錄阻擋原因",

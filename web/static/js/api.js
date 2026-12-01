@@ -171,6 +171,9 @@ export function createApi({
 
     counts: ({ repo } = {}) => read(`${repoPath(repo)}/counts`),
 
+    // → every repo in listRepos order with its task and bug counts and blocked ones.
+    overview: () => read("/overview").then((out) => out?.repos ?? []),
+
     rules: ({ repo } = {}) =>
       read(`${repoPath(repo)}/rules`).catch(orNull((e) => e.status === 404)),
 
@@ -229,8 +232,8 @@ export function createApi({
       return () => listeners.delete(fn);
     },
 
-    // Streams `repo`'s changes into the subscribers; one stream at a time, so
-    // watching another repo closes the previous one. While busy() is true a
+    // Streams `repo`'s changes into the subscribers, or every repo's when it is
+    // null; one stream at a time, so watching another closes the previous one. While busy() is true a
     // change waits, so a redraw does not wipe a drag or half-typed input.
     watch(repo, { busy = () => false, onStatus, keepHidden } = {}) {
       stopWatch?.();
@@ -247,7 +250,7 @@ export function createApi({
       };
       // A closed stream asks a plain read whether the session is gone.
       const authorized = () =>
-        read(`${repoPath(repo)}/counts`).then(
+        read(repo == null ? "/repos" : `${repoPath(repo)}/counts`).then(
           () => true,
           (err) => err.status !== 401,
         );

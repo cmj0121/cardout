@@ -1,5 +1,6 @@
 import { labelTable } from "./i18n.js";
-// Live updates: one EventSource on a repo's /events stream (docs/api.md).
+// Live updates: one EventSource on a repo's /events stream, or with a null
+// repo on the every-repo /events stream (docs/api.md).
 // The server sends `ready` on connect and `change` after each write, from the
 // web or MCP alike; both mean "refetch", so onChange gets a burst at once, at
 // most once per debounce window: { kinds, changes: [{ kind, keys }] }.
@@ -23,7 +24,10 @@ export function connect({
   doc = globalThis.document,
   debounceMs = 250,
 }) {
-  const url = `/api/v1/repos/${encodeURIComponent(repo)}/events`;
+  const url =
+    repo == null
+      ? "/api/v1/events"
+      : `/api/v1/repos/${encodeURIComponent(repo)}/events`;
   let source = null;
   let flushTimer = null;
   let retryTimer = null;
@@ -173,10 +177,14 @@ export function trackDrag(
 // `routes`, or a server without repos, close the stream and report status null.
 // While a followed route has no stream and no listRepos is pending, an api
 // change or a poll every pollMs follows it again, so a later repo opens one.
+// Routes in `wide` follow every repo at once on one stream (watching() is EVERY).
+export const EVERY = "*";
+
 export function createFollower({
   api,
   pickRepo,
   routes,
+  wide = [],
   pollMs = 5000,
   ...watchOpts
 }) {
@@ -217,6 +225,16 @@ export function createFollower({
   }
 
   async function follow(next) {
+    if (wide.includes(next.name)) {
+      route = next;
+      turn++;
+      stopPoll();
+      if (watching === EVERY) return;
+      stop?.();
+      watching = EVERY;
+      stop = api.watch(null, watchOpts);
+      return;
+    }
     if (!routes.includes(next.name)) return unwatch();
     route = next;
     const t = ++turn;

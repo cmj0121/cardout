@@ -42,6 +42,7 @@ import {
   menuLabel,
   nestedUnder,
   nextExpiry,
+  frontColumn,
   parseBoardQuery,
   pickLabel,
   pickRepo,
@@ -65,6 +66,14 @@ test("pickRepo takes a known repo and falls back to the first", () => {
   assert.equal(pickRepo(q("repo=A7C04E91"), repos), "A7C04E91");
   assert.equal(pickRepo(q("repo=DEADBEEF"), repos), "3F9A1B2C");
   assert.equal(pickRepo(q(""), repos), "3F9A1B2C");
+});
+
+test("frontColumn takes a board column from column=, else null", () => {
+  const q = (s) => new URLSearchParams(s);
+  assert.equal(frontColumn(q("repo=AB&column=processing")), "processing");
+  assert.equal(frontColumn(q("column=blocked")), null);
+  assert.equal(frontColumn(q("column=nope")), null);
+  assert.equal(frontColumn(q("")), null);
 });
 
 test("parseBoardQuery keeps known types in canonical order and ignores status", () => {

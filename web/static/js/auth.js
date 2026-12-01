@@ -2,7 +2,8 @@ import { labelTable, t } from "./i18n.js";
 // GitHub sign-in (PLAN D2, D3): the server owns the session cookie; the board
 // only asks who is signed in, links the browser to GitHub and signs out.
 
-const DEFAULT_NEXT = "#/board";
+// The landing route: the overview or the board, by how many repos there are.
+const DEFAULT_NEXT = "#/";
 
 export function safeNext(next) {
   if (typeof next !== "string" || !next.startsWith("#/")) return DEFAULT_NEXT;

@@ -64,6 +64,12 @@ function listParam(query, name, allowed) {
   return out.length === allowed.length ? [] : out;
 }
 
+// The column a link asks to bring in front (`column=`), or null.
+export function frontColumn(query) {
+  const want = query.get("column");
+  return BOARD_STATUSES.includes(want) ? want : null;
+}
+
 // Every board column always shows; an old `status` param is ignored.
 export function parseBoardQuery(query, repos) {
   return {
@@ -1129,6 +1135,10 @@ export function render(root, ctx) {
   const expiry = expiryTimer(() => draw());
   // Where the last drop's slot was, so the dropped card glides from there.
   let landing = null;
+  // A column=… link picks the narrow board's column and, once, scrolls the
+  // wide board to it.
+  let front = frontColumn(route.query);
+  if (front) column = front;
 
   const narrow = mediaQuery(NARROW);
   const reduced = window.matchMedia(REDUCED_MOTION);
@@ -1316,6 +1326,13 @@ export function render(root, ctx) {
       stacks.forEach((s, i) => (s.scrollTop = scroll.tops[i] ?? 0));
     }
 
+    if (front) {
+      if (!single)
+        board
+          .querySelector(`.pile-${front}`)
+          ?.scrollIntoView?.({ block: "nearest", inline: "start" });
+      front = null;
+    }
     if (moved) {
       board.querySelector(`[data-key="${moved}"]`)?.classList.add("settled");
       moved = null;
