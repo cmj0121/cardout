@@ -94,7 +94,9 @@ skill 每次執行開始時，會比對本機的 `VERSION` 與 `skill_version`�
 但 `/mcp` 對不在同一台電腦上、或使用公開 host 的用戶端一律回應 `404`。在 service 模式下，任何電腦都可使用公開 host，
 `/mcp` 則改為需要 bearer token 或 agent token（OAuth access token 也是一種）。使用 agent token 時，每個工具都在該 token 的
 workspace 中、只對 token 與其成員都能存取的儲存庫作用；唯讀 token，或成員對該儲存庫只有讀取權時，會改變內容的工具回
-`forbidden`，每筆事件也會在 `agent` 旁記錄成員（見 [API](api.zh-TW.md#agent-token)）。
+`forbidden`，每筆事件也會在 `agent` 旁記錄成員（見 [API](api.zh-TW.md#agent-token)）。其他 workspace 的 card key
+或儲存庫 hash，每個工具都當作不存在，回 `not_found`。以 OAuth 登入時，成員在同意頁選擇 token 的 workspace、儲存庫與
+權限（見[以 OAuth 登入的用戶端](modes.zh-TW.md#以-oauth-登入的用戶端)）。只帶單一 `repo` 的舊版 skill 照常可用。
 
 ## 工具
 
@@ -103,16 +105,17 @@ workspace 中、只對 token 與其成員都能存取的儲存庫作用；唯讀
 
 ### 儲存庫
 
-| 工具            | 誰能呼叫   | 作用                                                              |
-| --------------- | ---------- | ----------------------------------------------------------------- |
-| `repo_register` | 任何 agent | 以 git URL 註冊儲存庫；伺服器產生它的 hash 並讀取它。             |
-| `repo_sync`     | 任何 agent | 從預設分支重新讀取 `.cardout.yaml`；沒有檔案時使用 `rules_yaml`。 |
-| `repo_rules`    | 任何人     | 讀取目前套用的規則與所儲存的儲存庫資料，不會讀取儲存庫。          |
+| 工具            | 誰能呼叫       | 作用                                                              |
+| --------------- | -------------- | ----------------------------------------------------------------- |
+| `repo_register` | 擁有者、管理員 | 以 git URL 註冊儲存庫；伺服器產生它的 hash 並讀取它。             |
+| `repo_sync`     | 任何 agent     | 從預設分支重新讀取 `.cardout.yaml`；沒有檔案時使用 `rules_yaml`。 |
+| `repo_rules`    | 任何人         | 讀取目前套用的規則與所儲存的儲存庫資料，不會讀取儲存庫。          |
 
 `repo_register` 接受 `https://`、`ssh://` 或 `git@host:owner/repo` 形式的 URL；本機路徑與 `file://` 會被拒絕。
 伺服器儲存正規化後的 URL、產生 8 個字元的 hash，並在回應前先讀取一次儲存庫。看板已有的 URL 會回傳
 `conflict: repository <url> already exists as <HASH>`，agent 可直接使用該 hash。私有儲存庫的 access token
-只能在看板上設定，不能透過 MCP。
+只能在看板上設定，不能透過 MCP。使用 agent token 時，儲存庫加入該 token 的 workspace，URL 是否重複也只在該 workspace
+內比對；只有 owner 或 admin 對全部儲存庫有寫入權的 token 能註冊，其他 token 回 `forbidden`。
 
 `repo_sync` 回傳 `{repo, rules, source, rulesFile}`，有送 `defaults_yaml` 時另帶 `sources`。儲存庫有 URL 且伺服器讀得到時，伺服器會自己從預設分支讀取
 `.cardout.yaml`。`rulesFile` 說明它讀到什麼：
@@ -125,6 +128,12 @@ workspace 中、只對 token 與其成員都能存取的儲存庫作用；唯讀
 
 `rules_yaml` 最多 64 KiB。預設分支沒有檔案時 agent 送出的規則，在每次 merge check 都會沿用，直到預設分支上出現
 `.cardout.yaml`；請見[只留在本機的規則](repo-rules.zh-TW.md#只留在本機的規則)，其中也說明此模式的安全影響。
+
+規則決定每位成員的 agent 在自己電腦上執行什麼（`verify`、`skills`），因此使用 agent token 時，只有 owner 或 admin
+的 token 能送 `rules_yaml` 或 `defaults_yaml`，其他 token 回 `forbidden`；成員的 sync 不會改動已存的 home 全域預設。
+agent 送來的規則（`rules_yaml` 或 `defaults_yaml`）不會讓儲存庫變成公開：其中的 `seo.visibility: public` 仍為
+`private`，除非儲存庫原本已是公開，而這只能由預設分支的 `.cardout.yaml` 設定。每次規則變更都會記錄 agent 與 token
+所屬的成員。
 
 `defaults_yaml`（最多 64 KiB）是 agent 機器上全域預設檔 `~/.cardout.yaml` 或 `~/.cardout.yml` 的內容。伺服器依序以
 內建預設、`defaults_yaml`、儲存庫的檔案（或 `rules_yaml`）逐 key 覆寫：map 逐層合併，清單整個取代；儲存庫檔案寫

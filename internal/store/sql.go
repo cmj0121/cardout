@@ -2181,6 +2181,9 @@ func (s *SQL) storeRules(ctx context.Context, tx *sql.Tx, repo string, row rules
 	if err != nil {
 		return Rules{}, err
 	}
+	if r.Visibility == "public" && agentSentVisibility(source, sources) && !wasPublic(row.rules) {
+		r.Visibility, sources[visibilityKey] = "private", FromBuiltIn
+	}
 	newJSON, err := json.Marshal(r)
 	if err != nil {
 		return Rules{}, err
@@ -2204,8 +2207,8 @@ func (s *SQL) storeRules(ctx context.Context, tx *sql.Tx, repo string, row rules
 		return Rules{}, err
 	}
 	if _, err := tx.ExecContext(ctx,
-		s.q("INSERT INTO repo_rules_log (repo, at, actor_kind, actor_name, old_rules, new_rules, source) VALUES (?, ?, ?, ?, ?, ?, ?)"),
-		repo, at, by.Kind, by.Name, row.rules, string(newJSON), source); err != nil {
+		s.q("INSERT INTO repo_rules_log (repo, at, actor_kind, actor_name, actor_member, old_rules, new_rules, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"),
+		repo, at, by.Kind, by.Name, cmp.Or(by.Member, tokenMember(ctx)), row.rules, string(newJSON), source); err != nil {
 		return Rules{}, err
 	}
 	if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET rules_hash = ? WHERE hash = ?"), nullable(yamlHash), repo); err != nil {
@@ -2217,6 +2220,25 @@ func (s *SQL) storeRules(ctx context.Context, tx *sql.Tx, repo string, row rules
 		}
 	}
 	return r, nil
+}
+
+// visibilityKey is the RuleKeys entry of seo.visibility.
+const visibilityKey = "seo.visibility"
+
+// agentSentVisibility reports whether the visibility in force came from an agent: its home
+// defaults, or rules_yaml standing in for the repository's file.
+func agentSentVisibility(source string, sources map[string]string) bool {
+	from := sources[visibilityKey]
+	return from == FromHome || from == FromRepo && source == SourceAgent
+}
+
+// wasPublic reports whether the stored rules made the repository public. Rules an agent sends
+// keep a repository public but never make it so: that takes the default branch's .cardout.yaml.
+func wasPublic(rules sql.NullString) bool {
+	var r struct {
+		Visibility string `json:"visibility"`
+	}
+	return rules.Valid && json.Unmarshal([]byte(rules.String), &r) == nil && r.Visibility == "public"
 }
 
 // checkTree rejects a tree of more than MaxTreeNodes cards or MaxTreeDepth levels.

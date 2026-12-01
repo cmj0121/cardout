@@ -102,7 +102,10 @@ public host is accepted from any machine, and `/mcp` needs the bearer token or a
 access token is one). With an agent token every tool works in the token's workspace, on the repositories both the
 token and its member reach; a read-only token, or one whose member only reads a repository, gets `forbidden` from
 the tools that change something, and each event names the member beside `agent` (see
-[API](api.md#agent-tokens)).
+[API](api.md#agent-tokens)). A card key or repository hash of another workspace answers `not_found` from every tool,
+as one that does not exist. Signing in with OAuth, the member chooses the token's workspace, repositories and access
+on the consent page (see [Clients that sign in with OAuth](modes.md#clients-that-sign-in-with-oauth)). An older
+skill that names a single `repo` works as before.
 
 ## Tools
 
@@ -113,14 +116,16 @@ Each tool returns its result as JSON. "Holder only" tools work only for the agen
 
 | Tool            | Who may call | What it does                                                                     |
 | --------------- | ------------ | -------------------------------------------------------------------------------- |
-| `repo_register` | Any agent    | Registers a repository by git URL; the server generates its hash and reads it.   |
+| `repo_register` | Owner, admin | Registers a repository by git URL; the server generates its hash and reads it.   |
 | `repo_sync`     | Any agent    | Re-reads `.cardout.yaml` on the default branch, or uses `rules_yaml` without it. |
 | `repo_rules`    | Anyone       | Reads the rules in force and the stored repository, without reading it.          |
 
 `repo_register` takes an `https://`, `ssh://` or `git@host:owner/repo` URL; local paths and `file://` are refused.
 The server stores the canonical form, generates the 8-character hash, and reads the repository before it answers.
 A URL the board already has returns `conflict: repository <url> already exists as <HASH>`, so an agent can use that
-hash. Access tokens for private repositories are set on the board, never through MCP.
+hash. Access tokens for private repositories are set on the board, never through MCP. With an agent token the
+repository joins the token's workspace, and the URL is checked against that workspace's repositories alone; only an
+owner's or admin's token with write access to every repository may register one, any other answers `forbidden`.
 
 `repo_sync` returns `{repo, rules, source, rulesFile}`, plus `sources` when it was sent `defaults_yaml`. When the
 repository has a URL and the server can read it, the
@@ -135,6 +140,13 @@ server reads `.cardout.yaml` from the default branch itself. `rulesFile` says wh
 `rules_yaml` is at most 64 KiB. Rules an agent sent while the default branch has no file stay in force on every merge
 check until a `.cardout.yaml` lands there; see [Rules kept local](repo-rules.md#rules-kept-local), which also covers
 what this mode means for security.
+
+Rules decide what every member's agents run on their own machines (`verify`, `skills`), so with an agent token only
+an owner's or admin's may send `rules_yaml` or `defaults_yaml`; any other answers `forbidden`, and a member's sync
+leaves the home defaults stored as they were. Rules an agent sends (`rules_yaml` or `defaults_yaml`) never make a
+repository public: `seo.visibility: public` from them stays `private` unless the repository already was public, which
+only the default branch's `.cardout.yaml` can make it. Each change of the rules is logged with the agent and the
+token's member.
 
 `defaults_yaml` (at most 64 KiB) is the text of the agent machine's global defaults file, `~/.cardout.yaml` or
 `~/.cardout.yml`. The server lays the built-in defaults, then `defaults_yaml`, then the repository's file (or

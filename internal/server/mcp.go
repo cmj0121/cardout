@@ -440,6 +440,10 @@ func (m *mcpTools) register(s *mcp.Server) {
 			if err != nil {
 				return repoSyncOut{}, err
 			}
+			manager := setsRules(ctx)
+			if !manager && (in.RulesYAML != "" || in.DefaultsYAML != "") {
+				return repoSyncOut{}, errRulesByManager
+			}
 			var defaults []byte
 			if in.DefaultsYAML != "" {
 				defaults = []byte(in.DefaultsYAML)
@@ -452,6 +456,9 @@ func (m *mcpTools) register(s *mcp.Server) {
 			out, err := m.syncRules(ctx, in, by)
 			if err != nil {
 				return repoSyncOut{}, err
+			}
+			if !manager {
+				return out, nil // a member's sync keeps the home defaults an owner or admin sent
 			}
 			// The home defaults go on top of whichever repository file the sync just took.
 			if _, out.Rules, err = st.SyncDefaults(ctx, in.Repo, defaults, by); err != nil {

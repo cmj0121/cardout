@@ -116,7 +116,7 @@ never the token.
 A request is authenticated when it carries one of these credentials:
 
 - `Authorization: Bearer <agent token>`, a member's own agent token (see [API](api.md#agent-tokens)) or an OAuth
-  access token the owner granted, which is one too (see
+  access token a member granted, which is one too (see
   [Clients that sign in with OAuth](#clients-that-sign-in-with-oauth)). The API, `/mcp` and `/skill/` take it,
   within the token's workspace, repositories and access; `/metrics` answers `forbidden`.
 - `Authorization: Bearer <token>`, equal to `CARDOUT_TOKEN` when it is set. The API, `/mcp`, `/skill/` and
@@ -190,16 +190,20 @@ claude mcp add --transport http cardout https://cards.example.com/mcp
 
 Then run `/mcp` in Claude Code and pick `cardout` to authenticate. The client reads the `401`'s `resource_metadata`,
 the server's metadata at `/.well-known/oauth-authorization-server`, registers itself at `/oauth/register` and opens
-`/oauth/authorize` in the browser. There the owner signs in with GitHub when the browser has no session, and a
-consent page asks to **Allow** or **Deny**. Allow sends a one-time code back to the client, which trades it at
-`/oauth/token` with its PKCE verifier for an access token.
+`/oauth/authorize` in the browser. There a member signs in with GitHub when the browser has no session, and a
+consent page asks to **Allow** or **Deny**, after choosing one of the member's workspaces (**Switch** shows another),
+every repository they reach there or only some of them, and read or write access (a viewer gives read only). Allow
+sends a one-time code back to the client, which trades it at `/oauth/token` with its PKCE verifier for an access
+token.
 
 - Only public clients with `http` loopback redirects (`localhost`, `127.0.0.1` or `[::1]`, any port) register, so a
-  code can reach only a program on the owner's machine; PKCE `S256` is required. Codes last 5 minutes and work once.
-- The access token is an agent token of the owner, never a session: it reaches the `default` workspace's every
-  repository with write access, lasts 30 days, the database keeps only its SHA-256, and it lists among the owner's
-  tokens on the board, where it is revoked. There are no refresh tokens: when it expires the client asks to sign in
-  again. Access tokens issued before version 20 were sessions; they end with the upgrade.
+  code can reach only a program on the member's machine; PKCE `S256` is required. Codes last 5 minutes and work once.
+- The access token is an agent token of the member who consented, never a session: it reaches the workspace,
+  repositories and access chosen, within what the member may do there, lasts 30 days, the database keeps only its
+  SHA-256, and it lists among the member's tokens on the board, where it is revoked. Any member of a workspace may
+  consent; the server checks again, when the code is traded, that they still are and still reach the repositories
+  chosen. There are no refresh tokens: when it expires the client asks to sign in again. Access tokens issued
+  before version 20 were sessions; they end with the upgrade.
 - The browser part runs on the public origin, where the session cookie lives; the protected-resource metadata
   names the `/mcp` of the host the client used.
 

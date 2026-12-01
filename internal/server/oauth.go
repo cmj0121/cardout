@@ -3,26 +3,29 @@ package server
 // OAuth sign-in for MCP clients in service mode, after the MCP authorization spec: CardOut is
 // both the protected resource (/mcp) and its authorization server. A client finds the server
 // from the 401's resource_metadata (RFC 9728) and its metadata (RFC 8414), registers a loopback
-// redirect (RFC 7591), sends the owner through /oauth/authorize (GitHub sign-in when there is no
+// redirect (RFC 7591), sends a member through /oauth/authorize (GitHub sign-in when there is no
 // session, then a consent page) with PKCE S256, and trades the code at /oauth/token for an
-// access token. The token is an agent token of the owner (for the default workspace, every
-// repository, write access), never a session, so the database keeps only its hash.
+// access token. On the consent page the member chooses one of their workspaces, every repository
+// they reach there or some of them, and read or write access; the token is an agent token of
+// theirs with that scope, never a session, so the database keeps only its hash.
 //
 // Registration is stateless: every client is public and may only redirect to loopback, so the
-// code can reach only a program on the owner's own machine, and PKCE binds it to the client that
+// code can reach only a program on the member's own machine, and PKCE binds it to the client that
 // asked. Codes live in memory for oauthCodeTTL and are used once.
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"html/template"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -54,11 +57,17 @@ func oauthPath(p string) bool {
 	return false
 }
 
-// oauthGrant is what an authorization code stands for until it is traded.
+// oauthGrant is what an authorization code stands for until it is traded: the client, the member
+// who consented and the scope they chose.
 type oauthGrant struct {
 	clientID, redirectURI, challenge string
-	login, ownerEmail                string
+	login                            string
 	user                             int64
+	owner                            bool // the server's owner, who owns the default workspace
+	workspace                        int64
+	access                           string
+	allRepos                         bool
+	repos                            []string
 	at                               time.Time
 }
 
@@ -252,34 +261,123 @@ func oauthPage(c *gin.Context, status int, msg string) {
 	c.Abort()
 }
 
-// owner is the session r carries; ok is false without one. err is a store failure. A member's
-// session that is not the owner's answers errNotOwner.
-func (o *oauthServer) owner(r *http.Request) (s store.Session, ok bool, err error) {
+// signedIn is the session r carries; ok is false without one. err is a store failure. The gate
+// admits only the owner and members of a workspace.
+func (o *oauthServer) signedIn(r *http.Request) (s store.Session, ok bool, err error) {
 	s, err = o.au.current(r)
 	if store.CodeOf(err) == store.NotFound {
 		return store.Session{}, false, nil
 	}
-	if err == nil && !o.au.isOwner(s) {
-		return store.Session{}, false, errNotOwner
-	}
 	return s, err == nil, err
 }
 
-// errNotOwner is a signed-in member who is not the server's owner asking for an OAuth token.
-var errNotOwner = errors.New("not the owner")
-
-// ownerFailed answers a failed owner lookup: 403 for a member who is not the owner, else 500.
-func (o *oauthServer) ownerFailed(c *gin.Context, err error) {
-	if errors.Is(err, errNotOwner) {
-		oauthPage(c, http.StatusForbidden, "Only this server's owner can connect an application to it.")
-		return
-	}
+// sessionFailed answers a failed session or workspace lookup.
+func (o *oauthServer) sessionFailed(c *gin.Context, err error) {
 	o.logger.Error().Err(err).Msg("oauth: session lookup failed")
 	oauthPage(c, http.StatusInternalServerError, "Internal error.")
 }
 
-// authorize shows the consent page to the signed-in owner, or sends the browser through
-// GitHub sign-in first and back here.
+// consentWorkspace is a workspace the signed-in member may give an application access to.
+type consentWorkspace struct {
+	store.Workspace
+	ID int64
+}
+
+// workspaces lists the workspaces s's member belongs to, with their role in each; the owner
+// always owns the default one, as on the board.
+func (o *oauthServer) workspaces(ctx context.Context, s store.Session) ([]consentWorkspace, error) {
+	list, err := o.au.st.ListWorkspaces(ctx, s.UserID)
+	if err != nil {
+		return nil, err
+	}
+	var out []consentWorkspace
+	for _, w := range list {
+		if w.Slug == "default" && o.au.isOwner(s) {
+			w.Role = store.RoleOwner
+		}
+		if w.Role == "" {
+			continue
+		}
+		id, err := o.au.st.WorkspaceID(ctx, workspaceSlug(w.Slug))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, consentWorkspace{Workspace: w, ID: id})
+	}
+	return out, nil
+}
+
+// pickWorkspace is the workspace of list named slug ("default" for the default one); with slug
+// empty, the default one, else the first. ok is false when the member is in none, or not in the
+// one named.
+func pickWorkspace(list []consentWorkspace, slug string) (consentWorkspace, bool) {
+	for _, w := range list {
+		if w.Slug == slug || slug == "" && w.Slug == "default" {
+			return w, true
+		}
+	}
+	if slug == "" && len(list) > 0 {
+		return list[0], true
+	}
+	return consentWorkspace{}, false
+}
+
+// reposOf lists the repositories of w that its member reaches: every one for an owner or admin,
+// the ones granted to them for anyone else.
+func (o *oauthServer) reposOf(ctx context.Context, s store.Session, w consentWorkspace) ([]store.Repo, error) {
+	ctx = store.InWorkspace(ctx, w.ID)
+	if needsGrant(w.Role) {
+		ctx = store.AsGrantee(ctx, store.GrantMember, strconv.FormatInt(s.UserID, 10))
+	}
+	return o.au.st.ListRepos(ctx)
+}
+
+// consentScope is the scope a consent form chose: access, and every repository or the ones named.
+type consentScope struct {
+	access   string
+	allRepos bool
+	repos    []string
+}
+
+// readScope reads the scope v chose in w, whose repositories are repos; msg says why it is refused.
+// A form without the fields (an older page) chooses write access to every repository, or read
+// for a viewer.
+func readScope(v url.Values, w consentWorkspace, repos []store.Repo) (consentScope, string) {
+	sc := consentScope{access: v.Get("access"), allRepos: v.Get("repos") != "some"}
+	viewer := w.Role == store.RoleViewer
+	switch {
+	case sc.access == "" && viewer:
+		sc.access = store.AccessRead
+	case sc.access == "":
+		sc.access = store.AccessWrite
+	case sc.access != store.AccessRead && sc.access != store.AccessWrite:
+		return sc, "Choose read or write access."
+	}
+	if viewer && sc.access == store.AccessWrite {
+		return sc, "A viewer can give read access only."
+	}
+	if sc.allRepos {
+		return sc, ""
+	}
+	for _, h := range v["repo"] {
+		if !slices.ContainsFunc(repos, func(r store.Repo) bool { return r.Hash == h }) {
+			return sc, "Choose repositories of this workspace that you can reach."
+		}
+		if !slices.Contains(sc.repos, h) {
+			sc.repos = append(sc.repos, h)
+		}
+	}
+	switch {
+	case len(sc.repos) == 0:
+		return sc, "Choose at least one repository, or every repository."
+	case len(sc.repos) > store.MaxTokenRepos:
+		return sc, "Choose at most " + strconv.Itoa(store.MaxTokenRepos) + " repositories, or every repository."
+	}
+	return sc, ""
+}
+
+// authorize shows the consent page for workspace ?workspace= (see pickWorkspace) to a signed-in
+// member, or sends the browser through GitHub sign-in first and back here.
 func (o *oauthServer) authorize(c *gin.Context) {
 	r := c.Request
 	if origin(o.scheme(r), r.Host) != o.au.origin {
@@ -295,13 +393,28 @@ func (o *oauthServer) authorize(c *gin.Context) {
 		o.back(c, req, map[string]string{"error": code})
 		return
 	}
-	sess, ok, err := o.owner(r)
+	sess, ok, err := o.signedIn(r)
 	if err != nil {
-		o.ownerFailed(c, err)
+		o.sessionFailed(c, err)
 		return
 	}
 	if !ok {
 		redirect(c, "/auth/github/login?next="+url.QueryEscape(r.URL.RequestURI()))
+		return
+	}
+	list, err := o.workspaces(r.Context(), sess)
+	if err != nil {
+		o.sessionFailed(c, err)
+		return
+	}
+	w, ok := pickWorkspace(list, r.URL.Query().Get("workspace"))
+	if !ok {
+		oauthPage(c, http.StatusForbidden, "You are not a member of that workspace.")
+		return
+	}
+	repos, err := o.reposOf(r.Context(), sess, w)
+	if err != nil {
+		o.sessionFailed(c, err)
 		return
 	}
 	u, _ := url.Parse(req.RedirectURI)
@@ -311,11 +424,15 @@ func (o *oauthServer) authorize(c *gin.Context) {
 	c.Header("Referrer-Policy", "same-origin")
 	c.Header("Content-Type", "text/html; charset=utf-8")
 	c.Status(http.StatusOK)
-	_ = consentPage.Execute(c.Writer, consentData{Login: sess.Login, Return: u.Host, Req: req}) // as in oauthPage
+	_ = consentPage.Execute(c.Writer, consentData{ // as in oauthPage
+		Login: sess.Login, Return: u.Host, Req: req,
+		Workspaces: list, Workspace: w, Repos: repos, CanWrite: w.Role != store.RoleViewer,
+	})
 }
 
 // decide takes the consent form: it needs this server's Origin (hostGuard checked its value)
-// and the owner's session, and answers the client with a code or access_denied.
+// and the session of a member of the workspace it names, and answers the client with a code for
+// the scope chosen, or access_denied.
 func (o *oauthServer) decide(c *gin.Context) {
 	r := c.Request
 	if r.Header.Get("Origin") == "" {
@@ -339,18 +456,38 @@ func (o *oauthServer) decide(c *gin.Context) {
 		o.back(c, req, map[string]string{"error": code})
 		return
 	}
-	sess, ok, err := o.owner(r)
+	sess, ok, err := o.signedIn(r)
 	if err != nil {
-		o.ownerFailed(c, err)
+		o.sessionFailed(c, err)
 		return
 	}
 	if !ok {
-		oauthPage(c, http.StatusUnauthorized, "Sign in as the owner first.")
+		oauthPage(c, http.StatusUnauthorized, "Sign in first.")
 		return
 	}
 	if v.Get("decision") != "approve" {
-		o.logger.Info().Str("login", sess.Login).Msg("oauth: access denied by the owner")
+		o.logger.Info().Str("login", sess.Login).Msg("oauth: access denied by the member")
 		o.back(c, req, map[string]string{"error": "access_denied"})
+		return
+	}
+	list, err := o.workspaces(r.Context(), sess)
+	if err != nil {
+		o.sessionFailed(c, err)
+		return
+	}
+	w, ok := pickWorkspace(list, v.Get("workspace"))
+	if !ok {
+		oauthPage(c, http.StatusForbidden, "You are not a member of that workspace.")
+		return
+	}
+	repos, err := o.reposOf(r.Context(), sess, w)
+	if err != nil {
+		o.sessionFailed(c, err)
+		return
+	}
+	sc, msg := readScope(v, w, repos)
+	if msg != "" {
+		oauthPage(c, http.StatusBadRequest, msg)
 		return
 	}
 	b := make([]byte, 32)
@@ -358,9 +495,11 @@ func (o *oauthServer) decide(c *gin.Context) {
 	codeValue := base64.RawURLEncoding.EncodeToString(b)
 	o.addCode(codeValue, oauthGrant{
 		clientID: req.ClientID, redirectURI: req.RedirectURI, challenge: req.Challenge,
-		login: sess.Login, ownerEmail: sess.OwnerEmail, user: sess.UserID, at: authNow(),
+		login: sess.Login, user: sess.UserID, owner: o.au.isOwner(sess),
+		workspace: w.ID, access: sc.access, allRepos: sc.allRepos, repos: sc.repos, at: authNow(),
 	})
-	o.logger.Info().Str("login", sess.Login).Msg("oauth: access granted")
+	o.logger.Info().Str("login", sess.Login).Str("workspace", w.Slug).Str("access", sc.access).
+		Bool("all_repos", sc.allRepos).Int("repos", len(sc.repos)).Msg("oauth: access granted")
 	o.back(c, req, map[string]string{"code": codeValue})
 }
 
@@ -405,8 +544,9 @@ func pkceMatch(verifier, challenge string) bool {
 	return subtle.ConstantTimeCompare([]byte(base64.RawURLEncoding.EncodeToString(sum[:])), []byte(challenge)) == 1
 }
 
-// token trades an authorization code for an access token: a new agent token of the owner.
-// Choosing its workspace, repositories and access on the consent page is left to a later change.
+// token trades an authorization code for an access token: a new agent token of the member who
+// consented, for the workspace, repositories and access they chose. CreateAgentToken checks again
+// that they are a member of it and reach those repositories.
 func (o *oauthServer) token(c *gin.Context) {
 	r := c.Request
 	r.Body = http.MaxBytesReader(c.Writer, r.Body, oauthFormMax)
@@ -430,26 +570,29 @@ func (o *oauthServer) token(c *gin.Context) {
 	case !pkceMatch(v.Get("code_verifier"), g.challenge):
 		oauthError(c, http.StatusBadRequest, "invalid_grant", "the code verifier does not match")
 		return
-	case o.au.owner != "" && !strings.EqualFold(g.ownerEmail, o.au.owner):
-		oauthError(c, http.StatusBadRequest, "invalid_grant", "the code was not granted by the owner")
-		return
 	}
 	if g.user <= 0 {
-		oauthError(c, http.StatusBadRequest, "invalid_grant", "the owner must sign in again")
+		oauthError(c, http.StatusBadRequest, "invalid_grant", "sign in again")
 		return
 	}
 	// the owner owns the default workspace whatever its member rows say, as on the board
-	if err := o.au.st.EnsureOwner(r.Context(), store.DefaultWorkspace, g.user, g.login); err != nil {
-		o.logger.Error().Err(err).Msg("oauth: owner not recorded as a member of the default workspace")
-		oauthError(c, http.StatusInternalServerError, "server_error", "internal error")
-		return
+	if g.owner && g.workspace == store.DefaultWorkspace {
+		if err := o.au.st.EnsureOwner(r.Context(), store.DefaultWorkspace, g.user, g.login); err != nil {
+			o.logger.Error().Err(err).Msg("oauth: owner not recorded as a member of the default workspace")
+			oauthError(c, http.StatusInternalServerError, "server_error", "internal error")
+			return
+		}
 	}
-	t, tok, err := o.au.st.CreateAgentToken(r.Context(), store.DefaultWorkspace, store.NewAgentToken{
-		UserID: g.user, Name: oauthTokenName(g.clientID), Access: store.AccessWrite, AllRepos: true, TTL: oauthTokenTTL,
+	t, tok, err := o.au.st.CreateAgentToken(r.Context(), g.workspace, store.NewAgentToken{
+		UserID: g.user, Name: oauthTokenName(g.clientID), Access: g.access, AllRepos: g.allRepos, Repos: g.repos, TTL: oauthTokenTTL,
 	})
 	if err != nil {
-		if store.CodeOf(err) == store.Quota {
-			oauthError(c, http.StatusBadRequest, "invalid_grant", "the owner holds too many agent tokens: revoke one on the board")
+		switch store.CodeOf(err) {
+		case store.Quota:
+			oauthError(c, http.StatusBadRequest, "invalid_grant", "you hold too many agent tokens: revoke one on the board")
+			return
+		case store.NotFound, store.Invalid:
+			oauthError(c, http.StatusBadRequest, "invalid_grant", "you no longer reach the workspace or repositories chosen")
 			return
 		}
 		o.logger.Error().Err(err).Msg("oauth: token not stored")
@@ -475,10 +618,14 @@ func oauthTokenName(client string) string {
 }
 
 type consentData struct {
-	Error  string
-	Login  string
-	Return string
-	Req    authzRequest
+	Error      string
+	Login      string
+	Return     string
+	Req        authzRequest
+	Workspaces []consentWorkspace // the member's, to choose from
+	Workspace  consentWorkspace   // the one the form gives access to
+	Repos      []store.Repo       // the repositories of Workspace the member reaches
+	CanWrite   bool               // the member may give write access there
 }
 
 var consentPage = template.Must(template.New("consent").Parse(`<!doctype html>
@@ -499,12 +646,39 @@ var consentPage = template.Must(template.New("consent").Parse(`<!doctype html>
 <h1>Allow access to CardOut?</h1>
 <p>An application on this computer asks to work on your board as <strong>{{.Login}}</strong>: it reads and changes cards through MCP.</p>
 <p class="oauth-note">It returns to <code>{{.Return}}</code>. Allow it only if you just started this sign-in.</p>
+{{if gt (len .Workspaces) 1}}
+<form method="get" action="/oauth/authorize" class="oauth-switch">
+<input type="hidden" name="response_type" value="code">
+<input type="hidden" name="code_challenge_method" value="S256">
+<input type="hidden" name="client_id" value="{{.Req.ClientID}}">
+<input type="hidden" name="redirect_uri" value="{{.Req.RedirectURI}}">
+<input type="hidden" name="code_challenge" value="{{.Req.Challenge}}">
+<input type="hidden" name="state" value="{{.Req.State}}">
+<input type="hidden" name="resource" value="{{.Req.Resource}}">
+<label>Workspace <select name="workspace">{{range .Workspaces}}<option value="{{.Slug}}"{{if eq .Slug $.Workspace.Slug}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+<button type="submit">Switch</button>
+</form>
+{{end}}
 <form method="post" action="/oauth/authorize">
 <input type="hidden" name="client_id" value="{{.Req.ClientID}}">
 <input type="hidden" name="redirect_uri" value="{{.Req.RedirectURI}}">
 <input type="hidden" name="code_challenge" value="{{.Req.Challenge}}">
 <input type="hidden" name="state" value="{{.Req.State}}">
 <input type="hidden" name="resource" value="{{.Req.Resource}}">
+<input type="hidden" name="workspace" value="{{.Workspace.Slug}}">
+<fieldset>
+<legend>Repositories in <strong>{{.Workspace.Name}}</strong></legend>
+<label><input type="radio" name="repos" value="all" checked> Every repository you reach there, including ones added later</label>
+{{if .Repos}}<label><input type="radio" name="repos" value="some"> Only these:</label>
+<ul class="oauth-repos">{{range .Repos}}
+<li><label><input type="checkbox" name="repo" value="{{.Hash}}"> {{.Name}} <code>{{.Hash}}</code></label></li>{{end}}
+</ul>{{end}}
+</fieldset>
+<fieldset>
+<legend>Access</legend>
+{{if .CanWrite}}<label><input type="radio" name="access" value="write" checked> Read and change cards</label>
+{{end}}<label><input type="radio" name="access" value="read"{{if not .CanWrite}} checked{{end}}> Read only</label>
+</fieldset>
 <div class="oauth-actions">
 <button type="submit" name="decision" value="deny">Deny</button>
 <button type="submit" name="decision" value="approve" class="primary">Allow</button>
