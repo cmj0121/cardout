@@ -44,61 +44,68 @@ type service struct {
 	logger zerolog.Logger
 }
 
-// authenticate returns the owner actor and the credential ("bearer", "oauth" or "session") r carries.
+// authenticate returns the person r carries and the credential ("bearer", "oauth" or "session").
 // cred is empty when r carries none; an Authorization header that is neither the token nor a live
-// OAuth access token is errBadCredential. The static bearer acts as the login of the owner's newest
-// sign-in, or "owner" before any; an OAuth token acts as the login that granted it.
-func (s *service) authenticate(r *http.Request) (a store.Actor, cred string, err error) {
+// OAuth access token is errBadCredential. The static bearer acts as the owner, by the login of
+// the owner's newest sign-in, or "owner" before any; an OAuth token acts as the owner who granted
+// it; a session as its account, the owner or a member of some workspace.
+func (s *service) authenticate(r *http.Request) (who caller, cred string, err error) {
 	if h, ok := r.Header["Authorization"]; ok {
 		scheme, tok, _ := strings.Cut(h[0], " ")
 		if len(h) != 1 || !strings.EqualFold(scheme, "Bearer") || tok == "" {
-			return store.Actor{}, "", errBadCredential
+			return caller{}, "", errBadCredential
 		}
 		if s.cfg.Token == "" || subtle.ConstantTimeCompare([]byte(tok), []byte(s.cfg.Token)) != 1 {
 			return s.oauthBearer(r, tok)
 		}
-		name := "owner"
+		who := caller{Login: "owner", Owner: true}
 		if s.au != nil && s.cfg.Owner != "" {
-			login, err := s.au.st.OwnerLogin(r.Context(), s.cfg.Owner)
+			login, id, err := s.au.st.OwnerLogin(r.Context(), s.cfg.Owner)
 			if err != nil {
-				return store.Actor{}, "", err
+				return caller{}, "", err
 			}
 			if login != "" {
-				name = login
+				who.Login, who.ID = login, id
 			}
 		}
-		return store.Actor{Kind: "human", Name: name}, "bearer", nil
+		return who, "bearer", nil
 	}
 	if s.au == nil {
-		return store.Actor{}, "", nil
+		return caller{}, "", nil
 	}
 	sess, err := s.au.current(r)
 	if err != nil {
 		if store.CodeOf(err) == store.NotFound {
-			return store.Actor{}, "", nil
+			return caller{}, "", nil
 		}
-		return store.Actor{}, "", err
+		return caller{}, "", err
 	}
-	return store.Actor{Kind: "human", Name: sess.Login}, "session", nil
+	return s.au.caller(sess), "session", nil
 }
 
 // oauthBearer authenticates tok as an OAuth access token: a live session admitted under the owner.
-func (s *service) oauthBearer(r *http.Request, tok string) (store.Actor, string, error) {
+// Members other than the owner get no OAuth token, so one of theirs counts as a bad credential.
+func (s *service) oauthBearer(r *http.Request, tok string) (caller, string, error) {
 	if s.au == nil {
-		return store.Actor{}, "", errBadCredential
+		return caller{}, "", errBadCredential
 	}
 	sess, err := s.au.lookup(r.Context(), tok)
 	if err != nil {
 		if store.CodeOf(err) == store.NotFound {
-			return store.Actor{}, "", errBadCredential
+			return caller{}, "", errBadCredential
 		}
-		return store.Actor{}, "", err
+		return caller{}, "", err
 	}
-	return store.Actor{Kind: "human", Name: sess.Login}, "oauth", nil
+	if !s.au.isOwner(sess) {
+		return caller{}, "", errBadCredential
+	}
+	return s.au.caller(sess), "oauth", nil
 }
 
-// gate lets an authenticated request through as the owner and logs its non-read requests; an
-// unauthenticated one reaches only the open surface: 401 for the API, MCP, skill and metrics, else 404.
+// gate lets an authenticated request through as its person and logs its non-read requests; a
+// member who is not the owner reaches only the API, where each workspace checks its members, and
+// gets forbidden from MCP, the skill and metrics. An unauthenticated request reaches only the
+// open surface: 401 for the API, MCP, skill and metrics, else 404.
 // The open pages outside the API pass before any credential is looked at, so they never reach the store.
 func (s *service) gate(c *gin.Context) {
 	r := c.Request
@@ -108,7 +115,7 @@ func (s *service) gate(c *gin.Context) {
 	if s.openPath(r) && !isAPIPath(r.URL.Path) {
 		return
 	}
-	a, cred, err := s.authenticate(r)
+	who, cred, err := s.authenticate(r)
 	switch {
 	case errors.Is(err, errBadCredential):
 		s.unauthorized(c, "bad_bearer")
@@ -117,14 +124,18 @@ func (s *service) gate(c *gin.Context) {
 		s.logger.Error().Err(err).Str("path", r.URL.Path).Msg("session lookup failed")
 		errorJSON(c, http.StatusInternalServerError, "internal", "internal error")
 		return
+	case cred != "" && !who.Owner && !isAPIPath(r.URL.Path) && protectedPath(r.URL.Path):
+		errorJSON(c, http.StatusForbidden, "forbidden", "only the server's owner can use this")
+		return
 	case cred != "":
-		c.Set(actorKey, a)
+		c.Set(actorKey, store.Actor{Kind: "human", Name: who.Login})
+		c.Set(callerKey, who)
 		c.Set(credKey, cred)
 		c.Next()
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
 			s.forwardedFor(r, s.logger.Info().
 				Str("cred", cred).
-				Str("actor", a.Name).
+				Str("actor", who.Login).
 				Str("method", r.Method).
 				Str("path", r.URL.Path).
 				Int("status", c.Writer.Status())).

@@ -41,10 +41,20 @@ const (
 	pendingCap    = 256
 	signInTimeout = 20 * time.Second
 	actorKey      = "cardout.actor"
-	credKey       = "cardout.cred" // the credential the request was authenticated by: "session", "bearer" or "oauth"
+	callerKey     = "cardout.caller" // the person the request was authenticated as: a caller
+	credKey       = "cardout.cred"   // the credential the request was authenticated by: "session", "bearer" or "oauth"
 )
 
 var localActor = store.Actor{Kind: "human", Name: "local"}
+
+// caller is the person a request was authenticated as. ID is their GitHub user id (0 when
+// unknown, as for an account signed in before user ids were kept); Owner is the server's owner:
+// the account with CARDOUT_OWNER verified, the static bearer token, or anyone outside service mode.
+type caller struct {
+	ID    int64
+	Login string
+	Owner bool
+}
 
 var authNow = time.Now // the clock of pending logins
 
@@ -83,6 +93,8 @@ type auth struct {
 	logger zerolog.Logger
 	// onSignIn runs after a sign-in stored the account's new token; nil does nothing.
 	onSignIn func(ctx context.Context, login string)
+	// selfServe is whether, in service mode, anyone may sign in to create a workspace.
+	selfServe bool
 
 	mu      sync.Mutex
 	pending map[string]pendingLogin // state -> login in flight
@@ -140,11 +152,33 @@ func (au *auth) gate(c *gin.Context) {
 		return
 	}
 	c.Set(actorKey, store.Actor{Kind: "human", Name: s.Login})
+	c.Set(callerKey, au.caller(s))
 	c.Set(credKey, "session")
 }
 
-// current returns the session r's cookie names; with an owner set, a session not admitted
-// under the owner's email (another login's, or one from before service mode) counts as none.
+// caller is the person session s belongs to.
+func (au *auth) caller(s store.Session) caller {
+	return caller{ID: s.UserID, Login: s.Login, Owner: au.isOwner(s)}
+}
+
+// isOwner reports whether s is the owner's: always outside service mode, else when it was
+// admitted under the owner's email.
+func (au *auth) isOwner(s store.Session) bool {
+	return au.owner == "" || strings.EqualFold(s.OwnerEmail, au.owner)
+}
+
+// admits reports whether, in service mode, the account user (login) may sign in: when anyone
+// may create a workspace, or when it is a member of one.
+func (au *auth) admits(ctx context.Context, user int64, login string) (bool, error) {
+	if au.selfServe {
+		return true, nil
+	}
+	n, err := au.st.MemberOf(ctx, user, login)
+	return n > 0, err
+}
+
+// current returns the session r's cookie names; with an owner set, a session neither admitted
+// under the owner's email nor of an account the server admits (see admits) counts as none.
 func (au *auth) current(r *http.Request) (store.Session, error) {
 	ck, err := r.Cookie(sessionCookie)
 	if err != nil || ck.Value == "" {
@@ -154,13 +188,21 @@ func (au *auth) current(r *http.Request) (store.Session, error) {
 }
 
 // lookup returns the live session of value (a cookie or an OAuth access token); with an owner
-// set, one not admitted under the owner's email counts as none.
+// set, one neither the owner's nor of an account the server admits counts as none, checked on
+// every request, so a member removed from their last workspace is out at once.
 func (au *auth) lookup(ctx context.Context, value string) (store.Session, error) {
 	s, err := au.st.Session(ctx, value)
-	if err == nil && au.owner != "" && !strings.EqualFold(s.OwnerEmail, au.owner) {
-		return store.Session{}, &store.Error{Code: store.NotFound, Message: "not the owner"}
+	if err != nil || au.isOwner(s) {
+		return s, err
 	}
-	return s, err
+	ok, err := au.admits(ctx, s.UserID, s.Login)
+	if err != nil {
+		return store.Session{}, err
+	}
+	if !ok {
+		return store.Session{}, &store.Error{Code: store.NotFound, Message: "not a member of any workspace"}
+	}
+	return s, nil
 }
 
 // unauthorized answers 401 for a missing session and 500 for any other store failure.
@@ -377,19 +419,32 @@ func (au *auth) callback(c *gin.Context) {
 			}
 		}
 		if ownerEmail == "" {
-			au.logger.Warn().Str("login", u.Login).Str("reason", "owner").Msg("github sign-in refused: the owner email is not verified on this account")
-			http.Error(c.Writer, "forbidden: this server signs in only its owner", http.StatusForbidden)
-			return
+			ok, err := au.admits(ctx, u.ID, u.Login)
+			if err != nil {
+				fail("profile", au.logger.Error().Err(err), "membership read failed")
+				return
+			}
+			if !ok {
+				au.logger.Warn().Str("login", u.Login).Str("reason", "member").Msg("github sign-in refused: neither the owner nor a member of any workspace")
+				http.Error(c.Writer, "forbidden: this account is not a member of any workspace on this server", http.StatusForbidden)
+				return
+			}
 		}
 	}
 	name := u.Name
 	if name == "" {
 		name = u.Login
 	}
-	cookie, err := au.st.SignIn(ctx, store.GitHubAccount{Login: u.Login, Name: name, AvatarURL: u.AvatarURL, Token: tok.AccessToken, OwnerEmail: ownerEmail}, sessionTTL)
+	cookie, err := au.st.SignIn(ctx, store.GitHubAccount{UserID: u.ID, Login: u.Login, Name: name, AvatarURL: u.AvatarURL, Token: tok.AccessToken, OwnerEmail: ownerEmail}, sessionTTL)
 	if err != nil {
 		fail("profile", au.logger.Error().Err(err), "session not stored")
 		return
+	}
+	if ownerEmail != "" {
+		// The owner owns the default workspace whatever its member rows say; the row lists them.
+		if err := au.st.EnsureOwner(ctx, store.DefaultWorkspace, u.ID, u.Login); err != nil {
+			au.logger.Error().Err(err).Str("login", u.Login).Msg("owner not recorded as a member of the default workspace")
+		}
 	}
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name: sessionCookie, Value: cookie, Path: "/", MaxAge: int(sessionTTL / time.Second),

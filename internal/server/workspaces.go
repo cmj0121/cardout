@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"net/http"
-	"slices"
 
 	"github.com/gin-gonic/gin"
 
@@ -26,34 +25,57 @@ func workspaceSlug(slug string) string {
 	return slug
 }
 
+// roleKey carries, in a gin context, the caller's role in the request's workspace.
+const roleKey = "cardout.role"
+
 // inDefault scopes the request to the default workspace: the /api/v1/... routes, every agent
-// token and MCP.
-func (a *api) inDefault(c *gin.Context) {
-	c.Request = c.Request.WithContext(store.InWorkspace(c.Request.Context(), store.DefaultWorkspace))
-}
+// token and MCP. In service mode the caller must be one of its members.
+func (a *api) inDefault(c *gin.Context) { a.enter(c, "") }
 
 // inWorkspace scopes the request to workspace :slug. One that does not exist, or that the caller
 // is not a member of, answers not_found, as does every workspace but the default for an agent.
-func (a *api) inWorkspace(c *gin.Context) {
+func (a *api) inWorkspace(c *gin.Context) { a.enter(c, workspaceSlug(c.Param("slug"))) }
+
+// enter scopes the request to workspace slug ("" = default) and records the caller's role in
+// it, read again on every request, so a member removed or demoted is so from the next one.
+func (a *api) enter(c *gin.Context, slug string) {
 	ctx := c.Request.Context()
-	slug := workspaceSlug(c.Param("slug"))
-	if slug != "" {
-		list, err := a.workspaces(ctx, c)
-		if err != nil {
-			a.fail(c, err)
-			return
-		}
-		if !slices.ContainsFunc(list, func(w store.Workspace) bool { return w.Slug == slug }) {
-			a.fail(c, &store.Error{Code: store.NotFound, Message: "workspace " + slug + " not found"})
-			return
-		}
-	}
-	id, err := a.st.WorkspaceID(ctx, slug)
+	role, err := a.role(ctx, c, slug)
 	if err != nil {
 		a.fail(c, err)
 		return
 	}
+	id := store.DefaultWorkspace
+	if slug != "" {
+		if id, err = a.st.WorkspaceID(ctx, slug); err != nil {
+			a.fail(c, err)
+			return
+		}
+	}
+	c.Set(roleKey, role)
 	c.Request = c.Request.WithContext(store.InWorkspace(ctx, id))
+}
+
+// role is the caller's role in workspace slug ("" = default); NotFound when they are not a
+// member of it, or it does not exist.
+func (a *api) role(ctx context.Context, c *gin.Context, slug string) (string, error) {
+	if slug == "" && !a.service {
+		return store.RoleOwner, nil
+	}
+	list, err := a.workspaces(ctx, c)
+	if err != nil {
+		return "", err
+	}
+	want := slug
+	if want == "" {
+		want = "default"
+	}
+	for _, w := range list {
+		if w.Slug == want {
+			return w.Role, nil
+		}
+	}
+	return "", &store.Error{Code: store.NotFound, Message: "workspace " + want + " not found"}
 }
 
 // routeSlug is the workspace the request's route names: "" for /api/v1/... and the default one.
@@ -61,59 +83,55 @@ func routeSlug(c *gin.Context) string {
 	return workspaceSlug(c.Param("slug"))
 }
 
-// callerLogin is the GitHub login of the request's person, or "" for none (local mode without
-// sign-in, or an agent). In local mode the auth gate names only a browser's writes, so a read
-// falls back to the session cookie.
-func (a *api) callerLogin(c *gin.Context) string {
-	who := actor(c)
-	if who.Kind != "human" {
-		return ""
+// caller is the person making the request: the one a gate authenticated, else, in local mode
+// where the gate names only a browser's writes, the session cookie's; zero for none (local mode
+// without sign-in, or an agent).
+func (a *api) caller(c *gin.Context) caller {
+	if v, ok := c.Get(callerKey); ok {
+		return v.(caller)
 	}
-	if who != localActor {
-		return who.Name
-	}
-	if a.au == nil {
-		return ""
+	if actor(c) != localActor || a.au == nil {
+		return caller{}
 	}
 	s, err := a.au.current(c.Request)
 	if err != nil {
-		return ""
+		return caller{}
 	}
-	return s.Login
+	return a.au.caller(s)
 }
 
-// workspaces lists the caller's workspaces. Everyone the gate lets in owns the default one until
-// its members are kept.
+// workspaces lists the caller's workspaces with their role in each. Outside service mode
+// everyone the server lets in owns the default one; in service mode its members do, and the
+// owner always owns it.
 func (a *api) workspaces(ctx context.Context, c *gin.Context) ([]store.Workspace, error) {
-	list, err := a.st.ListWorkspaces(ctx, a.callerLogin(c))
-	for i := range list {
-		if list[i].Slug == "default" && list[i].Role == "" {
-			list[i].Role = store.RoleOwner
+	who := a.caller(c)
+	list, err := a.st.ListWorkspaces(ctx, who.ID)
+	if err != nil {
+		return nil, err
+	}
+	out := list[:0]
+	for _, w := range list {
+		if w.Slug == "default" && (!a.service || who.Owner) {
+			w.Role = store.RoleOwner
+		}
+		if w.Role != "" {
+			out = append(out, w)
 		}
 	}
-	return list, err
+	return out, nil
 }
 
 // manages fails unless the caller is an owner or admin of workspace slug ("" = default): NotFound
 // when not a member, Forbidden for another role.
 func (a *api) manages(ctx context.Context, c *gin.Context, slug string) error {
-	if slug == "" {
-		return nil
-	}
-	list, err := a.workspaces(ctx, c)
+	role, err := a.role(ctx, c, slug)
 	if err != nil {
 		return err
 	}
-	for _, w := range list {
-		if w.Slug != slug {
-			continue
-		}
-		if w.Role == store.RoleOwner || w.Role == store.RoleAdmin {
-			return nil
-		}
-		return &store.Error{Code: store.Forbidden, Message: "only an owner or admin of workspace " + slug + " can register a repository"}
+	if role == store.RoleOwner || role == store.RoleAdmin {
+		return nil
 	}
-	return &store.Error{Code: store.NotFound, Message: "workspace " + slug + " not found"}
+	return &store.Error{Code: store.Forbidden, Message: "only an owner or admin of this workspace can register a repository"}
 }
 
 func (a *api) listWorkspaces(c *gin.Context) {
@@ -131,8 +149,9 @@ func (a *api) createWorkspace(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
+	who := a.caller(c)
 	w, err := a.st.CreateWorkspace(c.Request.Context(), store.NewWorkspace{
-		Slug: in.Slug, Name: in.Name, Owner: a.callerLogin(c), Limit: a.perUser,
+		Slug: in.Slug, Name: in.Name, OwnerID: who.ID, Owner: who.Login, Limit: a.perUser,
 	})
 	respond(a, c, http.StatusCreated, w, err)
 }
@@ -155,7 +174,7 @@ func (a *api) deleteWorkspace(c *gin.Context) {
 		}
 		confirm = in.Confirm
 	}
-	if err := a.st.DeleteWorkspace(c.Request.Context(), c.Param("slug"), confirm, a.callerLogin(c)); err != nil {
+	if err := a.st.DeleteWorkspace(c.Request.Context(), c.Param("slug"), confirm, a.caller(c).ID); err != nil {
 		a.fail(c, err)
 		return
 	}

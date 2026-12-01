@@ -25,7 +25,7 @@ var maxStreams, maxRepoStreams = 64, 16
 // Change tells a board that a repo's data changed and should be refetched.
 type Change struct {
 	Repo string   `json:"repo"`           // "" only for Kind "repos"
-	Kind string   `json:"kind"`           // "cards" | "rules" | "repos" | "resync" | "runs"
+	Kind string   `json:"kind"`           // "cards" | "rules" | "repos" | "resync" | "runs"; "members" stays on the server
 	Keys []string `json:"keys,omitempty"` // card keys touched, informational
 }
 
@@ -46,7 +46,7 @@ func NewBroker(logger zerolog.Logger) *Broker {
 const AllRepos = ""
 
 // Publish delivers c to the subscribers of c.Repo and of AllRepos, or to every
-// subscriber for Kind "repos", without blocking. A subscriber that falls behind loses changes
+// subscriber for Kind "repos" and "members", without blocking. A subscriber that falls behind loses changes
 // and gets one Kind "resync" in their place.
 func (b *Broker) Publish(c Change) {
 	b.mu.Lock()
@@ -60,7 +60,7 @@ func (b *Broker) Publish(c Change) {
 		}
 	}
 	for repo, subs := range b.subs {
-		if c.Kind != "repos" && repo != c.Repo && repo != AllRepos {
+		if c.Kind != "repos" && c.Kind != "members" && repo != c.Repo && repo != AllRepos {
 			continue
 		}
 		for ch := range subs {
@@ -148,6 +148,13 @@ func (a *api) events(c *gin.Context) {
 	a.stream(c, hash, nil)
 }
 
+// stillMember reports, for a stream c opened, whether its caller is still a member of the
+// stream's workspace; a failed read keeps the stream.
+func (a *api) stillMember(c *gin.Context) bool {
+	_, err := a.role(c.Request.Context(), c, routeSlug(c))
+	return store.CodeOf(err) != store.NotFound
+}
+
 // allEvents streams the Changes of every repo as Server-Sent Events.
 func (a *api) allEvents(c *gin.Context) {
 	if a.drain.Draining() {
@@ -192,8 +199,9 @@ func (v *visible) sees(ctx context.Context, ch Change) bool {
 }
 
 // stream sends hash's Changes (AllRepos for every repo's, those v sees when v is set) until
-// the client goes away or the server begins shutting down; no stream starts once the drain has
-// begun.
+// the client goes away, the server begins shutting down, or the caller is no longer a member of
+// the workspace, which a members change and each ping check; no stream starts once the drain
+// has begun.
 func (a *api) stream(c *gin.Context, hash string, v *visible) {
 	ctx := c.Request.Context()
 	changes, cancel, ok := a.broker.Subscribe(hash)
@@ -242,12 +250,23 @@ func (a *api) stream(c *gin.Context, hash string, v *visible) {
 			reason = "server stop"
 			return
 		case ch := <-changes:
+			if ch.Kind == "members" {
+				if !a.stillMember(c) {
+					reason = "access revoked"
+					return
+				}
+				continue
+			}
 			if v != nil && !v.sees(ctx, ch) {
 				continue
 			}
 			data, _ := json.Marshal(ch)
 			block = "event: change\ndata: " + string(data) + "\n\n"
 		case <-ping.C:
+			if !a.stillMember(c) {
+				reason = "access revoked"
+				return
+			}
 			block = ": ping\n\n"
 		}
 		if !send(block) {
@@ -423,8 +442,49 @@ func (n *notifying) DeleteRepo(ctx context.Context, hash string, by store.Actor)
 	return err
 }
 
-func (n *notifying) ListWorkspaces(ctx context.Context, login string) ([]store.Workspace, error) {
-	return n.st.ListWorkspaces(ctx, login)
+func (n *notifying) ListWorkspaces(ctx context.Context, user int64) ([]store.Workspace, error) {
+	return n.st.ListWorkspaces(ctx, user)
+}
+
+func (n *notifying) MultiWorkspace() bool { return n.st.MultiWorkspace() }
+
+func (n *notifying) MemberOf(ctx context.Context, user int64, login string) (int, error) {
+	return n.st.MemberOf(ctx, user, login)
+}
+
+func (n *notifying) ListMembers(ctx context.Context, workspace int64) ([]store.Member, error) {
+	return n.st.ListMembers(ctx, workspace)
+}
+
+// AddMember publishes a members change, so open streams read their access again.
+func (n *notifying) AddMember(ctx context.Context, workspace int64, by string, m store.Member) (store.Member, error) {
+	out, err := n.st.AddMember(ctx, workspace, by, m)
+	if err == nil {
+		n.b.Publish(Change{Kind: "members"})
+	}
+	return out, err
+}
+
+// SetMemberRole publishes a members change, as AddMember.
+func (n *notifying) SetMemberRole(ctx context.Context, workspace int64, by string, user int64, role string) (store.Member, error) {
+	out, err := n.st.SetMemberRole(ctx, workspace, by, user, role)
+	if err == nil {
+		n.b.Publish(Change{Kind: "members"})
+	}
+	return out, err
+}
+
+// RemoveMember publishes a members change: the removed member's open streams of the workspace end.
+func (n *notifying) RemoveMember(ctx context.Context, workspace int64, by string, user int64) error {
+	err := n.st.RemoveMember(ctx, workspace, by, user)
+	if err == nil {
+		n.b.Publish(Change{Kind: "members"})
+	}
+	return err
+}
+
+func (n *notifying) EnsureOwner(ctx context.Context, workspace, user int64, login string) error {
+	return n.st.EnsureOwner(ctx, workspace, user, login)
 }
 
 // CreateWorkspace publishes a repos change, so an open board offers the new workspace.
@@ -437,8 +497,8 @@ func (n *notifying) CreateWorkspace(ctx context.Context, in store.NewWorkspace) 
 }
 
 // DeleteWorkspace publishes a repos change: the workspace's repos went with it.
-func (n *notifying) DeleteWorkspace(ctx context.Context, slug, confirm, login string) error {
-	err := n.st.DeleteWorkspace(ctx, slug, confirm, login)
+func (n *notifying) DeleteWorkspace(ctx context.Context, slug, confirm string, user int64) error {
+	err := n.st.DeleteWorkspace(ctx, slug, confirm, user)
 	if err == nil {
 		n.b.Publish(Change{Kind: "repos"})
 	}
@@ -635,7 +695,7 @@ func (n *notifying) SessionToken(ctx context.Context, cookie string) (string, er
 	return n.st.SessionToken(ctx, cookie)
 }
 
-func (n *notifying) OwnerLogin(ctx context.Context, ownerEmail string) (string, error) {
+func (n *notifying) OwnerLogin(ctx context.Context, ownerEmail string) (string, int64, error) {
 	return n.st.OwnerLogin(ctx, ownerEmail)
 }
 

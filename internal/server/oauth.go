@@ -250,13 +250,30 @@ func oauthPage(c *gin.Context, status int, msg string) {
 	c.Abort()
 }
 
-// owner is the owner's session r carries; ok is false without one. err is a store failure.
+// owner is the session r carries; ok is false without one. err is a store failure. A member's
+// session that is not the owner's answers errNotOwner.
 func (o *oauthServer) owner(r *http.Request) (s store.Session, ok bool, err error) {
 	s, err = o.au.current(r)
 	if store.CodeOf(err) == store.NotFound {
 		return store.Session{}, false, nil
 	}
+	if err == nil && !o.au.isOwner(s) {
+		return store.Session{}, false, errNotOwner
+	}
 	return s, err == nil, err
+}
+
+// errNotOwner is a signed-in member who is not the server's owner asking for an OAuth token.
+var errNotOwner = errors.New("not the owner")
+
+// ownerFailed answers a failed owner lookup: 403 for a member who is not the owner, else 500.
+func (o *oauthServer) ownerFailed(c *gin.Context, err error) {
+	if errors.Is(err, errNotOwner) {
+		oauthPage(c, http.StatusForbidden, "Only this server's owner can connect an application to it.")
+		return
+	}
+	o.logger.Error().Err(err).Msg("oauth: session lookup failed")
+	oauthPage(c, http.StatusInternalServerError, "Internal error.")
 }
 
 // authorize shows the consent page to the signed-in owner, or sends the browser through
@@ -278,8 +295,7 @@ func (o *oauthServer) authorize(c *gin.Context) {
 	}
 	sess, ok, err := o.owner(r)
 	if err != nil {
-		o.logger.Error().Err(err).Msg("oauth: session lookup failed")
-		oauthPage(c, http.StatusInternalServerError, "Internal error.")
+		o.ownerFailed(c, err)
 		return
 	}
 	if !ok {
@@ -323,8 +339,7 @@ func (o *oauthServer) decide(c *gin.Context) {
 	}
 	sess, ok, err := o.owner(r)
 	if err != nil {
-		o.logger.Error().Err(err).Msg("oauth: session lookup failed")
-		oauthPage(c, http.StatusInternalServerError, "Internal error.")
+		o.ownerFailed(c, err)
 		return
 	}
 	if !ok {

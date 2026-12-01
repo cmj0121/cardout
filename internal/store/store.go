@@ -275,12 +275,14 @@ type NewRepo struct {
 // is the verified owner email a service-mode sign-in admitted it under ("" otherwise); it is
 // stored on the new session, not the account.
 type GitHubAccount struct {
+	UserID                        int64 // GitHub's numeric user id, which a rename keeps
 	Login, Name, AvatarURL, Token string
 	OwnerEmail                    string
 }
 
 // Session is a signed-in browser session; it never carries the token.
 type Session struct {
+	UserID    int64     `json:"userId"` // 0 for an account signed in before user ids were kept
 	Login     string    `json:"login"`
 	Name      string    `json:"name"`
 	AvatarURL string    `json:"avatarUrl"`
@@ -451,16 +453,37 @@ type Store interface {
 	IssueSession(ctx context.Context, login, ownerEmail string, ttl time.Duration) (string, error)
 	Session(ctx context.Context, cookie string) (Session, error)     // NotFound when missing or expired
 	SessionToken(ctx context.Context, cookie string) (string, error) // the session account's token; NotFound as Session
-	// OwnerLogin is the login of the newest session admitted under ownerEmail (case-insensitive), "" when none.
-	OwnerLogin(ctx context.Context, ownerEmail string) (string, error)
+	// OwnerLogin is the login and user id of the newest session admitted under ownerEmail
+	// (case-insensitive); "" and 0 when none.
+	OwnerLogin(ctx context.Context, ownerEmail string) (string, int64, error)
 	// SignOut ends the session; forgetToken also deletes the account, its sessions and its repo links. Idempotent.
 	SignOut(ctx context.Context, cookie string, forgetToken bool) error
 	// Ready reports whether the database answers and its schema is the one this binary embeds.
-	ListWorkspaces(ctx context.Context, login string) ([]Workspace, error) // default first, then login's by creation
+	// ListWorkspaces returns the default workspace first, then those user (a GitHub user id) is
+	// a member of, by creation.
+	ListWorkspaces(ctx context.Context, user int64) ([]Workspace, error)
 	CreateWorkspace(ctx context.Context, in NewWorkspace) (Workspace, error)
 	// DeleteWorkspace removes workspace slug with every repo in it and their data, in one tx;
-	// only an owner of it who confirms the slug may.
-	DeleteWorkspace(ctx context.Context, slug, confirm, login string) error
+	// only an owner of it (user) who confirms the slug may.
+	DeleteWorkspace(ctx context.Context, slug, confirm string, user int64) error
+	// MultiWorkspace reports whether the store can hold more than the default workspace.
+	MultiWorkspace() bool
+	// MemberOf counts the workspaces user is a member of; a row kept from before user ids
+	// counts for login.
+	MemberOf(ctx context.Context, user int64, login string) (int, error)
+	// ListMembers returns workspace's members, owners first, then by login.
+	ListMembers(ctx context.Context, workspace int64) ([]Member, error)
+	// AddMember adds m to workspace as the caller of role by: Forbidden unless by is owner or
+	// admin, or when an admin adds an owner; Conflict when m.UserID is already a member.
+	AddMember(ctx context.Context, workspace int64, by string, m Member) (Member, error)
+	// SetMemberRole changes user's role in workspace: NotFound when not a member, Forbidden as
+	// AddMember and when an admin changes an owner, Conflict when it demotes the last owner.
+	SetMemberRole(ctx context.Context, workspace int64, by string, user int64, role string) (Member, error)
+	// RemoveMember removes user from workspace and revokes their agent tokens in it, with the
+	// errors of SetMemberRole.
+	RemoveMember(ctx context.Context, workspace int64, by string, user int64) error
+	// EnsureOwner makes user (login) an owner of workspace, adding them when missing.
+	EnsureOwner(ctx context.Context, workspace, user int64, login string) error
 	// CheckGitHost fails with Invalid when a repo in workspace slug ("" = default) may not use
 	// host, and with NotFound when there is no such workspace; see WithGitHosts.
 	CheckGitHost(ctx context.Context, workspace, host string) error

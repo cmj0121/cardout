@@ -30,6 +30,9 @@ func (s *SQL) SignIn(ctx context.Context, a GitHubAccount, ttl time.Duration) (s
 	if err != nil {
 		return "", err
 	}
+	if a.UserID <= 0 {
+		return "", fail(Invalid, "a sign-in needs the GitHub user id")
+	}
 	token, err := requireText(a.Token, "token", MaxToken)
 	if err != nil {
 		return "", err
@@ -54,13 +57,21 @@ func (s *SQL) SignIn(ctx context.Context, a GitHubAccount, ttl time.Duration) (s
 		if _, err := tx.ExecContext(ctx, s.q("DELETE FROM sessions WHERE expires_at <= ?"), at); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, s.q("INSERT INTO github_accounts (login, name, avatar_url, token_ct, token_salt, token_nonce, updated_at) "+
-			"VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (login) DO UPDATE SET name = excluded.name, avatar_url = excluded.avatar_url, "+
-			"token_ct = excluded.token_ct, token_salt = excluded.token_salt, token_nonce = excluded.token_nonce, updated_at = excluded.updated_at"),
-			login, strings.TrimSpace(a.Name), strings.TrimSpace(a.AvatarURL), ct, salt, nonce, at); err != nil {
+		old, err := s.reconcileAccount(ctx, tx, a.UserID, login)
+		if err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, s.q("INSERT INTO sessions (id_hash, login, created_at, expires_at, owner_email) VALUES (?, ?, ?, ?, ?)"),
+		if _, err := tx.ExecContext(ctx, s.q("INSERT INTO github_accounts (login, user_id, name, avatar_url, token_ct, token_salt, token_nonce, updated_at) "+
+			"VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (login) DO UPDATE SET user_id = excluded.user_id, name = excluded.name, "+
+			"avatar_url = excluded.avatar_url, token_ct = excluded.token_ct, token_salt = excluded.token_salt, "+
+			"token_nonce = excluded.token_nonce, updated_at = excluded.updated_at"),
+			login, a.UserID, strings.TrimSpace(a.Name), strings.TrimSpace(a.AvatarURL), ct, salt, nonce, at); err != nil {
+			return err
+		}
+		if err := s.renamedAccount(ctx, tx, a.UserID, login, old); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, s.q("INSERT INTO sessions (id_hash, login, created_at, expires_at, owner_email) VALUES (?, ?, ?, ?, ?)"),
 			sessionID(cookie), login, at, now.Add(ttl).Format(timeLayout), strings.TrimSpace(a.OwnerEmail))
 		return err
 	})
@@ -101,6 +112,66 @@ func (s *SQL) IssueSession(ctx context.Context, login, ownerEmail string, ttl ti
 	return cookie, nil
 }
 
+// reconcileAccount readies the accounts for user signing in as login, before its row is
+// upserted, and returns the login user had before when it differs (a rename), else "". When
+// another user id held login (renamed away, then taken), that account's sessions end and its
+// repository links are cleared, and its members keep their user id, so none of it passes to
+// user. A renamed user's old row lets go of the id until renamedAccount removes it. Member
+// rows kept from before user ids get user's id only when login's account has no id yet, or
+// user has no account at all: the person who signed in as login before ids were kept.
+func (s *SQL) reconcileAccount(ctx context.Context, tx *sql.Tx, user int64, login string) (string, error) {
+	var held sql.NullInt64
+	err := tx.QueryRowContext(ctx, s.q("SELECT user_id FROM github_accounts WHERE login = ?"), login).Scan(&held)
+	found := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	if held.Valid && held.Int64 != user {
+		if _, err := tx.ExecContext(ctx, s.q("DELETE FROM sessions WHERE login = ?"), login); err != nil {
+			return "", err
+		}
+		if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET token_login = NULL WHERE token_login = ?"), login); err != nil {
+			return "", err
+		}
+	}
+	var old string
+	err = tx.QueryRowContext(ctx, s.q("SELECT login FROM github_accounts WHERE user_id = ? AND login <> ?"), user, login).Scan(&old)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	if old != "" {
+		if _, err := tx.ExecContext(ctx, s.q("UPDATE github_accounts SET user_id = NULL WHERE login = ?"), old); err != nil {
+			return "", err
+		}
+	}
+	if (found && !held.Valid) || (!found && old == "") {
+		if _, err := tx.ExecContext(ctx, s.q("DELETE FROM members WHERE user_id IS NULL AND login = ? AND workspace_id IN "+
+			"(SELECT workspace_id FROM members WHERE user_id = ?)"), login, user); err != nil {
+			return "", err
+		}
+		if _, err := tx.ExecContext(ctx, s.q("UPDATE members SET user_id = ? WHERE user_id IS NULL AND login = ?"), user, login); err != nil {
+			return "", err
+		}
+	}
+	return old, nil
+}
+
+// renamedAccount finishes sign-in after user's row for login is upserted: on a rename from
+// old, the repositories linked to old follow to login and old's row goes with its sessions;
+// user's member rows show login.
+func (s *SQL) renamedAccount(ctx context.Context, tx *sql.Tx, user int64, login, old string) error {
+	if old != "" {
+		if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET token_login = ? WHERE token_login = ?"), login, old); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, s.q("DELETE FROM github_accounts WHERE login = ?"), old); err != nil {
+			return err
+		}
+	}
+	_, err := tx.ExecContext(ctx, s.q("UPDATE members SET login = ? WHERE user_id = ?"), login, user)
+	return err
+}
+
 // newSessionValue is a fresh random session value: 32 bytes, base64url.
 func newSessionValue() (string, error) {
 	b := make([]byte, 32)
@@ -115,9 +186,9 @@ func (s *SQL) sessionRow(ctx context.Context, cookie string) (Session, sealedTok
 	var out Session
 	var tok sealedToken
 	var expires string
-	err := s.db.QueryRowContext(ctx, s.q("SELECT a.login, a.name, a.avatar_url, s.expires_at, s.owner_email, a.token_ct, a.token_salt, a.token_nonce "+
+	err := s.db.QueryRowContext(ctx, s.q("SELECT COALESCE(a.user_id, 0), a.login, a.name, a.avatar_url, s.expires_at, s.owner_email, a.token_ct, a.token_salt, a.token_nonce "+
 		"FROM sessions s JOIN github_accounts a ON a.login = s.login WHERE s.id_hash = ? AND s.expires_at > ?"),
-		sessionID(cookie), s.stamp()).Scan(&out.Login, &out.Name, &out.AvatarURL, &expires, &out.OwnerEmail, &tok.cipher, &tok.salt, &tok.nonce)
+		sessionID(cookie), s.stamp()).Scan(&out.UserID, &out.Login, &out.Name, &out.AvatarURL, &expires, &out.OwnerEmail, &tok.cipher, &tok.salt, &tok.nonce)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, sealedToken{}, fail(NotFound, "no session")
 	}
@@ -152,14 +223,16 @@ func (s *SQL) openAccount(login string, tok sealedToken) (string, error) {
 	return string(plain), nil
 }
 
-func (s *SQL) OwnerLogin(ctx context.Context, ownerEmail string) (string, error) {
+func (s *SQL) OwnerLogin(ctx context.Context, ownerEmail string) (string, int64, error) {
 	var login string
-	err := s.db.QueryRowContext(ctx, s.q("SELECT login FROM sessions WHERE owner_email <> '' AND lower(owner_email) = lower(?) "+
-		"ORDER BY created_at DESC, id_hash LIMIT 1"), strings.TrimSpace(ownerEmail)).Scan(&login)
+	var user int64
+	err := s.db.QueryRowContext(ctx, s.q("SELECT s.login, COALESCE(a.user_id, 0) FROM sessions s JOIN github_accounts a ON a.login = s.login "+
+		"WHERE s.owner_email <> '' AND lower(s.owner_email) = lower(?) ORDER BY s.created_at DESC, s.id_hash LIMIT 1"),
+		strings.TrimSpace(ownerEmail)).Scan(&login, &user)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+		return "", 0, nil
 	}
-	return login, err
+	return login, user, err
 }
 
 func (s *SQL) SignOut(ctx context.Context, cookie string, forgetToken bool) error {

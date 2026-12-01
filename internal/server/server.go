@@ -172,6 +172,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	if o.auth != nil {
 		au = newAuth(*o.auth, o.githubAPI, st, logger)
 		au.onSignIn = mc.rereadLogin
+		au.selfServe = o.workspaces > 0 && st.MultiWorkspace()
 	}
 	var svc *service
 	if o.service != nil {
@@ -194,7 +195,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	if svc != nil && au != nil {
 		registerOAuth(r, newOAuth(au, svc.scheme, logger))
 	}
-	registerAPI(r, logger, st, b, mc, au, o.githubAPI, o.drain, o.workspaces)
+	registerAPI(r, logger, st, b, mc, au, o.githubAPI, o.drain, o.workspaces, o.service != nil)
 	var serviceOrigin string
 	if o.service != nil {
 		serviceOrigin = o.publicURL

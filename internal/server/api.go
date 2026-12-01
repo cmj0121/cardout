@@ -30,10 +30,12 @@ type api struct {
 	drain   *Drain
 	perUser int   // how many workspaces one login may own; 0 turns creating them off
 	au      *auth // nil while GitHub sign-in is off
+	gh      gitsrc.GitHubAPI
+	service bool // service mode: the default workspace has members of its own
 }
 
-func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker, mc *MergeChecker, au *auth, gh gitsrc.GitHubAPI, d *Drain, perUser int) {
-	a := &api{st: st, broker: b, mc: mc, logger: logger, drain: d, perUser: perUser, au: au}
+func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker, mc *MergeChecker, au *auth, gh gitsrc.GitHubAPI, d *Drain, perUser int, service bool) {
+	a := &api{st: st, broker: b, mc: mc, logger: logger, drain: d, perUser: perUser, au: au, gh: gh, service: service}
 	p := &picker{au: au, gh: gh, st: st, mc: mc, logger: logger, api: a}
 	ii := &issueImporter{api: a, au: au, gh: gh}
 	v1 := r.Group("/api/v1", au.gate)
@@ -71,6 +73,10 @@ func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker
 		g.POST("/cards/:key/unblock", a.resolveKey, a.unblock)
 		g.POST("/cards/:key/queue", a.resolveKey, a.queue)
 		g.POST("/cards/:key/unqueue", a.resolveKey, a.unqueue)
+		g.GET("/members", a.listMembers)
+		g.POST("/members", a.addMember)
+		g.PATCH("/members/:id", a.setMemberRole)
+		g.DELETE("/members/:id", a.removeMember)
 	}
 }
 

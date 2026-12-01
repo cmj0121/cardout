@@ -17,12 +17,13 @@ type Workspace struct {
 	CreatedAt string `json:"createdAt"`
 }
 
-// NewWorkspace is a workspace to create, owned by Owner.
+// NewWorkspace is a workspace to create, owned by OwnerID.
 type NewWorkspace struct {
-	Slug  string
-	Name  string // blank = Slug
-	Owner string // the creating GitHub login, who becomes its owner
-	Limit int    // how many workspaces Owner may own; 0 or less turns creating off
+	Slug    string
+	Name    string // blank = Slug
+	OwnerID int64  // the creating GitHub user id, who becomes its owner
+	Owner   string // OwnerID's login, for display
+	Limit   int    // how many workspaces OwnerID may own; 0 or less turns creating off
 }
 
 // Roles of a workspace member.
@@ -46,10 +47,10 @@ var slugPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{2,39}$`)
 // workspacesLock is the write lock of creating and deleting workspaces.
 const workspacesLock = "workspaces"
 
-func (s *SQL) ListWorkspaces(ctx context.Context, login string) ([]Workspace, error) {
+func (s *SQL) ListWorkspaces(ctx context.Context, user int64) ([]Workspace, error) {
 	rows, err := s.db.QueryContext(ctx, s.q("SELECT w.slug, w.name, COALESCE(m.role, ''), w.created_at FROM workspaces w "+
-		"LEFT JOIN members m ON m.workspace_id = w.id AND m.login = ? WHERE w.id = ? OR m.login IS NOT NULL ORDER BY w.id"),
-		login, DefaultWorkspace)
+		"LEFT JOIN members m ON m.workspace_id = w.id AND m.user_id = ? WHERE w.id = ? OR m.user_id IS NOT NULL ORDER BY w.id"),
+		user, DefaultWorkspace)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +67,7 @@ func (s *SQL) ListWorkspaces(ctx context.Context, login string) ([]Workspace, er
 }
 
 func (s *SQL) CreateWorkspace(ctx context.Context, in NewWorkspace) (Workspace, error) {
-	if in.Owner == "" {
+	if in.OwnerID <= 0 {
 		return Workspace{}, fail(Forbidden, "sign in with GitHub to create a workspace")
 	}
 	if in.Limit <= 0 {
@@ -96,8 +97,8 @@ func (s *SQL) CreateWorkspace(ctx context.Context, in NewWorkspace) (Workspace, 
 			return fail(Conflict, "workspace %s already exists", in.Slug)
 		}
 		var owned int
-		if err := tx.QueryRowContext(ctx, s.q("SELECT COUNT(*) FROM members WHERE login = ? AND role = ? AND workspace_id <> ?"),
-			in.Owner, RoleOwner, DefaultWorkspace).Scan(&owned); err != nil {
+		if err := tx.QueryRowContext(ctx, s.q("SELECT COUNT(*) FROM members WHERE user_id = ? AND role = ? AND workspace_id <> ?"),
+			in.OwnerID, RoleOwner, DefaultWorkspace).Scan(&owned); err != nil {
 			return err
 		}
 		if owned >= in.Limit {
@@ -108,7 +109,8 @@ func (s *SQL) CreateWorkspace(ctx context.Context, in NewWorkspace) (Workspace, 
 			w.Slug, w.Name, w.CreatedAt).Scan(&id); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, s.q("INSERT INTO members (workspace_id, login, role) VALUES (?, ?, ?)"), id, in.Owner, RoleOwner)
+		_, err := tx.ExecContext(ctx, s.q("INSERT INTO members (workspace_id, user_id, login, role) VALUES (?, ?, ?, ?)"),
+			id, in.OwnerID, in.Owner, RoleOwner)
 		return err
 	})
 	if err != nil {
@@ -117,15 +119,15 @@ func (s *SQL) CreateWorkspace(ctx context.Context, in NewWorkspace) (Workspace, 
 	return w, nil
 }
 
-func (s *SQL) DeleteWorkspace(ctx context.Context, slug, confirm, login string) error {
+func (s *SQL) DeleteWorkspace(ctx context.Context, slug, confirm string, user int64) error {
 	return s.write(ctx, workspacesLock, func(tx *sql.Tx) error {
 		if err := s.d.lock(ctx, tx, reposLock); err != nil {
 			return err
 		}
 		var id int64
 		var role sql.NullString
-		err := tx.QueryRowContext(ctx, s.q("SELECT w.id, m.role FROM workspaces w LEFT JOIN members m ON m.workspace_id = w.id AND m.login = ? WHERE w.slug = ?"),
-			login, slug).Scan(&id, &role)
+		err := tx.QueryRowContext(ctx, s.q("SELECT w.id, m.role FROM workspaces w LEFT JOIN members m ON m.workspace_id = w.id AND m.user_id = ? WHERE w.slug = ?"),
+			user, slug).Scan(&id, &role)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && id != DefaultWorkspace && !role.Valid) {
 			return fail(NotFound, "workspace %s not found", slug)
 		}
