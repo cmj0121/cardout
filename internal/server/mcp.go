@@ -28,6 +28,22 @@ const mcpMaxBody = 1 << 20
 // stopKey carries, in a request context, the context whose end starts server shutdown.
 type stopKey struct{}
 
+// stopDone is the Done channel of the shutdown context ctx carries, or nil without one.
+func stopDone(ctx context.Context) <-chan struct{} {
+	if s, ok := ctx.Value(stopKey{}).(context.Context); ok {
+		return s.Done()
+	}
+	return nil
+}
+
+// liftDeadlines clears the server's read and write deadlines for a long-lived stream. A
+// writer that cannot take deadlines answers ErrNotSupported and has none to lift.
+func liftDeadlines(w http.ResponseWriter) {
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Time{})
+	_ = rc.SetWriteDeadline(time.Time{})
+}
+
 // untilStop returns a child of ctx that is also cancelled when server shutdown starts.
 func untilStop(ctx context.Context) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(ctx)
@@ -78,16 +94,10 @@ func stopStreams(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		rc := http.NewResponseController(w)
-		rc.SetReadDeadline(time.Time{})
-		rc.SetWriteDeadline(time.Time{})
-		if stop, ok := r.Context().Value(stopKey{}).(context.Context); ok {
-			ctx, cancel := context.WithCancel(r.Context())
-			defer cancel()
-			defer context.AfterFunc(stop, cancel)()
-			r = r.WithContext(ctx)
-		}
-		next.ServeHTTP(w, r)
+		liftDeadlines(w)
+		ctx, cancel := untilStop(r.Context())
+		defer cancel()
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
@@ -672,10 +682,7 @@ func (m *mcpTools) wait(ctx context.Context, in cardWaitIn) (cardListOut, error)
 	if m.drain.Draining() {
 		return none, nil
 	}
-	var stop <-chan struct{}
-	if s, ok := ctx.Value(stopKey{}).(context.Context); ok {
-		stop = s.Done()
-	}
+	stop := stopDone(ctx)
 	excluded := make(map[string]bool, len(in.Exclude))
 	for _, k := range in.Exclude {
 		excluded[k] = true

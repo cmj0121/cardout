@@ -26,7 +26,7 @@ import (
 
 var (
 	shutdownTimeout  = 5 * time.Second
-	readTimeout      = 30 * time.Second // lifted for MCP SSE GET streams
+	readTimeout      = 30 * time.Second // lifted for long-lived SSE streams (board events and MCP GET)
 	gateWriteTimeout = 10 * time.Second // per request let through remoteGate
 )
 
@@ -213,7 +213,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 
 	files := http.FileServerFS(assets)
 	r.NoRoute(func(c *gin.Context) {
-		if c.Request.URL.Path == "/api" || strings.HasPrefix(c.Request.URL.Path, "/api/") {
+		if isAPIPath(c.Request.URL.Path) {
 			errorJSON(c, http.StatusNotFound, string(store.NotFound), "not found")
 			return
 		}
@@ -247,21 +247,18 @@ func Run(ctx context.Context, listen string, h http.Handler, logger zerolog.Logg
 	}
 	if !public {
 		if err := checkLoopback(ln.Addr()); err != nil {
-			ln.Close()
-			return err
+			return errors.Join(err, ln.Close())
 		}
 	}
 	var gate http.Handler
 	if o.service != nil {
 		gate = serviceGate(h)
 	} else if gate, err = remoteGate(h, o.publicURL, logger); err != nil {
-		ln.Close()
-		return err
+		return errors.Join(err, ln.Close())
 	}
 	guard, err := hostGuard(gate, ln.Addr().String(), o.publicURL, logger)
 	if err != nil {
-		ln.Close()
-		return err
+		return errors.Join(err, ln.Close())
 	}
 
 	srv := newHTTPServer(securityHeaders(guard))
@@ -292,8 +289,7 @@ func Run(ctx context.Context, listen string, h http.Handler, logger zerolog.Logg
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		srv.Close()
-		return err
+		return errors.Join(err, srv.Close())
 	}
 	logger.Info().Msg("server stopped")
 	return nil
@@ -434,8 +430,8 @@ func remoteGate(next http.Handler, publicURL string, logger zerolog.Logger) (htt
 			next.ServeHTTP(w, r)
 			return
 		}
-		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && (isSEOPath(r.URL.Path) || isProbePath(r.URL.Path)) {
-			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(gateWriteTimeout))
+		if openRead(r) {
+			gateDeadline(w)
 			next.ServeHTTP(w, r)
 			return
 		}

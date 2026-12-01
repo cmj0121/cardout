@@ -174,12 +174,9 @@ func (a *api) stream(c *gin.Context, hash string) {
 		a.logger.Debug().Str("repo", hash).Dur("duration", time.Since(start)).Str("reason", reason).Msg("event stream ended")
 	}()
 
-	var stop <-chan struct{}
-	if s, ok := ctx.Value(stopKey{}).(context.Context); ok {
-		stop = s.Done()
-	}
+	stop := stopDone(ctx)
 	rc := http.NewResponseController(c.Writer)
-	rc.SetReadDeadline(time.Time{})
+	_ = rc.SetReadDeadline(time.Time{}) // ErrNotSupported leaves no deadline to lift
 
 	h := c.Writer.Header()
 	h.Set("Content-Type", "text/event-stream")
@@ -187,7 +184,7 @@ func (a *api) stream(c *gin.Context, hash string) {
 	h.Set("X-Accel-Buffering", "no")
 	c.Status(http.StatusOK)
 	send := func(block string) bool {
-		rc.SetWriteDeadline(time.Now().Add(2 * heartbeat))
+		_ = rc.SetWriteDeadline(time.Now().Add(2 * heartbeat)) // without deadlines, the write error ends the stream
 		if _, err := c.Writer.WriteString(block); err != nil {
 			return false
 		}
@@ -233,9 +230,22 @@ func Notifying(st store.Store, b *Broker) store.Store {
 
 func (n *notifying) card(c store.Card, err error) (store.Card, error) {
 	if err == nil {
-		n.b.Publish(Change{Repo: c.Repo, Kind: "cards", Keys: []string{c.Key}})
+		n.publish(c)
 	}
 	return c, err
+}
+
+// publish announces a change to c.
+func (n *notifying) publish(c store.Card) {
+	n.b.Publish(Change{Repo: c.Repo, Kind: "cards", Keys: []string{c.Key}})
+}
+
+func cardKeys(cs []store.Card) []string {
+	keys := make([]string, len(cs))
+	for i, c := range cs {
+		keys[i] = c.Key
+	}
+	return keys
 }
 
 func (n *notifying) ListRepos(ctx context.Context) ([]store.Repo, error) {
@@ -328,11 +338,7 @@ func (n *notifying) CloseCard(ctx context.Context, key, text string, by store.Ac
 func (n *notifying) CloseMerged(ctx context.Context, repo, text string, by store.Actor) ([]store.Card, error) {
 	cards, err := n.st.CloseMerged(ctx, repo, text, by)
 	if err == nil && len(cards) > 0 {
-		keys := make([]string, len(cards))
-		for i, c := range cards {
-			keys[i] = c.Key
-		}
-		n.b.Publish(Change{Repo: repo, Kind: "cards", Keys: keys})
+		n.b.Publish(Change{Repo: repo, Kind: "cards", Keys: cardKeys(cards)})
 	}
 	return cards, err
 }
@@ -353,7 +359,7 @@ func (n *notifying) UnqueueCard(ctx context.Context, key, text string, by store.
 func (n *notifying) cards(cards []store.Card, err error) ([]store.Card, error) {
 	if err == nil {
 		for _, c := range cards {
-			n.card(c, nil)
+			n.publish(c)
 		}
 	}
 	return cards, err
@@ -432,11 +438,7 @@ func (n *notifying) CreateTree(ctx context.Context, repo string, parent *string,
 func (n *notifying) ImportIssues(ctx context.Context, repo string, issues []store.NewIssue, by store.Actor) (store.IssueImport, error) {
 	out, err := n.st.ImportIssues(ctx, repo, issues, by)
 	if err == nil && len(out.Imported) > 0 {
-		keys := make([]string, len(out.Imported))
-		for i, c := range out.Imported {
-			keys[i] = c.Key
-		}
-		n.b.Publish(Change{Repo: repo, Kind: "cards", Keys: keys})
+		n.b.Publish(Change{Repo: repo, Kind: "cards", Keys: cardKeys(out.Imported)})
 	}
 	return out, err
 }
@@ -546,7 +548,7 @@ func (n *notifying) republish(ctx context.Context, key, what string) {
 		n.b.logger.Warn().Err(err).Str("key", key).Msg("re-read after " + what + " failed; no change published")
 		return
 	}
-	n.card(c, nil)
+	n.publish(c)
 }
 
 func (n *notifying) SignIn(ctx context.Context, a store.GitHubAccount, ttl time.Duration) (string, error) {
