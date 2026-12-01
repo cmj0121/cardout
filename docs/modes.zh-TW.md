@@ -632,6 +632,24 @@ session 的值也不能當 bearer 憑證。
 以前顯示為 `merged`；升級時會把它存成 `merged`，所以它維持 merged，不會再被驗收一次。`down-to 21` 會刪除所有儲存的
 驗收結果：每個 epic 與 story 回到和以前一樣，由底下的 card 推導狀態。
 
+### 方案與 rate limit
+
+每個 workspace 都有一個方案，限制它的儲存庫、成員與 card 數量（見 [API](api.zh-TW.md#方案)）：新 workspace 使用
+`free`（3 個儲存庫、1 位成員、1,000 張 card），`default` 使用 `unlimited`。版本 24 加入方案；`down-to 23` 會移除它們。
+CardOut 管理員可以定義更多方案並更換 workspace 的方案；請求則依每分鐘次數限制。以下設定從環境變數或 `.env` 讀取：
+
+| 設定                           | 值                                                                                  |
+| ------------------------------ | ----------------------------------------------------------------------------------- |
+| `CARDOUT_ADMINS`               | 以逗號分隔的 CardOut 管理員 GitHub login；未設定時為伺服器的擁有者。                |
+| `CARDOUT_RATE_LIMIT_TOKEN`     | 每個憑證（agent token、bearer token 或 session 的帳號）每分鐘的請求數；預設 `600`。 |
+| `CARDOUT_RATE_LIMIT_WORKSPACE` | service 模式下每個 workspace 每分鐘的請求數；預設 `3000`。                          |
+| `CARDOUT_RATE_LIMIT_IP`        | 每個未帶憑證的位址每分鐘的請求數；預設 `120`。                                      |
+
+設為 `0` 關閉該項限制。每項限制都是在一分鐘內平均補充的 bucket，保存在伺服器記憶體中；超過時回 `429` 並帶
+`Retry-After`。probe 與看板本身的檔案一律不受限制；在 service 模式以外，loopback 用戶端也不受限制；在受信任的 proxy（`--trusted-proxy`）之後，位址取 proxy
+加在 `X-Forwarded-For` 的最後一個。管理員路由只接受在看板上登入的管理員，不接受 bearer 或 agent token，每次管理員操作都以
+`admin action` 與操作者寫入 log。
+
 ## Probe
 
 兩個 endpoint 讓 load balancer 或 orchestrator 得知伺服器的狀態。兩者都回應 `GET` 與 `HEAD`，

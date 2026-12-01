@@ -263,6 +263,30 @@ token 能註冊儲存庫。在 API 上 token 的寫入以它的名稱代表成�
 旁邊附上成員（`hubot / claude-1`）。Agent token 不能當 session cookie，session 的值也不能當 bearer 憑證：兩者都回
 `401`。OAuth access token 是擁有者的 agent token（見[以 OAuth 登入的用戶端](modes.zh-TW.md#以-oauth-登入的用戶端)）。
 
+### 方案
+
+每個 workspace 都有一個方案，限制它的儲存庫、成員與 card（所有類型）數量。新 workspace 從內建的 `free` 方案開始
+（3 個儲存庫、1 位成員、1,000 張 card）；`default` 使用內建的 `unlimited` 方案，所以升級後的伺服器不會超額。註冊儲存庫
+（看板、API、`repo_register` 或 GitHub picker）、新增成員，或建立、匯入 card、建立 card 樹時超過方案限制，會回
+`quota_exceeded`（409）；超額的 card 樹整棵都不會保留。
+
+`GET /plan`（或 `GET /w/:slug/plan`）讓 workspace 的任何成員讀取 `{workspace, plan: {name, maxRepos, maxMembers,
+maxCards}, usage: {repos, members, cards}, state, graceUntil}`；限制為 `null` 表示不限。
+
+只有 CardOut 管理員能定義方案、指定 workspace 的方案：`CARDOUT_ADMINS` 中的 GitHub login，未設定時則為伺服器的擁有者
+（見[方案與 rate limit](modes.zh-TW.md#方案與-rate-limit)）。`PUT /admin/plans/:name` 以
+`{"maxRepos": 10, "maxMembers": 5, "maxCards": 5000}` 定義或變更方案 `:name`（2 到 40 個 `a-z`、`0-9` 與 `-`，以字母
+開頭）；限制為 `null` 或省略表示不限，`maxMembers` 至少為 1。內建方案回 `conflict`。`PUT /admin/w/:slug/plan` 以
+`{"plan": "pro"}` 指定 workspace `:slug` 的方案，並回傳與 `GET /plan` 相同的內容；不存在的方案或 workspace 回
+`not_found`。管理員路由只接受在看板上登入的人（帶 `Origin` 的 session）：bearer token、agent token，以及不是管理員的人
+（包括 workspace 的 owner）都回 `forbidden`。每次管理員操作都會寫入 log（`admin action`，含操作者）。
+
+### Rate limit
+
+每個憑證（agent token、bearer token 或 session 的帳號）、每個 workspace（service 模式下）以及每個未帶憑證之請求的
+位址，每分鐘各有請求額度（見[方案與 rate limit](modes.zh-TW.md#方案與-rate-limit)）。超過時回 `rate_limited`（429）
+並帶 `Retry-After`（秒）。在 service 模式以外，loopback 用戶端不受限制；probe 與看板本身的檔案一律不受限制。
+
 ## 身分與錯誤
 
 開啟 GitHub 登入時，帶有 `Origin` header 的寫入（看板的寫入都會帶）需要登入，並記錄為登入的 GitHub login。
@@ -271,6 +295,6 @@ bearer token、agent token（OAuth access token 也是 agent token）、擁有�
 login（bearer token 則為擁有者；agent token 見 [Agent token](#agent-token)）。`/github/*` 需要登入，登入未開啟時回應 `not_found`。
 Body 中的未知欄位會被拒絕。錯誤以 `{"error":{"code":"…","message":"…"}}` 回傳，`code` 為 `invalid` 或
 `cross_repo`（400）、`unauthorized`（401，請以 GitHub 登入，在 service 模式下也可送出 bearer token）、`not_found`（404）、
-`forbidden`、`conflict` 或 `quota_exceeded`（409）之一；儲存庫因可能會恢復的原因（例如網路失敗、rate limit 或逾時）
-而無法連線時，則為 `unavailable`（502）；資料庫鎖定太久而無法寫入時為 `busy`（503，請稍後再試）；
+`forbidden`、`conflict` 或 `quota_exceeded`（409）、`rate_limited`（429，見 [Rate limit](#rate-limit)）之一；
+儲存庫因可能會恢復的原因（例如網路失敗、rate limit 或逾時）而無法連線時，則為 `unavailable`（502）；資料庫鎖定太久而無法寫入時為 `busy`（503，請稍後再試）；
 其他錯誤為 `internal`（500）。

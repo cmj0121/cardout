@@ -286,6 +286,34 @@ member beside it (`hubot / claude-1`). An agent token is no session cookie, and 
 credential: either answers `401`. OAuth access tokens are agent tokens of the owner (see
 [Clients that sign in with OAuth](modes.md#clients-that-sign-in-with-oauth)).
 
+### Plans
+
+Every workspace is on a plan, which bounds its repositories, members and cards (every type). A new workspace starts
+on the built-in `free` plan (3 repositories, 1 member, 1,000 cards); `default` is on the built-in `unlimited` one,
+so an upgraded server is never over a limit. Registering a repository (the board, the API, `repo_register` or the
+GitHub picker), adding a member, or filing, importing or creating a tree of cards past the plan's limit answers
+`quota_exceeded` (409); nothing of a tree past it is kept.
+
+`GET /plan` (or `GET /w/:slug/plan`) answers any member of the workspace with `{workspace, plan: {name, maxRepos,
+maxMembers, maxCards}, usage: {repos, members, cards}, state, graceUntil}`; a `null` limit is none.
+
+Only a CardOut admin defines plans and puts a workspace on one: a GitHub login in `CARDOUT_ADMINS`, or, while that
+is unset, the server's owner (see [Plans and rate limits](modes.md#plans-and-rate-limits)). `PUT /admin/plans/:name`
+defines plan `:name` (2 to 40 of `a-z`, `0-9` and `-`, starting with a letter) or changes it, from `{"maxRepos": 10,
+"maxMembers": 5, "maxCards": 5000}`; a limit `null` or left out is none, and `maxMembers` is at least 1. The built-in
+plans answer `conflict`. `PUT /admin/w/:slug/plan` puts workspace `:slug` on `{"plan": "pro"}` and answers with its
+`GET /plan` body; an unknown plan or workspace answers `not_found`. The admin routes take only a person signed in on
+the board (a session sent with an `Origin`): the bearer token, an agent token and anyone who is not an admin,
+a workspace's owner included, answer `forbidden`. Each admin action is logged (`admin action`, with its actor).
+
+### Rate limits
+
+Each credential (an agent token, the bearer token or a session's account), each workspace (in service mode) and each
+address of a request without a credential has a budget of requests per minute (see
+[Plans and rate limits](modes.md#plans-and-rate-limits)). Past it a request answers `rate_limited` (429) with
+`Retry-After`, in seconds. Outside service mode a loopback client is never limited, and the probes and the board's
+own files never are.
+
 ## Identity and errors
 
 With GitHub sign-in on, a write that carries an `Origin` header, as the board's do, needs a sign-in and is recorded as
@@ -296,6 +324,7 @@ for the bearer token; see [Agent tokens](#agent-tokens) for theirs). `/github/*`
 and answers `not_found` while sign-in is off. Unknown body fields are rejected. Errors come back as
 `{"error":{"code":"…","message":"…"}}` with `code` one of `invalid` or
 `cross_repo` (400), `unauthorized` (401, sign in with GitHub, or send the bearer token in service mode), `not_found`
-(404), `forbidden`, `conflict` or `quota_exceeded` (409), `unavailable` (502) when the repository could not be reached
-for a reason that may pass, such as a network failure, a rate limit or a timeout, `busy` (503) when the database stayed
-locked too long to write (try again), or `internal` (500).
+(404), `forbidden`, `conflict` or `quota_exceeded` (409), `rate_limited` (429, see [Rate limits](#rate-limits)),
+`unavailable` (502) when the repository could not be reached for a reason that may pass, such as a network failure,
+a rate limit or a timeout, `busy` (503) when the database stayed locked too long to write (try again), or `internal`
+(500).

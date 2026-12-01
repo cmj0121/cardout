@@ -697,6 +697,27 @@ cards had all ended with one merged read `merged` before; the upgrade stores it 
 is not verified again. `down-to 21` drops every stored verification outcome: each epic and story is derived from its
 cards again, as before.
 
+### Plans and rate limits
+
+Every workspace is on a plan bounding its repositories, members and cards (see [API](api.md#plans)): a new one on
+`free` (3 repositories, 1 member, 1,000 cards), `default` on `unlimited`. Version 24 adds the plans; `down-to 23`
+drops them. CardOut admins define more plans and move workspaces between them; requests are limited per minute.
+Each setting is read from the environment or `.env`:
+
+| Setting                        | Value                                                                           |
+| ------------------------------ | ------------------------------------------------------------------------------- |
+| `CARDOUT_ADMINS`               | Comma-separated GitHub logins of the CardOut admins; unset, the server's owner. |
+| `CARDOUT_RATE_LIMIT_TOKEN`     | Requests per minute of one credential (agent token, bearer token or session's   |
+|                                | account); default `600`.                                                        |
+| `CARDOUT_RATE_LIMIT_WORKSPACE` | Requests per minute to one workspace, in service mode; default `3000`.          |
+| `CARDOUT_RATE_LIMIT_IP`        | Requests per minute from one address without a credential; default `120`.       |
+
+`0` turns a rate limit off. Each limit is a bucket that refills evenly over the minute, kept in the server's memory;
+past it a request answers `429` with `Retry-After`. The probes and the board's own files are never limited, nor,
+outside service mode, is a loopback client; behind a trusted proxy (`--trusted-proxy`) an address is the last one
+the proxy adds to `X-Forwarded-For`. The admin routes take only an admin signed in on the board, never the bearer or
+an agent token, and each admin action is logged as `admin action` with its actor.
+
 ## Probes
 
 Two endpoints tell a load balancer or orchestrator how the server is. Both answer `GET` and `HEAD`, and both are
