@@ -33,6 +33,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `GET /repos/:hash/rules`          | 回傳該 repo 生效中的規則（從未讀取則為預設值）。                             |
 | `GET /repos/:hash/runs`           | 依新到舊列出該 repo 的 run 報告：`?limit=`，1..100，預設 10。                |
 | `GET /repos/:hash/events`         | 以 server-sent events 串流該 repo 的變更。                                   |
+| `GET /events`                     | 以 server-sent events 串流所有 repo 的變更，供總覽使用。                     |
 | `POST /repos/:hash/cards`         | 建立 card：`type`、`subject`，可選 `summary`、`ac`、`parent`、`place`。      |
 | `POST /repos/:hash/merged/close`  | 關閉該 repo 所有 merged card，僅限人類：可選 `text`。                        |
 | `POST /repos/:hash/issues/import` | 把該 repo 的 open GitHub issue 建成 card，僅限已登入的人（見下方）。         |
@@ -133,6 +134,8 @@ merge checker 最後一次讀取的時間，`nextCheckAt` 是該時間加上規�
 （有儲存庫註冊或改名；會送到每條串流）或 `resync`（用戶端跟不上，應重新取得全部資料）。`keys` 僅供參考；
 請重新取得你所顯示的內容。閒置的串流每 25 秒會收到一則 `: ping` 註解。
 伺服器最多同時維持 64 條串流、每個 repo 16 條；超過時回應 `503`。
+`GET /events` 是一次涵蓋所有 repo 的同一種串流，看板的總覽就跟著它；每則變更都帶有所屬 repo，
+它在每 repo 上限中算作另一個 repo（`""`）。
 
 ## 身分與錯誤
 

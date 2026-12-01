@@ -31,6 +31,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `GET /repos/:hash/rules`          | Returns the repo's rules in force (defaults if none read).                     |
 | `GET /repos/:hash/runs`           | Lists the repo's newest run reports first: `?limit=`, 1..100, default 10.      |
 | `GET /repos/:hash/events`         | Streams the repo's changes as server-sent events.                              |
+| `GET /events`                     | Streams every repo's changes as server-sent events, for the overview.          |
 | `POST /repos/:hash/cards`         | Files a card: `type`, `subject`, optional `summary`, `ac`, `parent`, `place`.  |
 | `POST /repos/:hash/merged/close`  | Closes every merged card of the repo, humans only: optional `text`.            |
 | `POST /repos/:hash/issues/import` | Files the repo's open GitHub issues as cards, signed-in only (see below).      |
@@ -134,6 +135,8 @@ repository already on the board links it the same way when it has no token, with
 was filed), `repos` (a repository was registered or renamed; sent to every stream) or `resync` (the client fell
 behind and should refetch everything). `keys` is informational; refetch what you show. An idle stream gets a
 `: ping` comment every 25 seconds. The server holds at most 64 streams, 16 per repo; past that it answers `503`.
+`GET /events` is the same stream for every repo at once, as the board's overview follows it; its changes name their
+repo, and it counts as one more repo (`""`) toward the per-repo cap.
 
 ## Identity and errors
 
