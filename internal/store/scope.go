@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"regexp"
 	"strconv"
 )
 
@@ -24,24 +25,65 @@ func WorkspaceOf(ctx context.Context) (id int64, ok bool) {
 	return id, ok
 }
 
-// repoScope is a condition on the repos column col (r.workspace_id) keeping a scoped context
-// within its workspace; "" when unscoped. The id is an integer, so it is written inline.
-func repoScope(ctx context.Context, col string) string {
-	id, ok := WorkspaceOf(ctx)
+// granteeKey carries, in a context, the member or token whose repo grants limit what it sees.
+type granteeKey struct{}
+
+// Grantee is who a grant is given to: a workspace member (Subject is their GitHub user id) or
+// an agent token (Subject is its id).
+type Grantee struct {
+	Kind    string
+	Subject string
+}
+
+// subjectPattern is what a grant's subject may hold; it is written into SQL inline.
+var subjectPattern = regexp.MustCompile(`^[0-9A-Za-z_-]{1,64}$`)
+
+// AsGrantee limits ctx, scoped to a workspace, to the repositories granted to kind (GrantMember
+// or GrantToken) subject: the others answer as missing, from every list and count too. Owners and
+// admins see every repository, so their requests carry no grantee.
+func AsGrantee(ctx context.Context, kind, subject string) context.Context {
+	return context.WithValue(ctx, granteeKey{}, Grantee{Kind: kind, Subject: subject})
+}
+
+// GranteeOf returns the grantee ctx is limited to; ok is false when it sees every repository.
+func GranteeOf(ctx context.Context) (g Grantee, ok bool) {
+	g, ok = ctx.Value(granteeKey{}).(Grantee)
+	return g, ok
+}
+
+// grantScope is a condition on the repo hash column col keeping a grantee's context to the
+// repositories granted to it; "" without one. A malformed grantee sees nothing.
+func grantScope(ctx context.Context, col string) string {
+	g, ok := GranteeOf(ctx)
 	if !ok {
 		return ""
 	}
-	return " AND " + col + " = " + strconv.FormatInt(id, 10)
+	if (g.Kind != GrantMember && g.Kind != GrantToken) || !subjectPattern.MatchString(g.Subject) {
+		return " AND FALSE"
+	}
+	ws, _ := WorkspaceOf(ctx)
+	return " AND " + col + " IN (SELECT repo FROM repo_grants WHERE workspace_id = " + strconv.FormatInt(ws, 10) +
+		" AND subject_kind = '" + g.Kind + "' AND subject = '" + g.Subject + "')"
+}
+
+// repoScope is a condition on the repos table, as alias ("r." or ""), keeping a scoped context
+// within its workspace and a grantee's to its granted repositories; "" when unscoped.
+func repoScope(ctx context.Context, alias string) string {
+	id, ok := WorkspaceOf(ctx)
+	if !ok {
+		return grantScope(ctx, alias+"hash")
+	}
+	return " AND " + alias + "workspace_id = " + strconv.FormatInt(id, 10) + grantScope(ctx, alias+"hash")
 }
 
 // hashScope is a condition on the repo hash column col keeping a scoped context within its
-// workspace; "" when unscoped.
+// workspace and a grantee's to its granted repositories; "" when unscoped.
 func hashScope(ctx context.Context, col string) string {
 	id, ok := WorkspaceOf(ctx)
 	if !ok {
-		return ""
+		return grantScope(ctx, col)
 	}
-	return " AND " + col + " IN (SELECT hash FROM repos WHERE workspace_id = " + strconv.FormatInt(id, 10) + ")"
+	return " AND " + col + " IN (SELECT hash FROM repos WHERE workspace_id = " + strconv.FormatInt(id, 10) + ")" + grantScope(ctx, col)
 }
 
 // scope sets, on PostgreSQL for a scoped ctx, app.workspace_id for tx alone, which the

@@ -472,7 +472,7 @@ func (s *SQL) scanRepos(ctx context.Context, q querier, query string, args ...an
 }
 
 func (s *SQL) getRepo(ctx context.Context, q querier, hash string) (Repo, error) {
-	r, err := scanRepo(q.QueryRowContext(ctx, s.q("SELECT "+repoCols+" FROM repos r WHERE r.hash = ?"+repoScope(ctx, "r.workspace_id")), hash))
+	r, err := scanRepo(q.QueryRowContext(ctx, s.q("SELECT "+repoCols+" FROM repos r WHERE r.hash = ?"+repoScope(ctx, "r.")), hash))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Repo{}, fail(NotFound, "repository %s not found", hash)
 	}
@@ -492,7 +492,7 @@ func (s *SQL) listRepos(ctx context.Context, where string) ([]Repo, error) {
 	var out []Repo
 	err := s.read(ctx, func(q querier) error {
 		var err error
-		out, err = s.scanRepos(ctx, q, "SELECT "+repoCols+" FROM repos r WHERE "+where+repoScope(ctx, "r.workspace_id")+
+		out, err = s.scanRepos(ctx, q, "SELECT "+repoCols+" FROM repos r WHERE "+where+repoScope(ctx, "r.")+
 			" ORDER BY r.name"+s.d.collate()+", r.hash")
 		return err
 	})
@@ -792,7 +792,7 @@ func (s *SQL) RepoToken(ctx context.Context, hash string) (string, error) {
 	var own, linked sealedToken
 	var login sql.NullString
 	err := s.db.QueryRowContext(ctx, s.q("SELECT r.token_cipher, r.token_salt, r.token_nonce, a.login, a.token_ct, a.token_salt, a.token_nonce "+
-		"FROM repos r LEFT JOIN github_accounts a ON a.login = r.token_login WHERE r.hash = ?"+repoScope(ctx, "r.workspace_id")), hash).
+		"FROM repos r LEFT JOIN github_accounts a ON a.login = r.token_login WHERE r.hash = ?"+repoScope(ctx, "r.")), hash).
 		Scan(&own.cipher, &own.salt, &own.nonce, &login, &linked.cipher, &linked.salt, &linked.nonce)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", fail(NotFound, "repository %s not found", hash)
@@ -852,7 +852,7 @@ func mustAffect(res sql.Result, err error, format string, args ...any) error {
 
 func (s *SQL) repoExists(ctx context.Context, q querier, hash string) (bool, error) {
 	var n int
-	err := q.QueryRowContext(ctx, s.q("SELECT count(*) FROM repos WHERE hash = ?"+repoScope(ctx, "workspace_id")), hash).Scan(&n)
+	err := q.QueryRowContext(ctx, s.q("SELECT count(*) FROM repos WHERE hash = ?"+repoScope(ctx, "")), hash).Scan(&n)
 	return n > 0, err
 }
 
@@ -862,9 +862,10 @@ func (s *SQL) mustRepo(ctx context.Context, q querier, hash string) error {
 		return err
 	}
 	if !ok {
-		// a workspace other than the default answers a repo it cannot see as missing, the same
-		// for one that does not exist and one of another workspace
-		if id, scoped := WorkspaceOf(ctx); scoped && id != DefaultWorkspace {
+		// a workspace other than the default, or a grantee, answers a repo it cannot see as
+		// missing, the same for one that does not exist, one of another workspace and one not granted
+		_, limited := GranteeOf(ctx)
+		if id, scoped := WorkspaceOf(ctx); limited || (scoped && id != DefaultWorkspace) {
 			return fail(NotFound, "repository %s not found", hash)
 		}
 		return fail(Invalid, "unknown repository %s", hash)

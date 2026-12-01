@@ -1,0 +1,123 @@
+package server
+
+import (
+	"net/http"
+	"strconv"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/cmj0121/cardout/internal/store"
+)
+
+// What a route needs of the repository it names.
+type need int
+
+const (
+	needRead   need = iota // read it: a grant of either access
+	needWrite              // change its cards: a write grant, and a role other than viewer
+	needManage             // change its setup: an owner or admin
+)
+
+// repoAccess gates a route that names a repository by :hash, or a card by :key (after
+// resolveKey), on the caller's role and grants in the request's workspace. Owners and admins
+// pass. A member or viewer without a grant of the repository gets not_found, as for one that
+// does not exist; with only read access, or as a viewer, a write gets forbidden. The grant is
+// read on every request, so one taken back is gone from the next.
+func (a *api) repoAccess(n need) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		role := c.GetString(roleKey)
+		if !needsGrant(role) {
+			return
+		}
+		if n == needManage {
+			a.fail(c, &store.Error{Code: store.Forbidden, Message: "only an owner or admin of this workspace can change a repository's setup"})
+			return
+		}
+		hash, what := c.Param("hash"), "repository "+c.Param("hash")
+		if hash == "" {
+			key := c.Param("key")
+			var ok bool
+			if hash, ok = store.KeyRepo(key); !ok {
+				return // not a card key: the store answers it as missing
+			}
+			what = "card " + key
+		}
+		ctx := c.Request.Context()
+		ws, _ := store.WorkspaceOf(ctx)
+		access, err := a.st.RepoAccess(ctx, ws, store.GrantMember, strconv.FormatInt(a.caller(c).ID, 10), hash)
+		switch {
+		case err != nil:
+			a.fail(c, err)
+		case access == "":
+			a.fail(c, &store.Error{Code: store.NotFound, Message: what + " not found"})
+		case n == needWrite && (role == store.RoleViewer || access != store.AccessWrite):
+			a.fail(c, &store.Error{Code: store.Forbidden, Message: "read-only access to repository " + hash})
+		}
+	}
+}
+
+func (a *api) listGrants(c *gin.Context) {
+	ws, _, ok := a.managedWorkspace(c, "grants")
+	if !ok {
+		return
+	}
+	list, err := a.st.ListGrants(c.Request.Context(), ws)
+	respond(a, c, http.StatusOK, list, err)
+}
+
+// grantBody is a grant as a request names it; subjectKind defaults to member.
+type grantBody struct {
+	SubjectKind string `json:"subjectKind"`
+	Subject     string `json:"subject"`
+	Repo        string `json:"repo"`
+	Access      string `json:"access"`
+}
+
+func (g grantBody) kind() string {
+	if g.SubjectKind == "" {
+		return store.GrantMember
+	}
+	return g.SubjectKind
+}
+
+// setGrant gives {"subject", "repo", "access", "subjectKind"?} the access, replacing the
+// subject's earlier grant of that repo.
+func (a *api) setGrant(c *gin.Context) {
+	ws, _, ok := a.managedWorkspace(c, "grants")
+	if !ok {
+		return
+	}
+	var in grantBody
+	if err := bind(c, &in); err != nil {
+		a.fail(c, err)
+		return
+	}
+	g, err := a.st.SetGrant(c.Request.Context(), ws, store.Grant{SubjectKind: in.kind(), Subject: in.Subject, Repo: in.Repo, Access: in.Access})
+	respond(a, c, http.StatusOK, g, err)
+}
+
+// removeGrant takes back the grant named by {"subject", "repo", "subjectKind"?}, or the same as
+// ?subject=&repo=&subjectKind=.
+func (a *api) removeGrant(c *gin.Context) {
+	ws, _, ok := a.managedWorkspace(c, "grants")
+	if !ok {
+		return
+	}
+	in := grantBody{SubjectKind: c.Query("subjectKind"), Subject: c.Query("subject"), Repo: c.Query("repo")}
+	if c.Request.ContentLength != 0 {
+		in = grantBody{}
+		if err := bind(c, &in); err != nil {
+			a.fail(c, err)
+			return
+		}
+		if in.Access != "" {
+			a.fail(c, invalid("unknown field access"))
+			return
+		}
+	}
+	if err := a.st.RemoveGrant(c.Request.Context(), ws, in.kind(), in.Subject, in.Repo); err != nil {
+		a.fail(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
