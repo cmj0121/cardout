@@ -229,8 +229,8 @@ func (m *MergeChecker) source(ctx context.Context, hash string, u store.RepoURL)
 	return gitsrc.Source{URL: u.Canonical, GitHub: u.GitHub, Token: token}, nil
 }
 
-// read probes the repository and syncs its rules; the result is what SetRepoRead records, and
-// cause the failure behind an unreadable result.
+// read probes the repository and syncs its rules; the result is what SetRepoRead records, with
+// whether the default branch has .cardout.yaml, and cause the failure behind an unreadable result.
 func (m *MergeChecker) read(ctx context.Context, hash string, u store.RepoURL) (gitsrc.Source, store.RepoRead, error) {
 	src, err := m.source(ctx, hash, u)
 	if err != nil {
@@ -244,6 +244,10 @@ func (m *MergeChecker) read(ctx context.Context, hash string, u store.RepoURL) (
 	if err != nil {
 		return src, store.RepoRead{Status: store.ReadUnreadable, Error: err.Error(), DefaultBranch: branch}, err
 	}
+	file := store.RulesFilePresent
+	if text == nil {
+		file = store.RulesFileMissing // not a read failure: rules an agent sent stay in force (SyncRules)
+	}
 	if _, _, err := m.st.SyncRules(ctx, hash, text, store.SourceRemote, store.System); err != nil {
 		msg := "rules sync failed"
 		if e, ok := errors.AsType[*store.Error](err); ok {
@@ -251,9 +255,9 @@ func (m *MergeChecker) read(ctx context.Context, hash string, u store.RepoURL) (
 		} else {
 			m.logger.Error().Err(err).Str("repo", hash).Msg("rules sync failed")
 		}
-		return src, store.RepoRead{Status: store.ReadUnreadable, Error: msg, DefaultBranch: branch}, err
+		return src, store.RepoRead{Status: store.ReadUnreadable, Error: msg, DefaultBranch: branch, RulesFile: file}, err
 	}
-	return src, store.RepoRead{Status: store.ReadOK, DefaultBranch: branch}, nil
+	return src, store.RepoRead{Status: store.ReadOK, DefaultBranch: branch, RulesFile: file}, nil
 }
 
 // scanBranch is the branch trailers land on: the rules' git.default_branch when it is set

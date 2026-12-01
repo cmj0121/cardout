@@ -22,10 +22,13 @@ wants its own cards registers its own URL.
 ## Refresh at every run
 
 Only then call `mcp__cardout__repo_sync` (`agent`, `repo`) with the hash from finding the repository. The server
-reads `.cardout.yaml` from the default branch. It returns `{repo, rules, source}`: `source` is `remote` when the
-server read the repository and `agent` when it used your text.
+reads `.cardout.yaml` from the default branch. It returns `{repo, rules, source, rulesFile}`: `source` is `remote`
+when the rules in force come from the default branch (or are the defaults) and `agent` when they come from text an
+agent sent; `rulesFile` is `present` or `missing` (whether the default branch has `.cardout.yaml`), or `unknown`
+when the server cannot read the repository.
 
-Send `rules_yaml` only when the server cannot read that registered repository: the call fails with
+Send `rules_yaml` only when the default branch has no `.cardout.yaml` ([rules kept local](#rules-kept-local)) or
+when the server cannot read that registered repository: the call fails with
 `invalid: rules_yaml is required` (its `repo.readStatus` is then `unreadable`). Then read the file from the
 default branch, not the working tree, and send its text unchanged:
 
@@ -35,7 +38,22 @@ default branch, not the working tree, and send its text unchanged:
 3. Call `repo_sync` again with `rules_yaml`. When `readStatus` is `unreadable`, tell the user `repo.lastReadError`:
    until the server can read the repository, no merge check is counted.
 
-A missing file is fine: the server applies the default rules. Use `rules` for the rest of the run:
+## Rules kept local
+
+A repository may keep `.cardout.yaml` off the remote, for example listed in `.gitignore`. When `repo_sync` answers
+`rulesFile: missing`, look for `.cardout.yaml` at the root of the working tree (`git rev-parse --show-toplevel`):
+
+- **Found:** call `repo_sync` again with its text, unchanged, as `rules_yaml`. The answer has `source: agent`; the
+  server keeps those rules on every merge check until a `.cardout.yaml` is pushed to the default branch, which
+  then takes over.
+- **Not found:** carry on: the server applies the rules an agent sent earlier (`source: agent`), else the default
+  rules.
+
+With `rulesFile: present` the default branch's copy always wins, and the server ignores `rules_yaml`.
+
+## Rules in force
+
+Use `rules` for the rest of the run:
 
 | Field                  | Use                                                              |
 | ---------------------- | ---------------------------------------------------------------- |

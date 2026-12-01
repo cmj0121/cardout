@@ -44,9 +44,13 @@ type Repo struct {
 	ReadStatus    string  `json:"readStatus"`    // "unknown" | "ok" | "unreadable" | "no_url"
 	LastReadError *string `json:"lastReadError"`
 	LastReadAt    *string `json:"lastReadAt"`
-	RulesHash     *string `json:"rulesHash"`   // repo.hash in the last-read yaml; null when the file is missing or has no hash
-	LastCheckAt   *string `json:"lastCheckAt"` // last merge-check read; null when never checked or not readable
-	NextCheckAt   *string `json:"nextCheckAt"` // LastCheckAt + the rules' merge interval; null with LastCheckAt
+	RulesHash     *string `json:"rulesHash"`     // repo.hash in the last-read yaml; null when the file is missing or has no hash
+	LastCheckAt   *string `json:"lastCheckAt"`   // last merge-check read; null when never checked or not readable
+	NextCheckAt   *string `json:"nextCheckAt"`   // LastCheckAt + the rules' merge interval; null with LastCheckAt
+	RulesFile     *string `json:"rulesFile"`     // RulesFilePresent | RulesFileMissing on the default branch at the last read; null until read
+	RulesSource   *string `json:"rulesSource"`   // SourceRemote | SourceAgent of the rules in force; null when none were synced
+	RulesSyncedBy *string `json:"rulesSyncedBy"` // who synced the rules in force: an agent name, or merge-check for a remote read
+	RulesSyncedAt *string `json:"rulesSyncedAt"` // when the rules in force were synced
 
 	TokenLogin string     `json:"-"` // the GitHub account whose token the repo borrows; "" = none
 	CursorSHA  string     `json:"-"` // last scanned commit; "" = none
@@ -71,15 +75,23 @@ const (
 
 // RepoRead records one remote read; an empty DefaultBranch keeps the stored value.
 // The cursor is CursorSHA and CursorAt together: both set replace it, both empty keep it, one alone is Invalid.
+// An empty RulesFile keeps the stored value.
 type RepoRead struct {
 	Status, Error, DefaultBranch, CursorSHA string
 	CursorAt                                *time.Time
+	RulesFile                               string
 }
+
+// Whether the last remote read found .cardout.yaml on the default branch.
+const (
+	RulesFilePresent = "present"
+	RulesFileMissing = "missing"
+)
 
 // Sources of a rules sync.
 const (
 	SourceRemote = "remote" // read by the server
-	SourceAgent  = "agent"  // MCP payload
+	SourceAgent  = "agent"  // MCP payload; kept while the default branch has no .cardout.yaml
 )
 
 type Card struct {
@@ -375,8 +387,10 @@ type Store interface {
 	// UnqueueCard is QueueCard's inverse: queued, unpicked cards back to initial.
 	UnqueueCard(ctx context.Context, key, text string, by Actor) ([]Card, error)
 	GetRules(ctx context.Context, repo string) (Rules, error)
-	SyncRules(ctx context.Context, repo string, text []byte, source string, by Actor) (Repo, Rules, error) // nil text = no .cardout.yaml
-	CreateTree(ctx context.Context, repo string, parent *string, root NewTree, by Actor) (Node, error)     // one tx, appended at bottom in depth-first order
+	// SyncRules stores the rules parsed from text (nil = no .cardout.yaml: the defaults) as from source.
+	// A remote sync with nil text keeps the rules in force when an agent sent them.
+	SyncRules(ctx context.Context, repo string, text []byte, source string, by Actor) (Repo, Rules, error)
+	CreateTree(ctx context.Context, repo string, parent *string, root NewTree, by Actor) (Node, error) // one tx, appended at bottom in depth-first order
 	// ImportIssues files, for a human only and in one transaction, an initial card linked to each issue
 	// that no card of repo links to yet, appended at the bottom in the given order; the rest are skipped.
 	ImportIssues(ctx context.Context, repo string, issues []NewIssue, by Actor) (IssueImport, error)

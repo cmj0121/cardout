@@ -477,6 +477,12 @@ export default {
   "rules.from.remote":
     "。伺服器會在註冊時、每次合併檢查時以及你重新整理時讀取它。",
   "rules.from.agent": "；agent 每次執行時會同步。",
+  "rules.source": "來源：",
+  "rules.source.sentBy": "，送出者 ",
+  "rules.source.agent":
+    "。預設分支沒有 .cardout.yaml，因此沿用 agent 以 repo_sync 送出的版本，直到有人 push 檔案。",
+  "rules.source.missing":
+    "。預設分支沒有 .cardout.yaml：在 agent 送出本機檔案之前套用預設規則。",
   "rules.refresh": "重新整理規則",
   "rules.refreshing": "重新整理中",
   "rules.refreshed": "規則已重新整理",

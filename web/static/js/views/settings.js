@@ -259,6 +259,28 @@ const lastRead = (repo) =>
     ? [t("setup.lastRead"), when(repo.lastReadAt)]
     : t("repo.read.pending");
 
+// Where the rules in force came from, and who last synced them when. An
+// agent's rules (the default branch has no .cardout.yaml) name the agent.
+export function rulesSource(repo) {
+  if (!repo?.rulesSource) return null;
+  const agent = repo.rulesSource === "agent";
+  return h(
+    "p",
+    { class: "setup-hint rules-source" },
+    t("rules.source"),
+    h("code", {}, repo.rulesSource),
+    agent && repo.rulesSyncedBy
+      ? [
+          t("rules.source.sentBy"),
+          h("code", {}, repo.rulesSyncedBy),
+          ...(repo.rulesSyncedAt ? [" ", when(repo.rulesSyncedAt)] : []),
+        ]
+      : null,
+    agent ? t("rules.source.agent") : null,
+    !agent && repo.rulesFile === "missing" ? t("rules.source.missing") : null,
+  );
+}
+
 // repo and onRefresh are given for a repo the server can read itself (it has a URL).
 export function rulesSection(rules, hash, { repo, onRefresh } = {}) {
   const remote = Boolean(repo?.url);
@@ -272,6 +294,7 @@ export function rulesSection(rules, hash, { repo, onRefresh } = {}) {
       YAML(),
       remote ? t("rules.from.remote") : t("rules.from.agent"),
     ),
+    remote && rulesSource(repo),
     remote &&
       h(
         "div",
