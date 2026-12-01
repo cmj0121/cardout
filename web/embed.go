@@ -11,7 +11,12 @@ var static embed.FS
 
 // Assets returns the static web assets rooted at the static directory.
 func Assets() fs.FS {
-	sub, err := fs.Sub(static, "static")
+	return mustSub(static, "static")
+}
+
+// mustSub roots fsys at dir; dir is a fixed path, so an error is a build mistake.
+func mustSub(fsys fs.FS, dir string) fs.FS {
+	sub, err := fs.Sub(fsys, dir)
 	if err != nil {
 		panic(err)
 	}

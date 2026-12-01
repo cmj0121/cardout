@@ -5,7 +5,7 @@ COMMIT  ?= $(shell git rev-parse --short=8 HEAD 2>/dev/null || echo unknown)
 LDFLAGS := -X github.com/cmj0121/cardout/internal/version.Version=$(VERSION) \
            -X github.com/cmj0121/cardout/internal/version.Commit=$(COMMIT)
 
-.PHONY: all clean test test-pg run build upgrade help up down export import $(SUBDIR)
+.PHONY: all clean test cover test-pg run build upgrade help up down export import $(SUBDIR)
 
 all: $(SUBDIR) 		# default action
 	@[ -f .git/hooks/pre-commit ] || pre-commit install --install-hooks
@@ -13,15 +13,17 @@ all: $(SUBDIR) 		# default action
 
 clean: $(SUBDIR)	# clean-up environment
 	@find . -name '*.sw[po]' -delete
-	rm -rf bin/
+	rm -rf bin/ coverage.out
 
 test:				# run test
 	pre-commit run --all-files
 	test -z "$$(gofmt -l .)"
 	go vet ./...
-	go test ./...
-	node --test web/static/js/
+	$(MAKE) cover
 	bash scripts/compose_test.sh
+
+cover:				# run Go and JS tests, fail below COVER_MIN% (default 85)
+	bash scripts/coverage.sh
 
 test-pg:			# run the Go tests against PostgreSQL in CARDOUT_TEST_PG_DSN
 	@[ -n "$$CARDOUT_TEST_PG_DSN" ] || { echo "test-pg: set CARDOUT_TEST_PG_DSN, e.g. postgres://postgres@localhost:5432/cardout_test?sslmode=disable" >&2; exit 1; }
