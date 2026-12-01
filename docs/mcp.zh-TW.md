@@ -97,7 +97,7 @@ Claude Code。相同時不會額外提示。無法檢查時（伺服器連不到
 | 工具            | 誰能呼叫   | 作用                                                              |
 | --------------- | ---------- | ----------------------------------------------------------------- |
 | `repo_register` | 任何 agent | 以 git URL 註冊儲存庫；伺服器產生它的 hash 並讀取它。             |
-| `repo_sync`     | 任何 agent | 從預設分支重新讀取 `.cardout.yaml`；讀不到時才使用 `rules_yaml`。 |
+| `repo_sync`     | 任何 agent | 從預設分支重新讀取 `.cardout.yaml`；沒有檔案時使用 `rules_yaml`。 |
 | `repo_rules`    | 任何人     | 讀取目前套用的規則與所儲存的儲存庫資料，不會讀取儲存庫。          |
 
 `repo_register` 接受 `https://`、`ssh://` 或 `git@host:owner/repo` 形式的 URL；本機路徑與 `file://` 會被拒絕。
@@ -105,9 +105,17 @@ Claude Code。相同時不會額外提示。無法檢查時（伺服器連不到
 `conflict: repository <url> already exists as <HASH>`，agent 可直接使用該 hash。私有儲存庫的 access token
 只能在看板上設定，不能透過 MCP。
 
-`repo_sync` 回傳 `{repo, rules, source}`。儲存庫有 URL 且伺服器讀得到時，伺服器會自己從預設分支讀取
-`.cardout.yaml`，忽略 `rules_yaml`，並回傳 `source: "remote"`。讀不到時（`repo.readStatus` 為 `unreadable`，
-或儲存庫沒有 URL），必須提供 `rules_yaml`（最多 64 KiB），伺服器回傳 `source: "agent"`。檔案不存在時套用預設規則。
+`repo_sync` 回傳 `{repo, rules, source, rulesFile}`。儲存庫有 URL 且伺服器讀得到時，伺服器會自己從預設分支讀取
+`.cardout.yaml`。`rulesFile` 說明它讀到什麼：
+
+- `present`：套用該檔案，忽略 `rules_yaml`，回傳 `source: "remote"`。
+- `missing`：以 `rules_yaml` 作為生效規則，回傳 `source: "agent"`。沒送 `rules_yaml` 時，沿用 agent 先前送出的版本
+  （`source: "agent"`），否則套用預設規則（`source: "remote"`）。
+- `unknown`：讀不到儲存庫（`repo.readStatus` 為 `unreadable`，或沒有 URL）；必須提供 `rules_yaml`，回傳
+  `source: "agent"`。
+
+`rules_yaml` 最多 64 KiB。預設分支沒有檔案時 agent 送出的規則，在每次 merge check 都會沿用，直到預設分支上出現
+`.cardout.yaml`；請見[只留在本機的規則](repo-rules.zh-TW.md#只留在本機的規則)，其中也說明此模式的安全影響。
 
 `rules` 帶有所有生效中的規則，其中包括 `language`：agent 撰寫 card 內容與留言所用的語言標籤（`agents.language`，
 例如 `zh-TW`），儲存庫沒有設定時為 `""`。請見[儲存庫規則](repo-rules.zh-TW.md#card-語言)。`skills` 列出每個 sub-agent
@@ -122,6 +130,9 @@ Claude Code。相同時不會額外提示。無法檢查時（伺服器連不到
 結果中的每個儲存庫都帶有 `url`、`defaultBranch`、`readStatus`（`unknown`、`ok`、`unreadable` 或 `no_url`）、
 `lastReadError`、`lastReadAt` 與 `rulesHash`，也就是最後讀到的 `.cardout.yaml` 裡舊版的 `repo.hash`（檔案或該鍵不存在時
 為 null）。它僅供參考：伺服器的 `hash` 由 git URL 產生，不需要寫入檔案，agent 在 trailer 中使用的是伺服器的 hash。
+`rulesFile` 是最後一次讀取的 `present` 或 `missing`（尚未讀取時為 null），
+`rulesSource` 是生效規則的來源 `remote` 或 `agent`（從未同步時為 null），`rulesSyncedBy` 與 `rulesSyncedAt` 則是同步者
+（agent 名稱，伺服器自己讀取時為 `merge-check`）與時間。
 `lastCheckAt` 是 merge checker 最後一次讀取的時間，`nextCheckAt` 是該時間加上規則中的 merge 間隔；伺服器從未檢查或
 無法讀取該儲存庫時，兩者皆為 null。
 

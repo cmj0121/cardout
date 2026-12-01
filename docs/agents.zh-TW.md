@@ -43,6 +43,13 @@ Agent 會把 skill 檔案下載到 `~/.claude/skills/cardout/`，若只用於單
 Claude Code，或請它沿用已安裝的 skill 繼續。無法檢查時，它只用一行說明，然後繼續執行。請見
 [MCP](mcp.zh-TW.md#skill-版本)。
 
+### 只留在本機的規則
+
+儲存庫可以不把 `.cardout.yaml` 放進 git，例如列在 `.gitignore` 裡。skill 每次執行開始時會同步規則（`repo_sync`）；
+伺服器回報預設分支沒有檔案（`rulesFile: missing`）、而儲存庫根目錄有本機的 `.cardout.yaml` 時，agent 會送出該檔案的
+內容，這些規則會一直生效，直到有人把 `.cardout.yaml` push 到預設分支。任何能連到伺服器的 agent 都能修改這些規則，
+包括 `verify` 指令與 `skills`；請見[只留在本機的規則](repo-rules.zh-TW.md#只留在本機的規則)。
+
 ## Agent 能做的事
 
 | 動作             | 結果                                                                            |

@@ -43,6 +43,14 @@ agent tells you and offers the install index's `curl` command; update, restart C
 the installed skill. When it cannot check, it says so in one line and carries on. See
 [MCP](mcp.md#skill-version).
 
+### Rules kept local
+
+A repository may keep `.cardout.yaml` out of git, for example in `.gitignore`. At the start of a run the skill syncs
+the rules (`repo_sync`); when the server answers that the default branch has no file (`rulesFile: missing`) and
+the repository root has a local `.cardout.yaml`, the agent sends that file's text, and its rules are in force until
+a `.cardout.yaml` is pushed to the default branch. Any agent that can reach the server can change these rules,
+`verify` commands and `skills` included; see [Rules kept local](repo-rules.md#rules-kept-local).
+
 ## What an agent can do
 
 | Action                  | What happens                                                                            |
