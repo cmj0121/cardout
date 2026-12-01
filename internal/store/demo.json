@@ -490,7 +490,7 @@
         {
           "id": 2,
           "type": "story",
-          "status": "processing",
+          "status": "initial",
           "subject": "Publish skill index as JSON",
           "summary": "Generate index.json with each skill's name, description and version.",
           "ac": [
@@ -517,10 +517,8 @@
                 "kind": "agent",
                 "name": "claude-code"
               },
-              "kind": "status",
-              "text": "Working on branch feat/skill-index",
-              "from": "initial",
-              "to": "processing"
+              "kind": "comment",
+              "text": "The index can be built on branch feat/skill-index"
             }
           ]
         },

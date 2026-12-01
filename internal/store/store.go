@@ -132,7 +132,7 @@ type Card struct {
 	// ClosedDeps are the WaitingOn that were closed: they never pass, so the card waits until a
 	// human changes its dependencies. Derived, never nil.
 	ClosedDeps []string `json:"closedDeps"`
-	Derived    bool     `json:"derived"` // true for epic/story status (D4)
+	Derived    bool     `json:"derived"` // true for epic/story status (D4); false for an empty goal
 
 	// PickToken is the holder's token, set only on the card PickCard returns; only its hash is stored.
 	PickToken string `json:"-"`
