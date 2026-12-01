@@ -117,6 +117,7 @@ export function createApi({
 
   const repoPath = (hash) => `/repos/${encodeURIComponent(hash)}`;
   const cardPath = (key) => `/cards/${encodeURIComponent(key)}`;
+  const memberPath = (id) => `/members/${encodeURIComponent(id)}`;
 
   const orNull = (pred) => (err) => {
     if (pred(err)) return null;
@@ -174,6 +175,33 @@ export function createApi({
       ),
 
     listRepos: () => read("/repos"),
+
+    // The shown workspace's members, [{ userId, login, role }], owners first; owners and
+    // admins only. Member and grant writes publish no card or repos change, so none
+    // expects an echo.
+    listMembers: () => read("/members"),
+
+    // Adds GitHub account `login` as `role` at once; → the member (201).
+    addMember: ({ login, role }) =>
+      write("POST", "/members", { login, role }, () => []),
+
+    setMemberRole: (userId, role) =>
+      write("PATCH", memberPath(userId), { role }, () => []),
+
+    // Removes the member and takes their grants back; → null (204).
+    removeMember: (userId) =>
+      write("DELETE", memberPath(userId), undefined, () => []),
+
+    // → [{ subjectKind, subject, repo, access }]; owners and admins only.
+    listGrants: () => read("/grants"),
+
+    // Gives member `subject` (a GitHub user id, as a string) `access` on `repo`.
+    setGrant: ({ subject, repo, access }) =>
+      write("PUT", "/grants", { subject, repo, access }, () => []),
+
+    // Takes member `subject`'s grant of `repo` back; → null (204).
+    removeGrant: ({ subject, repo }) =>
+      write("DELETE", "/grants", { subject, repo }, () => []),
 
     // → the caller's own agent tokens in the workspace shown, without their values.
     listTokens: () => read("/tokens"),

@@ -6,7 +6,7 @@ const ROUTES = [
   [/^\/status\/(blocked|closed)$/, "status", ["status"]],
   [/^\/repo\/settings$/, "settings"],
   [
-    /^\/repo\/settings\/(general|rules|agents|source|issues|data|danger)$/,
+    /^\/repo\/settings\/(general|rules|agents|members|access|source|issues|data|danger)$/,
     "settings",
     ["tab"],
   ],

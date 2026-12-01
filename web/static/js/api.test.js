@@ -1031,3 +1031,41 @@ test("the shared fake scopes and manages workspaces as the server does", async (
     ["AAAAAAAA"],
   );
 });
+
+test("members and grants go to the shown workspace's routes", async () => {
+  const { fn, calls } = fakeFetch((url, init) =>
+    init.method === "DELETE" ? [204, null] : [200, []],
+  );
+  const api = createApi({ fetchFn: fn });
+  let notified = 0;
+  api.subscribe(() => notified++);
+  await api.listMembers();
+  await api.addMember({ login: "octocat", role: "viewer" });
+  await api.setMemberRole(583231, "admin");
+  await api.removeMember(583231);
+  api.setWorkspace("acme");
+  await api.listGrants();
+  await api.setGrant({ subject: "583231", repo: "772154CE", access: "read" });
+  await api.removeGrant({ subject: "583231", repo: "772154CE" });
+  assert.deepEqual(
+    calls.map((c) => [c.method, c.url, c.body]),
+    [
+      ["GET", "/api/v1/members", undefined],
+      ["POST", "/api/v1/members", { login: "octocat", role: "viewer" }],
+      ["PATCH", "/api/v1/members/583231", { role: "admin" }],
+      ["DELETE", "/api/v1/members/583231", undefined],
+      ["GET", "/api/v1/w/acme/grants", undefined],
+      [
+        "PUT",
+        "/api/v1/w/acme/grants",
+        { subject: "583231", repo: "772154CE", access: "read" },
+      ],
+      [
+        "DELETE",
+        "/api/v1/w/acme/grants",
+        { subject: "583231", repo: "772154CE" },
+      ],
+    ],
+  );
+  assert.equal(notified, 5);
+});

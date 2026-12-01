@@ -17,6 +17,7 @@ import {
   installSection,
   importedIssuesText,
   issuesSection,
+  manageData,
   minutesText,
   MAX_REPO_NAME,
   readError,
@@ -1430,8 +1431,9 @@ const panelOf = (root, id) =>
 test("render sorts every section into its tab, the delete alone in the danger zone", async () => {
   const repo = { ...demoRepo, url: "https://github.com/me/demo" };
   const { root, stop } = mount(createFakeApi({ repos: [repo] }), "", {
-    session: { authEnabled: true, user: null },
+    session: { authEnabled: true, user: { login: "me" } },
   });
+  await settle();
   await settle();
   const tabs = walk(root).filter((n) => n.attrs.role === "tab");
   assert.deepEqual(
@@ -1444,6 +1446,8 @@ test("render sorts every section into its tab, the delete alone in the danger zo
       "General",
       "Rules",
       "Agents",
+      "Members",
+      "Access",
       "Connection",
       "Integrations",
       "Data",
@@ -1456,7 +1460,9 @@ test("render sorts every section into its tab, the delete alone in the danger zo
   assert.deepEqual(inTab, {
     general: ["setup-repo", "setup-language"],
     rules: ["setup-rules"],
-    agents: ["setup-install", "setup-register"],
+    agents: ["setup-install", "setup-register", "setup-tokens"],
+    members: ["setup-members"],
+    access: ["setup-access"],
     source: ["setup-source"],
     issues: ["setup-issues"],
     data: ["setup-export", "setup-seo"],
@@ -1469,6 +1475,129 @@ test("render sorts every section into its tab, the delete alone in the danger zo
     "setup-note setup-demo",
   );
   stop();
+});
+
+const tabIds = (root) =>
+  walk(root)
+    .filter((n) => n.attrs.role === "tab")
+    .map((n) => n.attrs.id.replace("setup-tab-", ""));
+
+test("manageData reads members and grants for owners and admins only", async () => {
+  const user = { login: "me" };
+  const ws = (role, slug = "default") => [
+    { slug, name: slug, role, createdAt: "2026-11-01T00:00:00Z" },
+  ];
+  const on = { authEnabled: true, user };
+  const members = [{ userId: 1, login: "me", role: "admin" }];
+  for (const role of ["owner", "admin"])
+    assert.deepEqual(
+      await manageData(createFakeApi({ workspaces: ws(role), members }), on),
+      { role, members, grants: [] },
+    );
+  for (const role of ["member", "viewer"])
+    assert.equal(
+      await manageData(createFakeApi({ workspaces: ws(role) }), on),
+      null,
+    );
+  assert.equal(await manageData(createFakeApi(), { authEnabled: false }), null);
+  assert.equal(
+    await manageData(createFakeApi(), { authEnabled: true, user: null }),
+    null,
+  );
+  // The workspace shown decides the role.
+  const many = createFakeApi({
+    workspaces: [...ws("viewer"), ...ws("owner", "acme")],
+  });
+  assert.equal(await manageData(many, on), null);
+  many.setWorkspace("acme");
+  assert.equal((await manageData(many, on)).role, "owner");
+  // A read that fails leaves the tabs out instead of failing the page.
+  const broken = createFakeApi({ workspaces: ws("owner") });
+  broken.listGrants = () => Promise.reject(new Error("boom"));
+  assert.equal(await manageData(broken, on), null);
+});
+
+test("render shows Members and Access to an owner and manages from them", async () => {
+  const api = createFakeApi({
+    repos: [demoRepo],
+    session: { authEnabled: true, user: { login: "me" } },
+    members: [
+      { userId: 1, login: "me", role: "owner" },
+      { userId: 3, login: "bob", role: "member" },
+    ],
+  });
+  const { root, hashes, toasts, stop } = mount(api, "", {
+    params: { tab: "access" },
+    session: { authEnabled: true, user: { login: "me" } },
+  });
+  await settle();
+  await settle();
+  root.querySelector = (selector) => {
+    const id = selector.startsWith("#") ? selector.slice(1) : null;
+    return walk(root).find((n) => id && n.attrs.id === id) ?? null;
+  };
+  const selected = () =>
+    walk(root)
+      .find((n) => n.attrs["aria-selected"] === "true")
+      .attrs.id.replace("setup-tab-", "");
+  assert.equal(selected(), "access");
+  const grant = walk(root).find((n) => n.attrs.id === "grant-3-AB12CD34");
+  grant.value = "write";
+  await grant.listeners.change({ currentTarget: grant });
+  await settle();
+  await settle();
+  assert.deepEqual(toasts.at(-1), ["bob: Read and write on me/demo"]);
+  // The redraw keeps the tab and moves focus back to the changed choice.
+  assert.equal(selected(), "access");
+  const again = walk(root).find((n) => n.attrs.id === "grant-3-AB12CD34");
+  assert.equal(
+    again.children.find((o) => "selected" in o.attrs).value,
+    "write",
+  );
+  assert.equal(again.focused, true);
+
+  walk(root)
+    .find((n) => n.attrs.id === "setup-tab-members")
+    .listeners.click();
+  assert.equal(hashes.at(-1), "#/repo/settings/members?repo=AB12CD34");
+  const lock = walk(root).find((n) => n.attrs.id === "member-role-1");
+  assert.ok("disabled" in lock.attrs);
+  stop();
+});
+
+test("render leaves Members and Access out for a member, a viewer and sign-in off", async () => {
+  for (const [role, session] of [
+    ["member", { authEnabled: true, user: { login: "me" } }],
+    ["viewer", { authEnabled: true, user: { login: "me" } }],
+    ["owner", { authEnabled: false, user: null }],
+  ]) {
+    const api = createFakeApi({
+      repos: [demoRepo],
+      session,
+      workspaces: [
+        { slug: "default", name: "Default", role, createdAt: "2026-11-01" },
+      ],
+    });
+    const { root, stop } = mount(api, "", {
+      params: { tab: "members" },
+      session,
+    });
+    await settle();
+    await settle();
+    const ids = tabIds(root);
+    assert.ok(!ids.includes("members") && !ids.includes("access"), role);
+    // The URL's members tab is not shown, so the page opens its usual tab.
+    assert.equal(
+      walk(root).find((n) => n.attrs["aria-selected"] === "true").attrs.id,
+      "setup-tab-source",
+    );
+    assert.equal(
+      api.calls.some((c) => c.method === "listMembers"),
+      false,
+      role,
+    );
+    stop();
+  }
 });
 
 test("render leaves the Integrations tab out when there is nothing to import", async () => {
