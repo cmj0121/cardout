@@ -172,14 +172,26 @@ coordinator 不持有 card，無法在 card 上留言；run 停下或結束時�
 
 ### 讀取 card
 
-| 工具        | 誰能呼叫 | 作用                                        |
-| ----------- | -------- | ------------------------------------------- |
-| `card_list` | 任何人   | 依排序列出儲存庫的 card，不含活動紀錄。     |
-| `card_get`  | 任何人   | 讀取一張 card 及其活動紀錄。                |
-| `card_tree` | 任何人   | 讀取一張 card 與它底下所有的 card。         |
-| `card_wait` | 任何人   | 等到儲存庫有可供 agent 認領的 task 或 bug。 |
+| 工具        | 誰能呼叫 | 作用                                            |
+| ----------- | -------- | ----------------------------------------------- |
+| `card_list` | 任何人   | 依排序列出儲存庫的 card，不含活動紀錄。         |
+| `card_get`  | 任何人   | 讀取一張 card 及其活動紀錄。                    |
+| `card_tree` | 任何人   | 讀取一張 card 與它底下所有的 card。             |
+| `card_wait` | 任何人   | 等到某個儲存庫有可供 agent 認領的 task 或 bug。 |
 
 `parent` 只保留該 card 鍵值的直接子 card。
+
+`card_list` 與 `card_wait` 讀取 `repo` 與 `repos` 指定的儲存庫，合併且不重複；只帶 `repo` 時與先前相同。它們回傳的
+每張 card 都帶有 `repo`，即它的儲存庫 hash。
+
+| 輸入                         | 讀取的儲存庫                                                             |
+| ---------------------------- | ------------------------------------------------------------------------ |
+| `repo`                       | 只有該儲存庫，與先前完全相同。                                           |
+| `repos`，不論是否帶 `repo`   | 這些儲存庫，最多 100 個：先 `repo`，再依序 `repos`。                     |
+| 兩者皆無，或 `repos` 為 `[]` | 你能存取的所有儲存庫：目前為 token 所屬 workspace 的全部儲存庫。         |
+| 你不能存取的儲存庫           | 同未知儲存庫：`card_wait` 回傳 `not_found`，`card_list` 回傳 `invalid`。 |
+
+`card_list` 依儲存庫逐一回傳，每個儲存庫內依排序。未指定儲存庫的 `card_wait` 也會看到等待期間新註冊的儲存庫。
 
 這些工具回傳的每張 card 都帶有 `issue`：連結 GitHub issue 的 card 為 `{number, url}`，其他為 `null`。實作這種
 card 的 agent 會在每個 commit 的 trailer 旁加上 `Refs: #<number>`，並在 pull request 中列出該 issue；見
@@ -204,8 +216,10 @@ card 的 agent 會在每個 commit 的 trailer 旁加上 `Refs: #<number>`，並
 簡寫只用於工具的 `key` 輸入：`stacked_on`、`depends_on`、`parent` 與 `exclude` 仍須使用完整鍵值；
 [merge 檢查](#merge-檢查)也只認完整鍵值的 trailer，因此 `Cardout: CO-86` 絕不會讓 card 變成 merged。
 
-`card_wait` 回傳 `{cards}`：依排序回傳所有未被認領、處於 `queued`、`planning`、`processing` 或 `verifying`、
-鍵值不在 `exclude` 中且 `waitingOn` 為空的 task 與 bug；已有符合的 card 時立即回傳，否則一出現就回傳。它最多等待 `timeout_seconds`
+`card_wait` 回傳 `{cards}`：所有未被認領、處於 `queued`、`planning`、`processing` 或 `verifying`、
+鍵值不在 `exclude` 中且 `waitingOn` 為空的 task 與 bug；已有符合的 card 時立即回傳，否則一出現就回傳。
+每個儲存庫內的 card 維持排序；跨儲存庫時依各 card 最後一次排入佇列（最新的 `queue` 事件）的時間交錯，最早的在前，
+避免一個忙碌的儲存庫占滿清單。單一儲存庫時與先前相同，依排序回傳。它最多等待 `timeout_seconds`
 （1..120，預設 60）；`exclude` 最多 500 個鍵值。沒有 card 可以開始的協調者會呼叫它閒置等待，直到人類排入更多工作。
 
 | 輸入或情況           | 結果                                                                   |
@@ -340,10 +354,10 @@ bug、不是 `closed`，而且不能形成環：不合格的 base 會回傳 `inv
 | `skill_version`  | 無                                                                             |
 | `skill_install`  | 無                                                                             |
 | `run_report`     | `agent`, `repo`, `run?`, `reason`, `text?`, `cards?[]`                         |
-| `card_list`      | `repo`, `status?[]`, `type?[]`, `parent?`, `q?`                                |
+| `card_list`      | `repo?`, `repos?[]`, `status?[]`, `type?[]`, `parent?`, `q?`                   |
 | `card_get`       | `key`                                                                          |
 | `card_tree`      | `key`                                                                          |
-| `card_wait`      | `repo`, `exclude?[]`, `timeout_seconds?`, `queued_by?`, `agent?`               |
+| `card_wait`      | `repo?`, `repos?[]`, `exclude?[]`, `timeout_seconds?`, `queued_by?`, `agent?`  |
 | `card_file`      | `agent`, `repo`, `type`, `subject`, `summary?`, `ac?[]`, `parent?`             |
 | `card_file_tree` | `agent`, `repo`, `parent?`, `root`                                             |
 | `card_queue`     | `agent`, `key`, `text?`                                                        |

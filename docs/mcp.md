@@ -184,14 +184,27 @@ reports of each repository, drops older ones, and shows the newest below the Blo
 
 ### Reading cards
 
-| Tool        | Who may call | What it does                                                             |
-| ----------- | ------------ | ------------------------------------------------------------------------ |
-| `card_list` | Anyone       | Lists a repository's cards in rank order, without their activity logs.   |
-| `card_get`  | Anyone       | Reads one card with its activity log.                                    |
-| `card_tree` | Anyone       | Reads a card and all of its descendants.                                 |
-| `card_wait` | Anyone       | Waits until the repository has a task or bug ready for an agent to pick. |
+| Tool        | Who may call | What it does                                                           |
+| ----------- | ------------ | ---------------------------------------------------------------------- |
+| `card_list` | Anyone       | Lists repositories' cards in rank order, without their activity logs.  |
+| `card_get`  | Anyone       | Reads one card with its activity log.                                  |
+| `card_tree` | Anyone       | Reads a card and all of its descendants.                               |
+| `card_wait` | Anyone       | Waits until a repository has a task or bug ready for an agent to pick. |
 
 `parent` keeps only the direct children of that card key.
+
+`card_list` and `card_wait` read the repositories named in `repo` and `repos`, together and without repeats; `repo`
+alone works as before. Every card they return carries `repo`, its repository hash.
+
+| Input                           | Repositories read                                                            |
+| ------------------------------- | ---------------------------------------------------------------------------- |
+| `repo`                          | That one, exactly as before.                                                 |
+| `repos`, with or without `repo` | Those, at most 100: `repo` first, then `repos` in order.                     |
+| Neither, or `repos` `[]`        | Every repository you can access: today all of the token's workspace.         |
+| One you cannot access           | As an unknown one: `not_found` from `card_wait`, `invalid` from `card_list`. |
+
+`card_list` returns each repository's cards in rank order, one repository after another. A `card_wait` that names
+none also watches repositories registered while it waits.
 
 Every card these tools return carries `issue`: `{number, url}` for a card linked to a GitHub issue, `null`
 otherwise. An agent working such a card adds `Refs: #<number>` beside the trailer in each commit and names the
@@ -218,9 +231,12 @@ Short keys are only for tool inputs: `stacked_on`, `depends_on`, `parent` and `e
 the [merge check](#merge-check) counts only a trailer with the full key, so `Cardout: CO-86` never merges a card.
 
 `card_wait` returns `{cards}`: every unpicked task and bug in `queued`, `planning`, `processing` or `verifying` whose
-key is not in `exclude` and whose `waitingOn` is empty, in rank order, at once when there are any, else as soon as
-one appears. It waits up to `timeout_seconds` (1..120, 60 by default); `exclude` holds at most 500 keys. A
-coordinator that has nothing left to start calls it to idle until a human queues more work.
+key is not in `exclude` and whose `waitingOn` is empty, at once when there are any, else as soon as one appears.
+Each repository's cards keep their rank order; across repositories they are interleaved by when each was last
+queued (its latest `queue` event), earliest first, so one busy repository cannot fill the list. A single
+repository's come in rank order, as before. It waits up to `timeout_seconds` (1..120, 60 by default); `exclude`
+holds at most 500 keys. A coordinator that has nothing left to start calls it to idle until a human queues more
+work.
 
 | Input or case        | What happens                                                                          |
 | -------------------- | ------------------------------------------------------------------------------------- |
@@ -364,10 +380,10 @@ A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..10
 | `skill_version`  | none                                                                           |
 | `skill_install`  | none                                                                           |
 | `run_report`     | `agent`, `repo`, `run?`, `reason`, `text?`, `cards?[]`                         |
-| `card_list`      | `repo`, `status?[]`, `type?[]`, `parent?`, `q?`                                |
+| `card_list`      | `repo?`, `repos?[]`, `status?[]`, `type?[]`, `parent?`, `q?`                   |
 | `card_get`       | `key`                                                                          |
 | `card_tree`      | `key`                                                                          |
-| `card_wait`      | `repo`, `exclude?[]`, `timeout_seconds?`, `queued_by?`, `agent?`               |
+| `card_wait`      | `repo?`, `repos?[]`, `exclude?[]`, `timeout_seconds?`, `queued_by?`, `agent?`  |
 | `card_file`      | `agent`, `repo`, `type`, `subject`, `summary?`, `ac?[]`, `parent?`             |
 | `card_file_tree` | `agent`, `repo`, `parent?`, `root`                                             |
 | `card_queue`     | `agent`, `key`, `text?`                                                        |
