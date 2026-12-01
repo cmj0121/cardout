@@ -174,6 +174,7 @@ export function createFakeApi({
   runs = {},
   members = [],
   grants = [],
+  audit = [],
   githubUsers = {},
   plan = {
     name: "unlimited",
@@ -203,6 +204,7 @@ export function createFakeApi({
   const data = {
     workspaces: clone(workspaces),
     tokens: [],
+    audit: clone(audit),
     members: clone(members),
     grants: clone(grants),
     runs: clone(runs),
@@ -444,6 +446,18 @@ export function createFakeApi({
         );
       app.linked = { installationId, account, createdAt: now() };
       return clone(app.linked);
+    },
+
+    // The workspace's audit log, oldest first in `audit`, served newest first two at a time.
+    audit(before) {
+      const rows = [...data.audit]
+        .reverse()
+        .filter((e) => !before || e.seq < before);
+      const entries = rows.slice(0, 2);
+      return clone({
+        entries,
+        next: rows.length > 2 ? entries[entries.length - 1].seq : null,
+      });
     },
 
     // The signed-in caller's agent tokens, newest first, never their values.

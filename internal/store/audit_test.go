@@ -1,0 +1,349 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cmj0121/cardout/internal/secret"
+)
+
+// auditOf returns workspace's whole audit log, oldest first, reading it a page of two at a time.
+func auditOf(t *testing.T, s *SQL, workspace int64) []AuditEntry {
+	t.Helper()
+	var out []AuditEntry
+	var before int64
+	for {
+		page, err := s.ListAudit(context.Background(), workspace, before, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, page.Entries...)
+		if page.Next == nil {
+			break
+		}
+		before = *page.Next
+	}
+	slices.Reverse(out)
+	return out
+}
+
+func actions(entries []AuditEntry) []string {
+	out := make([]string, len(entries))
+	for i, e := range entries {
+		out[i] = e.Action
+	}
+	return out
+}
+
+// detail decodes e's detail into a map.
+func detail(t *testing.T, e AuditEntry) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal(e.Detail, &m); err != nil {
+		t.Fatalf("%s detail %s: %v", e.Action, e.Detail, err)
+	}
+	return m
+}
+
+// TestAuditRecordsEveryChange: each change to a workspace's members, roles, grants, agent tokens,
+// installation, plan, data key, rules and repositories writes one row with its actor, action and
+// time, and no row ever holds a token's value.
+func TestAuditRecordsEveryChange(t *testing.T) {
+	s := shared(t, WithSecret(testBox(t, masterNew)))
+	alice := Actor{Kind: "human", Name: "alice"}
+	ctx := AuditAs(context.Background(), alice)
+
+	if _, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", OwnerID: 101, Owner: "alice", Limit: 3}); err != nil {
+		t.Fatal(err)
+	}
+	acme, err := s.WorkspaceID(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := AuditAs(context.Background(), Actor{Kind: "human", Name: "octocat"})
+	if _, err := s.SetPlan(admin, Plan{Name: "pro", MaxRepos: new(10)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AssignPlan(admin, "acme", "pro"); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := s.CreateRepo(InWorkspace(ctx, acme), NewRepo{URL: "https://github.com/acme/app", Token: new("ghp_repo_secret")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddMember(ctx, acme, RoleOwner, Member{UserID: 102, Login: "bob", Role: RoleMember}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetMemberRole(ctx, acme, RoleOwner, 102, RoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	g := Grant{SubjectKind: GrantMember, Subject: "102", Repo: repo.Hash, Access: AccessRead}
+	if _, err := s.SetGrant(ctx, acme, g); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RemoveGrant(ctx, acme, GrantMember, "102", repo.Hash); err != nil {
+		t.Fatal(err)
+	}
+	first, v1, err := s.CreateAgentToken(ctx, acme, NewAgentToken{UserID: 102, Name: "ci", Access: AccessWrite, AllRepos: true, TTL: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, v2, err := s.CreateAgentToken(ctx, acme, NewAgentToken{UserID: 102, Name: "mcp", Access: AccessRead, Repos: []string{repo.Hash}, TTL: time.Hour, Via: "oauth"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RevokeAgentToken(ctx, acme, 102, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RemoveMember(ctx, acme, RoleOwner, 102); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnsureOwner(ctx, acme, 103, "carol"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnsureOwner(ctx, acme, 103, "carol"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LinkInstallation(ctx, acme, Installation{ID: 7, Account: "acme"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LinkInstallation(ctx, acme, Installation{ID: 8, Account: "acme"}); err != nil {
+		t.Fatal(err)
+	}
+	agent := Actor{Kind: "agent", Name: "claude-1"}
+	scoped := ByTokenOf(InWorkspace(context.Background(), acme), "alice")
+	public := []byte("version: 1\nseo:\n  visibility: public\n")
+	for range 2 { // the second sync changes nothing and writes no row
+		if _, _, err := s.SyncRules(scoped, repo.Hash, public, SourceRemote, agent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.DeleteRepo(InWorkspace(ctx, acme), repo.Hash, alice); err != nil {
+		t.Fatal(err)
+	}
+
+	got := auditOf(t, s, acme)
+	want := []string{
+		AuditDataKeyCreate, AuditWorkspaceCreate, AuditPlanAssign, AuditRepoCreate,
+		AuditMemberAdd, AuditMemberRole, AuditGrantSet, AuditGrantRemove,
+		AuditTokenCreate, AuditTokenCreate, AuditTokenRevoke, AuditMemberRemove, AuditTokenRevoke,
+		AuditMemberAdd, AuditInstallationLink, AuditInstallationLink,
+		AuditRulesChange, AuditRepoVisibility, AuditRepoDelete,
+	}
+	if !slices.Equal(actions(got), want) {
+		t.Fatalf("actions = %q\nwant %q", actions(got), want)
+	}
+	for _, e := range got {
+		raw := string(e.Detail)
+		for _, secret := range []string{v1, v2, "ghp_repo_secret"} {
+			if strings.Contains(raw, secret) {
+				t.Fatalf("%s detail holds a token value: %s", e.Action, raw)
+			}
+		}
+		if e.At == "" || e.Seq == 0 || e.Actor.Kind == "" || e.Actor.Name == "" {
+			t.Fatalf("row without its seq, time or actor: %+v", e)
+		}
+	}
+	byAction := func(action string, n int) AuditEntry {
+		t.Helper()
+		for _, e := range got {
+			if e.Action == action {
+				if n == 0 {
+					return e
+				}
+				n--
+			}
+		}
+		t.Fatalf("no %s #%d", action, n)
+		return AuditEntry{}
+	}
+	if e := byAction(AuditDataKeyCreate, 0); e.Actor != alice {
+		t.Errorf("data key actor = %+v", e.Actor)
+	}
+	if d := detail(t, byAction(AuditMemberRole, 0)); d["from"] != RoleMember || d["role"] != RoleAdmin || d["login"] != "bob" {
+		t.Errorf("member.role = %v", d)
+	}
+	if d := detail(t, byAction(AuditTokenCreate, 1)); d["via"] != "oauth" || d["name"] != "mcp" || d["login"] != "bob" {
+		t.Errorf("token.create = %v", d)
+	}
+	if d := detail(t, byAction(AuditTokenRevoke, 1)); d["reason"] != "member removed" || d["name"] != "mcp" {
+		t.Errorf("token.revoke on removal = %v", d)
+	}
+	if d := detail(t, byAction(AuditMemberAdd, 1)); d["login"] != "carol" || d["role"] != RoleOwner {
+		t.Errorf("EnsureOwner's member.add = %v", d)
+	}
+	if d := detail(t, byAction(AuditInstallationLink, 1)); d["installationId"] != float64(8) || d["replaced"].(map[string]any)["installationId"] != float64(7) {
+		t.Errorf("installation.link = %v", d)
+	}
+	if e := byAction(AuditPlanAssign, 0); e.Actor.Name != "octocat" || detail(t, e)["from"] != PlanFree || detail(t, e)["to"] != "pro" {
+		t.Errorf("plan.assign = %+v", e)
+	}
+	rules := byAction(AuditRulesChange, 0)
+	if rules.Actor != (Actor{Kind: "agent", Name: "claude-1", Member: "alice"}) || detail(t, rules)["source"] != SourceRemote {
+		t.Errorf("rules.change = %+v %s", rules.Actor, rules.Detail)
+	}
+	if d := detail(t, byAction(AuditRepoVisibility, 0)); d["from"] != "private" || d["to"] != "public" {
+		t.Errorf("repo.visibility = %v", d)
+	}
+
+	server := auditOf(t, s, 0)
+	if !slices.Equal(actions(server), []string{AuditPlanSet}) || server[0].Actor.Name != "octocat" {
+		t.Fatalf("server-wide rows = %+v", server)
+	}
+}
+
+// TestAuditDataKeyRotation: rewrapping the data keys at start under a rotated secret is
+// audited, as the server.
+func TestAuditDataKeyRotation(t *testing.T) {
+	ctx := context.Background()
+	cfg := testDB(t)
+	s := openConfig(t, cfg, WithSecret(testBox(t, masterOld)))
+	if _, err := s.CreateRepo(ctx, NewRepo{URL: "https://github.com/acme/private", Token: new("ghp_repo")}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	rotating, err := secret.New(masterNew, masterOld)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = openConfig(t, cfg, WithSecret(rotating))
+	if _, err := s.UpgradeKeys(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := auditOf(t, s, DefaultWorkspace)
+	last := got[len(got)-1]
+	if last.Action != AuditDataKeyRewrap || last.Actor != systemActor {
+		t.Fatalf("audit = %+v", got)
+	}
+}
+
+// TestAuditAppendOnly: the store's own connection cannot change or remove an audit row; only
+// deleting its workspace removes it, and the server-wide rows stay.
+func TestAuditAppendOnly(t *testing.T) {
+	s := shared(t)
+	ctx := AuditAs(context.Background(), Actor{Kind: "human", Name: "alice"})
+	if _, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", OwnerID: 101, Owner: "alice", Limit: 3}); err != nil {
+		t.Fatal(err)
+	}
+	acme, err := s.WorkspaceID(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetPlan(ctx, Plan{Name: "pro"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddMember(ctx, DefaultWorkspace, RoleOwner, Member{UserID: 104, Login: "dave", Role: RoleViewer}); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		"UPDATE audit_log SET actor = 'mallory'",
+		"UPDATE audit_log SET detail = '{}' WHERE workspace_id = " + strconv.FormatInt(acme, 10),
+		"DELETE FROM audit_log WHERE workspace_id = " + strconv.FormatInt(acme, 10),
+		"DELETE FROM audit_log WHERE workspace_id IS NULL",
+		"DELETE FROM audit_log",
+	} {
+		if _, err := s.db.Exec(q); err == nil {
+			t.Errorf("%s: went through", q)
+		}
+	}
+	if backend == "postgres" {
+		if _, err := s.db.Exec("TRUNCATE audit_log"); err == nil {
+			t.Error("TRUNCATE went through")
+		}
+	}
+	if len(auditOf(t, s, acme)) == 0 {
+		t.Fatal("acme's rows are gone")
+	}
+
+	if err := s.DeleteWorkspace(ctx, "acme", "acme", 101); err != nil {
+		t.Fatal(err)
+	}
+	var left int
+	if err := s.db.QueryRow(s.q("SELECT COUNT(*) FROM audit_log WHERE workspace_id = ?"), acme).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("acme rows left = %d, %v", left, err)
+	}
+	server := auditOf(t, s, 0)
+	if !slices.Equal(actions(server), []string{AuditPlanSet, AuditWorkspaceDelete}) {
+		t.Fatalf("server-wide rows = %q", actions(server))
+	}
+	if d := detail(t, server[1]); d["slug"] != "acme" || server[1].Actor.Name != "alice" {
+		t.Fatalf("workspace.delete = %+v", server[1])
+	}
+	if got := actions(auditOf(t, s, DefaultWorkspace)); !slices.Equal(got, []string{AuditMemberAdd}) {
+		t.Fatalf("default workspace rows = %q", got)
+	}
+}
+
+// TestListAuditPages: pages run newest first without overlap, limit is capped, and a ctx scoped
+// to another workspace sees none of its rows.
+func TestListAuditPages(t *testing.T) {
+	s := shared(t)
+	ctx := context.Background()
+	for i := range 5 {
+		if _, err := s.AddMember(ctx, DefaultWorkspace, RoleOwner, Member{UserID: int64(200 + i), Login: "m" + strconv.Itoa(i), Role: RoleViewer}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := s.ListAudit(ctx, DefaultWorkspace, 0, 3)
+	if err != nil || len(page.Entries) != 3 || page.Next == nil || page.Entries[0].Seq <= page.Entries[2].Seq {
+		t.Fatalf("first page = %+v, %v", page, err)
+	}
+	if page.Entries[0].Actor != systemActor {
+		t.Fatalf("a change without AuditAs = %+v", page.Entries[0].Actor)
+	}
+	rest, err := s.ListAudit(ctx, DefaultWorkspace, *page.Next, 3)
+	if err != nil || len(rest.Entries) != 2 || rest.Next != nil || rest.Entries[0].Seq >= page.Entries[2].Seq {
+		t.Fatalf("second page = %+v, %v", rest, err)
+	}
+	if all, err := s.ListAudit(ctx, DefaultWorkspace, 0, MaxAuditPage+50); err != nil || len(all.Entries) != 5 {
+		t.Fatalf("capped page = %+v, %v", all, err)
+	}
+	other := addWorkspace(t, s, "other")
+	if page, err := s.ListAudit(InWorkspace(ctx, other), DefaultWorkspace, 0, 0); err != nil || len(page.Entries) != 0 {
+		t.Fatalf("another workspace's scope = %+v, %v", page, err)
+	}
+}
+
+// TestAuditWorkspaceState: a workspace moved over or back within its plan is audited with the
+// change that moved it.
+func TestAuditWorkspaceState(t *testing.T) {
+	s := shared(t, WithGraceDays(0))
+	alice := Actor{Kind: "human", Name: "alice"}
+	ctx := AuditAs(context.Background(), alice)
+	if _, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", OwnerID: 101, Owner: "alice", Limit: 3}); err != nil {
+		t.Fatal(err)
+	}
+	acme, err := s.WorkspaceID(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err := s.CreateRepo(InWorkspace(ctx, acme), NewRepo{URL: "https://github.com/acme/app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := AuditAs(context.Background(), Actor{Kind: "human", Name: "octocat"})
+	if _, err := s.SetPlan(admin, Plan{Name: "none", MaxRepos: new(0)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AssignPlan(admin, "acme", "none"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteRepo(InWorkspace(ctx, acme), repo.Hash, alice); err != nil {
+		t.Fatal(err)
+	}
+	var states []string
+	for _, e := range auditOf(t, s, acme) {
+		if e.Action == AuditWorkspaceState {
+			d := detail(t, e)
+			states = append(states, e.Actor.Name+" "+d["from"].(string)+">"+d["to"].(string))
+		}
+	}
+	if want := []string{"octocat ok>read_only", "alice read_only>ok"}; !slices.Equal(states, want) {
+		t.Fatalf("state rows = %q, want %q", states, want)
+	}
+}

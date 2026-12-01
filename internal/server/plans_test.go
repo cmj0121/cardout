@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -75,7 +76,7 @@ func TestAdminPlansAPI(t *testing.T) {
 
 // TestAdminDefaultsToOwner: without CARDOUT_ADMINS the server's owner is the admin, and only on
 // the board: neither the static bearer nor an agent token reaches the admin API. Each admin
-// action is logged.
+// action is in the workspace's audit log.
 func TestAdminDefaultsToOwner(t *testing.T) {
 	e := newTokEnv(t)
 	_, value := e.mint(t, e.hubot, "/api/v1/tokens", `{"name":"ci","access":"write","allRepos":true}`)
@@ -86,16 +87,33 @@ func TestAdminDefaultsToOwner(t *testing.T) {
 	wantError(t, e.bearer(t, value, "PUT", path, body), http.StatusConflict, "forbidden")
 	noOrigin := e.do(t, e.h, svcClient{remote: svcRemote, host: svcHost, cookie: e.owner}, "PUT", path, body)
 	wantError(t, noOrigin, http.StatusConflict, "forbidden")
-	if strings.Contains(e.logs.String(), "admin action") {
-		t.Fatal("a refused call was logged as an admin action")
+	acme, err := e.st.WorkspaceID(context.Background(), "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assigned := func() []store.AuditEntry {
+		t.Helper()
+		page, err := e.st.ListAudit(context.Background(), acme, 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []store.AuditEntry
+		for _, a := range page.Entries {
+			if a.Action == store.AuditPlanAssign {
+				out = append(out, a)
+			}
+		}
+		return out
+	}
+	if got := assigned(); len(got) != 0 {
+		t.Fatalf("a refused call was audited: %+v", got)
 	}
 
 	if wp := planOf(t, e.board(t, e.owner, "PUT", path, body)); wp.Plan.Name != store.PlanFree {
 		t.Fatalf("assigned %+v", wp)
 	}
-	logs := e.logs.String()
-	if !strings.Contains(logs, `"action":"workspace.plan"`) || !strings.Contains(logs, `"actor":"octocat"`) || !strings.Contains(logs, `"plan":"free"`) {
-		t.Fatalf("no audit line for the admin action:\n%s", logs)
+	if got := assigned(); len(got) != 1 || got[0].Actor.Name != "octocat" || !strings.Contains(string(got[0].Detail), `"to":"free"`) {
+		t.Fatalf("audit of the admin action = %+v", got)
 	}
 	// the agent token reads its workspace's plan
 	if wp := planOf(t, e.bearer(t, value, "GET", "/api/v1/plan", "")); wp.Workspace != "default" {
