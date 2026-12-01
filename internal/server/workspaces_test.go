@@ -19,6 +19,7 @@ import (
 
 type wsEnv struct {
 	h     http.Handler
+	st    store.Store
 	path  string
 	rd    *fakeReader
 	owner *http.Cookie // octocat
@@ -35,7 +36,7 @@ func newWSEnv(t *testing.T, opts ...Option) *wsEnv {
 	}
 	st := openStoreAt(t, path, store.WithSecret(box))
 	session := func(login string) *http.Cookie {
-		v, err := st.SignIn(context.Background(), store.GitHubAccount{Login: login, Name: login, Token: "gho_" + login}, time.Hour)
+		v, err := st.SignIn(context.Background(), store.GitHubAccount{UserID: ghID(login), Login: login, Name: login, Token: "gho_" + login}, time.Hour)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -50,7 +51,7 @@ func newWSEnv(t *testing.T, opts ...Option) *wsEnv {
 			Endpoint: oauth2.Endpoint{AuthURL: "http://127.0.0.1:1/authorize", TokenURL: "http://127.0.0.1:1/token"},
 		}),
 	}, opts...)...)
-	return &wsEnv{h: h, path: path, rd: rd, owner: session("octocat"), other: session("hubot")}
+	return &wsEnv{h: h, st: st, path: path, rd: rd, owner: session("octocat"), other: session("hubot")}
 }
 
 // as sends a request from a browser signed in with cookie; nil sends one without Origin or cookie.
@@ -85,7 +86,7 @@ func (e *wsEnv) addWorkspace(t *testing.T, slug string, members map[string]strin
 	t.Helper()
 	e.exec(t, "INSERT INTO workspaces (slug, name, created_at) VALUES (?, ?, '2026-12-01T00:00:00.000Z')", slug, strings.ToUpper(slug))
 	for login, role := range members {
-		e.exec(t, "INSERT INTO members (workspace_id, login, role) SELECT id, ?, ? FROM workspaces WHERE slug = ?", login, role, slug)
+		e.exec(t, "INSERT INTO members (workspace_id, user_id, login, role) SELECT id, ?, ?, ? FROM workspaces WHERE slug = ?", ghID(login), login, role, slug)
 	}
 }
 

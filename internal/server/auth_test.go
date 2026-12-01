@@ -73,6 +73,18 @@ type fakeGitHubAPI struct {
 	user   gitsrc.GitHubUser
 	emails []gitsrc.GitHubEmail
 	err    error
+	users  map[string]gitsrc.GitHubUser // the accounts UserByLogin finds, by lowercased login
+}
+
+func (f fakeGitHubAPI) UserByLogin(_ context.Context, _, login string) (gitsrc.GitHubUser, error) {
+	if f.err != nil {
+		return gitsrc.GitHubUser{}, f.err
+	}
+	u, ok := f.users[strings.ToLower(login)]
+	if !ok {
+		return gitsrc.GitHubUser{}, &gitsrc.ReadError{Reason: gitsrc.ReasonNotFound}
+	}
+	return u, nil
 }
 
 func (f fakeGitHubAPI) UserEmails(_ context.Context, token string) ([]gitsrc.GitHubEmail, error) {
@@ -253,7 +265,27 @@ func (e *authEnv) signIn(t *testing.T) *http.Cookie {
 	return s
 }
 
-var octocat = gitsrc.GitHubUser{Login: "octocat", Name: "The Octocat", AvatarURL: "https://avatars.example/o"}
+// ghID is the GitHub user id of login in tests: the fixed one of a known account, else one
+// derived from the login.
+func ghID(login string) int64 {
+	switch login {
+	case "octocat":
+		return 583231
+	case "ghost":
+		return 10137
+	case "mallory":
+		return 66
+	case "hubot":
+		return 108
+	}
+	var h int64 = 7
+	for _, c := range login {
+		h = (h*31 + int64(c)) % 1_000_000_007
+	}
+	return h + 1000
+}
+
+var octocat = gitsrc.GitHubUser{ID: 583231, Login: "octocat", Name: "The Octocat", AvatarURL: "https://avatars.example/o"}
 
 // ownerEmails lists svcOwner verified, among other addresses.
 var ownerEmails = []gitsrc.GitHubEmail{{Email: "octo@users.noreply.github.com", Verified: true}, {Email: "owner@example.com", Verified: true}}
@@ -307,7 +339,7 @@ func TestLoginCallbackSetsSession(t *testing.T) {
 }
 
 func TestCallbackNameDefaultsToLogin(t *testing.T) {
-	e := newAuthEnv(t, fakeGitHubAPI{user: gitsrc.GitHubUser{Login: "ghost"}})
+	e := newAuthEnv(t, fakeGitHubAPI{user: gitsrc.GitHubUser{ID: 10137, Login: "ghost"}})
 	s := e.signIn(t)
 	if sess, err := e.st.Session(context.Background(), s.Value); err != nil || sess.Name != "ghost" {
 		t.Fatalf("Session = %+v, %v", sess, err)
@@ -617,8 +649,8 @@ func TestServiceSignInNeedsVerifiedOwnerEmail(t *testing.T) {
 		emails []gitsrc.GitHubEmail
 	}{
 		"owner's old login, email gone": {octocat, []gitsrc.GitHubEmail{{Email: "octo@users.noreply.github.com", Verified: true}}},
-		"owner email unverified":        {gitsrc.GitHubUser{Login: "mallory"}, []gitsrc.GitHubEmail{{Email: "owner@example.com"}}},
-		"no emails":                     {gitsrc.GitHubUser{Login: "mallory"}, nil},
+		"owner email unverified":        {gitsrc.GitHubUser{ID: 66, Login: "mallory"}, []gitsrc.GitHubEmail{{Email: "owner@example.com"}}},
+		"no emails":                     {gitsrc.GitHubUser{ID: 66, Login: "mallory"}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newServiceAuthEnv(t, fakeGitHubAPI{user: tc.user, emails: tc.emails})
@@ -631,7 +663,7 @@ func TestServiceSignInNeedsVerifiedOwnerEmail(t *testing.T) {
 			if _, err := e.st.CreateRepo(context.Background(), store.NewRepo{URL: "https://github.com/cmj/a", TokenLogin: &login}); err == nil {
 				t.Fatal("the refused login's account and token were stored")
 			}
-			if !strings.Contains(e.logs.String(), `"reason":"owner"`) || strings.Contains(e.logs.String(), testAccessToken) {
+			if !strings.Contains(e.logs.String(), `"reason":"member"`) || strings.Contains(e.logs.String(), testAccessToken) {
 				t.Fatalf("logs = %s", e.logs.String())
 			}
 		})
@@ -658,9 +690,9 @@ func TestServiceRefusesSessionsNotAdmittedByEmail(t *testing.T) {
 	e := newServiceAuthEnv(t, fakeGitHubAPI{user: octocat, emails: ownerEmails})
 	ctx := context.Background()
 	for name, a := range map[string]store.GitHubAccount{
-		"standalone session of the owner's login": {Login: "octocat", Name: "Octo", Token: "gho_old"},
-		"standalone session of another login":     {Login: "mallory", Name: "Mallory", Token: "gho_old"},
-		"session admitted under a former owner":   {Login: "octocat", Name: "Octo", Token: "gho_old", OwnerEmail: "former@example.com"},
+		"standalone session of the owner's login": {UserID: ghID("octocat"), Login: "octocat", Name: "Octo", Token: "gho_old"},
+		"standalone session of another login":     {UserID: ghID("mallory"), Login: "mallory", Name: "Mallory", Token: "gho_old"},
+		"session admitted under a former owner":   {UserID: ghID("octocat"), Login: "octocat", Name: "Octo", Token: "gho_old", OwnerEmail: "former@example.com"},
 	} {
 		v, err := e.st.SignIn(ctx, a, time.Hour)
 		if err != nil {
@@ -715,7 +747,7 @@ func TestSignInRereadsBorrowingRepos(t *testing.T) {
 	ctx := context.Background()
 	const oldToken = "gho_revokedtoken000"
 	for _, login := range []string{"octocat", "hubot"} {
-		if _, err := e.st.SignIn(ctx, store.GitHubAccount{Login: login, Token: oldToken}, time.Hour); err != nil {
+		if _, err := e.st.SignIn(ctx, store.GitHubAccount{UserID: ghID(login), Login: login, Token: oldToken}, time.Hour); err != nil {
 			t.Fatal(err)
 		}
 	}

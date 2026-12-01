@@ -54,7 +54,7 @@ func newSvcEnv(t *testing.T) *svcEnv {
 		t.Fatal(err)
 	}
 	session := func(login, ownerEmail string) *http.Cookie {
-		v, err := st.SignIn(ctx, store.GitHubAccount{Login: login, Name: login, Token: "gho_" + login, OwnerEmail: ownerEmail}, time.Hour)
+		v, err := st.SignIn(ctx, store.GitHubAccount{UserID: ghID(login), Login: login, Name: login, Token: "gho_" + login, OwnerEmail: ownerEmail}, time.Hour)
 		if err != nil {
 			t.Fatal(err)
 		}

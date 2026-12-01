@@ -224,7 +224,7 @@ func TestCreateWorkspaceSQLite(t *testing.T) {
 	if backend != "sqlite" {
 		t.Skip("SQLite only")
 	}
-	_, err := s.CreateWorkspace(context.Background(), NewWorkspace{Slug: "acme", Owner: "alice", Limit: 3})
+	_, err := s.CreateWorkspace(context.Background(), NewWorkspace{Slug: "acme", OwnerID: 101, Owner: "alice", Limit: 3})
 	wantCode(t, err, Conflict)
 }
 
@@ -232,37 +232,37 @@ func TestCreateWorkspace(t *testing.T) {
 	s := shared(t)
 	ctx := context.Background()
 	for _, slug := range []string{"", "ab", "1abc", "-abc", "Abc", "a_bc", "a.bc", "a" + strings.Repeat("b", 40)} {
-		_, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: slug, Owner: "alice", Limit: 3})
+		_, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: slug, OwnerID: 101, Owner: "alice", Limit: 3})
 		wantCode(t, err, Invalid)
 	}
 	_, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", Limit: 3})
 	wantCode(t, err, Forbidden)
-	_, err = s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", Owner: "alice"})
+	_, err = s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", OwnerID: 101, Owner: "alice"})
 	wantCode(t, err, Quota)
-	_, err = s.CreateWorkspace(ctx, NewWorkspace{Slug: "default", Owner: "alice", Limit: 3})
+	_, err = s.CreateWorkspace(ctx, NewWorkspace{Slug: "default", OwnerID: 101, Owner: "alice", Limit: 3})
 	wantCode(t, err, Conflict)
-	_, err = s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", Name: strings.Repeat("x", MaxWorkspaceName+1), Owner: "alice", Limit: 3})
+	_, err = s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", Name: strings.Repeat("x", MaxWorkspaceName+1), OwnerID: 101, Owner: "alice", Limit: 3})
 	wantCode(t, err, Invalid)
 
-	w, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", Owner: "alice", Limit: 2})
+	w, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", OwnerID: 101, Owner: "alice", Limit: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if w.Slug != "acme" || w.Name != "acme" || w.Role != RoleOwner || w.CreatedAt == "" {
 		t.Fatalf("created = %+v", w)
 	}
-	_, err = s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", Owner: "bob", Limit: 2})
+	_, err = s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", OwnerID: 102, Owner: "bob", Limit: 2})
 	wantCode(t, err, Conflict)
-	if _, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme-2", Name: " Acme Two ", Owner: "alice", Limit: 2}); err != nil {
+	if _, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme-2", Name: " Acme Two ", OwnerID: 101, Owner: "alice", Limit: 2}); err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme-3", Owner: "alice", Limit: 2})
+	_, err = s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme-3", OwnerID: 101, Owner: "alice", Limit: 2})
 	wantCode(t, err, Quota)
-	if _, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: "bobs", Owner: "bob", Limit: 2}); err != nil {
+	if _, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: "bobs", OwnerID: 102, Owner: "bob", Limit: 2}); err != nil {
 		t.Fatalf("another login's quota: %v", err)
 	}
 
-	got, err := s.ListWorkspaces(ctx, "alice")
+	got, err := s.ListWorkspaces(ctx, 101)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +273,7 @@ func TestCreateWorkspace(t *testing.T) {
 	if want := []string{"default Default ", "acme acme owner", "acme-2 Acme Two owner"}; !slices.Equal(rows, want) {
 		t.Fatalf("alice's workspaces = %q, want %q", rows, want)
 	}
-	if got, err := s.ListWorkspaces(ctx, "carol"); err != nil || len(got) != 1 || got[0].Slug != "default" {
+	if got, err := s.ListWorkspaces(ctx, 103); err != nil || len(got) != 1 || got[0].Slug != "default" {
 		t.Fatalf("carol's workspaces = %+v, %v", got, err)
 	}
 }
@@ -282,10 +282,10 @@ func TestDeleteWorkspace(t *testing.T) {
 	s := shared(t)
 	ctx := context.Background()
 	const url = "https://github.com/cmj0121/cardout"
-	if _, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", Owner: "alice", Limit: 3}); err != nil {
+	if _, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", OwnerID: 101, Owner: "alice", Limit: 3}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: "other", Owner: "alice", Limit: 3}); err != nil {
+	if _, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: "other", OwnerID: 101, Owner: "alice", Limit: 3}); err != nil {
 		t.Fatal(err)
 	}
 	acme, err := s.WorkspaceID(ctx, "acme")
@@ -296,7 +296,7 @@ func TestDeleteWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec(s.q("INSERT INTO members (workspace_id, login, role) VALUES (?, 'bob', 'admin')"), acme); err != nil {
+	if _, err := s.db.Exec(s.q("INSERT INTO members (workspace_id, user_id, login, role) VALUES (?, 102, 'bob', 'admin')"), acme); err != nil {
 		t.Fatal(err)
 	}
 	gone, err := s.CreateRepo(ctx, NewRepo{URL: url, Workspace: acme})
@@ -333,13 +333,13 @@ func TestDeleteWorkspace(t *testing.T) {
 		}
 	}
 
-	wantCode(t, s.DeleteWorkspace(ctx, "missing", "missing", "alice"), NotFound)
-	wantCode(t, s.DeleteWorkspace(ctx, "acme", "acme", "carol"), NotFound)
-	wantCode(t, s.DeleteWorkspace(ctx, "default", "default", "alice"), Conflict)
-	wantCode(t, s.DeleteWorkspace(ctx, "acme", "acme", "bob"), Forbidden)
-	wantCode(t, s.DeleteWorkspace(ctx, "acme", "Acme", "alice"), Invalid)
-	wantCode(t, s.DeleteWorkspace(ctx, "acme", "", "alice"), Invalid)
-	if err := s.DeleteWorkspace(ctx, "acme", "acme", "alice"); err != nil {
+	wantCode(t, s.DeleteWorkspace(ctx, "missing", "missing", 101), NotFound)
+	wantCode(t, s.DeleteWorkspace(ctx, "acme", "acme", 103), NotFound)
+	wantCode(t, s.DeleteWorkspace(ctx, "default", "default", 101), Conflict)
+	wantCode(t, s.DeleteWorkspace(ctx, "acme", "acme", 102), Forbidden)
+	wantCode(t, s.DeleteWorkspace(ctx, "acme", "Acme", 101), Invalid)
+	wantCode(t, s.DeleteWorkspace(ctx, "acme", "", 101), Invalid)
+	if err := s.DeleteWorkspace(ctx, "acme", "acme", 101); err != nil {
 		t.Fatal(err)
 	}
 
@@ -366,7 +366,7 @@ func TestDeleteWorkspace(t *testing.T) {
 	if got := dumpRows(t, s.db, "SELECT login FROM members ORDER BY login"); !slices.Equal(got, []string{"[alice]"}) {
 		t.Errorf("members = %v", got)
 	}
-	wantCode(t, s.DeleteWorkspace(ctx, "acme", "acme", "alice"), NotFound)
+	wantCode(t, s.DeleteWorkspace(ctx, "acme", "acme", 101), NotFound)
 	if _, err := s.WorkspaceID(ctx, "acme"); CodeOf(err) != NotFound {
 		t.Fatalf("WorkspaceID after delete = %v", err)
 	}

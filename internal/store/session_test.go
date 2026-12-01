@@ -16,9 +16,18 @@ func openAuth(t *testing.T) (*SQL, *testClock) {
 	return openStore(t, WithClock(clock.now), WithSecret(testBox(t, strings.Repeat("k", 32)))), clock
 }
 
+// userID is a stable GitHub user id for login in tests.
+func userID(login string) int64 {
+	var h int64 = 7
+	for _, c := range login {
+		h = (h*31 + int64(c)) % 1_000_000_007
+	}
+	return h + 1
+}
+
 func signIn(t *testing.T, s *SQL, login, token string) string {
 	t.Helper()
-	cookie, err := s.SignIn(context.Background(), GitHubAccount{Login: login, Name: "Name " + login, AvatarURL: "https://avatars.example/" + login, Token: token}, time.Hour)
+	cookie, err := s.SignIn(context.Background(), GitHubAccount{UserID: userID(login), Login: login, Name: "Name " + login, AvatarURL: "https://avatars.example/" + login, Token: token}, time.Hour)
 	if err != nil || cookie == "" {
 		t.Fatalf("SignIn %s = %q, %v", login, cookie, err)
 	}
@@ -264,14 +273,14 @@ func TestAuthStoresNoSecrets(t *testing.T) {
 
 func TestSignInWithoutSecret(t *testing.T) {
 	s := open(t)
-	_, err := s.SignIn(context.Background(), GitHubAccount{Login: "octo", Token: "tok"}, time.Hour)
+	_, err := s.SignIn(context.Background(), GitHubAccount{UserID: 7, Login: "octo", Token: "tok"}, time.Hour)
 	wantCode(t, err, Invalid)
 }
 
 func TestSessionOwnerEmail(t *testing.T) {
 	ctx := context.Background()
 	s, _ := openAuth(t)
-	if login, err := s.OwnerLogin(ctx, "owner@example.com"); err != nil || login != "" {
+	if login, _, err := s.OwnerLogin(ctx, "owner@example.com"); err != nil || login != "" {
 		t.Fatalf("OwnerLogin before any owner sign-in = %q, %v", login, err)
 	}
 	plain := signIn(t, s, "octo", "tok")
@@ -279,7 +288,7 @@ func TestSessionOwnerEmail(t *testing.T) {
 		t.Fatalf("plain session = %+v, %v", got, err)
 	}
 	for _, login := range []string{"octo", "renamed"} {
-		c, err := s.SignIn(ctx, GitHubAccount{Login: login, Name: login, Token: "tok", OwnerEmail: "Owner@Example.com"}, time.Hour)
+		c, err := s.SignIn(ctx, GitHubAccount{UserID: userID(login), Login: login, Name: login, Token: "tok", OwnerEmail: "Owner@Example.com"}, time.Hour)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -287,10 +296,10 @@ func TestSessionOwnerEmail(t *testing.T) {
 			t.Fatalf("owner session = %+v, %v", got, err)
 		}
 	}
-	if login, err := s.OwnerLogin(ctx, "owner@example.COM"); err != nil || login != "renamed" {
+	if login, id, err := s.OwnerLogin(ctx, "owner@example.COM"); err != nil || login != "renamed" || id != userID("renamed") {
 		t.Fatalf("OwnerLogin = %q, %v; want the newest owner sign-in", login, err)
 	}
-	if login, err := s.OwnerLogin(ctx, ""); err != nil || login != "" {
+	if login, _, err := s.OwnerLogin(ctx, ""); err != nil || login != "" {
 		t.Fatalf("OwnerLogin(\"\") = %q, %v", login, err)
 	}
 }
