@@ -525,3 +525,41 @@ test("a renamed repo shows its new name in the picker on the next change", async
   ]);
   nav.stop();
 });
+
+test("the workspace switcher sits after the brand, and a new workspace reloads the repos", async () => {
+  let ws = null;
+  const api = {
+    reads: 0,
+    async listRepos() {
+      this.reads++;
+      return structuredClone(REPOS);
+    },
+    workspace: () => ws,
+    subscribe: () => () => {},
+  };
+  const switcher = new Node("label");
+  switcher.className = "repo-picker workspace-picker";
+  const nav = createNavbar({
+    api,
+    go: () => {},
+    badge: new Node("span"),
+    switcher,
+    win: notifyWindow(),
+    media: fakeMedia(),
+  });
+  const show = async (hash) => {
+    nav.show({ route: parse(hash), ctx: { api } });
+    await settle();
+  };
+  await show("#/w/acme/board?repo=3F9A1B2C");
+  assert.deepEqual(
+    nav.el.children.slice(0, 3).map((n) => n.className),
+    ["brand", "repo-picker workspace-picker", "repo-picker"],
+  );
+  assert.equal(api.reads, 1);
+  await show("#/w/acme/board?repo=3F9A1B2C");
+  assert.equal(api.reads, 1, "same workspace: no reload");
+  ws = "acme";
+  await show("#/w/acme/board?repo=3F9A1B2C");
+  assert.equal(api.reads, 2, "another workspace: reload");
+});

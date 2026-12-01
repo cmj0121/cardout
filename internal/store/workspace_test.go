@@ -169,7 +169,7 @@ func TestCreateRepoURLPerWorkspace(t *testing.T) {
 
 // TestUpdateRepoURLPerWorkspace: a legacy repo claims its URL within its own workspace.
 func TestUpdateRepoURLPerWorkspace(t *testing.T) {
-	s := open(t)
+	s := openStore(t, WithGitHosts([]string{"github.com", "example.invalid"}))
 	ctx := context.Background()
 	const url = "https://github.com/cmj0121/cardout"
 	taken := addRepo(t, s, repoA, "a")
@@ -191,7 +191,7 @@ func TestUpdateRepoURLPerWorkspace(t *testing.T) {
 // TestImportURLClashesOnlyInDefault: an imported repo joins the default workspace, so a URL
 // another workspace uses does not clash.
 func TestImportURLClashesOnlyInDefault(t *testing.T) {
-	s := open(t)
+	s := openStore(t, WithGitHosts([]string{"github.com", "example.invalid"}))
 	ctx := context.Background()
 	other := addWorkspace(t, s, "other")
 	url := testURL("00ABCDEF")
@@ -209,4 +209,218 @@ func TestImportURLClashesOnlyInDefault(t *testing.T) {
 	if ws := repoWorkspace(t, s, "00ABCDEF"); ws != DefaultWorkspace {
 		t.Fatalf("imported workspace = %d, want the default", ws)
 	}
+}
+
+// shared opens a store that creates workspaces on the current backend, as PostgreSQL does.
+func shared(t *testing.T, opts ...Option) *SQL {
+	t.Helper()
+	s := openStore(t, opts...)
+	s.single = false
+	return s
+}
+
+func TestCreateWorkspaceSQLite(t *testing.T) {
+	s := open(t)
+	if backend != "sqlite" {
+		t.Skip("SQLite only")
+	}
+	_, err := s.CreateWorkspace(context.Background(), NewWorkspace{Slug: "acme", Owner: "alice", Limit: 3})
+	wantCode(t, err, Conflict)
+}
+
+func TestCreateWorkspace(t *testing.T) {
+	s := shared(t)
+	ctx := context.Background()
+	for _, slug := range []string{"", "ab", "1abc", "-abc", "Abc", "a_bc", "a.bc", "a" + strings.Repeat("b", 40)} {
+		_, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: slug, Owner: "alice", Limit: 3})
+		wantCode(t, err, Invalid)
+	}
+	_, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", Limit: 3})
+	wantCode(t, err, Forbidden)
+	_, err = s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", Owner: "alice"})
+	wantCode(t, err, Quota)
+	_, err = s.CreateWorkspace(ctx, NewWorkspace{Slug: "default", Owner: "alice", Limit: 3})
+	wantCode(t, err, Conflict)
+	_, err = s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", Name: strings.Repeat("x", MaxWorkspaceName+1), Owner: "alice", Limit: 3})
+	wantCode(t, err, Invalid)
+
+	w, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", Owner: "alice", Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.Slug != "acme" || w.Name != "acme" || w.Role != RoleOwner || w.CreatedAt == "" {
+		t.Fatalf("created = %+v", w)
+	}
+	_, err = s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", Owner: "bob", Limit: 2})
+	wantCode(t, err, Conflict)
+	if _, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme-2", Name: " Acme Two ", Owner: "alice", Limit: 2}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme-3", Owner: "alice", Limit: 2})
+	wantCode(t, err, Quota)
+	if _, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: "bobs", Owner: "bob", Limit: 2}); err != nil {
+		t.Fatalf("another login's quota: %v", err)
+	}
+
+	got, err := s.ListWorkspaces(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []string
+	for _, w := range got {
+		rows = append(rows, w.Slug+" "+w.Name+" "+w.Role)
+	}
+	if want := []string{"default Default ", "acme acme owner", "acme-2 Acme Two owner"}; !slices.Equal(rows, want) {
+		t.Fatalf("alice's workspaces = %q, want %q", rows, want)
+	}
+	if got, err := s.ListWorkspaces(ctx, "carol"); err != nil || len(got) != 1 || got[0].Slug != "default" {
+		t.Fatalf("carol's workspaces = %+v, %v", got, err)
+	}
+}
+
+func TestDeleteWorkspace(t *testing.T) {
+	s := shared(t)
+	ctx := context.Background()
+	const url = "https://github.com/cmj0121/cardout"
+	if _, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", Owner: "alice", Limit: 3}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: "other", Owner: "alice", Limit: 3}); err != nil {
+		t.Fatal(err)
+	}
+	acme, err := s.WorkspaceID(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.WorkspaceID(ctx, "other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(s.q("INSERT INTO members (workspace_id, login, role) VALUES (?, 'bob', 'admin')"), acme); err != nil {
+		t.Fatal(err)
+	}
+	gone, err := s.CreateRepo(ctx, NewRepo{URL: url, Workspace: acme})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gone.Workspace != "acme" {
+		t.Fatalf("repo workspace = %q, want acme", gone.Workspace)
+	}
+	kept, err := s.CreateRepo(ctx, NewRepo{URL: url, Workspace: other})
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, err := s.CreateRepo(ctx, NewRepo{URL: url})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if home.Workspace != "" {
+		t.Fatalf("default repo workspace = %q, want none", home.Workspace)
+	}
+	for _, r := range []Repo{gone, kept, home} {
+		c, err := s.CreateCard(ctx, NewCard{Repo: r.Hash, Type: "task", Subject: "x"}, human)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Comment(ctx, c.Key, "note", human); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s.SyncRules(ctx, r.Hash, []byte("version: 1\nverify: [make test]\n"), SourceAgent, Actor{Kind: "agent", Name: "a"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.CreateRunReport(ctx, NewRunReport{Repo: r.Hash, Run: "r", Reason: "done"}, Actor{Kind: "agent", Name: "a"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	wantCode(t, s.DeleteWorkspace(ctx, "missing", "missing", "alice"), NotFound)
+	wantCode(t, s.DeleteWorkspace(ctx, "acme", "acme", "carol"), NotFound)
+	wantCode(t, s.DeleteWorkspace(ctx, "default", "default", "alice"), Conflict)
+	wantCode(t, s.DeleteWorkspace(ctx, "acme", "acme", "bob"), Forbidden)
+	wantCode(t, s.DeleteWorkspace(ctx, "acme", "Acme", "alice"), Invalid)
+	wantCode(t, s.DeleteWorkspace(ctx, "acme", "", "alice"), Invalid)
+	if err := s.DeleteWorkspace(ctx, "acme", "acme", "alice"); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, table := range []string{"cards", "run_reports", "repo_rules", "repo_rules_log"} {
+		col := "repo"
+		got := dumpRows(t, s.db, "SELECT "+col+" FROM "+table+" ORDER BY "+col)
+		if want := sortedHashes(home.Hash, kept.Hash); !slices.Equal(got, want) {
+			t.Errorf("%s repos = %v, want %v", table, got, want)
+		}
+	}
+	got := dumpRows(t, s.db, "SELECT c.repo FROM activity a JOIN cards c ON c.key = a.card GROUP BY c.repo ORDER BY c.repo")
+	if want := sortedHashes(home.Hash, kept.Hash); !slices.Equal(got, want) {
+		t.Errorf("activity repos = %v, want %v", got, want)
+	}
+	if n := dumpRows(t, s.db, "SELECT COUNT(*) FROM activity WHERE card NOT IN (SELECT key FROM cards)"); !slices.Equal(n, []string{"[0]"}) {
+		t.Errorf("orphan activity = %v", n)
+	}
+	if got := dumpRows(t, s.db, "SELECT hash FROM repos ORDER BY hash"); !slices.Equal(got, sortedHashes(home.Hash, kept.Hash)) {
+		t.Errorf("repos = %v", got)
+	}
+	if got := dumpRows(t, s.db, "SELECT slug FROM workspaces ORDER BY id"); !slices.Equal(got, []string{"[default]", "[other]"}) {
+		t.Errorf("workspaces = %v", got)
+	}
+	if got := dumpRows(t, s.db, "SELECT login FROM members ORDER BY login"); !slices.Equal(got, []string{"[alice]"}) {
+		t.Errorf("members = %v", got)
+	}
+	wantCode(t, s.DeleteWorkspace(ctx, "acme", "acme", "alice"), NotFound)
+	if _, err := s.WorkspaceID(ctx, "acme"); CodeOf(err) != NotFound {
+		t.Fatalf("WorkspaceID after delete = %v", err)
+	}
+}
+
+func sortedHashes(hashes ...string) []string {
+	out := make([]string, len(hashes))
+	for i, h := range hashes {
+		out[i] = "[" + h + "]"
+	}
+	slices.Sort(out)
+	return out
+}
+
+// TestGitHosts: only a server with the default workspace alone keeps every host ParseRepoURL takes.
+func TestGitHosts(t *testing.T) {
+	s := shared(t)
+	ctx := context.Background()
+	if err := s.CheckGitHost(ctx, "", "example.invalid"); err != nil {
+		t.Fatalf("default alone: %v", err)
+	}
+	addRepo(t, s, repoA, "a")
+	wantCode(t, s.CheckGitHost(ctx, "missing", "github.com"), NotFound)
+	_, err := s.CreateRepo(ctx, NewRepo{URL: "https://github.com/a/b", Workspace: 99})
+	wantCode(t, err, NotFound)
+
+	acme := addWorkspace(t, s, "acme")
+	for _, ws := range []string{"", "acme"} {
+		err := s.CheckGitHost(ctx, ws, "example.invalid")
+		wantCode(t, err, Invalid)
+		if !strings.Contains(err.Error(), "github.com") {
+			t.Fatalf("err = %v, want the allowed hosts", err)
+		}
+		if err := s.CheckGitHost(ctx, ws, "GitHub.com"); err != nil {
+			t.Fatalf("%q github.com: %v", ws, err)
+		}
+	}
+	_, err = s.CreateRepo(ctx, NewRepo{URL: testURL(repoB)})
+	wantCode(t, err, Invalid)
+	_, err = s.CreateRepo(ctx, NewRepo{URL: "https://10.0.0.1/o/r", Workspace: acme})
+	wantCode(t, err, Invalid)
+	if _, err := s.db.Exec(s.q("INSERT INTO repos (hash, workspace_id, name) VALUES (?, ?, 'legacy')"), repoB, acme); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.UpdateRepo(ctx, repoB, RepoPatch{SetURL: true, URL: "https://169.254.169.254/o/r"})
+	wantCode(t, err, Invalid)
+	if _, err := s.UpdateRepo(ctx, repoB, RepoPatch{SetURL: true, URL: "https://github.com/o/r"}); err != nil {
+		t.Fatal(err)
+	}
+
+	custom := shared(t, WithGitHosts([]string{" Git.Example.com ", ""}))
+	addWorkspace(t, custom, "acme")
+	if err := custom.CheckGitHost(ctx, "acme", "git.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, custom.CheckGitHost(ctx, "acme", "github.com"), Invalid)
 }

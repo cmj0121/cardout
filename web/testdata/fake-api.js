@@ -168,8 +168,22 @@ export function createFakeApi({
   issues = {},
   issueErrors = {},
   runs = {},
+  workspaces = [
+    {
+      slug: "default",
+      name: "Default",
+      role: "owner",
+      createdAt: "2026-11-01T00:00:00Z",
+    },
+  ],
 } = {}) {
+  // As the real client: null shows every repo, a slug only that workspace's.
+  let workspace = null;
+  const inWorkspace = (r) => (r.workspace || "default") === workspace;
+  const scope = (repos) =>
+    workspace == null ? repos : repos.filter(inWorkspace);
   const data = {
+    workspaces: clone(workspaces),
     runs: clone(runs),
     rules: clone(rules),
     repos: clone(repos).map(repoDefaults),
@@ -346,7 +360,9 @@ export function createFakeApi({
       return { repos, nextPage: more ? page + 1 : null };
     },
 
-    listRepos: () => clone(data.repos),
+    listRepos: () => clone(scope(data.repos)),
+
+    listWorkspaces: () => clone(data.workspaces),
 
     listCards({ repo, status, type } = {}) {
       repoOf(repo);
@@ -378,7 +394,7 @@ export function createFakeApi({
         "verifying",
         "blocked",
       ];
-      return data.repos.map((r) => {
+      return scope(data.repos).map((r) => {
         const cards = ranked(r.hash).filter(
           (c) => c.type === "task" || c.type === "bug",
         );
@@ -520,6 +536,7 @@ export function createFakeApi({
       if (unreadable[u.canonical])
         fail("invalid", `unreadable: ${unreadable[u.canonical]}`);
       const repo = repoDefaults({
+        ...(workspace && workspace !== "default" ? { workspace } : {}),
         hash: nextHash(),
         name: name?.trim() || u.displayName,
         url: u.canonical,
@@ -748,6 +765,46 @@ export function createFakeApi({
       return present(card);
     },
 
+    createWorkspace({ slug, name } = {}) {
+      if (!/^[a-z][a-z0-9-]{2,39}$/.test(slug ?? ""))
+        fail(
+          "invalid",
+          "slug must be 3 to 40 characters of a-z, 0-9 and -, starting with a letter",
+        );
+      if (data.workspaces.some((w) => w.slug === slug))
+        throw new ApiError("conflict", `workspace ${slug} already exists`, 409);
+      const w = {
+        slug,
+        name: name?.trim() || slug,
+        role: "owner",
+        createdAt: now(),
+      };
+      data.workspaces.push(w);
+      return clone(w);
+    },
+
+    deleteWorkspace(slug, confirm) {
+      const w = data.workspaces.find((x) => x.slug === slug);
+      if (!w) fail("not_found", `workspace ${slug} not found`);
+      if (slug === "default")
+        throw new ApiError(
+          "conflict",
+          "the default workspace cannot be deleted",
+          409,
+        );
+      if (w.role !== "owner")
+        forbidden(`only an owner of workspace ${slug} can delete it`);
+      if (confirm !== slug)
+        fail("invalid", `confirm the deletion with the workspace slug ${slug}`);
+      const gone = new Set(
+        data.repos.filter((r) => r.workspace === slug).map((r) => r.hash),
+      );
+      data.repos = data.repos.filter((r) => !gone.has(r.hash));
+      data.cards = data.cards.filter((c) => !gone.has(c.repo));
+      data.workspaces = data.workspaces.filter((x) => x !== w);
+      return null;
+    },
+
     queueCard: (key) => requeue(key, "initial", "queued", "queue"),
 
     unqueueCard: (key) => requeue(key, "queued", "initial", "unqueue"),
@@ -768,6 +825,10 @@ export function createFakeApi({
     fake[name] = record(name, fn, false);
   for (const [name, fn] of Object.entries(writes))
     fake[name] = record(name, fn, true);
+  fake.setWorkspace = (slug) => {
+    workspace = slug ?? null;
+  };
+  fake.workspace = () => workspace;
   fake.subscribe = (fn) => {
     listeners.add(fn);
     return () => listeners.delete(fn);

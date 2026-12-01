@@ -213,6 +213,15 @@ func (f fakeStore) PublicRepos(context.Context) ([]store.Repo, error) { return n
 func (f fakeStore) PublicRepo(context.Context, string) (store.Repo, error) {
 	return store.Repo{}, f.err
 }
+func (f fakeStore) ListWorkspaces(context.Context, string) ([]store.Workspace, error) {
+	return nil, f.err
+}
+func (f fakeStore) CreateWorkspace(context.Context, store.NewWorkspace) (store.Workspace, error) {
+	return store.Workspace{}, f.err
+}
+func (f fakeStore) DeleteWorkspace(context.Context, string, string, string) error { return f.err }
+func (f fakeStore) CheckGitHost(context.Context, string, string) error            { return f.err }
+func (f fakeStore) WorkspaceID(context.Context, string) (int64, error)            { return 0, f.err }
 func (f fakeStore) ListCards(context.Context, store.CardFilter) ([]store.Card, error) {
 	return nil, f.err
 }
@@ -357,6 +366,7 @@ var readOnly = map[string]bool{
 	"GetCard": true, "ResolveKey": true, "Ancestors": true, "Tree": true, "GetRules": true, "MergeDue": true, "Close": true,
 	"RepoToken": true, "ListReadable": true, "Ready": true, "IssueSyncDue": true, "ListRunReports": true,
 	"SignIn": true, "IssueSession": true, "Session": true, "SessionToken": true, "OwnerLogin": true,
+	"ListWorkspaces": true, "CheckGitHost": true, "WorkspaceID": true,
 	"SignOut": true, // called with forgetToken false; it publishes only when it forgets the token
 }
 

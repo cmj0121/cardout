@@ -896,3 +896,137 @@ test("only a change an own write just caused is dropped as its echo", async (t) 
   burst(cards(own));
   assert.equal(fired, before + 1, "expired");
 });
+
+test("workspaces are listed, created and deleted under /api/v1", async () => {
+  const { fn, calls } = fakeFetch((url, init) =>
+    init.method === "DELETE" ? [204, null] : [200, [{ slug: "default" }]],
+  );
+  const api = createApi({ fetchFn: fn });
+  assert.deepEqual(await api.listWorkspaces(), [{ slug: "default" }]);
+  await api.createWorkspace({ slug: "acme", name: "Acme" });
+  await api.createWorkspace({ slug: "beta" });
+  await api.deleteWorkspace("acme", "acme");
+  assert.deepEqual(
+    calls.map((c) => [c.method, c.url, c.body]),
+    [
+      ["GET", "/api/v1/workspaces", undefined],
+      ["POST", "/api/v1/workspaces", { slug: "acme", name: "Acme" }],
+      ["POST", "/api/v1/workspaces", { slug: "beta" }],
+      ["DELETE", "/api/v1/w/acme", { confirm: "acme" }],
+    ],
+  );
+});
+
+test("a workspace shown scopes repos, the overview and new repos to it", async () => {
+  const repos = [
+    { hash: "AAAAAAAA" },
+    { hash: "BBBBBBBB", workspace: "acme" },
+    { hash: "CCCCCCCC", workspace: "beta" },
+  ];
+  const rows = repos.map((r) => ({ hash: r.hash, counts: {}, blocked: [] }));
+  const { fn, calls } = fakeFetch((url) =>
+    url.endsWith("/overview")
+      ? [200, { repos: rows }]
+      : [200, url.endsWith("/repos") ? repos : {}],
+  );
+  const api = createApi({ fetchFn: fn });
+  const hashes = (list) => list.map((r) => r.hash);
+
+  assert.equal(api.workspace(), null);
+  assert.deepEqual(hashes(await api.listRepos()), [
+    "AAAAAAAA",
+    "BBBBBBBB",
+    "CCCCCCCC",
+  ]);
+  assert.deepEqual(hashes(await api.overview()), [
+    "AAAAAAAA",
+    "BBBBBBBB",
+    "CCCCCCCC",
+  ]);
+
+  api.setWorkspace("acme");
+  assert.equal(api.workspace(), "acme");
+  assert.deepEqual(hashes(await api.listRepos()), ["BBBBBBBB"]);
+  assert.deepEqual(hashes(await api.overview()), ["BBBBBBBB"]);
+  await api.createRepo({ url: "https://github.com/o/r" });
+  assert.deepEqual(calls.at(-1).body, {
+    url: "https://github.com/o/r",
+    workspace: "acme",
+  });
+
+  api.setWorkspace("default");
+  assert.deepEqual(hashes(await api.listRepos()), ["AAAAAAAA"]);
+  assert.deepEqual(hashes(await api.overview()), ["AAAAAAAA"]);
+  await api.createRepo({ url: "https://github.com/o/r" });
+  assert.deepEqual(calls.at(-1).body, { url: "https://github.com/o/r" });
+
+  api.setWorkspace(null);
+  assert.deepEqual(hashes(await api.listRepos()), [
+    "AAAAAAAA",
+    "BBBBBBBB",
+    "CCCCCCCC",
+  ]);
+});
+
+test("the shared fake scopes and manages workspaces as the server does", async () => {
+  const fake = createFakeApi({
+    repos: [
+      { hash: "AAAAAAAA", name: "a", url: "https://github.com/o/a" },
+      {
+        hash: "BBBBBBBB",
+        name: "b",
+        url: "https://github.com/o/b",
+        workspace: "acme",
+      },
+    ],
+    workspaces: [
+      { slug: "default", name: "Default", role: "owner" },
+      { slug: "acme", name: "Acme", role: "owner" },
+      { slug: "shared", name: "Shared", role: "admin" },
+    ],
+  });
+  assert.equal((await fake.listWorkspaces()).length, 3);
+  fake.setWorkspace("acme");
+  assert.equal(fake.workspace(), "acme");
+  assert.deepEqual(
+    (await fake.listRepos()).map((r) => r.hash),
+    ["BBBBBBBB"],
+  );
+  assert.deepEqual(
+    (await fake.overview()).map((r) => r.hash),
+    ["BBBBBBBB"],
+  );
+  const made = await fake.createRepo({ url: "https://github.com/o/c" });
+  assert.equal(made.workspace, "acme");
+
+  await assert.rejects(fake.createWorkspace({ slug: "1x" }), {
+    code: "invalid",
+  });
+  await assert.rejects(fake.createWorkspace({ slug: "acme" }), {
+    code: "conflict",
+  });
+  assert.equal(
+    (await fake.createWorkspace({ slug: "new-one" })).name,
+    "new-one",
+  );
+  await assert.rejects(fake.deleteWorkspace("nope", "nope"), {
+    code: "not_found",
+  });
+  await assert.rejects(fake.deleteWorkspace("default", "default"), {
+    code: "conflict",
+  });
+  await assert.rejects(fake.deleteWorkspace("shared", "shared"), {
+    code: "forbidden",
+  });
+  await assert.rejects(fake.deleteWorkspace("acme", "x"), { code: "invalid" });
+  await fake.deleteWorkspace("acme", "acme");
+  assert.deepEqual(
+    (await fake.listRepos()).map((r) => r.hash),
+    [],
+  );
+  fake.setWorkspace(null);
+  assert.deepEqual(
+    (await fake.listRepos()).map((r) => r.hash),
+    ["AAAAAAAA"],
+  );
+});
