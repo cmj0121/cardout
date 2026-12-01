@@ -251,7 +251,10 @@ func (f fakeStore) WorkspaceInstallation(context.Context, int64) (store.Installa
 func (f fakeStore) InstallationWorkspace(context.Context, int64) (int64, error) {
 	return store.DefaultWorkspace, f.err
 }
-func (f fakeStore) WebhookDelivery(context.Context, string) (bool, error)    { return true, f.err }
+func (f fakeStore) WebhookDelivery(context.Context, string) (bool, error) { return true, f.err }
+func (f fakeStore) SettleWorkspaces(context.Context) ([]store.WorkspacePlan, error) {
+	return nil, f.err
+}
 func (f fakeStore) ListGrants(context.Context, int64) ([]store.Grant, error) { return nil, f.err }
 func (f fakeStore) SetGrant(context.Context, int64, store.Grant) (store.Grant, error) {
 	return store.Grant{}, f.err
@@ -434,6 +437,7 @@ var readOnly = map[string]bool{
 	"WorkspaceInstallation": true,
 	"InstallationWorkspace": true,
 	"WebhookDelivery":       true, // a delivery id changes no repo or card
+	"SettleWorkspaces":      true, // as AssignPlan
 }
 
 // callStore calls method name of st with a background context, repoA for
