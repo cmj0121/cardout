@@ -37,6 +37,7 @@ type CLI struct {
 	Export  ExportCmd        `cmd:"" help:"Write the whole board to one JSON file. Tokens, sessions and other secrets are omitted. Export does not take the leader lock, so it can run while serve is up."`
 	Import  ImportCmd        `cmd:"" help:"Read a board JSON file into the database. Refuses when a repository hash or URL is already there, unless --on-conflict=replace. Import takes the leader lock without waiting, so stop serve first."`
 	Migrate MigrateCmd       `cmd:"" help:"Manage the database schema; serve migrates it up on start. The database is chosen as for serve (CARDOUT_DB_DRIVER and CARDOUT_DB_DSN)."`
+	Clone   CloneCmd         `cmd:"" help:"Clone a repository on the board by its hash, or record an existing clone with --map, in ~/.config/cardout/repos.yaml, where agents find each repository's clone. The clone's origin must be the repository's URL."`
 }
 
 type MigrateCmd struct {
