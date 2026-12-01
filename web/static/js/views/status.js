@@ -16,6 +16,7 @@ import {
 } from "./board.js";
 import { formatDate, getLocale, t } from "../i18n.js";
 import { markdown } from "../markdown.js";
+import { shortKey } from "../cardkey.js";
 
 export const noReason = () => t("status.noReason");
 
@@ -71,7 +72,7 @@ export function blockedRow(card) {
       "p",
       { class: "blocked-head" },
       typeMark(card.type),
-      h("span", { class: "tile-key" }, card.key),
+      h("span", { class: "tile-key", title: card.key }, shortKey(card)),
       h(
         "time",
         { class: "blocked-when", datetime: at, title: absoluteTime(at) },
@@ -91,7 +92,7 @@ export function blockedRow(card) {
       { class: "blocked-actions" },
       iconAction("a", {
         name: "unblock",
-        label: t("card.unblockTitle", { key: card.key }),
+        label: t("card.unblockTitle", { key: shortKey(card) }),
         tip: t("menu.unblock"),
         className: "unblock-button",
         href: unblockHash(card),
@@ -106,7 +107,11 @@ function runCard(c) {
   return h(
     "li",
     { class: "run-card", dataset: { outcome: c.outcome } },
-    h("a", { class: "tile-key", href: `#/card/${c.key}` }, c.key),
+    h(
+      "a",
+      { class: "tile-key", href: `#/card/${c.key}`, title: c.key },
+      shortKey(c.key),
+    ),
     h("span", { class: "run-outcome" }, c.outcome),
     c.reason ? h("span", { class: "run-card-reason" }, c.reason) : null,
   );

@@ -22,6 +22,7 @@ import {
 import { LIVE_TEXT, createFollower, editing, trackDrag } from "./js/live.js";
 import { browserStorage, initLocale, onLocaleChange, t } from "./js/i18n.js";
 import { go, onChange, parse } from "./js/router.js";
+import { isShortKey } from "./js/cardkey.js";
 import { toast } from "./js/toast.js";
 import * as boardView from "./js/views/board.js";
 import * as cardView from "./js/views/card.js";
@@ -205,6 +206,16 @@ async function render() {
   if (route.name === "unknown") return go("#/board");
   // Views name the human actor; with sign-in off that is "local" (PLAN D5).
   const ctx = { ...session, user: session.user ?? LOCAL_USER };
+
+  // A short key CO-<ID> opens under its full key's URL, in the repo shown.
+  if (route.name === "card" && isShortKey(route.params.key)) {
+    const repo = cardView.shortKeyRepo(route.query, listHash);
+    const card = await api
+      .getCard(route.params.key, { repo })
+      .catch(() => null);
+    if (turn !== renders) return;
+    if (card) return location.replace(cardView.cardHash(card.key, route.query));
+  }
 
   if (route.name === "card") {
     const base =

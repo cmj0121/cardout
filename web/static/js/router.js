@@ -4,7 +4,8 @@ const ROUTES = [
   [/^\/board$/, "board"],
   [/^\/status\/(blocked|closed)$/, "status", ["status"]],
   [/^\/repo\/settings$/, "settings"],
-  [/^\/card\/(CO-[0-9A-F]{8}-\d+)$/, "card", ["key"]],
+  // A full key, or the short key CO-<ID> that app.js resolves to one.
+  [/^\/card\/(CO-(?:[0-9A-F]{8}-)?\d+)$/, "card", ["key"]],
 ];
 
 export function parse(hash) {

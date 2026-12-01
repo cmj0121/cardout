@@ -11,6 +11,7 @@ import {
 } from "../dom.js";
 import { afterCarry, carrying, enableDropZone, enableReorder } from "../dnd.js";
 import { agentLogo } from "../agents.js";
+import { matchesSearch, shortKey } from "../cardkey.js";
 import {
   awayText,
   awayTracker,
@@ -106,7 +107,8 @@ export function emptyCopy(status, filtered) {
   return { icon: EMPTY[status], text: t(`board.empty.${status}`) };
 }
 
-export const menuLabel = (card) => t("board.menu.label", { key: card.key });
+export const menuLabel = (card) =>
+  t("board.menu.label", { key: shortKey(card) });
 
 // Merged's card list starts folded on the wide board; the choice lasts for this page session.
 let mergedOpen = false;
@@ -491,7 +493,7 @@ function actionsMenu(card, opts) {
       class: "tile-menu",
       id,
       role: "menu",
-      "aria-label": t("board.menu.list", { key: card.key }),
+      "aria-label": t("board.menu.list", { key: shortKey(card) }),
       popover: "auto",
       onKeydown: (e) => {
         const live = items.filter((el) => !el.disabled);
@@ -583,9 +585,13 @@ export function waitMark(card) {
         ? h(
             "span",
             { class: "wait-dep wait-closed" },
-            t("board.depClosed", { key }),
+            t("board.depClosed", { key: shortKey(key) }),
           )
-        : h("span", { class: "wait-dep" }, t("board.waitingOn", { key })),
+        : h(
+            "span",
+            { class: "wait-dep" },
+            t("board.waitingOn", { key: shortKey(key) }),
+          ),
     ),
   );
 }
@@ -624,7 +630,7 @@ export function cardFace(card, opts = {}) {
     h(
       "span",
       { class: "tile-foot" },
-      h("span", { class: "tile-key" }, card.key),
+      h("span", { class: "tile-key", title: card.key }, shortKey(card)),
       actionsMenu(card, opts),
     ),
   );
@@ -695,9 +701,57 @@ export function attentionAction(repo, href) {
   });
 }
 
-// The board's own controls: the type filter and the off-board lists, which
-// are also drop targets. The repo and general actions live in the navbar.
-export function boardBar({ filter, side, go }) {
+// The keys of the cards a board search matches (see matchesSearch).
+export function searchHits(cards, query) {
+  return new Set(
+    cards.filter((c) => matchesSearch(c, query)).map((c) => c.key),
+  );
+}
+
+// The board's search box: it finds a card by CO-86, 86 or its full key, or by
+// words of its subject. onSearch(query) runs as it changes.
+export function searchBox(query, onSearch) {
+  const input = h("input", {
+    type: "search",
+    class: "board-search-input",
+    value: query,
+    placeholder: t("board.search.placeholder"),
+    "aria-label": t("board.search"),
+    autocomplete: "off",
+    spellcheck: "false",
+  });
+  input.addEventListener("input", () => onSearch(input.value));
+  return h(
+    "div",
+    { class: "board-search", role: "search" },
+    input,
+    h("span", {
+      class: "visually-hidden search-status",
+      role: "status",
+      "aria-live": "polite",
+    }),
+  );
+}
+
+// Hides the tiles of `root` a search does not match → how many still show.
+export function applySearch(root, cards, query) {
+  const hits = searchHits(cards, query);
+  const on = String(query ?? "").trim() !== "";
+  let shown = 0;
+  for (const el of root.querySelectorAll(".board-card")) {
+    const hit = !on || hits.has(el.dataset.key);
+    el.hidden = !hit;
+    if (hit) shown++;
+  }
+  const status = root.querySelector(".search-status");
+  if (status) status.textContent = on ? tn("board.search.hits", shown) : "";
+  return shown;
+}
+
+// The board's own controls: the type filter, the search box and the
+// off-board lists, which are also drop targets. The repo and general actions
+// live in the navbar.
+export function boardBar({ filter, side, go, search = null }) {
   return subbar(
     chips(
       t("board.types"),
@@ -712,6 +766,7 @@ export function boardBar({ filter, side, go }) {
         ),
       typeMark,
     ),
+    search,
     sideLinks(sideCounts(side), filter),
   );
 }
@@ -1077,6 +1132,14 @@ export function render(root, ctx) {
 
   const narrow = mediaQuery(NARROW);
   const reduced = window.matchMedia(REDUCED_MOTION);
+  // The search box lives as long as the view, so a redraw keeps what is
+  // typed and its focus; `?q=` starts it.
+  let query = route.query.get("q") ?? "";
+  let searched = [];
+  const search = searchBox(query, (q) => {
+    query = q;
+    applySearch(root, searched, query);
+  });
   // A hidden tab keeps its last draw, so on return the cards glide from
   // where the user left them and a notice says what changed.
   const away = awayTracker(document);
@@ -1228,7 +1291,7 @@ export function render(root, ctx) {
     unhook();
     clear(root);
     root.append(
-      boardBar({ filter: f, side, go }),
+      boardBar({ filter: f, side, go, search }),
       ...[
         authNotice(current, {
           next: boardHash(f),
@@ -1240,6 +1303,8 @@ export function render(root, ctx) {
       ...(single ? [columnPicker(cards, pickColumn)] : []),
       board,
     );
+    searched = cards;
+    applySearch(root, searched, query);
     const stacks = board.querySelectorAll(".stack");
     detach.push(...enableDrops(root, { all, below, onMove, onCarry, onCross }));
     // Every card: a hidden descendant's lapse changes an epic's queue actions.

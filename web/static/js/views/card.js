@@ -1,5 +1,6 @@
 import {
   clear,
+  copyText,
   h,
   icon,
   iconAction,
@@ -10,6 +11,7 @@ import {
 } from "../dom.js";
 import { agentLogo } from "../agents.js";
 import { markdown } from "../markdown.js";
+import { shortKey } from "../cardkey.js";
 import { canClose, toQueue, toUnqueue, unblockTargets } from "../rules.js";
 import {
   LABELS,
@@ -355,9 +357,13 @@ function breadcrumb(card, ancestors, base) {
       {},
       h("li", {}, h("a", { href: base }, t("nav.board"))),
       ancestors.map((a) =>
-        h("li", {}, h("a", { href: `#/card/${a.key}` }, a.key, " ", a.subject)),
+        h(
+          "li",
+          {},
+          h("a", { href: `#/card/${a.key}` }, shortKey(a), " ", a.subject),
+        ),
       ),
-      h("li", { "aria-current": "page" }, card.key),
+      h("li", { "aria-current": "page" }, shortKey(card)),
     ),
   );
 }
@@ -429,7 +435,7 @@ export function stackField(card, base = null) {
   const link = h(
     "a",
     { class: "parent-link", href: `#/card/${key}` },
-    base ? `${key} ${base.subject}` : key,
+    base ? `${shortKey(key)} ${base.subject}` : shortKey(key),
   );
   const ended = (c) => c.status === "merged" || c.status === "closed";
   if (!base || ended(base) || ended(card)) return link;
@@ -437,7 +443,11 @@ export function stackField(card, base = null) {
     "span",
     { class: "stack-field" },
     link,
-    h("span", { class: "stack-note" }, t("card.stackPaused", { key })),
+    h(
+      "span",
+      { class: "stack-note" },
+      t("card.stackPaused", { key: shortKey(key) }),
+    ),
   );
 }
 
@@ -462,7 +472,7 @@ export function dependsField(card, deps = {}) {
         h(
           "a",
           { class: "parent-link", href: `#/card/${key}` },
-          dep ? `${key} ${dep.subject}` : key,
+          dep ? `${shortKey(key)} ${dep.subject}` : shortKey(key),
         ),
         note,
       );
@@ -481,7 +491,7 @@ export function fields(card, parent = null, base = null, deps = {}) {
       h(
         "a",
         { class: "parent-link", href: `#/card/${parent.key}` },
-        `${parent.key} ${parent.subject}`,
+        `${shortKey(parent)} ${parent.subject}`,
       ),
     ],
     card.stackedOn && [t("field.stackedOn"), stackField(card, base)],
@@ -505,9 +515,46 @@ export function fields(card, parent = null, base = null, deps = {}) {
   );
 }
 
+// The full key beside the short one, with a button that copies it;
+// onCopy(key, code) runs on a click.
+export function fullKey(card, onCopy) {
+  const code = h("code", { class: "card-full-key" }, card.key);
+  return h(
+    "span",
+    { class: "full-key" },
+    code,
+    iconAction("button", {
+      name: "copy",
+      label: t("card.copyKey", { key: card.key }),
+      tip: t("card.copyKeyTip"),
+      className: "copy-key",
+      onClick: () => onCopy(card.key, code),
+    }),
+  );
+}
+
+// Copies a card's full key, or selects it and says how when the browser
+// refuses the clipboard.
+export async function copyKey(key, code, toast, clipboard) {
+  if (await copyText(key, clipboard)) {
+    toast(t("card.keyCopied", { key }));
+    return true;
+  }
+  globalThis.getSelection?.()?.selectAllChildren(code);
+  toast(t("setup.copyBlocked"));
+  return false;
+}
+
 // The card itself, most important first: type, key and status, the subject,
-// its facts and summary, then the acceptance criteria.
-export function detail(card, parent = null, base = null, deps = {}) {
+// its facts and summary, then the acceptance criteria. onCopy copies the
+// full key (see fullKey).
+export function detail(
+  card,
+  parent = null,
+  base = null,
+  deps = {},
+  onCopy = () => {},
+) {
   return h(
     "article",
     { class: "card-detail" },
@@ -515,8 +562,9 @@ export function detail(card, parent = null, base = null, deps = {}) {
       "p",
       { class: "modal-kicker" },
       typeMark(card.type),
-      h("span", { class: "card-key" }, card.key),
+      h("span", { class: "card-key" }, shortKey(card)),
       statusValue(card),
+      fullKey(card, onCopy),
     ),
     h(
       "h2",
@@ -528,7 +576,7 @@ export function detail(card, parent = null, base = null, deps = {}) {
       card.subject,
     ),
     fields(card, parent, base, deps),
-    card.summary && markdown(card.summary, "summary"),
+    card.summary && markdown(card.summary, "summary", { repo: card.repo }),
     section(
       t("field.ac"),
       card.ac.length > 0
@@ -550,7 +598,7 @@ export function miniCard(card) {
       class: `mini-card status-${card.status}${pick ? " picked" : ""}`,
       dataset: { type: card.type },
     },
-    h("span", { class: "card-key" }, card.key),
+    h("span", { class: "card-key" }, shortKey(card)),
     h("a", { class: "card-subject", href: `#/card/${card.key}` }, card.subject),
     assignMark(card),
     h(
@@ -615,7 +663,7 @@ export function activity(card) {
             ),
             when(a.at),
           ),
-          a.text && markdown(a.text, "event-text"),
+          a.text && markdown(a.text, "event-text", { repo: card.repo }),
         ),
       ),
   );
@@ -704,6 +752,26 @@ export function focusSelector(action) {
 }
 
 // The list view under the modal: the last one shown, else the card's board.
+// The repository a short key in #/card/CO-<ID> is in: its own ?repo=, else
+// the list view's below it; null leaves it to the server (the only match).
+export function shortKeyRepo(query, listHash) {
+  const own = query.get("repo");
+  if (own) return own;
+  const at = listHash?.indexOf("?") ?? -1;
+  return at === -1
+    ? null
+    : new URLSearchParams(listHash.slice(at + 1)).get("repo");
+}
+
+// The card route for a full key, keeping the query but the ?repo= a short
+// key needed.
+export function cardHash(key, query) {
+  const q = new URLSearchParams(query);
+  q.delete("repo");
+  const rest = String(q);
+  return `#/card/${key}${rest ? `?${rest}` : ""}`;
+}
+
 export function baseHash(remembered, card) {
   return remembered ?? (card ? boardHash({ repo: card.repo }) : "#/board");
 }
@@ -898,7 +966,7 @@ function editForm(card, cards, ctx, m) {
       "p",
       { class: "modal-kicker" },
       typeMark(card.type),
-      h("span", { class: "card-key" }, card.key),
+      h("span", { class: "card-key" }, shortKey(card)),
       h("span", { class: "edit-mark" }, t("card.editing")),
     ),
     h(
@@ -908,7 +976,7 @@ function editForm(card, cards, ctx, m) {
         id: "card-modal-title",
         tabindex: "-1",
       },
-      t("card.editTitle", { key: card.key }),
+      t("card.editTitle", { key: shortKey(card) }),
     ),
     labelled("subject", t("field.subject")),
     h(
@@ -968,7 +1036,10 @@ function stopEditing(m, want) {
 function content(card, ancestors, tree, base, deps, m) {
   const below = descendants(tree);
   const body = [
-    m.edit ?? detail(card, ancestors.at(-1) ?? null, base, deps),
+    m.edit ??
+      detail(card, ancestors.at(-1) ?? null, base, deps, (key, code) =>
+        copyKey(key, code, m.ctx.toast),
+      ),
     section(
       t("card.nested"),
       tree.children.length > 0
@@ -1007,7 +1078,7 @@ function act(m, name) {
   if (name === "queue" || name === "unqueue") return queueRun(m, name, button);
   if (name === "comment")
     return dialog({
-      title: t("card.commentTitle", { key: card.key }),
+      title: t("card.commentTitle", { key: shortKey(card) }),
       label: t("card.comment"),
       button: t("card.addComment"),
       primary: true,
@@ -1019,7 +1090,7 @@ function act(m, name) {
     });
   if (name === "close")
     return dialog({
-      title: t("card.closeTitle", { key: card.key }),
+      title: t("card.closeTitle", { key: shortKey(card) }),
       label: t("card.reason"),
       button: t("card.close"),
       run: async (text) => {
@@ -1039,7 +1110,7 @@ function act(m, name) {
       ),
     );
     const form = dialog({
-      title: t("card.unblockTitle", { key: card.key }),
+      title: t("card.unblockTitle", { key: shortKey(card) }),
       label: t("card.reason"),
       button: moveLabel(choice),
       controls: field(t("card.moveToField"), select),

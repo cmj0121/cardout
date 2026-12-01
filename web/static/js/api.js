@@ -180,8 +180,11 @@ export function createApi({
         (out) => out?.runs ?? [],
       ),
 
-    getCard: (key) =>
-      read(cardPath(key)).catch(orNull((e) => e.code === "not_found")),
+    // `repo` names the repository a short key CO-<ID> is in.
+    getCard: (key, { repo } = {}) =>
+      read(
+        cardPath(key) + (repo ? `?repo=${encodeURIComponent(repo)}` : ""),
+      ).catch(orNull((e) => e.code === "not_found")),
 
     getAncestors: (key) => read(`${cardPath(key)}/ancestors`),
 
