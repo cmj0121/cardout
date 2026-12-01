@@ -389,13 +389,11 @@ func joinClashes(items []string) string {
 	return out
 }
 
+// deleteRepo removes repo hash and everything keyed by it: its cards (their parents first, so
+// the self-reference never blocks), their activity, run reports and rules; its token is on its row.
 func (s *SQL) deleteRepo(ctx context.Context, tx *sql.Tx, hash string) error {
-	if s.d.name() != "sqlite" {
-		if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET parent = NULL WHERE repo = ?"), hash); err != nil {
-			return err
-		}
-	}
 	steps := []string{
+		"UPDATE cards SET parent = NULL WHERE repo = ?",
 		"DELETE FROM activity WHERE card IN (SELECT key FROM cards WHERE repo = ?)",
 		"DELETE FROM cards WHERE repo = ?",
 		"DELETE FROM run_reports WHERE repo = ?",

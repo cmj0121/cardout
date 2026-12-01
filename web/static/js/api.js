@@ -30,8 +30,10 @@ export function createApi({
   onUnauthorized = () => {},
 } = {}) {
   const listeners = new Set();
-  const notify = () => {
-    for (const fn of listeners) fn();
+  // info.repos is true when the change was to the repositories themselves
+  // (one registered, renamed or deleted), as the follower needs to know.
+  const notify = (info = { repos: false }) => {
+    for (const fn of listeners) fn(info);
   };
   let stopWatch = null;
   // Echoes still expected: card key (or REPOS) → one expiry time per own write.
@@ -145,6 +147,11 @@ export function createApi({
     updateRepo: (hash, patch) =>
       write("PATCH", repoPath(hash), patch, () => [REPOS]),
 
+    // Deletes the repo and all its cards for good; → null (204). Only a person
+    // on the board may: the server refuses agents and tokens.
+    deleteRepo: (hash) =>
+      write("DELETE", repoPath(hash), undefined, () => [REPOS]),
+
     // Links a repo without a token to the signed-in GitHub account's token
     // once that token reads it, then reads it again; → the repo.
     linkLogin: (hash) =>
@@ -238,15 +245,21 @@ export function createApi({
     watch(repo, { busy = () => false, onStatus, keepHidden } = {}) {
       stopWatch?.();
       let held = null;
-      const fire = () => {
-        if (!busy()) return notify();
+      let reposHeld = false;
+      const fire = (repos = false) => {
+        reposHeld ||= repos;
+        if (!busy()) {
+          const info = { repos: reposHeld };
+          reposHeld = false;
+          return notify(info);
+        }
         held ??= setTimeout(() => {
           held = null;
           fire();
         }, HOLD_MS);
       };
       const onChange = ({ changes = [] } = {}) => {
-        if (!isEcho(changes)) fire();
+        if (!isEcho(changes)) fire(changes.some((c) => c.kind === "repos"));
       };
       // A closed stream asks a plain read whether the session is gone.
       const authorized = () =>

@@ -357,6 +357,9 @@ type Store interface {
 	PublicRepo(ctx context.Context, hash string) (Repo, error) // NotFound unless it exists and is public
 	CreateRepo(ctx context.Context, in NewRepo) (Repo, error)
 	UpdateRepo(ctx context.Context, hash string, p RepoPatch) (Repo, error)
+	// DeleteRepo removes, for a human only and in one transaction, repo hash with its cards, their
+	// activity and dependencies, its run reports, rules and token. NotFound when there is no such repo.
+	DeleteRepo(ctx context.Context, hash string, by Actor) error
 	RepoToken(ctx context.Context, hash string) (string, error) // own token, else the linked account's, "" when none; for gitsrc only
 	SetRepoRead(ctx context.Context, hash string, st RepoRead) error
 	ListReadable(ctx context.Context) ([]Repo, error) // repos with a URL, ListRepos order

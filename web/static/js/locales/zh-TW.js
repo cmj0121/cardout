@@ -539,4 +539,19 @@ export default {
   "export.types": "要匯出的類型",
   "export.csv": "匯出 CSV",
   "export.selected": "已選 {cards}",
+
+  // Delete repository
+  "delete.title": "刪除儲存庫",
+  "delete.text":
+    "把 {name} 從 CardOut 永久移除，git 儲存庫本身不受影響。會刪除：",
+  "delete.what.cards": "它的 {cards}，連同留言與歷程",
+  "delete.what.links": "卡片的分支、pull request 連結與依賴關係",
+  "delete.what.runs": "它的執行報告與讀到的規則",
+  "delete.what.token": "儲存的 access token",
+  "delete.export": "刪除的卡片無法復原。若之後可能用到，請先匯出：",
+  "delete.exportLink": "匯出卡片",
+  "delete.confirm": "輸入 {name} 以確認",
+  "delete.mismatch": "請完全照顯示的名稱輸入儲存庫名稱",
+  "delete.button": "刪除儲存庫",
+  "delete.done": "已刪除 {name}",
 };

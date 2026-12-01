@@ -556,4 +556,20 @@ export default {
   "export.types": "Types to export",
   "export.csv": "Export CSV",
   "export.selected": "{cards} selected",
+
+  // Delete repository
+  "delete.title": "Delete repository",
+  "delete.text":
+    "Removes {name} from CardOut for good. The git repository itself is not touched. This deletes:",
+  "delete.what.cards": "its {cards}, with their comments and history",
+  "delete.what.links": "their branches, pull request links and dependencies",
+  "delete.what.runs": "its run reports and the rules read from it",
+  "delete.what.token": "its stored access token",
+  "delete.export":
+    "Deleted cards cannot be brought back. Export them first if you may need them:",
+  "delete.exportLink": "Export cards",
+  "delete.confirm": "Type {name} to confirm",
+  "delete.mismatch": "Type the repository name exactly as shown",
+  "delete.button": "Delete repository",
+  "delete.done": "Deleted {name}",
 };
