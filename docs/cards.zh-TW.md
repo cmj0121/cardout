@@ -93,8 +93,8 @@ Epic 或 story 不會像 task 一樣被處理：除了目標驗收，以及空�
 1. **agent 提案。** 它將目標移到 `planning`，閱讀它的完整活動紀錄，並一定先將它 block，附上它會建立的 task
    （subject、summary、驗收條件、`depends_on`），寫成 `card_file_tree` 可直接建卡的 JSON。
 2. **你討論後再次排入佇列。** 在 comment 中討論提案，然後將它解除 block 到 `queued`，或到 `initial` 之後再排入佇列。
-3. **agent 建立 task。** 看到你在它最近一次 block 之後排入佇列，agent 先以 comment 寫下摘要，再以一次
-   `card_file_tree` 呼叫，在目標底下建立討論定案的 task。若 comment 仍留有未解決的問題，它改為以修訂後的提案
+3. **agent 建立 task。** 看到你在它最近一次 block 之後排入佇列，agent 先以 comment 寫下摘要，再為每個 root
+   各呼叫一次 `card_file_tree`，一個接一個，在目標底下建立討論定案的 task。若 comment 仍留有未解決的問題，它改為以修訂後的提案
    再次 block。
 
 在空目標底下建立 card 會結束認領：目標回到 `initial`，此後就像其他 epic 或 story 一樣跟隨它的 card，直到目標驗收。

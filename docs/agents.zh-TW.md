@@ -245,7 +245,7 @@ coordinator 會為它啟動一個 `verify-goal` sub-agent：`auto` 以 `goals` `
 | 目標的活動紀錄                        | `plan-goal` sub-agent                                           |
 | ------------------------------------- | --------------------------------------------------------------- |
 | 最近一次 block 之後沒有人類的 `queue` | 以 `card_file_tree` 的 JSON 提出 task，並附上它們將目標 block。 |
-| 最近一次 block 之後有人類的 `queue`   | 先以 comment 寫下摘要，再以一次呼叫建立討論定案的 task。        |
+| 最近一次 block 之後有人類的 `queue`   | 先以 comment 寫下摘要，再每個 root 各一次呼叫建立定案的 task。  |
 | 同上，但仍留有未解決的問題            | 以修訂後的提案再次 block。                                      |
 
 因此第一輪一定會 block，你在 comment 中討論提案之後，再將目標排入佇列。建立 task 會結束認領：目標回到 `initial`，
@@ -362,12 +362,14 @@ Pull request 合併後，coordinator 呼叫 `repo_sync`，讓伺服器立刻執�
 
 ### Card 結束時
 
-每個 sub-agent 回報一個結果：`passed`、`landed`、`blocked`、`closed`、`skipped` 或 `failed`。
+每個 sub-agent 回報一個結果：`passed`、`landed`、`filed`、`blocked`、`closed`、`skipped` 或 `failed`。
 
 | 結果                           | 接下來                                                           |
 | ------------------------------ | ---------------------------------------------------------------- |
 | `landed`、`passed`             | 群組的下一張 card 可以開始。                                     |
+| `filed`                        | `plan-goal` 第二輪已建立討論定案的 task；它們等你排入佇列。      |
 | `blocked`、`closed`、`skipped` | 群組中其餘的 card 不再開始。                                     |
+| `blocked`，來自 `plan-goal`    | 第一輪，或仍有未決問題：提案等你在留言中討論。                   |
 | `failed`                       | Sub-agent 將這張 card 設為 blocked，群組中其餘的 card 不再開始。 |
 
 `passed` 表示 pull request 還在等待：等尚未落地的基底、等審查，或因為 `agents.auto_merge` 已關閉。

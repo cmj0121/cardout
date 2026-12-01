@@ -167,7 +167,8 @@ Task 與 bug 被認領來處理。底下有 card 的 epic 或 story 只有在 `v
 - **上次 block 之後沒有人類排入佇列。** 第一輪，或目標從未被 block 時，agent 提出它會建立的 task，
   並將目標 block，提案寫在 block 的 comment 中。它在建立任何 card 之前一定先以提案 block。
 - **人類在最近一次 block 之後排入佇列。** 目標最近一次的 `block` 事件之後，跟著一筆由人類發出的 `queue` 事件。
-  agent 先以 comment 寫下摘要，再以一次 `card_file_tree` 呼叫、以目標為 `parent`，建立 comment 中討論定案的 task。
+  agent 先以 comment 寫下摘要，再為定案提案中的每個 root 各呼叫一次 `card_file_tree`、以目標為 `parent`，
+  一個接一個、中間不做其他事，建立 comment 中討論定案的 task；第一次呼叫就結束它的認領。
   若 comment 仍留有未解決的問題，它改為以修訂後的提案再次 block。
 
 兩輪之間，人類在 comment 中討論提案，並再次將目標排入佇列：將它解除 block 到 `queued`，這會記下一筆由該人類發出的

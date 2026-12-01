@@ -172,9 +172,10 @@ propose or to file is read from that activity, not judged:
   the tasks it would file and blocks the goal with that proposal in the block comment. It always blocks with a
   proposal before it files anything.
 - **A human queued it after its latest block.** The goal's latest `block` event is followed by a `queue` event made
-  by a human. The agent files the tasks the discussion in the comments settled, with one `card_file_tree` call that
-  has the goal as its `parent`, after it comments its summary. When the comments still leave a question open, it
-  blocks again with a revised proposal instead.
+  by a human. After it comments its summary, the agent files the tasks the discussion in the comments settled: one
+  `card_file_tree` call per root of the settled proposal, back to back with nothing in between, each with the goal
+  as its `parent`; the first call ends its pick. When the comments still leave a question open, it blocks again with
+  a revised proposal instead.
 
 Between the passes, a human discusses the proposal in comments and queues the goal again: either unblock it to
 `queued`, which logs a `queue` event by that human, or unblock it to `initial` and queue it later. An empty goal

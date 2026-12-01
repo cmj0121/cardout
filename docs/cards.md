@@ -105,8 +105,8 @@ planned and filed, never built, in two passes, with your discussion between them
 2. **You discuss and queue it again.** Talk the proposal through in comments, then unblock it to `queued`, or to
    `initial` and queue it later.
 3. **The agent files.** Seeing your queue after its latest block, it comments its summary and files the tasks the
-   discussion settled with one `card_file_tree` call beneath the goal. When the comments still leave a question
-   open, it blocks again with a revised proposal instead.
+   discussion settled beneath the goal, one `card_file_tree` call per root, back to back. When the comments still
+   leave a question open, it blocks again with a revised proposal instead.
 
 Filing a card beneath an empty goal ends the pick: the goal goes back to `initial` and from then on follows its
 cards like any other epic or story, through to goal verification. The exact rules, such as how the agent tells the

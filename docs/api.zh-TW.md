@@ -46,7 +46,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `POST /cards/:key/comments`       | 新增留言：`text`。                                                           |
 | `POST /cards/:key/close`          | 關閉 card：`text` 為原因。                                                   |
 | `POST /cards/:key/unblock`        | 將 `blocked` card 移回流程：`to`（狀態）與 `text`。                          |
-| `POST /cards/:key/queue`          | 將 card，或它底下每一個 `initial` 的 task 與 bug 排入佇列：可選的 `text`。   |
+| `POST /cards/:key/queue`          | 將 card，或它底下每一個 `initial` 的 card 排入佇列：可選的 `text`。          |
 | `POST /cards/:key/unqueue`        | 將 card，或它底下每一個未被認領的 `queued` card 移回 `initial`。             |
 | `GET /session`                    | 回報 GitHub 登入是否開啟，以及目前登入的是誰。                               |
 | `GET /github/repos`               | 分頁列出登入帳號的 GitHub 儲存庫：`?page=`。                                 |
@@ -70,8 +70,11 @@ summary 含有該文字（不分大小寫）的 card。`place` 為 `top` 或 `bo
 `move` 接受一個 card 鍵值，並回傳該 repo 依新順序排列的 card。
 `close` 拒絕 `closed` card；`merged` card 只有人類能關閉。`merged/close` 依排序回傳它關閉的 card
 （沒有 merged card 時為 `[]`）；未提供 `text` 時，close comment 會說明是隨所有 merged card 一起從看板關閉。
-`unblock` 接受 `merged` 與 `blocked` 以外的任一狀態。`queue` 與 `unqueue` 回傳被移動的 card；
-處於其他狀態或已被 agent 持有的 task 或 bug 回傳 `forbidden`，沒有可移動 card 的 epic 或 story 回傳 `invalid`。
+`unblock` 接受 `merged` 與 `blocked` 以外的任一狀態；epic 或 story 只接受 `verifying` 或 `merged`，
+底下沒有任何 card 的[空目標](cards.zh-TW.md#規劃空目標)只接受 `queued` 或 `initial`。
+`queue` 與 `unqueue` 移動 task、bug 或空目標本身，對已有 card 的 epic 或 story 則移動它底下每一個未被認領的 task、bug 與空目標。
+它們回傳被移動的 card；處於其他狀態或已被 agent 持有的 task、bug 或空目標回傳 `forbidden`，
+沒有可移動 card 的 epic 或 story 回傳 `invalid`。
 `runs` 回傳 `{runs}`，即 agent 以 MCP 工具 `run_report` 存入的報告（見 [MCP](mcp.zh-TW.md#run-報告)）；
 看板為每個 repo 保留最新的 100 筆。
 `/cards/:key` 路徑中的 `:key` 也可以是簡寫鍵值 `CO-<ID>`，解析方式與 MCP 工具相同（見[簡寫鍵值](mcp.zh-TW.md#簡寫鍵值)），
@@ -93,7 +96,7 @@ epic 與 story 不計入。`blocked` 依排序列出該 repo 被 blocked 的 tas
 | 欄位                                   | 內容                                                                    |
 | -------------------------------------- | ----------------------------------------------------------------------- |
 | `key`、`shortKey`、`repo`、`id`        | 完整鍵值、`CO-<ID>`、儲存庫 hash 與 card 編號。                         |
-| `type`、`status`、`derived`            | 狀態是推導出的 epic 或 story 狀態時，`derived` 為 `true`。              |
+| `type`、`status`、`derived`            | 狀態由底下的 card 推導而來時，`derived` 為 `true`。                     |
 | `subject`、`summary`、`ac`             | card 的文字；沒有 acceptance criteria 時 `ac` 為 `[]`。                 |
 | `parent`、`rank`                       | 上層的鍵值或 `null`，以及 card 在該 repo 排序中的位置。                 |
 | `pick`                                 | agent 持有 card 時為 `{at, agent, leaseUntil}`，否則為 `null`。         |

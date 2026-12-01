@@ -265,11 +265,11 @@ sub-agent for each. That sub-agent only plans, never writes code or opens a pull
 to `planning` and reads its whole activity, which tells it which pass it is on (see
 [Lifecycle](lifecycle.md#planning-an-empty-goal)):
 
-| The goal's activity                     | The `plan-goal` sub-agent                                         |
-| --------------------------------------- | ----------------------------------------------------------------- |
-| No human `queue` after its latest block | Proposes the tasks as `card_file_tree` JSON and blocks with them. |
-| A human `queue` after its latest block  | Comments its summary, then files the settled tasks with one call. |
-| The same, with a question still open    | Blocks again with a revised proposal.                             |
+| The goal's activity                     | The `plan-goal` sub-agent                                              |
+| --------------------------------------- | ---------------------------------------------------------------------- |
+| No human `queue` after its latest block | Proposes the tasks as `card_file_tree` JSON and blocks with them.      |
+| A human `queue` after its latest block  | Comments its summary, then files the settled tasks, one call per root. |
+| The same, with a question still open    | Blocks again with a revised proposal.                                  |
 
 So the first pass always blocks, and you discuss the proposal in comments before you queue the goal again. Filing
 ends the pick: the goal goes back to `initial` and follows its cards from then on, so the sub-agent files last and
@@ -396,13 +396,15 @@ stacked on the previous card of its group as above.
 
 ### When a card ends
 
-Each sub-agent reports one outcome: `passed`, `landed`, `blocked`, `closed`, `skipped` or `failed`.
+Each sub-agent reports one outcome: `passed`, `landed`, `filed`, `blocked`, `closed`, `skipped` or `failed`.
 
-| Outcome                        | What follows                                                             |
-| ------------------------------ | ------------------------------------------------------------------------ |
-| `landed`, `passed`             | The next card of the group may start.                                    |
-| `blocked`, `closed`, `skipped` | The rest of the group is not started.                                    |
-| `failed`                       | The sub-agent blocks the card, and the rest of the group is not started. |
+| Outcome                        | What follows                                                                   |
+| ------------------------------ | ------------------------------------------------------------------------------ |
+| `landed`, `passed`             | The next card of the group may start.                                          |
+| `filed`                        | A `plan-goal` second pass filed the settled tasks; they wait for you to queue. |
+| `blocked`, `closed`, `skipped` | The rest of the group is not started.                                          |
+| `blocked`, from `plan-goal`    | A first pass, or an open question: the proposal waits for your comments.       |
+| `failed`                       | The sub-agent blocks the card, and the rest of the group is not started.       |
 
 `passed` means the pull request waits: on an unlanded base, on a review, or because `agents.auto_merge` is off. A
 failed card is blocked, not released, so a restarted run never picks it again until a human unblocks it. Only the

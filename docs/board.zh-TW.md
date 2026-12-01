@@ -22,7 +22,7 @@
 - 每個狀態名稱在滑過或鍵盤 focus 時都會說明自己：每一欄的欄首、card 的狀態標記，以及 Blocked、Closed 檢視的標題，
   會顯示該狀態代表什麼、誰會移動 card 與下一步，內容依 [生命週期](lifecycle.zh-TW.md)。螢幕閱讀器會把它讀成名稱的描述。
 - 鍵盤也能做到：focus 在 card 上時，`Alt+↑`／`Alt+↓` 在同一欄內移動，`Alt+←`／`Alt+→` 在拖放允許時移到旁邊的欄
-  （`initial` ⇄ `queued`）；不允許的移動不會呼叫 API，並提示原因。移動後 focus 仍在該 card，螢幕閱讀器會讀出新的欄與位置。
+  （`initial` ⇄ `queued`，空的 epic 或 story 亦同）；不允許的移動不會呼叫 API，並提示原因。移動後 focus 仍在該 card，螢幕閱讀器會讀出新的欄與位置。
   滑過 card 標題即可看到這些快捷鍵。
 - 每個檢視都能只用鍵盤操作：Tab 與 Shift+Tab 依閱讀順序走到每個控制項，取得 focus 的控制項一律顯示強調色外框，
   與背景的對比至少 3:1。dialog 開啟時 Tab 不會離開 dialog，關閉後 focus 回到開啟它的控制項。系統設定減少動態效果時，
@@ -56,7 +56,8 @@
 - 開啟 card 會以 modal 疊在看板上，依重要程度顯示：類型、key 與狀態、subject、有設定時的上層、疊在其上的 card、依賴、holder、
   agent、model、分支、pull request 與 GitHub issue，接著是 summary，
   其後是 acceptance criteria、巢狀 card 與活動紀錄。Epic 與 story 的狀態會標示為取自其巢狀 card；它自己的目標等待驗收時
-  顯示 `verifying`，agent 驗收時顯示持有者，驗收發現缺口時顯示 `blocked`。
+  顯示 `verifying`，agent 驗收時顯示持有者，驗收發現缺口時顯示 `blocked`。底下還沒有任何 card 的 epic 或 story，
+  即[空目標](cards.zh-TW.md#規劃空目標)，則顯示它自己的狀態，不加標示。
 - modal 底部有 **Comment** 按鈕，其他操作則以圖示呈現，hover 或 focus 時顯示說明：編輯、新增子 card、
   queue 或 unqueue、unblock 與關閉。只顯示適用的操作；360px 寬時前面的圖示會收進 More actions。
   Comment、Unblock 與 Close 會開啟小視窗輸入文字：按 Esc 或 Cancel 關閉不送出，送出後 focus 回到開啟它的按鈕。
@@ -66,14 +67,16 @@
   解析器為 [marked](https://github.com/markedjs/marked)（MIT），vendored 於 `web/static/vendor/marked/`。
 - navbar 的 **New card**，或 `initial` 欄底部的 **Add card**，會開啟表單填寫儲存庫、類型、subject、summary、
   acceptance criteria（每行一項）、上層、agent、model，以及在清單中的位置（頂端或底端，預設底端）。新 card 從 `initial` 開始。
-- 卡片的 `⋯` 選單與 card 詳細頁中的 **Queue** 與 **Unqueue**，會將 task 或 bug 在 `initial` 與 `queued` 之間移動，
-  或移動 epic 或 story 底下所有這樣的 card；詳細頁的說明會指出每個動作將移動幾張 card。
+- 卡片的 `⋯` 選單與 card 詳細頁中的 **Queue** 與 **Unqueue**，會將 task、bug 或空的 epic 或 story 在 `initial` 與
+  `queued` 之間移動，或移動已有 card 的 epic 或 story 底下所有這樣的 card；詳細頁的說明會指出每個動作將移動幾張 card。
+  在這兩欄之間拖放這些 card 效果相同。排入佇列的空目標會等待 agent 將它規劃成 task。
 - Merged 欄中有 card 時，欄標題會出現封存按鈕「Close all merged cards」。它會先詢問並說明將關閉幾張 card，
   再關閉該儲存庫所有 merged card；merge 紀錄仍保留在每張 card 的活動紀錄中。單張 merged card 則和其他 card 一樣
   從 `⋯` 選單關閉（見[生命週期](lifecycle.zh-TW.md#關閉-merged-card)）。
 - `blocked` 與 `closed` 是附計數的獨立檢視。blocked 檢視是給人類的工作佇列：每張 card 顯示被 block 的原因，
   並可透過 **Unblock…** 將它移回流程。Blocked 的 epic 或 story 會顯示目標驗收找到的缺口與建議的 task；
-  **Unblock…** 可將它移到 `verifying` 重新驗收，或移到 `merged` 直接接受。
+  **Unblock…** 可將它移到 `verifying` 重新驗收，或移到 `merged` 直接接受。Blocked 的空目標等待人類審視規劃 agent
+  提出的 task；**Unblock…** 可將它移到 `queued`，讓 agent 建立這些 task，或移到 `initial` 稍後再排入佇列。
 - 窄螢幕上看板一次顯示一欄，並以狀態選擇器切換。
 - GitHub 拒絕 repo 的 token 時（`repository unreadable: auth`），看板與 **Repo setup** 會在 navbar 下方說明：
   借用 GitHub 登入 token 的 repo 會提供 **Sign in to GitHub again**，它會更新 token、回到原本的頁面，並讓伺服器立刻重新讀取

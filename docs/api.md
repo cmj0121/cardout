@@ -44,7 +44,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `POST /cards/:key/comments`       | Adds a comment: `text`.                                                        |
 | `POST /cards/:key/close`          | Closes the card: `text`, the reason.                                           |
 | `POST /cards/:key/unblock`        | Moves a `blocked` card back: `to`, a status, and `text`.                       |
-| `POST /cards/:key/queue`          | Queues the card, or every `initial` task and bug under it: optional `text`.    |
+| `POST /cards/:key/queue`          | Queues the card, or every `initial` one under it: optional `text`.             |
 | `POST /cards/:key/unqueue`        | Takes the card, or every unpicked `queued` one under it, back to `initial`.    |
 | `GET /session`                    | Says whether GitHub sign-in is on and who is signed in.                        |
 | `GET /github/repos`               | Lists the signed-in account's GitHub repositories, a page at a time: `?page=`. |
@@ -67,9 +67,11 @@ a `merged` or `closed` card, and `invalid` when it would turn a card with depend
 on, into an epic or story. `move` takes a card key and returns the repo's cards in their new order. `close` refuses
 a `closed` card, and a `merged` one unless a human closes it. `merged/close` returns the cards it closed in rank
 order (`[]` when none was merged); without `text` their close comment says they were closed with every merged card
-from the board. `unblock` accepts any status except `merged` and `blocked`. `queue` and `unqueue` return the cards
-they moved, and answer `forbidden` for a task or bug in another status or held by an agent, `invalid` for an epic or
-story with nothing to move.
+from the board. `unblock` accepts any status except `merged` and `blocked`; an epic or story only `verifying` or
+`merged`, and an [empty goal](cards.md#planning-an-empty-goal), one with no cards beneath it, only `queued` or
+`initial`. `queue` and `unqueue` move a task, a bug or an empty goal itself, and for an epic or story with cards every
+unpicked task, bug and empty goal beneath it. They return the cards they moved, and answer `forbidden` for a task,
+bug or empty goal in another status or held by an agent, `invalid` for an epic or story with nothing to move.
 `runs` returns `{runs}`, the reports agents filed with the `run_report` MCP tool (see
 [MCP](mcp.md#run-reports)); the board keeps the newest 100 of each repo.
 `:key` in a `/cards/:key` path may also be the short key `CO-<ID>`, resolved as the MCP tools do (see
@@ -92,7 +94,7 @@ Every endpoint that returns a card returns the same fields:
 | Field                                  | Holds                                                                       |
 | -------------------------------------- | --------------------------------------------------------------------------- |
 | `key`, `shortKey`, `repo`, `id`        | The full key, `CO-<ID>`, the repository hash and the card's number.         |
-| `type`, `status`, `derived`            | `derived` is `true` when the status is an epic's or story's, worked out.    |
+| `type`, `status`, `derived`            | `derived` is `true` when the status is worked out from the cards beneath.   |
 | `subject`, `summary`, `ac`             | The card's text; `ac` is `[]` when it has no acceptance criteria.           |
 | `parent`, `rank`                       | The parent's key or `null`, and the card's place in the repo's order.       |
 | `pick`                                 | `{at, agent, leaseUntil}` while an agent holds the card, else `null`.       |

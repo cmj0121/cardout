@@ -10,7 +10,8 @@ CardOut 如何組合在一起：誰負責什麼，以及伺服器、agent、看�
 
 - **人類在網頁看板上建立 card。** 撰寫 subject、summary 與 acceptance criteria，排列待辦清單，並即時看著 card 推進。
 - **人類將 agent 可以處理的 card 排入佇列。** 新的 card 停在 `initial`；看板上的 **Queue** 會將它，或 epic 或 story
-  底下的每一個 task 與 bug 移到 `queued`，agent 只從那裡開始認領。
+  底下的每一個 task 與 bug 移到 `queued`，agent 只從那裡開始認領。底下還沒有 card 的 epic 或 story 排入佇列後會被規劃：
+  agent 提出它的 task，待人類再次排入佇列後才建立。
 - **Agent 透過 CardOut skill 與 MCP 建立並處理 card。** Skill 為 Claude Code 等 agent 提供工作流程；
   MCP 則讓它能直接存取 card。
 - **在 prompt 中把想法變成 card。** 與 agent 討論一個想法，它就會替你建立 card，甚至一整組巢狀 card：
