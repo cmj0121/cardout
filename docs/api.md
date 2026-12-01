@@ -60,6 +60,8 @@ close comment says they were closed with every merged card from the board. `unbl
 in another status or held by an agent, `invalid` for an epic or story with nothing to move.
 `runs` returns `{runs}`, the reports agents filed with the `run_report` MCP tool (see
 [MCP](mcp.md#run-reports)); the board keeps the newest 100 of each repo.
+`:key` in a `/cards/:key` path may also be the short key `CO-<ID>`, resolved as the MCP tools do (see
+[Short keys](mcp.md#short-keys)), with `?repo=` naming the repository; every card carries its `shortKey`.
 
 ## GitHub issues
 

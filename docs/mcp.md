@@ -174,6 +174,22 @@ Every card also carries `dependsOn`, the keys of the cards it depends on, `waiti
 card still waits on, and `closedDeps`, those of them that were closed; each is `[]` when empty (see
 [Dependencies](#dependencies)).
 
+### Short keys
+
+Every card also carries `shortKey`, its key without the repository hash: `CO-86` for `CO-3F9A1B2C-86`. Every tool
+that takes `key` also takes the short form, with an optional `repo`, the repository hash:
+
+| Input                              | Resolves to                                                           |
+| ---------------------------------- | --------------------------------------------------------------------- |
+| `CO-<ID>` and `repo`               | `CO-<repo>-<ID>`; `not_found` when that repository has no `<ID>`.     |
+| `CO-<ID>`, in one repository       | That card's full key.                                                 |
+| `CO-<ID>`, in several repositories | `invalid`, naming each candidate full key: pass `repo` or a full key. |
+| `CO-<ID>`, in no repository        | `not_found`, as before.                                               |
+| A full key `CO-<HASH>-<ID>`        | Itself; `repo` is ignored.                                            |
+
+Short keys are only for tool inputs: `stacked_on`, `depends_on`, `parent` and `exclude` still take full keys, and
+the [merge check](#merge-check) counts only a trailer with the full key, so `Cardout: CO-86` never merges a card.
+
 `card_wait` returns `{cards}`: every unpicked task and bug in `queued`, `planning`, `processing` or `verifying` whose
 key is not in `exclude` and whose `waitingOn` is empty, in rank order, at once when there are any, else as soon as
 one appears. It waits up to `timeout_seconds` (1..120, 60 by default); `exclude` holds at most 500 keys. A
@@ -329,6 +345,9 @@ A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..10
 `card_file` also takes `for_agent?`, `model?` and `depends_on?[]`, as each `card_file_tree` node does.
 
 `card_pick` returns the card plus `pick_token`, which every holder tool above takes (see [Pick tokens](#pick-tokens)).
+
+Every tool above that takes `key` also takes `repo?`, the repository a short key `CO-<ID>` is in (see
+[Short keys](#short-keys)).
 
 `card_list` `q` matches cards whose subject or summary contains the text, ignoring case, up to 200 characters.
 
