@@ -25,6 +25,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `GET /repos`                      | Lists repositories.                                                            |
 | `POST /repos`                     | Registers a repository by git URL: `url`, optional `name`, `token`.            |
 | `PATCH /repos/:hash`              | Edits `name` or `token` (`null` removes it), or adds `url` to an old repo.     |
+| `DELETE /repos/:hash`             | Deletes the repository and all its cards for good, from the board only.        |
 | `POST /repos/:hash/refresh`       | Reads the repository again: its default branch, rules and merges.              |
 | `GET /repos/:hash/cards`          | Lists the repo's cards in rank order; filter with `?status=`, `?type=`, `?q=`. |
 | `GET /repos/:hash/counts`         | Counts the repo's cards per status.                                            |
@@ -127,12 +128,20 @@ repository with the account's token: `invalid` when that token cannot read it, `
 token of its own, which is never replaced. It then reads the repository again and returns it. An import of a
 repository already on the board links it the same way when it has no token, with the status `linked`.
 
+`DELETE /repos/:hash` removes the repository for good, in one transaction, with its cards and their activity,
+links and dependencies, its run reports, the rules read from it and its stored token; the git repository itself is
+untouched. It answers `204` with no body, `not_found` when there is no such repository. Only a person on the board
+may delete: in service mode the request needs the owner's session cookie, and the bearer token or an OAuth access
+token answers `forbidden`; otherwise it needs a browser's `Origin` (and with GitHub sign-in on, a session), so
+`curl` without `Origin` or an agent answers `forbidden` too. MCP has no tool for it. A `repos` change goes to every
+event stream, and the merge check never reads the repository again.
+
 ## Live events
 
 `events` is a `text/event-stream` that opens with `retry: 3000` and an `event: ready`, then sends an
 `event: change` whenever the repo's cards or rules change, from the API or from agents over MCP, with data such as
 `{"repo":"772154CE","kind":"cards","keys":["CO-772154CE-1"]}`. `kind` is `cards`, `rules`, `runs` (a run report
-was filed), `repos` (a repository was registered or renamed; sent to every stream) or `resync` (the client fell
+was filed), `repos` (a repository was registered, renamed or deleted; sent to every stream) or `resync` (the client fell
 behind and should refetch everything). `keys` is informational; refetch what you show. An idle stream gets a
 `: ping` comment every 25 seconds. The server holds at most 64 streams, 16 per repo; past that it answers `503`.
 `GET /events` is the same stream for every repo at once, as the board's overview follows it; its changes name their
