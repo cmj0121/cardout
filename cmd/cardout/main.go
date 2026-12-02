@@ -201,13 +201,16 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 		defer standby.shutdown()
 	}
 	logger.Info().Str("driver", cfg.Driver).Msg("waiting for the leader lock")
-	release, err := store.AcquireLeader(ctx, cfg)
+	release, lost, err := store.AcquireLeader(ctx, cfg)
 	if err != nil {
 		return err
 	}
 	// Close the database before the lock goes, so the next process cannot open it early.
 	defer release()
 	logger.Info().Msg("leader lock held")
+	lc, leaderErr := followLeader(lc, lost, logger)
+	defer func() { err = errors.Join(err, leaderErr()) }()
+	ctx = lc.drain
 	st, err := openDB(ctx, cfg, box, logger)
 	if err != nil {
 		return err
@@ -282,6 +285,34 @@ func watchSignals(sigs <-chan os.Signal, logger zerolog.Logger) lifecycle {
 		}
 	}()
 	return lc
+}
+
+// followLeader returns lc ended at once, without a drain, when lost fires: a process that
+// is no longer the leader must stop serving and writing. done stops the watch and returns
+// the loss, if any, so serve exits non-zero and the supervisor restarts it.
+func followLeader(lc lifecycle, lost <-chan error, logger zerolog.Logger) (_ lifecycle, done func() error) {
+	drain, endDrain := context.WithCancel(lc.drain)
+	stop, endStop := context.WithCancel(lc.stop)
+	quit, watched := make(chan struct{}), make(chan struct{})
+	var lostErr error
+	go func() {
+		defer close(watched)
+		select {
+		case lostErr = <-lost:
+			logger.Error().Err(lostErr).Msg("leader lock lost: stopping without a drain")
+			lc.flag.Start()
+			endDrain()
+			endStop()
+		case <-quit:
+		}
+	}()
+	return lifecycle{flag: lc.flag, drain: drain, stop: stop}, func() error {
+		close(quit)
+		<-watched
+		endDrain()
+		endStop()
+		return lostErr
+	}
 }
 
 // secretEnv names the master secret; it is read from the environment (or .env) only, never a
