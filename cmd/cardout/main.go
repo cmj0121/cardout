@@ -157,7 +157,7 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	opts = append(opts, server.WithWorkspaces(perUser), server.WithWorkerShare(share),
 		server.WithGitHubAPI(gitsrc.NewGitHubAPI(nil, "", logger)),
 		server.WithAdmins(envList(adminsEnv)), server.WithRateLimits(limits))
-	app, err := githubAppConfig()
+	app, err := githubAppConfig(logger)
 	if err != nil {
 		return err
 	}
@@ -458,8 +458,8 @@ type githubApp struct {
 // from the environment; nil when none is set, and an error naming the missing ones when only
 // some are. The key is the App's PEM private key; a literal \n in it reads as a newline. It may
 // instead come from the file CARDOUT_GITHUB_APP_KEY_FILE names, such as a mounted .pem; the two
-// together stop the server.
-func githubAppConfig() (*githubApp, error) {
+// together stop the server, and a file that its group or others may read logs a warning.
+func githubAppConfig(logger zerolog.Logger) (*githubApp, error) {
 	id, key, secret := os.Getenv(githubAppIDEnv), os.Getenv(githubAppKeyEnv), os.Getenv(githubWebhookSecretEnv)
 	keyFile := strings.TrimSpace(os.Getenv(githubAppKeyFileEnv))
 	for _, name := range []string{githubAppKeyEnv, githubAppKeyFileEnv, githubWebhookSecretEnv} {
@@ -476,6 +476,10 @@ func githubAppConfig() (*githubApp, error) {
 			return nil, fmt.Errorf("%s: %w", githubAppKeyFileEnv, err)
 		}
 		key = string(b)
+		if info, err := os.Stat(keyFile); err == nil && info.Mode().Perm()&0o077 != 0 {
+			logger.Warn().Str("file", keyFile).Str("mode", info.Mode().Perm().String()).
+				Msg(githubAppKeyFileEnv + " is readable by its group or others; chmod 600 it")
+		}
 	}
 	var missing []string
 	for name, v := range map[string]string{githubAppIDEnv: id, githubAppKeyEnv: key, githubWebhookSecretEnv: secret} {
@@ -788,7 +792,7 @@ func serve(lc lifecycle, listen string, st store.Store, logger zerolog.Logger, o
 }
 
 func main() {
-	_ = godotenv.Load() // .env is optional; without one the environment alone is read
+	loadDotEnv(".env")
 	var cli CLI
 	parser := kong.Must(&cli,
 		kong.Name("cardout"),
@@ -811,6 +815,22 @@ func main() {
 
 	ctx.Bind(logger)
 	ctx.FatalIfErrorf(ctx.Run())
+}
+
+// loadDotEnv sets each variable of the optional file that the environment does not already set,
+// as godotenv.Load does, except cloneServerEnv: clone takes its server from --server or the
+// process environment only, so a .env in whatever directory it runs in cannot redirect the token.
+func loadDotEnv(file string) {
+	env, err := godotenv.Read(file)
+	if err != nil {
+		return
+	}
+	for k, v := range env {
+		if _, set := os.LookupEnv(k); set || k == cloneServerEnv {
+			continue
+		}
+		_ = os.Setenv(k, v)
+	}
 }
 
 // dbFlagHint points a removed --db flag at the variable that replaced it.

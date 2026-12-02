@@ -22,8 +22,10 @@ import (
 	"github.com/cmj0121/cardout/internal/store"
 )
 
-// cloneServerEnv names the server the clone command asks; the token comes from tokenEnv, the
-// environment or .env only, as for serve, so it never shows in the process list.
+// cloneServerEnv names the server the clone command asks, read from the process environment
+// only, never .env, so a .env in the directory clone runs in cannot send the token elsewhere; the
+// token comes from tokenEnv, the environment or .env only, as for serve, so it never shows in the
+// process list.
 const cloneServerEnv = "CARDOUT_URL"
 
 // cloneTimeout bounds the server lookup; the git clone itself is not bounded.
@@ -37,7 +39,7 @@ type CloneCmd struct {
 	Hash   string `arg:"" help:"Repository hash on the board (e.g. 09956572)."`
 	Path   string `arg:"" optional:"" help:"Directory to clone into (default: the repository name in the current directory); with --map, the existing clone."`
 	Map    bool   `help:"Do not clone: record the existing clone at <path>, once its origin is the repository's URL."`
-	Server string `default:"http://127.0.0.1:8080" env:"CARDOUT_URL" help:"CardOut server to look the hash up on. The token, when the server needs one, is read from CARDOUT_TOKEN in the environment or .env only."`
+	Server string `default:"http://127.0.0.1:8080" env:"CARDOUT_URL" help:"CardOut server to look the hash up on; CARDOUT_URL is read from the process environment, never .env. The token, when the server needs one, is read from CARDOUT_TOKEN in the environment or .env only."`
 }
 
 func (c *CloneCmd) Run(logger zerolog.Logger) error {
