@@ -1,4 +1,19 @@
 // Hash routes. parse() is pure; go/onChange touch location only when called.
+
+// The Repo setup tabs, in the order they show; each is a /repo/settings/<tab> route.
+export const SETUP_TABS = [
+  "general",
+  "rules",
+  "agents",
+  "members",
+  "access",
+  "audit",
+  "source",
+  "issues",
+  "data",
+  "danger",
+];
+
 const ROUTES = [
   [/^\/signin$/, "signin"],
   [/^\/overview$/, "overview"],
@@ -6,7 +21,7 @@ const ROUTES = [
   [/^\/status\/(blocked|closed)$/, "status", ["status"]],
   [/^\/repo\/settings$/, "settings"],
   [
-    /^\/repo\/settings\/(general|rules|agents|members|access|source|issues|data|danger)$/,
+    new RegExp(`^/repo/settings/(${SETUP_TABS.join("|")})$`),
     "settings",
     ["tab"],
   ],
@@ -42,6 +57,9 @@ export function scoped(hash, slug) {
   const rest = raw.replace(WORKSPACE, "");
   return `#/w/${slug}${rest === "/" ? "" : rest}`;
 }
+
+// `hash` under workspace `slug`, or as it is when no workspace is shown (null).
+export const inWorkspace = (hash, slug) => (slug ? scoped(hash, slug) : hash);
 
 export function go(hash) {
   location.hash = hash;
