@@ -23,7 +23,7 @@ func (c *ExportCmd) Run(logger zerolog.Logger) (err error) {
 		return err
 	}
 	ctx := context.Background()
-	st, err := openDB(ctx, cfg, nil, logger)
+	st, err := openDB(ctx, cfg, nil, logger, store.WithoutMigrate())
 	if err != nil {
 		return err
 	}

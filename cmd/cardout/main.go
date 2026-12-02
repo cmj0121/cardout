@@ -678,8 +678,9 @@ func dbConfig() (store.Config, error) {
 	return cfg, nil
 }
 
-// openDB opens and migrates the database cfg names and logs where it is, with any password redacted.
-func openDB(ctx context.Context, cfg store.Config, box *secret.Box, logger zerolog.Logger) (*store.SQL, error) {
+// openDB opens the database cfg names, migrating it unless opts hold store.WithoutMigrate, and logs
+// where it is, with any password redacted.
+func openDB(ctx context.Context, cfg store.Config, box *secret.Box, logger zerolog.Logger, opts ...store.Option) (*store.SQL, error) {
 	where := redactDSN(cfg.DSN)
 	if cfg.Driver == "sqlite" {
 		abs, err := filepath.Abs(cfg.DSN)
@@ -692,7 +693,8 @@ func openDB(ctx context.Context, cfg store.Config, box *secret.Box, logger zerol
 	if err != nil {
 		return nil, err
 	}
-	st, err := store.Open(ctx, cfg, store.WithSecret(box), store.WithGitHosts(envList(gitHostsEnv)), store.WithGraceDays(grace), store.WithLogger(logger))
+	opts = append([]store.Option{store.WithSecret(box), store.WithGitHosts(envList(gitHostsEnv)), store.WithGraceDays(grace), store.WithLogger(logger)}, opts...)
+	st, err := store.Open(ctx, cfg, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("open %s database %s: %w", cfg.Driver, where, err)
 	}

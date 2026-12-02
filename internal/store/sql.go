@@ -29,6 +29,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
+	"github.com/pressly/goose/v3/database"
 	"github.com/rs/zerolog"
 	_ "modernc.org/sqlite"
 
@@ -63,6 +64,7 @@ type SQL struct {
 	single     bool           // the database holds only the default workspace (SQLite)
 	grace      time.Duration  // how long a workspace over its plan stays writable; see WithGraceDays
 	logger     zerolog.Logger // warnings the store survives, such as a token use it could not note
+	noMigrate  bool           // Open checks the schema version instead of migrating; see WithoutMigrate
 }
 
 var _ Store = (*SQL)(nil)
@@ -114,8 +116,24 @@ type Config struct {
 	DSN    string // for sqlite, the database file path; for postgres, a connection URL
 }
 
+// WithoutMigrate makes Open check the schema instead of migrating it: a database with no
+// schema, or at any version but the latest this binary embeds, is refused and left as it is,
+// and a SQLite file that does not exist is refused without being created.
+func WithoutMigrate() Option {
+	return func(s *SQL) { s.noMigrate = true }
+}
+
 // Open connects to the database cfg names and migrates it.
 func Open(ctx context.Context, cfg Config, opts ...Option) (*SQL, error) {
+	s := &SQL{now: time.Now, rand: rand.Reader, grace: DefaultGraceDays * 24 * time.Hour, logger: zerolog.Nop()}
+	for _, opt := range opts {
+		opt(s)
+	}
+	if s.noMigrate && cfg.Driver == "sqlite" {
+		if _, err := os.Stat(cfg.DSN); errors.Is(err, fs.ErrNotExist) {
+			return nil, fail(Invalid, "no database at %s, so no CardOut schema; start the server on it once to create one", cfg.DSN)
+		}
+	}
 	db, d, err := connect(cfg)
 	if err != nil {
 		return nil, err
@@ -125,19 +143,50 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*SQL, error) {
 		closeQuietly(db)
 		return nil, err
 	}
-	if _, err := p.Up(ctx); err != nil {
+	s.db, s.d, s.migrations, s.single = db, d, p, d.name() == "sqlite"
+	if s.noMigrate {
+		err = checkSchema(ctx, db, d, p)
+	} else if _, err = p.Up(ctx); err != nil {
+		err = fmt.Errorf("migrate %s database: %w", d.name(), err) // the DSN may hold a password
+	}
+	if err != nil {
 		closeQuietly(db)
-		return nil, fmt.Errorf("migrate %s database: %w", d.name(), err) // the DSN may hold a password
+		return nil, err
 	}
 	// The pool is set after migrating: goose holds a connection for the whole run, and a
 	// SQLite Go migration takes a second one.
 	d.pool(db)
-	s := &SQL{db: db, d: d, migrations: p, now: time.Now, rand: rand.Reader, single: d.name() == "sqlite",
-		grace: DefaultGraceDays * 24 * time.Hour, logger: zerolog.Nop()}
-	for _, opt := range opts {
-		opt(s)
-	}
 	return s, nil
+}
+
+// checkSchema refuses a database whose schema is not the latest p embeds, without writing:
+// goose would create its version table on a fresh database, so whether it exists is checked first.
+func checkSchema(ctx context.Context, db *sql.DB, d dialect, p *goose.Provider) error {
+	vs, err := database.NewStore(d.goose(), goose.DefaultTablename)
+	if err != nil {
+		return err
+	}
+	exists, err := vs.(database.StoreExtender).TableExists(ctx, db)
+	if errors.Is(err, errors.ErrUnsupported) { // goose has no such query for SQLite
+		err = db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)", goose.DefaultTablename).Scan(&exists)
+	}
+	if err != nil {
+		return fmt.Errorf("check %s schema: %w", d.name(), err)
+	}
+	if !exists {
+		return fail(Invalid, "the database has no CardOut schema; start the server on it once to create one")
+	}
+	have, want, err := p.GetVersions(ctx)
+	if err != nil {
+		return fmt.Errorf("check %s schema: %w", d.name(), err)
+	}
+	switch {
+	case have < want:
+		return fail(Invalid, "the schema is at version %d and this binary expects %d; use the binary that matches it, or start this one's server to migrate first", have, want)
+	case have > want:
+		return fail(Invalid, "the schema is at version %d, newer than this binary knows (%d); use a binary that matches it", have, want)
+	}
+	return nil
 }
 
 // MigrateDownTo rolls the database cfg names back to version with the migrations Open
