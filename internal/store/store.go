@@ -543,8 +543,12 @@ type Store interface {
 	// InstallationWorkspace is the id of the workspace installation id is linked to, whatever
 	// ctx is scoped to; NotFound when none.
 	InstallationWorkspace(ctx context.Context, id int64) (int64, error)
-	// WebhookDelivery records webhook delivery id and reports whether it is new: false when the
-	// same id arrived within WebhookReplayWindow. Invalid for an empty or overlong id.
+	// WebhookDeliverySeen reports, recording nothing, whether webhook delivery id was recorded
+	// within WebhookReplayWindow. Invalid for an empty or overlong id.
+	WebhookDeliverySeen(ctx context.Context, id string) (seen bool, err error)
+	// WebhookDelivery records webhook delivery id, once its event was handled, and reports whether
+	// it is new: false when the same id was recorded within WebhookReplayWindow. Invalid for an
+	// empty or overlong id.
 	WebhookDelivery(ctx context.Context, id string) (fresh bool, err error)
 	// SettleWorkspaces moves every workspace to the state its usage and plan call for now (see
 	// StateGrace) and returns the ones whose state changed.

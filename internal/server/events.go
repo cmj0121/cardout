@@ -1014,6 +1014,10 @@ func (n *notifying) InstallationWorkspace(ctx context.Context, id int64) (int64,
 	return n.st.InstallationWorkspace(ctx, id)
 }
 
+func (n *notifying) WebhookDeliverySeen(ctx context.Context, id string) (bool, error) {
+	return n.st.WebhookDeliverySeen(ctx, id)
+}
+
 // WebhookDelivery changes no repo or card, so it publishes nothing.
 func (n *notifying) WebhookDelivery(ctx context.Context, id string) (bool, error) {
 	return n.st.WebhookDelivery(ctx, id)

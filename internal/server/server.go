@@ -223,7 +223,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	}
 	a := registerAPI(r, logger, st, b, mc, au, o.githubAPI, o.drain, o.workspaces, o.service != nil, o.admins, lim)
 	registerInstallation(r, a, o.app)
-	registerWebhook(r, st, mc, o.app, o.webhookSecret, logger)
+	registerWebhook(r, st, mc, o.app, o.webhookSecret, svc, logger)
 	var serviceOrigin string
 	if o.service != nil {
 		serviceOrigin = o.publicURL
