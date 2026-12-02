@@ -3,5 +3,7 @@ bin/
 dist/
 cardout.db*
 .env
+compose.override.yaml
+secrets/
 cardout-data/
 coverage.out
