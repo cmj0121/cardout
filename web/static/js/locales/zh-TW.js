@@ -542,6 +542,7 @@ export default {
   "audit.action.rules.change": "規則變更",
   "audit.action.repo.visibility": "repo 公開狀態變更",
   "audit.action.repo.create": "新增 repo",
+  "audit.action.repo.update": "repo 設定變更",
   "audit.action.repo.delete": "刪除 repo",
   "app.title": "GitHub App",
   "app.text":

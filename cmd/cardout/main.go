@@ -692,7 +692,7 @@ func openDB(ctx context.Context, cfg store.Config, box *secret.Box, logger zerol
 	if err != nil {
 		return nil, err
 	}
-	st, err := store.Open(ctx, cfg, store.WithSecret(box), store.WithGitHosts(envList(gitHostsEnv)), store.WithGraceDays(grace))
+	st, err := store.Open(ctx, cfg, store.WithSecret(box), store.WithGitHosts(envList(gitHostsEnv)), store.WithGraceDays(grace), store.WithLogger(logger))
 	if err != nil {
 		return nil, fmt.Errorf("open %s database %s: %w", cfg.Driver, where, err)
 	}

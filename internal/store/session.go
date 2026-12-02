@@ -208,8 +208,11 @@ func (s *SQL) SignOut(ctx context.Context, cookie string, forgetToken bool) erro
 	id := sessionID(cookie)
 	return s.write(ctx, sessionsLock, func(tx *sql.Tx) error {
 		if forgetToken {
-			_, err := tx.ExecContext(ctx, s.q("DELETE FROM github_accounts WHERE login = (SELECT login FROM sessions WHERE id_hash = ?)"), id)
-			return err
+			// an expired cookie still signs itself out, but forgets no account
+			if _, err := tx.ExecContext(ctx, s.q("DELETE FROM github_accounts WHERE login = (SELECT login FROM sessions WHERE id_hash = ? AND expires_at > ?)"),
+				id, s.stamp()); err != nil {
+				return err
+			}
 		}
 		_, err := tx.ExecContext(ctx, s.q("DELETE FROM sessions WHERE id_hash = ?"), id)
 		return err

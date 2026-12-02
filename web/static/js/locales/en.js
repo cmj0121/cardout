@@ -560,6 +560,7 @@ export default {
   "audit.action.rules.change": "Rules changed",
   "audit.action.repo.visibility": "Repository visibility changed",
   "audit.action.repo.create": "Repository added",
+  "audit.action.repo.update": "Repository settings changed",
   "audit.action.repo.delete": "Repository deleted",
   "app.title": "GitHub App",
   "app.text":

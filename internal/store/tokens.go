@@ -126,7 +126,11 @@ func (s *SQL) CreateAgentToken(ctx context.Context, workspace int64, in NewAgent
 		Workspace: workspace, UserID: in.UserID, Name: name, Access: in.Access, AllRepos: in.AllRepos, Repos: repos,
 		CreatedAt: now.Format(timeLayout), ExpiresAt: now.Add(ttl).Format(timeLayout),
 	}
-	err = s.writeIn(ctx, workspace, tokensLock, func(tx *sql.Tx) error {
+	// workspacesLock first, as RemoveMember takes it: a member removed meanwhile keeps no token
+	err = s.writeIn(ctx, workspace, workspacesLock, func(tx *sql.Tx) error {
+		if err := s.d.lock(ctx, tx, tokensLock); err != nil {
+			return err
+		}
 		m, err := s.memberRow(ctx, tx, workspace, in.UserID)
 		if err != nil {
 			return err
@@ -331,8 +335,9 @@ func (s *SQL) AgentTokenAuth(ctx context.Context, value string) (TokenAuth, erro
 		return TokenAuth{}, none
 	}
 	out.LastUsedAt = nullStr(used)
+	// last_used_at is a hint: failing to record it must not refuse a valid token
 	if err := s.touchToken(ctx, out.ID, used); err != nil {
-		return TokenAuth{}, err
+		s.logger.Warn().Err(err).Int64("token", out.ID).Msg("agent token: last use not recorded")
 	}
 	if !out.AllRepos {
 		if out.Repos, err = s.tokenRepos(ctx, out.Workspace, out.ID); err != nil {
@@ -350,7 +355,7 @@ func (s *SQL) touchToken(ctx context.Context, id int64, used sql.NullString) err
 			return nil
 		}
 	}
-	return s.write(ctx, tokensLock, func(tx *sql.Tx) error {
+	return s.writeAlways(ctx, tokensLock, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, s.q("UPDATE agent_tokens SET last_used_at = ? WHERE id = ?"), now.Format(timeLayout), id)
 		return err
 	})
