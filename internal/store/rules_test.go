@@ -30,6 +30,7 @@ verify:
   - " go vet ./... "
 blocked:
   max_retries: 5
+  max_review_rounds: 7
   on_missing_ac: false
 handle_time: 2h
 merge_check:
@@ -50,7 +51,7 @@ agents:
 	}
 	want := Rules{
 		DefaultBranch: "trunk", Trailer: "Card-Out", Verify: []string{"make test", "go vet ./..."},
-		MaxRetries: 5, OnMissingAC: false, HandleTime: 120, MergeInterval: 1, MergeLimit: 100, Visibility: "public", Parallel: 8, AutoMerge: true,
+		MaxRetries: 5, MaxReviewRounds: 7, OnMissingAC: false, HandleTime: 120, MergeInterval: 1, MergeLimit: 100, Visibility: "public", Parallel: 8, AutoMerge: true,
 		AutoQueuedBy: "any", Language: "zh-TW", Skills: []string{"wisdom:code", "wisdom:review", "plugin/skill_x-1"},
 	}
 	if hash != "3F9A1B2C" || name != "cardout" || !reflect.DeepEqual(r, want) {
@@ -62,7 +63,8 @@ func TestParseRulesBounds(t *testing.T) {
 	base := "version: 1\nrepo:\n  hash: 3F9A1B2C\n"
 	ok := []string{
 		"handle_time: 5m", "handle_time: 24h", "merge_check:\n  interval: 24h",
-		"blocked:\n  max_retries: 1", "blocked:\n  max_retries: 20", "merge_check:\n  limit: 1",
+		"blocked:\n  max_retries: 1", "blocked:\n  max_retries: 20",
+		"blocked:\n  max_review_rounds: 1", "blocked:\n  max_review_rounds: 20", "merge_check:\n  limit: 1",
 		"git:\n  trailer: " + strings.Repeat("a", 64), "git:\n  default_branch: " + strings.Repeat("b", 200),
 		"git:\n  default_branch: main", "git:\n  default_branch: release/1.x",
 		"verify:\n" + strings.Repeat("  - x\n", 20), "verify:\n  - " + strings.Repeat("v", 1000),
@@ -89,6 +91,7 @@ func TestParseRulesBounds(t *testing.T) {
 		"merge_check:\n  interval: 30s", "merge_check:\n  interval: 25h",
 		"merge_check:\n  limit: 0", "merge_check:\n  limit: 101",
 		"blocked:\n  max_retries: 0", "blocked:\n  max_retries: 21",
+		"blocked:\n  max_review_rounds: 0", "blocked:\n  max_review_rounds: 21", "blocked:\n  max_review_rounds: -1",
 		"git:\n  trailer: " + strings.Repeat("a", 65), "git:\n  trailer: \"Card Out\"", "git:\n  trailer: \"\"",
 		"git:\n  default_branch: " + strings.Repeat("b", 201), "git:\n  default_branch: \"my branch\"", "git:\n  default_branch: \"\"",
 		"git:\n  default_branch: \"-x\"", "git:\n  default_branch: \"a;b\"", "git:\n  default_branch: \"$(x)\"",
@@ -249,5 +252,30 @@ func TestParseRulesSkills(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), msg) {
 			t.Errorf("%q: err = %v, want %q", extra, err, msg)
 		}
+	}
+}
+
+func TestMergeRulesMaxReviewRounds(t *testing.T) {
+	home := []byte("version: 1\nblocked:\n  max_review_rounds: 5\n  max_retries: 4\n")
+	_, _, r, sources, err := MergeRules(home, []byte("version: 1\nblocked:\n  max_retries: 2\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// blocked is a map: the repository's max_retries and the home max_review_rounds both apply.
+	if r.MaxReviewRounds != 5 || r.MaxRetries != 2 ||
+		sources["blocked.max_review_rounds"] != FromHome || sources["blocked.max_retries"] != FromRepo {
+		t.Fatalf("rules = %+v, sources = %v", r, sources)
+	}
+	_, _, r, sources, err = MergeRules(home, []byte("version: 1\nblocked:\n  max_review_rounds: 1\n"))
+	if err != nil || r.MaxReviewRounds != 1 || sources["blocked.max_review_rounds"] != FromRepo {
+		t.Fatalf("repo over home: rules = %+v, sources = %v, %v", r, sources, err)
+	}
+	_, _, r, sources, err = MergeRules(nil, nil)
+	if err != nil || r.MaxReviewRounds != 3 || sources["blocked.max_review_rounds"] != FromBuiltIn {
+		t.Fatalf("built-in: rules = %+v, sources = %v, %v", r, sources, err)
+	}
+	err = ParseDefaults([]byte("version: 1\nblocked:\n  max_review_rounds: 0\n"))
+	if err == nil || !strings.Contains(err.Error(), "blocked.max_review_rounds must be 1..20") {
+		t.Fatalf("ParseDefaults = %v", err)
 	}
 }

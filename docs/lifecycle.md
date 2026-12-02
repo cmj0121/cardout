@@ -12,7 +12,8 @@ is no longer needed. The status tells everyone, at a glance, where a card stands
 │ initial │ <──────> │ queued │ ───────> │ planning │ ─────────────> │ processing │
 └─────────┘ unqueue  └────────┘          └──────────┘                └────────────┘
                                                                         │     ^
-                                                             work built │     │ fails
+                                                             work built │     │ fails, or a review
+                                                                        │     │ asks for changes
                                                                         v     │
                                                   ┌────────┐  lands  ┌───────────┐
                                                   │ merged │ <────── │ verifying │
@@ -98,10 +99,12 @@ got there, its `merge` event included, so a `closed` card no longer always means
 | `planning`                     | `processing` | The holder of a task or bug has settled on an approach.            |
 | `processing`                   | `verifying`  | The holder has built the work.                                     |
 | `verifying`                    | `processing` | Verification fails, and the holder goes back to fix the work.      |
+| `verifying`                    | `processing` | A review asks for changes, and the holder hands the card back.     |
 | `verifying`, passed            | `merged`     | The merge check finds a commit carrying the card's key.            |
 | `queued`                       | `blocked`    | The repository requires acceptance criteria and the card has none. |
 | `queued` through `verifying`   | `blocked`    | The holder cannot go on alone, following the repo rules.           |
 | `verifying`                    | `blocked`    | Verification fails as many times as the repository allows.         |
+| `verifying`                    | `blocked`    | Reviews ask for changes as many times as the repository allows.    |
 | `verifying`                    | `blocked`    | The card passed, but the last merge check still finds no commit.   |
 | `initial` through `verifying`  | `blocked`    | The card it is stacked on is closed without merging.               |
 | `planning`, an empty goal      | `blocked`    | The holder proposes the goal's tasks, or revises its proposal.     |
@@ -288,8 +291,8 @@ A card that passed does not wait forever. The server checks it a limited number 
 interval, and both come from the [repository rules](repo-rules.md): for example at most every 15 minutes, 5 times.
 A check the server cannot make, because it cannot read the repository, is not counted, so a card is never blocked
 while nobody could check it; the board shows the repository as unreadable instead. When a human moves a card out of
-`blocked`, its pass, its check count and its failed verifications are cleared, so a card returned to `verifying` is
-verified and passed again, then gets the full number of checks.
+`blocked`, its pass, its check count, its failed verifications and its review rounds are cleared, so a card
+returned to `verifying` is verified and passed again, then gets the full number of checks.
 
 | Merge check result                 | What happens to the card                                                       |
 | ---------------------------------- | ------------------------------------------------------------------------------ |
@@ -316,6 +319,19 @@ the board's card view links to the base.
 The old tip of the base branch, which a rebase needs, stays in the stacked card's `stacked on <key> at <sha>`
 comment: `stackedOn` names the base card, not a commit.
 
+## Review asks for changes
+
+A reviewer, a person or a pull request checker, may ask for changes on a passed card's pull request ("Request
+changes", `reviewDecision` `CHANGES_REQUESTED`). The agent does not change the work in place: it hands the card
+back. It comments on the card, moves it from `verifying` to `processing` with `card_status` and `changes_requested`
+(see [MCP](mcp.md)), and releases it, so the next agent to pick it reads the reviews and makes the changes on the
+same branch and pull request, then verifies and passes it again.
+
+The server counts these hand-backs in the card's `reviewRounds`, apart from its failed verifications. The round that
+reaches the repository's `blocked.max_review_rounds` (default 3, see [Repository rules](repo-rules.md)) moves the
+card to `blocked` instead, with a comment saying the limit is reached, so a human decides what happens next.
+Agents detect reviews themselves; the server does not read them.
+
 ## Blocked always needs a human
 
 `blocked` is the one status an agent can enter but never leave. Only a human takes a card out of it: the human
@@ -333,6 +349,7 @@ when:
 | ------------------------------ | --------------------------------------------------------------------------------- |
 | **Verification keeps failing** | The work fails verification as many times as the repository allows.               |
 | **The work never lands**       | The card passed verification, but the last merge check still finds no commit.     |
+| **Reviews ask for changes**    | Its pull request got "Request changes" as many times as the repository allows.    |
 | **The card is incomplete**     | The repository requires acceptance criteria, and the card has none.               |
 | **The agent needs a decision** | The work depends on a choice only a human can make, or on access the agent lacks. |
 

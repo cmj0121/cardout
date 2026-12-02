@@ -197,6 +197,11 @@ export function rulesRows(rules, hash) {
       value: String(rules.maxRetries),
     },
     {
+      label: t("rules.maxReviewRounds"),
+      key: "blocked.max_review_rounds",
+      value: String(rules.maxReviewRounds),
+    },
+    {
       label: t("rules.missingAc"),
       key: "blocked.on_missing_ac",
       value: rules.onMissingAc

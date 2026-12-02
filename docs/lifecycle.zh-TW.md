@@ -14,7 +14,8 @@
 │ initial │ <──────> │ queued │ ───────> │ planning │ ─────────────> │ processing │
 └─────────┘ unqueue  └────────┘          └──────────┘                └────────────┘
                                                                         │     ^
-                                                             work built │     │ fails
+                                                             work built │     │ fails, or a review
+                                                                        │     │ asks for changes
                                                                         v     │
                                                   ┌────────┐  lands  ┌───────────┐
                                                   │ merged │ <────── │ verifying │
@@ -96,10 +97,12 @@ merged card 再移到 `closed`，把已完成的工作從看板上收起（見[�
 | `planning`                 | `processing` | task 或 bug 的持有者已決定做法。                              |
 | `processing`               | `verifying`  | 持有者已完成建置。                                            |
 | `verifying`                | `processing` | 驗證失敗，持有者回頭修正成果。                                |
+| `verifying`                | `processing` | pull request 的 review 要求修改，持有者交還 card。            |
 | `verifying`，已通過        | `merged`     | Merge 檢查找到帶有 card 鍵值的 commit。                       |
 | `queued`                   | `blocked`    | 儲存庫要求必須有 acceptance criteria，但這張 card 沒有。      |
 | `queued` 到 `verifying`    | `blocked`    | 持有者無法獨力繼續，依循儲存庫規則。                          |
 | `verifying`                | `blocked`    | 驗證失敗的次數達到儲存庫允許的上限。                          |
+| `verifying`                | `blocked`    | review 要求修改的次數達到儲存庫允許的上限。                   |
 | `verifying`                | `blocked`    | card 已通過驗證，但最後一次 merge 檢查仍找不到 commit。       |
 | `initial` 到 `verifying`   | `blocked`    | 它疊著的 card 沒有 merge 就被關閉。                           |
 | `planning`，空目標         | `blocked`    | 持有者提出目標的 task 提案，或修訂提案。                      |
@@ -268,7 +271,7 @@ card 就變成 `merged`。
 通過驗證的 card 不會無止境地等下去。伺服器檢查它的次數有限，每個間隔內最多一次，
 兩者都來自[儲存庫規則](repo-rules.zh-TW.md)：例如最多每 15 分鐘一次，共 5 次。
 伺服器因為讀不到儲存庫而無法進行的檢查不會計入次數，因此 card 不會在無法檢查的期間被設為 blocked；
-看板會改為將該儲存庫顯示為無法讀取。人類將 card 移出 `blocked` 時，它的通過紀錄、檢查次數與驗證失敗次數都會清除，
+看板會改為將該儲存庫顯示為無法讀取。人類將 card 移出 `blocked` 時，它的通過紀錄、檢查次數、驗證失敗次數與退件次數都會清除，
 因此回到 `verifying` 的 card 要重新驗證、通過之後，才會重新擁有完整的檢查次數。
 
 | merge 檢查的結果       | card 會如何                                                              |
@@ -293,6 +296,17 @@ card 的 branch 建在同一儲存庫另一張 task 或 bug 尚未進入預設�
 rebase 需要的 base branch 舊 tip 仍留在疊著的 card 的 `stacked on <key> at <sha>` comment 中：
 `stackedOn` 指的是 base card，不是 commit。
 
+## Review 要求修改
+
+reviewer（人或 pull request checker）可能在已通過的 card 的 pull request 上要求修改（「Request changes」，
+`reviewDecision` 為 `CHANGES_REQUESTED`）。agent 不在原地修改，而是交還 card：在 card 上留言，以帶
+`changes_requested` 的 `card_status` 把它從 `verifying` 移回 `processing`（見 [MCP](mcp.zh-TW.md)），再放下認領。
+下一個認領它的 agent 會讀 review，在同一個分支與 pull request 上修改，然後重新驗證並通過。
+
+伺服器把這些交還記在 card 的 `reviewRounds`，與驗證失敗次數分開計算。達到儲存庫 `blocked.max_review_rounds`
+（預設 3，見[儲存庫規則](repo-rules.zh-TW.md)）的那一次會改將 card 移到 `blocked`，並留言說明已達上限，交由人類
+決定下一步。偵測 review 由 agent 負責；伺服器不讀 review。
+
 ## Blocked 一定需要人類
 
 `blocked` 是 agent 唯一能進入、卻永遠無法自行離開的狀態。只有人類能讓 card 離開它：
@@ -305,12 +319,13 @@ rebase 需要的 base branch 舊 tip 仍留在疊著的 card 的 `stacked on <ke
 已通過的 card 始終沒有落地時，merge 檢查也會將它移到 `blocked`。兩種情況都會清除認領。
 Card 會在下列情況變成 blocked：
 
-| 原因                 | 例子                                                        |
-| -------------------- | ----------------------------------------------------------- |
-| **驗證一再失敗**     | 成果驗證失敗的次數達到儲存庫允許的上限。                    |
-| **成果始終沒有落地** | card 已通過驗證，但最後一次 merge 檢查仍找不到 commit。     |
-| **card 內容不完整**  | 儲存庫要求必須有 acceptance criteria，但這張 card 沒有。    |
-| **agent 需要決策**   | 工作取決於只有人類能做的選擇，或需要 agent 沒有的存取權限。 |
+| 原因                    | 例子                                                         |
+| ----------------------- | ------------------------------------------------------------ |
+| **驗證一再失敗**        | 成果驗證失敗的次數達到儲存庫允許的上限。                     |
+| **成果始終沒有落地**    | card 已通過驗證，但最後一次 merge 檢查仍找不到 commit。      |
+| **review 一再要求修改** | pull request 被 Request changes 的次數達到儲存庫允許的上限。 |
+| **card 內容不完整**     | 儲存庫要求必須有 acceptance criteria，但這張 card 沒有。     |
+| **agent 需要決策**      | 工作取決於只有人類能做的選擇，或需要 agent 沒有的存取權限。  |
 
 哪些規則適用、嚴格到什麼程度，由儲存庫決定（見[儲存庫規則](repo-rules.zh-TW.md)）。
 Agent 依循這些規則，自行將 card 設為 `blocked`，並在活動紀錄中留下備註，說明它需要什麼，

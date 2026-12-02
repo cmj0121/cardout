@@ -668,6 +668,7 @@ export default {
   "rules.verify": "Verify commands",
   "rules.verify.none": "None, acceptance criteria only",
   "rules.maxRetries": "Failed verifications before blocked",
+  "rules.maxReviewRounds": "Requested changes before blocked",
   "rules.missingAc": "Card without acceptance criteria",
   "rules.missingAc.block": "Blocked when picked",
   "rules.missingAc.work": "Worked as is",

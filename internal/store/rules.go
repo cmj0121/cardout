@@ -17,16 +17,19 @@ type Rules struct {
 	Trailer       string   `json:"trailer"`
 	Verify        []string `json:"verify"` // never nil
 	MaxRetries    int      `json:"maxRetries"`
-	OnMissingAC   bool     `json:"onMissingAc"`
-	HandleTime    int      `json:"handleTimeMinutes"`
-	MergeInterval int      `json:"mergeIntervalMinutes"`
-	MergeLimit    int      `json:"mergeLimit"`
-	Visibility    string   `json:"visibility"`   // "public" or "private"
-	Parallel      int      `json:"parallel"`     // sub-agents working cards at the same time, 1..8
-	AutoMerge     bool     `json:"autoMerge"`    // the agent merges a passed card's pull request itself
-	AutoQueuedBy  string   `json:"autoQueuedBy"` // human or any: queued_by that auto passes to card_wait
-	Language      string   `json:"language"`     // BCP 47 tag agents write card text in; "" leaves it to them
-	Skills        []string `json:"skills"`       // skills every agent invokes, in order, to work a card; never nil
+	// MaxReviewRounds is how many times a passed card's pull request may get "Request changes"
+	// before the card is blocked.
+	MaxReviewRounds int      `json:"maxReviewRounds"`
+	OnMissingAC     bool     `json:"onMissingAc"`
+	HandleTime      int      `json:"handleTimeMinutes"`
+	MergeInterval   int      `json:"mergeIntervalMinutes"`
+	MergeLimit      int      `json:"mergeLimit"`
+	Visibility      string   `json:"visibility"`   // "public" or "private"
+	Parallel        int      `json:"parallel"`     // sub-agents working cards at the same time, 1..8
+	AutoMerge       bool     `json:"autoMerge"`    // the agent merges a passed card's pull request itself
+	AutoQueuedBy    string   `json:"autoQueuedBy"` // human or any: queued_by that auto passes to card_wait
+	Language        string   `json:"language"`     // BCP 47 tag agents write card text in; "" leaves it to them
+	Skills          []string `json:"skills"`       // skills every agent invokes, in order, to work a card; never nil
 }
 
 // MaxRulesText is the largest .cardout.yaml accepted, in bytes.
@@ -34,19 +37,20 @@ const MaxRulesText = 64 << 10
 
 func DefaultRules() Rules {
 	return Rules{
-		DefaultBranch: "main",
-		Trailer:       "Cardout",
-		Verify:        []string{},
-		MaxRetries:    3,
-		OnMissingAC:   true,
-		HandleTime:    30,
-		MergeInterval: 15,
-		MergeLimit:    5,
-		Visibility:    "private",
-		Parallel:      3,
-		AutoMerge:     false,
-		AutoQueuedBy:  "human",
-		Skills:        []string{},
+		DefaultBranch:   "main",
+		Trailer:         "Cardout",
+		Verify:          []string{},
+		MaxRetries:      3,
+		MaxReviewRounds: 3,
+		OnMissingAC:     true,
+		HandleTime:      30,
+		MergeInterval:   15,
+		MergeLimit:      5,
+		Visibility:      "private",
+		Parallel:        3,
+		AutoMerge:       false,
+		AutoQueuedBy:    "human",
+		Skills:          []string{},
 	}
 }
 
@@ -72,8 +76,9 @@ type rulesGit struct {
 }
 
 type rulesBlocked struct {
-	MaxRetries  *int  `yaml:"max_retries"`
-	OnMissingAC *bool `yaml:"on_missing_ac"`
+	MaxRetries      *int  `yaml:"max_retries"`
+	MaxReviewRounds *int  `yaml:"max_review_rounds"`
+	OnMissingAC     *bool `yaml:"on_missing_ac"`
 }
 
 type rulesMergeCheck struct {
@@ -209,6 +214,12 @@ func (f rulesFile) apply() (yamlHash, name string, r Rules, err error) {
 			}
 			r.MaxRetries = *b.MaxRetries
 		}
+		if b.MaxReviewRounds != nil {
+			if *b.MaxReviewRounds < 1 || *b.MaxReviewRounds > 20 {
+				return "", "", Rules{}, fail(Invalid, "blocked.max_review_rounds must be 1..20")
+			}
+			r.MaxReviewRounds = *b.MaxReviewRounds
+		}
 		if b.OnMissingAC != nil {
 			r.OnMissingAC = *b.OnMissingAC
 		}
@@ -285,8 +296,8 @@ const (
 
 // RuleKeys are the .cardout.yaml keys a source is reported for, in file order.
 var RuleKeys = []string{
-	"git.default_branch", "git.trailer", "verify", "blocked.max_retries", "blocked.on_missing_ac",
-	"handle_time", "merge_check.interval", "merge_check.limit", "seo.visibility", "agents.parallel",
+	"git.default_branch", "git.trailer", "verify", "blocked.max_retries", "blocked.max_review_rounds",
+	"blocked.on_missing_ac", "handle_time", "merge_check.interval", "merge_check.limit", "seo.visibility", "agents.parallel",
 	"agents.auto_merge", "agents.auto_queued_by", "agents.language", "agents.skills",
 }
 
@@ -298,6 +309,7 @@ func (f rulesFile) sets() map[string]bool {
 	}
 	if b := f.Blocked; b != nil {
 		m["blocked.max_retries"], m["blocked.on_missing_ac"] = b.MaxRetries != nil, b.OnMissingAC != nil
+		m["blocked.max_review_rounds"] = b.MaxReviewRounds != nil
 	}
 	if c := f.MergeCheck; c != nil {
 		m["merge_check.interval"], m["merge_check.limit"] = c.Interval != nil, c.Limit != nil
@@ -339,7 +351,10 @@ func overlay(home, repo rulesFile) rulesFile {
 		return rulesGit{DefaultBranch: over(h.DefaultBranch, r.DefaultBranch), Trailer: over(h.Trailer, r.Trailer)}
 	})
 	out.Blocked = both(home.Blocked, repo.Blocked, func(h, r rulesBlocked) rulesBlocked {
-		return rulesBlocked{MaxRetries: over(h.MaxRetries, r.MaxRetries), OnMissingAC: over(h.OnMissingAC, r.OnMissingAC)}
+		return rulesBlocked{
+			MaxRetries: over(h.MaxRetries, r.MaxRetries), MaxReviewRounds: over(h.MaxReviewRounds, r.MaxReviewRounds),
+			OnMissingAC: over(h.OnMissingAC, r.OnMissingAC),
+		}
 	})
 	out.MergeCheck = both(home.MergeCheck, repo.MergeCheck, func(h, r rulesMergeCheck) rulesMergeCheck {
 		return rulesMergeCheck{Interval: over(h.Interval, r.Interval), Limit: over(h.Limit, r.Limit)}

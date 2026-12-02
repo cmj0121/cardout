@@ -315,6 +315,8 @@ type cardStatusIn struct {
 	PickToken string `json:"pick_token" jsonschema:"the pick_token your card_pick returned"`
 	To        string `json:"to" jsonschema:"next status: planning (from queued), processing or verifying"`
 	Text      string `json:"text" jsonschema:"comment explaining the move"`
+	// ChangesRequested hands a verifying card back after its pull request got "Request changes".
+	ChangesRequested bool `json:"changes_requested,omitempty" jsonschema:"true when a verifying card goes back to processing because its pull request got Request changes; counts a review round and blocks the card at blocked.max_review_rounds"`
 }
 
 // pickOut is the picked card with the token every holder tool on it must present; it is
@@ -643,6 +645,12 @@ func (m *mcpTools) register(s *mcp.Server) {
 			key, err := st.ResolveKey(ctx, in.Key, in.Repo)
 			if err != nil {
 				return store.Card{}, err
+			}
+			if in.ChangesRequested {
+				if in.To != "processing" {
+					return store.Card{}, invalid("changes_requested moves a verifying card to processing only")
+				}
+				return st.RequestChanges(ctx, key, in.Text, by)
 			}
 			c, err := st.SetStatus(ctx, key, in.To, in.Text, by)
 			if err != nil {

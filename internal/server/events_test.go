@@ -384,6 +384,9 @@ func (f fakeStore) SetStatus(context.Context, string, string, string, store.Acto
 func (f fakeStore) FailVerify(context.Context, string, string, store.Actor) (store.Card, error) {
 	return f.card()
 }
+func (f fakeStore) RequestChanges(context.Context, string, string, store.Actor) (store.Card, error) {
+	return f.card()
+}
 func (f fakeStore) PassCard(context.Context, string, string, store.Actor) (store.Card, error) {
 	return f.card()
 }

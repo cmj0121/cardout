@@ -105,6 +105,8 @@ board positions, logging a `reorder` event on each card that moves; a dependency
 | `mcp__cardout__card_comment` | holder    | Leave a work note. Renews the pick.                                    |
 | `mcp__cardout__card_renew`   | holder    | Renew the pick without a move or comment.                              |
 | `mcp__cardout__card_fail`    | holder    | Verification failed: back to `processing`; `blocked` at `maxRetries`.  |
+| `mcp__cardout__card_status`  | holder    | With `changes_requested` `true`: `verifying` → `processing` after a    |
+| (`changes_requested`)        |           | review asked for changes; `blocked` at `maxReviewRounds`.              |
 | `mcp__cardout__card_pass`    | holder    | Verification passed. Stays `verifying`; the server's merge check runs. |
 |                              |           | An epic or story: `merged`.                                            |
 | `mcp__cardout__card_block`   | holder    | Hand the card to a human with what it needs. Clears the pick.          |
@@ -133,6 +135,15 @@ The server runs it; no agent reports merges.
   `verifying` first, then merge.
 - When the server cannot read the repository (`repo.readStatus` is `unreadable`), no check is counted and the card
   waits; the board shows the repository as unreadable.
+
+## Review changes
+
+A reviewer may ask for changes on a passed card's pull request (`reviewDecision` `CHANGES_REQUESTED`). Its holder
+hands the card back instead of changing the work in place: `card_status` to `processing` with `changes_requested`
+`true`, then `card_release` (`references/working-a-card.md`, Hand back). The server counts it in the card's
+`reviewRounds`, apart from its failed verifications (`verifyFailures`); the round that reaches `maxReviewRounds`
+blocks the card instead, saying the limit is reached. A human unblocking the card sets both counts back to zero.
+The next agent that picks the card reads the reviews and makes the changes on the same branch and pull request.
 
 ## Errors
 

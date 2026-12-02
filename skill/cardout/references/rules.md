@@ -84,6 +84,7 @@ Use `rules` for the rest of the run:
 | `trailer`              | The commit trailer key, as in `<trailer>: CO-<REPO-HASH>-<ID>`.  |
 | `verify`               | Commands that must pass in `verifying`, on top of the card's AC. |
 | `maxRetries`           | Failed verifications before the server blocks the card.          |
+| `maxReviewRounds`      | "Request changes" handbacks before the server blocks the card.   |
 | `onMissingAc`          | Whether a card without AC is blocked on its first pick.          |
 | `handleTimeMinutes`    | How long a pick lives without a holder action.                   |
 | `mergeIntervalMinutes` | Shortest time between the server's merge checks of a card.       |
@@ -119,6 +120,7 @@ verify: # default none; up to 20 commands
   - make test
 blocked:
   max_retries: 3 # default 3; 1..20
+  max_review_rounds: 3 # default 3; 1..20: pull request "Request changes" before blocked
   on_missing_ac: true # default true
 handle_time: 30m # default 30m; whole minutes, 5m..24h
 merge_check:

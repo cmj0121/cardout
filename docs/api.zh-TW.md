@@ -105,6 +105,7 @@ epic 與 story 不計入。`blocked` 依排序列出該 repo 被 blocked 的 tas
 | `dependsOn`、`waitingOn`、`closedDeps` | 它的[相依](lifecycle.zh-TW.md#相依)：全部、尚未完成的、已關閉的。       |
 | `stackedOn`                            | [疊著的](lifecycle.zh-TW.md#疊著的-card) base card，否則為 `null`。     |
 | `passedAt`、`verifyFailures`           | 通過驗證的時間（之前為 `null`）；驗證失敗的次數。                       |
+| `reviewRounds`                         | 上次離開 `blocked` 後，pull request 被 Request changes 的次數。         |
 | `mergeChecks`、`mergeDueAt`            | 已做的 merge 檢查次數，以及下一次檢查的時間。                           |
 | `verifyBase`                           | card 最後一次進入 `verifying` 時預設分支的 head。                       |
 | `createdAt`、`updatedAt`               | 時間戳記。                                                              |

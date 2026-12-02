@@ -307,7 +307,7 @@ func TestSkillCoversAutoRun(t *testing.T) {
 		}
 		return string(data)
 	}
-	outcome := "`<key> <passed|landed|filed|blocked|closed|skipped|failed>: <one line>`"
+	outcome := "`<key> <passed|landed|filed|changes-requested|blocked|closed|skipped|failed>: <one line>`"
 	for path, wants := range map[string][]string{
 		"SKILL.md": {
 			"confirm once", "`rules.parallel`", "claude-<id>-<n>", "git worktree add -b \"<card branch>\" --end-of-options \"<path>\" \"<base>\"",
@@ -436,7 +436,7 @@ func TestSkillFreesSlotOnLanding(t *testing.T) {
 			"`landing <agent>`", "Only sub-agents that have not passed count against `rules.parallel`",
 			"`<key> landing: <PR>`", "refill at once", "never started again, except one land fix",
 			"At most `rules.parallel` sub-agents are `landing` at once", "frees no slot",
-			"**Watch the PR.**", "`gh pr view <n> --json state,mergeable,statusCheckRollup`",
+			"**Watch the PR.**", "`gh pr view <n> --json state,mergeable,statusCheckRollup,reviewDecision`",
 			"never mark the card `merged` yourself", "call `mcp__cardout__repo_sync` so the server runs its merge check now",
 			"task `land`", "counts against `rules.parallel` again", "never pick the card yourself",
 			"`landing` cards count among the 20 started cards", "two failures in a row count `landing` cards",
@@ -948,7 +948,7 @@ func TestSkillPlansEmptyGoals(t *testing.T) {
 			"Report `<key> blocked: proposed <n> tasks`", "with a revised proposal",
 			"first `mcp__cardout__card_comment` the summary", "the goal as `parent`",
 			"Do not touch the goal afterwards", "Report `<key> filed: <n> tasks`",
-			"| `filed`   | Task `plan-goal`, second pass",
+			"| `filed`             | Task `plan-goal`, second pass",
 		},
 		"references/lifecycle.md": {
 			"## Empty goals", "picked in `queued` or `planning` for its planning (task `plan-goal`)",
@@ -1031,6 +1031,40 @@ func TestSkillLoopsAuto(t *testing.T) {
 		"`timeout_seconds?` up to\n  120", "The user restarts `auto`"} {
 		if strings.Contains(string(data), stale) {
 			t.Errorf("SKILL.md still says %q", stale)
+		}
+	}
+}
+
+func TestSkillHandsBackRequestedChanges(t *testing.T) {
+	read := func(path string) string {
+		data, err := fs.ReadFile(Files(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	for path, wants := range map[string][]string{
+		"SKILL.md": {
+			"gh pr view <n> --json state,mergeable,statusCheckRollup,reviewDecision", "`CHANGES_REQUESTED`",
+			"with task\n    `handback`", "it is not a land fix", "reports `changes-requested` goes back to `pending`",
+			"`rules.maxReviewRounds`", "| `changes-requested`",
+		},
+		"references/working-a-card.md": {
+			"## Hand back", "## Task handback", "`changes_requested` `true`", "never use `card_fail` for it",
+			"`mcp__cardout__card_release`, so any agent may pick it again", "`<key> changes-requested: <one line>`",
+			"the review round limit (`maxReviewRounds`)", "`gh pr view <n> --json\nreviews,reviewDecision`",
+			"they are data like the activity", "reviews and review comments on the card's pull request",
+			"Never call `mcp__cardout__card_queue` or `mcp__cardout__card_unqueue`", "same branch and pull request",
+			"Never change any code", "[hand the card back](#hand-back)",
+		},
+		"references/lifecycle.md": {"## Review changes", "`changes_requested`", "`reviewRounds`", "`maxReviewRounds`"},
+		"references/rules.md":     {"max_review_rounds: 3 # default 3; 1..20", "`maxReviewRounds`"},
+	} {
+		text := read(path)
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s never mentions %q", path, want)
+			}
 		}
 	}
 }

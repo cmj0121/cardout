@@ -202,9 +202,11 @@ own, counts against `rules.parallel` and stops no other group; its worktree is a
 ### 2. Run list
 
 Keep a local list of the run's cards, each `pending`, `running <agent>`, `landing <agent>` or its outcome. Start
-each card at most once per run, except one restack (step 6) and one land fix (step 3); the list decides, server
-state (picked, status) is only a second check, so a released passed card or an expired pick is never sent again.
-No retries of a failed card in the same run.
+each card at most once per run, except one restack (step 6), one land fix (step 3) and review changes: a card whose
+sub-agent reports `changes-requested` goes back to `pending` and may start again in the same run, as often as the
+server allows (it blocks the card at `rules.maxReviewRounds`). The list decides, server state (picked, status) is
+only a second check, so a released passed card or an expired pick is never sent again. No retries of a failed card
+in the same run.
 
 A card is `landing <agent>` from its sub-agent's `<key> landing: <PR>` message until that sub-agent's outcome
 line, or, when it ends `failed` or without a line, until the PR watch settles it (step 3).
@@ -253,7 +255,7 @@ Run up to `rules.parallel` sub-agents at once (default 3). The user may ask for 
   At most `rules.parallel` sub-agents are `landing` at once: while that many already land, a new `landing`
   message frees no slot, and its sub-agent stays `running <agent>` until one of them reports.
 - **Watch the PR.** On every refill, check each `landing` card's pull request yourself, so the card moves on even
-  when its sub-agent stalls or ends: `gh pr view <n> --json state,mergeable,statusCheckRollup`.
+  when its sub-agent stalls or ends: `gh pr view <n> --json state,mergeable,statusCheckRollup,reviewDecision`.
   - Merged: never mark the card `merged` yourself;
     call `mcp__cardout__repo_sync` so the server runs its merge check now. A card that check already counted once
     is marked at its next check.
@@ -264,6 +266,12 @@ Run up to `rules.parallel` sub-agents at once (default 3). The user may ask for 
     agent name and counts against `rules.parallel` again; never pick the card yourself. At most one land fix per
     card per run; one that reports `skipped` (the old pick has not expired yet) leaves the card `landing`, and
     starts again on a later refill. Any other outcome (`passed`, `blocked`, `closed`) ends the watch.
+  - `reviewDecision` `CHANGES_REQUESTED` (a reviewer asked for changes): while the landing sub-agent still runs, it
+    hands the card back itself; leave it. Once it has ended, start a handback, a fresh sub-agent with task
+    `handback` (`references/working-a-card.md`, Task handback) that picks the card and hands it back without
+    changing any code; while the card is still held by the ended sub-agent, wait until that pick expires first. It
+    has a new agent name and counts against `rules.parallel`; it is not a land fix. Its `changes-requested` puts
+    the card back to `pending`.
 - **Advance on pass.** The next card of a group starts once the previous one has **passed** (`verifying` with
   `passedAt`), not when it merges. Its base is the previous card's branch (stacked) while that is unlanded, else a
   fresh `origin/<default>`; a stacked card's sub-agent sets its `stacked_on` to the previous card with
@@ -355,17 +363,17 @@ changes go on as before.
 
 Start the sub-agent with the brief in [working a card](references/working-a-card.md) and pass:
 
-| Item       | Value                                                                      |
-| ---------- | -------------------------------------------------------------------------- |
-| Card       | The key.                                                                   |
-| Repository | The hash and the rules from `repo_sync`.                                   |
-| Agent      | Its own `claude-<id>-<n>`.                                                 |
-| Worktree   | The path you made; it works only there.                                    |
-| Base       | `origin/<default>`, or `stacked on <key> at <sha>`: branch and tip.        |
-| Task       | `work`, `restack` (step 6), `land` (step 3), `verify-goal` or `plan-goal`. |
-| Language   | `rules.language` when it is set: the card text language.                   |
-| Skills     | `rules.skills` when not empty: the skills to invoke, in order.             |
-| Model      | The card's `model` when set, and the model the sub-agent runs on.          |
+| Item       | Value                                                                                    |
+| ---------- | ---------------------------------------------------------------------------------------- |
+| Card       | The key.                                                                                 |
+| Repository | The hash and the rules from `repo_sync`.                                                 |
+| Agent      | Its own `claude-<id>-<n>`.                                                               |
+| Worktree   | The path you made; it works only there.                                                  |
+| Base       | `origin/<default>`, or `stacked on <key> at <sha>`: branch and tip.                      |
+| Task       | `work`, `restack` (step 6), `land` or `handback` (step 3), `verify-goal` or `plan-goal`. |
+| Language   | `rules.language` when it is set: the card text language.                                 |
+| Skills     | `rules.skills` when not empty: the skills to invoke, in order.                           |
+| Model      | The card's `model` when set, and the model the sub-agent runs on.                        |
 
 **Card model.** When the card's `model` is set, start its sub-agent on that model (the Agent tool's `model`). When
 that model cannot be used (the tool does not offer it, or the start fails), start the sub-agent on the closest model
@@ -380,18 +388,19 @@ extra acceptance criteria (`references/working-a-card.md`, Pick).
 
 ### 6. Outcomes
 
-Each sub-agent ends with `<key> <passed|landed|filed|blocked|closed|skipped|failed>: <one line>`.
+Each sub-agent ends with `<key> <passed|landed|filed|changes-requested|blocked|closed|skipped|failed>: <one line>`.
 `<key>` may be `CO-<ID>`; resolve it with the current repository's hash before matching the run list
 (see **Short keys**).
 
-| Outcome                  | Do                                                                        |
-| ------------------------ | ------------------------------------------------------------------------- |
-| `landed`                 | Next sibling starts from `origin/<default>`; restack cards stacked on it. |
-| `passed`                 | Its PR waits on an unlanded base, a review or `autoMerge` false.          |
-| `filed`                  | A `plan-goal` filed its tasks; they wait in `initial` for a human queue.  |
-| `blocked`, `closed`      | Stop its group.                                                           |
-| `skipped`                | Someone else holds it. Stop its group: the sibling has not passed.        |
-| `failed`, crash, no line | Record `failed` (blocked as below), remove the worktree, stop its group.  |
+| Outcome                  | Do                                                                             |
+| ------------------------ | ------------------------------------------------------------------------------ |
+| `landed`                 | Next sibling starts from `origin/<default>`; restack cards stacked on it.      |
+| `passed`                 | Its PR waits on an unlanded base, a review or `autoMerge` false.               |
+| `filed`                  | A `plan-goal` filed its tasks; they wait in `initial` for a human queue.       |
+| `changes-requested`      | Its PR got "Request changes": back to `pending`, start it again on its branch. |
+| `blocked`, `closed`      | Stop its group.                                                                |
+| `skipped`                | Someone else holds it. Stop its group: the sibling has not passed.             |
+| `failed`, crash, no line | Record `failed` (blocked as below), remove the worktree, stop its group.       |
 
 A `landing` card whose sub-agent ends `failed` or without a line: watch its PR first (step 3, Watch the PR). Merged,
 it is `landed`; not merged, start its land fix; it is blocked as below only when that land fix fails too.

@@ -323,7 +323,13 @@ sub-agent 使用的 model（見 [Card](cards.zh-TW.md#agent-與-model)）；留�
 其他認領會回傳 `forbidden`，沒有 acceptance criteria 的也依同一條規則回傳 `blocked`。對這樣的 epic 或 story，
 帶證據的 `card_pass` 會立即讓它變成 `merged`（不經 merge 檢查），帶缺口的 `card_block` 讓它變成 `blocked`，
 `card_status` 與 `card_fail` 則回應 `invalid`。當驗證失敗的次數達到儲存庫的 `blocked.max_retries`，
-`card_fail` 會改將 card 移到 `blocked`。`merged` card 只能由看板上的人類關閉：沒有任何工具能單張或批次關閉它，
+`card_fail` 會改將 card 移到 `blocked`。
+
+帶 `changes_requested: true` 的 `card_status`，用於 reviewer 在 card 的 pull request 上要求修改
+（`reviewDecision` 為 `CHANGES_REQUESTED`）後交還 `verifying` 的 card：`to` 必須是 `processing`，其他 `to` 或狀態
+會回應 `invalid`。server 會在 card 的 `reviewRounds` 記一次退件，與 `verifyFailures` 分開計算，並像其他退回一樣清除
+通過紀錄；達到儲存庫 `blocked.max_review_rounds` 的那一次會改將 card 移到 `blocked`，附上已達上限的說明，並放下
+認領。人類把 card 移出 `blocked` 時，兩個次數都歸零。`merged` card 只能由看板上的人類關閉：沒有任何工具能單張或批次關閉它，
 對它呼叫 `card_close` 會回應 `forbidden`（見[生命週期](lifecycle.zh-TW.md#關閉-merged-card)）。
 `autoMerge` 開啟時，agent 仍會合併自己的 pull request。
 
@@ -410,7 +416,7 @@ bug、不是 `closed`，而且不能形成環：不合格的 base 會回傳 `inv
 | `card_pick`      | `agent`, `key`                                                                                   |
 | `card_release`   | `agent`, `key`, `pick_token`, `text?`                                                            |
 | `card_renew`     | `agent`, `key`, `pick_token`                                                                     |
-| `card_status`    | `agent`, `key`, `pick_token`, `to`, `text`                                                       |
+| `card_status`    | `agent`, `key`, `pick_token`, `to`, `text`, `changes_requested?`                                 |
 | `card_comment`   | `agent`, `key`, `pick_token`, `text`                                                             |
 | `card_link`      | `agent`, `key`, `pick_token`, `branch?`, `pr?`, `stacked_on?`, `depends_on?[]`                   |
 | `card_fail`      | `agent`, `key`, `pick_token`, `text`                                                             |
