@@ -47,6 +47,7 @@ export const DEFAULT_RULES = {
   trailer: "Cardout",
   verify: [],
   maxRetries: 3,
+  maxReviewRounds: 3,
   onMissingAc: true,
   handleTimeMinutes: 30,
   parallel: 3,

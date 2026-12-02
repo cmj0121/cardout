@@ -52,6 +52,12 @@ func TestBoardRoundTrip(t *testing.T) {
 			t.Fatalf("status %s: %v", step.to, err)
 		}
 	}
+	if _, err := s.RequestChanges(ctx, task.Key, "review asked for changes", holder); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetStatus(ctx, task.Key, "verifying", "check again", holder); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.PassCard(ctx, task.Key, "ok", holder); err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +134,7 @@ func TestBoardRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Subject != "ship" || got.Status != "verifying" || got.Parent == nil || *got.Parent != epic.Key {
+	if got.Subject != "ship" || got.Status != "verifying" || got.Parent == nil || *got.Parent != epic.Key || got.ReviewRounds != 1 {
 		t.Fatalf("card = %+v", got)
 	}
 	if got.Branch == nil || *got.Branch != branch || got.PR == nil || *got.PR != pr || got.VerifyBase == nil || *got.VerifyBase != sha {
@@ -322,4 +328,27 @@ func boardJSON(t *testing.T, b BoardFile) string {
 		t.Fatal(err)
 	}
 	return string(raw)
+}
+
+func TestBoardRejectsNegativeCounters(t *testing.T) {
+	at := "2026-06-01T00:00:00.000Z"
+	ada := Actor{Kind: "human", Name: "ada"}
+	for name, set := range map[string]func(*BoardCard){
+		"verifyFailures": func(c *BoardCard) { c.VerifyFailures = -1 },
+		"reviewRounds":   func(c *BoardCard) { c.ReviewRounds = -1 },
+		"mergeChecks":    func(c *BoardCard) { c.MergeChecks = -1 },
+	} {
+		c := BoardCard{
+			Key: "CO-00ABCDEF-1", ID: 1, Type: "task", Status: "initial", Subject: "s",
+			AC: []string{}, Rank: 1, CreatedAt: at, UpdatedAt: at,
+			Activity: []Event{{At: at, Actor: ada, Kind: "created", Text: "Created task"}},
+		}
+		set(&c)
+		b := BoardFile{Format: BoardFormat, Version: BoardVersion, ExportedAt: at, Repositories: []BoardRepo{{
+			Hash: "00ABCDEF", Name: "x", NextID: 10, ReadStatus: ReadUnknown, Cards: []BoardCard{c},
+		}}}
+		if _, err := open(t).ImportBoard(context.Background(), b, OnConflictRefuse); CodeOf(err) != Invalid || !strings.Contains(err.Error(), "negative counter") {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
 }

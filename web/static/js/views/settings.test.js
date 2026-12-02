@@ -371,6 +371,7 @@ const synced = {
   trailer: "Card-Key",
   verify: ["make test", "go vet ./..."],
   maxRetries: 2,
+  maxReviewRounds: 5,
   autoMerge: true,
   autoQueuedBy: "any",
   onMissingAc: false,
@@ -392,6 +393,7 @@ test("rulesRows covers every rule with its .cardout.yaml key", () => {
       "git.trailer",
       "verify",
       "blocked.max_retries",
+      "blocked.max_review_rounds",
       "blocked.on_missing_ac",
       "handle_time",
       "agents.parallel",
@@ -410,6 +412,7 @@ test("rulesRows covers every rule with its .cardout.yaml key", () => {
     "Card-Key: CO-AB12CD34-42",
     ["make test", "go vet ./..."],
     "2",
+    "5",
     "Worked as is",
     "1 hour 30 minutes",
     "4",
@@ -422,24 +425,24 @@ test("rulesRows covers every rule with its .cardout.yaml key", () => {
     "Public",
   ]);
   assert.equal(
-    text(rulesRows(DEFAULT_RULES, "AB12CD34")[4]),
+    text(rulesRows(DEFAULT_RULES, "AB12CD34")[5]),
     "Blocked when picked",
   );
-  assert.equal(text(rulesRows(DEFAULT_RULES, "AB12CD34")[6]), "3");
-  assert.equal(text(rulesRows(DEFAULT_RULES, "X")[9]), "No, left for a human");
-  assert.equal(text(rulesRows(DEFAULT_RULES, "X")[10]), "Queued by a human");
-  const language = rulesRows(synced, "AB12CD34")[7].value;
+  assert.equal(text(rulesRows(DEFAULT_RULES, "AB12CD34")[7]), "3");
+  assert.equal(text(rulesRows(DEFAULT_RULES, "X")[10]), "No, left for a human");
+  assert.equal(text(rulesRows(DEFAULT_RULES, "X")[11]), "Queued by a human");
+  const language = rulesRows(synced, "AB12CD34")[8].value;
   assert.equal(language.tag, "code");
   assert.equal(language.attrs.lang, "zh-TW");
-  const unset = rulesRows(DEFAULT_RULES, "AB12CD34")[7].value;
+  const unset = rulesRows(DEFAULT_RULES, "AB12CD34")[8].value;
   assert.equal(unset.tag, "span");
   assert.equal(unset.className, "rules-none");
   assert.equal(unset.textContent, "Not set, each agent's own");
   assert.equal(
-    text(rulesRows({ ...DEFAULT_RULES, language: undefined }, "X")[7]),
+    text(rulesRows({ ...DEFAULT_RULES, language: undefined }, "X")[8]),
     "Not set, each agent's own",
   );
-  const skills = rulesRows(synced, "AB12CD34")[8].value;
+  const skills = rulesRows(synced, "AB12CD34")[9].value;
   assert.equal(skills.tag, "ol");
   assert.equal(skills.className, "rules-verify rules-skills");
   assert.deepEqual(
@@ -453,7 +456,7 @@ test("rulesRows covers every rule with its .cardout.yaml key", () => {
     DEFAULT_RULES,
     { ...DEFAULT_RULES, skills: undefined },
   ]) {
-    const none = rulesRows(rules, "X")[8].value;
+    const none = rulesRows(rules, "X")[9].value;
     assert.equal(none.tag, "span");
     assert.equal(none.className, "rules-none");
     assert.equal(none.textContent, "None, each agent's own");

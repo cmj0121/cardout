@@ -210,7 +210,7 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 	if !slices.Equal(rules.Skills, []string{"wisdom:code", "wisdom:review"}) {
 		t.Errorf("repo_rules skills = %v", rules.Skills)
 	}
-	if rules.MaxRetries != 3 || rules.Repo.Hash != repoA || rules.Repo.URL == nil || rules.Repo.ReadStatus != "unreadable" {
+	if rules.MaxRetries != 3 || rules.MaxReviewRounds != 3 || rules.Repo.Hash != repoA || rules.Repo.URL == nil || rules.Repo.ReadStatus != "unreadable" {
 		t.Fatalf("repo_rules = %+v", rules)
 	}
 
@@ -300,6 +300,16 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 	}
 	call[store.Card](t, sess, "card_status", h("to", "verifying", "text", "again"))
 	if c := call[store.Card](t, sess, "card_pass", h("text", "green")); c.PassedAt == nil {
+		t.Fatalf("card_pass = %+v", c)
+	}
+	callFail(t, sess, "card_status", h("to", "verifying", "text", "x", "changes_requested", true), "invalid")
+	if c := call[store.Card](t, sess, "card_status", h("to", "processing", "text", "PR got Request changes", "changes_requested", true)); c.Status != "processing" ||
+		c.ReviewRounds != 1 || c.VerifyFailures != 1 || c.PassedAt != nil || c.Pick == nil {
+		t.Fatalf("card_status changes_requested = %+v", c)
+	}
+	callFail(t, sess, "card_status", h("to", "processing", "text", "x", "changes_requested", true), "invalid")
+	call[store.Card](t, sess, "card_status", h("to", "verifying", "text", "fixed"))
+	if c := call[store.Card](t, sess, "card_pass", h("text", "green")); c.PassedAt == nil || c.ReviewRounds != 1 {
 		t.Fatalf("card_pass = %+v", c)
 	}
 	got := call[store.Card](t, sess, "card_get", map[string]any{"key": key})
