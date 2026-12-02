@@ -10,3 +10,5 @@ PLAN.md
 PLAN_DETAILS.md
 worktrees/
 *.sw[po]
+secrets/
+compose.override.yaml

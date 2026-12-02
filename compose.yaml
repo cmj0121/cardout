@@ -14,6 +14,12 @@
 #
 # POSTGRES_PASSWORD defaults to the placeholder change-me: set your own in .env
 # before using the pg profile. make down removes containers and keeps volumes.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
 x-cardout: &cardout
   image: cardout:local
   build: .
@@ -62,12 +68,17 @@ x-cardout: &cardout
   restart: "no"
   # SIGTERM starts a 5s readiness drain and a 5s shutdown; Docker's default 10s would cut it.
   stop_grace_period: 15s
+  logging: *logging
 
 services:
   proxy:
     image: caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
+    # CARDOUT_HOST_BIND=127.0.0.1 (the only supported value for now) publishes on loopback only;
+    # unset publishes on every IPv4 and IPv6 address.
     ports:
-      - ${CARDOUT_HOST_PORT:-8080}:8080
+      - ${CARDOUT_HOST_BIND:+${CARDOUT_HOST_BIND}:}${CARDOUT_HOST_PORT:-8080}:8080
+    environment:
+      CARDOUT_PROXY_TRUSTED: ${CARDOUT_PROXY_TRUSTED:-}
     # make up sets this to the Caddyfile checksum, so an edited Caddyfile recreates the proxy.
     labels:
       cardout.caddyfile-sum: ${CARDOUT_CADDYFILE_SUM:-}
@@ -88,6 +99,7 @@ services:
     command:
       - "cp /usr/bin/caddy /opt/caddy/caddy && exec /opt/caddy/caddy run --config /etc/caddy/Caddyfile --adapter caddyfile"
     restart: unless-stopped
+    logging: *logging
 
   cardout-blue:
     <<: *cardout
@@ -112,6 +124,7 @@ services:
       timeout: 3s
       retries: 10
     restart: unless-stopped
+    logging: *logging
 
 volumes:
   cardout-data:

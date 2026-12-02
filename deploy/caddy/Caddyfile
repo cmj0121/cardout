@@ -2,6 +2,10 @@
 	admin off
 	auto_https off
 	persist_config off
+	# CARDOUT_PROXY_TRUSTED: space-separated CIDRs of a proxy in front. Unset trusts no peer.
+	servers {
+		trusted_proxies static {$CARDOUT_PROXY_TRUSTED}
+	}
 }
 
 :8080 {
@@ -20,8 +24,6 @@
 		flush_interval -1
 		# host, not hostport, drops the port. The guard allows 127.0.0.1:8080, not 127.0.0.1.
 		header_up Host {http.request.hostport}
-		header_up X-Forwarded-For {client_ip}
-		header_up X-Forwarded-Proto {http.request.scheme}
 		transport http {
 			dial_timeout 2s
 		}
