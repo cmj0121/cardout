@@ -33,6 +33,8 @@ const (
 	waitDelay = 5 * time.Second
 	// initPrefix names the temporary directory a new bare cache is initialised in.
 	initPrefix = ".init-"
+	// homeDir names the empty directory git runs with as HOME, so no ~/.netrc of the server's user applies.
+	homeDir = ".home"
 	// noLazyFetch stops a partial clone from fetching missing objects one by one; set on
 	// commands that only walk commits.
 	noLazyFetch = "GIT_NO_LAZY_FETCH=1"
@@ -54,7 +56,12 @@ type gitCLI struct {
 	locks map[string]*sync.Mutex // bare cache path -> serialises git calls on it
 }
 
+// newGitCLI keeps its caches in cacheDir, made absolute here: git runs inside it, so a relative
+// path would name another directory from there.
 func newGitCLI(cacheDir string, logger zerolog.Logger) *gitCLI {
+	if abs, err := filepath.Abs(cacheDir); err == nil {
+		cacheDir = abs
+	}
 	return &gitCLI{
 		dir: cacheDir, bin: "git", protocols: []string{"https"}, logger: logger,
 		deepenStep: 200, deepenTries: 3,
@@ -347,7 +354,9 @@ func (g *gitCLI) checkURL(raw string) error {
 	return nil
 }
 
-// run executes git with the hardening flags in repo (or the cache dir when repo is "").
+// run executes git with the hardening flags in repo (or the cache dir when repo is ""). git runs
+// in the cache dir with an empty HOME and looks for no repository above it, so neither the
+// server's working directory nor a checkout around the cache lends it config.
 // err is always a *ReadError; stderr is returned for callers that tell failures apart.
 func (g *gitCLI) run(ctx context.Context, repo string, args ...string) (stdout []byte, stderr string, err error) {
 	return g.runEnv(ctx, repo, "", args...)
@@ -358,6 +367,11 @@ func (g *gitCLI) runEnv(ctx context.Context, repo, extraEnv string, args ...stri
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 
+	if err := os.MkdirAll(filepath.Join(g.dir, homeDir), 0o700); err != nil {
+		g.logger.Debug().Err(err).Str("dir", g.dir).Msg("git cache directory unusable")
+		return nil, "", readErr(ReasonUnsupported)
+	}
+
 	full := []string{"-c", "credential.helper=", "-c", "core.askPass=true", "-c", "http.followRedirects=false",
 		"-c", "protocol.allow=never"}
 	for _, p := range g.protocols {
@@ -367,7 +381,8 @@ func (g *gitCLI) runEnv(ctx context.Context, repo, extraEnv string, args ...stri
 		full = append(full, "--git-dir="+repo)
 	}
 	cmd := exec.CommandContext(ctx, g.bin, append(full, args...)...)
-	cmd.Env = gitEnv()
+	cmd.Dir = g.dir
+	cmd.Env = append(gitEnv(), "HOME="+filepath.Join(g.dir, homeDir), "GIT_CEILING_DIRECTORIES="+filepath.Dir(g.dir))
 	if extraEnv != "" {
 		cmd.Env = append(cmd.Env, extraEnv)
 	}
