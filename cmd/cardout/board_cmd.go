@@ -14,7 +14,7 @@ import (
 
 // ExportCmd writes the board as JSON. File "-" is stdout.
 type ExportCmd struct {
-	File string `required:"" help:"Path to write, or - for stdout. A path is created mode 0600."`
+	File string `required:"" help:"Path to write, or - for stdout. A path is created mode 0600. Each repository outside the default workspace carries its workspace slug; members, grants, tokens and installations are not exported."`
 }
 
 func (c *ExportCmd) Run(logger zerolog.Logger) (err error) {
@@ -23,7 +23,7 @@ func (c *ExportCmd) Run(logger zerolog.Logger) (err error) {
 		return err
 	}
 	ctx := context.Background()
-	st, err := openDB(ctx, cfg, nil, logger)
+	st, err := openDB(ctx, cfg, nil, logger, store.WithoutMigrate())
 	if err != nil {
 		return err
 	}
@@ -48,8 +48,8 @@ func (c *ExportCmd) Run(logger zerolog.Logger) (err error) {
 
 // ImportCmd reads a board JSON file. File "-" is stdin.
 type ImportCmd struct {
-	File       string `required:"" help:"Path to read, or - for stdin."`
-	OnConflict string `name:"on-conflict" default:"refuse" enum:"refuse,replace" help:"refuse leaves the database unchanged when a repository already exists. replace deletes each repository whose hash is already present, then imports it. A URL owned by a different hash is still refused. replace drops stored tokens for those repositories, because the file has none."`
+	File       string `required:"" help:"Path to read, or - for stdin. Each repository goes to the workspace the file names (default when none); a workspace the database does not have refuses the file, so create it first."`
+	OnConflict string `name:"on-conflict" default:"refuse" enum:"refuse,replace" help:"refuse leaves the database unchanged when a repository already exists. replace deletes each repository whose hash is already present, then imports it. A URL owned by a different hash in the same workspace, or a hash that belongs to a different workspace, is still refused. replace drops stored tokens for those repositories, because the file has none."`
 }
 
 func (c *ImportCmd) Run(logger zerolog.Logger) (err error) {

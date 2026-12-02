@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -61,6 +62,52 @@ type mcpTools struct {
 	logger  zerolog.Logger
 	drain   *Drain
 	waiters *atomic.Int64 // card_wait calls in progress
+	slots   waitSlots
+}
+
+// waitSlots counts the card_wait calls in progress of agent tokens, per workspace and per token.
+type waitSlots struct {
+	mu        sync.Mutex
+	workspace map[int64]int64
+	token     map[int64]int64
+}
+
+var errTooManyWaiters = &store.Error{Code: store.Busy, Message: "too many waiters"}
+
+// holdWaiter takes a card_wait slot for ctx's caller, Busy when the server already holds
+// maxWaiters or, for an agent token, its workspace or the token itself holds as many as it may;
+// a call without one (local mode, the static bearer) counts only server-wide. release gives the
+// slot back.
+func (m *mcpTools) holdWaiter(ctx context.Context) (release func(), err error) {
+	t := tokenOf(ctx)
+	s := &m.slots
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if m.waiters.Load() >= maxWaiters || t != nil && (s.workspace[t.Workspace] >= maxWorkspaceWaiters || s.token[t.ID] >= maxTokenWaiters) {
+		return nil, errTooManyWaiters
+	}
+	m.waiters.Add(1)
+	if t != nil {
+		if s.workspace == nil {
+			s.workspace, s.token = map[int64]int64{}, map[int64]int64{}
+		}
+		s.workspace[t.Workspace]++
+		s.token[t.ID]++
+	}
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		m.waiters.Add(-1)
+		if t == nil {
+			return
+		}
+		if s.workspace[t.Workspace]--; s.workspace[t.Workspace] == 0 {
+			delete(s.workspace, t.Workspace)
+		}
+		if s.token[t.ID]--; s.token[t.ID] == 0 {
+			delete(s.token, t.ID)
+		}
+	}, nil
 }
 
 // holderActor is the agent actor named name presenting token, the pick token its card_pick returned.
@@ -333,8 +380,14 @@ type cardsOut struct {
 // waitPoll is how often card_wait re-reads the store.
 var waitPoll = 2 * time.Second
 
-// maxWaiters caps the card_wait calls in progress server-wide; more are Busy.
-var maxWaiters int64 = 16
+// maxWaiters caps the card_wait calls in progress server-wide; of agent tokens, maxWorkspaceWaiters
+// caps those of one workspace and maxTokenWaiters those of one token, so no one token or workspace
+// takes every slot. More are Busy.
+var (
+	maxWaiters          int64 = 16
+	maxWorkspaceWaiters int64 = 8
+	maxTokenWaiters     int64 = 4
+)
 
 const (
 	maxWaitExclude = 500
@@ -732,11 +785,11 @@ func (m *mcpTools) wait(ctx context.Context, in cardWaitIn) (cardListOut, error)
 			return cardListOut{}, repoNotFound(repo)
 		}
 	}
-	if m.waiters.Add(1) > maxWaiters {
-		m.waiters.Add(-1)
-		return cardListOut{}, &store.Error{Code: store.Busy, Message: "too many waiters"}
+	release, err := m.holdWaiter(ctx)
+	if err != nil {
+		return cardListOut{}, err
 	}
-	defer m.waiters.Add(-1)
+	defer release()
 	none := cardListOut{Cards: []listedCard{}}
 	if m.drain.Draining() {
 		return none, nil

@@ -352,3 +352,263 @@ func TestBoardRejectsNegativeCounters(t *testing.T) {
 		}
 	}
 }
+
+// TestBoardKeepsWorkspace: export names each repo's workspace, and import puts it back there.
+func TestBoardKeepsWorkspace(t *testing.T) {
+	ctx := context.Background()
+	src := openStore(t, WithGitHosts([]string{"github.com", "example.invalid"}))
+	acme := addWorkspace(t, src, "acme")
+	src.rand = hashRand("0000AC4E", "00000DEF")
+	inAcme, err := src.CreateRepo(ctx, NewRepo{URL: testURL("0000AC4E"), Name: "acme", Workspace: acme})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := src.CreateRepo(ctx, NewRepo{URL: testURL("00000DEF"), Name: "default"}); err != nil {
+		t.Fatal(err)
+	}
+	file, err := src.ExportBoard(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slugs := map[string]string{}
+	for _, r := range file.Repositories {
+		slugs[r.Hash] = r.Workspace
+	}
+	if slugs[inAcme.Hash] != "acme" || slugs["00000DEF"] != "" {
+		t.Fatalf("exported workspaces = %v", slugs)
+	}
+	scoped, err := src.ExportBoard(InWorkspace(ctx, acme))
+	if err != nil || len(scoped.Repositories) != 1 || scoped.Repositories[0].Hash != inAcme.Hash {
+		t.Fatalf("scoped export = %+v, %v", scoped.Repositories, err)
+	}
+
+	dst := open(t)
+	_, err = dst.ImportBoard(ctx, file, OnConflictRefuse)
+	wantCode(t, err, Invalid)
+	if !strings.Contains(err.Error(), "unknown workspace acme; create it first") {
+		t.Fatalf("unknown workspace = %v", err)
+	}
+	if empty, err := dst.ExportBoard(ctx); err != nil || len(empty.Repositories) != 0 {
+		t.Fatalf("refused import wrote %+v, %v", empty.Repositories, err)
+	}
+
+	addWorkspace(t, dst, "other")
+	there := addWorkspace(t, dst, "acme")
+	for _, mode := range []string{OnConflictRefuse, OnConflictReplace} {
+		if _, err := dst.ImportBoard(ctx, file, mode); err != nil {
+			t.Fatalf("%s: %v", mode, err)
+		}
+		if got := repoWorkspace(t, dst, inAcme.Hash); got != there {
+			t.Fatalf("%s: acme repo in workspace %d, want %d", mode, got, there)
+		}
+		if got := repoWorkspace(t, dst, "00000DEF"); got != DefaultWorkspace {
+			t.Fatalf("%s: default repo in workspace %d", mode, got)
+		}
+	}
+
+	moved := file
+	moved.Repositories = slices.Clone(file.Repositories)
+	for i := range moved.Repositories {
+		if moved.Repositories[i].Hash == inAcme.Hash {
+			moved.Repositories[i].Workspace = "other"
+		}
+	}
+	for _, mode := range []string{OnConflictRefuse, OnConflictReplace} {
+		_, err := dst.ImportBoard(ctx, moved, mode)
+		wantCode(t, err, Conflict)
+		if want := "repository " + inAcme.Hash + " belongs to workspace acme, file says other"; !strings.Contains(err.Error(), want) {
+			t.Fatalf("%s: %v", mode, err)
+		}
+	}
+	if got := repoWorkspace(t, dst, inAcme.Hash); got != there {
+		t.Fatalf("moved to workspace %d", got)
+	}
+}
+
+// TestBoardURLClashesPerWorkspace: a URL clashes only with a repo of the workspace it goes to.
+func TestBoardURLClashesPerWorkspace(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t, WithGitHosts([]string{"github.com", "example.invalid"}))
+	addWorkspace(t, s, "acme")
+	addRepo(t, s, "0000000A", "a")
+	url := testURL("0000000A")
+	at := "2026-06-01T00:00:00.000Z"
+	b := BoardFile{Format: BoardFormat, Version: BoardVersion, ExportedAt: at, Repositories: []BoardRepo{{
+		Hash: "0000000B", Workspace: "acme", Name: "b", NextID: 1, URL: &url, ReadStatus: ReadUnknown,
+	}}}
+	if _, err := s.ImportBoard(ctx, b, OnConflictRefuse); err != nil {
+		t.Fatalf("same URL in another workspace: %v", err)
+	}
+	b.Repositories[0].Hash, b.Repositories[0].Workspace = "0000000C", ""
+	_, err := s.ImportBoard(ctx, b, OnConflictReplace)
+	wantCode(t, err, Conflict)
+	if !strings.Contains(err.Error(), "URL") || strings.Contains(err.Error(), "--on-conflict") {
+		t.Fatalf("url clash = %v", err)
+	}
+
+	// one file with the same URL in two workspaces, as an export of such a database has
+	dst := open(t)
+	addWorkspace(t, dst, "acme")
+	both := BoardFile{Format: BoardFormat, Version: BoardVersion, ExportedAt: at, Repositories: []BoardRepo{
+		{Hash: "0000000D", Name: "d", NextID: 1, URL: &url, ReadStatus: ReadUnknown},
+		{Hash: "0000000E", Workspace: "acme", Name: "e", NextID: 1, URL: &url, ReadStatus: ReadUnknown},
+	}}
+	if _, err := dst.ImportBoard(ctx, both, OnConflictRefuse); err != nil {
+		t.Fatalf("same URL in two workspaces of one file: %v", err)
+	}
+	both.Repositories[1].Workspace = "default"
+	both.Repositories[0].Hash, both.Repositories[1].Hash = "0000000F", "00000010"
+	_, err = open(t).ImportBoard(ctx, both, OnConflictRefuse)
+	wantCode(t, err, Invalid)
+	if !strings.Contains(err.Error(), "is used by") {
+		t.Fatalf("same URL twice in one workspace: %v", err)
+	}
+}
+
+// TestBoardVersions: a version 2 file from the release before workspaces still imports, into the
+// default workspace, and may not name a workspace.
+func TestBoardVersions(t *testing.T) {
+	ctx := context.Background()
+	v2 := `{"format":"cardout-board","version":2,"exportedAt":"2026-06-01T00:00:00.000Z","repositories":[{
+		"hash":"00ABCDEF","name":"old","nextId":2,"url":null,"defaultBranch":null,"readStatus":"unknown",
+		"lastReadError":null,"lastReadAt":null,"rulesHash":null,"cursorAt":null,"lastCheckAt":null,
+		"rules":{"defaultBranch":"main","trailer":"Cardout","verify":[],"maxRetries":3,"onMissingAc":true,
+			"handleTimeMinutes":30,"mergeIntervalMinutes":15,"mergeLimit":5,"visibility":"private","parallel":3,
+			"autoMerge":false,"autoQueuedBy":"human","language":"","skills":[]},
+		"rulesSyncedAt":"2026-06-01T00:00:00.000Z","rulesSyncedBy":"bot",
+		"cards":[{"key":"CO-00ABCDEF-1","id":1,"type":"task","status":"initial","subject":"s","summary":"",
+			"ac":[],"parent":null,"rank":1,"branch":null,"pr":null,"createdAt":"2026-06-01T00:00:00.000Z",
+			"updatedAt":"2026-06-01T00:00:00.000Z","passedAt":null,"verifyFailures":0,"mergeChecks":0,
+			"mergeDueAt":null,"verifyBase":null,"activity":[]}]}]}`
+	b, err := ReadBoard(strings.NewReader(v2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := open(t)
+	if _, err := s.ImportBoard(ctx, b, OnConflictRefuse); err != nil {
+		t.Fatalf("version 2: %v", err)
+	}
+	if got := repoWorkspace(t, s, "00ABCDEF"); got != DefaultWorkspace {
+		t.Fatalf("version 2 repo in workspace %d", got)
+	}
+	if r, err := s.GetRules(ctx, "00ABCDEF"); err != nil || r.MaxReviewRounds != DefaultRules().MaxReviewRounds {
+		t.Fatalf("rules = %+v, %v", r, err)
+	}
+	for _, version := range []int{LegacyBoardVersion, 2} {
+		named := b
+		named.Version = version
+		named.Repositories = slices.Clone(b.Repositories)
+		named.Repositories[0].Workspace = "default"
+		_, err := open(t).ImportBoard(ctx, named, OnConflictRefuse)
+		wantCode(t, err, Invalid)
+		if !strings.Contains(err.Error(), "names a workspace") {
+			t.Fatalf("version %d with a workspace: %v", version, err)
+		}
+	}
+}
+
+// TestBoardRejectsBadRules: a file's rules keep the ranges .cardout.yaml has.
+func TestBoardRejectsBadRules(t *testing.T) {
+	at := "2026-06-01T00:00:00.000Z"
+	for name, set := range map[string]func(*Rules){
+		"handleTimeMinutes":      func(r *Rules) { r.HandleTime = -5 },
+		"maxRetries":             func(r *Rules) { r.MaxRetries = 21 },
+		"maxReviewRounds":        func(r *Rules) { r.MaxReviewRounds = -1 },
+		"mergeIntervalMinutes":   func(r *Rules) { r.MergeInterval = 24*60 + 1 },
+		"mergeLimit":             func(r *Rules) { r.MergeLimit = 101 },
+		"parallel":               func(r *Rules) { r.Parallel = 9 },
+		"defaultBranch":          func(r *Rules) { r.DefaultBranch = "rel 1" },
+		`defaultBranch "$(id)"`:  func(r *Rules) { r.DefaultBranch = "$(id)" },
+		"defaultBranch \"`id`\"": func(r *Rules) { r.DefaultBranch = "`id`" },
+		`defaultBranch "a;b"`:    func(r *Rules) { r.DefaultBranch = "a;b" },
+		`defaultBranch "rel@1"`:  func(r *Rules) { r.DefaultBranch = "rel@1" },
+	} {
+		rules := DefaultRules()
+		set(&rules)
+		b := BoardFile{Format: BoardFormat, Version: BoardVersion, ExportedAt: at, Repositories: []BoardRepo{{
+			Hash: "00ABCDEF", Name: "x", NextID: 1, ReadStatus: ReadUnknown,
+			Rules: &rules, RulesSyncedAt: at, RulesSyncedBy: "bot",
+		}}}
+		_, err := open(t).ImportBoard(context.Background(), b, OnConflictRefuse)
+		wantCode(t, err, Invalid)
+		if !strings.Contains(err.Error(), name) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+}
+
+// TestBoardChecksCardText: branch and pr are checked as card_link checks them, and text is
+// stored trimmed, as a created card's is.
+func TestBoardChecksCardText(t *testing.T) {
+	at := "2026-06-01T00:00:00.000Z"
+	ada := Actor{Kind: "human", Name: "ada"}
+	card := func() BoardCard {
+		return BoardCard{
+			Key: "CO-00ABCDEF-1", ID: 1, Type: "task", Status: "initial", Subject: "s",
+			AC: []string{}, Rank: 1, CreatedAt: at, UpdatedAt: at,
+			Activity: []Event{{At: at, Actor: ada, Kind: "created", Text: "Created task"}},
+		}
+	}
+	file := func(c BoardCard) BoardFile {
+		return BoardFile{Format: BoardFormat, Version: BoardVersion, ExportedAt: at, Repositories: []BoardRepo{{
+			Hash: "00ABCDEF", Name: "x", NextID: 2, ReadStatus: ReadUnknown, Cards: []BoardCard{c},
+		}}}
+	}
+	for name, set := range map[string]func(*BoardCard){
+		"bad branch":        func(c *BoardCard) { v := "feat..x"; c.Branch = &v },
+		"bad branch -x":     func(c *BoardCard) { v := "-x"; c.Branch = &v },
+		"bad branch feat x": func(c *BoardCard) { v := "feat x"; c.Branch = &v },
+		"pr must be":        func(c *BoardCard) { v := "javascript:alert(1)"; c.PR = &v },
+	} {
+		c := card()
+		set(&c)
+		_, err := open(t).ImportBoard(context.Background(), file(c), OnConflictRefuse)
+		wantCode(t, err, Invalid)
+		if !strings.Contains(err.Error(), name) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	c := card()
+	branch, pr := " feat/x ", " https://example.invalid/pr/1 "
+	c.Branch, c.PR, c.Summary, c.AC = &branch, &pr, "  the summary \n", []string{" one ", "two\t"}
+	s := open(t)
+	if _, err := s.ImportBoard(context.Background(), file(c), OnConflictRefuse); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetCard(context.Background(), c.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *got.Branch != "feat/x" || *got.PR != "https://example.invalid/pr/1" || got.Summary != "the summary" || !slices.Equal(got.AC, []string{"one", "two"}) {
+		t.Fatalf("card = %q %q %q %q", *got.Branch, *got.PR, got.Summary, got.AC)
+	}
+}
+
+// TestBoardKeepsLegacyBranches: a branch stored before 10b574d tightened the check still imports.
+func TestBoardKeepsLegacyBranches(t *testing.T) {
+	at := "2026-06-01T00:00:00.000Z"
+	ada := Actor{Kind: "human", Name: "ada"}
+	rules := DefaultRules()
+	rules.DefaultBranch = "x..y/"
+	branch := "feature.lock"
+	b := BoardFile{Format: BoardFormat, Version: BoardVersion, ExportedAt: at, Repositories: []BoardRepo{{
+		Hash: "00ABCDEF", Name: "x", NextID: 2, ReadStatus: ReadUnknown,
+		Rules: &rules, RulesSyncedAt: at, RulesSyncedBy: "bot",
+		Cards: []BoardCard{{
+			Key: "CO-00ABCDEF-1", ID: 1, Type: "task", Status: "initial", Subject: "s",
+			AC: []string{}, Rank: 1, CreatedAt: at, UpdatedAt: at, Branch: &branch,
+			Activity: []Event{{At: at, Actor: ada, Kind: "created", Text: "Created task"}},
+		}},
+	}}}
+	s := open(t)
+	if _, err := s.ImportBoard(context.Background(), b, OnConflictRefuse); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetCard(context.Background(), "CO-00ABCDEF-1")
+	if err != nil || *got.Branch != branch {
+		t.Fatalf("card = %+v, %v", got, err)
+	}
+	if r, err := s.GetRules(context.Background(), "00ABCDEF"); err != nil || r.DefaultBranch != "x..y/" {
+		t.Fatalf("rules = %+v, %v", r, err)
+	}
+}

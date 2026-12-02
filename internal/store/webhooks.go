@@ -17,9 +17,28 @@ const MaxDeliveryID = 100
 // webhooksLock is the write lock of recording webhook deliveries.
 const webhooksLock = "webhooks"
 
-func (s *SQL) WebhookDelivery(ctx context.Context, id string) (bool, error) {
+func validDeliveryID(id string) error {
 	if id == "" || len(id) > MaxDeliveryID {
-		return false, fail(Invalid, "a delivery id has 1 to %d characters", MaxDeliveryID)
+		return fail(Invalid, "a delivery id has 1 to %d characters", MaxDeliveryID)
+	}
+	return nil
+}
+
+func (s *SQL) WebhookDeliverySeen(ctx context.Context, id string) (bool, error) {
+	if err := validDeliveryID(id); err != nil {
+		return false, err
+	}
+	cutoff := s.now().UTC().Add(-WebhookReplayWindow).Format(timeLayout)
+	ctx = context.WithValue(ctx, scopeKey{}, nil)
+	var n int
+	err := s.db.QueryRowContext(ctx, s.q("SELECT COUNT(*) FROM webhook_deliveries WHERE delivery_id = ? AND received_at >= ?"),
+		id, cutoff).Scan(&n)
+	return n > 0, err
+}
+
+func (s *SQL) WebhookDelivery(ctx context.Context, id string) (bool, error) {
+	if err := validDeliveryID(id); err != nil {
+		return false, err
 	}
 	now := s.now().UTC()
 	cutoff := now.Add(-WebhookReplayWindow).Format(timeLayout)

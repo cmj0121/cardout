@@ -25,9 +25,10 @@ type issueImporter struct {
 	gh gitsrc.GitHubAPI
 }
 
-// importIssues reads the repository's open issues with its own token (or the account's it
-// borrows) and files each issue no card links to yet. It needs a browser session: an MCP
-// client or an agent has none, so it cannot import.
+// importIssues reads the repository's open issues with the token repoCreds picks for it (the
+// workspace installation's, its own, or the account's it borrows) and files each issue no card
+// links to yet. It needs a browser session: an MCP client or an agent has none, so it cannot
+// import.
 func (p *issueImporter) importIssues(c *gin.Context) {
 	if p.au == nil || p.gh == nil {
 		errorJSON(c, http.StatusNotFound, string(store.NotFound), "GitHub sign-in is not configured")
@@ -53,7 +54,11 @@ func (p *issueImporter) importIssues(c *gin.Context) {
 		errorJSON(c, http.StatusBadRequest, string(store.Invalid), "only a repository on github.com has GitHub issues to import")
 		return
 	}
-	token, err := p.st.RepoToken(ctx, hash)
+	token, inst, err := p.mc.creds.tokenOf(ctx, hash, u)
+	if _, ok := errors.AsType[*gitsrc.ReadError](err); ok {
+		errorJSON(c, http.StatusBadGateway, "unavailable", issuesMessage(ctx, err))
+		return
+	}
 	if err != nil {
 		p.fail(c, err)
 		return
@@ -67,6 +72,7 @@ func (p *issueImporter) importIssues(c *gin.Context) {
 	defer cancel()
 	issues, err := p.gh.RepoIssues(lctx, token, u.Owner+"/"+u.Name)
 	if err != nil {
+		p.mc.creds.rateLimited(inst, err)
 		ev := p.logger.Warn().Str("repo", hash).Str("login", s.Login)
 		if e, ok := errors.AsType[*gitsrc.ReadError](err); ok {
 			ev = ev.Str("reason", e.Reason)

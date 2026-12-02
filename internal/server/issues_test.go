@@ -233,3 +233,80 @@ func TestIssueCard(t *testing.T) {
 		t.Fatalf("summary = %q", got)
 	}
 }
+
+// installIssuesAPI is octocat's GitHub whose issues read only with the installation token.
+type installIssuesAPI struct {
+	*installAPI
+	mu     sync.Mutex
+	tokens []string
+}
+
+func (f *installIssuesAPI) RepoIssues(_ context.Context, token, fullName string) ([]gitsrc.Issue, error) {
+	f.mu.Lock()
+	f.tokens = append(f.tokens, token)
+	f.mu.Unlock()
+	if token != instToken || fullName != "octo/issues" {
+		return nil, &gitsrc.ReadError{Reason: gitsrc.ReasonNotFound}
+	}
+	return []gitsrc.Issue{{Number: 8, Title: "Private bug", URL: "https://github.com/octo/issues/issues/8", Labels: []string{"bug"}}}, nil
+}
+
+func newInstallIssuesEnv(t *testing.T) (*installEnv, *installIssuesAPI) {
+	t.Helper()
+	loop, stop := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	api := &installIssuesAPI{installAPI: &installAPI{fakeGitHubAPI: fakeGitHubAPI{user: octocat}, installs: []gitsrc.UserInstallation{{ID: 7, Account: "octo"}}}}
+	rd := &installReader{fakeReader: newFakeReader(), private: map[string]bool{}}
+	ae := newAuthEnv(t, api, WithReader(rd), WithGitHubApp(&fakeApp{}, "whsec_test"), WithMergeCheck(loop, &wg))
+	t.Cleanup(func() { stop(); wg.Wait() })
+	return &installEnv{authEnv: ae, api: api.installAPI, rd: rd, cookie: ae.signIn(t)}, api
+}
+
+// TestImportIssuesInstallationUnavailable: when the workspace's installation cannot give a
+// token, the import answers in GitHub's words without reading any issue.
+func TestImportIssuesInstallationUnavailable(t *testing.T) {
+	e, api := newInstallIssuesEnv(t)
+	ctx := context.Background()
+	repo, err := e.st.CreateRepo(ctx, store.NewRepo{URL: "https://github.com/octo/issues"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.LinkInstallation(ctx, store.DefaultWorkspace, store.Installation{ID: 9, Account: "gone"}); err != nil {
+		t.Fatal(err)
+	}
+	rec := e.post(t, "/api/v1/repos/"+repo.Hash+"/issues/import", "")
+	if rec.code != http.StatusBadGateway || !strings.Contains(rec.body, "GitHub cannot find the repository") {
+		t.Fatalf("import = %d %s", rec.code, rec.body)
+	}
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if len(api.tokens) != 0 {
+		t.Fatalf("issues read %d times", len(api.tokens))
+	}
+}
+
+// TestImportIssuesWithInstallation: a repository read only through the workspace's GitHub App
+// installation, with no token of its own, imports its issues with the installation token.
+func TestImportIssuesWithInstallation(t *testing.T) {
+	e, api := newInstallIssuesEnv(t)
+	repo, err := e.st.CreateRepo(context.Background(), store.NewRepo{URL: "https://github.com/octo/issues"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.link(t, "/api/v1", 7, e.start(t, "/api/v1")); rec.code != http.StatusOK {
+		t.Fatalf("link = %d %s", rec.code, rec.body)
+	}
+	rec := e.post(t, "/api/v1/repos/"+repo.Hash+"/issues/import", "")
+	var out issuesOut
+	if rec.code != http.StatusOK || json.Unmarshal([]byte(rec.body), &out) != nil {
+		t.Fatalf("import = %d %s", rec.code, rec.body)
+	}
+	if len(out.Imported) != 1 || out.Imported[0].Issue.Number != 8 || out.Imported[0].Type != "bug" {
+		t.Fatalf("import = %s", rec.body)
+	}
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if len(api.tokens) != 1 || api.tokens[0] != instToken {
+		t.Fatalf("issues read with %d calls, want the installation token", len(api.tokens))
+	}
+}

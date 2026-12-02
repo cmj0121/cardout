@@ -87,6 +87,12 @@ func TestAdminDefaultsToOwner(t *testing.T) {
 	wantError(t, e.bearer(t, value, "PUT", path, body), http.StatusConflict, "forbidden")
 	noOrigin := e.do(t, e.h, svcClient{remote: svcRemote, host: svcHost, cookie: e.owner}, "PUT", path, body)
 	wantError(t, noOrigin, http.StatusConflict, "forbidden")
+	// a same-origin GET carries no Origin: the board's session alone reads the admin API
+	if rec := e.do(t, e.h, svcClient{remote: svcRemote, host: svcHost, cookie: e.owner}, "GET", "/api/v1/admin/audit", ""); rec.Code != http.StatusOK {
+		t.Fatalf("same-origin admin GET = %d %s", rec.Code, rec.Body)
+	}
+	wantError(t, e.do(t, e.h, svcClient{remote: svcRemote, host: svcHost, cookie: e.hubot}, "GET", "/api/v1/admin/audit", ""), http.StatusConflict, "forbidden")
+	wantError(t, e.bearer(t, svcToken, "GET", "/api/v1/admin/audit", ""), http.StatusConflict, "forbidden")
 	acme, err := e.st.WorkspaceID(context.Background(), "acme")
 	if err != nil {
 		t.Fatal(err)

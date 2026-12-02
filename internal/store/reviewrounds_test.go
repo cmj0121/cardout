@@ -43,10 +43,11 @@ func TestRequestChangesCountsRoundsAndBlocks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e = last(card)
-	if card.Status != "blocked" || card.ReviewRounds != 2 || card.Pick != nil || e.Kind != "block" || e.To != "blocked" ||
-		!strings.HasPrefix(e.Text, "again\n\n") || !strings.Contains(e.Text, "2 of 2") || !strings.Contains(e.Text, "blocked.max_review_rounds") {
-		t.Fatalf("round 2: card = %+v, event = %+v", card, e)
+	block, notice := card.Activity[len(card.Activity)-2], last(card)
+	if card.Status != "blocked" || card.ReviewRounds != 2 || card.Pick != nil || block.Kind != "block" || block.To != "blocked" ||
+		block.Text != "again" || notice.Kind != "block" || notice.Actor != System || notice.To != "" || !strings.Contains(notice.Text, "2 of 2") ||
+		!strings.Contains(notice.Text, "blocked.max_review_rounds") {
+		t.Fatalf("round 2: card = %+v, events = %+v, %+v", card, block, notice)
 	}
 
 	card, err = s.Unblock(ctx, ka(3), "processing", "go on", human)
@@ -125,5 +126,32 @@ func TestRulesWithoutReviewRoundsReadDefault(t *testing.T) {
 	}
 	if r.MaxReviewRounds != 3 {
 		t.Fatalf("MaxReviewRounds = %d, want 3", r.MaxReviewRounds)
+	}
+}
+
+// TestRequestChangesLimitKeepsAFullComment: a comment at the event limit blocks the card whole,
+// with the round-limit notice beside it, so every event still fits the limit an import checks.
+func TestRequestChangesLimitKeepsAFullComment(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	if _, _, err := s.SyncRules(ctx, repoA, []byte("version: 1\nblocked:\n  max_review_rounds: 1\n"), SourceAgent, agentA); err != nil {
+		t.Fatal(err)
+	}
+	giveAC(t, s, ka(3))
+	queue(t, s, ka(3))
+	claude := hold(t, s, ka(3), agentA)
+	setStatus(t, s, ka(3), "verifying")
+	full := strings.Repeat("r", MaxEventText)
+	card, err := s.RequestChanges(ctx, ka(3), full, claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if card.Status != "blocked" || card.Activity[len(card.Activity)-2].Text != full {
+		t.Fatalf("card = %s, events = %+v", card.Status, card.Activity[len(card.Activity)-2:])
+	}
+	for _, e := range card.Activity {
+		if err := maxRunes(e.Text, "activity", MaxEventText); err != nil {
+			t.Fatalf("event %s: %v", e.Kind, err)
+		}
 	}
 }

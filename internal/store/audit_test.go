@@ -347,3 +347,47 @@ func TestAuditWorkspaceState(t *testing.T) {
 		t.Fatalf("state rows = %q, want %q", states, want)
 	}
 }
+
+// TestAuditRepoUpdate: each change to a repository's settings writes a repo.update row naming
+// the fields it changed, never their values; a change that changes nothing writes none.
+func TestAuditRepoUpdate(t *testing.T) {
+	s := openStore(t, WithSecret(testBox(t, masterNew)))
+	alice := Actor{Kind: "human", Name: "alice"}
+	ctx := AuditAs(context.Background(), alice)
+	legacyRepo(t, s, repoA)
+	const secretTok = "ghp_auditSecretValue"
+	for _, p := range []RepoPatch{
+		{SetURL: true, URL: "https://github.com/cmj/audited", SetName: true, Name: "Hidden Name"},
+		{SetName: true, Name: "Hidden Name"},
+		{SetToken: true, Token: new(secretTok)},
+		{SetToken: true, Token: new(secretTok + "2")},
+		{SetToken: true},
+		{SetToken: true},
+	} {
+		if _, err := s.UpdateRepo(ctx, repoA, p); err != nil {
+			t.Fatalf("UpdateRepo(%+v) = %v", p, err)
+		}
+	}
+	var got []string
+	for _, e := range auditOf(t, s, DefaultWorkspace) {
+		if e.Action != AuditRepoUpdate {
+			continue
+		}
+		if e.Actor != alice || strings.Contains(string(e.Detail), secretTok) || strings.Contains(string(e.Detail), "Hidden") ||
+			strings.Contains(string(e.Detail), "github.com") {
+			t.Fatalf("repo.update row = %+v, %s", e, e.Detail)
+		}
+		d := detail(t, e)
+		if d["repo"] != repoA {
+			t.Fatalf("repo.update detail = %s", e.Detail)
+		}
+		var fields []string
+		for _, f := range d["changed"].([]any) {
+			fields = append(fields, f.(string))
+		}
+		got = append(got, strings.Join(fields, ","))
+	}
+	if want := []string{"url,name", "token", "token", "token"}; !slices.Equal(got, want) {
+		t.Fatalf("repo.update rows = %q, want %q", got, want)
+	}
+}

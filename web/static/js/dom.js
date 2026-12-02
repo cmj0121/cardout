@@ -494,9 +494,11 @@ const ART = {
   ],
 };
 
-const make = (tag, attrs) => {
+// → an SVG element with `attrs` set and, when given, its text.
+export const svgElement = (tag, attrs, text) => {
   const el = document.createElementNS(SVG_NS, tag);
   for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  if (text != null) el.textContent = text;
   return el;
 };
 
@@ -504,7 +506,7 @@ let maskSeq = 0;
 
 // → the 16x16 icon: outline by default, its solid form when active.
 export function icon(name, { active = false } = {}) {
-  const root = make("svg", {
+  const root = svgElement("svg", {
     class: active ? `icon icon-${name} icon-solid` : `icon icon-${name}`,
     viewBox: "0 0 16 16",
     width: 16,
@@ -519,16 +521,16 @@ export function icon(name, { active = false } = {}) {
   });
   const shapes = ICONS[name];
   if (!active) {
-    root.append(...shapes.map(([tag, attrs]) => make(tag, attrs)));
+    root.append(...shapes.map(([tag, attrs]) => svgElement(tag, attrs)));
     return root;
   }
   const { fill = [], cut = [], line = [], skip = [] } = SOLID[name];
   const shape = (s) => (typeof s === "number" ? shapes[s] : s);
-  const body = make("g", { fill: "currentColor" });
-  body.append(...fill.map(shape).map(([tag, attrs]) => make(tag, attrs)));
+  const body = svgElement("g", { fill: "currentColor" });
+  body.append(...fill.map(shape).map(([tag, attrs]) => svgElement(tag, attrs)));
   if (cut.length) {
     const id = `icon-cut-${++maskSeq}`;
-    const mask = make("mask", {
+    const mask = svgElement("mask", {
       id,
       maskUnits: "userSpaceOnUse",
       x: 0,
@@ -537,9 +539,14 @@ export function icon(name, { active = false } = {}) {
       height: 16,
     });
     mask.append(
-      make("rect", { width: 16, height: 16, fill: "white", stroke: "none" }),
+      svgElement("rect", {
+        width: 16,
+        height: 16,
+        fill: "white",
+        stroke: "none",
+      }),
       ...cut.map(shape).map(([tag, attrs]) =>
-        make(tag, {
+        svgElement(tag, {
           ...attrs,
           fill: attrs.fill && attrs.fill !== "none" ? "black" : "none",
           stroke: attrs.stroke === "none" ? "none" : "black",
@@ -555,7 +562,7 @@ export function icon(name, { active = false } = {}) {
     ...shapes
       .filter((_, i) => !named.has(i))
       .concat(line)
-      .map(([tag, attrs]) => make(tag, attrs)),
+      .map(([tag, attrs]) => svgElement(tag, attrs)),
   );
   return root;
 }
@@ -602,6 +609,91 @@ export async function copyText(
   } catch {
     return false;
   }
+}
+
+const TAB_STEP = { ArrowLeft: -1, ArrowRight: 1 };
+
+// The WAI-ARIA tabs pattern: a tablist whose arrow keys, Home and End move
+// the selection and focus together over the enabled tabs, and one panel per
+// tab. Ids and classes come from `name`: <name>-tabs, <name>-tab-<id> and
+// <name>-panel-<id>. tabs: [{ id, label, disabled, tab, panel, body }], where
+// tab and panel are extra attributes. onSelect(id) runs on each change.
+export function tabbed({ name, label, tabs, onSelect = () => {} }) {
+  const ids = tabs.map((tab) => tab.id);
+  const enabled = tabs.filter((tab) => !tab.disabled).map((tab) => tab.id);
+  const buttons = tabs.map((tab) =>
+    h(
+      "button",
+      {
+        type: "button",
+        role: "tab",
+        id: `${name}-tab-${tab.id}`,
+        class: `${name}-tab`,
+        "aria-controls": `${name}-panel-${tab.id}`,
+        "aria-selected": "false",
+        "aria-disabled": tab.disabled ? "true" : null,
+        tabindex: "-1",
+        onClick: () => select(tab.id),
+        ...tab.tab,
+      },
+      tab.label,
+    ),
+  );
+  const panels = tabs.map((tab) =>
+    h(
+      "div",
+      {
+        role: "tabpanel",
+        id: `${name}-panel-${tab.id}`,
+        class: `${name}-panel`,
+        "aria-labelledby": `${name}-tab-${tab.id}`,
+        hidden: true,
+        ...tab.panel,
+      },
+      tab.body,
+    ),
+  );
+  const tablist = h(
+    "div",
+    {
+      role: "tablist",
+      class: `${name}-tabs`,
+      "aria-label": label,
+      onKeydown: (e) => {
+        if (!buttons.includes(e.target)) return;
+        const at = enabled.indexOf(current);
+        const count = enabled.length;
+        const next =
+          e.key in TAB_STEP
+            ? enabled[(at + TAB_STEP[e.key] + count) % count]
+            : { Home: enabled[0], End: enabled.at(-1) }[e.key];
+        if (!next) return;
+        e.preventDefault();
+        select(next);
+        buttons[ids.indexOf(next)].focus();
+      },
+    },
+    buttons,
+  );
+  let current = null;
+  function select(id) {
+    if (!enabled.includes(id) || id === current) return;
+    current = id;
+    buttons.forEach((button, i) => {
+      const on = ids[i] === id;
+      button.setAttribute("aria-selected", String(on));
+      button.setAttribute("tabindex", on ? "0" : "-1");
+      if (on) panels[i].removeAttribute("hidden");
+      else panels[i].setAttribute("hidden", "");
+    });
+    // A narrow tab row scrolls: keep the open tab in view.
+    buttons[ids.indexOf(id)].scrollIntoView?.({
+      block: "nearest",
+      inline: "nearest",
+    });
+    onSelect(id);
+  }
+  return { tablist, buttons, panels, select, selected: () => current };
 }
 
 // Renames an iconAction control: its accessible name and its tip.
@@ -655,7 +747,7 @@ export function watchTips(doc = globalThis.document) {
 }
 
 export function illustration(name) {
-  const root = make("svg", {
+  const root = svgElement("svg", {
     class: `art art-${name}`,
     viewBox: "0 0 64 48",
     width: 64,
@@ -666,7 +758,7 @@ export function illustration(name) {
     "aria-hidden": "true",
     focusable: "false",
   });
-  root.append(...ART[name].map(([tag, attrs]) => make(tag, attrs)));
+  root.append(...ART[name].map(([tag, attrs]) => svgElement(tag, attrs)));
   return root;
 }
 

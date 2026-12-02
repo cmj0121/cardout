@@ -14,30 +14,35 @@ const leaderLockID int64 = 0x636172646F7574 // "cardout"
 // The returned function releases the lock; it is safe to call more than once.
 // The caller must release only after the database is closed, so the next process
 // cannot open it while this one still writes.
-func AcquireLeader(ctx context.Context, cfg Config) (func(), error) {
+// lost receives the error once if the lock is lost while held (a PostgreSQL lock
+// connection that stops answering its ping); after that this process is no longer
+// the leader and must stop writing. A file lock cannot be lost, so its lost never fires.
+func AcquireLeader(ctx context.Context, cfg Config) (release func(), lost <-chan error, err error) {
 	return lockLeader(ctx, cfg, true)
 }
 
 // TryLeader takes the leader lock without waiting. When another process holds it,
 // the error has code Busy.
 func TryLeader(ctx context.Context, cfg Config) (func(), error) {
-	return lockLeader(ctx, cfg, false)
+	release, _, err := lockLeader(ctx, cfg, false)
+	return release, err
 }
 
-func lockLeader(ctx context.Context, cfg Config, block bool) (func(), error) {
+func lockLeader(ctx context.Context, cfg Config, block bool) (func(), <-chan error, error) {
 	switch cfg.Driver {
 	case "sqlite", "":
 		if cfg.DSN == "" {
-			return nil, fmt.Errorf("sqlite leader lock needs a database path")
+			return nil, nil, fmt.Errorf("sqlite leader lock needs a database path")
 		}
-		return lockFile(ctx, cfg.DSN+".leader.lock", block)
+		release, err := lockFile(ctx, cfg.DSN+".leader.lock", block)
+		return release, nil, err
 	case "postgres":
 		if cfg.DSN == "" {
-			return nil, fmt.Errorf("postgres leader lock needs a DSN")
+			return nil, nil, fmt.Errorf("postgres leader lock needs a DSN")
 		}
 		return lockPostgres(ctx, cfg.DSN, block)
 	default:
-		return nil, fmt.Errorf("unknown database driver %q", cfg.Driver)
+		return nil, nil, fmt.Errorf("unknown database driver %q", cfg.Driver)
 	}
 }
 

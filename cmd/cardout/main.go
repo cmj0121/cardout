@@ -157,7 +157,7 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	opts = append(opts, server.WithWorkspaces(perUser), server.WithWorkerShare(share),
 		server.WithGitHubAPI(gitsrc.NewGitHubAPI(nil, "", logger)),
 		server.WithAdmins(envList(adminsEnv)), server.WithRateLimits(limits))
-	app, err := githubAppConfig()
+	app, err := githubAppConfig(logger)
 	if err != nil {
 		return err
 	}
@@ -201,13 +201,16 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 		defer standby.shutdown()
 	}
 	logger.Info().Str("driver", cfg.Driver).Msg("waiting for the leader lock")
-	release, err := store.AcquireLeader(ctx, cfg)
+	release, lost, err := store.AcquireLeader(ctx, cfg)
 	if err != nil {
 		return err
 	}
 	// Close the database before the lock goes, so the next process cannot open it early.
 	defer release()
 	logger.Info().Msg("leader lock held")
+	lc, leaderErr := followLeader(lc, lost, logger)
+	defer func() { err = errors.Join(err, leaderErr()) }()
+	ctx = lc.drain
 	st, err := openDB(ctx, cfg, box, logger)
 	if err != nil {
 		return err
@@ -282,6 +285,34 @@ func watchSignals(sigs <-chan os.Signal, logger zerolog.Logger) lifecycle {
 		}
 	}()
 	return lc
+}
+
+// followLeader returns lc ended at once, without a drain, when lost fires: a process that
+// is no longer the leader must stop serving and writing. done stops the watch and returns
+// the loss, if any, so serve exits non-zero and the supervisor restarts it.
+func followLeader(lc lifecycle, lost <-chan error, logger zerolog.Logger) (_ lifecycle, done func() error) {
+	drain, endDrain := context.WithCancel(lc.drain)
+	stop, endStop := context.WithCancel(lc.stop)
+	quit, watched := make(chan struct{}), make(chan struct{})
+	var lostErr error
+	go func() {
+		defer close(watched)
+		select {
+		case lostErr = <-lost:
+			logger.Error().Err(lostErr).Msg("leader lock lost: stopping without a drain")
+			lc.flag.Start()
+			endDrain()
+			endStop()
+		case <-quit:
+		}
+	}()
+	return lifecycle{flag: lc.flag, drain: drain, stop: stop}, func() error {
+		close(quit)
+		<-watched
+		endDrain()
+		endStop()
+		return lostErr
+	}
 }
 
 // secretEnv names the master secret; it is read from the environment (or .env) only, never a
@@ -427,8 +458,8 @@ type githubApp struct {
 // from the environment; nil when none is set, and an error naming the missing ones when only
 // some are. The key is the App's PEM private key; a literal \n in it reads as a newline. It may
 // instead come from the file CARDOUT_GITHUB_APP_KEY_FILE names, such as a mounted .pem; the two
-// together stop the server.
-func githubAppConfig() (*githubApp, error) {
+// together stop the server, and a file that its group or others may read logs a warning.
+func githubAppConfig(logger zerolog.Logger) (*githubApp, error) {
 	id, key, secret := os.Getenv(githubAppIDEnv), os.Getenv(githubAppKeyEnv), os.Getenv(githubWebhookSecretEnv)
 	keyFile := strings.TrimSpace(os.Getenv(githubAppKeyFileEnv))
 	for _, name := range []string{githubAppKeyEnv, githubAppKeyFileEnv, githubWebhookSecretEnv} {
@@ -445,6 +476,10 @@ func githubAppConfig() (*githubApp, error) {
 			return nil, fmt.Errorf("%s: %w", githubAppKeyFileEnv, err)
 		}
 		key = string(b)
+		if info, err := os.Stat(keyFile); err == nil && info.Mode().Perm()&0o077 != 0 {
+			logger.Warn().Str("file", keyFile).Str("mode", info.Mode().Perm().String()).
+				Msg(githubAppKeyFileEnv + " is readable by its group or others; chmod 600 it")
+		}
 	}
 	var missing []string
 	for name, v := range map[string]string{githubAppIDEnv: id, githubAppKeyEnv: key, githubWebhookSecretEnv: secret} {
@@ -643,8 +678,9 @@ func dbConfig() (store.Config, error) {
 	return cfg, nil
 }
 
-// openDB opens and migrates the database cfg names and logs where it is, with any password redacted.
-func openDB(ctx context.Context, cfg store.Config, box *secret.Box, logger zerolog.Logger) (*store.SQL, error) {
+// openDB opens the database cfg names, migrating it unless opts hold store.WithoutMigrate, and logs
+// where it is, with any password redacted.
+func openDB(ctx context.Context, cfg store.Config, box *secret.Box, logger zerolog.Logger, opts ...store.Option) (*store.SQL, error) {
 	where := redactDSN(cfg.DSN)
 	if cfg.Driver == "sqlite" {
 		abs, err := filepath.Abs(cfg.DSN)
@@ -657,7 +693,8 @@ func openDB(ctx context.Context, cfg store.Config, box *secret.Box, logger zerol
 	if err != nil {
 		return nil, err
 	}
-	st, err := store.Open(ctx, cfg, store.WithSecret(box), store.WithGitHosts(envList(gitHostsEnv)), store.WithGraceDays(grace))
+	opts = append([]store.Option{store.WithSecret(box), store.WithGitHosts(envList(gitHostsEnv)), store.WithGraceDays(grace), store.WithLogger(logger)}, opts...)
+	st, err := store.Open(ctx, cfg, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("open %s database %s: %w", cfg.Driver, where, err)
 	}
@@ -757,7 +794,7 @@ func serve(lc lifecycle, listen string, st store.Store, logger zerolog.Logger, o
 }
 
 func main() {
-	_ = godotenv.Load() // .env is optional; without one the environment alone is read
+	loadDotEnv(".env")
 	var cli CLI
 	parser := kong.Must(&cli,
 		kong.Name("cardout"),
@@ -780,6 +817,22 @@ func main() {
 
 	ctx.Bind(logger)
 	ctx.FatalIfErrorf(ctx.Run())
+}
+
+// loadDotEnv sets each variable of the optional file that the environment does not already set,
+// as godotenv.Load does, except cloneServerEnv: clone takes its server from --server or the
+// process environment only, so a .env in whatever directory it runs in cannot redirect the token.
+func loadDotEnv(file string) {
+	env, err := godotenv.Read(file)
+	if err != nil {
+		return
+	}
+	for k, v := range env {
+		if _, set := os.LookupEnv(k); set || k == cloneServerEnv {
+			continue
+		}
+		_ = os.Setenv(k, v)
+	}
 }
 
 // dbFlagHint points a removed --db flag at the variable that replaced it.

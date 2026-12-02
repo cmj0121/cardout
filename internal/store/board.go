@@ -11,13 +11,15 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
 	// BoardFormat is the format field of an exported board file.
 	BoardFormat = "cardout-board"
-	// BoardVersion is the file version this binary writes. It also reads LegacyBoardVersion.
-	BoardVersion = 2
+	// BoardVersion is the file version this binary writes: version 3 added each repository's
+	// workspace. It also reads versions 2 and LegacyBoardVersion, which carry no workspace.
+	BoardVersion = 3
 	// LegacyBoardVersion is a file from before goal verification: an epic or story whose children
 	// had all ended with one merged was merged, and its import keeps it merged (keepLegacyMerged).
 	LegacyBoardVersion = 1
@@ -42,6 +44,7 @@ type BoardFile struct {
 // BoardRepo is one repository and the cards on it. Rules is null when none were stored.
 type BoardRepo struct {
 	Hash          string      `json:"hash"`
+	Workspace     string      `json:"workspace,omitempty"` // the owning workspace's slug; empty = default
 	Name          string      `json:"name"`
 	NextID        int         `json:"nextId"`
 	URL           *string     `json:"url"`
@@ -152,14 +155,15 @@ func (s *SQL) ExportBoard(ctx context.Context) (BoardFile, error) {
 }
 
 func (s *SQL) exportRepos(ctx context.Context, q querier) ([]BoardRepo, error) {
-	rows, err := q.QueryContext(ctx, `
+	rows, err := q.QueryContext(ctx, s.q(`
 		SELECT hash, name, next_id, url, default_branch, read_status, last_read_error, last_read_at,
 			rules_hash, cursor_sha, cursor_at, last_check_at,
 			(SELECT rules FROM repo_rules rr WHERE rr.repo = repos.hash),
 			(SELECT synced_at FROM repo_rules rr WHERE rr.repo = repos.hash),
 			(SELECT synced_by FROM repo_rules rr WHERE rr.repo = repos.hash),
-			(SELECT source FROM repo_rules rr WHERE rr.repo = repos.hash)
-		FROM repos WHERE TRUE`+repoScope(ctx, "")+` ORDER BY hash`)
+			(SELECT source FROM repo_rules rr WHERE rr.repo = repos.hash),
+			(SELECT slug FROM workspaces w WHERE w.id = repos.workspace_id AND w.id <> ?)
+		FROM repos WHERE TRUE`+repoScope(ctx, "")+` ORDER BY hash`), DefaultWorkspace)
 	if err != nil {
 		return nil, err
 	}
@@ -167,11 +171,12 @@ func (s *SQL) exportRepos(ctx context.Context, q querier) ([]BoardRepo, error) {
 	out := []BoardRepo{}
 	for rows.Next() {
 		var r BoardRepo
-		var url, branch, readErr, readAt, rulesHash, cursorSHA, cursorAt, checkAt, rules, syncedAt, syncedBy, source sql.NullString
+		var url, branch, readErr, readAt, rulesHash, cursorSHA, cursorAt, checkAt, rules, syncedAt, syncedBy, source, workspace sql.NullString
 		if err := rows.Scan(&r.Hash, &r.Name, &r.NextID, &url, &branch, &r.ReadStatus, &readErr, &readAt,
-			&rulesHash, &cursorSHA, &cursorAt, &checkAt, &rules, &syncedAt, &syncedBy, &source); err != nil {
+			&rulesHash, &cursorSHA, &cursorAt, &checkAt, &rules, &syncedAt, &syncedBy, &source, &workspace); err != nil {
 			return nil, err
 		}
+		r.Workspace = workspace.String
 		r.URL, r.DefaultBranch, r.LastReadError, r.LastReadAt = nullStr(url), nullStr(branch), nullStr(readErr), nullStr(readAt)
 		r.RulesHash, r.CursorAt, r.LastCheckAt = nullStr(rulesHash), nullStr(cursorAt), nullStr(checkAt)
 		r.CursorSHA = cursorSHA.String
@@ -320,23 +325,34 @@ func (s *SQL) ImportBoard(ctx context.Context, b BoardFile, onConflict string) (
 }
 
 func (s *SQL) importTx(ctx context.Context, tx *sql.Tx, b BoardFile, onConflict string) (ImportResult, error) {
-	have := map[string]string{}
-	byURL := map[string]string{}
-	// imported repos join the default workspace, so only its URLs can clash; hashes are global
-	rows, err := tx.QueryContext(ctx, s.q("SELECT hash, CASE WHEN workspace_id = ? THEN url END FROM repos"), DefaultWorkspace)
+	target, err := s.boardWorkspaces(ctx, tx, b)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	type held struct {
+		workspace int64
+		slug      string
+	}
+	have := map[string]held{}
+	byURL := map[int64]map[string]string{}
+	rows, err := tx.QueryContext(ctx, "SELECT r.hash, r.workspace_id, w.slug, r.url FROM repos r JOIN workspaces w ON w.id = r.workspace_id")
 	if err != nil {
 		return ImportResult{}, err
 	}
 	for rows.Next() {
-		var hash string
+		var hash, slug string
+		var workspace int64
 		var url sql.NullString
-		if err := rows.Scan(&hash, &url); err != nil {
+		if err := rows.Scan(&hash, &workspace, &slug, &url); err != nil {
 			closeQuietly(rows)
 			return ImportResult{}, err
 		}
-		have[hash] = url.String
+		have[hash] = held{workspace, slug}
 		if url.Valid {
-			byURL[url.String] = hash
+			if byURL[workspace] == nil {
+				byURL[workspace] = map[string]string{}
+			}
+			byURL[workspace][url.String] = hash
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -349,29 +365,34 @@ func (s *SQL) importTx(ctx context.Context, tx *sql.Tx, b BoardFile, onConflict 
 
 	var clashes []string
 	var replace []string
+	exists := false
 	replaced := map[string]bool{}
 	for _, r := range b.Repositories {
-		if _, ok := have[r.Hash]; ok {
-			if onConflict == OnConflictReplace {
-				replace = append(replace, r.Hash)
-				replaced[r.Hash] = true
-			} else {
-				clashes = append(clashes, fmt.Sprintf("repository %s already exists", r.Hash))
-			}
+		h, ok := have[r.Hash]
+		switch {
+		case !ok:
+		case h.workspace != target[r.Hash]:
+			clashes = append(clashes, fmt.Sprintf("repository %s belongs to workspace %s, file says %s", r.Hash, h.slug, cmpSlug(r.Workspace)))
+		case onConflict == OnConflictReplace:
+			replace = append(replace, r.Hash)
+			replaced[r.Hash] = true
+		default:
+			exists = true
+			clashes = append(clashes, fmt.Sprintf("repository %s already exists", r.Hash))
 		}
 	}
 	for _, r := range b.Repositories {
 		if r.URL == nil {
 			continue
 		}
-		other, ok := byURL[*r.URL]
+		other, ok := byURL[target[r.Hash]][*r.URL]
 		if ok && other != r.Hash && !replaced[other] {
 			clashes = append(clashes, fmt.Sprintf("repository URL %s is already %s", *r.URL, other))
 		}
 	}
 	if len(clashes) > 0 {
 		hint := ""
-		if onConflict == OnConflictRefuse {
+		if exists {
 			hint = "; pass --on-conflict=replace to replace a repository that already exists"
 		}
 		return ImportResult{}, fail(Conflict, "import refused: %s%s", strings.Join(clashes, "; "), hint)
@@ -382,7 +403,7 @@ func (s *SQL) importTx(ctx context.Context, tx *sql.Tx, b BoardFile, onConflict 
 		}
 	}
 	for _, r := range b.Repositories {
-		if err := s.insertRepo(ctx, tx, r); err != nil {
+		if err := s.insertRepo(ctx, tx, target[r.Hash], r); err != nil {
 			return ImportResult{}, err
 		}
 		if b.Version == LegacyBoardVersion {
@@ -396,6 +417,37 @@ func (s *SQL) importTx(ctx context.Context, tx *sql.Tx, b BoardFile, onConflict 
 		}
 	}
 	return ImportResult{Repositories: len(b.Repositories), Replaced: len(replace)}, nil
+}
+
+// boardWorkspaces maps each repository hash of b to the id of the workspace it names. A slug the
+// database does not have refuses the whole file: import never creates a workspace.
+func (s *SQL) boardWorkspaces(ctx context.Context, tx *sql.Tx, b BoardFile) (map[string]int64, error) {
+	ids := map[string]int64{}
+	var unknown []string
+	for _, r := range b.Repositories {
+		slug := cmpSlug(r.Workspace)
+		if _, ok := ids[slug]; ok || slices.Contains(unknown, slug) {
+			continue
+		}
+		var id int64
+		err := tx.QueryRowContext(ctx, s.q("SELECT id FROM workspaces WHERE slug = ?"), slug).Scan(&id)
+		switch {
+		case err == sql.ErrNoRows:
+			unknown = append(unknown, slug)
+		case err != nil:
+			return nil, err
+		default:
+			ids[slug] = id
+		}
+	}
+	if len(unknown) > 0 {
+		return nil, fail(Invalid, "import refused: unknown workspace %s; create it first", strings.Join(unknown, ", "))
+	}
+	target := make(map[string]int64, len(b.Repositories))
+	for _, r := range b.Repositories {
+		target[r.Hash] = ids[cmpSlug(r.Workspace)]
+	}
+	return target, nil
 }
 
 // deleteRepo removes repo hash and everything keyed by it: its cards (their parents first, so
@@ -419,16 +471,16 @@ func (s *SQL) deleteRepo(ctx context.Context, tx *sql.Tx, hash string) error {
 	return nil
 }
 
-func (s *SQL) insertRepo(ctx context.Context, tx *sql.Tx, r BoardRepo) error {
+func (s *SQL) insertRepo(ctx context.Context, tx *sql.Tx, workspace int64, r BoardRepo) error {
 	status := r.ReadStatus
 	if status == "" || status == ReadNoURL {
 		status = ReadUnknown
 	}
 	if _, err := tx.ExecContext(ctx, s.q(`
-		INSERT INTO repos (hash, name, next_id, url, default_branch, read_status, last_read_error, last_read_at,
+		INSERT INTO repos (hash, workspace_id, name, next_id, url, default_branch, read_status, last_read_error, last_read_at,
 			rules_hash, cursor_sha, cursor_at, last_check_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-		r.Hash, r.Name, r.NextID, r.URL, r.DefaultBranch, status, r.LastReadError, r.LastReadAt,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+		r.Hash, workspace, r.Name, r.NextID, r.URL, r.DefaultBranch, status, r.LastReadError, r.LastReadAt,
 		r.RulesHash, nullable(r.CursorSHA), r.CursorAt, r.LastCheckAt); err != nil {
 		return err
 	}
@@ -502,7 +554,7 @@ func validateBoard(b BoardFile) error {
 	if b.Format != BoardFormat {
 		return fail(Invalid, "board format %q is not %s", b.Format, BoardFormat)
 	}
-	if b.Version != BoardVersion && b.Version != LegacyBoardVersion {
+	if b.Version < LegacyBoardVersion || b.Version > BoardVersion {
 		return fail(Invalid, "board version %d is not supported", b.Version)
 	}
 	if _, err := parseStamp(b.ExportedAt, "exportedAt"); err != nil {
@@ -519,6 +571,9 @@ func validateBoard(b BoardFile) error {
 			return fail(Invalid, "repository %s is listed twice", r.Hash)
 		}
 		seenHash[r.Hash] = true
+		if r.Workspace != "" && b.Version < BoardVersion {
+			return fail(Invalid, "repository %s names a workspace, which a version %d board file cannot", r.Hash, b.Version)
+		}
 		if _, err := requireText(r.Name, "name", MaxRepoName); err != nil {
 			return err
 		}
@@ -528,10 +583,12 @@ func validateBoard(b BoardFile) error {
 				return err
 			}
 			r.URL = &u.Canonical
-			if other, ok := seenURL[u.Canonical]; ok {
+			// a URL is unique within a workspace (repos_url), not across them
+			key := cmpSlug(r.Workspace) + " " + u.Canonical
+			if other, ok := seenURL[key]; ok {
 				return fail(Invalid, "repository URL %s is used by %s and %s", u.Canonical, other, r.Hash)
 			}
-			seenURL[u.Canonical] = r.Hash
+			seenURL[key] = r.Hash
 		}
 		if r.ReadStatus != "" && r.ReadStatus != ReadUnknown && r.ReadStatus != ReadOK && r.ReadStatus != ReadUnreadable && r.ReadStatus != ReadNoURL {
 			return fail(Invalid, "repository %s has read status %s", r.Hash, r.ReadStatus)
@@ -564,11 +621,53 @@ func validateBoard(b BoardFile) error {
 				return fail(Invalid, "repository %s has a bad rulesSource %s", r.Hash, r.RulesSource)
 			}
 			*r.Rules = normalizeStoredRules(*r.Rules)
+			if err := checkBoardRules(r.Hash, *r.Rules); err != nil {
+				return err
+			}
 		} else if r.RulesSyncedAt != "" || r.RulesSyncedBy != "" || r.RulesSource != "" {
 			return fail(Invalid, "repository %s has rules sync fields but no rules", r.Hash)
 		}
 		if err := validateCards(r.Hash, r.NextID, r.Cards); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// legacyBranch is checkBranch as it was before 10b574d tightened it to validBranch (which also
+// refuses a trailing .lock and a leading or trailing /): a card's branch stored then must still import.
+func legacyBranch(branch string) (string, error) {
+	b, err := requireText(branch, "branch", MaxBranch)
+	if err != nil {
+		return "", err
+	}
+	if !branchPattern.MatchString(b) || strings.HasPrefix(b, "-") || strings.Contains(b, "..") {
+		return "", fail(Invalid, "bad branch %s", b)
+	}
+	return b, nil
+}
+
+// checkBoardRules holds a file's rules to the ranges a .cardout.yaml may set (rulesFile.apply).
+func checkBoardRules(hash string, r Rules) error {
+	// Looser than validBranch, which 10b574d made git.default_branch's rule: a database from before
+	// may hold a value such as x..y that validBranch refuses, and its export must still import. The
+	// characters stay those of branchPattern, since agents paste the value into shell commands.
+	if !branchPattern.MatchString(r.DefaultBranch) || utf8.RuneCountInString(r.DefaultBranch) > MaxBranch {
+		return fail(Invalid, "repository %s rules defaultBranch %q must be 1..%d characters of [A-Za-z0-9._/-]", hash, r.DefaultBranch, MaxBranch)
+	}
+	for _, n := range []struct {
+		what      string
+		v, lo, hi int
+	}{
+		{"maxRetries", r.MaxRetries, 1, 20},
+		{"maxReviewRounds", r.MaxReviewRounds, 1, 20},
+		{"handleTimeMinutes", r.HandleTime, 5, 24 * 60},
+		{"mergeIntervalMinutes", r.MergeInterval, 1, 24 * 60},
+		{"mergeLimit", r.MergeLimit, 1, 100},
+		{"parallel", r.Parallel, 1, 8},
+	} {
+		if n.v < n.lo || n.v > n.hi {
+			return fail(Invalid, "repository %s rules %s is %d, it must be %d..%d", hash, n.what, n.v, n.lo, n.hi)
 		}
 	}
 	return nil
@@ -610,31 +709,20 @@ func validateCards(hash string, nextID int, cards []BoardCard) error {
 		if err := maxRunes(c.Summary, "summary", MaxSummary); err != nil {
 			return err
 		}
-		if c.AC == nil {
-			c.AC = []string{}
-		}
+		c.Summary = strings.TrimSpace(c.Summary)
 		if err := checkAC(c.AC); err != nil {
 			return err
 		}
+		c.AC = trimAC(c.AC)
 		if c.VerifyFailures < 0 || c.ReviewRounds < 0 || c.MergeChecks < 0 {
 			return fail(Invalid, "card %s has a negative counter", c.Key)
 		}
-		for _, p := range []struct {
-			v    *string
-			what string
-		}{
-			{c.Branch, "branch"},
-			{c.PR, "pr"},
-		} {
-			if p.v != nil {
-				limit := MaxBranch
-				if p.what == "pr" {
-					limit = MaxPR
-				}
-				if _, err := requireText(*p.v, p.what, limit); err != nil {
-					return err
-				}
-			}
+		var err error
+		if c.Branch, err = checkLink(c.Branch, legacyBranch); err != nil {
+			return fail(Invalid, "card %s %s", c.Key, err.Error())
+		}
+		if c.PR, err = checkLink(c.PR, checkPR); err != nil {
+			return fail(Invalid, "card %s %s", c.Key, err.Error())
 		}
 		for _, p := range []struct {
 			v    *string
@@ -905,6 +993,10 @@ func normalizeStoredRules(r Rules) Rules {
 	}
 	if r.Parallel == 0 {
 		r.Parallel = DefaultRules().Parallel
+	}
+	// A file exported before review rounds has no maxReviewRounds; read it as s.rules does.
+	if r.MaxReviewRounds == 0 {
+		r.MaxReviewRounds = DefaultRules().MaxReviewRounds
 	}
 	return r
 }

@@ -12,9 +12,19 @@ mkdir -p "$work/stub"
 cat >"$work/stub/docker" <<'EOF'
 #!/bin/bash
 # Fake docker. State lives in $FAKE: running/<svc>, exists/<svc>,
-# health-fail/<svc>, never-ready/<svc>; every call is appended to $FAKE/log.
+# health-fail/<svc>, never-ready/<svc>, interrupt-ready/<svc>, interrupt-stop/<svc>, interrupt-run,
+# interrupt-export, start-fail; every call is appended to $FAKE/log.
 set -u
 echo "docker $* sum=${CARDOUT_CADDYFILE_SUM:-}" >>"$FAKE/log"
+# interrupt sends TERM to compose.sh, past the command substitution that may run docker.
+interrupt() {
+	local target=$PPID parent
+	parent=$(ps -o ppid= -p "$PPID" | tr -d ' ')
+	case "$(ps -o args= -p "$parent")" in
+	*scripts/compose.sh*) target=$parent ;;
+	esac
+	kill -TERM "$target"
+}
 colors="cardout-blue cardout-green"
 ready() {
 	local svc=$1 other
@@ -29,6 +39,7 @@ case "$1" in
 build) exit 0 ;;
 update) exit 0 ;;
 start)
+	[ -e "$FAKE/start-fail" ] && exit 1
 	touch "$FAKE/running/${2#id-}"
 	exit 0
 	;;
@@ -55,7 +66,10 @@ up)
 	done
 	;;
 stop)
-	for a in "$@"; do rm -f "$FAKE/running/$a"; done
+	for a in "$@"; do
+		rm -f "$FAKE/running/$a"
+		if [ -e "$FAKE/interrupt-stop/$a" ]; then interrupt; fi
+	done
 	;;
 rm)
 	for a in "$@"; do rm -f "$FAKE/exists/$a"; done
@@ -65,17 +79,33 @@ exec)
 	[ -e "$FAKE/running/$svc" ] || exit 1
 	case "$url" in
 	*:8081/healthz) [ -e "$FAKE/health-fail/$svc" ] && exit 1 || echo '{"status":"ok"}' ;;
-	*:8080/readyz) ready "$svc" && echo '{"status":"ready"}' || exit 1 ;;
-	*) exit 1 ;;
+	*:8080/readyz)
+		[ -e "$FAKE/interrupt-ready/$svc" ] && interrupt && exit 1
+		ready "$svc" && echo '{"status":"ready"}' || exit 1
+		;;
+	*)
+		case "$*" in
+		*"cardout export"*)
+			[ -e "$FAKE/interrupt-export" ] && interrupt && exit 1
+			echo '{"cards":[]}'
+			;;
+		*) exit 1 ;;
+		esac
+		;;
 	esac
 	;;
-down | run) ;;
+run)
+	[ -e "$FAKE/interrupt-run" ] && interrupt
+	exit 0
+	;;
+down) ;;
 *) exit 1 ;;
 esac
 EOF
 cat >"$work/stub/curl" <<'EOF'
 #!/bin/bash
 # Fake curl: the proxy answers once any color is ready.
+echo "curl ${*: -1}" >>"$FAKE/log"
 for svc in cardout-blue cardout-green; do
 	[ -e "$FAKE/running/$svc" ] || continue
 	[ -e "$FAKE/never-ready/$svc" ] && continue
@@ -100,7 +130,7 @@ setup() {
 	repo="$work/repo-$case_name"
 	FAKE="$work/state-$case_name"
 	mkdir -p "$repo/scripts" "$repo/deploy/caddy" "$FAKE/running" "$FAKE/exists" \
-		"$FAKE/health-fail" "$FAKE/never-ready"
+		"$FAKE/health-fail" "$FAKE/never-ready" "$FAKE/interrupt-ready" "$FAKE/interrupt-stop"
 	cp "$src/compose.sh" "$repo/scripts/compose.sh"
 	echo ":8080 {}" >"$repo/deploy/caddy/Caddyfile"
 	: >"$FAKE/log"
@@ -113,6 +143,12 @@ setup() {
 run_up() {
 	env -i PATH="$work/stub:/usr/bin:/bin" HOME="$HOME" FAKE="$FAKE" "$@" \
 		bash "$repo/scripts/compose.sh" up >"$FAKE/out" 2>&1
+}
+
+# run_cmd runs another compose.sh command the same way.
+run_cmd() {
+	env -i PATH="$work/stub:/usr/bin:/bin" HOME="$HOME" FAKE="$FAKE" \
+		bash "$repo/scripts/compose.sh" "$@" >"$FAKE/out" 2>&1
 }
 
 running() { [ -e "$FAKE/running/$1" ]; }
@@ -157,7 +193,7 @@ logged "stop -t 20 cardout-blue" && fail "cardout-blue was stopped"
 setup never-ready proxy cardout-blue
 touch "$FAKE/never-ready/cardout-green"
 run_up && fail "make up succeeded"
-grep -q "previous version was started again" "$FAKE/out" || fail "no ready message: $(cat "$FAKE/out")"
+grep -q "starting the previous version again" "$FAKE/out" || fail "no ready message: $(cat "$FAKE/out")"
 running cardout-blue || fail "cardout-blue was not started again"
 logged "start id-cardout-blue" || fail "cardout-blue was not started again"
 [ -e "$FAKE/exists/cardout-green" ] && fail "cardout-green was not removed"
@@ -166,6 +202,165 @@ setup down proxy cardout-blue
 env -i PATH="$work/stub:/usr/bin:/bin" FAKE="$FAKE" bash "$repo/scripts/compose.sh" down >/dev/null 2>&1 ||
 	fail "exit $?"
 logged "compose --profile green --profile pg down --remove-orphans" || fail "down keeps orphans"
+
+setup ready-default
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+logged "curl http://127.0.0.1:8080/readyz" || fail "readiness not probed on loopback"
+
+setup bind-loopback
+run_up CARDOUT_HOST_BIND=127.0.0.1 || fail "exit $?: $(cat "$FAKE/out")"
+logged "curl http://127.0.0.1:8080/readyz" || fail "readiness not probed on the bound address"
+
+setup bind-address proxy cardout-blue
+run_up CARDOUT_HOST_BIND=192.0.2.10 CARDOUT_HOST_PORT=18080 || fail "exit $?: $(cat "$FAKE/out")"
+logged "curl http://192.0.2.10:18080/readyz" || fail "switch did not probe the bound address"
+
+setup bind-ipv6
+run_up CARDOUT_HOST_BIND=::1 || fail "exit $?: $(cat "$FAKE/out")"
+logged "curl http://\[::1\]:8080/readyz" || fail "IPv6 bind not bracketed"
+
+setup pg-placeholder
+run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=change-me || fail "exit $?: $(cat "$FAKE/out")"
+grep -q "warning: POSTGRES_PASSWORD" "$FAKE/out" || fail "no weak password warning"
+running postgres || fail "postgres is not running"
+
+setup pg-unset
+run_up CARDOUT_DB_DRIVER=postgres || fail "exit $?: $(cat "$FAKE/out")"
+grep -q "warning: POSTGRES_PASSWORD" "$FAKE/out" || fail "no unset password warning"
+
+setup pg-set
+run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass || fail "exit $?: $(cat "$FAKE/out")"
+grep -q "warning: POSTGRES_PASSWORD" "$FAKE/out" && fail "warned on a set password"
+
+setup sqlite-no-warning
+run_up || fail "exit $?"
+grep -q "warning: POSTGRES_PASSWORD" "$FAKE/out" && fail "warned without the pg profile"
+
+setup switch-interrupted proxy cardout-blue
+touch "$FAKE/interrupt-ready/cardout-green"
+run_up && fail "make up succeeded"
+running cardout-blue || fail "cardout-blue was not started again"
+[ -e "$FAKE/exists/cardout-green" ] && fail "cardout-green was not removed"
+
+setup switch-interrupted-twice proxy cardout-blue
+touch "$FAKE/interrupt-ready/cardout-green" "$FAKE/interrupt-stop/cardout-green"
+run_up && fail "make up succeeded"
+running cardout-blue || fail "a second TERM during cleanup kept cardout-blue down"
+[ -e "$FAKE/exists/cardout-green" ] && fail "cardout-green was not removed"
+
+board="$work/board-in.json"
+echo '{}' >"$board"
+
+setup import proxy cardout-blue
+run_cmd import "$board" replace || fail "exit $?: $(cat "$FAKE/out")"
+running cardout-blue || fail "cardout-blue was not started again"
+
+setup import-restart-fails proxy cardout-blue
+touch "$FAKE/start-fail"
+run_cmd import "$board" replace && fail "import succeeded with the board down"
+grep -q "could not start the previous version" "$FAKE/out" || fail "no restart error: $(cat "$FAKE/out")"
+
+setup import-interrupted proxy cardout-blue
+touch "$FAKE/interrupt-run"
+run_cmd import "$board" replace && fail "import succeeded"
+running cardout-blue || fail "cardout-blue was not started again"
+logged "start id-cardout-blue" || fail "cardout-blue was not started again"
+
+setup export proxy cardout-blue
+mkdir -p "$FAKE/export"
+run_cmd export "$FAKE/export/board.json" || fail "exit $?: $(cat "$FAKE/out")"
+[ "$(ls "$FAKE/export")" = "board.json" ] || fail "export left: $(ls "$FAKE/export")"
+
+setup export-interrupted proxy cardout-blue
+mkdir -p "$FAKE/export"
+touch "$FAKE/interrupt-export"
+run_cmd export "$FAKE/export/board.json" && fail "export succeeded"
+[ -z "$(ls "$FAKE/export")" ] || fail "export left: $(ls "$FAKE/export")"
+
+root="$(cd "$src/.." && pwd)"
+
+grep -qx 'secrets/' "$root/.dockerignore" || { case_name=dockerignore; fail "secrets/ is in the build context"; }
+grep -qx 'compose.override.yaml' "$root/.dockerignore" ||
+	{ case_name=dockerignore; fail "compose.override.yaml is in the build context"; }
+
+# The rendered compose file and the adapted Caddyfile need the real docker (or caddy);
+# a copy without .env or compose.override.yaml keeps the local setup out of it.
+cfg="$work/cfg"
+mkdir -p "$cfg"
+cp "$root/compose.yaml" "$cfg/compose.yaml"
+compose_config() {
+	env -i PATH="$PATH" HOME="$HOME" DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}" "$@" \
+		docker compose -f "$cfg/compose.yaml" --profile green --profile pg config --format json
+}
+proxy_ports() { python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["services"]["proxy"]["ports"]))'; }
+
+if docker compose version >/dev/null 2>&1; then
+	case_name=bind-unset
+	got=$(compose_config | proxy_ports) || fail "compose config failed"
+	[ "$got" = '[{"mode": "ingress", "target": 8080, "published": "8080", "protocol": "tcp"}]' ] ||
+		fail "default publish changed: $got"
+
+	case_name=bind-set
+	got=$(compose_config CARDOUT_HOST_BIND=127.0.0.1 CARDOUT_HOST_PORT=18080 | proxy_ports) ||
+		fail "compose config failed"
+	[ "$got" = '[{"mode": "ingress", "host_ip": "127.0.0.1", "target": 8080, "published": "18080", "protocol": "tcp"}]' ] ||
+		fail "bind not applied: $got"
+
+	case_name=proxy-trusted-env
+	got=$(compose_config CARDOUT_PROXY_TRUSTED=10.0.0.0/8 |
+		python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["proxy"]["environment"]["CARDOUT_PROXY_TRUSTED"])') ||
+		fail "compose config failed"
+	[ "$got" = "10.0.0.0/8" ] || fail "CARDOUT_PROXY_TRUSTED not passed to the proxy: $got"
+
+	case_name=log-caps
+	got=$(compose_config | python3 -c '
+import json, sys
+for name, svc in sorted(json.load(sys.stdin)["services"].items()):
+    log = svc.get("logging") or {}
+    opts = log.get("options") or {}
+    if log.get("driver") != "json-file" or not opts.get("max-size") or not opts.get("max-file"):
+        print(name)') || fail "compose config failed"
+	[ -z "$got" ] || fail "no json-file log rotation on: $got"
+else
+	echo "compose_test: docker compose not found, skipping the rendered compose checks" >&2
+fi
+
+caddy_image=$(sed -n 's/^ *image: \(caddy:.*\)$/\1/p' "$root/compose.yaml")
+caddy_adapt() {
+	if command -v caddy >/dev/null 2>&1; then
+		env -i PATH="$PATH" "$@" caddy adapt --config "$root/deploy/caddy/Caddyfile" --adapter caddyfile 2>/dev/null
+	else
+		local e args=()
+		for e in "$@"; do args+=(-e "$e"); done
+		docker run --rm "${args[@]}" -v "$root/deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" "$caddy_image" \
+			caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile 2>/dev/null
+	fi
+}
+# trust prints the server's trusted ranges and whether it reads X-Forwarded-For strictly, then
+# the request headers the proxy sets with their values.
+trust() {
+	python3 -c '
+import json, sys
+srv = json.load(sys.stdin)["apps"]["http"]["servers"]["srv0"]
+print(json.dumps(srv.get("trusted_proxies", {}).get("ranges", [])), bool(srv.get("trusted_proxies_strict")))
+proxy = srv["routes"][0]["handle"][0]
+print(json.dumps(proxy.get("headers", {}).get("request", {}).get("set", {}), sort_keys=True))'
+}
+headers='{"Host": ["{http.request.hostport}"], "X-Forwarded-For": ["{http.vars.client_ip}"]}'
+
+if command -v caddy >/dev/null 2>&1 || docker info >/dev/null 2>&1; then
+	case_name=trust-unset
+	got=$(caddy_adapt | trust) || fail "caddy adapt failed"
+	[ "$got" = "[] True"$'\n'"$headers" ] ||
+		fail "unset CARDOUT_PROXY_TRUSTED trusts a peer or does not forward the peer alone: $got"
+
+	case_name=trust-set
+	got=$(caddy_adapt "CARDOUT_PROXY_TRUSTED=10.0.0.0/8 192.168.1.5/32" | trust) || fail "caddy adapt failed"
+	[ "$got" = '["10.0.0.0/8", "192.168.1.5/32"] True'$'\n'"$headers" ] ||
+		fail "trusted ranges not applied, or X-Forwarded-For not the client alone: $got"
+else
+	echo "compose_test: neither caddy nor docker found, skipping the Caddyfile checks" >&2
+fi
 
 if [ "$failures" -ne 0 ]; then
 	echo "compose_test: $failures failure(s)" >&2

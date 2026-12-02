@@ -28,6 +28,7 @@ const (
 	AuditRulesChange      = "rules.change"
 	AuditRepoVisibility   = "repo.visibility"
 	AuditRepoCreate       = "repo.create"
+	AuditRepoUpdate       = "repo.update" // the names of the fields it changed, never their values
 	AuditRepoDelete       = "repo.delete"
 )
 

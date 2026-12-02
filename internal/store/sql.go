@@ -29,6 +29,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
+	"github.com/pressly/goose/v3/database"
+	"github.com/rs/zerolog"
 	_ "modernc.org/sqlite"
 
 	"github.com/cmj0121/cardout/internal/secret"
@@ -56,11 +58,13 @@ type SQL struct {
 	d          dialect
 	migrations *goose.Provider
 	now        func() time.Time
-	box        *secret.Box   // nil: tokens cannot be stored or read
-	rand       io.Reader     // source of generated repo hashes
-	gitHosts   []string      // hosts a repo may use once workspaces are shared; nil = DefaultGitHosts
-	single     bool          // the database holds only the default workspace (SQLite)
-	grace      time.Duration // how long a workspace over its plan stays writable; see WithGraceDays
+	box        *secret.Box    // nil: tokens cannot be stored or read
+	rand       io.Reader      // source of generated repo hashes
+	gitHosts   []string       // hosts a repo may use once workspaces are shared; nil = DefaultGitHosts
+	single     bool           // the database holds only the default workspace (SQLite)
+	grace      time.Duration  // how long a workspace over its plan stays writable; see WithGraceDays
+	logger     zerolog.Logger // warnings the store survives, such as a token use it could not note
+	noMigrate  bool           // Open checks the schema version instead of migrating; see WithoutMigrate
 }
 
 var _ Store = (*SQL)(nil)
@@ -96,6 +100,11 @@ func WithGraceDays(days int) Option {
 	return func(s *SQL) { s.grace = time.Duration(max(days, 0)) * 24 * time.Hour }
 }
 
+// WithLogger sets where the store logs the failures it survives; the default discards them.
+func WithLogger(logger zerolog.Logger) Option {
+	return func(s *SQL) { s.logger = logger }
+}
+
 // WithRand replaces the random source of generated repo hashes.
 func WithRand(r io.Reader) Option {
 	return func(s *SQL) { s.rand = r }
@@ -107,8 +116,24 @@ type Config struct {
 	DSN    string // for sqlite, the database file path; for postgres, a connection URL
 }
 
+// WithoutMigrate makes Open check the schema instead of migrating it: a database with no
+// schema, or at any version but the latest this binary embeds, is refused and left as it is,
+// and a SQLite file that does not exist is refused without being created.
+func WithoutMigrate() Option {
+	return func(s *SQL) { s.noMigrate = true }
+}
+
 // Open connects to the database cfg names and migrates it.
 func Open(ctx context.Context, cfg Config, opts ...Option) (*SQL, error) {
+	s := &SQL{now: time.Now, rand: rand.Reader, grace: DefaultGraceDays * 24 * time.Hour, logger: zerolog.Nop()}
+	for _, opt := range opts {
+		opt(s)
+	}
+	if s.noMigrate && cfg.Driver == "sqlite" {
+		if _, err := os.Stat(cfg.DSN); errors.Is(err, fs.ErrNotExist) {
+			return nil, fail(Invalid, "no database at %s, so no CardOut schema; start the server on it once to create one", cfg.DSN)
+		}
+	}
 	db, d, err := connect(cfg)
 	if err != nil {
 		return nil, err
@@ -118,19 +143,50 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*SQL, error) {
 		closeQuietly(db)
 		return nil, err
 	}
-	if _, err := p.Up(ctx); err != nil {
+	s.db, s.d, s.migrations, s.single = db, d, p, d.name() == "sqlite"
+	if s.noMigrate {
+		err = checkSchema(ctx, db, d, p)
+	} else if _, err = p.Up(ctx); err != nil {
+		err = fmt.Errorf("migrate %s database: %w", d.name(), err) // the DSN may hold a password
+	}
+	if err != nil {
 		closeQuietly(db)
-		return nil, fmt.Errorf("migrate %s database: %w", d.name(), err) // the DSN may hold a password
+		return nil, err
 	}
 	// The pool is set after migrating: goose holds a connection for the whole run, and a
 	// SQLite Go migration takes a second one.
 	d.pool(db)
-	s := &SQL{db: db, d: d, migrations: p, now: time.Now, rand: rand.Reader, single: d.name() == "sqlite",
-		grace: DefaultGraceDays * 24 * time.Hour}
-	for _, opt := range opts {
-		opt(s)
-	}
 	return s, nil
+}
+
+// checkSchema refuses a database whose schema is not the latest p embeds, without writing:
+// goose would create its version table on a fresh database, so whether it exists is checked first.
+func checkSchema(ctx context.Context, db *sql.DB, d dialect, p *goose.Provider) error {
+	vs, err := database.NewStore(d.goose(), goose.DefaultTablename)
+	if err != nil {
+		return err
+	}
+	exists, err := vs.(database.StoreExtender).TableExists(ctx, db)
+	if errors.Is(err, errors.ErrUnsupported) { // goose has no such query for SQLite
+		err = db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)", goose.DefaultTablename).Scan(&exists)
+	}
+	if err != nil {
+		return fmt.Errorf("check %s schema: %w", d.name(), err)
+	}
+	if !exists {
+		return fail(Invalid, "the database has no CardOut schema; start the server on it once to create one")
+	}
+	have, want, err := p.GetVersions(ctx)
+	if err != nil {
+		return fmt.Errorf("check %s schema: %w", d.name(), err)
+	}
+	switch {
+	case have < want:
+		return fail(Invalid, "the schema is at version %d and this binary expects %d; use the binary that matches it, or start this one's server to migrate first", have, want)
+	case have > want:
+		return fail(Invalid, "the schema is at version %d, newer than this binary knows (%d); use a binary that matches it", have, want)
+	}
+	return nil
 }
 
 // MigrateDownTo rolls the database cfg names back to version with the migrations Open
@@ -293,6 +349,15 @@ func maxRunes(text, what string, max int) error {
 	return nil
 }
 
+// trimAC is ac with each item trimmed, as maxRunes measured it; never nil.
+func trimAC(ac []string) []string {
+	out := make([]string, len(ac))
+	for i, item := range ac {
+		out[i] = strings.TrimSpace(item)
+	}
+	return out
+}
+
 func checkAC(ac []string) error {
 	if len(ac) > MaxACItems {
 		return fail(Invalid, "ac has %d items, the limit is %d", len(ac), MaxACItems)
@@ -312,7 +377,7 @@ func (s *SQL) q(query string) string { return s.d.rebind(query) }
 
 // write runs fn in one write transaction holding the lock on key: a repo hash,
 // reposLock for repo-wide changes, or sessionsLock for accounts and sessions. Locks
-// taken inside fn follow the order workspacesLock, reposLock, sessionsLock, repo hash.
+// taken inside fn follow the order workspacesLock, tokensLock, reposLock, sessionsLock, repo hash.
 // A write in a workspace ctx is scoped to fails with ReadOnly while that workspace is read
 // only, unless ctx carries AllowReadOnly; writeAlways is the exceptions' entry point.
 func (s *SQL) write(ctx context.Context, key string, fn func(tx *sql.Tx) error) error {
@@ -326,8 +391,8 @@ func (s *SQL) writeIn(ctx context.Context, workspace int64, key string, fn func(
 }
 
 // writeAlways is write without the read-only check, for the changes a read-only workspace
-// still takes: removing repositories, members and agent tokens, deleting the workspace and
-// changing plans. Each caller is listed in readonly.go.
+// still takes: removing repositories, members and agent tokens, deleting the workspace,
+// changing plans and noting a token's use. Each caller is listed in readonly.go.
 func (s *SQL) writeAlways(ctx context.Context, key string, fn func(tx *sql.Tx) error) error {
 	return s.writeTx(ctx, key, false, 0, fn)
 }
@@ -703,6 +768,7 @@ func (s *SQL) UpdateRepo(ctx context.Context, hash string, p RepoPatch) (Repo, e
 		if err != nil {
 			return err
 		}
+		before := cur
 		if p.SetURL {
 			u, err := ParseRepoURL(p.URL)
 			if err != nil {
@@ -777,10 +843,39 @@ func (s *SQL) UpdateRepo(ctx context.Context, hash string, p RepoPatch) (Repo, e
 				return err
 			}
 		}
-		repo, err = s.getRepo(ctx, tx, hash)
-		return err
+		if repo, err = s.getRepo(ctx, tx, hash); err != nil {
+			return err
+		}
+		fields := repoChanges(before, repo, p)
+		if len(fields) == 0 {
+			return nil
+		}
+		var workspace int64
+		if err := tx.QueryRowContext(ctx, s.q("SELECT workspace_id FROM repos WHERE hash = ?"), hash).Scan(&workspace); err != nil {
+			return err
+		}
+		return s.audit(ctx, tx, workspace, AuditRepoUpdate, map[string]any{"repo": hash, "changed": fields})
 	})
 	return repo, err
+}
+
+// repoChanges names the fields of a repo that patch p changed from before to after, never
+// their values; setting a token counts as a change even when it replaces another.
+func repoChanges(before, after Repo, p RepoPatch) []string {
+	var fields []string
+	if !equalPtr(before.URL, after.URL) {
+		fields = append(fields, "url")
+	}
+	if before.Name != after.Name {
+		fields = append(fields, "name")
+	}
+	if p.SetToken && (p.Token != nil || before.TokenSource == TokenFromRepo) {
+		fields = append(fields, "token")
+	}
+	if before.TokenLogin != after.TokenLogin {
+		fields = append(fields, "tokenLogin")
+	}
+	return fields
 }
 
 // DeleteRepo removes repo hash for good, with its cards, their activity and dependencies, its
@@ -1320,11 +1415,7 @@ func AgentMatches(agent *string, name string) bool {
 // the repo, fields and parent are already checked.
 func (s *SQL) insertRow(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) (string, error) {
 	subject := strings.TrimSpace(in.Subject)
-	ac := in.AC
-	if ac == nil {
-		ac = []string{}
-	}
-	acJSON, err := json.Marshal(ac)
+	acJSON, err := json.Marshal(trimAC(in.AC))
 	if err != nil {
 		return "", err
 	}
@@ -1352,7 +1443,7 @@ func (s *SQL) insertRow(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) (
 	_, err = tx.ExecContext(ctx,
 		s.q("INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank, created_at, updated_at, agent, model, issue_number, issue_url, depends_on) "+
 			"VALUES (?, ?, ?, ?, 'initial', ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)"),
-		key, in.Repo, nextID, in.Type, subject, in.Summary, string(acJSON), in.Parent, at, at, agent, model, issueNumber, issueURL, deps)
+		key, in.Repo, nextID, in.Type, subject, strings.TrimSpace(in.Summary), string(acJSON), in.Parent, at, at, agent, model, issueNumber, issueURL, deps)
 	if err != nil {
 		return "", err
 	}
@@ -1391,20 +1482,16 @@ func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor)
 			if err := maxRunes(*p.Summary, "summary", MaxSummary); err != nil {
 				return err
 			}
-		}
-		if p.Summary != nil && *p.Summary != c.Summary {
-			next.Summary = *p.Summary
-			changed = append(changed, "Changed summary")
+			if summary := strings.TrimSpace(*p.Summary); summary != c.Summary {
+				next.Summary = summary
+				changed = append(changed, "Changed summary")
+			}
 		}
 		if p.AC != nil {
-			ac := *p.AC
-			if err := checkAC(ac); err != nil {
+			if err := checkAC(*p.AC); err != nil {
 				return err
 			}
-			if ac == nil {
-				ac = []string{}
-			}
-			if !slices.Equal(ac, c.AC) {
+			if ac := trimAC(*p.AC); !slices.Equal(ac, c.AC) {
 				next.AC = ac
 				changed = append(changed, "Changed ac")
 			}
@@ -2754,10 +2841,14 @@ func (s *SQL) RequestChanges(ctx context.Context, key, text string, by Actor) (C
 		n := c.ReviewRounds + 1
 		rounds := fmt.Sprintf(", review_rounds = %d", n)
 		if n >= r.MaxReviewRounds {
-			body += fmt.Sprintf("\n\nReview round limit reached: changes requested %d of %d times (blocked.max_review_rounds); a human decides what happens next.",
-				n, r.MaxReviewRounds)
-			_, err = s.setStatus(ctx, tx, c, "blocked", "block", body, by, dropPick+resetMerge+rounds)
-			return err
+			// the notice is an event of its own, so the reviewer's comment keeps its whole limit
+			b, err := s.setStatus(ctx, tx, c, "blocked", "block", body, by, dropPick+resetMerge+rounds)
+			if err != nil {
+				return err
+			}
+			return s.logEvent(ctx, tx, c.Key, b.UpdatedAt, System, "block",
+				fmt.Sprintf("Review round limit reached: changes requested %d of %d times (blocked.max_review_rounds); a human decides what happens next.",
+					n, r.MaxReviewRounds), "", "")
 		}
 		_, err = s.setStatus(ctx, tx, c, "processing", "status", body, by, keepLease+resetMerge+rounds)
 		return err

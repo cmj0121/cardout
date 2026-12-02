@@ -180,6 +180,8 @@ export function trackDrag(
 // While a followed route has no stream and no listRepos is pending, an api
 // change or a poll every pollMs follows it again, so a later repo opens one.
 // Routes in `wide` follow every repo at once on one stream (watching() is EVERY).
+// A stream belongs to the workspace api.workspace() names when it opens; a route in
+// another workspace opens a new one.
 export const EVERY = "*";
 
 export function createFollower({
@@ -191,6 +193,8 @@ export function createFollower({
   ...watchOpts
 }) {
   let watching = null;
+  // api.workspace() when the stream on `watching` opened.
+  let watchingIn = null;
   let stop = null;
   let turn = 0;
   let route = null;
@@ -237,22 +241,29 @@ export function createFollower({
     close();
   }
 
+  // Whether the stream open is on `repo` in the workspace shown now.
+  const watches = (repo) => repo === watching && watchingIn === api.workspace();
+
+  function watchOn(repo) {
+    stop?.();
+    watching = repo;
+    watchingIn = api.workspace();
+    stop = api.watch(repo === EVERY ? null : repo, watchOpts);
+  }
+
   async function follow(next) {
     if (wide.includes(next.name)) {
       route = next;
       turn++;
       stopPoll();
-      if (watching === EVERY) return;
-      stop?.();
-      watching = EVERY;
-      stop = api.watch(null, watchOpts);
+      if (!watches(EVERY)) watchOn(EVERY);
       return;
     }
     if (!routes.includes(next.name)) return unwatch();
     route = next;
     const t = ++turn;
     const want = next.query.get("repo");
-    if (want && want === watching) return;
+    if (want && watches(want)) return;
     loading = t;
     const repos = await api.listRepos().catch(() => null);
     if (loading === t) loading = 0;
@@ -261,10 +272,7 @@ export function createFollower({
     if (repos.length === 0) return idle();
     stopPoll();
     const repo = pickRepo(next.query, repos);
-    if (repo === watching) return;
-    stop?.();
-    watching = repo;
-    stop = api.watch(repo, watchOpts);
+    if (!watches(repo)) watchOn(repo);
   }
 
   api.subscribe((info) => (info?.repos ? recheck() : retry()));

@@ -4,9 +4,11 @@ import assert from "node:assert/strict";
 import { iconAction } from "../dom.js";
 import { TYPES } from "../model.js";
 import { createFakeApi } from "../../../testdata/fake-api.js";
+import { installDom } from "../../../testdata/fake-dom.js";
 import {
   actionHash,
   activePick,
+  afterCreate,
   assignMark,
   waitMark,
   boardHash,
@@ -54,6 +56,7 @@ import {
   sideLinks,
   LABELS,
   pile,
+  render,
   stageName,
   stageTip,
   toggleFilter,
@@ -105,6 +108,29 @@ test("boardHash round-trips through parseBoardQuery", () => {
   assert.equal(hash, "#/board?repo=A7C04E91&type=story,bug");
   assert.deepEqual(parseBoardQuery(q(hash.split("?")[1]), repos), f);
   assert.equal(boardHash({ repo: "3F9A1B2C" }), "#/board?repo=3F9A1B2C");
+});
+
+test("afterCreate opens the board of a new card the filter would hide", () => {
+  const went = [];
+  const go = (hash) => went.push(hash);
+  const f = { repo: "A7C04E91", type: ["story"] };
+  afterCreate(f, go)({ repo: "A7C04E91", type: "story" });
+  assert.deepEqual(went, [], "a card the board shows stays put");
+  afterCreate(f, go)({ repo: "3F9A1B2C", type: "story" });
+  afterCreate(f, go)({ repo: "A7C04E91", type: "bug" });
+  afterCreate(
+    { repo: "A7C04E91", type: [] },
+    go,
+    "acme",
+  )({
+    repo: "3F9A1B2C",
+    type: "bug",
+  });
+  assert.deepEqual(went, [
+    boardHash({ repo: "3F9A1B2C", type: ["story"] }),
+    boardHash({ repo: "A7C04E91" }),
+    boardHash({ repo: "3F9A1B2C" }, "acme"),
+  ]);
 });
 
 test("toggleFilter turns one value off from all, back on, and never empties", () => {
@@ -290,6 +316,29 @@ test("settingsHash points at the repo setup route for that repo", () => {
     "#/repo/settings/rules?repo=A7C04E91",
   );
   assert.equal(settingsHash(null, "data"), "#/repo/settings/data");
+});
+
+test("the hash builders keep the workspace shown", () => {
+  assert.equal(
+    settingsHash("A7C04E91", "audit", "acme"),
+    "#/w/acme/repo/settings/audit?repo=A7C04E91",
+  );
+  assert.equal(
+    boardHash({ repo: "A7C04E91", type: ["bug"] }, "acme"),
+    "#/w/acme/board?repo=A7C04E91&type=bug",
+  );
+  assert.equal(
+    sideHash("blocked", { repo: "A7C04E91" }, "acme"),
+    "#/w/acme/status/blocked?repo=A7C04E91",
+  );
+  assert.deepEqual(
+    cardMenu(card("processing"), { workspace: "acme" }).map((m) => m.href),
+    [
+      "#/w/acme/card/CO-3F9A1B2C-7",
+      "#/w/acme/card/CO-3F9A1B2C-7?action=comment",
+      "#/w/acme/card/CO-3F9A1B2C-7?action=close",
+    ],
+  );
 });
 
 test("menuLabel names the card key", () => {
@@ -1145,6 +1194,39 @@ test("board bar holds the type filter and off-board links, not the navbar's part
   assert.match(blocked.className, /side-hot/);
 });
 
+test("board bar and piles link under the workspace shown", () => {
+  faceDocument();
+  const bar = boardBar({
+    filter: { repo: "3F9A1B2C", type: [] },
+    side: [],
+    go() {},
+    workspace: "acme",
+  });
+  assert.deepEqual(
+    findAll(bar, (n) => n.dataset?.status).map((a) => a.attrs.href),
+    [
+      "#/w/acme/status/blocked?repo=3F9A1B2C",
+      "#/w/acme/status/closed?repo=3F9A1B2C",
+    ],
+  );
+  FaceNode.prototype.querySelector = function (sel) {
+    return findAll(this, (n) => `.${cls(n)}` === sel)[0] ?? null;
+  };
+  try {
+    const tile = { ...card("initial"), type: "task", subject: "s" };
+    const panel = pile("initial", [tile], {
+      below: () => [],
+      single: false,
+      workspace: "acme",
+    });
+    const hrefs = findAll(panel, (n) => n.attrs?.href).map((n) => n.attrs.href);
+    assert.ok(hrefs.length > 0);
+    for (const href of hrefs) assert.match(href, /^#\/w\/acme\/card\//);
+  } finally {
+    delete FaceNode.prototype.querySelector;
+  }
+});
+
 test("attentionAction links the warning to Repo setup", () => {
   faceDocument();
   const warn = attentionAction(
@@ -1691,5 +1773,92 @@ test("every column header explains its status, the folding Merged one too", () =
     }
   } finally {
     delete FaceNode.prototype.querySelector;
+  }
+});
+
+// The whole board on a fake DOM, over two queued cards of one repo.
+async function boardOnScreen() {
+  const { doc, uninstall } = installDom();
+  const api = createFakeApi({
+    repos: [{ hash: "3F9A1B2C", name: "cmj/cardout" }],
+    cards: [1, 2].map((id) => ({
+      id,
+      key: k(id),
+      repo: "3F9A1B2C",
+      type: "task",
+      subject: `card ${id}`,
+      status: "queued",
+    })),
+  });
+  const toasts = [];
+  const root = doc.createElement("div");
+  root.className = "view";
+  doc.body.append(root);
+  const stop = render(root, {
+    api,
+    session: null,
+    route: { query: new URLSearchParams("repo=3F9A1B2C") },
+    go() {},
+    toast: (...a) => toasts.push(a),
+  });
+  await settle();
+  const done = () => {
+    stop();
+    uninstall();
+  };
+  return { doc, api, root, toasts, done };
+}
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+const tileOf = (root, id) => root.querySelector(`.board [data-key="${k(id)}"]`);
+
+test("a failed refetch keeps the board on screen and toasts why", async () => {
+  const b = await boardOnScreen();
+  try {
+    const board = b.root.querySelector(".board");
+    assert.ok(tileOf(b.root, 1), "the board is drawn");
+    b.api.listCards = async () => {
+      throw new Error("the server is unavailable");
+    };
+    await b.api.comment(k(2), "a change elsewhere");
+    await settle();
+    assert.ok(b.root.querySelector(".board") === board, "the board stays");
+    assert.ok(!b.root.querySelector(".load-error"));
+    assert.deepEqual(b.toasts, [["The server is unavailable", "error"]]);
+  } finally {
+    b.done();
+  }
+});
+
+test("a move's focus and settled mark wait for the redraw of that move", async () => {
+  const b = await boardOnScreen();
+  try {
+    let land;
+    const move = b.api.moveCard;
+    b.api.moveCard = (...args) =>
+      new Promise((resolve) => (land = resolve)).then(() => move(...args));
+    const list = tileOf(b.root, 1).parentElement;
+    list.dispatchEvent({
+      type: "keydown",
+      key: "ArrowDown",
+      altKey: true,
+      target: tileOf(b.root, 1),
+    });
+    // Another card changes while the move is in flight.
+    await b.api.comment(k(2), "a change elsewhere");
+    await settle();
+    assert.ok(!tileOf(b.root, 1).classList.contains("settled"));
+    land();
+    await settle();
+    const tile = tileOf(b.root, 1);
+    assert.deepEqual(
+      [...b.root.querySelectorAll(".board [data-key]")].map(
+        (n) => n.dataset.key,
+      ),
+      [k(2), k(1)],
+    );
+    assert.ok(tile.classList.contains("settled"));
+    assert.ok(tile.contains(b.doc.activeElement), "focus follows the card");
+  } finally {
+    b.done();
   }
 });

@@ -551,8 +551,10 @@ services:
 CARDOUT_GITHUB_APP_KEY_FILE=/run/secrets/github-app.pem
 ```
 
-The container runs as uid 10001, so the file must be readable by it (for example `chmod 644` on a host only you use,
-or `chown 10001`); an unreadable file stops the server and names the variable.
+The container runs as uid 10001, so give the file to that user and no one else:
+`sudo chown 10001 secrets/github-app.pem && sudo chmod 0400 secrets/github-app.pem`. An unreadable file stops the
+server and names the variable, and one its group or others may read starts it with a warning to `chmod 600` it.
+`.dockerignore` keeps `secrets/` and `compose.override.yaml` out of the image build.
 
 Linking checks the installations of the person who links it, so GitHub sign-in must use the App's own client ID and
 secret (`CARDOUT_GITHUB_CLIENT_ID`, `CARDOUT_GITHUB_CLIENT_SECRET`). An owner or admin opens **Repo setup → Members →
@@ -577,10 +579,12 @@ next polling check. The polling check stays as the fallback, every `merge.interv
 
 - The server takes a webhook only when `X-Hub-Signature-256` is the HMAC-SHA256 of the raw body under the secret,
   compared in constant time; a missing or wrong signature, or only the SHA-1 `X-Hub-Signature`, answers `401` and
-  starts nothing. A body over 1 MiB answers `413`, and past 10 webhooks a second (bursts of 100) it answers `429`
-  with `Retry-After`; the polling check makes up for any delivery dropped that way. The path counts against no
-  per-address limit.
-- Each `X-GitHub-Delivery` id is taken once in 24 hours: a replay answers `200` `duplicate` and starts nothing.
+  starts nothing. A body over 1 MiB answers `413`. A signed delivery is never rate limited; past 600 webhooks a
+  minute with a bad signature from one address (read through the trusted proxies in service mode), that address gets
+  `429` with `Retry-After` instead of `401`, and past 3000 a minute from all addresses together, every address does.
+- Each `X-GitHub-Delivery` id is taken once in 24 hours: a replay answers `200` `duplicate` and starts nothing. The id
+  is recorded only once the event was handled, so a delivery that failed with `500` is handled again when GitHub
+  redelivers it.
 - A webhook is only a signal. It starts checks only for the repositories of the workspace its `installation.id` is
   linked to whose URL names the pushed repository; a copy of that URL in another workspace waits for its own
   installation's webhook or for polling. The check reads the commits from GitHub itself with the installation token
@@ -654,6 +658,10 @@ CARDOUT_DB_DSN=postgres://cardout:change-me@localhost:5432/cardout?sslmode=disab
 
 Switching storage starts from an empty database: CardOut does not copy cards from SQLite to PostgreSQL, and it does
 not back the database up before it upgrades the tables. Back up with your database's own tools.
+
+To keep a board file as well, run `cardout export` with the old binary before you install the new one. Outside
+Compose, the new binary's `cardout export` refuses the older schema until its `cardout serve` has migrated it (see
+[Build from source](build.md)). `make export` runs inside the color that is serving, so it is unaffected.
 
 Run one version of CardOut per database. A server whose built-in table version differs from the database's
 reports not ready (see [Probes](#probes)), so a rolling upgrade across table versions is not supported: stop the
@@ -912,10 +920,13 @@ Each setting is read from the environment or `.env`:
 | `CARDOUT_RATE_LIMIT_IP`        | Requests per minute from one address without a credential; default `120`.       |
 
 `0` turns a rate limit off. Each limit is a bucket that refills evenly over the minute, kept in the server's memory;
-past it a request answers `429` with `Retry-After`. The probes and the board's own files are never limited, nor,
-outside service mode, is a loopback client; behind a trusted proxy (`--trusted-proxy`) an address is the last one
-the proxy adds to `X-Forwarded-For`. The admin routes take only an admin signed in on the board, never the bearer or
-an agent token, and each admin action is written to the audit log (see [Audit log](api.md#audit-log)).
+past it a request answers `429` with `Retry-After`. In service mode a request refused with `401` for a missing or
+bad credential counts against its address too, so guessing tokens answers `429` once the address runs out. An IPv6
+address shares one budget with the rest of its `/64`. The probes and the board's own files are never limited, nor,
+outside service mode, is a local client: a loopback peer that does not ask for the public URL's host and, in public
+mode, sends no forwarding header, so a proxy on the same host is limited. Behind a trusted proxy (`--trusted-proxy`)
+an address is the last one the proxy adds to `X-Forwarded-For`. The admin routes take only an admin signed in on the
+board, never the bearer or an agent token, and each admin action is written to the audit log (see [Audit log](api.md#audit-log)).
 
 ## Probes
 
@@ -1053,29 +1064,59 @@ the request `Host` with its port. The guard allows the listen port inside the co
 `localhost:8080`), so `make up` probes with that `Host` even when `CARDOUT_HOST_PORT` is not 8080. A browser on
 another published port needs `CARDOUT_PUBLIC_URL` set to that origin.
 
+By default the port is published on every IPv4 and IPv6 address of the host. On a laptop, set
+`CARDOUT_HOST_BIND=127.0.0.1` so only the machine itself reaches it. `CARDOUT_HOST_BIND` takes any host address,
+an IPv6 literal such as `::1` included, and `make up` checks readiness on it; `CARDOUT_HOST_PORT` stays the port
+number. Every service keeps its log in
+Docker's `json-file` driver, rotated at 10 MB with three files kept.
+
+Caddy trusts no peer by default: it sets `X-Forwarded-For` to the connecting address and `X-Forwarded-Proto` to the
+scheme it received (`http`), and drops what the client sent. When another proxy terminates TLS in front of it, set
+`CARDOUT_PROXY_TRUSTED` to that proxy's ranges, separated by spaces (for example `CARDOUT_PROXY_TRUSTED=10.0.0.0/8`).
+Caddy then sets `X-Forwarded-For` to the client address alone: the rightmost entry that is not a trusted proxy (strict
+mode), or the peer itself when it is not trusted. It passes a trusted peer's `X-Forwarded-Proto` through, so its
+`X-Forwarded-Proto: https` reaches CardOut. CardOut believes it only from a peer in `CARDOUT_TRUSTED_PROXY` (the
+Caddy container's network range), as before.
+
 When a color is already running, `make up` builds again and starts the idle color with its restart policy set to
 `no`. It waits for that color's `8081/healthz`. If that check fails, it removes the new color and leaves the
 running one in place, and prints `make up: new version failed its healthcheck; the running version was left in
 place`. If the check passes, it stops the old color. The old process drains, closes the database and releases the
 lock. The new process then opens 8080. If that `/readyz` does not pass, `make up` starts the previous container
-again, removes the new one, and prints `make up: new version did not become ready; the previous version was started
+again, removes the new one, and prints `make up: new version did not become ready; starting the previous version
 again`. A migration that already applied cannot be undone by starting the old binary; that case needs a person.
 After a successful switch the new color's restart policy is `unless-stopped`.
+
+If `make up`, `make import` or `make export` fails or is interrupted (Ctrl-C or `SIGTERM`), it puts things back
+before it exits: it removes the new color, starts the color that was serving, and deletes the export's temporary
+file. A second Ctrl-C does not cut that short. When the old color cannot be started again, it prints
+`make: could not start the previous version again; run docker start <id>` and exits non-zero.
 
 The colors run `serve --mode ${CARDOUT_MODE:-standalone} --listen 0.0.0.0:8080 --standby-listen 0.0.0.0:8081
 --public-url ${CARDOUT_PUBLIC_URL:-http://localhost:8080} --demo=${CARDOUT_DEMO:-false}`, read from the environment
 or from `.env` (`.env.example` lists them), so `make up` stays in public mode unless `CARDOUT_MODE` is set. Set
 `CARDOUT_DEMO=true` for the smoke test above.
 
-`make export FILE=board.json` writes one `cardout-board` version 2 JSON file from the running color. The file has
-repositories, cards (activity, rank and stored status) and rules. It has no tokens, sessions or other secrets, and
-it is created mode `0600`. `make import FILE=board.json` stops the colors, runs `cardout import` once, and starts the
-color that was serving. A version 1 file, from before goal verification, still imports: an epic or story whose cards had
-all ended with one merged comes in `merged`. Import refuses when a repository hash, or a URL owned by a different hash,
-is already there, and names the conflict. `make import FILE=board.json ON_CONFLICT=replace` deletes each repository
-whose hash is already present and imports it; a URL owned by a hash that is not being replaced is still refused. Replace
-drops stored tokens for those repositories, because the file has none. The same CLI on a host is `cardout export --file`
-and `cardout import --file` (`--file -` is stdout or stdin). See [Build from source](build.md).
+`make export FILE=board.json` writes one `cardout-board` version 3 JSON file from the running color. The file has
+repositories, cards (activity, rank and stored status) and rules. Each repository outside the default workspace has a
+`workspace` field with its workspace's slug; one in the default workspace has none. It has no tokens, sessions or
+other secrets, and no members, grants or installations, and it is created mode `0600`. `make import FILE=board.json`
+stops the colors, runs `cardout import` once, and starts the color that was serving. Each repository goes back to the
+workspace its `workspace` names, or to the default one. Import never creates a workspace: a file naming one the
+database does not have is refused with `unknown workspace <slug>; create it first`, and nothing is written. A version
+2 file, from before workspaces, still imports into the default workspace, and so does a version 1 file, from before
+goal verification: an epic or story whose cards had all ended with one merged comes in `merged`. Neither may carry
+`workspace`. The numeric rules in the file must keep the ranges `.cardout.yaml` allows (for example
+`handleTimeMinutes` from 5 to 1440), `defaultBranch` must be `[A-Za-z0-9._/-]`, a card's `branch` must be
+`[A-Za-z0-9._/-]` without a leading `-` or `..`, and its `pr` an http(s) URL. These are looser than today's branch
+check, so a default branch such as `x..y` or a card branch such as `feature.lock` stored by an earlier release still
+imports. Import refuses when a repository hash is already there, or a URL is owned by a different hash in the same
+workspace, and names the conflict. `make import FILE=board.json ON_CONFLICT=replace` deletes each repository whose
+hash is already present and imports it; a URL owned by a hash that is not being replaced is still refused. A hash
+that already belongs to a different workspace is refused in both modes
+(`repository <hash> belongs to workspace <a>, file says <b>`): replace never moves a repository between workspaces.
+Replace drops stored tokens for those repositories, because the file has none. The same CLI on a host is
+`cardout export --file` and `cardout import --file` (`--file -` is stdout or stdin). See [Build from source](build.md).
 
 To run [service mode](#service-mode), set `CARDOUT_MODE=service` and GitHub sign-in, the token, or both, in `.env`;
 with neither the container refuses to start. With GitHub sign-in on, agents sign in with OAuth and the token is
@@ -1123,7 +1164,8 @@ CARDOUT_DB_DRIVER=postgres make up
 `make down` always includes that profile and the `green` profile, and still keeps the volumes.
 
 `POSTGRES_PASSWORD` defaults to the placeholder `change-me`; set your own before you use the profile, and use the
-same one in the DSN.
+same one in the DSN. While it is unset or `change-me`, `make up` prints `make up: warning: POSTGRES_PASSWORD is unset
+or the placeholder change-me; set your own in .env` and still starts.
 
 The profile keeps its data in the `pg-data-19` volume. PostgreSQL 18 and later keep data under
 `/var/lib/postgresql/<major>/docker`, so the volume is mounted at `/var/lib/postgresql`.

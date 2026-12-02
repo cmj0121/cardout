@@ -195,8 +195,8 @@ run 報告、從它讀到的規則與儲存的 token；git 儲存庫本身不受
 `: ping` 註解。串流依 workspace 分開：一條串流只收到自己 workspace 的變更，而且只有呼叫者看得到的儲存庫的變更（見[授權](#授權)）。
 每個 workspace 最多 64 條串流、每位成員 32 條、每個 repo 16 條，全站另有 1024 條的上限，所以一個 workspace 用滿不影響其他
 workspace；超過上限，或伺服器正在關閉時，回應 `unavailable`（503）。`GET /events` 是一次涵蓋所有 repo 的同一種串流，看板的總覽
-就跟著它；每則變更都帶有所屬 repo，它在每 repo 上限中算作另一個 repo（`""`）。呼叫者不再是 workspace 成員時串流結束，某個
-repo 的授權被撤銷時，該 repo 的串流也會結束。
+就跟著它；每則變更都帶有所屬 repo，它在每 repo 上限中算作另一個 repo（`""`）。呼叫者不再是 workspace 成員時串流結束；以
+session 開啟的串流在該 session 登出後的下一次 ping 結束；某個 repo 的授權被撤銷時，該 repo 的串流也會結束。
 
 ### Workspace
 
@@ -287,7 +287,7 @@ maxCards}, usage: {repos, members, cards}, state, graceUntil}`；限制為 `null
 `{"maxRepos": 10, "maxMembers": 5, "maxCards": 5000}` 定義或變更方案 `:name`（2 到 40 個 `a-z`、`0-9` 與 `-`，以字母
 開頭）；限制為 `null` 或省略表示不限，`maxMembers` 至少為 1。內建方案回 `conflict`。`PUT /admin/w/:slug/plan` 以
 `{"plan": "pro"}` 指定 workspace `:slug` 的方案，並回傳與 `GET /plan` 相同的內容；不存在的方案或 workspace 回
-`not_found`。管理員路由只接受在看板上登入的人（帶 `Origin` 的 session）：bearer token、agent token，以及不是管理員的人
+`not_found`。管理員路由只接受在看板上登入的人（session，`GET` 與 `HEAD` 以外須帶 `Origin`）：bearer token、agent token，以及不是管理員的人
 （包括 workspace 的 owner）都回 `forbidden`。每次管理員操作都會寫入稽核紀錄（見下）。
 
 ### 稽核紀錄
@@ -303,8 +303,9 @@ detail}], next}`，由新到舊，最多 `?limit=` 筆（1 到 200，預設 50�
 `member.add`、`member.role`、`member.remove`、`grant.set`、`grant.remove`、`token.create`（OAuth 同意發出的帶
 `via: "oauth"`）、`token.revoke`、`installation.link`（含被取代的 `replaced`）、`plan.assign`、`datakey.create`、
 `datakey.rewrap`、`datakey.replace`、`datakey.reseal`、`rules.change`（`changed` 的 key、`source` 與送出的 agent
-及成員；完整文字留在規則 log）、`repo.visibility`、`repo.create` 與 `repo.delete`。伺服器在啟動或排程時自行做的變更，
-actor 為 `{kind: "system", name: "cardout"}`。
+及成員；完整文字留在規則 log）、`repo.visibility`、`repo.create`、`repo.update`（`changed` 列出改了哪些設定：`url`、
+`name`、`token`、`tokenLogin`，從不記值）與 `repo.delete`。伺服器在啟動或排程時自行做的變更，actor 為
+`{kind: "system", name: "cardout"}`。
 
 `GET /admin/audit` 與其他管理員路由一樣只給 CardOut 管理員，以相同格式回傳全伺服器的紀錄：`plan.set` 與
 `workspace.delete`，它們在所指的 workspace 刪除後仍保留。
@@ -325,9 +326,10 @@ workspace 的用量超過方案（例如被換到較小的方案）時有 `state
 
 ### Rate limit
 
-每個憑證（agent token、bearer token 或 session 的帳號）、每個 workspace（service 模式下）以及每個未帶憑證之請求的
+每個憑證（agent token、bearer token 或 session 的帳號）、每個 workspace（service 模式下）以及每個未帶憑證（或 service 模式下憑證被拒）之請求的
 位址，每分鐘各有請求額度（見[方案與 rate limit](modes.zh-TW.md#方案與-rate-limit)）。超過時回 `rate_limited`（429）
-並帶 `Retry-After`（秒）。在 service 模式以外，loopback 用戶端不受限制；probe 與看板本身的檔案一律不受限制。
+並帶 `Retry-After`（秒）。IPv6 位址與它的 `/64` 共用額度。在 service 模式以外，本機用戶端（見
+[方案與 rate limit](modes.zh-TW.md#方案與-rate-limit)）不受限制；probe 與看板本身的檔案一律不受限制。
 
 ### GitHub App
 
@@ -340,7 +342,8 @@ workspace 的一次性 `state`（十分鐘）；GitHub 接著把瀏覽器送到 
 `not_found`。任何 token 都不會回傳。
 
 `POST /webhooks/github`（不在 `/api/v1` 之下）接收 App 的 webhook：沒有有效的 `X-Hub-Signature-256` 回 `401`，超過
-1 MiB 回 `413`，超過 webhook rate limit 回 `429`，缺少 `X-GitHub-Delivery` 回 `400`，24 小時內已處理過的 delivery 回
+1 MiB 回 `413`，超過簽章錯誤的上限（每個位址每分鐘 600 個，所有位址合計 3000 個）時回 `429`，
+缺少 `X-GitHub-Delivery` 回 `400`，24 小時內已處理過的 delivery 回
 `200` `{"status": "duplicate"}`，`ping` 回 `200` `{"status": "pong"}`，`push` 回 `202` `{"status": "accepted",
 "checks": n}`，其他事件回 `202` `{"status": "ignored"}`。只有設定 GitHub App 時才提供；見
 [Webhook](modes.zh-TW.md#webhook)。

@@ -658,3 +658,28 @@ func TestMergeCheckKeepsAgentRulesWithoutRemoteFile(t *testing.T) {
 		t.Fatalf("repo after the file was pushed = %+v", r)
 	}
 }
+
+// TestReadLaterQueuesOneReadPerRepo: repeated asks to read a repository while its read waits
+// for a slot queue that one read only.
+func TestReadLaterQueuesOneReadPerRepo(t *testing.T) {
+	e := newMCEnv(t, "")
+	repos, err := e.st.ListReadable(e.ctx)
+	if err != nil || len(repos) != 1 {
+		t.Fatalf("repos = %v %v", repos, err)
+	}
+	for range cap(e.mc.reads) {
+		e.mc.reads <- struct{}{}
+	}
+	for range 5 {
+		e.mc.readLater(repos[0].Hash)
+	}
+	for range cap(e.mc.reads) {
+		<-e.mc.reads
+	}
+	e.mc.drain()
+	e.rd.mu.Lock()
+	defer e.rd.mu.Unlock()
+	if n := len(e.rd.probes); n != 1 {
+		t.Fatalf("reads = %d, want 1", n)
+	}
+}

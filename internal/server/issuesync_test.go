@@ -175,6 +175,39 @@ func TestIssueSyncWritesEachCommentOnce(t *testing.T) {
 	wantCalls(t, e.run(t), "comment #4 Comment by `ada` on card `"+e.linked+"`:\n\nFixed.")
 }
 
+// TestIssueSyncSkipsTheReviewRoundNotice: a card blocked at its review round limit posts nothing
+// to its issue, neither the block nor CardOut's notice beside it.
+func TestIssueSyncSkipsTheReviewRoundNotice(t *testing.T) {
+	e := newSyncEnv(t)
+	ctx := context.Background()
+	agent := store.Actor{Kind: "agent", Name: "claude-1"}
+	if _, _, err := e.st.SyncRules(ctx, e.card(t, e.linked).Repo, []byte("version: 1\nblocked:\n  max_review_rounds: 1\n"), store.SourceAgent, agent); err != nil {
+		t.Fatal(err)
+	}
+	ac := []string{"it starts"}
+	if _, err := e.st.UpdateCard(ctx, e.linked, store.CardPatch{AC: &ac}, ada); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.QueueCard(ctx, e.linked, "", ada); err != nil {
+		t.Fatal(err)
+	}
+	picked, err := e.st.PickCard(ctx, e.linked, agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.Token = picked.PickToken
+	for _, to := range []string{"planning", "processing", "verifying"} {
+		if _, err := e.st.SetStatus(ctx, e.linked, to, "next", agent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	card, err := e.st.RequestChanges(ctx, e.linked, "Needs a test.", agent)
+	if err != nil || card.Status != "blocked" || !strings.Contains(card.Activity[len(card.Activity)-1].Text, "Review round limit reached") {
+		t.Fatalf("RequestChanges = %+v, %v", card, err)
+	}
+	wantCalls(t, e.run(t))
+}
+
 func TestIssueSyncClosesMergedAsCompleted(t *testing.T) {
 	e := newSyncEnv(t)
 	ctx := context.Background()

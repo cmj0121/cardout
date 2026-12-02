@@ -22,6 +22,7 @@ import {
 } from "../away.js";
 import { REDUCED_MOTION, landingSeed, measure, play } from "../flip.js";
 import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../model.js";
+import { inWorkspace } from "../router.js";
 import {
   activePick,
   canClose,
@@ -101,9 +102,13 @@ export function parseBoardQuery(query, repos) {
   };
 }
 
-// tab: the Repo setup tab to open; none opens the default one.
-export const settingsHash = (repo, tab) =>
-  `#/repo/settings${tab ? `/${tab}` : ""}${repo ? `?repo=${encodeURIComponent(repo)}` : ""}`;
+// tab: the Repo setup tab to open; none opens the default one. workspace: the slug
+// the hash sits under, none when no workspace is shown (api.workspace() is null).
+export const settingsHash = (repo, tab, workspace = null) =>
+  inWorkspace(
+    `#/repo/settings${tab ? `/${tab}` : ""}${repo ? `?repo=${encodeURIComponent(repo)}` : ""}`,
+    workspace,
+  );
 
 function query({ repo, type = [] }) {
   const q = new URLSearchParams({ repo });
@@ -111,9 +116,28 @@ function query({ repo, type = [] }) {
   return q.toString().replaceAll("%2C", ",");
 }
 
-export const boardHash = (f) => `#/board?${query(f)}`;
+export const boardHash = (f, workspace = null) =>
+  inWorkspace(`#/board?${query(f)}`, workspace);
 
-export const sideHash = (status, f) => `#/status/${status}?${query(f)}`;
+// The create dialog's onCreated for a board showing filter `f`: a new card
+// the board would not show opens its repository's board, without the type
+// filter when that hides it.
+export const afterCreate =
+  (f, go, workspace = null) =>
+  (card) => {
+    const hideType = f.type.length > 0 && !f.type.includes(card.type);
+    if (card.repo !== f.repo || hideType)
+      go(
+        boardHash({ repo: card.repo, type: hideType ? [] : f.type }, workspace),
+      );
+  };
+
+export const sideHash = (status, f, workspace = null) =>
+  inWorkspace(`#/status/${status}?${query(f)}`, workspace);
+
+// The card modal's hash, under `workspace` when one is shown.
+const cardHash = (key, workspace, action) =>
+  inWorkspace(`#/card/${key}${action ? `?action=${action}` : ""}`, workspace);
 
 // Blocked/Closed counts of the cards the current filter shows.
 export function sideCounts(cards) {
@@ -259,9 +283,11 @@ export function expiryTimer(redraw) {
 
 // Tile menu entries; actions open the card detail focused on that form, while
 // Queue and Unqueue (`run`) act at once. `below` is every card nested under it.
-export function cardMenu(card, { movable = false, first, last, below } = {}) {
-  const href = (action) =>
-    `#/card/${card.key}${action ? `?action=${action}` : ""}`;
+export function cardMenu(
+  card,
+  { movable = false, first, last, below, workspace = null } = {},
+) {
+  const href = (action) => cardHash(card.key, workspace, action);
   return [
     { label: t("menu.open"), href: href() },
     { label: t("menu.comment"), href: href("comment") },
@@ -620,7 +646,7 @@ export function waitMark(card) {
 }
 
 export function cardFace(card, opts = {}) {
-  const { movable = false } = opts;
+  const { movable = false, workspace = null } = opts;
   const pick = activePick(card);
   return h(
     "li",
@@ -639,7 +665,7 @@ export function cardFace(card, opts = {}) {
       "a",
       {
         class: "card-subject",
-        href: `#/card/${card.key}`,
+        href: cardHash(card.key, workspace),
         draggable: "false",
         title: movable ? t("board.keys") : null,
         "aria-keyshortcuts": movable
@@ -662,7 +688,7 @@ export function cardFace(card, opts = {}) {
 // The off-board lists' icons, the same as their navbar views'.
 const SIDE_ICONS = { blocked: "blocked", closed: "closed" };
 
-export function sideLinks(counts, f, current = null) {
+export function sideLinks(counts, f, current = null, workspace = null) {
   return h(
     "nav",
     { class: "side-links", "aria-label": t("board.side") },
@@ -671,7 +697,7 @@ export function sideLinks(counts, f, current = null) {
         "a",
         {
           class: `side-link side-${s}${s === "blocked" && counts[s] > 0 ? " side-hot" : ""}`,
-          href: sideHash(s, f),
+          href: sideHash(s, f, workspace),
           dataset: { status: s },
           "aria-current": s === current ? "page" : null,
         },
@@ -774,7 +800,13 @@ export function applySearch(root, cards, query) {
 // The board's own controls: the type filter, the search box and the
 // off-board lists, which are also drop targets. The repo and general actions
 // live in the navbar.
-export function boardBar({ filter, side, go, search = null }) {
+export function boardBar({
+  filter,
+  side,
+  go,
+  search = null,
+  workspace = null,
+}) {
   return subbar(
     chips(
       t("board.types"),
@@ -782,15 +814,18 @@ export function boardBar({ filter, side, go, search = null }) {
       filter.type,
       (v) =>
         go(
-          boardHash({
-            ...filter,
-            type: toggleFilter(filter.type, v, TYPES),
-          }),
+          boardHash(
+            {
+              ...filter,
+              type: toggleFilter(filter.type, v, TYPES),
+            },
+            workspace,
+          ),
         ),
       typeMark,
     ),
     search,
-    sideLinks(sideCounts(side), filter),
+    sideLinks(sideCounts(side), filter, null, workspace),
   );
 }
 
@@ -930,7 +965,7 @@ function columnPicker(cards, onPick) {
 export function pile(
   status,
   cards,
-  { onAdd, onClear, onRun, onCloseMerged, below, single },
+  { onAdd, onClear, onRun, onCloseMerged, below, single, workspace = null },
 ) {
   const id = `pile-${status}`;
   const tipId = `stage-tip-${status}`;
@@ -951,6 +986,7 @@ export function pile(
         last: i === cards.length - 1,
         below: below(c.key),
         onRun,
+        workspace,
       }),
     ),
   );
@@ -1043,7 +1079,8 @@ export function loadError(err, onRetry) {
   );
 }
 
-// Runs load(); on failure toasts the reason and paints loadError into root.
+// Runs load(); on failure toasts the reason and paints loadError into root,
+// unless root already shows the page (a background refetch), which stays.
 // An empty root (a first load, not a redraw) shows the loader while it waits.
 // → the loaded value, or null when it failed.
 export async function loadOrShow(
@@ -1058,8 +1095,10 @@ export async function loadOrShow(
   } catch (err) {
     if (live()) {
       toast(sentence(err.message), "error");
-      clear(root);
-      root.append(loadError(err, onRetry));
+      if (!root.firstChild || root.querySelector(".loader, .load-error")) {
+        clear(root);
+        root.append(loadError(err, onRetry));
+      }
     }
     return null;
   } finally {
@@ -1087,7 +1126,7 @@ export function noRepos({ api, toast, go, session }) {
     addRepoButton({
       api,
       toast,
-      onCreated: (repo) => go(boardHash({ repo: repo.hash })),
+      onCreated: (repo) => go(boardHash({ repo: repo.hash }, api.workspace())),
       github: session?.authEnabled === true,
     }),
     h(
@@ -1199,15 +1238,16 @@ export function render(root, ctx) {
     detach = [];
   };
 
+  // A write's focus and settled mark are set once it lands, so only the
+  // redraw it causes uses them, not one for another change while in flight.
   function onRun(key, run) {
-    focus = { key, control: "menu" };
     const call = run === "queue" ? api.queueCard : api.unqueueCard;
     call(key).then(
-      (moved) => toast(queuedText(run, moved.length)),
-      (err) => {
-        focus = null;
-        toast(sentence(err.message), "error");
+      (moved) => {
+        focus = { key, control: "menu" };
+        toast(queuedText(run, moved.length));
       },
+      (err) => toast(sentence(err.message), "error"),
     );
   }
 
@@ -1219,13 +1259,13 @@ export function render(root, ctx) {
   }
 
   function onMove(key, target, button) {
-    focus = { key, control: button?.dataset.move ?? null, announce: true };
-    moved = key;
-    api.moveCard(key, target).then(null, (err) => {
-      focus = null;
-      moved = null;
-      toast(sentence(err.message), "error");
-    });
+    api.moveCard(key, target).then(
+      () => {
+        focus = { key, control: button?.dataset.move ?? null, announce: true };
+        moved = key;
+      },
+      (err) => toast(sentence(err.message), "error"),
+    );
   }
 
   // After an Alt+←/→ carry, focus and the narrow board follow the card.
@@ -1259,7 +1299,11 @@ export function render(root, ctx) {
       draw,
     );
     if (!live()) return;
-    if (!loaded) return unhook();
+    if (!loaded) {
+      // A board kept on screen keeps its drop zones.
+      if (!root.querySelector(".board")) unhook();
+      return;
+    }
     const { repos, f, all, cards, side } = loaded;
     if (repos.length === 0) {
       unhook();
@@ -1268,20 +1312,14 @@ export function render(root, ctx) {
       return;
     }
     const current = repos.find((r) => r.hash === f.repo);
+    const workspace = api.workspace();
 
     const create = () =>
       openCreate(
-        {
-          ...ctx,
-          onCreated: (card) => {
-            const hideType = f.type.length > 0 && !f.type.includes(card.type);
-            if (card.repo !== f.repo || hideType)
-              go(boardHash({ repo: card.repo, type: hideType ? [] : f.type }));
-          },
-        },
+        { ...ctx, onCreated: afterCreate(f, go, workspace) },
         { repo: f.repo },
       );
-    const clearFilter = () => go(boardHash({ repo: f.repo }));
+    const clearFilter = () => go(boardHash({ repo: f.repo }, workspace));
     const closeMerged = () =>
       confirmCloseMerged(
         document.getElementById("dialog"),
@@ -1304,6 +1342,7 @@ export function render(root, ctx) {
             onCloseMerged: s === "merged" ? closeMerged : null,
             below,
             single,
+            workspace,
           },
         ),
       ),
@@ -1320,11 +1359,11 @@ export function render(root, ctx) {
     unhook();
     clear(root);
     root.append(
-      boardBar({ filter: f, side, go, search }),
+      boardBar({ filter: f, side, go, search, workspace }),
       ...[
         authNotice(current, {
-          next: boardHash(f),
-          setupHref: settingsHash(f.repo),
+          next: boardHash(f, workspace),
+          setupHref: settingsHash(f.repo, null, workspace),
           signIn: session?.authEnabled === true,
           onLink: () => linkSignIn({ api, toast, repo: current }),
         }),

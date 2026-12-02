@@ -6,8 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -17,7 +19,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
-	"golang.org/x/time/rate"
 
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/secret"
@@ -67,7 +68,7 @@ func newHookEnv(t *testing.T) *hookEnv {
 	e.mc.creds.app = newAppTokens(&fakeApp{})
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
-	e.hook = registerWebhook(r, e.st, e.mc, &fakeApp{}, hookSecret, zerolog.Nop())
+	e.hook = registerWebhook(r, e.st, e.mc, &fakeApp{}, hookSecret, nil, zerolog.Nop())
 	e.h = r
 	for _, ws := range []int64{store.DefaultWorkspace, acme} {
 		repo, err := e.st.CreateRepo(ctx, store.NewRepo{URL: hookURL, Workspace: ws})
@@ -250,13 +251,147 @@ func TestWebhookTriggersNothingUnsigned(t *testing.T) {
 	if rec := e.push(t, ""); rec.Code != http.StatusBadRequest {
 		t.Fatalf("no delivery id = %d", rec.Code)
 	}
+}
 
-	e.hook.limit = rate.NewLimiter(0, 0)
-	if rec := e.push(t, "d-2"); rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
-		t.Fatalf("past the rate limit = %d", rec.Code)
+// TestWebhookUnsignedFloodSparesSigned: unsigned webhooks past their address's limit answer
+// 429, while a signed delivery from that address and an unsigned one from another go on.
+func TestWebhookUnsignedFloodSparesSigned(t *testing.T) {
+	e := newHookEnv(t)
+	passedIn(t, e.st, e.repo[e.acme])
+	e.hook.unsigned = &limiter{ip: newKeyed(2)}
+	body := pushBody("refs/heads/main", 7)
+	from := func(remote, sig, delivery string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, webhookPath, strings.NewReader(body))
+		req.RemoteAddr = remote
+		req.Header.Set("X-GitHub-Event", "push")
+		req.Header.Set("X-GitHub-Delivery", delivery)
+		req.Header.Set("X-Hub-Signature-256", sig)
+		rec := httptest.NewRecorder()
+		e.h.ServeHTTP(rec, req)
+		return rec
+	}
+	const flood = "203.0.113.9:4000"
+	for i := range 2 {
+		if rec := from(flood, "sha256=00", "u"); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("unsigned %d = %d %s", i, rec.Code, rec.Body)
+		}
+	}
+	if rec := from(flood, "sha256=00", "u"); rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("unsigned past the limit = %d %s", rec.Code, rec.Body)
+	}
+	if rec := from("198.51.100.7:4000", "sha256=00", "u"); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unsigned from another address = %d %s", rec.Code, rec.Body)
+	}
+	for i := range 3 {
+		if rec := from(flood, signBody(hookSecret, body), "s-"+jsonInt(int64(i))); rec.Code != http.StatusAccepted {
+			t.Fatalf("signed delivery %d during the flood = %d %s", i, rec.Code, rec.Body)
+		}
+	}
+	if n := e.reads(); n == 0 {
+		t.Fatal("the signed deliveries read nothing")
+	}
+}
+
+// TestWebhookUnsignedGlobalCap: unsigned webhooks spread over many addresses, each under its own
+// limit, answer 429 once together they pass the global cap, while a signed delivery goes on.
+func TestWebhookUnsignedGlobalCap(t *testing.T) {
+	e := newHookEnv(t)
+	passedIn(t, e.st, e.repo[e.acme])
+	e.hook.unsigned = &limiter{ip: newKeyed(100)}
+	e.hook.unsignedAll = newKeyed(3)
+	body := pushBody("refs/heads/main", 7)
+	from := func(remote, sig, delivery string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, webhookPath, strings.NewReader(body))
+		req.RemoteAddr = remote
+		req.Header.Set("X-GitHub-Event", "push")
+		req.Header.Set("X-GitHub-Delivery", delivery)
+		req.Header.Set("X-Hub-Signature-256", sig)
+		rec := httptest.NewRecorder()
+		e.h.ServeHTTP(rec, req)
+		return rec
+	}
+	for i := range 3 {
+		if rec := from("203.0.113."+jsonInt(int64(i+1))+":4000", "sha256=00", "u"); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("unsigned %d = %d %s", i, rec.Code, rec.Body)
+		}
+	}
+	rec := from("198.51.100.7:4000", "sha256=00", "u")
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("unsigned from a new address past the global cap = %d %s", rec.Code, rec.Body)
+	}
+	if rec := from("198.51.100.7:4000", signBody(hookSecret, body), "s-1"); rec.Code != http.StatusAccepted {
+		t.Fatalf("signed delivery past the global cap = %d %s", rec.Code, rec.Body)
+	}
+}
+
+// TestWebhookUnsignedBehindProxy: behind a trusted proxy each unsigned sender has its own bucket,
+// read from X-Forwarded-For, so one sender's flood does not refuse another's.
+func TestWebhookUnsignedBehindProxy(t *testing.T) {
+	e := newHookEnv(t)
+	svc := &service{cfg: ServiceConfig{TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}}}
+	e.hook.unsigned = &limiter{ip: newKeyed(1), service: svc}
+	from := func(client string) int {
+		req := httptest.NewRequest(http.MethodPost, webhookPath, strings.NewReader(`{}`))
+		req.RemoteAddr = "10.0.0.2:4000"
+		req.Header.Set("X-Forwarded-For", client)
+		req.Header.Set("X-GitHub-Event", "push")
+		req.Header.Set("X-GitHub-Delivery", "u")
+		req.Header.Set("X-Hub-Signature-256", "sha256=00")
+		rec := httptest.NewRecorder()
+		e.h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if got := from("203.0.113.9"); got != http.StatusUnauthorized {
+		t.Fatalf("first sender = %d", got)
+	}
+	if got := from("203.0.113.9"); got != http.StatusTooManyRequests {
+		t.Fatalf("first sender past its limit = %d", got)
+	}
+	if got := from("198.51.100.7"); got != http.StatusUnauthorized {
+		t.Fatalf("second sender behind the same proxy = %d; want its own bucket", got)
+	}
+}
+
+// flakyStore fails InstallationWorkspace while fail is set.
+type flakyStore struct {
+	store.Store
+	fail atomic.Bool
+}
+
+func (f *flakyStore) InstallationWorkspace(ctx context.Context, id int64) (int64, error) {
+	if f.fail.Load() {
+		return 0, errors.New("database is locked")
+	}
+	return f.Store.InstallationWorkspace(ctx, id)
+}
+
+// TestWebhookRedeliveryAfterError: a delivery whose handling failed answers 500 and is not
+// recorded, so its redelivery is handled; a redelivery of a handled one is a duplicate.
+func TestWebhookRedeliveryAfterError(t *testing.T) {
+	e := newHookEnv(t)
+	passedIn(t, e.st, e.repo[e.acme])
+	flaky := &flakyStore{Store: e.st}
+	flaky.fail.Store(true)
+	e.hook.st = flaky
+	if rec := e.push(t, "d-1"); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("push while the store fails = %d %s", rec.Code, rec.Body)
+	}
+	if n := e.reads(); n != 0 {
+		t.Fatalf("reads after the failed push = %d, want 0", n)
+	}
+	flaky.fail.Store(false)
+	if rec := e.push(t, "d-1"); rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"checks":1`) {
+		t.Fatalf("redelivery after the error = %d %s", rec.Code, rec.Body)
+	}
+	n := e.reads()
+	if n == 0 {
+		t.Fatal("the redelivery read nothing")
+	}
+	if rec := e.push(t, "d-1"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "duplicate") {
+		t.Fatalf("redelivery of a handled delivery = %d %s", rec.Code, rec.Body)
 	}
 	if got := e.reads(); got != n {
-		t.Fatalf("reads past the rate limit = %d, want %d", got, n)
+		t.Fatalf("reads after the duplicate = %d, want %d", got, n)
 	}
 }
 

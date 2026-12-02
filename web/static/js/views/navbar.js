@@ -4,6 +4,7 @@
 import { h, iconAction, setIcon } from "../dom.js";
 import {
   PHONE,
+  afterCreate,
   attentionAction,
   boardHash,
   mediaQuery,
@@ -148,15 +149,12 @@ export function createNavbar({
     const repo = current();
     if (!repo || !ctx) return;
     const view = currentView(route);
-    const f = filter;
+    const after = afterCreate(filter, go);
     open(
       {
         ...ctx,
         onCreated: (card) => {
-          if (view !== "board") return;
-          const hideType = f.type.length > 0 && !f.type.includes(card.type);
-          if (card.repo !== f.repo || hideType)
-            go(boardHash({ repo: card.repo, type: hideType ? [] : f.type }));
+          if (view === "board") after(card);
         },
       },
       { repo: repo.hash },

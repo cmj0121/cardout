@@ -130,6 +130,25 @@ func TestSessionEndings(t *testing.T) {
 			t.Fatalf("RepoToken after forget = %q, %v", tok, err)
 		}
 	})
+	t.Run("forget token with an expired cookie", func(t *testing.T) {
+		s, clock := openAuth(t)
+		stale, err := s.SignIn(ctx, GitHubAccount{UserID: userID("octo"), Login: "octo", Token: "tok"}, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kept := signIn(t, s, "octo", "tok")
+		clock.advance(2 * time.Minute)
+		if err := s.SignOut(ctx, stale, true); err != nil {
+			t.Fatalf("SignOut forget expired = %v", err)
+		}
+		if tok, err := s.SessionToken(ctx, kept); err != nil || tok != "tok" {
+			t.Fatalf("live session after an expired cookie's forget = %q, %v", tok, err)
+		}
+		var n int
+		if err := s.db.QueryRow(s.q("SELECT count(*) FROM sessions WHERE id_hash = ?"), sessionID(stale)).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("expired session rows after sign-out = %d, %v", n, err)
+		}
+	})
 }
 
 func TestLinkedRepoToken(t *testing.T) {

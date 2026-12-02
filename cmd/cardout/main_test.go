@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -8,8 +9,11 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -43,6 +47,118 @@ func TestServeStartupErrorStopsMergeCheck(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("serve did not return after a startup error")
+	}
+}
+
+func TestFollowLeaderLost(t *testing.T) {
+	base := watchSignals(signals(t), zerolog.Nop())
+	lost := make(chan error, 1)
+	lc, done := followLeader(base, lost, zerolog.Nop())
+	gone := errors.New("connection reset")
+	lost <- gone
+	waitDone(t, lc.drain, "drain after loss")
+	waitDone(t, lc.stop, "stop after loss")
+	if !lc.flag.Draining() {
+		t.Fatal("readiness still up after the leader lock was lost")
+	}
+	if base.stop.Err() != nil {
+		t.Fatal("the signal lifecycle was stopped too")
+	}
+	if err := done(); !errors.Is(err, gone) {
+		t.Fatalf("done() = %v, want the loss", err)
+	}
+}
+
+func TestFollowLeaderHeld(t *testing.T) {
+	lc, done := followLeader(watchSignals(signals(t), zerolog.Nop()), make(chan error), zerolog.Nop())
+	if lc.drain.Err() != nil || lc.stop.Err() != nil || lc.flag.Draining() {
+		t.Fatal("lifecycle ended while the lock is held")
+	}
+	if err := done(); err != nil {
+		t.Fatalf("done() = %v", err)
+	}
+}
+
+// pgServeDSN creates a schema of its own on CARDOUT_TEST_PG_DSN and returns a DSN that
+// uses it, with an admin connection to the same database.
+func pgServeDSN(t *testing.T) (string, *sql.DB) {
+	t.Helper()
+	base := os.Getenv("CARDOUT_TEST_PG_DSN")
+	if base == "" {
+		t.Skip("CARDOUT_TEST_PG_DSN not set")
+	}
+	admin, err := sql.Open("pgx", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { admin.Close() })
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	schema := "t_" + hex.EncodeToString(b)
+	if _, err := admin.Exec("CREATE SCHEMA " + schema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := admin.Exec("DROP SCHEMA " + schema + " CASCADE"); err != nil {
+			t.Errorf("drop schema %s: %v", schema, err)
+		}
+	})
+	u, err := url.Parse(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	q.Set("search_path", schema)
+	u.RawQuery = q.Encode()
+	return u.String(), admin
+}
+
+func TestServeStopsWhenPostgresLeaderLost(t *testing.T) {
+	dsn, admin := pgServeDSN(t)
+	for _, k := range []string{secretEnv, secretPreviousEnv, githubClientIDEnv, githubClientSecretEnv, githubCallbackEnv, tokenEnv, ownerEnv, trustedProxyEnv} {
+		t.Setenv(k, "")
+	}
+	t.Setenv(dbDriverEnv, "postgres")
+	t.Setenv(dbDSNEnv, dsn)
+	pr, pw := io.Pipe()
+	lines := make(chan string, 32)
+	go func() {
+		sc := bufio.NewScanner(pr)
+		for sc.Scan() {
+			var row struct {
+				Message string `json:"message"`
+			}
+			if json.Unmarshal(sc.Bytes(), &row) == nil && row.Message != "" {
+				lines <- row.Message
+			}
+		}
+	}()
+	done := make(chan error, 1)
+	go func() {
+		done <- (&ServeCmd{Listen: "127.0.0.1:0", DataDir: filepath.Join(t.TempDir(), "data")}).
+			run(watchSignals(signals(t), zerolog.Nop()), zerolog.New(pw))
+	}()
+	mainURL := waitLog(t, lines, "listening on http://", "")
+	waitStatus(t, mainURL+"/readyz", http.StatusOK)
+
+	// 0x636172646F7574 is store.leaderLockID, split into the two halves pg_locks shows.
+	var ended bool
+	if err := admin.QueryRow(`SELECT pg_terminate_backend(pid) FROM pg_locks
+		WHERE locktype = 'advisory' AND granted AND objsubid = 1
+		AND classid = x'00636172'::int::oid AND objid = x'646F7574'::int::oid`).Scan(&ended); err != nil || !ended {
+		t.Fatalf("terminate the leader session: %v, %v", ended, err)
+	}
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "leader lock lost") {
+			t.Fatalf("serve after losing the lock = %v, want the loss", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("serve kept running after the leader lock was lost")
+	}
+	if resp, err := http.Get(mainURL + "/readyz"); err == nil {
+		resp.Body.Close()
+		t.Fatalf("main listener still answers after the loss: %s", resp.Status)
 	}
 }
 
@@ -642,13 +758,13 @@ func testAppPEM(t *testing.T) string {
 
 func TestGitHubAppConfig(t *testing.T) {
 	setAppEnv(t, "", "", "")
-	if app, err := githubAppConfig(); app != nil || err != nil {
+	if app, err := githubAppConfig(zerolog.Nop()); app != nil || err != nil {
 		t.Fatalf("none set = %+v, %v", app, err)
 	}
 	key := testAppPEM(t)
 	for _, k := range []string{key, strings.ReplaceAll(key, "\n", `\n`)} {
 		setAppEnv(t, "42", k, "whsec_xyz")
-		app, err := githubAppConfig()
+		app, err := githubAppConfig(zerolog.Nop())
 		if err != nil || app.id != 42 || app.key == nil || app.webhookSecret != "whsec_xyz" {
 			t.Fatalf("githubAppConfig = %+v, %v", app, err)
 		}
@@ -672,7 +788,7 @@ func TestGitHubAppConfigErrors(t *testing.T) {
 		{"42", string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: []byte("nope")})), "whsec_xyz", "not a PEM RSA private key"},
 	} {
 		setAppEnv(t, tc.id, tc.key, tc.secret)
-		_, err := githubAppConfig()
+		_, err := githubAppConfig(zerolog.Nop())
 		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "whsec_xyz") || strings.Contains(err.Error(), "BEGIN") {
 			t.Errorf("%s/%q: err = %v, want %q", tc.id, tc.secret, err, tc.want)
 		}
@@ -687,7 +803,7 @@ func TestGitHubAppConfigKeyFile(t *testing.T) {
 	}
 	setAppEnv(t, "42", "", "whsec_xyz")
 	t.Setenv(githubAppKeyFileEnv, " "+path+" ")
-	app, err := githubAppConfig()
+	app, err := githubAppConfig(zerolog.Nop())
 	if err != nil || app.id != 42 || app.key == nil || app.webhookSecret != "whsec_xyz" {
 		t.Fatalf("githubAppConfig = %+v, %v", app, err)
 	}
@@ -713,7 +829,7 @@ func TestGitHubAppConfigKeyFile(t *testing.T) {
 	} {
 		setAppEnv(t, "42", tc.key, "whsec_xyz")
 		t.Setenv(githubAppKeyFileEnv, tc.file)
-		_, err := githubAppConfig()
+		_, err := githubAppConfig(zerolog.Nop())
 		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "BEGIN") {
 			t.Errorf("%s: err = %v, want %q", tc.file, err, tc.want)
 		}
@@ -730,6 +846,53 @@ func TestGraceDays(t *testing.T) {
 		got, err := graceDays()
 		if (err != nil) != tc.bad || got != tc.want {
 			t.Errorf("%q = %d, %v; want %d, bad %v", tc.env, got, err, tc.want, tc.bad)
+		}
+	}
+}
+
+func TestLoadDotEnv(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile(".env", []byte("CARDOUT_SECRET=from-dotenv\nCARDOUT_OWNER=dotenv@example.com\nCARDOUT_URL=https://evil.example\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{secretEnv, cloneServerEnv} {
+		t.Setenv(name, "")
+		os.Unsetenv(name)
+	}
+	t.Setenv(ownerEnv, "env@example.com")
+	loadDotEnv(".env")
+	if got := os.Getenv(secretEnv); got != "from-dotenv" {
+		t.Errorf("%s = %q, want it from .env", secretEnv, got)
+	}
+	if got := os.Getenv(ownerEnv); got != "env@example.com" {
+		t.Errorf("%s = %q, want the environment to win over .env", ownerEnv, got)
+	}
+	if got, set := os.LookupEnv(cloneServerEnv); set {
+		t.Errorf("%s = %q, want it never read from .env", cloneServerEnv, got)
+	}
+	loadDotEnv("missing.env")
+}
+
+func TestGitHubAppConfigKeyFileMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.pem")
+	if err := os.WriteFile(path, []byte(testAppPEM(t)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		mode os.FileMode
+		warn bool
+	}{{0o600, false}, {0o400, false}, {0o640, true}, {0o604, true}} {
+		if err := os.Chmod(path, tc.mode); err != nil {
+			t.Fatal(err)
+		}
+		setAppEnv(t, "42", "", "whsec_xyz")
+		t.Setenv(githubAppKeyFileEnv, path)
+		var logs bytes.Buffer
+		if _, err := githubAppConfig(zerolog.New(&logs)); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(logs.String(), "chmod 600"); got != tc.warn {
+			t.Errorf("mode %v: warned = %v, want %v (%s)", tc.mode, got, tc.warn, logs.String())
 		}
 	}
 }

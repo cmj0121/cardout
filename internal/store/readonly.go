@@ -19,7 +19,8 @@ import (
 //     sync, which mirrors those events to GitHub;
 //   - the store methods that use writeAlways: DeleteRepo, RemoveMember, RevokeAgentToken and
 //     DeleteWorkspace, which only take away and are how an owner or admin gets back within the
-//     plan, and the admins' SetPlan and AssignPlan.
+//     plan, the admins' SetPlan and AssignPlan, and AgentTokenAuth's note of when a token was
+//     last used, which a read-only workspace's tokens still need to sign in.
 //
 // An unscoped ctx (the CLI, migrations, the background jobs) is never refused.
 const (

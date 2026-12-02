@@ -203,7 +203,8 @@ workspace holds at most 64 streams, each member 32 of them and each repo 16, bel
 workspace at its cap leaves the others theirs; past a cap, or while the server shuts down, it answers `unavailable`
 (503). `GET /events` is the same stream for every repo at once, as the board's overview follows it; its changes name
 their repo, and it counts as one more repo (`""`) toward the per-repo cap. A stream ends once its caller is no
-longer a member of the workspace, and a repo's stream once its grant is taken back.
+longer a member of the workspace, a stream opened with a session at the next ping after that session signs out, and a
+repo's stream once its grant is taken back.
 
 ### Workspaces
 
@@ -312,8 +313,8 @@ defines plan `:name` (2 to 40 of `a-z`, `0-9` and `-`, starting with a letter) o
 "maxMembers": 5, "maxCards": 5000}`; a limit `null` or left out is none, and `maxMembers` is at least 1. The built-in
 plans answer `conflict`. `PUT /admin/w/:slug/plan` puts workspace `:slug` on `{"plan": "pro"}` and answers with its
 `GET /plan` body; an unknown plan or workspace answers `not_found`. The admin routes take only a person signed in on
-the board (a session sent with an `Origin`): the bearer token, an agent token and anyone who is not an admin,
-a workspace's owner included, answer `forbidden`. Each admin action is in the audit log (below).
+the board (a session, sent with an `Origin` except on `GET` and `HEAD`): the bearer token, an agent token and anyone
+who is not an admin, a workspace's owner included, answer `forbidden`. Each admin action is in the audit log (below).
 
 ### Audit log
 
@@ -330,8 +331,9 @@ page, and `next` is `null` on the last. A member, a viewer and an agent token an
 `token.create` (`via: "oauth"` for an OAuth consent), `token.revoke`, `installation.link` (with the installation it
 `replaced`), `plan.assign`, `datakey.create`, `datakey.rewrap`, `datakey.replace`, `datakey.reseal`, `rules.change`
 (the keys `changed`, their `source` and the agent and member that sent them; the texts stay in the rules log),
-`repo.visibility`, `repo.create` and `repo.delete`. The server's own changes, at start or on schedule, have the actor
-`{kind: "system", name: "cardout"}`.
+`repo.visibility`, `repo.create`, `repo.update` (the names of the settings it `changed` — `url`, `name`, `token`,
+`tokenLogin` — never their values) and `repo.delete`. The server's own changes, at start or on schedule, have the
+actor `{kind: "system", name: "cardout"}`.
 
 `GET /admin/audit` answers a CardOut admin, as the other admin routes, with the server-wide rows in the same shape:
 `plan.set` and `workspace.delete`, which outlive the workspace they name.
@@ -357,10 +359,11 @@ minute.
 ### Rate limits
 
 Each credential (an agent token, the bearer token or a session's account), each workspace (in service mode) and each
-address of a request without a credential has a budget of requests per minute (see
+address of a request without a credential, or with a refused one in service mode, has a budget of requests per minute (see
 [Plans and rate limits](modes.md#plans-and-rate-limits)). Past it a request answers `rate_limited` (429) with
-`Retry-After`, in seconds. Outside service mode a loopback client is never limited, and the probes and the board's
-own files never are.
+`Retry-After`, in seconds. An IPv6 address shares its budget with its `/64`. Outside service mode a local client (see
+[Plans and rate limits](modes.md#plans-and-rate-limits)) is never limited, and the probes and the board's own files
+never are.
 
 ### GitHub App
 
@@ -374,9 +377,10 @@ workspace, or an installation `GET /user/installations` does not list for the ca
 while the server has no GitHub App or no GitHub sign-in. No token is ever returned.
 
 `POST /webhooks/github`, outside `/api/v1`, takes the App's webhooks: `401` without a valid `X-Hub-Signature-256`,
-`413` over 1 MiB, `429` past the webhook rate limit, `400` without `X-GitHub-Delivery`, `200` `{"status":
-"duplicate"}` for a delivery already taken in 24 hours, `200` `{"status": "pong"}` for `ping`, `202` `{"status":
-"accepted", "checks": n}` for `push` and `202` `{"status": "ignored"}` for any other event. It is served only while the
+`413` over 1 MiB, `429` past the limit of bad signatures (600 a minute per address, 3000 from all), `400` without
+`X-GitHub-Delivery`, `200` `{"status": "duplicate"}` for a delivery already taken in 24 hours, `200` `{"status":
+"pong"}` for `ping`, `202` `{"status": "accepted", "checks": n}` for `push` and `202` `{"status": "ignored"}` for any
+other event. It is served only while the
 GitHub App is set; see [Webhooks](modes.md#webhooks).
 
 ## Identity and errors

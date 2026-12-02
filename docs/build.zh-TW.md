@@ -48,18 +48,26 @@ card 都存放在 `./cardout.db`；`migrate down-to` 也在該節說明。
 
 `cardout serve` 在開啟資料庫之前先取得 leader lock，因此不會有兩個行程寫入同一個檔案。SQLite 以 `flock` 鎖住
 `<dsn>.leader.lock`。PostgreSQL 在自己的連線上持有 `pg_advisory_lock`。在拿到 lock 之前，主要的 `--listen` port
-保持關閉。`--standby-listen` 在等待期間回應 `/healthz`。server 持有 lock 時，`cardout import` 與
-`cardout migrate down-to` 會拒絕執行。`cardout export` 不取 lock，因此 server 在跑時也能匯出。
+保持關閉。`--standby-listen` 在等待期間回應 `/healthz`。PostgreSQL 持有 lock 的連線中斷時，`serve` 會記錄
+`leader lock lost: stopping without a drain` 並立即以非零值結束，讓 supervisor 重新啟動它再去等 lock。server 持有
+lock 時，`cardout import` 與 `cardout migrate down-to` 會拒絕執行。`cardout export` 不取 lock，因此 server 在跑時也能
+匯出。
+
+`cardout export` 從不 migrate 資料庫。schema 比這個 binary 舊或新（訊息會列出兩個版本）、資料庫沒有 CardOut schema，
+或 SQLite 檔案不存在時，它都會拒絕，並保持資料庫原狀。請用與 schema 相符的 binary 匯出，或先以這個 binary 啟動一次
+server 完成 migrate。`cardout import` 與 `cardout serve` 仍會 migrate。
 
 ## 覆蓋率
 
 `make cover` 執行 `scripts/coverage.sh`，以下任一項低於 85% 就失敗：
 
-- 每個有測試的 Go package，以 `go test -cover ./...` 印出的數字為準；
+- 每個有測試的 Go package，以 `go test -race -cover ./...` 印出的數字為準；
 - Go 整體，取自 `go tool cover -func=coverage.out`；
 - 網頁介面的行覆蓋率，取自 `node --test --experimental-test-coverage --test-coverage-lines=85 web/static/js/`。
 
-腳本會列出每個未達標的 package，然後以非零值結束。`make test` 會執行它，因此每次 push 時 CI 都會檢查。
+腳本會列出每個未達標的 package，然後以非零值結束。測試以 race detector 執行，因此任何 package 的 data race 也會讓
+gate 失敗，Go 測試也會跑得較久。`make test` 會執行它，因此每次 push 時 CI 都會檢查。release tag 只在整個 CI 通過後才會
+發佈。
 `COVER_MIN=90 make cover` 可試別的門檻；要改預設值，請連同能達到它的測試一起改。
 `COVER_PROFILE` 指定 Go profile 的檔名，預設為 `coverage.out`。
 

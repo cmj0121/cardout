@@ -502,8 +502,10 @@ services:
 CARDOUT_GITHUB_APP_KEY_FILE=/run/secrets/github-app.pem
 ```
 
-容器以 uid 10001 執行，因此檔案必須能被它讀取（例如在只有你使用的主機上 `chmod 644`，或 `chown 10001`）；
-讀不到時伺服器會停止並指出是哪個變數。
+容器以 uid 10001 執行，因此請把檔案交給這個使用者且只給它：
+`sudo chown 10001 secrets/github-app.pem && sudo chmod 0400 secrets/github-app.pem`。讀不到時伺服器會停止並指出是哪個變數；
+群組或其他人可讀時，伺服器照常啟動但會記錄警告，提示 `chmod 600`。
+`.dockerignore` 會把 `secrets/` 與 `compose.override.yaml` 排除在映像建置之外。
 
 連結時會檢查連結者自己能存取的 installation，所以 GitHub 登入必須使用 App 自己的 client ID 與 secret
 （`CARDOUT_GITHUB_CLIENT_ID`、`CARDOUT_GITHUB_CLIENT_SECRET`）。owner 或 admin 在 **Repo 設定 → 成員 → GitHub
@@ -525,10 +527,12 @@ card 在一分鐘內就變成 `merged`，不必等下一次 polling。polling me
 `merge.interval_minutes`。
 
 - 只有 `X-Hub-Signature-256` 等於以 secret 對原始 body 計算的 HMAC-SHA256（constant-time 比較）時才接受；缺少或錯誤
-  的簽章、或只有 SHA-1 的 `X-Hub-Signature`，回 `401` 且不觸發任何工作。body 超過 1 MiB 回 `413`；每秒超過 10 個
-  webhook（瞬間上限 100）回 `429` 並帶 `Retry-After`，因此被擋下的 delivery 由 polling 補上。這個路徑不計入
-  per-address 的限制。
-- 每個 `X-GitHub-Delivery` id 在 24 小時內只處理一次：重放回 `200` `duplicate`，不觸發任何工作。
+  的簽章、或只有 SHA-1 的 `X-Hub-Signature`，回 `401` 且不觸發任何工作。body 超過 1 MiB 回 `413`。簽章正確的
+  delivery 從不受 rate limit；同一個位址（service 模式下經受信任的 proxy 讀取）每分鐘送來超過 600 個簽章錯誤的
+  webhook 時，該位址改回 `429` 並帶 `Retry-After`，而不是 `401`；所有位址合計每分鐘超過 3000 個時，每個位址都改回
+  `429`。
+- 每個 `X-GitHub-Delivery` id 在 24 小時內只處理一次：重放回 `200` `duplicate`，不觸發任何工作。id 只在事件處理完成後
+  才記錄，因此以 `500` 失敗的 delivery 在 GitHub 重新送出時會再處理一次。
 - webhook 只是觸發訊號。它只觸發 `installation.id` 所連結 workspace 中、URL 指向被推送 repo 的那些 repo；同一個 URL
   在其他 workspace 的副本由各自 installation 的 webhook 或 polling 處理。merge check 自己以 installation token 向
   GitHub 讀取 commit，且只計算帶有自身 repo hash 的 trailer，因此不信任 payload 的任何內容。
@@ -596,6 +600,10 @@ CARDOUT_DB_DSN=postgres://cardout:change-me@localhost:5432/cardout?sslmode=disab
 
 切換儲存方式會從空的資料庫開始：CardOut 不會把 card 從 SQLite 複製到 PostgreSQL，
 也不會在升級資料表前備份資料庫。請以資料庫本身的工具備份。
+
+若也想留一份看板檔，請在安裝新版之前，用舊的 binary 執行 `cardout export`。在 Compose 以外，新 binary 的
+`cardout export` 會拒絕較舊的 schema，直到它的 `cardout serve` 完成 migrate 為止（見[從原始碼建置](build.zh-TW.md)）。
+`make export` 在正在服務的那一色裡執行，因此不受影響。
 
 每個資料庫只執行一個版本的 CardOut。內建資料表版本與資料庫不同的伺服器會回報未就緒（見 [Probe](#probe)），
 因此不支援跨資料表版本的 rolling upgrade：請先停止舊的伺服器，再啟動新的伺服器。
@@ -825,9 +833,11 @@ CardOut 管理員可以定義更多方案並更換 workspace 的方案；請求�
 | `CARDOUT_RATE_LIMIT_IP`        | 每個未帶憑證的位址每分鐘的請求數；預設 `120`。                                      |
 
 設為 `0` 關閉該項限制。每項限制都是在一分鐘內平均補充的 bucket，保存在伺服器記憶體中；超過時回 `429` 並帶
-`Retry-After`。probe 與看板本身的檔案一律不受限制；在 service 模式以外，loopback 用戶端也不受限制；在受信任的 proxy（`--trusted-proxy`）之後，位址取 proxy
-加在 `X-Forwarded-For` 的最後一個。管理員路由只接受在看板上登入的管理員，不接受 bearer 或 agent token，每次管理員操作都寫入
-稽核紀錄（見[稽核紀錄](api.zh-TW.md#稽核紀錄)）。
+`Retry-After`。service 模式下，因缺少或錯誤的憑證而回 `401` 的請求也計入其位址，因此猜 token 會在位址額度用完後
+得到 `429`。IPv6 位址與同一個 `/64` 的其他位址共用一份額度。probe 與看板本身的檔案一律不受限制；在 service 模式以外，
+本機用戶端也不受限制：loopback peer、不是請求公開 URL 的 host，且在公開模式下沒有帶 forwarding header，因此同一台
+host 上的 proxy 仍受限制。在受信任的 proxy（`--trusted-proxy`）之後，位址取 proxy 加在 `X-Forwarded-For` 的最後一個。
+管理員路由只接受在看板上登入的管理員，不接受 bearer 或 agent token，每次管理員操作都寫入稽核紀錄（見[稽核紀錄](api.zh-TW.md#稽核紀錄)）。
 
 ## Probe
 
@@ -953,27 +963,52 @@ SQLite 對 `<dsn>.leader.lock` 做 `flock`，PostgreSQL 則在專用連線上做
 埠號。Guard 允許容器內的監聽埠（`127.0.0.1:8080` 或 `localhost:8080`），所以即使 `CARDOUT_HOST_PORT` 不是 8080，
 `make up` 仍用這個 `Host` 探測。瀏覽器若走別的發佈埠，要把 `CARDOUT_PUBLIC_URL` 設成那個 origin。
 
+預設會在 host 的每個 IPv4 與 IPv6 位址上發佈這個埠。在筆電上請設 `CARDOUT_HOST_BIND=127.0.0.1`，只讓本機連得到；
+`CARDOUT_HOST_BIND` 接受任何 host 位址，包括 `::1` 這類 IPv6 literal，`make up` 也在該位址上檢查是否就緒；
+`CARDOUT_HOST_PORT` 仍是埠號。每個 service
+的日誌都用 Docker 的 `json-file` driver，滿 10 MB 輪替，保留三個檔案。
+
+Caddy 預設不信任任何 peer：它把 `X-Forwarded-For` 設為連線來源位址、`X-Forwarded-Proto` 設為它收到的 scheme（`http`），
+並丟掉用戶端送來的值。前面還有另一個終止 TLS 的 proxy 時，請把 `CARDOUT_PROXY_TRUSTED` 設為那個 proxy 的位址範圍，
+以空白分隔（例如 `CARDOUT_PROXY_TRUSTED=10.0.0.0/8`）。Caddy 便把 `X-Forwarded-For` 只設為 client
+位址：不屬於受信任 proxy 的最右邊一筆（strict 模式），peer 不受信任時則是 peer 本身。它讓受信任 peer 的
+`X-Forwarded-Proto` 原樣通過，讓它的 `X-Forwarded-Proto: https` 傳到 CardOut。CardOut 仍只在 peer 屬於
+`CARDOUT_TRUSTED_PROXY`（Caddy 容器的網段）時才採信，與以往相同。
+
 已經有一個顏色在跑時，`make up` 會重新建置，並以 restart policy `no` 啟動閒置的那一色。它等待該色的
 `8081/healthz`。若失敗，就移除新色、留下正在跑的那一色，並印出
 `make up: new version failed its healthcheck; the running version was left in place`。若通過，就停止舊色。
 舊行程會 drain、關閉資料庫並放開 lock，新行程才開啟 8080。若新的 `/readyz` 沒有通過，`make up` 會再啟動先前的
 容器、移除新色，並印出
-`make up: new version did not become ready; the previous version was started again`。
+`make up: new version did not become ready; starting the previous version again`。
 已經套用的 migration 無法靠啟動舊版還原；那種情況需要人處理。切換成功後，新色的 restart policy 改為
 `unless-stopped`。
+
+`make up`、`make import` 或 `make export` 失敗或被中斷（Ctrl-C 或 `SIGTERM`）時，結束前會先復原：移除新色、啟動原本
+在服務的那一色，並刪除匯出的暫存檔。再按一次 Ctrl-C 也不會打斷這個步驟。舊色無法再啟動時，會印出
+`make: could not start the previous version again; run docker start <id>` 並以非零值結束。
 
 兩個顏色執行 `serve --mode ${CARDOUT_MODE:-standalone} --listen 0.0.0.0:8080 --standby-listen 0.0.0.0:8081
 --public-url ${CARDOUT_PUBLIC_URL:-http://localhost:8080} --demo=${CARDOUT_DEMO:-false}`，從環境變數或 `.env` 讀取
 （`.env.example` 列出這些變數），因此除非設定了 `CARDOUT_MODE`，`make up` 仍維持公開模式。設定 `CARDOUT_DEMO=true`
 即可執行上述 smoke test。
 
-`make export FILE=board.json` 從正在服務的顏色寫出一份 `cardout-board` 版本 2 的 JSON 檔。檔案含有 repositories、
-cards（activity、rank 與儲存的狀態）與 rules。它不含 token、session 或其他 secret，並以 `0600` 權限建立。
-`make import FILE=board.json` 會先停止兩個顏色，執行一次 `cardout import`，再啟動原先正在服務的顏色。
-目標驗收推出前的版本 1 檔案仍可匯入：底下 card 全部結束且至少一張 merged 的 epic 或 story 會以 `merged` 匯入。
-若 repository 的 hash 已存在，或 URL 屬於另一個 hash，匯入會拒絕並說明衝突。
-`make import FILE=board.json ON_CONFLICT=replace` 會刪除 hash 已存在的 repository 再匯入；URL 若屬於這次沒有一併
-取代的 hash，仍然拒絕。replace 會丟掉那些 repository 已儲存的 token，因為檔案裡沒有 token。在 host 上的同一組
+`make export FILE=board.json` 從正在服務的顏色寫出一份 `cardout-board` 版本 3 的 JSON 檔。檔案含有 repositories、
+cards（activity、rank 與儲存的狀態）與 rules。不在 default workspace 的 repository 帶有 `workspace` 欄位，值為其
+workspace 的 slug；在 default workspace 的則沒有。它不含 token、session 或其他 secret，也不含 member、grant 或
+installation，並以 `0600` 權限建立。`make import FILE=board.json` 會先停止兩個顏色，執行一次 `cardout import`，再啟動
+原先正在服務的顏色。每個 repository 會回到 `workspace` 指定的 workspace，沒有指定則進 default。匯入絕不建立
+workspace：檔案指定了資料庫沒有的 workspace 時會拒絕，訊息為 `unknown workspace <slug>; create it first`，且不寫入
+任何東西。workspace 推出前的版本 2 檔案仍可匯入到 default workspace；目標驗收推出前的版本 1 檔案也可以：底下 card
+全部結束且至少一張 merged 的 epic 或 story 會以 `merged` 匯入。這兩種版本都不得帶 `workspace`。檔案中數值類的 rules
+必須符合 `.cardout.yaml` 允許的範圍（例如 `handleTimeMinutes` 為 5 到 1440），`defaultBranch` 必須由
+`[A-Za-z0-9._/-]` 組成，card 的 `branch` 必須由 `[A-Za-z0-9._/-]` 組成、不以 `-` 開頭且不含 `..`，`pr` 必須是
+http(s) URL。這些比現行的 branch 檢查寬鬆，因此先前版本儲存的 default branch（如 `x..y`）或 card branch
+（如 `feature.lock`）仍可匯入。若 repository 的 hash 已存在，或 URL 在同一個 workspace 內屬於另一個 hash，
+匯入會拒絕並說明衝突。`make import FILE=board.json ON_CONFLICT=replace` 會刪除 hash 已存在的 repository 再匯入；URL 若屬於這次
+沒有一併取代的 hash，仍然拒絕。hash 已屬於另一個 workspace 時，兩種模式都會拒絕
+（`repository <hash> belongs to workspace <a>, file says <b>`）：replace 絕不會把 repository 移到別的 workspace。
+replace 會丟掉那些 repository 已儲存的 token，因為檔案裡沒有 token。在 host 上的同一組
 CLI 是 `cardout export --file` 與 `cardout import --file`（`--file -` 代表 stdout 或 stdin）。見
 [從原始碼建置](build.zh-TW.md)。
 
@@ -1021,6 +1056,8 @@ CARDOUT_DB_DRIVER=postgres make up
 `make down` 一律帶上該 profile 與 `green` profile，並且仍然保留 volume。
 
 `POSTGRES_PASSWORD` 預設為佔位值 `change-me`；使用這個 profile 前請改成你自己的密碼，並在 DSN 中使用同一個。
+它未設定或仍是 `change-me` 時，`make up` 會印出
+`make up: warning: POSTGRES_PASSWORD is unset or the placeholder change-me; set your own in .env`，但仍會啟動。
 
 這個 profile 把資料存在 `pg-data-19` volume。PostgreSQL 18 起資料位於 `/var/lib/postgresql/<major>/docker`，
 因此 volume 掛載在 `/var/lib/postgresql`。

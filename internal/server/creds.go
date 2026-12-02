@@ -37,9 +37,10 @@ type appTokens struct {
 	app GitHubApp
 	now func() time.Time
 
-	mu     sync.Mutex
+	mu     sync.Mutex // guards the maps only; never held across a call to GitHub
 	cache  map[int64]appToken
-	paused map[int64]time.Time // installation id -> when GitHub's rate limit on it ends
+	mint   map[int64]*sync.Mutex // installation id -> held while its token is minted
+	paused map[int64]time.Time   // installation id -> when GitHub's rate limit on it ends
 }
 
 type appToken struct {
@@ -49,35 +50,54 @@ type appToken struct {
 }
 
 func newAppTokens(app GitHubApp) *appTokens {
-	return &appTokens{app: app, now: time.Now, cache: map[int64]appToken{}, paused: map[int64]time.Time{}}
+	return &appTokens{app: app, now: time.Now, cache: map[int64]appToken{}, mint: map[int64]*sync.Mutex{}, paused: map[int64]time.Time{}}
 }
 
 // forRepo returns installation id's token when it covers fullName ("owner/name").
 func (t *appTokens) forRepo(ctx context.Context, id int64, fullName string) (token string, covered bool, err error) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
+	mint := t.mint[id]
+	if mint == nil {
+		mint = &sync.Mutex{}
+		t.mint[id] = mint
+	}
+	t.mu.Unlock()
+	mint.Lock()
+	defer mint.Unlock()
+	t.mu.Lock()
 	tok, ok := t.cache[id]
+	t.mu.Unlock()
 	if !ok || !t.now().Add(appTokenSlack).Before(tok.expires) {
-		it, err := t.app.InstallationToken(ctx, id)
-		if err != nil {
-			delete(t.cache, id)
+		var err error
+		if tok, err = t.mintToken(ctx, id); err != nil {
+			t.forget(id)
 			return "", false, err
 		}
-		names, err := t.app.InstallationRepos(ctx, it.Token)
-		if err != nil {
-			delete(t.cache, id)
-			return "", false, err
-		}
-		tok = appToken{token: it.Token, expires: it.ExpiresAt, repos: map[string]bool{}}
-		for _, n := range names {
-			tok.repos[strings.ToLower(n)] = true
-		}
+		t.mu.Lock()
 		t.cache[id] = tok
+		t.mu.Unlock()
 	}
 	if !tok.repos[strings.ToLower(fullName)] {
 		return "", false, nil
 	}
 	return tok.token, true, nil
+}
+
+// mintToken creates a token of installation id with the repositories it covers.
+func (t *appTokens) mintToken(ctx context.Context, id int64) (appToken, error) {
+	it, err := t.app.InstallationToken(ctx, id)
+	if err != nil {
+		return appToken{}, err
+	}
+	names, err := t.app.InstallationRepos(ctx, it.Token)
+	if err != nil {
+		return appToken{}, err
+	}
+	tok := appToken{token: it.Token, expires: it.ExpiresAt, repos: map[string]bool{}}
+	for _, n := range names {
+		tok.repos[strings.ToLower(n)] = true
+	}
+	return tok, nil
 }
 
 // appPauseDefault is how long an installation pauses after a rate limit that names no end.

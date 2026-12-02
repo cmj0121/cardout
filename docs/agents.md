@@ -80,12 +80,12 @@ cardout clone 09956572                    # clone into ./<name>, or name a direc
 cardout clone --map 09956572 ~/src/cardout
 ```
 
-| Setting         | Where it comes from                                                                     |
-| --------------- | --------------------------------------------------------------------------------------- |
-| Server          | `--server`, else `CARDOUT_URL`, else `http://127.0.0.1:8080`.                           |
-| Token           | `CARDOUT_TOKEN` in the environment or `.env` only; sent over https or to loopback only. |
-| Clone URL       | The repository's URL on the board, as `https://host/owner/repo`.                        |
-| Path in the map | The absolute top level of the clone's work tree.                                        |
+| Setting         | Where it comes from                                                                             |
+| --------------- | ----------------------------------------------------------------------------------------------- |
+| Server          | `--server`, else `CARDOUT_URL` in the environment (never `.env`), else `http://127.0.0.1:8080`. |
+| Token           | `CARDOUT_TOKEN` in the environment or `.env` only; sent over https or to loopback only.         |
+| Clone URL       | The repository's URL on the board, as `https://host/owner/repo`.                                |
+| Path in the map | The absolute top level of the clone's work tree.                                                |
 
 The clone's `origin`, as written in its git config, must be the repository's URL. Both are compared in the form the
 server stores (lower-case host, no `.git` or trailing `/`, `git@host:path` and `ssh://` read as `https://`, a

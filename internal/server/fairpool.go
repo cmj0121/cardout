@@ -53,35 +53,32 @@ func (p *fairPool) run(ctx context.Context, ws int64, key string, rerun bool, fn
 	}
 	p.mu.Unlock()
 	p.wg.Go(func() {
-		defer func() {
-			p.mu.Lock()
-			delete(p.busy, key)
-			delete(p.again, key)
-			p.mu.Unlock()
-		}()
 		select {
 		case slots <- struct{}{}:
 		case <-ctx.Done():
+			p.next(ctx, key, false)
 			return
 		}
 		defer func() { <-slots }()
-		if ctx.Err() != nil {
-			return // a slot and the end can come together; the end wins
-		}
-		for {
-			p.mu.Lock()
-			delete(p.again, key)
-			p.mu.Unlock()
+		for first := true; p.next(ctx, key, first); first = false {
 			fn()
-			p.mu.Lock()
-			more := p.again[key]
-			p.mu.Unlock()
-			if !more || ctx.Err() != nil {
-				return
-			}
 		}
 	})
 	return true
+}
+
+// next reports whether key's job runs (again): its first time, or once asked for with rerun,
+// and never once ctx ends — a slot and the end can come together; the end wins. When it does
+// not run, key stops being busy in the same lock, so a rerun asked for meanwhile is never lost.
+func (p *fairPool) next(ctx context.Context, key string, first bool) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	more := (first || p.again[key]) && ctx.Err() == nil
+	delete(p.again, key)
+	if !more {
+		delete(p.busy, key)
+	}
+	return more
 }
 
 // wait returns once every job started so far has ended.

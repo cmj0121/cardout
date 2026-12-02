@@ -284,6 +284,7 @@ the one `queued_by` looks at, as for a task. Without `plan` it returns no empty 
 | Time runs out        | An empty list.                                                                        |
 | The server stops     | An empty list at once, when it begins [stopping](modes.md#stopping).                  |
 | 16 waits in progress | `busy: too many waiters`: the server holds at most 16 at once. Wait, then call again. |
+| Agent token's limit  | `busy: too many waiters`: at most 4 per agent token and 8 per workspace's tokens.     |
 
 `auto` passes `rules.autoQueuedBy` as `queued_by` (see [Auto queue](repo-rules.md#auto-queue)). With `any`, cards an
 agent queued are no longer confirmed by a person before `auto` works them. A manual goal's confirmation is unchanged.

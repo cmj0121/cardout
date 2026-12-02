@@ -1,8 +1,17 @@
 import { signInURL } from "../auth.js";
 import { csvFilename, downloadCSV, toCSV } from "../csv.js";
-import { clear, copyText, h, iconAction, setBusy } from "../dom.js";
+import {
+  clear,
+  copyText,
+  h,
+  iconAction,
+  relabel,
+  setBusy,
+  tabbed,
+} from "../dom.js";
+import { SETUP_TABS } from "../router.js";
 
-export { copyText };
+export { SETUP_TABS, copyText };
 import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../model.js";
 import {
   LABELS,
@@ -14,7 +23,8 @@ import {
   typeMark,
 } from "./board.js";
 import { addRepoButton } from "./add-repo.js";
-import { safeHref, when } from "./card.js";
+import { when } from "./card.js";
+import { safeHref } from "../markdown.js";
 import { sentence } from "./create.js";
 import {
   authNotice,
@@ -403,7 +413,7 @@ export function registerSection({ api, toast, go, session }) {
     addRepoButton({
       api,
       toast,
-      onCreated: (repo) => go(settingsHash(repo.hash)),
+      onCreated: (repo) => go(settingsHash(repo.hash, null, api.workspace())),
       github: session?.authEnabled === true,
     }),
   );
@@ -468,7 +478,7 @@ export function sourceSection(repo, { api, toast, forms, signIn = false }) {
         t("setup.source.readError"),
       ),
     authNotice(repo, {
-      next: settingsHash(repo.hash, "source"),
+      next: settingsHash(repo.hash, "source", api.workspace()),
       signIn,
       onLink: () => linkSignIn({ api, toast, repo }),
     }),
@@ -518,7 +528,7 @@ export function issuesSection(
         name: "signin",
         label: t("issues.signIn"),
         className: "icon-button-primary",
-        href: signInURL(settingsHash(repo.hash, "issues")),
+        href: signInURL(settingsHash(repo.hash, "issues", api.workspace())),
       });
   return section(
     "setup-issues",
@@ -801,20 +811,6 @@ function dropQuery() {
   );
 }
 
-// The Repo setup tabs, in the order they show.
-export const SETUP_TABS = [
-  "general",
-  "rules",
-  "agents",
-  "members",
-  "access",
-  "audit",
-  "source",
-  "issues",
-  "data",
-  "danger",
-];
-
 // The caller's role in the workspace shown, and its members and grants when that role
 // manages them (owner, admin); null without GitHub sign-in, for anyone else, or when a read
 // fails, so the page shows without the Members and Access tabs.
@@ -845,96 +841,44 @@ export function initialTab(asked, shown, repo) {
     : "general";
 }
 
-const KEYS = { ArrowLeft: -1, ArrowRight: 1 };
-
-// The WAI-ARIA tabs pattern: a tablist whose arrow keys, Home and End move
-// the selection and focus together, and one panel per tab.
-// tabs: [{ id, label, text, mark, wide, body }]; onSelect(id) runs on each change.
-export function tabbed(tabs, selected, onSelect = () => {}) {
-  const ids = tabs.map((tab) => tab.id);
-  const buttons = tabs.map((tab) =>
-    h(
-      "button",
-      {
-        type: "button",
-        role: "tab",
-        id: `setup-tab-${tab.id}`,
-        class: tab.mark ? "setup-tab setup-tab-marked" : "setup-tab",
-        "aria-controls": `setup-panel-${tab.id}`,
-        onClick: () => select(tab.id),
-      },
-      h("span", { class: "setup-tab-label" }, tab.label),
-      tab.mark && [
-        h("span", { class: "setup-tab-mark", "aria-hidden": "true" }),
+// The setup page's tabs (see tabbed): each panel opens with an intro, and a
+// marked tab says it needs attention to sighted and screen reader users alike.
+// tabs: [{ id, label, text, mark, wide, body }]; onSelect(id) runs on each
+// change after the first selection.
+export function setupTabs(tabs, selected, onSelect = () => {}) {
+  let ready = false;
+  const ui = tabbed({
+    name: "setup",
+    label: t("setup.tabs"),
+    tabs: tabs.map((tab) => ({
+      id: tab.id,
+      label: [
+        h("span", { class: "setup-tab-label" }, tab.label),
+        tab.mark && [
+          h("span", { class: "setup-tab-mark", "aria-hidden": "true" }),
+          h(
+            "span",
+            { class: "visually-hidden" },
+            `, ${t("setup.tab.attention")}`,
+          ),
+        ],
+      ],
+      tab: tab.mark && { class: "setup-tab setup-tab-marked" },
+      panel: { class: `setup-panel setup-panel-${tab.id}`, tabindex: "0" },
+      body: [
+        h("p", { class: "setup-intro" }, tab.text),
         h(
-          "span",
-          { class: "visually-hidden" },
-          `, ${t("setup.tab.attention")}`,
+          "div",
+          { class: tab.wide ? "setup-cols setup-cols-2" : "setup-cols" },
+          tab.body,
         ),
       ],
-    ),
-  );
-  const panels = tabs.map((tab) =>
-    h(
-      "div",
-      {
-        role: "tabpanel",
-        id: `setup-panel-${tab.id}`,
-        class: `setup-panel setup-panel-${tab.id}`,
-        "aria-labelledby": `setup-tab-${tab.id}`,
-        tabindex: "0",
-      },
-      h("p", { class: "setup-intro" }, tab.text),
-      h(
-        "div",
-        { class: tab.wide ? "setup-cols setup-cols-2" : "setup-cols" },
-        tab.body,
-      ),
-    ),
-  );
-  const tablist = h(
-    "div",
-    {
-      role: "tablist",
-      class: "setup-tabs",
-      "aria-label": t("setup.tabs"),
-      onKeydown: (e) => {
-        const at = buttons.indexOf(e.target);
-        if (at === -1) return;
-        let next;
-        if (e.key in KEYS)
-          next = (at + KEYS[e.key] + buttons.length) % buttons.length;
-        else if (e.key === "Home") next = 0;
-        else if (e.key === "End") next = buttons.length - 1;
-        else return;
-        e.preventDefault();
-        select(ids[next]);
-        buttons[next].focus();
-      },
-    },
-    buttons,
-  );
-  let current = null;
-  function select(id) {
-    if (!ids.includes(id) || id === current) return;
-    const first = current === null;
-    current = id;
-    buttons.forEach((button, i) => {
-      const on = ids[i] === id;
-      button.setAttribute("aria-selected", String(on));
-      button.setAttribute("tabindex", on ? "0" : "-1");
-      if (on) panels[i].removeAttribute("hidden");
-      else panels[i].setAttribute("hidden", "");
-    });
-    // A narrow tab row scrolls: keep the open tab in view.
-    buttons[ids.indexOf(id)].scrollIntoView?.({
-      block: "nearest",
-      inline: "nearest",
-    });
-    if (!first) onSelect(id);
-  }
-  select(selected);
-  return { tablist, panels, select, selected: () => current };
+    })),
+    onSelect: (id) => ready && onSelect(id),
+  });
+  ui.select(selected);
+  ready = true;
+  return ui;
 }
 
 function section(id, title, ...body) {
@@ -1083,7 +1027,7 @@ export function render(
 
   async function refresh(hash, button) {
     setBusy(button, true);
-    button.textContent = t("rules.refreshing");
+    relabel(button, t("rules.refreshing"));
     try {
       const repo = await api.refreshRepo(hash);
       if (repo.readStatus === "unreadable") toast(readError(repo), "error");
@@ -1092,7 +1036,7 @@ export function render(
       toast(sentence(err.message), "error");
     } finally {
       setBusy(button, false);
-      button.textContent = t("rules.refresh");
+      relabel(button, t("rules.refresh"));
     }
   }
 
@@ -1258,7 +1202,7 @@ export function render(
     bodies.agents = bodies.agents.filter(Boolean);
     const shown = SETUP_TABS.filter((id) => bodies[id]);
     tab = initialTab(tab, shown, repo);
-    const tabs = tabbed(
+    const tabs = setupTabs(
       shown.map((id) => ({
         id,
         label: t(`setup.tab.${id}`),
@@ -1270,7 +1214,7 @@ export function render(
       tab,
       (id) => {
         tab = id;
-        setHash(settingsHash(hash, id));
+        setHash(settingsHash(hash, id, api.workspace()));
       },
     );
 

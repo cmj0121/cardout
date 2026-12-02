@@ -246,8 +246,8 @@ func TestGitHubETagCacheIsBounded(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(g.etags) != 2 || conditional.Load() != 0 {
-		t.Fatalf("cache entries = %d, conditional requests = %d; want 2, 0", len(g.etags), conditional.Load())
+	if g.etags.len() != 2 || conditional.Load() != 0 {
+		t.Fatalf("cache entries = %d, conditional requests = %d; want 2, 0", g.etags.len(), conditional.Load())
 	}
 	if _, _, err := g.Commits(context.Background(), ghSrc, "trunk", "CardOut", day(5), Cursor{}); err != nil {
 		t.Fatal(err)
@@ -639,10 +639,10 @@ func TestGitHubETagCacheIsPerToken(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if conditional.Load() != 0 || len(g.etags) != 2 {
-		t.Fatalf("conditional = %d, entries = %d; want 0, 2", conditional.Load(), len(g.etags))
+	if conditional.Load() != 0 || g.etags.len() != 2 {
+		t.Fatalf("conditional = %d, entries = %d; want 0, 2", conditional.Load(), g.etags.len())
 	}
-	for k := range g.etags {
+	for k := range g.etags.index {
 		if strings.Contains(k, testToken) {
 			t.Fatalf("cache key carries the token: %q", k)
 		}
@@ -659,8 +659,94 @@ func TestGitHubETagCacheIsCapped(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(g.etags) != maxCached {
-		t.Fatalf("cache entries = %d, want %d", len(g.etags), maxCached)
+	if g.etags.len() != maxCached {
+		t.Fatalf("cache entries = %d, want %d", g.etags.len(), maxCached)
+	}
+}
+
+// TestGitHubETagCacheBytesAreBounded: the cache never holds more than its byte bound, evicts the
+// least recently used entry first and keeps no response larger than the bound.
+func TestGitHubETagCacheBytesAreBounded(t *testing.T) {
+	var conditional atomic.Int32
+	g, _ := newTestGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		etag := `"` + r.URL.Path + `"`
+		if r.Header.Get("If-None-Match") == etag {
+			conditional.Add(1)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", etag)
+		if strings.HasSuffix(r.URL.Path, "/big") {
+			fmt.Fprint(w, strings.Repeat("b", 4000))
+			return
+		}
+		fmt.Fprint(w, strings.Repeat("x", 200))
+	})
+	g.etags.maxBytes = 1000
+	read := func(name string) {
+		t.Helper()
+		if _, err := g.ReadFile(context.Background(), ghSrc, "trunk", name); err != nil {
+			t.Fatal(err)
+		}
+		if g.etags.size > g.etags.maxBytes {
+			t.Fatalf("cache holds %d bytes, bound %d", g.etags.size, g.etags.maxBytes)
+		}
+	}
+	read("f0")
+	read("f1")
+	read("f0") // f0 is now the most recently used
+	if conditional.Load() != 1 {
+		t.Fatalf("conditional = %d, want f0 revalidated", conditional.Load())
+	}
+	read("f2") // over the bound: f1 goes
+	read("big")
+	if g.etags.len() != 2 {
+		t.Fatalf("cache entries = %d, want f0 and f2", g.etags.len())
+	}
+	conditional.Store(0)
+	read("f0")
+	read("f2")
+	if conditional.Load() != 2 {
+		t.Fatalf("conditional = %d, want f0 and f2 still cached", conditional.Load())
+	}
+	read("f1")
+	if conditional.Load() != 2 {
+		t.Fatal("f1 was revalidated although it was evicted")
+	}
+}
+
+// endlessPages answers every request with one commit and a Link to another page.
+func endlessPages(t *testing.T, compare bool) (*github, *atomic.Int32) {
+	var requests atomic.Int32
+	var srv *httptest.Server
+	g, srv := newTestGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		n := requests.Add(1)
+		w.Header().Set("Link", fmt.Sprintf(`<%s%s?page=%d>; rel="next"`, srv.URL, r.URL.Path, n+1))
+		c := fmt.Sprintf(`{"sha":"%040d","commit":{"message":"m","committer":{"date":"2026-11-01T00:00:00Z"}}}`, n)
+		if compare {
+			fmt.Fprint(w, `{"commits":[`+c+`]}`)
+			return
+		}
+		fmt.Fprint(w, "["+c+"]")
+	})
+	return g, &requests
+}
+
+func TestGitHubCommitsPagesAreCapped(t *testing.T) {
+	g, requests := endlessPages(t, false)
+	_, _, err := g.Commits(context.Background(), ghSrc, "trunk", "CardOut", time.Time{}, Cursor{})
+	wantReason(t, err, ReasonTooLarge)
+	if n := requests.Load(); n != maxCommitPages {
+		t.Fatalf("requests = %d, want %d", n, maxCommitPages)
+	}
+}
+
+func TestGitHubRangePagesAreCapped(t *testing.T) {
+	g, requests := endlessPages(t, true)
+	_, err := g.Range(context.Background(), ghSrc, "1111111", "trunk", "CardOut")
+	wantReason(t, err, ReasonTooLarge)
+	if n := requests.Load(); n != maxCommitPages {
+		t.Fatalf("requests = %d, want %d", n, maxCommitPages)
 	}
 }
 
@@ -694,8 +780,8 @@ func TestGitHubUserCallsAreNotCached(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if conditional.Load() != 0 || len(g.etags) != 1 {
-		t.Fatalf("conditional = %d, entries = %d; want 0, 1", conditional.Load(), len(g.etags))
+	if conditional.Load() != 0 || g.etags.len() != 1 {
+		t.Fatalf("conditional = %d, entries = %d; want 0, 1", conditional.Load(), g.etags.len())
 	}
 }
 

@@ -2,6 +2,7 @@ package gitsrc
 
 import (
 	"bytes"
+	"container/list"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -25,8 +26,15 @@ const defaultAPI = "https://api.github.com"
 // maxBody bounds one API response (a .cardout.yaml or a page of 100 commits).
 const maxBody = 8 << 20
 
-// maxCached bounds the ETag cache; a new entry past it evicts an arbitrary one.
-const maxCached = 512
+// maxCached and maxCachedBytes bound the ETag cache by entries and by bytes; a new entry past
+// either evicts the least recently used ones.
+const (
+	maxCached      = 512
+	maxCachedBytes = 32 << 20
+)
+
+// maxCommitPages bounds Commits and Range to 50 pages of 100.
+const maxCommitPages = 50
 
 // github reads github.com repositories through the REST API.
 type github struct {
@@ -35,7 +43,7 @@ type github struct {
 	logger zerolog.Logger
 
 	mu      sync.Mutex
-	etags   map[string]cached    // cacheKey(request URL, token) -> last 200 response
+	etags   *etagCache           // cacheKey(request URL, token) -> last 200 response
 	backoff map[string]time.Time // tokenKey(token) -> no requests before this time
 	now     func() time.Time
 }
@@ -45,6 +53,63 @@ type cached struct {
 	etag string
 	body []byte
 	next string
+}
+
+// etagCache is an LRU of responses bounded by entries and by the bytes they hold.
+type etagCache struct {
+	maxBytes int
+	size     int
+	order    *list.List               // of *etagEntry, most recently used first
+	index    map[string]*list.Element // key -> its element in order
+}
+
+type etagEntry struct {
+	key string
+	cached
+}
+
+func (e *etagEntry) bytes() int {
+	return len(e.key) + len(e.url) + len(e.etag) + len(e.body) + len(e.next)
+}
+
+func newETagCache() *etagCache {
+	return &etagCache{maxBytes: maxCachedBytes, order: list.New(), index: map[string]*list.Element{}}
+}
+
+func (c *etagCache) len() int { return c.order.Len() }
+
+// get returns key's entry and marks it the most recently used.
+func (c *etagCache) get(key string) (cached, bool) {
+	el, ok := c.index[key]
+	if !ok {
+		return cached{}, false
+	}
+	c.order.MoveToFront(el)
+	return el.Value.(*etagEntry).cached, true
+}
+
+// put stores v under key, evicting the least recently used entries to stay within the bounds;
+// a v larger than the byte bound is not kept.
+func (c *etagCache) put(key string, v cached) {
+	if el, ok := c.index[key]; ok {
+		c.remove(el)
+	}
+	e := &etagEntry{key: key, cached: v}
+	n := e.bytes()
+	if n > c.maxBytes {
+		return
+	}
+	for c.order.Len() > 0 && (c.size+n > c.maxBytes || c.order.Len() >= maxCached) {
+		c.remove(c.order.Back())
+	}
+	c.index[key] = c.order.PushFront(e)
+	c.size += n
+}
+
+func (c *etagCache) remove(el *list.Element) {
+	e := c.order.Remove(el).(*etagEntry)
+	delete(c.index, e.key)
+	c.size -= e.bytes()
 }
 
 // newGitHub reads through a copy of hc that follows redirects only to the API host.
@@ -62,7 +127,7 @@ func newGitHub(hc *http.Client, api string, logger zerolog.Logger) *github {
 			return nil
 		}
 	}
-	return &github{hc: &c, api: api, logger: logger, etags: map[string]cached{}, backoff: map[string]time.Time{}, now: time.Now}
+	return &github{hc: &c, api: api, logger: logger, etags: newETagCache(), backoff: map[string]time.Time{}, now: time.Now}
 }
 
 var errRedirect = errors.New("redirect to another host refused")
@@ -136,7 +201,10 @@ func (g *github) Commits(ctx context.Context, src Source, branch, key string, si
 		q.Set("since", bound.UTC().Format(time.RFC3339))
 	}
 	var cs []Commit
-	for u := base + "/commits?" + q.Encode(); u != ""; {
+	for u, page := base+"/commits?"+q.Encode(), 0; u != ""; page++ {
+		if page == maxCommitPages {
+			return nil, cur, readErr(ReasonTooLarge)
+		}
 		body, next, found, err := g.get(ctx, src, u, "application/vnd.github+json")
 		if err != nil {
 			return nil, cur, err
@@ -174,7 +242,10 @@ func (g *github) Range(ctx context.Context, src Source, base, branch, key string
 		return nil, readErr(ReasonUnsupported)
 	}
 	var cs []Commit
-	for u := repo + "/compare/" + base + "..." + escapePath(branch) + "?per_page=100"; u != ""; {
+	for u, page := repo+"/compare/"+base+"..."+escapePath(branch)+"?per_page=100", 0; u != ""; page++ {
+		if page == maxCommitPages {
+			return nil, readErr(ReasonTooLarge)
+		}
 		body, next, found, err := g.get(ctx, src, u, "application/vnd.github+json")
 		if err != nil {
 			return nil, err
@@ -291,10 +362,14 @@ func (g *github) get(ctx context.Context, src Source, u, accept string) (body []
 // fetch is get, caching the response only when cache is set.
 func (g *github) fetch(ctx context.Context, src Source, u, accept string, cache bool) (body []byte, next string, found bool, err error) {
 	key := cacheKey(u, src.Token)
+	var prev cached
 	g.mu.Lock()
-	until, prev := g.backoff[tokenKey(src.Token)], g.etags[key]
+	until := g.backoff[tokenKey(src.Token)]
+	if cache {
+		prev, _ = g.etags.get(key)
+	}
 	g.mu.Unlock()
-	if !cache || prev.url != u {
+	if prev.url != u {
 		prev = cached{}
 	}
 	if g.now().Before(until) {
@@ -334,13 +409,7 @@ func (g *github) fetch(ctx context.Context, src Source, u, accept string, cache 
 		}
 		if etag := resp.Header.Get("ETag"); cache && etag != "" {
 			g.mu.Lock()
-			if _, ok := g.etags[key]; !ok && len(g.etags) >= maxCached {
-				for k := range g.etags {
-					delete(g.etags, k)
-					break
-				}
-			}
-			g.etags[key] = cached{url: u, etag: etag, body: body, next: next}
+			g.etags.put(key, cached{url: u, etag: etag, body: body, next: next})
 			g.mu.Unlock()
 		}
 		return body, next, true, nil

@@ -1,11 +1,14 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rs/zerolog"
 )
 
 func newToken(t *testing.T, s *SQL, in NewAgentToken) (AgentToken, string) {
@@ -246,5 +249,89 @@ func TestTokenEventsRecordTheMember(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("the export lost the member")
+	}
+}
+
+// TestCreateAgentTokenWaitsForMemberRemoval: a token asked for while the member's removal is
+// under way waits for it, and then finds no member, so no token outlives its member.
+func TestCreateAgentTokenWaitsForMemberRemoval(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	addAlice(t, s, RoleMember)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rollback(tx)
+	if err := s.d.lock(ctx, tx, workspacesLock); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, s.q("DELETE FROM members WHERE workspace_id = ? AND user_id = ?"), DefaultWorkspace, alice); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := s.CreateAgentToken(ctx, DefaultWorkspace, NewAgentToken{UserID: alice, Name: "ci", Access: AccessRead, AllRepos: true})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("CreateAgentToken finished while the removal held the lock: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, <-done, NotFound)
+	var n int
+	if err := s.db.QueryRow("SELECT count(*) FROM agent_tokens").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("agent tokens of a removed member = %d, %v", n, err)
+	}
+}
+
+// TestAgentTokenAuthInReadOnlyWorkspace: a read-only workspace's tokens still sign in, and
+// their use is still noted.
+func TestAgentTokenAuthInReadOnlyWorkspace(t *testing.T) {
+	s := fixture(t)
+	addAlice(t, s, RoleMember)
+	tok, value := newToken(t, s, NewAgentToken{UserID: alice, Name: "ci", Access: AccessRead, AllRepos: true})
+	if _, err := s.db.Exec(s.q("UPDATE workspaces SET state = ? WHERE id = ?"), StateReadOnly, DefaultWorkspace); err != nil {
+		t.Fatal(err)
+	}
+	ctx := InWorkspace(context.Background(), DefaultWorkspace)
+	if got, err := s.AgentTokenAuth(ctx, value); err != nil || got.ID != tok.ID {
+		t.Fatalf("AgentTokenAuth in a read-only workspace = %+v, %v", got, err)
+	}
+	var used *string
+	if err := s.db.QueryRow(s.q("SELECT last_used_at FROM agent_tokens WHERE id = ?"), tok.ID).Scan(&used); err != nil || used == nil {
+		t.Fatalf("last_used_at in a read-only workspace = %v, %v", used, err)
+	}
+}
+
+// TestAgentTokenAuthSurvivesAFailedTouch: a token whose last use cannot be written still
+// signs in.
+func TestAgentTokenAuthSurvivesAFailedTouch(t *testing.T) {
+	var logs bytes.Buffer
+	s := fixture(t)
+	s.logger = zerolog.New(&logs)
+	addAlice(t, s, RoleMember)
+	tok, value := newToken(t, s, NewAgentToken{UserID: alice, Name: "ci", Access: AccessRead, AllRepos: true})
+	stmts := []string{"CREATE TRIGGER no_touch BEFORE UPDATE ON agent_tokens BEGIN SELECT RAISE(ABORT, 'no touch'); END"}
+	if backend == "postgres" {
+		stmts = []string{
+			"CREATE FUNCTION no_touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no touch'; END $$",
+			"CREATE TRIGGER no_touch BEFORE UPDATE ON agent_tokens FOR EACH ROW EXECUTE FUNCTION no_touch()",
+		}
+	}
+	for _, q := range stmts {
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := s.AgentTokenAuth(context.Background(), value); err != nil || got.ID != tok.ID {
+		t.Fatalf("AgentTokenAuth with a failing touch = %+v, %v", got, err)
+	}
+	if !strings.Contains(logs.String(), `"level":"warn"`) || !strings.Contains(logs.String(), "no touch") {
+		t.Fatalf("failed touch log = %q", logs.String())
 	}
 }

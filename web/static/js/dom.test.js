@@ -15,6 +15,8 @@ import {
   relabel,
   setBusy,
   setIcon,
+  svgElement,
+  tabbed,
   tip,
   tipFor,
 } from "./dom.js";
@@ -58,6 +60,9 @@ class FakeNode {
   }
   remove() {
     this.removed = true;
+  }
+  focus() {
+    this.focused = true;
   }
 }
 
@@ -467,4 +472,106 @@ test("tipFor finds the tip of the control under the pointer or focus", () => {
   assert.equal(tipFor(glyph), button.children[1]);
   assert.equal(tipFor(button), button.children[1]);
   assert.equal(tipFor(fake(h("div"), null)), null);
+});
+
+test("svgElement builds an SVG node with its attributes and text", () => {
+  const el = svgElement("text", { x: 8, "font-size": 9 }, "G");
+  assert.equal(el.ns, "http://www.w3.org/2000/svg");
+  assert.deepEqual(el.attrs, { x: "8", "font-size": "9" });
+  assert.equal(el.textContent, "G");
+  assert.equal(svgElement("rect", {}).textContent, undefined);
+});
+
+const tabSet = (onSelect) =>
+  tabbed({
+    name: "t",
+    label: "Sections",
+    tabs: [
+      { id: "a", label: "A", body: "about a" },
+      {
+        id: "b",
+        label: "B",
+        disabled: true,
+        tab: { "aria-describedby": "why" },
+      },
+      { id: "c", label: "C", panel: { tabindex: "0" } },
+    ],
+    onSelect,
+  });
+
+const press = (ui, target, key) => {
+  let prevented = false;
+  ui.tablist.listeners.keydown({
+    key,
+    target,
+    preventDefault: () => (prevented = true),
+  });
+  return prevented;
+};
+
+test("tabbed names its tabs and panels from name, with extra attributes", () => {
+  const ui = tabSet();
+  assert.equal(ui.tablist.className, "t-tabs");
+  assert.equal(ui.tablist.attrs["aria-label"], "Sections");
+  assert.deepEqual(
+    ui.buttons.map((b) => [b.attrs.id, b.attrs["aria-controls"], b.className]),
+    [
+      ["t-tab-a", "t-panel-a", "t-tab"],
+      ["t-tab-b", "t-panel-b", "t-tab"],
+      ["t-tab-c", "t-panel-c", "t-tab"],
+    ],
+  );
+  assert.equal(ui.buttons[1].attrs["aria-disabled"], "true");
+  assert.equal(ui.buttons[1].attrs["aria-describedby"], "why");
+  assert.ok(!("aria-disabled" in ui.buttons[0].attrs));
+  assert.equal(ui.panels[0].attrs["aria-labelledby"], "t-tab-a");
+  assert.equal(ui.panels[2].attrs.tabindex, "0");
+  assert.ok(
+    ui.panels.every((p) => "hidden" in p.attrs),
+    "none shown yet",
+  );
+  assert.equal(ui.selected(), null);
+});
+
+test("tabbed selects only an enabled tab, and reports each change once", () => {
+  const picked = [];
+  const ui = tabSet((id) => picked.push(id));
+  ui.select("a");
+  ui.buttons[2].listeners.click();
+  ui.buttons[2].listeners.click();
+  ui.buttons[1].listeners.click();
+  ui.select("nope");
+  assert.equal(ui.selected(), "c");
+  assert.deepEqual(picked, ["a", "c"]);
+  assert.deepEqual(
+    ui.buttons.map((b) => [b.attrs["aria-selected"], b.attrs.tabindex]),
+    [
+      ["false", "-1"],
+      ["false", "-1"],
+      ["true", "0"],
+    ],
+  );
+  assert.deepEqual(
+    ui.panels.map((p) => "hidden" in p.attrs),
+    [true, true, false],
+  );
+});
+
+test("tabbed keys move over the enabled tabs only, wrapping, with focus", () => {
+  const ui = tabSet();
+  ui.select("a");
+  assert.equal(press(ui, ui.buttons[0], "ArrowRight"), true);
+  assert.equal(ui.selected(), "c", "the disabled tab is skipped");
+  assert.equal(ui.buttons[2].focused, true);
+  press(ui, ui.buttons[2], "ArrowRight");
+  assert.equal(ui.selected(), "a");
+  press(ui, ui.buttons[0], "ArrowLeft");
+  assert.equal(ui.selected(), "c");
+  press(ui, ui.buttons[2], "Home");
+  assert.equal(ui.selected(), "a");
+  press(ui, ui.buttons[0], "End");
+  assert.equal(ui.selected(), "c");
+  assert.equal(press(ui, ui.buttons[2], "Enter"), false);
+  assert.equal(press(ui, ui.tablist, "ArrowLeft"), false, "only a tab moves");
+  assert.equal(ui.selected(), "c");
 });

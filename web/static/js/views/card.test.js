@@ -29,7 +29,6 @@ import {
   queueActions,
   queueLabel,
   queueNote,
-  safeHref,
   statusTargets,
   unblockChoice,
   issueField,
@@ -37,7 +36,9 @@ import {
   stackField,
   dependsField,
   parseDeps,
+  show,
 } from "./card.js";
+import { installDom } from "../../../testdata/fake-dom.js";
 
 const claude = { kind: "agent", name: "claude-code" };
 
@@ -62,20 +63,7 @@ test("activityHeading names the other kinds", () => {
   assert.equal(head("close"), "claude-code closed the card");
 });
 
-test("safeHref allows only http(s) links", () => {
-  assert.equal(
-    safeHref("https://github.com/cmj/cardout/pull/17"),
-    "https://github.com/cmj/cardout/pull/17",
-  );
-  assert.equal(safeHref("javascript:alert(1)"), null);
-  assert.equal(safeHref("not a url"), null);
-  assert.equal(safeHref(null), null);
-});
-
-test("safeHref needs // and a host after the scheme, as Go's url.Parse does", () => {
-  for (const bad of ["http:foo", "https:/x.test", "https:///x", "http://"])
-    assert.equal(safeHref(bad), null, bad);
-  assert.equal(safeHref("HTTP://X.test/1"), "http://x.test/1");
+test("checkEdit refuses a pull request URL with no host", () => {
   assert.equal(
     checkEdit({ pr: "http:foo" }).pr,
     "Pull request must be an http or https URL",
@@ -1351,5 +1339,80 @@ test("the detail's and a mini card's status tag explain the status on hover and 
         assert.equal(tip.attrs["aria-hidden"], "true");
         assert.match(text(tip), /^(Approved|The agent holding it)/);
       }
+    }
+  }));
+
+// The card modal on a fake DOM, open on an initial task CO-3F9A1B2C-1 beside
+// a second card.
+async function modalOnScreen() {
+  const { doc, uninstall } = installDom();
+  const api = createFakeApi({
+    repos: [{ hash: "3F9A1B2C", name: "cmj/cardout" }],
+    cards: [1, 2].map((id) => ({
+      id,
+      key: `CO-3F9A1B2C-${id}`,
+      repo: "3F9A1B2C",
+      type: "task",
+      subject: `card ${id}`,
+      status: "initial",
+    })),
+  });
+  const toasts = [];
+  const ctx = {
+    api,
+    session: null,
+    route: {
+      params: { key: "CO-3F9A1B2C-1" },
+      query: new URLSearchParams(),
+    },
+    go() {},
+    toast: (...a) => toasts.push(a),
+  };
+  show(ctx, { base: "#/board" });
+  await settle();
+  const dialog = doc.body.querySelector("dialog.card-modal");
+  const done = () => {
+    dialog.close();
+    uninstall();
+  };
+  return { doc, api, dialog, toasts, done };
+}
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+test("a failed refetch keeps the open card on screen and toasts why", () =>
+  modalOnScreen().then(async (m) => {
+    try {
+      const title = m.dialog.querySelector(".card-title");
+      assert.match(title.textContent, /card 1/);
+      m.api.getCard = async () => {
+        throw new Error("the server is unavailable");
+      };
+      await m.api.comment("CO-3F9A1B2C-2", "a change elsewhere");
+      await settle();
+      assert.ok(m.dialog.querySelector(".card-title") === title, "it stays");
+      assert.ok(!m.dialog.querySelector(".modal-missing"));
+      assert.deepEqual(m.toasts, [["The server is unavailable", "error"]]);
+    } finally {
+      m.done();
+    }
+  }));
+
+test("Queue's focus on Unqueue waits for the redraw of that queue", () =>
+  modalOnScreen().then(async (m) => {
+    try {
+      let land;
+      const queue = m.api.queueCard;
+      m.api.queueCard = (...args) =>
+        new Promise((resolve) => (land = resolve)).then(() => queue(...args));
+      m.dialog.querySelector('[data-action="queue"]').click();
+      // Another card changes while the queue is in flight.
+      await m.api.comment("CO-3F9A1B2C-2", "a change elsewhere");
+      await settle();
+      land();
+      await settle();
+      const active = m.doc.activeElement;
+      assert.equal(active.closest("[data-action]")?.dataset.action, "unqueue");
+    } finally {
+      m.done();
     }
   }));

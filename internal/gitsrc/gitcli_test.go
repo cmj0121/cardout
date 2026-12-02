@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -254,7 +255,9 @@ done`)
 	if _, err := g.Head(context.Background(), src, "trunk"); err == nil {
 		t.Fatal("Head succeeded although config failed")
 	}
-	if entries, _ := os.ReadDir(g.dir); len(entries) != 0 {
+	entries, _ := os.ReadDir(g.dir)
+	entries = slices.DeleteFunc(entries, func(e os.DirEntry) bool { return e.Name() == homeDir })
+	if len(entries) != 0 {
 		t.Fatalf("failed init left %v in the cache dir", entries)
 	}
 	if err := os.Remove(marker); err != nil {
@@ -462,5 +465,80 @@ func TestGitEnvDropsSecret(t *testing.T) {
 	}
 	if strings.Contains(string(out), "CARDOUT_SECRET") {
 		t.Fatalf("git child env has CARDOUT_SECRET:\n%s", out)
+	}
+}
+
+// TestGitCLIIgnoresEnclosingCheckout: git runs in its cache directory and looks for no
+// repository above it, so neither the server's working directory nor a checkout around the
+// cache rewrites the URL it reads with url.<base>.insteadOf.
+func TestGitCLIIgnoresEnclosingCheckout(t *testing.T) {
+	r := newTestRepo(t)
+	r.commit(day(1), "init", nil)
+	outer := t.TempDir()
+	testGit(t, outer, nil, "init", "--quiet")
+	testGit(t, outer, nil, "config", "url.file:///nonexistent/.insteadOf", r.url)
+	t.Chdir(outer)
+
+	for name, dir := range map[string]string{
+		"working directory": filepath.Join(t.TempDir(), "cache"),
+		"around the cache":  filepath.Join(outer, "cache"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newGitCLI(dir, zerolog.Nop())
+			g.protocols = []string{"https", "file"}
+			if b, err := g.Probe(context.Background(), Source{URL: r.url}); err != nil || b != "trunk" {
+				t.Fatalf("Probe = %q, %v", b, err)
+			}
+			if _, err := g.Head(context.Background(), Source{URL: r.url}, "trunk"); err != nil {
+				t.Fatalf("Head = %v", err)
+			}
+		})
+	}
+}
+
+// TestGitCLIRelativeCacheDir: a relative cache dir (the default data dir) names the same
+// caches from git's working directory as from the server's.
+func TestGitCLIRelativeCacheDir(t *testing.T) {
+	r := newTestRepo(t)
+	c1 := r.commit(day(1), "init", nil)
+	t.Chdir(t.TempDir())
+	g := newGitCLI("cache", zerolog.Nop())
+	g.protocols = []string{"https", "file"}
+	for range 2 {
+		if sha, err := g.Head(context.Background(), Source{URL: r.url}, "trunk"); err != nil || sha != c1 {
+			t.Fatalf("Head = %q, %v", sha, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join("cache", "cache")); !os.IsNotExist(err) {
+		t.Fatalf("git wrote under cache/cache: %v", err)
+	}
+}
+
+// TestGitCLIHomeIsEmpty:git sees an empty HOME, so no ~/.netrc or ~/.gitconfig of the
+// server's user applies, and stops looking for a repository at the cache's parent.
+func TestGitCLIHomeIsEmpty(t *testing.T) {
+	g := testCLI(t)
+	g.bin = fakeGit(t, `echo "HOME=$HOME"; echo "CEIL=$GIT_CEILING_DIRECTORIES"; echo "PWD=$(pwd -P)"; ls -A "$HOME"`)
+	out, _, err := g.run(context.Background(), "", "version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := filepath.EvalSymlinks(g.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("HOME is not an empty directory:\n%s", out)
+	}
+	home, ceil, pwd := strings.TrimPrefix(lines[0], "HOME="), strings.TrimPrefix(lines[1], "CEIL="), strings.TrimPrefix(lines[2], "PWD=")
+	if home == os.Getenv("HOME") || !strings.HasPrefix(home, g.dir) {
+		t.Errorf("HOME = %q, want an empty directory under %s", home, g.dir)
+	}
+	if pwd != dir {
+		t.Errorf("git ran in %q, want %q", pwd, dir)
+	}
+	if abs, _ := filepath.Abs(filepath.Dir(g.dir)); ceil != abs {
+		t.Errorf("GIT_CEILING_DIRECTORIES = %q, want %q", ceil, abs)
 	}
 }
