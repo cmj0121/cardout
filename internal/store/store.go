@@ -121,6 +121,7 @@ type Card struct {
 
 	PassedAt       *string  `json:"passedAt"` // null until card_pass
 	VerifyFailures int      `json:"verifyFailures"`
+	ReviewRounds   int      `json:"reviewRounds"` // "Request changes" handbacks since it last left blocked
 	MergeChecks    int      `json:"mergeChecks"`
 	MergeDueAt     *string  `json:"mergeDueAt"` // null unless passed
 	VerifyBase     *string  `json:"verifyBase"` // default-branch head when the card last entered verifying; null when unknown
@@ -427,6 +428,9 @@ type Store interface {
 	RenewCard(ctx context.Context, key string, by Actor) (Card, error)
 	SetStatus(ctx context.Context, key, to, text string, by Actor) (Card, error) // holder status move
 	FailVerify(ctx context.Context, key, text string, by Actor) (Card, error)
+	// RequestChanges hands a verifying task or bug whose pull request got "Request changes" back
+	// to processing and counts a review round; at the rules' MaxReviewRounds it blocks the card.
+	RequestChanges(ctx context.Context, key, text string, by Actor) (Card, error)
 	PassCard(ctx context.Context, key, text string, by Actor) (Card, error)
 	BlockCard(ctx context.Context, key, text string, by Actor) (Card, error)
 	LinkCard(ctx context.Context, key string, branch, pr *string, by Actor) (Card, error) // nil = unchanged; at least one set

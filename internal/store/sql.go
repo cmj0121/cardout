@@ -41,7 +41,7 @@ const (
 	pragmas    = "_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate"
 	timeLayout = "2006-01-02T15:04:05.000Z"
 	cardCols   = "key, repo, id, type, status, subject, summary, ac, parent, rank, pick_at, pick_agent, branch, pr, created_at, updated_at, " +
-		"lease_at, passed_at, verify_failures, merge_checks, merge_due_at, verify_base, agent, model, issue_number, issue_url, " +
+		"lease_at, passed_at, verify_failures, review_rounds, merge_checks, merge_due_at, verify_base, agent, model, issue_number, issue_url, " +
 		"issue_sync_error, issue_sync_attempts, issue_sync_at, stacked_on, depends_on"
 )
 
@@ -1763,7 +1763,7 @@ func (s *SQL) Unblock(ctx context.Context, key, to, text string, by Actor) (Card
 		if err != nil {
 			return err
 		}
-		if card, err = s.setStatus(ctx, tx, c, to, "status", reason, by, dropPick+resetMerge+", verify_failures = 0"); err != nil {
+		if card, err = s.setStatus(ctx, tx, c, to, "status", reason, by, dropPick+resetMerge+", verify_failures = 0, review_rounds = 0"); err != nil {
 			return err
 		}
 		return nil
@@ -2159,6 +2159,9 @@ func (s *SQL) rules(ctx context.Context, q querier, repo string) (Rules, error) 
 	}
 	if r.AutoQueuedBy == "" {
 		r.AutoQueuedBy = DefaultRules().AutoQueuedBy
+	}
+	if r.MaxReviewRounds == 0 {
+		r.MaxReviewRounds = DefaultRules().MaxReviewRounds
 	}
 	return r, nil
 }
@@ -2732,6 +2735,35 @@ func (s *SQL) FailVerify(ctx context.Context, key, text string, by Actor) (Card,
 	})
 }
 
+func (s *SQL) RequestChanges(ctx context.Context, key, text string, by Actor) (Card, error) {
+	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
+		if isGoal(c) {
+			return fail(Invalid, "an epic or story has no pull request to review")
+		}
+		if c.Status != "verifying" {
+			return fail(Invalid, "only a verifying card can get requested changes")
+		}
+		body, err := requireText(text, "comment", MaxEventText)
+		if err != nil {
+			return err
+		}
+		r, err := s.rules(ctx, tx, c.Repo)
+		if err != nil {
+			return err
+		}
+		n := c.ReviewRounds + 1
+		rounds := fmt.Sprintf(", review_rounds = %d", n)
+		if n >= r.MaxReviewRounds {
+			body += fmt.Sprintf("\n\nReview round limit reached: changes requested %d of %d times (blocked.max_review_rounds); a human decides what happens next.",
+				n, r.MaxReviewRounds)
+			_, err = s.setStatus(ctx, tx, c, "blocked", "block", body, by, dropPick+resetMerge+rounds)
+			return err
+		}
+		_, err = s.setStatus(ctx, tx, c, "processing", "status", body, by, keepLease+resetMerge+rounds)
+		return err
+	})
+}
+
 func (s *SQL) PassCard(ctx context.Context, key, text string, by Actor) (Card, error) {
 	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
 		if c.Status != "verifying" {
@@ -3283,7 +3315,7 @@ func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...an
 		var deps sql.NullString
 		if err := rows.Scan(&c.Key, &c.Repo, &c.ID, &c.Type, &c.Status, &c.Subject, &c.Summary, &ac,
 			&c.Parent, &c.Rank, &pickAt, &pickAgent, &c.Branch, &c.PR, &c.CreatedAt, &c.UpdatedAt,
-			&leaseAt, &c.PassedAt, &c.VerifyFailures, &c.MergeChecks, &c.MergeDueAt, &c.VerifyBase, &c.Agent, &c.Model,
+			&leaseAt, &c.PassedAt, &c.VerifyFailures, &c.ReviewRounds, &c.MergeChecks, &c.MergeDueAt, &c.VerifyBase, &c.Agent, &c.Model,
 			&issueNumber, &issueURL, &syncError, &syncAttempts, &syncAt, &c.StackedOn, &deps); err != nil {
 			return nil, err
 		}
