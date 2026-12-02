@@ -22,19 +22,24 @@ const webhookPath = "/webhooks/github"
 // maxWebhookBody bounds a webhook's body; a larger one is refused before its signature is checked.
 const maxWebhookBody = 1 << 20
 
-// webhookUnsignedPerMinute bounds the webhooks with a bad signature from one address: past it
-// they answer 429. A signed delivery is never limited.
-var webhookUnsignedPerMinute = 600
+// webhookUnsignedPerMinute bounds the webhooks with a bad signature from one address, and
+// webhookUnsignedAllPerMinute those from every address together: past either they answer 429.
+// A signed delivery is never limited.
+var (
+	webhookUnsignedPerMinute    = 600
+	webhookUnsignedAllPerMinute = 3000
+)
 
 // webhooks takes the GitHub App's webhooks. A webhook is only a signal: a push to a repository's
 // default branch starts its merge check, which reads the commits from GitHub itself with the
 // installation's token, so nothing in the payload is trusted beyond which repository to check.
 type webhooks struct {
-	st       store.Store
-	mc       *MergeChecker
-	secret   []byte
-	unsigned *limiter // its ip limit counts the unsigned webhooks per address
-	logger   zerolog.Logger
+	st          store.Store
+	mc          *MergeChecker
+	secret      []byte
+	unsigned    *limiter // its ip limit counts the unsigned webhooks per address
+	unsignedAll *keyed   // counts the unsigned webhooks from every address
+	logger      zerolog.Logger
 }
 
 // registerWebhook serves POST /webhooks/github when the GitHub App is configured; nil when not.
@@ -45,7 +50,8 @@ func registerWebhook(r *gin.Engine, st store.Store, mc *MergeChecker, app GitHub
 		return nil
 	}
 	w := &webhooks{st: st, mc: mc, secret: []byte(secret), logger: logger,
-		unsigned: &limiter{ip: newKeyed(webhookUnsignedPerMinute), service: svc}}
+		unsigned:    &limiter{ip: newKeyed(webhookUnsignedPerMinute), service: svc},
+		unsignedAll: newKeyed(webhookUnsignedAllPerMinute)}
 	r.POST(webhookPath, w.serve)
 	return w
 }
@@ -98,6 +104,10 @@ func (w *webhooks) serve(c *gin.Context) {
 	// only X-Hub-Signature-256: the SHA-1 X-Hub-Signature is not accepted
 	if !w.signed(c.GetHeader("X-Hub-Signature-256"), body) {
 		if !w.unsigned.byAddress(c) {
+			return
+		}
+		if wait, ok := w.unsignedAll.allow("unsigned"); !ok {
+			tooMany(c, wait, "webhook endpoint")
 			return
 		}
 		w.logger.Warn().Str("remote", w.unsigned.clientIP(c.Request)).Msg("github webhook: bad signature")

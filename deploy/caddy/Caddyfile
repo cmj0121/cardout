@@ -3,8 +3,11 @@
 	auto_https off
 	persist_config off
 	# CARDOUT_PROXY_TRUSTED: space-separated CIDRs of a proxy in front. Unset trusts no peer.
+	# Strict reads X-Forwarded-For from the right, so the client is the last untrusted entry,
+	# not the leftmost one a client could forge.
 	servers {
 		trusted_proxies static {$CARDOUT_PROXY_TRUSTED}
+		trusted_proxies_strict
 	}
 }
 
@@ -24,6 +27,9 @@
 		flush_interval -1
 		# host, not hostport, drops the port. The guard allows 127.0.0.1:8080, not 127.0.0.1.
 		header_up Host {http.request.hostport}
+		# Caddy appends a trusted peer to its X-Forwarded-For, and the app reads the last entry,
+		# so it is set to the client alone: the address a trusted peer reports, else the peer.
+		header_up X-Forwarded-For {client_ip}
 		transport http {
 			dial_timeout 2s
 		}
