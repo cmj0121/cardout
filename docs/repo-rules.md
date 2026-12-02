@@ -135,6 +135,7 @@ verify:
   - make test
 blocked:
   max_retries: 3
+  max_review_rounds: 3
   on_missing_ac: true
 handle_time: 30m
 merge_check:
@@ -148,26 +149,27 @@ agents:
   auto_queued_by: human
 ```
 
-| Key                     | Default   | Accepted values                                                          |
-| ----------------------- | --------- | ------------------------------------------------------------------------ |
-| `version`               | required  | `1`.                                                                     |
-| `inherit`               | `true`    | `false`: the [home defaults](#home-defaults) never apply.                |
-| `repo.hash`             | none      | Legacy and ignored: the board generates the hash from the git URL.       |
-| `repo.name`             | unchanged | 1..200 characters. When present, it renames the repository on the board. |
-| `git.default_branch`    | `main`    | A git branch name: 1..200 of `A-Za-z0-9._/-`, no `..`.                   |
-| `git.trailer`           | `Cardout` | 1..64 of `A-Z`, `a-z`, `0-9` and `-`.                                    |
-| `verify`                | none      | Up to 20 commands, each 1..1000 characters.                              |
-| `blocked.max_retries`   | `3`       | 1..20 failed verifications before the card is `blocked`.                 |
-| `blocked.on_missing_ac` | `true`    | `true` or `false`.                                                       |
-| `handle_time`           | `30m`     | A duration in whole minutes, from `5m` to `24h`.                         |
-| `merge_check.interval`  | `15m`     | A duration in whole minutes, from `1m` to `24h`.                         |
-| `merge_check.limit`     | `5`       | 1..100 merge checks.                                                     |
-| `seo.visibility`        | `private` | `public` or `private`.                                                   |
-| `agents.parallel`       | `3`       | 1..8 sub-agents working cards at the same time.                          |
-| `agents.auto_merge`     | `false`   | `true` or `false`.                                                       |
-| `agents.auto_queued_by` | `human`   | `human` or `any`.                                                        |
-| `agents.language`       | none      | A BCP 47 language tag, such as `en`, `ja` or `zh-TW`.                    |
-| `agents.skills`         | none      | Up to 20 skill names, such as `wisdom:code`.                             |
+| Key                         | Default   | Accepted values                                                          |
+| --------------------------- | --------- | ------------------------------------------------------------------------ |
+| `version`                   | required  | `1`.                                                                     |
+| `inherit`                   | `true`    | `false`: the [home defaults](#home-defaults) never apply.                |
+| `repo.hash`                 | none      | Legacy and ignored: the board generates the hash from the git URL.       |
+| `repo.name`                 | unchanged | 1..200 characters. When present, it renames the repository on the board. |
+| `git.default_branch`        | `main`    | A git branch name: 1..200 of `A-Za-z0-9._/-`, no `..`.                   |
+| `git.trailer`               | `Cardout` | 1..64 of `A-Z`, `a-z`, `0-9` and `-`.                                    |
+| `verify`                    | none      | Up to 20 commands, each 1..1000 characters.                              |
+| `blocked.max_retries`       | `3`       | 1..20 failed verifications before the card is `blocked`.                 |
+| `blocked.max_review_rounds` | `3`       | 1..20 pull request "Request changes" handbacks before it is `blocked`.   |
+| `blocked.on_missing_ac`     | `true`    | `true` or `false`.                                                       |
+| `handle_time`               | `30m`     | A duration in whole minutes, from `5m` to `24h`.                         |
+| `merge_check.interval`      | `15m`     | A duration in whole minutes, from `1m` to `24h`.                         |
+| `merge_check.limit`         | `5`       | 1..100 merge checks.                                                     |
+| `seo.visibility`            | `private` | `public` or `private`.                                                   |
+| `agents.parallel`           | `3`       | 1..8 sub-agents working cards at the same time.                          |
+| `agents.auto_merge`         | `false`   | `true` or `false`.                                                       |
+| `agents.auto_queued_by`     | `human`   | `human` or `any`.                                                        |
+| `agents.language`           | none      | A BCP 47 language tag, such as `en`, `ja` or `zh-TW`.                    |
+| `agents.skills`             | none      | Up to 20 skill names, such as `wisdom:code`.                             |
 
 A commit delivering a card carries the trailer `<trailer>: <key>`, such as `Cardout: CO-3F9A1B2C-42`. Durations are
 written like `45m` or `1h30m`.

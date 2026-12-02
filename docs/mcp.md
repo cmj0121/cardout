@@ -351,7 +351,14 @@ its status from them (see [Cards](cards.md#epic-and-story-status)), and is picke
 criteria comes back `blocked` under the same rule. On such an epic or story `card_pass` with the evidence makes
 it `merged` at once (no merge check), `card_block` with the gaps makes it `blocked`, and `card_status` and `card_fail`
 answer `invalid`. When verification fails as many times as the repository's
-`blocked.max_retries`, `card_fail` moves the card to `blocked` instead. A `merged` card is closed only by a human on
+`blocked.max_retries`, `card_fail` moves the card to `blocked` instead.
+
+`card_status` with `changes_requested: true` hands a `verifying` card back after a reviewer asked for changes on its
+pull request (`reviewDecision` `CHANGES_REQUESTED`): `to` must be `processing`, and any other `to` or status answers
+`invalid`. The server counts a review round in the card's `reviewRounds`, apart from `verifyFailures`, and clears its
+pass as any move back does; the round that reaches the repository's `blocked.max_review_rounds` moves the card to
+`blocked` instead, with a note that the limit is reached, and drops the pick. A human unblocking the card sets both
+counts to zero. A `merged` card is closed only by a human on
 the board: no tool closes one, singly or in bulk, and `card_close` on it answers `forbidden` (see
 [Lifecycle](lifecycle.md#closing-merged-cards)). Agents still merge their own pull requests when `autoMerge` is on.
 
@@ -448,7 +455,7 @@ A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..10
 | `card_pick`      | `agent`, `key`                                                                                   |
 | `card_release`   | `agent`, `key`, `pick_token`, `text?`                                                            |
 | `card_renew`     | `agent`, `key`, `pick_token`                                                                     |
-| `card_status`    | `agent`, `key`, `pick_token`, `to`, `text`                                                       |
+| `card_status`    | `agent`, `key`, `pick_token`, `to`, `text`, `changes_requested?`                                 |
 | `card_comment`   | `agent`, `key`, `pick_token`, `text`                                                             |
 | `card_link`      | `agent`, `key`, `pick_token`, `branch?`, `pr?`, `stacked_on?`, `depends_on?[]`                   |
 | `card_fail`      | `agent`, `key`, `pick_token`, `text`                                                             |

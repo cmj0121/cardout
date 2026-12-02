@@ -126,6 +126,7 @@ verify:
   - make test
 blocked:
   max_retries: 3
+  max_review_rounds: 3
   on_missing_ac: true
 handle_time: 30m
 merge_check:
@@ -139,26 +140,27 @@ agents:
   auto_queued_by: human
 ```
 
-| 鍵                      | 預設值    | 可接受的值                                           |
-| ----------------------- | --------- | ---------------------------------------------------- |
-| `version`               | 必填      | `1`。                                                |
-| `inherit`               | `true`    | `false`：完全不套用 home 全域預設。                  |
-| `repo.hash`             | 無        | 舊版鍵，會被忽略：hash 由看板依 git URL 產生。       |
-| `repo.name`             | 不變      | 1..200 個字元。有填寫時，會更新看板上的儲存庫名稱。  |
-| `git.default_branch`    | `main`    | git 分支名稱：1..200 個 `A-Za-z0-9._/-`，不含 `..`。 |
-| `git.trailer`           | `Cardout` | 1..64 個 `A-Z`、`a-z`、`0-9` 與 `-`。                |
-| `verify`                | 無        | 最多 20 個指令，每個 1..1000 個字元。                |
-| `blocked.max_retries`   | `3`       | card 被設為 `blocked` 前允許的驗證失敗次數，1..20。  |
-| `blocked.on_missing_ac` | `true`    | `true` 或 `false`。                                  |
-| `handle_time`           | `30m`     | 以整數分鐘表示的時間長度，從 `5m` 到 `24h`。         |
-| `merge_check.interval`  | `15m`     | 以整數分鐘表示的時間長度，從 `1m` 到 `24h`。         |
-| `merge_check.limit`     | `5`       | merge 檢查次數，1..100。                             |
-| `seo.visibility`        | `private` | `public` 或 `private`。                              |
-| `agents.parallel`       | `3`       | 同時處理 card 的 sub-agent 數量，1..8。              |
-| `agents.auto_merge`     | `false`   | `true` 或 `false`。                                  |
-| `agents.auto_queued_by` | `human`   | `human` 或 `any`。                                   |
-| `agents.language`       | 無        | BCP 47 語言標籤，例如 `en`、`ja` 或 `zh-TW`。        |
-| `agents.skills`         | 無        | 最多 20 個 skill 名稱，例如 `wisdom:code`。          |
+| 鍵                          | 預設值    | 可接受的值                                                             |
+| --------------------------- | --------- | ---------------------------------------------------------------------- |
+| `version`                   | 必填      | `1`。                                                                  |
+| `inherit`                   | `true`    | `false`：完全不套用 home 全域預設。                                    |
+| `repo.hash`                 | 無        | 舊版鍵，會被忽略：hash 由看板依 git URL 產生。                         |
+| `repo.name`                 | 不變      | 1..200 個字元。有填寫時，會更新看板上的儲存庫名稱。                    |
+| `git.default_branch`        | `main`    | git 分支名稱：1..200 個 `A-Za-z0-9._/-`，不含 `..`。                   |
+| `git.trailer`               | `Cardout` | 1..64 個 `A-Z`、`a-z`、`0-9` 與 `-`。                                  |
+| `verify`                    | 無        | 最多 20 個指令，每個 1..1000 個字元。                                  |
+| `blocked.max_retries`       | `3`       | card 被設為 `blocked` 前允許的驗證失敗次數，1..20。                    |
+| `blocked.max_review_rounds` | `3`       | card 被設為 `blocked` 前允許的 PR 退件（Request changes）次數，1..20。 |
+| `blocked.on_missing_ac`     | `true`    | `true` 或 `false`。                                                    |
+| `handle_time`               | `30m`     | 以整數分鐘表示的時間長度，從 `5m` 到 `24h`。                           |
+| `merge_check.interval`      | `15m`     | 以整數分鐘表示的時間長度，從 `1m` 到 `24h`。                           |
+| `merge_check.limit`         | `5`       | merge 檢查次數，1..100。                                               |
+| `seo.visibility`            | `private` | `public` 或 `private`。                                                |
+| `agents.parallel`           | `3`       | 同時處理 card 的 sub-agent 數量，1..8。                                |
+| `agents.auto_merge`         | `false`   | `true` 或 `false`。                                                    |
+| `agents.auto_queued_by`     | `human`   | `human` 或 `any`。                                                     |
+| `agents.language`           | 無        | BCP 47 語言標籤，例如 `en`、`ja` 或 `zh-TW`。                          |
+| `agents.skills`             | 無        | 最多 20 個 skill 名稱，例如 `wisdom:code`。                            |
 
 交付 card 的 commit 帶有 trailer `<trailer>: <key>`，例如 `Cardout: CO-3F9A1B2C-42`。時間長度寫成 `45m` 或
 `1h30m` 這樣的形式。
