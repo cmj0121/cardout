@@ -2,7 +2,7 @@
 // it beside the picked icon. Marks are monochrome (currentColor) inline SVG,
 // built node by node like dom.js icons: no markup, no external requests.
 
-const SVG_NS = "http://www.w3.org/2000/svg";
+import { svgElement } from "./dom.js";
 
 // Name prefixes, matched case-insensitively; the first match wins.
 const KINDS = [
@@ -77,12 +77,7 @@ function shapes(kind, name) {
   return generic(agentInitial(name));
 }
 
-const make = ([tag, attrs, text]) => {
-  const el = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
-  if (text != null) el.textContent = text;
-  return el;
-};
+const make = ([tag, attrs, text]) => svgElement(tag, attrs, text);
 
 // → <svg class="agent-logo agent-<kind>">, decorative: the badge names the agent.
 export function agentLogo(name) {

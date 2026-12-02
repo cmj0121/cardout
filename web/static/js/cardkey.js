@@ -18,12 +18,6 @@ export function shortKey(cardOrKey) {
   return m ? `CO-${Number(m[2])}` : key;
 }
 
-// The full key a short key names in `repo`; a full key is returned as it is.
-export function fullKey(key, repo) {
-  const m = SHORT.exec(String(key ?? ""));
-  return m && repo ? `CO-${repo}-${m[1]}` : key;
-}
-
 // Splits text into strings and { key, text } parts, one per card key in it:
 // every full key, and every short key when `repo` says which card it names.
 export function keyParts(text, repo) {

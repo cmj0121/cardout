@@ -7,18 +7,19 @@ import { h } from "./dom.js";
 import { t as tr } from "./i18n.js";
 import { keyParts } from "./cardkey.js";
 
-const SCHEMES = new Set(["http:", "https:", "mailto:"]);
-
-// The href to use for a Markdown link, or null when it must not be clickable.
-export function markdownHref(href) {
-  if (typeof href !== "string") return null;
-  const raw = href.trim();
-  if (!/^(https?:\/\/[^/]|mailto:)/i.test(raw)) return null;
+// The href to use for an untrusted link, or null when it must not be
+// clickable. Only http(s) links with a host qualify, and mailto ones as well
+// when `mailto` is set. Like Go's url.Parse (the server's check), a host needs
+// "//" after the scheme: "http:foo" has none. With `trim`, the URL is parsed
+// without the whitespace trim() removes; else only URL's own trim applies.
+export function safeHref(url, { mailto = false, trim = false } = {}) {
+  if (typeof url !== "string") return null;
+  const raw = url.trim();
+  const allowed = mailto ? /^(https?:\/\/[^/]|mailto:)/i : /^https?:\/\/[^/]/i;
+  if (!allowed.test(raw)) return null;
   try {
-    const u = new URL(raw);
-    if (!SCHEMES.has(u.protocol)) return null;
-    if (u.protocol !== "mailto:" && !u.host) return null;
-    return u.href;
+    const u = new URL(trim ? raw : url);
+    return u.protocol === "mailto:" || u.host ? u.href : null;
   } catch {
     return null;
   }
@@ -33,6 +34,21 @@ const ENTITIES = {
 };
 const unescape = (s) =>
   s.replace(/&(?:amp|lt|gt|quot|#39);/g, (e) => ENTITIES[e]);
+
+// A text token's text, from its source: marked decodes numeric character
+// references but writes every bare & as &amp; beside one, so only the
+// references are decoded here, as marked does (an invalid one is U+FFFD).
+const plain = (t) => {
+  if (t.escaped) return unescape(t.text);
+  return (t.raw ?? t.text).replace(
+    /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));/g,
+    (_, dec, hex) => {
+      const n = dec === undefined ? Number.parseInt(hex, 16) : Number(dec);
+      const bad = n === 0 || n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff);
+      return bad ? "�" : String.fromCodePoint(n);
+    },
+  );
+};
 
 // Plain text with each card key in it linked to that card; `ctx.repo` lets a
 // short key CO-<ID> link too, and `ctx.linked` (inside a link) links none.
@@ -70,9 +86,7 @@ function inline(tokens = [], ctx = {}) {
           "aria-label": t.checked ? tr("markdown.done") : tr("markdown.todo"),
         });
       case "text":
-        return t.tokens
-          ? inline(t.tokens, ctx)
-          : keyed(t.escaped ? unescape(t.text) : t.text, ctx);
+        return t.tokens ? inline(t.tokens, ctx) : keyed(plain(t), ctx);
       default:
         return t.text ?? t.raw ?? "";
     }
@@ -80,7 +94,7 @@ function inline(tokens = [], ctx = {}) {
 }
 
 function link(href, children) {
-  const safe = markdownHref(href);
+  const safe = safeHref(href, { mailto: true, trim: true });
   if (!safe) return h("span", { class: "md-unsafe-link" }, children);
   return h(
     "a",

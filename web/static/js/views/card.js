@@ -10,7 +10,7 @@ import {
   setBusy,
 } from "../dom.js";
 import { agentLogo } from "../agents.js";
-import { markdown } from "../markdown.js";
+import { markdown, safeHref } from "../markdown.js";
 import { shortKey } from "../cardkey.js";
 import {
   canClose,
@@ -83,19 +83,6 @@ export function activityHeading(a) {
       to: lower(LABELS[a.to]),
     });
   return t(`activity.${VERBS.has(a.kind) ? a.kind : "changed"}`, { who });
-}
-
-// Only http(s) links with a host become hrefs. Like Go's url.Parse (the
-// server's check), a host needs "//" after the scheme: "http:foo" has none.
-export function safeHref(url) {
-  if (typeof url !== "string" || !/^https?:\/\/[^/]/i.test(url.trim()))
-    return null;
-  try {
-    const u = new URL(url);
-    return u.host ? u.href : null;
-  } catch {
-    return null;
-  }
 }
 
 export const moveLabel = (to) =>
@@ -529,7 +516,7 @@ export function fields(card, parent = null, base = null, deps = {}) {
 
 // The full key beside the short one, with a button that copies it;
 // onCopy(key, code) runs on a click.
-export function fullKey(card, onCopy) {
+export function fullKeyChip(card, onCopy) {
   const code = h("code", { class: "card-full-key" }, card.key);
   return h(
     "span",
@@ -559,7 +546,7 @@ export async function copyKey(key, code, toast, clipboard) {
 
 // The card itself, most important first: type, key and status, the subject,
 // its facts and summary, then the acceptance criteria. onCopy copies the
-// full key (see fullKey).
+// full key (see fullKeyChip).
 export function detail(
   card,
   parent = null,
@@ -576,7 +563,7 @@ export function detail(
       typeMark(card.type),
       h("span", { class: "card-key" }, shortKey(card)),
       statusValue(card),
-      fullKey(card, onCopy),
+      fullKeyChip(card, onCopy),
     ),
     h(
       "h2",
@@ -1143,18 +1130,18 @@ function act(m, name) {
 }
 
 // Queue or Unqueue: no text to type. Afterwards focus moves to the card's
-// other queue action, the control left after the move.
+// other queue action, the control left after the move. It is set once the
+// write lands, so a redraw for another change meanwhile does not use it.
 async function queueRun(m, name, button) {
   const { card } = m.shown;
   const { api, toast } = m.ctx;
   setBusy(button, true);
-  m.refocus = name === "queue" ? "unqueue" : "queue";
   try {
     const call = name === "queue" ? api.queueCard : api.unqueueCard;
     const moved = await call(card.key);
+    m.refocus = name === "queue" ? "unqueue" : "queue";
     toast(queuedText(name, moved.length));
   } catch (err) {
-    m.refocus = null;
     toast(sentence(err.message), "error");
     button.focus();
   } finally {
@@ -1307,6 +1294,8 @@ async function draw(m) {
     stop();
     if (mine !== m.turn) return;
     m.ctx.toast(sentence(err.message), "error");
+    // A background refetch of the card on screen leaves it there.
+    if (m.shown?.card.key === key) return;
     clear(m.crumbs);
     m.body.replaceChildren(loadFailed(err, () => draw(m)));
     clear(m.foot);
