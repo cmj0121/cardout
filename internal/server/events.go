@@ -264,10 +264,24 @@ func (v *visible) sees(ch Change) bool {
 }
 
 // recheck reads the caller's role in the stream's workspace again, with the repos it now sees:
-// false when they are no longer a member, their agent token is revoked or expired, or they no
-// longer see the stream's repo. changed reports whether the set of repos changed. A failed read
-// keeps the stream as it was.
+// false when they are no longer a member, their session is signed out or expired, their agent
+// token is revoked or expired, or they no longer see the stream's repo. changed reports whether
+// the set of repos changed. A failed read keeps the stream as it was.
 func (a *api) recheck(c *gin.Context, base context.Context, hash string, v *visible) (ok, changed bool) {
+	if cred, _ := c.Get(credKey); cred == "session" && a.au != nil {
+		ck, err := c.Request.Cookie(sessionCookie)
+		if err != nil {
+			return false, false
+		}
+		s, err := a.au.lookup(base, ck.Value)
+		if store.CodeOf(err) == store.NotFound {
+			return false, false
+		}
+		if err != nil {
+			return true, false
+		}
+		c.Set(callerKey, a.au.caller(s))
+	}
 	if who := a.caller(c); who.Token != nil {
 		_, value, _ := strings.Cut(c.Request.Header.Get("Authorization"), " ")
 		t, err := a.st.AgentTokenAuth(base, value)
