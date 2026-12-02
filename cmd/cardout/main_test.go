@@ -679,6 +679,47 @@ func TestGitHubAppConfigErrors(t *testing.T) {
 	}
 }
 
+func TestGitHubAppConfigKeyFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.pem")
+	if err := os.WriteFile(path, []byte(testAppPEM(t)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	setAppEnv(t, "42", "", "whsec_xyz")
+	t.Setenv(githubAppKeyFileEnv, " "+path+" ")
+	app, err := githubAppConfig()
+	if err != nil || app.id != 42 || app.key == nil || app.webhookSecret != "whsec_xyz" {
+		t.Fatalf("githubAppConfig = %+v, %v", app, err)
+	}
+	for _, name := range []string{githubAppKeyEnv, githubAppKeyFileEnv, githubWebhookSecretEnv} {
+		if _, ok := os.LookupEnv(name); ok {
+			t.Fatalf("%s is still set", name)
+		}
+	}
+
+	bad := filepath.Join(dir, "bad.pem")
+	if err := os.WriteFile(bad, []byte("not a key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	empty := filepath.Join(dir, "empty.pem")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ key, file, want string }{
+		{testAppPEM(t), path, "not both"},
+		{"", filepath.Join(dir, "missing.pem"), "CARDOUT_GITHUB_APP_KEY_FILE: open"},
+		{"", bad, "CARDOUT_GITHUB_APP_KEY_FILE: " + bad + " is not a PEM RSA private key"},
+		{"", empty, "missing CARDOUT_GITHUB_APP_KEY"},
+	} {
+		setAppEnv(t, "42", tc.key, "whsec_xyz")
+		t.Setenv(githubAppKeyFileEnv, tc.file)
+		_, err := githubAppConfig()
+		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "BEGIN") {
+			t.Errorf("%s: err = %v, want %q", tc.file, err, tc.want)
+		}
+	}
+}
+
 func TestGraceDays(t *testing.T) {
 	for _, tc := range []struct {
 		env  string
