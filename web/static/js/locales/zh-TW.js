@@ -644,6 +644,7 @@ export default {
   "rules.verify": "驗證指令",
   "rules.verify.none": "無，只看驗收條件",
   "rules.maxRetries": "阻擋前允許的驗證失敗次數",
+  "rules.maxReviewRounds": "阻擋前允許的 PR 退件次數",
   "rules.missingAc": "沒有驗收條件的卡片",
   "rules.missingAc.block": "領取時阻擋",
   "rules.missingAc.work": "照常處理",
