@@ -480,11 +480,30 @@ GitHub App，給它 contents 與 metadata 的讀取權限（要同步 [GitHub is
 的寫入權限），把 **Setup URL** 設成 `<看板 origin>/github/app/setup`、**Callback URL** 設成上面的登入 callback，
 並產生 private key。三個變數必須一起設定；只設部分時伺服器停止並指出缺少哪些：
 
-| 變數                            | 值                                                    |
-| ------------------------------- | ----------------------------------------------------- |
-| `CARDOUT_GITHUB_APP_ID`         | App 的數字 id。                                       |
-| `CARDOUT_GITHUB_APP_KEY`        | App 的 PEM private key；`\n` 代表換行。讀取後即移除。 |
-| `CARDOUT_GITHUB_WEBHOOK_SECRET` | App 的 webhook secret。讀取後即移除。                 |
+| 變數                            | 值                                                                |
+| ------------------------------- | ----------------------------------------------------------------- |
+| `CARDOUT_GITHUB_APP_ID`         | App 的數字 id。                                                   |
+| `CARDOUT_GITHUB_APP_KEY`        | App 的 PEM private key；`\n` 代表換行。讀取後即移除。             |
+| `CARDOUT_GITHUB_APP_KEY_FILE`   | 取代 key 本身：GitHub 給你的 `.pem` 檔路徑。不可與 key 同時設定。 |
+| `CARDOUT_GITHUB_WEBHOOK_SECRET` | App 的 webhook secret。讀取後即移除。                             |
+
+key 檔和 key 一樣只在啟動時讀取一次。使用 docker compose 時，在 `compose.yaml` 旁的 `compose.override.yaml`
+（git 會忽略它，`make up` 會自動讀取）掛載檔案，並讓變數指向容器內的路徑：
+
+```yaml
+services:
+  cardout-blue: &app-key
+    volumes:
+      - ./secrets/github-app.pem:/run/secrets/github-app.pem:ro
+  cardout-green: *app-key
+```
+
+```sh
+CARDOUT_GITHUB_APP_KEY_FILE=/run/secrets/github-app.pem
+```
+
+容器以 uid 10001 執行，因此檔案必須能被它讀取（例如在只有你使用的主機上 `chmod 644`，或 `chown 10001`）；
+讀不到時伺服器會停止並指出是哪個變數。
 
 連結時會檢查連結者自己能存取的 installation，所以 GitHub 登入必須使用 App 自己的 client ID 與 secret
 （`CARDOUT_GITHUB_CLIENT_ID`、`CARDOUT_GITHUB_CLIENT_SECRET`）。owner 或 admin 在 **Repo 設定 → 成員 → GitHub
