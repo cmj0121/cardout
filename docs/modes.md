@@ -533,7 +533,26 @@ together; some without the others stop the server and name the missing ones:
 | ------------------------------- | --------------------------------------------------------------------------- |
 | `CARDOUT_GITHUB_APP_ID`         | The App's numeric id.                                                       |
 | `CARDOUT_GITHUB_APP_KEY`        | The App's PEM private key; `\n` stands for a line break. Removed once read. |
+| `CARDOUT_GITHUB_APP_KEY_FILE`   | Instead of the key: the path of its `.pem` file. Not with the key itself.   |
 | `CARDOUT_GITHUB_WEBHOOK_SECRET` | The App's webhook secret. Removed once read.                                |
+
+The key file is read once at start, like the key. With docker compose, mount it in a `compose.override.yaml` next to
+`compose.yaml` (git ignores it, and `make up` picks it up) and point the variable at the path inside the container:
+
+```yaml
+services:
+  cardout-blue: &app-key
+    volumes:
+      - ./secrets/github-app.pem:/run/secrets/github-app.pem:ro
+  cardout-green: *app-key
+```
+
+```sh
+CARDOUT_GITHUB_APP_KEY_FILE=/run/secrets/github-app.pem
+```
+
+The container runs as uid 10001, so the file must be readable by it (for example `chmod 644` on a host only you use,
+or `chown 10001`); an unreadable file stops the server and names the variable.
 
 Linking checks the installations of the person who links it, so GitHub sign-in must use the App's own client ID and
 secret (`CARDOUT_GITHUB_CLIENT_ID`, `CARDOUT_GITHUB_CLIENT_SECRET`). An owner or admin opens **Repo setup → Members →

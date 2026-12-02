@@ -413,6 +413,7 @@ func hostPort(u *url.URL) string {
 const (
 	githubAppIDEnv         = "CARDOUT_GITHUB_APP_ID"
 	githubAppKeyEnv        = "CARDOUT_GITHUB_APP_KEY"
+	githubAppKeyFileEnv    = "CARDOUT_GITHUB_APP_KEY_FILE"
 	githubWebhookSecretEnv = "CARDOUT_GITHUB_WEBHOOK_SECRET"
 )
 
@@ -424,13 +425,26 @@ type githubApp struct {
 
 // githubAppConfig reads the GitHub App settings and removes the key and the webhook secret
 // from the environment; nil when none is set, and an error naming the missing ones when only
-// some are. The key is the App's PEM private key; a literal \n in it reads as a newline.
+// some are. The key is the App's PEM private key; a literal \n in it reads as a newline. It may
+// instead come from the file CARDOUT_GITHUB_APP_KEY_FILE names, such as a mounted .pem; the two
+// together stop the server.
 func githubAppConfig() (*githubApp, error) {
 	id, key, secret := os.Getenv(githubAppIDEnv), os.Getenv(githubAppKeyEnv), os.Getenv(githubWebhookSecretEnv)
-	for _, name := range []string{githubAppKeyEnv, githubWebhookSecretEnv} {
+	keyFile := strings.TrimSpace(os.Getenv(githubAppKeyFileEnv))
+	for _, name := range []string{githubAppKeyEnv, githubAppKeyFileEnv, githubWebhookSecretEnv} {
 		if err := os.Unsetenv(name); err != nil {
 			return nil, err
 		}
+	}
+	if keyFile != "" {
+		if strings.TrimSpace(key) != "" {
+			return nil, fmt.Errorf("set %s or %s, not both", githubAppKeyEnv, githubAppKeyFileEnv)
+		}
+		b, err := os.ReadFile(keyFile)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", githubAppKeyFileEnv, err)
+		}
+		key = string(b)
 	}
 	var missing []string
 	for name, v := range map[string]string{githubAppIDEnv: id, githubAppKeyEnv: key, githubWebhookSecretEnv: secret} {
@@ -453,6 +467,9 @@ func githubAppConfig() (*githubApp, error) {
 	}
 	pk, err := gitsrc.ParseAppKey([]byte(strings.ReplaceAll(key, `\n`, "\n")))
 	if err != nil {
+		if keyFile != "" {
+			return nil, fmt.Errorf("%s: %s is not a PEM RSA private key", githubAppKeyFileEnv, keyFile)
+		}
 		return nil, errors.New(githubAppKeyEnv + " is not a PEM RSA private key")
 	}
 	return &githubApp{id: n, key: pk, webhookSecret: secret}, nil
