@@ -45,6 +45,7 @@ func listenStandby(addr string, drain *server.Drain, logger zerolog.Logger) (*st
 	s.srv = &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
+		WriteTimeout:      5 * time.Second,
 	}
 	go func() { _ = s.srv.Serve(ln) }()
 	logger.Info().Msgf("standby listening on http://%s", ln.Addr())

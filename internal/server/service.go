@@ -272,19 +272,19 @@ func openWebhook(r *http.Request) bool {
 	return r.Method == http.MethodPost && r.URL.Path == webhookPath
 }
 
-// gateDeadline gives a request a gate let through the gateWriteTimeout write deadline. A
-// writer that cannot take one answers ErrNotSupported and the request runs without it.
-func gateDeadline(w http.ResponseWriter) {
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(gateWriteTimeout))
+// writeDeadline gives a request d to answer in. A writer that cannot take a deadline answers
+// ErrNotSupported and the request runs without it.
+func writeDeadline(w http.ResponseWriter, d time.Duration) {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(d))
 }
 
-// serviceGate gives GET/HEAD of the SEO surface and the probes a gateWriteTimeout write
-// deadline; every other request, streams included, runs without one. New's service gate
-// does the authentication.
+// serviceGate gives GET/HEAD of the SEO surface and the probes the shorter gateWriteTimeout
+// write deadline; every other request keeps newHTTPServer's. New's service gate does the
+// authentication.
 func serviceGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if openRead(r) {
-			gateDeadline(w)
+			writeDeadline(w, gateWriteTimeout)
 		}
 		next.ServeHTTP(w, r)
 	})

@@ -29,11 +29,14 @@ func (a *api) isAdmin(who caller) bool {
 	return false
 }
 
-// admin lets through only a CardOut admin signed in on the board: a session sent with an
-// Origin, which hostGuard has pinned to this server. A bearer or agent token is never enough.
+// admin lets through only a CardOut admin signed in on the board: a session, sent with an
+// Origin (which hostGuard has pinned to this server) unless it is a GET or HEAD, which a
+// browser sends same-origin without one. A bearer or agent token is never enough.
 func (a *api) admin(c *gin.Context) {
 	who := a.caller(c)
-	if c.GetString(credKey) != "session" || c.Request.Header.Get("Origin") == "" || who.Token != nil {
+	m := c.Request.Method
+	needOrigin := m != http.MethodGet && m != http.MethodHead
+	if c.GetString(credKey) != "session" || needOrigin && c.Request.Header.Get("Origin") == "" || who.Token != nil {
 		a.fail(c, &store.Error{Code: store.Forbidden, Message: "the admin API takes a CardOut admin signed in on the board"})
 		return
 	}

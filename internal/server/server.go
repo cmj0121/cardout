@@ -28,6 +28,7 @@ var (
 	shutdownTimeout  = 5 * time.Second
 	readTimeout      = 30 * time.Second // lifted for long-lived SSE streams (board events and MCP GET)
 	gateWriteTimeout = 10 * time.Second // per request let through remoteGate
+	writeTimeout     = 3 * time.Minute  // per request; above card_wait's longest wait (maxWaitSeconds)
 )
 
 // Option configures New.
@@ -329,9 +330,14 @@ func Run(ctx context.Context, listen string, h http.Handler, logger zerolog.Logg
 	return nil
 }
 
+// newHTTPServer serves h with a writeTimeout write deadline on every request; the SSE streams
+// (board events and MCP GET) replace it with their own.
 func newHTTPServer(h http.Handler) *http.Server {
 	return &http.Server{
-		Handler:           h,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			writeDeadline(w, writeTimeout)
+			h.ServeHTTP(w, r)
+		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       readTimeout,
 		IdleTimeout:       120 * time.Second,
@@ -353,7 +359,7 @@ func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Frame-Options", "DENY")
-		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' https://avatars.githubusercontent.com; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' https://avatars.githubusercontent.com; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		next.ServeHTTP(w, r)
@@ -460,7 +466,7 @@ func remoteGate(next http.Handler, publicURL string, webhook bool, logger zerolo
 			return
 		}
 		if openRead(r) || webhook && openWebhook(r) {
-			gateDeadline(w)
+			writeDeadline(w, gateWriteTimeout)
 			next.ServeHTTP(w, r)
 			return
 		}
