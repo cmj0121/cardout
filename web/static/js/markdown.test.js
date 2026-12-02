@@ -1,7 +1,7 @@
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 
-import { markdown, markdownHref } from "./markdown.js";
+import { markdown, safeHref } from "./markdown.js";
 
 class FakeEl {
   constructor(tag) {
@@ -124,13 +124,67 @@ test("plain text keeps its line breaks", () => {
   assert.equal(md("a & b < c"), "<p>a &amp; b &lt; c</p>");
 });
 
+test("a bare & beside a numeric character reference stays one &", () => {
+  assert.equal(md("R&D &#169;"), "<p>R&amp;D ©</p>");
+  assert.equal(md("&#x41; & &#38;"), "<p>A &amp; &amp;</p>");
+  assert.equal(md("**R&D** &#169;"), "<p><strong>R&amp;D</strong> ©</p>");
+});
+
+test("a typed &amp; stays as typed beside a numeric character reference", () => {
+  assert.equal(md("&amp; &#169;"), "<p>&amp;amp; ©</p>");
+  assert.equal(md("a &amp;amp; &#169;"), "<p>a &amp;amp;amp; ©</p>");
+  assert.equal(md("x &amp;"), "<p>x &amp;amp;</p>");
+});
+
+test("an invalid numeric character reference reads as marked reads it", () => {
+  assert.equal(md("a &#0; b"), "<p>a � b</p>");
+  assert.equal(md("a &#xD800; b"), "<p>a � b</p>");
+  assert.equal(md("a &#1114112; b"), "<p>a � b</p>");
+  assert.equal(md("a &#xZZ; b"), "<p>a &amp;#xZZ; b</p>");
+  assert.equal(md("a &#169 b"), "<p>a &amp;#169 b</p>");
+});
+
 test("className joins the markdown class", () => {
   assert.equal(markdown("x", "event-text").className, "markdown event-text");
 });
 
-test("markdownHref allows only http, https and mailto", () => {
-  assert.equal(markdownHref("https://x.test/a"), "https://x.test/a");
-  assert.equal(markdownHref("mailto:a@b.test"), "mailto:a@b.test");
+test("safeHref allows only http(s) links", () => {
+  assert.equal(
+    safeHref("https://github.com/cmj/cardout/pull/17"),
+    "https://github.com/cmj/cardout/pull/17",
+  );
+  assert.equal(safeHref("mailto:a@b.test"), null, "mailto needs the option");
+  assert.equal(safeHref("javascript:alert(1)"), null);
+  assert.equal(safeHref("not a url"), null);
+  assert.equal(safeHref(null), null);
+});
+
+test("safeHref needs // and a host after the scheme, as Go's url.Parse does", () => {
+  for (const bad of ["http:foo", "https:/x.test", "https:///x", "http://"])
+    assert.equal(safeHref(bad), null, bad);
+  assert.equal(safeHref("HTTP://X.test/1"), "http://x.test/1");
+});
+
+test("safeHref parses the trimmed URL only with trim, as Markdown links do", () => {
+  const nbsp = "https://x.test/a ";
+  assert.equal(
+    safeHref(nbsp, { mailto: true, trim: true }),
+    "https://x.test/a",
+  );
+  assert.equal(safeHref(`﻿${nbsp}`, { trim: true }), "https://x.test/a");
+  assert.equal(
+    safeHref(" https://x.test/a"),
+    null,
+    "card links parse as given",
+  );
+  assert.equal(safeHref(" https://x.test/a "), "https://x.test/a");
+});
+
+test("safeHref with mailto allows only http, https and mailto", () => {
+  const href = (url) => safeHref(url, { mailto: true, trim: true });
+  assert.equal(href("https://x.test/a"), "https://x.test/a");
+  assert.equal(href("mailto:a@b.test"), "mailto:a@b.test");
+  assert.equal(href(" MAILTO:a@b.test "), "mailto:a@b.test");
   for (const bad of [
     "javascript:alert(1)",
     "JaVaScRiPt:alert(1)",
@@ -143,9 +197,10 @@ test("markdownHref allows only http, https and mailto", () => {
     "//evil.test",
     "http:evil",
     "https:///x",
+    "mailto",
     null,
   ])
-    assert.equal(markdownHref(bad), null, String(bad));
+    assert.equal(href(bad), null, String(bad));
 });
 
 const XSS = [

@@ -252,6 +252,9 @@ func (f fakeStore) InstallationWorkspace(context.Context, int64) (int64, error) 
 	return store.DefaultWorkspace, f.err
 }
 func (f fakeStore) WebhookDelivery(context.Context, string) (bool, error) { return true, f.err }
+func (f fakeStore) WebhookDeliverySeen(context.Context, string) (bool, error) {
+	return false, f.err
+}
 func (f fakeStore) SettleWorkspaces(context.Context) ([]store.WorkspacePlan, error) {
 	return nil, f.err
 }
@@ -443,6 +446,7 @@ var readOnly = map[string]bool{
 	"WorkspaceInstallation": true,
 	"InstallationWorkspace": true,
 	"WebhookDelivery":       true, // a delivery id changes no repo or card
+	"WebhookDeliverySeen":   true,
 	"SettleWorkspaces":      true, // as AssignPlan
 }
 
@@ -900,4 +904,28 @@ func TestEventsEndOnShutdown(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("event stream still open after shutdown")
 	}
+}
+
+// TestSignedOutSessionStreamEnds: signing out ends that session's open event stream at the next
+// recheck, while it stays open as long as the session lives.
+func TestSignedOutSessionStreamEnds(t *testing.T) {
+	old := heartbeat
+	heartbeat = 20 * time.Millisecond
+	t.Cleanup(func() { heartbeat = old })
+	e := newSvcEnv(t)
+	srv := httptest.NewUnstartedServer(nil)
+	srv.Config.Handler = e.wrapped(t, srv.Listener.Addr().String())
+	srv.Start()
+	t.Cleanup(srv.Close)
+
+	s := streamAs(t, srv, "/api/v1/events", e.owner)
+	for range 3 {
+		if got := s.next(t); got != ": ping" {
+			t.Fatalf("signed-in stream = %q, want a ping", got)
+		}
+	}
+	if err := e.st.SignOut(context.Background(), e.owner.Value, false); err != nil {
+		t.Fatal(err)
+	}
+	s.ends(t)
 }

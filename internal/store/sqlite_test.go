@@ -1118,6 +1118,36 @@ func TestTextLimits(t *testing.T) {
 	}
 }
 
+// TestSummaryAndACStoredAsMeasured: the limits count the trimmed text, so the trimmed text is
+// what a card keeps, and an exported board never holds a summary or AC item past its limit.
+func TestSummaryAndACStoredAsMeasured(t *testing.T) {
+	ctx := context.Background()
+	s := fixture(t)
+	summary := "\n" + strings.Repeat("s", MaxSummary) + strings.Repeat(" ", 50)
+	item := "  " + strings.Repeat("a", MaxACItem) + "\n"
+	card, err := s.CreateCard(ctx, NewCard{Repo: repoA, Type: "task", Subject: "x", Summary: summary, AC: []string{item}}, human)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := func(c Card) {
+		t.Helper()
+		if c.Summary != strings.TrimSpace(summary) || len(c.AC) != 1 || c.AC[0] != strings.TrimSpace(item) {
+			t.Fatalf("stored summary of %d bytes, ac %q", len(c.Summary), c.AC)
+		}
+	}
+	want(card)
+	ac := []string{item}
+	card, err = s.UpdateCard(ctx, ka(3), CardPatch{Summary: &summary, AC: &ac}, human)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want(card)
+	again, err := s.UpdateCard(ctx, ka(3), CardPatch{Summary: new(strings.TrimSpace(summary))}, human)
+	if err != nil || len(again.Activity) != len(card.Activity) {
+		t.Fatalf("the trimmed summary again is a change: %+v, %v", again.Activity, err)
+	}
+}
+
 var (
 	agentA = Actor{Kind: "agent", Name: "claude"}
 	agentB = Actor{Kind: "agent", Name: "codex"}
@@ -2506,5 +2536,83 @@ func TestMigrationSessionOwnerEmail(t *testing.T) {
 	}
 	if err := db.QueryRow("SELECT owner_email FROM sessions").Scan(&email); err == nil {
 		t.Fatal("owner_email survived the down migration")
+	}
+}
+
+// TestOpenWithoutMigrate: an Open that must not migrate refuses a fresh database, an older
+// schema and a newer one, and leaves each as it found it; at the latest version it opens.
+func TestOpenWithoutMigrate(t *testing.T) {
+	ctx := context.Background()
+	version := func(t *testing.T, cfg Config) (int64, error) {
+		t.Helper()
+		db, _, err := connect(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var v int64
+		err = db.QueryRowContext(ctx, "SELECT MAX(version_id) FROM goose_db_version").Scan(&v)
+		return v, err
+	}
+
+	fresh := testDB(t)
+	if _, err := Open(ctx, fresh, WithoutMigrate()); CodeOf(err) != Invalid || !strings.Contains(err.Error(), "no CardOut schema") {
+		t.Fatalf("fresh database: err = %v", err)
+	}
+	if fresh.Driver == "sqlite" {
+		if _, err := os.Stat(fresh.DSN); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("a refused open left a file at a missing path: %v", err)
+		}
+		if err := os.WriteFile(fresh.DSN, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Open(ctx, fresh, WithoutMigrate()); CodeOf(err) != Invalid || !strings.Contains(err.Error(), "no CardOut schema") {
+			t.Fatalf("empty database file: err = %v", err)
+		}
+	}
+	if _, err := version(t, fresh); err == nil {
+		t.Fatal("a refused open created the version table")
+	}
+
+	cfg := testDB(t)
+	s := openConfig(t, cfg)
+	latest, err := s.SchemaVersion(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	src := s.migrations.ListSources()
+	older := src[len(src)-2].Version
+	if _, err := MigrateDownTo(ctx, cfg, older); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Open(ctx, cfg, WithoutMigrate())
+	if CodeOf(err) != Invalid || !strings.Contains(err.Error(), fmt.Sprintf("version %d", older)) || !strings.Contains(err.Error(), fmt.Sprint(latest)) {
+		t.Fatalf("older schema: err = %v, want one naming %d and %d", err, older, latest)
+	}
+	if v, err := version(t, cfg); err != nil || v != older {
+		t.Fatalf("schema after a refused open = %d, %v, want %d untouched", v, err, older)
+	}
+
+	s = openConfig(t, cfg)
+	if _, err := s.db.ExecContext(ctx, "INSERT INTO goose_db_version (version_id, is_applied) VALUES (9999, true)"); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if _, err := Open(ctx, cfg, WithoutMigrate()); CodeOf(err) != Invalid || !strings.Contains(err.Error(), "newer") || !strings.Contains(err.Error(), "9999") {
+		t.Fatalf("newer schema: err = %v", err)
+	}
+	if v, err := version(t, cfg); err != nil || v != 9999 {
+		t.Fatalf("schema after a refused open = %d, %v, want 9999 untouched", v, err)
+	}
+
+	cur := testDB(t)
+	openConfig(t, cur).Close()
+	s = openConfig(t, cur, WithoutMigrate())
+	if v, err := s.SchemaVersion(ctx); err != nil || v != latest {
+		t.Fatalf("SchemaVersion without migrating = %d, %v, want %d", v, err, latest)
+	}
+	if _, err := s.ListRepos(ctx); err != nil {
+		t.Fatalf("ListRepos without migrating: %v", err)
 	}
 }

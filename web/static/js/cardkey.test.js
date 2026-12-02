@@ -1,13 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import {
-  fullKey,
-  isShortKey,
-  keyParts,
-  matchesSearch,
-  shortKey,
-} from "./cardkey.js";
+import { isShortKey, keyParts, matchesSearch, shortKey } from "./cardkey.js";
 
 // A full key; a named constant keeps secret scanners quiet.
 const FULL86 = "CO-3F9A1B2C-86";
@@ -20,13 +14,10 @@ test("shortKey drops the repository hash from a card or a full key", () => {
   assert.equal(shortKey("CO-A-2"), "CO-A-2", "anything else stays as it is");
 });
 
-test("isShortKey and fullKey tell the short form and expand it in a repo", () => {
+test("isShortKey tells the short form", () => {
   assert.equal(isShortKey("CO-86"), true);
   assert.equal(isShortKey("CO-3F9A1B2C-86"), false);
   assert.equal(isShortKey("86"), false);
-  assert.equal(fullKey("CO-86", "3F9A1B2C"), "CO-3F9A1B2C-86");
-  assert.equal(fullKey("CO-86", null), "CO-86");
-  assert.equal(fullKey("CO-3F9A1B2C-86", "A7C04E91"), "CO-3F9A1B2C-86");
 });
 
 test("keyParts finds every full key, and short ones only with a repo", () => {

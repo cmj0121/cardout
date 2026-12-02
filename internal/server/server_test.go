@@ -527,7 +527,7 @@ func TestRunReturnsNilOnCancel(t *testing.T) {
 func TestSecurityHeaders(t *testing.T) {
 	want := map[string]string{
 		"X-Frame-Options":         "DENY",
-		"Content-Security-Policy": "default-src 'self'; img-src 'self' https://avatars.githubusercontent.com; frame-ancestors 'none'",
+		"Content-Security-Policy": "default-src 'self'; img-src 'self' https://avatars.githubusercontent.com; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
 		"X-Content-Type-Options":  "nosniff",
 		"Referrer-Policy":         "no-referrer",
 	}
@@ -584,6 +584,38 @@ func TestHTTPServerTimeouts(t *testing.T) {
 		srv.IdleTimeout != 120*time.Second || srv.WriteTimeout != 0 {
 		t.Errorf("timeouts = header %v read %v idle %v write %v, want 10s/30s/120s/0",
 			srv.ReadHeaderTimeout, srv.ReadTimeout, srv.IdleTimeout, srv.WriteTimeout)
+	}
+}
+
+// TestHTTPServerWriteDeadline: every request gets writeTimeout to answer in; a stream that
+// lifts its deadline outlives it.
+func TestHTTPServerWriteDeadline(t *testing.T) {
+	old := writeTimeout
+	writeTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { writeTimeout = old })
+	slow := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/stream" {
+			liftDeadlines(w)
+		}
+		time.Sleep(150 * time.Millisecond)
+		io.WriteString(w, "late")
+	})
+	srv := httptest.NewServer(newHTTPServer(slow).Handler)
+	t.Cleanup(srv.Close)
+	get := func(path string) (string, error) {
+		res, err := http.Get(srv.URL + path)
+		if err != nil {
+			return "", err
+		}
+		defer res.Body.Close()
+		b, err := io.ReadAll(res.Body)
+		return string(b), err
+	}
+	if body, err := get("/api/v1/cards"); err == nil {
+		t.Errorf("slow response = %q, want write deadline error", body)
+	}
+	if body, err := get("/stream"); err != nil || body != "late" {
+		t.Errorf("stream response = %q, %v, want no deadline", body, err)
 	}
 }
 

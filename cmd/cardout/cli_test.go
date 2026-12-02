@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -74,7 +75,11 @@ func TestBoardCommandsRejectUnknownDriver(t *testing.T) {
 }
 
 func TestExportToStdout(t *testing.T) {
-	useSQLite(t)
+	st, err := store.OpenSQLite(context.Background(), useSQLite(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
 	out := swapFile(t, &os.Stdout, "")
 	if err := (&ExportCmd{File: "-"}).Run(zerolog.Nop()); err != nil {
 		t.Fatal(err)
@@ -98,10 +103,52 @@ func TestExportErrors(t *testing.T) {
 		t.Fatalf("export from an unopenable database: err = %v", err)
 	}
 
-	useSQLite(t)
+	st, err := store.OpenSQLite(context.Background(), useSQLite(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
 	path := filepath.Join(t.TempDir(), "missing", "board.json")
 	if err := (&ExportCmd{File: path}).Run(zerolog.Nop()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("export into a missing directory: err = %v", err)
+	}
+}
+
+// TestExportDoesNotMigrate: export refuses a database whose schema is not this binary's,
+// or that has none, and leaves its schema as it found it.
+func TestExportDoesNotMigrate(t *testing.T) {
+	ctx := context.Background()
+	dsn := useSQLite(t)
+	if err := (&ExportCmd{File: "-"}).Run(zerolog.Nop()); err == nil || !strings.Contains(err.Error(), "no CardOut schema") {
+		t.Fatalf("export from a fresh database: err = %v", err)
+	}
+	if _, err := os.Stat(dsn); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refused export left a file at %s: %v", dsn, err)
+	}
+
+	cfg := store.Config{Driver: "sqlite", DSN: dsn}
+	st, err := store.Open(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest, err := st.SchemaVersion(ctx)
+	st.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	older, err := store.MigrateDownTo(ctx, cfg, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(dbDSNEnv, dsn)
+	err = (&ExportCmd{File: "-"}).Run(zerolog.Nop())
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("schema is at version %d and this binary expects %d", older, latest)) {
+		t.Fatalf("export from an older schema: err = %v", err)
+	}
+	st, err = store.Open(ctx, cfg, store.WithoutMigrate())
+	if err == nil {
+		st.Close()
+		t.Fatal("the refused export migrated the schema")
 	}
 }
 
@@ -136,6 +183,17 @@ func TestImportFromStdin(t *testing.T) {
 	got, err := st.ExportBoard(context.Background())
 	if err != nil || len(got.Repositories) != 1 || got.Repositories[0].Name != "stdin" {
 		t.Fatalf("imported board = %+v, %v", got.Repositories, err)
+	}
+}
+
+func TestImportRefusesUnknownWorkspace(t *testing.T) {
+	useSQLite(t)
+	swapFile(t, &os.Stdin, `{"format":"cardout-board","version":3,"exportedAt":"2026-06-01T00:00:00.000Z","repositories":[
+		{"hash":"00ABCDEF","workspace":"acme","name":"x","nextId":1,"url":null,"defaultBranch":null,"readStatus":"unknown",
+		"lastReadError":null,"lastReadAt":null,"rulesHash":null,"cursorAt":null,"lastCheckAt":null,"rules":null,"cards":[]}]}`)
+	err := (&ImportCmd{File: "-", OnConflict: store.OnConflictRefuse}).Run(zerolog.Nop())
+	if store.CodeOf(err) != store.Invalid || !strings.Contains(err.Error(), "unknown workspace acme; create it first") {
+		t.Fatalf("import into a missing workspace: err = %v", err)
 	}
 }
 

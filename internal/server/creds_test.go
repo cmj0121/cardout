@@ -3,9 +3,11 @@ package server
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store"
 )
@@ -78,5 +80,66 @@ func TestRepoCredsBorrowsNoSignInBesideAnInstallation(t *testing.T) {
 		if got := token(c, r); got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
 		}
+	}
+}
+
+// stallApp mints installation 1's token only once release closes; any other mints at once.
+type stallApp struct {
+	fakeApp
+	minting chan struct{} // receives when installation 1's mint starts
+	release chan struct{}
+}
+
+func (s *stallApp) InstallationToken(ctx context.Context, id int64) (gitsrc.InstallationToken, error) {
+	if id == 1 {
+		s.minting <- struct{}{}
+		<-s.release
+	}
+	return s.fakeApp.InstallationToken(ctx, 7)
+}
+
+// TestAppTokensMintPerInstallation: a token mint stalled for one installation does not hold
+// back another installation's token.
+func TestAppTokensMintPerInstallation(t *testing.T) {
+	ctx := context.Background()
+	app := &stallApp{minting: make(chan struct{}), release: make(chan struct{})}
+	tokens := newAppTokens(app)
+	var stalled sync.WaitGroup
+	stalled.Go(func() { _, _, _ = tokens.forRepo(ctx, 1, "octo/issues") })
+	<-app.minting
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if tok, covered, err := tokens.forRepo(ctx, 2, "octo/issues"); err != nil || !covered || tok != instToken {
+			t.Errorf("installation 2 = %q %v %v", tok, covered, err)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		close(app.release)
+		t.Fatal("installation 2 waited on installation 1's stalled mint")
+	}
+	close(app.release)
+	stalled.Wait()
+}
+
+// TestAppTokensMintOncePerInstallation: callers asking for one installation's token at once
+// share a single mint.
+func TestAppTokensMintOncePerInstallation(t *testing.T) {
+	ctx := context.Background()
+	app := &fakeApp{}
+	tokens := newAppTokens(app)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if _, covered, err := tokens.forRepo(ctx, 7, "octo/issues"); err != nil || !covered {
+				t.Errorf("forRepo = %v %v", covered, err)
+			}
+		})
+	}
+	wg.Wait()
+	if app.tokens != 1 {
+		t.Fatalf("mints = %d, want 1", app.tokens)
 	}
 }

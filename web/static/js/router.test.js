@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { parse, scoped } from "./router.js";
+import { SETUP_TABS, inWorkspace, parse, scoped } from "./router.js";
 
 test("parse maps each hash route to its name, params and query", () => {
   const cases = [
@@ -86,6 +86,22 @@ test("parse reads the workspace a route sits under", () => {
     assert.equal(route.workspace, workspace, hash);
   }
   assert.equal(parse("#/w/acme/board?repo=A").query.get("repo"), "A");
+});
+
+test("parse opens every Repo setup tab, under a workspace too", () => {
+  for (const tab of SETUP_TABS) {
+    const route = parse(`#/w/acme/repo/settings/${tab}?repo=A7C04E91`);
+    assert.equal(route.name, "settings", tab);
+    assert.deepEqual(route.params, { tab }, tab);
+    assert.equal(route.workspace, "acme", tab);
+    assert.equal(route.query.get("repo"), "A7C04E91", tab);
+  }
+  assert.ok(SETUP_TABS.includes("audit"));
+});
+
+test("inWorkspace scopes a hash only when a workspace is shown", () => {
+  assert.equal(inWorkspace("#/board?repo=A", "acme"), "#/w/acme/board?repo=A");
+  assert.equal(inWorkspace("#/board?repo=A", null), "#/board?repo=A");
 });
 
 test("scoped puts a hash under a workspace", () => {

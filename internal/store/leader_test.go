@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"os"
 	"testing"
 	"time"
 )
@@ -23,7 +25,7 @@ func TestPostgresLeaderLock(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		_, err := AcquireLeader(ctx, cfg)
+		_, _, err := AcquireLeader(ctx, cfg)
 		done <- err
 	}()
 	time.Sleep(100 * time.Millisecond)
@@ -35,5 +37,75 @@ func TestPostgresLeaderLock(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("AcquireLeader did not return on cancel")
+	}
+}
+
+// terminateLeader ends the PostgreSQL session that holds the leader lock, as a failover,
+// a restart or an idle-session timeout would.
+func terminateLeader(t *testing.T) {
+	t.Helper()
+	admin, err := sql.Open("pgx", os.Getenv(pgDSNEnv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	var ended bool
+	err = admin.QueryRow(`SELECT pg_terminate_backend(pid) FROM pg_locks
+		WHERE locktype = 'advisory' AND granted AND objsubid = 1
+		AND ((classid::bigint << 32) | objid::bigint) = $1`, leaderLockID).Scan(&ended)
+	if err != nil || !ended {
+		t.Fatalf("terminate the leader session: %v, %v", ended, err)
+	}
+}
+
+func TestPostgresLeaderLost(t *testing.T) {
+	if backend != "postgres" {
+		t.Skip("postgres only")
+	}
+	defer func(d time.Duration) { leaderPingInterval = d }(leaderPingInterval)
+	leaderPingInterval = 100 * time.Millisecond
+	cfg := testDB(t)
+	release, lost, err := AcquireLeader(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	select {
+	case err := <-lost:
+		t.Fatalf("lost while held: %v", err)
+	case <-time.After(3 * leaderPingInterval):
+	}
+	terminateLeader(t)
+	select {
+	case err := <-lost:
+		if err == nil {
+			t.Fatal("lost sent a nil error")
+		}
+	case <-time.After(10 * leaderPingInterval):
+		t.Fatal("the lost lock was not noticed within the ping interval")
+	}
+	again, err := TryLeader(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("lock after loss: %v", err)
+	}
+	again()
+}
+
+func TestPostgresLeaderReleaseStopsPing(t *testing.T) {
+	if backend != "postgres" {
+		t.Skip("postgres only")
+	}
+	defer func(d time.Duration) { leaderPingInterval = d }(leaderPingInterval)
+	leaderPingInterval = 20 * time.Millisecond
+	release, lost, err := AcquireLeader(context.Background(), testDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(3 * leaderPingInterval)
+	release()
+	select {
+	case err := <-lost:
+		t.Fatalf("released lock reported lost: %v", err)
+	case <-time.After(5 * leaderPingInterval):
 	}
 }

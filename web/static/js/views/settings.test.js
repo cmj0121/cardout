@@ -31,7 +31,7 @@ import {
   SEO_SNIPPET,
   SETUP_TABS,
   initialTab,
-  tabbed,
+  setupTabs,
   seoLinks,
   seoSection,
   sourceSection,
@@ -577,6 +577,32 @@ test("registerSection posts the repo and opens its setup", async () => {
   assert.ok(!dialog.open);
 });
 
+test("registerSection opens the new repo's setup in the workspace shown", async () => {
+  const api = createFakeApi({ repos: [demoRepo] });
+  api.setWorkspace("acme");
+  const went = [];
+  const dialog = new FakeNode("dialog");
+  dialog.showModal = () => (dialog.open = true);
+  dialog.close = () => (dialog.open = false);
+  globalThis.document.getElementById = () => dialog;
+  const el = registerSection({
+    api,
+    toast: () => {},
+    go: (hash) => went.push(hash),
+  });
+  walk(el)
+    .find((n) => n.tag === "button" && n.textContent === "Add repository")
+    .listeners.click();
+  const nodes = walk(dialog);
+  nodes.find((n) => n.attrs.name === "url").value =
+    "git@github.com:me/next.git";
+  await nodes
+    .find((n) => n.tag === "form")
+    .listeners.submit({ preventDefault() {} });
+  assert.equal(went.length, 1);
+  assert.match(went[0], /^#\/w\/acme\/repo\/settings\?repo=\w+$/);
+});
+
 const GH = "https://github.com/me/demo";
 const read = (extra = {}) => ({
   hash: "AB12CD34",
@@ -592,13 +618,14 @@ const read = (extra = {}) => ({
   ...extra,
 });
 
-function sourceFixture(repo, { signIn = false } = {}) {
+function sourceFixture(repo, { signIn = false, workspace = null } = {}) {
   const forms = {
     source: new FakeNode("form"),
     token: new FakeNode("form"),
   };
   forms.token.attrs.hidden = "";
   const api = createFakeApi({ repos: [repo] });
+  api.setWorkspace(workspace);
   const toasts = [];
   const el = sourceSection(repo, {
     api,
@@ -667,6 +694,14 @@ test("a refused sign-in token offers to sign in to GitHub again", () => {
   const own = sourceFixture({ ...repo, tokenSource: "repo" }, { signIn: true });
   assert.match(own.el.textContent, /Replace the token below/);
   assert.ok(!own.el.textContent.includes("Sign in to GitHub again"));
+
+  const acme = sourceFixture(repo, { signIn: true, workspace: "acme" });
+  assert.equal(
+    walk(acme.el).find(
+      (n) => n.tag === "a" && n.textContent === "Sign in to GitHub again",
+    ).attrs.href,
+    `/auth/github/login?next=${encodeURIComponent("#/w/acme/repo/settings/source?repo=AB12CD34")}`,
+  );
 });
 
 test("a GitHub token shows only as set or not set, with replace and remove", async () => {
@@ -764,11 +799,15 @@ test("Refresh rules re-reads the repo and toasts how it went", async () => {
   const button = walk(root).find(
     (n) => n.tag === "button" && n.textContent === "Refresh rules",
   );
+  const glyph = button.children[0];
   await button.listeners.click({ currentTarget: button });
   assert.deepEqual(
     api.calls.filter((c) => c.method === "refreshRepo"),
     [{ method: "refreshRepo", args: ["AB12CD34"] }],
   );
+  assert.equal(button.children[0], glyph, "the icon stays");
+  assert.equal(button.attrs["aria-label"], "Refresh rules");
+  assert.equal(button.textContent, "Refresh rules");
   assert.deepEqual(toasts.at(-1), [
     "Repository unreadable: not_found",
     "error",
@@ -863,12 +902,18 @@ test("importedIssuesText counts what an issue import did", () => {
 
 const OCTO = { login: "octocat", name: "", avatarUrl: "" };
 
-function issuesFixture({ session, repo = read(), ...opts } = {}) {
+function issuesFixture({
+  session,
+  repo = read(),
+  workspace = null,
+  ...opts
+} = {}) {
   const api = createFakeApi({
     repos: [repo],
     session,
     ...opts,
   });
+  api.setWorkspace(workspace);
   const toasts = [];
   const notes = [];
   const el = issuesSection(repo, {
@@ -954,6 +999,14 @@ test("issuesSection asks to sign in first, and needs GitHub sign-in on a GitHub 
   assert.equal(
     link.attrs.href,
     "/auth/github/login?next=%23%2Frepo%2Fsettings%2Fissues%3Frepo%3DAB12CD34",
+  );
+  const acme = issuesFixture({
+    session: { authEnabled: true, user: null },
+    workspace: "acme",
+  });
+  assert.equal(
+    walk(acme.el).find((n) => n.tag === "a").attrs.href,
+    `/auth/github/login?next=${encodeURIComponent("#/w/acme/repo/settings/issues?repo=AB12CD34")}`,
   );
   assert.equal(
     issuesFixture({ session: { authEnabled: false, user: null } }).el,
@@ -1312,7 +1365,7 @@ test("a redraw keeps the rename form and what is typed in it", async () => {
 
 const tabFixture = (selected = "b") => {
   const picked = [];
-  const ui = tabbed(
+  const ui = setupTabs(
     ["a", "b", "c"].map((id) => ({
       id,
       label: id.toUpperCase(),
@@ -1339,7 +1392,7 @@ const tabFixture = (selected = "b") => {
   return { ui, tabs, picked, shownPanels, key };
 };
 
-test("tabbed builds a WAI-ARIA tablist with one labelled panel per tab", () => {
+test("setupTabs builds a WAI-ARIA tablist with one labelled panel per tab", () => {
   const { ui, tabs, shownPanels, picked } = tabFixture();
   assert.equal(ui.tablist.attrs.role, "tablist");
   assert.equal(ui.tablist.attrs["aria-label"], "Repo setup sections");
@@ -1373,7 +1426,7 @@ test("tabbed builds a WAI-ARIA tablist with one labelled panel per tab", () => {
   assert.deepEqual(picked, [], "the first selection is not a change");
 });
 
-test("tabbed marks a tab for a sighted and a screen reader user alike", () => {
+test("setupTabs marks a tab for a sighted and a screen reader user alike", () => {
   const { tabs } = tabFixture();
   assert.equal(tabs[2].className, "setup-tab setup-tab-marked");
   assert.equal(tabs[2].textContent, "C, needs attention");
@@ -1381,7 +1434,7 @@ test("tabbed marks a tab for a sighted and a screen reader user alike", () => {
   assert.equal(tabs[0].textContent, "A");
 });
 
-test("tabbed switches on a click and reports each change once", () => {
+test("setupTabs switches on a click and reports each change once", () => {
   const { ui, tabs, picked, shownPanels } = tabFixture();
   tabs[0].listeners.click();
   assert.deepEqual(shownPanels(), ["setup-panel-a"]);
@@ -1392,7 +1445,7 @@ test("tabbed switches on a click and reports each change once", () => {
   assert.deepEqual(picked, ["a"]);
 });
 
-test("tabbed moves selection and focus with the arrow keys, Home and End", () => {
+test("setupTabs moves selection and focus with the arrow keys, Home and End", () => {
   const { ui, tabs, picked, key } = tabFixture();
   assert.equal(key(tabs[1], "ArrowRight"), true);
   assert.equal(ui.selected(), "c");
@@ -1668,6 +1721,24 @@ test("render marks Connection and opens it for an unreadable repo", async () => 
     walk(root).filter((n) => /setup-tab-marked/.test(n.className ?? "")).length,
     1,
   );
+  stop();
+});
+
+test("render keeps the workspace shown in the tab it writes to the address bar", async () => {
+  const api = createFakeApi({
+    repos: [{ ...demoRepo, workspace: "acme" }],
+    workspaces: [
+      { slug: "default", name: "Default", role: "owner" },
+      { slug: "acme", name: "Acme", role: "owner" },
+    ],
+  });
+  api.setWorkspace("acme");
+  const { root, hashes, stop } = mount(api);
+  await settle();
+  walk(root)
+    .find((n) => n.attrs.id === "setup-tab-data")
+    .listeners.click();
+  assert.deepEqual(hashes, ["#/w/acme/repo/settings/data?repo=AB12CD34"]);
   stop();
 });
 

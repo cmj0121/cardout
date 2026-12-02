@@ -22,7 +22,7 @@ func TestSQLiteLeaderLock(t *testing.T) {
 	var secondRelease func()
 	held := make(chan error, 1)
 	go func() {
-		rel, err := AcquireLeader(ctx, cfg)
+		rel, _, err := AcquireLeader(ctx, cfg)
 		secondRelease = rel
 		held <- err
 	}()
@@ -61,7 +61,7 @@ func TestSQLiteLeaderCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		_, err := AcquireLeader(ctx, cfg)
+		_, _, err := AcquireLeader(ctx, cfg)
 		done <- err
 	}()
 	time.Sleep(100 * time.Millisecond)

@@ -173,6 +173,7 @@ test("arrow keys, Home and End move between the usable tabs", () => {
     let prevented = false;
     list.listeners.keydown({
       key: k,
+      target: v.tabs[v.current],
       preventDefault: () => (prevented = true),
     });
     return prevented;
@@ -190,7 +191,11 @@ test("arrow keys, Home and End move between the usable tabs", () => {
 
   const off = view();
   const offList = walk(off.el).find((n) => n.attrs.role === "tablist");
-  offList.listeners.keydown({ key: "ArrowLeft", preventDefault() {} });
+  offList.listeners.keydown({
+    key: "ArrowLeft",
+    target: off.tabs.manual,
+    preventDefault() {},
+  });
   assert.deepEqual(selected(off), ["manual"]);
 });
 

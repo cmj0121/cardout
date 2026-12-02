@@ -346,7 +346,10 @@ function followerApi(initial) {
   const pending = [];
   const streams = [];
   const listeners = new Set();
+  let workspace = null;
   const api = {
+    workspace: () => workspace,
+    setWorkspace: (slug) => (workspace = slug),
     listRepos: () =>
       new Promise((resolve) => pending.push(() => resolve(repos))),
     subscribe: (fn) => {
@@ -354,7 +357,7 @@ function followerApi(initial) {
       return () => listeners.delete(fn);
     },
     watch: (repo, opts) => {
-      const s = { repo, opts, stopped: false };
+      const s = { repo, workspace, opts, stopped: false };
       streams.push(s);
       return () => (s.stopped = true);
     },
@@ -409,6 +412,44 @@ test("follower: a newer route cancels a follow still loading repos", async () =>
   assert.deepEqual(
     streams.map((s) => [s.repo, s.stopped]),
     [["BBBBBBBB", false]],
+  );
+});
+
+test("follower: a workspace change reopens the every-repo stream", () => {
+  const { api, streams } = followerApi(REPOS);
+  const f = createFollower({
+    api,
+    pickRepo: pickFirst,
+    routes: ROUTES,
+    wide: ["overview"],
+  });
+  f.follow(at("overview"));
+  api.setWorkspace("acme");
+  f.follow(at("overview"));
+  f.follow(at("overview"));
+  assert.deepEqual(
+    streams.map((s) => [s.workspace, s.stopped]),
+    [
+      [null, true],
+      ["acme", false],
+    ],
+  );
+});
+
+test("follower: a workspace change reopens a repo's stream", async () => {
+  const { api, streams, settle } = followerApi(REPOS);
+  const f = createFollower({ api, pickRepo: pickFirst, routes: ROUTES });
+  f.follow(at("board", "AAAAAAAA"));
+  await settle(0);
+  api.setWorkspace("acme");
+  f.follow(at("board", "AAAAAAAA"));
+  await settle(1);
+  assert.deepEqual(
+    streams.map((s) => [s.repo, s.workspace, s.stopped]),
+    [
+      ["AAAAAAAA", null, true],
+      ["AAAAAAAA", "acme", false],
+    ],
   );
 });
 

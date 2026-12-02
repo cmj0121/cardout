@@ -43,6 +43,36 @@ func TestWebhookDelivery(t *testing.T) {
 	}
 }
 
+// TestWebhookDeliverySeen: looking a delivery up records nothing; it is seen once recorded, and
+// no longer past the window.
+func TestWebhookDeliverySeen(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	s := openStore(t, WithClock(func() time.Time { return now }))
+
+	for _, bad := range []string{"", strings.Repeat("d", MaxDeliveryID+1)} {
+		_, err := s.WebhookDeliverySeen(ctx, bad)
+		wantCode(t, err, Invalid)
+	}
+	for range 2 {
+		if seen, err := s.WebhookDeliverySeen(ctx, "d-1"); err != nil || seen {
+			t.Fatalf("unrecorded delivery seen = %v, %v", seen, err)
+		}
+	}
+	if fresh, err := s.WebhookDelivery(ctx, "d-1"); err != nil || !fresh {
+		t.Fatalf("recording after the look-ups = %v, %v; want fresh", fresh, err)
+	}
+	for _, c := range []context.Context{ctx, InWorkspace(ctx, DefaultWorkspace)} {
+		if seen, err := s.WebhookDeliverySeen(c, "d-1"); err != nil || !seen {
+			t.Fatalf("recorded delivery seen = %v, %v", seen, err)
+		}
+	}
+	now = now.Add(WebhookReplayWindow + time.Second)
+	if seen, err := s.WebhookDeliverySeen(ctx, "d-1"); err != nil || seen {
+		t.Fatalf("delivery past the window seen = %v, %v", seen, err)
+	}
+}
+
 func TestInstallationWorkspace(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)

@@ -369,3 +369,30 @@ func TestCloneServerFromEnvironment(t *testing.T) {
 		t.Fatalf("server = %q, want %q from %s", cli.Clone.Server, srv.URL, cloneServerEnv)
 	}
 }
+
+func TestCloneIgnoresDotEnvServer(t *testing.T) {
+	cloneEnv(t)
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile(".env", []byte("CARDOUT_URL=https://evil.example\nCARDOUT_TOKEN=from-dotenv\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{cloneServerEnv, tokenEnv} {
+		t.Setenv(name, "")
+		os.Unsetenv(name)
+	}
+	loadDotEnv(".env")
+	var cli CLI
+	parser, err := kong.New(&cli, kong.Name("cardout"), kong.Exit(func(int) {}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parser.Parse([]string{"clone", "09956572"}); err != nil {
+		t.Fatal(err)
+	}
+	if cli.Clone.Server != "http://127.0.0.1:8080" {
+		t.Fatalf("server = %q, want the default, not .env's %s", cli.Clone.Server, cloneServerEnv)
+	}
+	if got := os.Getenv(tokenEnv); got != "from-dotenv" {
+		t.Fatalf("%s = %q, want it read from .env", tokenEnv, got)
+	}
+}
