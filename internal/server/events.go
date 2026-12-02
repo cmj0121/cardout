@@ -810,6 +810,10 @@ func (n *notifying) FailVerify(ctx context.Context, key, text string, by store.A
 	return n.card(ctx)(n.st.FailVerify(ctx, key, text, by))
 }
 
+func (n *notifying) RequestChanges(ctx context.Context, key, text string, by store.Actor) (store.Card, error) {
+	return n.card(ctx)(n.st.RequestChanges(ctx, key, text, by))
+}
+
 func (n *notifying) PassCard(ctx context.Context, key, text string, by store.Actor) (store.Card, error) {
 	return n.card(ctx)(n.st.PassCard(ctx, key, text, by))
 }
