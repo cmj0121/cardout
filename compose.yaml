@@ -73,8 +73,8 @@ x-cardout: &cardout
 services:
   proxy:
     image: caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
-    # CARDOUT_HOST_BIND=127.0.0.1 (the only supported value for now) publishes on loopback only;
-    # unset publishes on every IPv4 and IPv6 address.
+    # CARDOUT_HOST_BIND publishes on that host address only (127.0.0.1 for loopback; an IPv6
+    # literal such as ::1 also works); unset publishes on every IPv4 and IPv6 address.
     ports:
       - ${CARDOUT_HOST_BIND:+${CARDOUT_HOST_BIND}:}${CARDOUT_HOST_PORT:-8080}:8080
     environment:

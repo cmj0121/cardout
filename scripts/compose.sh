@@ -70,6 +70,59 @@ public_url() {
 	printf '%s' "$url"
 }
 
+# ready_url is the proxy's /readyz on the published address: CARDOUT_HOST_BIND, or
+# loopback when the port is published on every interface.
+ready_url() {
+	local host
+	host=$(env_file_value CARDOUT_HOST_BIND)
+	case "$host" in
+	"") host=127.0.0.1 ;;
+	\[*) ;;
+	*:*) host="[$host]" ;;
+	esac
+	printf 'http://%s:%s/readyz' "$host" "$(host_port)"
+}
+
+# warn_weak_pg_password flags the pg profile running on a missing or placeholder password.
+warn_weak_pg_password() {
+	if [ "$(db_driver)" != "postgres" ]; then
+		return 0
+	fi
+	case "$(env_file_value POSTGRES_PASSWORD)" in
+	"" | change-me)
+		echo "make up: warning: POSTGRES_PASSWORD is unset or the placeholder change-me; set your own in .env" >&2
+		;;
+	esac
+}
+
+# Work an interrupted or failed run must undo: a temp file to remove, a color to drop,
+# a stopped container to start again.
+cleanup_tmp=""
+cleanup_drop=""
+cleanup_start=""
+
+on_exit() {
+	local rc=$?
+	trap - EXIT
+	trap '' INT TERM
+	if [ -n "$cleanup_tmp" ]; then
+		rm -f "$cleanup_tmp"
+	fi
+	if [ -n "$cleanup_drop" ]; then
+		drop_color "$cleanup_drop"
+	fi
+	if [ -n "$cleanup_start" ] && ! start_id "$cleanup_start"; then
+		echo "make: could not start the previous version again; run docker start $cleanup_start" >&2
+		if [ "$rc" -eq 0 ]; then
+			rc=1
+		fi
+	fi
+	exit "$rc"
+}
+trap on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 # caddyfile_sum labels the proxy, so compose recreates it when the Caddyfile changes.
 # A bind-mounted file that changes is not a config change compose can see.
 caddyfile_sum() {
@@ -158,7 +211,7 @@ start_id() {
 	if [ -z "$id" ]; then
 		return 0
 	fi
-	docker start "$id" >/dev/null
+	docker start "$id" >/dev/null || return 1
 	hold_restart "$id"
 }
 
@@ -168,11 +221,9 @@ fail_health() {
 	exit 1
 }
 
+# fail_ready leaves dropping the new color and starting the old one to on_exit.
 fail_ready() {
-	local new=$1 old_id=$2
-	echo "make up: new version did not become ready; the previous version was started again" >&2
-	drop_color "$new"
-	start_id "$old_id"
+	echo "make up: new version did not become ready; starting the previous version again" >&2
 	exit 1
 }
 
@@ -192,13 +243,17 @@ switch_to() {
 	if ! wait_exec "$new" 8081 /healthz '"status":"ok"' 60; then
 		fail_health "$new"
 	fi
+	cleanup_drop=$new
+	cleanup_start=$old_id
 	compose stop -t 20 "$old" >/dev/null
 	if ! wait_exec "$new" 8080 /readyz '"status":"ready"' 120; then
-		fail_ready "$new" "$old_id"
+		fail_ready
 	fi
-	if ! wait_url "http://127.0.0.1:$(host_port)/readyz" 60; then
-		fail_ready "$new" "$old_id"
+	if ! wait_url "$(ready_url)" 60; then
+		fail_ready
 	fi
+	cleanup_drop=""
+	cleanup_start=""
 	hold_restart "$id"
 }
 
@@ -210,7 +265,7 @@ fresh_blue() {
 	# --remove-orphans drops the single cardout service of the old compose file, which
 	# would otherwise keep host port 8080 and stop the proxy from starting.
 	compose up -d --no-build --remove-orphans "${services[@]}"
-	if ! wait_url "http://127.0.0.1:$(host_port)/readyz" 120; then
+	if ! wait_url "$(ready_url)" 120; then
 		echo "make up: CardOut did not become ready" >&2
 		exit 1
 	fi
@@ -231,6 +286,7 @@ active_color() {
 
 cmd_up() {
 	echo "make up: building cardout:local" >&2
+	warn_weak_pg_password
 	docker build -t cardout:local -f Dockerfile .
 	local blue=0 green=0
 	if running_service cardout-blue; then
@@ -280,12 +336,11 @@ cmd_export() {
 	fi
 	local tmp
 	tmp=$(mktemp "${file}.XXXXXX")
+	cleanup_tmp=$tmp
 	chmod 600 "$tmp"
-	if ! compose exec -T "$active" cardout export --file - >"$tmp"; then
-		rm -f "$tmp"
-		exit 1
-	fi
+	compose exec -T "$active" cardout export --file - >"$tmp"
 	mv "$tmp" "$file"
+	cleanup_tmp=""
 	chmod 600 "$file"
 	echo "exported $file" >&2
 }
@@ -313,13 +368,9 @@ cmd_import() {
 	elif running_service cardout-green; then
 		active_id=$(container_id cardout-green)
 	fi
+	cleanup_start=$active_id
 	compose stop -t 20 cardout-blue cardout-green >/dev/null 2>&1 || true
-	set +e
 	compose run --rm --no-deps --pull never -T cardout-blue import --file - --on-conflict="$mode" <"$file"
-	local rc=$?
-	set -e
-	start_id "$active_id"
-	exit "$rc"
 }
 
 case "${1:-}" in
