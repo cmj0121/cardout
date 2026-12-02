@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 out=$(mktemp)
 trap 'rm -f "$out"' EXIT
 
-go test -cover -coverprofile="$profile" ./... | tee "$out"
+go test -race -cover -coverprofile="$profile" ./... | tee "$out"
 
 status=0
 low=$(awk -v min="$min" '
