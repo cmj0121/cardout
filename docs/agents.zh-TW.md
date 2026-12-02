@@ -76,12 +76,12 @@ cardout clone 09956572                    # clone 到 ./<name>，或在 hash 後
 cardout clone --map 09956572 ~/src/cardout
 ```
 
-| 設定         | 來源                                                                      |
-| ------------ | ------------------------------------------------------------------------- |
-| 伺服器       | `--server`，否則 `CARDOUT_URL`，否則 `http://127.0.0.1:8080`。            |
-| Token        | 只從環境或 `.env` 的 `CARDOUT_TOKEN` 讀取；只透過 https 或送往 loopback。 |
-| Clone URL    | 看板上該儲存庫的 URL，形式為 `https://host/owner/repo`。                  |
-| 對照檔的路徑 | clone 的 work tree 最上層的絕對路徑。                                     |
+| 設定         | 來源                                                                                  |
+| ------------ | ------------------------------------------------------------------------------------- |
+| 伺服器       | `--server`，否則環境中的 `CARDOUT_URL`（不讀 `.env`），否則 `http://127.0.0.1:8080`。 |
+| Token        | 只從環境或 `.env` 的 `CARDOUT_TOKEN` 讀取；只透過 https 或送往 loopback。             |
+| Clone URL    | 看板上該儲存庫的 URL，形式為 `https://host/owner/repo`。                              |
+| 對照檔的路徑 | clone 的 work tree 最上層的絕對路徑。                                                 |
 
 clone 的 `origin`（git config 中寫的值）必須是該儲存庫的 URL。兩者以伺服器儲存的形式比較（host 小寫、去掉 `.git` 與
 結尾的 `/`、`git@host:path` 與 `ssh://` 視為 `https://`、GitHub 的 path 轉成小寫），因此

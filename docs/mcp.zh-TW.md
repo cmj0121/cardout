@@ -251,14 +251,15 @@ card 的 agent 會在每個 commit 的 trailer 旁加上 `Refs: #<number>`，並
 跨儲存庫時依它自己最新的 `queue` 事件排列，`queued_by` 看的也是這筆事件，與 task 相同。不帶 `plan` 時不回傳空目標，
 與舊版 skill 預期的相同。
 
-| 輸入或情況           | 結果                                                                   |
-| -------------------- | ---------------------------------------------------------------------- |
-| `queued_by` `human`  | 預設：只回傳最後一筆 `queue` 事件由人類進行的 card；沒有事件的不納入。 |
-| `queued_by` `any`    | 也包含由 agent 排入佇列的 card。                                       |
-| 設定 `agent`         | 只回傳沒有 `agent`，或 `agent` 是該名稱開頭（不分大小寫）的 card。     |
-| 時間到               | 空清單。                                                               |
-| 伺服器停止           | 伺服器開始[停止](modes.zh-TW.md#停止)時，立即回傳空清單。              |
-| 已有 16 個等待進行中 | `busy: too many waiters`：伺服器同時最多保留 16 個。請稍候再呼叫。     |
+| 輸入或情況           | 結果                                                                                     |
+| -------------------- | ---------------------------------------------------------------------------------------- |
+| `queued_by` `human`  | 預設：只回傳最後一筆 `queue` 事件由人類進行的 card；沒有事件的不納入。                   |
+| `queued_by` `any`    | 也包含由 agent 排入佇列的 card。                                                         |
+| 設定 `agent`         | 只回傳沒有 `agent`，或 `agent` 是該名稱開頭（不分大小寫）的 card。                       |
+| 時間到               | 空清單。                                                                                 |
+| 伺服器停止           | 伺服器開始[停止](modes.zh-TW.md#停止)時，立即回傳空清單。                                |
+| 已有 16 個等待進行中 | `busy: too many waiters`：伺服器同時最多保留 16 個。請稍候再呼叫。                       |
+| agent token 的上限   | `busy: too many waiters`：每個 agent token 最多 4 個，每個工作區的 token 合計最多 8 個。 |
 
 `auto` 會把 `rules.autoQueuedBy` 當作 `queued_by` 傳入（見[自動佇列](repo-rules.zh-TW.md#自動佇列)）。`any` 時，
 agent 排入佇列的 card 在 `auto` 中不再經人確認。手動 goal 的確認流程不變。

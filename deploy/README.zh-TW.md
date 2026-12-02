@@ -10,7 +10,10 @@
 - [`launchd/com.cardout.server.plist`](launchd/com.cardout.server.plist) — 為你的使用者執行的 macOS LaunchAgent。
 
 [`caddy/Caddyfile`](caddy/Caddyfile) 不是服務：它設定 `compose.yaml` 在 CardOut 前方執行的 Caddy proxy
-（見 [Compose](../docs/modes.zh-TW.md#compose)）。
+（見 [Compose](../docs/modes.zh-TW.md#compose)）。未設定時它不信任任何 peer，自行設定 `X-Forwarded-For` 與
+`X-Forwarded-Proto`；設定 `CARDOUT_PROXY_TRUSTED`（以空白分隔的位址範圍）時，Caddy 從受信任 proxy 的 header 取得
+client 位址與 scheme。
+`CARDOUT_HOST_BIND` 只在一個 host 位址上發佈：`127.0.0.1`（loopback）適合筆電，`::1` 這類 IPv6 literal 也可以。
 
 兩者都從環境變數讀取設定，從不使用 flag，因此 secret 不會出現在行程列表中：
 `CARDOUT_SECRET`（至少 32 bytes，例如 `openssl rand -hex 32`）、`CARDOUT_DB_DRIVER`（`sqlite` 為預設值，
@@ -130,9 +133,11 @@ origin 上進行；開啟登入時，`https` 的公開 URL 沒有它會讓伺服
 sudo systemctl restart cardout
 journalctl -u cardout -n 20   # "service mode configured", with the public URL and the callback
 curl -s http://127.0.0.1:8080/readyz
-sudo sh -c '. /etc/cardout/cardout.env && curl -s -H "Authorization: Bearer $CARDOUT_TOKEN" \
-  http://127.0.0.1:8080/api/v1/repos'
+sudo sh -c '. /etc/cardout/cardout.env && printf "Authorization: Bearer %s\n" "$CARDOUT_TOKEN" |
+  curl -s -H @- http://127.0.0.1:8080/api/v1/repos'
 ```
+
+`curl -H @-` 從 stdin 讀取 header，因此 token 不會出現在行程列表中。
 
 `/readyz` 不需要 token，但 API 需要，從 loopback 存取也一樣。要輪替 token，請修改 `/etc/cardout/cardout.env`
 中的 `CARDOUT_TOKEN` 並重新啟動服務，再更新每個用戶端。

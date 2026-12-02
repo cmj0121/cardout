@@ -50,20 +50,29 @@ volumes. `make export FILE=board.json` and `make import FILE=board.json` copy th
 `cardout serve` takes a leader lock before it opens the database, so two processes never write one file. SQLite
 locks `<dsn>.leader.lock` with `flock`. PostgreSQL holds `pg_advisory_lock` on its own connection. The main
 `--listen` port stays closed until the lock is held. `--standby-listen` answers `/healthz` while the process
-waits. `cardout import` and `cardout migrate down-to` refuse when the server holds the lock. `cardout export`
-does not take it, so it can run while the server is up.
+waits. If the PostgreSQL lock connection is lost, `serve` logs `leader lock lost: stopping without a drain` and exits
+non-zero at once, so its supervisor restarts it to wait for the lock again. `cardout import` and
+`cardout migrate down-to` refuse when the server holds the lock. `cardout export` does not take it, so it can run
+while the server is up.
+
+`cardout export` never migrates the database. It refuses a schema older or newer than the binary's, naming both
+versions, a database with no CardOut schema, and a SQLite file that does not exist, and leaves each as it was. Export
+with the binary that matches the schema, or start this binary's server once to migrate first. `cardout import` and
+`cardout serve` still migrate.
 
 ## Coverage
 
 `make cover` runs `scripts/coverage.sh`, which fails when any of these is below 85%:
 
-- each Go package that has tests, as `go test -cover ./...` prints it;
+- each Go package that has tests, as `go test -race -cover ./...` prints it;
 - the Go total, from `go tool cover -func=coverage.out`;
 - the web UI line coverage, from `node --test --experimental-test-coverage --test-coverage-lines=85 web/static/js/`.
 
-The script prints every package that falls short, then exits non-zero. `make test` runs it, so CI checks it on
-every push. `COVER_MIN=90 make cover` tries another threshold; change the default only together with the
-tests that reach it. `COVER_PROFILE` names the Go profile, `coverage.out` by default.
+The script prints every package that falls short, then exits non-zero. The tests run with the race detector, so a
+data race in any package fails the gate too, and the Go tests take longer. `make test` runs it, so CI checks it on
+every push. A release tag publishes only after the whole CI run passes. `COVER_MIN=90 make cover` tries another
+threshold; change the default only together with the tests that reach it.
+`COVER_PROFILE` names the Go profile, `coverage.out` by default.
 
 To see what a package misses, open the Go profile the gate leaves behind:
 

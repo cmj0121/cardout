@@ -8,7 +8,11 @@ Two examples run `cardout serve` in standalone mode (loopback only, `127.0.0.1:8
 - [`launchd/com.cardout.server.plist`](launchd/com.cardout.server.plist) — a macOS LaunchAgent for your user.
 
 [`caddy/Caddyfile`](caddy/Caddyfile) is not a service: it configures the Caddy proxy that `compose.yaml` runs in
-front of CardOut (see [Compose](../docs/modes.md#compose)).
+front of CardOut (see [Compose](../docs/modes.md#compose)). Unset, it trusts no peer and sets `X-Forwarded-For` and
+`X-Forwarded-Proto` itself; with `CARDOUT_PROXY_TRUSTED` (space-separated ranges) Caddy takes the client address and
+scheme from the trusted proxy's headers.
+`CARDOUT_HOST_BIND` publishes it on one host address only: `127.0.0.1` (loopback) suits a laptop, and an IPv6
+literal such as `::1` also works.
 
 Both read settings from the environment, never flags, so the secret stays out of the process list:
 `CARDOUT_SECRET` (at least 32 bytes, e.g. `openssl rand -hex 32`), `CARDOUT_DB_DRIVER` (`sqlite`, the default,
@@ -130,9 +134,11 @@ URL is refused unless its host is loopback. Restart and check it:
 sudo systemctl restart cardout
 journalctl -u cardout -n 20   # "service mode configured", with the public URL and the callback
 curl -s http://127.0.0.1:8080/readyz
-sudo sh -c '. /etc/cardout/cardout.env && curl -s -H "Authorization: Bearer $CARDOUT_TOKEN" \
-  http://127.0.0.1:8080/api/v1/repos'
+sudo sh -c '. /etc/cardout/cardout.env && printf "Authorization: Bearer %s\n" "$CARDOUT_TOKEN" |
+  curl -s -H @- http://127.0.0.1:8080/api/v1/repos'
 ```
+
+`curl -H @-` reads the header from stdin, so the token never shows in the process list.
 
 `/readyz` needs no token, but the API does, from loopback too. To rotate the token, change `CARDOUT_TOKEN` in
 `/etc/cardout/cardout.env` and restart the service, then update every client.
