@@ -43,6 +43,7 @@ type service struct {
 	st     store.Store
 	assets fs.FS // the board's files, open so a signed-out browser can show the sign-in screen
 	logger zerolog.Logger
+	lim    *limiter // counts a refused request against its address, which the limiter never sees
 }
 
 // authenticate returns the person r carries and the credential ("bearer", "agent" or "session").
@@ -166,8 +167,11 @@ func (s *service) gate(c *gin.Context) {
 }
 
 // unauthorized logs why (missing or bad_bearer, never the presented token) and answers 401 with a
-// Bearer challenge, as JSON under /api.
+// Bearer challenge, as JSON under /api; 429 instead once its address has run out.
 func (s *service) unauthorized(c *gin.Context, reason string) {
+	if s.lim != nil && !s.lim.byAddress(c) {
+		return
+	}
 	r := c.Request
 	s.forwardedFor(r, s.logger.Warn().Str("reason", reason).Str("method", r.Method).Str("path", r.URL.Path)).
 		Msg("unauthenticated request refused")

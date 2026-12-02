@@ -202,7 +202,11 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 		}
 		r.Use(svc.gate)
 	}
-	lim := newLimiter(o.limits, svc)
+	public, _ := publicHostSet(o.publicURL)
+	lim := newLimiter(o.limits, svc, public)
+	if svc != nil {
+		svc.lim = lim
+	}
 	r.Use(lim.middleware)
 
 	r.GET("/api/version", func(c *gin.Context) {
@@ -446,18 +450,12 @@ func publicHosts(u *url.URL) []string {
 // gateWriteTimeout write deadline. RemoteAddr is the TCP peer: forwarding
 // headers are not trusted, and an unparseable address counts as remote.
 func remoteGate(next http.Handler, publicURL string, webhook bool, logger zerolog.Logger) (http.Handler, error) {
-	public := map[string]bool{}
-	if publicURL != "" {
-		u, err := url.Parse(publicURL)
-		if err != nil {
-			return nil, err
-		}
-		for _, h := range publicHosts(u) {
-			public[h] = true
-		}
+	public, err := publicHostSet(publicURL)
+	if err != nil {
+		return nil, err
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if isLoopbackPeer(r.RemoteAddr) && !public[strings.ToLower(r.Host)] && (publicURL == "" || !forwarded(r)) {
+		if localRequest(r, public) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -475,6 +473,28 @@ func remoteGate(next http.Handler, publicURL string, webhook bool, logger zerolo
 			Int("status", http.StatusNotFound).
 			Msg("remote request rejected")
 	}), nil
+}
+
+// publicHostSet is the set of publicURL's hosts, empty for none.
+func publicHostSet(publicURL string) (map[string]bool, error) {
+	public := map[string]bool{}
+	if publicURL == "" {
+		return public, nil
+	}
+	u, err := url.Parse(publicURL)
+	if err != nil {
+		return nil, err
+	}
+	for _, h := range publicHosts(u) {
+		public[h] = true
+	}
+	return public, nil
+}
+
+// localRequest reports whether r is local by remoteGate's rule: a loopback peer, not for a public
+// host and, in public mode, without a forwarding header. public is publicHostSet's.
+func localRequest(r *http.Request, public map[string]bool) bool {
+	return isLoopbackPeer(r.RemoteAddr) && !public[strings.ToLower(r.Host)] && (len(public) == 0 || !forwarded(r))
 }
 
 // forwarded reports whether r carries any forwarding header; values are never trusted.
