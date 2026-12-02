@@ -44,9 +44,10 @@ type MergeChecker struct {
 	loop  context.Context // the merge loop's context; background reads stop with it
 	reads chan struct{}   // slots of background reads in flight
 
-	bgMu    sync.Mutex     // orders readLater against drain
-	stopped bool           // drain has run: readLater drops new work
-	bg      sync.WaitGroup // background reads in flight
+	bgMu    sync.Mutex      // orders readLater against drain
+	stopped bool            // drain has run: readLater drops new work
+	queued  map[string]bool // repository hash -> its read waits for a slot
+	bg      sync.WaitGroup  // background reads in flight
 }
 
 // maxBackgroundReads bounds the background first reads in flight.
@@ -56,21 +57,25 @@ const maxBackgroundReads = 4
 func NewMergeChecker(st store.Store, rd gitsrc.Reader, pub *Broker, logger zerolog.Logger) *MergeChecker {
 	return &MergeChecker{st: st, rd: rd, pub: pub, logger: logger, now: time.Now, tick: mergeTick,
 		creds: &repoCreds{st: st}, pool: newFairPool(DefaultWorkerShare), loop: context.Background(),
-		reads: make(chan struct{}, maxBackgroundReads)}
+		reads: make(chan struct{}, maxBackgroundReads), queued: map[string]bool{}}
 }
 
 // readLater runs the first read of repository hash in the background on the merge loop's
 // context, at most maxBackgroundReads at a time; the loop's WaitGroup waits for it (drain).
+// While a read of hash waits for a slot, asking again queues nothing more.
 func (m *MergeChecker) readLater(hash string) {
 	m.bgMu.Lock()
 	defer m.bgMu.Unlock()
-	if m.stopped || m.loop.Err() != nil {
+	if m.stopped || m.loop.Err() != nil || m.queued[hash] {
 		return
 	}
+	m.queued[hash] = true
 	read := func() {
 		select {
 		case m.reads <- struct{}{}:
+			m.unqueue(hash)
 		case <-m.loop.Done():
+			m.unqueue(hash)
 			return
 		}
 		defer func() { <-m.reads }()
@@ -81,6 +86,13 @@ func (m *MergeChecker) readLater(hash string) {
 		}
 	}
 	m.bg.Go(read)
+}
+
+// unqueue lets readLater queue repository hash again: its read has started or been dropped.
+func (m *MergeChecker) unqueue(hash string) {
+	m.bgMu.Lock()
+	delete(m.queued, hash)
+	m.bgMu.Unlock()
 }
 
 // rereadLogin reads again, in the background, every repository that borrows the GitHub
