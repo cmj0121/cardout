@@ -7,10 +7,48 @@ import { t } from "./i18n.js";
 // How long, in ms, the second key of a chord such as `g b` may wait.
 export const CHORD_MS = 1000;
 
+// The board's tiles the keyboard can reach, in reading order: column by
+// column, each top to bottom. A tile a search hides, a folded pile or, on a
+// narrow screen, a column not on show is skipped.
+export function tiles(doc) {
+  return [...doc.querySelectorAll(".board .board-card")].filter(
+    (el) =>
+      !el.closest("[hidden]") &&
+      (!el.closest(".board-single") || el.closest(".pile.is-current")),
+  );
+}
+
+// Moves focus `by` tiles on (1) or back (-1), stopping at either end. With
+// focus outside every tile, j starts at the first and k at the last.
+function step(doc, by) {
+  const list = tiles(doc);
+  if (list.length === 0) return;
+  const at = list.indexOf(doc.activeElement?.closest?.(".board-card"));
+  const to =
+    at === -1
+      ? by > 0
+        ? 0
+        : list.length - 1
+      : Math.min(Math.max(at + by, 0), list.length - 1);
+  list[to].querySelector(".card-subject")?.focus();
+}
+
+// Opens the card whose tile holds focus. A link or button keeps its own
+// Enter, and focus outside a tile leaves Enter alone (false).
+function openFocused(env) {
+  const el = env.doc.activeElement;
+  const tile = el?.closest?.(".board-card");
+  if (!tile || el.closest("a[href], button")) return false;
+  const href = tile.querySelector(".card-subject")?.getAttribute("href");
+  if (!href) return false;
+  env.go(href);
+}
+
 // keys: one key, or a chord as space-separated keys ("g b").
 // scope: "global", or the route names it works on.
 // label: the i18n key the guide shows. run(env) does it; env is what
-// createHotkeys was given.
+// createHotkeys was given. A run that returns false did not take the key,
+// which then keeps its default.
 export const HOTKEYS = [
   { keys: "?", scope: "global", label: "keys.help", run: (env) => env.help() },
   {
@@ -24,6 +62,29 @@ export const HOTKEYS = [
     scope: ["board", "status", "settings"],
     label: "keys.create",
     run: (env) => env.create(),
+  },
+  {
+    keys: "j",
+    scope: ["board"],
+    label: "keys.next",
+    run: (env) => step(env.doc, 1),
+  },
+  {
+    keys: "k",
+    scope: ["board"],
+    label: "keys.prev",
+    run: (env) => step(env.doc, -1),
+  },
+  { keys: "Enter", scope: ["board"], label: "keys.open", run: openFocused },
+  {
+    keys: "c",
+    scope: ["card"],
+    label: "keys.comment",
+    run: (env) => {
+      const button = env.doc.querySelector(".card-modal[open] .comment-button");
+      if (!button) return false;
+      button.click();
+    },
   },
   ...[
     ["b", "board", "keys.goBoard"],
@@ -99,8 +160,7 @@ export function createHotkeys({
       (chord && live.find((d) => d.keys === `${chord} ${e.key}`)) ||
       live.find((d) => d.keys === e.key);
     if (hit) {
-      e.preventDefault();
-      hit.run({ ...env, doc });
+      if (hit.run({ ...env, doc }) !== false) e.preventDefault();
       return;
     }
     if (!chord && live.some((d) => d.keys.startsWith(`${e.key} `))) {

@@ -1045,14 +1045,17 @@ function restoreFocus(root, focus) {
   announce(placeText(list.dataset.status, keys.indexOf(item), keys.length));
 }
 
-// The tile whose menu (button or open list) holds focus, as a focus to
-// restore; null when focus is elsewhere.
-export function menuFocus(root, doc = globalThis.document) {
+// The tile that holds focus, as a focus to restore: its menu (button or open
+// list) gives the menu button back, anything else in it the subject link;
+// null when focus is in no tile.
+export function tileFocus(root, doc = globalThis.document) {
   const el = doc.activeElement;
-  if (!root.contains(el) || !el.closest(".tile-menu-button, .tile-menu"))
-    return null;
+  if (!el || !root.contains(el)) return null;
   const key = el.closest("[data-key]")?.dataset.key;
-  return key ? { key, control: "menu" } : null;
+  if (!key) return null;
+  return el.closest(".tile-menu-button, .tile-menu")
+    ? { key, control: "menu" }
+    : { key };
 }
 
 // A dialog's Cancel, as an icon: it closes the dialog untouched.
@@ -1362,8 +1365,8 @@ export function render(root, ctx) {
       page: document.scrollingElement.scrollTop,
       tops: [...prev.querySelectorAll(".stack")].map((s) => s.scrollTop),
     };
-    // A redraw while a tile's menu has focus gives it back to its button.
-    focus ??= menuFocus(root);
+    // A redraw keeps focus on its tile: the menu button, else the subject.
+    focus ??= tileFocus(root);
     unhook();
     clear(root);
     const slot = h("div", { class: "board-notice-slot" });

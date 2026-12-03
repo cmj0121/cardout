@@ -135,6 +135,10 @@ export default {
   "keys.goSettings": "Go to repo setup",
   "keys.goBlocked": "Go to blocked cards",
   "keys.goClosed": "Go to closed cards",
+  "keys.next": "Focus the next card",
+  "keys.prev": "Focus the previous card",
+  "keys.open": "Open the focused card",
+  "keys.comment": "Comment on this card",
 
   // Navbar and account menu
   "nav.overview": "Overview",

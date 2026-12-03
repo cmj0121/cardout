@@ -130,6 +130,10 @@ export default {
   "keys.goSettings": "前往儲存庫設定",
   "keys.goBlocked": "前往已阻擋的卡片",
   "keys.goClosed": "前往已關閉的卡片",
+  "keys.next": "移到下一張卡片",
+  "keys.prev": "移到上一張卡片",
+  "keys.open": "開啟目前的卡片",
+  "keys.comment": "在這張卡片留言",
 
   // Navbar and account menu
   "nav.overview": "總覽",
