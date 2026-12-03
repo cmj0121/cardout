@@ -703,10 +703,11 @@ export function sideLinks(counts, f, current = null, workspace = null) {
   );
 }
 
-// The phone overflow: the earlier actions of a row, behind one More button.
-export function moreActions(actions) {
+// A row's overflow: its secondary actions, names written out, behind one
+// More button; label names the button when the row needs its own.
+export function moreActions(actions, label = t("board.more")) {
   return menu({
-    label: t("board.more"),
+    label,
     className: "toolbar-more",
     items: actions,
   });

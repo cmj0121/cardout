@@ -21,13 +21,11 @@ import {
 } from "../rules.js";
 import {
   LABELS,
-  PHONE,
   activePick,
   assignMark,
   boardHash,
   cancelAction,
   expiryTimer,
-  mediaQuery,
   moreActions,
   pickTip,
   queuedText,
@@ -677,7 +675,7 @@ function section(title, ...body) {
   );
 }
 
-// The icon actions beside Comment, left to right; only those that apply.
+// The actions behind Comment's More menu, in order; only those that apply.
 // `below` is every card nested under it (an epic or story queues those).
 export function cardActions(card, below = []) {
   return [
@@ -709,12 +707,10 @@ export function cardActions(card, below = []) {
   ].filter(Boolean);
 }
 
-// On a phone, more than three icons crowd the row: the earlier ones fold
-// into More actions and the last two stay out, as on the board toolbar.
-const PHONE_KEEP = 2;
-
-// The icon actions as labelled buttons; onAct(name) runs one.
-export function actionBar(list, onAct, { phone = false } = {}) {
+// Comment is the foot's one primary action; every other action sits in one
+// More menu beside it, on every screen. onAct(name) runs one.
+// → { el, menu }: menu is null when no action applies.
+export function actionBar(list, onAct) {
   const items = list.map((a) =>
     iconAction("button", {
       name: a.icon,
@@ -724,26 +720,26 @@ export function actionBar(list, onAct, { phone = false } = {}) {
       onClick: () => onAct(a.name),
     }),
   );
-  const fold = phone && items.length > PHONE_KEEP + 1;
-  return h(
+  const menu = items.length > 0 ? moreActions(items) : null;
+  const el = h(
     "div",
     {
       class: "card-actions",
       role: "toolbar",
       "aria-label": t("board.menu.tip"),
     },
-    fold
-      ? [moreActions(items.slice(0, -PHONE_KEEP)).el, items.slice(-PHONE_KEEP)]
-      : items,
+    menu?.el,
   );
+  return { el, menu };
 }
 
 // Comment, Close and Unblock take a text and open in a dialog.
 export const DIALOG_ACTIONS = ["comment", "close", "unblock"];
 export const ACTIONS = [...DIALOG_ACTIONS, "queue", "unqueue"];
 
-// The control a `?action=` query focuses on open (its button; a dialog
-// action then opens over it); unknown actions focus the title.
+// The control a `?action=` query focuses on open: its item in the More
+// menu, which opens on it (a dialog action instead focuses the More button
+// and opens over it); unknown actions focus the title.
 export function focusSelector(action) {
   return ACTIONS.includes(action)
     ? `.modal-foot [data-action="${action}"]`
@@ -1047,9 +1043,7 @@ function content(card, ancestors, tree, base, deps, m) {
     ),
     section(t("card.activity"), activity(card)),
   ];
-  const bar = actionBar(cardActions(card, below), (name) => act(m, name), {
-    phone: m.phone.matches,
-  });
+  const bar = actionBar(cardActions(card, below), (name) => act(m, name));
   return { crumbs: breadcrumb(card, ancestors, m.base), body, bar };
 }
 
@@ -1196,7 +1190,7 @@ function createModal(ctx) {
     edit: null,
     shown: null,
     comment: null,
-    phone: mediaQuery(PHONE),
+    menu: null,
     silent: false,
     turn: 0,
     unsubscribe: null,
@@ -1210,8 +1204,6 @@ function createModal(ctx) {
     dataset: { action: "comment" },
     onClick: () => act(m, "comment"),
   });
-  m.redraw = () => draw(m);
-  m.phone.addEventListener("change", m.redraw);
 
   // While editing, Escape cancels the edit and the backdrop does nothing.
   dialog.addEventListener("cancel", (e) => {
@@ -1246,7 +1238,6 @@ function finish(m) {
   m.turn++;
   m.expiry.stop();
   m.unsubscribe();
-  m.phone.removeEventListener("change", m.redraw);
   const action = document.getElementById("dialog");
   if (action?.open && action.querySelector(".card-action")) action.close();
   m.dialog.remove();
@@ -1336,6 +1327,8 @@ async function draw(m) {
     (m.refocus ? focusSelector(m.refocus) : m.focus && focusSelector(m.focus));
   const open =
     card && !m.edit && DIALOG_ACTIONS.includes(m.focus) ? m.focus : null;
+  // A deep link to an action that acts at once opens the More menu on it.
+  const reveal = card && !m.edit && !open && !m.want ? m.focus : null;
   m.want = null;
   m.refocus = null;
   m.focus = null;
@@ -1348,14 +1341,20 @@ async function draw(m) {
       : found;
     el?.focus();
     if (document.activeElement !== el) title?.focus();
+    if (reveal && el !== found && m.menu) {
+      const items = [...m.menu.panel.querySelectorAll("[role=menuitem]")];
+      m.menu.open(items.filter((n) => !n.disabled).indexOf(found));
+    }
   }
   if (open && m.foot.querySelector(`[data-action="${open}"]`)) act(m, open);
 }
 
 // The foot: Comment, then the icon actions; none while editing. Comment is
 // one button for the modal's life, so a redraw never takes its focus.
-function placeBar(m, bar) {
-  if (!bar) return clear(m.foot);
+function placeBar(m, parts) {
+  m.menu = parts?.menu ?? null;
+  if (!parts) return clear(m.foot);
+  const bar = parts.el;
   if (m.foot.firstChild !== m.comment) m.foot.replaceChildren(m.comment);
   const old = m.foot.querySelector(".card-actions");
   const active = old?.contains(document.activeElement)

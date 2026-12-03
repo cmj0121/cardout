@@ -1013,7 +1013,8 @@ body:has(.load-error) {
   color: var(--ink);
 }
 
-.toolbar-more .menu-list .icon-button-alarm {
+.toolbar-more .menu-list .icon-button-alarm,
+.toolbar-more .menu-list .menu-danger {
   color: var(--alarm);
 }
 

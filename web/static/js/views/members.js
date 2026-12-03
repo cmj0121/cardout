@@ -3,6 +3,7 @@
 // reaches. Each section is built once and redrawn by update(), so a typed invite survives.
 import { h, iconAction, setBusy } from "../dom.js";
 import { t } from "../i18n.js";
+import { moreActions } from "./board.js";
 import { sentence } from "./create.js";
 
 export const ROLES = ["owner", "admin", "member", "viewer"];
@@ -162,15 +163,17 @@ export function membersSection({ api, toast, keepFocus = () => {} }) {
     }
   }
 
-  // Remove asks once, in the row: Remove again to confirm, Keep to go back.
-  function askRemove(member, actions, remove) {
+  // Remove, picked from the row's More menu, asks once in the row: Remove
+  // again to confirm, Keep to go back to the menu.
+  function askRemove(member, actions, more) {
+    const back = () => {
+      actions.replaceChildren(more.el);
+      more.button.focus();
+    };
     const keep = iconAction("button", {
       name: "close",
       label: t("members.keep"),
-      onClick: () => {
-        actions.replaceChildren(remove);
-        remove.focus();
-      },
+      onClick: back,
     });
     const confirm = iconAction("button", {
       name: "trash",
@@ -186,8 +189,7 @@ export function membersSection({ api, toast, keepFocus = () => {} }) {
         } catch (err) {
           keepFocus(null);
           toast(sentence(err.message), "error");
-          actions.replaceChildren(remove);
-          remove.focus();
+          back();
         }
       },
     });
@@ -219,12 +221,22 @@ export function membersSection({ api, toast, keepFocus = () => {} }) {
     const remove = iconAction("button", {
       name: "trash",
       label: t("members.remove", { login: member.login }),
-      className: "icon-button-danger",
-      disabled: Boolean(lock),
-      "aria-describedby": lock ? hintId : null,
+      className: "menu-danger",
     });
-    const actions = h("span", { class: "member-actions" }, remove);
-    remove.addEventListener("click", () => askRemove(member, actions, remove));
+    const more = moreActions(
+      [remove],
+      t("members.more", { login: member.login }),
+    );
+    if (lock) {
+      more.button.disabled = true;
+      more.button.setAttribute("aria-describedby", hintId);
+    }
+    const actions = h("span", { class: "member-actions" }, more.el);
+    // The menu closes before the row swaps it for the question.
+    remove.addEventListener("click", () => {
+      more.close(false);
+      askRemove(member, actions, more);
+    });
     return h(
       "li",
       { class: `member-row member-${member.role}` },
