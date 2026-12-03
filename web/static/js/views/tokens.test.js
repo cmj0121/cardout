@@ -24,6 +24,9 @@ class FakeNode {
   removeAttribute(k) {
     delete this.attrs[k];
   }
+  getAttribute(k) {
+    return this.attrs[k] ?? null;
+  }
   addEventListener(type, fn) {
     this.listeners[type] = fn;
   }
@@ -54,6 +57,8 @@ const walk = (node, out = []) => {
 const byId = (root, id) => walk(root).find((n) => n.attrs.id === id);
 const byClass = (root, cls) =>
   walk(root).filter((n) => n.className?.split(" ").includes(cls));
+const byLabel = (root, label) =>
+  walk(root).find((n) => n.attrs["aria-label"] === label);
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 before(() => {
@@ -185,7 +190,13 @@ test("tokensSection creates a token, shows its value once and revokes it", async
   assert.equal(rows.length, 1);
   assert.match(rows[0].textContent, /ci.*Read only · cmj\/other/);
   assert.match(rows[0].textContent, /never used/);
-  await rows[0].children.at(-1).listeners.click();
+  // Revoke waits in the row's More menu.
+  const more = byLabel(rows[0], "More actions for ci");
+  assert.equal(more.attrs["aria-haspopup"], "menu");
+  const revoke = byLabel(rows[0], "Revoke ci");
+  assert.equal(revoke.attrs.role, "menuitem");
+  assert.ok(!/icon-button-danger/.test(revoke.className));
+  await revoke.listeners.click();
   await settle();
   assert.deepEqual(api.calls.find((c) => c.method === "revokeToken").args, [1]);
   assert.deepEqual(toasts.at(-1), ["Revoked token ci"]);
@@ -233,7 +244,10 @@ test("tokensSection shows what failed to list, create or revoke", async () => {
   s.update(repos);
   await settle();
   await signedIn.revokeToken(made.id);
-  await byClass(s.node, "token-row")[0].children.at(-1).listeners.click();
+  await byLabel(
+    byClass(s.node, "token-row")[0],
+    `Revoke ${made.name}`,
+  ).listeners.click();
   assert.equal(toasts.at(-1)[1], "error");
   assert.match(s.node.textContent, /last used|never used/);
 });

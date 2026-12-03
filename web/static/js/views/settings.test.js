@@ -53,6 +53,9 @@ class FakeNode {
   removeAttribute(k) {
     delete this.attrs[k];
   }
+  getAttribute(k) {
+    return this.attrs[k] ?? null;
+  }
   querySelector() {
     return null;
   }
@@ -719,13 +722,16 @@ test("a GitHub token shows only as set or not set, with replace and remove", asy
 
 test("Remove asks in place first; Keep it backs out without a request", async () => {
   const set = sourceFixture(read({ hasToken: true }));
+  // Remove waits in the token's More menu.
+  assert.equal(set.button("Remove").attrs.role, "menuitem");
+  assert.equal(set.button("More token actions").attrs["aria-haspopup"], "menu");
   set.button("Remove").listeners.click();
   assert.match(set.el.textContent, /Remove the token\?/);
   assert.ok(set.button("Keep it").focused);
   set.button("Keep it").listeners.click();
   assert.deepEqual(set.api.calls, []);
   assert.match(set.el.textContent, /Access tokenSet/);
-  assert.ok(set.button("Remove").focused);
+  assert.ok(set.button("More token actions").focused);
 
   set.button("Remove").listeners.click();
   const remove = set.button("Remove token");
@@ -1503,6 +1509,7 @@ test("render sorts every section into its tab, the delete alone in the danger zo
       "General",
       "Rules",
       "Agents",
+      "Tokens",
       "Members",
       "Access",
       "Audit log",
@@ -1518,7 +1525,8 @@ test("render sorts every section into its tab, the delete alone in the danger zo
   assert.deepEqual(inTab, {
     general: ["setup-repo", "setup-plan", "setup-language"],
     rules: ["setup-rules"],
-    agents: ["setup-install", "setup-register", "setup-tokens"],
+    agents: ["setup-install", "setup-register"],
+    tokens: ["setup-tokens"],
     members: ["setup-members", "setup-app"],
     access: ["setup-access"],
     audit: ["setup-audit"],
@@ -1770,5 +1778,68 @@ test("render keeps focus on the focused tab across a live redraw", async () => {
     walk(root).find((n) => n.attrs.id === "setup-tab-rules").focused,
     true,
   );
+  stop();
+});
+
+// The buttons and links a tab's panel shows once selected, each with whether
+// it sits in a menu; a hidden subtree (the closed token form) shows none.
+const panelActions = (panel) => panel.children.flatMap((c) => shownActions(c));
+const shownActions = (node, inMenu = false, out = []) => {
+  if (!(node instanceof FakeNode) || "hidden" in node.attrs) return out;
+  if (/icon-button/.test(node.className ?? "")) out.push({ node, inMenu });
+  const menu = inMenu || node.attrs.role === "menu";
+  for (const c of node.children) shownActions(c, menu, out);
+  return out;
+};
+
+test("each tab has at most one primary action and danger only in a menu or the danger zone", async () => {
+  const repo = { ...demoRepo, url: "https://github.com/me/demo" };
+  const api = createFakeApi({
+    repos: [{ ...repo, hasToken: true }],
+    session: { authEnabled: true, user: { login: "me" } },
+    members: [
+      { userId: 1, login: "me", role: "owner" },
+      { userId: 3, login: "bob", role: "member" },
+    ],
+  });
+  await api.createToken({ name: "ci", access: "read", allRepos: true });
+  const { root, stop } = mount(api, "", {
+    session: { authEnabled: true, user: { login: "me" } },
+  });
+  await settle();
+  await settle();
+  await settle();
+  const label = (n) => n.attrs["aria-label"];
+  const primary = {};
+  for (const id of SETUP_TABS) {
+    const shown = panelActions(panelOf(root, id));
+    primary[id] = shown
+      .filter((a) => /icon-button-primary/.test(a.node.className))
+      .map((a) => label(a.node));
+    const danger = shown.filter((a) =>
+      /icon-button-danger|menu-danger/.test(a.node.className),
+    );
+    for (const a of danger)
+      assert.ok(id === "danger" || a.inMenu, `${id}: ${label(a.node)}`);
+  }
+  assert.deepEqual(primary, {
+    general: ["Save name"],
+    rules: ["Refresh rules"],
+    agents: ["Copy"],
+    tokens: ["Create token"],
+    members: ["Invite"],
+    access: [],
+    audit: [],
+    source: [],
+    issues: ["Import issues"],
+    data: ["Export CSV"],
+    danger: [],
+  });
+  // The row actions that remove things wait in their menus.
+  const inMenu = (id, text) =>
+    panelActions(panelOf(root, id)).find((a) => label(a.node) === text)?.inMenu;
+  assert.equal(inMenu("members", "Remove bob"), true);
+  assert.equal(inMenu("tokens", "Revoke ci"), true);
+  assert.equal(inMenu("source", "Remove"), true);
   stop();
 });

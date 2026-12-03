@@ -27,6 +27,9 @@ class FakeNode {
   removeAttribute(k) {
     delete this.attrs[k];
   }
+  getAttribute(k) {
+    return this.attrs[k] ?? null;
+  }
   addEventListener(type, fn) {
     this.listeners[type] = fn;
   }
@@ -159,10 +162,15 @@ test("membersSection lists members, marks you and locks the last owner", async (
     ["cmj0121 (you)", "bob", "vic"],
   );
   const role = byId(node, "member-role-1");
-  const remove = byLabel(node, "Remove cmj0121");
-  assert.ok(disabled(role) && disabled(remove));
+  // Remove waits in the row's More menu, locked with the role.
+  const more = byLabel(node, "More actions for cmj0121");
+  assert.ok(disabled(role) && disabled(more));
   assert.equal(role.attrs["aria-describedby"], "member-hint-1");
-  assert.equal(remove.attrs["aria-describedby"], "member-hint-1");
+  assert.equal(more.attrs["aria-describedby"], "member-hint-1");
+  const remove = byLabel(node, "Remove cmj0121");
+  assert.equal(remove.attrs.role, "menuitem");
+  assert.ok(!/icon-button-danger/.test(remove.className));
+  assert.ok(!disabled(byLabel(node, "More actions for bob")));
   assert.match(byId(node, "member-hint-1").textContent, /only owner/);
   assert.ok(!disabled(byId(node, "member-role-3")));
   assert.equal(byId(node, "member-hint-3"), undefined);
@@ -269,12 +277,13 @@ test("membersSection removes a member after asking once", async () => {
     repos,
   });
   const s = await mountMembers(api, "owner");
+  const more = byLabel(s.node, "More actions for bob");
   const remove = byLabel(s.node, "Remove bob");
   remove.listeners.click();
   assert.match(s.node.textContent, /Remove from this workspace\?/);
   assert.equal(focused.attrs["aria-label"], "Keep");
   focused.listeners.click();
-  assert.equal(focused, remove);
+  assert.equal(focused, more);
 
   remove.listeners.click();
   await byLabel(s.node, "Remove bob for good").listeners.click();
@@ -287,15 +296,14 @@ test("membersSection removes a member after asking once", async () => {
   await s.redraw();
   assert.equal(byClass(s.node, "member-row").length, 1);
 
-  // A refused removal puts the Remove button back.
+  // A refused removal puts the More menu back.
   const gone = createFakeApi({ workspaces: ws("owner"), members: [owner] });
   const t2 = membersSection({ api: gone, toast: (...a) => s.toasts.push(a) });
   t2.update({ members: [owner, member], role: "owner" });
-  const again = byLabel(t2.node, "Remove bob");
-  again.listeners.click();
+  byLabel(t2.node, "Remove bob").listeners.click();
   await byLabel(t2.node, "Remove bob for good").listeners.click();
   assert.equal(s.toasts.at(-1)[1], "error");
-  assert.equal(focused, again);
+  assert.equal(focused, byLabel(t2.node, "More actions for bob"));
   assert.equal(byLabel(t2.node, "Remove bob for good"), undefined);
 });
 
