@@ -999,6 +999,9 @@ class FaceNode {
   setAttribute(k, v) {
     this.attrs[k] = v;
   }
+  getAttribute(k) {
+    return this.attrs[k] ?? null;
+  }
   removeAttribute(k) {
     delete this.attrs[k];
   }
@@ -1007,6 +1010,9 @@ class FaceNode {
   }
   append(...nodes) {
     this.children.push(...nodes);
+  }
+  replaceChildren(...nodes) {
+    this.children = nodes;
   }
   replaceChild(next, old) {
     this.children[this.children.indexOf(old)] = next;
@@ -1824,6 +1830,32 @@ test("a failed refetch keeps the board on screen and toasts why", async () => {
     assert.ok(b.root.querySelector(".board") === board, "the board stays");
     assert.ok(!b.root.querySelector(".load-error"));
     assert.deepEqual(b.toasts, [["The server is unavailable", "error"]]);
+  } finally {
+    b.done();
+  }
+});
+
+test("a live redraw gives focus held in a tile's menu back to its button", async () => {
+  const b = await boardOnScreen();
+  try {
+    const button = tileOf(b.root, 1).querySelector(".tile-menu-button");
+    button.focus();
+    button.click();
+    const menu = tileOf(b.root, 1).querySelector(".tile-menu");
+    assert.ok(menu.contains(b.doc.activeElement), "the menu has focus");
+    await b.api.comment(k(2), "a change elsewhere");
+    await settle();
+    const fresh = tileOf(b.root, 1).querySelector(".tile-menu-button");
+    assert.notEqual(fresh, button, "the board was redrawn");
+    assert.equal(b.doc.activeElement, fresh);
+    b.root.querySelector(".board").focus();
+    await b.api.comment(k(2), "another change");
+    await settle();
+    assert.equal(
+      b.doc.activeElement.closest?.(".tile-menu-button"),
+      null,
+      "focus elsewhere stays out of the menus",
+    );
   } finally {
     b.done();
   }

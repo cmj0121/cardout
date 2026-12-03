@@ -27,11 +27,21 @@ class Node {
   setAttribute(k, v) {
     this.attrs[k] = String(v);
   }
+  getAttribute(k) {
+    return this.attrs[k] ?? null;
+  }
   removeAttribute(k) {
     delete this.attrs[k];
   }
   addEventListener(type, fn) {
     this.listeners[type] = fn;
+  }
+  contains(node) {
+    for (let n = node; n; n = n.parentNode) if (n === this) return true;
+    return false;
+  }
+  focus() {
+    document.activeElement = this;
   }
   append(...nodes) {
     for (const n of nodes) {
@@ -209,7 +219,7 @@ test("the navbar is the same on the overview, board, Repo setup and status pages
     "spacer",
     "",
     "toolbar-actions navbar-actions",
-    "menu",
+    "account-menu",
   ]);
   assert.equal(nav.el.children[3], badge);
   assert.deepEqual(first.labels, [
@@ -361,9 +371,14 @@ test("at 360px the earlier actions fold into More actions, keeping the last two"
   await show("#/repo/settings?repo=3F9A1B2C");
   const actions = actionsOf(nav);
   const [more, ...row] = actions.children;
-  assert.equal(more.className, "toolbar-more");
-  assert.equal(more.children[0].attrs["aria-label"], "More actions");
-  assert.deepEqual(labels(more.children[1]), [
+  assert.equal(more.className, "menu toolbar-more");
+  const [button, panel] = more.children;
+  assert.equal(button.attrs["aria-label"], "More actions");
+  assert.equal(button.attrs["aria-haspopup"], "menu");
+  const list = panel.children[0];
+  assert.equal(list.attrs.role, "menu");
+  assert.ok(list.children.every((n) => n.attrs.role === "menuitem"));
+  assert.deepEqual(labels(list).slice(1), [
     "Merge checker",
     "Notify me of changes while this tab is hidden",
     "Board",
@@ -383,10 +398,11 @@ test("at 360px the earlier actions fold into More actions, keeping the last two"
   const kept = walk(actions);
   media.matches = false;
   media.fire();
-  assert.equal(
-    actions.children.some((n) => n.tag === "details"),
-    false,
-  );
+  assert.equal(actions.children.includes(more), false);
+  const badge = actions.children[0];
+  assert.equal(badge.attrs.role, "img", "the badge gets its own role back");
+  assert.equal(badge.attrs.tabindex, "0");
+  assert.equal(actions.children[2].attrs.role, undefined);
   assert.equal(actions.children.length, 7);
   for (const n of actions.children) assert.ok(kept.includes(n));
   nav.stop();
@@ -422,6 +438,43 @@ test("with no repository the picker hides and New card is disabled", async () =>
     walk(nav.el).some((n) => /check-badge/.test(n.className)),
     false,
   );
+  nav.stop();
+});
+
+test("a redraw keeps focus held in More actions, on the button or the moved action", async () => {
+  const { nav, show, media, api } = setup({ repos: [REPOS[0]], phone: true });
+  await show("#/repo/settings?repo=3F9A1B2C");
+  const [more] = actionsOf(nav).children;
+  const [button, panel] = more.children;
+  const board = panel.children[0].children.find(
+    (n) => n.dataset.view === "board",
+  );
+  board.focus();
+  api.change();
+  await settle();
+  assert.equal(document.activeElement, button, "a live redraw");
+  board.focus();
+  media.matches = false;
+  media.fire();
+  assert.equal(document.activeElement, board, "unfolded onto the row");
+  assert.equal(board.attrs.role, undefined);
+  nav.stop();
+});
+
+test("setMenu gives focus held in the old account menu to the new one", () => {
+  const { nav } = setup();
+  const old = new Node("span");
+  const inside = new Node("button");
+  old.append(inside);
+  nav.setMenu(old);
+  inside.focus();
+  const fresh = new Node("span");
+  const trigger = new Node("button");
+  trigger.className = "menu-button";
+  fresh.append(trigger);
+  fresh.querySelector = (sel) => (sel === ".menu-button" ? trigger : null);
+  nav.setMenu(fresh);
+  assert.equal(document.activeElement, trigger);
   nav.stop();
 });
 

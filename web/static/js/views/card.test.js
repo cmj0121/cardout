@@ -1040,16 +1040,13 @@ test("on a phone, more than three actions fold into More actions", () =>
   withDom(() => {
     const list = cardActions({ ...base, status: "blocked" });
     const wide = actionBar(list, () => {});
-    assert.equal(
-      first(wide, (n) => n.tag === "details"),
-      undefined,
-    );
+    const isMenu = (n) => n.attrs?.role === "menu";
+    assert.equal(first(wide, isMenu), undefined);
     const phone = actionBar(list, () => {}, { phone: true });
-    const more = first(phone, (n) => n.tag === "details");
+    const more = first(phone, isMenu);
     assert.ok(more);
-    const folded = all(more, (n) => n.tag === "button").map(
-      (b) => b.dataset.action,
-    );
+    const folded = more.children.map((b) => b.dataset.action);
+    assert.ok(more.children.every((b) => b.attrs.role === "menuitem"));
     assert.deepEqual(folded, ["edit", "child"]);
     const out = phone.children
       .filter((c) => c.tag === "button")
