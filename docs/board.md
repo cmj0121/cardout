@@ -30,6 +30,10 @@ repository first.
   always shows an accent ring with at least 3:1 contrast on its background. A dialog keeps Tab inside it while open,
   and on close focus returns to the control that opened it. With reduced motion set in the system, nothing on the
   page animates or transitions.
+- Every `⋯` menu (a card's actions, More actions and the account menu) is one WAI-ARIA menu button: Enter, Space or
+  `↓` opens it on its first item (`↑` on its last), the arrow keys, Home and End move between items, Escape or
+  picking an item closes it with focus back on its button, and Tab out of it closes it. A live redraw keeps focus
+  on the button.
 - The board updates live: when an agent files, picks or moves a card over MCP, it shows up without a reload. The
   navbar's badge reads "Live" while the event stream is connected, "Reconnecting…" while it is not, and "Paused"
   while the tab is hidden. Each visible board tab keeps one live connection, and browsers allow about six HTTP/1.1
