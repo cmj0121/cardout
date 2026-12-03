@@ -259,6 +259,14 @@ const ICONS = {
       { cx: 8, cy: 4.65, r: 0.7, fill: "currentColor", stroke: "none" },
     ],
   ],
+  help: [
+    ["circle", { cx: 8, cy: 8, r: 6.25 }],
+    ["path", { d: "M6.2 6.3a1.85 1.85 0 1 1 2.6 1.7c-.5.25-.8.6-.8 1.15v.45" }],
+    [
+      "circle",
+      { cx: 8, cy: 11.4, r: 0.7, fill: "currentColor", stroke: "none" },
+    ],
+  ],
   warning: [
     ["path", { d: "M8 2.25l6.25 11H1.75z", "stroke-linejoin": "round" }],
     ["path", { d: "M8 6.4v3.2" }],
@@ -428,6 +436,7 @@ const SOLID = {
   unblock: { fill: [0], cut: [2] },
   alert: { fill: [0], cut: [1, 2] },
   info: { fill: [0], cut: [1, 2] },
+  help: { fill: [0], cut: [1, 2] },
   warning: { fill: [0], cut: [1, 2] },
   // Bare strokes have no face to fill: like close, the solid form is a
   // filled disc with a smaller glyph cut out.

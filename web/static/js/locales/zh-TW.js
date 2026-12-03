@@ -120,6 +120,17 @@ export default {
   "time.hours.other": "{n} 小時",
   "time.hoursMinutes": "{hours} {minutes}",
 
+  // Keyboard shortcuts
+  "keys.title": "鍵盤快速鍵",
+  "keys.help": "顯示鍵盤快速鍵",
+  "keys.search": "搜尋卡片",
+  "keys.create": "新增卡片",
+  "keys.goBoard": "前往看板",
+  "keys.goOverview": "前往總覽",
+  "keys.goSettings": "前往儲存庫設定",
+  "keys.goBlocked": "前往已阻擋的卡片",
+  "keys.goClosed": "前往已關閉的卡片",
+
   // Navbar and account menu
   "nav.overview": "總覽",
   "workspace.label": "工作區",

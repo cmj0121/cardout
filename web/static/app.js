@@ -19,6 +19,7 @@ import {
   watchTips,
 } from "./js/dom.js";
 import { menu } from "./js/menu.js";
+import { createHotkeys, openGuide } from "./js/hotkeys.js";
 import { LIVE_TEXT, createFollower, editing, trackDrag } from "./js/live.js";
 import { browserStorage, initLocale, onLocaleChange, t } from "./js/i18n.js";
 import { go, onChange, parse, scoped } from "./js/router.js";
@@ -115,11 +116,37 @@ const live = createFollower({
 });
 backgroundNotifier({ subscribe: api.subscribe, doc: document, win: window });
 
+// The guide lists the hotkeys of the route on screen; a card modal is "card".
+const guide = () =>
+  openGuide(document.getElementById("guide"), {
+    route: parse(location.hash).name,
+  });
+
 // The navbar stays mounted across views; its account menu is rebuilt only
 // when the signed-in account changes.
 let switcher = workspaceSwitcher({ go });
-let navbar = createNavbar({ api, go, badge, switcher: switcher.el });
+let navbar = createNavbar({
+  api,
+  go,
+  badge,
+  switcher: switcher.el,
+  onHelp: guide,
+});
 let menuFor;
+// No shortcut applies until the session is known and signed in.
+createHotkeys({
+  doc: document,
+  route: () => {
+    const name = parse(location.hash).name;
+    return !session || needsSignIn(session) || name === "signin" ? null : name;
+  },
+  env: {
+    go,
+    help: guide,
+    href: (view) => navbar.href(view),
+    create: () => navbar.create(),
+  },
+});
 
 // user: the signed-in GitHub account, or null while sign-in is off.
 function accountMenu(user) {
@@ -360,7 +387,13 @@ onLocaleChange(() => {
   setLive(liveState);
   const old = navbar;
   switcher = workspaceSwitcher({ go });
-  navbar = createNavbar({ api, go, badge, switcher: switcher.el });
+  navbar = createNavbar({
+    api,
+    go,
+    badge,
+    switcher: switcher.el,
+    onHelp: guide,
+  });
   old.stop();
   if (old.el.parentNode) old.el.replaceWith(navbar.el);
   menuFor = undefined;

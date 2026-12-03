@@ -61,9 +61,11 @@ export function foldActions(items, phone) {
   return [items.slice(0, -PHONE_KEEP), items.slice(-PHONE_KEEP)];
 }
 
-// → { el, show({ route, ctx }), setMenu(node), stop() }.
+// → { el, show({ route, ctx }), setMenu(node), href(view), create(), stop() }.
 // ctx is what the create dialog needs: { api, session, toast, go }.
 // switcher: the workspace switcher's element, placed after the brand.
+// onHelp: opens the keyboard shortcut guide from its `?` button.
+// href(view) and create() serve the hotkeys: a view's link, and New card.
 export function createNavbar({
   api,
   go,
@@ -72,6 +74,7 @@ export function createNavbar({
   win = globalThis.window,
   media = mediaQuery(PHONE),
   open = openCreate,
+  onHelp = null,
 }) {
   let repos = null;
   let shownIn; // the workspace repos were loaded for
@@ -124,6 +127,15 @@ export function createNavbar({
     label: t("create.title"),
     onClick: create,
   });
+  const help =
+    onHelp &&
+    iconAction("button", {
+      name: "help",
+      label: t("keys.title"),
+      className: "guide-button",
+      "aria-keyshortcuts": "?",
+      onClick: () => onHelp(),
+    });
   const more = moreActions([]);
   const actions = h("div", {
     class: "toolbar-actions navbar-actions",
@@ -139,6 +151,7 @@ export function createNavbar({
     h("span", { class: "spacer" }),
     badge,
     actions,
+    help,
     menu,
   );
 
@@ -268,6 +281,8 @@ export function createNavbar({
         return load();
       }
     },
+    href: (view) => viewHash(view, filter),
+    create,
     setMenu(node) {
       if (node === menu) return;
       const had = menu.contains(document.activeElement);

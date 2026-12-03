@@ -2923,7 +2923,8 @@ a.button {
   text-decoration: none;
 }
 
-#dialog {
+#dialog,
+#guide {
   width: min(calc(100% - 2rem), 34rem);
   max-height: calc(100% - 2rem);
   padding: var(--space-9) var(--space-10) var(--space-9);
@@ -2934,11 +2935,13 @@ a.button {
   box-shadow: var(--lift-shadow);
 }
 
-#dialog[open] {
+#dialog[open],
+#guide[open] {
   animation: deal 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-#dialog::backdrop {
+#dialog::backdrop,
+#guide::backdrop {
   background: var(--scrim);
 }
 
@@ -3036,6 +3039,40 @@ a.button {
   display: flex;
   justify-content: flex-end;
   gap: var(--space-6);
+}
+
+/* The keyboard shortcut guide: one row per hotkey, its keys then what it does. */
+.guide-keys {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0 0 var(--space-8);
+}
+
+.guide-row {
+  display: grid;
+  grid-template-columns: 6rem 1fr;
+  align-items: baseline;
+  gap: var(--space-6);
+}
+
+.guide-row dt {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.guide-row dd {
+  margin: 0;
+}
+
+.guide-keys kbd {
+  min-width: 1.5em;
+  padding: 0.1em 0.35em;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.86em;
+  text-align: center;
 }
 
 /* Card modal: the tile, lifted off its column and opened. */
@@ -3724,6 +3761,7 @@ a.button {
   .board-card.settled,
   .drop-slot,
   #dialog[open],
+  #guide[open],
   .card-modal[open],
   .card-modal::backdrop {
     animation: none;
