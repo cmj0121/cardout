@@ -30,6 +30,8 @@ import {
   heldRedraw,
   attentionAction,
   boardBar,
+  boardNotice,
+  noticeKind,
   applySearch,
   searchBox,
   searchHits,
@@ -382,7 +384,7 @@ test("emptyCopy gives each column its own line and a filter miss its own", () =>
   assert.equal(emptyCopy("merged", false).text, "Landed work shows here");
   for (const s of ["initial", "merged"])
     assert.deepEqual(emptyCopy(s, true), {
-      art: "no-match",
+      icon: "unfilter",
       text: "No cards match this filter",
     });
 });
@@ -1500,7 +1502,8 @@ test("cardFace shows the card's agent and model only when they are set", () => {
     status: "queued",
     subject: "s",
   };
-  const marks = (face) => findAll(face, (n) => cls(n) === "assign-mark");
+  const marks = (face) =>
+    findAll(face, (n) => cls(n) === "assign-mark tile-detail");
   assert.equal(marks(cardFace(base)).length, 0);
   assert.equal(
     marks(cardFace({ ...base, agent: null, model: null })).length,
@@ -1890,6 +1893,194 @@ test("a move's focus and settled mark wait for the redraw of that move", async (
     );
     assert.ok(tile.classList.contains("settled"));
     assert.ok(tile.contains(b.doc.activeElement), "focus follows the card");
+  } finally {
+    b.done();
+  }
+});
+
+test("noticeKind: an empty board, a filter miss, or the columns", () => {
+  const kind = (total, shown, filtered) =>
+    noticeKind({ total, shown, filtered });
+  assert.equal(kind(0, 0, false), "empty");
+  assert.equal(kind(3, 3, false), null);
+  assert.equal(kind(3, 0, true), "miss");
+  assert.equal(kind(0, 0, true), "miss", "clearing the filter comes first");
+  assert.equal(kind(3, 1, true), null);
+});
+
+const primaries = (node) =>
+  findAll(node, (n) => /\bicon-button-primary\b/.test(cls(n)));
+
+test("boardNotice offers one next step: New card, or Clear filter with the count", () => {
+  faceDocument();
+  let created = 0;
+  let cleared = 0;
+  const empty = boardNotice("empty", {
+    onCreate: () => created++,
+    onClear: () => cleared++,
+  });
+  const [neu] = byTag(empty, "button");
+  assert.equal(byTag(empty, "button").length, 1);
+  assert.equal(neu.attrs["aria-label"], "New card");
+  assert.match(cls(neu), /icon-button-primary icon-button-labelled/);
+  assert.match(empty.textContent, /No cards yet/);
+  neu.listeners.click();
+  assert.equal(created, 1);
+
+  const miss = boardNotice("miss", {
+    total: 5,
+    onCreate: () => created++,
+    onClear: () => cleared++,
+  });
+  const buttons = byTag(miss, "button");
+  assert.deepEqual(
+    buttons.map((b) => b.attrs["aria-label"]),
+    ["Clear filter"],
+  );
+  assert.equal(primaries(miss).length, 1);
+  const count = findAll(miss, (n) => cls(n) === "board-notice-count")[0];
+  assert.equal(count.textContent, "0 of 5 cards match");
+  buttons[0].listeners.click();
+  assert.equal(cleared, 1);
+});
+
+test("the board's one primary is New card, written out, in Initial; a filtered empty column offers no button", () => {
+  faceDocument();
+  const opts = { below: () => null, single: false };
+  const initial = pile("initial", [], { ...opts, onAdd: () => {} });
+  assert.deepEqual(
+    primaries(initial).map((b) => [b.attrs["aria-label"], cls(b)]),
+    [
+      [
+        "New card",
+        "icon-button icon-button-primary icon-button-labelled add-card",
+      ],
+    ],
+  );
+  const queued = pile("queued", [], { ...opts, filtered: true });
+  assert.equal(byTag(queued, "button").length, 0);
+  assert.match(queued.textContent, /No cards match this filter/);
+});
+
+test("a tile shows its subject and short key; the rest is detail for hover and focus", () => {
+  faceDocument();
+  const face = cardFace({
+    key: FULL86,
+    shortKey: "CO-86",
+    type: "task",
+    status: "queued",
+    subject: "s",
+    agent: "codex",
+    waitingOn: ["CO-3F9A1B2C-85"],
+    pick: {
+      agent: "claude",
+      at: new Date().toISOString(),
+      leaseUntil: new Date(Date.now() + 60000).toISOString(),
+    },
+  });
+  const detail = (n) => /\btile-detail\b/.test(cls(n));
+  assert.deepEqual(
+    findAll(face, detail).map((n) => cls(n).split(" ")[0]),
+    ["tile-head", "assign-mark", "wait-mark", "tile-full-key"],
+  );
+  const full = findAll(face, (n) => cls(n).startsWith("tile-full-key"))[0];
+  assert.equal(full.textContent, FULL86);
+  for (const always of ["card-subject", "tile-key"])
+    assert.equal(
+      detail(findAll(face, (n) => cls(n) === always)[0]),
+      false,
+      always,
+    );
+  const pick = findAll(face, (n) => cls(n) === "pick-badge")[0];
+  assert.ok(pick, "the pick badge is in the detail");
+});
+
+test("style.css hides tile detail until hover or focus within the tile", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../../style.css", import.meta.url), "utf8");
+  assert.match(
+    css,
+    /\.board-card:not\(:hover, :focus-within\) \.tile-detail \{\s*display: none;/,
+  );
+  assert.match(
+    css,
+    /\.board\[hidden\],\s*\.column-picker\[hidden\] \{\s*display: none;/,
+  );
+});
+
+async function boardWith(cards) {
+  const { doc, uninstall } = installDom();
+  const api = createFakeApi({
+    repos: [{ hash: "3F9A1B2C", name: "cmj/cardout" }],
+    cards,
+  });
+  const root = doc.createElement("div");
+  doc.body.append(root);
+  const went = [];
+  const stop = render(root, {
+    api,
+    session: null,
+    route: { query: new URLSearchParams("repo=3F9A1B2C") },
+    go: (hash) => went.push(hash),
+    toast() {},
+  });
+  await settle();
+  return {
+    doc,
+    root,
+    went,
+    done: () => {
+      stop();
+      uninstall();
+    },
+  };
+}
+
+test("an empty board shows only the notice with New card", async () => {
+  const b = await boardWith([]);
+  try {
+    const board = b.root.querySelector(".board");
+    assert.equal(board.hidden, true);
+    const notice = b.root.querySelector(".board-notice");
+    assert.ok(notice.classList.contains("board-notice-empty"));
+    const buttons = notice.querySelectorAll("button");
+    assert.equal(buttons.length, 1);
+    assert.equal(buttons[0].getAttribute("aria-label"), "New card");
+  } finally {
+    b.done();
+  }
+});
+
+test("a search that misses shows only Clear filter and the count, which clears it", async () => {
+  const b = await boardWith(
+    [1, 2].map((id) => ({
+      id,
+      key: k(id),
+      repo: "3F9A1B2C",
+      type: "task",
+      subject: `card ${id}`,
+      status: "queued",
+    })),
+  );
+  try {
+    const board = b.root.querySelector(".board");
+    assert.equal(board.hidden, false);
+    assert.equal(b.root.querySelector(".board-notice"), null);
+    const input = b.root.querySelector(".board-search-input");
+    input.value = "nothing like this";
+    input.dispatchEvent({ type: "input" });
+    assert.equal(board.hidden, true);
+    const notice = b.root.querySelector(".board-notice-miss");
+    assert.equal(
+      notice.querySelector(".board-notice-count").textContent,
+      "0 of 2 cards match",
+    );
+    notice.querySelector(".clear-filter").click();
+    assert.equal(input.value, "");
+    assert.equal(board.hidden, false);
+    assert.equal(b.root.querySelector(".board-notice"), null);
+    assert.equal(b.doc.activeElement, input);
+    assert.deepEqual(b.went, [], "no type filter: nothing to navigate");
   } finally {
     b.done();
   }

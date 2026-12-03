@@ -223,6 +223,8 @@ test("the navbar is the same on the overview, board, Repo setup and status pages
   ]);
   assert.equal(nav.el.children[3], badge);
   assert.deepEqual(first.labels, [
+    "More actions",
+    "More actions",
     "Merge checker",
     "Notify me of changes while this tab is hidden",
     "Overview",
@@ -398,12 +400,13 @@ test("at 360px the earlier actions fold into More actions, keeping the last two"
   const kept = walk(actions);
   media.matches = false;
   media.fire();
-  assert.equal(actions.children.includes(more), false);
-  const badge = actions.children[0];
-  assert.equal(badge.attrs.role, "img", "the badge gets its own role back");
-  assert.equal(badge.attrs.tabindex, "0");
-  assert.equal(actions.children[2].attrs.role, undefined);
-  assert.equal(actions.children.length, 7);
+  assert.equal(actions.children[0], more, "the checker and bell stay in More");
+  assert.deepEqual(labels(list).slice(1), [
+    "Merge checker",
+    "Notify me of changes while this tab is hidden",
+  ]);
+  assert.equal(actions.children[1].attrs.role, undefined);
+  assert.equal(actions.children.length, 6);
   for (const n of actions.children) assert.ok(kept.includes(n));
   nav.stop();
 });
@@ -647,4 +650,43 @@ test("href and create serve the hotkeys with the navbar's filter", async () => {
     opened.map((o) => o.preset),
     [{ repo: "A7C04E91" }],
   );
+});
+
+test("New card is the navbar's one primary, written out, on the board only", async () => {
+  const { nav, show } = setup();
+  const primaries = () =>
+    walk(nav.el).filter((n) => /\bicon-button-primary\b/.test(n.className));
+  await show("#/board?repo=3F9A1B2C");
+  assert.deepEqual(
+    primaries().map((n) => [n.attrs["aria-label"], n.className]),
+    [["New card", "icon-button icon-button-primary icon-button-labelled"]],
+  );
+  for (const [hash] of VIEWS.filter(([, view]) => view !== "board")) {
+    await show(hash);
+    assert.equal(primaries().length, 0, hash);
+    const neu = walk(nav.el).find((n) => n.attrs["aria-label"] === "New card");
+    assert.equal(neu.className, "icon-button", hash);
+  }
+  nav.stop();
+});
+
+test("the merge checker's detail and the bell sit in More actions on a wide row", async () => {
+  const { nav, show } = setup();
+  await show("#/board?repo=3F9A1B2C");
+  const [more, ...row] = actionsOf(nav).children;
+  assert.equal(more.className, "menu toolbar-more");
+  const list = more.children[1].children[0];
+  const checker = list.children.find((n) => /check-badge/.test(n.className));
+  const bell = list.children.find((n) => /notify-toggle/.test(n.className));
+  assert.equal(checker.attrs.role, "menuitem");
+  assert.equal(bell.attrs.role, "menuitem");
+  assert.ok(
+    walk(checker).some((n) => n.className === "tip"),
+    "its detail lines show in the menu",
+  );
+  assert.deepEqual(
+    row.map((n) => n.attrs["aria-label"]),
+    ["Overview", "Board", "Blocked", "Closed", "Repo setup", "New card"],
+  );
+  nav.stop();
 });
