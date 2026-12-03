@@ -182,6 +182,7 @@ export default {
 
   // Board
   "board.loading": "Loading the board…",
+  "board.empty.board": "No cards yet: start with a new one",
   "board.empty.filtered": "No cards match this filter",
   "board.empty.initial": "Queue a card to hand it to agents",
   "board.empty.queued": "Agents take the top card",
@@ -218,6 +219,7 @@ export default {
   "board.search.hits.one": "{n} card matches",
   "board.search.hits.other": "{n} cards match",
   "board.clearFilter": "Clear filter",
+  "board.filter.hits": "{shown} of {total} cards match",
   "board.closeMerged.label": "Close all merged cards",
   "board.closeMerged.title.one": "Close the merged card?",
   "board.closeMerged.title.other": "Close all {n} merged cards?",
@@ -235,7 +237,6 @@ export default {
   "board.cross.refused": "This card can't move to {column}",
   "board.cross.edge": "No column on that side",
   "board.column": "Column",
-  "board.add": "Add card",
   "board.notify.off": "Notify me of changes while this tab is hidden",
   "board.notify.on": "Stop notifying me of changes while this tab is hidden",
   "board.notify.denied":

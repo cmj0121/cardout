@@ -177,6 +177,7 @@ export default {
 
   // Board
   "board.loading": "正在載入看板…",
+  "board.empty.board": "還沒有卡片，先新增一張吧",
   "board.empty.filtered": "沒有符合這個篩選條件的卡片",
   "board.empty.initial": "把卡片排入佇列，交給 agent 處理",
   "board.empty.queued": "Agent 會拿走最上面的卡片",
@@ -213,6 +214,7 @@ export default {
   "board.search.hits.one": "{n} 張卡片符合",
   "board.search.hits.other": "{n} 張卡片符合",
   "board.clearFilter": "清除篩選",
+  "board.filter.hits": "{total} 張卡片中有 {shown} 張符合",
   "board.closeMerged.label": "關閉所有已合併的卡片",
   "board.closeMerged.title.one": "要關閉這張已合併的卡片嗎？",
   "board.closeMerged.title.other": "要關閉全部 {n} 張已合併的卡片嗎？",
@@ -229,7 +231,6 @@ export default {
   "board.cross.refused": "這張卡片不能移到 {column}",
   "board.cross.edge": "那一側沒有欄位",
   "board.column": "欄位",
-  "board.add": "新增卡片",
   "board.notify.off": "這個分頁隱藏時，有變動就通知我",
   "board.notify.on": "停止在這個分頁隱藏時通知我",
   "board.notify.denied": "瀏覽器已封鎖這個網站的通知",
