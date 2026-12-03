@@ -26,6 +26,9 @@ repository first.
   epic or story too); a refused move calls nothing and says why. Focus stays on the card, and a screen reader hears
   its new column and place.
   Hovering the card's subject shows these keys.
+- `j` and `k` move focus to the next and previous card, column by column and top to bottom, skipping cards a
+  search hides; `Enter` opens the card whose tile holds focus (a focused link or button keeps its own `Enter`). In an
+  open card, `c` opens the comment box. A live redraw keeps focus on the same card, and `?` lists every key.
 - Every view works from the keyboard: Tab and Shift+Tab reach every control in reading order, and the focused one
   always shows an accent ring with at least 3:1 contrast on its background. A dialog keeps Tab inside it while open,
   and on close focus returns to the control that opened it. With reduced motion set in the system, nothing on the
