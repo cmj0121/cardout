@@ -1864,6 +1864,21 @@ test("a live redraw gives focus held in a tile's menu back to its button", async
   }
 });
 
+test("a live redraw keeps focus on the same card's subject", async () => {
+  const b = await boardOnScreen();
+  try {
+    const link = tileOf(b.root, 2).querySelector(".card-subject");
+    link.focus();
+    await b.api.comment(k(1), "a change elsewhere");
+    await settle();
+    const fresh = tileOf(b.root, 2).querySelector(".card-subject");
+    assert.notEqual(fresh, link, "the board was redrawn");
+    assert.equal(b.doc.activeElement, fresh);
+  } finally {
+    b.done();
+  }
+});
+
 test("a move's focus and settled mark wait for the redraw of that move", async () => {
   const b = await boardOnScreen();
   try {
