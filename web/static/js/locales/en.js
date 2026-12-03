@@ -125,6 +125,17 @@ export default {
   "time.hours.other": "{n} hours",
   "time.hoursMinutes": "{hours} {minutes}",
 
+  // Keyboard shortcuts
+  "keys.title": "Keyboard shortcuts",
+  "keys.help": "Show keyboard shortcuts",
+  "keys.search": "Search cards",
+  "keys.create": "New card",
+  "keys.goBoard": "Go to the board",
+  "keys.goOverview": "Go to the overview",
+  "keys.goSettings": "Go to repo setup",
+  "keys.goBlocked": "Go to blocked cards",
+  "keys.goClosed": "Go to closed cards",
+
   // Navbar and account menu
   "nav.overview": "Overview",
   "workspace.label": "Workspace",
