@@ -34,7 +34,7 @@ export function appSection({
   const button = iconAction("button", {
     name: "add",
     label: t("app.install"),
-    className: "icon-button-primary icon-button-labelled",
+    className: "icon-button-labelled",
     disabled: true,
   });
   button.addEventListener("click", install);

@@ -476,6 +476,9 @@ export default {
   "setup.tab.agents": "Agent 設定",
   "setup.tab.agents.text":
     "讓 coding agent 連上這台伺服器，或註冊另一個儲存庫。",
+  "setup.tab.tokens": "Token",
+  "setup.tab.tokens.text":
+    "為 coding agent 建立你自己的 token，並撤銷不再使用的 token。",
   "setup.tab.source": "連線",
   "setup.tab.source.text":
     "伺服器從哪裡讀取這個儲存庫，以及讀取時使用的 token。",
@@ -520,6 +523,7 @@ export default {
   "tokens.lastUsed": "最後使用",
   "tokens.neverUsed": "從未使用",
   "tokens.revoke": "撤銷 {name}",
+  "tokens.more": "{name} 的更多動作",
   "tokens.revoked": "已撤銷 token {name}",
   "setup.tab.members": "成員",
   "setup.tab.members.text":
@@ -582,6 +586,7 @@ export default {
   "members.ownerByAdmin": "只有 owner 能變更或移除 owner。",
   "members.changed": "{login} 現在是 {role}",
   "members.remove": "移除 {login}",
+  "members.more": "{login} 的更多動作",
   "members.ask": "要從這個 workspace 移除嗎？",
   "members.removeConfirm": "確定移除 {login}",
   "members.keep": "保留",
@@ -701,6 +706,7 @@ export default {
   "token.add": "加入 token",
   "token.replace": "更換",
   "token.remove": "移除",
+  "token.more": "token 的更多動作",
   "token.removeConfirm": "移除 token",
   "token.keep": "保留",
   "token.ask": "要移除 token 嗎？私有儲存庫將無法讀取。",

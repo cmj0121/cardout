@@ -491,6 +491,9 @@ export default {
   "setup.tab.agents": "Agents",
   "setup.tab.agents.text":
     "Connect a coding agent to this server, or register another repository.",
+  "setup.tab.tokens": "Tokens",
+  "setup.tab.tokens.text":
+    "Create your own token for a coding agent, and revoke the ones you no longer use.",
   "setup.tab.source": "Connection",
   "setup.tab.source.text":
     "Where the server reads this repository from, and the token it reads with.",
@@ -538,6 +541,7 @@ export default {
   "tokens.lastUsed": "last used",
   "tokens.neverUsed": "never used",
   "tokens.revoke": "Revoke {name}",
+  "tokens.more": "More actions for {name}",
   "tokens.revoked": "Revoked token {name}",
   "setup.tab.members": "Members",
   "setup.tab.members.text":
@@ -602,6 +606,7 @@ export default {
   "members.ownerByAdmin": "Only an owner can change or remove an owner.",
   "members.changed": "{login} is now {role}",
   "members.remove": "Remove {login}",
+  "members.more": "More actions for {login}",
   "members.ask": "Remove from this workspace?",
   "members.removeConfirm": "Remove {login} for good",
   "members.keep": "Keep",
@@ -726,6 +731,7 @@ export default {
   "token.add": "Add token",
   "token.replace": "Replace",
   "token.remove": "Remove",
+  "token.more": "More token actions",
   "token.removeConfirm": "Remove token",
   "token.keep": "Keep it",
   "token.ask": "Remove the token? A private repository becomes unreadable.",

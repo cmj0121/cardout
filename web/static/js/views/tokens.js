@@ -1,5 +1,6 @@
 import { h, iconAction, setBusy } from "../dom.js";
 import { t } from "../i18n.js";
+import { moreActions } from "./board.js";
 import { when } from "./card.js";
 import { sentence } from "./create.js";
 
@@ -35,13 +36,19 @@ export function scopeText(token, repos) {
 export const expired = (token, now = Date.now()) =>
   Date.parse(token.expiresAt) <= now;
 
+// Revoke waits in the row's More menu.
 function tokenRow(token, repos, onRevoke) {
-  const revoke = iconAction("button", {
-    name: "trash",
-    label: t("tokens.revoke", { name: token.name }),
-    className: "icon-button-danger",
-    onClick: () => onRevoke(token, revoke),
-  });
+  const more = moreActions(
+    [
+      iconAction("button", {
+        name: "trash",
+        label: t("tokens.revoke", { name: token.name }),
+        className: "menu-danger",
+        onClick: () => onRevoke(token, more.button),
+      }),
+    ],
+    t("tokens.more", { name: token.name }),
+  );
   return h(
     "li",
     { class: "token-row" },
@@ -68,7 +75,7 @@ function tokenRow(token, repos, onRevoke) {
           : t("tokens.neverUsed"),
       ),
     ),
-    revoke,
+    more.el,
   );
 }
 

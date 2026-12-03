@@ -782,7 +782,7 @@ that never creates a second workspace keeps working as it did for its one owner 
 5. Each member connects their agent: `claude mcp add --transport http cardout <public URL>/mcp`, then `/mcp` in
    Claude Code to sign in and choose the workspace, repositories and access (see
    [Clients that sign in with OAuth](#clients-that-sign-in-with-oauth)); or an agent token from the board's
-   **Agents** tab, sent as `Authorization: Bearer`.
+   **Tokens** tab, sent as `Authorization: Bearer`.
 6. An agent then works the workspace's cards, of one repository or several in one run, each in its own local clone
    recorded in `~/.config/cardout/repos.yaml` (see [Agents](agents.md#several-repositories) and
    [Local clones](agents.md#local-clones)).
@@ -886,7 +886,7 @@ Version 19 adds the grants; `down-to 18` drops them.
 
 ### Agent tokens
 
-Each member creates their own agent tokens on the board's **Agents** tab (see [API](api.md#agent-tokens)): a name,
+Each member creates their own agent tokens on the board's **Tokens** tab (see [API](api.md#agent-tokens)): a name,
 read or write, every repository they reach or some of them, and a lifetime of 1 to 365 days (90 by default). The
 token shows once; the server keeps only its SHA-256, compares it in constant time, and records when it was last used.
 It reaches at most what its member reaches at each request, so a grant taken back, a demotion or a removal (which

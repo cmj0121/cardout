@@ -17,6 +17,7 @@ import {
   LABELS,
   chips,
   loadOrShow,
+  moreActions,
   pickRepo,
   settingsHash,
   toggleFilter,
@@ -97,7 +98,7 @@ export function installSection(origin, onCopy) {
             "div",
             { class: "install-row" },
             code,
-            copyAction(id, () => onCopy(line, code)),
+            copyAction(id, () => onCopy(line, code), i === 0),
           ),
         );
       }),
@@ -105,12 +106,13 @@ export function installSection(origin, onCopy) {
   );
 }
 
-// Copy, as an icon; `id` names the text it copies.
-const copyAction = (id, onClick) =>
+// Copy, as an icon; `id` names the text it copies. The first install line's
+// Copy is the Agents tab's one primary action.
+const copyAction = (id, onClick, primary = false) =>
   iconAction("button", {
     name: "copy",
     label: t("setup.copy"),
-    className: "install-copy",
+    className: primary ? "install-copy icon-button-primary" : "install-copy",
     "aria-describedby": id,
     onClick,
   });
@@ -360,6 +362,7 @@ export function rulesSection(rules, hash, { repo, onRefresh } = {}) {
         iconAction("button", {
           name: "retry",
           label: t("rules.refresh"),
+          className: "icon-button-primary",
           onClick: (e) => onRefresh(e.currentTarget),
         }),
         h("span", { class: "setup-hint" }, lastRead(repo)),
@@ -410,12 +413,15 @@ export function registerSection({ api, toast, go, session }) {
         ? t("setup.register.github")
         : t("setup.register.local"),
     ),
-    addRepoButton({
-      api,
-      toast,
-      onCreated: (repo) => go(settingsHash(repo.hash, null, api.workspace())),
-      github: session?.authEnabled === true,
-    }),
+    addRepoButton(
+      {
+        api,
+        toast,
+        onCreated: (repo) => go(settingsHash(repo.hash, null, api.workspace())),
+        github: session?.authEnabled === true,
+      },
+      { primary: false },
+    ),
   );
 }
 
@@ -553,18 +559,34 @@ function tokenLine(repo, { api, toast, form }) {
     form.removeAttribute("hidden");
     form.querySelector?.("input")?.focus();
   };
-  // Returns the Remove button, where focus goes back after "Keep it".
+  // Remove waits in the token's More menu. Returns its button, where focus
+  // goes back after "Keep it".
   const idle = () => {
-    const remove =
-      repo.hasToken && smallAction("trash", t("token.remove"), ask);
+    // The menu closes before the line swaps it for the question.
+    const more =
+      repo.hasToken &&
+      moreActions(
+        [
+          smallAction(
+            "trash",
+            t("token.remove"),
+            () => {
+              more.close(false);
+              ask();
+            },
+            "menu-danger",
+          ),
+        ],
+        t("token.more"),
+      );
     show(
       h("span", {}, repo.hasToken ? t("token.set") : t("token.notSet")),
       repo.hasToken
         ? smallAction("edit", t("token.replace"), open)
         : smallAction("lock", t("token.add"), open),
-      remove,
+      more && more.el,
     );
-    return remove;
+    return more && more.button;
   };
   function ask() {
     const keep = smallAction("close", t("token.keep"), () => idle().focus());
@@ -1171,7 +1193,8 @@ export function render(
           onRefresh: (button) => refresh(hash, button),
         }),
       ],
-      agents: [installSection(origin, copy), register, tokensFor(repos)],
+      agents: [installSection(origin, copy), register],
+      tokens: session?.user ? [tokensFor(repos)] : null,
       members: membersFor(),
       access: accessFor(),
       audit: auditFor(),
@@ -1199,7 +1222,6 @@ export function render(
         }),
       ],
     };
-    bodies.agents = bodies.agents.filter(Boolean);
     const shown = SETUP_TABS.filter((id) => bodies[id]);
     tab = initialTab(tab, shown, repo);
     const tabs = setupTabs(

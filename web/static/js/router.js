@@ -5,6 +5,7 @@ export const SETUP_TABS = [
   "general",
   "rules",
   "agents",
+  "tokens",
   "members",
   "access",
   "audit",

@@ -120,11 +120,12 @@ export function openAddRepo(ctx) {
   return view;
 }
 
-// The button that opens the dialog, for the empty board and the settings page.
-export const addRepoButton = (ctx) =>
+// The button that opens the dialog, for the empty board and the settings page;
+// primary unless its page already has one.
+export const addRepoButton = (ctx, { primary = true } = {}) =>
   iconAction("button", {
     name: "add",
     label: t("addRepo.title"),
-    className: "icon-button-primary add-repo-open",
+    className: primary ? "icon-button-primary add-repo-open" : "add-repo-open",
     onClick: () => openAddRepo(ctx),
   });

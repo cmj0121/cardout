@@ -72,10 +72,11 @@ repository first.
   status is marked as taken from its nested cards; it shows `verifying` while its own goal waits to be verified,
   with its holder while an agent verifies it, and `blocked` when that check found gaps. An epic or story with no
   cards beneath it yet, an [empty goal](cards.md#planning-an-empty-goal), shows its own status instead, unmarked.
-- The modal's foot holds **Comment** and the card's other actions as icons, each with a tip on hover or focus:
-  edit, add a child card, queue or unqueue, unblock and close. Only the actions that apply show; at 360px the
-  earlier icons fold into More actions. Comment, Unblock and Close open a small dialog for the text: Escape or
-  Cancel closes it without sending, and after sending, focus returns to the button that opened it.
+- The modal's foot holds **Comment**, its one primary action, and a More actions menu (`⋯`) with the card's other
+  actions written out: edit, add a child card, queue or unqueue, unblock and close. Only the actions that apply
+  show. Comment, Unblock and Close open a small dialog for the text: Escape or Cancel closes it without sending,
+  and after sending, focus returns to the button that opened it. A link with `?action=comment`, `close` or
+  `unblock` opens that dialog at once; `?action=queue` or `unqueue` opens the menu on that action.
 - Comments and the summary render as Markdown: headings, lists, task lists, emphasis, inline code, code blocks,
   quotes, links and tables. Raw HTML shows as plain text, links open in a new tab and only `http`, `https` and
   `mailto` links are clickable, and images show as links instead of loading. A full card key, or a short key
@@ -103,10 +104,12 @@ repository first.
   token, returns to the page and has the server read the repo again at once; a repo with its own token links to
   **Repo setup** to replace it (see [Modes](modes.md#when-github-refuses-the-borrowed-token)).
 - **Repo setup** sorts its sections into tabs: **General** (name, key and card counts, the workspace's plan and
-  usage, and the UI language), **Rules**, **Agents** (install, register, and, when signed in, your own agent
-  tokens), **Members**, **Access** and **Audit log** (shown only to a signed-in owner or admin of the workspace), **Connection**
-  (source and token), **Integrations** (GitHub issues, shown only when they can be imported), **Data** (export and
-  search engines) and **Danger zone** (delete).
+  usage, and the UI language), **Rules**, **Agents** (install and register), **Tokens** (your own agent tokens,
+  when signed in), **Members**, **Access** and **Audit log** (shown only to a signed-in owner or admin of the
+  workspace), **Connection** (source and token), **Integrations** (GitHub issues, shown only when they can be
+  imported), **Data** (export and search engines) and **Danger zone** (delete). Each tab opens with one line on
+  what it is for and has at most one primary action; a row's removing action (remove a member, revoke an agent
+  token, remove a repo's token) waits in that row's `⋯` menu, and deleting the repository only in **Danger zone**.
   The open tab is in the URL, `#/repo/settings/<tab>?repo=<hash>`, so a reload or a shared link opens it again;
   without one, a repo that is unreadable or has no URL opens on **Connection**, marked with a dot, and any other
   repo on **General**. The tabs follow the WAI-ARIA tabs pattern: the arrow keys, Home and End move between them,
