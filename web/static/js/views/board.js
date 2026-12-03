@@ -10,6 +10,7 @@ import {
   tip,
 } from "../dom.js";
 import { afterCarry, carrying, enableDropZone, enableReorder } from "../dnd.js";
+import { menu } from "../menu.js";
 import { agentLogo } from "../agents.js";
 import { matchesSearch, shortKey } from "../cardkey.js";
 import {
@@ -485,16 +486,6 @@ export function enableDrops(root, { all, below, onMove, onCarry, onCross }) {
   ];
 }
 
-function placeMenu(button, menu) {
-  const box = button.getBoundingClientRect();
-  const height = menu.offsetHeight;
-  const below = box.bottom + 4 + height <= window.innerHeight;
-  const top = below ? box.bottom + 4 : Math.max(8, box.top - 4 - height);
-  const left = Math.max(8, box.right - menu.offsetWidth);
-  menu.style.setProperty("top", `${top}px`);
-  menu.style.setProperty("left", `${left}px`);
-}
-
 // Each menu item's icon, by what it does: its run, its move, or the form
 // its link opens (none: the card itself).
 const MENU_ICONS = {
@@ -512,12 +503,10 @@ const menuIcon = (m) =>
   MENU_ICONS[m.run ?? m.move ?? m.href.split("action=")[1] ?? "open"];
 
 function actionsMenu(card, opts) {
-  const id = `menu-${card.key}`;
   const items = cardMenu(card, opts).map((m) =>
     iconAction(m.href ? "a" : "button", {
       name: menuIcon(m),
       label: m.label,
-      role: "menuitem",
       ...(m.href
         ? { href: m.href, draggable: "false" }
         : {
@@ -527,62 +516,16 @@ function actionsMenu(card, opts) {
           }),
     }),
   );
-  const button = iconAction("button", {
-    name: "more",
+  const m = menu({
     label: menuLabel(card),
     tip: t("board.menu.tip"),
-    className: "tile-menu-button",
-    "aria-haspopup": "menu",
-    "aria-expanded": "false",
-    "aria-controls": id,
-  });
-  const menu = h(
-    "div",
-    {
-      class: "tile-menu",
-      id,
-      role: "menu",
-      "aria-label": t("board.menu.list", { key: shortKey(card) }),
-      popover: "auto",
-      onKeydown: (e) => {
-        const live = items.filter((el) => !el.disabled);
-        const at = live.indexOf(document.activeElement);
-        const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-        if (step) {
-          e.preventDefault();
-          live[(at + step + live.length) % live.length]?.focus();
-        } else if (e.key === "Home" || e.key === "End") {
-          e.preventDefault();
-          live[e.key === "Home" ? 0 : live.length - 1]?.focus();
-        } else if (e.key === "Tab") menu.hidePopover();
-      },
-      onClick: (e) => {
-        if (e.target instanceof Element && e.target.closest("[role=menuitem]"))
-          menu.hidePopover();
-      },
-      onToggle: (e) => {
-        const open = e.newState === "open";
-        button.setAttribute("aria-expanded", String(open));
-        if (open) {
-          placeMenu(button, menu);
-          document.addEventListener("scroll", onScroll, true);
-          items[0].focus();
-        } else {
-          document.removeEventListener("scroll", onScroll, true);
-          if (menu.contains(document.activeElement)) button.focus();
-        }
-      },
-    },
+    listLabel: t("board.menu.list", { key: shortKey(card) }),
+    buttonClass: "tile-menu-button",
+    panelClass: "tile-menu",
+    id: `menu-${card.key}`,
     items,
-  );
-  // The menu is placed once, so any scroll under it (board, column) closes it.
-  function onScroll(e) {
-    if (!menu.isConnected)
-      document.removeEventListener("scroll", onScroll, true);
-    else if (!menu.contains(e.target)) menu.hidePopover();
-  }
-  button.addEventListener("click", () => menu.togglePopover());
-  return [button, menu];
+  });
+  return [m.button, m.panel];
 }
 
 function pickBadge(card, pick) {
@@ -709,18 +652,13 @@ export function sideLinks(counts, f, current = null, workspace = null) {
   );
 }
 
+// The phone overflow: the earlier actions of a row, behind one More button.
 export function moreActions(actions) {
-  return h(
-    "details",
-    { class: "toolbar-more" },
-    h(
-      "summary",
-      { class: "icon-button", "aria-label": t("board.more") },
-      icon("more"),
-      tip(t("board.more"), { "aria-hidden": "true" }),
-    ),
-    h("div", { class: "toolbar-more-items" }, actions),
-  );
+  return menu({
+    label: t("board.more"),
+    className: "toolbar-more",
+    items: actions,
+  });
 }
 
 // The view's own controls, in a bar below the navbar.
@@ -1060,6 +998,16 @@ function restoreFocus(root, focus) {
   announce(placeText(list.dataset.status, keys.indexOf(item), keys.length));
 }
 
+// The tile whose menu (button or open list) holds focus, as a focus to
+// restore; null when focus is elsewhere.
+export function menuFocus(root, doc = globalThis.document) {
+  const el = doc.activeElement;
+  if (!root.contains(el) || !el.closest(".tile-menu-button, .tile-menu"))
+    return null;
+  const key = el.closest("[data-key]")?.dataset.key;
+  return key ? { key, control: "menu" } : null;
+}
+
 // A dialog's Cancel, as an icon: it closes the dialog untouched.
 export const cancelAction = (onClick) =>
   iconAction("button", { name: "close", label: t("common.cancel"), onClick });
@@ -1356,6 +1304,8 @@ export function render(root, ctx) {
       page: document.scrollingElement.scrollTop,
       tops: [...prev.querySelectorAll(".stack")].map((s) => s.scrollTop),
     };
+    // A redraw while a tile's menu has focus gives it back to its button.
+    focus ??= menuFocus(root);
     unhook();
     clear(root);
     root.append(

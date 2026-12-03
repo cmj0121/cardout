@@ -83,7 +83,7 @@ export function createNavbar({
   let attention = null;
   let repoSig = null;
   let listSig = null;
-  let menu = h("span", { class: "menu" });
+  let menu = h("span", { class: "account-menu" });
 
   const brand = h(
     "a",
@@ -125,7 +125,6 @@ export function createNavbar({
     onClick: create,
   });
   const more = moreActions([]);
-  const [moreSummary, moreItems] = more.children;
   const actions = h("div", {
     class: "toolbar-actions navbar-actions",
     role: "toolbar",
@@ -170,14 +169,20 @@ export function createNavbar({
     );
     const [head, tail] = foldActions(items, media.matches);
     const view = route && currentView(route);
-    moreItems.replaceChildren(...head);
+    const was = document.activeElement;
+    const had = more.el.contains(was);
+    more.setItems(head);
     setIcon(
-      moreSummary,
+      more.button,
       "more",
       head.some((n) => n.dataset?.view === view),
     );
-    if (!head.length) more.open = false;
-    actions.replaceChildren(...(head.length ? [more] : []), ...tail);
+    actions.replaceChildren(...(head.length ? [more.el] : []), ...tail);
+    // A redraw keeps focus in the More menu: on an action that moved back to
+    // the row, else on the More button.
+    if (!had) return;
+    if (tail.includes(was)) was.focus();
+    else if (head.length) more.button.focus();
   }
 
   function paintPicker() {
@@ -265,8 +270,10 @@ export function createNavbar({
     },
     setMenu(node) {
       if (node === menu) return;
+      const had = menu.contains(document.activeElement);
       menu.replaceWith(node);
       menu = node;
+      if (had) node.querySelector(".menu-button")?.focus();
     },
     stop() {
       loads++;
