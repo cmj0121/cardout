@@ -1,6 +1,7 @@
 // style.css keeps its design values in tokens: colours live only in :root and
-// the dark theme's :root, and spacing, radii, shadows and type sizes outside
-// them use var(--…) or a value from the exception lists below.
+// the dark theme's :root, spacing, radii, shadows and type sizes outside
+// them use var(--…) or a value from the exception lists below, and every
+// .icon takes its size from the --icon-size tokens.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -113,6 +114,22 @@ const lengths = (decls) =>
     })
     .map((d) => `${d.scope.at(-1)} { ${d.prop}: ${d.value} }`);
 
+// A selector that styles the .icon class itself, not .icon-button and kin.
+const ICON = /\.icon(?![\w-])/;
+const ICON_SIZE = /^(min-|max-)?(width|height|inline-size|block-size)$/;
+
+// The same for each .icon size written as a length instead of a token.
+const iconSizes = (decls) =>
+  decls
+    .filter(
+      (d) =>
+        !inTokens(d.scope) &&
+        ICON.test(d.scope.at(-1) ?? "") &&
+        ICON_SIZE.test(d.prop) &&
+        [...withoutVars(d.value).matchAll(LENGTH)].length > 0,
+    )
+    .map((d) => `${d.scope.at(-1)} { ${d.prop}: ${d.value} }`);
+
 const DECLS = declarations(CSS);
 
 test("the stylesheet is read as declarations", () => {
@@ -128,31 +145,50 @@ test("spacing, radii, shadows and type sizes use tokens or a listed exception", 
   assert.deepEqual(lengths(DECLS), []);
 });
 
+test("icon sizes come from the --icon-size tokens", () => {
+  const token = (name) =>
+    DECLS.find((d) => inTokens(d.scope) && d.prop === name)?.value;
+  assert.equal(token("--icon-size"), "1.25rem");
+  assert.ok(token("--icon-size-sm"));
+  assert.ok(token("--icon-size-xs"));
+  assert.deepEqual(iconSizes(DECLS), []);
+});
+
 test("the checks catch what they are for", () => {
   const count = (css) => {
     const d = declarations(css);
-    return { colours: colours(d).length, lengths: lengths(d).length };
+    return {
+      colours: colours(d).length,
+      lengths: lengths(d).length,
+      icons: iconSizes(d).length,
+    };
   };
   assert.deepEqual(
     count(
       ":root { --a: #fff; --b: 3px; } @media (prefers-color-scheme: dark) { :root { --a: rgb(0 0 0); } }",
     ),
-    { colours: 0, lengths: 0 },
+    { colours: 0, lengths: 0, icons: 0 },
   );
   assert.deepEqual(
     count(".a { color: #fff; background: hsl(1 2% 3%); padding: 0.5rem; }"),
-    { colours: 2, lengths: 1 },
+    { colours: 2, lengths: 1, icons: 0 },
   );
   assert.deepEqual(
     count(
       ".a { padding: var(--space-2) 0; margin: calc(-1 * var(--space-1)); border-radius: 50%; border-top: 1px solid; font-size: 0.9em; box-shadow: inset 0 -2px 0 var(--edge); }",
     ),
-    { colours: 0, lengths: 0 },
+    { colours: 0, lengths: 0, icons: 0 },
   );
   assert.deepEqual(
     count(
       "@media (max-width: 30rem) { :root { --c: #000; } .a { box-shadow: 0 4px 8px var(--edge); border-radius: 3px; gap: 5%; } }",
     ),
-    { colours: 1, lengths: 3 },
+    { colours: 1, lengths: 3, icons: 0 },
+  );
+  assert.deepEqual(
+    count(
+      ".a .icon { width: 1.125rem; height: var(--icon-size); } .b .icon, .c { min-height: 18px; } .icon-button { width: 2.25rem; } .d .icon { block-size: calc(var(--icon-size) + 2px); }",
+    ),
+    { colours: 0, lengths: 0, icons: 3 },
   );
 });
