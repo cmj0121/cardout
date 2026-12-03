@@ -1444,11 +1444,35 @@ body:has(.board) #app,
   font-size: var(--text-4);
 }
 
-.empty-filtered {
+/* The one notice that stands in for the columns: an empty board or a
+   filter miss, with its one next step. */
+.board-notice {
+  display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-7) var(--space-5) var(--space-6);
+  align-items: center;
+  gap: var(--space-4);
+  max-width: 28rem;
+  margin: var(--space-8) auto;
+  padding: var(--space-8) var(--space-6);
+  border-radius: var(--radius-card);
+  background: var(--panel-hot);
+  color: var(--muted);
   text-align: center;
+}
+
+.board-notice .empty {
+  font-size: var(--text-5);
+}
+
+.board-notice-count {
+  margin: 0;
+  font-size: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.board[hidden],
+.column-picker[hidden] {
+  display: none;
 }
 
 .art {
@@ -1487,20 +1511,8 @@ body:has(.board) #app,
 
 .add-card {
   flex: none;
+  align-self: flex-start;
   margin: 0 var(--space-4) var(--space-4);
-}
-
-/* Low in the column: its tip opens beside it, toward the column's middle. */
-.add-card > .tip {
-  top: 50%;
-  right: auto;
-  left: calc(100% + 0.35rem);
-  translate: 0 -50%;
-}
-
-.add-card:hover {
-  background: var(--panel-hot);
-  color: var(--ink);
 }
 
 .board-card {
@@ -1597,6 +1609,21 @@ body:has(.board) #app,
 .wait-closed {
   color: var(--alarm);
   font-weight: 600;
+}
+
+/* A quiet tile: its type, pick, agent, waits and full key show on hover and
+   while focus is in it (its link, its badge or its open menu), so a keyboard
+   or touch user sees them too. */
+.board-card:not(:hover, :focus-within) .tile-detail {
+  display: none;
+}
+
+.tile-full-key {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-1);
+  color: var(--quiet);
+  overflow-wrap: anywhere;
 }
 
 .tile-key {

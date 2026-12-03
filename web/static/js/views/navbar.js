@@ -56,11 +56,14 @@ export function viewHash(view, f) {
 }
 
 // Actions in navbar order split for the row: [folded into More, on the row].
+// The merge checker and the bell always sit in More, ahead of what folds.
 export function foldActions(items, phone) {
   if (!phone || items.length <= PHONE_KEEP + 1) return [[], items];
   return [items.slice(0, -PHONE_KEEP), items.slice(-PHONE_KEEP)];
 }
 
+// New card is the navbar's one primary action, written out, on the board
+// only; elsewhere it is a plain icon.
 // → { el, show({ route, ctx }), setMenu(node), href(view), create(), stop() }.
 // ctx is what the create dialog needs: { api, session, toast, go }.
 // switcher: the workspace switcher's element, placed after the brand.
@@ -177,10 +180,9 @@ export function createNavbar({
     const shown = links.filter(
       (l) => l.dataset.view !== "overview" || many(repos),
     );
-    const items = [checker?.el, notify, ...shown, attention, newCard].filter(
-      Boolean,
-    );
-    const [head, tail] = foldActions(items, media.matches);
+    const items = [...shown, attention, newCard].filter(Boolean);
+    const [folded, tail] = foldActions(items, media.matches);
+    const head = [checker?.el, notify, ...folded].filter(Boolean);
     const view = route && currentView(route);
     const was = document.activeElement;
     const had = more.el.contains(was);
@@ -188,7 +190,7 @@ export function createNavbar({
     setIcon(
       more.button,
       "more",
-      head.some((n) => n.dataset?.view === view),
+      folded.some((n) => n.dataset?.view === view),
     );
     actions.replaceChildren(...(head.length ? [more.el] : []), ...tail);
     // A redraw keeps focus in the More menu: on an action that moved back to
@@ -240,6 +242,10 @@ export function createNavbar({
       else link.removeAttribute("aria-current");
       setIcon(link, NAV_ICONS[mine], mine === view);
     }
+    newCard.className =
+      view === "board"
+        ? "icon-button icon-button-primary icon-button-labelled"
+        : "icon-button";
     if (current()) newCard.removeAttribute("aria-disabled");
     else newCard.setAttribute("aria-disabled", "true");
     paintPicker();

@@ -156,10 +156,57 @@ const EMPTY = {
   merged: "merge",
 };
 
-// What an empty column says: its own line, or a filter miss.
+// What an empty column says: its own line, or a filter miss. A filter miss
+// offers no action here: the board's one notice clears the filter.
 export function emptyCopy(status, filtered) {
-  if (filtered) return { art: "no-match", text: t("board.empty.filtered") };
+  if (filtered) return { icon: "unfilter", text: t("board.empty.filtered") };
   return { icon: EMPTY[status], text: t(`board.empty.${status}`) };
+}
+
+// Which notice replaces the columns: "empty" when the repo has no card on
+// the board, "miss" when a filter or search shows none, else null.
+export function noticeKind({ total, shown, filtered }) {
+  if (filtered) return shown === 0 ? "miss" : null;
+  return total === 0 ? "empty" : null;
+}
+
+// The board's New card: its one primary action, written out.
+export const newCardAction = (onClick, className = "") =>
+  iconAction("button", {
+    name: "add",
+    label: t("create.title"),
+    className: `icon-button-primary icon-button-labelled ${className}`.trim(),
+    onClick,
+  });
+
+// What stands in for the columns: one line and one next step. An empty
+// board offers New card; a filter miss offers Clear filter with the count.
+export function boardNotice(kind, { total = 0, onCreate, onClear }) {
+  if (kind === "empty")
+    return h(
+      "section",
+      { class: "board-notice board-notice-empty" },
+      icon("tray"),
+      h("p", { class: "empty" }, t("board.empty.board")),
+      newCardAction(onCreate),
+    );
+  return h(
+    "section",
+    { class: "board-notice board-notice-miss" },
+    illustration("no-match"),
+    h("p", { class: "empty" }, t("board.empty.filtered")),
+    h(
+      "p",
+      { class: "board-notice-count" },
+      t("board.filter.hits", { shown: 0, total }),
+    ),
+    iconAction("button", {
+      name: "unfilter",
+      label: t("board.clearFilter"),
+      className: "clear-filter icon-button-primary icon-button-labelled",
+      onClick: onClear,
+    }),
+  );
 }
 
 export const menuLabel = (card) =>
@@ -556,7 +603,7 @@ export function assignMark(card) {
     .join(t("list.sep"));
   return h(
     "span",
-    { class: "assign-mark", title: tip, "aria-label": tip },
+    { class: "assign-mark tile-detail", title: tip, "aria-label": tip },
     card.agent && h("code", { class: "assign-agent" }, card.agent),
     card.model && h("code", { class: "assign-model" }, card.model),
   );
@@ -571,7 +618,7 @@ export function waitMark(card) {
   const closed = new Set(card.closedDeps ?? []);
   return h(
     "span",
-    { class: "wait-mark" },
+    { class: "wait-mark tile-detail" },
     waiting.map((key) =>
       closed.has(key)
         ? h(
@@ -588,6 +635,9 @@ export function waitMark(card) {
   );
 }
 
+// A tile shows its subject and short key; the rest (type, pick, agent,
+// waits, full key) is .tile-detail, shown on hover and while focus is in the
+// tile, its open menu included.
 export function cardFace(card, opts = {}) {
   const { movable = false, workspace = null } = opts;
   const pick = activePick(card);
@@ -600,7 +650,7 @@ export function cardFace(card, opts = {}) {
     },
     h(
       "span",
-      { class: "tile-head" },
+      { class: "tile-head tile-detail" },
       typeMark(card.type),
       pick && pickBadge(card, pick),
     ),
@@ -623,6 +673,7 @@ export function cardFace(card, opts = {}) {
       "span",
       { class: "tile-foot" },
       h("span", { class: "tile-key", title: card.key }, shortKey(card)),
+      h("span", { class: "tile-full-key tile-detail" }, card.key),
       actionsMenu(card, opts),
     ),
   );
@@ -787,20 +838,13 @@ export function chips(label, all, selected, onToggle, mark) {
   );
 }
 
-function emptyState(status, onClear) {
-  const copy = emptyCopy(status, Boolean(onClear));
+function emptyState(status, filtered) {
+  const copy = emptyCopy(status, filtered);
   return h(
     "div",
-    { class: `empty-state${onClear ? " empty-filtered" : ""}` },
-    copy.art ? illustration(copy.art) : icon(copy.icon),
+    { class: "empty-state" },
+    icon(copy.icon),
     h("p", { class: "empty" }, copy.text),
-    onClear &&
-      iconAction("button", {
-        name: "unfilter",
-        label: t("board.clearFilter"),
-        className: "clear-filter",
-        onClick: onClear,
-      }),
   );
 }
 
@@ -903,7 +947,15 @@ function columnPicker(cards, onPick) {
 export function pile(
   status,
   cards,
-  { onAdd, onClear, onRun, onCloseMerged, below, single, workspace = null },
+  {
+    onAdd,
+    filtered = false,
+    onRun,
+    onCloseMerged,
+    below,
+    single,
+    workspace = null,
+  },
 ) {
   const id = `pile-${status}`;
   const tipId = `stage-tip-${status}`;
@@ -930,14 +982,8 @@ export function pile(
   );
   const body = [
     stack,
-    cards.length === 0 && emptyState(status, onClear),
-    onAdd &&
-      iconAction("button", {
-        name: "add",
-        label: t("board.add"),
-        className: "add-card",
-        onClick: onAdd,
-      }),
+    cards.length === 0 && emptyState(status, filtered),
+    onAdd && newCardAction(onAdd, "add-card"),
   ].filter(Boolean);
   const hint =
     collapsible && h("p", { class: "fold-hint" }, foldHint(cards.length));
@@ -1152,9 +1198,11 @@ export function render(root, ctx) {
   // typed and its focus; `?q=` starts it.
   let query = route.query.get("q") ?? "";
   let searched = [];
+  // Repaints the search hits and the notice; draw() sets it for its board.
+  let refresh = () => {};
   const search = searchBox(query, (q) => {
     query = q;
-    applySearch(root, searched, query);
+    refresh();
   });
   // A hidden tab keeps its last draw, so on return the cards glide from
   // where the user left them and a notice says what changed.
@@ -1267,7 +1315,15 @@ export function render(root, ctx) {
         { ...ctx, onCreated: afterCreate(f, go, workspace) },
         { repo: f.repo },
       );
-    const clearFilter = () => go(boardHash({ repo: f.repo }, workspace));
+    // Clears both the type filter and the search.
+    const clearFilter = () => {
+      const input = search.querySelector(".board-search-input");
+      query = "";
+      input.value = "";
+      if (f.type.length) go(boardHash({ repo: f.repo }, workspace));
+      else refresh();
+      input.focus();
+    };
     const closeMerged = () =>
       confirmCloseMerged(
         document.getElementById("dialog"),
@@ -1276,6 +1332,7 @@ export function render(root, ctx) {
       );
     const single = narrow.matches;
     const below = nestedUnder(all);
+    const total = all.filter((c) => BOARD_STATUSES.includes(c.status)).length;
     const board = h(
       "main",
       { class: `board${single ? " board-single" : ""}` },
@@ -1285,7 +1342,7 @@ export function render(root, ctx) {
           cards.filter((c) => c.status === s),
           {
             onAdd: s === "initial" ? create : null,
-            onClear: f.type.length ? clearFilter : null,
+            filtered: f.type.length > 0,
             onRun,
             onCloseMerged: s === "merged" ? closeMerged : null,
             below,
@@ -1308,6 +1365,26 @@ export function render(root, ctx) {
     focus ??= menuFocus(root);
     unhook();
     clear(root);
+    const slot = h("div", { class: "board-notice-slot" });
+    const picker = single ? columnPicker(cards, pickColumn) : null;
+    refresh = () => {
+      const shown = applySearch(root, searched, query);
+      const filtered = f.type.length > 0 || query.trim() !== "";
+      const kind = noticeKind({ total, shown, filtered });
+      slot.replaceChildren(
+        ...(kind
+          ? [
+              boardNotice(kind, {
+                total,
+                onCreate: create,
+                onClear: clearFilter,
+              }),
+            ]
+          : []),
+      );
+      board.hidden = kind !== null;
+      if (picker) picker.hidden = kind !== null;
+    };
     root.append(
       boardBar({ filter: f, side, go, search, workspace }),
       ...[
@@ -1318,11 +1395,12 @@ export function render(root, ctx) {
           onLink: () => linkSignIn({ api, toast, repo: current }),
         }),
       ].filter(Boolean),
-      ...(single ? [columnPicker(cards, pickColumn)] : []),
+      slot,
+      ...(picker ? [picker] : []),
       board,
     );
     searched = cards;
-    applySearch(root, searched, query);
+    refresh();
     const stacks = board.querySelectorAll(".stack");
     detach.push(...enableDrops(root, { all, below, onMove, onCarry, onCross }));
     // Every card: a hidden descendant's lapse changes an epic's queue actions.
