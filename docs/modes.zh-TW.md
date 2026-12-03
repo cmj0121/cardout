@@ -713,7 +713,7 @@ bin/cardout migrate down-to 7
    **Repo setup → Members → GitHub App** 連結它的 installation，workspace 便不需任何人的個人 token 就能讀取儲存庫（見
    [以 GitHub App 取代個人 token](#以-github-app-取代個人-token)）。
 5. 每位成員連接自己的 agent：`claude mcp add --transport http cardout <公開 URL>/mcp`，再於 Claude Code 執行 `/mcp`
-   登入，並選擇 workspace、儲存庫與權限（見[以 OAuth 登入的用戶端](#以-oauth-登入的用戶端)）；或使用看板 **Agents**
+   登入，並選擇 workspace、儲存庫與權限（見[以 OAuth 登入的用戶端](#以-oauth-登入的用戶端)）；或使用看板 **Tokens**
    分頁建立的 agent token，以 `Authorization: Bearer` 送出。
 6. 之後 agent 處理該 workspace 的 card，一次執行可處理一個或多個儲存庫，各自在 `~/.config/cardout/repos.yaml` 記錄的
    本機 clone 中進行（見 [Agent](agents.zh-TW.md#多個儲存庫) 與[本機 clone](agents.zh-TW.md#本機-clone)）。
@@ -804,7 +804,7 @@ owner 與 admin 看得到 workspace 中的每個儲存庫。`member` 或 `viewer
 
 ### Agent token
 
-每位成員在看板的 **Agents** 分頁建立自己的 agent token（見 [API](api.zh-TW.md#agent-token)）：名稱、唯讀或讀寫、
+每位成員在看板的 **Tokens** 分頁建立自己的 agent token（見 [API](api.zh-TW.md#agent-token)）：名稱、唯讀或讀寫、
 他能存取的全部儲存庫或其中幾個，以及 1 到 365 天的效期（預設 90 天）。Token 只顯示一次；伺服器只保存它的 SHA-256，
 以 constant-time 比對，並記錄最後使用時間。每個請求它最多只能存取成員當下能存取的範圍，所以撤銷授權、降級或移除成員
 （同時撤銷他的 token）都立即生效，它的寫入也會在 agent 旁記錄成員。Agent token 是獨立的一種憑證：它不是看板 session，

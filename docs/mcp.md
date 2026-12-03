@@ -43,7 +43,7 @@ claude mcp add --transport http cardout https://cards.example.com/mcp
 
 On a server shared by teams (see [Team service mode](modes.md#team-service-mode)) every member signs in this way and
 picks, on the consent page, the workspace, the repositories and the access the agent gets. A member's agent token
-from the board's **Agents** tab works too, sent as `Authorization: Bearer` in place of the server's token below.
+from the board's **Tokens** tab works too, sent as `Authorization: Bearer` in place of the server's token below.
 
 An agent's web fetch cannot sign in, so without a static token install the skill from a checkout of this repository
 (`cp -R skill/cardout ~/.claude/skills/`), or, once `/mcp` is signed in, have the agent run the `skill_install`

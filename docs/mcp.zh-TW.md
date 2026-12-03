@@ -42,7 +42,7 @@ claude mcp add --transport http cardout https://cards.example.com/mcp
 ```
 
 在供團隊共用的伺服器上（見[團隊 service 模式](modes.zh-TW.md#團隊-service-模式)），每位成員都以這種方式登入，並在同意
-頁面上選擇 agent 取得的 workspace、儲存庫與權限。成員在看板 **Agents** 分頁建立的 agent token 也可以使用：以
+頁面上選擇 agent 取得的 workspace、儲存庫與權限。成員在看板 **Tokens** 分頁建立的 agent token 也可以使用：以
 `Authorization: Bearer` 送出，取代下方伺服器的 token。
 
 Agent 的 web fetch 無法登入，因此沒有靜態 token 時，請從本儲存庫的 checkout 安裝 skill

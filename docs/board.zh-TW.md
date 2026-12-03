@@ -61,9 +61,11 @@
   其後是 acceptance criteria、巢狀 card 與活動紀錄。Epic 與 story 的狀態會標示為取自其巢狀 card；它自己的目標等待驗收時
   顯示 `verifying`，agent 驗收時顯示持有者，驗收發現缺口時顯示 `blocked`。底下還沒有任何 card 的 epic 或 story，
   即[空目標](cards.zh-TW.md#規劃空目標)，則顯示它自己的狀態，不加標示。
-- modal 底部有 **Comment** 按鈕，其他操作則以圖示呈現，hover 或 focus 時顯示說明：編輯、新增子 card、
-  queue 或 unqueue、unblock 與關閉。只顯示適用的操作；360px 寬時前面的圖示會收進 More actions。
+- modal 底部只有一個主要動作 **Comment**，其他操作寫在 More actions menu（`⋯`）中：編輯、新增子 card、
+  queue 或 unqueue、unblock 與關閉。只顯示適用的操作。
   Comment、Unblock 與 Close 會開啟小視窗輸入文字：按 Esc 或 Cancel 關閉不送出，送出後 focus 回到開啟它的按鈕。
+  帶有 `?action=comment`、`close` 或 `unblock` 的連結會直接開啟該小視窗；`?action=queue` 或 `unqueue` 會開啟 menu
+  並停在該操作上。
 - 留言與 summary 以 Markdown 顯示：標題、清單、待辦清單、粗體與斜體、行內程式碼、程式碼區塊、引言、連結與表格。
   原始 HTML 會以純文字顯示，連結在新分頁開啟且只有 `http`、`https` 與 `mailto` 連結可點，圖片以連結顯示而不載入。
   完整 card key 與同一 repo 的簡寫 `CO-<ID>` 會成為連到該 card 的連結（程式碼與連結內除外）。
@@ -85,9 +87,12 @@
   借用 GitHub 登入 token 的 repo 會提供 **Sign in to GitHub again**，它會更新 token、回到原本的頁面，並讓伺服器立刻重新讀取
   repo；使用自己 token 的 repo 則連到 **Repo setup** 更換 token（見 [模式](modes.zh-TW.md#github-拒絕借用的-token-時)）。
 - **Repo setup** 依用途分成幾個 tab：**General**（名稱、key、card 數量、workspace 的方案與用量，以及介面語言）、**Rules**、
-  **Agents**（安裝、註冊，登入時還有你自己的 agent token）、**Members**、**Access** 與 **Audit log**（只對已登入的 workspace owner 或 admin 顯示）、
+  **Agents**（安裝與註冊）、**Tokens**（登入時你自己的 agent token）、**Members**、**Access** 與 **Audit log**
+  （只對已登入的 workspace owner 或 admin 顯示）、
   **Connection**（來源與 token）、**Integrations**（GitHub issue，只在可以匯入時出現）、**Data**（匯出與搜尋引擎）與
-  **Danger zone**（刪除）。目前的 tab 記在 URL 中（`#/repo/settings/<tab>?repo=<hash>`），
+  **Danger zone**（刪除）。每個 tab 開頭有一行說明這一頁要做什麼，且最多一個主要動作；列上的移除動作（移除成員、
+  撤銷 agent token、移除 repo 的 token）收在該列的 `⋯` menu 中，刪除儲存庫只在 **Danger zone**。
+  目前的 tab 記在 URL 中（`#/repo/settings/<tab>?repo=<hash>`），
   重新整理或分享連結時會停在同一個 tab；URL 沒有指定時，unreadable 或沒有 URL 的 repo 會開在 **Connection**，
   並在該 tab 上加上提示點，其他 repo 則開在 **General**。tab 採用 WAI-ARIA tabs pattern，可用方向鍵、Home 與 End
   切換；窄螢幕上 tab 列會自行水平捲動。
