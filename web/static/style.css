@@ -53,6 +53,9 @@
   --text-11: 1.75rem;
   --text-tagline: clamp(0.9375rem, 4vw, 1.375rem);
   --text-display: clamp(3rem, 10vw, 5.5rem);
+  --icon-size: 1.25rem;
+  --icon-size-sm: 1rem;
+  --icon-size-xs: 0.875rem;
   --stripe: 3px;
   --gutter: 1.15rem;
   --board-gap: 0.85rem;
@@ -768,6 +771,13 @@ body:has(.load-error) {
   box-shadow: var(--tile-shadow);
 }
 
+/* Every icon takes its size from a --icon-size token: inline with text by
+   default, the full size in a button or a type mark. */
+.icon {
+  width: var(--icon-size-sm);
+  height: var(--icon-size-sm);
+}
+
 /* One stamp size for every toolbar action, including the merge checker. */
 .icon-button,
 .check-badge {
@@ -801,8 +811,8 @@ body:has(.load-error) {
 
 .icon-button .icon,
 .check-badge .icon {
-  width: 1.125rem;
-  height: 1.125rem;
+  width: var(--icon-size);
+  height: var(--icon-size);
 }
 
 .check-checked .icon {
@@ -1744,8 +1754,8 @@ body:has(.board) #app,
 
 .pick-mark .icon,
 .pick-mark .agent-logo {
-  width: 0.875rem;
-  height: 0.875rem;
+  width: var(--icon-size-xs);
+  height: var(--icon-size-xs);
 }
 
 .card-key {
@@ -1866,8 +1876,8 @@ body:has(.board) #app,
 
 .type .icon {
   flex: none;
-  width: 1.125rem;
-  height: 1.125rem;
+  width: var(--icon-size);
+  height: var(--icon-size);
   color: var(--mark);
 }
 
@@ -4099,8 +4109,8 @@ a.read-badge:hover {
 }
 
 .event-avatar .icon {
-  width: 0.85rem;
-  height: 0.85rem;
+  width: var(--icon-size-xs);
+  height: var(--icon-size-xs);
 }
 
 .actor-system .event-head > span {
