@@ -733,7 +733,7 @@ export function actionBar(list, onAct, { phone = false } = {}) {
       "aria-label": t("board.menu.tip"),
     },
     fold
-      ? [moreActions(items.slice(0, -PHONE_KEEP)), items.slice(-PHONE_KEEP)]
+      ? [moreActions(items.slice(0, -PHONE_KEEP)).el, items.slice(-PHONE_KEEP)]
       : items,
   );
 }
@@ -1059,8 +1059,10 @@ function content(card, ancestors, tree, base, deps, m) {
 function act(m, name) {
   const { card } = m.shown;
   const { api, toast } = m.ctx;
-  const button = m.foot.querySelector(`[data-action="${name}"]`);
-  button?.closest("details")?.removeAttribute("open");
+  const action = m.foot.querySelector(`[data-action="${name}"]`);
+  // An action picked from the More menu hands focus back to the More button.
+  const button =
+    action?.closest(".menu")?.querySelector(".menu-button") ?? action;
   const title = () => m.dialog.querySelector(".card-title");
   const dialog = (spec) =>
     openActionDialog(document.getElementById("dialog"), {
@@ -1339,9 +1341,12 @@ async function draw(m) {
   m.focus = null;
   if (want) {
     const title = m.dialog.querySelector(".card-title");
-    const el = m.dialog.querySelector(want) ?? title;
+    const found = m.dialog.querySelector(want) ?? title;
+    // A control folded into the closed More menu gives focus to its button.
+    const el = found?.closest(".menu-panel")
+      ? found.closest(".menu").querySelector(".menu-button")
+      : found;
     el?.focus();
-    // A control folded into a closed More menu cannot take focus.
     if (document.activeElement !== el) title?.focus();
   }
   if (open && m.foot.querySelector(`[data-action="${open}"]`)) act(m, open);
@@ -1353,12 +1358,19 @@ function placeBar(m, bar) {
   if (!bar) return clear(m.foot);
   if (m.foot.firstChild !== m.comment) m.foot.replaceChildren(m.comment);
   const old = m.foot.querySelector(".card-actions");
-  const held =
-    old?.contains(document.activeElement) &&
-    document.activeElement.closest("[data-action]")?.dataset.action;
+  const active = old?.contains(document.activeElement)
+    ? document.activeElement
+    : null;
+  const held = active?.closest("[data-action]")?.dataset.action;
   if (old) old.replaceWith(bar);
   else m.foot.append(bar);
-  if (held) bar.querySelector(`[data-action="${held}"]`)?.focus();
+  // Focus on the More menu, or on an action folded into it (now closed),
+  // goes to the new More button.
+  const next = held ? bar.querySelector(`[data-action="${held}"]`) : null;
+  const more = bar.querySelector(".menu-button");
+  if (more && (next?.closest(".menu-panel") || active?.closest(".menu")))
+    more.focus();
+  else next?.focus();
 }
 
 // Opens the card modal for route #/card/:key over the list view at `base`,

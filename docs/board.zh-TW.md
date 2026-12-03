@@ -27,6 +27,9 @@
 - 每個檢視都能只用鍵盤操作：Tab 與 Shift+Tab 依閱讀順序走到每個控制項，取得 focus 的控制項一律顯示強調色外框，
   與背景的對比至少 3:1。dialog 開啟時 Tab 不會離開 dialog，關閉後 focus 回到開啟它的控制項。系統設定減少動態效果時，
   頁面上沒有任何動畫或轉場。
+- 每個 `⋯` menu（card 的操作、More actions 與帳號 menu）都是同一個 WAI-ARIA menu button：Enter、Space 或 `↓`
+  開啟並停在第一項（`↑` 停在最後一項），方向鍵、Home、End 在項目間移動，Escape 或選擇項目後收合並回到它的按鈕，
+  Tab 離開即收合。即時重繪後 focus 仍在按鈕上。
 - 看板即時更新：agent 透過 MCP 建立、認領或移動 card 時，不必重新整理就會出現。事件串流連線時，
   navbar 的標記顯示「Live」，斷線時顯示「Reconnecting…」，分頁隱藏時顯示「Paused」。每個可見的看板分頁各占一條即時連線，
   而瀏覽器對同一 origin 大約只允許六條 HTTP/1.1 連線，所以同時開啟許多看板視窗時，後續的請求會等待；

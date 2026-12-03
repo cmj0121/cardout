@@ -139,6 +139,11 @@ const TEXT_PAIRS = [
     "color-mix(in srgb, var(--card-back) 85%, var(--ink))",
     ".icon-button-primary:hover",
   ],
+  ...each(
+    ["ink"],
+    ["card", "panel"],
+    ".button-secondary, .icon-button-secondary and their hover",
+  ),
   [v("bg"), v("ink"), ".tip"],
   ...STATUSES.map((s) => [
     v("ink"),
@@ -168,6 +173,11 @@ const NON_TEXT_PAIRS = [
     over(t, 14, "raised"),
     `.toast-icon in a ${t} toast`,
   ]),
+  ...each(
+    ["edge"],
+    ["card", "panel"],
+    ".button-secondary, .icon-button-secondary border",
+  ),
   [v("alarm"), v("bg"), "--hot-ring"],
   [v("faint"), v("bg"), ".breadcrumb separator"],
 ];
@@ -266,4 +276,18 @@ test("every text colour in style.css is checked", () => {
     (t) => !checked.has(t) && !(t in NOT_TEXT),
   );
   assert.deepEqual(unchecked, []);
+});
+
+test("buttons come in three tiers: primary, secondary and danger", () => {
+  for (const tier of ["primary", "secondary", "danger"]) {
+    assert.match(CSS, new RegExp(`\\.button-${tier}\\b[^{]*\\{`));
+    assert.match(CSS, new RegExp(`\\.icon-button-${tier}\\b[^{]*\\{`));
+  }
+  const rule = (sel) =>
+    CSS.match(new RegExp(`\\n${sel.replace(".", "\\.")} \\{([^}]*)\\}`))[1];
+  for (const sel of [".button-secondary", ".icon-button-secondary"]) {
+    assert.match(rule(sel), /background: var\(--card\)/, sel);
+    assert.match(rule(sel), /color: var\(--ink\)/, sel);
+    assert.match(rule(sel), /var\(--edge\)/, sel);
+  }
 });

@@ -14,11 +14,11 @@ import {
   avatar,
   clear,
   h,
-  icon,
   iconAction,
   loadingIn,
   watchTips,
 } from "./js/dom.js";
+import { menu } from "./js/menu.js";
 import { LIVE_TEXT, createFollower, editing, trackDrag } from "./js/live.js";
 import { browserStorage, initLocale, onLocaleChange, t } from "./js/i18n.js";
 import { go, onChange, parse, scoped } from "./js/router.js";
@@ -123,52 +123,49 @@ let menuFor;
 
 // user: the signed-in GitHub account, or null while sign-in is off.
 function accountMenu(user) {
-  const menu = h(
-    "details",
-    { class: "menu" },
-    h(
-      "summary",
-      {
-        class: "menu-toggle",
-        "aria-label": user
-          ? t("menu.account", { login: user.login })
-          : t("menu.menu"),
-      },
-      user
-        ? [
-            avatar(avatarFace(user.login), user.avatarUrl),
-            h("span", { class: "login" }, user.login),
-          ]
-        : icon("more"),
-    ),
-    h(
-      "div",
-      { class: "menu-items" },
+  const label = user
+    ? t("menu.account", { login: user.login })
+    : t("menu.menu");
+  const items = [
+    user &&
+      iconAction("button", {
+        name: "signout",
+        label: t("menu.signOut"),
+        onClick: () => signOutNow(false),
+      }),
+    user &&
+      iconAction("button", {
+        name: "trash",
+        label: t("menu.forget"),
+        className: "menu-forget",
+        "aria-describedby": "menu-forget-hint",
+        onClick: () => signOutNow(true),
+      }),
+  ].filter(Boolean);
+  return menu({
+    label,
+    className: "account-menu",
+    buttonClass: "menu-toggle",
+    panelClass: "menu-items",
+    id: "account-menu",
+    content: user && [
+      avatar(avatarFace(user.login), user.avatarUrl),
+      h("span", { class: "login" }, user.login),
+    ],
+    items,
+    head:
       user &&
+      h(
+        "p",
+        { class: "menu-account" },
+        h("span", { class: "menu-name" }, user.name),
         h(
-          "p",
-          { class: "menu-account" },
-          h("span", { class: "menu-name" }, user.name),
-          h(
-            "span",
-            { class: "menu-login" },
-            t("menu.signedInAs", { login: user.login }),
-          ),
+          "span",
+          { class: "menu-login" },
+          t("menu.signedInAs", { login: user.login }),
         ),
-      user &&
-        iconAction("button", {
-          name: "signout",
-          label: t("menu.signOut"),
-          onClick: () => signOutNow(false),
-        }),
-      user &&
-        iconAction("button", {
-          name: "trash",
-          label: t("menu.forget"),
-          className: "menu-forget",
-          "aria-describedby": "menu-forget-hint",
-          onClick: () => signOutNow(true),
-        }),
+      ),
+    foot: [
       user &&
         h(
           "p",
@@ -182,9 +179,8 @@ function accountMenu(user) {
         languageSelect(),
       ),
       h("p", { class: "menu-version", id: "version" }, versionText()),
-    ),
-  );
-  return menu;
+    ],
+  }).el;
 }
 
 // After a session change: navigate, or re-render when already there.

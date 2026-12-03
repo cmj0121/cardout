@@ -172,6 +172,9 @@ export class Element {
     else if (k.startsWith("data-")) this.dataset[camel(k.slice(5))] = String(v);
     else this.attrs[k] = String(v);
   }
+  getAttribute(k) {
+    return attrOf(this, k);
+  }
   removeAttribute(k) {
     if (k.startsWith("data-")) delete this.dataset[camel(k.slice(5))];
     else delete this.attrs[k];
