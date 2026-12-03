@@ -92,9 +92,27 @@ test("ordered, unordered and task lists render", () => {
 
 test("code blocks keep their text verbatim", () => {
   assert.equal(
-    md("```go\nif a < b {\n}\n```"),
+    md("```\nif a < b {\n}\n```"),
     "<pre><code>if a &lt; b {\n}</code></pre>",
   );
+});
+
+test("a code block with a language shows it as a label beside the block", () => {
+  assert.equal(
+    md("```go\nif a < b {\n}\n```"),
+    '<div class="md-code"><span class="md-code-lang">go</span><pre><code>if a &lt; b {\n}</code></pre></div>',
+  );
+  assert.equal(
+    md("```js title=x.js\n1\n```"),
+    '<div class="md-code"><span class="md-code-lang">js</span><pre><code>1</code></pre></div>',
+  );
+  assert.match(
+    md(`\`\`\`${"x".repeat(40)}\n1\n\`\`\``),
+    new RegExp(`<span class="md-code-lang">${"x".repeat(24)}</span>`),
+  );
+  const node = markdown("```<img/src=x/onerror=alert(1)>\n1\n```");
+  assertSafe(node);
+  assert.match(html(node), /<span class="md-code-lang">&lt;img\/src=x/);
 });
 
 test("tables render with alignment classes", () => {
@@ -234,14 +252,14 @@ test("raw HTML, scripts, handlers and dangerous links never become live", () => 
   }
 });
 
-test("raw HTML stays visible as text", () => {
+test("raw HTML stays visible as text, set as code", () => {
   assert.equal(
     md("<script>alert(1)</script>"),
-    "<p>&lt;script>alert(1)&lt;/script></p>",
+    '<pre class="md-raw"><code>&lt;script>alert(1)&lt;/script></code></pre>',
   );
   assert.equal(
     md("hi <b onmouseover=x>there</b>"),
-    "<p>hi &lt;b onmouseover=x>there&lt;/b></p>",
+    '<p>hi <code class="md-raw">&lt;b onmouseover=x></code>there<code class="md-raw">&lt;/b></code></p>',
   );
 });
 
