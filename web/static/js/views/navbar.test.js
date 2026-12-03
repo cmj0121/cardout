@@ -616,3 +616,35 @@ test("the workspace switcher sits after the brand, and a new workspace reloads t
   await show("#/w/acme/board?repo=3F9A1B2C");
   assert.equal(api.reads, 2, "another workspace: reload");
 });
+
+test("the ? button opens the shortcut guide, before the account menu", async () => {
+  let helped = 0;
+  const nav = createNavbar({
+    api: { listRepos: async () => [], subscribe: () => () => {} },
+    go: () => {},
+    badge: new Node("span"),
+    win: notifyWindow(),
+    media: fakeMedia(),
+    onHelp: () => helped++,
+  });
+  const help = nav.el.children.at(-2);
+  assert.equal(help.className, "icon-button guide-button");
+  assert.equal(help.attrs["aria-label"], "Keyboard shortcuts");
+  assert.equal(help.attrs["aria-keyshortcuts"], "?");
+  help.listeners.click();
+  assert.equal(helped, 1);
+  assert.ok(!actionsOf(nav).children.includes(help));
+});
+
+test("href and create serve the hotkeys with the navbar's filter", async () => {
+  const { nav, show, opened } = setup();
+  await show("#/status/blocked?repo=A7C04E91&type=bug");
+  assert.equal(nav.href("board"), "#/board?repo=A7C04E91&type=bug");
+  assert.equal(nav.href("settings"), "#/repo/settings?repo=A7C04E91");
+  assert.equal(nav.href("overview"), "#/overview");
+  nav.create();
+  assert.deepEqual(
+    opened.map((o) => o.preset),
+    [{ repo: "A7C04E91" }],
+  );
+});
