@@ -145,6 +145,11 @@ const TEXT_PAIRS = [
     ".button-secondary, .icon-button-secondary and their hover",
   ),
   [v("bg"), v("ink"), ".tip"],
+  ...["ink", "muted", "card-back"].map((fg) => [
+    v(fg),
+    "color-mix(in srgb, var(--panel) 50%, var(--card))",
+    ".markdown striped table row",
+  ]),
   ...STATUSES.map((s) => [
     v("ink"),
     over(s, 16, "card"),

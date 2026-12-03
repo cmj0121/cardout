@@ -1,7 +1,8 @@
 // Markdown for untrusted card text (comments, summaries). The vendored marked
 // lexer parses; this file builds the DOM from its tokens with h(), so no markup
-// string ever reaches the page. Raw HTML stays visible as text, links keep only
-// http, https and mailto targets, and images show as links instead of loading.
+// string ever reaches the page. Raw HTML stays visible as text set as code,
+// links keep only http, https and mailto targets, and images show as links
+// instead of loading.
 import { Lexer } from "../vendor/marked/marked.esm.js";
 import { h } from "./dom.js";
 import { t as tr } from "./i18n.js";
@@ -87,6 +88,8 @@ function inline(tokens = [], ctx = {}) {
         });
       case "text":
         return t.tokens ? inline(t.tokens, ctx) : keyed(plain(t), ctx);
+      case "html":
+        return h("code", { class: "md-raw" }, t.text);
       default:
         return t.text ?? t.raw ?? "";
     }
@@ -113,6 +116,20 @@ function cell(tag, c, ctx) {
   return h(tag, { class: ALIGN[c.align] }, inline(c.tokens, ctx));
 }
 
+// A fenced block, with the first word of its info string (the language) as a
+// label outside the scrolling pre, so the label stays put.
+function code(t) {
+  const block = h("pre", {}, h("code", {}, t.text));
+  const lang = (t.lang ?? "").trim().split(/\s/)[0].slice(0, 24);
+  if (!lang) return block;
+  return h(
+    "div",
+    { class: "md-code" },
+    h("span", { class: "md-code-lang" }, lang),
+    block,
+  );
+}
+
 function blocks(tokens = [], ctx = {}) {
   return tokens.map((t) => {
     switch (t.type) {
@@ -123,7 +140,7 @@ function blocks(tokens = [], ctx = {}) {
       case "text":
         return t.tokens ? inline(t.tokens, ctx) : keyed(t.text, ctx);
       case "code":
-        return h("pre", {}, h("code", {}, t.text));
+        return code(t);
       case "blockquote":
         return h("blockquote", {}, blocks(t.tokens, ctx));
       case "hr":
@@ -170,7 +187,9 @@ function blocks(tokens = [], ctx = {}) {
       case "checkbox":
         return inline([t], ctx);
       case "html":
-        return t.block ? h("p", {}, t.text.trimEnd()) : t.text;
+        return t.block
+          ? h("pre", { class: "md-raw" }, h("code", {}, t.text.trimEnd()))
+          : h("code", { class: "md-raw" }, t.text);
       case "space":
       case "def":
         return null;
