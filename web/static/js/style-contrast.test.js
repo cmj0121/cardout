@@ -156,6 +156,11 @@ const TEXT_PAIRS = [
     `.pile-title .count in a ${s} column`,
   ]),
   [v("landed"), over("landed", 16, "card"), ".column-merged .count"],
+  ...["alarm", "queued"].map((t) => [
+    v(t),
+    over(t, 14, "card"),
+    `.cause-chip in ${t}`,
+  ]),
 ];
 
 // [colour, what it sits on, where] that must reach 3:1.
@@ -295,4 +300,18 @@ test("buttons come in three tiers: primary, secondary and danger", () => {
     assert.match(rule(sel), /color: var\(--ink\)/, sel);
     assert.match(rule(sel), /var\(--edge\)/, sel);
   }
+});
+
+test("the Blocked page's two cause groups wear different colours", () => {
+  const rule = (sel) =>
+    CSS.match(
+      new RegExp(`\\n${sel.replace(/[.[\]"=]/g, "\\$&")} \\{([^}]*)\\}`),
+    )[1];
+  const colourOf = (sel) => rule(sel).match(/(?:^|\s)color: ([^;]+);/)[1];
+  const decision = colourOf(".cause-chip");
+  const limit = colourOf('.cause-chip[data-group="limit"]');
+  assert.equal(decision, "var(--alarm)");
+  assert.equal(limit, "var(--queued)");
+  for (const tokens of Object.values(THEMES))
+    assert.notDeepEqual(colour(decision, tokens), colour(limit, tokens));
 });
