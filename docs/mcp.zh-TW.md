@@ -429,8 +429,10 @@ bug、不是 `closed`，而且不能形成環：不合格的 base 會回傳 `inv
 
 `card_file` 也接受 `for_agent?`、`model?` 與 `depends_on?[]`，`card_file_tree` 的每個節點亦同。
 
-`card_block` 的 `cause` 為 `question`、`proposal`、`gaps` 或 `agent_failed` 之一，成為 card 的 `blockCause`；
-省略時記錄 `unknown`。server 專用的原因與其他值回傳 `invalid`，card 維持原狀。
+`card_block` 的 `cause` 為 `question`、`proposal`、`gaps`、`agent_failed` 或 `rules_change` 之一，成為 card 的
+`blockCause`；省略時記錄 `unknown`。server 專用的原因與其他值回傳 `invalid`，card 維持原狀。以 `rules_change`
+block 的 card（PR 改到 `.cardout.yaml`，等人 review）仍在 merge check 之內：帶它 trailer 的 commit 在 `verifyBase`
+之後落地到 default branch 時，card 標成 `merged` 並清除 `blockCause`。其他原因 block 的 card 不受 merge check 檢查。
 
 `card_pick` 回傳 card 以及 `pick_token`，上面每個持有者工具都要帶上它（見[認領 token](#認領-token)）。
 
