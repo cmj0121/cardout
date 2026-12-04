@@ -249,7 +249,16 @@ const (
 	BlockMissingAC   = "missing_ac"   // picked without acceptance criteria under on_missing_ac
 	BlockBaseClosed  = "base_closed"  // the card it is stacked on was closed without merging
 	BlockUnknown     = "unknown"      // any other way into blocked
+
+	BlockQuestion    = "question"     // an agent needs a human to answer a question
+	BlockProposal    = "proposal"     // an agent proposes work for a human to settle
+	BlockGaps        = "gaps"         // a goal verification found unmet criteria
+	BlockAgentFailed = "agent_failed" // an agent could not finish the work
 )
+
+// AgentBlockCauses are the causes an agent may give when it blocks a card it holds; the other
+// causes are the server's own.
+var AgentBlockCauses = []string{BlockQuestion, BlockProposal, BlockGaps, BlockAgentFailed}
 
 var Statuses = []string{"initial", "queued", "planning", "processing", "verifying", "merged", "closed", "blocked"}
 
@@ -443,7 +452,9 @@ type Store interface {
 	// to processing and counts a review round; at the rules' MaxReviewRounds it blocks the card.
 	RequestChanges(ctx context.Context, key, text string, by Actor) (Card, error)
 	PassCard(ctx context.Context, key, text string, by Actor) (Card, error)
-	BlockCard(ctx context.Context, key, text string, by Actor) (Card, error)
+	// BlockCard blocks a card the agent holds with cause, one of AgentBlockCauses or "" for
+	// BlockUnknown; any other cause is Invalid.
+	BlockCard(ctx context.Context, key, text, cause string, by Actor) (Card, error)
 	LinkCard(ctx context.Context, key string, branch, pr *string, by Actor) (Card, error) // nil = unchanged; at least one set
 	SetVerifyBase(ctx context.Context, key string, sha *string) error                     // after a move to verifying; plain update, no event
 	// StackCard records the card key's branch as stacked on base's (nil clears it); an agent must
