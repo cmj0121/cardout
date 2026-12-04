@@ -739,6 +739,36 @@ test("the shared fake unblocks an empty goal only to initial or queued", async (
   );
 });
 
+test("the shared fake carries blockCause like the server", async () => {
+  const R = "AB12CD34";
+  const k = (id) => `CO-${R}-${id}`;
+  const fake = createFakeApi({
+    repos: [{ hash: R, name: "a" }],
+    cards: [
+      { key: k(1), repo: R, id: 1, type: "task", status: "blocked" },
+      {
+        key: k(2),
+        repo: R,
+        id: 2,
+        type: "task",
+        status: "blocked",
+        blockCause: "question",
+      },
+      { key: k(3), repo: R, id: 3, type: "task", blockCause: "question" },
+    ],
+  });
+  const cause = async (key) => (await fake.getCard(key)).blockCause;
+  assert.equal(await cause(k(1)), "unknown");
+  assert.equal(await cause(k(2)), "question");
+  assert.equal(await cause(k(3)), null);
+  assert.equal(
+    (await fake.unblock(k(2), "queued", "answered")).blockCause,
+    null,
+  );
+  const made = await fake.createCard({ repo: R, type: "task", subject: "x" });
+  assert.equal(made.blockCause, null);
+});
+
 test("the shared fake rejects a closed parent like the server", async () => {
   const R = "AB12CD34";
   const fake = createFakeApi({
