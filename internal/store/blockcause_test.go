@@ -184,9 +184,10 @@ func TestMigrationBlockCause(t *testing.T) {
 
 	s = openConfig(t, cfg)
 	c := getCard(t, s, ka(1))
-	if c.Subject != "kept" || c.Status != "blocked" || c.BlockCause != nil {
+	if c.Subject != "kept" {
 		t.Fatalf("card after down and up = %+v", c)
 	}
+	wantCause(t, c, BlockUnknown) // 00032 backfills the dropped cause
 }
 
 // TestBlockCauseAgent: an agent cause is recorded as given; a server cause or any other value
@@ -209,4 +210,69 @@ func TestBlockCauseAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantCause(t, c, BlockQuestion)
+}
+
+// TestMigrationBackfillBlockCause: 00032 infers the cause of each blocked card without one from
+// the event that last moved it to blocked, leaves every other card alone, and gives the same
+// result when it runs again.
+func TestMigrationBackfillBlockCause(t *testing.T) {
+	ctx := context.Background()
+	cfg := testDB(t)
+	s := openConfig(t, cfg)
+	addRepo(t, s, repoA, "cmj/cardout")
+	const at, later = "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"
+	type event struct{ at, actor, kind, text, to string }
+	block := func(kind, text string) event { return event{later, "agent", kind, text, "blocked"} }
+	cases := []struct {
+		status, cause string // cause is the stored one before the migration
+		events        []event
+		want          string
+	}{
+		{"blocked", "", []event{block("fail", "tests still red")}, BlockRetryLimit},
+		{"blocked", "", []event{block("block", "Not landed after 5 merge checks; see the PR")}, BlockMergeLimit},
+		{"blocked", "", []event{block("block", "missing acceptance criteria")}, BlockMissingAC},
+		{"blocked", "", []event{block("block", "Base CO-A87E66E8-1 was closed without merging; restack this card onto the default branch or close it")}, BlockBaseClosed},
+		{"blocked", "", []event{block("block", "please split it"),
+			{later, "system", "block", "Review round limit reached: changes requested 3 of 3 times (blocked.max_review_rounds); a human decides what happens next.", ""}}, BlockReviewLimit},
+		{"blocked", "", []event{block("block", "need a decision")}, BlockUnknown},
+		{"blocked", "", nil, BlockUnknown},
+		// only the last move to blocked counts
+		{"blocked", "", []event{{at, "agent", "fail", "red", "blocked"}, {at, "human", "status", "go on", "processing"}, block("block", "missing acceptance criteria")}, BlockMissingAC},
+		// a review notice at another time is not this block's
+		{"blocked", "", []event{{at, "system", "block", "Review round limit reached: changes requested 3 of 3 times", ""}, block("block", "stuck")}, BlockUnknown},
+		{"blocked", BlockQuestion, []event{block("fail", "red")}, BlockQuestion},
+		{"processing", "", []event{{at, "agent", "fail", "red", "blocked"}, {later, "human", "status", "go on", "processing"}}, ""},
+		{"queued", "", nil, ""},
+	}
+	for i, c := range cases {
+		key := mustCreate(t, s, NewCard{Repo: repoA, Type: "task", Subject: "card"}).Key
+		if key != ka(i+1) {
+			t.Fatalf("created %s, want %s", key, ka(i+1))
+		}
+		if _, err := s.db.Exec(s.q("UPDATE cards SET status = ?, block_cause = ? WHERE key = ?"), c.status, nullable(c.cause), key); err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range c.events {
+			if _, err := s.db.Exec(s.q("INSERT INTO activity (card, at, actor_kind, actor_name, kind, text, from_status, to_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"),
+				key, e.at, e.actor, "x", e.kind, e.text, nil, nullable(e.to)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	s.Close()
+
+	for run := 1; run <= 2; run++ {
+		if v, err := MigrateDownTo(ctx, cfg, 31); err != nil || v != 31 {
+			t.Fatalf("run %d: MigrateDownTo = %d, %v", run, v, err)
+		}
+		s = openConfig(t, cfg)
+		for i, c := range cases {
+			got := getCard(t, s, ka(i+1))
+			if got.Status != c.status {
+				t.Fatalf("run %d: %s status = %s, want %s", run, got.Key, got.Status, c.status)
+			}
+			wantCause(t, got, c.want)
+		}
+		s.Close()
+	}
 }
