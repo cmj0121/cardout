@@ -4,8 +4,11 @@ import assert from "node:assert/strict";
 import { createFakeApi } from "../../../testdata/fake-api.js";
 import { installDom } from "../../../testdata/fake-dom.js";
 import { TYPES } from "../model.js";
+import { setLocale } from "../i18n.js";
 import {
+  BLOCK_GROUPS,
   blockedRow,
+  blockedSections,
   blockReasonView,
   isLongReason,
   relativeTime,
@@ -473,6 +476,133 @@ test("the status bar's Blocked link shows the blocked cards' reasons", () => {
     const link = bar.querySelector(".side-blocked");
     assert.equal(link.attrs["aria-describedby"], "side-tip-blocked");
     assert.equal(link.querySelectorAll(".side-tip-line").length, 1);
+  } finally {
+    uninstall();
+  }
+});
+
+const causeCard = (id, blockCause) =>
+  blockedCard([], { key: `CO-AB12CD34-${id}`, blockCause });
+
+test("blockedSections puts decisions first, then limits, each with its count", () => {
+  const { uninstall } = installDom();
+  try {
+    assert.deepEqual(BLOCK_GROUPS, ["decision", "limit"]);
+    const sections = blockedSections([
+      causeCard(1, "retry_limit"),
+      causeCard(2, "question"),
+      causeCard(3, null),
+      causeCard(4, "merge_limit"),
+      causeCard(5, "nonsense"),
+    ]);
+    assert.deepEqual(
+      sections.map((s) => s.dataset.group),
+      ["decision", "limit"],
+    );
+    const [decision, limit] = sections;
+    const title = decision.querySelector(".blocked-group-title");
+    assert.equal(title.textContent, "Needs a decision 3");
+    assert.equal(title.querySelector(".count").textContent, "3");
+    assert.equal(
+      decision.getAttribute("aria-labelledby"),
+      title.getAttribute("id"),
+    );
+    assert.equal(
+      limit.querySelector(".blocked-group-title").textContent,
+      "Hit a limit 2",
+    );
+    const keys = (s) =>
+      [...s.querySelectorAll(".status-list > .blocked-row")].map(
+        (r) => r.dataset.key,
+      );
+    assert.deepEqual(keys(decision), [
+      "CO-AB12CD34-2",
+      "CO-AB12CD34-3",
+      "CO-AB12CD34-5",
+    ]);
+    assert.deepEqual(keys(limit), ["CO-AB12CD34-1", "CO-AB12CD34-4"]);
+    for (const s of sections)
+      assert.equal(
+        s.querySelectorAll(".unblock-button").length,
+        keys(s).length,
+      );
+  } finally {
+    uninstall();
+  }
+});
+
+test("an empty group still shows, saying it has no cards", () => {
+  const { uninstall } = installDom();
+  try {
+    const [decision, limit] = blockedSections([causeCard(1, "question")]);
+    assert.equal(decision.querySelector(".empty"), null);
+    assert.equal(limit.querySelector(".status-list"), null);
+    assert.equal(limit.querySelector(".empty").textContent, "No cards here.");
+    assert.equal(limit.querySelector(".count").textContent, "0");
+    setLocale("zh-TW");
+    try {
+      const [none, hit] = blockedSections([]);
+      assert.equal(none.querySelector(".empty").textContent, "沒有項目。");
+      assert.match(
+        none.querySelector(".blocked-group-title").textContent,
+        /需要人決定/,
+      );
+      assert.match(
+        hit.querySelector(".blocked-group-title").textContent,
+        /撞到上限/,
+      );
+    } finally {
+      setLocale("en");
+    }
+  } finally {
+    uninstall();
+  }
+});
+
+test("render shows both groups on the Blocked page and lets each list's rows be dragged", async () => {
+  const { uninstall } = installDom();
+  try {
+    const R = "AB12CD34";
+    const card = (id, blockCause) => ({
+      key: `CO-${R}-${id}`,
+      repo: R,
+      id,
+      type: "task",
+      subject: `s${id}`,
+      status: "blocked",
+      blockCause,
+    });
+    const api = createFakeApi({
+      repos: [{ hash: R, name: "a" }],
+      cards: [card(1, "retry_limit"), card(2, "question"), card(3, null)],
+    });
+    const root = document.createElement("div");
+    document.body.append(root);
+    const stop = render(root, {
+      api,
+      route: {
+        params: { status: "blocked" },
+        query: new URLSearchParams(`repo=${R}`),
+      },
+      go() {},
+      toast() {},
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const groups = [...root.querySelectorAll(".blocked-group")];
+    assert.deepEqual(
+      groups.map((g) => g.dataset.group),
+      ["decision", "limit"],
+    );
+    const lists = [...root.querySelectorAll(".status-list")];
+    assert.equal(lists.length, 2);
+    for (const list of lists)
+      assert.ok(list.listeners.dragstart?.length > 0, "drag is enabled");
+    assert.equal(
+      root.querySelector(".side-blocked .count").textContent,
+      "3",
+      "the Blocked count stays the whole list",
+    );
+    stop();
   } finally {
     uninstall();
   }

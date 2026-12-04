@@ -8,6 +8,7 @@ import {
   blockEvent,
   blockSummary,
   blockTipBody,
+  causeGroup,
   causeLabel,
   clip,
 } from "./blockreason.js";
@@ -133,6 +134,18 @@ test("every cause has a label in English and Traditional Chinese", () => {
   } finally {
     setLocale("en");
   }
+});
+
+test("causeGroup puts the retry and merge limits apart; all else asks for a decision", () => {
+  const limits = ["retry_limit", "merge_limit"];
+  for (const cause of BLOCK_CAUSES)
+    assert.equal(
+      causeGroup(cause),
+      limits.includes(cause) ? "limit" : "decision",
+      cause,
+    );
+  for (const cause of [null, undefined, "", "nonsense"])
+    assert.equal(causeGroup(cause), "decision", String(cause));
 });
 
 test("blockTipBody shows the label, then the summary or no reason", () => {
