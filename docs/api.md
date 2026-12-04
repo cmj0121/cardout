@@ -104,10 +104,16 @@ Every endpoint that returns a card returns the same fields:
 | `stackedOn`                            | The card its branch is [stacked on](lifecycle.md#stacked-cards), or `null`. |
 | `passedAt`, `verifyFailures`           | When it passed verification (`null` until then); its failed tries.          |
 | `reviewRounds`                         | Times its pull request got "Request changes" since it last left `blocked`.  |
+| `blockCause`                           | Why it is `blocked` (see below); `null` whenever it is not blocked.         |
 | `mergeChecks`, `mergeDueAt`            | The merge checks made, and when the next one is due.                        |
 | `verifyBase`                           | The default branch's head when the card last entered `verifying`.           |
 | `createdAt`, `updatedAt`               | Timestamps.                                                                 |
 | `activity`                             | Every event, oldest first: `at`, `actor` (`kind`, `name`), `kind`, `text`.  |
+
+`blockCause` names how the card entered `blocked`: `retry_limit` (verification failed `maxRetries` times),
+`merge_limit` (not landed after `mergeLimit` merge checks), `review_limit` ("Request changes" `maxReviewRounds`
+times), `missing_ac` (picked without acceptance criteria), `base_closed` (the card it is stacked on was closed
+without merging) or `unknown` (any other way, such as `card_block`). It clears when the card leaves `blocked`.
 
 An event's `actor.kind` is `human`, `agent` or `system`, and its `kind` names what happened, such as `comment`,
 `status`, `pick` or `merge`; a status move also carries `from` and `to`.
