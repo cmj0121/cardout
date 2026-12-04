@@ -215,3 +215,67 @@ export function markdown(text, className = "", { repo } = {}) {
     return h("div", attrs, h("p", {}, source));
   }
 }
+
+// The text a reader sees in inline tokens, without any markup.
+function inlineText(tokens = []) {
+  return tokens
+    .map((t) => {
+      switch (t.type) {
+        case "br":
+          return " ";
+        case "image":
+          return t.text || t.href;
+        case "checkbox":
+          return "";
+        case "text":
+          return t.tokens ? inlineText(t.tokens) : plain(t);
+        default:
+          return t.tokens ? inlineText(t.tokens) : (t.text ?? "");
+      }
+    })
+    .join("");
+}
+
+// The plain text of one block, or "" for a block with none to show (fenced
+// code, a rule, raw HTML).
+function blockText(t) {
+  switch (t.type) {
+    case "heading":
+    case "paragraph":
+      return inlineText(t.tokens);
+    case "text":
+      return t.tokens ? inlineText(t.tokens) : t.text;
+    case "blockquote":
+      return firstText(t.tokens);
+    case "list":
+      return t.items
+        .map((i) => firstText(i.tokens))
+        .filter(Boolean)
+        .join("; ");
+    case "table":
+      return t.header.map((c) => inlineText(c.tokens)).join(" | ");
+    default:
+      return "";
+  }
+}
+
+const squash = (s) => s.replace(/\s+/g, " ").trim();
+
+function firstText(tokens = []) {
+  for (const t of tokens) {
+    const text = squash(blockText(t));
+    if (text) return text;
+  }
+  return "";
+}
+
+// The first paragraph of Markdown text as plain text on one line: markup,
+// fenced code and raw HTML blocks dropped. "" when nothing is left.
+export function plainText(text) {
+  const source = String(text ?? "");
+  try {
+    return firstText(new Lexer({ gfm: true, breaks: true }).lex(source));
+  } catch {
+    return squash(source);
+  }
+}

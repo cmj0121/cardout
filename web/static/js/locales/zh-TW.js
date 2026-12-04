@@ -353,6 +353,17 @@ export default {
   "status.empty.closed": "還沒有已關閉的卡片。",
   "status.noReason": "沒有記錄阻擋原因",
   "status.blockedAt": "{when}被阻擋",
+  "status.more": "還有 {n} 張",
+  "blockCause.retry_limit": "重試次數用盡",
+  "blockCause.merge_limit": "merge check 次數用盡",
+  "blockCause.review_limit": "review 回合用盡",
+  "blockCause.missing_ac": "缺少驗收條件",
+  "blockCause.base_closed": "base card 已關閉",
+  "blockCause.question": "待人回答的問題",
+  "blockCause.proposal": "待決定的提案",
+  "blockCause.gaps": "目標有缺口",
+  "blockCause.agent_failed": "agent 無法完成",
+  "blockCause.unknown": "已阻擋",
 
   // Run reports
   "runs.title": "最近的 run",
