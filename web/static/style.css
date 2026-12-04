@@ -2116,6 +2116,16 @@ body:has(.board) #app,
   margin-top: var(--space-2);
 }
 
+/* The Blocked page in two parts: what needs a decision, what hit a limit. */
+.blocked-group + .blocked-group {
+  margin-top: var(--space-11);
+}
+
+.blocked-group-title {
+  margin: 0 0 var(--space-6);
+  font-size: var(--text-7);
+}
+
 .blocked-row {
   position: relative;
   display: flex;

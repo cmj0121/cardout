@@ -1,5 +1,10 @@
 import { clear, h, iconAction } from "../dom.js";
-import { blockEvent, blockSummary, noReason } from "../blockreason.js";
+import {
+  blockEvent,
+  blockSummary,
+  causeGroup,
+  noReason,
+} from "../blockreason.js";
 import { enableDrag } from "../dnd.js";
 import { SIDE_STATUSES } from "../model.js";
 import {
@@ -134,6 +139,35 @@ export function blockedRow(card) {
   );
 }
 
+// The Blocked page's parts, top first.
+export const BLOCK_GROUPS = ["decision", "limit"];
+
+// The Blocked page's lists: one section per group with its count, each shown
+// even when empty so the page keeps its shape.
+export function blockedSections(cards) {
+  return BLOCK_GROUPS.map((group) => {
+    const rows = cards.filter((c) => causeGroup(c.blockCause) === group);
+    return h(
+      "section",
+      {
+        class: "blocked-group",
+        dataset: { group },
+        "aria-labelledby": `blocked-group-${group}`,
+      },
+      h(
+        "h2",
+        { class: "blocked-group-title", id: `blocked-group-${group}` },
+        t(`status.group.${group}`),
+        " ",
+        h("span", { class: "count" }, rows.length),
+      ),
+      rows.length > 0
+        ? h("ol", { class: "stack status-list" }, rows.map(blockedRow))
+        : h("p", { class: "empty" }, t("status.groupEmpty")),
+    );
+  });
+}
+
 // One card's line in a run report: its key, outcome and why.
 function runCard(c) {
   return h(
@@ -249,7 +283,15 @@ export function render(root, { api, route, go, toast }) {
     const cards = side.filter((c) => c.status === status);
     const blocked = status === "blocked";
 
-    const row = blocked ? blockedRow : (c) => cardFace(c);
+    const list = blocked
+      ? blockedSections(cards)
+      : cards.length > 0
+        ? h(
+            "ol",
+            { class: "stack status-list" },
+            cards.map((c) => cardFace(c)),
+          )
+        : h("p", { class: "empty" }, t(`status.empty.${status}`));
     unhook();
     clear(root);
     root.append(
@@ -262,15 +304,13 @@ export function render(root, { api, route, go, toast }) {
           { class: "page-title" },
           stageName(status, { tipId: `stage-tip-page-${status}` }),
         ),
-        cards.length > 0
-          ? h("ol", { class: "stack status-list" }, cards.map(row))
-          : h("p", { class: "empty" }, t(`status.empty.${status}`)),
+        list,
         runsSection(runs),
       ),
     );
     if (!blocked) return;
-    const list = root.querySelector(".status-list");
-    if (list) detach.push(enableDrag(list));
+    for (const el of root.querySelectorAll(".status-list"))
+      detach.push(enableDrag(el));
     detach.push(
       ...enableDrops(root, {
         all: side,

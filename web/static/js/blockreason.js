@@ -20,6 +20,15 @@ export const BLOCK_CAUSES = [
   "unknown",
 ];
 
+// The causes a human only has to lift a limit for; every other cause, an
+// unknown one and none ask a human to decide.
+const LIMIT_CAUSES = ["retry_limit", "merge_limit"];
+
+// Which part of the Blocked page a card's cause puts it in: "limit" or
+// "decision".
+export const causeGroup = (cause) =>
+  LIMIT_CAUSES.includes(cause) ? "limit" : "decision";
+
 // The latest event that moved the card into blocked (a block or a failed
 // verification), or null. A review-round limit logs the reviewer's comment
 // on that move and its notice as a later system block with no `to`, so the
