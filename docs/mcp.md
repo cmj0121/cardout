@@ -461,12 +461,16 @@ A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..10
 | `card_link`      | `agent`, `key`, `pick_token`, `branch?`, `pr?`, `stacked_on?`, `depends_on?[]`                   |
 | `card_fail`      | `agent`, `key`, `pick_token`, `text`                                                             |
 | `card_pass`      | `agent`, `key`, `pick_token`, `text`                                                             |
-| `card_block`     | `agent`, `key`, `pick_token`, `text`                                                             |
+| `card_block`     | `agent`, `key`, `pick_token`, `text`, `cause?`                                                   |
 | `card_close`     | `agent`, `key`, `pick_token`, `text`                                                             |
 | `merge_due`      | any, ignored                                                                                     |
 | `merge_report`   | any, ignored                                                                                     |
 
 `card_file` also takes `for_agent?`, `model?` and `depends_on?[]`, as each `card_file_tree` node does.
+
+`card_block`'s `cause` is one of `question`, `proposal`, `gaps` or `agent_failed`, and becomes the card's
+`blockCause`; left out, it records `unknown`. The server's own causes and any other value answer `invalid` and leave
+the card as it was.
 
 `card_pick` returns the card plus `pick_token`, which every holder tool above takes (see [Pick tokens](#pick-tokens)).
 

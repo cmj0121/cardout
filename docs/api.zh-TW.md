@@ -114,7 +114,8 @@ epic 與 story 不計入。`blocked` 依排序列出該 repo 被 blocked 的 tas
 
 `blockCause` 說明 card 怎麼進入 `blocked`：`retry_limit`（驗證失敗達 `maxRetries` 次）、`merge_limit`（`mergeLimit`
 次 merge 檢查後仍未落地）、`review_limit`（Request changes 達 `maxReviewRounds` 次）、`missing_ac`（pick 時沒有
-acceptance criteria）、`base_closed`（疊著的 base card 未 merge 就關閉）或 `unknown`（其他方式，例如
+acceptance criteria）、`base_closed`（疊著的 base card 未 merge 就關閉）、agent 給 `card_block` 的 `cause`
+（`question`、`proposal`、`gaps` 或 `agent_failed`）或 `unknown`（其他方式，例如不帶 `cause` 的
 `card_block`）。card 離開 `blocked` 時清除。
 
 事件的 `actor.kind` 為 `human`、`agent` 或 `system`；`kind` 說明發生了什麼，例如 `comment`、`status`、`pick` 或

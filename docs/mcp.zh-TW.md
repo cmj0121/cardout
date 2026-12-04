@@ -422,12 +422,15 @@ bug、不是 `closed`，而且不能形成環：不合格的 base 會回傳 `inv
 | `card_link`      | `agent`, `key`, `pick_token`, `branch?`, `pr?`, `stacked_on?`, `depends_on?[]`                   |
 | `card_fail`      | `agent`, `key`, `pick_token`, `text`                                                             |
 | `card_pass`      | `agent`, `key`, `pick_token`, `text`                                                             |
-| `card_block`     | `agent`, `key`, `pick_token`, `text`                                                             |
+| `card_block`     | `agent`, `key`, `pick_token`, `text`, `cause?`                                                   |
 | `card_close`     | `agent`, `key`, `pick_token`, `text`                                                             |
 | `merge_due`      | 任意，忽略                                                                                       |
 | `merge_report`   | 任意，忽略                                                                                       |
 
 `card_file` 也接受 `for_agent?`、`model?` 與 `depends_on?[]`，`card_file_tree` 的每個節點亦同。
+
+`card_block` 的 `cause` 為 `question`、`proposal`、`gaps` 或 `agent_failed` 之一，成為 card 的 `blockCause`；
+省略時記錄 `unknown`。server 專用的原因與其他值回傳 `invalid`，card 維持原狀。
 
 `card_pick` 回傳 card 以及 `pick_token`，上面每個持有者工具都要帶上它（見[認領 token](#認領-token)）。
 
