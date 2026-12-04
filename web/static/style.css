@@ -896,6 +896,53 @@ body:has(.load-error) {
   bottom: calc(100% + 0.35rem);
 }
 
+/* A long press on a touch screen opens a [data-hold-tip] host's tip. */
+.tip-open > .tip {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+[data-hold-tip] {
+  -webkit-touch-callout: none;
+}
+
+/* Why a card is blocked: the cause's label, then the one-line summary. */
+.block-tip-cause {
+  font-weight: 600;
+}
+
+.block-tip-none {
+  font-style: italic;
+}
+
+/* The Blocked link's tip: a line per blocked card, each cut to one line. */
+.side-link {
+  position: relative;
+}
+
+.side-tip {
+  display: grid;
+  gap: var(--space-2);
+  width: min(24rem, calc(100vw - 2.3rem));
+  max-width: min(24rem, calc(100vw - 2.3rem));
+}
+
+.side-tip-line,
+.side-tip-more {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.side-tip-key {
+  font-weight: 600;
+}
+
+.side-tip-more {
+  opacity: 0.8;
+}
+
 .tip.tip-above {
   top: auto;
   bottom: calc(100% + 0.35rem);
@@ -2070,6 +2117,7 @@ body:has(.board) #app,
 }
 
 .blocked-row {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -2085,6 +2133,19 @@ body:has(.board) #app,
 .blocked-row:has(.card-subject:focus-visible) {
   outline: 2px solid var(--card-back);
   outline-offset: 2px;
+}
+
+/* The row's tip says why it is blocked, also while its subject has focus. */
+.blocked-row:has(.card-subject:focus-visible) > .tip {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+/* The Unblock button's own tip shows alone. */
+.blocked-row:has(.blocked-actions :hover) > .tip {
+  opacity: 0;
+  visibility: hidden;
 }
 
 .blocked-head {
