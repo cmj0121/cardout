@@ -1068,3 +1068,36 @@ func TestSkillHandsBackRequestedChanges(t *testing.T) {
 		}
 	}
 }
+
+func TestSkillSendsBlockCause(t *testing.T) {
+	read := func(path string) string {
+		data, err := fs.ReadFile(Files(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	for path, wants := range map[string][]string{
+		"SKILL.md": {"`cause`", "references/working-a-card.md#block-cause"},
+		"references/working-a-card.md": {
+			"## Block cause", "| `proposal`", "| `gaps`", "| `agent_failed`", "| `question`",
+			"`retry_limit`, `merge_limit`, `review_limit`, `missing_ac` and `base_closed`",
+			"Never send a server-only cause", "records `unknown`",
+			"naming the missing skill, `cause` `question`", "confirm the base, `cause` `question`",
+			"Send the block with `cause` `gaps`.", "Send the block with `cause` `proposal`.",
+			"naming the\n     open question, `cause` `proposal`",
+			"card_block` it with `cause`\n`agent_failed`",
+		},
+		"references/lifecycle.md": {
+			"## Block cause", "`question`, `proposal`, `gaps` or `agent_failed`",
+			"`review_limit`,\n`missing_ac` and `base_closed`", "`unknown`",
+		},
+	} {
+		text := read(path)
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s never mentions %q", path, want)
+			}
+		}
+	}
+}
