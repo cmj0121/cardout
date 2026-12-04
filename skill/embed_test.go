@@ -1080,7 +1080,7 @@ func TestSkillSendsBlockCause(t *testing.T) {
 	for path, wants := range map[string][]string{
 		"SKILL.md": {"`cause`", "references/working-a-card.md#block-cause"},
 		"references/working-a-card.md": {
-			"## Block cause", "| `proposal`", "| `gaps`", "| `agent_failed`", "| `question`",
+			"## Block cause", "| `proposal`", "| `gaps`", "| `agent_failed`", "| `question`", "| `rules_change`",
 			"`retry_limit`, `merge_limit`, `review_limit`, `missing_ac` and `base_closed`",
 			"Never send a server-only cause", "records `unknown`",
 			"naming the missing skill, `cause` `question`", "confirm the base, `cause` `question`",
@@ -1089,7 +1089,7 @@ func TestSkillSendsBlockCause(t *testing.T) {
 			"card_block` it with `cause`\n`agent_failed`",
 		},
 		"references/lifecycle.md": {
-			"## Block cause", "`question`, `proposal`, `gaps` or `agent_failed`",
+			"## Block cause", "`question`, `proposal`, `gaps`, `agent_failed` or `rules_change`",
 			"`review_limit`,\n`missing_ac` and `base_closed`", "`unknown`",
 		},
 	} {

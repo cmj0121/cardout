@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -275,4 +277,86 @@ func TestMigrationBackfillBlockCause(t *testing.T) {
 		}
 		s.Close()
 	}
+}
+
+// blockAs picks key as agentA, moves it to verifying and blocks it with cause.
+func blockAs(t *testing.T, s *SQL, key, cause string) {
+	t.Helper()
+	giveAC(t, s, key)
+	queue(t, s, key)
+	claude := hold(t, s, key, agentA)
+	setStatus(t, s, key, "verifying")
+	c, err := s.BlockCard(context.Background(), key, "waits on a human", cause, claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCause(t, c, cause)
+}
+
+// TestBlockCauseRulesChangeMerges: a card blocked on a rules change is due on every merge check
+// and counts none; once it lands it is merged and its cause cleared. A card blocked with any
+// other cause is neither due nor merged.
+func TestBlockCauseRulesChangeMerges(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	blockAs(t, s, ka(3), BlockRulesChange)
+	blockAs(t, s, ka(4), BlockQuestion)
+
+	due, _, err := s.MergeDue(ctx, repoA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(due) != 1 || due[0].Key != ka(3) {
+		t.Fatalf("due = %v", due)
+	}
+
+	res, err := s.MergeCheck(ctx, repoA, MergeScan{Checked: []string{ka(3), ka(4)}}, System)
+	if err != nil || len(res.Counted) != 0 || len(res.Merged) != 0 {
+		t.Fatalf("not landed = %+v, %v", res, err)
+	}
+	if c := getCard(t, s, ka(3)); c.MergeChecks != 0 {
+		t.Fatalf("checks counted = %d", c.MergeChecks)
+	}
+	wantCause(t, getCard(t, s, ka(3)), BlockRulesChange)
+
+	base := strings.Repeat("a", 40)
+	if err := s.SetVerifyBase(ctx, ka(3), &base); err != nil {
+		t.Fatal(err)
+	}
+	stale := strings.Repeat("b", 40)
+	res, err = s.MergeCheck(ctx, repoA, MergeScan{Landed: []Landing{{Key: ka(3), Base: &stale}}, Checked: []string{ka(3)}}, System)
+	if err != nil || len(res.Merged) != 0 {
+		t.Fatalf("stale base = %+v, %v", res, err)
+	}
+	wantCause(t, getCard(t, s, ka(3)), BlockRulesChange)
+
+	res, err = s.MergeCheck(ctx, repoA, MergeScan{
+		Landed:  []Landing{{Key: ka(3), Base: &base}, {Key: ka(4)}},
+		Checked: []string{ka(3), ka(4)},
+	}, System)
+	if err != nil || !slices.Equal(res.Merged, []string{ka(3)}) || !slices.Contains(res.Skipped, ka(4)) {
+		t.Fatalf("landed = %+v, %v", res, err)
+	}
+	c := getCard(t, s, ka(3))
+	if c.Status != "merged" {
+		t.Fatalf("status = %s", c.Status)
+	}
+	wantCause(t, c, "")
+	wantCause(t, getCard(t, s, ka(4)), BlockQuestion)
+}
+
+// TestBoardBlockCauseRulesChange: export and import keep a card blocked on a rules change.
+func TestBoardBlockCauseRulesChange(t *testing.T) {
+	ctx := context.Background()
+	src := fixture(t)
+	blockAs(t, src, ka(3), BlockRulesChange)
+	exported, err := src.ExportBoard(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := open(t)
+	if _, err := dst.ImportBoard(ctx, exported, OnConflictRefuse); err != nil {
+		t.Fatal(err)
+	}
+	wantCause(t, getCard(t, dst, ka(3)), BlockRulesChange)
 }

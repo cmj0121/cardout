@@ -683,3 +683,38 @@ func TestReadLaterQueuesOneReadPerRepo(t *testing.T) {
 		t.Fatalf("reads = %d, want 1", n)
 	}
 }
+
+// TestMergeCheckRulesChangeBlocked: a card blocked on a rules change merges once its trailer lands
+// after its verify base, clearing its cause; a trailer before the base and a card blocked with any
+// other cause are left alone.
+func TestMergeCheckRulesChangeBlocked(t *testing.T) {
+	e := newMCEnv(t, "")
+	block := func(key, cause string) {
+		t.Helper()
+		if _, err := e.st.BlockCard(e.ctx, key, "waits on a human", cause, e.held[key]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.rd.push(mcURL, e.commit(1, ka(1), ka(2))) // earlier PRs of the same cards
+	base := sha(1)
+	rules := e.verifying(t, &base)
+	other := e.verifying(t, &base)
+	block(rules, store.BlockRulesChange)
+	block(other, store.BlockQuestion)
+
+	e.check(t)
+	if c := e.card(t, rules); c.Status != "blocked" || c.MergeChecks != 0 {
+		t.Fatalf("before landing: status %s, checks %d", c.Status, c.MergeChecks)
+	}
+
+	e.advance(time.Minute)
+	e.rd.push(mcURL, e.commit(2, rules, other))
+	e.check(t)
+	c := e.card(t, rules)
+	if c.Status != "merged" || c.BlockCause != nil {
+		t.Fatalf("after landing: status %s, blockCause %v", c.Status, c.BlockCause)
+	}
+	if o := e.card(t, other); o.Status != "blocked" || o.BlockCause == nil || *o.BlockCause != store.BlockQuestion {
+		t.Fatalf("other cause: status %s, blockCause %v", o.Status, o.BlockCause)
+	}
+}

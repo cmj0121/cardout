@@ -148,6 +148,18 @@ test("causeGroup puts the retry and merge limits apart; all else asks for a deci
     assert.equal(causeGroup(cause), "decision", String(cause));
 });
 
+test("a rules change asks for a decision, labelled in both locales", () => {
+  assert.ok(BLOCK_CAUSES.includes("rules_change"));
+  assert.equal(causeGroup("rules_change"), "decision");
+  assert.equal(causeLabel("rules_change"), "Rules change to review");
+  setLocale("zh-TW");
+  try {
+    assert.equal(causeLabel("rules_change"), "規則變更待審");
+  } finally {
+    setLocale("en");
+  }
+});
+
 test("blockTipBody shows the label, then the summary or no reason", () => {
   const card = {
     blockCause: "proposal",
