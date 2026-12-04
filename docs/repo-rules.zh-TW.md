@@ -199,7 +199,8 @@ agents:
 ```
 
 之後 card 在以預設分支為基底的分支上通過驗證時，agent 會自行 merge 它的 pull request，merge 檢查再將 card 標記為
-`merged`。疊在另一張 card 尚未落地的分支上的 card，仍會等它的基底先落地。沒有這個鍵的儲存庫維持預設值，
+`merged`。疊在另一張 card 尚未落地的分支上的 card，仍會等它的基底先落地。改到 `.cardout.yaml` 或 `.cardout.yml`
+的 pull request 一律等人處理（見[規則變更等人審](lifecycle.zh-TW.md#規則變更等人審)）。沒有這個鍵的儲存庫維持預設值，
 因此在你主動開啟之前，升級不會改變任何事。
 
 ## 自動佇列

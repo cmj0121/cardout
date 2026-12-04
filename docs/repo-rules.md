@@ -212,8 +212,9 @@ agents:
 
 An agent whose card then passes verification on a branch based on the default branch merges the card's pull
 request itself, and the merge check marks the card `merged`. A card stacked on another card's unlanded branch still
-waits for its base to land first. A repository without the key keeps the default, so upgrading changes nothing
-until you opt in.
+waits for its base to land first. A pull request that changes `.cardout.yaml` or `.cardout.yml` always waits for a
+human (see [A rules change waits for a human](lifecycle.md#a-rules-change-waits-for-a-human)). A repository without
+the key keeps the default, so upgrading changes nothing until you opt in.
 
 ## Auto queue
 

@@ -107,6 +107,7 @@ merged card 再移到 `closed`，把已完成的工作從看板上收起（見[�
 | `initial` 到 `verifying`   | `blocked`    | 它疊著的 card 沒有 merge 就被關閉。                           |
 | `planning`，空目標         | `blocked`    | 持有者提出目標的 task 提案，或修訂提案。                      |
 | `blocked`                  | 任何狀態     | 人類解決問題、移動 card 並留下 comment；不能移到 `merged`。   |
+| `blocked`，`rules_change`  | `merged`     | 人類 merge 了它的 pull request，merge 檢查找到它。            |
 | `blocked`，空目標          | `queued`     | 人類將它解除 block，這會記下一筆由該人類發出的 `queue` 事件。 |
 | `blocked`，空目標          | `initial`    | 人類將它解除 block，之後再排入佇列。                          |
 | 非 `closed` 的空目標       | `initial`    | 有 card 建立在它底下；此後它的狀態由它的 card 推導。          |
@@ -260,7 +261,7 @@ card 就變成 `merged`。
 - **任何 merge 方式都可以。** 直接 push、merge pull request 或 squash 都算數，只要預設分支上的 commit 帶有鍵值即可。
 - **只檢查已通過的 card。** 處於 `initial`、`queued`、`planning`、`processing`，或在 `verifying` 但尚未通過的 card，
   即使 commit 已經進入預設分支，也不會被標記為 `merged`。已關閉（`closed`）的 card 不會再被處理，
-  `blocked` 的 card 則等待人類。
+  `blocked` 的 card 則等待人類，但以 `rules_change` 原因 block 的 card 例外（見[規則變更等人審](#規則變更等人審)）。
 
 通過驗證並不代表 card 已 merged。持有者會留下 comment 說明 card 已通過，card 則停留在 `verifying`，
 直到它的 commit 進入預設分支，讓人類或另一個 agent 有機會在成果落地前先行審查。
@@ -296,6 +297,24 @@ card 的 branch 建在同一儲存庫另一張 task 或 bug 尚未進入預設�
 rebase 需要的 base branch 舊 tip 仍留在疊著的 card 的 `stacked on <key> at <sha>` comment 中：
 `stackedOn` 指的是 base card，不是 commit。
 
+### 規則變更等人審
+
+改到 `.cardout.yaml` 或 `.cardout.yml` 的 pull request 絕不由 agent land，即使開啟了 `agents.auto_merge` 也一樣。
+agent 在 merge 之前會執行 skill 的規則檔防線；防線找到規則檔（或無法讀到完整的檔案清單）時，agent 讓 pull request
+保持開啟，並以 `rules_change` 原因 block card。有 GitHub App 時，該 pull request 的 `cardout/guard` commit status
+也會是失敗（見[規則檔防線](modes.zh-TW.md#規則檔防線)）。
+
+1. card 出現在 Blocked 頁的 **需要人決定** 區，標示為 **規則變更待審**，並附上 agent 的說明，列出 pull request
+   改到的每個規則檔。
+2. 人類在 GitHub 上 review 該 pull request，需要這項變更時就在 GitHub 上 merge；`cardout/guard` 設為 required 時，
+   這需要 bypass。
+3. merge 檢查在每次檢查時都會檢查以 `rules_change` block 的 card，且不計次數。帶有其鍵值的 commit 在它的
+   `verifyBase` 之後進入預設分支時，merge 檢查就把 card 標記為 `merged` 並清除 `blockCause`。不需要任何人手動移動
+   card。
+
+不要這項變更的人類會關閉 pull request 並關閉 card，或把 card 移出 `blocked` 讓它重做。以其他原因 block 的 card
+不受 merge 檢查檢查。
+
 ## Review 要求修改
 
 reviewer（人或 pull request checker）可能在已通過的 card 的 pull request 上要求修改（「Request changes」，
@@ -326,12 +345,15 @@ Card 會在下列情況變成 blocked：
 | **review 一再要求修改** | pull request 被 Request changes 的次數達到儲存庫允許的上限。 |
 | **card 內容不完整**     | 儲存庫要求必須有 acceptance criteria，但這張 card 沒有。     |
 | **agent 需要決策**      | 工作取決於只有人類能做的選擇，或需要 agent 沒有的存取權限。  |
+| **規則檔有變更**        | pull request 改到規則檔，因此要由人類 review。               |
 
 哪些規則適用、嚴格到什麼程度，由儲存庫決定（見[儲存庫規則](repo-rules.zh-TW.md)）。
 Agent 依循這些規則，自行將 card 設為 `blocked`，並在活動紀錄中留下備註，說明它需要什麼，
 讓接手的人類知道從哪裡開始。
 
-沒有其他離開的方式。即使帶有其鍵值的 commit 進入預設分支，blocked 的 card 仍然停留在 `blocked`。
+沒有其他離開的方式。即使帶有其鍵值的 commit 進入預設分支，blocked 的 card 仍然停留在 `blocked`；唯一的例外是以
+`rules_change` 原因 block 的 card，人類 land 它的 pull request 後，merge 檢查會將它標記為 `merged`（見
+[規則變更等人審](#規則變更等人審)）。
 人類將它移回 `verifying` 時，它會在那裡重新開始：伺服器再次記錄預設分支的 head，
 card 再次通過之後，在那之後進入的 commit 才會將它標記為 `merged`。
 

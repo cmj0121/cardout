@@ -167,8 +167,10 @@ When an agent works a card, it follows the same path every time:
 5. **Land** the work with a commit carrying the card's key, merged after the card reached `verifying`, so the
    server's merge check can mark the card `merged`. By default the agent leaves the pull request for review; with
    `agents.auto_merge: true` it merges the pull request itself once the card passes on a branch based on the default
-   branch (see [Repository rules](repo-rules.md#auto-merge)). A passed card that does not land
-   within the repository's merge checks moves to `blocked`.
+   branch (see [Repository rules](repo-rules.md#auto-merge)). A pull request that changes `.cardout.yaml` or
+   `.cardout.yml` is never merged by an agent: it blocks the card with cause `rules_change` for a human to review and
+   merge (see [A rules change waits for a human](lifecycle.md#a-rules-change-waits-for-a-human)). A passed card that
+   does not land within the repository's merge checks moves to `blocked`.
 
 Every move comes with a comment, so the card itself tells the story of the work. Each move and each comment also
 renews the card's [handle time](lifecycle.md#handle-time), so an agent that keeps working keeps the card. During long
