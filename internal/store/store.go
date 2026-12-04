@@ -256,6 +256,10 @@ const (
 	BlockAgentFailed = "agent_failed" // an agent could not finish the work
 )
 
+// BlockCauses are every cause a blocked card may carry.
+var BlockCauses = []string{BlockRetryLimit, BlockMergeLimit, BlockReviewLimit, BlockMissingAC, BlockBaseClosed, BlockUnknown,
+	BlockQuestion, BlockProposal, BlockGaps, BlockAgentFailed}
+
 // AgentBlockCauses are the causes an agent may give when it blocks a card it holds; the other
 // causes are the server's own.
 var AgentBlockCauses = []string{BlockQuestion, BlockProposal, BlockGaps, BlockAgentFailed}
