@@ -110,6 +110,7 @@ board positions, logging a `reorder` event on each card that moves; a dependency
 | `mcp__cardout__card_pass`    | holder    | Verification passed. Stays `verifying`; the server's merge check runs. |
 |                              |           | An epic or story: `merged`.                                            |
 | `mcp__cardout__card_block`   | holder    | Hand the card to a human with what it needs. Clears the pick.          |
+|                              |           | Optional `cause`: see [Block cause](#block-cause).                     |
 | `mcp__cardout__card_close`   | holder    | End a card that is no longer needed, saying why. Clears the pick.      |
 | `mcp__cardout__card_release` | holder    | Let go of the card, with an optional note. Status unchanged.           |
 | `mcp__cardout__card_link`    | holder    | Record the branch, pull request, `stacked_on` base and `depends_on`.   |
@@ -144,6 +145,14 @@ hands the card back instead of changing the work in place: `card_status` to `pro
 `reviewRounds`, apart from its failed verifications (`verifyFailures`); the round that reaches `maxReviewRounds`
 blocks the card instead, saying the limit is reached. A human unblocking the card sets both counts back to zero.
 The next agent that picks the card reads the reviews and makes the changes on the same branch and pull request.
+
+## Block cause
+
+A blocked card stores why it waits on a human, as its `blockCause`. An agent's `mcp__cardout__card_block` sends
+`cause` `question`, `proposal`, `gaps` or `agent_failed`; which one is in `references/working-a-card.md`, Block
+cause. A block without `cause` records `unknown`. The server sets `retry_limit`, `merge_limit`, `review_limit`,
+`missing_ac` and `base_closed` itself, when its own rules block a card; an agent never sends them, and the block
+answers `invalid` for them or any other value.
 
 ## Errors
 

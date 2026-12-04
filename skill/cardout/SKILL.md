@@ -510,7 +510,8 @@ written: every call takes `repo`, and nothing in this step changes the run. With
 - **Follow the order.** Never reorder the backlog.
 - **Never take a picked card.** A `conflict` on pick means someone holds it: skip it.
 - **Comment every move.** Every status change carries a comment: what was done, what comes next.
-- **Block instead of guess.** A decision or access you lack goes to a human with `mcp__cardout__card_block`.
+- **Block instead of guess.** A decision or access you lack goes to a human with `mcp__cardout__card_block`, with
+  the `cause` from the [block cause table](references/working-a-card.md#block-cause); never a server-only cause.
 - **Land with the key.** The commit carries the trailer `<trailer>: CO-<REPO-HASH>-<ID>` (`Cardout` by default),
   with the server's hash; never write `CO-<ID>` in the trailer or the pull request body. The hash is never
   written into `.cardout.yaml`. A card linked to a GitHub issue
