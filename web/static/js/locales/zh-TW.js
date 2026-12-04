@@ -352,6 +352,8 @@ export default {
   "status.empty.blocked": "目前沒有需要人處理的卡片。",
   "status.empty.closed": "還沒有已關閉的卡片。",
   "status.noReason": "沒有記錄阻擋原因",
+  "status.reasonCollapse": "收合完整原因",
+  "status.reasonExpand": "展開完整原因",
   "status.blockedAt": "{when}被阻擋",
   "status.more": "還有 {n} 張",
   "blockCause.retry_limit": "重試次數用盡",
