@@ -17,6 +17,7 @@ export const BLOCK_CAUSES = [
   "proposal",
   "gaps",
   "agent_failed",
+  "rules_change",
   "unknown",
 ];
 

@@ -367,6 +367,7 @@ export default {
   "blockCause.proposal": "待決定的提案",
   "blockCause.gaps": "目標有缺口",
   "blockCause.agent_failed": "agent 無法完成",
+  "blockCause.rules_change": "規則變更待審",
   "blockCause.unknown": "已阻擋",
 
   // Run reports

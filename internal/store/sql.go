@@ -3171,7 +3171,8 @@ func (s *SQL) MergeDue(ctx context.Context, repo string) ([]Card, []string, erro
 		}
 		var err error
 		due, err = s.loadCards(ctx, q,
-			"repo = ? AND type IN ('task', 'bug') AND status = 'verifying' AND passed_at IS NOT NULL AND merge_due_at <= ? AND NOT "+waiting,
+			"repo = ? AND type IN ('task', 'bug') AND (status = 'verifying' AND passed_at IS NOT NULL AND merge_due_at <= ? OR "+
+				awaitingRules+") AND NOT "+waiting,
 			repo, s.stamp())
 		if err != nil {
 			return err
@@ -3189,6 +3190,22 @@ func (s *SQL) MergeDue(ctx context.Context, repo string) ([]Card, []string, erro
 // waiting matches a card stacked on a base that has not merged (nor been closed): its merge
 // check waits for the base, so it is not due and counts no check.
 const waiting = "EXISTS (SELECT 1 FROM cards b WHERE b.key = cards.stacked_on AND b.status NOT IN ('merged', 'closed'))"
+
+// awaitingRules matches a card blocked while its rules change waits on a human's review: the
+// merge check scans it on every check, counting none, and merges it once its trailer lands.
+const awaitingRules = "status = 'blocked' AND block_cause = '" + BlockRulesChange + "'"
+
+// mergeable reports whether c may merge on a landing: a passed verifying card with strict, any
+// open card without, and in both a card blocked on a rules change.
+func mergeable(c Card, strict bool) bool {
+	if c.Status == "blocked" {
+		return c.BlockCause != nil && *c.BlockCause == BlockRulesChange
+	}
+	if strict {
+		return c.Status == "verifying" && c.PassedAt != nil
+	}
+	return slices.Contains(OpenStatuses, c.Status)
+}
 
 func (s *SQL) MergeReport(ctx context.Context, repo string, landed, checked []string, by Actor) (MergeResult, error) {
 	scan := MergeScan{Checked: checked}
@@ -3237,10 +3254,10 @@ func (s *SQL) mergeReport(ctx context.Context, repo string, scan MergeScan, stri
 			if err != nil {
 				return err
 			}
-			if ok && strict {
-				ok = c.Status == "verifying" && c.PassedAt != nil && equalPtr(c.VerifyBase, l.Base)
+			if ok {
+				ok = mergeable(c, strict) && (!strict || equalPtr(c.VerifyBase, l.Base))
 			}
-			if !ok || !slices.Contains(OpenStatuses, c.Status) {
+			if !ok {
 				res.Skipped = append(res.Skipped, key)
 				continue
 			}

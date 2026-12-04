@@ -346,7 +346,7 @@ type cardBlockIn struct {
 	Repo      string `json:"repo,omitempty" jsonschema:"repository hash the short key CO-<ID> is in; optional"`
 	PickToken string `json:"pick_token" jsonschema:"the pick_token your card_pick returned"`
 	Text      string `json:"text" jsonschema:"comment recorded on the card"`
-	Cause     string `json:"cause,omitempty" jsonschema:"why the card is blocked, one of: question (a question for a human), proposal (work proposed for a human to settle), gaps (a goal verification found unmet criteria), agent_failed (you could not finish the work); empty records unknown, any other value is invalid"`
+	Cause     string `json:"cause,omitempty" jsonschema:"why the card is blocked, one of: question (a question for a human), proposal (work proposed for a human to settle), gaps (a goal verification found unmet criteria), agent_failed (you could not finish the work), rules_change (the work changes .cardout.yaml and waits on a human to review and merge its pull request; the merge check marks the card merged once it lands); empty records unknown, any other value is invalid"`
 }
 
 type cardReleaseIn struct {
@@ -754,7 +754,7 @@ func (m *mcpTools) register(s *mcp.Server) {
 	holderTool(s, m, "card_comment", "Holder only. Add a comment to a card you hold.", st.Comment)
 	holderTool(s, m, "card_fail", "Holder only. Record a failed verification and send the card back to processing.", st.FailVerify)
 	holderTool(s, m, "card_pass", "Holder only. Record a passed verification; a task or bug then waits for its merge check, an epic or story is merged.", st.PassCard)
-	addTool(s, m, "card_block", "Holder only. Block a card you cannot finish, saying why, and drop it; a failed goal verification blocks its epic or story with the gaps. Optional cause: question, proposal, gaps or agent_failed; empty records unknown.",
+	addTool(s, m, "card_block", "Holder only. Block a card you cannot finish, saying why, and drop it; a failed goal verification blocks its epic or story with the gaps. Optional cause: question, proposal, gaps, agent_failed or rules_change; empty records unknown.",
 		func(ctx context.Context, in cardBlockIn) (store.Card, error) {
 			by, err := holderActor(in.Agent, in.PickToken)
 			if err != nil {

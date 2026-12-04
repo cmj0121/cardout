@@ -468,9 +468,11 @@ A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..10
 
 `card_file` also takes `for_agent?`, `model?` and `depends_on?[]`, as each `card_file_tree` node does.
 
-`card_block`'s `cause` is one of `question`, `proposal`, `gaps` or `agent_failed`, and becomes the card's
-`blockCause`; left out, it records `unknown`. The server's own causes and any other value answer `invalid` and leave
-the card as it was.
+`card_block`'s `cause` is one of `question`, `proposal`, `gaps`, `agent_failed` or `rules_change`, and becomes the
+card's `blockCause`; left out, it records `unknown`. The server's own causes and any other value answer `invalid` and
+leave the card as it was. A card blocked with `rules_change` (its pull request changes `.cardout.yaml` and waits on a
+human's review) stays in the merge check: once a commit with its trailer lands on the default branch after its
+`verifyBase`, it is marked `merged` and its `blockCause` cleared. A card blocked with any other cause is not checked.
 
 `card_pick` returns the card plus `pick_token`, which every holder tool above takes (see [Pick tokens](#pick-tokens)).
 

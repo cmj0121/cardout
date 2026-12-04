@@ -113,8 +113,9 @@ Every endpoint that returns a card returns the same fields:
 `blockCause` names how the card entered `blocked`: `retry_limit` (verification failed `maxRetries` times),
 `merge_limit` (not landed after `mergeLimit` merge checks), `review_limit` ("Request changes" `maxReviewRounds`
 times), `missing_ac` (picked without acceptance criteria), `base_closed` (the card it is stacked on was closed
-without merging), the `cause` an agent gave `card_block` (`question`, `proposal`, `gaps` or `agent_failed`) or
-`unknown` (any other way, such as `card_block` without a `cause`). It clears when the card leaves `blocked`.
+without merging), the `cause` an agent gave `card_block` (`question`, `proposal`, `gaps`, `agent_failed` or
+`rules_change`) or `unknown` (any other way, such as `card_block` without a `cause`). It clears when the card leaves
+`blocked`.
 
 An event's `actor.kind` is `human`, `agent` or `system`, and its `kind` names what happened, such as `comment`,
 `status`, `pick` or `merge`; a status move also carries `from` and `to`.
