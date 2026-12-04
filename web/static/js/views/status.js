@@ -1,5 +1,5 @@
-import { clear, h, iconAction, tip } from "../dom.js";
-import { blockTipBody, noReason } from "../blockreason.js";
+import { clear, h, iconAction } from "../dom.js";
+import { blockEvent, blockSummary, noReason } from "../blockreason.js";
 import { enableDrag } from "../dnd.js";
 import { SIDE_STATUSES } from "../model.js";
 import {
@@ -22,14 +22,6 @@ import { markdown } from "../markdown.js";
 import { shortKey } from "../cardkey.js";
 
 export { noReason };
-
-// The latest move into blocked: why and when, or null when there is none.
-export function blockReason(card) {
-  const move = card.activity.findLast(
-    (a) => a.kind === "status" && a.to === "blocked",
-  );
-  return move ? { text: move.text?.trim() || null, at: move.at } : null;
-}
 
 const UNITS = [
   ["year", 365 * 24 * 3600],
@@ -61,15 +53,49 @@ export function absoluteTime(at) {
 
 export const unblockHash = (card) => `#/card/${card.key}?action=unblock`;
 
+// A reason longer than this many lines or characters, or one with a fenced
+// code block, starts folded.
+const FOLD_LINES = 6;
+const FOLD_CHARS = 400;
+
+export function isLongReason(text) {
+  return (
+    text.split("\n").length > FOLD_LINES ||
+    text.length > FOLD_CHARS ||
+    /^ {0,3}(```|~~~)/m.test(text)
+  );
+}
+
+// Why a card is blocked, as Markdown; a long reason folds behind its
+// one-line summary and opens in place.
+export function blockReasonView(card) {
+  const text = blockEvent(card)?.text?.trim();
+  if (!text)
+    return h("p", { class: "block-reason block-reason-none" }, noReason());
+  const body = markdown(text, "block-reason", { repo: card.repo });
+  if (!isLongReason(text)) return body;
+  return h(
+    "details",
+    { class: "block-reason-fold" },
+    h(
+      "summary",
+      { class: "block-reason-summary" },
+      h("span", { class: "block-reason-gist" }, blockSummary(card).text ?? ""),
+      " ",
+      h("span", { class: "block-reason-expand" }, t("status.reasonExpand")),
+      h("span", { class: "block-reason-collapse" }, t("status.reasonCollapse")),
+    ),
+    body,
+  );
+}
+
 export function blockedRow(card) {
-  const reason = blockReason(card);
-  const at = reason?.at ?? card.updatedAt;
-  const tipId = `block-tip-${card.key}`;
+  const at = blockEvent(card)?.at ?? card.updatedAt;
   return h(
     "li",
     {
       class: "blocked-row",
-      dataset: { key: card.key, type: card.type, holdTip: "" },
+      dataset: { key: card.key, type: card.type },
       draggable: "true",
     },
     h(
@@ -89,13 +115,10 @@ export function blockedRow(card) {
         class: "card-subject",
         href: `#/card/${card.key}`,
         draggable: "false",
-        "aria-describedby": tipId,
       },
       card.subject,
     ),
-    reason?.text
-      ? h("blockquote", { class: "block-reason" }, reason.text)
-      : h("p", { class: "block-reason block-reason-none" }, noReason()),
+    blockReasonView(card),
     h(
       "p",
       { class: "blocked-actions" },
@@ -108,7 +131,6 @@ export function blockedRow(card) {
         draggable: "false",
       }),
     ),
-    tip(blockTipBody(card), { id: tipId, "aria-hidden": "true" }),
   );
 }
 

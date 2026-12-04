@@ -2135,19 +2135,6 @@ body:has(.board) #app,
   outline-offset: 2px;
 }
 
-/* The row's tip says why it is blocked, also while its subject has focus. */
-.blocked-row:has(.card-subject:focus-visible) > .tip {
-  opacity: 1;
-  visibility: visible;
-  transition-delay: 0s;
-}
-
-/* The Unblock button's own tip shows alone. */
-.blocked-row:has(.blocked-actions :hover) > .tip {
-  opacity: 0;
-  visibility: hidden;
-}
-
 .blocked-head {
   display: flex;
   flex-wrap: wrap;
@@ -2185,6 +2172,40 @@ body:has(.board) #app,
 .block-reason-none {
   border-left-style: dashed;
   color: var(--muted);
+}
+
+/* A long reason folds behind its one-line gist; the summary opens it. */
+.block-reason-fold > .block-reason-summary {
+  padding: var(--space-1) 0 var(--space-1) var(--space-6);
+  border-left: 2px solid var(--edge);
+  font-family: var(--serif);
+  line-height: 1.45;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.block-reason-fold > .block-reason-summary:focus-visible {
+  outline: 2px solid var(--card-back);
+  outline-offset: 2px;
+}
+
+.block-reason-fold[open] > .block-reason-summary .block-reason-gist,
+.block-reason-fold[open] > .block-reason-summary .block-reason-expand,
+.block-reason-fold:not([open]) > .block-reason-summary .block-reason-collapse {
+  display: none;
+}
+
+.block-reason-expand,
+.block-reason-collapse {
+  font-family: var(--sans);
+  font-size: var(--text-2);
+  color: var(--muted);
+  text-decoration: underline;
+}
+
+.block-reason-fold[open] > .block-reason {
+  margin-top: var(--space-2);
 }
 
 /* The overview: every repo on one sheet, a row each. Zero counts fade so the

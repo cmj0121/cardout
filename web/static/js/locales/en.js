@@ -363,6 +363,8 @@ export default {
   "status.empty.blocked": "Nothing needs a human right now.",
   "status.empty.closed": "No closed cards yet.",
   "status.noReason": "No block reason recorded",
+  "status.reasonCollapse": "Hide the full reason",
+  "status.reasonExpand": "Show the full reason",
   "status.blockedAt": "Blocked {when}",
   "status.more": "+{n} more",
   "blockCause.retry_limit": "Retry limit reached",

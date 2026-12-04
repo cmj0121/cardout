@@ -6,7 +6,8 @@ import { installDom } from "../../../testdata/fake-dom.js";
 import { TYPES } from "../model.js";
 import {
   blockedRow,
-  blockReason,
+  blockReasonView,
+  isLongReason,
   relativeTime,
   render,
   runReport,
@@ -21,46 +22,6 @@ const ev = (at, kind, extra = {}) => ({
   actor: { kind: "agent", name: "claude-code" },
   text: "",
   ...extra,
-});
-
-test("blockReason takes the latest move into blocked", () => {
-  const card = {
-    activity: [
-      ev("2026-11-20T09:00:00Z", "created"),
-      ev("2026-11-21T09:00:00Z", "status", {
-        from: "initial",
-        to: "blocked",
-        text: "first",
-      }),
-      ev("2026-11-22T09:00:00Z", "status", {
-        from: "blocked",
-        to: "planning",
-        text: "fixed",
-      }),
-      ev("2026-11-23T09:00:00Z", "status", {
-        from: "planning",
-        to: "blocked",
-        text: "  needs an example  ",
-      }),
-      ev("2026-11-24T09:00:00Z", "comment", { text: "later" }),
-    ],
-  };
-  assert.deepEqual(blockReason(card), {
-    text: "needs an example",
-    at: "2026-11-23T09:00:00Z",
-  });
-});
-
-test("blockReason has no text for a blank move and null without one", () => {
-  const blank = ev("2026-11-23T09:00:00Z", "status", { to: "blocked" });
-  assert.deepEqual(blockReason({ activity: [blank] }), {
-    text: null,
-    at: "2026-11-23T09:00:00Z",
-  });
-  assert.equal(
-    blockReason({ activity: [ev("2026-11-20T09:00:00Z", "created")] }),
-    null,
-  );
 });
 
 test("relativeTime picks the largest whole unit", () => {
@@ -348,39 +309,151 @@ test("the Blocked and Closed pages' title explains its status on hover and focus
   }
 });
 
-test("a blocked row's tip names the cause and the reviewer's summary", () => {
+const blockedCard = (activity, extra = {}) => ({
+  key: "CO-AB12CD34-5",
+  type: "task",
+  status: "blocked",
+  subject: "s",
+  updatedAt: "2026-11-24T09:00:00Z",
+  activity,
+  ...extra,
+});
+
+test("a blocked row shows the text of a block or a failed verification", () => {
   const { uninstall } = installDom();
   try {
-    const card = {
-      key: "CO-AB12CD34-5",
-      type: "task",
-      status: "blocked",
-      subject: "s",
-      blockCause: "review_limit",
-      updatedAt: "2026-11-24T09:00:00Z",
-      activity: [
-        ev("2026-11-23T09:00:00Z", "block", {
-          from: "verifying",
-          to: "blocked",
-          text: "Rename the `--x` flag.\n\nMore detail.",
-        }),
-        ev("2026-11-23T09:00:00Z", "block", {
-          text: "Review round limit reached",
-        }),
-      ],
-    };
-    const row = blockedRow(card);
-    assert.equal(row.dataset.holdTip, "");
-    const tip = row.children.at(-1);
-    assert.equal(tip.className, "tip");
-    assert.equal(tip.id, "block-tip-CO-AB12CD34-5");
-    assert.equal(tip.attrs["aria-hidden"], "true");
-    assert.equal(
-      tip.textContent,
-      "Review round limit reached Rename the --x flag.",
+    for (const kind of ["block", "fail"]) {
+      const row = blockedRow(
+        blockedCard([
+          ev("2026-11-23T09:00:00Z", kind, {
+            from: "verifying",
+            to: "blocked",
+            text: `Needs a ${kind} example`,
+          }),
+        ]),
+      );
+      const reason = row.querySelector(".block-reason");
+      assert.equal(reason.className, "markdown block-reason");
+      assert.equal(reason.textContent, `Needs a ${kind} example`);
+      assert.equal(row.querySelector(".block-reason-none"), null);
+      assert.equal(
+        row.querySelector(".blocked-when").attrs.datetime,
+        "2026-11-23T09:00:00Z",
+      );
+    }
+  } finally {
+    uninstall();
+  }
+});
+
+test("a review-limit row shows the reviewer's comment, not the notice", () => {
+  const { uninstall } = installDom();
+  try {
+    const row = blockedRow(
+      blockedCard(
+        [
+          ev("2026-11-23T09:00:00Z", "block", {
+            from: "verifying",
+            to: "blocked",
+            text: "Rename the `--x` flag.",
+          }),
+          ev("2026-11-23T09:00:00Z", "block", {
+            text: "Review round limit reached",
+          }),
+        ],
+        { blockCause: "review_limit" },
+      ),
     );
-    const subject = row.querySelector(".card-subject");
-    assert.equal(subject.attrs["aria-describedby"], tip.id);
+    const reason = row.querySelector(".block-reason");
+    assert.equal(reason.textContent, "Rename the --x flag.");
+    assert.ok(reason.querySelector("code"));
+    assert.doesNotMatch(row.textContent, /Review round limit reached/);
+  } finally {
+    uninstall();
+  }
+});
+
+test("a blocked row without a reason says none was recorded", () => {
+  const { uninstall } = installDom();
+  try {
+    const blank = ev("2026-11-23T09:00:00Z", "block", { to: "blocked" });
+    for (const activity of [[], [blank]]) {
+      const view = blockReasonView(blockedCard(activity));
+      assert.equal(view.className, "block-reason block-reason-none");
+      assert.equal(view.textContent, "No block reason recorded");
+    }
+  } finally {
+    uninstall();
+  }
+});
+
+test("isLongReason folds many lines, many characters or fenced code", () => {
+  assert.equal(isLongReason("short"), false);
+  assert.equal(isLongReason("a\nb\nc"), false);
+  assert.equal(isLongReason("1\n2\n3\n4\n5\n6\n7"), true);
+  assert.equal(isLongReason("x".repeat(401)), true);
+  assert.equal(isLongReason("Tasks:\n\n```json\n[]\n```"), true);
+});
+
+test("a long reason folds behind its gist and renders fenced code", () => {
+  const { uninstall } = installDom();
+  try {
+    const text =
+      'Proposed tasks <b>now</b>.\n\n```json\n[{"type": "task"}]\n```';
+    const view = blockReasonView(
+      blockedCard(
+        [
+          ev("2026-11-23T09:00:00Z", "block", {
+            from: "planning",
+            to: "blocked",
+            text,
+          }),
+        ],
+        { blockCause: "proposal" },
+      ),
+    );
+    assert.equal(view.tag, "details");
+    assert.equal(view.className, "block-reason-fold");
+    assert.equal(view.open ?? false, false);
+    const summary = view.querySelector("summary");
+    assert.equal(summary.className, "block-reason-summary");
+    assert.equal(
+      summary.querySelector(".block-reason-gist").textContent,
+      "Proposed tasks <b>now</b>.",
+    );
+    assert.equal(
+      summary.querySelector(".block-reason-expand").textContent,
+      "Show the full reason",
+    );
+    const body = view.querySelector(".block-reason");
+    assert.equal(
+      body.querySelector("pre code").textContent.trim(),
+      '[{"type": "task"}]',
+    );
+    assert.equal(body.querySelector("b"), null);
+  } finally {
+    uninstall();
+  }
+});
+
+test("a blocked row has no hover tip of its own", () => {
+  const { uninstall } = installDom();
+  try {
+    const row = blockedRow(
+      blockedCard([
+        ev("2026-11-23T09:00:00Z", "block", { to: "blocked", text: "why" }),
+      ]),
+    );
+    assert.equal(row.dataset.holdTip, undefined);
+    assert.equal(
+      row.children.some((c) => c.className === "tip"),
+      false,
+    );
+    assert.equal(row.querySelector("#block-tip-CO-AB12CD34-5"), null);
+    assert.equal(
+      row.querySelector(".card-subject").attrs["aria-describedby"],
+      undefined,
+    );
   } finally {
     uninstall();
   }
