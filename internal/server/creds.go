@@ -11,8 +11,8 @@ import (
 	"github.com/cmj0121/cardout/internal/store"
 )
 
-// GitHubApp is the GitHub App the server reads installed repositories through; *gitsrc.App
-// is the real one.
+// GitHubApp is the GitHub App the server reads installed repositories and guards their pull
+// requests through; *gitsrc.App is the real one.
 type GitHubApp interface {
 	// Slug names the App's install page.
 	Slug(ctx context.Context) (string, error)
@@ -20,6 +20,12 @@ type GitHubApp interface {
 	InstallationToken(ctx context.Context, id int64) (gitsrc.InstallationToken, error)
 	// InstallationRepos lists the full names of the repositories an installation token reaches.
 	InstallationRepos(ctx context.Context, token string) ([]string, error)
+	// PullRequest reads a pull request of fullName with an installation token.
+	PullRequest(ctx context.Context, token, fullName string, number int) (gitsrc.PullRequest, error)
+	// PullFiles lists the files a pull request of fullName changes with an installation token.
+	PullFiles(ctx context.Context, token, fullName string, number int) ([]gitsrc.PullFile, error)
+	// SetCommitStatus sets a status on commit sha of fullName with an installation token.
+	SetCommitStatus(ctx context.Context, token, fullName, sha string, st gitsrc.CommitStatus) error
 }
 
 // WithGitHubApp enables the GitHub App: workspaces link an installation of app, and the

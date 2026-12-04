@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -8,11 +9,15 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"path"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
 )
 
@@ -32,7 +37,9 @@ var (
 
 // webhooks takes the GitHub App's webhooks. A webhook is only a signal: a push to a repository's
 // default branch starts its merge check, which reads the commits from GitHub itself with the
-// installation's token, so nothing in the payload is trusted beyond which repository to check.
+// installation's token, and a pull request opened or updated gets its cardout/guard status from
+// the files GitHub lists for it, so nothing in the payload is trusted beyond which repository
+// and pull request to check.
 type webhooks struct {
 	st          store.Store
 	mc          *MergeChecker
@@ -145,6 +152,20 @@ func (w *webhooks) serve(c *gin.Context) {
 			return
 		}
 		res = gin.H{"status": "accepted", "checks": n}
+	case "pull_request":
+		var ev pullEvent
+		if err := json.Unmarshal(body, &ev); err != nil {
+			errorJSON(c, http.StatusBadRequest, string(store.Invalid), "the pull_request payload is not JSON")
+			return
+		}
+		if guardedActions[ev.Action] {
+			n, err := w.guard(c, ev)
+			if err != nil {
+				errorJSON(c, http.StatusInternalServerError, "internal", "internal error")
+				return
+			}
+			res = gin.H{"status": "accepted", "guards": n}
+		}
 	}
 	if _, err := w.st.WebhookDelivery(ctx, delivery); err != nil {
 		w.logger.Error().Err(err).Msg("github webhook: record delivery")
@@ -161,30 +182,12 @@ func (w *webhooks) push(c *gin.Context, ev pushEvent) (int, error) {
 	if !ok || ev.Installation == nil || ev.Repository.FullName == "" {
 		return 0, nil
 	}
-	ctx := c.Request.Context()
-	ws, err := w.st.InstallationWorkspace(ctx, ev.Installation.ID)
-	if store.CodeOf(err) == store.NotFound {
-		return 0, nil
-	}
+	ctx, ws, repos, err := w.linkedRepos(c, ev.Installation.ID, ev.Repository.FullName)
 	if err != nil {
-		w.logger.Error().Err(err).Msg("github webhook: installation")
-		return 0, err
-	}
-	ctx = store.InWorkspace(ctx, ws)
-	repos, err := w.st.ListReadable(ctx)
-	if err != nil {
-		w.logger.Error().Err(err).Msg("github webhook: list repositories")
 		return 0, err
 	}
 	n := 0
 	for _, repo := range repos {
-		u, err := store.ParseRepoURL(deref(repo.URL))
-		if err != nil || !u.GitHub || !strings.EqualFold(u.Owner+"/"+u.Name, ev.Repository.FullName) {
-			continue
-		}
-		if home, err := w.st.RepoWorkspace(ctx, repo.Hash); err != nil || home != ws {
-			continue
-		}
 		rules, err := w.st.GetRules(ctx, repo.Hash)
 		if err != nil {
 			continue
@@ -203,4 +206,161 @@ func (w *webhooks) push(c *gin.Context, ev pushEvent) (int, error) {
 	w.logger.Info().Int64("installation", ev.Installation.ID).Str("repo", ev.Repository.FullName).
 		Str("branch", branch).Int("checks", n).Msg("github webhook: push")
 	return n, nil
+}
+
+// linkedRepos returns the repositories of the workspace linked to installation id that are
+// fullName ("owner/name") and live in that workspace, with a context in it; none when no
+// workspace is linked, and an error when the store failed before it could tell.
+func (w *webhooks) linkedRepos(c *gin.Context, id int64, fullName string) (context.Context, int64, []store.Repo, error) {
+	ctx := c.Request.Context()
+	ws, err := w.st.InstallationWorkspace(ctx, id)
+	if store.CodeOf(err) == store.NotFound {
+		return ctx, 0, nil, nil
+	}
+	if err != nil {
+		w.logger.Error().Err(err).Msg("github webhook: installation")
+		return ctx, 0, nil, err
+	}
+	ctx = store.InWorkspace(ctx, ws)
+	all, err := w.st.ListReadable(ctx)
+	if err != nil {
+		w.logger.Error().Err(err).Msg("github webhook: list repositories")
+		return ctx, ws, nil, err
+	}
+	var repos []store.Repo
+	for _, repo := range all {
+		u, err := store.ParseRepoURL(deref(repo.URL))
+		if err != nil || !u.GitHub || !strings.EqualFold(u.Owner+"/"+u.Name, fullName) {
+			continue
+		}
+		if home, err := w.st.RepoWorkspace(ctx, repo.Hash); err != nil || home != ws {
+			continue
+		}
+		repos = append(repos, repo)
+	}
+	return ctx, ws, repos, nil
+}
+
+// guardContext is the commit status context the server sets on every pull request.
+const guardContext = "cardout/guard"
+
+// maxStatusDescription is the longest commit status description GitHub keeps.
+const maxStatusDescription = 140
+
+// guardedActions are the pull_request actions that set a new head to guard.
+var guardedActions = map[string]bool{"opened": true, "synchronize": true, "reopened": true}
+
+// pullEvent is the part of a pull_request webhook the server reads.
+type pullEvent struct {
+	Action     string `json:"action"`
+	Number     int    `json:"number"`
+	Repository struct {
+		FullName string `json:"full_name"`
+	} `json:"repository"`
+	Installation *struct {
+		ID int64 `json:"id"`
+	} `json:"installation"`
+}
+
+// guard sets the cardout/guard status on the head of pull request ev.Number when ev's repository
+// is one of the workspace linked to ev's installation and that installation's token covers it;
+// it returns how many statuses it set (0 or 1). The head and its files are read from GitHub with
+// the installation token. Any failure is returned, pausing the installation on a rate limit.
+func (w *webhooks) guard(c *gin.Context, ev pullEvent) (int, error) {
+	tokens := w.mc.creds.app
+	if tokens == nil || ev.Installation == nil || ev.Number <= 0 || ev.Repository.FullName == "" {
+		return 0, nil
+	}
+	ctx, _, repos, err := w.linkedRepos(c, ev.Installation.ID, ev.Repository.FullName)
+	if err != nil || len(repos) == 0 {
+		return 0, err
+	}
+	u, err := store.ParseRepoURL(deref(repos[0].URL))
+	if err != nil {
+		return 0, nil
+	}
+	inst, fullName := ev.Installation.ID, u.Owner+"/"+u.Name
+	log := w.logger.With().Int64("installation", inst).Str("repo", fullName).Int("pull", ev.Number).Logger()
+	if until := tokens.pausedUntil(inst); !until.IsZero() {
+		log.Warn().Time("until", until).Msg("github webhook: pull request guard paused by a rate limit")
+		return 0, &gitsrc.ReadError{Reason: gitsrc.ReasonRateLimited, Until: until}
+	}
+	token, covered, err := tokens.forRepo(ctx, inst, fullName)
+	if err == nil && !covered {
+		return 0, nil
+	}
+	var sha string
+	var st gitsrc.CommitStatus
+	if err == nil {
+		sha, st, err = guardStatus(ctx, tokens.app, token, fullName, ev.Number)
+	}
+	if err == nil {
+		err = tokens.app.SetCommitStatus(ctx, token, fullName, sha, st)
+	}
+	if err != nil {
+		w.mc.creds.rateLimited(inst, err)
+		log.Error().Err(err).Msg("github webhook: pull request guard")
+		return 0, err
+	}
+	log.Info().Str("sha", sha).Str("state", st.State).Msg("github webhook: pull request guard")
+	return 1, nil
+}
+
+// guardStatus reads pull request number's head and files and judges them: a failure when a file
+// it changes, renames or renames away is a rules file, or when it changes more files than GitHub
+// lists; a success otherwise.
+func guardStatus(ctx context.Context, app GitHubApp, token, fullName string, number int) (string, gitsrc.CommitStatus, error) {
+	pr, err := app.PullRequest(ctx, token, fullName, number)
+	if err != nil {
+		return "", gitsrc.CommitStatus{}, err
+	}
+	tooMany := gitsrc.CommitStatus{State: gitsrc.StatusFailure, Context: guardContext,
+		Description: "Over 3000 files changed, so a .cardout.yaml change cannot be ruled out: a human must review"}
+	if pr.ChangedFiles > gitsrc.MaxPullFiles {
+		return pr.HeadSHA, tooMany, nil
+	}
+	files, err := app.PullFiles(ctx, token, fullName, number)
+	if e, ok := errors.AsType[*gitsrc.ReadError](err); ok && e.Reason == gitsrc.ReasonTooLarge {
+		return pr.HeadSHA, tooMany, nil
+	}
+	if err != nil {
+		return "", gitsrc.CommitStatus{}, err
+	}
+	var hits []string
+	for _, f := range files {
+		for _, name := range []string{f.Filename, f.PreviousFilename} {
+			if isRulesFile(name) {
+				hits = append(hits, name)
+				break
+			}
+		}
+	}
+	if len(hits) == 0 {
+		return pr.HeadSHA, gitsrc.CommitStatus{State: gitsrc.StatusSuccess, Context: guardContext,
+			Description: "No .cardout.yaml changed"}, nil
+	}
+	return pr.HeadSHA, gitsrc.CommitStatus{State: gitsrc.StatusFailure, Context: guardContext,
+		Description: rulesChangedDescription(hits)}, nil
+}
+
+// isRulesFile reports whether name, a repository path, is a .cardout.yaml or .cardout.yml in any
+// directory, in any case.
+func isRulesFile(name string) bool {
+	base := strings.ToLower(path.Base(name))
+	return name != "" && (base == ".cardout.yaml" || base == ".cardout.yml")
+}
+
+// rulesChangedDescription names the first of hits, with +N for the rest, and asks for a human
+// review, within maxStatusDescription characters: a long path keeps its end.
+func rulesChangedDescription(hits []string) string {
+	suffix := " changes the CardOut rules: a human must review"
+	if len(hits) > 1 {
+		suffix = " +" + strconv.Itoa(len(hits)-1) + suffix
+	}
+	name := hits[0]
+	if budget := maxStatusDescription - utf8.RuneCountInString(suffix); utf8.RuneCountInString(name) > budget {
+		r := []rune(name)
+		name = "…" + string(r[len(r)-(budget-1):])
+	}
+	return name + suffix
 }
