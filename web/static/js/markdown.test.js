@@ -1,7 +1,7 @@
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 
-import { markdown, safeHref } from "./markdown.js";
+import { markdown, plainText, safeHref } from "./markdown.js";
 
 class FakeEl {
   constructor(tag) {
@@ -304,4 +304,32 @@ test("card keys in code and links stay as they are", () => {
   assert.equal(md("CO-7-x and XCO-7", opts), "<p>CO-7-x and XCO-7</p>");
   const node = markdown("CO-7 <b>CO-3F9A1B2C-1</b>", "", opts);
   assertSafe(node);
+});
+
+test("plainText keeps the first paragraph as one line of plain text", () => {
+  assert.equal(
+    plainText(
+      "Needs **an** `example` and [docs](https://x.test).\nSee *it*.\n\nLater.",
+    ),
+    "Needs an example and docs. See it.",
+  );
+  assert.equal(plainText("# Head ~~old~~\n\nbody"), "Head old");
+  assert.equal(plainText("> quoted _text_\n\nafter"), "quoted text");
+  assert.equal(plainText("- one `a`\n- two\n\nafter"), "one a; two");
+  assert.equal(plainText("![shot](https://x.test/a.png) seen"), "shot seen");
+  assert.equal(plainText("- [x] done task"), "done task");
+  assert.equal(plainText("|a|b|\n|-|-|\n|1|2|"), "a | b");
+});
+
+test("plainText drops fenced code, rules and raw HTML blocks", () => {
+  assert.equal(
+    plainText(
+      "```text\nFAIL ./...\n```\n\n---\n\n<div>\nraw\n</div>\n\nTests failed.",
+    ),
+    "Tests failed.",
+  );
+  assert.equal(plainText("```\nonly code\n```"), "");
+  assert.equal(plainText(""), "");
+  assert.equal(plainText(null), "");
+  assert.equal(plainText("a & b < c"), "a & b < c");
 });

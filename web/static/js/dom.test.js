@@ -5,6 +5,7 @@ import {
   avatar,
   clear,
   h,
+  holdTips,
   icon,
   iconAction,
   ICON_NAMES,
@@ -574,4 +575,97 @@ test("tabbed keys move over the enabled tabs only, wrapping, with focus", () => 
   assert.equal(press(ui, ui.buttons[2], "Enter"), false);
   assert.equal(press(ui, ui.tablist, "ArrowLeft"), false, "only a tab moves");
   assert.equal(ui.selected(), "c");
+});
+
+test("holdTips opens a host's tip on a long touch and swallows its click", () => {
+  const timers = [];
+  const doc = {
+    defaultView: { innerWidth: 360, innerHeight: 640 },
+    on: {},
+    addEventListener(type, fn, capture) {
+      assert.equal(capture, true);
+      this.on[type] = fn;
+    },
+    removeEventListener(type) {
+      delete this.on[type];
+    },
+  };
+  const classes = (el) => {
+    const set = new Set();
+    el.classList = {
+      add: (c) => set.add(c),
+      remove: (c) => set.delete(c),
+      contains: (c) => set.has(c),
+    };
+    return el;
+  };
+  const tipEl = classes({
+    style: { setProperty() {}, removeProperty() {} },
+    getBoundingClientRect: () => ({
+      left: 10,
+      right: 100,
+      top: 10,
+      bottom: 40,
+    }),
+  });
+  tipEl.classList.add("tip");
+  const host = classes({ children: [tipEl] });
+  const other = classes({ children: [] });
+  const inHost = { closest: () => host };
+  const outside = { closest: () => null };
+  const stop = holdTips(doc, {
+    delay: 500,
+    setTimer: (fn, ms) => timers.push({ fn, ms }) - 1,
+    clearTimer: (id) => (timers[id].cleared = true),
+  });
+  const ev = (type, extra = {}) => {
+    const e = { type, prevented: false, stopped: false, ...extra };
+    e.preventDefault = () => (e.prevented = true);
+    e.stopPropagation = () => (e.stopped = true);
+    doc.on[type](e);
+    return e;
+  };
+  const touch = (target, x = 0, y = 0) =>
+    ev("pointerdown", { target, pointerType: "touch", clientX: x, clientY: y });
+
+  ev("pointerdown", { target: inHost, pointerType: "mouse" });
+  assert.equal(timers.length, 0, "a mouse has hover; no hold");
+
+  touch(inHost);
+  assert.equal(timers[0].ms, 500);
+  assert.equal(ev("contextmenu").prevented, true);
+  timers[0].fn();
+  assert.ok(host.classList.contains("tip-open"));
+  ev("pointerup");
+  const click = ev("click");
+  assert.ok(
+    click.prevented && click.stopped,
+    "the press does not follow the link",
+  );
+  assert.equal(ev("click").prevented, false, "only the one click");
+
+  ev("keydown", { key: "Escape" });
+  assert.ok(!host.classList.contains("tip-open"));
+
+  touch(inHost, 0, 0);
+  ev("pointermove", { clientX: 30, clientY: 0 });
+  assert.ok(timers[1].cleared, "a drag or scroll is no hold");
+
+  touch(inHost);
+  timers[2].fn();
+  touch(outside);
+  assert.ok(
+    !host.classList.contains("tip-open"),
+    "a touch elsewhere closes it",
+  );
+
+  touch(inHost);
+  ev("pointercancel");
+  assert.ok(timers[3].cleared);
+  touch({ closest: () => other });
+  timers[4].fn();
+  assert.ok(other.classList.contains("tip-open"));
+  stop();
+  assert.ok(!other.classList.contains("tip-open"));
+  assert.deepEqual(doc.on, {});
 });

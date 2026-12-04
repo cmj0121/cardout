@@ -14,6 +14,7 @@ import {
   avatar,
   clear,
   h,
+  holdTips,
   iconAction,
   loadingIn,
   watchTips,
@@ -78,6 +79,7 @@ try {
 }
 const root = document.getElementById("app");
 watchTips(document);
+holdTips(document);
 let cleanup = null;
 let renders = 0;
 // The list view on screen (overview, board or status) and the last one the user chose.

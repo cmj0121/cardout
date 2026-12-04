@@ -1,8 +1,10 @@
-import { clear, h, iconAction } from "../dom.js";
+import { clear, h, iconAction, tip } from "../dom.js";
+import { blockTipBody, noReason } from "../blockreason.js";
 import { enableDrag } from "../dnd.js";
 import { SIDE_STATUSES } from "../model.js";
 import {
   LABELS,
+  blockedOf,
   carry,
   cardFace,
   enableDrops,
@@ -19,7 +21,7 @@ import { formatDate, getLocale, t } from "../i18n.js";
 import { markdown } from "../markdown.js";
 import { shortKey } from "../cardkey.js";
 
-export const noReason = () => t("status.noReason");
+export { noReason };
 
 // The latest move into blocked: why and when, or null when there is none.
 export function blockReason(card) {
@@ -62,11 +64,12 @@ export const unblockHash = (card) => `#/card/${card.key}?action=unblock`;
 export function blockedRow(card) {
   const reason = blockReason(card);
   const at = reason?.at ?? card.updatedAt;
+  const tipId = `block-tip-${card.key}`;
   return h(
     "li",
     {
       class: "blocked-row",
-      dataset: { key: card.key, type: card.type },
+      dataset: { key: card.key, type: card.type, holdTip: "" },
       draggable: "true",
     },
     h(
@@ -82,7 +85,12 @@ export function blockedRow(card) {
     ),
     h(
       "a",
-      { class: "card-subject", href: `#/card/${card.key}`, draggable: "false" },
+      {
+        class: "card-subject",
+        href: `#/card/${card.key}`,
+        draggable: "false",
+        "aria-describedby": tipId,
+      },
       card.subject,
     ),
     reason?.text
@@ -100,6 +108,7 @@ export function blockedRow(card) {
         draggable: "false",
       }),
     ),
+    tip(blockTipBody(card), { id: tipId, "aria-hidden": "true" }),
   );
 }
 
@@ -179,7 +188,7 @@ export function dropRail() {
 // where a dragged card goes. The repo and general actions live in the navbar.
 export function statusBar({ filter, status, side }) {
   return subbar(
-    sideLinks(sideCounts(side), filter, status),
+    sideLinks(sideCounts(side), filter, status, null, blockedOf(side)),
     status === "blocked" && dropRail(),
   );
 }

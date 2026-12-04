@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { createFakeApi } from "../../../testdata/fake-api.js";
+import { installDom } from "../../../testdata/fake-dom.js";
 import { TYPES } from "../model.js";
 import {
   blockedRow,
@@ -344,5 +345,62 @@ test("the Blocked and Closed pages' title explains its status on hover and focus
       text(tip),
       status === "blocked" ? /without a human/ : /it is final/,
     );
+  }
+});
+
+test("a blocked row's tip names the cause and the reviewer's summary", () => {
+  const { uninstall } = installDom();
+  try {
+    const card = {
+      key: "CO-AB12CD34-5",
+      type: "task",
+      status: "blocked",
+      subject: "s",
+      blockCause: "review_limit",
+      updatedAt: "2026-11-24T09:00:00Z",
+      activity: [
+        ev("2026-11-23T09:00:00Z", "block", {
+          from: "verifying",
+          to: "blocked",
+          text: "Rename the `--x` flag.\n\nMore detail.",
+        }),
+        ev("2026-11-23T09:00:00Z", "block", {
+          text: "Review round limit reached",
+        }),
+      ],
+    };
+    const row = blockedRow(card);
+    assert.equal(row.dataset.holdTip, "");
+    const tip = row.children.at(-1);
+    assert.equal(tip.className, "tip");
+    assert.equal(tip.id, "block-tip-CO-AB12CD34-5");
+    assert.equal(tip.attrs["aria-hidden"], "true");
+    assert.equal(
+      tip.textContent,
+      "Review round limit reached Rename the --x flag.",
+    );
+    const subject = row.querySelector(".card-subject");
+    assert.equal(subject.attrs["aria-describedby"], tip.id);
+  } finally {
+    uninstall();
+  }
+});
+
+test("the status bar's Blocked link shows the blocked cards' reasons", () => {
+  const { uninstall } = installDom();
+  try {
+    const bar = statusBar({
+      filter: { repo: "AB12CD34", type: [] },
+      status: "closed",
+      side: [
+        { key: "CO-AB12CD34-1", status: "blocked", activity: [] },
+        { key: "CO-AB12CD34-2", status: "closed", activity: [] },
+      ],
+    });
+    const link = bar.querySelector(".side-blocked");
+    assert.equal(link.attrs["aria-describedby"], "side-tip-blocked");
+    assert.equal(link.querySelectorAll(".side-tip-line").length, 1);
+  } finally {
+    uninstall();
   }
 });

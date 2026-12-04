@@ -11,6 +11,7 @@ import {
 } from "../dom.js";
 import { afterCarry, carrying, enableDropZone, enableReorder } from "../dnd.js";
 import { menu } from "../menu.js";
+import { blockTipBody } from "../blockreason.js";
 import { agentLogo } from "../agents.js";
 import { matchesSearch, shortKey } from "../cardkey.js";
 import {
@@ -682,26 +683,68 @@ export function cardFace(card, opts = {}) {
 // The off-board lists' icons, the same as their navbar views'.
 const SIDE_ICONS = { blocked: "blocked", closed: "closed" };
 
-export function sideLinks(counts, f, current = null, workspace = null) {
+// The most blocked cards the Blocked link's tip lists; the rest are counted.
+export const SIDE_TIP_MAX = 8;
+
+// The Blocked link's tip: a line per blocked card with its key, the cause's
+// label and the one-line summary of why.
+export function blockedTip(blocked, id) {
+  const shown = blocked.slice(0, SIDE_TIP_MAX);
+  const rest = blocked.length - shown.length;
+  const el = tip(
+    [
+      shown.map((c) =>
+        h(
+          "span",
+          { class: "side-tip-line", dataset: { key: c.key } },
+          h("span", { class: "side-tip-key" }, shortKey(c)),
+          " ",
+          blockTipBody(c),
+        ),
+      ),
+      rest > 0 &&
+        h("span", { class: "side-tip-more" }, t("status.more", { n: rest })),
+    ],
+    { id, "aria-hidden": "true" },
+  );
+  el.className = "tip side-tip";
+  return el;
+}
+
+// blocked: the blocked cards, whose reasons the Blocked link shows on hover,
+// keyboard focus and a long press.
+export function sideLinks(
+  counts,
+  f,
+  current = null,
+  workspace = null,
+  blocked = [],
+) {
   return h(
     "nav",
     { class: "side-links", "aria-label": t("board.side") },
-    SIDE_STATUSES.map((s) =>
-      h(
+    SIDE_STATUSES.map((s) => {
+      const tipped = s === "blocked" && blocked.length > 0;
+      const tipId = tipped ? "side-tip-blocked" : null;
+      return h(
         "a",
         {
           class: `side-link side-${s}${s === "blocked" && counts[s] > 0 ? " side-hot" : ""}`,
           href: sideHash(s, f, workspace),
-          dataset: { status: s },
+          dataset: tipped ? { status: s, holdTip: "" } : { status: s },
           "aria-current": s === current ? "page" : null,
+          "aria-describedby": tipId,
         },
         icon(SIDE_ICONS[s], { active: s === current }),
         LABELS[s],
         h("span", { class: "count" }, counts[s]),
-      ),
-    ),
+        tipped && blockedTip(blocked, tipId),
+      );
+    }),
   );
 }
+
+export const blockedOf = (side) => side.filter((c) => c.status === "blocked");
 
 // A row's overflow: its secondary actions, names written out, behind one
 // More button; label names the button when the row needs its own.
@@ -815,7 +858,7 @@ export function boardBar({
       typeMark,
     ),
     search,
-    sideLinks(sideCounts(side), filter, null, workspace),
+    sideLinks(sideCounts(side), filter, null, workspace, blockedOf(side)),
   );
 }
 

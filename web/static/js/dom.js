@@ -755,6 +755,80 @@ export function watchTips(doc = globalThis.document) {
   doc.addEventListener("focusin", place);
 }
 
+// How long a touch rests on a [data-hold-tip] host before its tip opens.
+export const HOLD_MS = 500;
+// How far a touch may move and still count as resting, in pixels.
+const HOLD_SLOP = 10;
+
+// Touch has no hover: a long press on a [data-hold-tip] host opens its tip
+// (.tip-open on the host) and swallows the click and context menu the press
+// would cause. The next touch elsewhere, or Escape, closes it. → stop().
+export function holdTips(
+  doc = globalThis.document,
+  { delay = HOLD_MS, setTimer = setTimeout, clearTimer = clearTimeout } = {},
+) {
+  let timer = null;
+  let start = null;
+  let open = null;
+  let swallow = false;
+  const cancel = () => {
+    if (timer != null) clearTimer(timer);
+    timer = null;
+  };
+  const close = () => {
+    open?.classList.remove("tip-open");
+    open = null;
+  };
+  const on = {
+    pointerdown(e) {
+      cancel();
+      swallow = false;
+      const host = e.target?.closest?.("[data-hold-tip]");
+      if (open && open !== host) close();
+      if (e.pointerType !== "touch" || !host) return;
+      start = { x: e.clientX, y: e.clientY };
+      timer = setTimer(() => {
+        timer = null;
+        close();
+        open = host;
+        swallow = true;
+        host.classList.add("tip-open");
+        const el = tipFor(host);
+        if (el) placeTip(el, doc.defaultView);
+      }, delay);
+    },
+    pointermove(e) {
+      if (timer == null || !start) return;
+      const far =
+        Math.abs(e.clientX - start.x) > HOLD_SLOP ||
+        Math.abs(e.clientY - start.y) > HOLD_SLOP;
+      if (far) cancel();
+    },
+    pointerup: cancel,
+    pointercancel: cancel,
+    contextmenu(e) {
+      if (swallow || timer != null) e.preventDefault();
+    },
+    click(e) {
+      if (!swallow) return;
+      swallow = false;
+      e.preventDefault();
+      e.stopPropagation();
+    },
+    keydown(e) {
+      if (e.key === "Escape") close();
+    },
+  };
+  for (const [type, fn] of Object.entries(on))
+    doc.addEventListener(type, fn, true);
+  return () => {
+    cancel();
+    close();
+    for (const [type, fn] of Object.entries(on))
+      doc.removeEventListener(type, fn, true);
+  };
+}
+
 export function illustration(name) {
   const root = svgElement("svg", {
     class: `art art-${name}`,

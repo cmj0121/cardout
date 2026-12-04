@@ -364,6 +364,17 @@ export default {
   "status.empty.closed": "No closed cards yet.",
   "status.noReason": "No block reason recorded",
   "status.blockedAt": "Blocked {when}",
+  "status.more": "+{n} more",
+  "blockCause.retry_limit": "Retry limit reached",
+  "blockCause.merge_limit": "Merge check limit reached",
+  "blockCause.review_limit": "Review round limit reached",
+  "blockCause.missing_ac": "Missing acceptance criteria",
+  "blockCause.base_closed": "Base card closed",
+  "blockCause.question": "Question for a human",
+  "blockCause.proposal": "Proposal to settle",
+  "blockCause.gaps": "Goal has gaps",
+  "blockCause.agent_failed": "Agent failed",
+  "blockCause.unknown": "Blocked",
 
   // Run reports
   "runs.title": "Recent runs",
