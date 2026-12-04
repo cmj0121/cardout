@@ -370,7 +370,12 @@ test("a review-limit row shows the reviewer's comment, not the notice", () => {
     const reason = row.querySelector(".block-reason");
     assert.equal(reason.textContent, "Rename the --x flag.");
     assert.ok(reason.querySelector("code"));
-    assert.doesNotMatch(row.textContent, /Review round limit reached/);
+    const chip = row.querySelector(".cause-chip");
+    assert.equal(chip.textContent, "Review round limit reached");
+    assert.doesNotMatch(
+      row.textContent.replace(chip.textContent, ""),
+      /Review round limit reached/,
+    );
   } finally {
     uninstall();
   }
@@ -604,6 +609,62 @@ test("render shows both groups on the Blocked page and lets each list's rows be 
     );
     stop();
   } finally {
+    uninstall();
+  }
+});
+
+test("each blocked row names its cause in a chip coloured by its group", () => {
+  const { uninstall } = installDom();
+  try {
+    const chip = (blockCause) =>
+      blockedRow(causeCard(1, blockCause)).querySelector(
+        ".blocked-head > .cause-chip",
+      );
+    for (const [cause, label, group] of [
+      ["retry_limit", "Retry limit reached", "limit"],
+      ["merge_limit", "Merge check limit reached", "limit"],
+      ["review_limit", "Review round limit reached", "decision"],
+      ["question", "Question for a human", "decision"],
+      [null, "Blocked", "decision"],
+      [undefined, "Blocked", "decision"],
+      ["nonsense", "Blocked", "decision"],
+    ]) {
+      const el = chip(cause);
+      assert.equal(el.textContent, label, String(cause));
+      assert.equal(el.dataset.group, group, String(cause));
+    }
+  } finally {
+    uninstall();
+  }
+});
+
+test("the cause chip is translated, the reason text is not", () => {
+  const { uninstall } = installDom();
+  setLocale("zh-TW");
+  try {
+    const row = blockedRow(
+      blockedCard(
+        [
+          ev("2026-11-23T09:00:00Z", "block", {
+            from: "processing",
+            to: "blocked",
+            text: "Retry limit reached after 3 tries",
+          }),
+        ],
+        { blockCause: "retry_limit" },
+      ),
+    );
+    assert.equal(row.querySelector(".cause-chip").textContent, "重試次數用盡");
+    assert.equal(
+      row.querySelector(".block-reason").textContent,
+      "Retry limit reached after 3 tries",
+    );
+    assert.equal(
+      blockedRow(causeCard(2, null)).querySelector(".cause-chip").textContent,
+      "已阻擋",
+    );
+  } finally {
+    setLocale("en");
     uninstall();
   }
 });
