@@ -19,7 +19,7 @@ func TestOverview(t *testing.T) {
 	block := func(key, reason string) {
 		t.Helper()
 		setStatus(t, s, key, "queued")
-		if _, err := s.BlockCard(ctx, key, reason, hold(t, s, key, agentA)); err != nil {
+		if _, err := s.BlockCard(ctx, key, reason, "", hold(t, s, key, agentA)); err != nil {
 			t.Fatalf("BlockCard %s: %v", key, err)
 		}
 	}

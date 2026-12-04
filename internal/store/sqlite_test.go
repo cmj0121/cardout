@@ -1302,7 +1302,7 @@ func TestHolderOnly(t *testing.T) {
 	refused := map[string]func(by Actor) error{
 		"status":  func(by Actor) error { _, err := s.SetStatus(ctx, ka(3), "processing", "x", by); return err },
 		"comment": func(by Actor) error { _, err := s.Comment(ctx, ka(3), "x", by); return err },
-		"block":   func(by Actor) error { _, err := s.BlockCard(ctx, ka(3), "x", by); return err },
+		"block":   func(by Actor) error { _, err := s.BlockCard(ctx, ka(3), "x", "", by); return err },
 		"close":   func(by Actor) error { _, err := s.CloseCard(ctx, ka(3), "x", by); return err },
 		"release": func(by Actor) error { _, err := s.ReleaseCard(ctx, ka(3), "", by); return err },
 		"renew":   func(by Actor) error { _, err := s.RenewCard(ctx, ka(3), by); return err },
@@ -1550,9 +1550,9 @@ func TestBlockReleaseClose(t *testing.T) {
 		held[k] = hold(t, s, k, agentA)
 	}
 
-	_, err := s.BlockCard(ctx, ka(3), " ", held[ka(3)])
+	_, err := s.BlockCard(ctx, ka(3), " ", "", held[ka(3)])
 	wantCode(t, err, Invalid)
-	card, err := s.BlockCard(ctx, ka(3), "needs a decision", held[ka(3)])
+	card, err := s.BlockCard(ctx, ka(3), "needs a decision", "", held[ka(3)])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1594,7 +1594,7 @@ func TestUnblockResetsCounters(t *testing.T) {
 	if _, err := s.db.Exec(s.q("UPDATE cards SET passed_at = 'x', merge_due_at = 'x', merge_checks = 2 WHERE key = ?"), ka(3)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.BlockCard(ctx, ka(3), "stuck", claude); err != nil {
+	if _, err := s.BlockCard(ctx, ka(3), "stuck", "", claude); err != nil {
 		t.Fatal(err)
 	}
 	card, err := s.Unblock(ctx, ka(3), "processing", "go on", human)

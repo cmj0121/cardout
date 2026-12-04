@@ -129,7 +129,7 @@ func TestGoalBlockAndReopen(t *testing.T) {
 	before, _ := s.ListCards(ctx, CardFilter{Repo: repoA})
 	claude := hold(t, s, ka(2), agentA)
 	gaps := "## 未達成的 AC\n\n- AC 1: no test\n\n```json\n[{\"type\":\"task\",\"subject\":\"Add the test\",\"summary\":\"why\",\"ac\":[\"a test covers it\"]}]\n```"
-	c, err := s.BlockCard(ctx, ka(2), gaps, claude)
+	c, err := s.BlockCard(ctx, ka(2), gaps, "", claude)
 	if err != nil || c.Status != "blocked" || c.Pick != nil || last(c).Text != gaps || last(c).Kind != "block" {
 		t.Fatalf("blocked story = %+v, %v", c, err)
 	}
