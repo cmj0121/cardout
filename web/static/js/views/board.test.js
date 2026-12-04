@@ -56,6 +56,8 @@ import {
   sideCounts,
   sideHash,
   sideLinks,
+  SIDE_TIP_MAX,
+  blockedOf,
   LABELS,
   pile,
   render,
@@ -2098,5 +2100,60 @@ test("a search that misses shows only Clear filter and the count, which clears i
     assert.deepEqual(b.went, [], "no type filter: nothing to navigate");
   } finally {
     b.done();
+  }
+});
+
+test("the Blocked link lists each blocked card's key, cause and summary on hover", () => {
+  const { uninstall } = installDom();
+  try {
+    const f = { repo: "3F9A1B2C", type: [] };
+    const blocked = Array.from({ length: SIDE_TIP_MAX + 2 }, (_, i) => ({
+      key: `CO-3F9A1B2C-${i + 1}`,
+      status: "blocked",
+      blockCause: i === 0 ? "missing_ac" : "question",
+      activity: [
+        {
+          at: "2026-11-23T09:00:00Z",
+          kind: "block",
+          to: "blocked",
+          text: i === 0 ? "" : `Which **option** for ${i + 1}?`,
+        },
+      ],
+    }));
+    const side = [...blocked, { key: "CO-3F9A1B2C-99", status: "closed" }];
+    assert.deepEqual(blockedOf(side), blocked);
+    const [link, closed] = sideLinks(
+      { blocked: blocked.length, closed: 1 },
+      f,
+      null,
+      null,
+      blocked,
+    ).children;
+    assert.equal(link.attrs["aria-describedby"], "side-tip-blocked");
+    assert.equal(link.dataset.holdTip, "");
+    const tip = link.children.at(-1);
+    assert.equal(tip.id, "side-tip-blocked");
+    assert.equal(tip.className, "tip side-tip");
+    assert.equal(tip.attrs.role, "tooltip");
+    const lines = tip.querySelectorAll(".side-tip-line");
+    assert.equal(lines.length, SIDE_TIP_MAX);
+    assert.equal(
+      lines[0].textContent,
+      "CO-1 Missing acceptance criteria No block reason recorded",
+    );
+    assert.equal(
+      lines[1].textContent,
+      "CO-2 Question for a human Which option for 2?",
+    );
+    assert.equal(tip.querySelector(".side-tip-more").textContent, "+2 more");
+    assert.equal(closed.attrs["aria-describedby"], undefined);
+    assert.equal(closed.querySelector(".tip"), null);
+
+    const none = sideLinks({ blocked: 0, closed: 1 }, f).children[0];
+    assert.equal(none.attrs["aria-describedby"], undefined);
+    assert.equal(none.dataset.holdTip, undefined);
+    assert.equal(none.querySelector(".tip"), null);
+  } finally {
+    uninstall();
   }
 });
