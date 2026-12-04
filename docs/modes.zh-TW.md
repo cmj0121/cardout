@@ -477,8 +477,9 @@ GitHub 可能在看板不知情的情況下撤銷 token：例如如上所述撤�
 
 Workspace 可以透過安裝在其帳號或組織上的 GitHub App 讀取 repo，不再需要 repo 自己的 token 或成員的登入。註冊一個
 GitHub App，給它 contents 與 metadata 的讀取權限（要同步 [GitHub issue](api.zh-TW.md#同步到-issue) 時再加 issues
-的寫入權限），把 **Setup URL** 設成 `<看板 origin>/github/app/setup`、**Callback URL** 設成上面的登入 callback，
-並產生 private key。三個變數必須一起設定；只設部分時伺服器停止並指出缺少哪些：
+的寫入權限；要用[規則檔防線](#規則檔防線)時再加 pull requests 的讀取權限與 commit statuses 的寫入權限），把
+**Setup URL** 設成 `<看板 origin>/github/app/setup`、**Callback URL** 設成上面的登入 callback，並產生 private
+key。三個變數必須一起設定；只設部分時伺服器停止並指出缺少哪些：
 
 | 變數                            | 值                                                                |
 | ------------------------------- | ----------------------------------------------------------------- |
@@ -522,9 +523,10 @@ workspace 不借用任何登入。
 #### Webhook
 
 把 App 的 **Webhook URL** 設成 `<看板 origin>/webhooks/github`、secret 設成 `CARDOUT_GITHUB_WEBHOOK_SECRET`，並訂閱
-**Push** 事件。推送到 repo 預設分支（或其 `git.default_branch`）後會立即觸發該 repo 的 merge check，trailer 已合入的
-card 在一分鐘內就變成 `merged`，不必等下一次 polling。polling merge check 仍保留為備援，間隔為
-`merge.interval_minutes`。
+**Push** 與 **Pull request** 事件。推送到 repo 預設分支（或其 `git.default_branch`）後會立即觸發該 repo 的 merge
+check，trailer 已合入的 card 在一分鐘內就變成 `merged`，不必等下一次 polling。polling merge check 仍保留為備援，
+間隔為 `merge.interval_minutes`。pull request 開啟、同步（synchronize）或重新開啟時，會得到它的 `cardout/guard`
+status（見[規則檔防線](#規則檔防線)）。
 
 - 只有 `X-Hub-Signature-256` 等於以 secret 對原始 body 計算的 HMAC-SHA256（constant-time 比較）時才接受；缺少或錯誤
   的簽章、或只有 SHA-1 的 `X-Hub-Signature`，回 `401` 且不觸發任何工作。body 超過 1 MiB 回 `413`。簽章正確的
@@ -536,10 +538,50 @@ card 在一分鐘內就變成 `merged`，不必等下一次 polling。polling me
 - webhook 只是觸發訊號。它只觸發 `installation.id` 所連結 workspace 中、URL 指向被推送 repo 的那些 repo；同一個 URL
   在其他 workspace 的副本由各自 installation 的 webhook 或 polling 處理。merge check 自己以 installation token 向
   GitHub 讀取 commit，且只計算帶有自身 repo hash 的 trailer，因此不信任 payload 的任何內容。
+- `push` 回 `202` `{"status": "accepted", "checks": n}`。action 為 `opened`、`synchronize` 或 `reopened` 的
+  `pull_request` 回 `202` `{"status": "accepted", "guards": n}`：設了 status 時 `n` 為 `1`，repo 未連結或
+  installation 未涵蓋它時為 `0`；其他 action 回 `202` `{"status": "ignored"}`。payload 不是 JSON 回 `400`。呼叫
+  GitHub 失敗回 `500` 且不記錄 delivery，GitHub 重新送出時會再試一次；遇到 rate limit 時該 installation 也會暫停
+  （見[背景工作公平分配](#背景工作公平分配)）。
 - `ping` 回 `200`；其他事件回 `202` 且不做任何事。
 
 service mode 下這個路徑不需要 bearer token；public mode 下只要設定了 App，遠端也能連到。在本機請用 tunnel 把 webhook
 轉送到 loopback listener。
+
+#### 規則檔防線
+
+改到 `.cardout.yaml` 或 `.cardout.yml` 的 pull request 會改變每個 agent 遵守的規則，因此不論 `agents.auto_merge`
+怎麼設，都要等人 review。有兩層防線不讓 agent 自行 land 它：
+
+| 防線   | 在哪裡執行                      | 做什麼                                               |
+| ------ | ------------------------------- | ---------------------------------------------------- |
+| Skill  | agent 在 merge 或結束 land 之前 | 讀檔案清單；絕不 merge，以 `rules_change` block card |
+| Server | App 的 `pull_request` webhook   | 在 head commit 上設定 `cardout/guard` commit status  |
+
+skill 端防線一定會執行。server 端防線只在設定了 GitHub App 與其 webhook 時才執行：沒有它們時，skill 端的檢查是
+唯一的防線，GitHub 上沒有任何東西會擋下 merge。
+
+兩層防線的判斷方式相同。pull request 變更的檔案中（改名的檔案看新舊兩個檔名），只要有檔名（任何目錄、不分大小寫）是
+`.cardout.yaml` 或 `.cardout.yml`（`config/.CardOut.YML` 也算），防線就判定失敗。變更超過 3000 個檔案（GitHub
+最多只列出這麼多）的 pull request 也判定失敗，因為無法排除其中有規則檔。server 以 installation token 向 GitHub
+讀取 head 與檔案，從不採信 payload，並把 `cardout/guard` 設為：
+
+- `failure`：指出第一個規則檔（還有更多時加上 `+N`）並要求人 review，或說明變更超過 3000 個檔案；
+- `success`：`No .cardout.yaml changed`，其他情況皆是。
+
+pull request 每次有新的推送，都會在新的 head 上重新設定 status。
+
+要讓 GitHub 強制執行，請為預設分支加上 branch protection rule（或 ruleset），開啟 **Require status checks to pass
+before merging**，並把 `cardout/guard` 加為 required check。App 在任一個 pull request 上設過它之後，它才會出現在
+清單中。之後 `cardout/guard` 失敗的 pull request 沒有 bypass 就無法 merge，不論經按鈕或 API。
+
+這個檢查套用到每個 pull request，包括人自己為了修改規則而開的 pull request。這類 pull request 請用 bypass merge：
+由 repo admin 勾選 **Merge without waiting for requirements to be met** 後 merge（保持 **Do not allow bypassing the
+above settings** 關閉），或在 ruleset 中指定允許 bypass 的人或團隊。bypass 只給人，絕不給 App 或 agent 使用的帳號。
+
+skill 端防線擋下的 pull request，其 card 會以 `rules_change` 原因 block，出現在 Blocked 頁的 **需要人決定** 區。
+review 該 pull request 後在 GitHub 上 merge（使用 bypass），merge check 會自動把 card 標成 `merged`（見
+[規則變更等人審](lifecycle.zh-TW.md#規則變更等人審)）。
 
 #### 背景工作公平分配
 

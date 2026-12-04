@@ -109,6 +109,7 @@ got there, its `merge` event included, so a `closed` card no longer always means
 | `initial` through `verifying`  | `blocked`    | The card it is stacked on is closed without merging.               |
 | `planning`, an empty goal      | `blocked`    | The holder proposes the goal's tasks, or revises its proposal.     |
 | `blocked`                      | any status   | A human resolves it, comments and moves it; never to `merged`.     |
+| `blocked`, `rules_change`      | `merged`     | A human merged its pull request, and the merge check finds it.     |
 | `blocked`, an empty goal       | `queued`     | A human unblocks it, which logs a `queue` event by the human.      |
 | `blocked`, an empty goal       | `initial`    | A human unblocks it, to queue it later.                            |
 | an empty goal, not `closed`    | `initial`    | A card is filed beneath it; its status then follows its cards.     |
@@ -278,7 +279,8 @@ passed verification in `verifying` and a commit carrying its key as a commit tra
   on the default branch carries the key.
 - **Only passed cards are checked.** A card in `initial`, `queued`, `planning` or `processing`, or in `verifying`
   before it passed, is never marked `merged`, even when its commit has landed. A `closed` card is never handled
-  again, and a `blocked` card waits for a human.
+  again, and a `blocked` card waits for a human, except one blocked with cause `rules_change` (see
+  [A rules change waits for a human](#a-rules-change-waits-for-a-human)).
 
 Passing verification does not make a card merged. The holder comments that the card passed, and the card stays in
 `verifying` until its commit is on the default branch, which leaves room for a review, by a human or another
@@ -319,6 +321,25 @@ the board's card view links to the base.
 The old tip of the base branch, which a rebase needs, stays in the stacked card's `stacked on <key> at <sha>`
 comment: `stackedOn` names the base card, not a commit.
 
+### A rules change waits for a human
+
+A pull request that changes `.cardout.yaml` or `.cardout.yml` never lands by an agent, even with `agents.auto_merge`
+on. Before it merges, the agent runs the skill's rules file guard; when the guard finds a rules file (or cannot read
+the whole file list), the agent leaves the pull request open and blocks the card with cause `rules_change`. With a
+GitHub App, its `cardout/guard` commit status also fails on that pull request (see
+[Rules file guard](modes.md#rules-file-guard)).
+
+1. The card shows on the Blocked page under **Needs a decision**, labeled **Rules change to review**, with the
+   agent's note naming each rules file the pull request changes.
+2. A human reviews the pull request on GitHub and, when the change is wanted, merges it there; with `cardout/guard`
+   required, that takes a bypass.
+3. The merge check keeps checking a card blocked with `rules_change` on every check, without counting checks. Once a
+   commit carrying its key lands on the default branch after its `verifyBase`, it marks the card `merged` and clears
+   its `blockCause`. Nobody moves the card by hand.
+
+A human who does not want the change closes the pull request and closes the card, or moves it out of `blocked` to
+have it reworked. A card blocked with any other cause is not checked.
+
 ## Review asks for changes
 
 A reviewer, a person or a pull request checker, may ask for changes on a passed card's pull request ("Request
@@ -352,14 +373,17 @@ when:
 | **Reviews ask for changes**    | Its pull request got "Request changes" as many times as the repository allows.    |
 | **The card is incomplete**     | The repository requires acceptance criteria, and the card has none.               |
 | **The agent needs a decision** | The work depends on a choice only a human can make, or on access the agent lacks. |
+| **The rules file changes**     | Its pull request changes the rules file, so a human must review it.               |
 
 The repository decides which of these rules apply and how strict they are (see [Repository rules](repo-rules.md)).
 The agent follows those rules and sets `blocked` itself, leaving a note in the activity log saying what it needs,
 so the human who takes the card on knows where to start.
 
 There is no other way out. A blocked card stays `blocked` even when a commit carrying its key lands on the default
-branch. A human who moves it back to `verifying` starts it over there: the server records the default branch's head
-again, and once the card passes again, a commit that lands after that point marks it `merged`.
+branch, except a card blocked with `rules_change`, which the merge check marks `merged` once a human lands its pull
+request (see [A rules change waits for a human](#a-rules-change-waits-for-a-human)). A human who moves it back to
+`verifying` starts it over there: the server records the default branch's head again, and once the card passes
+again, a commit that lands after that point marks it `merged`.
 
 This keeps agents honest: when an agent cannot solve a problem, it stops and asks instead of guessing its way
 past it.

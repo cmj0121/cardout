@@ -153,7 +153,9 @@ Agent 處理 card 時，每次都走同一條路：
 5. **落地**：以帶有 card 鍵值的 commit 提交成果，並在 card 進入 `verifying` 之後才 merge，
    讓伺服器的 merge 檢查將 card 標記為 `merged`。預設情況下，agent 會留下 pull request 等待審查；設定
    `agents.auto_merge: true` 時，card 在以預設分支為基底的分支上通過後，agent 會自行 merge pull request
-   （見[儲存庫規則](repo-rules.zh-TW.md#自動-merge)）。
+   （見[儲存庫規則](repo-rules.zh-TW.md#自動-merge)）。改到 `.cardout.yaml` 或 `.cardout.yml` 的 pull request
+   絕不由 agent merge：agent 以 `rules_change` 原因 block card，交由人類 review 並 merge（見
+   [規則變更等人審](lifecycle.zh-TW.md#規則變更等人審)）。
    已通過驗證、卻沒有在儲存庫的 merge 檢查次數內進入預設分支的 card 會移到 `blocked`。
 
 每一次移動都附上 comment，讓 card 本身就能說明整件工作的經過。每一次移動與每一則 comment 也會更新 card 的

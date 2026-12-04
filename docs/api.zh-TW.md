@@ -352,8 +352,10 @@ workspace 的一次性 `state`（十分鐘）；GitHub 接著把瀏覽器送到 
 1 MiB 回 `413`，超過簽章錯誤的上限（每個位址每分鐘 600 個，所有位址合計 3000 個）時回 `429`，
 缺少 `X-GitHub-Delivery` 回 `400`，24 小時內已處理過的 delivery 回
 `200` `{"status": "duplicate"}`，`ping` 回 `200` `{"status": "pong"}`，`push` 回 `202` `{"status": "accepted",
-"checks": n}`，其他事件回 `202` `{"status": "ignored"}`。只有設定 GitHub App 時才提供；見
-[Webhook](modes.zh-TW.md#webhook)。
+"checks": n}`，`pull_request` 的 `opened`、`synchronize` 或 `reopened` 回 `202` `{"status": "accepted", "guards":
+n}`（設定 `cardout/guard` commit status；見[規則檔防線](modes.zh-TW.md#規則檔防線)），payload 不是 JSON 回 `400`，
+呼叫 GitHub 失敗回 `500`（不記錄 delivery），其他事件或 action 回 `202` `{"status": "ignored"}`。只有設定 GitHub
+App 時才提供；見 [Webhook](modes.zh-TW.md#webhook)。
 
 ## 身分與錯誤
 

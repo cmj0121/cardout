@@ -525,9 +525,10 @@ Without GitHub sign-in the notice asks for an access token in **Repo setup** ins
 
 A workspace can read its repositories through a GitHub App installed on its account or organization, instead of a
 token of its own or a member's sign-in. Register a GitHub App with read access to contents and metadata (and write
-access to issues for the [issue sync](api.md#issue-sync)), set its **Setup URL** to `<board origin>/github/app/setup`
-and its **Callback URL** to the sign-in callback above, and generate a private key. Then set all three variables
-together; some without the others stop the server and name the missing ones:
+access to issues for the [issue sync](api.md#issue-sync), and read access to pull requests and write access to
+commit statuses for the [rules file guard](#rules-file-guard)), set its **Setup URL** to
+`<board origin>/github/app/setup` and its **Callback URL** to the sign-in callback above, and generate a private key.
+Then set all three variables together; some without the others stop the server and name the missing ones:
 
 | Variable                        | Value                                                                       |
 | ------------------------------- | --------------------------------------------------------------------------- |
@@ -573,9 +574,11 @@ installation borrows none.
 #### Webhooks
 
 Set the App's **Webhook URL** to `<board origin>/webhooks/github`, its secret to `CARDOUT_GITHUB_WEBHOOK_SECRET`, and
-subscribe it to **Push** events. A push to a repository's default branch (or its `git.default_branch`) then starts that
-repository's merge check at once, so a card whose trailer landed turns `merged` within a minute instead of at the
-next polling check. The polling check stays as the fallback, every `merge.interval_minutes`.
+subscribe it to **Push** and **Pull request** events. A push to a repository's default branch (or its
+`git.default_branch`) then starts that repository's merge check at once, so a card whose trailer landed turns
+`merged` within a minute instead of at the next polling check. The polling check stays as the fallback, every
+`merge.interval_minutes`. A pull request opened, synchronized or reopened gets its `cardout/guard` status (see
+[Rules file guard](#rules-file-guard)).
 
 - The server takes a webhook only when `X-Hub-Signature-256` is the HMAC-SHA256 of the raw body under the secret,
   compared in constant time; a missing or wrong signature, or only the SHA-1 `X-Hub-Signature`, answers `401` and
@@ -589,10 +592,55 @@ next polling check. The polling check stays as the fallback, every `merge.interv
   linked to whose URL names the pushed repository; a copy of that URL in another workspace waits for its own
   installation's webhook or for polling. The check reads the commits from GitHub itself with the installation token
   and counts only trailers that carry its own repository's hash, so nothing in the payload is trusted.
+- `push` answers `202` `{"status": "accepted", "checks": n}`. `pull_request` with action `opened`, `synchronize` or
+  `reopened` answers `202` `{"status": "accepted", "guards": n}`, `n` being `1` when it set a status and `0` when the
+  repository is not linked or the installation does not cover it; any other action answers `202`
+  `{"status": "ignored"}`. A payload that is not JSON answers `400`. A GitHub call that fails answers `500` and
+  leaves the delivery unrecorded, so GitHub's redelivery tries again; a rate limit also pauses the installation
+  (see [Fair background work](#fair-background-work)).
 - `ping` answers `200`; other events answer `202` and do nothing.
 
 In service mode the path is open without the bearer token; in public mode it is open to remote peers while the App
 is set. Locally, forward webhooks to the loopback listener with a tunnel.
+
+#### Rules file guard
+
+A pull request that changes `.cardout.yaml` or `.cardout.yml` changes the rules every agent follows, so it waits for
+a human's review, whatever `agents.auto_merge` says. Two layers keep an agent from landing one:
+
+| Layer  | Runs                                    | Does                                                      |
+| ------ | --------------------------------------- | --------------------------------------------------------- |
+| Skill  | In the agent, before it merges or lands | Reads the file list; never merges, blocks `rules_change`  |
+| Server | On the App's `pull_request` webhook     | Sets the `cardout/guard` commit status on the head commit |
+
+The skill layer always runs. The server layer runs only with a GitHub App and its webhook set: without them, the
+skill's check is the only guard, and nothing on GitHub stops a merge.
+
+Both layers judge the same way. A file the pull request changes, renames or renames away whose name, in any
+directory and any case, is `.cardout.yaml` or `.cardout.yml` (`config/.CardOut.YML` counts) fails the guard. So does
+a pull request with more than 3000 changed files, the most GitHub lists, since a rules file cannot be ruled out.
+The server reads the head and the files from GitHub with the installation token, never from the payload, and sets
+`cardout/guard` to:
+
+- `failure`, naming the first rules file (with `+N` for more) and asking for a human review, or saying over 3000
+  files changed;
+- `success`, `No .cardout.yaml changed`, otherwise.
+
+Each new push to the pull request sets the status again on the new head.
+
+To make GitHub enforce it, add a branch protection rule (or a ruleset) for the default branch, turn on **Require
+status checks to pass before merging** and add `cardout/guard` as a required check. It appears in the list once the
+App has set it on one pull request. A pull request with a failing `cardout/guard` then cannot merge without a
+bypass, through the button or the API.
+
+The check applies to every pull request, including the ones a person opens to change the rules on purpose. Merge
+those with a bypass: a repository admin merges with **Merge without waiting for requirements to be met** (leave
+**Do not allow bypassing the above settings** off), or a ruleset names the people or teams allowed to bypass it.
+Give the bypass only to people, never to the App or to the accounts agents use.
+
+A card whose pull request the skill guard stops is blocked with cause `rules_change`, and shows on the Blocked page
+under **Needs a decision**. Review the pull request, merge it on GitHub (with the bypass), and the merge check marks
+the card `merged` on its own (see [A rules change waits for a human](lifecycle.md#a-rules-change-waits-for-a-human)).
 
 #### Fair background work
 

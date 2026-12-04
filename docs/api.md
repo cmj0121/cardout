@@ -387,9 +387,11 @@ while the server has no GitHub App or no GitHub sign-in. No token is ever return
 `POST /webhooks/github`, outside `/api/v1`, takes the App's webhooks: `401` without a valid `X-Hub-Signature-256`,
 `413` over 1 MiB, `429` past the limit of bad signatures (600 a minute per address, 3000 from all), `400` without
 `X-GitHub-Delivery`, `200` `{"status": "duplicate"}` for a delivery already taken in 24 hours, `200` `{"status":
-"pong"}` for `ping`, `202` `{"status": "accepted", "checks": n}` for `push` and `202` `{"status": "ignored"}` for any
-other event. It is served only while the
-GitHub App is set; see [Webhooks](modes.md#webhooks).
+"pong"}` for `ping`, `202` `{"status": "accepted", "checks": n}` for `push`, `202` `{"status": "accepted", "guards":
+n}` for `pull_request` `opened`, `synchronize` or `reopened` (it sets the `cardout/guard` commit status; see
+[Rules file guard](modes.md#rules-file-guard)), `400` for a payload that is not JSON, `500` when a GitHub call fails
+(the delivery stays unrecorded) and `202` `{"status": "ignored"}` for any other event or action. It is served only
+while the GitHub App is set; see [Webhooks](modes.md#webhooks).
 
 ## Identity and errors
 
