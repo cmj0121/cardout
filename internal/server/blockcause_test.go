@@ -1,10 +1,15 @@
 package server
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/cmj0121/cardout/internal/store"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // blockMissingAC queues key, which has no acceptance criteria, and picks it, so the server
@@ -47,5 +52,80 @@ func TestMCPCardBlockCause(t *testing.T) {
 	got := call[map[string]any](t, sess, "card_get", map[string]any{"key": c.Key})
 	if got["blockCause"] != store.BlockMissingAC {
 		t.Fatalf("card_get blockCause = %v", got["blockCause"])
+	}
+}
+
+// TestMCPCardBlockAgentCause: card_block records an agent cause, unknown without one, and
+// refuses the server's own causes and any other value without blocking the card.
+func TestMCPCardBlockAgentCause(t *testing.T) {
+	st := openStore(t)
+	sess := mcpSession(t, mcpServerOn(t, st, WithReader(newFakeReader())).URL)
+	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "claude", "url": "https://example.invalid/t/a"})
+	held := func() map[string]any {
+		c := call[store.Card](t, sess, "card_file", map[string]any{"agent": "claude", "repo": repoA, "type": "task", "subject": "s", "ac": []string{"done"}})
+		call[cardsOut](t, sess, "card_queue", map[string]any{"agent": "claude", "key": c.Key})
+		p := call[pickOut](t, sess, "card_pick", map[string]any{"agent": "claude", "key": c.Key})
+		return map[string]any{"agent": "claude", "key": c.Key, "pick_token": p.PickToken, "text": "stuck"}
+	}
+	causeOf := func(key string) any {
+		return call[map[string]any](t, sess, "card_get", map[string]any{"key": key})["blockCause"]
+	}
+
+	for _, cause := range append(slices.Clone(store.AgentBlockCauses), "") {
+		in := held()
+		if cause != "" {
+			in["cause"] = cause
+		}
+		want := cmp.Or(cause, store.BlockUnknown)
+		if c := call[store.Card](t, sess, "card_block", in); c.Status != "blocked" || c.BlockCause == nil || *c.BlockCause != want {
+			t.Fatalf("card_block cause %q = %s, %v", cause, c.Status, c.BlockCause)
+		}
+		if got := causeOf(in["key"].(string)); got != want {
+			t.Fatalf("card_get blockCause after %q = %v", cause, got)
+		}
+	}
+
+	in := held()
+	for _, cause := range []string{store.BlockRetryLimit, store.BlockMergeLimit, store.BlockReviewLimit, store.BlockMissingAC,
+		store.BlockBaseClosed, store.BlockUnknown, "Question", "other"} {
+		in["cause"] = cause
+		callFail(t, sess, "card_block", in, "invalid")
+	}
+	got := call[map[string]any](t, sess, "card_get", map[string]any{"key": in["key"]})
+	if got["status"] != "queued" || got["blockCause"] != nil {
+		t.Fatalf("after refused causes: status %v, blockCause %v", got["status"], got["blockCause"])
+	}
+}
+
+// TestMCPCardBlockDescribesCauses: the tool and its cause parameter name every agent cause.
+func TestMCPCardBlockDescribesCauses(t *testing.T) {
+	sess := mcpSession(t, mcpServer(t).URL)
+	res, err := sess.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(res.Tools, func(tool *mcp.Tool) bool { return tool.Name == "card_block" })
+	if i < 0 {
+		t.Fatal("no card_block tool")
+	}
+	schema, err := json.Marshal(res.Tools[i].InputSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var in struct {
+		Properties map[string]struct {
+			Description string `json:"description"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(schema, &in); err != nil {
+		t.Fatal(err)
+	}
+	for _, cause := range store.AgentBlockCauses {
+		if !strings.Contains(res.Tools[i].Description, cause) {
+			t.Errorf("card_block description %q lacks %s", res.Tools[i].Description, cause)
+		}
+		if !strings.Contains(in.Properties["cause"].Description, cause) {
+			t.Errorf("cause description %q lacks %s", in.Properties["cause"].Description, cause)
+		}
 	}
 }

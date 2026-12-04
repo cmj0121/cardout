@@ -104,7 +104,7 @@ func TestHolderActionsNeedPickToken(t *testing.T) {
 		{"renew", "queued", func(s *SQL, by Actor) error { _, err := s.RenewCard(ctx, ka(3), by); return err }},
 		{"pass", "verifying", func(s *SQL, by Actor) error { _, err := s.PassCard(ctx, ka(3), "green", by); return err }},
 		{"fail", "verifying", func(s *SQL, by Actor) error { _, err := s.FailVerify(ctx, ka(3), "red", by); return err }},
-		{"block", "queued", func(s *SQL, by Actor) error { _, err := s.BlockCard(ctx, ka(3), "stuck", by); return err }},
+		{"block", "queued", func(s *SQL, by Actor) error { _, err := s.BlockCard(ctx, ka(3), "stuck", "", by); return err }},
 		{"close", "queued", func(s *SQL, by Actor) error { _, err := s.CloseCard(ctx, ka(3), "dup", by); return err }},
 		{"release", "queued", func(s *SQL, by Actor) error { _, err := s.ReleaseCard(ctx, ka(3), "", by); return err }},
 	}
@@ -136,8 +136,11 @@ func TestPickEndClearsTokenHash(t *testing.T) {
 	ctx := context.Background()
 	ends := map[string]func(t *testing.T, s *SQL, by Actor) error{
 		"release": func(_ *testing.T, s *SQL, by Actor) error { _, err := s.ReleaseCard(ctx, ka(3), "", by); return err },
-		"block":   func(_ *testing.T, s *SQL, by Actor) error { _, err := s.BlockCard(ctx, ka(3), "stuck", by); return err },
-		"close":   func(_ *testing.T, s *SQL, by Actor) error { _, err := s.CloseCard(ctx, ka(3), "dup", by); return err },
+		"block": func(_ *testing.T, s *SQL, by Actor) error {
+			_, err := s.BlockCard(ctx, ka(3), "stuck", "", by)
+			return err
+		},
+		"close": func(_ *testing.T, s *SQL, by Actor) error { _, err := s.CloseCard(ctx, ka(3), "dup", by); return err },
 		"merge": func(t *testing.T, s *SQL, by Actor) error {
 			setStatus(t, s, ka(3), "verifying")
 			if _, err := s.PassCard(ctx, ka(3), "green", by); err != nil {

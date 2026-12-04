@@ -2894,13 +2894,18 @@ func (s *SQL) PassCard(ctx context.Context, key, text string, by Actor) (Card, e
 	})
 }
 
-func (s *SQL) BlockCard(ctx context.Context, key, text string, by Actor) (Card, error) {
+func (s *SQL) BlockCard(ctx context.Context, key, text, cause string, by Actor) (Card, error) {
+	if cause == "" {
+		cause = BlockUnknown
+	} else if !slices.Contains(AgentBlockCauses, cause) {
+		return Card{}, fail(Invalid, "cause must be one of %s", strings.Join(AgentBlockCauses, ", "))
+	}
 	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
 		body, err := requireText(text, "reason", MaxEventText)
 		if err != nil {
 			return err
 		}
-		_, err = s.setStatus(ctx, tx, c, "blocked", "block", body, by, dropPick)
+		_, err = s.setStatusCause(ctx, tx, c, "blocked", cause, "block", body, by, dropPick)
 		return err
 	})
 }

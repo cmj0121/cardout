@@ -118,7 +118,7 @@ func TestBlockCauseUnknown(t *testing.T) {
 	ctx := context.Background()
 	giveAC(t, s, ka(3))
 	queue(t, s, ka(3))
-	c, err := s.BlockCard(ctx, ka(3), "stuck", hold(t, s, ka(3), agentA))
+	c, err := s.BlockCard(ctx, ka(3), "stuck", "", hold(t, s, ka(3), agentA))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestBlockCauseGoal(t *testing.T) {
 	ctx := context.Background()
 	giveAC(t, s, ka(2))
 	doneStory2(t, s)
-	c, err := s.BlockCard(ctx, ka(2), "gaps", hold(t, s, ka(2), agentA))
+	c, err := s.BlockCard(ctx, ka(2), "gaps", "", hold(t, s, ka(2), agentA))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestBlockCauseGoal(t *testing.T) {
 	}
 	wantCause(t, c, "")
 
-	if _, err = s.BlockCard(ctx, ka(2), "gaps", hold(t, s, ka(2), agentA)); err != nil {
+	if _, err = s.BlockCard(ctx, ka(2), "gaps", "", hold(t, s, ka(2), agentA)); err != nil {
 		t.Fatal(err)
 	}
 	mustCreate(t, s, NewCard{Repo: repoA, Type: "task", Subject: "gap", Parent: new(ka(2))})
@@ -187,4 +187,26 @@ func TestMigrationBlockCause(t *testing.T) {
 	if c.Subject != "kept" || c.Status != "blocked" || c.BlockCause != nil {
 		t.Fatalf("card after down and up = %+v", c)
 	}
+}
+
+// TestBlockCauseAgent: an agent cause is recorded as given; a server cause or any other value
+// is Invalid and leaves the card as it was.
+func TestBlockCauseAgent(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	giveAC(t, s, ka(3))
+	queue(t, s, ka(3))
+	claude := hold(t, s, ka(3), agentA)
+	for _, cause := range []string{BlockRetryLimit, BlockMergeLimit, BlockReviewLimit, BlockMissingAC, BlockBaseClosed, BlockUnknown, "other"} {
+		_, err := s.BlockCard(ctx, ka(3), "stuck", cause, claude)
+		wantCode(t, err, Invalid)
+	}
+	if c := getCard(t, s, ka(3)); c.Status != "queued" || c.Pick == nil {
+		t.Fatalf("after refused causes: %s, pick %v", c.Status, c.Pick)
+	}
+	c, err := s.BlockCard(ctx, ka(3), "which way?", BlockQuestion, claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCause(t, c, BlockQuestion)
 }

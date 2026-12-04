@@ -339,6 +339,16 @@ type holderTextIn struct {
 	Text      string `json:"text" jsonschema:"comment recorded on the card"`
 }
 
+// cardBlockIn is holderTextIn with an optional block cause.
+type cardBlockIn struct {
+	Agent     string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
+	Key       string `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7, or its short form CO-7 with repo or when only one repository has card 7"`
+	Repo      string `json:"repo,omitempty" jsonschema:"repository hash the short key CO-<ID> is in; optional"`
+	PickToken string `json:"pick_token" jsonschema:"the pick_token your card_pick returned"`
+	Text      string `json:"text" jsonschema:"comment recorded on the card"`
+	Cause     string `json:"cause,omitempty" jsonschema:"why the card is blocked, one of: question (a question for a human), proposal (work proposed for a human to settle), gaps (a goal verification found unmet criteria), agent_failed (you could not finish the work); empty records unknown, any other value is invalid"`
+}
+
 type cardReleaseIn struct {
 	Agent string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
 	Key   string `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7, or its short form CO-7 with repo or when only one repository has card 7"`
@@ -744,7 +754,18 @@ func (m *mcpTools) register(s *mcp.Server) {
 	holderTool(s, m, "card_comment", "Holder only. Add a comment to a card you hold.", st.Comment)
 	holderTool(s, m, "card_fail", "Holder only. Record a failed verification and send the card back to processing.", st.FailVerify)
 	holderTool(s, m, "card_pass", "Holder only. Record a passed verification; a task or bug then waits for its merge check, an epic or story is merged.", st.PassCard)
-	holderTool(s, m, "card_block", "Holder only. Block a card you cannot finish, saying why, and drop it; a failed goal verification blocks its epic or story with the gaps.", st.BlockCard)
+	addTool(s, m, "card_block", "Holder only. Block a card you cannot finish, saying why, and drop it; a failed goal verification blocks its epic or story with the gaps. Optional cause: question, proposal, gaps or agent_failed; empty records unknown.",
+		func(ctx context.Context, in cardBlockIn) (store.Card, error) {
+			by, err := holderActor(in.Agent, in.PickToken)
+			if err != nil {
+				return store.Card{}, err
+			}
+			key, err := m.st.ResolveKey(ctx, in.Key, in.Repo)
+			if err != nil {
+				return store.Card{}, err
+			}
+			return st.BlockCard(ctx, key, in.Text, in.Cause, by)
+		})
 	holderTool(s, m, "card_close", "Holder only. Close a card that will not be done, saying why.", st.CloseCard)
 
 	// TODO: remove the merge_due and merge_report stubs one release after the server-side merge check shipped.

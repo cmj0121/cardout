@@ -832,8 +832,8 @@ func (n *notifying) PassCard(ctx context.Context, key, text string, by store.Act
 	return n.card(ctx)(n.st.PassCard(ctx, key, text, by))
 }
 
-func (n *notifying) BlockCard(ctx context.Context, key, text string, by store.Actor) (store.Card, error) {
-	return n.card(ctx)(n.st.BlockCard(ctx, key, text, by))
+func (n *notifying) BlockCard(ctx context.Context, key, text, cause string, by store.Actor) (store.Card, error) {
+	return n.card(ctx)(n.st.BlockCard(ctx, key, text, cause, by))
 }
 
 func (n *notifying) LinkCard(ctx context.Context, key string, branch, pr *string, by store.Actor) (store.Card, error) {

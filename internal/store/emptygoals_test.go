@@ -81,7 +81,7 @@ func TestEmptyGoalPlanning(t *testing.T) {
 	wantCode(t, err, Invalid)
 
 	proposal := "```json\n[{\"type\":\"task\",\"subject\":\"do it\",\"ac\":[\"done\"]}]\n```"
-	c, err = s.BlockCard(ctx, g.Key, proposal, claude)
+	c, err = s.BlockCard(ctx, g.Key, proposal, "", claude)
 	if err != nil || c.Status != "blocked" || c.Pick != nil || last(c).Kind != "block" {
 		t.Fatalf("blocked empty story = %+v, %v", c, err)
 	}
