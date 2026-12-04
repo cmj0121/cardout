@@ -225,6 +225,11 @@ export function createFakeApi({
       updatedAt: "2026-11-01T00:00:00Z",
       activity: [],
       ...c,
+      // As a board import: a blocked card without a cause gets unknown, any other none.
+      blockCause:
+        (c.status ?? "initial") === "blocked"
+          ? (c.blockCause ?? "unknown")
+          : null,
     })),
   };
   for (const r of data.repos)
@@ -336,6 +341,7 @@ export function createFakeApi({
     const from = card.status;
     card.status = to;
     card.pick = null;
+    if (to !== "blocked") card.blockCause = null;
     log(card, kind, text, { from, to });
   };
   const below = (key) =>
@@ -840,6 +846,7 @@ export function createFakeApi({
         branch: null,
         pr: null,
         issue: null,
+        blockCause: null,
         createdAt: at,
         updatedAt: at,
         activity: [],

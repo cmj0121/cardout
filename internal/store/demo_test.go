@@ -97,6 +97,10 @@ func TestSeedDemoEmpty(t *testing.T) {
 		t.Errorf("A5 pick/ac = %+v/%v, %v", c.Pick, c.AC, err)
 	}
 
+	for _, key := range []string{ka(5), kb(3)} {
+		wantCause(t, getCard(t, s, key), BlockQuestion)
+	}
+
 	if c, err := s.GetCard(ctx, kb(2)); err != nil || c.Pick != nil || len(c.Activity) != 2 || c.Branch == nil || *c.Branch != "feat/skill-index" {
 		t.Errorf("B2 pick/activity/branch = %+v/%+v/%v, %v; want no pick", c.Pick, c.Activity, c.Branch, err)
 	}

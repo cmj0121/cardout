@@ -612,3 +612,74 @@ func TestBoardKeepsLegacyBranches(t *testing.T) {
 		t.Fatalf("rules = %+v, %v", r, err)
 	}
 }
+
+// TestBoardBlockCause: a blocked card's cause survives export and import; a file without causes
+// gives blocked cards unknown and every other card none; an unknown cause is refused.
+func TestBoardBlockCause(t *testing.T) {
+	ctx := context.Background()
+	src := fixture(t)
+	queue(t, src, ka(3))
+	mustPick(t, src, ka(3), agentA) // no acceptance criteria: blocked with missing_ac
+	exported, err := src.ExportBoard(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := boardJSON(t, exported)
+	if !strings.Contains(raw, `"blockCause":"missing_ac"`) || !strings.Contains(raw, `"blockCause":null`) {
+		t.Fatalf("export lacks blockCause: %s", raw)
+	}
+
+	dst := open(t)
+	if _, err := dst.ImportBoard(ctx, exported, OnConflictRefuse); err != nil {
+		t.Fatal(err)
+	}
+	wantCause(t, getCard(t, dst, ka(3)), BlockMissingAC)
+	again, err := dst.ExportBoard(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := exported
+	left.ExportedAt, again.ExportedAt = "", ""
+	if got, want := boardJSON(t, again), boardJSON(t, left); got != want {
+		t.Fatalf("round trip\n got %s\nwant %s", got, want)
+	}
+
+	var generic map[string]any
+	if err := json.Unmarshal([]byte(raw), &generic); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range generic["repositories"].([]any) {
+		for _, c := range r.(map[string]any)["cards"].([]any) {
+			delete(c.(map[string]any), "blockCause")
+		}
+	}
+	old, err := json.Marshal(generic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := ReadBoard(bytes.NewReader(old))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst = open(t)
+	if _, err := dst.ImportBoard(ctx, legacy, OnConflictRefuse); err != nil {
+		t.Fatal(err)
+	}
+	wantCause(t, getCard(t, dst, ka(3)), BlockUnknown)
+	wantCause(t, getCard(t, dst, ka(1)), "")
+	var stored *string
+	if err := dst.db.QueryRow(dst.q("SELECT block_cause FROM cards WHERE key = ?"), ka(1)).Scan(&stored); err != nil || stored != nil {
+		t.Fatalf("non-blocked block_cause = %v, %v", stored, err)
+	}
+
+	for i, c := range exported.Repositories[0].Cards {
+		if c.Key == ka(3) {
+			exported.Repositories[0].Cards[i].BlockCause = new("bored")
+		}
+	}
+	_, err = open(t).ImportBoard(ctx, exported, OnConflictRefuse)
+	wantCode(t, err, Invalid)
+	if !strings.Contains(err.Error(), "block cause bored") {
+		t.Fatalf("bad cause = %v", err)
+	}
+}

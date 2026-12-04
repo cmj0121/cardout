@@ -30,6 +30,7 @@ type demoCard struct {
 	Parent           *int
 	Pick             *struct{ At, Agent string }
 	Branch, PR       *string
+	BlockCause       *string
 	Activity         []Event
 }
 
@@ -88,11 +89,15 @@ func (s *SQL) seedCard(ctx context.Context, tx *sql.Tx, repo string, rank int, c
 	if c.Pick != nil {
 		pickAt, pickAgent, lease = &c.Pick.At, &c.Pick.Agent, &leaseAt
 	}
+	cause, err := checkBlockCause(key, c.Status, c.BlockCause)
+	if err != nil {
+		return err
+	}
 	_, err = tx.ExecContext(ctx,
-		s.q("INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank, pick_at, pick_agent, branch, pr, created_at, updated_at, lease_at) "+
-			"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
+		s.q("INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank, pick_at, pick_agent, branch, pr, created_at, updated_at, lease_at, block_cause) "+
+			"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
 		key, repo, c.ID, c.Type, c.Status, c.Subject, c.Summary, string(ac), parent, rank, pickAt, pickAgent, c.Branch, c.PR,
-		c.Activity[0].At, c.Activity[len(c.Activity)-1].At, lease)
+		c.Activity[0].At, c.Activity[len(c.Activity)-1].At, lease, cause)
 	if err != nil {
 		return err
 	}

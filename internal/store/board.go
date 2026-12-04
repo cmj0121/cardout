@@ -98,6 +98,7 @@ type BoardCard struct {
 	Agent          *string    `json:"agent,omitempty"`
 	Model          *string    `json:"model,omitempty"`
 	Issue          *Issue     `json:"issue,omitempty"`
+	BlockCause     *string    `json:"blockCause"` // null unless blocked; a file without it gives a blocked card BlockUnknown
 	Activity       []Event    `json:"activity"`
 }
 
@@ -214,7 +215,7 @@ func (s *SQL) exportCards(ctx context.Context, q querier, hash string) ([]BoardC
 	rows, err := q.QueryContext(ctx, s.q(`
 		SELECT key, id, type, status, subject, summary, ac, parent, rank, pick_at, pick_agent, lease_at,
 			branch, pr, created_at, updated_at, passed_at, verify_failures, review_rounds, merge_checks, merge_due_at, verify_base,
-			agent, model, issue_number, issue_url, stacked_on, depends_on
+			agent, model, issue_number, issue_url, stacked_on, depends_on, block_cause
 		FROM cards WHERE repo = ? ORDER BY rank, id`), hash)
 	if err != nil {
 		return nil, err
@@ -224,11 +225,11 @@ func (s *SQL) exportCards(ctx context.Context, q querier, hash string) ([]BoardC
 	for rows.Next() {
 		var c BoardCard
 		var ac string
-		var parent, pickAt, pickAgent, leaseAt, branch, pr, passed, due, base, agent, model, issueURL, stacked, deps sql.NullString
+		var parent, pickAt, pickAgent, leaseAt, branch, pr, passed, due, base, agent, model, issueURL, stacked, deps, cause sql.NullString
 		var issueNumber sql.NullInt64
 		if err := rows.Scan(&c.Key, &c.ID, &c.Type, &c.Status, &c.Subject, &c.Summary, &ac, &parent, &c.Rank,
 			&pickAt, &pickAgent, &leaseAt, &branch, &pr, &c.CreatedAt, &c.UpdatedAt, &passed,
-			&c.VerifyFailures, &c.ReviewRounds, &c.MergeChecks, &due, &base, &agent, &model, &issueNumber, &issueURL, &stacked, &deps); err != nil {
+			&c.VerifyFailures, &c.ReviewRounds, &c.MergeChecks, &due, &base, &agent, &model, &issueNumber, &issueURL, &stacked, &deps, &cause); err != nil {
 			return nil, err
 		}
 		if deps.Valid {
@@ -247,7 +248,7 @@ func (s *SQL) exportCards(ctx context.Context, q querier, hash string) ([]BoardC
 		}
 		c.Parent, c.Branch, c.PR = nullStr(parent), nullStr(branch), nullStr(pr)
 		c.PassedAt, c.MergeDueAt, c.VerifyBase = nullStr(passed), nullStr(due), nullStr(base)
-		c.Agent, c.Model, c.StackedOn = nullStr(agent), nullStr(model), nullStr(stacked)
+		c.Agent, c.Model, c.StackedOn, c.BlockCause = nullStr(agent), nullStr(model), nullStr(stacked), nullStr(cause)
 		if pickAt.Valid {
 			lease := leaseAt.String
 			if lease == "" {
@@ -527,11 +528,11 @@ func (s *SQL) insertImportedCard(ctx context.Context, tx *sql.Tx, hash string, c
 	if _, err := tx.ExecContext(ctx, s.q(`
 		INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank,
 			pick_at, pick_agent, lease_at, branch, pr, created_at, updated_at, passed_at,
-			verify_failures, review_rounds, merge_checks, merge_due_at, verify_base, agent, model, issue_number, issue_url, stacked_on, depends_on)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+			verify_failures, review_rounds, merge_checks, merge_due_at, verify_base, agent, model, issue_number, issue_url, stacked_on, depends_on, block_cause)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 		c.Key, hash, c.ID, c.Type, c.Status, c.Subject, c.Summary, string(ac), c.Parent, c.Rank,
 		pickAt, pickAgent, leaseAt, c.Branch, c.PR, c.CreatedAt, c.UpdatedAt, c.PassedAt,
-		c.VerifyFailures, c.ReviewRounds, c.MergeChecks, c.MergeDueAt, c.VerifyBase, c.Agent, c.Model, issueNumber, issueURL, c.StackedOn, deps); err != nil {
+		c.VerifyFailures, c.ReviewRounds, c.MergeChecks, c.MergeDueAt, c.VerifyBase, c.Agent, c.Model, issueNumber, issueURL, c.StackedOn, deps, c.BlockCause); err != nil {
 		return err
 	}
 	for _, e := range c.Activity {
@@ -718,6 +719,9 @@ func validateCards(hash string, nextID int, cards []BoardCard) error {
 			return fail(Invalid, "card %s has a negative counter", c.Key)
 		}
 		var err error
+		if c.BlockCause, err = checkBlockCause(c.Key, c.Status, c.BlockCause); err != nil {
+			return err
+		}
 		if c.Branch, err = checkLink(c.Branch, legacyBranch); err != nil {
 			return fail(Invalid, "card %s %s", c.Key, err.Error())
 		}
@@ -809,6 +813,21 @@ func validateCards(hash string, nextID int, cards []BoardCard) error {
 		return err
 	}
 	return nil
+}
+
+// checkBlockCause returns the cause a card is imported with: a blocked card keeps a known cause
+// or, from a file written before causes were exported, gets BlockUnknown; any other card has none.
+func checkBlockCause(key, status string, cause *string) (*string, error) {
+	if status != "blocked" {
+		return nil, nil
+	}
+	if cause == nil {
+		return new(BlockUnknown), nil
+	}
+	if !slices.Contains(BlockCauses, *cause) {
+		return nil, fail(Invalid, "card %s has block cause %s", key, *cause)
+	}
+	return cause, nil
 }
 
 // checkStacks rejects a stackedOn that names the card itself or anything but another task or bug
