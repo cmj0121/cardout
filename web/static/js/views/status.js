@@ -3,6 +3,7 @@ import {
   blockEvent,
   blockSummary,
   causeGroup,
+  causeLabel,
   noReason,
 } from "../blockreason.js";
 import { enableDrag } from "../dnd.js";
@@ -108,6 +109,14 @@ export function blockedRow(card) {
       { class: "blocked-head" },
       typeMark(card.type),
       h("span", { class: "tile-key", title: card.key }, shortKey(card)),
+      h(
+        "span",
+        {
+          class: "cause-chip",
+          dataset: { group: causeGroup(card.blockCause) },
+        },
+        causeLabel(card.blockCause),
+      ),
       h(
         "time",
         { class: "blocked-when", datetime: at, title: absoluteTime(at) },
