@@ -37,7 +37,7 @@ func (s *SQL) isEmptyGoal(ctx context.Context, q querier, c Card) (bool, error) 
 // resetEmptyGoals stores initial, without a pick or a pass, on the empty goals matching where
 // that are not closed, as migration 29 did, and returns how many it reset.
 func (s *SQL) resetEmptyGoals(ctx context.Context, tx *sql.Tx, where string, args ...any) (int64, error) {
-	res, err := tx.ExecContext(ctx, s.q("UPDATE cards SET status = 'initial', passed_at = NULL, "+clearPick+" WHERE ("+where+") AND status <> 'closed' AND "+emptyGoal), args...)
+	res, err := tx.ExecContext(ctx, s.q("UPDATE cards SET status = 'initial', passed_at = NULL, "+clearCause+", "+clearPick+" WHERE ("+where+") AND status <> 'closed' AND "+emptyGoal), args...)
 	if err != nil {
 		return 0, err
 	}
@@ -87,7 +87,7 @@ func (s *SQL) reopenGoals(ctx context.Context, tx *sql.Tx, parent *string, key s
 		if typ == "epic" || typ == "story" {
 			if planned {
 				at := s.stamp()
-				if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET status = 'initial', updated_at = ?, "+clearPick+" WHERE key = ?"), at, *p); err != nil {
+				if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET status = 'initial', updated_at = ?, "+clearCause+", "+clearPick+" WHERE key = ?"), at, *p); err != nil {
 					return err
 				}
 				text := fmt.Sprintf("Planned: %s was filed beneath it; its status now follows its cards", key)
@@ -96,7 +96,7 @@ func (s *SQL) reopenGoals(ctx context.Context, tx *sql.Tx, parent *string, key s
 				}
 			} else if status == "merged" || status == "blocked" {
 				at := s.stamp()
-				if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET status = 'initial', updated_at = ?, passed_at = NULL, "+clearPick+" WHERE key = ?"), at, *p); err != nil {
+				if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET status = 'initial', updated_at = ?, passed_at = NULL, "+clearCause+", "+clearPick+" WHERE key = ?"), at, *p); err != nil {
 					return err
 				}
 				text := fmt.Sprintf("Goal verification starts over: %s was filed beneath it", key)
@@ -227,7 +227,7 @@ func (s *SQL) unblockGoal(ctx context.Context, tx *sql.Tx, c Card, to, text stri
 		return err
 	}
 	at := s.stamp()
-	if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET status = ?, updated_at = ?, "+clearPick+" WHERE key = ?"), stored, at, c.Key); err != nil {
+	if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET status = ?, updated_at = ?, "+clearCause+", "+clearPick+" WHERE key = ?"), stored, at, c.Key); err != nil {
 		return err
 	}
 	if err := s.logEvent(ctx, tx, c.Key, at, by, "status", reason, c.Status, to); err != nil {

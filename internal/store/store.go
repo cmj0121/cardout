@@ -126,6 +126,7 @@ type Card struct {
 	MergeDueAt     *string  `json:"mergeDueAt"` // null unless passed
 	VerifyBase     *string  `json:"verifyBase"` // default-branch head when the card last entered verifying; null when unknown
 	StackedOn      *string  `json:"stackedOn"`  // the card whose branch this one is stacked on; null when none
+	BlockCause     *string  `json:"blockCause"` // why the card is blocked (Block*); null unless blocked
 	DependsOn      []string `json:"dependsOn"`  // the cards this one waits on before it is dispatched; never nil
 	// WaitingOn are the DependsOn of an initial or queued card that have neither passed nor merged;
 	// derived, never nil, and empty once the card has started.
@@ -239,6 +240,16 @@ type Node struct {
 	Card     Card   `json:"card"`
 	Children []Node `json:"children"` // never nil
 }
+
+// Block causes: why a card entered blocked, stored while it stays blocked.
+const (
+	BlockRetryLimit  = "retry_limit"  // verification failed blocked.max_retries times
+	BlockMergeLimit  = "merge_limit"  // not landed after merge_check.limit merge checks
+	BlockReviewLimit = "review_limit" // changes requested blocked.max_review_rounds times
+	BlockMissingAC   = "missing_ac"   // picked without acceptance criteria under on_missing_ac
+	BlockBaseClosed  = "base_closed"  // the card it is stacked on was closed without merging
+	BlockUnknown     = "unknown"      // any other way into blocked
+)
 
 var Statuses = []string{"initial", "queued", "planning", "processing", "verifying", "merged", "closed", "blocked"}
 

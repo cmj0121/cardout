@@ -44,7 +44,7 @@ const (
 	timeLayout = "2006-01-02T15:04:05.000Z"
 	cardCols   = "key, repo, id, type, status, subject, summary, ac, parent, rank, pick_at, pick_agent, branch, pr, created_at, updated_at, " +
 		"lease_at, passed_at, verify_failures, review_rounds, merge_checks, merge_due_at, verify_base, agent, model, issue_number, issue_url, " +
-		"issue_sync_error, issue_sync_attempts, issue_sync_at, stacked_on, depends_on"
+		"issue_sync_error, issue_sync_attempts, issue_sync_at, stacked_on, depends_on, block_cause"
 )
 
 var hashPattern = regexp.MustCompile(`^[0-9A-F]{8}$`)
@@ -2046,6 +2046,9 @@ func (s *SQL) descendants(ctx context.Context, q querier, c Card) ([]Card, error
 // clearPick drops a card's pick and its token.
 const clearPick = "pick_at = NULL, pick_agent = NULL, lease_at = NULL, pick_token_hash = NULL"
 
+// clearCause drops a card's block cause, for a move out of blocked.
+const clearCause = "block_cause = NULL"
+
 // Extra assignments for setStatus.
 const (
 	dropPick   = ", " + clearPick
@@ -2053,10 +2056,24 @@ const (
 	keepLease  = ", lease_at = ?2" // renews the holder's lease at the event time
 )
 
-// setStatus moves c to status to, applies the extra assignments and logs one event.
+// setStatus moves c to status to, applies the extra assignments and logs one event; a move to
+// blocked records BlockUnknown as its cause.
 func (s *SQL) setStatus(ctx context.Context, tx *sql.Tx, c Card, to, kind, text string, by Actor, extra string) (Card, error) {
+	return s.setStatusCause(ctx, tx, c, to, BlockUnknown, kind, text, by, extra)
+}
+
+// setStatusCause is setStatus recording cause as the block cause when to is blocked; a move to
+// any other status clears it.
+func (s *SQL) setStatusCause(ctx context.Context, tx *sql.Tx, c Card, to, cause, kind, text string, by Actor, extra string) (Card, error) {
 	at := s.stamp()
-	_, err := tx.ExecContext(ctx, s.q("UPDATE cards SET status = ?1, updated_at = ?2"+extra+" WHERE key = ?3"), to, at, c.Key)
+	args := []any{to, at, c.Key}
+	if to == "blocked" {
+		extra += ", block_cause = ?4"
+		args = append(args, cause)
+	} else {
+		extra += ", " + clearCause
+	}
+	_, err := tx.ExecContext(ctx, s.q("UPDATE cards SET status = ?1, updated_at = ?2"+extra+" WHERE key = ?3"), args...)
 	if err != nil {
 		return Card{}, err
 	}
@@ -2080,7 +2097,7 @@ func (s *SQL) blockStacked(ctx context.Context, tx *sql.Tx, base string, by Acto
 	}
 	text := fmt.Sprintf("Base %s was closed without merging; restack this card onto the default branch or close it", base)
 	for _, c := range cards {
-		if _, err := s.setStatus(ctx, tx, c, "blocked", "block", text, by, dropPick); err != nil {
+		if _, err := s.setStatusCause(ctx, tx, c, "blocked", BlockBaseClosed, "block", text, by, dropPick); err != nil {
 			return err
 		}
 	}
@@ -2694,7 +2711,7 @@ func (s *SQL) PickCard(ctx context.Context, key string, by Actor) (Card, error) 
 			return err
 		}
 		if (c.Status == "queued" || isGoal(c)) && r.OnMissingAC && len(c.AC) == 0 {
-			card, err = s.setStatus(ctx, tx, c, "blocked", "block", "missing acceptance criteria", by, dropPick)
+			card, err = s.setStatusCause(ctx, tx, c, "blocked", BlockMissingAC, "block", "missing acceptance criteria", by, dropPick)
 			return err
 		}
 		if err := s.touch(ctx, tx, key, by, "pick", "Picked", "", ""); err != nil {
@@ -2817,7 +2834,7 @@ func (s *SQL) FailVerify(ctx context.Context, key, text string, by Actor) (Card,
 		if n >= r.MaxRetries {
 			to, extra = "blocked", dropPick
 		}
-		_, err = s.setStatus(ctx, tx, c, to, "fail", body, by, extra+resetMerge+fmt.Sprintf(", verify_failures = %d", n))
+		_, err = s.setStatusCause(ctx, tx, c, to, BlockRetryLimit, "fail", body, by, extra+resetMerge+fmt.Sprintf(", verify_failures = %d", n))
 		return err
 	})
 }
@@ -2842,7 +2859,7 @@ func (s *SQL) RequestChanges(ctx context.Context, key, text string, by Actor) (C
 		rounds := fmt.Sprintf(", review_rounds = %d", n)
 		if n >= r.MaxReviewRounds {
 			// the notice is an event of its own, so the reviewer's comment keeps its whole limit
-			b, err := s.setStatus(ctx, tx, c, "blocked", "block", body, by, dropPick+resetMerge+rounds)
+			b, err := s.setStatusCause(ctx, tx, c, "blocked", BlockReviewLimit, "block", body, by, dropPick+resetMerge+rounds)
 			if err != nil {
 				return err
 			}
@@ -3264,7 +3281,7 @@ func (s *SQL) mergeReport(ctx context.Context, repo string, scan MergeScan, stri
 			n := c.MergeChecks + 1
 			if n >= r.MergeLimit {
 				text := fmt.Sprintf("Not landed after %d merge checks", n) + note
-				if _, err := s.setStatus(ctx, tx, c, "blocked", "block", text, by, dropPick+fmt.Sprintf(", merge_checks = %d", n)); err != nil {
+				if _, err := s.setStatusCause(ctx, tx, c, "blocked", BlockMergeLimit, "block", text, by, dropPick+fmt.Sprintf(", merge_checks = %d", n)); err != nil {
 					return err
 				}
 				res.Blocked = append(res.Blocked, key)
@@ -3364,6 +3381,11 @@ func (s *SQL) loadCards(ctx context.Context, q querier, where string, args ...an
 		}
 		c.Status, c.Derived = m[c.Key], derived[c.Repo][c.Key]
 	}
+	for i := range cards {
+		if cards[i].Status != "blocked" {
+			cards[i].BlockCause = nil
+		}
+	}
 	rows, err := q.QueryContext(ctx,
 		s.q("SELECT card, at, actor_kind, actor_name, actor_member, kind, text, from_status, to_status FROM activity WHERE card IN (SELECT key FROM cards WHERE "+where+") ORDER BY seq"),
 		args...)
@@ -3407,7 +3429,7 @@ func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...an
 		if err := rows.Scan(&c.Key, &c.Repo, &c.ID, &c.Type, &c.Status, &c.Subject, &c.Summary, &ac,
 			&c.Parent, &c.Rank, &pickAt, &pickAgent, &c.Branch, &c.PR, &c.CreatedAt, &c.UpdatedAt,
 			&leaseAt, &c.PassedAt, &c.VerifyFailures, &c.ReviewRounds, &c.MergeChecks, &c.MergeDueAt, &c.VerifyBase, &c.Agent, &c.Model,
-			&issueNumber, &issueURL, &syncError, &syncAttempts, &syncAt, &c.StackedOn, &deps); err != nil {
+			&issueNumber, &issueURL, &syncError, &syncAttempts, &syncAt, &c.StackedOn, &deps, &c.BlockCause); err != nil {
 			return nil, err
 		}
 		c.ShortKey = "CO-" + strconv.Itoa(c.ID)
