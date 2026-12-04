@@ -378,6 +378,7 @@ export default {
   "blockCause.proposal": "Proposal to settle",
   "blockCause.gaps": "Goal has gaps",
   "blockCause.agent_failed": "Agent failed",
+  "blockCause.rules_change": "Rules change to review",
   "blockCause.unknown": "Blocked",
 
   // Run reports

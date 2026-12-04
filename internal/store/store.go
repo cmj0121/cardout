@@ -254,15 +254,16 @@ const (
 	BlockProposal    = "proposal"     // an agent proposes work for a human to settle
 	BlockGaps        = "gaps"         // a goal verification found unmet criteria
 	BlockAgentFailed = "agent_failed" // an agent could not finish the work
+	BlockRulesChange = "rules_change" // the work changes .cardout.yaml and waits on a human's review
 )
 
 // BlockCauses are every cause a blocked card may carry.
 var BlockCauses = []string{BlockRetryLimit, BlockMergeLimit, BlockReviewLimit, BlockMissingAC, BlockBaseClosed, BlockUnknown,
-	BlockQuestion, BlockProposal, BlockGaps, BlockAgentFailed}
+	BlockQuestion, BlockProposal, BlockGaps, BlockAgentFailed, BlockRulesChange}
 
 // AgentBlockCauses are the causes an agent may give when it blocks a card it holds; the other
 // causes are the server's own.
-var AgentBlockCauses = []string{BlockQuestion, BlockProposal, BlockGaps, BlockAgentFailed}
+var AgentBlockCauses = []string{BlockQuestion, BlockProposal, BlockGaps, BlockAgentFailed, BlockRulesChange}
 
 var Statuses = []string{"initial", "queued", "planning", "processing", "verifying", "merged", "closed", "blocked"}
 
@@ -472,8 +473,11 @@ type Store interface {
 	DependCard(ctx context.Context, key string, deps []string, by Actor) (Card, error)
 	MergeDue(ctx context.Context, repo string) (due []Card, open []string, err error)
 	MergeReport(ctx context.Context, repo string, landed, checked []string, by Actor) (MergeResult, error)
+	// MergeDue's due cards are the passed verifying cards whose next check is due and the cards
+	// blocked on a rules change (BlockRulesChange), which are due on every check.
 	// MergeCheck is MergeReport for the server's scan: a landed card merges only while it is a passed
-	// verifying card whose verify base is still the Base it was scanned from; otherwise it is skipped.
+	// verifying card, or one blocked on a rules change, whose verify base is still the Base it was
+	// scanned from; otherwise it is skipped. A card blocked on a rules change never counts a check.
 	MergeCheck(ctx context.Context, repo string, scan MergeScan, by Actor) (MergeResult, error)
 	// IssueSyncDue returns, oldest first and at most limit, the cards linked to a GitHub issue
 	// that have events past their sync cursor and whose next attempt is due.

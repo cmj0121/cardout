@@ -149,10 +149,12 @@ The next agent that picks the card reads the reviews and makes the changes on th
 ## Block cause
 
 A blocked card stores why it waits on a human, as its `blockCause`. An agent's `mcp__cardout__card_block` sends
-`cause` `question`, `proposal`, `gaps` or `agent_failed`; which one is in `references/working-a-card.md`, Block
-cause. A block without `cause` records `unknown`. The server sets `retry_limit`, `merge_limit`, `review_limit`,
+`cause` `question`, `proposal`, `gaps`, `agent_failed` or `rules_change`; which one is in
+`references/working-a-card.md`, Block cause. A block without `cause` records `unknown`. The server sets
+`retry_limit`, `merge_limit`, `review_limit`,
 `missing_ac` and `base_closed` itself, when its own rules block a card; an agent never sends them, and the block
-answers `invalid` for them or any other value.
+answers `invalid` for them or any other value. A card blocked with `rules_change` stays in the merge check, which
+marks it `merged` once its trailer lands after its `verifyBase`.
 
 ## Errors
 
