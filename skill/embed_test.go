@@ -1101,3 +1101,52 @@ func TestSkillSendsBlockCause(t *testing.T) {
 		}
 	}
 }
+
+func TestSkillGuardsRulesFileAtLand(t *testing.T) {
+	read := func(path string) string {
+		data, err := fs.ReadFile(Files(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	brief := read("references/working-a-card.md")
+	guard := "[rules file guard](#rules-file-guard)"
+	for _, section := range []string{"## 5. Land\n", "## Already passed\n", "## Land\n", "## Restack\n"} {
+		start := strings.Index(brief, section)
+		if start < 0 {
+			t.Fatalf("working-a-card.md has no %q section", section)
+		}
+		body := brief[start+len(section):]
+		if end := strings.Index(body, "\n## "); end >= 0 {
+			body = body[:end]
+		}
+		if !strings.Contains(body, guard) {
+			t.Errorf("working-a-card.md section %q never runs the %s", section, guard)
+		}
+	}
+	for path, wants := range map[string][]string{
+		"references/working-a-card.md": {
+			"## Rules file guard",
+			`gh api --paginate "repos/<owner>/<repo>/pulls/<n>/files"`, ".previous_filename",
+			"gh pr view <n> --json changedFiles",
+			"`.cardout.yaml`\n  or `.cardout.yml`, case ignored", "in any directory",
+			"`changedFiles` is above 3000", "fewer lines than `changedFiles`",
+			"never merge the pull request, even with `autoMerge` true",
+			"`mcp__cardout__card_block` with `cause` `rules_change`", "lists each rules file",
+			"The rules file guard blocks", "Never merge, even with `autoMerge` true; report `blocked`.",
+			"Rules file guard: `.cardout.yaml`/`.yml` changes, list incomplete",
+		},
+		"SKILL.md": {
+			"references/working-a-card.md#rules-file-guard", "even with `autoMerge` true: only a human merges it",
+			"it merges only\n    when the rules file guard does not block",
+		},
+	} {
+		text := read(path)
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s never mentions %q", path, want)
+			}
+		}
+	}
+}
