@@ -256,13 +256,18 @@ Run up to `rules.parallel` sub-agents at once (default 3). The user may ask for 
   message frees no slot, and its sub-agent stays `running <agent>` until one of them reports.
 - **Watch the PR.** On every refill, check each `landing` card's pull request yourself, so the card moves on even
   when its sub-agent stalls or ends: `gh pr view <n> --json state,mergeable,statusCheckRollup,reviewDecision`.
+  Never merge a pull request yourself, and never one the
+  [rules file guard](references/working-a-card.md#rules-file-guard) blocks (it changes `.cardout.yaml` or
+  `.cardout.yml`, or its file list is incomplete), even with `autoMerge` true: only a human merges it. A land fix
+  runs that guard before it merges, and blocks the card with `cause` `rules_change` instead.
   - Merged: never mark the card `merged` yourself;
     call `mcp__cardout__repo_sync` so the server runs its merge check now. A card that check already counted once
     is marked at its next check.
   - Checks failed, closed unmerged, or a conflict: while the landing sub-agent still runs, it fixes that itself
     (`card_fail` sends the card back to `processing`); leave it.
   - The sub-agent has ended `failed` or without a line and the pull request is not merged: start a land fix, a
-    fresh sub-agent in a worktree on the card's branch with task `land` and what the watch found. It has a new
+    fresh sub-agent in a worktree on the card's branch with task `land` and what the watch found; it merges only
+    when the rules file guard does not block, else it reports `blocked` with the PR unmerged. It has a new
     agent name and counts against `rules.parallel` again; never pick the card yourself. At most one land fix per
     card per run; one that reports `skipped` (the old pick has not expired yet) leaves the card `landing`, and
     starts again on a later refill. Any other outcome (`passed`, `blocked`, `closed`) ends the watch.
