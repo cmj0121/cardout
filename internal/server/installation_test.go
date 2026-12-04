@@ -30,10 +30,63 @@ func (f *installAPI) UserInstallations(_ context.Context, token string) ([]gitsr
 	return f.installs, nil
 }
 
-// fakeApp is a GitHub App whose installation 7 covers octo/private and octo/issues.
+// fakeApp is a GitHub App whose installation 7 covers octo/private and octo/issues. Its pull
+// requests have head sha(9) and files, unless err fails every pull request call; it records
+// every status it is asked to set.
 type fakeApp struct {
-	mu     sync.Mutex
-	tokens int
+	mu       sync.Mutex
+	tokens   int
+	files    []gitsrc.PullFile
+	changed  int   // ChangedFiles; len(files) when 0
+	err      error // returned by every pull request call
+	statuses []setStatus
+}
+
+// setStatus is one SetCommitStatus call a fakeApp saw.
+type setStatus struct {
+	token, repo, sha string
+	gitsrc.CommitStatus
+}
+
+func (f *fakeApp) PullRequest(_ context.Context, token, fullName string, number int) (gitsrc.PullRequest, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return gitsrc.PullRequest{}, f.err
+	}
+	if token != instToken || number <= 0 {
+		return gitsrc.PullRequest{}, &gitsrc.ReadError{Reason: gitsrc.ReasonNotFound}
+	}
+	n := f.changed
+	if n == 0 {
+		n = len(f.files)
+	}
+	return gitsrc.PullRequest{HeadSHA: sha(9), ChangedFiles: n}, nil
+}
+
+func (f *fakeApp) PullFiles(_ context.Context, token, fullName string, number int) ([]gitsrc.PullFile, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return nil, f.err
+	}
+	if token != instToken {
+		return nil, &gitsrc.ReadError{Reason: gitsrc.ReasonNotFound}
+	}
+	if len(f.files) > gitsrc.MaxPullFiles {
+		return nil, &gitsrc.ReadError{Reason: gitsrc.ReasonTooLarge}
+	}
+	return f.files, nil
+}
+
+func (f *fakeApp) SetCommitStatus(_ context.Context, token, fullName, sha string, st gitsrc.CommitStatus) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return f.err
+	}
+	f.statuses = append(f.statuses, setStatus{token: token, repo: fullName, sha: sha, CommitStatus: st})
+	return nil
 }
 
 func (*fakeApp) Slug(context.Context) (string, error) { return "cardout-test", nil }

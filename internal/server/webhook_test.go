@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
@@ -37,6 +38,7 @@ type hookEnv struct {
 	rd   *installReader
 	mc   *MergeChecker
 	hook *webhooks
+	app  *fakeApp // both the merge check's and the webhook's App
 	h    http.Handler
 	acme int64
 	repo map[int64]string // workspace -> its repo of hookURL
@@ -65,10 +67,11 @@ func newHookEnv(t *testing.T) *hookEnv {
 	e := &hookEnv{st: Notifying(raw, b), acme: acme, repo: map[int64]string{}, dbPath: path,
 		rd: &installReader{fakeReader: newFakeReader(), private: map[string]bool{hookURL: true}}}
 	e.mc = NewMergeChecker(e.st, e.rd, b, zerolog.Nop())
-	e.mc.creds.app = newAppTokens(&fakeApp{})
+	e.app = &fakeApp{}
+	e.mc.creds.app = newAppTokens(e.app)
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
-	e.hook = registerWebhook(r, e.st, e.mc, &fakeApp{}, hookSecret, nil, zerolog.Nop())
+	e.hook = registerWebhook(r, e.st, e.mc, e.app, hookSecret, nil, zerolog.Nop())
 	e.h = r
 	for _, ws := range []int64{store.DefaultWorkspace, acme} {
 		repo, err := e.st.CreateRepo(ctx, store.NewRepo{URL: hookURL, Workspace: ws})
@@ -687,5 +690,162 @@ func TestWebhookThroughTheGates(t *testing.T) {
 		if app && !signatureRefused(rec) || !app && rec.Code != http.StatusNotFound {
 			t.Fatalf("public mode, app %v = %d %s", app, rec.Code, rec.Body)
 		}
+	}
+}
+
+func pullBody(action string, installation int64, fullName string) string {
+	return `{"action":"` + action + `","number":5,"pull_request":{"head":{"sha":"` + sha(1) + `"}},` +
+		`"repository":{"full_name":"` + fullName + `"},"installation":{"id":` + jsonInt(installation) + `}}`
+}
+
+func (e *hookEnv) pull(t *testing.T, delivery, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	return e.send(t, "pull_request", delivery, body, signBody(hookSecret, body))
+}
+
+// guarded returns the statuses e's App was asked to set and forgets them.
+func (e *hookEnv) guarded() []setStatus {
+	e.app.mu.Lock()
+	defer e.app.mu.Unlock()
+	got := e.app.statuses
+	e.app.statuses = nil
+	return got
+}
+
+func manyFiles(n int) []gitsrc.PullFile {
+	files := make([]gitsrc.PullFile, n)
+	for i := range files {
+		files[i] = gitsrc.PullFile{Filename: "src/f" + jsonInt(int64(i)) + ".go"}
+	}
+	return files
+}
+
+// TestWebhookPullRequestGuard: an opened, synchronized or reopened pull request of a linked
+// repository gets cardout/guard on the head GitHub names (not the payload's), judged on the files
+// GitHub lists: a failure naming the rules file when one changes, is renamed or renamed away, in
+// any directory and case, or when there are too many files to tell; a success otherwise.
+func TestWebhookPullRequestGuard(t *testing.T) {
+	long := strings.Repeat("deep/", 40) + ".cardout.yml"
+	for name, tc := range map[string]struct {
+		files   []gitsrc.PullFile
+		changed int
+		state   string
+		desc    []string // substrings of the description
+	}{
+		"none":         {files: []gitsrc.PullFile{{Filename: "README.md"}, {Filename: "cardout.yaml"}, {Filename: ".cardout.yaml.bak"}}, state: "success"},
+		"no files":     {state: "success"},
+		"root":         {files: []gitsrc.PullFile{{Filename: "main.go"}, {Filename: ".cardout.yaml"}}, state: "failure", desc: []string{".cardout.yaml changes", "human must review"}},
+		"nested case":  {files: []gitsrc.PullFile{{Filename: "svc/api/.CardOut.YML"}}, state: "failure", desc: []string{"svc/api/.CardOut.YML changes"}},
+		"renamed to":   {files: []gitsrc.PullFile{{Filename: "a/.cardout.yaml", PreviousFilename: "a/rules.txt"}}, state: "failure", desc: []string{"a/.cardout.yaml changes"}},
+		"renamed away": {files: []gitsrc.PullFile{{Filename: "old.yaml", PreviousFilename: ".cardout.yml"}}, state: "failure", desc: []string{".cardout.yml changes"}},
+		"several":      {files: []gitsrc.PullFile{{Filename: "x/.cardout.yml"}, {Filename: "ok.go"}, {Filename: ".cardout.yaml"}, {Filename: "y/.Cardout.yaml"}}, state: "failure", desc: []string{"x/.cardout.yml +2 changes"}},
+		"long path":    {files: []gitsrc.PullFile{{Filename: long}}, state: "failure", desc: []string{"…", "deep/.cardout.yml changes", "human must review"}},
+		"over 3000":    {files: manyFiles(10), changed: gitsrc.MaxPullFiles + 1, state: "failure", desc: []string{"Over 3000 files", "human must review"}},
+		"list too big": {files: manyFiles(gitsrc.MaxPullFiles + 1), changed: gitsrc.MaxPullFiles, state: "failure", desc: []string{"Over 3000 files"}},
+	} {
+		for _, action := range []string{"opened", "synchronize", "reopened"} {
+			e := newHookEnv(t)
+			e.app.files, e.app.changed = tc.files, tc.changed
+			rec := e.pull(t, "d-"+action, pullBody(action, 7, "Octo/Private"))
+			if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"guards":1`) {
+				t.Fatalf("%s %s = %d %s", name, action, rec.Code, rec.Body)
+			}
+			got := e.guarded()
+			if len(got) != 1 {
+				t.Fatalf("%s %s: statuses = %+v", name, action, got)
+			}
+			st := got[0]
+			if st.sha != sha(9) || st.token != instToken || st.repo != "octo/private" || st.Context != "cardout/guard" || st.State != tc.state {
+				t.Fatalf("%s %s: status = %+v", name, action, st)
+			}
+			if n := utf8.RuneCountInString(st.Description); n == 0 || n > 140 {
+				t.Fatalf("%s %s: description of %d characters: %q", name, action, n, st.Description)
+			}
+			for _, want := range tc.desc {
+				if !strings.Contains(st.Description, want) {
+					t.Fatalf("%s %s: description %q lacks %q", name, action, st.Description, want)
+				}
+			}
+			if n := e.reads(); n != 0 {
+				t.Fatalf("%s %s: a pull request started %d merge check reads", name, action, n)
+			}
+		}
+	}
+}
+
+// TestWebhookPullRequestIgnores: another action, an unlinked installation, a repository the
+// workspace does not register or the installation does not cover, or no installation sets nothing.
+func TestWebhookPullRequestIgnores(t *testing.T) {
+	e := newHookEnv(t)
+	e.app.files = []gitsrc.PullFile{{Filename: ".cardout.yaml"}}
+	for i, tc := range []struct{ body, want string }{
+		{pullBody("closed", 7, "Octo/Private"), `"status":"ignored"`},
+		{pullBody("edited", 7, "Octo/Private"), `"status":"ignored"`},
+		{pullBody("opened", 8, "Octo/Private"), `"guards":0`},
+		{pullBody("opened", 7, "octo/other"), `"guards":0`},
+		{pullBody("opened", 7, "octo/issues"), `"guards":0`}, // covered, but not registered
+		{`{"action":"opened","number":5,"repository":{"full_name":"octo/private"}}`, `"guards":0`},
+		{strings.Replace(pullBody("opened", 7, "Octo/Private"), `"number":5`, `"number":0`, 1), `"guards":0`},
+	} {
+		rec := e.pull(t, "x-"+jsonInt(int64(i)), tc.body)
+		if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), tc.want) {
+			t.Fatalf("%d = %d %s, want %s", i, rec.Code, rec.Body, tc.want)
+		}
+	}
+	if rec := e.send(t, "pull_request", "bad-json", `{`, signBody(hookSecret, `{`)); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad JSON = %d", rec.Code)
+	}
+	if got := e.guarded(); len(got) != 0 {
+		t.Fatalf("statuses = %+v, want none", got)
+	}
+
+	// a repository the installation does not cover reads nothing either
+	const uncovered = "https://github.com/octo/elsewhere"
+	if _, err := e.st.CreateRepo(context.Background(), store.NewRepo{URL: uncovered, Workspace: e.acme}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.pull(t, "y-1", pullBody("opened", 7, "octo/elsewhere")); !strings.Contains(rec.Body.String(), `"guards":0`) {
+		t.Fatalf("uncovered repository = %d %s", rec.Code, rec.Body)
+	}
+	if got := e.guarded(); len(got) != 0 {
+		t.Fatalf("statuses = %+v, want none", got)
+	}
+}
+
+// TestWebhookPullRequestGitHubFails: a failed GitHub call answers 500 and leaves the delivery
+// unrecorded, so its redelivery sets the status; a rate limit pauses the installation, and a
+// redelivery during the pause answers 500 without calling GitHub.
+func TestWebhookPullRequestGitHubFails(t *testing.T) {
+	e := newHookEnv(t)
+	body := pullBody("synchronize", 7, "Octo/Private")
+	e.app.err = &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork}
+	if rec := e.pull(t, "d-1", body); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("pull request while GitHub fails = %d %s", rec.Code, rec.Body)
+	}
+	e.app.err = nil
+	if rec := e.pull(t, "d-1", body); rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"guards":1`) {
+		t.Fatalf("redelivery = %d %s", rec.Code, rec.Body)
+	}
+	if got := e.guarded(); len(got) != 1 || got[0].State != "success" {
+		t.Fatalf("statuses after the redelivery = %+v", got)
+	}
+	if rec := e.pull(t, "d-1", body); !strings.Contains(rec.Body.String(), "duplicate") {
+		t.Fatalf("replay of the handled delivery = %d %s", rec.Code, rec.Body)
+	}
+
+	until := time.Now().Add(time.Hour)
+	e.app.err = &gitsrc.ReadError{Reason: gitsrc.ReasonRateLimited, Until: until}
+	if rec := e.pull(t, "d-2", body); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("rate-limited pull request = %d %s", rec.Code, rec.Body)
+	}
+	if got := e.mc.creds.app.pausedUntil(7); !got.Equal(until) {
+		t.Fatalf("installation paused until %v, want %v", got, until)
+	}
+	e.app.err = nil
+	if rec := e.pull(t, "d-2", body); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("redelivery during the pause = %d %s", rec.Code, rec.Body)
+	}
+	if got := e.guarded(); len(got) != 0 {
+		t.Fatalf("statuses during the pause = %+v", got)
 	}
 }
