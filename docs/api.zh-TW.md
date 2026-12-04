@@ -106,10 +106,16 @@ epic 與 story 不計入。`blocked` 依排序列出該 repo 被 blocked 的 tas
 | `stackedOn`                            | [疊著的](lifecycle.zh-TW.md#疊著的-card) base card，否則為 `null`。     |
 | `passedAt`、`verifyFailures`           | 通過驗證的時間（之前為 `null`）；驗證失敗的次數。                       |
 | `reviewRounds`                         | 上次離開 `blocked` 後，pull request 被 Request changes 的次數。         |
+| `blockCause`                           | 進入 `blocked` 的原因（見下方）；不是 `blocked` 時為 `null`。           |
 | `mergeChecks`、`mergeDueAt`            | 已做的 merge 檢查次數，以及下一次檢查的時間。                           |
 | `verifyBase`                           | card 最後一次進入 `verifying` 時預設分支的 head。                       |
 | `createdAt`、`updatedAt`               | 時間戳記。                                                              |
 | `activity`                             | 每一筆事件，由舊到新：`at`、`actor`（`kind`、`name`）、`kind`、`text`。 |
+
+`blockCause` 說明 card 怎麼進入 `blocked`：`retry_limit`（驗證失敗達 `maxRetries` 次）、`merge_limit`（`mergeLimit`
+次 merge 檢查後仍未落地）、`review_limit`（Request changes 達 `maxReviewRounds` 次）、`missing_ac`（pick 時沒有
+acceptance criteria）、`base_closed`（疊著的 base card 未 merge 就關閉）或 `unknown`（其他方式，例如
+`card_block`）。card 離開 `blocked` 時清除。
 
 事件的 `actor.kind` 為 `human`、`agent` 或 `system`；`kind` 說明發生了什麼，例如 `comment`、`status`、`pick` 或
 `merge`；狀態移動還帶有 `from` 與 `to`。
