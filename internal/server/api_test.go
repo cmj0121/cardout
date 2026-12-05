@@ -343,6 +343,36 @@ func TestCardHierarchyAPI(t *testing.T) {
 	}
 }
 
+func TestConvertCardAPI(t *testing.T) {
+	e := newAPI(t)
+	e.seed(t) // 1 story ─ 2 task; 3 bug
+	url := "/api/v1/cards/" + ka(1) + "/convert"
+	plan := ok[store.Conversion](t, e, "POST", url, `{"type":"epic","mode":"wrap","dryRun":true}`, 200)
+	if !plan.DryRun || plan.Repo != repoA || len(plan.Changes) != 3 {
+		t.Fatalf("dry run = %+v", plan)
+	}
+	if c := ok[store.Card](t, e, "GET", "/api/v1/cards/"+ka(1), "", 200); c.Type != "story" {
+		t.Fatalf("dry run converted %s to %s", ka(1), c.Type)
+	}
+	rec := e.do(t, "POST", url, `{"type":"epic","mode":"wrap"}`)
+	for _, want := range []string{`"created":true`, `"fromType":"story"`, `"toType":"epic"`, `"toParent":"` + ka(4) + `"`, `"fromStatus":"initial"`} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("conversion = %d %s, want %s", rec.Code, rec.Body.String(), want)
+		}
+	}
+	if c := ok[store.Card](t, e, "GET", "/api/v1/cards/"+ka(2), "", 200); c.Parent == nil || *c.Parent != ka(4) {
+		t.Errorf("task after wrap = %+v", c.Parent)
+	}
+	e.fail(t, "POST", url, `{"type":"story"}`, "invalid")
+	e.fail(t, "POST", url, `{"type":"story","mode":"demote","force":true}`, "invalid")
+	e.fail(t, "POST", "/api/v1/cards/CO-"+repoA+"-99/convert", `{"type":"task"}`, "not_found")
+	e.setStatus(t, ka(2), "processing")
+	rec = e.do(t, "POST", url, `{"type":"story","mode":"detach"}`)
+	if msg := assertError(t, rec, "forbidden"); !strings.Contains(msg, ka(2)) {
+		t.Errorf("forbidden message = %q, want %s named", msg, ka(2))
+	}
+}
+
 func TestCreateCardAPI(t *testing.T) {
 	e := newAPI(t)
 	e.seed(t)
