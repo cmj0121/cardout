@@ -858,3 +858,67 @@ func TestGitHubRepoIssues(t *testing.T) {
 	_, err = g.RepoIssues(context.Background(), testToken, "octo/endless")
 	wantReason(t, err, ReasonTooLarge)
 }
+
+func TestParseAPIBase(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"", defaultAPI},
+		{"https://api.github.com", "https://api.github.com"},
+		{"http://127.0.0.1:9000/", "http://127.0.0.1:9000"},
+		{"https://ghe.example.com/api/v3//", "https://ghe.example.com/api/v3"},
+	} {
+		if got, err := ParseAPIBase(tc.in); err != nil || got != tc.want {
+			t.Errorf("ParseAPIBase(%q) = %q, %v; want %q", tc.in, got, err, tc.want)
+		}
+	}
+	for _, in := range []string{
+		"api.github.com", "ftp://api.github.com", "https://", "https://:443", "https://user:pw@ghe.example.com",
+		"https://ghe.example.com/?x=1", "https://ghe.example.com/?", "https://ghe.example.com/#top", "https://ghe.example.com#",
+		"https://ghe example.com", "/api/v3",
+	} {
+		if got, err := ParseAPIBase(in); err == nil {
+			t.Errorf("ParseAPIBase(%q) = %q, want an error", in, got)
+		}
+	}
+	if _, err := ParseAPIBase("https://user:s3cret@ghe.example.com"); err == nil || strings.Contains(err.Error(), "s3cret") {
+		t.Fatalf("credentials error = %v, want one without the password", err)
+	}
+}
+
+// TestNewReadsAtBase checks that the Reader, the GitHubAPI and the App all call the given base.
+func TestNewReadsAtBase(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.Method+" "+r.URL.Path)
+		switch r.URL.Path {
+		case "/api/v3/repos/cmj0121/cardout":
+			fmt.Fprint(w, `{"default_branch":"trunk"}`)
+		case "/api/v3/user":
+			fmt.Fprint(w, `{"id":7,"login":"octo"}`)
+		case "/api/v3/app/installations/9/access_tokens":
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprint(w, `{"token":"ghs_x","expires_at":"2030-01-01T00:00:00Z"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	base, err := ParseAPIBase(srv.URL + "/api/v3/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if b, err := New(t.TempDir(), srv.Client(), base, zerolog.Nop()).Probe(ctx, ghSrc); err != nil || b != "trunk" {
+		t.Fatalf("Reader Probe = %q, %v", b, err)
+	}
+	if u, err := NewGitHubAPI(srv.Client(), base, zerolog.Nop()).User(ctx, testToken); err != nil || u.Login != "octo" {
+		t.Fatalf("GitHubAPI User = %+v, %v", u, err)
+	}
+	key, _ := testAppKey(t)
+	if tok, err := NewApp(srv.Client(), base, 42, key, zerolog.Nop()).InstallationToken(ctx, 9); err != nil || tok.Token != "ghs_x" {
+		t.Fatalf("App InstallationToken = %+v, %v", tok, err)
+	}
+	want := []string{"GET /api/v3/repos/cmj0121/cardout", "GET /api/v3/user", "POST /api/v3/app/installations/9/access_tokens"}
+	if !slices.Equal(paths, want) {
+		t.Fatalf("requests = %v, want %v", paths, want)
+	}
+}

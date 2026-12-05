@@ -740,6 +740,29 @@ func TestWorkerShare(t *testing.T) {
 	}
 }
 
+func TestGitHubAPIBase(t *testing.T) {
+	for _, tc := range []struct {
+		env, want string
+		bad       bool
+	}{
+		{"", "https://api.github.com", false},
+		{" http://127.0.0.1:9000/ ", "http://127.0.0.1:9000", false},
+		{"https://ghe.example.com/api/v3/", "https://ghe.example.com/api/v3", false},
+		{"ghe.example.com", "", true},
+		{"ftp://ghe.example.com", "", true},
+		{"https://ghe.example.com/?x=1", "", true},
+	} {
+		t.Setenv(githubAPIEnv, tc.env)
+		got, err := githubAPIBase()
+		if (err != nil) != tc.bad || got != tc.want {
+			t.Errorf("%q = %q, %v; want %q, bad %v", tc.env, got, err, tc.want, tc.bad)
+		}
+		if err != nil && !strings.Contains(err.Error(), githubAPIEnv) {
+			t.Errorf("%q: error %v does not name %s", tc.env, err, githubAPIEnv)
+		}
+	}
+}
+
 func setAppEnv(t *testing.T, id, key, secret string) {
 	t.Helper()
 	t.Setenv(githubAppIDEnv, id)
