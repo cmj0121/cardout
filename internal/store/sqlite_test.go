@@ -569,8 +569,8 @@ func TestCloseCard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := last(card)
-	if card.Status != "closed" || card.Pick != nil || card.UpdatedAt != e.At {
+	e := last(card.Card)
+	if card.Status != "closed" || card.Pick != nil || card.UpdatedAt != e.At || card.StackedBlocked == nil || len(card.StackedBlocked) != 0 {
 		t.Fatalf("card = %+v", card)
 	}
 	if e.Kind != "close" || e.From != "verifying" || e.To != "closed" || e.Text != "Superseded by PR #20" {
@@ -588,6 +588,7 @@ func TestCloseCard(t *testing.T) {
 func TestCloseMergedCardHumanOnly(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
+	stack(t, s, ka(8), ka(7), human)
 	setStatus(t, s, ka(7), "merged")
 	for _, by := range []Actor{agentA, System} {
 		_, err := s.CloseCard(ctx, ka(7), "tidy", by)
@@ -597,8 +598,14 @@ func TestCloseMergedCardHumanOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e := last(card); card.Status != "closed" || e.Kind != "close" || e.From != "merged" || e.Actor != human {
+	if e := last(card.Card); card.Status != "closed" || e.Kind != "close" || e.From != "merged" || e.Actor != human {
 		t.Fatalf("card = %+v", card)
+	}
+	if card.StackedBlocked == nil || len(card.StackedBlocked) != 0 {
+		t.Fatalf("closing a merged card blocked %v", card.StackedBlocked)
+	}
+	if c, _ := s.GetCard(ctx, ka(8)); c.Status == "blocked" {
+		t.Fatalf("closing a merged base blocked its stack")
 	}
 	_, err = s.CloseCard(ctx, ka(7), "again", human)
 	wantCode(t, err, Forbidden)
@@ -1580,10 +1587,11 @@ func TestBlockReleaseClose(t *testing.T) {
 		t.Fatalf("release: card = %+v, event = %+v", card, e)
 	}
 
-	card, err = s.CloseCard(ctx, ka(5), "duplicate", held[ka(5)])
+	closed, err := s.CloseCard(ctx, ka(5), "duplicate", held[ka(5)])
 	if err != nil {
 		t.Fatal(err)
 	}
+	card = closed.Card
 	if e := last(card); card.Status != "closed" || card.Pick != nil || e.Kind != "close" || e.Actor != agentA {
 		t.Fatalf("close: card = %+v, event = %+v", card, e)
 	}

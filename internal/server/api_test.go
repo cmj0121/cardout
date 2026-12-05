@@ -529,6 +529,44 @@ func TestPatchCardAPI(t *testing.T) {
 	e.fail(t, "PATCH", "/api/v1/cards/"+ka(3), `{"subject":"x"}`, "forbidden")
 }
 
+// TestCloseStackedBlockedAPI: the close response is the card plus the keys of the stacked cards
+// the close blocked, an empty list when none.
+func TestCloseStackedBlockedAPI(t *testing.T) {
+	e := newAPI(t)
+	e.seed(t)
+	base := ka(2)
+	if _, err := e.st.StackCard(context.Background(), ka(3), &base, store.Actor{Kind: "human", Name: "local"}); err != nil {
+		t.Fatal(err)
+	}
+
+	raw := ok[map[string]json.RawMessage](t, e, "POST", "/api/v1/cards/"+ka(2)+"/close", `{"text":"dropped"}`, 200)
+	if string(raw["stackedBlocked"]) != `["`+ka(3)+`"]` {
+		t.Fatalf("stackedBlocked = %s", raw["stackedBlocked"])
+	}
+	closed := ok[store.Card](t, e, "GET", "/api/v1/cards/"+ka(2), "", 200)
+	var fields map[string]json.RawMessage
+	b, _ := json.Marshal(closed)
+	if err := json.Unmarshal(b, &fields); err != nil {
+		t.Fatal(err)
+	}
+	for k := range fields {
+		if _, ok := raw[k]; !ok {
+			t.Fatalf("close response lacks card field %q", k)
+		}
+	}
+	if len(raw) != len(fields)+1 || closed.Status != "closed" {
+		t.Fatalf("close response fields = %d, card fields = %d", len(raw), len(fields))
+	}
+	if c := ok[store.Card](t, e, "GET", "/api/v1/cards/"+ka(3), "", 200); c.Status != "blocked" {
+		t.Fatalf("stacked card = %s", c.Status)
+	}
+
+	raw = ok[map[string]json.RawMessage](t, e, "POST", "/api/v1/cards/"+ka(3)+"/close", `{"text":"none"}`, 200)
+	if string(raw["stackedBlocked"]) != `[]` {
+		t.Fatalf("stackedBlocked with no stack = %s", raw["stackedBlocked"])
+	}
+}
+
 func TestDependsOnAPI(t *testing.T) {
 	e := newAPI(t)
 	e.seed(t)
