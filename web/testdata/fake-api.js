@@ -1026,7 +1026,21 @@ export function createFakeApi({
       const { status } = effective(card);
       if (status === "closed") forbidden(`cannot close a ${status} card`);
       setStatus(card, "closed", "close", requireText(text, "text"));
-      return present(card);
+      // The server's blockStacked: the open cards stacked on it, in rank order.
+      const open = ["initial", "queued", "planning", "processing", "verifying"];
+      const stacked = ranked(card.repo).filter(
+        (c) => c.stackedOn === key && open.includes(c.status),
+      );
+      for (const c of stacked) {
+        setStatus(
+          c,
+          "blocked",
+          "block",
+          `Base ${key} was closed without merging; restack this card onto the default branch or close it`,
+        );
+        c.blockCause = "base_closed";
+      }
+      return { ...present(card), stackedBlocked: stacked.map((c) => c.key) };
     },
 
     // The server's CloseMerged: every merged card of the repo, in rank order.

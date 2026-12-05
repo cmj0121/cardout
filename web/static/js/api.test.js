@@ -935,6 +935,31 @@ test("own writes notify subscribers even while busy", async () => {
   assert.equal(fired, 1);
 });
 
+test("a close expects the echo of the stacked cards it blocked", async () => {
+  const live = fakeConnect();
+  const { fn } = fakeFetch(() => [
+    200,
+    { key: "CO-AB12CD34-1", stackedBlocked: ["CO-AB12CD34-2"] },
+  ]);
+  const api = createApi({ fetchFn: fn, connectFn: live.fn });
+  let fired = 0;
+  api.subscribe(() => fired++);
+  api.watch("AB12CD34");
+  const { onChange } = live.streams[0];
+  const out = await api.close("CO-AB12CD34-1", "done");
+  assert.deepEqual(out.stackedBlocked, ["CO-AB12CD34-2"]);
+  assert.equal(fired, 1);
+  const change = { kind: "cards", keys: ["CO-AB12CD34-1", "CO-AB12CD34-2"] };
+  onChange({ kinds: ["cards"], changes: [change] });
+  assert.equal(
+    fired,
+    1,
+    "the close's change, stacked keys and all, is its echo",
+  );
+  onChange({ kinds: ["cards"], changes: [change] });
+  assert.equal(fired, 2, "a second one is not");
+});
+
 test("only a change an own write just caused is dropped as its echo", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const live = fakeConnect();

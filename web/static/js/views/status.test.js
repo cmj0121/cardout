@@ -7,6 +7,7 @@ import { TYPES } from "../model.js";
 import { setLocale } from "../i18n.js";
 import {
   BLOCK_GROUPS,
+  batchClose,
   batchRetry,
   blockedRow,
   blockedSections,
@@ -1143,6 +1144,290 @@ test("render retries picked limit cards through the API to queued", async () => 
     assert.equal(got.status, "queued");
     const failed = root.querySelector('.batch-result[data-ok="false"]');
     assert.equal(failed?.dataset.key, `CO-${R}-2`);
+    stop();
+  } finally {
+    uninstall();
+  }
+});
+
+// The Blocked page's sections with the close action over a fake close: card 2
+// was handled elsewhere, card 1 is the base of open card 7 (not on the page).
+function closePage(cards, open = []) {
+  const calls = [];
+  const api = {
+    async close(key, text) {
+      calls.push({ key, text });
+      if (key === "CO-AB12CD34-2")
+        throw new Error("cannot close a closed card");
+      return {
+        key,
+        stackedBlocked: open
+          .filter((c) => c.stackedOn === key)
+          .map((c) => c.key),
+      };
+    },
+  };
+  const batch = createBatch();
+  cards = cards.map((c) => ({ repo: "AB12CD34", ...c }));
+  const [decision, limit] = blockedSections(cards, {
+    batch,
+    actions: [batchRetry(api), batchClose(api, { open })],
+  });
+  const section = { decision, limit };
+  const pick = (group, key) => {
+    const box = section[group].querySelector(
+      `.blocked-row[data-key="${key}"] .blocked-select`,
+    );
+    box.checked = true;
+    box.dispatchEvent({ type: "change" });
+  };
+  const close = (group) =>
+    section[group].querySelector('.batch-action[data-action="close"]');
+  const type = (group, text) => {
+    const area = section[group].querySelector(".batch-form .batch-text");
+    area.value = text;
+    area.dispatchEvent({ type: "input" });
+  };
+  const send = (group) =>
+    section[group].querySelector(".batch-form .batch-send");
+  return { calls, decision, limit, pick, close, type, send };
+}
+
+const openCard = (id, stackedOn, status = "processing") => ({
+  key: `CO-AB12CD34-${id}`,
+  repo: "AB12CD34",
+  id,
+  type: "task",
+  status,
+  stackedOn,
+});
+
+test("close is offered in both groups and cannot send an empty comment", async () => {
+  const { uninstall } = installDom();
+  try {
+    const { calls, decision, limit, pick, close, type, send } = closePage([
+      causeCard(1, "question"),
+      causeCard(3, "retry_limit"),
+    ]);
+    assert.equal(close("decision").getAttribute("aria-label"), "Close picked");
+    assert.ok(close("limit"));
+    assert.ok(limit.querySelector('.batch-action[data-action="retry"]'));
+    for (const [group, key, el] of [
+      ["decision", "CO-AB12CD34-1", decision],
+      ["limit", "CO-AB12CD34-3", limit],
+    ]) {
+      const before = calls.length;
+      pick(group, key);
+      close(group).click();
+      assert.ok(el.querySelector(".batch-form"), `${group} form opens`);
+      assert.equal(send(group).disabled, true, "empty");
+      send(group).click();
+      type(group, "  ");
+      assert.equal(send(group).disabled, true, "blank");
+      assert.equal(calls.length, before, "nothing sent");
+      type(group, "  not needed ");
+      assert.equal(send(group).disabled, false);
+      send(group).click();
+      await tick();
+      await tick();
+      assert.deepEqual(calls.at(-1), { key, text: "not needed" });
+      assert.equal(el.querySelectorAll(".blocked-row").length, 0);
+    }
+  } finally {
+    uninstall();
+  }
+});
+
+test("close warns that open cards stacked on a pick get blocked too", () => {
+  const { uninstall } = installDom();
+  try {
+    const { decision, pick, close } = closePage(
+      [causeCard(1, "question"), causeCard(4, "question")],
+      [
+        openCard(7, "CO-AB12CD34-1"),
+        openCard(8, "CO-AB12CD34-1", "merged"),
+        openCard(9, "CO-AB12CD34-5"),
+      ],
+    );
+    pick("decision", "CO-AB12CD34-4");
+    close("decision").click();
+    const warn = () => decision.querySelector(".batch-warn").textContent;
+    assert.equal(warn(), "", "no open card is stacked on CO-4");
+    pick("decision", "CO-AB12CD34-1");
+    assert.equal(
+      warn(),
+      "Open cards stacked on a picked card get blocked too: CO-7 on CO-1.",
+    );
+  } finally {
+    uninstall();
+  }
+});
+
+test("close lists the stacked cards it blocked with their base, and the failures", async () => {
+  const { uninstall } = installDom();
+  try {
+    const { calls, decision, close, type, send } = closePage(
+      [causeCard(1, "question"), causeCard(2, "question"), causeCard(4, "ci")],
+      [openCard(7, "CO-AB12CD34-1"), openCard(8, "CO-AB12CD34-1")],
+    );
+    decision.querySelector(".batch-all").click();
+    close("decision").click();
+    type("decision", "superseded");
+    send("decision").click();
+    await tick();
+    await tick();
+    assert.equal(calls.length, 3, "a failure does not stop the others");
+    const results = decision.querySelector(".batch-results");
+    assert.ok(
+      results
+        .querySelector(".batch-summary")
+        .textContent.startsWith("2 done, 1 failed"),
+    );
+    const failed = results.querySelector('.batch-result[data-ok="false"]');
+    assert.equal(failed.dataset.key, "CO-AB12CD34-2");
+    assert.equal(
+      failed.querySelector(".batch-reason").textContent,
+      "Cannot close a closed card",
+    );
+    assert.equal(
+      results.querySelector(".batch-stacked-head").textContent,
+      "Blocked because their base was closed",
+    );
+    assert.deepEqual(
+      results
+        .querySelectorAll(".batch-stacked-row")
+        .map((r) => [
+          r.dataset.key,
+          r.dataset.base,
+          r.querySelector(".batch-stacked-base").textContent,
+        ]),
+      [
+        ["CO-AB12CD34-7", "CO-AB12CD34-1", "base CO-1 closed"],
+        ["CO-AB12CD34-8", "CO-AB12CD34-1", "base CO-1 closed"],
+      ],
+    );
+  } finally {
+    uninstall();
+  }
+});
+
+test("a close that blocked nothing stacked adds no stacked list", async () => {
+  const { uninstall } = installDom();
+  try {
+    const { decision, pick, close, type, send } = closePage([
+      causeCard(1, "question"),
+    ]);
+    pick("decision", "CO-AB12CD34-1");
+    close("decision").click();
+    type("decision", "gone");
+    send("decision").click();
+    await tick();
+    await tick();
+    assert.ok(decision.querySelector(".batch-results"));
+    assert.equal(decision.querySelector(".batch-stacked"), null);
+  } finally {
+    uninstall();
+  }
+});
+
+test("the close form and its results speak zh-TW", async () => {
+  const { uninstall } = installDom();
+  setLocale("zh-TW");
+  try {
+    const { decision, pick, close, type, send } = closePage(
+      [causeCard(1, "question")],
+      [openCard(7, "CO-AB12CD34-1")],
+    );
+    assert.equal(
+      close("decision").getAttribute("aria-label"),
+      "關閉選取的卡片",
+    );
+    pick("decision", "CO-AB12CD34-1");
+    close("decision").click();
+    assert.match(
+      decision.querySelector(".batch-form .field-label").textContent,
+      /關閉每張卡片的原因/,
+    );
+    assert.match(
+      decision.querySelector(".batch-warn").textContent,
+      /也會被 block：CO-7（疊在 CO-1）/,
+    );
+    type("decision", "不需要了");
+    send("decision").click();
+    await tick();
+    await tick();
+    assert.equal(
+      decision.querySelector(".batch-stacked-base").textContent,
+      "base CO-1 已關閉",
+    );
+  } finally {
+    setLocale("en");
+    uninstall();
+  }
+});
+
+test("render closes picks through the API; the stacked cards it blocked show up as decisions", async () => {
+  const { uninstall } = installDom();
+  try {
+    const R = "AB12CD34";
+    const api = createFakeApi({
+      repos: [{ hash: R, name: "a" }],
+      cards: [
+        {
+          key: `CO-${R}-1`,
+          repo: R,
+          id: 1,
+          type: "task",
+          subject: "base",
+          status: "blocked",
+          blockCause: "question",
+        },
+        {
+          key: `CO-${R}-2`,
+          repo: R,
+          id: 2,
+          type: "task",
+          subject: "stacked",
+          status: "processing",
+          stackedOn: `CO-${R}-1`,
+        },
+      ],
+    });
+    const root = document.createElement("div");
+    document.body.append(root);
+    const stop = render(root, {
+      api,
+      route: {
+        params: { status: "blocked" },
+        query: new URLSearchParams(`repo=${R}`),
+      },
+      go() {},
+      toast() {},
+    });
+    await tick();
+    const decision = () => root.querySelector('[data-group="decision"]');
+    decision().querySelector(".batch-all").click();
+    decision().querySelector('.batch-action[data-action="close"]').click();
+    assert.match(
+      decision().querySelector(".batch-warn").textContent,
+      /CO-2 on CO-1/,
+    );
+    const area = decision().querySelector(".batch-text");
+    area.value = "dropped";
+    area.dispatchEvent({ type: "input" });
+    decision().querySelector(".batch-send").click();
+    for (let i = 0; i < 6; i++) await tick();
+    assert.equal((await api.getCard(`CO-${R}-1`)).status, "closed");
+    assert.deepEqual(
+      decision()
+        .querySelectorAll(".blocked-row")
+        .map((r) => r.dataset.key),
+      [`CO-${R}-2`],
+      "the stacked card is a decision now, without a reload",
+    );
+    const row = decision().querySelector(".batch-stacked-row");
+    assert.equal(row?.dataset.key, `CO-${R}-2`);
+    assert.equal(row?.dataset.base, `CO-${R}-1`);
     stop();
   } finally {
     uninstall();
