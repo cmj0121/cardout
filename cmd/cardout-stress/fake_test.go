@@ -155,7 +155,7 @@ func newFakeBoard(mode string) http.Handler {
 func fakeCLI(t *testing.T, mode string) CLI {
 	t.Helper()
 	t.Setenv(fakeEnv, mode)
-	return CLI{DB: "sqlite", Out: t.TempDir(), Cardout: os.Args[0], Rounds: 2, Timeout: time.Minute}
+	return CLI{DB: "sqlite", Out: t.TempDir(), Cardout: os.Args[0], Rounds: 2, Timeout: time.Minute, Scenario: []string{cardWaitName}}
 }
 
 func readReport(t *testing.T, dir string) Report {
