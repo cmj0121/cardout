@@ -70,7 +70,9 @@ summary 含有該文字（不分大小寫）的 card。`place` 為 `top` 或 `bo
 改成 epic 或 story，則回應 `invalid`。建卡，以及改了 `parent` 或 `type` 的 `PATCH`，若會違反
 [層級](cards.zh-TW.md#類型與階層)，則回應 `invalid` 並說明原因。
 `move` 接受一個 card 鍵值，並回傳該 repo 依新順序排列的 card。
-`close` 拒絕 `closed` card；`merged` card 只有人類能關閉。`merged/close` 依排序回傳它關閉的 card
+`close` 拒絕 `closed` card；`merged` card 只有人類能關閉。它回傳關閉後的 card，並多一個欄位
+`stackedBlocked`：疊在它上面、因這次關閉而以 `base_closed` [block](lifecycle.zh-TW.md#疊著的-card) 的 open card
+鍵值，依排序列出；沒有時為 `[]`，關閉 `merged` card 時一定是 `[]`。`merged/close` 依排序回傳它關閉的 card
 （沒有 merged card 時為 `[]`）；未提供 `text` 時，close comment 會說明是隨所有 merged card 一起從看板關閉。
 `unblock` 接受 `merged` 與 `blocked` 以外的任一狀態；epic 或 story 只接受 `verifying` 或 `merged`，
 底下沒有任何 card 的[空目標](cards.zh-TW.md#規劃空目標)只接受 `queued` 或 `initial`。

@@ -68,7 +68,10 @@ a `merged` or `closed` card, and `invalid` when it would turn a card with depend
 on, into an epic or story. Filing, and a `PATCH` that changes `parent` or `type`, answer `invalid`, with the reason,
 when the card would break the [hierarchy](cards.md#types-and-hierarchy). `move` takes a card key and returns the
 repo's cards in their new order. `close` refuses
-a `closed` card, and a `merged` one unless a human closes it. `merged/close` returns the cards it closed in rank
+a `closed` card, and a `merged` one unless a human closes it. It returns the closed card with one more field,
+`stackedBlocked`: the keys, in rank order, of the open cards stacked on it that the close
+[blocked](lifecycle.md#stacked-cards) as `base_closed`, and `[]` when none was, as always for a `merged` card.
+`merged/close` returns the cards it closed in rank
 order (`[]` when none was merged); without `text` their close comment says they were closed with every merged card
 from the board. `unblock` accepts any status except `merged` and `blocked`; an epic or story only `verifying` or
 `merged`, and an [empty goal](cards.md#planning-an-empty-goal), one with no cards beneath it, only `queued` or
