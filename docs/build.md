@@ -44,9 +44,11 @@ misses its threshold. Its scenarios are `card_wait` (the waiter cap), `sse_fanou
 caps, and how fast and completely card changes reach the streams), `concurrent_writes` (agents racing over MCP for
 the same cards, which must each end in one consistent state), `webhook` (signed `push` and `pull_request`
 deliveries, redeliveries and bad signatures, through a GitHub App on a fake GitHub that `cardout-stress` serves and
-links an installation for in the database) and `card_wait_caps` (the per-token and per-workspace waiter caps, on a
+links an installation for in the database), `card_wait_caps` (the per-token and per-workspace waiter caps, on a
 second `cardout` in service mode whose GitHub sign-in goes to the same fake GitHub through `CARDOUT_GITHUB_URL`, so
-agent tokens are minted the way a person mints them); `STRESS_ARGS=--scenario=webhook` runs only one.
+agent tokens are minted the way a person mints them) and `sse_caps` (the per-workspace and server-wide event-stream
+caps, on the same service-mode `cardout` with several signed-in members); `STRESS_ARGS=--scenario=webhook` runs only
+one.
 `make stress DB=postgres` uses a fresh database, dropped afterwards, on the server in `CARDOUT_STRESS_PG_DSN` (or
 `CARDOUT_TEST_PG_DSN`), and `STRESS_ARGS=--set=card_wait.latency_p95_ms=8000` overrides a threshold. `make test` does
 not run it; see [Stress test](#stress-test).
@@ -74,11 +76,12 @@ with the binary that matches the schema, or start this binary's server once to m
 
 ## Stress test
 
-`make stress` (above) runs five scenarios, five rounds each. A scenario passes when every metric stays at or under its
+`make stress` (above) runs six scenarios, five rounds each. A scenario passes when every metric stays at or under its
 maximum; each maximum is about three times what a laptop measures, and `--set` overrides one. The SQLite baseline is
-one local run (Apple Silicon laptop, 24.5 s in all; 38.5 s once `card_wait_caps` was added, whose baseline comes from
-that run). The PostgreSQL baseline is one `stress.yml` run with `db` `postgres` on GitHub Actions (`ubuntu-latest`,
-the `postgres:19.0-alpine3.24` service container on the same runner; 78.8 s in all, including the build);
+one local run (Apple Silicon laptop, 24.5 s in all; 38.5 s once `card_wait_caps` was added and 39.4 s once
+`sse_caps` was, whose baselines come from those runs). The PostgreSQL baseline is one `stress.yml` run with `db`
+`postgres` on GitHub Actions (`ubuntu-latest`, the `postgres:19.0-alpine3.24` service container on the same runner;
+78.8 s in all, including the build; `sse_caps`'s comes from a later run, 92.5 s, including the build);
 `bin/stress/summary.md` shows the numbers of each run.
 
 Both databases share the same maximums. PostgreSQL is slower where a write goes over the network and takes the
@@ -119,6 +122,15 @@ threshold is needed. Part of the gap is the machine: the two baselines come from
 | `card_wait_caps`    | `other_token_refused`         |    0 |      0 |          0 |
 | `card_wait_caps`    | `other_workspace_refused`     |    0 |      0 |          0 |
 | `card_wait_caps`    | `error_rate`                  |    0 |      0 |          0 |
+| `sse_caps`          | `latency_p95_ms`              | 1000 |    5.9 |       34.8 |
+| `sse_caps`          | `latency_p99_ms`              | 2000 |    6.6 |       39.1 |
+| `sse_caps`          | `workspace_refused_p95_ms`    |  500 |    0.8 |        8.2 |
+| `sse_caps`          | `workspace_overflow_accepted` |    0 |      0 |          0 |
+| `sse_caps`          | `other_workspace_refused`     |    0 |      - |          0 |
+| `sse_caps`          | `server_refused_p95_ms`       |  500 |      - |        4.1 |
+| `sse_caps`          | `server_overflow_accepted`    |    0 |      - |          0 |
+| `sse_caps`          | `reopen_refused`              |    0 |      - |          0 |
+| `sse_caps`          | `error_rate`                  |    0 |      0 |          0 |
 
 `card_wait` polls the store every 2 s, so its latency sits near 2000 ms by design.
 
@@ -128,6 +140,17 @@ then holds the workspace's other 4 and must not be refused (`other_token_refused
 ninth, must be refused busy (`workspace_*`). SQLite holds one workspace, so only on PostgreSQL does a second member
 create another workspace whose token must still get a slot (`other_workspace_refused`, 0 measured there too); the
 report's `otherWorkspace` parameter says whether that check ran. Its cardout logs to `bin/stress/cardout-service.log`.
+
+`sse_caps` runs on that service-mode `cardout` too. An event stream counts against the member who opens it, through
+their session, their agent token or the static bearer alike, so it signs three logins in through the fake GitHub and
+adds two of them to the default workspace on the board's API. Each round the owner and an admin hold 32 streams each
+on two repositories apiece, the cap of 64; a stream of the third member, whose own count and repository are still
+empty, must be refused with 503 (`workspace_*`). SQLite holds one workspace, so the rest runs on PostgreSQL only
+(`-` above): a fourth login creates 31 workspaces (`serviceSetup` raises `CARDOUT_WORKSPACES_PER_USER` to 64), the
+first of whose streams must open while the default workspace is full (`other_workspace_refused`). Thirty of them then
+hold 32 streams each, a repository and `/events`, so the server holds 1024; a stream in the last, empty workspace
+must be refused (`server_*`) and, once any stream ends, accepted (`reopen_refused`). The report's `serverCap`
+parameter says whether that part ran; a PostgreSQL round opens 1026 streams.
 
 Run it locally:
 
