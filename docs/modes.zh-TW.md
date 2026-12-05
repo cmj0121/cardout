@@ -321,12 +321,15 @@ CardOut skill 在你的程式碼所在之處執行：也就是你自己的電腦
 `https://api.github.com`。`CARDOUT_GITHUB_API_URL` 可以改送到別處，主要用於測試時的假 GitHub，或 GitHub Enterprise
 Server：
 
-| 變數                     | 值                                                                                       |
-| ------------------------ | ---------------------------------------------------------------------------------------- |
-| `CARDOUT_GITHUB_API_URL` | REST API 的 base，例如 `https://ghe.example.com/api/v3`；預設 `https://api.github.com`。 |
+| 變數                     | 值                                                |
+| ------------------------ | ------------------------------------------------- |
+| `CARDOUT_GITHUB_API_URL` | REST API 的 base；預設 `https://api.github.com`。 |
+| `CARDOUT_GITHUB_URL`     | 登入使用的網頁 base；預設 `https://github.com`。  |
 
-它必須是有 host 的 `http://` 或 `https://` URL，不可帶帳密、query 或 fragment，結尾的 `/` 會被去掉；不合法時伺服器
-在啟動時停止並說明原因。它只改變 API：GitHub 登入仍把使用者帶到 `github.com` 的登入頁面。
+兩者都必須是有 host 的 `http://` 或 `https://` URL，不可帶帳密、query 或 fragment，結尾的 `/` 會被去掉；不合法時伺服器
+在啟動時停止並說明原因。`CARDOUT_GITHUB_API_URL` 只改變 API；[GitHub 登入](#github-登入)把使用者帶到
+`<CARDOUT_GITHUB_URL>/login/oauth/authorize`，並在 `<CARDOUT_GITHUB_URL>/login/oauth/access_token` 換取 code，所以
+GitHub Enterprise Server 兩個都要設。
 
 ## 憑證
 

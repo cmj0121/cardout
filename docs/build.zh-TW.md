@@ -41,8 +41,10 @@ card 都存放在 `./cardout.db`；`migrate down-to` 也在該節說明。
 `make stress` 會把 `cardout` 建置到暫存目錄、以 SQLite 啟動，再由 `cmd/cardout-stress` 從外部做壓力測試，寫出
 `bin/stress/report.json` 與 `bin/stress/summary.md`；任一場景超過門檻就以非零值結束。場景有 `card_wait`（waiter 上限）、
 `sse_fanout`（repo 與 member 的事件串流上限，以及 card 變更送到串流的速度與完整度）、`concurrent_writes`（多個 agent 經 MCP 搶同一批 card，每張最後都須是一致的狀態）
-與 `webhook`（經 GitHub App 送出合法簽章的 `push`、`pull_request`、重送與錯誤簽章；GitHub 是 `cardout-stress` 自己起的
-假 GitHub，installation 由它直接寫進資料庫連結）；`STRESS_ARGS=--scenario=webhook` 只跑其中一個。
+、`webhook`（經 GitHub App 送出合法簽章的 `push`、`pull_request`、重送與錯誤簽章；GitHub 是 `cardout-stress` 自己起的
+假 GitHub，installation 由它直接寫進資料庫連結）與 `card_wait_caps`（per-token 與 per-workspace 的 waiter 上限；另起一個
+service mode 的 `cardout`，它的 GitHub 登入經 `CARDOUT_GITHUB_URL` 走同一個假 GitHub，agent token 就照人建立的方式產生）；
+`STRESS_ARGS=--scenario=webhook` 只跑其中一個。
 `make stress DB=postgres` 會在 `CARDOUT_STRESS_PG_DSN`（或 `CARDOUT_TEST_PG_DSN`）指定的 server 上建立一個新資料庫，跑完即刪除；
 `STRESS_ARGS=--set=card_wait.latency_p95_ms=8000` 可覆寫門檻。`make test` 不會執行它；見[壓力測試](#壓力測試)。
 單純執行 `make` 會安裝 pre-commit hook 並設定 git commit template，`make upgrade` 會執行
@@ -66,36 +68,51 @@ server 完成 migrate。`cardout import` 與 `cardout serve` 仍會 migrate。
 
 ## 壓力測試
 
-`make stress`（見上）跑四個場景，每個五輪。場景的每個指標都不超過上限才算通過；上限約是筆電實測值的三倍，
-可用 `--set` 覆寫。基準數字是在 SQLite 上的一次本機執行（Apple Silicon 筆電，共 24.5 秒）；每次執行的數字見
-`bin/stress/summary.md`。
+`make stress`（見上）跑五個場景，每個五輪。場景的每個指標都不超過上限才算通過；上限約是筆電實測值的三倍，
+可用 `--set` 覆寫。基準數字是在 SQLite 上的一次本機執行（Apple Silicon 筆電，共 24.5 秒；加入 `card_wait_caps` 後
+共 38.5 秒，它的基準取自那一次）；每次執行的數字見 `bin/stress/summary.md`。
 
-| 場景                | 指標                        | 上限 |   基準 |
-| ------------------- | --------------------------- | ---: | -----: |
-| `card_wait`         | `latency_p95_ms`            | 6000 | 1977.2 |
-| `card_wait`         | `latency_p99_ms`            | 6000 | 1978.2 |
-| `card_wait`         | `busy_p95_ms`               |  500 |    1.9 |
-| `card_wait`         | `overflow_accepted`         |    0 |      0 |
-| `card_wait`         | `error_rate`                |    0 |      0 |
-| `sse_fanout`        | `latency_p95_ms`            | 1000 |   23.4 |
-| `sse_fanout`        | `latency_p99_ms`            | 2000 |   34.1 |
-| `sse_fanout`        | `refused_p95_ms`            |  500 |    1.1 |
-| `sse_fanout`        | `missed_events`             |    0 |      0 |
-| `sse_fanout`        | `leaked_events`             |    0 |      0 |
-| `sse_fanout`        | `over_cap_accepted`         |    0 |      0 |
-| `sse_fanout`        | `error_rate`                |    0 |      0 |
-| `concurrent_writes` | `latency_p95_ms`            | 2000 |   19.7 |
-| `concurrent_writes` | `latency_p99_ms`            | 5000 |   40.4 |
-| `concurrent_writes` | `inconsistent_cards`        |    0 |      0 |
-| `concurrent_writes` | `error_rate`                |    0 |      0 |
-| `webhook`           | `latency_p95_ms`            | 1000 |    5.0 |
-| `webhook`           | `latency_p99_ms`            | 2000 |    5.8 |
-| `webhook`           | `github_calls_per_delivery` |    4 |    1.5 |
-| `webhook`           | `duplicates_processed`      |    0 |      0 |
-| `webhook`           | `bad_signature_accepted`    |    0 |      0 |
-| `webhook`           | `error_rate`                |    0 |      0 |
+| 場景                | 指標                          | 上限 |   基準 |
+| ------------------- | ----------------------------- | ---: | -----: |
+| `card_wait`         | `latency_p95_ms`              | 6000 | 1977.2 |
+| `card_wait`         | `latency_p99_ms`              | 6000 | 1978.2 |
+| `card_wait`         | `busy_p95_ms`                 |  500 |    1.9 |
+| `card_wait`         | `overflow_accepted`           |    0 |      0 |
+| `card_wait`         | `error_rate`                  |    0 |      0 |
+| `sse_fanout`        | `latency_p95_ms`              | 1000 |   23.4 |
+| `sse_fanout`        | `latency_p99_ms`              | 2000 |   34.1 |
+| `sse_fanout`        | `refused_p95_ms`              |  500 |    1.1 |
+| `sse_fanout`        | `missed_events`               |    0 |      0 |
+| `sse_fanout`        | `leaked_events`               |    0 |      0 |
+| `sse_fanout`        | `over_cap_accepted`           |    0 |      0 |
+| `sse_fanout`        | `error_rate`                  |    0 |      0 |
+| `concurrent_writes` | `latency_p95_ms`              | 2000 |   19.7 |
+| `concurrent_writes` | `latency_p99_ms`              | 5000 |   40.4 |
+| `concurrent_writes` | `inconsistent_cards`          |    0 |      0 |
+| `concurrent_writes` | `error_rate`                  |    0 |      0 |
+| `webhook`           | `latency_p95_ms`              | 1000 |    5.0 |
+| `webhook`           | `latency_p99_ms`              | 2000 |    5.8 |
+| `webhook`           | `github_calls_per_delivery`   |    4 |    1.5 |
+| `webhook`           | `duplicates_processed`        |    0 |      0 |
+| `webhook`           | `bad_signature_accepted`      |    0 |      0 |
+| `webhook`           | `error_rate`                  |    0 |      0 |
+| `card_wait_caps`    | `latency_p95_ms`              | 6000 | 1974.9 |
+| `card_wait_caps`    | `latency_p99_ms`              | 6000 | 1975.2 |
+| `card_wait_caps`    | `token_busy_p95_ms`           |  500 |    1.9 |
+| `card_wait_caps`    | `token_overflow_accepted`     |    0 |      0 |
+| `card_wait_caps`    | `workspace_busy_p95_ms`       |  500 |    1.4 |
+| `card_wait_caps`    | `workspace_overflow_accepted` |    0 |      0 |
+| `card_wait_caps`    | `other_token_refused`         |    0 |      0 |
+| `card_wait_caps`    | `other_workspace_refused`     |    0 |      0 |
+| `card_wait_caps`    | `error_rate`                  |    0 |      0 |
 
 `card_wait` 每 2 秒查一次 store，所以延遲本來就在 2000 ms 附近。
+
+`card_wait_caps` 經假 GitHub 登入，再用看板自己的 API 在預設 workspace 建立三個 agent token。每一輪 token A 佔滿它的
+4 個名額，第 5 個呼叫必須回 busy（`token_*`）；接著 token B 佔用同一 workspace 其餘 4 個，不得被拒（`other_token_refused`）；
+token C 的呼叫是這個 workspace 的第 9 個，必須回 busy（`workspace_*`）。SQLite 只有一個 workspace，所以只有在 PostgreSQL
+上才會由第二位成員建立另一個 workspace，它的 token 仍須拿得到名額（`other_workspace_refused`，在那裡實測也是 0）；報告的
+`otherWorkspace` 參數標示這項檢查有沒有跑。它的 cardout log 寫在 `bin/stress/cardout-service.log`。
 
 在本機執行：
 
@@ -114,7 +131,7 @@ gh workflow run stress.yml -f db=sqlite        # 或 -f db=postgres，會起一�
 gh run watch                                   # 追蹤這次執行
 ```
 
-不論成敗，run 的 summary 都會顯示 `bin/stress/summary.md`；失敗時另把 `report.json` 與 `cardout.log` 上傳成
+不論成敗，run 的 summary 都會顯示 `bin/stress/summary.md`；失敗時另把 `report.json`、`cardout.log` 與 `cardout-service.log` 上傳成
 artifact `stress-report-<db>`。推送 release tag 時會與 `ci.yml` 一起以 SQLite 執行它，兩者都通過 `goreleaser`
 才會發布。
 
