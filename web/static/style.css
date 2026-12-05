@@ -2568,6 +2568,46 @@ body:has(.overview-page) {
   overflow-wrap: anywhere;
 }
 
+.batch-note {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-3);
+}
+
+.batch-note:empty,
+.batch-warn:empty {
+  display: none;
+}
+
+/* A batch action's shared comment, opened under the bar. */
+.batch-form {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0 0 var(--space-6);
+  padding: var(--space-5) var(--space-6);
+  border-radius: var(--radius-card);
+  background: var(--sheet);
+}
+
+.batch-text {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.batch-warn {
+  margin: 0;
+  color: var(--alarm);
+  overflow-wrap: anywhere;
+}
+
+.batch-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-4);
+}
+
 /* Recent runs: the coordinator's end-of-run reports, below the status list. */
 .runs {
   margin-top: var(--space-13);

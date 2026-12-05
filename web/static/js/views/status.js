@@ -11,6 +11,7 @@ import { SIDE_STATUSES } from "../model.js";
 import {
   LABELS,
   blockedOf,
+  cancelAction,
   carry,
   cardFace,
   enableDrops,
@@ -27,6 +28,7 @@ import { formatDate, getLocale, t, tn } from "../i18n.js";
 import { markdown } from "../markdown.js";
 import { shortKey } from "../cardkey.js";
 import { batchResults, createBatch } from "./batch.js";
+import { field } from "./create.js";
 
 export { noReason };
 
@@ -163,9 +165,13 @@ export const BLOCK_GROUPS = ["decision", "limit"];
 // The Blocked page's lists: one section per group with its count, each shown
 // even when empty so the page keeps its shape. With a batch (createBatch),
 // each row can be picked and each group with cards gets a bar to pick all,
-// clear the picks and run each of actions ([{ name, icon, label, run(card) }]) on
-// the picks one card at a time; hold(promise) wraps a run so a live redraw
-// waits for it.
+// clear the picks and run each of its actions on the picks one card at a
+// time. An action is { name, icon, label, run(card, text) } plus, optionally:
+// groups, the only groups it is offered in; text { label, button }, a shared
+// comment asked for first in a form and passed to run; blocked(cards), why it
+// cannot run on the picked cards, or null; warn(cards), what to know before
+// sending, or null. hold(promise) wraps an open form and a run so a live
+// redraw waits for them.
 export function blockedSections(
   cards,
   { batch = null, actions = [], hold = (work) => work } = {},
@@ -176,6 +182,8 @@ export function blockedSections(
       cards.filter((c) => causeGroup(c.blockCause) === group),
     ]),
   );
+  const offered = (group) =>
+    actions.filter((a) => !a.groups || a.groups.includes(group));
   const sections = BLOCK_GROUPS.map((group) => {
     const rows = byGroup.get(group);
     return h(
@@ -192,7 +200,8 @@ export function blockedSections(
         " ",
         h("span", { class: "count" }, rows.length),
       ),
-      batch && rows.length > 0 && batchBar(group, actions),
+      batch && rows.length > 0 && batchBar(group, offered(group)),
+      batch && h("div", { class: "batch-form-slot" }),
       batch && h("div", { class: "batch-results-slot" }),
       rows.length > 0
         ? h(
@@ -206,12 +215,26 @@ export function blockedSections(
   if (!batch) return sections;
 
   const cardOf = new Map(cards.map((c) => [c.key, c]));
-  const paint = () => paintBatch(sections, batch);
-  const run = async (section, action) => {
+  const picked = (group) => byGroup.get(group).filter((c) => batch.has(c.key));
+  // The open form: { section, action, close() }, or null.
+  let open = null;
+  const paint = () =>
+    paintBatch(sections, batch, { picked, offered, open, repaint: paint });
+  const closeForm = () => {
+    if (!open) return;
+    open.section.querySelector(".batch-form-slot").replaceChildren();
+    open.close();
+    open = null;
+  };
+  const run = async (section, action, text) => {
     const group = section.dataset.group;
-    const work = batch.run(byGroup.get(group), (card) => action.run(card));
+    const work = batch.run(byGroup.get(group), (card) =>
+      action.run(card, text),
+    );
+    const held = hold(work);
+    closeForm();
     paint();
-    const list = await hold(work);
+    const list = await held;
     for (const r of list ?? []) {
       if (!r.ok) continue;
       section.querySelector(`.blocked-row[data-key="${r.card.key}"]`)?.remove();
@@ -222,12 +245,30 @@ export function blockedSections(
     }
     paint();
   };
+  const openForm = (section, action) => {
+    closeForm();
+    let close;
+    hold(new Promise((resolve) => (close = resolve)));
+    open = { section, action, close };
+    const form = batchForm(action, {
+      onCancel: () => {
+        closeForm();
+        paint();
+      },
+      onSend: (text) => run(section, action, text),
+      onInput: () => paint(),
+    });
+    section.querySelector(".batch-form-slot").replaceChildren(form);
+    paint();
+    form.querySelector(".batch-text").focus();
+  };
   for (const section of sections) {
     const group = section.dataset.group;
     section.addEventListener("change", (e) => {
       if (!e.target.classList?.contains("blocked-select")) return;
       const row = e.target.closest(".blocked-row");
       batch.toggle(cardOf.get(row.dataset.key), group, e.target.checked);
+      if (open && batch.count(open.section.dataset.group) === 0) closeForm();
       paint();
     });
     section.addEventListener("click", (e) => {
@@ -235,13 +276,19 @@ export function blockedSections(
       if (!button || button.disabled) return;
       if (button.classList.contains("batch-all")) {
         batch.selectAll(byGroup.get(group), group);
+        if (open && open.section !== section) closeForm();
         paint();
       } else if (button.classList.contains("batch-clear")) {
         batch.clear();
+        closeForm();
         paint();
       } else if (button.classList.contains("batch-action")) {
-        const action = actions.find((a) => a.name === button.dataset.action);
-        if (action) run(section, action);
+        const action = offered(group).find(
+          (a) => a.name === button.dataset.action,
+        );
+        if (!action) return;
+        if (action.text) openForm(section, action);
+        else run(section, action);
       }
     });
   }
@@ -249,8 +296,8 @@ export function blockedSections(
   return sections;
 }
 
-// A group's batch bar: how many are picked, pick all, clear, and one button
-// per action.
+// A group's batch bar: how many are picked, pick all, clear, one button per
+// action and a note on why an action cannot run on the picks.
 function batchBar(group, actions) {
   return h(
     "div",
@@ -284,16 +331,51 @@ function batchBar(group, actions) {
         disabled: true,
       }),
     ),
+    h("p", { class: "batch-note", "aria-live": "polite" }),
+  );
+}
+
+// The form an action with text opens: the shared comment, what to know
+// before sending, cancel and send. Send works once the comment has text.
+function batchForm(action, { onCancel, onSend, onInput }) {
+  const text = h("textarea", {
+    name: "text",
+    class: "batch-text",
+    rows: 3,
+    required: true,
+  });
+  const send = iconAction("button", {
+    name: action.icon,
+    label: action.text.button,
+    className: "icon-button-primary batch-send",
+    disabled: true,
+  });
+  return h(
+    "form",
+    {
+      class: "batch-form",
+      dataset: { action: action.name },
+      novalidate: true,
+      onInput,
+      onClick: (e) => {
+        if (e.target.closest?.("button") === send && !send.disabled)
+          onSend(text.value.trim());
+      },
+    },
+    field(action.text.label, text),
+    h("p", { class: "batch-warn", role: "alert" }),
+    h("div", { class: "batch-form-actions" }, cancelAction(onCancel), send),
   );
 }
 
 // Brings the sections in line with the batch: the checkboxes, the counts,
-// which buttons work and the last run's results.
-function paintBatch(sections, batch) {
+// which buttons work, the open form and the last run's results.
+function paintBatch(sections, batch, { picked, offered, open, repaint }) {
   const { running, results } = batch.state;
   for (const section of sections) {
     const group = section.dataset.group;
-    const picked = batch.count(group);
+    const count = batch.count(group);
+    const cards = picked(group);
     if (running) section.setAttribute("aria-busy", "true");
     else section.removeAttribute("aria-busy");
     const rows = section.querySelectorAll(".blocked-row");
@@ -305,11 +387,31 @@ function paintBatch(sections, batch) {
       box.checked = on;
       box.disabled = running;
     }
-    const count = section.querySelector(".batch-count");
-    if (count) count.textContent = tn("batch.count", picked);
-    for (const b of section.querySelectorAll(".batch-bar button"))
+    const counter = section.querySelector(".batch-count");
+    if (counter) counter.textContent = tn("batch.count", count);
+    const notes = [];
+    for (const b of section.querySelectorAll(".batch-bar button")) {
+      const action = offered(group).find((a) => a.name === b.dataset.action);
+      const why = count > 0 && action?.blocked ? action.blocked(cards) : null;
+      if (why) notes.push(why);
       b.disabled =
-        running || (!b.classList.contains("batch-all") && picked === 0);
+        running || !!why || (!b.classList.contains("batch-all") && count === 0);
+    }
+    const note = section.querySelector(".batch-note");
+    if (note) note.textContent = notes.join(" ");
+    const form =
+      open?.section === section && section.querySelector(".batch-form");
+    if (form) {
+      const { action } = open;
+      const why = action.blocked?.(cards) ?? null;
+      form.querySelector(".batch-warn").textContent =
+        (count > 0 && action.warn?.(cards)) || "";
+      form.querySelector(".batch-send").disabled =
+        running ||
+        count === 0 ||
+        !!why ||
+        !form.querySelector(".batch-text").value.trim();
+    }
     const slot = section.querySelector(".batch-results-slot");
     slot.replaceChildren(
       ...(results?.group === group
@@ -317,13 +419,34 @@ function paintBatch(sections, batch) {
             batchResults(results.list, {
               onDismiss: () => {
                 batch.dismiss();
-                paintBatch(sections, batch);
+                repaint();
               },
             }),
           ]
         : []),
     );
   }
+}
+
+const GOALS = ["epic", "story"];
+
+// Retry: moves each picked limit card back to queued with one shared
+// comment. Not for an epic or story; a merge-limit card loses its pass.
+export function batchRetry(api) {
+  return {
+    name: "retry",
+    icon: "retry",
+    label: t("batch.retry"),
+    groups: ["limit"],
+    text: { label: t("batch.retryText"), button: t("batch.retrySend") },
+    blocked: (cards) =>
+      cards.some((c) => GOALS.includes(c.type)) ? t("batch.retryGoal") : null,
+    warn: (cards) =>
+      cards.some((c) => c.blockCause === "merge_limit")
+        ? t("batch.retryPassed")
+        : null,
+    run: (card, text) => api.unblock(card.key, "queued", text),
+  };
 }
 
 // One card's line in a run report: its key, outcome and why.
@@ -448,7 +571,11 @@ export function render(root, { api, route, go, toast }) {
         cards.filter((c) => causeGroup(c.blockCause) === batch.state.group),
       );
     const list = blocked
-      ? blockedSections(cards, { batch, hold: (work) => held.hold(work) })
+      ? blockedSections(cards, {
+          batch,
+          actions: [batchRetry(api)],
+          hold: (work) => held.hold(work),
+        })
       : cards.length > 0
         ? h(
             "ol",
