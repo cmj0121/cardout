@@ -42,8 +42,9 @@ card 都存放在 `./cardout.db`；`migrate down-to` 也在該節說明。
 `bin/stress/report.json` 與 `bin/stress/summary.md`；任一場景超過門檻就以非零值結束。場景有 `card_wait`（waiter 上限）、
 `sse_fanout`（repo 與 member 的事件串流上限，以及 card 變更送到串流的速度與完整度）、`concurrent_writes`（多個 agent 經 MCP 搶同一批 card，每張最後都須是一致的狀態）
 、`webhook`（經 GitHub App 送出合法簽章的 `push`、`pull_request`、重送與錯誤簽章；GitHub 是 `cardout-stress` 自己起的
-假 GitHub，installation 由它直接寫進資料庫連結）與 `card_wait_caps`（per-token 與 per-workspace 的 waiter 上限；另起一個
-service mode 的 `cardout`，它的 GitHub 登入經 `CARDOUT_GITHUB_URL` 走同一個假 GitHub，agent token 就照人建立的方式產生）；
+假 GitHub，installation 由它直接寫進資料庫連結）、`card_wait_caps`（per-token 與 per-workspace 的 waiter 上限；另起一個
+service mode 的 `cardout`，它的 GitHub 登入經 `CARDOUT_GITHUB_URL` 走同一個假 GitHub，agent token 就照人建立的方式產生）
+與 `sse_caps`（per-workspace 與全 server 的事件串流上限；在同一個 service mode `cardout` 上以多個登入的成員執行）；
 `STRESS_ARGS=--scenario=webhook` 只跑其中一個。
 `make stress DB=postgres` 會在 `CARDOUT_STRESS_PG_DSN`（或 `CARDOUT_TEST_PG_DSN`）指定的 server 上建立一個新資料庫，跑完即刪除；
 `STRESS_ARGS=--set=card_wait.latency_p95_ms=8000` 可覆寫門檻。`make test` 不會執行它；見[壓力測試](#壓力測試)。
@@ -68,10 +69,11 @@ server 完成 migrate。`cardout import` 與 `cardout serve` 仍會 migrate。
 
 ## 壓力測試
 
-`make stress`（見上）跑五個場景，每個五輪。場景的每個指標都不超過上限才算通過；上限約是筆電實測值的三倍，
-可用 `--set` 覆寫。SQLite 基準是一次本機執行（Apple Silicon 筆電，共 24.5 秒；加入 `card_wait_caps` 後共 38.5 秒，
-它的基準取自那一次）。PostgreSQL 基準是在 GitHub Actions 上以 `db` `postgres` 跑一次 `stress.yml`（`ubuntu-latest`，
-同一台 runner 上的 `postgres:19.0-alpine3.24` service container；含建置共 78.8 秒）；每次執行的數字見
+`make stress`（見上）跑六個場景，每個五輪。場景的每個指標都不超過上限才算通過；上限約是筆電實測值的三倍，
+可用 `--set` 覆寫。SQLite 基準是一次本機執行（Apple Silicon 筆電，共 24.5 秒；加入 `card_wait_caps` 後共 38.5 秒、
+加入 `sse_caps` 後共 39.4 秒，它們的基準取自那幾次）。PostgreSQL 基準是在 GitHub Actions 上以 `db` `postgres` 跑一次
+`stress.yml`（`ubuntu-latest`，同一台 runner 上的 `postgres:19.0-alpine3.24` service container；含建置共 78.8 秒；
+`sse_caps` 的基準取自之後的一次執行，含建置共 92.5 秒）；每次執行的數字見
 `bin/stress/summary.md`。
 
 兩種資料庫共用同一組上限。寫入要經網路並取得 advisory lock 的地方，PostgreSQL 比較慢（延遲約為 SQLite 的：
@@ -111,6 +113,15 @@ server 完成 migrate。`cardout import` 與 `cardout serve` 仍會 migrate。
 | `card_wait_caps`    | `other_token_refused`         |    0 |      0 |          0 |
 | `card_wait_caps`    | `other_workspace_refused`     |    0 |      0 |          0 |
 | `card_wait_caps`    | `error_rate`                  |    0 |      0 |          0 |
+| `sse_caps`          | `latency_p95_ms`              | 1000 |    5.9 |       34.8 |
+| `sse_caps`          | `latency_p99_ms`              | 2000 |    6.6 |       39.1 |
+| `sse_caps`          | `workspace_refused_p95_ms`    |  500 |    0.8 |        8.2 |
+| `sse_caps`          | `workspace_overflow_accepted` |    0 |      0 |          0 |
+| `sse_caps`          | `other_workspace_refused`     |    0 |      - |          0 |
+| `sse_caps`          | `server_refused_p95_ms`       |  500 |      - |        4.1 |
+| `sse_caps`          | `server_overflow_accepted`    |    0 |      - |          0 |
+| `sse_caps`          | `reopen_refused`              |    0 |      - |          0 |
+| `sse_caps`          | `error_rate`                  |    0 |      0 |          0 |
 
 `card_wait` 每 2 秒查一次 store，所以延遲本來就在 2000 ms 附近。
 
@@ -119,6 +130,15 @@ server 完成 migrate。`cardout import` 與 `cardout serve` 仍會 migrate。
 token C 的呼叫是這個 workspace 的第 9 個，必須回 busy（`workspace_*`）。SQLite 只有一個 workspace，所以只有在 PostgreSQL
 上才會由第二位成員建立另一個 workspace，它的 token 仍須拿得到名額（`other_workspace_refused`，在那裡實測也是 0）；報告的
 `otherWorkspace` 參數標示這項檢查有沒有跑。它的 cardout log 寫在 `bin/stress/cardout-service.log`。
+
+`sse_caps` 也跑在這個 service mode `cardout` 上。事件串流算在開啟它的成員頭上，不論是經 session、agent token 還是 static
+bearer，所以它經假 GitHub 登入三個 login，並用看板的 API 把其中兩個加進預設 workspace。每一輪 owner 與一位 admin 各在兩個
+repository 上開 32 條串流，達到 64 的上限；第三位成員的串流（他自己的數量與 repository 都還是空的）必須回 503
+（`workspace_*`）。SQLite 只有一個 workspace，所以其餘部分只在 PostgreSQL 上跑（上表的 `-`）：第四個 login 建立 31 個
+workspace（`serviceSetup` 把 `CARDOUT_WORKSPACES_PER_USER` 調到 64），預設 workspace 滿的時候，第一個 workspace 的串流仍須
+開得起來（`other_workspace_refused`）。接著其中 30 個各開 32 條串流（一個 repository 與 `/events`），讓 server 達到 1024
+條；最後一個空 workspace 的串流必須被拒（`server_*`），任一條結束後又必須接受（`reopen_refused`）。報告的 `serverCap`
+參數標示這部分有沒有跑；PostgreSQL 每一輪開 1026 條串流。
 
 在本機執行：
 
