@@ -16,9 +16,12 @@ const sseName = "sse_fanout"
 
 const streamsMetric = "cardout_sse_streams"
 
+// allRepos is the repo of the stream of every repo's changes, /events.
+const allRepos = ""
+
 // sse_fanout load: cardout holds at most repoStreams event streams per repo and memberStreams
-// per member. Without a sign-in every stream is the same member, so the global and per-workspace
-// caps, above the member cap, are not reachable from outside.
+// per member. Without a sign-in every stream is the same member; sse_caps, signed in as several
+// members, checks the per-workspace and server-wide caps above them.
 var (
 	repoStreams   = 16
 	memberStreams = 32
@@ -39,11 +42,19 @@ type stream struct {
 	resyncs int
 }
 
-// openStream opens repo's event stream and reads up to its ready event. A refusal returns a
-// nil stream with the status; took is how long the answer took.
+// openStream opens repo's event stream (allRepos for every repo's) in c's workspace and reads up
+// to its ready event. A refusal returns a nil stream with the status; took is how long the
+// answer took.
 func (c *client) openStream(ctx context.Context, repo string) (st *stream, status int, took time.Duration, err error) {
+	path := "/events"
+	if repo != allRepos {
+		path = "/repos/" + repo + path
+	}
+	if c.ws != "" {
+		path = "/w/" + c.ws + path
+	}
 	sctx, cancel := context.WithCancel(ctx)
-	req, err := http.NewRequestWithContext(sctx, http.MethodGet, c.base+"/api/v1/repos/"+repo+"/events", nil)
+	req, err := http.NewRequestWithContext(sctx, http.MethodGet, c.base+"/api/v1"+path, nil)
 	if err != nil {
 		cancel()
 		return nil, 0, 0, err
@@ -146,7 +157,6 @@ func runSSE(ctx context.Context, t *target, rounds int) (*Scenario, error) {
 	s := &Scenario{Name: sseName, Params: map[string]any{
 		"rounds": rounds, "repoStreams": repoStreams, "memberStreams": memberStreams, "slowStreams": slowStreams,
 		"cards": sseCards, "writers": sseWriters,
-		"unreached": "the global (1024) and per-workspace (64) caps need several signed-in members",
 	}}
 	var latencies, refused []time.Duration
 	missed, leaked, resyncs, overAccepted := 0, 0, 0, 0

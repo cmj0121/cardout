@@ -38,6 +38,18 @@ var defaultThresholds = map[string]float64{
 	capsName + ".other_token_refused":         0,
 	capsName + ".other_workspace_refused":     0,
 
+	// A stream opens, and one past the workspace's or the server's cap is refused, within a few
+	// ms; no stream under the caps is refused, and none past them accepted.
+	sseCapsName + ".latency_p95_ms":              1000,
+	sseCapsName + ".latency_p99_ms":              2000,
+	sseCapsName + ".error_rate":                  0,
+	sseCapsName + ".workspace_refused_p95_ms":    500,
+	sseCapsName + ".workspace_overflow_accepted": 0,
+	sseCapsName + ".other_workspace_refused":     0,
+	sseCapsName + ".server_refused_p95_ms":       500,
+	sseCapsName + ".server_overflow_accepted":    0,
+	sseCapsName + ".reopen_refused":              0,
+
 	// A change reaches every reading stream within a few ms of the write that made it.
 	sseName + ".latency_p95_ms":    1000,
 	sseName + ".latency_p99_ms":    2000,

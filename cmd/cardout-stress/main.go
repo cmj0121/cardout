@@ -33,7 +33,7 @@ type CLI struct {
 	Set      []string      `placeholder:"SCENARIO.METRIC=MAX" help:"Override a threshold, e.g. card_wait.latency_p95_ms=8000; repeatable."`
 	Rounds   int           `default:"5" help:"Rounds of each scenario."`
 	Timeout  time.Duration `default:"10m" help:"Upper bound on the whole run."`
-	Scenario []string      `placeholder:"NAME" help:"Run only this scenario: card_wait, sse_fanout, concurrent_writes, webhook or card_wait_caps; repeatable, default all."`
+	Scenario []string      `placeholder:"NAME" help:"Run only this scenario: card_wait, sse_fanout, concurrent_writes, webhook, card_wait_caps or sse_caps; repeatable, default all."`
 }
 
 // pgEnvs name the PostgreSQL server a postgres run creates its database on, first set wins.
@@ -242,6 +242,7 @@ var scenarios = []scenario{
 	{name: writesName, run: runWrites},
 	{name: webhookName, run: runWebhook},
 	{name: capsName, service: true, run: runCardWaitCaps},
+	{name: sseCapsName, service: true, run: runSSECaps},
 }
 
 // selectScenarios returns the scenarios named, in their usual order; every one when none is.
