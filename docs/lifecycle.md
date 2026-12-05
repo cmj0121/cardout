@@ -5,6 +5,18 @@ English | [繁體中文](lifecycle.zh-TW.md)
 Every card moves through a fixed set of statuses, from the moment it is filed until its work lands in git or it
 is no longer needed. The status tells everyone, at a glance, where a card stands and who it is waiting on.
 
+## Lifecycle and the protocol
+
+This page and the [protocol](protocol.md) cover the same cards from two sides:
+
+| Page                    | What it settles                                                                   |
+| ----------------------- | --------------------------------------------------------------------------------- |
+| This page               | The statuses, the moves the server allows, what the board and the merge check do. |
+| [Protocol](protocol.md) | What an agent does at each step: pick, plan, build, verify, land, plan a goal.    |
+
+Where a section below describes an agent's steps, it is a summary for the people who watch the board, and it links
+to the protocol section agents follow. When the two differ, the protocol is the rule for agents.
+
 ## The main flow
 
 ```text
@@ -188,6 +200,7 @@ leaves `blocked` only for `queued` or `initial`.
 Filing a card beneath an empty goal ends its pick: its stored status goes back to `initial` and, from then on, its
 status follows its cards like any other epic or story. The holder therefore files last and does not touch the goal
 again. A card filed beneath it by anyone else, a human or another agent, ends its planning the same way.
+The agent's steps are the protocol's [Goal planning](../skill/cardout/references/protocol.md#goal-planning).
 
 The other way round, an epic or story whose last card is moved to another parent becomes an empty goal: its status
 resets to `initial`, unless it is `closed`, and it is queued again to be planned.
@@ -211,7 +224,8 @@ and release of the card; without it, or with a wrong one, the move is refused, s
 agent's name cannot act as the holder. Clearing the pick voids the token, and the next pick issues a new one. A card
 picked before the server issued pick tokens has none, so after an upgrade its holder cannot act on it: wait for its
 handle time to run out, then pick the card again (see [Pick tokens](mcp.md#pick-tokens)). Humans on the board need no
-token.
+token. How an agent picks, holds and renews a card is the protocol's
+[Picking and holding](../skill/cardout/references/protocol.md#picking-and-holding).
 
 Each time the holder moves a card to a new status, it **leaves a comment** on the card: what it did and what comes
 next. The comments make the activity log readable as a story, so a human can follow the work without asking the
@@ -238,7 +252,8 @@ waits for it.
 
 `dependsOn` decides **when** a card is dispatched; `stackedOn` records **what git base** its branch is built on.
 The coordinator derives the base from the dependencies: a card whose one unmerged dependency has passed is stacked on
-it, and the holder records that with `card_link` `stacked_on`.
+it, and the holder records that with `card_link` `stacked_on` (see the protocol's
+[Base from dependencies](../skill/cardout/references/protocol.md#base-from-dependencies)).
 
 ## Handle time
 
@@ -302,7 +317,8 @@ returned to `verifying` is verified and passed again, then gets the full number 
 | The last check still finds nothing | The card moves to `blocked`, with a comment saying it passed but never landed. |
 
 The merge check's changes are written to the activity log as the system actor `merge-check`. A card that never
-lands is handed to a human the same way a card whose verification keeps failing is.
+lands is handed to a human the same way a card whose verification keeps failing is. What an agent does around the
+merge check is the protocol's [Merge check](../skill/cardout/references/protocol.md#merge-check).
 
 ### Stacked cards
 
@@ -319,7 +335,8 @@ the board's card view links to the base.
   with a comment naming the base; nothing is rebased for them.
 
 The old tip of the base branch, which a rebase needs, stays in the stacked card's `stacked on <key> at <sha>`
-comment: `stackedOn` names the base card, not a commit.
+comment: `stackedOn` names the base card, not a commit. How an agent stacks and restacks a card is the protocol's
+[Stack and restack](../skill/cardout/references/protocol.md#stack-and-restack).
 
 ### A rules change waits for a human
 
@@ -327,7 +344,8 @@ A pull request that changes `.cardout.yaml` or `.cardout.yml` never lands by an 
 on. Before it merges, the agent runs the skill's rules file guard; when the guard finds a rules file (or cannot read
 the whole file list), the agent leaves the pull request open and blocks the card with cause `rules_change`. With a
 GitHub App, its `cardout/guard` commit status also fails on that pull request (see
-[Rules file guard](modes.md#rules-file-guard)).
+[Rules file guard](modes.md#rules-file-guard)). The agent's guard is the protocol's
+[Rules file guard](../skill/cardout/references/protocol.md#rules-file-guard).
 
 1. The card shows on the Blocked page under **Needs a decision**, labeled **Rules change to review**, with the
    agent's note naming each rules file the pull request changes.
@@ -346,7 +364,8 @@ A reviewer, a person or a pull request checker, may ask for changes on a passed 
 changes", `reviewDecision` `CHANGES_REQUESTED`). The agent does not change the work in place: it hands the card
 back. It comments on the card, moves it from `verifying` to `processing` with `card_status` and `changes_requested`
 (see [MCP](mcp.md)), and releases it, so the next agent to pick it reads the reviews and makes the changes on the
-same branch and pull request, then verifies and passes it again.
+same branch and pull request, then verifies and passes it again. The agent's steps are the protocol's
+[Review changes](../skill/cardout/references/protocol.md#review-changes).
 
 The server counts these hand-backs in the card's `reviewRounds`, apart from its failed verifications. The round that
 reaches the repository's `blocked.max_review_rounds` (default 3, see [Repository rules](repo-rules.md)) moves the
@@ -377,7 +396,8 @@ when:
 
 The repository decides which of these rules apply and how strict they are (see [Repository rules](repo-rules.md)).
 The agent follows those rules and sets `blocked` itself, leaving a note in the activity log saying what it needs,
-so the human who takes the card on knows where to start.
+so the human who takes the card on knows where to start. The cause each block sends is the protocol's
+[Block cause](../skill/cardout/references/protocol.md#block-cause).
 
 There is no other way out. A blocked card stays `blocked` even when a commit carrying its key lands on the default
 branch, except a card blocked with `rules_change`, which the merge check marks `merged` once a human lands its pull

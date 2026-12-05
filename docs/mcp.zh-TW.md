@@ -6,6 +6,7 @@
 
 CardOut 伺服器在 `/mcp` 提供 [Model Context Protocol](https://modelcontextprotocol.io)，讓 Claude Code 這類 agent
 可以直接讀取、建立、認領與移動 card。CardOut skill 告訴 agent **怎麼**使用這些工具；本頁則是工具本身的參考。
+呼叫這些工具的順序與規則對每個 agent 都相同，寫在[協定](protocol.zh-TW.md)。
 
 ## 安裝
 

@@ -5,7 +5,9 @@
 本文件以英文版 agents.md 為準。
 
 CardOut 專為 Claude Code 這類 AI 程式開發 agent 打造。Agent 建立 card、認領 card、帶著它走完
-[生命週期](lifecycle.zh-TW.md)並提交到 git；人類則在看板上觀察與掌舵。
+[生命週期](lifecycle.zh-TW.md)並提交到 git；人類則在看板上觀察與掌舵。不論 agent 跑在哪個平台上，
+它在看板上都遵守同一套規則，也就是[協定](protocol.zh-TW.md)；
+本頁說明如何設定 agent，以及 CardOut skill 如何套用這些規則。
 
 ## Skill 與 MCP
 

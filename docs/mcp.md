@@ -4,7 +4,8 @@ English | [繁體中文](mcp.zh-TW.md)
 
 The CardOut server speaks the [Model Context Protocol](https://modelcontextprotocol.io) at `/mcp`, so an agent such
 as Claude Code can read, file, pick and move cards directly. The CardOut skill tells the agent _how_ to use these
-tools; this page is the reference for the tools themselves.
+tools; this page is the reference for the tools themselves. The order and rules for calling them, the same for every
+agent, are the [protocol](protocol.md).
 
 ## Install
 
