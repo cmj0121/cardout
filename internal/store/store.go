@@ -135,6 +135,9 @@ type Card struct {
 	// human changes its dependencies. Derived, never nil.
 	ClosedDeps []string `json:"closedDeps"`
 	Derived    bool     `json:"derived"` // true for epic/story status (D4); false for an empty goal
+	// HierarchyViolation says why the card sits beneath a parent the hierarchy does not allow, a
+	// placement filed before the rule was enforced; derived, null when it sits where it may.
+	HierarchyViolation *string `json:"hierarchyViolation"`
 
 	// PickToken is the holder's token, set only on the card PickCard returns; only its hash is stored.
 	PickToken string `json:"-"`
@@ -623,5 +626,5 @@ const (
 // CreateTree limits: cards per tree and levels, the root being level 1.
 const (
 	MaxTreeNodes = 200
-	MaxTreeDepth = 4
+	MaxTreeDepth = 3 // epic, story, task: the deepest the hierarchy allows
 )

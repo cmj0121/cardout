@@ -20,6 +20,75 @@ import (
 // isGoal reports whether c is an epic or story.
 func isGoal(c Card) bool { return c.Type == "epic" || c.Type == "story" }
 
+// placement says why a card of type typ may not sit beneath a parent of type parentType (nil at
+// the top level), or "" when it may: an epic sits only at the top level, a story beneath an epic
+// or at the top level, a task or bug beneath a story or at the top level.
+func placement(typ string, parentType *string) string {
+	if parentType == nil {
+		return ""
+	}
+	switch {
+	case typ == "epic":
+		return "an epic must be top-level, not beneath " + article(*parentType)
+	case typ == "story" && *parentType != "epic":
+		return "a story can sit only beneath an epic, not beneath " + article(*parentType)
+	case typ != "story" && *parentType != "story":
+		return fmt.Sprintf("a %s can sit only beneath a story, not beneath %s", typ, article(*parentType))
+	}
+	return ""
+}
+
+// article prefixes a card type with its indefinite article.
+func article(typ string) string {
+	if typ == "epic" {
+		return "an epic"
+	}
+	return "a " + typ
+}
+
+// checkPlacement rejects a card of type typ beneath a parent of type parentType (nil at the top
+// level) that the hierarchy does not allow.
+func checkPlacement(typ string, parentType *string) error {
+	if why := placement(typ, parentType); why != "" {
+		return fail(Invalid, "%s", why)
+	}
+	return nil
+}
+
+// checkHierarchy rejects an edit that moves c beneath another parent or changes its type into a
+// place the hierarchy does not allow; typed says its type changed, so its children are checked
+// beneath the new type too. Other edits are not checked, so a card filed before the rule stays
+// editable.
+func (s *SQL) checkHierarchy(ctx context.Context, q querier, c Card, typed bool) error {
+	if c.Parent != nil {
+		p, err := s.mustFind(ctx, q, *c.Parent)
+		if err != nil {
+			return err
+		}
+		if err := checkPlacement(c.Type, &p.Type); err != nil {
+			return err
+		}
+	}
+	if !typed {
+		return nil
+	}
+	rows, err := q.QueryContext(ctx, s.q("SELECT DISTINCT type FROM cards WHERE parent = ? ORDER BY type"), c.Key)
+	if err != nil {
+		return err
+	}
+	defer closeQuietly(rows)
+	for rows.Next() {
+		var child string
+		if err := rows.Scan(&child); err != nil {
+			return err
+		}
+		if why := placement(child, &c.Type); why != "" {
+			return fail(Invalid, "%s has a %s beneath it: %s", c.Key, child, why)
+		}
+	}
+	return rows.Err()
+}
+
 // emptyGoal is the condition on cards of an epic or story with no card beneath it, closed ones
 // included. Migration 29 copies it to reset the empty goals that were not closed.
 const emptyGoal = "type IN ('epic', 'story') AND NOT EXISTS (SELECT 1 FROM cards AS c WHERE c.parent = cards.key)"

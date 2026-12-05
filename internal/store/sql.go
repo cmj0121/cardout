@@ -1303,7 +1303,7 @@ func (s *SQL) insertCard(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) 
 	if place != "top" && place != "bottom" {
 		return "", fail(Invalid, "bad place %s", place)
 	}
-	if err := s.checkNewParent(ctx, tx, in.Repo, in.Parent); err != nil {
+	if err := s.checkNewParent(ctx, tx, in.Repo, in.Type, in.Parent); err != nil {
 		return "", err
 	}
 	deps, err := s.checkDeps(ctx, tx, Card{Repo: in.Repo, Type: in.Type}, in.DependsOn)
@@ -1330,9 +1330,9 @@ func (s *SQL) insertCard(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) 
 	return key, s.renumber(ctx, tx, order)
 }
 
-// checkNewParent rejects filing a card of repo under parent when parent is unknown,
-// in another repository or closed.
-func (s *SQL) checkNewParent(ctx context.Context, tx *sql.Tx, repo string, parent *string) error {
+// checkNewParent rejects filing a card of repo and type typ under parent when parent is
+// unknown, in another repository, closed or of a type the hierarchy does not allow it beneath.
+func (s *SQL) checkNewParent(ctx context.Context, tx *sql.Tx, repo, typ string, parent *string) error {
 	if parent == nil {
 		return nil
 	}
@@ -1343,7 +1343,10 @@ func (s *SQL) checkNewParent(ctx context.Context, tx *sql.Tx, repo string, paren
 	if p.Repo != repo {
 		return fail(CrossRepo, "parent must be in the same repository")
 	}
-	return closedParent(p)
+	if err := closedParent(p); err != nil {
+		return err
+	}
+	return checkPlacement(typ, &p.Type)
 }
 
 // validateFields checks a new card's type, subject, summary and acceptance criteria.
@@ -1564,6 +1567,11 @@ func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor)
 			if !slices.Equal(deps, c.DependsOn) {
 				next.DependsOn = deps
 				changed = append(changed, dependsText(deps))
+			}
+		}
+		if next.Type != c.Type || !equalPtr(next.Parent, c.Parent) {
+			if err := s.checkHierarchy(ctx, tx, next, next.Type != c.Type); err != nil {
+				return err
 			}
 		}
 		if next.Type != c.Type && next.Type != "task" && next.Type != "bug" {
@@ -2598,7 +2606,8 @@ func checkTree(root NewTree) error {
 	return walk(root, 1)
 }
 
-// validateTree checks the fields of every card in the tree.
+// validateTree checks the fields of every card in the tree and that each child may sit
+// beneath its parent.
 func validateTree(t NewTree) error {
 	if err := validateFields(t.Type, t.Subject, t.Summary, t.AC); err != nil {
 		return err
@@ -2607,6 +2616,9 @@ func validateTree(t NewTree) error {
 		return err
 	}
 	for _, c := range t.Children {
+		if why := placement(c.Type, &t.Type); why != "" {
+			return fail(Invalid, "%q: %s", strings.TrimSpace(c.Subject), why)
+		}
 		if err := validateTree(c); err != nil {
 			return err
 		}
@@ -2629,7 +2641,7 @@ func (s *SQL) CreateTree(ctx context.Context, repo string, parent *string, root 
 		if err := s.cardQuota(ctx, tx, repo, treeSize(root)); err != nil {
 			return err
 		}
-		if err := s.checkNewParent(ctx, tx, repo, parent); err != nil {
+		if err := s.checkNewParent(ctx, tx, repo, root.Type, parent); err != nil {
 			return err
 		}
 		order, err := s.rankedKeys(ctx, tx, repo)
@@ -3381,7 +3393,7 @@ func (s *SQL) ranked(ctx context.Context, q querier, repo string) ([]Card, error
 // and an epic's or story's derived status.
 func (s *SQL) loadCards(ctx context.Context, q querier, where string, args ...any) ([]Card, error) {
 	where = "(" + where + ")" + hashScope(ctx, "repo")
-	cards, err := s.scanCards(ctx, q, "SELECT "+cardCols+" FROM cards WHERE "+where+" ORDER BY rank, id", args...)
+	cards, err := s.scanCards(ctx, q, "SELECT "+cardCols+", (SELECT p.type FROM cards AS p WHERE p.key = cards.parent) FROM cards WHERE "+where+" ORDER BY rank, id", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -3447,12 +3459,15 @@ func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...an
 		var issueNumber sql.NullInt64
 		var syncError, syncAt sql.NullString
 		var syncAttempts int
-		var deps sql.NullString
+		var deps, parentType sql.NullString
 		if err := rows.Scan(&c.Key, &c.Repo, &c.ID, &c.Type, &c.Status, &c.Subject, &c.Summary, &ac,
 			&c.Parent, &c.Rank, &pickAt, &pickAgent, &c.Branch, &c.PR, &c.CreatedAt, &c.UpdatedAt,
 			&leaseAt, &c.PassedAt, &c.VerifyFailures, &c.ReviewRounds, &c.MergeChecks, &c.MergeDueAt, &c.VerifyBase, &c.Agent, &c.Model,
-			&issueNumber, &issueURL, &syncError, &syncAttempts, &syncAt, &c.StackedOn, &deps, &c.BlockCause); err != nil {
+			&issueNumber, &issueURL, &syncError, &syncAttempts, &syncAt, &c.StackedOn, &deps, &c.BlockCause, &parentType); err != nil {
 			return nil, err
+		}
+		if parentType.Valid {
+			c.HierarchyViolation = nullable(placement(c.Type, &parentType.String))
 		}
 		c.ShortKey = "CO-" + strconv.Itoa(c.ID)
 		c.DependsOn, c.WaitingOn, c.ClosedDeps = []string{}, []string{}, []string{}
