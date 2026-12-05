@@ -66,7 +66,8 @@ summary 含有該文字（不分大小寫）的 card。`place` 為 `top` 或 `bo
 建立 card 與 `PATCH` 也接受 `agent` 與 `model`，即 card 的 [agent 與 model](cards.zh-TW.md#agent-與-model)；
 傳入 `null` 或空字串則清除。兩者也接受 `dependsOn`，即 card [相依](lifecycle.zh-TW.md#相依)的 card 鍵值清單；
 傳入 `[]` 則清除。`PATCH` 對 `merged` 或 `closed` card 回應 `forbidden`；若會把有相依、或被其他 card 相依的 card
-改成 epic 或 story，則回應 `invalid`。
+改成 epic 或 story，則回應 `invalid`。建卡，以及改了 `parent` 或 `type` 的 `PATCH`，若會違反
+[層級](cards.zh-TW.md#類型與階層)，則回應 `invalid` 並說明原因。
 `move` 接受一個 card 鍵值，並回傳該 repo 依新順序排列的 card。
 `close` 拒絕 `closed` card；`merged` card 只有人類能關閉。`merged/close` 依排序回傳它關閉的 card
 （沒有 merged card 時為 `[]`）；未提供 `text` 時，close comment 會說明是隨所有 merged card 一起從看板關閉。
@@ -99,6 +100,7 @@ epic 與 story 不計入。`blocked` 依排序列出該 repo 被 blocked 的 tas
 | `type`、`status`、`derived`            | 狀態由底下的 card 推導而來時，`derived` 為 `true`。                     |
 | `subject`、`summary`、`ac`             | card 的文字；沒有 acceptance criteria 時 `ac` 為 `[]`。                 |
 | `parent`、`rank`                       | 上層的鍵值或 `null`，以及 card 在該 repo 排序中的位置。                 |
+| `hierarchyViolation`                   | 違反[層級](cards.zh-TW.md#類型與階層)的原因，否則為 `null`。            |
 | `pick`                                 | agent 持有 card 時為 `{at, agent, leaseUntil}`，否則為 `null`。         |
 | `branch`、`pr`、`agent`、`model`       | 工作成果的位置與由誰處理；未設定時為 `null`。                           |
 | `issue`                                | 連結的 [GitHub issue](#github-issue)，否則為 `null`。                   |

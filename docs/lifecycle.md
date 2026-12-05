@@ -43,9 +43,9 @@ new card lands in `initial`, so you decide what agents take on, and when.
 | An agent   | `card_queue` or `card_unqueue` over [MCP](mcp.md#queueing-cards).                              |
 | Any client | `POST /api/v1/cards/:key/queue` or `POST /api/v1/cards/:key/unqueue`, with an optional `text`. |
 
-Queue moves a task or bug from `initial` to `queued`; unqueue moves it back. An epic or story with no cards beneath
-it, closed ones included, is an **empty goal**: it queues and unqueues the same way, to be planned into tasks (see
-[Planning an empty goal](#planning-an-empty-goal)). Only a card nobody holds moves. Queue an epic or story that has
+Queue moves a task or bug from `initial` to `queued`; unqueue moves it back. An epic or story with no cards beneath it,
+closed ones included, is an **empty goal**: it queues and unqueues the same way, to be planned into stories or tasks
+(see [Planning an empty goal](#planning-an-empty-goal)). Only a card nobody holds moves. Queue an epic or story that has
 cards beneath it and every `initial` task, bug and empty story beneath it, at any depth, is queued in board order;
 unqueue it and every unpicked `queued` one of them goes back to `initial`. Once the holder takes a card to `planning`,
 it can no longer be unqueued: close it instead.

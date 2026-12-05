@@ -300,8 +300,10 @@ The `cardout_mcp_waiters` gauge in [`/metrics`](modes.md#metrics) counts the wai
 
 `root` is `{type, subject, summary?, ac?[], for_agent?, model?, depends_on?[], children?[]}`, and each child has
 the same shape, filed in order. `depends_on` names existing tasks or bugs the new task or bug depends on. A new card
-lands in `initial`, where no agent picks it until it is queued. A tree holds at most 200 cards, 4 levels deep, and a
-card depends on at most 50 others.
+lands in `initial`, where no agent picks it until it is queued. A tree holds at most 200 cards, 3 levels deep, and a
+card depends on at most 50 others. Each card must fit the hierarchy beneath its parent, an epic only at the top
+level, a story beneath an epic, a task or bug beneath a story, or the call answers `invalid` with the reason (see
+[Cards](cards.md#types-and-hierarchy)).
 
 `for_agent` sets the card's `agent`, the agent name prefix that may pick it (`agent` already names the caller), and
 `model` the model its sub-agent runs on (see [Cards](cards.md#agent-and-model)); empty leaves either unset. Every

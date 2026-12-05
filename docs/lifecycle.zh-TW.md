@@ -46,7 +46,7 @@
 | 任何客戶端 | `POST /api/v1/cards/:key/queue` 或 `POST /api/v1/cards/:key/unqueue`，可附上 `text`。 |
 
 Queue 將 task 或 bug 從 `initial` 移到 `queued`；unqueue 則將它移回。底下沒有任何 card（已關閉的也算）的 epic 或
-story 是**空目標**（empty goal）：它也以相同方式排入或移出佇列，以便規劃成 task（見[規劃空目標](#規劃空目標)）。
+story 是**空目標**（empty goal）：它也以相同方式排入或移出佇列，以便規劃成 story 或 task（見[規劃空目標](#規劃空目標)）。
 只有沒有人持有的 card 會移動。對底下有 card 的 epic 或 story 執行 queue，它底下任何層級中所有 `initial` 的 task、bug
 與空 story 都會依看板順序排入佇列；執行 unqueue，它們之中所有未被認領的 `queued` card 都會回到 `initial`。
 持有者將 card 移到 `planning` 之後，就無法再移出佇列：請改為關閉它。

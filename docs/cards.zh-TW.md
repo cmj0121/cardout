@@ -30,12 +30,12 @@
 
 每張 card 屬於四種類型之一：
 
-| 類型      | 適用於                             | 常見的子 card |
-| --------- | ---------------------------------- | ------------- |
-| **Epic**  | 需要許多工作才能達成的大型目標。   | Story         |
-| **Story** | epic 中一個看得到、用得到的切片。  | Task 與 bug   |
-| **Task**  | agent 可以獨力完成的一項具體工作。 | —             |
-| **Bug**   | 行為不正確、需要修正的問題。       | —             |
+| 類型      | 適用於                             | 上層 card          | 子 card     |
+| --------- | ---------------------------------- | ------------------ | ----------- |
+| **Epic**  | 需要許多工作才能達成的大型目標。   | 無：只在 top-level | Story       |
+| **Story** | epic 中一個看得到、用得到的切片。  | Epic，或無         | Task 與 bug |
+| **Task**  | agent 可以獨力完成的一項具體工作。 | Story，或無        | 無          |
+| **Bug**   | 行為不正確、需要修正的問題。       | Story，或無        | 無          |
 
 Card 可以掛在上層 card 之下，讓目標一步步拆解：
 
@@ -49,6 +49,15 @@ CO-3F9A1B2C-1   Epic   Offline mode
 ```
 
 正因為有這棵樹，agent 才能處理一整個目標：讓它專注於 `CO-3F9A1B2C-1`，它就會處理底下的每一張 card。
+
+Server 強制這個層級，所以一棵樹最深就是 epic、story、task 三層。建卡（`card_file`、`card_file_tree`、REST API 或
+board）以及改 card 的 parent 或 type 時，若 card 會落在它的類型不允許的位置，就回 `invalid` 並說明原因：epic 掛在任何
+card 底下、story 掛在 epic 以外的 card 底下、task 或 bug 掛在 story 以外的 card 底下，或改成的新 type 底下不能容納
+它現有的子 card。`card_file_tree` 會逐一檢查每張 card 與它上一層的 card，root 則對照 `parent`。
+
+Server 強制層級之前建立的 card 不會被搬移。掛在類型不允許的 parent 底下的 card，會在 `"hierarchyViolation"` 帶出原因
+（位置正確的 card 為 `null`），board 也會把它標示為不符層級規則。修改它的 subject、summary、驗收條件或其他欄位都照常
+可行；只有改 parent 或 type 時才會檢查，把它移到允許的 parent 底下或 top-level 後，標示就會消失。
 
 ## Epic 與 story 的狀態
 
@@ -72,8 +81,8 @@ Epic 或 story 自己的驗收條件就是它的目標，子 card 做完不代�
 待規劃的空目標除外；其他狀態認領會得到 `forbidden`），對照已 merge 的工作、程式碼與文件逐條檢查它的驗收條件，不寫程式。
 
 - **全部符合：** agent 以每一條的證據讓它通過，它變成 `merged`。
-- **有缺口：** agent 將它 block。block 的說明逐條列出未達成的驗收條件與缺口，並為每個缺口提出要補的 task
-  （subject、summary、驗收條件、`depends_on`），寫成 `card_file_tree` 可直接建卡的 JSON。不會自動幫你建卡：由你決定。
+- **有缺口：** agent 將它 block。block 的說明逐條列出未達成的驗收條件與缺口，並為每個缺口提出要補的 card
+  （epic 底下提 story，story 底下提 task；subject、summary、驗收條件、`depends_on`），寫成 `card_file_tree` 可直接建卡的 JSON。不會自動幫你建卡：由你決定。
   在它底下建卡會讓它重新進行，新的 card 都結束後再次成為 `verifying`。你也可以在 board 上 unblock 它：改回
   `verifying` 重新驗收，或改成 `merged` 直接接受；也可以關閉它。
 
@@ -88,13 +97,14 @@ Epic 或 story 不會像 task 一樣被處理：除了目標驗收，以及空�
 
 空目標是底下完全沒有 card 的 epic 或 story；底下已關閉的 card 仍然算數，所以 card 全都關閉的目標不是空目標。
 它的狀態是它被設定的狀態，而非推導而來：`initial`、`queued`、`planning`、`blocked` 或 `closed`。你可以像 task
-一樣將它排入佇列，agent 會認領它，把它規劃成 task。它只會被規劃與建立 task，從不被建置，分成兩輪，中間是你的討論：
+一樣將它排入佇列，agent 會認領它並依層級規劃：空的 epic 規劃成 story（各自帶著底下的 task 與 bug），空的 story 才規劃成
+task 與 bug。它只會被規劃與建立 card，從不被建置，分成兩輪，中間是你的討論：
 
-1. **agent 提案。** 它將目標移到 `planning`，閱讀它的完整活動紀錄，並一定先將它 block，附上它會建立的 task
+1. **agent 提案。** 它將目標移到 `planning`，閱讀它的完整活動紀錄，並一定先將它 block，附上它會建立的 card
    （subject、summary、驗收條件、`depends_on`），寫成 `card_file_tree` 可直接建卡的 JSON。
 2. **你討論後再次排入佇列。** 在 comment 中討論提案，然後將它解除 block 到 `queued`，或到 `initial` 之後再排入佇列。
-3. **agent 建立 task。** 看到你在它最近一次 block 之後排入佇列，agent 先以 comment 寫下摘要，再為每個 root
-   各呼叫一次 `card_file_tree`，一個接一個，在目標底下建立討論定案的 task。若 comment 仍留有未解決的問題，它改為以修訂後的提案
+3. **agent 建立 card。** 看到你在它最近一次 block 之後排入佇列，agent 先以 comment 寫下摘要，再為每個 root
+   各呼叫一次 `card_file_tree`，一個接一個，在目標底下建立討論定案的 card。若 comment 仍留有未解決的問題，它改為以修訂後的提案
    再次 block。
 
 在空目標底下建立 card 會結束認領：目標回到 `initial`，此後就像其他 epic 或 story 一樣跟隨它的 card，直到目標驗收。

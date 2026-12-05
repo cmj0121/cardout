@@ -31,12 +31,12 @@ A key never changes and is never reused, so a reference to `CO-3F9A1B2C-42` alwa
 
 Each card has one of four types:
 
-| Type      | Use it for                                                 | Typical children |
-| --------- | ---------------------------------------------------------- | ---------------- |
-| **Epic**  | A large goal that takes many pieces of work to reach.      | Stories          |
-| **Story** | A slice of an epic that someone can see or use.            | Tasks and bugs   |
-| **Task**  | One concrete piece of work an agent can finish on its own. | —                |
-| **Bug**   | Something that behaves wrongly and needs fixing.           | —                |
+| Type      | Use it for                                                 | Its parent       | Its children   |
+| --------- | ---------------------------------------------------------- | ---------------- | -------------- |
+| **Epic**  | A large goal that takes many pieces of work to reach.      | None: top-level  | Stories        |
+| **Story** | A slice of an epic that someone can see or use.            | An epic, or none | Tasks and bugs |
+| **Task**  | One concrete piece of work an agent can finish on its own. | A story, or none | None           |
+| **Bug**   | Something that behaves wrongly and needs fixing.           | A story, or none | None           |
 
 Cards nest under a parent, so a goal breaks down step by step:
 
@@ -51,6 +51,17 @@ CO-3F9A1B2C-1   Epic   Offline mode
 
 The tree is what lets an agent work a whole goal: point it at `CO-3F9A1B2C-1`, and it works through every card
 beneath it.
+
+The server enforces this hierarchy, so a tree is never deeper than epic, story, task. Filing a card (`card_file`,
+`card_file_tree`, the REST API or the board) and changing a card's parent or type answer `invalid`, with the reason,
+when the card would sit where its type may not: an epic beneath any card, a story beneath anything but an epic, a
+task or bug beneath anything but a story, or a card whose new type its children may not sit beneath. In a
+`card_file_tree`, every card is checked against the card above it, and the root against `parent`.
+
+Cards filed before the server enforced the hierarchy are not moved. Each one that sits beneath a parent its type may
+not carries the reason in `"hierarchyViolation"` (`null` for a card in its place), and the board marks it as
+misplaced. Editing its subject, summary, acceptance criteria or any other field still works; only a change of its
+parent or type is checked, and moving it to an allowed parent or to the top level clears the mark.
 
 ## Epic and story status
 
@@ -77,8 +88,9 @@ checks each of its acceptance criteria
 against the merged work, the code and the docs, and writes no code.
 
 - **Every criterion met:** the agent passes it with the evidence for each criterion, and it is `merged`.
-- **A gap:** the agent blocks it. The block lists each unmet criterion and what is missing, and proposes the tasks to
-  close each gap (subject, summary, acceptance criteria, `depends_on`) as JSON that `card_file_tree` files as it is.
+- **A gap:** the agent blocks it. The block lists each unmet criterion and what is missing, and proposes the cards to
+  close each gap, stories beneath an epic or tasks beneath a story (subject, summary, acceptance criteria,
+  `depends_on`), as JSON that `card_file_tree` files as it is.
   Nothing is filed for you: you decide. Filing a card beneath it reopens it, and when the new cards have ended it is
   `verifying` again. You can also unblock it on the board, to `verifying` for another check or to `merged` to accept
   it as it is, or close it.
@@ -96,11 +108,12 @@ under a closed task or bug.
 
 An empty goal is an epic or story with no cards beneath it at all; a closed card beneath it still counts, so a goal
 whose cards are all closed is not empty. Its status is the one it was given, not derived: `initial`, `queued`,
-`planning`, `blocked` or `closed`. You can queue it like a task, and an agent picks it to plan it into tasks. It is
+`planning`, `blocked` or `closed`. You can queue it like a task, and an agent picks it to plan it: an empty epic
+into stories, each with its tasks and bugs, and an empty story into tasks and bugs, as the hierarchy allows. It is
 planned and filed, never built, in two passes, with your discussion between them:
 
 1. **The agent proposes.** It moves the goal to `planning`, reads its whole activity and always blocks it first,
-   with the tasks it would file (subject, summary, acceptance criteria, `depends_on`) as JSON that
+   with the cards it would file (subject, summary, acceptance criteria, `depends_on`) as JSON that
    `card_file_tree` files as it is.
 2. **You discuss and queue it again.** Talk the proposal through in comments, then unblock it to `queued`, or to
    `initial` and queue it later.

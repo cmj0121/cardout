@@ -254,7 +254,7 @@ coordinator 會為它啟動一個 `verify-goal` sub-agent：`auto` 以 `goals` `
 
 ### 規劃空目標
 
-空目標，即底下沒有任何 card 的 epic 或 story，只會被規劃成 task，從不被建置（見 [Card](cards.zh-TW.md#規劃空目標)）。
+空目標，即底下沒有任何 card 的 epic 或 story，只會被規劃（epic 規劃成 story，story 規劃成 task），從不被建置（見 [Card](cards.zh-TW.md#規劃空目標)）。
 `auto` 以 `plan` `true` 向 `card_wait` 取得處於 `queued` 或 `planning` 的空目標，`queued_by` 規則與它的 task、bug
 相同，coordinator 會為每一個啟動一個 `plan-goal` sub-agent。這個 sub-agent 只規劃，不寫程式、也不開 pull request：
 它認領目標、將它移到 `planning`，並閱讀它的完整活動紀錄，由此得知這是第幾輪
