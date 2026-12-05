@@ -546,6 +546,20 @@ func (n *notifying) UpdateCard(ctx context.Context, key string, p store.CardPatc
 	return n.card(ctx)(n.st.UpdateCard(ctx, key, p, by))
 }
 
+// ConvertCard publishes every card a conversion changed; a dry run changes none.
+func (n *notifying) ConvertCard(ctx context.Context, key string, in store.Convert, by store.Actor) (store.Conversion, error) {
+	conv, err := n.st.ConvertCard(ctx, key, in, by)
+	if err != nil || conv.DryRun || len(conv.Changes) == 0 {
+		return conv, err
+	}
+	keys := make([]string, len(conv.Changes))
+	for i, c := range conv.Changes {
+		keys[i] = c.Key
+	}
+	n.inRepo(ctx, Change{Repo: conv.Repo, Kind: "cards", Keys: keys})
+	return conv, nil
+}
+
 func (n *notifying) MoveCard(ctx context.Context, key string, t store.Target, by store.Actor) ([]store.Card, error) {
 	cards, err := n.st.MoveCard(ctx, key, t, by)
 	if err != nil {
