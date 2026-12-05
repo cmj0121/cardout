@@ -38,6 +38,11 @@ other [storage](modes.md#storage), which also covers `migrate down-to`.
 (the Go tests and the web UI tests, Node 22.8 or later) and the `scripts/compose.sh` tests, `make test-pg` runs
 the Go tests against the PostgreSQL database in `CARDOUT_TEST_PG_DSN` as well, and `make clean` removes `bin/`
 and `coverage.out`.
+`make stress` builds `cardout` into a temporary directory, starts it on SQLite and load-tests it from outside with
+`cmd/cardout-stress`, writing `bin/stress/report.json` and `bin/stress/summary.md`; it exits non-zero when a scenario
+misses its threshold. `make stress DB=postgres` uses a fresh database, dropped afterwards, on the server in
+`CARDOUT_STRESS_PG_DSN` (or `CARDOUT_TEST_PG_DSN`), and `STRESS_ARGS=--set=card_wait.latency_p95_ms=8000` overrides a
+threshold. `make test` does not run it.
 A plain `make` installs the pre-commit hook and sets the git commit template, `make upgrade` runs
 `pre-commit autoupdate`, and `make help` lists the targets.
 A plain `go build` skips the version injection and reports `dev (unknown)`.
