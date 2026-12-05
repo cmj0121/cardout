@@ -41,6 +41,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `GET /cards/:key/ancestors`       | Lists the card's parents up the tree, the root first.                          |
 | `GET /cards/:key/tree`            | Returns the card with its nested cards: `{card, children}` at each level.      |
 | `POST /cards/:key/move`           | Reorders the card next to another: one of `before` or `after`.                 |
+| `POST /cards/:key/convert`        | Changes the card's type and reshapes its cards: `type`, `mode`, `dryRun`.      |
 | `POST /cards/:key/comments`       | Adds a comment: `text`.                                                        |
 | `POST /cards/:key/close`          | Closes the card: `text`, the reason.                                           |
 | `POST /cards/:key/unblock`        | Moves a `blocked` card back: `to`, a status, and `text`.                       |
@@ -88,6 +89,34 @@ signed in. `github/repos` returns `{repos, nextPage}`: each repository's `fullNa
 `pushedAt` and `imported` (its hash when it is already on the board, else `null`), and `nextPage` `null` on the last
 page. `github/import` takes 1 to 50 distinct names and returns `{results}`, one per name with `fullName`, `status`
 (`created`, `linked`, `exists` or `error`), `repo` and `message` (why it failed, else `null`).
+
+### Converting a card's type
+
+`POST /cards/:key/convert` changes a card's `type` and, in the same transaction, the cards beneath it, so the result
+keeps the [hierarchy](cards.md#types-and-hierarchy). `mode` says what happens to the cards beneath it:
+
+| Change                   | `mode`    | The cards beneath it                                                   |
+| ------------------------ | --------- | ---------------------------------------------------------------------- |
+| Lower (epic to story)    | `demote`  | Each goes one level down; one at the bottom moves up beneath the card. |
+| Lower or higher          | `detach`  | Keep their type and move to the card's parent, or the top level.       |
+| Higher (story to epic)   | `wrap`    | Move into a new card of the next level, with the card's subject.       |
+| Higher                   | `promote` | Each goes one level up.                                                |
+| Task to bug, bug to task | none      | —                                                                      |
+
+A card with nothing beneath it needs no `mode`. A card whose parent may not hold its new type moves up to the nearest
+card above it that may, or to the top level. A card that changes between a task or bug and an epic or story starts
+over from `initial`, unless it is `closed`; a goal left with nothing beneath it becomes an
+[empty goal](cards.md#planning-an-empty-goal), and a card moved beneath a goal reopens it, as an edit does. Every card
+that changes gets an activity event.
+
+It answers `invalid` for a missing or unfitting `mode` or a result the hierarchy does not allow, `invalid` when a card
+with dependencies, or one another card depends on, would become an epic or story, and `forbidden`, naming the cards,
+when the card or any card beneath it is picked, `processing`, `verifying` or `merged`, or the card is `closed`.
+It returns `{key, repo, type, mode, dryRun, changes}`: `changes` lists, in board order, each card whose type, parent or
+status (as the board shows it) changes, with `key`, `subject`, `created`, `fromType`, `toType`, `fromParent`,
+`toParent`, `fromStatus` and `toStatus`; a card that `wrap` creates has `created` `true` and empty `from` values.
+With `"dryRun": true` it changes nothing and returns the same `changes` the conversion would make, the created card
+carrying the key it would get.
 
 ## Cards
 

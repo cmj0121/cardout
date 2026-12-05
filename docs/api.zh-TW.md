@@ -43,6 +43,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `GET /cards/:key/ancestors`       | 沿樹狀結構向上列出 card 的上層，根在最前。                                   |
 | `GET /cards/:key/tree`            | 回傳 card 及其巢狀 card：每一層都是 `{card, children}`。                     |
 | `POST /cards/:key/move`           | 將 card 移到另一張旁：`before` 或 `after` 擇一。                             |
+| `POST /cards/:key/convert`        | 轉換 card 的 type 並重整底下的 card：`type`、`mode`、`dryRun`。              |
 | `POST /cards/:key/comments`       | 新增留言：`text`。                                                           |
 | `POST /cards/:key/close`          | 關閉 card：`text` 為原因。                                                   |
 | `POST /cards/:key/unblock`        | 將 `blocked` card 移回流程：`to`（狀態）與 `text`。                          |
@@ -89,6 +90,31 @@ epic 與 story 不計入。`blocked` 依排序列出該 repo 被 blocked 的 tas
 `imported`（已在看板上時為它的 hash，否則為 `null`），最後一頁的 `nextPage` 為 `null`。`github/import` 接受 1 到 50
 個不重複的名稱，回傳 `{results}`，每個名稱一筆，含 `fullName`、`status`（`created`、`linked`、`exists` 或 `error`）、
 `repo` 與 `message`（失敗原因，否則為 `null`）。
+
+### 轉換 card 的 type
+
+`POST /cards/:key/convert` 在同一個 transaction 裡改變 card 的 `type` 與它底下的 card，結果一律符合
+[層級](cards.zh-TW.md#類型與階層)。`mode` 決定底下的 card 怎麼處理：
+
+| 轉換                                 | `mode`    | 底下的 card                                                 |
+| ------------------------------------ | --------- | ----------------------------------------------------------- |
+| 降級（epic 到 story、story 到 task） | `demote`  | 各降一級；已在最底層的往上移到這張 card 底下。              |
+| 降級或升級                           | `detach`  | type 不變，移到這張 card 的上層，沒有則為 top-level。       |
+| 升級（story 到 epic、task 到 story） | `wrap`    | 移進新建的下一層 card（subject 與這張相同），放在這張底下。 |
+| 升級                                 | `promote` | 各升一級。                                                  |
+| task 與 bug 互換                     | 不需要    | —                                                           |
+
+底下沒有 card 時不需要 `mode`。這張 card 的上層放不下新 type 時，會往上移到最近一個放得下的上層，沒有則為
+top-level。在 task/bug 與 epic/story 之間轉換的 card，除非是 `closed`，status 都回到 `initial`；底下不再有 card 的
+goal 成為[空目標](cards.zh-TW.md#規劃空目標)，移到 goal 底下的 card 會重新開啟該 goal，和編輯時相同。每張有變動的
+card 都會寫入活動紀錄。
+
+`mode` 缺少或不適用、或結果違反層級時回應 `invalid`；有相依或被其他 card 相依的 card 會變成 epic 或 story 時也回應
+`invalid`；這張 card 或底下任一張 card 被認領、處於 `processing`、`verifying` 或 `merged`，或這張 card 是 `closed`
+時，回應 `forbidden` 並列出是哪些 card。回傳 `{key, repo, type, mode, dryRun, changes}`：`changes` 依看板順序列出
+type、上層或（看板上顯示的）status 有變的每張 card，含 `key`、`subject`、`created`、`fromType`、`toType`、
+`fromParent`、`toParent`、`fromStatus` 與 `toStatus`；`wrap` 新建的 card `created` 為 `true`，`from` 各值為空。
+`"dryRun": true` 時不做任何變更，回傳轉換將產生的同一份 `changes`，新建的 card 帶著它將取得的鍵值。
 
 ## Card
 
