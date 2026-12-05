@@ -1,6 +1,8 @@
 // Command cardout-stress load-tests a real cardout process from the outside: it builds and
-// starts cardout in a temporary directory, drives it over HTTP and MCP only, and writes a JSON
-// report and a Markdown summary. It exits non-zero when any scenario misses its threshold.
+// starts cardout in a temporary directory, drives it over HTTP, SSE and MCP only, and writes a
+// JSON report and a Markdown summary. It exits non-zero when any scenario misses its threshold.
+// The one exception is the webhook scenario's GitHub App installation, linked by a row it writes
+// into cardout's database, since linking one through cardout takes a sign-in on github.com.
 package main
 
 import (
@@ -15,6 +17,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -24,12 +27,13 @@ import (
 
 // CLI is the command line of cardout-stress.
 type CLI struct {
-	DB      string        `enum:"sqlite,postgres" default:"sqlite" help:"Database the cardout under test uses: sqlite (a file in the temporary directory) or postgres (a fresh database created on the server in CARDOUT_STRESS_PG_DSN, else CARDOUT_TEST_PG_DSN, and dropped afterwards)."`
-	Out     string        `default:"bin/stress" help:"Directory for report.json, summary.md and cardout.log."`
-	Cardout string        `placeholder:"PATH" help:"A cardout binary to test; empty builds ./cmd/cardout into the temporary directory."`
-	Set     []string      `placeholder:"SCENARIO.METRIC=MAX" help:"Override a threshold, e.g. card_wait.latency_p95_ms=8000; repeatable."`
-	Rounds  int           `default:"5" help:"Rounds of each scenario."`
-	Timeout time.Duration `default:"10m" help:"Upper bound on the whole run."`
+	DB       string        `enum:"sqlite,postgres" default:"sqlite" help:"Database the cardout under test uses: sqlite (a file in the temporary directory) or postgres (a fresh database created on the server in CARDOUT_STRESS_PG_DSN, else CARDOUT_TEST_PG_DSN, and dropped afterwards)."`
+	Out      string        `default:"bin/stress" help:"Directory for report.json, summary.md and cardout.log."`
+	Cardout  string        `placeholder:"PATH" help:"A cardout binary to test; empty builds ./cmd/cardout into the temporary directory."`
+	Set      []string      `placeholder:"SCENARIO.METRIC=MAX" help:"Override a threshold, e.g. card_wait.latency_p95_ms=8000; repeatable."`
+	Rounds   int           `default:"5" help:"Rounds of each scenario."`
+	Timeout  time.Duration `default:"10m" help:"Upper bound on the whole run."`
+	Scenario []string      `placeholder:"NAME" help:"Run only this scenario: card_wait, sse_fanout, concurrent_writes or webhook; repeatable, default all."`
 }
 
 // pgEnvs name the PostgreSQL server a postgres run creates its database on, first set wins.
@@ -58,12 +62,16 @@ func run(ctx context.Context, cli CLI, stdout, stderr io.Writer) int {
 	if err == nil && cli.Rounds < 1 {
 		err = errors.New("--rounds must be at least 1")
 	}
+	var chosen []scenario
+	if err == nil {
+		chosen, err = selectScenarios(cli.Scenario)
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, "cardout-stress:", err)
 		return 2
 	}
 	started := time.Now()
-	rep, err := runAll(ctx, cli, limits, stderr)
+	rep, err := runAll(ctx, cli, chosen, limits, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "cardout-stress:", err)
 		return 2
@@ -80,8 +88,8 @@ func run(ctx context.Context, cli CLI, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// runAll starts cardout and runs each scenario against it.
-func runAll(ctx context.Context, cli CLI, limits map[string]float64, stderr io.Writer) (*Report, error) {
+// runAll starts cardout and runs each chosen scenario against it.
+func runAll(ctx context.Context, cli CLI, chosen []scenario, limits map[string]float64, stderr io.Writer) (*Report, error) {
 	tmp, err := os.MkdirTemp("", "cardout-stress-")
 	if err != nil {
 		return nil, err
@@ -100,10 +108,12 @@ func runAll(ctx context.Context, cli CLI, limits map[string]float64, stderr io.W
 			return nil, fmt.Errorf("build cardout: %w", err)
 		}
 	}
-	gh := httptest.NewServer(fakeGitHub())
+	hub := fakeGitHub()
+	gh := httptest.NewServer(hub)
 	defer gh.Close()
 
 	env := []string{"CARDOUT_GITHUB_API_URL=" + gh.URL}
+	var cfg database
 	switch cli.DB {
 	case "postgres":
 		admin := firstEnv(pgEnvs)
@@ -119,9 +129,20 @@ func runAll(ctx context.Context, cli CLI, limits map[string]float64, stderr io.W
 				fmt.Fprintln(stderr, "cardout-stress:", err)
 			}
 		}()
-		env = append(env, "CARDOUT_DB_DRIVER=postgres", "CARDOUT_DB_DSN="+dsn)
+		cfg = database{driver: "postgres", dsn: dsn}
 	default:
-		env = append(env, "CARDOUT_DB_DRIVER=sqlite", "CARDOUT_DB_DSN="+filepath.Join(tmp, "cardout.db"))
+		cfg = database{driver: "sqlite", dsn: filepath.Join(tmp, "cardout.db")}
+	}
+	env = append(env, "CARDOUT_DB_DRIVER="+cfg.driver, "CARDOUT_DB_DSN="+cfg.dsn)
+	t := &target{gh: hub}
+	hooks := slices.ContainsFunc(chosen, func(s scenario) bool { return s.name == webhookName })
+	if hooks {
+		app, err := newGitHubApp()
+		if err != nil {
+			return nil, err
+		}
+		env = append(env, app.env()...)
+		t.secret = app.secret
 	}
 
 	srv, err := start(ctx, bin, tmp, env, filepath.Join(cli.Out, "cardout.log"))
@@ -129,12 +150,18 @@ func runAll(ctx context.Context, cli CLI, limits map[string]float64, stderr io.W
 		return nil, err
 	}
 	defer srv.stop()
+	if hooks {
+		if err := linkInstallation(ctx, cfg); err != nil {
+			return nil, err
+		}
+	}
 	fmt.Fprintf(stderr, "cardout-stress: cardout (%s) ready at %s\n", cli.DB, srv.url)
 
+	t.c = srv.client()
 	rep := &Report{DB: cli.DB, Pass: true}
-	for _, sc := range scenarios {
+	for _, sc := range chosen {
 		fmt.Fprintf(stderr, "cardout-stress: running %s\n", sc.name)
-		res, err := sc.run(ctx, srv.client(), cli.Rounds)
+		res, err := sc.run(ctx, t, cli.Rounds)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", sc.name, err)
 		}
@@ -145,13 +172,56 @@ func runAll(ctx context.Context, cli CLI, limits map[string]float64, stderr io.W
 	return rep, nil
 }
 
+// database is the database cardout runs on: its CARDOUT_DB_DRIVER and CARDOUT_DB_DSN.
+type database struct {
+	driver, dsn string
+}
+
+// target is what a scenario drives: the cardout under test, the fake GitHub it reads, and the
+// GitHub App's webhook secret ("" when the webhook scenario is not chosen).
+type target struct {
+	c      *client
+	gh     *fakeHub
+	secret string
+}
+
 // scenario is one load pattern, run for the given number of rounds.
 type scenario struct {
 	name string
-	run  func(ctx context.Context, c *client, rounds int) (*Scenario, error)
+	run  func(ctx context.Context, t *target, rounds int) (*Scenario, error)
 }
 
-var scenarios = []scenario{{name: cardWaitName, run: runCardWait}}
+var scenarios = []scenario{
+	{name: cardWaitName, run: func(ctx context.Context, t *target, rounds int) (*Scenario, error) {
+		return runCardWait(ctx, t.c, rounds)
+	}},
+	{name: sseName, run: runSSE},
+	{name: writesName, run: runWrites},
+	{name: webhookName, run: runWebhook},
+}
+
+// selectScenarios returns the scenarios named, in their usual order; every one when none is.
+func selectScenarios(names []string) ([]scenario, error) {
+	if len(names) == 0 {
+		return scenarios, nil
+	}
+	known := make([]string, len(scenarios))
+	for i, s := range scenarios {
+		known[i] = s.name
+	}
+	for _, n := range names {
+		if !slices.Contains(known, n) {
+			return nil, fmt.Errorf("--scenario %q: want one of %s", n, strings.Join(known, ", "))
+		}
+	}
+	var out []scenario
+	for _, s := range scenarios {
+		if slices.Contains(names, s.name) {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
 
 func firstEnv(names []string) string {
 	for _, n := range names {

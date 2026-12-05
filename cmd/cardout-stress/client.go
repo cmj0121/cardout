@@ -64,12 +64,14 @@ func (c *client) registerRepo(ctx context.Context, owner, name string) (string, 
 	return repo.Hash, err
 }
 
-// fileTask files a task in repo and returns its key.
+// fileTask files a task in repo, with one acceptance criterion so no rule blocks its pick, and
+// returns its key.
 func (c *client) fileTask(ctx context.Context, repo, subject string) (string, error) {
 	var card struct {
 		Key string `json:"key"`
 	}
-	err := c.api(ctx, http.MethodPost, "/repos/"+repo+"/cards", map[string]string{"type": "task", "subject": subject}, &card)
+	in := map[string]any{"type": "task", "subject": subject, "ac": []string{"cardout-stress"}}
+	err := c.api(ctx, http.MethodPost, "/repos/"+repo+"/cards", in, &card)
 	return card.Key, err
 }
 

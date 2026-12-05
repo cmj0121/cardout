@@ -160,12 +160,17 @@ func callWait(ctx context.Context, sess *mcp.ClientSession, repo string, timeout
 
 // settle polls the waiters gauge until ok holds, for at most settleTimeout.
 func settle(ctx context.Context, c *client, ok func(float64) bool) error {
+	return settleGauge(ctx, c, waitersMetric, ok)
+}
+
+// settleGauge polls the gauge metric until ok holds, for at most settleTimeout.
+func settleGauge(ctx context.Context, c *client, metric string, ok func(float64) bool) error {
 	ctx, cancel := context.WithTimeout(ctx, settleTimeout)
 	defer cancel()
 	var n float64
 	var err error
 	for {
-		if n, err = c.gauge(ctx, waitersMetric); err == nil && ok(n) {
+		if n, err = c.gauge(ctx, metric); err == nil && ok(n) {
 			return nil
 		}
 		select {
@@ -173,7 +178,7 @@ func settle(ctx context.Context, c *client, ok func(float64) bool) error {
 			if err != nil {
 				return err
 			}
-			return fmt.Errorf("%s is %g", waitersMetric, n)
+			return fmt.Errorf("%s is %g", metric, n)
 		case <-time.After(25 * time.Millisecond):
 		}
 	}
