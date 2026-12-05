@@ -403,6 +403,13 @@ export default {
   "batch.done": "Done",
   "batch.failed": "Failed",
   "batch.dismiss": "Dismiss",
+  "batch.retry": "Retry picked",
+  "batch.retryText": "Comment for every card",
+  "batch.retrySend": "Retry: back to Queued",
+  "batch.retryGoal":
+    "An epic or story cannot be retried in a batch; drop it from the picks.",
+  "batch.retryPassed":
+    "A picked card hit the merge check limit: retrying clears its pass result, so it is verified again.",
   "blockCause.retry_limit": "Retry limit reached",
   "blockCause.merge_limit": "Merge check limit reached",
   "blockCause.review_limit": "Review round limit reached",

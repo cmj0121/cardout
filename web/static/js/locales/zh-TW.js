@@ -391,6 +391,12 @@ export default {
   "batch.done": "完成",
   "batch.failed": "失敗",
   "batch.dismiss": "關閉",
+  "batch.retry": "重試選取的卡片",
+  "batch.retryText": "每張卡片共用的 comment",
+  "batch.retrySend": "重試：回到「排隊中」",
+  "batch.retryGoal": "epic 或 story 不能批次重試，請先取消選取。",
+  "batch.retryPassed":
+    "選取中有 merge check 次數用盡的卡片：重試會清除它的 pass 結果並重新驗證。",
   "blockCause.retry_limit": "重試次數用盡",
   "blockCause.merge_limit": "merge check 次數用盡",
   "blockCause.review_limit": "review 回合用盡",
