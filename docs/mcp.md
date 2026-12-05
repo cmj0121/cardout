@@ -328,6 +328,20 @@ that order; a dependency cycle within the batch returns `invalid` and queues not
 Humans do the same on the board or through `POST /api/v1/cards/:key/queue` and `/unqueue` (see
 [Lifecycle](lifecycle.md#queueing-a-card)).
 
+### Converting cards
+
+| Tool           | Who may call | What it does                                                         |
+| -------------- | ------------ | -------------------------------------------------------------------- |
+| `card_convert` | Any agent    | Changes a card's type and reshapes the cards beneath it in one step. |
+
+`card_convert` is the MCP form of [`POST /api/v1/cards/:key/convert`](api.md#converting-a-cards-type), with the same
+`type` and `mode`, and `dry_run` for its `dryRun`; it answers the same errors and returns the same
+`{key, repo, type, mode, dryRun, changes}`. It is not a holder tool and takes no `pick_token`: it answers `forbidden`
+when the card or any card beneath it is picked, `processing`, `verifying` or `merged`. With `"dry_run": true` it
+changes nothing and returns the `changes` the conversion would make. It writes, so an agent token needs write access
+to the card's repository, even for a dry run. An agent converts a card only when a person asks for it, and shows them
+the dry run's `changes` first (see the skill's `SKILL.md`).
+
 ### Working a card
 
 | Tool           | Who may call | What it does                                                                       |
@@ -455,6 +469,7 @@ A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..10
 | `card_file_tree` | `agent`, `repo`, `parent?`, `root`                                                               |
 | `card_queue`     | `agent`, `key`, `text?`                                                                          |
 | `card_unqueue`   | `agent`, `key`, `text?`                                                                          |
+| `card_convert`   | `agent`, `key`, `type`, `mode?`, `dry_run?`                                                      |
 | `card_pick`      | `agent`, `key`                                                                                   |
 | `card_release`   | `agent`, `key`, `pick_token`, `text?`                                                            |
 | `card_renew`     | `agent`, `key`, `pick_token`                                                                     |

@@ -300,6 +300,19 @@ sub-agent 使用的 model（見 [Card](cards.zh-TW.md#agent-與-model)）；留�
 不排入任何 card。人類可以在看板上，或透過
 `POST /api/v1/cards/:key/queue` 與 `/unqueue` 做同樣的事（見[生命週期](lifecycle.zh-TW.md#將-card-排入佇列)）。
 
+### 轉換 card
+
+| 工具           | 誰能呼叫   | 作用                                         |
+| -------------- | ---------- | -------------------------------------------- |
+| `card_convert` | 任何 agent | 一次改變 card 的 type，並重整它底下的 card。 |
+
+`card_convert` 是 [`POST /api/v1/cards/:key/convert`](api.zh-TW.md#轉換-card-的-type) 的 MCP 版本：`type` 與
+`mode` 相同，`dry_run` 對應 `dryRun`；錯誤相同，回傳同樣的 `{key, repo, type, mode, dryRun, changes}`。它不是
+holder 工具，不需要 `pick_token`：card 本身或它底下任何 card 已被認領，或處於 `processing`、`verifying`、`merged`
+時回傳 `forbidden`。帶 `"dry_run": true` 時不改變任何東西，只回傳轉換會造成的 `changes`。它屬於寫入，所以 agent
+token 即使只做 dry run，也需要該 card 所在儲存庫的寫入權限。agent 只有在使用者要求時才轉換 card，並先把 dry run 的
+`changes` 給使用者看（見 skill 的 `SKILL.md`）。
+
 ### 處理 card
 
 | 工具           | 誰能呼叫   | 作用                                                                       |
@@ -415,6 +428,7 @@ bug、不是 `closed`，而且不能形成環：不合格的 base 會回傳 `inv
 | `card_file_tree` | `agent`, `repo`, `parent?`, `root`                                                               |
 | `card_queue`     | `agent`, `key`, `text?`                                                                          |
 | `card_unqueue`   | `agent`, `key`, `text?`                                                                          |
+| `card_convert`   | `agent`, `key`, `type`, `mode?`, `dry_run?`                                                      |
 | `card_pick`      | `agent`, `key`                                                                                   |
 | `card_release`   | `agent`, `key`, `pick_token`, `text?`                                                            |
 | `card_renew`     | `agent`, `key`, `pick_token`                                                                     |
