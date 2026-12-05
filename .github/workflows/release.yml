@@ -21,8 +21,13 @@ jobs:
     with:
       db: sqlite
 
+  stress-postgres:
+    uses: ./.github/workflows/stress.yml
+    with:
+      db: postgres
+
   goreleaser:
-    needs: [ci, stress]
+    needs: [ci, stress, stress-postgres]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
