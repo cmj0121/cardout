@@ -347,13 +347,15 @@ Every GitHub REST API call, from reading a repository to the GitHub App's instal
 commit statuses, goes to `https://api.github.com`. `CARDOUT_GITHUB_API_URL` points them elsewhere, mainly at a fake
 GitHub in tests or at a GitHub Enterprise Server (`https://<host>/api/v3`):
 
-| Variable                 | Value                                                |
-| ------------------------ | ---------------------------------------------------- |
-| `CARDOUT_GITHUB_API_URL` | The REST API base; default `https://api.github.com`. |
+| Variable                 | Value                                                    |
+| ------------------------ | -------------------------------------------------------- |
+| `CARDOUT_GITHUB_API_URL` | The REST API base; default `https://api.github.com`.     |
+| `CARDOUT_GITHUB_URL`     | The web base sign-in uses; default `https://github.com`. |
 
-It must be an `http://` or `https://` URL with a host and no credentials, query or fragment, and a trailing `/` is
-dropped; anything else stops the server at start and says why. It changes only the API: GitHub sign-in still sends
-people to the `github.com` sign-in pages.
+Each must be an `http://` or `https://` URL with a host and no credentials, query or fragment, and a trailing `/` is
+dropped; anything else stops the server at start and says why. `CARDOUT_GITHUB_API_URL` changes only the API;
+[GitHub sign-in](#github-sign-in) sends people to `<CARDOUT_GITHUB_URL>/login/oauth/authorize` and exchanges their
+code at `<CARDOUT_GITHUB_URL>/login/oauth/access_token`, so a GitHub Enterprise Server sets both.
 
 ## Credentials
 

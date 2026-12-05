@@ -42,9 +42,11 @@ and `coverage.out`.
 `cmd/cardout-stress`, writing `bin/stress/report.json` and `bin/stress/summary.md`; it exits non-zero when a scenario
 misses its threshold. Its scenarios are `card_wait` (the waiter cap), `sse_fanout` (the repo and member event-stream
 caps, and how fast and completely card changes reach the streams), `concurrent_writes` (agents racing over MCP for
-the same cards, which must each end in one consistent state) and `webhook` (signed `push` and `pull_request`
+the same cards, which must each end in one consistent state), `webhook` (signed `push` and `pull_request`
 deliveries, redeliveries and bad signatures, through a GitHub App on a fake GitHub that `cardout-stress` serves and
-links an installation for in the database); `STRESS_ARGS=--scenario=webhook` runs only one.
+links an installation for in the database) and `card_wait_caps` (the per-token and per-workspace waiter caps, on a
+second `cardout` in service mode whose GitHub sign-in goes to the same fake GitHub through `CARDOUT_GITHUB_URL`, so
+agent tokens are minted the way a person mints them); `STRESS_ARGS=--scenario=webhook` runs only one.
 `make stress DB=postgres` uses a fresh database, dropped afterwards, on the server in `CARDOUT_STRESS_PG_DSN` (or
 `CARDOUT_TEST_PG_DSN`), and `STRESS_ARGS=--set=card_wait.latency_p95_ms=8000` overrides a threshold. `make test` does
 not run it; see [Stress test](#stress-test).
@@ -72,36 +74,53 @@ with the binary that matches the schema, or start this binary's server once to m
 
 ## Stress test
 
-`make stress` (above) runs four scenarios, five rounds each. A scenario passes when every metric stays at or under its
+`make stress` (above) runs five scenarios, five rounds each. A scenario passes when every metric stays at or under its
 maximum; each maximum is about three times what a laptop measures, and `--set` overrides one. The baseline is one
-local run on SQLite (Apple Silicon laptop, 24.5 s in all); `bin/stress/summary.md` shows the numbers of each run.
+local run on SQLite (Apple Silicon laptop, 24.5 s in all; 38.5 s once `card_wait_caps` was added, whose baseline
+comes from that run); `bin/stress/summary.md` shows the numbers of each run.
 
-| Scenario            | Metric                      |  Max | Baseline |
-| ------------------- | --------------------------- | ---: | -------: |
-| `card_wait`         | `latency_p95_ms`            | 6000 |   1977.2 |
-| `card_wait`         | `latency_p99_ms`            | 6000 |   1978.2 |
-| `card_wait`         | `busy_p95_ms`               |  500 |      1.9 |
-| `card_wait`         | `overflow_accepted`         |    0 |        0 |
-| `card_wait`         | `error_rate`                |    0 |        0 |
-| `sse_fanout`        | `latency_p95_ms`            | 1000 |     23.4 |
-| `sse_fanout`        | `latency_p99_ms`            | 2000 |     34.1 |
-| `sse_fanout`        | `refused_p95_ms`            |  500 |      1.1 |
-| `sse_fanout`        | `missed_events`             |    0 |        0 |
-| `sse_fanout`        | `leaked_events`             |    0 |        0 |
-| `sse_fanout`        | `over_cap_accepted`         |    0 |        0 |
-| `sse_fanout`        | `error_rate`                |    0 |        0 |
-| `concurrent_writes` | `latency_p95_ms`            | 2000 |     19.7 |
-| `concurrent_writes` | `latency_p99_ms`            | 5000 |     40.4 |
-| `concurrent_writes` | `inconsistent_cards`        |    0 |        0 |
-| `concurrent_writes` | `error_rate`                |    0 |        0 |
-| `webhook`           | `latency_p95_ms`            | 1000 |      5.0 |
-| `webhook`           | `latency_p99_ms`            | 2000 |      5.8 |
-| `webhook`           | `github_calls_per_delivery` |    4 |      1.5 |
-| `webhook`           | `duplicates_processed`      |    0 |        0 |
-| `webhook`           | `bad_signature_accepted`    |    0 |        0 |
-| `webhook`           | `error_rate`                |    0 |        0 |
+| Scenario            | Metric                        |  Max | Baseline |
+| ------------------- | ----------------------------- | ---: | -------: |
+| `card_wait`         | `latency_p95_ms`              | 6000 |   1977.2 |
+| `card_wait`         | `latency_p99_ms`              | 6000 |   1978.2 |
+| `card_wait`         | `busy_p95_ms`                 |  500 |      1.9 |
+| `card_wait`         | `overflow_accepted`           |    0 |        0 |
+| `card_wait`         | `error_rate`                  |    0 |        0 |
+| `sse_fanout`        | `latency_p95_ms`              | 1000 |     23.4 |
+| `sse_fanout`        | `latency_p99_ms`              | 2000 |     34.1 |
+| `sse_fanout`        | `refused_p95_ms`              |  500 |      1.1 |
+| `sse_fanout`        | `missed_events`               |    0 |        0 |
+| `sse_fanout`        | `leaked_events`               |    0 |        0 |
+| `sse_fanout`        | `over_cap_accepted`           |    0 |        0 |
+| `sse_fanout`        | `error_rate`                  |    0 |        0 |
+| `concurrent_writes` | `latency_p95_ms`              | 2000 |     19.7 |
+| `concurrent_writes` | `latency_p99_ms`              | 5000 |     40.4 |
+| `concurrent_writes` | `inconsistent_cards`          |    0 |        0 |
+| `concurrent_writes` | `error_rate`                  |    0 |        0 |
+| `webhook`           | `latency_p95_ms`              | 1000 |      5.0 |
+| `webhook`           | `latency_p99_ms`              | 2000 |      5.8 |
+| `webhook`           | `github_calls_per_delivery`   |    4 |      1.5 |
+| `webhook`           | `duplicates_processed`        |    0 |        0 |
+| `webhook`           | `bad_signature_accepted`      |    0 |        0 |
+| `webhook`           | `error_rate`                  |    0 |        0 |
+| `card_wait_caps`    | `latency_p95_ms`              | 6000 |   1974.9 |
+| `card_wait_caps`    | `latency_p99_ms`              | 6000 |   1975.2 |
+| `card_wait_caps`    | `token_busy_p95_ms`           |  500 |      1.9 |
+| `card_wait_caps`    | `token_overflow_accepted`     |    0 |        0 |
+| `card_wait_caps`    | `workspace_busy_p95_ms`       |  500 |      1.4 |
+| `card_wait_caps`    | `workspace_overflow_accepted` |    0 |        0 |
+| `card_wait_caps`    | `other_token_refused`         |    0 |        0 |
+| `card_wait_caps`    | `other_workspace_refused`     |    0 |        0 |
+| `card_wait_caps`    | `error_rate`                  |    0 |        0 |
 
 `card_wait` polls the store every 2 s, so its latency sits near 2000 ms by design.
+
+`card_wait_caps` signs in through the fake GitHub and creates three agent tokens in the default workspace on the
+board's own API. Each round token A holds its 4 slots and its fifth call must be refused busy (`token_*`); token B
+then holds the workspace's other 4 and must not be refused (`other_token_refused`); token C's call, the workspace's
+ninth, must be refused busy (`workspace_*`). SQLite holds one workspace, so only on PostgreSQL does a second member
+create another workspace whose token must still get a slot (`other_workspace_refused`, 0 measured there too); the
+report's `otherWorkspace` parameter says whether that check ran. Its cardout logs to `bin/stress/cardout-service.log`.
 
 Run it locally:
 
@@ -120,9 +139,9 @@ gh workflow run stress.yml -f db=sqlite        # or -f db=postgres, which starts
 gh run watch                                   # follow the run
 ```
 
-Pass or fail, the run's summary shows `bin/stress/summary.md`; a failed run also uploads `report.json` and
-`cardout.log` as the artifact `stress-report-<db>`. A release tag runs it on SQLite next to `ci.yml`, and
-`goreleaser` publishes only when both pass.
+Pass or fail, the run's summary shows `bin/stress/summary.md`; a failed run also uploads `report.json`,
+`cardout.log` and `cardout-service.log` as the artifact `stress-report-<db>`. A release tag runs it on SQLite next to
+`ci.yml`, and `goreleaser` publishes only when both pass.
 
 ## Coverage
 
