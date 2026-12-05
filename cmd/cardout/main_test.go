@@ -763,6 +763,28 @@ func TestGitHubAPIBase(t *testing.T) {
 	}
 }
 
+func TestGitHubOAuthEndpoint(t *testing.T) {
+	for _, tc := range []struct {
+		env, auth, token string
+		bad              bool
+	}{
+		{"", "", "", false},
+		{" https://ghe.example.com/ ", "https://ghe.example.com/login/oauth/authorize", "https://ghe.example.com/login/oauth/access_token", false},
+		{"http://127.0.0.1:9000", "http://127.0.0.1:9000/login/oauth/authorize", "http://127.0.0.1:9000/login/oauth/access_token", false},
+		{"ghe.example.com", "", "", true},
+		{"https://u:p@ghe.example.com", "", "", true},
+	} {
+		t.Setenv(githubWebEnv, tc.env)
+		got, err := githubOAuthEndpoint()
+		if (err != nil) != tc.bad || got.AuthURL != tc.auth || got.TokenURL != tc.token {
+			t.Errorf("%q = %+v, %v; want %s %s, bad %v", tc.env, got, err, tc.auth, tc.token, tc.bad)
+		}
+		if err != nil && !strings.Contains(err.Error(), githubWebEnv) {
+			t.Errorf("%q: error %v does not name %s", tc.env, err, githubWebEnv)
+		}
+	}
+}
+
 func setAppEnv(t *testing.T, id, key, secret string) {
 	t.Helper()
 	t.Setenv(githubAppIDEnv, id)
