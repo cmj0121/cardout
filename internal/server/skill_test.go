@@ -75,8 +75,8 @@ func TestSkillServesEveryListedFile(t *testing.T) {
 	index := serveWith(t, zerolog.Nop(), h, "/skill/", nil).Body.String()
 
 	paths := skillURL.FindAllStringSubmatch(index, -1)
-	if len(paths) < 4 {
-		t.Fatalf("index lists %d files, want SKILL.md and 3 references:\n%s", len(paths), index)
+	if len(paths) < 5 {
+		t.Fatalf("index lists %d files, want SKILL.md and 4 references:\n%s", len(paths), index)
 	}
 	for _, m := range paths {
 		rec := serveWith(t, zerolog.Nop(), h, m[1], nil)

@@ -1150,3 +1150,107 @@ func TestSkillGuardsRulesFileAtLand(t *testing.T) {
 		}
 	}
 }
+
+func TestProtocolCoversEveryRule(t *testing.T) {
+	data, err := fs.ReadFile(Files(), "references/protocol.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	for _, want := range []string{
+		"## Lifecycle", "### Epics and stories", "### Empty goals", "## Picking and holding", "**Pick token.**",
+		"**Lease and renew.**", "`card_renew`", "### Branch name", "`<type>/<slug>`", "### Commit trailer and Refs",
+		"<trailer>: CO-<REPO-HASH>-<ID>", "`Refs: #<number>`", "### Verify", "### Land", "### Rules file guard",
+		"## Outcome line", "<key> <passed|landed|filed|changes-requested|blocked|closed|skipped|failed>: <one line>",
+		"## Stack and restack", "`stacked on <key> at <sha>`", "--end-of-options", "## Block cause", "| `proposal`",
+		"| `gaps`", "| `agent_failed`", "| `question`", "| `rules_change`", "## Review changes",
+		"`changes_requested` `true`", "## Goal verification", "## Goal planning",
+		"an empty goal is planned into its next-level children", "## Run report", "`run_report`", "## Scheduling",
+		"### Groups", "### Advance on pass", "### Base from dependencies", "### Stop a group", "### Stop the run",
+		"### Auto", "two failures in a row", "auto limit of 20 started cards", "auto limit of 3 h",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("references/protocol.md never mentions %q", want)
+		}
+	}
+}
+
+func TestProtocolIsAgentNeutral(t *testing.T) {
+	data, err := fs.ReadFile(Files(), "references/protocol.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	// Tools and paths of one agent platform belong in that agent's own skill, never in the protocol.
+	for _, name := range []string{
+		"`Agent`", "Agent tool", "ScheduleWakeup", "TaskStop", "TaskCreate", "SendMessage", "AskUserQuestion",
+		"isolation", "mcp__", "/loop", ".claude/", "sub-agent",
+	} {
+		if strings.Contains(text, name) {
+			t.Errorf("references/protocol.md names the platform-specific %q", name)
+		}
+	}
+	if strings.Contains(strings.ToLower(text), "claude") {
+		t.Error("references/protocol.md names Claude")
+	}
+}
+
+func TestProtocolIsInstalled(t *testing.T) {
+	const name = "references/protocol.md"
+	if !slices.Contains(InstallFiles(), name) {
+		t.Errorf("InstallFiles() = %v, missing %s", InstallFiles(), name)
+	}
+	out, err := Index("http://example.test:9000", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "-o ~/.claude/skills/cardout/" + name + " http://example.test:9000/skill/cardout/" + name; !strings.Contains(string(out), want) {
+		t.Errorf("index does not fetch %s:\n%s", name, out)
+	}
+	if !strings.Contains(InstallCommand(), "cat > '"+name+"' <<'") {
+		t.Errorf("install command does not write %s", name)
+	}
+}
+
+func TestProtocolDocsMatchSource(t *testing.T) {
+	headings := func(text string) []string {
+		var out []string
+		for _, line := range strings.Split(text, "\n") {
+			if strings.HasPrefix(line, "## ") || strings.HasPrefix(line, "### ") {
+				level, _, _ := strings.Cut(line, " ")
+				out = append(out, level)
+			}
+		}
+		return out
+	}
+	src, err := fs.ReadFile(Files(), "references/protocol.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zh, err := os.ReadFile("../docs/protocol.zh-TW.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := headings(string(zh)), headings(string(src)); !slices.Equal(got, want) {
+		t.Errorf("docs/protocol.zh-TW.md headings %v, want the source's %v", got, want)
+	}
+	for path, wants := range map[string][]string{
+		"../docs/protocol.md": {
+			"[繁體中文](protocol.zh-TW.md)", "(../skill/cardout/references/protocol.md)", "`skill_install`",
+		},
+		"../docs/protocol.zh-TW.md": {
+			"[English](protocol.md)", "(../skill/cardout/references/protocol.md)", "`pick_token`", "`rules_change`",
+			"<key> <passed|landed|filed|changes-requested|blocked|closed|skipped|failed>: <one line>",
+		},
+	} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range wants {
+			if !strings.Contains(string(data), want) {
+				t.Errorf("%s never mentions %q", path, want)
+			}
+		}
+	}
+}
