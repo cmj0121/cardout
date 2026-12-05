@@ -135,6 +135,16 @@ gh run watch                                   # 追蹤這次執行
 artifact `stress-report-<db>`。推送 release tag 時會與 `ci.yml` 一起以 SQLite 執行它，兩者都通過 `goreleaser`
 才會發布。
 
+`make test` 與 `make test-pg`（也就是每次 push 時的 `ci.yml`）不會對真實的 `cardout` 跑任何場景，也不判任何門檻：
+在 `cmd/cardout-stress` 裡只跑它的單元測試，讓各場景對測試 binary 內的 fake board 跑，確認每個場景能跑完、寫出報告，
+並在該失敗時失敗。`TestRunRealCardout` 會建置 `cardout`，再以真實門檻對它跑 `sse_fanout`、`concurrent_writes` 與
+`webhook`（有 `CARDOUT_TEST_PG_DSN` 時也跑 PostgreSQL），只有設了 `CARDOUT_STRESS_REAL=1` 才執行，否則跳過；它建置到
+`$TMPDIR/cardout-stress-test-*` 的 binary 會在這個 package 的測試結束後刪除：
+
+```sh
+CARDOUT_STRESS_REAL=1 go test -run TestRunRealCardout -v ./cmd/cardout-stress/
+```
+
 ## 覆蓋率
 
 `make cover` 執行 `scripts/coverage.sh`，以下任一項低於 85% 就失敗：
