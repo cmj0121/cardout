@@ -18,6 +18,12 @@ import (
 type client struct {
 	base string
 	hc   *http.Client
+	ws   string // the workspace its card API calls go to: "" for the default one
+}
+
+// in returns c with its card API calls in workspace slug ("" the default one).
+func (c *client) in(slug string) *client {
+	return &client{base: c.base, hc: c.hc, ws: slug}
 }
 
 // api sends body as JSON to the card API path and decodes the answer into out; a non-2xx
@@ -30,6 +36,9 @@ func (c *client) api(ctx context.Context, method, path string, body, out any) er
 			return err
 		}
 		r = bytes.NewReader(b)
+	}
+	if c.ws != "" {
+		path = "/w/" + c.ws + path
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.base+"/api/v1"+path, r)
 	if err != nil {

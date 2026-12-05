@@ -22,7 +22,8 @@ const fakeSHA = "0123456789abcdef0123456789abcdef01234567"
 // it can register github.com URLs and take the GitHub App's webhooks without touching GitHub:
 // every repository exists on main, has no .cardout.yaml and no commits carrying a card trailer;
 // installation stressInstallation covers the webhook repository, and each of its pull requests
-// changes one README.md. It counts the calls it answers.
+// changes one README.md. Through CARDOUT_GITHUB_URL it also signs in any login (see signin.go).
+// It counts the calls it answers.
 type fakeHub struct {
 	mu       sync.Mutex
 	calls    map[string]int // "owner/name" or "app" -> calls
@@ -62,6 +63,10 @@ func (h *fakeHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.count("app", false)
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"repositories":[{"full_name":%q}]}`, webhookOwner+"/"+webhookRepo)
+		return
+	case signInPath(r):
+		h.count("signin", false)
+		serveSignIn(w, r)
 		return
 	case len(parts) < 3 || parts[0] != "repos":
 		http.NotFound(w, r)

@@ -63,5 +63,6 @@ jobs:
           path: |
             bin/stress/report.json
             bin/stress/cardout.log
+            bin/stress/cardout-service.log
           if-no-files-found: ignore
           retention-days: 14
