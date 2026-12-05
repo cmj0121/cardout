@@ -16,8 +16,13 @@ jobs:
   ci:
     uses: ./.github/workflows/ci.yml
 
+  stress:
+    uses: ./.github/workflows/stress.yml
+    with:
+      db: sqlite
+
   goreleaser:
-    needs: ci
+    needs: [ci, stress]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

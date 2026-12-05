@@ -1,0 +1,67 @@
+name: stress
+
+on:
+  workflow_dispatch:
+    inputs:
+      db:
+        description: Database the cardout under test uses
+        type: choice
+        options: [sqlite, postgres]
+        default: sqlite
+  workflow_call:
+    inputs:
+      db:
+        description: Database the cardout under test uses, sqlite or postgres
+        type: string
+        default: sqlite
+
+permissions:
+  contents: read
+
+jobs:
+  stress:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        # An empty image skips the service on a sqlite run. Dependabot does not bump this; keep
+        # in sync with ci.yml and compose.yaml.
+        image: ${{ inputs.db == 'postgres' && 'postgres:19.0-alpine3.24@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f' || '' }}
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DB: ${{ inputs.db }}
+      CARDOUT_STRESS_PG_DSN: postgres://postgres@localhost:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make stress
+      - name: Write the summary
+        if: always()
+        run: |
+          if [ -f bin/stress/summary.md ]; then
+            cat bin/stress/summary.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "cardout-stress wrote no summary; see the job log." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload the report
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stress-report-${{ inputs.db }}
+          path: |
+            bin/stress/report.json
+            bin/stress/cardout.log
+          if-no-files-found: ignore
+          retention-days: 14
