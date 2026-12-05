@@ -77,6 +77,7 @@ func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker
 		g.GET("/cards/:key/ancestors", a.resolveKey, read, a.ancestors)
 		g.GET("/cards/:key/tree", a.resolveKey, read, a.tree)
 		g.POST("/cards/:key/move", a.resolveKey, write, a.move)
+		g.POST("/cards/:key/convert", a.resolveKey, write, a.convert)
 		g.POST("/cards/:key/comments", a.resolveKey, write, a.comment)
 		g.POST("/cards/:key/close", a.resolveKey, write, a.closeCard)
 		g.POST("/cards/:key/unblock", a.resolveKey, write, a.unblock)
@@ -631,6 +632,18 @@ func (a *api) move(c *gin.Context) {
 	}
 	cards, err := a.st.MoveCard(c.Request.Context(), c.Param("key"), store.Target{Before: in.Before, After: in.After}, actor(c))
 	respond(a, c, http.StatusOK, cards, err)
+}
+
+// convert changes a card's type and reshapes the cards beneath it, or with dryRun only reports
+// the changes it would make.
+func (a *api) convert(c *gin.Context) {
+	var in store.Convert
+	if err := bind(c, &in); err != nil {
+		a.fail(c, err)
+		return
+	}
+	conv, err := a.st.ConvertCard(c.Request.Context(), c.Param("key"), in, actor(c))
+	respond(a, c, http.StatusOK, conv, err)
 }
 
 type textBody struct {
