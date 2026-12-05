@@ -205,6 +205,13 @@ type Landing struct {
 	Base *string
 }
 
+// Closed is a closed card with the keys, in rank order, of the open cards its close blocked
+// because they were stacked on it; never nil.
+type Closed struct {
+	Card
+	StackedBlocked []string `json:"stackedBlocked"`
+}
+
 type MergeResult struct {
 	Merged  []string `json:"merged"`  // landed → merged
 	Counted []string `json:"counted"` // not landed, count+1, next due set
@@ -469,8 +476,9 @@ type Store interface {
 	ConvertCard(ctx context.Context, key string, in Convert, by Actor) (Conversion, error)
 	MoveCard(ctx context.Context, key string, t Target, by Actor) ([]Card, error)
 	Comment(ctx context.Context, key, text string, by Actor) (Card, error)
-	// CloseCard ends a card with a reason; a merged card only a human may close.
-	CloseCard(ctx context.Context, key, text string, by Actor) (Card, error)
+	// CloseCard ends a card with a reason; a merged card only a human may close. Closing a card
+	// that never merged blocks the open cards stacked on it, listed in the result.
+	CloseCard(ctx context.Context, key, text string, by Actor) (Closed, error)
 	// CloseMerged closes, for a human only, every card of repo whose status is merged, in rank
 	// order, and returns them; none merged returns an empty list.
 	CloseMerged(ctx context.Context, repo, text string, by Actor) ([]Card, error)
