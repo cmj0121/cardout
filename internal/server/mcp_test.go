@@ -27,7 +27,7 @@ import (
 )
 
 var d8Tools = []string{
-	"card_block", "card_close", "card_comment", "card_fail", "card_file", "card_file_tree",
+	"card_block", "card_close", "card_comment", "card_convert", "card_fail", "card_file", "card_file_tree",
 	"card_get", "card_link", "card_list", "card_pass", "card_pick", "card_queue", "card_release", "card_renew",
 	"card_status", "card_tree", "card_unqueue", "card_wait", "merge_due", "merge_report", "repo_register", "repo_rules",
 	"repo_sync", "run_report", "skill_install", "skill_version",
@@ -1273,6 +1273,57 @@ func TestMCPCardLinkStackedOn(t *testing.T) {
 	}](t, sess, "card_list", map[string]any{"repo": repoA, "q": "top"})
 	if v, ok := listed.Cards[0]["stackedOn"]; !ok || v != nil {
 		t.Fatalf("card_list cleared stackedOn = %v, present %v", v, ok)
+	}
+}
+
+// TestMCPCardConvert: card_convert takes the REST endpoint's type, mode and dry run; a dry run
+// writes nothing and reports what the conversion then does.
+func TestMCPCardConvert(t *testing.T) {
+	sess := mcpSession(t, mcpServer(t).URL)
+	with := func(kv ...any) map[string]any {
+		m := map[string]any{"agent": "claude"}
+		for i := 0; i < len(kv); i += 2 {
+			m[kv[i].(string)] = kv[i+1]
+		}
+		return m
+	}
+	call[store.Repo](t, sess, "repo_register", with("url", "https://example.invalid/t/a"))
+	call[store.Node](t, sess, "card_file_tree", with("repo", repoA, "root", map[string]any{
+		"type": "story", "subject": "story",
+		"children": []any{map[string]any{"type": "task", "subject": "child", "ac": []string{"done"}}},
+	})) // 1 story ─ 2 task
+	conv := func(kv ...any) map[string]any { return with(append([]any{"key", ka(1)}, kv...)...) }
+
+	plan := call[store.Conversion](t, sess, "card_convert", conv("type", "epic", "mode", "wrap", "dry_run", true))
+	if !plan.DryRun || plan.Repo != repoA || plan.Key != ka(1) || len(plan.Changes) != 3 {
+		t.Fatalf("dry run = %+v", plan)
+	}
+	if c := call[store.Card](t, sess, "card_get", map[string]any{"key": ka(1)}); c.Type != "story" {
+		t.Fatalf("dry run converted %s to %s", ka(1), c.Type)
+	}
+	done := call[store.Conversion](t, sess, "card_convert", conv("type", "epic", "mode", "wrap"))
+	plan.DryRun = false
+	if !reflect.DeepEqual(done, plan) {
+		t.Fatalf("conversion = %+v, dry run said %+v", done, plan)
+	}
+	if c := call[store.Card](t, sess, "card_get", map[string]any{"key": ka(2)}); c.Parent == nil || *c.Parent != ka(3) {
+		t.Fatalf("task after wrap = %v", c.Parent)
+	}
+	if c := call[store.Card](t, sess, "card_get", map[string]any{"key": "CO-1"}); c.Type != "epic" ||
+		c.Activity[len(c.Activity)-1].Actor.Name != "claude" {
+		t.Fatalf("converted card = %s, %+v", c.Type, c.Activity[len(c.Activity)-1])
+	}
+
+	callFail(t, sess, "card_convert", conv("type", "story"), "invalid")
+	callFail(t, sess, "card_convert", conv("type", "story", "mode", "wrap"), "invalid")
+	callFail(t, sess, "card_convert", conv("type", "epic"), "invalid")
+	callFail(t, sess, "card_convert", map[string]any{"agent": " ", "key": ka(1), "type": "story"}, "invalid")
+	callFail(t, sess, "card_convert", with("key", ka(99), "type", "task"), "not_found")
+	call[cardsOut](t, sess, "card_queue", with("key", ka(2)))
+	call[pickOut](t, sess, "card_pick", with("key", ka(2)))
+	res := callTool(t, sess, "card_convert", with("key", ka(3), "type", "task", "mode", "detach", "dry_run", true))
+	if !res.IsError || !strings.HasPrefix(resultText(res), "forbidden: ") || !strings.Contains(resultText(res), ka(2)) {
+		t.Fatalf("convert above a picked card = %v %q, want forbidden naming %s", res.IsError, resultText(res), ka(2))
 	}
 }
 
