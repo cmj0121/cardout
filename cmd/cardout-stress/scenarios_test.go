@@ -17,13 +17,19 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// realEnv makes TestRunRealCardout build cardout and run the scenarios against it with their
+// real thresholds; without it plain go test, and so make test and make test-pg, skip them.
+const realEnv = "CARDOUT_STRESS_REAL"
+
 var (
 	buildOnce sync.Once
+	buildDir  string
 	builtBin  string
 	buildErr  error
 )
 
-// realCardout builds ./cmd/cardout once for the package's tests.
+// realCardout builds ./cmd/cardout once for the package's tests, into buildDir, which TestMain
+// removes after them.
 func realCardout(t *testing.T) string {
 	t.Helper()
 	buildOnce.Do(func() {
@@ -32,7 +38,7 @@ func realCardout(t *testing.T) string {
 			buildErr = err
 			return
 		}
-		builtBin = filepath.Join(dir, "cardout")
+		buildDir, builtBin = dir, filepath.Join(dir, "cardout")
 		out, err := exec.Command("go", "build", "-o", builtBin, "../cardout").CombinedOutput()
 		if err != nil {
 			buildErr = fmt.Errorf("%v: %s", err, out)
@@ -45,8 +51,12 @@ func realCardout(t *testing.T) string {
 }
 
 // TestRunRealCardout runs the sse_fanout, concurrent_writes and webhook scenarios against a real
-// cardout, on SQLite and, with CARDOUT_TEST_PG_DSN, on PostgreSQL.
+// cardout, on SQLite and, with CARDOUT_TEST_PG_DSN, on PostgreSQL. It runs only with
+// CARDOUT_STRESS_REAL=1: it is a stress run, which plain CI leaves to make stress.
 func TestRunRealCardout(t *testing.T) {
+	if os.Getenv(realEnv) != "1" {
+		t.Skip(realEnv + "=1 is not set")
+	}
 	dbs := []string{"sqlite"}
 	if os.Getenv("CARDOUT_TEST_PG_DSN") != "" {
 		dbs = append(dbs, "postgres")
