@@ -2489,6 +2489,85 @@ body:has(.overview-page) {
   color: var(--on-accent);
 }
 
+/* Picking blocked cards for a batch: a checkbox on each row, a bar per group
+   that wraps on a narrow screen, and the last run's results. */
+.blocked-select {
+  width: var(--icon-size-sm);
+  height: var(--icon-size-sm);
+  margin: 0;
+  accent-color: var(--card-back);
+  cursor: pointer;
+}
+
+.blocked-row.picked {
+  outline: 2px solid var(--card-back);
+  outline-offset: -2px;
+}
+
+.batch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  margin: 0 0 var(--space-6);
+}
+
+.batch-count {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.batch-results {
+  margin: 0 0 var(--space-6);
+  padding: var(--space-5) var(--space-6);
+  border-radius: var(--radius-card);
+  background: var(--sheet);
+}
+
+.batch-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin: 0 0 var(--space-4);
+  font-weight: 600;
+}
+
+.batch-dismiss {
+  margin-left: auto;
+}
+
+.batch-result-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.batch-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-5);
+}
+
+.batch-outcome {
+  font-weight: 600;
+  color: var(--landed);
+}
+
+.batch-result[data-ok="false"] .batch-outcome {
+  color: var(--alarm);
+}
+
+.batch-reason {
+  flex-basis: 100%;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
 /* Recent runs: the coordinator's end-of-run reports, below the status list. */
 .runs {
   margin-top: var(--space-13);
