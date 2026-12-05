@@ -15,8 +15,8 @@ import (
 const cardWaitName = "card_wait"
 
 // card_wait load: cardout serves at most maxWaiters calls at once and answers the rest busy.
-// Without agent tokens (only a person signed in to the board can mint one) only the server-wide
-// cap applies; the per-workspace and per-token caps are not reachable from outside.
+// Without agent tokens only the server-wide cap applies; card_wait_caps (cardwaitcaps.go) signs
+// in and mints agent tokens to reach the per-workspace and per-token caps.
 var (
 	maxWaiters      = 16
 	overflowWaiters = 8
@@ -67,18 +67,14 @@ func runCardWait(ctx context.Context, c *client, rounds int) (*Scenario, error) 
 		var wg sync.WaitGroup
 		for _, sess := range overflow {
 			wg.Go(func() {
-				octx, cancel := context.WithTimeout(ctx, 10*time.Second)
-				defer cancel()
-				t := time.Now()
-				res, err := sess.CallTool(octx, &mcp.CallToolParams{Name: "card_wait", Arguments: map[string]any{"repo": repo, "timeout_seconds": 1}})
-				d := time.Since(t)
+				refused, d, err := callBusy(ctx, sess, repo)
 				mu.Lock()
 				defer mu.Unlock()
 				switch {
 				case err != nil:
 					s.Errors++
 					s.Failures = append(s.Failures, fmt.Sprintf("round %d: a call past the cap failed instead of busy: %v", round+1, err))
-				case res.IsError && strings.HasPrefix(toolText(res), "busy:"):
+				case refused:
 					busy = append(busy, d)
 				default:
 					accepted++
@@ -131,6 +127,20 @@ func runCardWait(ctx context.Context, c *client, rounds int) (*Scenario, error) 
 		"overflow_accepted": float64(accepted),
 	}
 	return s, nil
+}
+
+// callBusy calls card_wait on repo for one second, as a call past a cap does, and reports
+// whether it was refused busy and how long the answer took.
+func callBusy(ctx context.Context, sess *mcp.ClientSession, repo string) (busy bool, took time.Duration, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	t := time.Now()
+	res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: "card_wait", Arguments: map[string]any{"repo": repo, "timeout_seconds": 1}})
+	took = time.Since(t)
+	if err != nil {
+		return false, took, err
+	}
+	return res.IsError && strings.HasPrefix(toolText(res), "busy:"), took, nil
 }
 
 // callWait calls card_wait on repo and returns the keys it answered and when.

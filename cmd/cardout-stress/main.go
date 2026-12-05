@@ -33,7 +33,7 @@ type CLI struct {
 	Set      []string      `placeholder:"SCENARIO.METRIC=MAX" help:"Override a threshold, e.g. card_wait.latency_p95_ms=8000; repeatable."`
 	Rounds   int           `default:"5" help:"Rounds of each scenario."`
 	Timeout  time.Duration `default:"10m" help:"Upper bound on the whole run."`
-	Scenario []string      `placeholder:"NAME" help:"Run only this scenario: card_wait, sse_fanout, concurrent_writes or webhook; repeatable, default all."`
+	Scenario []string      `placeholder:"NAME" help:"Run only this scenario: card_wait, sse_fanout, concurrent_writes, webhook or card_wait_caps; repeatable, default all."`
 }
 
 // pgEnvs name the PostgreSQL server a postgres run creates its database on, first set wins.
@@ -113,49 +113,39 @@ func runAll(ctx context.Context, cli CLI, chosen []scenario, limits map[string]f
 	defer gh.Close()
 
 	env := []string{"CARDOUT_GITHUB_API_URL=" + gh.URL}
-	var cfg database
-	switch cli.DB {
-	case "postgres":
-		admin := firstEnv(pgEnvs)
-		if admin == "" {
-			return nil, fmt.Errorf("--db postgres needs %s, e.g. postgres://postgres@localhost:5432/postgres?sslmode=disable", strings.Join(pgEnvs, " or "))
-		}
-		dsn, drop, err := createDatabase(ctx, admin)
-		if err != nil {
-			return nil, err
-		}
-		defer func() {
-			if err := drop(); err != nil {
-				fmt.Fprintln(stderr, "cardout-stress:", err)
-			}
-		}()
-		cfg = database{driver: "postgres", dsn: dsn}
-	default:
-		cfg = database{driver: "sqlite", dsn: filepath.Join(tmp, "cardout.db")}
-	}
-	env = append(env, "CARDOUT_DB_DRIVER="+cfg.driver, "CARDOUT_DB_DSN="+cfg.dsn)
-	t := &target{gh: hub}
+	t := &target{gh: hub, db: cli.DB}
 	hooks := slices.ContainsFunc(chosen, func(s scenario) bool { return s.name == webhookName })
+	var mainEnv []string
 	if hooks {
 		app, err := newGitHubApp()
 		if err != nil {
 			return nil, err
 		}
-		env = append(env, app.env()...)
+		mainEnv = app.env()
 		t.secret = app.secret
 	}
-
-	srv, err := start(ctx, bin, tmp, env, filepath.Join(cli.Out, "cardout.log"))
+	srv, cfg, stop, err := boot(ctx, cli, bin, filepath.Join(tmp, "main"), slices.Concat(env, mainEnv), false, filepath.Join(cli.Out, "cardout.log"), stderr)
 	if err != nil {
 		return nil, err
 	}
-	defer srv.stop()
+	defer stop()
 	if hooks {
 		if err := linkInstallation(ctx, cfg); err != nil {
 			return nil, err
 		}
 	}
 	fmt.Fprintf(stderr, "cardout-stress: cardout (%s) ready at %s\n", cli.DB, srv.url)
+	if slices.ContainsFunc(chosen, func(s scenario) bool { return s.service }) {
+		svcEnv, bearer := serviceSetup(gh.URL)
+		svc, _, stop, err := boot(ctx, cli, bin, filepath.Join(tmp, "service"), slices.Concat(env, svcEnv), true, filepath.Join(cli.Out, "cardout-service.log"), stderr)
+		if err != nil {
+			return nil, err
+		}
+		defer stop()
+		t.svc = svc.client()
+		t.owner = t.svc.bearer(bearer)
+		fmt.Fprintf(stderr, "cardout-stress: service-mode cardout (%s) ready at %s\n", cli.DB, svc.url)
+	}
 
 	t.c = srv.client()
 	rep := &Report{DB: cli.DB, Pass: true}
@@ -172,23 +162,76 @@ func runAll(ctx context.Context, cli CLI, chosen []scenario, limits map[string]f
 	return rep, nil
 }
 
+// boot starts bin serve in dir, on a database of its own: a SQLite file in dir, or a fresh
+// PostgreSQL database. service runs it in service mode. stop ends it and drops the database.
+func boot(ctx context.Context, cli CLI, bin, dir string, env []string, service bool, logPath string, stderr io.Writer) (_ *server, _ database, stop func(), err error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, database{}, nil, err
+	}
+	var cfg database
+	var cleanup []func()
+	undo := func() {
+		for _, f := range slices.Backward(cleanup) {
+			f()
+		}
+	}
+	defer func() {
+		if err != nil {
+			undo()
+		}
+	}()
+	switch cli.DB {
+	case "postgres":
+		admin := firstEnv(pgEnvs)
+		if admin == "" {
+			return nil, cfg, nil, fmt.Errorf("--db postgres needs %s, e.g. postgres://postgres@localhost:5432/postgres?sslmode=disable", strings.Join(pgEnvs, " or "))
+		}
+		dsn, drop, err := createDatabase(ctx, admin)
+		if err != nil {
+			return nil, cfg, nil, err
+		}
+		cleanup = append(cleanup, func() {
+			if err := drop(); err != nil {
+				fmt.Fprintln(stderr, "cardout-stress:", err)
+			}
+		})
+		cfg = database{driver: "postgres", dsn: dsn}
+	default:
+		cfg = database{driver: "sqlite", dsn: filepath.Join(dir, "cardout.db")}
+	}
+	env = append(env, "CARDOUT_DB_DRIVER="+cfg.driver, "CARDOUT_DB_DSN="+cfg.dsn)
+	srv, err := start(ctx, bin, dir, env, logPath, service)
+	if err != nil {
+		return nil, cfg, nil, err
+	}
+	cleanup = append(cleanup, srv.stop)
+	return srv, cfg, undo, nil
+}
+
 // database is the database cardout runs on: its CARDOUT_DB_DRIVER and CARDOUT_DB_DSN.
 type database struct {
 	driver, dsn string
 }
 
-// target is what a scenario drives: the cardout under test, the fake GitHub it reads, and the
-// GitHub App's webhook secret ("" when the webhook scenario is not chosen).
+// target is what a scenario drives: the cardout under test, the fake GitHub it reads, the
+// GitHub App's webhook secret ("" when the webhook scenario is not chosen) and the database
+// kind. A scenario that needs service mode also gets svc, a second cardout in service mode
+// whose sign-in runs on the fake GitHub, and owner, svc with its owner's static bearer.
 type target struct {
 	c      *client
 	gh     *fakeHub
 	secret string
+	db     string
+	svc    *client
+	owner  *client
 }
 
-// scenario is one load pattern, run for the given number of rounds.
+// scenario is one load pattern, run for the given number of rounds; service ones run on the
+// service-mode cardout.
 type scenario struct {
-	name string
-	run  func(ctx context.Context, t *target, rounds int) (*Scenario, error)
+	name    string
+	service bool
+	run     func(ctx context.Context, t *target, rounds int) (*Scenario, error)
 }
 
 var scenarios = []scenario{
@@ -198,6 +241,7 @@ var scenarios = []scenario{
 	{name: sseName, run: runSSE},
 	{name: writesName, run: runWrites},
 	{name: webhookName, run: runWebhook},
+	{name: capsName, service: true, run: runCardWaitCaps},
 }
 
 // selectScenarios returns the scenarios named, in their usual order; every one when none is.
@@ -245,8 +289,9 @@ var readyTimeout = 60 * time.Second
 
 // start runs bin serve in dir on a free loopback port with env added to the environment, its
 // output in logPath, and waits until it is ready. Inherited CARDOUT_* variables are dropped and
-// dir holds no .env, so only env configures it.
-func start(ctx context.Context, bin, dir string, env []string, logPath string) (*server, error) {
+// dir holds no .env, so only env configures it. service runs it in service mode, its public URL
+// the loopback address it listens on.
+func start(ctx context.Context, bin, dir string, env []string, logPath string, service bool) (*server, error) {
 	addr, err := freeAddr()
 	if err != nil {
 		return nil, err
@@ -255,7 +300,11 @@ func start(ctx context.Context, bin, dir string, env []string, logPath string) (
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(bin, "serve", "--listen", addr, "--data-dir", filepath.Join(dir, "data"))
+	args := []string{"serve", "--listen", addr, "--data-dir", filepath.Join(dir, "data")}
+	if service {
+		args = append(args, "--mode", "service", "--public-url", "http://"+addr)
+	}
+	cmd := exec.Command(bin, args...)
 	cmd.Dir = dir
 	cmd.Env = append(withoutCardout(os.Environ()), env...)
 	cmd.Stdout, cmd.Stderr = log, log

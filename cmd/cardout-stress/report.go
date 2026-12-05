@@ -26,6 +26,18 @@ var defaultThresholds = map[string]float64{
 	cardWaitName + ".busy_p95_ms":       500,
 	cardWaitName + ".overflow_accepted": 0,
 
+	// The same as card_wait, with each cap of agent tokens: a call past the token's or the
+	// workspace's cap is refused at once, and no other token or workspace is refused.
+	capsName + ".latency_p95_ms":              6000,
+	capsName + ".latency_p99_ms":              6000,
+	capsName + ".error_rate":                  0,
+	capsName + ".token_busy_p95_ms":           500,
+	capsName + ".token_overflow_accepted":     0,
+	capsName + ".workspace_busy_p95_ms":       500,
+	capsName + ".workspace_overflow_accepted": 0,
+	capsName + ".other_token_refused":         0,
+	capsName + ".other_workspace_refused":     0,
+
 	// A change reaches every reading stream within a few ms of the write that made it.
 	sseName + ".latency_p95_ms":    1000,
 	sseName + ".latency_p99_ms":    2000,
