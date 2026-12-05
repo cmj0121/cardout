@@ -219,7 +219,7 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 		t.Fatalf("card_file = %+v", task)
 	}
 	tree := call[store.Node](t, sess, "card_file_tree", a("repo", repoA, "root", map[string]any{
-		"type": "epic", "subject": "epic",
+		"type": "story", "subject": "story",
 		"children": []any{map[string]any{"type": "task", "subject": "child", "ac": []string{"done"}}},
 	}))
 	if tree.Card.Key != ka(2) || len(tree.Children) != 1 || tree.Children[0].Card.Key != ka(3) {
@@ -346,6 +346,11 @@ func TestMCPErrorCodes(t *testing.T) {
 	callFail(t, sess, "card_file", map[string]any{"agent": "a", "repo": repoA, "type": "task", "subject": "t",
 		"parent": "CO-" + repoB + "-1"}, "cross_repo")
 	callFail(t, sess, "card_pick", map[string]any{"agent": "a", "key": "CO-" + repoB + "-1"}, "forbidden")
+	callFail(t, sess, "card_file", map[string]any{"agent": "a", "repo": repoB, "type": "story", "subject": "t",
+		"parent": "CO-" + repoB + "-1"}, "invalid")
+	callFail(t, sess, "card_file_tree", map[string]any{"agent": "a", "repo": repoB, "root": map[string]any{
+		"type": "epic", "subject": "e", "children": []any{map[string]any{"type": "task", "subject": "t"}},
+	}}, "invalid")
 }
 
 func TestMCPRepoRegisterReadsRemote(t *testing.T) {

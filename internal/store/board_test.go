@@ -24,7 +24,7 @@ func TestBoardRoundTrip(t *testing.T) {
 	}
 	ada := Actor{Kind: "human", Name: "ada"}
 	bot := Actor{Kind: "agent", Name: "bot"}
-	epic := mustCreate(t, s, NewCard{Repo: repo.Hash, Type: "epic", Subject: "epic", Summary: "the epic"})
+	epic := mustCreate(t, s, NewCard{Repo: repo.Hash, Type: "story", Subject: "epic", Summary: "the epic"})
 	agent, model := "bot", "grok-4"
 	task := mustCreate(t, s, NewCard{
 		Repo: repo.Hash, Type: "task", Subject: "ship", Summary: "move the board",

@@ -812,7 +812,7 @@ func TestEventsRESTAndMCP(t *testing.T) {
 	}
 
 	call[store.Node](t, sess, "card_file_tree", map[string]any{"agent": "bot", "repo": repoA, "root": map[string]any{
-		"type": "epic", "subject": "epic",
+		"type": "story", "subject": "story",
 		"children": []any{
 			map[string]any{"type": "task", "subject": "child", "ac": []string{"done"}},
 			map[string]any{"type": "bug", "subject": "child 2", "ac": []string{"done"}},
