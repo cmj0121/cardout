@@ -212,6 +212,8 @@ export default {
   "board.assign.model": "model {model}",
   "board.waitingOn": "Waiting on {key}",
   "board.depClosed": "{key} was closed",
+  "board.misplaced": "Misplaced in the hierarchy",
+  "board.misplacedTip": "Misplaced in the hierarchy: {reason}",
   "board.side": "Cards off the board",
   "board.more": "More actions",
   "board.unreadable": "Repository unreadable",
