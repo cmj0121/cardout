@@ -88,12 +88,16 @@ func orDefaultClient(hc *http.Client) *http.Client {
 
 // New returns a Reader that dispatches on src.GitHub. cacheDir holds the git CLI bare caches;
 // the temporary directories of cache creations an earlier run left behind are removed.
-// hc is the HTTP client for the GitHub API (nil uses a client with a 60 s timeout).
+// hc is the HTTP client for the GitHub API (nil uses a client with a 60 s timeout) and base its
+// URL ("" for api.github.com).
 // logger receives the causes behind read errors (debug) and rate-limit backoffs (warn).
-func New(cacheDir string, hc *http.Client, logger zerolog.Logger) Reader {
+func New(cacheDir string, hc *http.Client, base string, logger zerolog.Logger) Reader {
 	hc = orDefaultClient(hc)
+	if base == "" {
+		base = defaultAPI
+	}
 	sweepInits(cacheDir, logger)
-	return &dispatch{gh: newGitHub(hc, defaultAPI, logger), git: newGitCLI(cacheDir, logger)}
+	return &dispatch{gh: newGitHub(hc, base, logger), git: newGitCLI(cacheDir, logger)}
 }
 
 // sweepInits removes the <dir>/.init-* directories of interrupted cache creations.
