@@ -364,6 +364,47 @@ type CardPatch struct {
 	DependsOn              *[]string // non-nil -> replaces the dependencies (empty clears them)
 }
 
+// Convert modes: how ConvertCard reshapes the cards beneath a card whose type changes level.
+const (
+	ModeDemote  = "demote"  // lower: each card beneath goes one level down
+	ModeDetach  = "detach"  // either way: the cards beneath move to the card's parent
+	ModeWrap    = "wrap"    // higher: a new card of the next level holds the cards beneath
+	ModePromote = "promote" // higher: each card beneath goes one level up
+)
+
+// Convert asks ConvertCard for a card's new type, the mode that reshapes the cards beneath it
+// ("" when it has none, or for task <-> bug) and whether only to report the changes.
+type Convert struct {
+	Type   string `json:"type"`
+	Mode   string `json:"mode"`
+	DryRun bool   `json:"dryRun"`
+}
+
+// Conversion is what ConvertCard changed, or would change in a dry run.
+type Conversion struct {
+	Key     string       `json:"key"`
+	Repo    string       `json:"repo"`
+	Type    string       `json:"type"`
+	Mode    string       `json:"mode"`
+	DryRun  bool         `json:"dryRun"`
+	Changes []CardChange `json:"changes"` // in board order, never nil
+}
+
+// CardChange is one card whose type, parent or status a conversion changes; the status is the
+// one the board shows, derived for an epic or story. A card the conversion creates (wrap) has
+// Created set and no From values; in a dry run its Key is the key it would get.
+type CardChange struct {
+	Key        string  `json:"key"`
+	Subject    string  `json:"subject"`
+	Created    bool    `json:"created"`
+	FromType   string  `json:"fromType"`
+	ToType     string  `json:"toType"`
+	FromParent *string `json:"fromParent"`
+	ToParent   *string `json:"toParent"`
+	FromStatus string  `json:"fromStatus"`
+	ToStatus   string  `json:"toStatus"`
+}
+
 // Target is a move anchor; exactly one field is non-empty.
 type Target struct{ Before, After string }
 
@@ -423,6 +464,9 @@ type Store interface {
 	Tree(ctx context.Context, key string) (Node, error)
 	CreateCard(ctx context.Context, in NewCard, by Actor) (Card, error)
 	UpdateCard(ctx context.Context, key string, p CardPatch, by Actor) (Card, error)
+	// ConvertCard changes a card's type and reshapes the cards beneath it as in.Mode says, so the
+	// result keeps the hierarchy, in one transaction; in.DryRun reports the changes and writes none.
+	ConvertCard(ctx context.Context, key string, in Convert, by Actor) (Conversion, error)
 	MoveCard(ctx context.Context, key string, t Target, by Actor) ([]Card, error)
 	Comment(ctx context.Context, key, text string, by Actor) (Card, error)
 	// CloseCard ends a card with a reason; a merged card only a human may close.
