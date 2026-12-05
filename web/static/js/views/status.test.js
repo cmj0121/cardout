@@ -18,6 +18,7 @@ import {
   statusBar,
   unblockHash,
 } from "./status.js";
+import { createBatch } from "./batch.js";
 
 const ev = (at, kind, extra = {}) => ({
   at,
@@ -665,6 +666,246 @@ test("the cause chip is translated, the reason text is not", () => {
     );
   } finally {
     setLocale("en");
+    uninstall();
+  }
+});
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+// The Blocked page's sections with a batch: two repos' limit cards and one
+// decision card.
+function batchPage(actions = []) {
+  const batch = createBatch();
+  const cards = [
+    { ...causeCard(1, "retry_limit"), repo: "AB12CD34" },
+    { ...causeCard(2, "merge_limit"), repo: "AB12CD34" },
+    { ...causeCard(3, "retry_limit"), key: "CO-FF00FF00-3", repo: "FF00FF00" },
+    { ...causeCard(4, "question"), repo: "AB12CD34" },
+  ];
+  const sections = blockedSections(cards, { batch, actions });
+  const [decision, limit] = sections;
+  const box = (section, key) =>
+    section.querySelector(`.blocked-row[data-key="${key}"] .blocked-select`);
+  const pick = (section, key, on = true) => {
+    const el = box(section, key);
+    el.checked = on;
+    el.dispatchEvent({ type: "change" });
+  };
+  const checked = () =>
+    sections
+      .flatMap((s) => s.querySelectorAll(".blocked-select"))
+      .filter((b) => b.checked)
+      .map((b) => b.closest(".blocked-row").dataset.key);
+  return { batch, decision, limit, box, pick, checked };
+}
+
+test("without a batch the rows have no checkbox and the groups no bar", () => {
+  const { uninstall } = installDom();
+  try {
+    const sections = blockedSections([causeCard(1, "retry_limit")]);
+    for (const s of sections) {
+      assert.equal(s.querySelector(".blocked-select"), null);
+      assert.equal(s.querySelector(".batch-bar"), null);
+    }
+  } finally {
+    uninstall();
+  }
+});
+
+test("each blocked row has a checkbox; picks stay in one repo and one group", () => {
+  const { uninstall } = installDom();
+  try {
+    const { decision, limit, box, pick, checked } = batchPage();
+    assert.equal(
+      box(limit, "CO-AB12CD34-1").getAttribute("aria-label"),
+      "Pick CO-1",
+    );
+    assert.equal(decision.querySelectorAll(".batch-bar").length, 1);
+    pick(limit, "CO-AB12CD34-1");
+    pick(limit, "CO-AB12CD34-2");
+    assert.deepEqual(checked(), ["CO-AB12CD34-1", "CO-AB12CD34-2"]);
+    assert.equal(limit.querySelector(".batch-count").textContent, "2 picked");
+    assert.ok(
+      limit
+        .querySelector('.blocked-row[data-key="CO-AB12CD34-1"]')
+        .classList.contains("picked"),
+    );
+    pick(limit, "CO-FF00FF00-3");
+    assert.deepEqual(checked(), ["CO-FF00FF00-3"], "another repo clears");
+    pick(decision, "CO-AB12CD34-4");
+    assert.deepEqual(checked(), ["CO-AB12CD34-4"], "another group clears");
+    assert.equal(limit.querySelector(".batch-count").textContent, "0 picked");
+    assert.equal(
+      decision.querySelector(".batch-count").textContent,
+      "1 picked",
+    );
+    pick(decision, "CO-AB12CD34-4", false);
+    assert.deepEqual(checked(), []);
+  } finally {
+    uninstall();
+  }
+});
+
+test("each group's bar selects all of one repo and clears the picks", () => {
+  const { uninstall } = installDom();
+  try {
+    const { limit, decision, pick, checked } = batchPage();
+    const clear = limit.querySelector(".batch-clear");
+    assert.equal(clear.getAttribute("disabled"), "", "nothing to clear yet");
+    limit.querySelector(".batch-all").click();
+    assert.deepEqual(checked(), ["CO-AB12CD34-1", "CO-AB12CD34-2"]);
+    assert.equal(clear.disabled, false);
+    pick(limit, "CO-FF00FF00-3");
+    limit.querySelector(".batch-all").click();
+    assert.deepEqual(checked(), ["CO-FF00FF00-3"], "keeps the picked repo");
+    decision.querySelector(".batch-all").click();
+    assert.deepEqual(checked(), ["CO-AB12CD34-4"]);
+    decision.querySelector(".batch-clear").click();
+    assert.deepEqual(checked(), []);
+    assert.equal(decision.querySelector(".batch-clear").disabled, true);
+  } finally {
+    uninstall();
+  }
+});
+
+test("a batch action runs card by card, lists the results, drops the done rows and keeps failures picked", async () => {
+  const { uninstall } = installDom();
+  try {
+    const calls = [];
+    let release;
+    const gate = new Promise((r) => (release = r));
+    const action = {
+      name: "retry",
+      icon: "retry",
+      label: "Retry picked",
+      async run(card) {
+        calls.push(card.key);
+        await gate;
+        if (card.key === "CO-AB12CD34-2")
+          throw new Error("card is not blocked");
+      },
+    };
+    const { limit, box, checked } = batchPage([action]);
+    const go = limit.querySelector('.batch-action[data-action="retry"]');
+    assert.equal(go.getAttribute("aria-label"), "Retry picked");
+    assert.equal(go.getAttribute("disabled"), "", "nothing picked yet");
+    limit.querySelector(".batch-all").click();
+    assert.equal(go.disabled, false);
+    go.click();
+    assert.equal(go.disabled, true, "no second run while one goes");
+    assert.equal(limit.querySelector(".batch-all").disabled, true);
+    assert.equal(box(limit, "CO-AB12CD34-1").disabled, true);
+    assert.equal(limit.getAttribute("aria-busy"), "true");
+    go.disabled = false;
+    go.click();
+    release();
+    await tick();
+    await tick();
+    assert.deepEqual(calls, ["CO-AB12CD34-1", "CO-AB12CD34-2"]);
+    assert.equal(limit.getAttribute("aria-busy"), null);
+    assert.equal(
+      limit.querySelector('.blocked-row[data-key="CO-AB12CD34-1"]'),
+      null,
+      "the done card leaves the page",
+    );
+    assert.deepEqual(checked(), ["CO-AB12CD34-2"], "the failure stays picked");
+    assert.equal(limit.querySelector(".count").textContent, "2");
+    const results = limit.querySelector(".batch-results-slot .batch-results");
+    assert.equal(
+      results
+        .querySelector(".batch-summary")
+        .textContent.startsWith("1 done, 1 failed"),
+      true,
+    );
+    assert.equal(
+      results.querySelector('[data-ok="false"] .batch-reason').textContent,
+      "Card is not blocked",
+    );
+    results.querySelector(".batch-dismiss").click();
+    assert.equal(limit.querySelector(".batch-results"), null);
+  } finally {
+    uninstall();
+  }
+});
+
+test("the picks and results outlive a redraw and the bar speaks zh-TW", () => {
+  const { uninstall } = installDom();
+  setLocale("zh-TW");
+  try {
+    const batch = createBatch();
+    const cards = [causeCard(1, "retry_limit"), causeCard(2, "retry_limit")];
+    batch.toggle(cards[1], "limit", true);
+    batch.state.results = {
+      group: "limit",
+      list: [{ card: cards[0], ok: true, error: null }],
+    };
+    const [, limit] = blockedSections(cards, { batch });
+    assert.equal(
+      limit.querySelector(
+        '.blocked-row[data-key="CO-AB12CD34-2"] .blocked-select',
+      ).checked,
+      true,
+    );
+    assert.equal(limit.querySelector(".batch-count").textContent, "已選 1 張");
+    assert.equal(
+      limit.querySelector(".batch-all").getAttribute("aria-label"),
+      "全選",
+    );
+    assert.equal(
+      limit.querySelector(".batch-clear").getAttribute("aria-label"),
+      "清除選取",
+    );
+    assert.equal(
+      limit.querySelector(".batch-bar").getAttribute("aria-label"),
+      "選取「撞到上限」的卡片",
+    );
+    assert.ok(limit.querySelector(".batch-results"));
+  } finally {
+    setLocale("en");
+    uninstall();
+  }
+});
+
+test("render keeps a pick across a live redraw and drops one that left", async () => {
+  const { uninstall } = installDom();
+  try {
+    const R = "AB12CD34";
+    const card = (id) => ({
+      key: `CO-${R}-${id}`,
+      repo: R,
+      id,
+      type: "task",
+      subject: `s${id}`,
+      status: "blocked",
+      blockCause: "retry_limit",
+    });
+    const api = createFakeApi({
+      repos: [{ hash: R, name: "a" }],
+      cards: [card(1), card(2)],
+    });
+    const root = document.createElement("div");
+    document.body.append(root);
+    const stop = render(root, {
+      api,
+      route: {
+        params: { status: "blocked" },
+        query: new URLSearchParams(`repo=${R}`),
+      },
+      go() {},
+      toast() {},
+    });
+    await tick();
+    root.querySelector('[data-group="limit"] .batch-all').click();
+    await api.close(`CO-${R}-1`, "done elsewhere");
+    await tick();
+    await tick();
+    const picked = root
+      .querySelectorAll(".blocked-select")
+      .filter((b) => b.checked)
+      .map((b) => b.closest(".blocked-row").dataset.key);
+    assert.deepEqual(picked, [`CO-${R}-2`]);
+    stop();
+  } finally {
     uninstall();
   }
 });
