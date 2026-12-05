@@ -143,6 +143,17 @@ Pass or fail, the run's summary shows `bin/stress/summary.md`; a failed run also
 `cardout.log` and `cardout-service.log` as the artifact `stress-report-<db>`. A release tag runs it on SQLite next to
 `ci.yml`, and `goreleaser` publishes only when both pass.
 
+`make test` and `make test-pg` (and so `ci.yml` on every push) run no scenario against a real `cardout` and judge
+no threshold: in `cmd/cardout-stress` they run only its unit tests, which drive the scenarios against a fake board
+in the test binary to check that each one runs, reports and fails when it should. `TestRunRealCardout`, which builds
+`cardout` and runs `sse_fanout`, `concurrent_writes` and `webhook` against it with their real thresholds (also on
+PostgreSQL with `CARDOUT_TEST_PG_DSN`), is skipped unless `CARDOUT_STRESS_REAL=1`; the binary it builds into
+`$TMPDIR/cardout-stress-test-*` is removed once the package's tests end:
+
+```sh
+CARDOUT_STRESS_REAL=1 go test -run TestRunRealCardout -v ./cmd/cardout-stress/
+```
+
 ## Coverage
 
 `make cover` runs `scripts/coverage.sh`, which fails when any of these is below 85%:
