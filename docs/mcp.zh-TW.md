@@ -275,8 +275,9 @@ agent 排入佇列的 card 在 `auto` 中不再經人確認。手動 goal 的確
 
 `root` 是 `{type, subject, summary?, ac?[], for_agent?, model?, depends_on?[], children?[]}`，每個子 card
 形狀相同，並依序建立。`depends_on` 列出新 task 或 bug 相依的既有 task 或 bug。
-新的 card 落在 `initial`，在排入佇列之前不會有 agent 認領它。一棵樹最多 200 張 card、4 層深，一張 card 最多相依
-50 張 card。
+新的 card 落在 `initial`，在排入佇列之前不會有 agent 認領它。一棵樹最多 200 張 card、3 層深，一張 card 最多相依
+50 張 card。每張 card 都必須符合它在 parent 底下的層級：epic 只在 top-level、story 在 epic 底下、task 或 bug 在
+story 底下，否則回 `invalid` 並說明原因（見 [Card](cards.zh-TW.md#類型與階層)）。
 
 `for_agent` 設定 card 的 `agent`，即可以認領它的 agent 名稱前綴（`agent` 已用來指呼叫者）；`model` 設定處理它的
 sub-agent 使用的 model（見 [Card](cards.zh-TW.md#agent-與-model)）；留空則不設定。工具回傳的每張 card 都帶有

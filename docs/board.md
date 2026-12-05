@@ -91,7 +91,7 @@ repository first.
 - **Queue** and **Unqueue**, in a tile's `⋯` menu and in the card detail, move a task, a bug or an empty epic or
   story between `initial` and `queued`, or every such card under an epic or story that has cards; the detail's tip
   says how many cards each would move. Dragging one of those cards between the two columns does the same. A queued
-  empty goal waits for an agent to plan it into tasks.
+  empty goal waits for an agent to plan it into stories or tasks.
 - The Merged column's header has an archive button, "Close all merged cards", while the column has a card. It asks
   first, saying how many cards it will close, then closes every merged card of the repository; their merge records
   stay in each card's activity log. A single merged card closes from its `⋯` menu like any other (see

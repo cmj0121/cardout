@@ -279,11 +279,11 @@ epic. A skill installed before goal verification never asks for `goals`, so it k
 
 ### Planning an empty goal
 
-An empty goal, an epic or story with no cards beneath it, is planned into tasks, never built (see
-[Cards](cards.md#planning-an-empty-goal)). `auto` asks `card_wait` for the empty goals in `queued` or `planning` with
-`plan` `true`, under the same `queued_by` rule as its tasks and bugs, and the coordinator starts a `plan-goal`
-sub-agent for each. That sub-agent only plans, never writes code or opens a pull request: it picks the goal, moves it
-to `planning` and reads its whole activity, which tells it which pass it is on (see
+An empty goal, an epic or story with no cards beneath it, is planned, an epic into stories and a story into tasks, never
+built (see [Cards](cards.md#planning-an-empty-goal)). `auto` asks `card_wait` for the empty goals in `queued` or
+`planning` with `plan` `true`, under the same `queued_by` rule as its tasks and bugs, and the coordinator starts a
+`plan-goal` sub-agent for each. That sub-agent only plans, never writes code or opens a pull request: it picks the goal,
+moves it to `planning` and reads its whole activity, which tells it which pass it is on (see
 [Lifecycle](lifecycle.md#planning-an-empty-goal)):
 
 | The goal's activity                     | The `plan-goal` sub-agent                                              |

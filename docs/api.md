@@ -64,7 +64,9 @@ request; `pr` must be an `http` or `https` URL. Filing and `PATCH` also take `ag
 [agent and model](cards.md#agent-and-model); `null` or an empty string clears them. They also take `dependsOn`, a
 list of card keys the card [depends on](lifecycle.md#dependencies); `[]` clears it. `PATCH` answers `forbidden` for
 a `merged` or `closed` card, and `invalid` when it would turn a card with dependencies, or one another card depends
-on, into an epic or story. `move` takes a card key and returns the repo's cards in their new order. `close` refuses
+on, into an epic or story. Filing, and a `PATCH` that changes `parent` or `type`, answer `invalid`, with the reason,
+when the card would break the [hierarchy](cards.md#types-and-hierarchy). `move` takes a card key and returns the
+repo's cards in their new order. `close` refuses
 a `closed` card, and a `merged` one unless a human closes it. `merged/close` returns the cards it closed in rank
 order (`[]` when none was merged); without `text` their close comment says they were closed with every merged card
 from the board. `unblock` accepts any status except `merged` and `blocked`; an epic or story only `verifying` or
@@ -97,6 +99,7 @@ Every endpoint that returns a card returns the same fields:
 | `type`, `status`, `derived`            | `derived` is `true` when the status is worked out from the cards beneath.   |
 | `subject`, `summary`, `ac`             | The card's text; `ac` is `[]` when it has no acceptance criteria.           |
 | `parent`, `rank`                       | The parent's key or `null`, and the card's place in the repo's order.       |
+| `hierarchyViolation`                   | Why it breaks the [hierarchy](cards.md#types-and-hierarchy), else `null`.   |
 | `pick`                                 | `{at, agent, leaseUntil}` while an agent holds the card, else `null`.       |
 | `branch`, `pr`, `agent`, `model`       | Where the work lives and who works it; `null` when unset.                   |
 | `issue`                                | The linked GitHub issue, else `null` (see [GitHub issues](#github-issues)). |
