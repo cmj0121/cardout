@@ -35,7 +35,7 @@ func TestSeedDemoEmpty(t *testing.T) {
 
 	wantStatus := map[string][]string{
 		repoA: {"queued", "queued", "verifying", "processing", "blocked", "merged", "merged", "closed", "initial", "initial", "planning"},
-		repoB: {"queued", "initial", "blocked", "merged", "closed", "initial"},
+		repoB: {"queued", "queued", "blocked", "merged", "closed", "initial"},
 	}
 	for repo, want := range wantStatus {
 		cards, err := s.ListCards(ctx, CardFilter{Repo: repo})
@@ -50,6 +50,9 @@ func TestSeedDemoEmpty(t *testing.T) {
 			}
 			if len(c.Activity) == 0 || c.CreatedAt != c.Activity[0].At || c.UpdatedAt != c.Activity[len(c.Activity)-1].At {
 				t.Errorf("%s: createdAt/updatedAt %s/%s do not match activity", c.Key, c.CreatedAt, c.UpdatedAt)
+			}
+			if c.HierarchyViolation != nil {
+				t.Errorf("%s: demo card misplaced: %s", c.Key, *c.HierarchyViolation)
 			}
 			got[i] = c.Status
 			counted[c.Status]++

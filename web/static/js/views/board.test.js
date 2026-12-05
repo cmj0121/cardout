@@ -10,6 +10,7 @@ import {
   activePick,
   afterCreate,
   assignMark,
+  hierarchyMark,
   waitMark,
   boardHash,
   carry,
@@ -1527,6 +1528,28 @@ test("cardFace shows the card's agent and model only when they are set", () => {
   assert.deepEqual(
     findAll(model, (n) => cls(n) === "assign-agent"),
     [],
+  );
+});
+
+test("cardFace marks a card misplaced in the hierarchy, with the reason as its tip", () => {
+  faceDocument();
+  const base = {
+    key: "CO-3F9A1B2C-8",
+    type: "task",
+    status: "initial",
+    subject: "s",
+  };
+  const marks = (face) => findAll(face, (n) => cls(n) === "hierarchy-mark");
+  assert.equal(hierarchyMark(base), null);
+  assert.equal(hierarchyMark({ ...base, hierarchyViolation: null }), null);
+  assert.equal(marks(cardFace(base)).length, 0);
+  const reason = "a task can sit only beneath a story, not beneath an epic";
+  const [mark] = marks(cardFace({ ...base, hierarchyViolation: reason }));
+  assert.equal(mark.attrs.title, reason);
+  assert.equal(mark.children[0].text, "Misplaced in the hierarchy");
+  assert.equal(
+    mark.attrs["aria-label"],
+    `Misplaced in the hierarchy: ${reason}`,
   );
 });
 

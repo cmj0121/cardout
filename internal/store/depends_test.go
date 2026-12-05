@@ -132,7 +132,7 @@ func TestDependsOnFiling(t *testing.T) {
 	wantCode(t, err, Invalid) // it has dependencies
 	_, err = s.UpdateCard(ctx, ka(8), CardPatch{Type: &story}, human)
 	wantCode(t, err, Invalid) // 3 depends on it
-	if _, err = s.UpdateCard(ctx, ka(8), CardPatch{Type: new("bug")}, human); err != nil {
+	if _, err = s.UpdateCard(ctx, ka(4), CardPatch{Type: new("bug")}, human); err != nil {
 		t.Fatalf("task to bug: %v", err)
 	}
 }

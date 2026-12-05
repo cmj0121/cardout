@@ -99,7 +99,8 @@ func openClock(t *testing.T) (*SQL, *testClock) {
 //	├─ 6 story ─ 7 task
 //	└─ 8 task
 //
-// plus repo B with card 1, in rank order A1..A8.
+// plus repo B with card 1, in rank order A1..A8. Task 8 sits beneath the epic as a card filed
+// before the hierarchy rule did: it is filed top-level and moved there in SQL.
 func fixture(t *testing.T) *SQL {
 	t.Helper()
 	s, _ := fixtureClock(t)
@@ -119,14 +120,24 @@ func fixtureClock(t *testing.T) (*SQL, *testClock) {
 		{Type: "bug", Subject: "bug 5", Parent: new(ka(2))},
 		{Type: "story", Subject: "story 6", Parent: new(ka(1))},
 		{Type: "task", Subject: "task 7", Parent: new(ka(6))},
-		{Type: "task", Subject: "task 8", Parent: new(ka(1))},
+		{Type: "task", Subject: "task 8"},
 	}
 	for _, c := range cards {
 		c.Repo = repoA
 		mustCreate(t, s, c)
 	}
+	legacyParent(t, s, ka(8), ka(1))
 	mustCreate(t, s, NewCard{Repo: repoB, Type: "task", Subject: "b1"})
 	return s, clock
+}
+
+// legacyParent puts key beneath parent in SQL, bypassing the hierarchy rule, as a card filed
+// before the rule was enforced.
+func legacyParent(t *testing.T, s *SQL, key, parent string) {
+	t.Helper()
+	if _, err := s.db.Exec(s.q("UPDATE cards SET parent = ? WHERE key = ?"), parent, key); err != nil {
+		t.Fatalf("legacyParent: %v", err)
+	}
 }
 
 func mustCreate(t *testing.T, s *SQL, in NewCard) Card {
@@ -1610,17 +1621,18 @@ func TestCreateTree(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
 	root := NewTree{Type: "story", Subject: "story", Children: []NewTree{
-		{Type: "task", Subject: "t1", AC: []string{"a"}, Children: []NewTree{{Type: "bug", Subject: "b1"}}},
+		{Type: "task", Subject: "t1", AC: []string{"a"}},
+		{Type: "bug", Subject: "b1"},
 		{Type: "task", Subject: "t2"},
 	}}
 	node, err := s.CreateTree(ctx, repoA, new(ka(1)), root, agentA)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if node.Card.Key != ka(9) || *node.Card.Parent != ka(1) || len(node.Children) != 2 ||
+	if node.Card.Key != ka(9) || *node.Card.Parent != ka(1) || len(node.Children) != 3 ||
 		node.Children[0].Card.Key != ka(10) || node.Children[0].Card.AC[0] != "a" ||
-		node.Children[0].Children[0].Card.Key != ka(11) || node.Children[1].Card.Key != ka(12) ||
-		len(node.Children[1].Children) != 0 {
+		node.Children[1].Card.Key != ka(11) || node.Children[2].Card.Key != ka(12) ||
+		len(node.Children[0].Children) != 0 {
 		t.Fatalf("node = %+v", node)
 	}
 	list, _ := s.ListCards(ctx, CardFilter{Repo: repoA})
@@ -1661,8 +1673,8 @@ func TestCreateTreeLimits(t *testing.T) {
 	ctx := context.Background()
 	chain := func(depth int) NewTree {
 		n := NewTree{Type: "task", Subject: "leaf"}
-		for range depth - 1 {
-			n = NewTree{Type: "story", Subject: "level", Children: []NewTree{n}}
+		for level := depth - 1; level > 0; level-- {
+			n = NewTree{Type: []string{"epic", "story", "task"}[min(level, 3)-1], Subject: "level", Children: []NewTree{n}}
 		}
 		return n
 	}

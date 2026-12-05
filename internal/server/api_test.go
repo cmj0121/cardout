@@ -139,7 +139,7 @@ func (e *apiEnv) seed(t *testing.T) {
 	t.Helper()
 	ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"url":"https://example.invalid/cmj/cardout"}`, 201)
 	ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"url":"https://example.invalid/cmj/wisdom"}`, 201)
-	ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"epic","subject":"Epic"}`, 201)
+	ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"story","subject":"Epic"}`, 201)
 	ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards",
 		`{"type":"task","subject":"Task","summary":"s","ac":["a"],"parent":"`+ka(1)+`"}`, 201)
 	ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"bug","subject":"Bug","place":"top"}`, 201)
@@ -326,10 +326,27 @@ func TestOverviewAPI(t *testing.T) {
 	}
 }
 
+func TestCardHierarchyAPI(t *testing.T) {
+	e := newAPI(t)
+	e.seed(t) // 1 story ─ 2 task; 3 bug
+	if rec := e.do(t, "GET", "/api/v1/cards/"+ka(2), ""); !strings.Contains(rec.Body.String(), `"hierarchyViolation":null`) {
+		t.Errorf("card JSON = %s, want hierarchyViolation null", rec.Body.String())
+	}
+	rec := e.do(t, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"bug","subject":"x","parent":"`+ka(2)+`"}`)
+	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "a bug can sit only beneath a story, not beneath a task") {
+		t.Errorf("bug beneath a task = %d %s", rec.Code, rec.Body.String())
+	}
+	e.fail(t, "PATCH", "/api/v1/cards/"+ka(3), `{"parent":"`+ka(2)+`"}`, "invalid")
+	e.fail(t, "PATCH", "/api/v1/cards/"+ka(1), `{"type":"epic"}`, "invalid") // its task may not sit beneath an epic
+	if c := ok[store.Card](t, e, "PATCH", "/api/v1/cards/"+ka(3), `{"parent":"`+ka(1)+`"}`, 200); c.Parent == nil || c.HierarchyViolation != nil {
+		t.Errorf("bug moved beneath the story = %+v", c)
+	}
+}
+
 func TestCreateCardAPI(t *testing.T) {
 	e := newAPI(t)
 	e.seed(t)
-	c := ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"story","subject":"S","parent":"`+ka(1)+`"}`, 201)
+	c := ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"task","subject":"S","parent":"`+ka(1)+`"}`, 201)
 	if c.Key != ka(4) || c.Parent == nil || *c.Parent != ka(1) || c.Activity[0].Actor != localActor {
 		t.Errorf("created = %+v", c)
 	}
@@ -340,6 +357,8 @@ func TestCreateCardAPI(t *testing.T) {
 		{"no subject", `{"type":"task"}`, "invalid"},
 		{"cross repo parent", `{"type":"task","subject":"x","parent":"CO-` + repoB + `-1"}`, "cross_repo"},
 		{"missing parent", `{"type":"task","subject":"x","parent":"CO-` + repoA + `-99"}`, "not_found"},
+		{"story beneath a story", `{"type":"story","subject":"x","parent":"` + ka(1) + `"}`, "invalid"},
+		{"task beneath a task", `{"type":"task","subject":"x","parent":"` + ka(2) + `"}`, "invalid"},
 		{"unknown field", `{"type":"task","subject":"x","status":"merged"}`, "invalid"},
 		{"malformed json", `{"type":`, "invalid"},
 	}

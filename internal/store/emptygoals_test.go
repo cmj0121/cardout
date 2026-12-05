@@ -167,7 +167,7 @@ func TestGoalLosingLastCardResets(t *testing.T) {
 
 	// Moving away one card of several, or the last card of a closed goal, changes nothing.
 	n := len(mustGet(t, s, ka(2)).Activity)
-	if _, err := s.UpdateCard(ctx, ka(7), CardPatch{SetParent: true, Parent: new(ka(1))}, human); err != nil {
+	if _, err := s.UpdateCard(ctx, ka(7), CardPatch{SetParent: true, Parent: nil}, human); err != nil {
 		t.Fatal(err)
 	}
 	if c := mustGet(t, s, ka(2)); len(c.Activity) != n || !c.Derived {
@@ -204,7 +204,8 @@ func TestQueueEpicQueuesEmptyGoals(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
 	empty := emptyStory(t, s, new(ka(1)))
-	inner := emptyStory(t, s, new(ka(6)))
+	inner := emptyStory(t, s, nil)
+	legacyParent(t, s, inner.Key, ka(6))
 	moved, err := s.QueueCard(ctx, ka(1), "", human)
 	if err != nil {
 		t.Fatal(err)
@@ -296,7 +297,8 @@ func TestTaskTurnedEmptyGoalResets(t *testing.T) {
 	}
 	// A task with a card beneath it turned into a story derives its status: nothing is reset.
 	parent := mustCreate(t, s, NewCard{Repo: repoA, Type: "task", Subject: "p"})
-	mustCreate(t, s, NewCard{Repo: repoA, Type: "task", Subject: "c", Parent: new(parent.Key)})
+	child := mustCreate(t, s, NewCard{Repo: repoA, Type: "task", Subject: "c"})
+	legacyParent(t, s, child.Key, parent.Key)
 	setStatus(t, s, parent.Key, "queued")
 	if _, err := s.UpdateCard(ctx, parent.Key, CardPatch{Type: new("story")}, human); err != nil {
 		t.Fatal(err)
