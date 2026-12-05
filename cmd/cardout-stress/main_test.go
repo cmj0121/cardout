@@ -77,7 +77,7 @@ func TestRunFailsOnAWrongCard(t *testing.T) {
 	cli := fakeCLI(t, "wrong")
 	cli.Rounds = 1
 	code, stdout, _ := runFake(t, cli)
-	if code != 1 || !strings.Contains(stdout, "waiter returned [CO-ABCD1234-999], want [CO-ABCD1234-1]") {
+	if code != 1 || !strings.Contains(stdout, "waiter returned [CO-ABCD1234-999], want [CO-00000001-2]") {
 		t.Fatalf("run = %d, stdout:\n%s", code, stdout)
 	}
 	if s := readReport(t, cli.Out).Scenarios[0]; s.Errors != maxWaiters || s.ErrorRate == 0 {
