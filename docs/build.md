@@ -75,43 +75,50 @@ with the binary that matches the schema, or start this binary's server once to m
 ## Stress test
 
 `make stress` (above) runs five scenarios, five rounds each. A scenario passes when every metric stays at or under its
-maximum; each maximum is about three times what a laptop measures, and `--set` overrides one. The baseline is one
-local run on SQLite (Apple Silicon laptop, 24.5 s in all; 38.5 s once `card_wait_caps` was added, whose baseline
-comes from that run); `bin/stress/summary.md` shows the numbers of each run.
+maximum; each maximum is about three times what a laptop measures, and `--set` overrides one. The SQLite baseline is
+one local run (Apple Silicon laptop, 24.5 s in all; 38.5 s once `card_wait_caps` was added, whose baseline comes from
+that run). The PostgreSQL baseline is one `stress.yml` run with `db` `postgres` on GitHub Actions (`ubuntu-latest`,
+the `postgres:19.0-alpine3.24` service container on the same runner; 78.8 s in all, including the build);
+`bin/stress/summary.md` shows the numbers of each run.
 
-| Scenario            | Metric                        |  Max | Baseline |
-| ------------------- | ----------------------------- | ---: | -------: |
-| `card_wait`         | `latency_p95_ms`              | 6000 |   1977.2 |
-| `card_wait`         | `latency_p99_ms`              | 6000 |   1978.2 |
-| `card_wait`         | `busy_p95_ms`                 |  500 |      1.9 |
-| `card_wait`         | `overflow_accepted`           |    0 |        0 |
-| `card_wait`         | `error_rate`                  |    0 |        0 |
-| `sse_fanout`        | `latency_p95_ms`              | 1000 |     23.4 |
-| `sse_fanout`        | `latency_p99_ms`              | 2000 |     34.1 |
-| `sse_fanout`        | `refused_p95_ms`              |  500 |      1.1 |
-| `sse_fanout`        | `missed_events`               |    0 |        0 |
-| `sse_fanout`        | `leaked_events`               |    0 |        0 |
-| `sse_fanout`        | `over_cap_accepted`           |    0 |        0 |
-| `sse_fanout`        | `error_rate`                  |    0 |        0 |
-| `concurrent_writes` | `latency_p95_ms`              | 2000 |     19.7 |
-| `concurrent_writes` | `latency_p99_ms`              | 5000 |     40.4 |
-| `concurrent_writes` | `inconsistent_cards`          |    0 |        0 |
-| `concurrent_writes` | `error_rate`                  |    0 |        0 |
-| `webhook`           | `latency_p95_ms`              | 1000 |      5.0 |
-| `webhook`           | `latency_p99_ms`              | 2000 |      5.8 |
-| `webhook`           | `github_calls_per_delivery`   |    4 |      1.5 |
-| `webhook`           | `duplicates_processed`        |    0 |        0 |
-| `webhook`           | `bad_signature_accepted`      |    0 |        0 |
-| `webhook`           | `error_rate`                  |    0 |        0 |
-| `card_wait_caps`    | `latency_p95_ms`              | 6000 |   1974.9 |
-| `card_wait_caps`    | `latency_p99_ms`              | 6000 |   1975.2 |
-| `card_wait_caps`    | `token_busy_p95_ms`           |  500 |      1.9 |
-| `card_wait_caps`    | `token_overflow_accepted`     |    0 |        0 |
-| `card_wait_caps`    | `workspace_busy_p95_ms`       |  500 |      1.4 |
-| `card_wait_caps`    | `workspace_overflow_accepted` |    0 |        0 |
-| `card_wait_caps`    | `other_token_refused`         |    0 |        0 |
-| `card_wait_caps`    | `other_workspace_refused`     |    0 |        0 |
-| `card_wait_caps`    | `error_rate`                  |    0 |        0 |
+Both databases share the same maximums. PostgreSQL is slower where a write goes over the network and takes the
+advisory lock (`sse_fanout` about 12 times, `concurrent_writes` about 5 times, `webhook` about 7 times the SQLite
+latency), but its highest metric, `sse_fanout` `latency_p95_ms`, still uses under 30% of its maximum, so no separate
+threshold is needed. Part of the gap is the machine: the two baselines come from different hosts.
+
+| Scenario            | Metric                        |  Max | SQLite | PostgreSQL |
+| ------------------- | ----------------------------- | ---: | -----: | ---------: |
+| `card_wait`         | `latency_p95_ms`              | 6000 | 1977.2 |     1962.6 |
+| `card_wait`         | `latency_p99_ms`              | 6000 | 1978.2 |     1966.1 |
+| `card_wait`         | `busy_p95_ms`                 |  500 |    1.9 |       15.1 |
+| `card_wait`         | `overflow_accepted`           |    0 |      0 |          0 |
+| `card_wait`         | `error_rate`                  |    0 |      0 |          0 |
+| `sse_fanout`        | `latency_p95_ms`              | 1000 |   23.4 |      276.9 |
+| `sse_fanout`        | `latency_p99_ms`              | 2000 |   34.1 |      337.1 |
+| `sse_fanout`        | `refused_p95_ms`              |  500 |    1.1 |        2.8 |
+| `sse_fanout`        | `missed_events`               |    0 |      0 |          0 |
+| `sse_fanout`        | `leaked_events`               |    0 |      0 |          0 |
+| `sse_fanout`        | `over_cap_accepted`           |    0 |      0 |          0 |
+| `sse_fanout`        | `error_rate`                  |    0 |      0 |          0 |
+| `concurrent_writes` | `latency_p95_ms`              | 2000 |   19.7 |      106.2 |
+| `concurrent_writes` | `latency_p99_ms`              | 5000 |   40.4 |      168.3 |
+| `concurrent_writes` | `inconsistent_cards`          |    0 |      0 |          0 |
+| `concurrent_writes` | `error_rate`                  |    0 |      0 |          0 |
+| `webhook`           | `latency_p95_ms`              | 1000 |    5.0 |       34.4 |
+| `webhook`           | `latency_p99_ms`              | 2000 |    5.8 |       43.0 |
+| `webhook`           | `github_calls_per_delivery`   |    4 |    1.5 |        1.5 |
+| `webhook`           | `duplicates_processed`        |    0 |      0 |          0 |
+| `webhook`           | `bad_signature_accepted`      |    0 |      0 |          0 |
+| `webhook`           | `error_rate`                  |    0 |      0 |          0 |
+| `card_wait_caps`    | `latency_p95_ms`              | 6000 | 1974.9 |     1955.9 |
+| `card_wait_caps`    | `latency_p99_ms`              | 6000 | 1975.2 |     1957.9 |
+| `card_wait_caps`    | `token_busy_p95_ms`           |  500 |    1.9 |        1.9 |
+| `card_wait_caps`    | `token_overflow_accepted`     |    0 |      0 |          0 |
+| `card_wait_caps`    | `workspace_busy_p95_ms`       |  500 |    1.4 |        1.9 |
+| `card_wait_caps`    | `workspace_overflow_accepted` |    0 |      0 |          0 |
+| `card_wait_caps`    | `other_token_refused`         |    0 |      0 |          0 |
+| `card_wait_caps`    | `other_workspace_refused`     |    0 |      0 |          0 |
+| `card_wait_caps`    | `error_rate`                  |    0 |      0 |          0 |
 
 `card_wait` polls the store every 2 s, so its latency sits near 2000 ms by design.
 
@@ -140,8 +147,9 @@ gh run watch                                   # follow the run
 ```
 
 Pass or fail, the run's summary shows `bin/stress/summary.md`; a failed run also uploads `report.json`,
-`cardout.log` and `cardout-service.log` as the artifact `stress-report-<db>`. A release tag runs it on SQLite next to
-`ci.yml`, and `goreleaser` publishes only when both pass.
+`cardout.log` and `cardout-service.log` as the artifact `stress-report-<db>`. A release tag runs it twice next to
+`ci.yml`, as job `stress` on SQLite and job `stress-postgres` on PostgreSQL, and `goreleaser` publishes only when all
+three pass.
 
 `make test` and `make test-pg` (and so `ci.yml` on every push) run no scenario against a real `cardout` and judge
 no threshold: in `cmd/cardout-stress` they run only its unit tests, which drive the scenarios against a fake board

@@ -69,42 +69,48 @@ server 完成 migrate。`cardout import` 與 `cardout serve` 仍會 migrate。
 ## 壓力測試
 
 `make stress`（見上）跑五個場景，每個五輪。場景的每個指標都不超過上限才算通過；上限約是筆電實測值的三倍，
-可用 `--set` 覆寫。基準數字是在 SQLite 上的一次本機執行（Apple Silicon 筆電，共 24.5 秒；加入 `card_wait_caps` 後
-共 38.5 秒，它的基準取自那一次）；每次執行的數字見 `bin/stress/summary.md`。
+可用 `--set` 覆寫。SQLite 基準是一次本機執行（Apple Silicon 筆電，共 24.5 秒；加入 `card_wait_caps` 後共 38.5 秒，
+它的基準取自那一次）。PostgreSQL 基準是在 GitHub Actions 上以 `db` `postgres` 跑一次 `stress.yml`（`ubuntu-latest`，
+同一台 runner 上的 `postgres:19.0-alpine3.24` service container；含建置共 78.8 秒）；每次執行的數字見
+`bin/stress/summary.md`。
 
-| 場景                | 指標                          | 上限 |   基準 |
-| ------------------- | ----------------------------- | ---: | -----: |
-| `card_wait`         | `latency_p95_ms`              | 6000 | 1977.2 |
-| `card_wait`         | `latency_p99_ms`              | 6000 | 1978.2 |
-| `card_wait`         | `busy_p95_ms`                 |  500 |    1.9 |
-| `card_wait`         | `overflow_accepted`           |    0 |      0 |
-| `card_wait`         | `error_rate`                  |    0 |      0 |
-| `sse_fanout`        | `latency_p95_ms`              | 1000 |   23.4 |
-| `sse_fanout`        | `latency_p99_ms`              | 2000 |   34.1 |
-| `sse_fanout`        | `refused_p95_ms`              |  500 |    1.1 |
-| `sse_fanout`        | `missed_events`               |    0 |      0 |
-| `sse_fanout`        | `leaked_events`               |    0 |      0 |
-| `sse_fanout`        | `over_cap_accepted`           |    0 |      0 |
-| `sse_fanout`        | `error_rate`                  |    0 |      0 |
-| `concurrent_writes` | `latency_p95_ms`              | 2000 |   19.7 |
-| `concurrent_writes` | `latency_p99_ms`              | 5000 |   40.4 |
-| `concurrent_writes` | `inconsistent_cards`          |    0 |      0 |
-| `concurrent_writes` | `error_rate`                  |    0 |      0 |
-| `webhook`           | `latency_p95_ms`              | 1000 |    5.0 |
-| `webhook`           | `latency_p99_ms`              | 2000 |    5.8 |
-| `webhook`           | `github_calls_per_delivery`   |    4 |    1.5 |
-| `webhook`           | `duplicates_processed`        |    0 |      0 |
-| `webhook`           | `bad_signature_accepted`      |    0 |      0 |
-| `webhook`           | `error_rate`                  |    0 |      0 |
-| `card_wait_caps`    | `latency_p95_ms`              | 6000 | 1974.9 |
-| `card_wait_caps`    | `latency_p99_ms`              | 6000 | 1975.2 |
-| `card_wait_caps`    | `token_busy_p95_ms`           |  500 |    1.9 |
-| `card_wait_caps`    | `token_overflow_accepted`     |    0 |      0 |
-| `card_wait_caps`    | `workspace_busy_p95_ms`       |  500 |    1.4 |
-| `card_wait_caps`    | `workspace_overflow_accepted` |    0 |      0 |
-| `card_wait_caps`    | `other_token_refused`         |    0 |      0 |
-| `card_wait_caps`    | `other_workspace_refused`     |    0 |      0 |
-| `card_wait_caps`    | `error_rate`                  |    0 |      0 |
+兩種資料庫共用同一組上限。寫入要經網路並取得 advisory lock 的地方，PostgreSQL 比較慢（延遲約為 SQLite 的：
+`sse_fanout` 12 倍、`concurrent_writes` 5 倍、`webhook` 7 倍），但最高的指標 `sse_fanout` `latency_p95_ms` 仍用不到
+上限的 30%，所以不需要另訂門檻。差距有一部分來自機器不同：兩組基準量自不同主機。
+
+| 場景                | 指標                          | 上限 | SQLite | PostgreSQL |
+| ------------------- | ----------------------------- | ---: | -----: | ---------: |
+| `card_wait`         | `latency_p95_ms`              | 6000 | 1977.2 |     1962.6 |
+| `card_wait`         | `latency_p99_ms`              | 6000 | 1978.2 |     1966.1 |
+| `card_wait`         | `busy_p95_ms`                 |  500 |    1.9 |       15.1 |
+| `card_wait`         | `overflow_accepted`           |    0 |      0 |          0 |
+| `card_wait`         | `error_rate`                  |    0 |      0 |          0 |
+| `sse_fanout`        | `latency_p95_ms`              | 1000 |   23.4 |      276.9 |
+| `sse_fanout`        | `latency_p99_ms`              | 2000 |   34.1 |      337.1 |
+| `sse_fanout`        | `refused_p95_ms`              |  500 |    1.1 |        2.8 |
+| `sse_fanout`        | `missed_events`               |    0 |      0 |          0 |
+| `sse_fanout`        | `leaked_events`               |    0 |      0 |          0 |
+| `sse_fanout`        | `over_cap_accepted`           |    0 |      0 |          0 |
+| `sse_fanout`        | `error_rate`                  |    0 |      0 |          0 |
+| `concurrent_writes` | `latency_p95_ms`              | 2000 |   19.7 |      106.2 |
+| `concurrent_writes` | `latency_p99_ms`              | 5000 |   40.4 |      168.3 |
+| `concurrent_writes` | `inconsistent_cards`          |    0 |      0 |          0 |
+| `concurrent_writes` | `error_rate`                  |    0 |      0 |          0 |
+| `webhook`           | `latency_p95_ms`              | 1000 |    5.0 |       34.4 |
+| `webhook`           | `latency_p99_ms`              | 2000 |    5.8 |       43.0 |
+| `webhook`           | `github_calls_per_delivery`   |    4 |    1.5 |        1.5 |
+| `webhook`           | `duplicates_processed`        |    0 |      0 |          0 |
+| `webhook`           | `bad_signature_accepted`      |    0 |      0 |          0 |
+| `webhook`           | `error_rate`                  |    0 |      0 |          0 |
+| `card_wait_caps`    | `latency_p95_ms`              | 6000 | 1974.9 |     1955.9 |
+| `card_wait_caps`    | `latency_p99_ms`              | 6000 | 1975.2 |     1957.9 |
+| `card_wait_caps`    | `token_busy_p95_ms`           |  500 |    1.9 |        1.9 |
+| `card_wait_caps`    | `token_overflow_accepted`     |    0 |      0 |          0 |
+| `card_wait_caps`    | `workspace_busy_p95_ms`       |  500 |    1.4 |        1.9 |
+| `card_wait_caps`    | `workspace_overflow_accepted` |    0 |      0 |          0 |
+| `card_wait_caps`    | `other_token_refused`         |    0 |      0 |          0 |
+| `card_wait_caps`    | `other_workspace_refused`     |    0 |      0 |          0 |
+| `card_wait_caps`    | `error_rate`                  |    0 |      0 |          0 |
 
 `card_wait` 每 2 秒查一次 store，所以延遲本來就在 2000 ms 附近。
 
@@ -132,8 +138,8 @@ gh run watch                                   # 追蹤這次執行
 ```
 
 不論成敗，run 的 summary 都會顯示 `bin/stress/summary.md`；失敗時另把 `report.json`、`cardout.log` 與 `cardout-service.log` 上傳成
-artifact `stress-report-<db>`。推送 release tag 時會與 `ci.yml` 一起以 SQLite 執行它，兩者都通過 `goreleaser`
-才會發布。
+artifact `stress-report-<db>`。推送 release tag 時會與 `ci.yml` 一起執行它兩次：job `stress` 用 SQLite、job
+`stress-postgres` 用 PostgreSQL，三者都通過 `goreleaser` 才會發布。
 
 `make test` 與 `make test-pg`（也就是每次 push 時的 `ci.yml`）不會對真實的 `cardout` 跑任何場景，也不判任何門檻：
 在 `cmd/cardout-stress` 裡只跑它的單元測試，讓各場景對測試 binary 內的 fake board 跑，確認每個場景能跑完、寫出報告，

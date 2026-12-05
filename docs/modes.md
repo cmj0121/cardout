@@ -1323,8 +1323,8 @@ If the stack already started on 19, CardOut is running on the empty `pg-data-19`
 | `govulncheck` | [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck), a pinned version. |
 
 Pushing a tag that starts with `v` runs `.github/workflows/release.yml`, which runs
-[GoReleaser](https://goreleaser.com) with `.goreleaser.yaml` once the CI jobs above and the SQLite
-[stress test](build.md#stress-test) pass. It publishes a GitHub release with:
+[GoReleaser](https://goreleaser.com) with `.goreleaser.yaml` once the CI jobs above and the
+[stress test](build.md#stress-test) on both SQLite and PostgreSQL pass. It publishes a GitHub release with:
 
 - six binaries, for Linux, macOS and Windows on `amd64` and `arm64`, in `tar.gz` archives (`zip` on Windows)
   that include the READMEs and the license;
