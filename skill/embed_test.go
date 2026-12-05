@@ -1326,3 +1326,18 @@ func TestSkillLinksResolve(t *testing.T) {
 		}
 	}
 }
+
+// TestSkillConvertsOnlyOnRequest: the skill converts a card only when the user asks, after a dry
+// run preview the user confirms.
+func TestSkillConvertsOnlyOnRequest(t *testing.T) {
+	data, err := fs.ReadFile(Files(), "SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"mcp__cardout__card_convert", "only when the user asks for it", "with `dry_run` `true`",
+		"convert only after they confirm the preview"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("SKILL.md lacks %q", want)
+		}
+	}
+}
