@@ -7,6 +7,7 @@ import { TYPES } from "../model.js";
 import { setLocale } from "../i18n.js";
 import {
   BLOCK_GROUPS,
+  batchRetry,
   blockedRow,
   blockedSections,
   blockReasonView,
@@ -904,6 +905,244 @@ test("render keeps a pick across a live redraw and drops one that left", async (
       .filter((b) => b.checked)
       .map((b) => b.closest(".blocked-row").dataset.key);
     assert.deepEqual(picked, [`CO-${R}-2`]);
+    stop();
+  } finally {
+    uninstall();
+  }
+});
+
+// The Blocked page's sections with the retry action over a fake unblock.
+function retryPage(cards) {
+  const calls = [];
+  const api = {
+    async unblock(key, to, text) {
+      calls.push({ key, to, text });
+      if (key === "CO-AB12CD34-2") throw new Error("card is not blocked");
+    },
+  };
+  const batch = createBatch();
+  cards = cards.map((c) => ({ repo: "AB12CD34", ...c }));
+  const [decision, limit] = blockedSections(cards, {
+    batch,
+    actions: [batchRetry(api)],
+  });
+  const pick = (key) => {
+    const box = limit.querySelector(
+      `.blocked-row[data-key="${key}"] .blocked-select`,
+    );
+    box.checked = true;
+    box.dispatchEvent({ type: "change" });
+  };
+  const retry = () => limit.querySelector('.batch-action[data-action="retry"]');
+  const type = (text) => {
+    const area = limit.querySelector(".batch-form .batch-text");
+    area.value = text;
+    area.dispatchEvent({ type: "input" });
+  };
+  const send = () => limit.querySelector(".batch-form .batch-send");
+  return { calls, decision, limit, pick, retry, type, send };
+}
+
+test("retry is offered only in the limit group", () => {
+  const { uninstall } = installDom();
+  try {
+    const { decision, retry } = retryPage([
+      causeCard(1, "retry_limit"),
+      causeCard(4, "question"),
+    ]);
+    assert.ok(retry());
+    assert.equal(retry().getAttribute("aria-label"), "Retry picked");
+    assert.ok(decision.querySelector(".batch-bar"));
+    assert.equal(decision.querySelector(".batch-action"), null);
+  } finally {
+    uninstall();
+  }
+});
+
+test("retry asks for one shared comment and cannot send it empty", async () => {
+  const { uninstall } = installDom();
+  try {
+    const { calls, limit, pick, retry, type, send } = retryPage([
+      causeCard(1, "retry_limit"),
+      causeCard(3, "retry_limit"),
+    ]);
+    assert.equal(retry().getAttribute("disabled"), "", "nothing picked");
+    pick("CO-AB12CD34-1");
+    retry().click();
+    const form = limit.querySelector(".batch-form");
+    assert.ok(form, "the comment form opens");
+    assert.equal(document.activeElement, form.querySelector(".batch-text"));
+    assert.equal(send().disabled, true, "an empty comment cannot be sent");
+    send().click();
+    type("   ");
+    assert.equal(send().disabled, true, "only spaces is empty");
+    assert.deepEqual(calls, []);
+    form
+      .querySelector('.batch-form-actions button[aria-label="Cancel"]')
+      .click();
+    assert.equal(limit.querySelector(".batch-form"), null, "cancel closes it");
+    retry().click();
+    pick("CO-AB12CD34-3");
+    type("  limit raised  ");
+    assert.equal(send().disabled, false);
+    assert.equal(
+      limit.querySelector(".batch-warn").textContent,
+      "",
+      "no merge-limit card, no warning",
+    );
+    send().click();
+    await tick();
+    await tick();
+    assert.deepEqual(calls, [
+      { key: "CO-AB12CD34-1", to: "queued", text: "limit raised" },
+      { key: "CO-AB12CD34-3", to: "queued", text: "limit raised" },
+    ]);
+    assert.equal(limit.querySelector(".batch-form"), null, "sending closes it");
+    assert.equal(limit.querySelectorAll(".blocked-row").length, 0);
+  } finally {
+    uninstall();
+  }
+});
+
+test("retry cannot run while an epic or story is picked", () => {
+  const { uninstall } = installDom();
+  try {
+    const { limit, pick, retry } = retryPage([
+      causeCard(1, "retry_limit"),
+      { ...causeCard(6, "retry_limit"), type: "story" },
+    ]);
+    pick("CO-AB12CD34-1");
+    assert.equal(retry().disabled, false);
+    assert.equal(limit.querySelector(".batch-note").textContent, "");
+    pick("CO-AB12CD34-6");
+    assert.equal(retry().disabled, true);
+    assert.match(
+      limit.querySelector(".batch-note").textContent,
+      /epic or story cannot be retried/,
+    );
+  } finally {
+    uninstall();
+  }
+});
+
+test("retry warns before sending that a merge-limit card loses its pass", () => {
+  const { uninstall } = installDom();
+  try {
+    const { limit, pick, retry } = retryPage([
+      causeCard(1, "retry_limit"),
+      causeCard(2, "merge_limit"),
+    ]);
+    pick("CO-AB12CD34-1");
+    retry().click();
+    const warn = () => limit.querySelector(".batch-warn").textContent;
+    assert.equal(warn(), "");
+    pick("CO-AB12CD34-2");
+    assert.match(warn(), /clears its pass result, so it is verified again/);
+  } finally {
+    uninstall();
+  }
+});
+
+test("a card handled elsewhere fails with its reason; the others still retry", async () => {
+  const { uninstall } = installDom();
+  try {
+    const { calls, limit, pick, retry, type, send } = retryPage([
+      causeCard(1, "retry_limit"),
+      causeCard(2, "merge_limit"),
+      causeCard(3, "retry_limit"),
+    ]);
+    limit.querySelector(".batch-all").click();
+    retry().click();
+    type("go again");
+    send().click();
+    await tick();
+    await tick();
+    assert.equal(calls.length, 3);
+    const results = limit.querySelector(".batch-results");
+    assert.ok(
+      results
+        .querySelector(".batch-summary")
+        .textContent.startsWith("2 done, 1 failed"),
+    );
+    assert.equal(
+      results.querySelector('[data-ok="false"] .batch-reason').textContent,
+      "Card is not blocked",
+    );
+    assert.deepEqual(
+      limit.querySelectorAll(".blocked-row").map((r) => r.dataset.key),
+      ["CO-AB12CD34-2"],
+    );
+  } finally {
+    uninstall();
+  }
+});
+
+test("the retry form speaks zh-TW", () => {
+  const { uninstall } = installDom();
+  setLocale("zh-TW");
+  try {
+    const { limit, pick, retry } = retryPage([causeCard(2, "merge_limit")]);
+    assert.equal(retry().getAttribute("aria-label"), "重試選取的卡片");
+    pick("CO-AB12CD34-2");
+    retry().click();
+    assert.match(
+      limit.querySelector(".batch-form .field-label").textContent,
+      /共用的 comment/,
+    );
+    assert.match(
+      limit.querySelector(".batch-warn").textContent,
+      /清除它的 pass 結果並重新驗證/,
+    );
+  } finally {
+    setLocale("en");
+    uninstall();
+  }
+});
+
+test("render retries picked limit cards through the API to queued", async () => {
+  const { uninstall } = installDom();
+  try {
+    const R = "AB12CD34";
+    const card = (id) => ({
+      key: `CO-${R}-${id}`,
+      repo: R,
+      id,
+      type: "task",
+      subject: `s${id}`,
+      status: "blocked",
+      blockCause: "retry_limit",
+    });
+    const api = createFakeApi({
+      repos: [{ hash: R, name: "a" }],
+      cards: [card(1), card(2)],
+    });
+    const root = document.createElement("div");
+    document.body.append(root);
+    const stop = render(root, {
+      api,
+      route: {
+        params: { status: "blocked" },
+        query: new URLSearchParams(`repo=${R}`),
+      },
+      go() {},
+      toast() {},
+    });
+    await tick();
+    const limit = () => root.querySelector('[data-group="limit"]');
+    limit().querySelector(".batch-all").click();
+    limit().querySelector('.batch-action[data-action="retry"]').click();
+    await api.close(`CO-${R}-2`, "done elsewhere");
+    await tick();
+    const area = limit().querySelector(".batch-text");
+    assert.ok(area, "a live change waits for the open form");
+    area.value = "raised";
+    area.dispatchEvent({ type: "input" });
+    limit().querySelector(".batch-send").click();
+    for (let i = 0; i < 6; i++) await tick();
+    const got = await api.getCard(`CO-${R}-1`);
+    assert.equal(got.status, "queued");
+    const failed = root.querySelector('.batch-result[data-ok="false"]');
+    assert.equal(failed?.dataset.key, `CO-${R}-2`);
     stop();
   } finally {
     uninstall();
