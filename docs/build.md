@@ -47,7 +47,7 @@ deliveries, redeliveries and bad signatures, through a GitHub App on a fake GitH
 links an installation for in the database); `STRESS_ARGS=--scenario=webhook` runs only one.
 `make stress DB=postgres` uses a fresh database, dropped afterwards, on the server in `CARDOUT_STRESS_PG_DSN` (or
 `CARDOUT_TEST_PG_DSN`), and `STRESS_ARGS=--set=card_wait.latency_p95_ms=8000` overrides a threshold. `make test` does
-not run it.
+not run it; see [Stress test](#stress-test).
 A plain `make` installs the pre-commit hook and sets the git commit template, `make upgrade` runs
 `pre-commit autoupdate`, and `make help` lists the targets.
 A plain `go build` skips the version injection and reports `dev (unknown)`.
@@ -69,6 +69,60 @@ while the server is up.
 versions, a database with no CardOut schema, and a SQLite file that does not exist, and leaves each as it was. Export
 with the binary that matches the schema, or start this binary's server once to migrate first. `cardout import` and
 `cardout serve` still migrate.
+
+## Stress test
+
+`make stress` (above) runs four scenarios, five rounds each. A scenario passes when every metric stays at or under its
+maximum; each maximum is about three times what a laptop measures, and `--set` overrides one. The baseline is one
+local run on SQLite (Apple Silicon laptop, 24.5 s in all); `bin/stress/summary.md` shows the numbers of each run.
+
+| Scenario            | Metric                      |  Max | Baseline |
+| ------------------- | --------------------------- | ---: | -------: |
+| `card_wait`         | `latency_p95_ms`            | 6000 |   1977.2 |
+| `card_wait`         | `latency_p99_ms`            | 6000 |   1978.2 |
+| `card_wait`         | `busy_p95_ms`               |  500 |      1.9 |
+| `card_wait`         | `overflow_accepted`         |    0 |        0 |
+| `card_wait`         | `error_rate`                |    0 |        0 |
+| `sse_fanout`        | `latency_p95_ms`            | 1000 |     23.4 |
+| `sse_fanout`        | `latency_p99_ms`            | 2000 |     34.1 |
+| `sse_fanout`        | `refused_p95_ms`            |  500 |      1.1 |
+| `sse_fanout`        | `missed_events`             |    0 |        0 |
+| `sse_fanout`        | `leaked_events`             |    0 |        0 |
+| `sse_fanout`        | `over_cap_accepted`         |    0 |        0 |
+| `sse_fanout`        | `error_rate`                |    0 |        0 |
+| `concurrent_writes` | `latency_p95_ms`            | 2000 |     19.7 |
+| `concurrent_writes` | `latency_p99_ms`            | 5000 |     40.4 |
+| `concurrent_writes` | `inconsistent_cards`        |    0 |        0 |
+| `concurrent_writes` | `error_rate`                |    0 |        0 |
+| `webhook`           | `latency_p95_ms`            | 1000 |      5.0 |
+| `webhook`           | `latency_p99_ms`            | 2000 |      5.8 |
+| `webhook`           | `github_calls_per_delivery` |    4 |      1.5 |
+| `webhook`           | `duplicates_processed`      |    0 |        0 |
+| `webhook`           | `bad_signature_accepted`    |    0 |        0 |
+| `webhook`           | `error_rate`                |    0 |        0 |
+
+`card_wait` polls the store every 2 s, so its latency sits near 2000 ms by design.
+
+Run it locally:
+
+```sh
+make stress                                    # SQLite
+CARDOUT_STRESS_PG_DSN=postgres://postgres@localhost:5432/postgres?sslmode=disable make stress DB=postgres
+make stress STRESS_ARGS='--scenario=webhook --set=webhook.latency_p95_ms=2000'
+```
+
+On GitHub, `.github/workflows/stress.yml` runs `make stress`. It never runs on a push, a pull request or a schedule,
+and `ci.yml` does not run it. Start it from the Actions tab (**stress** → **Run workflow**, `db` `sqlite` or
+`postgres`) or with the GitHub CLI:
+
+```sh
+gh workflow run stress.yml -f db=sqlite        # or -f db=postgres, which starts a PostgreSQL service
+gh run watch                                   # follow the run
+```
+
+Pass or fail, the run's summary shows `bin/stress/summary.md`; a failed run also uploads `report.json` and
+`cardout.log` as the artifact `stress-report-<db>`. A release tag runs it on SQLite next to `ci.yml`, and
+`goreleaser` publishes only when both pass.
 
 ## Coverage
 

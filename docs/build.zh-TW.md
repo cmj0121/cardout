@@ -44,7 +44,7 @@ card 都存放在 `./cardout.db`；`migrate down-to` 也在該節說明。
 與 `webhook`（經 GitHub App 送出合法簽章的 `push`、`pull_request`、重送與錯誤簽章；GitHub 是 `cardout-stress` 自己起的
 假 GitHub，installation 由它直接寫進資料庫連結）；`STRESS_ARGS=--scenario=webhook` 只跑其中一個。
 `make stress DB=postgres` 會在 `CARDOUT_STRESS_PG_DSN`（或 `CARDOUT_TEST_PG_DSN`）指定的 server 上建立一個新資料庫，跑完即刪除；
-`STRESS_ARGS=--set=card_wait.latency_p95_ms=8000` 可覆寫門檻。`make test` 不會執行它。
+`STRESS_ARGS=--set=card_wait.latency_p95_ms=8000` 可覆寫門檻。`make test` 不會執行它；見[壓力測試](#壓力測試)。
 單純執行 `make` 會安裝 pre-commit hook 並設定 git commit template，`make upgrade` 會執行
 `pre-commit autoupdate`，`make help` 列出所有目標。
 直接 `go build` 不會注入版本資訊，因此會顯示 `dev (unknown)`。
@@ -63,6 +63,60 @@ lock 時，`cardout import` 與 `cardout migrate down-to` 會拒絕執行。`car
 `cardout export` 從不 migrate 資料庫。schema 比這個 binary 舊或新（訊息會列出兩個版本）、資料庫沒有 CardOut schema，
 或 SQLite 檔案不存在時，它都會拒絕，並保持資料庫原狀。請用與 schema 相符的 binary 匯出，或先以這個 binary 啟動一次
 server 完成 migrate。`cardout import` 與 `cardout serve` 仍會 migrate。
+
+## 壓力測試
+
+`make stress`（見上）跑四個場景，每個五輪。場景的每個指標都不超過上限才算通過；上限約是筆電實測值的三倍，
+可用 `--set` 覆寫。基準數字是在 SQLite 上的一次本機執行（Apple Silicon 筆電，共 24.5 秒）；每次執行的數字見
+`bin/stress/summary.md`。
+
+| 場景                | 指標                        | 上限 |   基準 |
+| ------------------- | --------------------------- | ---: | -----: |
+| `card_wait`         | `latency_p95_ms`            | 6000 | 1977.2 |
+| `card_wait`         | `latency_p99_ms`            | 6000 | 1978.2 |
+| `card_wait`         | `busy_p95_ms`               |  500 |    1.9 |
+| `card_wait`         | `overflow_accepted`         |    0 |      0 |
+| `card_wait`         | `error_rate`                |    0 |      0 |
+| `sse_fanout`        | `latency_p95_ms`            | 1000 |   23.4 |
+| `sse_fanout`        | `latency_p99_ms`            | 2000 |   34.1 |
+| `sse_fanout`        | `refused_p95_ms`            |  500 |    1.1 |
+| `sse_fanout`        | `missed_events`             |    0 |      0 |
+| `sse_fanout`        | `leaked_events`             |    0 |      0 |
+| `sse_fanout`        | `over_cap_accepted`         |    0 |      0 |
+| `sse_fanout`        | `error_rate`                |    0 |      0 |
+| `concurrent_writes` | `latency_p95_ms`            | 2000 |   19.7 |
+| `concurrent_writes` | `latency_p99_ms`            | 5000 |   40.4 |
+| `concurrent_writes` | `inconsistent_cards`        |    0 |      0 |
+| `concurrent_writes` | `error_rate`                |    0 |      0 |
+| `webhook`           | `latency_p95_ms`            | 1000 |    5.0 |
+| `webhook`           | `latency_p99_ms`            | 2000 |    5.8 |
+| `webhook`           | `github_calls_per_delivery` |    4 |    1.5 |
+| `webhook`           | `duplicates_processed`      |    0 |      0 |
+| `webhook`           | `bad_signature_accepted`    |    0 |      0 |
+| `webhook`           | `error_rate`                |    0 |      0 |
+
+`card_wait` 每 2 秒查一次 store，所以延遲本來就在 2000 ms 附近。
+
+在本機執行：
+
+```sh
+make stress                                    # SQLite
+CARDOUT_STRESS_PG_DSN=postgres://postgres@localhost:5432/postgres?sslmode=disable make stress DB=postgres
+make stress STRESS_ARGS='--scenario=webhook --set=webhook.latency_p95_ms=2000'
+```
+
+在 GitHub 上由 `.github/workflows/stress.yml` 執行 `make stress`。它不會在 push、pull request 或排程時執行，
+`ci.yml` 也不跑它。從 Actions 頁面（**stress** → **Run workflow**，`db` 選 `sqlite` 或 `postgres`）或用 GitHub
+CLI 手動觸發：
+
+```sh
+gh workflow run stress.yml -f db=sqlite        # 或 -f db=postgres，會起一個 PostgreSQL service
+gh run watch                                   # 追蹤這次執行
+```
+
+不論成敗，run 的 summary 都會顯示 `bin/stress/summary.md`；失敗時另把 `report.json` 與 `cardout.log` 上傳成
+artifact `stress-report-<db>`。推送 release tag 時會與 `ci.yml` 一起以 SQLite 執行它，兩者都通過 `goreleaser`
+才會發布。
 
 ## 覆蓋率
 
