@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -190,25 +191,38 @@ func TestFakeGitHub(t *testing.T) {
 	hub := fakeGitHub()
 	gh := httptest.NewServer(hub)
 	defer gh.Close()
+	alice := `{"id":` + strconv.FormatInt(userID("alice"), 10) + `,"login":"alice"}`
 	for _, tc := range []struct {
 		method, path string
 		status       int
 		body         string
+		auth         string
 	}{
-		{"GET", "/repos/o/r", 200, `{"full_name":"o/r","default_branch":"main"}`},
-		{"GET", "/repos/o/r/commits/main", 200, fakeSHA},
-		{"GET", "/repos/o/r/commits?sha=main", 200, `[]`},
-		{"GET", "/repos/o/r/contents/.cardout.yaml", 404, ""},
-		{"GET", "/user", 404, ""},
-		{"POST", "/repos/o/r", 404, ""},
-		{"GET", "/repos/o/r/pulls/7", 200, `{"changed_files":1,"head":{"sha":"` + fakeSHA + `"}}`},
-		{"GET", "/repos/o/r/pulls/7/files", 200, `[{"filename":"README.md"}]`},
-		{"POST", "/repos/o/r/statuses/" + fakeSHA, 201, `{}`},
-		{"POST", "/app/installations/4242/access_tokens", 201, ""},
-		{"POST", "/app/installations/1/access_tokens", 404, ""},
-		{"GET", "/installation/repositories", 200, `{"repositories":[{"full_name":"cardout-stress/webhook"}]}`},
+		{"GET", "/repos/o/r", 200, `{"full_name":"o/r","default_branch":"main"}`, ""},
+		{"GET", "/repos/o/r/commits/main", 200, fakeSHA, ""},
+		{"GET", "/repos/o/r/commits?sha=main", 200, `[]`, ""},
+		{"GET", "/repos/o/r/contents/.cardout.yaml", 404, "", ""},
+		{"GET", "/user", 401, "", ""},
+		{"GET", "/user", 401, "", "Bearer gho_other"},
+		{"GET", "/user", 200, alice, "Bearer " + tokenPrefix + "alice"},
+		{"GET", "/user/emails", 200, `[{"email":"alice@cardout-stress.invalid","verified":true,"primary":true}]`, "token " + tokenPrefix + "alice"},
+		{"GET", "/users/alice", 200, alice, ""},
+		{"GET", "/users/-bad-", 404, "", ""},
+		{"POST", "/login/oauth/access_token?code=alice", 200, `{"access_token":"` + tokenPrefix + `alice","token_type":"bearer","scope":"repo,read:user,user:email"}`, ""},
+		{"POST", "/login/oauth/access_token?code=a%20b", 400, `{"error":"bad_verification_code"}`, ""},
+		{"DELETE", "/user", 404, "", ""},
+		{"POST", "/repos/o/r", 404, "", ""},
+		{"GET", "/repos/o/r/pulls/7", 200, `{"changed_files":1,"head":{"sha":"` + fakeSHA + `"}}`, ""},
+		{"GET", "/repos/o/r/pulls/7/files", 200, `[{"filename":"README.md"}]`, ""},
+		{"POST", "/repos/o/r/statuses/" + fakeSHA, 201, `{}`, ""},
+		{"POST", "/app/installations/4242/access_tokens", 201, "", ""},
+		{"POST", "/app/installations/1/access_tokens", 404, "", ""},
+		{"GET", "/installation/repositories", 200, `{"repositories":[{"full_name":"cardout-stress/webhook"}]}`, ""},
 	} {
 		req, _ := http.NewRequest(tc.method, gh.URL+tc.path, nil)
+		if tc.auth != "" {
+			req.Header.Set("Authorization", tc.auth)
+		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)

@@ -21,8 +21,8 @@ import (
 
 // fakeEnv makes the test binary act as a cardout serve process, so run can start it with
 // --cardout os.Args[0]. Its value picks the behaviour: ok, nocap (no card_wait cap), stuck
-// (the waiters gauge always reads 0), wrong (card_wait returns another card), deaf (ignores
-// SIGTERM) or exit (exits at once).
+// (the waiters gauge always reads 0), wrong (card_wait returns another card), notoken (an
+// agent token is answered without its value), deaf (ignores SIGTERM) or exit (exits at once).
 const fakeEnv = "STRESS_FAKE_CARDOUT"
 
 func TestMain(m *testing.M) {
@@ -40,6 +40,8 @@ func fakeCardout(mode string, args []string) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	listen := fs.String("listen", "", "")
 	fs.String("data-dir", "", "")
+	fs.String("mode", "", "")
+	fs.String("public-url", "", "")
 	if fs.Parse(args[1:]) != nil {
 		return 3
 	}
@@ -64,18 +66,134 @@ func serveForever(srv *http.Server) int {
 	return 0
 }
 
-// fakeBoard is the slice of cardout the card_wait scenario uses.
+// fakeBoard is the slice of cardout the card_wait and card_wait_caps scenarios use: card_wait
+// with cardout's caps (per agent token and workspace as well, unless mode is nocap), the card API
+// in any workspace, sign-in and agent tokens. Each repository hash has its own queued card.
 type fakeBoard struct {
 	mode    string
 	waiters atomic.Int64
 	mu      sync.Mutex
 	next    int
-	queued  string
+	queued  map[string]string // repo hash -> queued card key
 	changed chan struct{}
+	tokens  map[string]string // agent token -> workspace
+	held    map[string]int    // agent token, and "ws:" workspace -> card_wait calls in progress
 }
 
 func newFakeBoard(mode string) http.Handler {
-	b := &fakeBoard{mode: mode, changed: make(chan struct{})}
+	b := &fakeBoard{mode: mode, changed: make(chan struct{}), queued: map[string]string{}, tokens: map[string]string{}, held: map[string]int{}}
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+		_, tok, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+		return b.mcp(tok)
+	}, nil))
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {})
+	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
+		n := b.waiters.Load()
+		if b.mode == "stuck" {
+			n = 0
+		}
+		fmt.Fprintf(w, "# TYPE %s gauge\n%s %d\n", waitersMetric, waitersMetric, n)
+	})
+	mux.HandleFunc("GET /auth/github/login", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://github.invalid/login/oauth/authorize?state=s", http.StatusFound)
+	})
+	mux.HandleFunc("GET /auth/github/callback", func(w http.ResponseWriter, r *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "cardout_session", Value: r.URL.Query().Get("code"), Path: "/"})
+		http.Redirect(w, r, "/#/board", http.StatusFound)
+	})
+	mux.HandleFunc("POST /api/v1/workspaces", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		fmt.Fprint(w, `{}`)
+	})
+	for _, ws := range []string{"", "/w/{slug}"} {
+		b.routes(mux, "/api/v1"+ws)
+	}
+	return mux
+}
+
+// routes serves the card API under prefix, a workspace's.
+func (b *fakeBoard) routes(mux *http.ServeMux, prefix string) {
+	mux.HandleFunc("POST "+prefix+"/repos", func(w http.ResponseWriter, r *http.Request) {
+		hash := "ABCD1234"
+		if r.PathValue("slug") != "" {
+			hash = "EF015678"
+		}
+		fmt.Fprintf(w, `{"hash":%q}`, hash)
+	})
+	mux.HandleFunc("POST "+prefix+"/members", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{}`)
+	})
+	mux.HandleFunc("POST "+prefix+"/tokens", func(w http.ResponseWriter, r *http.Request) {
+		b.mu.Lock()
+		b.next++
+		tok := fmt.Sprintf("tok-%d", b.next)
+		b.tokens[tok] = r.PathValue("slug")
+		b.mu.Unlock()
+		if b.mode == "notoken" {
+			tok = ""
+		}
+		fmt.Fprintf(w, `{"token":%q}`, tok)
+	})
+	mux.HandleFunc("POST "+prefix+"/repos/{hash}/cards", func(w http.ResponseWriter, r *http.Request) {
+		b.mu.Lock()
+		b.next++
+		key := fmt.Sprintf("CO-%s-%d", r.PathValue("hash"), b.next)
+		b.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]string{"key": key})
+	})
+	set := func(key string, queued bool) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		hash := strings.Split(key, "-")[1]
+		if queued {
+			b.queued[hash] = key
+		} else {
+			delete(b.queued, hash)
+		}
+		close(b.changed)
+		b.changed = make(chan struct{})
+	}
+	mux.HandleFunc("POST "+prefix+"/cards/{key}/queue", func(w http.ResponseWriter, r *http.Request) {
+		set(r.PathValue("key"), true)
+		fmt.Fprint(w, `[]`)
+	})
+	mux.HandleFunc("POST "+prefix+"/cards/{key}/close", func(w http.ResponseWriter, r *http.Request) {
+		set(r.PathValue("key"), false)
+		fmt.Fprint(w, `{}`)
+	})
+}
+
+// hold takes a card_wait slot for tok ("" for no agent token), false when a cap is reached.
+func (b *fakeBoard) hold(tok string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	ws, isToken := b.tokens[tok]
+	capped := b.mode != "nocap"
+	if capped && (b.waiters.Load() >= int64(maxWaiters) ||
+		isToken && (b.held[tok] >= tokenWaiters || b.held["ws:"+ws] >= workspaceWaiters)) {
+		return false
+	}
+	b.waiters.Add(1)
+	if isToken {
+		b.held[tok]++
+		b.held["ws:"+ws]++
+	}
+	return true
+}
+
+func (b *fakeBoard) release(tok string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.waiters.Add(-1)
+	if ws, ok := b.tokens[tok]; ok {
+		b.held[tok]--
+		b.held["ws:"+ws]--
+	}
+}
+
+// mcp is the MCP server of a session that authenticated with tok.
+func (b *fakeBoard) mcp(tok string) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "fake", Version: "0"}, nil)
 	type waitIn struct {
 		Repo           string `json:"repo"`
@@ -88,15 +206,14 @@ func newFakeBoard(mode string) http.Handler {
 		Cards []card `json:"cards"`
 	}
 	mcp.AddTool(s, &mcp.Tool{Name: "card_wait"}, func(ctx context.Context, _ *mcp.CallToolRequest, in waitIn) (*mcp.CallToolResult, waitOut, error) {
-		if n := b.waiters.Add(1); b.mode != "nocap" && n > int64(maxWaiters) {
-			b.waiters.Add(-1)
+		if !b.hold(tok) {
 			return nil, waitOut{}, errors.New("busy: too many waiters")
 		}
-		defer b.waiters.Add(-1)
+		defer b.release(tok)
 		deadline := time.After(time.Duration(in.TimeoutSeconds) * time.Second)
 		for {
 			b.mu.Lock()
-			key, changed := b.queued, b.changed
+			key, changed := b.queued[in.Repo], b.changed
 			b.mu.Unlock()
 			if key != "" && b.mode == "wrong" {
 				return nil, waitOut{Cards: []card{{Key: "CO-ABCD1234-999"}}}, nil
@@ -113,42 +230,7 @@ func newFakeBoard(mode string) http.Handler {
 			}
 		}
 	})
-	mux := http.NewServeMux()
-	mux.Handle("/mcp", mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, nil))
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {})
-	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
-		n := b.waiters.Load()
-		if b.mode == "stuck" {
-			n = 0
-		}
-		fmt.Fprintf(w, "# TYPE %s gauge\n%s %d\n", waitersMetric, waitersMetric, n)
-	})
-	mux.HandleFunc("POST /api/v1/repos", func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprint(w, `{"hash":"ABCD1234"}`)
-	})
-	mux.HandleFunc("POST /api/v1/repos/{hash}/cards", func(w http.ResponseWriter, r *http.Request) {
-		b.mu.Lock()
-		b.next++
-		key := fmt.Sprintf("CO-%s-%d", r.PathValue("hash"), b.next)
-		b.mu.Unlock()
-		_ = json.NewEncoder(w).Encode(map[string]string{"key": key})
-	})
-	set := func(key string) {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		b.queued = key
-		close(b.changed)
-		b.changed = make(chan struct{})
-	}
-	mux.HandleFunc("POST /api/v1/cards/{key}/queue", func(w http.ResponseWriter, r *http.Request) {
-		set(r.PathValue("key"))
-		fmt.Fprint(w, `[]`)
-	})
-	mux.HandleFunc("POST /api/v1/cards/{key}/close", func(w http.ResponseWriter, r *http.Request) {
-		set("")
-		fmt.Fprint(w, `{}`)
-	})
-	return mux
+	return s
 }
 
 // fakeCLI runs the scenarios against the fake cardout in mode.
