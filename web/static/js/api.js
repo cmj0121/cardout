@@ -318,6 +318,18 @@ export function createApi({
     moveCard: (key, target) =>
       write("POST", `${cardPath(key)}/move`, target, () => [key]),
 
+    // → { key, repo, type, mode, dryRun, changes }: each card whose type, parent or
+    // status changes. A dry run changes nothing, so it is sent as a read: no
+    // subscriber redraws and no echo is expected.
+    convertCard(key, { type, mode, dryRun = false }) {
+      const path = `${cardPath(key)}/convert`;
+      const body = { type, ...(mode ? { mode } : {}), dryRun };
+      if (dryRun) return request("POST", path, body);
+      return write("POST", path, body, (out) =>
+        (out?.changes ?? []).map((c) => c.key),
+      );
+    },
+
     comment: (key, text) =>
       write("POST", `${cardPath(key)}/comments`, { text }, () => [key]),
 
