@@ -23,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/joho/godotenv"
 	"github.com/rs/zerolog"
+	"golang.org/x/oauth2"
 
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/secret"
@@ -158,6 +159,10 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	if err != nil {
 		return err
 	}
+	signIn, err := githubOAuthEndpoint()
+	if err != nil {
+		return err
+	}
 	opts = append(opts, server.WithWorkspaces(perUser), server.WithWorkerShare(share),
 		server.WithGitHubAPI(gitsrc.NewGitHubAPI(nil, api, logger)),
 		server.WithAdmins(envList(adminsEnv)), server.WithRateLimits(limits))
@@ -175,6 +180,7 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 			Msg("GitHub App enabled; workspaces link an installation from the board, which needs GitHub sign-in")
 	}
 	if auth != nil {
+		auth.Endpoint = signIn
 		opts = append(opts, server.WithAuth(*auth))
 		logger.Info().Str("callback", auth.CallbackURL).Msg("GitHub sign-in enabled")
 	}
@@ -561,7 +567,7 @@ func rateLimits() (server.RateLimits, error) {
 }
 
 // githubAPIEnv names the GitHub REST API base every GitHub call goes to, for a fake GitHub in
-// tests or a GitHub Enterprise Server; GitHub sign-in keeps its github.com pages.
+// tests or a GitHub Enterprise Server; GitHub sign-in's pages follow CARDOUT_GITHUB_URL instead.
 const githubAPIEnv = "CARDOUT_GITHUB_API_URL"
 
 // githubAPIBase reads the GitHub REST API base: https://api.github.com when unset.
@@ -571,6 +577,24 @@ func githubAPIBase() (string, error) {
 		return "", fmt.Errorf("%s: %w", githubAPIEnv, err)
 	}
 	return base, nil
+}
+
+// githubWebEnv names the GitHub web base GitHub sign-in sends people to and exchanges its code
+// at, for a GitHub Enterprise Server or a fake GitHub in tests, next to CARDOUT_GITHUB_API_URL.
+const githubWebEnv = "CARDOUT_GITHUB_URL"
+
+// githubOAuthEndpoint reads GitHub sign-in's OAuth endpoint from CARDOUT_GITHUB_URL: the zero
+// Endpoint, which is github.com's, when unset.
+func githubOAuthEndpoint() (oauth2.Endpoint, error) {
+	v := strings.TrimSpace(os.Getenv(githubWebEnv))
+	if v == "" {
+		return oauth2.Endpoint{}, nil
+	}
+	base, err := gitsrc.ParseAPIBase(v)
+	if err != nil {
+		return oauth2.Endpoint{}, fmt.Errorf("%s: %w", githubWebEnv, err)
+	}
+	return oauth2.Endpoint{AuthURL: base + "/login/oauth/authorize", TokenURL: base + "/login/oauth/access_token"}, nil
 }
 
 // workspacesPerUser reads how many workspaces one login may own: server.DefaultWorkspacesPerUser
