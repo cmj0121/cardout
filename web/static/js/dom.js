@@ -231,6 +231,11 @@ const ICONS = {
     ["path", { d: "M2.25 9.25v3.5a1 1 0 0 0 1 1h9.5a1 1 0 0 0 1-1v-3.5" }],
     ["path", { d: "M8 10.25V2.75M5 5.5l3-3 3 3" }],
   ],
+  // Two opposed arrows: one card type swapped for another.
+  convert: [
+    ["path", { d: "M2.75 5.25h10M10.25 2.75l2.5 2.5-2.5 2.5" }],
+    ["path", { d: "M13.25 10.75h-10M5.75 8.25l-2.5 2.5 2.5 2.5" }],
+  ],
   // A shut padlock.
   lock: [
     ["rect", { x: 2.75, y: 7.25, width: 10.5, height: 7, rx: 1.25 }],
@@ -463,6 +468,14 @@ const SOLID = {
     fill: [DISC],
     cut: [["path", { d: "M8 5v5.75M5.5 8.25L8 10.75l2.5-2.5" }]],
     skip: [0],
+  },
+  convert: {
+    fill: [DISC],
+    cut: [
+      ["path", { d: "M4.75 6.25h6M9.25 4.75l1.5 1.5-1.5 1.5" }],
+      ["path", { d: "M11.25 9.75h-6M6.75 8.25l-1.5 1.5 1.5 1.5" }],
+    ],
+    skip: [0, 1],
   },
   // The strike keeps a gap from the filled funnel it crosses.
   unfilter: {

@@ -26,6 +26,7 @@ import {
   boardHash,
   cancelAction,
   expiryTimer,
+  hierarchyMark,
   moreActions,
   pickTip,
   queuedText,
@@ -48,6 +49,7 @@ import {
   trackDirty,
 } from "./create.js";
 import { formatDate, getLocale, t, tn } from "../i18n.js";
+import { openConvert } from "./convert.js";
 
 const VERBS = new Set([
   "created",
@@ -491,6 +493,10 @@ export function fields(card, parent = null, base = null, deps = {}) {
         `${shortKey(parent)} ${parent.subject}`,
       ),
     ],
+    card.hierarchyViolation && [
+      t("board.misplaced"),
+      h("span", { class: "hierarchy-reason" }, card.hierarchyViolation),
+    ],
     card.stackedOn && [t("field.stackedOn"), stackField(card, base)],
     card.dependsOn?.length > 0 && [
       t("field.dependsOn"),
@@ -561,6 +567,7 @@ export function detail(
       typeMark(card.type),
       h("span", { class: "card-key" }, shortKey(card)),
       statusValue(card),
+      hierarchyMark(card),
       fullKeyChip(card, onCopy),
     ),
     h(
@@ -598,6 +605,7 @@ export function miniCard(card) {
     h("span", { class: "card-key" }, shortKey(card)),
     h("a", { class: "card-subject", href: `#/card/${card.key}` }, card.subject),
     assignMark(card),
+    hierarchyMark(card),
     h(
       "span",
       { class: "card-foot" },
@@ -680,6 +688,11 @@ function section(title, ...body) {
 export function cardActions(card, below = []) {
   return [
     canEdit(card) && { name: "edit", icon: "edit", label: t("card.edit") },
+    canEdit(card) && {
+      name: "convert",
+      icon: "convert",
+      label: t("card.convert"),
+    },
     card.status !== "closed" && {
       name: "child",
       icon: "add",
@@ -733,8 +746,9 @@ export function actionBar(list, onAct) {
   return { el, menu };
 }
 
-// Comment, Close and Unblock take a text and open in a dialog.
-export const DIALOG_ACTIONS = ["comment", "close", "unblock"];
+// Comment, Close and Unblock take a text and open in a dialog; Convert opens
+// its own.
+export const DIALOG_ACTIONS = ["comment", "close", "unblock", "convert"];
 export const ACTIONS = [...DIALOG_ACTIONS, "queue", "unqueue"];
 
 // The control a `?action=` query focuses on open: its item in the More
@@ -1071,6 +1085,18 @@ function act(m, name) {
   if (name === "child")
     return openCreate(m.ctx, { repo: card.repo, parent: card.key });
   if (name === "queue" || name === "unqueue") return queueRun(m, name, button);
+  if (name === "convert")
+    return openConvert(document.getElementById("dialog"), {
+      card,
+      nested: m.shown.below.length > 0,
+      api,
+      toast,
+      opener: button,
+      fallback: title,
+      onDone: () => {
+        m.want = ".card-title";
+      },
+    });
   if (name === "comment")
     return dialog({
       title: t("card.commentTitle", { key: shortKey(card) }),
