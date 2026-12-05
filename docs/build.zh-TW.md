@@ -38,6 +38,10 @@ card 都存放在 `./cardout.db`；`migrate down-to` 也在該節說明。
 `make run` 不需建置即可執行 `cardout serve`；`make test` 會執行 pre-commit、`gofmt`、`go vet`、`make cover`
 （Go 測試與網頁介面測試，需 Node 22.8 以上）以及 `scripts/compose.sh` 的測試；`make test-pg` 會另外以
 `CARDOUT_TEST_PG_DSN` 指定的 PostgreSQL 資料庫執行 Go 測試；`make clean` 會移除 `bin/` 與 `coverage.out`。
+`make stress` 會把 `cardout` 建置到暫存目錄、以 SQLite 啟動，再由 `cmd/cardout-stress` 從外部做壓力測試，寫出
+`bin/stress/report.json` 與 `bin/stress/summary.md`；任一場景超過門檻就以非零值結束。`make stress DB=postgres` 會在
+`CARDOUT_STRESS_PG_DSN`（或 `CARDOUT_TEST_PG_DSN`）指定的 server 上建立一個新資料庫，跑完即刪除；
+`STRESS_ARGS=--set=card_wait.latency_p95_ms=8000` 可覆寫門檻。`make test` 不會執行它。
 單純執行 `make` 會安裝 pre-commit hook 並設定 git commit template，`make upgrade` 會執行
 `pre-commit autoupdate`，`make help` 列出所有目標。
 直接 `go build` 不會注入版本資訊，因此會顯示 `dev (unknown)`。
