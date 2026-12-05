@@ -333,8 +333,13 @@ export function createApi({
     comment: (key, text) =>
       write("POST", `${cardPath(key)}/comments`, { text }, () => [key]),
 
+    // → the card plus stackedBlocked, the open cards stacked on it the close
+    // blocked; the server's change names them too, so each expects an echo.
     close: (key, text) =>
-      write("POST", `${cardPath(key)}/close`, { text }, () => [key]),
+      write("POST", `${cardPath(key)}/close`, { text }, (out) => [
+        key,
+        ...(out?.stackedBlocked ?? []),
+      ]),
 
     // → every merged card of the repo, now closed; each key expects one echo.
     closeMerged: (repo, text) =>
