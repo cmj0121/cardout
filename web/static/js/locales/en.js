@@ -410,6 +410,14 @@ export default {
     "An epic or story cannot be retried in a batch; drop it from the picks.",
   "batch.retryPassed":
     "A picked card hit the merge check limit: retrying clears its pass result, so it is verified again.",
+  "batch.close": "Close picked",
+  "batch.closeText": "Why close every card",
+  "batch.closeSend": "Close the picked cards",
+  "batch.closeStacked":
+    "Open cards stacked on a picked card get blocked too: {cards}.",
+  "batch.stackedOn": "{key} on {base}",
+  "batch.stackedHead": "Blocked because their base was closed",
+  "batch.stackedBase": "base {base} closed",
   "blockCause.retry_limit": "Retry limit reached",
   "blockCause.merge_limit": "Merge check limit reached",
   "blockCause.review_limit": "Review round limit reached",

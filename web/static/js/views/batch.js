@@ -7,7 +7,8 @@ import { shortKey } from "../cardkey.js";
 import { sentence } from "./create.js";
 
 // → the batch: state ({ repo, group, keys, running, results }) and the moves
-// on it. results is { group, list: [{ card, ok, error }] } of the last run.
+// on it. results is { group, action, list: [{ card, ok, error, value }] } of
+// the last run, value being what the action returned for the card.
 export function createBatch() {
   const keys = new Set();
   const state = {
@@ -65,9 +66,10 @@ export function createBatch() {
       settle();
     },
     // Runs action(card) on each picked card among cards, one after another;
-    // a card that fails keeps its pick, one that succeeds drops it. → the
-    // results, or null while a run is already going.
-    async run(cards, action) {
+    // a card that fails keeps its pick, one that succeeds drops it. name
+    // tells the results which action ran. → the results' list, or null while
+    // a run is already going.
+    async run(cards, action, name = null) {
       if (state.running) return null;
       const group = state.group;
       const picked = cards.filter((c) => keys.has(c.key));
@@ -77,18 +79,23 @@ export function createBatch() {
       try {
         for (const card of picked) {
           try {
-            await action(card);
+            const value = await action(card);
             keys.delete(card.key);
-            list.push({ card, ok: true, error: null });
+            list.push({ card, ok: true, error: null, value });
           } catch (err) {
-            list.push({ card, ok: false, error: String(err?.message ?? err) });
+            list.push({
+              card,
+              ok: false,
+              error: String(err?.message ?? err),
+              value: null,
+            });
           }
         }
       } finally {
         state.running = false;
       }
       settle();
-      state.results = { group, list };
+      state.results = { group, action: name, list };
       return list;
     },
     dismiss() {
@@ -116,9 +123,9 @@ function resultRow({ card, ok, error }) {
   );
 }
 
-// The results of one run: how many went through and failed, then each card.
-// onDismiss closes the list.
-export function batchResults(list, { onDismiss } = {}) {
+// The results of one run: how many went through and failed, then each card
+// and any extra nodes the action adds. onDismiss closes the list.
+export function batchResults(list, { onDismiss, extra = [] } = {}) {
   const failed = list.filter((r) => !r.ok).length;
   return h(
     "section",
@@ -140,5 +147,6 @@ export function batchResults(list, { onDismiss } = {}) {
         }),
     ),
     h("ol", { class: "batch-result-list" }, list.map(resultRow)),
+    ...extra,
   );
 }

@@ -170,8 +170,8 @@ export const BLOCK_GROUPS = ["decision", "limit"];
 // groups, the only groups it is offered in; text { label, button }, a shared
 // comment asked for first in a form and passed to run; blocked(cards), why it
 // cannot run on the picked cards, or null; warn(cards), what to know before
-// sending, or null. hold(promise) wraps an open form and a run so a live
-// redraw waits for them.
+// sending, or null; report(list), extra nodes for its run's results.
+// hold(promise) wraps an open form and a run so a live redraw waits for them.
 export function blockedSections(
   cards,
   { batch = null, actions = [], hold = (work) => work } = {},
@@ -219,7 +219,13 @@ export function blockedSections(
   // The open form: { section, action, close() }, or null.
   let open = null;
   const paint = () =>
-    paintBatch(sections, batch, { picked, offered, open, repaint: paint });
+    paintBatch(sections, batch, {
+      picked,
+      offered,
+      actions,
+      open,
+      repaint: paint,
+    });
   const closeForm = () => {
     if (!open) return;
     open.section.querySelector(".batch-form-slot").replaceChildren();
@@ -228,8 +234,10 @@ export function blockedSections(
   };
   const run = async (section, action, text) => {
     const group = section.dataset.group;
-    const work = batch.run(byGroup.get(group), (card) =>
-      action.run(card, text),
+    const work = batch.run(
+      byGroup.get(group),
+      (card) => action.run(card, text),
+      action.name,
     );
     const held = hold(work);
     closeForm();
@@ -370,7 +378,11 @@ function batchForm(action, { onCancel, onSend, onInput }) {
 
 // Brings the sections in line with the batch: the checkboxes, the counts,
 // which buttons work, the open form and the last run's results.
-function paintBatch(sections, batch, { picked, offered, open, repaint }) {
+function paintBatch(
+  sections,
+  batch,
+  { picked, offered, actions, open, repaint },
+) {
   const { running, results } = batch.state;
   for (const section of sections) {
     const group = section.dataset.group;
@@ -417,6 +429,10 @@ function paintBatch(sections, batch, { picked, offered, open, repaint }) {
       ...(results?.group === group
         ? [
             batchResults(results.list, {
+              extra:
+                actions
+                  .find((a) => a.name === results.action)
+                  ?.report?.(results.list) ?? [],
               onDismiss: () => {
                 batch.dismiss();
                 repaint();
@@ -447,6 +463,72 @@ export function batchRetry(api) {
         : null,
     run: (card, text) => api.unblock(card.key, "queued", text),
   };
+}
+
+const OPEN = ["initial", "queued", "planning", "processing", "verifying"];
+
+// Close: closes each picked card with one shared comment, in either group.
+// open is the repository's open cards: closing a card blocks those stacked on
+// it, so the form names them first and the results list each one with its
+// base.
+export function batchClose(api, { open = [] } = {}) {
+  return {
+    name: "close",
+    icon: "archive",
+    label: t("batch.close"),
+    text: { label: t("batch.closeText"), button: t("batch.closeSend") },
+    warn: (cards) => {
+      const picked = new Set(cards.map((c) => c.key));
+      const hit = open.filter(
+        (c) => OPEN.includes(c.status) && picked.has(c.stackedOn),
+      );
+      if (hit.length === 0) return null;
+      return t("batch.closeStacked", {
+        cards: hit.map((c) => stackedName(c.key, c.stackedOn)).join(", "),
+      });
+    },
+    run: (card, text) => api.close(card.key, text),
+    report: (list) => {
+      const rows = list.flatMap((r) =>
+        r.ok
+          ? (r.value?.stackedBlocked ?? []).map((key) => [key, r.card.key])
+          : [],
+      );
+      return rows.length === 0 ? [] : [stackedReport(rows)];
+    },
+  };
+}
+
+const stackedName = (key, base) =>
+  t("batch.stackedOn", { key: shortKey(key), base: shortKey(base) });
+
+// The cards a batch close blocked, each with the closed base it sat on.
+function stackedReport(rows) {
+  return h(
+    "div",
+    { class: "batch-stacked" },
+    h("p", { class: "batch-stacked-head" }, t("batch.stackedHead")),
+    h(
+      "ul",
+      { class: "batch-stacked-list" },
+      rows.map(([key, base]) =>
+        h(
+          "li",
+          { class: "batch-stacked-row", dataset: { key, base } },
+          h(
+            "a",
+            { class: "tile-key", href: `#/card/${key}`, title: key },
+            shortKey(key),
+          ),
+          h(
+            "span",
+            { class: "batch-stacked-base" },
+            t("batch.stackedBase", { base: shortKey(base) }),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 // One card's line in a run report: its key, outcome and why.
@@ -552,16 +634,20 @@ export function render(root, { api, route, go, toast }) {
         if (repos.length === 0) return { repos };
         const f = parseBoardQuery(route.query, repos);
         const type = f.type.length ? f.type : undefined;
-        const [side, runs] = await Promise.all([
+        const [side, runs, open] = await Promise.all([
           api.listCards({ repo: f.repo, status: SIDE_STATUSES, type }),
           api.listRuns({ repo: f.repo }),
+          // The Blocked page's close warns about the open cards stacked on a pick.
+          status === "blocked"
+            ? api.listCards({ repo: f.repo, status: OPEN })
+            : [],
         ]);
-        return { repos, f, side, runs };
+        return { repos, f, side, runs, open };
       },
       draw,
     );
     if (!live() || !loaded) return;
-    const { repos, f, side, runs } = loaded;
+    const { repos, f, side, runs, open } = loaded;
     if (repos.length === 0) return go("#/board");
     const cards = side.filter((c) => c.status === status);
     const blocked = status === "blocked";
@@ -573,7 +659,7 @@ export function render(root, { api, route, go, toast }) {
     const list = blocked
       ? blockedSections(cards, {
           batch,
-          actions: [batchRetry(api)],
+          actions: [batchRetry(api), batchClose(api, { open })],
           hold: (work) => held.hold(work),
         })
       : cards.length > 0

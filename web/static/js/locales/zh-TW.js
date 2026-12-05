@@ -397,6 +397,14 @@ export default {
   "batch.retryGoal": "epic 或 story 不能批次重試，請先取消選取。",
   "batch.retryPassed":
     "選取中有 merge check 次數用盡的卡片：重試會清除它的 pass 結果並重新驗證。",
+  "batch.close": "關閉選取的卡片",
+  "batch.closeText": "關閉每張卡片的原因",
+  "batch.closeSend": "關閉選取的卡片",
+  "batch.closeStacked":
+    "選取中的卡片是其他開放卡片的 base，這些卡片也會被 block：{cards}。",
+  "batch.stackedOn": "{key}（疊在 {base}）",
+  "batch.stackedHead": "因為 base 被關閉而連帶 block 的卡片",
+  "batch.stackedBase": "base {base} 已關閉",
   "blockCause.retry_limit": "重試次數用盡",
   "blockCause.merge_limit": "merge check 次數用盡",
   "blockCause.review_limit": "review 回合用盡",
