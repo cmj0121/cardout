@@ -5,7 +5,7 @@ COMMIT  ?= $(shell git rev-parse --short=8 HEAD 2>/dev/null || echo unknown)
 LDFLAGS := -X github.com/cmj0121/cardout/internal/version.Version=$(VERSION) \
            -X github.com/cmj0121/cardout/internal/version.Commit=$(COMMIT)
 
-.PHONY: all clean test cover test-pg run build upgrade help up down export import $(SUBDIR)
+.PHONY: all clean test cover test-pg stress run build upgrade help up down export import $(SUBDIR)
 
 all: $(SUBDIR) 		# default action
 	@[ -f .git/hooks/pre-commit ] || pre-commit install --install-hooks
@@ -28,6 +28,9 @@ cover:				# run Go and JS tests, fail below COVER_MIN% (default 85)
 test-pg:			# run the Go tests against PostgreSQL in CARDOUT_TEST_PG_DSN
 	@[ -n "$$CARDOUT_TEST_PG_DSN" ] || { echo "test-pg: set CARDOUT_TEST_PG_DSN, e.g. postgres://postgres@localhost:5432/cardout_test?sslmode=disable" >&2; exit 1; }
 	go test ./...
+
+stress:				# load-test cardout; DB=postgres (CARDOUT_STRESS_PG_DSN), STRESS_ARGS=--set=...
+	go run ./cmd/cardout-stress --db $(or $(DB),sqlite) $(STRESS_ARGS)
 
 run:				# run in the local environment
 	go run -ldflags "$(LDFLAGS)" ./cmd/cardout serve
