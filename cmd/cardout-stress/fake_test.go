@@ -70,9 +70,9 @@ func serveForever(srv *http.Server) int {
 	return 0
 }
 
-// fakeBoard is the slice of cardout the card_wait and card_wait_caps scenarios use: card_wait
-// with cardout's caps (per agent token and workspace as well, unless mode is nocap), the card API
-// in any workspace, sign-in and agent tokens. Each repository hash has its own queued card.
+// fakeBoard is the slice of cardout the card_wait, card_wait_caps and sse_caps scenarios use:
+// card_wait and the event streams with cardout's caps (none in mode nocap), the card API in any
+// workspace, sign-in and agent tokens. Each repository hash has its own queued card.
 type fakeBoard struct {
 	mode    string
 	waiters atomic.Int64
@@ -82,10 +82,11 @@ type fakeBoard struct {
 	changed chan struct{}
 	tokens  map[string]string // agent token -> workspace
 	held    map[string]int    // agent token, and "ws:" workspace -> card_wait calls in progress
+	streams map[string]int    // "", "ws:" workspace, "m:" workspace/member, "r:" workspace/repo -> open streams
 }
 
 func newFakeBoard(mode string) http.Handler {
-	b := &fakeBoard{mode: mode, changed: make(chan struct{}), queued: map[string]string{}, tokens: map[string]string{}, held: map[string]int{}}
+	b := &fakeBoard{mode: mode, changed: make(chan struct{}), queued: map[string]string{}, tokens: map[string]string{}, held: map[string]int{}, streams: map[string]int{}}
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		_, tok, _ := strings.Cut(r.Header.Get("Authorization"), " ")
@@ -98,6 +99,9 @@ func newFakeBoard(mode string) http.Handler {
 			n = 0
 		}
 		fmt.Fprintf(w, "# TYPE %s gauge\n%s %d\n", waitersMetric, waitersMetric, n)
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		fmt.Fprintf(w, "%s %d\n", streamsMetric, b.streams[""])
 	})
 	mux.HandleFunc("GET /auth/github/login", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "http://github.invalid/login/oauth/authorize?state=s", http.StatusFound)
@@ -118,13 +122,15 @@ func newFakeBoard(mode string) http.Handler {
 
 // routes serves the card API under prefix, a workspace's.
 func (b *fakeBoard) routes(mux *http.ServeMux, prefix string) {
-	mux.HandleFunc("POST "+prefix+"/repos", func(w http.ResponseWriter, r *http.Request) {
-		hash := "ABCD1234"
-		if r.PathValue("slug") != "" {
-			hash = "EF015678"
-		}
+	mux.HandleFunc("POST "+prefix+"/repos", func(w http.ResponseWriter, _ *http.Request) {
+		b.mu.Lock()
+		b.next++
+		hash := fmt.Sprintf("%08X", b.next)
+		b.mu.Unlock()
 		fmt.Fprintf(w, `{"hash":%q}`, hash)
 	})
+	mux.HandleFunc("GET "+prefix+"/events", b.events)
+	mux.HandleFunc("GET "+prefix+"/repos/{hash}/events", b.events)
 	mux.HandleFunc("POST "+prefix+"/members", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, `{}`)
 	})
@@ -166,6 +172,41 @@ func (b *fakeBoard) routes(mux *http.ServeMux, prefix string) {
 		set(r.PathValue("key"), false)
 		fmt.Fprint(w, `{}`)
 	})
+}
+
+// events holds an event stream open, ready at once, until the client goes away; 503 once one of
+// cardout's caps is reached. A stream counts against its session's login, else its bearer.
+func (b *fakeBoard) events(w http.ResponseWriter, r *http.Request) {
+	ws := r.PathValue("slug")
+	who := r.Header.Get("Authorization")
+	if ck, err := r.Cookie("cardout_session"); err == nil {
+		who = ck.Value
+	}
+	keys := []string{"", "ws:" + ws, "m:" + ws + "/" + who, "r:" + ws + "/" + r.PathValue("hash")}
+	caps := []int{serverStreams, workspaceStreams, memberStreams, repoStreams}
+	b.mu.Lock()
+	for i, k := range keys {
+		if b.mode != "nocap" && b.streams[k] >= caps[i] {
+			b.mu.Unlock()
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+	}
+	for _, k := range keys {
+		b.streams[k]++
+	}
+	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		for _, k := range keys {
+			b.streams[k]--
+		}
+	}()
+	w.Header().Set("Content-Type", "text/event-stream")
+	fmt.Fprint(w, "event: ready\ndata: {}\n\n")
+	w.(http.Flusher).Flush()
+	<-r.Context().Done()
 }
 
 // hold takes a card_wait slot for tok ("" for no agent token), false when a cap is reached.

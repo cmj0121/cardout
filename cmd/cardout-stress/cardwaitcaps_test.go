@@ -109,7 +109,7 @@ func TestMemberCalls(t *testing.T) {
 	if err := m.createWorkspace(ctx, "ws"); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.addMember(ctx, "ws", "y"); err != nil {
+	if err := m.addMember(ctx, "ws", "y", ""); err != nil {
 		t.Fatal(err)
 	}
 	want := "POST /api/v1/workspaces " + srv.URL + "|POST /api/v1/w/ws/members " + srv.URL
@@ -122,7 +122,8 @@ func TestServiceSetup(t *testing.T) {
 	env, bearer := serviceSetup("http://gh")
 	joined := strings.Join(env, " ")
 	if len(bearer) != 64 || !strings.Contains(joined, "CARDOUT_GITHUB_URL=http://gh") ||
-		!strings.Contains(joined, "CARDOUT_OWNER="+emailOf(stressOwner)) || !strings.Contains(joined, "CARDOUT_TOKEN="+bearer) {
+		!strings.Contains(joined, "CARDOUT_OWNER="+emailOf(stressOwner)) || !strings.Contains(joined, "CARDOUT_TOKEN="+bearer) ||
+		!strings.Contains(joined, "CARDOUT_WORKSPACES_PER_USER=64") {
 		t.Fatalf("serviceSetup = %v, %q", env, bearer)
 	}
 }
