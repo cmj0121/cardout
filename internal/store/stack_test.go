@@ -147,8 +147,12 @@ func TestClosedBaseBlocksStack(t *testing.T) {
 	stack(t, s, ka(5), ka(3), human)
 	setPick(t, s, ka(5))
 	setStatus(t, s, ka(5), "processing")
-	if _, err := s.CloseCard(ctx, ka(3), "dropped", human); err != nil {
+	closed, err := s.CloseCard(ctx, ka(3), "dropped", human)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if !slices.Equal(closed.StackedBlocked, []string{ka(4), ka(5)}) {
+		t.Fatalf("stacked blocked = %v, want %v in rank order", closed.StackedBlocked, []string{ka(4), ka(5)})
 	}
 	for _, k := range []string{ka(4), ka(5)} {
 		c, _ := s.GetCard(ctx, k)

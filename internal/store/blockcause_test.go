@@ -126,10 +126,11 @@ func TestBlockCauseUnknown(t *testing.T) {
 	}
 	wantCause(t, c, BlockUnknown)
 
-	if c, err = s.CloseCard(ctx, ka(3), "dropped", human); err != nil {
+	closed, err := s.CloseCard(ctx, ka(3), "dropped", human)
+	if err != nil {
 		t.Fatal(err)
 	}
-	wantCause(t, c, "")
+	wantCause(t, closed.Card, "")
 }
 
 // TestBlockCauseGoal: a blocked goal verification records unknown, and both ways out of it

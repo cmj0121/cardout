@@ -331,8 +331,9 @@ func (f fakeStore) MoveCard(context.Context, string, store.Target, store.Actor) 
 func (f fakeStore) Comment(context.Context, string, string, store.Actor) (store.Card, error) {
 	return f.card()
 }
-func (f fakeStore) CloseCard(context.Context, string, string, store.Actor) (store.Card, error) {
-	return f.card()
+func (f fakeStore) CloseCard(context.Context, string, string, store.Actor) (store.Closed, error) {
+	c, err := f.card()
+	return store.Closed{Card: c, StackedBlocked: []string{}}, err
 }
 func (f fakeStore) CloseMerged(context.Context, string, string, store.Actor) ([]store.Card, error) {
 	return f.moved()
@@ -586,6 +587,26 @@ func TestNotifyingMoveCardKeysAndRepo(t *testing.T) {
 			}
 		})
 	}
+}
+
+// closeStore closes ka(1) and blocks ka(2) and ka(3), which were stacked on it.
+type closeStore struct{ fakeStore }
+
+func (closeStore) CloseCard(context.Context, string, string, store.Actor) (store.Closed, error) {
+	return store.Closed{Card: store.Card{Key: ka(1), Repo: repoA}, StackedBlocked: []string{ka(2), ka(3)}}, nil
+}
+
+func TestNotifyingCloseCardPublishesStackedBlocked(t *testing.T) {
+	b := NewBroker(zerolog.Nop())
+	ch, cancel := subscribe(t, b, repoA)
+	defer cancel()
+	if _, err := Notifying(closeStore{}, b).CloseCard(context.Background(), ka(1), "x", localActor); err != nil {
+		t.Fatal(err)
+	}
+	if c := recv(t, ch); c.Kind != "cards" || !slices.Equal(c.Keys, []string{ka(1), ka(2), ka(3)}) {
+		t.Errorf("change = %+v, want cards %s, %s, %s", c, ka(1), ka(2), ka(3))
+	}
+	assertEmpty(t, ch)
 }
 
 func TestNotifyingMoveCardRereadFails(t *testing.T) {
