@@ -2,12 +2,13 @@
 
 A repository's rules live in `.cardout.yaml` at its root. The copy on the **latest default branch** is the one in
 force; a change on any other branch is not in force until it lands there. The board knows each repository by its
-git URL and reads that copy itself.
+git URL and reads that copy itself. The steps every run takes are the protocol's
+[Repository and rules](protocol.md#repository-and-rules); this page gives their details.
 
 ## Find the repository
 
-The repository's identity comes from its git URL alone. The board generates the hash from that URL and keeps it;
-it is never written into `.cardout.yaml`, and a `repo.hash` an older file still carries is ignored.
+The rule is the protocol's [Repository and rules](protocol.md#repository-and-rules), step 1. A `repo.hash` an
+older `.cardout.yaml` still carries is ignored.
 
 1. Get the URL: `git remote get-url origin`. No `origin` remote: ask the user for the repository's git URL; local
    paths are not accepted.
@@ -96,13 +97,10 @@ Use `rules` for the rest of the run:
 | `language`             | Empty: unset; a tag such as `zh-TW`: the language of card text.  |
 | `skills`               | Empty: none; else skills every sub-agent invokes, in order.      |
 
-With `language` set, every agent writes card subjects, summaries, acceptance criteria and comments in it, and
-keeps code, identifiers, keys and the commit trailer unchanged. With `skills` set, every sub-agent invokes each
-listed skill, in order, while it works its card, and blocks the card when one is missing.
-
-An `invalid` error names the bad field: report it to the user and do not work cards until the file on the default
-branch is fixed. `mcp__cardout__repo_rules` (`repo`) reads the rules in force and the stored repository without
-syncing or reading the repository.
+`language` follows the protocol's [Card text](protocol.md#card-text) and `skills` its
+[Repository and rules](protocol.md#repository-and-rules), step 4. An `invalid` error (step 3 there): report it to
+the user; the fix is to the file on the default branch. `mcp__cardout__repo_rules` (`repo`) reads the rules in force
+and the stored repository without syncing or reading the repository.
 
 ## `.cardout.yaml` v1
 
