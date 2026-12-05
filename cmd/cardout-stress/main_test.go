@@ -26,7 +26,7 @@ func TestRunPasses(t *testing.T) {
 	}
 	s := rep.Scenarios[0]
 	if s.Name != cardWaitName || s.Requests != 2*(maxWaiters+overflowWaiters) || s.Errors != 0 ||
-		s.Metrics["busy_rejected"] != float64(2*overflowWaiters) || s.Metrics["overflow_accepted"] != 0 || len(s.Checks) != len(defaultThresholds) {
+		s.Metrics["busy_rejected"] != float64(2*overflowWaiters) || s.Metrics["overflow_accepted"] != 0 || len(s.Checks) != 5 {
 		t.Fatalf("card_wait = %+v", s)
 	}
 	md, err := os.ReadFile(filepath.Join(cli.Out, "summary.md"))
@@ -103,6 +103,7 @@ func TestRunSetupErrors(t *testing.T) {
 	}{
 		{"bad set", func(t *testing.T, c *CLI) { c.Set = []string{"nope"} }, "want SCENARIO.METRIC=MAX"},
 		{"no rounds", func(t *testing.T, c *CLI) { c.Rounds = 0 }, "--rounds must be at least 1"},
+		{"bad scenario", func(t *testing.T, c *CLI) { c.Scenario = []string{"nope"} }, `--scenario "nope": want one of card_wait, sse_fanout`},
 		{"no pg", func(t *testing.T, c *CLI) { c.DB = "postgres" }, "--db postgres needs CARDOUT_STRESS_PG_DSN or CARDOUT_TEST_PG_DSN"},
 		{"exits", func(t *testing.T, c *CLI) { t.Setenv(fakeEnv, "exit") }, "cardout exited before it was ready"},
 		{"missing binary", func(t *testing.T, c *CLI) { c.Cardout = filepath.Join(t.TempDir(), "none") }, "start cardout"},
@@ -186,7 +187,8 @@ func TestJudge(t *testing.T) {
 }
 
 func TestFakeGitHub(t *testing.T) {
-	gh := httptest.NewServer(fakeGitHub())
+	hub := fakeGitHub()
+	gh := httptest.NewServer(hub)
 	defer gh.Close()
 	for _, tc := range []struct {
 		method, path string
@@ -199,6 +201,12 @@ func TestFakeGitHub(t *testing.T) {
 		{"GET", "/repos/o/r/contents/.cardout.yaml", 404, ""},
 		{"GET", "/user", 404, ""},
 		{"POST", "/repos/o/r", 404, ""},
+		{"GET", "/repos/o/r/pulls/7", 200, `{"changed_files":1,"head":{"sha":"` + fakeSHA + `"}}`},
+		{"GET", "/repos/o/r/pulls/7/files", 200, `[{"filename":"README.md"}]`},
+		{"POST", "/repos/o/r/statuses/" + fakeSHA, 201, `{}`},
+		{"POST", "/app/installations/4242/access_tokens", 201, ""},
+		{"POST", "/app/installations/1/access_tokens", 404, ""},
+		{"GET", "/installation/repositories", 200, `{"repositories":[{"full_name":"cardout-stress/webhook"}]}`},
 	} {
 		req, _ := http.NewRequest(tc.method, gh.URL+tc.path, nil)
 		resp, err := http.DefaultClient.Do(req)
@@ -207,9 +215,12 @@ func TestFakeGitHub(t *testing.T) {
 		}
 		b, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		if resp.StatusCode != tc.status || tc.status == 200 && string(b) != tc.body {
+		if resp.StatusCode != tc.status || tc.body != "" && string(b) != tc.body {
 			t.Errorf("%s %s = %d %q", tc.method, tc.path, resp.StatusCode, b)
 		}
+	}
+	if calls, statuses := hub.counts("o/r"); calls != 10 || statuses != 1 {
+		t.Fatalf("counts = %d calls, %d statuses; want 10 and 1", calls, statuses)
 	}
 }
 
