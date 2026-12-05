@@ -272,10 +272,12 @@ or create a branch, and never file, queue or edit a card.
 4. **All met:** `mcp__cardout__card_pass` with the evidence, one line per criterion: the criterion, yes, and where
    it is met (a file, a test, a merged card). The epic or story is `merged`.
 5. **A gap:** `mcp__cardout__card_block`, never `card_fail` (it answers `invalid` on an epic or story). The block
-   text lists each unmet criterion with its gap (what is missing, and where you looked), then proposes the tasks to
-   create for each gap. **Nothing is filed automatically**: never file the proposals yourself, a human decides.
+   text lists each unmet criterion with its gap (what is missing, and where you looked), then proposes the cards to
+   create for each gap: stories beneath an epic (each may carry its tasks as `children`), tasks or bugs beneath a
+   story, as the server's hierarchy allows (an epic only top-level, a story only beneath an epic, a task or bug only
+   beneath a story). **Nothing is filed automatically**: never file the proposals yourself, a human decides.
    Send the block with `cause` `gaps`.
-   Each proposed task has a one-line `subject`, a short `summary` (what and why), draft `ac` that each answer yes or
+   Each proposed card has a one-line `subject`, a short `summary` (what and why), draft `ac` that each answer yes or
    no, and suggested `depends_on` (keys of existing cards) when it needs another card's work first. Write the
    proposals in a fenced `json` block holding one JSON array, each item a `root` that
    `mcp__cardout__card_file_tree` takes with the epic or story as `parent`, so a human can file it as it is:
@@ -300,10 +302,13 @@ again, and once they have ended it is `verifying` and gets a new `verify-goal`.
 
 ## Plan goal
 
-Task `plan-goal`: an empty goal, an epic or story with no cards beneath it, is `queued` or `planning` to be planned
-into tasks. It is planned and filed, never built. The worktree is a checkout of `origin/<default>` to read: **only
+Task `plan-goal`: an empty goal, an epic or story with no cards beneath it, is `queued` or `planning` to be planned:
+an empty epic into stories, an empty story into tasks and bugs. The server enforces the hierarchy (an epic only
+top-level, a story only beneath an epic, a task or bug only beneath a story) and answers `invalid` to a card filed
+anywhere else, so never file a task or bug directly beneath an epic. It is planned and filed, never built.
+The worktree is a checkout of `origin/<default>` to read: **only
 plan, never write code**, never commit, push, open a pull request or create a branch, and never queue or edit a
-card. The only cards you file are the goal's settled tasks, on the second pass below.
+card. The only cards you file are the goal's settled cards, on the second pass below.
 
 1. **Pick.** `mcp__cardout__card_pick` (`agent`, `key`) the epic or story and keep its `pick_token`. A `conflict` or
    a `forbidden` pick (someone holds it, it is for other agents, or it is no longer an empty goal in `queued` or
@@ -321,20 +326,23 @@ card. The only cards you file are the goal's settled tasks, on the second pass b
      `queue` event whose actor is a human. This is the first pass: go to step 5. Never file on the first pass.
    - **A human queued it after its latest block:** that `block` event is followed by a `queue` event whose actor is
      a human. This is the second pass: go to step 6.
-5. **Propose.** `mcp__cardout__card_block` with the tasks you would file, so a human can discuss them: each task
-   has a one-line `subject`, a short `summary` (what and why), draft `ac` that each answer yes or no, and suggested
-   `depends_on` (keys of existing cards) when it needs another card's work first. Write them in a fenced `json`
-   block holding one JSON array, each item a `root` that `mcp__cardout__card_file_tree` takes with the goal as
-   `parent`, in the format of [Verify goal](#verify-goal) step 5. Say in the text which questions the discussion
-   should settle. Send the block with `cause` `proposal`. Report `<key> blocked: proposed <n> tasks`.
-6. **File.** Take the tasks the discussion in the comments settled.
+5. **Propose.** `mcp__cardout__card_block` with the cards you would file, so a human can discuss them. For an epic,
+   propose stories, each `root` a `story` that may carry its tasks and bugs as `children`; for a story, propose
+   tasks and bugs, each `root` a `task` or `bug`. Each proposed card has a one-line `subject`, a short `summary`
+   (what and why), draft `ac` that each answer yes or no, and suggested `depends_on` (keys of existing cards) when
+   it needs another card's work first. Write them in a fenced `json` block holding one JSON array, each item a
+   `root` that `mcp__cardout__card_file_tree` takes with the goal as `parent`, in the format of
+   [Verify goal](#verify-goal) step 5. Say in the text which questions the discussion
+   should settle. Send the block with `cause` `proposal`. Report `<key> blocked: proposed <n> tasks` for a story,
+   `<key> blocked: proposed <n> stories` for an epic.
+6. **File.** Take the cards the discussion in the comments settled.
    - A question is still open: `mcp__cardout__card_block` again with a revised proposal, as in step 5, naming the
      open question, `cause` `proposal`. Report `<key> blocked: <the open question in one line>`.
-   - Settled: first `mcp__cardout__card_comment` the summary of what you file and why. Then file the settled tasks
+   - Settled: first `mcp__cardout__card_comment` the summary of what you file and why. Then file the settled cards
      with `mcp__cardout__card_file_tree` (`agent`, `repo`, the goal as `parent`, `root`), one call per root of the
      settled array, back to back with nothing in between. Filing beneath the goal ends your pick: the goal goes
      back to `initial` and from then on follows its cards. Do not touch the goal afterwards: no status, comment,
-     block or release. Report `<key> filed: <n> tasks`.
+     block or release. Report `<key> filed: <n> tasks` for a story, `<key> filed: <n> stories` for an epic.
 
 A block ends your pick too; there is nothing to land and no worktree to keep. A card filed beneath the goal by
 anyone else ends its planning the same way: a write that then answers `forbidden` means stop and report `skipped`.
