@@ -343,6 +343,18 @@ given with `--data-dir`, `cardout-data` in the current directory by default, cre
 When the server cannot read a repository, the agent sends the rules it read itself, and no merge check is counted
 until the server can read it again.
 
+Every GitHub REST API call, from reading a repository to the GitHub App's installation tokens, pull requests and
+commit statuses, goes to `https://api.github.com`. `CARDOUT_GITHUB_API_URL` points them elsewhere, mainly at a fake
+GitHub in tests or at a GitHub Enterprise Server (`https://<host>/api/v3`):
+
+| Variable                 | Value                                                |
+| ------------------------ | ---------------------------------------------------- |
+| `CARDOUT_GITHUB_API_URL` | The REST API base; default `https://api.github.com`. |
+
+It must be an `http://` or `https://` URL with a host and no credentials, query or fragment, and a trailing `/` is
+dropped; anything else stops the server at start and says why. It changes only the API: GitHub sign-in still sends
+people to the `github.com` sign-in pages.
+
 ## Credentials
 
 The server holds GitHub access tokens: the ones entered on the board for private GitHub repositories and, with

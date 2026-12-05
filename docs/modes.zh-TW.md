@@ -317,6 +317,17 @@ CardOut skill 在你的程式碼所在之處執行：也就是你自己的電腦
 預設為目前目錄下的 `cardout-data`，建立時只有擁有者能讀取。伺服器無法讀取儲存庫時，agent 會傳送它自己讀到的規則，
 而在伺服器能再次讀取之前，不會計入任何 merge 檢查。
 
+所有 GitHub REST API 呼叫，從讀取儲存庫到 GitHub App 的 installation token、pull request 與 commit status，都送往
+`https://api.github.com`。`CARDOUT_GITHUB_API_URL` 可以改送到別處，主要用於測試時的假 GitHub，或 GitHub Enterprise
+Server：
+
+| 變數                     | 值                                                                                       |
+| ------------------------ | ---------------------------------------------------------------------------------------- |
+| `CARDOUT_GITHUB_API_URL` | REST API 的 base，例如 `https://ghe.example.com/api/v3`；預設 `https://api.github.com`。 |
+
+它必須是有 host 的 `http://` 或 `https://` URL，不可帶帳密、query 或 fragment，結尾的 `/` 會被去掉；不合法時伺服器
+在啟動時停止並說明原因。它只改變 API：GitHub 登入仍把使用者帶到 `github.com` 的登入頁面。
+
 ## 憑證
 
 伺服器保存的是 GitHub access token：在看板上為私有 GitHub 儲存庫輸入的 token，以及開啟
