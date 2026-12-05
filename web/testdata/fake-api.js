@@ -562,6 +562,101 @@ export function createFakeApi({
       });
       return build(mustFind(key));
     },
+
+    // A rough stand-in for the server's ConvertCard: the same refusals and
+    // `changes`; a dry run applies the conversion and rolls it back. It is a
+    // read so a dry run does not notify; a real one notifies by itself.
+    convertCard(key, { type, mode, dryRun = false } = {}) {
+      const card = mustFind(key);
+      if (card.status === "merged" || card.status === "closed")
+        forbidden(`cannot convert a ${card.status} card`);
+      if (!TYPES.includes(type)) fail("invalid", `bad type ${type}`);
+      if (type === card.type) fail("invalid", `${key} is already ${type}`);
+      const subtree = [card, ...below(key)];
+      const busy = subtree.filter(
+        (c) =>
+          c.pick || ["processing", "verifying", "merged"].includes(c.status),
+      );
+      if (busy.length > 0)
+        forbidden(
+          `cannot convert ${key} while these cards are picked, processing, verifying or merged: ${busy.map((c) => c.key).join(", ")}`,
+        );
+      const LEVELS = ["epic", "story"];
+      const level = (t) => (LEVELS.includes(t) ? LEVELS.indexOf(t) : 2);
+      const at = (l, t) => LEVELS[l] ?? (t === "bug" ? "bug" : "task");
+      const modes =
+        level(type) === level(card.type)
+          ? []
+          : level(type) < level(card.type)
+            ? ["wrap", "promote", "detach"]
+            : ["demote", "detach"];
+      const kids = kidsOf(key);
+      if (!mode && kids.length > 0 && modes.length > 0)
+        fail(
+          "invalid",
+          `${key} has cards beneath it: give a mode, one of ${modes.join(", ")}`,
+        );
+      if (mode && !modes.includes(mode))
+        fail(
+          "invalid",
+          `mode ${mode} does not fit turning ${card.type} into ${type}`,
+        );
+      const saved = clone({ cards: data.cards, repos: data.repos });
+      const before = new Map(ranked(card.repo).map((c) => [c.key, present(c)]));
+      const retype = (c, to) => {
+        if (nests(c) !== nests({ type: to }) && c.status !== "closed")
+          c.status = "initial";
+        c.type = to;
+      };
+      retype(card, type);
+      if (mode === "detach") for (const k of kids) k.parent = card.parent;
+      if (mode === "wrap" && kids.length > 0) {
+        const made = writes.createCard({
+          repo: card.repo,
+          type: at(level(type) + 1),
+          subject: card.subject,
+          parent: key,
+        });
+        for (const k of kids) k.parent = made.key;
+      }
+      if (mode === "demote" || mode === "promote") {
+        const shift = mode === "demote" ? 1 : -1;
+        for (const c of subtree.slice(1))
+          retype(c, at(Math.max(0, level(c.type) + shift), c.type));
+      }
+      const changes = ranked(card.repo).flatMap((c) => {
+        const after = present(c);
+        const was = before.get(c.key);
+        if (
+          was &&
+          was.type === after.type &&
+          was.parent === after.parent &&
+          was.status === after.status
+        )
+          return [];
+        return [
+          {
+            key: c.key,
+            subject: c.subject,
+            created: !was,
+            fromType: was?.type ?? "",
+            toType: after.type,
+            fromParent: was?.parent ?? null,
+            toParent: after.parent,
+            fromStatus: was?.status ?? "",
+            toStatus: after.status,
+          },
+        ];
+      });
+      if (dryRun) {
+        data.cards = saved.cards;
+        data.repos = saved.repos;
+      } else {
+        for (const ch of changes) log(find(ch.key), "edit", `Converted ${key}`);
+        for (const l of listeners) l();
+      }
+      return { key, repo: card.repo, type, mode: mode ?? "", dryRun, changes };
+    },
   };
 
   // The caller's role in the shown workspace; members and grants are its owners' and admins'.

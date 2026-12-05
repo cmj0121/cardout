@@ -1173,3 +1173,30 @@ test("members and grants go to the shown workspace's routes", async () => {
   );
   assert.equal(notified, 5);
 });
+
+test("convertCard posts the conversion; only a real one fires the subscribers", async () => {
+  const K = "CO-AB12CD34-2";
+  const out = { key: K, changes: [{ key: K }, { key: "CO-AB12CD34-3" }] };
+  const { fn, calls } = fakeFetch(() => [200, out]);
+  const api = createApi({ fetchFn: fn });
+  let fired = 0;
+  api.subscribe(() => fired++);
+  assert.deepEqual(
+    await api.convertCard(K, { type: "story", mode: "detach", dryRun: true }),
+    out,
+  );
+  assert.equal(fired, 0);
+  await api.convertCard(K, { type: "bug" });
+  assert.equal(fired, 1);
+  assert.deepEqual(
+    calls.map((c) => [c.method, c.url, c.body]),
+    [
+      [
+        "POST",
+        `/api/v1/cards/${K}/convert`,
+        { type: "story", mode: "detach", dryRun: true },
+      ],
+      ["POST", `/api/v1/cards/${K}/convert`, { type: "bug", dryRun: false }],
+    ],
+  );
+});

@@ -972,18 +972,21 @@ test("cardActions offers only the actions that apply", () => {
   const task = { ...base, derived: false };
   assert.deepEqual(names(cardActions({ ...task, status: "blocked" })), [
     "edit",
+    "convert",
     "child",
     "unblock",
     "close",
   ]);
   assert.deepEqual(names(cardActions({ ...task, status: "initial" })), [
     "edit",
+    "convert",
     "child",
     "queue",
     "close",
   ]);
   assert.deepEqual(names(cardActions({ ...task, status: "queued" })), [
     "edit",
+    "convert",
     "child",
     "unqueue",
     "close",
@@ -1020,6 +1023,7 @@ test("every action sits in the one More menu, named and with a matching tip", ()
       items.map((b) => [b.dataset.action, b.attrs["aria-label"]]),
       [
         ["edit", "Edit card"],
+        ["convert", "Convert type"],
         ["child", "Add child card"],
         ["queue", "Queue card"],
         ["close", "Close card"],
@@ -1032,10 +1036,10 @@ test("every action sits in the one More menu, named and with a matching tip", ()
       assert.ok(text(tip).startsWith(b.attrs["aria-label"]));
     }
     assert.match(
-      text(first(items[2], (n) => n.className === "tip")),
+      text(first(items[3], (n) => n.className === "tip")),
       /Agents can pick it/,
     );
-    items[3].dispatch("click");
+    items[4].dispatch("click");
     assert.deepEqual(ran, ["close"]);
     // Nothing outside the menu: Comment stays the foot's one primary action.
     assert.deepEqual(bar.children, [menu.el]);
@@ -1463,6 +1467,54 @@ test("the card foot holds Comment as its one primary action", () =>
         .querySelectorAll("button")
         .filter((b) => !b.closest(".menu-panel"));
       assert.equal(loose.length, 2, "Comment and More");
+    } finally {
+      m.done();
+    }
+  }));
+
+test("detail and a nested mini card mark a card misplaced in the hierarchy", () =>
+  withDom(() => {
+    const reason = "a story may not sit beneath a task";
+    const card = { ...base, type: "story", hierarchyViolation: reason };
+    const el = detail(card);
+    const mark = first(el, (n) => n.className === "hierarchy-mark");
+    assert.equal(text(mark), "Misplaced in the hierarchy");
+    assert.equal(mark.attrs.title, reason);
+    const row = first(el, (n) => n.className === "hierarchy-reason");
+    assert.equal(text(row), reason);
+    assert.ok(first(miniCard(card), (n) => n.className === "hierarchy-mark"));
+    const fine = { ...base, hierarchyViolation: null };
+    assert.equal(
+      first(detail(fine), (n) => /hierarchy/.test(n.className ?? "")),
+      undefined,
+    );
+    assert.equal(
+      first(miniCard(fine), (n) => n.className === "hierarchy-mark"),
+      undefined,
+    );
+  }));
+
+test("?action=convert opens the Convert dialog and a conversion redraws the card", () =>
+  modalOnScreen({ query: "action=convert" }).then(async (m) => {
+    try {
+      const item = m.dialog.querySelector('[data-action="convert"]');
+      assert.ok(item.closest(".menu-panel"), "Convert is in the More menu");
+      const form = m.shared.querySelector(".convert-form");
+      assert.ok(form, "the dialog is open");
+      await settle();
+      await settle();
+      const type = form.querySelector("select[name=type]");
+      type.value = "bug";
+      type.dispatchEvent({ type: "change" });
+      await settle();
+      await settle();
+      form.dispatchEvent({ type: "submit" });
+      await settle();
+      await settle();
+      assert.equal(m.shared.open, false);
+      assert.equal((await m.api.getCard("CO-3F9A1B2C-1")).type, "bug");
+      assert.deepEqual(m.toasts.at(-1), ["Converted CO-1 to Bug"]);
+      assert.equal(m.doc.activeElement, m.dialog.querySelector(".card-title"));
     } finally {
       m.done();
     }
