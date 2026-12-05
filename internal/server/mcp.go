@@ -442,6 +442,16 @@ type cardFileIn struct {
 	DependsOn []string `json:"depends_on,omitempty" jsonschema:"keys of existing tasks or bugs this task or bug waits on: it is not dispatched until each has passed or merged"`
 }
 
+// cardConvertIn asks card_convert for a card's new type, as POST /cards/:key/convert does.
+type cardConvertIn struct {
+	Agent  string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
+	Key    string `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7, or its short form CO-7 with repo or when only one repository has card 7"`
+	Repo   string `json:"repo,omitempty" jsonschema:"repository hash the short key CO-<ID> is in; optional"`
+	Type   string `json:"type" jsonschema:"the card's new type: epic, story, task or bug"`
+	Mode   string `json:"mode,omitempty" jsonschema:"how the cards beneath it are reshaped when the type changes level: demote or detach going down; wrap, promote or detach going up; empty when it has none beneath it or for task <-> bug"`
+	DryRun bool   `json:"dry_run,omitempty" jsonschema:"true: report the changes the conversion would make and write none"`
+}
+
 type treeIn struct {
 	Type      string   `json:"type" jsonschema:"epic, story, task or bug"`
 	Subject   string   `json:"subject" jsonschema:"one-line title"`
@@ -642,6 +652,19 @@ func (m *mcpTools) register(s *mcp.Server) {
 				return store.Node{}, err
 			}
 			return st.CreateTree(ctx, in.Repo, optional(in.Parent), in.Root.store(), by)
+		})
+
+	addTool(s, m, "card_convert", "Change a card's type and reshape the cards beneath it as mode says, in one step; returns every card it changes. Not a holder tool: no card in the subtree may be picked, processing, verifying or merged. Use dry_run first to preview, and convert only when a person asked to.",
+		func(ctx context.Context, in cardConvertIn) (store.Conversion, error) {
+			by, err := agentActor(in.Agent)
+			if err != nil {
+				return store.Conversion{}, err
+			}
+			key, err := st.ResolveKey(ctx, in.Key, in.Repo)
+			if err != nil {
+				return store.Conversion{}, err
+			}
+			return st.ConvertCard(ctx, key, store.Convert{Type: in.Type, Mode: in.Mode, DryRun: in.DryRun}, by)
 		})
 
 	addTool(s, m, "card_pick", "Pick a task or bug to work on, or a verifying epic or story to verify its goal; check the returned status, it may come back blocked. Keep the returned pick_token: every holder tool on the card needs it.",
