@@ -1200,8 +1200,8 @@ Rollback 會回到步驟 1 當時的資料：升級後在 19 上做的所有寫�
 |               | 確認 `/api/v1/repos` 不帶 bearer token 時回應 `401`、帶上時回應 `200`。          |
 | `govulncheck` | 固定版本的 [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck)。 |
 
-Push 以 `v` 開頭的 tag 會執行 `.github/workflows/release.yml`，它先執行 `test` job（`make test`），
-通過後再以 `.goreleaser.yaml` 執行 [GoReleaser](https://goreleaser.com)，發布一個 GitHub release，內含：
+Push 以 `v` 開頭的 tag 會執行 `.github/workflows/release.yml`，它先執行上述 CI job 與 SQLite 的
+[壓力測試](build.zh-TW.md#壓力測試)，都通過後再以 `.goreleaser.yaml` 執行 [GoReleaser](https://goreleaser.com)，發布一個 GitHub release，內含：
 
 - 六個執行檔，涵蓋 Linux、macOS 與 Windows 的 `amd64` 與 `arm64`，打包為 `tar.gz`（Windows 為 `zip`），
   內附 README 與授權條款；
