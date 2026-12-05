@@ -25,6 +25,30 @@ var defaultThresholds = map[string]float64{
 	// noisy CI runners, far under the 1 s an accepted overflow call would wait.
 	cardWaitName + ".busy_p95_ms":       500,
 	cardWaitName + ".overflow_accepted": 0,
+
+	// A change reaches every reading stream within a few ms of the write that made it.
+	sseName + ".latency_p95_ms":    1000,
+	sseName + ".latency_p99_ms":    2000,
+	sseName + ".error_rate":        0,
+	sseName + ".missed_events":     0,
+	sseName + ".leaked_events":     0,
+	sseName + ".over_cap_accepted": 0,
+	sseName + ".refused_p95_ms":    500,
+
+	// Every MCP call of the race, picks that lose included.
+	writesName + ".latency_p95_ms":     2000,
+	writesName + ".latency_p99_ms":     5000,
+	writesName + ".error_rate":         0,
+	writesName + ".inconsistent_cards": 0,
+
+	// A pull_request delivery reads the pull request and its files and sets one status; a push
+	// to a repository with no open card reads nothing.
+	webhookName + ".latency_p95_ms":            1000,
+	webhookName + ".latency_p99_ms":            2000,
+	webhookName + ".error_rate":                0,
+	webhookName + ".duplicates_processed":      0,
+	webhookName + ".bad_signature_accepted":    0,
+	webhookName + ".github_calls_per_delivery": 4,
 }
 
 // thresholds returns the default thresholds with each SCENARIO.METRIC=MAX of sets applied.
