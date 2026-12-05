@@ -40,9 +40,14 @@ the Go tests against the PostgreSQL database in `CARDOUT_TEST_PG_DSN` as well, a
 and `coverage.out`.
 `make stress` builds `cardout` into a temporary directory, starts it on SQLite and load-tests it from outside with
 `cmd/cardout-stress`, writing `bin/stress/report.json` and `bin/stress/summary.md`; it exits non-zero when a scenario
-misses its threshold. `make stress DB=postgres` uses a fresh database, dropped afterwards, on the server in
-`CARDOUT_STRESS_PG_DSN` (or `CARDOUT_TEST_PG_DSN`), and `STRESS_ARGS=--set=card_wait.latency_p95_ms=8000` overrides a
-threshold. `make test` does not run it.
+misses its threshold. Its scenarios are `card_wait` (the waiter cap), `sse_fanout` (the repo and member event-stream
+caps, and how fast and completely card changes reach the streams), `concurrent_writes` (agents racing over MCP for
+the same cards, which must each end in one consistent state) and `webhook` (signed `push` and `pull_request`
+deliveries, redeliveries and bad signatures, through a GitHub App on a fake GitHub that `cardout-stress` serves and
+links an installation for in the database); `STRESS_ARGS=--scenario=webhook` runs only one.
+`make stress DB=postgres` uses a fresh database, dropped afterwards, on the server in `CARDOUT_STRESS_PG_DSN` (or
+`CARDOUT_TEST_PG_DSN`), and `STRESS_ARGS=--set=card_wait.latency_p95_ms=8000` overrides a threshold. `make test` does
+not run it.
 A plain `make` installs the pre-commit hook and sets the git commit template, `make upgrade` runs
 `pre-commit autoupdate`, and `make help` lists the targets.
 A plain `go build` skips the version injection and reports `dev (unknown)`.
