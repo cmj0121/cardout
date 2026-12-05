@@ -80,6 +80,13 @@ repository first.
   show. Comment, Unblock and Close open a small dialog for the text: Escape or Cancel closes it without sending,
   and after sending, focus returns to the button that opened it. A link with `?action=comment`, `close` or
   `unblock` opens that dialog at once; `?action=queue` or `unqueue` opens the menu on that action.
+- **Convert type** in the More menu changes a card that is not `merged` or `closed` into another type, through
+  [`POST /cards/:key/convert`](api.md#converting-a-cards-type). Pick the new type; a card with cards beneath it also
+  picks a mode, and only the modes that change allows are listed. Each choice runs a dry run first and lists every
+  card whose type, parent or status would change; **Convert** stays off until that preview succeeds. A refusal shows
+  the server's reason with a link to each card it names. `?action=convert` opens the dialog at once.
+- A card filed beneath a parent the [hierarchy](cards.md#types-and-hierarchy) does not allow is marked **Misplaced in
+  the hierarchy** on its board tile, in its detail with the reason, and where it shows as a nested card.
 - Comments and the summary render as Markdown: headings, lists, task lists, emphasis, inline code, code blocks,
   quotes, links and tables. Raw HTML shows as plain text, links open in a new tab and only `http`, `https` and
   `mailto` links are clickable, and images show as links instead of loading. A full card key, or a short key
