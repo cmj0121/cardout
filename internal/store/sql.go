@@ -1780,8 +1780,8 @@ func (s *SQL) Comment(ctx context.Context, key, text string, by Actor) (Card, er
 	return card, err
 }
 
-func (s *SQL) CloseCard(ctx context.Context, key, text string, by Actor) (Card, error) {
-	var card Card
+func (s *SQL) CloseCard(ctx context.Context, key, text string, by Actor) (Closed, error) {
+	var out Closed
 	err := s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
 		c, held, err := s.actorWritable(ctx, tx, key, by)
 		if err != nil {
@@ -1795,12 +1795,10 @@ func (s *SQL) CloseCard(ctx context.Context, key, text string, by Actor) (Card, 
 		if err != nil {
 			return err
 		}
-		if card, err = s.setStatus(ctx, tx, c, "closed", "close", reason, by, dropPick); err != nil {
-			return err
-		}
-		return nil
+		out.Card, out.StackedBlocked, err = s.moveStatus(ctx, tx, c, "closed", BlockUnknown, "close", reason, by, dropPick)
+		return err
 	})
-	return card, err
+	return out, err
 }
 
 func (s *SQL) CloseMerged(ctx context.Context, repo, text string, by Actor) ([]Card, error) {
@@ -2073,6 +2071,13 @@ func (s *SQL) setStatus(ctx context.Context, tx *sql.Tx, c Card, to, kind, text 
 // setStatusCause is setStatus recording cause as the block cause when to is blocked; a move to
 // any other status clears it.
 func (s *SQL) setStatusCause(ctx context.Context, tx *sql.Tx, c Card, to, cause, kind, text string, by Actor, extra string) (Card, error) {
+	card, _, err := s.moveStatus(ctx, tx, c, to, cause, kind, text, by, extra)
+	return card, err
+}
+
+// moveStatus is setStatusCause that also returns the keys, in rank order, of the stacked cards
+// a close without merging blocked; never nil.
+func (s *SQL) moveStatus(ctx context.Context, tx *sql.Tx, c Card, to, cause, kind, text string, by Actor, extra string) (Card, []string, error) {
 	at := s.stamp()
 	args := []any{to, at, c.Key}
 	if to == "blocked" {
@@ -2083,33 +2088,38 @@ func (s *SQL) setStatusCause(ctx context.Context, tx *sql.Tx, c Card, to, cause,
 	}
 	_, err := tx.ExecContext(ctx, s.q("UPDATE cards SET status = ?1, updated_at = ?2"+extra+" WHERE key = ?3"), args...)
 	if err != nil {
-		return Card{}, err
+		return Card{}, nil, err
 	}
 	if err := s.logEvent(ctx, tx, c.Key, at, by, kind, text, c.Status, to); err != nil {
-		return Card{}, err
+		return Card{}, nil, err
 	}
+	blocked := []string{}
 	if to == "closed" && c.Status != "merged" {
-		if err := s.blockStacked(ctx, tx, c.Key, by); err != nil {
-			return Card{}, err
+		if blocked, err = s.blockStacked(ctx, tx, c.Key, by); err != nil {
+			return Card{}, nil, err
 		}
 	}
-	return s.mustFind(ctx, tx, c.Key)
+	card, err := s.mustFind(ctx, tx, c.Key)
+	return card, blocked, err
 }
 
 // blockStacked blocks the open cards stacked on base, which was closed without merging: their
-// branches build on work that will not land, and only a human can say where they go now.
-func (s *SQL) blockStacked(ctx context.Context, tx *sql.Tx, base string, by Actor) error {
+// branches build on work that will not land, and only a human can say where they go now. It
+// returns their keys in rank order.
+func (s *SQL) blockStacked(ctx context.Context, tx *sql.Tx, base string, by Actor) ([]string, error) {
 	cards, err := s.loadCards(ctx, tx, "stacked_on = ? AND status IN ('initial', 'queued', 'planning', 'processing', 'verifying')", base)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	text := fmt.Sprintf("Base %s was closed without merging; restack this card onto the default branch or close it", base)
+	keys := make([]string, 0, len(cards))
 	for _, c := range cards {
 		if _, err := s.setStatusCause(ctx, tx, c, "blocked", BlockBaseClosed, "block", text, by, dropPick); err != nil {
-			return err
+			return nil, err
 		}
+		keys = append(keys, c.Key)
 	}
-	return nil
+	return keys, nil
 }
 
 // restartStacked starts the merge checks over for the passed cards stacked on base, which has

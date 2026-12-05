@@ -587,8 +587,12 @@ func (n *notifying) Comment(ctx context.Context, key, text string, by store.Acto
 	return n.card(ctx)(n.st.Comment(ctx, key, text, by))
 }
 
-func (n *notifying) CloseCard(ctx context.Context, key, text string, by store.Actor) (store.Card, error) {
-	return n.card(ctx)(n.st.CloseCard(ctx, key, text, by))
+func (n *notifying) CloseCard(ctx context.Context, key, text string, by store.Actor) (store.Closed, error) {
+	closed, err := n.st.CloseCard(ctx, key, text, by)
+	if err == nil {
+		n.inRepo(ctx, Change{Repo: closed.Repo, Kind: "cards", Keys: append([]string{closed.Key}, closed.StackedBlocked...)})
+	}
+	return closed, err
 }
 
 func (n *notifying) CloseMerged(ctx context.Context, repo, text string, by store.Actor) ([]store.Card, error) {

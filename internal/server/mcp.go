@@ -789,7 +789,11 @@ func (m *mcpTools) register(s *mcp.Server) {
 			}
 			return st.BlockCard(ctx, key, in.Text, in.Cause, by)
 		})
-	holderTool(s, m, "card_close", "Holder only. Close a card that will not be done, saying why.", st.CloseCard)
+	holderTool(s, m, "card_close", "Holder only. Close a card that will not be done, saying why.",
+		func(ctx context.Context, key, text string, by store.Actor) (store.Card, error) {
+			closed, err := st.CloseCard(ctx, key, text, by)
+			return closed.Card, err
+		})
 
 	// TODO: remove the merge_due and merge_report stubs one release after the server-side merge check shipped.
 	for _, name := range []string{"merge_due", "merge_report"} {
