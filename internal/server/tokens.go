@@ -172,6 +172,7 @@ func mcpAgentToken(next http.Handler) http.Handler {
 }
 
 // readTools are the MCP tools that change nothing: a read-only agent token may call only these.
+// Every other tool, card_convert with dry_run included, needs write access to its repository.
 var readTools = map[string]bool{
 	"repo_rules": true, "skill_version": true, "skill_install": true, "card_list": true, "card_get": true,
 	"card_tree": true, "card_wait": true, "merge_due": true, "merge_report": true,
