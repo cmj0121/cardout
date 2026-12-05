@@ -94,7 +94,11 @@ test("run calls the action on each pick in turn; failures keep their pick", asyn
   );
   assert.deepEqual(picked(batch), [`CO-${A}-2`]);
   assert.equal(batch.state.group, "limit");
-  assert.deepEqual(batch.state.results, { group: "limit", list });
+  assert.deepEqual(batch.state.results, {
+    group: "limit",
+    action: null,
+    list,
+  });
   batch.dismiss();
   assert.equal(batch.state.results, null);
 });
@@ -116,6 +120,24 @@ test("a run refuses a second run and every pick change while it goes", async () 
   assert.equal(list.length, 1);
   assert.equal(batch.state.running, false);
   assert.deepEqual(picked(batch), []);
+});
+
+test("a run keeps each card's returned value and names its action", async () => {
+  const batch = createBatch();
+  batch.selectAll([card(A, 1), card(A, 2)], "decision");
+  const list = await batch.run(
+    [card(A, 1), card(A, 2)],
+    (c) => {
+      if (c.id === 2) throw new Error("gone");
+      return { key: c.key, stackedBlocked: [`CO-${A}-9`] };
+    },
+    "close",
+  );
+  assert.deepEqual(
+    list.map((r) => r.value),
+    [{ key: `CO-${A}-1`, stackedBlocked: [`CO-${A}-9`] }, null],
+  );
+  assert.equal(batch.state.results.action, "close");
 });
 
 test("a thrown non-Error still reads as its reason", async () => {
@@ -163,6 +185,11 @@ test("the results list names each card, its outcome and why it failed", () => {
     );
     el.querySelector(".batch-dismiss").click();
     assert.equal(dismissed, 1);
+
+    const more = batchResults([{ card: card(A, 1), ok: true, error: null }], {
+      extra: [document.createElement("aside")],
+    });
+    assert.ok(more.querySelector("aside"));
 
     setLocale("zh-TW");
     try {
