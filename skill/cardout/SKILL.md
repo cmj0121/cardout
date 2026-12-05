@@ -190,14 +190,15 @@ group; its worktree is a detached checkout of `origin/<default>`
 verifies before its epic: the server keeps an epic out of `verifying` until every story beneath it is `merged` or
 `closed`.
 
-**Goal planning.** An empty goal, an epic or story with no cards beneath it, is queued to be planned into tasks,
-never built. A returned or matched epic or story that is `queued` or `planning`, unpicked and has no cards beneath it
-gets task `plan-goal` (`references/working-a-card.md`, Plan goal): a sub-agent that only plans, never writes code.
-On its first pass it proposes the tasks and blocks the goal; once a human has discussed the proposal and queued
-the goal again, it comments its summary and files the settled tasks beneath the goal (`filed`), or blocks again
-with a revised proposal. `auto` asks `card_wait` for these with `plan` `true`. Each `plan-goal` is a group of its
+**Goal planning.** An empty goal, an epic or story with no cards beneath it, is queued to be planned, an epic into
+stories and a story into tasks, never built. A returned or matched epic or story that is `queued` or `planning`,
+unpicked and has no cards beneath it gets task `plan-goal` (`references/working-a-card.md`, Plan goal): a sub-agent that
+only plans, never writes code. On its first pass it proposes the cards and blocks the goal; once a human has discussed
+the proposal and queued the goal again, it comments its summary and files the settled cards beneath the goal
+(`filed`), or blocks again with a revised proposal. `auto` asks `card_wait` for these with `plan` `true`.
+Each `plan-goal` is a group of its
 own, counts against `rules.parallel` and stops no other group; its worktree is a detached checkout of
-`origin/<default>`, as for `verify-goal`. The tasks it files land in `initial`: a human queues them.
+`origin/<default>`, as for `verify-goal`. The cards it files land in `initial`: a human queues them.
 
 ### 2. Run list
 
