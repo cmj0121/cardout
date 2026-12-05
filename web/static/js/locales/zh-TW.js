@@ -207,6 +207,8 @@ export default {
   "board.assign.model": "模型 {model}",
   "board.waitingOn": "等待 {key}",
   "board.depClosed": "相依 {key} 已關閉",
+  "board.misplaced": "不符層級規則",
+  "board.misplacedTip": "不符層級規則：{reason}",
   "board.side": "看板外的卡片",
   "board.more": "更多動作",
   "board.unreadable": "無法讀取儲存庫",

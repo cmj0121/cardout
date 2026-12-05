@@ -1659,6 +1659,12 @@ body:has(.board) #app,
   font-weight: 600;
 }
 
+.hierarchy-mark {
+  font-size: var(--text-2);
+  color: var(--alarm);
+  font-weight: 600;
+}
+
 /* A quiet tile: its type, pick, agent, waits and full key show on hover and
    while focus is in it (its link, its badge or its open menu), so a keyboard
    or touch user sees them too. */

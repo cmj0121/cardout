@@ -636,6 +636,23 @@ export function waitMark(card) {
   );
 }
 
+// A card filed beneath a parent the hierarchy does not allow, before the server
+// enforced it: always shown, with the server's reason as its tip.
+export function hierarchyMark(card) {
+  if (!card.hierarchyViolation) return null;
+  return h(
+    "span",
+    {
+      class: "hierarchy-mark",
+      title: card.hierarchyViolation,
+      "aria-label": t("board.misplacedTip", {
+        reason: card.hierarchyViolation,
+      }),
+    },
+    t("board.misplaced"),
+  );
+}
+
 // A tile shows its subject and short key; the rest (type, pick, agent,
 // waits, full key) is .tile-detail, shown on hover and while focus is in the
 // tile, its open menu included.
@@ -668,6 +685,7 @@ export function cardFace(card, opts = {}) {
       },
       card.subject,
     ),
+    hierarchyMark(card),
     assignMark(card),
     waitMark(card),
     h(
