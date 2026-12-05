@@ -92,6 +92,12 @@ When the user asks for the filed cards to be worked, `mcp__cardout__card_queue` 
 or bug, or an epic or story to queue every `initial` task and bug beneath it. `mcp__cardout__card_unqueue` takes
 unpicked cards back to `initial`.
 
+**Converting a card.** Change a card's type (a story into an epic, a task into a bug) only when the user asks for it.
+First call `mcp__cardout__card_convert` (`agent`, `key`, `type`, `mode?`) with `dry_run` `true`, show the user every
+card in its `changes` (type, parent and status, before and after), and convert only after they confirm the preview,
+with the same `type` and `mode` and without `dry_run`. A card with cards beneath it needs a `mode`: `demote` or
+`detach` going down, `wrap`, `promote` or `detach` going up. Never convert to work around the hierarchy on your own.
+
 ## Working cards
 
 You are the **coordinator**. You choose the cards and hand each to a fresh sub-agent with a clean context; you
