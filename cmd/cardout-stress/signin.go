@@ -10,6 +10,7 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -101,6 +102,8 @@ func serviceSetup(gh string) (env []string, bearer string) {
 		"CARDOUT_RATE_LIMIT_TOKEN=0",
 		"CARDOUT_RATE_LIMIT_WORKSPACE=0",
 		"CARDOUT_RATE_LIMIT_IP=0",
+		// sse_caps fills the server's event streams from one login's workspaces
+		"CARDOUT_WORKSPACES_PER_USER=" + strconv.Itoa(workspacesPerUser),
 	}, bearer
 }
 
@@ -198,9 +201,10 @@ func (m *member) createWorkspace(ctx context.Context, slug string) error {
 	return m.c.api(ctx, http.MethodPost, "/workspaces", map[string]string{"slug": slug}, nil)
 }
 
-// addMember adds the GitHub account login to workspace slug ("" the default one) as a member.
-func (m *member) addMember(ctx context.Context, slug, login string) error {
-	return m.c.in(slug).api(ctx, http.MethodPost, "/members", map[string]string{"login": login}, nil)
+// addMember adds the GitHub account login to workspace slug ("" the default one) with role (""
+// a member).
+func (m *member) addMember(ctx context.Context, slug, login, role string) error {
+	return m.c.in(slug).api(ctx, http.MethodPost, "/members", map[string]string{"login": login, "role": role}, nil)
 }
 
 // createToken creates the member's agent token name in workspace slug ("" the default one), with
