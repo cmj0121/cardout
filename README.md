@@ -96,6 +96,7 @@ and releases.
 | [Lifecycle](docs/lifecycle.md)         | Statuses, transitions, queueing, picking, handle time and merging.       |
 | [Web board](docs/board.md)             | Working cards in the browser.                                            |
 | [Agents](docs/agents.md)               | How an agent files, picks and works cards.                               |
+| [Protocol](docs/protocol.md)           | The agent-neutral rules every agent follows on the board.                |
 | [Repository rules](docs/repo-rules.md) | The per-repository rules and how they come into force.                   |
 | [MCP](docs/mcp.md)                     | The `/mcp` endpoint, installing for agents, and every tool.              |
 | [Card API](docs/api.md)                | The JSON API under `/api/v1` and its live events.                        |

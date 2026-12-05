@@ -97,6 +97,7 @@ Host 的 8080 port 必須未被占用。`make down` 會停止並移除容器，�
 | [生命週期](docs/lifecycle.zh-TW.md)    | 狀態、轉換、排入佇列、認領、處理期限與 merge。              |
 | [網頁看板](docs/board.zh-TW.md)        | 在瀏覽器中處理 card。                                       |
 | [Agent](docs/agents.zh-TW.md)          | Agent 如何建立、認領並處理 card。                           |
+| [協定](docs/protocol.zh-TW.md)         | 每個 agent 在看板上都遵守、不綁特定 agent 的規則。          |
 | [儲存庫規則](docs/repo-rules.zh-TW.md) | 各儲存庫的規則，以及它們如何生效。                          |
 | [MCP](docs/mcp.zh-TW.md)               | `/mcp` 端點、為 agent 安裝，以及每個工具。                  |
 | [Card API](docs/api.zh-TW.md)          | `/api/v1` 底下的 JSON API 與它的即時事件。                  |
