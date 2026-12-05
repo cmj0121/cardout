@@ -7,6 +7,18 @@
 每張 card 從建立的那一刻起，都會依照一組固定的狀態推進，直到成果進入 git，或不再需要為止。
 狀態讓所有人一眼就能看出 card 走到哪裡、正在等誰。
 
+## 生命週期與協定
+
+本頁與[協定](protocol.zh-TW.md)從兩個角度描述同一批 card：
+
+| 頁面                      | 說明什麼                                                             |
+| ------------------------- | -------------------------------------------------------------------- |
+| 本頁                      | 有哪些狀態、伺服器允許哪些移動，以及看板與 merge 檢查如何處理 card。 |
+| [協定](protocol.zh-TW.md) | agent 每一步必須做什麼：認領、規劃、實作、驗證、合併、規劃目標。     |
+
+下面各節描述 agent 步驟的地方，是給看板旁的人看的摘要，並連到 agent 遵守的協定段落。
+兩者不一致時，agent 以協定為準。
+
 ## 主要流程
 
 ```text
@@ -180,7 +192,7 @@ Task 與 bug 被認領來處理。底下有 card 的 epic 或 story 只有在 `v
 
 在空目標底下建立 card 會結束它的認領：它儲存的狀態回到 `initial`，此後它的狀態就像其他 epic 或 story 一樣，
 由它的 card 推導。因此持有者最後才建立 task，之後不再動這個目標。任何其他人（人類或另一個 agent）在它底下建立
-card，也同樣結束它的規劃。
+card，也同樣結束它的規劃。agent 的步驟見協定的[目標規劃](protocol.zh-TW.md#目標規劃)。
 
 反過來說，最後一張 card 被移到其他上層的 epic 或 story 會成為空目標：除非它是 `closed`，否則它的狀態重設為
 `initial`，要再次排入佇列才會被規劃。
@@ -201,7 +213,8 @@ card，也同樣結束它的規劃。
 認領也會交給 agent 一個 `pick_token`，只顯示這一次。持有者對這張 card 的每次移動、comment、延長與交還都要出示它；
 沒帶或帶錯都會被拒，因此沿用同一 agent 名稱的另一個 session 無法以持有者身分操作。清除認領會讓 token 失效，下一次認領會發出新的。
 伺服器發出認領 token 之前就被認領的 card 沒有 token，因此升級後它的持有者無法操作它：等它的處理期限過去，再重新認領
-（見[認領 token](mcp.zh-TW.md#認領-token)）。看板上的人類不需要 token。
+（見[認領 token](mcp.zh-TW.md#認領-token)）。看板上的人類不需要 token。agent 如何認領、持有與延長 card，見協定的
+[認領與持有](protocol.zh-TW.md#認領與持有)。
 
 持有者每次將 card 移到新的狀態時，都會在 card 上**留下一則 comment**：說明它做了什麼、接下來要做什麼。
 這些 comment 讓活動紀錄讀起來就像一段完整的經過，人類不必詢問 agent 就能掌握工作進度，
@@ -223,7 +236,8 @@ task 或 bug 可以**相依**同一儲存庫的其他 task 或 bug：它的 `dep
   不是 `closed`，而且相依關係不能形成環。一張 card 最多 50 個相依，`merged` 或 `closed` card 的相依不能再變更。
 
 `dependsOn` 決定 card **何時**派出；`stackedOn` 記錄它的 branch 建在**哪個 git base** 上。協調者從相依推導 base：
-唯一尚未 merge 的相依已通過驗證時，card 就疊在它上面，持有者再以 `card_link` 的 `stacked_on` 記錄。
+唯一尚未 merge 的相依已通過驗證時，card 就疊在它上面，持有者再以 `card_link` 的 `stacked_on` 記錄（見協定的
+[依賴決定 base](protocol.zh-TW.md#依賴決定-base)）。
 
 ## 處理期限
 
@@ -281,7 +295,8 @@ card 就變成 `merged`。
 | 最後一次檢查仍然找不到 | card 移到 `blocked`，並附上 comment 說明它已通過但始終沒有進入預設分支。 |
 
 Merge 檢查所做的變更會以系統 actor `merge-check` 寫入活動紀錄。
-始終沒有進入預設分支的 card 會交給人類，方式與驗證一再失敗的 card 相同。
+始終沒有進入預設分支的 card 會交給人類，方式與驗證一再失敗的 card 相同。agent 在 merge 檢查前後該做什麼，
+見協定的 [Merge check](protocol.zh-TW.md#merge-check)。
 
 ### 疊著的 card
 
@@ -295,14 +310,16 @@ card 的 branch 建在同一儲存庫另一張 task 或 bug 尚未進入預設�
   並附上指出 base 的 comment；不會替它們 rebase。
 
 rebase 需要的 base branch 舊 tip 仍留在疊著的 card 的 `stacked on <key> at <sha>` comment 中：
-`stackedOn` 指的是 base card，不是 commit。
+`stackedOn` 指的是 base card，不是 commit。agent 如何疊上與 restack card，見協定的
+[Stack 與 restack](protocol.zh-TW.md#stack-與-restack)。
 
 ### 規則變更等人審
 
 改到 `.cardout.yaml` 或 `.cardout.yml` 的 pull request 絕不由 agent land，即使開啟了 `agents.auto_merge` 也一樣。
 agent 在 merge 之前會執行 skill 的規則檔防線；防線找到規則檔（或無法讀到完整的檔案清單）時，agent 讓 pull request
 保持開啟，並以 `rules_change` 原因 block card。有 GitHub App 時，該 pull request 的 `cardout/guard` commit status
-也會是失敗（見[規則檔防線](modes.zh-TW.md#規則檔防線)）。
+也會是失敗（見[規則檔防線](modes.zh-TW.md#規則檔防線)）。agent 的防線見協定的
+[Rules file guard](protocol.zh-TW.md#rules-file-guard)。
 
 1. card 出現在 Blocked 頁的 **需要人決定** 區，標示為 **規則變更待審**，並附上 agent 的說明，列出 pull request
    改到的每個規則檔。
@@ -320,7 +337,8 @@ agent 在 merge 之前會執行 skill 的規則檔防線；防線找到規則檔
 reviewer（人或 pull request checker）可能在已通過的 card 的 pull request 上要求修改（「Request changes」，
 `reviewDecision` 為 `CHANGES_REQUESTED`）。agent 不在原地修改，而是交還 card：在 card 上留言，以帶
 `changes_requested` 的 `card_status` 把它從 `verifying` 移回 `processing`（見 [MCP](mcp.zh-TW.md)），再放下認領。
-下一個認領它的 agent 會讀 review，在同一個分支與 pull request 上修改，然後重新驗證並通過。
+下一個認領它的 agent 會讀 review，在同一個分支與 pull request 上修改，然後重新驗證並通過。agent 的步驟見協定的
+[Review 修改](protocol.zh-TW.md#review-修改)。
 
 伺服器把這些交還記在 card 的 `reviewRounds`，與驗證失敗次數分開計算。達到儲存庫 `blocked.max_review_rounds`
 （預設 3，見[儲存庫規則](repo-rules.zh-TW.md)）的那一次會改將 card 移到 `blocked`，並留言說明已達上限，交由人類
@@ -349,7 +367,7 @@ Card 會在下列情況變成 blocked：
 
 哪些規則適用、嚴格到什麼程度，由儲存庫決定（見[儲存庫規則](repo-rules.zh-TW.md)）。
 Agent 依循這些規則，自行將 card 設為 `blocked`，並在活動紀錄中留下備註，說明它需要什麼，
-讓接手的人類知道從哪裡開始。
+讓接手的人類知道從哪裡開始。每種 block 送出的原因見協定的 [Block 原因](protocol.zh-TW.md#block-原因)。
 
 沒有其他離開的方式。即使帶有其鍵值的 commit 進入預設分支，blocked 的 card 仍然停留在 `blocked`；唯一的例外是以
 `rules_change` 原因 block 的 card，人類 land 它的 pull request 後，merge 檢查會將它標記為 `merged`（見

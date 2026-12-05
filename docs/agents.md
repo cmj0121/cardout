@@ -3,7 +3,9 @@
 English | [繁體中文](agents.zh-TW.md)
 
 CardOut is built for AI coding agents such as Claude Code. An agent files cards, picks them, works them through
-the [lifecycle](lifecycle.md) and lands them in git, while humans watch and steer from the board.
+the [lifecycle](lifecycle.md) and lands them in git, while humans watch and steer from the board. The rules every
+agent follows on the board, whatever platform it runs on, are the [protocol](protocol.md); this page covers how an
+agent is set up and how the CardOut skill applies them.
 
 ## Skill and MCP
 
