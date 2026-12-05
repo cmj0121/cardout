@@ -154,15 +154,19 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	if err != nil {
 		return err
 	}
+	api, err := githubAPIBase()
+	if err != nil {
+		return err
+	}
 	opts = append(opts, server.WithWorkspaces(perUser), server.WithWorkerShare(share),
-		server.WithGitHubAPI(gitsrc.NewGitHubAPI(nil, "", logger)),
+		server.WithGitHubAPI(gitsrc.NewGitHubAPI(nil, api, logger)),
 		server.WithAdmins(envList(adminsEnv)), server.WithRateLimits(limits))
 	app, err := githubAppConfig(logger)
 	if err != nil {
 		return err
 	}
 	if app != nil {
-		opts = append(opts, server.WithGitHubApp(gitsrc.NewApp(nil, "", app.id, app.key, logger), app.webhookSecret))
+		opts = append(opts, server.WithGitHubApp(gitsrc.NewApp(nil, api, app.id, app.key, logger), app.webhookSecret))
 		ev := logger.Info()
 		if auth == nil {
 			ev = logger.Warn()
@@ -186,7 +190,7 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	if err := os.MkdirAll(c.DataDir, 0o700); err != nil {
 		return err
 	}
-	opts = append(opts, server.WithReader(gitsrc.New(c.DataDir, nil, logger)))
+	opts = append(opts, server.WithReader(gitsrc.New(c.DataDir, nil, api, logger)))
 	ctx := lc.drain
 	cfg, err := dbConfig()
 	if err != nil {
@@ -554,6 +558,19 @@ func rateLimits() (server.RateLimits, error) {
 		*f.dst = n
 	}
 	return l, nil
+}
+
+// githubAPIEnv names the GitHub REST API base every GitHub call goes to, for a fake GitHub in
+// tests or a GitHub Enterprise Server; GitHub sign-in keeps its github.com pages.
+const githubAPIEnv = "CARDOUT_GITHUB_API_URL"
+
+// githubAPIBase reads the GitHub REST API base: https://api.github.com when unset.
+func githubAPIBase() (string, error) {
+	base, err := gitsrc.ParseAPIBase(strings.TrimSpace(os.Getenv(githubAPIEnv)))
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", githubAPIEnv, err)
+	}
+	return base, nil
 }
 
 // workspacesPerUser reads how many workspaces one login may own: server.DefaultWorkspacesPerUser

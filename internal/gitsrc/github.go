@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -22,6 +23,29 @@ import (
 )
 
 const defaultAPI = "https://api.github.com"
+
+// ParseAPIBase checks a GitHub REST API base URL, such as https://ghe.example.com/api/v3, and
+// returns it without its trailing slashes; "" is api.github.com. It must be an absolute http(s)
+// URL with a host and no credentials, query or fragment.
+func ParseAPIBase(s string) (string, error) {
+	if s == "" {
+		return defaultAPI, nil
+	}
+	u, err := url.Parse(s)
+	switch {
+	case err != nil:
+		return "", err
+	case u.Scheme != "http" && u.Scheme != "https":
+		return "", fmt.Errorf("%q must be an http:// or https:// URL", s)
+	case u.User != nil:
+		return "", fmt.Errorf("%q must not carry credentials", u.Redacted())
+	case u.Hostname() == "":
+		return "", fmt.Errorf("%q has no host", s)
+	case u.RawQuery != "" || u.ForceQuery || strings.Contains(s, "#"):
+		return "", fmt.Errorf("%q must not carry a query or fragment", s)
+	}
+	return strings.TrimRight(s, "/"), nil
+}
 
 // maxBody bounds one API response (a .cardout.yaml or a page of 100 commits).
 const maxBody = 8 << 20
