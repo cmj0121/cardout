@@ -437,7 +437,7 @@ func TestNewSweepsStaleInitDirs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	New(dir, nil, zerolog.Nop())
+	New(dir, nil, "", zerolog.Nop())
 	if _, err := os.Stat(stale); !os.IsNotExist(err) {
 		t.Fatalf("stale init dir: %v", err)
 	}
