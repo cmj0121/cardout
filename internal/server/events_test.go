@@ -320,6 +320,10 @@ func (f fakeStore) CreateCard(context.Context, store.NewCard, store.Actor) (stor
 func (f fakeStore) UpdateCard(context.Context, string, store.CardPatch, store.Actor) (store.Card, error) {
 	return f.card()
 }
+func (f fakeStore) ConvertCard(_ context.Context, _ string, in store.Convert, _ store.Actor) (store.Conversion, error) {
+	c, err := f.card()
+	return store.Conversion{Key: c.Key, Repo: c.Repo, DryRun: in.DryRun, Changes: []store.CardChange{{Key: c.Key}}}, err
+}
 func (f fakeStore) MoveCard(context.Context, string, store.Target, store.Actor) ([]store.Card, error) {
 	c, err := f.card()
 	return []store.Card{c}, err
