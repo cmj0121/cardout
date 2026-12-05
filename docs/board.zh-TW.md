@@ -69,6 +69,12 @@
   Comment、Unblock 與 Close 會開啟小視窗輸入文字：按 Esc 或 Cancel 關閉不送出，送出後 focus 回到開啟它的按鈕。
   帶有 `?action=comment`、`close` 或 `unblock` 的連結會直接開啟該小視窗；`?action=queue` 或 `unqueue` 會開啟 menu
   並停在該操作上。
+- More menu 的 **轉換類型** 會透過 [`POST /cards/:key/convert`](api.zh-TW.md#轉換-card-的-type) 把不是 `merged`
+  或 `closed` 的 card 改成另一種類型。先選新類型；底下有 card 的還要選 mode，只列出這次轉換允許的 mode。
+  每次選擇都會先 dry run，列出 type、parent 或 status 會改變的每張 card；預覽成功前 **轉換** 按鈕不能按。
+  被拒絕時顯示伺服器的原因，並連到訊息中提到的每張 card。`?action=convert` 會直接開啟這個小視窗。
+- 掛在[層級規則](cards.zh-TW.md#類型與階層)不允許的上層之下的 card，會在看板卡片、詳細頁（附上原因）與巢狀 card
+  中標示 **不符層級規則**。
 - 留言與 summary 以 Markdown 顯示：標題、清單、待辦清單、粗體與斜體、行內程式碼、程式碼區塊、引言、連結與表格。
   原始 HTML 會以純文字顯示，連結在新分頁開啟且只有 `http`、`https` 與 `mailto` 連結可點，圖片以連結顯示而不載入。
   完整 card key 與同一 repo 的簡寫 `CO-<ID>` 會成為連到該 card 的連結（程式碼與連結內除外）。
