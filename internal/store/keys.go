@@ -194,40 +194,54 @@ func (s *SQL) upgradeDataKeys(ctx context.Context, tx *sql.Tx, out *KeyUpgrade) 
 	return keys, nil
 }
 
-// upgradeAccounts seals again with the current secret each account token a previous one opens.
+// upgradeAccounts seals again with the current secret each account token and refresh token a
+// previous one opens.
 func (s *SQL) upgradeAccounts(ctx context.Context, tx *sql.Tx, out *KeyUpgrade) error {
 	type row struct {
-		login string
-		tok   sealedToken
+		login        string
+		tok, refresh sealedToken
 	}
 	var all []row
-	err := eachRow(ctx, tx, "SELECT login, token_ct, token_salt, token_nonce FROM github_accounts ORDER BY login", func(scan func(...any) error) error {
-		var r row
-		err := scan(&r.login, &r.tok.cipher, &r.tok.salt, &r.tok.nonce)
-		all = append(all, r)
-		return err
-	})
+	err := eachRow(ctx, tx, "SELECT login, token_ct, token_salt, token_nonce, refresh_ct, refresh_salt, refresh_nonce FROM github_accounts ORDER BY login",
+		func(scan func(...any) error) error {
+			var r row
+			err := scan(&r.login, &r.tok.cipher, &r.tok.salt, &r.tok.nonce, &r.refresh.cipher, &r.refresh.salt, &r.refresh.nonce)
+			all = append(all, r)
+			return err
+		})
 	if err != nil {
 		return err
 	}
 	for _, r := range all {
-		plain, stale, err := s.box.Unseal(r.tok.cipher, r.tok.salt, r.tok.nonce, accountAAD(r.login))
-		if err != nil {
-			out.Unreadable++
-			continue
+		cols := []struct {
+			tok  sealedToken
+			aad  []byte
+			cols string
+		}{
+			{r.tok, accountAAD(r.login), "token_ct = ?, token_salt = ?, token_nonce = ?"},
+			{r.refresh, refreshAAD(r.login), "refresh_ct = ?, refresh_salt = ?, refresh_nonce = ?"},
 		}
-		if !stale {
-			continue
+		for _, c := range cols {
+			if c.tok.cipher == nil {
+				continue
+			}
+			plain, stale, err := s.box.Unseal(c.tok.cipher, c.tok.salt, c.tok.nonce, c.aad)
+			if err != nil {
+				out.Unreadable++
+				continue
+			}
+			if !stale {
+				continue
+			}
+			ct, salt, nonce, err := s.box.Seal(plain, c.aad)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, s.q("UPDATE github_accounts SET "+c.cols+" WHERE login = ?"), ct, salt, nonce, r.login); err != nil {
+				return err
+			}
+			out.Rewrapped++
 		}
-		c, salt, nonce, err := s.box.Seal(plain, accountAAD(r.login))
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, s.q("UPDATE github_accounts SET token_ct = ?, token_salt = ?, token_nonce = ? WHERE login = ?"),
-			c, salt, nonce, r.login); err != nil {
-			return err
-		}
-		out.Rewrapped++
 	}
 	return nil
 }

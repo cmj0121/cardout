@@ -946,6 +946,14 @@ func (n *notifying) SessionToken(ctx context.Context, cookie string) (string, er
 	return n.st.SessionToken(ctx, cookie)
 }
 
+func (n *notifying) AccountGrant(ctx context.Context, login string) (store.AccountGrant, error) {
+	return n.st.AccountGrant(ctx, login)
+}
+
+func (n *notifying) SetAccountGrant(ctx context.Context, login, prevRefresh string, g store.AccountGrant) (bool, error) {
+	return n.st.SetAccountGrant(ctx, login, prevRefresh, g)
+}
+
 func (n *notifying) OwnerLogin(ctx context.Context, ownerEmail string) (string, int64, error) {
 	return n.st.OwnerLogin(ctx, ownerEmail)
 }
