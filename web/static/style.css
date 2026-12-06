@@ -1603,20 +1603,6 @@ body:has(.board) #app,
   outline-offset: 2px;
 }
 
-.tile-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-  min-height: 1.5rem;
-}
-
-.tile-head .type {
-  font-size: var(--text-2);
-  font-weight: 500;
-  color: var(--quiet);
-}
-
 .board-card .card-subject {
   font-size: var(--text-6);
   letter-spacing: -0.011em;
@@ -1665,19 +1651,86 @@ body:has(.board) #app,
   font-weight: 600;
 }
 
-/* A quiet tile: its type, pick, agent, waits and full key show on hover and
-   while focus is in it (its link, its badge or its open menu), so a keyboard
-   or touch user sees them too. */
-.board-card:not(:hover, :focus-within) .tile-detail {
-  display: none;
+/* A quiet tile keeps one size: its type, agent, waits and full key are in its
+   tip, which floats beside the tile and never moves the tiles below. The tip
+   opens on hover, when the subject has keyboard focus and on a long press,
+   and gives way to the pick badge's and the menu's own tips. */
+.tip.tip-fixed {
+  position: fixed;
+  top: var(--tip-y, 0);
+  left: var(--tip-x, 0);
+  right: auto;
+  translate: none;
 }
 
-.tile-full-key {
+.tile-tip {
+  display: grid;
+  gap: var(--space-2);
+  max-width: min(18rem, calc(100vw - 1rem));
+}
+
+.board-card:has(.card-subject:focus-visible) > .tile-tip {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+.board-card:has(
+    .pick-badge:hover,
+    .pick-badge:focus-visible,
+    .tile-menu-button:hover,
+    .tile-menu-button:focus-visible,
+    .tile-menu-button[aria-expanded="true"]
+  )
+  > .tile-tip,
+.is-dragging .tile-tip {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.tile-tip .type {
+  --mark: currentColor;
+  font-size: inherit;
+  font-weight: 600;
+  color: inherit;
+}
+
+.tile-tip .assign-mark code {
+  background: color-mix(in srgb, var(--bg) 18%, transparent);
+  color: inherit;
+}
+
+.tile-tip .wait-mark {
+  font-size: inherit;
+  color: inherit;
+}
+
+.tile-tip .wait-closed {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.tile-tip-key {
+  font-size: var(--text-1);
+  opacity: 0.85;
+  overflow-wrap: anywhere;
+}
+
+.tile-foot > .tile-key {
   flex: 1;
   min-width: 0;
-  font-size: var(--text-1);
-  color: var(--quiet);
-  overflow-wrap: anywhere;
+}
+
+/* The pick badge sits by the menu, its tip opening leftward across the tile
+   like the menu's, so the column never clips it. */
+.tile-foot > .pick-badge {
+  margin-right: 0;
+}
+
+.tile-foot > .pick-badge > .tip {
+  top: 50%;
+  right: calc(100% + 0.35rem);
+  translate: 0 -50%;
 }
 
 .tile-key {

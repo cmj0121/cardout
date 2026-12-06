@@ -604,7 +604,7 @@ export function assignMark(card) {
     .join(t("list.sep"));
   return h(
     "span",
-    { class: "assign-mark tile-detail", title: tip, "aria-label": tip },
+    { class: "assign-mark", title: tip, "aria-label": tip },
     card.agent && h("code", { class: "assign-agent" }, card.agent),
     card.model && h("code", { class: "assign-model" }, card.model),
   );
@@ -619,7 +619,7 @@ export function waitMark(card) {
   const closed = new Set(card.closedDeps ?? []);
   return h(
     "span",
-    { class: "wait-mark tile-detail" },
+    { class: "wait-mark" },
     waiting.map((key) =>
       closed.has(key)
         ? h(
@@ -653,9 +653,26 @@ export function hierarchyMark(card) {
   );
 }
 
-// A tile shows its subject and short key; the rest (type, pick, agent,
-// waits, full key) is .tile-detail, shown on hover and while focus is in the
-// tile, its open menu included.
+// The tile's detail (type, agent and model, waits, full key) in a tip that
+// floats beside the tile, so the tile keeps its size on hover and focus. It
+// opens on hover, on keyboard focus of the subject and on a long press.
+export function tileTip(card) {
+  return h(
+    "span",
+    {
+      id: `tile-tip-${card.key}`,
+      class: "tip tile-tip tip-fixed",
+      role: "tooltip",
+    },
+    typeMark(card.type),
+    assignMark(card),
+    waitMark(card),
+    h("span", { class: "tile-tip-key" }, card.key),
+  );
+}
+
+// A tile shows its subject, short key, pick badge and menu, always the same;
+// the rest is in its tip (tileTip).
 export function cardFace(card, opts = {}) {
   const { movable = false, workspace = null } = opts;
   const pick = activePick(card);
@@ -663,15 +680,9 @@ export function cardFace(card, opts = {}) {
     "li",
     {
       class: `board-card status-${card.status}${pick ? " picked" : ""}`,
-      dataset: { key: card.key, type: card.type },
+      dataset: { key: card.key, type: card.type, holdTip: "" },
       draggable: movable ? "true" : null,
     },
-    h(
-      "span",
-      { class: "tile-head tile-detail" },
-      typeMark(card.type),
-      pick && pickBadge(card, pick),
-    ),
     h(
       "a",
       {
@@ -679,6 +690,7 @@ export function cardFace(card, opts = {}) {
         href: cardHash(card.key, workspace),
         draggable: "false",
         title: movable ? t("board.keys") : null,
+        "aria-describedby": `tile-tip-${card.key}`,
         "aria-keyshortcuts": movable
           ? "Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight"
           : null,
@@ -686,15 +698,14 @@ export function cardFace(card, opts = {}) {
       card.subject,
     ),
     hierarchyMark(card),
-    assignMark(card),
-    waitMark(card),
     h(
       "span",
       { class: "tile-foot" },
       h("span", { class: "tile-key", title: card.key }, shortKey(card)),
-      h("span", { class: "tile-full-key tile-detail" }, card.key),
+      pick && pickBadge(card, pick),
       actionsMenu(card, opts),
     ),
+    tileTip(card),
   );
 }
 
