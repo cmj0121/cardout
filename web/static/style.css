@@ -3782,6 +3782,13 @@ a.button {
   line-height: 1.5;
 }
 
+.setup-steps {
+  max-width: 34rem;
+  margin: 0 0 var(--space-7);
+  padding-left: var(--space-8);
+  line-height: 1.5;
+}
+
 .setup-note {
   margin: var(--space-7) 0 0;
   font-size: var(--text-3);

@@ -1,6 +1,7 @@
 // The GitHub App of the workspace shown, for its owners and admins: whether an installation
-// is linked, and the button that installs the App and links it. GitHub sends the browser back
-// to the Members tab with the installation and the one-time state; load() links them.
+// is linked, the steps that fix it when it cannot be or is not yet, and the button that
+// installs the App and links it. GitHub sends the browser back to the Members tab with the
+// installation and the one-time state; load() links them.
 import { h, iconAction, setBusy } from "../dom.js";
 import { t } from "../i18n.js";
 import { sentence } from "./create.js";
@@ -15,11 +16,24 @@ export function pendingLink(query) {
   return { installationId: id, state };
 }
 
-// What the status line says for { configured, installation }; null reads as not configured.
+// What the status line says for { configured, installation, clientId, appClientId,
+// signInClientId }; null reads as not configured.
 export function appStatus(s) {
   if (!s?.configured) return t("app.off");
+  if (s.clientId === "mismatch")
+    return t("app.mismatch", { app: s.appClientId, signIn: s.signInClientId });
   if (!s.installation) return t("app.none");
   return t("app.linked", { account: s.installation.account });
+}
+
+// The steps that fix the App's state, in order: sign-in on another client ID first, then a
+// workspace with no installation linked; none when nothing needs fixing.
+export function appSteps(s) {
+  if (!s?.configured) return [];
+  if (s.clientId === "mismatch")
+    return [1, 2, 3, 4].map((n) => t(`app.fix.client.${n}`));
+  if (!s.installation) return [1, 2, 3, 4].map((n) => t(`app.fix.link.${n}`));
+  return [];
 }
 
 // appSection({ api, toast, navigate, clear }): navigate(url) opens the App's install page;
@@ -31,6 +45,7 @@ export function appSection({
   clear = () => {},
 }) {
   const status = h("p", { class: "setup-text", "aria-live": "polite" });
+  const steps = h("ol", { class: "setup-steps", hidden: true });
   const button = iconAction("button", {
     name: "add",
     label: t("app.install"),
@@ -44,12 +59,16 @@ export function appSection({
     h("h2", { class: "setup-title", id: "setup-app" }, t("app.title")),
     h("p", { class: "setup-text" }, t("app.text")),
     status,
+    steps,
     h("div", { class: "setup-actions" }, button),
   );
 
   function show(s) {
     status.textContent = appStatus(s);
-    button.disabled = !s?.configured;
+    const fix = appSteps(s);
+    steps.replaceChildren(...fix.map((text) => h("li", {}, text)));
+    steps.hidden = fix.length === 0;
+    button.disabled = !s?.configured || s.clientId === "mismatch";
   }
 
   async function install() {
