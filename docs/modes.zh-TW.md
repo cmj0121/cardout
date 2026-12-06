@@ -70,7 +70,8 @@ cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.
 ```
 
 伺服器仍然沒有內建 TLS：請在前方放一個 TLS proxy（見[在 TLS proxy 後方](#在-tls-proxy-後方)）。
-要與團隊共用伺服器，見[團隊 service 模式](#團隊-service-模式)。
+要與團隊共用伺服器，見[團隊 service 模式](#團隊-service-模式)。讓其他人使用之前，請先逐項確認
+[上線 production 前檢查清單](#上線-production-前檢查清單)。
 
 | 設定                    | 值                                                                                      |
 | ----------------------- | --------------------------------------------------------------------------------------- |
@@ -295,6 +296,25 @@ server {
 Service 模式把擁有者、token 與登入都留在 CardOut 之內。如果你已經在使用 tunnel 或存取 proxy，例如 Tailscale 或
 Cloudflare Access，也可以讓 CardOut 維持 standalone 模式，把 tunnel 放在前方，以 loopback `Host`（例如
 `127.0.0.1:8080`）轉送到 loopback 位址。這樣 CardOut 不需要 token 或擁有者，但誰能進入就交由該服務商決定。
+
+## 上線 production 前檢查清單
+
+Service 模式的伺服器開放給你以外的人使用之前，請確認以下四項。每一項只是摘要，細節在它連到的段落。
+
+1. **前方有 TLS proxy。** 伺服器不提供 TLS，所以請在它前方放 Caddy、nginx 或其他 TLS proxy，並給 `--public-url`
+   一個 `https://` origin。在 Compose 下，內附的 Caddy 只在 port 8080 提供純 HTTP：請把 TLS proxy 放在它前方，並把該
+   proxy 的位址範圍列入 `CARDOUT_PROXY_TRUSTED`。見[在 TLS proxy 後方](#在-tls-proxy-後方)與 [Compose](#compose)。
+2. **`CARDOUT_TRUSTED_PROXY` 指定了這個 proxy。** 只有來自這個範圍（或 `--trusted-proxy`）的對端，
+   `X-Forwarded-Proto: https` 才會被採信。它讓 cookie 帶上 `Secure` 並加上 `Strict-Transport-Security`；開啟 GitHub
+   登入且公開 URL 為 `https://` 時，少了它伺服器會拒絕啟動。只列出 proxy 連線來源的位址：proxy 在同一台主機上時用
+   `127.0.0.1/32`，Compose 下用 Docker 網路的範圍。見 [Service 模式](#service-模式)與 [Compose](#compose)。
+3. **PostgreSQL 以非 superuser 的 role 連線。** PostgreSQL 永遠不會對 superuser 或具 `BYPASSRLS` 的 role 套用
+   workspace 之間的 row-level security，伺服器以這種 role 連線時會在啟動時記錄警告。`pg` profile 的
+   `POSTGRES_USER` 就是 superuser。請依[非 superuser 的 role](#非-superuser-的-role) 給 CardOut 一個專用 role
+   （另見 [Workspace](#workspace)）。SQLite 沒有 row-level security，也只有 `default`，因此這項不適用。
+4. **`POSTGRES_PASSWORD` 不是 `change-me`。** `pg` profile 的管理者密碼預設為佔位值 `change-me`。請在第一次
+   `make up` 之前於 `.env` 設定你自己的密碼。映像檔只在建立 `pg-data-19` volume 時使用它，所以 volume 已經存在時，
+   還要在 `psql` 中執行 `ALTER ROLE cardout PASSWORD '<password>'`。見 [Compose](#compose)。
 
 ## 伺服器如何讀取你的程式碼
 
@@ -682,7 +702,8 @@ CARDOUT_DB_DRIVER=postgres CARDOUT_DB_DSN='postgres://cardout:change-me@localhos
 `--db` 旗標已移除：`cardout serve --db cards.db` 改為 `CARDOUT_DB_DSN=cards.db cardout serve`，
 或在 `.env` 中寫入 `CARDOUT_DB_DSN=cards.db`。預設檔案 `cardout.db` 不變。
 
-要使用 PostgreSQL，請建立一個空的資料庫與可在其中建立資料表的使用者，再讓伺服器指向它：
+要使用 PostgreSQL，請建立一個空的資料庫與可在其中建立資料表的使用者，再讓伺服器指向它。用於 service 模式時，
+這個使用者應是非 superuser 的 role（見[非 superuser 的 role](#非-superuser-的-role)）：
 
 ```sh
 CARDOUT_DB_DRIVER=postgres
@@ -780,6 +801,59 @@ bin/cardout migrate down-to 3
 bin/cardout migrate down-to 7
 ```
 
+### 非 superuser 的 role
+
+在 PostgreSQL 上，CardOut 以 row-level security 隔開各個 workspace（見 [Workspace](#workspace)）。它的 migration
+以 `FORCE ROW LEVEL SECURITY` 開啟這些 policy，所以 policy 也約束擁有資料表的 role，也就是 CardOut 連線用的 role。
+但 PostgreSQL 永遠不會對 superuser 或具 `BYPASSRLS` 的 role 套用它們。因此 CardOut 需要一個這樣的 role：
+
+- 可以登入，且既不是 `SUPERUSER` 也沒有 `BYPASSRLS`；
+- 擁有資料庫，才能在它的 `public` schema 中建立資料表：伺服器啟動時以 `CARDOUT_DB_DSN` 中的 role 建立並升級資料表；
+- 擁有該資料庫中已有的每個資料表與函式，policy 才會約束它，之後的升級也才能修改它們。
+
+`pg` profile 的 `POSTGRES_USER`（`cardout`）並不符合。映像檔以它建立資料庫 cluster，因此它是 superuser，會略過
+這些 policy。請把它留作管理者，用於 `psql`、備份與升級，再給 CardOut 一個專用 role，以下稱為 `cardout_app`：
+
+1. 停止所有 CardOut 伺服器；使用 Compose 時執行 `docker compose stop cardout-blue cardout-green`。
+2. 以管理者身分連到 CardOut 的資料庫，建立 role，並把資料庫、其中的資料表與函式交給它。請選一個在 URL 中不需跳脫的
+   密碼，例如以 `openssl rand -hex 24` 產生。在全新、空的資料庫上，迴圈不會找到任何物件，伺服器第一次啟動時會以
+   `cardout_app` 建立資料表：
+
+   ```sh
+   docker compose --profile pg exec -T postgres psql -U cardout -d cardout -v ON_ERROR_STOP=1 <<'SQL'
+   CREATE ROLE cardout_app LOGIN PASSWORD '<app password>' NOSUPERUSER NOBYPASSRLS;
+   ALTER DATABASE cardout OWNER TO cardout_app;
+   DO $$
+   DECLARE o record;
+   BEGIN
+       FOR o IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' LOOP
+           EXECUTE format('ALTER TABLE public.%I OWNER TO cardout_app', o.tablename);
+       END LOOP;
+       FOR o IN SELECT oid::regprocedure AS fn FROM pg_proc WHERE pronamespace = 'public'::regnamespace LOOP
+           EXECUTE format('ALTER FUNCTION %s OWNER TO cardout_app', o.fn);
+       END LOOP;
+   END $$;
+   SQL
+   ```
+
+   不使用 Compose 時，以 superuser 身分用 `psql` 連到 CardOut 的資料庫，執行同樣的 SQL。每個資料表的 sequence 會
+   跟著它一起轉移。這裡不能用 `REASSIGN OWNED BY cardout`：cluster 是以 `cardout` 建立的，它也擁有無法轉移的系統物件。
+
+3. 把 `.env` 中的 `CARDOUT_DB_DSN` 改為新的 role。`POSTGRES_PASSWORD` 仍是管理者的密碼：
+
+   ```sh
+   CARDOUT_DB_DSN=postgres://cardout_app:<app password>@postgres:5432/cardout?sslmode=disable
+   ```
+
+   不使用 Compose 時，把 `postgres` 換成你的資料庫主機。
+
+4. 啟動伺服器，使用 Compose 時執行 `CARDOUT_DB_DRIVER=postgres make up`。它不再記錄
+   `the database role is a superuser or has BYPASSRLS`。要自行檢查這個 role，
+   `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = 'cardout_app'` 兩欄都是 `f`。
+
+備份與還原請依[備份與還原](#備份與還原)：以 `cardout_app` 執行 `pg_dump` 需要 `--enable-row-security`，以管理者
+身分還原需要 `--role cardout_app`。
+
 ### 備份與還原
 
 備份就是整個資料庫：card、activity、rules、member 與 grant，也包含 [`cardout export`](#compose) 不會匯出的 agent
@@ -824,8 +898,12 @@ make restore FILE=cardout-backup.db    # 停止兩個顏色、還原，再啟動
 `pg_dump` 在伺服器運作中也能取得一致的副本：
 
 ```sh
-(umask 077; pg_dump -Fc -d "$CARDOUT_DB_DSN" -f cardout.dump)
+(umask 077; pg_dump -Fc --enable-row-security -d "$CARDOUT_DB_DSN" -f cardout.dump)
 ```
+
+`--enable-row-security` 讓 `pg_dump` 能以受 policy 約束的 role 執行（見[非 superuser 的 role](#非-superuser-的-role)）。
+少了它，`pg_dump` 會以 `query would be affected by row-level security policy` 停止。`pg_dump` 不設定 workspace，
+所以 dump 仍包含每個 workspace 的資料列。
 
 還原前先停止所有 CardOut 伺服器，再以伺服器連線用的使用者還原到資料庫，讓資料表維持原本的擁有者，workspace 之間的
 row-level security 也繼續生效：
@@ -838,7 +916,8 @@ pg_restore --clean --if-exists --no-owner -d "$CARDOUT_DB_DSN" cardout.dump
 `(umask 077; docker compose --profile pg exec -T postgres pg_dump -Fc -U cardout cardout > cardout.dump)`；停止兩個顏色
 （`docker compose stop cardout-blue cardout-green`）後執行
 `docker compose --profile pg exec -T postgres pg_restore --clean --if-exists --no-owner -U cardout -d cardout < cardout.dump`，
-再執行 `make up`。
+再執行 `make up`。CardOut 改以專用 role 連線後，請在這個 `pg_restore` 加上 `--role cardout_app`，還原出的資料表
+才會再次屬於該 role，而不是 superuser。
 
 ## 團隊 service 模式
 
@@ -864,7 +943,8 @@ pg_restore --clean --if-exists --no-owner -d "$CARDOUT_DB_DSN" cardout.dump
 ### 設定團隊
 
 1. 以 [GitHub 登入](#service-模式下的登入)在 PostgreSQL 上執行 service 模式（見[儲存](#儲存)），並使用擁有自身資料表、
-   不是 superuser 的 role，row-level security 才會生效。
+   不是 superuser 的 role，row-level security 才會生效（見[非 superuser 的 role](#非-superuser-的-role) 與
+   [上線 production 前檢查清單](#上線-production-前檢查清單)）。
 2. 決定誰可以建立 workspace：`CARDOUT_WORKSPACES_PER_USER`（預設 `3`）。大於 `0` 時，任何 GitHub 帳號都可以登入並建立
    一個 `free` 方案的 workspace；設為 `0` 則只放行擁有者與你加入的成員。先把自架 git 的 host 加入 `CARDOUT_GIT_HOSTS`，
    並在 `CARDOUT_ADMINS` 指定 CardOut 管理員（見 [Workspace](#workspace) 與[方案與 rate limit](#方案與-rate-limit)）。
@@ -935,8 +1015,8 @@ token）的請求在 token 自己的 workspace，bearer token 的請求，以及
 每個請求的交易都會設定 `app.workspace_id`，PostgreSQL 便會隱藏其他 workspace 的資料列，即使查詢忘了過濾也一樣。
 merge check 與 issue sync 會列出所有 workspace 的儲存庫，再在各自的 workspace 中處理每一個。superuser 或具
 `BYPASSRLS` 的 role 會略過這些 policy，伺服器以這種 role 連線時會在啟動時記錄警告：請給 CardOut 一個擁有自身資料表
-的專用 role；`pg` profile 的 `POSTGRES_USER` 是 superuser，並不符合。SQLite 沒有 row-level security，也只有
-`default`。
+的專用 role；`pg` profile 的 `POSTGRES_USER` 是 superuser，並不符合。步驟見[非 superuser 的 role](#非-superuser-的-role)。
+SQLite 沒有 row-level security，也只有 `default`。
 
 版本 16 加入 workspace 的成員；`down-to 15` 會刪除它們，請只在建立 workspace 之前這麼做。`down-to 16` 會移除
 row-level security。
@@ -1219,6 +1299,10 @@ CARDOUT_DB_DRIVER=postgres make up
 `POSTGRES_PASSWORD` 預設為佔位值 `change-me`；使用這個 profile 前請改成你自己的密碼，並在 DSN 中使用同一個。
 它未設定或仍是 `change-me` 時，`make up` 會印出
 `make up: warning: POSTGRES_PASSWORD is unset or the placeholder change-me; set your own in .env`，但仍會啟動。
+
+這個 DSN 以 `POSTGRES_USER` 連線，它是 superuser，會略過 workspace 之間的 row-level security。伺服器開放給其他人
+之前，請給 CardOut 一個專用 role（見[非 superuser 的 role](#非-superuser-的-role) 與
+[上線 production 前檢查清單](#上線-production-前檢查清單)）。
 
 這個 profile 把資料存在 `pg-data-19` volume。PostgreSQL 18 起資料位於 `/var/lib/postgresql/<major>/docker`，
 因此 volume 掛載在 `/var/lib/postgresql`。
