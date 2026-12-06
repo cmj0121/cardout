@@ -653,6 +653,23 @@ export default {
   "app.install": "Install or link the GitHub App",
   "app.off": "This server has no GitHub App configured.",
   "app.none": "No installation is linked to this workspace yet.",
+  "app.mismatch":
+    "GitHub sign-in uses client ID {signIn}, not this GitHub App's own client ID {app}, so no installation can be linked. The server's operator fixes it:",
+  "app.fix.client.1":
+    "On GitHub, open Settings → Developer settings → GitHub Apps → this App (not a separate OAuth App).",
+  "app.fix.client.2":
+    "Set CARDOUT_GITHUB_CLIENT_ID to the App's Client ID, and CARDOUT_GITHUB_CLIENT_SECRET to a client secret generated on that page.",
+  "app.fix.client.3":
+    "Add this board's sign-in callback, ending in /auth/github/callback, to the App's Callback URL.",
+  "app.fix.client.4":
+    "Restart CardOut, sign in again, then come back here to link the installation.",
+  "app.fix.link.1": "Choose Install or link the GitHub App below.",
+  "app.fix.link.2":
+    "On GitHub, pick the account or organization and the repositories, then install.",
+  "app.fix.link.3":
+    "GitHub sends you back here and the board links it: you must be an admin of that organization, or the user it is installed on.",
+  "app.fix.link.4":
+    "When GitHub asks an organization owner to approve the install, choose the button again once they have.",
   "app.linked": "Linked to the installation on {account}.",
   "app.done": "Linked the GitHub App installation on {account}",
   "app.expired":

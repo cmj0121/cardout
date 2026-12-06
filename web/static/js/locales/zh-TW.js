@@ -633,6 +633,21 @@ export default {
   "app.install": "安裝或連結 GitHub App",
   "app.off": "這個伺服器沒有設定 GitHub App。",
   "app.none": "這個 workspace 還沒有連結 installation。",
+  "app.mismatch":
+    "GitHub 登入使用的 client ID 是 {signIn}，不是這個 GitHub App 自己的 client ID {app}，因此無法連結任何 installation。請伺服器管理者修正：",
+  "app.fix.client.1":
+    "在 GitHub 開啟 Settings → Developer settings → GitHub Apps → 這個 App（不是另一個 OAuth App）。",
+  "app.fix.client.2":
+    "把 CARDOUT_GITHUB_CLIENT_ID 設為該 App 的 Client ID，CARDOUT_GITHUB_CLIENT_SECRET 設為在同一頁產生的 client secret。",
+  "app.fix.client.3":
+    "把這個 board 結尾為 /auth/github/callback 的登入 callback 加到 App 的 Callback URL。",
+  "app.fix.client.4":
+    "重新啟動 CardOut、重新登入，再回到這裡連結 installation。",
+  "app.fix.link.1": "按下方的「安裝或連結 GitHub App」。",
+  "app.fix.link.2": "在 GitHub 選擇帳號或組織與 repo，然後安裝。",
+  "app.fix.link.3":
+    "GitHub 會把你送回這裡，由 board 完成連結：你必須是該組織的 admin，或是安裝所在的那個使用者。",
+  "app.fix.link.4": "若 GitHub 請組織 owner 核准安裝，等核准後再按一次按鈕。",
   "app.linked": "已連結 {account} 上的 installation。",
   "app.done": "已連結 {account} 上的 GitHub App installation",
   "app.expired": "這個安裝連結已過期或屬於另一個 session；請在這裡重新開始。",
