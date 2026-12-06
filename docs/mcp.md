@@ -282,6 +282,7 @@ the one `queued_by` looks at, as for a task. Without `plan` it returns no empty 
 | `queued_by` `human`  | The default: only cards whose latest `queue` event is a person's; no event, left out. |
 | `queued_by` `any`    | Cards queued by agents too.                                                           |
 | `agent` set          | Only cards with no `agent`, or whose `agent` that name starts with (ignoring case).   |
+| `model` set          | Only cards with no `model`, or whose `model` it matches as `card_pick` checks it.     |
 | Time runs out        | An empty list.                                                                        |
 | The server stops     | An empty list at once, when it begins [stopping](modes.md#stopping).                  |
 | 16 waits in progress | `busy: too many waiters`: the server holds at most 16 at once. Wait, then call again. |
@@ -485,6 +486,8 @@ A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..10
 | `merge_report`   | any, ignored                                                                                     |
 
 `card_file` also takes `for_agent?`, `model?` and `depends_on?[]`, as each `card_file_tree` node does.
+
+`card_wait` also takes `model?`, the model the caller runs on (see the `card_wait` table above).
 
 `card_block`'s `cause` is one of `question`, `proposal`, `gaps`, `agent_failed` or `rules_change`, and becomes the
 card's `blockCause`; left out, it records `unknown`. The server's own causes and any other value answer `invalid` and
