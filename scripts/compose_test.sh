@@ -13,7 +13,7 @@ cat >"$work/stub/docker" <<'EOF'
 #!/bin/bash
 # Fake docker. State lives in $FAKE: running/<svc>, exists/<svc>,
 # health-fail/<svc>, never-ready/<svc>, interrupt-ready/<svc>, interrupt-stop/<svc>, interrupt-run,
-# interrupt-export, start-fail; every call is appended to $FAKE/log.
+# interrupt-export, start-fail, snapshot-fail; every call is appended to $FAKE/log.
 set -u
 echo "docker $* sum=${CARDOUT_CADDYFILE_SUM:-}" >>"$FAKE/log"
 # interrupt sends TERM to compose.sh, past the command substitution that may run docker.
@@ -89,6 +89,7 @@ exec)
 			[ -e "$FAKE/interrupt-export" ] && interrupt && exit 1
 			echo '{"cards":[]}'
 			;;
+		*"cardout backup --file -"*) printf 'SQLite format 3' ;;
 		*) exit 1 ;;
 		esac
 		;;
@@ -96,6 +97,10 @@ exec)
 	;;
 run)
 	[ -e "$FAKE/interrupt-run" ] && interrupt
+	case "$*" in
+	*" snapshot "*) [ -e "$FAKE/snapshot-fail" ] && exit 1 ;;
+	*" backup --file -"*) printf 'SQLite format 3' ;;
+	esac
 	exit 0
 	;;
 down) ;;
@@ -153,6 +158,14 @@ run_cmd() {
 
 running() { [ -e "$FAKE/running/$1" ]; }
 logged() { grep -q -- "$1" "$FAKE/log"; }
+# before passes when the first log line matching $1 comes before the first matching $2.
+before() {
+	local a b
+	a=$(grep -n -- "$1" "$FAKE/log" | head -n 1 | cut -d: -f1)
+	b=$(grep -n -- "$2" "$FAKE/log" | head -n 1 | cut -d: -f1)
+	[ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]
+}
+snapshot_call="run --rm --no-deps --pull never -T cardout-blue snapshot --dir /data/snapshots --keep"
 
 setup fresh
 run_up || fail "exit $?: $(cat "$FAKE/out")"
@@ -162,6 +175,31 @@ logged "up -d --no-build --remove-orphans proxy cardout-blue" || fail "fresh sta
 logged "update --restart=unless-stopped id-cardout-blue" || fail "restart policy not set"
 logged "sum=[0-9]" || fail "Caddyfile checksum not passed to compose"
 grep -q "ready at http://localhost:8080$" "$FAKE/out" || fail "wrong URL: $(tail -1 "$FAKE/out")"
+
+setup snapshot-fresh
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+before "$snapshot_call 5" "up -d --no-build --remove-orphans proxy cardout-blue" ||
+	fail "no snapshot before the first start: $(cat "$FAKE/log")"
+
+setup snapshot-switch proxy cardout-blue
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+before "$snapshot_call 5" "force-recreate cardout-green" ||
+	fail "no snapshot before the new color starts: $(cat "$FAKE/log")"
+
+setup snapshot-keep proxy cardout-blue
+run_up CARDOUT_SNAPSHOT_KEEP=3 || fail "exit $?: $(cat "$FAKE/out")"
+logged "$snapshot_call 3" || fail "CARDOUT_SNAPSHOT_KEEP not passed: $(cat "$FAKE/log")"
+
+setup snapshot-fail proxy cardout-blue
+touch "$FAKE/snapshot-fail"
+run_up && fail "make up succeeded without a snapshot"
+grep -q "could not snapshot the database" "$FAKE/out" || fail "no snapshot message: $(cat "$FAKE/out")"
+running cardout-blue || fail "cardout-blue was stopped"
+[ -e "$FAKE/exists/cardout-green" ] && fail "cardout-green was started"
+
+setup snapshot-pg
+run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass || fail "exit $?: $(cat "$FAKE/out")"
+logged " snapshot " && fail "snapshot taken on postgres"
 
 setup host-port
 run_up CARDOUT_HOST_PORT=18080 || fail "exit $?"
@@ -276,6 +314,46 @@ mkdir -p "$FAKE/export"
 touch "$FAKE/interrupt-export"
 run_cmd export "$FAKE/export/board.json" && fail "export succeeded"
 [ -z "$(ls "$FAKE/export")" ] || fail "export left: $(ls "$FAKE/export")"
+
+setup backup proxy cardout-blue
+mkdir -p "$FAKE/backup"
+run_cmd backup "$FAKE/backup/cardout.db" || fail "exit $?: $(cat "$FAKE/out")"
+[ "$(ls "$FAKE/backup")" = "cardout.db" ] || fail "backup left: $(ls "$FAKE/backup")"
+[ "$(cat "$FAKE/backup/cardout.db")" = "SQLite format 3" ] || fail "backup content: $(cat "$FAKE/backup/cardout.db")"
+logged "exec -T cardout-blue cardout backup --file -" || fail "backup did not read the running color"
+
+setup backup-stopped
+mkdir -p "$FAKE/backup"
+run_cmd backup "$FAKE/backup/cardout.db" || fail "exit $?: $(cat "$FAKE/out")"
+[ "$(cat "$FAKE/backup/cardout.db")" = "SQLite format 3" ] || fail "backup content: $(cat "$FAKE/backup/cardout.db")"
+logged "run --rm --no-deps --pull never -T cardout-blue backup --file -" || fail "backup did not run a one-off container"
+
+setup backup-exists proxy cardout-blue
+mkdir -p "$FAKE/backup"
+echo keep >"$FAKE/backup/cardout.db"
+run_cmd backup "$FAKE/backup/cardout.db" && fail "backup overwrote a file"
+[ "$(cat "$FAKE/backup/cardout.db")" = "keep" ] || fail "existing file changed"
+
+setup backup-pg proxy cardout-blue
+mkdir -p "$FAKE/backup"
+env -i PATH="$work/stub:/usr/bin:/bin" FAKE="$FAKE" CARDOUT_DB_DRIVER=postgres \
+	bash "$repo/scripts/compose.sh" backup "$FAKE/backup/cardout.db" >"$FAKE/out" 2>&1 && fail "backup ran on postgres"
+grep -q "pg_dump" "$FAKE/out" || fail "no pg_dump hint: $(cat "$FAKE/out")"
+
+setup restore proxy cardout-blue
+run_cmd restore "$board" || fail "exit $?: $(cat "$FAKE/out")"
+logged "run --rm --no-deps --pull never -T cardout-blue restore --file -" || fail "restore not run"
+before "stop -t 20 cardout-blue cardout-green" "cardout-blue restore --file -" || fail "restore ran with the server up"
+running cardout-blue || fail "cardout-blue was not started again"
+
+setup restore-interrupted proxy cardout-blue
+touch "$FAKE/interrupt-run"
+run_cmd restore "$board" && fail "restore succeeded"
+running cardout-blue || fail "cardout-blue was not started again"
+
+setup restore-missing proxy cardout-blue
+run_cmd restore "$work/no-such-backup.db" && fail "restore of a missing file succeeded"
+logged "stop" && fail "a missing backup stopped the server"
 
 root="$(cd "$src/.." && pwd)"
 
