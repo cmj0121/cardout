@@ -1,0 +1,166 @@
+package main
+
+import (
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/rs/zerolog"
+
+	"github.com/cmj0121/cardout/internal/store"
+)
+
+func seedBoard(t *testing.T, dsn, subject string) {
+	t.Helper()
+	ctx := context.Background()
+	st, err := store.OpenSQLite(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	repo, err := st.CreateRepo(ctx, store.NewRepo{URL: "https://example.invalid/cli/" + subject, Name: subject})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateCard(ctx, store.NewCard{Repo: repo.Hash, Type: "task", Subject: subject}, store.Actor{Kind: "human", Name: "ada"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func boardSubjects(t *testing.T, dsn string) []string {
+	t.Helper()
+	st, err := store.OpenSQLite(context.Background(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	repos, err := st.ListRepos(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, r := range repos {
+		cards, err := st.ListCards(context.Background(), store.CardFilter{Repo: r.Hash})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range cards {
+			out = append(out, c.Subject)
+		}
+	}
+	return out
+}
+
+// runOn runs cmd on the SQLite database at dsn; dbConfig clears the DSN variable each run.
+func runOn(t *testing.T, dsn string, cmd interface{ Run(zerolog.Logger) error }) error {
+	t.Helper()
+	t.Setenv(dbDriverEnv, "sqlite")
+	t.Setenv(dbDSNEnv, dsn)
+	return cmd.Run(zerolog.Nop())
+}
+
+func TestBackupRestoreCommands(t *testing.T) {
+	dsn := useSQLite(t)
+	seedBoard(t, dsn, "before")
+	file := filepath.Join(t.TempDir(), "backup.db")
+	if err := runOn(t, dsn, &BackupCmd{File: file}); err != nil {
+		t.Fatal(err)
+	}
+	seedBoard(t, dsn, "after")
+
+	if err := runOn(t, dsn, &RestoreCmd{File: file}); err != nil {
+		t.Fatal(err)
+	}
+	if got := boardSubjects(t, dsn); len(got) != 1 || got[0] != "before" {
+		t.Fatalf("restored cards = %v", got)
+	}
+	kept, _ := filepath.Glob(dsn + ".pre-restore-*")
+	if len(kept) != 1 {
+		t.Fatalf("pre-restore copies = %v", kept)
+	}
+}
+
+func TestBackupRestoreThroughPipes(t *testing.T) {
+	dsn := useSQLite(t)
+	seedBoard(t, dsn, "piped")
+	out := swapFile(t, &os.Stdout, "")
+	if err := runOn(t, dsn, &BackupCmd{File: "-"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := out.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(out)
+	if err != nil || !strings.HasPrefix(string(data), "SQLite format 3\x00") {
+		t.Fatalf("stdout is not a SQLite file: %d bytes, %v", len(data), err)
+	}
+
+	fresh := useSQLite(t)
+	swapFile(t, &os.Stdin, string(data))
+	if err := runOn(t, fresh, &RestoreCmd{File: "-"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := boardSubjects(t, fresh); len(got) != 1 || got[0] != "piped" {
+		t.Fatalf("restored cards = %v", got)
+	}
+	for _, d := range []string{filepath.Dir(dsn), filepath.Dir(fresh)} {
+		if left, _ := filepath.Glob(filepath.Join(d, ".cardout-*")); len(left) != 0 {
+			t.Fatalf("staging left in %s: %v", d, left)
+		}
+	}
+}
+
+func TestRestoreRefusesWhileServing(t *testing.T) {
+	dsn := useSQLite(t)
+	seedBoard(t, dsn, "live")
+	file := filepath.Join(t.TempDir(), "backup.db")
+	if err := runOn(t, dsn, &BackupCmd{File: file}); err != nil {
+		t.Fatal(err)
+	}
+	holdLeader(t, dsn)
+	if err := runOn(t, dsn, &RestoreCmd{File: file}); err == nil || !strings.Contains(err.Error(), "stop it before restore") {
+		t.Fatalf("restore under a running server: err = %v", err)
+	}
+}
+
+func TestSnapshotCommand(t *testing.T) {
+	dsn := useSQLite(t)
+	if err := runOn(t, dsn, &SnapshotCmd{Dir: "snapshots", Keep: 2}); err != nil {
+		t.Fatalf("snapshot without a database: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(dsn), "snapshots")); !os.IsNotExist(err) {
+		t.Fatalf("snapshot dir made without a database: %v", err)
+	}
+	seedBoard(t, dsn, "snap")
+	for range 3 {
+		if err := runOn(t, dsn, &SnapshotCmd{Dir: "snapshots", Keep: 2}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	left, _ := filepath.Glob(filepath.Join(filepath.Dir(dsn), "snapshots", "cardout-*.db"))
+	if len(left) != 2 {
+		t.Fatalf("snapshots kept = %v, want 2", left)
+	}
+}
+
+func TestBackupCommandsRefusePostgres(t *testing.T) {
+	t.Setenv(dbDriverEnv, "postgres")
+	t.Setenv(dbDSNEnv, "postgres://cardout@127.0.0.1:1/cardout")
+	err := (&BackupCmd{File: filepath.Join(t.TempDir(), "b.db")}).Run(zerolog.Nop())
+	if err == nil || !strings.Contains(err.Error(), "pg_dump") {
+		t.Fatalf("backup on postgres: err = %v", err)
+	}
+	t.Setenv(dbDSNEnv, "postgres://cardout@127.0.0.1:1/cardout")
+	err = (&RestoreCmd{File: filepath.Join(t.TempDir(), "b.db")}).Run(zerolog.Nop())
+	if err == nil || !strings.Contains(err.Error(), "pg_restore") {
+		t.Fatalf("restore on postgres: err = %v", err)
+	}
+	t.Setenv(dbDSNEnv, "postgres://cardout@127.0.0.1:1/cardout")
+	err = (&SnapshotCmd{Dir: t.TempDir(), Keep: 1}).Run(zerolog.Nop())
+	if err == nil || !strings.Contains(err.Error(), "pg_dump") {
+		t.Fatalf("snapshot on postgres: err = %v", err)
+	}
+}
