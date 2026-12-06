@@ -29,6 +29,28 @@ the drain. Both examples allow 15s before a hard kill (`TimeoutStopSec=15`, `Exi
 `docker stop -t 15`): Docker's default 10s equals drain plus shutdown and leaves no margin. The drain only helps
 behind a load balancer that polls `/readyz`.
 
+## Backup and restore
+
+With SQLite, the `cardout` binary backs the database up and restores it; run it in the service's working directory,
+as the service's user, with the same `CARDOUT_DB_DSN`. A backup holds every table, tokens, sessions and keys
+included, so keep it private, and keep `CARDOUT_SECRET` with it. See
+[Backup and restore](../docs/modes.md#backup-and-restore) for what each command checks.
+
+- `cardout backup --file <path>` runs while the service is up; `--file -` writes to stdout.
+- `cardout snapshot --keep 5` writes a timestamped copy to `snapshots/` and keeps the newest five. Take one before
+  every upgrade: the service upgrades the tables when it starts and takes no backup itself.
+- `cardout restore --file <path>` needs the service stopped; `--file -` reads stdin. The replaced database stays
+  beside it as `cardout.db.pre-restore-<time>`.
+
+With PostgreSQL, use `pg_dump` while the service runs and `pg_restore` with it stopped:
+
+```sh
+(umask 077; pg_dump -Fc -d "$CARDOUT_DB_DSN" -f cardout.dump)
+pg_restore --clean --if-exists --no-owner -d "$CARDOUT_DB_DSN" cardout.dump   # service stopped
+```
+
+Each service section below shows the SQLite commands for its layout.
+
 ## systemd (Linux)
 
 ### Install (systemd)
@@ -66,10 +88,25 @@ journalctl -u cardout -f
 
 ```sh
 sudo install -m 0755 cardout /usr/local/bin/cardout
+sudo -u cardout sh -c 'cd /var/lib/cardout && /usr/local/bin/cardout snapshot --keep 5'
 sudo systemctl restart cardout
 ```
 
-Migrations run at start-up. After editing the unit, run `sudo systemctl daemon-reload` before restarting.
+Migrations run at start-up, so the snapshot in `/var/lib/cardout/snapshots/` is the copy from before them. The
+snapshot does not migrate, so the new binary can take it while the old one still serves. After editing the unit,
+run `sudo systemctl daemon-reload` before restarting.
+
+### Backup and restore (systemd)
+
+`sudo -u cardout` does not read `/etc/cardout/cardout.env`: when it sets `CARDOUT_DB_DSN`, pass the same value in
+the `sh -c` line. Stdout and stdin keep the file out of the service's directory:
+
+```sh
+(umask 077; sudo -u cardout sh -c 'cd /var/lib/cardout && cardout backup --file -' > cardout-backup.db)
+sudo systemctl stop cardout
+sudo -u cardout sh -c 'cd /var/lib/cardout && cardout restore --file -' < cardout-backup.db
+sudo systemctl start cardout
+```
 
 ### Uninstall (systemd)
 
@@ -192,13 +229,26 @@ tail -f ~/Library/Logs/cardout/cardout.log
 
 ### Upgrade (launchd)
 
-Replace the binary, then restart the agent:
+Replace the binary, take a snapshot, then restart the agent:
 
 ```sh
+(cd ~/Library/Application\ Support/cardout && cardout snapshot --keep 5)
 launchctl kickstart -k gui/$(id -u)/com.cardout.server
 ```
 
 After editing the plist, `bootout` and `bootstrap` it again.
+
+### Backup and restore (launchd)
+
+cardout reads the `.env` of the working directory, so run it there:
+
+```sh
+cd ~/Library/Application\ Support/cardout
+cardout backup --file ~/cardout-backup.db
+launchctl bootout gui/$(id -u)/com.cardout.server
+cardout restore --file ~/cardout-backup.db
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.cardout.server.plist
+```
 
 ### Uninstall (launchd)
 

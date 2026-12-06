@@ -29,6 +29,27 @@ client 位址與 scheme。
 直接使用 `docker run` 時，請加上 `--stop-timeout 15`（或使用 `docker stop -t 15`）：Docker 預設的 10 秒
 恰好等於 drain 加上關閉的時間，沒有任何餘裕。Drain 只在輪詢 `/readyz` 的 load balancer 後方才有幫助。
 
+## 備份與還原
+
+使用 SQLite 時，由 `cardout` 執行檔備份與還原資料庫；請在服務的工作目錄、以服務的使用者、用相同的 `CARDOUT_DB_DSN`
+執行。備份含有所有資料表，包括 token、session 與金鑰，請妥善保管，並一併保留 `CARDOUT_SECRET`。各指令會檢查什麼，見
+[備份與還原](../docs/modes.zh-TW.md#備份與還原)。
+
+- `cardout backup --file <path>` 可在服務運作中執行；`--file -` 寫到 stdout。
+- `cardout snapshot --keep 5` 在 `snapshots/` 寫入一份帶時間戳記的副本，只保留最新五份。每次升級前都先做一份：
+  服務啟動時會升級資料表，自己不會先備份。
+- `cardout restore --file <path>` 需要先停止服務；`--file -` 從 stdin 讀取。被取代的資料庫會留在旁邊，名為
+  `cardout.db.pre-restore-<time>`。
+
+使用 PostgreSQL 時，服務運作中用 `pg_dump`，停止服務後用 `pg_restore`：
+
+```sh
+(umask 077; pg_dump -Fc -d "$CARDOUT_DB_DSN" -f cardout.dump)
+pg_restore --clean --if-exists --no-owner -d "$CARDOUT_DB_DSN" cardout.dump   # 服務已停止
+```
+
+下方各服務段落列出符合其目錄配置的 SQLite 指令。
+
 ## systemd（Linux）
 
 ### 安裝（systemd）
@@ -66,10 +87,24 @@ journalctl -u cardout -f
 
 ```sh
 sudo install -m 0755 cardout /usr/local/bin/cardout
+sudo -u cardout sh -c 'cd /var/lib/cardout && /usr/local/bin/cardout snapshot --keep 5'
 sudo systemctl restart cardout
 ```
 
-Migration 會在啟動時執行。編輯 unit 後，請先執行 `sudo systemctl daemon-reload` 再重新啟動。
+Migration 會在啟動時執行，因此 `/var/lib/cardout/snapshots/` 中的 snapshot 就是 migrate 之前的副本。snapshot 不會
+migrate，所以舊版仍在服務時就能用新執行檔做。編輯 unit 後，請先執行 `sudo systemctl daemon-reload` 再重新啟動。
+
+### 備份與還原（systemd）
+
+`sudo -u cardout` 不會讀取 `/etc/cardout/cardout.env`：若其中設定了 `CARDOUT_DB_DSN`，請在 `sh -c` 那行傳入相同的值。
+透過 stdout 與 stdin，檔案不必放進服務的目錄：
+
+```sh
+(umask 077; sudo -u cardout sh -c 'cd /var/lib/cardout && cardout backup --file -' > cardout-backup.db)
+sudo systemctl stop cardout
+sudo -u cardout sh -c 'cd /var/lib/cardout && cardout restore --file -' < cardout-backup.db
+sudo systemctl start cardout
+```
 
 ### 移除（systemd）
 
@@ -189,13 +224,26 @@ tail -f ~/Library/Logs/cardout/cardout.log
 
 ### 升級（launchd）
 
-替換執行檔後，重新啟動 agent：
+替換執行檔、做一份 snapshot，再重新啟動 agent：
 
 ```sh
+(cd ~/Library/Application\ Support/cardout && cardout snapshot --keep 5)
 launchctl kickstart -k gui/$(id -u)/com.cardout.server
 ```
 
 編輯 plist 後，請先 `bootout` 再重新 `bootstrap`。
+
+### 備份與還原（launchd）
+
+cardout 會讀取工作目錄中的 `.env`，所以請在那裡執行：
+
+```sh
+cd ~/Library/Application\ Support/cardout
+cardout backup --file ~/cardout-backup.db
+launchctl bootout gui/$(id -u)/com.cardout.server
+cardout restore --file ~/cardout-backup.db
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.cardout.server.plist
+```
 
 ### 移除（launchd）
 

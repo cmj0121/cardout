@@ -654,8 +654,8 @@ CARDOUT_DB_DSN=postgres://cardout:change-me@localhost:5432/cardout?sslmode=disab
 - 對同一儲存庫的寫入會鎖定該儲存庫，因此會逐一進行，與 SQLite 檔案相同。對不同儲存庫的寫入則平行進行。
   等待 lock 超過 30 秒的寫入會放棄，並以 `503` 與錯誤代碼 `busy` 回應；請重試。
 
-切換儲存方式會從空的資料庫開始：CardOut 不會把 card 從 SQLite 複製到 PostgreSQL，
-也不會在升級資料表前備份資料庫。請以資料庫本身的工具備份。
+切換儲存方式會從空的資料庫開始：CardOut 不會把 card 從 SQLite 複製到 PostgreSQL。伺服器不會在升級資料表前備份
+資料庫：請先備份（見[備份與還原](#備份與還原)）；SQLite volume 則由 `make up` 自動留一份 snapshot。
 
 若也想留一份看板檔，請在安裝新版之前，用舊的 binary 執行 `cardout export`。在 Compose 以外，新 binary 的
 `cardout export` 會拒絕較舊的 schema，直到它的 `cardout serve` 完成 migrate 為止（見[從原始碼建置](build.zh-TW.md)）。
@@ -733,6 +733,66 @@ bin/cardout migrate down-to 3
 ```sh
 bin/cardout migrate down-to 7
 ```
+
+### 備份與還原
+
+備份就是整個資料庫：card、activity、rules、member 與 grant，也包含 [`cardout export`](#compose) 不會匯出的 agent
+token、登入 session、加密保存的 repository token 與 workspace 金鑰。請像保管 `CARDOUT_SECRET` 一樣保管備份，也要保留
+那份 secret：備份中加密的 token 只能用寫入它的伺服器的 secret（或 `CARDOUT_SECRET_PREVIOUS` 中的前一把）打開。
+
+**SQLite。** 映像檔裡沒有 `sqlite3`，因此由 `cardout` 執行檔處理，`CARDOUT_DB_DRIVER` 與 `CARDOUT_DB_DSN` 與伺服器相同：
+
+```sh
+cardout backup --file cardout-backup.db      # serve 運作中也能安全執行
+cardout restore --file cardout-backup.db     # 先停止 serve
+cardout snapshot --dir snapshots --keep 5    # 帶時間戳記的備份，只保留最新 5 份
+```
+
+- `cardout backup --file <path>` 以 `VACUUM INTO` 複製資料庫，只用一個讀取 transaction，因此伺服器寫入時也能執行，
+  也不需要 leader lock。它先在 `<path>` 旁寫暫存檔，以 `PRAGMA integrity_check` 檢查通過後才放到 `<path>`，權限
+  `0600`。`<path>` 已存在時會拒絕。`--file -` 把備份寫到 stdout，會先暫存在資料庫旁邊。
+- `cardout restore --file <path>` 不等待地取得 leader lock，因此伺服器運作中會拒絕：
+  `the server holds the database lock; stop it before restore`。它會檢查備份（`PRAGMA integrity_check`、有 CardOut
+  schema、資料表版本不比執行檔新），把要被取代的資料庫備份成 `<db>.pre-restore-<time>`，刪除該資料庫的 `-wal` 與
+  `-shm` 檔，再把備份換上。`--file -` 從 stdin 讀取備份。資料表版本較舊的備份會在下次 `cardout serve` 時升級。
+  要撤銷一次還原，用同樣方式還原那份 `.pre-restore-` 檔即可。
+- `cardout snapshot` 在 `--dir`（預設為資料庫旁的 `snapshots`，以 `0700` 建立）寫入 `cardout-<UTC time>.db`，並只保留
+  該目錄中最新的 `--keep` 份（預設 5）。還沒有資料庫時不做任何事。
+
+**Compose。** `make up` 在啟動會升級資料表的新顏色之前，先用新映像檔執行
+`cardout snapshot --dir /data/snapshots --keep ${CARDOUT_SNAPSHOT_KEEP:-5}`，所以每次升級都會在 `cardout-data` volume
+留下一份帶時間戳記的副本。snapshot 失敗時，`make up` 會停下並印出 `make up: could not snapshot the database; the
+running version was left in place`。PostgreSQL profile 不做 snapshot。
+
+```sh
+make backup FILE=cardout-backup.db     # 從正在服務的顏色備份；都沒在跑時改用一次性容器
+make restore FILE=cardout-backup.db    # 停止兩個顏色、還原，再啟動原本在服務的顏色
+```
+
+`make backup` 遇到已存在的 `FILE` 會拒絕，並以 `0600` 權限寫出。`make restore` 會像 `make import` 一樣停止兩個顏色，
+並把被取代的資料庫留在 volume 中，名為 `cardout.db.pre-restore-<time>`。要還原某份 snapshot，先把它從 volume 複製出來，
+例如 `docker compose run --rm --no-deps -T --entrypoint cat cardout-blue /data/snapshots/<name>.db > snapshot.db`，再執行
+`make restore FILE=snapshot.db`。
+
+**PostgreSQL。** 請使用 PostgreSQL 本身的工具；`cardout backup`、`restore` 與 `snapshot` 會拒絕 `postgres` driver。
+`pg_dump` 在伺服器運作中也能取得一致的副本：
+
+```sh
+(umask 077; pg_dump -Fc -d "$CARDOUT_DB_DSN" -f cardout.dump)
+```
+
+還原前先停止所有 CardOut 伺服器，再以伺服器連線用的使用者還原到資料庫，讓資料表維持原本的擁有者，workspace 之間的
+row-level security 也繼續生效：
+
+```sh
+pg_restore --clean --if-exists --no-owner -d "$CARDOUT_DB_DSN" cardout.dump
+```
+
+使用 Compose 時，在 `postgres` service 裡執行：
+`(umask 077; docker compose --profile pg exec -T postgres pg_dump -Fc -U cardout cardout > cardout.dump)`；停止兩個顏色
+（`docker compose stop cardout-blue cardout-green`）後執行
+`docker compose --profile pg exec -T postgres pg_restore --clean --if-exists --no-owner -U cardout -d cardout < cardout.dump`，
+再執行 `make up`。
 
 ## 團隊 service 模式
 
@@ -1038,7 +1098,7 @@ Caddy 預設不信任任何 peer：它把 `X-Forwarded-For` 設為連線來源�
 容器、移除新色，並印出
 `make up: new version did not become ready; starting the previous version again`。
 已經套用的 migration 無法靠啟動舊版還原；那種情況需要人處理。切換成功後，新色的 restart policy 改為
-`unless-stopped`。
+`unless-stopped`。使用 SQLite 時，`make up` 在啟動新色之前會先在 volume 中留一份資料庫 snapshot（見[備份與還原](#備份與還原)）。
 
 `make up`、`make import` 或 `make export` 失敗或被中斷（Ctrl-C 或 `SIGTERM`）時，結束前會先復原：移除新色、啟動原本
 在服務的那一色，並刪除匯出的暫存檔。再按一次 Ctrl-C 也不會打斷這個步驟。舊色無法再啟動時，會印出
