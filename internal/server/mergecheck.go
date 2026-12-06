@@ -310,7 +310,7 @@ func (m *MergeChecker) logRead(hash, prev string, read store.RepoRead, cause err
 func (m *MergeChecker) source(ctx context.Context, hash string, u store.RepoURL) (gitsrc.Source, int64, error) {
 	token, inst, err := m.creds.tokenOf(ctx, hash, u)
 	if e, ok := errors.AsType[*gitsrc.ReadError](err); ok {
-		m.logger.Warn().Str("repo", hash).Str("reason", e.Reason).Msg("github app installation token unavailable")
+		m.logger.Warn().Str("repo", hash).Str("reason", e.Reason).Msg("repository token unavailable")
 		return gitsrc.Source{}, inst, err
 	}
 	if err != nil {
@@ -329,6 +329,12 @@ func (m *MergeChecker) read(ctx context.Context, hash string, u store.RepoURL) (
 		return src, inst, store.RepoRead{Status: store.ReadUnreadable, Error: err.Error()}, err
 	}
 	branch, err := m.rd.Probe(ctx, src)
+	if e, ok := errors.AsType[*gitsrc.ReadError](err); ok && e.Reason == gitsrc.ReasonAuth && inst == 0 {
+		if token, ok := m.creds.renewLogin(ctx, hash, src.Token); ok {
+			src.Token = token
+			branch, err = m.rd.Probe(ctx, src)
+		}
+	}
 	if err != nil {
 		return src, inst, store.RepoRead{Status: store.ReadUnreadable, Error: err.Error()}, err
 	}

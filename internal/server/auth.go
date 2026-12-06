@@ -438,7 +438,8 @@ func (au *auth) callback(c *gin.Context) {
 	if name == "" {
 		name = u.Login
 	}
-	cookie, err := au.st.SignIn(ctx, store.GitHubAccount{UserID: u.ID, Login: u.Login, Name: name, AvatarURL: u.AvatarURL, Token: tok.AccessToken, OwnerEmail: ownerEmail}, sessionTTL)
+	cookie, err := au.st.SignIn(ctx, store.GitHubAccount{UserID: u.ID, Login: u.Login, Name: name, AvatarURL: u.AvatarURL, Token: tok.AccessToken,
+		OwnerEmail: ownerEmail, RefreshToken: tok.RefreshToken, TokenExpiry: tok.Expiry, RefreshExpiry: refreshExpiry(tok, authNow())}, sessionTTL)
 	if err != nil {
 		fail("profile", au.logger.Error().Err(err), "session not stored")
 		return
@@ -458,6 +459,12 @@ func (au *auth) callback(c *gin.Context) {
 		au.onSignIn(ctx, u.Login)
 	}
 	redirect(c, nextURL(p.next))
+}
+
+// refresh trades a GitHub App user token's refresh token for a new token and refresh token
+// (POST /login/oauth/access_token, grant_type=refresh_token).
+func (au *auth) refresh(ctx context.Context, refreshToken string) (*oauth2.Token, error) {
+	return au.cfg.TokenSource(ctx, &oauth2.Token{RefreshToken: refreshToken}).Token()
 }
 
 // logout ends the session ({"forgetToken": true} also forgets the GitHub account); it needs
