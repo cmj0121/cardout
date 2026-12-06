@@ -129,7 +129,7 @@ type、上層或（看板上顯示的）status 有變的每張 card，含 `key`�
 | `subject`、`summary`、`ac`             | card 的文字；沒有 acceptance criteria 時 `ac` 為 `[]`。                 |
 | `parent`、`rank`                       | 上層的鍵值或 `null`，以及 card 在該 repo 排序中的位置。                 |
 | `hierarchyViolation`                   | 違反[層級](cards.zh-TW.md#類型與階層)的原因，否則為 `null`。            |
-| `pick`                                 | agent 持有 card 時為 `{at, agent, leaseUntil}`，否則為 `null`。         |
+| `pick`                                 | agent 持有 card 時為 `{at, agent, model, leaseUntil}`，否則為 `null`。  |
 | `branch`、`pr`、`agent`、`model`       | 工作成果的位置與由誰處理；未設定時為 `null`。                           |
 | `issue`                                | 連結的 [GitHub issue](#github-issue)，否則為 `null`。                   |
 | `dependsOn`、`waitingOn`、`closedDeps` | 它的[相依](lifecycle.zh-TW.md#相依)：全部、尚未完成的、已關閉的。       |

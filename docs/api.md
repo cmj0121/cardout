@@ -132,7 +132,7 @@ Every endpoint that returns a card returns the same fields:
 | `subject`, `summary`, `ac`             | The card's text; `ac` is `[]` when it has no acceptance criteria.           |
 | `parent`, `rank`                       | The parent's key or `null`, and the card's place in the repo's order.       |
 | `hierarchyViolation`                   | Why it breaks the [hierarchy](cards.md#types-and-hierarchy), else `null`.   |
-| `pick`                                 | `{at, agent, leaseUntil}` while an agent holds the card, else `null`.       |
+| `pick`                                 | `{at, agent, model, leaseUntil}` while an agent holds it, else `null`.      |
 | `branch`, `pr`, `agent`, `model`       | Where the work lives and who works it; `null` when unset.                   |
 | `issue`                                | The linked GitHub issue, else `null` (see [GitHub issues](#github-issues)). |
 | `dependsOn`, `waitingOn`, `closedDeps` | Its [dependencies](lifecycle.md#dependencies): all, not yet done, closed.   |

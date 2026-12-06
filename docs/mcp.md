@@ -471,7 +471,7 @@ A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..10
 | `card_queue`     | `agent`, `key`, `text?`                                                                          |
 | `card_unqueue`   | `agent`, `key`, `text?`                                                                          |
 | `card_convert`   | `agent`, `key`, `type`, `mode?`, `dry_run?`                                                      |
-| `card_pick`      | `agent`, `key`                                                                                   |
+| `card_pick`      | `agent`, `key`, `model?`                                                                         |
 | `card_release`   | `agent`, `key`, `pick_token`, `text?`                                                            |
 | `card_renew`     | `agent`, `key`, `pick_token`                                                                     |
 | `card_status`    | `agent`, `key`, `pick_token`, `to`, `text`, `changes_requested?`                                 |
@@ -493,6 +493,8 @@ human's review) stays in the merge check: once a commit with its trailer lands o
 `verifyBase`, it is marked `merged` and its `blockCause` cleared. A card blocked with any other cause is not checked.
 
 `card_pick` returns the card plus `pick_token`, which every holder tool above takes (see [Pick tokens](#pick-tokens)).
+Its `model?` is the model the agent runs on: the server checks it like a card's `model`, keeps it in the card's
+`pick.model` until the pick ends, and writes it into the `pick` event as `Picked (model <model>)`.
 
 Every tool above that takes `key` also takes `repo?`, the repository a short key `CO-<ID>` is in (see
 [Short keys](#short-keys)).
