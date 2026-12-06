@@ -822,8 +822,8 @@ func (n *notifying) ImportIssues(ctx context.Context, repo string, issues []stor
 	return out, err
 }
 
-func (n *notifying) PickCard(ctx context.Context, key string, by store.Actor) (store.Card, error) {
-	return n.card(ctx)(n.st.PickCard(ctx, key, by))
+func (n *notifying) PickCard(ctx context.Context, key string, model *string, by store.Actor) (store.Card, error) {
+	return n.card(ctx)(n.st.PickCard(ctx, key, model, by))
 }
 
 func (n *notifying) ReleaseCard(ctx context.Context, key, text string, by store.Actor) (store.Card, error) {

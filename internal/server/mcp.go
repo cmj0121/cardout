@@ -322,6 +322,12 @@ type agentKeyIn struct {
 	Repo  string `json:"repo,omitempty" jsonschema:"repository hash the short key CO-<ID> is in; optional"`
 }
 
+// pickIn names the card to pick and the model the picking agent runs on.
+type pickIn struct {
+	agentKeyIn
+	Model *string `json:"model,omitempty" jsonschema:"the model you run on, recorded with the pick; optional"`
+}
+
 // holderKeyIn names a card a holder tool acts on, with the token of its pick.
 type holderKeyIn struct {
 	Agent     string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
@@ -668,7 +674,7 @@ func (m *mcpTools) register(s *mcp.Server) {
 		})
 
 	addTool(s, m, "card_pick", "Pick a task or bug to work on, or a verifying epic or story to verify its goal; check the returned status, it may come back blocked. Keep the returned pick_token: every holder tool on the card needs it.",
-		func(ctx context.Context, in agentKeyIn) (pickOut, error) {
+		func(ctx context.Context, in pickIn) (pickOut, error) {
 			by, err := agentActor(in.Agent)
 			if err != nil {
 				return pickOut{}, err
@@ -677,7 +683,7 @@ func (m *mcpTools) register(s *mcp.Server) {
 			if err != nil {
 				return pickOut{}, err
 			}
-			c, err := st.PickCard(ctx, key, by)
+			c, err := st.PickCard(ctx, key, in.Model, by)
 			return pickOut{Card: c, PickToken: c.PickToken}, err
 		})
 	queueTool := func(name, desc string, fn func(context.Context, string, string, store.Actor) ([]store.Card, error)) {
