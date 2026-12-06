@@ -472,6 +472,26 @@ GitHub 可能在看板不知情的情況下撤銷 token：例如如上所述撤�
 若私有儲存庫需要不論誰登入都能持續被看板讀取，請給它自己的 token（只需對內容有讀取權限的 fine-grained token）：
 這樣它就不依賴你的登入。
 
+### 登入 token 過期時
+
+透過 GitHub App 登入（見 [以 App 的 client ID 登入](#以-app-的-client-id-登入)）拿到的使用者 token，GitHub 會在
+8 小時後讓它過期，另外發一個有效 6 個月的 refresh token。伺服器會保存兩者和各自的過期時間，跟 token 本身一樣用
+`CARDOUT_SECRET` 加密；兩者都不會出現在任何 API 回應或 log 裡。
+
+- **過期之前：** 借用這個登入的儲存庫，會在到期前最多 5 分鐘以 `POST /login/oauth/access_token`、
+  `grant_type=refresh_token` 換新 token，繼續讀取，不需要任何人重新登入。GitHub 用過一次就作廢 refresh token，
+  所以同一個帳號一次只換一次：期間需要它的 request 會等待，並使用那次換到並存下的 token。
+- **GitHub 仍回 `401` 時**（token 被提早撤銷），儲存庫的讀取會換一次 token 再試一次。
+- **refresh token 被拒或已過期時**（App 的授權被撤銷，或 6 個月沒用）：伺服器會丟棄它並記錄
+  `github refused the refresh token: sign in again`，儲存庫顯示無法讀取，錯誤是 `repository unreadable: auth`，
+  處理方式同 [GitHub 拒絕借用的 token 時](#github-拒絕借用的-token-時)；重新登入會存下新的一組。
+- **換 token 時連不上 GitHub：** 尚未過期的 token 照常使用；已過期的會顯示 `repository unreadable: network`，
+  直到下一次檢查換到新 token。
+
+不會過期的 token（用 OAuth App 登入，或 App 關閉了 **Expire user authorization tokens**）不帶 refresh token，
+行為跟以前一樣。儲存庫的讀取、issue 匯入與 issue 同步會換 token；**From GitHub** 的清單與連結 App 的頁面直接使用 session 的 token，
+過期後會請你重新登入。
+
 ### 沒有 token 的儲存庫
 
 既沒有自己的 token、也沒有連結帳號的儲存庫，會不帶 token 讀取 GitHub。私有儲存庫在這種情況下，GitHub 會回應得像它不存在，
