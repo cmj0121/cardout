@@ -1626,10 +1626,10 @@ test("cardFace carries its type for the stacked container look and shows its typ
     });
     assert.equal(face.dataset.type, type);
     assert.equal(face.dataset.key, "CO-3F9A1B2C-7");
-    const [glyph] = findAll(face.children.at(-1), (n) =>
+    const [glyph] = findAll(face.children[1], (n) =>
       cls(n).startsWith("icon icon-"),
     );
-    assert.equal(glyph.attrs.class, `icon icon-${type}`, "in the tile's tip");
+    assert.equal(glyph.attrs.class, `icon icon-${type}`, "on the tile itself");
   }
 });
 
@@ -2004,7 +2004,7 @@ test("the board's one primary is New card, icon only with its tip, in Initial; a
   assert.match(queued.textContent, /No cards match this filter/);
 });
 
-test("a tile keeps one face; its type, agent, waits and full key are in its tip", () => {
+test("a tile always shows its type and agent; its waits and full key are in its tip", () => {
   faceDocument();
   const face = cardFace({
     key: FULL86,
@@ -2013,6 +2013,7 @@ test("a tile keeps one face; its type, agent, waits and full key are in its tip"
     status: "queued",
     subject: "s",
     agent: "codex",
+    model: "gpt-5",
     waitingOn: ["CO-3F9A1B2C-85"],
     pick: {
       agent: "claude",
@@ -2024,37 +2025,53 @@ test("a tile keeps one face; its type, agent, waits and full key are in its tip"
     face.children.map((n) => cls(n)),
     ["card-subject", "tile-foot", "tip tile-tip tip-fixed"],
   );
+  const foot = face.children[1];
   assert.deepEqual(
-    face.children[1].children.map((n) => cls(n)),
+    foot.children.map((n) => cls(n)),
     [
+      "type type-task tile-type",
       "tile-key",
+      "assign-mark",
       "pick-badge",
       "menu-button icon-button tile-menu-button",
       "menu-panel tile-menu",
     ],
   );
+  const [type, , assign] = foot.children;
+  assert.equal(type.attrs.role, "img");
+  assert.equal(type.attrs["aria-label"], "Type: Task");
+  assert.equal(type.attrs.title, "Type: Task");
+  assert.equal(type.textContent, "", "the type shows as its icon only");
+  assert.equal(findAll(type, (n) => cls(n) === "icon icon-task").length, 1);
+  assert.equal(assign.attrs.role, "img");
+  assert.equal(assign.attrs["aria-label"], "For codex agents, model gpt-5");
+  assert.deepEqual(
+    assign.children.map((n) => n.attrs.title),
+    ["codex", "gpt-5"],
+    "a truncated agent or model keeps its full text as a title",
+  );
+
   const tipEl = face.children[2];
   assert.equal(tipEl.attrs.role, "tooltip");
   assert.equal(tipEl.attrs.id, `tile-tip-${FULL86}`);
   assert.deepEqual(
     tipEl.children.map((n) => cls(n)),
-    ["type type-task", "assign-mark", "wait-mark", "tile-tip-key"],
+    ["wait-mark", "tile-tip-key"],
   );
-  assert.match(tipEl.textContent, /Task/);
-  assert.match(tipEl.textContent, /codex/);
+  assert.doesNotMatch(tipEl.textContent, /Task|codex|gpt-5/);
   assert.match(tipEl.textContent, /Waiting on CO-85/);
-  assert.equal(tipEl.children[3].textContent, FULL86);
+  assert.equal(tipEl.children[1].textContent, FULL86);
   const subject = face.children[0];
   assert.equal(subject.attrs["aria-describedby"], `tile-tip-${FULL86}`);
   assert.equal(face.dataset.holdTip, "", "a long press opens the tip");
   assert.equal(findAll(face, (n) => /\btile-detail\b/.test(cls(n))).length, 0);
 });
 
-test("tileTip names the type in zh-TW too", () => {
+test("a tile names its type and agent in zh-TW too", () => {
   faceDocument();
   setLocale("zh-TW");
   try {
-    const tipEl = tileTip({
+    const face = cardFace({
       key: FULL86,
       type: "story",
       status: "queued",
@@ -2062,9 +2079,17 @@ test("tileTip names the type in zh-TW too", () => {
       agent: "codex",
       waitingOn: ["CO-3F9A1B2C-85"],
     });
-    assert.match(tipEl.textContent, new RegExp(zhTW["label.story"]));
+    const [type, , assign] = face.children[1].children;
+    assert.equal(type.attrs["aria-label"], `類型：${zhTW["label.story"]}`);
+    assert.equal(assign.attrs["aria-label"], "指定給 codex agent");
+    const tipEl = tileTip({
+      key: FULL86,
+      type: "story",
+      status: "queued",
+      subject: "s",
+      waitingOn: ["CO-3F9A1B2C-85"],
+    });
     assert.match(tipEl.textContent, /等待 CO-85/);
-    assert.match(tipEl.textContent, /codex/);
   } finally {
     setLocale("en");
   }
@@ -2085,6 +2110,11 @@ test("style.css never toggles a tile's layout on hover or focus", async () => {
   assert.match(
     css,
     /\.board-card:has\(\.card-subject:focus-visible\) > \.tile-tip \{\s*opacity: 1;\s*visibility: visible;/,
+  );
+  assert.match(
+    css,
+    /\.tile-foot \.assign-mark code \{[^}]*white-space: nowrap;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/,
+    "a long agent or model is cut short on the tile, never wrapped",
   );
   assert.match(
     css,
