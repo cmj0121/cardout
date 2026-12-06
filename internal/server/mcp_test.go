@@ -1221,7 +1221,9 @@ func TestMCPCardAgentModel(t *testing.T) {
 	callFail(t, sess, "card_wait", map[string]any{"repo": repoA, "agent": strings.Repeat("a", store.MaxAgentName+1)}, "invalid")
 
 	callFail(t, sess, "card_pick", with("key", codex.Key), "forbidden")
-	if c := call[store.Card](t, sess, "card_pick", map[string]any{"agent": "codex-1", "key": codex.Key}); c.Pick == nil {
+	callFail(t, sess, "card_pick", map[string]any{"agent": "codex-1", "key": codex.Key}, "forbidden")
+	callFail(t, sess, "card_pick", map[string]any{"agent": "codex-1", "key": codex.Key, "model": "gpt-5.1"}, "forbidden")
+	if c := call[store.Card](t, sess, "card_pick", map[string]any{"agent": "codex-1", "key": codex.Key, "model": "openai/gpt-5.1-codex"}); c.Pick == nil {
 		t.Fatalf("codex pick = %+v", c)
 	}
 }
