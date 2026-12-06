@@ -133,16 +133,47 @@ func TestAppInstallationRepos(t *testing.T) {
 	wantReason(t, err, ReasonAuth)
 }
 
+func TestGitHubOrgAdmin(t *testing.T) {
+	g, _ := newTestGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+testToken {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		switch r.URL.EscapedPath() {
+		case "/user/memberships/orgs/octo":
+			_, _ = io.WriteString(w, `{"state":"active","role":"admin","organization":{"login":"octo"}}`)
+		case "/user/memberships/orgs/acme":
+			_, _ = io.WriteString(w, `{"state":"active","role":"member"}`)
+		case "/user/memberships/orgs/pend":
+			_, _ = io.WriteString(w, `{"state":"pending","role":"admin"}`)
+		case "/user/memberships/orgs/bad":
+			_, _ = io.WriteString(w, `not json`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	ctx := context.Background()
+	for org, want := range map[string]bool{"octo": true, "acme": false, "pend": false, "nobody": false, "": false, "octo/x": false} {
+		if got, err := g.OrgAdmin(ctx, testToken, org); err != nil || got != want {
+			t.Errorf("OrgAdmin(%q) = %v, %v; want %v", org, got, err, want)
+		}
+	}
+	_, err := g.OrgAdmin(ctx, testToken, "bad")
+	wantReason(t, err, ReasonUnsupported)
+	_, err = g.OrgAdmin(ctx, "nope", "octo")
+	wantReason(t, err, ReasonAuth)
+}
+
 func TestGitHubUserInstallations(t *testing.T) {
 	g, _ := newTestGitHub(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/user/installations" || r.Header.Get("Authorization") != "Bearer "+testToken {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		_, _ = io.WriteString(w, `{"total_count":2,"installations":[{"id":7,"account":{"login":"octo"}},{"id":9,"account":{"login":"acme"}}]}`)
+		_, _ = io.WriteString(w, `{"total_count":2,"installations":[{"id":7,"account":{"login":"octo","id":9919,"type":"Organization"}},{"id":9,"account":{"login":"acme"}}]}`)
 	})
 	got, err := g.UserInstallations(context.Background(), testToken)
-	if err != nil || len(got) != 2 || got[0] != (UserInstallation{ID: 7, Account: "octo"}) || got[1].Account != "acme" {
+	if err != nil || len(got) != 2 || got[0] != (UserInstallation{ID: 7, Account: "octo", AccountID: 9919, AccountType: "Organization"}) || got[1].Account != "acme" {
 		t.Fatalf("UserInstallations = %+v, %v", got, err)
 	}
 	_, err = g.UserInstallations(context.Background(), "nope")

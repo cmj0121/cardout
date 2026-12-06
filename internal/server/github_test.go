@@ -42,6 +42,10 @@ func (fakeGitHubAPI) UserInstallations(context.Context, string) ([]gitsrc.UserIn
 	return nil, &gitsrc.ReadError{Reason: gitsrc.ReasonUnsupported}
 }
 
+func (fakeGitHubAPI) OrgAdmin(context.Context, string, string) (bool, error) {
+	return false, &gitsrc.ReadError{Reason: gitsrc.ReasonUnsupported}
+}
+
 func (fakeGitHubAPI) RepoIssues(context.Context, string, string) ([]gitsrc.Issue, error) {
 	return nil, &gitsrc.ReadError{Reason: gitsrc.ReasonUnsupported}
 }

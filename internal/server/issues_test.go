@@ -255,7 +255,8 @@ func newInstallIssuesEnv(t *testing.T) (*installEnv, *installIssuesAPI) {
 	t.Helper()
 	loop, stop := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
-	api := &installIssuesAPI{installAPI: &installAPI{fakeGitHubAPI: fakeGitHubAPI{user: octocat}, installs: []gitsrc.UserInstallation{{ID: 7, Account: "octo"}}}}
+	api := &installIssuesAPI{installAPI: &installAPI{fakeGitHubAPI: fakeGitHubAPI{user: octocat}, admins: map[string]bool{"octo": true},
+		installs: []gitsrc.UserInstallation{{ID: 7, Account: "octo", AccountID: 9919, AccountType: "Organization"}}}}
 	rd := &installReader{fakeReader: newFakeReader(), private: map[string]bool{}}
 	ae := newAuthEnv(t, api, WithReader(rd), WithGitHubApp(&fakeApp{}, "whsec_test"), WithMergeCheck(loop, &wg))
 	t.Cleanup(func() { stop(); wg.Wait() })
