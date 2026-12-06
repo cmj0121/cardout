@@ -41,6 +41,7 @@ seo:
 agents:
   parallel: 8
   auto_merge: true
+  merge_method: squash
   auto_queued_by: any
   language: zh-tw
   skills: [wisdom:code, wisdom:review, plugin/skill_x-1]
@@ -52,7 +53,7 @@ agents:
 	want := Rules{
 		DefaultBranch: "trunk", Trailer: "Card-Out", Verify: []string{"make test", "go vet ./..."},
 		MaxRetries: 5, MaxReviewRounds: 7, OnMissingAC: false, HandleTime: 120, MergeInterval: 1, MergeLimit: 100, Visibility: "public", Parallel: 8, AutoMerge: true,
-		AutoQueuedBy: "any", Language: "zh-TW", Skills: []string{"wisdom:code", "wisdom:review", "plugin/skill_x-1"},
+		MergeMethod: "squash", AutoQueuedBy: "any", Language: "zh-TW", Skills: []string{"wisdom:code", "wisdom:review", "plugin/skill_x-1"},
 	}
 	if hash != "3F9A1B2C" || name != "cardout" || !reflect.DeepEqual(r, want) {
 		t.Fatalf("hash = %s, name = %q, rules = %+v", hash, name, r)
@@ -72,6 +73,7 @@ func TestParseRulesBounds(t *testing.T) {
 		"seo:\n  visibility: public", "seo:\n  visibility: private", "seo: {}",
 		"agents:\n  parallel: 1", "agents:\n  parallel: 8", "agents: {}",
 		"agents:\n  auto_queued_by: human", "agents:\n  auto_queued_by: any",
+		"agents:\n  merge_method: merge", "agents:\n  merge_method: rebase", "agents:\n  merge_method: squash",
 		"agents:\n  language: en", "agents:\n  language: zh-TW", "agents:\n  language: zh-Hant-TW", "agents:\n  language: ja",
 		"agents:\n  skills: []", "agents:\n  skills:\n    - wisdom:code\n    - code-review", "agents:\n  skills: [a/b:c_d-e]",
 		"agents:\n  skills: " + skillList(20), "agents:\n  skills: [" + strings.Repeat("s", 100) + "]",
@@ -101,6 +103,8 @@ func TestParseRulesBounds(t *testing.T) {
 		"agents:\n  parallel: 0", "agents:\n  parallel: 9", "agents:\n  parallel: -1", "agents:\n  parallel: two", "agents:\n  serial: 1",
 		"agents:\n  auto_queued_by: agent", "agents:\n  auto_queued_by: \"\"", "agents:\n  auto_queued_by: Human",
 		"agents:\n  auto_queued_by: [human]",
+		"agents:\n  merge_method: ff", "agents:\n  merge_method: \"\"", "agents:\n  merge_method: Merge",
+		"agents:\n  merge_method: [merge]", "agents:\n  merge_method: true",
 		"agents:\n  language: \"\"", "agents:\n  language: zh_TW", "agents:\n  language: Chinese", "agents:\n  language: english",
 		"agents:\n  language: und", "agents:\n  language: e", "agents:\n  language: \"zh TW\"", "agents:\n  language: 42",
 		"agents:\n  language: zh-TW-" + strings.Repeat("a", 30), "agents:\n  language: [en]",
@@ -201,6 +205,40 @@ func TestParseRulesAutoQueuedBy(t *testing.T) {
 	_, _, _, err := ParseRules([]byte(base + "agents:\n  auto_queued_by: agent\n"))
 	if err == nil || !strings.Contains(err.Error(), "agents.auto_queued_by must be human or any") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestParseRulesMergeMethod(t *testing.T) {
+	base := "version: 1\n"
+	for extra, want := range map[string]string{
+		"": "merge", "agents: {}\n": "merge", "agents:\n  merge_method: merge\n": "merge",
+		"agents:\n  merge_method: rebase\n": "rebase", "agents:\n  merge_method: squash\n": "squash",
+	} {
+		_, _, r, err := ParseRules([]byte(base + extra))
+		if err != nil || r.MergeMethod != want {
+			t.Errorf("%q: mergeMethod = %q, %v; want %q", extra, r.MergeMethod, err, want)
+		}
+	}
+	_, _, _, err := ParseRules([]byte(base + "agents:\n  merge_method: fast-forward\n"))
+	if err == nil || !strings.Contains(err.Error(), "agents.merge_method must be merge, rebase or squash") {
+		t.Fatalf("err = %v", err)
+	}
+	err = ParseDefaults([]byte(base + "agents:\n  merge_method: ff\n"))
+	if err == nil || !strings.Contains(err.Error(), "agents.merge_method") || !strings.Contains(err.Error(), "defaults_yaml") {
+		t.Fatalf("defaults err = %v", err)
+	}
+	home := []byte(base + "agents:\n  merge_method: rebase\n")
+	_, _, r, sources, err := MergeRules(home, []byte(base+"agents:\n  auto_merge: true\n"))
+	if err != nil || r.MergeMethod != "rebase" || sources["agents.merge_method"] != FromHome {
+		t.Fatalf("home: rules = %+v, sources = %v, %v", r, sources, err)
+	}
+	_, _, r, sources, err = MergeRules(home, []byte(base+"agents:\n  merge_method: squash\n"))
+	if err != nil || r.MergeMethod != "squash" || sources["agents.merge_method"] != FromRepo {
+		t.Fatalf("repo over home: rules = %+v, sources = %v, %v", r, sources, err)
+	}
+	_, _, r, sources, err = MergeRules(nil, nil)
+	if err != nil || r.MergeMethod != "merge" || sources["agents.merge_method"] != FromBuiltIn {
+		t.Fatalf("built-in: rules = %+v, sources = %v, %v", r, sources, err)
 	}
 }
 

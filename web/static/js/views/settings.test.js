@@ -376,6 +376,7 @@ const synced = {
   maxRetries: 2,
   maxReviewRounds: 5,
   autoMerge: true,
+  mergeMethod: "squash",
   autoQueuedBy: "any",
   onMissingAc: false,
   handleTimeMinutes: 90,
@@ -403,6 +404,7 @@ test("rulesRows covers every rule with its .cardout.yaml key", () => {
       "agents.language",
       "agents.skills",
       "agents.auto_merge",
+      "agents.merge_method",
       "agents.auto_queued_by",
       "merge_check.interval",
       "merge_check.limit",
@@ -422,6 +424,7 @@ test("rulesRows covers every rule with its .cardout.yaml key", () => {
     "zh-TW",
     "wisdom:codewisdom:review",
     "Yes, the agent merges",
+    "Squash into one commit",
     "Queued by anyone",
     "15 minutes",
     "7",
@@ -433,7 +436,16 @@ test("rulesRows covers every rule with its .cardout.yaml key", () => {
   );
   assert.equal(text(rulesRows(DEFAULT_RULES, "AB12CD34")[7]), "3");
   assert.equal(text(rulesRows(DEFAULT_RULES, "X")[10]), "No, left for a human");
-  assert.equal(text(rulesRows(DEFAULT_RULES, "X")[11]), "Queued by a human");
+  assert.equal(text(rulesRows(DEFAULT_RULES, "X")[11]), "Merge commit (no-ff)");
+  assert.equal(
+    text(rulesRows({ ...DEFAULT_RULES, mergeMethod: "rebase" }, "X")[11]),
+    "Rebase, no merge commit",
+  );
+  assert.equal(
+    text(rulesRows({ ...DEFAULT_RULES, mergeMethod: "bogus" }, "X")[11]),
+    "Merge commit (no-ff)",
+  );
+  assert.equal(text(rulesRows(DEFAULT_RULES, "X")[12]), "Queued by a human");
   const language = rulesRows(synced, "AB12CD34")[8].value;
   assert.equal(language.tag, "code");
   assert.equal(language.attrs.lang, "zh-TW");

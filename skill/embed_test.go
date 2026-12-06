@@ -345,6 +345,8 @@ func TestSkillCoversAutoRun(t *testing.T) {
 			"worktree", "stacked on <previous key> at <sha>", "mcp__cardout__card_renew", "Restack", outcome,
 			"`claude-<id>-<n>`", "`actor.kind` `agent`", "`actor.name`", "a filter, not a trust boundary",
 			"`mcp__cardout__card_block`", "report `blocked`", "`autoMerge`", "comment which skills you ran",
+			"`mergeMethod`", "`gh pr merge <n> --merge`", "`gh pr merge <n> --rebase`",
+			"`gh pr merge <n> --squash --subject \"<title>\" --body \"<body>\"`", "a plain `--squash` can\ndrop the trailer",
 			"Look for activity text after the pass", "protocol.md#stack-and-restack", "protocol.md#card-text",
 			"protocol.md#plan", "protocol.md#verify", "protocol.md#repository-and-rules", "an empty `stackedOn`",
 		},
@@ -362,13 +364,16 @@ func TestSkillCoversAutoRun(t *testing.T) {
 			"**Language.**", "With `rules.language` set", "the commit trailer and the outcome line stay as they are",
 			"**Required skills.**", "blocks the card naming any it cannot find", "every extra criterion from the activity",
 			"`<key> waits on <deps>`", "Each refill\nstarts every card that can start",
+			"merge by `mergeMethod`", "`mergeMethod` only decides how the pull request\nlands",
+			"never the default branch", "ends with the trailer line",
 		},
 		"references/lifecycle.md": {"mcp__cardout__card_queue", "mcp__cardout__card_unqueue",
 			"mcp__cardout__card_wait", "`waitingOn`", "protocol.md#lifecycle", "protocol.md#picking-and-holding"},
 		"references/rules.md": {"parallel: 3", "`parallel`", "auto_merge: false # default false", "`autoMerge`", "Default false",
 			"auto_queued_by: human # default human", "`autoQueuedBy`",
 			"language: zh-TW # default none", "`language`",
-			"skills: [wisdom:code, wisdom:review] # default none", "`skills`"},
+			"skills: [wisdom:code, wisdom:review] # default none", "`skills`",
+			"merge_method: merge # default merge", "`mergeMethod`", "`merge` (default), `rebase` or `squash`"},
 	} {
 		text := read(path)
 		for _, want := range wants {
@@ -1264,6 +1269,7 @@ func TestProtocolDocsMatchSource(t *testing.T) {
 		},
 		"../docs/protocol.zh-TW.md": {
 			"[English](protocol.md)", "(../skill/cardout/references/protocol.md)", "`pick_token`", "`rules_change`",
+			"照 `mergeMethod` 合併", "絕不改寫 default branch", "以 trailer 那一行結尾",
 			"<key> <passed|landed|filed|changes-requested|blocked|closed|skipped|failed>: <one line>",
 		},
 	} {
