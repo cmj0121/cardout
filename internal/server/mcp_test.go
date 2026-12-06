@@ -1228,6 +1228,56 @@ func TestMCPCardAgentModel(t *testing.T) {
 	}
 }
 
+// TestMCPCardWaitModel checks card_wait's model filter: with model, only cards whose model it
+// matches or with no model; without it, every card as before.
+func TestMCPCardWaitModel(t *testing.T) {
+	fastWait(t)
+	sess := mcpSession(t, mcpServer(t).URL)
+	with := func(kv ...any) map[string]any {
+		m := map[string]any{"agent": "claude-run-1"}
+		for i := 0; i < len(kv); i += 2 {
+			m[kv[i].(string)] = kv[i+1]
+		}
+		return m
+	}
+	call[store.Repo](t, sess, "repo_register", with("url", "https://example.invalid/t/a"))
+	opus := call[store.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "opus", "ac", []string{"ok"}, "model", "opus"))
+	codex := call[store.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "codex", "ac", []string{"ok"}, "model", "gpt-5.1-codex"))
+	plain := call[store.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "anyone", "ac", []string{"ok"}))
+	for _, k := range []string{opus.Key, codex.Key, plain.Key} {
+		call[cardsOut](t, sess, "card_queue", with("key", k))
+	}
+	wait := func(model string) []string {
+		t.Helper()
+		m := map[string]any{"repo": repoA, "timeout_seconds": 1, "queued_by": "any"}
+		if model != "" {
+			m["model"] = model
+		}
+		var keys []string
+		for _, c := range call[cardListOut](t, sess, "card_wait", m).Cards {
+			keys = append(keys, c.Key)
+		}
+		return keys
+	}
+	for _, tc := range []struct {
+		model string
+		want  []string
+	}{
+		{"", []string{opus.Key, codex.Key, plain.Key}},
+		{"claude-opus-5-5", []string{opus.Key, plain.Key}},
+		{" Claude-Opus-5-5 ", []string{opus.Key, plain.Key}},
+		{"openai/gpt-5.1-codex", []string{codex.Key, plain.Key}},
+		{"gpt-5.1", []string{plain.Key}},
+		{"claude-sonnet-4-5", []string{plain.Key}},
+	} {
+		if got := wait(tc.model); !slices.Equal(got, tc.want) {
+			t.Errorf("card_wait model %q = %v, want %v", tc.model, got, tc.want)
+		}
+	}
+	callFail(t, sess, "card_wait", map[string]any{"repo": repoA, "model": "bad model"}, "invalid")
+	callFail(t, sess, "card_wait", map[string]any{"repo": repoA, "model": strings.Repeat("a", store.MaxModel+1)}, "invalid")
+}
+
 func TestMCPCardLinkStackedOn(t *testing.T) {
 	fastWait(t)
 	sess := mcpSession(t, mcpServer(t).URL)
