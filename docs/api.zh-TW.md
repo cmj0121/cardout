@@ -151,6 +151,11 @@ acceptance criteria）、`base_closed`（疊著的 base card 未 merge 就關閉
 事件的 `actor.kind` 為 `human`、`agent` 或 `system`；`kind` 說明發生了什麼，例如 `comment`、`status`、`pick` 或
 `merge`；狀態移動還帶有 `from` 與 `to`。
 
+`model` 是 card 要求的 model，`pick.model` 是持有者向 MCP 的 `card_pick` 回報的 model，沒回報時為 `null`；有回報時
+`pick` 事件的文字為 `Picked (model <model>)`。REST API 沒有認領或等待的路由：它設定與清除 card 的 `model` 並顯示
+`pick.model`，決定哪個 agent 能認領的 [token 比對](mcp.zh-TW.md#輸入)只由 MCP 的 `card_pick` 與 `card_wait` 檢查。
+回報的 model 是 agent 對自己的說法，不是安全邊界。
+
 ## GitHub issue
 
 `POST /repos/:hash/issues/import` 把 `github.com` 儲存庫的每個 open issue 建成一張 `initial` card，從最舊的 issue 起

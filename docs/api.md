@@ -155,6 +155,12 @@ without merging), the `cause` an agent gave `card_block` (`question`, `proposal`
 An event's `actor.kind` is `human`, `agent` or `system`, and its `kind` names what happened, such as `comment`,
 `status`, `pick` or `merge`; a status move also carries `from` and `to`.
 
+`model` is the model the card asks for, and `pick.model` the one its holder reported to MCP's `card_pick`, `null` when
+it reported none; with one, the `pick` event's text reads `Picked (model <model>)`. The REST API has no pick or wait
+route: it sets and clears a card's `model` and shows `pick.model`, while the [token match](mcp.md#inputs) that decides
+which agent may pick the card is checked only by MCP's `card_pick` and `card_wait`. A reported model is what the agent
+says about itself, not a security boundary.
+
 ## GitHub issues
 
 `POST /repos/:hash/issues/import` files each open issue of a `github.com` repository as an `initial` card, appended

@@ -74,8 +74,9 @@ story 呼叫 `card_fail` 與 `card_status` 會回應 `invalid`。
 - **認領。** `card_pick`（`agent`、`key`）讓呼叫者成為一張無人持有的 card 的持有者。狀態不變。`conflict` 表示有人
   持有它：跳過它。設定了 `agent` 的 card 只給名稱以它開頭的 agent；其他人認領會得到 `forbidden`
   （`<key> is for <agent> agents`）。worker 以 `model` 傳入它實際執行的完整 model ID；設定了 `model` 的 card 只給相符的
-  model，其他認領會得到 `forbidden`（`<key> is for model <model>`）：回報 `skipped`，絕不重試。coordinator 無法用 card
-  的 `model` 啟動 worker 時不啟動該 card：把 key 加入 `exclude`，並回報 `skipped (model <m> unavailable)`。
+  model，其他認領會得到 `forbidden`（`<key> is for model <model>`）：回報 `skipped`，絕不重試。`model` 是 worker
+  對自己的說法，board 照收到的值處理：它用來分派工作，不是安全邊界，所以絕不回報自己沒在執行的 model。coordinator
+  無法用 card 的 `model` 啟動 worker 時不啟動該 card：把 key 加入 `exclude`，並回報 `skipped (model <m> unavailable)`。
 - **依賴。** `dependsOn` 中有 card 既未通過也未 merged 的 card，會把它們列在 `waitingOn`；認領它會得到 `forbidden`
   （`<key> waits on <deps>`），`card_wait` 也不會回傳它。已關閉的依賴（`closedDeps`）會讓它一直等待，直到人修改它的依賴。
 - **缺少驗收條件。** 設定 `onMissingAc` 時，沒有驗收條件的 `queued` card 認領後會以 `blocked` 回來，且不持有任何東西。
