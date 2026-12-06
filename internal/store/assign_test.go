@@ -125,7 +125,7 @@ func TestPickRefusesOtherAgents(t *testing.T) {
 	queue(t, s, ka(3))
 
 	for _, name := range []string{"claude", "claude-q5h8d-6", "grok-codex", "cod"} {
-		_, err := s.PickCard(ctx, ka(3), Actor{Kind: "agent", Name: name})
+		_, err := s.PickCard(ctx, ka(3), nil, Actor{Kind: "agent", Name: name})
 		wantCode(t, err, Forbidden)
 		if err == nil || err.Error() != ka(3)+" is for codex agents" {
 			t.Fatalf("%s pick err = %v", name, err)

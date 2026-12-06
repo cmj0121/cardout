@@ -136,7 +136,7 @@ func TestReadOnlyRefusesWrites(t *testing.T) {
 			return err
 		},
 		"PickCard": func(c context.Context) error {
-			_, err := s.PickCard(c, ka(5), agentB)
+			_, err := s.PickCard(c, ka(5), nil, agentB)
 			return err
 		},
 		"RenewCard": func(c context.Context) error {

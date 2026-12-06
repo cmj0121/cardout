@@ -1188,7 +1188,7 @@ func queue(t *testing.T, s *SQL, key string) {
 
 func mustPick(t *testing.T, s *SQL, key string, by Actor) Card {
 	t.Helper()
-	c, err := s.PickCard(context.Background(), key, by)
+	c, err := s.PickCard(context.Background(), key, nil, by)
 	if err != nil {
 		t.Fatalf("PickCard %s: %v", key, err)
 	}
@@ -1230,7 +1230,7 @@ func TestPickCard(t *testing.T) {
 	giveAC(t, s, ka(3))
 	queue(t, s, ka(3))
 
-	card, err := s.PickCard(ctx, ka(3), Actor{Kind: "agent", Name: "  claude "})
+	card, err := s.PickCard(ctx, ka(3), nil, Actor{Kind: "agent", Name: "  claude "})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1241,16 +1241,16 @@ func TestPickCard(t *testing.T) {
 	if card.Status != "queued" || e.Kind != "pick" || e.Actor != agentA || card.UpdatedAt != e.At {
 		t.Fatalf("card = %+v, event = %+v", card, e)
 	}
-	_, err = s.PickCard(ctx, ka(3), agentB)
+	_, err = s.PickCard(ctx, ka(3), nil, agentB)
 	wantCode(t, err, Conflict)
-	_, err = s.PickCard(ctx, ka(3), agentA)
+	_, err = s.PickCard(ctx, ka(3), nil, agentA)
 	wantCode(t, err, Conflict)
 
-	_, err = s.PickCard(ctx, ka(1), agentA)
+	_, err = s.PickCard(ctx, ka(1), nil, agentA)
 	wantCode(t, err, Forbidden)
-	_, err = s.PickCard(ctx, ka(2), agentA)
+	_, err = s.PickCard(ctx, ka(2), nil, agentA)
 	wantCode(t, err, Forbidden)
-	_, err = s.PickCard(ctx, ka(4), agentA)
+	_, err = s.PickCard(ctx, ka(4), nil, agentA)
 	wantCode(t, err, Forbidden)
 	if err == nil || !strings.Contains(err.Error(), "queue it first") {
 		t.Fatalf("initial pick err = %v", err)
@@ -1260,7 +1260,7 @@ func TestPickCard(t *testing.T) {
 	}
 	for _, st := range []string{"merged", "closed", "blocked"} {
 		setStatus(t, s, ka(4), st)
-		_, err = s.PickCard(ctx, ka(4), agentA)
+		_, err = s.PickCard(ctx, ka(4), nil, agentA)
 		wantCode(t, err, Forbidden)
 	}
 	for _, st := range []string{"planning", "processing", "verifying"} {
@@ -1275,12 +1275,12 @@ func TestPickCard(t *testing.T) {
 	}
 
 	for _, by := range []Actor{human, {Kind: "agent"}, {Kind: "agent", Name: " "}, {Kind: "agent", Name: strings.Repeat("a", MaxAgentName+1)}} {
-		_, err = s.PickCard(ctx, ka(8), by)
+		_, err = s.PickCard(ctx, ka(8), nil, by)
 		wantCode(t, err, Invalid)
 	}
 	queue(t, s, ka(8))
 	mustPick(t, s, ka(8), Actor{Kind: "agent", Name: strings.Repeat("é", MaxAgentName)})
-	_, err = s.PickCard(ctx, ka(99), agentA)
+	_, err = s.PickCard(ctx, ka(99), nil, agentA)
 	wantCode(t, err, NotFound)
 }
 
@@ -2014,7 +2014,7 @@ func TestDerivedStatus(t *testing.T) {
 	}
 
 	for _, k := range []string{ka(1), ka(2)} {
-		_, err := s.PickCard(ctx, k, agentA)
+		_, err := s.PickCard(ctx, k, nil, agentA)
 		wantCode(t, err, Forbidden)
 	}
 }

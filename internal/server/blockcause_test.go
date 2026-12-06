@@ -21,7 +21,7 @@ func blockMissingAC(t *testing.T, st store.Store, key string) {
 	if _, err := st.QueueCard(ctx, key, "", human); err != nil {
 		t.Fatal(err)
 	}
-	c, err := st.PickCard(ctx, key, store.Actor{Kind: "agent", Name: "claude"})
+	c, err := st.PickCard(ctx, key, nil, store.Actor{Kind: "agent", Name: "claude"})
 	if err != nil || c.Status != "blocked" {
 		t.Fatalf("pick = %s, %v", c.Status, err)
 	}

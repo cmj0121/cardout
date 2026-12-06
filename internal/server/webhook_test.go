@@ -95,7 +95,7 @@ func passedIn(t *testing.T, st store.Store, repo string) string {
 	if _, err := st.QueueCard(ctx, c.Key, "", worker); err != nil {
 		t.Fatal(err)
 	}
-	c, err = st.PickCard(ctx, c.Key, worker)
+	c, err = st.PickCard(ctx, c.Key, nil, worker)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -151,7 +151,7 @@ func TestDependsOnDispatch(t *testing.T) {
 	if !slices.Equal(c.WaitingOn, []string{b}) {
 		t.Fatalf("waitingOn = %v", c.WaitingOn)
 	}
-	_, err := s.PickCard(ctx, a, agentA)
+	_, err := s.PickCard(ctx, a, nil, agentA)
 	wantCode(t, err, Forbidden)
 	if !strings.Contains(err.Error(), "waits on "+b) {
 		t.Fatalf("pick error = %v", err)
@@ -193,7 +193,7 @@ func TestDependsOnDispatch(t *testing.T) {
 		if closed := status == "closed"; closed != slices.Equal(c.ClosedDeps, []string{dep.Key}) || !closed && len(c.ClosedDeps) != 0 {
 			t.Fatalf("dependency %s: closedDeps = %v", status, c.ClosedDeps)
 		}
-		_, err := s.PickCard(ctx, w.Key, agentA)
+		_, err := s.PickCard(ctx, w.Key, nil, agentA)
 		if waits {
 			wantCode(t, err, Forbidden)
 		} else if err != nil {

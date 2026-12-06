@@ -98,7 +98,7 @@ func (e *mcEnv) verifying(t *testing.T, base *string) string {
 // pickToVerifying picks key as worker and moves it through to verifying.
 func (e *mcEnv) pickToVerifying(t *testing.T, key string) {
 	t.Helper()
-	c, err := e.st.PickCard(e.ctx, key, worker)
+	c, err := e.st.PickCard(e.ctx, key, nil, worker)
 	if err != nil {
 		t.Fatal(err)
 	}

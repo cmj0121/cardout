@@ -50,7 +50,7 @@ func TestEmptyGoalPlanning(t *testing.T) {
 	ctx := context.Background()
 	g := emptyStory(t, s, nil)
 
-	_, err := s.PickCard(ctx, g.Key, agentA)
+	_, err := s.PickCard(ctx, g.Key, nil, agentA)
 	wantCode(t, err, Forbidden)
 	queue(t, s, g.Key)
 	if c, _ := s.GetCard(ctx, g.Key); c.Status != "queued" || last(c).Kind != "queue" {
@@ -85,7 +85,7 @@ func TestEmptyGoalPlanning(t *testing.T) {
 	if err != nil || c.Status != "blocked" || c.Pick != nil || last(c).Kind != "block" {
 		t.Fatalf("blocked empty story = %+v, %v", c, err)
 	}
-	_, err = s.PickCard(ctx, g.Key, agentB)
+	_, err = s.PickCard(ctx, g.Key, nil, agentB)
 	wantCode(t, err, Forbidden)
 	_, err = s.Unblock(ctx, g.Key, "verifying", "verify", human)
 	wantCode(t, err, Invalid)
@@ -119,7 +119,7 @@ func TestEmptyGoalPlanning(t *testing.T) {
 	if err := s.db.QueryRow(s.q("SELECT status FROM cards WHERE key = ?"), g.Key).Scan(&stored); err != nil || stored != "initial" {
 		t.Fatalf("stored status after filing = %q, %v", stored, err)
 	}
-	_, err = s.PickCard(ctx, g.Key, agentA)
+	_, err = s.PickCard(ctx, g.Key, nil, agentA)
 	wantCode(t, err, Forbidden)
 }
 
@@ -192,7 +192,7 @@ func TestGoalWithCardsPickedOnlyVerifying(t *testing.T) {
 	if c := mustGet(t, s, ka(6)); c.Status != "queued" || !c.Derived {
 		t.Fatalf("story of a queued task = %s, derived %v", c.Status, c.Derived)
 	}
-	_, err := s.PickCard(ctx, ka(6), agentA)
+	_, err := s.PickCard(ctx, ka(6), nil, agentA)
 	wantCode(t, err, Forbidden)
 	setStatus(t, s, ka(7), "merged")
 	if c := mustPick(t, s, ka(6), agentA); c.Status != "verifying" {
