@@ -12,6 +12,7 @@ import {
   assignMark,
   hierarchyMark,
   waitMark,
+  tileTip,
   boardHash,
   carry,
   cardFace,
@@ -1505,8 +1506,7 @@ test("cardFace shows the card's agent and model only when they are set", () => {
     status: "queued",
     subject: "s",
   };
-  const marks = (face) =>
-    findAll(face, (n) => cls(n) === "assign-mark tile-detail");
+  const marks = (face) => findAll(face, (n) => cls(n) === "assign-mark");
   assert.equal(marks(cardFace(base)).length, 0);
   assert.equal(
     marks(cardFace({ ...base, agent: null, model: null })).length,
@@ -1626,8 +1626,10 @@ test("cardFace carries its type for the stacked container look and shows its typ
     });
     assert.equal(face.dataset.type, type);
     assert.equal(face.dataset.key, "CO-3F9A1B2C-7");
-    const [glyph] = findAll(face, (n) => cls(n).startsWith("icon icon-"));
-    assert.equal(glyph.attrs.class, `icon icon-${type}`);
+    const [glyph] = findAll(face.children.at(-1), (n) =>
+      cls(n).startsWith("icon icon-"),
+    );
+    assert.equal(glyph.attrs.class, `icon icon-${type}`, "in the tile's tip");
   }
 });
 
@@ -2002,7 +2004,7 @@ test("the board's one primary is New card, icon only with its tip, in Initial; a
   assert.match(queued.textContent, /No cards match this filter/);
 });
 
-test("a tile shows its subject and short key; the rest is detail for hover and focus", () => {
+test("a tile keeps one face; its type, agent, waits and full key are in its tip", () => {
   faceDocument();
   const face = cardFace({
     key: FULL86,
@@ -2018,29 +2020,71 @@ test("a tile shows its subject and short key; the rest is detail for hover and f
       leaseUntil: new Date(Date.now() + 60000).toISOString(),
     },
   });
-  const detail = (n) => /\btile-detail\b/.test(cls(n));
   assert.deepEqual(
-    findAll(face, detail).map((n) => cls(n).split(" ")[0]),
-    ["tile-head", "assign-mark", "wait-mark", "tile-full-key"],
+    face.children.map((n) => cls(n)),
+    ["card-subject", "tile-foot", "tip tile-tip tip-fixed"],
   );
-  const full = findAll(face, (n) => cls(n).startsWith("tile-full-key"))[0];
-  assert.equal(full.textContent, FULL86);
-  for (const always of ["card-subject", "tile-key"])
-    assert.equal(
-      detail(findAll(face, (n) => cls(n) === always)[0]),
-      false,
-      always,
-    );
-  const pick = findAll(face, (n) => cls(n) === "pick-badge")[0];
-  assert.ok(pick, "the pick badge is in the detail");
+  assert.deepEqual(
+    face.children[1].children.map((n) => cls(n)),
+    [
+      "tile-key",
+      "pick-badge",
+      "menu-button icon-button tile-menu-button",
+      "menu-panel tile-menu",
+    ],
+  );
+  const tipEl = face.children[2];
+  assert.equal(tipEl.attrs.role, "tooltip");
+  assert.equal(tipEl.attrs.id, `tile-tip-${FULL86}`);
+  assert.deepEqual(
+    tipEl.children.map((n) => cls(n)),
+    ["type type-task", "assign-mark", "wait-mark", "tile-tip-key"],
+  );
+  assert.match(tipEl.textContent, /Task/);
+  assert.match(tipEl.textContent, /codex/);
+  assert.match(tipEl.textContent, /Waiting on CO-85/);
+  assert.equal(tipEl.children[3].textContent, FULL86);
+  const subject = face.children[0];
+  assert.equal(subject.attrs["aria-describedby"], `tile-tip-${FULL86}`);
+  assert.equal(face.dataset.holdTip, "", "a long press opens the tip");
+  assert.equal(findAll(face, (n) => /\btile-detail\b/.test(cls(n))).length, 0);
 });
 
-test("style.css hides tile detail until hover or focus within the tile", async () => {
+test("tileTip names the type in zh-TW too", () => {
+  faceDocument();
+  setLocale("zh-TW");
+  try {
+    const tipEl = tileTip({
+      key: FULL86,
+      type: "story",
+      status: "queued",
+      subject: "s",
+      agent: "codex",
+      waitingOn: ["CO-3F9A1B2C-85"],
+    });
+    assert.match(tipEl.textContent, new RegExp(zhTW["label.story"]));
+    assert.match(tipEl.textContent, /等待 CO-85/);
+    assert.match(tipEl.textContent, /codex/);
+  } finally {
+    setLocale("en");
+  }
+});
+
+test("style.css never toggles a tile's layout on hover or focus", async () => {
   const { readFileSync } = await import("node:fs");
   const css = readFileSync(new URL("../../style.css", import.meta.url), "utf8");
+  assert.doesNotMatch(css, /tile-detail/);
+  assert.doesNotMatch(
+    css,
+    /\.board-card:[^{]*(hover|focus)[^{]*\{[^}]*display:/,
+  );
   assert.match(
     css,
-    /\.board-card:not\(:hover, :focus-within\) \.tile-detail \{\s*display: none;/,
+    /\.tip\.tip-fixed \{\s*position: fixed;\s*top: var\(--tip-y, 0\);\s*left: var\(--tip-x, 0\);/,
+  );
+  assert.match(
+    css,
+    /\.board-card:has\(\.card-subject:focus-visible\) > \.tile-tip \{\s*opacity: 1;\s*visibility: visible;/,
   );
   assert.match(
     css,
