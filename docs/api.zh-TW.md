@@ -376,8 +376,11 @@ workspace 的用量超過方案（例如被換到較小的方案）時有 `state
 ### GitHub App
 
 `GET /installation` 回傳 workspace 的 `{"configured": bool, "installation": {installationId, account, createdAt} |
-null}`，只限 owner 與 admin。`POST /installation/start` 回傳 `{"url"}`：App 的安裝頁面，帶著綁定呼叫者 session 與
-workspace 的一次性 `state`（十分鐘）；GitHub 接著把瀏覽器送到 `GET /github/app/setup`，再把 `installation_id` 與
+null}`，只限 owner 與 admin；設定了 App 時另含 `clientId`，表示 GitHub 登入是否使用 App 自己的 client ID（`match`、
+`mismatch`，或尚未能詢問 GitHub 時的 `unknown`，最多每分鐘再問一次），`mismatch` 時還有兩個 ID 的前綴
+`appClientId` 與 `signInClientId`（見[模式](modes.zh-TW.md#以-app-的-client-id-登入)）。
+`POST /installation/start` 回傳 `{"url"}`：App 的安裝頁面，帶著綁定呼叫者 session 與 workspace 的一次性
+`state`（十分鐘）；GitHub 接著把瀏覽器送到 `GET /github/app/setup`，再把 `installation_id` 與
 `state` 交給看板。`POST /installation` 帶 `{"installationId", "state"}` 完成連結，只接受看板 session：state 不是
 呼叫者在這個 workspace 的有效 state、呼叫者自己的登入在 `GET /user/installations` 中看不到該 installation，或
 呼叫者不管理它所在的帳號（不是該組織的有效 admin，也不是該使用者本人；見

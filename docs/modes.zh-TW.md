@@ -544,6 +544,22 @@ installation 涵蓋的 repo 之後以短效的 installation token 讀取規則�
 （或在沒有成員的 default workspace）才會借用，而且在有多個 workspace 的伺服器上，已連結 installation 的
 workspace 不借用任何登入。
 
+#### 以 App 的 client ID 登入
+
+同時設定 App 與 GitHub 登入時，伺服器啟動時會以 App 的 JWT 向 GitHub 讀取 App（`GET /app`），比對它的 `client_id`
+與 `CARDOUT_GITHUB_CLIENT_ID`。用另一個獨立的 OAuth App（`Ov23…` 開頭的 client ID）登入，雖然能登入，但它的 token
+存取不到 App 的任何 installation，於是 workspace 永遠連結不了 installation，repo 只能一直退回借用登入。
+
+- **client ID 不同：** 伺服器不啟動。錯誤訊息以前綴寫出兩個 client ID，並指向 `docs/modes.md` 的這一段；
+  把 `CARDOUT_GITHUB_CLIENT_ID` 設為 App 的 **Client ID**、`CARDOUT_GITHUB_CLIENT_SECRET` 設為在 App 設定頁產生的
+  client secret，把登入 callback 加到 App 的 **Callback URL**，再重新啟動。
+- **是 App 自己的：** 伺服器照常啟動，log 寫 `GitHub sign-in uses the GitHub App's client ID`。
+- **連不上 GitHub**（網路錯誤、5xx，或 JWT 被拒）：伺服器照常啟動，只記一筆 `WRN`；之後 owner 或 admin 開啟
+  **Repo 設定 → 成員 → GitHub App** 時會再檢查，最多每分鐘一次。屆時發現不一致會記成 error。
+
+該區塊會顯示結果：client ID 不同時列出上述修正步驟，且不提供安裝按鈕；workspace 尚未連結 installation 時，列出安裝
+並連結的步驟。
+
 #### Webhook
 
 把 App 的 **Webhook URL** 設成 `<看板 origin>/webhooks/github`、secret 設成 `CARDOUT_GITHUB_WEBHOOK_SECRET`，並訂閱

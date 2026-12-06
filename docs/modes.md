@@ -597,6 +597,24 @@ a sign-in it borrows; a sign-in is only borrowed while its account is a member o
 a default workspace that has no members), and on a server with several workspaces a workspace that linked an
 installation borrows none.
 
+#### Sign-in with the App's client ID
+
+With both the App and GitHub sign-in set, the server asks GitHub for the App (`GET /app`, with the App's JWT) at
+start and compares its `client_id` with `CARDOUT_GITHUB_CLIENT_ID`. Sign-in on a separate OAuth App (an `Ov23…` client
+ID) signs people in, but its token reaches none of the App's installations, so no workspace could ever link one and
+repositories would keep falling back to borrowed sign-ins.
+
+- **Another client ID:** the server does not start. The error names both client IDs by their prefixes and this
+  section; set `CARDOUT_GITHUB_CLIENT_ID` to the App's **Client ID** and `CARDOUT_GITHUB_CLIENT_SECRET` to a client
+  secret generated on the App's settings page, add the sign-in callback to the App's **Callback URL**, and restart.
+- **The App's own:** the server starts and logs `GitHub sign-in uses the GitHub App's client ID`.
+- **GitHub not reachable** (a network error, a 5xx, or a refused JWT): the server starts with one `WRN`, and checks
+  again, at most once a minute, when an owner or admin opens **Repo setup → Members → GitHub App**. A mismatch found
+  then is logged as an error.
+
+That section shows the result: on another client ID, the steps above and no install button; on a workspace with no
+installation linked yet, the steps to install and link it.
+
 #### Webhooks
 
 Set the App's **Webhook URL** to `<board origin>/webhooks/github`, its secret to `CARDOUT_GITHUB_WEBHOOK_SECRET`, and
