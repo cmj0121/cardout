@@ -208,6 +208,7 @@ export default {
   "board.unqueued.one": "Card unqueued",
   "board.unqueued.other": "{n} cards unqueued",
   "board.notPlaced": "{done}, but not placed there. {reason}",
+  "board.typeMark": "Type: {type}",
   "board.assign.agent": "For {agent} agents",
   "board.assign.model": "model {model}",
   "board.waitingOn": "Waiting on {key}",
