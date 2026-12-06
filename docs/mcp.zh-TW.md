@@ -257,6 +257,7 @@ card 的 agent 會在每個 commit 的 trailer 旁加上 `Refs: #<number>`，並
 | `queued_by` `human`  | 預設：只回傳最後一筆 `queue` 事件由人類進行的 card；沒有事件的不納入。                   |
 | `queued_by` `any`    | 也包含由 agent 排入佇列的 card。                                                         |
 | 設定 `agent`         | 只回傳沒有 `agent`，或 `agent` 是該名稱開頭（不分大小寫）的 card。                       |
+| 設定 `model`         | 只回傳沒有 `model`，或 `model` 與它相符（同 `card_pick` 的比對）的 card。                |
 | 時間到               | 空清單。                                                                                 |
 | 伺服器停止           | 伺服器開始[停止](modes.zh-TW.md#停止)時，立即回傳空清單。                                |
 | 已有 16 個等待進行中 | `busy: too many waiters`：伺服器同時最多保留 16 個。請稍候再呼叫。                       |
@@ -444,6 +445,8 @@ bug、不是 `closed`，而且不能形成環：不合格的 base 會回傳 `inv
 | `merge_report`   | 任意，忽略                                                                                       |
 
 `card_file` 也接受 `for_agent?`、`model?` 與 `depends_on?[]`，`card_file_tree` 的每個節點亦同。
+
+`card_wait` 也接受 `model?`，即呼叫者執行的 model（見上方 `card_wait` 表格）。
 
 `card_block` 的 `cause` 為 `question`、`proposal`、`gaps`、`agent_failed` 或 `rules_change` 之一，成為 card 的
 `blockCause`；省略時記錄 `unknown`。server 專用的原因與其他值回傳 `invalid`，card 維持原狀。以 `rules_change`
