@@ -193,6 +193,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	if o.auth != nil {
 		au = newAuth(*o.auth, o.githubAPI, st, logger)
 		au.onSignIn = mc.rereadLogin
+		mc.creds.accounts = newAccountTokens(st, au.refresh, logger)
 		au.selfServe = o.workspaces > 0 && st.MultiWorkspace()
 	}
 	var svc *service

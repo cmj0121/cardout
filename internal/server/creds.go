@@ -3,9 +3,13 @@ package server
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/rs/zerolog"
+	"golang.org/x/oauth2"
 
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
@@ -148,8 +152,9 @@ func (t *appTokens) forget(id int64) {
 // borrows from a member's sign-in. On a server with many workspaces, a workspace that linked an
 // installation borrows no sign-in at all.
 type repoCreds struct {
-	st  store.Store
-	app *appTokens // nil without a GitHub App
+	st       store.Store
+	app      *appTokens     // nil without a GitHub App
+	accounts *accountTokens // nil without GitHub sign-in
 }
 
 // token returns the token for repository hash at u; "" reads anonymously. A failure of the
@@ -187,17 +192,25 @@ func (r *repoCreds) tokenOf(ctx context.Context, hash string, u store.RepoURL) (
 		}
 	}
 	token, err := r.st.RepoToken(ctx, hash)
-	if err != nil || token == "" || !linked || !r.st.MultiWorkspace() {
+	if err != nil || token == "" {
 		return token, 0, err
 	}
-	repo, err := findRepo(ctx, r.st, hash)
-	if err != nil {
-		return "", 0, err
+	if linked && r.st.MultiWorkspace() {
+		repo, err := findRepo(ctx, r.st, hash)
+		if err != nil {
+			return "", 0, err
+		}
+		if repo.TokenSource == store.TokenFromLogin {
+			return "", 0, nil
+		}
+		return token, 0, nil
 	}
-	if repo.TokenSource == store.TokenFromLogin {
-		return "", 0, nil
+	login, err := r.loginOf(ctx, hash)
+	if err != nil || login == "" {
+		return token, 0, err
 	}
-	return token, 0, nil
+	token, err = r.accounts.fresh(ctx, login)
+	return token, 0, err
 }
 
 // rateLimited pauses installation inst when cause is GitHub's rate limit on its token.
@@ -208,4 +221,166 @@ func (r *repoCreds) rateLimited(inst int64, cause error) {
 	if e, ok := errors.AsType[*gitsrc.ReadError](cause); ok && e.Reason == gitsrc.ReasonRateLimited {
 		r.app.pause(inst, e.Until)
 	}
+}
+
+const (
+	accountTokenSlack     = 5 * time.Minute  // renew a signed-in account's expiring token this long before it expires
+	accountRefreshTimeout = 20 * time.Second // caps one renewal at GitHub with storing its answer
+)
+
+// refreshFunc trades refreshToken for a new token at GitHub's token endpoint.
+type refreshFunc func(ctx context.Context, refreshToken string) (*oauth2.Token, error)
+
+// accountTokens renews the expiring tokens (a GitHub App's user tokens) of the signed-in accounts
+// repositories borrow. One renewal of an account runs at a time, and a request that waited on it
+// reads the token it stored: GitHub sees one refresh, as a refresh voids the refresh token it used.
+// A token without an expiry is used as it is. A token is never logged or returned.
+type accountTokens struct {
+	st      store.Store
+	refresh refreshFunc
+	now     func() time.Time
+	logger  zerolog.Logger
+
+	mu    sync.Mutex // guards locks only; never held across a call to GitHub
+	locks map[string]*sync.Mutex
+}
+
+func newAccountTokens(st store.Store, refresh refreshFunc, logger zerolog.Logger) *accountTokens {
+	return &accountTokens{st: st, refresh: refresh, now: time.Now, logger: logger, locks: map[string]*sync.Mutex{}}
+}
+
+// fresh returns login's token, renewed first when it expires within accountTokenSlack.
+func (a *accountTokens) fresh(ctx context.Context, login string) (string, error) {
+	return a.get(ctx, login, "")
+}
+
+// renew returns a token of login other than stale, which GitHub refused: the one another renewal
+// stored meanwhile, else a new one.
+func (a *accountTokens) renew(ctx context.Context, login, stale string) (string, error) {
+	return a.get(ctx, login, stale)
+}
+
+func (a *accountTokens) get(ctx context.Context, login, stale string) (string, error) {
+	a.mu.Lock()
+	l := a.locks[login]
+	if l == nil {
+		l = &sync.Mutex{}
+		a.locks[login] = l
+	}
+	a.mu.Unlock()
+	l.Lock()
+	defer l.Unlock()
+	g, err := a.st.AccountGrant(ctx, login)
+	if err != nil {
+		return "", err
+	}
+	now := a.now()
+	if stale == "" && (g.TokenExpiry.IsZero() || now.Add(accountTokenSlack).Before(g.TokenExpiry)) {
+		return g.Token, nil
+	}
+	if stale != "" && g.Token != stale {
+		return g.Token, nil
+	}
+	// usable is whether g.Token may still work: it is not the one GitHub refused, nor expired.
+	usable := stale == "" && now.Before(g.TokenExpiry)
+	if g.RefreshToken == "" || (!g.RefreshExpiry.IsZero() && !now.Before(g.RefreshExpiry)) {
+		return g.Token, nil
+	}
+	// GitHub spends the refresh token as it answers: a caller giving up must not lose the new one.
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), accountRefreshTimeout)
+	defer cancel()
+	tok, err := a.refresh(rctx, g.RefreshToken)
+	if err != nil {
+		return a.refused(ctx, login, g, usable, err)
+	}
+	next := store.AccountGrant{Token: tok.AccessToken, RefreshToken: tok.RefreshToken, TokenExpiry: tok.Expiry, RefreshExpiry: refreshExpiry(tok, now)}
+	renewed, err := a.st.SetAccountGrant(rctx, login, g.RefreshToken, next)
+	if err != nil {
+		a.logger.Error().Err(err).Str("login", login).Msg("renewed github token not stored")
+		return next.Token, nil
+	}
+	if !renewed { // a sign-in stored a newer grant meanwhile
+		if g, err = a.st.AccountGrant(ctx, login); err != nil {
+			return "", err
+		}
+		return g.Token, nil
+	}
+	a.logger.Info().Str("login", login).Msg("github token renewed")
+	return next.Token, nil
+}
+
+// refused handles a failed renewal of login's grant g. When GitHub turned the refresh token
+// down, it is dropped, so the account is not tried again until its next sign-in, and the token
+// answers auth unless usable; when another server or a sign-in stored a new grant meanwhile, its
+// token answers. Any other failure answers network unless the token is usable.
+func (a *accountTokens) refused(ctx context.Context, login string, g store.AccountGrant, usable bool, cause error) (string, error) {
+	re, ok := errors.AsType[*oauth2.RetrieveError](cause)
+	if ok && (re.Response == nil || re.Response.StatusCode < 500) {
+		dropped, err := a.st.SetAccountGrant(ctx, login, g.RefreshToken, store.AccountGrant{Token: g.Token, TokenExpiry: g.TokenExpiry})
+		if err != nil {
+			return "", err
+		}
+		if !dropped {
+			if g, err = a.st.AccountGrant(ctx, login); err != nil {
+				return "", err
+			}
+			return g.Token, nil
+		}
+		a.logger.Warn().Str("login", login).Str("error", re.ErrorCode).Msg("github refused the refresh token: sign in again")
+		if usable {
+			return g.Token, nil
+		}
+		return "", &gitsrc.ReadError{Reason: gitsrc.ReasonAuth}
+	}
+	ev := a.logger.Warn().Str("login", login)
+	if ok {
+		ev = ev.Int("status", re.Response.StatusCode)
+	} else {
+		ev = ev.Err(cause)
+	}
+	ev.Msg("github token renewal failed")
+	if usable {
+		return g.Token, nil
+	}
+	return "", &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork}
+}
+
+// refreshExpiry is when tok's refresh token expires, from GitHub's refresh_token_expires_in
+// seconds counted from now; zero when tok does not say.
+func refreshExpiry(tok *oauth2.Token, now time.Time) time.Time {
+	var secs int64
+	switch v := tok.Extra("refresh_token_expires_in").(type) {
+	case float64:
+		secs = int64(v)
+	case string:
+		secs, _ = strconv.ParseInt(v, 10, 64)
+	}
+	if secs <= 0 || tok.RefreshToken == "" {
+		return time.Time{}
+	}
+	return now.Add(time.Duration(secs) * time.Second)
+}
+
+// loginOf is the GitHub account whose token repository hash borrows; "" when it reads with
+// another token or there is no renewal to do.
+func (r *repoCreds) loginOf(ctx context.Context, hash string) (string, error) {
+	if r.accounts == nil {
+		return "", nil
+	}
+	repo, err := findRepo(ctx, r.st, hash)
+	if err != nil || repo.TokenSource != store.TokenFromLogin {
+		return "", err
+	}
+	return repo.TokenLogin, nil
+}
+
+// renewLogin returns a new token for repository hash when it read with stale, a borrowed sign-in
+// token GitHub refused; ok is false when there is none to try.
+func (r *repoCreds) renewLogin(ctx context.Context, hash, stale string) (token string, ok bool) {
+	login, err := r.loginOf(ctx, hash)
+	if err != nil || login == "" {
+		return "", false
+	}
+	token, err = r.accounts.renew(ctx, login, stale)
+	return token, err == nil && token != "" && token != stale
 }
