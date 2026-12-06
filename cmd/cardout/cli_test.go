@@ -64,6 +64,7 @@ func TestBoardCommandsRejectUnknownDriver(t *testing.T) {
 		"export":  &ExportCmd{File: "-"},
 		"import":  &ImportCmd{File: "-", OnConflict: store.OnConflictRefuse},
 		"down-to": &MigrateDownToCmd{Version: 1},
+		"version": &MigrateVersionCmd{},
 	}
 	for name, cmd := range cmds {
 		t.Setenv(dbDriverEnv, "mysql")
@@ -221,6 +222,44 @@ func TestImportRefusedWhileServerHoldsLock(t *testing.T) {
 	err := (&ImportCmd{File: "-", OnConflict: store.OnConflictRefuse}).Run(zerolog.Nop())
 	if err == nil || !strings.Contains(err.Error(), "stop it before import") {
 		t.Fatalf("import under a held lock: err = %v", err)
+	}
+}
+
+// TestMigrateVersion: make up reads the schema version from stdout before a switch, while the
+// running server holds the leader lock.
+func TestMigrateVersion(t *testing.T) {
+	dsn := useSQLite(t)
+	read := func() string {
+		t.Helper()
+		out := swapFile(t, &os.Stdout, "")
+		if err := (&MigrateVersionCmd{}).Run(zerolog.Nop()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := out.Seek(0, io.SeekStart); err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if got := read(); got != "0\n" {
+		t.Fatalf("no database: stdout %q, want 0", got)
+	}
+	st, err := store.OpenSQLite(context.Background(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest, err := st.SchemaVersion(context.Background())
+	st.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	holdLeader(t, dsn)
+	t.Setenv(dbDSNEnv, dsn)
+	if got, want := read(), fmt.Sprintf("%d\n", latest); got != want {
+		t.Fatalf("stdout %q, want %q", got, want)
 	}
 }
 
