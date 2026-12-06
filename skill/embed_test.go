@@ -386,15 +386,16 @@ func TestSkillHonoursCardAgentAndModel(t *testing.T) {
 	for path, wants := range map[string][]string{
 		"SKILL.md": {
 			"A card left to another\nkind of agent", "**Card model.**", "start its sub-agent on that model (the Agent tool's `model`)",
-			"`Model: <card model> requested, running on <used model>`", "comments on the card which model it runs on",
+			"`skipped (model <m> unavailable)`", "add the key to `exclude`", "never passes `model` to `card_wait`",
 			"| Model      |", "`for_agent?`", "`model?`",
 		},
 		"references/working-a-card.md": {
-			"the card's `model` was requested but you run on another one", "naming the requested model",
+			"`model`: the full model ID you run on", "`forbidden`, `is for model <model>`", "never pick it again",
 		},
 		"references/protocol.md": {
 			"`<key> is for <agent> agents`", "`left for <agent> agents`", "`agent`: the run name",
-			"Leave cards whose\n`agent` is not a prefix of the run name",
+			"Leave cards whose\n`agent` is not a prefix of the run name", "`<key> is for model <model>`",
+			"never `model`",
 		},
 	} {
 		data, err := fs.ReadFile(Files(), path)
@@ -404,6 +405,20 @@ func TestSkillHonoursCardAgentAndModel(t *testing.T) {
 		for _, want := range wants {
 			if !strings.Contains(string(data), want) {
 				t.Errorf("%s never mentions %q", path, want)
+			}
+		}
+	}
+	for path, gone := range map[string][]string{
+		"SKILL.md":                     {"closest model", "requested, running on"},
+		"references/working-a-card.md": {"was requested but you run on another one"},
+	} {
+		data, err := fs.ReadFile(Files(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, text := range gone {
+			if strings.Contains(string(data), text) {
+				t.Errorf("%s still says %q", path, text)
 			}
 		}
 	}
