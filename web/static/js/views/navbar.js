@@ -62,8 +62,8 @@ export function foldActions(items, phone) {
   return [items.slice(0, -PHONE_KEEP), items.slice(-PHONE_KEEP)];
 }
 
-// New card is the navbar's one primary action, written out, on the board
-// only; elsewhere it is a plain icon.
+// New card is the navbar's one primary action on the board only; elsewhere
+// it is a plain icon. Either way its name is the tip, not written out.
 // → { el, show({ route, ctx }), setMenu(node), href(view), create(), stop() }.
 // ctx is what the create dialog needs: { api, session, toast, go }.
 // switcher: the workspace switcher's element, placed after the brand.
@@ -243,9 +243,7 @@ export function createNavbar({
       setIcon(link, NAV_ICONS[mine], mine === view);
     }
     newCard.className =
-      view === "board"
-        ? "icon-button icon-button-primary icon-button-labelled"
-        : "icon-button";
+      view === "board" ? "icon-button icon-button-primary" : "icon-button";
     if (current()) newCard.removeAttribute("aria-disabled");
     else newCard.setAttribute("aria-disabled", "true");
     paintPicker();

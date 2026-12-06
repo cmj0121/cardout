@@ -171,12 +171,12 @@ export function noticeKind({ total, shown, filtered }) {
   return total === 0 ? "empty" : null;
 }
 
-// The board's New card: its one primary action, written out.
+// The board's New card: its one primary action, an icon with its tip.
 export const newCardAction = (onClick, className = "") =>
   iconAction("button", {
     name: "add",
     label: t("create.title"),
-    className: `icon-button-primary icon-button-labelled ${className}`.trim(),
+    className: `icon-button-primary ${className}`.trim(),
     onClick,
   });
 
