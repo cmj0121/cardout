@@ -17,10 +17,23 @@ import (
 
 const instToken = "ghs_installationSECRET42"
 
-// installAPI is octocat's GitHub: its sign-in reaches the installations in installs.
+// installAPI is octocat's GitHub: its sign-in reaches the installations in installs, and it is
+// an active admin of the organizations in admins; orgErr fails every membership read.
 type installAPI struct {
 	fakeGitHubAPI
 	installs []gitsrc.UserInstallation
+	admins   map[string]bool
+	orgErr   error
+}
+
+func (f *installAPI) OrgAdmin(_ context.Context, token, org string) (bool, error) {
+	if token != testAccessToken {
+		return false, &gitsrc.ReadError{Reason: gitsrc.ReasonAuth}
+	}
+	if f.orgErr != nil {
+		return false, f.orgErr
+	}
+	return f.admins[org], nil
 }
 
 func (f *installAPI) UserInstallations(_ context.Context, token string) ([]gitsrc.UserInstallation, error) {
@@ -159,7 +172,8 @@ func newInstallEnv(t *testing.T) *installEnv {
 	t.Helper()
 	loop, stop := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
-	api := &installAPI{fakeGitHubAPI: fakeGitHubAPI{user: octocat}, installs: []gitsrc.UserInstallation{{ID: 7, Account: "octo"}}}
+	api := &installAPI{fakeGitHubAPI: fakeGitHubAPI{user: octocat}, admins: map[string]bool{"octo": true},
+		installs: []gitsrc.UserInstallation{{ID: 7, Account: "octo", AccountID: 9919, AccountType: "Organization"}}}
 	app := &fakeApp{}
 	rd := &installReader{fakeReader: newFakeReader(), private: map[string]bool{"https://github.com/octo/private": true}}
 	e := newAuthEnv(t, api, WithReader(rd), WithGitHubApp(app, "whsec_test"), WithMergeCheck(loop, &wg))
@@ -277,6 +291,55 @@ func TestInstallationLink(t *testing.T) {
 	wantInstallCode(t, e.link(t, "/api/v1/w/acme", 7, state), http.StatusConflict, "conflict")
 	// a default-workspace state does not link acme
 	wantInstallCode(t, e.link(t, "/api/v1/w/acme", 7, e.start(t, "/api/v1")), http.StatusConflict, "forbidden")
+	e.noSecret(t, "")
+}
+
+// TestInstallationLinkNeedsGitHubAdmin: an organization member who reaches only some of the
+// repositories an organization's installation covers cannot link it, so their workspace never
+// reads the others with its token; an admin of the organization, or the user an installation
+// is on, still links it.
+func TestInstallationLinkNeedsGitHubAdmin(t *testing.T) {
+	e := newInstallEnv(t)
+	e.api.installs = append(e.api.installs,
+		gitsrc.UserInstallation{ID: 8, Account: "octocat", AccountID: octocat.ID, AccountType: "User"},
+		gitsrc.UserInstallation{ID: 9, Account: "hubot", AccountID: 1, AccountType: "User"},
+		gitsrc.UserInstallation{ID: 10, Account: "bigcorp", AccountID: 2, AccountType: "Enterprise"},
+	)
+
+	// octocat is a plain member of octo: GET /user/installations lists installation 7 all the
+	// same, since octocat reaches one of its repositories
+	e.api.admins["octo"] = false
+	wantInstallCode(t, e.link(t, "/api/v1", 7, e.start(t, "/api/v1")), http.StatusConflict, "forbidden")
+	if in, ok := e.installation(t, store.DefaultWorkspace); ok {
+		t.Fatalf("a member linked the organization's installation: %+v", in)
+	}
+	// GitHub refuses the membership read: nothing links either
+	e.api.admins["octo"] = true
+	e.api.orgErr = &gitsrc.ReadError{Reason: gitsrc.ReasonAuth}
+	wantInstallCode(t, e.link(t, "/api/v1", 7, e.start(t, "/api/v1")), http.StatusConflict, "forbidden")
+	e.api.orgErr = &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork}
+	if rec := e.link(t, "/api/v1", 7, e.start(t, "/api/v1")); rec.code == http.StatusOK {
+		t.Fatalf("an unreadable membership linked: %s", rec.body)
+	}
+	e.api.orgErr = nil
+	// another user's installation, and an enterprise's, link nothing
+	wantInstallCode(t, e.link(t, "/api/v1", 9, e.start(t, "/api/v1")), http.StatusConflict, "forbidden")
+	wantInstallCode(t, e.link(t, "/api/v1", 10, e.start(t, "/api/v1")), http.StatusConflict, "forbidden")
+	if in, ok := e.installation(t, store.DefaultWorkspace); ok {
+		t.Fatalf("a refused link wrote %+v", in)
+	}
+
+	// octocat's own installation links
+	if rec := e.link(t, "/api/v1", 8, e.start(t, "/api/v1")); rec.code != http.StatusOK {
+		t.Fatalf("own installation = %d %s", rec.code, rec.body)
+	}
+	// and, as an admin of octo, so does the organization's
+	if rec := e.link(t, "/api/v1", 7, e.start(t, "/api/v1")); rec.code != http.StatusOK {
+		t.Fatalf("admin = %d %s", rec.code, rec.body)
+	}
+	if in, ok := e.installation(t, store.DefaultWorkspace); !ok || in.ID != 7 {
+		t.Fatalf("linked = %+v, %v", in, ok)
+	}
 	e.noSecret(t, "")
 }
 
