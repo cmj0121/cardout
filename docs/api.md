@@ -410,13 +410,16 @@ never are.
 
 ### GitHub App
 
-`GET /installation` answers `{"configured": bool, "installation": {installationId, account, createdAt} | null}` for
-the workspace, to its owners and admins. `POST /installation/start` answers `{"url"}`, the App's install page with a
-one-time `state` bound to the caller's session and the workspace (ten minutes); GitHub then sends the browser to
+`GET /installation` answers `{"configured": bool, "installation": {installationId, account, createdAt} | null}` for the
+workspace, to its owners and admins; once configured it adds `clientId`, whether GitHub sign-in uses the App's own
+client ID (`match`, `mismatch`, or `unknown` while GitHub could not be asked, which asks again at most once a minute),
+and on a `mismatch` `appClientId` and `signInClientId`, the two IDs' prefixes (see
+[modes](modes.md#sign-in-with-the-apps-client-id)). `POST /installation/start` answers `{"url"}`, the App's install page
+with a one-time `state` bound to the caller's session and the workspace (ten minutes); GitHub then sends the browser to
 `GET /github/app/setup`, which hands `installation_id` and `state` to the board. `POST /installation` with
 `{"installationId", "state"}` links it, from a board session only: a state that is not the caller's live one for this
-workspace, an installation `GET /user/installations` does not list for the caller's own sign-in, or one on an
-account the caller does not administer (not an active admin of its organization, nor the user it is on; see
+workspace, an installation `GET /user/installations` does not list for the caller's own sign-in, or one on an account
+the caller does not administer (not an active admin of its organization, nor the user it is on; see
 [modes](modes.md#a-github-app-instead-of-personal-tokens)), answers `forbidden` and writes nothing; one linked to
 another workspace answers `conflict`. All three answer `not_found` while the server has no GitHub App or no GitHub
 sign-in. No token is ever returned.
