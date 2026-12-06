@@ -155,8 +155,10 @@ func (a *App) InstallationRepos(ctx context.Context, token string) ([]string, er
 
 // UserInstallation is an installation of the App that a user's token can reach.
 type UserInstallation struct {
-	ID      int64
-	Account string // the login of the user or organization it is installed on
+	ID          int64
+	Account     string // the login of the user or organization it is installed on
+	AccountID   int64  // that account's GitHub ID
+	AccountType string // "User" or "Organization", as GitHub names it
 }
 
 func (g *github) UserInstallations(ctx context.Context, token string) ([]UserInstallation, error) {
@@ -178,6 +180,8 @@ func (g *github) UserInstallations(ctx context.Context, token string) ([]UserIns
 				ID      int64 `json:"id"`
 				Account struct {
 					Login string `json:"login"`
+					ID    int64  `json:"id"`
+					Type  string `json:"type"`
 				} `json:"account"`
 			} `json:"installations"`
 		}
@@ -185,9 +189,27 @@ func (g *github) UserInstallations(ctx context.Context, token string) ([]UserIns
 			return nil, readErr(ReasonUnsupported)
 		}
 		for _, i := range list.Installations {
-			out = append(out, UserInstallation{ID: i.ID, Account: i.Account.Login})
+			out = append(out, UserInstallation{ID: i.ID, Account: i.Account.Login, AccountID: i.Account.ID, AccountType: i.Account.Type})
 		}
 		u = next
 	}
 	return out, nil
+}
+
+func (g *github) OrgAdmin(ctx context.Context, token, org string) (bool, error) {
+	if org == "" {
+		return false, nil
+	}
+	body, _, found, err := g.fetch(ctx, Source{Token: token}, g.api+"/user/memberships/orgs/"+url.PathEscape(org), "application/vnd.github+json", false)
+	if err != nil || !found {
+		return false, err
+	}
+	var m struct {
+		State string `json:"state"`
+		Role  string `json:"role"`
+	}
+	if json.Unmarshal(body, &m) != nil {
+		return false, readErr(ReasonUnsupported)
+	}
+	return m.State == "active" && m.Role == "admin", nil
 }

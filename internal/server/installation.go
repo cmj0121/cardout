@@ -68,26 +68,26 @@ func (in *installer) configured(c *gin.Context) bool {
 }
 
 // manager checks the caller is an owner or admin of the route's workspace, on the board in a
-// signed-in session, and returns that session's cookie value.
-func (in *installer) manager(c *gin.Context) (cookie string, ok bool) {
+// signed-in session, and returns that session and its cookie value.
+func (in *installer) manager(c *gin.Context) (sess store.Session, cookie string, ok bool) {
 	if !boardSession(c) {
 		in.fail(c, &store.Error{Code: store.Forbidden, Message: "only a person on the board can link a GitHub App"})
-		return "", false
+		return store.Session{}, "", false
 	}
 	ck, err := c.Request.Cookie(sessionCookie)
 	if err == nil && ck.Value != "" {
-		_, err = in.au.lookup(c.Request.Context(), ck.Value)
+		sess, err = in.au.lookup(c.Request.Context(), ck.Value)
 	} else {
 		err = &store.Error{Code: store.NotFound, Message: "no session"}
 	}
 	if err != nil {
 		in.au.unauthorized(c, err)
-		return "", false
+		return store.Session{}, "", false
 	}
 	if !in.managesApp(c) {
-		return "", false
+		return store.Session{}, "", false
 	}
-	return ck.Value, true
+	return sess, ck.Value, true
 }
 
 // managesApp answers and reports false unless the caller is an owner or admin of the route's
@@ -132,7 +132,7 @@ func (in *installer) start(c *gin.Context) {
 	if !in.configured(c) {
 		return
 	}
-	cookie, ok := in.manager(c)
+	_, cookie, ok := in.manager(c)
 	if !ok {
 		return
 	}
@@ -217,8 +217,9 @@ func (in *installer) setup(c *gin.Context) {
 }
 
 // link links {"installationId", "state"} to the route's workspace once the state is the
-// caller's live one for it and their own GitHub sign-in reaches the installation; anything
-// else is forbidden and writes nothing. The state is used up either way.
+// caller's live one for it, their own GitHub sign-in reaches the installation, and they
+// administer the account it is on; anything else is forbidden and writes nothing. The state is
+// used up either way.
 func (in *installer) link(c *gin.Context) {
 	if !in.configured(c) {
 		return
@@ -235,7 +236,7 @@ func (in *installer) link(c *gin.Context) {
 		in.fail(c, invalid("installationId and state are required"))
 		return
 	}
-	cookie, ok := in.manager(c)
+	sess, cookie, ok := in.manager(c)
 	if !ok {
 		return
 	}
@@ -275,6 +276,9 @@ func (in *installer) link(c *gin.Context) {
 		in.fail(c, &store.Error{Code: store.Forbidden, Message: "your GitHub account cannot reach installation " + strconv.FormatInt(body.InstallationID, 10)})
 		return
 	}
+	if !in.administers(gctx, c, token, sess.UserID, found) {
+		return
+	}
 	inst, err := in.st.LinkInstallation(ctx, ws, store.Installation{ID: found.ID, Account: found.Account})
 	if err != nil {
 		in.fail(c, err)
@@ -290,4 +294,42 @@ func (in *installer) link(c *gin.Context) {
 			}
 		}
 	}
+}
+
+// administers answers and reports false unless the caller, GitHub user userID signed in with
+// token, administers the account inst is on: the user it is installed on, or an active admin of
+// its organization. GitHub lists an installation to anyone who reaches one of its repositories,
+// and a linked installation reads every repository it covers, so reaching it is not enough.
+func (in *installer) administers(ctx context.Context, c *gin.Context, token string, userID int64, inst *gitsrc.UserInstallation) bool {
+	var why string
+	switch inst.AccountType {
+	case "User":
+		if inst.AccountID == userID {
+			return true
+		}
+		why = "installation " + strconv.FormatInt(inst.ID, 10) + " is on another GitHub user's account"
+	case "Organization":
+		admin, err := in.gh.OrgAdmin(ctx, token, inst.Account)
+		refused := false
+		if e, ok := errors.AsType[*gitsrc.ReadError](err); ok && e.Reason == gitsrc.ReasonAuth {
+			refused = true
+		}
+		if err != nil && !refused {
+			in.logger.Warn().Err(err).Msg("github app: organization membership unreadable")
+			in.fail(c, &unavailableError{githubMessage(ctx, err)})
+			return false
+		}
+		if admin {
+			return true
+		}
+		why = "only an admin of the GitHub organization " + inst.Account + " can link its installation"
+		if refused {
+			why += "; GitHub refused to show your membership, so the App may need the organization Members read permission"
+		}
+	default:
+		why = "only the GitHub user or organization an installation is on can link it"
+	}
+	in.logger.Warn().Int64("installation", inst.ID).Str("account", inst.Account).Msg("github app link refused: the caller does not administer the installation's account")
+	in.fail(c, &store.Error{Code: store.Forbidden, Message: why})
+	return false
 }

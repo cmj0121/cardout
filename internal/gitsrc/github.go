@@ -517,6 +517,9 @@ type GitHubAPI interface {
 	// UserInstallations returns the GitHub App installations token's user can reach
 	// (GET /user/installations, a GitHub App user token); too_large past 50 pages.
 	UserInstallations(ctx context.Context, token string) ([]UserInstallation, error)
+	// OrgAdmin reports whether token's user is an active admin of organization org
+	// (GET /user/memberships/orgs/{org}); false when they are not a member.
+	OrgAdmin(ctx context.Context, token, org string) (bool, error)
 }
 
 // The reasons CloseIssue closes an issue with, as GitHub names them.
