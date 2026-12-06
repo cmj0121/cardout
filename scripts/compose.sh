@@ -1,7 +1,8 @@
 #!/bin/bash
 # make up / make down / make export / make import / make backup / make restore.
 # The idle color does not listen on 8080 until it holds the leader lock.
-# A failed new color is removed and the previous color is left serving.
+# A failed new color is removed, the schema it migrated is rolled back, and the previous
+# color is started again.
 set -euo pipefail
 
 cd "$(cd "$(dirname "$0")" && pwd)/.."
@@ -96,10 +97,13 @@ warn_weak_pg_password() {
 }
 
 # Work an interrupted or failed run must undo: a temp file to remove, a color to drop,
-# a stopped container to start again.
+# the schema version to migrate back to, a stopped container to start again and the color
+# it is, whose /readyz is then awaited.
 cleanup_tmp=""
 cleanup_drop=""
+cleanup_schema=""
 cleanup_start=""
+cleanup_old=""
 
 on_exit() {
 	local rc=$?
@@ -109,11 +113,28 @@ on_exit() {
 		rm -f "$cleanup_tmp"
 	fi
 	if [ -n "$cleanup_drop" ]; then
+		if [ -n "$cleanup_old" ]; then
+			echo "make up: rollback: removing the new version ($cleanup_drop)" >&2
+		fi
 		drop_color "$cleanup_drop"
+	fi
+	if [ -n "$cleanup_schema" ] && ! rollback_schema "$cleanup_schema"; then
+		rollback_manual "$cleanup_schema" "$cleanup_start"
+		exit 1
+	fi
+	if [ -n "$cleanup_old" ]; then
+		echo "make up: rollback: starting the previous version ($cleanup_old)" >&2
 	fi
 	if [ -n "$cleanup_start" ] && ! start_id "$cleanup_start"; then
 		echo "make: could not start the previous version again; run docker start $cleanup_start" >&2
 		if [ "$rc" -eq 0 ]; then
+			rc=1
+		fi
+	elif [ -n "$cleanup_old" ]; then
+		if wait_exec "$cleanup_old" 8080 /readyz '"status":"ready"' 120; then
+			echo "make up: rollback: the previous version ($cleanup_old) is ready again" >&2
+		else
+			echo "make up: rollback: the previous version ($cleanup_old) did not become ready; see Rollback in docs/modes.md" >&2
 			rc=1
 		fi
 	fi
@@ -122,6 +143,50 @@ on_exit() {
 trap on_exit EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# schema_version prints the schema version the database is at, read by the newly built image
+# without migrating or locking it, so it can run while the previous version serves.
+schema_version() {
+	local v
+	v=$(compose run --rm --no-deps --pull never -T cardout-blue migrate version) || return 1
+	case "$v" in
+	"" | *[!0-9]*) return 1 ;;
+	esac
+	printf '%s' "$v"
+}
+
+# rollback_schema migrates the schema the new version moved forward back to want, with the
+# newly built image: only it holds the down migrations of the versions it added.
+rollback_schema() {
+	local want=$1 have
+	if ! have=$(schema_version); then
+		echo "make up: rollback: could not read the schema version" >&2
+		return 1
+	fi
+	if [ "$have" -le "$want" ]; then
+		echo "make up: rollback: the schema is still at version $have; nothing to migrate back" >&2
+		return 0
+	fi
+	echo "make up: rollback: migrating the schema down from version $have to $want" >&2
+	if ! compose run --rm --no-deps --pull never -T cardout-blue migrate down-to "$want"; then
+		echo "make up: rollback: migrate down-to $want failed" >&2
+		return 1
+	fi
+	echo "make up: rollback: the schema is back at version $want" >&2
+}
+
+# rollback_manual tells how to finish a rollback by hand; the previous version stays stopped,
+# since it is not ready on a newer schema.
+rollback_manual() {
+	local want=$1 id=$2
+	{
+		echo "make up: rollback failed; the previous version is stopped and nothing serves. To finish by hand:"
+		echo "  1. docker compose run --rm --no-deps cardout-blue migrate down-to $want"
+		echo "     (on SQLite, if that fails: docker compose run --rm --no-deps cardout-blue restore --file /data/snapshots/<newest>.db)"
+		echo "  2. docker start $id"
+		echo "See Rollback in docs/modes.md."
+	} >&2
+}
 
 # snapshot_keep is how many pre-migrate snapshots make up keeps: CARDOUT_SNAPSHOT_KEEP, or 5.
 snapshot_keep() {
@@ -239,16 +304,21 @@ fail_health() {
 	exit 1
 }
 
-# fail_ready leaves dropping the new color and starting the old one to on_exit.
+# fail_ready leaves dropping the new color, rolling the schema back and starting the old
+# color to on_exit.
 fail_ready() {
-	echo "make up: new version did not become ready; starting the previous version again" >&2
+	echo "make up: new version did not become ready; rolling back to the previous version" >&2
 	exit 1
 }
 
 switch_to() {
 	local old=$1 new=$2
-	local old_id
+	local old_id schema
 	old_id=$(container_id "$old")
+	if ! schema=$(schema_version); then
+		echo "make up: could not read the schema version; the running version was left in place" >&2
+		exit 1
+	fi
 	compose up -d --no-build --remove-orphans proxy >/dev/null
 	# The service restart policy is no, so a color that exits is not started again.
 	compose up -d --no-build --no-deps --force-recreate "$new" >/dev/null
@@ -262,7 +332,9 @@ switch_to() {
 		fail_health "$new"
 	fi
 	cleanup_drop=$new
+	cleanup_schema=$schema
 	cleanup_start=$old_id
+	cleanup_old=$old
 	compose stop -t 20 "$old" >/dev/null
 	if ! wait_exec "$new" 8080 /readyz '"status":"ready"' 120; then
 		fail_ready
@@ -271,7 +343,9 @@ switch_to() {
 		fail_ready
 	fi
 	cleanup_drop=""
+	cleanup_schema=""
 	cleanup_start=""
+	cleanup_old=""
 	hold_restart "$id"
 }
 
