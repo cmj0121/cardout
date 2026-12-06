@@ -956,14 +956,9 @@ func TestSkillPlansEmptyGoals(t *testing.T) {
 			"`plan-goal`", "references/protocol.md#goal-planning", "`verify-goal` or `plan-goal`",
 		},
 		"references/working-a-card.md": {
-			"## Plan goal", "Task `plan-goal`", "**only\nplan, never write code**",
-			"`mcp__cardout__card_status` to `planning`", "Read it from the activity, never judge it",
-			"followed by a `queue` event whose actor is\n     a human", "Never file on the first pass.",
-			"Report `<key> blocked: proposed <n> tasks`", "`<key> blocked: proposed <n> stories` for an epic",
-			"an empty epic into stories, an empty story into tasks and bugs",
-			"never file a task or bug directly beneath an epic", "with a revised proposal",
-			"first `mcp__cardout__card_comment` the summary", "the goal as `parent`",
-			"Do not touch the goal afterwards", "Report `<key> filed: <n> tasks`",
+			"## Plan goal", "Task `plan-goal` follows the protocol's [Goal planning](protocol.md#goal-planning)",
+			"**only plan, never write code**", "`mcp__cardout__card_status` to `planning`",
+			"`mcp__cardout__card_file_tree` (`agent`, `repo`, the goal as `parent`", "protocol.md#cards-and-keys",
 		},
 		"references/lifecycle.md": {
 			"protocol.md#empty-goals", "with\n`plan` `true` also unpicked empty goals in `queued` or `planning`",
@@ -971,10 +966,19 @@ func TestSkillPlansEmptyGoals(t *testing.T) {
 		"references/protocol.md": {
 			"### Empty goals", "## Goal planning", "| `filed`             | Task `plan-goal`, second pass",
 			"latest `block` event is followed by a `queue` event by a\n   human", "`plan` `true`",
+			"an epic only top-level, a story only beneath an epic, a task or bug only beneath a\n  story",
+			"anywhere else answers `invalid`", "an empty epic into stories", "empty story into tasks and bugs",
+			"Never file on the first pass.", "`<key> blocked: proposed <n> tasks` for a story",
+			"`<key> blocked: proposed <n> stories` for an epic", "with a revised proposal",
+			"never touch the goal\n   again", "`<key> filed: <n> tasks` for a story",
 			"Each `verify-goal` and\n`plan-goal` is a group of its own",
 		},
 		"../docs/agents.md":       {"`passed`, `landed`, `filed`, `blocked`", "| `filed`", "`blocked`, from `plan-goal`"},
 		"../docs/agents.zh-TW.md": {"`passed`、`landed`、`filed`、`blocked`", "| `filed`", "`blocked`，來自 `plan-goal`"},
+		"../docs/protocol.zh-TW.md": {
+			"epic 只在最上層、story 只在 epic 底下、task 或 bug 只在 story 底下", "都會\n  得到 `invalid`",
+			"`<key> blocked: proposed <n> stories`", "`<key> filed: <n> tasks`",
+		},
 	} {
 		var data []byte
 		var err error
@@ -1101,14 +1105,11 @@ func TestSkillSendsBlockCause(t *testing.T) {
 		return string(data)
 	}
 	for path, wants := range map[string][]string{
-		"SKILL.md": {"references/protocol.md#block-cause"},
-		"references/working-a-card.md": {
-			"protocol.md#block-cause", "Send the block with `cause` `proposal`.",
-			"naming the\n     open question, `cause` `proposal`",
-		},
-		"references/lifecycle.md": {"protocol.md#block-cause", "`blockCause`"},
+		"SKILL.md":                     {"references/protocol.md#block-cause"},
+		"references/working-a-card.md": {"protocol.md#block-cause", "protocol.md#goal-planning"},
+		"references/lifecycle.md":      {"protocol.md#block-cause", "`blockCause`"},
 		"references/protocol.md": {
-			"## Block cause", "| `proposal`", "| `gaps`", "| `agent_failed`", "| `question`", "| `rules_change`",
+			"## Block cause", "| `proposal`", "block again with a revised proposal (`cause` `proposal`), naming the\n   open question", "| `gaps`", "| `agent_failed`", "| `question`", "| `rules_change`",
 			"`retry_limit`, `merge_limit`, `review_limit`, `missing_ac` and `base_closed`",
 			"a worker never\nsends them", "records `unknown`", "A required skill it cannot find",
 			"an untrusted restack base", "blocks the card with `cause` `agent_failed`",
