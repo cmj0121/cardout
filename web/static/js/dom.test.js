@@ -13,6 +13,7 @@ import {
   loader,
   loadingIn,
   placeTip,
+  watchTips,
   relabel,
   setBusy,
   setIcon,
@@ -425,12 +426,47 @@ function placed(box, w = 360, ht = 640) {
     classList: {
       add: (c) => classes.add(c),
       remove: (...cs) => cs.forEach((c) => classes.delete(c)),
+      contains: (c) => classes.has(c),
     },
     getBoundingClientRect: () => box,
   };
   placeTip(el, { innerWidth: w, innerHeight: ht });
   return { dx: props["--tip-dx"], classes: [...classes].sort() };
 }
+
+// A .tip-fixed of `size` under a host at `host`, in a `w` x `ht` viewport.
+function fixedAt(host, size, w = 360, ht = 640) {
+  const props = {};
+  const el = {
+    style: { setProperty: (k, v) => (props[k] = v) },
+    classList: { contains: (c) => c === "tip-fixed" },
+    parentElement: { getBoundingClientRect: () => host },
+    getBoundingClientRect: () => ({ ...size, left: 0, top: 0 }),
+  };
+  placeTip(el, { innerWidth: w, innerHeight: ht });
+  return [props["--tip-x"], props["--tip-y"]];
+}
+
+test("placeTip puts a fixed tip below its host, inside a 360px viewport", () => {
+  const tile = { left: 20, right: 300, top: 100, bottom: 180 };
+  assert.deepEqual(fixedAt(tile, { width: 200, height: 90 }), [
+    "20px",
+    "186px",
+  ]);
+  // Too wide for the room right of the host: it shifts left to the edge.
+  assert.deepEqual(
+    fixedAt({ ...tile, left: 200 }, { width: 272, height: 90 }),
+    ["80px", "186px"],
+  );
+  // And never past the left edge.
+  assert.deepEqual(
+    fixedAt({ ...tile, left: -40 }, { width: 100, height: 90 }),
+    ["8px", "186px"],
+  );
+  // A host near the bottom gets its tip above it.
+  const low = { left: 20, right: 300, top: 560, bottom: 620 };
+  assert.deepEqual(fixedAt(low, { width: 200, height: 90 }), ["20px", "464px"]);
+});
 
 test("placeTip keeps a tip inside a 360px viewport, beside its control", () => {
   assert.deepEqual(placed({ left: 100, right: 220, top: 50, bottom: 80 }), {
@@ -456,6 +492,39 @@ test("placeTip keeps a tip inside a 360px viewport, beside its control", () => {
     placed({ left: 100, right: 200, top: -20, bottom: 10 }).classes,
     ["tip", "tip-below"],
   );
+});
+
+test("watchTips places a fixed tip on hover and again on scroll", () => {
+  const on = {};
+  const doc = {
+    defaultView: { innerWidth: 360, innerHeight: 640 },
+    addEventListener: (type, fn) => (on[type] = fn),
+  };
+  let top = 100;
+  const props = {};
+  const tipEl = {
+    isConnected: true,
+    style: { setProperty: (k, v) => (props[k] = v) },
+    classList: { contains: (c) => c === "tip" || c === "tip-fixed" },
+    getBoundingClientRect: () => ({ width: 200, height: 60 }),
+  };
+  const host = {
+    children: [tipEl],
+    getBoundingClientRect: () => ({ left: 20, top, bottom: top + 80 }),
+  };
+  tipEl.parentElement = host;
+  watchTips(doc);
+  on.scroll();
+  assert.equal(props["--tip-y"], undefined, "nothing placed yet");
+  on.pointerover({ target: host });
+  assert.equal(props["--tip-y"], "186px");
+  top = 40;
+  on.scroll();
+  assert.equal(props["--tip-y"], "126px");
+  tipEl.isConnected = false;
+  top = 0;
+  on.scroll();
+  assert.equal(props["--tip-y"], "126px", "a tip gone from the page stays put");
 });
 
 test("tipFor finds the tip of the control under the pointer or focus", () => {
