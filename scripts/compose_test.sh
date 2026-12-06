@@ -1,7 +1,7 @@
 #!/bin/bash
 # Tests scripts/compose.sh against stub docker, curl and sleep, so no Docker is needed.
 # The stub models the leader lock: a running color is ready only while it is the
-# only running color, unless it is marked never-ready.
+# only running color, unless it is marked never-ready or its binary expects another schema.
 set -euo pipefail
 
 src="$(cd "$(dirname "$0")" && pwd)"
@@ -14,6 +14,9 @@ cat >"$work/stub/docker" <<'EOF'
 # Fake docker. State lives in $FAKE: running/<svc>, exists/<svc>,
 # health-fail/<svc>, never-ready/<svc>, interrupt-ready/<svc>, interrupt-stop/<svc>, interrupt-run,
 # interrupt-export, start-fail, snapshot-fail; every call is appended to $FAKE/log.
+# The schema: schema holds its version, migrates/<svc> the version <svc> migrates it to when it
+# starts, binary/<svc> the only version <svc> is ready on; version-fail and down-fail fail
+# migrate version and migrate down-to.
 set -u
 echo "docker $* sum=${CARDOUT_CADDYFILE_SUM:-}" >>"$FAKE/log"
 # interrupt sends TERM to compose.sh, past the command substitution that may run docker.
@@ -30,6 +33,7 @@ ready() {
 	local svc=$1 other
 	[ -e "$FAKE/running/$svc" ] || return 1
 	[ -e "$FAKE/never-ready/$svc" ] && return 1
+	[ -e "$FAKE/binary/$svc" ] && [ "$(cat "$FAKE/binary/$svc")" != "$(cat "$FAKE/schema")" ] && return 1
 	for other in $colors; do
 		[ "$other" != "$svc" ] && [ -e "$FAKE/running/$other" ] && return 1
 	done
@@ -61,7 +65,10 @@ up)
 	for a in "$@"; do
 		case "$a" in
 		-*) ;;
-		*) touch "$FAKE/running/$a" "$FAKE/exists/$a" ;;
+		*)
+			touch "$FAKE/running/$a" "$FAKE/exists/$a"
+			if [ -e "$FAKE/migrates/$a" ]; then cp "$FAKE/migrates/$a" "$FAKE/schema"; fi
+			;;
 		esac
 	done
 	;;
@@ -99,6 +106,14 @@ run)
 	[ -e "$FAKE/interrupt-run" ] && interrupt
 	case "$*" in
 	*" snapshot "*) [ -e "$FAKE/snapshot-fail" ] && exit 1 ;;
+	*" migrate version"*)
+		[ -e "$FAKE/version-fail" ] && exit 1
+		cat "$FAKE/schema"
+		;;
+	*" migrate down-to "*)
+		[ -e "$FAKE/down-fail" ] && exit 1
+		echo "${*: -1}" >"$FAKE/schema"
+		;;
 	*" backup --file -"*) printf 'SQLite format 3' ;;
 	esac
 	exit 0
@@ -135,7 +150,9 @@ setup() {
 	repo="$work/repo-$case_name"
 	FAKE="$work/state-$case_name"
 	mkdir -p "$repo/scripts" "$repo/deploy/caddy" "$FAKE/running" "$FAKE/exists" \
-		"$FAKE/health-fail" "$FAKE/never-ready" "$FAKE/interrupt-ready" "$FAKE/interrupt-stop"
+		"$FAKE/health-fail" "$FAKE/never-ready" "$FAKE/interrupt-ready" "$FAKE/interrupt-stop" \
+		"$FAKE/migrates" "$FAKE/binary"
+	echo 5 >"$FAKE/schema"
 	cp "$src/compose.sh" "$repo/scripts/compose.sh"
 	echo ":8080 {}" >"$repo/deploy/caddy/Caddyfile"
 	: >"$FAKE/log"
@@ -231,10 +248,58 @@ logged "stop -t 20 cardout-blue" && fail "cardout-blue was stopped"
 setup never-ready proxy cardout-blue
 touch "$FAKE/never-ready/cardout-green"
 run_up && fail "make up succeeded"
-grep -q "starting the previous version again" "$FAKE/out" || fail "no ready message: $(cat "$FAKE/out")"
+grep -q "rolling back to the previous version" "$FAKE/out" || fail "no ready message: $(cat "$FAKE/out")"
 running cardout-blue || fail "cardout-blue was not started again"
 logged "start id-cardout-blue" || fail "cardout-blue was not started again"
 [ -e "$FAKE/exists/cardout-green" ] && fail "cardout-green was not removed"
+grep -q "nothing to migrate back" "$FAKE/out" || fail "no unchanged schema message: $(cat "$FAKE/out")"
+logged "migrate down-to" && fail "migrated down a schema the new version left alone"
+
+# The new version migrated the schema and then failed /readyz: the schema goes back to the
+# version the previous binary expects, so it is ready again.
+setup rollback proxy cardout-blue
+touch "$FAKE/never-ready/cardout-green"
+echo 6 >"$FAKE/migrates/cardout-green"
+echo 5 >"$FAKE/binary/cardout-blue"
+run_up && fail "make up succeeded"
+[ "$(cat "$FAKE/schema")" = 5 ] || fail "schema left at $(cat "$FAKE/schema")"
+before "migrate version" "force-recreate cardout-green" || fail "schema version not read before the switch: $(cat "$FAKE/log")"
+before "migrate down-to 5" "start id-cardout-blue" || fail "previous version started before the rollback: $(cat "$FAKE/log")"
+running cardout-blue || fail "cardout-blue was not started again"
+[ -e "$FAKE/exists/cardout-green" ] && fail "cardout-green was not removed"
+for step in "rollback: removing the new version (cardout-green)" \
+	"rollback: migrating the schema down from version 6 to 5" \
+	"rollback: the schema is back at version 5" \
+	"rollback: starting the previous version (cardout-blue)" \
+	"rollback: the previous version (cardout-blue) is ready again"; do
+	grep -qF "$step" "$FAKE/out" || fail "no step \"$step\": $(cat "$FAKE/out")"
+done
+
+setup rollback-interrupted proxy cardout-blue
+touch "$FAKE/interrupt-ready/cardout-green"
+echo 6 >"$FAKE/migrates/cardout-green"
+echo 5 >"$FAKE/binary/cardout-blue"
+run_up && fail "make up succeeded"
+[ "$(cat "$FAKE/schema")" = 5 ] || fail "schema left at $(cat "$FAKE/schema")"
+grep -qF "is ready again" "$FAKE/out" || fail "previous version not ready: $(cat "$FAKE/out")"
+
+setup rollback-down-fails proxy cardout-blue
+touch "$FAKE/never-ready/cardout-green" "$FAKE/down-fail"
+echo 6 >"$FAKE/migrates/cardout-green"
+echo 5 >"$FAKE/binary/cardout-blue"
+run_up && fail "make up succeeded"
+grep -qF "migrate down-to 5 failed" "$FAKE/out" || fail "no down-to failure: $(cat "$FAKE/out")"
+grep -qF "rollback failed" "$FAKE/out" || fail "no manual steps: $(cat "$FAKE/out")"
+grep -qF "docker start id-cardout-blue" "$FAKE/out" || fail "manual steps miss the restart: $(cat "$FAKE/out")"
+[ -e "$FAKE/exists/cardout-green" ] && fail "cardout-green was not removed"
+logged "start id-cardout-blue" && fail "previous version started on a newer schema"
+
+setup rollback-version-fails proxy cardout-blue
+touch "$FAKE/version-fail"
+run_up && fail "make up succeeded"
+grep -qF "could not read the schema version" "$FAKE/out" || fail "no version message: $(cat "$FAKE/out")"
+running cardout-blue || fail "cardout-blue was stopped"
+[ -e "$FAKE/exists/cardout-green" ] && fail "cardout-green was started"
 
 setup down proxy cardout-blue
 env -i PATH="$work/stub:/usr/bin:/bin" FAKE="$FAKE" bash "$repo/scripts/compose.sh" down >/dev/null 2>&1 ||

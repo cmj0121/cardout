@@ -2636,3 +2636,45 @@ func TestOpenWithoutMigrate(t *testing.T) {
 		t.Fatalf("ListRepos without migrating: %v", err)
 	}
 }
+
+// TestSchemaVersionOf: the schema version is read without migrating or creating anything, and a
+// down-to that a failed blue/green switch runs keeps the rows written before it.
+func TestSchemaVersionOf(t *testing.T) {
+	ctx := context.Background()
+	cfg := testDB(t)
+	if v, err := SchemaVersionOf(ctx, cfg); err != nil || v != 0 {
+		t.Fatalf("no database: %d, %v, want 0", v, err)
+	}
+	if cfg.Driver == "sqlite" {
+		if _, err := os.Stat(cfg.DSN); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("reading the version created %s: %v", cfg.DSN, err)
+		}
+	}
+
+	s := openConfig(t, cfg)
+	repo, err := s.CreateRepo(ctx, NewRepo{URL: "https://example.invalid/rollback/kept", Name: "kept"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest, err := s.SchemaVersion(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := s.migrations.ListSources()
+	s.Close()
+	if v, err := SchemaVersionOf(ctx, cfg); err != nil || v != latest {
+		t.Fatalf("migrated database: %d, %v, want %d", v, err, latest)
+	}
+
+	older := src[len(src)-2].Version
+	if _, err := MigrateDownTo(ctx, cfg, older); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := SchemaVersionOf(ctx, cfg); err != nil || v != older {
+		t.Fatalf("after down-to: %d, %v, want %d", v, err, older)
+	}
+	s = openConfig(t, cfg)
+	if _, err := s.RepoWorkspace(ctx, repo.Hash); err != nil {
+		t.Fatalf("the repository written before the down-to is gone: %v", err)
+	}
+}
