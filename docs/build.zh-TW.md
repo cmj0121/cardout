@@ -25,6 +25,7 @@ bin/cardout export --file board.json   # 一個 JSON 檔，不含 token 或 secr
 bin/cardout import --file board.json   # repository 的 hash 或 URL 已存在時拒絕
 bin/cardout import --file board.json --on-conflict=replace   # 取代那些 repository；它們的 token 會被丟掉
 bin/cardout migrate down-to 6   # 為較舊的版本把資料表降回版本 6；請先停止 serve
+bin/cardout migrate version     # 印出資料庫目前的 schema 版本，不會 migrate
 ```
 
 開啟 `http://127.0.0.1:8080` 即可使用[網頁看板](board.zh-TW.md)。除非選擇其他[儲存](modes.zh-TW.md#儲存)方式，

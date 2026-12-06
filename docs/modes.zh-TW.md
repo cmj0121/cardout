@@ -1094,10 +1094,9 @@ Caddy 預設不信任任何 peer：它把 `X-Forwarded-For` 設為連線來源�
 已經有一個顏色在跑時，`make up` 會重新建置，並以 restart policy `no` 啟動閒置的那一色。它等待該色的
 `8081/healthz`。若失敗，就移除新色、留下正在跑的那一色，並印出
 `make up: new version failed its healthcheck; the running version was left in place`。若通過，就停止舊色。
-舊行程會 drain、關閉資料庫並放開 lock，新行程才開啟 8080。若新的 `/readyz` 沒有通過，`make up` 會再啟動先前的
-容器、移除新色，並印出
-`make up: new version did not become ready; starting the previous version again`。
-已經套用的 migration 無法靠啟動舊版還原；那種情況需要人處理。切換成功後，新色的 restart policy 改為
+舊行程會 drain、關閉資料庫並放開 lock，新行程才開啟 8080。若新的 `/readyz` 沒有通過，`make up` 會印出
+`make up: new version did not become ready; rolling back to the previous version` 並自動 rollback（見
+[Rollback](#rollback)）：移除新色、把 schema 降回先前那一色使用的版本，再啟動那一色。切換成功後，新色的 restart policy 改為
 `unless-stopped`。使用 SQLite 時，`make up` 在啟動新色之前會先在 volume 中留一份資料庫 snapshot（見[備份與還原](#備份與還原)）。
 
 `make up`、`make import` 或 `make export` 失敗或被中斷（Ctrl-C 或 `SIGTERM`）時，結束前會先復原：移除新色、啟動原本
@@ -1177,6 +1176,53 @@ CARDOUT_DB_DRIVER=postgres make up
 
 這個 profile 把資料存在 `pg-data-19` volume。PostgreSQL 18 起資料位於 `/var/lib/postgresql/<major>/docker`，
 因此 volume 掛載在 `/var/lib/postgresql`。
+
+### Rollback
+
+新色一拿到 leader lock 就會升級資料表，而舊 binary 遇到較新的 schema 只會回 not ready。所以切換前 `make up` 會用新
+image 讀出 schema 版本（`cardout migrate version`，不 migrate 也不取 lock）；新色沒有變成 ready，或舊色停下後
+`make up` 被中斷時，它會復原這次切換，並印出每個步驟：
+
+```text
+make up: new version did not become ready; rolling back to the previous version
+make up: rollback: removing the new version (cardout-green)
+make up: rollback: migrating the schema down from version 34 to 33
+make up: rollback: the schema is back at version 33
+make up: rollback: starting the previous version (cardout-blue)
+make up: rollback: the previous version (cardout-blue) is ready again
+```
+
+1. 停止並移除新色，放開 leader lock。
+2. schema 超過切換前讀到的版本時，用新 image 執行一次 `cardout migrate down-to <version>`；只有新 binary 帶著它新增
+   的那些版本的 down migration。往下降會保留切換前寫入的每一筆資料，只刪除較新版本加入的內容。新色沒有 migrate
+   時，會印出 `the schema is still at version <n>; nothing to migrate back` 並略過這一步。
+3. 啟動先前的容器，最多等一分鐘讓它的 `/readyz` 回 ready。
+
+新版本沒有上線，所以 `make up` 仍以非零值結束；服務由先前的版本提供。SQLite 與 PostgreSQL 都適用。切換前讀不到
+schema 版本時，`make up` 會停下並印出 `make up: could not read the schema version; the running version was left in
+place`，不會啟動新色。
+
+**自動 rollback 也失敗時。** 讀不到 schema 或無法降回時，`make up` 會讓先前那一色維持停止（啟動了也只會回 not
+ready），並印出手動完成的步驟：
+
+```text
+make up: rollback failed; the previous version is stopped and nothing serves. To finish by hand:
+  1. docker compose run --rm --no-deps cardout-blue migrate down-to 33
+     (on SQLite, if that fails: docker compose run --rm --no-deps cardout-blue restore --file /data/snapshots/<newest>.db)
+  2. docker start <id>
+See Rollback in docs/modes.md.
+```
+
+1. 先看訊息上方的錯誤，再以訊息中的版本執行 `migrate down-to`。`cardout-blue` 用的是剛建置的 image，帶有 down
+   migration。
+2. 使用 SQLite 時，若 down migration 失敗，改為還原 `make up` 在切換前留下的 snapshot。用
+   `docker compose run --rm --no-deps --entrypoint ls cardout-blue /data/snapshots` 列出並選最新的一份。該 snapshot
+   之後到切換之間寫入的資料會遺失；被取代的資料庫會保留為 `cardout.db.pre-restore-<time>`。使用 PostgreSQL 時，
+   還原最近一次的 `pg_dump`（見[備份與還原](#備份與還原)）。
+3. 以 `docker start <id>` 啟動先前的容器，並確認
+   `curl -H 'Host: 127.0.0.1:8080' http://127.0.0.1:8080/readyz` 回 `{"status":"ready"}`。先前那一色啟動後沒有變成 ready 時，`make up` 會印出
+   `the previous version (<color>) did not become ready; see Rollback in docs/modes.md`；請用 `docker logs <id>`
+   查看它預期的 schema 版本。
 
 ### 從 PostgreSQL 17 升級
 
