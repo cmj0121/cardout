@@ -342,9 +342,9 @@ to has the details.
    [A non-superuser role](#a-non-superuser-role) shows (see also [Workspaces](#workspaces)). SQLite has no
    row-level security and only `default`, so this check does not apply to it.
 4. **`POSTGRES_PASSWORD` is not `change-me`.** The `pg` profile's administrator password defaults to the
-   placeholder `change-me`. Set your own in `.env` before the first `make up`. The image uses it only when it creates
-   the `pg-data-19` volume, so on a volume that already exists also run
-   `ALTER ROLE cardout PASSWORD '<password>'` in `psql`. See [Compose](#compose).
+   placeholder `change-me`. Set your own in `.env` before the first `make up`; while it is unset or `change-me`,
+   `make up` refuses to start. The image uses it only when it creates the `pg-data-19` volume, so on a volume that
+   already exists also run `ALTER ROLE cardout PASSWORD '<password>'` in `psql`. See [Compose](#compose).
 
 ## Where your code is read
 
@@ -1439,8 +1439,17 @@ CARDOUT_DB_DRIVER=postgres make up
 `make down` always includes that profile and the `green` profile, and still keeps the volumes.
 
 `POSTGRES_PASSWORD` defaults to the placeholder `change-me`; set your own before you use the profile, and use the
-same one in the DSN. While it is unset or `change-me`, `make up` prints `make up: warning: POSTGRES_PASSWORD is unset
-or the placeholder change-me; set your own in .env` and still starts.
+same one in the DSN. While it is unset or `change-me`, `make up` stops before it builds or starts anything, exits
+non-zero and says what to set:
+
+```text
+make up: POSTGRES_PASSWORD is unset or the placeholder change-me, so nothing was started.
+make up: set POSTGRES_PASSWORD=<password> in .env, and use the same password in CARDOUT_DB_DSN.
+```
+
+For a throwaway local development database only, `CARDOUT_ALLOW_WEAK_PG_PASSWORD=1` (in the shell or `.env`) lets
+`make up` start anyway with a warning. Any other value, or none, keeps the refusal. Never set it on a server that
+others use.
 
 That DSN connects as `POSTGRES_USER`, a superuser, which skips the row-level security between workspaces. Before
 the server serves anyone else, give CardOut a role of its own (see [A non-superuser role](#a-non-superuser-role) and
