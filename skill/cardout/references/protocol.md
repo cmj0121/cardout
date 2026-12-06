@@ -33,6 +33,9 @@ of the run is `<prefix>-<id>-<n>`, a new n for every worker, and passes that as 
   person, an outcome line and a card comment may use the short form.
 - Card types are `epic`, `story`, `task` and `bug`. Only tasks and bugs are built. An epic or story is a goal: it
   is verified once its cards have ended, and an empty goal is planned into its next-level children.
+- The board keeps the hierarchy: an epic only top-level, a story only beneath an epic, a task or bug only beneath a
+  story. Filing or moving a card anywhere else answers `invalid`, so a task or bug never goes directly beneath an
+  epic.
 - Every card has a one-line subject, a summary of what and why, and acceptance criteria that each answer yes or
   no. A card may carry `agent` (an agent name prefix it is for), `model`, `depends_on` and `parent`.
 - Search the board (`card_list` with `q`) before filing, and stop to ask when an open card covers the same work.
@@ -253,19 +256,24 @@ or edits a card.
 
 ## Goal planning
 
-Task `plan-goal`: an empty goal in `queued` or `planning` is planned into its next-level children. The worker only
-reads a checkout of `origin/<default>` and files nothing but the settled children, on the second pass.
+Task `plan-goal`: an empty goal in `queued` or `planning` is planned into its next-level children, as the
+[hierarchy](#cards-and-keys) allows: an empty epic into stories (each may carry its tasks and bugs as `children`), an
+empty story into tasks and bugs. The worker only reads a checkout of `origin/<default>` and files nothing but the
+settled children, on the second pass.
 
-1. Pick the goal (`conflict` or `forbidden`: report `skipped`). From `queued`, `card_status` to `planning`.
+1. Pick the goal (`conflict` or `forbidden`: report `skipped`). From `queued`, `card_status` to `planning`; when it
+   is already `planning`, an earlier pick expired: carry on from its comments.
 2. Read it and the code and docs it touches; renew while reading.
 3. Which pass is read from the activity: when the goal's latest `block` event is followed by a `queue` event by a
    human, it is the second pass; otherwise the first.
 4. **First pass:** `card_block` with `cause` `proposal`, proposing the children as one fenced `json` array of
    `card_file_tree` roots, and the questions the discussion should settle. Never file on the first pass. Report
-   `blocked`.
-5. **Second pass:** a question still open: block again with a revised proposal (`cause` `proposal`). Settled:
-   `card_comment` a summary, then `card_file_tree` each settled root beneath the goal, back to back. Filing ends the
-   pick: never touch the goal again. Report `filed`.
+   `<key> blocked: proposed <n> tasks` for a story, `<key> blocked: proposed <n> stories` for an epic.
+5. **Second pass:** a question still open: block again with a revised proposal (`cause` `proposal`), naming the
+   open question, and report `<key> blocked: <the open question>`. Settled: `card_comment` a summary, then
+   `card_file_tree` each settled root beneath the goal, back to back. Filing ends the pick: never touch the goal
+   again, no status, comment, block or release. Report `<key> filed: <n> tasks` for a story,
+   `<key> filed: <n> stories` for an epic.
 
 ## Block cause
 

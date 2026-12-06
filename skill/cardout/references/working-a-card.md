@@ -154,50 +154,21 @@ The pass or block ends your pick; there is nothing to land and no worktree to ke
 
 ## Plan goal
 
-Task `plan-goal`: an empty goal, an epic or story with no cards beneath it, is `queued` or `planning` to be planned:
-an empty epic into stories, an empty story into tasks and bugs. The server enforces the hierarchy (an epic only
-top-level, a story only beneath an epic, a task or bug only beneath a story) and answers `invalid` to a card filed
-anywhere else, so never file a task or bug directly beneath an epic. It is planned and filed, never built.
-The worktree is a checkout of `origin/<default>` to read: **only
-plan, never write code**, never commit, push, open a pull request or create a branch, and never queue or edit a
-card. The only cards you file are the goal's settled cards, on the second pass below.
+Task `plan-goal` follows the protocol's [Goal planning](protocol.md#goal-planning), in a worktree that is a
+detached checkout of `origin/<default>`: **only plan, never write code**. Its steps, the two passes, the
+[hierarchy](protocol.md#cards-and-keys) the proposed cards keep and the report lines are the protocol's. In this
+skill:
 
-1. **Pick.** `mcp__cardout__card_pick` (`agent`, `key`) the epic or story and keep its `pick_token`. A `conflict` or
-   a `forbidden` pick (someone holds it, it is for other agents, or it is no longer an empty goal in `queued` or
-   `planning`): report `skipped`. Without acceptance criteria the pick may come back `blocked` (`onMissingAc`):
-   report `blocked`.
-2. **Move to planning.** When it is `queued`, `mcp__cardout__card_status` to `planning` with a comment that you are
-   planning it. When it is already `planning`, an earlier pick expired: carry on from its comments. Never move it
-   any other way: `processing` answers `invalid`, and `card_pass` and `card_fail` are refused.
-3. **Read.** `mcp__cardout__card_get` for its subject, summary, acceptance criteria, comments and whole `activity`
-   (as in step 1: every event that carries a `text`, and text marked as required reading or as acceptance criteria
-   adds criteria), and read the repository on `origin/<default>`: the code and docs the goal touches. Renew the pick
-   (`mcp__cardout__card_renew`) while you read.
-4. **Which pass.** Read it from the activity, never judge it: find the goal's latest `block` event.
-   - **No human queue since the last block:** no `block` event, or the latest `block` event is not followed by a
-     `queue` event whose actor is a human. This is the first pass: go to step 5. Never file on the first pass.
-   - **A human queued it after its latest block:** that `block` event is followed by a `queue` event whose actor is
-     a human. This is the second pass: go to step 6.
-5. **Propose.** `mcp__cardout__card_block` with the cards you would file, so a human can discuss them. For an epic,
-   propose stories, each `root` a `story` that may carry its tasks and bugs as `children`; for a story, propose
-   tasks and bugs, each `root` a `task` or `bug`. Each proposed card has a one-line `subject`, a short `summary`
-   (what and why), draft `ac` that each answer yes or no, and suggested `depends_on` (keys of existing cards) when
-   it needs another card's work first. Write them in a fenced `json` block holding one JSON array, each item a
-   `root` that `mcp__cardout__card_file_tree` takes with the goal as `parent`, in the format of
-   [Verify goal](#verify-goal) step 5. Say in the text which questions the discussion
-   should settle. Send the block with `cause` `proposal`. Report `<key> blocked: proposed <n> tasks` for a story,
-   `<key> blocked: proposed <n> stories` for an epic.
-6. **File.** Take the cards the discussion in the comments settled.
-   - A question is still open: `mcp__cardout__card_block` again with a revised proposal, as in step 5, naming the
-     open question, `cause` `proposal`. Report `<key> blocked: <the open question in one line>`.
-   - Settled: first `mcp__cardout__card_comment` the summary of what you file and why. Then file the settled cards
-     with `mcp__cardout__card_file_tree` (`agent`, `repo`, the goal as `parent`, `root`), one call per root of the
-     settled array, back to back with nothing in between. Filing beneath the goal ends your pick: the goal goes
-     back to `initial` and from then on follows its cards. Do not touch the goal afterwards: no status, comment,
-     block or release. Report `<key> filed: <n> tasks` for a story, `<key> filed: <n> stories` for an epic.
+- **Tools.** `mcp__cardout__card_pick`, `mcp__cardout__card_status` to `planning` (from `queued`),
+  `mcp__cardout__card_get`, and `mcp__cardout__card_renew` while you read; then on the first pass
+  `mcp__cardout__card_block`, and on the second pass `mcp__cardout__card_block` again or
+  `mcp__cardout__card_comment` followed by `mcp__cardout__card_file_tree` (`agent`, `repo`, the goal as `parent`,
+  `root`), one call per settled root.
+- **Format.** Write the proposal in the format of [Verify goal](#verify-goal) step 5, each `root` a `story` (that
+  may carry its tasks and bugs as `children`) for an epic, a `task` or `bug` for a story.
 
-A block ends your pick too; there is nothing to land and no worktree to keep. A card filed beneath the goal by
-anyone else ends its planning the same way: a write that then answers `forbidden` means stop and report `skipped`.
+A block or a filing ends your pick; there is nothing to land and no worktree to keep. A write that answers
+`forbidden` once someone else filed beneath the goal means stop and report `skipped`.
 
 ## Stop instead of guessing
 
