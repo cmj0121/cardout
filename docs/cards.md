@@ -169,8 +169,9 @@ set. A bad value is refused, with the reason beside the field.
 
 When **Agent** is set, the server refuses a pick by an agent whose name does not start with it, ignoring case: a
 card for `codex` is picked by `codex-1`, not by `claude-a1b2-3`. A coordinator leaves such a card to its own kind of
-agent and says so in its report. When **Model** is set, the coordinator starts the card's sub-agent on that model,
-and when it cannot, the sub-agent comments on the card which model it runs on instead.
+agent and says so in its report. When **Model** is set, the server refuses a pick that does not report a matching
+model (see [MCP](mcp.md#inputs) for the rule): a card for `opus` is picked on `claude-opus-5-5`,
+not on `claude-sonnet-4-5`. The coordinator starts the card's sub-agent on that model.
 
 The activity log is the card's story. Anyone can open a card and see how it got to where it is.
 

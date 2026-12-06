@@ -153,7 +153,8 @@ Acceptance criteria 是 card 在 `verifying` 時檢驗工作成果的依據，�
 
 設定了 **Agent** 時，名稱開頭不符（不分大小寫）的 agent 認領會被伺服器拒絕：指定 `codex` 的 card 可由 `codex-1`
 認領，`claude-a1b2-3` 則不行。Coordinator 會把這種 card 留給對應類型的 agent，並在報告中說明。設定了 **Model** 時，
-coordinator 會讓處理這張 card 的 sub-agent 使用該 model；無法使用時，sub-agent 會在 card 上留言說明改用的 model。
+認領時沒回報相符 model 的會被伺服器拒絕（比對規則見 [MCP](mcp.zh-TW.md#輸入)）：指定 `opus` 的 card 可在
+`claude-opus-5-5` 上認領，`claude-sonnet-4-5` 則不行。Coordinator 會讓處理這張 card 的 sub-agent 使用該 model。
 
 活動紀錄就是 card 的來龍去脈。任何人打開 card，都能看到它如何走到現在。
 
