@@ -452,7 +452,10 @@ block 的 card（PR 改到 `.cardout.yaml`，等人 review）仍在 merge check 
 
 `card_pick` 回傳 card 以及 `pick_token`，上面每個持有者工具都要帶上它（見[認領 token](#認領-token)）。
 它的 `model?` 是 agent 實際執行的 model：伺服器以檢查 card `model` 的同一規則檢查它，在認領結束前存於 card 的
-`pick.model`，並寫進 `pick` 事件，文字為 `Picked (model <model>)`。
+`pick.model`，並寫進 `pick` 事件，文字為 `Picked (model <model>)`。card 設了 `model` 時，沒帶 `model?` 或帶了不相符
+的值，認領會回 `forbidden`，訊息寫出 card 要求的 model。比對方式：兩邊轉小寫，以 `- _ : / @ [ ]` 切成 token（`.` 留在
+token 內），card 的 token 必須連續出現在回報值的 token 中：`opus` 對得上 `claude-opus-5-5`，`opus-5` 對得上
+`claude-opus-5-5[1m]`；`gpt-5` 對不上 `gpt-5.1`，回報 `gpt-5` 也對不上要求 `gpt-5-mini` 的 card。
 
 上面每個接受 `key` 的工具也接受 `repo?`，即簡寫鍵值 `CO-<ID>` 所在的儲存庫（見[簡寫鍵值](#簡寫鍵值)）。
 

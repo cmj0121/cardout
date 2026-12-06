@@ -494,7 +494,11 @@ human's review) stays in the merge check: once a commit with its trailer lands o
 
 `card_pick` returns the card plus `pick_token`, which every holder tool above takes (see [Pick tokens](#pick-tokens)).
 Its `model?` is the model the agent runs on: the server checks it like a card's `model`, keeps it in the card's
-`pick.model` until the pick ends, and writes it into the `pick` event as `Picked (model <model>)`.
+`pick.model` until the pick ends, and writes it into the `pick` event as `Picked (model <model>)`. When the card's
+`model` is set, a pick without a `model?`, or with one that does not match, answers `forbidden` naming the card's
+model. They match when, both in lower case and split into tokens on `- _ : / @ [ ]` (a `.` stays in its token), the
+card's tokens appear in a row among the reported ones: `opus` matches `claude-opus-5-5` and `opus-5` matches
+`claude-opus-5-5[1m]`, while `gpt-5` does not match `gpt-5.1`, and a card for `gpt-5-mini` is not picked on `gpt-5`.
 
 Every tool above that takes `key` also takes `repo?`, the repository a short key `CO-<ID>` is in (see
 [Short keys](#short-keys)).
