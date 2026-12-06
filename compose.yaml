@@ -13,7 +13,7 @@
 #   CARDOUT_DB_DRIVER=postgres make up        # also starts the pg profile
 #
 # POSTGRES_PASSWORD defaults to the placeholder change-me: set your own in .env
-# before using the pg profile. make down removes containers and keeps volumes.
+# before using the pg profile (make up refuses to start on it). make down removes containers and keeps volumes.
 x-logging: &logging
   driver: json-file
   options:

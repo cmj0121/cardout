@@ -84,16 +84,28 @@ ready_url() {
 	printf 'http://%s:%s/readyz' "$host" "$(host_port)"
 }
 
-# warn_weak_pg_password flags the pg profile running on a missing or placeholder password.
-warn_weak_pg_password() {
+# check_pg_password stops make up before anything is built or started when the pg profile
+# would run on a missing or placeholder password; CARDOUT_ALLOW_WEAK_PG_PASSWORD=1 lets a
+# local development database through with a warning.
+check_pg_password() {
 	if [ "$(db_driver)" != "postgres" ]; then
 		return 0
 	fi
 	case "$(env_file_value POSTGRES_PASSWORD)" in
-	"" | change-me)
-		echo "make up: warning: POSTGRES_PASSWORD is unset or the placeholder change-me; set your own in .env" >&2
-		;;
+	"" | change-me) ;;
+	*) return 0 ;;
 	esac
+	if [ "$(env_file_value CARDOUT_ALLOW_WEAK_PG_PASSWORD)" = "1" ]; then
+		echo "make up: warning: POSTGRES_PASSWORD is unset or the placeholder change-me; starting anyway because CARDOUT_ALLOW_WEAK_PG_PASSWORD=1 (local development only)" >&2
+		return 0
+	fi
+	cat >&2 <<'MSG'
+make up: POSTGRES_PASSWORD is unset or the placeholder change-me, so nothing was started.
+make up: set POSTGRES_PASSWORD=<password> in .env, and use the same password in CARDOUT_DB_DSN.
+make up: on a pg-data-19 volume that already exists, also run ALTER ROLE cardout PASSWORD '<password>' in psql.
+make up: for a local development database only, set CARDOUT_ALLOW_WEAK_PG_PASSWORD=1 to start anyway.
+MSG
+	exit 1
 }
 
 # Work an interrupted or failed run must undo: a temp file to remove, a color to drop,
@@ -389,8 +401,8 @@ snapshot_db() {
 }
 
 cmd_up() {
+	check_pg_password
 	echo "make up: building cardout:local" >&2
-	warn_weak_pg_password
 	docker build -t cardout:local -f Dockerfile .
 	snapshot_db
 	local blue=0 green=0
