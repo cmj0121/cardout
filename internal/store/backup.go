@@ -1,0 +1,249 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/pressly/goose/v3"
+)
+
+// snapshotLayout names a snapshot by its UTC time, so names sort oldest first.
+const snapshotLayout = "20060102T150405.000Z"
+
+// requireSQLite refuses a PostgreSQL database: pg_dump and pg_restore back it up.
+func requireSQLite(cfg Config) error {
+	if cfg.Driver != "sqlite" && cfg.Driver != "" {
+		return fail(Invalid, "backup, restore and snapshot work on SQLite only; back up PostgreSQL with pg_dump and pg_restore")
+	}
+	if _, err := os.Stat(cfg.DSN); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return fail(NotFound, "no database at %s", cfg.DSN)
+		}
+		return err
+	}
+	return nil
+}
+
+// Backup copies the SQLite database cfg names to dst with VACUUM INTO, one read transaction,
+// so it is safe while the server writes. dst is created 0600, holds every table (tokens,
+// sessions and keys included), passes PRAGMA integrity_check, and must not exist yet.
+func Backup(ctx context.Context, cfg Config, dst string) (err error) {
+	if err := requireSQLite(cfg); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(dst); err == nil {
+		return fail(Invalid, "%s already exists", dst)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(dst), "."+filepath.Base(dst)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	defer func() {
+		if rmErr := os.Remove(tmpPath); err == nil && rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+			err = rmErr
+		}
+	}()
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	db, err := openSQLiteDB(cfg.DSN)
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, "VACUUM INTO ?", tmpPath)
+	if cerr := db.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return fmt.Errorf("backup %s: %w", cfg.DSN, err)
+	}
+	if _, err := CheckBackup(ctx, tmpPath); err != nil {
+		return err
+	}
+	// A link fails when dst appeared meanwhile, where a rename would replace it.
+	return os.Link(tmpPath, dst)
+}
+
+// CheckBackup opens the SQLite file at path read only, checks it passes PRAGMA integrity_check
+// and holds a CardOut schema, and returns its schema version.
+func CheckBackup(ctx context.Context, path string) (_ int64, err error) {
+	if _, err := os.Stat(path); err != nil {
+		return 0, err
+	}
+	dsn := (&url.URL{Scheme: "file", Opaque: (&url.URL{Path: path}).EscapedPath(), RawQuery: "mode=ro&_pragma=busy_timeout(5000)"}).String()
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return 0, fmt.Errorf("open %s: %w", path, err)
+	}
+	defer closeInto(&err, db)
+	rows, err := db.QueryContext(ctx, "PRAGMA integrity_check")
+	if err != nil {
+		return 0, fmt.Errorf("check %s: %w", path, err)
+	}
+	var problems []string
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			closeQuietly(rows)
+			return 0, err
+		}
+		if line != "ok" {
+			problems = append(problems, line)
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return 0, fmt.Errorf("check %s: %w", path, err)
+	}
+	if len(problems) > 0 {
+		return 0, fail(Invalid, "%s fails PRAGMA integrity_check: %s", path, strings.Join(problems, "; "))
+	}
+	var exists bool
+	if err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)", goose.DefaultTablename).Scan(&exists); err != nil {
+		return 0, fmt.Errorf("check %s: %w", path, err)
+	}
+	if !exists {
+		return 0, fail(Invalid, "%s has no CardOut schema", path)
+	}
+	var version int64
+	if err := db.QueryRowContext(ctx, "SELECT COALESCE(MAX(version_id), 0) FROM "+goose.DefaultTablename+" WHERE is_applied").Scan(&version); err != nil {
+		return 0, fmt.Errorf("check %s: %w", path, err)
+	}
+	return version, nil
+}
+
+// latestSQLiteSchema is the newest schema version this binary migrates a SQLite database to.
+func latestSQLiteSchema() (int64, error) {
+	// The provider needs a handle but does not connect to list its sources.
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		return 0, err
+	}
+	defer closeQuietly(db)
+	p, err := migrator(db, sqliteDialect{})
+	if err != nil {
+		return 0, err
+	}
+	src := p.ListSources()
+	return src[len(src)-1].Version, nil
+}
+
+// Restore replaces the SQLite database cfg names with the backup at src; the caller holds the
+// leader lock, so no server writes it meanwhile. The backup must pass CheckBackup and not be
+// newer than this binary; an older one is migrated by the next serve. The database it replaces
+// is first backed up to <db>.pre-restore-<time>, whose path Restore returns ("" when there was
+// no database).
+func Restore(ctx context.Context, cfg Config, src string, now time.Time) (previous string, err error) {
+	if cfg.Driver != "sqlite" && cfg.Driver != "" {
+		return "", requireSQLite(cfg)
+	}
+	have, err := CheckBackup(ctx, src)
+	if err != nil {
+		return "", err
+	}
+	want, err := latestSQLiteSchema()
+	if err != nil {
+		return "", err
+	}
+	if have > want {
+		return "", fail(Invalid, "the backup's schema is at version %d, newer than this binary knows (%d); restore it with a binary that matches", have, want)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(cfg.DSN), "."+filepath.Base(cfg.DSN)+".*.restore")
+	if err != nil {
+		return "", err
+	}
+	tmpPath := tmp.Name()
+	defer func() {
+		if err != nil {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := copyFrom(tmp, src); err != nil {
+		closeQuietly(tmp)
+		return "", err
+	}
+	if err := errors.Join(tmp.Sync(), tmp.Close()); err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(cfg.DSN); err == nil {
+		previous = cfg.DSN + ".pre-restore-" + now.UTC().Format(snapshotLayout)
+		if err := Backup(ctx, cfg, previous); err != nil {
+			return "", fmt.Errorf("keep the current database: %w", err)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	// A -wal left beside the restored file would be replayed into it.
+	for _, side := range []string{cfg.DSN + "-wal", cfg.DSN + "-shm"} {
+		if err := os.Remove(side); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return previous, err
+		}
+	}
+	if err := os.Rename(tmpPath, cfg.DSN); err != nil {
+		return previous, err
+	}
+	return previous, nil
+}
+
+func copyFrom(dst *os.File, src string) (err error) {
+	f, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer closeInto(&err, f)
+	_, err = io.Copy(dst, f)
+	return err
+}
+
+// Snapshot backs the SQLite database cfg names up to dir/cardout-<UTC time>.db and removes all
+// but the newest keep snapshots there. With no database yet it writes nothing and returns "".
+func Snapshot(ctx context.Context, cfg Config, dir string, keep int, now time.Time) (string, error) {
+	if keep < 1 {
+		return "", fail(Invalid, "keep must be at least 1, got %d", keep)
+	}
+	if err := requireSQLite(cfg); err != nil {
+		if CodeOf(err) == NotFound {
+			return "", nil
+		}
+		return "", err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, "cardout-"+now.UTC().Format(snapshotLayout)+".db")
+	if err := Backup(ctx, cfg, path); err != nil {
+		return "", err
+	}
+	return path, pruneSnapshots(dir, keep)
+}
+
+func pruneSnapshots(dir string, keep int) error {
+	all, err := filepath.Glob(filepath.Join(dir, "cardout-*.db"))
+	if err != nil {
+		return err
+	}
+	slices.Sort(all)
+	for _, old := range all[:max(len(all)-keep, 0)] {
+		if err := os.Remove(old); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// closeInto closes c and keeps its error in *err unless an earlier error is already there.
+func closeInto(err *error, c io.Closer) {
+	if cerr := c.Close(); *err == nil {
+		*err = cerr
+	}
+}
