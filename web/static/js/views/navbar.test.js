@@ -652,15 +652,17 @@ test("href and create serve the hotkeys with the navbar's filter", async () => {
   );
 });
 
-test("New card is the navbar's one primary, written out, on the board only", async () => {
+test("New card is the navbar's one primary, icon only, on the board only", async () => {
   const { nav, show } = setup();
   const primaries = () =>
     walk(nav.el).filter((n) => /\bicon-button-primary\b/.test(n.className));
   await show("#/board?repo=3F9A1B2C");
   assert.deepEqual(
     primaries().map((n) => [n.attrs["aria-label"], n.className]),
-    [["New card", "icon-button icon-button-primary icon-button-labelled"]],
+    [["New card", "icon-button icon-button-primary"]],
   );
+  const [tip] = primaries()[0].children.filter((c) => c.className === "tip");
+  assert.equal(tip.textContent, "New card");
   for (const [hash] of VIEWS.filter(([, view]) => view !== "board")) {
     await show(hash);
     assert.equal(primaries().length, 0, hash);
