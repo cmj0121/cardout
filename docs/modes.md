@@ -76,7 +76,8 @@ cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.
 ```
 
 The server still has no TLS built in: put a TLS proxy in front (see [Behind a TLS proxy](#behind-a-tls-proxy)).
-To share the server with teams, see [Team service mode](#team-service-mode).
+To share the server with teams, see [Team service mode](#team-service-mode). Before anyone else uses it, go through
+the [Production checklist](#production-checklist).
 
 | Setting                 | Value                                                                                     |
 | ----------------------- | ----------------------------------------------------------------------------------------- |
@@ -320,6 +321,30 @@ Service mode keeps the owner, the token and the sign-in inside CardOut. If you a
 proxy, such as Tailscale or Cloudflare Access, you can instead keep CardOut in standalone mode and put the tunnel
 in front, forwarding to the loopback address with a loopback `Host`, such as `127.0.0.1:8080`. CardOut needs no
 token or owner for that, but who gets in is then up to that provider.
+
+## Production checklist
+
+Before a service-mode server takes anyone but you, check these four. Each is a short summary; the section it links
+to has the details.
+
+1. **A TLS proxy in front.** The server serves no TLS, so put Caddy, nginx or another TLS proxy in front of it and
+   give `--public-url` an `https://` origin. Under Compose, the bundled Caddy serves plain HTTP on port 8080: put
+   the TLS proxy in front of it and list that proxy's ranges in `CARDOUT_PROXY_TRUSTED`. See
+   [Behind a TLS proxy](#behind-a-tls-proxy) and [Compose](#compose).
+2. **`CARDOUT_TRUSTED_PROXY` names the proxy.** `X-Forwarded-Proto: https` counts only from a peer in this range
+   (or `--trusted-proxy`). It makes cookies `Secure` and adds `Strict-Transport-Security`, and with GitHub sign-in
+   on an `https://` public URL the server refuses to start without it. List only the addresses the proxy connects
+   from: `127.0.0.1/32` for a proxy on the same host, the Docker network's range under Compose. See
+   [Service mode](#service-mode) and [Compose](#compose).
+3. **PostgreSQL connects as a non-superuser role.** PostgreSQL never applies the row-level security between
+   workspaces to a superuser or a role with `BYPASSRLS`, and the server logs a warning at start when it connects as
+   one. The `pg` profile's `POSTGRES_USER` is a superuser. Give CardOut a role of its own as
+   [A non-superuser role](#a-non-superuser-role) shows (see also [Workspaces](#workspaces)). SQLite has no
+   row-level security and only `default`, so this check does not apply to it.
+4. **`POSTGRES_PASSWORD` is not `change-me`.** The `pg` profile's administrator password defaults to the
+   placeholder `change-me`. Set your own in `.env` before the first `make up`. The image uses it only when it creates
+   the `pg-data-19` volume, so on a volume that already exists also run
+   `ALTER ROLE cardout PASSWORD '<password>'` in `psql`. See [Compose](#compose).
 
 ## Where your code is read
 
@@ -751,7 +776,8 @@ CARDOUT_DB_DRIVER=postgres CARDOUT_DB_DSN='postgres://cardout:change-me@localhos
 The `--db` flag is gone: `cardout serve --db cards.db` is now `CARDOUT_DB_DSN=cards.db cardout serve`, or
 `CARDOUT_DB_DSN=cards.db` in `.env`. The default file, `cardout.db`, is unchanged.
 
-To use PostgreSQL, create an empty database and a user that may create tables in it, then point the server at it:
+To use PostgreSQL, create an empty database and a user that may create tables in it, then point the server at it.
+For service mode, make that user a role that is no superuser (see [A non-superuser role](#a-non-superuser-role)):
 
 ```sh
 CARDOUT_DB_DRIVER=postgres
@@ -859,6 +885,65 @@ to N − 1:
 bin/cardout migrate down-to 7
 ```
 
+### A non-superuser role
+
+On PostgreSQL, CardOut keeps workspaces apart with row-level security (see [Workspaces](#workspaces)). Its
+migrations turn the policies on with `FORCE ROW LEVEL SECURITY`, so they also bind the role that owns the tables,
+which is the role CardOut connects as. PostgreSQL never applies them to a superuser or to a role with `BYPASSRLS`,
+though. So CardOut needs a role that:
+
+- logs in, and is neither `SUPERUSER` nor `BYPASSRLS`;
+- owns the database, so it may create tables in its `public` schema: the server creates and upgrades its tables at
+  start as the role in `CARDOUT_DB_DSN`;
+- owns every table and function already in that database, so the policies bind it and later upgrades may change
+  them.
+
+The `pg` profile's `POSTGRES_USER` (`cardout`) does not fit. The image creates the database cluster with it, which
+makes it a superuser, so it skips the policies. Keep it as the administrator for `psql`, backups and upgrades, and
+give CardOut a role of its own, here `cardout_app`:
+
+1. Stop every CardOut server; with Compose, `docker compose stop cardout-blue cardout-green`.
+2. As the administrator, connected to CardOut's database, create the role and hand it the database, its tables and
+   its functions. Pick a password with no characters that need escaping in a URL, such as one from
+   `openssl rand -hex 24`. On a new, empty database the loops find nothing, and the server creates the tables as
+   `cardout_app` on its first start:
+
+   ```sh
+   docker compose --profile pg exec -T postgres psql -U cardout -d cardout -v ON_ERROR_STOP=1 <<'SQL'
+   CREATE ROLE cardout_app LOGIN PASSWORD '<app password>' NOSUPERUSER NOBYPASSRLS;
+   ALTER DATABASE cardout OWNER TO cardout_app;
+   DO $$
+   DECLARE o record;
+   BEGIN
+       FOR o IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' LOOP
+           EXECUTE format('ALTER TABLE public.%I OWNER TO cardout_app', o.tablename);
+       END LOOP;
+       FOR o IN SELECT oid::regprocedure AS fn FROM pg_proc WHERE pronamespace = 'public'::regnamespace LOOP
+           EXECUTE format('ALTER FUNCTION %s OWNER TO cardout_app', o.fn);
+       END LOOP;
+   END $$;
+   SQL
+   ```
+
+   Outside Compose, run the same SQL with `psql` as a superuser, connected to CardOut's database. Each table's
+   sequences move with it. `REASSIGN OWNED BY cardout` does not work here: the cluster was created with `cardout`, so
+   it also owns system objects, which cannot move.
+
+3. Point `CARDOUT_DB_DSN` in `.env` at the new role. `POSTGRES_PASSWORD` stays the administrator's:
+
+   ```sh
+   CARDOUT_DB_DSN=postgres://cardout_app:<app password>@postgres:5432/cardout?sslmode=disable
+   ```
+
+   Outside Compose, use your database's host instead of `postgres`.
+
+4. Start the server, with Compose `CARDOUT_DB_DRIVER=postgres make up`. It no longer logs
+   `the database role is a superuser or has BYPASSRLS`. To check the role by hand,
+   `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = 'cardout_app'` shows `f` for both.
+
+Back up and restore as [Backup and restore](#backup-and-restore) shows: `pg_dump` as `cardout_app` needs
+`--enable-row-security`, and a restore as the administrator needs `--role cardout_app`.
+
 ### Backup and restore
 
 A backup is the whole database: cards, activity, rules, members and grants, and also the agent tokens, sign-in
@@ -908,8 +993,13 @@ snapshot, copy it out of the volume first, for example
 `pg_dump` takes a consistent copy while the server runs:
 
 ```sh
-(umask 077; pg_dump -Fc -d "$CARDOUT_DB_DSN" -f cardout.dump)
+(umask 077; pg_dump -Fc --enable-row-security -d "$CARDOUT_DB_DSN" -f cardout.dump)
 ```
+
+`--enable-row-security` lets `pg_dump` run as a role that the policies bind (see
+[A non-superuser role](#a-non-superuser-role)). Without it, `pg_dump` stops with
+`query would be affected by row-level security policy`. `pg_dump` sets no workspace, so the dump still holds every
+workspace's rows.
 
 To restore, stop every CardOut server, then restore into the database as the user the server connects with, so the
 tables keep their owner and the row-level security between workspaces stays in force:
@@ -922,7 +1012,8 @@ With Compose, run them in the `postgres` service:
 `(umask 077; docker compose --profile pg exec -T postgres pg_dump -Fc -U cardout cardout > cardout.dump)`, and,
 with the colors stopped (`docker compose stop cardout-blue cardout-green`),
 `docker compose --profile pg exec -T postgres pg_restore --clean --if-exists --no-owner -U cardout -d cardout < cardout.dump`,
-then `make up`.
+then `make up`. Once CardOut connects as a role of its own, add `--role cardout_app` to that `pg_restore`, so the
+restored tables are that role's again and not the superuser's.
 
 ## Team service mode
 
@@ -949,7 +1040,8 @@ that never creates a second workspace keeps working as it did for its one owner 
 ### Setting up a team
 
 1. Run service mode with [GitHub sign-in](#sign-in-in-service-mode) on PostgreSQL (see [Storage](#storage)), under a
-   role that owns its tables and is no superuser, so row-level security applies.
+   role that owns its tables and is no superuser, so row-level security applies (see
+   [A non-superuser role](#a-non-superuser-role) and the [Production checklist](#production-checklist)).
 2. Decide who may create workspaces: `CARDOUT_WORKSPACES_PER_USER` (default `3`). While it is above `0`, any GitHub
    account may sign in to create one, on the `free` plan; set it to `0` to admit only the owner and members you add.
    Add a self-hosted git host to `CARDOUT_GIT_HOSTS` first, and name the CardOut admins in `CARDOUT_ADMINS` (see
@@ -1033,8 +1125,8 @@ and run reports: each request's transaction sets `app.workspace_id`, and Postgre
 workspace's rows even from a query that forgets to filter them. The merge check and the issue sync list every
 workspace's repositories and then work on each within its own. A superuser, or a role with `BYPASSRLS`, skips the
 policies, and the server logs a warning at start when it connects as one: give CardOut a role of its own that owns
-its tables, as the `pg` profile's `POSTGRES_USER` does not (it is a superuser). SQLite has no row-level security and
-only `default`.
+its tables, as the `pg` profile's `POSTGRES_USER` does not (it is a superuser). The steps are in
+[A non-superuser role](#a-non-superuser-role). SQLite has no row-level security and only `default`.
 
 Version 16 adds the workspaces' members; `down-to 15` drops them, so do it only before creating a workspace.
 `down-to 16` drops the row-level security.
@@ -1349,6 +1441,10 @@ CARDOUT_DB_DRIVER=postgres make up
 `POSTGRES_PASSWORD` defaults to the placeholder `change-me`; set your own before you use the profile, and use the
 same one in the DSN. While it is unset or `change-me`, `make up` prints `make up: warning: POSTGRES_PASSWORD is unset
 or the placeholder change-me; set your own in .env` and still starts.
+
+That DSN connects as `POSTGRES_USER`, a superuser, which skips the row-level security between workspaces. Before
+the server serves anyone else, give CardOut a role of its own (see [A non-superuser role](#a-non-superuser-role) and
+the [Production checklist](#production-checklist)).
 
 The profile keeps its data in the `pg-data-19` volume. PostgreSQL 18 and later keep data under
 `/var/lib/postgresql/<major>/docker`, so the volume is mounted at `/var/lib/postgresql`.
