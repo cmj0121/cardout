@@ -162,16 +162,9 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*SQL, error) {
 // checkSchema refuses a database whose schema is not the latest p embeds, without writing:
 // goose would create its version table on a fresh database, so whether it exists is checked first.
 func checkSchema(ctx context.Context, db *sql.DB, d dialect, p *goose.Provider) error {
-	vs, err := database.NewStore(d.goose(), goose.DefaultTablename)
+	exists, err := hasSchema(ctx, db, d)
 	if err != nil {
 		return err
-	}
-	exists, err := vs.(database.StoreExtender).TableExists(ctx, db)
-	if errors.Is(err, errors.ErrUnsupported) { // goose has no such query for SQLite
-		err = db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)", goose.DefaultTablename).Scan(&exists)
-	}
-	if err != nil {
-		return fmt.Errorf("check %s schema: %w", d.name(), err)
 	}
 	if !exists {
 		return fail(Invalid, "the database has no CardOut schema; start the server on it once to create one")
@@ -187,6 +180,46 @@ func checkSchema(ctx context.Context, db *sql.DB, d dialect, p *goose.Provider) 
 		return fail(Invalid, "the schema is at version %d, newer than this binary knows (%d); use a binary that matches it", have, want)
 	}
 	return nil
+}
+
+// hasSchema reports whether db holds goose's version table, without creating it.
+func hasSchema(ctx context.Context, db *sql.DB, d dialect) (bool, error) {
+	vs, err := database.NewStore(d.goose(), goose.DefaultTablename)
+	if err != nil {
+		return false, err
+	}
+	exists, err := vs.(database.StoreExtender).TableExists(ctx, db)
+	if errors.Is(err, errors.ErrUnsupported) { // goose has no such query for SQLite
+		err = db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)", goose.DefaultTablename).Scan(&exists)
+	}
+	if err != nil {
+		return false, fmt.Errorf("check %s schema: %w", d.name(), err)
+	}
+	return exists, nil
+}
+
+// SchemaVersionOf returns the schema version the database cfg names is at, without migrating
+// or writing it: 0 when there is no database or no CardOut schema yet.
+func SchemaVersionOf(ctx context.Context, cfg Config) (int64, error) {
+	if cfg.Driver == "sqlite" {
+		if _, err := os.Stat(cfg.DSN); errors.Is(err, fs.ErrNotExist) {
+			return 0, nil
+		}
+	}
+	db, d, err := connect(cfg)
+	if err != nil {
+		return 0, err
+	}
+	defer closeQuietly(db)
+	exists, err := hasSchema(ctx, db, d)
+	if err != nil || !exists {
+		return 0, err
+	}
+	p, err := migrator(db, d)
+	if err != nil {
+		return 0, err
+	}
+	return p.GetDBVersion(ctx)
 }
 
 // MigrateDownTo rolls the database cfg names back to version with the migrations Open
