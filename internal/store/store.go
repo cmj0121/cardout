@@ -317,6 +317,17 @@ type GitHubAccount struct {
 	UserID                        int64 // GitHub's numeric user id, which a rename keeps
 	Login, Name, AvatarURL, Token string
 	OwnerEmail                    string
+	// RefreshToken renews an expiring Token (a GitHub App's user token); "" when Token does not
+	// expire. TokenExpiry and RefreshExpiry are zero when unknown or never.
+	RefreshToken               string
+	TokenExpiry, RefreshExpiry time.Time
+}
+
+// AccountGrant is a GitHub account's stored token with what renews it; see GitHubAccount.
+// It is for the server's own GitHub calls only: never logged or returned.
+type AccountGrant struct {
+	Token, RefreshToken        string
+	TokenExpiry, RefreshExpiry time.Time
 }
 
 // Session is a signed-in browser session; it never carries the token.
@@ -553,6 +564,13 @@ type Store interface {
 	SignIn(ctx context.Context, a GitHubAccount, ttl time.Duration) (string, error)
 	Session(ctx context.Context, cookie string) (Session, error)     // NotFound when missing or expired
 	SessionToken(ctx context.Context, cookie string) (string, error) // the session account's token; NotFound as Session
+	// AccountGrant is the stored token of the GitHub account login with its refresh token and
+	// expiries; NotFound when there is no such account.
+	AccountGrant(ctx context.Context, login string) (AccountGrant, error)
+	// SetAccountGrant replaces login's grant with g when its stored refresh token is still
+	// prevRefresh; renewed is false, and nothing changes, when another renewal or a sign-in
+	// came first. NotFound when there is no such account.
+	SetAccountGrant(ctx context.Context, login, prevRefresh string, g AccountGrant) (renewed bool, err error)
 	// OwnerLogin is the login and user id of the newest session admitted under ownerEmail
 	// (case-insensitive); "" and 0 when none.
 	OwnerLogin(ctx context.Context, ownerEmail string) (string, int64, error)

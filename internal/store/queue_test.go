@@ -409,7 +409,7 @@ func TestMigrationQueued(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, err := s.SchemaVersion(ctx); err != nil || v != 33 {
+	if v, err := s.SchemaVersion(ctx); err != nil || v != 34 {
 		t.Fatalf("SchemaVersion = %d, %v", v, err)
 	}
 	if got := dumpRows(t, s.db, "SELECT DISTINCT agent, model, issue_number, issue_url, pick_model FROM cards"); !slices.Equal(got, []string{"[<nil> <nil> <nil> <nil> <nil>]"}) {
@@ -450,7 +450,7 @@ func TestMigrationQueued(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, v := range []int64{0, 33, 34, 99} {
+	for _, v := range []int64{0, 34, 35, 99} {
 		_, err := MigrateDownTo(ctx, Config{Driver: "sqlite", DSN: path}, v)
 		wantCode(t, err, Invalid)
 	}

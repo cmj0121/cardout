@@ -305,7 +305,13 @@ func (f fakeStore) RevokeAgentToken(context.Context, int64, int64, int64) error 
 func (f fakeStore) AgentTokenAuth(context.Context, string) (store.TokenAuth, error) {
 	return store.TokenAuth{}, f.err
 }
-func (f fakeStore) SessionToken(context.Context, string) (string, error)      { return "", f.err }
+func (f fakeStore) SessionToken(context.Context, string) (string, error) { return "", f.err }
+func (f fakeStore) AccountGrant(context.Context, string) (store.AccountGrant, error) {
+	return store.AccountGrant{}, f.err
+}
+func (f fakeStore) SetAccountGrant(context.Context, string, string, store.AccountGrant) (bool, error) {
+	return false, f.err
+}
 func (f fakeStore) OwnerLogin(context.Context, string) (string, int64, error) { return "", 0, f.err }
 func (f fakeStore) SignOut(context.Context, string, bool) error               { return f.err }
 func (f fakeStore) Ready(context.Context) error                               { return f.err }
@@ -436,7 +442,7 @@ var readOnly = map[string]bool{
 	"ListRepos": true, "PublicRepos": true, "PublicRepo": true, "ListCards": true, "Counts": true, "Overview": true,
 	"GetCard": true, "ResolveKey": true, "Ancestors": true, "Tree": true, "GetRules": true, "RulesSources": true, "MergeDue": true, "Close": true,
 	"RepoToken": true, "ListReadable": true, "Ready": true, "IssueSyncDue": true, "ListRunReports": true,
-	"SignIn": true, "AgentTokenAuth": true, "ListAgentTokens": true, "Session": true, "SessionToken": true, "OwnerLogin": true,
+	"SignIn": true, "AgentTokenAuth": true, "ListAgentTokens": true, "Session": true, "SessionToken": true, "AccountGrant": true, "SetAccountGrant": true, "OwnerLogin": true,
 	"ListWorkspaces": true, "CheckGitHost": true, "WorkspaceID": true,
 	"MultiWorkspace": true, "MemberOf": true, "ListMembers": true,
 	"ListGrants": true, "RepoAccess": true, "RepoWorkspace": true, "ListAudit": true,
