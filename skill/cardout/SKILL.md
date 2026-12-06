@@ -132,7 +132,7 @@ A card whose `waitingOn` is not empty stays `pending` until a re-read shows it e
 A manual goal lists the matched cards (key, type, subject, and any activity text that names a replacement, a
 requirement or a reason to leave the card, in one line) and the count, and asks the user to confirm once.
 
-`auto` prints the rules in force (`autoMerge`; `parallel`; `autoQueuedBy`) when it starts. With `autoQueuedBy`
+`auto` prints the rules in force (`autoMerge`; `mergeMethod`; `parallel`; `autoQueuedBy`) at start. With `autoQueuedBy`
 `human` (the default), only cards whose latest `queue` event is a person's are returned, and a card an agent queued
 runs only on a manual goal, after its one confirmation. With `any`, `auto` also takes cards an agent queued, so those
 cards are no longer confirmed by a person; a manual goal still asks for its one confirmation.
@@ -337,9 +337,9 @@ written: every call takes `repo`, and nothing in this step changes the run. With
   about that card (`card_get`, `card_tree`, the `q` search for replacements) and to resolve its short key.
 - **Rules per repository.** Before the first card of a repository starts, `mcp__cardout__repo_sync` (`agent`,
   `repo`) that repository, as in step 3 of Every run, and keep the rules apart: each card follows its own
-  repository's rules (`verify`, trailer, language, skills, `autoMerge`, default branch, required acceptance
-  criteria), and its brief passes that repository's hash and rules. `auto` prints the rules of each repository,
-  and passes `queued_by` `any` only when every repository's `rules.autoQueuedBy` is `any`, else `human`.
+  repository's rules (`verify`, trailer, language, skills, `autoMerge`, `mergeMethod`, default branch, required
+  acceptance criteria), and its brief passes that repository's hash and rules. `auto` prints the rules of each
+  repository, and passes `queued_by` `any` only when every repository's `rules.autoQueuedBy` is `any`, else `human`.
 - **Find the clone.** The current repository (step 2 of Every run) uses this clone. Any other repository's clone
   comes from the local map `~/.config/cardout/repos.yaml` (`repos:`, hash to the clone's absolute path, written by
   `cardout clone`): match the hash ignoring case, and expand a leading `~` to the home directory. No entry, or a

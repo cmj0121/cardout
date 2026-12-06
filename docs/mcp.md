@@ -170,7 +170,8 @@ work a card (`agents.skills`, such as `["wisdom:code", "wisdom:review"]`), or `[
 See [Repository rules](repo-rules.md#required-skills). `autoQueuedBy` is `human` or `any` (default `human`): the
 `queued_by` that `auto` passes to `card_wait` (`agents.auto_queued_by`). `any` means a card an agent queued is no
 longer confirmed by a person before `auto` works it; a manual goal still asks for its one confirmation. See
-[Repository rules](repo-rules.md#auto-queue).
+[Repository rules](repo-rules.md#auto-queue). `mergeMethod` is `merge`, `rebase` or `squash` (default `merge`): how an
+agent lands a pull request (`agents.merge_method`). See [Repository rules](repo-rules.md#merge-method).
 
 `repo_rules` returns the rules in force with one more field, `repo`: the repository as the board stored it, and
 `sources` (as in `repo_sync`) while home defaults apply. It does not read the repository, so an agent can check which

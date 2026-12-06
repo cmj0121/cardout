@@ -152,7 +152,9 @@ agent 送來的規則（`rules_yaml` 或 `defaults_yaml`）不會讓儲存庫變
 處理 card 時依序呼叫的 skill（`agents.skills`，例如 `["wisdom:code", "wisdom:review"]`），儲存庫沒有設定時為 `[]`。
 請見[儲存庫規則](repo-rules.zh-TW.md#必用-skill)。`autoQueuedBy` 為 `human` 或 `any`（預設 `human`）：`auto` 傳給
 `card_wait` 的 `queued_by`（`agents.auto_queued_by`）。`any` 代表 agent 排入佇列的 card 在 `auto` 中不再經人確認；
-手動 goal 仍會要求那一次確認。請見[儲存庫規則](repo-rules.zh-TW.md#自動佇列)。
+手動 goal 仍會要求那一次確認。請見[儲存庫規則](repo-rules.zh-TW.md#自動佇列)。`mergeMethod` 為 `merge`、`rebase` 或
+`squash`（預設 `merge`）：agent 合併 pull request 的方式（`agents.merge_method`）。請見
+[儲存庫規則](repo-rules.zh-TW.md#merge-方式)。
 
 `repo_rules` 回傳目前套用的規則，並多一個欄位 `repo`：看板所儲存的儲存庫資料；home 全域預設生效時另帶 `sources`
 （與 `repo_sync` 相同）。它不會讀取儲存庫，因此 agent 可以在

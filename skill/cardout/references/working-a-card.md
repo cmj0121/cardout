@@ -69,6 +69,18 @@ report `blocked`.
 Follow the protocol's [Land](protocol.md#land). Before you merge the pull request, and before you end the land in
 any other way, run the [rules file guard](#rules-file-guard), whatever `autoMerge` says.
 
+Merge with the flag the rules' `mergeMethod` names, never another one:
+
+| `mergeMethod`     | Command                                                        |
+| ----------------- | -------------------------------------------------------------- |
+| `merge` (default) | `gh pr merge <n> --merge`                                      |
+| `rebase`          | `gh pr merge <n> --rebase`                                     |
+| `squash`          | `gh pr merge <n> --squash --subject "<title>" --body "<body>"` |
+
+GitHub writes a squash commit's message from the pull request title and its commit list, so a plain `--squash` can
+drop the trailer. Pass `--subject` with the pull request title and `--body` with a short summary that ends with the
+trailer block: `<trailer>: <key>` and, for a linked issue, the `Refs:` line, each on its own line.
+
 While you wait for CI and the merge, watch the pull request with `gh pr view <n> --json
 state,mergeable,statusCheckRollup,reviewDecision`. `CHANGES_REQUESTED`: [hand the card back](#hand-back).
 

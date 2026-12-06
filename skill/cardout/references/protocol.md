@@ -127,8 +127,8 @@ then on it follows its children.
    `.cardout.yaml`.
 3. **Use the rules in force** that `repo_sync` returns for the whole run: `defaultBranch`, `trailer`, `verify`,
    `maxRetries`, `maxReviewRounds`, `onMissingAc`, `handleTimeMinutes`, `mergeIntervalMinutes`, `mergeLimit`,
-   `parallel`, `autoMerge`, `autoQueuedBy`, `language` and `skills`. An `invalid` error names the bad field: fix
-   it before working cards.
+   `parallel`, `autoMerge`, `mergeMethod`, `autoQueuedBy`, `language` and `skills`. An `invalid` error names the
+   bad field: fix it before working cards.
 4. **Required skills.** With `rules.skills` set, the worker invokes each listed skill, in order, while it works its
    card, records in a comment which it ran, and blocks the card naming any it cannot find. A platform without
    skills treats every listed skill as missing.
@@ -189,17 +189,21 @@ After the pass, the branch lands through its pull request; push to the default b
 repository's own rules allow it. Open the pull request, record it with `card_link` (`pr`), and, when the platform
 lets the worker message its coordinator, send one line `<key> landing: <PR url>`.
 
-| Base                         | Land                                                                    |
-| ---------------------------- | ----------------------------------------------------------------------- |
-| `origin/<default>`           | `autoMerge` true: merge it, report `landed`; false: leave it, `passed`. |
-| `stacked on <key>`, unlanded | Leave the pull request for its base to land first; report `passed`.     |
-| A conflict at landing        | Rebase onto its base, verify again, then land.                          |
-| The rules file guard blocks  | Never merge, even with `autoMerge` true; block the card, `blocked`.     |
-| A failed check, closed PR    | `card_fail` with what failed, fix, verify again, land.                  |
-| `CHANGES_REQUESTED` review   | Do not change the work in place: [hand it back](#review-changes).       |
+| Base                         | Land                                                                                  |
+| ---------------------------- | ------------------------------------------------------------------------------------- |
+| `origin/<default>`           | `autoMerge` true: merge by `mergeMethod`, report `landed`; false: leave it, `passed`. |
+| `stacked on <key>`, unlanded | Leave the pull request for its base to land first; report `passed`.                   |
+| A conflict at landing        | Rebase onto its base, verify again, then land.                                        |
+| The rules file guard blocks  | Never merge, even with `autoMerge` true; block the card, `blocked`.                   |
+| A failed check, closed PR    | `card_fail` with what failed, fix, verify again, land.                                |
+| `CHANGES_REQUESTED` review   | Do not change the work in place: [hand it back](#review-changes).                     |
 
-Any merge style counts as long as the commit on the default branch carries the trailer; a squash keeps it only if
-its message does. Comment where the work lives, then `card_release`. Never check for the merge yourself.
+Merge the way the rules' `mergeMethod` says: `merge` (the default) a merge commit, `rebase` the branch's commits
+replayed onto the default branch without one, `squash` one commit. `mergeMethod` only decides how the pull request
+lands: a rebase for a conflict or a restack rewrites the card's own branch, never the default branch. The merge
+check counts any style as long as the commit on the default branch carries the trailer. A squash commit's message
+is the one the merge writes, not the branch's: set it so it ends with the trailer line and, for a linked issue, the
+`Refs:` line. Comment where the work lives, then `card_release`. Never check for the merge yourself.
 
 ### Rules file guard
 

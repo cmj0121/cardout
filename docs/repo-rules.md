@@ -146,6 +146,7 @@ seo:
 agents:
   parallel: 3
   auto_merge: false
+  merge_method: merge
   auto_queued_by: human
 ```
 
@@ -167,6 +168,7 @@ agents:
 | `seo.visibility`            | `private` | `public` or `private`.                                                   |
 | `agents.parallel`           | `3`       | 1..8 sub-agents working cards at the same time.                          |
 | `agents.auto_merge`         | `false`   | `true` or `false`.                                                       |
+| `agents.merge_method`       | `merge`   | `merge`, `rebase` or `squash`.                                           |
 | `agents.auto_queued_by`     | `human`   | `human` or `any`.                                                        |
 | `agents.language`           | none      | A BCP 47 language tag, such as `en`, `ja` or `zh-TW`.                    |
 | `agents.skills`             | none      | Up to 20 skill names, such as `wisdom:code`.                             |
@@ -215,6 +217,29 @@ request itself, and the merge check marks the card `merged`. A card stacked on a
 waits for its base to land first. A pull request that changes `.cardout.yaml` or `.cardout.yml` always waits for a
 human (see [A rules change waits for a human](lifecycle.md#a-rules-change-waits-for-a-human)). A repository without
 the key keeps the default, so upgrading changes nothing until you opt in.
+
+## Merge method
+
+`agents.merge_method` decides how an agent lands a pull request on the default branch. The server returns it as
+`mergeMethod`, and the agent picks the matching `gh pr merge` flag:
+
+| Value             | What lands on the default branch                  | Command                    |
+| ----------------- | ------------------------------------------------- | -------------------------- |
+| `merge` (default) | A merge commit (no fast-forward) over the commits | `gh pr merge <n> --merge`  |
+| `rebase`          | The branch's commits replayed, no merge commit    | `gh pr merge <n> --rebase` |
+| `squash`          | One commit holding the whole pull request         | `gh pr merge <n> --squash` |
+
+```yaml
+agents:
+  merge_method: squash
+```
+
+It decides only how the pull request lands. An agent may still rebase the card's own branch onto its base to settle
+a conflict or a restack; it never rewrites the default branch. A merge commit and a rebase keep each commit's
+trailer as written. A squash writes a new commit message, and GitHub fills it from the pull request title and its
+commit list by default, so the agent sets the message itself (`--subject` and `--body`) to end with the
+`<trailer>: <key>` line and, for a linked issue, the `Refs:` line. The merge check then finds the trailer as with
+any other merge. A repository without the key keeps `merge`.
 
 ## Auto queue
 

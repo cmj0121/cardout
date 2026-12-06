@@ -113,7 +113,8 @@ story 呼叫 `card_fail` 與 `card_status` 會回應 `invalid`。
    checkout 根目錄有本機的 `.cardout.yaml` 時，才傳入 `rules_yaml`。
 3. **使用 `repo_sync` 回傳的生效規則**，整次執行都用它：`defaultBranch`、`trailer`、`verify`、`maxRetries`、
    `maxReviewRounds`、`onMissingAc`、`handleTimeMinutes`、`mergeIntervalMinutes`、`mergeLimit`、`parallel`、
-   `autoMerge`、`autoQueuedBy`、`language` 與 `skills`。`invalid` 錯誤會指出有問題的欄位：修好之前不處理 card。
+   `autoMerge`、`mergeMethod`、`autoQueuedBy`、`language` 與 `skills`。`invalid` 錯誤會指出有問題的欄位：修好之前
+   不處理 card。
 4. **必要的 skill。** 設定 `rules.skills` 時，worker 在處理 card 時依序呼叫列出的每個 skill，在留言記錄執行了哪些，
    並在找不到任何一個時 block 這張 card 並指出它。沒有 skill 機制的平台，把列出的每個 skill 都視為找不到。
 
@@ -168,17 +169,20 @@ request 內文寫出完整 card key，連結了 issue 時也寫 `Refs <issue url
 通過後，branch 經由它的 pull request 合併；只有儲存庫自己的規則允許時，才直接推送到 default branch。開啟 pull
 request，用 `card_link`（`pr`）記錄它；若平台允許 worker 傳訊息給 coordinator，就送出一行 `<key> landing: <PR url>`。
 
-| Base                          | 合併                                                                     |
-| ----------------------------- | ------------------------------------------------------------------------ |
-| `origin/<default>`            | `autoMerge` 為 true：合併並回報 `landed`；false：保留它，回報 `passed`。 |
-| `stacked on <key>`，尚未合併  | 讓 pull request 等它的 base 先合併；回報 `passed`。                      |
-| 合併時發生衝突                | Rebase 到它的 base 上，再次驗證，然後合併。                              |
-| Rules file guard 擋下         | 即使 `autoMerge` 為 true 也絕不合併；block 這張 card，回報 `blocked`。   |
-| 檢查失敗、PR 被關閉           | `card_fail` 並說明哪裡失敗，修正、再次驗證、合併。                       |
-| Review 為 `CHANGES_REQUESTED` | 不要就地修改工作：[交還它](#review-修改)。                               |
+| Base                          | 合併                                                                            |
+| ----------------------------- | ------------------------------------------------------------------------------- |
+| `origin/<default>`            | `autoMerge` 為 true：照 `mergeMethod` 合併，`landed`；false：保留它，`passed`。 |
+| `stacked on <key>`，尚未合併  | 讓 pull request 等它的 base 先合併；回報 `passed`。                             |
+| 合併時發生衝突                | Rebase 到它的 base 上，再次驗證，然後合併。                                     |
+| Rules file guard 擋下         | 即使 `autoMerge` 為 true 也絕不合併；block 這張 card，回報 `blocked`。          |
+| 檢查失敗、PR 被關閉           | `card_fail` 並說明哪裡失敗，修正、再次驗證、合併。                              |
+| Review 為 `CHANGES_REQUESTED` | 不要就地修改工作：[交還它](#review-修改)。                                      |
 
-任何合併方式都算數，只要 default branch 上的 commit 帶有 trailer；squash 只有在訊息保留 trailer 時才算。留言說明
-成果放在哪裡，然後 `card_release`。絕不自己檢查是否已合併。
+照規則的 `mergeMethod` 合併：`merge`（預設）留下 merge commit，`rebase` 把 branch 的 commit 重放到 default branch 上、
+不留 merge commit，`squash` 壓成一個 commit。`mergeMethod` 只決定 pull request 怎麼合併：為了衝突或 restack 做的
+rebase 只改寫 card 自己的 branch，絕不改寫 default branch。任何合併方式都算數，只要 default branch 上的 commit 帶有
+trailer。Squash commit 的訊息由合併時寫入，而不是取自 branch：要自己設定，讓它以 trailer 那一行結尾，連結 issue 時
+再加上 `Refs:` 那一行。留言說明成果放在哪裡，然後 `card_release`。絕不自己檢查是否已合併。
 
 ### Rules file guard
 
