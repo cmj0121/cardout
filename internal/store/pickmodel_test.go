@@ -149,3 +149,117 @@ func TestPickModelClearedAfterLeaseExpiry(t *testing.T) {
 		t.Fatalf("repick after expiry = %+v, want %s without a model", c.Pick, agentB.Name)
 	}
 }
+
+func TestModelMatches(t *testing.T) {
+	for _, tc := range []struct {
+		model    *string
+		reported string
+		want     bool
+	}{
+		{nil, "", true},
+		{nil, "anything", true},
+		{new("opus"), "", false},
+		{new("opus"), "claude-opus-5-5", true},
+		{new("opus-5"), "claude-opus-5-5[1m]", true},
+		{new("Opus"), " CLAUDE-OPUS-5-5 ", true},
+		{new("claude-opus-5-5"), "claude-opus-5-5", true},
+		{new("opus-5-5"), "claude-opus-5", false},
+		{new("opus-5"), "claude-5-opus", false},
+		{new("gpt-5"), "gpt-5-mini", true},
+		{new("gpt-5-mini"), "gpt-5", false},
+		{new("o3"), "o3-mini", true},
+		{new("o3-mini"), "o3", false},
+		{new("gpt-5"), "gpt-5.1", false},
+		{new("gpt-5.1"), "openai/gpt-5.1-codex", true},
+		{new("codex"), "gpt-5-codex", true},
+		{new("grok-4"), "xai:grok-4@latest", true},
+		{new("grok-4"), "grok-40", false},
+		{new("sonnet"), "claude-opus-5-5", false},
+		{new("1m"), "claude-opus-5-5[1m]", true},
+	} {
+		if got := ModelMatches(tc.model, tc.reported); got != tc.want {
+			t.Errorf("ModelMatches(%q, %q) = %v, want %v", deref(tc.model), tc.reported, got, tc.want)
+		}
+	}
+}
+
+// forModel sets key's agent and model, gives it acceptance criteria and queues it.
+func forModel(t *testing.T, s *SQL, key string, agent, model *string) {
+	t.Helper()
+	if _, err := s.UpdateCard(context.Background(), key, CardPatch{SetAgent: true, Agent: agent, SetModel: true, Model: model}, human); err != nil {
+		t.Fatal(err)
+	}
+	giveAC(t, s, key)
+	queue(t, s, key)
+}
+
+func TestPickRefusesOtherModels(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	forModel(t, s, ka(3), nil, new("opus"))
+
+	for _, reported := range []*string{nil, new(""), new("claude-sonnet-4-5"), new("opusx-5")} {
+		_, err := s.PickCard(ctx, ka(3), reported, agentA)
+		wantCode(t, err, Forbidden)
+		if err == nil || err.Error() != ka(3)+" is for model opus" {
+			t.Fatalf("pick reporting %q err = %v", deref(reported), err)
+		}
+	}
+	if c, _ := s.GetCard(ctx, ka(3)); c.Pick != nil {
+		t.Fatalf("a refused pick held the card: %+v", c.Pick)
+	}
+	c, _ := holdModel(t, s, ka(3), "claude-opus-5-5[1m]", agentA)
+	if c.Pick == nil || *c.Pick.Model != "claude-opus-5-5[1m]" {
+		t.Fatalf("matching pick = %+v", c.Pick)
+	}
+}
+
+func TestPickWithoutCardModel(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	for k, reported := range map[string]*string{ka(3): nil, ka(5): new("gpt-5")} {
+		forModel(t, s, k, nil, nil)
+		c, err := s.PickCard(ctx, k, reported, agentA)
+		if err != nil {
+			t.Fatalf("%s pick reporting %q: %v", k, deref(reported), err)
+		}
+		if c.Pick == nil || c.Pick.Agent != agentA.Name {
+			t.Fatalf("%s pick = %+v", k, c.Pick)
+		}
+	}
+}
+
+func TestPickModelForOtherAgents(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	codex := Actor{Kind: "agent", Name: "codex-1"}
+	grok := Actor{Kind: "agent", Name: "grok-a1b2-3"}
+	forModel(t, s, ka(3), new("codex"), new("gpt-5-codex"))
+	forModel(t, s, ka(5), new("grok"), new("grok-4"))
+
+	for _, tc := range []struct {
+		key      string
+		by       Actor
+		reported string
+		want     string
+	}{
+		{ka(3), agentA, "gpt-5-codex", ka(3) + " is for codex agents"},
+		{ka(3), codex, "gpt-5", ka(3) + " is for model gpt-5-codex"},
+		{ka(3), codex, "gpt-5-codex-mini", ""},
+		{ka(5), codex, "grok-4", ka(5) + " is for grok agents"},
+		{ka(5), grok, "grok-3", ka(5) + " is for model grok-4"},
+		{ka(5), grok, "xai/grok-4", ""},
+	} {
+		c, err := s.PickCard(ctx, tc.key, &tc.reported, tc.by)
+		if tc.want == "" {
+			if err != nil || c.Pick == nil || c.Pick.Agent != tc.by.Name || *c.Pick.Model != tc.reported {
+				t.Fatalf("%s by %s on %s = %+v, %v", tc.key, tc.by.Name, tc.reported, c.Pick, err)
+			}
+			continue
+		}
+		wantCode(t, err, Forbidden)
+		if err == nil || err.Error() != tc.want {
+			t.Fatalf("%s by %s on %s err = %v, want %q", tc.key, tc.by.Name, tc.reported, err, tc.want)
+		}
+	}
+}

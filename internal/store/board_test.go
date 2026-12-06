@@ -37,7 +37,7 @@ func TestBoardRoundTrip(t *testing.T) {
 	if _, err := s.QueueCard(ctx, task.Key, "", ada); err != nil {
 		t.Fatal(err)
 	}
-	picked, err := s.PickCard(ctx, task.Key, nil, bot)
+	picked, err := s.PickCard(ctx, task.Key, &model, bot)
 	if err != nil {
 		t.Fatal(err)
 	}
