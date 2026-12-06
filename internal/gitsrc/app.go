@@ -51,21 +51,48 @@ func (a *App) jwt() (string, error) {
 
 // Slug returns the App's slug (GET /app), which names its install page.
 func (a *App) Slug(ctx context.Context) (string, error) {
-	tok, err := a.jwt()
-	if err != nil {
-		return "", readErr(ReasonUnsupported)
-	}
-	body, _, found, err := a.gh.fetch(ctx, Source{Token: tok}, a.gh.api+"/app", "application/vnd.github+json", false)
+	m, err := a.meta(ctx)
 	if err != nil {
 		return "", err
 	}
-	var app struct {
-		Slug string `json:"slug"`
-	}
-	if !found || json.Unmarshal(body, &app) != nil || app.Slug == "" {
+	if m.Slug == "" {
 		return "", readErr(ReasonNotFound)
 	}
-	return app.Slug, nil
+	return m.Slug, nil
+}
+
+// ClientID returns the App's OAuth client ID (GET /app), the one its user sign-in uses.
+func (a *App) ClientID(ctx context.Context) (string, error) {
+	m, err := a.meta(ctx)
+	if err != nil {
+		return "", err
+	}
+	if m.ClientID == "" {
+		return "", readErr(ReasonNotFound)
+	}
+	return m.ClientID, nil
+}
+
+type appMeta struct {
+	Slug     string `json:"slug"`
+	ClientID string `json:"client_id"`
+}
+
+// meta reads the authenticated App (GET /app) with its JWT.
+func (a *App) meta(ctx context.Context) (appMeta, error) {
+	tok, err := a.jwt()
+	if err != nil {
+		return appMeta{}, readErr(ReasonUnsupported)
+	}
+	body, _, found, err := a.gh.fetch(ctx, Source{Token: tok}, a.gh.api+"/app", "application/vnd.github+json", false)
+	if err != nil {
+		return appMeta{}, err
+	}
+	var m appMeta
+	if !found || json.Unmarshal(body, &m) != nil {
+		return appMeta{}, readErr(ReasonNotFound)
+	}
+	return m, nil
 }
 
 // InstallationToken is a short-lived token of one installation; it is never stored.

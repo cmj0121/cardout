@@ -49,7 +49,8 @@ type options struct {
 
 	app           GitHubApp // nil without a GitHub App
 	webhookSecret string
-	workerShare   int // background jobs of a kind one workspace runs at a time; 0 = DefaultWorkerShare
+	appClientOK   bool // the start-up check found sign-in on the App's own client ID
+	workerShare   int  // background jobs of a kind one workspace runs at a time; 0 = DefaultWorkerShare
 }
 
 // Drain is the flag a graceful stop sets when it begins: from then on /readyz answers
@@ -222,7 +223,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 		registerOAuth(r, newOAuth(au, svc.scheme, logger))
 	}
 	a := registerAPI(r, logger, st, b, mc, au, o.githubAPI, o.drain, o.workspaces, o.service != nil, o.admins, lim)
-	registerInstallation(r, a, o.app)
+	registerInstallation(r, a, o.app, o.appClientOK)
 	registerWebhook(r, st, mc, o.app, o.webhookSecret, svc, logger)
 	var serviceOrigin string
 	if o.service != nil {

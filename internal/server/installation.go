@@ -28,6 +28,7 @@ type installer struct {
 	*api
 	app    GitHubApp
 	tokens *appTokens
+	client *clientCheck // nil unless both the App and GitHub sign-in are on
 
 	mu      sync.Mutex
 	pending map[string]pendingInstall // hex SHA-256 of the state -> the install in flight
@@ -42,8 +43,11 @@ type pendingInstall struct {
 	at        int64  // Unix seconds, from authNow
 }
 
-func registerInstallation(r *gin.Engine, a *api, app GitHubApp) {
+func registerInstallation(r *gin.Engine, a *api, app GitHubApp, clientOK bool) {
 	in := &installer{api: a, app: app, tokens: a.mc.creds.app, pending: map[string]pendingInstall{}}
+	if app != nil && a.au != nil {
+		in.client = newClientCheck(app, a.au.cfg.ClientID, clientOK, a.logger)
+	}
 	r.GET(appSetupPath, in.setup)
 	v1 := r.Group("/api/v1", a.au.gate, a.audited)
 	for _, g := range []*gin.RouterGroup{v1.Group("", a.inDefault), v1.Group("/w/:slug", a.inWorkspace)} {
@@ -104,8 +108,10 @@ func (in *installer) managesApp(c *gin.Context) bool {
 	return true
 }
 
-// status reports whether the App is configured and which installation the workspace linked,
-// to its owners and admins; a browser's GET carries no Origin, so no board session is needed.
+// status reports whether the App is configured, whether sign-in uses its client ID (clientId:
+// match, mismatch or unknown, with both IDs' prefixes on a mismatch) and which installation the
+// workspace linked, to its owners and admins; a browser's GET carries no Origin, so no board
+// session is needed.
 func (in *installer) status(c *gin.Context) {
 	if in.app == nil || in.au == nil {
 		c.JSON(http.StatusOK, gin.H{"configured": false, "installation": nil})
@@ -116,14 +122,20 @@ func (in *installer) status(c *gin.Context) {
 	}
 	ws, _ := store.WorkspaceOf(c.Request.Context())
 	inst, err := in.st.WorkspaceInstallation(c.Request.Context(), ws)
-	switch {
-	case err == nil:
-		c.JSON(http.StatusOK, gin.H{"configured": true, "installation": inst})
-	case store.CodeOf(err) == store.NotFound:
-		c.JSON(http.StatusOK, gin.H{"configured": true, "installation": nil})
-	default:
+	if err != nil && store.CodeOf(err) != store.NotFound {
 		in.fail(c, err)
+		return
 	}
+	out := gin.H{"configured": true, "installation": nil}
+	if err == nil {
+		out["installation"] = inst
+	}
+	state, mm := in.client.result(c.Request.Context())
+	out["clientId"] = state
+	if mm != nil {
+		out["appClientId"], out["signInClientId"] = ClientIDPrefixes(mm.App, mm.SignIn)
+	}
+	c.JSON(http.StatusOK, out)
 }
 
 // start begins an install: it returns the App's install page with a new one-time state bound

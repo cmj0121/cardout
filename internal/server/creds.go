@@ -16,6 +16,8 @@ import (
 type GitHubApp interface {
 	// Slug names the App's install page.
 	Slug(ctx context.Context) (string, error)
+	// ClientID returns the App's OAuth client ID, which GitHub sign-in must use.
+	ClientID(ctx context.Context) (string, error)
 	// InstallationToken creates a short-lived token of installation id.
 	InstallationToken(ctx context.Context, id int64) (gitsrc.InstallationToken, error)
 	// InstallationRepos lists the full names of the repositories an installation token reaches.

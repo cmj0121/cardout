@@ -190,7 +190,17 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 		return err
 	}
 	if app != nil {
-		opts = append(opts, server.WithGitHubApp(gitsrc.NewApp(nil, api, app.id, app.key, logger), app.webhookSecret))
+		ghApp := gitsrc.NewApp(nil, api, app.id, app.key, logger)
+		opts = append(opts, server.WithGitHubApp(ghApp, app.webhookSecret))
+		if auth != nil {
+			verified, err := checkAppClientID(ghApp, app.id, auth.ClientID, logger)
+			if err != nil {
+				return err
+			}
+			if verified {
+				opts = append(opts, server.WithAppClientVerified())
+			}
+		}
 		ev := logger.Info()
 		if auth == nil {
 			ev = logger.Warn()
@@ -588,6 +598,36 @@ func rateLimits() (server.RateLimits, error) {
 // githubAPIEnv names the GitHub REST API base every GitHub call goes to, for a fake GitHub in
 // tests or a GitHub Enterprise Server; GitHub sign-in's pages follow CARDOUT_GITHUB_URL instead.
 const githubAPIEnv = "CARDOUT_GITHUB_API_URL"
+
+// appClientIDDoc is the docs section on GitHub sign-in with the GitHub App's own client ID.
+const appClientIDDoc = "docs/modes.md#sign-in-with-the-apps-client-id"
+
+// appClientTimeout bounds the start-up check of the GitHub App's client ID.
+var appClientTimeout = 10 * time.Second
+
+// checkAppClientID checks that GitHub sign-in's clientID is the GitHub App's own: an error,
+// which stops the server, when it is another; true when it is; false with a warning when
+// GitHub could not be asked, and the board asks again later.
+func checkAppClientID(app server.GitHubApp, appID int64, clientID string, logger zerolog.Logger) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), appClientTimeout)
+	defer cancel()
+	err := server.CheckAppClientID(ctx, app, clientID)
+	var mm *server.ClientIDMismatch
+	switch {
+	case err == nil:
+		logger.Info().Int64("app_id", appID).Msg("GitHub sign-in uses the GitHub App's client ID")
+		return true, nil
+	case errors.As(err, &mm):
+		appPrefix, signIn := server.ClientIDPrefixes(mm.App, mm.SignIn)
+		return false, fmt.Errorf("%s=%s is not the client ID %s of the GitHub App %s=%d, so no workspace can link an installation: "+
+			"set %s and %s to that App's own client ID and a client secret generated on its settings page; see %s",
+			githubClientIDEnv, signIn, appPrefix, githubAppIDEnv, appID, githubClientIDEnv, githubClientSecretEnv, appClientIDDoc)
+	default:
+		logger.Warn().Err(err).Int64("app_id", appID).
+			Msg("could not check that GitHub sign-in uses the GitHub App's client ID; the board checks again when it shows the GitHub App")
+		return false, nil
+	}
+}
 
 // githubAPIBase reads the GitHub REST API base: https://api.github.com when unset.
 func githubAPIBase() (string, error) {
