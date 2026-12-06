@@ -718,8 +718,9 @@ CARDOUT_DB_DSN=postgres://cardout:change-me@localhost:5432/cardout?sslmode=disab
   different repositories run in parallel. A write that waits more than 30 seconds for a lock gives up and answers
   `503` with the error code `busy`; retry it.
 
-Switching storage starts from an empty database: CardOut does not copy cards from SQLite to PostgreSQL, and it does
-not back the database up before it upgrades the tables. Back up with your database's own tools.
+Switching storage starts from an empty database: CardOut does not copy cards from SQLite to PostgreSQL. The server
+does not back the database up before it upgrades the tables: take a backup first (see
+[Backup and restore](#backup-and-restore)); `make up` takes one of a SQLite volume for you.
 
 To keep a board file as well, run `cardout export` with the old binary before you install the new one. Outside
 Compose, the new binary's `cardout export` refuses the older schema until its `cardout serve` has migrated it (see
@@ -803,6 +804,71 @@ to N − 1:
 ```sh
 bin/cardout migrate down-to 7
 ```
+
+### Backup and restore
+
+A backup is the whole database: cards, activity, rules, members and grants, and also the agent tokens, sign-in
+sessions, sealed repository tokens and workspace keys that [`cardout export`](#compose) leaves out. Keep it as private
+as `CARDOUT_SECRET`, and keep that secret too: the sealed tokens in a backup open only with the secret, or the
+previous one in `CARDOUT_SECRET_PREVIOUS`, of the server that wrote them.
+
+**SQLite.** The image has no `sqlite3`, so the `cardout` binary does it, with the same `CARDOUT_DB_DRIVER` and
+`CARDOUT_DB_DSN` as the server:
+
+```sh
+cardout backup --file cardout-backup.db      # safe while serve runs
+cardout restore --file cardout-backup.db     # stop serve first
+cardout snapshot --dir snapshots --keep 5    # timestamped backup, the newest 5 kept
+```
+
+- `cardout backup --file <path>` copies the database with `VACUUM INTO`, one read transaction, so it runs while the
+  server writes and does not take the leader lock. It writes a temporary file beside `<path>`, checks it with
+  `PRAGMA integrity_check`, and only then puts it at `<path>`, mode `0600`. It refuses a `<path>` that already
+  exists. `--file -` writes the backup to stdout, staged beside the database first.
+- `cardout restore --file <path>` takes the leader lock without waiting, so it refuses while a server runs:
+  `the server holds the database lock; stop it before restore`. It checks the backup (`PRAGMA integrity_check`, a
+  CardOut schema, a table version no newer than the binary's), backs the database it replaces up to
+  `<db>.pre-restore-<time>`, removes that database's `-wal` and `-shm` files, and moves the backup into place.
+  `--file -` reads the backup from stdin. A backup at an older table version is upgraded by the next
+  `cardout serve`. To undo a restore, restore the `.pre-restore-` file the same way.
+- `cardout snapshot` writes `cardout-<UTC time>.db` into `--dir` (default `snapshots`, beside the database; created
+  `0700`) and removes all but the newest `--keep` (default 5) there. Without a database yet it does nothing.
+
+**Compose.** `make up` runs `cardout snapshot --dir /data/snapshots --keep ${CARDOUT_SNAPSHOT_KEEP:-5}` with the new
+image before it starts the new color, which upgrades the tables, so every upgrade leaves a timestamped copy in the
+`cardout-data` volume. When the snapshot fails, `make up` stops with `make up: could not snapshot the database; the
+running version was left in place`. The PostgreSQL profile takes no snapshot.
+
+```sh
+make backup FILE=cardout-backup.db     # from the serving color, or a one-off container when none runs
+make restore FILE=cardout-backup.db    # stops the colors, restores, starts the color that was serving
+```
+
+`make backup` refuses a `FILE` that already exists and writes it mode `0600`. `make restore` stops the colors as
+`make import` does, and leaves the replaced database in the volume as `cardout.db.pre-restore-<time>`. To restore a
+snapshot, copy it out of the volume first, for example
+`docker compose run --rm --no-deps -T --entrypoint cat cardout-blue /data/snapshots/<name>.db > snapshot.db`, then
+`make restore FILE=snapshot.db`.
+
+**PostgreSQL.** Use PostgreSQL's own tools; `cardout backup`, `restore` and `snapshot` refuse a `postgres` driver.
+`pg_dump` takes a consistent copy while the server runs:
+
+```sh
+(umask 077; pg_dump -Fc -d "$CARDOUT_DB_DSN" -f cardout.dump)
+```
+
+To restore, stop every CardOut server, then restore into the database as the user the server connects with, so the
+tables keep their owner and the row-level security between workspaces stays in force:
+
+```sh
+pg_restore --clean --if-exists --no-owner -d "$CARDOUT_DB_DSN" cardout.dump
+```
+
+With Compose, run them in the `postgres` service:
+`(umask 077; docker compose --profile pg exec -T postgres pg_dump -Fc -U cardout cardout > cardout.dump)`, and,
+with the colors stopped (`docker compose stop cardout-blue cardout-green`),
+`docker compose --profile pg exec -T postgres pg_restore --clean --if-exists --no-owner -U cardout -d cardout < cardout.dump`,
+then `make up`.
 
 ## Team service mode
 
@@ -1147,7 +1213,8 @@ place`. If the check passes, it stops the old color. The old process drains, clo
 lock. The new process then opens 8080. If that `/readyz` does not pass, `make up` starts the previous container
 again, removes the new one, and prints `make up: new version did not become ready; starting the previous version
 again`. A migration that already applied cannot be undone by starting the old binary; that case needs a person.
-After a successful switch the new color's restart policy is `unless-stopped`.
+After a successful switch the new color's restart policy is `unless-stopped`. Before it starts the new color, on
+SQLite, `make up` keeps a snapshot of the database in the volume (see [Backup and restore](#backup-and-restore)).
 
 If `make up`, `make import` or `make export` fails or is interrupted (Ctrl-C or `SIGTERM`), it puts things back
 before it exits: it removes the new color, starts the color that was serving, and deletes the export's temporary
