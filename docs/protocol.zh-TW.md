@@ -34,6 +34,8 @@ agent 怎麼平行執行、怎麼在回合之間等待、怎麼啟動輔助的 a
   `stacked on <key> at <sha>` 留言都用完整 key；給人的報告、結果行與 card 留言可以用簡短形式。
 - Card 類型有 `epic`、`story`、`task` 與 `bug`。只有 task 與 bug 會被實作。Epic 或 story 是一個目標：它的 card
   都結束後會被驗證，而空的目標會被規劃成它的下一層子 card。
+- 看板維持階層：epic 只在最上層、story 只在 epic 底下、task 或 bug 只在 story 底下。把 card 建立或移到其他位置都會
+  得到 `invalid`，所以 task 或 bug 絕不直接放在 epic 底下。
 - 每張 card 都有一行主旨、說明做什麼與為什麼的摘要，以及每條都能以是或否回答的驗收條件。Card 可以帶有 `agent`
   （它適用的 agent 名稱前綴）、`model`、`depends_on` 與 `parent`。
 - 建立 card 前先搜尋看板（`card_list` 搭配 `q`），若有未結束的 card 涵蓋同樣的工作，就停下來詢問。取代用的 card
@@ -227,16 +229,21 @@ checkout：它絕不寫程式碼、commit、推送、開 pull request、建立 b
 
 ## 目標規劃
 
-`plan-goal` 任務：`queued` 或 `planning` 的空目標會被規劃成它的下一層子 card。Worker 只讀取 `origin/<default>` 的
-checkout，除了第二輪定案的子 card 之外什麼都不建立。
+`plan-goal` 任務：`queued` 或 `planning` 的空目標會依[階層](#card-與-key)被規劃成它的下一層子 card：空的 epic
+規劃成 story（每個 story 可以用 `children` 帶著它的 task 與 bug），空的 story 規劃成 task 與 bug。Worker 只讀取
+`origin/<default>` 的 checkout，除了第二輪定案的子 card 之外什麼都不建立。
 
-1. 認領目標（`conflict` 或 `forbidden`：回報 `skipped`）。從 `queued` 開始時，`card_status` 到 `planning`。
+1. 認領目標（`conflict` 或 `forbidden`：回報 `skipped`）。從 `queued` 開始時，`card_status` 到 `planning`；已經是
+   `planning` 時，代表先前的認領已過期：從它的留言接著做。
 2. 讀取它以及它涉及的程式碼與文件；閱讀期間續約。
 3. 從活動紀錄判斷是第幾輪：目標最新的 `block` 事件之後有人寫下的 `queue` 事件時，是第二輪；否則是第一輪。
 4. **第一輪：** 以 `cause` `proposal` 呼叫 `card_block`，用一個 fenced `json` 陣列提出子 card，每項是
-   `card_file_tree` 的 root，並寫出討論應該定案的問題。第一輪絕不建立 card。回報 `blocked`。
-5. **第二輪：** 仍有未決問題：以修訂後的提案再次 block（`cause` `proposal`）。已定案：`card_comment` 摘要，然後在
-   目標底下依序、不間斷地以 `card_file_tree` 建立每個定案的 root。建立會結束認領：之後絕不再碰這個目標。回報 `filed`。
+   `card_file_tree` 的 root，並寫出討論應該定案的問題。第一輪絕不建立 card。Story 回報
+   `<key> blocked: proposed <n> tasks`，epic 回報 `<key> blocked: proposed <n> stories`。
+5. **第二輪：** 仍有未決問題：以修訂後的提案再次 block（`cause` `proposal`）並寫出未決的問題，回報
+   `<key> blocked: <the open question>`。已定案：`card_comment` 摘要，然後在目標底下依序、不間斷地以 `card_file_tree`
+   建立每個定案的 root。建立會結束認領：之後絕不再碰這個目標，不改狀態、不留言、不 block、不 release。Story 回報
+   `<key> filed: <n> tasks`，epic 回報 `<key> filed: <n> stories`。
 
 ## Block 原因
 
