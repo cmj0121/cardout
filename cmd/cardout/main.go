@@ -47,7 +47,23 @@ type CLI struct {
 }
 
 type MigrateCmd struct {
-	DownTo MigrateDownToCmd `cmd:"" name:"down-to" help:"Roll the schema back to <version>, to run an older cardout binary (stop the server first)."`
+	DownTo  MigrateDownToCmd  `cmd:"" name:"down-to" help:"Roll the schema back to <version>, to run an older cardout binary (stop the server first)."`
+	Version MigrateVersionCmd `cmd:"" help:"Print the schema version the database is at (0 without one), without migrating it; safe while serve runs."`
+}
+
+type MigrateVersionCmd struct{}
+
+func (c *MigrateVersionCmd) Run(zerolog.Logger) error {
+	cfg, err := dbConfig()
+	if err != nil {
+		return err
+	}
+	v, err := store.SchemaVersionOf(context.Background(), cfg)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Println(v)
+	return err
 }
 
 type MigrateDownToCmd struct {
