@@ -74,7 +74,11 @@ then on it follows its children.
 
 - **Pick.** `card_pick` (`agent`, `key`) makes the caller the holder of an unheld card. The status does not
   change. A `conflict` means someone holds it: skip it. A card whose `agent` is set is only for agents whose name
-  starts with it; any other pick answers `forbidden` (`<key> is for <agent> agents`).
+  starts with it; any other pick answers `forbidden` (`<key> is for <agent> agents`). The worker passes the full
+  model ID it runs on as `model`; a card whose `model` is set is only for a matching model, and any other pick
+  answers `forbidden` (`<key> is for model <model>`): report `skipped`, never retry. A coordinator that cannot start
+  a worker on the card's `model` does not start the card: it adds the key to `exclude` and reports
+  `skipped (model <m> unavailable)`.
 - **Dependencies.** A card whose `dependsOn` names cards that have neither passed nor merged lists them in
   `waitingOn`; its pick answers `forbidden` (`<key> waits on <deps>`) and `card_wait` leaves it out. A closed
   dependency (`closedDeps`) keeps it waiting until a human changes its dependencies.
@@ -375,7 +379,8 @@ A land fix is not a new started card. A manual goal ends with `ended: no queued 
 ### Auto
 
 `auto` runs without confirmation and takes cards only from `card_wait` (`repo` or `repos`, `agent`: the run name,
-`exclude`: every key the run has seen, `queued_by`: `rules.autoQueuedBy`, `goals` `true`, `plan` `true`). Never pass
+`exclude`: every key the run has seen, `queued_by`: `rules.autoQueuedBy`, `goals` `true`, `plan` `true`, never `model`:
+the coordinator starts each worker on the card's own `model`, so its own model would hide the others' cards). Never pass
 `timeout_seconds` of 60 or more: an MCP client times out first; 25 is safe. An empty list only means nothing arrived
 yet, and a `busy` error means wait a minute: call again. `auto` is a loop that waits for new cards until the user
 or a limit stops it; it never ends on an empty queue, never starts a second loop for the same conversation, and can
@@ -390,9 +395,9 @@ checks failed, closed or a conflict, it starts one land fix (task `land`); `CHAN
 
 When a run ends or stops, the coordinator reports: a first line saying why (`ended: no queued cards left`,
 `stopped by the user`, or a stop reason), then one line per card: its outcome, `not started (group stopped at
-<key>)`, `not started (run stopped: <reason>)`, `skipped (replaced by <key>)`, `left for <agent> agents` or
-`waiting on <key>` (with `(closed)` for a closed dependency), each ending `(queued by <actor>)` from its latest
-`queue` event. Cards that stopped say why.
+<key>)`, `not started (run stopped: <reason>)`, `skipped (replaced by <key>)`, `skipped (model <m> unavailable)`,
+`left for <agent> agents` or `waiting on <key>` (with `(closed)` for a closed dependency), each ending
+`(queued by <actor>)` from its latest `queue` event. Cards that stopped say why.
 
 It files the report once with `run_report` (`agent`, `repo`, `run`, `reason`: the first line, `text`: the whole
 report in Markdown, `cards`: `{key, outcome, reason}` per card). It is not a holder tool and takes no `pick_token`.

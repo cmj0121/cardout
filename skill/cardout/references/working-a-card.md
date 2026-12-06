@@ -25,16 +25,15 @@ Parallel runs slow each other down: renew as the protocol's [Picking and holding
 says (`mcp__cardout__card_renew` before every build, verify or full test run), and avoid fixed ports and shared
 temp paths where the repository allows.
 
-When the brief's `Model` says the card's `model` was requested but you run on another one, comment on the card
-right after the pick (`mcp__cardout__card_comment`) naming the requested model, the one you run on, and why.
-
 ## 1. Pick
 
-Pick and read as the protocol's [Plan](protocol.md#plan) says: `mcp__cardout__card_pick` (`agent`, `key`), then
-`mcp__cardout__card_get` for the whole `activity`. Keep the `pick_token` as
-[Picking and holding](protocol.md#picking-and-holding) says, and pass it as `pick_token` on every holder tool. What
-a pick answers and what to report is there and in [Outcome line](protocol.md#outcome-line); a `verifying` card with
-`passedAt` set has already passed: see [Already passed](#already-passed).
+Pick and read as the protocol's [Plan](protocol.md#plan) says: `mcp__cardout__card_pick` (`agent`, `key`,
+`model`: the full model ID you run on, such as `claude-opus-5-5`), then `mcp__cardout__card_get` for the whole
+`activity`. Keep the `pick_token` as [Picking and holding](protocol.md#picking-and-holding) says, and pass it
+as `pick_token` on every holder tool. What a pick answers and what to report is there and in
+[Outcome line](protocol.md#outcome-line); a `verifying` card with `passedAt` set has already passed: see
+[Already passed](#already-passed). A pick that answers `forbidden`, `is for model <model>` means the card is for
+another model: report `skipped` and never pick it again, under another `model` or otherwise.
 
 When the card has a pull request (`card_get` → `pr`), read its reviews with `gh pr view <n> --json
 reviews,reviewDecision` and its inline review comments with `gh api repos/<owner>/<repo>/pulls/<n>/comments`.
