@@ -73,7 +73,9 @@ story 呼叫 `card_fail` 與 `card_status` 會回應 `invalid`。
 
 - **認領。** `card_pick`（`agent`、`key`）讓呼叫者成為一張無人持有的 card 的持有者。狀態不變。`conflict` 表示有人
   持有它：跳過它。設定了 `agent` 的 card 只給名稱以它開頭的 agent；其他人認領會得到 `forbidden`
-  （`<key> is for <agent> agents`）。
+  （`<key> is for <agent> agents`）。worker 以 `model` 傳入它實際執行的完整 model ID；設定了 `model` 的 card 只給相符的
+  model，其他認領會得到 `forbidden`（`<key> is for model <model>`）：回報 `skipped`，絕不重試。coordinator 無法用 card
+  的 `model` 啟動 worker 時不啟動該 card：把 key 加入 `exclude`，並回報 `skipped (model <m> unavailable)`。
 - **依賴。** `dependsOn` 中有 card 既未通過也未 merged 的 card，會把它們列在 `waitingOn`；認領它會得到 `forbidden`
   （`<key> waits on <deps>`），`card_wait` 也不會回傳它。已關閉的依賴（`closedDeps`）會讓它一直等待，直到人修改它的依賴。
 - **缺少驗收條件。** 設定 `onMissingAc` 時，沒有驗收條件的 `queued` card 認領後會以 `blocked` 回來，且不持有任何東西。
@@ -344,7 +346,8 @@ Card 以 `blocked`、`closed`、`failed` 或 `skipped` 結束時，它 group 中
 ### Auto
 
 `auto` 不需確認，只從 `card_wait` 取 card（`repo` 或 `repos`、`agent`：執行名稱、`exclude`：這次執行看過的每個 key、
-`queued_by`：`rules.autoQueuedBy`、`goals` `true`、`plan` `true`）。絕不傳入 60 以上的 `timeout_seconds`：MCP client
+`queued_by`：`rules.autoQueuedBy`、`goals` `true`、`plan` `true`，絕不傳 `model`：coordinator 以 card 自己的 `model`
+啟動每個 worker，傳入它自己的 model 會把給其他 model 的 card 過濾掉）。絕不傳入 60 以上的 `timeout_seconds`：MCP client
 會先逾時；25 是安全的。空清單只代表還沒有東西進來，`busy` 錯誤代表等一分鐘：再呼叫一次。`auto` 是一個循環，持續等待
 新 card，直到使用者或上限讓它停止；它絕不因佇列清空而結束，絕不為同一段對話啟動第二個循環，並能以原本的執行清單、
 結果、`exclude` 與新的上限計算區間接續已停止的執行。
@@ -358,8 +361,8 @@ card。
 
 執行結束或停止時，coordinator 回報：第一行說明原因（`ended: no queued cards left`、`stopped by the user` 或停止原因），
 接著每張 card 一行：它的結果、`not started (group stopped at <key>)`、`not started (run stopped: <reason>)`、
-`skipped (replaced by <key>)`、`left for <agent> agents` 或 `waiting on <key>`（已關閉的依賴加上 `(closed)`），每行
-以它最新 `queue` 事件的 `(queued by <actor>)` 結尾。停下的 card 要說明原因。
+`skipped (replaced by <key>)`、`skipped (model <m> unavailable)`、`left for <agent> agents` 或 `waiting on <key>`
+（已關閉的依賴加上 `(closed)`），每行以它最新 `queue` 事件的 `(queued by <actor>)` 結尾。停下的 card 要說明原因。
 
 它用 `run_report` 歸檔報告一次（`agent`、`repo`、`run`、`reason`：第一行、`text`：Markdown 格式的完整報告、`cards`：
 每張 card 的 `{key, outcome, reason}`）。它不是持有者工具，不需要 `pick_token`。跨多個儲存庫的執行，每個儲存庫各歸檔
