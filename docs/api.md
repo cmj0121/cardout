@@ -415,9 +415,11 @@ the workspace, to its owners and admins. `POST /installation/start` answers `{"u
 one-time `state` bound to the caller's session and the workspace (ten minutes); GitHub then sends the browser to
 `GET /github/app/setup`, which hands `installation_id` and `state` to the board. `POST /installation` with
 `{"installationId", "state"}` links it, from a board session only: a state that is not the caller's live one for this
-workspace, or an installation `GET /user/installations` does not list for the caller's own sign-in, answers
-`forbidden` and writes nothing; one linked to another workspace answers `conflict`. All three answer `not_found`
-while the server has no GitHub App or no GitHub sign-in. No token is ever returned.
+workspace, an installation `GET /user/installations` does not list for the caller's own sign-in, or one on an
+account the caller does not administer (not an active admin of its organization, nor the user it is on; see
+[modes](modes.md#a-github-app-instead-of-personal-tokens)), answers `forbidden` and writes nothing; one linked to
+another workspace answers `conflict`. All three answer `not_found` while the server has no GitHub App or no GitHub
+sign-in. No token is ever returned.
 
 `POST /webhooks/github`, outside `/api/v1`, takes the App's webhooks: `401` without a valid `X-Hub-Signature-256`,
 `413` over 1 MiB, `429` past the limit of bad signatures (600 a minute per address, 3000 from all), `400` without
