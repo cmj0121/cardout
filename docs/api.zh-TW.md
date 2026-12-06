@@ -374,9 +374,10 @@ workspace 的用量超過方案（例如被換到較小的方案）時有 `state
 null}`，只限 owner 與 admin。`POST /installation/start` 回傳 `{"url"}`：App 的安裝頁面，帶著綁定呼叫者 session 與
 workspace 的一次性 `state`（十分鐘）；GitHub 接著把瀏覽器送到 `GET /github/app/setup`，再把 `installation_id` 與
 `state` 交給看板。`POST /installation` 帶 `{"installationId", "state"}` 完成連結，只接受看板 session：state 不是
-呼叫者在這個 workspace 的有效 state，或呼叫者自己的登入在 `GET /user/installations` 中看不到該 installation，都回
-`forbidden` 且不寫入；已連到其他 workspace 的回 `conflict`。伺服器沒有 GitHub App 或沒有 GitHub 登入時，三者都回
-`not_found`。任何 token 都不會回傳。
+呼叫者在這個 workspace 的有效 state、呼叫者自己的登入在 `GET /user/installations` 中看不到該 installation，或
+呼叫者不管理它所在的帳號（不是該組織的有效 admin，也不是該使用者本人；見
+[執行模式](modes.zh-TW.md#以-github-app-取代個人-token)），都回 `forbidden` 且不寫入；已連到其他 workspace 的回
+`conflict`。伺服器沒有 GitHub App 或沒有 GitHub 登入時，三者都回 `not_found`。任何 token 都不會回傳。
 
 `POST /webhooks/github`（不在 `/api/v1` 之下）接收 App 的 webhook：沒有有效的 `X-Hub-Signature-256` 回 `401`，超過
 1 MiB 回 `413`，超過簽章錯誤的上限（每個位址每分鐘 600 個，所有位址合計 3000 個）時回 `429`，

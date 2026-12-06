@@ -538,9 +538,10 @@ Without GitHub sign-in the notice asks for an access token in **Repo setup** ins
 ### A GitHub App instead of personal tokens
 
 A workspace can read its repositories through a GitHub App installed on its account or organization, instead of a
-token of its own or a member's sign-in. Register a GitHub App with read access to contents and metadata (and write
-access to issues for the [issue sync](api.md#issue-sync), and read access to pull requests and write access to
-commit statuses for the [rules file guard](#rules-file-guard)), set its **Setup URL** to
+token of its own or a member's sign-in. Register a GitHub App with read access to contents and metadata, and to
+organization members when an organization installs it (and write access to issues for the
+[issue sync](api.md#issue-sync), and read access to pull requests and write access to commit statuses for the
+[rules file guard](#rules-file-guard)), set its **Setup URL** to
 `<board origin>/github/app/setup` and its **Callback URL** to the sign-in callback above, and generate a private key.
 Then set all three variables together; some without the others stop the server and name the missing ones:
 
@@ -575,9 +576,20 @@ Linking checks the installations of the person who links it, so GitHub sign-in m
 secret (`CARDOUT_GITHUB_CLIENT_ID`, `CARDOUT_GITHUB_CLIENT_SECRET`). An owner or admin opens **Repo setup → Members →
 GitHub App** and chooses **Install or link the GitHub App**: GitHub installs it, sends the browser back to the board
 with a one-time state bound to that session and workspace, and the board links it once that person's own sign-in
-reaches the installation. A state that expired, was used, or belongs to another session or workspace, and an
-installation the person cannot reach, link nothing (`forbidden`). One installation serves one workspace: linking it
-to a second answers `conflict`.
+reaches the installation and they administer the account it is on. A state that expired, was used, or belongs to
+another session or workspace, and an installation the person cannot reach, link nothing (`forbidden`). One
+installation serves one workspace: linking it to a second answers `conflict`.
+
+A linked installation reads every repository it covers, while GitHub lists an installation to anyone who reaches
+just one of them, so reaching it is not enough. Linking needs:
+
+- **An organization's installation:** an active admin of that organization
+  (`GET /user/memberships/orgs/{org}` answers `state` `active` and `role` `admin`). A member, a billing manager, a
+  pending invitation or an outside collaborator links nothing (`forbidden`), even with access to some of its
+  repositories. When GitHub refuses to show the membership, the App likely lacks read access to organization
+  members, and the link is `forbidden` too.
+- **A user's installation:** that user, signed in.
+- **Any other account,** such as an enterprise: nobody; link its organizations' installations instead.
 
 A repository the installation covers then reads its rules, commits and issues with a short-lived installation token,
 kept in memory only and never stored, logged or returned. One it does not cover falls back to its own token, then to

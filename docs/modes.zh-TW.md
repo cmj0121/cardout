@@ -490,8 +490,8 @@ GitHub 可能在看板不知情的情況下撤銷 token：例如如上所述撤�
 ### 以 GitHub App 取代個人 token
 
 Workspace 可以透過安裝在其帳號或組織上的 GitHub App 讀取 repo，不再需要 repo 自己的 token 或成員的登入。註冊一個
-GitHub App，給它 contents 與 metadata 的讀取權限（要同步 [GitHub issue](api.zh-TW.md#同步到-issue) 時再加 issues
-的寫入權限；要用[規則檔防線](#規則檔防線)時再加 pull requests 的讀取權限與 commit statuses 的寫入權限），把
+GitHub App，給它 contents 與 metadata 的讀取權限，由組織安裝時再給 organization members 的讀取權限（要同步
+[GitHub issue](api.zh-TW.md#同步到-issue) 時再加 issues 的寫入權限；要用[規則檔防線](#規則檔防線)時再加 pull requests 的讀取權限與 commit statuses 的寫入權限），把
 **Setup URL** 設成 `<看板 origin>/github/app/setup`、**Callback URL** 設成上面的登入 callback，並產生 private
 key。三個變數必須一起設定；只設部分時伺服器停止並指出缺少哪些：
 
@@ -525,9 +525,19 @@ CARDOUT_GITHUB_APP_KEY_FILE=/run/secrets/github-app.pem
 連結時會檢查連結者自己能存取的 installation，所以 GitHub 登入必須使用 App 自己的 client ID 與 secret
 （`CARDOUT_GITHUB_CLIENT_ID`、`CARDOUT_GITHUB_CLIENT_SECRET`）。owner 或 admin 在 **Repo 設定 → 成員 → GitHub
 App** 按 **安裝或連結 GitHub App**：GitHub 完成安裝後把瀏覽器導回看板，帶著綁定該 session 與 workspace 的一次性
-state，看板在確認這個人自己的登入能存取該 installation 後才連結。state 過期、已用過、屬於其他 session 或
-workspace，或這個人無法存取的 installation，都不會連結（`forbidden`）。一個 installation 只服務一個 workspace：
-再連到第二個會回 `conflict`。
+state，看板在確認這個人自己的登入能存取該 installation、而且管理它所在的帳號後才連結。state 過期、已用過、屬於
+其他 session 或 workspace，或這個人無法存取的 installation，都不會連結（`forbidden`）。一個 installation 只服務
+一個 workspace：再連到第二個會回 `conflict`。
+
+連結後的 installation 能讀取它涵蓋的每一個 repo，但只要能存取其中一個 repo，GitHub 就會把該 installation 列給這個
+人，所以能存取還不夠。連結需要：
+
+- **組織的 installation：** 該組織的有效 admin（`GET /user/memberships/orgs/{org}` 回 `state` `active` 且 `role`
+  `admin`）。一般成員、billing manager、尚未接受的邀請或外部協作者，即使能存取其中部分 repo，都不會連結
+  （`forbidden`）。GitHub 拒絕顯示成員身分時，多半是 App 缺少 organization members 的讀取權限，連結同樣回
+  `forbidden`。
+- **使用者的 installation：** 該使用者本人登入。
+- **其他帳號**（例如 enterprise）：都不能連結；請改連結它底下各組織的 installation。
 
 installation 涵蓋的 repo 之後以短效的 installation token 讀取規則、commit 與 issue；token 只存在記憶體，從不儲存、
 記錄或回傳。未涵蓋的 repo 退回 repo 自己的 token，再退回借用的登入；只有帳號是該 repo 所屬 workspace 的成員時
