@@ -24,6 +24,7 @@ bin/cardout export --file board.json   # one JSON file; no tokens or secrets; --
 bin/cardout import --file board.json   # refuses when a repository hash or URL is already there
 bin/cardout import --file board.json --on-conflict=replace   # replace those repositories; their tokens are dropped
 bin/cardout migrate down-to 6   # roll the tables back to version 6 for an older release; stop serve first
+bin/cardout migrate version     # print the schema version the database is at, without migrating it
 ```
 
 Open `http://127.0.0.1:8080` to use the [web board](board.md). Cards live in `./cardout.db` unless you choose

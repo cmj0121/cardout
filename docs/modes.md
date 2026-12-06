@@ -1210,10 +1210,10 @@ When a color is already running, `make up` builds again and starts the idle colo
 `no`. It waits for that color's `8081/healthz`. If that check fails, it removes the new color and leaves the
 running one in place, and prints `make up: new version failed its healthcheck; the running version was left in
 place`. If the check passes, it stops the old color. The old process drains, closes the database and releases the
-lock. The new process then opens 8080. If that `/readyz` does not pass, `make up` starts the previous container
-again, removes the new one, and prints `make up: new version did not become ready; starting the previous version
-again`. A migration that already applied cannot be undone by starting the old binary; that case needs a person.
-After a successful switch the new color's restart policy is `unless-stopped`. Before it starts the new color, on
+lock. The new process then opens 8080. If that `/readyz` does not pass, `make up` prints `make up: new version did
+not become ready; rolling back to the previous version` and rolls back on its own (see [Rollback](#rollback)): it
+removes the new color, migrates the schema back to the version the previous color runs on, and starts that color
+again. After a successful switch the new color's restart policy is `unless-stopped`. Before it starts the new color, on
 SQLite, `make up` keeps a snapshot of the database in the volume (see [Backup and restore](#backup-and-restore)).
 
 If `make up`, `make import` or `make export` fails or is interrupted (Ctrl-C or `SIGTERM`), it puts things back
@@ -1298,6 +1298,57 @@ or the placeholder change-me; set your own in .env` and still starts.
 
 The profile keeps its data in the `pg-data-19` volume. PostgreSQL 18 and later keep data under
 `/var/lib/postgresql/<major>/docker`, so the volume is mounted at `/var/lib/postgresql`.
+
+### Rollback
+
+The new color upgrades the tables as soon as it holds the leader lock, and the previous binary reports not ready on
+a newer schema. So before a switch `make up` reads the schema version with the new image (`cardout migrate version`,
+which neither migrates nor takes the lock), and when the new color does not become ready, or `make up` is
+interrupted after the old color stopped, it undoes the switch and prints each step:
+
+```text
+make up: new version did not become ready; rolling back to the previous version
+make up: rollback: removing the new version (cardout-green)
+make up: rollback: migrating the schema down from version 34 to 33
+make up: rollback: the schema is back at version 33
+make up: rollback: starting the previous version (cardout-blue)
+make up: rollback: the previous version (cardout-blue) is ready again
+```
+
+1. It stops and removes the new color, which releases the leader lock.
+2. When the schema moved past the version read before the switch, it runs `cardout migrate down-to <version>` once,
+   with the new image, since only the new binary holds the down migrations of the versions it added. Going down keeps
+   every row written before the switch and drops only what the newer versions added. When the new color did not
+   migrate, it prints `the schema is still at version <n>; nothing to migrate back` and skips this step.
+3. It starts the previous container and waits up to a minute for its `/readyz`.
+
+`make up` still exits non-zero, since the new version did not go live; the previous version serves. This works on
+SQLite and PostgreSQL alike. When the schema version cannot be read before the switch, `make up` stops with `make
+up: could not read the schema version; the running version was left in place` and does not start the new color.
+
+**When the rollback fails.** If the schema cannot be read or migrated back, `make up` leaves the previous color
+stopped, since it would only report not ready, and prints the steps to finish by hand:
+
+```text
+make up: rollback failed; the previous version is stopped and nothing serves. To finish by hand:
+  1. docker compose run --rm --no-deps cardout-blue migrate down-to 33
+     (on SQLite, if that fails: docker compose run --rm --no-deps cardout-blue restore --file /data/snapshots/<newest>.db)
+  2. docker start <id>
+See Rollback in docs/modes.md.
+```
+
+1. Read the error above the message, then run `migrate down-to` with the version it names. `cardout-blue` runs the
+   newly built image, which holds the down migrations.
+2. On SQLite, when the down migration fails, restore the snapshot `make up` took before the switch instead. List
+   them with `docker compose run --rm --no-deps --entrypoint ls cardout-blue /data/snapshots` and pick the newest.
+   Rows written between that snapshot and the switch are lost, and the replaced database is kept as
+   `cardout.db.pre-restore-<time>`. On PostgreSQL, restore your latest `pg_dump` (see
+   [Backup and restore](#backup-and-restore)).
+3. Start the previous container with `docker start <id>` and check that
+   `curl -H 'Host: 127.0.0.1:8080' http://127.0.0.1:8080/readyz` returns `{"status":"ready"}`. When the previous
+   color does not become ready after the start, `make up` prints
+   `the previous version (<color>) did not become ready; see Rollback in docs/modes.md`; check `docker logs <id>`
+   for the schema version it expects.
 
 ### Upgrading from PostgreSQL 17
 
