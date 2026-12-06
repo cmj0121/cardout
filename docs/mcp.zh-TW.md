@@ -459,6 +459,30 @@ block 的 card（PR 改到 `.cardout.yaml`，等人 review）仍在 merge check 
 的值，認領會回 `forbidden`，訊息寫出 card 要求的 model。比對方式：兩邊轉小寫，以 `- _ : / @ [ ]` 切成 token（`.` 留在
 token 內），card 的 token 必須連續出現在回報值的 token 中：`opus` 對得上 `claude-opus-5-5`，`opus-5` 對得上
 `claude-opus-5-5[1m]`；`gpt-5` 對不上 `gpt-5.1`，回報 `gpt-5` 也對不上要求 `gpt-5-mini` 的 card。
+`card_wait` 的 `model?` 以同一規則比對。`model?` 不是合法的 model（字母或數字開頭，其後只含字母、數字與
+`. _ : / @ [ ] -`，最多 100 個字元）時，兩個工具都回 `invalid`。
+
+| card 的 `model` | 回報的 `model?`        | 相符 | 原因                                            |
+| --------------- | ---------------------- | ---- | ----------------------------------------------- |
+| 未設定          | 任何值，或沒帶         | 是   | 沒有 `model` 的 card 給所有 model。             |
+| `opus`          | `claude-opus-5-5`      | 是   | `opus` 是回報值的一個 token。                   |
+| `Opus`          | `CLAUDE-OPUS-5-5`      | 是   | 兩邊都轉小寫後比對。                            |
+| `opus-5`        | `claude-opus-5-5[1m]`  | 是   | `opus`、`5` 連續出現；`[1m]` 只是多一個 token。 |
+| `gpt-5`         | `gpt-5-mini`           | 是   | `gpt`、`5` 連續出現在 `mini` 之前。             |
+| `o3`            | `o3-mini`              | 是   | `o3` 是回報值的一個 token。                     |
+| `gpt-5.1`       | `openai/gpt-5.1-codex` | 是   | `gpt`、`5.1` 連續出現在 `openai` 之後。         |
+| `grok-4`        | `xai:grok-4@latest`    | 是   | `:` 與 `@` 也會切開 token。                     |
+| `opus`          | 沒帶                   | 否   | 設了 `model` 的 card 需要回報 model。           |
+| `gpt-5-mini`    | `gpt-5`                | 否   | 回報值的 token 中沒有 `mini`。                  |
+| `o3-mini`       | `o3`                   | 否   | 回報值的 token 中沒有 `mini`。                  |
+| `gpt-5`         | `gpt-5.1`              | 否   | `.` 留在 token 內：`5` 不等於 `5.1`。           |
+| `grok-4`        | `grok-40`              | 否   | token 要整個相等：`4` 不等於 `40`。             |
+| `opus-5`        | `claude-5-opus`        | 否   | token 必須依 card 的順序出現。                  |
+| `sonnet`        | `claude-opus-5-5`      | 否   | 回報值的 token 中沒有 `sonnet`。                |
+
+`model?` 是 agent 對自己的說法：伺服器看不到 agent 實際執行哪個 model，只照收到的值處理。card 的 `model` 用來把工作
+交給對的 sub-agent，不是安全邊界：執行其他 model 的 agent 只要回報相符的值，一樣可以認領。要限制誰能認領，請用
+agent token 與儲存庫授權（見 [API](api.zh-TW.md#agent-token)）。
 
 上面每個接受 `key` 的工具也接受 `repo?`，即簡寫鍵值 `CO-<ID>` 所在的儲存庫（見[簡寫鍵值](#簡寫鍵值)）。
 
