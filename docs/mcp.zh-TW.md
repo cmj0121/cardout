@@ -430,7 +430,7 @@ bug、不是 `closed`，而且不能形成環：不合格的 base 會回傳 `inv
 | `card_queue`     | `agent`, `key`, `text?`                                                                          |
 | `card_unqueue`   | `agent`, `key`, `text?`                                                                          |
 | `card_convert`   | `agent`, `key`, `type`, `mode?`, `dry_run?`                                                      |
-| `card_pick`      | `agent`, `key`                                                                                   |
+| `card_pick`      | `agent`, `key`, `model?`                                                                         |
 | `card_release`   | `agent`, `key`, `pick_token`, `text?`                                                            |
 | `card_renew`     | `agent`, `key`, `pick_token`                                                                     |
 | `card_status`    | `agent`, `key`, `pick_token`, `to`, `text`, `changes_requested?`                                 |
@@ -451,6 +451,8 @@ block 的 card（PR 改到 `.cardout.yaml`，等人 review）仍在 merge check 
 之後落地到 default branch 時，card 標成 `merged` 並清除 `blockCause`。其他原因 block 的 card 不受 merge check 檢查。
 
 `card_pick` 回傳 card 以及 `pick_token`，上面每個持有者工具都要帶上它（見[認領 token](#認領-token)）。
+它的 `model?` 是 agent 實際執行的 model：伺服器以檢查 card `model` 的同一規則檢查它，在認領結束前存於 card 的
+`pick.model`，並寫進 `pick` 事件，文字為 `Picked (model <model>)`。
 
 上面每個接受 `key` 的工具也接受 `repo?`，即簡寫鍵值 `CO-<ID>` 所在的儲存庫（見[簡寫鍵值](#簡寫鍵值)）。
 
