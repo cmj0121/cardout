@@ -40,6 +40,7 @@ type fakeOAuth struct {
 	challenges map[string]bool
 	fail       bool
 	callback   string // the redirect_uri the token request must carry
+	grant      string // extra JSON fields of the answer, such as an expiring token's refresh token
 }
 
 func newFakeOAuth(t *testing.T) *fakeOAuth {
@@ -49,7 +50,7 @@ func newFakeOAuth(t *testing.T) *fakeOAuth {
 		sum := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
 		f.mu.Lock()
 		okVerifier := f.challenges[base64.RawURLEncoding.EncodeToString(sum[:])]
-		fail, callback := f.fail, f.callback
+		fail, callback, grant := f.fail, f.callback, f.grant
 		f.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		if fail || r.URL.Path != "/token" || r.Form.Get("client_id") != testClientID || r.Form.Get("client_secret") != testClientSecret ||
@@ -57,7 +58,7 @@ func newFakeOAuth(t *testing.T) *fakeOAuth {
 			fmt.Fprint(w, `{"error":"bad_verification_code","error_description":"The code passed is incorrect or expired."}`)
 			return
 		}
-		fmt.Fprintf(w, `{"access_token":%q,"token_type":"bearer","scope":"repo,read:user,user:email"}`, testAccessToken)
+		fmt.Fprintf(w, `{"access_token":%q,"token_type":"bearer","scope":"repo,read:user,user:email"%s}`, testAccessToken, grant)
 	}))
 	t.Cleanup(f.Close)
 	return f
