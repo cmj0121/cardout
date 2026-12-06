@@ -232,7 +232,7 @@ func TestBackgroundJobsAcrossWorkspaces(t *testing.T) {
 		if _, err := st.QueueCard(ctx, key, "", ada); err != nil {
 			t.Fatal(err)
 		}
-		c, err := st.PickCard(ctx, key, worker)
+		c, err := st.PickCard(ctx, key, nil, worker)
 		if err != nil {
 			t.Fatal(err)
 		}

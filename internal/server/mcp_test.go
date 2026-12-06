@@ -268,8 +268,11 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 		t.Fatalf("card_queue epic = %+v", q)
 	}
 	callFail(t, sess, "card_queue", a("key", ka(2)), "invalid")
-	picked := call[pickOut](t, sess, "card_pick", k())
-	if picked.Pick == nil || picked.Pick.Agent != agent || picked.PickToken == "" {
+	callFail(t, sess, "card_pick", k("model", "opus 4"), "invalid")
+	picked := call[pickOut](t, sess, "card_pick", k("model", "claude-opus-4-5"))
+	if picked.Pick == nil || picked.Pick.Agent != agent || picked.PickToken == "" ||
+		picked.Pick.Model == nil || *picked.Pick.Model != "claude-opus-4-5" ||
+		picked.Activity[len(picked.Activity)-1].Text != "Picked (model claude-opus-4-5)" {
 		t.Fatalf("card_pick = %+v", picked)
 	}
 	tok = picked.PickToken

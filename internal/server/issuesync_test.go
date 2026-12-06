@@ -157,7 +157,7 @@ func TestIssueSyncWritesEachCommentOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent := store.Actor{Kind: "agent", Name: "claude-1"}
-	picked, err := e.st.PickCard(ctx, e.linked, agent)
+	picked, err := e.st.PickCard(ctx, e.linked, nil, agent)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +191,7 @@ func TestIssueSyncSkipsTheReviewRoundNotice(t *testing.T) {
 	if _, err := e.st.QueueCard(ctx, e.linked, "", ada); err != nil {
 		t.Fatal(err)
 	}
-	picked, err := e.st.PickCard(ctx, e.linked, agent)
+	picked, err := e.st.PickCard(ctx, e.linked, nil, agent)
 	if err != nil {
 		t.Fatal(err)
 	}

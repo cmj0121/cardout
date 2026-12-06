@@ -64,33 +64,33 @@ func TestGoalPickOnlyWhileVerifying(t *testing.T) {
 	if st := statusOf(t, s, ka(2)); st != "queued" {
 		t.Fatalf("story = %s", st)
 	}
-	_, err := s.PickCard(ctx, ka(2), agentA)
+	_, err := s.PickCard(ctx, ka(2), nil, agentA)
 	wantCode(t, err, Forbidden)
 	doneStory2(t, s)
 	c := mustPick(t, s, ka(2), agentA)
 	if c.Status != "verifying" || c.Pick == nil || c.PickToken == "" {
 		t.Fatalf("picked story = %+v", c)
 	}
-	_, err = s.PickCard(ctx, ka(2), agentB)
+	_, err = s.PickCard(ctx, ka(2), nil, agentB)
 	wantCode(t, err, Conflict)
 	// The epic is still in progress: story 6 and task 8 have not ended.
-	_, err = s.PickCard(ctx, ka(1), agentB)
+	_, err = s.PickCard(ctx, ka(1), nil, agentB)
 	wantCode(t, err, Forbidden)
 
 	s2 := fixture(t)
 	doneStory2(t, s2)
 	setStatus(t, s2, ka(2), "blocked")
-	_, err = s2.PickCard(ctx, ka(2), agentA)
+	_, err = s2.PickCard(ctx, ka(2), nil, agentA)
 	wantCode(t, err, Forbidden)
 	setStatus(t, s2, ka(2), "merged")
-	_, err = s2.PickCard(ctx, ka(2), agentA)
+	_, err = s2.PickCard(ctx, ka(2), nil, agentA)
 	wantCode(t, err, Forbidden)
 }
 
 func TestGoalPickWithoutACBlocks(t *testing.T) {
 	s := fixture(t)
 	doneStory2(t, s)
-	c, err := s.PickCard(context.Background(), ka(2), agentA)
+	c, err := s.PickCard(context.Background(), ka(2), nil, agentA)
 	if err != nil || c.Status != "blocked" || c.Pick != nil || last(c).Text != "missing acceptance criteria" {
 		t.Fatalf("pick of a story without AC = %+v, %v", c, err)
 	}

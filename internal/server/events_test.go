@@ -377,7 +377,7 @@ func (f fakeStore) ImportIssues(context.Context, string, []store.NewIssue, store
 	c, err := f.card()
 	return store.IssueImport{Imported: []store.Card{c}}, err
 }
-func (f fakeStore) PickCard(context.Context, string, store.Actor) (store.Card, error) {
+func (f fakeStore) PickCard(context.Context, string, *string, store.Actor) (store.Card, error) {
 	return f.card()
 }
 func (f fakeStore) ReleaseCard(context.Context, string, string, store.Actor) (store.Card, error) {
