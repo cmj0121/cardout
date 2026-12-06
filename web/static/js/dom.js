@@ -731,6 +731,7 @@ const TIP_EDGE = 8;
 // other side of its host when it would run off the top or bottom. It stays
 // beside its host, so it never covers the control it names.
 export function placeTip(el, view = globalThis.window) {
+  if (el.classList.contains("tip-fixed")) return placeFixedTip(el, view);
   el.style.removeProperty("--tip-dx");
   el.classList.remove("tip-above", "tip-below");
   const box = el.getBoundingClientRect();
@@ -746,6 +747,28 @@ export function placeTip(el, view = globalThis.window) {
   else if (box.top < TIP_EDGE) el.classList.add("tip-below");
 }
 
+// The gap between a fixed tip and its host.
+const TIP_GAP = 6;
+
+// A .tip-fixed tip escapes its scrolling column: it is placed in viewport
+// coordinates (--tip-x, --tip-y) below its host, above it when the host is too
+// near the bottom, and kept inside the viewport's edges.
+function placeFixedTip(el, view) {
+  const host = el.parentElement.getBoundingClientRect();
+  const box = el.getBoundingClientRect();
+  const x = Math.max(
+    TIP_EDGE,
+    Math.min(host.left, view.innerWidth - TIP_EDGE - box.width),
+  );
+  const below = host.bottom + TIP_GAP;
+  const y =
+    below + box.height > view.innerHeight - TIP_EDGE
+      ? Math.max(TIP_EDGE, host.top - TIP_GAP - box.height)
+      : below;
+  el.style.setProperty("--tip-x", `${Math.round(x)}px`);
+  el.style.setProperty("--tip-y", `${Math.round(y)}px`);
+}
+
 // → the tip a pointer over, or focus on, `node` shows: the direct .tip child
 // of node or of its nearest ancestor that has one.
 export function tipFor(node) {
@@ -758,14 +781,25 @@ export function tipFor(node) {
   return null;
 }
 
-// Places each tip just before it shows, on hover and on focus.
+// Places each tip just before it shows, on hover and on focus, and the last
+// fixed tip again when anything scrolls under it.
 export function watchTips(doc = globalThis.document) {
+  let fixed = null;
   const place = (e) => {
     const el = tipFor(e.target);
-    if (el) placeTip(el, doc.defaultView);
+    if (!el) return;
+    placeTip(el, doc.defaultView);
+    if (el.classList.contains("tip-fixed")) fixed = el;
   };
   doc.addEventListener("pointerover", place);
   doc.addEventListener("focusin", place);
+  doc.addEventListener(
+    "scroll",
+    () => {
+      if (fixed?.isConnected) placeTip(fixed, doc.defaultView);
+    },
+    { capture: true, passive: true },
+  );
 }
 
 // How long a touch rests on a [data-hold-tip] host before its tip opens.
