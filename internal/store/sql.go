@@ -1398,6 +1398,15 @@ func checkModel(model *string) (*string, error) {
 	return &m, nil
 }
 
+// CheckModel trims model and checks it as a card's model: "" stays "", else invalid when malformed.
+func CheckModel(model string) (string, error) {
+	m, err := checkModel(&model)
+	if m == nil {
+		return "", err
+	}
+	return *m, err
+}
+
 // checkAssign normalises a new card's agent and model.
 func checkAssign(agent, model *string) (*string, *string, error) {
 	a, err := checkCardAgent(agent)
