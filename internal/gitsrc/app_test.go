@@ -78,6 +78,29 @@ func TestAppSlug(t *testing.T) {
 	wantReason(t, err, ReasonAuth)
 }
 
+func TestAppClientID(t *testing.T) {
+	key, _ := testAppKey(t)
+	body := `{"slug":"cardout-test","client_id":"Iv23liABCDEF"}`
+	status := http.StatusOK
+	app, _ := appServer(t, key, func(w http.ResponseWriter, r *http.Request, appAuth bool) {
+		if r.URL.Path != "/app" || !appAuth {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	})
+	if id, err := app.ClientID(context.Background()); err != nil || id != "Iv23liABCDEF" {
+		t.Fatalf("ClientID = %q, %v", id, err)
+	}
+	body = `{"slug":"cardout-test"}`
+	_, err := app.ClientID(context.Background())
+	wantReason(t, err, ReasonNotFound)
+	status = http.StatusBadGateway
+	_, err = app.ClientID(context.Background())
+	wantReason(t, err, ReasonNetwork)
+}
+
 func TestAppInstallationToken(t *testing.T) {
 	key, _ := testAppKey(t)
 	const instToken = "ghs_installationSECRET"

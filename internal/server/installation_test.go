@@ -47,12 +47,15 @@ func (f *installAPI) UserInstallations(_ context.Context, token string) ([]gitsr
 // requests have head sha(9) and files, unless err fails every pull request call; it records
 // every status it is asked to set.
 type fakeApp struct {
-	mu       sync.Mutex
-	tokens   int
-	files    []gitsrc.PullFile
-	changed  int   // ChangedFiles; len(files) when 0
-	err      error // returned by every pull request call
-	statuses []setStatus
+	mu        sync.Mutex
+	tokens    int
+	files     []gitsrc.PullFile
+	changed   int   // ChangedFiles; len(files) when 0
+	err       error // returned by every pull request call
+	statuses  []setStatus
+	clientID  string // the App's client ID; testClientID when empty
+	clientErr error  // returned by ClientID
+	clientAsk int    // ClientID calls
 }
 
 // setStatus is one SetCommitStatus call a fakeApp saw.
@@ -103,6 +106,19 @@ func (f *fakeApp) SetCommitStatus(_ context.Context, token, fullName, sha string
 }
 
 func (*fakeApp) Slug(context.Context) (string, error) { return "cardout-test", nil }
+
+func (f *fakeApp) ClientID(context.Context) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.clientAsk++
+	if f.clientErr != nil {
+		return "", f.clientErr
+	}
+	if f.clientID == "" {
+		return testClientID, nil
+	}
+	return f.clientID, nil
+}
 
 func (f *fakeApp) InstallationToken(_ context.Context, id int64) (gitsrc.InstallationToken, error) {
 	if id != 7 {
