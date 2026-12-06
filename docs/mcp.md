@@ -502,6 +502,31 @@ Its `model?` is the model the agent runs on: the server checks it like a card's 
 model. They match when, both in lower case and split into tokens on `- _ : / @ [ ]` (a `.` stays in its token), the
 card's tokens appear in a row among the reported ones: `opus` matches `claude-opus-5-5` and `opus-5` matches
 `claude-opus-5-5[1m]`, while `gpt-5` does not match `gpt-5.1`, and a card for `gpt-5-mini` is not picked on `gpt-5`.
+`card_wait`'s `model?` is matched the same way. A `model?` that is not a valid model (a letter or digit, then letters,
+digits and `. _ : / @ [ ] -`, up to 100 characters) answers `invalid` from both tools.
+
+| Card's `model` | Reported `model?`      | Match | Why                                               |
+| -------------- | ---------------------- | ----- | ------------------------------------------------- |
+| unset          | anything, or none      | yes   | A card without `model` is for every model.        |
+| `opus`         | `claude-opus-5-5`      | yes   | `opus` is one of the reported tokens.             |
+| `Opus`         | `CLAUDE-OPUS-5-5`      | yes   | Both sides are compared in lower case.            |
+| `opus-5`       | `claude-opus-5-5[1m]`  | yes   | `opus`, `5` appear in a row; `[1m]` adds a token. |
+| `gpt-5`        | `gpt-5-mini`           | yes   | `gpt`, `5` appear in a row before `mini`.         |
+| `o3`           | `o3-mini`              | yes   | `o3` is one of the reported tokens.               |
+| `gpt-5.1`      | `openai/gpt-5.1-codex` | yes   | `gpt`, `5.1` appear in a row after `openai`.      |
+| `grok-4`       | `xai:grok-4@latest`    | yes   | `:` and `@` split tokens too.                     |
+| `opus`         | none                   | no    | A card with `model` needs a reported one.         |
+| `gpt-5-mini`   | `gpt-5`                | no    | `mini` is missing from the reported tokens.       |
+| `o3-mini`      | `o3`                   | no    | `mini` is missing from the reported tokens.       |
+| `gpt-5`        | `gpt-5.1`              | no    | `.` stays in its token: `5` is not `5.1`.         |
+| `grok-4`       | `grok-40`              | no    | A token matches whole: `4` is not `40`.           |
+| `opus-5`       | `claude-5-opus`        | no    | The tokens must appear in the card's order.       |
+| `sonnet`       | `claude-opus-5-5`      | no    | `sonnet` is not among the reported tokens.        |
+
+The `model?` is what the agent says about itself: the server cannot see which model the agent runs on and takes the
+value as given. A card's `model` routes work to the right sub-agent; it is not a security boundary, and an agent
+on another model that reports a matching one can pick the card. To limit who may pick, use agent tokens and
+repository grants (see [API](api.md#agent-tokens)).
 
 Every tool above that takes `key` also takes `repo?`, the repository a short key `CO-<ID>` is in (see
 [Short keys](#short-keys)).
