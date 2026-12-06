@@ -203,6 +203,7 @@ export default {
   "board.unqueued.one": "卡片已移出佇列",
   "board.unqueued.other": "{n} 張卡片已移出佇列",
   "board.notPlaced": "{done}，但沒有放到該位置。{reason}",
+  "board.typeMark": "類型：{type}",
   "board.assign.agent": "指定給 {agent} agent",
   "board.assign.model": "模型 {model}",
   "board.waitingOn": "等待 {key}",

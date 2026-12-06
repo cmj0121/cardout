@@ -1651,10 +1651,11 @@ body:has(.board) #app,
   font-weight: 600;
 }
 
-/* A quiet tile keeps one size: its type, agent, waits and full key are in its
-   tip, which floats beside the tile and never moves the tiles below. The tip
-   opens on hover, when the subject has keyboard focus and on a long press,
-   and gives way to the pick badge's and the menu's own tips. */
+/* A quiet tile keeps one size: its type, agent and model always show on it;
+   its waits and full key are in its tip, which floats beside the tile and
+   never moves the tiles below. The tip opens on hover, when the subject has
+   keyboard focus and on a long press, and gives way to the pick badge's and
+   the menu's own tips. */
 .tip.tip-fixed {
   position: fixed;
   top: var(--tip-y, 0);
@@ -1688,18 +1689,6 @@ body:has(.board) #app,
   visibility: hidden;
 }
 
-.tile-tip .type {
-  --mark: currentColor;
-  font-size: inherit;
-  font-weight: 600;
-  color: inherit;
-}
-
-.tile-tip .assign-mark code {
-  background: color-mix(in srgb, var(--bg) 18%, transparent);
-  color: inherit;
-}
-
 .tile-tip .wait-mark {
   font-size: inherit;
   color: inherit;
@@ -1716,9 +1705,28 @@ body:has(.board) #app,
   overflow-wrap: anywhere;
 }
 
+.tile-foot > .tile-type {
+  flex: none;
+}
+
 .tile-foot > .tile-key {
-  flex: 1;
+  flex: 1 0 auto;
+}
+
+/* The agent and model sit on one line by the pick badge; a long one is cut
+   short, its full text in its title. */
+.tile-foot > .assign-mark {
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
   min-width: 0;
+}
+
+.tile-foot .assign-mark code {
+  min-width: 0;
+  max-width: 10rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* The pick badge sits by the menu, its tip opening leftward across the tile

@@ -594,6 +594,7 @@ function pickBadge(card, pick) {
 }
 
 // The card's agent and model, when set: who may pick it and what it runs on.
+// Each keeps its full text as a title, for a tile that cuts it short.
 export function assignMark(card) {
   if (!card.agent && !card.model) return null;
   const tip = [
@@ -604,9 +605,11 @@ export function assignMark(card) {
     .join(t("list.sep"));
   return h(
     "span",
-    { class: "assign-mark", title: tip, "aria-label": tip },
-    card.agent && h("code", { class: "assign-agent" }, card.agent),
-    card.model && h("code", { class: "assign-model" }, card.model),
+    { class: "assign-mark", role: "img", title: tip, "aria-label": tip },
+    card.agent &&
+      h("code", { class: "assign-agent", title: card.agent }, card.agent),
+    card.model &&
+      h("code", { class: "assign-model", title: card.model }, card.model),
   );
 }
 
@@ -653,9 +656,24 @@ export function hierarchyMark(card) {
   );
 }
 
-// The tile's detail (type, agent and model, waits, full key) in a tip that
-// floats beside the tile, so the tile keeps its size on hover and focus. It
-// opens on hover, on keyboard focus of the subject and on a long press.
+// The tile's type as its icon alone, named for screen readers and on hover.
+function tileType(card) {
+  const name = t("board.typeMark", { type: LABELS[card.type] });
+  return h(
+    "span",
+    {
+      class: `type type-${card.type} tile-type`,
+      role: "img",
+      title: name,
+      "aria-label": name,
+    },
+    icon(card.type),
+  );
+}
+
+// The tile's detail (waits, full key) in a tip that floats beside the tile,
+// so the tile keeps its size on hover and focus. It opens on hover, on
+// keyboard focus of the subject and on a long press.
 export function tileTip(card) {
   return h(
     "span",
@@ -664,15 +682,13 @@ export function tileTip(card) {
       class: "tip tile-tip tip-fixed",
       role: "tooltip",
     },
-    typeMark(card.type),
-    assignMark(card),
     waitMark(card),
     h("span", { class: "tile-tip-key" }, card.key),
   );
 }
 
-// A tile shows its subject, short key, pick badge and menu, always the same;
-// the rest is in its tip (tileTip).
+// A tile shows its subject, type, short key, agent and model, pick badge and
+// menu, always the same; the rest is in its tip (tileTip).
 export function cardFace(card, opts = {}) {
   const { movable = false, workspace = null } = opts;
   const pick = activePick(card);
@@ -701,7 +717,9 @@ export function cardFace(card, opts = {}) {
     h(
       "span",
       { class: "tile-foot" },
+      tileType(card),
       h("span", { class: "tile-key", title: card.key }, shortKey(card)),
+      assignMark(card),
       pick && pickBadge(card, pick),
       actionsMenu(card, opts),
     ),
