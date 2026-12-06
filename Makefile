@@ -5,7 +5,7 @@ COMMIT  ?= $(shell git rev-parse --short=8 HEAD 2>/dev/null || echo unknown)
 LDFLAGS := -X github.com/cmj0121/cardout/internal/version.Version=$(VERSION) \
            -X github.com/cmj0121/cardout/internal/version.Commit=$(COMMIT)
 
-.PHONY: all clean test cover test-pg stress run build upgrade help up down export import $(SUBDIR)
+.PHONY: all clean test cover test-pg stress run build upgrade help up down export import backup restore $(SUBDIR)
 
 all: $(SUBDIR) 		# default action
 	@[ -f .git/hooks/pre-commit ] || pre-commit install --install-hooks
@@ -52,6 +52,12 @@ export:				# write the board to FILE
 
 import:				# read FILE; ON_CONFLICT=replace to replace
 	bash scripts/compose.sh import "$(FILE)" "$(ON_CONFLICT)"
+
+backup:				# copy the whole SQLite database to FILE
+	bash scripts/compose.sh backup "$(FILE)"
+
+restore:			# replace the SQLite database with the backup FILE
+	bash scripts/compose.sh restore "$(FILE)"
 
 help:				# show this message
 	@printf "Usage: make [OPTION]\n"

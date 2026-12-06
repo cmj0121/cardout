@@ -1,5 +1,5 @@
 #!/bin/bash
-# make up / make down / make export / make import.
+# make up / make down / make export / make import / make backup / make restore.
 # The idle color does not listen on 8080 until it holds the leader lock.
 # A failed new color is removed and the previous color is left serving.
 set -euo pipefail
@@ -122,6 +122,24 @@ on_exit() {
 trap on_exit EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# snapshot_keep is how many pre-migrate snapshots make up keeps: CARDOUT_SNAPSHOT_KEEP, or 5.
+snapshot_keep() {
+	local keep
+	keep=$(env_file_value CARDOUT_SNAPSHOT_KEEP)
+	if [ -z "$keep" ]; then
+		keep=5
+	fi
+	printf '%s' "$keep"
+}
+
+# require_sqlite stops a backup or restore of PostgreSQL, which pg_dump and pg_restore cover.
+require_sqlite() {
+	if [ "$(db_driver)" != "sqlite" ]; then
+		echo "make $1: works on SQLite only; back PostgreSQL up with pg_dump and pg_restore (see deploy/README.md)" >&2
+		exit 1
+	fi
+}
 
 # caddyfile_sum labels the proxy, so compose recreates it when the Caddyfile changes.
 # A bind-mounted file that changes is not a config change compose can see.
@@ -284,10 +302,23 @@ active_color() {
 	return 1
 }
 
+# snapshot_db copies the SQLite database to /data/snapshots in the volume before the new build
+# starts and migrates it; the new image takes it, so the running version keeps serving.
+snapshot_db() {
+	if [ "$(db_driver)" != "sqlite" ]; then
+		return 0
+	fi
+	if ! compose run --rm --no-deps --pull never -T cardout-blue snapshot --dir /data/snapshots --keep "$(snapshot_keep)"; then
+		echo "make up: could not snapshot the database; the running version was left in place" >&2
+		exit 1
+	fi
+}
+
 cmd_up() {
 	echo "make up: building cardout:local" >&2
 	warn_weak_pg_password
 	docker build -t cardout:local -f Dockerfile .
+	snapshot_db
 	local blue=0 green=0
 	if running_service cardout-blue; then
 		blue=1
@@ -358,6 +389,12 @@ cmd_import() {
 		exit 1
 		;;
 	esac
+	stop_colors
+	compose run --rm --no-deps --pull never -T cardout-blue import --file - --on-conflict="$mode" <"$file"
+}
+
+# stop_colors stops both colors and leaves the one that served to on_exit to start again.
+stop_colors() {
 	local active_id=""
 	if running_service cardout-blue && color_ready cardout-blue; then
 		active_id=$(container_id cardout-blue)
@@ -370,7 +407,45 @@ cmd_import() {
 	fi
 	cleanup_start=$active_id
 	compose stop -t 20 cardout-blue cardout-green >/dev/null 2>&1 || true
-	compose run --rm --no-deps --pull never -T cardout-blue import --file - --on-conflict="$mode" <"$file"
+}
+
+cmd_backup() {
+	local file=$1
+	if [ -z "$file" ]; then
+		echo "make backup: set FILE=cardout-backup.db" >&2
+		exit 1
+	fi
+	require_sqlite backup
+	if [ -e "$file" ]; then
+		echo "make backup: $file already exists" >&2
+		exit 1
+	fi
+	local tmp
+	tmp=$(mktemp "${file}.XXXXXX")
+	cleanup_tmp=$tmp
+	chmod 600 "$tmp"
+	local active
+	if active=$(active_color); then
+		compose exec -T "$active" cardout backup --file - >"$tmp"
+	else
+		compose run --rm --no-deps --pull never -T cardout-blue backup --file - >"$tmp"
+	fi
+	mv "$tmp" "$file"
+	cleanup_tmp=""
+	chmod 600 "$file"
+	echo "backed up $file" >&2
+}
+
+cmd_restore() {
+	local file=$1
+	if [ -z "$file" ] || [ ! -f "$file" ]; then
+		echo "make restore: set FILE to an existing backup" >&2
+		exit 1
+	fi
+	require_sqlite restore
+	stop_colors
+	compose run --rm --no-deps --pull never -T cardout-blue restore --file - <"$file"
+	echo "restored $file; the replaced database is kept in the volume as cardout.db.pre-restore-<time>" >&2
 }
 
 case "${1:-}" in
@@ -378,8 +453,10 @@ up) cmd_up ;;
 down) cmd_down ;;
 export) cmd_export "${2:-}" ;;
 import) cmd_import "${2:-}" "${3:-}" ;;
+backup) cmd_backup "${2:-}" ;;
+restore) cmd_restore "${2:-}" ;;
 *)
-	echo "usage: scripts/compose.sh up|down|export FILE|import FILE [refuse|replace]" >&2
+	echo "usage: scripts/compose.sh up|down|export FILE|import FILE [refuse|replace]|backup FILE|restore FILE" >&2
 	exit 1
 	;;
 esac
