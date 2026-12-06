@@ -76,9 +76,10 @@ then on it follows its children.
   change. A `conflict` means someone holds it: skip it. A card whose `agent` is set is only for agents whose name
   starts with it; any other pick answers `forbidden` (`<key> is for <agent> agents`). The worker passes the full
   model ID it runs on as `model`; a card whose `model` is set is only for a matching model, and any other pick
-  answers `forbidden` (`<key> is for model <model>`): report `skipped`, never retry. A coordinator that cannot start
-  a worker on the card's `model` does not start the card: it adds the key to `exclude` and reports
-  `skipped (model <m> unavailable)`.
+  answers `forbidden` (`<key> is for model <model>`): report `skipped`, never retry. The `model` is what the worker
+  says about itself and the board takes it as given: it routes work, it is not a security boundary, so never report
+  a model you do not run on. A coordinator that cannot start a worker on the card's `model` does not start the
+  card: it adds the key to `exclude` and reports `skipped (model <m> unavailable)`.
 - **Dependencies.** A card whose `dependsOn` names cards that have neither passed nor merged lists them in
   `waitingOn`; its pick answers `forbidden` (`<key> waits on <deps>`) and `card_wait` leaves it out. A closed
   dependency (`closedDeps`) keeps it waiting until a human changes its dependencies.
