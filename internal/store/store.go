@@ -26,9 +26,10 @@ type Event struct {
 }
 
 type Pick struct {
-	At         string `json:"at"` // when picked
-	Agent      string `json:"agent"`
-	LeaseUntil string `json:"leaseUntil"` // last holder action + handle time
+	At         string  `json:"at"` // when picked
+	Agent      string  `json:"agent"`
+	Model      *string `json:"model"`      // the model the holder reported at its pick, else nil
+	LeaseUntil string  `json:"leaseUntil"` // last holder action + handle time
 }
 
 // System is the actor of server-side work such as the merge check.
@@ -503,7 +504,7 @@ type Store interface {
 	// ImportIssues files, for a human only and in one transaction, an initial card linked to each issue
 	// that no card of repo links to yet, appended at the bottom in the given order; the rest are skipped.
 	ImportIssues(ctx context.Context, repo string, issues []NewIssue, by Actor) (IssueImport, error)
-	PickCard(ctx context.Context, key string, by Actor) (Card, error)
+	PickCard(ctx context.Context, key string, model *string, by Actor) (Card, error)
 	ReleaseCard(ctx context.Context, key, text string, by Actor) (Card, error)
 	RenewCard(ctx context.Context, key string, by Actor) (Card, error)
 	SetStatus(ctx context.Context, key, to, text string, by Actor) (Card, error) // holder status move

@@ -44,7 +44,7 @@ const (
 	timeLayout = "2006-01-02T15:04:05.000Z"
 	cardCols   = "key, repo, id, type, status, subject, summary, ac, parent, rank, pick_at, pick_agent, branch, pr, created_at, updated_at, " +
 		"lease_at, passed_at, verify_failures, review_rounds, merge_checks, merge_due_at, verify_base, agent, model, issue_number, issue_url, " +
-		"issue_sync_error, issue_sync_attempts, issue_sync_at, stacked_on, depends_on, block_cause"
+		"issue_sync_error, issue_sync_attempts, issue_sync_at, stacked_on, depends_on, block_cause, pick_model"
 )
 
 var hashPattern = regexp.MustCompile(`^[0-9A-F]{8}$`)
@@ -2050,7 +2050,7 @@ func (s *SQL) descendants(ctx context.Context, q querier, c Card) ([]Card, error
 }
 
 // clearPick drops a card's pick and its token.
-const clearPick = "pick_at = NULL, pick_agent = NULL, lease_at = NULL, pick_token_hash = NULL"
+const clearPick = "pick_at = NULL, pick_agent = NULL, pick_model = NULL, lease_at = NULL, pick_token_hash = NULL"
 
 // clearCause drops a card's block cause, for a move out of blocked.
 const clearCause = "block_cause = NULL"
@@ -2692,8 +2692,12 @@ func (s *SQL) CreateTree(ctx context.Context, repo string, parent *string, root 
 	return node, err
 }
 
-func (s *SQL) PickCard(ctx context.Context, key string, by Actor) (Card, error) {
+func (s *SQL) PickCard(ctx context.Context, key string, model *string, by Actor) (Card, error) {
 	by, err := agentActor(by)
+	if err != nil {
+		return Card{}, err
+	}
+	model, err = checkModel(model)
 	if err != nil {
 		return Card{}, err
 	}
@@ -2736,7 +2740,11 @@ func (s *SQL) PickCard(ctx context.Context, key string, by Actor) (Card, error) 
 			card, err = s.setStatusCause(ctx, tx, c, "blocked", BlockMissingAC, "block", "missing acceptance criteria", by, dropPick)
 			return err
 		}
-		if err := s.touch(ctx, tx, key, by, "pick", "Picked", "", ""); err != nil {
+		text := "Picked"
+		if model != nil {
+			text = "Picked (model " + *model + ")"
+		}
+		if err := s.touch(ctx, tx, key, by, "pick", text, "", ""); err != nil {
 			return err
 		}
 		token, hash, err := s.newPickToken()
@@ -2744,7 +2752,7 @@ func (s *SQL) PickCard(ctx context.Context, key string, by Actor) (Card, error) 
 			return err
 		}
 		if _, err := tx.ExecContext(ctx,
-			s.q("UPDATE cards SET pick_at = updated_at, lease_at = updated_at, pick_agent = ?, pick_token_hash = ? WHERE key = ?"), by.Name, hash, key); err != nil {
+			s.q("UPDATE cards SET pick_at = updated_at, lease_at = updated_at, pick_agent = ?, pick_model = ?, pick_token_hash = ? WHERE key = ?"), by.Name, model, hash, key); err != nil {
 			return err
 		}
 		if card, err = s.mustFind(ctx, tx, key); err != nil {
@@ -3466,6 +3474,7 @@ func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...an
 		var c Card
 		var ac string
 		var pickAt, pickAgent, leaseAt, issueURL sql.NullString
+		var pickModel *string
 		var issueNumber sql.NullInt64
 		var syncError, syncAt sql.NullString
 		var syncAttempts int
@@ -3473,7 +3482,7 @@ func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...an
 		if err := rows.Scan(&c.Key, &c.Repo, &c.ID, &c.Type, &c.Status, &c.Subject, &c.Summary, &ac,
 			&c.Parent, &c.Rank, &pickAt, &pickAgent, &c.Branch, &c.PR, &c.CreatedAt, &c.UpdatedAt,
 			&leaseAt, &c.PassedAt, &c.VerifyFailures, &c.ReviewRounds, &c.MergeChecks, &c.MergeDueAt, &c.VerifyBase, &c.Agent, &c.Model,
-			&issueNumber, &issueURL, &syncError, &syncAttempts, &syncAt, &c.StackedOn, &deps, &c.BlockCause, &parentType); err != nil {
+			&issueNumber, &issueURL, &syncError, &syncAttempts, &syncAt, &c.StackedOn, &deps, &c.BlockCause, &pickModel, &parentType); err != nil {
 			return nil, err
 		}
 		if parentType.Valid {
@@ -3499,7 +3508,7 @@ func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...an
 			c.AC = []string{}
 		}
 		if pickAt.Valid {
-			c.Pick = &Pick{At: pickAt.String, Agent: pickAgent.String}
+			c.Pick = &Pick{At: pickAt.String, Agent: pickAgent.String, Model: pickModel}
 		}
 		c.Activity = []Event{}
 		cards = append(cards, c)
