@@ -1414,6 +1414,29 @@ func AgentMatches(agent *string, name string) bool {
 	return agent == nil || strings.HasPrefix(strings.ToLower(strings.TrimSpace(name)), *agent)
 }
 
+// ModelMatches reports whether an agent that reports running on reported may pick a card for model:
+// any model when model is nil, else one whose tokens hold model's tokens in a row, ignoring case.
+// Tokens split on - _ : / @ [ ] and keep the dot, so opus matches claude-opus-5-5 but gpt-5 not gpt-5.1.
+func ModelMatches(model *string, reported string) bool {
+	if model == nil {
+		return true
+	}
+	want, got := modelTokens(*model), modelTokens(reported)
+	for i := 0; i+len(want) <= len(got); i++ {
+		if slices.Equal(got[i:i+len(want)], want) {
+			return true
+		}
+	}
+	return false
+}
+
+// modelTokens splits a model name into its lower-case tokens.
+func modelTokens(m string) []string {
+	return strings.FieldsFunc(strings.ToLower(strings.TrimSpace(m)), func(r rune) bool {
+		return strings.ContainsRune("-_:/@[]", r)
+	})
+}
+
 // insertRow inserts in's row and created event, leaving the rank to the caller;
 // the repo, fields and parent are already checked.
 func (s *SQL) insertRow(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) (string, error) {
@@ -2701,6 +2724,10 @@ func (s *SQL) PickCard(ctx context.Context, key string, model *string, by Actor)
 	if err != nil {
 		return Card{}, err
 	}
+	reported := ""
+	if model != nil {
+		reported = *model
+	}
 	var card Card
 	err = s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
 		c, err := s.writable(ctx, tx, key)
@@ -2728,6 +2755,9 @@ func (s *SQL) PickCard(ctx context.Context, key string, model *string, by Actor)
 		}
 		if !AgentMatches(c.Agent, by.Name) {
 			return fail(Forbidden, "%s is for %s agents", key, *c.Agent)
+		}
+		if !ModelMatches(c.Model, reported) {
+			return fail(Forbidden, "%s is for model %s", key, *c.Model)
 		}
 		if len(c.WaitingOn) > 0 {
 			return fail(Forbidden, "%s waits on %s", key, strings.Join(c.WaitingOn, ", "))
