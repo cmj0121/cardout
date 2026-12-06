@@ -2347,6 +2347,9 @@ func (s *SQL) rules(ctx context.Context, q querier, repo string) (Rules, error) 
 	if r.AutoQueuedBy == "" {
 		r.AutoQueuedBy = DefaultRules().AutoQueuedBy
 	}
+	if r.MergeMethod == "" {
+		r.MergeMethod = DefaultRules().MergeMethod
+	}
 	if r.MaxReviewRounds == 0 {
 		r.MaxReviewRounds = DefaultRules().MaxReviewRounds
 	}

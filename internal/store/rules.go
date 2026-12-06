@@ -27,6 +27,7 @@ type Rules struct {
 	Visibility      string   `json:"visibility"`   // "public" or "private"
 	Parallel        int      `json:"parallel"`     // sub-agents working cards at the same time, 1..8
 	AutoMerge       bool     `json:"autoMerge"`    // the agent merges a passed card's pull request itself
+	MergeMethod     string   `json:"mergeMethod"`  // merge, rebase or squash: how a pull request lands on the default branch
 	AutoQueuedBy    string   `json:"autoQueuedBy"` // human or any: queued_by that auto passes to card_wait
 	Language        string   `json:"language"`     // BCP 47 tag agents write card text in; "" leaves it to them
 	Skills          []string `json:"skills"`       // skills every agent invokes, in order, to work a card; never nil
@@ -49,6 +50,7 @@ func DefaultRules() Rules {
 		Visibility:      "private",
 		Parallel:        3,
 		AutoMerge:       false,
+		MergeMethod:     "merge",
 		AutoQueuedBy:    "human",
 		Skills:          []string{},
 	}
@@ -93,6 +95,7 @@ type rulesSEO struct {
 type rulesAgents struct {
 	Parallel     *int      `yaml:"parallel"`
 	AutoMerge    *bool     `yaml:"auto_merge"`
+	MergeMethod  *string   `yaml:"merge_method"`
 	AutoQueuedBy *string   `yaml:"auto_queued_by"`
 	Language     *string   `yaml:"language"`
 	Skills       *[]string `yaml:"skills"`
@@ -257,6 +260,14 @@ func (f rulesFile) apply() (yamlHash, name string, r Rules, err error) {
 	if f.Agents != nil && f.Agents.AutoMerge != nil {
 		r.AutoMerge = *f.Agents.AutoMerge
 	}
+	if f.Agents != nil && f.Agents.MergeMethod != nil {
+		switch *f.Agents.MergeMethod {
+		case "merge", "rebase", "squash":
+			r.MergeMethod = *f.Agents.MergeMethod
+		default:
+			return "", "", Rules{}, fail(Invalid, "agents.merge_method must be merge, rebase or squash")
+		}
+	}
 	if f.Agents != nil && f.Agents.AutoQueuedBy != nil {
 		switch *f.Agents.AutoQueuedBy {
 		case "human", "any":
@@ -298,7 +309,7 @@ const (
 var RuleKeys = []string{
 	"git.default_branch", "git.trailer", "verify", "blocked.max_retries", "blocked.max_review_rounds",
 	"blocked.on_missing_ac", "handle_time", "merge_check.interval", "merge_check.limit", "seo.visibility", "agents.parallel",
-	"agents.auto_merge", "agents.auto_queued_by", "agents.language", "agents.skills",
+	"agents.auto_merge", "agents.merge_method", "agents.auto_queued_by", "agents.language", "agents.skills",
 }
 
 // sets reports which RuleKeys the file sets.
@@ -320,7 +331,7 @@ func (f rulesFile) sets() map[string]bool {
 	if a := f.Agents; a != nil {
 		m["agents.parallel"], m["agents.auto_merge"] = a.Parallel != nil, a.AutoMerge != nil
 		m["agents.auto_queued_by"], m["agents.language"] = a.AutoQueuedBy != nil, a.Language != nil
-		m["agents.skills"] = a.Skills != nil
+		m["agents.skills"], m["agents.merge_method"] = a.Skills != nil, a.MergeMethod != nil
 	}
 	return m
 }
@@ -366,7 +377,7 @@ func overlay(home, repo rulesFile) rulesFile {
 		return rulesAgents{
 			Parallel: over(h.Parallel, r.Parallel), AutoMerge: over(h.AutoMerge, r.AutoMerge),
 			AutoQueuedBy: over(h.AutoQueuedBy, r.AutoQueuedBy), Language: over(h.Language, r.Language),
-			Skills: over(h.Skills, r.Skills),
+			Skills: over(h.Skills, r.Skills), MergeMethod: over(h.MergeMethod, r.MergeMethod),
 		}
 	})
 	return out
