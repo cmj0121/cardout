@@ -186,7 +186,8 @@ export function createFakeApi({
     graceUntil: null,
   },
   // The GitHub App: null when the server has none, else { installs } — the installation ids
-  // the signed-in account reaches, by id → account — with the workspace's linked one.
+  // the signed-in account reaches, by id → account — with the workspace's linked one, and
+  // the server's client ID check { clientId, appClientId, signInClientId } in client.
   app = null,
   workspaces = [
     {
@@ -430,6 +431,7 @@ export function createFakeApi({
       return clone({
         configured: app != null,
         installation: app?.linked ?? null,
+        ...(app ? (app.client ?? { clientId: "match" }) : {}),
       });
     },
 

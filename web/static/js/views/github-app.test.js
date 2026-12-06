@@ -2,7 +2,7 @@ import { before, test } from "node:test";
 import assert from "node:assert/strict";
 
 import { createFakeApi } from "../../../testdata/fake-api.js";
-import { appSection, appStatus, pendingLink } from "./github-app.js";
+import { appSection, appStatus, appSteps, pendingLink } from "./github-app.js";
 
 class FakeNode {
   constructor(tag) {
@@ -49,6 +49,7 @@ const walk = (node, out = []) => {
 const button = (s) => walk(s.node).find((n) => n.tag === "button");
 const status = (s) =>
   walk(s.node).find((n) => n.attrs["aria-live"] === "polite").textContent;
+const steps = (s) => walk(s.node).find((n) => n.tag === "ol");
 const state = "f".repeat(64);
 const signedIn = { authEnabled: true, user: { login: "cmj0121" } };
 
@@ -147,4 +148,61 @@ test("a failed start keeps the page and shows why", async () => {
   await button(m.s).listeners.click();
   assert.deepEqual(m.opened, []);
   assert.equal(m.toasts.at(-1)[1], "error");
+});
+
+const mismatch = {
+  clientId: "mismatch",
+  appClientId: "Iv23liAP…",
+  signInClientId: "Ov23liOA…",
+};
+
+test("appSteps fixes the client ID first, then an unlinked workspace", () => {
+  assert.deepEqual(appSteps(null), []);
+  assert.deepEqual(
+    appSteps({ configured: true, installation: { account: "octo" } }),
+    [],
+  );
+  const link = appSteps({ configured: true, installation: null });
+  assert.equal(link.length, 4);
+  assert.match(link[0], /Install or link the GitHub App/);
+  const fix = appSteps({ configured: true, installation: null, ...mismatch });
+  assert.equal(fix.length, 4);
+  assert.match(fix[1], /CARDOUT_GITHUB_CLIENT_ID/);
+  assert.match(fix[2], /\/auth\/github\/callback/);
+  assert.match(
+    appStatus({
+      configured: true,
+      installation: { account: "octo" },
+      ...mismatch,
+    }),
+    /Ov23liOA….*Iv23liAP…/,
+  );
+});
+
+test("sign-in on another client ID shows how to fix it and keeps install off", async () => {
+  const m = mount({ installs: { 7: "octo" }, client: mismatch });
+  await m.s.load(new URLSearchParams());
+  assert.match(
+    status(m.s),
+    /client ID Ov23liOA…, not this GitHub App's own client ID Iv23liAP…/,
+  );
+  assert.equal(steps(m.s).hidden, false);
+  assert.equal(steps(m.s).children.length, 4);
+  assert.match(steps(m.s).textContent, /CARDOUT_GITHUB_CLIENT_SECRET/);
+  assert.equal(button(m.s).disabled, true);
+});
+
+test("the link steps show until an installation is linked", async () => {
+  const m = mount({ installs: { 7: "octo" } });
+  await m.s.load(new URLSearchParams());
+  assert.equal(steps(m.s).hidden, false);
+  assert.match(steps(m.s).textContent, /admin of that organization/);
+  await button(m.s).listeners.click();
+  await m.s.load(new URLSearchParams(`installation_id=7&state=${state}`));
+  assert.equal(steps(m.s).hidden, true);
+  assert.equal(steps(m.s).children.length, 0);
+
+  const off = mount(null);
+  await off.s.load(new URLSearchParams());
+  assert.equal(steps(off.s).hidden, true);
 });
