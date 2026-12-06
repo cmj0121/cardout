@@ -517,6 +517,30 @@ A repository with a token of its own that GitHub refuses points to **Repo setup*
 For a private repository the board must keep reading whoever signs in, give it a token of its own (a fine-grained
 token with read access to its contents is enough): it does not depend on your sign-in.
 
+### When the sign-in token expires
+
+A sign-in through a GitHub App (see [Sign-in with the App's client ID](#sign-in-with-the-apps-client-id)) gets a
+user token that GitHub expires after 8 hours, with a refresh token that lasts 6 months. The server stores both, and
+when each expires, sealed with `CARDOUT_SECRET` like the token itself; neither ever appears in a response or the log.
+
+- **Before it expires:** a repository that borrows the sign-in renews its token, at most 5 minutes before the end,
+  with `POST /login/oauth/access_token` and `grant_type=refresh_token`, and keeps reading; nobody signs in again.
+  GitHub voids a refresh token once used, so one account renews once at a time: requests that need it meanwhile
+  wait and use the token that renewal stored.
+- **When GitHub answers `401` anyway** (the token was revoked early), the repository's read renews it once and tries
+  again.
+- **When the refresh token is refused or has expired** (the App's authorization was revoked, or 6 months without
+  use): the server drops it and logs `github refused the refresh token: sign in again`, and the repository reads as
+  unreadable with `repository unreadable: auth`, as in
+  [When GitHub refuses the borrowed token](#when-github-refuses-the-borrowed-token); signing in again stores a new pair.
+- **When GitHub cannot be reached** for the renewal, a token not yet expired keeps working; an expired one reads as
+  `repository unreadable: network` until the next check renews it.
+
+A token that does not expire (sign-in on an OAuth App, or an App with **Expire user authorization tokens** turned
+off) comes without a refresh token and is used as before. Repository reads, issue imports and issue sync renew the
+token; the **From GitHub** picker and the App linking pages use the session's token as it is, and after it expires
+they ask you to sign in again.
+
 ### A repository with no token
 
 A repository with neither a token of its own nor a linked account reads GitHub without a token. For a private one
