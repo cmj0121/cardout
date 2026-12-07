@@ -76,6 +76,7 @@ func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker
 		g.PATCH("/cards/:key", a.resolveKey, write, a.updateCard)
 		g.GET("/cards/:key/ancestors", a.resolveKey, read, a.ancestors)
 		g.GET("/cards/:key/tree", a.resolveKey, read, a.tree)
+		g.POST("/cards/:key/tree", a.resolveKey, write, a.fileTrees)
 		g.POST("/cards/:key/move", a.resolveKey, write, a.move)
 		g.POST("/cards/:key/convert", a.resolveKey, write, a.convert)
 		g.POST("/cards/:key/comments", a.resolveKey, write, a.comment)
@@ -619,6 +620,32 @@ func (a *api) ancestors(c *gin.Context) {
 func (a *api) tree(c *gin.Context) {
 	node, err := a.st.Tree(c.Request.Context(), c.Param("key"))
 	respond(a, c, http.StatusOK, node, err)
+}
+
+// fileTrees files card trees beneath :key, all or none; queue, false unless the person asks,
+// queues the filed cards too. Each root takes card_file_tree's fields, so a proposal's JSON
+// goes in as it is.
+func (a *api) fileTrees(c *gin.Context) {
+	var in struct {
+		Roots []treeIn `json:"roots"`
+		Queue bool     `json:"queue"`
+	}
+	if err := bind(c, &in); err != nil {
+		a.fail(c, err)
+		return
+	}
+	ctx := c.Request.Context()
+	parent, err := a.st.GetCard(ctx, c.Param("key"))
+	if err != nil {
+		a.fail(c, err)
+		return
+	}
+	roots := make([]store.NewTree, 0, len(in.Roots))
+	for _, r := range in.Roots {
+		roots = append(roots, r.store())
+	}
+	nodes, err := a.st.FileTrees(ctx, parent.Repo, &parent.Key, roots, in.Queue, actor(c))
+	respond(a, c, http.StatusCreated, gin.H{"roots": nodes}, err)
 }
 
 func (a *api) move(c *gin.Context) {
