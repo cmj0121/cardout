@@ -189,6 +189,8 @@ export default {
   "board.empty.processing": "沒有進行中的工作",
   "board.empty.verifying": "沒有等待檢查的卡片",
   "board.empty.merged": "合併完成的工作會顯示在這裡",
+  "board.notice.empty.title": "這個 board 還沒有卡片",
+  "board.notice.miss.title": "沒有符合的卡片",
   "board.menu.label": "{key} 的卡片動作",
   "board.menu.tip": "卡片動作",
   "board.menu.list": "{key} 的動作",

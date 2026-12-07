@@ -1968,6 +1968,9 @@ test("boardNotice offers one next step: New card, or Clear filter with the count
   assert.equal(neu.children[1].className, "tip");
   assert.equal(neu.children[1].textContent, "New card");
   assert.match(empty.textContent, /No cards yet/);
+  assert.equal(empty.attrs["aria-labelledby"], "board-notice-title");
+  const [title] = findAll(empty, (n) => n.attrs?.id === "board-notice-title");
+  assert.equal(title?.textContent, "Empty board");
   neu.listeners.click();
   assert.equal(created, 1);
 
@@ -1982,6 +1985,7 @@ test("boardNotice offers one next step: New card, or Clear filter with the count
     ["Clear filter"],
   );
   assert.equal(primaries(miss).length, 1);
+  assert.match(miss.textContent, /^No matches/);
   const count = findAll(miss, (n) => cls(n) === "board-notice-count")[0];
   assert.equal(count.textContent, "0 of 5 cards match");
   buttons[0].listeners.click();
@@ -2116,9 +2120,26 @@ test("style.css never toggles a tile's layout on hover or focus", async () => {
     /\.tile-foot \.assign-mark code \{[^}]*white-space: nowrap;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/,
     "a long agent or model is cut short on the tile, never wrapped",
   );
+});
+
+test("style.css floats the notice over blurred columns, inside the stage, phone-wide at most", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../../style.css", import.meta.url), "utf8");
+  assert.doesNotMatch(css, /\.board\[hidden\]/, "the columns are never hidden");
+  assert.match(css, /\.board-veiled \{[^}]*filter: blur\(/);
   assert.match(
     css,
-    /\.board\[hidden\],\s*\.column-picker\[hidden\] \{\s*display: none;/,
+    /\.board-notice-slot \{[^}]*grid-row: 1 \/ -1;[^}]*width: min\(28rem, 100% - 2 \* var\(--gutter\)\);/,
+    "the notice spans the stage and never outgrows a 360px screen",
+  );
+  assert.doesNotMatch(
+    css,
+    /\.board-notice(-slot)? \{[^}]*position: (fixed|sticky)/,
+    "the notice stays in the stage, under the navbar",
+  );
+  assert.match(
+    css,
+    /@media \(prefers-reduced-motion: reduce\) \{\s*\.board-notice \{\s*animation: none;\s*\}\s*\.board-stage > \.board,\s*\.board-stage > \.column-picker \{\s*transition: none;/,
   );
 });
 
@@ -2150,13 +2171,24 @@ async function boardWith(cards) {
   };
 }
 
-test("an empty board shows only the notice with New card", async () => {
+const veiled = (el) =>
+  el.classList.contains("board-veiled") && el.getAttribute("inert") === "";
+
+test("an empty board keeps its columns, veiled and inert, under the notice with New card", async () => {
   const b = await boardWith([]);
   try {
-    const board = b.root.querySelector(".board");
-    assert.equal(board.hidden, true);
-    const notice = b.root.querySelector(".board-notice");
+    const board = b.root.querySelector(".board-stage > .board");
+    assert.equal(board.hidden, false);
+    assert.ok(veiled(board));
+    assert.equal(board.querySelectorAll(".pile").length, 6, "every status");
+    const notice = b.root.querySelector(".board-stage .board-notice");
     assert.ok(notice.classList.contains("board-notice-empty"));
+    assert.equal(notice.parentElement.getAttribute("aria-live"), "polite");
+    assert.equal(
+      notice.querySelector(`#${notice.getAttribute("aria-labelledby")}`)
+        .textContent,
+      "Empty board",
+    );
     const buttons = notice.querySelectorAll("button");
     assert.equal(buttons.length, 1);
     assert.equal(buttons[0].getAttribute("aria-label"), "New card");
@@ -2165,7 +2197,7 @@ test("an empty board shows only the notice with New card", async () => {
   }
 });
 
-test("a search that misses shows only Clear filter and the count, which clears it", async () => {
+test("a search that misses veils the columns under Clear filter and the count, which clears both", async () => {
   const b = await boardWith(
     [1, 2].map((id) => ({
       id,
@@ -2178,20 +2210,36 @@ test("a search that misses shows only Clear filter and the count, which clears i
   );
   try {
     const board = b.root.querySelector(".board");
-    assert.equal(board.hidden, false);
+    assert.equal(veiled(board), false);
+    assert.equal(board.getAttribute("inert"), null);
     assert.equal(b.root.querySelector(".board-notice"), null);
     const input = b.root.querySelector(".board-search-input");
     input.value = "nothing like this";
     input.dispatchEvent({ type: "input" });
-    assert.equal(board.hidden, true);
+    assert.equal(board.hidden, false);
+    assert.ok(veiled(board));
+    assert.equal(board.querySelectorAll(".pile").length, 6, "every status");
     const notice = b.root.querySelector(".board-notice-miss");
+    assert.equal(notice.parentElement.getAttribute("aria-live"), "polite");
+    input.value = "nothing like this at all";
+    input.dispatchEvent({ type: "input" });
+    assert.equal(
+      b.root.querySelector(".board-notice-miss"),
+      notice,
+      "a longer miss keeps the same notice",
+    );
+    assert.equal(
+      notice.querySelector(".board-notice-title").textContent,
+      "No matches",
+    );
     assert.equal(
       notice.querySelector(".board-notice-count").textContent,
       "0 of 2 cards match",
     );
     notice.querySelector(".clear-filter").click();
     assert.equal(input.value, "");
-    assert.equal(board.hidden, false);
+    assert.equal(veiled(board), false);
+    assert.equal(board.getAttribute("inert"), null);
     assert.equal(b.root.querySelector(".board-notice"), null);
     assert.equal(b.doc.activeElement, input);
     assert.deepEqual(b.went, [], "no type filter: nothing to navigate");

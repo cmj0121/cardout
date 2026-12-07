@@ -1183,7 +1183,7 @@ body:has(.load-error) {
 }
 
 body:has(.board) #app,
-.view:has(> .board) {
+.view:has(> .board-stage) {
   min-height: 0;
 }
 
@@ -1492,23 +1492,84 @@ body:has(.board) #app,
   font-size: var(--text-4);
 }
 
-/* The one notice that stands in for the columns: an empty board or a
-   filter miss, with its one next step. */
+/* The board and its column picker, with the notice floating over both in
+   one grid cell: the stage is as tall as the taller of the two, so the
+   notice never spills past it and the columns never move when it goes. */
+.board-stage {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+}
+
+.board-stage > .column-picker {
+  grid-row: 1;
+}
+
+.board-stage > .board {
+  grid-row: 2;
+}
+
+/* The slot holds the floating notice over the columns (empty when there
+   is none, so it covers nothing). It stays inside the stage, so it never
+   covers the navbar, and narrows to the screen on a phone. */
+.board-notice-slot {
+  position: relative;
+  z-index: 1;
+  grid-row: 1 / -1;
+  grid-column: 1;
+  align-self: start;
+  justify-self: center;
+  width: min(28rem, 100% - 2 * var(--gutter));
+}
+
+/* Columns under the notice: still seen, blurred and out of reach (the
+   script sets inert as well). */
+.board-veiled {
+  filter: blur(3px);
+  opacity: 0.55;
+  user-select: none;
+}
+
+.board-stage > .board,
+.board-stage > .column-picker {
+  transition:
+    filter 180ms ease-out,
+    opacity 180ms ease-out;
+}
+
+/* The floating notice: an empty board or a filter miss, with its title and
+   one next step. */
 .board-notice {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: var(--space-4);
-  max-width: 28rem;
-  margin: var(--space-8) auto;
-  padding: var(--space-8) var(--space-6);
+  margin-block: var(--space-12);
+  padding: var(--space-10) var(--space-8);
   border-radius: var(--radius-card);
-  background: var(--panel-hot);
+  background: var(--raised);
+  box-shadow: var(--lift-shadow);
   color: var(--muted);
   text-align: center;
+  animation: board-notice-in 180ms ease-out;
+}
+
+@keyframes board-notice-in {
+  from {
+    opacity: 0;
+    translate: 0 var(--space-4);
+  }
+}
+
+.board-notice-title {
+  margin: 0;
+  font-size: var(--text-8);
+  color: var(--ink);
 }
 
 .board-notice .empty {
+  margin: 0;
   font-size: var(--text-5);
 }
 
@@ -1518,9 +1579,15 @@ body:has(.board) #app,
   font-variant-numeric: tabular-nums;
 }
 
-.board[hidden],
-.column-picker[hidden] {
-  display: none;
+@media (prefers-reduced-motion: reduce) {
+  .board-notice {
+    animation: none;
+  }
+
+  .board-stage > .board,
+  .board-stage > .column-picker {
+    transition: none;
+  }
 }
 
 .art {
