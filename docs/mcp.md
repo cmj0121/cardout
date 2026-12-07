@@ -265,8 +265,8 @@ otherwise. An agent working such a card adds `Refs: #<number>` beside the traile
 issue in its pull request; see [Repository rules](repo-rules.md#issue-references).
 
 Every card also carries `dependsOn`, the keys of the cards it depends on, `waitingOn`, those an `initial` or `queued`
-card still waits on, and `closedDeps`, those of them closed without merging; each is `[]` when empty (see
-[Dependencies](#dependencies)).
+card still waits on, and `closedDeps`, those of them closed having neither passed nor merged; each is `[]` when
+empty (see [Dependencies](#dependencies)).
 
 ### Short keys
 
@@ -469,9 +469,9 @@ loop: a bad one returns `invalid`, `not_found` or `cross_repo`. Keys are upper-c
 
 A dependency is satisfied once it has passed (`verifying` with `passedAt`) or `merged`. Until then an `initial` or
 `queued` card lists it in `waitingOn`: `card_wait` leaves the card out and `card_pick` answers `forbidden`, whatever
-the card's rank. A dependency closed without merging never passes, so the card keeps waiting and lists it in
-`closedDeps` until a human changes its dependencies; one closed after it merged counts as merged (see
-[Lifecycle](lifecycle.md#dependencies)).
+the card's rank. A dependency closed having neither passed nor merged never passes, so the card keeps waiting and
+lists it in `closedDeps` until a human changes its dependencies; one closed after it passed or merged counts as done
+(see [Lifecycle](lifecycle.md#dependencies)).
 
 ### Inputs
 

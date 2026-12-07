@@ -243,7 +243,7 @@ card 的 agent 會在每個 commit 的 trailer 旁加上 `Refs: #<number>`，並
 [儲存庫規則](repo-rules.zh-TW.md#引用-issue)。
 
 每張 card 也帶有 `dependsOn`（它相依的 card 鍵值）、`waitingOn`（`initial` 或 `queued` 的 card 仍在等待的相依）
-與 `closedDeps`（其中沒有 merged 就被關閉的）；沒有時都是 `[]`（見[相依](#相依)）。
+與 `closedDeps`（其中既沒通過也沒 merged 就被關閉的）；沒有時都是 `[]`（見[相依](#相依)）。
 
 ### 簡寫鍵值
 
@@ -428,8 +428,8 @@ bug、不是 `closed`，而且不能形成環：不合格的 base 會回傳 `inv
 
 相依的 card 通過驗證（`verifying` 且有 `passedAt`）或 `merged` 就算滿足。在那之前，`initial` 或 `queued` 的 card
 會在 `waitingOn` 列出它：不論 card 的 rank 為何，`card_wait` 都不回傳它，`card_pick` 會回應 `forbidden`。
-沒有 merged 就被關閉的相依永遠不會通過，所以 card 會一直等待，並在 `closedDeps` 列出它，直到人類修改相依；
-merged 之後才被關閉的相依算作 merged（見[生命週期](lifecycle.zh-TW.md#相依)）。
+既沒通過也沒 merged 就被關閉的相依永遠不會通過，所以 card 會一直等待，並在 `closedDeps` 列出它，直到人類修改
+相依；通過或 merged 之後才被關閉的相依算作完成（見[生命週期](lifecycle.zh-TW.md#相依)）。
 
 ### 輸入
 

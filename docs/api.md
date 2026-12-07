@@ -146,7 +146,7 @@ Every endpoint that returns a card returns the same fields:
 | `pick`                                 | `{at, agent, model, leaseUntil}` while an agent holds it, else `null`.      |
 | `branch`, `pr`, `agent`, `model`       | Where the work lives and who works it; `null` when unset.                   |
 | `issue`                                | The linked GitHub issue, else `null` (see [GitHub issues](#github-issues)). |
-| `dependsOn`, `waitingOn`, `closedDeps` | Its [dependencies](lifecycle.md#dependencies): all, not yet done, closed.   |
+| `dependsOn`, `waitingOn`, `closedDeps` | Its [dependencies](lifecycle.md#dependencies): all, waiting, closed undone. |
 | `stackedOn`                            | The card its branch is [stacked on](lifecycle.md#stacked-cards), or `null`. |
 | `passedAt`, `verifyFailures`           | When it passed verification (`null` until then); its failed tries.          |
 | `reviewRounds`                         | Times its pull request got "Request changes" since it last left `blocked`.  |

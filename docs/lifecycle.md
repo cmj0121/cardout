@@ -243,10 +243,10 @@ waits for it.
 - **What waits.** An `initial` or `queued` card with an unsatisfied dependency shows it in `waitingOn`. `card_wait`
   leaves such a card out, and picking it answers `forbidden` (`<key> waits on <deps>`). A card that has already
   started (`planning` or later) is not held back.
-- **A closed dependency.** Closed without merging, it never passes, so the card keeps waiting in `queued` and is
-  never dispatched; the card lists it in `closedDeps`, and the board shows the reason. A human removes or replaces
-  the dependency. A dependency closed after it merged, such as by the board's "Close all merged cards", still
-  counts as merged.
+- **A closed dependency.** Closed having neither passed nor merged, it never passes, so the card keeps waiting in
+  `queued` and is never dispatched; the card lists it in `closedDeps`, and the board shows the reason. A human
+  removes or replaces the dependency. A dependency closed after it passed or merged, such as by the board's "Close
+  all merged cards", is done and no longer holds the card back.
 - **Setting it.** On filing (`card_file`, each `card_file_tree` node), by the holder with `card_link`
   `depends_on`, or by a human on the board's card edit form or `PATCH` `dependsOn`. Each dependency must exist, be in
   the same repository, be another task or bug, not be `closed`, and no chain of dependencies may loop. A card has at
