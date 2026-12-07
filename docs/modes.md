@@ -478,6 +478,14 @@ email. A sign-in lasts 7 days, and survives a restart of the server. A sign-in s
 does not: the server keeps it in memory for 10 minutes, so after a restart, or after 10 minutes, the board says the
 sign-in link expired; start it again.
 
+`repo` is broader than reading, but on an OAuth App nothing narrower reads a private repository: GitHub has no
+read-only scope for them, and `public_repo` covers public repositories only (with write access too). The server
+needs it to read the contents, branches and commits of the private repositories you import, and **From GitHub**
+needs it to list them; it never writes to a repository with it. To give the board less, sign in through a GitHub
+App instead (see [Sign-in with the App's client ID](#sign-in-with-the-apps-client-id)): GitHub ignores the scopes
+an App asks for, and its user token reaches only what the App's permissions (read access to contents and metadata)
+and its installations allow.
+
 With sign-in on, the board loads your avatar from `https://avatars.githubusercontent.com`, the one outside address
 its content policy allows.
 
@@ -1255,6 +1263,25 @@ In [service mode](#service-mode) it answers any client that sends the bearer tok
 | `cardout_draining`                      | `1` once the server has begun [stopping](#stopping), else `0`.          |
 
 Requests refused by the loopback or `Host` checks are not counted, and neither is `/metrics` itself.
+
+## Logs
+
+The server logs to standard error, one line per event, in the format `CARDOUT_LOG_FORMAT` names (environment or
+`.env`):
+
+| `CARDOUT_LOG_FORMAT` | Output                                                                                  |
+| -------------------- | --------------------------------------------------------------------------------------- |
+| unset or `console`   | Human-readable lines, coloured on a terminal. The default.                              |
+| `json`               | One JSON object per line (`level`, `time`, `message`, each field), for a log collector. |
+
+Any other value stops `cardout` at start. `-v` adds debug lines in either format.
+
+A panic in background work (a merge check, the first read of an imported repository, the issue sync, the workspace
+settle loop, the signal and leader watches) does not end the process: it is logged as one `error` line,
+`recovered a panic in a background goroutine`, with the fields `goroutine` (which work), `panic` and `stack`, and
+the loop carries on at its next tick. A panic in the PostgreSQL leader lock's ping is the one exception: the lock
+can no longer be confirmed, so it counts as a lost lock: the server logs the panic the same way, then stops without
+a drain and exits non-zero, as when the lock's connection drops, so its supervisor starts it again.
 
 ## Running as a service
 

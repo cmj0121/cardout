@@ -3,9 +3,14 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/cmj0121/cardout/internal/safego"
 )
 
 func TestPostgresLeaderLock(t *testing.T) {
@@ -107,5 +112,29 @@ func TestPostgresLeaderReleaseStopsPing(t *testing.T) {
 	case err := <-lost:
 		t.Fatalf("released lock reported lost: %v", err)
 	case <-time.After(5 * leaderPingInterval):
+	}
+}
+
+// TestPostgresLeaderPingPanic: a ping that panics is a lost lock carrying the panic, not a crash.
+func TestPostgresLeaderPingPanic(t *testing.T) {
+	if backend != "postgres" {
+		t.Skip("postgres only")
+	}
+	defer func(d time.Duration) { leaderPingInterval = d }(leaderPingInterval)
+	leaderPingInterval = 20 * time.Millisecond
+	defer func(p func(context.Context, *pgx.Conn) error) { ping = p }(ping)
+	ping = func(context.Context, *pgx.Conn) error { panic("ping boom") }
+	release, lost, err := AcquireLeader(context.Background(), testDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	select {
+	case err := <-lost:
+		if p, ok := errors.AsType[*safego.PanicError](err); !ok || p.Value != "ping boom" {
+			t.Fatalf("lost = %v", err)
+		}
+	case <-time.After(50 * leaderPingInterval):
+		t.Fatal("the panicked ping was not reported")
 	}
 }

@@ -439,6 +439,12 @@ port 取自 `--listen`（伺服器監聽 `[::1]` 時為 `http://[::1]:<port>/…
 一次登入維持 7 天，伺服器重新啟動後依然有效。進行到一半的登入則不然：伺服器只在記憶體中保留它 10 分鐘，
 所以重新啟動後或超過 10 分鐘，看板會說登入連結已過期；請重新開始登入。
 
+`repo` 的權限比讀取更大，但在 OAuth App 上沒有更窄、又能讀取私有儲存庫的 scope：GitHub 沒有針對私有儲存庫的唯讀 scope，
+`public_repo` 只涵蓋公開儲存庫（而且同樣可寫入）。伺服器需要它讀取你匯入的私有儲存庫的內容、分支與 commit，
+**From GitHub** 需要它列出這些儲存庫；伺服器從不用它寫入儲存庫。若要給看板更少的權限，請改用 GitHub App 登入
+（見 [以 App 的 client ID 登入](#以-app-的-client-id-登入)）：GitHub 會忽略 App 要求的 scope，它的使用者 token
+只能存取 App 的權限（contents 與 metadata 的讀取）及其安裝範圍所允許的內容。
+
 開啟登入時，看板會從 `https://avatars.githubusercontent.com` 載入你的頭像，這是它的內容安全政策唯一允許的外部位址。
 
 ### 登入是身分，不是存取控制
@@ -1132,6 +1138,23 @@ loopback 用戶端；其他電腦會得到 `404`，公開模式下也是如此�
 | `cardout_draining`                      | 伺服器開始[停止](#停止)後為 `1`，否則為 `0`。                        |
 
 被 loopback 或 `Host` 檢查拒絕的請求不會計入，`/metrics` 本身也不計入。
+
+## 日誌
+
+伺服器把日誌寫到 standard error，每個事件一行，格式由 `CARDOUT_LOG_FORMAT`（環境變數或 `.env`）決定：
+
+| `CARDOUT_LOG_FORMAT` | 輸出                                                                           |
+| -------------------- | ------------------------------------------------------------------------------ |
+| 未設定或 `console`   | 人類可讀的文字行，在終端機上有顏色。這是預設值。                               |
+| `json`               | 每行一個 JSON 物件，含 `level`、`time`、`message` 與各欄位，供日誌收集器使用。 |
+
+其他值會讓 `cardout` 在啟動時停止。兩種格式下 `-v` 都會加上 debug 日誌。
+
+背景工作（merge check、匯入儲存庫後的首次讀取、issue sync、workspace 結算迴圈、訊號與 leader 監看）發生 panic
+不會讓 process 結束：它會記成一行 `error`，訊息為 `recovered a panic in a background goroutine`，欄位 `goroutine`
+（哪項工作）、`panic` 與 `stack`，迴圈在下一個 tick 繼續執行。唯一的例外是 PostgreSQL leader lock 的 ping 發生 panic：
+lock 已無法確認，因此視同 lock 遺失：伺服器以同樣方式記下 panic，然後不經 drain 停止並以非零值結束，
+與 lock 的連線中斷時相同，由它的 supervisor 重新啟動。
 
 ## 以服務執行
 

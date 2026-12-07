@@ -6,6 +6,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/safego"
 	"github.com/cmj0121/cardout/internal/store"
 )
 
@@ -22,7 +23,7 @@ func settleLoop(ctx context.Context, st store.Store, logger zerolog.Logger) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			settle(ctx, st, logger)
+			safego.Do(logger, "settle workspaces", func() { settle(ctx, st, logger) })
 		}
 	}
 }

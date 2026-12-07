@@ -12,6 +12,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/gitsrc"
+	"github.com/cmj0121/cardout/internal/safego"
 	"github.com/cmj0121/cardout/internal/store"
 )
 
@@ -85,7 +86,7 @@ func (m *MergeChecker) readLater(hash string) {
 			m.logger.Error().Err(err).Str("repo", hash).Msg("first read failed")
 		}
 	}
-	m.bg.Go(read)
+	m.bg.Go(func() { safego.Do(m.logger, "first read", read) })
 }
 
 // unqueue lets readLater queue repository hash again: its read has started or been dropped.
@@ -135,7 +136,7 @@ func (m *MergeChecker) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			m.dispatchDue(ctx)
+			safego.Do(m.logger, "merge check", func() { m.dispatchDue(ctx) })
 		}
 	}
 }
@@ -157,14 +158,16 @@ func (m *MergeChecker) trigger(ws int64, hash string) bool {
 	}
 	ctx := store.InWorkspace(m.loop, ws)
 	m.pool.run(m.loop, ws, hash, true, func() {
-		due, open, err := m.st.MergeDue(ctx, hash)
-		if err != nil || len(due) == 0 && len(open) == 0 {
-			if err != nil && !m.deleted(ctx, hash) {
-				m.logger.Error().Err(err).Str("repo", hash).Msg("merge check: schedule")
+		safego.Do(m.logger, "merge check", func() {
+			due, open, err := m.st.MergeDue(ctx, hash)
+			if err != nil || len(due) == 0 && len(open) == 0 {
+				if err != nil && !m.deleted(ctx, hash) {
+					m.logger.Error().Err(err).Str("repo", hash).Msg("merge check: schedule")
+				}
+				return
 			}
-			return
-		}
-		m.check(ctx, hash)
+			m.check(ctx, hash)
+		})
 	})
 	return true
 }
@@ -209,7 +212,9 @@ func (m *MergeChecker) dispatchDue(ctx context.Context) {
 		if !due {
 			continue
 		}
-		m.pool.run(ctx, ws, repo.Hash, false, func() { m.check(wctx, repo.Hash) })
+		m.pool.run(ctx, ws, repo.Hash, false, func() {
+			safego.Do(m.logger, "merge check", func() { m.check(wctx, repo.Hash) })
+		})
 	}
 }
 

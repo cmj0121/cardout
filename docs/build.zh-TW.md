@@ -14,6 +14,7 @@
 make build              # 建置 bin/cardout
 bin/cardout --version   # cardout <version> (<commit>)；version 來自 git describe，tag v0.1.0 時為 0.1.0
 bin/cardout -v serve    # -v / --verbose 開啟 debug 日誌
+CARDOUT_LOG_FORMAT=json bin/cardout serve   # 每行日誌一個 JSON 物件；見 modes.zh-TW.md 的日誌
 bin/cardout serve       # 提供 http://127.0.0.1:8080（僅限 loopback），card 存於 ./cardout.db
 bin/cardout serve --demo   # 資料庫為空時，填入示範儲存庫與 card
 bin/cardout serve --listen 127.0.0.1:9000   # 任何 loopback 位址皆可，其他位址需要 --public-url
