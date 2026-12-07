@@ -85,8 +85,8 @@ then on it follows its children.
   card: it adds the key to `exclude` and reports `skipped (model <m> unavailable)`.
 - **Dependencies.** A card whose `dependsOn` names cards that have neither passed nor merged lists them in
   `waitingOn`; its pick answers `forbidden` (`<key> waits on <deps>`) and `card_wait` leaves it out. A dependency
-  closed without merging (`closedDeps`) keeps it waiting until a human changes its dependencies; one closed after it
-  merged counts as merged.
+  closed having neither passed nor merged (`closedDeps`) keeps it waiting until a human changes its dependencies;
+  one closed after it passed or merged counts as done.
 - **Missing acceptance criteria.** With `onMissingAc`, a `queued` card without criteria comes back `blocked` from
   its pick, and nothing is held.
 - **Pick token.** A pick returns a `pick_token`, the holder's proof. Every holder tool (`card_status`,

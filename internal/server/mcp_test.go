@@ -1478,8 +1478,9 @@ func TestMCPDependsOn(t *testing.T) {
 	call[pickOut](t, sess, "card_pick", with("key", a.Key))
 }
 
-// TestMCPDependsOnClosedAfterMerge: a dependency merged and then closed frees the card waiting on
-// it for card_wait and card_pick; one closed without merging keeps its card waiting.
+// TestMCPDependsOnClosedAfterMerge: a dependency merged, or passed, and then closed frees the card
+// waiting on it for card_wait and card_pick; one closed having neither passed nor merged keeps its
+// card waiting.
 func TestMCPDependsOnClosedAfterMerge(t *testing.T) {
 	fastWait(t)
 	st := openStore(t)
@@ -1499,21 +1500,27 @@ func TestMCPDependsOnClosedAfterMerge(t *testing.T) {
 		return call[store.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", subject, "ac", []string{"ok"}, "depends_on", deps))
 	}
 	merged := file("merged base")
+	passed := file("passed base")
 	dropped := file("dropped base")
 	after := file("after merged", merged.Key)
+	afterPassed := file("after passed", passed.Key)
 	stuck := file("after dropped", dropped.Key)
-	for _, c := range []store.Card{merged, after, stuck} {
+	for _, c := range []store.Card{merged, passed, after, afterPassed, stuck} {
 		call[cardsOut](t, sess, "card_queue", with("key", c.Key))
 	}
 
-	tok := call[pickOut](t, sess, "card_pick", with("key", merged.Key)).PickToken
-	held := func(kv ...any) map[string]any {
-		return with(append([]any{"key", merged.Key, "pick_token", tok}, kv...)...)
+	pass := func(key string) store.Card {
+		tok := call[pickOut](t, sess, "card_pick", with("key", key)).PickToken
+		held := func(kv ...any) map[string]any {
+			return with(append([]any{"key", key, "pick_token", tok}, kv...)...)
+		}
+		for _, to := range []string{"planning", "processing", "verifying"} {
+			call[store.Card](t, sess, "card_status", held("to", to, "text", "go"))
+		}
+		return call[store.Card](t, sess, "card_pass", held("text", "ok"))
 	}
-	for _, to := range []string{"planning", "processing", "verifying"} {
-		call[store.Card](t, sess, "card_status", held("to", to, "text", "go"))
-	}
-	c := call[store.Card](t, sess, "card_pass", held("text", "ok"))
+	c := pass(merged.Key)
+	pass(passed.Key)
 	res, err := st.MergeCheck(ctx, repoA, store.MergeScan{Landed: []store.Landing{{Key: merged.Key, Base: c.VerifyBase}}, Checked: []string{merged.Key}}, store.System)
 	if err != nil || !slices.Equal(res.Merged, []string{merged.Key}) {
 		t.Fatalf("merge check = %+v, %v", res, err)
@@ -1521,8 +1528,10 @@ func TestMCPDependsOnClosedAfterMerge(t *testing.T) {
 	if _, err := st.CloseMerged(ctx, repoA, "tidy", ada); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.CloseCard(ctx, dropped.Key, "not needed", ada); err != nil {
-		t.Fatal(err)
+	for _, k := range []string{passed.Key, dropped.Key} {
+		if _, err := st.CloseCard(ctx, k, "not needed", ada); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	out := call[cardListOut](t, sess, "card_wait", map[string]any{"repo": repoA, "timeout_seconds": 1, "queued_by": "any"})
@@ -1530,14 +1539,18 @@ func TestMCPDependsOnClosedAfterMerge(t *testing.T) {
 	for _, c := range out.Cards {
 		keys = append(keys, c.Key)
 	}
-	if !slices.Equal(keys, []string{after.Key}) {
-		t.Fatalf("card_wait = %v, want only %s", keys, after.Key)
+	if !slices.Equal(keys, []string{after.Key, afterPassed.Key}) {
+		t.Fatalf("card_wait = %v, want only %s and %s", keys, after.Key, afterPassed.Key)
+	}
+	if got := call[store.Card](t, sess, "card_get", map[string]any{"key": afterPassed.Key}); len(got.WaitingOn) > 0 || len(got.ClosedDeps) > 0 {
+		t.Fatalf("%s: waitingOn = %v, closedDeps = %v", afterPassed.Key, got.WaitingOn, got.ClosedDeps)
 	}
 	if got := call[store.Card](t, sess, "card_get", map[string]any{"key": stuck.Key}); !slices.Equal(got.ClosedDeps, []string{dropped.Key}) {
 		t.Fatalf("closedDeps of %s = %v", stuck.Key, got.ClosedDeps)
 	}
 	callFail(t, sess, "card_pick", with("key", stuck.Key), "forbidden")
 	call[pickOut](t, sess, "card_pick", with("key", after.Key))
+	call[pickOut](t, sess, "card_pick", with("key", afterPassed.Key))
 }
 
 func TestMCPCardLinkDependsOn(t *testing.T) {

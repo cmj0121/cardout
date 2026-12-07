@@ -229,9 +229,9 @@ task 或 bug 可以**相依**同一儲存庫的其他 task 或 bug：它的 `dep
   是因為下一張 card 可以疊在它尚未落地的 branch 上（見[疊著的 card](#疊著的-card)），merge 檢查會等 base。
 - **誰會等待。** 相依尚未滿足的 `initial` 或 `queued` card 會在 `waitingOn` 列出它。`card_wait` 不回傳這種 card，
   認領它會回應 `forbidden`（`<key> waits on <deps>`）。已經開始（`planning` 或之後）的 card 不受影響。
-- **相依的 card 被關閉。** 沒有 merged 就被關閉時，它永遠不會通過，所以 card 留在 `queued` 等待，不會被派出；
-  card 會在 `closedDeps` 列出它，看板顯示原因。由人類移除或替換這個相依。merged 之後才被關閉的相依（例如看板的
-  「關閉所有已合併的卡片」）仍算作 merged。
+- **相依的 card 被關閉。** 既沒通過也沒 merged 就被關閉時，它永遠不會通過，所以 card 留在 `queued` 等待，不會
+  被派出；card 會在 `closedDeps` 列出它，看板顯示原因。由人類移除或替換這個相依。通過或 merged 之後才被關閉的
+  相依（例如看板的「關閉所有已合併的卡片」）算作完成，不再擋住 card。
 - **設定方式。** 建立時（`card_file`、`card_file_tree` 的每個節點）、持有者以 `card_link` 的 `depends_on`，
   或人類在看板的 card 編輯表單、`PATCH` 的 `dependsOn`。每個相依都必須存在、在同一儲存庫、是另一張 task 或 bug、
   不是 `closed`，而且相依關係不能形成環。一張 card 最多 50 個相依，`merged` 或 `closed` card 的相依不能再變更。

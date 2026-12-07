@@ -142,7 +142,7 @@ type、上層或（看板上顯示的）status 有變的每張 card，含 `key`�
 | `pick`                                 | agent 持有 card 時為 `{at, agent, model, leaseUntil}`，否則為 `null`。  |
 | `branch`、`pr`、`agent`、`model`       | 工作成果的位置與由誰處理；未設定時為 `null`。                           |
 | `issue`                                | 連結的 [GitHub issue](#github-issue)，否則為 `null`。                   |
-| `dependsOn`、`waitingOn`、`closedDeps` | 它的[相依](lifecycle.zh-TW.md#相依)：全部、尚未完成的、已關閉的。       |
+| `dependsOn`、`waitingOn`、`closedDeps` | 它的[相依](lifecycle.zh-TW.md#相依)：全部、尚未完成的、未完成就關閉的。 |
 | `stackedOn`                            | [疊著的](lifecycle.zh-TW.md#疊著的-card) base card，否則為 `null`。     |
 | `passedAt`、`verifyFailures`           | 通過驗證的時間（之前為 `null`）；驗證失敗的次數。                       |
 | `reviewRounds`                         | 上次離開 `blocked` 後，pull request 被 Request changes 的次數。         |
