@@ -252,7 +252,7 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	lc, leaderErr := followLeader(lc, lost, logger)
 	defer func() { err = errors.Join(err, leaderErr()) }()
 	ctx = lc.drain
-	st, err := openDB(ctx, cfg, box, logger)
+	st, err := openDB(ctx, cfg, box, logger, store.WithLeaderFence())
 	if err != nil {
 		return err
 	}

@@ -71,6 +71,14 @@ non-zero at once, so its supervisor restarts it to wait for the lock again. `car
 `cardout migrate down-to` refuse when the server holds the lock. `cardout export` does not take it, so it can run
 while the server is up.
 
+Until it notices, an old PostgreSQL leader whose lock session has ended could still write while a new process holds
+the lock. Writes are fenced against that: `serve` and `import` take a new leader epoch in the one-row
+`leader_fence` table when they open the database, and every write reads that row under a share lock before it
+changes anything. A write that finds a newer epoch is rolled back and answers `503` (`busy`) with
+`this process is no longer the leader`, so no write of the old process commits after the new one took over. The new
+leader's epoch bump waits for the old leader's writes already in flight, which commit before it. SQLite keeps the
+table but never reads it: its file lock cannot be lost.
+
 `cardout export` never migrates the database. It refuses a schema older or newer than the binary's, naming both
 versions, a database with no CardOut schema, and a SQLite file that does not exist, and leaves each as it was. Export
 with the binary that matches the schema, or start this binary's server once to migrate first. `cardout import` and

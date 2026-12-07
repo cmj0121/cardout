@@ -65,6 +65,12 @@ service mode 的 `cardout`，它的 GitHub 登入經 `CARDOUT_GITHUB_URL` 走同
 lock 時，`cardout import` 與 `cardout migrate down-to` 會拒絕執行。`cardout export` 不取 lock，因此 server 在跑時也能
 匯出。
 
+PostgreSQL 舊 leader 的 lock session 已結束、但它還沒發現時，新行程已經拿到 lock，舊行程仍可能寫入。寫入因此加上 fencing：
+`serve` 與 `import` 開啟資料庫時，在單列表 `leader_fence` 取得新的 leader epoch，之後每次寫入在修改任何資料前，先以
+share lock 讀這一列。讀到較新 epoch 的寫入會 rollback，回應 `503`（`busy`）與 `this process is no longer the leader`，
+所以新 leader 接手後，舊行程不會再有任何寫入 commit。新 leader 遞增 epoch 時會等舊 leader 進行中的寫入結束，那些寫入
+在它之前 commit。SQLite 保留這張表但從不讀它：檔案鎖不會遺失。
+
 `cardout export` 從不 migrate 資料庫。schema 比這個 binary 舊或新（訊息會列出兩個版本）、資料庫沒有 CardOut schema，
 或 SQLite 檔案不存在時，它都會拒絕，並保持資料庫原狀。請用與 schema 相符的 binary 匯出，或先以這個 binary 啟動一次
 server 完成 migrate。`cardout import` 與 `cardout serve` 仍會 migrate。
