@@ -194,6 +194,8 @@ export default {
   "board.empty.processing": "No work in progress",
   "board.empty.verifying": "Nothing waiting for checks",
   "board.empty.merged": "Landed work shows here",
+  "board.notice.empty.title": "Empty board",
+  "board.notice.miss.title": "No matches",
   "board.menu.label": "Card actions for {key}",
   "board.menu.tip": "Card actions",
   "board.menu.list": "Actions for {key}",

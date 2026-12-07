@@ -164,8 +164,8 @@ export function emptyCopy(status, filtered) {
   return { icon: EMPTY[status], text: t(`board.empty.${status}`) };
 }
 
-// Which notice replaces the columns: "empty" when the repo has no card on
-// the board, "miss" when a filter or search shows none, else null.
+// Which notice floats over the columns: "empty" when the repo has no card
+// on the board, "miss" when a filter or search shows none, else null.
 export function noticeKind({ total, shown, filtered }) {
   if (filtered) return shown === 0 ? "miss" : null;
   return total === 0 ? "empty" : null;
@@ -180,21 +180,34 @@ export const newCardAction = (onClick, className = "") =>
     onClick,
   });
 
-// What stands in for the columns: one line and one next step. An empty
-// board offers New card; a filter miss offers Clear filter with the count.
+// What floats over the veiled columns: a title, one line and one next step.
+// An empty board offers New card; a filter miss offers Clear filter with
+// the count. Its title names it; the slot it goes in reads it out.
 export function boardNotice(kind, { total = 0, onCreate, onClear }) {
-  if (kind === "empty")
-    return h(
+  const title = h(
+    "h2",
+    { class: "board-notice-title", id: "board-notice-title" },
+    t(`board.notice.${kind}.title`),
+  );
+  const frame = (...body) =>
+    h(
       "section",
-      { class: "board-notice board-notice-empty" },
+      {
+        class: `board-notice board-notice-${kind}`,
+        "aria-labelledby": "board-notice-title",
+      },
+      ...body,
+    );
+  if (kind === "empty")
+    return frame(
       icon("tray"),
+      title,
       h("p", { class: "empty" }, t("board.empty.board")),
       newCardAction(onCreate),
     );
-  return h(
-    "section",
-    { class: "board-notice board-notice-miss" },
+  return frame(
     illustration("no-match"),
+    title,
     h("p", { class: "empty" }, t("board.empty.filtered")),
     h(
       "p",
@@ -208,6 +221,14 @@ export function boardNotice(kind, { total = 0, onCreate, onClear }) {
       onClick: onClear,
     }),
   );
+}
+
+// Columns under the notice stay in view, blurred and out of reach: inert
+// takes them out of focus, drag and the accessibility tree.
+export function veil(el, on) {
+  el.classList.toggle("board-veiled", on);
+  if (on) el.setAttribute("inert", "");
+  else el.removeAttribute("inert");
 }
 
 export const menuLabel = (card) =>
@@ -1459,12 +1480,21 @@ export function render(root, ctx) {
     focus ??= tileFocus(root);
     unhook();
     clear(root);
-    const slot = h("div", { class: "board-notice-slot" });
+    // Stays in the stage, so screen readers hear the notice it is given.
+    const slot = h("div", {
+      class: "board-notice-slot",
+      "aria-live": "polite",
+    });
     const picker = single ? columnPicker(cards, pickColumn) : null;
+    let showing = null;
     refresh = () => {
       const shown = applySearch(root, searched, query);
       const filtered = f.type.length > 0 || query.trim() !== "";
       const kind = noticeKind({ total, shown, filtered });
+      // Each keystroke of a missing search keeps the notice it shows: no
+      // replayed entrance, no repeated announcement.
+      if (kind === showing) return;
+      showing = kind;
       slot.replaceChildren(
         ...(kind
           ? [
@@ -1476,8 +1506,8 @@ export function render(root, ctx) {
             ]
           : []),
       );
-      board.hidden = kind !== null;
-      if (picker) picker.hidden = kind !== null;
+      veil(board, kind !== null);
+      if (picker) veil(picker, kind !== null);
     };
     root.append(
       boardBar({ filter: f, side, go, search, workspace }),
@@ -1489,9 +1519,13 @@ export function render(root, ctx) {
           onLink: () => linkSignIn({ api, toast, repo: current }),
         }),
       ].filter(Boolean),
-      slot,
-      ...(picker ? [picker] : []),
-      board,
+      h(
+        "div",
+        { class: "board-stage" },
+        slot,
+        ...(picker ? [picker] : []),
+        board,
+      ),
     );
     searched = cards;
     refresh();
