@@ -1478,6 +1478,68 @@ func TestMCPDependsOn(t *testing.T) {
 	call[pickOut](t, sess, "card_pick", with("key", a.Key))
 }
 
+// TestMCPDependsOnClosedAfterMerge: a dependency merged and then closed frees the card waiting on
+// it for card_wait and card_pick; one closed without merging keeps its card waiting.
+func TestMCPDependsOnClosedAfterMerge(t *testing.T) {
+	fastWait(t)
+	st := openStore(t)
+	ctx := context.Background()
+	sess := mcpSession(t, mcpServerOn(t, st, WithReader(newFakeReader())).URL)
+	const agent = "claude-run-1"
+	ada := store.Actor{Kind: "human", Name: "ada"}
+	with := func(kv ...any) map[string]any {
+		m := map[string]any{"agent": agent}
+		for i := 0; i < len(kv); i += 2 {
+			m[kv[i].(string)] = kv[i+1]
+		}
+		return m
+	}
+	call[store.Repo](t, sess, "repo_register", with("url", "https://example.invalid/t/a"))
+	file := func(subject string, deps ...string) store.Card {
+		return call[store.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", subject, "ac", []string{"ok"}, "depends_on", deps))
+	}
+	merged := file("merged base")
+	dropped := file("dropped base")
+	after := file("after merged", merged.Key)
+	stuck := file("after dropped", dropped.Key)
+	for _, c := range []store.Card{merged, after, stuck} {
+		call[cardsOut](t, sess, "card_queue", with("key", c.Key))
+	}
+
+	tok := call[pickOut](t, sess, "card_pick", with("key", merged.Key)).PickToken
+	held := func(kv ...any) map[string]any {
+		return with(append([]any{"key", merged.Key, "pick_token", tok}, kv...)...)
+	}
+	for _, to := range []string{"planning", "processing", "verifying"} {
+		call[store.Card](t, sess, "card_status", held("to", to, "text", "go"))
+	}
+	c := call[store.Card](t, sess, "card_pass", held("text", "ok"))
+	res, err := st.MergeCheck(ctx, repoA, store.MergeScan{Landed: []store.Landing{{Key: merged.Key, Base: c.VerifyBase}}, Checked: []string{merged.Key}}, store.System)
+	if err != nil || !slices.Equal(res.Merged, []string{merged.Key}) {
+		t.Fatalf("merge check = %+v, %v", res, err)
+	}
+	if _, err := st.CloseMerged(ctx, repoA, "tidy", ada); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CloseCard(ctx, dropped.Key, "not needed", ada); err != nil {
+		t.Fatal(err)
+	}
+
+	out := call[cardListOut](t, sess, "card_wait", map[string]any{"repo": repoA, "timeout_seconds": 1, "queued_by": "any"})
+	var keys []string
+	for _, c := range out.Cards {
+		keys = append(keys, c.Key)
+	}
+	if !slices.Equal(keys, []string{after.Key}) {
+		t.Fatalf("card_wait = %v, want only %s", keys, after.Key)
+	}
+	if got := call[store.Card](t, sess, "card_get", map[string]any{"key": stuck.Key}); !slices.Equal(got.ClosedDeps, []string{dropped.Key}) {
+		t.Fatalf("closedDeps of %s = %v", stuck.Key, got.ClosedDeps)
+	}
+	callFail(t, sess, "card_pick", with("key", stuck.Key), "forbidden")
+	call[pickOut](t, sess, "card_pick", with("key", after.Key))
+}
+
 func TestMCPCardLinkDependsOn(t *testing.T) {
 	sess := mcpSession(t, mcpServer(t).URL)
 	const agent = "claude-run-1"

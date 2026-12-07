@@ -202,6 +202,85 @@ func TestDependsOnDispatch(t *testing.T) {
 	}
 }
 
+// TestDependsOnClosedAfterMerge: a dependency closed after it merged is done, so the card waiting
+// on it is free; one closed without merging, even after its pass, still holds it back.
+func TestDependsOnClosedAfterMerge(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name  string
+		close func(t *testing.T, s *SQL, dep string)
+		waits bool
+	}{
+		{"merged then CloseMerged", func(t *testing.T, s *SQL, dep string) {
+			merge(t, s, dep)
+			if _, err := s.CloseMerged(ctx, repoA, "tidy", human); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"merged then CloseCard", func(t *testing.T, s *SQL, dep string) {
+			merge(t, s, dep)
+			if _, err := s.CloseCard(ctx, dep, "done", human); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"passed then closed", func(t *testing.T, s *SQL, dep string) {
+			passed(t, s, dep)
+			if _, err := s.CloseCard(ctx, dep, "dropped", human); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		{"closed unworked", func(t *testing.T, s *SQL, dep string) {
+			if _, err := s.CloseCard(ctx, dep, "dropped", human); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := fixture(t)
+			dep, w := ka(3), ka(4)
+			depend(t, s, w, human, dep)
+			giveAC(t, s, w)
+			queue(t, s, w)
+			tc.close(t, s, dep)
+			if c, _ := s.GetCard(ctx, dep); c.Status != "closed" {
+				t.Fatalf("dependency status = %s", c.Status)
+			}
+
+			want := []string{}
+			if tc.waits {
+				want = []string{dep}
+			}
+			got, _ := s.GetCard(ctx, w)
+			listed, err := s.ListCards(ctx, CardFilter{Repo: repoA})
+			if err != nil {
+				t.Fatal(err)
+			}
+			i := slices.IndexFunc(listed, func(c Card) bool { return c.Key == w })
+			for _, c := range []Card{got, listed[i]} {
+				if !slices.Equal(c.WaitingOn, want) || !slices.Equal(c.ClosedDeps, want) {
+					t.Fatalf("waitingOn = %v, closedDeps = %v, want %v", c.WaitingOn, c.ClosedDeps, want)
+				}
+			}
+			_, err = s.PickCard(ctx, w, nil, agentB)
+			if tc.waits {
+				wantCode(t, err, Forbidden)
+			} else if err != nil {
+				t.Fatalf("pick = %v", err)
+			}
+		})
+	}
+}
+
+// merge passes key and lands it through the merge check.
+func merge(t *testing.T, s *SQL, key string) {
+	t.Helper()
+	passed(t, s, key)
+	res, err := s.MergeCheck(context.Background(), repoA, MergeScan{Landed: []Landing{{Key: key}}, Checked: []string{key}}, System)
+	if err != nil || !slices.Equal(res.Merged, []string{key}) {
+		t.Fatalf("merge %s: %+v, %v", key, res, err)
+	}
+}
+
 func TestMigrationDependsOn(t *testing.T) {
 	ctx := context.Background()
 	var db *sql.DB
