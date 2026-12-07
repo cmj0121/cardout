@@ -1435,11 +1435,15 @@ body:has(.board) #app,
   color: var(--landed);
 }
 
+/* The one column's hidden tips (they flip upward when shown near the
+   bottom) are clipped at the board's foot, so they never make the page
+   scroll. */
 .board-single {
   flex-direction: column;
   align-items: stretch;
   padding-top: 0;
   overflow-x: visible;
+  overflow-y: clip;
   scroll-snap-type: none;
 }
 
@@ -1493,13 +1497,16 @@ body:has(.board) #app,
 }
 
 /* The board and its column picker, with the notice floating over both in
-   one grid cell: the stage is as tall as the taller of the two, so the
-   notice never spills past it and the columns never move when it goes. */
+   one grid cell, so the columns never move when it goes. The stage and its
+   board row take only the screen left below the navbar (min-height 0,
+   minmax(0, 1fr)), so a long column scrolls in its .stack instead of
+   growing the page. */
 .board-stage {
   flex: 1;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto 1fr;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
 }
 
 .board-stage > .column-picker {

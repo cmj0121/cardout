@@ -111,6 +111,8 @@ repository first.
   its goal verification proposed; **Unblock…** sends it to `verifying` for another check or to `merged` to accept it.
   A blocked empty goal waits on the tasks its planning agent proposed; **Unblock…** sends it to `queued`, the go-ahead
   for the agent to file them, or to `initial` to queue it later.
+- The board fits the screen below the navbar: a column longer than the screen scrolls on its own, and the page,
+  the navbar and the other columns stay put. Columns wider than the screen still scroll sideways.
 - On a narrow screen the board shows one column at a time, with a status picker.
 - When GitHub refuses a repo's token (`repository unreadable: auth`), the board and **Repo setup** say so under
   the navbar: a repo reading with a GitHub sign-in's token offers **Sign in to GitHub again**, which renews the
