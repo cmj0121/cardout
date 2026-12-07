@@ -89,6 +89,25 @@ after the update. The install index's `curl` command still updates the skill too
 When it cannot check (the server is unreachable or too old to have `skill_version`), it says the version could not
 be confirmed and carries on.
 
+### Skills per agent
+
+The server serves a skill for each agent it knows, each with its own files, install index and version. Today that
+is `claude`, the skill described above; other agents are added by their own cards.
+
+| Path                     | What it serves                                                                      |
+| ------------------------ | ----------------------------------------------------------------------------------- |
+| `GET /skill/`            | The Claude Code install index above, listing every agent and its `/skill/<agent>/`. |
+| `GET /skill/<agent>/`    | That agent's own install index.                                                     |
+| `GET /skill/<agent>/<f>` | That agent's skill file `<f>`, and `VERSION` its version.                           |
+| `GET /skill/cardout/<f>` | The `claude` files, as before skills were served per agent.                         |
+
+An unknown agent or file answers `404`. Each agent's version covers only its own files, so editing one agent's skill
+never changes another's version. Every path under `/skill/` follows the same access rule as `/skill/` itself (see
+[In service mode](#in-service-mode)).
+
+`skill_version` and `skill_install` take an optional `agent`, such as `claude`. Without it they answer for `claude`,
+exactly as before; an agent the server does not serve answers `invalid`, naming the agents it does.
+
 ## The endpoint
 
 | Property      | Value                                                                                                |
@@ -196,7 +215,8 @@ repository or cannot read it.
 | `skill_version` | Anyone       | Returns `{version}`, the version of the skill this server serves at `/skill/`. |
 | `skill_install` | Anyone       | Returns `{version, files, command}`: a script writing the skill; no token.     |
 
-See [Skill version](#skill-version).
+Both take an optional `agent` (default `claude`); an unknown one answers `invalid`. See
+[Skill version](#skill-version) and [Skills per agent](#skills-per-agent).
 
 ### Run reports
 
