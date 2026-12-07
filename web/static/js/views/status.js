@@ -29,6 +29,8 @@ import { markdown } from "../markdown.js";
 import { shortKey } from "../cardkey.js";
 import { batchResults, createBatch } from "./batch.js";
 import { field } from "./create.js";
+import { proposalOf } from "../proposal.js";
+import { openFileProposal, proposalButton } from "./file-proposal.js";
 
 export { noReason };
 
@@ -99,7 +101,13 @@ export function blockReasonView(card) {
 }
 
 // selectable: the row leads with a checkbox that picks it for a batch.
-export function blockedRow(card, { selectable = false } = {}) {
+// onPropose(card, roots, button): a goal whose block proposes cards gets a
+// button that opens the File proposed cards dialog.
+export function blockedRow(
+  card,
+  { selectable = false, onPropose = null } = {},
+) {
+  const roots = onPropose ? proposalOf(card) : null;
   const at = blockEvent(card)?.at ?? card.updatedAt;
   return h(
     "li",
@@ -147,6 +155,7 @@ export function blockedRow(card, { selectable = false } = {}) {
     h(
       "p",
       { class: "blocked-actions" },
+      roots && proposalButton((button) => onPropose(card, roots, button)),
       iconAction("a", {
         name: "unblock",
         label: t("card.unblockTitle", { key: shortKey(card) }),
@@ -174,7 +183,7 @@ export const BLOCK_GROUPS = ["decision", "limit"];
 // hold(promise) wraps an open form and a run so a live redraw waits for them.
 export function blockedSections(
   cards,
-  { batch = null, actions = [], hold = (work) => work } = {},
+  { batch = null, actions = [], hold = (work) => work, onPropose = null } = {},
 ) {
   const byGroup = new Map(
     BLOCK_GROUPS.map((group) => [
@@ -207,7 +216,7 @@ export function blockedSections(
         ? h(
             "ol",
             { class: "stack status-list" },
-            rows.map((c) => blockedRow(c, { selectable: !!batch })),
+            rows.map((c) => blockedRow(c, { selectable: !!batch, onPropose })),
           )
         : h("p", { class: "empty" }, t("status.groupEmpty")),
     );
@@ -661,6 +670,21 @@ export function render(root, { api, route, go, toast }) {
           batch,
           actions: [batchRetry(api), batchClose(api, { open })],
           hold: (work) => held.hold(work),
+          onPropose: (card, roots, opener) =>
+            openFileProposal(document.getElementById("dialog"), {
+              card,
+              roots,
+              api,
+              toast,
+              opener,
+              // A redraw replaces the row: focus its new button, else the
+              // Blocked link once the row is gone.
+              fallback: () =>
+                root.querySelector(
+                  `.blocked-row[data-key="${card.key}"] .proposal-button`,
+                ) ?? root.querySelector(".side-link[data-status=blocked]"),
+              refresh: draw,
+            }),
         })
       : cards.length > 0
         ? h(
