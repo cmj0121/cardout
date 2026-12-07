@@ -65,6 +65,8 @@ type SQL struct {
 	grace      time.Duration  // how long a workspace over its plan stays writable; see WithGraceDays
 	logger     zerolog.Logger // warnings the store survives, such as a token use it could not note
 	noMigrate  bool           // Open checks the schema version instead of migrating; see WithoutMigrate
+	fence      bool           // Open takes a new leader epoch and every write checks it; see WithLeaderFence
+	epoch      int64          // the leader epoch Open took; 0 when writes are not fenced
 }
 
 var _ Store = (*SQL)(nil)
@@ -123,6 +125,14 @@ func WithoutMigrate() Option {
 	return func(s *SQL) { s.noMigrate = true }
 }
 
+// WithLeaderFence makes this store the leader's: on PostgreSQL, Open bumps the leader epoch
+// in leader_fence, and every write checks that it is still the latest, failing with Busy
+// once another process has bumped it. Only a caller holding the leader lock passes it, and
+// only after taking the lock. A SQLite file lock cannot be lost, so SQLite ignores it.
+func WithLeaderFence() Option {
+	return func(s *SQL) { s.fence = true }
+}
+
 // Open connects to the database cfg names and migrates it.
 func Open(ctx context.Context, cfg Config, opts ...Option) (*SQL, error) {
 	s := &SQL{now: time.Now, rand: rand.Reader, grace: DefaultGraceDays * 24 * time.Hour, logger: zerolog.Nop()}
@@ -148,6 +158,12 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*SQL, error) {
 		err = checkSchema(ctx, db, d, p)
 	} else if _, err = p.Up(ctx); err != nil {
 		err = fmt.Errorf("migrate %s database: %w", d.name(), err) // the DSN may hold a password
+	}
+	if err == nil && s.fence && !s.single {
+		err = db.QueryRowContext(ctx, "UPDATE leader_fence SET epoch = epoch + 1 WHERE id = 1 RETURNING epoch").Scan(&s.epoch)
+		if err != nil {
+			err = fmt.Errorf("take the leader epoch: %w", err)
+		}
 	}
 	if err != nil {
 		closeQuietly(db)
@@ -435,6 +451,10 @@ func (s *SQL) writeTx(ctx context.Context, key string, gate bool, workspace int6
 	if err != nil {
 		return err
 	}
+	if err := s.fenced(ctx, tx); err != nil {
+		rollback(tx)
+		return err
+	}
 	if err := s.scope(ctx, tx); err != nil {
 		rollback(tx)
 		return err
@@ -454,6 +474,23 @@ func (s *SQL) writeTx(ctx context.Context, key string, gate bool, workspace int6
 		return pgCode(err)
 	}
 	return pgCode(tx.Commit())
+}
+
+// fenced fails with Busy when a newer leader has bumped the epoch since Open took it. The share
+// lock it reads under holds the bump off until tx ends, and a bump that committed first is the
+// row it reads, so no write of an old leader commits after the new one took over.
+func (s *SQL) fenced(ctx context.Context, tx *sql.Tx) error {
+	if s.epoch == 0 {
+		return nil
+	}
+	var epoch int64
+	if err := tx.QueryRowContext(ctx, "SELECT epoch FROM leader_fence WHERE id = 1 FOR SHARE").Scan(&epoch); err != nil {
+		return err
+	}
+	if epoch != s.epoch {
+		return fail(Busy, "this process is no longer the leader: another cardout process took over the database (leader epoch %d, this process holds %d)", epoch, s.epoch)
+	}
+	return nil
 }
 
 // pgCode turns a PostgreSQL unique violation (SQLSTATE 23505) into Conflict, so a

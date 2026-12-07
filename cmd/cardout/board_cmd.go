@@ -70,7 +70,7 @@ func (c *ImportCmd) Run(logger zerolog.Logger) (err error) {
 	if err != nil {
 		return err
 	}
-	st, err := openDB(ctx, cfg, nil, logger)
+	st, err := openDB(ctx, cfg, nil, logger, store.WithLeaderFence())
 	if err != nil {
 		return err
 	}
