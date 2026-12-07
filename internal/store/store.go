@@ -123,6 +123,8 @@ type Card struct {
 	PassedAt       *string  `json:"passedAt"` // null until card_pass
 	VerifyFailures int      `json:"verifyFailures"`
 	ReviewRounds   int      `json:"reviewRounds"` // "Request changes" handbacks since it last left blocked
+	Routine        bool     `json:"routine"`      // a task that starts over from initial each time a round of it ends
+	Round          int      `json:"round"`        // rounds of a routine task finished so far
 	MergeChecks    int      `json:"mergeChecks"`
 	MergeDueAt     *string  `json:"mergeDueAt"` // null unless passed
 	VerifyBase     *string  `json:"verifyBase"` // default-branch head when the card last entered verifying; null when unknown
@@ -192,6 +194,7 @@ type NewTree struct {
 	AC                     []string
 	Agent, Model           *string  // nil or blank = none
 	DependsOn              []string // keys of existing cards this one waits on
+	Routine                bool     // a routine task; a task only
 	Children               []NewTree
 }
 
@@ -364,6 +367,7 @@ type NewCard struct {
 	Parent                       *string
 	Agent, Model                 *string  // nil or blank = none
 	DependsOn                    []string // keys of the cards it waits on; a task or bug only
+	Routine                      bool     // a routine task; a task only
 	Place                        string   // "top" | "bottom"; "" -> "bottom"
 	Issue                        *Issue   // set only by ImportIssues
 }
@@ -383,6 +387,7 @@ type CardPatch struct {
 	SetModel               bool // true -> Model applies (nil or blank clears it)
 	Model                  *string
 	DependsOn              *[]string // non-nil -> replaces the dependencies (empty clears them)
+	Routine                *bool     // non-nil -> sets whether it is a routine task (a task only)
 }
 
 // Convert modes: how ConvertCard reshapes the cards beneath a card whose type changes level.

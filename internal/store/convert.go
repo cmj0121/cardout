@@ -122,8 +122,11 @@ func (s *SQL) convert(ctx context.Context, tx *sql.Tx, key string, in Convert, b
 		return "", nil, err
 	}
 	for _, k := range v.subtree {
+		if v.cards[k].Routine && v.typ[k] != "task" {
+			return "", nil, fail(Invalid, "%s: a routine task must stay a task", k)
+		}
 		if level(v.cards[k].Type) == 2 && level(v.typ[k]) < 2 {
-			if err := s.noDependents(ctx, tx, v.cards[k]); err != nil {
+			if err := s.noDependents(ctx, tx, v.cards[k], "it must stay a task or bug"); err != nil {
 				if e, ok := errors.AsType[*Error](err); ok {
 					return "", nil, fail(e.Code, "%s: %s", k, e.Message)
 				}
