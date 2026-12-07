@@ -13,6 +13,7 @@ board, and rolls the database back for an older release. To run it in a containe
 make build              # builds bin/cardout
 bin/cardout --version   # cardout <version> (<commit>); version from git describe, 0.1.0 on tag v0.1.0
 bin/cardout -v serve    # -v / --verbose enables debug logging
+CARDOUT_LOG_FORMAT=json bin/cardout serve   # one JSON object per log line; see Logs in modes.md
 bin/cardout serve       # serves http://127.0.0.1:8080 (loopback only), cards in ./cardout.db
 bin/cardout serve --demo   # seeds demo repositories and cards when the database is empty
 bin/cardout serve --listen 127.0.0.1:9000   # any loopback address; others need --public-url
