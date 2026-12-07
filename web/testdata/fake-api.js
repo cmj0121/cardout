@@ -51,6 +51,7 @@ export const DEFAULT_RULES = {
   onMissingAc: true,
   handleTimeMinutes: 30,
   parallel: 3,
+  mergeMethod: "merge",
   language: "",
   skills: [],
   mergeIntervalMinutes: 15,

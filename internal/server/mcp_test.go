@@ -181,7 +181,7 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 	callFail(t, sess, "repo_register", a("name", "again", "url", "https://example.invalid/cmj/cardout.git"), "conflict")
 
 	synced := call[repoSyncOut](t, sess, "repo_sync", a("repo", repoA, "rules_yaml",
-		"version: 1\nrepo:\n  hash: "+repoA+"\nverify:\n  - make test\nblocked:\n  max_retries: 3\nagents:\n  language: zh-TW\n  auto_queued_by: any\n  skills: [wisdom:code, wisdom:review]\n"))
+		"version: 1\nrepo:\n  hash: "+repoA+"\nverify:\n  - make test\nblocked:\n  max_retries: 3\nagents:\n  language: zh-TW\n  auto_queued_by: any\n  merge_method: rebase\n  skills: [wisdom:code, wisdom:review]\n"))
 	if synced.Repo.Hash != repoA || synced.Source != "agent" || !slices.Equal(synced.Rules.Verify, []string{"make test"}) {
 		t.Fatalf("repo_sync = %+v", synced)
 	}
@@ -193,6 +193,9 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 	}
 	if synced.Rules.AutoQueuedBy != "any" {
 		t.Errorf("repo_sync autoQueuedBy = %q, want any", synced.Rules.AutoQueuedBy)
+	}
+	if synced.Rules.MergeMethod != "rebase" {
+		t.Errorf("repo_sync mergeMethod = %q, want rebase", synced.Rules.MergeMethod)
 	}
 	if !slices.Equal(synced.Rules.Skills, []string{"wisdom:code", "wisdom:review"}) {
 		t.Errorf("repo_sync skills = %v", synced.Rules.Skills)
@@ -206,6 +209,9 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 	}
 	if rules.AutoQueuedBy != "any" {
 		t.Errorf("repo_rules autoQueuedBy = %q, want any", rules.AutoQueuedBy)
+	}
+	if rules.MergeMethod != "rebase" {
+		t.Errorf("repo_rules mergeMethod = %q, want rebase", rules.MergeMethod)
 	}
 	if !slices.Equal(rules.Skills, []string{"wisdom:code", "wisdom:review"}) {
 		t.Errorf("repo_rules skills = %v", rules.Skills)
@@ -1640,7 +1646,7 @@ func TestMCPRepoSyncHomeDefaults(t *testing.T) {
 	const url = "https://github.com/cmj/cardout"
 	sess := mcpSession(t, mcpServerWith(t, rd).URL)
 	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "url": url})
-	const home = "version: 1\nverify:\n  - make test\nagents:\n  parallel: 5\n  language: zh-TW\n"
+	const home = "version: 1\nverify:\n  - make test\nagents:\n  parallel: 5\n  language: zh-TW\n  merge_method: squash\n"
 
 	before := callTool(t, sess, "repo_sync", map[string]any{"agent": "a", "repo": repoA})
 	if strings.Contains(resultText(before), `"sources"`) {
@@ -1654,7 +1660,8 @@ func TestMCPRepoSyncHomeDefaults(t *testing.T) {
 		t.Fatalf("repo_sync with home defaults = %+v", synced)
 	}
 	rules := call[repoRulesOut](t, sess, "repo_rules", map[string]any{"repo": repoA})
-	if rules.Parallel != 5 || rules.Sources["agents.language"] != "home" {
+	if rules.Parallel != 5 || rules.Sources["agents.language"] != "home" || rules.MergeMethod != "squash" ||
+		rules.Sources["agents.merge_method"] != "home" {
 		t.Fatalf("repo_rules under home defaults = %+v", rules)
 	}
 
@@ -1666,10 +1673,11 @@ func TestMCPRepoSyncHomeDefaults(t *testing.T) {
 	}
 
 	// Both: the repository file wins key by key, its list replaces the home one.
-	rd.setFile(url, "version: 1\nverify:\n  - go test ./...\nagents:\n  parallel: 2\n")
+	rd.setFile(url, "version: 1\nverify:\n  - go test ./...\nagents:\n  parallel: 2\n  merge_method: merge\n")
 	synced = call[repoSyncOut](t, sess, "repo_sync", map[string]any{"agent": "claude-x-1", "repo": repoA, "defaults_yaml": home})
 	if synced.Rules.Parallel != 2 || synced.Rules.Language != "zh-TW" || !slices.Equal(synced.Rules.Verify, []string{"go test ./..."}) ||
-		synced.Sources["agents.parallel"] != "repo" || synced.Sources["verify"] != "repo" || synced.Sources["agents.language"] != "home" {
+		synced.Sources["agents.parallel"] != "repo" || synced.Sources["verify"] != "repo" || synced.Sources["agents.language"] != "home" ||
+		synced.Rules.MergeMethod != "merge" || synced.Sources["agents.merge_method"] != "repo" {
 		t.Fatalf("repo_sync with both = %+v", synced)
 	}
 
@@ -1684,6 +1692,12 @@ func TestMCPRepoSyncHomeDefaults(t *testing.T) {
 	res := callTool(t, sess, "repo_sync", map[string]any{"agent": "a", "repo": repoA, "defaults_yaml": "version: 1\nagents:\n  parallel: 99\n"})
 	if !res.IsError || !strings.HasPrefix(resultText(res), "invalid: defaults_yaml (the agent's ~/.cardout.yaml or ~/.cardout.yml): agents.parallel") {
 		t.Fatalf("bad defaults: %q", resultText(res))
+	}
+
+	// A bad merge_method is invalid and names the key.
+	res = callTool(t, sess, "repo_sync", map[string]any{"agent": "a", "repo": repoA, "defaults_yaml": "version: 1\nagents:\n  merge_method: ff\n"})
+	if !res.IsError || !strings.HasPrefix(resultText(res), "invalid: defaults_yaml (the agent's ~/.cardout.yaml or ~/.cardout.yml): agents.merge_method") {
+		t.Fatalf("bad merge_method: %q", resultText(res))
 	}
 
 	// A sync without defaults_yaml, as an older skill makes, answers exactly as before and clears them.

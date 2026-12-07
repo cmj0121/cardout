@@ -93,6 +93,7 @@ Use `rules` for the rest of the run:
 | `visibility`           | `public` or `private`: whether search engines may index it.      |
 | `parallel`             | Most sub-agents working cards at once; a run may use fewer.      |
 | `autoMerge`            | Default false; true: after a pass the agent merges the PR.       |
+| `mergeMethod`          | `merge` (default), `rebase` or `squash`: how a PR lands.         |
 | `autoQueuedBy`         | `human` (default) or `any`: `queued_by` that `auto` passes.      |
 | `language`             | Empty: unset; a tag such as `zh-TW`: the language of card text.  |
 | `skills`               | Empty: none; else skills every sub-agent invokes, in order.      |
@@ -129,6 +130,7 @@ seo:
 agents:
   parallel: 3 # default 3; 1..8 — sub-agents working cards at the same time
   auto_merge: false # default false, a passed pull request waits for review; true: the agent merges it
+  merge_method: merge # default merge (a no-ff merge commit); rebase or squash: how a pull request lands
   auto_queued_by: human # default human; any: auto also takes cards an agent queued, without a person's confirmation
   language: zh-TW # default none; a language tag — agents write card text and comments in it
   skills: [wisdom:code, wisdom:review] # default none; up to 20 skill names of [A-Za-z0-9_:/-], invoked in order

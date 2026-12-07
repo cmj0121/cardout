@@ -250,6 +250,11 @@ export function rulesRows(rules, hash) {
         : t("rules.autoMerge.off"),
     },
     {
+      label: t("rules.mergeMethod"),
+      key: "agents.merge_method",
+      value: t(`rules.mergeMethod.${mergeMethod(rules.mergeMethod)}`),
+    },
+    {
       label: t("rules.autoQueuedBy"),
       key: "agents.auto_queued_by",
       value:
@@ -285,6 +290,9 @@ function verifyList(commands) {
     commands.map((cmd) => h("li", {}, h("code", {}, cmd))),
   );
 }
+
+// mergeMethod reads an older board's missing value, or any other, as the default merge.
+const mergeMethod = (m) => (m === "rebase" || m === "squash" ? m : "merge");
 
 // The skills every agent invokes, in order, to work a card.
 function skillList(skills) {

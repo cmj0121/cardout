@@ -137,6 +137,7 @@ seo:
 agents:
   parallel: 3
   auto_merge: false
+  merge_method: merge
   auto_queued_by: human
 ```
 
@@ -158,6 +159,7 @@ agents:
 | `seo.visibility`            | `private` | `public` 或 `private`。                                                |
 | `agents.parallel`           | `3`       | 同時處理 card 的 sub-agent 數量，1..8。                                |
 | `agents.auto_merge`         | `false`   | `true` 或 `false`。                                                    |
+| `agents.merge_method`       | `merge`   | `merge`、`rebase` 或 `squash`。                                        |
 | `agents.auto_queued_by`     | `human`   | `human` 或 `any`。                                                     |
 | `agents.language`           | 無        | BCP 47 語言標籤，例如 `en`、`ja` 或 `zh-TW`。                          |
 | `agents.skills`             | 無        | 最多 20 個 skill 名稱，例如 `wisdom:code`。                            |
@@ -202,6 +204,28 @@ agents:
 `merged`。疊在另一張 card 尚未落地的分支上的 card，仍會等它的基底先落地。改到 `.cardout.yaml` 或 `.cardout.yml`
 的 pull request 一律等人處理（見[規則變更等人審](lifecycle.zh-TW.md#規則變更等人審)）。沒有這個鍵的儲存庫維持預設值，
 因此在你主動開啟之前，升級不會改變任何事。
+
+## Merge 方式
+
+`agents.merge_method` 決定 agent 用哪種方式把 pull request 合併進預設分支。伺服器以 `mergeMethod` 回傳它，agent 依此
+選擇對應的 `gh pr merge` 參數：
+
+| 值              | 落在預設分支上的結果                            | 指令                       |
+| --------------- | ----------------------------------------------- | -------------------------- |
+| `merge`（預設） | 一個 merge commit（不 fast-forward）            | `gh pr merge <n> --merge`  |
+| `rebase`        | 把 branch 的 commit 重放上去，不留 merge commit | `gh pr merge <n> --rebase` |
+| `squash`        | 整個 pull request 壓成一個 commit               | `gh pr merge <n> --squash` |
+
+```yaml
+agents:
+  merge_method: squash
+```
+
+它只決定 pull request 怎麼合併。Agent 仍可為了解決衝突或 restack，把 card 自己的 branch rebase 到它的基底上；絕不改寫
+預設分支。Merge commit 與 rebase 會保留每個 commit 原本寫的 trailer。Squash 會寫出新的 commit 訊息，GitHub 預設以
+pull request 標題與 commit 清單填入，因此 agent 自己設定訊息（`--subject` 與 `--body`），讓它以 `<trailer>: <key>`
+那一行結尾，連結 issue 時再加上 `Refs:` 那一行。之後 merge 檢查就像其他合併方式一樣找得到 trailer。沒有這個鍵的
+儲存庫維持 `merge`。
 
 ## 自動佇列
 
