@@ -1433,3 +1433,52 @@ test("render closes picks through the API; the stacked cards it blocked show up 
     uninstall();
   }
 });
+
+test("a blocked goal's row offers File proposed cards only when its block proposes some", () => {
+  const { uninstall } = installDom();
+  try {
+    const roots = JSON.stringify([{ type: "task", subject: "Do it" }]);
+    const goal = (text, over = {}) => ({
+      key: "CO-AB12CD34-7",
+      type: "story",
+      status: "blocked",
+      blockCause: "proposal",
+      subject: "s",
+      updatedAt: "2026-11-20T09:00:00Z",
+      activity: [
+        { kind: "block", to: "blocked", at: "2026-11-20T09:00:00Z", text },
+      ],
+      ...over,
+    });
+    const opened = [];
+    const onPropose = (card, list, button) =>
+      opened.push([card.key, list.length, button]);
+    const row = blockedRow(goal("```json\n" + roots + "\n```"), { onPropose });
+    const button = row.querySelector(".blocked-actions .proposal-button");
+    assert.equal(button.getAttribute("aria-label"), "File proposed cards");
+    assert.equal(
+      button.querySelector(".tip").textContent,
+      "File the cards this goal proposes",
+    );
+    button.click();
+    assert.deepEqual(opened, [["CO-AB12CD34-7", 1, button]]);
+    for (const card of [
+      goal("```json\n[oops\n```"),
+      goal("no proposal"),
+      goal("```json\n" + roots + "\n```", { blockCause: "agent_failed" }),
+    ])
+      assert.equal(
+        blockedRow(card, { onPropose }).querySelector(".proposal-button"),
+        null,
+      );
+    assert.equal(
+      blockedRow(goal("```json\n" + roots + "\n```")).querySelector(
+        ".proposal-button",
+      ),
+      null,
+      "no button without a way to open the dialog",
+    );
+  } finally {
+    uninstall();
+  }
+});

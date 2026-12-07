@@ -1199,6 +1199,33 @@ test("members and grants go to the shown workspace's routes", async () => {
   assert.equal(notified, 5);
 });
 
+test("fileTrees posts the roots and queue, and fires the subscribers", async () => {
+  const K = "CO-AB12CD34-2";
+  const out = {
+    roots: [
+      {
+        card: { key: "CO-AB12CD34-5" },
+        children: [{ card: { key: "CO-AB12CD34-6" }, children: [] }],
+      },
+    ],
+  };
+  const { fn, calls } = fakeFetch(() => [201, out]);
+  const api = createApi({ fetchFn: fn });
+  let fired = 0;
+  api.subscribe(() => fired++);
+  const roots = [{ type: "task", subject: "Do it" }];
+  assert.deepEqual(await api.fileTrees(K, { roots }), out);
+  await api.fileTrees(K, { roots, queue: true });
+  assert.equal(fired, 2);
+  assert.deepEqual(
+    calls.map((c) => [c.method, c.url, c.body]),
+    [
+      ["POST", `/api/v1/cards/${K}/tree`, { roots, queue: false }],
+      ["POST", `/api/v1/cards/${K}/tree`, { roots, queue: true }],
+    ],
+  );
+});
+
 test("convertCard posts the conversion; only a real one fires the subscribers", async () => {
   const K = "CO-AB12CD34-2";
   const out = { key: K, changes: [{ key: K }, { key: "CO-AB12CD34-3" }] };

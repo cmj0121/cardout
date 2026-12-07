@@ -1161,6 +1161,36 @@ export function createFakeApi({
     queueCard: (key) => requeue(key, "initial", "queued", "queue"),
 
     unqueueCard: (key) => requeue(key, "queued", "initial", "unqueue"),
+
+    // A rough stand-in for the server's FileTrees: every root beneath key,
+    // all or none; queue queues each filed task and bug.
+    fileTrees(key, { roots = [], queue = false } = {}) {
+      const parent = mustFind(key);
+      const saved = clone({ cards: data.cards, repos: data.repos });
+      const file = (root, under) => {
+        const card = writes.createCard({
+          repo: parent.repo,
+          type: root.type,
+          subject: root.subject,
+          summary: root.summary ?? "",
+          ac: root.ac ?? [],
+          parent: under,
+        });
+        if (queue && !nests(card)) writes.queueCard(card.key);
+        return {
+          card: present(find(card.key)),
+          children: (root.children ?? []).map((c) => file(c, card.key)),
+        };
+      };
+      try {
+        if (roots.length === 0) fail("invalid", "roots is required");
+        return { roots: roots.map((r) => file(r, key)) };
+      } catch (err) {
+        data.cards = saved.cards;
+        data.repos = saved.repos;
+        throw err;
+      }
+    },
   };
 
   const record =

@@ -1001,6 +1001,37 @@ test("cardActions offers only the actions that apply", () => {
   assert.ok(!names(cardActions(queuedEpic)).includes("unblock"));
 });
 
+test("a blocked goal whose block proposes cards offers File proposed cards", () => {
+  const roots = JSON.stringify([{ type: "task", subject: "Do it" }]);
+  const epic = {
+    ...base,
+    type: "epic",
+    derived: true,
+    status: "blocked",
+    blockCause: "gaps",
+    activity: [
+      { kind: "block", to: "blocked", text: `\`\`\`json\n${roots}\n\`\`\`` },
+    ],
+  };
+  const list = cardActions(epic);
+  const propose = list.find((a) => a.name === "propose");
+  assert.deepEqual(
+    [propose.icon, propose.label, propose.tip],
+    ["add", "File proposed cards", "File the cards this goal proposes"],
+  );
+  assert.ok(names(list).indexOf("propose") < names(list).indexOf("unblock"));
+  const broken = {
+    ...epic,
+    activity: [{ kind: "block", to: "blocked", text: "```json\n[oops\n```" }],
+  };
+  assert.ok(!names(cardActions(broken)).includes("propose"));
+  assert.ok(
+    !names(cardActions({ ...epic, blockCause: "question" })).includes(
+      "propose",
+    ),
+  );
+});
+
 test("queueLabel names the card, or how many an epic or story moves", () => {
   assert.equal(queueLabel("queue", { type: "task" }, 1), "Queue card");
   assert.equal(queueLabel("unqueue", { type: "bug" }, 1), "Unqueue card");
@@ -1343,7 +1374,11 @@ test("the detail's and a mini card's status tag explain the status on hover and 
 
 // The card modal on a fake DOM, open on an initial task CO-3F9A1B2C-1 beside
 // a second card.
-async function modalOnScreen({ query = "", status = "initial" } = {}) {
+async function modalOnScreen({
+  query = "",
+  status = "initial",
+  first = {},
+} = {}) {
   const { doc, uninstall } = installDom();
   const shared = doc.createElement("dialog");
   shared.id = "dialog";
@@ -1357,6 +1392,7 @@ async function modalOnScreen({ query = "", status = "initial" } = {}) {
       type: "task",
       subject: `card ${id}`,
       status: id === 1 ? status : "initial",
+      ...(id === 1 ? first : {}),
     })),
   });
   const toasts = [];
@@ -1515,6 +1551,78 @@ test("?action=convert opens the Convert dialog and a conversion redraws the card
       assert.equal((await m.api.getCard("CO-3F9A1B2C-1")).type, "bug");
       assert.deepEqual(m.toasts.at(-1), ["Converted CO-1 to Bug"]);
       assert.equal(m.doc.activeElement, m.dialog.querySelector(".card-title"));
+    } finally {
+      m.done();
+    }
+  }));
+
+// Card 1 as an epic blocked with gaps, its block proposing one task.
+const proposing = {
+  status: "blocked",
+  first: {
+    type: "epic",
+    blockCause: "gaps",
+    activity: [
+      {
+        kind: "block",
+        to: "blocked",
+        at: "2026-11-02T00:00:00Z",
+        actor: { kind: "agent", name: "claude-x-1" },
+        text: `Gaps.\n\n\`\`\`json\n${JSON.stringify([{ type: "story", subject: "Fill the gap" }])}\n\`\`\``,
+      },
+    ],
+  },
+};
+
+test("File proposed cards in the More menu files them beneath the goal", () =>
+  modalOnScreen(proposing).then(async (m) => {
+    try {
+      const item = m.dialog.querySelector('[data-action="propose"]');
+      assert.ok(item.closest(".menu-panel"), "it is in the More menu");
+      assert.equal(item.getAttribute("aria-label"), "File proposed cards");
+      item.click();
+      const form = m.shared.querySelector(".proposal-form");
+      assert.ok(form, "the dialog is open");
+      assert.equal(form.querySelector(".proposal-queue").checked, false);
+      form.dispatchEvent({ type: "submit" });
+      await settle();
+      await settle();
+      assert.equal(m.shared.open, false);
+      const tree = await m.api.getTree("CO-3F9A1B2C-1");
+      assert.deepEqual(
+        tree.children.map((c) => [c.card.type, c.card.subject, c.card.status]),
+        [["story", "Fill the gap", "initial"]],
+      );
+      assert.deepEqual(m.toasts.at(-1), ["Filed 1 card beneath CO-1"]);
+    } finally {
+      m.done();
+    }
+  }));
+
+test("a refused filing redraws the card behind the dialog", () =>
+  modalOnScreen(proposing).then(async (m) => {
+    try {
+      const { ApiError } = await import("../api.js");
+      m.api.fileTrees = async () => {
+        throw new ApiError("forbidden", "the goal moved on", 409);
+      };
+      let reads = 0;
+      const get = m.api.getCard;
+      m.api.getCard = (...a) => {
+        reads++;
+        return get(...a);
+      };
+      m.dialog.querySelector('[data-action="propose"]').click();
+      const form = m.shared.querySelector(".proposal-form");
+      form.dispatchEvent({ type: "submit" });
+      await settle();
+      await settle();
+      assert.equal(m.shared.open, true);
+      assert.equal(
+        form.querySelector(".form-error").textContent,
+        "The goal moved on",
+      );
+      assert.ok(reads >= 1, "the card was read again");
     } finally {
       m.done();
     }
