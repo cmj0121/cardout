@@ -1,7 +1,8 @@
 # Lifecycle
 
 The statuses and their rules are the protocol's: [Lifecycle](protocol.md#lifecycle), with
-[Epics and stories](protocol.md#epics-and-stories) and [Empty goals](protocol.md#empty-goals);
+[Epics and stories](protocol.md#epics-and-stories), [Empty goals](protocol.md#empty-goals) and
+[Routine tasks](protocol.md#routine-tasks);
 [Picking and holding](protocol.md#picking-and-holding); [Merge check](protocol.md#merge-check);
 [Review changes](protocol.md#review-changes); [Block cause](protocol.md#block-cause); and
 [Errors](protocol.md#errors). This page adds the `mcp__cardout__*` names Claude Code shows the tools under, and the
@@ -36,6 +37,11 @@ board's details the protocol leaves out.
                             └──(card_file_tree beneath it)──> initial, then follows its cards
   ```
 
+- **Routine tasks.** A card's `routine` says it is a routine task and `round` counts its finished rounds. Set it
+  with `routine` on `mcp__cardout__card_file` or a `mcp__cardout__card_file_tree` node; a human toggles it on the
+  board. A round's end logs `reinit` and the card is `initial` again with its `branch`, `pr` and `passedAt`
+  cleared: its next worker starts a new branch from `origin/<default>`. `mcp__cardout__card_link` with
+  `depends_on` or `stacked_on` naming a routine card answers `invalid`.
 - **What can be picked.** A task or bug in `queued` to `verifying`, a `verifying` epic or story, or an empty goal
   in `queued` or `planning`, that nobody holds. An `initial` card returns `forbidden` (queue it first).
 - **Picks without a token.** A pick made before the server issued pick tokens has none, so no holder tool works on
