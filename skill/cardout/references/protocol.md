@@ -84,8 +84,9 @@ then on it follows its children.
   a model you do not run on. A coordinator that cannot start a worker on the card's `model` does not start the
   card: it adds the key to `exclude` and reports `skipped (model <m> unavailable)`.
 - **Dependencies.** A card whose `dependsOn` names cards that have neither passed nor merged lists them in
-  `waitingOn`; its pick answers `forbidden` (`<key> waits on <deps>`) and `card_wait` leaves it out. A closed
-  dependency (`closedDeps`) keeps it waiting until a human changes its dependencies.
+  `waitingOn`; its pick answers `forbidden` (`<key> waits on <deps>`) and `card_wait` leaves it out. A dependency
+  closed without merging (`closedDeps`) keeps it waiting until a human changes its dependencies; one closed after it
+  merged counts as merged.
 - **Missing acceptance criteria.** With `onMissingAc`, a `queued` card without criteria comes back `blocked` from
   its pick, and nothing is held.
 - **Pick token.** A pick returns a `pick_token`, the holder's proof. Every holder tool (`card_status`,
