@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -103,15 +104,15 @@ func TestSkillServesEveryListedFile(t *testing.T) {
 func TestSkillServesItsVersion(t *testing.T) {
 	h := newTestServer(zerolog.Nop(), openStore(t))
 	index := serveWith(t, zerolog.Nop(), h, "/skill/", nil).Body.String()
-	if !strings.Contains(index, "Skill version: `"+skill.Version()+"`") {
-		t.Errorf("index does not name skill version %s:\n%s", skill.Version(), index)
+	if !strings.Contains(index, "Skill version: `"+skill.Default().Version()+"`") {
+		t.Errorf("index does not name skill version %s:\n%s", skill.Default().Version(), index)
 	}
 	if !strings.Contains(index, "-o ~/.claude/skills/cardout/VERSION http://127.0.0.1:8080/skill/cardout/VERSION") {
 		t.Errorf("index does not install VERSION:\n%s", index)
 	}
 	rec := serveWith(t, zerolog.Nop(), h, "/skill/cardout/VERSION", nil)
-	if rec.Code != http.StatusOK || rec.Body.String() != skill.Version()+"\n" {
-		t.Errorf("GET VERSION = %d %q, want %q", rec.Code, rec.Body, skill.Version()+"\n")
+	if rec.Code != http.StatusOK || rec.Body.String() != skill.Default().Version()+"\n" {
+		t.Errorf("GET VERSION = %d %q, want %q", rec.Code, rec.Body, skill.Default().Version()+"\n")
 	}
 }
 
@@ -140,5 +141,62 @@ func TestSkillRedirectsToIndex(t *testing.T) {
 	rec := serve(t, "/skill", nil)
 	if rec.Code != http.StatusMovedPermanently || rec.Header().Get("Location") != "/skill/" {
 		t.Errorf("GET /skill = %d Location %q", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+func TestSkillServesEachAgent(t *testing.T) {
+	h := newTestServer(zerolog.Nop(), openStore(t))
+	root := serveWith(t, zerolog.Nop(), h, "/skill/", nil).Body.String()
+	for _, name := range skill.AgentNames() {
+		if want := "- `" + name + "`: http://127.0.0.1:8080/skill/" + name + "/"; !strings.Contains(root, want) {
+			t.Errorf("root index does not list %q:\n%s", want, root)
+		}
+	}
+
+	for _, a := range skill.Agents() {
+		rec := serveWith(t, zerolog.Nop(), h, "/skill/"+a.Name+"/", nil)
+		want, err := a.Index("http://127.0.0.1:8080", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != http.StatusOK || rec.Body.String() != string(want) || rec.Header().Get("Content-Type") != markdownType {
+			t.Errorf("GET /skill/%s/ = %d %q, want its own index", a.Name, rec.Code, rec.Header().Get("Content-Type"))
+		}
+		for _, name := range a.InstallFiles() {
+			path := "/skill/" + a.Name + "/" + name
+			rec := serveWith(t, zerolog.Nop(), h, path, nil)
+			want := a.Version() + "\n"
+			if name != skill.VersionFile {
+				data, err := fs.ReadFile(a.Files(), name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want = string(data)
+			}
+			if rec.Code != http.StatusOK || rec.Body.String() != want {
+				t.Errorf("GET %s = %d, want the agent's file", path, rec.Code)
+			}
+		}
+	}
+
+	// The default agent's own index lists no other agent: that list is the root index's.
+	if own := serveWith(t, zerolog.Nop(), h, "/skill/"+skill.DefaultAgent+"/", nil).Body.String(); strings.Contains(own, "has its own install index") {
+		t.Errorf("/skill/%s/ lists the agents:\n%s", skill.DefaultAgent, own)
+	}
+	// /skill/cardout/ keeps serving the default agent's files, byte for byte.
+	for _, name := range skill.Default().InstallFiles() {
+		legacy := serveWith(t, zerolog.Nop(), h, "/skill/cardout/"+name, nil)
+		own := serveWith(t, zerolog.Nop(), h, "/skill/"+skill.DefaultAgent+"/"+name, nil)
+		if legacy.Code != http.StatusOK || legacy.Body.String() != own.Body.String() {
+			t.Errorf("GET /skill/cardout/%s = %d, differs from /skill/%s/%s", name, legacy.Code, skill.DefaultAgent, name)
+		}
+	}
+}
+
+func TestSkillUnknownAgentIs404(t *testing.T) {
+	for _, path := range []string{"/skill/nope/", "/skill/nope/SKILL.md", "/skill/nope/VERSION", "/skill/claude/nope.md", "/skill/claude/references"} {
+		if rec := serve(t, path, nil); rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s = %d, want 404", path, rec.Code)
+		}
 	}
 }
