@@ -42,6 +42,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `PATCH /cards/:key`               | 編輯 `subject`、`summary`、`type`、`ac`、`parent`、`branch`、`pr` 任一欄位。 |
 | `GET /cards/:key/ancestors`       | 沿樹狀結構向上列出 card 的上層，根在最前。                                   |
 | `GET /cards/:key/tree`            | 回傳 card 及其巢狀 card：每一層都是 `{card, children}`。                     |
+| `POST /cards/:key/tree`           | 在 card 底下一次建立多棵 card 樹，全成或全不成：`roots`，可選 `queue`。      |
 | `POST /cards/:key/move`           | 將 card 移到另一張旁：`before` 或 `after` 擇一。                             |
 | `POST /cards/:key/convert`        | 轉換 card 的 type 並重整底下的 card：`type`、`mode`、`dryRun`。              |
 | `POST /cards/:key/comments`       | 新增留言：`text`。                                                           |
@@ -92,6 +93,15 @@ epic 與 story 不計入。`blocked` 依排序列出該 repo 被 blocked 的 tas
 `imported`（已在看板上時為它的 hash，否則為 `null`），最後一頁的 `nextPage` 為 `null`。`github/import` 接受 1 到 50
 個不重複的名稱，回傳 `{results}`，每個名稱一筆，含 `fullName`、`status`（`created`、`linked`、`exists` 或 `error`）、
 `repo` 與 `message`（失敗原因，否則為 `null`）。
+
+### 建立提議的 card
+
+`POST /cards/:key/tree` 以送出請求的人為 actor，在 goal 底下建立 card，例如被 block 的 goal 所提議的 card。
+`roots` 是 card 樹的清單，每棵的欄位與 `card_file_tree` 的 `root` 相同（`type`、`subject`、`summary`、`ac`、
+`depends_on`、`for_agent`、`model`、`children`），提議的 JSON 可原樣送入。所有 root 在同一個 transaction 裡建立在
+該 card 底下：任何一張違反[層級](cards.zh-TW.md#類型與階層)、欄位限制或相依，就回應 `invalid`，一張都不建立。
+新 card 為 `initial`；只有 `"queue": true` 才會一併把建立的 task、bug 與空目標排入佇列，並記下這個人的 `queue`
+event。在 `blocked` 的 goal 底下建立 card 會重新打開它。回傳 `{"roots": [...]}`，每個都是 `{card, children}`。
 
 ### 轉換 card 的 type
 
