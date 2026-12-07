@@ -1,4 +1,4 @@
-// Package skill holds the embedded CardOut skill for agents and its install index.
+// Package skill holds the embedded CardOut skill of each agent CardOut serves and its install index.
 package skill
 
 import (
@@ -16,31 +16,100 @@ import (
 	"text/template"
 )
 
+// The skill files of every agent, one directory each. A new agent adds its directory here,
+// its install index template, and one entry in agents.
+//
 //go:embed cardout
 var files embed.FS
 
 //go:embed index.md.tmpl
-var indexText string
+var claudeIndexText string
 
-var index = template.Must(template.New("index").Parse(indexText))
+// DefaultAgent is the agent the root index, /skill/cardout/ and the MCP skill tools serve when
+// no agent is named.
+const DefaultAgent = "claude"
 
-// Files returns the skill files rooted at the cardout directory (SKILL.md, references/...).
-func Files() fs.FS {
-	sub, err := fs.Sub(files, "cardout")
+// LegacyDir is the path segment /skill/<LegacyDir>/ that keeps serving DefaultAgent's files,
+// as it did before skills were served per agent.
+const LegacyDir = "cardout"
+
+// Agent is one agent's skill: its files, their version, and its install index.
+type Agent struct {
+	Name string
+
+	fsys    fs.FS
+	index   *template.Template
+	names   func() []string
+	version func() string
+	install func() string
+}
+
+func newAgent(name string, fsys fs.FS, indexText string) *Agent {
+	a := &Agent{Name: name, fsys: fsys, index: template.Must(template.New(name).Parse(indexText))}
+	a.names = sync.OnceValue(func() []string { return fileNames(a.fsys) })
+	a.version = sync.OnceValue(func() string { return hashFiles(a.fsys) })
+	a.install = sync.OnceValue(func() string { return installScript(a.fsys, a.version()) })
+	return a
+}
+
+func sub(dir string) fs.FS {
+	s, err := fs.Sub(files, dir)
 	if err != nil {
 		panic(err)
 	}
-	return sub
+	return s
 }
+
+// agents lists every agent CardOut serves a skill for, in name order.
+var agents = []*Agent{
+	newAgent("claude", sub("cardout"), claudeIndexText),
+}
+
+// Agents returns every agent CardOut serves a skill for, in name order.
+func Agents() []*Agent { return slices.Clone(agents) }
+
+// AgentNames returns the name of every agent, in name order.
+func AgentNames() []string {
+	names := make([]string, len(agents))
+	for i, a := range agents {
+		names[i] = a.Name
+	}
+	return names
+}
+
+// Lookup returns the agent named name; an empty name is DefaultAgent.
+func Lookup(name string) (*Agent, bool) {
+	if name == "" {
+		name = DefaultAgent
+	}
+	for _, a := range agents {
+		if a.Name == name {
+			return a, true
+		}
+	}
+	return nil, false
+}
+
+// Default returns DefaultAgent.
+func Default() *Agent {
+	a, _ := Lookup(DefaultAgent)
+	return a
+}
+
+// Files returns the agent's skill files (for Claude: SKILL.md, references/...).
+func (a *Agent) Files() fs.FS { return a.fsys }
+
+// Files returns DefaultAgent's skill files.
+func Files() fs.FS { return Default().Files() }
 
 // VersionFile is the file, next to SKILL.md, that holds the installed skill's version.
 // The server serves it from Version; it is not one of the embedded files, so it is not hashed.
 const VersionFile = "VERSION"
 
-// Version returns the skill's version: the first 12 hex characters of a SHA-256 over every
-// skill file's path and content, in path order. It changes exactly when a file is added,
-// removed, renamed or edited.
-var Version = sync.OnceValue(func() string { return hashFiles(Files()) })
+// Version returns the agent's skill version: the first 12 hex characters of a SHA-256 over
+// every file of that agent's skill, path and content, in path order. It changes exactly when one
+// of its files is added, removed, renamed or edited; another agent's files never change it.
+func (a *Agent) Version() string { return a.version() }
 
 func hashFiles(fsys fs.FS) string {
 	h := sha256.New()
@@ -73,35 +142,41 @@ func fileNames(fsys fs.FS) []string {
 	return names
 }
 
-// embeddedNames is fileNames of Files, listed once.
-var embeddedNames = sync.OnceValue(func() []string { return fileNames(Files()) })
+// Index renders the agent's own install index, naming every skill file under origin and the MCP
+// endpoint. With bearer, every command sends Authorization: Bearer $CARDOUT_TOKEN; the token is never rendered.
+func (a *Agent) Index(origin string, bearer bool) ([]byte, error) {
+	return a.render(origin, bearer, nil)
+}
 
-// Index renders the install index, naming every skill file under origin and the MCP endpoint.
-// With bearer, every command sends Authorization: Bearer $CARDOUT_TOKEN; the token is never rendered.
+// Index renders the root install index at /skill/: DefaultAgent's index, listing every agent
+// and where its own index is.
 func Index(origin string, bearer bool) ([]byte, error) {
-	names := InstallFiles()
+	return Default().render(origin, bearer, AgentNames())
+}
 
+func (a *Agent) render(origin string, bearer bool, others []string) ([]byte, error) {
 	var buf bytes.Buffer
-	if err := index.Execute(&buf, struct {
+	if err := a.index.Execute(&buf, struct {
 		Origin  string
 		Files   []string
 		Bearer  bool
 		Version string
-	}{origin, names, bearer, Version()}); err != nil {
+		Agents  []string
+	}{origin, a.InstallFiles(), bearer, a.Version(), others}); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
 }
 
-// InstallFiles lists every file an install writes, in path order, with VersionFile last.
-func InstallFiles() []string {
-	return append(slices.Clone(embeddedNames()), VersionFile)
+// InstallFiles lists every file an install of the agent's skill writes, in path order, with VersionFile last.
+func (a *Agent) InstallFiles() []string {
+	return append(slices.Clone(a.names()), VersionFile)
 }
 
-// InstallCommand returns one sh script that, run from the skill's directory, writes every skill
-// file byte for byte and VERSION. It names no host and carries no credential, so an agent that
-// reached the server through an authenticated MCP session can update its skill with it alone.
-var InstallCommand = sync.OnceValue(func() string { return installScript(Files(), Version()) })
+// InstallCommand returns one sh script that, run from the skill's directory, writes every file
+// of the agent's skill byte for byte and VERSION. It names no host and carries no credential, so
+// an agent that reached the server through an authenticated MCP session can update its skill with it alone.
+func (a *Agent) InstallCommand() string { return a.install() }
 
 // installScript writes each file of fsys through a quoted heredoc, whose delimiter is a line no
 // file holds, so no content is expanded. A heredoc always ends in a newline, so a non-empty file

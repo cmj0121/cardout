@@ -327,7 +327,7 @@ func TestOAuthSkillInstallOverMCP(t *testing.T) {
 	serveOAuth(h, oauthReq("POST", "/mcp", `{"jsonrpc":"2.0","method":"notifications/initialized"}`, nil, header))
 	rec = serveOAuth(h, oauthReq("POST", "/mcp", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"skill_install","arguments":{}}}`, nil, header))
 	body := rec.Body.String()
-	if rec.Code != 200 || !strings.Contains(body, `\"version\":\"`+skill.Version()+`\"`) || !strings.Contains(body, "CARDOUT_EOF") {
+	if rec.Code != 200 || !strings.Contains(body, `\"version\":\"`+skill.Default().Version()+`\"`) || !strings.Contains(body, "CARDOUT_EOF") {
 		t.Fatalf("skill_install over OAuth = %d %s", rec.Code, body)
 	}
 	for _, secret := range []string{tok.AccessToken, svcToken, "CARDOUT_TOKEN", "Authorization"} {

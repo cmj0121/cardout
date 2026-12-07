@@ -144,6 +144,9 @@ func TestServiceGateRoutes(t *testing.T) {
 		{"POST", "/api/v1/repos/" + e.repo + "/cards", `{"type":"task","subject":"x"}`, "api", 201},
 		{"POST", "/mcp", initBody, "protected", 200},
 		{"GET", "/skill/", "", "protected", 200},
+		{"GET", "/skill/claude/", "", "protected", 200},
+		{"GET", "/skill/claude/SKILL.md", "", "protected", 200},
+		{"GET", "/skill/cardout/SKILL.md", "", "protected", 200},
 		{"GET", "/metrics", "", "protected", 200},
 		{"GET", "/nope", "", "other", 404},
 		{"POST", "/robots.txt", "", "other", 404},
@@ -525,7 +528,7 @@ func TestServiceBoardFilesOpen(t *testing.T) {
 	e := &svcEnv{}
 	for p, want := range map[string]int{
 		"/": 200, "/index.html": 301, "/app.js": 200, "/style.css": 200, "/logo.svg": 200, "/js/api.js": 200,
-		"/api/v1/repos": 401, "/metrics": 401, "/skill/": 401, "/nope.js": 404, "/js": 404, "/js/": 404, "/static/app.js": 404,
+		"/api/v1/repos": 401, "/metrics": 401, "/skill/": 401, "/skill/claude/": 401, "/skill/claude/VERSION": 401, "/nope.js": 404, "/js": 404, "/js/": 404, "/static/app.js": 404,
 	} {
 		if rec := e.do(t, h, cl, "GET", p, ""); rec.Code != want {
 			t.Errorf("signed-out GET %s = %d, want %d", p, rec.Code, want)

@@ -83,6 +83,24 @@ skill 每次執行開始時，會比對本機的 `VERSION` 與 `skill_version`�
 `curl` 指令同樣可以更新 skill。相同時不會額外提示。無法檢查時（伺服器連不到，或舊版伺服器沒有 `skill_version`），它只說明無法確認
 版本，然後繼續執行。
 
+### 依 agent 提供的 skill
+
+伺服器為它認得的每個 agent 各提供一份 skill，各有自己的檔案、安裝索引與版本。目前只有 `claude`，即上面所說的 skill；
+其他 agent 由各自的 card 補上。
+
+| 路徑                     | 提供的內容                                                             |
+| ------------------------ | ---------------------------------------------------------------------- |
+| `GET /skill/`            | 上面的 Claude Code 安裝索引，並列出每個 agent 與其 `/skill/<agent>/`。 |
+| `GET /skill/<agent>/`    | 該 agent 自己的安裝索引。                                              |
+| `GET /skill/<agent>/<f>` | 該 agent 的 skill 檔案 `<f>`；`VERSION` 為其版本。                     |
+| `GET /skill/cardout/<f>` | `claude` 的檔案，與依 agent 提供之前相同。                             |
+
+未知的 agent 或檔案回應 `404`。每個 agent 的版本只涵蓋自己的檔案，因此修改一個 agent 的 skill 不會改變其他 agent 的
+版本。`/skill/` 底下的每個路徑都與 `/skill/` 本身遵循相同的存取規則（見 [service 模式](#service-模式下)）。
+
+`skill_version` 與 `skill_install` 接受選填的 `agent`，例如 `claude`。未帶時回應 `claude` 的內容，與以前完全相同；
+伺服器不提供的 agent 回應 `invalid`，並列出它提供的 agent。
+
 ## 端點
 
 | 屬性         | 值                                                                                            |
@@ -177,7 +195,8 @@ token 本身。`rulesFile` 是最後一次讀取的 `present` 或 `missing`（�
 | `skill_version` | 任何人   | 回傳 `{version}`，即此伺服器在 `/skill/` 提供的 skill 版本。    |
 | `skill_install` | 任何人   | 回傳 `{version, files, command}`：寫入 skill 的指令，免 token。 |
 
-請見 [Skill 版本](#skill-版本)。
+兩者都接受選填的 `agent`（預設 `claude`）；未知的 agent 回應 `invalid`。請見 [Skill 版本](#skill-版本)與
+[依 agent 提供的 skill](#依-agent-提供的-skill)。
 
 ### Run 報告
 

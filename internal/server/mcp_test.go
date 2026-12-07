@@ -135,19 +135,44 @@ func TestMCPListTools(t *testing.T) {
 
 func TestMCPSkillVersion(t *testing.T) {
 	sess := mcpSession(t, mcpServer(t).URL)
-	if got := call[skillVersionOut](t, sess, "skill_version", map[string]any{}); got.Version != skill.Version() {
-		t.Errorf("skill_version = %q, want %q", got.Version, skill.Version())
+	if got := call[skillVersionOut](t, sess, "skill_version", map[string]any{}); got.Version != skill.Default().Version() {
+		t.Errorf("skill_version = %q, want %q", got.Version, skill.Default().Version())
 	}
 }
 
 func TestMCPSkillInstall(t *testing.T) {
 	sess := mcpSession(t, mcpServer(t).URL)
 	got := call[skillInstallOut](t, sess, "skill_install", map[string]any{})
-	if got.Version != skill.Version() || got.Command != skill.InstallCommand() || !slices.Equal(got.Files, skill.InstallFiles()) {
+	if got.Version != skill.Default().Version() || got.Command != skill.Default().InstallCommand() || !slices.Equal(got.Files, skill.Default().InstallFiles()) {
 		t.Fatalf("skill_install = {%q, %v, %d bytes}, want the embedded skill", got.Version, got.Files, len(got.Command))
 	}
 	if got.Files[len(got.Files)-1] != skill.VersionFile {
 		t.Errorf("files = %v, want %s last", got.Files, skill.VersionFile)
+	}
+}
+
+func TestMCPSkillToolsTakeAnAgent(t *testing.T) {
+	sess := mcpSession(t, mcpServer(t).URL)
+	for _, a := range skill.Agents() {
+		if got := call[skillVersionOut](t, sess, "skill_version", map[string]any{"agent": a.Name}); got.Version != a.Version() {
+			t.Errorf("skill_version %s = %q, want %q", a.Name, got.Version, a.Version())
+		}
+		got := call[skillInstallOut](t, sess, "skill_install", map[string]any{"agent": a.Name})
+		if got.Version != a.Version() || got.Command != a.InstallCommand() || !slices.Equal(got.Files, a.InstallFiles()) {
+			t.Errorf("skill_install %s = {%q, %v}, want its own skill", a.Name, got.Version, got.Files)
+		}
+	}
+	// No agent is the default agent, exactly as before the parameter.
+	def := call[skillInstallOut](t, sess, "skill_install", map[string]any{})
+	named := call[skillInstallOut](t, sess, "skill_install", map[string]any{"agent": skill.DefaultAgent})
+	if def.Version != named.Version || def.Command != named.Command || !slices.Equal(def.Files, named.Files) {
+		t.Errorf("skill_install without agent differs from agent %s", skill.DefaultAgent)
+	}
+	for _, name := range []string{"skill_version", "skill_install"} {
+		res := callTool(t, sess, name, map[string]any{"agent": "nope"})
+		if !res.IsError || !strings.HasPrefix(resultText(res), "invalid: agent must be one of: claude") {
+			t.Errorf("%s agent nope: isError = %v, text = %q", name, res.IsError, resultText(res))
+		}
 	}
 }
 

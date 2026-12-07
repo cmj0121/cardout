@@ -47,12 +47,12 @@ func TestIndexListsEveryFile(t *testing.T) {
 }
 
 func TestVersionIsStableHash(t *testing.T) {
-	v := Version()
+	v := Default().Version()
 	if !regexp.MustCompile(`^[0-9a-f]{12}$`).MatchString(v) {
-		t.Fatalf("Version() = %q, want 12 hex characters", v)
+		t.Fatalf("Default().Version() = %q, want 12 hex characters", v)
 	}
 	if again := hashFiles(Files()); again != v {
-		t.Errorf("hashFiles(Files()) = %q, Version() = %q", again, v)
+		t.Errorf("hashFiles(Files()) = %q, Default().Version() = %q", again, v)
 	}
 }
 
@@ -97,7 +97,7 @@ func TestIndexInstallsVersion(t *testing.T) {
 	}
 	text := string(out)
 	for _, want := range []string{
-		"Skill version: `" + Version() + "`",
+		"Skill version: `" + Default().Version() + "`",
 		"-o ~/.claude/skills/cardout/VERSION http://example.test:9000/skill/cardout/VERSION",
 		"Run the same command again to update the skill",
 	} {
@@ -718,7 +718,7 @@ func TestInstallCommandWritesEverySkillFile(t *testing.T) {
 	if err != nil {
 		t.Skip("no sh")
 	}
-	cmd := InstallCommand()
+	cmd := Default().InstallCommand()
 	for _, secret := range []string{"Authorization", "CARDOUT_TOKEN", "Bearer", "http://", "https://"} {
 		if strings.Contains(cmd, secret) {
 			t.Errorf("install command names %q; it must carry no credential and no host", secret)
@@ -736,7 +736,7 @@ func TestInstallCommandWritesEverySkillFile(t *testing.T) {
 		t.Fatalf("install command failed: %v\n%s", err, out)
 	}
 
-	for _, name := range embeddedNames() {
+	for _, name := range Default().names() {
 		want, err := fs.ReadFile(Files(), name)
 		if err != nil {
 			t.Fatal(err)
@@ -751,11 +751,11 @@ func TestInstallCommandWritesEverySkillFile(t *testing.T) {
 		}
 	}
 	version, err := os.ReadFile(filepath.Join(dir, VersionFile))
-	if err != nil || string(version) != Version()+"\n" {
-		t.Errorf("VERSION = %q, %v; want %q", version, err, Version()+"\n")
+	if err != nil || string(version) != Default().Version()+"\n" {
+		t.Errorf("VERSION = %q, %v; want %q", version, err, Default().Version()+"\n")
 	}
-	if got := InstallFiles(); !slices.Equal(got, append(slices.Clone(embeddedNames()), VersionFile)) {
-		t.Errorf("InstallFiles() = %v", got)
+	if got := Default().InstallFiles(); !slices.Equal(got, append(slices.Clone(Default().names()), VersionFile)) {
+		t.Errorf("Default().InstallFiles() = %v", got)
 	}
 }
 
@@ -785,7 +785,7 @@ func TestInstallScriptQuotesAnyContent(t *testing.T) {
 
 func TestEverySkillFileEndsInNewline(t *testing.T) {
 	// The install command writes each file through a heredoc, which always ends in a newline.
-	for _, name := range embeddedNames() {
+	for _, name := range Default().names() {
 		data, err := fs.ReadFile(Files(), name)
 		if err != nil {
 			t.Fatal(err)
@@ -1226,8 +1226,8 @@ func TestProtocolIsAgentNeutral(t *testing.T) {
 
 func TestProtocolIsInstalled(t *testing.T) {
 	const name = "references/protocol.md"
-	if !slices.Contains(InstallFiles(), name) {
-		t.Errorf("InstallFiles() = %v, missing %s", InstallFiles(), name)
+	if !slices.Contains(Default().InstallFiles(), name) {
+		t.Errorf("Default().InstallFiles() = %v, missing %s", Default().InstallFiles(), name)
 	}
 	out, err := Index("http://example.test:9000", false)
 	if err != nil {
@@ -1236,7 +1236,7 @@ func TestProtocolIsInstalled(t *testing.T) {
 	if want := "-o ~/.claude/skills/cardout/" + name + " http://example.test:9000/skill/cardout/" + name; !strings.Contains(string(out), want) {
 		t.Errorf("index does not fetch %s:\n%s", name, out)
 	}
-	if !strings.Contains(InstallCommand(), "cat > '"+name+"' <<'") {
+	if !strings.Contains(Default().InstallCommand(), "cat > '"+name+"' <<'") {
 		t.Errorf("install command does not write %s", name)
 	}
 }
@@ -1320,7 +1320,7 @@ func headingSlugs(text string) map[string]bool {
 // fragment, one of that file's headings.
 func TestSkillLinksResolve(t *testing.T) {
 	files := map[string]string{}
-	for _, name := range embeddedNames() {
+	for _, name := range Default().names() {
 		data, err := fs.ReadFile(Files(), name)
 		if err != nil {
 			t.Fatal(err)
@@ -1361,5 +1361,70 @@ func TestSkillConvertsOnlyOnRequest(t *testing.T) {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("SKILL.md lacks %q", want)
 		}
+	}
+}
+
+func TestLookupAgents(t *testing.T) {
+	for _, name := range []string{"", DefaultAgent} {
+		if a, ok := Lookup(name); !ok || a != Default() {
+			t.Errorf("Lookup(%q) = %v, %v; want the default agent", name, a, ok)
+		}
+	}
+	for _, name := range []string{"nope", LegacyDir, "Claude"} {
+		if _, ok := Lookup(name); ok {
+			t.Errorf("Lookup(%q) found an agent", name)
+		}
+	}
+	if names := AgentNames(); !slices.IsSorted(names) || !slices.Contains(names, DefaultAgent) {
+		t.Errorf("AgentNames() = %v, want sorted with %s", names, DefaultAgent)
+	}
+	if got := Default().Files(); hashFiles(got) != hashFiles(Files()) {
+		t.Error("Files() is not the default agent's files")
+	}
+}
+
+func TestEachAgentKeepsItsOwnVersion(t *testing.T) {
+	claude := fstest.MapFS{"SKILL.md": {Data: []byte("claude\n")}}
+	codex := fstest.MapFS{"AGENTS.md": {Data: []byte("codex\n")}}
+	a, b := newAgent("claude", claude, "{{.Version}}"), newAgent("codex", codex, "{{.Version}}")
+	if a.Version() == b.Version() {
+		t.Fatal("two agents with different files share a version")
+	}
+	edited := fstest.MapFS{"AGENTS.md": {Data: []byte("codex, edited\n")}}
+	b2 := newAgent("codex", edited, "{{.Version}}")
+	if b2.Version() == b.Version() {
+		t.Error("editing an agent's file kept its version")
+	}
+	if again := newAgent("claude", claude, "{{.Version}}"); again.Version() != a.Version() {
+		t.Error("another agent's edit changed claude's version")
+	}
+	if !slices.Equal(b.InstallFiles(), []string{"AGENTS.md", VersionFile}) || !strings.Contains(b.InstallCommand(), "cat > 'AGENTS.md'") {
+		t.Errorf("codex installs %v", b.InstallFiles())
+	}
+}
+
+func TestRootIndexListsAgents(t *testing.T) {
+	root, err := Index("http://example.test:9000", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := Default().Index("http://example.test:9000", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range AgentNames() {
+		want := "- `" + name + "`: http://example.test:9000/skill/" + name + "/"
+		if !strings.Contains(string(root), want) {
+			t.Errorf("root index does not list %q:\n%s", want, root)
+		}
+		if strings.Contains(string(own), want) {
+			t.Errorf("the default agent's own index lists %q", want)
+		}
+	}
+	// Apart from the agent list, the root index is the default agent's own.
+	head, rest, _ := strings.Cut(string(root), "\n\nThis index installs the skill for Claude Code.")
+	_, tail, _ := strings.Cut(rest, "/skill/"+AgentNames()[len(AgentNames())-1]+"/")
+	if head+tail != string(own) {
+		t.Errorf("root index without its agent list differs from the default agent's index:\n%s\n---\n%s", root, own)
 	}
 }

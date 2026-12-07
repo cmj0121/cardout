@@ -14,20 +14,18 @@ import (
 
 const markdownType = "text/markdown; charset=utf-8"
 
-// registerSkill serves the agent install index and the skill files under /skill.
+// registerSkill serves the agent install indexes and each agent's skill files under /skill:
+// /skill/ the root index, /skill/<agent>/ that agent's index, /skill/<agent>/<file> its files, and
+// /skill/cardout/<file> the default agent's files, as before skills were served per agent.
 // The origin is serviceOrigin in service mode, otherwise the request Host, which hostGuard has
 // already checked. With bearer (service mode with a static token) its commands send the bearer header.
 func registerSkill(r *gin.Engine, logger zerolog.Logger, serviceOrigin string, bearer bool) {
-	files := skill.Files()
-	r.GET("/skill", func(c *gin.Context) {
-		c.Redirect(http.StatusMovedPermanently, "/skill/")
-	})
-	r.GET("/skill/", func(c *gin.Context) {
+	index := func(c *gin.Context, render func(origin string, bearer bool) ([]byte, error)) {
 		origin := serviceOrigin
 		if origin == "" {
 			origin = "http://" + c.Request.Host
 		}
-		out, err := skill.Index(origin, bearer)
+		out, err := render(origin, bearer)
 		if err != nil {
 			reqLog(c.Request.Context(), &logger).Error().Err(err).Msg("render skill index")
 			errorJSON(c, http.StatusInternalServerError, "internal", "internal error")
@@ -35,20 +33,40 @@ func registerSkill(r *gin.Engine, logger zerolog.Logger, serviceOrigin string, b
 		}
 		c.Header("Cache-Control", "no-cache")
 		c.Data(http.StatusOK, markdownType, out)
+	}
+	notFound := func(c *gin.Context) {
+		errorJSON(c, http.StatusNotFound, string(store.NotFound), "not found")
+	}
+
+	r.GET("/skill", func(c *gin.Context) {
+		c.Redirect(http.StatusMovedPermanently, "/skill/")
 	})
-	r.GET("/skill/cardout/*file", func(c *gin.Context) {
+	r.GET("/skill/", func(c *gin.Context) { index(c, skill.Index) })
+	r.GET("/skill/:agent/*file", func(c *gin.Context) {
+		dir := c.Param("agent")
 		name := strings.TrimPrefix(c.Param("file"), "/")
-		if name == skill.VersionFile {
+		a, ok := skill.Lookup(dir)
+		if dir == skill.LegacyDir {
+			a, ok = skill.Default(), name != ""
+		}
+		if !ok || dir == "" {
+			notFound(c)
+			return
+		}
+		switch name {
+		case "":
+			index(c, a.Index)
+		case skill.VersionFile:
 			c.Header("Cache-Control", "no-cache")
-			c.Data(http.StatusOK, textType, []byte(skill.Version()+"\n"))
-			return
+			c.Data(http.StatusOK, textType, []byte(a.Version()+"\n"))
+		default:
+			data, err := fs.ReadFile(a.Files(), name)
+			if err != nil {
+				notFound(c)
+				return
+			}
+			c.Header("Cache-Control", "no-cache")
+			c.Data(http.StatusOK, markdownType, data)
 		}
-		data, err := fs.ReadFile(files, name)
-		if err != nil {
-			errorJSON(c, http.StatusNotFound, string(store.NotFound), "not found")
-			return
-		}
-		c.Header("Cache-Control", "no-cache")
-		c.Data(http.StatusOK, markdownType, data)
 	})
 }
