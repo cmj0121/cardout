@@ -595,6 +595,30 @@ func TestDependsOnAPI(t *testing.T) {
 	e.fail(t, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"epic","subject":"E","dependsOn":["`+ka(2)+`"]}`, "invalid")
 }
 
+func TestRoutineAPI(t *testing.T) {
+	e := newAPI(t)
+	e.seed(t)
+	c := ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"task","subject":"Weekly","routine":true}`, 201)
+	if !c.Routine || c.Round != 0 {
+		t.Fatalf("created routine = %v, round %d", c.Routine, c.Round)
+	}
+	url := "/api/v1/cards/" + c.Key
+	c = ok[store.Card](t, e, "PATCH", url, `{"routine":false}`, 200)
+	if c.Routine || c.Activity[len(c.Activity)-1].Text != "Unmarked routine" {
+		t.Fatalf("unmarked = %v, %+v", c.Routine, c.Activity[len(c.Activity)-1])
+	}
+	if c = ok[store.Card](t, e, "PATCH", url, `{"routine":true}`, 200); !c.Routine {
+		t.Fatal("PATCH routine true left it unmarked")
+	}
+	for _, body := range []string{`{"routine":null}`, `{"routine":"yes"}`, `{"type":"bug"}`} {
+		e.fail(t, "PATCH", url, body, "invalid")
+	}
+	if c = ok[store.Card](t, e, "PATCH", url, `{"type":"bug","routine":false}`, 200); c.Type != "bug" || c.Routine {
+		t.Fatalf("type change with unmark = %s, routine %v", c.Type, c.Routine)
+	}
+	e.fail(t, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"bug","subject":"B","routine":true}`, "invalid")
+}
+
 func TestMoveAPI(t *testing.T) {
 	e := newAPI(t)
 	e.seed(t)

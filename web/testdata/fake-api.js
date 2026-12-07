@@ -14,6 +14,7 @@ const PATCHABLE = [
   "parent",
   "branch",
   "pr",
+  "routine",
 ];
 
 const fail = (code, message) => {
@@ -127,14 +128,26 @@ const bindPatch = (patch) => {
       if (!Array.isArray(v)) badJSON(name, v, "[]string");
       const item = v.find((x) => typeof x !== "string");
       if (item !== undefined) badJSON(name, item, "string");
+    } else if (name === "routine") {
+      if (typeof v !== "boolean") badJSON(name, v, "bool");
     } else if (typeof v !== "string") badJSON(name, v, "string");
   }
 };
 const LINKS = { branch: "Branch", pr: "Pull request" };
+// The server's checkRoutine: only a task can be routine.
+const checkRoutine = (type, routine) => {
+  if (routine && type !== "task")
+    fail("invalid", `only a task can be routine, not a ${type}`);
+};
+
 const editText = (name, value) =>
-  LINKS[name]
-    ? `${LINKS[name]} ${value === null ? "cleared" : `set to ${value}`}`
-    : `Changed ${name}`;
+  name === "routine"
+    ? value
+      ? "Marked routine"
+      : "Unmarked routine"
+    : LINKS[name]
+      ? `${LINKS[name]} ${value === null ? "cleared" : `set to ${value}`}`
+      : `Changed ${name}`;
 
 // The Repo JSON fields a repo given without them takes: no URL means legacy.
 const repoDefaults = (r) => ({
@@ -918,10 +931,12 @@ export function createFakeApi({
       summary = "",
       ac = [],
       parent = null,
+      routine = false,
       place = "bottom",
     } = {}) {
       const repo = repoOf(hash);
       if (!TYPES.includes(type)) fail("invalid", `bad type ${type}`);
+      checkRoutine(type, routine);
       if (!["top", "bottom"].includes(place))
         fail("invalid", `bad place ${place}`);
       const title = requireText(subject, "subject");
@@ -945,11 +960,13 @@ export function createFakeApi({
         pr: null,
         issue: null,
         blockCause: null,
+        routine,
+        round: 0,
         createdAt: at,
         updatedAt: at,
         activity: [],
       };
-      log(card, "created", `Created ${type}`);
+      log(card, "created", `Created ${routine ? "routine " : ""}${type}`);
       const list = ranked(repo.hash);
       if (place === "top") list.unshift(card);
       else list.push(card);
@@ -985,6 +1002,8 @@ export function createFakeApi({
         next.branch = patch.branch === null ? null : checkBranch(patch.branch);
       if (patch.pr !== undefined)
         next.pr = patch.pr === null ? null : checkPR(patch.pr);
+      if (patch.routine !== undefined) next.routine = patch.routine;
+      checkRoutine(next.type ?? card.type, next.routine ?? card.routine);
       for (const [name, value] of Object.entries(next)) {
         if (JSON.stringify(value) === JSON.stringify(card[name])) continue;
         card[name] = clone(value);
