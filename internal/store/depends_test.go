@@ -202,8 +202,8 @@ func TestDependsOnDispatch(t *testing.T) {
 	}
 }
 
-// TestDependsOnClosedAfterMerge: a dependency closed after it merged is done, so the card waiting
-// on it is free; one closed without merging, even after its pass, still holds it back.
+// TestDependsOnClosedAfterMerge: a dependency closed after it passed or merged is done, so the card
+// waiting on it is free; one closed having neither passed nor merged still holds it back.
 func TestDependsOnClosedAfterMerge(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
@@ -228,7 +228,7 @@ func TestDependsOnClosedAfterMerge(t *testing.T) {
 			if _, err := s.CloseCard(ctx, dep, "dropped", human); err != nil {
 				t.Fatal(err)
 			}
-		}, true},
+		}, false},
 		{"closed unworked", func(t *testing.T, s *SQL, dep string) {
 			if _, err := s.CloseCard(ctx, dep, "dropped", human); err != nil {
 				t.Fatal(err)
