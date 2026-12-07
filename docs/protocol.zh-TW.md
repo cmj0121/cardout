@@ -80,7 +80,7 @@ story 呼叫 `card_fail` 與 `card_status` 會回應 `invalid`。
   對自己的說法，board 照收到的值處理：它用來分派工作，不是安全邊界，所以絕不回報自己沒在執行的 model。coordinator
   無法用 card 的 `model` 啟動 worker 時不啟動該 card：把 key 加入 `exclude`，並回報 `skipped (model <m> unavailable)`。
 - **依賴。** `dependsOn` 中有 card 既未通過也未 merged 的 card，會把它們列在 `waitingOn`；認領它會得到 `forbidden`
-  （`<key> waits on <deps>`），`card_wait` 也不會回傳它。已關閉的依賴（`closedDeps`）會讓它一直等待，直到人修改它的依賴。
+  （`<key> waits on <deps>`），`card_wait` 也不會回傳它。沒有 merged 就被關閉的依賴（`closedDeps`）會讓它一直等待，直到人修改它的依賴；merged 之後才被關閉的依賴算作 merged。
 - **缺少驗收條件。** 設定 `onMissingAc` 時，沒有驗收條件的 `queued` card 認領後會以 `blocked` 回來，且不持有任何東西。
 - **認領 token。** 認領會回傳 `pick_token`，作為持有者的證明。每個持有者工具（`card_status`、`card_comment`、
   `card_link`、`card_renew`、`card_pass`、`card_fail`、`card_block`、`card_close`、`card_release`）都需要它；少了它
