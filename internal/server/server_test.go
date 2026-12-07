@@ -35,7 +35,7 @@ func serveWith(t *testing.T, logger zerolog.Logger, next http.Handler, path stri
 	if err != nil {
 		t.Fatalf("hostGuard: %v", err)
 	}
-	h := securityHeaders(g)
+	h := withRequestID(securityHeaders(g), logger, nil)
 	req := httptest.NewRequest(http.MethodGet, path, nil)
 	req.Host = "127.0.0.1:8080"
 	for k, v := range headers {

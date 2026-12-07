@@ -127,7 +127,7 @@ func (s *service) gate(c *gin.Context) {
 		s.unauthorized(c, "bad_bearer")
 		return
 	case err != nil:
-		s.logger.Error().Err(err).Str("path", r.URL.Path).Msg("session lookup failed")
+		reqLog(c.Request.Context(), &s.logger).Error().Err(err).Str("path", r.URL.Path).Msg("session lookup failed")
 		errorJSON(c, http.StatusInternalServerError, "internal", "internal error")
 		return
 	case cred != "" && !reaches(who, r.URL.Path):
@@ -145,7 +145,7 @@ func (s *service) gate(c *gin.Context) {
 		c.Set(credKey, cred)
 		c.Next()
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
-			s.forwardedFor(r, s.logger.Info().
+			s.forwardedFor(r, reqLog(c.Request.Context(), &s.logger).Info().
 				Str("cred", cred).
 				Str("actor", who.Login).
 				Str("method", r.Method).
@@ -173,7 +173,7 @@ func (s *service) unauthorized(c *gin.Context, reason string) {
 		return
 	}
 	r := c.Request
-	s.forwardedFor(r, s.logger.Warn().Str("reason", reason).Str("method", r.Method).Str("path", r.URL.Path)).
+	s.forwardedFor(r, reqLog(c.Request.Context(), &s.logger).Warn().Str("reason", reason).Str("method", r.Method).Str("path", r.URL.Path)).
 		Msg("unauthenticated request refused")
 	challenge := "Bearer"
 	if s.au != nil {
@@ -200,18 +200,30 @@ func (s *service) forwardedFor(r *http.Request, ev *zerolog.Event) *zerolog.Even
 }
 
 // trustedPeer reports whether r's TCP peer is one of the trusted proxies.
-func (s *service) trustedPeer(r *http.Request) bool {
+func (s *service) trustedPeer(r *http.Request) bool { return peerIn(r, s.cfg.TrustedProxies) }
+
+// peerIn reports whether r's TCP peer is in one of proxies.
+func peerIn(r *http.Request, proxies []netip.Prefix) bool {
 	ap, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil {
 		return false
 	}
 	ip := ap.Addr().Unmap()
-	for _, p := range s.cfg.TrustedProxies {
+	for _, p := range proxies {
 		if p.Contains(ip) {
 			return true
 		}
 	}
 	return false
+}
+
+// trustedProxies returns the check for o's trusted proxies, nil outside service mode.
+func trustedProxies(o options) func(*http.Request) bool {
+	if o.service == nil {
+		return nil
+	}
+	proxies := o.service.TrustedProxies
+	return func(r *http.Request) bool { return peerIn(r, proxies) }
 }
 
 // scheme is r's scheme: https over TLS or when a trusted proxy says X-Forwarded-Proto: https, else http.

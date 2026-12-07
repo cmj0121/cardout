@@ -73,7 +73,7 @@ func (p *issueImporter) importIssues(c *gin.Context) {
 	issues, err := p.gh.RepoIssues(lctx, token, u.Owner+"/"+u.Name)
 	if err != nil {
 		p.mc.creds.rateLimited(inst, err)
-		ev := p.logger.Warn().Str("repo", hash).Str("login", s.Login)
+		ev := reqLog(c.Request.Context(), &p.logger).Warn().Str("repo", hash).Str("login", s.Login)
 		if e, ok := errors.AsType[*gitsrc.ReadError](err); ok {
 			ev = ev.Str("reason", e.Reason)
 		} else {

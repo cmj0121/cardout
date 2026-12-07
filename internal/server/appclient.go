@@ -109,12 +109,12 @@ func (k *clientCheck) result(ctx context.Context) (string, *ClientIDMismatch) {
 	switch {
 	case err == nil:
 		k.state = clientIDMatch
-		k.logger.Info().Msg("GitHub sign-in uses the GitHub App's client ID")
+		reqLog(ctx, &k.logger).Info().Msg("GitHub sign-in uses the GitHub App's client ID")
 	case errors.As(err, &mm):
 		k.state, k.mismatch = clientIDMismatch, mm
-		k.logger.Error().Err(err).Msg("no workspace can link a GitHub App installation; see docs/modes.md")
+		reqLog(ctx, &k.logger).Error().Err(err).Msg("no workspace can link a GitHub App installation; see docs/modes.md")
 	default:
-		k.logger.Debug().Err(err).Msg("GitHub App client ID check failed; asking again later")
+		reqLog(ctx, &k.logger).Debug().Err(err).Msg("GitHub App client ID check failed; asking again later")
 	}
 	return k.state, k.mismatch
 }

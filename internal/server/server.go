@@ -141,8 +141,8 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	b := NewBroker(logger)
 	waiters := new(atomic.Int64)
 	met := newMetrics(b, o.drain, waiters)
-	r.Use(requestLog(logger), met.middleware(), gin.CustomRecoveryWithWriter(io.Discard, func(c *gin.Context, err any) {
-		logger.Error().
+	r.Use(requestIDMiddleware(logger, trustedProxies(o)), requestLog(logger), met.middleware(), gin.CustomRecoveryWithWriter(io.Discard, func(c *gin.Context, err any) {
+		reqLog(c.Request.Context(), &logger).Error().
 			Interface("panic", err).
 			Str("method", c.Request.Method).
 			Str("path", c.Request.URL.Path).
@@ -298,7 +298,7 @@ func Run(ctx context.Context, listen string, h http.Handler, logger zerolog.Logg
 		return errors.Join(err, ln.Close())
 	}
 
-	srv := newHTTPServer(securityHeaders(guard))
+	srv := newHTTPServer(withRequestID(securityHeaders(guard), logger, trustedProxies(o)))
 	srv.BaseContext = func(net.Listener) context.Context {
 		return context.WithValue(context.Background(), stopKey{}, ctx)
 	}
@@ -423,7 +423,7 @@ func hostGuard(next http.Handler, listenAddr, publicURL string, logger zerolog.L
 		origin := r.Header.Get("Origin")
 		if !allowed[r.Host] || (origin != "" && !origins[origin]) {
 			http.Error(w, "forbidden", http.StatusForbidden)
-			logger.Warn().
+			reqLog(r.Context(), &logger).Warn().
 				Str("method", r.Method).
 				Str("path", r.URL.Path).
 				Str("host", r.Host).
@@ -473,7 +473,7 @@ func remoteGate(next http.Handler, publicURL string, webhook bool, logger zerolo
 			return
 		}
 		http.Error(w, "not found", http.StatusNotFound)
-		logger.Debug().
+		reqLog(r.Context(), &logger).Debug().
 			Str("method", r.Method).
 			Str("path", r.URL.Path).
 			Str("host", r.Host).
@@ -570,7 +570,7 @@ func registerProbes(r *gin.Engine, logger zerolog.Logger, st store.Store, d *Dra
 			return
 		}
 		if err := rd.check(c.Request.Context()); err != nil {
-			logger.Warn().Err(err).Msg("not ready")
+			reqLog(c.Request.Context(), &logger).Warn().Err(err).Msg("not ready")
 			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "not_ready", "checks": gin.H{"db": "fail"}})
 			return
 		}
@@ -608,7 +608,9 @@ func isSegment(s string) bool {
 func requestLog(logger zerolog.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
-		defer func() { logRequest(logger, c.Request, c.Writer.Status(), start, c.GetBool(drainingKey)) }()
+		defer func() {
+			logRequest(*reqLog(c.Request.Context(), &logger), c.Request, c.Writer.Status(), start, c.GetBool(drainingKey))
+		}()
 		c.Next()
 	}
 }

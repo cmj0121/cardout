@@ -328,15 +328,15 @@ func (a *api) stream(c *gin.Context, hash string) {
 	who := a.caller(c)
 	changes, cancel, ok := a.broker.Subscribe(Subscriber{Workspace: ws, Member: streamMember(who.ID, who.Login), Repo: hash})
 	if !ok {
-		a.logger.Debug().Str("repo", hash).Int64("workspace", ws).Msg("event stream refused: too many live streams")
+		reqLog(c.Request.Context(), &a.logger).Debug().Str("repo", hash).Int64("workspace", ws).Msg("event stream refused: too many live streams")
 		errorJSON(c, http.StatusServiceUnavailable, "unavailable", "too many live streams")
 		return
 	}
 	defer cancel()
 	start, reason := time.Now(), "write error"
-	a.logger.Debug().Str("repo", hash).Msg("event stream started")
+	reqLog(c.Request.Context(), &a.logger).Debug().Str("repo", hash).Msg("event stream started")
 	defer func() {
-		a.logger.Debug().Str("repo", hash).Dur("duration", time.Since(start)).Str("reason", reason).Msg("event stream ended")
+		reqLog(c.Request.Context(), &a.logger).Debug().Str("repo", hash).Dur("duration", time.Since(start)).Str("reason", reason).Msg("event stream ended")
 	}()
 
 	stop := stopDone(ctx)
@@ -429,7 +429,7 @@ func (n *notifying) home(ctx context.Context, hash string) int64 {
 	}
 	id, err := n.st.RepoWorkspace(ctx, hash)
 	if err != nil {
-		n.b.logger.Warn().Err(err).Str("repo", hash).Msg("workspace of a changed repo unread; no change published")
+		reqLog(ctx, &n.b.logger).Warn().Err(err).Str("repo", hash).Msg("workspace of a changed repo unread; no change published")
 		return 0
 	}
 	n.mu.Lock()
@@ -570,7 +570,7 @@ func (n *notifying) MoveCard(ctx context.Context, key string, t store.Target, by
 	if i >= 0 {
 		moved = cards[i]
 	} else if moved, err = n.st.GetCard(ctx, key); err != nil {
-		ev := n.b.logger.Warn().Err(err).Str("key", key)
+		ev := reqLog(ctx, &n.b.logger).Warn().Err(err).Str("key", key)
 		if len(cards) == 0 {
 			ev.Msg("re-read after move failed; no change published")
 			return cards, nil
@@ -940,7 +940,7 @@ func (n *notifying) IssueSyncFailed(ctx context.Context, key, msg string, next t
 func (n *notifying) republish(ctx context.Context, key, what string) {
 	c, err := n.st.GetCard(ctx, key)
 	if err != nil {
-		n.b.logger.Warn().Err(err).Str("key", key).Msg("re-read after " + what + " failed; no change published")
+		reqLog(ctx, &n.b.logger).Warn().Err(err).Str("key", key).Msg("re-read after " + what + " failed; no change published")
 		return
 	}
 	n.publish(ctx, c)

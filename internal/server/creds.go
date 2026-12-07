@@ -296,7 +296,7 @@ func (a *accountTokens) get(ctx context.Context, login, stale string) (string, e
 	next := store.AccountGrant{Token: tok.AccessToken, RefreshToken: tok.RefreshToken, TokenExpiry: tok.Expiry, RefreshExpiry: refreshExpiry(tok, now)}
 	renewed, err := a.st.SetAccountGrant(rctx, login, g.RefreshToken, next)
 	if err != nil {
-		a.logger.Error().Err(err).Str("login", login).Msg("renewed github token not stored")
+		reqLog(ctx, &a.logger).Error().Err(err).Str("login", login).Msg("renewed github token not stored")
 		return next.Token, nil
 	}
 	if !renewed { // a sign-in stored a newer grant meanwhile
@@ -305,7 +305,7 @@ func (a *accountTokens) get(ctx context.Context, login, stale string) (string, e
 		}
 		return g.Token, nil
 	}
-	a.logger.Info().Str("login", login).Msg("github token renewed")
+	reqLog(ctx, &a.logger).Info().Str("login", login).Msg("github token renewed")
 	return next.Token, nil
 }
 
@@ -326,13 +326,13 @@ func (a *accountTokens) refused(ctx context.Context, login string, g store.Accou
 			}
 			return g.Token, nil
 		}
-		a.logger.Warn().Str("login", login).Str("error", re.ErrorCode).Msg("github refused the refresh token: sign in again")
+		reqLog(ctx, &a.logger).Warn().Str("login", login).Str("error", re.ErrorCode).Msg("github refused the refresh token: sign in again")
 		if usable {
 			return g.Token, nil
 		}
 		return "", &gitsrc.ReadError{Reason: gitsrc.ReasonAuth}
 	}
-	ev := a.logger.Warn().Str("login", login)
+	ev := reqLog(ctx, &a.logger).Warn().Str("login", login)
 	if ok {
 		ev = ev.Int("status", re.Response.StatusCode)
 	} else {

@@ -29,7 +29,7 @@ func registerSkill(r *gin.Engine, logger zerolog.Logger, serviceOrigin string, b
 		}
 		out, err := skill.Index(origin, bearer)
 		if err != nil {
-			logger.Error().Err(err).Msg("render skill index")
+			reqLog(c.Request.Context(), &logger).Error().Err(err).Msg("render skill index")
 			errorJSON(c, http.StatusInternalServerError, "internal", "internal error")
 			return
 		}

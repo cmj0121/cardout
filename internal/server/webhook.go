@@ -117,7 +117,7 @@ func (w *webhooks) serve(c *gin.Context) {
 			tooMany(c, wait, "webhook endpoint")
 			return
 		}
-		w.logger.Warn().Str("remote", w.unsigned.clientIP(c.Request)).Msg("github webhook: bad signature")
+		reqLog(c.Request.Context(), &w.logger).Warn().Str("remote", w.unsigned.clientIP(c.Request)).Msg("github webhook: bad signature")
 		errorJSON(c, http.StatusUnauthorized, "unauthorized", "the webhook signature does not match")
 		return
 	}
@@ -129,7 +129,7 @@ func (w *webhooks) serve(c *gin.Context) {
 		errorJSON(c, http.StatusBadRequest, string(store.Invalid), "X-GitHub-Delivery is missing or too long")
 		return
 	case err != nil:
-		w.logger.Error().Err(err).Msg("github webhook: look up delivery")
+		reqLog(c.Request.Context(), &w.logger).Error().Err(err).Msg("github webhook: look up delivery")
 		errorJSON(c, http.StatusInternalServerError, "internal", "internal error")
 		return
 	case seen:
@@ -168,7 +168,7 @@ func (w *webhooks) serve(c *gin.Context) {
 		}
 	}
 	if _, err := w.st.WebhookDelivery(ctx, delivery); err != nil {
-		w.logger.Error().Err(err).Msg("github webhook: record delivery")
+		reqLog(c.Request.Context(), &w.logger).Error().Err(err).Msg("github webhook: record delivery")
 	}
 	c.JSON(code, res)
 }
@@ -203,7 +203,7 @@ func (w *webhooks) push(c *gin.Context, ev pushEvent) (int, error) {
 			n++
 		}
 	}
-	w.logger.Info().Int64("installation", ev.Installation.ID).Str("repo", ev.Repository.FullName).
+	reqLog(c.Request.Context(), &w.logger).Info().Int64("installation", ev.Installation.ID).Str("repo", ev.Repository.FullName).
 		Str("branch", branch).Int("checks", n).Msg("github webhook: push")
 	return n, nil
 }
@@ -218,13 +218,13 @@ func (w *webhooks) linkedRepos(c *gin.Context, id int64, fullName string) (conte
 		return ctx, 0, nil, nil
 	}
 	if err != nil {
-		w.logger.Error().Err(err).Msg("github webhook: installation")
+		reqLog(c.Request.Context(), &w.logger).Error().Err(err).Msg("github webhook: installation")
 		return ctx, 0, nil, err
 	}
 	ctx = store.InWorkspace(ctx, ws)
 	all, err := w.st.ListReadable(ctx)
 	if err != nil {
-		w.logger.Error().Err(err).Msg("github webhook: list repositories")
+		reqLog(c.Request.Context(), &w.logger).Error().Err(err).Msg("github webhook: list repositories")
 		return ctx, ws, nil, err
 	}
 	var repos []store.Repo
@@ -280,7 +280,7 @@ func (w *webhooks) guard(c *gin.Context, ev pullEvent) (int, error) {
 		return 0, nil
 	}
 	inst, fullName := ev.Installation.ID, u.Owner+"/"+u.Name
-	log := w.logger.With().Int64("installation", inst).Str("repo", fullName).Int("pull", ev.Number).Logger()
+	log := reqLog(c.Request.Context(), &w.logger).With().Int64("installation", inst).Str("repo", fullName).Int("pull", ev.Number).Logger()
 	if until := tokens.pausedUntil(inst); !until.IsZero() {
 		log.Warn().Time("until", until).Msg("github webhook: pull request guard paused by a rate limit")
 		return 0, &gitsrc.ReadError{Reason: gitsrc.ReasonRateLimited, Until: until}

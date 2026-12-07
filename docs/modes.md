@@ -1276,6 +1276,13 @@ The server logs to standard error, one line per event, in the format `CARDOUT_LO
 
 Any other value stops `cardout` at start. `-v` adds debug lines in either format.
 
+Every response carries an `X-Request-ID` header, and every line logged while serving that request (the `request`
+line, a recovered panic, a refusal and each handler's own lines) carries the same value as `request_id`, so one
+request's lines can be found together. In service mode the ID a peer in `--trusted-proxy` (or
+`CARDOUT_TRUSTED_PROXY`) sends in `X-Request-ID` is kept, when it is 1 to 128 of `A-Z a-z 0-9 . _ : -`, so the
+proxy's own logs line up with CardOut's; any other request, and every request outside service mode, gets a new
+random ID. Background work (merge checks, the issue sync) serves no request and logs without one.
+
 A panic in background work (a merge check, the first read of an imported repository, the issue sync, the workspace
 settle loop, the signal and leader watches) does not end the process: it is logged as one `error` line,
 `recovered a panic in a background goroutine`, with the fields `goroutine` (which work), `panic` and `stack`, and

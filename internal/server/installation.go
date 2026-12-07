@@ -152,7 +152,7 @@ func (in *installer) start(c *gin.Context) {
 	defer cancel()
 	slug, err := in.app.Slug(ctx)
 	if err != nil {
-		in.logger.Warn().Err(err).Msg("github app: slug unreadable")
+		reqLog(c.Request.Context(), &in.logger).Warn().Err(err).Msg("github app: slug unreadable")
 		in.fail(c, &unavailableError{"GitHub App: " + githubMessage(ctx, err)})
 		return
 	}
@@ -256,7 +256,7 @@ func (in *installer) link(c *gin.Context) {
 	ws, _ := store.WorkspaceOf(ctx)
 	p, live := in.find(body.State, true)
 	if !live || subtle.ConstantTimeCompare([]byte(p.session), []byte(digest(cookie))) != 1 || p.workspace != ws {
-		in.logger.Warn().Bool("live", live).Msg("github app link refused: missing, expired, reused or foreign state")
+		reqLog(c.Request.Context(), &in.logger).Warn().Bool("live", live).Msg("github app link refused: missing, expired, reused or foreign state")
 		in.fail(c, &store.Error{Code: store.Forbidden, Message: "this install link expired or belongs to another session or workspace; start again"})
 		return
 	}
@@ -273,7 +273,7 @@ func (in *installer) link(c *gin.Context) {
 			errorJSON(c, http.StatusUnauthorized, "unauthorized", "sign in with GitHub")
 			return
 		}
-		in.logger.Warn().Err(err).Msg("github app: user installations unreadable")
+		reqLog(c.Request.Context(), &in.logger).Warn().Err(err).Msg("github app: user installations unreadable")
 		in.fail(c, &unavailableError{githubMessage(gctx, err)})
 		return
 	}
@@ -284,7 +284,7 @@ func (in *installer) link(c *gin.Context) {
 		}
 	}
 	if found == nil {
-		in.logger.Warn().Int64("installation", body.InstallationID).Msg("github app link refused: the caller's sign-in cannot reach the installation")
+		reqLog(c.Request.Context(), &in.logger).Warn().Int64("installation", body.InstallationID).Msg("github app link refused: the caller's sign-in cannot reach the installation")
 		in.fail(c, &store.Error{Code: store.Forbidden, Message: "your GitHub account cannot reach installation " + strconv.FormatInt(body.InstallationID, 10)})
 		return
 	}
@@ -297,7 +297,7 @@ func (in *installer) link(c *gin.Context) {
 		return
 	}
 	in.tokens.forget(inst.ID)
-	in.logger.Info().Int64("installation", inst.ID).Str("account", inst.Account).Int64("workspace", ws).Msg("github app installation linked")
+	reqLog(c.Request.Context(), &in.logger).Info().Int64("installation", inst.ID).Str("account", inst.Account).Int64("workspace", ws).Msg("github app installation linked")
 	c.JSON(http.StatusOK, inst)
 	if repos, err := in.st.ListRepos(ctx); err == nil {
 		for _, r := range repos {
@@ -327,7 +327,7 @@ func (in *installer) administers(ctx context.Context, c *gin.Context, token stri
 			refused = true
 		}
 		if err != nil && !refused {
-			in.logger.Warn().Err(err).Msg("github app: organization membership unreadable")
+			reqLog(c.Request.Context(), &in.logger).Warn().Err(err).Msg("github app: organization membership unreadable")
 			in.fail(c, &unavailableError{githubMessage(ctx, err)})
 			return false
 		}
@@ -341,7 +341,7 @@ func (in *installer) administers(ctx context.Context, c *gin.Context, token stri
 	default:
 		why = "only the GitHub user or organization an installation is on can link it"
 	}
-	in.logger.Warn().Int64("installation", inst.ID).Str("account", inst.Account).Msg("github app link refused: the caller does not administer the installation's account")
+	reqLog(c.Request.Context(), &in.logger).Warn().Int64("installation", inst.ID).Str("account", inst.Account).Msg("github app link refused: the caller does not administer the installation's account")
 	in.fail(c, &store.Error{Code: store.Forbidden, Message: why})
 	return false
 }
