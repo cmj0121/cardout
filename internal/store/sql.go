@@ -3696,7 +3696,8 @@ func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...an
 }
 
 // waiting sets the WaitingOn of each initial or queued card, its dependencies that have
-// neither merged nor passed (verifying with passedAt), and its ClosedDeps, those closed.
+// neither merged nor passed (verifying with passedAt), and its ClosedDeps, those closed. A
+// dependency closed after it merged (an activity event moved it to merged) is done.
 func (s *SQL) waiting(ctx context.Context, q querier, cards []Card) error {
 	var want []any
 	seen := map[string]bool{}
@@ -3714,7 +3715,8 @@ func (s *SQL) waiting(ctx context.Context, q querier, cards []Card) error {
 	if len(want) == 0 {
 		return nil
 	}
-	rows, err := q.QueryContext(ctx, s.q("SELECT key, status, passed_at IS NOT NULL FROM cards WHERE key IN (?"+strings.Repeat(", ?", len(want)-1)+")"), want...)
+	rows, err := q.QueryContext(ctx, s.q("SELECT key, status, passed_at IS NOT NULL, "+
+		"EXISTS (SELECT 1 FROM activity a WHERE a.card = cards.key AND a.to_status = 'merged') FROM cards WHERE key IN (?"+strings.Repeat(", ?", len(want)-1)+")"), want...)
 	if err != nil {
 		return err
 	}
@@ -3722,12 +3724,12 @@ func (s *SQL) waiting(ctx context.Context, q querier, cards []Card) error {
 	done, closed := map[string]bool{}, map[string]bool{}
 	for rows.Next() {
 		var k, status string
-		var passed bool
-		if err := rows.Scan(&k, &status, &passed); err != nil {
+		var passed, wasMerged bool
+		if err := rows.Scan(&k, &status, &passed, &wasMerged); err != nil {
 			return err
 		}
-		done[k] = status == "merged" || status == "verifying" && passed
-		closed[k] = status == "closed"
+		done[k] = status == "merged" || status == "verifying" && passed || status == "closed" && wasMerged
+		closed[k] = status == "closed" && !wasMerged
 	}
 	if err := rows.Err(); err != nil {
 		return err
