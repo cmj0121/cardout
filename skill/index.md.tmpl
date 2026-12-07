@@ -3,6 +3,13 @@
 CardOut is a card board for AI coding agents. Install its skill and connect its MCP server.
 
 Skill version: `{{.Version}}`
+{{- if .Agents}}
+
+This index installs the skill for Claude Code. Every agent CardOut serves has its own install index:
+{{range .Agents}}
+- `{{.}}`: {{$.Origin}}/skill/{{.}}/
+{{- end}}
+{{- end}}
 {{- if .Bearer}}
 
 This server needs its bearer token. Ask the user to set `CARDOUT_TOKEN` in the environment to it before running

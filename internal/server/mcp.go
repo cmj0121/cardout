@@ -263,6 +263,19 @@ func rulesSource(repo store.Repo) string {
 	return cmp.Or(deref(repo.RulesSource), store.SourceRemote)
 }
 
+type skillIn struct {
+	Agent string `json:"agent,omitempty" jsonschema:"the agent whose skill to read, such as claude; empty is claude, the skill at /skill/cardout/; an unknown agent is invalid"`
+}
+
+// skillAgent returns the agent named name (empty is the default), or invalid naming every agent the server serves.
+func skillAgent(name string) (*skill.Agent, error) {
+	a, ok := skill.Lookup(name)
+	if !ok {
+		return nil, invalid("agent must be one of: " + strings.Join(skill.AgentNames(), ", "))
+	}
+	return a, nil
+}
+
 type skillVersionOut struct {
 	Version string `json:"version" jsonschema:"version of the skill this server serves at /skill/; compare it with the installed skill's VERSION file"`
 }
@@ -585,13 +598,21 @@ func (m *mcpTools) register(s *mcp.Server) {
 			return st.CreateRunReport(ctx, store.NewRunReport{Repo: in.Repo, Run: in.Run, Reason: in.Reason, Text: in.Text, Cards: cards}, by)
 		})
 
-	addTool(s, m, "skill_version", "Read the version of the CardOut skill this server serves; an installed skill whose VERSION differs is out of date.",
-		func(context.Context, struct{}) (skillVersionOut, error) {
-			return skillVersionOut{Version: skill.Version()}, nil
+	addTool(s, m, "skill_version", "Read the version of the CardOut skill this server serves for an agent (default claude); an installed skill whose VERSION differs is out of date.",
+		func(_ context.Context, in skillIn) (skillVersionOut, error) {
+			a, err := skillAgent(in.Agent)
+			if err != nil {
+				return skillVersionOut{}, err
+			}
+			return skillVersionOut{Version: a.Version()}, nil
 		})
-	addTool(s, m, "skill_install", "Read the command that installs or updates the CardOut skill this server serves: one sh script, run from the skill's directory, that writes every skill file and VERSION; it needs no token.",
-		func(context.Context, struct{}) (skillInstallOut, error) {
-			return skillInstallOut{Version: skill.Version(), Files: skill.InstallFiles(), Command: skill.InstallCommand()}, nil
+	addTool(s, m, "skill_install", "Read the command that installs or updates the CardOut skill this server serves for an agent (default claude): one sh script, run from the skill's directory, that writes every skill file and VERSION; it needs no token.",
+		func(_ context.Context, in skillIn) (skillInstallOut, error) {
+			a, err := skillAgent(in.Agent)
+			if err != nil {
+				return skillInstallOut{}, err
+			}
+			return skillInstallOut{Version: a.Version(), Files: a.InstallFiles(), Command: a.InstallCommand()}, nil
 		})
 
 	addTool(s, m, "card_list", "List the cards of one or more repositories, each repository's in rank order; filter by status, type, parent or text.",
