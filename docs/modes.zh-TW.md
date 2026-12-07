@@ -1150,6 +1150,12 @@ loopback 用戶端；其他電腦會得到 `404`，公開模式下也是如此�
 
 其他值會讓 `cardout` 在啟動時停止。兩種格式下 `-v` 都會加上 debug 日誌。
 
+每個回應都帶 `X-Request-ID` header，處理該 request 期間的每行日誌（`request` 那行、recover 的 panic、拒絕紀錄與
+各 handler 自己的日誌）都以 `request_id` 帶同一個值，方便把同一個 request 的日誌串起來。服務模式下，來自
+`--trusted-proxy`（或 `CARDOUT_TRUSTED_PROXY`）範圍內對端的 `X-Request-ID`，若由 1 到 128 個
+`A-Z a-z 0-9 . _ : -` 組成就會沿用，讓 proxy 自己的日誌能對上 CardOut 的；其他 request，以及非服務模式下的每個
+request，都會換成新產生的隨機 ID。背景工作（merge check、issue sync）不屬於任何 request，日誌不帶這個欄位。
+
 背景工作（merge check、匯入儲存庫後的首次讀取、issue sync、workspace 結算迴圈、訊號與 leader 監看）發生 panic
 不會讓 process 結束：它會記成一行 `error`，訊息為 `recovered a panic in a background goroutine`，欄位 `goroutine`
 （哪項工作）、`panic` 與 `stack`，迴圈在下一個 tick 繼續執行。唯一的例外是 PostgreSQL leader lock 的 ping 發生 panic：
