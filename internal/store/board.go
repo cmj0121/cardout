@@ -90,6 +90,8 @@ type BoardCard struct {
 	PassedAt       *string    `json:"passedAt"`
 	VerifyFailures int        `json:"verifyFailures"`
 	ReviewRounds   int        `json:"reviewRounds,omitempty"`
+	Routine        bool       `json:"routine,omitempty"`
+	Round          int        `json:"round,omitempty"`
 	MergeChecks    int        `json:"mergeChecks"`
 	MergeDueAt     *string    `json:"mergeDueAt"`
 	VerifyBase     *string    `json:"verifyBase"`
@@ -215,7 +217,7 @@ func (s *SQL) exportCards(ctx context.Context, q querier, hash string) ([]BoardC
 	rows, err := q.QueryContext(ctx, s.q(`
 		SELECT key, id, type, status, subject, summary, ac, parent, rank, pick_at, pick_agent, lease_at,
 			branch, pr, created_at, updated_at, passed_at, verify_failures, review_rounds, merge_checks, merge_due_at, verify_base,
-			agent, model, issue_number, issue_url, stacked_on, depends_on, block_cause
+			agent, model, issue_number, issue_url, stacked_on, depends_on, block_cause, routine, round
 		FROM cards WHERE repo = ? ORDER BY rank, id`), hash)
 	if err != nil {
 		return nil, err
@@ -229,7 +231,7 @@ func (s *SQL) exportCards(ctx context.Context, q querier, hash string) ([]BoardC
 		var issueNumber sql.NullInt64
 		if err := rows.Scan(&c.Key, &c.ID, &c.Type, &c.Status, &c.Subject, &c.Summary, &ac, &parent, &c.Rank,
 			&pickAt, &pickAgent, &leaseAt, &branch, &pr, &c.CreatedAt, &c.UpdatedAt, &passed,
-			&c.VerifyFailures, &c.ReviewRounds, &c.MergeChecks, &due, &base, &agent, &model, &issueNumber, &issueURL, &stacked, &deps, &cause); err != nil {
+			&c.VerifyFailures, &c.ReviewRounds, &c.MergeChecks, &due, &base, &agent, &model, &issueNumber, &issueURL, &stacked, &deps, &cause, &c.Routine, &c.Round); err != nil {
 			return nil, err
 		}
 		if deps.Valid {
@@ -528,11 +530,11 @@ func (s *SQL) insertImportedCard(ctx context.Context, tx *sql.Tx, hash string, c
 	if _, err := tx.ExecContext(ctx, s.q(`
 		INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank,
 			pick_at, pick_agent, lease_at, branch, pr, created_at, updated_at, passed_at,
-			verify_failures, review_rounds, merge_checks, merge_due_at, verify_base, agent, model, issue_number, issue_url, stacked_on, depends_on, block_cause)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+			verify_failures, review_rounds, merge_checks, merge_due_at, verify_base, agent, model, issue_number, issue_url, stacked_on, depends_on, block_cause, routine, round)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 		c.Key, hash, c.ID, c.Type, c.Status, c.Subject, c.Summary, string(ac), c.Parent, c.Rank,
 		pickAt, pickAgent, leaseAt, c.Branch, c.PR, c.CreatedAt, c.UpdatedAt, c.PassedAt,
-		c.VerifyFailures, c.ReviewRounds, c.MergeChecks, c.MergeDueAt, c.VerifyBase, c.Agent, c.Model, issueNumber, issueURL, c.StackedOn, deps, c.BlockCause); err != nil {
+		c.VerifyFailures, c.ReviewRounds, c.MergeChecks, c.MergeDueAt, c.VerifyBase, c.Agent, c.Model, issueNumber, issueURL, c.StackedOn, deps, c.BlockCause, c.Routine, c.Round); err != nil {
 		return err
 	}
 	for _, e := range c.Activity {
@@ -715,8 +717,11 @@ func validateCards(hash string, nextID int, cards []BoardCard) error {
 			return err
 		}
 		c.AC = trimAC(c.AC)
-		if c.VerifyFailures < 0 || c.ReviewRounds < 0 || c.MergeChecks < 0 {
+		if c.VerifyFailures < 0 || c.ReviewRounds < 0 || c.MergeChecks < 0 || c.Round < 0 {
 			return fail(Invalid, "card %s has a negative counter", c.Key)
+		}
+		if err := checkRoutine(c.Type, c.Routine); err != nil {
+			return fail(Invalid, "card %s: %s", c.Key, err.Error())
 		}
 		var err error
 		if c.BlockCause, err = checkBlockCause(c.Key, c.Status, c.BlockCause); err != nil {
@@ -944,7 +949,7 @@ var eventKinds = map[string]bool{
 	"created": true, "reorder": true, "comment": true, "close": true, "status": true,
 	"edit": true, "pick": true, "release": true, "renew": true, "fail": true,
 	"pass": true, "block": true, "merge": true, "rules": true, "link": true,
-	"queue": true, "unqueue": true,
+	"queue": true, "unqueue": true, "reinit": true,
 }
 
 func orderCards(cards []BoardCard) ([]BoardCard, error) {

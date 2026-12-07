@@ -44,7 +44,7 @@ const (
 	timeLayout = "2006-01-02T15:04:05.000Z"
 	cardCols   = "key, repo, id, type, status, subject, summary, ac, parent, rank, pick_at, pick_agent, branch, pr, created_at, updated_at, " +
 		"lease_at, passed_at, verify_failures, review_rounds, merge_checks, merge_due_at, verify_base, agent, model, issue_number, issue_url, " +
-		"issue_sync_error, issue_sync_attempts, issue_sync_at, stacked_on, depends_on, block_cause, pick_model"
+		"issue_sync_error, issue_sync_attempts, issue_sync_at, stacked_on, depends_on, block_cause, pick_model, routine, round"
 )
 
 var hashPattern = regexp.MustCompile(`^[0-9A-F]{8}$`)
@@ -1162,19 +1162,22 @@ func (s *SQL) Counts(ctx context.Context, repo string) (map[string]int, error) {
 // from its children (D4) unless it is stored as closed or it has none (an empty goal), and
 // the keys of the epics and stories whose status was derived.
 func (s *SQL) effective(ctx context.Context, q querier, repo string) (map[string]string, map[string]bool, error) {
-	rows, err := q.QueryContext(ctx, s.q("SELECT key, type, status, parent FROM cards WHERE repo = ?"), repo)
+	rows, err := q.QueryContext(ctx, s.q("SELECT key, type, status, parent, routine FROM cards WHERE repo = ?"), repo)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer closeQuietly(rows)
-	type row struct{ typ, status string }
+	type row struct {
+		typ, status string
+		routine     bool
+	}
 	cards := map[string]row{}
 	children := map[string][]string{}
 	for rows.Next() {
 		var key string
 		var r row
 		var parent sql.NullString
-		if err := rows.Scan(&key, &r.typ, &r.status, &parent); err != nil {
+		if err := rows.Scan(&key, &r.typ, &r.status, &parent, &r.routine); err != nil {
 			return nil, nil, err
 		}
 		cards[key] = r
@@ -1187,6 +1190,7 @@ func (s *SQL) effective(ctx context.Context, q querier, repo string) (map[string
 	}
 	out := make(map[string]string, len(cards))
 	derived := map[string]bool{}
+	idle := map[string]bool{} // goals that are initial only because their routine tasks wait between rounds
 	var status func(key string) string
 	status = func(key string) string {
 		if st, ok := out[key]; ok {
@@ -1196,10 +1200,16 @@ func (s *SQL) effective(ctx context.Context, q querier, repo string) (map[string
 		st := r.status
 		if (r.typ == "epic" || r.typ == "story") && st != "closed" && len(children[key]) > 0 {
 			kids := make([]string, len(children[key]))
+			between := true // every child has ended or waits between the rounds of a routine task
 			for i, k := range children[key] {
 				kids[i] = status(k)
+				between = between && (kids[i] == "merged" || kids[i] == "closed" || kids[i] == "initial" && (cards[k].routine || idle[k]))
 			}
-			st, derived[key] = goalStatus(derive(kids), r.status), true
+			st = derive(kids)
+			if between && st == "queued" {
+				st, idle[key] = "initial", true
+			}
+			st, derived[key] = goalStatus(st, r.status), true
 		}
 		out[key] = st
 		return st
@@ -1358,6 +1368,9 @@ func (s *SQL) insertCard(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) 
 		return "", err
 	}
 	if err := validateFields(in.Type, in.Subject, in.Summary, in.AC); err != nil {
+		return "", err
+	}
+	if err := checkRoutine(in.Type, in.Routine); err != nil {
 		return "", err
 	}
 	if err := s.cardQuota(ctx, tx, in.Repo, 1); err != nil {
@@ -1537,6 +1550,9 @@ func (s *SQL) insertRow(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) (
 	var issueNumber *int
 	var issueURL *string
 	text := "Created " + in.Type
+	if in.Routine {
+		text = "Created routine " + in.Type
+	}
 	if in.Issue != nil {
 		issueNumber, issueURL = &in.Issue.Number, &in.Issue.URL
 		text += fmt.Sprintf(" from GitHub issue #%d", in.Issue.Number)
@@ -1546,9 +1562,9 @@ func (s *SQL) insertRow(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) (
 		return "", err
 	}
 	_, err = tx.ExecContext(ctx,
-		s.q("INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank, created_at, updated_at, agent, model, issue_number, issue_url, depends_on) "+
-			"VALUES (?, ?, ?, ?, 'initial', ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)"),
-		key, in.Repo, nextID, in.Type, subject, strings.TrimSpace(in.Summary), string(acJSON), in.Parent, at, at, agent, model, issueNumber, issueURL, deps)
+		s.q("INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank, created_at, updated_at, agent, model, issue_number, issue_url, depends_on, routine) "+
+			"VALUES (?, ?, ?, ?, 'initial', ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)"),
+		key, in.Repo, nextID, in.Type, subject, strings.TrimSpace(in.Summary), string(acJSON), in.Parent, at, at, agent, model, issueNumber, issueURL, deps, in.Routine)
 	if err != nil {
 		return "", err
 	}
@@ -1671,13 +1687,32 @@ func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor)
 				changed = append(changed, dependsText(deps))
 			}
 		}
+		if p.Routine != nil && *p.Routine != c.Routine {
+			next.Routine = *p.Routine
+			changed = append(changed, routineText(next.Routine))
+			if next.Routine {
+				if err := s.noDependents(ctx, tx, Card{Key: c.Key, Repo: c.Repo}, "it cannot be a routine task"); err != nil {
+					return err
+				}
+				stacked, err := s.keys(ctx, tx, "stacked_on = ? AND status NOT IN ('merged', 'closed')", c.Key)
+				if err != nil {
+					return err
+				}
+				if len(stacked) > 0 {
+					return fail(Invalid, "%s is stacked on this card, so it cannot be a routine task", strings.Join(stacked, ", "))
+				}
+			}
+		}
+		if err := checkRoutine(next.Type, next.Routine); err != nil {
+			return err
+		}
 		if next.Type != c.Type || !equalPtr(next.Parent, c.Parent) {
 			if err := s.checkHierarchy(ctx, tx, next, next.Type != c.Type); err != nil {
 				return err
 			}
 		}
 		if next.Type != c.Type && next.Type != "task" && next.Type != "bug" {
-			if err := s.noDependents(ctx, tx, next); err != nil {
+			if err := s.noDependents(ctx, tx, next, "it must stay a task or bug"); err != nil {
 				return err
 			}
 		}
@@ -1695,8 +1730,8 @@ func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor)
 		}
 		at := s.stamp()
 		_, err = tx.ExecContext(ctx,
-			s.q("UPDATE cards SET subject = ?, summary = ?, ac = ?, type = ?, parent = ?, branch = ?, pr = ?, agent = ?, model = ?, depends_on = ?, updated_at = ? WHERE key = ?"),
-			next.Subject, next.Summary, string(acJSON), next.Type, next.Parent, next.Branch, next.PR, next.Agent, next.Model, deps, at, key)
+			s.q("UPDATE cards SET subject = ?, summary = ?, ac = ?, type = ?, parent = ?, branch = ?, pr = ?, agent = ?, model = ?, depends_on = ?, routine = ?, updated_at = ? WHERE key = ?"),
+			next.Subject, next.Summary, string(acJSON), next.Type, next.Parent, next.Branch, next.PR, next.Agent, next.Model, deps, next.Routine, at, key)
 		if err != nil {
 			return err
 		}
@@ -2730,6 +2765,9 @@ func validateTree(t NewTree) error {
 	if _, _, err := checkAssign(t.Agent, t.Model); err != nil {
 		return err
 	}
+	if err := checkRoutine(t.Type, t.Routine); err != nil {
+		return err
+	}
 	for _, c := range t.Children {
 		if why := placement(c.Type, &t.Type); why != "" {
 			return fail(Invalid, "%q: %s", strings.TrimSpace(c.Subject), why)
@@ -2801,7 +2839,7 @@ func (s *SQL) fileTrees(ctx context.Context, repo string, parent *string, roots 
 			if err != nil {
 				return "", err
 			}
-			key, err := s.insertRow(ctx, tx, NewCard{Repo: repo, Type: t.Type, Subject: t.Subject, Summary: t.Summary, AC: t.AC, Parent: parent, Agent: t.Agent, Model: t.Model, DependsOn: deps}, by)
+			key, err := s.insertRow(ctx, tx, NewCard{Repo: repo, Type: t.Type, Subject: t.Subject, Summary: t.Summary, AC: t.AC, Parent: parent, Agent: t.Agent, Model: t.Model, DependsOn: deps, Routine: t.Routine}, by)
 			if err != nil {
 				return "", err
 			}
@@ -3087,6 +3125,9 @@ func (s *SQL) PassCard(ctx context.Context, key, text string, by Actor) (Card, e
 		if err := s.touch(ctx, tx, key, by, "pass", body, "", ""); err != nil {
 			return err
 		}
+		if c.Routine && c.Branch == nil && c.PR == nil {
+			return s.reinitRoutine(ctx, tx, c, "Round passed without a branch or pull request", by)
+		}
 		_, err = tx.ExecContext(ctx,
 			s.q("UPDATE cards SET passed_at = updated_at, merge_due_at = updated_at, merge_checks = 0, lease_at = updated_at WHERE key = ?"), key)
 		return err
@@ -3203,6 +3244,9 @@ func (s *SQL) checkStack(ctx context.Context, q querier, c Card, base string) er
 	if b.Status == "closed" {
 		return fail(Invalid, "base %s is closed", base)
 	}
+	if b.Routine {
+		return fail(Invalid, "base %s is a routine task, which never stays merged", base)
+	}
 	for seen := map[string]bool{b.Key: true}; b.StackedOn != nil; seen[b.Key] = true {
 		if *b.StackedOn == c.Key || seen[*b.StackedOn] {
 			return fail(Invalid, "stacking on %s would create a cycle", base)
@@ -3287,6 +3331,9 @@ func (s *SQL) checkDeps(ctx context.Context, q querier, c Card, deps []string) (
 		if d.Status == "closed" {
 			return nil, fail(Invalid, "dependency %s is closed", k)
 		}
+		if d.Routine {
+			return nil, fail(Invalid, "dependency %s is a routine task, which never stays done", k)
+		}
 	}
 	if c.Key == "" {
 		return out, nil
@@ -3312,9 +3359,9 @@ func (s *SQL) checkDeps(ctx context.Context, q querier, c Card, deps []string) (
 	return out, nil
 }
 
-// noDependents rejects turning c into an epic or story while it has dependencies or other
-// cards depend on it.
-func (s *SQL) noDependents(ctx context.Context, q querier, c Card) error {
+// noDependents rejects turning c into an epic or story, or a routine task, while it has
+// dependencies or other cards depend on it; then says what may not change.
+func (s *SQL) noDependents(ctx context.Context, q querier, c Card, then string) error {
 	if len(c.DependsOn) > 0 {
 		return fail(Invalid, "a card with dependencies must stay a task or bug")
 	}
@@ -3323,7 +3370,7 @@ func (s *SQL) noDependents(ctx context.Context, q querier, c Card) error {
 		return err
 	}
 	if len(keys) > 0 {
-		return fail(Invalid, "%s depends on this card, so it must stay a task or bug", strings.Join(keys, ", "))
+		return fail(Invalid, "%s depends on this card, so %s", strings.Join(keys, ", "), then)
 	}
 	return nil
 }
@@ -3397,6 +3444,9 @@ const awaitingRules = "status = 'blocked' AND block_cause = '" + BlockRulesChang
 // mergeable reports whether c may merge on a landing: a passed verifying card with strict, any
 // open card without, and in both a card blocked on a rules change.
 func mergeable(c Card, strict bool) bool {
+	if c.Routine && (c.Status == "initial" || c.Status == "queued") {
+		return false
+	}
 	if c.Status == "blocked" {
 		return c.BlockCause != nil && *c.BlockCause == BlockRulesChange
 	}
@@ -3460,8 +3510,14 @@ func (s *SQL) mergeReport(ctx context.Context, repo string, scan MergeScan, stri
 				res.Skipped = append(res.Skipped, key)
 				continue
 			}
-			if _, err := s.setStatus(ctx, tx, c, "merged", "merge", "Landed on "+r.DefaultBranch, by, dropPick); err != nil {
+			merged, err := s.setStatus(ctx, tx, c, "merged", "merge", "Landed on "+r.DefaultBranch, by, dropPick)
+			if err != nil {
 				return err
+			}
+			if c.Routine {
+				if err := s.reinitRoutine(ctx, tx, merged, "Round landed on "+r.DefaultBranch, by); err != nil {
+					return err
+				}
 			}
 			res.Merged = append(res.Merged, key)
 			restarted, err := s.restartStacked(ctx, tx, key, by)
@@ -3651,7 +3707,7 @@ func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...an
 		if err := rows.Scan(&c.Key, &c.Repo, &c.ID, &c.Type, &c.Status, &c.Subject, &c.Summary, &ac,
 			&c.Parent, &c.Rank, &pickAt, &pickAgent, &c.Branch, &c.PR, &c.CreatedAt, &c.UpdatedAt,
 			&leaseAt, &c.PassedAt, &c.VerifyFailures, &c.ReviewRounds, &c.MergeChecks, &c.MergeDueAt, &c.VerifyBase, &c.Agent, &c.Model,
-			&issueNumber, &issueURL, &syncError, &syncAttempts, &syncAt, &c.StackedOn, &deps, &c.BlockCause, &pickModel, &parentType); err != nil {
+			&issueNumber, &issueURL, &syncError, &syncAttempts, &syncAt, &c.StackedOn, &deps, &c.BlockCause, &pickModel, &c.Routine, &c.Round, &parentType); err != nil {
 			return nil, err
 		}
 		if parentType.Valid {
