@@ -118,6 +118,7 @@ func TestGrantGatesRepos(t *testing.T) {
 		{"POST", "/cards/" + g.k1 + "/queue", `{"text":""}`},
 		{"POST", "/cards/" + g.k1 + "/move", `{"after":"` + g.k1 + `"}`},
 		{"POST", "/cards/" + g.k1 + "/close", `{"text":"done"}`},
+		{"POST", "/cards/" + g.k1 + "/tree", `{"roots":[{"type":"task","subject":"x"}],"queue":true}`},
 	}
 	for _, w := range writes {
 		wantError(t, g.as(t, hub, w.method, acme+w.path, w.body), http.StatusConflict, "forbidden")

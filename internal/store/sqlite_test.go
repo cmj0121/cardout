@@ -1659,6 +1659,61 @@ func TestCreateTree(t *testing.T) {
 	wantCode(t, err, CrossRepo)
 }
 
+func TestFileTrees(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	count := func() int {
+		list, _ := s.ListCards(ctx, CardFilter{Repo: repoA})
+		return len(list)
+	}
+	roots := []NewTree{
+		{Type: "story", Subject: "s1", Children: []NewTree{{Type: "task", Subject: "t1"}}},
+		{Type: "story", Subject: "s2"},
+	}
+
+	nodes, err := s.FileTrees(ctx, repoA, new(ka(1)), roots, false, agentA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nodes) != 2 || nodes[0].Card.Key != ka(9) || nodes[0].Children[0].Card.Key != ka(10) || nodes[1].Card.Key != ka(11) ||
+		nodes[0].Children[0].Card.Status != "initial" || nodes[1].Card.Status != "initial" {
+		t.Fatalf("nodes = %+v", nodes)
+	}
+
+	// queue: the task and the empty story move to queued, the story with a task follows it
+	nodes, err = s.FileTrees(ctx, repoA, new(ka(1)), roots, true, human)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, empty := nodes[0].Children[0].Card, nodes[1].Card
+	for _, c := range []Card{task, empty} {
+		if ev := c.Activity[len(c.Activity)-1]; c.Status != "queued" || ev.Kind != "queue" || ev.Actor != human {
+			t.Errorf("queued card = %+v", c)
+		}
+	}
+	if nodes[0].Card.Activity[len(nodes[0].Card.Activity)-1].Kind == "queue" {
+		t.Errorf("a story with cards beneath it was queued itself: %+v", nodes[0].Card)
+	}
+
+	// one bad root files none; only a person queues; no roots, or too many cards, is invalid
+	n := count()
+	_, err = s.FileTrees(ctx, repoA, new(ka(1)), []NewTree{roots[0], {Type: "task", Subject: "misplaced"}}, false, human)
+	wantCode(t, err, Invalid)
+	_, err = s.FileTrees(ctx, repoA, new(ka(1)), roots, true, agentA)
+	wantCode(t, err, Forbidden)
+	_, err = s.FileTrees(ctx, repoA, new(ka(1)), nil, false, human)
+	wantCode(t, err, Invalid)
+	wide := NewTree{Type: "story", Subject: "wide"}
+	for range MaxTreeNodes / 2 {
+		wide.Children = append(wide.Children, NewTree{Type: "task", Subject: "t"})
+	}
+	_, err = s.FileTrees(ctx, repoA, new(ka(1)), []NewTree{wide, wide}, false, human)
+	wantCode(t, err, Invalid)
+	if after := count(); after != n {
+		t.Fatalf("rejected requests left %d cards, want %d", after, n)
+	}
+}
+
 func TestBadFieldBeatsBadParent(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
