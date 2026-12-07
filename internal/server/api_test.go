@@ -617,6 +617,17 @@ func TestRoutineAPI(t *testing.T) {
 		t.Fatalf("type change with unmark = %s, routine %v", c.Type, c.Routine)
 	}
 	e.fail(t, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"bug","subject":"B","routine":true}`, "invalid")
+
+	// file trees take card_file_tree's roots, routine included
+	got := ok[struct {
+		Roots []struct {
+			Card map[string]any `json:"card"`
+		} `json:"roots"`
+	}](t, e, "POST", "/api/v1/cards/"+ka(1)+"/tree", `{"roots":[{"type":"task","subject":"weekly","ac":["a"],"routine":true}]}`, 201)
+	if c := got.Roots[0].Card; c["routine"] != true || c["round"] != float64(0) {
+		t.Fatalf("filed tree routine, round = %v, %v", c["routine"], c["round"])
+	}
+	e.fail(t, "POST", "/api/v1/cards/"+ka(1)+"/tree", `{"roots":[{"type":"bug","subject":"b","routine":true}]}`, "invalid")
 }
 
 func TestMoveAPI(t *testing.T) {
