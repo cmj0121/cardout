@@ -330,6 +330,19 @@ export function createApi({
       );
     },
 
+    // Files card trees beneath key, all or none; queue also queues them.
+    // → { roots: [{ card, children }] }; each filed key expects one echo.
+    fileTrees: (key, { roots, queue = false }) =>
+      write("POST", `${cardPath(key)}/tree`, { roots, queue }, (out) => {
+        const keys = [];
+        const walk = (n) => {
+          keys.push(n.card.key);
+          n.children.forEach(walk);
+        };
+        (out?.roots ?? []).forEach(walk);
+        return keys;
+      }),
+
     comment: (key, text) =>
       write("POST", `${cardPath(key)}/comments`, { text }, () => [key]),
 

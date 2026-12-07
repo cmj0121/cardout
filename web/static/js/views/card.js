@@ -50,6 +50,13 @@ import {
 } from "./create.js";
 import { formatDate, getLocale, t, tn } from "../i18n.js";
 import { openConvert } from "./convert.js";
+import { proposalOf } from "../proposal.js";
+import {
+  PROPOSAL_ICON,
+  openFileProposal,
+  proposalLabel,
+  proposalTip,
+} from "./file-proposal.js";
 
 const VERBS = new Set([
   "created",
@@ -707,6 +714,12 @@ export function cardActions(card, below = []) {
         note: queueNote(name, card, count),
       }),
     })),
+    proposalOf(card) && {
+      name: "propose",
+      icon: PROPOSAL_ICON,
+      label: proposalLabel(),
+      tip: proposalTip(),
+    },
     statusTargets(card).length > 0 && {
       name: "unblock",
       icon: "unblock",
@@ -1096,6 +1109,16 @@ function act(m, name) {
       onDone: () => {
         m.want = ".card-title";
       },
+    });
+  if (name === "propose")
+    return openFileProposal(document.getElementById("dialog"), {
+      card,
+      roots: proposalOf(card),
+      api,
+      toast,
+      opener: button,
+      fallback: title,
+      refresh: () => draw(m),
     });
   if (name === "comment")
     return dialog({
