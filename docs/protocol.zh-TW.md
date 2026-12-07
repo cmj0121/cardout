@@ -52,7 +52,7 @@ initial ──> queued ──> planning ──> processing ──> verifying ─
 
 - `queued` 代表核准處理這張 card。Agent 只認領 `queued` 到 `verifying` 的 card，絕不認領 `initial` 的 card。
 - `blocked` 需要人處理：agent 可以讓 card 進入它，但絕不能讓 card 離開它。`closed` 是終點。`merged` 對 agent 而言是
-  終點，且只來自 git，經由 merge check 產生。
+  終點，且只來自 git，經由 merge check 產生；[routine](#routine-task) task 的一輪隨後會讓它從 `initial` 重新開始。
 - 持有者用 `card_status` 搭配留言，一次推進一步：`queued` → `planning` → `processing` → `verifying`。每次移動都附上
   留言，說明做了什麼、接下來做什麼。
 - `card_fail` 把 `verifying` 的 card 送回 `processing`；失敗達 `maxRetries` 次時，看板會把它 block。
@@ -70,6 +70,30 @@ story 呼叫 `card_fail` 與 `card_status` 會回應 `invalid`。
 底下完全沒有 card 的 epic 或 story（已關閉的 card 也算）是空的目標。它維持被設定的狀態，並被規劃成它的下一層子 card，
 絕不被實作（[目標規劃](#目標規劃)）。它的持有者只能把它從 `queued` 移到 `planning`。任何人在它底下建立 card，都會讓它
 回到 `initial`、放掉它的認領，從此它跟隨它的子 card。
+
+### Routine task
+
+標成 `routine` 的 task（在 `card_file` 或 `card_file_tree` 帶 `routine` `true`，或由看板上的人標記）是例行工作，例如
+每週處理依賴更新，每一輪結束後重新開始。只有 task 能是 routine：其他類型帶 `routine` 會回應 `invalid`。看板不為它新增
+狀態。
+
+```text
+initial ──> queued ──> ... ──> verifying ──card_pass──> passed ──merge check──> merged
+   ^                                                      │                       │
+   │                                            no branch, no PR                  │
+   └───────────────── reinit, round + 1 <─────────────────┴───────────────────────┘
+```
+
+- **一輪**和一般 task 一樣，從 `queued` 跑到 `card_pass`。Merge check 找到它的 trailer 時（照常記一筆 `merge`
+  event）結束；沒有 branch 也沒有 pull request 的 card 則在 `card_pass` 時結束。
+- **重設。** 看板隨後把它移回 `initial`，清掉 `branch`、`pr`、`passedAt`、`reviewRounds`、`verifyFailures`、
+  `mergeChecks`、`verifyBase` 與 `stackedOn`，記一筆 `reinit` event，並把 `round`（目前已完成的輪數）加一。Activity
+  留在同一張 card 上。
+- **下一輪。** 只有人能再次把它排入佇列。人關閉它，就是結束這項例行工作。
+- **不能被依賴、不能被堆疊。** Routine card 永遠不會停在 `merged`，等它的 card 會永遠等下去：`depends_on` 或
+  `stacked_on` 指向 routine card 會回應 `invalid`；被其他 card 依賴或堆疊的 card 也不能設成 routine。
+- **它的 parent** 照一般 task 推導狀態：一輪進行中是 `queued`；兩輪之間、其他子 card 都已結束時是 `initial`；只要有
+  routine card 沒關閉，就不會進入 `verifying` 或 `merged`；所有子 card 都關閉時是 `closed`。
 
 ## 認領與持有
 
@@ -196,7 +220,8 @@ trailer。Squash commit 的訊息由合併時寫入，而不是取自 branch：�
 - **堆疊的 base。** Base 是前一張 card 尚未合併的 branch 時，pull request 以那個 branch 為目標。認領後立刻用
   `card_link` 把 `stacked_on` 設為前一張的 key，並留言 `stacked on <key> at <sha>`，寫出完整 key 與 base 的 tip，
   讓 restack 在那個 branch 消失後仍找得到舊 tip。看板會暫停這張 card 的 merge check，直到它的 base 合併。以
-  `origin/<default>` 為 base 的 card 讓 `stacked_on` 保持空白。
+  `origin/<default>` 為 base 的 card 讓 `stacked_on` 保持空白。`stacked_on` 絕不指向 [routine](#routine-task)
+  card：看板會回應 `invalid`。
 - **Restack。** Base card 變成 `merged` 後，堆疊在上面的 card 會得到 `restack` 任務。它的 base 是 `stackedOn` 欄位，
   絕不取自留言文字。舊 tip 取自最新一則 `stacked on <key> at <sha>` 留言，該留言的作者必須是名稱符合 worker 格式
   `<prefix>-<id>-<n>` 的 agent，且 `<key>` 等於 `stackedOn`。使用前檢查 `<key>` 符合 `CO-[0-9A-F]{8}-[0-9]+`、
@@ -330,7 +355,9 @@ task 或 bug 各自是一個 group。不同的 group 並行執行。每個 `veri
 
 Group 的下一張 card 在前一張**通過**（帶 `passedAt` 的 `verifying`）時就開始，而不是等它合併。前一張的 branch 尚未
 合併時，它以那個 branch 為 base（堆疊）；否則以新的 `origin/<default>` 為 base。Group 的第一張 card 從
-`origin/<default>` 開始。Base card 合併後的 card 會被 restack（[Stack 與 restack](#stack-與-restack)）。已回報
+`origin/<default>` 開始。[Routine](#routine-task) card 絕不當 base：同一 group 中它後面的 card，在它通過後從新的
+`origin/<default>` 開始，絕不堆疊在它的 branch 上。沒有 branch 也沒有 pull request 就通過的 routine card 會立刻回到
+`initial`：以執行清單裡它的 `passed` 結果為準。Base card 合併後的 card 會被 restack（[Stack 與 restack](#stack-與-restack)）。已回報
 `<key> landing: <PR>` 的 worker 不再佔用名額。
 
 ### 依賴決定 base

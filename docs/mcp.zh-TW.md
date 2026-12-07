@@ -245,6 +245,9 @@ card 的 agent 會在每個 commit 的 trailer 旁加上 `Refs: #<number>`，並
 每張 card 也帶有 `dependsOn`（它相依的 card 鍵值）、`waitingOn`（`initial` 或 `queued` 的 card 仍在等待的相依）
 與 `closedDeps`（其中既沒通過也沒 merged 就被關閉的）；沒有時都是 `[]`（見[相依](#相依)）。
 
+每張 card 也帶有 `routine`（routine task 為 `true`）與 `round`（已完成的輪數，第一輪結束前是 `0`）（見
+[Routine task](#routine-task)）。
+
 ### 簡寫鍵值
 
 每張 card 也帶有 `shortKey`，即去掉儲存庫 hash 的鍵值：`CO-3F9A1B2C-86` 的簡寫為 `CO-86`。每個接受 `key` 的工具
@@ -296,7 +299,7 @@ agent 排入佇列的 card 在 `auto` 中不再經人確認。手動 goal 的確
 | `card_file`      | 任何 agent | 在待辦清單最底部建立一張新 card。                  |
 | `card_file_tree` | 任何 agent | 一次建立整棵 card 樹，例如一個 epic 與它的 story。 |
 
-`root` 是 `{type, subject, summary?, ac?[], for_agent?, model?, depends_on?[], children?[]}`，每個子 card
+`root` 是 `{type, subject, summary?, ac?[], for_agent?, model?, depends_on?[], routine?, children?[]}`，每個子 card
 形狀相同，並依序建立。`depends_on` 列出新 task 或 bug 相依的既有 task 或 bug。
 新的 card 落在 `initial`，在排入佇列之前不會有 agent 認領它。一棵樹最多 200 張 card、3 層深，一張 card 最多相依
 50 張 card。每張 card 都必須符合它在 parent 底下的層級：epic 只在 top-level、story 在 epic 底下、task 或 bug 在
@@ -305,6 +308,9 @@ story 底下，否則回 `invalid` 並說明原因（見 [Card](cards.zh-TW.md#�
 `for_agent` 設定 card 的 `agent`，即可以認領它的 agent 名稱前綴（`agent` 已用來指呼叫者）；`model` 設定處理它的
 sub-agent 使用的 model（見 [Card](cards.zh-TW.md#agent-與-model)）；留空則不設定。工具回傳的每張 card 都帶有
 `agent` 與 `model`，未設定時為 `null`。
+
+`routine` 為 `true` 時建立 [routine task](#routine-task)；不傳或 `false` 則是一般 card。在 epic、story 或 bug 上設
+`routine` 會回應 `invalid`，這次呼叫什麼都不會建立。
 
 ### 將 card 排入佇列
 
@@ -414,7 +420,8 @@ blocked。因此，在 card 進入 `verifying` 之前就合併的 pull request �
 
 branch 建在另一張 card 尚未進入預設分支的 branch 上的 card，就是疊在那張 card 上。以 `card_link` 把 `stacked_on`
 設為 base card 的 key 來記錄；`stacked_on` 為空字串會清除它，不傳則保持不變。base 必須是同一儲存庫的另一張 task 或
-bug、不是 `closed`，而且不能形成環：不合格的 base 會回傳 `invalid`、`not_found` 或 `cross_repo`。`card_get` 與
+bug、不是 `closed` 也不是 [routine task](#routine-task)，而且不能形成環：不合格的 base 會回傳 `invalid`、
+`not_found` 或 `cross_repo`。`card_get` 與
 `card_list` 以 `stackedOn` 回傳 base（沒有時為 `null`）。base 還不是 `merged` 時，merge 檢查會略過疊著的 card、
 不計次；base 變成 `merged` 後，疊著的 card 的檢查次數從頭計算。base 沒有 merge 就被關閉時，疊在它上面的 card 會變成
 `blocked`（見[生命週期](lifecycle.zh-TW.md#疊著的-card)）。
@@ -423,13 +430,28 @@ bug、不是 `closed`，而且不能形成環：不合格的 base 會回傳 `inv
 
 需要另一張 card 先完成的 task 或 bug 就相依於它。`card_file` 與 `card_file_tree` 的每個節點都接受 `depends_on`
 （card 鍵值清單）；`card_link` 的 `depends_on` 會取代持有者這張 card 的清單，空清單會清除，不傳則保持不變。
-人類在看板上或以 `PATCH /api/v1/cards/:key` 的 `dependsOn` 設定。每個鍵值都必須是同一儲存庫中另一張不是 `closed`
-的 task 或 bug，相依關係也不能形成環：不合格時回傳 `invalid`、`not_found` 或 `cross_repo`。鍵值會轉成大寫並去除重複。
+人類在看板上或以 `PATCH /api/v1/cards/:key` 的 `dependsOn` 設定。每個鍵值都必須是同一儲存庫中另一張既不是 `closed`
+也不是 [routine task](#routine-task) 的 task 或 bug，相依關係也不能形成環：不合格時回傳 `invalid`、`not_found` 或 `cross_repo`。鍵值會轉成大寫並去除重複。
 
 相依的 card 通過驗證（`verifying` 且有 `passedAt`）或 `merged` 就算滿足。在那之前，`initial` 或 `queued` 的 card
 會在 `waitingOn` 列出它：不論 card 的 rank 為何，`card_wait` 都不回傳它，`card_pick` 會回應 `forbidden`。
 既沒通過也沒 merged 就被關閉的相依永遠不會通過，所以 card 會一直等待，並在 `closedDeps` 列出它，直到人類修改
 相依；通過或 merged 之後才被關閉的相依算作完成（見[生命週期](lifecycle.zh-TW.md#相依)）。
+
+### Routine task
+
+Routine task 是在同一張 card 上一輪一輪反覆處理的 task（見[生命週期](lifecycle.zh-TW.md#routine-task)）。`card_file`
+或 `card_file_tree` 的節點帶 `routine` `true` 就會建立一張；人類在看板上或以 `PATCH /api/v1/cards/:key` 的 `routine`
+標記或取消。
+
+- **一輪**和一般 task 一樣處理：`card_pick`、`card_status`、`card_pass`。Merge 檢查找到它的 trailer 時（照常記
+  `merge` event 之後）結束；card 沒有 branch 也沒有 pull request 時，則在 `card_pass` 時結束，這時 `card_pass` 回傳的
+  card 已回到 `initial`。
+- **重設**把 card 移回 `initial`，清掉 `branch`、`pr`、`passedAt`、`reviewRounds`、`verifyFailures`、
+  `mergeChecks`、`mergeDueAt`、`verifyBase`、`stackedOn` 與認領，把 `round` 加一，並記一筆 `reinit`
+  event。認領 token 隨之失效；下一輪需要人類把 card 排入佇列，再重新認領。
+- **沒有 card 等它。** `depends_on` 或 `stacked_on` 指向 routine card 會回應 `invalid`，所以協調者絕不把 card 疊在
+  routine card 的 branch 上：同一 group 的下一張 card 從 `origin/<default>` 開始。
 
 ### 輸入
 
@@ -465,7 +487,7 @@ bug、不是 `closed`，而且不能形成環：不合格的 base 會回傳 `inv
 | `merge_due`      | 任意，忽略                                                                                       |
 | `merge_report`   | 任意，忽略                                                                                       |
 
-`card_file` 也接受 `for_agent?`、`model?` 與 `depends_on?[]`，`card_file_tree` 的每個節點亦同。
+`card_file` 也接受 `for_agent?`、`model?`、`depends_on?[]` 與 `routine?`，`card_file_tree` 的每個節點亦同。
 
 `card_wait` 也接受 `model?`，即呼叫者執行的 model（見上方 `card_wait` 表格）。
 

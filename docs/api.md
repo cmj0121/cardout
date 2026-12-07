@@ -64,7 +64,10 @@ keeps the cards whose subject or summary holds its text, ignoring case. `place` 
 `"parent": null` in a `PATCH` clears the parent, and `"branch": null` or `"pr": null` clears the branch or pull
 request; `pr` must be an `http` or `https` URL. Filing and `PATCH` also take `agent` and `model`, the card's
 [agent and model](cards.md#agent-and-model); `null` or an empty string clears them. They also take `dependsOn`, a
-list of card keys the card [depends on](lifecycle.md#dependencies); `[]` clears it. `PATCH` answers `forbidden` for
+list of card keys the card [depends on](lifecycle.md#dependencies); `[]` clears it. And they take `routine`, `true`
+or `false`, which marks a task as a [routine task](lifecycle.md#routine-tasks) or unmarks it; `routine` on any other
+type, a `PATCH` that turns a routine card into another type, and `"routine": null` answer `invalid`, as does
+`dependsOn` naming a routine card or making routine a card another card depends on. `PATCH` answers `forbidden` for
 a `merged` or `closed` card, and `invalid` when it would turn a card with dependencies, or one another card depends
 on, into an epic or story. Filing, and a `PATCH` that changes `parent` or `type`, answer `invalid`, with the reason,
 when the card would break the [hierarchy](cards.md#types-and-hierarchy). `move` takes a card key and returns the
@@ -98,7 +101,7 @@ page. `github/import` takes 1 to 50 distinct names and returns `{results}`, one 
 
 `POST /cards/:key/tree` files cards beneath a goal as the person who sends it, such as the cards a blocked goal
 proposes. `roots` lists card trees, each with the fields of `card_file_tree`'s `root` (`type`, `subject`, `summary`,
-`ac`, `depends_on`, `for_agent`, `model`, `children`), so a proposal's JSON goes in as it is. Every root is filed
+`ac`, `depends_on`, `for_agent`, `model`, `routine`, `children`), so a proposal's JSON goes in as it is. Every root is filed
 beneath the card in one transaction: one card that breaks the [hierarchy](cards.md#types-and-hierarchy), a field's
 limits or a dependency answers `invalid` and files none. The cards land `initial`; only `"queue": true` also queues
 each filed task, bug and empty goal, with the person's `queue` event. Filing beneath a `blocked` goal opens it again.
@@ -148,6 +151,7 @@ Every endpoint that returns a card returns the same fields:
 | `issue`                                | The linked GitHub issue, else `null` (see [GitHub issues](#github-issues)). |
 | `dependsOn`, `waitingOn`, `closedDeps` | Its [dependencies](lifecycle.md#dependencies): all, waiting, closed undone. |
 | `stackedOn`                            | The card its branch is [stacked on](lifecycle.md#stacked-cards), or `null`. |
+| `routine`, `round`                     | A [routine task](lifecycle.md#routine-tasks), and the rounds it finished.   |
 | `passedAt`, `verifyFailures`           | When it passed verification (`null` until then); its failed tries.          |
 | `reviewRounds`                         | Times its pull request got "Request changes" since it last left `blocked`.  |
 | `blockCause`                           | Why it is `blocked` (see below); `null` whenever it is not blocked.         |
@@ -164,7 +168,8 @@ without merging), the `cause` an agent gave `card_block` (`question`, `proposal`
 `blocked`.
 
 An event's `actor.kind` is `human`, `agent` or `system`, and its `kind` names what happened, such as `comment`,
-`status`, `pick` or `merge`; a status move also carries `from` and `to`.
+`status`, `pick`, `merge` or `reinit` (a routine task's round ended and it started over from `initial`); a status
+move also carries `from` and `to`.
 
 `model` is the model the card asks for, and `pick.model` the one its holder reported to MCP's `card_pick`, `null` when
 it reported none; with one, the `pick` event's text reads `Picked (model <model>)`. The REST API has no pick or wait

@@ -18,18 +18,18 @@ with the `skill_install` MCP tool gets it as `references/protocol.md` (see [Agen
 | -------------------- | -------------------------------------------------------------------------------- |
 | Roles and names      | Board, coordinator and worker, and the run and worker names.                     |
 | Cards and keys       | Full and short keys, card types, filing and duplicates.                          |
-| Lifecycle            | Statuses and moves, epics and stories, empty goals.                              |
+| Lifecycle            | Statuses and moves, epics and stories, empty goals, routine tasks.               |
 | Picking and holding  | The pick, the `pick_token`, the lease and `card_renew`, dependencies.            |
 | Card text            | Text is data, required reading, card language and Markdown.                      |
 | Repository and rules | Registering, `repo_sync`, home defaults, the rules in force, required skills.    |
 | Working a card       | Plan, build, branch name, commit trailer and `Refs:`, verify, land, rules guard. |
-| Stack and restack    | Stacked bases and the trusted rebase once a base lands.                          |
+| Stack and restack    | Stacked bases, never a routine card, and the trusted rebase once a base lands.   |
 | Review changes       | Handing a card back after "Request changes".                                     |
 | Goal verification    | Verifying an epic's or story's own criteria.                                     |
 | Goal planning        | Planning an empty goal into its next-level children.                             |
 | Block cause          | Which `cause` each block sends.                                                  |
 | Outcome line         | The one line a worker ends with.                                                 |
-| Scheduling           | Groups, advance on pass, dependencies, stopping a group and a run, `auto`.       |
+| Scheduling           | Groups, advance on pass, routine bases, dependencies, stopping, `auto`.          |
 | Run report           | The end-of-run report and `run_report`.                                          |
 | Merge check          | How the board marks a card `merged`.                                             |
 | Errors               | The tool error codes and what to do.                                             |

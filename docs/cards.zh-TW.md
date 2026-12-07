@@ -158,6 +158,23 @@ Acceptance criteria 是 card 在 `verifying` 時檢驗工作成果的依據，�
 
 活動紀錄就是 card 的來龍去脈。任何人打開 card，都能看到它如何走到現在。
 
+## Routine task
+
+Task 可以標成 **routine**：例行工作，例如處理每週的 Dependabot pull request，在同一張 card 上一輪一輪地處理，不必每次
+開新卡。
+
+| 欄位      | 內容                                             |
+| --------- | ------------------------------------------------ |
+| `routine` | routine task 為 `true`。只有 task 能是 routine。 |
+| `round`   | 已完成的輪數，第一輪結束前是 `0`。               |
+
+人類在新 card 表單或 card 的編輯表單勾選 **例行任務**，表單只在 task 上允許勾選；agent 在建立 card 時設定 `routine`
+（見 [MCP](mcp.zh-TW.md#建立-card)）。看板上的小卡顯示 `↻ N`，即目前進行到第幾輪，card 詳細頁則顯示已完成幾輪。
+
+每一輪結束時（它的 commit 進入預設分支，或它在沒有 branch 也沒有 pull request 的情況下通過驗證），card 回到
+`initial`，等人類把下一輪排入佇列，並記一筆 `reinit` event。關閉 card 就是停止這項例行工作。沒有 card 能相依或疊在
+routine task 上。詳細規則見[生命週期](lifecycle.zh-TW.md#routine-task)。
+
 ## 建立 card
 
 Card 有三種建立方式，產生的 card 完全相同：
