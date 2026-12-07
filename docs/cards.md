@@ -175,6 +175,25 @@ not on `claude-sonnet-4-5`. The coordinator starts the card's sub-agent on that 
 
 The activity log is the card's story. Anyone can open a card and see how it got to where it is.
 
+## Routine tasks
+
+A task can be marked **routine**: a recurring job, such as handling the week's Dependabot pull requests, worked on
+the same card round after round instead of on a new card each time.
+
+| Field     | What it holds                                                  |
+| --------- | -------------------------------------------------------------- |
+| `routine` | `true` on a routine task. Only a task may be routine.          |
+| `round`   | How many rounds it has finished, `0` until the first one ends. |
+
+A human ticks **Routine task** in the new card form or the card's edit form, which allow it only on a task; an agent
+sets `routine` when it files a card (see [MCP](mcp.md#filing-cards)). The board tile shows `↻ N`, the round it is on,
+and the card detail says how many rounds are done.
+
+Each time a round ends (its commit lands, or it passes with neither a branch nor a pull request), the card goes back
+to `initial`, ready for a human to queue the next round, and logs a `reinit` event. Close the card to stop the
+routine. No card may depend on a routine task or be stacked on one. The exact rules are in
+[Lifecycle](lifecycle.md#routine-tasks).
+
 ## Filing cards
 
 Cards can be filed in three ways, and all produce the same kind of card:

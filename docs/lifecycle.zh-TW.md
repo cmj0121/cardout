@@ -111,6 +111,8 @@ merged card 再移到 `closed`，把已完成的工作從看板上收起（見[�
 | `verifying`                | `processing` | 驗證失敗，持有者回頭修正成果。                                |
 | `verifying`                | `processing` | pull request 的 review 要求修改，持有者交還 card。            |
 | `verifying`，已通過        | `merged`     | Merge 檢查找到帶有 card 鍵值的 commit。                       |
+| `merged`，routine task     | `initial`    | 緊接在 `merge` event 之後：這一輪結束，記一筆 `reinit`。      |
+| `verifying`，routine task  | `initial`    | 它在沒有 branch 也沒有 pull request 的情況下通過驗證。        |
 | `queued`                   | `blocked`    | 儲存庫要求必須有 acceptance criteria，但這張 card 沒有。      |
 | `queued` 到 `verifying`    | `blocked`    | 持有者無法獨力繼續，依循儲存庫規則。                          |
 | `verifying`                | `blocked`    | 驗證失敗的次數達到儲存庫允許的上限。                          |
@@ -234,11 +236,41 @@ task 或 bug 可以**相依**同一儲存庫的其他 task 或 bug：它的 `dep
   相依（例如看板的「關閉所有已合併的卡片」）算作完成，不再擋住 card。
 - **設定方式。** 建立時（`card_file`、`card_file_tree` 的每個節點）、持有者以 `card_link` 的 `depends_on`，
   或人類在看板的 card 編輯表單、`PATCH` 的 `dependsOn`。每個相依都必須存在、在同一儲存庫、是另一張 task 或 bug、
-  不是 `closed`，而且相依關係不能形成環。一張 card 最多 50 個相依，`merged` 或 `closed` card 的相依不能再變更。
+  不是 `closed` 也不是 [routine task](#routine-task)，而且相依關係不能形成環。一張 card 最多 50 個相依，`merged` 或 `closed` card 的相依不能再變更。
 
 `dependsOn` 決定 card **何時**派出；`stackedOn` 記錄它的 branch 建在**哪個 git base** 上。協調者從相依推導 base：
 唯一尚未 merge 的相依已通過驗證時，card 就疊在它上面，持有者再以 `card_link` 的 `stacked_on` 記錄（見協定的
 [依賴決定 base](protocol.zh-TW.md#依賴決定-base)）。
+
+## Routine task
+
+**Routine task** 是例行工作，例如處理每週的 Dependabot pull request：同一張 card 一輪一輪地反覆處理，不必每週開新卡。
+它的 `routine` 是 `true`，`round` 記錄目前已完成的輪數。
+
+```text
+initial ──> queued ──> ... ──> verifying ──card_pass──> passed ──merge check──> merged
+   ^                                                      │                       │
+   │                                            no branch, no PR                  │
+   └───────────────── reinit, round + 1 <─────────────────┴───────────────────────┘
+```
+
+- **只限 task。** 建立時標記（看板的新增表單、`POST /api/v1/repos/:hash/cards` 的 `routine`、`card_file` 或
+  `card_file_tree` 的節點），或之後再標記（card 編輯表單、`PATCH /api/v1/cards/:key`）。在 epic、story 或 bug 上設
+  `routine`，或把 routine card 改成其他類型，會回應 `invalid`。不新增任何狀態或看板欄位。
+- **一輪**和一般 task 一樣走主要流程：排入佇列、認領、規劃、實作、驗證、通過。Merge 檢查找到它的 commit 時（照常記
+  `merge` event 之後）結束；card 沒有 branch 也沒有 pull request（這一輪沒有改動 git）時，則在 `card_pass` 時結束。
+- **重新開始。** 一輪結束時，伺服器把 card 移回 `initial`，清掉這一輪留下的 `branch`、`pr`、`passedAt`、
+  `reviewRounds`、`verifyFailures`、`mergeChecks`、`verifyBase`、`stackedOn` 與認領，記一筆 `reinit` event，並把
+  `round` 加一。Activity 留在同一張 card 上，每一輪的紀錄都在一起。
+- **下一輪**由人類再次把 card 排入佇列開始；沒有 re-init 按鈕。要停止這項例行工作，就關閉 card。
+- **沒有 card 等它。** Routine card 永遠不會停在 `merged`，等它的 card 會永遠等下去：`depends_on` 或 `stacked_on`
+  指向 routine card 會回應 `invalid`，被其他 card 依賴或疊著的 card 也不能設成 routine。因此協調者絕不把 group 中的
+  下一張 card 疊在 routine card 的 branch 上：那張 card 在 routine card 通過後，從新的 `origin/<default>` 開始。
+- **它的 parent。** Epic 或 story 的狀態把 routine card 當一般 task 計算：一輪進行中是 `queued`；兩輪之間、底下其他
+  card 都 `merged` 或 `closed` 時是 `initial`。只要有 routine card 沒關閉，parent 就不會進入 `verifying` 或
+  `merged`；底下所有 card 都關閉時，parent 是 `closed`。
+
+Agent 如何處理一輪，見協定的 [Routine task](protocol.zh-TW.md#routine-task)。
 
 ## 處理期限
 
@@ -301,7 +333,8 @@ Merge 檢查所做的變更會以系統 actor `merge-check` 寫入活動紀錄�
 
 ### 疊著的 card
 
-card 的 branch 建在同一儲存庫另一張 task 或 bug 尚未進入預設分支的 branch 上時，可以疊在那張 card 上。持有者以
+card 的 branch 建在同一儲存庫另一張 task 或 bug 尚未進入預設分支的 branch 上時，可以疊在那張 card 上，但絕不疊在
+[routine task](#routine-task) 上。持有者以
 `card_link` 的 `stacked_on` 記錄 base，card 以 `stackedOn` 顯示它；看板的 card 檢視會連到 base。
 
 - **Merge 檢查等待 base。** base 還不是 `merged` 時，疊著的 card 不檢查、不計次，下一次檢查的時間也不前進，

@@ -67,7 +67,10 @@ summary 含有該文字（不分大小寫）的 card。`place` 為 `top` 或 `bo
 傳入 `"branch": null` 或 `"pr": null` 則清除 branch 或 pull request；`pr` 必須是 `http` 或 `https` URL。
 建立 card 與 `PATCH` 也接受 `agent` 與 `model`，即 card 的 [agent 與 model](cards.zh-TW.md#agent-與-model)；
 傳入 `null` 或空字串則清除。兩者也接受 `dependsOn`，即 card [相依](lifecycle.zh-TW.md#相依)的 card 鍵值清單；
-傳入 `[]` 則清除。`PATCH` 對 `merged` 或 `closed` card 回應 `forbidden`；若會把有相依、或被其他 card 相依的 card
+傳入 `[]` 則清除。兩者也接受 `routine`（`true` 或 `false`），把 task 標成或取消
+[routine task](lifecycle.zh-TW.md#routine-task)；在其他類型上設 `routine`、把 routine card 改成其他類型的 `PATCH`、
+`"routine": null`，以及 `dependsOn` 指向 routine card 或把被其他 card 相依的 card 設成 routine，都回應 `invalid`。
+`PATCH` 對 `merged` 或 `closed` card 回應 `forbidden`；若會把有相依、或被其他 card 相依的 card
 改成 epic 或 story，則回應 `invalid`。建卡，以及改了 `parent` 或 `type` 的 `PATCH`，若會違反
 [層級](cards.zh-TW.md#類型與階層)，則回應 `invalid` 並說明原因。
 `move` 接受一個 card 鍵值，並回傳該 repo 依新順序排列的 card。
@@ -98,7 +101,7 @@ epic 與 story 不計入。`blocked` 依排序列出該 repo 被 blocked 的 tas
 
 `POST /cards/:key/tree` 以送出請求的人為 actor，在 goal 底下建立 card，例如被 block 的 goal 所提議的 card。
 `roots` 是 card 樹的清單，每棵的欄位與 `card_file_tree` 的 `root` 相同（`type`、`subject`、`summary`、`ac`、
-`depends_on`、`for_agent`、`model`、`children`），提議的 JSON 可原樣送入。所有 root 在同一個 transaction 裡建立在
+`depends_on`、`for_agent`、`model`、`routine`、`children`），提議的 JSON 可原樣送入。所有 root 在同一個 transaction 裡建立在
 該 card 底下：任何一張違反[層級](cards.zh-TW.md#類型與階層)、欄位限制或相依，就回應 `invalid`，一張都不建立。
 新 card 為 `initial`；只有 `"queue": true` 才會一併把建立的 task、bug 與空目標排入佇列，並記下這個人的 `queue`
 event。在 `blocked` 的 goal 底下建立 card 會重新打開它。回傳 `{"roots": [...]}`，每個都是 `{card, children}`。
@@ -132,25 +135,26 @@ type、上層或（看板上顯示的）status 有變的每張 card，含 `key`�
 
 每個回傳 card 的 endpoint 都回傳相同的欄位：
 
-| 欄位                                   | 內容                                                                    |
-| -------------------------------------- | ----------------------------------------------------------------------- |
-| `key`、`shortKey`、`repo`、`id`        | 完整鍵值、`CO-<ID>`、儲存庫 hash 與 card 編號。                         |
-| `type`、`status`、`derived`            | 狀態由底下的 card 推導而來時，`derived` 為 `true`。                     |
-| `subject`、`summary`、`ac`             | card 的文字；沒有 acceptance criteria 時 `ac` 為 `[]`。                 |
-| `parent`、`rank`                       | 上層的鍵值或 `null`，以及 card 在該 repo 排序中的位置。                 |
-| `hierarchyViolation`                   | 違反[層級](cards.zh-TW.md#類型與階層)的原因，否則為 `null`。            |
-| `pick`                                 | agent 持有 card 時為 `{at, agent, model, leaseUntil}`，否則為 `null`。  |
-| `branch`、`pr`、`agent`、`model`       | 工作成果的位置與由誰處理；未設定時為 `null`。                           |
-| `issue`                                | 連結的 [GitHub issue](#github-issue)，否則為 `null`。                   |
-| `dependsOn`、`waitingOn`、`closedDeps` | 它的[相依](lifecycle.zh-TW.md#相依)：全部、尚未完成的、未完成就關閉的。 |
-| `stackedOn`                            | [疊著的](lifecycle.zh-TW.md#疊著的-card) base card，否則為 `null`。     |
-| `passedAt`、`verifyFailures`           | 通過驗證的時間（之前為 `null`）；驗證失敗的次數。                       |
-| `reviewRounds`                         | 上次離開 `blocked` 後，pull request 被 Request changes 的次數。         |
-| `blockCause`                           | 進入 `blocked` 的原因（見下方）；不是 `blocked` 時為 `null`。           |
-| `mergeChecks`、`mergeDueAt`            | 已做的 merge 檢查次數，以及下一次檢查的時間。                           |
-| `verifyBase`                           | card 最後一次進入 `verifying` 時預設分支的 head。                       |
-| `createdAt`、`updatedAt`               | 時間戳記。                                                              |
-| `activity`                             | 每一筆事件，由舊到新：`at`、`actor`（`kind`、`name`）、`kind`、`text`。 |
+| 欄位                                   | 內容                                                                     |
+| -------------------------------------- | ------------------------------------------------------------------------ |
+| `key`、`shortKey`、`repo`、`id`        | 完整鍵值、`CO-<ID>`、儲存庫 hash 與 card 編號。                          |
+| `type`、`status`、`derived`            | 狀態由底下的 card 推導而來時，`derived` 為 `true`。                      |
+| `subject`、`summary`、`ac`             | card 的文字；沒有 acceptance criteria 時 `ac` 為 `[]`。                  |
+| `parent`、`rank`                       | 上層的鍵值或 `null`，以及 card 在該 repo 排序中的位置。                  |
+| `hierarchyViolation`                   | 違反[層級](cards.zh-TW.md#類型與階層)的原因，否則為 `null`。             |
+| `pick`                                 | agent 持有 card 時為 `{at, agent, model, leaseUntil}`，否則為 `null`。   |
+| `branch`、`pr`、`agent`、`model`       | 工作成果的位置與由誰處理；未設定時為 `null`。                            |
+| `issue`                                | 連結的 [GitHub issue](#github-issue)，否則為 `null`。                    |
+| `dependsOn`、`waitingOn`、`closedDeps` | 它的[相依](lifecycle.zh-TW.md#相依)：全部、尚未完成的、未完成就關閉的。  |
+| `stackedOn`                            | [疊著的](lifecycle.zh-TW.md#疊著的-card) base card，否則為 `null`。      |
+| `routine`、`round`                     | 是否為 [routine task](lifecycle.zh-TW.md#routine-task)，與已完成的輪數。 |
+| `passedAt`、`verifyFailures`           | 通過驗證的時間（之前為 `null`）；驗證失敗的次數。                        |
+| `reviewRounds`                         | 上次離開 `blocked` 後，pull request 被 Request changes 的次數。          |
+| `blockCause`                           | 進入 `blocked` 的原因（見下方）；不是 `blocked` 時為 `null`。            |
+| `mergeChecks`、`mergeDueAt`            | 已做的 merge 檢查次數，以及下一次檢查的時間。                            |
+| `verifyBase`                           | card 最後一次進入 `verifying` 時預設分支的 head。                        |
+| `createdAt`、`updatedAt`               | 時間戳記。                                                               |
+| `activity`                             | 每一筆事件，由舊到新：`at`、`actor`（`kind`、`name`）、`kind`、`text`。  |
 
 `blockCause` 說明 card 怎麼進入 `blocked`：`retry_limit`（驗證失敗達 `maxRetries` 次）、`merge_limit`（`mergeLimit`
 次 merge 檢查後仍未落地）、`review_limit`（Request changes 達 `maxReviewRounds` 次）、`missing_ac`（pick 時沒有
@@ -158,8 +162,8 @@ acceptance criteria）、`base_closed`（疊著的 base card 未 merge 就關閉
 （`question`、`proposal`、`gaps`、`agent_failed` 或 `rules_change`）或 `unknown`（其他方式，例如不帶 `cause` 的
 `card_block`）。card 離開 `blocked` 時清除。
 
-事件的 `actor.kind` 為 `human`、`agent` 或 `system`；`kind` 說明發生了什麼，例如 `comment`、`status`、`pick` 或
-`merge`；狀態移動還帶有 `from` 與 `to`。
+事件的 `actor.kind` 為 `human`、`agent` 或 `system`；`kind` 說明發生了什麼，例如 `comment`、`status`、`pick`、
+`merge` 或 `reinit`（routine task 的一輪結束，從 `initial` 重新開始）；狀態移動還帶有 `from` 與 `to`。
 
 `model` 是 card 要求的 model，`pick.model` 是持有者向 MCP 的 `card_pick` 回報的 model，沒回報時為 `null`；有回報時
 `pick` 事件的文字為 `Picked (model <model>)`。REST API 沒有認領或等待的路由：它設定與清除 card 的 `model` 並顯示

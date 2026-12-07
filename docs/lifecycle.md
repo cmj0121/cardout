@@ -113,6 +113,8 @@ got there, its `merge` event included, so a `closed` card no longer always means
 | `verifying`                    | `processing` | Verification fails, and the holder goes back to fix the work.      |
 | `verifying`                    | `processing` | A review asks for changes, and the holder hands the card back.     |
 | `verifying`, passed            | `merged`     | The merge check finds a commit carrying the card's key.            |
+| `merged`, a routine task       | `initial`    | Right after the `merge` event: the round ends, `reinit` is logged. |
+| `verifying`, a routine task    | `initial`    | It passes with neither a branch nor a pull request.                |
 | `queued`                       | `blocked`    | The repository requires acceptance criteria and the card has none. |
 | `queued` through `verifying`   | `blocked`    | The holder cannot go on alone, following the repo rules.           |
 | `verifying`                    | `blocked`    | Verification fails as many times as the repository allows.         |
@@ -249,13 +251,50 @@ waits for it.
   all merged cards", is done and no longer holds the card back.
 - **Setting it.** On filing (`card_file`, each `card_file_tree` node), by the holder with `card_link`
   `depends_on`, or by a human on the board's card edit form or `PATCH` `dependsOn`. Each dependency must exist, be in
-  the same repository, be another task or bug, not be `closed`, and no chain of dependencies may loop. A card has at
+  the same repository, be another task or bug, not be `closed` or a [routine task](#routine-tasks), and no chain of
+  dependencies may loop. A card has at
   most 50, and those of a `merged` or `closed` card no longer change.
 
 `dependsOn` decides **when** a card is dispatched; `stackedOn` records **what git base** its branch is built on.
 The coordinator derives the base from the dependencies: a card whose one unmerged dependency has passed is stacked on
 it, and the holder records that with `card_link` `stacked_on` (see the protocol's
 [Base from dependencies](../skill/cardout/references/protocol.md#base-from-dependencies)).
+
+## Routine tasks
+
+A **routine task** is a recurring job, such as handling the week's Dependabot pull requests: one card that is worked
+again and again, one round at a time, instead of a new card each week. Its `routine` is `true`, and `round` counts the
+rounds it has finished so far.
+
+```text
+initial ──> queued ──> ... ──> verifying ──card_pass──> passed ──merge check──> merged
+   ^                                                      │                       │
+   │                                            no branch, no PR                  │
+   └───────────────── reinit, round + 1 <─────────────────┴───────────────────────┘
+```
+
+- **Only a task.** Mark it when you file it (the board's create form, `routine` on `POST /api/v1/repos/:hash/cards`,
+  `card_file` or a `card_file_tree` node) or later (the card edit form, `PATCH /api/v1/cards/:key`). `routine` on an
+  epic, story or bug, or a change of type on a routine card, answers `invalid`. No status or board column is added.
+- **A round** runs the main flow like any task: queued, picked, planned, built, verified and passed. It ends when the
+  merge check finds its commit, after the usual `merge` event, or at `card_pass` when the card has neither a branch
+  nor a pull request (a round that changed nothing in git).
+- **Starting over.** When a round ends, the server moves the card back to `initial` and clears what the round left
+  behind: `branch`, `pr`, `passedAt`, `reviewRounds`, `verifyFailures`, `mergeChecks`, `verifyBase`, `stackedOn`
+  and the pick. It logs a `reinit` event and adds one to `round`. The activity log stays on the same card, so every
+  round's history is in one place.
+- **The next round** starts when a human queues the card again; there is no re-init button. To stop the routine,
+  close the card.
+- **Nothing waits on it.** A routine card never stays `merged`, so a card waiting on it would wait forever:
+  `depends_on` or `stacked_on` naming a routine card answers `invalid`, and a card another card depends on or is
+  stacked on cannot be made routine. A coordinator therefore never stacks the next card of a group on a routine
+  card's branch: that card starts from a fresh `origin/<default>` once the routine card has passed.
+- **Its parent.** An epic's or story's status counts a routine card like any task: `queued` while a round runs, and
+  `initial` between rounds once every other card beneath it is `merged` or `closed`. While a routine card is open,
+  its parent never reaches `verifying` or `merged`; when every card beneath it is closed, the parent is `closed`.
+
+How an agent works a round is the protocol's
+[Routine tasks](../skill/cardout/references/protocol.md#routine-tasks).
 
 ## Handle time
 
@@ -325,8 +364,8 @@ merge check is the protocol's [Merge check](../skill/cardout/references/protocol
 ### Stacked cards
 
 A card can be stacked on another task or bug of the same repository when its branch is built on that card's branch
-before it lands. The holder records the base with `card_link` `stacked_on`, and the card shows it as `stackedOn`;
-the board's card view links to the base.
+before it lands, never on a [routine task](#routine-tasks). The holder records the base with `card_link`
+`stacked_on`, and the card shows it as `stackedOn`; the board's card view links to the base.
 
 - **The merge check waits for the base.** While the base is not `merged`, the stacked card is not checked, counts no
   check and its next check does not move, however long the base takes to land. The board marks the merge check as

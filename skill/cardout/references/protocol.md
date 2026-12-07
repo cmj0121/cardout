@@ -52,7 +52,8 @@ initial ──> queued ──> planning ──> processing ──> verifying ─
 
 - `queued` is the approval to work a card. Agents pick only `queued` to `verifying` cards, never `initial` ones.
 - `blocked` needs a human: an agent can enter it but never leave it. `closed` is final. `merged` is final for
-  agents and comes only from git, through the merge check.
+  agents and comes only from git, through the merge check; a [routine](#routine-tasks) task's round then starts it
+  over from `initial`.
 - The holder moves a card one step at a time with `card_status` and a comment: `queued` → `planning` →
   `processing` → `verifying`. Every move carries a comment saying what was done and what comes next.
 - `card_fail` sends a `verifying` card back to `processing`; the board blocks it at `maxRetries` failures.
@@ -72,6 +73,32 @@ An epic or story with no cards beneath it (a closed card counts) is an empty goa
 and is planned into its next-level children, never built ([Goal planning](#goal-planning)). Its holder moves it only
 from `queued` to `planning`. Filing a card beneath it, by anyone, resets it to `initial`, drops its pick, and from
 then on it follows its children.
+
+### Routine tasks
+
+A task marked `routine` (with `routine` `true` on `card_file` or `card_file_tree`, or by a human on the board) is a
+recurring job, such as a weekly dependency update, that starts over after each round. Only a task may be routine:
+`routine` on any other type answers `invalid`. The board adds no status for it.
+
+```text
+initial ──> queued ──> ... ──> verifying ──card_pass──> passed ──merge check──> merged
+   ^                                                      │                       │
+   │                                            no branch, no PR                  │
+   └───────────────── reinit, round + 1 <─────────────────┴───────────────────────┘
+```
+
+- **A round** runs like any task, from `queued` through `card_pass`. It ends when the merge check finds its trailer
+  (the `merge` event is logged as usual) or, for a card with neither a branch nor a pull request, at `card_pass`.
+- **Reset.** The board then moves it back to `initial`, clears `branch`, `pr`, `passedAt`, `reviewRounds`,
+  `verifyFailures`, `mergeChecks`, `verifyBase` and `stackedOn`, logs a `reinit` event and adds one to `round`
+  (the rounds finished so far). The activity stays on the same card.
+- **Next round.** Only a human queues it again. A human closing it ends the routine.
+- **No dependencies, no stacks.** A routine card never stays `merged`, so a card waiting on it would wait forever:
+  `depends_on` or `stacked_on` naming a routine card answers `invalid`, and a card that others depend on or stack
+  on cannot be made routine.
+- **Its parent** derives its status as for any task: `queued` while a round runs; `initial` between rounds once
+  every other child has ended; never `verifying` or `merged` while a routine card is open; `closed` once every
+  child is closed.
 
 ## Picking and holding
 
@@ -220,6 +247,7 @@ asking a human to review and merge. The merge check still marks the card `merged
   after the pick, set `stacked_on` to the previous key with `card_link` and comment `stacked on <key> at <sha>`
   with the full key and the base tip, so a restack can find the old tip after that branch is gone. The board
   pauses the card's merge check until its base merges. A card based on `origin/<default>` leaves `stacked_on` empty.
+  `stacked_on` never names a [routine](#routine-tasks) card: the board answers `invalid`.
 - **Restack.** Once the base card is `merged`, the stacked card gets task `restack`. Its base is its `stackedOn`
   field, never comment text. The old tip comes from the latest `stacked on <key> at <sha>` comment by an agent
   whose name has the worker form `<prefix>-<id>-<n>` and whose `<key>` equals `stackedOn`. Before using it, check
@@ -366,6 +394,9 @@ The next card of a group starts once the previous one has **passed** (`verifying
 merges. Its base is the previous card's branch (stacked) while that is unlanded, else a fresh `origin/<default>`.
 The first card of a group starts from `origin/<default>`. A card whose base card lands is restacked
 ([Stack and restack](#stack-and-restack)). A worker that reported `<key> landing: <PR>` no longer holds a slot.
+A [routine](#routine-tasks) card is never a base: the card after it in its group, once it has passed, starts from a
+fresh `origin/<default>`, never stacked on its branch. One that passed with neither a branch nor a pull request is
+back in `initial` at once: its `passed` outcome in the run list is what counts.
 
 ### Base from dependencies
 

@@ -268,6 +268,9 @@ Every card also carries `dependsOn`, the keys of the cards it depends on, `waiti
 card still waits on, and `closedDeps`, those of them closed having neither passed nor merged; each is `[]` when
 empty (see [Dependencies](#dependencies)).
 
+Every card also carries `routine`, `true` on a routine task, and `round`, the rounds it has finished, `0` until the
+first ends (see [Routine tasks](#routine-tasks)).
+
 ### Short keys
 
 Every card also carries `shortKey`, its key without the repository hash: `CO-86` for `CO-3F9A1B2C-86`. Every tool
@@ -321,7 +324,7 @@ The `cardout_mcp_waiters` gauge in [`/metrics`](modes.md#metrics) counts the wai
 | `card_file`      | Any agent    | Files one new card at the bottom of the backlog.           |
 | `card_file_tree` | Any agent    | Files a whole card tree, such as an epic with its stories. |
 
-`root` is `{type, subject, summary?, ac?[], for_agent?, model?, depends_on?[], children?[]}`, and each child has
+`root` is `{type, subject, summary?, ac?[], for_agent?, model?, depends_on?[], routine?, children?[]}`, and each child has
 the same shape, filed in order. `depends_on` names existing tasks or bugs the new task or bug depends on. A new card
 lands in `initial`, where no agent picks it until it is queued. A tree holds at most 200 cards, 3 levels deep, and a
 card depends on at most 50 others. Each card must fit the hierarchy beneath its parent, an epic only at the top
@@ -331,6 +334,9 @@ level, a story beneath an epic, a task or bug beneath a story, or the call answe
 `for_agent` sets the card's `agent`, the agent name prefix that may pick it (`agent` already names the caller), and
 `model` the model its sub-agent runs on (see [Cards](cards.md#agent-and-model)); empty leaves either unset. Every
 card the tools return carries `agent` and `model`, `null` when unset.
+
+`routine` `true` files a [routine task](#routine-tasks); left out or `false`, a plain card. `routine` on an epic,
+story or bug answers `invalid`, and nothing in the call is filed.
 
 ### Queueing cards
 
@@ -453,7 +459,8 @@ Both take any input and always answer
 
 A card whose branch is built on another card's unlanded branch is stacked on it. `card_link` with `stacked_on` set
 to the base card's key records that; an empty `stacked_on` clears it, and leaving it out keeps it. The base must be
-another task or bug of the same repository, not `closed`, and the stack must not loop: a bad base returns
+another task or bug of the same repository, not `closed` and not a [routine task](#routine-tasks), and the stack
+must not loop: a bad base returns
 `invalid`, `not_found` or `cross_repo`. `card_get` and `card_list` return the base as `stackedOn` (`null` when
 none). While the base is not `merged`, the merge check skips the stacked card and counts nothing; when the base
 merges, the stacked card's checks start over. A base closed without merging blocks the cards stacked on it (see
@@ -464,14 +471,30 @@ merges, the stacked card's checks start over. A base closed without merging bloc
 A task or bug that needs another card's work first depends on it. `card_file` and every `card_file_tree` node take
 `depends_on`, a list of card keys; `card_link` with `depends_on` replaces the holder's card's list, an empty list
 clears it, and leaving it out keeps it. Humans set it on the board or with `PATCH /api/v1/cards/:key` `dependsOn`.
-Each key must name another task or bug of the same repository that is not `closed`, and no chain of dependencies may
-loop: a bad one returns `invalid`, `not_found` or `cross_repo`. Keys are upper-cased and repeats dropped.
+Each key must name another task or bug of the same repository that is neither `closed` nor a
+[routine task](#routine-tasks), and no chain of dependencies may loop: a bad one returns `invalid`, `not_found` or
+`cross_repo`. Keys are upper-cased and repeats dropped.
 
 A dependency is satisfied once it has passed (`verifying` with `passedAt`) or `merged`. Until then an `initial` or
 `queued` card lists it in `waitingOn`: `card_wait` leaves the card out and `card_pick` answers `forbidden`, whatever
 the card's rank. A dependency closed having neither passed nor merged never passes, so the card keeps waiting and
 lists it in `closedDeps` until a human changes its dependencies; one closed after it passed or merged counts as done
 (see [Lifecycle](lifecycle.md#dependencies)).
+
+### Routine tasks
+
+A routine task is a task worked again and again on the same card, one round at a time (see
+[Lifecycle](lifecycle.md#routine-tasks)). `card_file` or a `card_file_tree` node with `routine` `true` files one;
+a human marks or unmarks it on the board or with `PATCH /api/v1/cards/:key` `routine`.
+
+- **A round** is worked like any task: `card_pick`, `card_status`, `card_pass`. It ends when the merge check finds
+  its trailer (after the usual `merge` event), or at `card_pass` when the card has neither a branch nor a pull
+  request. `card_pass` on such a card returns it already back in `initial`.
+- **The reset** moves the card to `initial`, clears `branch`, `pr`, `passedAt`, `reviewRounds`, `verifyFailures`,
+  `mergeChecks`, `mergeDueAt`, `verifyBase`, `stackedOn` and the pick, adds one to `round` and logs a
+  `reinit` event. The pick token is void; the next round needs a human to queue the card and a new pick.
+- **Nothing waits on it.** `depends_on` or `stacked_on` naming a routine card answers `invalid`, so a coordinator
+  never stacks a card on a routine card's branch: the next card of its group starts from `origin/<default>`.
 
 ### Inputs
 
@@ -507,7 +530,7 @@ A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..10
 | `merge_due`      | any, ignored                                                                                     |
 | `merge_report`   | any, ignored                                                                                     |
 
-`card_file` also takes `for_agent?`, `model?` and `depends_on?[]`, as each `card_file_tree` node does.
+`card_file` also takes `for_agent?`, `model?`, `depends_on?[]` and `routine?`, as each `card_file_tree` node does.
 
 `card_wait` also takes `model?`, the model the caller runs on (see the `card_wait` table above).
 

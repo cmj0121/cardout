@@ -1811,3 +1811,53 @@ func TestMCPRepoSyncHomeDefaults(t *testing.T) {
 		t.Fatalf("repo_rules after clearing = %+v", rules)
 	}
 }
+
+// TestMCPRoutine files routine tasks with card_file and card_file_tree, reads routine and round
+// back on every card the tools return, and refuses routine on anything but a task.
+func TestMCPRoutine(t *testing.T) {
+	sess := mcpSession(t, mcpServer(t).URL)
+	with := func(kv ...any) map[string]any {
+		m := map[string]any{"agent": "claude-run-1"}
+		for i := 0; i < len(kv); i += 2 {
+			m[kv[i].(string)] = kv[i+1]
+		}
+		return m
+	}
+	call[store.Repo](t, sess, "repo_register", with("url", "https://example.invalid/t/a"))
+
+	raw := call[map[string]any](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "weekly", "ac", []string{"ok"}, "routine", true))
+	if raw["routine"] != true || raw["round"] != float64(0) {
+		t.Fatalf("card_file routine, round = %v, %v", raw["routine"], raw["round"])
+	}
+	plain := call[map[string]any](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "once", "ac", []string{"ok"}))
+	if plain["routine"] != false || plain["round"] != float64(0) {
+		t.Fatalf("card_file without routine = %v, %v", plain["routine"], plain["round"])
+	}
+	key := raw["key"].(string)
+	if got := call[map[string]any](t, sess, "card_get", map[string]any{"key": key}); got["routine"] != true || got["round"] != float64(0) {
+		t.Fatalf("card_get routine, round = %v, %v", got["routine"], got["round"])
+	}
+
+	node := call[store.Node](t, sess, "card_file_tree", with("repo", repoA, "root", map[string]any{
+		"type": "epic", "subject": "e", "children": []map[string]any{{
+			"type": "story", "subject": "s", "children": []map[string]any{
+				{"type": "task", "subject": "routine", "ac": []string{"ok"}, "routine": true},
+				{"type": "task", "subject": "plain", "ac": []string{"ok"}},
+			},
+		}},
+	}))
+	story := node.Children[0]
+	if !story.Children[0].Card.Routine || story.Children[1].Card.Routine || story.Card.Routine {
+		t.Fatalf("card_file_tree routine = %v, %v, story %v", story.Children[0].Card.Routine, story.Children[1].Card.Routine, story.Card.Routine)
+	}
+	tree := call[map[string]any](t, sess, "card_tree", map[string]any{"key": story.Children[0].Card.Key})
+	if c := tree["card"].(map[string]any); c["routine"] != true || c["round"] != float64(0) {
+		t.Fatalf("card_tree routine, round = %v, %v", c["routine"], c["round"])
+	}
+
+	callFail(t, sess, "card_file", with("repo", repoA, "type", "bug", "subject", "b", "routine", true), "invalid")
+	callFail(t, sess, "card_file_tree", with("repo", repoA, "root", map[string]any{
+		"type": "story", "subject": "s", "routine": true,
+	}), "invalid")
+	callFail(t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "t", "ac", []string{"ok"}, "depends_on", []string{key}), "invalid")
+}

@@ -76,9 +76,9 @@ or scope, and names which one should be closed. A replacement's report asks the 
 agents cannot close a card they do not hold.
 
 - One card: `mcp__cardout__card_file` (`repo`, `type`, `subject`, `summary`, `ac`, `parent?`, `for_agent?`,
-  `model?`, `depends_on?`).
+  `model?`, `depends_on?`, `routine?`).
 - A tree: `mcp__cardout__card_file_tree` (`repo`, `parent?`, `root` with nested `children`, each node with
-  `for_agent?`, `model?` and `depends_on?`).
+  `for_agent?`, `model?`, `depends_on?` and `routine?`).
 
 **Dependencies.** When a task or bug needs another card's work first (a field, an API, a migration), set
 `depends_on` to that card's key when filing it: the server then dispatches it only after that card has passed or
@@ -87,6 +87,10 @@ merged, whatever order the board shows. `depends_on` names existing cards only, 
 Set `for_agent` (the card's `agent`: an agent name prefix such as `claude` or `codex`) and `model` (such as `opus`,
 `sonnet`, `haiku` or a full model ID) only when the user asks for them; empty leaves the card open to any agent and
 model.
+
+Set `routine` `true` only on a task the user calls a recurring job, such as a weekly dependency update: the board
+moves it back to `initial` after each round ([Routine tasks](references/protocol.md#routine-tasks)). No card may
+depend on or stack on a routine task.
 
 When the user asks for the filed cards to be worked, `mcp__cardout__card_queue` (`agent`, `key`, `text?`) each task
 or bug, or an epic or story to queue every `initial` task and bug beneath it. `mcp__cardout__card_unqueue` takes
