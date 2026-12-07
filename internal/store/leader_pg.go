@@ -6,11 +6,16 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/cmj0121/cardout/internal/safego"
 )
 
 // leaderPingInterval is how often the lock connection is pinged; a failed ping means the
 // session, and with it the lock, is gone.
 var leaderPingInterval = 5 * time.Second
+
+// ping checks the lock connection; a test replaces it.
+var ping = func(ctx context.Context, conn *pgx.Conn) error { return conn.Ping(ctx) }
 
 // lockPostgres holds a session advisory lock on its own connection for the life of the process.
 // Closing that connection releases the lock. Goose's migration lock uses a different id.
@@ -55,9 +60,16 @@ func lockPostgres(ctx context.Context, dsn string, block bool) (func(), <-chan e
 				return
 			case <-tick.C:
 			}
-			pctx, cancel := context.WithTimeout(context.Background(), leaderPingInterval)
-			err := conn.Ping(pctx)
-			cancel()
+			var err error
+			// a ping that panics leaves the lock unconfirmed: it is lost like a failed ping, so the
+			// process stops writing in order instead of crashing
+			if perr := safego.Call("leader ping", func() {
+				pctx, cancel := context.WithTimeout(context.Background(), leaderPingInterval)
+				defer cancel()
+				err = ping(pctx, conn)
+			}); perr != nil {
+				err = perr
+			}
 			if err != nil {
 				lost <- fmt.Errorf("leader lock lost: %w", err)
 				return

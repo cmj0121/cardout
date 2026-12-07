@@ -5,6 +5,7 @@ import (
 	"crypto/rsa"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/mail"
 	"net/netip"
@@ -26,6 +27,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/cmj0121/cardout/internal/gitsrc"
+	"github.com/cmj0121/cardout/internal/safego"
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/server"
 	"github.com/cmj0121/cardout/internal/store"
@@ -298,7 +300,7 @@ func watchSignals(sigs <-chan os.Signal, logger zerolog.Logger) lifecycle {
 	drain, startDrain := context.WithCancel(context.Background())
 	stop, stopNow := context.WithCancel(context.Background())
 	lc := lifecycle{flag: &server.Drain{}, drain: drain, stop: stop}
-	go func() {
+	safego.Go(logger, "signal watch", func() {
 		defer stopNow()
 		sig, ok := <-sigs
 		if !ok {
@@ -322,7 +324,7 @@ func watchSignals(sigs <-chan os.Signal, logger zerolog.Logger) lifecycle {
 		for sig := range sigs {
 			logger.Info().Str("signal", sig.String()).Msg("already shutting down")
 		}
-	}()
+	})
 	return lc
 }
 
@@ -334,17 +336,20 @@ func followLeader(lc lifecycle, lost <-chan error, logger zerolog.Logger) (_ lif
 	stop, endStop := context.WithCancel(lc.stop)
 	quit, watched := make(chan struct{}), make(chan struct{})
 	var lostErr error
-	go func() {
+	safego.Go(logger, "leader watch", func() {
 		defer close(watched)
 		select {
 		case lostErr = <-lost:
+			if p, ok := errors.AsType[*safego.PanicError](lostErr); ok {
+				safego.Log(logger, p)
+			}
 			logger.Error().Err(lostErr).Msg("leader lock lost: stopping without a drain")
 			lc.flag.Start()
 			endDrain()
 			endStop()
 		case <-quit:
 		}
-	}()
+	})
 	return lifecycle{flag: lc.flag, drain: drain, stop: stop}, func() error {
 		close(quit)
 		<-watched
@@ -921,14 +926,30 @@ func main() {
 	if cli.Verbose > 0 {
 		level = zerolog.DebugLevel
 	}
-	logger := zerolog.New(zerolog.ConsoleWriter{Out: os.Stderr, NoColor: !isTTY(os.Stderr)}).
-		Level(level).With().Timestamp().Logger()
+	logger, err := newLogger(os.Getenv(logFormatEnv), os.Stderr, isTTY(os.Stderr), level)
+	parser.FatalIfErrorf(err)
 
 	logger.Debug().Int("verbose", cli.Verbose).Msg("debug logging enabled")
 	logger.Info().Msgf("cardout %s started", version.String())
 
 	ctx.Bind(logger)
 	ctx.FatalIfErrorf(ctx.Run())
+}
+
+// logFormatEnv names the log format: console (the default) or json.
+const logFormatEnv = "CARDOUT_LOG_FORMAT"
+
+// newLogger returns the logger writing to w in format: "" or "console" for the human-readable
+// lines (coloured when tty), "json" for one JSON object per line; any other format is an error.
+func newLogger(format string, w io.Writer, tty bool, level zerolog.Level) (zerolog.Logger, error) {
+	switch format {
+	case "", "console":
+		w = zerolog.ConsoleWriter{Out: w, NoColor: !tty}
+	case "json":
+	default:
+		return zerolog.Logger{}, fmt.Errorf("%s=%q: want console or json", logFormatEnv, format)
+	}
+	return zerolog.New(w).Level(level).With().Timestamp().Logger(), nil
 }
 
 // loadDotEnv sets each variable of the optional file that the environment does not already set,

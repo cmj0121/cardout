@@ -11,6 +11,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/gitsrc"
+	"github.com/cmj0121/cardout/internal/safego"
 	"github.com/cmj0121/cardout/internal/store"
 )
 
@@ -49,7 +50,7 @@ func (s *IssueSyncer) Run(ctx context.Context) {
 	t := time.NewTicker(s.tick)
 	defer t.Stop()
 	for {
-		s.syncAll(ctx)
+		safego.Do(s.logger, "issue sync", func() { s.syncAll(ctx) })
 		select {
 		case <-ctx.Done():
 			return
@@ -83,7 +84,9 @@ func (s *IssueSyncer) syncAll(ctx context.Context) {
 			// listed across workspaces, each card is then synced within its repo's; a read-only
 			// workspace still mirrors its merge check's events
 			wctx := store.AllowReadOnly(store.InWorkspace(ctx, cards[0].Workspace))
-			s.pool.run(ctx, cards[0].Workspace, hash, false, func() { s.syncRepo(wctx, hash, cards) })
+			s.pool.run(ctx, cards[0].Workspace, hash, false, func() {
+				safego.Do(s.logger, "issue sync", func() { s.syncRepo(wctx, hash, cards) })
+			})
 		}
 		s.pool.wait()
 		if len(due) < issueSyncBatch {
