@@ -75,16 +75,19 @@ repository first.
   status is marked as taken from its nested cards; it shows `verifying` while its own goal waits to be verified,
   with its holder while an agent verifies it, and `blocked` when that check found gaps. An epic or story with no
   cards beneath it yet, an [empty goal](cards.md#planning-an-empty-goal), shows its own status instead, unmarked.
-- The modal's foot holds **Comment**, its one primary action, and a More actions menu (`⋯`) with the card's other
-  actions written out: edit, add a child card, queue or unqueue, unblock and close. Only the actions that apply
-  show. Comment, Unblock and Close open a small dialog for the text: Escape or Cancel closes it without sending,
-  and after sending, focus returns to the button that opened it. A link with `?action=comment`, `close` or
-  `unblock` opens that dialog at once; `?action=queue` or `unqueue` opens the menu on that action.
-- **Convert type** in the More menu changes a card that is not `merged` or `closed` into another type, through
+- The modal's foot holds **Comment** and, side by side in one toolbar, an icon button for each of the card's other
+  actions: edit, convert type, add a child card, move up or down, queue or unqueue, file proposed cards, unblock and
+  close. Every button is drawn alike, with its name as a tooltip, and only the actions that apply show; on a narrow
+  screen the row wraps. **Move up** and **Move down** reorder the card in its board column, as the board's card
+  menu does, and are off at either end; a blocked or closed card has none. Comment, Unblock and Close open a small
+  dialog for the text: Escape or Cancel closes it without sending, and after sending, focus returns to the button
+  that opened it. A link with `?action=comment`, `close`, `unblock` or `convert` opens that dialog at once; any
+  other action, such as `?action=queue`, focuses its button.
+- **Convert type** in the foot changes a card that is not `merged` or `closed` into another type, through
   [`POST /cards/:key/convert`](api.md#converting-a-cards-type). Pick the new type; a card with cards beneath it also
   picks a mode, and only the modes that change allows are listed. Each choice runs a dry run first and lists every
   card whose type, parent or status would change; **Convert** stays off until that preview succeeds. A refusal shows
-  the server's reason with a link to each card it names. `?action=convert` opens the dialog at once.
+  the server's reason with a link to each card it names.
 - A card filed beneath a parent the [hierarchy](cards.md#types-and-hierarchy) does not allow is marked **Misplaced in
   the hierarchy** on its board tile, in its detail with the reason, and where it shows as a nested card.
 - Comments and the summary render as Markdown: headings, lists, task lists, emphasis, inline code, code blocks,

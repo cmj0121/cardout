@@ -27,14 +27,14 @@ import {
   cancelAction,
   expiryTimer,
   hierarchyMark,
-  moreActions,
   pickTip,
   queuedText,
   retryAction,
   stageName,
   typeMark,
 } from "./board.js";
-import { TYPES } from "../model.js";
+import { BOARD_STATUSES, TYPES } from "../model.js";
+import { stepTarget } from "../dnd.js";
 import {
   acHint,
   agentHint,
@@ -690,9 +690,20 @@ function section(title, ...body) {
   );
 }
 
-// The actions behind Comment's More menu, in order; only those that apply.
-// `below` is every card nested under it (an epic or story queues those).
-export function cardActions(card, below = []) {
+// Where the card sits in its board column: the keys of that column's cards,
+// in rank order, from `all` (the repository's cards). null when the card is
+// not on a board column (blocked, closed) or not in `all`.
+export function columnKeys(card, all = []) {
+  if (!BOARD_STATUSES.includes(card.status)) return null;
+  const keys = all.filter((c) => c.status === card.status).map((c) => c.key);
+  return keys.includes(card.key) ? keys : null;
+}
+
+// The foot's icon actions after Comment, in order; only those that apply.
+// `below` is every card nested under it (an epic or story queues those);
+// `column` is its board column's keys (columnKeys), which adds Up and Down.
+export function cardActions(card, below = [], column = null) {
+  const at = column?.indexOf(card.key) ?? -1;
   return [
     canEdit(card) && { name: "edit", icon: "edit", label: t("card.edit") },
     canEdit(card) && {
@@ -704,6 +715,18 @@ export function cardActions(card, below = []) {
       name: "child",
       icon: "add",
       label: t("card.addChild"),
+    },
+    at !== -1 && {
+      name: "up",
+      icon: "up",
+      label: t("menu.up"),
+      disabled: at === 0,
+    },
+    at !== -1 && {
+      name: "down",
+      icon: "down",
+      label: t("menu.down"),
+      disabled: at === column.length - 1,
     },
     ...queueActions(card, below).map(({ name, count }) => ({
       name,
@@ -733,40 +756,45 @@ export function cardActions(card, below = []) {
   ].filter(Boolean);
 }
 
-// Comment is the foot's one primary action; every other action sits in one
-// More menu beside it, on every screen. onAct(name) runs one.
-// → { el, menu }: menu is null when no action applies.
+// Every action that applies sits side by side as an icon button in one
+// toolbar, on every screen. onAct(name) runs one. → the toolbar.
 export function actionBar(list, onAct) {
-  const items = list.map((a) =>
-    iconAction("button", {
-      name: a.icon,
-      label: a.label,
-      tip: a.tip,
-      dataset: { action: a.name },
-      onClick: () => onAct(a.name),
-    }),
-  );
-  const menu = items.length > 0 ? moreActions(items) : null;
-  const el = h(
+  return h(
     "div",
     {
       class: "card-actions",
       role: "toolbar",
       "aria-label": t("board.menu.tip"),
     },
-    menu?.el,
+    list.map((a) =>
+      iconAction("button", {
+        name: a.icon,
+        label: a.label,
+        tip: a.tip,
+        disabled: a.disabled,
+        dataset: { action: a.name },
+        onClick: () => onAct(a.name),
+      }),
+    ),
   );
-  return { el, menu };
 }
 
 // Comment, Close and Unblock take a text and open in a dialog; Convert opens
 // its own.
 export const DIALOG_ACTIONS = ["comment", "close", "unblock", "convert"];
-export const ACTIONS = [...DIALOG_ACTIONS, "queue", "unqueue"];
+export const ACTIONS = [
+  ...DIALOG_ACTIONS,
+  "queue",
+  "unqueue",
+  "edit",
+  "child",
+  "up",
+  "down",
+  "propose",
+];
 
-// The control a `?action=` query focuses on open: its item in the More
-// menu, which opens on it (a dialog action instead focuses the More button
-// and opens over it); unknown actions focus the title.
+// The control a `?action=` query focuses on open: its icon button (a dialog
+// action then opens over it); unknown actions focus the title.
 export function focusSelector(action) {
   return ACTIONS.includes(action)
     ? `.modal-foot [data-action="${action}"]`
@@ -1055,7 +1083,7 @@ function stopEditing(m, want) {
   draw(m);
 }
 
-function content(card, ancestors, tree, base, deps, m) {
+function content(card, ancestors, tree, base, deps, column, m) {
   const below = descendants(tree);
   const body = [
     m.edit ??
@@ -1070,7 +1098,9 @@ function content(card, ancestors, tree, base, deps, m) {
     ),
     section(t("card.activity"), activity(card)),
   ];
-  const bar = actionBar(cardActions(card, below), (name) => act(m, name));
+  const bar = actionBar(cardActions(card, below, column), (name) =>
+    act(m, name),
+  );
   return { crumbs: breadcrumb(card, ancestors, m.base), body, bar };
 }
 
@@ -1080,10 +1110,7 @@ function content(card, ancestors, tree, base, deps, m) {
 function act(m, name) {
   const { card } = m.shown;
   const { api, toast } = m.ctx;
-  const action = m.foot.querySelector(`[data-action="${name}"]`);
-  // An action picked from the More menu hands focus back to the More button.
-  const button =
-    action?.closest(".menu")?.querySelector(".menu-button") ?? action;
+  const button = m.foot.querySelector(`[data-action="${name}"]`);
   const title = () => m.dialog.querySelector(".card-title");
   const dialog = (spec) =>
     openActionDialog(document.getElementById("dialog"), {
@@ -1098,6 +1125,7 @@ function act(m, name) {
   if (name === "child")
     return openCreate(m.ctx, { repo: card.repo, parent: card.key });
   if (name === "queue" || name === "unqueue") return queueRun(m, name, button);
+  if (name === "up" || name === "down") return moveRun(m, name, button);
   if (name === "convert")
     return openConvert(document.getElementById("dialog"), {
       card,
@@ -1194,6 +1222,27 @@ async function queueRun(m, name, button) {
   }
 }
 
+// Up or Down: one place in the card's board column, as the board's menu
+// moves it. Focus stays on the button; at an end of the column it is disabled
+// on the redraw, so focus goes to the other one.
+async function moveRun(m, name, button) {
+  const { card, column } = m.shown;
+  const { api, toast } = m.ctx;
+  const target = stepTarget(column ?? [], card.key, name === "up" ? -1 : 1);
+  if (!target) return;
+  setBusy(button, true);
+  try {
+    await api.moveCard(card.key, target);
+    const at = column.indexOf(card.key) + (name === "up" ? -1 : 1);
+    const end = name === "up" ? at === 0 : at === column.length - 1;
+    m.refocus = end ? (name === "up" ? "down" : "up") : name;
+  } catch (err) {
+    toast(sentence(err.message), "error");
+  } finally {
+    setBusy(button, false);
+  }
+}
+
 const EDIT_BUTTON = '.modal-foot [data-action="edit"]';
 
 const descendants = (node) =>
@@ -1239,7 +1288,6 @@ function createModal(ctx) {
     edit: null,
     shown: null,
     comment: null,
-    menu: null,
     silent: false,
     turn: 0,
     unsubscribe: null,
@@ -1249,7 +1297,7 @@ function createModal(ctx) {
   m.comment = iconAction("button", {
     name: "comment",
     label: t("card.comment"),
-    className: "icon-button-primary comment-button",
+    className: "comment-button",
     dataset: { action: "comment" },
     onClick: () => act(m, "comment"),
   });
@@ -1319,19 +1367,22 @@ async function draw(m) {
   m.expiry.stop();
   const { api } = m.ctx;
   const key = m.key;
-  let card, ancestors, tree, base, deps;
+  let card, ancestors, tree, base, deps, all;
   // An empty body (the modal just opened) shows the loader while it waits.
   const stop = loadingIn(m.body, t("card.loading"));
   try {
     card = await api.getCard(key);
-    [ancestors, tree, base, deps] = card
+    [ancestors, tree, base, deps, all] = card
       ? await Promise.all([
           api.getAncestors(key),
           api.getTree(key),
           card.stackedOn ? api.getCard(card.stackedOn) : null,
           readDeps(api, card),
+          BOARD_STATUSES.includes(card.status)
+            ? api.listCards({ repo: card.repo })
+            : [],
         ])
-      : [[], null, null, {}];
+      : [[], null, null, {}, []];
   } catch (err) {
     stop();
     if (mine !== m.turn) return;
@@ -1352,8 +1403,9 @@ async function draw(m) {
     m.focus || m.want ? [0, 0] : [m.body.scrollTop, m.dialog.scrollTop];
   m.dialog.className = `card-modal status-${card?.status ?? "missing"}${m.edit ? " editing" : ""}`;
   if (card) {
-    const parts = content(card, ancestors, tree, base, deps, m);
-    m.shown = { card, below: descendants(tree) };
+    const column = columnKeys(card, all);
+    const parts = content(card, ancestors, tree, base, deps, column, m);
+    m.shown = { card, below: descendants(tree), column };
     m.crumbs.replaceChildren(parts.crumbs);
     if (m.edit && m.body.firstChild === m.edit) {
       // Keep the open edit form (and its focus); refresh what follows it.
@@ -1376,34 +1428,24 @@ async function draw(m) {
     (m.refocus ? focusSelector(m.refocus) : m.focus && focusSelector(m.focus));
   const open =
     card && !m.edit && DIALOG_ACTIONS.includes(m.focus) ? m.focus : null;
-  // A deep link to an action that acts at once opens the More menu on it.
-  const reveal = card && !m.edit && !open && !m.want ? m.focus : null;
   m.want = null;
   m.refocus = null;
   m.focus = null;
   if (want) {
     const title = m.dialog.querySelector(".card-title");
-    const found = m.dialog.querySelector(want) ?? title;
-    // A control folded into the closed More menu gives focus to its button.
-    const el = found?.closest(".menu-panel")
-      ? found.closest(".menu").querySelector(".menu-button")
-      : found;
+    const el = m.dialog.querySelector(want) ?? title;
     el?.focus();
     if (document.activeElement !== el) title?.focus();
-    if (reveal && el !== found && m.menu) {
-      const items = [...m.menu.panel.querySelectorAll("[role=menuitem]")];
-      m.menu.open(items.filter((n) => !n.disabled).indexOf(found));
-    }
   }
   if (open && m.foot.querySelector(`[data-action="${open}"]`)) act(m, open);
 }
 
 // The foot: Comment, then the icon actions; none while editing. Comment is
-// one button for the modal's life, so a redraw never takes its focus.
-function placeBar(m, parts) {
-  m.menu = parts?.menu ?? null;
-  if (!parts) return clear(m.foot);
-  const bar = parts.el;
+// one button for the modal's life, so a redraw never takes its focus; focus
+// on an action moves to the same action in the new toolbar, else (it is gone
+// or disabled) to Comment, so it never drops to the page.
+function placeBar(m, bar) {
+  if (!bar) return clear(m.foot);
   if (m.foot.firstChild !== m.comment) m.foot.replaceChildren(m.comment);
   const old = m.foot.querySelector(".card-actions");
   const active = old?.contains(document.activeElement)
@@ -1412,13 +1454,9 @@ function placeBar(m, parts) {
   const held = active?.closest("[data-action]")?.dataset.action;
   if (old) old.replaceWith(bar);
   else m.foot.append(bar);
-  // Focus on the More menu, or on an action folded into it (now closed),
-  // goes to the new More button.
   const next = held ? bar.querySelector(`[data-action="${held}"]`) : null;
-  const more = bar.querySelector(".menu-button");
-  if (more && (next?.closest(".menu-panel") || active?.closest(".menu")))
-    more.focus();
-  else next?.focus();
+  if (next && !next.disabled) next.focus();
+  else if (active) m.comment.focus();
 }
 
 // Opens the card modal for route #/card/:key over the list view at `base`,

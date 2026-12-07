@@ -14,6 +14,7 @@ import {
   shortKeyRepo,
   cardActions,
   checkEdit,
+  columnKeys,
   detail,
   editPatch,
   editValues,
@@ -1041,51 +1042,99 @@ test("queueLabel names the card, or how many an epic or story moves", () => {
   assert.equal(queueLabel("queue", { type: "story" }, 1), "Queue card");
 });
 
-test("every action sits in the one More menu, named and with a matching tip", () =>
+test("every action sits side by side in the toolbar, named and with a matching tip", () =>
   withDom(() => {
-    const list = cardActions({ ...base, status: "initial" });
+    const list = cardActions({ ...base, status: "initial" }, [], [base.key]);
     const ran = [];
-    const { el: bar, menu } = actionBar(list, (name) => ran.push(name));
+    const bar = actionBar(list, (name) => ran.push(name));
     assert.equal(bar.attrs.role, "toolbar");
-    const isMenu = (n) => n.attrs?.role === "menu";
-    const items = first(bar, isMenu).children;
-    assert.ok(items.every((b) => b.attrs.role === "menuitem"));
+    const items = bar.children;
+    assert.equal(
+      first(bar, (n) => n.attrs?.role === "menu"),
+      undefined,
+    );
+    assert.ok(items.every((b) => b.tag === "button"));
     assert.deepEqual(
       items.map((b) => [b.dataset.action, b.attrs["aria-label"]]),
       [
         ["edit", "Edit card"],
         ["convert", "Convert type"],
         ["child", "Add child card"],
+        ["up", "Move up"],
+        ["down", "Move down"],
         ["queue", "Queue card"],
         ["close", "Close card"],
       ],
     );
-    assert.equal(menu.button.attrs["aria-label"], "More actions");
     for (const b of items) {
       const tip = first(b, (n) => n.className === "tip");
       assert.equal(tip.attrs["aria-hidden"], "true");
       assert.ok(text(tip).startsWith(b.attrs["aria-label"]));
+      assert.ok(!/primary|danger/.test(b.className));
     }
     assert.match(
-      text(first(items[3], (n) => n.className === "tip")),
+      text(first(items[5], (n) => n.className === "tip")),
       /Agents can pick it/,
     );
-    items[4].dispatch("click");
+    items[6].dispatch("click");
     assert.deepEqual(ran, ["close"]);
-    // Nothing outside the menu: Comment stays the foot's one primary action.
-    assert.deepEqual(bar.children, [menu.el]);
-    assert.ok(!/primary|danger/.test(menu.button.className));
   }));
 
-test("a card with no action that applies has no More menu", () =>
+test("a card with no action that applies has an empty toolbar", () =>
   withDom(() => {
-    const { el, menu } = actionBar(
-      cardActions({ ...base, status: "closed" }),
-      () => {},
-    );
-    assert.equal(menu, null);
+    const el = actionBar(cardActions({ ...base, status: "closed" }), () => {});
     assert.equal(el.children.length, 0);
   }));
+
+test("columnKeys lists the card's board column in rank order", () => {
+  const all = [
+    { key: "A", status: "initial" },
+    { key: "B", status: "queued" },
+    { key: "C", status: "initial" },
+  ];
+  assert.deepEqual(columnKeys({ key: "C", status: "initial" }, all), [
+    "A",
+    "C",
+  ]);
+  assert.equal(columnKeys({ key: "D", status: "initial" }, all), null);
+  assert.equal(
+    columnKeys({ key: "X", status: "blocked" }, [
+      { key: "X", status: "blocked" },
+    ]),
+    null,
+  );
+  assert.equal(
+    columnKeys({ key: "Y", status: "closed" }, [
+      { key: "Y", status: "closed" },
+    ]),
+    null,
+  );
+});
+
+test("Up and Down show only on a board column, disabled at its ends", () => {
+  const card = { ...base, status: "initial" };
+  const at = (column) =>
+    cardActions(card, [], column)
+      .filter((a) => a.name === "up" || a.name === "down")
+      .map((a) => [a.name, Boolean(a.disabled)]);
+  assert.deepEqual(at(null), []);
+  assert.deepEqual(at([card.key]), [
+    ["up", true],
+    ["down", true],
+  ]);
+  assert.deepEqual(at([card.key, "X"]), [
+    ["up", true],
+    ["down", false],
+  ]);
+  assert.deepEqual(at(["X", card.key, "Y"]), [
+    ["up", false],
+    ["down", false],
+  ]);
+  assert.deepEqual(at(["X", card.key]), [
+    ["up", false],
+    ["down", true],
+  ]);
+});
 
 function commentDialog(doc, run) {
   const dialog = doc.createElement("dialog");
@@ -1448,22 +1497,20 @@ test("Queue's focus on Unqueue waits for the redraw of that queue", () =>
       await settle();
       land();
       await settle();
-      // Unqueue took Queue's place in the More menu, closed on its button.
-      const active = m.doc.activeElement;
-      assert.match(active.className, /\bmenu-button\b/);
-      assert.ok(m.dialog.querySelector('[data-action="unqueue"]'));
+      // Unqueue took Queue's place in the toolbar, and has the focus.
+      const unqueue = m.dialog.querySelector('[data-action="unqueue"]');
+      assert.equal(m.doc.activeElement, unqueue);
       assert.equal(m.dialog.querySelector('[data-action="queue"]'), null);
     } finally {
       m.done();
     }
   }));
 
-test("?action=queue opens the More menu on Queue, which still queues", () =>
+test("?action=queue focuses the Queue button, which still queues", () =>
   modalOnScreen({ query: "action=queue" }).then(async (m) => {
     try {
       const item = m.dialog.querySelector('[data-action="queue"]');
-      const more = item.closest(".menu").querySelector(".menu-button");
-      assert.equal(more.getAttribute("aria-expanded"), "true");
+      assert.equal(item.parentElement.getAttribute("role"), "toolbar");
       assert.equal(m.doc.activeElement, item);
       item.click();
       await settle();
@@ -1474,14 +1521,13 @@ test("?action=queue opens the More menu on Queue, which still queues", () =>
     }
   }));
 
-test("?action=unblock focuses More and opens the unblock dialog over it", () =>
+test("?action=unblock focuses Unblock and opens the unblock dialog over it", () =>
   modalOnScreen({ query: "action=unblock", status: "blocked" }).then(
     async (m) => {
       try {
         const item = m.dialog.querySelector('[data-action="unblock"]');
-        assert.ok(item.closest(".menu-panel"), "Unblock is in the More menu");
-        const more = item.closest(".menu").querySelector(".menu-button");
-        assert.equal(more.getAttribute("aria-expanded"), "false");
+        assert.equal(item.parentElement.getAttribute("role"), "toolbar");
+        assert.equal(m.dialog.querySelector(".menu"), null);
         assert.ok(m.shared.querySelector("select[name=to]"));
         assert.ok(m.shared.querySelector(".card-action"));
       } finally {
@@ -1490,19 +1536,84 @@ test("?action=unblock focuses More and opens the unblock dialog over it", () =>
     },
   ));
 
-test("the card foot holds Comment as its one primary action", () =>
+test("the card foot shows Comment and every action as alike icon buttons", () =>
   modalOnScreen().then((m) => {
     try {
       const foot = m.dialog.querySelector(".modal-foot");
-      const primary = foot.querySelectorAll(".icon-button-primary");
+      assert.equal(foot.querySelectorAll(".icon-button-primary").length, 0);
+      assert.equal(foot.querySelector(".menu"), null);
+      const buttons = foot.querySelectorAll("button");
       assert.deepEqual(
-        primary.map((b) => b.dataset.action),
-        ["comment"],
+        buttons.map((b) => b.dataset.action),
+        ["comment", "edit", "convert", "child", "up", "down", "queue", "close"],
       );
-      const loose = foot
-        .querySelectorAll("button")
-        .filter((b) => !b.closest(".menu-panel"));
-      assert.equal(loose.length, 2, "Comment and More");
+      for (const b of buttons) {
+        assert.match(b.className, /^icon-button\b/);
+        assert.ok(b.getAttribute("aria-label"));
+        const icon = b.querySelector("svg");
+        assert.ok(!/icon-solid/.test(icon.getAttribute("class")));
+      }
+    } finally {
+      m.done();
+    }
+  }));
+
+test("Up and Down move the card in its column, disabled at its ends", () =>
+  modalOnScreen().then(async (m) => {
+    try {
+      const button = (name) =>
+        m.dialog.querySelector(`[data-action="${name}"]`);
+      const order = async () =>
+        (await m.api.listCards({ repo: "3F9A1B2C" })).map((c) => c.id);
+      assert.deepEqual(await order(), [1, 2]);
+      assert.equal(button("up").disabled, true);
+      assert.equal(button("down").disabled, false);
+      button("down").focus();
+      button("down").click();
+      await settle();
+      await settle();
+      assert.deepEqual(await order(), [2, 1]);
+      assert.equal(button("up").disabled, false);
+      assert.equal(button("down").disabled, true);
+      assert.equal(m.doc.activeElement, button("up"));
+      button("up").click();
+      await settle();
+      await settle();
+      assert.deepEqual(await order(), [1, 2]);
+      assert.equal(m.doc.activeElement, button("down"));
+    } finally {
+      m.done();
+    }
+  }));
+
+test("focus on an action disabled by a live redraw moves to Comment", () =>
+  modalOnScreen().then(async (m) => {
+    try {
+      await m.api.moveCard("CO-3F9A1B2C-2", { before: "CO-3F9A1B2C-1" });
+      await settle();
+      await settle();
+      const up = m.dialog.querySelector('[data-action="up"]');
+      assert.equal(up.disabled, false);
+      up.focus();
+      // Someone else moves the card back to the top of its column.
+      await m.api.moveCard("CO-3F9A1B2C-1", { before: "CO-3F9A1B2C-2" });
+      await settle();
+      await settle();
+      assert.equal(m.dialog.querySelector('[data-action="up"]').disabled, true);
+      assert.equal(
+        m.doc.activeElement,
+        m.dialog.querySelector(".comment-button"),
+      );
+    } finally {
+      m.done();
+    }
+  }));
+
+test("a blocked card offers no Up or Down", () =>
+  modalOnScreen({ status: "blocked" }).then((m) => {
+    try {
+      assert.equal(m.dialog.querySelector('[data-action="up"]'), null);
+      assert.equal(m.dialog.querySelector('[data-action="down"]'), null);
     } finally {
       m.done();
     }
@@ -1534,7 +1645,7 @@ test("?action=convert opens the Convert dialog and a conversion redraws the card
   modalOnScreen({ query: "action=convert" }).then(async (m) => {
     try {
       const item = m.dialog.querySelector('[data-action="convert"]');
-      assert.ok(item.closest(".menu-panel"), "Convert is in the More menu");
+      assert.equal(item.parentElement.getAttribute("role"), "toolbar");
       const form = m.shared.querySelector(".convert-form");
       assert.ok(form, "the dialog is open");
       await settle();
@@ -1574,11 +1685,11 @@ const proposing = {
   },
 };
 
-test("File proposed cards in the More menu files them beneath the goal", () =>
+test("File proposed cards in the toolbar files them beneath the goal", () =>
   modalOnScreen(proposing).then(async (m) => {
     try {
       const item = m.dialog.querySelector('[data-action="propose"]');
-      assert.ok(item.closest(".menu-panel"), "it is in the More menu");
+      assert.equal(item.parentElement.getAttribute("role"), "toolbar");
       assert.equal(item.getAttribute("aria-label"), "File proposed cards");
       item.click();
       const form = m.shared.querySelector(".proposal-form");

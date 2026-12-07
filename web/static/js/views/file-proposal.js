@@ -7,7 +7,7 @@ import { t, tn } from "../i18n.js";
 import { cancelAction, typeMark } from "./board.js";
 import { field, sentence } from "./create.js";
 
-// The icon the action shows, on the Blocked page's row and in the card's More menu.
+// The icon the action shows, on the Blocked page's row and in the card's foot.
 export const PROPOSAL_ICON = "add";
 
 export const proposalLabel = () => t("proposal.action");
