@@ -712,6 +712,85 @@ func TestQueueUnqueueAPI(t *testing.T) {
 	e.fail(t, "POST", "/api/v1/cards/CO-"+repoA+"-99/unqueue", `{}`, "not_found")
 }
 
+// TestFileTreesAPI: POST /cards/:key/tree files a goal's proposed cards as a person, all or none,
+// reopens a blocked goal, and queues them only when asked to.
+func TestFileTreesAPI(t *testing.T) {
+	e := newAPI(t)
+	ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"url":"https://example.invalid/cmj/cardout"}`, 201)
+	ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"epic","subject":"Epic"}`, 201)
+	for range 3 {
+		ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"story","subject":"Story","parent":"`+ka(1)+`"}`, 201)
+	}
+	path := func(key string) string { return "/api/v1/cards/" + key + "/tree" }
+	type filed struct {
+		Roots []store.Node `json:"roots"`
+	}
+	children := func(key string) []store.Node {
+		return ok[store.Node](t, e, "GET", path(key), "", 200).Children
+	}
+	last := func(c store.Card) store.Event { return c.Activity[len(c.Activity)-1] }
+	proposal := `[{"type":"task","subject":"one","summary":"s","ac":["a"]},{"type":"bug","subject":"two","ac":["b"],"depends_on":[]}]`
+
+	// a blocked goal: both cards filed initial by the person, the goal reopened
+	e.setStatus(t, ka(2), "blocked")
+	got := ok[filed](t, e, "POST", path(ka(2)), `{"roots":`+proposal+`}`, 201)
+	if len(got.Roots) != 2 || got.Roots[0].Card.Subject != "one" || got.Roots[1].Card.Type != "bug" {
+		t.Fatalf("filed = %+v", got)
+	}
+	for _, n := range got.Roots {
+		if n.Card.Status != "initial" || n.Card.Parent == nil || *n.Card.Parent != ka(2) {
+			t.Errorf("filed card = %+v, want initial beneath %s", n.Card, ka(2))
+		}
+		if ev := n.Card.Activity[0]; ev.Kind != "created" || ev.Actor != localActor {
+			t.Errorf("created event = %+v, want one by %+v", ev, localActor)
+		}
+	}
+	if g := ok[store.Card](t, e, "GET", "/api/v1/cards/"+ka(2), "", 200); g.Status == "blocked" {
+		t.Errorf("goal still blocked: %+v", g)
+	}
+
+	// queue false files initial too
+	got = ok[filed](t, e, "POST", path(ka(3)), `{"roots":`+proposal+`,"queue":false}`, 201)
+	for _, n := range got.Roots {
+		if n.Card.Status != "initial" || last(n.Card).Kind == "queue" {
+			t.Errorf("queue false = %+v", n.Card)
+		}
+	}
+
+	// queue true: queued, with the person's queue event
+	got = ok[filed](t, e, "POST", path(ka(4)), `{"roots":`+proposal+`,"queue":true}`, 201)
+	for _, n := range got.Roots {
+		if ev := last(n.Card); n.Card.Status != "queued" || ev.Kind != "queue" || ev.Actor != localActor || ev.To != "queued" {
+			t.Errorf("queue true = %+v", n.Card)
+		}
+	}
+
+	// one bad card files none: a bad placement, a missing subject or an unknown dependency
+	before := len(children(ka(2)))
+	for _, bad := range []string{
+		`[{"type":"task","subject":"ok"},{"type":"story","subject":"misplaced"}]`,
+		`[{"type":"task","subject":"ok"},{"type":"task","subject":" "}]`,
+		`[{"type":"task","subject":"ok"},{"type":"task","subject":"x","depends_on":["CO-` + repoA + `-99"]}]`,
+		`[{"type":"task","subject":"ok"},{"type":"task","subject":"x","children":[{"type":"task","subject":"y"}]}]`,
+	} {
+		for _, q := range []string{"false", "true"} {
+			rec := e.do(t, "POST", path(ka(2)), `{"roots":`+bad+`,"queue":`+q+`}`)
+			if rec.Code < 400 || rec.Code >= 500 {
+				t.Errorf("%s = %d %s, want 4xx", bad, rec.Code, rec.Body)
+			}
+		}
+	}
+	if n := len(children(ka(2))); n != before {
+		t.Errorf("a rejected request filed cards: %d children, want %d", n, before)
+	}
+
+	e.fail(t, "POST", path(ka(2)), `{"roots":[]}`, "invalid")
+	e.fail(t, "POST", path(ka(2)), `{}`, "invalid")
+	e.fail(t, "POST", path(ka(2)), `{"roots":`+proposal+`,"queue":"yes"}`, "invalid")
+	e.fail(t, "POST", path(ka(2)), `{"roots":`+proposal+`,"to":"x"}`, "invalid")
+	e.fail(t, "POST", path("CO-"+repoA+"-99"), `{"roots":`+proposal+`}`, "not_found")
+}
+
 type brokenStore struct{ store.Store }
 
 func (brokenStore) ListRepos(context.Context) ([]store.Repo, error) {

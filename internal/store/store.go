@@ -512,6 +512,10 @@ type Store interface {
 	// defaults, the agent that sent them.
 	RulesSources(ctx context.Context, repo string) (map[string]string, string, error)
 	CreateTree(ctx context.Context, repo string, parent *string, root NewTree, by Actor) (Node, error) // one tx, appended at bottom in depth-first order
+	// FileTrees files every root beneath parent as CreateTree does, all in one transaction: one bad
+	// card files none. With queue, which only a person may ask for, each filed task, bug and empty
+	// goal moves to queued with a queue event; without it they stay initial.
+	FileTrees(ctx context.Context, repo string, parent *string, roots []NewTree, queue bool, by Actor) ([]Node, error)
 	// ImportIssues files, for a human only and in one transaction, an initial card linked to each issue
 	// that no card of repo links to yet, appended at the bottom in the given order; the rest are skipped.
 	ImportIssues(ctx context.Context, repo string, issues []NewIssue, by Actor) (IssueImport, error)

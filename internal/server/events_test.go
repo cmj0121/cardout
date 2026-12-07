@@ -379,6 +379,10 @@ func (f fakeStore) CreateTree(context.Context, string, *string, store.NewTree, s
 	c, err := f.card()
 	return store.Node{Card: c}, err
 }
+func (f fakeStore) FileTrees(context.Context, string, *string, []store.NewTree, bool, store.Actor) ([]store.Node, error) {
+	c, err := f.card()
+	return []store.Node{{Card: c}}, err
+}
 func (f fakeStore) ImportIssues(context.Context, string, []store.NewIssue, store.Actor) (store.IssueImport, error) {
 	c, err := f.card()
 	return store.IssueImport{Imported: []store.Card{c}}, err

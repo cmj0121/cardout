@@ -2705,27 +2705,59 @@ func validateTree(t NewTree) error {
 }
 
 func (s *SQL) CreateTree(ctx context.Context, repo string, parent *string, root NewTree, by Actor) (Node, error) {
-	if err := checkTree(root); err != nil {
+	nodes, err := s.fileTrees(ctx, repo, parent, []NewTree{root}, false, by)
+	if err != nil {
 		return Node{}, err
 	}
-	var node Node
+	return nodes[0], nil
+}
+
+func (s *SQL) FileTrees(ctx context.Context, repo string, parent *string, roots []NewTree, queue bool, by Actor) ([]Node, error) {
+	if len(roots) == 0 {
+		return nil, fail(Invalid, "roots must hold at least one card tree")
+	}
+	if queue && by.Kind != "human" {
+		return nil, fail(Forbidden, "only a person can queue the cards filed")
+	}
+	return s.fileTrees(ctx, repo, parent, roots, queue, by)
+}
+
+// fileTrees files every root beneath parent in one transaction, in order, and with queue moves
+// each filed task, bug and empty goal to queued.
+func (s *SQL) fileTrees(ctx context.Context, repo string, parent *string, roots []NewTree, queue bool, by Actor) ([]Node, error) {
+	size := 0
+	for _, root := range roots {
+		if err := checkTree(root); err != nil {
+			return nil, err
+		}
+		size += treeSize(root)
+	}
+	if size > MaxTreeNodes {
+		return nil, fail(Invalid, "trees have more than %d cards", MaxTreeNodes)
+	}
+	var nodes []Node
 	err := s.write(ctx, repo, func(tx *sql.Tx) error {
 		if err := s.mustRepo(ctx, tx, repo); err != nil {
 			return err
 		}
-		if err := validateTree(root); err != nil {
+		for _, root := range roots {
+			if err := validateTree(root); err != nil {
+				return err
+			}
+		}
+		if err := s.cardQuota(ctx, tx, repo, size); err != nil {
 			return err
 		}
-		if err := s.cardQuota(ctx, tx, repo, treeSize(root)); err != nil {
-			return err
-		}
-		if err := s.checkNewParent(ctx, tx, repo, root.Type, parent); err != nil {
-			return err
+		for _, root := range roots {
+			if err := s.checkNewParent(ctx, tx, repo, root.Type, parent); err != nil {
+				return err
+			}
 		}
 		order, err := s.rankedKeys(ctx, tx, repo)
 		if err != nil {
 			return err
 		}
+		var toQueue []string
 		var insert func(t NewTree, parent *string) (string, error)
 		insert = func(t NewTree, parent *string) (string, error) {
 			deps, err := s.checkDeps(ctx, tx, Card{Repo: repo, Type: t.Type}, t.DependsOn)
@@ -2737,6 +2769,9 @@ func (s *SQL) CreateTree(ctx context.Context, repo string, parent *string, root 
 				return "", err
 			}
 			order = append(order, key)
+			if len(t.Children) == 0 {
+				toQueue = append(toQueue, key)
+			}
 			for _, child := range t.Children {
 				if _, err := insert(child, &key); err != nil {
 					return "", err
@@ -2744,20 +2779,42 @@ func (s *SQL) CreateTree(ctx context.Context, repo string, parent *string, root 
 			}
 			return key, nil
 		}
-		key, err := insert(root, parent)
-		if err != nil {
-			return err
-		}
-		if err := s.reopenGoals(ctx, tx, parent, key, by); err != nil {
-			return err
+		var keys []string
+		for _, root := range roots {
+			key, err := insert(root, parent)
+			if err != nil {
+				return err
+			}
+			if err := s.reopenGoals(ctx, tx, parent, key, by); err != nil {
+				return err
+			}
+			keys = append(keys, key)
 		}
 		if err := s.renumber(ctx, tx, order); err != nil {
 			return err
 		}
-		node, err = s.tree(ctx, tx, key)
-		return err
+		if queue {
+			for _, key := range toQueue {
+				c, err := s.mustFind(ctx, tx, key)
+				if err != nil {
+					return err
+				}
+				if _, err := s.setStatus(ctx, tx, c, "queued", "queue", "Queued", by, dropPick); err != nil {
+					return err
+				}
+			}
+		}
+		nodes = make([]Node, 0, len(keys))
+		for _, key := range keys {
+			node, err := s.tree(ctx, tx, key)
+			if err != nil {
+				return err
+			}
+			nodes = append(nodes, node)
+		}
+		return nil
 	})
-	return node, err
+	return nodes, err
 }
 
 func (s *SQL) PickCard(ctx context.Context, key string, model *string, by Actor) (Card, error) {

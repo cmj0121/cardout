@@ -40,6 +40,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `PATCH /cards/:key`               | Edits any of `subject`, `summary`, `type`, `ac`, `parent`, `branch`, `pr`.     |
 | `GET /cards/:key/ancestors`       | Lists the card's parents up the tree, the root first.                          |
 | `GET /cards/:key/tree`            | Returns the card with its nested cards: `{card, children}` at each level.      |
+| `POST /cards/:key/tree`           | Files card trees beneath the card, all or none: `roots`, optional `queue`.     |
 | `POST /cards/:key/move`           | Reorders the card next to another: one of `before` or `after`.                 |
 | `POST /cards/:key/convert`        | Changes the card's type and reshapes its cards: `type`, `mode`, `dryRun`.      |
 | `POST /cards/:key/comments`       | Adds a comment: `text`.                                                        |
@@ -92,6 +93,16 @@ signed in. `github/repos` returns `{repos, nextPage}`: each repository's `fullNa
 `pushedAt` and `imported` (its hash when it is already on the board, else `null`), and `nextPage` `null` on the last
 page. `github/import` takes 1 to 50 distinct names and returns `{results}`, one per name with `fullName`, `status`
 (`created`, `linked`, `exists` or `error`), `repo` and `message` (why it failed, else `null`).
+
+### Filing proposed cards
+
+`POST /cards/:key/tree` files cards beneath a goal as the person who sends it, such as the cards a blocked goal
+proposes. `roots` lists card trees, each with the fields of `card_file_tree`'s `root` (`type`, `subject`, `summary`,
+`ac`, `depends_on`, `for_agent`, `model`, `children`), so a proposal's JSON goes in as it is. Every root is filed
+beneath the card in one transaction: one card that breaks the [hierarchy](cards.md#types-and-hierarchy), a field's
+limits or a dependency answers `invalid` and files none. The cards land `initial`; only `"queue": true` also queues
+each filed task, bug and empty goal, with the person's `queue` event. Filing beneath a `blocked` goal opens it again.
+It returns `{"roots": [...]}`, each `{card, children}`.
 
 ### Converting a card's type
 

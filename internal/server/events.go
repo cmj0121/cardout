@@ -800,18 +800,30 @@ func (n *notifying) RulesSources(ctx context.Context, repo string) (map[string]s
 func (n *notifying) CreateTree(ctx context.Context, repo string, parent *string, root store.NewTree, by store.Actor) (store.Node, error) {
 	node, err := n.st.CreateTree(ctx, repo, parent, root, by)
 	if err == nil {
-		var keys []string
-		var walk func(store.Node)
-		walk = func(nd store.Node) {
-			keys = append(keys, nd.Card.Key)
-			for _, ch := range nd.Children {
-				walk(ch)
-			}
-		}
-		walk(node)
-		n.inRepo(ctx, Change{Repo: repo, Kind: "cards", Keys: keys})
+		n.inRepo(ctx, Change{Repo: repo, Kind: "cards", Keys: nodeKeys(node)})
 	}
 	return node, err
+}
+
+func (n *notifying) FileTrees(ctx context.Context, repo string, parent *string, roots []store.NewTree, queue bool, by store.Actor) ([]store.Node, error) {
+	nodes, err := n.st.FileTrees(ctx, repo, parent, roots, queue, by)
+	if err == nil {
+		var keys []string
+		for _, nd := range nodes {
+			keys = append(keys, nodeKeys(nd)...)
+		}
+		n.inRepo(ctx, Change{Repo: repo, Kind: "cards", Keys: keys})
+	}
+	return nodes, err
+}
+
+// nodeKeys lists the keys of nd and every card beneath it, depth first.
+func nodeKeys(nd store.Node) []string {
+	keys := []string{nd.Card.Key}
+	for _, ch := range nd.Children {
+		keys = append(keys, nodeKeys(ch)...)
+	}
+	return keys
 }
 
 func (n *notifying) ImportIssues(ctx context.Context, repo string, issues []store.NewIssue, by store.Actor) (store.IssueImport, error) {
