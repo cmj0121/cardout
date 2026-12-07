@@ -1738,3 +1738,124 @@ test("a refused filing redraws the card behind the dialog", () =>
       m.done();
     }
   }));
+
+test("activityHeading names a routine task's reinit", () => {
+  assert.equal(
+    activityHeading({
+      kind: "reinit",
+      actor: { kind: "system" },
+      from: "merged",
+      to: "initial",
+    }),
+    "CardOut ended the round and started the routine over",
+  );
+});
+
+test("the activity shows a reinit event with its text", () =>
+  withDom(() => {
+    const el = activity({
+      repo: "A",
+      activity: [
+        {
+          kind: "reinit",
+          actor: { kind: "system" },
+          from: "merged",
+          to: "initial",
+          at: "2026-12-07T00:00:00Z",
+          text: "Round landed on main; round 1 done, back to initial for the next one",
+        },
+      ],
+    });
+    const item = first(el, (n) => /event-reinit/.test(n.className ?? ""));
+    assert.ok(item, "the reinit event is listed");
+    assert.match(text(item), /started the routine over/);
+    assert.match(text(item), /round 1 done/);
+  }));
+
+test("editPatch sends routine only when it changes", () => {
+  assert.equal(editValues(base).routine, false);
+  assert.equal(editValues({ ...base, routine: true }).routine, true);
+  assert.deepEqual(editPatch(base, { ...editValues(base), routine: true }), {
+    routine: true,
+  });
+  const routine = { ...base, routine: true, round: 2 };
+  assert.deepEqual(editPatch(routine, editValues(routine)), {});
+  assert.deepEqual(
+    editPatch(routine, { ...editValues(routine), routine: false }),
+    { routine: false },
+  );
+});
+
+test("detail and a nested mini card show a routine task's round", () =>
+  withDom(() => {
+    const card = { ...base, routine: true, round: 1 };
+    const row = first(detail(card), (n) => n.className === "routine-text");
+    assert.equal(text(row), "Routine task, round 2, 1 round done");
+    assert.equal(
+      text(first(miniCard(card), (n) => n.className === "routine-mark")),
+      "↻2",
+    );
+    assert.equal(
+      first(detail(base), (n) => n.className === "routine-text"),
+      undefined,
+    );
+  }));
+
+// FormData over the fake DOM: each named control's value.
+function fakeFormData() {
+  const real = globalThis.FormData;
+  globalThis.FormData = class {
+    constructor(form) {
+      const named = form.querySelectorAll("[name]");
+      const value = (n) =>
+        n.value ||
+        n.attrs.value ||
+        (n.tag === "select"
+          ? (n.children.find((o) => o.attrs.selected === "true")?.attrs.value ??
+            "")
+          : "");
+      this.map = new Map(
+        named
+          .filter((n) => n.attrs.type !== "checkbox")
+          .map((n) => [n.attrs.name, value(n)]),
+      );
+    }
+    get(name) {
+      return this.map.get(name) ?? null;
+    }
+    [Symbol.iterator]() {
+      return this.map[Symbol.iterator]();
+    }
+  };
+  return () => (globalThis.FormData = real);
+}
+
+test("the edit form toggles routine on a task, and only on a task", () =>
+  modalOnScreen().then(async (m) => {
+    const restore = fakeFormData();
+    try {
+      m.dialog.querySelector('[data-action="edit"]').click();
+      await settle();
+      await settle();
+      const form = m.dialog.querySelector(".card-edit");
+      const box = form.querySelector("input[name=routine]");
+      assert.equal(box.disabled, false);
+      assert.equal(box.checked, false);
+      const type = form.querySelector("select[name=type]");
+      type.value = "story";
+      type.dispatchEvent({ type: "change" });
+      assert.equal(box.disabled, true);
+      type.value = "task";
+      type.dispatchEvent({ type: "change" });
+      assert.equal(box.disabled, false);
+      box.checked = true;
+      await form.listeners.submit[0].fn({ preventDefault() {} });
+      await settle();
+      const card = await m.api.getCard("CO-3F9A1B2C-1");
+      assert.equal(card.routine, true);
+      assert.equal(card.activity.at(-1).text, "Marked routine");
+    } finally {
+      restore();
+      m.done();
+    }
+  }));

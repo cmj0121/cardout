@@ -10,6 +10,7 @@ import {
   activePick,
   afterCreate,
   assignMark,
+  routineMark,
   hierarchyMark,
   waitMark,
   tileTip,
@@ -1529,6 +1530,66 @@ test("cardFace shows the card's agent and model only when they are set", () => {
     findAll(model, (n) => cls(n) === "assign-agent"),
     [],
   );
+});
+
+test("cardFace marks a routine task with ↻ and the round it is on", () => {
+  faceDocument();
+  const base = {
+    key: "CO-3F9A1B2C-9",
+    type: "task",
+    status: "queued",
+    subject: "Weekly Dependabot",
+  };
+  const marks = (face) => findAll(face, (n) => cls(n) === "routine-mark");
+  assert.equal(marks(cardFace(base)).length, 0);
+  assert.equal(routineMark({ ...base, routine: false, round: 3 }), null);
+
+  const [first] = marks(cardFace({ ...base, routine: true, round: 0 }));
+  assert.equal(first.textContent, "\u21bb1");
+  assert.equal(
+    first.attrs["aria-label"],
+    "Routine task, round 1, 0 rounds done",
+  );
+
+  const [third] = marks(cardFace({ ...base, routine: true, round: 2 }));
+  assert.equal(
+    findAll(third, (n) => cls(n) === "routine-round")[0].textContent,
+    "3",
+  );
+  assert.equal(third.attrs.title, "Routine task, round 3, 2 rounds done");
+  assert.equal(
+    routineMark({ ...base, routine: true, round: 1 }).attrs.title,
+    "Routine task, round 2, 1 round done",
+  );
+});
+
+test("the routine badge reads in zh-TW", () => {
+  faceDocument();
+  setLocale("zh-TW");
+  try {
+    const mark = routineMark({
+      key: "CO-3F9A1B2C-9",
+      type: "task",
+      status: "initial",
+      subject: "s",
+      routine: true,
+      round: 1,
+    });
+    assert.equal(mark.attrs.title, "例行任務，第 2 輪、已完成 1 輪");
+  } finally {
+    setLocale("en");
+  }
+});
+
+test("a routine task adds no board column", () => {
+  assert.deepEqual(BOARD_STATUSES, [
+    "initial",
+    "queued",
+    "planning",
+    "processing",
+    "verifying",
+    "merged",
+  ]);
 });
 
 test("cardFace marks a card misplaced in the hierarchy, with the reason as its tip", () => {

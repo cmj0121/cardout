@@ -634,6 +634,27 @@ export function assignMark(card) {
   );
 }
 
+// A routine task's round in words: the round it is on (the rounds done so far
+// plus one) and the rounds done.
+export const routineText = (card) =>
+  [
+    t("board.routine", { round: (card.round ?? 0) + 1 }),
+    tn("board.routineDone", card.round ?? 0),
+  ].join(t("list.sep"));
+
+// A routine task's mark: ↻ and the round it is on, routineText as its tip.
+export function routineMark(card) {
+  if (!card.routine) return null;
+  const round = (card.round ?? 0) + 1;
+  const tip = routineText(card);
+  return h(
+    "span",
+    { class: "routine-mark", role: "img", title: tip, "aria-label": tip },
+    h("span", { class: "routine-icon", "aria-hidden": "true" }, "\u21bb"),
+    h("span", { class: "routine-round" }, String(round)),
+  );
+}
+
 // What an unstarted card still waits on before the server dispatches it: one
 // line per dependency that has neither passed nor merged, a closed one marked
 // as the reason it will not be dispatched.
@@ -740,6 +761,7 @@ export function cardFace(card, opts = {}) {
       { class: "tile-foot" },
       tileType(card),
       h("span", { class: "tile-key", title: card.key }, shortKey(card)),
+      routineMark(card),
       assignMark(card),
       pick && pickBadge(card, pick),
       actionsMenu(card, opts),

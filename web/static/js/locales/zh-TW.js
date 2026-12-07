@@ -91,6 +91,7 @@ export default {
   "field.holder": "持有者",
   "field.agent": "Agent",
   "field.model": "模型",
+  "field.routine": "例行任務",
   "field.branch": "分支",
   "field.pr": "Pull request",
   "field.issue": "GitHub issue",
@@ -208,6 +209,9 @@ export default {
   "board.typeMark": "類型：{type}",
   "board.assign.agent": "指定給 {agent} agent",
   "board.assign.model": "模型 {model}",
+  "board.routine": "例行任務，第 {round} 輪",
+  "board.routineDone.one": "已完成 {n} 輪",
+  "board.routineDone.other": "已完成 {n} 輪",
   "board.waitingOn": "等待 {key}",
   "board.depClosed": "相依 {key} 已關閉",
   "board.misplaced": "不符層級規則",
@@ -365,6 +369,7 @@ export default {
   "activity.block": "{who} 阻擋了卡片",
   "activity.queue": "{who} 將卡片排入佇列",
   "activity.unqueue": "{who} 將卡片移出佇列",
+  "activity.reinit": "{who} 結束本輪，例行任務重新開始",
   "activity.changed": "{who} 變更了卡片",
 
   // New card
@@ -377,6 +382,8 @@ export default {
   "create.agentHint":
     "Agent 名稱前綴，例如 claude 或 codex；留空表示任何 agent",
   "create.modelHint": "例如 opus、sonnet 或完整的模型 ID；留空使用預設",
+  "create.routine": "例行任務：每輪結束後回到 initial 重新開始",
+  "create.routineHint": "只限 task",
   "create.place": "放在清單的",
   "create.place.top": "最上面",
   "create.place.bottom": "最下面",

@@ -6,9 +6,13 @@ import {
   checkAssign,
   parentOptions,
   parseAC,
+  render,
+  routineToggle,
   sentence,
   trackDirty,
 } from "./create.js";
+import { createFakeApi } from "../../../testdata/fake-api.js";
+import { installDom } from "../../../testdata/fake-dom.js";
 
 test("trackDirty flags the form only while a value differs from the start", () => {
   const realFormData = globalThis.FormData;
@@ -164,4 +168,99 @@ test("assignField finds the agent or model a server message is about", () => {
     "model",
   );
   assert.equal(assignField("subject is required"), null);
+});
+
+test("routineToggle is on only for a task, and a type change away clears it", () => {
+  const { doc, uninstall } = installDom();
+  try {
+    const select = doc.createElement("select");
+    const off = routineToggle(select, "story", true);
+    assert.equal(off.input.disabled, true);
+    assert.equal(off.input.checked, false);
+
+    const on = routineToggle(select, "task", true);
+    assert.equal(on.input.disabled, false);
+    assert.equal(on.input.checked, true);
+    assert.equal(on.input.attrs.name, "routine");
+    assert.match(on.field.textContent, /Routine task/);
+    select.value = "bug";
+    select.dispatchEvent({ type: "change" });
+    assert.equal(on.input.disabled, true);
+    assert.equal(on.input.checked, false);
+    select.value = "task";
+    select.dispatchEvent({ type: "change" });
+    assert.equal(on.input.disabled, false);
+  } finally {
+    uninstall();
+  }
+});
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+test("the create form files a routine task when its box is ticked", async () => {
+  const { doc, uninstall } = installDom();
+  const real = globalThis.FormData;
+  const values = {
+    repo: "A",
+    type: "task",
+    subject: "Weekly Dependabot",
+    summary: "",
+    ac: "",
+    parent: "",
+    agent: "",
+    model: "",
+    place: "bottom",
+  };
+  globalThis.FormData = class {
+    constructor() {
+      this.map = new Map(Object.entries(values));
+    }
+    get(name) {
+      return this.map.get(name) ?? null;
+    }
+    [Symbol.iterator]() {
+      return this.map[Symbol.iterator]();
+    }
+  };
+  try {
+    const api = createFakeApi({ repos: [{ hash: "A", name: "a" }] });
+    const root = doc.createElement("dialog");
+    doc.body.append(root);
+    const made = [];
+    render(root, {
+      api,
+      toast() {},
+      onCreated: (card) => made.push(card),
+    });
+    await settle();
+    const form = root.querySelector(".create-form");
+    const box = form.querySelector("input[name=routine]");
+    assert.equal(box.disabled, false);
+    box.checked = true;
+    await form.listeners.submit[0].fn({
+      preventDefault() {},
+      currentTarget: form,
+    });
+    assert.equal(made.length, 1);
+    assert.equal(made[0].routine, true);
+    assert.equal(
+      api.calls.find((c) => c.method === "createCard").args[0].routine,
+      true,
+    );
+
+    const type = form.querySelector("select[name=type]");
+    type.value = "epic";
+    type.dispatchEvent({ type: "change" });
+    assert.equal(box.disabled, true);
+    values.type = "epic";
+    await form.listeners.submit[0].fn({
+      preventDefault() {},
+      currentTarget: form,
+    });
+    assert.equal(made.at(-1).type, "epic");
+    assert.equal(made.at(-1).routine, false);
+  } finally {
+    globalThis.FormData = real;
+    uninstall();
+  }
 });

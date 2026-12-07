@@ -1787,6 +1787,20 @@ body:has(.board) #app,
   flex: 1 0 auto;
 }
 
+/* A routine task's ↻ and round, as quiet as the key beside it. */
+.routine-mark {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  padding: 1px var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  font-size: var(--text-1);
+  font-variant-numeric: tabular-nums;
+  color: var(--quiet);
+}
+
 /* The agent and model sit on one line by the pick badge; a long one is cut
    short, its full text in its title. */
 .tile-foot > .assign-mark {
@@ -3070,7 +3084,8 @@ body:has(.overview-page) {
   min-height: 3.5rem;
 }
 
-.proposal-queue-field {
+.proposal-queue-field,
+.routine-field {
   display: flex;
   align-items: center;
   gap: var(--space-3);
