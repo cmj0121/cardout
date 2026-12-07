@@ -132,8 +132,9 @@ type Card struct {
 	// WaitingOn are the DependsOn of an initial or queued card that have neither passed nor merged;
 	// derived, never nil, and empty once the card has started.
 	WaitingOn []string `json:"waitingOn"`
-	// ClosedDeps are the WaitingOn that were closed without merging: they never pass, so the card
-	// waits until a human changes its dependencies. One closed after it merged counts as merged.
+	// ClosedDeps are the WaitingOn that were closed having neither passed nor merged: they never
+	// pass, so the card waits until a human changes its dependencies. One closed after it passed
+	// or merged counts as done.
 	// Derived, never nil.
 	ClosedDeps []string `json:"closedDeps"`
 	Derived    bool     `json:"derived"` // true for epic/story status (D4); false for an empty goal
