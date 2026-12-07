@@ -121,7 +121,7 @@ func registerSEO(r *gin.Engine, logger zerolog.Logger, st store.Store, publicURL
 		c.Data(status, typ, body)
 	}
 	internal := func(c *gin.Context, err error) {
-		logger.Error().Err(err).Str("path", c.Request.URL.Path).Msg("seo request failed")
+		reqLog(c.Request.Context(), &logger).Error().Err(err).Str("path", c.Request.URL.Path).Msg("seo request failed")
 		serve(c, http.StatusInternalServerError, textType, []byte("internal error\n"))
 	}
 	public := func(c *gin.Context) ([]store.Repo, bool) {

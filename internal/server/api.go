@@ -125,7 +125,7 @@ func (a *api) fail(c *gin.Context, err error) {
 			return
 		}
 	}
-	a.logger.Error().Err(err).
+	reqLog(c.Request.Context(), &a.logger).Error().Err(err).
 		Str("method", c.Request.Method).
 		Str("path", c.Request.URL.Path).
 		Msg("request failed")

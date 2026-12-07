@@ -163,7 +163,7 @@ func addSchemaTool[In, Out any](s *mcp.Server, m *mcpTools, t *mcp.Tool, fn func
 		}
 		if err != nil {
 			var zero Out
-			return nil, zero, m.toolError(t.Name, err)
+			return nil, zero, m.toolError(ctx, t.Name, err)
 		}
 		return nil, out, nil
 	})
@@ -187,11 +187,11 @@ func recursiveSchema[T, R any](name string) *jsonschema.Schema {
 }
 
 // toolError renders a store error as "<code>: <message>"; anything else is hidden.
-func (m *mcpTools) toolError(name string, err error) error {
+func (m *mcpTools) toolError(ctx context.Context, name string, err error) error {
 	if e, ok := errors.AsType[*store.Error](err); ok {
 		return fmt.Errorf("%s: %s", e.Code, e.Message)
 	}
-	m.logger.Error().Err(err).Str("tool", name).Msg("tool failed")
+	reqLog(ctx, &m.logger).Error().Err(err).Str("tool", name).Msg("tool failed")
 	return errors.New("internal: internal error")
 }
 

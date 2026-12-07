@@ -101,7 +101,7 @@ func (m *MergeChecker) unqueue(hash string) {
 func (m *MergeChecker) rereadLogin(ctx context.Context, login string) {
 	repos, err := m.st.ListReadable(ctx)
 	if err != nil {
-		m.logger.Error().Err(err).Str("login", login).Msg("re-read after sign-in: list repositories")
+		reqLog(ctx, &m.logger).Error().Err(err).Str("login", login).Msg("re-read after sign-in: list repositories")
 		return
 	}
 	n := 0
@@ -112,7 +112,7 @@ func (m *MergeChecker) rereadLogin(ctx context.Context, login string) {
 		}
 	}
 	if n > 0 {
-		m.logger.Info().Str("login", login).Int("repos", n).Msg("re-reading repositories with the new sign-in token")
+		reqLog(ctx, &m.logger).Info().Str("login", login).Int("repos", n).Msg("re-reading repositories with the new sign-in token")
 	}
 }
 
@@ -177,7 +177,7 @@ func (m *MergeChecker) check(ctx context.Context, hash string) {
 	cctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 	if err := m.CheckRepo(cctx, hash); err != nil && !m.deleted(ctx, hash) {
-		m.logger.Error().Err(err).Str("repo", hash).Msg("merge check failed")
+		reqLog(ctx, &m.logger).Error().Err(err).Str("repo", hash).Msg("merge check failed")
 	}
 }
 
@@ -187,7 +187,7 @@ func (m *MergeChecker) check(ctx context.Context, hash string) {
 func (m *MergeChecker) dispatchDue(ctx context.Context) {
 	repos, err := m.st.ListReadable(ctx)
 	if err != nil {
-		m.logger.Error().Err(err).Msg("merge check: list repositories")
+		reqLog(ctx, &m.logger).Error().Err(err).Msg("merge check: list repositories")
 		return
 	}
 	for _, repo := range repos {
@@ -198,14 +198,14 @@ func (m *MergeChecker) dispatchDue(ctx context.Context) {
 		ws, wctx, err := m.inRepoWorkspace(ctx, repo)
 		if err != nil {
 			if !m.deleted(ctx, repo.Hash) {
-				m.logger.Error().Err(err).Str("repo", repo.Hash).Msg("merge check: workspace")
+				reqLog(ctx, &m.logger).Error().Err(err).Str("repo", repo.Hash).Msg("merge check: workspace")
 			}
 			continue
 		}
 		due, err := m.due(wctx, repo)
 		if err != nil {
 			if !m.deleted(ctx, repo.Hash) {
-				m.logger.Error().Err(err).Str("repo", repo.Hash).Msg("merge check: schedule")
+				reqLog(ctx, &m.logger).Error().Err(err).Str("repo", repo.Hash).Msg("merge check: schedule")
 			}
 			continue
 		}
@@ -234,7 +234,7 @@ func (m *MergeChecker) deleted(ctx context.Context, hash string) bool {
 	if store.CodeOf(err) != store.NotFound {
 		return false
 	}
-	m.logger.Debug().Str("repo", hash).Msg("merge check: repository deleted")
+	reqLog(ctx, &m.logger).Debug().Str("repo", hash).Msg("merge check: repository deleted")
 	return true
 }
 
@@ -315,11 +315,11 @@ func (m *MergeChecker) logRead(hash, prev string, read store.RepoRead, cause err
 func (m *MergeChecker) source(ctx context.Context, hash string, u store.RepoURL) (gitsrc.Source, int64, error) {
 	token, inst, err := m.creds.tokenOf(ctx, hash, u)
 	if e, ok := errors.AsType[*gitsrc.ReadError](err); ok {
-		m.logger.Warn().Str("repo", hash).Str("reason", e.Reason).Msg("repository token unavailable")
+		reqLog(ctx, &m.logger).Warn().Str("repo", hash).Str("reason", e.Reason).Msg("repository token unavailable")
 		return gitsrc.Source{}, inst, err
 	}
 	if err != nil {
-		m.logger.Warn().Err(err).Str("repo", hash).Msg("repository token unreadable")
+		reqLog(ctx, &m.logger).Warn().Err(err).Str("repo", hash).Msg("repository token unreadable")
 		return gitsrc.Source{}, 0, errors.New("the stored token cannot be decrypted; enter it again")
 	}
 	return gitsrc.Source{URL: u.Canonical, GitHub: u.GitHub, Token: token}, inst, nil
@@ -356,7 +356,7 @@ func (m *MergeChecker) read(ctx context.Context, hash string, u store.RepoURL) (
 		if e, ok := errors.AsType[*store.Error](err); ok {
 			msg = rulesFile + ": " + e.Message
 		} else {
-			m.logger.Error().Err(err).Str("repo", hash).Msg("rules sync failed")
+			reqLog(ctx, &m.logger).Error().Err(err).Str("repo", hash).Msg("rules sync failed")
 		}
 		return src, inst, store.RepoRead{Status: store.ReadUnreadable, Error: msg, DefaultBranch: branch, RulesFile: file}, err
 	}
@@ -398,7 +398,7 @@ func (m *MergeChecker) scan(ctx context.Context, repo store.Repo, src gitsrc.Sou
 	if err != nil {
 		return read, nil, err
 	}
-	m.logger.Info().Str("repo", repo.Hash).Strs("merged", res.Merged).Strs("counted", res.Counted).
+	reqLog(ctx, &m.logger).Info().Str("repo", repo.Hash).Strs("merged", res.Merged).Strs("counted", res.Counted).
 		Strs("blocked", res.Blocked).Msg("merge check")
 	return read, nil, nil
 }
@@ -488,7 +488,7 @@ func (m *MergeChecker) recordBase(ctx context.Context, card store.Card) store.Ca
 		card, err = m.st.GetCard(ctx, card.Key)
 	}
 	if err != nil {
-		m.logger.Error().Err(err).Str("card", card.Key).Msg("verify base not recorded")
+		reqLog(ctx, &m.logger).Error().Err(err).Str("card", card.Key).Msg("verify base not recorded")
 	}
 	return card
 }
@@ -526,7 +526,7 @@ func (m *MergeChecker) head(ctx context.Context, hash string) (*string, error) {
 	sha, err := m.rd.Head(hctx, src, scanBranch(rules, discovered))
 	m.creds.rateLimited(inst, err)
 	if err != nil {
-		m.logger.Warn().Err(err).Str("repo", hash).Msg("default-branch head unreadable; using the scan cursor")
+		reqLog(ctx, &m.logger).Warn().Err(err).Str("repo", hash).Msg("default-branch head unreadable; using the scan cursor")
 		return fallback()
 	}
 	return &sha, nil

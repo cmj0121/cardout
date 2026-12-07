@@ -182,7 +182,7 @@ func (o *oauthServer) register(c *gin.Context) {
 	if len(name) > 128 {
 		name = name[:128]
 	}
-	o.logger.Info().Str("client_name", name).Msg("oauth client registered")
+	reqLog(c.Request.Context(), &o.logger).Info().Str("client_name", name).Msg("oauth client registered")
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusCreated, gin.H{
 		"client_id":                  "cardout-" + hex.EncodeToString(id),
@@ -273,7 +273,7 @@ func (o *oauthServer) signedIn(r *http.Request) (s store.Session, ok bool, err e
 
 // sessionFailed answers a failed session or workspace lookup.
 func (o *oauthServer) sessionFailed(c *gin.Context, err error) {
-	o.logger.Error().Err(err).Msg("oauth: session lookup failed")
+	reqLog(c.Request.Context(), &o.logger).Error().Err(err).Msg("oauth: session lookup failed")
 	oauthPage(c, http.StatusInternalServerError, "Internal error.")
 }
 
@@ -466,7 +466,7 @@ func (o *oauthServer) decide(c *gin.Context) {
 		return
 	}
 	if v.Get("decision") != "approve" {
-		o.logger.Info().Str("login", sess.Login).Msg("oauth: access denied by the member")
+		reqLog(c.Request.Context(), &o.logger).Info().Str("login", sess.Login).Msg("oauth: access denied by the member")
 		o.back(c, req, map[string]string{"error": "access_denied"})
 		return
 	}
@@ -498,7 +498,7 @@ func (o *oauthServer) decide(c *gin.Context) {
 		login: sess.Login, user: sess.UserID, owner: o.au.isOwner(sess),
 		workspace: w.ID, access: sc.access, allRepos: sc.allRepos, repos: sc.repos, at: authNow(),
 	})
-	o.logger.Info().Str("login", sess.Login).Str("workspace", w.Slug).Str("access", sc.access).
+	reqLog(c.Request.Context(), &o.logger).Info().Str("login", sess.Login).Str("workspace", w.Slug).Str("access", sc.access).
 		Bool("all_repos", sc.allRepos).Int("repos", len(sc.repos)).Msg("oauth: access granted")
 	o.back(c, req, map[string]string{"code": codeValue})
 }
@@ -579,7 +579,7 @@ func (o *oauthServer) token(c *gin.Context) {
 	// the owner owns the default workspace whatever its member rows say, as on the board
 	if g.owner && g.workspace == store.DefaultWorkspace {
 		if err := o.au.st.EnsureOwner(ctx, store.DefaultWorkspace, g.user, g.login); err != nil {
-			o.logger.Error().Err(err).Msg("oauth: owner not recorded as a member of the default workspace")
+			reqLog(c.Request.Context(), &o.logger).Error().Err(err).Msg("oauth: owner not recorded as a member of the default workspace")
 			oauthError(c, http.StatusInternalServerError, "server_error", "internal error")
 			return
 		}
@@ -600,11 +600,11 @@ func (o *oauthServer) token(c *gin.Context) {
 			oauthError(c, http.StatusBadRequest, "invalid_grant", "you no longer reach the workspace or repositories chosen")
 			return
 		}
-		o.logger.Error().Err(err).Msg("oauth: token not stored")
+		reqLog(c.Request.Context(), &o.logger).Error().Err(err).Msg("oauth: token not stored")
 		oauthError(c, http.StatusInternalServerError, "server_error", "internal error")
 		return
 	}
-	o.logger.Info().Str("login", g.login).Int64("token", t.ID).Msg("oauth: access token issued")
+	reqLog(c.Request.Context(), &o.logger).Info().Str("login", g.login).Int64("token", t.ID).Msg("oauth: access token issued")
 	c.Header("Cache-Control", "no-store")
 	c.Header("Pragma", "no-cache")
 	c.JSON(http.StatusOK, gin.H{

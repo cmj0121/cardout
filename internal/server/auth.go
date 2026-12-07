@@ -214,7 +214,7 @@ func (au *auth) unauthorized(c *gin.Context, err error) {
 		errorJSON(c, http.StatusUnauthorized, "unauthorized", "sign in with GitHub")
 		return
 	}
-	au.logger.Error().Err(err).Str("path", c.Request.URL.Path).Msg("session lookup failed")
+	reqLog(c.Request.Context(), &au.logger).Error().Err(err).Str("path", c.Request.URL.Path).Msg("session lookup failed")
 	errorJSON(c, http.StatusInternalServerError, "internal", "internal error")
 }
 
@@ -269,7 +269,7 @@ func origin(scheme, host string) string {
 func (au *auth) login(c *gin.Context) {
 	r := c.Request
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
-		au.logger.Warn().Str("sec_fetch_site", site).Str("reason", "state").Msg("github sign-in refused: cross-site login request")
+		reqLog(c.Request.Context(), &au.logger).Warn().Str("sec_fetch_site", site).Str("reason", "state").Msg("github sign-in refused: cross-site login request")
 		redirect(c, "/#/signin?error=state")
 		return
 	}
@@ -370,14 +370,14 @@ func (au *auth) callback(c *gin.Context) {
 	}
 	if e := q.Get("error"); e != "" {
 		if e == "access_denied" {
-			fail("denied", au.logger.Warn(), "consent denied")
+			fail("denied", reqLog(c.Request.Context(), &au.logger).Warn(), "consent denied")
 		} else {
-			fail("exchange", au.logger.Warn().Str("error", e), "github returned an error")
+			fail("exchange", reqLog(c.Request.Context(), &au.logger).Warn().Str("error", e), "github returned an error")
 		}
 		return
 	}
 	if !cookieOK || !live {
-		fail("state", au.logger.Warn().Bool("cookie", cookieOK).Bool("pending", live), "missing, mismatched, expired or reused state")
+		fail("state", reqLog(c.Request.Context(), &au.logger).Warn().Bool("cookie", cookieOK).Bool("pending", live), "missing, mismatched, expired or reused state")
 		return
 	}
 
@@ -387,7 +387,7 @@ func (au *auth) callback(c *gin.Context) {
 	defer cancel()
 	tok, err := au.cfg.Exchange(ctx, q.Get("code"), oauth2.VerifierOption(p.verifier))
 	if err != nil {
-		ev := au.logger.Warn()
+		ev := reqLog(c.Request.Context(), &au.logger).Warn()
 		if re, ok := errors.AsType[*oauth2.RetrieveError](err); ok {
 			if re.Response != nil {
 				ev = ev.Int("status", re.Response.StatusCode)
@@ -400,19 +400,19 @@ func (au *auth) callback(c *gin.Context) {
 		return
 	}
 	if au.api == nil {
-		fail("profile", au.logger.Warn(), "no GitHub API configured")
+		fail("profile", reqLog(c.Request.Context(), &au.logger).Warn(), "no GitHub API configured")
 		return
 	}
 	u, err := au.api.User(ctx, tok.AccessToken)
 	if err != nil {
-		fail("profile", au.logger.Warn().Err(err), "profile read failed")
+		fail("profile", reqLog(c.Request.Context(), &au.logger).Warn().Err(err), "profile read failed")
 		return
 	}
 	var ownerEmail string
 	if au.owner != "" {
 		emails, err := au.api.UserEmails(ctx, tok.AccessToken)
 		if err != nil {
-			fail("profile", au.logger.Warn().Err(err), "email read failed")
+			fail("profile", reqLog(c.Request.Context(), &au.logger).Warn().Err(err), "email read failed")
 			return
 		}
 		for _, e := range emails {
@@ -424,11 +424,11 @@ func (au *auth) callback(c *gin.Context) {
 		if ownerEmail == "" {
 			ok, err := au.admits(ctx, u.ID, u.Login)
 			if err != nil {
-				fail("profile", au.logger.Error().Err(err), "membership read failed")
+				fail("profile", reqLog(c.Request.Context(), &au.logger).Error().Err(err), "membership read failed")
 				return
 			}
 			if !ok {
-				au.logger.Warn().Str("login", u.Login).Str("reason", "member").Msg("github sign-in refused: neither the owner nor a member of any workspace")
+				reqLog(c.Request.Context(), &au.logger).Warn().Str("login", u.Login).Str("reason", "member").Msg("github sign-in refused: neither the owner nor a member of any workspace")
 				http.Error(c.Writer, "forbidden: this account is not a member of any workspace on this server", http.StatusForbidden)
 				return
 			}
@@ -441,20 +441,20 @@ func (au *auth) callback(c *gin.Context) {
 	cookie, err := au.st.SignIn(ctx, store.GitHubAccount{UserID: u.ID, Login: u.Login, Name: name, AvatarURL: u.AvatarURL, Token: tok.AccessToken,
 		OwnerEmail: ownerEmail, RefreshToken: tok.RefreshToken, TokenExpiry: tok.Expiry, RefreshExpiry: refreshExpiry(tok, authNow())}, sessionTTL)
 	if err != nil {
-		fail("profile", au.logger.Error().Err(err), "session not stored")
+		fail("profile", reqLog(c.Request.Context(), &au.logger).Error().Err(err), "session not stored")
 		return
 	}
 	if ownerEmail != "" {
 		// The owner owns the default workspace whatever its member rows say; the row lists them.
 		if err := au.st.EnsureOwner(ctx, store.DefaultWorkspace, u.ID, u.Login); err != nil {
-			au.logger.Error().Err(err).Str("login", u.Login).Msg("owner not recorded as a member of the default workspace")
+			reqLog(c.Request.Context(), &au.logger).Error().Err(err).Str("login", u.Login).Msg("owner not recorded as a member of the default workspace")
 		}
 	}
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name: sessionCookie, Value: cookie, Path: "/", MaxAge: int(sessionTTL / time.Second),
 		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: au.secure(r),
 	})
-	au.logger.Info().Str("login", u.Login).Msg("github sign-in")
+	reqLog(c.Request.Context(), &au.logger).Info().Str("login", u.Login).Msg("github sign-in")
 	if au.onSignIn != nil {
 		au.onSignIn(ctx, u.Login)
 	}
@@ -491,7 +491,7 @@ func (au *auth) logout(c *gin.Context) {
 	}
 	if ck, err := c.Request.Cookie(sessionCookie); err == nil && ck.Value != "" {
 		if err := au.st.SignOut(c.Request.Context(), ck.Value, in.ForgetToken); err != nil {
-			au.logger.Error().Err(err).Msg("sign-out failed")
+			reqLog(c.Request.Context(), &au.logger).Error().Err(err).Msg("sign-out failed")
 			errorJSON(c, http.StatusInternalServerError, "internal", "internal error")
 			return
 		}

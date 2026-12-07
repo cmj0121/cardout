@@ -89,13 +89,13 @@ func (p *picker) list(c *gin.Context) {
 			errorJSON(c, http.StatusUnauthorized, "unauthorized", "sign in with GitHub")
 			return
 		}
-		p.logger.Warn().Err(err).Str("login", login).Msg("github repository list failed")
+		reqLog(c.Request.Context(), &p.logger).Warn().Err(err).Str("login", login).Msg("github repository list failed")
 		errorJSON(c, http.StatusBadGateway, "unavailable", githubMessage(ctx, err))
 		return
 	}
 	stored, err := p.st.ListRepos(ctx)
 	if err != nil {
-		p.logger.Error().Err(err).Msg("list repositories")
+		reqLog(c.Request.Context(), &p.logger).Error().Err(err).Msg("list repositories")
 		errorJSON(c, http.StatusInternalServerError, "internal", "internal error")
 		return
 	}
@@ -223,9 +223,9 @@ func (p *picker) importOne(parent context.Context, login, token, fullName string
 		return res
 	}
 	if _, err := p.gh.RepoInfo(ctx, token, fullName); err != nil {
-		ev := p.logger.Warn()
+		ev := reqLog(parent, &p.logger).Warn()
 		if ctx.Err() != nil {
-			ev = p.logger.Debug()
+			ev = reqLog(parent, &p.logger).Debug()
 		}
 		ev = ev.Str("repo", fullName).Str("login", login)
 		if e, ok := errors.AsType[*gitsrc.ReadError](err); ok {
@@ -269,7 +269,7 @@ func (p *picker) importOne(parent context.Context, login, token, fullName string
 	if ok {
 		return fail(e.Message)
 	}
-	p.logger.Error().Err(err).Str("repo", fullName).Msg("github import failed")
+	reqLog(parent, &p.logger).Error().Err(err).Str("repo", fullName).Msg("github import failed")
 	return fail("internal error")
 }
 
@@ -306,7 +306,7 @@ func (p *picker) linkLogin(c *gin.Context) {
 	_, err = p.gh.RepoInfo(gctx, token, fullName)
 	gcancel()
 	if err != nil {
-		ev := p.logger.Warn().Str("repo", hash).Str("login", login)
+		ev := reqLog(c.Request.Context(), &p.logger).Warn().Str("repo", hash).Str("login", login)
 		e, ok := errors.AsType[*gitsrc.ReadError](err)
 		if ok {
 			ev = ev.Str("reason", e.Reason)
@@ -326,7 +326,7 @@ func (p *picker) linkLogin(c *gin.Context) {
 		p.fail(c, err)
 		return
 	}
-	p.logger.Info().Str("repo", hash).Str("login", login).Msg("repository linked to a GitHub sign-in")
+	reqLog(c.Request.Context(), &p.logger).Info().Str("repo", hash).Str("login", login).Msg("repository linked to a GitHub sign-in")
 	repo, _, err = p.mc.refresh(ctx, hash)
 	if err != nil {
 		p.fail(c, err)
