@@ -168,6 +168,7 @@ export class Element {
     this.replaceChildren(...(text === "" ? [] : [new Text(text)]));
   }
   setAttribute(k, v) {
+    if (k === "disabled") this.disabled = true;
     if (k === "id") this.id = String(v);
     else if (k.startsWith("data-")) this.dataset[camel(k.slice(5))] = String(v);
     else this.attrs[k] = String(v);
@@ -176,6 +177,7 @@ export class Element {
     return attrOf(this, k);
   }
   removeAttribute(k) {
+    if (k === "disabled") this.disabled = false;
     if (k.startsWith("data-")) delete this.dataset[camel(k.slice(5))];
     else delete this.attrs[k];
   }
