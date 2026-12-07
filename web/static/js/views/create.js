@@ -93,6 +93,32 @@ export function checkAssign({ agent, model }) {
   return Object.fromEntries(Object.entries(errors).filter(([, v]) => v));
 }
 
+// The routine checkbox both forms share: only a task can be routine, so it is
+// off and disabled while `typeSelect` names another type (starting from
+// `type`). Read input.checked for the value.
+export function routineToggle(typeSelect, type, checked = false) {
+  const input = h("input", {
+    type: "checkbox",
+    name: "routine",
+    class: "routine-input",
+  });
+  input.checked = checked;
+  const sync = (now) => {
+    input.disabled = now !== "task";
+    if (input.disabled) input.checked = false;
+  };
+  typeSelect.addEventListener("change", () => sync(typeSelect.value));
+  sync(type);
+  const field = h(
+    "label",
+    { class: "routine-field" },
+    input,
+    h("span", {}, t("create.routine")),
+    h("span", { class: "field-hint" }, t("create.routineHint")),
+  );
+  return { input, field };
+}
+
 // The agent or model field a server error message is about, or null.
 export const assignField = (message) =>
   /^(agent|model)\b/.exec(String(message))?.[1] ?? null;
@@ -148,6 +174,14 @@ export function render(root, { api, toast, preset = {}, onCreated }) {
     required: true,
     autocomplete: "off",
   });
+  const typeSelect = h(
+    "select",
+    { name: "type" },
+    TYPES.map((v) =>
+      h("option", { value: v, selected: v === "task" }, LABELS[v]),
+    ),
+  );
+  const routine = routineToggle(typeSelect, "task");
 
   const assign = {};
   const assignErrors = {};
@@ -212,6 +246,7 @@ export function render(root, { api, toast, preset = {}, onCreated }) {
         parent: data.get("parent") || null,
         agent: values.agent.trim() || null,
         model: values.model.trim() || null,
+        routine: routine.input.checked,
         place: data.get("place"),
       });
       root.close?.();
@@ -236,16 +271,7 @@ export function render(root, { api, toast, preset = {}, onCreated }) {
     },
     h("h2", { class: "dialog-title", id: "create-title" }, t("create.title")),
     field(t("field.repo"), repoSelect),
-    field(
-      t("field.type"),
-      h(
-        "select",
-        { name: "type" },
-        TYPES.map((v) =>
-          h("option", { value: v, selected: v === "task" }, LABELS[v]),
-        ),
-      ),
-    ),
+    field(t("field.type"), typeSelect),
     field(t("field.subject"), subject),
     field(t("field.summary"), h("textarea", { name: "summary", rows: 3 })),
     field(t("field.ac"), h("textarea", { name: "ac", rows: 4 }), acHint()),
@@ -266,6 +292,7 @@ export function render(root, { api, toast, preset = {}, onCreated }) {
         ),
       ),
     ),
+    routine.field,
     h(
       "fieldset",
       { class: "field place" },

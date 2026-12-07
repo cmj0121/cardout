@@ -95,6 +95,7 @@ export default {
   "field.holder": "Holder",
   "field.agent": "Agent",
   "field.model": "Model",
+  "field.routine": "Routine",
   "field.branch": "Branch",
   "field.pr": "Pull request",
   "field.issue": "GitHub issue",
@@ -213,6 +214,9 @@ export default {
   "board.typeMark": "Type: {type}",
   "board.assign.agent": "For {agent} agents",
   "board.assign.model": "model {model}",
+  "board.routine": "Routine task, round {round}",
+  "board.routineDone.one": "{n} round done",
+  "board.routineDone.other": "{n} rounds done",
   "board.waitingOn": "Waiting on {key}",
   "board.depClosed": "{key} was closed",
   "board.misplaced": "Misplaced in the hierarchy",
@@ -377,6 +381,7 @@ export default {
   "activity.block": "{who} blocked the card",
   "activity.queue": "{who} queued the card",
   "activity.unqueue": "{who} unqueued the card",
+  "activity.reinit": "{who} ended the round and started the routine over",
   "activity.changed": "{who} changed the card",
 
   // New card
@@ -389,6 +394,8 @@ export default {
   "create.agentHint": "Agent name prefix, e.g. claude or codex; empty for any",
   "create.modelHint":
     "e.g. opus, sonnet or a full model ID; empty for the default",
+  "create.routine": "Routine task: starts over from initial after each round",
+  "create.routineHint": "Tasks only",
   "create.place": "Place in the list",
   "create.place.top": "Top",
   "create.place.bottom": "Bottom",

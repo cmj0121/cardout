@@ -30,6 +30,8 @@ import {
   pickTip,
   queuedText,
   retryAction,
+  routineMark,
+  routineText,
   stageName,
   typeMark,
 } from "./board.js";
@@ -45,6 +47,7 @@ import {
   parentChoices,
   parentOptions,
   parseAC,
+  routineToggle,
   sentence,
   trackDirty,
 } from "./create.js";
@@ -70,6 +73,7 @@ const VERBS = new Set([
   "block",
   "queue",
   "unqueue",
+  "reinit",
 ]);
 
 const lower = (label) => label.toLocaleLowerCase(getLocale());
@@ -123,6 +127,7 @@ export function editValues(card) {
     agent: card.agent ?? "",
     model: card.model ?? "",
     dependsOn: (card.dependsOn ?? []).join(", "),
+    routine: Boolean(card.routine),
   };
 }
 
@@ -159,6 +164,8 @@ export function editPatch(card, values) {
   }
   const deps = parseDeps(values.dependsOn);
   if (!sameList(deps, card.dependsOn ?? [])) patch.dependsOn = deps;
+  if (values.routine !== undefined && values.routine !== Boolean(card.routine))
+    patch.routine = values.routine;
   return patch;
 }
 
@@ -512,6 +519,10 @@ export function fields(card, parent = null, base = null, deps = {}) {
     (!card.derived || activePick(card)) && [t("field.holder"), holder(card)],
     card.agent && [t("field.agent"), h("code", {}, card.agent)],
     card.model && [t("field.model"), h("code", {}, card.model)],
+    card.routine && [
+      t("field.routine"),
+      h("span", { class: "routine-text" }, routineText(card)),
+    ],
     card.branch && [t("field.branch"), h("code", {}, card.branch)],
     card.pr && [t("field.pr"), link(card.pr)],
     card.issue && [t("field.issue"), issueField(card.issue)],
@@ -611,6 +622,7 @@ export function miniCard(card) {
     },
     h("span", { class: "card-key" }, shortKey(card)),
     h("a", { class: "card-subject", href: `#/card/${card.key}` }, card.subject),
+    routineMark(card),
     assignMark(card),
     hierarchyMark(card),
     h(
@@ -941,6 +953,7 @@ function editForm(card, cards, ctx, m) {
   controls.dependsOn = text("dependsOn", {
     placeholder: t("card.dependsPlaceholder"),
   });
+  const routine = routineToggle(controls.type, card.type, start.routine);
 
   const labelled = (name, label, hint) => {
     errors[name] = h("p", { class: "field-error", id: id(name) });
@@ -978,6 +991,7 @@ function editForm(card, cards, ctx, m) {
     const values = Object.fromEntries(
       EDIT_FIELDS.map((name) => [name, String(data.get(name) ?? "")]),
     );
+    values.routine = routine.input.checked;
     const patch = editPatch(card, values);
     formError.textContent = "";
     if (showErrors(checkEdit(patch))) return;
@@ -1050,6 +1064,7 @@ function editForm(card, cards, ctx, m) {
       labelled("model", t("field.model"), modelHint()),
     ),
     labelled("dependsOn", t("field.dependsOn")),
+    routine.field,
     formError,
     h(
       "div",

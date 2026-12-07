@@ -500,6 +500,7 @@ func (a *api) createCard(c *gin.Context) {
 		Agent     *string  `json:"agent"`
 		Model     *string  `json:"model"`
 		DependsOn []string `json:"dependsOn"`
+		Routine   bool     `json:"routine"`
 		Place     string   `json:"place"`
 	}
 	if err := bind(c, &in); err != nil {
@@ -516,6 +517,7 @@ func (a *api) createCard(c *gin.Context) {
 		Agent:     in.Agent,
 		Model:     in.Model,
 		DependsOn: in.DependsOn,
+		Routine:   in.Routine,
 		Place:     in.Place,
 	}, actor(c))
 	respond(a, c, http.StatusCreated, card, err)
@@ -602,6 +604,9 @@ func bindPatch(c *gin.Context) (store.CardPatch, error) {
 		case "dependsOn":
 			p.DependsOn = new([]string)
 			dst = p.DependsOn
+		case "routine":
+			p.Routine = new(bool)
+			dst = p.Routine
 		default:
 			return p, invalid("unknown field " + name)
 		}
