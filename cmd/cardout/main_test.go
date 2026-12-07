@@ -941,3 +941,38 @@ func TestGitHubAppConfigKeyFileMode(t *testing.T) {
 		}
 	}
 }
+
+// TestRLSBypassWarningDocs checks the warning names the role steps and the checklist, and that
+// both anchors are headings of docs/modes.md.
+func TestRLSBypassWarningDocs(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "modes.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	anchors := map[string]bool{}
+	for _, line := range strings.Split(string(data), "\n") {
+		if !strings.HasPrefix(line, "#") {
+			continue
+		}
+		heading := strings.ToLower(strings.TrimSpace(strings.TrimLeft(line, "#")))
+		var slug strings.Builder
+		for _, r := range heading {
+			switch {
+			case r == ' ':
+				slug.WriteRune('-')
+			case r == '-' || r == '_' || ('a' <= r && r <= 'z') || ('0' <= r && r <= '9'):
+				slug.WriteRune(r)
+			}
+		}
+		anchors[slug.String()] = true
+	}
+	for _, doc := range []string{nonSuperuserRoleDoc, productionChecklistDoc} {
+		if !strings.Contains(rlsBypassWarning, doc) {
+			t.Errorf("warning %q does not name %s", rlsBypassWarning, doc)
+		}
+		path, anchor, _ := strings.Cut(doc, "#")
+		if path != "docs/modes.md" || !anchors[anchor] {
+			t.Errorf("%s is not a heading of docs/modes.md", doc)
+		}
+	}
+}

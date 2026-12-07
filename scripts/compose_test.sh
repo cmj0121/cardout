@@ -323,21 +323,43 @@ run_up CARDOUT_HOST_BIND=::1 || fail "exit $?: $(cat "$FAKE/out")"
 logged "curl http://\[::1\]:8080/readyz" || fail "IPv6 bind not bracketed"
 
 setup pg-placeholder
-run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=change-me || fail "exit $?: $(cat "$FAKE/out")"
+run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=change-me && fail "make up started on the placeholder password"
+grep -q "set POSTGRES_PASSWORD=<password> in .env" "$FAKE/out" || fail "refusal does not say what to set: $(cat "$FAKE/out")"
+[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+
+setup pg-unset
+run_up CARDOUT_DB_DRIVER=postgres && fail "make up started without a password"
+grep -q "set POSTGRES_PASSWORD=<password> in .env" "$FAKE/out" || fail "refusal does not say what to set: $(cat "$FAKE/out")"
+[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+
+setup pg-env-file-placeholder
+printf 'CARDOUT_DB_DRIVER=postgres\nPOSTGRES_PASSWORD="change-me"\n' >"$repo/.env"
+run_up && fail "make up started on the placeholder password in .env"
+[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+
+setup pg-allow-weak
+run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=change-me CARDOUT_ALLOW_WEAK_PG_PASSWORD=1 ||
+	fail "exit $?: $(cat "$FAKE/out")"
 grep -q "warning: POSTGRES_PASSWORD" "$FAKE/out" || fail "no weak password warning"
 running postgres || fail "postgres is not running"
 
-setup pg-unset
-run_up CARDOUT_DB_DRIVER=postgres || fail "exit $?: $(cat "$FAKE/out")"
+setup pg-allow-weak-env-file
+printf 'CARDOUT_DB_DRIVER=postgres\nCARDOUT_ALLOW_WEAK_PG_PASSWORD=1\n' >"$repo/.env"
+run_up || fail "exit $?: $(cat "$FAKE/out")"
 grep -q "warning: POSTGRES_PASSWORD" "$FAKE/out" || fail "no unset password warning"
+running postgres || fail "postgres is not running"
+
+setup pg-allow-weak-not-one
+run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=change-me CARDOUT_ALLOW_WEAK_PG_PASSWORD=yes &&
+	fail "make up started with CARDOUT_ALLOW_WEAK_PG_PASSWORD=yes"
 
 setup pg-set
 run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass || fail "exit $?: $(cat "$FAKE/out")"
-grep -q "warning: POSTGRES_PASSWORD" "$FAKE/out" && fail "warned on a set password"
+grep -q "POSTGRES_PASSWORD" "$FAKE/out" && fail "warned on a set password"
 
 setup sqlite-no-warning
 run_up || fail "exit $?"
-grep -q "warning: POSTGRES_PASSWORD" "$FAKE/out" && fail "warned without the pg profile"
+grep -q "POSTGRES_PASSWORD" "$FAKE/out" && fail "warned without the pg profile"
 
 setup switch-interrupted proxy cardout-blue
 touch "$FAKE/interrupt-ready/cardout-green"

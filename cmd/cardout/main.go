@@ -602,6 +602,18 @@ const githubAPIEnv = "CARDOUT_GITHUB_API_URL"
 // appClientIDDoc is the docs section on GitHub sign-in with the GitHub App's own client ID.
 const appClientIDDoc = "docs/modes.md#sign-in-with-the-apps-client-id"
 
+// nonSuperuserRoleDoc is the docs section with the steps to give CardOut a PostgreSQL role
+// that is no superuser and has no BYPASSRLS; productionChecklistDoc is the checklist naming it.
+const (
+	nonSuperuserRoleDoc    = "docs/modes.md#a-non-superuser-role"
+	productionChecklistDoc = "docs/modes.md#production-checklist"
+)
+
+// rlsBypassWarning is logged at start when the database role skips row-level security.
+const rlsBypassWarning = "the database role is a superuser or has BYPASSRLS, so PostgreSQL skips the row-level " +
+	"security between workspaces; connect as a role without them, created as " + nonSuperuserRoleDoc +
+	" shows (item 3 of " + productionChecklistDoc + ")"
+
 // appClientTimeout bounds the start-up check of the GitHub App's client ID.
 var appClientTimeout = 10 * time.Second
 
@@ -809,7 +821,7 @@ func openDB(ctx context.Context, cfg store.Config, box *secret.Box, logger zerol
 			return nil, errors.Join(err, st.Close())
 		}
 		if !on {
-			logger.Warn().Msg("the database role is a superuser or has BYPASSRLS, so PostgreSQL skips the row-level security between workspaces; connect as a role without them")
+			logger.Warn().Msg(rlsBypassWarning)
 		}
 	}
 	return st, nil
