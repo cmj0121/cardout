@@ -18,7 +18,8 @@ The key words "must", "never" and "only" are binding; "should" is advice.
   ([Outcome line](#outcome-line)). It knows only its card and its repository.
 
 The roles are logical: one process may play both, one after the other, as long as each card is worked from its
-own pick, in its own checkout, by these rules.
+own pick, in its own checkout, by these rules. An agent that runs a goal alone follows
+[Single-agent mode](#single-agent-mode).
 
 A run has a run name `<prefix>-<id>`: the agent's kind as prefix (such as `codex`) and a short random id. The
 coordinator passes it as `agent` to its own writes (`repo_register`, `repo_sync`, filing, `run_report`). Worker n
@@ -435,6 +436,85 @@ When a landing card's worker ends without landing it, the coordinator watches th
 (`state`, `mergeable`, `statusCheckRollup`, `reviewDecision`): merged, it calls `repo_sync` so the merge check runs;
 checks failed, closed or a conflict, it starts one land fix (task `land`); `CHANGES_REQUESTED`, it starts a
 `handback`. The coordinator itself never merges and never holds a card.
+
+## Single-agent mode
+
+An agent that cannot start helper agents, or cannot wait in the background, runs a goal alone: it is the
+coordinator and, one card at a time, the worker. Every rule above still holds; this section only says how one
+agent fits them together. Nothing in it needs parallel workers or a timer.
+
+### Names, token and lease
+
+- **Names.** The run name `<prefix>-<id>` goes on the coordinator's writes (`repo_register`, `repo_sync`, filing,
+  `card_wait`, `run_report`). Each card worked takes the next worker name `<prefix>-<id>-<n>`, a new n for every
+  pick, passed as `agent` on that card's pick and on every write while it is held, so the board and a later restack
+  see a worker's comments.
+- **One pick at a time.** The agent holds at most one card. It keeps that card's `pick_token` only while it holds
+  it, never in the run list, and forgets it once the pick ends (release, block, close, filing). A card worked again
+  later (land fix, restack, review changes) gets a new pick and a new token.
+- **Lease.** The agent is its own worker: it renews with `card_renew` before every build, verify or full test run,
+  and while it waits on the pull request's checks, so a wait longer than `handleTimeMinutes` keeps the pick.
+
+### The loop
+
+The agent keeps the [run list](#run-list) and works it as one slot (`rules.parallel` counts as 1). Each turn of the
+loop:
+
+1. **Earlier cards first.** For each `landing` card in the run list, read its pull request (`state`, `mergeable`,
+   checks, `reviewDecision`) and do what [Auto](#auto)'s last paragraph has the coordinator do, but itself: merged,
+   `repo_sync`; checks failed, closed or a conflict, a land fix; `CHANGES_REQUESTED`, a handback. Then restack every
+   card whose base card is now `merged` ([Stack and restack](#stack-and-restack)). Each is its own pick.
+2. **Next card.** Choose the next card by [Scheduling](#scheduling): the run's goal in board order, or what
+   `card_wait` returns under `auto`. A card whose `model` is set and is not the agent's own goes into `exclude` and
+   is `skipped (model <m> unavailable)`: the agent cannot start another model.
+3. **Work it** through [Working a card](#working-a-card) with its task (`work`, `verify-goal` or `plan-goal`):
+   pick, plan, build on the card's own branch from its base, verify, then land.
+4. **Record** the outcome line in the run list and go back to step 1. Stop as [Stop a group](#stop-a-group) and
+   [Stop the run](#stop-the-run) say; the [run report](#run-report) ends the run.
+
+Each card starts on its own branch, made from its base before the pick's work begins. The agent may move its
+checkout to the next card's branch only between cards, never while it holds one.
+
+### Advance, stack and restack
+
+[Groups](#groups) still run one card at a time in rank order, and only one card runs in the whole run. After the
+pass the agent lands the card itself:
+
+- **It lands now.** With `autoMerge` true, base `origin/<default>` and the checks passing, it merges, comments,
+  releases (`landed`). The next card of the group starts from a fresh `origin/<default>`: no stack.
+- **It cannot land now.** `autoMerge` false, a stacked base still unlanded, or checks still running after the agent
+  has renewed and waited as long as it chooses: it comments where the work lives, releases (`passed`, `landing` in
+  the run list) and moves on. The next card of the group is then `stacked on <that key> at <sha>`, the passed
+  branch's tip ([Advance on pass](#advance-on-pass)), and its pull request targets that branch.
+- **Restack** happens in step 1 of a later turn, once the base card is `merged`: a new pick of the stacked card
+  with task `restack`.
+
+### Failure, block and review changes
+
+- **A failed verification:** `card_fail`, fix, verify again in the same pick. Back `blocked` at `maxRetries`: the
+  card ends `blocked`.
+- **A block** (a question, a missing skill, the rules file guard): `card_block` with its [cause](#block-cause)
+  ends the pick; the card is `blocked` and its group stops.
+- **Anything else that stops a card:** block it with `agent_failed` while it is held, then record `failed`.
+- **Review changes:** a `CHANGES_REQUESTED` review found in step 1 is a handback ([Review changes](#review-changes)):
+  a new pick, the comment, `card_status` to `processing` with `changes_requested` `true`, release. The card is
+  `pending` again in the run list; a later turn picks it once more and makes the changes on the same branch and
+  pull request.
+- **A land fix:** a new pick of the card with task `land`, `card_status` to `processing` naming the problem, fix,
+  verify again, land. It counts as a land fix, not a new started card.
+
+### Waiting without a timer
+
+Under `auto` the agent waits by calling `card_wait` again, with `timeout_seconds` below 60 (25 is safe): each call
+returns after that long at most, with cards or an empty list. Between two calls it runs step 1 of the loop, so
+pull requests it is watching move on while the queue is empty. `busy` means wait about a minute (with any pause
+the platform has, else by working step 1) and call again. A platform that ends the agent's turn stops the run there:
+the agent reports it, and a later turn resumes it as [Auto](#auto) says.
+
+### Reporting the run
+
+The [run report](#run-report) is the one the coordinator files: the agent files it once with `run_report` under its
+run name, one line per card from its run list. A card it left `landing` reports `passed`, with the pull request.
 
 ## Run report
 

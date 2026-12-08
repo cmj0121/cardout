@@ -1428,3 +1428,42 @@ func TestRootIndexListsAgents(t *testing.T) {
 		t.Errorf("root index without its agent list differs from the default agent's index:\n%s\n---\n%s", root, own)
 	}
 }
+
+// TestProtocolHasSingleAgentMode: one agent can run a goal alone, and the section names no Claude Code tool.
+func TestProtocolHasSingleAgentMode(t *testing.T) {
+	section := func(text, start, end string) string {
+		_, rest, ok := strings.Cut(text, start)
+		if !ok {
+			t.Fatalf("no %q", start)
+		}
+		body, _, _ := strings.Cut(rest, end)
+		return body
+	}
+	en, err := fs.ReadFile(Files(), "references/protocol.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zh, err := os.ReadFile("../docs/protocol.zh-TW.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"references/protocol.md": section(string(en), "\n## Single-agent mode\n", "\n## Run report\n"),
+		"docs/protocol.zh-TW.md": section(string(zh), "\n## 單一 agent 模式\n", "\n## 執行報告\n"),
+	} {
+		for _, want := range []string{
+			"`<prefix>-<id>-<n>`", "`pick_token`", "`card_renew`", "`card_wait`", "`timeout_seconds`",
+			"stacked on <that key> at <sha>", "`restack`", "`card_fail`", "`card_block`", "`agent_failed`",
+			"`changes_requested` `true`", "`land`", "`run_report`", "`exclude`",
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s single-agent mode never mentions %q", name, want)
+			}
+		}
+		for _, tool := range []string{"Agent(", "`Agent`", "ScheduleWakeup", "SendMessage", "mcp__", "worktree"} {
+			if strings.Contains(body, tool) {
+				t.Errorf("%s single-agent mode names %q, a platform-specific tool", name, tool)
+			}
+		}
+	}
+}

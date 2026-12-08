@@ -21,7 +21,7 @@ agent 怎麼平行執行、怎麼在回合之間等待、怎麼啟動輔助的 a
   card 與儲存庫。
 
 這些角色是邏輯上的：同一個行程可以先後扮演兩者，只要每張 card 都是從自己的認領開始、在自己的 checkout 中、依這些規則
-處理即可。
+處理即可。獨自執行一個目標的 agent 依循[單一 agent 模式](#單一-agent-模式)。
 
 每次執行都有一個執行名稱 `<prefix>-<id>`：以 agent 的種類為前綴（例如 `codex`），加上一段簡短的隨機 id。Coordinator
 在自己的寫入（`repo_register`、`repo_sync`、建立 card、`run_report`）中把它當作 `agent` 傳入。該次執行的第 n 個 worker
@@ -395,6 +395,78 @@ Card 以 `blocked`、`closed`、`failed` 或 `skipped` 結束時，它 group 中
 `statusCheckRollup`、`reviewDecision`）：已合併，就呼叫 `repo_sync` 讓 merge check 執行；檢查失敗、被關閉或有衝突，
 就開始一次合併修正（`land` 任務）；`CHANGES_REQUESTED`，就開始一次 `handback`。Coordinator 自己絕不合併，也絕不持有
 card。
+
+## 單一 agent 模式
+
+無法啟動輔助 agent、或無法在背景等待的 agent，獨自執行一個目標：它是 coordinator，也一次一張地當 worker。上面的
+每條規則仍然適用；本節只說明一個 agent 怎麼把它們組合起來。這裡的一切都不需要平行的 worker 或計時器。
+
+### 名稱、token 與 lease
+
+- **名稱。** 執行名稱 `<prefix>-<id>` 用在 coordinator 的寫入（`repo_register`、`repo_sync`、建立 card、
+  `card_wait`、`run_report`）。每處理一張 card 就取下一個 worker 名稱 `<prefix>-<id>-<n>`，每次認領用新的 n，在
+  那張 card 的認領及持有期間的每次寫入都把它當作 `agent` 傳入，讓看板與之後的 restack 看到的是 worker 的留言。
+- **一次一個認領。** Agent 最多持有一張 card。它只在持有那張 card 時保存其 `pick_token`，絕不寫進執行清單，並在
+  認領結束（釋放、block、關閉、建立子 card）後丟掉它。之後再處理的 card（合併修正、restack、review 修改）會重新
+  認領，拿到新的 token。
+- **Lease。** Agent 是自己的 worker：每次建置、驗證或完整測試之前，以及等待 pull request 的檢查時，都用
+  `card_renew` 續期，讓超過 `handleTimeMinutes` 的等待不會失去認領。
+
+### 循環
+
+Agent 保存[執行清單](#執行清單)，把它當成只有一個名額來執行（`rules.parallel` 視為 1）。循環的每一輪：
+
+1. **先處理先前的 card。** 對執行清單中每張 `landing` 的 card，讀取它的 pull request（`state`、`mergeable`、
+   檢查、`reviewDecision`），自己做 [Auto](#auto) 最後一段要 coordinator 做的事：已合併，就 `repo_sync`；檢查
+   失敗、被關閉或有衝突，就做合併修正；`CHANGES_REQUESTED`，就做 handback。接著 restack 每張 base card 已經
+   `merged` 的 card（[Stack 與 restack](#stack-與-restack)）。每一項都是它自己的一次認領。
+2. **下一張 card。** 依[排程](#排程)選出下一張 card：這次執行的目標依看板順序，或在 `auto` 下由 `card_wait` 回傳。
+   `model` 有設定且不是 agent 自己的 card 放進 `exclude`，記為 `skipped (model <m> unavailable)`：agent 無法啟動
+   另一個 model。
+3. **處理它**，依[處理一張 card](#處理一張-card)，帶著它的任務（`work`、`verify-goal` 或 `plan-goal`）：認領、
+   規劃、在 card 自己從 base 建立的 branch 上實作、驗證，然後合併。
+4. **記錄**結果行到執行清單，回到步驟 1。依[停止一個 group](#停止一個-group) 與[停止執行](#停止執行)停止；
+   [執行報告](#執行報告)結束這次執行。
+
+每張 card 都在自己的 branch 上開始，在認領的工作開始前從它的 base 建立。Agent 只能在兩張 card 之間把 checkout 切到
+下一張 card 的 branch，持有 card 時絕不切換。
+
+### 推進、stack 與 restack
+
+[Group](#group) 仍依 rank 順序一次執行一張，而整次執行也只有一張 card 在執行。通過之後，agent 自己合併 card：
+
+- **現在就能合併。** `autoMerge` 為 true、base 是 `origin/<default>` 且檢查通過：合併、留言、釋放（`landed`）。
+  Group 的下一張 card 從新的 `origin/<default>` 開始：不堆疊。
+- **現在不能合併。** `autoMerge` 為 false、堆疊的 base 尚未合併，或 agent 續期並等待到它自己決定的時間後檢查仍在
+  執行：留言說明工作所在、釋放（`passed`，執行清單中為 `landing`），然後往下走。Group 的下一張 card 就是
+  `stacked on <that key> at <sha>`，即通過的 branch 的最新 commit（[通過就推進](#通過就推進)），它的 pull request
+  以那個 branch 為目標。
+- **Restack** 發生在之後某一輪的步驟 1，在 base card 變成 `merged` 之後：以 `restack` 任務重新認領堆疊的 card。
+
+### 失敗、block 與 review 修改
+
+- **驗證失敗：** `card_fail`、修正，在同一次認領中再驗證一次。達到 `maxRetries` 而回到 `blocked`：card 以
+  `blocked` 結束。
+- **Block**（問題、缺少的 skill、rules file guard）：帶著它的[原因](#block-原因)呼叫 `card_block` 會結束認領；
+  card 是 `blocked`，它的 group 停止。
+- **其他讓 card 停下的情況：** 在持有時以 `agent_failed` block 它，然後記錄 `failed`。
+- **Review 修改：** 在步驟 1 發現的 `CHANGES_REQUESTED` review 是一次 handback（[Review 修改](#review-修改)）：
+  重新認領、留言、`card_status` 改為 `processing` 並帶 `changes_requested` `true`、釋放。這張 card 在執行清單中
+  重新是 `pending`；之後的一輪再認領它一次，在同一個 branch 與 pull request 上做修改。
+- **合併修正：** 以 `land` 任務重新認領 card，`card_status` 改為 `processing` 並說明問題，修正、再驗證、合併。
+  它算是合併修正，不是新開始的 card。
+
+### 沒有計時器時的等待
+
+在 `auto` 下，agent 以再次呼叫 `card_wait` 來等待，`timeout_seconds` 小於 60（25 是安全的）：每次呼叫最多在那段
+時間後回傳，帶著 card 或空清單。兩次呼叫之間它執行循環的步驟 1，讓它追蹤中的 pull request 在佇列為空時也能往前走。
+`busy` 代表等大約一分鐘（用平台有的任何暫停方式，否則就去做步驟 1）再呼叫。平台結束 agent 的回合時，這次執行就停在
+那裡：agent 回報它，之後的回合依 [Auto](#auto) 所說接續。
+
+### 回報這次執行
+
+[執行報告](#執行報告)就是 coordinator 歸檔的那一份：agent 以它的執行名稱用 `run_report` 歸檔一次，依執行清單每張
+card 一行。它留在 `landing` 的 card 回報 `passed`，附上 pull request。
 
 ## 執行報告
 
