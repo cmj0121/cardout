@@ -1486,10 +1486,14 @@ test("a blocked goal's row offers File proposed cards only when its block propos
 
 // The Blocked page's sections answering in place over a fake API: each call
 // is logged; a key in `fails` refuses, and getCard answers from `fresh`.
-function replyPage(cards, { fails = {}, fresh = {} } = {}) {
+function replyPage(cards, { fails = {}, fresh = {}, saveFails = {} } = {}) {
   const calls = [];
   const holds = [];
   const api = {
+    async updateCard(key, patch) {
+      calls.push({ op: "update", key, patch });
+      if (saveFails[key]) throw new Error(saveFails[key]);
+    },
     async unblock(key, to, text) {
       calls.push({ op: "unblock", key, to, text });
       if (fails[key]) throw new Error(fails[key]);
@@ -1798,6 +1802,218 @@ test("the reply form speaks zh-TW", () => {
       "附上回覆解除阻擋",
       "附上回覆關閉",
     ]);
+  } finally {
+    setLocale("en");
+    uninstall();
+  }
+});
+
+const acCard = (id, ac = []) => ({
+  ...causeCard(id, "missing_ac"),
+  repo: "AB12CD34",
+  ac,
+});
+
+const typeAc = (form, text) => {
+  const area = form.querySelector(".reply-ac");
+  area.value = text;
+  area.dispatchEvent({ type: "input" });
+};
+
+test("only a missing_ac row's reply form edits its criteria", () => {
+  const { uninstall } = installDom();
+  try {
+    const { open } = replyPage([acCard(1), causeCard(2, "question")]);
+    assert.ok(open("CO-AB12CD34-1").querySelector(".reply-ac"));
+    const other = open("CO-AB12CD34-2");
+    assert.equal(other.querySelector(".reply-ac"), null);
+    assert.equal(other.querySelector(".reply-save-ac"), null);
+    assert.equal(other.querySelector(".reply-note"), null);
+  } finally {
+    uninstall();
+  }
+});
+
+test("a card without saved criteria cannot be unblocked, only closed", () => {
+  const { uninstall } = installDom();
+  try {
+    const { open, type } = replyPage([acCard(1)]);
+    const form = open("CO-AB12CD34-1");
+    const save = form.querySelector(".reply-save-ac");
+    type(form, "added the criteria");
+    assert.equal(form.querySelector(".reply-send").disabled, true);
+    assert.equal(form.querySelector(".reply-close").disabled, false);
+    assert.equal(
+      form.querySelector(".reply-note").textContent,
+      "Save at least one criterion before you unblock.",
+    );
+    assert.equal(save.disabled, true, "nothing to save");
+    typeAc(form, "  \n  ");
+    assert.equal(save.disabled, true, "blank lines are no criteria");
+    typeAc(form, "works offline\n\n syncs on reconnect ");
+    assert.equal(save.disabled, false);
+    assert.equal(
+      form.querySelector(".reply-send").disabled,
+      true,
+      "typed is not saved",
+    );
+    assert.equal(
+      form.querySelector(".reply-note").textContent,
+      "Save the criteria before you unblock.",
+    );
+  } finally {
+    uninstall();
+  }
+});
+
+test("saving criteria leaves the card blocked; unblock then sends it", async () => {
+  const { uninstall } = installDom();
+  try {
+    const saved = acCard(1, ["works offline", "syncs on reconnect"]);
+    const { calls, decision, open, row, type } = replyPage([acCard(1)], {
+      fresh: { "CO-AB12CD34-1": saved },
+    });
+    let form = open("CO-AB12CD34-1");
+    type(form, "criteria added");
+    typeAc(form, "works offline\n\n syncs on reconnect ");
+    form.querySelector(".reply-save-ac").click();
+    await tick();
+    await tick();
+    assert.deepEqual(calls, [
+      {
+        op: "update",
+        key: "CO-AB12CD34-1",
+        patch: { ac: ["works offline", "syncs on reconnect"] },
+      },
+      { op: "get", key: "CO-AB12CD34-1" },
+    ]);
+    form = row("CO-AB12CD34-1").querySelector(".reply-form");
+    assert.ok(form, "still blocked: the form stays open");
+    assert.equal(form.querySelector(".reply-text").value, "criteria added");
+    assert.equal(
+      form.querySelector(".reply-ac").value,
+      "works offline\nsyncs on reconnect",
+    );
+    assert.match(
+      form.querySelector(".reply-note").textContent,
+      /^Criteria saved/,
+    );
+    assert.equal(form.querySelector(".reply-save-ac").disabled, true);
+    const send = form.querySelector(".reply-send");
+    assert.equal(send.disabled, false);
+    send.click();
+    await tick();
+    assert.deepEqual(calls.at(-1), {
+      op: "unblock",
+      key: "CO-AB12CD34-1",
+      to: "queued",
+      text: "criteria added",
+    });
+    assert.equal(row("CO-AB12CD34-1"), null);
+    assert.equal(decision.querySelector(".count").textContent, "0");
+  } finally {
+    uninstall();
+  }
+});
+
+test("an edit to saved criteria must be saved before unblocking", () => {
+  const { uninstall } = installDom();
+  try {
+    const { open, type } = replyPage([acCard(1, ["works offline"])]);
+    const form = open("CO-AB12CD34-1");
+    type(form, "ok");
+    assert.equal(form.querySelector(".reply-ac").value, "works offline");
+    assert.equal(form.querySelector(".reply-send").disabled, false);
+    typeAc(form, "works offline\nsyncs");
+    assert.equal(form.querySelector(".reply-send").disabled, true);
+    typeAc(form, " works offline ");
+    assert.equal(form.querySelector(".reply-send").disabled, false);
+  } finally {
+    uninstall();
+  }
+});
+
+test("a failed save shows why, reads the card again and keeps the drafts", async () => {
+  const { uninstall } = installDom();
+  try {
+    const { calls, open, row, type } = replyPage([acCard(1)], {
+      saveFails: { "CO-AB12CD34-1": "cannot edit a closed card" },
+      fresh: { "CO-AB12CD34-1": acCard(1) },
+    });
+    const form = open("CO-AB12CD34-1");
+    type(form, "here you go");
+    typeAc(form, "works offline");
+    form.querySelector(".reply-save-ac").click();
+    await tick();
+    await tick();
+    assert.deepEqual(
+      calls.map((c) => c.op),
+      ["update", "get"],
+    );
+    const again = row("CO-AB12CD34-1").querySelector(".reply-form");
+    assert.equal(
+      again.querySelector(".reply-error").textContent,
+      "cannot edit a closed card",
+    );
+    assert.equal(again.querySelector(".reply-text").value, "here you go");
+    assert.equal(again.querySelector(".reply-ac").value, "works offline");
+    assert.equal(again.querySelector(".reply-send").disabled, true);
+    assert.equal(again.querySelector(".reply-save-ac").disabled, false);
+  } finally {
+    uninstall();
+  }
+});
+
+test("criteria saved on a card no longer blocked say so on the row", async () => {
+  const { uninstall } = installDom();
+  try {
+    const { open, row, type } = replyPage([acCard(1)], {
+      fresh: { "CO-AB12CD34-1": { ...acCard(1, ["x"]), status: "queued" } },
+    });
+    const form = open("CO-AB12CD34-1");
+    type(form, "r");
+    typeAc(form, "x");
+    form.querySelector(".reply-save-ac").click();
+    await tick();
+    await tick();
+    const kept = row("CO-AB12CD34-1");
+    assert.equal(kept.querySelector(".reply-form"), null);
+    assert.equal(kept.querySelector(".unblock-button").disabled, true);
+    assert.match(kept.querySelector(".reply-note").textContent, /no longer/);
+  } finally {
+    uninstall();
+  }
+});
+
+test("criteria over the server's limits are refused before sending", () => {
+  const { uninstall } = installDom();
+  try {
+    const { calls, open } = replyPage([acCard(1)]);
+    const form = open("CO-AB12CD34-1");
+    typeAc(form, Array.from({ length: 101 }, (_, i) => `c${i}`).join("\n"));
+    form.querySelector(".reply-save-ac").click();
+    assert.deepEqual(calls, []);
+    assert.match(form.querySelector(".reply-error").textContent, /101/);
+  } finally {
+    uninstall();
+  }
+});
+
+test("the criteria editor speaks zh-TW", () => {
+  const { uninstall } = installDom();
+  setLocale("zh-TW");
+  try {
+    const { open, type } = replyPage([acCard(1)]);
+    const form = open("CO-AB12CD34-1");
+    type(form, "補上");
+    assert.equal(
+      form.querySelector(".reply-save-ac").getAttribute("aria-label"),
+      "儲存驗收條件（仍維持阻擋）",
+    );
+    assert.equal(
+      form.querySelector(".reply-note").textContent,
+      "請先儲存至少一條驗收條件，才能解除阻擋。",
+    );
   } finally {
     setLocale("en");
     uninstall();

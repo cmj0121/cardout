@@ -29,7 +29,8 @@ import { formatDate, getLocale, t, tn } from "../i18n.js";
 import { markdown } from "../markdown.js";
 import { shortKey } from "../cardkey.js";
 import { batchResults, createBatch } from "./batch.js";
-import { field } from "./create.js";
+import { acHint, field, parseAC } from "./create.js";
+import { checkEdit } from "./card.js";
 import { proposalOf } from "../proposal.js";
 import { openFileProposal, proposalButton } from "./file-proposal.js";
 
@@ -119,10 +120,22 @@ export function defaultTarget(card, targets = unblockTargets(card)) {
 export const decidesProposal = (card) =>
   emptyGoal(card) && card.blockCause === "proposal";
 
+// A card the board blocked at its pick for having no acceptance criteria.
+export const needsAc = (card) => card.blockCause === "missing_ac";
+
+const sameList = (a, b) =>
+  a.length === b.length && a.every((x, i) => x === b[i]);
+
 // The form a decision row opens in place: a reply, then Unblock to the
 // chosen target (Approve to queued or Reject to initial for a proposal) or
 // Close. Every send needs a reply. onSend(to, text): to is null for Close.
-export function replyForm(card, { onSend, onCancel, text: typed = "" }) {
+// A missing_ac card also gets its criteria, one per line, saved on their own
+// with onSaveAc(ac): saving never moves the card, and Unblock waits until
+// the saved criteria are not empty and no edit is left unsaved.
+export function replyForm(
+  card,
+  { onSend, onCancel, onSaveAc = null, text: typed = "", ac: draft = null },
+) {
   const targets = unblockTargets(card);
   const choice = defaultTarget(card, targets);
   const text = h("textarea", {
@@ -132,6 +145,12 @@ export function replyForm(card, { onSend, onCancel, text: typed = "" }) {
     required: true,
   });
   text.value = typed;
+  const saved = card.ac ?? [];
+  const ac =
+    onSaveAc && needsAc(card)
+      ? h("textarea", { name: "ac", class: "reply-ac", rows: 4 })
+      : null;
+  if (ac) ac.value = draft ?? saved.join("\n");
   const select = decidesProposal(card)
     ? null
     : h(
@@ -170,10 +189,29 @@ export function replyForm(card, { onSend, onCancel, text: typed = "" }) {
     label: t("status.closeSend"),
     className: "icon-button-secondary reply-close",
   });
+  const save =
+    ac &&
+    iconAction("button", {
+      name: "check",
+      label: t("status.saveAc"),
+      className: "icon-button-secondary icon-button-labelled reply-save-ac",
+    });
+  const note = ac && h("p", { class: "reply-note", "aria-live": "polite" });
   const buttons = [...sends, close];
   const sync = () => {
     const empty = !text.value.trim();
-    for (const b of buttons) b.disabled = empty;
+    const typedAc = ac ? parseAC(ac.value) : saved;
+    const unsaved = !sameList(typedAc, saved);
+    const gated = !!ac && (saved.length === 0 || unsaved);
+    for (const b of sends) b.disabled = empty || gated;
+    close.disabled = empty;
+    if (save) save.disabled = typedAc.length === 0 || !unsaved;
+    if (note)
+      note.textContent = !gated
+        ? ""
+        : unsaved
+          ? t("status.acUnsaved")
+          : t("status.acFirst");
   };
   sync();
   return h(
@@ -186,12 +224,22 @@ export function replyForm(card, { onSend, onCancel, text: typed = "" }) {
       onSubmit: (e) => e.preventDefault(),
       onClick: (e) => {
         const button = e.target.closest?.("button");
-        if (!button || button.disabled || !buttons.includes(button)) return;
+        if (!button || button.disabled) return;
+        if (button === save) return onSaveAc(parseAC(ac.value));
+        if (!buttons.includes(button)) return;
         const to =
           button === close ? null : button.dataset.to || select?.value || null;
         onSend(to, text.value.trim());
       },
     },
+    ac &&
+      h(
+        "div",
+        { class: "reply-ac-field" },
+        field(t("field.ac"), ac, acHint()),
+        h("div", { class: "reply-actions" }, save),
+        note,
+      ),
     field(t("status.replyText"), text),
     select && field(t("card.moveToField"), select),
     h("p", { class: "reply-error", role: "alert" }),
@@ -291,9 +339,9 @@ export const BLOCK_GROUPS = ["decision", "limit"];
 // cannot run on the picked cards, or null; warn(cards), what to know before
 // sending, or null; report(list), extra nodes for its run's results.
 // hold(promise) wraps an open form and a run so a live redraw waits for them.
-// With api ({ unblock, close, getCard }), each decision row answers in place
-// (replyForm): a done row leaves the page; a failed one shows why and is
-// read again.
+// With api ({ unblock, close, getCard, updateCard }), each decision row
+// answers in place (replyForm): a done row leaves the page; a failed one
+// shows why and is read again. A missing_ac row saves its criteria there too.
 export function blockedSections(
   cards,
   {
@@ -469,48 +517,81 @@ function wireReplies(sections, byGroup, { api, hold, batch, onPropose }) {
       section.querySelectorAll(".blocked-row").length,
     );
   };
-  const fail = async (row, card, err, text) => {
+  // The row drawn again from fresh, its pick kept and its form open.
+  const redraw = (row, fresh, form) => {
+    byGroup.set(
+      "decision",
+      byGroup.get("decision").map((c) => (c.key === fresh.key ? fresh : c)),
+    );
+    const next = blockedRow(fresh, {
+      selectable: !!batch,
+      onPropose,
+      reply: true,
+    });
+    if (batch?.has(fresh.key)) {
+      next.classList.add("picked");
+      next.querySelector(".blocked-select").checked = true;
+    }
+    shut();
+    row.replaceWith(next);
+    show(next, fresh, form);
+  };
+  const fail = async (row, card, err, kept) => {
     const why = err?.message || String(err);
     const fresh = await api.getCard(card.key).catch(() => null);
-    if (fresh?.status === "blocked") {
-      byGroup.set(
-        "decision",
-        byGroup.get("decision").map((c) => (c.key === card.key ? fresh : c)),
-      );
-      const next = blockedRow(fresh, {
-        selectable: !!batch,
-        onPropose,
-        reply: true,
-      });
-      if (batch?.has(card.key)) {
-        next.classList.add("picked");
-        next.querySelector(".blocked-select").checked = true;
-      }
-      shut();
-      row.replaceWith(next);
-      show(next, fresh, { text, error: why });
-      return;
-    }
+    if (fresh?.status === "blocked")
+      return redraw(row, fresh, { ...kept, error: why });
     shut();
     row.querySelector(".unblock-button").disabled = true;
     row.append(h("p", { class: "reply-error", role: "alert" }, why));
   };
-  const send = async (row, card, to, text) => {
+  const busy = (row) => {
     const form = row.querySelector(".reply-form");
     for (const b of form.querySelectorAll("button")) b.disabled = true;
     form.setAttribute("aria-busy", "true");
+  };
+  // Saves the criteria alone: the card stays blocked and its form open, the
+  // reply kept, until the human unblocks it.
+  const saveAc = async (row, card, ac, text) => {
+    const form = row.querySelector(".reply-form");
+    const bad = checkEdit({ ac }).ac;
+    if (bad) {
+      form.querySelector(".reply-error").textContent = bad;
+      return;
+    }
+    busy(row);
+    try {
+      await hold(api.updateCard(card.key, { ac }));
+    } catch (err) {
+      await fail(row, card, err, { text, ac: ac.join("\n") });
+      return;
+    }
+    const fresh = await api.getCard(card.key).catch(() => null);
+    if (fresh?.status === "blocked")
+      return redraw(row, fresh, { text, notice: t("status.acSaved") });
+    shut();
+    row.querySelector(".unblock-button").disabled = true;
+    row.append(h("p", { class: "reply-note" }, t("status.acSavedMoved")));
+  };
+  const send = async (row, card, to, text) => {
+    const ac = row.querySelector(".reply-ac")?.value ?? null;
+    busy(row);
     try {
       await hold(
         to ? api.unblock(card.key, to, text) : api.close(card.key, text),
       );
     } catch (err) {
-      await fail(row, card, err, text);
+      await fail(row, card, err, { text, ac });
       return;
     }
     shut();
     drop(row, card);
   };
-  const show = (row, card, { text = "", error = "" } = {}) => {
+  const show = (
+    row,
+    card,
+    { text = "", ac = null, error = "", notice = "" } = {},
+  ) => {
     shut();
     let release;
     hold(new Promise((resolve) => (release = resolve)));
@@ -518,13 +599,17 @@ function wireReplies(sections, byGroup, { api, hold, batch, onPropose }) {
     const toggle = row.querySelector(".unblock-button");
     const form = replyForm(card, {
       text,
+      ac,
       onSend: (to, reply) => send(row, card, to, reply),
+      onSaveAc: (list) =>
+        saveAc(row, card, list, row.querySelector(".reply-text").value),
       onCancel: () => {
         shut();
         toggle.focus();
       },
     });
     form.querySelector(".reply-error").textContent = error;
+    if (notice) form.querySelector(".reply-note")?.replaceChildren(notice);
     row.querySelector(".reply-slot").replaceChildren(form);
     toggle.setAttribute("aria-expanded", "true");
     form.querySelector(".reply-text").focus();
