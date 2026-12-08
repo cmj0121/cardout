@@ -2638,6 +2638,47 @@ body:has(.overview-page) {
   color: var(--on-accent);
 }
 
+/* A decision row's reply, opened in place under its actions; it wraps to
+   fit a 360px screen. */
+.reply-form {
+  display: grid;
+  gap: var(--space-4);
+  margin: var(--space-4) 0 0;
+  padding: var(--space-5) var(--space-6);
+  border-radius: var(--radius-card);
+  background: var(--sheet);
+  min-width: 0;
+}
+
+.reply-text,
+.reply-to {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.reply-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-4);
+}
+
+.reply-actions .icon-button-labelled {
+  max-width: 100%;
+  white-space: normal;
+}
+
+.reply-error {
+  margin: var(--space-2) 0 0;
+  color: var(--alarm);
+  overflow-wrap: anywhere;
+}
+
+.reply-error:empty {
+  display: none;
+}
+
 /* Picking blocked cards for a batch: a checkbox on each row, a bar per group
    that wraps on a narrow screen, and the last run's results. */
 .blocked-select {

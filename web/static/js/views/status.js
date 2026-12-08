@@ -8,6 +8,7 @@ import {
 } from "../blockreason.js";
 import { enableDrag } from "../dnd.js";
 import { SIDE_STATUSES } from "../model.js";
+import { emptyGoal, unblockTargets } from "../rules.js";
 import {
   LABELS,
   blockedOf,
@@ -100,12 +101,111 @@ export function blockReasonView(card) {
   );
 }
 
+// The status a reply unblocks to unless the human picks another: a
+// review-round limit goes back to processing for the reviewer's changes, a
+// goal with gaps back to verifying, anything else to queued for the next
+// agent; the first target when that one is not offered.
+export function defaultTarget(card, targets = unblockTargets(card)) {
+  const want =
+    card.blockCause === "review_limit"
+      ? "processing"
+      : card.blockCause === "gaps"
+        ? "verifying"
+        : "queued";
+  return targets.includes(want) ? want : targets[0];
+}
+
+// An empty goal blocked on its proposal: Approve or Reject, not a target.
+export const decidesProposal = (card) =>
+  emptyGoal(card) && card.blockCause === "proposal";
+
+// The form a decision row opens in place: a reply, then Unblock to the
+// chosen target (Approve to queued or Reject to initial for a proposal) or
+// Close. Every send needs a reply. onSend(to, text): to is null for Close.
+export function replyForm(card, { onSend, onCancel, text: typed = "" }) {
+  const targets = unblockTargets(card);
+  const choice = defaultTarget(card, targets);
+  const text = h("textarea", {
+    name: "text",
+    class: "reply-text",
+    rows: 3,
+    required: true,
+  });
+  text.value = typed;
+  const select = decidesProposal(card)
+    ? null
+    : h(
+        "select",
+        { name: "to", class: "reply-to" },
+        targets.map((s) =>
+          h("option", { value: s, selected: s === choice }, LABELS[s]),
+        ),
+      );
+  if (select) select.value = choice;
+  const send = (name, label, className, to) =>
+    iconAction("button", {
+      name,
+      label,
+      className: `${className} reply-send`,
+      dataset: { to },
+    });
+  const sends = select
+    ? [send("unblock", t("status.unblockSend"), "icon-button-primary", "")]
+    : [
+        send(
+          "queue",
+          t("status.approve"),
+          "icon-button-primary icon-button-labelled",
+          "queued",
+        ),
+        send(
+          "unqueue",
+          t("status.reject"),
+          "icon-button-secondary icon-button-labelled",
+          "initial",
+        ),
+      ];
+  const close = iconAction("button", {
+    name: "archive",
+    label: t("status.closeSend"),
+    className: "icon-button-secondary reply-close",
+  });
+  const buttons = [...sends, close];
+  const sync = () => {
+    const empty = !text.value.trim();
+    for (const b of buttons) b.disabled = empty;
+  };
+  sync();
+  return h(
+    "form",
+    {
+      class: "reply-form",
+      novalidate: true,
+      draggable: "false",
+      onInput: sync,
+      onSubmit: (e) => e.preventDefault(),
+      onClick: (e) => {
+        const button = e.target.closest?.("button");
+        if (!button || button.disabled || !buttons.includes(button)) return;
+        const to =
+          button === close ? null : button.dataset.to || select?.value || null;
+        onSend(to, text.value.trim());
+      },
+    },
+    field(t("status.replyText"), text),
+    select && field(t("card.moveToField"), select),
+    h("p", { class: "reply-error", role: "alert" }),
+    h("div", { class: "reply-actions" }, cancelAction(onCancel), ...buttons),
+  );
+}
+
 // selectable: the row leads with a checkbox that picks it for a batch.
 // onPropose(card, roots, button): a goal whose block proposes cards gets a
-// button that opens the File proposed cards dialog.
+// button that opens the File proposed cards dialog. reply: its Unblock
+// opens the reply form in the row instead of the card's page.
 export function blockedRow(
   card,
-  { selectable = false, onPropose = null } = {},
+  { selectable = false, onPropose = null, reply = false } = {},
 ) {
   const roots = onPropose ? proposalOf(card) : null;
   const at = blockEvent(card)?.at ?? card.updatedAt;
@@ -156,15 +256,25 @@ export function blockedRow(
       "p",
       { class: "blocked-actions" },
       roots && proposalButton((button) => onPropose(card, roots, button)),
-      iconAction("a", {
-        name: "unblock",
-        label: t("card.unblockTitle", { key: shortKey(card) }),
-        tip: t("menu.unblock"),
-        className: "unblock-button",
-        href: unblockHash(card),
-        draggable: "false",
-      }),
+      reply
+        ? iconAction("button", {
+            name: "unblock",
+            label: t("status.replyTitle", { key: shortKey(card) }),
+            tip: t("status.reply"),
+            className: "unblock-button",
+            "aria-expanded": "false",
+            draggable: "false",
+          })
+        : iconAction("a", {
+            name: "unblock",
+            label: t("card.unblockTitle", { key: shortKey(card) }),
+            tip: t("menu.unblock"),
+            className: "unblock-button",
+            href: unblockHash(card),
+            draggable: "false",
+          }),
     ),
+    reply && h("div", { class: "reply-slot" }),
   );
 }
 
@@ -181,9 +291,18 @@ export const BLOCK_GROUPS = ["decision", "limit"];
 // cannot run on the picked cards, or null; warn(cards), what to know before
 // sending, or null; report(list), extra nodes for its run's results.
 // hold(promise) wraps an open form and a run so a live redraw waits for them.
+// With api ({ unblock, close, getCard }), each decision row answers in place
+// (replyForm): a done row leaves the page; a failed one shows why and is
+// read again.
 export function blockedSections(
   cards,
-  { batch = null, actions = [], hold = (work) => work, onPropose = null } = {},
+  {
+    batch = null,
+    actions = [],
+    hold = (work) => work,
+    onPropose = null,
+    api = null,
+  } = {},
 ) {
   const byGroup = new Map(
     BLOCK_GROUPS.map((group) => [
@@ -193,6 +312,7 @@ export function blockedSections(
   );
   const offered = (group) =>
     actions.filter((a) => !a.groups || a.groups.includes(group));
+  const replies = (group) => !!api && group === "decision";
   const sections = BLOCK_GROUPS.map((group) => {
     const rows = byGroup.get(group);
     return h(
@@ -216,11 +336,18 @@ export function blockedSections(
         ? h(
             "ol",
             { class: "stack status-list" },
-            rows.map((c) => blockedRow(c, { selectable: !!batch, onPropose })),
+            rows.map((c) =>
+              blockedRow(c, {
+                selectable: !!batch,
+                onPropose,
+                reply: replies(group),
+              }),
+            ),
           )
         : h("p", { class: "empty" }, t("status.groupEmpty")),
     );
   });
+  if (api) wireReplies(sections, byGroup, { api, hold, batch, onPropose });
   if (!batch) return sections;
 
   const cardOf = new Map(cards.map((c) => [c.key, c]));
@@ -311,6 +438,105 @@ export function blockedSections(
   }
   if (batch.state.keys.size > 0 || batch.state.results) paint();
   return sections;
+}
+
+// The decision rows' reply forms, one open at a time. The open form holds
+// live redraws so the typed reply survives them. A done row leaves the page
+// and its group's list; a failed one shows why and is read again: still
+// blocked, its row is redrawn with the form open and the reply kept,
+// otherwise the error stays and the form goes.
+function wireReplies(sections, byGroup, { api, hold, batch, onPropose }) {
+  const section = sections.find((s) => s.dataset.group === "decision");
+  const cardOf = (key) => byGroup.get("decision").find((c) => c.key === key);
+  let open = null;
+  const shut = () => {
+    if (!open) return;
+    open.row.querySelector(".reply-slot")?.replaceChildren();
+    open.row
+      .querySelector(".unblock-button")
+      ?.setAttribute("aria-expanded", "false");
+    open.release();
+    open = null;
+  };
+  const drop = (row, card) => {
+    row.remove();
+    byGroup.set(
+      "decision",
+      byGroup.get("decision").filter((c) => c.key !== card.key),
+    );
+    if (batch?.has(card.key)) batch.toggle(card, "decision", false);
+    section.querySelector(".count").textContent = String(
+      section.querySelectorAll(".blocked-row").length,
+    );
+  };
+  const fail = async (row, card, err, text) => {
+    const why = err?.message || String(err);
+    const fresh = await api.getCard(card.key).catch(() => null);
+    if (fresh?.status === "blocked") {
+      byGroup.set(
+        "decision",
+        byGroup.get("decision").map((c) => (c.key === card.key ? fresh : c)),
+      );
+      const next = blockedRow(fresh, {
+        selectable: !!batch,
+        onPropose,
+        reply: true,
+      });
+      if (batch?.has(card.key)) {
+        next.classList.add("picked");
+        next.querySelector(".blocked-select").checked = true;
+      }
+      shut();
+      row.replaceWith(next);
+      show(next, fresh, { text, error: why });
+      return;
+    }
+    shut();
+    row.querySelector(".unblock-button").disabled = true;
+    row.append(h("p", { class: "reply-error", role: "alert" }, why));
+  };
+  const send = async (row, card, to, text) => {
+    const form = row.querySelector(".reply-form");
+    for (const b of form.querySelectorAll("button")) b.disabled = true;
+    form.setAttribute("aria-busy", "true");
+    try {
+      await hold(
+        to ? api.unblock(card.key, to, text) : api.close(card.key, text),
+      );
+    } catch (err) {
+      await fail(row, card, err, text);
+      return;
+    }
+    shut();
+    drop(row, card);
+  };
+  const show = (row, card, { text = "", error = "" } = {}) => {
+    shut();
+    let release;
+    hold(new Promise((resolve) => (release = resolve)));
+    open = { row, release };
+    const toggle = row.querySelector(".unblock-button");
+    const form = replyForm(card, {
+      text,
+      onSend: (to, reply) => send(row, card, to, reply),
+      onCancel: () => {
+        shut();
+        toggle.focus();
+      },
+    });
+    form.querySelector(".reply-error").textContent = error;
+    row.querySelector(".reply-slot").replaceChildren(form);
+    toggle.setAttribute("aria-expanded", "true");
+    form.querySelector(".reply-text").focus();
+  };
+  section.addEventListener("click", (e) => {
+    const toggle = e.target.closest?.(".unblock-button");
+    if (!toggle || toggle.disabled) return;
+    const row = toggle.closest(".blocked-row");
+    if (open?.row === row) return shut();
+    const card = cardOf(row.dataset.key);
+    if (card) show(row, card);
+  });
 }
 
 // A group's batch bar: how many are picked, pick all, clear, one button per
@@ -669,6 +895,7 @@ export function render(root, { api, route, go, toast }) {
       ? blockedSections(cards, {
           batch,
           actions: [batchRetry(api), batchClose(api, { open })],
+          api,
           hold: (work) => held.hold(work),
           onPropose: (card, roots, opener) =>
             openFileProposal(document.getElementById("dialog"), {
