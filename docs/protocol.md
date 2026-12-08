@@ -30,6 +30,7 @@ with the `skill_install` MCP tool gets it as `references/protocol.md` (see [Agen
 | Block cause          | Which `cause` each block sends.                                                  |
 | Outcome line         | The one line a worker ends with.                                                 |
 | Scheduling           | Groups, advance on pass, routine bases, dependencies, stopping, `auto`.          |
+| Single-agent mode    | One agent as coordinator and worker: the loop, stacks, waiting on `card_wait`.   |
 | Run report           | The end-of-run report and `run_report`.                                          |
 | Merge check          | How the board marks a card `merged`.                                             |
 | Errors               | The tool error codes and what to do.                                             |
