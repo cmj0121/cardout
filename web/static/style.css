@@ -2679,6 +2679,29 @@ body:has(.overview-page) {
   display: none;
 }
 
+/* A missing_ac row's criteria, saved on their own above the reply. */
+.reply-ac-field {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.reply-ac {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.reply-note {
+  margin: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.reply-note:empty {
+  display: none;
+}
+
 /* Picking blocked cards for a batch: a checkbox on each row, a bar per group
    that wraps on a narrow screen, and the last run's results. */
 .blocked-select {

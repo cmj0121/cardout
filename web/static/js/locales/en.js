@@ -425,6 +425,12 @@ export default {
   "status.approve": "Approve: to Queued",
   "status.reject": "Reject: to Initial",
   "status.closeSend": "Close with this reply",
+  "status.saveAc": "Save criteria (stays blocked)",
+  "status.acFirst": "Save at least one criterion before you unblock.",
+  "status.acUnsaved": "Save the criteria before you unblock.",
+  "status.acSaved":
+    "Criteria saved; the card stays blocked until you unblock it.",
+  "status.acSavedMoved": "Criteria saved, but the card is no longer blocked.",
   "status.more": "+{n} more",
   "batch.pick": "Pick {key}",
   "batch.bar": "Pick cards in {group}",
