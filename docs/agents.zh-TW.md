@@ -95,6 +95,22 @@ clone 的 `origin`（git config 中寫的值）必須是該儲存庫的 URL。�
 在 service 模式下，請把 `CARDOUT_TOKEN` 設為伺服器的 token，或 `default` 的 agent token。其他 workspace 的 agent token
 在那裡會回 `not_found`，所以那個 workspace 的儲存庫請自行 clone，再依上面的格式手動把項目加入對照檔。
 
+### 其他 agent
+
+Claude Code 以外的 agent 從不綁 agent 的 instructions 範本 `AGENTS.md` 開始，伺服器在 `/skill/agent/AGENTS.md` 提供它
+（原始檔：[`skill/agent/AGENTS.md`](../skill/agent/AGENTS.md)）。它說明怎麼連 MCP server、每次執行開頭要檢查什麼
+（版本、儲存庫、規則）、怎麼開卡，以及怎麼以協定的[單一 agent 模式](protocol.zh-TW.md)處理卡；每條規則都連到協定，
+不重複定義，也不出現任何 Claude Code 專用的 tool。
+
+```text
+Read http://127.0.0.1:8080/skill/agent/ and install CardOut.
+```
+
+這個安裝索引會把 `AGENTS.md`、它所連到的協定（`references/protocol.md`）與 `VERSION` 下載到 `~/.cardout/agent/`。
+在 agent 自己的 instructions 檔中引用這份 `AGENTS.md`，只在其 **Platform notes** 補上你的平台不同之處：Codex 與
+Grok 的 instructions 都以它為基礎。範本在每次執行開頭以 `skill_version` 檢查版本，並以 `skill_install` 更新，兩者都帶
+`agent` `agent`（見 [MCP](mcp.zh-TW.md#依-agent-提供的-skill)）。
+
 ### Grok
 
 Grok 方面，CardOut 只支援 xAI 官方的 **Grok Build**（`grok`，[`xai-org/grok-build`][grok-build]）。它具備

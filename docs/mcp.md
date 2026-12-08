@@ -91,8 +91,9 @@ be confirmed and carries on.
 
 ### Skills per agent
 
-The server serves a skill for each agent it knows, each with its own files, install index and version. Today that
-is `claude`, the skill described above; other agents are added by their own cards.
+The server serves a skill for each agent it knows, each with its own files, install index and version. Today they
+are `claude`, the skill described above, and `agent`, the agent-neutral instructions template `AGENTS.md` (with the
+protocol it links to) that any MCP agent uses (see [Agents](agents.md#any-other-agent)).
 
 | Path                     | What it serves                                                                      |
 | ------------------------ | ----------------------------------------------------------------------------------- |
@@ -105,7 +106,7 @@ An unknown agent or file answers `404`. Each agent's version covers only its own
 never changes another's version. Every path under `/skill/` follows the same access rule as `/skill/` itself (see
 [In service mode](#in-service-mode)).
 
-`skill_version` and `skill_install` take an optional `agent`, such as `claude`. Without it they answer for `claude`,
+`skill_version` and `skill_install` take an optional `agent`, such as `claude` or `agent`. Without it they answer for `claude`,
 exactly as before; an agent the server does not serve answers `invalid`, naming the agents it does.
 
 ## The endpoint
