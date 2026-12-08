@@ -341,7 +341,7 @@ card 的 branch 建在同一儲存庫另一張 task 或 bug 尚未進入預設�
   不論 base 多久才進入預設分支。看板會標示 merge 檢查已暫停。
 - **次數從頭計算。** base 變成 `merged` 時，疊在它上面且已通過的 card 會重新擁有完整的檢查次數，並立即開始檢查。
 - **base 被關閉會 block。** base 沒有 merge 就被關閉時，疊在它上面、尚未結束的 card 會移到 `blocked`，
-  並附上指出 base 的 comment；不會替它們 rebase。
+  並附上指出 base 的 comment；不會替它們 rebase。人在 Blocked 頁以一則回覆清除它的堆疊並解除阻擋，或關閉它。
 
 rebase 需要的 base branch 舊 tip 仍留在疊著的 card 的 `stacked on <key> at <sha>` comment 中：
 `stackedOn` 指的是 base card，不是 commit。agent 如何疊上與 restack card，見協定的
