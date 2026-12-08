@@ -567,6 +567,56 @@ func TestCloseStackedBlockedAPI(t *testing.T) {
 	}
 }
 
+// TestStackedOnAPI: a human sets or clears a card's stackedOn through PATCH, each change one link
+// event by the human; a base closed without merging blocks the card base_closed, and clearing the
+// stack lets it be unblocked.
+func TestStackedOnAPI(t *testing.T) {
+	e := newAPI(t)
+	e.seed(t)
+	url := "/api/v1/cards/" + ka(3)
+
+	c := ok[store.Card](t, e, "PATCH", url, `{"stackedOn":"`+strings.ToLower(ka(2))+`"}`, 200)
+	if c.StackedOn == nil || *c.StackedOn != ka(2) {
+		t.Fatalf("stacked = %v", c.StackedOn)
+	}
+	if ev := c.Activity[len(c.Activity)-1]; ev.Kind != "link" || ev.Text != "Stacked on "+ka(2) || ev.Actor.Kind != "human" {
+		t.Fatalf("stack event = %+v", ev)
+	}
+	if again := ok[store.Card](t, e, "PATCH", url, `{"stackedOn":"`+ka(2)+`"}`, 200); len(again.Activity) != len(c.Activity) {
+		t.Fatalf("same base logged %d events, want %d", len(again.Activity), len(c.Activity))
+	}
+	e.fail(t, "PATCH", "/api/v1/cards/"+ka(1), `{"stackedOn":"`+ka(3)+`"}`, "invalid") // a goal is never stacked
+
+	ok[store.Card](t, e, "POST", "/api/v1/cards/"+ka(2)+"/close", `{"text":"dropped"}`, 200)
+	if c = ok[store.Card](t, e, "GET", url, "", 200); c.Status != "blocked" || c.BlockCause == nil || *c.BlockCause != store.BlockBaseClosed {
+		t.Fatalf("stacked card after its base closed = %s, %v", c.Status, c.BlockCause)
+	}
+	c = ok[store.Card](t, e, "PATCH", url, `{"stackedOn":null}`, 200)
+	if c.StackedOn != nil || c.Status != "blocked" {
+		t.Fatalf("cleared = %v, %s", c.StackedOn, c.Status)
+	}
+	if ev := c.Activity[len(c.Activity)-1]; ev.Kind != "link" || ev.Text != "Stack cleared" || ev.Actor.Kind != "human" {
+		t.Fatalf("clear event = %+v", ev)
+	}
+	if again := ok[store.Card](t, e, "PATCH", url, `{"stackedOn":""}`, 200); len(again.Activity) != len(c.Activity) {
+		t.Fatalf("clearing an empty stack logged %d events, want %d", len(again.Activity), len(c.Activity))
+	}
+	if c = ok[store.Card](t, e, "POST", url+"/unblock", `{"to":"queued","text":"restacked onto main"}`, 200); c.Status != "queued" {
+		t.Fatalf("unblocked = %s", c.Status)
+	}
+
+	for _, tt := range []struct{ name, key, body, code string }{
+		{"itself", ka(3), `{"stackedOn":"` + ka(3) + `"}`, "invalid"},
+		{"closed base", ka(3), `{"stackedOn":"` + ka(2) + `"}`, "invalid"},
+		{"base not a task", ka(3), `{"stackedOn":"` + ka(1) + `"}`, "invalid"},
+		{"cross repo", ka(3), `{"stackedOn":"CO-` + repoB + `-1"}`, "cross_repo"},
+		{"missing base", ka(3), `{"stackedOn":"CO-` + repoA + `-99"}`, "not_found"},
+		{"not a string", ka(3), `{"stackedOn":1}`, "invalid"},
+	} {
+		t.Run(tt.name, func(t *testing.T) { e.fail(t, "PATCH", "/api/v1/cards/"+tt.key, tt.body, tt.code) })
+	}
+}
+
 func TestDependsOnAPI(t *testing.T) {
 	e := newAPI(t)
 	e.seed(t)
