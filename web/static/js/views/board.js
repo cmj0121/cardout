@@ -174,7 +174,7 @@ export function noticeKind({ total, shown, filtered }) {
 // The board's New card: its one primary action, an icon with its tip.
 export const newCardAction = (onClick, className = "") =>
   iconAction("button", {
-    name: "add",
+    name: "deal",
     label: t("create.title"),
     className: `icon-button-primary ${className}`.trim(),
     onClick,

@@ -234,6 +234,9 @@ test("the create form files a routine task when its box is ticked", async () => 
     });
     await settle();
     const form = root.querySelector(".create-form");
+    const submit = form.querySelector("button[type=submit]");
+    assert.equal(submit.getAttribute("aria-label"), "Create card");
+    assert.equal(submit.querySelector("svg").attrs.class, "icon icon-deal");
     const box = form.querySelector("input[name=routine]");
     assert.equal(box.disabled, false);
     box.checked = true;
