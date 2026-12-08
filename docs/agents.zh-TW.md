@@ -111,6 +111,91 @@ Read http://127.0.0.1:8080/skill/agent/ and install CardOut.
 Grok 的 instructions 都以它為基礎。範本在每次執行開頭以 `skill_version` 檢查版本，並以 `skill_install` 更新，兩者都帶
 `agent` `agent`（見 [MCP](mcp.zh-TW.md#依-agent-提供的-skill)）。
 
+### Codex
+
+Codex 方面，CardOut 支援 OpenAI 的 **Codex CLI**（`codex`，[`openai/codex`][codex-repo]）。它具備 CardOut agent
+需要的能力：連 remote streamable HTTP MCP server，bearer token 來自環境變數而不寫進檔案（[MCP][codex-mcp]、
+[config][codex-config]）；讀 `AGENTS.md` 作為 instructions（[AGENTS.md][codex-agents-md]）；以 headless
+`codex exec` 執行 shell、git 與 `gh`。
+
+伺服器在 `/skill/codex/` 提供 Codex 的 instructions（原始檔：範本 [`skill/agent/AGENTS.md`](../skill/agent/AGENTS.md)
+與 Codex 的差異 [`skill/codex/overlay.md`](../skill/codex/overlay.md)）。它的 `AGENTS.md` 就是不綁 agent 的範本，在
+伺服器啟動時由範本組出，只補上 Codex 的差異：檔案位置、Codex 自己 `AGENTS.md` 中的 CardOut 區塊、怎麼加 MCP
+server、協定的單一 agent 模式、run name 前綴與 `for_agent` `codex`、model ID、shell sandbox，以及怎麼問使用者。
+
+```text
+Read http://127.0.0.1:8080/skill/codex/ and install CardOut.
+```
+
+這個安裝索引會把 `AGENTS.md`、`references/protocol.md` 與 `VERSION` 下載到 `~/.codex/cardout/`（設了 `CODEX_HOME`
+時為 `$CODEX_HOME/cardout/`）。Codex 每個 session 都讀 `~/.codex/AGENTS.md`，在儲存庫中則讀其根目錄的 `AGENTS.md`，
+所以安裝接著在 `~/.codex/AGENTS.md`（或 `CARDOUT_AGENTS_MD` 指定的檔案，例如某個儲存庫的 `AGENTS.md`）中維護一段
+CardOut 區塊，位於 `<!-- BEGIN CARDOUT -->` 與 `<!-- END CARDOUT -->` 兩行之間。區塊只指向
+`~/.codex/cardout/AGENTS.md`。重複執行時只原地取代這段區塊，檔案其他每一行都保持原樣；標記不成對時在寫入前就停止。
+最後在 `~/.codex/config.toml` 加上 MCP server（見下方）。
+
+`card_pick` 的 `model` 是 Codex 所用的完整 model ID：Codex worker 依序使用啟動時指定的
+model（`codex -m <model>`）、所用 profile 或 `~/.codex/config.toml` 中的 `model`；都沒有時就問使用者，絕不猜測。
+
+#### Codex CLI 版本
+
+本頁對照 Codex CLI `0.174.0`（2026-12-04），即其 [releases 頁面][codex-releases]上最新的穩定版本；請使用此版本或
+更新版本。`codex --version` 顯示目前版本，`codex update` 更新。
+
+#### Codex 的 MCP server
+
+Codex 從 `~/.codex/config.toml`（設了 `CODEX_HOME` 時為 `$CODEX_HOME/config.toml`）的 `[mcp_servers.<name>]` 表讀取
+MCP server，受信任的專案還會讀其 `.codex/config.toml`（[MCP][codex-mcp]）。它支援兩種 transport，但沒有
+`transport` 鍵：有 `url` 的是 streamable HTTP server，有 `command` 的是本機 stdio 程序。CardOut 是 streamable HTTP
+server：
+
+```toml
+[mcp_servers.cardout]
+url = "http://127.0.0.1:8080/mcp"
+bearer_token_env_var = "CARDOUT_TOKEN"
+```
+
+| 鍵                     | 值                                                                 |
+| ---------------------- | ------------------------------------------------------------------ |
+| `url`                  | 伺服器的 MCP endpoint，`<origin>/mcp`。                            |
+| `bearer_token_env_var` | `CARDOUT_TOKEN`，填變數名稱而不是 token；不需要 token 時省略此鍵。 |
+
+Codex 連線時從 `CARDOUT_TOKEN` 讀出 token，以 `Authorization: Bearer <token>` 送出，所以 token 只留在環境變數，不會
+寫進檔案（[config][codex-config]）。從命令列加入時寫出的是同一張表：
+
+```sh
+codex mcp add cardout --url http://127.0.0.1:8080/mcp --bearer-token-env-var CARDOUT_TOKEN
+codex mcp list
+```
+
+`codex mcp list` 列出 Codex 已設定的 server。
+
+#### Codex 的安裝與更新
+
+上面的安裝索引會加入 instructions、CardOut 區塊與這筆 server 設定。Codex agent 在每次執行開始時以 `skill_version`
+檢查 instructions 版本；版本不同且你同意時，以 `skill_install` 取得安裝指令，兩者都帶 `agent` `codex`（見
+[MCP](mcp.zh-TW.md#依-agent-提供的-skill)）。該指令只改寫 `~/.codex/cardout/` 中的 `AGENTS.md`、
+`references/protocol.md` 與 `VERSION`，以及 CardOut 區塊。要更新放在某個儲存庫 `AGENTS.md` 中的區塊，執行時帶相同的
+`CARDOUT_AGENTS_MD`。
+
+#### 給 Codex 的 card
+
+Codex agent 每次執行都用協定的[單一 agent 模式](protocol.zh-TW.md#單一-agent-模式)，一次一張 card，先當
+coordinator 再當 worker，不啟動輔助 agent。它的 run name 是 `codex-<id>`、worker 是 `codex-<id>-<n>`，所以只給 Codex
+認領的 card 在建立時設 `for_agent` `codex`，或在 board 上把 **Agent** 設為 `codex`（見
+[Card](cards.zh-TW.md#agent-與-model)）。
+
+card 的 `model` 以 token 比對 Codex worker 回報的 ID（見 [MCP](mcp.zh-TW.md#輸入)），所以寫 model ID 或其中連續的
+token：例如 Codex [config reference][codex-config] 中的範例 `gpt-6.1-sol`，或 `gpt-6.1` 對應任何 `gpt-6.1` model；
+`gpt-6` 則對不到 `gpt-6.1-sol`，因為 `.` 留在它的 token 裡。只有 card 需要該 model 時才設定：跑在其他 model 的
+Codex 會略過這張 card，因為它無法啟動另一個 model。
+
+[codex-repo]: https://github.com/openai/codex
+[codex-mcp]: https://learn.chatgpt.com/docs/extend/mcp?surface=cli
+[codex-config]: https://learn.chatgpt.com/docs/config-file/config-reference
+[codex-agents-md]: https://learn.chatgpt.com/docs/agent-configuration/agents-md
+[codex-releases]: https://github.com/openai/codex/releases
+
 ### Grok
 
 Grok 方面，CardOut 只支援 xAI 官方的 **Grok Build**（`grok`，[`xai-org/grok-build`][grok-build]）。它具備
