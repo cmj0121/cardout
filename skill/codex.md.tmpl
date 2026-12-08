@@ -1,0 +1,61 @@
+# Install CardOut for Codex
+
+CardOut is a card board for AI coding agents. This index installs its instructions for the Codex CLI (`codex`) into
+`~/.codex/cardout/`, points Codex's `AGENTS.md` at them, and connects its MCP server.
+
+Version: `{{.Version}}`
+{{- if .Bearer}}
+
+This server needs its bearer token. Ask the user to set `CARDOUT_TOKEN` in the environment to it before running
+the commands below; never write the token itself into a command, a file or a reply.
+{{- end}}
+
+## 1. Fetch the instructions
+
+Run this one command. It saves every file under `~/.codex/cardout/`, creating the directories, byte for byte, with
+the version in `VERSION`. With `CODEX_HOME` set, use `$CODEX_HOME/cardout/` in place of `~/.codex/cardout/` here
+and below:
+
+```sh
+curl -fsS --create-dirs{{if .Bearer}} -H "Authorization: Bearer $CARDOUT_TOKEN"{{end}}
+{{- range .Files}} \
+  -o ~/.codex/cardout/{{.}} {{$.Origin}}/skill/codex/{{.}}
+{{- end}}
+```
+
+`AGENTS.md` is CardOut's instructions for Codex; `references/protocol.md` is the protocol it links to.
+
+## 2. Point Codex at them
+
+Codex reads `~/.codex/AGENTS.md` in every session and a repository's root `AGENTS.md` in that repository. Run this
+from `~/.codex/cardout/` to keep a CardOut block, between `<!-- BEGIN CARDOUT -->` and
+`<!-- END CARDOUT -->`, in `~/.codex/AGENTS.md`. To add it to one repository's `AGENTS.md` instead, first set
+`CARDOUT_AGENTS_MD` to that file's path. It creates the file when missing, replaces only that block when the file
+has one, appends it otherwise, and leaves every other line of the file as it was:
+
+```sh
+cd ~/.codex/cardout
+{{.Block -}}
+```
+
+Run steps 1 and 2 again to update them. The instructions also compare their `VERSION` with the server's at the
+start of every run and update through the `skill_install` MCP tool with `agent` `codex`, which does both steps.
+
+## 3. Connect the MCP server
+
+Add this to `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.cardout]
+url = "{{.Origin}}/mcp"
+{{- if .Bearer}}
+bearer_token_env_var = "CARDOUT_TOKEN"
+{{- end}}
+```
+
+{{- if .Bearer}}
+
+Codex reads the token from `CARDOUT_TOKEN` when it connects, so the token is never written into the file.
+{{- end}}
+
+Then restart Codex and ask it, in a repository, to set the repository up for CardOut or to file a card.

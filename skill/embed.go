@@ -38,6 +38,15 @@ var grokIndexText string
 //go:embed grok/overlay.md
 var grokOverlay string
 
+//go:embed codex.md.tmpl
+var codexIndexText string
+
+// codexOverlay holds only what Codex's instructions change in the agent-neutral template: its title
+// paragraph and its Platform notes.
+//
+//go:embed codex/overlay.md
+var codexOverlay string
+
 // ProtocolFile is the agent-neutral protocol, kept once under the claude skill and shared by
 // every agent whose instructions link to it.
 const ProtocolFile = "references/protocol.md"
@@ -56,16 +65,23 @@ type Agent struct {
 
 	fsys    fs.FS
 	index   *template.Template
+	block   string
 	names   func() []string
 	version func() string
 	install func() string
 }
 
 func newAgent(name string, fsys fs.FS, indexText string) *Agent {
-	a := &Agent{Name: name, fsys: fsys, index: template.Must(template.New(name).Parse(indexText))}
+	return newAgentWithBlock(name, fsys, indexText, "")
+}
+
+// newAgentWithBlock is newAgent for an agent whose install also keeps an instructions block in a file it does not
+// own: block is the sh script, run after the files are written, that does so.
+func newAgentWithBlock(name string, fsys fs.FS, indexText, block string) *Agent {
+	a := &Agent{Name: name, fsys: fsys, index: template.Must(template.New(name).Parse(indexText)), block: block}
 	a.names = sync.OnceValue(func() []string { return fileNames(a.fsys) })
 	a.version = sync.OnceValue(func() string { return hashFiles(a.fsys) })
-	a.install = sync.OnceValue(func() string { return installScript(a.fsys, a.version()) })
+	a.install = sync.OnceValue(func() string { return installScript(a.fsys, a.version()) + a.block })
 	return a
 }
 
@@ -97,16 +113,18 @@ func withProtocol(dir string) fs.FS {
 }
 
 // agents lists every agent CardOut serves a skill for, in name order: agent is the agent-neutral
-// instructions template (AGENTS.md) any MCP agent can use; grok is that template as a Grok Build skill.
+// instructions template (AGENTS.md) any MCP agent can use; codex is that template as the Codex CLI's
+// AGENTS.md instructions; grok is that template as a Grok Build skill.
 var agents = []*Agent{
 	newAgent("agent", withProtocol("agent"), agentIndexText),
 	newAgent("claude", sub("cardout"), claudeIndexText),
-	newAgent("grok", grokFiles(), grokIndexText),
+	newAgentWithBlock("codex", composedFiles("codex", "AGENTS.md", codexOverlay), codexIndexText, codexBlock),
+	newAgent("grok", composedFiles("grok", "SKILL.md", grokOverlay), grokIndexText),
 }
 
-// grokFiles returns Grok's skill: SKILL.md composed from the agent-neutral template and grokOverlay,
-// and the shared protocol.
-func grokFiles() fs.FS {
+// composedFiles returns an agent's files: file composed from the agent-neutral template and its overlay, and the
+// shared protocol.
+func composedFiles(agent, file, overlay string) fs.FS {
 	template, err := fs.ReadFile(sub("agent"), "AGENTS.md")
 	if err != nil {
 		panic(err)
@@ -116,7 +134,7 @@ func grokFiles() fs.FS {
 		panic(err)
 	}
 	return fstest.MapFS{
-		"SKILL.md":   &fstest.MapFile{Data: []byte(composeGrok(string(template), grokOverlay))},
+		file:         &fstest.MapFile{Data: []byte(compose(agent, string(template), overlay))},
 		ProtocolFile: &fstest.MapFile{Data: protocol},
 	}
 }
@@ -124,36 +142,61 @@ func grokFiles() fs.FS {
 // platformNotes is the heading of the template section an agent's overlay replaces with its own notes.
 const platformNotes = "\n## Platform notes\n"
 
-// composeGrok builds Grok's SKILL.md from the agent-neutral template: the overlay's frontmatter first, the
-// overlay's title paragraph and Platform notes in place of the template's, and agent grok in place of agent.
-// A template that no longer has a piece the overlay changes panics, so a test catches the drift.
-func composeGrok(template, overlay string) string {
-	front, body, ok := strings.Cut(strings.TrimPrefix(overlay, "---\n"), "\n---\n")
-	intro, notes, ok2 := strings.Cut(strings.TrimLeft(body, "\n"), platformNotes)
-	head, _, ok3 := strings.Cut(template, platformNotes)
-	if !strings.HasPrefix(overlay, "---\n") || !ok || !ok2 || !ok3 {
-		panic("grok overlay or agent template lacks its frontmatter or Platform notes")
+// compose builds an agent's instructions from the agent-neutral template: the overlay's frontmatter first when it
+// has one, the overlay's title paragraph and Platform notes in place of the template's, and the agent's name in
+// place of agent for the skill tools and the protocol's path. A template that no longer has a piece the overlay
+// changes panics, so a test catches the drift.
+func compose(agent, template, overlay string) string {
+	var front string
+	body := overlay
+	if strings.HasPrefix(overlay, "---\n") {
+		var ok bool
+		front, body, ok = strings.Cut(strings.TrimPrefix(overlay, "---\n"), "\n---\n")
+		if !ok {
+			panic(agent + " overlay does not close its frontmatter")
+		}
+		front = "---\n" + front + "\n---\n\n"
+	}
+	intro, notes, ok := strings.Cut(strings.TrimLeft(body, "\n"), platformNotes)
+	head, _, ok2 := strings.Cut(template, platformNotes)
+	if !ok || !ok2 {
+		panic(agent + " overlay or agent template lacks its Platform notes")
 	}
 	title, rest, ok := strings.Cut(head, "\n\n")
 	_, rest, ok2 = strings.Cut(rest, "\n\n")
 	if !ok || !ok2 || !strings.HasPrefix(intro, title+"\n\n") {
-		panic("grok overlay and agent template do not share their title")
+		panic(agent + " overlay and agent template do not share their title")
 	}
-	text := "---\n" + front + "\n---\n\n" + strings.TrimRight(intro, "\n") + "\n\n" + rest + platformNotes + notes
+	text := front + strings.TrimRight(intro, "\n") + "\n\n" + rest + platformNotes + notes
 	for _, r := range []struct {
 		old, new string
 		n        int
 	}{
-		{"with `agent` `agent`", "with `agent` `grok`", 2},
-		{"`/skill/agent/", "`/skill/grok/", 1},
+		{"with `agent` `agent`", "with `agent` `" + agent + "`", 2},
+		{"`/skill/agent/", "`/skill/" + agent + "/", 1},
 	} {
 		if got := strings.Count(text, r.old); got != r.n {
-			panic(fmt.Sprintf("agent template has %d of %q, grok overlay expects %d", got, r.old, r.n))
+			panic(fmt.Sprintf("agent template has %d of %q, %s overlay expects %d", got, r.old, agent, r.n))
 		}
 		text = strings.ReplaceAll(text, r.old, r.new)
 	}
 	return text
 }
+
+// The lines that open and close the CardOut block in an instructions file CardOut does not own.
+const (
+	blockBegin = "<!-- BEGIN CARDOUT -->"
+	blockEnd   = "<!-- END CARDOUT -->"
+)
+
+// codexBlock keeps the CardOut block in the Codex instructions file CARDOUT_AGENTS_MD names, else ../AGENTS.md
+// (Codex's global AGENTS.md beside ~/.codex/cardout/). Run from the directory holding Codex's AGENTS.md, it writes
+// a block pointing there between blockBegin and blockEnd: in place of the file's block when it has one, else at its
+// end, creating the file when missing. Every other line stays as it was, and the file is rewritten in place, so a
+// link or its mode is kept. Markers that do not pair stop it before it writes.
+//
+//go:embed codex/block.sh
+var codexBlock string
 
 // Agents returns every agent CardOut serves a skill for, in name order.
 func Agents() []*Agent { return slices.Clone(agents) }
@@ -252,7 +295,8 @@ func (a *Agent) render(origin string, bearer bool, others []string) ([]byte, err
 		Bearer  bool
 		Version string
 		Agents  []string
-	}{origin, a.InstallFiles(), bearer, a.Version(), others}); err != nil {
+		Block   string
+	}{origin, a.InstallFiles(), bearer, a.Version(), others, a.block}); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil

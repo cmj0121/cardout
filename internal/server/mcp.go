@@ -264,7 +264,7 @@ func rulesSource(repo store.Repo) string {
 }
 
 type skillIn struct {
-	Agent string `json:"agent,omitempty" jsonschema:"the agent whose skill to read, such as claude, agent (the agent-neutral AGENTS.md template) or grok (Grok Build); empty is claude, the skill at /skill/cardout/; an unknown agent is invalid"`
+	Agent string `json:"agent,omitempty" jsonschema:"the agent whose skill to read, such as claude, agent (the agent-neutral AGENTS.md template), codex (Codex CLI) or grok (Grok Build); empty is claude, the skill at /skill/cardout/; an unknown agent is invalid"`
 }
 
 // skillAgent returns the agent named name (empty is the default), or invalid naming every agent the server serves.
