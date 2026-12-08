@@ -203,6 +203,7 @@ test("the view icons are their own, apart from the action icons", () => {
     ["board", "blocked"],
     ["board", "closed"],
     ["blocked", "closed"],
+    ["deal", "add"],
   ];
   for (const [a, b] of pairs)
     assert.notDeepEqual(

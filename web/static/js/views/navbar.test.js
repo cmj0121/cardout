@@ -663,6 +663,7 @@ test("New card is the navbar's one primary, icon only, on the board only", async
   );
   const [tip] = primaries()[0].children.filter((c) => c.className === "tip");
   assert.equal(tip.textContent, "New card");
+  assert.equal(primaries()[0].children[0].attrs.class, "icon icon-deal");
   for (const [hash] of VIEWS.filter(([, view]) => view !== "board")) {
     await show(hash);
     assert.equal(primaries().length, 0, hash);

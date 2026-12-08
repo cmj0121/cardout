@@ -2026,6 +2026,7 @@ test("boardNotice offers one next step: New card, or Clear filter with the count
   assert.equal(byTag(empty, "button").length, 1);
   assert.equal(neu.attrs["aria-label"], "New card");
   assert.equal(cls(neu), "icon-button icon-button-primary");
+  assert.equal(cls(neu.children[0]), "icon icon-deal");
   assert.equal(neu.children[1].className, "tip");
   assert.equal(neu.children[1].textContent, "New card");
   assert.match(empty.textContent, /No cards yet/);
@@ -2062,6 +2063,7 @@ test("the board's one primary is New card, icon only with its tip, in Initial; a
     [["New card", "icon-button icon-button-primary add-card"]],
   );
   const [add] = primaries(initial);
+  assert.equal(cls(add.children[0]), "icon icon-deal");
   assert.equal(add.children[1].className, "tip");
   assert.equal(add.children[1].textContent, "New card");
   const queued = pile("queued", [], { ...opts, filtered: true });
