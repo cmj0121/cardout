@@ -121,14 +121,31 @@ CardOut agent 需要的能力：連 remote HTTP MCP server 並帶 `Authorization
 不支援社群版 [`superagent-ai/grok-cli`][grok-cli]：它自 2026-05-15 起沒有任何 commit 或 release，而且 MCP 的
 bearer token 會以明文存在 `.grok/settings.json`。
 
-尚有一個缺口：Grok Build 的文件沒有說明執行中的 agent 如何得知自己所用的 model ID，也就是 `card_pick` 的 `model`。
-Grok worker 如何回報它，由 card `CO-A87E66E8-95` 決定。
+伺服器在 `/skill/grok/` 以 Grok Build skill 的形式提供 Grok 的 instructions（原始檔：範本
+[`skill/agent/AGENTS.md`](../skill/agent/AGENTS.md) 與 Grok 的差異 [`skill/grok/overlay.md`](../skill/grok/overlay.md)）。
+它的 `SKILL.md` 就是不綁 agent 的範本，在伺服器啟動時由範本組出，只補上 Grok 的差異：skill frontmatter、檔案位置、
+怎麼加 MCP server、協定的單一 agent 模式、run name 前綴與 `for_agent` `grok`，以及 model ID。
+
+```text
+Read http://127.0.0.1:8080/skill/grok/ and install CardOut.
+```
+
+這個安裝索引會把 `SKILL.md`、`references/protocol.md` 與 `VERSION` 下載到 Grok 的全域 skills 目錄
+`~/.grok/skills/cardout/`（[skills][grok-skills]），只給一個專案用則是 `.grok/skills/cardout/`；並在
+`~/.grok/config.toml` 加上 MCP server，帶 `headers = { "Authorization" = "Bearer ${CARDOUT_TOKEN}" }`，由 Grok 從環境
+變數展開。安裝或更新只寫這三個檔，不碰 `AGENTS.md` 或其他 instructions 檔，所以重複執行也保留使用者的其他內容。
+skill 以 `skill_version` 檢查版本、以 `skill_install` 更新，兩者都帶 `agent` `grok`。
+
+Grok Build 不會告訴執行中的 agent 它所用的 model ID，也就是 `card_pick` 的 `model`。Grok worker 依序使用啟動時指定的
+model（`grok -m <model>`）、`GROK_DEFAULT_MODEL`、`~/.grok/config.toml` 的 `[models] default`；都沒有時就問使用者，
+絕不猜測。
 
 [grok-build]: https://github.com/xai-org/grok-build
 [grok-mcp]: https://docs.grok.com/build/features/mcp-servers
 [grok-settings]: https://docs.grok.com/build/settings/reference
 [grok-rules]: https://docs.grok.com/build/features/project-rules
 [grok-headless]: https://docs.grok.com/build/cli/headless-scripting
+[grok-skills]: https://docs.grok.com/build/features/skills-plugins-marketplaces
 [grok-cli]: https://github.com/superagent-ai/grok-cli
 
 ## Agent 能做的事
