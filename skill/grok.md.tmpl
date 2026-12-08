@@ -1,0 +1,47 @@
+# Install CardOut for Grok
+
+CardOut is a card board for AI coding agents. This index installs its instructions for Grok Build (`grok`) as the
+`cardout` skill and connects its MCP server.
+
+Version: `{{.Version}}`
+{{- if .Bearer}}
+
+This server needs its bearer token. Ask the user to set `CARDOUT_TOKEN` in the environment to it before running
+the commands below; never write the token itself into a command, a file or a reply.
+{{- end}}
+
+## 1. Fetch the skill
+
+Run this one command. It saves every file under `~/.grok/skills/cardout/`, Grok's global skills directory, creating
+the directories, byte for byte, with the version in `VERSION`:
+
+```sh
+curl -fsS --create-dirs{{if .Bearer}} -H "Authorization: Bearer $CARDOUT_TOKEN"{{end}}
+{{- range .Files}} \
+  -o ~/.grok/skills/cardout/{{.}} {{$.Origin}}/skill/grok/{{.}}
+{{- end}}
+```
+
+To install for one project only, run it from that project's root with `.grok/skills/cardout/` in place of
+`~/.grok/skills/cardout/`. It writes only these files: never `AGENTS.md`, another instructions file or another
+skill. Run the same command again to update them; the skill also compares its `VERSION` with the server's at the
+start of every run and updates through the `skill_install` MCP tool with `agent` `grok`.
+
+## 2. Connect the MCP server
+
+Add this to `~/.grok/config.toml`:
+
+```toml
+[mcp_servers.cardout]
+url = "{{.Origin}}/mcp"
+{{- if .Bearer}}
+headers = { "Authorization" = "Bearer ${CARDOUT_TOKEN}" }
+{{- end}}
+```
+
+{{- if .Bearer}}
+
+Grok expands `${CARDOUT_TOKEN}` from the environment when it loads the file, so the token is never written into it.
+{{- end}}
+
+Then restart Grok and ask it, in a repository, to set the repository up for CardOut or to file a card.
