@@ -176,6 +176,27 @@ func TestMCPSkillToolsTakeAnAgent(t *testing.T) {
 	}
 }
 
+// TestMCPSkillToolsServeGrok: skill_version and skill_install with agent grok answer Grok's own skill, whose command
+// writes only its SKILL.md, the shared protocol and VERSION.
+func TestMCPSkillToolsServeGrok(t *testing.T) {
+	sess := mcpSession(t, mcpServer(t).URL)
+	grok, ok := skill.Lookup("grok")
+	if !ok {
+		t.Fatal("no grok agent")
+	}
+	if got := call[skillVersionOut](t, sess, "skill_version", map[string]any{"agent": "grok"}); got.Version != grok.Version() ||
+		got.Version == skill.Default().Version() {
+		t.Errorf("skill_version grok = %q, want its own %q", got.Version, grok.Version())
+	}
+	got := call[skillInstallOut](t, sess, "skill_install", map[string]any{"agent": "grok"})
+	if want := []string{"SKILL.md", skill.ProtocolFile, skill.VersionFile}; !slices.Equal(got.Files, want) {
+		t.Errorf("skill_install grok files = %v, want %v", got.Files, want)
+	}
+	if !strings.Contains(got.Command, "cat > 'SKILL.md' <<'") || strings.Contains(got.Command, "AGENTS.md' <<'") {
+		t.Errorf("skill_install grok command does not write SKILL.md alone:\n%s", got.Command)
+	}
+}
+
 func TestMCPRemovedMergeToolsSayWhere(t *testing.T) {
 	sess := mcpSession(t, mcpServer(t).URL)
 	for _, name := range []string{"merge_due", "merge_report"} {
