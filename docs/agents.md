@@ -101,6 +101,27 @@ changes: every other entry is kept, and a map that does not parse is left as it 
 `default`. An agent token of another workspace answers `not_found` there, so for that workspace's repositories clone
 them yourself and add their entries to the map by hand, in the format above.
 
+### Grok
+
+For Grok, CardOut supports xAI's official **Grok Build** (`grok`, [`xai-org/grok-build`][grok-build]) and only
+that. It covers what a CardOut agent needs: a remote HTTP MCP server with an `Authorization: Bearer` header whose
+token comes from an environment variable, not a file ([MCP servers][grok-mcp], [settings][grok-settings]);
+`AGENTS.md` and `CLAUDE.md` as instructions ([project rules][grok-rules]); and headless `grok -p` running shell,
+git and `gh` ([headless][grok-headless]).
+
+The community [`superagent-ai/grok-cli`][grok-cli] is not supported: it has had no commit or release since
+2026-05-15, and it keeps an MCP bearer token in plain text in `.grok/settings.json`.
+
+One gap is open: Grok Build's documentation does not say how a running agent learns the model ID it runs on, the
+`model` that `card_pick` takes. Card `CO-A87E66E8-95` settles how a Grok worker reports it.
+
+[grok-build]: https://github.com/xai-org/grok-build
+[grok-mcp]: https://docs.grok.com/build/features/mcp-servers
+[grok-settings]: https://docs.grok.com/build/settings/reference
+[grok-rules]: https://docs.grok.com/build/features/project-rules
+[grok-headless]: https://docs.grok.com/build/cli/headless-scripting
+[grok-cli]: https://github.com/superagent-ai/grok-cli
+
 ## What an agent can do
 
 | Action                  | What happens                                                                            |

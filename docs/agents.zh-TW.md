@@ -95,6 +95,26 @@ clone 的 `origin`（git config 中寫的值）必須是該儲存庫的 URL。�
 在 service 模式下，請把 `CARDOUT_TOKEN` 設為伺服器的 token，或 `default` 的 agent token。其他 workspace 的 agent token
 在那裡會回 `not_found`，所以那個 workspace 的儲存庫請自行 clone，再依上面的格式手動把項目加入對照檔。
 
+### Grok
+
+Grok 方面，CardOut 只支援 xAI 官方的 **Grok Build**（`grok`，[`xai-org/grok-build`][grok-build]）。它具備
+CardOut agent 需要的能力：連 remote HTTP MCP server 並帶 `Authorization: Bearer` header，token 來自環境變數而不寫進
+檔案（[MCP servers][grok-mcp]、[settings][grok-settings]）；讀 `AGENTS.md` 與 `CLAUDE.md` 作為 instructions
+（[project rules][grok-rules]）；以 headless `grok -p` 執行 shell、git 與 `gh`（[headless][grok-headless]）。
+
+不支援社群版 [`superagent-ai/grok-cli`][grok-cli]：它自 2026-05-15 起沒有任何 commit 或 release，而且 MCP 的
+bearer token 會以明文存在 `.grok/settings.json`。
+
+尚有一個缺口：Grok Build 的文件沒有說明執行中的 agent 如何得知自己所用的 model ID，也就是 `card_pick` 的 `model`。
+Grok worker 如何回報它，由 card `CO-A87E66E8-95` 決定。
+
+[grok-build]: https://github.com/xai-org/grok-build
+[grok-mcp]: https://docs.grok.com/build/features/mcp-servers
+[grok-settings]: https://docs.grok.com/build/settings/reference
+[grok-rules]: https://docs.grok.com/build/features/project-rules
+[grok-headless]: https://docs.grok.com/build/cli/headless-scripting
+[grok-cli]: https://github.com/superagent-ai/grok-cli
+
 ## Agent 能做的事
 
 | 動作             | 結果                                                                            |
