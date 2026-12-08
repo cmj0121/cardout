@@ -140,6 +140,58 @@ Grok Build 不會告訴執行中的 agent 它所用的 model ID，也就是 `car
 model（`grok -m <model>`）、`GROK_DEFAULT_MODEL`、`~/.grok/config.toml` 的 `[models] default`；都沒有時就問使用者，
 絕不猜測。
 
+#### Grok Build 版本
+
+本頁對照 Grok Build `1.0.45`（2026-09-29），即其 [changelog][grok-changelog] 中最新的版本；請使用此版本或更新版本。
+`grok --version` 顯示目前版本，`grok update` 更新（[getting started][grok-start]）。
+
+#### MCP server
+
+Grok 從 `~/.grok/config.toml`（設了 `GROK_HOME` 時為 `$GROK_HOME/config.toml`）與專案的 `.grok/config.toml` 的
+`[mcp_servers.<name>]` 表讀取 MCP server，專案中同名的 server 會整個取代使用者的設定（[MCP servers][grok-mcp]、
+[settings][grok-settings]）。沒有 `transport` 鍵：有 `url` 的是 remote HTTP server，有 `command` 的是本機 stdio
+程序。CardOut 是 remote server：
+
+```toml
+[mcp_servers.cardout]
+url = "http://127.0.0.1:8080/mcp"
+headers = { "Authorization" = "Bearer ${CARDOUT_TOKEN}" }
+```
+
+| 鍵        | 值                                                                              |
+| --------- | ------------------------------------------------------------------------------- |
+| `url`     | 伺服器的 MCP endpoint，`<origin>/mcp`。                                         |
+| `headers` | `Authorization`，token 寫成 `${CARDOUT_TOKEN}`；不需要 token 時省略 `headers`。 |
+
+Grok 載入設定檔時展開 `url` 與 `headers` 中的 `${VAR}`，所以 token 只留在環境變數，不會寫進檔案。改用
+`bearer_token_env_var = "CARDOUT_TOKEN"`（填變數名稱）效果相同。要從命令列加入時，header 用單引號括起來，讓 shell
+原樣寫入 `${CARDOUT_TOKEN}` 而不是 token 本身：
+
+```sh
+grok mcp add --transport http cardout http://127.0.0.1:8080/mcp --header 'Authorization: Bearer ${CARDOUT_TOKEN}'
+grok mcp doctor cardout
+```
+
+加 `--scope project` 則改寫到 `.grok/config.toml`；`grok mcp doctor` 檢查連線。Grok 把每個 tool 顯示為
+`cardout__<tool>`，例如 `cardout__card_pick`。
+
+#### 安裝與更新
+
+上面的安裝索引會加入 skill 與這筆 server 設定。Grok agent 在每次執行開始時以 `skill_version` 檢查 skill 版本；版本
+不同且你同意時，以 `skill_install` 取得安裝指令，兩者都帶 `agent` `grok`（見 [MCP](mcp.zh-TW.md#依-agent-提供的-skill)）。
+該指令只改寫 `SKILL.md`、`references/protocol.md` 與 `VERSION`。
+
+#### 給 Grok 的 card
+
+Grok agent 每次執行都用協定的[單一 agent 模式](protocol.zh-TW.md#單一-agent-模式)，一次一張 card，先當
+coordinator 再當 worker，不啟動輔助 agent。它的 run name 是 `grok-<id>`、worker 是 `grok-<id>-<n>`，所以只給 Grok 認領的 card
+在建立時設 `for_agent` `grok`，或在 board 上把 **Agent** 設為 `grok`（見 [Card](cards.zh-TW.md#agent-與-model)）。
+
+card 的 `model` 以 token 比對 Grok worker 回報的 ID（見 [MCP](mcp.zh-TW.md#輸入)），所以寫 Grok 的 model ID 或其中
+連續的 token：例如 Grok [settings][grok-settings] 中的範例 ID `grok-build`，或 `grok-4` 對應 `grok-4` model，跑在
+`grok-40` 的 worker 不會認領。只有 card 需要該 model 時才設定：跑在其他 model 的 Grok 會略過這張 card，因為它無法
+啟動另一個 model。
+
 [grok-build]: https://github.com/xai-org/grok-build
 [grok-mcp]: https://docs.grok.com/build/features/mcp-servers
 [grok-settings]: https://docs.grok.com/build/settings/reference
@@ -147,6 +199,8 @@ model（`grok -m <model>`）、`GROK_DEFAULT_MODEL`、`~/.grok/config.toml` 的 
 [grok-headless]: https://docs.grok.com/build/cli/headless-scripting
 [grok-skills]: https://docs.grok.com/build/features/skills-plugins-marketplaces
 [grok-cli]: https://github.com/superagent-ai/grok-cli
+[grok-changelog]: https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-shell/CHANGELOG.md
+[grok-start]: https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/01-getting-started.md
 
 ## Agent 能做的事
 

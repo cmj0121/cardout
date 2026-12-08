@@ -151,6 +151,63 @@ Grok Build does not tell a running agent the model ID it runs on, the `model` th
 passes the model it was started with (`grok -m <model>`), else `GROK_DEFAULT_MODEL`, else `[models] default` in
 `~/.grok/config.toml`; when none says, it asks the user and never guesses.
 
+#### Grok Build version
+
+This page was checked against Grok Build `1.0.45` (2026-09-29), the latest release in its
+[changelog][grok-changelog]; use that version or later. `grok --version` shows yours and `grok update` updates it
+([getting started][grok-start]).
+
+#### MCP server
+
+Grok reads MCP servers from `[mcp_servers.<name>]` tables in `~/.grok/config.toml` (`$GROK_HOME/config.toml` when
+`GROK_HOME` is set) and in a project's `.grok/config.toml`, whose server of the same name replaces the user's
+whole ([MCP servers][grok-mcp], [settings][grok-settings]). There is no `transport` key: a server with `url` is a
+remote HTTP server, one with `command` a local stdio process. CardOut is a remote server:
+
+```toml
+[mcp_servers.cardout]
+url = "http://127.0.0.1:8080/mcp"
+headers = { "Authorization" = "Bearer ${CARDOUT_TOKEN}" }
+```
+
+| Key       | Value                                                                                          |
+| --------- | ---------------------------------------------------------------------------------------------- |
+| `url`     | The server's MCP endpoint, `<origin>/mcp`.                                                     |
+| `headers` | `Authorization` with the token as `${CARDOUT_TOKEN}`; leave `headers` out when none is needed. |
+
+Grok expands `${VAR}` in `url` and `headers` when it loads the file, so the token stays in the environment, never in
+the file. The key `bearer_token_env_var = "CARDOUT_TOKEN"`, which names the variable instead, does the same. To add
+the entry from the command line, quote the header in single quotes so the shell writes `${CARDOUT_TOKEN}` as it is
+instead of the token:
+
+```sh
+grok mcp add --transport http cardout http://127.0.0.1:8080/mcp --header 'Authorization: Bearer ${CARDOUT_TOKEN}'
+grok mcp doctor cardout
+```
+
+`--scope project` writes it to `.grok/config.toml` instead, and `grok mcp doctor` checks the connection. Grok shows
+each tool as `cardout__<tool>`, such as `cardout__card_pick`.
+
+#### Install and update
+
+The install index above adds the skill and this server entry. A Grok agent checks the skill's version at the start
+of every run with `skill_version` and, when it differs and you agree, fetches the install command with
+`skill_install`, both with `agent` `grok` (see [MCP](mcp.md#skills-per-agent)). The command rewrites only
+`SKILL.md`, `references/protocol.md` and `VERSION`.
+
+#### Cards for Grok
+
+A Grok agent works every run in the protocol's
+[single-agent mode](../skill/cardout/references/protocol.md#single-agent-mode), one card at a time, as coordinator
+and then worker, and starts no helper agents. Its run name is `grok-<id>` and its workers `grok-<id>-<n>`, so a
+card only Grok may pick has `for_agent` `grok` when filed, or **Agent** `grok` on the board (see
+[Cards](cards.md#agent-and-model)).
+
+A card's `model` matches the ID a Grok worker reports token by token (see [MCP](mcp.md#inputs)), so write the Grok
+model ID or a run of its tokens: `grok-build`, the example ID in Grok's [settings][grok-settings], or `grok-4` for a
+`grok-4` model, which a worker on `grok-40` does not pick. Set it only when the card needs that model: a Grok run
+on another model skips the card, since it cannot start another model.
+
 [grok-build]: https://github.com/xai-org/grok-build
 [grok-mcp]: https://docs.grok.com/build/features/mcp-servers
 [grok-settings]: https://docs.grok.com/build/settings/reference
@@ -158,6 +215,8 @@ passes the model it was started with (`grok -m <model>`), else `GROK_DEFAULT_MOD
 [grok-headless]: https://docs.grok.com/build/cli/headless-scripting
 [grok-skills]: https://docs.grok.com/build/features/skills-plugins-marketplaces
 [grok-cli]: https://github.com/superagent-ai/grok-cli
+[grok-changelog]: https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-shell/CHANGELOG.md
+[grok-start]: https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/01-getting-started.md
 
 ## What an agent can do
 
