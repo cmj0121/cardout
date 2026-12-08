@@ -193,6 +193,28 @@ func TestSkillServesEachAgent(t *testing.T) {
 	}
 }
 
+// TestSkillServesAgentTemplate: the agent-neutral instructions template has a fixed path, with its version.
+func TestSkillServesAgentTemplate(t *testing.T) {
+	a, ok := skill.Lookup("agent")
+	if !ok {
+		t.Fatal("no agent-neutral agent")
+	}
+	want, err := fs.ReadFile(a.Files(), "AGENTS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := serve(t, "/skill/agent/AGENTS.md", nil); rec.Code != http.StatusOK || rec.Body.String() != string(want) ||
+		rec.Header().Get("Content-Type") != markdownType {
+		t.Errorf("GET /skill/agent/AGENTS.md = %d %q, want the template", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	if rec := serve(t, "/skill/agent/VERSION", nil); rec.Code != http.StatusOK || rec.Body.String() != a.Version()+"\n" {
+		t.Errorf("GET /skill/agent/VERSION = %d %q, want %s", rec.Code, rec.Body, a.Version())
+	}
+	if rec := serve(t, "/skill/agent/SKILL.md", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("GET /skill/agent/SKILL.md = %d, want 404", rec.Code)
+	}
+}
+
 func TestSkillUnknownAgentIs404(t *testing.T) {
 	for _, path := range []string{"/skill/nope/", "/skill/nope/SKILL.md", "/skill/nope/VERSION", "/skill/claude/nope.md", "/skill/claude/references"} {
 		if rec := serve(t, path, nil); rec.Code != http.StatusNotFound {
