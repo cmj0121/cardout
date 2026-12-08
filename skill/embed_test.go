@@ -1467,3 +1467,147 @@ func TestProtocolHasSingleAgentMode(t *testing.T) {
 		}
 	}
 }
+
+// TestAgentTemplateIsServed: the agent-neutral instructions template is its own agent, AGENTS.md plus the one
+// protocol it links to, embedded in the binary.
+func TestAgentTemplateIsServed(t *testing.T) {
+	a, ok := Lookup("agent")
+	if !ok {
+		t.Fatal(`Lookup("agent") found no agent`)
+	}
+	if want := []string{"AGENTS.md", ProtocolFile, VersionFile}; !slices.Equal(a.InstallFiles(), want) {
+		t.Errorf("agent installs %v, want %v", a.InstallFiles(), want)
+	}
+	shared, err := fs.ReadFile(a.Files(), ProtocolFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := fs.ReadFile(Files(), ProtocolFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(shared) != string(own) {
+		t.Errorf("agent's %s is not the claude skill's protocol", ProtocolFile)
+	}
+	for _, name := range []string{"AGENTS.md", ProtocolFile} {
+		if !strings.Contains(a.InstallCommand(), "cat > '"+name+"' <<'") {
+			t.Errorf("agent install command does not write %s", name)
+		}
+	}
+}
+
+// TestAgentTemplateCoversRun: the template connects, checks the run, files cards and works them in single-agent
+// mode, linking each rule to the protocol rather than restating it.
+func TestAgentTemplateCoversRun(t *testing.T) {
+	a, _ := Lookup("agent")
+	data, err := fs.ReadFile(a.Files(), "AGENTS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	for _, want := range []string{
+		"## Connect", "<origin>/mcp", "## Every run", "`skill_version` with `agent` `agent`",
+		"`skill_install` with `agent` `agent`", "`repo_register`", "`repo_sync`", "`defaults_yaml`",
+		"## Filing cards", "`card_list`", "`card_file`", "`card_file_tree`", "## Working cards",
+		"(references/protocol.md#single-agent-mode)", "(references/protocol.md#the-loop)",
+		"(references/protocol.md#working-a-card)", "(references/protocol.md#repository-and-rules)",
+		"(references/protocol.md#outcome-line)", "(references/protocol.md#rules-file-guard)", "`pick_token`",
+		"`card_renew`", "`run_report`", "## Platform notes", "the protocol wins",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("AGENTS.md never mentions %q", want)
+		}
+	}
+	// It links the protocol's rules, never copies them.
+	for _, copied := range []string{"--end-of-options", "| `agent_failed`", "two failures in a row", "```text\ninitial"} {
+		if strings.Contains(text, copied) {
+			t.Errorf("AGENTS.md restates the protocol's %q", copied)
+		}
+	}
+}
+
+// TestAgentTemplateIsAgentNeutral: neither the template nor its install index names a Claude Code tool or path.
+func TestAgentTemplateIsAgentNeutral(t *testing.T) {
+	a, _ := Lookup("agent")
+	data, err := fs.ReadFile(a.Files(), "AGENTS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := a.Index("http://example.test:9000", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{"AGENTS.md": string(data), "agent index": string(index)} {
+		for _, tool := range []string{
+			"mcp__", "`Agent`", "Agent tool", "SendMessage", "ScheduleWakeup", "TaskStop", "TaskCreate",
+			"AskUserQuestion", "Skill tool", ".claude/", "claude mcp", "sub-agent",
+		} {
+			if strings.Contains(text, tool) {
+				t.Errorf("%s names the Claude Code specific %q", name, tool)
+			}
+		}
+		if strings.Contains(strings.ToLower(text), "claude") {
+			t.Errorf("%s names Claude", name)
+		}
+	}
+}
+
+// TestAgentTemplateLinksResolve: every relative link in the template names one of its files and a heading there.
+func TestAgentTemplateLinksResolve(t *testing.T) {
+	a, _ := Lookup("agent")
+	files := map[string]string{}
+	for _, name := range a.names() {
+		data, err := fs.ReadFile(a.Files(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[name] = string(data)
+	}
+	for _, m := range mdLink.FindAllStringSubmatch(files["AGENTS.md"], -1) {
+		target, fragment, _ := strings.Cut(m[1], "#")
+		resolved := "AGENTS.md"
+		if target != "" {
+			resolved = path.Clean(target)
+		}
+		body, ok := files[resolved]
+		if !ok {
+			t.Errorf("AGENTS.md links %q: no file %s", m[1], resolved)
+			continue
+		}
+		if fragment != "" && !headingSlugs(body)[fragment] {
+			t.Errorf("AGENTS.md links %q: %s has no heading #%s", m[1], resolved, fragment)
+		}
+	}
+}
+
+// TestAgentTemplateVersion: the template's version covers AGENTS.md and the protocol, and its index installs it.
+func TestAgentTemplateVersion(t *testing.T) {
+	a, _ := Lookup("agent")
+	if !regexp.MustCompile(`^[0-9a-f]{12}$`).MatchString(a.Version()) || a.Version() == Default().Version() {
+		t.Errorf("agent version %q, claude %q: want its own 12 hex characters", a.Version(), Default().Version())
+	}
+	index, err := a.Index("http://example.test:9000", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(index)
+	for _, want := range []string{
+		"Version: `" + a.Version() + "`", "-o ~/.cardout/agent/AGENTS.md http://example.test:9000/skill/agent/AGENTS.md",
+		"-o ~/.cardout/agent/" + ProtocolFile + " http://example.test:9000/skill/agent/" + ProtocolFile,
+		"-o ~/.cardout/agent/VERSION http://example.test:9000/skill/agent/VERSION", "http://example.test:9000/mcp",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("agent index never mentions %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "CARDOUT_TOKEN") {
+		t.Errorf("standalone agent index names the token:\n%s", text)
+	}
+	bearer, err := a.Index("http://example.test:9000", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(bearer), `-H "Authorization: Bearer $CARDOUT_TOKEN"`) {
+		t.Errorf("service-mode agent index sends no bearer header:\n%s", bearer)
+	}
+}

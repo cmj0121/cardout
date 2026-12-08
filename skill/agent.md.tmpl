@@ -1,0 +1,47 @@
+# Install CardOut instructions for any agent
+
+CardOut is a card board for AI coding agents. These instructions work for any agent that speaks MCP: fetch them,
+point the agent's own instructions file at them, and connect the MCP server.
+
+Version: `{{.Version}}`
+{{- if .Bearer}}
+
+This server needs its bearer token. Ask the user to set `CARDOUT_TOKEN` in the environment to it before running
+the commands below; never write the token itself into a command, a file or a reply.
+{{- end}}
+
+## 1. Fetch the instructions
+
+Run this one command. It saves every file under `~/.cardout/agent/`, creating the directories, byte for byte, with
+the version in `VERSION`:
+
+```sh
+curl -fsS --create-dirs{{if .Bearer}} -H "Authorization: Bearer $CARDOUT_TOKEN"{{end}}
+{{- range .Files}} \
+  -o ~/.cardout/agent/{{.}} {{$.Origin}}/skill/agent/{{.}}
+{{- end}}
+```
+
+`AGENTS.md` is the template; `references/protocol.md` is the protocol it links to. Run the same command again to
+update them; the instructions also compare their `VERSION` with the server's at the start of every run.
+
+## 2. Use them
+
+Make the agent read `~/.cardout/agent/AGENTS.md`: reference it from its instructions file (such as the project's
+`AGENTS.md`), so its relative links reach `references/protocol.md`. A copy placed elsewhere finds the protocol at
+{{.Origin}}/skill/agent/references/protocol.md. Add your platform's differences under its **Platform notes**.
+
+## 3. Connect the MCP server
+
+Add a streamable HTTP MCP server named `cardout` at:
+
+```text
+{{.Origin}}/mcp
+```
+
+{{- if .Bearer}}
+
+Send the header `Authorization: Bearer $CARDOUT_TOKEN` with it.
+{{- end}}
+
+Then restart the agent and ask it, in a repository, to set the repository up for CardOut or to file a card.

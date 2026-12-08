@@ -85,8 +85,9 @@ skill 每次執行開始時，會比對本機的 `VERSION` 與 `skill_version`�
 
 ### 依 agent 提供的 skill
 
-伺服器為它認得的每個 agent 各提供一份 skill，各有自己的檔案、安裝索引與版本。目前只有 `claude`，即上面所說的 skill；
-其他 agent 由各自的 card 補上。
+伺服器為它認得的每個 agent 各提供一份 skill，各有自己的檔案、安裝索引與版本。目前有 `claude`，即上面所說的 skill；
+以及 `agent`，任何 MCP agent 都能用的不綁 agent instructions 範本 `AGENTS.md`（連同它所連到的協定，見
+[Agent](agents.zh-TW.md#其他-agent)）。
 
 | 路徑                     | 提供的內容                                                             |
 | ------------------------ | ---------------------------------------------------------------------- |
@@ -98,7 +99,7 @@ skill 每次執行開始時，會比對本機的 `VERSION` 與 `skill_version`�
 未知的 agent 或檔案回應 `404`。每個 agent 的版本只涵蓋自己的檔案，因此修改一個 agent 的 skill 不會改變其他 agent 的
 版本。`/skill/` 底下的每個路徑都與 `/skill/` 本身遵循相同的存取規則（見 [service 模式](#service-模式下)）。
 
-`skill_version` 與 `skill_install` 接受選填的 `agent`，例如 `claude`。未帶時回應 `claude` 的內容，與以前完全相同；
+`skill_version` 與 `skill_install` 接受選填的 `agent`，例如 `claude` 或 `agent`。未帶時回應 `claude` 的內容，與以前完全相同；
 伺服器不提供的 agent 回應 `invalid`，並列出它提供的 agent。
 
 ## 端點

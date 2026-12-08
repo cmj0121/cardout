@@ -101,6 +101,24 @@ changes: every other entry is kept, and a map that does not parse is left as it 
 `default`. An agent token of another workspace answers `not_found` there, so for that workspace's repositories clone
 them yourself and add their entries to the map by hand, in the format above.
 
+### Any other agent
+
+An agent other than Claude Code starts from the agent-neutral instructions template, `AGENTS.md`, which the server
+serves at `/skill/agent/AGENTS.md` (source: [`skill/agent/AGENTS.md`](../skill/agent/AGENTS.md)). It says how to
+connect the MCP server, what to check at the start of every run (version, repository, rules), how to file cards and
+how to work them in the protocol's [single-agent mode](protocol.md); every rule links to the protocol instead of
+restating it, and it names no Claude Code tool.
+
+```text
+Read http://127.0.0.1:8080/skill/agent/ and install CardOut.
+```
+
+That install index fetches `AGENTS.md`, the protocol it links to (`references/protocol.md`) and `VERSION` into
+`~/.cardout/agent/`. Reference that `AGENTS.md` from the agent's own instructions file, and add only what your
+platform does differently under its **Platform notes**: Codex and Grok instructions build on it. The template
+checks its version at the start of every run with `skill_version` and updates through `skill_install`, both with
+`agent` `agent` (see [MCP](mcp.md#skills-per-agent)).
+
 ### Grok
 
 For Grok, CardOut supports xAI's official **Grok Build** (`grok`, [`xai-org/grok-build`][grok-build]) and only

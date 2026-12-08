@@ -170,7 +170,7 @@ func TestMCPSkillToolsTakeAnAgent(t *testing.T) {
 	}
 	for _, name := range []string{"skill_version", "skill_install"} {
 		res := callTool(t, sess, name, map[string]any{"agent": "nope"})
-		if !res.IsError || !strings.HasPrefix(resultText(res), "invalid: agent must be one of: claude") {
+		if !res.IsError || !strings.HasPrefix(resultText(res), "invalid: agent must be one of: "+strings.Join(skill.AgentNames(), ", ")) {
 			t.Errorf("%s agent nope: isError = %v, text = %q", name, res.IsError, resultText(res))
 		}
 	}
