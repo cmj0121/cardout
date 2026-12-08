@@ -123,6 +123,11 @@ export const decidesProposal = (card) =>
 // A card the board blocked at its pick for having no acceptance criteria.
 export const needsAc = (card) => card.blockCause === "missing_ac";
 
+// A card blocked because the card it is stacked on was closed without
+// merging, still stacked on it: unblocking it clears the stack first.
+export const clearsStack = (card) =>
+  card.blockCause === "base_closed" && !!card.stackedOn;
+
 const sameList = (a, b) =>
   a.length === b.length && a.every((x, i) => x === b[i]);
 
@@ -131,7 +136,8 @@ const sameList = (a, b) =>
 // Close. Every send needs a reply. onSend(to, text): to is null for Close.
 // A missing_ac card also gets its criteria, one per line, saved on their own
 // with onSaveAc(ac): saving never moves the card, and Unblock waits until
-// the saved criteria are not empty and no edit is left unsaved.
+// the saved criteria are not empty and no edit is left unsaved. A card that
+// clearsStack says so, and its Unblock clears the stack and unblocks.
 export function replyForm(
   card,
   { onSend, onCancel, onSaveAc = null, text: typed = "", ac: draft = null },
@@ -168,8 +174,16 @@ export function replyForm(
       className: `${className} reply-send`,
       dataset: { to },
     });
+  const unstack = clearsStack(card);
   const sends = select
-    ? [send("unblock", t("status.unblockSend"), "icon-button-primary", "")]
+    ? [
+        send(
+          "unblock",
+          t(unstack ? "status.clearStackSend" : "status.unblockSend"),
+          "icon-button-primary",
+          "",
+        ),
+      ]
     : [
         send(
           "queue",
@@ -239,6 +253,12 @@ export function replyForm(
         field(t("field.ac"), ac, acHint()),
         h("div", { class: "reply-actions" }, save),
         note,
+      ),
+    unstack &&
+      h(
+        "p",
+        { class: "reply-note reply-stack-note" },
+        t("status.stackNote", { base: shortKey(card.stackedOn) }),
       ),
     field(t("status.replyText"), text),
     select && field(t("card.moveToField"), select),
@@ -341,7 +361,8 @@ export const BLOCK_GROUPS = ["decision", "limit"];
 // hold(promise) wraps an open form and a run so a live redraw waits for them.
 // With api ({ unblock, close, getCard, updateCard }), each decision row
 // answers in place (replyForm): a done row leaves the page; a failed one
-// shows why and is read again. A missing_ac row saves its criteria there too.
+// shows why and is read again. A missing_ac row saves its criteria there too,
+// and a base_closed row's Unblock clears its stackedOn before unblocking.
 export function blockedSections(
   cards,
   {
@@ -577,6 +598,8 @@ function wireReplies(sections, byGroup, { api, hold, batch, onPropose }) {
     const ac = row.querySelector(".reply-ac")?.value ?? null;
     busy(row);
     try {
+      if (to && clearsStack(card))
+        await hold(api.updateCard(card.key, { stackedOn: null }));
       await hold(
         to ? api.unblock(card.key, to, text) : api.close(card.key, text),
       );

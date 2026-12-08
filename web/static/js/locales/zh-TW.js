@@ -410,6 +410,9 @@ export default {
   "status.replyTitle": "回覆 {key} 並解除阻擋",
   "status.replyText": "回覆",
   "status.unblockSend": "附上回覆解除阻擋",
+  "status.clearStackSend": "清除堆疊並附上回覆解除阻擋",
+  "status.stackNote":
+    "這張卡堆疊的 {base} 未 merge 就關閉了。解除阻擋會一併清除堆疊，改以預設分支為基礎。",
   "status.approve": "批准：移到「排隊中」",
   "status.reject": "退回：移到「初始」",
   "status.closeSend": "附上回覆關閉",

@@ -67,7 +67,9 @@ summary 含有該文字（不分大小寫）的 card。`place` 為 `top` 或 `bo
 傳入 `"branch": null` 或 `"pr": null` 則清除 branch 或 pull request；`pr` 必須是 `http` 或 `https` URL。
 建立 card 與 `PATCH` 也接受 `agent` 與 `model`，即 card 的 [agent 與 model](cards.zh-TW.md#agent-與-model)；
 傳入 `null` 或空字串則清除。兩者也接受 `dependsOn`，即 card [相依](lifecycle.zh-TW.md#相依)的 card 鍵值清單；
-傳入 `[]` 則清除。兩者也接受 `routine`（`true` 或 `false`），把 task 標成或取消
+傳入 `[]` 則清除。`PATCH` 也接受 `stackedOn`，即 task 或 bug [疊著的](lifecycle.zh-TW.md#疊著的-card) card；
+傳入 `null` 或空字串則清除，每次變更記一筆 `link` event（`Stack cleared` 或 `Stacked on <key>`）。
+建卡與 `PATCH` 也接受 `routine`（`true` 或 `false`），把 task 標成或取消
 [routine task](lifecycle.zh-TW.md#routine-task)；在其他類型上設 `routine`、把 routine card 改成其他類型的 `PATCH`、
 `"routine": null`，以及 `dependsOn` 指向 routine card 或把被其他 card 相依的 card 設成 routine，都回應 `invalid`。
 `PATCH` 對 `merged` 或 `closed` card 回應 `forbidden`；若會把有相依、或被其他 card 相依的 card

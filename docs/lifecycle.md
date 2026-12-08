@@ -373,7 +373,8 @@ before it lands, never on a [routine task](#routine-tasks). The holder records t
 - **The count starts over.** When the base becomes `merged`, every passed card stacked on it gets the full number of
   checks again, starting at once.
 - **A closed base blocks.** When the base is closed without merging, the open cards stacked on it move to `blocked`
-  with a comment naming the base; nothing is rebased for them.
+  with a comment naming the base; nothing is rebased for them. On the Blocked page, a human clears such a card's
+  stack and unblocks it with one reply, or closes it.
 
 The old tip of the base branch, which a rebase needs, stays in the stacked card's `stacked on <key> at <sha>`
 comment: `stackedOn` names the base card, not a commit. How an agent stacks and restacks a card is the protocol's

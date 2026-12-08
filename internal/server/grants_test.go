@@ -369,3 +369,44 @@ func TestNotifyingWorkspaceChanges(t *testing.T) {
 		}
 	}
 }
+
+// TestClearStackGrants: clearing a card's stackedOn takes write access; a reader or a viewer is
+// refused and the card keeps its stack, and the one who clears it is the human on the event.
+func TestClearStackGrants(t *testing.T) {
+	g := newGrantEnv(t)
+	const acme = "/api/v1/w/acme"
+	top := created[store.Card](t, g.as(t, g.owner, "POST", acme+"/repos/"+g.r1+"/cards", `{"type":"task","subject":"top"}`)).Key
+	if rec := g.as(t, g.owner, "PATCH", acme+"/cards/"+top, `{"stackedOn":"`+g.k1+`"}`); rec.Code != http.StatusOK {
+		t.Fatalf("stack = %d %s", rec.Code, rec.Body)
+	}
+	clear := `{"stackedOn":null}`
+
+	g.grant(t, "hubot", g.r1, store.AccessRead)
+	g.grant(t, "monalisa", g.r1, store.AccessWrite)
+	for _, ck := range []*http.Cookie{g.other, g.mona} {
+		wantError(t, g.as(t, ck, "PATCH", acme+"/cards/"+top, clear), http.StatusConflict, "forbidden")
+	}
+	if c := okCard(t, g.as(t, g.owner, "GET", acme+"/cards/"+top, "")); c.StackedOn == nil {
+		t.Fatal("a refused clear dropped the stack")
+	}
+
+	g.grant(t, "hubot", g.r1, store.AccessWrite)
+	rec := g.as(t, g.other, "PATCH", acme+"/cards/"+top, clear)
+	c := okCard(t, rec)
+	if ev := c.Activity[len(c.Activity)-1]; c.StackedOn != nil || ev.Kind != "link" || ev.Text != "Stack cleared" || ev.Actor != (store.Actor{Kind: "human", Name: "hubot"}) {
+		t.Fatalf("cleared = %v, event %+v", c.StackedOn, ev)
+	}
+}
+
+// okCard decodes the card a 200 answers with.
+func okCard(t *testing.T, rec *httptest.ResponseRecorder) store.Card {
+	t.Helper()
+	var c store.Card
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &c); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}

@@ -386,6 +386,8 @@ type CardPatch struct {
 	Agent                  *string
 	SetModel               bool // true -> Model applies (nil or blank clears it)
 	Model                  *string
+	SetStackedOn           bool // true -> StackedOn applies (nil or blank clears it)
+	StackedOn              *string
 	DependsOn              *[]string // non-nil -> replaces the dependencies (empty clears them)
 	Routine                *bool     // non-nil -> sets whether it is a routine task (a task only)
 }

@@ -1687,6 +1687,27 @@ func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor)
 				changed = append(changed, dependsText(deps))
 			}
 		}
+		var linked string
+		if p.SetStackedOn {
+			var b *string
+			if p.StackedOn != nil && strings.TrimSpace(*p.StackedOn) != "" {
+				if c.Type != "task" && c.Type != "bug" {
+					return fail(Invalid, "only a task or bug can be stacked")
+				}
+				k := strings.ToUpper(strings.TrimSpace(*p.StackedOn))
+				if err := s.checkStack(ctx, tx, c, k); err != nil {
+					return err
+				}
+				b = &k
+			}
+			if !equalPtr(b, c.StackedOn) {
+				next.StackedOn = b
+				linked = "Stack cleared"
+				if b != nil {
+					linked = "Stacked on " + *b
+				}
+			}
+		}
 		if p.Routine != nil && *p.Routine != c.Routine {
 			next.Routine = *p.Routine
 			changed = append(changed, routineText(next.Routine))
@@ -1716,7 +1737,7 @@ func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor)
 				return err
 			}
 		}
-		if len(changed) == 0 {
+		if len(changed) == 0 && linked == "" {
 			card = c
 			return nil
 		}
@@ -1730,13 +1751,18 @@ func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor)
 		}
 		at := s.stamp()
 		_, err = tx.ExecContext(ctx,
-			s.q("UPDATE cards SET subject = ?, summary = ?, ac = ?, type = ?, parent = ?, branch = ?, pr = ?, agent = ?, model = ?, depends_on = ?, routine = ?, updated_at = ? WHERE key = ?"),
-			next.Subject, next.Summary, string(acJSON), next.Type, next.Parent, next.Branch, next.PR, next.Agent, next.Model, deps, next.Routine, at, key)
+			s.q("UPDATE cards SET subject = ?, summary = ?, ac = ?, type = ?, parent = ?, branch = ?, pr = ?, agent = ?, model = ?, depends_on = ?, routine = ?, stacked_on = ?, updated_at = ? WHERE key = ?"),
+			next.Subject, next.Summary, string(acJSON), next.Type, next.Parent, next.Branch, next.PR, next.Agent, next.Model, deps, next.Routine, next.StackedOn, at, key)
 		if err != nil {
 			return err
 		}
 		for _, text := range changed {
 			if err := s.logEvent(ctx, tx, key, at, by, "edit", text, "", ""); err != nil {
+				return err
+			}
+		}
+		if linked != "" {
+			if err := s.logEvent(ctx, tx, key, at, by, "link", linked, "", ""); err != nil {
 				return err
 			}
 		}

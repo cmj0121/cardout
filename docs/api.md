@@ -64,7 +64,9 @@ keeps the cards whose subject or summary holds its text, ignoring case. `place` 
 `"parent": null` in a `PATCH` clears the parent, and `"branch": null` or `"pr": null` clears the branch or pull
 request; `pr` must be an `http` or `https` URL. Filing and `PATCH` also take `agent` and `model`, the card's
 [agent and model](cards.md#agent-and-model); `null` or an empty string clears them. They also take `dependsOn`, a
-list of card keys the card [depends on](lifecycle.md#dependencies); `[]` clears it. And they take `routine`, `true`
+list of card keys the card [depends on](lifecycle.md#dependencies); `[]` clears it. `PATCH` takes `stackedOn`, the
+card a task or bug is [stacked on](lifecycle.md#stacked-cards); `null` or an empty string clears it, each change
+logged as a `link` event (`Stack cleared` or `Stacked on <key>`). Filing and `PATCH` also take `routine`, `true`
 or `false`, which marks a task as a [routine task](lifecycle.md#routine-tasks) or unmarks it; `routine` on any other
 type, a `PATCH` that turns a routine card into another type, and `"routine": null` answer `invalid`, as does
 `dependsOn` naming a routine card or making routine a card another card depends on. `PATCH` answers `forbidden` for

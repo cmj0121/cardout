@@ -2019,3 +2019,151 @@ test("the criteria editor speaks zh-TW", () => {
     uninstall();
   }
 });
+
+const stackCard = (id, base = "CO-AB12CD34-9") => ({
+  ...causeCard(id, "base_closed"),
+  repo: "AB12CD34",
+  stackedOn: base,
+});
+
+test("only a base_closed row still stacked clears its stack on unblock", () => {
+  const { uninstall } = installDom();
+  try {
+    const { open } = replyPage([
+      stackCard(1),
+      stackCard(2, null),
+      causeCard(3, "question"),
+    ]);
+    const form = open("CO-AB12CD34-1");
+    assert.equal(
+      form.querySelector(".reply-send").getAttribute("aria-label"),
+      "Clear the stack and unblock with this reply",
+    );
+    assert.match(
+      form.querySelector(".reply-stack-note").textContent,
+      /^CO-9, the card this one is stacked on, was closed/,
+    );
+    for (const key of ["CO-AB12CD34-2", "CO-AB12CD34-3"]) {
+      const other = open(key);
+      assert.equal(
+        other.querySelector(".reply-send").getAttribute("aria-label"),
+        "Unblock with this reply",
+        key,
+      );
+      assert.equal(other.querySelector(".reply-stack-note"), null, key);
+    }
+  } finally {
+    uninstall();
+  }
+});
+
+test("a base_closed row clears its stack then unblocks, or just closes, and leaves", async () => {
+  const { uninstall } = installDom();
+  try {
+    const { calls, decision, open, row, type } = replyPage([
+      stackCard(1),
+      stackCard(2),
+    ]);
+    let form = open("CO-AB12CD34-1");
+    assert.equal(form.querySelector(".reply-send").disabled, true);
+    type(form, "restack onto main");
+    form.querySelector(".reply-send").click();
+    await tick();
+    await tick();
+    form = open("CO-AB12CD34-2");
+    type(form, "dropped with its base");
+    form.querySelector(".reply-close").click();
+    await tick();
+    assert.deepEqual(calls, [
+      { op: "update", key: "CO-AB12CD34-1", patch: { stackedOn: null } },
+      {
+        op: "unblock",
+        key: "CO-AB12CD34-1",
+        to: "queued",
+        text: "restack onto main",
+      },
+      { op: "close", key: "CO-AB12CD34-2", text: "dropped with its base" },
+    ]);
+    assert.equal(row("CO-AB12CD34-1"), null);
+    assert.equal(row("CO-AB12CD34-2"), null);
+    assert.equal(decision.querySelector(".count").textContent, "0");
+  } finally {
+    uninstall();
+  }
+});
+
+test("a failed clear shows why, reads the card again and does not unblock", async () => {
+  const { uninstall } = installDom();
+  try {
+    const { calls, open, row, type } = replyPage([stackCard(1)], {
+      saveFails: { "CO-AB12CD34-1": "cannot edit a closed card" },
+      fresh: { "CO-AB12CD34-1": stackCard(1) },
+    });
+    const form = open("CO-AB12CD34-1");
+    type(form, "restack");
+    form.querySelector(".reply-send").click();
+    await tick();
+    await tick();
+    assert.deepEqual(
+      calls.map((c) => c.op),
+      ["update", "get"],
+    );
+    const again = row("CO-AB12CD34-1").querySelector(".reply-form");
+    assert.equal(
+      again.querySelector(".reply-error").textContent,
+      "cannot edit a closed card",
+    );
+    assert.equal(again.querySelector(".reply-text").value, "restack");
+  } finally {
+    uninstall();
+  }
+});
+
+test("a cleared stack whose unblock fails is read again as a plain unblock", async () => {
+  const { uninstall } = installDom();
+  try {
+    const { calls, open, row, type } = replyPage([stackCard(1)], {
+      fails: { "CO-AB12CD34-1": "bad target" },
+      fresh: { "CO-AB12CD34-1": stackCard(1, null) },
+    });
+    const form = open("CO-AB12CD34-1");
+    type(form, "restack");
+    form.querySelector(".reply-send").click();
+    await tick();
+    await tick();
+    await tick();
+    assert.deepEqual(
+      calls.map((c) => c.op),
+      ["update", "unblock", "get"],
+    );
+    const again = row("CO-AB12CD34-1").querySelector(".reply-form");
+    assert.equal(again.querySelector(".reply-error").textContent, "bad target");
+    assert.equal(
+      again.querySelector(".reply-send").getAttribute("aria-label"),
+      "Unblock with this reply",
+    );
+    assert.equal(again.querySelector(".reply-stack-note"), null);
+  } finally {
+    uninstall();
+  }
+});
+
+test("clearing the stack speaks zh-TW", () => {
+  const { uninstall } = installDom();
+  setLocale("zh-TW");
+  try {
+    const { open } = replyPage([stackCard(1)]);
+    const form = open("CO-AB12CD34-1");
+    assert.equal(
+      form.querySelector(".reply-send").getAttribute("aria-label"),
+      "清除堆疊並附上回覆解除阻擋",
+    );
+    assert.match(
+      form.querySelector(".reply-stack-note").textContent,
+      /^這張卡堆疊的 CO-9 未 merge 就關閉了/,
+    );
+  } finally {
+    setLocale("en");
+    uninstall();
+  }
+});
