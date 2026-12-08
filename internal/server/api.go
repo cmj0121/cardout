@@ -565,11 +565,14 @@ func clearable(p *store.CardPatch, name string) (**string, *bool) {
 		return &p.Agent, &p.SetAgent
 	case "model":
 		return &p.Model, &p.SetModel
+	case "stackedOn":
+		return &p.StackedOn, &p.SetStackedOn
 	}
 	return nil, nil
 }
 
-// bindPatch decodes a PATCH body; only "parent", "branch", "pr", "agent" and "model" may be null (null clears them).
+// bindPatch decodes a PATCH body; only "parent", "branch", "pr", "agent", "model" and "stackedOn" may be null
+// (null clears them).
 func bindPatch(c *gin.Context) (store.CardPatch, error) {
 	var p store.CardPatch
 	fields, err := decodeObject(c)
