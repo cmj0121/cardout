@@ -119,6 +119,99 @@ platform does differently under its **Platform notes**: Codex and Grok instructi
 checks its version at the start of every run with `skill_version` and updates through `skill_install`, both with
 `agent` `agent` (see [MCP](mcp.md#skills-per-agent)).
 
+### Codex
+
+For Codex, CardOut supports OpenAI's **Codex CLI** (`codex`, [`openai/codex`][codex-repo]). It covers what a
+CardOut agent needs: a remote streamable HTTP MCP server whose bearer token comes from an environment variable, not
+a file ([MCP][codex-mcp], [config][codex-config]); `AGENTS.md` as instructions ([AGENTS.md][codex-agents-md]); and
+headless `codex exec` running shell, git and `gh`.
+
+The server serves Codex's instructions at `/skill/codex/` (source: the template
+[`skill/agent/AGENTS.md`](../skill/agent/AGENTS.md) and Codex's differences in
+[`skill/codex/overlay.md`](../skill/codex/overlay.md)). Its `AGENTS.md` is the agent-neutral template, built from
+it when the server starts, with only Codex's differences: where the files live, the CardOut block in Codex's own
+`AGENTS.md`, how to add the MCP server, the protocol's single-agent mode, the run name prefix and `for_agent`
+`codex`, the model ID, the shell sandbox and asking the user.
+
+```text
+Read http://127.0.0.1:8080/skill/codex/ and install CardOut.
+```
+
+That install index fetches `AGENTS.md`, `references/protocol.md` and `VERSION` into `~/.codex/cardout/`
+(`$CODEX_HOME/cardout/` when `CODEX_HOME` is set). Codex reads `~/.codex/AGENTS.md` in every session and a
+repository's root `AGENTS.md` in that repository, so the install then keeps one CardOut block, between the lines
+`<!-- BEGIN CARDOUT -->` and `<!-- END CARDOUT -->`, in `~/.codex/AGENTS.md`, or in the file `CARDOUT_AGENTS_MD`
+names, such as one repository's `AGENTS.md`. The block only points at `~/.codex/cardout/AGENTS.md`. Run again, it
+replaces that block in place and leaves every other line of the file as it was; markers that do not pair stop it
+before it writes. Last, it adds the MCP server to `~/.codex/config.toml` (below).
+
+As `card_pick`'s `model`, the full model ID it runs on, a Codex worker passes the model it was started with
+(`codex -m <model>`), else `model` in the profile in use or in `~/.codex/config.toml`; when none says, it asks the
+user and never guesses.
+
+#### Codex CLI version
+
+This page was checked against Codex CLI `0.174.0` (2026-12-04), the latest stable release on its
+[releases page][codex-releases]; use that version or later. `codex --version` shows yours and `codex update`
+updates it.
+
+#### Codex MCP server
+
+Codex reads MCP servers from `[mcp_servers.<name>]` tables in `~/.codex/config.toml` (`$CODEX_HOME/config.toml` when
+`CODEX_HOME` is set) and, for a trusted project, in its `.codex/config.toml` ([MCP][codex-mcp]). It speaks two
+transports, with no `transport` key: a server with `url` is a streamable HTTP server, one with `command` a local
+stdio process. CardOut is a streamable HTTP server:
+
+```toml
+[mcp_servers.cardout]
+url = "http://127.0.0.1:8080/mcp"
+bearer_token_env_var = "CARDOUT_TOKEN"
+```
+
+| Key                    | Value                                                                                  |
+| ---------------------- | -------------------------------------------------------------------------------------- |
+| `url`                  | The server's MCP endpoint, `<origin>/mcp`.                                             |
+| `bearer_token_env_var` | `CARDOUT_TOKEN`, the variable's name, not the token; leave it out when none is needed. |
+
+Codex reads the token from `CARDOUT_TOKEN` when it connects and sends it as `Authorization: Bearer <token>`, so the
+token stays in the environment, never in the file ([config][codex-config]). To add the entry from the command
+line, which writes the same table:
+
+```sh
+codex mcp add cardout --url http://127.0.0.1:8080/mcp --bearer-token-env-var CARDOUT_TOKEN
+codex mcp list
+```
+
+`codex mcp list` shows the servers Codex has configured.
+
+#### Codex install and update
+
+The install index above adds the instructions, the CardOut block and this server entry. A Codex agent checks the
+instructions' version at the start of every run with `skill_version` and, when it differs and you agree, fetches
+the install command with `skill_install`, both with `agent` `codex` (see [MCP](mcp.md#skills-per-agent)). The
+command rewrites only `AGENTS.md`, `references/protocol.md` and `VERSION` in `~/.codex/cardout/`, and the CardOut
+block. To update a block kept in one repository's `AGENTS.md`, run it with the same `CARDOUT_AGENTS_MD`.
+
+#### Cards for Codex
+
+A Codex agent works every run in the protocol's
+[single-agent mode](../skill/cardout/references/protocol.md#single-agent-mode), one card at a time, as coordinator
+and then worker, and starts no helper agents. Its run name is `codex-<id>` and its workers `codex-<id>-<n>`, so a
+card only Codex may pick has `for_agent` `codex` when filed, or **Agent** `codex` on the board (see
+[Cards](cards.md#agent-and-model)).
+
+A card's `model` matches the ID a Codex worker reports token by token (see [MCP](mcp.md#inputs)), so write the
+model ID or a run of its tokens: `gpt-6.1-sol`, the example in Codex's [config reference][codex-config], or
+`gpt-6.1` for any `gpt-6.1` model, while `gpt-6` does not match `gpt-6.1-sol`, since `.` stays in its token. Set
+it only when the card needs that model: a Codex run on another model skips the card, since it cannot start another
+model.
+
+[codex-repo]: https://github.com/openai/codex
+[codex-mcp]: https://learn.chatgpt.com/docs/extend/mcp?surface=cli
+[codex-config]: https://learn.chatgpt.com/docs/config-file/config-reference
+[codex-agents-md]: https://learn.chatgpt.com/docs/agent-configuration/agents-md
+[codex-releases]: https://github.com/openai/codex/releases
+
 ### Grok
 
 For Grok, CardOut supports xAI's official **Grok Build** (`grok`, [`xai-org/grok-build`][grok-build]) and only
