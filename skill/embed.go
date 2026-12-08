@@ -13,17 +13,25 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"testing/fstest"
 	"text/template"
 )
 
 // The skill files of every agent, one directory each. A new agent adds its directory here,
 // its install index template, and one entry in agents.
 //
-//go:embed cardout
+//go:embed cardout agent
 var files embed.FS
 
 //go:embed index.md.tmpl
 var claudeIndexText string
+
+//go:embed agent.md.tmpl
+var agentIndexText string
+
+// ProtocolFile is the agent-neutral protocol, kept once under the claude skill and shared by
+// every agent whose instructions link to it.
+const ProtocolFile = "references/protocol.md"
 
 // DefaultAgent is the agent the root index, /skill/cardout/ and the MCP skill tools serve when
 // no agent is named.
@@ -60,8 +68,29 @@ func sub(dir string) fs.FS {
 	return s
 }
 
-// agents lists every agent CardOut serves a skill for, in name order.
+// withProtocol returns the files of dir with ProtocolFile added from the claude skill, so an agent's
+// instructions link to the one protocol instead of a copy.
+func withProtocol(dir string) fs.FS {
+	out := fstest.MapFS{}
+	for _, name := range fileNames(sub(dir)) {
+		data, err := fs.ReadFile(sub(dir), name)
+		if err != nil {
+			panic(err)
+		}
+		out[name] = &fstest.MapFile{Data: data}
+	}
+	data, err := fs.ReadFile(sub("cardout"), ProtocolFile)
+	if err != nil {
+		panic(err)
+	}
+	out[ProtocolFile] = &fstest.MapFile{Data: data}
+	return out
+}
+
+// agents lists every agent CardOut serves a skill for, in name order: agent is the agent-neutral
+// instructions template (AGENTS.md) any MCP agent can use.
 var agents = []*Agent{
+	newAgent("agent", withProtocol("agent"), agentIndexText),
 	newAgent("claude", sub("cardout"), claudeIndexText),
 }
 
