@@ -12,6 +12,7 @@ import {
   blockedRow,
   blockedSections,
   blockReasonView,
+  defaultTarget,
   isLongReason,
   relativeTime,
   render,
@@ -1479,6 +1480,326 @@ test("a blocked goal's row offers File proposed cards only when its block propos
       "no button without a way to open the dialog",
     );
   } finally {
+    uninstall();
+  }
+});
+
+// The Blocked page's sections answering in place over a fake API: each call
+// is logged; a key in `fails` refuses, and getCard answers from `fresh`.
+function replyPage(cards, { fails = {}, fresh = {} } = {}) {
+  const calls = [];
+  const holds = [];
+  const api = {
+    async unblock(key, to, text) {
+      calls.push({ op: "unblock", key, to, text });
+      if (fails[key]) throw new Error(fails[key]);
+    },
+    async close(key, text) {
+      calls.push({ op: "close", key, text });
+      if (fails[key]) throw new Error(fails[key]);
+    },
+    async getCard(key) {
+      calls.push({ op: "get", key });
+      return fresh[key];
+    },
+  };
+  cards = cards.map((c) => ({ repo: "AB12CD34", ...c }));
+  const [decision, limit] = blockedSections(cards, {
+    api,
+    hold: (work) => {
+      holds.push(work);
+      return work;
+    },
+  });
+  const row = (key) =>
+    decision.querySelector(`.blocked-row[data-key="${key}"]`);
+  const open = (key) => {
+    row(key).querySelector(".unblock-button").click();
+    return row(key).querySelector(".reply-form");
+  };
+  const type = (form, text) => {
+    const area = form.querySelector(".reply-text");
+    area.value = text;
+    area.dispatchEvent({ type: "input" });
+  };
+  return { api, calls, holds, decision, limit, row, open, type };
+}
+
+const goalCard = (id, cause, extra = {}) => ({
+  ...causeCard(id, cause),
+  type: "story",
+  ...extra,
+});
+
+test("defaultTarget follows the block cause", () => {
+  assert.equal(defaultTarget(causeCard(1, "review_limit")), "processing");
+  for (const cause of ["question", "agent_failed", "unknown", null])
+    assert.equal(defaultTarget(causeCard(1, cause)), "queued", cause);
+  assert.equal(
+    defaultTarget(goalCard(1, "gaps", { derived: true })),
+    "verifying",
+  );
+  assert.equal(defaultTarget(goalCard(1, "proposal")), "queued");
+  assert.equal(
+    defaultTarget(goalCard(1, "question", { derived: true })),
+    "verifying",
+    "not offered: the first target",
+  );
+});
+
+test("a decision row answers in place; a limit row keeps its link", () => {
+  const { uninstall } = installDom();
+  try {
+    const { decision, limit, open, row } = replyPage([
+      causeCard(1, "question"),
+      causeCard(2, "retry_limit"),
+    ]);
+    const toggle = row("CO-AB12CD34-1").querySelector(".unblock-button");
+    assert.equal(toggle.tag, "button");
+    assert.equal(toggle.getAttribute("href"), null, "no #/card link");
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(decision.querySelector("a.unblock-button"), null);
+    assert.equal(
+      limit.querySelector(".unblock-button").getAttribute("href"),
+      unblockHash({ key: "CO-AB12CD34-2" }),
+    );
+    const form = open("CO-AB12CD34-1");
+    assert.ok(form);
+    assert.equal(toggle.getAttribute("aria-expanded"), "true");
+    assert.equal(document.activeElement, form.querySelector(".reply-text"));
+    toggle.click();
+    assert.equal(decision.querySelector(".reply-form"), null, "toggles shut");
+  } finally {
+    uninstall();
+  }
+});
+
+test("each cause's reply form starts on its default target", () => {
+  const { uninstall } = installDom();
+  try {
+    const { open } = replyPage([
+      causeCard(1, "question"),
+      causeCard(2, "agent_failed"),
+      causeCard(3, null),
+      causeCard(4, "review_limit"),
+      goalCard(5, "gaps", { derived: true }),
+    ]);
+    const want = {
+      1: ["queued", 6],
+      2: ["queued", 6],
+      3: ["queued", 6],
+      4: ["processing", 6],
+      5: ["verifying", 2],
+    };
+    for (const [id, [to, n]] of Object.entries(want)) {
+      const form = open(`CO-AB12CD34-${id}`);
+      const select = form.querySelector(".reply-to");
+      const options = select.querySelectorAll("option");
+      assert.equal(options.length, n, `card ${id}`);
+      assert.equal(select.value, to, `card ${id}`);
+      assert.equal(
+        options
+          .find((o) => o.getAttribute("selected") === "")
+          ?.getAttribute("value"),
+        to,
+        `card ${id}`,
+      );
+    }
+  } finally {
+    uninstall();
+  }
+});
+
+test("a reply unblocks or closes the card and its row leaves the page", async () => {
+  const { uninstall } = installDom();
+  try {
+    const { calls, decision, open, type } = replyPage([
+      causeCard(1, "question"),
+      causeCard(2, "agent_failed"),
+      goalCard(3, "gaps", { derived: true }),
+    ]);
+    let form = open("CO-AB12CD34-1");
+    const send = form.querySelector(".reply-send");
+    assert.equal(send.disabled, true, "no reply, no send");
+    assert.equal(form.querySelector(".reply-close").disabled, true);
+    type(form, "   ");
+    assert.equal(send.disabled, true, "only spaces is empty");
+    type(form, "  use the v2 API  ");
+    form.querySelector(".reply-to").value = "processing";
+    send.click();
+    await tick();
+
+    form = open("CO-AB12CD34-2");
+    type(form, "not needed");
+    form.querySelector(".reply-close").click();
+    await tick();
+
+    form = open("CO-AB12CD34-3");
+    type(form, "good enough");
+    form.querySelector(".reply-to").value = "merged";
+    form.querySelector(".reply-send").click();
+    await tick();
+
+    assert.deepEqual(calls, [
+      {
+        op: "unblock",
+        key: "CO-AB12CD34-1",
+        to: "processing",
+        text: "use the v2 API",
+      },
+      { op: "close", key: "CO-AB12CD34-2", text: "not needed" },
+      {
+        op: "unblock",
+        key: "CO-AB12CD34-3",
+        to: "merged",
+        text: "good enough",
+      },
+    ]);
+    assert.equal(decision.querySelectorAll(".blocked-row").length, 0);
+    assert.equal(decision.querySelector(".count").textContent, "0");
+  } finally {
+    uninstall();
+  }
+});
+
+test("an empty goal's proposal is approved to queued or rejected to initial", async () => {
+  const { uninstall } = installDom();
+  try {
+    const { calls, open, row, type } = replyPage([
+      goalCard(1, "proposal"),
+      goalCard(2, "proposal"),
+    ]);
+    let form = open("CO-AB12CD34-1");
+    assert.equal(form.querySelector(".reply-to"), null, "no target to pick");
+    const labels = form
+      .querySelectorAll(".reply-send")
+      .map((b) => b.getAttribute("aria-label"));
+    assert.deepEqual(labels, ["Approve: to Queued", "Reject: to Initial"]);
+    type(form, "go with it");
+    form.querySelector('.reply-send[data-to="queued"]').click();
+    await tick();
+    form = open("CO-AB12CD34-2");
+    type(form, "split it smaller");
+    form.querySelector('.reply-send[data-to="initial"]').click();
+    await tick();
+    assert.deepEqual(calls, [
+      { op: "unblock", key: "CO-AB12CD34-1", to: "queued", text: "go with it" },
+      {
+        op: "unblock",
+        key: "CO-AB12CD34-2",
+        to: "initial",
+        text: "split it smaller",
+      },
+    ]);
+    assert.equal(row("CO-AB12CD34-1"), null);
+    assert.equal(row("CO-AB12CD34-2"), null);
+  } finally {
+    uninstall();
+  }
+});
+
+test("a failed reply shows why on the row and reads the card again", async () => {
+  const { uninstall } = installDom();
+  try {
+    const still = {
+      ...causeCard(1, "question"),
+      repo: "AB12CD34",
+      subject: "read again",
+    };
+    const { calls, open, row, type } = replyPage(
+      [causeCard(1, "question"), causeCard(2, "question")],
+      {
+        fails: {
+          "CO-AB12CD34-1": "text is required",
+          "CO-AB12CD34-2": "Card is not blocked",
+        },
+        fresh: {
+          "CO-AB12CD34-1": still,
+          "CO-AB12CD34-2": { ...causeCard(2, null), status: "queued" },
+        },
+      },
+    );
+    let form = open("CO-AB12CD34-1");
+    type(form, "try this");
+    form.querySelector(".reply-send").click();
+    await tick();
+    await tick();
+    const kept = row("CO-AB12CD34-1");
+    assert.equal(kept.querySelector(".card-subject").textContent, "read again");
+    form = kept.querySelector(".reply-form");
+    assert.ok(form, "still blocked: the form stays open");
+    assert.equal(
+      form.querySelector(".reply-error").textContent,
+      "text is required",
+    );
+    assert.equal(form.querySelector(".reply-text").value, "try this");
+    assert.equal(form.querySelector(".reply-send").disabled, false);
+
+    form = open("CO-AB12CD34-2");
+    type(form, "close it");
+    form.querySelector(".reply-close").click();
+    await tick();
+    await tick();
+    const gone = row("CO-AB12CD34-2");
+    assert.ok(gone, "the row stays to show the error");
+    assert.equal(gone.querySelector(".reply-form"), null);
+    assert.equal(
+      gone.querySelector(".reply-error").textContent,
+      "Card is not blocked",
+    );
+    assert.equal(gone.querySelector(".unblock-button").disabled, true);
+    assert.deepEqual(
+      calls.filter((c) => c.op === "get").map((c) => c.key),
+      ["CO-AB12CD34-1", "CO-AB12CD34-2"],
+    );
+  } finally {
+    uninstall();
+  }
+});
+
+test("an open reply holds live redraws until it closes", async () => {
+  const { uninstall } = installDom();
+  try {
+    const { holds, open } = replyPage([causeCard(1, "question")]);
+    const form = open("CO-AB12CD34-1");
+    assert.equal(holds.length, 1);
+    let settled = false;
+    holds[0].then(() => (settled = true));
+    await tick();
+    assert.equal(settled, false);
+    form.querySelector('.reply-actions button[aria-label="Cancel"]').click();
+    await tick();
+    assert.equal(settled, true);
+  } finally {
+    uninstall();
+  }
+});
+
+test("the reply form speaks zh-TW", () => {
+  const { uninstall } = installDom();
+  setLocale("zh-TW");
+  try {
+    const { open } = replyPage([
+      goalCard(1, "proposal"),
+      causeCard(2, "question"),
+    ]);
+    const labels = (form) =>
+      form
+        .querySelectorAll(".reply-actions button")
+        .map((b) => b.getAttribute("aria-label"));
+    assert.deepEqual(labels(open("CO-AB12CD34-1")), [
+      "取消",
+      "批准：移到「排隊中」",
+      "退回：移到「初始」",
+      "附上回覆關閉",
+    ]);
+    assert.deepEqual(labels(open("CO-AB12CD34-2")), [
+      "取消",
+      "附上回覆解除阻擋",
+      "附上回覆關閉",
+    ]);
+  } finally {
+    setLocale("en");
     uninstall();
   }
 });
