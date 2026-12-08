@@ -197,6 +197,28 @@ func TestMCPSkillToolsServeGrok(t *testing.T) {
 	}
 }
 
+// TestMCPSkillToolsServeCodex: skill_version and skill_install with agent codex answer Codex's own instructions,
+// whose command writes its AGENTS.md, the shared protocol and VERSION, then keeps the CardOut block.
+func TestMCPSkillToolsServeCodex(t *testing.T) {
+	sess := mcpSession(t, mcpServer(t).URL)
+	codex, ok := skill.Lookup("codex")
+	if !ok {
+		t.Fatal("no codex agent")
+	}
+	if got := call[skillVersionOut](t, sess, "skill_version", map[string]any{"agent": "codex"}); got.Version != codex.Version() ||
+		got.Version == skill.Default().Version() {
+		t.Errorf("skill_version codex = %q, want its own %q", got.Version, codex.Version())
+	}
+	got := call[skillInstallOut](t, sess, "skill_install", map[string]any{"agent": "codex"})
+	if want := []string{"AGENTS.md", skill.ProtocolFile, skill.VersionFile}; !slices.Equal(got.Files, want) {
+		t.Errorf("skill_install codex files = %v, want %v", got.Files, want)
+	}
+	if got.Command != codex.InstallCommand() || !strings.Contains(got.Command, "cat > 'AGENTS.md' <<'") ||
+		!strings.Contains(got.Command, `CARDOUT_AGENTS_MD:-../AGENTS.md`) {
+		t.Errorf("skill_install codex command does not write AGENTS.md and the block:\n%s", got.Command)
+	}
+}
+
 func TestMCPRemovedMergeToolsSayWhere(t *testing.T) {
 	sess := mcpSession(t, mcpServer(t).URL)
 	for _, name := range []string{"merge_due", "merge_report"} {

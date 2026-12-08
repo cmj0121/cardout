@@ -1695,10 +1695,10 @@ func TestComposeGrokPanicsOnDrift(t *testing.T) {
 		func() {
 			defer func() {
 				if recover() == nil {
-					t.Errorf("%s: composeGrok did not panic", name)
+					t.Errorf("%s: compose did not panic", name)
 				}
 			}()
-			composeGrok(broken, grokOverlay)
+			compose("grok", broken, grokOverlay)
 		}()
 	}
 }
@@ -1849,6 +1849,355 @@ func TestGrokInstallKeepsUserContent(t *testing.T) {
 	for name, body := range user {
 		if got, err := os.ReadFile(name); err != nil || string(got) != body {
 			t.Errorf("install changed the user's %s: %q, %v", name, got, err)
+		}
+	}
+}
+
+// TestCodexInstructionsAreServed: Codex's instructions are AGENTS.md plus the one shared protocol, embedded in the binary.
+func TestCodexInstructionsAreServed(t *testing.T) {
+	a, ok := Lookup("codex")
+	if !ok {
+		t.Fatal(`Lookup("codex") found no agent`)
+	}
+	if want := []string{"AGENTS.md", ProtocolFile, VersionFile}; !slices.Equal(a.InstallFiles(), want) {
+		t.Errorf("codex installs %v, want %v", a.InstallFiles(), want)
+	}
+	shared, err := fs.ReadFile(a.Files(), ProtocolFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := fs.ReadFile(Files(), ProtocolFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(shared) != string(own) {
+		t.Errorf("codex's %s is not the claude skill's protocol", ProtocolFile)
+	}
+	if !slices.Contains(AgentNames(), "codex") || !slices.IsSorted(AgentNames()) {
+		t.Errorf("AgentNames() = %v, want codex among them in name order", AgentNames())
+	}
+}
+
+// TestCodexInstructionsBuildOnTemplate: Codex's AGENTS.md is the agent-neutral template with only the overlay's
+// differences: its title paragraph and Platform notes, and agent codex for the skill tools.
+func TestCodexInstructionsBuildOnTemplate(t *testing.T) {
+	a, _ := Lookup("codex")
+	data, err := fs.ReadFile(a.Files(), "AGENTS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	template, err := fs.ReadFile(sub("agent"), "AGENTS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, middle, _ := strings.Cut(string(template), "\nCardOut tracks work")
+	middle, _, _ = strings.Cut(middle, platformNotes)
+	middle = strings.ReplaceAll(strings.ReplaceAll(middle, "with `agent` `agent`", "with `agent` `codex`"),
+		"`/skill/agent/", "`/skill/codex/")
+	if !strings.Contains(text, "\nCardOut tracks work"+middle+platformNotes) {
+		t.Errorf("AGENTS.md does not keep the template's sections:\n%s", text)
+	}
+	if !strings.HasPrefix(text, "# CardOut\n\nThese are CardOut's instructions for the Codex CLI") {
+		t.Errorf("AGENTS.md does not open with Codex's title paragraph:\n%s", text)
+	}
+	for _, want := range []string{
+		"`skill_version` with `agent` `codex`", "`skill_install` with `agent` `codex`",
+		"`/skill/codex/references/protocol.md`", "~/.codex/cardout/", "`<!-- BEGIN CARDOUT -->`",
+		"`<!-- END CARDOUT -->`", "`CARDOUT_AGENTS_MD`", "[mcp_servers.cardout]", `bearer_token_env_var = "CARDOUT_TOKEN"`,
+		"(references/protocol.md#single-agent-mode)", "`codex-<id>-<n>`", "`for_agent` `codex`", "`codex -m <model>`",
+		"never guess", "`codex exec`",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("AGENTS.md never mentions %q", want)
+		}
+	}
+	for _, gone := range []string{"`agent` `agent`", "/skill/agent/", "for any coding agent", "Each agent adds here", "---\n"} {
+		if strings.Contains(text, gone) {
+			t.Errorf("AGENTS.md keeps %q", gone)
+		}
+	}
+	if strings.Count(text, "## Platform notes") != 1 {
+		t.Errorf("AGENTS.md has %d Platform notes sections, want 1", strings.Count(text, "## Platform notes"))
+	}
+}
+
+// TestComposeCodexPanicsOnDrift: a template without a piece Codex's overlay changes fails loudly.
+func TestComposeCodexPanicsOnDrift(t *testing.T) {
+	template, err := fs.ReadFile(sub("agent"), "AGENTS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, broken := range map[string]string{
+		"no Platform notes": strings.Replace(string(template), "## Platform notes", "## Notes", 1),
+		"no agent agent":    strings.ReplaceAll(string(template), "with `agent` `agent`", "with `agent` `x`"),
+		"no protocol path":  strings.Replace(string(template), "`/skill/agent/", "`/skill/x/", 1),
+		"another title":     strings.Replace(string(template), "# CardOut\n", "# Board\n", 1),
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: compose did not panic", name)
+				}
+			}()
+			compose("codex", broken, codexOverlay)
+		}()
+	}
+	defer func() {
+		if recover() == nil {
+			t.Error("an unclosed frontmatter: compose did not panic")
+		}
+	}()
+	compose("codex", string(template), "---\nname: x\n"+codexOverlay)
+}
+
+// TestCodexInstructionsAreAgentNeutral: neither Codex's AGENTS.md nor its install index names a Claude Code tool or path.
+func TestCodexInstructionsAreAgentNeutral(t *testing.T) {
+	a, _ := Lookup("codex")
+	data, err := fs.ReadFile(a.Files(), "AGENTS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := a.Index("http://example.test:9000", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{"AGENTS.md": string(data), "codex index": string(index)} {
+		for _, tool := range []string{
+			"mcp__", "`Agent`", "Agent tool", "SendMessage", "ScheduleWakeup", "TaskStop", "TaskCreate",
+			"AskUserQuestion", "Skill tool", ".claude/", "claude mcp", "sub-agent",
+		} {
+			if strings.Contains(text, tool) {
+				t.Errorf("%s names the Claude Code specific %q", name, tool)
+			}
+		}
+		if strings.Contains(strings.ToLower(text), "claude") {
+			t.Errorf("%s names Claude", name)
+		}
+	}
+}
+
+// TestCodexInstructionsLinksResolve: every relative link in Codex's AGENTS.md names one of its files and a heading there.
+func TestCodexInstructionsLinksResolve(t *testing.T) {
+	a, _ := Lookup("codex")
+	files := map[string]string{}
+	for _, name := range a.names() {
+		data, err := fs.ReadFile(a.Files(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[name] = string(data)
+	}
+	for _, m := range mdLink.FindAllStringSubmatch(files["AGENTS.md"], -1) {
+		if strings.HasPrefix(m[1], "https://") {
+			continue
+		}
+		target, fragment, _ := strings.Cut(m[1], "#")
+		resolved := "AGENTS.md"
+		if target != "" {
+			resolved = path.Clean(target)
+		}
+		body, ok := files[resolved]
+		if !ok {
+			t.Errorf("AGENTS.md links %q: no file %s", m[1], resolved)
+			continue
+		}
+		if fragment != "" && !headingSlugs(body)[fragment] {
+			t.Errorf("AGENTS.md links %q: %s has no heading #%s", m[1], resolved, fragment)
+		}
+	}
+}
+
+// TestCodexVersion: Codex's version is its own, and its index installs into ~/.codex/cardout/, keeps the CardOut
+// block in AGENTS.md and connects the MCP server through config.toml, with the token read from the environment only.
+func TestCodexVersion(t *testing.T) {
+	a, _ := Lookup("codex")
+	for _, other := range Agents() {
+		if other.Name != "codex" && other.Version() == a.Version() {
+			t.Errorf("codex version %q equals %s's", a.Version(), other.Name)
+		}
+	}
+	if !regexp.MustCompile(`^[0-9a-f]{12}$`).MatchString(a.Version()) {
+		t.Errorf("codex version %q: want 12 hex characters", a.Version())
+	}
+	index, err := a.Index("http://example.test:9000", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(index)
+	for _, want := range []string{
+		"Version: `" + a.Version() + "`",
+		"-o ~/.codex/cardout/AGENTS.md http://example.test:9000/skill/codex/AGENTS.md",
+		"-o ~/.codex/cardout/" + ProtocolFile + " http://example.test:9000/skill/codex/" + ProtocolFile,
+		"-o ~/.codex/cardout/VERSION http://example.test:9000/skill/codex/VERSION",
+		"```sh\ncd ~/.codex/cardout\n" + codexBlock + "```", "`CARDOUT_AGENTS_MD`",
+		"[mcp_servers.cardout]\nurl = \"http://example.test:9000/mcp\"\n```", "`agent` `codex`",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("codex index never mentions %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "CARDOUT_TOKEN") {
+		t.Errorf("standalone codex index names the token:\n%s", text)
+	}
+	bearer, err := a.Index("http://example.test:9000", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`-H "Authorization: Bearer $CARDOUT_TOKEN"`, `bearer_token_env_var = "CARDOUT_TOKEN"`} {
+		if !strings.Contains(string(bearer), want) {
+			t.Errorf("service-mode codex index never mentions %q:\n%s", want, bearer)
+		}
+	}
+	if !strings.HasPrefix(a.InstallCommand(), "set -e\n") || !strings.HasSuffix(a.InstallCommand(), codexBlock) {
+		t.Errorf("codex install command does not write the files and then the block:\n%s", a.InstallCommand())
+	}
+	for _, line := range []string{blockBegin, blockEnd} {
+		if strings.Count(codexBlock, `"`+line+`"`) != 2 {
+			t.Errorf("block script does not print and match %q", line)
+		}
+	}
+}
+
+// codexInstall runs Codex's install command from dir with env added, and returns its combined output.
+func codexInstall(t *testing.T, dir string, env ...string) ([]byte, error) {
+	t.Helper()
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	a, _ := Lookup("codex")
+	run := exec.Command(sh, "-c", a.InstallCommand())
+	run.Dir = dir
+	run.Env = append(os.Environ(), env...)
+	return run.CombinedOutput()
+}
+
+func codexBlockFor(dir string) string {
+	return blockBegin + "\n## CardOut\n\nFor any CardOut work (the `cardout` MCP server, cards keyed `CO-<REPO-HASH>-<ID>`), " +
+		"read and follow\n`" + dir + "/AGENTS.md`. CardOut keeps this block: an update rewrites it.\n" + blockEnd + "\n"
+}
+
+// TestCodexInstallKeepsUserContent: the install command, run twice from ~/.codex/cardout/, writes Codex's files byte
+// for byte and one CardOut block in ../AGENTS.md: appended once, then replaced in place, every other line kept.
+func TestCodexInstallKeepsUserContent(t *testing.T) {
+	a, _ := Lookup("codex")
+	home := t.TempDir()
+	dir := filepath.Join(home, "cardout")
+	user := map[string]string{
+		filepath.Join(home, "config.toml"):              "model = \"gpt-5-codex\"\n",
+		filepath.Join(dir, "NOTES.md"):                  "my notes\n",
+		filepath.Join(dir, "references", "my-extra.md"): "extra\n",
+	}
+	for name, body := range user {
+		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	agentsMD := filepath.Join(home, "AGENTS.md")
+	if err := os.WriteFile(agentsMD, []byte("# My rules\n\nKeep tabs.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if out, err := codexInstall(t, dir); err != nil {
+			t.Fatalf("install command failed: %v\n%s", err, out)
+		}
+	}
+	for _, name := range a.names() {
+		want, err := fs.ReadFile(a.Files(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
+		if err != nil || string(got) != string(want) {
+			t.Errorf("%s not written as embedded: %v", name, err)
+		}
+	}
+	if version, err := os.ReadFile(filepath.Join(dir, VersionFile)); err != nil || string(version) != a.Version()+"\n" {
+		t.Errorf("VERSION = %q, %v; want %q", version, err, a.Version()+"\n")
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "# My rules\n\nKeep tabs.\n\n" + codexBlockFor(real)
+	if got, err := os.ReadFile(agentsMD); err != nil || (string(got) != want && string(got) != "# My rules\n\nKeep tabs.\n\n"+codexBlockFor(dir)) {
+		t.Errorf("AGENTS.md = %q, %v; want %q", got, err, want)
+	}
+	for name, body := range user {
+		if got, err := os.ReadFile(name); err != nil || string(got) != body {
+			t.Errorf("install changed the user's %s: %q, %v", name, got, err)
+		}
+	}
+}
+
+// TestCodexInstallReplacesBlockInPlace: a repository's AGENTS.md named by CARDOUT_AGENTS_MD keeps the lines before
+// and after its CardOut block, whose old text is replaced; a missing file is created with the block alone.
+func TestCodexInstallReplacesBlockInPlace(t *testing.T) {
+	dir := t.TempDir()
+	repo := t.TempDir()
+	agentsMD := filepath.Join(repo, "AGENTS.md")
+	before, after := "# Repo\n\nUse tabs.\n\n", "\n## Tests\n\nRun make test.\n"
+	if err := os.WriteFile(agentsMD, []byte(before+blockBegin+"\nold text\n"+blockEnd+"\n"+after), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := codexInstall(t, dir, "CARDOUT_AGENTS_MD="+agentsMD); err != nil {
+		t.Fatalf("install command failed: %v\n%s", err, out)
+	}
+	got, err := os.ReadFile(agentsMD)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(got)
+	if !strings.HasPrefix(text, before+blockBegin+"\n") || !strings.HasSuffix(text, blockEnd+"\n"+after) ||
+		strings.Contains(text, "old text") || strings.Count(text, blockBegin) != 1 {
+		t.Errorf("AGENTS.md = %q, want its block replaced in place", text)
+	}
+	if info, err := os.Stat(agentsMD); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("AGENTS.md mode changed: %v, %v", info.Mode(), err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "..", "AGENTS.md")); err == nil {
+		t.Error("install wrote ../AGENTS.md although CARDOUT_AGENTS_MD names another file")
+	}
+
+	fresh := filepath.Join(repo, "sub", "AGENTS.md")
+	if err := os.MkdirAll(filepath.Dir(fresh), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := codexInstall(t, dir, "CARDOUT_AGENTS_MD="+fresh); err != nil {
+		t.Fatalf("install command failed: %v\n%s", err, out)
+	}
+	if got, err := os.ReadFile(fresh); err != nil || !strings.HasPrefix(string(got), blockBegin+"\n") ||
+		!strings.HasSuffix(string(got), blockEnd+"\n") {
+		t.Errorf("new AGENTS.md = %q, %v; want the block alone", got, err)
+	}
+}
+
+// TestCodexInstallRefusesUnpairedMarkers: markers that do not pair stop the install before it writes AGENTS.md.
+func TestCodexInstallRefusesUnpairedMarkers(t *testing.T) {
+	for name, body := range map[string]string{
+		"no end":       "x\n" + blockBegin + "\nmine\n",
+		"end only":     "x\n" + blockEnd + "\nmine\n",
+		"second begin": blockBegin + "\n" + blockEnd + "\n" + blockBegin + "\nmine\n" + blockEnd + "\n",
+		"nested begin": blockBegin + "\n" + blockBegin + "\n" + blockEnd + "\n",
+	} {
+		dir := t.TempDir()
+		agentsMD := filepath.Join(t.TempDir(), "AGENTS.md")
+		if err := os.WriteFile(agentsMD, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, err := codexInstall(t, dir, "CARDOUT_AGENTS_MD="+agentsMD)
+		if err == nil || !strings.Contains(string(out), "unpaired CardOut markers") {
+			t.Errorf("%s: install = %v\n%s; want it to fail on the markers", name, err, out)
+		}
+		if got, _ := os.ReadFile(agentsMD); string(got) != body {
+			t.Errorf("%s: AGENTS.md changed to %q", name, got)
+		}
+		if _, err := os.Stat(agentsMD + ".cardout-tmp"); err == nil {
+			t.Errorf("%s: left its temporary file", name)
 		}
 	}
 }

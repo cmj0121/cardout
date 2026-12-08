@@ -93,8 +93,9 @@ be confirmed and carries on.
 
 The server serves a skill for each agent it knows, each with its own files, install index and version. Today they
 are `claude`, the skill described above; `agent`, the agent-neutral instructions template `AGENTS.md` (with the
-protocol it links to) that any MCP agent uses (see [Agents](agents.md#any-other-agent)); and `grok`, that template
-as a Grok Build skill (see [Agents](agents.md#grok)).
+protocol it links to) that any MCP agent uses (see [Agents](agents.md#any-other-agent)); `codex`, that template
+as the Codex CLI's `AGENTS.md` instructions, whose install also keeps a CardOut block in Codex's own `AGENTS.md`;
+and `grok`, that template as a Grok Build skill (see [Agents](agents.md#grok)).
 
 | Path                     | What it serves                                                                      |
 | ------------------------ | ----------------------------------------------------------------------------------- |
@@ -104,10 +105,11 @@ as a Grok Build skill (see [Agents](agents.md#grok)).
 | `GET /skill/cardout/<f>` | The `claude` files, as before skills were served per agent.                         |
 
 An unknown agent or file answers `404`. Each agent's version covers only its own files, so editing one agent's skill
-never changes another's version; `grok` is built from the `agent` template, so editing the template changes both.
+never changes another's version; `codex` and `grok` are built from the `agent` template, so editing the template
+changes all three.
 Every path under `/skill/` follows the same access rule as `/skill/` itself (see [In service mode](#in-service-mode)).
 
-`skill_version` and `skill_install` take an optional `agent`, such as `claude`, `agent` or `grok`. Without it they
+`skill_version` and `skill_install` take an optional `agent`, such as `claude`, `agent`, `codex` or `grok`. Without it they
 answer for `claude`, exactly as before; an agent the server does not serve answers `invalid`, naming the agents it
 does.
 

@@ -240,6 +240,31 @@ func TestSkillServesGrok(t *testing.T) {
 	}
 }
 
+// TestSkillServesCodex: Codex's instructions have a fixed path, with their version and their own install index.
+func TestSkillServesCodex(t *testing.T) {
+	a, ok := skill.Lookup("codex")
+	if !ok {
+		t.Fatal("no codex agent")
+	}
+	want, err := fs.ReadFile(a.Files(), "AGENTS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := serve(t, "/skill/codex/AGENTS.md", nil); rec.Code != http.StatusOK || rec.Body.String() != string(want) ||
+		rec.Header().Get("Content-Type") != markdownType {
+		t.Errorf("GET /skill/codex/AGENTS.md = %d %q, want Codex's instructions", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	if rec := serve(t, "/skill/codex/VERSION", nil); rec.Code != http.StatusOK || rec.Body.String() != a.Version()+"\n" {
+		t.Errorf("GET /skill/codex/VERSION = %d %q, want %s", rec.Code, rec.Body, a.Version())
+	}
+	if rec := serve(t, "/skill/codex/", nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "~/.codex/cardout/") {
+		t.Errorf("GET /skill/codex/ = %d, want Codex's install index:\n%s", rec.Code, rec.Body)
+	}
+	if rec := serve(t, "/skill/codex/SKILL.md", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("GET /skill/codex/SKILL.md = %d, want 404", rec.Code)
+	}
+}
+
 func TestSkillUnknownAgentIs404(t *testing.T) {
 	for _, path := range []string{"/skill/nope/", "/skill/nope/SKILL.md", "/skill/nope/VERSION", "/skill/claude/nope.md", "/skill/claude/references"} {
 		if rec := serve(t, path, nil); rec.Code != http.StatusNotFound {
