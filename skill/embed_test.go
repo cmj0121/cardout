@@ -1611,3 +1611,244 @@ func TestAgentTemplateVersion(t *testing.T) {
 		t.Errorf("service-mode agent index sends no bearer header:\n%s", bearer)
 	}
 }
+
+// TestGrokSkillIsServed: Grok's skill is SKILL.md plus the one shared protocol, embedded in the binary.
+func TestGrokSkillIsServed(t *testing.T) {
+	a, ok := Lookup("grok")
+	if !ok {
+		t.Fatal(`Lookup("grok") found no agent`)
+	}
+	if want := []string{"SKILL.md", ProtocolFile, VersionFile}; !slices.Equal(a.InstallFiles(), want) {
+		t.Errorf("grok installs %v, want %v", a.InstallFiles(), want)
+	}
+	shared, err := fs.ReadFile(a.Files(), ProtocolFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := fs.ReadFile(Files(), ProtocolFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(shared) != string(own) {
+		t.Errorf("grok's %s is not the claude skill's protocol", ProtocolFile)
+	}
+	if !slices.Contains(AgentNames(), "grok") || !slices.IsSorted(AgentNames()) {
+		t.Errorf("AgentNames() = %v, want grok among them in name order", AgentNames())
+	}
+}
+
+// TestGrokSkillBuildsOnTemplate: Grok's SKILL.md is the agent-neutral template with only the overlay's differences:
+// its frontmatter, title paragraph and Platform notes, and agent grok for the skill tools.
+func TestGrokSkillBuildsOnTemplate(t *testing.T) {
+	a, _ := Lookup("grok")
+	data, err := fs.ReadFile(a.Files(), "SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	template, err := fs.ReadFile(sub("agent"), "AGENTS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Every section of the template between its title paragraph and Platform notes is kept as it is.
+	_, middle, _ := strings.Cut(string(template), "\nCardOut tracks work")
+	middle, _, _ = strings.Cut(middle, platformNotes)
+	middle = strings.ReplaceAll(strings.ReplaceAll(middle, "with `agent` `agent`", "with `agent` `grok`"),
+		"`/skill/agent/", "`/skill/grok/")
+	if !strings.Contains(text, "\nCardOut tracks work"+middle+platformNotes) {
+		t.Errorf("SKILL.md does not keep the template's sections:\n%s", text)
+	}
+	for _, want := range []string{
+		"---\nname: cardout\ndescription: >-\n", "# CardOut\n\nThese are CardOut's instructions for Grok Build",
+		"`skill_version` with `agent` `grok`", "`skill_install` with `agent` `grok`", "`/skill/grok/references/protocol.md`",
+		"~/.grok/skills/cardout/", "[mcp_servers.cardout]", "Bearer ${CARDOUT_TOKEN}", "`cardout__card_pick`",
+		"(references/protocol.md#single-agent-mode)", "`grok-<id>-<n>`", "`for_agent`\n  `grok`", "`grok -m <model>`",
+		"never guess", "never the user's `AGENTS.md`",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("SKILL.md never mentions %q", want)
+		}
+	}
+	for _, gone := range []string{"`agent` `agent`", "/skill/agent/", "for any coding agent", "Each agent adds here"} {
+		if strings.Contains(text, gone) {
+			t.Errorf("SKILL.md keeps the template's %q", gone)
+		}
+	}
+	if strings.Count(text, "## Platform notes") != 1 {
+		t.Errorf("SKILL.md has %d Platform notes sections, want 1", strings.Count(text, "## Platform notes"))
+	}
+}
+
+// TestComposeGrokPanicsOnDrift: a template without a piece the overlay changes fails loudly instead of
+// serving instructions that silently lost Grok's differences.
+func TestComposeGrokPanicsOnDrift(t *testing.T) {
+	template, err := fs.ReadFile(sub("agent"), "AGENTS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, broken := range map[string]string{
+		"no Platform notes": strings.Replace(string(template), "## Platform notes", "## Notes", 1),
+		"no agent agent":    strings.ReplaceAll(string(template), "with `agent` `agent`", "with `agent` `x`"),
+		"no protocol path":  strings.Replace(string(template), "`/skill/agent/", "`/skill/x/", 1),
+		"another title":     strings.Replace(string(template), "# CardOut\n", "# Board\n", 1),
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: composeGrok did not panic", name)
+				}
+			}()
+			composeGrok(broken, grokOverlay)
+		}()
+	}
+}
+
+// TestGrokSkillIsAgentNeutral: neither Grok's SKILL.md nor its install index names a Claude Code tool or path.
+func TestGrokSkillIsAgentNeutral(t *testing.T) {
+	a, _ := Lookup("grok")
+	data, err := fs.ReadFile(a.Files(), "SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := a.Index("http://example.test:9000", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{"SKILL.md": string(data), "grok index": string(index)} {
+		for _, tool := range []string{
+			"mcp__", "`Agent`", "Agent tool", "SendMessage", "ScheduleWakeup", "TaskStop", "TaskCreate",
+			"AskUserQuestion", "Skill tool", ".claude/", "claude mcp", "sub-agent",
+		} {
+			if strings.Contains(text, tool) {
+				t.Errorf("%s names the Claude Code specific %q", name, tool)
+			}
+		}
+		if strings.Contains(strings.ToLower(text), "claude") {
+			t.Errorf("%s names Claude", name)
+		}
+	}
+}
+
+// TestGrokSkillLinksResolve: every relative link in Grok's SKILL.md names one of its files and a heading there.
+func TestGrokSkillLinksResolve(t *testing.T) {
+	a, _ := Lookup("grok")
+	files := map[string]string{}
+	for _, name := range a.names() {
+		data, err := fs.ReadFile(a.Files(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[name] = string(data)
+	}
+	for _, m := range mdLink.FindAllStringSubmatch(files["SKILL.md"], -1) {
+		if strings.HasPrefix(m[1], "https://") {
+			continue
+		}
+		target, fragment, _ := strings.Cut(m[1], "#")
+		resolved := "SKILL.md"
+		if target != "" {
+			resolved = path.Clean(target)
+		}
+		body, ok := files[resolved]
+		if !ok {
+			t.Errorf("SKILL.md links %q: no file %s", m[1], resolved)
+			continue
+		}
+		if fragment != "" && !headingSlugs(body)[fragment] {
+			t.Errorf("SKILL.md links %q: %s has no heading #%s", m[1], resolved, fragment)
+		}
+	}
+}
+
+// TestGrokSkillVersion: Grok's version is its own, and its index installs into Grok's skills directory and
+// connects the MCP server through config.toml, with the token read from the environment only.
+func TestGrokSkillVersion(t *testing.T) {
+	a, _ := Lookup("grok")
+	agent, _ := Lookup("agent")
+	if !regexp.MustCompile(`^[0-9a-f]{12}$`).MatchString(a.Version()) || a.Version() == Default().Version() ||
+		a.Version() == agent.Version() {
+		t.Errorf("grok version %q: want its own 12 hex characters", a.Version())
+	}
+	index, err := a.Index("http://example.test:9000", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(index)
+	for _, want := range []string{
+		"Version: `" + a.Version() + "`",
+		"-o ~/.grok/skills/cardout/SKILL.md http://example.test:9000/skill/grok/SKILL.md",
+		"-o ~/.grok/skills/cardout/" + ProtocolFile + " http://example.test:9000/skill/grok/" + ProtocolFile,
+		"-o ~/.grok/skills/cardout/VERSION http://example.test:9000/skill/grok/VERSION",
+		"[mcp_servers.cardout]\nurl = \"http://example.test:9000/mcp\"\n```", "`agent` `grok`",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("grok index never mentions %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "CARDOUT_TOKEN") {
+		t.Errorf("standalone grok index names the token:\n%s", text)
+	}
+	bearer, err := a.Index("http://example.test:9000", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`-H "Authorization: Bearer $CARDOUT_TOKEN"`, `headers = { "Authorization" = "Bearer ${CARDOUT_TOKEN}" }`,
+	} {
+		if !strings.Contains(string(bearer), want) {
+			t.Errorf("service-mode grok index never mentions %q:\n%s", want, bearer)
+		}
+	}
+}
+
+// TestGrokInstallKeepsUserContent: the install command, run twice from the skill's directory, writes Grok's files
+// byte for byte and leaves every other file, beside it or above it, as it was.
+func TestGrokInstallKeepsUserContent(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	a, _ := Lookup("grok")
+	home := t.TempDir()
+	dir := filepath.Join(home, "skills", "cardout")
+	user := map[string]string{
+		filepath.Join(home, "AGENTS.md"):                  "# My rules\n\nKeep tabs.\n",
+		filepath.Join(home, "config.toml"):                "[models]\ndefault = \"grok-4\"\n",
+		filepath.Join(home, "skills", "mine", "SKILL.md"): "my skill\n",
+		filepath.Join(dir, "NOTES.md"):                    "my notes\n",
+		filepath.Join(dir, "references", "my-extra.md"):   "extra\n",
+	}
+	for name, body := range user {
+		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		run := exec.Command(sh, "-c", a.InstallCommand())
+		run.Dir = dir
+		if out, err := run.CombinedOutput(); err != nil {
+			t.Fatalf("install command failed: %v\n%s", err, out)
+		}
+	}
+	for _, name := range a.names() {
+		want, err := fs.ReadFile(a.Files(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
+		if err != nil || string(got) != string(want) {
+			t.Errorf("%s not written as embedded: %v", name, err)
+		}
+	}
+	if version, err := os.ReadFile(filepath.Join(dir, VersionFile)); err != nil || string(version) != a.Version()+"\n" {
+		t.Errorf("VERSION = %q, %v; want %q", version, err, a.Version()+"\n")
+	}
+	for name, body := range user {
+		if got, err := os.ReadFile(name); err != nil || string(got) != body {
+			t.Errorf("install changed the user's %s: %q, %v", name, got, err)
+		}
+	}
+}

@@ -130,14 +130,33 @@ git and `gh` ([headless][grok-headless]).
 The community [`superagent-ai/grok-cli`][grok-cli] is not supported: it has had no commit or release since
 2026-05-15, and it keeps an MCP bearer token in plain text in `.grok/settings.json`.
 
-One gap is open: Grok Build's documentation does not say how a running agent learns the model ID it runs on, the
-`model` that `card_pick` takes. Card `CO-A87E66E8-95` settles how a Grok worker reports it.
+The server serves Grok's instructions as a Grok Build skill at `/skill/grok/` (source: the template
+[`skill/agent/AGENTS.md`](../skill/agent/AGENTS.md) and Grok's differences in
+[`skill/grok/overlay.md`](../skill/grok/overlay.md)). Its `SKILL.md` is the agent-neutral template, built from it
+when the server starts, with only Grok's differences: the skill frontmatter, where the files live, how to add the
+MCP server, the protocol's single-agent mode, the run name prefix and `for_agent` `grok`, and the model ID.
+
+```text
+Read http://127.0.0.1:8080/skill/grok/ and install CardOut.
+```
+
+That install index fetches `SKILL.md`, `references/protocol.md` and `VERSION` into `~/.grok/skills/cardout/`, Grok's
+global skills directory ([skills][grok-skills]), or `.grok/skills/cardout/` for one project, and adds the MCP
+server to `~/.grok/config.toml` with `headers = { "Authorization" = "Bearer ${CARDOUT_TOKEN}" }`, which Grok
+expands from the environment. An install or update writes only those three files, never `AGENTS.md` or another
+instructions file, so running it again keeps everything else the user has. The skill checks its version with
+`skill_version` and updates through `skill_install`, both with `agent` `grok`.
+
+Grok Build does not tell a running agent the model ID it runs on, the `model` that `card_pick` takes. A Grok worker
+passes the model it was started with (`grok -m <model>`), else `GROK_DEFAULT_MODEL`, else `[models] default` in
+`~/.grok/config.toml`; when none says, it asks the user and never guesses.
 
 [grok-build]: https://github.com/xai-org/grok-build
 [grok-mcp]: https://docs.grok.com/build/features/mcp-servers
 [grok-settings]: https://docs.grok.com/build/settings/reference
 [grok-rules]: https://docs.grok.com/build/features/project-rules
 [grok-headless]: https://docs.grok.com/build/cli/headless-scripting
+[grok-skills]: https://docs.grok.com/build/features/skills-plugins-marketplaces
 [grok-cli]: https://github.com/superagent-ai/grok-cli
 
 ## What an agent can do

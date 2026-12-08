@@ -29,6 +29,15 @@ var claudeIndexText string
 //go:embed agent.md.tmpl
 var agentIndexText string
 
+//go:embed grok.md.tmpl
+var grokIndexText string
+
+// grokOverlay holds only what Grok's instructions change in the agent-neutral template: its skill
+// frontmatter, its title paragraph and its Platform notes.
+//
+//go:embed grok/overlay.md
+var grokOverlay string
+
 // ProtocolFile is the agent-neutral protocol, kept once under the claude skill and shared by
 // every agent whose instructions link to it.
 const ProtocolFile = "references/protocol.md"
@@ -88,10 +97,62 @@ func withProtocol(dir string) fs.FS {
 }
 
 // agents lists every agent CardOut serves a skill for, in name order: agent is the agent-neutral
-// instructions template (AGENTS.md) any MCP agent can use.
+// instructions template (AGENTS.md) any MCP agent can use; grok is that template as a Grok Build skill.
 var agents = []*Agent{
 	newAgent("agent", withProtocol("agent"), agentIndexText),
 	newAgent("claude", sub("cardout"), claudeIndexText),
+	newAgent("grok", grokFiles(), grokIndexText),
+}
+
+// grokFiles returns Grok's skill: SKILL.md composed from the agent-neutral template and grokOverlay,
+// and the shared protocol.
+func grokFiles() fs.FS {
+	template, err := fs.ReadFile(sub("agent"), "AGENTS.md")
+	if err != nil {
+		panic(err)
+	}
+	protocol, err := fs.ReadFile(sub("cardout"), ProtocolFile)
+	if err != nil {
+		panic(err)
+	}
+	return fstest.MapFS{
+		"SKILL.md":   &fstest.MapFile{Data: []byte(composeGrok(string(template), grokOverlay))},
+		ProtocolFile: &fstest.MapFile{Data: protocol},
+	}
+}
+
+// platformNotes is the heading of the template section an agent's overlay replaces with its own notes.
+const platformNotes = "\n## Platform notes\n"
+
+// composeGrok builds Grok's SKILL.md from the agent-neutral template: the overlay's frontmatter first, the
+// overlay's title paragraph and Platform notes in place of the template's, and agent grok in place of agent.
+// A template that no longer has a piece the overlay changes panics, so a test catches the drift.
+func composeGrok(template, overlay string) string {
+	front, body, ok := strings.Cut(strings.TrimPrefix(overlay, "---\n"), "\n---\n")
+	intro, notes, ok2 := strings.Cut(strings.TrimLeft(body, "\n"), platformNotes)
+	head, _, ok3 := strings.Cut(template, platformNotes)
+	if !strings.HasPrefix(overlay, "---\n") || !ok || !ok2 || !ok3 {
+		panic("grok overlay or agent template lacks its frontmatter or Platform notes")
+	}
+	title, rest, ok := strings.Cut(head, "\n\n")
+	_, rest, ok2 = strings.Cut(rest, "\n\n")
+	if !ok || !ok2 || !strings.HasPrefix(intro, title+"\n\n") {
+		panic("grok overlay and agent template do not share their title")
+	}
+	text := "---\n" + front + "\n---\n\n" + strings.TrimRight(intro, "\n") + "\n\n" + rest + platformNotes + notes
+	for _, r := range []struct {
+		old, new string
+		n        int
+	}{
+		{"with `agent` `agent`", "with `agent` `grok`", 2},
+		{"`/skill/agent/", "`/skill/grok/", 1},
+	} {
+		if got := strings.Count(text, r.old); got != r.n {
+			panic(fmt.Sprintf("agent template has %d of %q, grok overlay expects %d", got, r.old, r.n))
+		}
+		text = strings.ReplaceAll(text, r.old, r.new)
+	}
+	return text
 }
 
 // Agents returns every agent CardOut serves a skill for, in name order.
