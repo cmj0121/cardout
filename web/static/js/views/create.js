@@ -322,7 +322,7 @@ export function render(root, { api, toast, preset = {}, onCreated }) {
       }),
       iconAction("button", {
         type: "submit",
-        name: "add",
+        name: "deal",
         label: t("create.submit"),
         className: "icon-button-primary",
       }),

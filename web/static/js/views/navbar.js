@@ -126,7 +126,7 @@ export function createNavbar({
   );
   const notify = win ? notifyToggle(win) : null;
   const newCard = iconAction("button", {
-    name: "add",
+    name: "deal",
     label: t("create.title"),
     onClick: create,
   });

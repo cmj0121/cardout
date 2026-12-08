@@ -150,10 +150,16 @@ const ICONS = {
     ["circle", { cx: 11, cy: 8, r: 1.5 }],
     ["path", { d: "M5 5v6M5 5c0 3 2.5 3 4.5 3" }],
   ],
-  // A card with a plus: dealing one more card onto the board.
+  // A box with a plus: adding one more of something.
   add: [
     ["rect", { x: 2.75, y: 1.75, width: 10.5, height: 12.5, rx: 1.4 }],
     ["path", { d: "M8 5.25v5.5M5.25 8h5.5" }],
+  ],
+  // New card only: a card with a plus dealt onto the deck behind it.
+  deal: [
+    ["path", { d: "M4.25 2.25h8.5a1.25 1.25 0 0 1 1.25 1.25v8.25" }],
+    ["rect", { x: 1.75, y: 4.75, width: 9.75, height: 9.5, rx: 1.25 }],
+    ["path", { d: "M6.625 7.25v4.5M4.375 9.5h4.5" }],
   ],
   // Every repo at a glance: a table of rows, a name leading each.
   overview: [
@@ -412,6 +418,8 @@ const SOLID = {
   archive: { fill: [0, 1], cut: [2] },
   merge: { fill: [0, 1, 2] },
   add: { fill: [0], cut: [1] },
+  // The front card filled, its plus cut out; the deck stays a line.
+  deal: { fill: [1], cut: [2] },
   // The frame filled, its column rules and cards cut out.
   board: { fill: [0], cut: [1, 2, 3, 4, 5, 6] },
   overview: { fill: [0], cut: [1, 2] },
