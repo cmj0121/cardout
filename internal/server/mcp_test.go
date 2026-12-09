@@ -96,6 +96,22 @@ func call[T any](t *testing.T, sess *mcp.ClientSession, name string, args map[st
 	return out
 }
 
+// wire returns res's structured content as the JSON the server sent, decoded with encoding/json: a JSON number is
+// a float64 and a JSON string a string, whatever Go type the client SDK decodes them into (go-sdk 1.9.0 and later
+// hand numbers over as json.Number).
+func wire(t *testing.T, res *mcp.CallToolResult) map[string]any {
+	t.Helper()
+	b, err := json.Marshal(res.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatalf("decode %s: %v", b, err)
+	}
+	return out
+}
+
 func resultText(res *mcp.CallToolResult) string {
 	if len(res.Content) == 0 {
 		return ""
@@ -762,7 +778,7 @@ func TestMCPCardIssue(t *testing.T) {
 		if res.IsError {
 			t.Fatalf("card_get %s: %s", key, resultText(res))
 		}
-		return res.StructuredContent.(map[string]any)
+		return wire(t, res)
 	}
 	want := map[string]any{"number": float64(12), "url": issue.URL}
 	if got := raw(ka(1))["issue"]; !reflect.DeepEqual(got, want) {
@@ -779,6 +795,91 @@ func TestMCPCardIssue(t *testing.T) {
 	if cards[0].Issue == nil || *cards[0].Issue != issue || cards[1].Issue != nil {
 		t.Fatalf("card_wait issues = %+v, %+v; want %+v, nil", cards[0].Issue, cards[1].Issue, issue)
 	}
+}
+
+// TestMCPOutputWireTypes checks that the tools' structured output keeps its JSON types on the wire: numbers stay
+// JSON numbers and strings stay strings, whatever the client SDK decodes them into.
+func TestMCPOutputWireTypes(t *testing.T) {
+	st := openStore(t)
+	sess := mcpSession(t, mcpServerOn(t, st).URL)
+	ctx := context.Background()
+	human := store.Actor{Kind: "human", Name: "local"}
+	out := func(name string, args map[string]any) map[string]any {
+		t.Helper()
+		res := callTool(t, sess, name, args)
+		if res.IsError {
+			t.Fatalf("%s: %s", name, resultText(res))
+		}
+		return wire(t, res)
+	}
+	field := func(m map[string]any, path ...string) any {
+		t.Helper()
+		var v any = m
+		for _, p := range path {
+			obj, ok := v.(map[string]any)
+			if !ok {
+				t.Fatalf("%v: %#v is not an object", path, v)
+			}
+			v = obj[p]
+		}
+		return v
+	}
+	check := func(tool string, m map[string]any, numbers, strs, bools [][]string) {
+		t.Helper()
+		for _, p := range numbers {
+			if v, ok := field(m, p...).(float64); !ok {
+				t.Errorf("%s %v = %#v, want a JSON number", tool, p, field(m, p...))
+			} else if v != float64(int64(v)) {
+				t.Errorf("%s %v = %v, want an integer", tool, p, v)
+			}
+		}
+		for _, p := range strs {
+			if _, ok := field(m, p...).(string); !ok {
+				t.Errorf("%s %v = %#v, want a JSON string", tool, p, field(m, p...))
+			}
+		}
+		for _, p := range bools {
+			if _, ok := field(m, p...).(bool); !ok {
+				t.Errorf("%s %v = %#v, want a JSON boolean", tool, p, field(m, p...))
+			}
+		}
+	}
+	cardNumbers := [][]string{{"id"}, {"rank"}, {"round"}, {"reviewRounds"}, {"verifyFailures"}, {"mergeChecks"}}
+	cardStrings := [][]string{{"key"}, {"shortKey"}, {"repo"}, {"type"}, {"status"}, {"subject"}, {"createdAt"}}
+
+	reg := out("repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/a"})
+	check("repo_register", reg, nil, [][]string{{"hash"}, {"name"}, {"url"}}, nil)
+
+	synced := out("repo_sync", map[string]any{"agent": "bot", "repo": repoA, "rules_yaml": "version: 1\nrepo:\n  hash: " + repoA + "\nblocked:\n  max_retries: 4\n"})
+	check("repo_sync", synced,
+		[][]string{{"rules", "maxRetries"}, {"rules", "maxReviewRounds"}, {"rules", "handleTimeMinutes"}, {"rules", "mergeIntervalMinutes"}, {"rules", "mergeLimit"}, {"rules", "parallel"}},
+		[][]string{{"source"}, {"rulesFile"}, {"rules", "trailer"}, {"rules", "mergeMethod"}, {"repo", "hash"}},
+		[][]string{{"rules", "onMissingAc"}, {"rules", "autoMerge"}})
+	if got := field(synced, "rules", "maxRetries"); got != float64(4) {
+		t.Errorf("repo_sync maxRetries = %#v, want 4", got)
+	}
+
+	filed := out("card_file", map[string]any{"agent": "bot", "repo": repoA, "type": "task", "subject": "wire", "ac": []string{"ok"}})
+	check("card_file", filed, cardNumbers, cardStrings, [][]string{{"routine"}, {"derived"}})
+	if _, err := st.QueueCard(ctx, ka(1), "", human); err != nil {
+		t.Fatal(err)
+	}
+
+	picked := out("card_pick", map[string]any{"agent": "bot", "key": ka(1)})
+	check("card_pick", picked, cardNumbers, append(cardStrings, []string{"pick_token"}, []string{"pick", "agent"}, []string{"pick", "leaseUntil"}), nil)
+
+	got := out("card_get", map[string]any{"key": ka(1)})
+	check("card_get", got, cardNumbers, cardStrings, nil)
+	if id := field(got, "id"); id != float64(1) {
+		t.Errorf("card_get id = %#v, want 1", id)
+	}
+
+	listed := out("card_list", map[string]any{"repo": repoA})
+	cards, ok := listed["cards"].([]any)
+	if !ok || len(cards) != 1 {
+		t.Fatalf("card_list cards = %#v, want one card", listed["cards"])
+	}
+	check("card_list", cards[0].(map[string]any), [][]string{{"id"}, {"rank"}}, [][]string{{"key"}, {"status"}, {"subject"}}, nil)
 }
 
 // waitersGauge reads cardout_mcp_waiters from srv's metrics.
