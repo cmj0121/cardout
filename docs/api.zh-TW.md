@@ -362,11 +362,20 @@ detail}], next}`，由新到舊，最多 `?limit=` 筆（1 到 200，預設 50�
 `via: "oauth"`）、`token.revoke`、`installation.link`（含被取代的 `replaced`）、`plan.assign`、`datakey.create`、
 `datakey.rewrap`、`datakey.replace`、`datakey.reseal`、`rules.change`（`changed` 的 key、`source` 與送出的 agent
 及成員；完整文字留在規則 log）、`repo.visibility`、`repo.create`、`repo.update`（`changed` 列出改了哪些設定：`url`、
-`name`、`token`、`tokenLogin`，從不記值）與 `repo.delete`。伺服器在啟動或排程時自行做的變更，actor 為
-`{kind: "system", name: "cardout"}`。
+`name`、`token`、`tokenLogin`，從不記值）、`repo.delete` 與 `workspace.export`（檔案含的 `repos` 與 `cards` 數）。
+伺服器在啟動或排程時自行做的變更，actor 為 `{kind: "system", name: "cardout"}`。
 
 `GET /admin/audit` 與其他管理員路由一樣只給 CardOut 管理員，以相同格式回傳全伺服器的紀錄：`plan.set` 與
 `workspace.delete`，它們在所指的 workspace 刪除後仍保留。
+
+### 匯出
+
+`GET /export`（或 `GET /w/:slug/export`）讓 workspace 的 owner 與 admin 下載它的 board
+（`Content-Disposition: attachment; filename="cardout-<slug>-<date>.json"`）：與 `cardout export` 相同的 `cardout-board`
+第 3 版檔案，只含這個 workspace 的 repo（帶 `workspace` slug，預設 workspace 不帶）、規則與 card 及其 activity。與 CLI
+的檔案一樣，不含任何 token、session、secret、member、grant 或 installation。member、viewer 與 agent token 回
+`forbidden`；不在該 workspace 的人回 `not_found`。唯讀的 workspace 仍可匯出。每次匯出都在 workspace 的稽核紀錄寫一筆
+`workspace.export`，記錄誰、何時，以及檔案含多少 repo 與 card。
 
 ### 超出方案：寬限期與唯讀
 
