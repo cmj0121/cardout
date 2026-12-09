@@ -4,6 +4,7 @@ package store
 import (
 	"context"
 	"errors"
+	"io"
 	"time"
 )
 
@@ -679,6 +680,12 @@ type Store interface {
 	// tokens, sessions, members, grants or installations) and records the export in its audit
 	// log. NotFound when ctx is scoped to another workspace.
 	ExportWorkspace(ctx context.Context, workspace int64) (BoardFile, error)
+	// ImportWorkspace reads a board file from r into workspace, whatever workspace the file
+	// names, within its plan; a hash another workspace holds is refused, and one workspace
+	// already holds only with OnConflictReplace and Confirm naming its slug. A dry run answers
+	// the preview and writes nothing; every other import, refused or not, is in its audit log.
+	// A failure to read r wraps the reader's error. NotFound when ctx is scoped to another workspace.
+	ImportWorkspace(ctx context.Context, workspace int64, r io.Reader, opt WorkspaceImport) (ImportPreview, error)
 	Ready(ctx context.Context) error
 	Close() error
 }

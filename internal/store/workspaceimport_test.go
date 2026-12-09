@@ -1,0 +1,257 @@
+package store
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"strings"
+	"testing"
+)
+
+// exportedFile is a board file from another server: workspace "src" there holds repositories
+// 00001AAA (two cards, rules) and 00001BBB (no card).
+func exportedFile(t *testing.T) []byte {
+	t.Helper()
+	bg := context.Background()
+	src := openStore(t, WithGitHosts([]string{"github.com", "example.invalid"}))
+	ws := addWorkspace(t, src, "src")
+	src.rand = hashRand("00001AAA", "00001BBB")
+	for _, h := range []string{"00001AAA", "00001BBB"} {
+		if _, err := src.CreateRepo(bg, NewRepo{URL: testURL(h), Name: h, Workspace: ws}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if _, err := src.CreateCard(bg, NewCard{Repo: "00001AAA", Type: "task", Subject: "moved"}, Actor{Kind: "human", Name: "bob"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := src.SyncRules(bg, "00001AAA", []byte("version: 1\nverify: [make test]\n"), SourceAgent, Actor{Kind: "agent", Name: "claude-1"}); err != nil {
+		t.Fatal(err)
+	}
+	file, err := src.ExportWorkspace(bg, ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := WriteBoard(&buf, file); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// imports lists workspace's workspace.import audit rows, oldest first.
+func imports(t *testing.T, s *SQL, workspace int64) []AuditEntry {
+	t.Helper()
+	var out []AuditEntry
+	for _, e := range auditOf(t, s, workspace) {
+		if e.Action == AuditWorkspaceImport {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func usageOf(t *testing.T, s *SQL, workspace int64) Usage {
+	t.Helper()
+	p, err := s.WorkspacePlan(context.Background(), workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p.Usage
+}
+
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) { return 0, errors.New("connection reset") }
+
+// TestImportWorkspace: a file from another server is previewed without a write, then imported
+// into the workspace it is sent to whatever the file names; a repository already there is
+// refused unless replaced with the workspace's slug as confirmation; one another workspace holds
+// is always refused without naming it; each import, refused or not, is in the audit log.
+func TestImportWorkspace(t *testing.T) {
+	bg := context.Background()
+	file := exportedFile(t)
+	s := openStore(t, WithGitHosts([]string{"github.com", "example.invalid"}))
+	acme := addWorkspace(t, s, "acme")
+	other := addWorkspace(t, s, "other")
+	alice := Actor{Kind: "human", Name: "alice"}
+	ctx := InWorkspace(AuditAs(bg, alice), acme)
+	in := func(ws int64, opt WorkspaceImport) (ImportPreview, error) {
+		return s.ImportWorkspace(InWorkspace(AuditAs(bg, alice), ws), ws, bytes.NewReader(file), opt)
+	}
+
+	// a dry run previews both repositories and writes nothing, not even an audit row
+	p, err := in(acme, WorkspaceImport{DryRun: true})
+	if err != nil || !p.DryRun || len(p.Added) != 2 || len(p.Replaced) != 0 || len(p.Refused) != 0 || p.Repos != 2 || p.Cards != 2 {
+		t.Fatalf("dry run = %+v, %v", p, err)
+	}
+	if p.Added[0] != (ImportedRepo{Hash: "00001AAA", Name: "00001AAA", Cards: 2}) || p.Added[1].Cards != 0 {
+		t.Fatalf("dry run added = %+v", p.Added)
+	}
+	if u := usageOf(t, s, acme); u.Repos != 0 || u.Cards != 0 || len(imports(t, s, acme)) != 0 {
+		t.Fatalf("dry run wrote: %+v, %d audit rows", u, len(imports(t, s, acme)))
+	}
+
+	// the import goes to acme, not the file's src workspace
+	if p, err = in(acme, WorkspaceImport{}); err != nil || p.DryRun || len(p.Added) != 2 {
+		t.Fatalf("import = %+v, %v", p, err)
+	}
+	for _, h := range []string{"00001AAA", "00001BBB"} {
+		if ws := repoWorkspace(t, s, h); ws != acme {
+			t.Fatalf("%s in workspace %d, want acme %d", h, ws, acme)
+		}
+	}
+	if cards, err := s.ListCards(ctx, CardFilter{Repo: "00001AAA"}); err != nil || len(cards) != 2 {
+		t.Fatalf("cards = %d, %v", len(cards), err)
+	}
+	if rules, err := s.GetRules(ctx, "00001AAA"); err != nil || len(rules.Verify) != 1 {
+		t.Fatalf("rules = %+v, %v", rules, err)
+	}
+	rows := imports(t, s, acme)
+	if len(rows) != 1 || rows[0].Actor != alice {
+		t.Fatalf("audit = %+v", rows)
+	}
+	if d := detail(t, rows[0]); d["outcome"] != "imported" || d["added"] != float64(2) || d["repos"] != float64(2) || d["cards"] != float64(2) {
+		t.Fatalf("audit detail = %s", rows[0].Detail)
+	}
+
+	// a third card in acme, which a replace drops
+	if _, err := s.CreateCard(ctx, NewCard{Repo: "00001AAA", Type: "task", Subject: "local"}, alice); err != nil {
+		t.Fatal(err)
+	}
+
+	// already there: refused by default, and a replace without the right slug is refused too
+	_, err = in(acme, WorkspaceImport{})
+	wantCode(t, err, Conflict)
+	if !strings.Contains(err.Error(), "repository 00001AAA already exists") || !strings.Contains(err.Error(), "confirm=acme") {
+		t.Fatalf("refused = %v", err)
+	}
+	for _, confirm := range []string{"", "other", "ACME"} {
+		_, err = in(acme, WorkspaceImport{OnConflict: OnConflictReplace, Confirm: confirm})
+		wantCode(t, err, Conflict)
+		if !strings.Contains(err.Error(), "confirm set to this workspace's slug acme") {
+			t.Fatalf("replace confirm %q = %v", confirm, err)
+		}
+	}
+	if u := usageOf(t, s, acme); u.Repos != 2 || u.Cards != 3 {
+		t.Fatalf("refused imports wrote: %+v", u)
+	}
+	p, err = in(acme, WorkspaceImport{OnConflict: OnConflictReplace, DryRun: true})
+	if err != nil || len(p.Added) != 0 || len(p.Replaced) != 2 || len(p.Refused) != 1 || p.Cards != 2 ||
+		p.Replaced[0] != (ImportedRepo{Hash: "00001AAA", Name: "00001AAA", Cards: 2, CurrentCards: 3}) {
+		t.Fatalf("replace dry run = %+v, %v", p, err)
+	}
+	if p, err = in(acme, WorkspaceImport{OnConflict: OnConflictReplace, Confirm: "acme"}); err != nil || len(p.Replaced) != 2 {
+		t.Fatalf("replace = %+v, %v", p, err)
+	}
+	if u := usageOf(t, s, acme); u.Repos != 2 || u.Cards != 2 {
+		t.Fatalf("after replace: %+v", u)
+	}
+	rows = imports(t, s, acme)
+	if len(rows) != 6 {
+		t.Fatalf("audit rows = %d, want 6", len(rows))
+	}
+	if d := detail(t, rows[1]); d["outcome"] != "refused" || !strings.Contains(d["reason"].(string), "already exists") {
+		t.Fatalf("refused row = %s", rows[1].Detail)
+	}
+	if d := detail(t, rows[5]); d["outcome"] != "imported" || d["replaced"] != float64(2) || d["onConflict"] != OnConflictReplace {
+		t.Fatalf("replace row = %s", rows[5].Detail)
+	}
+
+	// another workspace of this server holds the hashes: refused, replace or not, without naming acme
+	for _, opt := range []WorkspaceImport{{}, {OnConflict: OnConflictReplace, Confirm: "other"}, {DryRun: true}} {
+		p, err := in(other, opt)
+		msg := strings.Join(p.Refused, "; ")
+		if err != nil {
+			wantCode(t, err, Conflict)
+			msg = err.Error()
+		}
+		if !strings.Contains(msg, "repository 00001AAA belongs to another workspace on this server") || strings.Contains(msg, "acme") {
+			t.Fatalf("other %+v = %q", opt, msg)
+		}
+	}
+	if u := usageOf(t, s, other); u.Repos != 0 || len(imports(t, s, other)) != 2 {
+		t.Fatalf("other wrote %+v, %d audit rows", u, len(imports(t, s, other)))
+	}
+
+	// a context scoped to another workspace does not reach acme
+	_, err = s.ImportWorkspace(InWorkspace(bg, other), acme, bytes.NewReader(file), WorkspaceImport{})
+	wantCode(t, err, NotFound)
+
+	// a bad option, a bad file and a body that cannot be read are refused and recorded
+	_, err = in(acme, WorkspaceImport{OnConflict: "merge"})
+	wantCode(t, err, Invalid)
+	_, err = s.ImportWorkspace(ctx, acme, strings.NewReader(`{"format":"nope"}`), WorkspaceImport{})
+	wantCode(t, err, Invalid)
+	_, err = s.ImportWorkspace(ctx, acme, failingReader{}, WorkspaceImport{})
+	if err == nil || !strings.Contains(err.Error(), "connection reset") {
+		t.Fatalf("read error = %v", err)
+	}
+	rows = imports(t, s, acme)
+	if len(rows) != 9 {
+		t.Fatalf("audit rows = %d, want 9", len(rows))
+	}
+	for i, want := range []string{"on_conflict must be", "board format", "the file could not be read: connection reset"} {
+		if d := detail(t, rows[6+i]); d["outcome"] != "refused" || !strings.Contains(d["reason"].(string), want) {
+			t.Fatalf("row %d = %s, want %q", 6+i, rows[6+i].Detail, want)
+		}
+	}
+
+	// a read-only workspace takes no import, and says so in its log
+	if _, err := s.db.Exec(s.q("UPDATE workspaces SET state = ? WHERE id = ?"), StateReadOnly, acme); err != nil {
+		t.Fatal(err)
+	}
+	_, err = in(acme, WorkspaceImport{OnConflict: OnConflictReplace, Confirm: "acme"})
+	wantCode(t, err, ReadOnly)
+	if p, err := in(acme, WorkspaceImport{OnConflict: OnConflictReplace, Confirm: "acme", DryRun: true}); err != nil ||
+		len(p.Refused) != 1 || p.Refused[0] != "workspace acme is read only" {
+		t.Fatalf("read-only dry run = %+v, %v", p, err)
+	}
+	if rows = imports(t, s, acme); len(rows) != 10 || detail(t, rows[9])["outcome"] != "refused" {
+		t.Fatalf("read-only row = %+v", rows)
+	}
+}
+
+// TestImportWorkspacePlan: an import that would take its workspace past its plan's repositories
+// or cards is refused whole, with the reason, and writes nothing but its audit row.
+func TestImportWorkspacePlan(t *testing.T) {
+	bg := context.Background()
+	file := exportedFile(t)
+	s := openStore(t, WithGitHosts([]string{"github.com", "example.invalid"}))
+	one, two := 1, 2
+	for _, c := range []struct {
+		plan Plan
+		want string
+	}{
+		{Plan{Name: "one-repo", MaxRepos: &one}, "the one-repo plan allows 1 repositories, and this import would make 2"},
+		{Plan{Name: "one-card", MaxRepos: &two, MaxCards: &one}, "the one-card plan allows 1 cards, and this import would make 2"},
+	} {
+		t.Run(c.plan.Name, func(t *testing.T) {
+			ws := addWorkspace(t, s, c.plan.Name)
+			if _, err := s.SetPlan(bg, c.plan); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.AssignPlan(bg, c.plan.Name, c.plan.Name); err != nil {
+				t.Fatal(err)
+			}
+			ctx := InWorkspace(bg, ws)
+			p, err := s.ImportWorkspace(ctx, ws, bytes.NewReader(file), WorkspaceImport{DryRun: true})
+			if err != nil || len(p.Refused) != 1 || p.Refused[0] != c.want {
+				t.Fatalf("dry run = %+v, %v", p, err)
+			}
+			_, err = s.ImportWorkspace(ctx, ws, bytes.NewReader(file), WorkspaceImport{})
+			wantCode(t, err, Quota)
+			if !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("refused = %v", err)
+			}
+			if u := usageOf(t, s, ws); u.Repos != 0 || u.Cards != 0 {
+				t.Fatalf("refused import wrote %+v", u)
+			}
+			rows := imports(t, s, ws)
+			if len(rows) != 1 || detail(t, rows[0])["reason"] != "import refused: "+c.want {
+				t.Fatalf("audit = %+v", rows)
+			}
+		})
+	}
+}

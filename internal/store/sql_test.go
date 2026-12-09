@@ -55,7 +55,7 @@ func TestWritesGoThroughWrite(t *testing.T) {
 var writeAlwaysCallers = map[string]bool{
 	"DeleteRepo": true, "RemoveMember": true, "RevokeAgentToken": true, "DeleteWorkspace": true,
 	"SetPlan": true, "AssignPlan": true, "SettleWorkspaces": true, "touchToken": true,
-	"ExportWorkspace": true,
+	"ExportWorkspace": true, "ImportWorkspace": true,
 }
 
 // TestWriteAlwaysCallers fails when a store function other than writeAlwaysCallers skips the
