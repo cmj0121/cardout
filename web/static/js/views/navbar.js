@@ -202,11 +202,19 @@ export function createNavbar({
 
   function paintPicker() {
     const list = repos ?? [];
-    const sig = JSON.stringify(list.map((r) => [r.hash, r.name]));
+    const sig = JSON.stringify(
+      list.map((r) => [r.hash, r.name, r.needsRelink === true]),
+    );
     if (sig !== listSig) {
       listSig = sig;
       select.replaceChildren(
-        ...list.map((r) => h("option", { value: r.hash }, r.name)),
+        ...list.map((r) =>
+          h(
+            "option",
+            { value: r.hash },
+            r.needsRelink ? t("board.relink.option", { name: r.name }) : r.name,
+          ),
+        ),
       );
     }
     list.forEach(

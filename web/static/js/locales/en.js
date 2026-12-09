@@ -234,6 +234,8 @@ export default {
   "board.unreadable": "Repository unreadable",
   "board.unreadable.detail": "Repository unreadable. {detail}",
   "board.noUrl": "Repository has no URL",
+  "board.relink": "Imported: set a token or link the GitHub App",
+  "board.relink.option": "{name} (needs re-linking)",
   "board.types": "Types",
   "board.search": "Search cards",
   "board.search.placeholder": "CO-86, 86 or words",
@@ -546,6 +548,7 @@ export default {
   "repo.linked": "{name} now reads with your GitHub sign-in",
   "repo.openSetup": "Open Repo setup",
   "repo.useSignIn": "Use my GitHub sign-in",
+  "repo.linkApp": "Link the GitHub App",
   "repo.signInAgain": "Sign in to GitHub again",
   "repo.notice.link.setup":
     "GitHub does not show this repository to the server without a token, so its rules and merge checks wait. A private repository needs one: read it with your GitHub sign-in, or give it a token of its own in Repo setup.",
@@ -561,6 +564,10 @@ export default {
     "GitHub no longer accepts this repository's access token, so its rules and merge checks wait. Replace the token in Repo setup.",
   "repo.notice.token.below":
     "GitHub no longer accepts this repository's access token, so its rules and merge checks wait. Replace the token below.",
+  "repo.notice.relink.setup":
+    "This repository came in with a workspace import, which carries no token, and the workspace has no GitHub App installation, so the server may not read it. Set a token or link the GitHub App in Repo setup; this note goes once the server reads the repository.",
+  "repo.notice.relink.below":
+    "This repository came in with a workspace import, which carries no token, and the workspace has no GitHub App installation, so the server may not read it. Set a token below or link the GitHub App; this note goes once the server reads the repository.",
 
   // Import from GitHub
   "picker.title": "Import from GitHub",
