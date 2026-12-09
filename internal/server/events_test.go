@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -260,6 +261,9 @@ func (f fakeStore) SettleWorkspaces(context.Context) ([]store.WorkspacePlan, err
 }
 func (f fakeStore) ExportWorkspace(context.Context, int64) (store.BoardFile, error) {
 	return store.BoardFile{}, f.err
+}
+func (f fakeStore) ImportWorkspace(context.Context, int64, io.Reader, store.WorkspaceImport) (store.ImportPreview, error) {
+	return store.ImportPreview{}, f.err
 }
 func (f fakeStore) ListAudit(context.Context, int64, int64, int) (store.AuditPage, error) {
 	return store.AuditPage{}, f.err
