@@ -301,6 +301,25 @@ model ID or a run of its tokens: `grok-build`, the example ID in Grok's [setting
 `grok-4` model, which a worker on `grok-40` does not pick. Set it only when the card needs that model: a Grok run
 on another model skips the card, since it cannot start another model.
 
+#### 實測紀錄
+
+2026-12-09，worker `grok-0f1b-1` 記錄這次怎麼走 `CO-A87E66E8-97`。本機 CLI 是 Grok Build `1.0.106`
+（`grok --version` 印出 `grok 1.0.106 (f5c6f2a85b5a)`）。這次不是從上面的安裝索引另開 `grok -p`：
+coordinator 把現成的 worktree 和分支 `docs/grok-card-walkthrough` 交給這個 worker。Runtime 自報
+Grok 4.7。`card_pick` 不接受空白，所以送出的 model ID 是 `Grok-4.7`。`GROK_DEFAULT_MODEL` 未設定，
+`~/.grok/config.toml` 的 `[models] default` 是 `grok-4.6`。
+
+| 階段           | 發生的事                                                                                         |
+| -------------- | ------------------------------------------------------------------------------------------------ |
+| pick           | 用 `Grok 4.7` 被拒（空白不在允許字元裡）。改送 `Grok-4.7` 後成功；agent 以 `grok` 開頭。         |
+| planning       | 留言寫改哪裡、怎麼對驗收，再移到 `processing`。                                                  |
+| processing     | 只加這一節。不改其他段落，不新增檔案。                                                           |
+| verifying 之後 | 寫下這一節時還沒做。`make test`、`card_pass` 與 PR merge 留在卡片 activity，這裡不先寫成已完成。 |
+
+遇到的問題：board 拒絕含空白的 model ID。文件說 agent 不知道自己的 model，而這次 brief 自報的
+`Grok 4.7` 和設定檔的 `grok-4.6` 不一樣。這個 session 的 CardOut MCP connector 沒有登入，改由本機
+worker 呼叫 board。文件寫對過的 Grok Build 是 `1.0.45`，本機已是 `1.0.106`。
+
 [grok-build]: https://github.com/xai-org/grok-build
 [grok-mcp]: https://docs.grok.com/build/features/mcp-servers
 [grok-settings]: https://docs.grok.com/build/settings/reference
