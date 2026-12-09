@@ -258,6 +258,9 @@ func (f fakeStore) WebhookDeliverySeen(context.Context, string) (bool, error) {
 func (f fakeStore) SettleWorkspaces(context.Context) ([]store.WorkspacePlan, error) {
 	return nil, f.err
 }
+func (f fakeStore) ExportWorkspace(context.Context, int64) (store.BoardFile, error) {
+	return store.BoardFile{}, f.err
+}
 func (f fakeStore) ListAudit(context.Context, int64, int64, int) (store.AuditPage, error) {
 	return store.AuditPage{}, f.err
 }
@@ -463,6 +466,7 @@ var readOnly = map[string]bool{
 	"WebhookDelivery":       true, // a delivery id changes no repo or card
 	"WebhookDeliverySeen":   true,
 	"SettleWorkspaces":      true, // as AssignPlan
+	"ExportWorkspace":       true, // its audit row changes no repo, card or access
 }
 
 // callStore calls method name of st with a background context, repoA for
