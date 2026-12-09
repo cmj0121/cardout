@@ -31,6 +31,7 @@ const (
 	AuditRepoUpdate       = "repo.update" // the names of the fields it changed, never their values
 	AuditRepoDelete       = "repo.delete"
 	AuditWorkspaceExport  = "workspace.export" // how many repositories and cards the file held
+	AuditWorkspaceImport  = "workspace.import" // imported or refused (with why), and how many repositories and cards
 )
 
 // Audit page sizes.

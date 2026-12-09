@@ -21,7 +21,8 @@ import (
 //     DeleteWorkspace, which only take away and are how an owner or admin gets back within the
 //     plan, the admins' SetPlan and AssignPlan, AgentTokenAuth's note of when a token was
 //     last used, which a read-only workspace's tokens still need to sign in, and
-//     ExportWorkspace's audit row, so a read-only workspace can still move out.
+//     ExportWorkspace's audit row, so a read-only workspace can still move out, and the audit
+//     row of an import ImportWorkspace refused, which read only refuses too.
 //
 // An unscoped ctx (the CLI, migrations, the background jobs) is never refused.
 const (

@@ -96,6 +96,7 @@ func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker
 		g.DELETE("/tokens/:id", a.revokeToken)
 		g.GET("/audit", a.workspaceAudit)
 		g.GET("/export", a.exportWorkspace)
+		g.POST("/import", a.importWorkspace)
 	}
 	return a
 }

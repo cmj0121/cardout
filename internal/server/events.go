@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"maps"
 	"net/http"
 	"slices"
@@ -1064,6 +1065,19 @@ func (n *notifying) WebhookDelivery(ctx context.Context, id string) (bool, error
 // ExportWorkspace changes no repo or card, so it publishes nothing.
 func (n *notifying) ExportWorkspace(ctx context.Context, workspace int64) (store.BoardFile, error) {
 	return n.st.ExportWorkspace(ctx, workspace)
+}
+
+// ImportWorkspace publishes one repos change to workspace once an import is written: its boards
+// read their repositories and cards again. A dry run or a refused import changes nothing.
+func (n *notifying) ImportWorkspace(ctx context.Context, workspace int64, r io.Reader, opt store.WorkspaceImport) (store.ImportPreview, error) {
+	p, err := n.st.ImportWorkspace(ctx, workspace, r, opt)
+	if err == nil && !opt.DryRun {
+		for _, repo := range p.Replaced {
+			n.forget(repo.Hash)
+		}
+		n.b.Publish(Change{Kind: "repos", Workspace: workspace})
+	}
+	return p, err
 }
 
 func (n *notifying) ListAudit(ctx context.Context, workspace, before int64, limit int) (store.AuditPage, error) {
