@@ -547,3 +547,82 @@ test("linkSignIn links the repo and toasts the outcome", async () => {
     ["Your GitHub sign-in cannot read me/demo", "error"],
   ]);
 });
+
+// A repo a workspace import brought in with no token and no installation.
+const imported = (extra = {}) => ({
+  hash: "AB12CD34",
+  url: GH,
+  hasToken: false,
+  tokenSource: "none",
+  readStatus: "ok",
+  lastReadError: null,
+  needsRelink: true,
+  ...extra,
+});
+
+test("a repo to re-link needs attention until the server reads it", () => {
+  assert.equal(needsAttention(imported()), true);
+  assert.equal(needsAttention(imported({ readStatus: "unknown" })), true);
+  assert.equal(needsAttention(imported({ needsRelink: false })), false);
+  assert.equal(authFix(imported()), "relink");
+  assert.equal(authFix(imported(), { signIn: false }), "relink");
+  assert.equal(authFix(imported({ needsRelink: false })), null);
+  // a read that names its own fix comes first
+  assert.equal(
+    authFix(
+      imported({
+        readStatus: "unreadable",
+        lastReadError: "repository unreadable: not_found",
+      }),
+    ),
+    "link",
+  );
+});
+
+test("authNotice on the board points a repo to re-link to Repo setup", () => {
+  const el = authNotice(imported(), {
+    next: "#/board",
+    setupHref: "#/settings?repo=AB12CD34",
+    onToken: () => {},
+    appHref: "#/settings/members",
+  });
+  assert.equal(el.attrs.role, "status");
+  assert.match(el.textContent, /workspace import/);
+  assert.match(el.textContent, /in Repo setup/);
+  assert.deepEqual(
+    walk(el)
+      .filter((n) => n.tag === "a" || n.tag === "button")
+      .map((n) => [n.tag, n.textContent, n.attrs.href]),
+    [["a", "Open Repo setup", "#/settings?repo=AB12CD34"]],
+  );
+});
+
+test("authNotice in Repo setup offers a token and the GitHub App to re-link", () => {
+  let opened = 0;
+  const el = authNotice(imported(), {
+    next: "#/settings",
+    onToken: () => opened++,
+    appHref: "#/repo/settings/members?repo=AB12CD34",
+  });
+  assert.match(el.textContent, /Set a token below or link the GitHub App/);
+  const [token] = walk(el).filter((n) => n.tag === "button");
+  assert.equal(token.textContent, "Add token");
+  token.listeners.click();
+  assert.equal(opened, 1);
+  assert.deepEqual(
+    walk(el)
+      .filter((n) => n.tag === "a")
+      .map((a) => [a.textContent, a.attrs.href]),
+    [["Link the GitHub App", "#/repo/settings/members?repo=AB12CD34"]],
+  );
+  // without either entry, the note alone
+  const bare = authNotice(imported(), { next: "#/settings" });
+  assert.equal(
+    walk(bare).filter((n) => n.tag === "a" || n.tag === "button").length,
+    0,
+  );
+  assert.equal(
+    authNotice(imported({ needsRelink: false }), { next: "#/settings" }),
+    null,
+  );
+});
