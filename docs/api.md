@@ -399,7 +399,9 @@ page, and `next` is `null` on the last. A member, a viewer and an agent token an
 `replaced`), `plan.assign`, `datakey.create`, `datakey.rewrap`, `datakey.replace`, `datakey.reseal`, `rules.change`
 (the keys `changed`, their `source` and the agent and member that sent them; the texts stay in the rules log),
 `repo.visibility`, `repo.create`, `repo.update` (the names of the settings it `changed` — `url`, `name`, `token`,
-`tokenLogin` — never their values), `repo.delete` and `workspace.export` (the `repos` and `cards` the file held).
+`tokenLogin` — never their values), `repo.delete`, `workspace.export` (the `repos` and `cards` the file held) and
+`workspace.import` (its `outcome`, `imported` or `refused` with the `reason`, its `onConflict`, the `repos` and
+`cards` the file held, and how many it `added` and `replaced`).
 The server's own changes, at start or on schedule, have the actor `{kind: "system", name: "cardout"}`.
 
 `GET /admin/audit` answers a CardOut admin, as the other admin routes, with the server-wide rows in the same shape:
@@ -414,6 +416,32 @@ workspace), rules and cards with their activity. Like the CLI's file, it has no 
 or installation. A member, a viewer and an agent token answer `forbidden`; someone who is not in the workspace
 answers `not_found`. A read-only workspace is still exported. Each export writes a `workspace.export` row to the
 workspace's audit log, with who, when and how many repositories and cards it held.
+
+### Import
+
+`POST /import` (or `POST /w/:slug/import`) lets the workspace's owners and admins import a `cardout-board` file, such
+as an export from another server, into this workspace; the body is the file itself, at most 50 MiB. Every repository
+goes to this workspace, whatever `workspace` the file names, and keeps its hash and cards. The query takes:
+
+- `dry_run=true`: answer the preview below and write nothing.
+- `on_conflict=refuse` (the default) or `replace`: `replace` deletes each repository already in this workspace with a
+  hash in the file, and its cards, before it imports the file's. It needs `confirm=<slug>`, this workspace's slug
+  (`default` for the default workspace).
+
+The import is refused whole, and writes nothing, when the file is not a valid `cardout-board` file (`invalid`), when
+a repository is already here and is not replaced with the right `confirm`, or one of its URLs is another
+repository's here (`conflict`), when another workspace on this server holds one of its hashes, replace or not
+(`conflict`: a workspace is not copied within one server, and the other workspace is not named), when the workspace
+would then hold more repositories or cards than its plan's `maxRepos` or `maxCards` (`quota`, or `conflict` when
+another reason refuses it too), or when the workspace is read only (`read_only`). A body over 50 MiB answers `413
+too_large`: import a larger file on the server with `cardout import`. A member, a viewer and an agent token answer
+`forbidden`; someone who is not in the workspace answers `not_found`.
+
+The answer, the preview of a dry run and the result of an import, is
+`{dryRun, added, replaced, refused, repos, cards}`: `added` and `replaced` list `{hash, name, cards, currentCards}`
+(the file's cards, and those a replaced repository holds now), `refused` the reasons a dry run would be refused (empty
+once imported), and `repos` and `cards` what the workspace holds after the import. Each import but a dry run, refused
+or not, writes a `workspace.import` row to the workspace's audit log.
 
 ### Over a plan: grace and read only
 

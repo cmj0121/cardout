@@ -362,7 +362,9 @@ detail}], next}`，由新到舊，最多 `?limit=` 筆（1 到 200，預設 50�
 `via: "oauth"`）、`token.revoke`、`installation.link`（含被取代的 `replaced`）、`plan.assign`、`datakey.create`、
 `datakey.rewrap`、`datakey.replace`、`datakey.reseal`、`rules.change`（`changed` 的 key、`source` 與送出的 agent
 及成員；完整文字留在規則 log）、`repo.visibility`、`repo.create`、`repo.update`（`changed` 列出改了哪些設定：`url`、
-`name`、`token`、`tokenLogin`，從不記值）、`repo.delete` 與 `workspace.export`（檔案含的 `repos` 與 `cards` 數）。
+`name`、`token`、`tokenLogin`，從不記值）、`repo.delete`、`workspace.export`（檔案含的 `repos` 與 `cards` 數）與
+`workspace.import`（`outcome` 為 `imported` 或 `refused` 並附 `reason`、`onConflict`、檔案含的 `repos` 與 `cards` 數，
+以及 `added`、`replaced` 的數量）。
 伺服器在啟動或排程時自行做的變更，actor 為 `{kind: "system", name: "cardout"}`。
 
 `GET /admin/audit` 與其他管理員路由一樣只給 CardOut 管理員，以相同格式回傳全伺服器的紀錄：`plan.set` 與
@@ -376,6 +378,28 @@ detail}], next}`，由新到舊，最多 `?limit=` 筆（1 到 200，預設 50�
 的檔案一樣，不含任何 token、session、secret、member、grant 或 installation。member、viewer 與 agent token 回
 `forbidden`；不在該 workspace 的人回 `not_found`。唯讀的 workspace 仍可匯出。每次匯出都在 workspace 的稽核紀錄寫一筆
 `workspace.export`，記錄誰、何時，以及檔案含多少 repo 與 card。
+
+### 匯入
+
+`POST /import`（或 `POST /w/:slug/import`）讓 workspace 的 owner 與 admin 把 `cardout-board` 檔案（例如另一台伺服器
+的匯出）匯入這個 workspace；request body 就是檔案本身，上限 50 MiB。不論檔案寫的 `workspace` 是什麼，每個 repo 都匯入
+這個 workspace，hash 與 card 保持不變。query 參數：
+
+- `dry_run=true`：只回傳下面的預覽，不寫入任何資料。
+- `on_conflict=refuse`（預設）或 `replace`：`replace` 會先刪除這個 workspace 中與檔案 hash 相同的 repo 及其 card，再匯入
+  檔案的版本。必須同時帶 `confirm=<slug>`，值為這個 workspace 的 slug（預設 workspace 為 `default`）。
+
+以下情況整批拒絕，不寫入任何資料：檔案不是有效的 `cardout-board`（`invalid`）；repo 已存在且沒有以正確的 `confirm`
+取代，或 URL 已被這裡的其他 repo 使用（`conflict`）；hash 已屬於這台伺服器上的其他 workspace，不論是否 replace
+（`conflict`：同一台伺服器上不支援複製 workspace，訊息不會說出是哪個 workspace）；匯入後 repo 或 card 數超過方案的
+`maxRepos` 或 `maxCards`（`quota`，若同時有其他原因則為 `conflict`）；workspace 為唯讀（`read_only`）。超過 50 MiB 的
+body 回 `413 too_large`：較大的檔案請在伺服器上用 `cardout import` 匯入。member、viewer 與 agent token 回
+`forbidden`；不在該 workspace 的人回 `not_found`。
+
+回應（dry run 的預覽與匯入結果）為 `{dryRun, added, replaced, refused, repos, cards}`：`added` 與 `replaced` 列出
+`{hash, name, cards, currentCards}`（檔案中的 card 數，以及被取代的 repo 目前的 card 數），`refused` 為 dry run 會被
+拒絕的原因（匯入成功時為空），`repos` 與 `cards` 為匯入後 workspace 的總數。除了 dry run，每次匯入（含被拒絕的）都在
+workspace 的稽核紀錄寫一筆 `workspace.import`。
 
 ### 超出方案：寬限期與唯讀
 
