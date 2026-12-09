@@ -38,9 +38,15 @@ export function csvFilename(repoName, date = new Date()) {
 }
 
 export function downloadCSV(filename, text) {
-  const url = URL.createObjectURL(
+  downloadBlob(
+    filename,
     new Blob(["\ufeff", text], { type: "text/csv;charset=utf-8" }),
   );
+}
+
+// Saves blob as a file named filename, through a link the browser clicks.
+export function downloadBlob(filename, blob) {
+  const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
   a.download = filename;

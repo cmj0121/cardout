@@ -20,6 +20,14 @@ export default {
   "lang.text":
     "The board's language in this browser. Card text stays as it was written.",
 
+  // Workspace export
+  "wsExport.title": "Export workspace",
+  "wsExport.text":
+    "Download this workspace, its repositories, cards and rules, as one cardout-board JSON file, to import on another CardOut server.",
+  "wsExport.button": "Export workspace",
+  "wsExport.done": "Downloaded {file}",
+  "wsExport.failed": "Export failed: {why}",
+
   // Plan
   "plan.title": "Plan",
   "plan.text":
