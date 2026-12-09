@@ -399,11 +399,21 @@ page, and `next` is `null` on the last. A member, a viewer and an agent token an
 `replaced`), `plan.assign`, `datakey.create`, `datakey.rewrap`, `datakey.replace`, `datakey.reseal`, `rules.change`
 (the keys `changed`, their `source` and the agent and member that sent them; the texts stay in the rules log),
 `repo.visibility`, `repo.create`, `repo.update` (the names of the settings it `changed` — `url`, `name`, `token`,
-`tokenLogin` — never their values) and `repo.delete`. The server's own changes, at start or on schedule, have the
-actor `{kind: "system", name: "cardout"}`.
+`tokenLogin` — never their values), `repo.delete` and `workspace.export` (the `repos` and `cards` the file held).
+The server's own changes, at start or on schedule, have the actor `{kind: "system", name: "cardout"}`.
 
 `GET /admin/audit` answers a CardOut admin, as the other admin routes, with the server-wide rows in the same shape:
 `plan.set` and `workspace.delete`, which outlive the workspace they name.
+
+### Export
+
+`GET /export` (or `GET /w/:slug/export`) answers the workspace's owners and admins with its board as a download
+(`Content-Disposition: attachment; filename="cardout-<slug>-<date>.json"`): the `cardout-board` version 3 file that
+`cardout export` writes, holding only this workspace's repositories, with their `workspace` slug (none for the default
+workspace), rules and cards with their activity. Like the CLI's file, it has no token, session, secret, member, grant
+or installation. A member, a viewer and an agent token answer `forbidden`; someone who is not in the workspace
+answers `not_found`. A read-only workspace is still exported. Each export writes a `workspace.export` row to the
+workspace's audit log, with who, when and how many repositories and cards it held.
 
 ### Over a plan: grace and read only
 
