@@ -553,7 +553,7 @@ const repoCols = "r.hash, r.name, r.next_id, r.url, (r.token_cipher IS NOT NULL)
 	"(SELECT rx.source FROM repo_rules rx WHERE rx.repo = r.hash), " +
 	"(SELECT rx.synced_by FROM repo_rules rx WHERE rx.repo = r.hash), " +
 	"(SELECT rx.synced_at FROM repo_rules rx WHERE rx.repo = r.hash), " +
-	"(SELECT w.slug FROM workspaces w WHERE w.id = r.workspace_id AND w.id <> 1)"
+	"(SELECT w.slug FROM workspaces w WHERE w.id = r.workspace_id AND w.id <> 1), r.needs_relink"
 
 func scanRepo(row interface{ Scan(...any) error }) (Repo, error) {
 	var r Repo
@@ -561,7 +561,7 @@ func scanRepo(row interface{ Scan(...any) error }) (Repo, error) {
 	var tokenLogin, cursorSHA, cursorAt, checkAt, rules, workspace sql.NullString
 	if err := row.Scan(&r.Hash, &r.Name, &r.NextID, &r.URL, &own, &tokenLogin, &r.DefaultBranch, &r.ReadStatus,
 		&r.LastReadError, &r.LastReadAt, &r.RulesHash, &cursorSHA, &cursorAt, &checkAt, &rules,
-		&r.RulesFile, &r.RulesSource, &r.RulesSyncedBy, &r.RulesSyncedAt, &workspace); err != nil {
+		&r.RulesFile, &r.RulesSource, &r.RulesSyncedBy, &r.RulesSyncedAt, &workspace, &r.NeedsRelink); err != nil {
 		return Repo{}, err
 	}
 	r.Workspace = workspace.String
@@ -1055,7 +1055,8 @@ func (s *SQL) SetRepoRead(ctx context.Context, hash string, st RepoRead) error {
 		res, err := tx.ExecContext(ctx,
 			s.q("UPDATE repos SET read_status = ?1, last_read_error = ?2, last_read_at = ?3, last_check_at = ?3, "+
 				"default_branch = coalesce(?4, default_branch), cursor_sha = coalesce(?5, cursor_sha), "+
-				"cursor_at = coalesce(?6, cursor_at), rules_file = coalesce(?7, rules_file) WHERE hash = ?8"),
+				"cursor_at = coalesce(?6, cursor_at), rules_file = coalesce(?7, rules_file), "+
+				"needs_relink = (needs_relink AND ?1 <> 'ok') WHERE hash = ?8"),
 			st.Status, nullable(st.Error), s.stamp(), nullable(st.DefaultBranch), nullable(st.CursorSHA), cursorAt,
 			nullable(st.RulesFile), hash)
 		return mustAffect(res, err, "repository %s not found", hash)

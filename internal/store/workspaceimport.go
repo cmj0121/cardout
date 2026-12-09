@@ -279,16 +279,26 @@ func (s *SQL) planImport(ctx context.Context, q querier, workspace int64, b Boar
 }
 
 // writeImport deletes the repositories b replaces and writes b's into workspace, as
-// ImportBoard's importTx does.
+// ImportBoard's importTx does. A file carries no token, so without a GitHub App installation
+// linked to workspace each repository it writes needs re-linking.
 func (s *SQL) writeImport(ctx context.Context, tx *sql.Tx, workspace int64, b BoardFile, replace []string) error {
 	for _, hash := range replace {
 		if err := s.deleteRepo(ctx, tx, hash); err != nil {
 			return err
 		}
 	}
+	var installed int
+	if err := tx.QueryRowContext(ctx, s.q("SELECT COUNT(*) FROM installations WHERE workspace_id = ?"), workspace).Scan(&installed); err != nil {
+		return err
+	}
 	for _, r := range b.Repositories {
 		if err := s.insertRepo(ctx, tx, workspace, r); err != nil {
 			return err
+		}
+		if installed == 0 {
+			if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET needs_relink = ? WHERE hash = ?"), true, r.Hash); err != nil {
+				return err
+			}
 		}
 		if b.Version == LegacyBoardVersion {
 			if err := keepLegacyMerged(ctx, tx, s.q, r.Hash); err != nil {

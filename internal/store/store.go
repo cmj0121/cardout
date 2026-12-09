@@ -56,6 +56,7 @@ type Repo struct {
 	RulesSyncedBy *string `json:"rulesSyncedBy"`       // who synced the rules in force: an agent name, or merge-check for a remote read
 	RulesSyncedAt *string `json:"rulesSyncedAt"`       // when the rules in force were synced
 	Workspace     string  `json:"workspace,omitempty"` // the slug of the workspace owning the repo; "" for the default one
+	NeedsRelink   bool    `json:"needsRelink"`         // a workspace import brought it in with no token and no installation; cleared by the first successful read
 
 	TokenLogin string     `json:"-"` // the GitHub account whose token the repo borrows; "" = none
 	CursorSHA  string     `json:"-"` // last scanned commit; "" = none
