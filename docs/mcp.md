@@ -206,6 +206,8 @@ Each repository in a result carries `url`, `defaultBranch`, `readStatus` (`unkno
 when the file or the key is missing). It is informational only: the server's `hash` comes from the git URL, nothing
 needs to write it into the file, and agents use the server's hash in trailers. `hasToken` says whether the server
 holds a read token for it and `tokenSource` where that comes from (`none`, `repo` or `login`), never the token itself.
+`needsRelink` is true for a repository a workspace import brought in with no token and no GitHub App installation,
+until the server first reads it: tell the user to set a token or link the App in Repo setup.
 `rulesFile` is `present` or `missing`
 from the last read (null before one), `rulesSource` is `remote` or `agent` for the rules in force (null before any
 sync), and `rulesSyncedBy` and `rulesSyncedAt` name who synced them (an agent's name, or `merge-check` for the

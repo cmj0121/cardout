@@ -118,6 +118,10 @@ repository first.
   the navbar: a repo reading with a GitHub sign-in's token offers **Sign in to GitHub again**, which renews the
   token, returns to the page and has the server read the repo again at once; a repo with its own token links to
   **Repo setup** to replace it (see [Modes](modes.md#when-github-refuses-the-borrowed-token)).
+- A repo a workspace import brought in while the workspace had no GitHub App installation needs re-linking: the
+  export file carries no token. The repo picker marks it `(needs re-linking)`, the navbar shows a warning that opens
+  **Repo setup**, and the board and **Connection** explain it; **Connection** offers **Add token** and, to the
+  workspace's owners and admins, **Link the GitHub App**. All of it goes once the server reads the repo.
 - **Repo setup** sorts its sections into tabs: **General** (name, key and card counts, the workspace's plan and usage,
   the workspace export for its owners and admins, and the UI language), **Rules**, **Agents** (install and register),
   **Tokens** (your own agent tokens, when signed in), **Members**, **Access** and **Audit log** (shown only to a
@@ -126,9 +130,9 @@ repository first.
   with one line on what it is for and has at most one primary action; a row's removing action (remove a member, revoke
   an agent token, remove a repo's token) waits in that row's `⋯` menu, and deleting the repository only in **Danger
   zone**. The open tab is in the URL, `#/repo/settings/<tab>?repo=<hash>`, so a reload or a shared link opens it again;
-  without one, a repo that is unreadable or has no URL opens on **Connection**, marked with a dot, and any other repo on
-  **General**. The tabs follow the WAI-ARIA tabs pattern: the arrow keys, Home and End move between them, and on a
-  narrow screen the tab row scrolls on its own.
+  without one, a repo that is unreadable, has no URL or needs re-linking opens on **Connection**, marked with a dot,
+  and any other repo on **General**. The tabs follow the WAI-ARIA tabs pattern: the arrow keys, Home and End move
+  between them, and on a narrow screen the tab row scrolls on its own.
 - **Members** lists the workspace's members with their roles: invite a GitHub login as owner, admin, member or
   viewer, change a role, or remove a member after confirming once. The only owner's role and Remove are disabled,
   with the reason beside them, as are an owner's for an admin, who cannot make owners either. **Access** gives each

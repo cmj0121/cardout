@@ -225,7 +225,8 @@ token 或 App 身分通知任何人。
 `rulesSyncedAt` 說明生效中的規則從何而來（見[儲存庫規則](repo-rules.zh-TW.md#哪些規則生效)）；尚未得知時皆為 null。
 `lastCheckAt` 是
 merge checker 最後一次讀取的時間，`nextCheckAt` 是該時間加上規則中的 merge 間隔；伺服器從未檢查或無法讀取該儲存庫時，
-兩者皆為 null。
+兩者皆為 null。`needsRelink` 為 true 表示這個儲存庫是在 workspace 沒有 GitHub App installation 時由
+[workspace 匯入](#匯入)帶進來的：匯出檔不含 token，需要設定 token 或連結 App；伺服器第一次讀取成功後就會清除。
 
 `link-login` 需要看板的 session（沒有時回 `401`，GitHub 登入未開啟時回 `404`），會把沒有 token 的 `github.com`
 儲存庫連結到登入的帳號，與匯入相同。它會先用該帳號的 token 讀一次儲存庫：讀不到時回 `invalid`，儲存庫已有自己的 token
@@ -383,7 +384,8 @@ detail}], next}`，由新到舊，最多 `?limit=` 筆（1 到 200，預設 50�
 
 `POST /import`（或 `POST /w/:slug/import`）讓 workspace 的 owner 與 admin 把 `cardout-board` 檔案（例如另一台伺服器
 的匯出）匯入這個 workspace；request body 就是檔案本身，上限 50 MiB。不論檔案寫的 `workspace` 是什麼，每個 repo 都匯入
-這個 workspace，hash 與 card 保持不變。query 參數：
+這個 workspace，hash 與 card 保持不變。檔案不含 token，所以 workspace 沒有 GitHub App installation 時，匯入新增或取代的
+每個 repo 都帶 `needsRelink`，直到伺服器第一次讀取成功為止。query 參數：
 
 - `dry_run=true`：只回傳下面的預覽，不寫入任何資料。
 - `on_conflict=refuse`（預設）或 `replace`：`replace` 會先刪除這個 workspace 中與檔案 hash 相同的 repo 及其 card，再匯入

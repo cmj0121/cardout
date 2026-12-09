@@ -185,7 +185,8 @@ agent 送來的規則（`rules_yaml` 或 `defaults_yaml`）不會讓儲存庫變
 `lastReadError`、`lastReadAt` 與 `rulesHash`，也就是最後讀到的 `.cardout.yaml` 裡舊版的 `repo.hash`（檔案或該鍵不存在時
 為 null）。它僅供參考：伺服器的 `hash` 由 git URL 產生，不需要寫入檔案，agent 在 trailer 中使用的是伺服器的 hash。
 `hasToken` 表示伺服器是否持有讀取它的 token，`tokenSource` 表示 token 的來源（`none`、`repo` 或 `login`），絕不包含
-token 本身。`rulesFile` 是最後一次讀取的 `present` 或 `missing`（尚未讀取時為 null），
+token 本身。`needsRelink` 為 true 表示這個儲存庫由 workspace 匯入帶進來，既沒有 token 也沒有 GitHub App
+installation，直到伺服器第一次讀取成功為止：請使用者在 Repo setup 設定 token 或連結 App。`rulesFile` 是最後一次讀取的 `present` 或 `missing`（尚未讀取時為 null），
 `rulesSource` 是生效規則的來源 `remote` 或 `agent`（從未同步時為 null），`rulesSyncedBy` 與 `rulesSyncedAt` 則是同步者
 （agent 名稱，伺服器自己讀取時為 `merge-check`）與時間。
 `lastCheckAt` 是 merge checker 最後一次讀取的時間，`nextCheckAt` 是該時間加上規則中的 merge 間隔；伺服器從未檢查或

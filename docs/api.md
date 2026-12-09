@@ -234,7 +234,9 @@ from the git URL). `rulesFile` is `present` or `missing`, as the last read found
 and `rulesSource` (`remote` or `agent`), `rulesSyncedBy` and `rulesSyncedAt` say where the rules in force came from
 (see [Repository rules](repo-rules.md#which-rules-are-in-force)); each is null until known. `lastCheckAt` is the
 merge checker's last read and `nextCheckAt` that time plus the rules' merge interval; both are null when the server
-never checked the repository or cannot read it.
+never checked the repository or cannot read it. `needsRelink` is true for a repository a
+[workspace import](#import) brought in while the workspace had no GitHub App installation: the file carries
+no token, so set one or link the App; the server's first successful read clears it.
 
 `link-login` needs a board session (`401` without one, `404` while GitHub sign-in is off) and links a
 `github.com` repository that has no token to the signed-in account, as an import does. It first reads the
@@ -421,7 +423,9 @@ workspace's audit log, with who, when and how many repositories and cards it hel
 
 `POST /import` (or `POST /w/:slug/import`) lets the workspace's owners and admins import a `cardout-board` file, such
 as an export from another server, into this workspace; the body is the file itself, at most 50 MiB. Every repository
-goes to this workspace, whatever `workspace` the file names, and keeps its hash and cards. The query takes:
+goes to this workspace, whatever `workspace` the file names, and keeps its hash and cards. The file has no token, so
+while the workspace has no GitHub App installation each repository it adds or replaces carries `needsRelink` until
+the server first reads it. The query takes:
 
 - `dry_run=true`: answer the preview below and write nothing.
 - `on_conflict=refuse` (the default) or `replace`: `replace` deletes each repository already in this workspace with a
