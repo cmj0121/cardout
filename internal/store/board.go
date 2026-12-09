@@ -157,6 +157,32 @@ func (s *SQL) ExportBoard(ctx context.Context) (BoardFile, error) {
 	return out, err
 }
 
+// ExportWorkspace reads workspace's repositories, cards and rules in one snapshot, as
+// ExportBoard does for the whole board, and records the export in workspace's audit log as the
+// actor AuditAs put in ctx, with the repositories and cards it holds. A read-only workspace is
+// still exported, so it can move. NotFound when ctx is scoped to another workspace.
+func (s *SQL) ExportWorkspace(ctx context.Context, workspace int64) (BoardFile, error) {
+	if scoped, ok := WorkspaceOf(ctx); ok && scoped != workspace {
+		return BoardFile{}, fail(NotFound, "workspace not found")
+	}
+	ctx = InWorkspace(ctx, workspace)
+	out, err := s.ExportBoard(ctx)
+	if err != nil {
+		return BoardFile{}, err
+	}
+	cards := 0
+	for _, r := range out.Repositories {
+		cards += len(r.Cards)
+	}
+	err = s.writeAlways(ctx, workspacesLock, func(tx *sql.Tx) error {
+		return s.audit(ctx, tx, workspace, AuditWorkspaceExport, map[string]int{"repos": len(out.Repositories), "cards": cards})
+	})
+	if err != nil {
+		return BoardFile{}, err
+	}
+	return out, nil
+}
+
 func (s *SQL) exportRepos(ctx context.Context, q querier) ([]BoardRepo, error) {
 	rows, err := q.QueryContext(ctx, s.q(`
 		SELECT hash, name, next_id, url, default_branch, read_status, last_read_error, last_read_at,

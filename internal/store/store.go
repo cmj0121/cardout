@@ -675,6 +675,10 @@ type Store interface {
 	// MaxAuditPage at most). The rows are written by each change's own transaction, as the actor
 	// AuditAs put in its ctx, and stay until their workspace is deleted.
 	ListAudit(ctx context.Context, workspace, before int64, limit int) (AuditPage, error)
+	// ExportWorkspace returns workspace's board file (its repositories, cards and rules, without
+	// tokens, sessions, members, grants or installations) and records the export in its audit
+	// log. NotFound when ctx is scoped to another workspace.
+	ExportWorkspace(ctx context.Context, workspace int64) (BoardFile, error)
 	Ready(ctx context.Context) error
 	Close() error
 }

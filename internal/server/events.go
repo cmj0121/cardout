@@ -1061,6 +1061,11 @@ func (n *notifying) WebhookDelivery(ctx context.Context, id string) (bool, error
 	return n.st.WebhookDelivery(ctx, id)
 }
 
+// ExportWorkspace changes no repo or card, so it publishes nothing.
+func (n *notifying) ExportWorkspace(ctx context.Context, workspace int64) (store.BoardFile, error) {
+	return n.st.ExportWorkspace(ctx, workspace)
+}
+
 func (n *notifying) ListAudit(ctx context.Context, workspace, before int64, limit int) (store.AuditPage, error) {
 	return n.st.ListAudit(ctx, workspace, before, limit)
 }
