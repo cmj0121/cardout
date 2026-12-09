@@ -473,6 +473,23 @@ export function createFakeApi({
       return clone(app.linked);
     },
 
+    // The shown workspace as a board file, to its owners and admins, named as the server does.
+    exportWorkspace() {
+      manager();
+      const slug = workspace ?? "default";
+      const repos = scope(data.repos);
+      const hashes = new Set(repos.map((r) => r.hash));
+      const text = JSON.stringify({
+        format: "cardout-board",
+        repos: clone(repos),
+        cards: clone(data.cards.filter((c) => hashes.has(c.repo))),
+      });
+      return {
+        blob: new Blob([text], { type: "application/json" }),
+        filename: `cardout-${slug}-${now().slice(0, 10)}.json`,
+      };
+    },
+
     // The workspace's audit log, oldest first in `audit`, served newest first two at a time.
     audit(before) {
       const rows = [...data.audit]
