@@ -394,6 +394,11 @@ export default {
   "proposal.submit.one": "File {n} card",
   "proposal.submit.other": "File {n} cards",
   "proposal.none": "Pick at least one card to file",
+  "proposal.deps":
+    "Some cards wait on cards this proposal does not name, so it cannot be filed:",
+  "proposal.dep": "{subject} waits on {dep}",
+  "proposal.depsHow":
+    "A card may wait only on a full card key or the ref of a card listed before it. Unblock or re-queue the goal so its agent writes a new proposal that names those cards by ref.",
   "proposal.blank": "Every picked card needs a subject",
   "proposal.done.one": "Filed {n} card beneath {key}",
   "proposal.done.other": "Filed {n} cards beneath {key}",

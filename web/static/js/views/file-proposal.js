@@ -4,6 +4,7 @@
 import { h, iconAction, modalFocus, setBusy } from "../dom.js";
 import { shortKey } from "../cardkey.js";
 import { t, tn } from "../i18n.js";
+import { unresolvedDeps } from "../proposal.js";
 import { cancelAction, typeMark } from "./board.js";
 import { field, sentence } from "./create.js";
 
@@ -121,6 +122,22 @@ export function openFileProposal(
   });
   queue.checked = false;
   const error = h("p", { class: "form-error", role: "alert" });
+  const unresolved = unresolvedDeps(roots);
+  const deps =
+    unresolved.length > 0 &&
+    h(
+      "div",
+      { class: "proposal-deps", role: "alert" },
+      h("p", {}, t("proposal.deps")),
+      h(
+        "ul",
+        {},
+        unresolved.map(({ subject, dep }) =>
+          h("li", {}, t("proposal.dep", { subject, dep })),
+        ),
+      ),
+      h("p", {}, t("proposal.depsHow")),
+    );
   const submit = iconAction("button", {
     type: "submit",
     name: PROPOSAL_ICON,
@@ -134,7 +151,7 @@ export function openFileProposal(
     const label = tn("proposal.submit", n);
     submit.setAttribute("aria-label", label);
     submit.querySelector(".tip").textContent = label;
-    submit.disabled = n === 0;
+    submit.disabled = n === 0 || unresolved.length > 0;
   };
 
   const form = h(
@@ -188,6 +205,7 @@ export function openFileProposal(
       t("proposal.title", { key: shortKey(card) }),
     ),
     h("p", { class: "proposal-intro" }, t("proposal.intro")),
+    deps,
     h(
       "ol",
       { class: "proposal-list" },
@@ -202,6 +220,7 @@ export function openFileProposal(
     error,
     h("div", { class: "dialog-actions" }, cancelAction(close), submit),
   );
+  update();
   dialog.replaceChildren(form);
   modalFocus(dialog, { opener, fallback });
   dialog.showModal();

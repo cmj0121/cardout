@@ -35,8 +35,9 @@ function proposedCard(v) {
     if (v[k] != null && !Array.isArray(v[k])) return null;
   if ((v.ac && !textList(v.ac)) || (v.depends_on && !textList(v.depends_on)))
     return null;
-  for (const k of ["for_agent", "model"])
+  for (const k of ["for_agent", "model", "ref"])
     if (v[k] != null && !isText(v[k])) return null;
+  if (v.routine != null && typeof v.routine !== "boolean") return null;
   const children = (v.children ?? []).map(proposedCard);
   if (children.includes(null)) return null;
   return {
@@ -47,8 +48,31 @@ function proposedCard(v) {
     depends_on: [...(v.depends_on ?? [])],
     ...(v.for_agent ? { for_agent: v.for_agent } : {}),
     ...(v.model ? { model: v.model } : {}),
+    ...(v.ref ? { ref: v.ref } : {}),
+    ...(v.routine ? { routine: true } : {}),
     children,
   };
+}
+
+const CARD_KEY = /^CO-[0-9A-F]{8}-[1-9][0-9]*$/i;
+
+// Each depends_on entry in `roots` the server cannot resolve, as
+// { subject, dep }: neither a full card key nor the ref of a card filed
+// earlier in the pre-order walk (root, then its children, roots in order).
+export function unresolvedDeps(roots) {
+  const refs = new Set();
+  const out = [];
+  const walk = (cards) => {
+    for (const c of cards) {
+      for (const dep of c.depends_on ?? [])
+        if (!CARD_KEY.test(dep.trim()) && !refs.has(dep.trim()))
+          out.push({ subject: c.subject, dep });
+      if (c.ref) refs.add(c.ref);
+      walk(c.children ?? []);
+    }
+  };
+  walk(roots);
+  return out;
 }
 
 // The roots a Markdown text proposes: its first `json` code block that holds

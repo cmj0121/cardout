@@ -380,6 +380,10 @@ export default {
   "proposal.submit.one": "建立 {n} 張卡片",
   "proposal.submit.other": "建立 {n} 張卡片",
   "proposal.none": "至少勾選一張要建立的卡片",
+  "proposal.deps": "有些卡片等待的卡片在這份提議裡找不到，所以無法建立：",
+  "proposal.dep": "{subject} 等待 {dep}",
+  "proposal.depsHow":
+    "卡片只能等待完整的卡片 key，或列在它之前的卡片的 ref。請 unblock 或重新 queue 這個目標，讓 agent 用 ref 寫一份新的提議。",
   "proposal.blank": "勾選的卡片都要有標題",
   "proposal.done.one": "已在 {key} 底下建立 {n} 張卡片",
   "proposal.done.other": "已在 {key} 底下建立 {n} 張卡片",
