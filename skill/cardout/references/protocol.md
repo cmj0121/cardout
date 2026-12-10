@@ -39,6 +39,9 @@ of the run is `<prefix>-<id>-<n>`, a new n for every worker, and passes that as 
   epic.
 - Every card has a one-line subject, a summary of what and why, and acceptance criteria that each answer yes or
   no. A card may carry `agent` (an agent name prefix it is for), `model`, `depends_on` and `parent`.
+- `depends_on` holds existing cards' full keys. Within one `card_file_tree` call, a card of the same call is named by
+  its `ref`, a label on that node (not stored); list a card before any card that depends on it. Never put an
+  invented placeholder such as `<T1>` in `depends_on`.
 - Search the board (`card_list` with `q`) before filing, and stop to ask when an open card covers the same work.
   A replacement card starts its summary with `Replaces CO-<HASH>-<ID>.`; only a human closes the replaced one.
 - New cards land `initial` at the bottom of their list. Humans set the order; agents never reorder.
@@ -285,7 +288,8 @@ or edits a card.
    criterion is met only when its evidence can be named.
 4. All met: `card_pass` with one line per criterion and its evidence; the goal is `merged`. Report `passed`.
 5. A gap: `card_block` with `cause` `gaps`, listing each unmet criterion with its gap and proposing tasks as one
-   fenced `json` array of `card_file_tree` roots (`type`, `subject`, `summary`, `ac`, `depends_on`). Nothing is
+   fenced `json` array of `card_file_tree` roots (`type`, `ref`, `subject`, `summary`, `ac`, `depends_on`), where
+   `depends_on` names an existing card's key or the `ref` of a card listed earlier in the array. Nothing is
    filed automatically. Report `blocked`.
 
 ## Goal planning
@@ -301,11 +305,13 @@ settled children, on the second pass.
 3. Which pass is read from the activity: when the goal's latest `block` event is followed by a `queue` event by a
    human, it is the second pass; otherwise the first.
 4. **First pass:** `card_block` with `cause` `proposal`, proposing the children as one fenced `json` array of
-   `card_file_tree` roots, and the questions the discussion should settle. Never file on the first pass. Report
+   `card_file_tree` roots (`depends_on` as in [Goal verification](#goal-verification) step 5), and the questions
+   the discussion should settle. Never file on the first pass. Report
    `<key> blocked: proposed <n> tasks` for a story, `<key> blocked: proposed <n> stories` for an epic.
 5. **Second pass:** a question still open: block again with a revised proposal (`cause` `proposal`), naming the
    open question, and report `<key> blocked: <the open question>`. Settled: `card_comment` a summary, then
-   `card_file_tree` each settled root beneath the goal, back to back. Filing ends the pick: never touch the goal
+   `card_file_tree` each settled root beneath the goal, back to back, in order; in a later root's `depends_on`, the
+   key an earlier call returned replaces the `ref` of one of its cards. Filing ends the pick: never touch the goal
    again, no status, comment, block or release. Report `<key> filed: <n> tasks` for a story,
    `<key> filed: <n> stories` for an epic.
 

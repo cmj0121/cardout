@@ -78,11 +78,14 @@ agents cannot close a card they do not hold.
 - One card: `mcp__cardout__card_file` (`repo`, `type`, `subject`, `summary`, `ac`, `parent?`, `for_agent?`,
   `model?`, `depends_on?`, `routine?`).
 - A tree: `mcp__cardout__card_file_tree` (`repo`, `parent?`, `root` with nested `children`, each node with
-  `for_agent?`, `model?`, `depends_on?` and `routine?`).
+  `ref?`, `for_agent?`, `model?`, `depends_on?` and `routine?`).
 
 **Dependencies.** When a task or bug needs another card's work first (a field, an API, a migration), set
 `depends_on` to that card's key when filing it: the server then dispatches it only after that card has passed or
-merged, whatever order the board shows. `depends_on` names existing cards only, so file the card it needs first.
+merged, whatever order the board shows. Within one `mcp__cardout__card_file_tree` call, a card of the same call is
+named by its `ref`: give that node a `ref` (a label such as `schema`, not stored) and put the `ref` in the later
+node's `depends_on`. List a card before any card that depends on it; anything else in `depends_on` must be an
+existing card's key, never an invented placeholder such as `<T1>`.
 
 Set `for_agent` (the card's `agent`: an agent name prefix such as `claude` or `codex`) and `model` (such as `opus`,
 `sonnet`, `haiku` or a full model ID) only when the user asks for them; empty leaves the card open to any agent and

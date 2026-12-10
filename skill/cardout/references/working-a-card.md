@@ -146,7 +146,10 @@ protocol's. Step 5, a gap, proposes the cards in this format:
   tasks as `children`), tasks or bugs beneath a story (an epic only top-level, a story only beneath an epic, a task
   or bug only beneath a story).
 - **Each card** has a one-line `subject`, a short `summary` (what and why), draft `ac` that each answer yes or no,
-  and suggested `depends_on` (keys of existing cards) when it needs another card's work first.
+  and suggested `depends_on` when it needs another card's work first.
+- **Dependencies.** A `depends_on` entry is an existing card's full key, or the `ref` of a card listed earlier in
+  the same proposal: give that card a `ref` (a label such as `schema`) and list it before any card that depends on
+  it. Never invent a placeholder such as `<T1>`; anything that is neither is refused.
 - **Format.** Write the proposals in a fenced `json` block holding one JSON array, each item a `root` that
   `mcp__cardout__card_file_tree` takes with the epic or story as `parent`, so a human can file it as it is:
 
@@ -154,10 +157,18 @@ protocol's. Step 5, a gap, proposes the cards in this format:
 [
   {
     "type": "task",
+    "ref": "schema",
     "subject": "<one line>",
     "summary": "<what and why>",
     "ac": ["<yes or no>"],
     "depends_on": []
+  },
+  {
+    "type": "task",
+    "subject": "<one line>",
+    "summary": "<what and why>",
+    "ac": ["<yes or no>"],
+    "depends_on": ["schema"]
   }
 ]
 ```
@@ -175,7 +186,8 @@ skill:
   `mcp__cardout__card_get`, and `mcp__cardout__card_renew` while you read; then on the first pass
   `mcp__cardout__card_block`, and on the second pass `mcp__cardout__card_block` again or
   `mcp__cardout__card_comment` followed by `mcp__cardout__card_file_tree` (`agent`, `repo`, the goal as `parent`,
-  `root`), one call per settled root.
+  `root`), one call per settled root, in the proposal's order. A `ref` names a card of the same call only, so in a
+  later root's `depends_on` put the key an earlier call returned in place of the `ref` of one of its cards.
 - **Format.** Write the proposal in the format of [Verify goal](#verify-goal) step 5, each `root` a `story` (that
   may carry its tasks and bugs as `children`) for an epic, a `task` or `bug` for a story.
 
