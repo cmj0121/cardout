@@ -312,8 +312,8 @@ test("a chip toggle redraws the page but keeps the add-URL form and register sec
   const forms = walk(root).filter((n) => n.tag === "form");
   assert.equal(
     forms.length,
-    3,
-    "the rename, add-URL and delete forms; registering is in a dialog",
+    4,
+    "the rename, workspace import, add-URL and delete forms; registering is in a dialog",
   );
   const url = walk(root).find((n) => n.attrs.name === "url");
   url.value = "https://github.com/me/half";
@@ -1539,7 +1539,13 @@ test("render sorts every section into its tab, the delete alone in the danger zo
     SETUP_TABS.map((id) => [id, sectionIds(panelOf(root, id))]),
   );
   assert.deepEqual(inTab, {
-    general: ["setup-repo", "setup-plan", "setup-ws-export", "setup-language"],
+    general: [
+      "setup-repo",
+      "setup-plan",
+      "setup-ws-export",
+      "setup-ws-import",
+      "setup-language",
+    ],
     rules: ["setup-rules"],
     agents: ["setup-install", "setup-register"],
     tokens: ["setup-tokens"],
@@ -1688,7 +1694,7 @@ test("render leaves Members and Access out for a member, a viewer and sign-in of
   }
 });
 
-test("render shows the workspace export to owners, admins and sign-in off only", async () => {
+test("render shows the workspace export and import to owners, admins and sign-in off only", async () => {
   const on = { authEnabled: true, user: { login: "me" } };
   for (const [role, session, shown] of [
     ["owner", on, true],
@@ -1712,10 +1718,13 @@ test("render shows the workspace export to owners, admins and sign-in off only",
     await settle();
     const general = sectionIds(panelOf(root, "general"));
     assert.equal(general.includes("setup-ws-export"), shown, role);
+    assert.equal(general.includes("setup-ws-import"), shown, role);
     const button = walk(root).find(
       (n) => n.attrs["aria-label"] === "Export workspace",
     );
     assert.equal(button != null, shown, role);
+    const file = walk(root).find((n) => n.attrs.type === "file");
+    assert.equal(file != null, shown, role);
     stop();
   }
 });

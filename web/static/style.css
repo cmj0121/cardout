@@ -5379,6 +5379,28 @@ dialog .loader,
   max-width: 24rem;
 }
 
+.ws-import-form,
+.ws-import-replace {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  max-width: 34rem;
+}
+
+.ws-import-replace[hidden] {
+  display: none;
+}
+
+.ws-import-heading {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-4);
+}
+
+.ws-import-result:not(:empty) {
+  margin-top: var(--space-5);
+}
+
+.ws-import-replace .field-label code,
 .delete-form .field-label code {
   font-size: inherit;
   overflow-wrap: anywhere;

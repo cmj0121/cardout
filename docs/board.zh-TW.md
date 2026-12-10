@@ -120,6 +120,11 @@
 - **Export workspace** 位於 **Repo setup** 的 **General** tab、方案之後，只有 workspace 的 owner 與 admin 看得到（未啟用登入時
   所有人都看得到），會把 workspace 的 repo、規則與 card 下載成一個 `cardout-board` JSON 檔，檔名為
   `cardout-<slug>-<date>.json`，可匯入另一台伺服器；被拒絕或失敗時會說明原因（見 [API](api.zh-TW.md#匯出)）。
+- **Import workspace** 緊接在後，顯示對象相同，可匯入另一台伺服器的 `cardout-board` 檔案。選擇檔案後先預覽，不寫入任何
+  資料：列出會新增與取代的 repo 及其 card 數、匯入後 workspace 的總數，或被拒絕的原因（hash 屬於其他 workspace、超過方案
+  上限、檔案超過 50 MiB），此時 **Import** 無法按下。已存在的 repo 必須勾選 **Replace the repositories that already
+  exist** 並輸入 workspace 的 slug 才會被取代，因為取代會刪除它的 card 與 token。匯入結果會列出需要重新連結的 repo，
+  各自連到它的 **Connection** tab（見 [API](api.zh-TW.md#匯入)）。
 - **Repo setup**（navbar 中的齒輪）顯示該 repo 各狀態的 card 數量、它的 **Source**（URL、預設分支、
   讀取狀態與最近一次的錯誤，以及可新增、替換或移除的 access token）、生效中的規則（唯讀：請在預設分支的
   `.cardout.yaml` 中修改）與 **Refresh rules**；**Export CSV** 依看板順序下載該 repo 的 card；

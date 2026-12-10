@@ -28,6 +28,36 @@ export default {
   "wsExport.done": "Downloaded {file}",
   "wsExport.failed": "Export failed: {why}",
 
+  // Workspace import
+  "wsImport.title": "Import workspace",
+  "wsImport.text":
+    "Bring in a cardout-board file exported from another CardOut server. You see what it adds and replaces before anything is written.",
+  "wsImport.file": "Board file",
+  "wsImport.checking": "Checking {file}…",
+  "wsImport.empty": "The file holds no repositories.",
+  "wsImport.adds": "Adds",
+  "wsImport.replaces": "Replaces",
+  "wsImport.repo": "{name} ({hash}): {cards}",
+  "wsImport.replaceRepo":
+    "{name} ({hash}): {cards} from the file, in place of the {current} here",
+  "wsImport.after": "Afterwards this workspace holds {repos} and {cards}.",
+  "wsImport.repos.one": "{n} repository",
+  "wsImport.repos.other": "{n} repositories",
+  "wsImport.refused": "This file cannot be imported:",
+  "wsImport.tooLarge":
+    "The file is over 50 MiB: import it on the server with cardout import instead",
+  "wsImport.replaceWarn":
+    "Some repositories are already in this workspace. Replacing them deletes, for good, what they hold here now: their cards with comments and history, and their tokens.",
+  "wsImport.replaceCheck": "Replace the repositories that already exist",
+  "wsImport.confirm": "Type {name} to confirm",
+  "wsImport.mismatch": "Type this workspace's slug exactly as shown",
+  "wsImport.button": "Import",
+  "wsImport.done": "Imported {repos} and {cards}",
+  "wsImport.result": "Imported. This workspace now holds {repos} and {cards}.",
+  "wsImport.relink":
+    "These repositories need re-linking: set a token or link the GitHub App.",
+  "wsImport.failed": "Import failed: {why}",
+
   // Plan
   "plan.title": "Plan",
   "plan.text":

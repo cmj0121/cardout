@@ -1244,6 +1244,114 @@ export function createFakeApi({
     fake[name] = record(name, fn, false);
   for (const [name, fn] of Object.entries(writes))
     fake[name] = record(name, fn, true);
+  // A cardout-board file ({ format, repositories: [{ hash, name, url?, cards }] }) into the
+  // shown workspace, as POST /import plans and writes it. Recorded with the file's name and
+  // size; only a written import notifies.
+  fake.importWorkspace = async (
+    file,
+    { dryRun = false, replace = false, confirm } = {},
+  ) => {
+    calls.push({
+      method: "importWorkspace",
+      args: [
+        { name: file.name, size: file.size },
+        { dryRun, replace, confirm },
+      ],
+    });
+    manager();
+    if (file.size > 50 << 20)
+      throw new ApiError("too_large", "the import file is over 50 MiB", 413);
+    let board;
+    try {
+      board = JSON.parse(await file.text());
+    } catch {
+      throw new ApiError("invalid", "the file is not JSON", 409);
+    }
+    if (board?.format !== "cardout-board")
+      throw new ApiError(
+        "invalid",
+        "the file is not a cardout-board file",
+        409,
+      );
+    const slug = workspace ?? "default";
+    const p = {
+      dryRun,
+      added: [],
+      replaced: [],
+      refused: [],
+      repos: 0,
+      cards: 0,
+    };
+    if (replace && confirm !== slug)
+      p.refused.push(
+        `on_conflict=replace needs confirm set to this workspace's slug ${slug}`,
+      );
+    const count = (hash) => data.cards.filter((c) => c.repo === hash).length;
+    let exists = false;
+    for (const r of board.repositories ?? []) {
+      const here = data.repos.find((x) => x.hash === r.hash);
+      const one = {
+        hash: r.hash,
+        name: r.name,
+        cards: (r.cards ?? []).length,
+        currentCards: here ? count(r.hash) : 0,
+      };
+      if (!here) p.added.push(one);
+      else if ((here.workspace || "default") !== slug)
+        p.refused.push(
+          `repository ${r.hash} belongs to another workspace on this server; a workspace cannot be copied within one server`,
+        );
+      else {
+        p.replaced.push(one);
+        if (!replace) {
+          exists = true;
+          p.refused.push(`repository ${r.hash} already exists`);
+        }
+      }
+    }
+    if (exists)
+      p.refused.push(
+        `pass on_conflict=replace with confirm=${slug} to replace a repository that already exists`,
+      );
+    const mine = data.repos.filter((r) => (r.workspace || "default") === slug);
+    p.repos = mine.length + p.added.length;
+    p.cards =
+      mine.reduce((n, r) => n + count(r.hash), 0) +
+      p.added.reduce((n, r) => n + r.cards, 0) +
+      (replace
+        ? p.replaced.reduce((n, r) => n + r.cards - r.currentCards, 0)
+        : 0);
+    for (const [max, have, what] of [
+      [plan.maxRepos, p.repos, "repositories"],
+      [plan.maxCards, p.cards, "cards"],
+    ])
+      if (max != null && have > max)
+        p.refused.push(
+          `the ${plan.name} plan allows ${max} ${what}, and this import would make ${have}`,
+        );
+    if (dryRun) return clone(p);
+    if (p.refused.length > 0)
+      throw new ApiError(
+        "conflict",
+        `import refused: ${p.refused.join("; ")}`,
+        409,
+      );
+    for (const r of board.repositories) {
+      data.repos = data.repos.filter((x) => x.hash !== r.hash);
+      data.cards = data.cards.filter((c) => c.repo !== r.hash);
+      const { cards: list = [], ...repo } = r;
+      data.repos.push(
+        repoDefaults({
+          ...repo,
+          workspace: slug,
+          needsRelink: app?.linked == null,
+        }),
+      );
+      data.cards.push(...clone(list).map((c) => ({ ...c, repo: r.hash })));
+    }
+    for (const l of listeners) l();
+    return clone(p);
+  };
   fake.setWorkspace = (slug) => {
     workspace = slug ?? null;
   };

@@ -52,8 +52,9 @@ export function createApi({
     send(method, (scoped ? scope() : base) + path, body);
 
   // → the response to a request that succeeded; rejects with an ApiError otherwise. A 401
-  // means sign-in is on and the session is gone.
-  async function fetchOk(method, url, body) {
+  // means sign-in is on and the session is gone. A raw body (a File or Blob) is sent as it
+  // is, any other as JSON.
+  async function fetchOk(method, url, body, raw = false) {
     let res;
     try {
       res = await fetchFn.call(globalThis, url, {
@@ -62,7 +63,7 @@ export function createApi({
           Accept: "application/json",
           "Content-Type": "application/json",
         },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: body === undefined || raw ? body : JSON.stringify(body),
       });
     } catch {
       throw new ApiError("network", t("api.network"), 0);
@@ -96,6 +97,34 @@ export function createApi({
       blob: await res.blob(),
       filename: named?.[1] ?? `cardout-${workspace ?? "default"}-${date}.json`,
     };
+  }
+
+  // Imports file, a cardout-board file, into the shown workspace; dryRun answers the preview
+  // only, replace replaces the repositories already there and needs confirm, the workspace's
+  // slug. A written import publishes one repos change, its expected echo.
+  async function importWorkspace(
+    file,
+    { dryRun = false, replace = false, confirm } = {},
+  ) {
+    const q = new URLSearchParams();
+    if (dryRun) q.set("dry_run", "true");
+    if (replace) {
+      q.set("on_conflict", "replace");
+      q.set("confirm", confirm ?? "");
+    }
+    const query = q.toString();
+    const res = await fetchOk(
+      "POST",
+      `${scope()}/import${query ? `?${query}` : ""}`,
+      file,
+      true,
+    );
+    const out = await res.json().catch(() => null);
+    if (!dryRun) {
+      expected.set(REPOS, [...pending(REPOS), Date.now() + ECHO_MS]);
+      notify();
+    }
+    return out;
   }
 
   // touched(out) → the card keys the write changed, or one REPOS per repos change.
@@ -247,6 +276,11 @@ export function createApi({
     // → { blob, filename }: the shown workspace as a cardout-board file to save, named
     // cardout-<slug>-<date>.json. Owners and admins only.
     exportWorkspace,
+
+    // (file, { dryRun, replace, confirm }) → { dryRun, added, replaced, refused, repos,
+    // cards }: added and replaced list { hash, name, cards, currentCards }, refused why it
+    // would be refused. Owners and admins only; a file over 50 MiB answers too_large.
+    importWorkspace,
 
     // → the caller's own agent tokens in the workspace shown, without their values.
     listTokens: () => read("/tokens"),

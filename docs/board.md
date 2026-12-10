@@ -144,6 +144,13 @@ repository first.
   and admins (and to everyone while sign-in is off), downloads the workspace's repositories, rules and cards as one
   `cardout-board` JSON file named `cardout-<slug>-<date>.json`, to import on another server; a refused or failed
   export says why (see [API](api.md#export)).
+- **Import workspace**, after it and shown to the same people, takes a `cardout-board` file from another server. Picking
+  the file previews it first, writing nothing: the repositories it adds and replaces with their card counts, the
+  workspace's totals afterwards, or why it is refused (a hash another workspace holds, the plan's limits, a file over
+  50 MiB), which leaves **Import** off. A repository already here is replaced only once **Replace the repositories
+  that already exist** is ticked and the workspace's slug typed, as replacing deletes its cards and tokens. The result
+  lists each imported repository that needs re-linking, each a link to its **Connection** tab (see
+  [API](api.md#import)).
 - **Repo setup** (the gear in the navbar) shows the repo's card counts, its **Source** (URL, default
   branch, read status with the last error, and its access token, which you can add, replace or remove), its rules
   in force (read-only: change them in `.cardout.yaml` on the default branch) with **Refresh rules**, **Export
