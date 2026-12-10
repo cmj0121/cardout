@@ -1316,3 +1316,54 @@ test("exportWorkspace rejects with the server's error, and a 401 signs out", asy
   reply = { throws: true };
   await assert.rejects(api.exportWorkspace(), { code: "network", status: 0 });
 });
+
+test("importWorkspace sends the file as it is, a dry run or a confirmed replace", async () => {
+  const calls = [];
+  const preview = {
+    dryRun: true,
+    added: [],
+    replaced: [],
+    refused: [],
+    repos: 1,
+    cards: 2,
+  };
+  const fn = async (url, init) => {
+    calls.push({ url, method: init.method, body: init.body });
+    return { ok: true, status: 200, json: async () => preview };
+  };
+  const api = createApi({ fetchFn: fn });
+  let fired = 0;
+  api.subscribe(() => fired++);
+  const file = new Blob(['{"format":"cardout-board"}']);
+  assert.deepEqual(await api.importWorkspace(file, { dryRun: true }), preview);
+  assert.equal(fired, 0);
+  api.setWorkspace("acme");
+  await api.importWorkspace(file, { replace: true, confirm: "acme" });
+  assert.equal(fired, 1);
+  await api.importWorkspace(file);
+  assert.deepEqual(
+    calls.map((c) => `${c.method} ${c.url}`),
+    [
+      "POST /api/v1/import?dry_run=true",
+      "POST /api/v1/w/acme/import?on_conflict=replace&confirm=acme",
+      "POST /api/v1/w/acme/import",
+    ],
+  );
+  assert.ok(calls.every((c) => c.body === file));
+});
+
+test("importWorkspace rejects with the server's error, as too_large", async () => {
+  const fn = async () => ({
+    ok: false,
+    status: 413,
+    json: async () => ({
+      error: { code: "too_large", message: "the import file is over 50 MiB" },
+    }),
+  });
+  const api = createApi({ fetchFn: fn });
+  await assert.rejects(api.importWorkspace(new Blob(["x"]), { dryRun: true }), {
+    code: "too_large",
+    status: 413,
+    message: "the import file is over 50 MiB",
+  });
+});
