@@ -111,6 +111,13 @@ repository first.
   its goal verification proposed; **Unblock…** sends it to `verifying` for another check or to `merged` to accept it.
   A blocked empty goal waits on the tasks its planning agent proposed; **Unblock…** sends it to `queued`, the go-ahead
   for the agent to file them, or to `initial` to queue it later.
+- **File proposed cards**, on a blocked goal's row in the blocked view and in its card detail, lists the cards its
+  latest block proposes, each with a checkbox and its subject, summary and acceptance criteria to edit, then files
+  the picked ones beneath it in one go through [`POST /cards/:key/tree`](api.md#filing-proposed-cards), queued
+  after filing when you tick **Queue them after filing**. A card may wait only on a full card key or the `ref` of a
+  card listed before it: when a `depends_on` entry is neither, the dialog lists each such card and what it waits
+  on, and refuses to file. Unblock or queue the goal again so its agent writes a new proposal that names those
+  cards by `ref`.
 - The board fits the screen below the navbar: a column longer than the screen scrolls on its own, and the page,
   the navbar and the other columns stay put. Columns wider than the screen still scroll sideways.
 - On a narrow screen the board shows one column at a time, with a status picker.

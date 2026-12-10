@@ -82,7 +82,8 @@ Epic 或 story 自己的驗收條件就是它的目標，子 card 做完不代�
 
 - **全部符合：** agent 以每一條的證據讓它通過，它變成 `merged`。
 - **有缺口：** agent 將它 block。block 的說明逐條列出未達成的驗收條件與缺口，並為每個缺口提出要補的 card
-  （epic 底下提 story，story 底下提 task；subject、summary、驗收條件、`depends_on`），寫成 `card_file_tree` 可直接建卡的 JSON。不會自動幫你建卡：由你決定。
+  （epic 底下提 story，story 底下提 task；subject、summary、驗收條件、`depends_on`），寫成 `card_file_tree` 可直接建卡的 JSON。
+  `depends_on` 指名既有 card 的鍵值，或提案中列在前面的 card 的 `ref`，絕不用 `<T1>` 這類自創的佔位符。不會自動幫你建卡：由你決定。
   在它底下建卡會讓它重新進行，新的 card 都結束後再次成為 `verifying`。你也可以在 board 上 unblock 它：改回
   `verifying` 重新驗收，或改成 `merged` 直接接受；也可以關閉它。
 
@@ -101,7 +102,8 @@ Epic 或 story 不會像 task 一樣被處理：除了目標驗收，以及空�
 task 與 bug。它只會被規劃與建立 card，從不被建置，分成兩輪，中間是你的討論：
 
 1. **agent 提案。** 它將目標移到 `planning`，閱讀它的完整活動紀錄，並一定先將它 block，附上它會建立的 card
-   （subject、summary、驗收條件、`depends_on`），寫成 `card_file_tree` 可直接建卡的 JSON。
+   （subject、summary、驗收條件、`depends_on`），寫成 `card_file_tree` 可直接建卡的 JSON。被另一張提議 card 依賴的 card 列在它之前，
+   並在它的 `depends_on` 中以 `ref` 指稱，絕不用 `<T1>` 這類自創的佔位符。
 2. **你討論後再次排入佇列。** 在 comment 中討論提案，然後將它解除 block 到 `queued`，或到 `initial` 之後再排入佇列。
 3. **agent 建立 card。** 看到你在它最近一次 block 之後排入佇列，agent 先以 comment 寫下摘要，再為每個 root
    各呼叫一次 `card_file_tree`，一個接一個，在目標底下建立討論定案的 card。若 comment 仍留有未解決的問題，它改為以修訂後的提案

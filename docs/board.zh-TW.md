@@ -93,6 +93,12 @@
   並可透過 **Unblock…** 將它移回流程。Blocked 的 epic 或 story 會顯示目標驗收找到的缺口與建議的 task；
   **Unblock…** 可將它移到 `verifying` 重新驗收，或移到 `merged` 直接接受。Blocked 的空目標等待人類審視規劃 agent
   提出的 task；**Unblock…** 可將它移到 `queued`，讓 agent 建立這些 task，或移到 `initial` 稍後再排入佇列。
+- **建立提議的 card** 位於 blocked 檢視中 blocked 目標那一列與它的 card 詳細內容，列出它最近一次 block 提議的
+  card，每張可勾選，並可編輯 subject、summary 與驗收條件，再透過
+  [`POST /cards/:key/tree`](api.zh-TW.md#建立提議的-card) 一次在目標底下建立勾選的 card；勾選
+  **開完就 queue** 則建立後一併排入佇列。Card 只能等待完整的 card key，或列在它之前的 card 的 `ref`：
+  `depends_on` 中有兩者皆非的項目時，視窗會列出每張這樣的 card 與它等待的對象，並拒絕建立。請 unblock 或重新
+  queue 這個目標，讓 agent 寫一份以 `ref` 指稱這些 card 的新提議。
 - 看板填滿 navbar 下方的畫面：一欄的卡片超過畫面高度時只在該欄內捲動，頁面、navbar 與其他欄不動；欄位多於畫面寬度時仍可橫向捲動。
 - 窄螢幕上看板一次顯示一欄，並以狀態選擇器切換。
 - GitHub 拒絕 repo 的 token 時（`repository unreadable: auth`），看板與 **Repo setup** 會在 navbar 下方說明：

@@ -38,6 +38,8 @@ agent 怎麼平行執行、怎麼在回合之間等待、怎麼啟動輔助的 a
   得到 `invalid`，所以 task 或 bug 絕不直接放在 epic 底下。
 - 每張 card 都有一行主旨、說明做什麼與為什麼的摘要，以及每條都能以是或否回答的驗收條件。Card 可以帶有 `agent`
   （它適用的 agent 名稱前綴）、`model`、`depends_on` 與 `parent`。
+- `depends_on` 放既有 card 的完整 key。在同一次 `card_file_tree` 呼叫中，同一次呼叫的 card 以它的 `ref` 指稱，`ref`
+  是該節點上的標籤（不會儲存）；被依賴的 card 要列在依賴它的 card 之前。絕不在 `depends_on` 放 `<T1>` 這類自創的佔位符。
 - 建立 card 前先搜尋看板（`card_list` 搭配 `q`），若有未結束的 card 涵蓋同樣的工作，就停下來詢問。取代用的 card
   摘要以 `Replaces CO-<HASH>-<ID>.` 開頭；只有人能關閉被取代的那張。
 - 新 card 以 `initial` 狀態排在所屬清單的最底部。順序由人決定；agent 絕不重新排序。
@@ -253,8 +255,8 @@ checkout：它絕不寫程式碼、commit、推送、開 pull request、建立 b
 3. 對照已合併的 card、程式碼與文件，檢查每條條件，以及活動紀錄中的每條額外條件。只有能指出證據時，條件才算達成。
 4. 全部達成：`card_pass`，每條條件一行並附上證據；目標變成 `merged`。回報 `passed`。
 5. 有缺口：以 `cause` `gaps` 呼叫 `card_block`，列出每條未達成的條件與缺口，並以一個 fenced `json` 陣列提出 task，
-   每項是 `card_file_tree` 的 root（`type`、`subject`、`summary`、`ac`、`depends_on`）。不會自動建立任何 card。
-   回報 `blocked`。
+   每項是 `card_file_tree` 的 root（`type`、`ref`、`subject`、`summary`、`ac`、`depends_on`），其中 `depends_on`
+   指名既有 card 的 key，或陣列中列在前面的 card 的 `ref`。不會自動建立任何 card。回報 `blocked`。
 
 ## 目標規劃
 
@@ -267,12 +269,12 @@ checkout：它絕不寫程式碼、commit、推送、開 pull request、建立 b
 2. 讀取它以及它涉及的程式碼與文件；閱讀期間續約。
 3. 從活動紀錄判斷是第幾輪：目標最新的 `block` 事件之後有人寫下的 `queue` 事件時，是第二輪；否則是第一輪。
 4. **第一輪：** 以 `cause` `proposal` 呼叫 `card_block`，用一個 fenced `json` 陣列提出子 card，每項是
-   `card_file_tree` 的 root，並寫出討論應該定案的問題。第一輪絕不建立 card。Story 回報
+   `card_file_tree` 的 root（`depends_on` 同[目標驗證](#目標驗證)第 5 步），並寫出討論應該定案的問題。第一輪絕不建立 card。Story 回報
    `<key> blocked: proposed <n> tasks`，epic 回報 `<key> blocked: proposed <n> stories`。
 5. **第二輪：** 仍有未決問題：以修訂後的提案再次 block（`cause` `proposal`）並寫出未決的問題，回報
    `<key> blocked: <the open question>`。已定案：`card_comment` 摘要，然後在目標底下依序、不間斷地以 `card_file_tree`
-   建立每個定案的 root。建立會結束認領：之後絕不再碰這個目標，不改狀態、不留言、不 block、不 release。Story 回報
-   `<key> filed: <n> tasks`，epic 回報 `<key> filed: <n> stories`。
+   建立每個定案的 root；在後面 root 的 `depends_on` 中，以前一次呼叫回傳的 key 取代它的 card 的 `ref`。
+   建立會結束認領：之後絕不再碰這個目標，不改狀態、不留言、不 block、不 release。Story 回報 `<key> filed: <n> tasks`，epic 回報 `<key> filed: <n> stories`。
 
 ## Block 原因
 

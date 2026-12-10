@@ -331,12 +331,17 @@ The `cardout_mcp_waiters` gauge in [`/metrics`](modes.md#metrics) counts the wai
 | `card_file`      | Any agent    | Files one new card at the bottom of the backlog.           |
 | `card_file_tree` | Any agent    | Files a whole card tree, such as an epic with its stories. |
 
-`root` is `{type, subject, summary?, ac?[], for_agent?, model?, depends_on?[], routine?, children?[]}`, and each child has
-the same shape, filed in order. `depends_on` names existing tasks or bugs the new task or bug depends on. A new card
-lands in `initial`, where no agent picks it until it is queued. A tree holds at most 200 cards, 3 levels deep, and a
-card depends on at most 50 others. Each card must fit the hierarchy beneath its parent, an epic only at the top
-level, a story beneath an epic, a task or bug beneath a story, or the call answers `invalid` with the reason (see
-[Cards](cards.md#types-and-hierarchy)).
+`root` is `{type, subject, summary?, ac?[], ref?, for_agent?, model?, depends_on?[], routine?, children?[]}`, and each
+child has the same shape, filed in order: the root, then its children in order, each before its own children.
+`depends_on` names the tasks or bugs the new task or bug depends on: an existing card's key, or, for a card of the same
+call, its `ref`. A `ref` is a label for this call only (a letter, then up to 31 letters, digits, `_` or `-`,
+case-sensitive, not starting with `CO-`, unique in the call), neither stored nor returned. It resolves only to a card
+filed earlier in the call, so list a card before any card that depends on it: a `ref` of a later card answers
+`invalid`, and anything else that is not an existing card's key, such as an invented `<T1>`, answers `not_found`.
+Filing stays all-or-none. A new card lands in `initial`, where no agent picks it until it is queued. A tree holds at
+most 200 cards, 3 levels deep, and a card depends on at most 50 others. Each card must fit the hierarchy beneath its
+parent, an epic only at the top level, a story beneath an epic, a task or bug beneath a story, or the call answers
+`invalid` with the reason (see [Cards](cards.md#types-and-hierarchy)).
 
 `for_agent` sets the card's `agent`, the agent name prefix that may pick it (`agent` already names the caller), and
 `model` the model its sub-agent runs on (see [Cards](cards.md#agent-and-model)); empty leaves either unset. Every
@@ -476,7 +481,8 @@ merges, the stacked card's checks start over. A base closed without merging bloc
 ### Dependencies
 
 A task or bug that needs another card's work first depends on it. `card_file` and every `card_file_tree` node take
-`depends_on`, a list of card keys; `card_link` with `depends_on` replaces the holder's card's list, an empty list
+`depends_on`, a list of card keys (a `card_file_tree` node may also name the `ref` of a card filed earlier in the same
+call, see [above](#filing-cards)); `card_link` with `depends_on` replaces the holder's card's list, an empty list
 clears it, and leaving it out keeps it. Humans set it on the board or with `PATCH /api/v1/cards/:key` `dependsOn`.
 Each key must name another task or bug of the same repository that is neither `closed` nor a
 [routine task](#routine-tasks), and no chain of dependencies may loop: a bad one returns `invalid`, `not_found` or

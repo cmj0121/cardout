@@ -103,7 +103,10 @@ page. `github/import` takes 1 to 50 distinct names and returns `{results}`, one 
 
 `POST /cards/:key/tree` files cards beneath a goal as the person who sends it, such as the cards a blocked goal
 proposes. `roots` lists card trees, each with the fields of `card_file_tree`'s `root` (`type`, `subject`, `summary`,
-`ac`, `depends_on`, `for_agent`, `model`, `routine`, `children`), so a proposal's JSON goes in as it is. Every root is filed
+`ac`, `ref`, `depends_on`, `for_agent`, `model`, `routine`, `children`), so a proposal's JSON goes in as it is.
+`depends_on` takes an existing card's key or the `ref` of a card listed earlier in the same request, in any root: the
+cards are filed root by root, each card before its children, so list a card before any card that depends on it. A
+`ref` of a later card, or an invented placeholder such as `<T1>`, files nothing. Every root is filed
 beneath the card in one transaction: one card that breaks the [hierarchy](cards.md#types-and-hierarchy), a field's
 limits or a dependency answers `invalid` and files none. The cards land `initial`; only `"queue": true` also queues
 each filed task, bug and empty goal, with the person's `queue` event. Filing beneath a `blocked` goal opens it again.

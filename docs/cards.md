@@ -90,7 +90,8 @@ against the merged work, the code and the docs, and writes no code.
 - **Every criterion met:** the agent passes it with the evidence for each criterion, and it is `merged`.
 - **A gap:** the agent blocks it. The block lists each unmet criterion and what is missing, and proposes the cards to
   close each gap, stories beneath an epic or tasks beneath a story (subject, summary, acceptance criteria,
-  `depends_on`), as JSON that `card_file_tree` files as it is.
+  `depends_on`), as JSON that `card_file_tree` files as it is. A `depends_on` entry names an existing card's key or
+  the `ref` of a card listed earlier in the proposal, never an invented placeholder such as `<T1>`.
   Nothing is filed for you: you decide. Filing a card beneath it reopens it, and when the new cards have ended it is
   `verifying` again. You can also unblock it on the board, to `verifying` for another check or to `merged` to accept
   it as it is, or close it.
@@ -114,7 +115,8 @@ planned and filed, never built, in two passes, with your discussion between them
 
 1. **The agent proposes.** It moves the goal to `planning`, reads its whole activity and always blocks it first,
    with the cards it would file (subject, summary, acceptance criteria, `depends_on`) as JSON that
-   `card_file_tree` files as it is.
+   `card_file_tree` files as it is. A card that another proposed card depends on is listed before it and named in
+   its `depends_on` by its `ref`, never by an invented placeholder such as `<T1>`.
 2. **You discuss and queue it again.** Talk the proposal through in comments, then unblock it to `queued`, or to
    `initial` and queue it later.
 3. **The agent files.** Seeing your queue after its latest block, it comments its summary and files the tasks the

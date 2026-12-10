@@ -103,7 +103,10 @@ epic 與 story 不計入。`blocked` 依排序列出該 repo 被 blocked 的 tas
 
 `POST /cards/:key/tree` 以送出請求的人為 actor，在 goal 底下建立 card，例如被 block 的 goal 所提議的 card。
 `roots` 是 card 樹的清單，每棵的欄位與 `card_file_tree` 的 `root` 相同（`type`、`subject`、`summary`、`ac`、
-`depends_on`、`for_agent`、`model`、`routine`、`children`），提議的 JSON 可原樣送入。所有 root 在同一個 transaction 裡建立在
+`ref`、`depends_on`、`for_agent`、`model`、`routine`、`children`），提議的 JSON 可原樣送入。`depends_on` 接受既有
+card 的鍵值，或同一個請求中（任一棵 root）列在前面的 card 的 `ref`：card 一棵 root 接一棵建立，每張都在它的子 card
+之前，所以被依賴的 card 要列在依賴它的 card 之前。指向較晚 card 的 `ref`，或 `<T1>` 這類自創的佔位符，都不會建立任何
+card。所有 root 在同一個 transaction 裡建立在
 該 card 底下：任何一張違反[層級](cards.zh-TW.md#類型與階層)、欄位限制或相依，就回應 `invalid`，一張都不建立。
 新 card 為 `initial`；只有 `"queue": true` 才會一併把建立的 task、bug 與空目標排入佇列，並記下這個人的 `queue`
 event。在 `blocked` 的 goal 底下建立 card 會重新打開它。回傳 `{"roots": [...]}`，每個都是 `{card, children}`。

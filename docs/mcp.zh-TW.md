@@ -303,11 +303,14 @@ agent 排入佇列的 card 在 `auto` 中不再經人確認。手動 goal 的確
 | `card_file`      | 任何 agent | 在待辦清單最底部建立一張新 card。                  |
 | `card_file_tree` | 任何 agent | 一次建立整棵 card 樹，例如一個 epic 與它的 story。 |
 
-`root` 是 `{type, subject, summary?, ac?[], for_agent?, model?, depends_on?[], routine?, children?[]}`，每個子 card
-形狀相同，並依序建立。`depends_on` 列出新 task 或 bug 相依的既有 task 或 bug。
-新的 card 落在 `initial`，在排入佇列之前不會有 agent 認領它。一棵樹最多 200 張 card、3 層深，一張 card 最多相依
-50 張 card。每張 card 都必須符合它在 parent 底下的層級：epic 只在 top-level、story 在 epic 底下、task 或 bug 在
-story 底下，否則回 `invalid` 並說明原因（見 [Card](cards.zh-TW.md#類型與階層)）。
+`root` 是 `{type, subject, summary?, ac?[], ref?, for_agent?, model?, depends_on?[], routine?, children?[]}`，每個子
+card 形狀相同，並依序建立：先 root，再依序建立它的子 card，每張都在它自己的子 card 之前。`depends_on` 列出新 task 或
+bug 相依的 task 或 bug：既有 card 的鍵值，或同一次呼叫中某張 card 的 `ref`。`ref` 是只在這次呼叫有效的標籤（一個
+字母開頭，後接最多 31 個字母、數字、`_` 或 `-`，區分大小寫，不能以 `CO-` 開頭，在整次呼叫中不重複），不會儲存也不會
+回傳。它只解析成這次呼叫中較早建立的 card，所以被依賴的 card 要列在依賴它的 card 之前：指向較晚 card 的 `ref` 回應
+`invalid`，其他不是既有 card 鍵值的內容，例如自創的 `<T1>`，回應 `not_found`。建卡仍是全有或全無。新的 card
+落在 `initial`，在排入佇列之前不會有 agent 認領它。一棵樹最多 200 張 card、3 層深，一張 card 最多相依 50 張 card。
+每張 card 都必須符合它在 parent 底下的層級：epic 只在 top-level、story 在 epic 底下、task 或 bug 在 story 底下，否則回 `invalid` 並說明原因（見 [Card](cards.zh-TW.md#類型與階層)）。
 
 `for_agent` 設定 card 的 `agent`，即可以認領它的 agent 名稱前綴（`agent` 已用來指呼叫者）；`model` 設定處理它的
 sub-agent 使用的 model（見 [Card](cards.zh-TW.md#agent-與-model)）；留空則不設定。工具回傳的每張 card 都帶有
@@ -433,7 +436,8 @@ bug、不是 `closed` 也不是 [routine task](#routine-task)，而且不能形�
 ### 相依
 
 需要另一張 card 先完成的 task 或 bug 就相依於它。`card_file` 與 `card_file_tree` 的每個節點都接受 `depends_on`
-（card 鍵值清單）；`card_link` 的 `depends_on` 會取代持有者這張 card 的清單，空清單會清除，不傳則保持不變。
+（card 鍵值清單；`card_file_tree` 的節點也可以指名同一次呼叫中較早建立的 card 的 `ref`，見[上文](#建立-card)）；
+`card_link` 的 `depends_on` 會取代持有者這張 card 的清單，空清單會清除，不傳則保持不變。
 人類在看板上或以 `PATCH /api/v1/cards/:key` 的 `dependsOn` 設定。每個鍵值都必須是同一儲存庫中另一張既不是 `closed`
 也不是 [routine task](#routine-task) 的 task 或 bug，相依關係也不能形成環：不合格時回傳 `invalid`、`not_found` 或 `cross_repo`。鍵值會轉成大寫並去除重複。
 
