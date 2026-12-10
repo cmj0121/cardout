@@ -51,8 +51,9 @@ export function createApi({
   const request = (method, path, body, scoped = true) =>
     send(method, (scoped ? scope() : base) + path, body);
 
-  // A 401 means sign-in is on and the session is gone.
-  async function send(method, url, body) {
+  // → the response to a request that succeeded; rejects with an ApiError otherwise. A 401
+  // means sign-in is on and the session is gone.
+  async function fetchOk(method, url, body) {
     let res;
     try {
       res = await fetchFn.call(globalThis, url, {
@@ -66,20 +67,36 @@ export function createApi({
     } catch {
       throw new ApiError("network", t("api.network"), 0);
     }
+    if (res.ok) return res;
     const data = await res.json().catch(() => null);
-    if (!res.ok) {
-      if (res.status === 401) onUnauthorized();
-      const err = data?.error;
-      throw new ApiError(
-        err?.code ?? "http",
-        err?.message ?? t("api.http", { status: res.status }),
-        res.status,
-      );
-    }
-    return data;
+    if (res.status === 401) onUnauthorized();
+    const err = data?.error;
+    throw new ApiError(
+      err?.code ?? "http",
+      err?.message ?? t("api.http", { status: res.status }),
+      res.status,
+    );
+  }
+
+  async function send(method, url, body) {
+    const res = await fetchOk(method, url, body);
+    return res.json().catch(() => null);
   }
 
   const read = (path, scoped = true) => request("GET", path, undefined, scoped);
+
+  // The shown workspace's board file, named as the server's Content-Disposition says.
+  async function exportWorkspace() {
+    const res = await fetchOk("GET", `${scope()}/export`);
+    const named = /filename="([^"]+)"/.exec(
+      res.headers?.get("Content-Disposition") ?? "",
+    );
+    const date = new Date().toISOString().slice(0, 10);
+    return {
+      blob: await res.blob(),
+      filename: named?.[1] ?? `cardout-${workspace ?? "default"}-${date}.json`,
+    };
+  }
 
   // touched(out) → the card keys the write changed, or one REPOS per repos change.
   async function write(method, path, body, touched, scoped = true) {
@@ -226,6 +243,10 @@ export function createApi({
     // next is the before of the next page, null on the last. Owners and admins only.
     audit: (before) =>
       read(before ? `/audit?before=${encodeURIComponent(before)}` : "/audit"),
+
+    // → { blob, filename }: the shown workspace as a cardout-board file to save, named
+    // cardout-<slug>-<date>.json. Owners and admins only.
+    exportWorkspace,
 
     // → the caller's own agent tokens in the workspace shown, without their values.
     listTokens: () => read("/tokens"),

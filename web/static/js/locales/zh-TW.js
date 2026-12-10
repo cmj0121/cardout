@@ -18,6 +18,14 @@ export default {
   "lang.title": "語言",
   "lang.text": "這個瀏覽器中看板使用的語言。卡片內容維持原本寫下的文字。",
 
+  // Workspace export
+  "wsExport.title": "匯出 workspace",
+  "wsExport.text":
+    "把這個 workspace 的 repository、卡片與規則下載成一個 cardout-board JSON 檔，可匯入另一台 CardOut 伺服器。",
+  "wsExport.button": "匯出 workspace",
+  "wsExport.done": "已下載 {file}",
+  "wsExport.failed": "匯出失敗：{why}",
+
   // Plan
   "plan.title": "方案",
   "plan.text": "這個 workspace 可以容納的量。只有 CardOut 管理員能更換方案。",

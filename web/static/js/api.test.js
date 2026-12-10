@@ -1252,3 +1252,67 @@ test("convertCard posts the conversion; only a real one fires the subscribers", 
     ],
   );
 });
+
+// A fetch for the export: answers a file with headers, or an error body.
+function exportFetch(reply) {
+  const calls = [];
+  const fn = async (url, init) => {
+    calls.push({ url, method: init.method });
+    const { status = 200, body = "", headers = {}, throws } = reply(url);
+    if (throws) throw new TypeError("failed to fetch");
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      headers: { get: (k) => headers[k] ?? null },
+      json: async () => JSON.parse(body),
+      blob: async () => new Blob([body], { type: "application/json" }),
+    };
+  };
+  return { fn, calls };
+}
+
+test("exportWorkspace downloads the shown workspace's file under the server's name", async () => {
+  const { fn, calls } = exportFetch((url) => ({
+    body: '{"format":"cardout-board"}',
+    headers: url.includes("/w/acme/")
+      ? {
+          "Content-Disposition":
+            'attachment; filename="cardout-acme-2026-12-09.json"',
+        }
+      : {},
+  }));
+  const api = createApi({ fetchFn: fn });
+  const plain = await api.exportWorkspace();
+  assert.match(plain.filename, /^cardout-default-\d{4}-\d{2}-\d{2}\.json$/);
+  api.setWorkspace("acme");
+  const out = await api.exportWorkspace();
+  assert.equal(out.filename, "cardout-acme-2026-12-09.json");
+  assert.equal(await out.blob.text(), '{"format":"cardout-board"}');
+  assert.deepEqual(
+    calls.map((c) => `${c.method} ${c.url}`),
+    ["GET /api/v1/export", "GET /api/v1/w/acme/export"],
+  );
+});
+
+test("exportWorkspace rejects with the server's error, and a 401 signs out", async () => {
+  let unauthorized = 0;
+  let reply = {
+    status: 409,
+    body: JSON.stringify({
+      error: { code: "forbidden", message: "only an owner or admin" },
+    }),
+  };
+  const { fn } = exportFetch(() => reply);
+  const api = createApi({ fetchFn: fn, onUnauthorized: () => unauthorized++ });
+  await assert.rejects(api.exportWorkspace(), {
+    name: "ApiError",
+    code: "forbidden",
+    message: "only an owner or admin",
+    status: 409,
+  });
+  reply = { status: 401, body: "not json" };
+  await assert.rejects(api.exportWorkspace(), { code: "http", status: 401 });
+  assert.equal(unauthorized, 1);
+  reply = { throws: true };
+  await assert.rejects(api.exportWorkspace(), { code: "network", status: 0 });
+});

@@ -41,6 +41,7 @@ import { tokensSection } from "./tokens.js";
 import { appSection } from "./github-app.js";
 import { accessSection, canManage, membersSection } from "./members.js";
 import { auditSection } from "./audit.js";
+import { canExport, workspaceExportSection } from "./workspace-export.js";
 import { landing } from "./overview.js";
 import { parseRepoURL } from "../repourl.js";
 import { trackDirty } from "./create.js";
@@ -1008,6 +1009,8 @@ export function render(
   let access = null;
   // The audit log; built and loaded on the first draw that shows it, then kept.
   let audit = null;
+  // The workspace export; built on the first draw that shows it, then kept.
+  let wsExport = null;
   // The GitHub App section; built, and loaded with the URL's query, on the first draw that
   // shows the Members tab.
   let app = null;
@@ -1127,6 +1130,12 @@ export function render(
       return [access.node];
     }
 
+    function wsExportFor() {
+      if (!canExport(session, manage)) return null;
+      wsExport ??= workspaceExportSection({ api, toast });
+      return wsExport.node;
+    }
+
     function auditFor() {
       if (!manage) return null;
       if (!audit) {
@@ -1193,6 +1202,7 @@ export function render(
       general: [
         details(repo, statusRows(counts), renameFormFor(repo)),
         plan && planSection(plan),
+        wsExportFor(),
         languageSection(),
       ].filter(Boolean),
       rules: [

@@ -1535,7 +1535,7 @@ test("render sorts every section into its tab, the delete alone in the danger zo
     SETUP_TABS.map((id) => [id, sectionIds(panelOf(root, id))]),
   );
   assert.deepEqual(inTab, {
-    general: ["setup-repo", "setup-plan", "setup-language"],
+    general: ["setup-repo", "setup-plan", "setup-ws-export", "setup-language"],
     rules: ["setup-rules"],
     agents: ["setup-install", "setup-register"],
     tokens: ["setup-tokens"],
@@ -1680,6 +1680,38 @@ test("render leaves Members and Access out for a member, a viewer and sign-in of
       false,
       role,
     );
+    stop();
+  }
+});
+
+test("render shows the workspace export to owners, admins and sign-in off only", async () => {
+  const on = { authEnabled: true, user: { login: "me" } };
+  for (const [role, session, shown] of [
+    ["owner", on, true],
+    ["admin", on, true],
+    ["member", on, false],
+    ["viewer", on, false],
+    ["owner", { authEnabled: false, user: null }, true],
+  ]) {
+    const api = createFakeApi({
+      repos: [demoRepo],
+      session,
+      workspaces: [
+        { slug: "default", name: "Default", role, createdAt: "2026-11-01" },
+      ],
+    });
+    const { root, stop } = mount(api, "", {
+      params: { tab: "general" },
+      session,
+    });
+    await settle();
+    await settle();
+    const general = sectionIds(panelOf(root, "general"));
+    assert.equal(general.includes("setup-ws-export"), shown, role);
+    const button = walk(root).find(
+      (n) => n.attrs["aria-label"] === "Export workspace",
+    );
+    assert.equal(button != null, shown, role);
     stop();
   }
 });
