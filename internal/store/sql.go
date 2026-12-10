@@ -2783,6 +2783,58 @@ func checkTree(root NewTree) error {
 	return walk(root, 1)
 }
 
+var refPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,31}$`)
+
+// treeRefs returns every ref the roots declare, checking each one's format and that none repeats.
+func treeRefs(roots []NewTree) (map[string]bool, error) {
+	refs := map[string]bool{}
+	var walk func(t NewTree) error
+	walk = func(t NewTree) error {
+		if r := t.Ref; r != "" {
+			if !refPattern.MatchString(r) {
+				return fail(Invalid, "ref %q: must be a letter then up to 31 letters, digits, _ or -", r)
+			}
+			if strings.HasPrefix(strings.ToUpper(r), "CO-") {
+				return fail(Invalid, "ref %q: must not start with CO-, which reads as a card key", r)
+			}
+			if refs[r] {
+				return fail(Invalid, "ref %q is used twice", r)
+			}
+			refs[r] = true
+		}
+		for _, c := range t.Children {
+			if err := walk(c); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, root := range roots {
+		if err := walk(root); err != nil {
+			return nil, err
+		}
+	}
+	return refs, nil
+}
+
+// resolveRefs replaces each entry of deps naming a ref already filed with that card's key; one
+// naming a ref declared but not yet filed is invalid.
+func resolveRefs(deps []string, refs map[string]bool, filed map[string]string) ([]string, error) {
+	out := make([]string, len(deps))
+	for i, d := range deps {
+		r := strings.TrimSpace(d)
+		switch key, ok := filed[r]; {
+		case ok:
+			out[i] = key
+		case refs[r]:
+			return nil, fail(Invalid, "depends_on %q names a card filed later in this call; list it first", r)
+		default:
+			out[i] = d
+		}
+	}
+	return out, nil
+}
+
 // validateTree checks the fields of every card in the tree and that each child may sit
 // beneath its parent.
 func validateTree(t NewTree) error {
@@ -2837,8 +2889,13 @@ func (s *SQL) fileTrees(ctx context.Context, repo string, parent *string, roots 
 	if size > MaxTreeNodes {
 		return nil, fail(Invalid, "trees have more than %d cards", MaxTreeNodes)
 	}
+	refs, err := treeRefs(roots)
+	if err != nil {
+		return nil, err
+	}
 	var nodes []Node
-	err := s.write(ctx, repo, func(tx *sql.Tx) error {
+	err = s.write(ctx, repo, func(tx *sql.Tx) error {
+		filed := map[string]string{}
 		if err := s.mustRepo(ctx, tx, repo); err != nil {
 			return err
 		}
@@ -2862,8 +2919,11 @@ func (s *SQL) fileTrees(ctx context.Context, repo string, parent *string, roots 
 		var toQueue []string
 		var insert func(t NewTree, parent *string) (string, error)
 		insert = func(t NewTree, parent *string) (string, error) {
-			deps, err := s.checkDeps(ctx, tx, Card{Repo: repo, Type: t.Type}, t.DependsOn)
+			deps, err := resolveRefs(t.DependsOn, refs, filed)
 			if err != nil {
+				return "", err
+			}
+			if deps, err = s.checkDeps(ctx, tx, Card{Repo: repo, Type: t.Type}, deps); err != nil {
 				return "", err
 			}
 			key, err := s.insertRow(ctx, tx, NewCard{Repo: repo, Type: t.Type, Subject: t.Subject, Summary: t.Summary, AC: t.AC, Parent: parent, Agent: t.Agent, Model: t.Model, DependsOn: deps, Routine: t.Routine}, by)
@@ -2871,6 +2931,9 @@ func (s *SQL) fileTrees(ctx context.Context, repo string, parent *string, roots 
 				return "", err
 			}
 			order = append(order, key)
+			if t.Ref != "" {
+				filed[t.Ref] = key
+			}
 			if len(t.Children) == 0 {
 				toQueue = append(toQueue, key)
 			}

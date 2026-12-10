@@ -195,8 +195,9 @@ type NewTree struct {
 	Type, Subject, Summary string
 	AC                     []string
 	Agent, Model           *string  // nil or blank = none
-	DependsOn              []string // keys of existing cards this one waits on
+	DependsOn              []string // keys of existing cards, or refs of cards filed earlier in the same call, this one waits on
 	Routine                bool     // a routine task; a task only
+	Ref                    string   // batch-local label later cards of the same call name in DependsOn; empty = none, not stored
 	Children               []NewTree
 }
 

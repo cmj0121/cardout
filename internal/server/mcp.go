@@ -480,13 +480,14 @@ type treeIn struct {
 	AC        []string `json:"ac,omitempty" jsonschema:"acceptance criteria, one per item"`
 	ForAgent  string   `json:"for_agent,omitempty" jsonschema:"agent name prefix that may pick the card (e.g. claude, codex); empty = any agent"`
 	Model     string   `json:"model,omitempty" jsonschema:"model the sub-agent working the card should use (e.g. opus, sonnet or a full model ID); empty = no preference"`
-	DependsOn []string `json:"depends_on,omitempty" jsonschema:"keys of existing tasks or bugs this task or bug waits on: it is not dispatched until each has passed or merged"`
+	DependsOn []string `json:"depends_on,omitempty" jsonschema:"keys of existing tasks or bugs, or the ref of a card filed earlier in this same call, this task or bug waits on: it is not dispatched until each has passed or merged"`
 	Routine   bool     `json:"routine,omitempty" jsonschema:"true: a routine task that starts over from initial each time a round of it ends; a task only, and no card may depend on or stack on it"`
+	Ref       string   `json:"ref,omitempty" jsonschema:"batch-local label other cards of this same call name in depends_on; not stored"`
 	Children  []treeIn `json:"children,omitempty" jsonschema:"child cards, filed in order"`
 }
 
 func (t treeIn) store() store.NewTree {
-	n := store.NewTree{Type: t.Type, Subject: t.Subject, Summary: t.Summary, AC: t.AC, Agent: optional(t.ForAgent), Model: optional(t.Model), DependsOn: t.DependsOn, Routine: t.Routine}
+	n := store.NewTree{Type: t.Type, Subject: t.Subject, Summary: t.Summary, AC: t.AC, Agent: optional(t.ForAgent), Model: optional(t.Model), DependsOn: t.DependsOn, Routine: t.Routine, Ref: t.Ref}
 	for _, c := range t.Children {
 		n.Children = append(n.Children, c.store())
 	}
