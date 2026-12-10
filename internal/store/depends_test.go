@@ -93,6 +93,61 @@ func TestDependCardRejects(t *testing.T) {
 	depend(t, s, ka(7), human, ka(4), ka(5))
 }
 
+func TestDependsOnRefs(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	count := func() int {
+		list, _ := s.ListCards(ctx, CardFilter{Repo: repoA})
+		return len(list)
+	}
+	task := func(subject, ref string, deps ...string) NewTree {
+		return NewTree{Type: "task", Subject: subject, Ref: ref, DependsOn: deps}
+	}
+
+	// refs resolve to the cards filed earlier in the call, across roots, matched case-sensitively
+	nodes, err := s.FileTrees(ctx, repoA, new(ka(1)), []NewTree{
+		{Type: "story", Subject: "s", Ref: "story", Children: []NewTree{
+			task("T1", "t1"), task("T1 upper", "T1"), task("T2", "", " t1", "T1", ka(3)),
+		}},
+		{Type: "story", Subject: "s2", Children: []NewTree{task("T3", "", "t1")}},
+	}, false, human)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t1, upper, t2 := nodes[0].Children[0].Card, nodes[0].Children[1].Card, nodes[0].Children[2].Card
+	if !slices.Equal(t2.DependsOn, []string{t1.Key, upper.Key, ka(3)}) || t1.Key == upper.Key {
+		t.Fatalf("T2 depends on %v, want %s, %s, %s", t2.DependsOn, t1.Key, upper.Key, ka(3))
+	}
+	if t3 := nodes[1].Children[0].Card; !slices.Equal(t3.DependsOn, []string{t1.Key}) {
+		t.Fatalf("T3 depends on %v, want %s", t3.DependsOn, t1.Key)
+	}
+
+	// a bad, repeated or forward ref files nothing; an unknown name is still not found
+	n := count()
+	for _, tc := range []struct {
+		roots []NewTree
+		code  Code
+		text  string
+	}{
+		{[]NewTree{{Type: "story", Subject: "s", Children: []NewTree{task("a", "t1"), task("b", "t1")}}}, Invalid, "used twice"},
+		{[]NewTree{{Type: "story", Subject: "s", Ref: "x"}, {Type: "story", Subject: "s", Children: []NewTree{task("a", "x")}}}, Invalid, "used twice"},
+		{[]NewTree{{Type: "story", Subject: "s", Children: []NewTree{task("a", "1t")}}}, Invalid, `ref "1t"`},
+		{[]NewTree{{Type: "story", Subject: "s", Children: []NewTree{task("a", strings.Repeat("a", 33))}}}, Invalid, "ref"},
+		{[]NewTree{{Type: "story", Subject: "s", Children: []NewTree{task("a", "co-7")}}}, Invalid, "CO-"},
+		{[]NewTree{{Type: "story", Subject: "s", Children: []NewTree{task("a", "", "t2"), task("b", "t2")}}}, Invalid, "filed later"},
+		{[]NewTree{{Type: "story", Subject: "s", Children: []NewTree{task("a", "t1", "t1")}}}, Invalid, "filed later"},
+		{[]NewTree{{Type: "story", Subject: "s", Children: []NewTree{task("a", "t1"), task("b", "", "<T1>")}}}, NotFound, "<T1>"},
+	} {
+		_, err := s.FileTrees(ctx, repoA, new(ka(1)), tc.roots, false, human)
+		if CodeOf(err) != tc.code || !strings.Contains(err.Error(), tc.text) {
+			t.Errorf("%+v: %v, want %s with %q", tc.roots, err, tc.code, tc.text)
+		}
+	}
+	if after := count(); after != n {
+		t.Fatalf("rejected trees left %d cards, want %d", after, n)
+	}
+}
+
 func TestDependsOnFiling(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()

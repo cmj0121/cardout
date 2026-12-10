@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { parseProposal, proposalOf } from "./proposal.js";
+import { parseProposal, proposalOf, unresolvedDeps } from "./proposal.js";
 
 const fence = (body, lang = "json") => `\`\`\`${lang}\n${body}\n\`\`\``;
 const roots = [
@@ -85,6 +85,8 @@ test("parseProposal answers null without a usable fence", () => {
     fence('[{"type": "task", "subject": "x", "summary": 3}]'),
     fence('[{"type": "task", "subject": "x", "model": 3}]'),
     fence('[{"type": "task", "subject": "x", "depends_on": [2]}]'),
+    fence('[{"type": "task", "subject": "x", "ref": 1}]'),
+    fence('[{"type": "task", "subject": "x", "routine": "yes"}]'),
     fence('[{"type": "story", "subject": "x", "children": {}}]'),
     fence('[{"type": "story", "subject": "x", "children": [{}]}]'),
     fence("[null]"),
@@ -107,4 +109,60 @@ test("proposalOf reads only a gaps or proposal block of a blocked goal", () => {
   assert.equal(proposalOf(blocked("no cards")), null, "only the latest block");
   assert.equal(proposalOf(blocked(text, { activity: [] })), null);
   assert.equal(proposalOf(null), null);
+});
+
+test("parseProposal keeps ref and routine", () => {
+  const [r] = parseProposal(
+    fence(
+      JSON.stringify([
+        { type: "task", subject: "T1", ref: "t1", routine: true },
+        { type: "task", subject: "T2", routine: false },
+      ]),
+    ),
+  );
+  assert.equal(r.ref, "t1");
+  assert.equal(r.routine, true);
+  const [, r2] = parseProposal(
+    fence(
+      JSON.stringify([
+        { type: "task", subject: "T1" },
+        { type: "task", subject: "T2", routine: false },
+      ]),
+    ),
+  );
+  assert.equal("routine" in r2, false);
+  assert.equal("ref" in r2, false);
+});
+
+test("unresolvedDeps flags deps that are neither keys nor earlier refs", () => {
+  const card = (subject, over = {}) => ({
+    type: "task",
+    subject,
+    depends_on: [],
+    children: [],
+    ...over,
+  });
+  assert.deepEqual(
+    unresolvedDeps([
+      card("S", {
+        type: "story",
+        ref: "s",
+        children: [
+          card("T1", { ref: "t1", depends_on: ["co-3f9a1b2c-7"] }),
+          card("T2", { depends_on: ["t1", "T1", "<T1>", "later", "self"] }),
+        ],
+      }),
+      card("T3", { ref: "later", depends_on: ["s", "CO-3F9A1B2C-0"] }),
+      card("T4", { ref: "self", depends_on: ["self"] }),
+    ]),
+    [
+      { subject: "T2", dep: "T1" },
+      { subject: "T2", dep: "<T1>" },
+      { subject: "T2", dep: "later" },
+      { subject: "T2", dep: "self" },
+      { subject: "T3", dep: "CO-3F9A1B2C-0" },
+      { subject: "T4", dep: "self" },
+    ],
+  );
+  assert.deepEqual(unresolvedDeps([{ type: "task", subject: "x" }]), []);
 });

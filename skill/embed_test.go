@@ -2201,3 +2201,44 @@ func TestCodexInstallRefusesUnpairedMarkers(t *testing.T) {
 		}
 	}
 }
+
+// TestSkillNamesSameCallCardsByRef checks every place that describes card_file_tree or proposal
+// depends_on names a card of the same call by its ref, listed first, never by an invented placeholder.
+func TestSkillNamesSameCallCardsByRef(t *testing.T) {
+	for path, wants := range map[string][]string{
+		"SKILL.md": {"a card of the same call is\nnamed by its `ref`", "`ref?`", "List a card before any card that depends on it", "`<T1>`"},
+		"references/working-a-card.md": {
+			"the `ref` of a card listed earlier in\n  the same proposal", "`<T1>`",
+			`"ref": "schema"`, `"depends_on": ["schema"]`, "in place of the `ref` of one of its cards",
+		},
+		"references/protocol.md":    {"named by\n  its `ref`", "list a card before any card that depends on it", "`<T1>`"},
+		"../docs/protocol.zh-TW.md": {"以它的 `ref` 指稱", "`<T1>`"},
+		"../docs/mcp.md":            {"ac?[], ref?,", "for a card of the same\ncall, its `ref`", "list a card before any card that depends on it", "`<T1>`"},
+		"../docs/mcp.zh-TW.md":      {"ac?[], ref?,", "同一次呼叫中某張 card 的 `ref`", "`<T1>`"},
+		"../docs/api.md":            {"`ref`, `depends_on`", "list a card before any card that depends on it", "`<T1>`"},
+		"../docs/api.zh-TW.md":      {"`ref`、`depends_on`", "`<T1>`"},
+		"../docs/cards.md":          {"the `ref` of a card listed earlier in the proposal", "by its `ref`", "`<T1>`"},
+		"../docs/cards.zh-TW.md":    {"列在前面的 card 的 `ref`", "以 `ref` 指稱", "`<T1>`"},
+	} {
+		var data []byte
+		var err error
+		if strings.HasPrefix(path, "../") {
+			data, err = os.ReadFile(path)
+		} else {
+			data, err = fs.ReadFile(Files(), path)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range wants {
+			if !strings.Contains(string(data), want) {
+				t.Errorf("%s never mentions %q", path, want)
+			}
+		}
+		for _, gone := range []string{"names existing cards only", "(keys of existing cards)"} {
+			if strings.Contains(string(data), gone) {
+				t.Errorf("%s still says %q", path, gone)
+			}
+		}
+	}
+}

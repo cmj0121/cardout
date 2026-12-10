@@ -857,6 +857,11 @@ func TestFileTreesAPI(t *testing.T) {
 		`[{"type":"task","subject":"ok"},{"type":"task","subject":" "}]`,
 		`[{"type":"task","subject":"ok"},{"type":"task","subject":"x","depends_on":["CO-` + repoA + `-99"]}]`,
 		`[{"type":"task","subject":"ok"},{"type":"task","subject":"x","children":[{"type":"task","subject":"y"}]}]`,
+		`[{"type":"task","subject":"a","ref":"t1"},{"type":"task","subject":"b","ref":"t1"}]`,
+		`[{"type":"task","subject":"a","ref":"1t"}]`,
+		`[{"type":"task","subject":"a","ref":"CO-1"}]`,
+		`[{"type":"task","subject":"a","depends_on":["t1"]},{"type":"task","subject":"b","ref":"t1"}]`,
+		`[{"type":"task","subject":"a","ref":"t1"},{"type":"task","subject":"b","depends_on":["<T1>"]}]`,
 	} {
 		for _, q := range []string{"false", "true"} {
 			rec := e.do(t, "POST", path(ka(2)), `{"roots":`+bad+`,"queue":`+q+`}`)
@@ -868,6 +873,14 @@ func TestFileTreesAPI(t *testing.T) {
 	if n := len(children(ka(2))); n != before {
 		t.Errorf("a rejected request filed cards: %d children, want %d", n, before)
 	}
+
+	// a ref names a card filed earlier in the same call
+	got = ok[filed](t, e, "POST", path(ka(2)), `{"roots":[{"type":"task","subject":"T1","ref":"t1"},{"type":"task","subject":"T2","depends_on":["t1"]}]}`, 201)
+	if t1, t2 := got.Roots[0].Card, got.Roots[1].Card; !slices.Equal(t2.DependsOn, []string{t1.Key}) {
+		t.Errorf("T2 depends on %v, want [%s]", t2.DependsOn, t1.Key)
+	}
+	e.fail(t, "POST", path(ka(2)), `{"roots":[{"type":"task","subject":"a","ref":"t1"},{"type":"task","subject":"b","ref":"t1"}]}`, "invalid")
+	e.fail(t, "POST", path(ka(2)), `{"roots":[{"type":"task","subject":"b","depends_on":["<T1>"]}]}`, "not_found")
 
 	e.fail(t, "POST", path(ka(2)), `{"roots":[]}`, "invalid")
 	e.fail(t, "POST", path(ka(2)), `{}`, "invalid")

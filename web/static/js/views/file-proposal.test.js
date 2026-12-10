@@ -295,6 +295,45 @@ test("a refusal shows why, keeps the dialog and refreshes the card", async () =>
   }
 });
 
+test("a dep the server cannot resolve is listed and blocks filing", async () => {
+  const proposed = roots();
+  proposed[1].depends_on = ["<T1>"];
+  const s = setup(proposed);
+  try {
+    const deps = s.form.querySelector(".proposal-deps");
+    assert.match(deps.textContent, /Second waits on <T1>/);
+    assert.match(deps.textContent, /Unblock or re-queue the goal/);
+    assert.equal(submitOf(s.form).disabled, true);
+    toggle(picks(s.form)[1], false);
+    assert.equal(submitOf(s.form).disabled, true, "still blocked");
+    s.form.dispatchEvent({ type: "submit" });
+    await settle();
+    assert.equal(sent(s.api).length, 0);
+  } finally {
+    s.uninstall();
+  }
+});
+
+test("refs and routine go through when every dep resolves", async () => {
+  const proposed = roots();
+  proposed[0].ref = "t1";
+  proposed[0].routine = true;
+  proposed[1].depends_on = ["t1", key(9)];
+  const s = setup(proposed);
+  try {
+    assert.equal(s.form.querySelector(".proposal-deps"), null);
+    assert.equal(submitOf(s.form).disabled, false);
+    s.form.dispatchEvent({ type: "submit" });
+    await settle();
+    const [first, second] = sent(s.api)[0].args[1].roots;
+    assert.equal(first.ref, "t1");
+    assert.equal(first.routine, true);
+    assert.deepEqual(second.depends_on, ["t1", key(9)]);
+  } finally {
+    s.uninstall();
+  }
+});
+
 test("proposalButton is an icon button with a label and tip in both languages", () => {
   const { uninstall } = installDom();
   try {
@@ -326,6 +365,7 @@ test("the dialog speaks zh-TW", () => {
   try {
     assert.match(s.form.textContent, /建立 CO-1 提議的卡片/);
     assert.match(s.form.textContent, /開完就 queue/);
+    assert.equal(s.form.querySelector(".proposal-deps"), null);
     assert.equal(submitOf(s.form).getAttribute("aria-label"), "建立 2 張卡片");
   } finally {
     s.uninstall();

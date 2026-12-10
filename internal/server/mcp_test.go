@@ -428,6 +428,35 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 	}
 }
 
+func TestMCPFileTreeRefs(t *testing.T) {
+	sess := mcpSession(t, mcpServer(t).URL)
+	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "name": "A", "url": "https://example.invalid/t/a"})
+	task := func(subject string, kv ...any) map[string]any {
+		m := map[string]any{"type": "task", "subject": subject}
+		for i := 0; i < len(kv); i += 2 {
+			m[kv[i].(string)] = kv[i+1]
+		}
+		return m
+	}
+	root := func(children ...any) map[string]any {
+		return map[string]any{"agent": "a", "repo": repoA, "root": map[string]any{"type": "story", "subject": "s", "children": children}}
+	}
+	tree := call[store.Node](t, sess, "card_file_tree", root(
+		task("T1", "ref", "t1"), task("T1 upper", "ref", "T1"), task("T2", "depends_on", []string{"t1", "T1"}),
+	))
+	t1, upper, t2 := tree.Children[0].Card, tree.Children[1].Card, tree.Children[2].Card
+	if !slices.Equal(t2.DependsOn, []string{t1.Key, upper.Key}) {
+		t.Fatalf("T2 depends on %v, want [%s %s]", t2.DependsOn, t1.Key, upper.Key)
+	}
+	callFail(t, sess, "card_file_tree", root(task("a", "ref", "t1"), task("b", "ref", "t1")), "invalid")
+	callFail(t, sess, "card_file_tree", root(task("a", "ref", "co-1")), "invalid")
+	callFail(t, sess, "card_file_tree", root(task("a", "depends_on", []string{"t1"}), task("b", "ref", "t1")), "invalid")
+	callFail(t, sess, "card_file_tree", root(task("a", "ref", "t1"), task("b", "depends_on", []string{"<T1>"})), "not_found")
+	if tree := call[store.Node](t, sess, "card_tree", map[string]any{"key": ka(1)}); len(tree.Children) != 3 {
+		t.Fatalf("rejected calls filed cards: %d children", len(tree.Children))
+	}
+}
+
 func TestMCPErrorCodes(t *testing.T) {
 	sess := mcpSession(t, mcpServer(t).URL)
 	callFail(t, sess, "card_get", map[string]any{"key": ka(9)}, "not_found")
