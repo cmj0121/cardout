@@ -633,7 +633,10 @@ const read = (extra = {}) => ({
   ...extra,
 });
 
-function sourceFixture(repo, { signIn = false, workspace = null } = {}) {
+function sourceFixture(
+  repo,
+  { signIn = false, workspace = null, appHref = null } = {},
+) {
   const forms = {
     source: new FakeNode("form"),
     token: new FakeNode("form"),
@@ -647,6 +650,7 @@ function sourceFixture(repo, { signIn = false, workspace = null } = {}) {
     toast: (...a) => toasts.push(a),
     forms,
     signIn,
+    appHref,
   });
   const button = (text) =>
     walk(el).find((n) => n.tag === "button" && n.textContent === text);
@@ -1886,4 +1890,38 @@ test("each tab has at most one primary action and danger only in a menu or the d
   assert.equal(inMenu("tokens", "Revoke ci"), true);
   assert.equal(inMenu("source", "Remove"), true);
   stop();
+});
+
+test("an imported repo to re-link offers its token form and the GitHub App", () => {
+  const repo = read({ needsRelink: true, tokenSource: "none" });
+  const { el, forms, button } = sourceFixture(repo, {
+    appHref: "#/repo/settings/members?repo=AB12CD34",
+  });
+  assert.match(el.textContent, /came in with a workspace import/);
+  const app = walk(el).find(
+    (n) => n.tag === "a" && n.textContent === "Link the GitHub App",
+  );
+  assert.equal(app.attrs.href, "#/repo/settings/members?repo=AB12CD34");
+  const notice = walk(el).find((n) => n.className === "auth-notice");
+  const add = walk(notice).find(
+    (n) => n.tag === "button" && n.textContent === "Add token",
+  );
+  assert.ok("hidden" in forms.token.attrs);
+  add.listeners.click();
+  assert.ok(!("hidden" in forms.token.attrs));
+  assert.ok(button("Add token"));
+
+  // once read, the note is gone
+  const done = sourceFixture(read({ needsRelink: false }));
+  assert.ok(!/workspace import/.test(done.el.textContent));
+});
+
+test("initialTab opens Connection for an imported repo to re-link", () => {
+  assert.equal(
+    initialTab(null, ["general", "source"], {
+      readStatus: "ok",
+      needsRelink: true,
+    }),
+    "source",
+  );
 });

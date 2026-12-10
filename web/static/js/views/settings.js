@@ -436,7 +436,11 @@ export function registerSection({ api, toast, go, session }) {
 
 // Where the server reads the repo from. forms: the repo's { source, token }
 // forms, built once by the caller so a redraw keeps what is typed in them.
-export function sourceSection(repo, { api, toast, forms, signIn = false }) {
+// appHref: where the workspace's GitHub App is linked, for those who may.
+export function sourceSection(
+  repo,
+  { api, toast, forms, signIn = false, appHref = null },
+) {
   if (repo.readStatus === "no_url")
     return section(
       "setup-source",
@@ -496,6 +500,13 @@ export function sourceSection(repo, { api, toast, forms, signIn = false }) {
       next: settingsHash(repo.hash, "source", api.workspace()),
       signIn,
       onLink: () => linkSignIn({ api, toast, repo }),
+      onToken: github
+        ? () => {
+            forms.token.removeAttribute("hidden");
+            forms.token.querySelector?.("input")?.focus();
+          }
+        : null,
+      appHref,
     }),
     github && forms.token,
   );
@@ -1222,6 +1233,9 @@ export function render(
           toast,
           forms: formsFor(repo),
           signIn: session?.authEnabled === true,
+          appHref: manage
+            ? settingsHash(hash, "members", api.workspace())
+            : null,
         }),
       ],
       issues: issues && [issues],

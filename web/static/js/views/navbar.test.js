@@ -287,6 +287,31 @@ test("switching views keeps the checker and bell and does not reread repos", asy
   nav.stop();
 });
 
+test("an imported repo to re-link is marked in the picker and flagged until read", async () => {
+  const { nav, show, api } = setup();
+  api.repos = [{ ...REPOS[0], needsRelink: true }, REPOS[1]];
+  await show("#/board?repo=3F9A1B2C");
+  const options = () =>
+    walk(nav.el)
+      .filter((n) => n.tag === "option")
+      .map((o) => o.textContent);
+  assert.deepEqual(options(), [
+    `${REPOS[0].name} (needs re-linking)`,
+    REPOS[1].name,
+  ]);
+  assert.ok(
+    labels(nav.el).includes("Imported: set a token or link the GitHub App"),
+  );
+  api.repos = [{ ...REPOS[0], needsRelink: false }, REPOS[1]];
+  api.change();
+  await settle();
+  assert.deepEqual(options(), [REPOS[0].name, REPOS[1].name]);
+  assert.ok(
+    !labels(nav.el).includes("Imported: set a token or link the GitHub App"),
+  );
+  nav.stop();
+});
+
 test("links carry the repo and type filter; picking a repo stays in the view", async () => {
   const { nav, show, went } = setup();
   await show("#/board?repo=3F9A1B2C&type=bug");

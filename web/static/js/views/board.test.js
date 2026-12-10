@@ -1250,6 +1250,18 @@ test("attentionAction links the warning to Repo setup", () => {
   assert.equal(warn.attrs["aria-label"], "Repository unreadable. auth: 401");
   assert.equal(warn.attrs.href, "#/repo/settings?repo=3F9A1B2C");
   assert.match(warn.className, /icon-button-alarm/);
+  const relink = attentionAction(
+    { readStatus: "ok", needsRelink: true },
+    "#/repo/settings?repo=3F9A1B2C",
+  );
+  assert.equal(
+    relink.attrs["aria-label"],
+    "Imported: set a token or link the GitHub App",
+  );
+  assert.equal(
+    attentionAction({ readStatus: "no_url" }, "#/x").attrs["aria-label"],
+    "Repository has no URL",
+  );
 });
 
 test("iconAction is a keyboard control whose tip repeats its accessible name", () => {

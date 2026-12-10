@@ -864,7 +864,9 @@ export function attentionAction(repo, href) {
       ? s.detail
         ? t("board.unreadable.detail", { detail: s.detail })
         : t("board.unreadable")
-      : t("board.noUrl");
+      : repo.readStatus === "no_url"
+        ? t("board.noUrl")
+        : t("board.relink");
   return iconAction("a", {
     name: "alert",
     label,

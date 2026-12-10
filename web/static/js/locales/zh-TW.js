@@ -229,6 +229,8 @@ export default {
   "board.unreadable": "無法讀取儲存庫",
   "board.unreadable.detail": "無法讀取儲存庫。{detail}",
   "board.noUrl": "儲存庫沒有網址",
+  "board.relink": "匯入的儲存庫：請設定 token 或連結 GitHub App",
+  "board.relink.option": "{name}（需要重新連結）",
   "board.types": "類型",
   "board.search": "搜尋卡片",
   "board.search.placeholder": "CO-86、86 或關鍵字",
@@ -529,6 +531,7 @@ export default {
   "repo.linked": "{name} 現在使用你的 GitHub 登入讀取",
   "repo.openSetup": "開啟儲存庫設定",
   "repo.useSignIn": "使用我的 GitHub 登入",
+  "repo.linkApp": "連結 GitHub App",
   "repo.signInAgain": "重新登入 GitHub",
   "repo.notice.link.setup":
     "沒有 token 時，GitHub 不會讓伺服器看到這個儲存庫，因此它的規則與合併檢查暫停中。私有儲存庫需要 token：用你的 GitHub 登入讀取它，或在儲存庫設定中給它專屬的 token。",
@@ -544,6 +547,10 @@ export default {
     "GitHub 不再接受這個儲存庫的 access token，因此它的規則與合併檢查暫停中。請在儲存庫設定中更換 token。",
   "repo.notice.token.below":
     "GitHub 不再接受這個儲存庫的 access token，因此它的規則與合併檢查暫停中。請在下方更換 token。",
+  "repo.notice.relink.setup":
+    "這個儲存庫來自 workspace 匯入，匯出檔不含 token，而這個 workspace 也沒有 GitHub App installation，所以伺服器可能讀不到它。請在儲存庫設定中設定 token 或連結 GitHub App；伺服器讀取成功後這則提示就會消失。",
+  "repo.notice.relink.below":
+    "這個儲存庫來自 workspace 匯入，匯出檔不含 token，而這個 workspace 也沒有 GitHub App installation，所以伺服器可能讀不到它。請在下方設定 token 或連結 GitHub App；伺服器讀取成功後這則提示就會消失。",
 
   // Import from GitHub
   "picker.title": "從 GitHub 匯入",

@@ -2005,3 +2005,40 @@ func TestMCPRoutine(t *testing.T) {
 	}), "invalid")
 	callFail(t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "t", "ac", []string{"ok"}, "depends_on", []string{key}), "invalid")
 }
+
+// TestMCPRepoRulesNeedsRelink: a repository a workspace import brought in without a token or
+// an installation says so in repo_rules until the server first reads it.
+func TestMCPRepoRulesNeedsRelink(t *testing.T) {
+	ctx := context.Background()
+	const url = "https://github.com/cmj/moved"
+	src := openStore(t)
+	if _, err := src.CreateRepo(ctx, store.NewRepo{URL: url, Name: "moved"}); err != nil {
+		t.Fatal(err)
+	}
+	file, err := src.ExportWorkspace(ctx, store.DefaultWorkspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf strings.Builder
+	if err := store.WriteBoard(&buf, file); err != nil {
+		t.Fatal(err)
+	}
+	st := openStore(t)
+	by := store.AuditAs(ctx, store.Actor{Kind: "human", Name: "alice"})
+	if _, err := st.ImportWorkspace(by, store.DefaultWorkspace, strings.NewReader(buf.String()), store.WorkspaceImport{}); err != nil {
+		t.Fatal(err)
+	}
+	rd := newFakeReader()
+	sess := mcpSession(t, mcpServerOn(t, st, WithReader(rd)).URL)
+
+	if got := call[repoRulesOut](t, sess, "repo_rules", map[string]any{"repo": repoA}); !got.Repo.NeedsRelink {
+		t.Fatalf("imported repo_rules repo = %+v", got.Repo)
+	}
+	rd.setFile(url, "version: 1\nverify:\n  - make test\n")
+	if synced := call[repoSyncOut](t, sess, "repo_sync", map[string]any{"agent": "a", "repo": repoA}); synced.Repo.NeedsRelink {
+		t.Fatalf("repo_sync after a successful read = %+v", synced.Repo)
+	}
+	if got := call[repoRulesOut](t, sess, "repo_rules", map[string]any{"repo": repoA}); got.Repo.NeedsRelink {
+		t.Fatalf("repo_rules after a successful read = %+v", got.Repo)
+	}
+}

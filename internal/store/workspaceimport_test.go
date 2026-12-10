@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 )
@@ -253,5 +254,75 @@ func TestImportWorkspacePlan(t *testing.T) {
 				t.Fatalf("audit = %+v", rows)
 			}
 		})
+	}
+}
+
+// relinkOf answers each of workspace's repositories' NeedsRelink, by hash.
+func relinkOf(t *testing.T, s *SQL, workspace int64) map[string]bool {
+	t.Helper()
+	repos, err := s.ListRepos(InWorkspace(context.Background(), workspace))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]bool{}
+	for _, r := range repos {
+		out[r.Hash] = r.NeedsRelink
+	}
+	return out
+}
+
+// TestImportWorkspaceRelink: a file carries no token, so the repositories an import adds or
+// replaces in a workspace with no GitHub App installation need re-linking until the server
+// first reads them; a workspace with an installation, or a failed read, changes nothing.
+func TestImportWorkspaceRelink(t *testing.T) {
+	bg := context.Background()
+	file := exportedFile(t)
+	s := openStore(t, WithGitHosts([]string{"github.com", "example.invalid"}))
+	acme := addWorkspace(t, s, "acme")
+	alice := Actor{Kind: "human", Name: "alice"}
+	in := func(ws int64, opt WorkspaceImport) {
+		t.Helper()
+		if _, err := s.ImportWorkspace(InWorkspace(AuditAs(bg, alice), ws), ws, bytes.NewReader(file), opt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	both := map[string]bool{"00001AAA": true, "00001BBB": true}
+
+	in(acme, WorkspaceImport{})
+	if got := relinkOf(t, s, acme); !maps.Equal(got, both) {
+		t.Fatalf("imported = %v, want %v", got, both)
+	}
+
+	// a failed read keeps it; the first successful one clears it, for that repository alone
+	if err := s.SetRepoRead(bg, "00001AAA", RepoRead{Status: ReadUnreadable, Error: "repository unreadable: auth"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := relinkOf(t, s, acme); !got["00001AAA"] {
+		t.Fatalf("after a failed read = %v", got)
+	}
+	if err := s.SetRepoRead(bg, "00001AAA", RepoRead{Status: ReadOK, DefaultBranch: "main"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := relinkOf(t, s, acme); got["00001AAA"] || !got["00001BBB"] {
+		t.Fatalf("after a successful read = %v", got)
+	}
+
+	// a replace brings it back, as the replaced repository's token is gone
+	in(acme, WorkspaceImport{OnConflict: OnConflictReplace, Confirm: "acme"})
+	if got := relinkOf(t, s, acme); !maps.Equal(got, both) {
+		t.Fatalf("replaced = %v, want %v", got, both)
+	}
+
+	// with an installation linked, the App reads them: nothing to re-link
+	other := openStore(t, WithGitHosts([]string{"github.com", "example.invalid"}))
+	linked := addWorkspace(t, other, "linked")
+	if _, err := other.LinkInstallation(bg, linked, Installation{ID: 42, Account: "octo"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.ImportWorkspace(InWorkspace(AuditAs(bg, alice), linked), linked, bytes.NewReader(file), WorkspaceImport{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, none := relinkOf(t, other, linked), map[string]bool{"00001AAA": false, "00001BBB": false}; !maps.Equal(got, none) {
+		t.Fatalf("with an installation = %v, want %v", got, none)
 	}
 }

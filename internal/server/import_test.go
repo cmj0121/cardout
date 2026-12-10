@@ -90,6 +90,12 @@ func TestImportAPI(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "0000F00D") || !strings.Contains(rec.Body.String(), "0000BEEF") {
 		t.Fatalf("acme repos = %s", rec.Body)
 	}
+	// the file carries no token and acme has no installation: each needs re-linking
+	var repos []store.Repo
+	if err := json.Unmarshal(rec.Body.Bytes(), &repos); err != nil || len(repos) != 2 || !repos[0].NeedsRelink || !repos[1].NeedsRelink ||
+		strings.Count(rec.Body.String(), `"needsRelink":true`) != 2 {
+		t.Fatalf("acme repos after the import = %s", rec.Body)
+	}
 
 	// refused: already there without a confirmed replace, another workspace's hashes, a bad dry_run
 	wantError(t, post(e.hubot, "/api/v1/w/acme/import", moved), http.StatusConflict, "conflict")

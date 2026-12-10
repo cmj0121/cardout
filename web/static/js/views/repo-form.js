@@ -49,16 +49,25 @@ export function readBadge(repo, href) {
   );
 }
 
-// The board flags a repo whose rules and merge checks are stuck.
+// The board flags a repo whose rules and merge checks are stuck, or one a
+// workspace import brought in with no token and no GitHub App installation.
 export const needsAttention = (repo) =>
-  repo?.readStatus === "unreadable" || repo?.readStatus === "no_url";
+  repo?.readStatus === "unreadable" ||
+  repo?.readStatus === "no_url" ||
+  repo?.needsRelink === true;
 
 // What fixes a repo GitHub refused for its token: "relogin" when it borrows a
 // sign-in's token (and sign-in is on), "token" when it has its own. A GitHub
 // repo read with no token that GitHub does not show (a private one, say one
 // imported from an export): "link" to borrow the sign-in's token when sign-in
-// is on, else "addtoken". Anything else: null.
-export function authFix(repo, { signIn = true } = {}) {
+// is on, else "addtoken". Otherwise "relink" for a repo a workspace import
+// brought in with no token and no installation, until the server reads it.
+// Anything else: null.
+export function authFix(repo, opts) {
+  return readFix(repo, opts) ?? (repo?.needsRelink === true ? "relink" : null);
+}
+
+function readFix(repo, { signIn = true } = {}) {
   if (repo?.readStatus !== "unreadable") return null;
   const error = repo.lastReadError ?? "";
   if (
@@ -86,10 +95,18 @@ export async function linkSignIn({ api, toast, repo }) {
 
 // The plain explanation of an authFix, with the action that fixes it: sign in
 // again (back to next), use the sign-in's token (onLink), or Repo setup
-// (setupHref; none when already there).
+// (setupHref; none when already there). A repo to re-link also offers, in Repo
+// setup, its token form (onToken) and the workspace's GitHub App (appHref).
 export function authNotice(
   repo,
-  { next, setupHref = null, signIn = true, onLink = null },
+  {
+    next,
+    setupHref = null,
+    signIn = true,
+    onLink = null,
+    onToken = null,
+    appHref = null,
+  },
 ) {
   const fix = authFix(repo, { signIn });
   const setupLink = () =>
@@ -151,6 +168,33 @@ export function authNotice(
         className: "icon-button-primary icon-button-labelled",
         href: signInURL(next),
       }),
+    );
+  if (fix === "relink")
+    return h(
+      "div",
+      { class: "auth-notice", role: "status" },
+      h(
+        "p",
+        {},
+        t(setupHref ? "repo.notice.relink.setup" : "repo.notice.relink.below"),
+      ),
+      setupLink(),
+      !setupHref &&
+        onToken &&
+        iconAction("button", {
+          name: "lock",
+          label: t("token.add"),
+          className: "icon-button-primary icon-button-labelled",
+          onClick: onToken,
+        }),
+      !setupHref &&
+        appHref &&
+        iconAction("a", {
+          name: "add",
+          label: t("repo.linkApp"),
+          className: "icon-button-labelled",
+          href: appHref,
+        }),
     );
   if (fix === "token")
     return h(

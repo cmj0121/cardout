@@ -98,6 +98,9 @@
 - GitHub 拒絕 repo 的 token 時（`repository unreadable: auth`），看板與 **Repo setup** 會在 navbar 下方說明：
   借用 GitHub 登入 token 的 repo 會提供 **Sign in to GitHub again**，它會更新 token、回到原本的頁面，並讓伺服器立刻重新讀取
   repo；使用自己 token 的 repo 則連到 **Repo setup** 更換 token（見 [模式](modes.zh-TW.md#github-拒絕借用的-token-時)）。
+- workspace 沒有 GitHub App installation 時，由 workspace 匯入帶進來的 repo 需要重新連結：匯出檔不含 token。repo 選單會
+  標上「（需要重新連結）」，navbar 會顯示開啟 **Repo setup** 的警示，看板與 **Connection** 會說明原因；**Connection**
+  提供 **Add token**，並對 workspace 的 owner 與 admin 提供 **Link the GitHub App**。伺服器讀取成功後這些提示就會消失。
 - **Repo setup** 依用途分成幾個 tab：**General**（名稱、key、card 數量、workspace 的方案與用量、給 owner 與 admin 的 workspace 匯出，以及介面語言）、**Rules**、
   **Agents**（安裝與註冊）、**Tokens**（登入時你自己的 agent token）、**Members**、**Access** 與 **Audit log**
   （只對已登入的 workspace owner 或 admin 顯示）、
@@ -105,7 +108,7 @@
   **Danger zone**（刪除）。每個 tab 開頭有一行說明這一頁要做什麼，且最多一個主要動作；列上的移除動作（移除成員、
   撤銷 agent token、移除 repo 的 token）收在該列的 `⋯` menu 中，刪除儲存庫只在 **Danger zone**。
   目前的 tab 記在 URL 中（`#/repo/settings/<tab>?repo=<hash>`），
-  重新整理或分享連結時會停在同一個 tab；URL 沒有指定時，unreadable 或沒有 URL 的 repo 會開在 **Connection**，
+  重新整理或分享連結時會停在同一個 tab；URL 沒有指定時，unreadable、沒有 URL 或需要重新連結的 repo 會開在 **Connection**，
   並在該 tab 上加上提示點，其他 repo 則開在 **General**。tab 採用 WAI-ARIA tabs pattern，可用方向鍵、Home 與 End
   切換；窄螢幕上 tab 列會自行水平捲動。
 - **Members** 列出 workspace 的成員與角色：以 GitHub login 邀請為 owner、admin、member 或 viewer，變更角色，或確認一次後移除。
