@@ -42,6 +42,7 @@ import { appSection } from "./github-app.js";
 import { accessSection, canManage, membersSection } from "./members.js";
 import { auditSection } from "./audit.js";
 import { canExport, workspaceExportSection } from "./workspace-export.js";
+import { workspaceImportSection } from "./workspace-import.js";
 import { landing } from "./overview.js";
 import { parseRepoURL } from "../repourl.js";
 import { trackDirty } from "./create.js";
@@ -1022,6 +1023,9 @@ export function render(
   let audit = null;
   // The workspace export; built on the first draw that shows it, then kept.
   let wsExport = null;
+  // The workspace import; built on the first draw that shows it, then kept, so a redraw
+  // keeps the picked file, its preview and the typed slug.
+  let wsImport = null;
   // The GitHub App section; built, and loaded with the URL's query, on the first draw that
   // shows the Members tab.
   let app = null;
@@ -1147,6 +1151,17 @@ export function render(
       return wsExport.node;
     }
 
+    function wsImportFor() {
+      if (!canExport(session, manage)) return null;
+      wsImport ??= workspaceImportSection({
+        api,
+        toast,
+        slug: () => api.workspace() ?? "default",
+        relinkHref: (h) => settingsHash(h, "source", api.workspace()),
+      });
+      return wsImport.node;
+    }
+
     function auditFor() {
       if (!manage) return null;
       if (!audit) {
@@ -1214,6 +1229,7 @@ export function render(
         details(repo, statusRows(counts), renameFormFor(repo)),
         plan && planSection(plan),
         wsExportFor(),
+        wsImportFor(),
         languageSection(),
       ].filter(Boolean),
       rules: [

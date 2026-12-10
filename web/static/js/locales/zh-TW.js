@@ -26,6 +26,34 @@ export default {
   "wsExport.done": "已下載 {file}",
   "wsExport.failed": "匯出失敗：{why}",
 
+  // Workspace import
+  "wsImport.title": "匯入 workspace",
+  "wsImport.text":
+    "匯入從另一台 CardOut 伺服器匯出的 cardout-board 檔案。寫入任何資料之前，會先列出它會新增與取代的內容。",
+  "wsImport.file": "看板檔案",
+  "wsImport.checking": "正在檢查 {file}…",
+  "wsImport.empty": "這個檔案沒有任何儲存庫。",
+  "wsImport.adds": "新增",
+  "wsImport.replaces": "取代",
+  "wsImport.repo": "{name}（{hash}）：{cards}",
+  "wsImport.replaceRepo":
+    "{name}（{hash}）：檔案中的 {cards}，取代這裡現有的 {current}",
+  "wsImport.after": "匯入後這個 workspace 會有 {repos}、{cards}。",
+  "wsImport.repos.one": "{n} 個儲存庫",
+  "wsImport.repos.other": "{n} 個儲存庫",
+  "wsImport.refused": "這個檔案無法匯入：",
+  "wsImport.tooLarge": "檔案超過 50 MiB：請改在伺服器上用 cardout import 匯入",
+  "wsImport.replaceWarn":
+    "有些儲存庫已經在這個 workspace。取代會永久刪除它們在這裡現有的內容：卡片（含留言與歷程）以及它們的 token。",
+  "wsImport.replaceCheck": "取代已存在的儲存庫",
+  "wsImport.confirm": "輸入 {name} 以確認",
+  "wsImport.mismatch": "請輸入與畫面完全相同的 workspace slug",
+  "wsImport.button": "匯入",
+  "wsImport.done": "已匯入 {repos}、{cards}",
+  "wsImport.result": "匯入完成。這個 workspace 現在有 {repos}、{cards}。",
+  "wsImport.relink": "這些儲存庫需要重新連結：請設定 token 或連結 GitHub App。",
+  "wsImport.failed": "匯入失敗：{why}",
+
   // Plan
   "plan.title": "方案",
   "plan.text": "這個 workspace 可以容納的量。只有 CardOut 管理員能更換方案。",
