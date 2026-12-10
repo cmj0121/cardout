@@ -1210,6 +1210,65 @@ mode, sends no forwarding header, so a proxy on the same host is limited. Behind
 an address is the last one the proxy adds to `X-Forwarded-For`. The admin routes take only an admin signed in on the
 board, never the bearer or an agent token, and each admin action is written to the audit log (see [Audit log](api.md#audit-log)).
 
+### Export and import a workspace
+
+A workspace's owners and admins move it between servers themselves, from a hosted service to a self-hosted one or
+back, without the server's operator: they export it on one server and import the file into a workspace on the other.
+An export imported back into the workspace it came from, with replace (below), restores it. Copying a workspace
+within one server is not supported: a repository hash belongs to one workspace, so a file whose hashes another
+workspace on the same server holds is refused (`a workspace cannot be copied within one server`), with or without
+replace, and the other workspace is not named.
+
+- **Who.** The workspace's owners and admins, or everyone while sign-in is off, as everyone then owns the workspace.
+  A member, a viewer and an agent token (an OAuth access token too) answer `forbidden`.
+- **Where.** **Repo setup**'s **General** tab, after the plan: **Export workspace** downloads
+  `cardout-<slug>-<date>.json`, and **Import workspace** takes such a file (see [Board](board.md)). Repo setup opens
+  on a repository, so in a workspace with no repositories it goes back to the board: import into an empty workspace
+  with the API, or on the server with `cardout import`.
+- **API.** `GET /api/v1/export` and `POST /api/v1/import`, or `/api/v1/w/<slug>/export` and
+  `/api/v1/w/<slug>/import` for a workspace other than `default` (see [Export](api.md#export) and
+  [Import](api.md#import)).
+- **The file.** The `cardout-board` version 3 file that `cardout export` writes, holding only this workspace's
+  repositories, their rules and their cards with their activity. It has no tokens, sessions or other secrets, and no
+  members, grants or installations. A read-only workspace is still exported, so it can move.
+- **Preview.** Picking a file runs a dry run (`dry_run=true`) that writes nothing: the repositories it adds and
+  replaces with their card counts, the workspace's totals afterwards, or every reason it is refused. **Import** stays
+  off while anything refuses it.
+- **Replace.** A repository already in this workspace is refused unless replaced (`on_conflict=replace`), which
+  deletes it here, its cards, activity and token included, and imports the file's. Replace needs the workspace's
+  slug typed (`confirm=<slug>`, `default` for the default workspace); the board asks for it once **Replace the
+  repositories that already exist** is ticked.
+- **Limits.** The import is refused whole, and writes nothing, when the workspace would then hold more repositories
+  or cards than its plan allows (`quota`, see [Plans and rate limits](#plans-and-rate-limits)), when the workspace is
+  read only, or when the file is over 50 MiB (`413 too_large`): import a larger file on the server with
+  `cardout import`. Every repository goes to the workspace it is sent to, whatever `workspace` the file names.
+- **Audit.** Each export, and each import but a dry run, refused or not, is a row in the workspace's
+  [audit log](api.md#audit-log).
+
+The file carries no token, so after the import each repository needs a way to read GitHub again. While the workspace
+has no [GitHub App](#a-github-app-instead-of-personal-tokens) installation, every repository the import adds or
+replaces carries `needsRelink`: the import's result lists them, each a link to its **Connection** tab, and the board
+and the repository picker mark them. Set a token there, use **Use my GitHub sign-in** (see
+[A repository with no token](#a-repository-with-no-token)), or link the GitHub App to the workspace; the server's
+first successful read of the repository clears the mark. Until then a private repository reads as unreadable and its
+merge checks wait.
+
+The operator's [`cardout export` and `cardout import`](#compose), which `make export` and `make import` run,
+differ as below. Both refuse a repository hash that another workspace holds.
+
+|                | Workspace export and import                | `cardout export` and `cardout import`       |
+| -------------- | ------------------------------------------ | ------------------------------------------- |
+| Who            | The workspace's owners and admins          | The server's operator, on its host          |
+| Run from       | The board or the API, with the server up   | The shell; import needs `serve` stopped     |
+| Export holds   | One workspace                              | Every workspace on the server               |
+| Import goes to | The workspace it is sent to                | Each repository's `workspace`, or `default` |
+| Replace        | `on_conflict=replace` and `confirm=<slug>` | `--on-conflict=replace`                     |
+| Preview        | A dry run first                            | None                                        |
+| Plan limits    | Checked                                    | Not checked                                 |
+| File size      | At most 50 MiB                             | No limit                                    |
+| Re-linking     | `needsRelink` without a GitHub App         | Not marked                                  |
+| Audit log      | A row per export and import                | None                                        |
+
 ## Probes
 
 Two endpoints tell a load balancer or orchestrator how the server is. Both answer `GET` and `HEAD`, and both are
@@ -1426,6 +1485,8 @@ that already belongs to a different workspace is refused in both modes
 (`repository <hash> belongs to workspace <a>, file says <b>`): replace never moves a repository between workspaces.
 Replace drops stored tokens for those repositories, because the file has none. The same CLI on a host is
 `cardout export --file` and `cardout import --file` (`--file -` is stdout or stdin). See [Build from source](build.md).
+A workspace's owners and admins move their own workspace from the board instead (see
+[Export and import a workspace](#export-and-import-a-workspace)).
 
 To run [service mode](#service-mode), set `CARDOUT_MODE=service` and GitHub sign-in, the token, or both, in `.env`;
 with neither the container refuses to start. With GitHub sign-in on, agents sign in with OAuth and the token is

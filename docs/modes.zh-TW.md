@@ -1088,6 +1088,59 @@ CardOut 管理員可以定義更多方案並更換 workspace 的方案；請求�
 host 上的 proxy 仍受限制。在受信任的 proxy（`--trusted-proxy`）之後，位址取 proxy 加在 `X-Forwarded-For` 的最後一個。
 管理員路由只接受在看板上登入的管理員，不接受 bearer 或 agent token，每次管理員操作都寫入稽核紀錄（見[稽核紀錄](api.zh-TW.md#稽核紀錄)）。
 
+### 匯出與匯入 workspace
+
+workspace 的 owner 與 admin 可以自己把 workspace 搬到另一台伺服器，例如從代管服務搬到自架伺服器或反過來，不必透過
+伺服器管理者：在一台伺服器匯出，再把檔案匯入另一台伺服器上的 workspace。把匯出檔以 replace（見下方）匯回原本的
+workspace 就是還原。同一台伺服器上不支援複製 workspace：一個 repository hash 只屬於一個 workspace，因此檔案中的
+hash 若已由同一台伺服器上的另一個 workspace 持有，不論是否 replace 都會拒絕
+（`a workspace cannot be copied within one server`），且不會說出是哪個 workspace。
+
+- **誰能用。** workspace 的 owner 與 admin；未啟用登入時所有人都能用，因為此時所有人都是 workspace 的 owner。
+  member、viewer 與 agent token（含 OAuth access token）會得到 `forbidden`。
+- **入口。** **Repo setup** 的 **General** tab、方案之後：**Export workspace** 下載 `cardout-<slug>-<date>.json`，
+  **Import workspace** 匯入這樣的檔案（見[看板](board.zh-TW.md)）。Repo setup 以 repository 為單位開啟，沒有任何
+  repository 的 workspace 會被帶回看板：要匯入空的 workspace，請用 API，或在伺服器上執行 `cardout import`。
+- **API。** `GET /api/v1/export` 與 `POST /api/v1/import`；`default` 以外的 workspace 用 `/api/v1/w/<slug>/export`
+  與 `/api/v1/w/<slug>/import`（見[匯出](api.zh-TW.md#匯出)與[匯入](api.zh-TW.md#匯入)）。
+- **檔案。** 與 `cardout export` 相同的 `cardout-board` 版本 3 檔案，只含這個 workspace 的 repository、它們的規則，
+  以及 card 與其 activity。檔案不含 token、session 或其他 secret，也不含 member、grant 或 installation。唯讀的
+  workspace 仍可匯出，方便搬走。
+- **預覽。** 選擇檔案後會先 dry run（`dry_run=true`），不寫入任何東西：列出會新增與取代的 repository 及其 card 數、
+  匯入後 workspace 的總數，或所有拒絕的原因。只要有任何拒絕原因，**Import** 就無法按下。
+- **取代。** 已在這個 workspace 的 repository 會被拒絕，除非選擇取代（`on_conflict=replace`）：先刪除這裡的那個
+  repository，連同它的 card、activity 與 token，再匯入檔案中的版本。取代需要輸入 workspace 的 slug
+  （`confirm=<slug>`，default workspace 為 `default`）；看板會在勾選 **Replace the repositories that already exist**
+  之後要求輸入。
+- **上限。** 匯入後 workspace 的 repository 或 card 數會超過方案上限時（`quota`，見[方案與 rate
+  limit](#方案與-rate-limit)）、workspace 為唯讀時，或檔案超過 50 MiB 時（`413 too_large`），整份匯入都會拒絕，
+  不寫入任何東西；更大的檔案請在伺服器上用 `cardout import` 匯入。不論檔案的 `workspace` 寫什麼，每個 repository
+  都會進入接收匯入的 workspace。
+- **稽核。** 每次匯出，以及 dry run 以外的每次匯入（不論是否被拒絕），都會在 workspace 的
+  [稽核紀錄](api.zh-TW.md#稽核紀錄)留下一列。
+
+檔案不含 token，因此匯入後每個 repository 都需要重新取得讀取 GitHub 的方式。workspace 沒有
+[GitHub App](#以-github-app-取代個人-token) installation 時，匯入新增或取代的每個 repository 都會帶 `needsRelink`：
+匯入結果會列出它們，各自連到它的 **Connection** tab，看板與 repository 選單也會標示。在那裡設定 token、使用
+**Use my GitHub sign-in**（見[沒有 token 的儲存庫](#沒有-token-的儲存庫)），或把 GitHub App 連結到 workspace；
+伺服器第一次成功讀取該 repository 後就會清除標示。在那之前，private repository 會顯示無法讀取，merge check 也會等待。
+
+管理者用的 [`cardout export` 與 `cardout import`](#compose)（`make export` 與 `make import` 執行的就是它們）差異如下。
+兩者都會拒絕已由另一個 workspace 持有的 repository hash。
+
+|            | Workspace 匯出與匯入                        | `cardout export` 與 `cardout import`           |
+| ---------- | ------------------------------------------- | ---------------------------------------------- |
+| 誰能用     | workspace 的 owner 與 admin                 | 伺服器管理者，在伺服器 host 上                 |
+| 從哪裡執行 | 看板或 API，伺服器運作中                    | shell；匯入需要先停止 `serve`                  |
+| 匯出內容   | 一個 workspace                              | 伺服器上所有 workspace                         |
+| 匯入到     | 接收匯入的 workspace                        | 各 repository 的 `workspace`，沒有則 `default` |
+| 取代       | `on_conflict=replace` 加上 `confirm=<slug>` | `--on-conflict=replace`                        |
+| 預覽       | 先 dry run                                  | 無                                             |
+| 方案上限   | 會檢查                                      | 不檢查                                         |
+| 檔案大小   | 最多 50 MiB                                 | 無上限                                         |
+| 重新連結   | 沒有 GitHub App 時標示 `needsRelink`        | 不標示                                         |
+| 稽核紀錄   | 每次匯出與匯入各一列                        | 無                                             |
+
 ## Probe
 
 兩個 endpoint 讓 load balancer 或 orchestrator 得知伺服器的狀態。兩者都回應 `GET` 與 `HEAD`，
@@ -1281,7 +1334,8 @@ http(s) URL。這些比現行的 branch 檢查寬鬆，因此先前版本儲存�
 （`repository <hash> belongs to workspace <a>, file says <b>`）：replace 絕不會把 repository 移到別的 workspace。
 replace 會丟掉那些 repository 已儲存的 token，因為檔案裡沒有 token。在 host 上的同一組
 CLI 是 `cardout export --file` 與 `cardout import --file`（`--file -` 代表 stdout 或 stdin）。見
-[從原始碼建置](build.zh-TW.md)。
+[從原始碼建置](build.zh-TW.md)。workspace 的 owner 與 admin 則可以從看板自行搬移自己的 workspace（見
+[匯出與匯入 workspace](#匯出與匯入-workspace)）。
 
 要以 [service 模式](#service-模式)執行，請在 `.env` 中設定 `CARDOUT_MODE=service`，以及 GitHub 登入、token 或兩者；
 兩者皆無時容器會拒絕啟動。開啟 GitHub 登入時 agent 以 OAuth 登入，token 可省略；host 上的 `curl` 與其他無法登入的
