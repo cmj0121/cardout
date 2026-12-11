@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/cmj0121/cardout/internal/e2ekit"
 )
 
 func TestRunPasses(t *testing.T) {
@@ -86,9 +86,9 @@ func TestRunFailsOnAWrongCard(t *testing.T) {
 }
 
 func TestRunKillsADeafCardout(t *testing.T) {
-	old := stopTimeout
-	stopTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { stopTimeout = old })
+	old := e2ekit.StopTimeout
+	e2ekit.StopTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { e2ekit.StopTimeout = old })
 	cli := fakeCLI(t, "deaf")
 	cli.Rounds = 1
 	if code, _, stderr := runFake(t, cli); code != 0 {
@@ -130,9 +130,9 @@ func TestRunSetupErrors(t *testing.T) {
 }
 
 func TestRunNotReadyInTime(t *testing.T) {
-	old := readyTimeout
-	readyTimeout = 0
-	t.Cleanup(func() { readyTimeout = old })
+	old := e2ekit.ReadyTimeout
+	e2ekit.ReadyTimeout = 0
+	t.Cleanup(func() { e2ekit.ReadyTimeout = old })
 	cli := fakeCLI(t, "ok")
 	if code, _, stderr := runFake(t, cli); code != 2 || !strings.Contains(stderr, "not ready in time") {
 		t.Fatalf("run = %d, stderr %q", code, stderr)
@@ -238,13 +238,6 @@ func TestFakeGitHub(t *testing.T) {
 	}
 }
 
-func TestWithoutCardout(t *testing.T) {
-	got := withoutCardout([]string{"PATH=/bin", "CARDOUT_TOKEN=x", "HOME=/h", "CARDOUT_DB_DSN=y"})
-	if strings.Join(got, " ") != "PATH=/bin HOME=/h" {
-		t.Fatalf("withoutCardout = %v", got)
-	}
-}
-
 func TestClientErrors(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -284,34 +277,5 @@ func TestRunPostgres(t *testing.T) {
 	cli.DB, cli.Rounds = "postgres", 1
 	if code, _, stderr := runFake(t, cli); code != 0 || readReport(t, cli.Out).DB != "postgres" {
 		t.Fatalf("run = %d, stderr:\n%s", code, stderr)
-	}
-}
-
-// TestCreateDatabase creates and drops a database on the server in CARDOUT_TEST_PG_DSN.
-func TestCreateDatabase(t *testing.T) {
-	if _, _, err := createDatabase(context.Background(), "mysql://x"); err == nil {
-		t.Fatal("createDatabase(mysql://) = nil error")
-	}
-	admin := os.Getenv("CARDOUT_TEST_PG_DSN")
-	if admin == "" {
-		t.Skip("CARDOUT_TEST_PG_DSN is not set")
-	}
-	ctx := context.Background()
-	dsn, drop, err := createDatabase(ctx, admin)
-	if err != nil {
-		t.Fatal(err)
-	}
-	conn, err := pgx.Connect(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := conn.Close(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := drop(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pgx.Connect(ctx, dsn); err == nil {
-		t.Fatal("the database is still there after drop")
 	}
 }

@@ -1,19 +1,20 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/cmj0121/cardout/internal/e2ekit"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -39,9 +40,9 @@ func realCardout(t *testing.T) string {
 			return
 		}
 		buildDir, builtBin = dir, filepath.Join(dir, "cardout")
-		out, err := exec.Command("go", "build", "-o", builtBin, "../cardout").CombinedOutput()
-		if err != nil {
-			buildErr = fmt.Errorf("%v: %s", err, out)
+		var out bytes.Buffer
+		if err := e2ekit.Build(context.Background(), builtBin, &out); err != nil {
+			buildErr = fmt.Errorf("%v: %s", err, out.Bytes())
 		}
 	})
 	if buildErr != nil {
@@ -272,7 +273,7 @@ func TestScenariosSurfaceSetupErrors(t *testing.T) {
 	if _, err := tg.c.sendWebhook(ctx, "", "push", "d", nil); err == nil {
 		t.Error("sendWebhook on a closed server = nil error")
 	}
-	if err := linkInstallation(ctx, database{driver: "sqlite", dsn: filepath.Join(t.TempDir(), "none.db")}); err == nil {
+	if err := linkInstallation(ctx, e2ekit.Database{Driver: "sqlite", DSN: filepath.Join(t.TempDir(), "none.db")}); err == nil {
 		t.Error("linkInstallation on a database without the schema = nil error")
 	}
 }

@@ -124,6 +124,7 @@ Workspace 收納儲存庫與它們的 card。每台伺服器都有 `default`，�
 | `internal/gitsrc`           | 讀取儲存庫的 remote：GitHub REST API，其他 host 則用 `git` 執行檔。       |
 | `internal/secret`           | 以 workspace 的 data key 加密 token，key 由 `CARDOUT_SECRET` 封裝。       |
 | `internal/version`          | 建置版本，於 link 時設定。                                                |
+| `internal/e2ekit`           | 測試 harness：建置 `cardout`，以獨立資料庫、port 與 data dir 跑 `serve`。 |
 | `web`                       | 看板：`web/static` 中的純 JavaScript 與 CSS，嵌入執行檔。                 |
 | `skill`                     | 給 agent 的 CardOut skill，嵌入執行檔並在 `/skill/` 下提供。              |
 | `scripts`、`deploy`         | `make up` 與 coverage 的 script；Caddy、systemd 與 launchd 的設定檔。     |
