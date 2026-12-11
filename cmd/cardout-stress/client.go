@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -19,6 +20,11 @@ type client struct {
 	base string
 	hc   *http.Client
 	ws   string // the workspace its card API calls go to: "" for the default one
+}
+
+// newClient returns a client of the cardout at base.
+func newClient(base string) *client {
+	return &client{base: base, hc: &http.Client{Timeout: 3 * time.Minute}}
 }
 
 // in returns c with its card API calls in workspace slug ("" the default one).
