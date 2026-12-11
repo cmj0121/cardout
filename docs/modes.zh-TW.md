@@ -1526,6 +1526,8 @@ Rollback 會回到步驟 1 當時的資料：升級後在 19 上做的所有寫�
 | ------------- | -------------------------------------------------------------------------------- |
 | `test`        | `make test`：pre-commit、`gofmt`、`go vet`、測試與 85% 覆蓋率門檻。              |
 | `test-pg`     | 以 `postgres:19.0-alpine3.24` 服務執行 `make test-pg`。                          |
+| `e2e`         | 以 Chrome 執行 `make e2e`，SQLite 與同一個 PostgreSQL 映像檔各一次；失敗時把     |
+|               | `cardout serve` log 與截圖上傳成 artifact `e2e-<db>`。                           |
 | `docker`      | `docker build`，執行容器並確認 `/robots.txt` 有回應，再以 service 模式執行，     |
 |               | 確認 `/api/v1/repos` 不帶 bearer token 時回應 `401`、帶上時回應 `200`。          |
 | `govulncheck` | 固定版本的 [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck)。 |
