@@ -76,7 +76,9 @@ when the card would break the [hierarchy](cards.md#types-and-hierarchy). `move` 
 repo's cards in their new order. `close` refuses
 a `closed` card, and a `merged` one unless a human closes it. It returns the closed card with one more field,
 `stackedBlocked`: the keys, in rank order, of the open cards stacked on it that the close
-[blocked](lifecycle.md#stacked-cards) as `base_closed`, and `[]` when none was, as always for a `merged` card.
+[blocked](lifecycle.md#stacked-cards) as `base_closed`, and `[]` when none was, as always for a `merged` card or one
+whose key the server finds on the default branch; and `stackedRestarted`: the passed cards stacked on such a landed
+card whose merge checks start over, `[]` when none. `unblock` to `closed` checks a base for its landing the same way.
 `merged/close` returns the cards it closed in rank
 order (`[]` when none was merged); without `text` their close comment says they were closed with every merged card
 from the board. `unblock` accepts any status except `merged` and `blocked`; an epic or story only `verifying` or
@@ -161,16 +163,16 @@ Every endpoint that returns a card returns the same fields:
 | `reviewRounds`                         | Times its pull request got "Request changes" since it last left `blocked`.  |
 | `blockCause`                           | Why it is `blocked` (see below); `null` whenever it is not blocked.         |
 | `mergeChecks`, `mergeDueAt`            | The merge checks made, and when the next one is due.                        |
-| `verifyBase`                           | The default branch's head when the card last entered `verifying`.           |
+| `verifyBase`                           | The default branch's head when the card first entered `verifying`.          |
 | `createdAt`, `updatedAt`               | Timestamps.                                                                 |
 | `activity`                             | Every event, oldest first: `at`, `actor` (`kind`, `name`), `kind`, `text`.  |
 
 `blockCause` names how the card entered `blocked`: `retry_limit` (verification failed `maxRetries` times),
 `merge_limit` (not landed after `mergeLimit` merge checks), `review_limit` ("Request changes" `maxReviewRounds`
 times), `missing_ac` (picked without acceptance criteria), `base_closed` (the card it is stacked on was closed
-without merging), the `cause` an agent gave `card_block` (`question`, `proposal`, `gaps`, `agent_failed` or
-`rules_change`) or `unknown` (any other way, such as `card_block` without a `cause`). It clears when the card leaves
-`blocked`.
+before the merge check saw it land), the `cause` an agent gave `card_block` (`question`, `proposal`, `gaps`,
+`agent_failed` or `rules_change`) or `unknown` (any other way, such as `card_block` without a `cause`). It clears when
+the card leaves `blocked`.
 
 An event's `actor.kind` is `human`, `agent` or `system`, and its `kind` names what happened, such as `comment`,
 `status`, `pick`, `merge` or `reinit` (a routine task's round ended and it started over from `initial`); a status

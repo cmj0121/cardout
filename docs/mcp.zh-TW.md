@@ -409,8 +409,8 @@ token。
 
 ### Merge 檢查
 
-沒有可用的 merge 工具：merge 檢查由伺服器自己執行。card 移到 `verifying` 時，伺服器會記錄預設分支當下的 head，只有之後才進入
-預設分支的 commit 才算數。對每張已通過的 card，伺服器最多每隔 `merge_check.interval` 讀取一次預設分支，尋找帶有
+沒有可用的 merge 工具：merge 檢查由伺服器自己執行。card 第一次移到 `verifying` 時，伺服器會記錄預設分支當下的 head，只有之後
+才進入預設分支的 commit 才算數；再回到 `verifying` 的 card 沿用它。對每張已通過的 card，伺服器最多每隔 `merge_check.interval` 讀取一次預設分支，尋找帶有
 `<trailer>: CO-<HASH>-<ID>` 的 commit；找到就把 card 標記為 `merged`，檢查 `merge_check.limit` 次仍找不到就設為
 blocked。因此，在 card 進入 `verifying` 之前就合併的 pull request 不會被算到。伺服器讀不到儲存庫而無法進行的檢查不計次。
 這些變更記錄的操作者是 kind 為 `system` 的 `merge-check`。
@@ -430,8 +430,9 @@ branch 建在另一張 card 尚未進入預設分支的 branch 上的 card，就
 bug、不是 `closed` 也不是 [routine task](#routine-task)，而且不能形成環：不合格的 base 會回傳 `invalid`、
 `not_found` 或 `cross_repo`。`card_get` 與
 `card_list` 以 `stackedOn` 回傳 base（沒有時為 `null`）。base 還不是 `merged` 時，merge 檢查會略過疊著的 card、
-不計次；base 變成 `merged` 後，疊著的 card 的檢查次數從頭計算。base 沒有 merge 就被關閉時，疊在它上面的 card 會變成
-`blocked`（見[生命週期](lifecycle.zh-TW.md#疊著的-card)）。
+不計次；base 變成 `merged` 後，疊著的 card 的檢查次數從頭計算。對 base 呼叫 `card_close` 時，伺服器會先在預設分支上找它的
+鍵值：工作已落地時，疊在它上面的 card 照常進行，已通過的重新開始檢查；否則它們會變成 `blocked`（見
+[生命週期](lifecycle.zh-TW.md#疊著的-card)）。
 
 ### 相依
 
