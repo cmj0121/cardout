@@ -87,6 +87,13 @@ instead, with no sign-in or token, `make build && bin/cardout serve` serves the 
 (see [Build from source](docs/build.md)). [Docker](docs/modes.md#docker) covers `docker run`, PostgreSQL, a TLS proxy
 and releases.
 
+To run the end-to-end tests on your machine, install Chrome or Chromium (set `CARDOUT_E2E_CHROME` to its executable
+when it is not in a usual place) and run `make e2e`: it builds `cardout`, starts a real `cardout serve` on SQLite and
+drives the board in a headless browser and an agent over `/mcp`. With
+`CARDOUT_TEST_PG_DSN=postgres://postgres@localhost:5432/postgres?sslmode=disable` set, it runs once more on a fresh
+PostgreSQL database, which it drops afterwards. `ci.yml` runs both on every push and pull request; see
+[Make targets](docs/build.md#make-targets).
+
 ## Documentation
 
 | Document                               | What it covers                                                           |

@@ -54,6 +54,9 @@ service mode 的 `cardout`，它的 GitHub 登入經 `CARDOUT_GITHUB_URL` 走同
 執行 `e2e/`（build tag `e2e`）的端到端測試：先對 SQLite 跑一次；設了 `CARDOUT_TEST_PG_DSN` 時，再對新建的 PostgreSQL 資料庫跑一次，
 沒設時印出略過訊息。`E2E_ARGS='-run Board -v'` 會傳給 `go test`。失敗時會印出 `cardout serve` log 的路徑。`make test` 不會執行它。
 agent 流程測試另外啟動假 GitHub：經 `/mcp` 把 task 從 pick 走到 `card_pass`，push 帶 trailer 的 commit、送出 push webhook，再等 card 變成 `merged`。
+`E2E_DB=sqlite` 或 `E2E_DB=postgres` 只跑該資料庫。瀏覽器測試失敗時，會把它每個分頁的截圖存在 log 旁。`ci.yml` 在每次
+push 與 pull request 時以 job `e2e` 執行它，每個資料庫各一次，使用 runner 內建的 Chrome；PostgreSQL 用與 `test-pg`
+相同 pin 的映像檔。失敗時把 `cardout serve` log 與截圖上傳成 artifact `e2e-<db>`。
 單純執行 `make` 會安裝 pre-commit hook 並設定 git commit template，`make upgrade` 會執行
 `pre-commit autoupdate`，`make help` 列出所有目標。
 直接 `go build` 不會注入版本資訊，因此會顯示 `dev (unknown)`。

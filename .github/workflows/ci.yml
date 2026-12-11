@@ -42,7 +42,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        # Dependabot does not bump this; keep in sync with compose.yaml.
+        # Dependabot does not bump this; keep in sync with e2e below, stress.yml and compose.yaml.
         image: postgres:19.0-alpine3.24@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
@@ -64,6 +64,57 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make test-pg
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [sqlite, postgres]
+    services:
+      postgres:
+        # An empty image skips the service on the sqlite run. Dependabot does not bump this;
+        # keep in sync with test-pg above and compose.yaml.
+        image: ${{ matrix.db == 'postgres' && 'postgres:19.0-alpine3.24@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f' || '' }}
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      E2E_DB: ${{ matrix.db }}
+      CARDOUT_TEST_PG_DSN: ${{ matrix.db == 'postgres' && 'postgres://postgres@localhost:5432/postgres?sslmode=disable' || '' }}
+      # The runner's own Chrome.
+      CARDOUT_E2E_CHROME: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: make e2e
+        env:
+          # The serve logs and failure screenshots land under TMPDIR, for the upload below.
+          TMPDIR: ${{ runner.temp }}/e2e
+        run: |
+          mkdir -p "$TMPDIR"
+          make e2e
+      - name: Upload the serve logs and screenshots
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-${{ matrix.db }}
+          path: |
+            ${{ runner.temp }}/e2e/cardout-e2e-*/*.log
+            ${{ runner.temp }}/e2e/cardout-e2e-*/*.png
+          if-no-files-found: ignore
+          retention-days: 14
 
   docker:
     runs-on: ubuntu-latest

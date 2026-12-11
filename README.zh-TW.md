@@ -88,6 +88,11 @@ Host 的 8080 port 必須未被占用。`make down` 會停止並移除容器，�
 （見[從原始碼建置](docs/build.zh-TW.md)）。`docker run`、PostgreSQL、TLS proxy 與發行，請見
 [Docker](docs/modes.zh-TW.md#docker)。
 
+要在本機執行端到端測試，請安裝 Chrome 或 Chromium（不在常見位置時，以 `CARDOUT_E2E_CHROME` 指定執行檔），再執行
+`make e2e`：它會建置 `cardout`、以 SQLite 啟動真實的 `cardout serve`，並用 headless 瀏覽器操作看板、經 `/mcp` 扮演 agent。
+設了 `CARDOUT_TEST_PG_DSN=postgres://postgres@localhost:5432/postgres?sslmode=disable` 時，會再對新建的 PostgreSQL
+資料庫跑一次，跑完即刪除。`ci.yml` 在每次 push 與 pull request 時兩者都會跑；見[Make 目標](docs/build.zh-TW.md#make-目標)。
+
 ## 文件
 
 | 文件                                   | 內容                                                        |

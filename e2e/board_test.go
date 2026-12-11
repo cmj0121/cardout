@@ -27,6 +27,8 @@ func TestBoardCreateCard(t *testing.T) {
 	do(t, tab, "open the New card dialog",
 		chromedp.Click(chromedp.CSS(`.pile-initial .add-card`)),
 		chromedp.WaitVisible(chromedp.CSS(`#dialog .create-form [name=subject]`)),
+		// The repository list loads after the dialog opens; a submit before it files to no repository.
+		chromedp.WaitReady(chromedp.CSS(`#dialog .create-form [name=repo] option[value="`+repo+`"]`)),
 	)
 	do(t, tab, "fill the New card dialog",
 		chromedp.SendKeys(chromedp.CSS(`#dialog .create-form [name=subject]`), subject),

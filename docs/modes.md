@@ -1690,6 +1690,8 @@ If the stack already started on 19, CardOut is running on the empty `pg-data-19`
 | ------------- | -------------------------------------------------------------------------------------- |
 | `test`        | `make test`: pre-commit, `gofmt`, `go vet`, the tests and the 85% coverage gate.       |
 | `test-pg`     | `make test-pg` against a `postgres:19.0-alpine3.24` service.                           |
+| `e2e`         | `make e2e` in Chrome, once on SQLite and once on the same PostgreSQL image; a failure  |
+|               | uploads the `cardout serve` logs and screenshots as the artifact `e2e-<db>`.           |
 | `docker`      | `docker build`, a run that must answer `/robots.txt`, and a service-mode run whose     |
 |               | `/api/v1/repos` must answer `401` without the bearer token and `200` with it.          |
 | `govulncheck` | [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck), a pinned version. |
