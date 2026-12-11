@@ -54,6 +54,11 @@ one.
 `make stress DB=postgres` uses a fresh database, dropped afterwards, on the server in `CARDOUT_STRESS_PG_DSN` (or
 `CARDOUT_TEST_PG_DSN`), and `STRESS_ARGS=--set=card_wait.latency_p95_ms=8000` overrides a threshold. `make test` does
 not run it; see [Stress test](#stress-test).
+`make e2e` runs the end-to-end tests in `e2e/` (build tag `e2e`) against a real `cardout serve` and a headless
+Chrome or Chromium (`CARDOUT_E2E_CHROME` names its executable when it is not in a usual place): once on SQLite and,
+when `CARDOUT_TEST_PG_DSN` is set, once more on a fresh PostgreSQL database; without it the PostgreSQL run is skipped
+with a note. `E2E_ARGS='-run Board -v'` is passed to `go test`. A failure prints the path of the `cardout serve` log.
+`make test` does not run it.
 A plain `make` installs the pre-commit hook and sets the git commit template, `make upgrade` runs
 `pre-commit autoupdate`, and `make help` lists the targets.
 A plain `go build` skips the version injection and reports `dev (unknown)`.
