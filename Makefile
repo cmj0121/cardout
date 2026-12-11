@@ -5,7 +5,7 @@ COMMIT  ?= $(shell git rev-parse --short=8 HEAD 2>/dev/null || echo unknown)
 LDFLAGS := -X github.com/cmj0121/cardout/internal/version.Version=$(VERSION) \
            -X github.com/cmj0121/cardout/internal/version.Commit=$(COMMIT)
 
-.PHONY: all clean test cover test-pg stress run build upgrade help up down export import backup restore $(SUBDIR)
+.PHONY: all clean test cover test-pg e2e stress run build upgrade help up down export import backup restore $(SUBDIR)
 
 all: $(SUBDIR) 		# default action
 	@[ -f .git/hooks/pre-commit ] || pre-commit install --install-hooks
@@ -28,6 +28,9 @@ cover:				# run Go and JS tests, fail below COVER_MIN% (default 85)
 test-pg:			# run the Go tests against PostgreSQL in CARDOUT_TEST_PG_DSN
 	@[ -n "$$CARDOUT_TEST_PG_DSN" ] || { echo "test-pg: set CARDOUT_TEST_PG_DSN, e.g. postgres://postgres@localhost:5432/cardout_test?sslmode=disable" >&2; exit 1; }
 	go test ./...
+
+e2e:				# run the browser and agent e2e tests on SQLite, and PostgreSQL with CARDOUT_TEST_PG_DSN
+	bash scripts/e2e.sh
 
 stress:				# load-test cardout; DB=postgres (CARDOUT_STRESS_PG_DSN), STRESS_ARGS=--set=...
 	go run ./cmd/cardout-stress --db $(or $(DB),sqlite) $(STRESS_ARGS)
