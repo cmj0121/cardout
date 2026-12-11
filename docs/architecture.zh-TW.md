@@ -125,7 +125,7 @@ Workspace 收納儲存庫與它們的 card。每台伺服器都有 `default`，�
 | `internal/secret`           | 以 workspace 的 data key 加密 token，key 由 `CARDOUT_SECRET` 封裝。       |
 | `internal/version`          | 建置版本，於 link 時設定。                                                |
 | `internal/e2ekit`           | 測試 harness：跑真實的 `serve`，及以本機 bare repo 為後端的 fake GitHub。 |
-| `e2e`                       | 端到端測試（build tag `e2e`）：以 headless Chrome 操作真實的 `serve`。    |
+| `e2e`                       | 端到端測試（build tag `e2e`）：以 headless Chrome 與 MCP 測真實 `serve`。 |
 | `web`                       | 看板：`web/static` 中的純 JavaScript 與 CSS，嵌入執行檔。                 |
 | `skill`                     | 給 agent 的 CardOut skill，嵌入執行檔並在 `/skill/` 下提供。              |
 | `scripts`、`deploy`         | `make up` 與 coverage 的 script；Caddy、systemd 與 launchd 的設定檔。     |

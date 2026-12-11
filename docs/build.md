@@ -58,7 +58,8 @@ not run it; see [Stress test](#stress-test).
 Chrome or Chromium (`CARDOUT_E2E_CHROME` names its executable when it is not in a usual place): once on SQLite and,
 when `CARDOUT_TEST_PG_DSN` is set, once more on a fresh PostgreSQL database; without it the PostgreSQL run is skipped
 with a note. `E2E_ARGS='-run Board -v'` is passed to `go test`. A failure prints the path of the `cardout serve` log.
-`make test` does not run it.
+The agent-flow test also runs a fake GitHub: it walks a task over `/mcp` from its pick to `card_pass`, pushes a
+commit with its trailer, sends the push webhook and waits for the card to be `merged`. `make test` does not run it.
 A plain `make` installs the pre-commit hook and sets the git commit template, `make upgrade` runs
 `pre-commit autoupdate`, and `make help` lists the targets.
 A plain `go build` skips the version injection and reports `dev (unknown)`.

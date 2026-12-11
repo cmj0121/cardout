@@ -132,7 +132,7 @@ that never made another, so a single-owner server works as it always did. In
 | `internal/secret`           | Encrypts stored tokens with per-workspace data keys that `CARDOUT_SECRET` wraps.     |
 | `internal/version`          | The build version, set at link time.                                                 |
 | `internal/e2ekit`           | Test harness: runs a real `serve`, and a fake GitHub on a local bare repo.           |
-| `e2e`                       | End-to-end tests (build tag `e2e`): a real `serve` driven by a headless Chrome.      |
+| `e2e`                       | End-to-end tests (build tag `e2e`): a real `serve` in headless Chrome and over MCP.  |
 | `web`                       | The board: plain JavaScript and CSS in `web/static`, embedded in the binary.         |
 | `skill`                     | The CardOut skill for agents, embedded and served under `/skill/`.                   |
 | `scripts`, `deploy`         | The `make up` and coverage scripts; Caddy, systemd and launchd files.                |
