@@ -28,10 +28,13 @@ import (
 // DBEnv picks the database cardout runs on: sqlite (the default) or postgres.
 const DBEnv = "CARDOUT_E2E_DB"
 
-// The cardout under test and its log, set by TestMain.
+// The cardout under test, its log, the binary it runs and its database driver, set by
+// TestMain.
 var (
 	server  *e2ekit.Server
 	logPath string
+	binPath string
+	dbName  string
 )
 
 func TestMain(m *testing.M) {
@@ -56,6 +59,7 @@ func run(m *testing.M) int {
 		}
 	}()
 	bin := filepath.Join(dir, "cardout")
+	binPath, dbName = bin, driver
 	if err := e2ekit.Build(ctx, bin, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "e2e:", err)
 		return 1
