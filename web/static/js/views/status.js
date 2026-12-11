@@ -26,7 +26,7 @@ import {
   typeMark,
 } from "./board.js";
 import { formatDate, getLocale, t, tn } from "../i18n.js";
-import { markdown } from "../markdown.js";
+import { markdown, safeHref } from "../markdown.js";
 import { shortKey } from "../cardkey.js";
 import { batchResults, createBatch } from "./batch.js";
 import { acHint, field, parseAC } from "./create.js";
@@ -267,13 +267,69 @@ export function replyForm(
   );
 }
 
+// Each limit cause's count on the card and the rule that caps it.
+const LIMITS = {
+  retry_limit: { count: "verifyFailures", max: "maxRetries" },
+  merge_limit: { count: "mergeChecks", max: "mergeLimit" },
+};
+
+// How far a limit card got toward the limit it hit: { cause, count, max },
+// max null when its repo's rules (limits) could not be read; null for a
+// card blocked for any other cause.
+export function limitCount(card, limits = null) {
+  const limit = LIMITS[card.blockCause];
+  if (!limit) return null;
+  const max = limits?.[limit.max];
+  return {
+    cause: card.blockCause,
+    count: card[limit.count] ?? 0,
+    max: Number.isInteger(max) ? max : null,
+  };
+}
+
+// A limit row's line under its subject: the limit it hit with its count
+// ("Failed verifications 3 / 3", only the count without rules) and its
+// pull request as a link. Null when there is nothing to show.
+export function limitMeta(card, limits = null) {
+  const hit = limitCount(card, limits);
+  const href = safeHref(card.pr ?? "");
+  if (!hit && !href) return null;
+  const number = href?.match(/\/pull\/(\d+)\/?$/)?.[1];
+  return h(
+    "p",
+    { class: "blocked-limit" },
+    hit &&
+      h(
+        "span",
+        { class: "limit-count", dataset: { cause: hit.cause } },
+        hit.max === null
+          ? t(`status.limitCount.${hit.cause}`, { count: hit.count })
+          : t(`status.limit.${hit.cause}`, { count: hit.count, max: hit.max }),
+      ),
+    href &&
+      h(
+        "a",
+        {
+          class: "limit-pr",
+          href,
+          title: href,
+          rel: "noopener noreferrer",
+          target: "_blank",
+          draggable: "false",
+        },
+        number ? t("status.prNumber", { number }) : t("status.pr"),
+      ),
+  );
+}
+
 // selectable: the row leads with a checkbox that picks it for a batch.
 // onPropose(card, roots, button): a goal whose block proposes cards gets a
 // button that opens the File proposed cards dialog. reply: its Unblock
-// opens the reply form in the row instead of the card's page.
+// opens the reply form in the row instead of the card's page. limits: the
+// card's repo rules ({ maxRetries, mergeLimit }) for a limit row's count.
 export function blockedRow(
   card,
-  { selectable = false, onPropose = null, reply = false } = {},
+  { selectable = false, onPropose = null, reply = false, limits = null } = {},
 ) {
   const roots = onPropose ? proposalOf(card) : null;
   const at = blockEvent(card)?.at ?? card.updatedAt;
@@ -319,6 +375,7 @@ export function blockedRow(
       },
       card.subject,
     ),
+    causeGroup(card.blockCause) === "limit" && limitMeta(card, limits),
     blockReasonView(card),
     h(
       "p",
@@ -363,6 +420,7 @@ export const BLOCK_GROUPS = ["decision", "limit"];
 // answers in place (replyForm): a done row leaves the page; a failed one
 // shows why and is read again. A missing_ac row saves its criteria there too,
 // and a base_closed row's Unblock clears its stackedOn before unblocking.
+// limitsOf(repo) gives a limit row its repo's rules, or null.
 export function blockedSections(
   cards,
   {
@@ -371,6 +429,7 @@ export function blockedSections(
     hold = (work) => work,
     onPropose = null,
     api = null,
+    limitsOf = () => null,
   } = {},
 ) {
   const byGroup = new Map(
@@ -410,6 +469,7 @@ export function blockedSections(
                 selectable: !!batch,
                 onPropose,
                 reply: replies(group),
+                limits: group === "limit" ? limitsOf(c.repo) : null,
               }),
             ),
           )
@@ -961,6 +1021,19 @@ export function render(root, { api, route, go, toast }) {
   let detach = [];
   // The Blocked page's picks and last batch results, kept across redraws.
   const batch = createBatch();
+  // Each repo's rules, read once per page load for its limit rows' counts;
+  // a failed read is null and the rows show only their counts.
+  const rules = new Map();
+  const rulesOf = (repo) => {
+    if (!rules.has(repo))
+      rules.set(
+        repo,
+        Promise.resolve()
+          .then(() => api.rules({ repo }))
+          .catch(() => null),
+      );
+    return rules.get(repo);
+  };
   const unhook = () => {
     for (const fn of detach) fn();
     detach = [];
@@ -985,12 +1058,29 @@ export function render(root, { api, route, go, toast }) {
             ? api.listCards({ repo: f.repo, status: OPEN })
             : [],
         ]);
-        return { repos, f, side, runs, open };
+        const limitRepos = [
+          ...new Set(
+            side
+              .filter(
+                (c) =>
+                  status === "blocked" &&
+                  c.status === "blocked" &&
+                  causeGroup(c.blockCause) === "limit",
+              )
+              .map((c) => c.repo),
+          ),
+        ];
+        const limits = new Map(
+          await Promise.all(
+            limitRepos.map(async (repo) => [repo, await rulesOf(repo)]),
+          ),
+        );
+        return { repos, f, side, runs, open, limits };
       },
       draw,
     );
     if (!live() || !loaded) return;
-    const { repos, f, side, runs, open } = loaded;
+    const { repos, f, side, runs, open, limits } = loaded;
     if (repos.length === 0) return go("#/board");
     const cards = side.filter((c) => c.status === status);
     const blocked = status === "blocked";
@@ -1005,6 +1095,7 @@ export function render(root, { api, route, go, toast }) {
           actions: [batchRetry(api), batchClose(api, { open })],
           api,
           hold: (work) => held.hold(work),
+          limitsOf: (repo) => limits.get(repo) ?? null,
           onPropose: (card, roots, opener) =>
             openFileProposal(document.getElementById("dialog"), {
               card,
