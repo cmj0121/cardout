@@ -207,3 +207,23 @@ test("the results list names each card, its outcome and why it failed", () => {
     uninstall();
   }
 });
+
+test("record shows one card's outcome as a run's results, never during a run", async () => {
+  const batch = createBatch();
+  const one = [{ card: card(A, 1), ok: true, error: null, value: {} }];
+  batch.record("limit", "close", one);
+  assert.deepEqual(batch.state.results, {
+    group: "limit",
+    action: "close",
+    list: one,
+  });
+  assert.equal(batch.state.running, false);
+  batch.toggle(card(A, 2), "limit", true);
+  let finish;
+  const run = batch.run([card(A, 2)], () => new Promise((r) => (finish = r)));
+  batch.record("decision", "close", one);
+  finish();
+  await run;
+  assert.equal(batch.state.results.group, "limit", "the run's results win");
+  assert.equal(batch.state.results.list[0].card.key, `CO-${A}-2`);
+});
