@@ -273,7 +273,4 @@ func TestScenariosSurfaceSetupErrors(t *testing.T) {
 	if _, err := tg.c.sendWebhook(ctx, "", "push", "d", nil); err == nil {
 		t.Error("sendWebhook on a closed server = nil error")
 	}
-	if err := linkInstallation(ctx, e2ekit.Database{Driver: "sqlite", DSN: filepath.Join(t.TempDir(), "none.db")}); err == nil {
-		t.Error("linkInstallation on a database without the schema = nil error")
-	}
 }

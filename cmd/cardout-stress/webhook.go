@@ -8,7 +8,6 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -18,10 +17,6 @@ import (
 	"strconv"
 	"sync"
 	"time"
-
-	"github.com/cmj0121/cardout/internal/e2ekit"
-	"github.com/jackc/pgx/v5"
-	_ "modernc.org/sqlite"
 )
 
 const webhookName = "webhook"
@@ -67,32 +62,6 @@ func (a githubApp) env() []string {
 		"CARDOUT_GITHUB_APP_KEY=" + a.key,
 		"CARDOUT_GITHUB_WEBHOOK_SECRET=" + a.secret,
 	}
-}
-
-// linkInstallation links stressInstallation to the default workspace (id 1) by writing its row
-// into the database cardout runs on, once cardout has created the schema: linking one through
-// cardout takes a GitHub sign-in on github.com, which a fake GitHub cannot stand in for.
-func linkInstallation(ctx context.Context, db e2ekit.Database) error {
-	const insert = "INSERT INTO installations (installation_id, workspace_id, account, created_at) VALUES (%s, 1, %s, %s)"
-	at := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
-	var err error
-	if db.Driver == "postgres" {
-		var conn *pgx.Conn
-		if conn, err = pgx.Connect(ctx, db.DSN); err == nil {
-			defer conn.Close(ctx)
-			_, err = conn.Exec(ctx, fmt.Sprintf(insert, "$1", "$2", "$3"), stressInstallation, webhookOwner, at)
-		}
-	} else {
-		var conn *sql.DB
-		if conn, err = sql.Open("sqlite", "file:"+db.DSN+"?_pragma=busy_timeout(5000)"); err == nil {
-			defer conn.Close()
-			_, err = conn.ExecContext(ctx, fmt.Sprintf(insert, "?", "?", "?"), stressInstallation, webhookOwner, at)
-		}
-	}
-	if err != nil {
-		return fmt.Errorf("link the GitHub App installation: %w", err)
-	}
-	return nil
 }
 
 // hookAnswer is cardout's answer to one webhook.
