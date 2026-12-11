@@ -1553,7 +1553,7 @@ test("defaultTarget follows the block cause", () => {
   );
 });
 
-test("a decision row answers in place; a limit row keeps its link", () => {
+test("a decision row answers in place; without an api a row keeps its link", () => {
   const { uninstall } = installDom();
   try {
     const { decision, limit, open, row } = replyPage([
@@ -1565,8 +1565,12 @@ test("a decision row answers in place; a limit row keeps its link", () => {
     assert.equal(toggle.getAttribute("href"), null, "no #/card link");
     assert.equal(toggle.getAttribute("aria-expanded"), "false");
     assert.equal(decision.querySelector("a.unblock-button"), null);
+    assert.equal(limit.querySelector("a.unblock-button"), null);
+    const [, linked] = blockedSections([
+      { ...causeCard(2, "retry_limit"), repo: "AB12CD34" },
+    ]);
     assert.equal(
-      limit.querySelector(".unblock-button").getAttribute("href"),
+      linked.querySelector(".unblock-button").getAttribute("href"),
       unblockHash({ key: "CO-AB12CD34-2" }),
     );
     const form = open("CO-AB12CD34-1");
@@ -2433,6 +2437,342 @@ test("render reads no rules when no card hit a limit", async () => {
     const { stop } = await limitPage(api);
     assert.equal(api.calls.filter((c) => c.method === "rules").length, 0);
     stop();
+  } finally {
+    uninstall();
+  }
+});
+
+// The Blocked page's limit rows answering in place, with a batch and its
+// actions as the page has them: each call is logged; a key in `fails`
+// refuses, getCard answers from `fresh`, and a close returns the open cards
+// stacked on the closed one as blocked.
+function limitReplyPage(cards, { fails = {}, fresh = {}, open = [] } = {}) {
+  const calls = [];
+  const api = {
+    async unblock(key, to, text) {
+      calls.push({ op: "unblock", key, to, text });
+      if (fails[key]) throw new Error(fails[key]);
+      return { key, status: to };
+    },
+    async close(key, text) {
+      calls.push({ op: "close", key, text });
+      if (fails[key]) throw new Error(fails[key]);
+      return {
+        key,
+        status: "closed",
+        stackedBlocked: open
+          .filter((c) => c.stackedOn === key)
+          .map((c) => c.key),
+      };
+    },
+    async getCard(key) {
+      calls.push({ op: "get", key });
+      return fresh[key];
+    },
+  };
+  const batch = createBatch();
+  cards = cards.map((c) => ({ repo: "AB12CD34", ...c }));
+  const [decision, limit] = blockedSections(cards, {
+    batch,
+    actions: [batchRetry(api), batchClose(api, { open })],
+    api,
+    limitsOf: () => ({ maxRetries: 3, mergeLimit: 5 }),
+  });
+  const row = (key) => limit.querySelector(`.blocked-row[data-key="${key}"]`);
+  const openForm = (key) => {
+    row(key).querySelector(".unblock-button").click();
+    return row(key).querySelector(".reply-form");
+  };
+  const type = (form, text) => {
+    const area = form.querySelector(".reply-text");
+    area.value = text;
+    area.dispatchEvent({ type: "input" });
+  };
+  const pick = (key) => {
+    const box = row(key).querySelector(".blocked-select");
+    box.checked = true;
+    box.dispatchEvent({ type: "change" });
+  };
+  return { api, batch, calls, decision, limit, row, openForm, type, pick };
+}
+
+const limitCard = (id, cause, extra = {}) => ({
+  ...causeCard(id, cause),
+  ...extra,
+});
+
+test("a limit row opens a retry form in place", () => {
+  const { uninstall } = installDom();
+  try {
+    const { limit, openForm, row } = limitReplyPage([
+      limitCard(1, "retry_limit"),
+    ]);
+    const toggle = row("CO-AB12CD34-1").querySelector(".unblock-button");
+    assert.equal(toggle.tag, "button");
+    assert.equal(toggle.getAttribute("aria-label"), "Retry or close CO-1");
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    const form = openForm("CO-AB12CD34-1");
+    assert.ok(form.classList.contains("retry-form"));
+    assert.equal(toggle.getAttribute("aria-expanded"), "true");
+    assert.equal(document.activeElement, form.querySelector(".reply-text"));
+    assert.equal(form.querySelector(".reply-to"), null, "no target to pick");
+    assert.equal(
+      form.querySelector(".reply-send").getAttribute("aria-label"),
+      "Retry: back to Queued",
+    );
+    assert.equal(
+      form.querySelector(".reply-close").getAttribute("aria-label"),
+      "Close with this comment",
+    );
+    assert.equal(form.querySelector(".retry-note"), null, "not merge_limit");
+    toggle.click();
+    assert.equal(limit.querySelector(".reply-form"), null, "toggles shut");
+  } finally {
+    uninstall();
+  }
+});
+
+test("a limit row retries to queued or closes with its comment and leaves the page", async () => {
+  const { uninstall } = installDom();
+  try {
+    const { calls, limit, openForm, row, type } = limitReplyPage([
+      limitCard(1, "retry_limit"),
+      limitCard(2, "merge_limit"),
+      limitCard(3, "retry_limit"),
+    ]);
+    let form = openForm("CO-AB12CD34-1");
+    const send = form.querySelector(".reply-send");
+    assert.equal(send.disabled, true, "no comment, no retry");
+    assert.equal(form.querySelector(".reply-close").disabled, true);
+    type(form, "   ");
+    assert.equal(send.disabled, true, "only spaces is empty");
+    type(form, "  flaky runner, try again ");
+    send.click();
+    await tick();
+    form = openForm("CO-AB12CD34-3");
+    type(form, "not needed");
+    form.querySelector(".reply-close").click();
+    await tick();
+    assert.deepEqual(calls, [
+      {
+        op: "unblock",
+        key: "CO-AB12CD34-1",
+        to: "queued",
+        text: "flaky runner, try again",
+      },
+      { op: "close", key: "CO-AB12CD34-3", text: "not needed" },
+    ]);
+    assert.equal(row("CO-AB12CD34-1"), null);
+    assert.equal(row("CO-AB12CD34-3"), null);
+    assert.ok(row("CO-AB12CD34-2"));
+    assert.equal(limit.querySelector(".count").textContent, "1");
+  } finally {
+    uninstall();
+  }
+});
+
+test("a merge-limit row says a retry clears its pass before it is sent", () => {
+  const { uninstall } = installDom();
+  try {
+    const { openForm } = limitReplyPage([limitCard(1, "merge_limit")]);
+    const form = openForm("CO-AB12CD34-1");
+    const note = form.querySelector(".retry-note");
+    assert.equal(
+      note.textContent,
+      "This card hit the merge check limit: retrying clears its pass result, so it is verified again.",
+    );
+    assert.equal(form.querySelector(".reply-send").disabled, true);
+    setLocale("zh-TW");
+    try {
+      const { openForm: openZh } = limitReplyPage([
+        limitCard(2, "merge_limit"),
+      ]);
+      const zh = openZh("CO-AB12CD34-2");
+      assert.match(
+        zh.querySelector(".retry-note").textContent,
+        /清除它的 pass 結果並重新驗證/,
+      );
+      assert.equal(
+        zh.querySelector(".reply-send").getAttribute("aria-label"),
+        "重試：回到「排隊中」",
+      );
+    } finally {
+      setLocale("en");
+    }
+  } finally {
+    uninstall();
+  }
+});
+
+test("a limit epic or story can only be closed in place", () => {
+  const { uninstall } = installDom();
+  try {
+    const { openForm } = limitReplyPage([
+      limitCard(1, "merge_limit", { type: "story", derived: true }),
+    ]);
+    const form = openForm("CO-AB12CD34-1");
+    assert.equal(form.querySelector(".reply-send"), null);
+    assert.equal(form.querySelector(".retry-note"), null);
+    assert.ok(form.querySelector(".reply-close"));
+  } finally {
+    uninstall();
+  }
+});
+
+test("a failed retry shows why on the limit row and reads the card again", async () => {
+  const { uninstall } = installDom();
+  try {
+    const still = {
+      ...limitCard(1, "retry_limit"),
+      repo: "AB12CD34",
+      subject: "read again",
+      verifyFailures: 3,
+    };
+    const { calls, openForm, row, type } = limitReplyPage(
+      [limitCard(1, "retry_limit"), limitCard(2, "merge_limit")],
+      {
+        fails: {
+          "CO-AB12CD34-1": "lease conflict",
+          "CO-AB12CD34-2": "Card is not blocked",
+        },
+        fresh: {
+          "CO-AB12CD34-1": still,
+          "CO-AB12CD34-2": { ...causeCard(2, null), status: "queued" },
+        },
+      },
+    );
+    let form = openForm("CO-AB12CD34-1");
+    type(form, "try again");
+    form.querySelector(".reply-send").click();
+    await tick();
+    await tick();
+    const kept = row("CO-AB12CD34-1");
+    assert.equal(kept.querySelector(".card-subject").textContent, "read again");
+    assert.equal(
+      kept.querySelector(".limit-count").textContent,
+      "Failed verifications 3 / 3",
+      "the redrawn row keeps its limit",
+    );
+    form = kept.querySelector(".retry-form");
+    assert.ok(form, "still blocked: the form stays open");
+    assert.equal(
+      form.querySelector(".reply-error").textContent,
+      "lease conflict",
+    );
+    assert.equal(form.querySelector(".reply-text").value, "try again");
+    assert.equal(form.querySelector(".reply-send").disabled, false);
+
+    form = openForm("CO-AB12CD34-2");
+    type(form, "done elsewhere");
+    form.querySelector(".reply-close").click();
+    await tick();
+    await tick();
+    const gone = row("CO-AB12CD34-2");
+    assert.ok(gone, "the row stays to show the error");
+    assert.equal(gone.querySelector(".reply-form"), null);
+    assert.equal(
+      gone.querySelector(".reply-error").textContent,
+      "Card is not blocked",
+    );
+    assert.equal(gone.querySelector(".unblock-button").disabled, true);
+    assert.deepEqual(
+      calls.filter((c) => c.op === "get").map((c) => c.key),
+      ["CO-AB12CD34-1", "CO-AB12CD34-2"],
+    );
+  } finally {
+    uninstall();
+  }
+});
+
+test("closing a limit row that is a base lists the cards it blocked, as a batch close does", async () => {
+  const { uninstall } = installDom();
+  try {
+    const { batch, limit, openForm, type } = limitReplyPage(
+      [limitCard(1, "retry_limit"), limitCard(2, "retry_limit")],
+      { open: [openCard(7, "CO-AB12CD34-1"), openCard(8, "CO-AB12CD34-9")] },
+    );
+    const form = openForm("CO-AB12CD34-1");
+    type(form, "superseded");
+    form.querySelector(".reply-close").click();
+    await tick();
+    const results = limit.querySelector(".batch-results");
+    assert.ok(results, "the close reports in the group's results");
+    assert.deepEqual(
+      results
+        .querySelectorAll(".batch-stacked-row")
+        .map((r) => [r.dataset.key, r.dataset.base]),
+      [["CO-AB12CD34-7", "CO-AB12CD34-1"]],
+    );
+    assert.equal(batch.state.results.action, "close");
+    results.querySelector(".batch-dismiss").click();
+    assert.equal(limit.querySelector(".batch-results"), null);
+
+    const plain = openForm("CO-AB12CD34-2");
+    type(plain, "not needed");
+    plain.querySelector(".reply-close").click();
+    await tick();
+    assert.equal(
+      limit.querySelector(".batch-results"),
+      null,
+      "nothing stacked: no results",
+    );
+  } finally {
+    uninstall();
+  }
+});
+
+test("a limit row answered in place leaves the batch picks and actions working", async () => {
+  const { uninstall } = installDom();
+  try {
+    const { batch, calls, limit, openForm, pick, row, type } = limitReplyPage([
+      limitCard(1, "retry_limit"),
+      limitCard(2, "retry_limit"),
+      limitCard(3, "merge_limit"),
+    ]);
+    pick("CO-AB12CD34-1");
+    pick("CO-AB12CD34-2");
+    assert.equal(limit.querySelector(".batch-count").textContent, "2 picked");
+    const form = openForm("CO-AB12CD34-1");
+    type(form, "one by one");
+    form.querySelector(".reply-send").click();
+    await tick();
+    assert.equal(row("CO-AB12CD34-1"), null);
+    assert.equal(batch.has("CO-AB12CD34-1"), false, "its pick is dropped");
+    assert.equal(limit.querySelector(".batch-count").textContent, "1 picked");
+
+    limit.querySelector('.batch-action[data-action="retry"]').click();
+    const area = limit.querySelector(".batch-form .batch-text");
+    area.value = "the rest";
+    area.dispatchEvent({ type: "input" });
+    limit.querySelector(".batch-form .batch-send").click();
+    for (let i = 0; i < 3; i++) await tick();
+    assert.deepEqual(
+      calls.filter((c) => c.op === "unblock").map((c) => [c.key, c.text]),
+      [
+        ["CO-AB12CD34-1", "one by one"],
+        ["CO-AB12CD34-2", "the rest"],
+      ],
+    );
+    assert.equal(row("CO-AB12CD34-2"), null);
+    assert.ok(row("CO-AB12CD34-3"));
+    assert.equal(limit.querySelector(".count").textContent, "1");
+  } finally {
+    uninstall();
+  }
+});
+
+test("only one in-place form is open on the page across both groups", () => {
+  const { uninstall } = installDom();
+  try {
+    const { decision, limit, openForm } = limitReplyPage([
+      causeCard(1, "question"),
+      limitCard(2, "retry_limit"),
+    ]);
+    decision.querySelector(".unblock-button").click();
+    assert.ok(decision.querySelector(".reply-form"));
+    openForm("CO-AB12CD34-2");
+    assert.equal(decision.querySelector(".reply-form"), null);
+    assert.ok(limit.querySelector(".retry-form"));
   } finally {
     uninstall();
   }

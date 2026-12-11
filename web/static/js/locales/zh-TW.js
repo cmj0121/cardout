@@ -464,6 +464,13 @@ export default {
   "status.approve": "批准：移到「排隊中」",
   "status.reject": "退回：移到「初始」",
   "status.closeSend": "附上回覆關閉",
+  "status.retry": "重試或關閉…",
+  "status.retryTitle": "重試或關閉 {key}",
+  "status.retryText": "留言",
+  "status.retrySend": "重試：回到「排隊中」",
+  "status.retryClose": "附上留言關閉",
+  "status.retryPassed":
+    "這張卡片的 merge check 次數已用盡：重試會清除它的 pass 結果並重新驗證。",
   "status.saveAc": "儲存驗收條件（仍維持阻擋）",
   "status.acFirst": "請先儲存至少一條驗收條件，才能解除阻擋。",
   "status.acUnsaved": "請先儲存驗收條件，再解除阻擋。",

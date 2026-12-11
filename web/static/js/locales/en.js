@@ -479,6 +479,13 @@ export default {
   "status.approve": "Approve: to Queued",
   "status.reject": "Reject: to Initial",
   "status.closeSend": "Close with this reply",
+  "status.retry": "Retry or close…",
+  "status.retryTitle": "Retry or close {key}",
+  "status.retryText": "Comment",
+  "status.retrySend": "Retry: back to Queued",
+  "status.retryClose": "Close with this comment",
+  "status.retryPassed":
+    "This card hit the merge check limit: retrying clears its pass result, so it is verified again.",
   "status.saveAc": "Save criteria (stays blocked)",
   "status.acFirst": "Save at least one criterion before you unblock.",
   "status.acUnsaved": "Save the criteria before you unblock.",

@@ -98,6 +98,12 @@ export function createBatch() {
       state.results = { group, action: name, list };
       return list;
     },
+    // Shows list as the results of action in group, as if a run made it:
+    // a card answered on its own row reports what a batch would. Ignored
+    // while a run is going.
+    record(group, action, list) {
+      if (!state.running) state.results = { group, action, list };
+    },
     dismiss() {
       state.results = null;
     },
