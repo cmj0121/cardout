@@ -126,7 +126,7 @@ func runAll(ctx context.Context, cli CLI, chosen []scenario, limits map[string]f
 	}
 	defer stop()
 	if hooks {
-		if err := linkInstallation(ctx, cfg); err != nil {
+		if err := e2ekit.LinkInstallation(ctx, cfg, stressInstallation, webhookOwner); err != nil {
 			return nil, err
 		}
 	}
