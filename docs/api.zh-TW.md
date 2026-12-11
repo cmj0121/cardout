@@ -78,7 +78,9 @@ summary 含有該文字（不分大小寫）的 card。`place` 為 `top` 或 `bo
 `move` 接受一個 card 鍵值，並回傳該 repo 依新順序排列的 card。
 `close` 拒絕 `closed` card；`merged` card 只有人類能關閉。它回傳關閉後的 card，並多一個欄位
 `stackedBlocked`：疊在它上面、因這次關閉而以 `base_closed` [block](lifecycle.zh-TW.md#疊著的-card) 的 open card
-鍵值，依排序列出；沒有時為 `[]`，關閉 `merged` card 時一定是 `[]`。`merged/close` 依排序回傳它關閉的 card
+鍵值，依排序列出；沒有時為 `[]`，關閉 `merged` card 或伺服器在預設分支上找到其鍵值的 card 時一定是 `[]`；以及
+`stackedRestarted`：疊在這種已落地 card 上、已通過且重新開始 merge 檢查的 card，沒有時為 `[]`。`unblock` 到 `closed`
+也以同樣方式檢查 base 是否已落地。`merged/close` 依排序回傳它關閉的 card
 （沒有 merged card 時為 `[]`）；未提供 `text` 時，close comment 會說明是隨所有 merged card 一起從看板關閉。
 `unblock` 接受 `merged` 與 `blocked` 以外的任一狀態；epic 或 story 只接受 `verifying` 或 `merged`，
 底下沒有任何 card 的[空目標](cards.zh-TW.md#規劃空目標)只接受 `queued` 或 `initial`。
@@ -157,13 +159,13 @@ type、上層或（看板上顯示的）status 有變的每張 card，含 `key`�
 | `reviewRounds`                         | 上次離開 `blocked` 後，pull request 被 Request changes 的次數。          |
 | `blockCause`                           | 進入 `blocked` 的原因（見下方）；不是 `blocked` 時為 `null`。            |
 | `mergeChecks`、`mergeDueAt`            | 已做的 merge 檢查次數，以及下一次檢查的時間。                            |
-| `verifyBase`                           | card 最後一次進入 `verifying` 時預設分支的 head。                        |
+| `verifyBase`                           | card 第一次進入 `verifying` 時預設分支的 head。                          |
 | `createdAt`、`updatedAt`               | 時間戳記。                                                               |
 | `activity`                             | 每一筆事件，由舊到新：`at`、`actor`（`kind`、`name`）、`kind`、`text`。  |
 
 `blockCause` 說明 card 怎麼進入 `blocked`：`retry_limit`（驗證失敗達 `maxRetries` 次）、`merge_limit`（`mergeLimit`
 次 merge 檢查後仍未落地）、`review_limit`（Request changes 達 `maxReviewRounds` 次）、`missing_ac`（pick 時沒有
-acceptance criteria）、`base_closed`（疊著的 base card 未 merge 就關閉）、agent 給 `card_block` 的 `cause`
+acceptance criteria）、`base_closed`（疊著的 base card 在 merge 檢查看到它落地前就關閉）、agent 給 `card_block` 的 `cause`
 （`question`、`proposal`、`gaps`、`agent_failed` 或 `rules_change`）或 `unknown`（其他方式，例如不帶 `cause` 的
 `card_block`）。card 離開 `blocked` 時清除。
 

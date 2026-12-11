@@ -118,7 +118,7 @@ merged card 再移到 `closed`，把已完成的工作從看板上收起（見[�
 | `verifying`                | `blocked`    | 驗證失敗的次數達到儲存庫允許的上限。                          |
 | `verifying`                | `blocked`    | review 要求修改的次數達到儲存庫允許的上限。                   |
 | `verifying`                | `blocked`    | card 已通過驗證，但最後一次 merge 檢查仍找不到 commit。       |
-| `initial` 到 `verifying`   | `blocked`    | 它疊著的 card 沒有 merge 就被關閉。                           |
+| `initial` 到 `verifying`   | `blocked`    | 它疊著的 card 在 merge 檢查看到它落地之前就被關閉。           |
 | `planning`，空目標         | `blocked`    | 持有者提出目標的 task 提案，或修訂提案。                      |
 | `blocked`                  | 任何狀態     | 人類解決問題、移動 card 並留下 comment；不能移到 `merged`。   |
 | `blocked`，`rules_change`  | `merged`     | 人類 merge 了它的 pull request，merge 檢查找到它。            |
@@ -302,9 +302,11 @@ card 就變成 `merged`。
 
 - **由伺服器檢查，而不是 agent。** 伺服器自行讀取預設分支，方式與讀取
   [儲存庫規則](repo-rules.zh-TW.md#哪些規則生效)相同，並標記 card。沒有 agent 需要回報 merge。
-- **只有進入 `verifying` 之後的 commit 才算數。** Card 移到 `verifying` 時，伺服器會記錄預設分支當下的 head。
+- **只有進入 `verifying` 之後的 commit 才算數。** Card 第一次移到 `verifying` 時，伺服器會記錄預設分支當下的 head。
   只有在那之後才進入的 commit 會算在這張 card 上，同一張 card 先前的 pull request 不算。
   請先把 card 移到 `verifying` 再 merge；在那之前就 merge 的 pull request 會被錯過，card 最後會變成 `blocked`。
+  驗證失敗、review 要求修改或人類解除阻擋之後再回到 `verifying` 的 card 沿用那個 head，期間進入的 commit 仍然算數；
+  routine task 的下一輪才會記錄新的 head。
 - **任何 merge 方式都可以。** 直接 push、merge pull request 或 squash 都算數，只要預設分支上的 commit 帶有鍵值即可。
 - **只檢查已通過的 card。** 處於 `initial`、`queued`、`planning`、`processing`，或在 `verifying` 但尚未通過的 card，
   即使 commit 已經進入預設分支，也不會被標記為 `merged`。已關閉（`closed`）的 card 不會再被處理，
@@ -340,8 +342,12 @@ card 的 branch 建在同一儲存庫另一張 task 或 bug 尚未進入預設�
 - **Merge 檢查等待 base。** base 還不是 `merged` 時，疊著的 card 不檢查、不計次，下一次檢查的時間也不前進，
   不論 base 多久才進入預設分支。看板會標示 merge 檢查已暫停。
 - **次數從頭計算。** base 變成 `merged` 時，疊在它上面且已通過的 card 會重新擁有完整的檢查次數，並立即開始檢查。
-- **base 被關閉會 block。** base 沒有 merge 就被關閉時，疊在它上面、尚未結束的 card 會移到 `blocked`，
-  並附上指出 base 的 comment；不會替它們 rebase。人在 Blocked 頁以一則回覆清除它的堆疊並解除阻擋，或關閉它。
+- **已落地的 base 不會 block。** base 被關閉，或被解除阻擋到 `closed` 時，伺服器會先從 base 建立時起讀取預設分支，
+  尋找帶有 base 鍵值的 commit，不看它的 `verifyBase`。找到時，base 的工作已經落地：疊在它上面、尚未結束的 card
+  照常進行，已通過的 card 立即重新開始 merge 檢查，就像 base merge 時一樣。
+- **base 在落地前被關閉會 block。** 否則，或讀不到預設分支時，疊在它上面、尚未結束的 card 會以 `base_closed` 原因
+  移到 `blocked`，並附上指出 base、說明看板沒看到它進入預設分支的 comment；不會替它們 rebase。人在 Blocked 頁以
+  一則回覆清除它的堆疊並解除阻擋，或關閉它。
 
 rebase 需要的 base branch 舊 tip 仍留在疊著的 card 的 `stacked on <key> at <sha>` comment 中：
 `stackedOn` 指的是 base card，不是 commit。agent 如何疊上與 restack card，見協定的
@@ -406,7 +412,7 @@ Agent 依循這些規則，自行將 card 設為 `blocked`，並在活動紀錄�
 沒有其他離開的方式。即使帶有其鍵值的 commit 進入預設分支，blocked 的 card 仍然停留在 `blocked`；唯一的例外是以
 `rules_change` 原因 block 的 card，人類 land 它的 pull request 後，merge 檢查會將它標記為 `merged`（見
 [規則變更等人審](#規則變更等人審)）。
-人類將它移回 `verifying` 時，它會在那裡重新開始：伺服器再次記錄預設分支的 head，
-card 再次通過之後，在那之後進入的 commit 才會將它標記為 `merged`。
+人類將它移回 `verifying` 時，它會在那裡重新開始：伺服器沿用 card 第一次進入 `verifying` 時記錄的預設分支 head，
+card 再次通過之後，在那之後進入的 commit 就會將它標記為 `merged`，包括 card 被 block 期間進入的 commit。
 
 這讓 agent 保持誠實：當 agent 無法解決問題時，它會停下來詢問，而不是靠猜測硬闖過去。

@@ -596,6 +596,14 @@ func (n *notifying) CloseCard(ctx context.Context, key, text string, by store.Ac
 	return closed, err
 }
 
+func (n *notifying) CloseLanded(ctx context.Context, key, text string, by store.Actor) (store.Closed, error) {
+	closed, err := n.st.CloseLanded(ctx, key, text, by)
+	if err == nil {
+		n.inRepo(ctx, Change{Repo: closed.Repo, Kind: "cards", Keys: append([]string{closed.Key}, closed.StackedRestarted...)})
+	}
+	return closed, err
+}
+
 func (n *notifying) CloseMerged(ctx context.Context, repo, text string, by store.Actor) ([]store.Card, error) {
 	cards, err := n.st.CloseMerged(ctx, repo, text, by)
 	if err == nil && len(cards) > 0 {

@@ -451,8 +451,9 @@ Humans on the board need no token.
 
 ### Merge check
 
-There is no working merge tool: the server runs the merge check itself. When a card moves to `verifying`, the
-server records the default branch's head, and only commits that land after it count for the card. For each passed
+There is no working merge tool: the server runs the merge check itself. When a card first moves to `verifying`, the
+server records the default branch's head, and only commits that land after it count for the card; a card that comes
+back to `verifying` keeps it. For each passed
 card it reads the default branch at most every `merge_check.interval` for a commit carrying
 `<trailer>: CO-<HASH>-<ID>`, marks the card `merged` when it finds one, and blocks it after `merge_check.limit`
 checks without one. A pull request merged before the card reaches `verifying` is therefore missed. A check the
@@ -475,8 +476,9 @@ another task or bug of the same repository, not `closed` and not a [routine task
 must not loop: a bad base returns
 `invalid`, `not_found` or `cross_repo`. `card_get` and `card_list` return the base as `stackedOn` (`null` when
 none). While the base is not `merged`, the merge check skips the stacked card and counts nothing; when the base
-merges, the stacked card's checks start over. A base closed without merging blocks the cards stacked on it (see
-[Lifecycle](lifecycle.md#stacked-cards)).
+merges, the stacked card's checks start over. `card_close` on a base first looks for its key on the default
+branch: when its work has landed, the cards stacked on it go on and the passed ones' checks start over; otherwise
+they are blocked (see [Lifecycle](lifecycle.md#stacked-cards)).
 
 ### Dependencies
 

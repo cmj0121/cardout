@@ -2162,7 +2162,7 @@ test("clearing the stack speaks zh-TW", () => {
     );
     assert.match(
       form.querySelector(".reply-stack-note").textContent,
-      /^這張卡堆疊的 CO-9 未 merge 就關閉了/,
+      /^這張卡堆疊的 CO-9 在看板看到它落地到預設分支之前就關閉了/,
     );
   } finally {
     setLocale("en");

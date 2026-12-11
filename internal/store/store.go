@@ -215,10 +215,12 @@ type Landing struct {
 }
 
 // Closed is a closed card with the keys, in rank order, of the open cards its close blocked
-// because they were stacked on it; never nil.
+// because they were stacked on it, and of the passed ones whose merge checks a landed close
+// started over; never nil.
 type Closed struct {
 	Card
-	StackedBlocked []string `json:"stackedBlocked"`
+	StackedBlocked   []string `json:"stackedBlocked"`
+	StackedRestarted []string `json:"stackedRestarted"`
 }
 
 type MergeResult struct {
@@ -266,7 +268,7 @@ const (
 	BlockMergeLimit  = "merge_limit"  // not landed after merge_check.limit merge checks
 	BlockReviewLimit = "review_limit" // changes requested blocked.max_review_rounds times
 	BlockMissingAC   = "missing_ac"   // picked without acceptance criteria under on_missing_ac
-	BlockBaseClosed  = "base_closed"  // the card it is stacked on was closed without merging
+	BlockBaseClosed  = "base_closed"  // the card it is stacked on was closed before its trailer was seen landing
 	BlockUnknown     = "unknown"      // any other way into blocked
 
 	BlockQuestion    = "question"     // an agent needs a human to answer a question
@@ -503,6 +505,10 @@ type Store interface {
 	// CloseCard ends a card with a reason; a merged card only a human may close. Closing a card
 	// that never merged blocks the open cards stacked on it, listed in the result.
 	CloseCard(ctx context.Context, key, text string, by Actor) (Closed, error)
+	// CloseLanded is CloseCard for a card whose trailer the caller found on the default branch:
+	// the open cards stacked on it are not blocked, and the passed ones start their merge checks
+	// over as when it merges, listed in the result.
+	CloseLanded(ctx context.Context, key, text string, by Actor) (Closed, error)
 	// CloseMerged closes, for a human only, every card of repo whose status is merged, in rank
 	// order, and returns them; none merged returns an empty list.
 	CloseMerged(ctx context.Context, repo, text string, by Actor) ([]Card, error)

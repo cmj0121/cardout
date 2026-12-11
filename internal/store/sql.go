@@ -1945,7 +1945,18 @@ func (s *SQL) Comment(ctx context.Context, key, text string, by Actor) (Card, er
 }
 
 func (s *SQL) CloseCard(ctx context.Context, key, text string, by Actor) (Closed, error) {
-	var out Closed
+	return s.closeCard(ctx, key, text, false, by)
+}
+
+func (s *SQL) CloseLanded(ctx context.Context, key, text string, by Actor) (Closed, error) {
+	return s.closeCard(ctx, key, text, true, by)
+}
+
+// closeCard closes key. A close of a card that never merged blocks the open cards stacked on it,
+// unless landed says its trailer is on the default branch: then the passed ones start their merge
+// checks over, as they do when the base merges.
+func (s *SQL) closeCard(ctx context.Context, key, text string, landed bool, by Actor) (Closed, error) {
+	out := Closed{StackedRestarted: []string{}}
 	err := s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
 		c, held, err := s.actorWritable(ctx, tx, key, by)
 		if err != nil {
@@ -1959,7 +1970,12 @@ func (s *SQL) CloseCard(ctx context.Context, key, text string, by Actor) (Closed
 		if err != nil {
 			return err
 		}
-		out.Card, out.StackedBlocked, err = s.moveStatus(ctx, tx, c, "closed", BlockUnknown, "close", reason, by, dropPick)
+		out.Card, out.StackedBlocked, err = s.moveStatus(ctx, tx, c, "closed", BlockUnknown, "close", reason, by, dropPick, !landed)
+		if err != nil || !landed || c.Status == "merged" {
+			return err
+		}
+		out.StackedRestarted, err = s.restartStacked(ctx, tx, c.Key,
+			fmt.Sprintf("Base %s landed on the default branch and was closed; merge checks start over", c.Key), by)
 		return err
 	})
 	return out, err
@@ -2235,13 +2251,14 @@ func (s *SQL) setStatus(ctx context.Context, tx *sql.Tx, c Card, to, kind, text 
 // setStatusCause is setStatus recording cause as the block cause when to is blocked; a move to
 // any other status clears it.
 func (s *SQL) setStatusCause(ctx context.Context, tx *sql.Tx, c Card, to, cause, kind, text string, by Actor, extra string) (Card, error) {
-	card, _, err := s.moveStatus(ctx, tx, c, to, cause, kind, text, by, extra)
+	card, _, err := s.moveStatus(ctx, tx, c, to, cause, kind, text, by, extra, true)
 	return card, err
 }
 
 // moveStatus is setStatusCause that also returns the keys, in rank order, of the stacked cards
-// a close without merging blocked; never nil.
-func (s *SQL) moveStatus(ctx context.Context, tx *sql.Tx, c Card, to, cause, kind, text string, by Actor, extra string) (Card, []string, error) {
+// a close of a card that never merged blocked, when blockStack lets it block them; never nil.
+func (s *SQL) moveStatus(ctx context.Context, tx *sql.Tx, c Card, to, cause, kind, text string, by Actor, extra string,
+	blockStack bool) (Card, []string, error) {
 	at := s.stamp()
 	args := []any{to, at, c.Key}
 	if to == "blocked" {
@@ -2258,7 +2275,7 @@ func (s *SQL) moveStatus(ctx context.Context, tx *sql.Tx, c Card, to, cause, kin
 		return Card{}, nil, err
 	}
 	blocked := []string{}
-	if to == "closed" && c.Status != "merged" {
+	if to == "closed" && c.Status != "merged" && blockStack {
 		if blocked, err = s.blockStacked(ctx, tx, c.Key, by); err != nil {
 			return Card{}, nil, err
 		}
@@ -2267,15 +2284,15 @@ func (s *SQL) moveStatus(ctx context.Context, tx *sql.Tx, c Card, to, cause, kin
 	return card, blocked, err
 }
 
-// blockStacked blocks the open cards stacked on base, which was closed without merging: their
-// branches build on work that will not land, and only a human can say where they go now. It
-// returns their keys in rank order.
+// blockStacked blocks the open cards stacked on base, which was closed before the board saw its
+// trailer land: their branches may build on work that will not land, and only a human can say
+// where they go now. It returns their keys in rank order.
 func (s *SQL) blockStacked(ctx context.Context, tx *sql.Tx, base string, by Actor) ([]string, error) {
 	cards, err := s.loadCards(ctx, tx, "stacked_on = ? AND status IN ('initial', 'queued', 'planning', 'processing', 'verifying')", base)
 	if err != nil {
 		return nil, err
 	}
-	text := fmt.Sprintf("Base %s was closed without merging; restack this card onto the default branch or close it", base)
+	text := fmt.Sprintf("Base %s was closed before the board saw it land on the default branch; restack this card onto the default branch or close it", base)
 	keys := make([]string, 0, len(cards))
 	for _, c := range cards {
 		if _, err := s.setStatusCause(ctx, tx, c, "blocked", BlockBaseClosed, "block", text, by, dropPick); err != nil {
@@ -2287,8 +2304,8 @@ func (s *SQL) blockStacked(ctx context.Context, tx *sql.Tx, base string, by Acto
 }
 
 // restartStacked starts the merge checks over for the passed cards stacked on base, which has
-// just merged, and returns their keys in rank order.
-func (s *SQL) restartStacked(ctx context.Context, tx *sql.Tx, base string, by Actor) ([]string, error) {
+// just merged or been closed once landed, logging text on each, and returns their keys in rank order.
+func (s *SQL) restartStacked(ctx context.Context, tx *sql.Tx, base, text string, by Actor) ([]string, error) {
 	keys, err := s.keys(ctx, tx, "stacked_on = ? AND status = 'verifying' AND passed_at IS NOT NULL", base)
 	if err != nil {
 		return nil, err
@@ -2298,7 +2315,7 @@ func (s *SQL) restartStacked(ctx context.Context, tx *sql.Tx, base string, by Ac
 		if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET updated_at = ?1, merge_checks = 0, merge_due_at = ?1 WHERE key = ?2"), at, key); err != nil {
 			return nil, err
 		}
-		if err := s.logEvent(ctx, tx, key, at, by, "merge", fmt.Sprintf("Base %s merged; merge checks start over", base), "", ""); err != nil {
+		if err := s.logEvent(ctx, tx, key, at, by, "merge", text, "", ""); err != nil {
 			return nil, err
 		}
 	}
@@ -3610,7 +3627,7 @@ func (s *SQL) mergeReport(ctx context.Context, repo string, scan MergeScan, stri
 				}
 			}
 			res.Merged = append(res.Merged, key)
-			restarted, err := s.restartStacked(ctx, tx, key, by)
+			restarted, err := s.restartStacked(ctx, tx, key, fmt.Sprintf("Base %s merged; merge checks start over", key), by)
 			if err != nil {
 				return err
 			}

@@ -822,7 +822,7 @@ func (m *mcpTools) register(s *mcp.Server) {
 		})
 	holderTool(s, m, "card_close", "Holder only. Close a card that will not be done, saying why.",
 		func(ctx context.Context, key, text string, by store.Actor) (store.Card, error) {
-			closed, err := st.CloseCard(ctx, key, text, by)
+			closed, err := m.mc.closeCard(ctx, key, text, by)
 			return closed.Card, err
 		})
 

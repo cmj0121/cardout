@@ -120,7 +120,7 @@ got there, its `merge` event included, so a `closed` card no longer always means
 | `verifying`                    | `blocked`    | Verification fails as many times as the repository allows.         |
 | `verifying`                    | `blocked`    | Reviews ask for changes as many times as the repository allows.    |
 | `verifying`                    | `blocked`    | The card passed, but the last merge check still finds no commit.   |
-| `initial` through `verifying`  | `blocked`    | The card it is stacked on is closed without merging.               |
+| `initial` through `verifying`  | `blocked`    | Its base closes before the merge check sees the base land.         |
 | `planning`, an empty goal      | `blocked`    | The holder proposes the goal's tasks, or revises its proposal.     |
 | `blocked`                      | any status   | A human resolves it, comments and moves it; never to `merged`.     |
 | `blocked`, `rules_change`      | `merged`     | A human merged its pull request, and the merge check finds it.     |
@@ -327,10 +327,12 @@ passed verification in `verifying` and a commit carrying its key as a commit tra
 
 - **The server checks, not the agent.** The server reads the default branch itself, the same way it reads the
   [repository rules](repo-rules.md#which-rules-are-in-force), and marks the card. No agent reports merges.
-- **Only commits after `verifying` count.** When a card moves to `verifying`, the server records the default
+- **Only commits after `verifying` count.** When a card first moves to `verifying`, the server records the default
   branch's head. Only a commit that lands after that point counts for the card, so an earlier pull request for the
   same card does not. Move a card to `verifying` before its work is merged; a pull request merged before then is
-  missed, and the card ends up `blocked`.
+  missed, and the card ends up `blocked`. A card that comes back to `verifying`, after a failed verification, review
+  changes or a human unblocking it, keeps that point, so a commit that landed in between still counts. A routine
+  task's next round records a new one.
 - **Any way of merging works.** A direct push, a merged pull request or a squash all count, as long as the commit
   on the default branch carries the key.
 - **Only passed cards are checked.** A card in `initial`, `queued`, `planning` or `processing`, or in `verifying`
@@ -372,9 +374,14 @@ before it lands, never on a [routine task](#routine-tasks). The holder records t
   paused.
 - **The count starts over.** When the base becomes `merged`, every passed card stacked on it gets the full number of
   checks again, starting at once.
-- **A closed base blocks.** When the base is closed without merging, the open cards stacked on it move to `blocked`
-  with a comment naming the base; nothing is rebased for them. On the Blocked page, a human clears such a card's
-  stack and unblocks it with one reply, or closes it.
+- **A landed base does not block.** When the base is closed, or unblocked to `closed`, the server first reads the
+  default branch for a commit carrying the base's key, from the base's creation on, whatever its `verifyBase`. When
+  one is there, the base's work has landed: the open cards stacked on it go on, and the passed ones start their
+  merge checks over at once, as when the base merges.
+- **A base closed before it lands blocks.** Otherwise, or when the default branch cannot be read, the open cards
+  stacked on it move to `blocked` with cause `base_closed` and a comment naming the base and saying the board did
+  not see it land on the default branch; nothing is rebased for them. On the Blocked page, a human clears such a
+  card's stack and unblocks it with one reply, or closes it.
 
 The old tip of the base branch, which a rebase needs, stays in the stacked card's `stacked on <key> at <sha>`
 comment: `stackedOn` names the base card, not a commit. How an agent stacks and restacks a card is the protocol's
@@ -444,8 +451,9 @@ so the human who takes the card on knows where to start. The cause each block se
 There is no other way out. A blocked card stays `blocked` even when a commit carrying its key lands on the default
 branch, except a card blocked with `rules_change`, which the merge check marks `merged` once a human lands its pull
 request (see [A rules change waits for a human](#a-rules-change-waits-for-a-human)). A human who moves it back to
-`verifying` starts it over there: the server records the default branch's head again, and once the card passes
-again, a commit that lands after that point marks it `merged`.
+`verifying` starts it over there: the server keeps the default branch's head it recorded when the card first
+entered `verifying`, and once the card passes again, a commit that landed after that point marks it `merged`, even
+one that landed while the card was blocked.
 
 This keeps agents honest: when an agent cannot solve a problem, it stops and asks instead of guessing its way
 past it.

@@ -171,6 +171,95 @@ func TestClosedBaseBlocksStack(t *testing.T) {
 	}
 }
 
+// TestLandedBaseCloseKeepsStack: closing a base whose trailer has landed blocks none of the cards
+// stacked on it; the passed ones start their merge checks over and merge once theirs lands.
+func TestLandedBaseCloseKeepsStack(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	passed(t, s, ka(3))
+	passed(t, s, ka(4))
+	stack(t, s, ka(4), ka(3), human)
+	stack(t, s, ka(5), ka(3), human)
+	setPick(t, s, ka(5))
+	setStatus(t, s, ka(5), "processing")
+
+	closed, err := s.CloseLanded(ctx, ka(3), "PR merged, closing", human)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closed.Status != "closed" || len(closed.StackedBlocked) != 0 || !slices.Equal(closed.StackedRestarted, []string{ka(4)}) {
+		t.Fatalf("closed = %s, blocked %v, restarted %v", closed.Status, closed.StackedBlocked, closed.StackedRestarted)
+	}
+	c := getCard(t, s, ka(4))
+	if c.Status != "verifying" || c.PassedAt == nil || c.MergeDueAt == nil || last(c).Kind != "merge" ||
+		last(c).Text != "Base "+ka(3)+" landed on the default branch and was closed; merge checks start over" {
+		t.Fatalf("passed stacked card = %s, passed %v, due %v, last %+v", c.Status, c.PassedAt, c.MergeDueAt, last(c))
+	}
+	if c := getCard(t, s, ka(5)); c.Status != "processing" || c.Pick == nil {
+		t.Fatalf("processing stacked card = %s, pick %v", c.Status, c.Pick)
+	}
+	due, _, err := s.MergeDue(ctx, repoA)
+	if err != nil || !slices.Contains(keys(due), ka(4)) {
+		t.Fatalf("due = %v, %v", keys(due), err)
+	}
+	res, err := s.MergeCheck(ctx, repoA, MergeScan{Checked: []string{ka(4)}, Landed: []Landing{{Key: ka(4), Base: c.VerifyBase}}}, System)
+	if err != nil || !slices.Equal(res.Merged, []string{ka(4)}) {
+		t.Fatalf("merge check = %+v, %v", res, err)
+	}
+
+	merged, err := s.CloseLanded(ctx, ka(4), "tidy", human)
+	if err != nil || merged.Status != "closed" || len(merged.StackedRestarted) != 0 || len(merged.StackedBlocked) != 0 {
+		t.Fatalf("landed close of a merged card = %+v, %v", merged, err)
+	}
+}
+
+// TestClosedBaseUnblockedStackMerges replays the stack that lost its base: the base closes before
+// its landing is seen, the stacked card is blocked with a message that says only that, a human
+// unblocks it, it comes back to verifying keeping its verify base and merges on its trailer.
+func TestClosedBaseUnblockedStackMerges(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	passed(t, s, ka(3))
+	passed(t, s, ka(4))
+	base := strings.Repeat("ab", 20)
+	if err := s.SetVerifyBase(ctx, ka(4), &base); err != nil {
+		t.Fatal(err)
+	}
+	stack(t, s, ka(4), ka(3), human)
+
+	if _, err := s.CloseCard(ctx, ka(3), "dropped", human); err != nil {
+		t.Fatal(err)
+	}
+	c := getCard(t, s, ka(4))
+	wantCause(t, c, BlockBaseClosed)
+	if text := last(c).Text; text != "Base "+ka(3)+" was closed before the board saw it land on the default branch; restack this card onto the default branch or close it" ||
+		strings.Contains(text, "without merging") {
+		t.Fatalf("block text = %q", text)
+	}
+
+	if c, err := s.Unblock(ctx, ka(4), "processing", "its work landed", human); err != nil || c.Status != "processing" || c.PassedAt != nil {
+		t.Fatalf("unblocked = %+v, %v", c, err)
+	}
+	claude := hold(t, s, ka(4), agentA)
+	if c, err := s.SetStatus(ctx, ka(4), "verifying", "again", claude); err != nil || c.VerifyBase == nil || *c.VerifyBase != base {
+		t.Fatalf("back to verifying = %+v, %v", c, err)
+	}
+	if _, err := s.PassCard(ctx, ka(4), "green", claude); err != nil {
+		t.Fatal(err)
+	}
+	due, _, err := s.MergeDue(ctx, repoA)
+	if err != nil || !slices.Contains(keys(due), ka(4)) {
+		t.Fatalf("due = %v, %v", keys(due), err)
+	}
+	res, err := s.MergeCheck(ctx, repoA, MergeScan{Checked: []string{ka(4)}, Landed: []Landing{{Key: ka(4), Base: &base}}}, System)
+	if err != nil || !slices.Equal(res.Merged, []string{ka(4)}) {
+		t.Fatalf("merge check = %+v, %v", res, err)
+	}
+	if c := getCard(t, s, ka(4)); c.Status != "merged" {
+		t.Fatalf("stacked card = %s", c.Status)
+	}
+}
+
 func TestMigrationStackedOn(t *testing.T) {
 	sqliteOnly(t)
 	ctx := context.Background()

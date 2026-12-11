@@ -1075,7 +1075,7 @@ export function createFakeApi({
           c,
           "blocked",
           "block",
-          `Base ${key} was closed without merging; restack this card onto the default branch or close it`,
+          `Base ${key} was closed before the board saw it land on the default branch; restack this card onto the default branch or close it`,
         );
         c.blockCause = "base_closed";
       }
