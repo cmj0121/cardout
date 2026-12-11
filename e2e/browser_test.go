@@ -6,6 +6,9 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -42,6 +45,7 @@ func newBrowser(t *testing.T) context.Context {
 	if err := chromedp.Do(ctx); err != nil {
 		t.Fatalf("start Chrome: %v; install Chrome or Chromium, or set %s to its executable", err, ChromeEnv)
 	}
+	screenshotOnFailure(t, ctx)
 	return ctx
 }
 
@@ -53,7 +57,37 @@ func newTab(t *testing.T, tab context.Context) context.Context {
 	if err := chromedp.Do(ctx); err != nil {
 		t.Fatalf("open a tab: %v", err)
 	}
+	screenshotOnFailure(t, ctx)
 	return ctx
+}
+
+// shots numbers the screenshots of one run, so two tabs of a test never share a file.
+var shots atomic.Int64
+
+// screenshotOnFailure saves what tab shows when t fails, as <test>-<n>.png next to the
+// cardout serve log, which a failed run keeps. It must be called after the tab's own cleanup
+// is registered, so it runs while the tab is still open.
+func screenshotOnFailure(t *testing.T, tab context.Context) {
+	t.Helper()
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		ctx, cancel := context.WithTimeout(tab, 5*time.Second)
+		defer cancel()
+		png, err := chromedp.Run(ctx, chromedp.FullScreenshot(100))
+		if err != nil {
+			t.Logf("screenshot: %v", err)
+			return
+		}
+		name := strings.NewReplacer("/", "_", " ", "_").Replace(t.Name())
+		path := filepath.Join(filepath.Dir(logPath), fmt.Sprintf("%s-%d.png", name, shots.Add(1)))
+		if err := os.WriteFile(path, png, 0o600); err != nil {
+			t.Logf("screenshot: %v", err)
+			return
+		}
+		t.Logf("screenshot: %s", path)
+	})
 }
 
 // do runs actions in tab, each wait bounded by waitTimeout, failing t with what as context.
