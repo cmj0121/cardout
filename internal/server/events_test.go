@@ -348,6 +348,10 @@ func (f fakeStore) CloseCard(context.Context, string, string, store.Actor) (stor
 	c, err := f.card()
 	return store.Closed{Card: c, StackedBlocked: []string{}}, err
 }
+func (f fakeStore) CloseLanded(context.Context, string, string, store.Actor) (store.Closed, error) {
+	c, err := f.card()
+	return store.Closed{Card: c, StackedBlocked: []string{}, StackedRestarted: []string{}}, err
+}
 func (f fakeStore) CloseMerged(context.Context, string, string, store.Actor) ([]store.Card, error) {
 	return f.moved()
 }

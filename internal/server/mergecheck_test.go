@@ -403,6 +403,149 @@ func TestMergeCheckWaitsForStackedBase(t *testing.T) {
 	}
 }
 
+// TestCloseLandedBaseKeepsStack: a base closed once its trailer is on the default branch, even
+// after its verify base, blocks none of the cards stacked on it, and they merge on their own trailer.
+func TestCloseLandedBaseKeepsStack(t *testing.T) {
+	e := newMCEnv(t, "")
+	e.rd.push(mcURL, e.commit(1))
+	start := sha(1)
+	base := e.passed(t, &start)
+	top := e.passed(t, &start)
+	if _, err := e.st.StackCard(e.ctx, top, &base, e.held[top]); err != nil {
+		t.Fatal(err)
+	}
+	e.rd.push(mcURL, e.commit(2, base))
+	// The base came back to verifying after it landed, with a later verify base.
+	later := sha(2)
+	if err := e.st.SetVerifyBase(e.ctx, base, &later); err != nil {
+		t.Fatal(err)
+	}
+
+	closed, err := e.mc.closeCard(e.ctx, base, "PR merged", store.Actor{Kind: "human", Name: "local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(closed.StackedBlocked) != 0 || !slices.Equal(closed.StackedRestarted, []string{top}) {
+		t.Fatalf("blocked %v, restarted %v", closed.StackedBlocked, closed.StackedRestarted)
+	}
+	e.rd.push(mcURL, e.commit(3, top))
+	e.check(t)
+	if c := e.card(t, top); c.Status != "merged" {
+		t.Fatalf("stacked card = %s", c.Status)
+	}
+}
+
+// TestCloseUnlandedBaseBlocksStack: a base whose trailer is not on the default branch, or cannot be
+// read, blocks the cards stacked on it, saying only that the board did not see it land. The
+// stacked card, unblocked and back in verifying, keeps its verify base and merges on the trailer
+// that landed before its new move to verifying.
+func TestCloseUnlandedBaseBlocksStack(t *testing.T) {
+	human := store.Actor{Kind: "human", Name: "local"}
+	for _, unreadable := range []bool{false, true} {
+		e := newMCEnv(t, "")
+		e.rd.push(mcURL, e.commit(1))
+		start := sha(1)
+		base := e.passed(t, &start)
+		top := e.passed(t, &start)
+		if _, err := e.st.StackCard(e.ctx, top, &base, e.held[top]); err != nil {
+			t.Fatal(err)
+		}
+		e.rd.push(mcURL, e.commit(2, top))
+		if unreadable {
+			e.rd.scanErr = &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork}
+		}
+		closed, err := e.mc.closeCard(e.ctx, base, "dropped", human)
+		if err != nil || !slices.Equal(closed.StackedBlocked, []string{top}) {
+			t.Fatalf("unreadable %v: blocked %v, %v", unreadable, closed.StackedBlocked, err)
+		}
+		c := e.card(t, top)
+		if c.Status != "blocked" || strings.Contains(c.Activity[len(c.Activity)-1].Text, "without merging") {
+			t.Fatalf("stacked card = %s, %q", c.Status, c.Activity[len(c.Activity)-1].Text)
+		}
+		e.rd.scanErr = nil
+
+		if _, err := e.st.Unblock(e.ctx, top, "processing", "its work landed", human); err != nil {
+			t.Fatal(err)
+		}
+		e.rd.push(mcURL, e.commit(3))
+		c, err = e.st.PickCard(e.ctx, top, nil, worker)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.held[top] = store.Actor{Kind: worker.Kind, Name: worker.Name, Token: c.PickToken}
+		if _, err := e.st.SetStatus(e.ctx, top, "verifying", "again", e.held[top]); err != nil {
+			t.Fatal(err)
+		}
+		if c = e.mc.recordBase(e.ctx, e.card(t, top)); c.VerifyBase == nil || *c.VerifyBase != start {
+			t.Fatalf("verify base = %v, want %s", c.VerifyBase, start)
+		}
+		e.pass(t, top)
+		e.check(t)
+		if c := e.card(t, top); c.Status != "merged" {
+			t.Fatalf("unreadable %v: stacked card = %s", unreadable, c.Status)
+		}
+	}
+}
+
+// TestUnblockLandedBaseToClosed: a blocked base unblocked to closed through the API once its
+// trailer landed leaves the cards stacked on it as they are.
+func TestUnblockLandedBaseToClosed(t *testing.T) {
+	rd := newFakeReader()
+	rd.push(mcURL, gitsrc.Commit{SHA: sha(1), At: time.Now()})
+	srv := mcpServerWith(t, rd)
+	sess := mcpSession(t, srv.URL)
+	a := func(kv ...any) map[string]any {
+		m := map[string]any{"agent": worker.Name}
+		for i := 0; i < len(kv); i += 2 {
+			m[kv[i].(string)] = kv[i+1]
+		}
+		return m
+	}
+	call[store.Repo](t, sess, "repo_register", a("url", mcURL))
+	toks := map[string]string{}
+	var keys []string
+	for range 2 {
+		key := call[store.Card](t, sess, "card_file", a("repo", repoA, "type", "task", "subject", "t", "ac", []string{"done"})).Key
+		call[cardsOut](t, sess, "card_queue", a("key", key))
+		toks[key] = call[pickOut](t, sess, "card_pick", a("key", key)).PickToken
+		keys = append(keys, key)
+	}
+	base, top := keys[0], keys[1]
+	h := func(key string, kv ...any) map[string]any {
+		return a(append([]any{"key", key, "pick_token", toks[key]}, kv...)...)
+	}
+	for _, to := range []string{"planning", "processing", "verifying"} {
+		call[store.Card](t, sess, "card_status", h(top, "to", to, "text", "to "+to))
+	}
+	call[store.Card](t, sess, "card_pass", h(top, "text", "green"))
+	call[store.Card](t, sess, "card_link", h(top, "stacked_on", base))
+	call[store.Card](t, sess, "card_block", h(base, "text", "stuck"))
+	rd.push(mcURL, gitsrc.Commit{SHA: sha(2), Trailers: []string{base}, At: time.Now()})
+
+	post := func(key, body string) {
+		req, err := http.NewRequest("POST", srv.URL+"/api/v1/cards/"+key+"/unblock", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		res, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != 200 {
+			t.Fatalf("unblock %s = %d", key, res.StatusCode)
+		}
+	}
+	post(base, `{"to":"closed","text":"PR merged"}`)
+	if got := call[store.Card](t, sess, "card_get", map[string]any{"key": base}); got.Status != "closed" {
+		t.Fatalf("base = %s", got.Status)
+	}
+	if got := call[store.Card](t, sess, "card_get", map[string]any{"key": top}); got.Status != "verifying" || got.PassedAt == nil {
+		t.Fatalf("stacked card = %s, passed %v", got.Status, got.PassedAt)
+	}
+}
+
 func TestMergeCheckUnreadableCountsNothing(t *testing.T) {
 	e := newMCEnv(t, "")
 	e.rd.push(mcURL, e.commit(1))
@@ -483,6 +626,8 @@ func TestMergeCheckRunStopsOnCancel(t *testing.T) {
 	}
 }
 
+// TestStatusRecordsVerifyBase: the move to verifying records the default-branch head, and a card
+// that comes back to verifying, by its holder or an unblock, keeps the base it first recorded.
 func TestStatusRecordsVerifyBase(t *testing.T) {
 	rd := newFakeReader()
 	rd.push(mcURL, gitsrc.Commit{SHA: sha(1)})
@@ -514,7 +659,7 @@ func TestStatusRecordsVerifyBase(t *testing.T) {
 
 	call[store.Card](t, sess, "card_fail", h("text", "red"))
 	rd.push(mcURL, gitsrc.Commit{SHA: sha(2)})
-	if c = call[store.Card](t, sess, "card_status", h("to", "verifying", "text", "again")); c.VerifyBase == nil || *c.VerifyBase != sha(2) {
+	if c = call[store.Card](t, sess, "card_status", h("to", "verifying", "text", "again")); c.VerifyBase == nil || *c.VerifyBase != sha(1) {
 		t.Fatalf("re-entered verify base = %v", c.VerifyBase)
 	}
 
@@ -533,7 +678,7 @@ func TestStatusRecordsVerifyBase(t *testing.T) {
 	if res.StatusCode != 200 {
 		t.Fatalf("unblock = %d", res.StatusCode)
 	}
-	if got := call[store.Card](t, sess, "card_get", map[string]any{"key": key}); got.Status != "verifying" || got.VerifyBase != nil {
+	if got := call[store.Card](t, sess, "card_get", map[string]any{"key": key}); got.Status != "verifying" || got.VerifyBase == nil || *got.VerifyBase != sha(1) {
 		t.Fatalf("unblocked card = %s, base %v", got.Status, got.VerifyBase)
 	}
 }
