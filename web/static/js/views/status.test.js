@@ -14,6 +14,8 @@ import {
   blockReasonView,
   defaultTarget,
   isLongReason,
+  limitCount,
+  limitMeta,
   relativeTime,
   render,
   runReport,
@@ -2164,6 +2166,274 @@ test("clearing the stack speaks zh-TW", () => {
     );
   } finally {
     setLocale("en");
+    uninstall();
+  }
+});
+
+const RULES = { maxRetries: 3, mergeLimit: 5 };
+
+test("limitCount names the limit hit with its count, and the cap when rules are read", () => {
+  const retry = {
+    blockCause: "retry_limit",
+    verifyFailures: 3,
+    mergeChecks: 1,
+  };
+  const merge = {
+    blockCause: "merge_limit",
+    verifyFailures: 1,
+    mergeChecks: 5,
+  };
+  assert.deepEqual(limitCount(retry, RULES), {
+    cause: "retry_limit",
+    count: 3,
+    max: 3,
+  });
+  assert.deepEqual(limitCount(merge, RULES), {
+    cause: "merge_limit",
+    count: 5,
+    max: 5,
+  });
+  assert.deepEqual(limitCount(retry, null), {
+    cause: "retry_limit",
+    count: 3,
+    max: null,
+  });
+  assert.deepEqual(limitCount({ blockCause: "merge_limit" }, {}), {
+    cause: "merge_limit",
+    count: 0,
+    max: null,
+  });
+  assert.equal(limitCount({ blockCause: "question" }, RULES), null);
+  assert.equal(limitCount({ blockCause: "review_limit" }, RULES), null);
+});
+
+test("a limit row shows count / limit and which limit, or only the count without rules", () => {
+  const { uninstall } = installDom();
+  try {
+    const retry = {
+      ...causeCard(1, "retry_limit"),
+      verifyFailures: 3,
+      mergeChecks: 0,
+    };
+    const merge = {
+      ...causeCard(2, "merge_limit"),
+      verifyFailures: 0,
+      mergeChecks: 5,
+    };
+    const count = (card, limits) =>
+      blockedRow(card, { limits }).querySelector(".limit-count")?.textContent;
+    assert.equal(count(retry, RULES), "Failed verifications 3 / 3");
+    assert.equal(count(merge, RULES), "Merge checks 5 / 5");
+    assert.equal(count(retry, null), "Failed verifications 3");
+    assert.equal(count(merge, undefined), "Merge checks 5");
+    assert.equal(
+      blockedRow(retry, { limits: RULES }).querySelector(".limit-count").dataset
+        .cause,
+      "retry_limit",
+    );
+    setLocale("zh-TW");
+    try {
+      assert.equal(count(retry, RULES), "驗證失敗 3 / 3");
+      assert.equal(count(merge, RULES), "合併檢查 5 / 5");
+      assert.equal(count(merge, null), "合併檢查 5 次");
+    } finally {
+      setLocale("en");
+    }
+  } finally {
+    uninstall();
+  }
+});
+
+test("a limit row with a pr links to it; an unsafe or missing pr shows no link", () => {
+  const { uninstall } = installDom();
+  try {
+    const card = (pr) => ({
+      ...causeCard(1, "merge_limit"),
+      mergeChecks: 5,
+      pr,
+    });
+    const link = (pr) =>
+      blockedRow(card(pr), { limits: RULES }).querySelector(".limit-pr");
+    const pr = link("https://github.com/cmj0121/cardout/pull/42");
+    assert.equal(
+      pr.getAttribute("href"),
+      "https://github.com/cmj0121/cardout/pull/42",
+    );
+    assert.equal(pr.textContent, "PR #42");
+    assert.equal(pr.getAttribute("target"), "_blank");
+    assert.equal(pr.getAttribute("rel"), "noopener noreferrer");
+    assert.equal(
+      link("https://git.example/merge-requests/7").textContent,
+      "Pull request",
+    );
+    assert.equal(link("javascript:alert(1)"), null);
+    assert.equal(link(null), null);
+    assert.equal(limitMeta({ blockCause: "question", pr: null }), null);
+  } finally {
+    uninstall();
+  }
+});
+
+test("decision rows get no limit line, even with a pr and rules", () => {
+  const { uninstall } = installDom();
+  try {
+    const pr = "https://github.com/cmj0121/cardout/pull/9";
+    for (const cause of ["question", "review_limit", "missing_ac", null]) {
+      const row = blockedRow(
+        { ...causeCard(1, cause), pr, verifyFailures: 3 },
+        { limits: RULES },
+      );
+      assert.equal(row.querySelector(".blocked-limit"), null, String(cause));
+    }
+    const asked = [];
+    const [decision, limit] = blockedSections(
+      [
+        { ...causeCard(1, "question"), repo: "AB12CD34", pr },
+        { ...causeCard(2, "retry_limit"), repo: "AB12CD34", verifyFailures: 3 },
+        {
+          ...causeCard(3, "merge_limit"),
+          key: "CO-FF00FF00-3",
+          repo: "FF00FF00",
+          mergeChecks: 2,
+        },
+      ],
+      {
+        limitsOf: (repo) => {
+          asked.push(repo);
+          return repo === "AB12CD34" ? RULES : null;
+        },
+      },
+    );
+    assert.equal(decision.querySelector(".blocked-limit"), null);
+    assert.deepEqual(
+      [...limit.querySelectorAll(".limit-count")].map((e) => e.textContent),
+      ["Failed verifications 3 / 3", "Merge checks 2"],
+    );
+    assert.deepEqual(asked, ["AB12CD34", "FF00FF00"]);
+  } finally {
+    uninstall();
+  }
+});
+
+// The Blocked page over the fake API with two limit cards in one repo.
+async function limitPage(api) {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const stop = render(root, {
+    api,
+    route: {
+      params: { status: "blocked" },
+      query: new URLSearchParams("repo=AB12CD34"),
+    },
+    go() {},
+    toast() {},
+  });
+  await tick();
+  return { root, stop };
+}
+
+const limitApi = (extra = {}) =>
+  createFakeApi({
+    repos: [{ hash: "AB12CD34", name: "a" }],
+    rules: { AB12CD34: { maxRetries: 4, mergeLimit: 6 } },
+    cards: [
+      {
+        key: "CO-AB12CD34-1",
+        repo: "AB12CD34",
+        id: 1,
+        type: "task",
+        subject: "s1",
+        status: "blocked",
+        blockCause: "retry_limit",
+        verifyFailures: 4,
+        pr: "https://github.com/cmj0121/cardout/pull/11",
+      },
+      {
+        key: "CO-AB12CD34-2",
+        repo: "AB12CD34",
+        id: 2,
+        type: "task",
+        subject: "s2",
+        status: "blocked",
+        blockCause: "merge_limit",
+        mergeChecks: 6,
+      },
+    ],
+    ...extra,
+  });
+
+test("render reads each repo's rules once per page load, across live redraws", async () => {
+  const { uninstall } = installDom();
+  try {
+    const api = limitApi();
+    const { root, stop } = await limitPage(api);
+    assert.deepEqual(
+      [...root.querySelectorAll(".limit-count")].map((e) => e.textContent),
+      ["Failed verifications 4 / 4", "Merge checks 6 / 6"],
+    );
+    assert.equal(
+      root.querySelector(".limit-pr").getAttribute("href"),
+      "https://github.com/cmj0121/cardout/pull/11",
+    );
+    await api.comment("CO-AB12CD34-2", "a live change");
+    for (let i = 0; i < 4; i++) await tick();
+    assert.equal(
+      api.calls.filter((c) => c.method === "listRepos").length,
+      2,
+      "the live change redrew the page",
+    );
+    assert.equal(
+      api.calls.filter((c) => c.method === "rules").length,
+      1,
+      "the redraw reuses the read rules",
+    );
+    assert.equal(root.querySelectorAll(".limit-count").length, 2);
+    stop();
+  } finally {
+    uninstall();
+  }
+});
+
+test("render shows only counts when the rules cannot be read", async () => {
+  const { uninstall } = installDom();
+  try {
+    const api = limitApi();
+    api.rules = async () => {
+      throw new Error("boom");
+    };
+    const { root, stop } = await limitPage(api);
+    assert.deepEqual(
+      [...root.querySelectorAll(".limit-count")].map((e) => e.textContent),
+      ["Failed verifications 4", "Merge checks 6"],
+    );
+    assert.equal(root.querySelectorAll(".blocked-group").length, 2);
+    stop();
+  } finally {
+    uninstall();
+  }
+});
+
+test("render reads no rules when no card hit a limit", async () => {
+  const { uninstall } = installDom();
+  try {
+    const api = createFakeApi({
+      repos: [{ hash: "AB12CD34", name: "a" }],
+      cards: [
+        {
+          key: "CO-AB12CD34-1",
+          repo: "AB12CD34",
+          id: 1,
+          type: "task",
+          subject: "s1",
+          status: "blocked",
+          blockCause: "question",
+        },
+      ],
+    });
+    const { stop } = await limitPage(api);
+    assert.equal(api.calls.filter((c) => c.method === "rules").length, 0);
+    stop();
+  } finally {
     uninstall();
   }
 });
