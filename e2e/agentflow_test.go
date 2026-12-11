@@ -1,7 +1,5 @@
 //go:build e2e
 
-// Package e2e runs a real cardout serve end to end. Its tests carry the e2e build tag, so
-// go test ./... leaves them out; make e2e runs them.
 package e2e
 
 import (
@@ -27,21 +25,10 @@ const mergeDeadline = 30 * time.Second
 
 // TestAgentFlow walks a task the way an agent does, over /mcp, from its pick to verifying and
 // a pass, then pushes a commit with its trailer and sends the push webhook, and waits for the
-// merge check to mark it merged. It runs on SQLite, and on PostgreSQL when
-// CARDOUT_TEST_PG_DSN is set.
+// merge check to mark it merged. It starts a cardout serve of its own on the fake GitHub, with
+// the binary and database driver TestMain picked.
 func TestAgentFlow(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "cardout")
-	if err := e2ekit.Build(context.Background(), bin, os.Stderr); err != nil {
-		t.Fatal(err)
-	}
-	t.Run("sqlite", func(t *testing.T) { agentFlow(t, bin, "sqlite", "") })
-	t.Run("postgres", func(t *testing.T) {
-		admin := e2ekit.AdminDSN()
-		if admin == "" {
-			t.Skipf("skipping PostgreSQL: %s is not set", e2ekit.PGEnv)
-		}
-		agentFlow(t, bin, "postgres", admin)
-	})
+	agentFlow(t, binPath, dbName, e2ekit.AdminDSN())
 }
 
 func agentFlow(t *testing.T, bin, driver, admin string) {
