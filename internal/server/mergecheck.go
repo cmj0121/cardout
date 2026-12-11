@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -473,10 +474,12 @@ func trailerSet(cs []gitsrc.Commit) map[string]bool {
 var cardKey = regexp.MustCompile(`^CO-[0-9A-F]{8}-[1-9][0-9]*$`)
 
 // recordBase stores the default-branch head as the verify base of card, which has just moved
-// to verifying: the remote head, else the repo's scan cursor, else none. It returns the card
-// as stored afterwards; a failure is logged and card returned unchanged.
+// to verifying: the remote head, else the repo's scan cursor, else none. A card that already has
+// a verify base keeps it, so a trailer that landed after its first move to verifying still counts
+// once it comes back to verifying (a routine round clears it). It returns the card as stored
+// afterwards; a failure is logged and card returned unchanged.
 func (m *MergeChecker) recordBase(ctx context.Context, card store.Card) store.Card {
-	if card.Status != "verifying" {
+	if card.Status != "verifying" || card.VerifyBase != nil {
 		return card
 	}
 	ctx = store.AllowReadOnly(ctx)
@@ -491,6 +494,57 @@ func (m *MergeChecker) recordBase(ctx context.Context, card store.Card) store.Ca
 		reqLog(ctx, &m.logger).Error().Err(err).Str("card", card.Key).Msg("verify base not recorded")
 	}
 	return card
+}
+
+// closeCard closes key for by. A task or bug that has not merged, with open cards stacked on it,
+// closes through CloseLanded when its trailer is on the default branch, so they go on; otherwise,
+// or when the branch cannot be read, through CloseCard, which blocks them.
+func (m *MergeChecker) closeCard(ctx context.Context, key, text string, by store.Actor) (store.Closed, error) {
+	if m.baseLanded(ctx, key) {
+		return m.st.CloseLanded(ctx, key, text, by)
+	}
+	return m.st.CloseCard(ctx, key, text, by)
+}
+
+// baseLanded reports whether key is a task or bug, neither merged nor closed, that has open cards
+// stacked on it and whose trailer the default branch carries, scanning the window from its
+// creation whatever its verify base. A failed read reports false.
+func (m *MergeChecker) baseLanded(ctx context.Context, key string) bool {
+	c, err := m.st.GetCard(ctx, key)
+	if err != nil || (c.Type != "task" && c.Type != "bug") || (!slices.Contains(store.OpenStatuses, c.Status) && c.Status != "blocked") {
+		return false
+	}
+	cards, err := m.st.ListCards(ctx, store.CardFilter{Repo: c.Repo, Status: store.OpenStatuses})
+	if err != nil || !slices.ContainsFunc(cards, func(d store.Card) bool { return d.StackedOn != nil && *d.StackedOn == key }) {
+		return false
+	}
+	ctx = store.AllowReadOnly(ctx)
+	repo, err := findRepo(ctx, m.st, c.Repo)
+	if err != nil || repo.URL == nil {
+		return false
+	}
+	u, err := store.ParseRepoURL(*repo.URL)
+	if err != nil {
+		return false
+	}
+	src, inst, err := m.source(ctx, c.Repo, u)
+	if err != nil {
+		return false
+	}
+	rules, err := m.st.GetRules(ctx, c.Repo)
+	if err != nil {
+		return false
+	}
+	rctx, cancel := context.WithTimeout(ctx, checkTimeout)
+	defer cancel()
+	c.VerifyBase = nil
+	sc, _, err := m.landed(rctx, src, scanBranch(rules, deref(repo.DefaultBranch)), rules.Trailer, []store.Card{c})
+	m.creds.rateLimited(inst, err)
+	if err != nil {
+		reqLog(ctx, &m.logger).Warn().Err(err).Str("card", key).Msg("closed base's landing unreadable; blocking the cards stacked on it")
+		return false
+	}
+	return len(sc.Landed) > 0
 }
 
 // head returns the default-branch head of repo for a verify base; nil when unknown.

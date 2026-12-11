@@ -469,7 +469,7 @@ export default {
   "status.unblockSend": "Unblock with this reply",
   "status.clearStackSend": "Clear the stack and unblock with this reply",
   "status.stackNote":
-    "{base}, the card this one is stacked on, was closed without merging. Unblocking clears the stack, so the card builds on the default branch.",
+    "{base}, the card this one is stacked on, was closed before the board saw it land on the default branch. Unblocking clears the stack, so the card builds on the default branch.",
   "status.approve": "Approve: to Queued",
   "status.reject": "Reject: to Initial",
   "status.closeSend": "Close with this reply",

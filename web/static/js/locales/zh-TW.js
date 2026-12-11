@@ -454,7 +454,7 @@ export default {
   "status.unblockSend": "附上回覆解除阻擋",
   "status.clearStackSend": "清除堆疊並附上回覆解除阻擋",
   "status.stackNote":
-    "這張卡堆疊的 {base} 未 merge 就關閉了。解除阻擋會一併清除堆疊，改以預設分支為基礎。",
+    "這張卡堆疊的 {base} 在看板看到它落地到預設分支之前就關閉了。解除阻擋會一併清除堆疊，改以預設分支為基礎。",
   "status.approve": "批准：移到「排隊中」",
   "status.reject": "退回：移到「初始」",
   "status.closeSend": "附上回覆關閉",
