@@ -1302,6 +1302,49 @@ Allow 15 seconds before a hard kill:
 load balancer that polls `/readyz`; the image's 30-second `HEALTHCHECK` will not notice it. In a terminal, Ctrl-C
 waits out the drain; press it twice to skip it.
 
+## One active process
+
+One `cardout serve` process serves a database at a time. Each process takes the leader lock before it opens the
+database and before it listens on `--listen`: `flock` on `<dsn>.leader.lock` for SQLite on Linux and macOS,
+`pg_advisory_lock` on a dedicated connection for PostgreSQL. A second process started on the same database is a
+standby: it waits for the lock with its `--listen` port closed, and with `--standby-listen` it answers `/healthz`
+with `200` and `/readyz` with `503 {"status":"standby"}` on that address while it waits. When the active process
+exits, or stops because its PostgreSQL lock connection was lost, a standby takes the lock, opens the database and
+starts serving.
+
+On Windows, SQLite takes no lock: nothing makes a second process wait, so it opens the same database file and is
+not a standby. Never start a second `cardout serve` on the same SQLite file there.
+
+Running two serving processes on one database is not supported. On PostgreSQL a short overlap is possible: the
+lock is released when its connection ends, and the old process notices only at its next ping of that connection,
+sent every 5 seconds with a 5-second timeout, so for some seconds it can still answer while a standby already
+serves. In that time every write of the old process is refused with `503` (`busy`,
+`this process is no longer the leader`); then it stops without a drain. Cards, sessions and tokens are in the
+database, but the state below lives only in the memory of the serving process: it is not shared with a standby and
+not handed over. A restart and a failover lose the same things, and none needs restoring by hand.
+
+| In memory                 | After a restart or failover                                                              |
+| ------------------------- | ---------------------------------------------------------------------------------------- |
+| Live event streams        | The board's streams and `GET /mcp` streams close. The board reconnects by itself and     |
+|                           | loads its data again; no change is replayed to a stream.                                 |
+| MCP sessions              | Kept while used, and for 30 idle minutes. A request with an old `Mcp-Session-Id`         |
+|                           | answers `404`; the client must initialize again. Agent tokens are stored and still work. |
+| Pending GitHub sign-ins   | Kept for 10 minutes. The board says the sign-in link expired; start again. Finished      |
+|                           | sign-ins are stored and survive.                                                         |
+| OAuth authorization codes | Kept for 5 minutes. A code not yet traded answers `invalid_grant`; the client must       |
+|                           | authorize again. Tokens already issued are stored and survive.                           |
+| Pending App installs      | Kept for 10 minutes. Linking is refused; start the install again on the board. Linked    |
+|                           | installations are stored and survive.                                                    |
+| Installation tokens       | The next read through each installation asks GitHub for a new token and the              |
+|                           | repositories it covers.                                                                  |
+| GitHub cache and pauses   | The first read of each resource is a full request, not a conditional one, and a token    |
+|                           | or installation paused by GitHub's rate limit asks GitHub again at once.                 |
+| Rate-limit buckets        | Every bucket starts full.                                                                |
+| `card_wait` slots         | Waiting calls end and the counts start at zero; the agent calls again.                   |
+| Background work           | Queued and running jobs are dropped. The merge check and the issue sync start again at   |
+|                           | their next tick.                                                                         |
+| Metrics counters          | The `cardout_*` counters start from zero.                                                |
+
 ## Metrics
 
 `/metrics` serves [Prometheus](https://prometheus.io) metrics in the text format to `GET` and `HEAD`. It is always

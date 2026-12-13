@@ -36,6 +36,9 @@ How CardOut fits together: who does what, and where the server, the agents, the 
   `verifying`, the card is merged. A `closed` card is never handled again, and a `blocked` card waits for a human.
 - **`.cardout.yaml` holds the per-repo rules.** It lives in the repository, and the rules in force are the ones
   on the latest default branch. The server reads it itself, and the board shows the rules read-only.
+- **One process serves at a time.** A second `cardout serve` on the same database waits as a standby for the leader
+  lock, and some state lives only in the serving process's memory (see
+  [One active process](modes.md#one-active-process)).
 - **Cards export to CSV** whenever you want them in a spreadsheet or another tool.
 
 ## Overview
