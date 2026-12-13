@@ -507,7 +507,8 @@ a human marks or unmarks it on the board or with `PATCH /api/v1/cards/:key` `rou
   request. `card_pass` on such a card returns it already back in `initial`.
 - **The reset** moves the card to `initial`, clears `branch`, `pr`, `passedAt`, `reviewRounds`, `verifyFailures`,
   `mergeChecks`, `mergeDueAt`, `verifyBase`, `stackedOn` and the pick, adds one to `round` and logs a
-  `reinit` event. The pick token is void; the next round needs a human to queue the card and a new pick.
+  `reinit` event. The pick token is void; the next round needs a human, or an agent at the user's request, to queue
+  the card and a new pick.
 - **Nothing waits on it.** `depends_on` or `stacked_on` naming a routine card answers `invalid`, so a coordinator
   never stacks a card on a routine card's branch: the next card of its group starts from `origin/<default>`.
 

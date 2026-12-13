@@ -1171,6 +1171,42 @@ hash 若已由同一台伺服器上的另一個 workspace 持有，不論是否 
 Drain 只在輪詢 `/readyz` 的 load balancer 後方才有幫助；映像檔每 30 秒一次的 `HEALTHCHECK` 不會察覺到它。
 在終端機中，Ctrl-C 會等完 drain；按兩次即可跳過。
 
+## 單一服務行程
+
+同一個資料庫同一時間只由一個 `cardout serve` 行程提供服務。每個行程在開啟資料庫、以及在 `--listen` 上監聽之前，
+都會先取得 leader lock：在 Linux 與 macOS 上，SQLite 對 `<dsn>.leader.lock` 做 `flock`；PostgreSQL 則在專用連線上做
+`pg_advisory_lock`。在同一個資料庫上啟動的第二個行程是 standby：它關著 `--listen` port 等待 lock，設定
+`--standby-listen` 時，等待期間在該位址以 `200` 回應 `/healthz`、以 `503 {"status":"standby"}` 回應 `/readyz`。
+服務中的行程結束，或因 PostgreSQL 持有 lock 的連線中斷而停止時，standby 取得 lock、開啟資料庫並開始服務。
+
+在 Windows 上，SQLite 不取得任何 lock：沒有東西會讓第二個行程等待，它會直接開啟同一個資料庫檔案，也不是 standby。
+在 Windows 上絕對不要對同一個 SQLite 檔案啟動第二個 `cardout serve`。
+
+不支援在同一個資料庫上同時執行兩個提供服務的行程。PostgreSQL 上可能有短暫的重疊：lock 在它的連線結束時就釋放，
+而舊行程要到下一次 ping 該連線時才會發現（每 5 秒一次，timeout 5 秒），因此有數秒的時間舊行程仍在回應，而 standby
+已開始服務。這段時間內舊行程的每次寫入都會被拒絕，回應 `503`（`busy`，`this process is no longer the leader`）；
+之後它不經 drain 直接停止。Card、session 與 token 都在資料庫裡，但下表的狀態只存在於服務中行程的記憶體：
+不與 standby 共用，也不會交接。重新啟動與 failover 失去的東西相同，而且都不需要手動復原。
+
+| 記憶體中的狀態           | 重新啟動或 failover 之後                                                             |
+| ------------------------ | ------------------------------------------------------------------------------------ |
+| 即時事件串流             | 看板的串流與 `GET /mcp` 串流關閉。看板會自行重新連線並重新載入資料；變更不會重播     |
+|                          | 給串流。                                                                             |
+| MCP session              | 使用中以及閒置 30 分鐘內保留。帶舊 `Mcp-Session-Id` 的請求回 `404`；用戶端必須重新   |
+|                          | initialize。Agent token 已儲存，仍然有效。                                           |
+| 進行中的 GitHub 登入     | 保留 10 分鐘。看板會說登入連結已過期；請重新開始。已完成的登入已儲存，不受影響。     |
+| OAuth authorization code | 保留 5 分鐘。尚未兌換的 code 回 `invalid_grant`；用戶端必須重新授權。已發出的 token  |
+|                          | 已儲存，不受影響。                                                                   |
+| 進行中的 GitHub App 安裝 | 保留 10 分鐘。連結會被拒絕；請在看板上重新開始安裝。已連結的 installation 已儲存，   |
+|                          | 不受影響。                                                                           |
+| Installation token       | 每個 installation 的下一次讀取會向 GitHub 取得新的 token 與它涵蓋的儲存庫。          |
+| GitHub 回應快取與暫停    | 每項資源的第一次讀取是完整請求而非條件式請求；因 GitHub rate limit 而暫停的 token 或 |
+|                          | installation 會立即再次詢問 GitHub。                                                 |
+| Rate limit 的 bucket     | 每個 bucket 從全滿開始。                                                             |
+| `card_wait` 名額         | 等待中的呼叫結束，計數從零開始；agent 再呼叫一次即可。                               |
+| 背景工作                 | 排隊中與執行中的工作直接捨棄。Merge check 與 issue sync 在下一個 tick 重新開始。     |
+| Metrics 計數器           | `cardout_*` 計數器從零開始。                                                         |
+
 ## Metrics
 
 `/metrics` 以文字格式向 `GET` 與 `HEAD` 提供 [Prometheus](https://prometheus.io) metrics。它一律啟用，且只回應

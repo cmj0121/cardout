@@ -97,7 +97,8 @@ depend on or stack on a routine task.
 
 When the user asks for the filed cards to be worked, `mcp__cardout__card_queue` (`agent`, `key`, `text?`) each task
 or bug, or an epic or story to queue every `initial` task and bug beneath it. `mcp__cardout__card_unqueue` takes
-unpicked cards back to `initial`.
+unpicked cards back to `initial`. Only the coordinator calls them, and only when the user asks for filed cards to be
+worked or confirms a manual goal. A worker (sub-agent) never calls them, and `auto` never queues.
 
 **Converting a card.** Change a card's type (a story into an epic, a task into a bug) only when the user asks for it.
 First call `mcp__cardout__card_convert` (`agent`, `key`, `type`, `mode?`) with `dry_run` `true`, show the user every
@@ -149,7 +150,7 @@ cards are no longer confirmed by a person; a manual goal still asks for its one 
 [Goal planning](references/protocol.md#goal-planning)) works in a detached checkout of `origin/<default>`
 (`git worktree add --detach --end-of-options "<path>" "origin/<default>"`), never on a card branch, and counts
 against `rules.parallel`. A `plan-goal` plans an empty epic into stories and an empty story into tasks and bugs;
-the cards it files land in `initial`: a human queues them.
+the cards it files land in `initial`: a sub-agent never queues them, and `auto` never does; they wait for the user.
 
 ### 2. Run list
 

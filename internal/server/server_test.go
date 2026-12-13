@@ -76,6 +76,18 @@ func TestVersionJSON(t *testing.T) {
 	}
 }
 
+func TestJSUnitTestsNotServed(t *testing.T) {
+	if rec := serve(t, "/js/api.js", nil); rec.Code != http.StatusOK {
+		t.Fatalf("GET /js/api.js = %d, want 200", rec.Code)
+	}
+	if rec := serve(t, "/js/api.test.js", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("GET /js/api.test.js = %d, want 404", rec.Code)
+	}
+	if body := serve(t, "/js/", nil).Body.String(); !strings.Contains(body, "api.js") || strings.Contains(body, ".test.js") {
+		t.Errorf("GET /js/ lists %q, want api.js and no *.test.js", body)
+	}
+}
+
 func TestIndexServedWithNoCache(t *testing.T) {
 	rec := serve(t, "/", nil)
 	if rec.Code != http.StatusOK {

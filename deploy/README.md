@@ -20,6 +20,13 @@ or `postgres`), `CARDOUT_DB_DSN` (default `cardout.db`), the optional `CARDOUT_G
 [service mode](#service-mode), `CARDOUT_TOKEN` and `CARDOUT_OWNER`. A relative `CARDOUT_DB_DSN` and `--data-dir`
 resolve against the service's working directory.
 
+The same holds for the settings that have a default: `CARDOUT_WORKSPACES_PER_USER` and `CARDOUT_GIT_HOSTS`
+([Workspaces](../docs/modes.md#workspaces)), `CARDOUT_ADMINS`, `CARDOUT_GRACE_DAYS` and the three
+`CARDOUT_RATE_LIMIT_*` ([Plans and rate limits](../docs/modes.md#plans-and-rate-limits)), `CARDOUT_GITHUB_URL` and
+`CARDOUT_GITHUB_API_URL` for a GitHub Enterprise Server, and `CARDOUT_LOG_FORMAT` ([Logs](../docs/modes.md#logs)).
+`compose.yaml` passes each of them from `.env` to the container, and one left unset or empty keeps its default;
+[`.env.example`](../.env.example) lists them all.
+
 ## Stopping takes up to 10 seconds
 
 On SIGTERM cardout first drains for 5s (`/readyz` answers 503 `draining`, new event streams are refused,

@@ -96,7 +96,8 @@ initial ──> queued ──> ... ──> verifying ──card_pass──> pass
 - **Reset.** The board then moves it back to `initial`, clears `branch`, `pr`, `passedAt`, `reviewRounds`,
   `verifyFailures`, `mergeChecks`, `verifyBase` and `stackedOn`, logs a `reinit` event and adds one to `round`
   (the rounds finished so far). The activity stays on the same card.
-- **Next round.** Only a human queues it again. A human closing it ends the routine.
+- **Next round.** It starts when a human, or the coordinator when the user asks, queues it again; a worker and
+  `auto` never do. A human closing it ends the routine.
 - **No dependencies, no stacks.** A routine card never stays `merged`, so a card waiting on it would wait forever:
   `depends_on` or `stacked_on` naming a routine card answers `invalid`, and a card that others depend on or stack
   on cannot be made routine.
@@ -379,6 +380,9 @@ Drop cards that are `blocked`, `merged`, `closed` or already picked; never add c
 (`skipped (replaced by <key>)`). A manual goal lists the matched cards and asks the user to confirm once, then queues
 the confirmed `initial` cards and runs to the end without asking again. A matched `verifying` goal gets
 `verify-goal`; a matched empty goal in `queued` or `planning` gets `plan-goal`.
+
+Only the coordinator calls `card_queue` or `card_unqueue`, and only when the user asks for filed cards to be worked
+or confirms a manual goal. A worker never calls them, and `auto` never queues.
 
 ### Run list
 

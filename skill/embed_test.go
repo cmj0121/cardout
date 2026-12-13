@@ -2242,3 +2242,26 @@ func TestSkillNamesSameCallCardsByRef(t *testing.T) {
 		}
 	}
 }
+
+// TestSkillQueueRule checks that every skill text states the same queue rule: the coordinator queues only when
+// the user asks or confirms a manual goal, and no text leaves queueing to a human alone.
+func TestSkillQueueRule(t *testing.T) {
+	for _, path := range []string{
+		"cardout/SKILL.md", "agent/AGENTS.md", "cardout/references/protocol.md", "cardout/references/lifecycle.md",
+		"cardout/references/working-a-card.md",
+	} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		text := strings.ToLower(string(data))
+		if want := "confirms a manual goal"; !strings.Contains(text, want) {
+			t.Errorf("%s never mentions %q", path, want)
+		}
+		for _, gone := range []string{"only a human queues", "a human queues them"} {
+			if strings.Contains(text, gone) {
+				t.Errorf("%s still says %q", path, gone)
+			}
+		}
+	}
+}
