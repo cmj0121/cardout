@@ -585,10 +585,10 @@ func TestFairPool(t *testing.T) {
 
 	// a job still waiting for a slot when ctx ends does not run
 	cctx, cancel := context.WithCancel(ctx)
-	hold := make(chan struct{})
+	hold, holding := make(chan struct{}), make(chan struct{})
 	p = newFairPool(1)
-	p.run(cctx, 1, "a", false, func() { started <- struct{}{}; <-hold })
-	<-started
+	p.run(cctx, 1, "a", false, func() { close(holding); <-hold })
+	<-holding // "a" has the only slot, so "b" can only wait for it
 	var ran atomic.Bool
 	p.run(cctx, 1, "b", false, func() { ran.Store(true) })
 	cancel()
