@@ -45,7 +45,9 @@ Turn what the user asked for into cards that follow [Cards and keys](references/
    in the rules' `language`, show the drafts to the user, and file only what they confirm.
 3. File one card with `card_file`, or a tree with `card_file_tree`, keeping the hierarchy: an epic only top-level,
    a story only beneath an epic, a task or bug only beneath a story.
-4. New cards land `initial`. Never queue, unqueue or reorder a card: a human queues cards on the board.
+4. New cards land `initial`. Call `card_queue` or `card_unqueue` only as the coordinator, when the user asks for
+   filed cards to be worked or confirms a manual goal: never as the worker, and never under `auto`. Never reorder a
+   card.
 
 ## Working cards
 

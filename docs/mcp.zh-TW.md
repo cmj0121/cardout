@@ -458,7 +458,7 @@ Routine task 是在同一張 card 上一輪一輪反覆處理的 task（見[生�
   card 已回到 `initial`。
 - **重設**把 card 移回 `initial`，清掉 `branch`、`pr`、`passedAt`、`reviewRounds`、`verifyFailures`、
   `mergeChecks`、`mergeDueAt`、`verifyBase`、`stackedOn` 與認領，把 `round` 加一，並記一筆 `reinit`
-  event。認領 token 隨之失效；下一輪需要人類把 card 排入佇列，再重新認領。
+  event。認領 token 隨之失效；下一輪需要人類，或應使用者要求的 agent，把 card 排入佇列，再重新認領。
 - **沒有 card 等它。** `depends_on` 或 `stacked_on` 指向 routine card 會回應 `invalid`，所以協調者絕不把 card 疊在
   routine card 的 branch 上：同一 group 的下一張 card 從 `origin/<default>` 開始。
 

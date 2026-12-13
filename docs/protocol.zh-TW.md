@@ -91,7 +91,8 @@ initial ──> queued ──> ... ──> verifying ──card_pass──> pass
 - **重設。** 看板隨後把它移回 `initial`，清掉 `branch`、`pr`、`passedAt`、`reviewRounds`、`verifyFailures`、
   `mergeChecks`、`verifyBase` 與 `stackedOn`，記一筆 `reinit` event，並把 `round`（目前已完成的輪數）加一。Activity
   留在同一張 card 上。
-- **下一輪。** 只有人能再次把它排入佇列。人關閉它，就是結束這項例行工作。
+- **下一輪。** 人，或使用者要求時的 coordinator，再次把它排入佇列時開始；worker 與 `auto` 絕不這麼做。人關閉它，
+  就是結束這項例行工作。
 - **不能被依賴、不能被堆疊。** Routine card 永遠不會停在 `merged`，等它的 card 會永遠等下去：`depends_on` 或
   `stacked_on` 指向 routine card 會回應 `invalid`；被其他 card 依賴或堆疊的 card 也不能設成 routine。
 - **它的 parent** 照一般 task 推導狀態：一輪進行中是 `queued`；兩輪之間、其他子 card 都已結束時是 `initial`；只要有
@@ -338,6 +339,9 @@ checkout：它絕不寫程式碼、commit、推送、開 pull request、建立 b
 （`left for <agent> agents`），被另一張未結束 card 取代的 card 也一樣（`skipped (replaced by <key>)`）。手動指定的
 目標會列出比對到的 card 並請使用者確認一次，然後把確認過的 `initial` card 排入佇列，一路執行到結束不再詢問。比對到的
 `verifying` 目標得到 `verify-goal`；比對到的 `queued` 或 `planning` 空目標得到 `plan-goal`。
+
+只有 coordinator 會呼叫 `card_queue` 或 `card_unqueue`，而且只在使用者要求處理已建立的 card，或確認手動指定的目標時。
+Worker 絕不呼叫它們，`auto` 也絕不把 card 排入佇列。
 
 ### 執行清單
 

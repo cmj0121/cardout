@@ -68,26 +68,29 @@ Queueing an epic or story orders the cards it queues by their `depends_on` withi
 board positions, logging a `reorder` event on each card that moves; a dependency cycle within the batch returns
 `invalid` naming its keys and queues nothing. Queueing one task or bug never reorders.
 
-| Tool                         | Who       | Effect                                                                 |
-| ---------------------------- | --------- | ---------------------------------------------------------------------- |
-| `mcp__cardout__card_queue`   | any agent | `initial` → `queued`; on an epic/story, every `initial` task/bug.      |
-|                              |           | An empty goal: itself.                                                 |
-| `mcp__cardout__card_unqueue` | any agent | Unpicked `queued` → `initial`; on an epic/story, every such task/bug.  |
-|                              |           | An empty goal: itself.                                                 |
-| `mcp__cardout__card_pick`    | any agent | Hold the card. Status unchanged (or `blocked` for missing AC).         |
-| `mcp__cardout__card_status`  | holder    | Next status with a comment; back to `processing` on a change request.  |
-| `mcp__cardout__card_comment` | holder    | Leave a work note. Renews the pick.                                    |
-| `mcp__cardout__card_renew`   | holder    | Renew the pick without a move or comment.                              |
-| `mcp__cardout__card_fail`    | holder    | Verification failed: back to `processing`; `blocked` at `maxRetries`.  |
-| `mcp__cardout__card_status`  | holder    | With `changes_requested` `true`: `verifying` → `processing` after a    |
-| (`changes_requested`)        |           | review asked for changes; `blocked` at `maxReviewRounds`.              |
-| `mcp__cardout__card_pass`    | holder    | Verification passed. Stays `verifying`; the server's merge check runs. |
-|                              |           | An epic or story: `merged`.                                            |
-| `mcp__cardout__card_block`   | holder    | Hand the card to a human with what it needs. Clears the pick.          |
-|                              |           | `cause`: see [Block cause](protocol.md#block-cause).                   |
-| `mcp__cardout__card_close`   | holder    | End a card that is no longer needed, saying why. Clears the pick.      |
-| `mcp__cardout__card_release` | holder    | Let go of the card, with an optional note. Status unchanged.           |
-| `mcp__cardout__card_link`    | holder    | Record the branch, pull request, `stacked_on` base and `depends_on`.   |
+Only the coordinator queues or unqueues, when the user asks for filed cards to be worked or confirms a manual goal;
+a worker never does, and `auto` never queues.
+
+| Tool                         | Who         | Effect                                                                 |
+| ---------------------------- | ----------- | ---------------------------------------------------------------------- |
+| `mcp__cardout__card_queue`   | coordinator | `initial` → `queued`; on an epic/story, every `initial` task/bug.      |
+|                              |             | An empty goal: itself.                                                 |
+| `mcp__cardout__card_unqueue` | coordinator | Unpicked `queued` → `initial`; on an epic/story, every such task/bug.  |
+|                              |             | An empty goal: itself.                                                 |
+| `mcp__cardout__card_pick`    | any agent   | Hold the card. Status unchanged (or `blocked` for missing AC).         |
+| `mcp__cardout__card_status`  | holder      | Next status with a comment; back to `processing` on a change request.  |
+| `mcp__cardout__card_comment` | holder      | Leave a work note. Renews the pick.                                    |
+| `mcp__cardout__card_renew`   | holder      | Renew the pick without a move or comment.                              |
+| `mcp__cardout__card_fail`    | holder      | Verification failed: back to `processing`; `blocked` at `maxRetries`.  |
+| `mcp__cardout__card_status`  | holder      | With `changes_requested` `true`: `verifying` → `processing` after a    |
+| (`changes_requested`)        |             | review asked for changes; `blocked` at `maxReviewRounds`.              |
+| `mcp__cardout__card_pass`    | holder      | Verification passed. Stays `verifying`; the server's merge check runs. |
+|                              |             | An epic or story: `merged`.                                            |
+| `mcp__cardout__card_block`   | holder      | Hand the card to a human with what it needs. Clears the pick.          |
+|                              |             | `cause`: see [Block cause](protocol.md#block-cause).                   |
+| `mcp__cardout__card_close`   | holder      | End a card that is no longer needed, saying why. Clears the pick.      |
+| `mcp__cardout__card_release` | holder      | Let go of the card, with an optional note. Status unchanged.           |
+| `mcp__cardout__card_link`    | holder      | Record the branch, pull request, `stacked_on` base and `depends_on`.   |
 
 Reading needs no holder: `mcp__cardout__card_list` (`repo`, `status?`, `type?`, `parent?`, in board order),
 `mcp__cardout__card_get` (`key`, with activity and comments), `mcp__cardout__card_tree` (`key`),
