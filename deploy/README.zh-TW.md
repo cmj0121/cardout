@@ -21,6 +21,13 @@ client 位址與 scheme。
 以及 [service 模式](#service-模式)下的 `CARDOUT_TOKEN` 與 `CARDOUT_OWNER`。
 相對路徑的 `CARDOUT_DB_DSN` 與 `--data-dir` 以服務的工作目錄為基準解析。
 
+有預設值的設定也一樣：`CARDOUT_WORKSPACES_PER_USER` 與 `CARDOUT_GIT_HOSTS`
+（[Workspace](../docs/modes.zh-TW.md#workspace)）、`CARDOUT_ADMINS`、`CARDOUT_GRACE_DAYS` 與三個
+`CARDOUT_RATE_LIMIT_*`（[方案與 rate limit](../docs/modes.zh-TW.md#方案與-rate-limit)）、GitHub Enterprise Server 用的
+`CARDOUT_GITHUB_URL` 與 `CARDOUT_GITHUB_API_URL`，以及 `CARDOUT_LOG_FORMAT`（[日誌](../docs/modes.zh-TW.md#日誌)）。
+`compose.yaml` 會把它們從 `.env` 逐一傳入 container，未設定或留空的維持預設值；
+[`.env.example`](../.env.example) 列出全部。
+
 ## 停止最多需要 10 秒
 
 收到 SIGTERM 時，cardout 會先 drain 5 秒（`/readyz` 回應 503 `draining`，新的事件串流會被拒絕，

@@ -448,6 +448,38 @@ grep -qx 'secrets/' "$root/.dockerignore" || { case_name=dockerignore; fail "sec
 grep -qx 'compose.override.yaml' "$root/.dockerignore" ||
 	{ case_name=dockerignore; fail "compose.override.yaml is in the build context"; }
 
+# Every CARDOUT_* variable the binary reads must reach the container: the names are the string
+# literals of cmd/cardout, the keys those of x-cardout's environment in compose.yaml.
+case_name=env-passthrough
+# Read by the binary and intentionally not passed to the server container:
+#   CARDOUT_URL  the server `cardout clone` asks; a client setting the server never reads.
+not_passed="CARDOUT_URL"
+env_read=$(find "$root/cmd/cardout" -name '*.go' ! -name '*_test.go' -exec grep -ohE '"CARDOUT_[A-Z0-9_]+"' {} + |
+	tr -d '"' | sort -u)
+env_passed=$(awk '/^x-cardout:/ { on = 1; next } /^[^ #]/ { on = 0 } on && /^  [a-z_]+:/ { env = /^  environment:/ }
+	on && env && /^    CARDOUT_[A-Z0-9_]+:/ { print $1, $2 }' "$root/compose.yaml")
+for name in CARDOUT_SECRET CARDOUT_LOG_FORMAT; do
+	grep -qx "$name" <<<"$env_read" || fail "$name not found in cmd/cardout: the variable list is not derived"
+done
+for name in $env_read; do
+	case " $not_passed " in *" $name "*) continue ;; esac
+	grep -q "^$name: " <<<"$env_passed" || fail "compose.yaml does not pass $name to the container"
+done
+for name in $not_passed; do
+	grep -qx "$name" <<<"$env_read" || fail "$name is no longer read by cmd/cardout: drop it from not_passed"
+done
+# Each key takes the same-named variable; only the two database settings have a compose default.
+while read -r key value; do
+	name=${key%:}
+	case "$name" in
+	CARDOUT_DB_DRIVER) default=sqlite ;;
+	CARDOUT_DB_DSN) default=/data/cardout.db ;;
+	*) default= ;;
+	esac
+	want='${'"$name:-$default"'}'
+	[ "$value" = "$want" ] || fail "$name is set to $value, want $want"
+done <<<"$env_passed"
+
 # The rendered compose file and the adapted Caddyfile need the real docker (or caddy);
 # a copy without .env or compose.override.yaml keeps the local setup out of it.
 cfg="$work/cfg"
@@ -476,6 +508,33 @@ if docker compose version >/dev/null 2>&1; then
 		python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["proxy"]["environment"]["CARDOUT_PROXY_TRUSTED"])') ||
 		fail "compose config failed"
 	[ "$got" = "10.0.0.0/8" ] || fail "CARDOUT_PROXY_TRUSTED not passed to the proxy: $got"
+
+	# The settings compose gives no default reach both colors as set, and empty (which the
+	# server reads as unset, so its own default applies) when .env leaves them out.
+	settings="CARDOUT_ADMINS=octocat,hubot CARDOUT_RATE_LIMIT_TOKEN=900 CARDOUT_RATE_LIMIT_WORKSPACE=4000
+		CARDOUT_RATE_LIMIT_IP=0 CARDOUT_WORKSPACES_PER_USER=5 CARDOUT_GIT_HOSTS=github.com,git.example.com
+		CARDOUT_GRACE_DAYS=7 CARDOUT_LOG_FORMAT=json CARDOUT_GITHUB_URL=https://ghe.example.com
+		CARDOUT_GITHUB_API_URL=https://ghe.example.com/api/v3"
+	color_env() {
+		python3 -c '
+import json, sys
+services = json.load(sys.stdin)["services"]
+for arg in sys.argv[1:]:
+    name = arg.split("=", 1)[0]
+    for color in ("cardout-blue", "cardout-green"):
+        print(color, name + "=" + str(services[color]["environment"].get(name)))' "$@"
+	}
+	case_name=env-passthrough-set
+	# shellcheck disable=SC2086 # one word per setting
+	got=$(compose_config $settings | color_env $settings) || fail "compose config failed"
+	want=$(for s in $settings; do printf '%s\n' "cardout-blue $s" "cardout-green $s"; done)
+	[ "$got" = "$want" ] || fail "settings not passed to the container: $got"
+
+	case_name=env-passthrough-unset
+	# shellcheck disable=SC2086
+	got=$(compose_config | color_env $settings) || fail "compose config failed"
+	want=$(for s in $settings; do printf '%s\n' "cardout-blue ${s%%=*}=" "cardout-green ${s%%=*}="; done)
+	[ "$got" = "$want" ] || fail "an unset setting is not empty in the container: $got"
 
 	case_name=log-caps
 	got=$(compose_config | python3 -c '
