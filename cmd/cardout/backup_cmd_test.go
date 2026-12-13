@@ -153,6 +153,19 @@ func TestBackupCommandsRefusePostgres(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "pg_dump") {
 		t.Fatalf("backup on postgres: err = %v", err)
 	}
+	const secretDSN = "postgres://cardout:hunter2secret@127.0.0.1:1/cardout"
+	t.Setenv(dbDSNEnv, secretDSN)
+	var logs strings.Builder
+	piped := (&BackupCmd{File: "-"}).Run(zerolog.New(&logs))
+	if piped == nil || piped.Error() != err.Error() {
+		t.Fatalf("backup to stdout on postgres: err = %v, want %v", piped, err)
+	}
+	if said := piped.Error() + logs.String(); strings.Contains(said, "hunter2secret") || strings.Contains(said, "127.0.0.1:1") {
+		t.Fatalf("backup to stdout on postgres leaks the DSN: %s", said)
+	}
+	if left, _ := filepath.Glob("postgres:*"); len(left) != 0 {
+		t.Fatalf("staging left for a postgres DSN: %v", left)
+	}
 	t.Setenv(dbDSNEnv, "postgres://cardout@127.0.0.1:1/cardout")
 	err = (&RestoreCmd{File: filepath.Join(t.TempDir(), "b.db")}).Run(zerolog.Nop())
 	if err == nil || !strings.Contains(err.Error(), "pg_restore") {

@@ -24,7 +24,9 @@ func (c *BackupCmd) Run(logger zerolog.Logger) (err error) {
 		return err
 	}
 	ctx := context.Background()
-	if c.File != "-" {
+	// A PostgreSQL DSN is a URL holding the password, never a path to stage beside: store.Backup
+	// refuses it before it touches dst.
+	if c.File != "-" || cfg.Driver != "sqlite" {
 		if err := store.Backup(ctx, cfg, c.File); err != nil {
 			return err
 		}
