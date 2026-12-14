@@ -1409,7 +1409,7 @@ agent tools through a container, run it in [service mode](#service-mode).
 Build and run it:
 
 ```sh
-docker build -t cardout:dev .
+docker build -f deploy/Dockerfile -t cardout:dev .
 docker run --stop-timeout 15 -p 8080:8080 -v cardout-data:/data cardout:dev \
   serve --listen 0.0.0.0:8080 --public-url http://localhost:8080
 ```

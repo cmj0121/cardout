@@ -1266,7 +1266,7 @@ lock 已無法確認，因此視同 lock 遺失：伺服器以同樣方式記下
 建置並執行：
 
 ```sh
-docker build -t cardout:dev .
+docker build -f deploy/Dockerfile -t cardout:dev .
 docker run --stop-timeout 15 -p 8080:8080 -v cardout-data:/data cardout:dev \
   serve --listen 0.0.0.0:8080 --public-url http://localhost:8080
 ```
