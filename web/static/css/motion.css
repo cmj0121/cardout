@@ -1,0 +1,15 @@
+/* Reduced motion: the one override that stops every animation and transition; it follows the rules it calms. */
+
+/* Reduced motion: nothing moves. The rules above calm their own parts; this
+   one stops every animation and transition, a new one included, so a change
+   still lands at once in its final state. JS motion (flip.js) checks the
+   same query. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
+  ::backdrop {
+    animation: none !important;
+    transition: none !important;
+  }
+}

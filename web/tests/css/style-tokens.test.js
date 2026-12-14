@@ -1,15 +1,12 @@
-// style.css keeps its design values in tokens: colours live only in :root and
+// The stylesheet keeps its design values in tokens: colours live only in :root and
 // the dark theme's :root, spacing, radii, shadows and type sizes outside
 // them use var(--…) or a value from the exception lists below, and every
 // .icon takes its size from the --icon-size tokens.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readCss } from "../support/sources.js";
 
-const CSS = readFileSync(
-  new URL("../../static/style.css", import.meta.url),
-  "utf8",
-);
+const CSS = readCss();
 
 // Lengths any token-only property may still write out: no size at all, and
 // hairlines for borders, rings and insets.

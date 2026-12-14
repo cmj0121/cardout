@@ -603,7 +603,7 @@ export function setIcon(host, name, active) {
 }
 
 // The one tooltip. Its host shows it on hover and keyboard focus, as long as
-// the tip is the host's direct child (see .tip in style.css).
+// the tip is the host's direct child (see .tip in css/toolbar.css).
 export function tip(text, attrs = {}) {
   return h("span", { ...attrs, class: "tip", role: "tooltip" }, text);
 }

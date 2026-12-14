@@ -1,24 +1,19 @@
 // Keyboard focus is always seen and motion stops when the user asks: read from
-// style.css and the view sources, so a new rule or view is checked as well,
+// the stylesheet and the view sources, so a new rule or view is checked as well,
 // plus the dialog focus helpers on fake nodes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
 
 import { modalFocus, tabbables, tabWrap } from "../static/js/lib/dom.js";
 import { play } from "../static/js/lib/flip.js";
+import { readCss, readModules, readStatic } from "./support/sources.js";
 
-const STATIC = new URL("../static/", import.meta.url);
-const CSS = readFileSync(new URL("style.css", STATIC), "utf8");
+const CSS = readCss();
 
-const read = (dir) =>
-  readdirSync(new URL(dir, STATIC))
-    .filter((f) => f.endsWith(".js") && !f.endsWith(".test.js"))
-    .map((f) => [`${dir}${f}`, readFileSync(new URL(dir + f, STATIC), "utf8")]);
 const SOURCES = [
-  ...read("js/lib/"),
-  ...read("js/views/"),
-  ["app.js", readFileSync(new URL("app.js", STATIC), "utf8")],
+  ...readModules("js/lib/"),
+  ...readModules("js/views/"),
+  ["app.js", readStatic("app.js")],
 ];
 
 // Every rule as { scope, selector, decls }: the at-rules it sits in, its

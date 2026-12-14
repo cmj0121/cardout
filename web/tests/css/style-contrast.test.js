@@ -1,15 +1,12 @@
-// The theme tokens in style.css meet WCAG AA in the light and dark theme: text
+// The theme tokens in css/tokens.css meet WCAG AA in the light and dark theme: text
 // at 4.5:1 against the surface it sits on, and the parts of controls, rings
 // and icons a reader must see at 3:1. Each pair below names where it is used,
 // so a colour change that drops a pair below the line fails here first.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readCss } from "../support/sources.js";
 
-const CSS = readFileSync(
-  new URL("../../static/style.css", import.meta.url),
-  "utf8",
-).replace(/\/\*[\s\S]*?\*\//g, "");
+const CSS = readCss().replace(/\/\*[\s\S]*?\*\//g, "");
 
 const TEXT = 4.5;
 const NON_TEXT = 3;
@@ -17,7 +14,7 @@ const NON_TEXT = 3;
 // The custom properties declared in the first block whose head matches `head`.
 function block(src, head) {
   const found = src.match(head);
-  assert.ok(found, `style.css has ${head}`);
+  assert.ok(found, `the stylesheet has ${head}`);
   const open = found.index + found[0].length - 1;
   const close = src.indexOf("}", open);
   const tokens = {};
@@ -272,7 +269,7 @@ test("avatar initials reach 4.5:1 on every hue", () => {
   }
 });
 
-test("every text colour in style.css is checked", () => {
+test("every text colour in the stylesheet is checked", () => {
   const checked = new Set(
     TEXT_PAIRS.map(([fg]) => fg.match(/^var\((--[\w-]+)\)$/)?.[1]),
   );
