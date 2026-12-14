@@ -9,7 +9,7 @@ import {
   landingSeed,
   measure,
   play,
-} from "../static/js/flip.js";
+} from "../../static/js/lib/flip.js";
 
 const at = (entries) =>
   new Map(entries.map(([key, left, top]) => [key, { left, top }]));

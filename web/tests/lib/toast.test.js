@@ -7,7 +7,7 @@ import {
   TOAST_MS,
   notice,
   toast,
-} from "../static/js/toast.js";
+} from "../../static/js/lib/toast.js";
 
 class FakeNode {
   constructor(tag) {

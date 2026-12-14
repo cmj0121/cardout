@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 
 import { createFakeApi } from "../support/fake-api.js";
 import { installDom } from "../support/fake-dom.js";
-import { TYPES } from "../../static/js/model.js";
-import { setLocale } from "../../static/js/i18n.js";
+import { TYPES } from "../../static/js/lib/model.js";
+import { setLocale } from "../../static/js/lib/i18n.js";
 import {
   BLOCK_GROUPS,
   batchClose,

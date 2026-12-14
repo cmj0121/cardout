@@ -1,5 +1,5 @@
-import { h, icon, tip as tipEl } from "../dom.js";
-import { formatDay, formatTime, t } from "../i18n.js";
+import { h, icon, tip as tipEl } from "../lib/dom.js";
+import { formatDay, formatTime, t } from "../lib/i18n.js";
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;

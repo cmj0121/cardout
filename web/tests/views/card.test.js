@@ -1711,7 +1711,7 @@ test("File proposed cards in the toolbar files them beneath the goal", () =>
 test("a refused filing redraws the card behind the dialog", () =>
   modalOnScreen(proposing).then(async (m) => {
     try {
-      const { ApiError } = await import("../../static/js/api.js");
+      const { ApiError } = await import("../../static/js/lib/api.js");
       m.api.fileTrees = async () => {
         throw new ApiError("forbidden", "the goal moved on", 409);
       };

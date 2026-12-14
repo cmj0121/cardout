@@ -8,7 +8,7 @@ import {
   createFollower,
   editing,
   trackDrag,
-} from "../static/js/live.js";
+} from "../../static/js/lib/live.js";
 
 // An EventSource stand-in: each instance is kept so a test can drive it.
 function fakeEventSource() {

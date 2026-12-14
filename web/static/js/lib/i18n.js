@@ -1,8 +1,8 @@
 // The UI's languages: every string a person reads comes from a dictionary in
 // ./locales, looked up by key with t(). Card content (subject, summary, AC,
 // comments) is the user's own and never goes through here.
-import en from "./locales/en.js";
-import zhTW from "./locales/zh-TW.js";
+import en from "../locales/en.js";
+import zhTW from "../locales/zh-TW.js";
 
 // Each locale: its dictionary and the name it shows in the language picker,
 // written in that language so a reader finds their own.

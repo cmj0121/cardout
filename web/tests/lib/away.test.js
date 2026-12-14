@@ -10,7 +10,7 @@ import {
   disableNotify,
   enableNotify,
   notifyState,
-} from "../static/js/away.js";
+} from "../../static/js/lib/away.js";
 
 function fakeDocument(state = "visible") {
   const listeners = new Set();

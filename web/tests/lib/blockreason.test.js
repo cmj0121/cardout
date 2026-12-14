@@ -1,7 +1,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 
-import { installDom } from "./support/fake-dom.js";
+import { installDom } from "../support/fake-dom.js";
 import {
   BLOCK_CAUSES,
   SUMMARY_MAX,
@@ -11,10 +11,10 @@ import {
   causeGroup,
   causeLabel,
   clip,
-} from "../static/js/blockreason.js";
-import { setLocale } from "../static/js/i18n.js";
-import en from "../static/js/locales/en.js";
-import zhTW from "../static/js/locales/zh-TW.js";
+} from "../../static/js/lib/blockreason.js";
+import { setLocale } from "../../static/js/lib/i18n.js";
+import en from "../../static/js/locales/en.js";
+import zhTW from "../../static/js/locales/zh-TW.js";
 
 let dom;
 before(() => (dom = installDom()));

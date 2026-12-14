@@ -1,7 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { SETUP_TABS, inWorkspace, parse, scoped } from "../static/js/router.js";
+import {
+  SETUP_TABS,
+  inWorkspace,
+  parse,
+  scoped,
+} from "../../static/js/lib/router.js";
 
 test("parse maps each hash route to its name, params and query", () => {
   const cases = [

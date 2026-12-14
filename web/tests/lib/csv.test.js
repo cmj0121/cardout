@@ -1,7 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { CSV_COLUMNS, csvCell, csvFilename, toCSV } from "../static/js/csv.js";
+import {
+  CSV_COLUMNS,
+  csvCell,
+  csvFilename,
+  toCSV,
+} from "../../static/js/lib/csv.js";
 
 const card = {
   key: "CO-3F9A1B2C-42",

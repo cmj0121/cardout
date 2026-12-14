@@ -1,7 +1,7 @@
 import { afterEach, before, test } from "node:test";
 import assert from "node:assert/strict";
 
-import { setLocale } from "../../static/js/i18n.js";
+import { setLocale } from "../../static/js/lib/i18n.js";
 import {
   languageField,
   languageSelect,

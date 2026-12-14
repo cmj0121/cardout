@@ -2,7 +2,7 @@ import { before, test } from "node:test";
 import assert from "node:assert/strict";
 
 import { createFakeApi } from "../support/fake-api.js";
-import { ApiError } from "../../static/js/api.js";
+import { ApiError } from "../../static/js/lib/api.js";
 import {
   authFix,
   authNotice,

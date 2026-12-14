@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { installDom } from "../support/fake-dom.js";
-import { setLocale } from "../../static/js/i18n.js";
+import { setLocale } from "../../static/js/lib/i18n.js";
 import { batchResults, createBatch } from "../../static/js/views/batch.js";
 
 const card = (repo, id) => ({ key: `CO-${repo}-${id}`, repo, id });

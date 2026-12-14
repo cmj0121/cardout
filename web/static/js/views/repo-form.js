@@ -1,8 +1,8 @@
-import { signInURL } from "../auth.js";
-import { h, iconAction, setBusy } from "../dom.js";
-import { parseRepoURL } from "../repourl.js";
+import { signInURL } from "../lib/auth.js";
+import { h, iconAction, setBusy } from "../lib/dom.js";
+import { parseRepoURL } from "../lib/repourl.js";
 import { sentence, trackDirty } from "./create.js";
-import { t } from "../i18n.js";
+import { t } from "../lib/i18n.js";
 
 const invalid = (message, field) =>
   Object.assign(new Error(message), { field });

@@ -1,7 +1,7 @@
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 
-import { parse } from "../../static/js/router.js";
+import { parse } from "../../static/js/lib/router.js";
 import { render } from "../../static/js/views/signin.js";
 
 class FakeNode {

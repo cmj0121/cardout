@@ -2,7 +2,7 @@ import { before, test } from "node:test";
 import assert from "node:assert/strict";
 
 import { DEFAULT_RULES, createFakeApi } from "../support/fake-api.js";
-import { STATUSES } from "../../static/js/model.js";
+import { STATUSES } from "../../static/js/lib/model.js";
 import {
   SETUP_STATUSES,
   cardsText,

@@ -1,7 +1,7 @@
 // The workspace import: a cardout-board file from another server, previewed by a dry run
 // before anything is written, for the workspace's owners and admins.
-import { clear, h, iconAction, setBusy } from "../dom.js";
-import { t, tn } from "../i18n.js";
+import { clear, h, iconAction, setBusy } from "../lib/dom.js";
+import { t, tn } from "../lib/i18n.js";
 import { sentence } from "./create.js";
 
 // The largest file the server imports; a larger one goes through `cardout import`.

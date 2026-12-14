@@ -15,9 +15,9 @@ import {
   setLocale,
   t,
   tn,
-} from "../static/js/i18n.js";
-import en from "../static/js/locales/en.js";
-import zhTW from "../static/js/locales/zh-TW.js";
+} from "../../static/js/lib/i18n.js";
+import en from "../../static/js/locales/en.js";
+import zhTW from "../../static/js/locales/zh-TW.js";
 
 // A Storage stand-in; `broken` throws as a blocked localStorage does.
 function storage(initial = {}, { broken = false } = {}) {

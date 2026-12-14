@@ -1,9 +1,9 @@
-// In-memory stand-in for web/static/js/api.js: same methods, same Promise
+// In-memory stand-in for web/static/js/lib/api.js: same methods, same Promise
 // contract and ApiError codes. `fake.calls` logs every call as { method, args }.
 // Kept outside web/static so it is never embedded in the binary.
-import { ApiError } from "../../static/js/api.js";
-import { STATUSES, TYPES } from "../../static/js/model.js";
-import { parseRepoURL } from "../../static/js/repourl.js";
+import { ApiError } from "../../static/js/lib/api.js";
+import { STATUSES, TYPES } from "../../static/js/lib/model.js";
+import { parseRepoURL } from "../../static/js/lib/repourl.js";
 
 const LOCAL = { kind: "human", name: "local" };
 const PATCHABLE = [

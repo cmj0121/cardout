@@ -11,7 +11,7 @@ import {
   signInURL,
   signOut,
   signinHash,
-} from "../static/js/auth.js";
+} from "../../static/js/lib/auth.js";
 
 const apiWith = (session) => {
   const calls = [];

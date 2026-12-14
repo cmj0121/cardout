@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { createFakeApi } from "../support/fake-api.js";
 import { installDom } from "../support/fake-dom.js";
-import { setLocale } from "../../static/js/i18n.js";
+import { setLocale } from "../../static/js/lib/i18n.js";
 import {
   MAX_IMPORT_BYTES,
   canImport,
@@ -231,7 +231,7 @@ test("a file over 50 MiB is refused before it is sent, as the server's 413 is", 
   assert.equal(imports(api).length, 0);
   assert.equal(button.disabled, true);
   api.importWorkspace = async () => {
-    const { ApiError } = await import("../../static/js/api.js");
+    const { ApiError } = await import("../../static/js/lib/api.js");
     throw new ApiError("too_large", "over", 413);
   };
   await choose(board(repo("NEW000CC", "me/new", 1)));

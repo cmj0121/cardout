@@ -5,8 +5,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 
-import { modalFocus, tabbables, tabWrap } from "../static/js/dom.js";
-import { play } from "../static/js/flip.js";
+import { modalFocus, tabbables, tabWrap } from "../static/js/lib/dom.js";
+import { play } from "../static/js/lib/flip.js";
 
 const STATIC = new URL("../static/", import.meta.url);
 const CSS = readFileSync(new URL("style.css", STATIC), "utf8");
@@ -16,7 +16,7 @@ const read = (dir) =>
     .filter((f) => f.endsWith(".js") && !f.endsWith(".test.js"))
     .map((f) => [`${dir}${f}`, readFileSync(new URL(dir + f, STATIC), "utf8")]);
 const SOURCES = [
-  ...read("js/"),
+  ...read("js/lib/"),
   ...read("js/views/"),
   ["app.js", readFileSync(new URL("app.js", STATIC), "utf8")],
 ];
@@ -343,7 +343,7 @@ test("reduced motion stops every CSS animation and transition", () => {
 
 test("reduced motion stops the JS motion too", () => {
   for (const [file, src] of SOURCES) {
-    if (file !== "js/flip.js")
+    if (file !== "js/lib/flip.js")
       assert.doesNotMatch(
         src,
         /\.animate\(/,

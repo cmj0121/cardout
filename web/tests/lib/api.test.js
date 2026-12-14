@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { createFakeApi, derive } from "./support/fake-api.js";
-import { ApiError, createApi } from "../static/js/api.js";
+import { createFakeApi, derive } from "../support/fake-api.js";
+import { ApiError, createApi } from "../../static/js/lib/api.js";
 
 // A fetch that records each request and answers from `reply(url, init)`.
 function fakeFetch(reply = () => [200, {}]) {

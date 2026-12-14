@@ -8,17 +8,17 @@ import {
   modalFocus,
   relabel,
   setBusy,
-} from "../dom.js";
-import { agentLogo } from "../agents.js";
-import { markdown, safeHref } from "../markdown.js";
-import { shortKey } from "../cardkey.js";
+} from "../lib/dom.js";
+import { agentLogo } from "../lib/agents.js";
+import { markdown, safeHref } from "../lib/markdown.js";
+import { shortKey } from "../lib/cardkey.js";
 import {
   canClose,
   leaf,
   toQueue,
   toUnqueue,
   unblockTargets,
-} from "../rules.js";
+} from "../lib/rules.js";
 import {
   LABELS,
   activePick,
@@ -35,8 +35,8 @@ import {
   stageName,
   typeMark,
 } from "./board.js";
-import { BOARD_STATUSES, TYPES } from "../model.js";
-import { stepTarget } from "../dnd.js";
+import { BOARD_STATUSES, TYPES } from "../lib/model.js";
+import { stepTarget } from "../lib/dnd.js";
 import {
   acHint,
   agentHint,
@@ -51,9 +51,9 @@ import {
   sentence,
   trackDirty,
 } from "./create.js";
-import { formatDate, getLocale, t, tn } from "../i18n.js";
+import { formatDate, getLocale, t, tn } from "../lib/i18n.js";
 import { openConvert } from "./convert.js";
-import { proposalOf } from "../proposal.js";
+import { proposalOf } from "../lib/proposal.js";
 import {
   PROPOSAL_ICON,
   openFileProposal,

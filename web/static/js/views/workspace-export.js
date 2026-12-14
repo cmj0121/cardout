@@ -1,8 +1,8 @@
 // The workspace export: one button that saves the shown workspace as a cardout-board file,
 // for its owners and admins, to import on another server.
-import { downloadBlob } from "../csv.js";
-import { h, iconAction, setBusy } from "../dom.js";
-import { t } from "../i18n.js";
+import { downloadBlob } from "../lib/csv.js";
+import { h, iconAction, setBusy } from "../lib/dom.js";
+import { t } from "../lib/i18n.js";
 import { sentence } from "./create.js";
 
 // Whether the caller may export: an owner or admin (manage is manageData's answer), or

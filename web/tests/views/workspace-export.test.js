@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 
 import { createFakeApi } from "../support/fake-api.js";
 import { installDom } from "../support/fake-dom.js";
-import { ApiError } from "../../static/js/api.js";
-import { setLocale } from "../../static/js/i18n.js";
+import { ApiError } from "../../static/js/lib/api.js";
+import { setLocale } from "../../static/js/lib/i18n.js";
 import {
   canExport,
   workspaceExportSection,
