@@ -86,3 +86,9 @@ func TestDeref(t *testing.T) {
 		t.Fatal("Deref")
 	}
 }
+
+func TestNonEmpty(t *testing.T) {
+	if p := NonEmpty("x"); p == nil || *p != "x" || NonEmpty("") != nil {
+		t.Fatal("NonEmpty")
+	}
+}

@@ -199,7 +199,7 @@ func (s *SQL) insertRepo(ctx context.Context, tx *sql.Tx, workspace int64, r cor
 			rules_hash, cursor_sha, cursor_at, last_check_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 		r.Hash, workspace, r.Name, r.NextID, r.URL, r.DefaultBranch, status, r.LastReadError, r.LastReadAt,
-		r.RulesHash, nullable(r.CursorSHA), r.CursorAt, r.LastCheckAt); err != nil {
+		r.RulesHash, core.NonEmpty(r.CursorSHA), r.CursorAt, r.LastCheckAt); err != nil {
 		return err
 	}
 	if r.Rules != nil {
@@ -272,7 +272,7 @@ func (s *SQL) insertImportedCard(ctx context.Context, tx *sql.Tx, hash string, c
 	for _, e := range c.Activity {
 		if _, err := tx.ExecContext(ctx, s.q(
 			"INSERT INTO activity (card, at, actor_kind, actor_name, actor_member, kind, text, from_status, to_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"),
-			c.Key, e.At, e.Actor.Kind, e.Actor.Name, e.Actor.Member, e.Kind, e.Text, nullable(e.From), nullable(e.To)); err != nil {
+			c.Key, e.At, e.Actor.Kind, e.Actor.Name, e.Actor.Member, e.Kind, e.Text, core.NonEmpty(e.From), core.NonEmpty(e.To)); err != nil {
 			return err
 		}
 	}

@@ -2,7 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -56,4 +60,36 @@ func swapFile(t *testing.T, std **os.File, input string) *os.File {
 		f.Close()
 	})
 	return f
+}
+
+// pgSchema creates schema t_<rand> on the server CARDOUT_TEST_PG_DSN reaches, dropped when the
+// test ends, and returns that DSN parsed, the schema's name and an admin connection; without
+// the variable it skips the test.
+func pgSchema(t *testing.T) (*url.URL, string, *sql.DB) {
+	t.Helper()
+	base := os.Getenv("CARDOUT_TEST_PG_DSN")
+	if base == "" {
+		t.Skip("CARDOUT_TEST_PG_DSN not set")
+	}
+	admin, err := sql.Open("pgx", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { admin.Close() })
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	schema := "t_" + hex.EncodeToString(b)
+	if _, err := admin.Exec("CREATE SCHEMA " + schema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := admin.Exec("DROP SCHEMA " + schema + " CASCADE"); err != nil {
+			t.Errorf("drop schema %s: %v", schema, err)
+		}
+	})
+	u, err := url.Parse(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u, schema, admin
 }

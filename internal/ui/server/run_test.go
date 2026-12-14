@@ -23,7 +23,7 @@ import (
 )
 
 func TestMCPShutdownWithOpenSSE(t *testing.T) {
-	addrs := make(addrWriter, 1)
+	addrs := make(uitest.AddrWriter, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
@@ -65,7 +65,7 @@ func TestMCPSSEOutlivesReadTimeout(t *testing.T) {
 	*server.ReadTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { *server.ReadTimeout = old })
 
-	addrs := make(addrWriter, 1)
+	addrs := make(uitest.AddrWriter, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
@@ -118,7 +118,7 @@ func runServer(t *testing.T) (string, context.CancelFunc, <-chan error) {
 	if _, err := st.CreateRepo(context.Background(), core.NewRepo{URL: "https://example.invalid/t/a"}); err != nil {
 		t.Fatal(err)
 	}
-	addrs := make(addrWriter, 1)
+	addrs := make(uitest.AddrWriter, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	done := make(chan error, 1)

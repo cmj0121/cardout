@@ -4,8 +4,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"hash/fnv"
 	"net/http"
@@ -14,6 +12,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/cmj0121/cardout/tests/kit"
 )
 
 // Sign-in on the service-mode cardout: the fake GitHub signs in any login as the GitHub account
@@ -92,7 +92,7 @@ func serveSignIn(w http.ResponseWriter, r *http.Request) {
 // serviceSetup is what a service-mode cardout signing in through the fake GitHub at gh needs:
 // its environment and the static bearer token that acts as its owner.
 func serviceSetup(gh string) (env []string, bearer string) {
-	bearer, secret := randomHex(32), randomHex(32)
+	bearer, secret := kit.RandomHex(32), kit.RandomHex(32)
 	return []string{
 		"CARDOUT_GITHUB_URL=" + gh,
 		"CARDOUT_GITHUB_CLIENT_ID=" + stressClientID,
@@ -107,12 +107,6 @@ func serviceSetup(gh string) (env []string, bearer string) {
 		// sse_caps fills the server's event streams from one login's workspaces
 		"CARDOUT_WORKSPACES_PER_USER=" + strconv.Itoa(workspacesPerUser),
 	}, bearer
-}
-
-func randomHex(n int) string {
-	b := make([]byte, n)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
 }
 
 // headers is a RoundTripper that sets its headers on every request it sends.

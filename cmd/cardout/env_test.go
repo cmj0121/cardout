@@ -3,8 +3,6 @@ package main
 import (
 	"os"
 	"testing"
-
-	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 func TestLoadDotEnv(t *testing.T) {

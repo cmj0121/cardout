@@ -149,13 +149,6 @@ func agentActor(name string) (core.Actor, error) {
 	return core.Actor{Kind: "agent", Name: name}, nil
 }
 
-func optional(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
-}
-
 // register adds every tool to s, group by group.
 func (m *mcpTools) register(s *mcp.Server) {
 	m.repoTools(s)

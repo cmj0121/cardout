@@ -102,7 +102,7 @@ func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...an
 			return nil, err
 		}
 		if parentType.Valid {
-			c.HierarchyViolation = nullable(core.Placement(c.Type, &parentType.String))
+			c.HierarchyViolation = core.NonEmpty(core.Placement(c.Type, &parentType.String))
 		}
 		c.ShortKey = core.ShortKey(c.ID)
 		c.DependsOn, c.WaitingOn, c.ClosedDeps = []string{}, []string{}, []string{}
