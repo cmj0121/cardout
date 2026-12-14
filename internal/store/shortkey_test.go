@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 func TestResolveKey(t *testing.T) {
@@ -28,11 +30,11 @@ func TestResolveKey(t *testing.T) {
 	}
 
 	_, err := s.ResolveKey(ctx, "CO-1", "")
-	if CodeOf(err) != Invalid || !strings.Contains(err.Error(), ka(1)+", "+kb(1)) {
+	if core.CodeOf(err) != core.Invalid || !strings.Contains(err.Error(), ka(1)+", "+kb(1)) {
 		t.Fatalf("ambiguous CO-1: %v; want invalid naming %s and %s", err, ka(1), kb(1))
 	}
 
-	if _, err := s.GetCard(ctx, "CO-9"); CodeOf(err) != NotFound {
+	if _, err := s.GetCard(ctx, "CO-9"); core.CodeOf(err) != core.NotFound {
 		t.Fatalf("GetCard(CO-9) = %v, want not_found", err)
 	}
 }
@@ -43,7 +45,7 @@ func TestCardShortKey(t *testing.T) {
 	if err != nil || c.ShortKey != "CO-1" {
 		t.Fatalf("GetCard(%s).ShortKey = %q, %v; want CO-1", kb(1), c.ShortKey, err)
 	}
-	cards, err := s.ListCards(context.Background(), CardFilter{Repo: repoA})
+	cards, err := s.ListCards(context.Background(), core.CardFilter{Repo: repoA})
 	if err != nil {
 		t.Fatal(err)
 	}

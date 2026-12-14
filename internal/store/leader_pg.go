@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/safego"
 )
 
@@ -45,7 +46,7 @@ func lockPostgres(ctx context.Context, dsn string, block bool) (func(), <-chan e
 		}
 		if !got {
 			drop()
-			return nil, nil, fail(Busy, "another cardout process holds the database lock")
+			return nil, nil, core.Errorf(core.Busy, "another cardout process holds the database lock")
 		}
 	}
 	lost := make(chan error, 1)

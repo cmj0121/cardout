@@ -9,25 +9,27 @@ import (
 	"testing"
 
 	"github.com/pressly/goose/v3"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
-var runner = Actor{Kind: "agent", Name: "claude-run"}
+var runner = core.Actor{Kind: "agent", Name: "claude-run"}
 
 func TestRunReport(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
-	in := NewRunReport{Repo: repoA, Reason: " backlog empty ", Text: "## Done\n\n- two cards",
-		Cards: []RunCard{{Key: ka(3), Outcome: "landed"}, {Key: " " + ka(4) + " ", Outcome: "blocked", Reason: " needs a human "}}}
+	in := core.NewRunReport{Repo: repoA, Reason: " backlog empty ", Text: "## Done\n\n- two cards",
+		Cards: []core.RunCard{{Key: ka(3), Outcome: "landed"}, {Key: " " + ka(4) + " ", Outcome: "blocked", Reason: " needs a human "}}}
 	r, err := s.CreateRunReport(ctx, in, runner)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []RunCard{{Key: ka(3), Outcome: "landed"}, {Key: ka(4), Outcome: "blocked", Reason: "needs a human"}}
+	want := []core.RunCard{{Key: ka(3), Outcome: "landed"}, {Key: ka(4), Outcome: "blocked", Reason: "needs a human"}}
 	if r.ID == 0 || r.Repo != repoA || r.Agent != "claude-run" || r.Run != "claude-run" || r.Reason != "backlog empty" ||
 		r.Text != in.Text || !slices.Equal(r.Cards, want) || r.At == "" {
 		t.Fatalf("CreateRunReport = %+v", r)
 	}
-	second, err := s.CreateRunReport(ctx, NewRunReport{Repo: repoA, Run: "nightly", Reason: "stopped"}, runner)
+	second, err := s.CreateRunReport(ctx, core.NewRunReport{Repo: repoA, Run: "nightly", Reason: "stopped"}, runner)
 	if err != nil || second.Run != "nightly" || second.Cards == nil || len(second.Cards) != 0 {
 		t.Fatalf("second = %+v, %v", second, err)
 	}
@@ -47,51 +49,51 @@ func TestRunReport(t *testing.T) {
 func TestRunReportRejects(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
-	ok := NewRunReport{Repo: repoA, Reason: "done"}
-	with := func(f func(*NewRunReport)) NewRunReport {
+	ok := core.NewRunReport{Repo: repoA, Reason: "done"}
+	with := func(f func(*core.NewRunReport)) core.NewRunReport {
 		in := ok
 		f(&in)
 		return in
 	}
-	many := make([]RunCard, MaxRunCards+1)
+	many := make([]core.RunCard, core.MaxRunCards+1)
 	for i := range many {
-		many[i] = RunCard{Key: ka(3), Outcome: "landed"}
+		many[i] = core.RunCard{Key: ka(3), Outcome: "landed"}
 	}
 	for name, tc := range map[string]struct {
-		in   NewRunReport
-		by   Actor
-		code Code
+		in   core.NewRunReport
+		by   core.Actor
+		code core.Code
 	}{
-		"human":          {ok, human, Invalid},
-		"no reason":      {with(func(in *NewRunReport) { in.Reason = " " }), runner, Invalid},
-		"long reason":    {with(func(in *NewRunReport) { in.Reason = strings.Repeat("r", MaxRunReason+1) }), runner, Invalid},
-		"long run":       {with(func(in *NewRunReport) { in.Run = strings.Repeat("r", MaxRunName+1) }), runner, Invalid},
-		"long text":      {with(func(in *NewRunReport) { in.Text = strings.Repeat("界", MaxRunText+1) }), runner, Invalid},
-		"too many cards": {with(func(in *NewRunReport) { in.Cards = many }), runner, Invalid},
-		"other repo key": {with(func(in *NewRunReport) { in.Cards = []RunCard{{Key: kb(1), Outcome: "landed"}} }), runner, Invalid},
-		"bad key":        {with(func(in *NewRunReport) { in.Cards = []RunCard{{Key: "CO-x", Outcome: "landed"}} }), runner, Invalid},
-		"no outcome":     {with(func(in *NewRunReport) { in.Cards = []RunCard{{Key: ka(3)}} }), runner, Invalid},
-		"long outcome": {with(func(in *NewRunReport) {
-			in.Cards = []RunCard{{Key: ka(3), Outcome: strings.Repeat("o", MaxRunOutcome+1)}}
-		}), runner, Invalid},
-		"long card cause": {with(func(in *NewRunReport) {
-			in.Cards = []RunCard{{Key: ka(3), Outcome: "x", Reason: strings.Repeat("r", MaxRunReason+1)}}
-		}), runner, Invalid},
-		"unknown repo": {with(func(in *NewRunReport) { in.Repo = "0000000F" }), runner, NotFound},
+		"human":          {ok, human, core.Invalid},
+		"no reason":      {with(func(in *core.NewRunReport) { in.Reason = " " }), runner, core.Invalid},
+		"long reason":    {with(func(in *core.NewRunReport) { in.Reason = strings.Repeat("r", core.MaxRunReason+1) }), runner, core.Invalid},
+		"long run":       {with(func(in *core.NewRunReport) { in.Run = strings.Repeat("r", core.MaxRunName+1) }), runner, core.Invalid},
+		"long text":      {with(func(in *core.NewRunReport) { in.Text = strings.Repeat("界", core.MaxRunText+1) }), runner, core.Invalid},
+		"too many cards": {with(func(in *core.NewRunReport) { in.Cards = many }), runner, core.Invalid},
+		"other repo key": {with(func(in *core.NewRunReport) { in.Cards = []core.RunCard{{Key: kb(1), Outcome: "landed"}} }), runner, core.Invalid},
+		"bad key":        {with(func(in *core.NewRunReport) { in.Cards = []core.RunCard{{Key: "CO-x", Outcome: "landed"}} }), runner, core.Invalid},
+		"no outcome":     {with(func(in *core.NewRunReport) { in.Cards = []core.RunCard{{Key: ka(3)}} }), runner, core.Invalid},
+		"long outcome": {with(func(in *core.NewRunReport) {
+			in.Cards = []core.RunCard{{Key: ka(3), Outcome: strings.Repeat("o", core.MaxRunOutcome+1)}}
+		}), runner, core.Invalid},
+		"long card cause": {with(func(in *core.NewRunReport) {
+			in.Cards = []core.RunCard{{Key: ka(3), Outcome: "x", Reason: strings.Repeat("r", core.MaxRunReason+1)}}
+		}), runner, core.Invalid},
+		"unknown repo": {with(func(in *core.NewRunReport) { in.Repo = "0000000F" }), runner, core.NotFound},
 	} {
-		if _, err := s.CreateRunReport(ctx, tc.in, tc.by); CodeOf(err) != tc.code {
+		if _, err := s.CreateRunReport(ctx, tc.in, tc.by); core.CodeOf(err) != tc.code {
 			t.Errorf("%s: err = %v, want %s", name, err, tc.code)
 		}
 	}
-	if _, err := s.CreateRunReport(ctx, with(func(in *NewRunReport) { in.Text = strings.Repeat("界", MaxRunText) }), runner); err != nil {
+	if _, err := s.CreateRunReport(ctx, with(func(in *core.NewRunReport) { in.Text = strings.Repeat("界", core.MaxRunText) }), runner); err != nil {
 		t.Errorf("text at the limit: %v", err)
 	}
-	for _, limit := range []int{0, MaxRunReports + 1} {
-		if _, err := s.ListRunReports(ctx, repoA, limit); CodeOf(err) != Invalid {
+	for _, limit := range []int{0, core.MaxRunReports + 1} {
+		if _, err := s.ListRunReports(ctx, repoA, limit); core.CodeOf(err) != core.Invalid {
 			t.Errorf("ListRunReports limit %d = %v, want invalid", limit, err)
 		}
 	}
-	if _, err := s.ListRunReports(ctx, "0000000F", 1); CodeOf(err) != NotFound {
+	if _, err := s.ListRunReports(ctx, "0000000F", 1); core.CodeOf(err) != core.NotFound {
 		t.Errorf("ListRunReports unknown repo = %v, want not_found", err)
 	}
 }
@@ -99,19 +101,19 @@ func TestRunReportRejects(t *testing.T) {
 func TestRunReportKeepsNewest(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
-	var last RunReport
-	for range MaxRunReports + 3 {
-		r, err := s.CreateRunReport(ctx, NewRunReport{Repo: repoA, Reason: "done"}, runner)
+	var last core.RunReport
+	for range core.MaxRunReports + 3 {
+		r, err := s.CreateRunReport(ctx, core.NewRunReport{Repo: repoA, Reason: "done"}, runner)
 		if err != nil {
 			t.Fatal(err)
 		}
 		last = r
 	}
-	if _, err := s.CreateRunReport(ctx, NewRunReport{Repo: repoB, Reason: "done"}, runner); err != nil {
+	if _, err := s.CreateRunReport(ctx, core.NewRunReport{Repo: repoB, Reason: "done"}, runner); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.ListRunReports(ctx, repoA, MaxRunReports)
-	if err != nil || len(got) != MaxRunReports || got[0].ID != last.ID {
+	got, err := s.ListRunReports(ctx, repoA, core.MaxRunReports)
+	if err != nil || len(got) != core.MaxRunReports || got[0].ID != last.ID {
 		t.Fatalf("kept %d reports, newest %d, %v", len(got), got[0].ID, err)
 	}
 	if n := dumpRows(t, s.db, "SELECT COUNT(*) FROM run_reports"); !slices.Equal(n, []string{"[101]"}) {

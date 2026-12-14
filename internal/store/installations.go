@@ -4,31 +4,22 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
-
-// Installation is the GitHub App installation linked to a workspace. It holds no secret: the
-// server trades the App's key for a short-lived installation token each time it needs one.
-type Installation struct {
-	ID        int64  `json:"installationId"`
-	Account   string `json:"account"` // the GitHub user or organization it is installed on
-	CreatedAt string `json:"createdAt"`
-}
-
-// MaxInstallationAccount bounds an installation's account login.
-const MaxInstallationAccount = 100
 
 // installationsLock is the write lock of linking installations.
 const installationsLock = "installations"
 
-func (s *SQL) LinkInstallation(ctx context.Context, workspace int64, in Installation) (Installation, error) {
+func (s *SQL) LinkInstallation(ctx context.Context, workspace int64, in core.Installation) (core.Installation, error) {
 	if in.ID <= 0 {
-		return Installation{}, fail(Invalid, "installationId must be a positive integer")
+		return core.Installation{}, core.Errorf(core.Invalid, "installationId must be a positive integer")
 	}
-	account, err := requireText(in.Account, "account", MaxInstallationAccount)
+	account, err := core.RequireText(in.Account, "account", core.MaxInstallationAccount)
 	if err != nil {
-		return Installation{}, err
+		return core.Installation{}, err
 	}
-	out := Installation{ID: in.ID, Account: account, CreatedAt: s.stamp()}
+	out := core.Installation{ID: in.ID, Account: account, CreatedAt: s.stamp()}
 	// The installation may be linked to another workspace, which a scoped transaction cannot
 	// see; the caller has already been checked to manage workspace.
 	ctx = context.WithValue(ctx, scopeKey{}, nil)
@@ -39,7 +30,7 @@ func (s *SQL) LinkInstallation(ctx context.Context, workspace int64, in Installa
 			Scan(&linked, &created)
 		switch {
 		case err == nil && linked != workspace:
-			return fail(Conflict, "installation %d is linked to another workspace", in.ID)
+			return core.Errorf(core.Conflict, "installation %d is linked to another workspace", in.ID)
 		case err == nil:
 			out.CreatedAt = created
 			_, err = tx.ExecContext(ctx, s.q("UPDATE installations SET account = ? WHERE installation_id = ?"), account, in.ID)
@@ -63,20 +54,20 @@ func (s *SQL) LinkInstallation(ctx context.Context, workspace int64, in Installa
 			in.ID, workspace, account, out.CreatedAt); err != nil {
 			return err
 		}
-		return s.audit(ctx, tx, workspace, AuditInstallationLink, detail)
+		return s.audit(ctx, tx, workspace, core.AuditInstallationLink, detail)
 	})
 	if err != nil {
-		return Installation{}, err
+		return core.Installation{}, err
 	}
 	return out, nil
 }
 
-func (s *SQL) WorkspaceInstallation(ctx context.Context, workspace int64) (Installation, error) {
-	var in Installation
+func (s *SQL) WorkspaceInstallation(ctx context.Context, workspace int64) (core.Installation, error) {
+	var in core.Installation
 	err := s.db.QueryRowContext(ctx, s.q("SELECT installation_id, account, created_at FROM installations WHERE workspace_id = ?"), workspace).
 		Scan(&in.ID, &in.Account, &in.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Installation{}, fail(NotFound, "no GitHub App installation is linked to this workspace")
+		return core.Installation{}, core.Errorf(core.NotFound, "no GitHub App installation is linked to this workspace")
 	}
 	return in, err
 }

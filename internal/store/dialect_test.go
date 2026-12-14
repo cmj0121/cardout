@@ -1,8 +1,13 @@
 package store
 
 import (
+	"database/sql"
 	"errors"
+	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/pressly/goose/v3"
 )
 
 func TestDollarRebind(t *testing.T) {
@@ -58,5 +63,34 @@ func TestCardLock(t *testing.T) {
 		if got := cardLock(key); got != want {
 			t.Errorf("cardLock(%q) = %q, want %q", key, got, want)
 		}
+	}
+}
+
+// What the PostgreSQL dialect answers without a database.
+func TestPostgresDialect(t *testing.T) {
+	var d dialect = postgresDialect{}
+	if d.name() != "postgres" || d.goose() != goose.DialectPostgres || d.collate() != ` COLLATE "C"` {
+		t.Errorf("dialect = %s, %s, %q", d.name(), d.goose(), d.collate())
+	}
+	if got := d.rebind("a = ? AND b = ?"); got != "a = $1 AND b = $2" {
+		t.Errorf("rebind = %q", got)
+	}
+	if mixed := "a = ?1 AND b = ?"; d.rebind(mixed) != mixed {
+		t.Error("a query mixing placeholders must come back unchanged")
+	}
+	if q := d.publicReposSQL(); !strings.Contains(q, "rr.rules::jsonb ->> 'visibility'") {
+		t.Errorf("publicReposSQL = %s", q)
+	}
+	if opts, err := d.gooseOptions(); err != nil || len(opts) != 2 {
+		t.Errorf("gooseOptions = %d options, %v", len(opts), err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "pool.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeQuietly(db)
+	d.pool(db)
+	if n := db.Stats().MaxOpenConnections; n != 10 {
+		t.Errorf("pool allows %d connections, want 10", n)
 	}
 }

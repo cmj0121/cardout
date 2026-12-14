@@ -1,4 +1,6 @@
-package store
+// Tests of .cardout.yaml parsing.
+
+package core
 
 import (
 	"fmt"

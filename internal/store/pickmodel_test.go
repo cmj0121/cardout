@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"testing"
 	"time"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // pickModel reads key's stored pick_model.
@@ -18,7 +20,7 @@ func pickModel(t *testing.T, s *SQL, key string) sql.NullString {
 }
 
 // holdModel picks key as by reporting model and returns by carrying its pick token.
-func holdModel(t *testing.T, s *SQL, key, model string, by Actor) (Card, Actor) {
+func holdModel(t *testing.T, s *SQL, key, model string, by core.Actor) (core.Card, core.Actor) {
 	t.Helper()
 	c, err := s.PickCard(context.Background(), key, &model, by)
 	if err != nil {
@@ -86,7 +88,7 @@ func TestPickRejectsBadModel(t *testing.T) {
 	queue(t, s, ka(3))
 	for _, bad := range []string{"-opus", "opus 4", "opus;drop"} {
 		_, err := s.PickCard(ctx, ka(3), &bad, agentA)
-		wantCode(t, err, Invalid)
+		wantCode(t, err, core.Invalid)
 	}
 	if c, _ := s.GetCard(ctx, ka(3)); c.Pick != nil {
 		t.Fatalf("a refused pick held the card: %+v", c.Pick)
@@ -95,19 +97,25 @@ func TestPickRejectsBadModel(t *testing.T) {
 
 func TestPickEndClearsModel(t *testing.T) {
 	ctx := context.Background()
-	ends := map[string]func(t *testing.T, s *SQL, by Actor) error{
-		"release": func(_ *testing.T, s *SQL, by Actor) error { _, err := s.ReleaseCard(ctx, ka(3), "", by); return err },
-		"block": func(_ *testing.T, s *SQL, by Actor) error {
+	ends := map[string]func(t *testing.T, s *SQL, by core.Actor) error{
+		"release": func(_ *testing.T, s *SQL, by core.Actor) error {
+			_, err := s.ReleaseCard(ctx, ka(3), "", by)
+			return err
+		},
+		"block": func(_ *testing.T, s *SQL, by core.Actor) error {
 			_, err := s.BlockCard(ctx, ka(3), "stuck", "", by)
 			return err
 		},
-		"close": func(_ *testing.T, s *SQL, by Actor) error { _, err := s.CloseCard(ctx, ka(3), "dup", by); return err },
-		"merge": func(t *testing.T, s *SQL, by Actor) error {
+		"close": func(_ *testing.T, s *SQL, by core.Actor) error {
+			_, err := s.CloseCard(ctx, ka(3), "dup", by)
+			return err
+		},
+		"merge": func(t *testing.T, s *SQL, by core.Actor) error {
 			setStatus(t, s, ka(3), "verifying")
 			if _, err := s.PassCard(ctx, ka(3), "green", by); err != nil {
 				return err
 			}
-			_, err := s.MergeReport(ctx, repoA, []string{ka(3)}, []string{ka(3)}, System)
+			_, err := s.MergeReport(ctx, repoA, []string{ka(3)}, []string{ka(3)}, core.System)
 			return err
 		},
 	}
@@ -150,43 +158,10 @@ func TestPickModelClearedAfterLeaseExpiry(t *testing.T) {
 	}
 }
 
-func TestModelMatches(t *testing.T) {
-	for _, tc := range []struct {
-		model    *string
-		reported string
-		want     bool
-	}{
-		{nil, "", true},
-		{nil, "anything", true},
-		{new("opus"), "", false},
-		{new("opus"), "claude-opus-5-5", true},
-		{new("opus-5"), "claude-opus-5-5[1m]", true},
-		{new("Opus"), " CLAUDE-OPUS-5-5 ", true},
-		{new("claude-opus-5-5"), "claude-opus-5-5", true},
-		{new("opus-5-5"), "claude-opus-5", false},
-		{new("opus-5"), "claude-5-opus", false},
-		{new("gpt-5"), "gpt-5-mini", true},
-		{new("gpt-5-mini"), "gpt-5", false},
-		{new("o3"), "o3-mini", true},
-		{new("o3-mini"), "o3", false},
-		{new("gpt-5"), "gpt-5.1", false},
-		{new("gpt-5.1"), "openai/gpt-5.1-codex", true},
-		{new("codex"), "gpt-5-codex", true},
-		{new("grok-4"), "xai:grok-4@latest", true},
-		{new("grok-4"), "grok-40", false},
-		{new("sonnet"), "claude-opus-5-5", false},
-		{new("1m"), "claude-opus-5-5[1m]", true},
-	} {
-		if got := ModelMatches(tc.model, tc.reported); got != tc.want {
-			t.Errorf("ModelMatches(%q, %q) = %v, want %v", deref(tc.model), tc.reported, got, tc.want)
-		}
-	}
-}
-
 // forModel sets key's agent and model, gives it acceptance criteria and queues it.
 func forModel(t *testing.T, s *SQL, key string, agent, model *string) {
 	t.Helper()
-	if _, err := s.UpdateCard(context.Background(), key, CardPatch{SetAgent: true, Agent: agent, SetModel: true, Model: model}, human); err != nil {
+	if _, err := s.UpdateCard(context.Background(), key, core.CardPatch{SetAgent: true, Agent: agent, SetModel: true, Model: model}, human); err != nil {
 		t.Fatal(err)
 	}
 	giveAC(t, s, key)
@@ -200,7 +175,7 @@ func TestPickRefusesOtherModels(t *testing.T) {
 
 	for _, reported := range []*string{nil, new(""), new("claude-sonnet-4-5"), new("opusx-5")} {
 		_, err := s.PickCard(ctx, ka(3), reported, agentA)
-		wantCode(t, err, Forbidden)
+		wantCode(t, err, core.Forbidden)
 		if err == nil || err.Error() != ka(3)+" is for model opus" {
 			t.Fatalf("pick reporting %q err = %v", deref(reported), err)
 		}
@@ -232,14 +207,14 @@ func TestPickWithoutCardModel(t *testing.T) {
 func TestPickModelForOtherAgents(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
-	codex := Actor{Kind: "agent", Name: "codex-1"}
-	grok := Actor{Kind: "agent", Name: "grok-a1b2-3"}
+	codex := core.Actor{Kind: "agent", Name: "codex-1"}
+	grok := core.Actor{Kind: "agent", Name: "grok-a1b2-3"}
 	forModel(t, s, ka(3), new("codex"), new("gpt-5-codex"))
 	forModel(t, s, ka(5), new("grok"), new("grok-4"))
 
 	for _, tc := range []struct {
 		key      string
-		by       Actor
+		by       core.Actor
 		reported string
 		want     string
 	}{
@@ -257,7 +232,7 @@ func TestPickModelForOtherAgents(t *testing.T) {
 			}
 			continue
 		}
-		wantCode(t, err, Forbidden)
+		wantCode(t, err, core.Forbidden)
 		if err == nil || err.Error() != tc.want {
 			t.Fatalf("%s by %s on %s err = %v, want %q", tc.key, tc.by.Name, tc.reported, err, tc.want)
 		}

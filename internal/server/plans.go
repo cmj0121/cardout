@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
 )
 
@@ -37,11 +38,11 @@ func (a *api) admin(c *gin.Context) {
 	m := c.Request.Method
 	needOrigin := m != http.MethodGet && m != http.MethodHead
 	if c.GetString(credKey) != "session" || needOrigin && c.Request.Header.Get("Origin") == "" || who.Token != nil {
-		a.fail(c, &store.Error{Code: store.Forbidden, Message: "the admin API takes a CardOut admin signed in on the board"})
+		a.fail(c, &core.Error{Code: core.Forbidden, Message: "the admin API takes a CardOut admin signed in on the board"})
 		return
 	}
 	if !a.isAdmin(who) {
-		a.fail(c, &store.Error{Code: store.Forbidden, Message: "only a CardOut admin (CARDOUT_ADMINS) can manage plans"})
+		a.fail(c, &core.Error{Code: core.Forbidden, Message: "only a CardOut admin (CARDOUT_ADMINS) can manage plans"})
 	}
 }
 
@@ -57,7 +58,7 @@ func (a *api) setPlan(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
-	p, err := a.st.SetPlan(c.Request.Context(), store.Plan{Name: c.Param("name"), MaxRepos: in.MaxRepos, MaxMembers: in.MaxMembers, MaxCards: in.MaxCards})
+	p, err := a.st.SetPlan(c.Request.Context(), core.Plan{Name: c.Param("name"), MaxRepos: in.MaxRepos, MaxMembers: in.MaxMembers, MaxCards: in.MaxCards})
 	respond(a, c, http.StatusOK, p, err)
 }
 

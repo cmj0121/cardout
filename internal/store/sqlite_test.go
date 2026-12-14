@@ -23,6 +23,7 @@ import (
 
 	"github.com/pressly/goose/v3"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/secret"
 )
 
@@ -31,7 +32,7 @@ const (
 	repoB = "A7C04E91"
 )
 
-var human = Actor{Kind: "human", Name: "local"}
+var human = core.Actor{Kind: "human", Name: "local"}
 
 // hashRand yields the bytes of hashes in order, so CreateRepo generates them, then random bytes.
 func hashRand(hashes ...string) io.Reader {
@@ -49,10 +50,10 @@ func hashRand(hashes ...string) io.Reader {
 func testURL(hash string) string { return "https://example.invalid/test/" + strings.ToLower(hash) }
 
 // addRepo creates a repo with a fixed hash and a URL under example.invalid.
-func addRepo(t *testing.T, s *SQL, hash, name string) Repo {
+func addRepo(t *testing.T, s *SQL, hash, name string) core.Repo {
 	t.Helper()
 	s.rand = hashRand(hash)
-	r, err := s.CreateRepo(context.Background(), NewRepo{URL: testURL(hash), Name: name})
+	r, err := s.CreateRepo(context.Background(), core.NewRepo{URL: testURL(hash), Name: name})
 	if err != nil || r.Hash != hash {
 		t.Fatalf("CreateRepo %s = %+v, %v", hash, r, err)
 	}
@@ -112,7 +113,7 @@ func fixtureClock(t *testing.T) (*SQL, *testClock) {
 	s, clock := openClock(t)
 	addRepo(t, s, repoA, "cmj/cardout")
 	addRepo(t, s, repoB, "cmj/wisdom")
-	cards := []NewCard{
+	cards := []core.NewCard{
 		{Type: "epic", Subject: "epic"},
 		{Type: "story", Subject: "story 2", Parent: new(ka(1))},
 		{Type: "task", Subject: "task 3", Parent: new(ka(2))},
@@ -127,7 +128,7 @@ func fixtureClock(t *testing.T) (*SQL, *testClock) {
 		mustCreate(t, s, c)
 	}
 	legacyParent(t, s, ka(8), ka(1))
-	mustCreate(t, s, NewCard{Repo: repoB, Type: "task", Subject: "b1"})
+	mustCreate(t, s, core.NewCard{Repo: repoB, Type: "task", Subject: "b1"})
 	return s, clock
 }
 
@@ -140,7 +141,7 @@ func legacyParent(t *testing.T, s *SQL, key, parent string) {
 	}
 }
 
-func mustCreate(t *testing.T, s *SQL, in NewCard) Card {
+func mustCreate(t *testing.T, s *SQL, in core.NewCard) core.Card {
 	t.Helper()
 	c, err := s.CreateCard(context.Background(), in, human)
 	if err != nil {
@@ -163,7 +164,7 @@ func setPick(t *testing.T, s *SQL, key string) {
 	}
 }
 
-func keys(cards []Card) []string {
+func keys(cards []core.Card) []string {
 	out := make([]string, len(cards))
 	for i, c := range cards {
 		out[i] = c.Key
@@ -171,14 +172,14 @@ func keys(cards []Card) []string {
 	return out
 }
 
-func wantCode(t *testing.T, err error, code Code) {
+func wantCode(t *testing.T, err error, code core.Code) {
 	t.Helper()
-	if got := CodeOf(err); got != code {
+	if got := core.CodeOf(err); got != code {
 		t.Fatalf("code = %q (err %v), want %q", got, err, code)
 	}
 }
 
-func wantRanks(t *testing.T, cards []Card) {
+func wantRanks(t *testing.T, cards []core.Card) {
 	t.Helper()
 	for i, c := range cards {
 		if c.Rank != i {
@@ -187,10 +188,10 @@ func wantRanks(t *testing.T, cards []Card) {
 	}
 }
 
-func last(c Card) Event { return c.Activity[len(c.Activity)-1] }
+func last(c core.Card) core.Event { return c.Activity[len(c.Activity)-1] }
 
 // full re-reads c, a card of a list or tree, with its activity.
-func full(t *testing.T, s *SQL, c Card) Card {
+func full(t *testing.T, s *SQL, c core.Card) core.Card {
 	t.Helper()
 	got, err := s.GetCard(context.Background(), c.Key)
 	if err != nil {
@@ -199,46 +200,37 @@ func full(t *testing.T, s *SQL, c Card) Card {
 	return got
 }
 
-func TestCodeOf(t *testing.T) {
-	if CodeOf(fmt.Errorf("wrap: %w", &Error{Code: NotFound})) != NotFound {
-		t.Fatal("wrapped code lost")
-	}
-	if CodeOf(errors.New("x")) != "" || CodeOf(nil) != "" {
-		t.Fatal("non-store error has a code")
-	}
-}
-
 func TestCreateRepo(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 
-	gen, err := s.CreateRepo(ctx, NewRepo{URL: "git@github.com:CMJ0121/CardOut.git", Name: "  zeta  "})
+	gen, err := s.CreateRepo(ctx, core.NewRepo{URL: "git@github.com:CMJ0121/CardOut.git", Name: "  zeta  "})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !regexp.MustCompile(`^[0-9A-F]{8}$`).MatchString(gen.Hash) || gen.Name != "zeta" || gen.NextID != 1 ||
-		gen.URL == nil || *gen.URL != "https://github.com/cmj0121/cardout" || gen.HasToken || gen.ReadStatus != ReadUnknown {
+		gen.URL == nil || *gen.URL != "https://github.com/cmj0121/cardout" || gen.HasToken || gen.ReadStatus != core.ReadUnknown {
 		t.Fatalf("generated repo = %+v", gen)
 	}
 	s.rand = hashRand(repoB)
-	named, err := s.CreateRepo(ctx, NewRepo{URL: "https://gitlab.com/group/sub/proj.git"})
+	named, err := s.CreateRepo(ctx, core.NewRepo{URL: "https://gitlab.com/group/sub/proj.git"})
 	if err != nil || named.Hash != repoB || named.Name != "sub/proj" {
 		t.Fatalf("default name repo = %+v, %v", named, err)
 	}
 	addRepo(t, s, repoA, "alpha")
 
 	for _, dup := range []string{"https://github.com/cmj0121/CARDOUT.GIT", "git@github.com:cmj0121/cardout.Git"} {
-		_, err = s.CreateRepo(ctx, NewRepo{URL: dup})
-		wantCode(t, err, Conflict)
+		_, err = s.CreateRepo(ctx, core.NewRepo{URL: dup})
+		wantCode(t, err, core.Conflict)
 	}
-	_, err = s.CreateRepo(ctx, NewRepo{URL: "https://github.com/cmj0121/CARDOUT/"})
-	wantCode(t, err, Conflict)
+	_, err = s.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/cmj0121/CARDOUT/"})
+	wantCode(t, err, core.Conflict)
 	if want := "repository https://github.com/cmj0121/cardout already exists as " + gen.Hash; err.Error() != want {
 		t.Fatalf("conflict = %q, want %q", err, want)
 	}
-	for _, in := range []NewRepo{{}, {URL: "/tmp/repo"}, {URL: "file:///tmp/repo"}, {URL: "https://github.com/only"}} {
+	for _, in := range []core.NewRepo{{}, {URL: "/tmp/repo"}, {URL: "file:///tmp/repo"}, {URL: "https://github.com/only"}} {
 		_, err = s.CreateRepo(ctx, in)
-		wantCode(t, err, Invalid)
+		wantCode(t, err, core.Invalid)
 	}
 
 	repos, err := s.ListRepos(ctx)
@@ -259,12 +251,12 @@ func TestCreateRepoRetriesHashCollision(t *testing.T) {
 	ctx := context.Background()
 	addRepo(t, s, repoA, "a")
 	s.rand = hashRand(repoA, repoA, repoB)
-	r, err := s.CreateRepo(ctx, NewRepo{URL: testURL(repoB)})
+	r, err := s.CreateRepo(ctx, core.NewRepo{URL: testURL(repoB)})
 	if err != nil || r.Hash != repoB {
 		t.Fatalf("CreateRepo = %+v, %v; want %s after two collisions", r, err, repoB)
 	}
 	s.rand = hashRand(repoA, repoA, repoA, repoA, repoA, repoB)
-	if _, err := s.CreateRepo(ctx, NewRepo{URL: testURL("0000000C")}); err == nil {
+	if _, err := s.CreateRepo(ctx, core.NewRepo{URL: testURL("0000000C")}); err == nil {
 		t.Fatal("five collisions did not fail")
 	}
 	if repos, _ := s.ListRepos(ctx); len(repos) != 2 {
@@ -283,7 +275,7 @@ func TestCreateCardNumbersKeysAndPlaces(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
 
-	bottom := mustCreate(t, s, NewCard{Repo: repoA, Type: "task", Subject: "  Add CSV button  "})
+	bottom := mustCreate(t, s, core.NewCard{Repo: repoA, Type: "task", Subject: "  Add CSV button  "})
 	if bottom.Key != ka(9) || bottom.ID != 9 || bottom.Subject != "Add CSV button" || bottom.Status != "initial" {
 		t.Fatalf("bottom = %+v", bottom)
 	}
@@ -299,15 +291,15 @@ func TestCreateCardNumbersKeysAndPlaces(t *testing.T) {
 		t.Fatalf("timestamps = %s %s", bottom.CreatedAt, bottom.UpdatedAt)
 	}
 
-	top := mustCreate(t, s, NewCard{Repo: repoA, Type: "bug", Subject: "Top bug", Place: "top", Summary: "s", AC: []string{"a"}})
+	top := mustCreate(t, s, core.NewCard{Repo: repoA, Type: "bug", Subject: "Top bug", Place: "top", Summary: "s", AC: []string{"a"}})
 	if top.Key != ka(10) || top.Summary != "s" || !slices.Equal(top.AC, []string{"a"}) {
 		t.Fatalf("top = %+v", top)
 	}
-	if other := mustCreate(t, s, NewCard{Repo: repoB, Type: "task", Subject: "B"}); other.Key != kb(2) {
+	if other := mustCreate(t, s, core.NewCard{Repo: repoB, Type: "task", Subject: "B"}); other.Key != kb(2) {
 		t.Fatalf("other key = %s", other.Key)
 	}
 
-	list, err := s.ListCards(ctx, CardFilter{Repo: repoA})
+	list, err := s.ListCards(ctx, core.CardFilter{Repo: repoA})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,15 +317,15 @@ func TestCreateCardValidates(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
 	cases := []struct {
-		in   NewCard
-		code Code
+		in   core.NewCard
+		code core.Code
 	}{
-		{NewCard{Repo: repoA, Type: "task", Subject: "  "}, Invalid},
-		{NewCard{Repo: repoA, Type: "chore", Subject: "x"}, Invalid},
-		{NewCard{Repo: repoA, Type: "task", Subject: "x", Place: "middle"}, Invalid},
-		{NewCard{Repo: "00000000", Type: "task", Subject: "x"}, Invalid},
-		{NewCard{Repo: repoA, Type: "task", Subject: "x", Parent: new(ka(99))}, NotFound},
-		{NewCard{Repo: repoA, Type: "task", Subject: "x", Parent: new(kb(1))}, CrossRepo},
+		{core.NewCard{Repo: repoA, Type: "task", Subject: "  "}, core.Invalid},
+		{core.NewCard{Repo: repoA, Type: "chore", Subject: "x"}, core.Invalid},
+		{core.NewCard{Repo: repoA, Type: "task", Subject: "x", Place: "middle"}, core.Invalid},
+		{core.NewCard{Repo: "00000000", Type: "task", Subject: "x"}, core.Invalid},
+		{core.NewCard{Repo: repoA, Type: "task", Subject: "x", Parent: new(ka(99))}, core.NotFound},
+		{core.NewCard{Repo: repoA, Type: "task", Subject: "x", Parent: new(kb(1))}, core.CrossRepo},
 	}
 	for _, c := range cases {
 		_, err := s.CreateCard(ctx, c.in, human)
@@ -354,7 +346,7 @@ func TestCreateCardParallelHasNoDuplicateKeys(t *testing.T) {
 	errs := make([]error, n)
 	for i := range n {
 		wg.Go(func() {
-			c, err := s.CreateCard(ctx, NewCard{Repo: repoA, Type: "task", Subject: fmt.Sprintf("p%d", i)}, human)
+			c, err := s.CreateCard(ctx, core.NewCard{Repo: repoA, Type: "task", Subject: fmt.Sprintf("p%d", i)}, human)
 			got[i], errs[i] = c.Key, err
 		})
 	}
@@ -368,7 +360,7 @@ func TestCreateCardParallelHasNoDuplicateKeys(t *testing.T) {
 	if len(slices.Compact(slices.Clone(got))) != n {
 		t.Fatalf("duplicate keys: %v", got)
 	}
-	list, err := s.ListCards(ctx, CardFilter{Repo: repoA})
+	list, err := s.ListCards(ctx, core.CardFilter{Repo: repoA})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,9 +377,9 @@ func TestCreateCardParallelHasNoDuplicateKeys(t *testing.T) {
 func TestMoveCardReorders(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
-	beforeB, _ := s.ListCards(ctx, CardFilter{Repo: repoB})
+	beforeB, _ := s.ListCards(ctx, core.CardFilter{Repo: repoB})
 
-	list, err := s.MoveCard(ctx, ka(7), Target{Before: ka(3)}, human)
+	list, err := s.MoveCard(ctx, ka(7), core.Target{Before: ka(3)}, human)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -396,7 +388,7 @@ func TestMoveCardReorders(t *testing.T) {
 		t.Fatalf("order = %v", order)
 	}
 	wantRanks(t, list)
-	again, _ := s.ListCards(ctx, CardFilter{Repo: repoA})
+	again, _ := s.ListCards(ctx, core.CardFilter{Repo: repoA})
 	if !slices.Equal(keys(again), order) {
 		t.Fatalf("listed %v, moved %v", keys(again), order)
 	}
@@ -405,14 +397,14 @@ func TestMoveCardReorders(t *testing.T) {
 		t.Fatalf("event = %+v", e)
 	}
 
-	list, err = s.MoveCard(ctx, ka(1), Target{After: ka(8)}, human)
+	list, err = s.MoveCard(ctx, ka(1), core.Target{After: ka(8)}, human)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if list[len(list)-1].Key != ka(1) || last(full(t, s, list[len(list)-1])).Text != "Moved after "+ka(8) {
 		t.Fatalf("order = %v", keys(list))
 	}
-	afterB, _ := s.ListCards(ctx, CardFilter{Repo: repoB})
+	afterB, _ := s.ListCards(ctx, core.CardFilter{Repo: repoB})
 	if !slices.Equal(keys(afterB), keys(beforeB)) || afterB[0].Rank != 0 {
 		t.Fatalf("repo B changed: %v", keys(afterB))
 	}
@@ -423,15 +415,15 @@ func TestMoveCardRejectsBadTargets(t *testing.T) {
 	ctx := context.Background()
 	cases := []struct {
 		key  string
-		to   Target
-		code Code
+		to   core.Target
+		code core.Code
 	}{
-		{ka(1), Target{Before: kb(1)}, CrossRepo},
-		{ka(1), Target{}, Invalid},
-		{ka(1), Target{Before: ka(2), After: ka(3)}, Invalid},
-		{ka(1), Target{Before: ka(1)}, Invalid},
-		{ka(1), Target{Before: ka(99)}, NotFound},
-		{ka(99), Target{Before: ka(1)}, NotFound},
+		{ka(1), core.Target{Before: kb(1)}, core.CrossRepo},
+		{ka(1), core.Target{}, core.Invalid},
+		{ka(1), core.Target{Before: ka(2), After: ka(3)}, core.Invalid},
+		{ka(1), core.Target{Before: ka(1)}, core.Invalid},
+		{ka(1), core.Target{Before: ka(99)}, core.NotFound},
+		{ka(99), core.Target{Before: ka(1)}, core.NotFound},
 	}
 	for _, c := range cases {
 		_, err := s.MoveCard(ctx, c.key, c.to, human)
@@ -446,52 +438,52 @@ func TestListCardsFiltersAndCounts(t *testing.T) {
 	setStatus(t, s, ka(7), "merged")
 	setStatus(t, s, ka(5), "blocked")
 
-	merged, err := s.ListCards(ctx, CardFilter{Repo: repoA, Status: []string{"merged"}})
+	merged, err := s.ListCards(ctx, core.CardFilter{Repo: repoA, Status: []string{"merged"}})
 	if err != nil || !slices.Equal(keys(merged), []string{ka(6), ka(7)}) {
 		t.Fatalf("merged = %v, %v", keys(merged), err)
 	}
-	mixed, _ := s.ListCards(ctx, CardFilter{Repo: repoA, Status: []string{"blocked", "queued"}, Type: []string{"bug", "epic"}})
+	mixed, _ := s.ListCards(ctx, core.CardFilter{Repo: repoA, Status: []string{"blocked", "queued"}, Type: []string{"bug", "epic"}})
 	if !slices.Equal(keys(mixed), []string{ka(1), ka(5)}) {
 		t.Fatalf("mixed = %v", keys(mixed))
 	}
-	none, _ := s.ListCards(ctx, CardFilter{Repo: repoA, Status: []string{"closed"}})
+	none, _ := s.ListCards(ctx, core.CardFilter{Repo: repoA, Status: []string{"closed"}})
 	if none == nil || len(none) != 0 {
 		t.Fatalf("none = %#v", none)
 	}
 
-	_, err = s.ListCards(ctx, CardFilter{})
-	wantCode(t, err, Invalid)
-	_, err = s.ListCards(ctx, CardFilter{Repo: repoA, Status: []string{"bogus"}})
-	wantCode(t, err, Invalid)
-	_, err = s.ListCards(ctx, CardFilter{Repo: repoA, Type: []string{"chore"}})
-	wantCode(t, err, Invalid)
+	_, err = s.ListCards(ctx, core.CardFilter{})
+	wantCode(t, err, core.Invalid)
+	_, err = s.ListCards(ctx, core.CardFilter{Repo: repoA, Status: []string{"bogus"}})
+	wantCode(t, err, core.Invalid)
+	_, err = s.ListCards(ctx, core.CardFilter{Repo: repoA, Type: []string{"chore"}})
+	wantCode(t, err, core.Invalid)
 
 	counts, err := s.Counts(ctx, repoA)
 	if err != nil {
 		t.Fatal(err)
 	}
 	total := 0
-	for _, st := range Statuses {
+	for _, st := range core.Statuses {
 		n, ok := counts[st]
 		if !ok {
 			t.Fatalf("status %s missing", st)
 		}
 		total += n
 	}
-	if len(counts) != len(Statuses) || counts["merged"] != 2 || counts["blocked"] != 1 || total != 8 {
+	if len(counts) != len(core.Statuses) || counts["merged"] != 2 || counts["blocked"] != 1 || total != 8 {
 		t.Fatalf("counts = %v", counts)
 	}
 	_, err = s.Counts(ctx, "00000000")
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 }
 
 func TestListCardsQuery(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
-	if _, err := s.UpdateCard(ctx, ka(8), CardPatch{Summary: new("Fix the Login FLOW")}, agentA); err != nil {
+	if _, err := s.UpdateCard(ctx, ka(8), core.CardPatch{Summary: new("Fix the Login FLOW")}, agentA); err != nil {
 		t.Fatal(err)
 	}
-	all, err := s.ListCards(ctx, CardFilter{Repo: repoA})
+	all, err := s.ListCards(ctx, core.CardFilter{Repo: repoA})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -503,26 +495,26 @@ func TestListCardsQuery(t *testing.T) {
 		"login flow": {ka(8)},
 		"nothing":    {},
 	} {
-		got, err := s.ListCards(ctx, CardFilter{Repo: repoA, Query: q})
+		got, err := s.ListCards(ctx, core.CardFilter{Repo: repoA, Query: q})
 		if err != nil || got == nil || !slices.Equal(keys(got), want) {
 			t.Errorf("query %q = %v, %v; want %v", q, keys(got), err, want)
 		}
 	}
-	got, err := s.ListCards(ctx, CardFilter{Repo: repoA, Query: "task", Type: []string{"bug"}})
+	got, err := s.ListCards(ctx, core.CardFilter{Repo: repoA, Query: "task", Type: []string{"bug"}})
 	if err != nil || len(got) != 0 {
 		t.Errorf("query with type = %v, %v", keys(got), err)
 	}
-	if _, err := s.ListCards(ctx, CardFilter{Repo: repoA, Query: strings.Repeat("q", 200)}); err != nil {
+	if _, err := s.ListCards(ctx, core.CardFilter{Repo: repoA, Query: strings.Repeat("q", 200)}); err != nil {
 		t.Errorf("200-char query: %v", err)
 	}
-	_, err = s.ListCards(ctx, CardFilter{Repo: repoA, Query: strings.Repeat("q", 201)})
-	wantCode(t, err, Invalid)
+	_, err = s.ListCards(ctx, core.CardFilter{Repo: repoA, Query: strings.Repeat("q", 201)})
+	wantCode(t, err, core.Invalid)
 }
 
 func TestTreeAndAncestors(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
-	childKeys := func(n Node) []string {
+	childKeys := func(n core.Node) []string {
 		out := []string{}
 		for _, c := range n.Children {
 			out = append(out, c.Card.Key)
@@ -543,7 +535,7 @@ func TestTreeAndAncestors(t *testing.T) {
 	if leaf := tree.Children[2]; leaf.Children == nil || len(leaf.Children) != 0 {
 		t.Fatalf("leaf children = %#v", leaf.Children)
 	}
-	if _, err := s.MoveCard(ctx, ka(5), Target{Before: ka(3)}, human); err != nil {
+	if _, err := s.MoveCard(ctx, ka(5), core.Target{Before: ka(3)}, human); err != nil {
 		t.Fatal(err)
 	}
 	story, _ := s.Tree(ctx, ka(2))
@@ -559,11 +551,11 @@ func TestTreeAndAncestors(t *testing.T) {
 		t.Fatalf("root ancestors = %#v", root)
 	}
 	_, err = s.GetCard(ctx, ka(99))
-	wantCode(t, err, NotFound)
+	wantCode(t, err, core.NotFound)
 	_, err = s.Tree(ctx, ka(99))
-	wantCode(t, err, NotFound)
+	wantCode(t, err, core.NotFound)
 	_, err = s.Ancestors(ctx, ka(99))
-	wantCode(t, err, NotFound)
+	wantCode(t, err, core.NotFound)
 }
 
 func TestCloseCard(t *testing.T) {
@@ -588,11 +580,11 @@ func TestCloseCard(t *testing.T) {
 	}
 
 	_, err = s.CloseCard(ctx, ka(3), "no", human)
-	wantCode(t, err, Forbidden)
+	wantCode(t, err, core.Forbidden)
 	_, err = s.CloseCard(ctx, ka(4), " ", human)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	_, err = s.CloseCard(ctx, ka(99), "x", human)
-	wantCode(t, err, NotFound)
+	wantCode(t, err, core.NotFound)
 }
 
 func TestCloseMergedCardHumanOnly(t *testing.T) {
@@ -600,9 +592,9 @@ func TestCloseMergedCardHumanOnly(t *testing.T) {
 	ctx := context.Background()
 	stack(t, s, ka(8), ka(7), human)
 	setStatus(t, s, ka(7), "merged")
-	for _, by := range []Actor{agentA, System} {
+	for _, by := range []core.Actor{agentA, core.System} {
 		_, err := s.CloseCard(ctx, ka(7), "tidy", by)
-		wantCode(t, err, Forbidden)
+		wantCode(t, err, core.Forbidden)
 	}
 	card, err := s.CloseCard(ctx, ka(7), "tidy", human)
 	if err != nil {
@@ -618,14 +610,14 @@ func TestCloseMergedCardHumanOnly(t *testing.T) {
 		t.Fatalf("closing a merged base blocked its stack")
 	}
 	_, err = s.CloseCard(ctx, ka(7), "again", human)
-	wantCode(t, err, Forbidden)
+	wantCode(t, err, core.Forbidden)
 }
 
 func TestCloseMerged(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
 	passed(t, s, ka(3))
-	res, err := s.MergeCheck(ctx, repoA, MergeScan{Landed: []Landing{{Key: ka(3)}}, Checked: []string{ka(3)}}, System)
+	res, err := s.MergeCheck(ctx, repoA, core.MergeScan{Landed: []core.Landing{{Key: ka(3)}}, Checked: []string{ka(3)}}, core.System)
 	if err != nil || !slices.Equal(res.Merged, []string{ka(3)}) {
 		t.Fatalf("agent-merged PR not marked merged: %+v, %v", res, err)
 	}
@@ -635,17 +627,17 @@ func TestCloseMerged(t *testing.T) {
 	setStatus(t, s, ka(8), "merged")
 	setStatus(t, s, kb(1), "merged")
 
-	for _, by := range []Actor{agentA, System} {
+	for _, by := range []core.Actor{agentA, core.System} {
 		_, err := s.CloseMerged(ctx, repoA, "tidy", by)
-		wantCode(t, err, Forbidden)
+		wantCode(t, err, core.Forbidden)
 	}
 	if c, _ := s.GetCard(ctx, ka(3)); c.Status != "merged" {
 		t.Fatalf("refused bulk close changed %s: %s", ka(3), c.Status)
 	}
 	_, err = s.CloseMerged(ctx, repoA, " ", human)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	_, err = s.CloseMerged(ctx, "00000000", "tidy", human)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 
 	closed, err := s.CloseMerged(ctx, repoA, "  tidy up ", human)
 	if err != nil {
@@ -663,7 +655,7 @@ func TestCloseMerged(t *testing.T) {
 		}
 	}
 	c3, _ := s.GetCard(ctx, ka(3))
-	if !slices.ContainsFunc(c3.Activity, func(e Event) bool { return e.Kind == "merge" && e.To == "merged" }) {
+	if !slices.ContainsFunc(c3.Activity, func(e core.Event) bool { return e.Kind == "merge" && e.To == "merged" }) {
 		t.Fatalf("merge event lost: %+v", c3.Activity)
 	}
 	if c, _ := s.GetCard(ctx, ka(7)); c.Status != "verifying" {
@@ -685,14 +677,14 @@ func TestUnblock(t *testing.T) {
 
 	for _, to := range []string{"merged", "blocked", "bogus"} {
 		_, err := s.Unblock(ctx, ka(5), to, "x", human)
-		wantCode(t, err, Invalid)
+		wantCode(t, err, core.Invalid)
 	}
 	_, err := s.Unblock(ctx, ka(5), "planning", "", human)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	_, err = s.Unblock(ctx, ka(4), "planning", "x", human)
-	wantCode(t, err, Forbidden)
+	wantCode(t, err, core.Forbidden)
 	_, err = s.Unblock(ctx, ka(99), "planning", "x", human)
-	wantCode(t, err, NotFound)
+	wantCode(t, err, core.NotFound)
 
 	setStatus(t, s, ka(4), "blocked")
 	if c, err := s.Unblock(ctx, ka(4), "queued", "ready again", human); err != nil || c.Status != "queued" {
@@ -722,9 +714,9 @@ func TestComment(t *testing.T) {
 		t.Fatalf("event = %+v", e)
 	}
 	_, err = s.Comment(ctx, ka(8), "", human)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	_, err = s.Comment(ctx, ka(99), "x", human)
-	wantCode(t, err, NotFound)
+	wantCode(t, err, core.NotFound)
 }
 
 func TestUpdateCardEdits(t *testing.T) {
@@ -732,7 +724,7 @@ func TestUpdateCardEdits(t *testing.T) {
 	ctx := context.Background()
 	before, _ := s.GetCard(ctx, ka(4))
 
-	card, err := s.UpdateCard(ctx, ka(4), CardPatch{
+	card, err := s.UpdateCard(ctx, ka(4), core.CardPatch{
 		Subject:   new("  New subject "),
 		Summary:   new("why"),
 		AC:        new([]string{"one", "two"}),
@@ -763,12 +755,12 @@ func TestUpdateCardEdits(t *testing.T) {
 		t.Fatalf("story 6 children = %d", len(tree.Children))
 	}
 
-	same, err := s.UpdateCard(ctx, ka(4), CardPatch{Subject: new("New subject"), Type: new("bug"), SetParent: true, Parent: new(ka(6))}, human)
+	same, err := s.UpdateCard(ctx, ka(4), core.CardPatch{Subject: new("New subject"), Type: new("bug"), SetParent: true, Parent: new(ka(6))}, human)
 	if err != nil || len(same.Activity) != len(card.Activity) || same.UpdatedAt != card.UpdatedAt {
 		t.Fatalf("no-op patch = %+v, %v", same, err)
 	}
 
-	cleared, err := s.UpdateCard(ctx, ka(4), CardPatch{SetParent: true, AC: new([]string(nil))}, human)
+	cleared, err := s.UpdateCard(ctx, ka(4), core.CardPatch{SetParent: true, AC: new([]string(nil))}, human)
 	if err != nil || cleared.Parent != nil || cleared.AC == nil || len(cleared.AC) != 0 ||
 		len(cleared.Activity) != len(card.Activity)+2 {
 		t.Fatalf("cleared = %+v, %v", cleared, err)
@@ -782,19 +774,19 @@ func TestUpdateCardRejects(t *testing.T) {
 	setStatus(t, s, ka(8), "merged")
 	cases := []struct {
 		key  string
-		p    CardPatch
-		code Code
+		p    core.CardPatch
+		code core.Code
 	}{
-		{ka(99), CardPatch{}, NotFound},
-		{ka(7), CardPatch{Summary: new("x")}, Forbidden},
-		{ka(8), CardPatch{Summary: new("x")}, Forbidden},
-		{ka(3), CardPatch{Subject: new("  ")}, Invalid},
-		{ka(3), CardPatch{Type: new("chore")}, Invalid},
-		{ka(3), CardPatch{SetParent: true, Parent: new(ka(99))}, NotFound},
-		{ka(3), CardPatch{SetParent: true, Parent: new(kb(1))}, CrossRepo},
-		{ka(3), CardPatch{SetParent: true, Parent: new(ka(3))}, Invalid},
-		{ka(1), CardPatch{SetParent: true, Parent: new(ka(3))}, Invalid},
-		{ka(2), CardPatch{SetParent: true, Parent: new(ka(5))}, Invalid},
+		{ka(99), core.CardPatch{}, core.NotFound},
+		{ka(7), core.CardPatch{Summary: new("x")}, core.Forbidden},
+		{ka(8), core.CardPatch{Summary: new("x")}, core.Forbidden},
+		{ka(3), core.CardPatch{Subject: new("  ")}, core.Invalid},
+		{ka(3), core.CardPatch{Type: new("chore")}, core.Invalid},
+		{ka(3), core.CardPatch{SetParent: true, Parent: new(ka(99))}, core.NotFound},
+		{ka(3), core.CardPatch{SetParent: true, Parent: new(kb(1))}, core.CrossRepo},
+		{ka(3), core.CardPatch{SetParent: true, Parent: new(ka(3))}, core.Invalid},
+		{ka(1), core.CardPatch{SetParent: true, Parent: new(ka(3))}, core.Invalid},
+		{ka(2), core.CardPatch{SetParent: true, Parent: new(ka(5))}, core.Invalid},
 	}
 	for _, c := range cases {
 		_, err := s.UpdateCard(ctx, c.key, c.p, human)
@@ -810,7 +802,7 @@ func TestUpdateCardLinks(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
 	before, _ := s.GetCard(ctx, ka(1))
-	card, err := s.UpdateCard(ctx, ka(1), CardPatch{
+	card, err := s.UpdateCard(ctx, ka(1), core.CardPatch{
 		SetBranch: true, Branch: new(" feat/board-1.2 "),
 		SetPR: true, PR: new("https://github.com/cmj/cardout/pull/7"),
 	}, human)
@@ -832,12 +824,12 @@ func TestUpdateCardLinks(t *testing.T) {
 		t.Fatalf("texts = %v", texts)
 	}
 
-	same, err := s.UpdateCard(ctx, ka(1), CardPatch{SetBranch: true, Branch: new("feat/board-1.2")}, human)
+	same, err := s.UpdateCard(ctx, ka(1), core.CardPatch{SetBranch: true, Branch: new("feat/board-1.2")}, human)
 	if err != nil || len(same.Activity) != len(card.Activity) {
 		t.Fatalf("no-op patch = %+v, %v", same, err)
 	}
 
-	cleared, err := s.UpdateCard(ctx, ka(1), CardPatch{SetBranch: true, SetPR: true}, human)
+	cleared, err := s.UpdateCard(ctx, ka(1), core.CardPatch{SetBranch: true, SetPR: true}, human)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -859,22 +851,22 @@ func TestLinkValidation(t *testing.T) {
 	giveAC(t, s, ka(3))
 	queue(t, s, ka(3))
 	claude := hold(t, s, ka(3), agentA)
-	badBranches := []string{"", "  ", "-feat", "feat..x", "feat x", "feat~1", "fe@t", strings.Repeat("b", MaxBranch+1)}
+	badBranches := []string{"", "  ", "-feat", "feat..x", "feat x", "feat~1", "fe@t", strings.Repeat("b", core.MaxBranch+1)}
 	badPRs := []string{"", "github.com/x/y/pull/1", "ftp://github.com/x", "https://", "javascript:alert(1)", "http://%zz",
-		"https://github.com/" + strings.Repeat("p", MaxPR)}
+		"https://github.com/" + strings.Repeat("p", core.MaxPR)}
 	for _, b := range badBranches {
-		_, err := s.UpdateCard(ctx, ka(3), CardPatch{SetBranch: true, Branch: new(b)}, human)
-		wantCode(t, err, Invalid)
+		_, err := s.UpdateCard(ctx, ka(3), core.CardPatch{SetBranch: true, Branch: new(b)}, human)
+		wantCode(t, err, core.Invalid)
 		_, err = s.LinkCard(ctx, ka(3), new(b), nil, claude)
-		wantCode(t, err, Invalid)
+		wantCode(t, err, core.Invalid)
 	}
 	for _, p := range badPRs {
-		_, err := s.UpdateCard(ctx, ka(3), CardPatch{SetPR: true, PR: new(p)}, human)
-		wantCode(t, err, Invalid)
+		_, err := s.UpdateCard(ctx, ka(3), core.CardPatch{SetPR: true, PR: new(p)}, human)
+		wantCode(t, err, core.Invalid)
 		_, err = s.LinkCard(ctx, ka(3), nil, new(p), claude)
-		wantCode(t, err, Invalid)
+		wantCode(t, err, core.Invalid)
 	}
-	if _, err := s.UpdateCard(ctx, ka(3), CardPatch{SetBranch: true, Branch: new(strings.Repeat("b", MaxBranch))}, human); err != nil {
+	if _, err := s.UpdateCard(ctx, ka(3), core.CardPatch{SetBranch: true, Branch: new(strings.Repeat("b", core.MaxBranch))}, human); err != nil {
 		t.Fatalf("branch at the limit: %v", err)
 	}
 	if c, _ := s.GetCard(ctx, ka(3)); len(c.Activity) != 5 {
@@ -1080,54 +1072,54 @@ func TestTextLimits(t *testing.T) {
 	}
 	checks := []check{
 		{"repo name", func(t *testing.T, s *SQL, over bool) error {
-			_, err := s.CreateRepo(ctx, NewRepo{URL: testURL("0000000F"), Name: text(n(over, MaxRepoName))})
+			_, err := s.CreateRepo(ctx, core.NewRepo{URL: testURL("0000000F"), Name: text(n(over, core.MaxRepoName))})
 			return err
 		}},
 		{"create subject", func(t *testing.T, s *SQL, over bool) error {
-			_, err := s.CreateCard(ctx, NewCard{Repo: repoA, Type: "task", Subject: text(n(over, MaxSubject))}, human)
+			_, err := s.CreateCard(ctx, core.NewCard{Repo: repoA, Type: "task", Subject: text(n(over, core.MaxSubject))}, human)
 			return err
 		}},
 		{"create summary", func(t *testing.T, s *SQL, over bool) error {
-			_, err := s.CreateCard(ctx, NewCard{Repo: repoA, Type: "task", Subject: "x", Summary: text(n(over, MaxSummary))}, human)
+			_, err := s.CreateCard(ctx, core.NewCard{Repo: repoA, Type: "task", Subject: "x", Summary: text(n(over, core.MaxSummary))}, human)
 			return err
 		}},
 		{"create ac items", func(t *testing.T, s *SQL, over bool) error {
-			_, err := s.CreateCard(ctx, NewCard{Repo: repoA, Type: "task", Subject: "x", AC: list(n(over, MaxACItems), 1)}, human)
+			_, err := s.CreateCard(ctx, core.NewCard{Repo: repoA, Type: "task", Subject: "x", AC: list(n(over, core.MaxACItems), 1)}, human)
 			return err
 		}},
 		{"create ac item", func(t *testing.T, s *SQL, over bool) error {
-			_, err := s.CreateCard(ctx, NewCard{Repo: repoA, Type: "task", Subject: "x", AC: list(2, n(over, MaxACItem))}, human)
+			_, err := s.CreateCard(ctx, core.NewCard{Repo: repoA, Type: "task", Subject: "x", AC: list(2, n(over, core.MaxACItem))}, human)
 			return err
 		}},
 		{"patch subject", func(t *testing.T, s *SQL, over bool) error {
-			_, err := s.UpdateCard(ctx, ka(3), CardPatch{Subject: new(text(n(over, MaxSubject)))}, human)
+			_, err := s.UpdateCard(ctx, ka(3), core.CardPatch{Subject: new(text(n(over, core.MaxSubject)))}, human)
 			return err
 		}},
 		{"patch summary", func(t *testing.T, s *SQL, over bool) error {
-			_, err := s.UpdateCard(ctx, ka(3), CardPatch{Summary: new(text(n(over, MaxSummary)))}, human)
+			_, err := s.UpdateCard(ctx, ka(3), core.CardPatch{Summary: new(text(n(over, core.MaxSummary)))}, human)
 			return err
 		}},
 		{"patch ac items", func(t *testing.T, s *SQL, over bool) error {
-			ac := list(n(over, MaxACItems), 1)
-			_, err := s.UpdateCard(ctx, ka(3), CardPatch{AC: &ac}, human)
+			ac := list(n(over, core.MaxACItems), 1)
+			_, err := s.UpdateCard(ctx, ka(3), core.CardPatch{AC: &ac}, human)
 			return err
 		}},
 		{"patch ac item", func(t *testing.T, s *SQL, over bool) error {
-			ac := list(2, n(over, MaxACItem))
-			_, err := s.UpdateCard(ctx, ka(3), CardPatch{AC: &ac}, human)
+			ac := list(2, n(over, core.MaxACItem))
+			_, err := s.UpdateCard(ctx, ka(3), core.CardPatch{AC: &ac}, human)
 			return err
 		}},
 		{"comment", func(t *testing.T, s *SQL, over bool) error {
-			_, err := s.Comment(ctx, ka(3), text(n(over, MaxEventText)), human)
+			_, err := s.Comment(ctx, ka(3), text(n(over, core.MaxEventText)), human)
 			return err
 		}},
 		{"close", func(t *testing.T, s *SQL, over bool) error {
-			_, err := s.CloseCard(ctx, ka(3), text(n(over, MaxEventText)), human)
+			_, err := s.CloseCard(ctx, ka(3), text(n(over, core.MaxEventText)), human)
 			return err
 		}},
 		{"unblock", func(t *testing.T, s *SQL, over bool) error {
 			setStatus(t, s, ka(3), "blocked")
-			_, err := s.Unblock(ctx, ka(3), "processing", text(n(over, MaxEventText)), human)
+			_, err := s.Unblock(ctx, ka(3), "processing", text(n(over, core.MaxEventText)), human)
 			return err
 		}},
 	}
@@ -1137,7 +1129,7 @@ func TestTextLimits(t *testing.T) {
 				t.Fatalf("at limit: %v", err)
 			}
 			s := fixture(t)
-			wantCode(t, c.run(t, s, true), Invalid)
+			wantCode(t, c.run(t, s, true), core.Invalid)
 			c3, _ := s.GetCard(ctx, ka(3))
 			if len(c3.Activity) != 1 {
 				t.Fatalf("rejected write logged activity: %+v", c3.Activity)
@@ -1151,13 +1143,13 @@ func TestTextLimits(t *testing.T) {
 func TestSummaryAndACStoredAsMeasured(t *testing.T) {
 	ctx := context.Background()
 	s := fixture(t)
-	summary := "\n" + strings.Repeat("s", MaxSummary) + strings.Repeat(" ", 50)
-	item := "  " + strings.Repeat("a", MaxACItem) + "\n"
-	card, err := s.CreateCard(ctx, NewCard{Repo: repoA, Type: "task", Subject: "x", Summary: summary, AC: []string{item}}, human)
+	summary := "\n" + strings.Repeat("s", core.MaxSummary) + strings.Repeat(" ", 50)
+	item := "  " + strings.Repeat("a", core.MaxACItem) + "\n"
+	card, err := s.CreateCard(ctx, core.NewCard{Repo: repoA, Type: "task", Subject: "x", Summary: summary, AC: []string{item}}, human)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := func(c Card) {
+	want := func(c core.Card) {
 		t.Helper()
 		if c.Summary != strings.TrimSpace(summary) || len(c.AC) != 1 || c.AC[0] != strings.TrimSpace(item) {
 			t.Fatalf("stored summary of %d bytes, ac %q", len(c.Summary), c.AC)
@@ -1165,25 +1157,25 @@ func TestSummaryAndACStoredAsMeasured(t *testing.T) {
 	}
 	want(card)
 	ac := []string{item}
-	card, err = s.UpdateCard(ctx, ka(3), CardPatch{Summary: &summary, AC: &ac}, human)
+	card, err = s.UpdateCard(ctx, ka(3), core.CardPatch{Summary: &summary, AC: &ac}, human)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want(card)
-	again, err := s.UpdateCard(ctx, ka(3), CardPatch{Summary: new(strings.TrimSpace(summary))}, human)
+	again, err := s.UpdateCard(ctx, ka(3), core.CardPatch{Summary: new(strings.TrimSpace(summary))}, human)
 	if err != nil || len(again.Activity) != len(card.Activity) {
 		t.Fatalf("the trimmed summary again is a change: %+v, %v", again.Activity, err)
 	}
 }
 
 var (
-	agentA = Actor{Kind: "agent", Name: "claude"}
-	agentB = Actor{Kind: "agent", Name: "codex"}
+	agentA = core.Actor{Kind: "agent", Name: "claude"}
+	agentB = core.Actor{Kind: "agent", Name: "codex"}
 )
 
 func giveAC(t *testing.T, s *SQL, key string) {
 	t.Helper()
-	if _, err := s.UpdateCard(context.Background(), key, CardPatch{AC: &[]string{"works"}}, human); err != nil {
+	if _, err := s.UpdateCard(context.Background(), key, core.CardPatch{AC: &[]string{"works"}}, human); err != nil {
 		t.Fatalf("giveAC: %v", err)
 	}
 }
@@ -1196,7 +1188,7 @@ func queue(t *testing.T, s *SQL, key string) {
 	}
 }
 
-func mustPick(t *testing.T, s *SQL, key string, by Actor) Card {
+func mustPick(t *testing.T, s *SQL, key string, by core.Actor) core.Card {
 	t.Helper()
 	c, err := s.PickCard(context.Background(), key, nil, by)
 	if err != nil {
@@ -1206,7 +1198,7 @@ func mustPick(t *testing.T, s *SQL, key string, by Actor) Card {
 }
 
 // hold picks key as by and returns by carrying its pick token, for the holder actions.
-func hold(t *testing.T, s *SQL, key string, by Actor) Actor {
+func hold(t *testing.T, s *SQL, key string, by core.Actor) core.Actor {
 	t.Helper()
 	by.Token = mustPick(t, s, key, by).PickToken
 	return by
@@ -1221,13 +1213,13 @@ func plusMinutes(t *testing.T, at string, m int) string {
 	return ts.Add(time.Duration(m) * time.Minute).Format(timeLayout)
 }
 
-func syncRules(t *testing.T, s *SQL, yaml string) Rules {
+func syncRules(t *testing.T, s *SQL, yaml string) core.Rules {
 	t.Helper()
-	repo, _, _, _ := ParseRules([]byte(yaml))
+	repo, _, _, _ := core.ParseRules([]byte(yaml))
 	if repo == "" {
 		repo = repoA
 	}
-	_, r, err := s.SyncRules(context.Background(), repo, []byte(yaml), SourceAgent, agentA)
+	_, r, err := s.SyncRules(context.Background(), repo, []byte(yaml), core.SourceAgent, agentA)
 	if err != nil {
 		t.Fatalf("SyncRules: %v", err)
 	}
@@ -1240,7 +1232,7 @@ func TestPickCard(t *testing.T) {
 	giveAC(t, s, ka(3))
 	queue(t, s, ka(3))
 
-	card, err := s.PickCard(ctx, ka(3), nil, Actor{Kind: "agent", Name: "  claude "})
+	card, err := s.PickCard(ctx, ka(3), nil, core.Actor{Kind: "agent", Name: "  claude "})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1252,16 +1244,16 @@ func TestPickCard(t *testing.T) {
 		t.Fatalf("card = %+v, event = %+v", card, e)
 	}
 	_, err = s.PickCard(ctx, ka(3), nil, agentB)
-	wantCode(t, err, Conflict)
+	wantCode(t, err, core.Conflict)
 	_, err = s.PickCard(ctx, ka(3), nil, agentA)
-	wantCode(t, err, Conflict)
+	wantCode(t, err, core.Conflict)
 
 	_, err = s.PickCard(ctx, ka(1), nil, agentA)
-	wantCode(t, err, Forbidden)
+	wantCode(t, err, core.Forbidden)
 	_, err = s.PickCard(ctx, ka(2), nil, agentA)
-	wantCode(t, err, Forbidden)
+	wantCode(t, err, core.Forbidden)
 	_, err = s.PickCard(ctx, ka(4), nil, agentA)
-	wantCode(t, err, Forbidden)
+	wantCode(t, err, core.Forbidden)
 	if err == nil || !strings.Contains(err.Error(), "queue it first") {
 		t.Fatalf("initial pick err = %v", err)
 	}
@@ -1271,7 +1263,7 @@ func TestPickCard(t *testing.T) {
 	for _, st := range []string{"merged", "closed", "blocked"} {
 		setStatus(t, s, ka(4), st)
 		_, err = s.PickCard(ctx, ka(4), nil, agentA)
-		wantCode(t, err, Forbidden)
+		wantCode(t, err, core.Forbidden)
 	}
 	for _, st := range []string{"planning", "processing", "verifying"} {
 		setStatus(t, s, ka(5), st)
@@ -1279,19 +1271,19 @@ func TestPickCard(t *testing.T) {
 		if c.Status != st || c.Pick == nil {
 			t.Fatalf("%s: card = %+v", st, c)
 		}
-		if _, err := s.ReleaseCard(ctx, ka(5), "", Actor{Kind: "agent", Name: "claude", Token: c.PickToken}); err != nil {
+		if _, err := s.ReleaseCard(ctx, ka(5), "", core.Actor{Kind: "agent", Name: "claude", Token: c.PickToken}); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	for _, by := range []Actor{human, {Kind: "agent"}, {Kind: "agent", Name: " "}, {Kind: "agent", Name: strings.Repeat("a", MaxAgentName+1)}} {
+	for _, by := range []core.Actor{human, {Kind: "agent"}, {Kind: "agent", Name: " "}, {Kind: "agent", Name: strings.Repeat("a", core.MaxAgentName+1)}} {
 		_, err = s.PickCard(ctx, ka(8), nil, by)
-		wantCode(t, err, Invalid)
+		wantCode(t, err, core.Invalid)
 	}
 	queue(t, s, ka(8))
-	mustPick(t, s, ka(8), Actor{Kind: "agent", Name: strings.Repeat("é", MaxAgentName)})
+	mustPick(t, s, ka(8), core.Actor{Kind: "agent", Name: strings.Repeat("é", core.MaxAgentName)})
 	_, err = s.PickCard(ctx, ka(99), nil, agentA)
-	wantCode(t, err, NotFound)
+	wantCode(t, err, core.NotFound)
 }
 
 func TestPickMissingACBlocks(t *testing.T) {
@@ -1327,25 +1319,25 @@ func TestHolderOnly(t *testing.T) {
 	claude := hold(t, s, ka(3), agentA)
 	setStatus(t, s, ka(3), "verifying")
 
-	refused := map[string]func(by Actor) error{
-		"status":  func(by Actor) error { _, err := s.SetStatus(ctx, ka(3), "processing", "x", by); return err },
-		"comment": func(by Actor) error { _, err := s.Comment(ctx, ka(3), "x", by); return err },
-		"block":   func(by Actor) error { _, err := s.BlockCard(ctx, ka(3), "x", "", by); return err },
-		"close":   func(by Actor) error { _, err := s.CloseCard(ctx, ka(3), "x", by); return err },
-		"release": func(by Actor) error { _, err := s.ReleaseCard(ctx, ka(3), "", by); return err },
-		"renew":   func(by Actor) error { _, err := s.RenewCard(ctx, ka(3), by); return err },
-		"fail":    func(by Actor) error { _, err := s.FailVerify(ctx, ka(3), "x", by); return err },
-		"pass":    func(by Actor) error { _, err := s.PassCard(ctx, ka(3), "x", by); return err },
-		"link":    func(by Actor) error { _, err := s.LinkCard(ctx, ka(3), new("feat/x"), nil, by); return err },
+	refused := map[string]func(by core.Actor) error{
+		"status":  func(by core.Actor) error { _, err := s.SetStatus(ctx, ka(3), "processing", "x", by); return err },
+		"comment": func(by core.Actor) error { _, err := s.Comment(ctx, ka(3), "x", by); return err },
+		"block":   func(by core.Actor) error { _, err := s.BlockCard(ctx, ka(3), "x", "", by); return err },
+		"close":   func(by core.Actor) error { _, err := s.CloseCard(ctx, ka(3), "x", by); return err },
+		"release": func(by core.Actor) error { _, err := s.ReleaseCard(ctx, ka(3), "", by); return err },
+		"renew":   func(by core.Actor) error { _, err := s.RenewCard(ctx, ka(3), by); return err },
+		"fail":    func(by core.Actor) error { _, err := s.FailVerify(ctx, ka(3), "x", by); return err },
+		"pass":    func(by core.Actor) error { _, err := s.PassCard(ctx, ka(3), "x", by); return err },
+		"link":    func(by core.Actor) error { _, err := s.LinkCard(ctx, ka(3), new("feat/x"), nil, by); return err },
 	}
 	for name, run := range refused {
-		wantCode(t, run(agentB), Forbidden)
+		wantCode(t, run(agentB), core.Forbidden)
 		if c, _ := s.GetCard(ctx, ka(3)); c.Status != "verifying" || c.Pick == nil || c.Pick.Agent != "claude" {
 			t.Fatalf("%s by non-holder changed the card: %+v", name, c)
 		}
 	}
 	_, err := s.Comment(ctx, ka(8), "x", claude)
-	wantCode(t, err, Forbidden)
+	wantCode(t, err, core.Forbidden)
 
 	before, _ := s.GetCard(ctx, ka(3))
 	card, err := s.Comment(ctx, ka(3), "looks fine", human)
@@ -1373,9 +1365,9 @@ func TestSetStatusMoves(t *testing.T) {
 	claude := hold(t, s, ka(3), agentA)
 
 	_, err := s.SetStatus(ctx, ka(3), "verifying", "skip", claude)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	_, err = s.SetStatus(ctx, ka(3), "planning", " ", claude)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 
 	for _, step := range [][2]string{{"queued", "planning"}, {"planning", "processing"}, {"processing", "verifying"}, {"verifying", "processing"}} {
 		card, err := s.SetStatus(ctx, ka(3), step[1], "to "+step[1], claude)
@@ -1392,7 +1384,7 @@ func TestSetStatusMoves(t *testing.T) {
 	}
 	for _, to := range []string{"merged", "closed", "blocked", "initial", "queued", "bogus"} {
 		_, err = s.SetStatus(ctx, ka(3), to, "x", claude)
-		wantCode(t, err, Invalid)
+		wantCode(t, err, core.Invalid)
 	}
 }
 
@@ -1414,12 +1406,12 @@ func TestLeaseExpiry(t *testing.T) {
 	if card.Pick != nil || card.Status != "planning" {
 		t.Fatalf("expired card = %+v", card)
 	}
-	list, _ := s.ListCards(ctx, CardFilter{Repo: repoA})
+	list, _ := s.ListCards(ctx, core.CardFilter{Repo: repoA})
 	if list[2].Key != ka(3) || list[2].Pick != nil {
 		t.Fatalf("listed = %+v", list[2])
 	}
 	_, err = s.SetStatus(ctx, ka(3), "processing", "late", claude)
-	wantCode(t, err, Forbidden)
+	wantCode(t, err, core.Forbidden)
 	if _, err := s.Comment(ctx, ka(3), "ping", human); err != nil {
 		t.Fatal(err)
 	}
@@ -1476,9 +1468,9 @@ func TestLinkCard(t *testing.T) {
 	claude := hold(t, s, ka(3), agentA)
 
 	_, err := s.LinkCard(ctx, ka(3), nil, nil, claude)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	_, err = s.LinkCard(ctx, ka(3), new("feat/x"), nil, human)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 
 	clock.advance(20 * time.Minute)
 	card, err := s.LinkCard(ctx, ka(3), new(" feat/x "), nil, claude)
@@ -1509,10 +1501,10 @@ func TestFailVerify(t *testing.T) {
 	queue(t, s, ka(3))
 	claude := hold(t, s, ka(3), agentA)
 	_, err := s.FailVerify(ctx, ka(3), "x", claude)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	setStatus(t, s, ka(3), "verifying")
 	_, err = s.FailVerify(ctx, ka(3), "", claude)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 
 	for i := 1; i <= 3; i++ {
 		card, err := s.FailVerify(ctx, ka(3), fmt.Sprintf("fail %d", i), claude)
@@ -1545,7 +1537,7 @@ func TestPassCard(t *testing.T) {
 	queue(t, s, ka(3))
 	claude := hold(t, s, ka(3), agentA)
 	_, err := s.PassCard(ctx, ka(3), "ok", claude)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	setStatus(t, s, ka(3), "verifying")
 
 	card, err := s.PassCard(ctx, ka(3), "all green", claude)
@@ -1571,7 +1563,7 @@ func TestPassCard(t *testing.T) {
 func TestBlockReleaseClose(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
-	held := map[string]Actor{}
+	held := map[string]core.Actor{}
 	for _, k := range []string{ka(3), ka(4), ka(5)} {
 		giveAC(t, s, k)
 		queue(t, s, k)
@@ -1579,7 +1571,7 @@ func TestBlockReleaseClose(t *testing.T) {
 	}
 
 	_, err := s.BlockCard(ctx, ka(3), " ", "", held[ka(3)])
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	card, err := s.BlockCard(ctx, ka(3), "needs a decision", "", held[ka(3)])
 	if err != nil {
 		t.Fatal(err)
@@ -1638,7 +1630,7 @@ func TestUnblockResetsCounters(t *testing.T) {
 func TestCreateTree(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
-	root := NewTree{Type: "story", Subject: "story", Children: []NewTree{
+	root := core.NewTree{Type: "story", Subject: "story", Children: []core.NewTree{
 		{Type: "task", Subject: "t1", AC: []string{"a"}},
 		{Type: "bug", Subject: "b1"},
 		{Type: "task", Subject: "t2"},
@@ -1653,31 +1645,31 @@ func TestCreateTree(t *testing.T) {
 		len(node.Children[0].Children) != 0 {
 		t.Fatalf("node = %+v", node)
 	}
-	list, _ := s.ListCards(ctx, CardFilter{Repo: repoA})
+	list, _ := s.ListCards(ctx, core.CardFilter{Repo: repoA})
 	if got := keys(list[8:]); !slices.Equal(got, []string{ka(9), ka(10), ka(11), ka(12)}) {
 		t.Fatalf("order = %v", got)
 	}
 	wantRanks(t, list)
 
-	bad := NewTree{Type: "story", Subject: "ok", Children: []NewTree{{Type: "task", Subject: "ok"}, {Type: "nope", Subject: "x"}}}
+	bad := core.NewTree{Type: "story", Subject: "ok", Children: []core.NewTree{{Type: "task", Subject: "ok"}, {Type: "nope", Subject: "x"}}}
 	_, err = s.CreateTree(ctx, repoA, nil, bad, agentA)
-	wantCode(t, err, Invalid)
-	if after, _ := s.ListCards(ctx, CardFilter{Repo: repoA}); len(after) != 12 {
+	wantCode(t, err, core.Invalid)
+	if after, _ := s.ListCards(ctx, core.CardFilter{Repo: repoA}); len(after) != 12 {
 		t.Fatalf("failed tree left %d cards", len(after))
 	}
-	_, err = s.CreateTree(ctx, repoA, new(kb(1)), NewTree{Type: "task", Subject: "x"}, agentA)
-	wantCode(t, err, CrossRepo)
+	_, err = s.CreateTree(ctx, repoA, new(kb(1)), core.NewTree{Type: "task", Subject: "x"}, agentA)
+	wantCode(t, err, core.CrossRepo)
 }
 
 func TestFileTrees(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
 	count := func() int {
-		list, _ := s.ListCards(ctx, CardFilter{Repo: repoA})
+		list, _ := s.ListCards(ctx, core.CardFilter{Repo: repoA})
 		return len(list)
 	}
-	roots := []NewTree{
-		{Type: "story", Subject: "s1", Children: []NewTree{{Type: "task", Subject: "t1"}}},
+	roots := []core.NewTree{
+		{Type: "story", Subject: "s1", Children: []core.NewTree{{Type: "task", Subject: "t1"}}},
 		{Type: "story", Subject: "s2"},
 	}
 
@@ -1696,7 +1688,7 @@ func TestFileTrees(t *testing.T) {
 		t.Fatal(err)
 	}
 	task, empty := nodes[0].Children[0].Card, nodes[1].Card
-	for _, c := range []Card{task, empty} {
+	for _, c := range []core.Card{task, empty} {
 		if ev := last(full(t, s, c)); c.Status != "queued" || ev.Kind != "queue" || ev.Actor != human {
 			t.Errorf("queued card = %+v", c)
 		}
@@ -1707,18 +1699,18 @@ func TestFileTrees(t *testing.T) {
 
 	// one bad root files none; only a person queues; no roots, or too many cards, is invalid
 	n := count()
-	_, err = s.FileTrees(ctx, repoA, new(ka(1)), []NewTree{roots[0], {Type: "task", Subject: "misplaced"}}, false, human)
-	wantCode(t, err, Invalid)
+	_, err = s.FileTrees(ctx, repoA, new(ka(1)), []core.NewTree{roots[0], {Type: "task", Subject: "misplaced"}}, false, human)
+	wantCode(t, err, core.Invalid)
 	_, err = s.FileTrees(ctx, repoA, new(ka(1)), roots, true, agentA)
-	wantCode(t, err, Forbidden)
+	wantCode(t, err, core.Forbidden)
 	_, err = s.FileTrees(ctx, repoA, new(ka(1)), nil, false, human)
-	wantCode(t, err, Invalid)
-	wide := NewTree{Type: "story", Subject: "wide"}
-	for range MaxTreeNodes / 2 {
-		wide.Children = append(wide.Children, NewTree{Type: "task", Subject: "t"})
+	wantCode(t, err, core.Invalid)
+	wide := core.NewTree{Type: "story", Subject: "wide"}
+	for range core.MaxTreeNodes / 2 {
+		wide.Children = append(wide.Children, core.NewTree{Type: "task", Subject: "t"})
 	}
-	_, err = s.FileTrees(ctx, repoA, new(ka(1)), []NewTree{wide, wide}, false, human)
-	wantCode(t, err, Invalid)
+	_, err = s.FileTrees(ctx, repoA, new(ka(1)), []core.NewTree{wide, wide}, false, human)
+	wantCode(t, err, core.Invalid)
 	if after := count(); after != n {
 		t.Fatalf("rejected requests left %d cards, want %d", after, n)
 	}
@@ -1729,13 +1721,13 @@ func TestBadFieldBeatsBadParent(t *testing.T) {
 	ctx := context.Background()
 	setStatus(t, s, ka(6), "closed")
 	for _, parent := range []string{"CO-" + repoA + "-99", kb(1), ka(6)} {
-		_, err := s.CreateCard(ctx, NewCard{Repo: repoA, Type: "nope", Subject: "x", Parent: new(parent)}, human)
-		wantCode(t, err, Invalid)
-		tree := NewTree{Type: "story", Subject: "ok", Children: []NewTree{{Type: "task", Subject: " "}}}
+		_, err := s.CreateCard(ctx, core.NewCard{Repo: repoA, Type: "nope", Subject: "x", Parent: new(parent)}, human)
+		wantCode(t, err, core.Invalid)
+		tree := core.NewTree{Type: "story", Subject: "ok", Children: []core.NewTree{{Type: "task", Subject: " "}}}
 		_, err = s.CreateTree(ctx, repoA, new(parent), tree, agentA)
-		wantCode(t, err, Invalid)
+		wantCode(t, err, core.Invalid)
 	}
-	_, err := s.CreateCard(ctx, NewCard{Repo: "00000000", Type: "task", Subject: "x", Place: "middle"}, human)
+	_, err := s.CreateCard(ctx, core.NewCard{Repo: "00000000", Type: "task", Subject: "x", Place: "middle"}, human)
 	if err == nil || !strings.Contains(err.Error(), "unknown repository") {
 		t.Fatalf("err = %v, want unknown repository", err)
 	}
@@ -1744,35 +1736,35 @@ func TestBadFieldBeatsBadParent(t *testing.T) {
 func TestCreateTreeLimits(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
-	chain := func(depth int) NewTree {
-		n := NewTree{Type: "task", Subject: "leaf"}
+	chain := func(depth int) core.NewTree {
+		n := core.NewTree{Type: "task", Subject: "leaf"}
 		for level := depth - 1; level > 0; level-- {
-			n = NewTree{Type: []string{"epic", "story", "task"}[min(level, 3)-1], Subject: "level", Children: []NewTree{n}}
+			n = core.NewTree{Type: []string{"epic", "story", "task"}[min(level, 3)-1], Subject: "level", Children: []core.NewTree{n}}
 		}
 		return n
 	}
-	wide := func(nodes int) NewTree {
-		root := NewTree{Type: "story", Subject: "root"}
+	wide := func(nodes int) core.NewTree {
+		root := core.NewTree{Type: "story", Subject: "root"}
 		for range nodes - 1 {
-			root.Children = append(root.Children, NewTree{Type: "task", Subject: "t"})
+			root.Children = append(root.Children, core.NewTree{Type: "task", Subject: "t"})
 		}
 		return root
 	}
 
-	if _, err := s.CreateTree(ctx, repoA, nil, chain(MaxTreeDepth), agentA); err != nil {
-		t.Fatalf("depth %d: %v", MaxTreeDepth, err)
+	if _, err := s.CreateTree(ctx, repoA, nil, chain(core.MaxTreeDepth), agentA); err != nil {
+		t.Fatalf("depth %d: %v", core.MaxTreeDepth, err)
 	}
-	_, err := s.CreateTree(ctx, repoA, nil, chain(MaxTreeDepth+1), agentA)
-	wantCode(t, err, Invalid)
+	_, err := s.CreateTree(ctx, repoA, nil, chain(core.MaxTreeDepth+1), agentA)
+	wantCode(t, err, core.Invalid)
 
-	if _, err := s.CreateTree(ctx, repoA, nil, wide(MaxTreeNodes), agentA); err != nil {
-		t.Fatalf("%d nodes: %v", MaxTreeNodes, err)
+	if _, err := s.CreateTree(ctx, repoA, nil, wide(core.MaxTreeNodes), agentA); err != nil {
+		t.Fatalf("%d nodes: %v", core.MaxTreeNodes, err)
 	}
-	_, err = s.CreateTree(ctx, repoA, nil, wide(MaxTreeNodes+1), agentA)
-	wantCode(t, err, Invalid)
+	_, err = s.CreateTree(ctx, repoA, nil, wide(core.MaxTreeNodes+1), agentA)
+	wantCode(t, err, core.Invalid)
 
-	list, _ := s.ListCards(ctx, CardFilter{Repo: repoA})
-	if want := 8 + MaxTreeDepth + MaxTreeNodes; len(list) != want {
+	list, _ := s.ListCards(ctx, core.CardFilter{Repo: repoA})
+	if want := 8 + core.MaxTreeDepth + core.MaxTreeNodes; len(list) != want {
 		t.Fatalf("cards = %d, want %d", len(list), want)
 	}
 	wantRanks(t, list)
@@ -1782,14 +1774,14 @@ func TestSyncRules(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
 	r, err := s.GetRules(ctx, repoA)
-	if err != nil || !reflect.DeepEqual(r, DefaultRules()) {
+	if err != nil || !reflect.DeepEqual(r, core.DefaultRules()) {
 		t.Fatalf("rules before sync = %+v, %v", r, err)
 	}
 	_, err = s.GetRules(ctx, "00000000")
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 
 	text := "version: 1\nrepo:\n  hash: " + strings.ToLower(repoA) + "\n  name: renamed\nverify:\n  - make test\nhandle_time: 1h\n"
-	repo, r, err := s.SyncRules(ctx, repoA, []byte(text), SourceAgent, agentA)
+	repo, r, err := s.SyncRules(ctx, repoA, []byte(text), core.SourceAgent, agentA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1799,10 +1791,10 @@ func TestSyncRules(t *testing.T) {
 	if got, _ := s.GetRules(ctx, repoA); !reflect.DeepEqual(got, r) {
 		t.Fatalf("GetRules = %+v, want %+v", got, r)
 	}
-	if got, _ := s.GetRules(ctx, repoB); !reflect.DeepEqual(got, DefaultRules()) {
+	if got, _ := s.GetRules(ctx, repoB); !reflect.DeepEqual(got, core.DefaultRules()) {
 		t.Fatalf("other repo rules = %+v", got)
 	}
-	repo, _, err = s.SyncRules(ctx, repoA, []byte(text), SourceAgent, agentB)
+	repo, _, err = s.SyncRules(ctx, repoA, []byte(text), core.SourceAgent, agentB)
 	if err != nil || repo.Name != "renamed" {
 		t.Fatalf("resync = %+v, %v", repo, err)
 	}
@@ -1829,14 +1821,14 @@ func TestSyncRules(t *testing.T) {
 		t.Fatalf("synced_by = %s, %v", by, err)
 	}
 
-	_, _, err = s.SyncRules(ctx, repoA, []byte("version: 1\nrepo:\n  hash: "+repoA+"\nhandle_time: 1m\n"), SourceAgent, agentA)
-	wantCode(t, err, Invalid)
-	_, _, err = s.SyncRules(ctx, "00000000", []byte(text), SourceAgent, agentA)
-	wantCode(t, err, Invalid)
+	_, _, err = s.SyncRules(ctx, repoA, []byte("version: 1\nrepo:\n  hash: "+repoA+"\nhandle_time: 1m\n"), core.SourceAgent, agentA)
+	wantCode(t, err, core.Invalid)
+	_, _, err = s.SyncRules(ctx, "00000000", []byte(text), core.SourceAgent, agentA)
+	wantCode(t, err, core.Invalid)
 	_, _, err = s.SyncRules(ctx, repoA, []byte(text), "web", agentA)
-	wantCode(t, err, Invalid)
-	_, _, err = s.SyncRules(ctx, repoA, []byte(text), SourceAgent, human)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
+	_, _, err = s.SyncRules(ctx, repoA, []byte(text), core.SourceAgent, human)
+	wantCode(t, err, core.Invalid)
 	var n int
 	if err := s.db.QueryRow(s.q("SELECT count(*) FROM repo_rules_log")).Scan(&n); err != nil || n != 2 {
 		t.Fatalf("log rows = %d, %v", n, err)
@@ -1854,7 +1846,7 @@ func TestLegacyRulesReadAsPrivate(t *testing.T) {
 	if err != nil || r.Visibility != "private" || r.Parallel != 3 || r.DefaultBranch != "trunk" || r.AutoMerge || r.AutoQueuedBy != "human" || r.MergeMethod != "merge" || r.Language != "" || r.Skills == nil || len(r.Skills) != 0 {
 		t.Fatalf("rules = %+v, %v", r, err)
 	}
-	if _, r, err = s.SyncRules(ctx, repoA, []byte("version: 1\nrepo:\n  hash: "+repoA+"\nseo:\n  visibility: public\nagents:\n  parallel: 6\n"), SourceRemote, agentA); err != nil || r.Visibility != "public" || r.Parallel != 6 {
+	if _, r, err = s.SyncRules(ctx, repoA, []byte("version: 1\nrepo:\n  hash: "+repoA+"\nseo:\n  visibility: public\nagents:\n  parallel: 6\n"), core.SourceRemote, agentA); err != nil || r.Visibility != "public" || r.Parallel != 6 {
 		t.Fatalf("sync = %+v, %v", r, err)
 	}
 	if r, err = s.GetRules(ctx, repoA); err != nil || r.Visibility != "public" || r.Parallel != 6 || r.AutoMerge {
@@ -1895,7 +1887,7 @@ func TestLegacyRulesReadAsPrivate(t *testing.T) {
 }
 
 // passed picks key, moves it to verifying and passes it.
-func passed(t *testing.T, s *SQL, key string) Card {
+func passed(t *testing.T, s *SQL, key string) core.Card {
 	t.Helper()
 	giveAC(t, s, key)
 	queue(t, s, key)
@@ -1918,7 +1910,7 @@ func TestMergeDue(t *testing.T) {
 	setStatus(t, s, ka(5), "blocked")
 	setStatus(t, s, ka(7), "planning")
 	setStatus(t, s, ka(8), "merged")
-	mustCreate(t, s, NewCard{Repo: repoA, Type: "task", Subject: "task 9"})
+	mustCreate(t, s, core.NewCard{Repo: repoA, Type: "task", Subject: "task 9"})
 	queue(t, s, ka(9))
 	if _, err := s.db.Exec(s.q("UPDATE cards SET merge_due_at = '2099-01-01T00:00:00.000Z' WHERE key = ?"), ka(7)); err != nil {
 		t.Fatal(err)
@@ -1942,7 +1934,7 @@ func TestMergeDue(t *testing.T) {
 		t.Fatalf("due after interval = %v", keys(due))
 	}
 	_, _, err = s.MergeDue(ctx, "00000000")
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 }
 
 func TestMergeReport(t *testing.T) {
@@ -1958,7 +1950,7 @@ func TestMergeReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := MergeResult{
+	want := core.MergeResult{
 		Merged:    []string{ka(3), ka(7)},
 		Counted:   []string{ka(4)},
 		Blocked:   []string{},
@@ -1997,9 +1989,9 @@ func TestMergeReport(t *testing.T) {
 	}
 
 	_, err = s.MergeReport(ctx, repoA, nil, nil, human)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	_, err = s.MergeReport(ctx, "00000000", nil, nil, agentA)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 }
 
 func TestDerivedStatus(t *testing.T) {
@@ -2072,7 +2064,7 @@ func TestDerivedStatus(t *testing.T) {
 
 	tree, _ := s.Tree(ctx, ka(1))
 	anc, _ := s.Ancestors(ctx, ka(3))
-	list, _ := s.ListCards(ctx, CardFilter{Repo: repoA, Type: []string{"epic"}})
+	list, _ := s.ListCards(ctx, core.CardFilter{Repo: repoA, Type: []string{"epic"}})
 	if tree.Card.Status != "queued" || anc[0].Status != "queued" || anc[1].Status != "merged" ||
 		list[0].Status != "queued" || !list[0].Derived {
 		t.Fatalf("tree = %s, ancestors = %+v, list = %+v", tree.Card.Status, anc, list)
@@ -2084,7 +2076,7 @@ func TestDerivedStatus(t *testing.T) {
 
 	for _, k := range []string{ka(1), ka(2)} {
 		_, err := s.PickCard(ctx, k, nil, agentA)
-		wantCode(t, err, Forbidden)
+		wantCode(t, err, core.Forbidden)
 	}
 }
 
@@ -2094,22 +2086,22 @@ func TestClosedParent(t *testing.T) {
 	setStatus(t, s, ka(6), "closed")
 	setStatus(t, s, ka(8), "closed")
 
-	_, err := s.CreateCard(ctx, NewCard{Repo: repoA, Type: "task", Subject: "x", Parent: new(ka(6))}, human)
-	wantCode(t, err, Forbidden)
-	_, err = s.CreateCard(ctx, NewCard{Repo: repoA, Type: "bug", Subject: "x", Parent: new(ka(8))}, human)
-	wantCode(t, err, Forbidden)
-	_, err = s.CreateTree(ctx, repoA, new(ka(6)), NewTree{Type: "task", Subject: "x"}, agentA)
-	wantCode(t, err, Forbidden)
-	_, err = s.UpdateCard(ctx, ka(3), CardPatch{SetParent: true, Parent: new(ka(6))}, human)
-	wantCode(t, err, Forbidden)
+	_, err := s.CreateCard(ctx, core.NewCard{Repo: repoA, Type: "task", Subject: "x", Parent: new(ka(6))}, human)
+	wantCode(t, err, core.Forbidden)
+	_, err = s.CreateCard(ctx, core.NewCard{Repo: repoA, Type: "bug", Subject: "x", Parent: new(ka(8))}, human)
+	wantCode(t, err, core.Forbidden)
+	_, err = s.CreateTree(ctx, repoA, new(ka(6)), core.NewTree{Type: "task", Subject: "x"}, agentA)
+	wantCode(t, err, core.Forbidden)
+	_, err = s.UpdateCard(ctx, ka(3), core.CardPatch{SetParent: true, Parent: new(ka(6))}, human)
+	wantCode(t, err, core.Forbidden)
 
 	for _, k := range []string{ka(3), ka(4), ka(5)} {
 		setStatus(t, s, k, "closed")
 	}
-	if _, err := s.CreateCard(ctx, NewCard{Repo: repoA, Type: "task", Subject: "x", Parent: new(ka(2))}, human); err != nil {
+	if _, err := s.CreateCard(ctx, core.NewCard{Repo: repoA, Type: "task", Subject: "x", Parent: new(ka(2))}, human); err != nil {
 		t.Fatalf("derived closed parent: %v", err)
 	}
-	if _, err := s.UpdateCard(ctx, ka(7), CardPatch{SetParent: true, Parent: new(ka(2))}, human); err != nil {
+	if _, err := s.UpdateCard(ctx, ka(7), core.CardPatch{SetParent: true, Parent: new(ka(2))}, human); err != nil {
 		t.Fatalf("re-parent under derived closed: %v", err)
 	}
 }
@@ -2125,7 +2117,7 @@ func TestPublicRepos(t *testing.T) {
 		t.Fatal(err)
 	}
 	for hash, v := range map[string]string{repoB: "public", "C0FFEE00": "public", "E0E0E0E0": "private"} {
-		if _, _, err := s.SyncRules(ctx, hash, []byte("version: 1\nrepo:\n  hash: "+hash+"\nseo:\n  visibility: "+v+"\n"), SourceRemote, agentA); err != nil {
+		if _, _, err := s.SyncRules(ctx, hash, []byte("version: 1\nrepo:\n  hash: "+hash+"\nseo:\n  visibility: "+v+"\n"), core.SourceRemote, agentA); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -2147,7 +2139,7 @@ func TestPublicRepos(t *testing.T) {
 	}
 	for _, hash := range []string{repoA, "D00DFEED", "E0E0E0E0", "FFFFFFFF"} {
 		_, err := s.PublicRepo(ctx, hash)
-		wantCode(t, err, NotFound)
+		wantCode(t, err, core.NotFound)
 	}
 
 	empty := open(t)
@@ -2159,30 +2151,30 @@ func TestPublicRepos(t *testing.T) {
 func TestSyncRulesKeyedByRepo(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
-	repo, _, err := s.SyncRules(ctx, repoA, []byte("version: 1\nrepo:\n  hash: "+repoB+"\n"), SourceAgent, agentA)
+	repo, _, err := s.SyncRules(ctx, repoA, []byte("version: 1\nrepo:\n  hash: "+repoB+"\n"), core.SourceAgent, agentA)
 	if err != nil || repo.Hash != repoA || repo.RulesHash == nil || *repo.RulesHash != repoB {
 		t.Fatalf("mismatched hash sync = %+v, %v", repo, err)
 	}
-	if got, _ := s.GetRules(ctx, repoB); !reflect.DeepEqual(got, DefaultRules()) {
+	if got, _ := s.GetRules(ctx, repoB); !reflect.DeepEqual(got, core.DefaultRules()) {
 		t.Fatalf("yaml hash repo got rules %+v", got)
 	}
-	repo, _, err = s.SyncRules(ctx, repoA, []byte("version: 1\nhandle_time: 1h\n"), SourceRemote, System)
+	repo, _, err = s.SyncRules(ctx, repoA, []byte("version: 1\nhandle_time: 1h\n"), core.SourceRemote, core.System)
 	if err != nil || repo.RulesHash != nil {
 		t.Fatalf("hashless sync = %+v, %v", repo, err)
 	}
 	if r, _ := s.GetRules(ctx, repoA); r.HandleTime != 60 {
 		t.Fatalf("rules = %+v", r)
 	}
-	repo, r, err := s.SyncRules(ctx, repoA, nil, SourceRemote, System)
-	if err != nil || repo.RulesHash != nil || !reflect.DeepEqual(r, DefaultRules()) {
+	repo, r, err := s.SyncRules(ctx, repoA, nil, core.SourceRemote, core.System)
+	if err != nil || repo.RulesHash != nil || !reflect.DeepEqual(r, core.DefaultRules()) {
 		t.Fatalf("missing file sync = %+v, %+v, %v", repo, r, err)
 	}
-	if got, _ := s.GetRules(ctx, repoA); !reflect.DeepEqual(got, DefaultRules()) {
+	if got, _ := s.GetRules(ctx, repoA); !reflect.DeepEqual(got, core.DefaultRules()) {
 		t.Fatalf("rules after missing file = %+v", got)
 	}
-	for _, by := range []Actor{human, {Kind: "system"}, {Kind: "web", Name: "x"}} {
-		_, _, err = s.SyncRules(ctx, repoA, nil, SourceRemote, by)
-		wantCode(t, err, Invalid)
+	for _, by := range []core.Actor{human, {Kind: "system"}, {Kind: "web", Name: "x"}} {
+		_, _, err = s.SyncRules(ctx, repoA, nil, core.SourceRemote, by)
+		wantCode(t, err, core.Invalid)
 	}
 
 	rows, err := s.db.Query(s.q("SELECT actor_kind, actor_name, source FROM repo_rules_log WHERE repo = ? ORDER BY seq"), repoA)
@@ -2205,11 +2197,11 @@ func TestSyncRulesKeyedByRepo(t *testing.T) {
 
 func TestMergeReportBySystem(t *testing.T) {
 	s := fixture(t)
-	if _, err := s.MergeReport(context.Background(), repoA, nil, nil, System); err != nil {
+	if _, err := s.MergeReport(context.Background(), repoA, nil, nil, core.System); err != nil {
 		t.Fatalf("MergeReport by system: %v", err)
 	}
 	_, err := s.MergeReport(context.Background(), repoA, nil, nil, human)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 }
 
 func testBox(t *testing.T, master string) *secret.Box {
@@ -2226,7 +2218,7 @@ func TestRepoTokens(t *testing.T) {
 	cfg := testDB(t)
 	s := openConfig(t, cfg, WithSecret(testBox(t, strings.Repeat("k", 32))))
 
-	r, err := s.CreateRepo(ctx, NewRepo{URL: "https://github.com/cmj/private", Token: new(" ghp_secret ")})
+	r, err := s.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/cmj/private", Token: new(" ghp_secret ")})
 	if err != nil || !r.HasToken {
 		t.Fatalf("CreateRepo with token = %+v, %v", r, err)
 	}
@@ -2243,7 +2235,7 @@ func TestRepoTokens(t *testing.T) {
 		t.Fatalf("repo JSON = %s", js)
 	}
 
-	swapped, err := s.CreateRepo(ctx, NewRepo{URL: "https://github.com/cmj/swapped", Token: new("other_token")})
+	swapped, err := s.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/cmj/swapped", Token: new("other_token")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2260,25 +2252,25 @@ func TestRepoTokens(t *testing.T) {
 		t.Fatalf("no-token repo = %+v, %q, %v", plain, tok, err)
 	}
 	_, err = s.RepoToken(ctx, "FFFFFFFF")
-	wantCode(t, err, NotFound)
-	for _, in := range []NewRepo{
+	wantCode(t, err, core.NotFound)
+	for _, in := range []core.NewRepo{
 		{URL: "https://gitlab.com/cmj/x", Token: new("tok")},
 		{URL: "https://github.com/cmj/empty", Token: new("  ")},
-		{URL: "https://github.com/cmj/long", Token: new(strings.Repeat("t", MaxToken+1))},
+		{URL: "https://github.com/cmj/long", Token: new(strings.Repeat("t", core.MaxToken+1))},
 	} {
 		_, err := s.CreateRepo(ctx, in)
-		wantCode(t, err, Invalid)
+		wantCode(t, err, core.Invalid)
 	}
 	s.Close()
 
 	other := openConfig(t, cfg, WithSecret(testBox(t, strings.Repeat("z", 32))))
-	if _, err := other.RepoToken(ctx, r.Hash); err == nil || CodeOf(err) != "" {
+	if _, err := other.RepoToken(ctx, r.Hash); err == nil || core.CodeOf(err) != "" {
 		t.Fatalf("RepoToken with another secret = %v, want a plain error", err)
 	}
 
 	none := open(t)
-	_, err = none.CreateRepo(ctx, NewRepo{URL: "https://github.com/cmj/x", Token: new("tok")})
-	wantCode(t, err, Invalid)
+	_, err = none.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/cmj/x", Token: new("tok")})
+	wantCode(t, err, core.Invalid)
 	if err.Error() != "set CARDOUT_SECRET to store a token" {
 		t.Fatalf("no secret = %q", err)
 	}
@@ -2302,40 +2294,40 @@ func TestUpdateRepo(t *testing.T) {
 	other := addRepo(t, s, repoB, "other")
 
 	r, err := s.getRepo(ctx, s.db, repoA)
-	if err != nil || r.URL != nil || r.ReadStatus != ReadNoURL {
+	if err != nil || r.URL != nil || r.ReadStatus != core.ReadNoURL {
 		t.Fatalf("legacy = %+v, %v", r, err)
 	}
-	_, err = s.UpdateRepo(ctx, repoA, RepoPatch{SetToken: true, Token: new("tok")})
-	wantCode(t, err, Invalid)
-	_, err = s.UpdateRepo(ctx, repoA, RepoPatch{SetURL: true, URL: *other.URL})
-	wantCode(t, err, Conflict)
+	_, err = s.UpdateRepo(ctx, repoA, core.RepoPatch{SetToken: true, Token: new("tok")})
+	wantCode(t, err, core.Invalid)
+	_, err = s.UpdateRepo(ctx, repoA, core.RepoPatch{SetURL: true, URL: *other.URL})
+	wantCode(t, err, core.Conflict)
 
-	r, err = s.UpdateRepo(ctx, repoA, RepoPatch{SetURL: true, URL: "git@github.com:CMJ/Legacy.git", SetName: true, Name: " renamed ", SetToken: true, Token: new("tok")})
-	if err != nil || r.URL == nil || *r.URL != "https://github.com/cmj/legacy" || r.Name != "renamed" || !r.HasToken || r.ReadStatus != ReadUnknown {
+	r, err = s.UpdateRepo(ctx, repoA, core.RepoPatch{SetURL: true, URL: "git@github.com:CMJ/Legacy.git", SetName: true, Name: " renamed ", SetToken: true, Token: new("tok")})
+	if err != nil || r.URL == nil || *r.URL != "https://github.com/cmj/legacy" || r.Name != "renamed" || !r.HasToken || r.ReadStatus != core.ReadUnknown {
 		t.Fatalf("set url = %+v, %v", r, err)
 	}
-	if _, err := s.UpdateRepo(ctx, repoA, RepoPatch{SetURL: true, URL: "https://github.com/cmj/legacy.git"}); err != nil {
+	if _, err := s.UpdateRepo(ctx, repoA, core.RepoPatch{SetURL: true, URL: "https://github.com/cmj/legacy.git"}); err != nil {
 		t.Fatalf("same URL again: %v", err)
 	}
-	_, err = s.UpdateRepo(ctx, repoA, RepoPatch{SetURL: true, URL: "https://github.com/cmj/elsewhere"})
-	wantCode(t, err, Invalid)
+	_, err = s.UpdateRepo(ctx, repoA, core.RepoPatch{SetURL: true, URL: "https://github.com/cmj/elsewhere"})
+	wantCode(t, err, core.Invalid)
 
-	if err := s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadUnreadable, Error: "auth"}); err != nil {
+	if err := s.SetRepoRead(ctx, repoA, core.RepoRead{Status: core.ReadUnreadable, Error: "auth"}); err != nil {
 		t.Fatal(err)
 	}
-	r, err = s.UpdateRepo(ctx, repoA, RepoPatch{SetToken: true, Token: new("tok2")})
-	if tok, _ := s.RepoToken(ctx, repoA); err != nil || tok != "tok2" || r.ReadStatus != ReadUnknown || r.LastReadError != nil {
+	r, err = s.UpdateRepo(ctx, repoA, core.RepoPatch{SetToken: true, Token: new("tok2")})
+	if tok, _ := s.RepoToken(ctx, repoA); err != nil || tok != "tok2" || r.ReadStatus != core.ReadUnknown || r.LastReadError != nil {
 		t.Fatalf("replace token = %+v, %q, %v", r, tok, err)
 	}
-	r, err = s.UpdateRepo(ctx, repoA, RepoPatch{SetToken: true})
+	r, err = s.UpdateRepo(ctx, repoA, core.RepoPatch{SetToken: true})
 	if tok, _ := s.RepoToken(ctx, repoA); err != nil || r.HasToken || tok != "" {
 		t.Fatalf("clear token = %+v, %q, %v", r, tok, err)
 	}
 
-	_, err = s.UpdateRepo(ctx, repoB, RepoPatch{SetToken: true, Token: new("tok")})
-	wantCode(t, err, Invalid) // example.invalid is not GitHub
-	_, err = s.UpdateRepo(ctx, "FFFFFFFF", RepoPatch{SetName: true, Name: "x"})
-	wantCode(t, err, NotFound)
+	_, err = s.UpdateRepo(ctx, repoB, core.RepoPatch{SetToken: true, Token: new("tok")})
+	wantCode(t, err, core.Invalid) // example.invalid is not GitHub
+	_, err = s.UpdateRepo(ctx, "FFFFFFFF", core.RepoPatch{SetName: true, Name: "x"})
+	wantCode(t, err, core.NotFound)
 }
 
 func TestRenameRepo(t *testing.T) {
@@ -2343,40 +2335,40 @@ func TestRenameRepo(t *testing.T) {
 	s := openStore(t)
 	repo := addRepo(t, s, repoA, "first")
 	legacyRepo(t, s, repoB)
-	if _, err := s.CreateCard(ctx, NewCard{Repo: repoA, Type: "task", Subject: "kept"}, Actor{Kind: "human", Name: "local"}); err != nil {
+	if _, err := s.CreateCard(ctx, core.NewCard{Repo: repoA, Type: "task", Subject: "kept"}, core.Actor{Kind: "human", Name: "local"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadUnreadable, Error: "auth"}); err != nil {
+	if err := s.SetRepoRead(ctx, repoA, core.RepoRead{Status: core.ReadUnreadable, Error: "auth"}); err != nil {
 		t.Fatal(err)
 	}
 
-	r, err := s.UpdateRepo(ctx, repoA, RepoPatch{SetName: true, Name: "  Renamed  "})
-	if err != nil || r.Hash != repoA || r.Name != "Renamed" || r.ReadStatus != ReadUnreadable {
+	r, err := s.UpdateRepo(ctx, repoA, core.RepoPatch{SetName: true, Name: "  Renamed  "})
+	if err != nil || r.Hash != repoA || r.Name != "Renamed" || r.ReadStatus != core.ReadUnreadable {
 		t.Fatalf("rename an unreadable repo = %+v, %v", r, err)
 	}
 	if c, err := s.GetCard(ctx, "CO-"+repoA+"-1"); err != nil || c.Subject != "kept" {
 		t.Fatalf("card after rename = %+v, %v", c, err)
 	}
 
-	u, err := ParseRepoURL(*repo.URL)
+	u, err := core.ParseRepoURL(*repo.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, blank := range []string{"", "   "} {
-		r, err = s.UpdateRepo(ctx, repoA, RepoPatch{SetName: true, Name: blank})
+		r, err = s.UpdateRepo(ctx, repoA, core.RepoPatch{SetName: true, Name: blank})
 		if err != nil || r.Name != u.DisplayName() {
 			t.Fatalf("blank %q = %+v, %v, want %q", blank, r, err, u.DisplayName())
 		}
 	}
 
-	_, err = s.UpdateRepo(ctx, repoA, RepoPatch{SetName: true, Name: strings.Repeat("x", MaxRepoName+1)})
-	wantCode(t, err, Invalid)
+	_, err = s.UpdateRepo(ctx, repoA, core.RepoPatch{SetName: true, Name: strings.Repeat("x", core.MaxRepoName+1)})
+	wantCode(t, err, core.Invalid)
 	if r, _ := s.getRepo(ctx, s.db, repoA); r.Name != u.DisplayName() {
 		t.Fatalf("a refused name changed it to %q", r.Name)
 	}
 	// A repo without a URL has no owner/repo to go back to.
-	_, err = s.UpdateRepo(ctx, repoB, RepoPatch{SetName: true, Name: " "})
-	wantCode(t, err, Invalid)
+	_, err = s.UpdateRepo(ctx, repoB, core.RepoPatch{SetName: true, Name: " "})
+	wantCode(t, err, core.Invalid)
 }
 
 func TestSetRepoReadAndListReadable(t *testing.T) {
@@ -2386,19 +2378,19 @@ func TestSetRepoReadAndListReadable(t *testing.T) {
 	legacyRepo(t, s, repoB)
 
 	at := time.Date(2026, 11, 20, 8, 0, 0, 0, time.UTC)
-	if err := s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadOK, DefaultBranch: "main", CursorSHA: "abc123", CursorAt: &at}); err != nil {
+	if err := s.SetRepoRead(ctx, repoA, core.RepoRead{Status: core.ReadOK, DefaultBranch: "main", CursorSHA: "abc123", CursorAt: &at}); err != nil {
 		t.Fatal(err)
 	}
 	r, _ := s.getRepo(ctx, s.db, repoA)
-	if r.ReadStatus != ReadOK || r.DefaultBranch == nil || *r.DefaultBranch != "main" || r.LastReadAt == nil ||
+	if r.ReadStatus != core.ReadOK || r.DefaultBranch == nil || *r.DefaultBranch != "main" || r.LastReadAt == nil ||
 		r.LastReadError != nil || r.CursorSHA != "abc123" || r.CursorAt == nil || !r.CursorAt.Equal(at) {
 		t.Fatalf("after ok read = %+v", r)
 	}
-	if err := s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadUnreadable, Error: "rate_limited"}); err != nil {
+	if err := s.SetRepoRead(ctx, repoA, core.RepoRead{Status: core.ReadUnreadable, Error: "rate_limited"}); err != nil {
 		t.Fatal(err)
 	}
 	r, _ = s.getRepo(ctx, s.db, repoA)
-	if r.ReadStatus != ReadUnreadable || r.LastReadError == nil || *r.LastReadError != "rate_limited" ||
+	if r.ReadStatus != core.ReadUnreadable || r.LastReadError == nil || *r.LastReadError != "rate_limited" ||
 		*r.DefaultBranch != "main" || r.CursorSHA != "abc123" || !r.CursorAt.Equal(at) {
 		t.Fatalf("after unreadable = %+v", r)
 	}
@@ -2407,26 +2399,26 @@ func TestSetRepoReadAndListReadable(t *testing.T) {
 		t.Fatalf("cursor in JSON: %s", js)
 	}
 	later := at.Add(time.Hour)
-	wantCode(t, s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadOK, CursorSHA: "def456"}), Invalid)
-	wantCode(t, s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadOK, CursorAt: &later}), Invalid)
+	wantCode(t, s.SetRepoRead(ctx, repoA, core.RepoRead{Status: core.ReadOK, CursorSHA: "def456"}), core.Invalid)
+	wantCode(t, s.SetRepoRead(ctx, repoA, core.RepoRead{Status: core.ReadOK, CursorAt: &later}), core.Invalid)
 	if r, _ = s.getRepo(ctx, s.db, repoA); r.CursorSHA != "abc123" || !r.CursorAt.Equal(at) {
 		t.Fatalf("rejected cursor changed the repo: %+v", r)
 	}
-	if err := s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadOK, CursorSHA: "def456", CursorAt: &later}); err != nil {
+	if err := s.SetRepoRead(ctx, repoA, core.RepoRead{Status: core.ReadOK, CursorSHA: "def456", CursorAt: &later}); err != nil {
 		t.Fatal(err)
 	}
 	if r, _ = s.getRepo(ctx, s.db, repoA); r.CursorSHA != "def456" || !r.CursorAt.Equal(later) {
 		t.Fatalf("new cursor = %q %v", r.CursorSHA, r.CursorAt)
 	}
-	wantCode(t, s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadNoURL}), Invalid)
-	wantCode(t, s.SetRepoRead(ctx, "FFFFFFFF", RepoRead{Status: ReadOK}), NotFound)
+	wantCode(t, s.SetRepoRead(ctx, repoA, core.RepoRead{Status: core.ReadNoURL}), core.Invalid)
+	wantCode(t, s.SetRepoRead(ctx, "FFFFFFFF", core.RepoRead{Status: core.ReadOK}), core.NotFound)
 
 	readable, err := s.ListReadable(ctx)
 	if err != nil || len(readable) != 1 || readable[0].Hash != repoA {
 		t.Fatalf("ListReadable = %+v, %v", readable, err)
 	}
 	all, _ := s.ListRepos(ctx)
-	if len(all) != 2 || all[0].Hash != repoA || all[1].ReadStatus != ReadNoURL {
+	if len(all) != 2 || all[0].Hash != repoA || all[1].ReadStatus != core.ReadNoURL {
 		t.Fatalf("ListRepos = %+v", all)
 	}
 }
@@ -2447,7 +2439,7 @@ func TestRepoCheckTimes(t *testing.T) {
 	}
 
 	// The default 15-minute interval before any rules are synced.
-	if err := s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadOK}); err != nil {
+	if err := s.SetRepoRead(ctx, repoA, core.RepoRead{Status: core.ReadOK}); err != nil {
 		t.Fatal(err)
 	}
 	r, _ = s.getRepo(ctx, s.db, repoA)
@@ -2462,16 +2454,16 @@ func TestRepoCheckTimes(t *testing.T) {
 
 	// The synced rules' interval, on every way a repo is read.
 	text := "version: 1\nrepo:\n  hash: " + repoA + "\nmerge_check:\n  interval: 5m\nseo:\n  visibility: public\n"
-	if _, _, err := s.SyncRules(ctx, repoA, []byte(text), SourceRemote, agentA); err != nil {
+	if _, _, err := s.SyncRules(ctx, repoA, []byte(text), core.SourceRemote, agentA); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadOK}); err != nil {
+	if err := s.SetRepoRead(ctx, repoA, core.RepoRead{Status: core.ReadOK}); err != nil {
 		t.Fatal(err)
 	}
 	all, _ := s.ListRepos(ctx)
 	public, _ := s.PublicRepos(ctx)
 	one, _ := s.PublicRepo(ctx, repoA)
-	for _, r := range []Repo{all[0], public[0], one} {
+	for _, r := range []core.Repo{all[0], public[0], one} {
 		if r.LastCheckAt == nil || r.NextCheckAt == nil {
 			t.Fatalf("synced = %+v", r)
 		}
@@ -2486,7 +2478,7 @@ func TestRepoCheckTimes(t *testing.T) {
 	}
 
 	// An unreadable repository has no check times to show.
-	if err := s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadUnreadable, Error: "network"}); err != nil {
+	if err := s.SetRepoRead(ctx, repoA, core.RepoRead{Status: core.ReadUnreadable, Error: "network"}); err != nil {
 		t.Fatal(err)
 	}
 	if r, _ = s.getRepo(ctx, s.db, repoA); r.CheckAt == nil || r.LastCheckAt != nil || r.NextCheckAt != nil {
@@ -2539,7 +2531,7 @@ func TestMigrationLegacyRepos(t *testing.T) {
 	}
 	defer s.Close()
 	repos, err := s.ListRepos(ctx)
-	want := []Repo{{Hash: repoA, Name: "old", NextID: 4, ReadStatus: ReadNoURL, TokenSource: TokenNone}}
+	want := []core.Repo{{Hash: repoA, Name: "old", NextID: 4, ReadStatus: core.ReadNoURL, TokenSource: core.TokenNone}}
 	if err != nil || !reflect.DeepEqual(repos, want) {
 		t.Fatalf("ListRepos = %+v, %v; want %+v", repos, err, want)
 	}
@@ -2583,9 +2575,9 @@ func TestSetVerifyBase(t *testing.T) {
 		t.Fatalf("cleared verifyBase = %v", *c.VerifyBase)
 	}
 	for _, bad := range []string{"", "abc", strings.Repeat("A1", 20), strings.Repeat("a", 41), strings.Repeat("g", 40)} {
-		wantCode(t, s.SetVerifyBase(ctx, ka(3), &bad), Invalid)
+		wantCode(t, s.SetVerifyBase(ctx, ka(3), &bad), core.Invalid)
 	}
-	wantCode(t, s.SetVerifyBase(ctx, "CO-FFFFFFFF-1", &sha1), NotFound)
+	wantCode(t, s.SetVerifyBase(ctx, "CO-FFFFFFFF-1", &sha1), core.NotFound)
 }
 
 func TestMigrationSessionOwnerEmail(t *testing.T) {
@@ -2645,7 +2637,7 @@ func TestOpenWithoutMigrate(t *testing.T) {
 	}
 
 	fresh := testDB(t)
-	if _, err := Open(ctx, fresh, WithoutMigrate()); CodeOf(err) != Invalid || !strings.Contains(err.Error(), "no CardOut schema") {
+	if _, err := Open(ctx, fresh, WithoutMigrate()); core.CodeOf(err) != core.Invalid || !strings.Contains(err.Error(), "no CardOut schema") {
 		t.Fatalf("fresh database: err = %v", err)
 	}
 	if fresh.Driver == "sqlite" {
@@ -2655,7 +2647,7 @@ func TestOpenWithoutMigrate(t *testing.T) {
 		if err := os.WriteFile(fresh.DSN, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Open(ctx, fresh, WithoutMigrate()); CodeOf(err) != Invalid || !strings.Contains(err.Error(), "no CardOut schema") {
+		if _, err := Open(ctx, fresh, WithoutMigrate()); core.CodeOf(err) != core.Invalid || !strings.Contains(err.Error(), "no CardOut schema") {
 			t.Fatalf("empty database file: err = %v", err)
 		}
 	}
@@ -2676,7 +2668,7 @@ func TestOpenWithoutMigrate(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = Open(ctx, cfg, WithoutMigrate())
-	if CodeOf(err) != Invalid || !strings.Contains(err.Error(), fmt.Sprintf("version %d", older)) || !strings.Contains(err.Error(), fmt.Sprint(latest)) {
+	if core.CodeOf(err) != core.Invalid || !strings.Contains(err.Error(), fmt.Sprintf("version %d", older)) || !strings.Contains(err.Error(), fmt.Sprint(latest)) {
 		t.Fatalf("older schema: err = %v, want one naming %d and %d", err, older, latest)
 	}
 	if v, err := version(t, cfg); err != nil || v != older {
@@ -2688,7 +2680,7 @@ func TestOpenWithoutMigrate(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Close()
-	if _, err := Open(ctx, cfg, WithoutMigrate()); CodeOf(err) != Invalid || !strings.Contains(err.Error(), "newer") || !strings.Contains(err.Error(), "9999") {
+	if _, err := Open(ctx, cfg, WithoutMigrate()); core.CodeOf(err) != core.Invalid || !strings.Contains(err.Error(), "newer") || !strings.Contains(err.Error(), "9999") {
 		t.Fatalf("newer schema: err = %v", err)
 	}
 	if v, err := version(t, cfg); err != nil || v != 9999 {
@@ -2721,7 +2713,7 @@ func TestSchemaVersionOf(t *testing.T) {
 	}
 
 	s := openConfig(t, cfg)
-	repo, err := s.CreateRepo(ctx, NewRepo{URL: "https://example.invalid/rollback/kept", Name: "kept"})
+	repo, err := s.CreateRepo(ctx, core.NewRepo{URL: "https://example.invalid/rollback/kept", Name: "kept"})
 	if err != nil {
 		t.Fatal(err)
 	}

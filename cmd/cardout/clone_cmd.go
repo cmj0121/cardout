@@ -19,7 +19,7 @@ import (
 	"github.com/goccy/go-yaml"
 	"github.com/rs/zerolog"
 
-	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // cloneServerEnv names the server the clone command asks, read from the process environment
@@ -92,17 +92,17 @@ func repoMapPath() (string, error) {
 // lookupRepo asks server for the repository whose hash is hash and returns its parsed URL.
 // A missing hash, a refused token and a repository without a URL each fail with a message that
 // says so; token is sent only over https or to a loopback host.
-func lookupRepo(ctx context.Context, server, token, hash string) (store.RepoURL, error) {
+func lookupRepo(ctx context.Context, server, token, hash string) (core.RepoURL, error) {
 	base, err := url.Parse(strings.TrimRight(strings.TrimSpace(server), "/"))
 	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" || base.User != nil {
-		return store.RepoURL{}, fmt.Errorf("--server %q must be an http(s):// URL such as http://127.0.0.1:8080", server)
+		return core.RepoURL{}, fmt.Errorf("--server %q must be an http(s):// URL such as http://127.0.0.1:8080", server)
 	}
 	if token != "" && !plainOK(base.String()) {
-		return store.RepoURL{}, fmt.Errorf("refusing to send %s over plain http to %s; use https:// (http:// only on a loopback host)", tokenEnv, base.Host)
+		return core.RepoURL{}, fmt.Errorf("refusing to send %s over plain http to %s; use https:// (http:// only on a loopback host)", tokenEnv, base.Host)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base.String()+"/api/v1/repos", nil)
 	if err != nil {
-		return store.RepoURL{}, err
+		return core.RepoURL{}, err
 	}
 	req.Header.Set("Accept", "application/json")
 	if token != "" {
@@ -110,7 +110,7 @@ func lookupRepo(ctx context.Context, server, token, hash string) (store.RepoURL,
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return store.RepoURL{}, fmt.Errorf("cannot reach the CardOut server at %s: %w", base.Host, err)
+		return core.RepoURL{}, fmt.Errorf("cannot reach the CardOut server at %s: %w", base.Host, err)
 	}
 	defer resp.Body.Close()
 	switch {
@@ -119,7 +119,7 @@ func lookupRepo(ctx context.Context, server, token, hash string) (store.RepoURL,
 		if token != "" {
 			hint = "the server refused " + tokenEnv
 		}
-		return store.RepoURL{}, fmt.Errorf("no access to the repositories on %s (HTTP %d): %s", base.Host, resp.StatusCode, hint)
+		return core.RepoURL{}, fmt.Errorf("no access to the repositories on %s (HTTP %d): %s", base.Host, resp.StatusCode, hint)
 	case resp.StatusCode != http.StatusOK:
 		var body struct {
 			Error struct {
@@ -128,33 +128,33 @@ func lookupRepo(ctx context.Context, server, token, hash string) (store.RepoURL,
 		}
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&body)
 		if body.Error.Message != "" {
-			return store.RepoURL{}, fmt.Errorf("the CardOut server at %s answered HTTP %d: %s", base.Host, resp.StatusCode, body.Error.Message)
+			return core.RepoURL{}, fmt.Errorf("the CardOut server at %s answered HTTP %d: %s", base.Host, resp.StatusCode, body.Error.Message)
 		}
-		return store.RepoURL{}, fmt.Errorf("the CardOut server at %s answered HTTP %d", base.Host, resp.StatusCode)
+		return core.RepoURL{}, fmt.Errorf("the CardOut server at %s answered HTTP %d", base.Host, resp.StatusCode)
 	}
-	var repos []store.Repo
+	var repos []core.Repo
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&repos); err != nil {
-		return store.RepoURL{}, fmt.Errorf("the CardOut server at %s sent an unreadable repository list: %w", base.Host, err)
+		return core.RepoURL{}, fmt.Errorf("the CardOut server at %s sent an unreadable repository list: %w", base.Host, err)
 	}
 	for _, r := range repos {
 		if !strings.EqualFold(r.Hash, hash) {
 			continue
 		}
 		if r.URL == nil {
-			return store.RepoURL{}, fmt.Errorf("repository %s has no URL on the board; add one in Repo setup first", hash)
+			return core.RepoURL{}, fmt.Errorf("repository %s has no URL on the board; add one in Repo setup first", hash)
 		}
-		u, err := store.ParseRepoURL(*r.URL)
+		u, err := core.ParseRepoURL(*r.URL)
 		if err != nil {
-			return store.RepoURL{}, fmt.Errorf("repository %s has an unusable URL: %w", hash, err)
+			return core.RepoURL{}, fmt.Errorf("repository %s has an unusable URL: %w", hash, err)
 		}
 		return u, nil
 	}
-	return store.RepoURL{}, fmt.Errorf("unknown repository %s: it is not on %s, or this token cannot see it", hash, base.Host)
+	return core.RepoURL{}, fmt.Errorf("unknown repository %s: it is not on %s, or this token cannot see it", hash, base.Host)
 }
 
 // checkOrigin returns the top level of the git work tree at dir once its origin, as written in
 // its config, is the repository's URL after both are normalized as the server normalizes them.
-func checkOrigin(dir string, want store.RepoURL) (string, error) {
+func checkOrigin(dir string, want core.RepoURL) (string, error) {
 	top, err := gitOutput(dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", fmt.Errorf("%s is not a git work tree: %w", dir, err)
@@ -163,7 +163,7 @@ func checkOrigin(dir string, want store.RepoURL) (string, error) {
 	if err != nil || origin == "" {
 		return "", fmt.Errorf("%s has no origin remote; it must be a clone of %s", top, want.Canonical)
 	}
-	got, err := store.ParseRepoURL(origin)
+	got, err := core.ParseRepoURL(origin)
 	if err != nil {
 		return "", fmt.Errorf("origin of %s (%s) is not a repository URL CardOut accepts (%w); it must be %s", top, redactURL(origin), err, want.Canonical)
 	}

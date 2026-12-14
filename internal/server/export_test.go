@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
 )
 
@@ -74,14 +75,14 @@ func TestExportAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inAcme, err := e.st.CreateRepo(ctx, store.NewRepo{URL: "https://github.com/o/acme", Workspace: acme})
+	inAcme, err := e.st.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/o/acme", Workspace: acme})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.st.AddMember(ctx, acme, store.RoleOwner, store.Member{UserID: ghID("monalisa"), Login: "monalisa", Role: store.RoleAdmin}); err != nil {
+	if _, err := e.st.AddMember(ctx, acme, core.RoleOwner, core.Member{UserID: ghID("monalisa"), Login: "monalisa", Role: core.RoleAdmin}); err != nil {
 		t.Fatal(err)
 	}
-	session, err := e.st.SignIn(ctx, store.GitHubAccount{UserID: ghID("monalisa"), Login: "monalisa", Name: "monalisa", Token: "gho_monalisa"}, time.Hour)
+	session, err := e.st.SignIn(ctx, core.GitHubAccount{UserID: ghID("monalisa"), Login: "monalisa", Name: "monalisa", Token: "gho_monalisa"}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,20 +126,20 @@ func TestExportAPI(t *testing.T) {
 	wantError(t, e.board(t, e.hubot, "GET", "/api/v1/export", ""), http.StatusConflict, "forbidden")
 
 	// each download, and only those, is in its own workspace's audit log
-	count := func(id int64) (rows []store.AuditEntry) {
-		page, err := e.st.ListAudit(ctx, id, 0, store.MaxAuditPage)
+	count := func(id int64) (rows []core.AuditEntry) {
+		page, err := e.st.ListAudit(ctx, id, 0, core.MaxAuditPage)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, row := range page.Entries {
-			if row.Action == store.AuditWorkspaceExport {
+			if row.Action == core.AuditWorkspaceExport {
 				rows = append(rows, row)
 			}
 		}
 		return rows
 	}
-	rows := count(store.DefaultWorkspace)
-	if len(rows) != 2 || rows[0].Actor != (store.Actor{Kind: "human", Name: "octocat"}) || !strings.Contains(string(rows[0].Detail), `"cards":2`) ||
+	rows := count(core.DefaultWorkspace)
+	if len(rows) != 2 || rows[0].Actor != (core.Actor{Kind: "human", Name: "octocat"}) || !strings.Contains(string(rows[0].Detail), `"cards":2`) ||
 		!strings.Contains(string(rows[0].Detail), `"repos":2`) {
 		t.Fatalf("default export rows = %+v", rows)
 	}

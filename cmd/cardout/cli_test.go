@@ -14,6 +14,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/server"
 	"github.com/cmj0121/cardout/internal/store"
 )
@@ -158,7 +159,7 @@ func TestImportFromStdin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.CreateRepo(context.Background(), store.NewRepo{URL: "https://example.invalid/cli/stdin", Name: "stdin"}); err != nil {
+	if _, err := st.CreateRepo(context.Background(), core.NewRepo{URL: "https://example.invalid/cli/stdin", Name: "stdin"}); err != nil {
 		t.Fatal(err)
 	}
 	board, err := st.ExportBoard(context.Background())
@@ -193,7 +194,7 @@ func TestImportRefusesUnknownWorkspace(t *testing.T) {
 		{"hash":"00ABCDEF","workspace":"acme","name":"x","nextId":1,"url":null,"defaultBranch":null,"readStatus":"unknown",
 		"lastReadError":null,"lastReadAt":null,"rulesHash":null,"cursorAt":null,"lastCheckAt":null,"rules":null,"cards":[]}]}`)
 	err := (&ImportCmd{File: "-", OnConflict: store.OnConflictRefuse}).Run(zerolog.Nop())
-	if store.CodeOf(err) != store.Invalid || !strings.Contains(err.Error(), "unknown workspace acme; create it first") {
+	if core.CodeOf(err) != core.Invalid || !strings.Contains(err.Error(), "unknown workspace acme; create it first") {
 		t.Fatalf("import into a missing workspace: err = %v", err)
 	}
 }
@@ -202,7 +203,7 @@ func TestImportErrors(t *testing.T) {
 	useSQLite(t)
 	swapFile(t, &os.Stdin, "{not json")
 	err := (&ImportCmd{File: "-", OnConflict: store.OnConflictRefuse}).Run(zerolog.Nop())
-	if err == nil || !strings.HasPrefix(err.Error(), "import: ") || store.CodeOf(err) != store.Invalid {
+	if err == nil || !strings.HasPrefix(err.Error(), "import: ") || core.CodeOf(err) != core.Invalid {
 		t.Fatalf("import of bad JSON from stdin: err = %v", err)
 	}
 
@@ -272,7 +273,7 @@ func TestMigrateDownToErrors(t *testing.T) {
 	st.Close()
 	t.Setenv(dbDSNEnv, dsn)
 	err = (&MigrateDownToCmd{Version: 0}).Run(zerolog.Nop())
-	if store.CodeOf(err) != store.Invalid {
+	if core.CodeOf(err) != core.Invalid {
 		t.Fatalf("down-to 0: err = %v", err)
 	}
 

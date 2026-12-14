@@ -4,26 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
-
-// OverviewStatuses are the statuses RepoOverview counts, in board order.
-var OverviewStatuses = []string{"queued", "planning", "processing", "verifying", "blocked"}
-
-// RepoOverview is one repository's tasks and bugs at a glance.
-type RepoOverview struct {
-	Hash    string           `json:"hash"`
-	Name    string           `json:"name"`
-	Counts  map[string]int   `json:"counts"`  // every OverviewStatuses key, 0 when none
-	Blocked []BlockedSummary `json:"blocked"` // never nil; rank order
-}
-
-// BlockedSummary is a blocked task or bug with the reason of its last move to blocked.
-type BlockedSummary struct {
-	Key     string  `json:"key"`
-	Subject string  `json:"subject"`
-	Reason  string  `json:"reason"` // "" when no move to blocked is recorded
-	At      *string `json:"at"`     // null when no move to blocked is recorded
-}
 
 // overviewCountsSQL counts each repo's tasks and bugs per OverviewStatuses status in one pass.
 const overviewCountsSQL = `SELECT r.hash, r.name,
@@ -43,10 +26,10 @@ const overviewBlockedSQL = `SELECT c.repo, c.key, c.subject, a.text, a.at
 	WHERE c.status = 'blocked' AND c.type IN ('task', 'bug')%s
 	ORDER BY c.repo, c.rank`
 
-func (s *SQL) Overview(ctx context.Context) ([]RepoOverview, error) {
-	var out []RepoOverview
+func (s *SQL) Overview(ctx context.Context) ([]core.RepoOverview, error) {
+	var out []core.RepoOverview
 	err := s.read(ctx, func(q querier) error {
-		out = []RepoOverview{}
+		out = []core.RepoOverview{}
 		rows, err := q.QueryContext(ctx, s.q(fmt.Sprintf(overviewCountsSQL, repoScope(ctx, "r."))+" ORDER BY r.name"+s.d.collate()+", r.hash"))
 		if err != nil {
 			return err
@@ -54,12 +37,12 @@ func (s *SQL) Overview(ctx context.Context) ([]RepoOverview, error) {
 		defer closeQuietly(rows)
 		at := map[string]int{}
 		for rows.Next() {
-			o := RepoOverview{Counts: make(map[string]int, len(OverviewStatuses)), Blocked: []BlockedSummary{}}
-			n := make([]int, len(OverviewStatuses))
+			o := core.RepoOverview{Counts: make(map[string]int, len(core.OverviewStatuses)), Blocked: []core.BlockedSummary{}}
+			n := make([]int, len(core.OverviewStatuses))
 			if err := rows.Scan(&o.Hash, &o.Name, &n[0], &n[1], &n[2], &n[3], &n[4]); err != nil {
 				return err
 			}
-			for i, st := range OverviewStatuses {
+			for i, st := range core.OverviewStatuses {
 				o.Counts[st] = n[i]
 			}
 			at[o.Hash] = len(out)
@@ -78,7 +61,7 @@ func (s *SQL) Overview(ctx context.Context) ([]RepoOverview, error) {
 		defer closeQuietly(blocked)
 		for blocked.Next() {
 			var repo string
-			var b BlockedSummary
+			var b core.BlockedSummary
 			var reason sql.NullString
 			if err := blocked.Scan(&repo, &b.Key, &b.Subject, &reason, &b.At); err != nil {
 				return err

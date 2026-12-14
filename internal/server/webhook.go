@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
 )
@@ -105,7 +106,7 @@ func (w *webhooks) serve(c *gin.Context) {
 			errorJSON(c, http.StatusRequestEntityTooLarge, "too_large", "the webhook body is over 1 MiB")
 			return
 		}
-		errorJSON(c, http.StatusBadRequest, string(store.Invalid), "the webhook body could not be read")
+		errorJSON(c, http.StatusBadRequest, string(core.Invalid), "the webhook body could not be read")
 		return
 	}
 	// only X-Hub-Signature-256: the SHA-1 X-Hub-Signature is not accepted
@@ -125,8 +126,8 @@ func (w *webhooks) serve(c *gin.Context) {
 	delivery := c.GetHeader("X-GitHub-Delivery")
 	seen, err := w.st.WebhookDeliverySeen(ctx, delivery)
 	switch {
-	case store.CodeOf(err) == store.Invalid:
-		errorJSON(c, http.StatusBadRequest, string(store.Invalid), "X-GitHub-Delivery is missing or too long")
+	case core.CodeOf(err) == core.Invalid:
+		errorJSON(c, http.StatusBadRequest, string(core.Invalid), "X-GitHub-Delivery is missing or too long")
 		return
 	case err != nil:
 		reqLog(c.Request.Context(), &w.logger).Error().Err(err).Msg("github webhook: look up delivery")
@@ -143,7 +144,7 @@ func (w *webhooks) serve(c *gin.Context) {
 	case "push":
 		var ev pushEvent
 		if err := json.Unmarshal(body, &ev); err != nil {
-			errorJSON(c, http.StatusBadRequest, string(store.Invalid), "the push payload is not JSON")
+			errorJSON(c, http.StatusBadRequest, string(core.Invalid), "the push payload is not JSON")
 			return
 		}
 		n, err := w.push(c, ev)
@@ -155,7 +156,7 @@ func (w *webhooks) serve(c *gin.Context) {
 	case "pull_request":
 		var ev pullEvent
 		if err := json.Unmarshal(body, &ev); err != nil {
-			errorJSON(c, http.StatusBadRequest, string(store.Invalid), "the pull_request payload is not JSON")
+			errorJSON(c, http.StatusBadRequest, string(core.Invalid), "the pull_request payload is not JSON")
 			return
 		}
 		if guardedActions[ev.Action] {
@@ -211,10 +212,10 @@ func (w *webhooks) push(c *gin.Context, ev pushEvent) (int, error) {
 // linkedRepos returns the repositories of the workspace linked to installation id that are
 // fullName ("owner/name") and live in that workspace, with a context in it; none when no
 // workspace is linked, and an error when the store failed before it could tell.
-func (w *webhooks) linkedRepos(c *gin.Context, id int64, fullName string) (context.Context, int64, []store.Repo, error) {
+func (w *webhooks) linkedRepos(c *gin.Context, id int64, fullName string) (context.Context, int64, []core.Repo, error) {
 	ctx := c.Request.Context()
 	ws, err := w.st.InstallationWorkspace(ctx, id)
-	if store.CodeOf(err) == store.NotFound {
+	if core.CodeOf(err) == core.NotFound {
 		return ctx, 0, nil, nil
 	}
 	if err != nil {
@@ -227,9 +228,9 @@ func (w *webhooks) linkedRepos(c *gin.Context, id int64, fullName string) (conte
 		reqLog(c.Request.Context(), &w.logger).Error().Err(err).Msg("github webhook: list repositories")
 		return ctx, ws, nil, err
 	}
-	var repos []store.Repo
+	var repos []core.Repo
 	for _, repo := range all {
-		u, err := store.ParseRepoURL(deref(repo.URL))
+		u, err := core.ParseRepoURL(deref(repo.URL))
 		if err != nil || !u.GitHub || !strings.EqualFold(u.Owner+"/"+u.Name, fullName) {
 			continue
 		}
@@ -275,7 +276,7 @@ func (w *webhooks) guard(c *gin.Context, ev pullEvent) (int, error) {
 	if err != nil || len(repos) == 0 {
 		return 0, err
 	}
-	u, err := store.ParseRepoURL(deref(repos[0].URL))
+	u, err := core.ParseRepoURL(deref(repos[0].URL))
 	if err != nil {
 		return 0, nil
 	}

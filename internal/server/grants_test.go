@@ -12,7 +12,7 @@ import (
 
 	"github.com/rs/zerolog"
 
-	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // grantEnv is acme with two repos, r1 and r2, holding a card each: octocat owns acme, hubot
@@ -30,10 +30,10 @@ func newGrantEnv(t *testing.T) *grantEnv {
 	e := newWSEnv(t, WithGitHubAPI(memberAPI))
 	e.addWorkspace(t, "acme", map[string]string{"octocat": "owner", "hubot": "member", "monalisa": "viewer", "ghost": "admin"})
 	g := &grantEnv{wsEnv: e, mona: e.signIn(t, "monalisa"), ghost: e.signIn(t, "ghost"), hubotSubject: strconv.FormatInt(ghID("hubot"), 10)}
-	g.r1 = created[store.Repo](t, e.as(t, e.owner, "POST", "/api/v1/w/acme/repos", `{"url":"https://github.com/o/one"}`)).Hash
-	g.r2 = created[store.Repo](t, e.as(t, e.owner, "POST", "/api/v1/w/acme/repos", `{"url":"https://github.com/o/two"}`)).Hash
-	g.k1 = created[store.Card](t, e.as(t, e.owner, "POST", "/api/v1/w/acme/repos/"+g.r1+"/cards", `{"type":"task","subject":"one"}`)).Key
-	g.k2 = created[store.Card](t, e.as(t, e.owner, "POST", "/api/v1/w/acme/repos/"+g.r2+"/cards", `{"type":"task","subject":"two"}`)).Key
+	g.r1 = created[core.Repo](t, e.as(t, e.owner, "POST", "/api/v1/w/acme/repos", `{"url":"https://github.com/o/one"}`)).Hash
+	g.r2 = created[core.Repo](t, e.as(t, e.owner, "POST", "/api/v1/w/acme/repos", `{"url":"https://github.com/o/two"}`)).Hash
+	g.k1 = created[core.Card](t, e.as(t, e.owner, "POST", "/api/v1/w/acme/repos/"+g.r1+"/cards", `{"type":"task","subject":"one"}`)).Key
+	g.k2 = created[core.Card](t, e.as(t, e.owner, "POST", "/api/v1/w/acme/repos/"+g.r2+"/cards", `{"type":"task","subject":"two"}`)).Key
 	return g
 }
 
@@ -58,9 +58,9 @@ func TestGrantsAPI(t *testing.T) {
 		wantError(t, g.as(t, ck, "DELETE", base+"?subject="+g.hubotSubject+"&repo="+g.r1, ""), http.StatusConflict, "forbidden")
 	}
 	rec := g.as(t, g.ghost, "PUT", base, body)
-	var got store.Grant
+	var got core.Grant
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil ||
-		got != (store.Grant{SubjectKind: store.GrantMember, Subject: g.hubotSubject, Repo: g.r1, Access: store.AccessRead}) {
+		got != (core.Grant{SubjectKind: core.GrantMember, Subject: g.hubotSubject, Repo: g.r1, Access: core.AccessRead}) {
 		t.Fatalf("admin grants = %d %s", rec.Code, rec.Body)
 	}
 	wantError(t, g.as(t, g.owner, "PUT", base, `{"subject":"`+g.hubotSubject+`","repo":"`+g.r1+`","access":"all"}`), http.StatusBadRequest, "invalid")
@@ -68,7 +68,7 @@ func TestGrantsAPI(t *testing.T) {
 	wantError(t, g.as(t, g.owner, "PUT", base, `{"subject":"1","repo":"`+g.r1+`","access":"read"}`), http.StatusNotFound, "not_found")
 	wantError(t, g.as(t, g.owner, "PUT", base, `{"subject":"`+g.hubotSubject+`","repo":"DEADBEEF","access":"read"}`), http.StatusNotFound, "not_found")
 	rec = g.as(t, g.owner, "GET", base, "")
-	var list []store.Grant
+	var list []core.Grant
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &list) != nil || len(list) != 1 || list[0] != got {
 		t.Fatalf("list = %d %s", rec.Code, rec.Body)
 	}
@@ -101,7 +101,7 @@ func TestGrantGatesRepos(t *testing.T) {
 	}
 
 	// a read grant reads, and every write answers forbidden
-	g.grant(t, "hubot", g.r1, store.AccessRead)
+	g.grant(t, "hubot", g.r1, core.AccessRead)
 	if got := hashesOf(t, g.as(t, hub, "GET", acme+"/repos", "")); !slices.Equal(got, []string{g.r1}) {
 		t.Fatalf("member's repos with a read grant = %v", got)
 	}
@@ -126,8 +126,8 @@ func TestGrantGatesRepos(t *testing.T) {
 	wantError(t, g.as(t, hub, "GET", acme+"/cards/"+g.k2, ""), http.StatusNotFound, "not_found")
 
 	// a write grant files, edits, queues, reorders and closes; the repo's setup stays the admins'
-	g.grant(t, "hubot", g.r1, store.AccessWrite)
-	newKey := created[store.Card](t, g.as(t, hub, "POST", acme+"/repos/"+g.r1+"/cards", `{"type":"task","subject":"by hubot"}`)).Key
+	g.grant(t, "hubot", g.r1, core.AccessWrite)
+	newKey := created[core.Card](t, g.as(t, hub, "POST", acme+"/repos/"+g.r1+"/cards", `{"type":"task","subject":"by hubot"}`)).Key
 	for _, w := range []struct{ method, path, body string }{
 		{"PATCH", "/cards/" + g.k1, `{"subject":"edited"}`},
 		{"POST", "/cards/" + g.k1 + "/comments", `{"text":"hi"}`},
@@ -144,7 +144,7 @@ func TestGrantGatesRepos(t *testing.T) {
 	wantError(t, g.as(t, hub, "POST", acme+"/repos", `{"url":"https://github.com/o/three"}`), http.StatusConflict, "forbidden")
 
 	// a viewer reads under a write grant, and writes nothing
-	g.grant(t, "monalisa", g.r1, store.AccessWrite)
+	g.grant(t, "monalisa", g.r1, core.AccessWrite)
 	if rec := g.as(t, g.mona, "GET", acme+"/repos/"+g.r1+"/cards", ""); rec.Code != http.StatusOK {
 		t.Fatalf("viewer reads = %d %s", rec.Code, rec.Body)
 	}
@@ -205,8 +205,8 @@ func TestStreamsFollowWorkspaceAndGrants(t *testing.T) {
 	g := newGrantEnv(t)
 	srv := httptest.NewServer(g.h)
 	t.Cleanup(srv.Close)
-	def := created[store.Repo](t, g.as(t, g.owner, "POST", "/api/v1/repos", `{"url":"https://github.com/o/def"}`)).Hash
-	g.grant(t, "hubot", g.r1, store.AccessRead)
+	def := created[core.Repo](t, g.as(t, g.owner, "POST", "/api/v1/repos", `{"url":"https://github.com/o/def"}`)).Hash
+	g.grant(t, "hubot", g.r1, core.AccessRead)
 
 	inDefault := streamAs(t, srv, "/api/v1/events", g.owner)
 	inAcme := streamAs(t, srv, "/api/v1/w/acme/events", g.owner)
@@ -214,12 +214,12 @@ func TestStreamsFollowWorkspaceAndGrants(t *testing.T) {
 	hubotR1 := streamAs(t, srv, "/api/v1/w/acme/repos/"+g.r1+"/events", g.other)
 
 	// acme's changes reach neither the default workspace's streams nor, for r2, hubot's
-	created[store.Card](t, g.as(t, g.owner, "POST", "/api/v1/w/acme/repos/"+g.r2+"/cards", `{"type":"task","subject":"r2"}`))
+	created[core.Card](t, g.as(t, g.owner, "POST", "/api/v1/w/acme/repos/"+g.r2+"/cards", `{"type":"task","subject":"r2"}`))
 	if rec := g.as(t, g.owner, "PATCH", "/api/v1/w/acme/repos/"+g.r2, `{"name":"two"}`); rec.Code != http.StatusOK {
 		t.Fatalf("rename r2 = %d %s", rec.Code, rec.Body)
 	}
-	created[store.Card](t, g.as(t, g.owner, "POST", "/api/v1/w/acme/repos/"+g.r1+"/cards", `{"type":"task","subject":"r1"}`))
-	created[store.Card](t, g.as(t, g.owner, "POST", "/api/v1/repos/"+def+"/cards", `{"type":"task","subject":"def"}`))
+	created[core.Card](t, g.as(t, g.owner, "POST", "/api/v1/w/acme/repos/"+g.r1+"/cards", `{"type":"task","subject":"r1"}`))
+	created[core.Card](t, g.as(t, g.owner, "POST", "/api/v1/repos/"+def+"/cards", `{"type":"task","subject":"def"}`))
 
 	if c := inAcme.change(t); c.Repo != g.r2 || c.Kind != "cards" {
 		t.Fatalf("acme's first = %+v", c)
@@ -240,7 +240,7 @@ func TestStreamsFollowWorkspaceAndGrants(t *testing.T) {
 	}
 
 	// a grant changing tells hubot's overview; taking r1 back ends hubot's stream of it
-	g.grant(t, "hubot", g.r2, store.AccessRead)
+	g.grant(t, "hubot", g.r2, core.AccessRead)
 	if c := hubot.change(t); c.Kind != "repos" {
 		t.Fatalf("after a new grant = %+v, want repos", c)
 	}
@@ -348,12 +348,12 @@ func TestStreamMember(t *testing.T) {
 // one's streams read their access again.
 func TestNotifyingWorkspaceChanges(t *testing.T) {
 	b := NewBroker(zerolog.Nop())
-	owner, cancelO, _ := b.Subscribe(Subscriber{Workspace: store.DefaultWorkspace, Member: streamMember(101, "alice")})
+	owner, cancelO, _ := b.Subscribe(Subscriber{Workspace: core.DefaultWorkspace, Member: streamMember(101, "alice")})
 	defer cancelO()
-	other, cancelX, _ := b.Subscribe(Subscriber{Workspace: store.DefaultWorkspace, Member: streamMember(5, "bob")})
+	other, cancelX, _ := b.Subscribe(Subscriber{Workspace: core.DefaultWorkspace, Member: streamMember(5, "bob")})
 	defer cancelX()
 	st := Notifying(fakeStore{}, b)
-	if _, err := st.CreateWorkspace(t.Context(), store.NewWorkspace{Slug: "acme", OwnerID: 101, Owner: "alice"}); err != nil {
+	if _, err := st.CreateWorkspace(t.Context(), core.NewWorkspace{Slug: "acme", OwnerID: 101, Owner: "alice"}); err != nil {
 		t.Fatal(err)
 	}
 	if c := recv(t, owner); c.Kind != "repos" {
@@ -375,14 +375,14 @@ func TestNotifyingWorkspaceChanges(t *testing.T) {
 func TestClearStackGrants(t *testing.T) {
 	g := newGrantEnv(t)
 	const acme = "/api/v1/w/acme"
-	top := created[store.Card](t, g.as(t, g.owner, "POST", acme+"/repos/"+g.r1+"/cards", `{"type":"task","subject":"top"}`)).Key
+	top := created[core.Card](t, g.as(t, g.owner, "POST", acme+"/repos/"+g.r1+"/cards", `{"type":"task","subject":"top"}`)).Key
 	if rec := g.as(t, g.owner, "PATCH", acme+"/cards/"+top, `{"stackedOn":"`+g.k1+`"}`); rec.Code != http.StatusOK {
 		t.Fatalf("stack = %d %s", rec.Code, rec.Body)
 	}
 	clear := `{"stackedOn":null}`
 
-	g.grant(t, "hubot", g.r1, store.AccessRead)
-	g.grant(t, "monalisa", g.r1, store.AccessWrite)
+	g.grant(t, "hubot", g.r1, core.AccessRead)
+	g.grant(t, "monalisa", g.r1, core.AccessWrite)
 	for _, ck := range []*http.Cookie{g.other, g.mona} {
 		wantError(t, g.as(t, ck, "PATCH", acme+"/cards/"+top, clear), http.StatusConflict, "forbidden")
 	}
@@ -390,18 +390,18 @@ func TestClearStackGrants(t *testing.T) {
 		t.Fatal("a refused clear dropped the stack")
 	}
 
-	g.grant(t, "hubot", g.r1, store.AccessWrite)
+	g.grant(t, "hubot", g.r1, core.AccessWrite)
 	rec := g.as(t, g.other, "PATCH", acme+"/cards/"+top, clear)
 	c := okCard(t, rec)
-	if ev := c.Activity[len(c.Activity)-1]; c.StackedOn != nil || ev.Kind != "link" || ev.Text != "Stack cleared" || ev.Actor != (store.Actor{Kind: "human", Name: "hubot"}) {
+	if ev := c.Activity[len(c.Activity)-1]; c.StackedOn != nil || ev.Kind != "link" || ev.Text != "Stack cleared" || ev.Actor != (core.Actor{Kind: "human", Name: "hubot"}) {
 		t.Fatalf("cleared = %v, event %+v", c.StackedOn, ev)
 	}
 }
 
 // okCard decodes the card a 200 answers with.
-func okCard(t *testing.T, rec *httptest.ResponseRecorder) store.Card {
+func okCard(t *testing.T, rec *httptest.ResponseRecorder) core.Card {
 	t.Helper()
-	var c store.Card
+	var c core.Card
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}

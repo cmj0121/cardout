@@ -6,14 +6,16 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // overDefault puts the fixture's default workspace, which holds 2 repositories and 1 member,
 // on a plan of 1 repository, so it is over its plan.
-func overDefault(t *testing.T, s *SQL) WorkspacePlan {
+func overDefault(t *testing.T, s *SQL) core.WorkspacePlan {
 	t.Helper()
 	ctx := context.Background()
-	if _, err := s.SetPlan(ctx, Plan{Name: "solo", MaxRepos: intp(1)}); err != nil {
+	if _, err := s.SetPlan(ctx, core.Plan{Name: "solo", MaxRepos: intp(1)}); err != nil {
 		t.Fatal(err)
 	}
 	wp, err := s.AssignPlan(ctx, "", "solo")
@@ -23,7 +25,7 @@ func overDefault(t *testing.T, s *SQL) WorkspacePlan {
 	return wp
 }
 
-func wantState(t *testing.T, s *SQL, workspace int64, state string) WorkspacePlan {
+func wantState(t *testing.T, s *SQL, workspace int64, state string) core.WorkspacePlan {
 	t.Helper()
 	wp, err := s.WorkspacePlan(context.Background(), workspace)
 	if err != nil || wp.State != state {
@@ -34,30 +36,30 @@ func wantState(t *testing.T, s *SQL, workspace int64, state string) WorkspacePla
 
 func TestGraceThenReadOnly(t *testing.T) {
 	s, clock := fixtureClock(t)
-	ctx := InWorkspace(context.Background(), DefaultWorkspace)
+	ctx := InWorkspace(context.Background(), core.DefaultWorkspace)
 
 	wp := overDefault(t, s)
-	if wp.State != StateGrace || wp.GraceUntil == nil {
+	if wp.State != core.StateGrace || wp.GraceUntil == nil {
 		t.Fatalf("after the downgrade = %+v", wp)
 	}
 	until, err := time.Parse(timeLayout, *wp.GraceUntil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d := until.Sub(clock.tick); d < DefaultGraceDays*24*time.Hour-time.Minute || d > DefaultGraceDays*24*time.Hour {
+	if d := until.Sub(clock.tick); d < core.DefaultGraceDays*24*time.Hour-time.Minute || d > core.DefaultGraceDays*24*time.Hour {
 		t.Fatalf("grace ends %s after now", d)
 	}
 	// in grace everything still works
-	if _, err := s.CreateCard(ctx, NewCard{Repo: repoA, Type: "task", Subject: "in grace"}, human); err != nil {
+	if _, err := s.CreateCard(ctx, core.NewCard{Repo: repoA, Type: "task", Subject: "in grace"}, human); err != nil {
 		t.Fatal(err)
 	}
 	if changed, err := s.SettleWorkspaces(context.Background()); err != nil || len(changed) != 0 {
 		t.Fatalf("settle within grace = %+v, %v", changed, err)
 	}
 
-	clock.advance(DefaultGraceDays * 24 * time.Hour)
+	clock.advance(core.DefaultGraceDays * 24 * time.Hour)
 	changed, err := s.SettleWorkspaces(context.Background())
-	if err != nil || len(changed) != 1 || changed[0].Workspace != "default" || changed[0].State != StateReadOnly {
+	if err != nil || len(changed) != 1 || changed[0].Workspace != "default" || changed[0].State != core.StateReadOnly {
 		t.Fatalf("settle after grace = %+v, %v", changed, err)
 	}
 	if changed, err := s.SettleWorkspaces(context.Background()); err != nil || len(changed) != 0 {
@@ -68,7 +70,7 @@ func TestGraceThenReadOnly(t *testing.T) {
 func TestReadOnlyRefusesWrites(t *testing.T) {
 	s, clock := fixtureClock(t)
 	bg := context.Background()
-	ctx := InWorkspace(bg, DefaultWorkspace)
+	ctx := InWorkspace(bg, core.DefaultWorkspace)
 	// set up, before it turns read only: a passed card for the merge check, a held one, a token
 	passed(t, s, ka(3))
 	giveAC(t, s, ka(4))
@@ -76,47 +78,47 @@ func TestReadOnlyRefusesWrites(t *testing.T) {
 	claude := hold(t, s, ka(4), agentA)
 	giveAC(t, s, ka(5))
 	queue(t, s, ka(5))
-	if _, err := s.AddMember(bg, DefaultWorkspace, RoleOwner, Member{UserID: 7, Login: "ann", Role: RoleAdmin}); err != nil {
+	if _, err := s.AddMember(bg, core.DefaultWorkspace, core.RoleOwner, core.Member{UserID: 7, Login: "ann", Role: core.RoleAdmin}); err != nil {
 		t.Fatal(err)
 	}
-	tok, _, err := s.CreateAgentToken(bg, DefaultWorkspace, NewAgentToken{UserID: 7, Name: "ci", Access: AccessWrite, AllRepos: true, TTL: time.Hour})
+	tok, _, err := s.CreateAgentToken(bg, core.DefaultWorkspace, core.NewAgentToken{UserID: 7, Name: "ci", Access: core.AccessWrite, AllRepos: true, TTL: time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
 	overDefault(t, s)
-	clock.advance(DefaultGraceDays*24*time.Hour + time.Minute)
+	clock.advance(core.DefaultGraceDays*24*time.Hour + time.Minute)
 	if _, err := s.SettleWorkspaces(bg); err != nil {
 		t.Fatal(err)
 	}
-	wantState(t, s, DefaultWorkspace, StateReadOnly)
+	wantState(t, s, core.DefaultWorkspace, core.StateReadOnly)
 
 	writes := map[string]func(context.Context) error{
 		"CreateRepo": func(c context.Context) error {
-			_, err := s.CreateRepo(c, NewRepo{URL: "https://github.com/o/new"})
+			_, err := s.CreateRepo(c, core.NewRepo{URL: "https://github.com/o/new"})
 			return err
 		},
 		"UpdateRepo": func(c context.Context) error {
-			_, err := s.UpdateRepo(c, repoA, RepoPatch{SetName: true, Name: "x"})
+			_, err := s.UpdateRepo(c, repoA, core.RepoPatch{SetName: true, Name: "x"})
 			return err
 		},
 		"CreateCard": func(c context.Context) error {
-			_, err := s.CreateCard(c, NewCard{Repo: repoA, Type: "task", Subject: "x"}, human)
+			_, err := s.CreateCard(c, core.NewCard{Repo: repoA, Type: "task", Subject: "x"}, human)
 			return err
 		},
 		"CreateTree": func(c context.Context) error {
-			_, err := s.CreateTree(c, repoA, nil, NewTree{Type: "task", Subject: "x"}, human)
+			_, err := s.CreateTree(c, repoA, nil, core.NewTree{Type: "task", Subject: "x"}, human)
 			return err
 		},
 		"ImportIssues": func(c context.Context) error {
-			_, err := s.ImportIssues(c, repoA, []NewIssue{{Issue: Issue{Number: 1, URL: "https://github.com/o/a/issues/1"}, Type: "task", Subject: "i"}}, human)
+			_, err := s.ImportIssues(c, repoA, []core.NewIssue{{Issue: core.Issue{Number: 1, URL: "https://github.com/o/a/issues/1"}, Type: "task", Subject: "i"}}, human)
 			return err
 		},
 		"UpdateCard": func(c context.Context) error {
-			_, err := s.UpdateCard(c, ka(7), CardPatch{Subject: new("x")}, human)
+			_, err := s.UpdateCard(c, ka(7), core.CardPatch{Subject: new("x")}, human)
 			return err
 		},
 		"MoveCard": func(c context.Context) error {
-			_, err := s.MoveCard(c, ka(7), Target{Before: ka(8)}, human)
+			_, err := s.MoveCard(c, ka(7), core.Target{Before: ka(8)}, human)
 			return err
 		},
 		"Comment": func(c context.Context) error {
@@ -152,46 +154,46 @@ func TestReadOnlyRefusesWrites(t *testing.T) {
 			return err
 		},
 		"SyncRules": func(c context.Context) error {
-			_, _, err := s.SyncRules(c, repoA, []byte("version: 1\n"), SourceAgent, agentA)
+			_, _, err := s.SyncRules(c, repoA, []byte("version: 1\n"), core.SourceAgent, agentA)
 			return err
 		},
 		"CreateRunReport": func(c context.Context) error {
-			_, err := s.CreateRunReport(c, NewRunReport{Repo: repoA, Run: "r", Reason: "done", Text: "t"}, agentA)
+			_, err := s.CreateRunReport(c, core.NewRunReport{Repo: repoA, Run: "r", Reason: "done", Text: "t"}, agentA)
 			return err
 		},
 		"AddMember": func(c context.Context) error {
-			_, err := s.AddMember(c, DefaultWorkspace, RoleOwner, Member{UserID: 8, Login: "bob", Role: RoleMember})
+			_, err := s.AddMember(c, core.DefaultWorkspace, core.RoleOwner, core.Member{UserID: 8, Login: "bob", Role: core.RoleMember})
 			return err
 		},
 		"SetMemberRole": func(c context.Context) error {
-			_, err := s.SetMemberRole(c, DefaultWorkspace, RoleOwner, 7, RoleMember)
+			_, err := s.SetMemberRole(c, core.DefaultWorkspace, core.RoleOwner, 7, core.RoleMember)
 			return err
 		},
 		"SetGrant": func(c context.Context) error {
-			_, err := s.SetGrant(c, DefaultWorkspace, Grant{SubjectKind: GrantMember, Subject: "7", Repo: repoA, Access: AccessRead})
+			_, err := s.SetGrant(c, core.DefaultWorkspace, core.Grant{SubjectKind: core.GrantMember, Subject: "7", Repo: repoA, Access: core.AccessRead})
 			return err
 		},
 		"LinkInstallation": func(c context.Context) error {
-			_, err := s.LinkInstallation(c, DefaultWorkspace, Installation{ID: 42, Account: "acme"})
+			_, err := s.LinkInstallation(c, core.DefaultWorkspace, core.Installation{ID: 42, Account: "acme"})
 			return err
 		},
 		"CreateAgentToken": func(c context.Context) error {
-			_, _, err := s.CreateAgentToken(c, DefaultWorkspace, NewAgentToken{UserID: 7, Name: "x", Access: AccessRead, AllRepos: true, TTL: time.Hour})
+			_, _, err := s.CreateAgentToken(c, core.DefaultWorkspace, core.NewAgentToken{UserID: 7, Name: "x", Access: core.AccessRead, AllRepos: true, TTL: time.Hour})
 			return err
 		},
 	}
 	for name, write := range writes {
 		t.Run(name, func(t *testing.T) {
-			wantCode(t, write(ctx), ReadOnly)
+			wantCode(t, write(ctx), core.ReadOnly)
 		})
 	}
 	// the methods naming their workspace check it unscoped too, as OAuth's token grant calls them
 	for _, name := range []string{"AddMember", "SetMemberRole", "SetGrant", "CreateAgentToken", "LinkInstallation"} {
-		wantCode(t, writes[name](bg), ReadOnly)
+		wantCode(t, writes[name](bg), core.ReadOnly)
 	}
 
 	// reads still work
-	if _, err := s.ListCards(ctx, CardFilter{Repo: repoA}); err != nil {
+	if _, err := s.ListCards(ctx, core.CardFilter{Repo: repoA}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.GetCard(ctx, ka(3)); err != nil {
@@ -201,11 +203,11 @@ func TestReadOnlyRefusesWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	// the merge check still marks cards merged, and records its read
-	res, err := s.MergeCheck(AllowReadOnly(ctx), repoA, MergeScan{Landed: []Landing{{Key: ka(3)}}, Checked: []string{ka(3)}}, System)
+	res, err := s.MergeCheck(AllowReadOnly(ctx), repoA, core.MergeScan{Landed: []core.Landing{{Key: ka(3)}}, Checked: []string{ka(3)}}, core.System)
 	if err != nil || !slices.Equal(res.Merged, []string{ka(3)}) {
 		t.Fatalf("merge check = %+v, %v", res, err)
 	}
-	if err := s.SetRepoRead(AllowReadOnly(ctx), repoA, RepoRead{Status: ReadOK}); err != nil {
+	if err := s.SetRepoRead(AllowReadOnly(ctx), repoA, core.RepoRead{Status: core.ReadOK}); err != nil {
 		t.Fatal(err)
 	}
 	// an unscoped ctx (the CLI, the background jobs) is not refused
@@ -213,19 +215,19 @@ func TestReadOnlyRefusesWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	// a token can always be revoked
-	if err := s.RevokeAgentToken(ctx, DefaultWorkspace, 7, tok.ID); err != nil {
+	if err := s.RevokeAgentToken(ctx, core.DefaultWorkspace, 7, tok.ID); err != nil {
 		t.Fatal(err)
 	}
 	// removing a member still over the plan keeps it read only
-	if err := s.RemoveMember(ctx, DefaultWorkspace, RoleOwner, 7); err != nil {
+	if err := s.RemoveMember(ctx, core.DefaultWorkspace, core.RoleOwner, 7); err != nil {
 		t.Fatal(err)
 	}
-	wantState(t, s, DefaultWorkspace, StateReadOnly)
+	wantState(t, s, core.DefaultWorkspace, core.StateReadOnly)
 	// deleting a repository brings it back within the plan: ok at once
 	if err := s.DeleteRepo(ctx, repoB, human); err != nil {
 		t.Fatal(err)
 	}
-	if wp := wantState(t, s, DefaultWorkspace, StateOK); wp.GraceUntil != nil {
+	if wp := wantState(t, s, core.DefaultWorkspace, core.StateOK); wp.GraceUntil != nil {
 		t.Fatalf("grace kept = %+v", wp)
 	}
 	if _, err := s.Comment(ctx, ka(7), "writable again", human); err != nil {
@@ -239,41 +241,41 @@ func TestBackWithinPlan(t *testing.T) {
 	readOnly := func() {
 		t.Helper()
 		overDefault(t, s)
-		clock.advance(DefaultGraceDays*24*time.Hour + time.Minute)
+		clock.advance(core.DefaultGraceDays*24*time.Hour + time.Minute)
 		if _, err := s.SettleWorkspaces(bg); err != nil {
 			t.Fatal(err)
 		}
-		wantState(t, s, DefaultWorkspace, StateReadOnly)
+		wantState(t, s, core.DefaultWorkspace, core.StateReadOnly)
 	}
 
 	// an admin puts it on a larger plan
 	readOnly()
-	if wp, err := s.AssignPlan(bg, "", PlanUnlimited); err != nil || wp.State != StateOK || wp.GraceUntil != nil {
+	if wp, err := s.AssignPlan(bg, "", core.PlanUnlimited); err != nil || wp.State != core.StateOK || wp.GraceUntil != nil {
 		t.Fatalf("upgrade = %+v, %v", wp, err)
 	}
 	// an admin raises the limit of its plan
 	readOnly()
-	if _, err := s.SetPlan(bg, Plan{Name: "solo", MaxRepos: intp(2)}); err != nil {
+	if _, err := s.SetPlan(bg, core.Plan{Name: "solo", MaxRepos: intp(2)}); err != nil {
 		t.Fatal(err)
 	}
-	wantState(t, s, DefaultWorkspace, StateOK)
+	wantState(t, s, core.DefaultWorkspace, core.StateOK)
 	// a member over the plan: removing them brings it back
-	if _, err := s.SetPlan(bg, Plan{Name: "team", MaxMembers: intp(1)}); err != nil {
+	if _, err := s.SetPlan(bg, core.Plan{Name: "team", MaxMembers: intp(1)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AddMember(bg, DefaultWorkspace, RoleOwner, Member{UserID: 7, Login: "ann", Role: RoleOwner}); err != nil {
+	if _, err := s.AddMember(bg, core.DefaultWorkspace, core.RoleOwner, core.Member{UserID: 7, Login: "ann", Role: core.RoleOwner}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AddMember(bg, DefaultWorkspace, RoleOwner, Member{UserID: 8, Login: "bob", Role: RoleMember}); err != nil {
+	if _, err := s.AddMember(bg, core.DefaultWorkspace, core.RoleOwner, core.Member{UserID: 8, Login: "bob", Role: core.RoleMember}); err != nil {
 		t.Fatal(err)
 	}
-	if wp, err := s.AssignPlan(bg, "", "team"); err != nil || wp.State != StateGrace {
+	if wp, err := s.AssignPlan(bg, "", "team"); err != nil || wp.State != core.StateGrace {
 		t.Fatalf("over its members = %+v, %v", wp, err)
 	}
-	if err := s.RemoveMember(InWorkspace(bg, DefaultWorkspace), DefaultWorkspace, RoleOwner, 8); err != nil {
+	if err := s.RemoveMember(InWorkspace(bg, core.DefaultWorkspace), core.DefaultWorkspace, core.RoleOwner, 8); err != nil {
 		t.Fatal(err)
 	}
-	wantState(t, s, DefaultWorkspace, StateOK)
+	wantState(t, s, core.DefaultWorkspace, core.StateOK)
 }
 
 func TestGraceDays(t *testing.T) {
@@ -290,7 +292,7 @@ func TestGraceDays(t *testing.T) {
 		t.Fatalf("before the end = %+v, %v", changed, err)
 	}
 	clock.advance(time.Minute)
-	if changed, err := s.SettleWorkspaces(context.Background()); err != nil || len(changed) != 1 || changed[0].State != StateReadOnly {
+	if changed, err := s.SettleWorkspaces(context.Background()); err != nil || len(changed) != 1 || changed[0].State != core.StateReadOnly {
 		t.Fatalf("at the end = %+v, %v", changed, err)
 	}
 
@@ -298,7 +300,7 @@ func TestGraceDays(t *testing.T) {
 	z := openStore(t, WithGraceDays(0))
 	addRepo(t, z, repoA, "a")
 	addRepo(t, z, repoB, "b")
-	if wp := overDefault(t, z); wp.State != StateReadOnly || wp.GraceUntil != nil {
+	if wp := overDefault(t, z); wp.State != core.StateReadOnly || wp.GraceUntil != nil {
 		t.Fatalf("no grace = %+v", wp)
 	}
 }

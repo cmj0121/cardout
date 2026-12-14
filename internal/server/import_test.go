@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
 )
 
@@ -91,7 +92,7 @@ func TestImportAPI(t *testing.T) {
 		t.Fatalf("acme repos = %s", rec.Body)
 	}
 	// the file carries no token and acme has no installation: each needs re-linking
-	var repos []store.Repo
+	var repos []core.Repo
 	if err := json.Unmarshal(rec.Body.Bytes(), &repos); err != nil || len(repos) != 2 || !repos[0].NeedsRelink || !repos[1].NeedsRelink ||
 		strings.Count(rec.Body.String(), `"needsRelink":true`) != 2 {
 		t.Fatalf("acme repos after the import = %s", rec.Body)
@@ -128,10 +129,10 @@ func TestImportAPI(t *testing.T) {
 	}
 
 	// an admin imports too
-	if _, err := e.st.AddMember(ctx, acme, store.RoleOwner, store.Member{UserID: ghID("monalisa"), Login: "monalisa", Role: store.RoleAdmin}); err != nil {
+	if _, err := e.st.AddMember(ctx, acme, core.RoleOwner, core.Member{UserID: ghID("monalisa"), Login: "monalisa", Role: core.RoleAdmin}); err != nil {
 		t.Fatal(err)
 	}
-	session, err := e.st.SignIn(ctx, store.GitHubAccount{UserID: ghID("monalisa"), Login: "monalisa", Name: "monalisa", Token: "gho_monalisa"}, time.Hour)
+	session, err := e.st.SignIn(ctx, core.GitHubAccount{UserID: ghID("monalisa"), Login: "monalisa", Name: "monalisa", Token: "gho_monalisa"}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,13 +155,13 @@ func TestImportAPI(t *testing.T) {
 
 	// every import the owner or admin sent, but the dry runs, is in acme's log: two imported,
 	// two conflicts, another workspace's hashes, a bad dry_run is not an import, and two too large
-	page, err := e.st.ListAudit(ctx, acme, 0, store.MaxAuditPage)
+	page, err := e.st.ListAudit(ctx, acme, 0, core.MaxAuditPage)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var outcomes []string
 	for _, row := range page.Entries {
-		if row.Action == store.AuditWorkspaceImport {
+		if row.Action == core.AuditWorkspaceImport {
 			var d struct{ Outcome, Reason string }
 			if err := json.Unmarshal(row.Detail, &d); err != nil || row.Actor.Name != "hubot" {
 				t.Fatalf("row = %+v", row)
@@ -171,12 +172,12 @@ func TestImportAPI(t *testing.T) {
 	if strings.Join(outcomes, ",") != "imported,refused,refused,refused,imported,refused,refused" {
 		t.Fatalf("import rows = %v", outcomes)
 	}
-	page, err = e.st.ListAudit(ctx, store.DefaultWorkspace, 0, store.MaxAuditPage)
+	page, err = e.st.ListAudit(ctx, core.DefaultWorkspace, 0, core.MaxAuditPage)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, row := range page.Entries {
-		if row.Action == store.AuditWorkspaceImport {
+		if row.Action == core.AuditWorkspaceImport {
 			t.Fatalf("default logged %+v", row)
 		}
 	}

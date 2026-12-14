@@ -13,7 +13,7 @@ import (
 
 	"github.com/rs/zerolog"
 
-	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // lockedBuffer is a bytes.Buffer safe for the server's concurrent log writes.
@@ -109,9 +109,9 @@ func TestMCPPickTokenGuardsHolderTools(t *testing.T) {
 		}
 		return m
 	}
-	call[store.Repo](t, sess, "repo_register", a("name", "A", "url", "https://example.invalid/t/a"))
+	call[core.Repo](t, sess, "repo_register", a("name", "A", "url", "https://example.invalid/t/a"))
 	for range 2 {
-		call[store.Card](t, sess, "card_file", a("repo", repoA, "type", "task", "subject", "t", "ac", []string{"done"}))
+		call[core.Card](t, sess, "card_file", a("repo", repoA, "type", "task", "subject", "t", "ac", []string{"done"}))
 	}
 	key := ka(1)
 	if code, body := rest(t, srv, "POST", "/api/v1/cards/"+key+"/queue", `{}`); code != http.StatusOK {
@@ -173,14 +173,14 @@ func TestMCPPickTokenGuardsHolderTools(t *testing.T) {
 
 	// The holder's token still works, from its own session or any other.
 	for _, to := range []string{"planning", "processing"} {
-		if c := call[store.Card](t, sess, "card_status", h(tok, "to", to, "text", to)); c.Status != to {
+		if c := call[core.Card](t, sess, "card_status", h(tok, "to", to, "text", to)); c.Status != to {
 			t.Fatalf("card_status %s = %s", to, c.Status)
 		}
 	}
 	if b := events.next(t); strings.Contains(b, tok) {
 		t.Fatalf("SSE event after a holder action carries the token: %q", b)
 	}
-	call[store.Card](t, other, "card_comment", h(tok, "text", "from a new session"))
+	call[core.Card](t, other, "card_comment", h(tok, "text", "from a new session"))
 
 	// The token appears nowhere after the pick: not in reads, the REST API or the log.
 	reads := []string{resultText(callTool(t, sess, "card_get", map[string]any{"key": key})),
@@ -213,9 +213,9 @@ func TestBoardActionsNeedNoPickToken(t *testing.T) {
 		}
 		return m
 	}
-	call[store.Repo](t, sess, "repo_register", a("name", "A", "url", "https://example.invalid/t/a"))
+	call[core.Repo](t, sess, "repo_register", a("name", "A", "url", "https://example.invalid/t/a"))
 	for range 3 {
-		call[store.Card](t, sess, "card_file", a("repo", repoA, "type", "task", "subject", "t", "ac", []string{"done"}))
+		call[core.Card](t, sess, "card_file", a("repo", repoA, "type", "task", "subject", "t", "ac", []string{"done"}))
 	}
 	post := func(key, op, body string) string {
 		t.Helper()
@@ -239,7 +239,7 @@ func TestBoardActionsNeedNoPickToken(t *testing.T) {
 
 	// A person unblocks a card its holder blocked.
 	tok = call[pickOut](t, sess, "card_pick", a("key", ka(2))).PickToken
-	call[store.Card](t, sess, "card_block", a("key", ka(2), "pick_token", tok, "text", "need a decision"))
+	call[core.Card](t, sess, "card_block", a("key", ka(2), "pick_token", tok, "text", "need a decision"))
 	if out := post(ka(2), "unblock", `{"to":"planning","text":"decided"}`); !strings.Contains(out, `"status":"planning"`) {
 		t.Fatalf("REST unblock = %s", out)
 	}

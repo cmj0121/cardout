@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // TestPostgresLeaderFenceSwitchover: once the old leader's lock session ends and a new process takes
@@ -33,8 +35,8 @@ func TestPostgresLeaderFenceSwitchover(t *testing.T) {
 	next := openConfig(t, cfg, WithLeaderFence())
 
 	old.rand = hashRand(repoB)
-	_, err = old.CreateRepo(ctx, NewRepo{URL: testURL(repoB), Name: "beta"})
-	wantCode(t, err, Busy)
+	_, err = old.CreateRepo(ctx, core.NewRepo{URL: testURL(repoB), Name: "beta"})
+	wantCode(t, err, core.Busy)
 	if !strings.Contains(err.Error(), "no longer the leader") {
 		t.Fatalf("old leader's write error = %v", err)
 	}
@@ -87,7 +89,7 @@ func TestPostgresLeaderFenceWaitsForWrite(t *testing.T) {
 	}
 	defer next.Close()
 	err := old.write(ctx, reposLock, func(*sql.Tx) error { return nil })
-	wantCode(t, err, Busy)
+	wantCode(t, err, core.Busy)
 	if err := next.write(ctx, reposLock, func(*sql.Tx) error { return nil }); err != nil {
 		t.Fatalf("new leader's write: %v", err)
 	}

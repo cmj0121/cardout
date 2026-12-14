@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // consent runs the consent form with cookie and the fields of choice, and trades the code for an
@@ -74,8 +74,8 @@ func TestOAuthConsentChoosesScope(t *testing.T) {
 	tok, _ = e.consent(t, e.hubot, url.Values{"workspace": {"acme"}})
 	w = e.mcp(t, tok)
 	toolError(t, w, "card_get", map[string]any{"key": e.k1}, "not_found")
-	repo := call[store.Repo](t, w, "repo_register", map[string]any{"agent": "a", "url": "https://github.com/acme/one"})
-	if id, err := e.st.RepoWorkspace(context.Background(), repo.Hash); err != nil || id == store.DefaultWorkspace {
+	repo := call[core.Repo](t, w, "repo_register", map[string]any{"agent": "a", "url": "https://github.com/acme/one"})
+	if id, err := e.st.RepoWorkspace(context.Background(), repo.Hash); err != nil || id == core.DefaultWorkspace {
 		t.Fatalf("repo_register put %s in workspace %d, %v; want acme", repo.Hash, id, err)
 	}
 
@@ -167,14 +167,14 @@ func TestRulesOnlyByManagers(t *testing.T) {
 	}
 	synced = call[repoSyncOut](t, o, "repo_sync", map[string]any{"agent": "a", "repo": e.r1, "rules_yaml": "version: 1\n",
 		"defaults_yaml": "version: 1\nseo:\n  visibility: public\n"})
-	if synced.Rules.Visibility != "private" || synced.Sources["seo.visibility"] != store.FromBuiltIn {
+	if synced.Rules.Visibility != "private" || synced.Sources["seo.visibility"] != core.FromBuiltIn {
 		t.Fatalf("home defaults made it %s from %s, want private built-in", synced.Rules.Visibility, synced.Sources["seo.visibility"])
 	}
 	// a repository the default branch made public stays so under an agent's rules
-	if _, _, err := e.st.SyncRules(ctx, e.r2, []byte(public), store.SourceRemote, store.System); err != nil {
+	if _, _, err := e.st.SyncRules(ctx, e.r2, []byte(public), core.SourceRemote, core.System); err != nil {
 		t.Fatal(err)
 	}
-	if _, r, err := e.st.SyncRules(ctx, e.r2, []byte(public), store.SourceAgent, store.Actor{Kind: "agent", Name: "a"}); err != nil || r.Visibility != "public" {
+	if _, r, err := e.st.SyncRules(ctx, e.r2, []byte(public), core.SourceAgent, core.Actor{Kind: "agent", Name: "a"}); err != nil || r.Visibility != "public" {
 		t.Fatalf("agent rules over public = %+v, %v; want public kept", r, err)
 	}
 

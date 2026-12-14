@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
 )
@@ -65,7 +66,7 @@ func digest(s string) string {
 // configured answers 404 unless both the GitHub App and GitHub sign-in are on.
 func (in *installer) configured(c *gin.Context) bool {
 	if in.app == nil || in.au == nil {
-		errorJSON(c, http.StatusNotFound, string(store.NotFound), "the GitHub App is not configured")
+		errorJSON(c, http.StatusNotFound, string(core.NotFound), "the GitHub App is not configured")
 		return false
 	}
 	return true
@@ -73,23 +74,23 @@ func (in *installer) configured(c *gin.Context) bool {
 
 // manager checks the caller is an owner or admin of the route's workspace, on the board in a
 // signed-in session, and returns that session and its cookie value.
-func (in *installer) manager(c *gin.Context) (sess store.Session, cookie string, ok bool) {
+func (in *installer) manager(c *gin.Context) (sess core.Session, cookie string, ok bool) {
 	if !boardSession(c) {
-		in.fail(c, &store.Error{Code: store.Forbidden, Message: "only a person on the board can link a GitHub App"})
-		return store.Session{}, "", false
+		in.fail(c, &core.Error{Code: core.Forbidden, Message: "only a person on the board can link a GitHub App"})
+		return core.Session{}, "", false
 	}
 	ck, err := c.Request.Cookie(sessionCookie)
 	if err == nil && ck.Value != "" {
 		sess, err = in.au.lookup(c.Request.Context(), ck.Value)
 	} else {
-		err = &store.Error{Code: store.NotFound, Message: "no session"}
+		err = &core.Error{Code: core.NotFound, Message: "no session"}
 	}
 	if err != nil {
 		in.au.unauthorized(c, err)
-		return store.Session{}, "", false
+		return core.Session{}, "", false
 	}
 	if !in.managesApp(c) {
-		return store.Session{}, "", false
+		return core.Session{}, "", false
 	}
 	return sess, ck.Value, true
 }
@@ -98,8 +99,8 @@ func (in *installer) manager(c *gin.Context) (sess store.Session, cookie string,
 // workspace.
 func (in *installer) managesApp(c *gin.Context) bool {
 	role, err := in.role(c.Request.Context(), c, routeSlug(c))
-	if err == nil && role != store.RoleOwner && role != store.RoleAdmin {
-		err = &store.Error{Code: store.Forbidden, Message: "only an owner or admin of this workspace manages its GitHub App"}
+	if err == nil && role != core.RoleOwner && role != core.RoleAdmin {
+		err = &core.Error{Code: core.Forbidden, Message: "only an owner or admin of this workspace manages its GitHub App"}
 	}
 	if err != nil {
 		in.fail(c, err)
@@ -122,7 +123,7 @@ func (in *installer) status(c *gin.Context) {
 	}
 	ws, _ := store.WorkspaceOf(c.Request.Context())
 	inst, err := in.st.WorkspaceInstallation(c.Request.Context(), ws)
-	if err != nil && store.CodeOf(err) != store.NotFound {
+	if err != nil && core.CodeOf(err) != core.NotFound {
 		in.fail(c, err)
 		return
 	}
@@ -206,7 +207,7 @@ func boardMembers(slug string) string {
 // the state to the board's Members tab, which links them with POST .../installation.
 func (in *installer) setup(c *gin.Context) {
 	if in.app == nil || in.au == nil {
-		errorJSON(c, http.StatusNotFound, string(store.NotFound), "the GitHub App is not configured")
+		errorJSON(c, http.StatusNotFound, string(core.NotFound), "the GitHub App is not configured")
 		return
 	}
 	q := c.Request.URL.Query()
@@ -257,7 +258,7 @@ func (in *installer) link(c *gin.Context) {
 	p, live := in.find(body.State, true)
 	if !live || subtle.ConstantTimeCompare([]byte(p.session), []byte(digest(cookie))) != 1 || p.workspace != ws {
 		reqLog(c.Request.Context(), &in.logger).Warn().Bool("live", live).Msg("github app link refused: missing, expired, reused or foreign state")
-		in.fail(c, &store.Error{Code: store.Forbidden, Message: "this install link expired or belongs to another session or workspace; start again"})
+		in.fail(c, &core.Error{Code: core.Forbidden, Message: "this install link expired or belongs to another session or workspace; start again"})
 		return
 	}
 	token, err := in.st.SessionToken(ctx, cookie)
@@ -285,13 +286,13 @@ func (in *installer) link(c *gin.Context) {
 	}
 	if found == nil {
 		reqLog(c.Request.Context(), &in.logger).Warn().Int64("installation", body.InstallationID).Msg("github app link refused: the caller's sign-in cannot reach the installation")
-		in.fail(c, &store.Error{Code: store.Forbidden, Message: "your GitHub account cannot reach installation " + strconv.FormatInt(body.InstallationID, 10)})
+		in.fail(c, &core.Error{Code: core.Forbidden, Message: "your GitHub account cannot reach installation " + strconv.FormatInt(body.InstallationID, 10)})
 		return
 	}
 	if !in.administers(gctx, c, token, sess.UserID, found) {
 		return
 	}
-	inst, err := in.st.LinkInstallation(ctx, ws, store.Installation{ID: found.ID, Account: found.Account})
+	inst, err := in.st.LinkInstallation(ctx, ws, core.Installation{ID: found.ID, Account: found.Account})
 	if err != nil {
 		in.fail(c, err)
 		return
@@ -342,6 +343,6 @@ func (in *installer) administers(ctx context.Context, c *gin.Context, token stri
 		why = "only the GitHub user or organization an installation is on can link it"
 	}
 	reqLog(c.Request.Context(), &in.logger).Warn().Int64("installation", inst.ID).Str("account", inst.Account).Msg("github app link refused: the caller does not administer the installation's account")
-	in.fail(c, &store.Error{Code: store.Forbidden, Message: why})
+	in.fail(c, &core.Error{Code: core.Forbidden, Message: why})
 	return false
 }

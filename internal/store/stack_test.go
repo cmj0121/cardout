@@ -10,9 +10,11 @@ import (
 	"time"
 
 	"github.com/pressly/goose/v3"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
-func stack(t *testing.T, s *SQL, key, base string, by Actor) Card {
+func stack(t *testing.T, s *SQL, key, base string, by core.Actor) core.Card {
 	t.Helper()
 	c, err := s.StackCard(context.Background(), key, &base, by)
 	if err != nil {
@@ -40,9 +42,9 @@ func TestStackCard(t *testing.T) {
 	giveAC(t, s, ka(5))
 	queue(t, s, ka(5))
 	_, err = s.StackCard(ctx, ka(5), new(ka(3)), agentA)
-	wantCode(t, err, Forbidden)
+	wantCode(t, err, core.Forbidden)
 	_, err = s.StackCard(ctx, ka(5), new(ka(3)), agentA)
-	wantCode(t, err, Forbidden) // held, but without its pick token
+	wantCode(t, err, core.Forbidden) // held, but without its pick token
 	if c = stack(t, s, ka(5), ka(3), hold(t, s, ka(5), agentA)); last(c).Actor != agentA || c.Pick == nil {
 		t.Fatalf("agent stack = %+v", c)
 	}
@@ -57,21 +59,21 @@ func TestStackCardRejects(t *testing.T) {
 	setStatus(t, s, ka(7), "merged")
 	for _, tc := range []struct {
 		key, base string
-		code      Code
+		code      core.Code
 	}{
-		{ka(3), ka(99), NotFound},
-		{ka(3), kb(1), CrossRepo},
-		{ka(3), ka(3), Invalid},
-		{ka(3), ka(2), Invalid},   // a story
-		{ka(3), ka(8), Invalid},   // closed
-		{ka(3), ka(4), Invalid},   // 4 is on 3
-		{ka(3), ka(5), Invalid},   // 5 is on 4 is on 3
-		{ka(2), ka(3), Invalid},   // a story cannot be stacked
-		{ka(7), ka(3), Forbidden}, // merged
-		{ka(8), ka(3), Forbidden}, // closed
+		{ka(3), ka(99), core.NotFound},
+		{ka(3), kb(1), core.CrossRepo},
+		{ka(3), ka(3), core.Invalid},
+		{ka(3), ka(2), core.Invalid},   // a story
+		{ka(3), ka(8), core.Invalid},   // closed
+		{ka(3), ka(4), core.Invalid},   // 4 is on 3
+		{ka(3), ka(5), core.Invalid},   // 5 is on 4 is on 3
+		{ka(2), ka(3), core.Invalid},   // a story cannot be stacked
+		{ka(7), ka(3), core.Forbidden}, // merged
+		{ka(8), ka(3), core.Forbidden}, // closed
 	} {
 		_, err := s.StackCard(ctx, tc.key, &tc.base, human)
-		if CodeOf(err) != tc.code {
+		if core.CodeOf(err) != tc.code {
 			t.Fatalf("%s on %s: %v, want %s", tc.key, tc.base, err, tc.code)
 		}
 	}
@@ -202,7 +204,7 @@ func TestLandedBaseCloseKeepsStack(t *testing.T) {
 	if err != nil || !slices.Contains(keys(due), ka(4)) {
 		t.Fatalf("due = %v, %v", keys(due), err)
 	}
-	res, err := s.MergeCheck(ctx, repoA, MergeScan{Checked: []string{ka(4)}, Landed: []Landing{{Key: ka(4), Base: c.VerifyBase}}}, System)
+	res, err := s.MergeCheck(ctx, repoA, core.MergeScan{Checked: []string{ka(4)}, Landed: []core.Landing{{Key: ka(4), Base: c.VerifyBase}}}, core.System)
 	if err != nil || !slices.Equal(res.Merged, []string{ka(4)}) {
 		t.Fatalf("merge check = %+v, %v", res, err)
 	}
@@ -231,7 +233,7 @@ func TestClosedBaseUnblockedStackMerges(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := getCard(t, s, ka(4))
-	wantCause(t, c, BlockBaseClosed)
+	wantCause(t, c, core.BlockBaseClosed)
 	if text := last(c).Text; text != "Base "+ka(3)+" was closed before the board saw it land on the default branch; restack this card onto the default branch or close it" ||
 		strings.Contains(text, "without merging") {
 		t.Fatalf("block text = %q", text)
@@ -251,7 +253,7 @@ func TestClosedBaseUnblockedStackMerges(t *testing.T) {
 	if err != nil || !slices.Contains(keys(due), ka(4)) {
 		t.Fatalf("due = %v, %v", keys(due), err)
 	}
-	res, err := s.MergeCheck(ctx, repoA, MergeScan{Checked: []string{ka(4)}, Landed: []Landing{{Key: ka(4), Base: &base}}}, System)
+	res, err := s.MergeCheck(ctx, repoA, core.MergeScan{Checked: []string{ka(4)}, Landed: []core.Landing{{Key: ka(4), Base: &base}}}, core.System)
 	if err != nil || !slices.Equal(res.Merged, []string{ka(4)}) {
 		t.Fatalf("merge check = %+v, %v", res, err)
 	}

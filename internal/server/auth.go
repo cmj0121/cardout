@@ -19,6 +19,7 @@ import (
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/github"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
 )
@@ -45,7 +46,7 @@ const (
 	credKey       = "cardout.cred"   // the credential the request was authenticated by: "session", "bearer" or "agent"
 )
 
-var localActor = store.Actor{Kind: "human", Name: "local"}
+var localActor = core.Actor{Kind: "human", Name: "local"}
 
 // caller is the person a request was authenticated as. ID is their GitHub user id (0 when
 // unknown, as for an account signed in before user ids were kept); Owner is the server's owner:
@@ -56,7 +57,7 @@ type caller struct {
 	ID    int64
 	Login string
 	Owner bool
-	Token *store.TokenAuth
+	Token *core.TokenAuth
 }
 
 var authNow = time.Now // the clock of pending logins
@@ -73,9 +74,9 @@ func boardSession(c *gin.Context) bool {
 }
 
 // actor is the signed-in GitHub login the gate recorded for c, else local.
-func actor(c *gin.Context) store.Actor {
+func actor(c *gin.Context) core.Actor {
 	if v, ok := c.Get(actorKey); ok {
-		return v.(store.Actor)
+		return v.(core.Actor)
 	}
 	return localActor
 }
@@ -154,19 +155,19 @@ func (au *auth) gate(c *gin.Context) {
 		au.unauthorized(c, err)
 		return
 	}
-	c.Set(actorKey, store.Actor{Kind: "human", Name: s.Login})
+	c.Set(actorKey, core.Actor{Kind: "human", Name: s.Login})
 	c.Set(callerKey, au.caller(s))
 	c.Set(credKey, "session")
 }
 
 // caller is the person session s belongs to.
-func (au *auth) caller(s store.Session) caller {
+func (au *auth) caller(s core.Session) caller {
 	return caller{ID: s.UserID, Login: s.Login, Owner: au.isOwner(s)}
 }
 
 // isOwner reports whether s is the owner's: always outside service mode, else when it was
 // admitted under the owner's email.
-func (au *auth) isOwner(s store.Session) bool {
+func (au *auth) isOwner(s core.Session) bool {
 	return au.owner == "" || strings.EqualFold(s.OwnerEmail, au.owner)
 }
 
@@ -182,10 +183,10 @@ func (au *auth) admits(ctx context.Context, user int64, login string) (bool, err
 
 // current returns the session r's cookie names; with an owner set, a session neither admitted
 // under the owner's email nor of an account the server admits (see admits) counts as none.
-func (au *auth) current(r *http.Request) (store.Session, error) {
+func (au *auth) current(r *http.Request) (core.Session, error) {
 	ck, err := r.Cookie(sessionCookie)
 	if err != nil || ck.Value == "" {
-		return store.Session{}, &store.Error{Code: store.NotFound, Message: "no session"}
+		return core.Session{}, &core.Error{Code: core.NotFound, Message: "no session"}
 	}
 	return au.lookup(r.Context(), ck.Value)
 }
@@ -193,24 +194,24 @@ func (au *auth) current(r *http.Request) (store.Session, error) {
 // lookup returns the live session of value, a cookie; with an owner
 // set, one neither the owner's nor of an account the server admits counts as none, checked on
 // every request, so a member removed from their last workspace is out at once.
-func (au *auth) lookup(ctx context.Context, value string) (store.Session, error) {
+func (au *auth) lookup(ctx context.Context, value string) (core.Session, error) {
 	s, err := au.st.Session(ctx, value)
 	if err != nil || au.isOwner(s) {
 		return s, err
 	}
 	ok, err := au.admits(ctx, s.UserID, s.Login)
 	if err != nil {
-		return store.Session{}, err
+		return core.Session{}, err
 	}
 	if !ok {
-		return store.Session{}, &store.Error{Code: store.NotFound, Message: "not a member of any workspace"}
+		return core.Session{}, &core.Error{Code: core.NotFound, Message: "not a member of any workspace"}
 	}
 	return s, nil
 }
 
 // unauthorized answers 401 for a missing session and 500 for any other store failure.
 func (au *auth) unauthorized(c *gin.Context, err error) {
-	if store.CodeOf(err) == store.NotFound {
+	if core.CodeOf(err) == core.NotFound {
 		errorJSON(c, http.StatusUnauthorized, "unauthorized", "sign in with GitHub")
 		return
 	}
@@ -230,7 +231,7 @@ func (au *auth) session(c *gin.Context) {
 		s, err := au.current(c.Request)
 		if err == nil {
 			out["user"] = sessionUser{Login: s.Login, Name: s.Name, AvatarURL: s.AvatarURL}
-		} else if store.CodeOf(err) != store.NotFound {
+		} else if core.CodeOf(err) != core.NotFound {
 			au.unauthorized(c, err)
 			return
 		}
@@ -438,7 +439,7 @@ func (au *auth) callback(c *gin.Context) {
 	if name == "" {
 		name = u.Login
 	}
-	cookie, err := au.st.SignIn(ctx, store.GitHubAccount{UserID: u.ID, Login: u.Login, Name: name, AvatarURL: u.AvatarURL, Token: tok.AccessToken,
+	cookie, err := au.st.SignIn(ctx, core.GitHubAccount{UserID: u.ID, Login: u.Login, Name: name, AvatarURL: u.AvatarURL, Token: tok.AccessToken,
 		OwnerEmail: ownerEmail, RefreshToken: tok.RefreshToken, TokenExpiry: tok.Expiry, RefreshExpiry: refreshExpiry(tok, authNow())}, sessionTTL)
 	if err != nil {
 		fail("profile", reqLog(c.Request.Context(), &au.logger).Error().Err(err), "session not stored")
@@ -446,7 +447,7 @@ func (au *auth) callback(c *gin.Context) {
 	}
 	if ownerEmail != "" {
 		// The owner owns the default workspace whatever its member rows say; the row lists them.
-		if err := au.st.EnsureOwner(ctx, store.DefaultWorkspace, u.ID, u.Login); err != nil {
+		if err := au.st.EnsureOwner(ctx, core.DefaultWorkspace, u.ID, u.Login); err != nil {
 			reqLog(c.Request.Context(), &au.logger).Error().Err(err).Str("login", u.Login).Msg("owner not recorded as a member of the default workspace")
 		}
 	}
@@ -479,13 +480,13 @@ func (au *auth) logout(c *gin.Context) {
 	}
 	b, err := readBody(c)
 	if err != nil {
-		errorJSON(c, http.StatusBadRequest, string(store.Invalid), "invalid request body")
+		errorJSON(c, http.StatusBadRequest, string(core.Invalid), "invalid request body")
 		return
 	}
 	if len(bytes.TrimSpace(b)) > 0 {
 		c.Request.Body = io.NopCloser(bytes.NewReader(b))
 		if err := bind(c, &in); err != nil {
-			errorJSON(c, http.StatusBadRequest, string(store.Invalid), err.Error())
+			errorJSON(c, http.StatusBadRequest, string(core.Invalid), err.Error())
 			return
 		}
 	}

@@ -6,10 +6,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // wantCause fails unless c is blocked with cause, or, for cause "", is not blocked and has none.
-func wantCause(t *testing.T, c Card, cause string) {
+func wantCause(t *testing.T, c core.Card, cause string) {
 	t.Helper()
 	if cause == "" {
 		if c.BlockCause != nil {
@@ -22,7 +24,7 @@ func wantCause(t *testing.T, c Card, cause string) {
 	}
 }
 
-func getCard(t *testing.T, s *SQL, key string) Card {
+func getCard(t *testing.T, s *SQL, key string) core.Card {
 	t.Helper()
 	c, err := s.GetCard(context.Background(), key)
 	if err != nil {
@@ -55,7 +57,7 @@ func TestBlockCauseRetryLimit(t *testing.T) {
 	if c, err = s.FailVerify(ctx, ka(3), "second", claude); err != nil {
 		t.Fatal(err)
 	}
-	wantCause(t, c, BlockRetryLimit)
+	wantCause(t, c, core.BlockRetryLimit)
 
 	c, err = s.Unblock(ctx, ka(3), "processing", "go on", human)
 	if err != nil {
@@ -76,7 +78,7 @@ func TestBlockCauseReviewLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantCause(t, c, BlockReviewLimit)
+	wantCause(t, c, core.BlockReviewLimit)
 
 	c, err = s.Unblock(ctx, ka(3), "closed", "not needed", human)
 	if err != nil {
@@ -95,13 +97,13 @@ func TestBlockCauseMergeLimit(t *testing.T) {
 	if err != nil || len(res.Blocked) != 1 {
 		t.Fatalf("report = %+v, %v", res, err)
 	}
-	wantCause(t, getCard(t, s, ka(3)), BlockMergeLimit)
+	wantCause(t, getCard(t, s, ka(3)), core.BlockMergeLimit)
 }
 
 func TestBlockCauseMissingAC(t *testing.T) {
 	s := fixture(t)
 	queue(t, s, ka(3))
-	wantCause(t, mustPick(t, s, ka(3), agentA), BlockMissingAC)
+	wantCause(t, mustPick(t, s, ka(3), agentA), core.BlockMissingAC)
 }
 
 func TestBlockCauseBaseClosed(t *testing.T) {
@@ -111,7 +113,7 @@ func TestBlockCauseBaseClosed(t *testing.T) {
 	if _, err := s.CloseCard(ctx, ka(3), "dropped", human); err != nil {
 		t.Fatal(err)
 	}
-	wantCause(t, getCard(t, s, ka(4)), BlockBaseClosed)
+	wantCause(t, getCard(t, s, ka(4)), core.BlockBaseClosed)
 	wantCause(t, getCard(t, s, ka(3)), "")
 }
 
@@ -124,7 +126,7 @@ func TestBlockCauseUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantCause(t, c, BlockUnknown)
+	wantCause(t, c, core.BlockUnknown)
 
 	closed, err := s.CloseCard(ctx, ka(3), "dropped", human)
 	if err != nil {
@@ -144,7 +146,7 @@ func TestBlockCauseGoal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantCause(t, c, BlockUnknown)
+	wantCause(t, c, core.BlockUnknown)
 	if c, err = s.Unblock(ctx, ka(2), "verifying", "verify again", human); err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +155,7 @@ func TestBlockCauseGoal(t *testing.T) {
 	if _, err = s.BlockCard(ctx, ka(2), "gaps", "", hold(t, s, ka(2), agentA)); err != nil {
 		t.Fatal(err)
 	}
-	mustCreate(t, s, NewCard{Repo: repoA, Type: "task", Subject: "gap", Parent: new(ka(2))})
+	mustCreate(t, s, core.NewCard{Repo: repoA, Type: "task", Subject: "gap", Parent: new(ka(2))})
 	c = getCard(t, s, ka(2))
 	wantCause(t, c, "")
 	var stored *string
@@ -167,7 +169,7 @@ func TestMigrationBlockCause(t *testing.T) {
 	cfg := testDB(t)
 	s := openConfig(t, cfg)
 	addRepo(t, s, repoA, "cmj/cardout")
-	mustCreate(t, s, NewCard{Repo: repoA, Type: "task", Subject: "kept"})
+	mustCreate(t, s, core.NewCard{Repo: repoA, Type: "task", Subject: "kept"})
 	if _, err := s.db.Exec(s.q("UPDATE cards SET status = 'blocked', block_cause = 'unknown' WHERE key = ?"), ka(1)); err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +192,7 @@ func TestMigrationBlockCause(t *testing.T) {
 	if c.Subject != "kept" {
 		t.Fatalf("card after down and up = %+v", c)
 	}
-	wantCause(t, c, BlockUnknown) // 00032 backfills the dropped cause
+	wantCause(t, c, core.BlockUnknown) // 00032 backfills the dropped cause
 }
 
 // TestBlockCauseAgent: an agent cause is recorded as given; a server cause or any other value
@@ -201,18 +203,18 @@ func TestBlockCauseAgent(t *testing.T) {
 	giveAC(t, s, ka(3))
 	queue(t, s, ka(3))
 	claude := hold(t, s, ka(3), agentA)
-	for _, cause := range []string{BlockRetryLimit, BlockMergeLimit, BlockReviewLimit, BlockMissingAC, BlockBaseClosed, BlockUnknown, "other"} {
+	for _, cause := range []string{core.BlockRetryLimit, core.BlockMergeLimit, core.BlockReviewLimit, core.BlockMissingAC, core.BlockBaseClosed, core.BlockUnknown, "other"} {
 		_, err := s.BlockCard(ctx, ka(3), "stuck", cause, claude)
-		wantCode(t, err, Invalid)
+		wantCode(t, err, core.Invalid)
 	}
 	if c := getCard(t, s, ka(3)); c.Status != "queued" || c.Pick == nil {
 		t.Fatalf("after refused causes: %s, pick %v", c.Status, c.Pick)
 	}
-	c, err := s.BlockCard(ctx, ka(3), "which way?", BlockQuestion, claude)
+	c, err := s.BlockCard(ctx, ka(3), "which way?", core.BlockQuestion, claude)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantCause(t, c, BlockQuestion)
+	wantCause(t, c, core.BlockQuestion)
 }
 
 // TestMigrationBackfillBlockCause: 00032 infers the cause of each blocked card without one from
@@ -231,24 +233,24 @@ func TestMigrationBackfillBlockCause(t *testing.T) {
 		events        []event
 		want          string
 	}{
-		{"blocked", "", []event{block("fail", "tests still red")}, BlockRetryLimit},
-		{"blocked", "", []event{block("block", "Not landed after 5 merge checks; see the PR")}, BlockMergeLimit},
-		{"blocked", "", []event{block("block", "missing acceptance criteria")}, BlockMissingAC},
-		{"blocked", "", []event{block("block", "Base CO-A87E66E8-1 was closed without merging; restack this card onto the default branch or close it")}, BlockBaseClosed},
+		{"blocked", "", []event{block("fail", "tests still red")}, core.BlockRetryLimit},
+		{"blocked", "", []event{block("block", "Not landed after 5 merge checks; see the PR")}, core.BlockMergeLimit},
+		{"blocked", "", []event{block("block", "missing acceptance criteria")}, core.BlockMissingAC},
+		{"blocked", "", []event{block("block", "Base CO-A87E66E8-1 was closed without merging; restack this card onto the default branch or close it")}, core.BlockBaseClosed},
 		{"blocked", "", []event{block("block", "please split it"),
-			{later, "system", "block", "Review round limit reached: changes requested 3 of 3 times (blocked.max_review_rounds); a human decides what happens next.", ""}}, BlockReviewLimit},
-		{"blocked", "", []event{block("block", "need a decision")}, BlockUnknown},
-		{"blocked", "", nil, BlockUnknown},
+			{later, "system", "block", "Review round limit reached: changes requested 3 of 3 times (blocked.max_review_rounds); a human decides what happens next.", ""}}, core.BlockReviewLimit},
+		{"blocked", "", []event{block("block", "need a decision")}, core.BlockUnknown},
+		{"blocked", "", nil, core.BlockUnknown},
 		// only the last move to blocked counts
-		{"blocked", "", []event{{at, "agent", "fail", "red", "blocked"}, {at, "human", "status", "go on", "processing"}, block("block", "missing acceptance criteria")}, BlockMissingAC},
+		{"blocked", "", []event{{at, "agent", "fail", "red", "blocked"}, {at, "human", "status", "go on", "processing"}, block("block", "missing acceptance criteria")}, core.BlockMissingAC},
 		// a review notice at another time is not this block's
-		{"blocked", "", []event{{at, "system", "block", "Review round limit reached: changes requested 3 of 3 times", ""}, block("block", "stuck")}, BlockUnknown},
-		{"blocked", BlockQuestion, []event{block("fail", "red")}, BlockQuestion},
+		{"blocked", "", []event{{at, "system", "block", "Review round limit reached: changes requested 3 of 3 times", ""}, block("block", "stuck")}, core.BlockUnknown},
+		{"blocked", core.BlockQuestion, []event{block("fail", "red")}, core.BlockQuestion},
 		{"processing", "", []event{{at, "agent", "fail", "red", "blocked"}, {later, "human", "status", "go on", "processing"}}, ""},
 		{"queued", "", nil, ""},
 	}
 	for i, c := range cases {
-		key := mustCreate(t, s, NewCard{Repo: repoA, Type: "task", Subject: "card"}).Key
+		key := mustCreate(t, s, core.NewCard{Repo: repoA, Type: "task", Subject: "card"}).Key
 		if key != ka(i+1) {
 			t.Fatalf("created %s, want %s", key, ka(i+1))
 		}
@@ -300,8 +302,8 @@ func blockAs(t *testing.T, s *SQL, key, cause string) {
 func TestBlockCauseRulesChangeMerges(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
-	blockAs(t, s, ka(3), BlockRulesChange)
-	blockAs(t, s, ka(4), BlockQuestion)
+	blockAs(t, s, ka(3), core.BlockRulesChange)
+	blockAs(t, s, ka(4), core.BlockQuestion)
 
 	due, _, err := s.MergeDue(ctx, repoA)
 	if err != nil {
@@ -311,30 +313,30 @@ func TestBlockCauseRulesChangeMerges(t *testing.T) {
 		t.Fatalf("due = %v", due)
 	}
 
-	res, err := s.MergeCheck(ctx, repoA, MergeScan{Checked: []string{ka(3), ka(4)}}, System)
+	res, err := s.MergeCheck(ctx, repoA, core.MergeScan{Checked: []string{ka(3), ka(4)}}, core.System)
 	if err != nil || len(res.Counted) != 0 || len(res.Merged) != 0 {
 		t.Fatalf("not landed = %+v, %v", res, err)
 	}
 	if c := getCard(t, s, ka(3)); c.MergeChecks != 0 {
 		t.Fatalf("checks counted = %d", c.MergeChecks)
 	}
-	wantCause(t, getCard(t, s, ka(3)), BlockRulesChange)
+	wantCause(t, getCard(t, s, ka(3)), core.BlockRulesChange)
 
 	base := strings.Repeat("a", 40)
 	if err := s.SetVerifyBase(ctx, ka(3), &base); err != nil {
 		t.Fatal(err)
 	}
 	stale := strings.Repeat("b", 40)
-	res, err = s.MergeCheck(ctx, repoA, MergeScan{Landed: []Landing{{Key: ka(3), Base: &stale}}, Checked: []string{ka(3)}}, System)
+	res, err = s.MergeCheck(ctx, repoA, core.MergeScan{Landed: []core.Landing{{Key: ka(3), Base: &stale}}, Checked: []string{ka(3)}}, core.System)
 	if err != nil || len(res.Merged) != 0 {
 		t.Fatalf("stale base = %+v, %v", res, err)
 	}
-	wantCause(t, getCard(t, s, ka(3)), BlockRulesChange)
+	wantCause(t, getCard(t, s, ka(3)), core.BlockRulesChange)
 
-	res, err = s.MergeCheck(ctx, repoA, MergeScan{
-		Landed:  []Landing{{Key: ka(3), Base: &base}, {Key: ka(4)}},
+	res, err = s.MergeCheck(ctx, repoA, core.MergeScan{
+		Landed:  []core.Landing{{Key: ka(3), Base: &base}, {Key: ka(4)}},
 		Checked: []string{ka(3), ka(4)},
-	}, System)
+	}, core.System)
 	if err != nil || !slices.Equal(res.Merged, []string{ka(3)}) || !slices.Contains(res.Skipped, ka(4)) {
 		t.Fatalf("landed = %+v, %v", res, err)
 	}
@@ -343,14 +345,14 @@ func TestBlockCauseRulesChangeMerges(t *testing.T) {
 		t.Fatalf("status = %s", c.Status)
 	}
 	wantCause(t, c, "")
-	wantCause(t, getCard(t, s, ka(4)), BlockQuestion)
+	wantCause(t, getCard(t, s, ka(4)), core.BlockQuestion)
 }
 
 // TestBoardBlockCauseRulesChange: export and import keep a card blocked on a rules change.
 func TestBoardBlockCauseRulesChange(t *testing.T) {
 	ctx := context.Background()
 	src := fixture(t)
-	blockAs(t, src, ka(3), BlockRulesChange)
+	blockAs(t, src, ka(3), core.BlockRulesChange)
 	exported, err := src.ExportBoard(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -359,5 +361,5 @@ func TestBoardBlockCauseRulesChange(t *testing.T) {
 	if _, err := dst.ImportBoard(ctx, exported, OnConflictRefuse); err != nil {
 		t.Fatal(err)
 	}
-	wantCause(t, getCard(t, dst, ka(3)), BlockRulesChange)
+	wantCause(t, getCard(t, dst, ka(3)), core.BlockRulesChange)
 }

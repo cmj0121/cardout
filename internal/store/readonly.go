@@ -5,15 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
-// States of a workspace against its plan. A workspace holding more than its plan allows (put
-// on a smaller plan, say) moves from StateOK to StateGrace, where everything still works, for
-// the grace period (WithGraceDays); still over at its end, it turns StateReadOnly. Back within
-// its plan, from either, it is StateOK again at once.
-//
-// While a workspace is read only, every write scoped to it answers ReadOnly from the store's
-// single write entry point, write. These still go through:
+// While a workspace is read only (core.StateReadOnly), every write scoped to it answers
+// ReadOnly from the store's single write entry point, write. These still go through:
 //   - writes whose ctx carries AllowReadOnly: the server's merge check, which still marks cards
 //     merged, whatever starts it (its schedule, a webhook, a repository refresh), and the issue
 //     sync, which mirrors those events to GitHub;
@@ -25,14 +22,6 @@ import (
 //     row of an import ImportWorkspace refused, which read only refuses too.
 //
 // An unscoped ctx (the CLI, migrations, the background jobs) is never refused.
-const (
-	StateOK       = "ok"
-	StateGrace    = "grace"
-	StateReadOnly = "read_only"
-)
-
-// DefaultGraceDays is the grace period without WithGraceDays.
-const DefaultGraceDays = 14
 
 // allowReadOnlyKey marks, in a context, writes a read-only workspace still takes.
 type allowReadOnlyKey struct{}
@@ -76,17 +65,11 @@ func (s *SQL) readOnly(ctx context.Context, tx *sql.Tx, id int64) error {
 	if err != nil {
 		return err
 	}
-	if state == StateReadOnly {
-		return fail(ReadOnly, "workspace %s is read only: it is over its plan past its grace period; "+
+	if state == core.StateReadOnly {
+		return core.Errorf(core.ReadOnly, "workspace %s is read only: it is over its plan past its grace period; "+
 			"an owner or admin may remove repositories or members, or a CardOut admin may change its plan", slug)
 	}
 	return nil
-}
-
-// overPlan reports whether usage passes any of plan's limits.
-func overPlan(p Plan, u Usage) bool {
-	past := func(max *int, have int) bool { return max != nil && have > *max }
-	return past(p.MaxRepos, u.Repos) || past(p.MaxMembers, u.Members) || past(p.MaxCards, u.Cards)
 }
 
 // settle moves workspace to the state its usage and plan call for now, and reports whether it
@@ -112,17 +95,17 @@ func (s *SQL) settle(ctx context.Context, tx *sql.Tx, workspace int64) (bool, er
 	now := s.now().UTC()
 	next, nextUntil := state, until
 	switch {
-	case !overPlan(p, u):
-		next, nextUntil = StateOK, sql.NullString{}
-	case state == StateReadOnly:
-	case state == StateGrace && until.Valid:
+	case !core.OverPlan(p, u):
+		next, nextUntil = core.StateOK, sql.NullString{}
+	case state == core.StateReadOnly:
+	case state == core.StateGrace && until.Valid:
 		if end, err := time.Parse(timeLayout, until.String); err != nil || !now.Before(end) {
-			next = StateReadOnly
+			next = core.StateReadOnly
 		}
 	case s.grace <= 0:
-		next, nextUntil = StateReadOnly, sql.NullString{}
+		next, nextUntil = core.StateReadOnly, sql.NullString{}
 	default:
-		next = StateGrace
+		next = core.StateGrace
 		nextUntil = sql.NullString{String: now.Add(s.grace).Format(timeLayout), Valid: true}
 	}
 	if next == state && nextUntil == until {
@@ -135,7 +118,7 @@ func (s *SQL) settle(ctx context.Context, tx *sql.Tx, workspace int64) (bool, er
 	if nextUntil.Valid {
 		detail["graceUntil"] = nextUntil.String
 	}
-	return true, s.audit(ctx, tx, workspace, AuditWorkspaceState, detail)
+	return true, s.audit(ctx, tx, workspace, core.AuditWorkspaceState, detail)
 }
 
 // settleAll settles every workspace on plan.
@@ -170,12 +153,12 @@ func (s *SQL) workspaceIDs(ctx context.Context, q querier, plan string) ([]int64
 	return out, rows.Err()
 }
 
-func (s *SQL) SettleWorkspaces(ctx context.Context) ([]WorkspacePlan, error) {
+func (s *SQL) SettleWorkspaces(ctx context.Context) ([]core.WorkspacePlan, error) {
 	ids, err := s.workspaceIDs(ctx, s.db, "")
 	if err != nil {
 		return nil, err
 	}
-	out := []WorkspacePlan{}
+	out := []core.WorkspacePlan{}
 	for _, id := range ids {
 		var changed bool
 		err := s.writeAlways(ctx, workspacesLock, func(tx *sql.Tx) error {

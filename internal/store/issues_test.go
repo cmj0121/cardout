@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
-func newIssue(n int, typ, subject string) NewIssue {
-	return NewIssue{
-		Issue: Issue{Number: n, URL: fmt.Sprintf("https://github.com/cmj/cardout/issues/%d", n)},
+func newIssue(n int, typ, subject string) core.NewIssue {
+	return core.NewIssue{
+		Issue: core.Issue{Number: n, URL: fmt.Sprintf("https://github.com/cmj/cardout/issues/%d", n)},
 		Type:  typ, Subject: subject, Summary: "body of " + subject,
 	}
 }
@@ -17,7 +19,7 @@ func newIssue(n int, typ, subject string) NewIssue {
 func TestImportIssuesFilesInitialLinkedCards(t *testing.T) {
 	ctx := context.Background()
 	s := fixture(t)
-	out, err := s.ImportIssues(ctx, repoA, []NewIssue{newIssue(3, "task", "first"), newIssue(5, "bug", "second")}, human)
+	out, err := s.ImportIssues(ctx, repoA, []core.NewIssue{newIssue(3, "task", "first"), newIssue(5, "bug", "second")}, human)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,25 +61,25 @@ func TestImportIssuesFilesInitialLinkedCards(t *testing.T) {
 func TestImportIssuesSkipsLinkedIssues(t *testing.T) {
 	ctx := context.Background()
 	s := fixture(t)
-	if _, err := s.ImportIssues(ctx, repoA, []NewIssue{newIssue(1, "task", "one")}, human); err != nil {
+	if _, err := s.ImportIssues(ctx, repoA, []core.NewIssue{newIssue(1, "task", "one")}, human); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.CloseCard(ctx, ka(9), "not now", human); err != nil {
 		t.Fatal(err)
 	}
-	out, err := s.ImportIssues(ctx, repoA, []NewIssue{newIssue(1, "task", "one"), newIssue(2, "task", "two"), newIssue(2, "task", "two")}, human)
+	out, err := s.ImportIssues(ctx, repoA, []core.NewIssue{newIssue(1, "task", "one"), newIssue(2, "task", "two"), newIssue(2, "task", "two")}, human)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if out.Skipped != 2 || !slices.Equal(keys(out.Imported), []string{ka(10)}) {
 		t.Fatalf("again = %v skipped %d", keys(out.Imported), out.Skipped)
 	}
-	out, err = s.ImportIssues(ctx, repoA, []NewIssue{newIssue(1, "task", "one"), newIssue(2, "task", "two")}, human)
+	out, err = s.ImportIssues(ctx, repoA, []core.NewIssue{newIssue(1, "task", "one"), newIssue(2, "task", "two")}, human)
 	if err != nil || out.Skipped != 2 || len(out.Imported) != 0 || out.Imported == nil {
 		t.Fatalf("third = %+v, %v", out, err)
 	}
 	// The same issue number in another repository is another issue.
-	out, err = s.ImportIssues(ctx, repoB, []NewIssue{newIssue(1, "task", "one")}, human)
+	out, err = s.ImportIssues(ctx, repoB, []core.NewIssue{newIssue(1, "task", "one")}, human)
 	if err != nil || len(out.Imported) != 1 || out.Skipped != 0 {
 		t.Fatalf("repo B = %+v, %v", out, err)
 	}
@@ -91,17 +93,17 @@ func TestImportIssuesRejects(t *testing.T) {
 	s := fixture(t)
 	for name, tc := range map[string]struct {
 		repo   string
-		issues []NewIssue
-		by     Actor
-		code   Code
+		issues []core.NewIssue
+		by     core.Actor
+		code   core.Code
 	}{
-		"agent":        {repoA, []NewIssue{newIssue(1, "task", "x")}, Actor{Kind: "agent", Name: "bot"}, Forbidden},
-		"unknown repo": {"FFFFFFFF", []NewIssue{newIssue(1, "task", "x")}, human, Invalid},
-		"number":       {repoA, []NewIssue{newIssue(0, "task", "x")}, human, Invalid},
-		"url":          {repoA, []NewIssue{{Issue: Issue{Number: 1, URL: "javascript:alert(1)"}, Type: "task", Subject: "x"}}, human, Invalid},
-		"type":         {repoA, []NewIssue{newIssue(1, "epic2", "x")}, human, Invalid},
-		"subject":      {repoA, []NewIssue{newIssue(1, "task", " ")}, human, Invalid},
-		"one bad":      {repoA, []NewIssue{newIssue(1, "task", "ok"), newIssue(2, "task", "")}, human, Invalid},
+		"agent":        {repoA, []core.NewIssue{newIssue(1, "task", "x")}, core.Actor{Kind: "agent", Name: "bot"}, core.Forbidden},
+		"unknown repo": {"FFFFFFFF", []core.NewIssue{newIssue(1, "task", "x")}, human, core.Invalid},
+		"number":       {repoA, []core.NewIssue{newIssue(0, "task", "x")}, human, core.Invalid},
+		"url":          {repoA, []core.NewIssue{{Issue: core.Issue{Number: 1, URL: "javascript:alert(1)"}, Type: "task", Subject: "x"}}, human, core.Invalid},
+		"type":         {repoA, []core.NewIssue{newIssue(1, "epic2", "x")}, human, core.Invalid},
+		"subject":      {repoA, []core.NewIssue{newIssue(1, "task", " ")}, human, core.Invalid},
+		"one bad":      {repoA, []core.NewIssue{newIssue(1, "task", "ok"), newIssue(2, "task", "")}, human, core.Invalid},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := s.ImportIssues(ctx, tc.repo, tc.issues, tc.by)

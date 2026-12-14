@@ -15,6 +15,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
 )
 
@@ -109,7 +110,7 @@ func TestServeDrain(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	repo, err := st.CreateRepo(context.Background(), store.NewRepo{URL: "https://example.invalid/t/a"})
+	repo, err := st.CreateRepo(context.Background(), core.NewRepo{URL: "https://example.invalid/t/a"})
 	if err != nil {
 		t.Fatal(err)
 	}

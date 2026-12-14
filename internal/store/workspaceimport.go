@@ -9,6 +9,8 @@ import (
 	"io"
 	"strconv"
 	"strings"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // WorkspaceImport is how ImportWorkspace treats a file.
@@ -53,7 +55,7 @@ type importRefusal struct {
 // AuditAs put in ctx. NotFound when ctx is scoped to another workspace.
 func (s *SQL) ImportWorkspace(ctx context.Context, workspace int64, r io.Reader, opt WorkspaceImport) (ImportPreview, error) {
 	if scoped, ok := WorkspaceOf(ctx); ok && scoped != workspace {
-		return ImportPreview{}, fail(NotFound, "workspace not found")
+		return ImportPreview{}, core.Errorf(core.NotFound, "workspace not found")
 	}
 	opt.OnConflict = cmp.Or(opt.OnConflict, OnConflictRefuse)
 	b, err := readWorkspaceBoard(r, opt)
@@ -71,7 +73,7 @@ func (s *SQL) ImportWorkspace(ctx context.Context, workspace int64, r io.Reader,
 	detail["reason"] = importReason(err)
 	// unscoped as the import is: its own write may be what failed, and the row is workspace's alone
 	if aerr := s.writeAlways(unscoped(ctx), workspacesLock, func(tx *sql.Tx) error {
-		return s.audit(ctx, tx, workspace, AuditWorkspaceImport, detail)
+		return s.audit(ctx, tx, workspace, core.AuditWorkspaceImport, detail)
 	}); aerr != nil {
 		return p, errors.Join(err, aerr)
 	}
@@ -82,10 +84,10 @@ func (s *SQL) ImportWorkspace(ctx context.Context, workspace int64, r io.Reader,
 // import goes to the workspace it is sent to.
 func readWorkspaceBoard(r io.Reader, opt WorkspaceImport) (BoardFile, error) {
 	if opt.OnConflict != OnConflictRefuse && opt.OnConflict != OnConflictReplace {
-		return BoardFile{}, fail(Invalid, "on_conflict must be %s or %s", OnConflictRefuse, OnConflictReplace)
+		return BoardFile{}, core.Errorf(core.Invalid, "on_conflict must be %s or %s", OnConflictRefuse, OnConflictReplace)
 	}
 	b, err := ReadBoard(r)
-	if _, ok := errors.AsType[*Error](err); err != nil && !ok {
+	if _, ok := errors.AsType[*core.Error](err); err != nil && !ok {
 		return BoardFile{}, &readError{err}
 	}
 	if err != nil {
@@ -103,7 +105,7 @@ func readWorkspaceBoard(r io.Reader, opt WorkspaceImport) (BoardFile, error) {
 // importReason is the audit log's reason for a refused import: the store's own message, or
 // that the file could not be read, never a database error's text.
 func importReason(err error) string {
-	if e, ok := errors.AsType[*Error](err); ok {
+	if e, ok := errors.AsType[*core.Error](err); ok {
 		return e.Message
 	}
 	if _, ok := errors.AsType[*readError](err); ok {
@@ -156,11 +158,11 @@ func (s *SQL) importWorkspace(ctx context.Context, workspace int64, b BoardFile,
 			return err
 		}
 		if len(refused.reasons) > 0 {
-			code := Conflict
+			code := core.Conflict
 			if refused.quota {
-				code = Quota
+				code = core.Quota
 			}
-			return fail(code, "import refused: %s", strings.Join(refused.reasons, "; "))
+			return core.Errorf(code, "import refused: %s", strings.Join(refused.reasons, "; "))
 		}
 		if err := s.writeImport(ctx, tx, workspace, b, replace); err != nil {
 			return err
@@ -168,7 +170,7 @@ func (s *SQL) importWorkspace(ctx context.Context, workspace int64, b BoardFile,
 		if _, err := s.settle(ctx, tx, workspace); err != nil {
 			return err
 		}
-		return s.audit(ctx, tx, workspace, AuditWorkspaceImport, importDetail("imported", b, p, opt))
+		return s.audit(ctx, tx, workspace, core.AuditWorkspaceImport, importDetail("imported", b, p, opt))
 	})
 	return p, err
 }
@@ -192,12 +194,12 @@ func (s *SQL) planImport(ctx context.Context, q querier, workspace int64, b Boar
 	var replace []string
 	var slug, state string
 	if err := q.QueryRowContext(ctx, s.q("SELECT slug, state FROM workspaces WHERE id = ?"), workspace).Scan(&slug, &state); errors.Is(err, sql.ErrNoRows) {
-		return p, nil, refused, fail(NotFound, "workspace not found")
+		return p, nil, refused, core.Errorf(core.NotFound, "workspace not found")
 	} else if err != nil {
 		return p, nil, refused, err
 	}
 	// only a dry run gets here read only: the import's own write refuses it first
-	if state == StateReadOnly {
+	if state == core.StateReadOnly {
 		refused.reasons = append(refused.reasons, fmt.Sprintf("workspace %s is read only", slug))
 	}
 	if opt.OnConflict == OnConflictReplace && opt.Confirm != slug {

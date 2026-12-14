@@ -11,6 +11,7 @@ import (
 	"github.com/rs/zerolog"
 	"golang.org/x/oauth2"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
 )
@@ -159,14 +160,14 @@ type repoCreds struct {
 
 // token returns the token for repository hash at u; "" reads anonymously. A failure of the
 // App is a *gitsrc.ReadError; any other error is the stored token's.
-func (r *repoCreds) token(ctx context.Context, hash string, u store.RepoURL) (string, error) {
+func (r *repoCreds) token(ctx context.Context, hash string, u core.RepoURL) (string, error) {
 	token, _, err := r.tokenOf(ctx, hash, u)
 	return token, err
 }
 
 // tokenOf is token with the installation the token is from; 0 for any other token. While that
 // installation is paused by a rate limit it answers rate_limited without calling GitHub.
-func (r *repoCreds) tokenOf(ctx context.Context, hash string, u store.RepoURL) (string, int64, error) {
+func (r *repoCreds) tokenOf(ctx context.Context, hash string, u core.RepoURL) (string, int64, error) {
 	linked := false
 	if r.app != nil && u.GitHub && u.Owner != "" {
 		ws, err := r.st.RepoWorkspace(ctx, hash)
@@ -187,7 +188,7 @@ func (r *repoCreds) tokenOf(ctx context.Context, hash string, u store.RepoURL) (
 				return tok, inst.ID, nil
 			}
 			linked = true
-		case store.CodeOf(err) != store.NotFound:
+		case core.CodeOf(err) != core.NotFound:
 			return "", 0, err
 		}
 	}
@@ -200,7 +201,7 @@ func (r *repoCreds) tokenOf(ctx context.Context, hash string, u store.RepoURL) (
 		if err != nil {
 			return "", 0, err
 		}
-		if repo.TokenSource == store.TokenFromLogin {
+		if repo.TokenSource == core.TokenFromLogin {
 			return "", 0, nil
 		}
 		return token, 0, nil
@@ -293,7 +294,7 @@ func (a *accountTokens) get(ctx context.Context, login, stale string) (string, e
 	if err != nil {
 		return a.refused(ctx, login, g, usable, err)
 	}
-	next := store.AccountGrant{Token: tok.AccessToken, RefreshToken: tok.RefreshToken, TokenExpiry: tok.Expiry, RefreshExpiry: refreshExpiry(tok, now)}
+	next := core.AccountGrant{Token: tok.AccessToken, RefreshToken: tok.RefreshToken, TokenExpiry: tok.Expiry, RefreshExpiry: refreshExpiry(tok, now)}
 	renewed, err := a.st.SetAccountGrant(rctx, login, g.RefreshToken, next)
 	if err != nil {
 		reqLog(ctx, &a.logger).Error().Err(err).Str("login", login).Msg("renewed github token not stored")
@@ -313,10 +314,10 @@ func (a *accountTokens) get(ctx context.Context, login, stale string) (string, e
 // down, it is dropped, so the account is not tried again until its next sign-in, and the token
 // answers auth unless usable; when another server or a sign-in stored a new grant meanwhile, its
 // token answers. Any other failure answers network unless the token is usable.
-func (a *accountTokens) refused(ctx context.Context, login string, g store.AccountGrant, usable bool, cause error) (string, error) {
+func (a *accountTokens) refused(ctx context.Context, login string, g core.AccountGrant, usable bool, cause error) (string, error) {
 	re, ok := errors.AsType[*oauth2.RetrieveError](cause)
 	if ok && (re.Response == nil || re.Response.StatusCode < 500) {
-		dropped, err := a.st.SetAccountGrant(ctx, login, g.RefreshToken, store.AccountGrant{Token: g.Token, TokenExpiry: g.TokenExpiry})
+		dropped, err := a.st.SetAccountGrant(ctx, login, g.RefreshToken, core.AccountGrant{Token: g.Token, TokenExpiry: g.TokenExpiry})
 		if err != nil {
 			return "", err
 		}
@@ -368,7 +369,7 @@ func (r *repoCreds) loginOf(ctx context.Context, hash string) (string, error) {
 		return "", nil
 	}
 	repo, err := findRepo(ctx, r.st, hash)
-	if err != nil || repo.TokenSource != store.TokenFromLogin {
+	if err != nil || repo.TokenSource != core.TokenFromLogin {
 		return "", err
 	}
 	return repo.TokenLogin, nil

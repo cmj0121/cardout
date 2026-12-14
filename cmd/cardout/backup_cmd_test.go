@@ -10,6 +10,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
 )
 
@@ -21,11 +22,11 @@ func seedBoard(t *testing.T, dsn, subject string) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	repo, err := st.CreateRepo(ctx, store.NewRepo{URL: "https://example.invalid/cli/" + subject, Name: subject})
+	repo, err := st.CreateRepo(ctx, core.NewRepo{URL: "https://example.invalid/cli/" + subject, Name: subject})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.CreateCard(ctx, store.NewCard{Repo: repo.Hash, Type: "task", Subject: subject}, store.Actor{Kind: "human", Name: "ada"}); err != nil {
+	if _, err := st.CreateCard(ctx, core.NewCard{Repo: repo.Hash, Type: "task", Subject: subject}, core.Actor{Kind: "human", Name: "ada"}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -43,7 +44,7 @@ func boardSubjects(t *testing.T, dsn string) []string {
 	}
 	var out []string
 	for _, r := range repos {
-		cards, err := st.ListCards(context.Background(), store.CardFilter{Repo: r.Hash})
+		cards, err := st.ListCards(context.Background(), core.CardFilter{Repo: r.Hash})
 		if err != nil {
 			t.Fatal(err)
 		}

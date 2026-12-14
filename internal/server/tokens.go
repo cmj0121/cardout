@@ -11,30 +11,31 @@ import (
 	mcpauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
 )
 
 // tokenCtxKey carries, in a request's context, the agent token it authenticated with.
 type tokenCtxKey struct{}
 
-func withToken(ctx context.Context, t *store.TokenAuth) context.Context {
+func withToken(ctx context.Context, t *core.TokenAuth) context.Context {
 	return context.WithValue(ctx, tokenCtxKey{}, t)
 }
 
 // tokenOf is the agent token ctx's request authenticated with; nil for none.
-func tokenOf(ctx context.Context) *store.TokenAuth {
-	t, _ := ctx.Value(tokenCtxKey{}).(*store.TokenAuth)
+func tokenOf(ctx context.Context) *core.TokenAuth {
+	t, _ := ctx.Value(tokenCtxKey{}).(*core.TokenAuth)
 	return t
 }
 
 // tokenLimit returns ctx, scoped to t's workspace, limited to what t reaches: the repositories
 // granted to its member when their role needs grants, and to t itself unless it names every one.
-func tokenLimit(ctx context.Context, t *store.TokenAuth, role string) context.Context {
+func tokenLimit(ctx context.Context, t *core.TokenAuth, role string) context.Context {
 	if needsGrant(role) {
-		ctx = store.AsGrantee(ctx, store.GrantMember, strconv.FormatInt(t.UserID, 10))
+		ctx = store.AsGrantee(ctx, core.GrantMember, strconv.FormatInt(t.UserID, 10))
 	}
 	if !t.AllRepos {
-		ctx = store.AsGrantee(ctx, store.GrantToken, strconv.FormatInt(t.ID, 10))
+		ctx = store.AsGrantee(ctx, core.GrantToken, strconv.FormatInt(t.ID, 10))
 	}
 	return ctx
 }
@@ -42,21 +43,21 @@ func tokenLimit(ctx context.Context, t *store.TokenAuth, role string) context.Co
 // tokenRepoAccess is what t may do to repo hash in its workspace, as its member's role allows
 // now: needRead, needWrite, or ok false when it does not reach the repository. Owners and admins
 // with an all-repos write token manage it too.
-func tokenRepoAccess(ctx context.Context, st store.Store, t *store.TokenAuth, role, hash string) (need, bool, error) {
-	write := t.Access == store.AccessWrite && role != store.RoleViewer
+func tokenRepoAccess(ctx context.Context, st store.Store, t *core.TokenAuth, role, hash string) (need, bool, error) {
+	write := t.Access == core.AccessWrite && role != core.RoleViewer
 	if needsGrant(role) {
-		access, err := st.RepoAccess(ctx, t.Workspace, store.GrantMember, strconv.FormatInt(t.UserID, 10), hash)
+		access, err := st.RepoAccess(ctx, t.Workspace, core.GrantMember, strconv.FormatInt(t.UserID, 10), hash)
 		if err != nil || access == "" {
 			return needRead, false, err
 		}
-		write = write && access == store.AccessWrite
+		write = write && access == core.AccessWrite
 	}
 	if !t.AllRepos {
-		access, err := st.RepoAccess(ctx, t.Workspace, store.GrantToken, strconv.FormatInt(t.ID, 10), hash)
+		access, err := st.RepoAccess(ctx, t.Workspace, core.GrantToken, strconv.FormatInt(t.ID, 10), hash)
 		if err != nil || access == "" {
 			return needRead, false, err
 		}
-		write = write && access == store.AccessWrite
+		write = write && access == core.AccessWrite
 	}
 	switch {
 	case !write:
@@ -72,7 +73,7 @@ func tokenRepoAccess(ctx context.Context, st store.Store, t *store.TokenAuth, ro
 func (a *api) boardMember(c *gin.Context) (ws, user int64, ok bool) {
 	who := a.caller(c)
 	if !boardSession(c) || who.Token != nil {
-		a.fail(c, &store.Error{Code: store.Forbidden, Message: "only a person on the board can manage agent tokens"})
+		a.fail(c, &core.Error{Code: core.Forbidden, Message: "only a person on the board can manage agent tokens"})
 		return 0, 0, false
 	}
 	if who.ID <= 0 {
@@ -95,7 +96,7 @@ func (a *api) listTokens(c *gin.Context) {
 
 // createdToken is a new agent token with its value, the one time it is shown.
 type createdToken struct {
-	store.AgentToken
+	core.AgentToken
 	Token string `json:"token"`
 }
 
@@ -117,11 +118,11 @@ func (a *api) createToken(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
-	if in.ExpiresInDays < 0 || in.ExpiresInDays > int(store.MaxTokenTTL/(24*time.Hour)) {
-		a.fail(c, invalid("expiresInDays must be 1.."+strconv.Itoa(int(store.MaxTokenTTL/(24*time.Hour)))+", or 0 for the default"))
+	if in.ExpiresInDays < 0 || in.ExpiresInDays > int(core.MaxTokenTTL/(24*time.Hour)) {
+		a.fail(c, invalid("expiresInDays must be 1.."+strconv.Itoa(int(core.MaxTokenTTL/(24*time.Hour)))+", or 0 for the default"))
 		return
 	}
-	t, value, err := a.st.CreateAgentToken(c.Request.Context(), ws, store.NewAgentToken{
+	t, value, err := a.st.CreateAgentToken(c.Request.Context(), ws, core.NewAgentToken{
 		UserID: user, Name: in.Name, Access: in.Access, AllRepos: in.AllRepos, Repos: in.Repos,
 		TTL: time.Duration(in.ExpiresInDays) * 24 * time.Hour,
 	})
@@ -179,11 +180,11 @@ var readTools = map[string]bool{
 }
 
 // callToken is the agent token an MCP tool call authenticated with; nil for none.
-func callToken(req *mcp.CallToolRequest) *store.TokenAuth {
+func callToken(req *mcp.CallToolRequest) *core.TokenAuth {
 	if req == nil || req.Extra == nil || req.Extra.TokenInfo == nil {
 		return nil
 	}
-	t, _ := req.Extra.TokenInfo.Extra[tokenInfoKey].(*store.TokenAuth)
+	t, _ := req.Extra.TokenInfo.Extra[tokenInfoKey].(*core.TokenAuth)
 	return t
 }
 
@@ -196,14 +197,14 @@ func callToken(req *mcp.CallToolRequest) *store.TokenAuth {
 func (m *mcpTools) scope(ctx context.Context, req *mcp.CallToolRequest, tool string, in any) (context.Context, error) {
 	t := callToken(req)
 	if t == nil {
-		return store.InWorkspace(ctx, store.DefaultWorkspace), nil
+		return store.InWorkspace(ctx, core.DefaultWorkspace), nil
 	}
 	ctx = tokenLimit(store.ByTokenOf(store.InWorkspace(withToken(ctx, t), t.Workspace), t.Login), t, t.Role)
 	if readTools[tool] {
 		return ctx, nil
 	}
-	if t.Access != store.AccessWrite || t.Role == store.RoleViewer {
-		return nil, &store.Error{Code: store.Forbidden, Message: "this agent token only reads"}
+	if t.Access != core.AccessWrite || t.Role == core.RoleViewer {
+		return nil, &core.Error{Code: core.Forbidden, Message: "this agent token only reads"}
 	}
 	hash, err := m.callRepo(ctx, in)
 	if err != nil {
@@ -211,7 +212,7 @@ func (m *mcpTools) scope(ctx context.Context, req *mcp.CallToolRequest, tool str
 	}
 	if hash == "" {
 		if needsGrant(t.Role) || !t.AllRepos {
-			return nil, &store.Error{Code: store.Forbidden, Message: "only an owner's or admin's agent token for every repository can register one"}
+			return nil, &core.Error{Code: core.Forbidden, Message: "only an owner's or admin's agent token for every repository can register one"}
 		}
 		return ctx, nil
 	}
@@ -222,7 +223,7 @@ func (m *mcpTools) scope(ctx context.Context, req *mcp.CallToolRequest, tool str
 	case !reach:
 		return nil, repoNotFound(hash)
 	case may < needWrite:
-		return nil, &store.Error{Code: store.Forbidden, Message: "read-only access to repository " + hash}
+		return nil, &core.Error{Code: core.Forbidden, Message: "read-only access to repository " + hash}
 	}
 	return ctx, nil
 }
@@ -236,7 +237,7 @@ func setsRules(ctx context.Context) bool {
 }
 
 // errRulesByManager answers a member's or viewer's agent token sending rules.
-var errRulesByManager = &store.Error{Code: store.Forbidden,
+var errRulesByManager = &core.Error{Code: core.Forbidden,
 	Message: "only an owner's or admin's agent token can send rules_yaml or defaults_yaml"}
 
 // callRepo is the repository a tool's input names: its card key's, else its repo; "" for neither.
@@ -259,6 +260,6 @@ func (m *mcpTools) callRepo(ctx context.Context, in any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	hash, _ := store.KeyRepo(full)
+	hash, _ := core.KeyRepo(full)
 	return hash, nil
 }

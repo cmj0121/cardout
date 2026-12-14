@@ -27,7 +27,7 @@ const (
 	maxStderrBytes = 64 << 10
 	// maxStdoutBytes bounds what one git command may print (a log of the scan window, a file).
 	maxStdoutBytes = 8 << 20
-	// maxFileBytes bounds a file ReadFile returns; it matches store.MaxRulesText.
+	// maxFileBytes bounds a file ReadFile returns; it matches core.MaxRulesText.
 	maxFileBytes = 64 << 10
 	// waitDelay is how long a timed-out git's output pipes may stay open after it is killed.
 	waitDelay = 5 * time.Second

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/safego"
 	"github.com/cmj0121/cardout/internal/store"
@@ -220,7 +220,7 @@ func (m *MergeChecker) dispatchDue(ctx context.Context) {
 }
 
 // inRepoWorkspace returns the id of the workspace owning repo and ctx scoped to it.
-func (m *MergeChecker) inRepoWorkspace(ctx context.Context, repo store.Repo) (int64, context.Context, error) {
+func (m *MergeChecker) inRepoWorkspace(ctx context.Context, repo core.Repo) (int64, context.Context, error) {
 	id, err := m.st.WorkspaceID(ctx, repo.Workspace)
 	if err != nil {
 		return 0, nil, err
@@ -232,7 +232,7 @@ func (m *MergeChecker) inRepoWorkspace(ctx context.Context, repo store.Repo) (in
 // read: its check then simply ends, with nothing to record and no failure to log.
 func (m *MergeChecker) deleted(ctx context.Context, hash string) bool {
 	_, err := findRepo(ctx, m.st, hash)
-	if store.CodeOf(err) != store.NotFound {
+	if core.CodeOf(err) != core.NotFound {
 		return false
 	}
 	reqLog(ctx, &m.logger).Debug().Str("repo", hash).Msg("merge check: repository deleted")
@@ -240,7 +240,7 @@ func (m *MergeChecker) deleted(ctx context.Context, hash string) bool {
 }
 
 // due reports whether repo has a due passed card or any open card, and its interval has passed.
-func (m *MergeChecker) due(ctx context.Context, repo store.Repo) (bool, error) {
+func (m *MergeChecker) due(ctx context.Context, repo core.Repo) (bool, error) {
 	due, open, err := m.st.MergeDue(ctx, repo.Hash)
 	if err != nil || len(due) == 0 && len(open) == 0 {
 		return false, err
@@ -266,54 +266,54 @@ func (m *MergeChecker) CheckRepo(ctx context.Context, hash string) error {
 // refresh does CheckRepo and returns the repo as stored afterwards and whether the read succeeded.
 // It runs while the repository's workspace is read only too, whatever starts it: its schedule, a
 // webhook or a person's refresh.
-func (m *MergeChecker) refresh(ctx context.Context, hash string) (_ store.Repo, readOK bool, err error) {
+func (m *MergeChecker) refresh(ctx context.Context, hash string) (_ core.Repo, readOK bool, err error) {
 	defer func() { m.metrics.mergeCheck(checkResult(readOK, err)) }()
 	ctx = store.AllowReadOnly(ctx)
 	repo, err := findRepo(ctx, m.st, hash)
 	if err != nil {
-		return store.Repo{}, false, err
+		return core.Repo{}, false, err
 	}
 	if repo.URL == nil {
-		return store.Repo{}, false, invalid("repository " + hash + " has no URL")
+		return core.Repo{}, false, invalid("repository " + hash + " has no URL")
 	}
-	u, err := store.ParseRepoURL(*repo.URL)
+	u, err := core.ParseRepoURL(*repo.URL)
 	if err != nil {
-		return store.Repo{}, false, err
+		return core.Repo{}, false, err
 	}
 	src, inst, read, cause := m.read(ctx, hash, u)
 	var scanErr error
-	if read.Status == store.ReadOK {
+	if read.Status == core.ReadOK {
 		read, cause, scanErr = m.scan(ctx, repo, src, read)
 	}
 	m.creds.rateLimited(inst, cause)
 	if err := m.st.SetRepoRead(ctx, hash, read); err != nil {
-		return store.Repo{}, false, err
+		return core.Repo{}, false, err
 	}
 	m.logRead(hash, repo.ReadStatus, read, cause)
 	if scanErr != nil {
-		return store.Repo{}, false, scanErr
+		return core.Repo{}, false, scanErr
 	}
 	repo, err = findRepo(ctx, m.st, hash)
-	return repo, read.Status == store.ReadOK, err
+	return repo, read.Status == core.ReadOK, err
 }
 
 // logRead logs a change of the repo's read status from prev: Warn when it stops being readable
 // or cause is a rate limit, Info when it becomes readable again. cause is the read failure, if any.
-func (m *MergeChecker) logRead(hash, prev string, read store.RepoRead, cause error) {
+func (m *MergeChecker) logRead(hash, prev string, read core.RepoRead, cause error) {
 	e, _ := errors.AsType[*gitsrc.ReadError](cause)
 	limited := e != nil && e.Reason == gitsrc.ReasonRateLimited
 	switch {
-	case read.Status == store.ReadUnreadable && (prev == store.ReadOK || limited):
+	case read.Status == core.ReadUnreadable && (prev == core.ReadOK || limited):
 		m.logger.Warn().Str("repo", hash).Str("reason", read.Error).Str("status", read.Status).Str("was", prev).
 			Msg("repository unreadable")
-	case read.Status == store.ReadOK && prev == store.ReadUnreadable:
+	case read.Status == core.ReadOK && prev == core.ReadUnreadable:
 		m.logger.Info().Str("repo", hash).Str("status", read.Status).Str("was", prev).Msg("repository readable again")
 	}
 }
 
 // source returns the gitsrc source of the repository at u with the token it reads with, and the
 // GitHub App installation that token is from (0 for none).
-func (m *MergeChecker) source(ctx context.Context, hash string, u store.RepoURL) (gitsrc.Source, int64, error) {
+func (m *MergeChecker) source(ctx context.Context, hash string, u core.RepoURL) (gitsrc.Source, int64, error) {
 	token, inst, err := m.creds.tokenOf(ctx, hash, u)
 	if e, ok := errors.AsType[*gitsrc.ReadError](err); ok {
 		reqLog(ctx, &m.logger).Warn().Str("repo", hash).Str("reason", e.Reason).Msg("repository token unavailable")
@@ -329,10 +329,10 @@ func (m *MergeChecker) source(ctx context.Context, hash string, u store.RepoURL)
 // read probes the repository and syncs its rules; the result is what SetRepoRead records, with
 // whether the default branch has .cardout.yaml, and cause the failure behind an unreadable result.
 // inst is the GitHub App installation it read through, 0 for none.
-func (m *MergeChecker) read(ctx context.Context, hash string, u store.RepoURL) (src gitsrc.Source, inst int64, _ store.RepoRead, _ error) {
+func (m *MergeChecker) read(ctx context.Context, hash string, u core.RepoURL) (src gitsrc.Source, inst int64, _ core.RepoRead, _ error) {
 	src, inst, err := m.source(ctx, hash, u)
 	if err != nil {
-		return src, inst, store.RepoRead{Status: store.ReadUnreadable, Error: err.Error()}, err
+		return src, inst, core.RepoRead{Status: core.ReadUnreadable, Error: err.Error()}, err
 	}
 	branch, err := m.rd.Probe(ctx, src)
 	if e, ok := errors.AsType[*gitsrc.ReadError](err); ok && e.Reason == gitsrc.ReasonAuth && inst == 0 {
@@ -342,32 +342,32 @@ func (m *MergeChecker) read(ctx context.Context, hash string, u store.RepoURL) (
 		}
 	}
 	if err != nil {
-		return src, inst, store.RepoRead{Status: store.ReadUnreadable, Error: err.Error()}, err
+		return src, inst, core.RepoRead{Status: core.ReadUnreadable, Error: err.Error()}, err
 	}
 	text, err := m.rd.ReadFile(ctx, src, branch, rulesFile)
 	if err != nil {
-		return src, inst, store.RepoRead{Status: store.ReadUnreadable, Error: err.Error(), DefaultBranch: branch}, err
+		return src, inst, core.RepoRead{Status: core.ReadUnreadable, Error: err.Error(), DefaultBranch: branch}, err
 	}
-	file := store.RulesFilePresent
+	file := core.RulesFilePresent
 	if text == nil {
-		file = store.RulesFileMissing // not a read failure: rules an agent sent stay in force (SyncRules)
+		file = core.RulesFileMissing // not a read failure: rules an agent sent stay in force (SyncRules)
 	}
-	if _, _, err := m.st.SyncRules(ctx, hash, text, store.SourceRemote, store.System); err != nil {
+	if _, _, err := m.st.SyncRules(ctx, hash, text, core.SourceRemote, core.System); err != nil {
 		msg := "rules sync failed"
-		if e, ok := errors.AsType[*store.Error](err); ok {
+		if e, ok := errors.AsType[*core.Error](err); ok {
 			msg = rulesFile + ": " + e.Message
 		} else {
 			reqLog(ctx, &m.logger).Error().Err(err).Str("repo", hash).Msg("rules sync failed")
 		}
-		return src, inst, store.RepoRead{Status: store.ReadUnreadable, Error: msg, DefaultBranch: branch, RulesFile: file}, err
+		return src, inst, core.RepoRead{Status: core.ReadUnreadable, Error: msg, DefaultBranch: branch, RulesFile: file}, err
 	}
-	return src, inst, store.RepoRead{Status: store.ReadOK, DefaultBranch: branch, RulesFile: file}, nil
+	return src, inst, core.RepoRead{Status: core.ReadOK, DefaultBranch: branch, RulesFile: file}, nil
 }
 
 // scanBranch is the branch trailers land on: the rules' git.default_branch when it is set
 // (differs from the default), else the discovered default branch.
-func scanBranch(rules store.Rules, discovered string) string {
-	if rules.DefaultBranch != store.DefaultRules().DefaultBranch || discovered == "" {
+func scanBranch(rules core.Rules, discovered string) string {
+	if rules.DefaultBranch != core.DefaultRules().DefaultBranch || discovered == "" {
 		return rules.DefaultBranch
 	}
 	return discovered
@@ -378,7 +378,7 @@ func scanBranch(rules store.Rules, discovered string) string {
 // full window (oldest such card's creation minus 24 h). A card whose base is no longer on the
 // branch is not landed and its check says so. Any other read failure returns read as unreadable
 // and counts nothing, with the failure as cause; a store failure is returned as err.
-func (m *MergeChecker) scan(ctx context.Context, repo store.Repo, src gitsrc.Source, read store.RepoRead) (_ store.RepoRead, cause, err error) {
+func (m *MergeChecker) scan(ctx context.Context, repo core.Repo, src gitsrc.Source, read core.RepoRead) (_ core.RepoRead, cause, err error) {
 	due, _, err := m.st.MergeDue(ctx, repo.Hash)
 	if err != nil || len(due) == 0 {
 		return read, nil, err
@@ -390,12 +390,12 @@ func (m *MergeChecker) scan(ctx context.Context, repo store.Repo, src gitsrc.Sou
 	branch := scanBranch(rules, read.DefaultBranch)
 	sc, next, err := m.landed(ctx, src, branch, rules.Trailer, due)
 	if err != nil {
-		return store.RepoRead{Status: store.ReadUnreadable, Error: err.Error(), DefaultBranch: read.DefaultBranch}, err, nil
+		return core.RepoRead{Status: core.ReadUnreadable, Error: err.Error(), DefaultBranch: read.DefaultBranch}, err, nil
 	}
 	if next.SHA != "" {
 		read.CursorSHA, read.CursorAt = next.SHA, &next.At
 	}
-	res, err := m.st.MergeCheck(ctx, repo.Hash, sc, store.System)
+	res, err := m.st.MergeCheck(ctx, repo.Hash, sc, core.System)
 	if err != nil {
 		return read, nil, err
 	}
@@ -407,8 +407,8 @@ func (m *MergeChecker) scan(ctx context.Context, repo store.Repo, src gitsrc.Sou
 // landed returns the merge scan of due on branch and the cursor after the window read, if one was.
 // Its errors are read failures.
 func (m *MergeChecker) landed(ctx context.Context, src gitsrc.Source, branch, key string,
-	due []store.Card) (store.MergeScan, gitsrc.Cursor, error) {
-	sc := store.MergeScan{Notes: map[string]string{}}
+	due []core.Card) (core.MergeScan, gitsrc.Cursor, error) {
+	sc := core.MergeScan{Notes: map[string]string{}}
 	var next gitsrc.Cursor
 	var since time.Time
 	for _, c := range due {
@@ -452,7 +452,7 @@ func (m *MergeChecker) landed(ctx context.Context, src gitsrc.Source, branch, ke
 			}
 		}
 		if set[c.Key] {
-			sc.Landed = append(sc.Landed, store.Landing{Key: c.Key, Base: c.VerifyBase})
+			sc.Landed = append(sc.Landed, core.Landing{Key: c.Key, Base: c.VerifyBase})
 		}
 	}
 	return sc, next, nil
@@ -463,7 +463,8 @@ func trailerSet(cs []gitsrc.Commit) map[string]bool {
 	set := map[string]bool{}
 	for _, c := range cs {
 		for _, v := range c.Trailers {
-			if v = strings.ToUpper(strings.TrimSpace(v)); cardKey.MatchString(v) {
+			v = strings.ToUpper(strings.TrimSpace(v))
+			if _, ok := core.KeyRepo(v); ok {
 				set[v] = true
 			}
 		}
@@ -471,14 +472,12 @@ func trailerSet(cs []gitsrc.Commit) map[string]bool {
 	return set
 }
 
-var cardKey = regexp.MustCompile(`^CO-[0-9A-F]{8}-[1-9][0-9]*$`)
-
 // recordBase stores the default-branch head as the verify base of card, which has just moved
 // to verifying: the remote head, else the repo's scan cursor, else none. A card that already has
 // a verify base keeps it, so a trailer that landed after its first move to verifying still counts
 // once it comes back to verifying (a routine round clears it). It returns the card as stored
 // afterwards; a failure is logged and card returned unchanged.
-func (m *MergeChecker) recordBase(ctx context.Context, card store.Card) store.Card {
+func (m *MergeChecker) recordBase(ctx context.Context, card core.Card) core.Card {
 	if card.Status != "verifying" || card.VerifyBase != nil {
 		return card
 	}
@@ -499,7 +498,7 @@ func (m *MergeChecker) recordBase(ctx context.Context, card store.Card) store.Ca
 // closeCard closes key for by. A task or bug that has not merged, with open cards stacked on it,
 // closes through CloseLanded when its trailer is on the default branch, so they go on; otherwise,
 // or when the branch cannot be read, through CloseCard, which blocks them.
-func (m *MergeChecker) closeCard(ctx context.Context, key, text string, by store.Actor) (store.Closed, error) {
+func (m *MergeChecker) closeCard(ctx context.Context, key, text string, by core.Actor) (core.Closed, error) {
 	if m.baseLanded(ctx, key) {
 		return m.st.CloseLanded(ctx, key, text, by)
 	}
@@ -511,11 +510,11 @@ func (m *MergeChecker) closeCard(ctx context.Context, key, text string, by store
 // creation whatever its verify base. A failed read reports false.
 func (m *MergeChecker) baseLanded(ctx context.Context, key string) bool {
 	c, err := m.st.GetCard(ctx, key)
-	if err != nil || (c.Type != "task" && c.Type != "bug") || (!slices.Contains(store.OpenStatuses, c.Status) && c.Status != "blocked") {
+	if err != nil || (c.Type != "task" && c.Type != "bug") || (!slices.Contains(core.OpenStatuses, c.Status) && c.Status != "blocked") {
 		return false
 	}
-	cards, err := m.st.ListCards(ctx, store.CardFilter{Repo: c.Repo, Status: store.OpenStatuses})
-	if err != nil || !slices.ContainsFunc(cards, func(d store.Card) bool { return d.StackedOn != nil && *d.StackedOn == key }) {
+	cards, err := m.st.ListCards(ctx, core.CardFilter{Repo: c.Repo, Status: core.OpenStatuses})
+	if err != nil || !slices.ContainsFunc(cards, func(d core.Card) bool { return d.StackedOn != nil && *d.StackedOn == key }) {
 		return false
 	}
 	ctx = store.AllowReadOnly(ctx)
@@ -523,7 +522,7 @@ func (m *MergeChecker) baseLanded(ctx context.Context, key string) bool {
 	if err != nil || repo.URL == nil {
 		return false
 	}
-	u, err := store.ParseRepoURL(*repo.URL)
+	u, err := core.ParseRepoURL(*repo.URL)
 	if err != nil {
 		return false
 	}
@@ -538,7 +537,7 @@ func (m *MergeChecker) baseLanded(ctx context.Context, key string) bool {
 	rctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 	c.VerifyBase = nil
-	sc, _, err := m.landed(rctx, src, scanBranch(rules, deref(repo.DefaultBranch)), rules.Trailer, []store.Card{c})
+	sc, _, err := m.landed(rctx, src, scanBranch(rules, deref(repo.DefaultBranch)), rules.Trailer, []core.Card{c})
 	m.creds.rateLimited(inst, err)
 	if err != nil {
 		reqLog(ctx, &m.logger).Warn().Err(err).Str("card", key).Msg("closed base's landing unreadable; blocking the cards stacked on it")
@@ -562,7 +561,7 @@ func (m *MergeChecker) head(ctx context.Context, hash string) (*string, error) {
 	if repo.URL == nil {
 		return fallback()
 	}
-	u, err := store.ParseRepoURL(*repo.URL)
+	u, err := core.ParseRepoURL(*repo.URL)
 	if err != nil {
 		return nil, err
 	}
@@ -589,7 +588,7 @@ func (m *MergeChecker) head(ctx context.Context, hash string) (*string, error) {
 // probe checks that the repository at u is readable with token before anything is stored.
 // A missing, private or unsupported repository is Invalid; a network failure, rate limit or
 // timeout is an unavailableError.
-func (m *MergeChecker) probe(ctx context.Context, u store.RepoURL, token string) error {
+func (m *MergeChecker) probe(ctx context.Context, u core.RepoURL, token string) error {
 	_, err := m.rd.Probe(ctx, gitsrc.Source{URL: u.Canonical, GitHub: u.GitHub, Token: token})
 	if err == nil {
 		return nil
