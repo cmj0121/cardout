@@ -224,6 +224,54 @@ func TestCardsListAndCounts(t *testing.T) {
 	e.fail(t, "GET", "/api/v1/repos/00000000/counts", "", "invalid")
 }
 
+// TestCardListShapeAPI: a list, tree or list-returning mutation carries no activity, only the
+// lastQueue and lastBlock summaries; one card carries its activity and both summaries.
+func TestCardListShapeAPI(t *testing.T) {
+	e := newAPI(t)
+	e.seed(t)
+	ctx := context.Background()
+	agent := store.Actor{Kind: "agent", Name: "claude"}
+	queued := e.do(t, "POST", "/api/v1/cards/"+ka(2)+"/queue", `{}`)
+	picked, err := e.st.PickCard(ctx, ka(2), nil, agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.Token = picked.PickToken
+	if _, err := e.st.BlockCard(ctx, ka(2), "which **option**?", store.BlockQuestion, agent); err != nil {
+		t.Fatal(err)
+	}
+
+	lights := map[string]*httptest.ResponseRecorder{
+		"queue":     queued,
+		"list":      e.do(t, "GET", "/api/v1/repos/"+repoA+"/cards", ""),
+		"tree":      e.do(t, "GET", "/api/v1/cards/"+ka(1)+"/tree", ""),
+		"ancestors": e.do(t, "GET", "/api/v1/cards/"+ka(2)+"/ancestors", ""),
+		"move":      e.do(t, "POST", "/api/v1/cards/"+ka(3)+"/move", `{"after":"`+ka(2)+`"}`),
+	}
+	for what, rec := range lights {
+		if body := rec.Body.String(); rec.Code != 200 || strings.Contains(body, `"activity"`) {
+			t.Errorf("%s = %d %s, want no activity key", what, rec.Code, body)
+		}
+	}
+	if body := queued.Body.String(); !strings.Contains(body, `"lastQueue":{"at":"`) || !strings.Contains(body, `"actor":{"kind":"human","name":"local"}}`) {
+		t.Errorf("queue = %s, want lastQueue by the person", body)
+	}
+	for _, what := range []string{"list", "tree", "move"} {
+		body := lights[what].Body.String()
+		if !strings.Contains(body, `"lastQueue":{"at":"`) || !strings.Contains(body, `"actor":{"kind":"agent","name":"claude"},"text":"which **option**?"}`) {
+			t.Errorf("%s = %s, want lastQueue and lastBlock with the block text", what, body)
+		}
+	}
+	one := ok[store.Card](t, e, "GET", "/api/v1/cards/"+ka(2), "", 200)
+	if len(one.Activity) == 0 || one.LastQueue == nil || one.LastBlock == nil || one.LastBlock.Text != "which **option**?" {
+		t.Errorf("one card: %d events, lastQueue %+v, lastBlock %+v", len(one.Activity), one.LastQueue, one.LastBlock)
+	}
+	c := ok[store.Card](t, e, "POST", "/api/v1/cards/"+ka(2)+"/unblock", `{"to":"queued","text":"option A"}`, 200)
+	if len(c.Activity) != len(one.Activity)+1 || c.LastBlock != nil || c.LastQueue == nil {
+		t.Errorf("unblocked: %d events, lastQueue %+v, lastBlock %+v", len(c.Activity), c.LastQueue, c.LastBlock)
+	}
+}
+
 func TestRulesAPI(t *testing.T) {
 	e := newAPI(t)
 	e.seed(t)
@@ -748,6 +796,10 @@ func TestCloseMergedAPI(t *testing.T) {
 		t.Fatalf("closed = %s", keys(got))
 	}
 	for _, c := range got {
+		if c.Activity != nil {
+			t.Errorf("%s of a bulk close carries its activity", c.Key)
+		}
+		c = ok[store.Card](t, e, "GET", "/api/v1/cards/"+c.Key, "", 200)
 		if last := c.Activity[len(c.Activity)-1]; c.Status != "closed" || last.Kind != "close" || last.From != "merged" ||
 			last.Text != closeMergedText || last.Actor != localActor {
 			t.Errorf("%s = %s, last %+v", c.Key, c.Status, last)
@@ -758,8 +810,11 @@ func TestCloseMergedAPI(t *testing.T) {
 	}
 
 	got = ok[[]store.Card](t, e, "POST", "/api/v1/repos/"+repoB+"/merged/close", `{"text":"tidy"}`, 200)
-	if keys(got) != "CO-"+repoB+"-1" || got[0].Activity[len(got[0].Activity)-1].Text != "tidy" {
+	if keys(got) != "CO-"+repoB+"-1" {
 		t.Fatalf("closed with text = %+v", got)
+	}
+	if c := ok[store.Card](t, e, "GET", "/api/v1/cards/CO-"+repoB+"-1", "", 200); c.Activity[len(c.Activity)-1].Text != "tidy" {
+		t.Fatalf("close event = %+v", c.Activity[len(c.Activity)-1])
 	}
 	e.fail(t, "POST", path, `{"to":"x"}`, "invalid")
 	e.fail(t, "POST", "/api/v1/repos/00000000/merged/close", `{}`, "invalid")
@@ -777,18 +832,23 @@ func TestQueueUnqueueAPI(t *testing.T) {
 	if keys(got) != ka(2) || got[0].Status != "queued" {
 		t.Fatalf("queue epic = %+v", got)
 	}
-	if last := got[0].Activity[len(got[0].Activity)-1]; last.Kind != "queue" || last.Actor != localActor {
-		t.Errorf("queue event = %+v", last)
+	if q := got[0].LastQueue; got[0].Activity != nil || q == nil || q.Actor != localActor || q.At != got[0].UpdatedAt {
+		t.Errorf("queued card: activity %+v, lastQueue %+v", got[0].Activity, q)
+	}
+	full := func(id int) store.Card { return ok[store.Card](t, e, "GET", "/api/v1/cards/"+ka(id), "", 200) }
+	if c := full(2); c.Activity[len(c.Activity)-1].Kind != "queue" || c.Activity[len(c.Activity)-1].Actor != localActor || *c.LastQueue != *got[0].LastQueue {
+		t.Errorf("queue event = %+v, lastQueue %+v", c.Activity[len(c.Activity)-1], c.LastQueue)
 	}
 	e.fail(t, "POST", card(1, "queue"), `{}`, "invalid")
 	e.fail(t, "POST", card(2, "queue"), `{}`, "forbidden")
 
 	got = ok[[]store.Card](t, e, "POST", card(3, "queue"), `{"text":"go"}`, 200)
-	if keys(got) != ka(3) || got[0].Activity[len(got[0].Activity)-1].Text != "go" {
+	if c := full(3); keys(got) != ka(3) || c.Activity[len(c.Activity)-1].Text != "go" {
 		t.Fatalf("queue bug = %+v", got)
 	}
+	queued := *got[0].LastQueue
 	got = ok[[]store.Card](t, e, "POST", card(3, "unqueue"), `{"text":"later"}`, 200)
-	if keys(got) != ka(3) || got[0].Status != "initial" {
+	if keys(got) != ka(3) || got[0].Status != "initial" || got[0].LastQueue == nil || *got[0].LastQueue != queued {
 		t.Fatalf("unqueue bug = %+v", got)
 	}
 	e.fail(t, "POST", card(3, "unqueue"), `{}`, "forbidden")
@@ -813,7 +873,11 @@ func TestFileTreesAPI(t *testing.T) {
 	children := func(key string) []store.Node {
 		return ok[store.Node](t, e, "GET", path(key), "", 200).Children
 	}
-	last := func(c store.Card) store.Event { return c.Activity[len(c.Activity)-1] }
+	// last is the latest event of c, a card of a filed tree, which carries no activity itself.
+	last := func(c store.Card) store.Event {
+		full := ok[store.Card](t, e, "GET", "/api/v1/cards/"+c.Key, "", 200)
+		return full.Activity[len(full.Activity)-1]
+	}
 	proposal := `[{"type":"task","subject":"one","summary":"s","ac":["a"]},{"type":"bug","subject":"two","ac":["b"],"depends_on":[]}]`
 
 	// a blocked goal: both cards filed initial by the person, the goal reopened
@@ -826,7 +890,7 @@ func TestFileTreesAPI(t *testing.T) {
 		if n.Card.Status != "initial" || n.Card.Parent == nil || *n.Card.Parent != ka(2) {
 			t.Errorf("filed card = %+v, want initial beneath %s", n.Card, ka(2))
 		}
-		if ev := n.Card.Activity[0]; ev.Kind != "created" || ev.Actor != localActor {
+		if ev := ok[store.Card](t, e, "GET", "/api/v1/cards/"+n.Card.Key, "", 200).Activity[0]; n.Card.Activity != nil || ev.Kind != "created" || ev.Actor != localActor {
 			t.Errorf("created event = %+v, want one by %+v", ev, localActor)
 		}
 	}

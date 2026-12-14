@@ -112,7 +112,11 @@ func TestImportIssues(t *testing.T) {
 		if c.Issue == nil || *c.Issue != w.issue {
 			t.Errorf("card %d issue = %+v", i, c.Issue)
 		}
-		if a := c.Activity[0].Actor; a != (store.Actor{Kind: "human", Name: octocat.Login}) {
+		full, err := e.st.GetCard(context.Background(), c.Key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a := full.Activity[0].Actor; a != (store.Actor{Kind: "human", Name: octocat.Login}) {
 			t.Errorf("card %d created by %+v", i, a)
 		}
 	}

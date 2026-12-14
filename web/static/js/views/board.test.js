@@ -2331,14 +2331,10 @@ test("the Blocked link lists each blocked card's key, cause and summary on hover
       key: `CO-3F9A1B2C-${i + 1}`,
       status: "blocked",
       blockCause: i === 0 ? "missing_ac" : "question",
-      activity: [
-        {
-          at: "2026-11-23T09:00:00Z",
-          kind: "block",
-          to: "blocked",
-          text: i === 0 ? "" : `Which **option** for ${i + 1}?`,
-        },
-      ],
+      lastBlock: {
+        at: "2026-11-23T09:00:00Z",
+        ...(i === 0 ? {} : { text: `Which **option** for ${i + 1}?` }),
+      },
     }));
     const side = [...blocked, { key: "CO-3F9A1B2C-99", status: "closed" }];
     assert.deepEqual(blockedOf(side), blocked);

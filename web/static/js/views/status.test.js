@@ -318,15 +318,20 @@ test("the Blocked and Closed pages' title explains its status on hover and focus
   }
 });
 
-const blockedCard = (activity, extra = {}) => ({
-  key: "CO-AB12CD34-5",
-  type: "task",
-  status: "blocked",
-  subject: "s",
-  updatedAt: "2026-11-24T09:00:00Z",
-  activity,
-  ...extra,
-});
+// A blocked card as a list sends it: no activity, and as lastBlock the latest
+// of its events that moved it into blocked, as the server keeps it.
+const blockedCard = (activity, extra = {}) => {
+  const move = activity.findLast((a) => a.to === "blocked");
+  return {
+    key: "CO-AB12CD34-5",
+    type: "task",
+    status: "blocked",
+    subject: "s",
+    updatedAt: "2026-11-24T09:00:00Z",
+    ...(move && { lastBlock: { at: move.at, text: move.text } }),
+    ...extra,
+  };
+};
 
 test("a blocked row shows the text of a block or a failed verification", () => {
   const { uninstall } = installDom();
@@ -1448,9 +1453,7 @@ test("a blocked goal's row offers File proposed cards only when its block propos
       blockCause: "proposal",
       subject: "s",
       updatedAt: "2026-11-20T09:00:00Z",
-      activity: [
-        { kind: "block", to: "blocked", at: "2026-11-20T09:00:00Z", text },
-      ],
+      lastBlock: { at: "2026-11-20T09:00:00Z", text },
       ...over,
     });
     const opened = [];

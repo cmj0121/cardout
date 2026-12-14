@@ -533,7 +533,24 @@ func (s *SQL) insertRepo(ctx context.Context, tx *sql.Tx, workspace int64, r Boa
 			return err
 		}
 	}
+	// The imported activity did not go through logEvent: derive each card's event summary from it.
+	for _, q := range eventSummaries {
+		if _, err := tx.ExecContext(ctx, s.q(q+" WHERE repo = ?"), r.Hash); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// eventSummaries set every card's latest queue event and latest move into blocked from its
+// activity, as migration 38 does and logEvent keeps them.
+var eventSummaries = []string{
+	`UPDATE cards SET (queue_at, queue_actor_kind, queue_actor_name) = (
+		SELECT at, actor_kind, actor_name FROM activity
+		WHERE card = cards.key AND kind = 'queue' ORDER BY seq DESC LIMIT 1)`,
+	`UPDATE cards SET (block_at, block_actor_kind, block_actor_name, block_text) = (
+		SELECT at, actor_kind, actor_name, text FROM activity
+		WHERE card = cards.key AND to_status = 'blocked' ORDER BY seq DESC LIMIT 1)`,
 }
 
 func (s *SQL) insertImportedCard(ctx context.Context, tx *sql.Tx, hash string, c BoardCard) error {

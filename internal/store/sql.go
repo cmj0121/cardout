@@ -44,7 +44,8 @@ const (
 	timeLayout = "2006-01-02T15:04:05.000Z"
 	cardCols   = "key, repo, id, type, status, subject, summary, ac, parent, rank, pick_at, pick_agent, branch, pr, created_at, updated_at, " +
 		"lease_at, passed_at, verify_failures, review_rounds, merge_checks, merge_due_at, verify_base, agent, model, issue_number, issue_url, " +
-		"issue_sync_error, issue_sync_attempts, issue_sync_at, stacked_on, depends_on, block_cause, pick_model, routine, round"
+		"issue_sync_error, issue_sync_attempts, issue_sync_at, stacked_on, depends_on, block_cause, pick_model, routine, round, " +
+		"queue_at, queue_actor_kind, queue_actor_name, block_at, block_actor_kind, block_actor_name, block_text"
 )
 
 var hashPattern = regexp.MustCompile(`^[0-9A-F]{8}$`)
@@ -1256,7 +1257,7 @@ func (s *SQL) GetCard(ctx context.Context, key string) (Card, error) {
 	var c Card
 	err := s.read(ctx, func(q querier) error {
 		var err error
-		c, err = s.mustFind(ctx, q, key)
+		c, err = s.fullCard(ctx, q, key)
 		return err
 	})
 	return c, err
@@ -1357,7 +1358,7 @@ func (s *SQL) CreateCard(ctx context.Context, in NewCard, by Actor) (Card, error
 		if err != nil {
 			return err
 		}
-		card, err = s.mustFind(ctx, tx, key)
+		card, err = s.fullCard(ctx, tx, key)
 		return err
 	})
 	return card, err
@@ -1739,8 +1740,8 @@ func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor)
 			}
 		}
 		if len(changed) == 0 && linked == "" {
-			card = c
-			return nil
+			card, err = s.fullCard(ctx, tx, key)
+			return err
 		}
 		acJSON, err := json.Marshal(next.AC)
 		if err != nil {
@@ -1783,7 +1784,7 @@ func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor)
 				return err
 			}
 		}
-		card, err = s.mustFind(ctx, tx, key)
+		card, err = s.fullCard(ctx, tx, key)
 		return err
 	})
 	return card, err
@@ -1938,7 +1939,7 @@ func (s *SQL) Comment(ctx context.Context, key, text string, by Actor) (Card, er
 				return err
 			}
 		}
-		card, err = s.mustFind(ctx, tx, key)
+		card, err = s.fullCard(ctx, tx, key)
 		return err
 	})
 	return card, err
@@ -1970,12 +1971,18 @@ func (s *SQL) closeCard(ctx context.Context, key, text string, landed bool, by A
 		if err != nil {
 			return err
 		}
-		out.Card, out.StackedBlocked, err = s.moveStatus(ctx, tx, c, "closed", BlockUnknown, "close", reason, by, dropPick, !landed)
-		if err != nil || !landed || c.Status == "merged" {
+		_, out.StackedBlocked, err = s.moveStatus(ctx, tx, c, "closed", BlockUnknown, "close", reason, by, dropPick, !landed)
+		if err != nil {
 			return err
 		}
-		out.StackedRestarted, err = s.restartStacked(ctx, tx, c.Key,
-			fmt.Sprintf("Base %s landed on the default branch and was closed; merge checks start over", c.Key), by)
+		if landed && c.Status != "merged" {
+			out.StackedRestarted, err = s.restartStacked(ctx, tx, c.Key,
+				fmt.Sprintf("Base %s landed on the default branch and was closed; merge checks start over", c.Key), by)
+			if err != nil {
+				return err
+			}
+		}
+		out.Card, err = s.fullCard(ctx, tx, c.Key)
 		return err
 	})
 	return out, err
@@ -2036,10 +2043,11 @@ func (s *SQL) Unblock(ctx context.Context, key, to, text string, by Actor) (Card
 		if err != nil {
 			return err
 		}
-		if card, err = s.setStatus(ctx, tx, c, to, "status", reason, by, dropPick+resetMerge+", verify_failures = 0, review_rounds = 0"); err != nil {
+		if _, err = s.setStatus(ctx, tx, c, to, "status", reason, by, dropPick+resetMerge+", verify_failures = 0, review_rounds = 0"); err != nil {
 			return err
 		}
-		return nil
+		card, err = s.fullCard(ctx, tx, key)
+		return err
 	})
 	return card, err
 }
@@ -3051,7 +3059,11 @@ func (s *SQL) PickCard(ctx context.Context, key string, model *string, by Actor)
 			return err
 		}
 		if (c.Status == "queued" || isGoal(c)) && r.OnMissingAC && len(c.AC) == 0 {
-			card, err = s.setStatusCause(ctx, tx, c, "blocked", BlockMissingAC, "block", "missing acceptance criteria", by, dropPick)
+			_, err = s.setStatusCause(ctx, tx, c, "blocked", BlockMissingAC, "block", "missing acceptance criteria", by, dropPick)
+			if err != nil {
+				return err
+			}
+			card, err = s.fullCard(ctx, tx, key)
 			return err
 		}
 		text := "Picked"
@@ -3069,7 +3081,7 @@ func (s *SQL) PickCard(ctx context.Context, key string, model *string, by Actor)
 			s.q("UPDATE cards SET pick_at = updated_at, lease_at = updated_at, pick_agent = ?, pick_model = ?, pick_token_hash = ? WHERE key = ?"), by.Name, model, hash, key); err != nil {
 			return err
 		}
-		if card, err = s.mustFind(ctx, tx, key); err != nil {
+		if card, err = s.fullCard(ctx, tx, key); err != nil {
 			return err
 		}
 		card.PickToken = token
@@ -3089,7 +3101,7 @@ func (s *SQL) holderWrite(ctx context.Context, key string, by Actor, fn func(tx 
 		if err := fn(tx, c, by); err != nil {
 			return err
 		}
-		card, err = s.mustFind(ctx, tx, key)
+		card, err = s.fullCard(ctx, tx, key)
 		return err
 	})
 	return card, err
@@ -3312,8 +3324,8 @@ func (s *SQL) StackCard(ctx context.Context, key string, base *string, by Actor)
 			b = &k
 		}
 		if equalPtr(b, c.StackedOn) {
-			card = c
-			return nil
+			card, err = s.fullCard(ctx, tx, key)
+			return err
 		}
 		text := "Stack cleared"
 		if b != nil {
@@ -3326,7 +3338,7 @@ func (s *SQL) StackCard(ctx context.Context, key string, base *string, by Actor)
 		if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET stacked_on = ?"+renew+" WHERE key = ?"), b, key); err != nil {
 			return err
 		}
-		card, err = s.mustFind(ctx, tx, key)
+		card, err = s.fullCard(ctx, tx, key)
 		return err
 	})
 	return card, err
@@ -3381,8 +3393,8 @@ func (s *SQL) DependCard(ctx context.Context, key string, deps []string, by Acto
 			return err
 		}
 		if slices.Equal(d, c.DependsOn) {
-			card = c
-			return nil
+			card, err = s.fullCard(ctx, tx, key)
+			return err
 		}
 		if err := s.touch(ctx, tx, key, by, "link", dependsText(d), "", ""); err != nil {
 			return err
@@ -3395,7 +3407,7 @@ func (s *SQL) DependCard(ctx context.Context, key string, deps []string, by Acto
 		if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET depends_on = ?"+renew+" WHERE key = ?"), j, key); err != nil {
 			return err
 		}
-		card, err = s.mustFind(ctx, tx, key)
+		card, err = s.fullCard(ctx, tx, key)
 		return err
 	})
 	return card, err
@@ -3701,6 +3713,19 @@ func (s *SQL) logEvent(ctx context.Context, tx *sql.Tx, key, at string, by Actor
 	_, err := tx.ExecContext(ctx,
 		s.q("INSERT INTO activity (card, at, actor_kind, actor_name, actor_member, kind, text, from_status, to_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"),
 		key, at, by.Kind, by.Name, cmp.Or(by.Member, tokenMember(ctx)), kind, text, nullable(from), nullable(to))
+	if err != nil {
+		return err
+	}
+	if kind == "queue" {
+		if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET queue_at = ?, queue_actor_kind = ?, queue_actor_name = ? WHERE key = ?"),
+			at, by.Kind, by.Name, key); err != nil {
+			return err
+		}
+	}
+	if to == "blocked" {
+		_, err = tx.ExecContext(ctx, s.q("UPDATE cards SET block_at = ?, block_actor_kind = ?, block_actor_name = ?, block_text = ? WHERE key = ?"),
+			at, by.Kind, by.Name, text, key)
+	}
 	return err
 }
 
@@ -3735,12 +3760,22 @@ func (s *SQL) mustFind(ctx context.Context, q querier, key string) (Card, error)
 	return cards[0], nil
 }
 
+// fullCard is mustFind with the card's activity, for a method that returns one card.
+func (s *SQL) fullCard(ctx context.Context, q querier, key string) (Card, error) {
+	c, err := s.mustFind(ctx, q, key)
+	if err != nil {
+		return Card{}, err
+	}
+	c.Activity, err = s.exportActivity(ctx, q, key)
+	return c, err
+}
+
 func (s *SQL) ranked(ctx context.Context, q querier, repo string) ([]Card, error) {
 	return s.loadCards(ctx, q, "repo = ?", repo)
 }
 
-// loadCards returns the cards matching where in rank order, each with its activity
-// and an epic's or story's derived status.
+// loadCards returns the cards matching where in rank order, each with an epic's or story's
+// derived status and without its activity (see fullCard).
 func (s *SQL) loadCards(ctx context.Context, q querier, where string, args ...any) ([]Card, error) {
 	where = "(" + where + ")" + hashScope(ctx, "repo")
 	cards, err := s.scanCards(ctx, q, "SELECT "+cardCols+", (SELECT p.type FROM cards AS p WHERE p.key = cards.parent) FROM cards WHERE "+where+" ORDER BY rank, id", args...)
@@ -3749,10 +3784,8 @@ func (s *SQL) loadCards(ctx context.Context, q querier, where string, args ...an
 	}
 	statuses := map[string]map[string]string{}
 	derived := map[string]map[string]bool{}
-	index := make(map[string]int, len(cards))
 	for i := range cards {
 		c := &cards[i]
-		index[c.Key] = i
 		if (c.Type != "epic" && c.Type != "story") || c.Status == "closed" {
 			continue
 		}
@@ -3767,31 +3800,10 @@ func (s *SQL) loadCards(ctx context.Context, q querier, where string, args ...an
 	}
 	for i := range cards {
 		if cards[i].Status != "blocked" {
-			cards[i].BlockCause = nil
+			cards[i].BlockCause, cards[i].LastBlock = nil, nil
 		}
 	}
-	rows, err := q.QueryContext(ctx,
-		s.q("SELECT card, at, actor_kind, actor_name, actor_member, kind, text, from_status, to_status FROM activity WHERE card IN (SELECT key FROM cards WHERE "+where+") ORDER BY seq"),
-		args...)
-	if err != nil {
-		return nil, err
-	}
-	defer closeQuietly(rows)
-	for rows.Next() {
-		var key string
-		var e Event
-		var from, to sql.NullString
-		if err := rows.Scan(&key, &e.At, &e.Actor.Kind, &e.Actor.Name, &e.Actor.Member, &e.Kind, &e.Text, &from, &to); err != nil {
-			return nil, err
-		}
-		e.From, e.To = from.String, to.String
-		i, ok := index[key]
-		if !ok {
-			continue
-		}
-		cards[i].Activity = append(cards[i].Activity, e)
-	}
-	return cards, rows.Err()
+	return cards, nil
 }
 
 func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...any) ([]Card, error) {
@@ -3811,10 +3823,12 @@ func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...an
 		var syncError, syncAt sql.NullString
 		var syncAttempts int
 		var deps, parentType sql.NullString
+		var queueAt, queueKind, queueName, blockAt, blockKind, blockName, blockText sql.NullString
 		if err := rows.Scan(&c.Key, &c.Repo, &c.ID, &c.Type, &c.Status, &c.Subject, &c.Summary, &ac,
 			&c.Parent, &c.Rank, &pickAt, &pickAgent, &c.Branch, &c.PR, &c.CreatedAt, &c.UpdatedAt,
 			&leaseAt, &c.PassedAt, &c.VerifyFailures, &c.ReviewRounds, &c.MergeChecks, &c.MergeDueAt, &c.VerifyBase, &c.Agent, &c.Model,
-			&issueNumber, &issueURL, &syncError, &syncAttempts, &syncAt, &c.StackedOn, &deps, &c.BlockCause, &pickModel, &c.Routine, &c.Round, &parentType); err != nil {
+			&issueNumber, &issueURL, &syncError, &syncAttempts, &syncAt, &c.StackedOn, &deps, &c.BlockCause, &pickModel, &c.Routine, &c.Round,
+			&queueAt, &queueKind, &queueName, &blockAt, &blockKind, &blockName, &blockText, &parentType); err != nil {
 			return nil, err
 		}
 		if parentType.Valid {
@@ -3842,7 +3856,12 @@ func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...an
 		if pickAt.Valid {
 			c.Pick = &Pick{At: pickAt.String, Agent: pickAgent.String, Model: pickModel}
 		}
-		c.Activity = []Event{}
+		if queueAt.Valid {
+			c.LastQueue = &EventRef{At: queueAt.String, Actor: Actor{Kind: queueKind.String, Name: queueName.String}}
+		}
+		if blockAt.Valid {
+			c.LastBlock = &EventRef{At: blockAt.String, Actor: Actor{Kind: blockKind.String, Name: blockName.String}, Text: blockText.String}
+		}
 		cards = append(cards, c)
 		leases = append(leases, leaseAt)
 	}

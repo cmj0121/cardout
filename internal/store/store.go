@@ -26,6 +26,13 @@ type Event struct {
 	To    string `json:"to,omitempty"`
 }
 
+// EventRef is the part of one event a card carries outside its activity log.
+type EventRef struct {
+	At    string `json:"at"`
+	Actor Actor  `json:"actor"`
+	Text  string `json:"text,omitempty"`
+}
+
 type Pick struct {
 	At         string  `json:"at"` // when picked
 	Agent      string  `json:"agent"`
@@ -120,7 +127,13 @@ type Card struct {
 	Issue     *Issue   `json:"issue"` // the GitHub issue it was imported from; null = none
 	CreatedAt string   `json:"createdAt"`
 	UpdatedAt string   `json:"updatedAt"`
-	Activity  []Event  `json:"activity"` // never nil; ordered by insertion (seq)
+	// Activity is the card's log, ordered by insertion (seq), on a read or write of one card: never
+	// nil there. A list or tree does not load it: nil, and no key in JSON.
+	Activity []Event `json:"activity,omitzero"`
+	// LastQueue is the card's latest queue event, kept when it is unqueued; nil when never queued.
+	LastQueue *EventRef `json:"lastQueue,omitempty"`
+	// LastBlock is the latest event that moved the card into blocked, with its text; nil unless blocked.
+	LastBlock *EventRef `json:"lastBlock,omitempty"`
 
 	PassedAt       *string  `json:"passedAt"` // null until card_pass
 	VerifyFailures int      `json:"verifyFailures"`
