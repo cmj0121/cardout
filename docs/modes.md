@@ -609,8 +609,8 @@ Then set all three variables together; some without the others stop the server a
 | `CARDOUT_GITHUB_APP_KEY_FILE`   | Instead of the key: the path of its `.pem` file. Not with the key itself.   |
 | `CARDOUT_GITHUB_WEBHOOK_SECRET` | The App's webhook secret. Removed once read.                                |
 
-The key file is read once at start, like the key. With docker compose, mount it in a `compose.override.yaml` next to
-`compose.yaml` (git ignores it, and `make up` picks it up) and point the variable at the path inside the container:
+The key file is read once at start, like the key. With docker compose, mount it in a `compose.override.yaml` in the
+repository root (git ignores it, and `make up` picks it up) and point the variable at the path inside the container:
 
 ```yaml
 services:
@@ -910,14 +910,14 @@ The `pg` profile's `POSTGRES_USER` (`cardout`) does not fit. The image creates t
 makes it a superuser, so it skips the policies. Keep it as the administrator for `psql`, backups and upgrades, and
 give CardOut a role of its own, here `cardout_app`:
 
-1. Stop every CardOut server; with Compose, `docker compose stop cardout-blue cardout-green`.
+1. Stop every CardOut server; with Compose, `deploy/compose.sh dc stop cardout-blue cardout-green`.
 2. As the administrator, connected to CardOut's database, create the role and hand it the database, its tables and
    its functions. Pick a password with no characters that need escaping in a URL, such as one from
    `openssl rand -hex 24`. On a new, empty database the loops find nothing, and the server creates the tables as
    `cardout_app` on its first start:
 
    ```sh
-   docker compose --profile pg exec -T postgres psql -U cardout -d cardout -v ON_ERROR_STOP=1 <<'SQL'
+   deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d cardout -v ON_ERROR_STOP=1 <<'SQL'
    CREATE ROLE cardout_app LOGIN PASSWORD '<app password>' NOSUPERUSER NOBYPASSRLS;
    ALTER DATABASE cardout OWNER TO cardout_app;
    DO $$
@@ -994,7 +994,7 @@ make restore FILE=cardout-backup.db    # stops the colors, restores, starts the 
 `make backup` refuses a `FILE` that already exists and writes it mode `0600`. `make restore` stops the colors as
 `make import` does, and leaves the replaced database in the volume as `cardout.db.pre-restore-<time>`. To restore a
 snapshot, copy it out of the volume first, for example
-`docker compose run --rm --no-deps -T --entrypoint cat cardout-blue /data/snapshots/<name>.db > snapshot.db`, then
+`deploy/compose.sh dc run --rm --no-deps -T --entrypoint cat cardout-blue /data/snapshots/<name>.db > snapshot.db`, then
 `make restore FILE=snapshot.db`.
 
 **PostgreSQL.** Use PostgreSQL's own tools; `cardout backup`, `restore` and `snapshot` refuse a `postgres` driver.
@@ -1017,9 +1017,9 @@ pg_restore --clean --if-exists --no-owner -d "$CARDOUT_DB_DSN" cardout.dump
 ```
 
 With Compose, run them in the `postgres` service:
-`(umask 077; docker compose --profile pg exec -T postgres pg_dump -Fc -U cardout cardout > cardout.dump)`, and,
-with the colors stopped (`docker compose stop cardout-blue cardout-green`),
-`docker compose --profile pg exec -T postgres pg_restore --clean --if-exists --no-owner -U cardout -d cardout < cardout.dump`,
+`(umask 077; deploy/compose.sh dc --profile pg exec -T postgres pg_dump -Fc -U cardout cardout > cardout.dump)`, and,
+with the colors stopped (`deploy/compose.sh dc stop cardout-blue cardout-green`),
+`deploy/compose.sh dc --profile pg exec -T postgres pg_restore --clean --if-exists --no-owner -U cardout -d cardout < cardout.dump`,
 then `make up`. Once CardOut connects as a role of its own, add `--role cardout_app` to that `pg_restore`, so the
 restored tables are that role's again and not the superuser's.
 
@@ -1297,7 +1297,7 @@ out of rotation before it goes away:
 After 5 seconds, or at once on a second signal, open event and `GET /mcp` streams are cancelled, running requests,
 MCP tool calls included, get up to 5 seconds to finish while the HTTP server shuts down, and the database closes.
 Allow 15 seconds before a hard kill:
-`compose.yaml` sets `stop_grace_period: 15s`, and with plain `docker run` pass `--stop-timeout 15` or use
+`deploy/compose.yaml` sets `stop_grace_period: 15s`, and with plain `docker run` pass `--stop-timeout 15` or use
 `docker stop -t 15`, since Docker's default 10 seconds equals drain plus shutdown. The drain helps only behind a
 load balancer that polls `/readyz`; the image's 30-second `HEALTHCHECK` will not notice it. In a terminal, Ctrl-C
 waits out the drain; press it twice to skip it.
@@ -1437,7 +1437,7 @@ non-GitHub hosts. A bind mount in place of the volume must be writable by that u
   are on `example.invalid`, so the merge loop logs a fetch error for each of them; that is expected.
 - **`/metrics`.** In public mode, requests from the host reach the container through Docker's NAT, not loopback, so
   they get `404`; read the metrics from inside the container, for example
-  `docker compose --profile green exec cardout-blue wget -qO- http://127.0.0.1:8080/metrics` (or `cardout-green`
+  `deploy/compose.sh dc --profile green exec cardout-blue wget -qO- http://127.0.0.1:8080/metrics` (or `cardout-green`
   when that color is the one serving). In service mode, scrape it from the host
   with the bearer token.
 - **GitHub sign-in only in service mode.** In public mode [sign-in](#github-sign-in) is loopback-only, so with the
@@ -1446,6 +1446,10 @@ non-GitHub hosts. A bind mount in place of the volume must be writable by that u
   `<--public-url>/auth/github/callback`; the API and the agent tools take the token or an OAuth access token.
 
 ### Compose
+
+The stack is `deploy/compose.yaml`, run with the repository root as its project directory, so `.env`,
+`compose.override.yaml` and the volumes are the root's. For a compose command no make target covers, use
+`deploy/compose.sh dc <args>` from the root: it is `docker compose` on that file with the root's override added.
 
 `make up` is the way to start this stack. It builds `cardout:local`, starts Caddy on host port `CARDOUT_HOST_PORT`
 (default 8080) and one CardOut
@@ -1628,8 +1632,8 @@ stopped, since it would only report not ready, and prints the steps to finish by
 
 ```text
 make up: rollback failed; the previous version is stopped and nothing serves. To finish by hand:
-  1. docker compose run --rm --no-deps cardout-blue migrate down-to 33
-     (on SQLite, if that fails: docker compose run --rm --no-deps cardout-blue restore --file /data/snapshots/<newest>.db)
+  1. deploy/compose.sh dc run --rm --no-deps cardout-blue migrate down-to 33
+     (on SQLite, if that fails: deploy/compose.sh dc run --rm --no-deps cardout-blue restore --file /data/snapshots/<newest>.db)
   2. docker start <id>
 See Rollback in docs/modes.md.
 ```
@@ -1637,7 +1641,7 @@ See Rollback in docs/modes.md.
 1. Read the error above the message, then run `migrate down-to` with the version it names. `cardout-blue` runs the
    newly built image, which holds the down migrations.
 2. On SQLite, when the down migration fails, restore the snapshot `make up` took before the switch instead. List
-   them with `docker compose run --rm --no-deps --entrypoint ls cardout-blue /data/snapshots` and pick the newest.
+   them with `deploy/compose.sh dc run --rm --no-deps --entrypoint ls cardout-blue /data/snapshots` and pick the newest.
    Rows written between that snapshot and the switch are lost, and the replaced database is kept as
    `cardout.db.pre-restore-<time>`. On PostgreSQL, restore your latest `pg_dump` (see
    [Backup and restore](#backup-and-restore)).
@@ -1657,9 +1661,9 @@ see [Pulled before dumping](#pulled-before-dumping).
    running 17 container holds and dump everything to a file:
 
    ```sh
-   docker compose --profile pg --profile green stop cardout-blue cardout-green
-   docker compose --profile pg exec -T postgres psql -U cardout -d cardout -c 'SELECT count(*) FROM cards'
-   (umask 077; docker compose --profile pg exec -T postgres pg_dumpall -U cardout > cardout-pg17.sql)
+   deploy/compose.sh dc --profile pg --profile green stop cardout-blue cardout-green
+   deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d cardout -c 'SELECT count(*) FROM cards'
+   (umask 077; deploy/compose.sh dc --profile pg exec -T postgres pg_dumpall -U cardout > cardout-pg17.sql)
    ```
 
    The dump holds all of your data and the role's password hash. Keep it outside the repository, readable only by
@@ -1668,16 +1672,16 @@ see [Pulled before dumping](#pulled-before-dumping).
 2. Stop the stack. The old `pg-data` volume is left as it is; Docker cannot rename volumes.
 
    ```sh
-   docker compose --profile pg down
+   deploy/compose.sh dc --profile pg down
    ```
 
 3. Pull this version and start it on 19, which creates the new, empty `pg-data-19` volume. Restore the dump into
    it:
 
    ```sh
-   docker compose --profile pg up -d postgres
-   docker compose --profile pg exec -T postgres psql -U cardout -d cardout -f - < cardout-pg17.sql
-   docker compose --profile pg exec -T postgres psql -U cardout -d cardout -c 'SELECT count(*) FROM cards'
+   deploy/compose.sh dc --profile pg up -d postgres
+   deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d cardout -f - < cardout-pg17.sql
+   deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d cardout -c 'SELECT count(*) FROM cards'
    CARDOUT_DB_DRIVER=postgres make up
    ```
 
@@ -1719,7 +1723,7 @@ If the stack already started on 19, CardOut is running on the empty `pg-data-19`
 3. Remove the override, then stop the stack and drop the empty 19 volume:
 
    ```sh
-   docker compose --profile pg down
+   deploy/compose.sh dc --profile pg down
    docker volume rm <project>_pg-data-19
    ```
 
@@ -1751,7 +1755,7 @@ Pushing a tag that starts with `v` runs `.github/workflows/release.yml`, which r
 
 Base images are pinned by tag and digest, and actions by commit SHA; Dependabot (`.github/dependabot.yml`) opens a
 weekly pull request to bump them and the Go modules. It does not bump the `postgres` service image in
-`ci.yml`; keep that one in sync with `compose.yaml` by hand.
+`ci.yml`; keep that one in sync with `deploy/compose.yaml` by hand.
 
 A new GHCR package starts private. After the first release, make it public once under the package's settings on
 GitHub. To check the release locally without publishing, run:
