@@ -12,11 +12,10 @@ import (
 	"time"
 
 	"github.com/cmj0121/cardout/internal/core"
-	"github.com/cmj0121/cardout/internal/store"
 )
 
 // exported decodes a successful export answer as a board file, which refuses unknown fields.
-func exported(t *testing.T, rec *httptest.ResponseRecorder, slug string) store.BoardFile {
+func exported(t *testing.T, rec *httptest.ResponseRecorder, slug string) core.BoardFile {
 	t.Helper()
 	if rec.Code != http.StatusOK {
 		t.Fatalf("export %s = %d %s", slug, rec.Code, rec.Body)
@@ -27,11 +26,11 @@ func exported(t *testing.T, rec *httptest.ResponseRecorder, slug string) store.B
 	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
 		t.Fatalf("Content-Type = %q", ct)
 	}
-	b, err := store.ReadBoard(bytes.NewReader(rec.Body.Bytes()))
+	b, err := core.ReadBoard(bytes.NewReader(rec.Body.Bytes()))
 	if err != nil {
 		t.Fatalf("export %s: %v", slug, err)
 	}
-	if b.Format != store.BoardFormat || b.Version != store.BoardVersion {
+	if b.Format != core.BoardFormat || b.Version != core.BoardVersion {
 		t.Fatalf("export %s = %s v%d", slug, b.Format, b.Version)
 	}
 	return b

@@ -10,7 +10,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/core"
-	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
 
 // ExportCmd writes the board as JSON. File "-" is stdout.
@@ -24,7 +24,7 @@ func (c *ExportCmd) Run(logger zerolog.Logger) (err error) {
 		return err
 	}
 	ctx := context.Background()
-	st, err := openDB(ctx, cfg, nil, logger, store.WithoutMigrate())
+	st, err := openDB(ctx, cfg, nil, logger, sqlstore.WithoutMigrate())
 	if err != nil {
 		return err
 	}
@@ -34,7 +34,7 @@ func (c *ExportCmd) Run(logger zerolog.Logger) (err error) {
 		return err
 	}
 	if c.File == "-" {
-		return store.WriteBoard(os.Stdout, board)
+		return core.WriteBoard(os.Stdout, board)
 	}
 	f, err := os.OpenFile(c.File, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
@@ -44,7 +44,7 @@ func (c *ExportCmd) Run(logger zerolog.Logger) (err error) {
 	if err := f.Chmod(0o600); err != nil {
 		return err
 	}
-	return store.WriteBoard(f, board)
+	return core.WriteBoard(f, board)
 }
 
 // ImportCmd reads a board JSON file. File "-" is stdin.
@@ -59,7 +59,7 @@ func (c *ImportCmd) Run(logger zerolog.Logger) (err error) {
 		return err
 	}
 	ctx := context.Background()
-	release, err := store.TryLeader(ctx, cfg)
+	release, err := sqlstore.TryLeader(ctx, cfg)
 	if err != nil {
 		if core.CodeOf(err) == core.Busy {
 			return errors.New("the server holds the database lock; stop it before import")
@@ -71,7 +71,7 @@ func (c *ImportCmd) Run(logger zerolog.Logger) (err error) {
 	if err != nil {
 		return err
 	}
-	st, err := openDB(ctx, cfg, nil, logger, store.WithLeaderFence())
+	st, err := openDB(ctx, cfg, nil, logger, sqlstore.WithLeaderFence())
 	if err != nil {
 		return err
 	}
@@ -84,18 +84,18 @@ func (c *ImportCmd) Run(logger zerolog.Logger) (err error) {
 	return nil
 }
 
-func readBoardFile(path string) (_ store.BoardFile, err error) {
+func readBoardFile(path string) (_ core.BoardFile, err error) {
 	if path != "-" {
 		f, openErr := os.Open(path)
 		if openErr != nil {
-			return store.BoardFile{}, openErr
+			return core.BoardFile{}, openErr
 		}
 		defer closeInto(&err, f)
-		return store.ReadBoard(f)
+		return core.ReadBoard(f)
 	}
-	board, err := store.ReadBoard(os.Stdin)
+	board, err := core.ReadBoard(os.Stdin)
 	if err != nil {
-		return store.BoardFile{}, fmt.Errorf("import: %w", err)
+		return core.BoardFile{}, fmt.Errorf("import: %w", err)
 	}
 	return board, nil
 }

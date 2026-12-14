@@ -13,7 +13,7 @@ import (
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/secret"
-	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
 
 const testToken = "ghp_secretvalue123"
@@ -24,7 +24,7 @@ func newSecretAPI(t *testing.T) *apiEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return newAPI(t, store.WithSecret(box))
+	return newAPI(t, sqlstore.WithSecret(box))
 }
 
 // noToken fails when any response of e (repo list included) carries the token.
@@ -205,7 +205,7 @@ func TestRefreshUndecryptableToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	rd := newFakeReader()
-	e2 := &apiEnv{h: newTestServer(zerolog.Nop(), openStoreAt(t, e.path, store.WithSecret(other)), WithReader(rd)), path: e.path, rd: rd}
+	e2 := &apiEnv{h: newTestServer(zerolog.Nop(), openStoreAt(t, e.path, sqlstore.WithSecret(other)), WithReader(rd)), path: e.path, rd: rd}
 	r := ok[core.Repo](t, e2, "POST", "/api/v1/repos/"+repoA+"/refresh", "", 200)
 	if r.ReadStatus != "unreadable" || r.LastReadError == nil || !strings.Contains(*r.LastReadError, "enter it again") || !r.HasToken {
 		t.Errorf("refresh = %+v", r)

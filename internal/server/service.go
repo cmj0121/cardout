@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/subtle"
 	"errors"
 	"io/fs"
@@ -37,11 +38,17 @@ func WithService(cfg ServiceConfig) Option {
 
 var errBadCredential = errors.New("bad credential")
 
+// serviceStore is what authenticating a request needs of the store.
+type serviceStore interface {
+	AgentTokenAuth(ctx context.Context, value string) (core.TokenAuth, error)
+	OwnerLogin(ctx context.Context, ownerEmail string) (string, int64, error)
+}
+
 // service authenticates requests in service mode; au is nil when GitHub sign-in is off.
 type service struct {
 	cfg    ServiceConfig
 	au     *auth
-	st     store.Store
+	st     serviceStore
 	assets fs.FS // the board's files, open so a signed-out browser can show the sign-in screen
 	logger zerolog.Logger
 	lim    *limiter // counts a refused request against its address, which the limiter never sees

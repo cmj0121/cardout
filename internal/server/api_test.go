@@ -23,6 +23,7 @@ import (
 
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
 
 const (
@@ -32,9 +33,9 @@ const (
 
 func ka(id int) string { return "CO-" + repoA + "-" + strconv.Itoa(id) }
 
-func openStoreAt(t *testing.T, path string, opts ...store.Option) store.Store {
+func openStoreAt(t *testing.T, path string, opts ...sqlstore.Option) store.Store {
 	t.Helper()
-	st, err := store.OpenSQLite(context.Background(), path, append([]store.Option{store.WithRand(testHashes())}, opts...)...)
+	st, err := sqlstore.OpenSQLite(context.Background(), path, append([]sqlstore.Option{sqlstore.WithRand(testHashes())}, opts...)...)
 	if err != nil {
 		t.Fatalf("OpenSQLite: %v", err)
 	}
@@ -63,7 +64,7 @@ type apiEnv struct {
 	st   store.Store
 }
 
-func newAPI(t *testing.T, opts ...store.Option) *apiEnv {
+func newAPI(t *testing.T, opts ...sqlstore.Option) *apiEnv {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "cardout.db")
 	rd := newFakeReader()

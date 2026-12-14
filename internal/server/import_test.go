@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/cmj0121/cardout/internal/core"
-	"github.com/cmj0121/cardout/internal/store"
 )
 
 // spaces is an endless body of blanks.
@@ -40,9 +39,9 @@ func (e *tokEnv) upload(t *testing.T, cookie *http.Cookie, path string, body io.
 	return rec
 }
 
-func preview(t *testing.T, rec *httptest.ResponseRecorder) store.ImportPreview {
+func preview(t *testing.T, rec *httptest.ResponseRecorder) core.ImportPreview {
 	t.Helper()
-	var p store.ImportPreview
+	var p core.ImportPreview
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &p) != nil {
 		t.Fatalf("import = %d %s", rec.Code, rec.Body)
 	}
@@ -67,7 +66,7 @@ func TestImportAPI(t *testing.T) {
 	here := rec.Body.String()
 	// the same board under hashes this server does not hold, as another server exported it
 	moved := strings.NewReplacer(e.r1, "0000F00D", e.r2, "0000BEEF").Replace(here)
-	var probe store.BoardFile
+	var probe core.BoardFile
 	if err := json.Unmarshal([]byte(moved), &probe); err != nil || probe.Repositories[0].Hash == e.r1 {
 		t.Fatalf("moved file = %v", err)
 	}

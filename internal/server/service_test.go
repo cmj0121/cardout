@@ -21,6 +21,7 @@ import (
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
 
 const (
@@ -48,7 +49,7 @@ func newSvcEnv(t *testing.T) *svcEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := openStoreAt(t, t.TempDir()+"/cardout.db", store.WithSecret(box))
+	st := openStoreAt(t, t.TempDir()+"/cardout.db", sqlstore.WithSecret(box))
 	ctx := context.Background()
 	repo, err := st.CreateRepo(ctx, core.NewRepo{URL: "https://example.invalid/cmj/cardout"})
 	if err != nil {

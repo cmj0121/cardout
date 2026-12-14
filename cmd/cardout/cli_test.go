@@ -16,7 +16,7 @@ import (
 
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/server"
-	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
 
 // useSQLite points the database settings at a fresh SQLite file and returns its path.
@@ -31,7 +31,7 @@ func useSQLite(t *testing.T) string {
 // holdLeader takes the leader lock of dsn until the test ends.
 func holdLeader(t *testing.T, dsn string) {
 	t.Helper()
-	release, err := store.TryLeader(context.Background(), store.Config{Driver: "sqlite", DSN: dsn})
+	release, err := sqlstore.TryLeader(context.Background(), sqlstore.Config{Driver: "sqlite", DSN: dsn})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func swapFile(t *testing.T, std **os.File, input string) *os.File {
 func TestBoardCommandsRejectUnknownDriver(t *testing.T) {
 	cmds := map[string]interface{ Run(zerolog.Logger) error }{
 		"export":  &ExportCmd{File: "-"},
-		"import":  &ImportCmd{File: "-", OnConflict: store.OnConflictRefuse},
+		"import":  &ImportCmd{File: "-", OnConflict: core.OnConflictRefuse},
 		"down-to": &MigrateDownToCmd{Version: 1},
 		"version": &MigrateVersionCmd{},
 	}
@@ -77,7 +77,7 @@ func TestBoardCommandsRejectUnknownDriver(t *testing.T) {
 }
 
 func TestExportToStdout(t *testing.T) {
-	st, err := store.OpenSQLite(context.Background(), useSQLite(t))
+	st, err := sqlstore.OpenSQLite(context.Background(), useSQLite(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestExportToStdout(t *testing.T) {
 	if _, err := out.Seek(0, io.SeekStart); err != nil {
 		t.Fatal(err)
 	}
-	board, err := store.ReadBoard(out)
+	board, err := core.ReadBoard(out)
 	if err != nil {
 		t.Fatalf("stdout is not a board file: %v", err)
 	}
@@ -105,7 +105,7 @@ func TestExportErrors(t *testing.T) {
 		t.Fatalf("export from an unopenable database: err = %v", err)
 	}
 
-	st, err := store.OpenSQLite(context.Background(), useSQLite(t))
+	st, err := sqlstore.OpenSQLite(context.Background(), useSQLite(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,8 +128,8 @@ func TestExportDoesNotMigrate(t *testing.T) {
 		t.Fatalf("a refused export left a file at %s: %v", dsn, err)
 	}
 
-	cfg := store.Config{Driver: "sqlite", DSN: dsn}
-	st, err := store.Open(ctx, cfg)
+	cfg := sqlstore.Config{Driver: "sqlite", DSN: dsn}
+	st, err := sqlstore.Open(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestExportDoesNotMigrate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	older, err := store.MigrateDownTo(ctx, cfg, 5)
+	older, err := sqlstore.MigrateDownTo(ctx, cfg, 5)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestExportDoesNotMigrate(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("schema is at version %d and this binary expects %d", older, latest)) {
 		t.Fatalf("export from an older schema: err = %v", err)
 	}
-	st, err = store.Open(ctx, cfg, store.WithoutMigrate())
+	st, err = sqlstore.Open(ctx, cfg, sqlstore.WithoutMigrate())
 	if err == nil {
 		st.Close()
 		t.Fatal("the refused export migrated the schema")
@@ -155,7 +155,7 @@ func TestExportDoesNotMigrate(t *testing.T) {
 }
 
 func TestImportFromStdin(t *testing.T) {
-	st, err := store.OpenSQLite(context.Background(), filepath.Join(t.TempDir(), "src.db"))
+	st, err := sqlstore.OpenSQLite(context.Background(), filepath.Join(t.TempDir(), "src.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,16 +168,16 @@ func TestImportFromStdin(t *testing.T) {
 		t.Fatal(err)
 	}
 	var text strings.Builder
-	if err := store.WriteBoard(&text, board); err != nil {
+	if err := core.WriteBoard(&text, board); err != nil {
 		t.Fatal(err)
 	}
 
 	dst := useSQLite(t)
 	swapFile(t, &os.Stdin, text.String())
-	if err := (&ImportCmd{File: "-", OnConflict: store.OnConflictRefuse}).Run(zerolog.Nop()); err != nil {
+	if err := (&ImportCmd{File: "-", OnConflict: core.OnConflictRefuse}).Run(zerolog.Nop()); err != nil {
 		t.Fatal(err)
 	}
-	st, err = store.OpenSQLite(context.Background(), dst)
+	st, err = sqlstore.OpenSQLite(context.Background(), dst)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestImportRefusesUnknownWorkspace(t *testing.T) {
 	swapFile(t, &os.Stdin, `{"format":"cardout-board","version":3,"exportedAt":"2026-06-01T00:00:00.000Z","repositories":[
 		{"hash":"00ABCDEF","workspace":"acme","name":"x","nextId":1,"url":null,"defaultBranch":null,"readStatus":"unknown",
 		"lastReadError":null,"lastReadAt":null,"rulesHash":null,"cursorAt":null,"lastCheckAt":null,"rules":null,"cards":[]}]}`)
-	err := (&ImportCmd{File: "-", OnConflict: store.OnConflictRefuse}).Run(zerolog.Nop())
+	err := (&ImportCmd{File: "-", OnConflict: core.OnConflictRefuse}).Run(zerolog.Nop())
 	if core.CodeOf(err) != core.Invalid || !strings.Contains(err.Error(), "unknown workspace acme; create it first") {
 		t.Fatalf("import into a missing workspace: err = %v", err)
 	}
@@ -202,25 +202,25 @@ func TestImportRefusesUnknownWorkspace(t *testing.T) {
 func TestImportErrors(t *testing.T) {
 	useSQLite(t)
 	swapFile(t, &os.Stdin, "{not json")
-	err := (&ImportCmd{File: "-", OnConflict: store.OnConflictRefuse}).Run(zerolog.Nop())
+	err := (&ImportCmd{File: "-", OnConflict: core.OnConflictRefuse}).Run(zerolog.Nop())
 	if err == nil || !strings.HasPrefix(err.Error(), "import: ") || core.CodeOf(err) != core.Invalid {
 		t.Fatalf("import of bad JSON from stdin: err = %v", err)
 	}
 
 	missing := filepath.Join(t.TempDir(), "none.json")
-	if err := (&ImportCmd{File: missing, OnConflict: store.OnConflictRefuse}).Run(zerolog.Nop()); !errors.Is(err, os.ErrNotExist) {
+	if err := (&ImportCmd{File: missing, OnConflict: core.OnConflictRefuse}).Run(zerolog.Nop()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("import of a missing file: err = %v", err)
 	}
 
 	t.Setenv(dbDSNEnv, filepath.Join(t.TempDir(), "missing", "cardout.db"))
-	if err := (&ImportCmd{File: missing, OnConflict: store.OnConflictRefuse}).Run(zerolog.Nop()); err == nil || strings.Contains(err.Error(), "server holds") {
+	if err := (&ImportCmd{File: missing, OnConflict: core.OnConflictRefuse}).Run(zerolog.Nop()); err == nil || strings.Contains(err.Error(), "server holds") {
 		t.Fatalf("import with an unlockable database: err = %v", err)
 	}
 }
 
 func TestImportRefusedWhileServerHoldsLock(t *testing.T) {
 	holdLeader(t, useSQLite(t))
-	err := (&ImportCmd{File: "-", OnConflict: store.OnConflictRefuse}).Run(zerolog.Nop())
+	err := (&ImportCmd{File: "-", OnConflict: core.OnConflictRefuse}).Run(zerolog.Nop())
 	if err == nil || !strings.Contains(err.Error(), "stop it before import") {
 		t.Fatalf("import under a held lock: err = %v", err)
 	}
@@ -248,7 +248,7 @@ func TestMigrateVersion(t *testing.T) {
 	if got := read(); got != "0\n" {
 		t.Fatalf("no database: stdout %q, want 0", got)
 	}
-	st, err := store.OpenSQLite(context.Background(), dsn)
+	st, err := sqlstore.OpenSQLite(context.Background(), dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +266,7 @@ func TestMigrateVersion(t *testing.T) {
 
 func TestMigrateDownToErrors(t *testing.T) {
 	dsn := useSQLite(t)
-	st, err := store.OpenSQLite(context.Background(), dsn)
+	st, err := sqlstore.OpenSQLite(context.Background(), dsn)
 	if err != nil {
 		t.Fatal(err)
 	}

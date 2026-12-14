@@ -1,10 +1,9 @@
+// The scope of a request, carried in its context: the workspace it may see and the grantees that limit it.
+
 package store
 
 import (
 	"context"
-	"database/sql"
-	"strconv"
-	"strings"
 
 	"github.com/cmj0121/cardout/internal/core"
 )
@@ -27,6 +26,12 @@ func WorkspaceOf(ctx context.Context) (id int64, ok bool) {
 	return id, ok
 }
 
+// Unscoped drops ctx's workspace scope, for a store method that must see a row another
+// workspace holds; every statement it then runs names its workspace itself.
+func Unscoped(ctx context.Context) context.Context {
+	return context.WithValue(ctx, scopeKey{}, nil)
+}
+
 // granteeKey carries, in a context, the member or token whose repo grants limit what it sees.
 type granteeKey struct{}
 
@@ -36,79 +41,15 @@ type granteeKey struct{}
 // grantees ctx already has, and a repository must be granted to all of them: an agent token sees
 // what is granted both to it and to its member.
 func AsGrantee(ctx context.Context, kind, subject string) context.Context {
-	prev := grantees(ctx)
+	prev := Grantees(ctx)
 	next := make([]core.Grantee, len(prev), len(prev)+1)
 	copy(next, prev)
 	return context.WithValue(ctx, granteeKey{}, append(next, core.Grantee{Kind: kind, Subject: subject}))
 }
 
-// GranteeOf returns the first grantee ctx is limited to; ok is false when it sees every repository.
-func GranteeOf(ctx context.Context) (g core.Grantee, ok bool) {
-	if list := grantees(ctx); len(list) > 0 {
-		return list[0], true
-	}
-	return core.Grantee{}, false
-}
-
-func grantees(ctx context.Context) []core.Grantee {
+// Grantees returns every grantee ctx is limited to, in the order AsGrantee added them; none when
+// it sees every repository.
+func Grantees(ctx context.Context) []core.Grantee {
 	list, _ := ctx.Value(granteeKey{}).([]core.Grantee)
 	return list
-}
-
-// grantScope is a condition on the repo hash column col keeping a grantee's context to the
-// repositories granted to every one of its grantees; "" without one. A malformed grantee sees nothing.
-func grantScope(ctx context.Context, col string) string {
-	ws, _ := WorkspaceOf(ctx)
-	var out strings.Builder
-	for _, g := range grantees(ctx) {
-		if (g.Kind != core.GrantMember && g.Kind != core.GrantToken) || !core.ValidSubject(g.Subject) {
-			return " AND FALSE"
-		}
-		out.WriteString(" AND " + col + " IN (SELECT repo FROM repo_grants WHERE workspace_id = " + strconv.FormatInt(ws, 10) +
-			" AND subject_kind = '" + g.Kind + "' AND subject = '" + g.Subject + "')")
-	}
-	return out.String()
-}
-
-// repoScope is a condition on the repos table, as alias ("r." or ""), keeping a scoped context
-// within its workspace and a grantee's to its granted repositories; "" when unscoped.
-func repoScope(ctx context.Context, alias string) string {
-	id, ok := WorkspaceOf(ctx)
-	if !ok {
-		return grantScope(ctx, alias+"hash")
-	}
-	return " AND " + alias + "workspace_id = " + strconv.FormatInt(id, 10) + grantScope(ctx, alias+"hash")
-}
-
-// hashScope is a condition on the repo hash column col keeping a scoped context within its
-// workspace and a grantee's to its granted repositories; "" when unscoped.
-func hashScope(ctx context.Context, col string) string {
-	id, ok := WorkspaceOf(ctx)
-	if !ok {
-		return grantScope(ctx, col)
-	}
-	return " AND " + col + " IN (SELECT hash FROM repos WHERE workspace_id = " + strconv.FormatInt(id, 10) + ")" + grantScope(ctx, col)
-}
-
-// scope sets, on PostgreSQL for a scoped ctx, app.workspace_id for tx alone, which the
-// row-level security policies read.
-func (s *SQL) scope(ctx context.Context, tx *sql.Tx) error {
-	id, ok := WorkspaceOf(ctx)
-	if !ok || s.d.name() != "postgres" {
-		return nil
-	}
-	_, err := tx.ExecContext(ctx, "SELECT set_config('app.workspace_id', $1, true)", strconv.FormatInt(id, 10))
-	return err
-}
-
-// RowSecurity reports whether PostgreSQL enforces the row-level security policies on this
-// connection: a superuser or a role with BYPASSRLS skips them, leaving only the store's own
-// workspace filters. SQLite has no row-level security and only the default workspace.
-func (s *SQL) RowSecurity(ctx context.Context) (bool, error) {
-	if s.d.name() != "postgres" {
-		return false, nil
-	}
-	var bypass bool
-	err := s.db.QueryRowContext(ctx, "SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user").Scan(&bypass)
-	return !bypass, err
 }

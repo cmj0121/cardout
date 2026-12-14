@@ -16,7 +16,7 @@ import (
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/secret"
-	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
 
 // execAt runs SQL on the SQLite database at path, as the store creates no workspace on SQLite.
@@ -198,7 +198,7 @@ func TestBackgroundJobsAcrossWorkspaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "cardout.db")
-	raw := openStoreAt(t, path, store.WithSecret(box))
+	raw := openStoreAt(t, path, sqlstore.WithSecret(box))
 	execAt(t, path, "INSERT INTO workspaces (slug, name, plan, created_at) VALUES ('acme', 'Acme', 'unlimited', 't')")
 	acme, err := raw.WorkspaceID(ctx, "acme")
 	if err != nil {

@@ -10,14 +10,14 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/core"
-	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
 
 func TestExportImportCommands(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "src.db")
-	src, err := store.OpenSQLite(ctx, srcPath)
+	src, err := sqlstore.OpenSQLite(ctx, srcPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,10 +56,10 @@ func TestExportImportCommands(t *testing.T) {
 
 	dstPath := filepath.Join(dir, "dst.db")
 	t.Setenv(dbDSNEnv, dstPath)
-	if err := (&ImportCmd{File: out, OnConflict: store.OnConflictRefuse}).Run(zerolog.Nop()); err != nil {
+	if err := (&ImportCmd{File: out, OnConflict: core.OnConflictRefuse}).Run(zerolog.Nop()); err != nil {
 		t.Fatal(err)
 	}
-	dst, err := store.OpenSQLite(ctx, dstPath)
+	dst, err := sqlstore.OpenSQLite(ctx, dstPath)
 	if err != nil {
 		t.Fatal(err)
 	}

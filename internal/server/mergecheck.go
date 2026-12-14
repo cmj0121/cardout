@@ -29,10 +29,25 @@ var headTimeout = 10 * time.Second
 // mergeTick is how often Run looks for repositories due a merge check.
 var mergeTick = time.Minute
 
+// MergeStore is what the merge check needs of the store: the readable repositories and their
+// rules, the cards that are due, and closing the ones whose work landed.
+type MergeStore interface {
+	store.Merges
+	store.Rules
+	credStore
+	ListReadable(ctx context.Context) ([]core.Repo, error)
+	SetRepoRead(ctx context.Context, hash string, st core.RepoRead) error
+	WorkspaceID(ctx context.Context, slug string) (int64, error)
+	GetCard(ctx context.Context, key string) (core.Card, error)
+	ListCards(ctx context.Context, f core.CardFilter) ([]core.Card, error)
+	CloseCard(ctx context.Context, key, text string, by core.Actor) (core.Closed, error)
+	CloseLanded(ctx context.Context, key, text string, by core.Actor) (core.Closed, error)
+}
+
 // MergeChecker reads repositories through a gitsrc.Reader, syncs their rules and merges the
 // passed verifying cards whose trailer has landed on the default branch.
 type MergeChecker struct {
-	st     store.Store
+	st     MergeStore
 	rd     gitsrc.Reader
 	pub    *Broker
 	logger zerolog.Logger
@@ -56,7 +71,7 @@ type MergeChecker struct {
 const maxBackgroundReads = 4
 
 // NewMergeChecker returns a checker over st (which should publish its changes) reading through rd.
-func NewMergeChecker(st store.Store, rd gitsrc.Reader, pub *Broker, logger zerolog.Logger) *MergeChecker {
+func NewMergeChecker(st MergeStore, rd gitsrc.Reader, pub *Broker, logger zerolog.Logger) *MergeChecker {
 	return &MergeChecker{st: st, rd: rd, pub: pub, logger: logger, now: time.Now, tick: mergeTick,
 		creds: &repoCreds{st: st}, pool: newFairPool(DefaultWorkerShare), loop: context.Background(),
 		reads: make(chan struct{}, maxBackgroundReads), queued: map[string]bool{}}
