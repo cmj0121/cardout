@@ -297,3 +297,36 @@ func TestUpgradeKeysResealsRefreshToken(t *testing.T) {
 		t.Fatalf("AccountGrant with the new secret = %+v, %v", g, err)
 	}
 }
+
+// A secret that opens nothing leaves every key and token as it is and counts it: the operator
+// set the wrong CARDOUT_SECRET, and the right one must still read them afterwards.
+func TestUpgradeKeysLeavesWhatNoSecretOpens(t *testing.T) {
+	ctx := context.Background()
+	cfg := testDB(t)
+	s := openConfig(t, cfg, WithSecret(testBox(t, masterOld)))
+	r, err := s.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/acme/private", Token: new("ghp_repo")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signInExpiring(t, s, "octo", "ghu_a", "ghr_a", time.Time{}, time.Time{})
+	keyBefore := wrappedKey(t, s, core.DefaultWorkspace)
+	s.Close()
+
+	s = openConfig(t, cfg, WithSecret(testBox(t, masterNew)))
+	// the data key, which seals a repository token, then the account's token and refresh token
+	if up, err := s.UpgradeKeys(ctx); err != nil || up != (KeyUpgrade{Unreadable: 3}) {
+		t.Fatalf("UpgradeKeys with a wrong secret = %+v, %v; want 3 unreadable and nothing changed", up, err)
+	}
+	if !bytes.Equal(wrappedKey(t, s, core.DefaultWorkspace), keyBefore) {
+		t.Fatal("a data key that still seals a token was replaced")
+	}
+	s.Close()
+
+	s = openConfig(t, cfg, WithSecret(testBox(t, masterOld)))
+	if tok, err := s.RepoToken(ctx, r.Hash); err != nil || tok != "ghp_repo" {
+		t.Fatalf("RepoToken with the right secret again = %q, %v", tok, err)
+	}
+	if g, err := s.AccountGrant(ctx, "octo"); err != nil || g.Token != "ghu_a" || g.RefreshToken != "ghr_a" {
+		t.Fatalf("AccountGrant with the right secret again = %+v, %v", g, err)
+	}
+}

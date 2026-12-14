@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -137,5 +138,42 @@ func TestPostgresLeaderPingPanic(t *testing.T) {
 		}
 	case <-time.After(50 * leaderPingInterval):
 		t.Fatal("the panicked ping was not reported")
+	}
+}
+
+// The leader lock names its database: without one, or on an unknown driver, nothing is locked.
+func TestLeaderLockNeedsADatabase(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		cfg  Config
+		want string
+	}{
+		{Config{Driver: "sqlite"}, "sqlite leader lock needs a database path"},
+		{Config{}, "sqlite leader lock needs a database path"},
+		{Config{Driver: "postgres"}, "postgres leader lock needs a DSN"},
+		{Config{Driver: "mysql", DSN: "x"}, `unknown database driver "mysql"`},
+	} {
+		release, err := TryLeader(ctx, tc.cfg)
+		if err == nil || err.Error() != tc.want || release != nil {
+			t.Errorf("TryLeader(%+v) = %v, want %q and no lock", tc.cfg, err, tc.want)
+		}
+		release, lost, err := AcquireLeader(ctx, tc.cfg)
+		if err == nil || err.Error() != tc.want || release != nil || lost != nil {
+			t.Errorf("AcquireLeader(%+v) = %v, want %q and no lock", tc.cfg, err, tc.want)
+		}
+	}
+}
+
+// A PostgreSQL that cannot be reached fails the lock instead of waiting for it, even when blocking.
+func TestPostgresLeaderUnreachable(t *testing.T) {
+	ctx := context.Background()
+	for _, dsn := range []string{"postgres://%zz", refusedPG} {
+		release, lost, err := AcquireLeader(ctx, Config{Driver: "postgres", DSN: dsn})
+		if err == nil || !strings.HasPrefix(err.Error(), "leader lock: ") || release != nil || lost != nil {
+			t.Errorf("AcquireLeader(%s) = %v, want a leader lock error and no lock", dsn, err)
+		}
+		if _, err := TryLeader(ctx, Config{Driver: "postgres", DSN: dsn}); err == nil || core.CodeOf(err) == core.Busy {
+			t.Errorf("TryLeader(%s) = %v, want a connection error, not Busy", dsn, err)
+		}
 	}
 }

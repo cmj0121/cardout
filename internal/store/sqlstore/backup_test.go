@@ -3,7 +3,9 @@ package sqlstore
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -305,5 +307,46 @@ func TestSnapshotKeepsTheNewest(t *testing.T) {
 	}
 	if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm() != 0o700 {
 		t.Fatalf("snapshot dir = %v, %v", fi, err)
+	}
+}
+
+// A backup, restore or snapshot that cannot write where it is told fails and leaves no partial file.
+func TestBackupFailsWithoutItsFolders(t *testing.T) {
+	b := newBackupBoard(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	if err := Backup(ctx, b.cfg, filepath.Join(dir, "none", "backup.db")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Backup into a missing folder = %v, want not-exist", err)
+	}
+	if _, err := CheckBackup(ctx, filepath.Join(dir, "none.db")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("CheckBackup of a missing file = %v, want not-exist", err)
+	}
+	good := filepath.Join(dir, "good.db")
+	if err := Backup(ctx, b.cfg, good); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Restore(ctx, Config{Driver: "sqlite", DSN: filepath.Join(dir, "none", "cardout.db")}, good, time.Now()); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Restore into a missing folder = %v, want not-exist", err)
+	}
+	// a file where the snapshot folder should be
+	if path, err := Snapshot(ctx, b.cfg, good, 2, time.Now()); err == nil || path != "" {
+		t.Errorf("Snapshot into a file = %q, %v, want an error", path, err)
+	}
+	path, err := Snapshot(ctx, Config{Driver: "postgres", DSN: "postgres://x"}, filepath.Join(dir, "snapshots"), 2, time.Now())
+	wantCode(t, err, core.Invalid)
+	if path != "" {
+		t.Errorf("Snapshot of PostgreSQL = %q", path)
+	}
+	// a database path beneath a file is an error of its own, not "no database"
+	err = Backup(ctx, Config{Driver: "sqlite", DSN: filepath.Join(good, "cardout.db")}, filepath.Join(dir, "other.db"))
+	if err == nil || core.CodeOf(err) == core.NotFound {
+		t.Errorf("Backup of a path beneath a file = %v, want the file system's error", err)
+	}
+	left, _ := filepath.Glob(filepath.Join(dir, "*"))
+	if len(left) != 1 || left[0] != good {
+		t.Errorf("files left behind: %v, want only %s", left, good)
+	}
+	if hidden, _ := filepath.Glob(filepath.Join(dir, ".*")); len(hidden) != 0 {
+		t.Errorf("temp files left behind: %v", hidden)
 	}
 }

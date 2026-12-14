@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cmj0121/cardout/internal/core"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // TestWritesGoThroughWrite fails when store code writes or opens a transaction on s.db
@@ -166,5 +168,31 @@ func TestCardLock(t *testing.T) {
 		if got := cardLock(key); got != want {
 			t.Errorf("cardLock(%q) = %q, want %q", key, got, want)
 		}
+	}
+}
+
+// pgCode gives the PostgreSQL errors a client can act on their code; any other error passes through.
+func TestPGCode(t *testing.T) {
+	unique := &pgconn.PgError{Code: "23505", TableName: "repos"}
+	err := pgCode(fmt.Errorf("insert: %w", unique))
+	wantCode(t, err, core.Conflict)
+	if want := "the change conflicts with an existing repos"; err.Error() != want {
+		t.Errorf("unique violation = %q, want %q", err, want)
+	}
+	err = pgCode(&pgconn.PgError{Code: "55P03"})
+	wantCode(t, err, core.Busy)
+	if want := "the repository is busy, try again later"; err.Error() != want {
+		t.Errorf("lock timeout = %q, want %q", err, want)
+	}
+	other := &pgconn.PgError{Code: "42P01", Message: "no such table"}
+	if got := pgCode(other); got != error(other) {
+		t.Errorf("another PostgreSQL error = %v, want it unchanged", got)
+	}
+	plain := errors.New("boom")
+	if got := pgCode(plain); got != plain {
+		t.Errorf("a plain error = %v, want it unchanged", got)
+	}
+	if got := pgCode(nil); got != nil {
+		t.Errorf("pgCode(nil) = %v", got)
 	}
 }
