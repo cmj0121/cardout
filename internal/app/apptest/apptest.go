@@ -56,15 +56,6 @@ func KeyA(id int) string { return "CO-" + RepoA + "-" + strconv.Itoa(id) }
 // SHA is a commit hash that reads as the number n.
 func SHA(n int) string { return fmt.Sprintf("%040x", n) }
 
-// Deref is what p points to; the zero value when it points to nothing.
-func Deref[T any](p *T) T {
-	if p == nil {
-		var zero T
-		return zero
-	}
-	return *p
-}
-
 // OpenStoreAt opens the SQLite store at path, closed when the test ends; its first three
 // repositories get the hashes RepoA, RepoB and RepoC.
 func OpenStoreAt(t *testing.T, path string, opts ...sqlstore.Option) store.Store {
