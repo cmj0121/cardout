@@ -1,5 +1,7 @@
 // In-memory stand-in for web/static/js/lib/api.js: same methods, same Promise
 // contract and ApiError codes. `fake.calls` logs every call as { method, args }.
+// A write tells the subscribers at once, as the client does for its own; what
+// another client did is played with `fake.remote`.
 // Kept outside web/static so it is never embedded in the binary.
 import { ApiError } from "../../static/js/lib/api.js";
 import { STATUSES, TYPES } from "../../static/js/lib/model.js";
@@ -369,6 +371,14 @@ export function createFakeApi({
     const events = card.activity ?? [];
     const queue = events.findLast((a) => a.kind === "queue");
     const block = events.findLast((a) => a.to === "blocked");
+    // As the server: an initial or queued card waits on its dependencies that
+    // have neither merged nor passed.
+    const done = (d) =>
+      d?.status === "merged" || (d?.status === "verifying" && d.passedAt);
+    out.dependsOn = card.dependsOn ?? [];
+    out.waitingOn = ["initial", "queued"].includes(out.status)
+      ? out.dependsOn.filter((key) => !done(find(key)))
+      : [];
     if (queue) out.lastQueue = clone({ at: queue.at, actor: queue.actor });
     if (block && out.status === "blocked")
       out.lastBlock = clone({
@@ -382,6 +392,36 @@ export function createFakeApi({
   const listed = (card) => {
     const { activity: _, ...rest } = present(card);
     return rest;
+  };
+  // The server's core.Touched: the cards of `repo` that `keys` name, with
+  // their ancestors at every level, their descendants, the cards that depend
+  // on one of them and the cards stacked on one. Unknown keys name nothing.
+  const touchedBy = (repo, keys) => {
+    const cards = ranked(repo);
+    const named = cards.filter((c) => keys.includes(c.key));
+    const out = new Set(named.map((c) => c.key));
+    const under = (key) => {
+      for (const c of cards)
+        if (c.parent === key && !out.has(c.key)) {
+          out.add(c.key);
+          under(c.key);
+        }
+    };
+    for (const c of named) {
+      const seen = new Set([c.key]);
+      for (let p = c.parent; p && !seen.has(p); p = find(p)?.parent) {
+        seen.add(p);
+        out.add(p);
+      }
+      under(c.key);
+    }
+    for (const c of cards)
+      if (
+        keys.includes(c.stackedOn) ||
+        (c.dependsOn ?? []).some((d) => keys.includes(d))
+      )
+        out.add(c.key);
+    return out;
   };
   const checkParent = (parent, repo) => {
     const p = mustFind(parent);
@@ -553,14 +593,19 @@ export function createFakeApi({
       return clone([...data.tokens].reverse());
     },
 
-    listCards({ repo, status, type } = {}) {
+    listCards({ repo, status, type, touched } = {}) {
       repoOf(repo);
       const statuses = asList(status);
       const types = asList(type);
+      const keys = asList(touched) ?? [];
+      if (keys.length > 100)
+        fail("invalid", `touched names ${keys.length} cards, the limit is 100`);
+      const named = keys.length > 0 ? touchedBy(repo, keys) : null;
       return ranked(repo)
         .map(listed)
         .filter(
           (c) =>
+            (!named || named.has(c.key)) &&
             (!statuses || statuses.includes(c.status)) &&
             (!types || types.includes(c.type)),
         );
@@ -1269,12 +1314,13 @@ export function createFakeApi({
     },
   };
 
+  let muted = 0;
   const record =
     (method, fn, notify) =>
     (...args) => {
       calls.push({ method, args: clone(args) });
       return new Promise((resolve) => resolve(fn(...args))).then((out) => {
-        if (notify) for (const l of listeners) l();
+        if (notify && !muted) for (const l of listeners) l();
         return out;
       });
     };
@@ -1399,6 +1445,26 @@ export function createFakeApi({
   fake.subscribe = (fn) => {
     listeners.add(fn);
     return () => listeners.delete(fn);
+  };
+  // What happens away from this client, which the real one has no method for.
+  fake.remote = {
+    // Another client's writes: those `work` makes tell no subscriber, as the
+    // board hears of them only from the stream (live).
+    async quiet(work) {
+      muted++;
+      try {
+        return await work();
+      } finally {
+        muted--;
+      }
+    },
+    // The merge check landing `key`: the card is merged, telling no subscriber.
+    land: (key) => setStatus(mustFind(key), "merged", "merge", "Landed"),
+    // What the stream tells the subscribers: info as api.watch gives it,
+    // { repos, touched? }.
+    live(info = { repos: false }) {
+      for (const l of listeners) l(info);
+    },
   };
   // No stream in tests: watch is logged and its stop is a no-op.
   fake.watch = (repo) => {

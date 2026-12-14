@@ -26,7 +26,12 @@ var DefaultCaps = Caps{Total: 1024, Workspace: 64, Member: 32, Repo: 16}
 type Change struct {
 	Repo string   `json:"repo"`           // "" only for Kind "repos"
 	Kind string   `json:"kind"`           // "cards" | "rules" | "repos" | "resync" | "runs"; "members" stays on the server
-	Keys []string `json:"keys,omitempty"` // card keys touched, informational
+	Keys []string `json:"keys,omitempty"` // card keys touched
+	// Complete, only for Kind "cards", says Keys names every card the write created or changed
+	// and that it deleted, re-parented, re-typed or re-ranked no other: a board then reads only
+	// those cards again (core.Touched) instead of the whole repository. A write to an epic or
+	// story above a named card counts as named, as reading a card again reads its ancestors.
+	Complete bool `json:"complete,omitempty"`
 
 	// Workspace is the id of the workspace the change belongs to: only its streams receive it.
 	// EveryWorkspace sends it to every workspace's, for a change that names no repository; a

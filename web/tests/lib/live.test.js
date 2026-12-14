@@ -9,6 +9,9 @@ import {
   EVERY,
   createFollower,
   editing,
+  joinTouched,
+  TOUCHED_MAX,
+  touchedBy,
   trackDrag,
 } from "../../static/js/lib/live.js";
 import { fakeDocument } from "../support/helpers.js";
@@ -108,6 +111,88 @@ test("ready and change events refetch, debounced into one call", (t) => {
   t.mock.timers.tick(250);
   assert.deepEqual(changes[1].kinds, ["cards"]);
   assert.deepEqual(statuses, ["connecting", "live"]);
+});
+
+test("a change the server marked complete says so, and only that one", (t) => {
+  const { es, changes } = setup(t);
+  const s = es.sources[0];
+  const send = (data) =>
+    s.emit("change", JSON.stringify({ repo: "3F9A1B2C", ...data }));
+  send({ kind: "cards", keys: ["CO-3F9A1B2C-4"], complete: true });
+  send({ kind: "cards", keys: ["CO-3F9A1B2C-5"] });
+  send({ kind: "cards", keys: ["CO-3F9A1B2C-6"], complete: false });
+  send({ kind: "cards", keys: ["CO-3F9A1B2C-7"], complete: "yes" });
+  t.mock.timers.tick(250);
+  assert.deepEqual(changes[0].changes, [
+    { kind: "cards", keys: ["CO-3F9A1B2C-4"], complete: true },
+    { kind: "cards", keys: ["CO-3F9A1B2C-5"] },
+    { kind: "cards", keys: ["CO-3F9A1B2C-6"] },
+    { kind: "cards", keys: ["CO-3F9A1B2C-7"] },
+  ]);
+});
+
+const done = (...keys) => ({ kind: "cards", keys, complete: true });
+const numbered = (n, from = 0) =>
+  Array.from({ length: n }, (_, i) => `CO-3F9A1B2C-${from + i}`);
+
+test("touchedBy names the cards of a burst of only complete cards changes", () => {
+  assert.deepEqual(touchedBy([done("a")]), ["a"]);
+  assert.deepEqual(touchedBy([done("a", "b"), done("b", "c")]), [
+    "a",
+    "b",
+    "c",
+  ]);
+  assert.equal(touchedBy([done(...numbered(TOUCHED_MAX))]).length, TOUCHED_MAX);
+  assert.equal(
+    touchedBy([done(...numbered(30)), done(...numbered(30, 20))]).length,
+    50,
+    "keys named twice count once",
+  );
+});
+
+test("touchedBy asks for everything on any other burst", () => {
+  const everything = {
+    "an empty burst": [],
+    ready: [{ kind: "ready", keys: [] }],
+    resync: [{ kind: "resync", keys: [] }],
+    rules: [{ kind: "rules", keys: [] }],
+    repos: [{ kind: "repos", keys: [] }],
+    runs: [{ kind: "runs", keys: [] }],
+    "cards without the flag": [{ kind: "cards", keys: ["a"] }],
+    "cards with a flag that is not true": [
+      { kind: "cards", keys: ["a"], complete: 1 },
+    ],
+    "complete cards that name none": [done()],
+    "a complete change beside a ready": [
+      done("a"),
+      { kind: "ready", keys: [] },
+    ],
+    "a complete change beside one without the flag": [
+      done("a"),
+      { kind: "cards", keys: ["b"] },
+    ],
+    "a complete change of another kind": [
+      { kind: "rules", keys: ["a"], complete: true },
+    ],
+    "more keys than the limit": [done(...numbered(TOUCHED_MAX + 1))],
+    "more keys than the limit between them": [
+      done(...numbered(30)),
+      done(...numbered(30, 30)),
+    ],
+  };
+  for (const [name, burst] of Object.entries(everything))
+    assert.equal(touchedBy(burst), null, name);
+});
+
+test("joinTouched adds up what two sets of changes ask for", () => {
+  assert.deepEqual(joinTouched([], []), []);
+  assert.deepEqual(joinTouched([], ["a"]), ["a"]);
+  assert.deepEqual(joinTouched(["a", "b"], ["b", "c"]), ["a", "b", "c"]);
+  assert.equal(joinTouched(["a"], null), null);
+  assert.equal(joinTouched(null, ["a"]), null);
+  assert.equal(joinTouched(null, []), null);
+  assert.equal(joinTouched(numbered(30), numbered(30, 30)), null);
+  assert.equal(joinTouched(numbered(30), numbered(30, 20)).length, 50);
 });
 
 test("an unreadable change still refetches as a resync", (t) => {

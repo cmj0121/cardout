@@ -1,7 +1,7 @@
 // Client for the server's card API (docs/api.md). Every method returns a
 // Promise; failures reject with an ApiError carrying the server's error code.
 import { t } from "./i18n.js";
-import { connect } from "./live.js";
+import { connect, joinTouched, touchedBy } from "./live.js";
 
 export class ApiError extends Error {
   constructor(code, message, status) {
@@ -31,6 +31,9 @@ export function createApi({
   const listeners = new Set();
   // info.repos is true when the change was to the repositories themselves
   // (one registered, renamed or deleted), as the follower needs to know.
+  // info.touched, set only for live changes, are the keys of the cards to read
+  // again when that shows all that changed (live.js touchedBy); without it,
+  // as after an own write, a subscriber reads everything again.
   const notify = (info = { repos: false }) => {
     for (const fn of listeners) fn(info);
   };
@@ -332,10 +335,13 @@ export function createApi({
     refreshRepo: (hash) =>
       write("POST", `${repoPath(hash)}/refresh`, undefined, () => [REPOS]),
 
-    listCards({ repo, status, type } = {}) {
+    // touched: only the cards these keys name and the cards whose listed
+    // values follow from them (docs/api.md); a key that names none is ignored.
+    listCards({ repo, status, type, touched } = {}) {
       const q = new URLSearchParams();
       for (const s of asList(status)) q.append("status", s);
       for (const t of asList(type)) q.append("type", t);
+      for (const k of asList(touched)) q.append("touched", k);
       const qs = String(q);
       return read(`${repoPath(repo)}/cards${qs ? `?${qs}` : ""}`);
     },
@@ -435,16 +441,21 @@ export function createApi({
 
     // Streams `repo`'s changes into the subscribers, or every repo's when it is
     // null; one stream at a time, so watching another closes the previous one. While busy() is true a
-    // change waits, so a redraw does not wipe a drag or half-typed input.
+    // change waits, so a redraw does not wipe a drag or half-typed input; what
+    // the changes held meanwhile ask for is told together.
     watch(repo, { busy = () => false, onStatus, keepHidden } = {}) {
       stopWatch?.();
       let held = null;
       let reposHeld = false;
-      const fire = (repos = false) => {
+      let touchedHeld = [];
+      const fire = (repos = false, touched = []) => {
         reposHeld ||= repos;
+        touchedHeld = joinTouched(touchedHeld, touched);
         if (!busy()) {
           const info = { repos: reposHeld };
+          if (touchedHeld) info.touched = touchedHeld;
           reposHeld = false;
+          touchedHeld = [];
           return notify(info);
         }
         held ??= setTimeout(() => {
@@ -453,7 +464,11 @@ export function createApi({
         }, HOLD_MS);
       };
       const onChange = ({ changes = [] } = {}) => {
-        if (!isEcho(changes)) fire(changes.some((c) => c.kind === "repos"));
+        if (isEcho(changes)) return;
+        fire(
+          changes.some((c) => c.kind === "repos"),
+          touchedBy(changes),
+        );
       };
       // A closed stream asks a plain read whether the session is gone.
       const authorized = () =>

@@ -87,6 +87,9 @@ type CardFilter struct {
 	Repo         string
 	Status, Type []string
 	Query        string // trimmed; "" = no filter; case-insensitive substring of subject or summary
+	// Touched, when not empty, keeps only the cards these keys name and the cards whose listed
+	// values follow from them (see Touched); a key that names no card of the repo is ignored.
+	Touched []string
 }
 
 // NewCard is a card to file.
