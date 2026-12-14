@@ -160,7 +160,7 @@ func (s *SQL) mustRepo(ctx context.Context, q querier, hash string) error {
 	if !ok {
 		// a workspace other than the default, or a grantee, answers a repo it cannot see as
 		// missing, the same for one that does not exist, one of another workspace and one not granted
-		_, limited := store.GranteeOf(ctx)
+		limited := len(store.Grantees(ctx)) > 0
 		if id, scoped := store.WorkspaceOf(ctx); limited || (scoped && id != core.DefaultWorkspace) {
 			return core.Errorf(core.NotFound, "repository %s not found", hash)
 		}

@@ -31,8 +31,8 @@ func TestWorkspaceScope(t *testing.T) {
 
 func TestGrantees(t *testing.T) {
 	ctx := context.Background()
-	if g, ok := GranteeOf(ctx); ok || g != (core.Grantee{}) || Grantees(ctx) != nil {
-		t.Fatalf("an unlimited context has grantee %+v", g)
+	if g := Grantees(ctx); g != nil {
+		t.Fatalf("an unlimited context has grantees %+v", g)
 	}
 	member := AsGrantee(ctx, core.GrantMember, "1")
 	token := AsGrantee(member, core.GrantToken, "2")
@@ -40,9 +40,6 @@ func TestGrantees(t *testing.T) {
 	want := []core.Grantee{{Kind: core.GrantMember, Subject: "1"}, {Kind: core.GrantToken, Subject: "2"}}
 	if got := Grantees(token); !slices.Equal(got, want) {
 		t.Errorf("Grantees = %+v, want %+v", got, want)
-	}
-	if g, ok := GranteeOf(token); !ok || g != want[0] {
-		t.Errorf("GranteeOf = %+v, %v, want the first", g, ok)
 	}
 	// each context keeps its own list: adding to one must not show in a sibling or the parent
 	if got := Grantees(other); len(got) != 2 || got[1].Subject != "3" {

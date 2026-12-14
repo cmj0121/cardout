@@ -277,7 +277,7 @@ func (a *api) createRepo(c *gin.Context) {
 
 // claimed returns the store's Conflict when a repository of workspace slug ("" = default)
 // already has the canonical URL; ctx is scoped to that workspace, so only its repos are read.
-func claimed(ctx context.Context, st store.Store, slug, canonical string) error {
+func claimed(ctx context.Context, st repoLister, slug, canonical string) error {
 	repos, err := st.ListRepos(ctx)
 	if err != nil {
 		return err
@@ -294,7 +294,7 @@ func claimed(ctx context.Context, st store.Store, slug, canonical string) error 
 
 // repoByURL returns the repository of ctx's workspace whose URL is canonical; found is false
 // when there is none.
-func repoByURL(ctx context.Context, st store.Store, canonical string) (core.Repo, bool, error) {
+func repoByURL(ctx context.Context, st repoLister, canonical string) (core.Repo, bool, error) {
 	repos, err := st.ListRepos(ctx)
 	if err != nil {
 		return core.Repo{}, false, err

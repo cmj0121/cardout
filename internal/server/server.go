@@ -534,7 +534,7 @@ var readyTTL = time.Second
 // readiness runs Store.Ready at most once per ttl: concurrent callers wait for the
 // check in flight and share its result, ok or not.
 type readiness struct {
-	st  store.Store
+	st  store.Health
 	ttl time.Duration
 	now func() time.Time
 
@@ -561,7 +561,7 @@ func (r *readiness) check(ctx context.Context) error {
 // registerProbes serves /healthz, which never touches the store, and /readyz,
 // which reports Store.Ready, or draining once d has begun; the reason it is not
 // ready is logged, never returned.
-func registerProbes(r *gin.Engine, logger zerolog.Logger, st store.Store, d *Drain) {
+func registerProbes(r *gin.Engine, logger zerolog.Logger, st store.Health, d *Drain) {
 	rd := &readiness{st: st, ttl: readyTTL, now: time.Now}
 	health := func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) }
 	ready := func(c *gin.Context) {
