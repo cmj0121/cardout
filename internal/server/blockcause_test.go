@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -31,24 +32,24 @@ func blockMissingAC(t *testing.T, st store.Store, key string) {
 func TestAPICardBlockCause(t *testing.T) {
 	e := newAPI(t)
 	e.seed(t)
-	if got := ok[map[string]any](t, e, "GET", "/api/v1/cards/"+ka(3), "", 200); got["blockCause"] != nil {
+	if got := ok[map[string]any](t, e, "GET", "/api/v1/cards/"+apptest.KeyA(3), "", 200); got["blockCause"] != nil {
 		t.Fatalf("blockCause before = %v", got["blockCause"])
 	}
-	blockMissingAC(t, e.st, ka(3))
-	if got := ok[map[string]any](t, e, "GET", "/api/v1/cards/"+ka(3), "", 200); got["blockCause"] != core.BlockMissingAC {
+	blockMissingAC(t, e.st, apptest.KeyA(3))
+	if got := ok[map[string]any](t, e, "GET", "/api/v1/cards/"+apptest.KeyA(3), "", 200); got["blockCause"] != core.BlockMissingAC {
 		t.Fatalf("blockCause blocked = %v", got["blockCause"])
 	}
-	got := ok[map[string]any](t, e, "POST", "/api/v1/cards/"+ka(3)+"/unblock", `{"to":"initial","text":"add AC first"}`, 200)
+	got := ok[map[string]any](t, e, "POST", "/api/v1/cards/"+apptest.KeyA(3)+"/unblock", `{"to":"initial","text":"add AC first"}`, 200)
 	if v, present := got["blockCause"]; !present || v != nil {
 		t.Fatalf("blockCause after unblock = %v, present %v", v, present)
 	}
 }
 
 func TestMCPCardBlockCause(t *testing.T) {
-	st := openStore(t)
-	sess := mcpSession(t, mcpServerOn(t, st, WithReader(newFakeReader())).URL)
+	st := apptest.OpenStore(t)
+	sess := mcpSession(t, mcpServerOn(t, st, WithReader(apptest.NewReader())).URL)
 	call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "claude", "url": "https://example.invalid/t/a"})
-	c := call[core.Card](t, sess, "card_file", map[string]any{"agent": "claude", "repo": repoA, "type": "task", "subject": "no AC"})
+	c := call[core.Card](t, sess, "card_file", map[string]any{"agent": "claude", "repo": apptest.RepoA, "type": "task", "subject": "no AC"})
 	blockMissingAC(t, st, c.Key)
 	got := call[map[string]any](t, sess, "card_get", map[string]any{"key": c.Key})
 	if got["blockCause"] != core.BlockMissingAC {
@@ -59,11 +60,11 @@ func TestMCPCardBlockCause(t *testing.T) {
 // TestMCPCardBlockAgentCause: card_block records an agent cause, unknown without one, and
 // refuses the server's own causes and any other value without blocking the card.
 func TestMCPCardBlockAgentCause(t *testing.T) {
-	st := openStore(t)
-	sess := mcpSession(t, mcpServerOn(t, st, WithReader(newFakeReader())).URL)
+	st := apptest.OpenStore(t)
+	sess := mcpSession(t, mcpServerOn(t, st, WithReader(apptest.NewReader())).URL)
 	call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "claude", "url": "https://example.invalid/t/a"})
 	held := func() map[string]any {
-		c := call[core.Card](t, sess, "card_file", map[string]any{"agent": "claude", "repo": repoA, "type": "task", "subject": "s", "ac": []string{"done"}})
+		c := call[core.Card](t, sess, "card_file", map[string]any{"agent": "claude", "repo": apptest.RepoA, "type": "task", "subject": "s", "ac": []string{"done"}})
 		call[cardsOut](t, sess, "card_queue", map[string]any{"agent": "claude", "key": c.Key})
 		p := call[pickOut](t, sess, "card_pick", map[string]any{"agent": "claude", "key": c.Key})
 		return map[string]any{"agent": "claude", "key": c.Key, "pick_token": p.PickToken, "text": "stuck"}

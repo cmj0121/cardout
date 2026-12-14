@@ -13,6 +13,7 @@ import (
 
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
+	"github.com/cmj0121/cardout/internal/store"
 )
 
 // issuesTimeout caps listing a repository's open issues, every page included.
@@ -25,7 +26,7 @@ type issueImporter struct {
 	gh gitsrc.GitHubAPI
 }
 
-// importIssues reads the repository's open issues with the token repoCreds picks for it (the
+// importIssues reads the repository's open issues with the token repocreds.Picker picks for it (the
 // workspace installation's, its own, or the account's it borrows) and files each issue no card
 // links to yet. It needs a browser session: an MCP client or an agent has none, so it cannot
 // import.
@@ -41,7 +42,7 @@ func (p *issueImporter) importIssues(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	hash := c.Param("hash")
-	repo, err := findRepo(ctx, p.st, hash)
+	repo, err := store.FindRepo(ctx, p.st, hash)
 	if err != nil {
 		p.fail(c, err)
 		return
@@ -54,7 +55,7 @@ func (p *issueImporter) importIssues(c *gin.Context) {
 		errorJSON(c, http.StatusBadRequest, string(core.Invalid), "only a repository on github.com has GitHub issues to import")
 		return
 	}
-	token, inst, err := p.mc.creds.tokenOf(ctx, hash, u)
+	token, inst, err := p.creds.TokenOf(ctx, hash, u)
 	if _, ok := errors.AsType[*gitsrc.ReadError](err); ok {
 		errorJSON(c, http.StatusBadGateway, "unavailable", issuesMessage(ctx, err))
 		return
@@ -72,7 +73,7 @@ func (p *issueImporter) importIssues(c *gin.Context) {
 	defer cancel()
 	issues, err := p.gh.RepoIssues(lctx, token, u.Owner+"/"+u.Name)
 	if err != nil {
-		p.mc.creds.rateLimited(inst, err)
+		p.creds.RateLimited(inst, err)
 		ev := reqLog(c.Request.Context(), &p.logger).Warn().Str("repo", hash).Str("login", s.Login)
 		if e, ok := errors.AsType[*gitsrc.ReadError](err); ok {
 			ev = ev.Str("reason", e.Reason)

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
 )
 
@@ -18,11 +19,11 @@ var proposalBlock = regexp.MustCompile("(?s)```json\n(.*?)\n```")
 // card_file_tree files as they are, and once those merge a passed check merges the story.
 func TestMCPGoalVerification(t *testing.T) {
 	fastWait(t)
-	st := openStore(t)
+	st := apptest.OpenStore(t)
 	sess := mcpSession(t, mcpServerOn(t, st).URL)
 	ctx := context.Background()
 	call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/a"})
-	tree := call[core.Node](t, sess, "card_file_tree", map[string]any{"agent": "bot", "repo": repoA, "root": map[string]any{
+	tree := call[core.Node](t, sess, "card_file_tree", map[string]any{"agent": "bot", "repo": apptest.RepoA, "root": map[string]any{
 		"type": "story", "subject": "s", "ac": []string{"the feature works", "it is documented"},
 		"children": []map[string]any{
 			{"type": "task", "subject": "build", "ac": []string{"built"}},
@@ -37,13 +38,13 @@ func TestMCPGoalVerification(t *testing.T) {
 	}
 	merge := func(keys ...string) {
 		t.Helper()
-		if _, err := st.MergeReport(ctx, repoA, keys, nil, core.System); err != nil {
+		if _, err := st.MergeReport(ctx, apptest.RepoA, keys, nil, core.System); err != nil {
 			t.Fatal(err)
 		}
 	}
 	wait := func(goals bool) []string {
 		t.Helper()
-		m := map[string]any{"repo": repoA, "timeout_seconds": 1}
+		m := map[string]any{"repo": apptest.RepoA, "timeout_seconds": 1}
 		if goals {
 			m["goals"] = true
 		}
@@ -102,7 +103,7 @@ func TestMCPGoalVerification(t *testing.T) {
 		if err := json.Unmarshal(raw, &root); err != nil {
 			t.Fatal(err)
 		}
-		n := call[core.Node](t, sess, "card_file_tree", map[string]any{"agent": "bot", "repo": repoA, "parent": story, "root": root})
+		n := call[core.Node](t, sess, "card_file_tree", map[string]any{"agent": "bot", "repo": apptest.RepoA, "parent": story, "root": root})
 		if n.Card.Subject != p.Subject || !slices.Equal(n.Card.AC, p.AC) || !slices.Equal(n.Card.DependsOn, p.DependsOn) {
 			t.Fatalf("filed proposal = %+v, want %+v", n.Card, p)
 		}
@@ -128,16 +129,16 @@ func TestMCPGoalVerification(t *testing.T) {
 // beneath it, and leaves the goals listing of a verifying story unchanged.
 func TestMCPCardWaitPlan(t *testing.T) {
 	fastWait(t)
-	st := openStore(t)
+	st := apptest.OpenStore(t)
 	sess := mcpSession(t, mcpServerOn(t, st).URL)
 	ctx := context.Background()
 	call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/a"})
 	file := func(typ string) string {
 		t.Helper()
-		return call[core.Card](t, sess, "card_file", map[string]any{"agent": "bot", "repo": repoA, "type": typ, "subject": typ, "ac": []string{"ok"}}).Key
+		return call[core.Card](t, sess, "card_file", map[string]any{"agent": "bot", "repo": apptest.RepoA, "type": typ, "subject": typ, "ac": []string{"ok"}}).Key
 	}
 	humanEpic, botStory, pickedEpic := file("epic"), file("story"), file("epic")
-	tree := call[core.Node](t, sess, "card_file_tree", map[string]any{"agent": "bot", "repo": repoA, "root": map[string]any{
+	tree := call[core.Node](t, sess, "card_file_tree", map[string]any{"agent": "bot", "repo": apptest.RepoA, "root": map[string]any{
 		"type": "story", "subject": "full", "ac": []string{"ok"},
 		"children": []map[string]any{{"type": "task", "subject": "build", "ac": []string{"built"}}},
 	}})
@@ -156,7 +157,7 @@ func TestMCPCardWaitPlan(t *testing.T) {
 	}
 	wait := func(args map[string]any) []string {
 		t.Helper()
-		args["repo"], args["timeout_seconds"] = repoA, 1
+		args["repo"], args["timeout_seconds"] = apptest.RepoA, 1
 		var keys []string
 		for _, c := range call[cardListOut](t, sess, "card_wait", args).Cards {
 			keys = append(keys, c.Key)
@@ -175,7 +176,7 @@ func TestMCPCardWaitPlan(t *testing.T) {
 		t.Fatalf("card_wait plan queued_by any = %v, want %s,%s,%s", got, humanEpic, botStory, task)
 	}
 
-	if _, err := st.MergeReport(ctx, repoA, []string{task}, nil, core.System); err != nil {
+	if _, err := st.MergeReport(ctx, apptest.RepoA, []string{task}, nil, core.System); err != nil {
 		t.Fatal(err)
 	}
 	if got := wait(map[string]any{"goals": true}); !slices.Equal(got, []string{fullStory}) {

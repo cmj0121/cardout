@@ -10,9 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
-	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,101 +19,54 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/app/apptest"
+	"github.com/cmj0121/cardout/internal/app/mergecheck"
+	"github.com/cmj0121/cardout/internal/app/notify"
+	"github.com/cmj0121/cardout/internal/app/repocreds"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
-	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store"
-	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
 
-const (
-	hookSecret = "whsec_test"
-	hookURL    = "https://github.com/octo/private" // private: only the installation token reads it
-)
+const hookSecret = "whsec_test"
 
-// hookEnv is the webhook handler over a SQLite store holding the default workspace and acme,
-// to which installation 7 is linked; both register hookURL.
+// hookEnv is the webhook handler over an apptest.Installed store, whose two workspaces both
+// register apptest.HookURL.
 type hookEnv struct {
-	st   store.Store
-	rd   *installReader
-	mc   *MergeChecker
-	hook *webhooks
-	app  *fakeApp // both the merge check's and the webhook's App
-	h    http.Handler
-	acme int64
-	repo map[int64]string // workspace -> its repo of hookURL
+	st     store.Store
+	rd     *apptest.InstallReader
+	mc     *mergecheck.Checker
+	tokens *repocreds.AppTokens // the installations' tokens the merge check and the webhook share
+	hook   *webhooks
+	app    *apptest.App // both the merge check's and the webhook's App
+	h      http.Handler
+	acme   int64
+	repo   map[int64]string // workspace -> its repo of apptest.HookURL
 
 	dbPath string
 }
 
 func newHookEnv(t *testing.T) *hookEnv {
 	t.Helper()
-	ctx := context.Background()
-	box, err := secret.New(strings.Repeat("k", 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "cardout.db")
-	raw := openStoreAt(t, path, sqlstore.WithSecret(box))
-	execAt(t, path, "INSERT INTO workspaces (slug, name, created_at) VALUES ('acme', 'Acme', 't')")
-	acme, err := raw.WorkspaceID(ctx, "acme")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := raw.LinkInstallation(ctx, acme, core.Installation{ID: 7, Account: "octo"}); err != nil {
-		t.Fatal(err)
-	}
-	b := NewBroker(zerolog.Nop())
-	e := &hookEnv{st: Notifying(raw, b), acme: acme, repo: map[int64]string{}, dbPath: path,
-		rd: &installReader{fakeReader: newFakeReader(), private: map[string]bool{hookURL: true}}}
-	e.mc = NewMergeChecker(e.st, e.rd, b, zerolog.Nop())
-	e.app = &fakeApp{}
-	e.mc.creds.app = newAppTokens(e.app)
+	in := apptest.NewInstalled(t)
+	b := notify.NewBroker(zerolog.Nop(), notify.DefaultCaps)
+	e := &hookEnv{st: notify.Wrap(in.Store, b, nil), acme: in.Acme, repo: map[int64]string{}, dbPath: in.Path, rd: in.Reader,
+		app: in.App, tokens: repocreds.NewAppTokens(in.App)}
+	creds := repocreds.New(e.st, e.tokens, nil)
+	e.mc = mergecheck.New(e.st, e.rd, creds, zerolog.Nop())
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
-	e.hook = registerWebhook(r, e.st, e.mc, e.app, hookSecret, nil, zerolog.Nop())
+	e.hook = registerWebhook(r, e.st, e.mc, creds, e.tokens, e.app, hookSecret, nil, zerolog.Nop())
 	e.h = r
-	for _, ws := range []int64{core.DefaultWorkspace, acme} {
-		repo, err := e.st.CreateRepo(ctx, core.NewRepo{URL: hookURL, Workspace: ws})
+	for _, ws := range []int64{core.DefaultWorkspace, in.Acme} {
+		repo, err := e.st.CreateRepo(context.Background(), core.NewRepo{URL: apptest.HookURL, Workspace: ws})
 		if err != nil {
 			t.Fatal(err)
 		}
 		e.repo[ws] = repo.Hash
 	}
-	e.rd.push(hookURL, gitsrc.Commit{SHA: sha(1), At: time.Now().Add(-time.Hour)})
+	e.rd.Push(apptest.HookURL, gitsrc.Commit{SHA: apptest.SHA(1), At: time.Now().Add(-time.Hour)})
 	return e
-}
-
-// passed files a task in repo, moves it to verifying on base sha(1) and passes it.
-func passedIn(t *testing.T, st store.Store, repo string) string {
-	t.Helper()
-	ctx := context.Background()
-	c, err := st.CreateCard(ctx, core.NewCard{Repo: repo, Type: "task", Subject: "task", AC: []string{"done"}}, worker)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.QueueCard(ctx, c.Key, "", worker); err != nil {
-		t.Fatal(err)
-	}
-	c, err = st.PickCard(ctx, c.Key, nil, worker)
-	if err != nil {
-		t.Fatal(err)
-	}
-	by := worker
-	by.Token = c.PickToken
-	for _, to := range []string{"planning", "processing", "verifying"} {
-		if _, err := st.SetStatus(ctx, c.Key, to, "to "+to, by); err != nil {
-			t.Fatal(err)
-		}
-	}
-	base := sha(1)
-	if err := st.SetVerifyBase(ctx, c.Key, &base); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.PassCard(ctx, c.Key, "green", by); err != nil {
-		t.Fatal(err)
-	}
-	return c.Key
 }
 
 func signBody(secret, body string) string {
@@ -156,10 +107,10 @@ func (e *hookEnv) push(t *testing.T, delivery string) *httptest.ResponseRecorder
 
 // reads is how many reads reached the reader; the pool has finished every check first.
 func (e *hookEnv) reads() int {
-	e.mc.pool.wait()
-	e.rd.mu.Lock()
-	defer e.rd.mu.Unlock()
-	return len(e.rd.tokens)
+	e.mc.Wait()
+	e.rd.Mu.Lock()
+	defer e.rd.Mu.Unlock()
+	return len(e.rd.Tokens)
 }
 
 func (e *hookEnv) status(t *testing.T, key string) string {
@@ -176,26 +127,26 @@ func (e *hookEnv) status(t *testing.T, key string) string {
 // token; the copy of the URL in the default workspace is not checked.
 func TestWebhookPushMergesWithinItsWorkspace(t *testing.T) {
 	e := newHookEnv(t)
-	acmeKey := passedIn(t, e.st, e.repo[e.acme])
-	defKey := passedIn(t, e.st, e.repo[core.DefaultWorkspace])
-	e.rd.push(hookURL, gitsrc.Commit{SHA: sha(2), Trailers: []string{acmeKey, defKey}, At: time.Now()})
+	acmeKey := apptest.PassedIn(t, e.st, e.repo[e.acme])
+	defKey := apptest.PassedIn(t, e.st, e.repo[core.DefaultWorkspace])
+	e.rd.Push(apptest.HookURL, gitsrc.Commit{SHA: apptest.SHA(2), Trailers: []string{acmeKey, defKey}, At: time.Now()})
 
 	start := time.Now()
 	rec := e.push(t, "d-1")
 	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"checks":1`) {
 		t.Fatalf("push = %d %s", rec.Code, rec.Body)
 	}
-	e.mc.pool.wait()
+	e.mc.Wait()
 	if got := e.status(t, acmeKey); got != "merged" || time.Since(start) > time.Minute {
 		t.Fatalf("acme card = %s after %v; want merged within a minute", got, time.Since(start))
 	}
 	if got := e.status(t, defKey); got != "verifying" {
 		t.Fatalf("default workspace card = %s; another installation's push must not check it", got)
 	}
-	e.rd.mu.Lock()
-	defer e.rd.mu.Unlock()
-	for _, tok := range e.rd.tokens {
-		if tok != instToken {
+	e.rd.Mu.Lock()
+	defer e.rd.Mu.Unlock()
+	for _, tok := range e.rd.Tokens {
+		if tok != apptest.InstToken {
 			t.Fatalf("read with %q, want the installation token", tok)
 		}
 	}
@@ -206,7 +157,7 @@ func TestWebhookPushMergesWithinItsWorkspace(t *testing.T) {
 // request past the rate limit start anything.
 func TestWebhookTriggersNothingUnsigned(t *testing.T) {
 	e := newHookEnv(t)
-	passedIn(t, e.st, e.repo[e.acme])
+	apptest.PassedIn(t, e.st, e.repo[e.acme])
 	body := pushBody("refs/heads/main", 7)
 	for name, sig := range map[string]string{
 		"missing":       "",
@@ -262,7 +213,7 @@ func TestWebhookTriggersNothingUnsigned(t *testing.T) {
 // 429, while a signed delivery from that address and an unsigned one from another go on.
 func TestWebhookUnsignedFloodSparesSigned(t *testing.T) {
 	e := newHookEnv(t)
-	passedIn(t, e.st, e.repo[e.acme])
+	apptest.PassedIn(t, e.st, e.repo[e.acme])
 	e.hook.unsigned = &limiter{ip: newKeyed(2)}
 	body := pushBody("refs/heads/main", 7)
 	from := func(remote, sig, delivery string) *httptest.ResponseRecorder {
@@ -301,7 +252,7 @@ func TestWebhookUnsignedFloodSparesSigned(t *testing.T) {
 // limit, answer 429 once together they pass the global cap, while a signed delivery goes on.
 func TestWebhookUnsignedGlobalCap(t *testing.T) {
 	e := newHookEnv(t)
-	passedIn(t, e.st, e.repo[e.acme])
+	apptest.PassedIn(t, e.st, e.repo[e.acme])
 	e.hook.unsigned = &limiter{ip: newKeyed(100)}
 	e.hook.unsignedAll = newKeyed(3)
 	body := pushBody("refs/heads/main", 7)
@@ -374,7 +325,7 @@ func (f *flakyStore) InstallationWorkspace(ctx context.Context, id int64) (int64
 // recorded, so its redelivery is handled; a redelivery of a handled one is a duplicate.
 func TestWebhookRedeliveryAfterError(t *testing.T) {
 	e := newHookEnv(t)
-	passedIn(t, e.st, e.repo[e.acme])
+	apptest.PassedIn(t, e.st, e.repo[e.acme])
 	flaky := &flakyStore{Store: e.st}
 	flaky.fail.Store(true)
 	e.hook.st = flaky
@@ -404,7 +355,7 @@ func TestWebhookRedeliveryAfterError(t *testing.T) {
 // installation or without one starts nothing.
 func TestWebhookIgnores(t *testing.T) {
 	e := newHookEnv(t)
-	passedIn(t, e.st, e.repo[e.acme])
+	apptest.PassedIn(t, e.st, e.repo[e.acme])
 	if rec := e.send(t, "ping", "p-1", `{}`, signBody(hookSecret, `{}`)); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "pong") {
 		t.Fatalf("ping = %d %s", rec.Code, rec.Body)
 	}
@@ -431,228 +382,6 @@ func TestWebhookIgnores(t *testing.T) {
 	}
 }
 
-// TestMergeCheckCountsOnlyItsHash: with the same URL in two workspaces, a commit marks only the
-// card whose key, with its repository's hash, is in the trailer.
-func TestMergeCheckCountsOnlyItsHash(t *testing.T) {
-	e := newHookEnv(t)
-	token := ownToken
-	ctx := context.Background()
-	// the default workspace's copy reads with a token of its own, so polling checks both
-	if _, err := e.st.UpdateRepo(ctx, e.repo[core.DefaultWorkspace], core.RepoPatch{SetToken: true, Token: &token}); err != nil {
-		t.Fatal(err)
-	}
-	e.rd.private = map[string]bool{}
-	acmeKey := passedIn(t, e.st, e.repo[e.acme])
-	defKey := passedIn(t, e.st, e.repo[core.DefaultWorkspace])
-	e.rd.push(hookURL, gitsrc.Commit{SHA: sha(2), Trailers: []string{acmeKey}, At: time.Now()})
-	e.mc.checkAll(ctx)
-	if got := e.status(t, acmeKey); got != "merged" {
-		t.Fatalf("acme card = %s, want merged", got)
-	}
-	if got := e.status(t, defKey); got != "verifying" {
-		t.Fatalf("default card = %s; a trailer of another hash must not merge it", got)
-	}
-}
-
-// blockingReader blocks every Probe of the URLs in slow until release is closed, counting how
-// many run at once.
-type blockingReader struct {
-	*fakeReader
-	slow    map[string]bool
-	release chan struct{}
-	running atomic.Int32
-	peak    atomic.Int32
-}
-
-func (b *blockingReader) Probe(ctx context.Context, src gitsrc.Source) (string, error) {
-	if b.slow[src.URL] {
-		n := b.running.Add(1)
-		defer b.running.Add(-1)
-		for {
-			p := b.peak.Load()
-			if n <= p || b.peak.CompareAndSwap(p, n) {
-				break
-			}
-		}
-		select {
-		case <-b.release:
-		case <-ctx.Done():
-			return "", ctx.Err()
-		}
-	}
-	return b.fakeReader.Probe(ctx, src)
-}
-
-// TestWorkerShareKeepsWorkspacesApart: while every check of a workspace with many slow
-// repositories hangs, at most its share run at once, and another workspace's check still runs
-// and merges its card.
-func TestWorkerShareKeepsWorkspacesApart(t *testing.T) {
-	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "cardout.db")
-	raw := openStoreAt(t, path)
-	execAt(t, path, "INSERT INTO workspaces (slug, name, created_at) VALUES ('busy', 'Busy', 't')")
-	busy, err := raw.WorkspaceID(ctx, "busy")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := raw.AssignPlan(ctx, "busy", "unlimited"); err != nil {
-		t.Fatal(err)
-	}
-	b := NewBroker(zerolog.Nop())
-	st := Notifying(raw, b)
-	rd := &blockingReader{fakeReader: newFakeReader(), slow: map[string]bool{}, release: make(chan struct{})}
-	mc := NewMergeChecker(st, rd, b, zerolog.Nop())
-	const share = 3
-	mc.pool = newFairPool(share)
-	for i := range 10 {
-		u := "https://github.com/busy/r" + jsonInt(int64(i))
-		repo, err := st.CreateRepo(ctx, core.NewRepo{URL: u, Workspace: busy})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := st.CreateCard(ctx, core.NewCard{Repo: repo.Hash, Type: "task", Subject: "open"}, worker); err != nil {
-			t.Fatal(err)
-		}
-		rd.slow[u] = true
-	}
-	const calm = "https://github.com/calm/repo"
-	repo, err := st.CreateRepo(ctx, core.NewRepo{URL: calm})
-	if err != nil {
-		t.Fatal(err)
-	}
-	rd.push(calm, gitsrc.Commit{SHA: sha(1), At: time.Now().Add(-time.Hour)})
-	key := passedIn(t, st, repo.Hash)
-	rd.push(calm, gitsrc.Commit{SHA: sha(2), Trailers: []string{key}, At: time.Now()})
-
-	loop, stop := context.WithCancel(ctx)
-	defer stop()
-	mc.dispatchDue(loop)
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		c, err := st.GetCard(ctx, key)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if c.Status == "merged" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("calm card = %s while busy's checks hang; want merged", c.Status)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if got := rd.running.Load(); got != share {
-		t.Fatalf("busy checks running = %d, want its share %d", got, share)
-	}
-	// a second tick while they hang queues none of them again
-	mc.dispatchDue(loop)
-	close(rd.release)
-	mc.pool.wait()
-	if got := rd.peak.Load(); got != share {
-		t.Fatalf("busy checks at once = %d, want at most %d", got, share)
-	}
-}
-
-func TestFairPool(t *testing.T) {
-	p := newFairPool(0)
-	if p.share != DefaultWorkerShare {
-		t.Fatalf("share = %d, want the default %d", p.share, DefaultWorkerShare)
-	}
-	ctx := context.Background()
-	gate, started := make(chan struct{}), make(chan struct{}, 2)
-	var mu sync.Mutex
-	runs := 0
-	job := func() {
-		started <- struct{}{}
-		<-gate
-		mu.Lock()
-		runs++
-		mu.Unlock()
-	}
-	if !p.run(ctx, 1, "k", false, job) {
-		t.Fatal("first run not started")
-	}
-	<-started // a rerun asked for before the job starts is the job itself
-	if p.run(ctx, 1, "k", false, job) {
-		t.Fatal("a busy key started again")
-	}
-	if p.run(ctx, 1, "k", true, job) {
-		t.Fatal("a busy key with rerun started a second job")
-	}
-	close(gate)
-	p.wait()
-	if runs != 2 {
-		t.Fatalf("runs = %d, want 2 (the job, then once more for the rerun)", runs)
-	}
-
-	// a job still waiting for a slot when ctx ends does not run
-	cctx, cancel := context.WithCancel(ctx)
-	hold, holding := make(chan struct{}), make(chan struct{})
-	p = newFairPool(1)
-	p.run(cctx, 1, "a", false, func() { close(holding); <-hold })
-	<-holding // "a" has the only slot, so "b" can only wait for it
-	var ran atomic.Bool
-	p.run(cctx, 1, "b", false, func() { ran.Store(true) })
-	cancel()
-	close(hold)
-	p.wait()
-	if ran.Load() {
-		t.Fatal("a job ran after its context ended")
-	}
-}
-
-// TestRateLimitPausesOnlyItsInstallation: a rate limit on an installation's token pauses the
-// reads of its repositories until it ends, without calling GitHub, while a repository reading
-// with another token goes on.
-func TestRateLimitPausesOnlyItsInstallation(t *testing.T) {
-	e := newHookEnv(t)
-	ctx := context.Background()
-	token := ownToken
-	def := e.repo[core.DefaultWorkspace]
-	if _, err := e.st.UpdateRepo(ctx, def, core.RepoPatch{SetToken: true, Token: &token}); err != nil {
-		t.Fatal(err)
-	}
-	e.rd.private = map[string]bool{}
-	acme := e.repo[e.acme]
-	actx := store.InWorkspace(ctx, e.acme)
-	until := time.Now().Add(time.Hour)
-	e.rd.setErr(hookURL, &gitsrc.ReadError{Reason: gitsrc.ReasonRateLimited, Until: until})
-	if err := e.mc.CheckRepo(actx, acme); err != nil {
-		t.Fatal(err)
-	}
-	if got := e.mc.creds.app.pausedUntil(7); !got.Equal(until) {
-		t.Fatalf("installation 7 paused until %v, want %v", got, until)
-	}
-	e.rd.setErr(hookURL, nil)
-	before := len(e.rd.probed())
-	if err := e.mc.CheckRepo(actx, acme); err != nil {
-		t.Fatal(err)
-	}
-	r, err := findRepo(actx, e.st, acme)
-	if err != nil || r.ReadStatus != core.ReadUnreadable || !strings.Contains(deref(r.LastReadError), gitsrc.ReasonRateLimited) {
-		t.Fatalf("paused repo = %s %q, %v", r.ReadStatus, deref(r.LastReadError), err)
-	}
-	if got := len(e.rd.probed()); got != before {
-		t.Fatalf("probes while paused = %d, want %d", got, before)
-	}
-	// the repository of another credential reads on
-	if err := e.mc.CheckRepo(ctx, def); err != nil {
-		t.Fatal(err)
-	}
-	if got := len(e.rd.probed()); got != before+1 {
-		t.Fatalf("probes of the other repo = %d, want %d", got, before+1)
-	}
-	// a pause ends on its own
-	e.mc.creds.app.now = func() time.Time { return until.Add(time.Second) }
-	if got := e.mc.creds.app.pausedUntil(7); !got.IsZero() {
-		t.Fatalf("pause after its end = %v", got)
-	}
-	e.mc.creds.app.pause(9, time.Time{})
-	if got := e.mc.creds.app.pausedUntil(9); !got.Equal(until.Add(time.Second + appPauseDefault)) {
-		t.Fatalf("pause without an end = %v", got)
-	}
-}
-
 // TestWebhookThroughTheGates: GitHub reaches the webhook without a credential in service mode
 // and, with the App set, from a remote peer in public mode; without the App it stays closed.
 func TestWebhookThroughTheGates(t *testing.T) {
@@ -670,7 +399,7 @@ func TestWebhookThroughTheGates(t *testing.T) {
 	}
 
 	// GitHub's deliveries come without a credential: the per-address cap does not count them
-	svc := newTestServer(zerolog.Nop(), openStore(t), WithGitHubApp(&fakeApp{}, hookSecret), WithPublicURL(svcPublic),
+	svc := newTestServer(zerolog.Nop(), apptest.OpenStore(t), WithGitHubApp(&apptest.App{}, hookSecret), WithPublicURL(svcPublic),
 		WithService(ServiceConfig{Token: svcToken, Owner: svcOwner}), WithRateLimits(RateLimits{IP: 1}))
 	for i := range 3 {
 		if rec := post(serviceGate(svc), svcHost, "203.0.113.9:4000"); !signatureRefused(rec) {
@@ -682,9 +411,9 @@ func TestWebhookThroughTheGates(t *testing.T) {
 	for _, app := range []bool{true, false} {
 		opts := []Option{WithPublicURL(public)}
 		if app {
-			opts = append(opts, WithGitHubApp(&fakeApp{}, hookSecret))
+			opts = append(opts, WithGitHubApp(&apptest.App{}, hookSecret))
 		}
-		h, err := remoteGate(newTestServer(zerolog.Nop(), openStore(t), opts...), public, app, zerolog.Nop())
+		h, err := remoteGate(newTestServer(zerolog.Nop(), apptest.OpenStore(t), opts...), public, app, zerolog.Nop())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -696,7 +425,7 @@ func TestWebhookThroughTheGates(t *testing.T) {
 }
 
 func pullBody(action string, installation int64, fullName string) string {
-	return `{"action":"` + action + `","number":5,"pull_request":{"head":{"sha":"` + sha(1) + `"}},` +
+	return `{"action":"` + action + `","number":5,"pull_request":{"head":{"sha":"` + apptest.SHA(1) + `"}},` +
 		`"repository":{"full_name":"` + fullName + `"},"installation":{"id":` + jsonInt(installation) + `}}`
 }
 
@@ -706,11 +435,11 @@ func (e *hookEnv) pull(t *testing.T, delivery, body string) *httptest.ResponseRe
 }
 
 // guarded returns the statuses e's App was asked to set and forgets them.
-func (e *hookEnv) guarded() []setStatus {
-	e.app.mu.Lock()
-	defer e.app.mu.Unlock()
-	got := e.app.statuses
-	e.app.statuses = nil
+func (e *hookEnv) guarded() []apptest.SetStatus {
+	e.app.Mu.Lock()
+	defer e.app.Mu.Unlock()
+	got := e.app.Statuses
+	e.app.Statuses = nil
 	return got
 }
 
@@ -747,7 +476,7 @@ func TestWebhookPullRequestGuard(t *testing.T) {
 	} {
 		for _, action := range []string{"opened", "synchronize", "reopened"} {
 			e := newHookEnv(t)
-			e.app.files, e.app.changed = tc.files, tc.changed
+			e.app.Files, e.app.Changed = tc.files, tc.changed
 			rec := e.pull(t, "d-"+action, pullBody(action, 7, "Octo/Private"))
 			if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"guards":1`) {
 				t.Fatalf("%s %s = %d %s", name, action, rec.Code, rec.Body)
@@ -757,7 +486,7 @@ func TestWebhookPullRequestGuard(t *testing.T) {
 				t.Fatalf("%s %s: statuses = %+v", name, action, got)
 			}
 			st := got[0]
-			if st.sha != sha(9) || st.token != instToken || st.repo != "octo/private" || st.Context != "cardout/guard" || st.State != tc.state {
+			if st.SHA != apptest.SHA(9) || st.Token != apptest.InstToken || st.Repo != "octo/private" || st.Context != "cardout/guard" || st.State != tc.state {
 				t.Fatalf("%s %s: status = %+v", name, action, st)
 			}
 			if n := utf8.RuneCountInString(st.Description); n == 0 || n > 140 {
@@ -779,7 +508,7 @@ func TestWebhookPullRequestGuard(t *testing.T) {
 // workspace does not register or the installation does not cover, or no installation sets nothing.
 func TestWebhookPullRequestIgnores(t *testing.T) {
 	e := newHookEnv(t)
-	e.app.files = []gitsrc.PullFile{{Filename: ".cardout.yaml"}}
+	e.app.Files = []gitsrc.PullFile{{Filename: ".cardout.yaml"}}
 	for i, tc := range []struct{ body, want string }{
 		{pullBody("closed", 7, "Octo/Private"), `"status":"ignored"`},
 		{pullBody("edited", 7, "Octo/Private"), `"status":"ignored"`},
@@ -820,11 +549,11 @@ func TestWebhookPullRequestIgnores(t *testing.T) {
 func TestWebhookPullRequestGitHubFails(t *testing.T) {
 	e := newHookEnv(t)
 	body := pullBody("synchronize", 7, "Octo/Private")
-	e.app.err = &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork}
+	e.app.Err = &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork}
 	if rec := e.pull(t, "d-1", body); rec.Code != http.StatusInternalServerError {
 		t.Fatalf("pull request while GitHub fails = %d %s", rec.Code, rec.Body)
 	}
-	e.app.err = nil
+	e.app.Err = nil
 	if rec := e.pull(t, "d-1", body); rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"guards":1`) {
 		t.Fatalf("redelivery = %d %s", rec.Code, rec.Body)
 	}
@@ -836,14 +565,14 @@ func TestWebhookPullRequestGitHubFails(t *testing.T) {
 	}
 
 	until := time.Now().Add(time.Hour)
-	e.app.err = &gitsrc.ReadError{Reason: gitsrc.ReasonRateLimited, Until: until}
+	e.app.Err = &gitsrc.ReadError{Reason: gitsrc.ReasonRateLimited, Until: until}
 	if rec := e.pull(t, "d-2", body); rec.Code != http.StatusInternalServerError {
 		t.Fatalf("rate-limited pull request = %d %s", rec.Code, rec.Body)
 	}
-	if got := e.mc.creds.app.pausedUntil(7); !got.Equal(until) {
+	if got := e.tokens.PausedUntil(7); !got.Equal(until) {
 		t.Fatalf("installation paused until %v, want %v", got, until)
 	}
-	e.app.err = nil
+	e.app.Err = nil
 	if rec := e.pull(t, "d-2", body); rec.Code != http.StatusInternalServerError {
 		t.Fatalf("redelivery during the pause = %d %s", rec.Code, rec.Body)
 	}

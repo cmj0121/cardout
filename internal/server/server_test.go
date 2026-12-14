@@ -20,6 +20,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
 	"github.com/cmj0121/cardout/internal/version"
@@ -27,7 +28,7 @@ import (
 
 func serve(t *testing.T, path string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
-	return serveWith(t, zerolog.Nop(), newTestServer(zerolog.Nop(), openStore(t)), path, headers)
+	return serveWith(t, zerolog.Nop(), newTestServer(zerolog.Nop(), apptest.OpenStore(t)), path, headers)
 }
 
 func serveWith(t *testing.T, logger zerolog.Logger, next http.Handler, path string, headers map[string]string) *httptest.ResponseRecorder {
@@ -241,7 +242,7 @@ func TestGuardPublicURL(t *testing.T) {
 
 func TestRemoteGate(t *testing.T) {
 	e := newSEO(t)
-	e.visibility(t, repoB, "public")
+	e.visibility(t, apptest.RepoB, "public")
 	var buf bytes.Buffer
 	h, err := remoteGate(e.h, "https://cards.example.com", false, zerolog.New(&buf))
 	if err != nil {
@@ -261,15 +262,15 @@ func TestRemoteGate(t *testing.T) {
 	}
 	const remote = "203.0.113.9:4321"
 
-	for path, typ := range map[string]string{"/robots.txt": textType, "/sitemap.xml": xmlType, "/sitemap.txt": textType, "/w/default/r/" + repoB: htmlType} {
+	for path, typ := range map[string]string{"/robots.txt": textType, "/sitemap.xml": xmlType, "/sitemap.txt": textType, "/w/default/r/" + apptest.RepoB: htmlType} {
 		for _, method := range []string{http.MethodGet, http.MethodHead} {
 			if rec := do(method, path, remote, nil); rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != typ {
 				t.Errorf("remote %s %s = %d %q, want 200 %q", method, path, rec.Code, rec.Header().Get("Content-Type"), typ)
 			}
 		}
 	}
-	for _, path := range []string{"/r/" + repoB, "/r/" + strings.ToLower(repoB), "/w/default/r/" + strings.ToLower(repoB)} {
-		if rec := do(http.MethodGet, path, remote, nil); rec.Code != http.StatusMovedPermanently || rec.Header().Get("Location") != "/w/default/r/"+repoB {
+	for _, path := range []string{"/r/" + apptest.RepoB, "/r/" + strings.ToLower(apptest.RepoB), "/w/default/r/" + strings.ToLower(apptest.RepoB)} {
+		if rec := do(http.MethodGet, path, remote, nil); rec.Code != http.StatusMovedPermanently || rec.Header().Get("Location") != "/w/default/r/"+apptest.RepoB {
 			t.Errorf("remote GET %s = %d %q, want 301", path, rec.Code, rec.Header().Get("Location"))
 		}
 	}
@@ -286,15 +287,15 @@ func TestRemoteGate(t *testing.T) {
 		{http.MethodPost, "/robots.txt"},
 		{http.MethodPut, "/sitemap.xml"},
 		{http.MethodGet, "/r/"},
-		{http.MethodGet, "/r/" + repoB + "/x"},
+		{http.MethodGet, "/r/" + apptest.RepoB + "/x"},
 		{http.MethodGet, "/r/.."},
 		{http.MethodGet, "/w/default"},
 		{http.MethodGet, "/w/default/r/"},
-		{http.MethodGet, "/w//r/" + repoB},
-		{http.MethodGet, "/w/../r/" + repoB},
-		{http.MethodGet, "/w/default/r/" + repoB + "/x"},
-		{http.MethodGet, "/w/a/b/r/" + repoB},
-		{http.MethodPost, "/w/default/r/" + repoB},
+		{http.MethodGet, "/w//r/" + apptest.RepoB},
+		{http.MethodGet, "/w/../r/" + apptest.RepoB},
+		{http.MethodGet, "/w/default/r/" + apptest.RepoB + "/x"},
+		{http.MethodGet, "/w/a/b/r/" + apptest.RepoB},
+		{http.MethodPost, "/w/default/r/" + apptest.RepoB},
 		{http.MethodGet, "/robots.txt/"},
 		{http.MethodGet, "/ROBOTS.TXT"},
 	}
@@ -331,7 +332,7 @@ func TestRemoteGate(t *testing.T) {
 
 	// A same-host proxy makes every peer loopback: the public Host is gated too.
 	for _, host = range []string{"cards.example.com", "CARDS.example.com", "cards.example.com:443"} {
-		for _, path := range []string{"/robots.txt", "/sitemap.xml", "/sitemap.txt", "/w/default/r/" + repoB} {
+		for _, path := range []string{"/robots.txt", "/sitemap.xml", "/sitemap.txt", "/w/default/r/" + apptest.RepoB} {
 			if rec := do(http.MethodGet, path, "127.0.0.1:5555", nil); rec.Code != http.StatusOK {
 				t.Errorf("loopback peer Host %s GET %s = %d, want 200", host, path, rec.Code)
 			}
@@ -349,13 +350,13 @@ func TestRemoteGate(t *testing.T) {
 
 func TestRemoteGateForwarded(t *testing.T) {
 	e := newSEO(t)
-	e.visibility(t, repoB, "public")
+	e.visibility(t, apptest.RepoB, "public")
 	headers := []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded", "X-Real-IP"}
 	blocked := []struct{ method, path string }{
 		{http.MethodGet, "/"}, {http.MethodGet, "/api/v1/repos"}, {http.MethodPost, "/api/v1/repos"},
 		{http.MethodPost, "/mcp"}, {http.MethodGet, "/mcp"},
 	}
-	seo := []string{"/robots.txt", "/sitemap.xml", "/sitemap.txt", "/w/default/r/" + repoB}
+	seo := []string{"/robots.txt", "/sitemap.xml", "/sitemap.txt", "/w/default/r/" + apptest.RepoB}
 	for _, publicURL := range []string{"https://cards.example.com", ""} {
 		h, err := remoteGate(e.h, publicURL, false, zerolog.Nop())
 		if err != nil {
@@ -463,7 +464,7 @@ func TestRunPublicMode(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	h := newTestServer(zerolog.Nop(), openStore(t))
+	h := newTestServer(zerolog.Nop(), apptest.OpenStore(t))
 	go func() {
 		done <- Run(ctx, "0.0.0.0:0", h, zerolog.New(sink), WithPublicURL("https://cards.example.com"))
 	}()
@@ -659,7 +660,7 @@ func logLines(t *testing.T, buf *bytes.Buffer) []logLine {
 }
 
 func panicky(t *testing.T, logger zerolog.Logger) http.Handler {
-	h := newTestServer(logger, openStore(t))
+	h := newTestServer(logger, apptest.OpenStore(t))
 	h.(*gin.Engine).GET("/api/panic", func(*gin.Context) { panic("boom") })
 	return h
 }
@@ -815,12 +816,12 @@ func TestReadyz(t *testing.T) {
 	}
 
 	t.Run("ready", func(t *testing.T) {
-		check(t, newTestServer(zerolog.Nop(), openStore(t)), http.StatusOK, ready)
+		check(t, newTestServer(zerolog.Nop(), apptest.OpenStore(t)), http.StatusOK, ready)
 	})
 
 	t.Run("closed", func(t *testing.T) {
 		var buf bytes.Buffer
-		st := openStore(t)
+		st := apptest.OpenStore(t)
 		h := newTestServer(zerolog.New(&buf), st)
 		st.Close()
 		check(t, h, http.StatusServiceUnavailable, notReady)
@@ -835,7 +836,7 @@ func TestReadyz(t *testing.T) {
 
 	t.Run("schema mismatch", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "cardout.db")
-		st := openStoreAt(t, path)
+		st := apptest.OpenStoreAt(t, path)
 		db, err := sql.Open("sqlite", path)
 		if err != nil {
 			t.Fatal(err)
@@ -849,7 +850,7 @@ func TestReadyz(t *testing.T) {
 }
 
 func TestProbesThroughRemoteGate(t *testing.T) {
-	h, err := remoteGate(newTestServer(zerolog.Nop(), openStore(t)), "https://cards.example.com", false, zerolog.Nop())
+	h, err := remoteGate(newTestServer(zerolog.Nop(), apptest.OpenStore(t)), "https://cards.example.com", false, zerolog.Nop())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -880,7 +881,7 @@ func TestProbesThroughRemoteGate(t *testing.T) {
 
 // readyCounter counts Ready calls; each blocks until release is closed.
 type readyCounter struct {
-	fakeStore
+	apptest.FakeStore
 	calls   atomic.Int32
 	release chan struct{}
 }
@@ -888,7 +889,7 @@ type readyCounter struct {
 func (r *readyCounter) Ready(context.Context) error {
 	r.calls.Add(1)
 	<-r.release
-	return r.err
+	return r.Err
 }
 
 func TestReadyzCoalescesConcurrentChecks(t *testing.T) {
@@ -921,7 +922,7 @@ func TestReadyzCoalescesConcurrentChecks(t *testing.T) {
 }
 
 func TestReadinessCachesWithinTTL(t *testing.T) {
-	st := &readyCounter{fakeStore: fakeStore{err: errors.New("down")}, release: make(chan struct{})}
+	st := &readyCounter{FakeStore: apptest.FakeStore{Err: errors.New("down")}, release: make(chan struct{})}
 	close(st.release)
 	now := time.Unix(1000, 0)
 	rd := &readiness{st: st, ttl: time.Second, now: func() time.Time { return now }}
@@ -938,10 +939,10 @@ func TestReadinessCachesWithinTTL(t *testing.T) {
 	check(1, true)
 	now = now.Add(999 * time.Millisecond)
 	check(1, true) // a failure is cached too
-	st.err = nil
+	st.Err = nil
 	now = now.Add(time.Millisecond)
 	check(2, false)
-	st.err = errors.New("down again")
+	st.Err = errors.New("down again")
 	now = now.Add(500 * time.Millisecond)
 	check(2, false)
 	now = now.Add(500 * time.Millisecond)
@@ -949,7 +950,7 @@ func TestReadinessCachesWithinTTL(t *testing.T) {
 }
 
 func TestBusyStoreAnswers503(t *testing.T) {
-	st := fakeStore{err: &core.Error{Code: core.Busy, Message: "the repository is busy, try again later"}}
+	st := apptest.FakeStore{Err: &core.Error{Code: core.Busy, Message: "the repository is busy, try again later"}}
 	rec := httptest.NewRecorder()
 	newTestServer(zerolog.Nop(), st).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/repos", nil))
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"code":"busy"`) {
@@ -958,7 +959,7 @@ func TestBusyStoreAnswers503(t *testing.T) {
 }
 
 func TestDraining(t *testing.T) {
-	st := openStore(t)
+	st := apptest.OpenStore(t)
 	if _, err := st.CreateRepo(context.Background(), core.NewRepo{URL: "https://example.invalid/t/a"}); err != nil {
 		t.Fatal(err)
 	}
@@ -984,7 +985,7 @@ func TestDraining(t *testing.T) {
 		{http.MethodHead, "/readyz", http.StatusServiceUnavailable, ""},
 		{http.MethodGet, "/healthz", http.StatusOK, `{"status":"ok"}`},
 		{http.MethodGet, "/api/v1/repos", http.StatusOK, ""},
-		{http.MethodGet, "/api/v1/repos/" + repoA + "/events", http.StatusServiceUnavailable, ""},
+		{http.MethodGet, "/api/v1/repos/" + apptest.RepoA + "/events", http.StatusServiceUnavailable, ""},
 		{http.MethodGet, "/api/v1/events", http.StatusServiceUnavailable, ""},
 		{http.MethodGet, "/mcp", http.StatusServiceUnavailable, ""},
 	} {

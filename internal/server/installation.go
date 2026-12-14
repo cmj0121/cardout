@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/cmj0121/cardout/internal/app/repocreds"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
@@ -27,9 +28,9 @@ const appSetupPath = "/github/app/setup"
 // installation must be one that person's own GitHub sign-in reaches.
 type installer struct {
 	*api
-	app    GitHubApp
-	tokens *appTokens
-	client *clientCheck // nil unless both the App and GitHub sign-in are on
+	app    repocreds.GitHubApp
+	tokens *repocreds.AppTokens
+	client *repocreds.ClientCheck // nil unless both the App and GitHub sign-in are on
 
 	mu      sync.Mutex
 	pending map[string]pendingInstall // hex SHA-256 of the state -> the install in flight
@@ -44,10 +45,10 @@ type pendingInstall struct {
 	at        int64  // Unix seconds, from authNow
 }
 
-func registerInstallation(r *gin.Engine, a *api, app GitHubApp, clientOK bool) {
-	in := &installer{api: a, app: app, tokens: a.mc.creds.app, pending: map[string]pendingInstall{}}
+func registerInstallation(r *gin.Engine, a *api, app repocreds.GitHubApp, tokens *repocreds.AppTokens, clientOK bool) {
+	in := &installer{api: a, app: app, tokens: tokens, pending: map[string]pendingInstall{}}
 	if app != nil && a.au != nil {
-		in.client = newClientCheck(app, a.au.cfg.ClientID, clientOK, a.logger)
+		in.client = repocreds.NewClientCheck(app, a.au.cfg.ClientID, clientOK, a.logger, reqLog)
 	}
 	r.GET(appSetupPath, in.setup)
 	v1 := r.Group("/api/v1", a.au.gate, a.audited)
@@ -131,10 +132,12 @@ func (in *installer) status(c *gin.Context) {
 	if err == nil {
 		out["installation"] = inst
 	}
-	state, mm := in.client.result(c.Request.Context())
+	ctx, cancel := context.WithTimeout(c.Request.Context(), githubTimeout)
+	defer cancel()
+	state, mm := in.client.Result(ctx)
 	out["clientId"] = state
 	if mm != nil {
-		out["appClientId"], out["signInClientId"] = ClientIDPrefixes(mm.App, mm.SignIn)
+		out["appClientId"], out["signInClientId"] = repocreds.ClientIDPrefixes(mm.App, mm.SignIn)
 	}
 	c.JSON(http.StatusOK, out)
 }
@@ -297,13 +300,13 @@ func (in *installer) link(c *gin.Context) {
 		in.fail(c, err)
 		return
 	}
-	in.tokens.forget(inst.ID)
+	in.tokens.Forget(inst.ID)
 	reqLog(c.Request.Context(), &in.logger).Info().Int64("installation", inst.ID).Str("account", inst.Account).Int64("workspace", ws).Msg("github app installation linked")
 	c.JSON(http.StatusOK, inst)
 	if repos, err := in.st.ListRepos(ctx); err == nil {
 		for _, r := range repos {
 			if r.URL != nil {
-				in.mc.readLater(r.Hash)
+				in.mc.ReadLater(r.Hash)
 			}
 		}
 	}

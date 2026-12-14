@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cmj0121/cardout/internal/app/apptest"
+	"github.com/cmj0121/cardout/internal/app/repocreds"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 )
-
-const instToken = "ghs_installationSECRET42"
 
 // installAPI is octocat's GitHub: its sign-in reaches the installations in installs, and it is
 // an active admin of the organizations in admins; orgErr fails every membership read.
@@ -27,7 +27,7 @@ type installAPI struct {
 }
 
 func (f *installAPI) OrgAdmin(_ context.Context, token, org string) (bool, error) {
-	if token != testAccessToken {
+	if token != apptest.AccessToken {
 		return false, &gitsrc.ReadError{Reason: gitsrc.ReasonAuth}
 	}
 	if f.orgErr != nil {
@@ -37,150 +37,17 @@ func (f *installAPI) OrgAdmin(_ context.Context, token, org string) (bool, error
 }
 
 func (f *installAPI) UserInstallations(_ context.Context, token string) ([]gitsrc.UserInstallation, error) {
-	if token != testAccessToken {
+	if token != apptest.AccessToken {
 		return nil, &gitsrc.ReadError{Reason: gitsrc.ReasonAuth}
 	}
 	return f.installs, nil
 }
 
-// fakeApp is a GitHub App whose installation 7 covers octo/private and octo/issues. Its pull
-// requests have head sha(9) and files, unless err fails every pull request call; it records
-// every status it is asked to set.
-type fakeApp struct {
-	mu        sync.Mutex
-	tokens    int
-	files     []gitsrc.PullFile
-	changed   int   // ChangedFiles; len(files) when 0
-	err       error // returned by every pull request call
-	statuses  []setStatus
-	clientID  string // the App's client ID; testClientID when empty
-	clientErr error  // returned by ClientID
-	clientAsk int    // ClientID calls
-}
-
-// setStatus is one SetCommitStatus call a fakeApp saw.
-type setStatus struct {
-	token, repo, sha string
-	gitsrc.CommitStatus
-}
-
-func (f *fakeApp) PullRequest(_ context.Context, token, fullName string, number int) (gitsrc.PullRequest, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.err != nil {
-		return gitsrc.PullRequest{}, f.err
-	}
-	if token != instToken || number <= 0 {
-		return gitsrc.PullRequest{}, &gitsrc.ReadError{Reason: gitsrc.ReasonNotFound}
-	}
-	n := f.changed
-	if n == 0 {
-		n = len(f.files)
-	}
-	return gitsrc.PullRequest{HeadSHA: sha(9), ChangedFiles: n}, nil
-}
-
-func (f *fakeApp) PullFiles(_ context.Context, token, fullName string, number int) ([]gitsrc.PullFile, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.err != nil {
-		return nil, f.err
-	}
-	if token != instToken {
-		return nil, &gitsrc.ReadError{Reason: gitsrc.ReasonNotFound}
-	}
-	if len(f.files) > gitsrc.MaxPullFiles {
-		return nil, &gitsrc.ReadError{Reason: gitsrc.ReasonTooLarge}
-	}
-	return f.files, nil
-}
-
-func (f *fakeApp) SetCommitStatus(_ context.Context, token, fullName, sha string, st gitsrc.CommitStatus) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.err != nil {
-		return f.err
-	}
-	f.statuses = append(f.statuses, setStatus{token: token, repo: fullName, sha: sha, CommitStatus: st})
-	return nil
-}
-
-func (*fakeApp) Slug(context.Context) (string, error) { return "cardout-test", nil }
-
-func (f *fakeApp) ClientID(context.Context) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.clientAsk++
-	if f.clientErr != nil {
-		return "", f.clientErr
-	}
-	if f.clientID == "" {
-		return testClientID, nil
-	}
-	return f.clientID, nil
-}
-
-func (f *fakeApp) InstallationToken(_ context.Context, id int64) (gitsrc.InstallationToken, error) {
-	if id != 7 {
-		return gitsrc.InstallationToken{}, &gitsrc.ReadError{Reason: gitsrc.ReasonNotFound}
-	}
-	f.mu.Lock()
-	f.tokens++
-	f.mu.Unlock()
-	return gitsrc.InstallationToken{Token: instToken, ExpiresAt: time.Now().Add(time.Hour)}, nil
-}
-
-func (*fakeApp) InstallationRepos(_ context.Context, token string) ([]string, error) {
-	if token != instToken {
-		return nil, &gitsrc.ReadError{Reason: gitsrc.ReasonAuth}
-	}
-	return []string{"Octo/Private", "octo/issues"}, nil
-}
-
-// installReader serves the repositories in private only to reads carrying instToken.
-type installReader struct {
-	*fakeReader
-	private map[string]bool
-	mu      sync.Mutex
-	tokens  []string // the token of every Commits and ReadFile call
-}
-
-func (p *installReader) check(src gitsrc.Source) error {
-	p.mu.Lock()
-	p.tokens = append(p.tokens, src.Token)
-	p.mu.Unlock()
-	if p.private[src.URL] && src.Token != instToken {
-		return &gitsrc.ReadError{Reason: gitsrc.ReasonNotFound}
-	}
-	return nil
-}
-
-func (p *installReader) Probe(ctx context.Context, src gitsrc.Source) (string, error) {
-	if err := p.check(src); err != nil {
-		return "", err
-	}
-	return p.fakeReader.Probe(ctx, src)
-}
-
-func (p *installReader) ReadFile(ctx context.Context, src gitsrc.Source, branch, path string) ([]byte, error) {
-	if err := p.check(src); err != nil {
-		return nil, err
-	}
-	return p.fakeReader.ReadFile(ctx, src, branch, path)
-}
-
-func (p *installReader) Commits(ctx context.Context, src gitsrc.Source, branch, key string, since time.Time, cur gitsrc.Cursor) ([]gitsrc.Commit, gitsrc.Cursor, error) {
-	if err := p.check(src); err != nil {
-		return nil, cur, err
-	}
-	return p.fakeReader.Commits(ctx, src, branch, key, since, cur)
-}
-
 type installEnv struct {
 	*authEnv
 	api    *installAPI
-	app    *fakeApp
-	rd     *installReader
+	app    *apptest.App
+	rd     *apptest.InstallReader
 	cookie *http.Cookie
 }
 
@@ -190,8 +57,8 @@ func newInstallEnv(t *testing.T) *installEnv {
 	var wg sync.WaitGroup
 	api := &installAPI{fakeGitHubAPI: fakeGitHubAPI{user: octocat}, admins: map[string]bool{"octo": true},
 		installs: []gitsrc.UserInstallation{{ID: 7, Account: "octo", AccountID: 9919, AccountType: "Organization"}}}
-	app := &fakeApp{}
-	rd := &installReader{fakeReader: newFakeReader(), private: map[string]bool{"https://github.com/octo/private": true}}
+	app := &apptest.App{}
+	rd := &apptest.InstallReader{Reader: apptest.NewReader(), Private: map[string]bool{"https://github.com/octo/private": true}}
 	e := newAuthEnv(t, api, WithReader(rd), WithGitHubApp(app, "whsec_test"), WithMergeCheck(loop, &wg))
 	t.Cleanup(func() { stop(); wg.Wait() })
 	return &installEnv{authEnv: e, api: api, app: app, rd: rd, cookie: e.signIn(t)}
@@ -215,7 +82,7 @@ type installRec struct {
 // noSecret fails when a GitHub token shows in body or the log.
 func (e *installEnv) noSecret(t *testing.T, body string) {
 	t.Helper()
-	for _, secret := range []string{testAccessToken, instToken} {
+	for _, secret := range []string{apptest.AccessToken, apptest.InstToken} {
 		if strings.Contains(body, secret) || strings.Contains(e.logs.String(), secret) {
 			t.Fatalf("a token leaked into a response or the log: %s", body)
 		}
@@ -297,8 +164,8 @@ func TestInstallationLink(t *testing.T) {
 	}
 
 	// the same installation, linked again from another workspace octocat owns: conflict
-	execAt(t, e.dbPath, "INSERT INTO workspaces (slug, name, created_at) VALUES ('acme', 'Acme', 't')")
-	execAt(t, e.dbPath, "INSERT INTO members (workspace_id, user_id, login, role) SELECT id, 583231, 'octocat', 'owner' FROM workspaces WHERE slug = 'acme'")
+	apptest.ExecAt(t, e.dbPath, "INSERT INTO workspaces (slug, name, created_at) VALUES ('acme', 'Acme', 't')")
+	apptest.ExecAt(t, e.dbPath, "INSERT INTO members (workspace_id, user_id, login, role) SELECT id, 583231, 'octocat', 'owner' FROM workspaces WHERE slug = 'acme'")
 	state = e.start(t, "/api/v1/w/acme")
 	rec = e.do(t, req{path: appSetupPath + "?installation_id=7&setup_action=install&state=" + state})
 	if loc := rec.Header().Get("Location"); !strings.HasPrefix(loc, "/#/w/acme/repo/settings/members?") {
@@ -366,8 +233,8 @@ func TestInstallationLinkNeedsAManagerOnTheBoard(t *testing.T) {
 	rec := e.do(t, req{method: "POST", path: "/api/v1/installation/start"})
 	wantInstallCode(t, &installRec{rec.Code, rec.Body.String()}, http.StatusConflict, "forbidden")
 
-	execAt(t, e.dbPath, "INSERT INTO workspaces (slug, name, created_at) VALUES ('acme', 'Acme', 't')")
-	execAt(t, e.dbPath, "INSERT INTO members (workspace_id, user_id, login, role) SELECT id, 583231, 'octocat', 'member' FROM workspaces WHERE slug = 'acme'")
+	apptest.ExecAt(t, e.dbPath, "INSERT INTO workspaces (slug, name, created_at) VALUES ('acme', 'Acme', 't')")
+	apptest.ExecAt(t, e.dbPath, "INSERT INTO members (workspace_id, user_id, login, role) SELECT id, 583231, 'octocat', 'member' FROM workspaces WHERE slug = 'acme'")
 	wantInstallCode(t, e.post(t, "/api/v1/w/acme/installation/start", ""), http.StatusConflict, "forbidden")
 	rec = e.do(t, req{path: "/api/v1/w/acme/installation", cookies: []*http.Cookie{e.cookie}})
 	wantInstallCode(t, &installRec{rec.Code, rec.Body.String()}, http.StatusConflict, "forbidden")
@@ -409,8 +276,8 @@ func TestInstallationReadsPrivateRepo(t *testing.T) {
 	e := newInstallEnv(t)
 	ctx := context.Background()
 	const priv = "https://github.com/octo/private"
-	e.rd.setFile(priv, "version: 1\nverify:\n  - make test\n")
-	e.rd.push(priv, gitsrc.Commit{SHA: sha(1), At: time.Now()})
+	e.rd.SetFile(priv, "version: 1\nverify:\n  - make test\n")
+	e.rd.Push(priv, gitsrc.Commit{SHA: apptest.SHA(1), At: time.Now()})
 	repo, err := e.st.CreateRepo(ctx, core.NewRepo{URL: priv})
 	if err != nil {
 		t.Fatal(err)
@@ -438,16 +305,16 @@ func TestInstallationReadsPrivateRepo(t *testing.T) {
 	if err != nil || len(rules.Verify) != 1 || rules.Verify[0] != "make test" {
 		t.Fatalf("rules = %+v, %v", rules, err)
 	}
-	e.rd.mu.Lock()
-	last := e.rd.tokens[len(e.rd.tokens)-1]
-	e.rd.mu.Unlock()
-	if last != instToken {
+	e.rd.Mu.Lock()
+	last := e.rd.Tokens[len(e.rd.Tokens)-1]
+	e.rd.Mu.Unlock()
+	if last != apptest.InstToken {
 		t.Fatal("the commits were not read with the installation token")
 	}
 	refresh()
-	e.app.mu.Lock()
-	minted := e.app.tokens
-	e.app.mu.Unlock()
+	e.app.Mu.Lock()
+	minted := e.app.Mints
+	e.app.Mu.Unlock()
 	if minted != 1 {
 		t.Fatalf("installation tokens minted = %d, want 1 kept in memory", minted)
 	}
@@ -458,11 +325,33 @@ func TestInstallationReadsPrivateRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := e.post(t, "/api/v1/repos/"+pub.Hash+"/refresh", "")
-	e.rd.mu.Lock()
-	last = e.rd.tokens[len(e.rd.tokens)-1]
-	e.rd.mu.Unlock()
+	e.rd.Mu.Lock()
+	last = e.rd.Tokens[len(e.rd.Tokens)-1]
+	e.rd.Mu.Unlock()
 	if rec.code != http.StatusOK || last != "" {
 		t.Fatalf("uncovered repo = %d, token %q", rec.code, last)
 	}
 	e.noSecret(t, "")
+}
+
+// TestInstallationReportsClientID: the board's status names a sign-in on another client ID,
+// with both prefixes, so it can show how to fix it.
+func TestInstallationReportsClientID(t *testing.T) {
+	e := newInstallEnv(t)
+	e.app.AppClientID = "Iv23liAPPCLIENT"
+	rec := e.do(t, req{path: "/api/v1/installation", cookies: []*http.Cookie{e.cookie}})
+	var got map[string]any
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil ||
+		got["clientId"] != repocreds.StateMismatch || got["appClientId"] != "Iv23liAP…" || got["signInClientId"] != "Iv1.test…" {
+		t.Fatalf("status = %d %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(e.logs.String(), `"level":"error"`) {
+		t.Fatalf("no error logged: %s", e.logs)
+	}
+
+	ok := newInstallEnv(t)
+	rec = ok.do(t, req{path: "/api/v1/installation", cookies: []*http.Cookie{ok.cookie}})
+	if !strings.Contains(rec.Body.String(), `"clientId":"match"`) || strings.Contains(rec.Body.String(), "appClientId") {
+		t.Fatalf("status = %d %s", rec.Code, rec.Body.String())
+	}
 }

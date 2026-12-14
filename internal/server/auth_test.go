@@ -19,6 +19,7 @@ import (
 	"github.com/rs/zerolog"
 	"golang.org/x/oauth2"
 
+	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/secret"
@@ -27,15 +28,12 @@ import (
 )
 
 const (
-	testClientID     = "Iv1.testclient"
-	testClientSecret = "client-secret-xyz789"
-	testCode         = "oauth-code-abc123"
-	testAccessToken  = "gho_accesstoken456"
-	canonical        = "http://127.0.0.1:8080"
+	testCode  = "oauth-code-abc123"
+	canonical = "http://127.0.0.1:8080"
 )
 
 // fakeOAuth is GitHub's token endpoint: it accepts testCode with the verifier whose S256
-// challenge was registered, answering testAccessToken.
+// challenge was registered, answering apptest.AccessToken.
 type fakeOAuth struct {
 	*httptest.Server
 	mu         sync.Mutex
@@ -55,12 +53,12 @@ func newFakeOAuth(t *testing.T) *fakeOAuth {
 		fail, callback, grant := f.fail, f.callback, f.grant
 		f.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		if fail || r.URL.Path != "/token" || r.Form.Get("client_id") != testClientID || r.Form.Get("client_secret") != testClientSecret ||
+		if fail || r.URL.Path != "/token" || r.Form.Get("client_id") != apptest.ClientID || r.Form.Get("client_secret") != apptest.ClientSecret ||
 			r.Form.Get("code") != testCode || !okVerifier || r.Form.Get("redirect_uri") != callback {
 			fmt.Fprint(w, `{"error":"bad_verification_code","error_description":"The code passed is incorrect or expired."}`)
 			return
 		}
-		fmt.Fprintf(w, `{"access_token":%q,"token_type":"bearer","scope":"repo,read:user,user:email"%s}`, testAccessToken, grant)
+		fmt.Fprintf(w, `{"access_token":%q,"token_type":"bearer","scope":"repo,read:user,user:email"%s}`, apptest.AccessToken, grant)
 	}))
 	t.Cleanup(f.Close)
 	return f
@@ -94,7 +92,7 @@ func (f fakeGitHubAPI) UserEmails(_ context.Context, token string) ([]gitsrc.Git
 	if f.err != nil {
 		return nil, f.err
 	}
-	if token != testAccessToken {
+	if token != apptest.AccessToken {
 		return nil, errors.New("wrong token")
 	}
 	return f.emails, nil
@@ -104,7 +102,7 @@ func (f fakeGitHubAPI) User(_ context.Context, token string) (gitsrc.GitHubUser,
 	if f.err != nil {
 		return gitsrc.GitHubUser{}, f.err
 	}
-	if token != testAccessToken {
+	if token != apptest.AccessToken {
 		return gitsrc.GitHubUser{}, errors.New("wrong token")
 	}
 	return f.user, nil
@@ -115,7 +113,7 @@ type authEnv struct {
 	dbPath string // the SQLite file of st
 	oauth  *fakeOAuth
 	st     store.Store
-	logs   *logBuf
+	logs   *apptest.LogBuf
 	// base is the canonical origin; host, remote and header are every request's defaults.
 	base, host, remote string
 	header             map[string]string
@@ -128,12 +126,12 @@ func newAuthEnv(t *testing.T, api gitsrc.GitHubAPI, opts ...Option) *authEnv {
 		t.Fatal(err)
 	}
 	path := t.TempDir() + "/cardout.db"
-	st := openStoreAt(t, path, sqlstore.WithSecret(box))
+	st := apptest.OpenStoreAt(t, path, sqlstore.WithSecret(box))
 	f := newFakeOAuth(t)
-	logs := &logBuf{}
+	logs := &apptest.LogBuf{}
 	logger := zerolog.New(logs).Level(zerolog.DebugLevel)
 	h := newTestServer(logger, st, append([]Option{WithGitHubAPI(api), WithAuth(AuthConfig{
-		ClientID: testClientID, ClientSecret: testClientSecret, CallbackURL: canonical + "/auth/github/callback",
+		ClientID: apptest.ClientID, ClientSecret: apptest.ClientSecret, CallbackURL: canonical + "/auth/github/callback",
 		Endpoint: oauth2.Endpoint{AuthURL: f.URL + "/authorize", TokenURL: f.URL + "/token", AuthStyle: oauth2.AuthStyleInParams},
 	})}, opts...)...)
 	return &authEnv{h: newGuard(t, h, "127.0.0.1:8080"), dbPath: path, oauth: f, st: st, logs: logs, base: canonical}
@@ -149,14 +147,14 @@ func newServiceAuthEnv(t *testing.T, api gitsrc.GitHubAPI) *authEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := openStoreAt(t, t.TempDir()+"/cardout.db", sqlstore.WithSecret(box))
+	st := apptest.OpenStoreAt(t, t.TempDir()+"/cardout.db", sqlstore.WithSecret(box))
 	f := newFakeOAuth(t)
 	f.callback = svcPublic + "/auth/github/callback"
-	logs := &logBuf{}
+	logs := &apptest.LogBuf{}
 	h := newTestServer(zerolog.New(logs).Level(zerolog.DebugLevel), st,
 		WithGitHubAPI(api),
 		WithAuth(AuthConfig{
-			ClientID: testClientID, ClientSecret: testClientSecret, CallbackURL: svcPublic + "/auth/github/callback",
+			ClientID: apptest.ClientID, ClientSecret: apptest.ClientSecret, CallbackURL: svcPublic + "/auth/github/callback",
 			Endpoint: oauth2.Endpoint{AuthURL: f.URL + "/authorize", TokenURL: f.URL + "/token", AuthStyle: oauth2.AuthStyleInParams},
 		}),
 		WithPublicURL(svcPublic),
@@ -238,11 +236,11 @@ func (e *authEnv) start(t *testing.T, next string) (*http.Cookie, *url.URL) {
 		t.Fatalf("login Location = %q", rec.Header().Get("Location"))
 	}
 	q := loc.Query()
-	if q.Get("client_id") != testClientID || q.Get("redirect_uri") != e.base+"/auth/github/callback" ||
+	if q.Get("client_id") != apptest.ClientID || q.Get("redirect_uri") != e.base+"/auth/github/callback" ||
 		q.Get("scope") != "repo read:user user:email" || q.Get("code_challenge_method") != "S256" || len(q.Get("state")) != 64 {
 		t.Fatalf("authorize query = %v", q)
 	}
-	if strings.Contains(loc.String(), testClientSecret) {
+	if strings.Contains(loc.String(), apptest.ClientSecret) {
 		t.Fatal("authorize URL carries the client secret")
 	}
 	ck := cookieOf(rec, stateCookie)
@@ -324,7 +322,7 @@ func TestLoginCallbackSetsSession(t *testing.T) {
 	if err != nil || sess.Login != "octocat" || sess.Name != "The Octocat" {
 		t.Fatalf("Session = %+v, %v", sess, err)
 	}
-	if tok, err := e.st.SessionToken(context.Background(), s.Value); err != nil || tok != testAccessToken {
+	if tok, err := e.st.SessionToken(context.Background(), s.Value); err != nil || tok != apptest.AccessToken {
 		t.Fatalf("SessionToken = %q, %v", tok, err)
 	}
 
@@ -336,7 +334,7 @@ func TestLoginCallbackSetsSession(t *testing.T) {
 		t.Fatalf("session = %s", body)
 	}
 
-	for _, secret := range []string{testClientSecret, testAccessToken, testCode, s.Value} {
+	for _, secret := range []string{apptest.ClientSecret, apptest.AccessToken, testCode, s.Value} {
 		if strings.Contains(e.logs.String(), secret) {
 			t.Fatalf("logs leak %q: %s", secret, e.logs.String())
 		}
@@ -378,7 +376,7 @@ func TestCallbackFailures(t *testing.T) {
 		if cookieOf(rec, sessionCookie) != nil {
 			t.Fatal("failed callback set a session cookie")
 		}
-		for _, secret := range []string{testClientSecret, testAccessToken, testCode} {
+		for _, secret := range []string{apptest.ClientSecret, apptest.AccessToken, testCode} {
 			if strings.Contains(e.logs.String(), secret) {
 				t.Fatalf("logs leak %q: %s", secret, e.logs.String())
 			}
@@ -549,7 +547,7 @@ func TestLogout(t *testing.T) {
 }
 
 func TestAuthDisabled(t *testing.T) {
-	h := newGuard(t, newTestServer(zerolog.Nop(), openStore(t)), "127.0.0.1:8080")
+	h := newGuard(t, newTestServer(zerolog.Nop(), apptest.OpenStore(t)), "127.0.0.1:8080")
 	e := &authEnv{h: h}
 	if body := e.do(t, req{path: "/api/v1/session"}).Body.String(); body != `{"authEnabled":false,"user":null}` {
 		t.Fatalf("session = %s", body)
@@ -668,7 +666,7 @@ func TestServiceSignInNeedsVerifiedOwnerEmail(t *testing.T) {
 			if _, err := e.st.CreateRepo(context.Background(), core.NewRepo{URL: "https://github.com/cmj/a", TokenLogin: &login}); err == nil {
 				t.Fatal("the refused login's account and token were stored")
 			}
-			if !strings.Contains(e.logs.String(), `"reason":"member"`) || strings.Contains(e.logs.String(), testAccessToken) {
+			if !strings.Contains(e.logs.String(), `"reason":"member"`) || strings.Contains(e.logs.String(), apptest.AccessToken) {
 				t.Fatalf("logs = %s", e.logs.String())
 			}
 		})
@@ -747,7 +745,7 @@ func TestServiceSecureOnlyBehindTrustedProxy(t *testing.T) {
 // A sign-in renews the account's stored token and re-reads, at once, every repository that
 // borrows it; repositories with their own token or another account's are left alone.
 func TestSignInRereadsBorrowingRepos(t *testing.T) {
-	rd := newFakeReader()
+	rd := apptest.NewReader()
 	e := newAuthEnv(t, fakeGitHubAPI{user: octocat}, WithReader(rd))
 	ctx := context.Background()
 	const oldToken = "gho_revokedtoken000"
@@ -772,7 +770,7 @@ func TestSignInRereadsBorrowingRepos(t *testing.T) {
 	gone := create("https://github.com/cmj/b", core.NewRepo{TokenLogin: &octo})
 	other := create("https://github.com/cmj/c", core.NewRepo{TokenLogin: &hubot})
 	mine := create("https://github.com/cmj/d", core.NewRepo{Token: &own})
-	rd.setErr("https://github.com/cmj/b", &gitsrc.ReadError{Reason: gitsrc.ReasonNotFound})
+	rd.SetErr("https://github.com/cmj/b", &gitsrc.ReadError{Reason: gitsrc.ReasonNotFound})
 
 	var listed []map[string]any
 	body := e.do(t, req{path: "/api/v1/repos"}).Body.String()
@@ -790,7 +788,7 @@ func TestSignInRereadsBorrowingRepos(t *testing.T) {
 	}
 
 	e.signIn(t)
-	if tok, err := e.st.RepoToken(ctx, borrowed.Hash); err != nil || tok != testAccessToken {
+	if tok, err := e.st.RepoToken(ctx, borrowed.Hash); err != nil || tok != apptest.AccessToken {
 		t.Fatalf("borrowed token = %q, %v; want the new sign-in's", tok, err)
 	}
 	read := func(hash string) core.Repo {
@@ -814,23 +812,47 @@ func TestSignInRereadsBorrowingRepos(t *testing.T) {
 		r := read(gone.Hash)
 		return r.LastReadError != nil && *r.LastReadError == "repository unreadable: not_found"
 	})
-	for _, src := range rd.probed() {
+	for _, src := range rd.Probed() {
 		if src.URL == "https://github.com/cmj/c" || src.URL == "https://github.com/cmj/d" {
 			t.Fatalf("re-read a repo that does not borrow octocat's token: %s", src.URL)
 		}
-		if src.Token != testAccessToken {
+		if src.Token != apptest.AccessToken {
 			t.Fatalf("re-read with token %q, want the new one", src.Token)
 		}
 	}
 	if r := read(other.Hash); r.ReadStatus != core.ReadUnreadable {
 		t.Fatalf("another account's repo = %s", r.ReadStatus)
 	}
-	for _, s := range []string{testAccessToken, oldToken, own} {
+	for _, s := range []string{apptest.AccessToken, oldToken, own} {
 		if strings.Contains(e.logs.String(), s) {
 			t.Fatalf("logs leak a token: %s", e.logs.String())
 		}
 	}
 	if !strings.Contains(e.logs.String(), "re-reading repositories with the new sign-in token") {
 		t.Fatalf("no re-read log: %s", e.logs.String())
+	}
+}
+
+// A sign-in whose answer carries an expiring token stores its refresh token and both expiries,
+// sealed; none of it reaches a response or the log.
+func TestSignInStoresRefreshToken(t *testing.T) {
+	e := newAuthEnv(t, fakeGitHubAPI{user: octocat})
+	e.oauth.grant = `,"expires_in":28800,"refresh_token":"ghr_signin123","refresh_token_expires_in":15897600`
+	s := e.signIn(t)
+	g, err := e.st.AccountGrant(context.Background(), "octocat")
+	if err != nil || g.Token != apptest.AccessToken || g.RefreshToken != "ghr_signin123" {
+		t.Fatalf("grant = %q/%q, %v", g.Token, g.RefreshToken, err)
+	}
+	if d := time.Until(g.TokenExpiry); d < 7*time.Hour || d > 9*time.Hour {
+		t.Fatalf("token expiry in %v", d)
+	}
+	if d := time.Until(g.RefreshExpiry); d < 180*24*time.Hour || d > 185*24*time.Hour {
+		t.Fatalf("refresh expiry in %v", d)
+	}
+	body := e.do(t, req{path: "/api/v1/session", cookies: []*http.Cookie{s}}).Body.String()
+	for _, secret := range []string{apptest.AccessToken, "ghr_signin123"} {
+		if strings.Contains(body, secret) || strings.Contains(e.logs.String(), secret) {
+			t.Fatalf("%s leaks: %s / %s", secret, body, e.logs.String())
+		}
 	}
 }

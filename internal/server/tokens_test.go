@@ -15,6 +15,7 @@ import (
 	"github.com/rs/zerolog"
 	"golang.org/x/oauth2"
 
+	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store/sqlstore"
@@ -39,7 +40,7 @@ func newTokEnv(t *testing.T) *tokEnv {
 		t.Fatal(err)
 	}
 	path := t.TempDir() + "/cardout.db"
-	st := openStoreAt(t, path, sqlstore.WithSecret(box))
+	st := apptest.OpenStoreAt(t, path, sqlstore.WithSecret(box))
 	ctx := context.Background()
 	session := func(login, ownerEmail string) *http.Cookie {
 		v, err := st.SignIn(ctx, core.GitHubAccount{UserID: ghID(login), Login: login, Name: login, Token: "gho_" + login, OwnerEmail: ownerEmail}, time.Hour)
@@ -89,11 +90,11 @@ func newTokEnv(t *testing.T) *tokEnv {
 		}
 	}
 	_ = db.Close()
-	logs := &logBuf{}
+	logs := &apptest.LogBuf{}
 	h := newTestServer(zerolog.New(logs).Level(zerolog.DebugLevel), st,
 		WithGitHubAPI(fakeGitHubAPI{user: octocat}),
 		WithAuth(AuthConfig{
-			ClientID: testClientID, ClientSecret: testClientSecret, CallbackURL: svcPublic + "/auth/github/callback",
+			ClientID: apptest.ClientID, ClientSecret: apptest.ClientSecret, CallbackURL: svcPublic + "/auth/github/callback",
 			Endpoint: oauth2.Endpoint{AuthURL: "http://127.0.0.1:1/authorize", TokenURL: "http://127.0.0.1:1/token"},
 		}),
 		WithPublicURL(svcPublic),

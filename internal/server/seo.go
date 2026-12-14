@@ -14,6 +14,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/core"
+	"github.com/cmj0121/cardout/internal/store"
 )
 
 const (
@@ -46,31 +47,12 @@ func ParsePublicURL(raw string) (string, error) {
 	return u.Scheme + "://" + u.Host, nil
 }
 
-// repoLister is the one read the repository look-ups need of the store.
-type repoLister interface {
-	ListRepos(ctx context.Context) ([]core.Repo, error)
-}
-
 // seoStore is what the public pages read: the repositories and their cards' counts.
 type seoStore interface {
-	repoLister
+	store.RepoLister
 	PublicRepos(ctx context.Context) ([]core.Repo, error)
 	PublicRepo(ctx context.Context, hash string) (core.Repo, error)
 	Counts(ctx context.Context, repo string) (map[string]int, error)
-}
-
-// findRepo returns the repo with hash, or a NotFound error.
-func findRepo(ctx context.Context, st repoLister, hash string) (core.Repo, error) {
-	repos, err := st.ListRepos(ctx)
-	if err != nil {
-		return core.Repo{}, err
-	}
-	for _, r := range repos {
-		if r.Hash == hash {
-			return r, nil
-		}
-	}
-	return core.Repo{}, &core.Error{Code: core.NotFound, Message: "repository " + hash + " not found"}
 }
 
 type urlset struct {

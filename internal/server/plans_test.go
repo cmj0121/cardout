@@ -13,6 +13,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
 )
 
@@ -128,7 +129,7 @@ func TestAdminDefaultsToOwner(t *testing.T) {
 }
 
 func TestRateLimitByCredential(t *testing.T) {
-	st := openStoreAt(t, t.TempDir()+"/cardout.db")
+	st := apptest.OpenStoreAt(t, t.TempDir()+"/cardout.db")
 	h := newTestServer(zerolog.Nop(), st, WithPublicURL(svcPublic), WithService(ServiceConfig{Token: svcToken}),
 		WithRateLimits(RateLimits{Token: 2}))
 	get := func(header map[string]string) *httptest.ResponseRecorder {
@@ -159,7 +160,7 @@ func TestRateLimitByCredential(t *testing.T) {
 }
 
 func TestRateLimitByWorkspace(t *testing.T) {
-	st := openStoreAt(t, t.TempDir()+"/cardout.db")
+	st := apptest.OpenStoreAt(t, t.TempDir()+"/cardout.db")
 	h := newTestServer(zerolog.Nop(), st, WithPublicURL(svcPublic), WithService(ServiceConfig{Token: svcToken}),
 		WithRateLimits(RateLimits{Workspace: 2}))
 	get := func(path string) int {
@@ -180,7 +181,7 @@ func TestRateLimitByWorkspace(t *testing.T) {
 }
 
 func TestRateLimitByAddress(t *testing.T) {
-	st := openStoreAt(t, t.TempDir()+"/cardout.db")
+	st := apptest.OpenStoreAt(t, t.TempDir()+"/cardout.db")
 	h := newTestServer(zerolog.Nop(), st, WithPublicURL(svcPublic),
 		WithService(ServiceConfig{Token: svcToken, TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}}),
 		WithRateLimits(RateLimits{IP: 1}))
@@ -221,7 +222,7 @@ func TestRateLimitByAddress(t *testing.T) {
 
 // TestRateLimitLocal: outside service mode a loopback peer is never limited, another one is.
 func TestRateLimitLocal(t *testing.T) {
-	st := openStoreAt(t, t.TempDir()+"/cardout.db")
+	st := apptest.OpenStoreAt(t, t.TempDir()+"/cardout.db")
 	h := newTestServer(zerolog.Nop(), st, WithRateLimits(RateLimits{Token: 1, Workspace: 1, IP: 1}))
 	get := func(remote string) int {
 		req := httptest.NewRequest("GET", "/api/v1/repos", nil)

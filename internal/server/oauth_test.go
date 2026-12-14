@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/cmj0121/cardout/internal/app/apptest"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -262,7 +263,7 @@ func TestOAuthWithoutStaticToken(t *testing.T) {
 	e := newSvcEnv(t)
 	h := newTestServer(zerolog.Nop(), e.st,
 		WithGitHubAPI(fakeGitHubAPI{user: octocat}),
-		WithAuth(AuthConfig{ClientID: testClientID, ClientSecret: testClientSecret, CallbackURL: svcPublic + "/auth/github/callback"}),
+		WithAuth(AuthConfig{ClientID: apptest.ClientID, ClientSecret: apptest.ClientSecret, CallbackURL: svcPublic + "/auth/github/callback"}),
 		WithPublicURL(svcPublic), WithService(ServiceConfig{Owner: svcOwner}))
 	g, err := hostGuard(serviceGate(h), e.listen, svcPublic, zerolog.Nop())
 	if err != nil {
