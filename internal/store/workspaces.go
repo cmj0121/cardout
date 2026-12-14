@@ -68,7 +68,7 @@ type Grants interface {
 type AgentTokens interface {
 	// CreateAgentToken gives member in.UserID of workspace a new agent token and returns it with
 	// its value, which is not kept: Invalid for a bad name, access, lifetime or repos, NotFound
-	// when the member is not in workspace or a repo is not one they may reach, Quota past
+	// when the member is not in workspace or deactivated, or a repo is not one they may reach, Quota past
 	// MaxMemberTokens.
 	CreateAgentToken(ctx context.Context, workspace int64, in core.NewAgentToken) (core.AgentToken, string, error)
 	// ListAgentTokens returns user's agent tokens in workspace, newest first, expired ones too.
@@ -76,7 +76,8 @@ type AgentTokens interface {
 	// RevokeAgentToken deletes user's agent token id in workspace; NotFound when it is not theirs.
 	RevokeAgentToken(ctx context.Context, workspace, user, id int64) error
 	// AgentTokenAuth returns the live agent token of value with its member's current role, and
-	// records its use; NotFound when it is unknown, expired, revoked or its member is gone.
+	// records its use; NotFound when it is unknown, expired, revoked or its member is gone
+	// or deactivated.
 	AgentTokenAuth(ctx context.Context, value string) (core.TokenAuth, error)
 }
 

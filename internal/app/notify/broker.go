@@ -99,7 +99,7 @@ const AllRepos = ""
 func (b *Broker) Publish(c Change) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if c.Kind == "cards" || c.Kind == "resync" {
+	if c.Kind == "cards" || c.Kind == "resync" || c.Kind == "members" && c.Workspace == EveryWorkspace {
 		for w, id := range b.wake {
 			if id != EveryWorkspace && id != c.Workspace && c.Workspace != EveryWorkspace {
 				continue
@@ -149,8 +149,9 @@ func deliver(ch chan Change, c Change, repo string) bool {
 }
 
 // Wake returns a channel that receives a signal, coalesced, after cards change (Kind "cards" or
-// "resync") in workspace, or in any with EveryWorkspace, and a function that ends the watch; it
-// may be called more than once. Wakes are not counted against the caps.
+// "resync") in workspace, or in any with EveryWorkspace, and after an access change of every
+// workspace (Kind "members": a user deactivated, whose waiting calls end), and a function that ends
+// the watch; it may be called more than once. Wakes are not counted against the caps.
 func (b *Broker) Wake(workspace int64) (_ <-chan struct{}, cancel func()) {
 	w := make(chan struct{}, 1)
 	b.mu.Lock()

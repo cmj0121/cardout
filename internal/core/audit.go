@@ -30,6 +30,9 @@ const (
 	AuditRepoDelete       = "repo.delete"
 	AuditWorkspaceExport  = "workspace.export" // how many repositories and cards the file held
 	AuditWorkspaceImport  = "workspace.import" // imported or refused (with why), and how many repositories and cards
+	AuditUserDeactivate   = "user.deactivate"  // server-wide, as the other user actions
+	AuditUserReactivate   = "user.reactivate"
+	AuditUserSignOut      = "user.signout" // how many sessions it ended
 )
 
 // Audit page sizes.

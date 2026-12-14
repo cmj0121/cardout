@@ -332,7 +332,7 @@ func (s *SQL) linkLogin(ctx context.Context, tx *sql.Tx, cur core.Repo, login st
 		return core.Errorf(core.Conflict, "repository %s has its own token; remove it before using a GitHub sign-in", cur.Hash)
 	case cur.TokenLogin == login:
 		return nil
-	case cur.TokenLogin != "":
+	case cur.TokenLogin != "" && !cur.LinkDeactivated:
 		return core.Errorf(core.Conflict, "repository %s already reads with another GitHub sign-in", cur.Hash)
 	}
 	if err := s.mustAccount(ctx, tx, login); err != nil {
@@ -344,8 +344,9 @@ func (s *SQL) linkLogin(ctx context.Context, tx *sql.Tx, cur core.Repo, login st
 
 // borrowable is the condition under which repo r may read with the token of account a, which
 // linked itself to it: a is a member of r's workspace, or r is in a default workspace without
-// members, which everyone the server lets in owns. A member of another workspace lends nothing.
-var borrowable = "(EXISTS (SELECT 1 FROM members m WHERE m.workspace_id = r.workspace_id AND " +
+// members, which everyone the server lets in owns. A member of another workspace lends nothing,
+// nor does a deactivated one.
+var borrowable = "NOT " + deactivated("a.user_id") + " AND (EXISTS (SELECT 1 FROM members m WHERE m.workspace_id = r.workspace_id AND " +
 	"(m.user_id = a.user_id OR (m.user_id IS NULL AND m.login = a.login))) OR " +
 	"(r.workspace_id = " + strconv.FormatInt(core.DefaultWorkspace, 10) + " AND NOT EXISTS (SELECT 1 FROM members m WHERE m.workspace_id = r.workspace_id)))"
 

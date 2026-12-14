@@ -56,6 +56,18 @@ func (s *SQL) CreateAgentToken(ctx context.Context, workspace int64, in core.New
 		if err := s.d.lock(ctx, tx, tokensLock); err != nil {
 			return err
 		}
+		// sessionsLock, which DeactivateUser holds: a user deactivated meanwhile gets no token,
+		// which a reactivation would bring to life
+		if err := s.d.lock(ctx, tx, sessionsLock); err != nil {
+			return err
+		}
+		var refused bool
+		if err := tx.QueryRowContext(ctx, s.q("SELECT "+deactivated("?")), in.UserID).Scan(&refused); err != nil {
+			return err
+		}
+		if refused {
+			return core.Errorf(core.NotFound, "user %d is deactivated", in.UserID)
+		}
 		m, err := s.memberRow(ctx, tx, workspace, in.UserID)
 		if err != nil {
 			return err
@@ -247,7 +259,7 @@ func (s *SQL) AgentTokenAuth(ctx context.Context, value string) (core.TokenAuth,
 	var used sql.NullString
 	err := s.db.QueryRowContext(ctx, s.q("SELECT t.id, t.workspace_id, t.user_id, m.login, t.name, t.access, t.all_repos, t.created_at, t.expires_at, "+
 		"t.last_used_at, t.token_hash, m.role FROM agent_tokens t JOIN members m ON m.workspace_id = t.workspace_id AND m.user_id = t.user_id "+
-		"WHERE t.token_hash = ? AND t.expires_at > ?"), want, s.stamp()).
+		"WHERE t.token_hash = ? AND t.expires_at > ? AND NOT "+deactivated("t.user_id")), want, s.stamp()).
 		Scan(&out.ID, &out.Workspace, &out.UserID, &out.Login, &out.Name, &out.Access, &out.AllRepos, &out.CreatedAt, &out.ExpiresAt,
 			&used, &stored, &out.Role)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -270,6 +282,16 @@ func (s *SQL) AgentTokenAuth(ctx context.Context, value string) (core.TokenAuth,
 		}
 	}
 	return out, nil
+}
+
+func (s *SQL) AgentTokenLive(ctx context.Context, id int64) error {
+	var live bool
+	err := s.db.QueryRowContext(ctx, s.q("SELECT EXISTS (SELECT 1 FROM agent_tokens t JOIN members m ON m.workspace_id = t.workspace_id AND m.user_id = t.user_id "+
+		"WHERE t.id = ? AND t.expires_at > ? AND NOT "+deactivated("t.user_id")+")"), id, s.stamp()).Scan(&live)
+	if err == nil && !live {
+		err = core.Errorf(core.NotFound, "the agent token is no longer valid")
+	}
+	return err
 }
 
 // touchToken records that token id was used now, unless it already was within tokenTouchEvery.

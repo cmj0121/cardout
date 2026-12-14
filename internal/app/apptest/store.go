@@ -181,6 +181,30 @@ func (f FakeStore) SetAccountGrant(context.Context, string, string, core.Account
 
 func (f FakeStore) OwnerLogin(context.Context, string) (string, int64, error) { return "", 0, f.Err }
 
+func (f FakeStore) UserState(context.Context, int64, string) (core.UserState, error) {
+	return core.UserState{}, f.Err
+}
+
+func (f FakeStore) OwnerUsers(context.Context, string) ([]int64, error) { return nil, f.Err }
+
+func (f FakeStore) DeactivateUser(context.Context, int64) (core.User, error) {
+	return core.User{}, f.Err
+}
+
+func (f FakeStore) ReactivateUser(context.Context, int64) (core.User, error) {
+	return core.User{}, f.Err
+}
+
+func (f FakeStore) EndSessions(context.Context, int64) (int, error) { return 0, f.Err }
+
+func (f FakeStore) AgentTokenLive(context.Context, int64) error { return f.Err }
+
+func (f FakeStore) AdminPins(context.Context) (map[string]int64, error) { return nil, f.Err }
+
+func (f FakeStore) SetAdminPin(context.Context, string, int64) error { return f.Err }
+
+func (f FakeStore) DropAdminPin(context.Context, string) error { return f.Err }
+
 func (f FakeStore) SignOut(context.Context, string, bool) error { return f.Err }
 
 func (f FakeStore) Ready(context.Context) error { return f.Err }

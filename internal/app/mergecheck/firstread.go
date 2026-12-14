@@ -47,11 +47,12 @@ func (m *Checker) unqueue(hash string) {
 }
 
 // RereadLogin reads again, in the background, every repository that borrows the GitHub
-// account login's token, so a new sign-in's token takes effect at once.
+// account login's token, so a new sign-in's token, or the account's deactivation or
+// reactivation, takes effect at once.
 func (m *Checker) RereadLogin(ctx context.Context, login string) {
 	repos, err := m.st.ListReadable(ctx)
 	if err != nil {
-		m.log.Of(ctx, &m.logger).Error().Err(err).Str("login", login).Msg("re-read after sign-in: list repositories")
+		m.log.Of(ctx, &m.logger).Error().Err(err).Str("login", login).Msg("re-read for a sign-in: list repositories")
 		return
 	}
 	n := 0
@@ -62,7 +63,7 @@ func (m *Checker) RereadLogin(ctx context.Context, login string) {
 		}
 	}
 	if n > 0 {
-		m.log.Of(ctx, &m.logger).Info().Str("login", login).Int("repos", n).Msg("re-reading repositories with the new sign-in token")
+		m.log.Of(ctx, &m.logger).Info().Str("login", login).Int("repos", n).Msg("re-reading the repositories that borrow the sign-in")
 	}
 }
 

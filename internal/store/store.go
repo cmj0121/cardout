@@ -21,6 +21,7 @@ type Store interface {
 	IssueSync
 	RunReports
 	Accounts
+	Users
 	Workspaces
 	Members
 	Grants

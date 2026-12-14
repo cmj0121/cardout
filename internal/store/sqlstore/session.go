@@ -104,6 +104,9 @@ func (s *SQL) SignIn(ctx context.Context, a core.GitHubAccount, ttl time.Duratio
 	now := s.now().UTC()
 	at := now.Format(core.TimeLayout)
 	err = s.write(ctx, sessionsLock, func(tx *sql.Tx) error {
+		if err := s.recordUser(ctx, tx, a, login, at); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, s.q("DELETE FROM sessions WHERE expires_at <= ?"), at); err != nil {
 			return err
 		}
@@ -247,10 +250,24 @@ func (s *SQL) openAccount(login string, tok sealedToken) (string, error) {
 }
 
 func (s *SQL) AccountGrant(ctx context.Context, login string) (core.AccountGrant, error) {
-	return s.accountGrant(ctx, s.db, login)
+	g, err := s.accountGrant(ctx, s.db, login)
+	if err != nil {
+		return core.AccountGrant{}, err
+	}
+	// asked after the grant is read, so one read before a deactivation is not handed out after it
+	var refused bool
+	if err := s.db.QueryRowContext(ctx, s.q("SELECT EXISTS (SELECT 1 FROM github_accounts a WHERE a.login = ? AND "+deactivated("a.user_id")+")"), login).
+		Scan(&refused); err != nil {
+		return core.AccountGrant{}, err
+	}
+	if refused {
+		return core.AccountGrant{}, core.Errorf(core.NotFound, "GitHub account %s is deactivated", login)
+	}
+	return g, nil
 }
 
-// accountGrant reads and opens login's grant through q.
+// accountGrant reads and opens login's grant through q, a deactivated user's too: SetAccountGrant
+// must still store what a renewal got for it.
 func (s *SQL) accountGrant(ctx context.Context, q querier, login string) (core.AccountGrant, error) {
 	var tok sealedToken
 	var g sealedGrant

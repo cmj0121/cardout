@@ -606,6 +606,14 @@ export default {
     "GitHub does not show this repository to the server without a token, so its rules and merge checks wait. A private repository needs one: give it an access token in Repo setup.",
   "repo.notice.addtoken.below":
     "GitHub does not show this repository to the server without a token, so its rules and merge checks wait. A private repository needs one: give it an access token below.",
+  "repo.notice.deactivated.link.setup":
+    "The GitHub account this repository borrowed its token from is deactivated on this server, so the server no longer uses that token. Without one it reads only a public repository, or one the GitHub App covers: read it with your GitHub sign-in, or give it a token of its own in Repo setup.",
+  "repo.notice.deactivated.link.below":
+    "The GitHub account this repository borrowed its token from is deactivated on this server, so the server no longer uses that token. Without one it reads only a public repository, or one the GitHub App covers: read it with your GitHub sign-in, or give it a token of its own below.",
+  "repo.notice.deactivated.addtoken.setup":
+    "The GitHub account this repository borrowed its token from is deactivated on this server, so the server no longer uses that token. Without one it reads only a public repository, or one the GitHub App covers: give it an access token in Repo setup.",
+  "repo.notice.deactivated.addtoken.below":
+    "The GitHub account this repository borrowed its token from is deactivated on this server, so the server no longer uses that token. Without one it reads only a public repository, or one the GitHub App covers: give it an access token below.",
   "repo.notice.relogin":
     "GitHub no longer accepts the sign-in token this repository reads with, so its rules and merge checks wait. Sign in to GitHub again to renew it; the server reads the repository again right after. A token of its own in Repo setup keeps it from depending on your sign-in.",
   "repo.notice.token.setup":
@@ -754,6 +762,9 @@ export default {
   "audit.action.repo.create": "Repository added",
   "audit.action.repo.update": "Repository settings changed",
   "audit.action.repo.delete": "Repository deleted",
+  "audit.action.user.deactivate": "User deactivated",
+  "audit.action.user.reactivate": "User reactivated",
+  "audit.action.user.signout": "User signed out everywhere",
   "app.title": "GitHub App",
   "app.text":
     "Install the GitHub App on your account or organization and link it here: the repositories it covers then read with the App, without anyone's personal token.",

@@ -147,6 +147,60 @@ func (n *notifying) SignOut(ctx context.Context, cookie string, forgetToken bool
 	return err
 }
 
+func (n *notifying) UserState(ctx context.Context, user int64, login string) (core.UserState, error) {
+	return n.st.UserState(ctx, user, login)
+}
+
+func (n *notifying) OwnerUsers(ctx context.Context, ownerEmail string) ([]int64, error) {
+	return n.st.OwnerUsers(ctx, ownerEmail)
+}
+
+// DeactivateUser publishes an access change to every workspace: the user's open streams end, and
+// so do the card_wait calls of their agent tokens.
+func (n *notifying) DeactivateUser(ctx context.Context, user int64) (core.User, error) {
+	u, err := n.st.DeactivateUser(ctx, user)
+	if err == nil {
+		n.access(EveryWorkspace)
+	}
+	return u, err
+}
+
+// ReactivateUser publishes an access change, as DeactivateUser.
+func (n *notifying) ReactivateUser(ctx context.Context, user int64) (core.User, error) {
+	u, err := n.st.ReactivateUser(ctx, user)
+	if err == nil {
+		n.access(EveryWorkspace)
+	}
+	return u, err
+}
+
+// EndSessions publishes an access change to every workspace: the streams of the ended sessions end.
+func (n *notifying) EndSessions(ctx context.Context, user int64) (int, error) {
+	ended, err := n.st.EndSessions(ctx, user)
+	if err == nil {
+		n.access(EveryWorkspace)
+	}
+	return ended, err
+}
+
+func (n *notifying) AgentTokenLive(ctx context.Context, id int64) error {
+	return n.st.AgentTokenLive(ctx, id)
+}
+
+func (n *notifying) AdminPins(ctx context.Context) (map[string]int64, error) {
+	return n.st.AdminPins(ctx)
+}
+
+// SetAdminPin changes no one's access to a workspace, so it publishes nothing.
+func (n *notifying) SetAdminPin(ctx context.Context, login string, user int64) error {
+	return n.st.SetAdminPin(ctx, login, user)
+}
+
+// DropAdminPin publishes nothing, as SetAdminPin.
+func (n *notifying) DropAdminPin(ctx context.Context, login string) error {
+	return n.st.DropAdminPin(ctx, login)
+}
+
 func (n *notifying) ListGrants(ctx context.Context, workspace int64) ([]core.Grant, error) {
 	return n.st.ListGrants(ctx, workspace)
 }

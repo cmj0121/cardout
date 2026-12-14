@@ -19,7 +19,9 @@ const repoCols = "r.hash, r.name, r.next_id, r.url, (r.token_cipher IS NOT NULL)
 	"(SELECT rx.source FROM repo_rules rx WHERE rx.repo = r.hash), " +
 	"(SELECT rx.synced_by FROM repo_rules rx WHERE rx.repo = r.hash), " +
 	"(SELECT rx.synced_at FROM repo_rules rx WHERE rx.repo = r.hash), " +
-	"(SELECT w.slug FROM workspaces w WHERE w.id = r.workspace_id AND w.id <> 1), r.needs_relink"
+	"(SELECT w.slug FROM workspaces w WHERE w.id = r.workspace_id AND w.id <> 1), r.needs_relink, " +
+	"(r.token_cipher IS NULL AND EXISTS (SELECT 1 FROM github_accounts a JOIN users u ON u.user_id = a.user_id " +
+	"WHERE a.login = r.token_login AND u.deactivated_at IS NOT NULL))"
 
 func scanRepo(row interface{ Scan(...any) error }) (core.Repo, error) {
 	var r core.Repo
@@ -27,7 +29,7 @@ func scanRepo(row interface{ Scan(...any) error }) (core.Repo, error) {
 	var tokenLogin, cursorSHA, cursorAt, checkAt, rules, workspace sql.NullString
 	if err := row.Scan(&r.Hash, &r.Name, &r.NextID, &r.URL, &own, &tokenLogin, &r.DefaultBranch, &r.ReadStatus,
 		&r.LastReadError, &r.LastReadAt, &r.RulesHash, &cursorSHA, &cursorAt, &checkAt, &rules,
-		&r.RulesFile, &r.RulesSource, &r.RulesSyncedBy, &r.RulesSyncedAt, &workspace, &r.NeedsRelink); err != nil {
+		&r.RulesFile, &r.RulesSource, &r.RulesSyncedBy, &r.RulesSyncedAt, &workspace, &r.NeedsRelink, &r.LinkDeactivated); err != nil {
 		return core.Repo{}, err
 	}
 	r.Workspace = workspace.String
@@ -35,7 +37,7 @@ func scanRepo(row interface{ Scan(...any) error }) (core.Repo, error) {
 	switch {
 	case own:
 		r.TokenSource = core.TokenFromRepo
-	case tokenLogin.Valid:
+	case tokenLogin.Valid && !r.LinkDeactivated:
 		r.TokenSource = core.TokenFromLogin
 	default:
 		r.TokenSource = core.TokenNone

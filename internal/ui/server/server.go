@@ -3,6 +3,7 @@
 package server
 
 import (
+	"context"
 	"io"
 	"io/fs"
 	"net/http"
@@ -79,6 +80,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	if au != nil {
 		au.OnSignIn(mc.RereadLogin)
 	}
+	st = rereading{Store: st, reread: mc.RereadLogin}
 	startBackground(o, st, mc, creds, b, logger)
 	var svc *auth.Service
 	if o.service != nil {
@@ -129,6 +131,32 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 		files.ServeHTTP(c.Writer, c.Request)
 	})
 	return r
+}
+
+// rereading is a store that, when a user is deactivated or reactivated, has the repositories
+// borrowing their sign-in read again at once: without its token, or with it again.
+type rereading struct {
+	store.Store
+	reread func(ctx context.Context, login string)
+}
+
+func (r rereading) DeactivateUser(ctx context.Context, user int64) (core.User, error) {
+	return r.changed(ctx)(r.Store.DeactivateUser(ctx, user))
+}
+
+func (r rereading) ReactivateUser(ctx context.Context, user int64) (core.User, error) {
+	return r.changed(ctx)(r.Store.ReactivateUser(ctx, user))
+}
+
+// changed passes on the result of a change to a user, re-reading after a successful one in
+// whatever workspace the repositories are.
+func (r rereading) changed(ctx context.Context) func(core.User, error) (core.User, error) {
+	return func(u core.User, err error) (core.User, error) {
+		if err == nil {
+			r.reread(store.Unscoped(ctx), u.Login)
+		}
+		return u, err
+	}
 }
 
 // startBackground starts, with WithMergeCheck, the scheduled merge check, the plan settling and,

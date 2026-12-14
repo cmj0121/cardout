@@ -586,6 +586,14 @@ export default {
     "沒有 token 時，GitHub 不會讓伺服器看到這個儲存庫，因此它的規則與合併檢查暫停中。私有儲存庫需要 token：請在儲存庫設定中提供 access token。",
   "repo.notice.addtoken.below":
     "沒有 token 時，GitHub 不會讓伺服器看到這個儲存庫，因此它的規則與合併檢查暫停中。私有儲存庫需要 token：請在下方提供 access token。",
+  "repo.notice.deactivated.link.setup":
+    "這個儲存庫借用 token 的 GitHub 帳號已在這台伺服器上停用，因此伺服器不再使用該 token。沒有 token 時只能讀取公開的儲存庫，或 GitHub App 涵蓋的儲存庫：用你的 GitHub 登入讀取它，或在儲存庫設定中給它專屬的 token。",
+  "repo.notice.deactivated.link.below":
+    "這個儲存庫借用 token 的 GitHub 帳號已在這台伺服器上停用，因此伺服器不再使用該 token。沒有 token 時只能讀取公開的儲存庫，或 GitHub App 涵蓋的儲存庫：用你的 GitHub 登入讀取它，或在下方給它專屬的 token。",
+  "repo.notice.deactivated.addtoken.setup":
+    "這個儲存庫借用 token 的 GitHub 帳號已在這台伺服器上停用，因此伺服器不再使用該 token。沒有 token 時只能讀取公開的儲存庫，或 GitHub App 涵蓋的儲存庫：請在儲存庫設定中提供 access token。",
+  "repo.notice.deactivated.addtoken.below":
+    "這個儲存庫借用 token 的 GitHub 帳號已在這台伺服器上停用，因此伺服器不再使用該 token。沒有 token 時只能讀取公開的儲存庫，或 GitHub App 涵蓋的儲存庫：請在下方提供 access token。",
   "repo.notice.relogin":
     "GitHub 不再接受這個儲存庫所用的登入 token，因此它的規則與合併檢查暫停中。請重新登入 GitHub 以更新 token；伺服器會隨即重新讀取儲存庫。在儲存庫設定中給它專屬的 token，就不必依賴你的登入。",
   "repo.notice.token.setup":
@@ -730,6 +738,9 @@ export default {
   "audit.action.repo.create": "新增 repo",
   "audit.action.repo.update": "repo 設定變更",
   "audit.action.repo.delete": "刪除 repo",
+  "audit.action.user.deactivate": "停用使用者",
+  "audit.action.user.reactivate": "重新啟用使用者",
+  "audit.action.user.signout": "將使用者從所有裝置登出",
   "app.title": "GitHub App",
   "app.text":
     "在你的帳號或組織安裝 GitHub App 並在這裡連結：它涵蓋的 repo 之後以 App 讀取，不需要任何人的個人 token。",

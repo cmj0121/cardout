@@ -85,6 +85,21 @@ func (a *AccountTokens) get(ctx context.Context, login, stale string) (string, e
 	if g.RefreshToken == "" || (!g.RefreshExpiry.IsZero() && !now.Before(g.RefreshExpiry)) {
 		return g.Token, nil
 	}
+	token, err := a.trade(ctx, login, g, usable, now)
+	if err != nil {
+		return "", err
+	}
+	// the account may have been deactivated or forgotten while GitHub answered: the new grant is
+	// stored, as the old one is spent, but its token is not handed out
+	if _, err := a.st.AccountGrant(ctx, login); err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+// trade renews login's grant g at GitHub, stores the new one and returns its token; usable is
+// whether g's token still answers when GitHub does not.
+func (a *AccountTokens) trade(ctx context.Context, login string, g core.AccountGrant, usable bool, now time.Time) (string, error) {
 	// GitHub spends the refresh token as it answers: a caller giving up must not lose the new one.
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), accountRefreshTimeout)
 	defer cancel()
