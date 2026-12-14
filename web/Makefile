@@ -1,4 +1,5 @@
-# The board layer: the embedded web assets, their Go package and the JavaScript tests.
+# The board layer: the embedded web assets (static/), their Go package and the
+# JavaScript tests (tests/).
 
 include ../tests/go.mk
 
@@ -15,5 +16,8 @@ test: gofmt govet cover		# run the layer's checks
 
 cover: gocover jscover		# run the Go and JavaScript tests with the coverage gate
 
-jscover:			# run the JavaScript tests, fail below COVER_MIN% of lines
-	node --test --experimental-test-coverage --test-coverage-lines=$(COVER_MIN) static/js/
+# The gate counts the served sources only: without the include, node would also
+# count the vendored library and the test support files.
+jscover:			# run the JavaScript tests, fail below COVER_MIN% of source lines
+	node --test --experimental-test-coverage --test-coverage-lines=$(COVER_MIN) \
+		--test-coverage-include='static/js/**' tests/

@@ -1,9 +1,9 @@
 // The workspace switcher in the navbar: shown only while the signed-in account
 // belongs to more than one workspace. Picking one opens its board under
 // #/w/<slug>, so the URL names the workspace.
-import { h } from "../dom.js";
-import { scoped } from "../router.js";
-import { t } from "../i18n.js";
+import { h } from "../lib/dom.js";
+import { scoped } from "../lib/router.js";
+import { t } from "../lib/i18n.js";
 
 // Two or more workspaces call for a switcher.
 export const switches = (list) => (list?.length ?? 0) > 1;
