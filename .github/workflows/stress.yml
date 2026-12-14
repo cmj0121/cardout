@@ -25,7 +25,7 @@ jobs:
     services:
       postgres:
         # An empty image skips the service on a sqlite run. Dependabot does not bump this; keep
-        # in sync with ci.yml and compose.yaml.
+        # in sync with ci.yml and deploy/compose.yaml.
         image: ${{ inputs.db == 'postgres' && 'postgres:19.0-alpine3.24@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f' || '' }}
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
