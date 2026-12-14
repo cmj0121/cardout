@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cmj0121/cardout/internal/e2ekit"
+	"github.com/cmj0121/cardout/tests/kit"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -41,7 +41,7 @@ func realCardout(t *testing.T) string {
 		}
 		buildDir, builtBin = dir, filepath.Join(dir, "cardout")
 		var out bytes.Buffer
-		if err := e2ekit.Build(context.Background(), builtBin, &out); err != nil {
+		if err := kit.Build(context.Background(), builtBin, &out); err != nil {
 			buildErr = fmt.Errorf("%v: %s", err, out.Bytes())
 		}
 	})

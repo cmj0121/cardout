@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cmj0121/cardout/internal/e2ekit"
+	"github.com/cmj0121/cardout/tests/kit"
 )
 
 func TestRunPasses(t *testing.T) {
@@ -86,9 +86,9 @@ func TestRunFailsOnAWrongCard(t *testing.T) {
 }
 
 func TestRunKillsADeafCardout(t *testing.T) {
-	old := e2ekit.StopTimeout
-	e2ekit.StopTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { e2ekit.StopTimeout = old })
+	old := kit.StopTimeout
+	kit.StopTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { kit.StopTimeout = old })
 	cli := fakeCLI(t, "deaf")
 	cli.Rounds = 1
 	if code, _, stderr := runFake(t, cli); code != 0 {
@@ -130,9 +130,9 @@ func TestRunSetupErrors(t *testing.T) {
 }
 
 func TestRunNotReadyInTime(t *testing.T) {
-	old := e2ekit.ReadyTimeout
-	e2ekit.ReadyTimeout = 0
-	t.Cleanup(func() { e2ekit.ReadyTimeout = old })
+	old := kit.ReadyTimeout
+	kit.ReadyTimeout = 0
+	t.Cleanup(func() { kit.ReadyTimeout = old })
 	cli := fakeCLI(t, "ok")
 	if code, _, stderr := runFake(t, cli); code != 2 || !strings.Contains(stderr, "not ready in time") {
 		t.Fatalf("run = %d, stderr %q", code, stderr)

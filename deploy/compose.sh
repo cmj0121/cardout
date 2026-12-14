@@ -7,6 +7,18 @@ set -euo pipefail
 
 cd "$(cd "$(dirname "$0")" && pwd)/.."
 
+# dc is docker compose on deploy/compose.yaml with the repository root as its project
+# directory, so .env, the project name and the volumes are the root's; the root's
+# compose.override.yaml is added as compose itself would. DC is the same for a message.
+DC="docker compose --project-directory . -f deploy/compose.yaml"
+dc() {
+	local files=(-f deploy/compose.yaml)
+	if [ -f compose.override.yaml ]; then
+		files+=(-f compose.override.yaml)
+	fi
+	docker compose --project-directory . "${files[@]}" "$@"
+}
+
 if ! command -v docker >/dev/null 2>&1; then
 	echo "make: docker is required" >&2
 	exit 1
@@ -193,8 +205,8 @@ rollback_manual() {
 	local want=$1 id=$2
 	{
 		echo "make up: rollback failed; the previous version is stopped and nothing serves. To finish by hand:"
-		echo "  1. docker compose run --rm --no-deps cardout-blue migrate down-to $want"
-		echo "     (on SQLite, if that fails: docker compose run --rm --no-deps cardout-blue restore --file /data/snapshots/<newest>.db)"
+		echo "  1. $DC run --rm --no-deps cardout-blue migrate down-to $want"
+		echo "     (on SQLite, if that fails: $DC run --rm --no-deps cardout-blue restore --file /data/snapshots/<newest>.db)"
 		echo "  2. docker start $id"
 		echo "See Rollback in docs/modes.md."
 	} >&2
@@ -229,7 +241,7 @@ compose() {
 	if [ "$(db_driver)" = "postgres" ]; then
 		profiles+=(--profile pg)
 	fi
-	CARDOUT_CADDYFILE_SUM=$(caddyfile_sum) docker compose "${profiles[@]}" "$@"
+	CARDOUT_CADDYFILE_SUM=$(caddyfile_sum) dc "${profiles[@]}" "$@"
 }
 
 running_service() {
@@ -403,7 +415,7 @@ snapshot_db() {
 cmd_up() {
 	check_pg_password
 	echo "make up: building cardout:local" >&2
-	docker build -t cardout:local -f Dockerfile .
+	docker build -t cardout:local -f deploy/Dockerfile .
 	snapshot_db
 	local blue=0 green=0
 	if running_service cardout-blue; then
@@ -437,7 +449,7 @@ cmd_up() {
 }
 
 cmd_down() {
-	docker compose --profile green --profile pg down --remove-orphans
+	dc --profile green --profile pg down --remove-orphans
 }
 
 cmd_export() {
@@ -542,7 +554,7 @@ import) cmd_import "${2:-}" "${3:-}" ;;
 backup) cmd_backup "${2:-}" ;;
 restore) cmd_restore "${2:-}" ;;
 *)
-	echo "usage: scripts/compose.sh up|down|export FILE|import FILE [refuse|replace]|backup FILE|restore FILE" >&2
+	echo "usage: deploy/compose.sh up|down|export FILE|import FILE [refuse|replace]|backup FILE|restore FILE" >&2
 	exit 1
 	;;
 esac
