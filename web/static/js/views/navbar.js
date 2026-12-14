@@ -1,7 +1,7 @@
 // The navbar every signed-in view shares. It is built once and kept while
 // the views below it change, so the bell, the merge checker's countdown and
 // the live badge carry on; a view switch only updates links and marks.
-import { h, iconAction, setIcon } from "../dom.js";
+import { h, iconAction, setIcon } from "../lib/dom.js";
 import {
   PHONE,
   afterCreate,
@@ -18,7 +18,7 @@ import { openCreate } from "./create.js";
 import { mergeCheckBadge } from "./merge-check.js";
 import { needsAttention } from "./repo-form.js";
 import { OVERVIEW, home, many } from "./overview.js";
-import { t } from "../i18n.js";
+import { t } from "../lib/i18n.js";
 
 // The views the navbar links to, in its order: [view, icon, label key].
 // The overview shows only while the server has many repos.

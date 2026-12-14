@@ -1,0 +1,456 @@
+/* The board: its columns (piles), the phone's column picker, drop targets and the floating notice. */
+
+body:has(.board) #app,
+.view:has(> .board-stage) {
+  min-height: 0;
+}
+
+.board {
+  flex: 1;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--board-gap);
+  min-height: min(22rem, 70vh);
+  padding: var(--space-3) var(--gutter) var(--space-10);
+  overflow-x: auto;
+  scroll-padding-inline: var(--gutter);
+  scroll-snap-type: x proximity;
+}
+
+/* safe falls back to the start when the columns overflow, so the first
+   column stays reachable and snap still begins there. */
+.board:not(.board-single) {
+  justify-content: safe center;
+}
+
+.pile {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  width: var(--pile-w);
+  max-height: 100%;
+  border-radius: var(--radius-pile);
+  background: var(--panel);
+  scroll-snap-align: start;
+  transition:
+    background-color 160ms ease,
+    box-shadow 160ms ease,
+    opacity 160ms ease;
+}
+
+.pile:has(.stack.drag-over) {
+  background: var(--panel-hot);
+  box-shadow: inset 0 0 0 2px var(--panel-ring);
+}
+
+/* While a card is carried: lists that take it wait with a dashed ring,
+   lists that refuse it recede. */
+.pile.drop-ok,
+.side-link.drop-ok {
+  outline: 2px dashed var(--panel-ring);
+  outline-offset: -2px;
+}
+
+.side-link.drop-ok {
+  outline-offset: 1px;
+}
+
+.side-link.drag-over {
+  background: var(--panel-hot);
+  outline-style: solid;
+}
+
+.pile.drop-no,
+.side-link.drop-no {
+  opacity: 0.55;
+}
+
+/* Blocked page: the columns a carried blocked card can be unblocked to. */
+/* Its space is kept, so the toolbar does not shift under the drag. */
+.drop-rail {
+  display: inline-flex;
+  visibility: hidden;
+  align-items: center;
+  gap: var(--space-4);
+  font-size: var(--text-3);
+  color: var(--muted);
+}
+
+.drop-rail:has(.drop-ok) {
+  visibility: visible;
+}
+
+/* Status is the loudest thing on the board: each column header carries its
+   status hue as a bar and a tinted count; tiles repeat it as a notch. */
+.pile-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin: 0;
+  padding: var(--space-6) var(--space-7) var(--space-4);
+  color: var(--ink);
+  font-size: var(--text-5);
+  font-weight: 700;
+  letter-spacing: -0.005em;
+}
+
+.pile-title::before {
+  content: "";
+  flex: none;
+  align-self: stretch;
+  width: 0.25rem;
+  min-height: 1.1rem;
+  border-radius: var(--radius-xs);
+  background: var(--status);
+}
+
+.pile-title > :first-child:not(.count) {
+  flex: 1;
+}
+
+.pile-title .count {
+  min-width: 1.6rem;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--status) 16%, var(--card));
+  color: var(--ink);
+  font-size: var(--text-2);
+  font-weight: 700;
+  line-height: 1.4rem;
+  text-align: center;
+}
+
+.pile-title:has(.pile-toggle) {
+  padding: var(--space-3) var(--space-3) var(--space-2) var(--space-7);
+}
+
+.pile-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pile-toggle:hover {
+  background: var(--panel-hot);
+}
+
+.pile-toggle .icon {
+  flex: none;
+  color: var(--muted);
+  rotate: 90deg;
+  transition: rotate 160ms ease;
+}
+
+.pile-toggle[aria-expanded="false"] .icon {
+  rotate: 0deg;
+}
+
+.pile-name {
+  flex: 1;
+}
+
+/* A column's own action, such as closing every merged card, beside its count. */
+.pile-action {
+  flex: none;
+  width: 1.85rem;
+  height: 1.85rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.pile-action:hover {
+  background: var(--panel-hot);
+  color: var(--ink);
+}
+
+.close-merged-text {
+  margin: 0 0 var(--space-8);
+  color: var(--muted);
+}
+
+.fold-hint {
+  margin: 0 var(--space-7) var(--space-6);
+  color: var(--muted);
+  font-size: var(--text-3);
+}
+
+/* Narrow screens: one column at a time, picked from a segmented row. */
+.column-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0 var(--space-8) var(--space-5);
+  border: 0;
+}
+
+.column-option {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-6);
+  border-radius: var(--radius-control);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: var(--text-3);
+  cursor: pointer;
+}
+
+.column-option input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.column-option:hover {
+  background: var(--panel-hot);
+  color: var(--ink);
+}
+
+.column-option:has(input:checked) {
+  background: var(--card);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow:
+    inset 0 -2px 0 var(--card-back),
+    var(--tile-shadow);
+}
+
+.column-option:has(input:focus-visible) {
+  outline: 2px solid var(--card-back);
+  outline-offset: 2px;
+}
+
+.column-option .count {
+  min-width: 1.35rem;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-card);
+  background: var(--card);
+  font-size: var(--text-2);
+  font-weight: 600;
+  line-height: 1.25rem;
+  text-align: center;
+}
+
+.column-option:has(input:checked) .count {
+  background: var(--panel);
+}
+
+.column-merged .count {
+  color: var(--landed);
+}
+
+/* The one column's hidden tips (they flip upward when shown near the
+   bottom) are clipped at the board's foot, so they never make the page
+   scroll. */
+.board-single {
+  flex-direction: column;
+  align-items: stretch;
+  padding-top: 0;
+  overflow-x: visible;
+  overflow-y: clip;
+  scroll-snap-type: none;
+}
+
+.board-single .pile {
+  display: none;
+  width: auto;
+}
+
+.board-single .pile.is-current {
+  display: flex;
+}
+
+.pile [hidden] {
+  display: none;
+}
+
+.stack {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-height: 0;
+  margin: 0;
+  padding: var(--space-1) var(--space-4) var(--space-4);
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.pile .stack:empty {
+  display: none;
+}
+
+.empty-state {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin: var(--space-1) var(--space-4) var(--space-4);
+  padding: var(--space-5) var(--space-5);
+  border-radius: var(--radius-control);
+  background: var(--panel-hot);
+  color: var(--muted);
+}
+
+.empty-state .icon {
+  flex: none;
+}
+
+.empty-state .empty {
+  font-size: var(--text-4);
+}
+
+/* The board and its column picker, with the notice floating over both in
+   one grid cell, so the columns never move when it goes. The stage and its
+   board row take only the screen left below the navbar (min-height 0,
+   minmax(0, 1fr)), so a long column scrolls in its .stack instead of
+   growing the page. */
+.board-stage {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+}
+
+.board-stage > .column-picker {
+  grid-row: 1;
+}
+
+.board-stage > .board {
+  grid-row: 2;
+}
+
+/* The slot holds the floating notice over the columns (empty when there
+   is none, so it covers nothing). It stays inside the stage, so it never
+   covers the navbar, and narrows to the screen on a phone. */
+.board-notice-slot {
+  position: relative;
+  z-index: 1;
+  grid-row: 1 / -1;
+  grid-column: 1;
+  align-self: start;
+  justify-self: center;
+  width: min(28rem, 100% - 2 * var(--gutter));
+}
+
+/* Columns under the notice: still seen, blurred and out of reach (the
+   script sets inert as well). */
+.board-veiled {
+  filter: blur(3px);
+  opacity: 0.55;
+  user-select: none;
+}
+
+.board-stage > .board,
+.board-stage > .column-picker {
+  transition:
+    filter 180ms ease-out,
+    opacity 180ms ease-out;
+}
+
+/* The floating notice: an empty board or a filter miss, with its title and
+   one next step. */
+.board-notice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-4);
+  margin-block: var(--space-12);
+  padding: var(--space-10) var(--space-8);
+  border-radius: var(--radius-card);
+  background: var(--raised);
+  box-shadow: var(--lift-shadow);
+  color: var(--muted);
+  text-align: center;
+  animation: board-notice-in 180ms ease-out;
+}
+
+@keyframes board-notice-in {
+  from {
+    opacity: 0;
+    translate: 0 var(--space-4);
+  }
+}
+
+.board-notice-title {
+  margin: 0;
+  font-size: var(--text-8);
+  color: var(--ink);
+}
+
+.board-notice .empty {
+  margin: 0;
+  font-size: var(--text-5);
+}
+
+.board-notice-count {
+  margin: 0;
+  font-size: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .board-notice {
+    animation: none;
+  }
+
+  .board-stage > .board,
+  .board-stage > .column-picker {
+    transition: none;
+  }
+}
+
+.art {
+  display: block;
+}
+
+.art-back {
+  fill: var(--panel-hot);
+  stroke: var(--panel-ring);
+}
+
+.art-card {
+  fill: var(--card);
+  stroke: var(--panel-ring);
+}
+
+.art-line {
+  fill: none;
+  stroke: var(--panel-ring);
+}
+
+.art-funnel {
+  fill: var(--picked-face);
+  stroke: var(--card-back);
+}
+
+.clear-filter {
+  margin-top: var(--space-2);
+}
+
+.empty {
+  margin: 0;
+  font-family: var(--serif);
+  color: var(--muted);
+}
+
+.add-card {
+  flex: none;
+  align-self: flex-start;
+  margin: 0 var(--space-4) var(--space-4);
+}

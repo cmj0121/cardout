@@ -77,14 +77,14 @@ func TestVersionJSON(t *testing.T) {
 }
 
 func TestJSUnitTestsNotServed(t *testing.T) {
-	if rec := serve(t, "/js/api.js", nil); rec.Code != http.StatusOK {
-		t.Fatalf("GET /js/api.js = %d, want 200", rec.Code)
+	if rec := serve(t, "/js/lib/api.js", nil); rec.Code != http.StatusOK {
+		t.Fatalf("GET /js/lib/api.js = %d, want 200", rec.Code)
 	}
-	if rec := serve(t, "/js/api.test.js", nil); rec.Code != http.StatusNotFound {
-		t.Errorf("GET /js/api.test.js = %d, want 404", rec.Code)
+	if rec := serve(t, "/js/lib/api.test.js", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("GET /js/lib/api.test.js = %d, want 404", rec.Code)
 	}
-	if body := serve(t, "/js/", nil).Body.String(); !strings.Contains(body, "api.js") || strings.Contains(body, ".test.js") {
-		t.Errorf("GET /js/ lists %q, want api.js and no *.test.js", body)
+	if body := serve(t, "/js/lib/", nil).Body.String(); !strings.Contains(body, "api.js") || strings.Contains(body, ".test.js") {
+		t.Errorf("GET /js/lib/ lists %q, want api.js and no *.test.js", body)
 	}
 }
 

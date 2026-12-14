@@ -639,7 +639,10 @@ var consentPage = template.Must(template.New("consent").Parse(`<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Authorize · CardOut</title>
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/css/tokens.css">
+<link rel="stylesheet" href="/css/base.css">
+<link rel="stylesheet" href="/css/oauth.css">
+<link rel="stylesheet" href="/css/motion.css">
 </head>
 <body class="oauth-page">
 <main class="oauth-card">
