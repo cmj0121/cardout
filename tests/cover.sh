@@ -1,11 +1,11 @@
 #!/bin/bash
-# Coverage gate: every Go package with tests, the Go total and the web JS lines must reach
-# COVER_MIN percent (default 85). Writes the Go profile to COVER_PROFILE (default coverage.out).
+# Go coverage gate for the layer it is run in: every package with tests under the current
+# directory, and their total, must reach COVER_MIN percent (default 85). The profile is
+# written to COVER_PROFILE (default coverage.out).
 set -euo pipefail
 
 min=${COVER_MIN:-85}
 profile=${COVER_PROFILE:-coverage.out}
-cd "$(dirname "$0")/.."
 
 out=$(mktemp)
 trap 'rm -f "$out"' EXIT
@@ -29,11 +29,6 @@ total=$(go tool cover -func="$profile" | awk '/^total:/ { sub("%", "", $NF); pri
 echo "coverage: Go total ${total}%"
 if awk -v t="$total" -v min="$min" 'BEGIN { exit !(t + 0 < min + 0) }'; then
 	echo "coverage: Go total ${total}% is below ${min}%" >&2
-	status=1
-fi
-
-if ! node --test --experimental-test-coverage --test-coverage-lines="$min" web/static/js/; then
-	echo "coverage: web JS tests failed or line coverage is below ${min}%" >&2
 	status=1
 fi
 

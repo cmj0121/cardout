@@ -22,7 +22,9 @@ x-logging: &logging
 
 x-cardout: &cardout
   image: cardout:local
-  build: .
+  build:
+    context: .
+    dockerfile: deploy/Dockerfile
   command:
     - serve
     - --mode

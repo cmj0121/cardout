@@ -1,8 +1,8 @@
-// Package e2ekit runs a real cardout process for end-to-end and stress tests: it builds
+// Package kit runs a real cardout process for end-to-end and stress tests: it builds
 // ./cmd/cardout, prepares a database of its own (a SQLite file, or a fresh PostgreSQL database
 // it drops afterwards), starts cardout serve on a free loopback port with only the CARDOUT_*
 // environment it is given, waits until it is ready and stops it.
-package e2ekit
+package kit
 
 import (
 	"context"

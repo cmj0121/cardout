@@ -6,7 +6,7 @@
 # executable when it is not in a usual place. E2E_ARGS is passed to go test, e.g.
 # E2E_ARGS='-run Board -v'.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")"
 
 run() {
 	echo "e2e: $1"

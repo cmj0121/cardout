@@ -22,7 +22,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cmj0121/cardout/internal/e2ekit"
+	"github.com/cmj0121/cardout/tests/kit"
 )
 
 // DBEnv picks the database cardout runs on: sqlite (the default) or postgres.
@@ -31,7 +31,7 @@ const DBEnv = "CARDOUT_E2E_DB"
 // The cardout under test, its log, the binary it runs and its database driver, set by
 // TestMain.
 var (
-	server  *e2ekit.Server
+	server  *kit.Server
 	logPath string
 	binPath string
 	dbName  string
@@ -60,11 +60,11 @@ func run(m *testing.M) int {
 	}()
 	bin := filepath.Join(dir, "cardout")
 	binPath, dbName = bin, driver
-	if err := e2ekit.Build(ctx, bin, os.Stderr); err != nil {
+	if err := kit.Build(ctx, bin, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "e2e:", err)
 		return 1
 	}
-	db, drop, err := e2ekit.Prepare(ctx, driver, dir, e2ekit.AdminDSN(), "e2e")
+	db, drop, err := kit.Prepare(ctx, driver, dir, kit.AdminDSN(), "e2e")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "e2e:", err)
 		return 1
@@ -78,7 +78,7 @@ func run(m *testing.M) int {
 	defer gh.Close()
 	logPath = filepath.Join(dir, "cardout.log")
 	env := slices.Concat([]string{"CARDOUT_GITHUB_API_URL=" + gh.URL}, db.Env())
-	server, err = e2ekit.Start(ctx, e2ekit.Options{Bin: bin, Dir: dir, Env: env, LogPath: logPath})
+	server, err = kit.Start(ctx, kit.Options{Bin: bin, Dir: dir, Env: env, LogPath: logPath})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "e2e:", err)
 		return 1
