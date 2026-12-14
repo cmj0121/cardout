@@ -16,9 +16,6 @@ import (
 	"github.com/cmj0121/cardout/internal/ui/reqctx"
 )
 
-// DefaultWorkspacesPerUser is how many workspaces one login may own unless the server is told otherwise.
-const DefaultWorkspacesPerUser = 3
-
 // roleKey carries, in a gin context, the caller's role in the request's workspace.
 const roleKey = "cardout.role"
 
