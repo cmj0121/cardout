@@ -1,10 +1,10 @@
 // "Add repository": one dialog, two tabs. From GitHub imports repositories the
 // signed-in account can reach; Manual registers one by its git URL. Without
 // GitHub sign-in the GitHub tab stays visible but disabled, with the reason.
-import { clear, h, iconAction, modalFocus, tabbed } from "../dom.js";
+import { clear, h, iconAction, modalFocus, tabbed } from "../lib/dom.js";
 import { repoForm } from "./repo-form.js";
 import { repoPicker } from "./repo-picker.js";
-import { labelTable, t } from "../i18n.js";
+import { labelTable, t } from "../lib/i18n.js";
 
 export const TABS = ["github", "manual"];
 

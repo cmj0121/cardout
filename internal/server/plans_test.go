@@ -198,7 +198,7 @@ func TestRateLimitByAddress(t *testing.T) {
 		t.Fatalf("statuses %d %d", a, b)
 	}
 	// the probes and the board's files are never limited; sign-in is
-	for _, path := range []string{"/healthz", "/", "/app.js", "/style.css"} {
+	for _, path := range []string{"/healthz", "/", "/app.js", "/css/tokens.css"} {
 		if code := get(svcRemote, "", path); code != http.StatusOK {
 			t.Fatalf("%s = %d", path, code)
 		}
