@@ -32,8 +32,8 @@ func cardOf(t *testing.T, cards []Card, key string) Card {
 func planned(t *testing.T, v *ConversionPlan, want map[string][2]string) {
 	t.Helper()
 	for key, w := range want {
-		if v.Types[key] != w[0] || deref(v.Parents[key]) != w[1] {
-			t.Errorf("%s: type %s parent %q, want type %s parent %q", key, v.Types[key], deref(v.Parents[key]), w[0], w[1])
+		if v.Types[key] != w[0] || Deref(v.Parents[key]) != w[1] {
+			t.Errorf("%s: type %s parent %q, want type %s parent %q", key, v.Types[key], Deref(v.Parents[key]), w[0], w[1])
 		}
 	}
 }

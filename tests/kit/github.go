@@ -1,3 +1,5 @@
+// A fake GitHub over a local bare repository: the REST API cardout reads and the webhooks it receives.
+
 package kit
 
 import (
@@ -68,7 +70,7 @@ func NewGitHub(ctx context.Context, dir, owner, name string) (*GitHub, error) {
 		Owner: owner, Name: name, Branch: "main",
 		Bare: filepath.Join(dir, "remote.git"), work: filepath.Join(dir, "work"),
 		AppKey: string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})),
-		Secret: randomHex(16), key: key, token: "ghs_" + randomHex(16),
+		Secret: RandomHex(16), key: key, token: "ghs_" + RandomHex(16),
 		now: time.Now,
 	}
 	if _, err := g.git(ctx, "", nil, "init", "--quiet", "--bare", "--initial-branch="+g.Branch, g.Bare); err != nil {
@@ -183,7 +185,7 @@ func (g *GitHub) SendPush(ctx context.Context, base, before, after string) (Webh
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-GitHub-Event", "push")
-	req.Header.Set("X-GitHub-Delivery", randomHex(16))
+	req.Header.Set("X-GitHub-Delivery", RandomHex(16))
 	req.Header.Set("X-Hub-Signature-256", g.Sign(payload))
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -225,12 +227,6 @@ func LinkInstallation(ctx context.Context, db Database, id int64, account string
 		return fmt.Errorf("link the GitHub App installation: %w", err)
 	}
 	return nil
-}
-
-func randomHex(n int) string {
-	b := make([]byte, n)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
 }
 
 // git runs git in dir ("" for the current directory) with stdin, apart from the user's and

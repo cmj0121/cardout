@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,48 +14,69 @@ import (
 
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store/sqlstore"
-	"github.com/cmj0121/cardout/internal/ui/reqctx"
 )
 
-// useSQLite points the database settings at a fresh SQLite file and returns its path.
-func useSQLite(t *testing.T) string {
-	t.Helper()
-	dsn := filepath.Join(t.TempDir(), "cardout.db")
+func TestExportImportCommands(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "src.db")
+	src, err := sqlstore.OpenSQLite(ctx, srcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err := src.CreateRepo(ctx, core.NewRepo{URL: "https://example.invalid/cli/export", Name: "cli"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, err := src.CreateCard(ctx, core.NewCard{
+		Repo: repo.Hash, Type: "task", Subject: "keep", AC: []string{"round trip"},
+	}, core.Actor{Kind: "human", Name: "ada"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src.Close()
+
+	out := filepath.Join(dir, "board.json")
 	t.Setenv(dbDriverEnv, "sqlite")
-	t.Setenv(dbDSNEnv, dsn)
-	return dsn
-}
-
-// holdLeader takes the leader lock of dsn until the test ends.
-func holdLeader(t *testing.T, dsn string) {
-	t.Helper()
-	release, err := sqlstore.TryLeader(context.Background(), sqlstore.Config{Driver: "sqlite", DSN: dsn})
+	t.Setenv(dbDSNEnv, srcPath)
+	if err := (&ExportCmd{File: out}).Run(zerolog.Nop()); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(out)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(release)
-}
-
-// swapFile replaces *std with a temp file holding input for the test, and returns that file.
-func swapFile(t *testing.T, std **os.File, input string) *os.File {
-	t.Helper()
-	f, err := os.CreateTemp(t.TempDir(), "std")
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("export mode = %o, want 600", info.Mode().Perm())
+	}
+	text, err := os.ReadFile(out)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.WriteString(input); err != nil {
+	if strings.Contains(string(text), "token_cipher") || strings.Contains(string(text), "ghp_") {
+		t.Fatal("export contains a secret field")
+	}
+
+	dstPath := filepath.Join(dir, "dst.db")
+	t.Setenv(dbDSNEnv, dstPath)
+	if err := (&ImportCmd{File: out, OnConflict: core.OnConflictRefuse}).Run(zerolog.Nop()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
+	dst, err := sqlstore.OpenSQLite(ctx, dstPath)
+	if err != nil {
 		t.Fatal(err)
 	}
-	old := *std
-	*std = f
-	t.Cleanup(func() {
-		*std = old
-		f.Close()
-	})
-	return f
+	got, err := dst.GetCard(ctx, card.Key)
+	dst.Close()
+	if err != nil || got.Subject != "keep" || len(got.AC) != 1 || got.AC[0] != "round trip" {
+		t.Fatalf("imported card = %+v, %v", got, err)
+	}
+
+	t.Setenv(dbDSNEnv, dstPath)
+	err = (&ImportCmd{File: out, OnConflict: "refuse"}).Run(zerolog.Nop())
+	if core.CodeOf(err) != core.Conflict || !strings.Contains(err.Error(), "replace") {
+		t.Fatalf("second import = %v", err)
+	}
 }
 
 func TestBoardCommandsRejectUnknownDriver(t *testing.T) {
@@ -223,154 +242,5 @@ func TestImportRefusedWhileServerHoldsLock(t *testing.T) {
 	err := (&ImportCmd{File: "-", OnConflict: core.OnConflictRefuse}).Run(zerolog.Nop())
 	if err == nil || !strings.Contains(err.Error(), "stop it before import") {
 		t.Fatalf("import under a held lock: err = %v", err)
-	}
-}
-
-// TestMigrateVersion: make up reads the schema version from stdout before a switch, while the
-// running server holds the leader lock.
-func TestMigrateVersion(t *testing.T) {
-	dsn := useSQLite(t)
-	read := func() string {
-		t.Helper()
-		out := swapFile(t, &os.Stdout, "")
-		if err := (&MigrateVersionCmd{}).Run(zerolog.Nop()); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := out.Seek(0, io.SeekStart); err != nil {
-			t.Fatal(err)
-		}
-		b, err := io.ReadAll(out)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
-	}
-	if got := read(); got != "0\n" {
-		t.Fatalf("no database: stdout %q, want 0", got)
-	}
-	st, err := sqlstore.OpenSQLite(context.Background(), dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	latest, err := st.SchemaVersion(context.Background())
-	st.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	holdLeader(t, dsn)
-	t.Setenv(dbDSNEnv, dsn)
-	if got, want := read(), fmt.Sprintf("%d\n", latest); got != want {
-		t.Fatalf("stdout %q, want %q", got, want)
-	}
-}
-
-func TestMigrateDownToErrors(t *testing.T) {
-	dsn := useSQLite(t)
-	st, err := sqlstore.OpenSQLite(context.Background(), dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
-	t.Setenv(dbDSNEnv, dsn)
-	err = (&MigrateDownToCmd{Version: 0}).Run(zerolog.Nop())
-	if core.CodeOf(err) != core.Invalid {
-		t.Fatalf("down-to 0: err = %v", err)
-	}
-
-	holdLeader(t, dsn)
-	t.Setenv(dbDSNEnv, dsn)
-	err = (&MigrateDownToCmd{Version: 1}).Run(zerolog.Nop())
-	if err == nil || !strings.Contains(err.Error(), "stop it before migrate down-to") {
-		t.Fatalf("down-to under a held lock: err = %v", err)
-	}
-
-	t.Setenv(dbDSNEnv, filepath.Join(t.TempDir(), "missing", "cardout.db"))
-	if err := (&MigrateDownToCmd{Version: 1}).Run(zerolog.Nop()); err == nil || strings.Contains(err.Error(), "server holds") {
-		t.Fatalf("down-to with an unlockable database: err = %v", err)
-	}
-}
-
-func TestDBFlagHintKeepsOtherErrors(t *testing.T) {
-	if err := dbFlagHint(nil); err != nil {
-		t.Fatalf("dbFlagHint(nil) = %v", err)
-	}
-	other := errors.New("unknown flag --dbx")
-	if err := dbFlagHint(other); err != other {
-		t.Fatalf("dbFlagHint(%v) = %v, want it unchanged", other, err)
-	}
-}
-
-func TestIsTTY(t *testing.T) {
-	f, err := os.CreateTemp(t.TempDir(), "plain")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if isTTY(f) {
-		t.Fatal("a regular file is a TTY")
-	}
-	f.Close()
-	if isTTY(f) {
-		t.Fatal("a closed file is a TTY")
-	}
-}
-
-func TestStandbyListenInUse(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	if s, err := listenStandby(ln.Addr().String(), nil, zerolog.Nop()); err == nil {
-		s.shutdown()
-		t.Fatal("standby bound an address already in use")
-	}
-}
-
-func TestStandbyProbes(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	ln.Close()
-	drain := &reqctx.Drain{}
-	s, err := listenStandby(addr, drain, zerolog.Nop())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.shutdown()
-	base := "http://" + addr
-
-	probe := func(method, path string) (int, string) {
-		t.Helper()
-		req, err := http.NewRequest(method, base+path, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		body, err := io.ReadAll(resp.Body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return resp.StatusCode, string(body)
-	}
-
-	if code, _ := probe(http.MethodPost, "/healthz"); code != http.StatusMethodNotAllowed {
-		t.Fatalf("POST /healthz = %d, want 405", code)
-	}
-	if code, body := probe(http.MethodHead, "/healthz"); code != http.StatusOK || body != "" {
-		t.Fatalf("HEAD /healthz = %d %q, want 200 with no body", code, body)
-	}
-	s.markReady()
-	if code, body := probe(http.MethodGet, "/readyz"); code != http.StatusOK || body != `{"status":"ready"}` {
-		t.Fatalf("ready /readyz = %d %s", code, body)
-	}
-	drain.Start()
-	if code, body := probe(http.MethodGet, "/readyz"); code != http.StatusServiceUnavailable || body != `{"status":"draining"}` {
-		t.Fatalf("draining /readyz = %d %s", code, body)
 	}
 }

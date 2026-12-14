@@ -1,3 +1,5 @@
+// The standby listener: answers probes before this process holds the leader lock.
+
 package main
 
 import (

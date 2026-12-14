@@ -213,7 +213,7 @@ func TestRemoteGate(t *testing.T) {
 			t.Errorf("remote %s %s = %d %q, want gate 404", b.method, b.path, rec.Code, rec.Body.String())
 		}
 	}
-	if lines := logLines(t, &buf); len(lines) != len(blocked) || lines[0].Level != "debug" || lines[0].Status != http.StatusNotFound || lines[0].Remote != remote {
+	if lines := uitest.LogLines(t, &buf); len(lines) != len(blocked) || lines[0].Level != "debug" || lines[0].Status != http.StatusNotFound || lines[0].Remote != remote {
 		t.Errorf("logs = %+v, want one debug per blocked request", lines)
 	}
 
@@ -397,7 +397,7 @@ func TestGuardRejectionLog(t *testing.T) {
 	var buf bytes.Buffer
 	logger := zerolog.New(&buf)
 	serveWith(t, logger, http.NotFoundHandler(), "/", map[string]string{"Host": "evil.com", "Origin": "http://evil.com"})
-	lines := logLines(t, &buf)
+	lines := uitest.LogLines(t, &buf)
 	if len(lines) != 1 || lines[0].Level != "warn" || lines[0].Host != "evil.com" ||
 		lines[0].Origin != "http://evil.com" || lines[0].Status != http.StatusForbidden {
 		t.Errorf("logs = %+v, want one warn with host and origin", lines)

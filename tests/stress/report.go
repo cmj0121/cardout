@@ -1,3 +1,5 @@
+// The report of a run: thresholds, measurements, verdicts and the JSON and Markdown files.
+
 package main
 
 import (

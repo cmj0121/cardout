@@ -167,20 +167,6 @@ func TestHTTPServerWriteDeadline(t *testing.T) {
 	}
 }
 
-type addrWriter chan string
-
-func (w addrWriter) Write(p []byte) (int, error) {
-	var l struct {
-		Message string `json:"message"`
-	}
-	if json.Unmarshal(p, &l) == nil {
-		if addr, ok := strings.CutPrefix(l.Message, "listening on http://"); ok {
-			w <- addr
-		}
-	}
-	return len(p), nil
-}
-
 func TestRunClosesOnShutdownTimeout(t *testing.T) {
 	old := *server.ShutdownTimeout
 	*server.ShutdownTimeout = 100 * time.Millisecond
@@ -193,7 +179,7 @@ func TestRunClosesOnShutdownTimeout(t *testing.T) {
 		<-release
 	})
 
-	addrs := make(addrWriter, 1)
+	addrs := make(uitest.AddrWriter, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)

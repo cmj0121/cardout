@@ -1,9 +1,11 @@
 package uitest
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -211,4 +213,40 @@ func TestStreamAs(t *testing.T) {
 	s.Ends(t)
 	n := 0
 	WaitUntil(t, "the third poll", func() bool { n++; return n == 3 })
+}
+
+// TestFixtures: the panicking route logs its panic as a line LogLines decodes, and SeedSEO
+// registers its three repositories with one task.
+func TestFixtures(t *testing.T) {
+	var buf bytes.Buffer
+	logger := zerolog.New(&buf)
+	rec := Do(Guard(t, logger, Panicky(t, logger), Listen), Req{Path: "/api/panic", Host: Listen, Remote: Loopback})
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("panic = %d, want 500", rec.Code)
+	}
+	lines := LogLines(t, &buf)
+	if len(lines) == 0 || !slices.ContainsFunc(lines, func(l LogLine) bool { return l.Panic == "boom" }) {
+		t.Fatalf("log lines = %+v, want the panic", lines)
+	}
+	if got := LogLines(t, &bytes.Buffer{}); len(got) != 0 {
+		t.Fatalf("no log = %+v", got)
+	}
+
+	addrs := make(AddrWriter, 1)
+	logger = zerolog.New(addrs)
+	logger.Info().Msg("starting")
+	logger.Info().Msg("listening on http://127.0.0.1:9")
+	if got := <-addrs; got != "127.0.0.1:9" {
+		t.Fatalf("address = %q", got)
+	}
+
+	st := apptest.OpenStore(t)
+	SeedSEO(t, st)
+	repos, err := st.ListRepos(t.Context())
+	if err != nil || len(repos) != 3 {
+		t.Fatalf("repos = %+v, %v; want three", repos, err)
+	}
+	if cards, err := st.ListCards(t.Context(), core.CardFilter{Repo: apptest.RepoB}); err != nil || len(cards) != 1 {
+		t.Fatalf("cards of %s = %+v, %v; want one task", apptest.RepoB, cards, err)
+	}
 }

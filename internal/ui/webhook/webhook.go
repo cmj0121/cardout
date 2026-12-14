@@ -217,7 +217,7 @@ func (w *webhooks) push(c *gin.Context, ev pushEvent) (int, error) {
 		if err != nil {
 			continue
 		}
-		discovered := deref(repo.DefaultBranch)
+		discovered := core.Deref(repo.DefaultBranch)
 		if discovered == "" {
 			discovered = ev.Repository.DefaultBranch
 		}
@@ -254,7 +254,7 @@ func (w *webhooks) linkedRepos(c *gin.Context, id int64, fullName string) (conte
 	}
 	var repos []core.Repo
 	for _, repo := range all {
-		u, err := core.ParseRepoURL(deref(repo.URL))
+		u, err := core.ParseRepoURL(core.Deref(repo.URL))
 		if err != nil || !u.GitHub || !strings.EqualFold(u.Owner+"/"+u.Name, fullName) {
 			continue
 		}
@@ -300,7 +300,7 @@ func (w *webhooks) guard(c *gin.Context, ev pullEvent) (int, error) {
 	if err != nil || len(repos) == 0 {
 		return 0, err
 	}
-	u, err := core.ParseRepoURL(deref(repos[0].URL))
+	u, err := core.ParseRepoURL(core.Deref(repos[0].URL))
 	if err != nil {
 		return 0, nil
 	}
@@ -388,12 +388,4 @@ func rulesChangedDescription(hits []string) string {
 		name = "…" + string(r[len(r)-(budget-1):])
 	}
 	return name + suffix
-}
-
-// deref returns *p, or "" for nil.
-func deref(p *string) string {
-	if p == nil {
-		return ""
-	}
-	return *p
 }

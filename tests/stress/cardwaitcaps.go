@@ -1,3 +1,5 @@
+// The card_wait caps scenario: the per-token and per-workspace limits on waiting calls.
+
 package main
 
 import (

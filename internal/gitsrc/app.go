@@ -1,3 +1,5 @@
+// The GitHub App: its JWT, installation tokens and the installations a user may link.
+
 package gitsrc
 
 import (

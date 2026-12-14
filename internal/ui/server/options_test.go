@@ -3,6 +3,8 @@ package server_test
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -11,6 +13,9 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/app/apptest"
+	"github.com/cmj0121/cardout/internal/core"
+	"github.com/cmj0121/cardout/internal/secret"
+	"github.com/cmj0121/cardout/internal/store/sqlstore"
 	"github.com/cmj0121/cardout/internal/ui/auth"
 	"github.com/cmj0121/cardout/internal/ui/server"
 	"github.com/cmj0121/cardout/internal/ui/server/uitest"
@@ -112,4 +117,78 @@ func TestBackgroundEndsWithItsContext(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the background work did not return after its context was done")
 	}
+}
+
+func TestServerRunsTheIssueSync(t *testing.T) {
+	box, err := secret.New(strings.Repeat("k", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := apptest.OpenStoreAt(t, filepath.Join(t.TempDir(), "cardout.db"), sqlstore.WithSecret(box))
+	bg := context.Background()
+	token := apptest.OwnToken
+	repo, err := st.CreateRepo(bg, core.NewRepo{URL: "https://github.com/octo/issues", Token: &token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := st.ImportIssues(bg, repo.Hash, []core.NewIssue{{
+		Issue: core.Issue{Number: 4, URL: "https://github.com/octo/issues/issues/4"}, Type: "task", Subject: "crash"}}, apptest.Ada)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := out.Imported[0].Key
+	api := apptest.NewIssueAPI()
+	ctx, cancel := context.WithCancel(bg)
+	var wg sync.WaitGroup
+	defer func() {
+		cancel()
+		wg.Wait()
+	}()
+	h := uitest.NewServer(zerolog.Nop(), st, server.WithGitHubAPI(api), server.WithMergeCheck(ctx, &wg))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/cards/"+key+"/comments", strings.NewReader(`{"text":"hello"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("comment = %d %s", rec.Code, rec.Body.String())
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		api.Mu.Lock()
+		n := len(api.Calls)
+		api.Mu.Unlock()
+		if n > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the server did not sync the comment")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := api.Take(); len(got) != 1 || !strings.HasPrefix(got[0], "comment #4 ") || !strings.HasSuffix(got[0], "\n\nhello") {
+		t.Fatalf("calls = %q", got)
+	}
+}
+
+func TestWithMergeCheckJoinsOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	uitest.NewServer(zerolog.Nop(), apptest.OpenStore(t), server.WithMergeCheck(ctx, &wg))
+	cancel()
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("merge check loop not joined after cancel")
+	}
+}
+
+func TestWithMergeCheckNilWaitGroup(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	uitest.NewServer(zerolog.Nop(), apptest.OpenStore(t), server.WithMergeCheck(ctx, nil))
 }

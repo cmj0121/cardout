@@ -69,3 +69,20 @@ func EqualPtr(a, b *string) bool {
 	}
 	return *a == *b
 }
+
+// Deref is what p points to; the zero value when it points to nothing.
+func Deref[T any](p *T) T {
+	if p == nil {
+		var zero T
+		return zero
+	}
+	return *p
+}
+
+// NonEmpty points at s, or at nothing when s is empty: the inverse of Deref for a string.
+func NonEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}

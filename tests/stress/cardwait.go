@@ -1,3 +1,5 @@
+// The card_wait scenario: fills every waiter slot, then measures how fast a queued card releases them.
+
 package main
 
 import (
