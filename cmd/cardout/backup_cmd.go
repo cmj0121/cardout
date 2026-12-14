@@ -11,7 +11,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/core"
-	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
 
 // BackupCmd copies the whole SQLite database, safe while serve runs.
@@ -25,10 +25,10 @@ func (c *BackupCmd) Run(logger zerolog.Logger) (err error) {
 		return err
 	}
 	ctx := context.Background()
-	// A PostgreSQL DSN is a URL holding the password, never a path to stage beside: store.Backup
+	// A PostgreSQL DSN is a URL holding the password, never a path to stage beside: sqlstore.Backup
 	// refuses it before it touches dst.
 	if c.File != "-" || cfg.Driver != "sqlite" {
-		if err := store.Backup(ctx, cfg, c.File); err != nil {
+		if err := sqlstore.Backup(ctx, cfg, c.File); err != nil {
 			return err
 		}
 		logger.Info().Str("file", c.File).Msg("database backed up")
@@ -40,7 +40,7 @@ func (c *BackupCmd) Run(logger zerolog.Logger) (err error) {
 	}
 	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
 	staged := filepath.Join(dir, "cardout.db")
-	if err := store.Backup(ctx, cfg, staged); err != nil {
+	if err := sqlstore.Backup(ctx, cfg, staged); err != nil {
 		return err
 	}
 	f, err := os.Open(staged)
@@ -66,7 +66,7 @@ func (c *RestoreCmd) Run(logger zerolog.Logger) (err error) {
 		return errors.New("restore works on SQLite only; restore PostgreSQL with pg_restore")
 	}
 	ctx := context.Background()
-	release, err := store.TryLeader(ctx, cfg)
+	release, err := sqlstore.TryLeader(ctx, cfg)
 	if err != nil {
 		if core.CodeOf(err) == core.Busy {
 			return errors.New("the server holds the database lock; stop it before restore")
@@ -86,7 +86,7 @@ func (c *RestoreCmd) Run(logger zerolog.Logger) (err error) {
 			return err
 		}
 	}
-	previous, err := store.Restore(ctx, cfg, src, time.Now())
+	previous, err := sqlstore.Restore(ctx, cfg, src, time.Now())
 	if err != nil {
 		return err
 	}
@@ -120,7 +120,7 @@ func (c *SnapshotCmd) Run(logger zerolog.Logger) error {
 	if !filepath.IsAbs(dir) {
 		dir = filepath.Join(filepath.Dir(cfg.DSN), dir)
 	}
-	path, err := store.Snapshot(context.Background(), cfg, dir, c.Keep, time.Now())
+	path, err := sqlstore.Snapshot(context.Background(), cfg, dir, c.Keep, time.Now())
 	if err != nil {
 		return err
 	}

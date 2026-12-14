@@ -17,7 +17,7 @@ import (
 
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/secret"
-	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
 
 // tokEnv is a service-mode server whose default workspace has repos r1 and r2 with a card
@@ -39,7 +39,7 @@ func newTokEnv(t *testing.T) *tokEnv {
 		t.Fatal(err)
 	}
 	path := t.TempDir() + "/cardout.db"
-	st := openStoreAt(t, path, store.WithSecret(box))
+	st := openStoreAt(t, path, sqlstore.WithSecret(box))
 	ctx := context.Background()
 	session := func(login, ownerEmail string) *http.Cookie {
 		v, err := st.SignIn(ctx, core.GitHubAccount{UserID: ghID(login), Login: login, Name: login, Token: "gho_" + login, OwnerEmail: ownerEmail}, time.Hour)

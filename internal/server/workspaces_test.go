@@ -16,6 +16,7 @@ import (
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
 
 type wsEnv struct {
@@ -35,7 +36,7 @@ func newWSEnv(t *testing.T, opts ...Option) *wsEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := openStoreAt(t, path, store.WithSecret(box))
+	st := openStoreAt(t, path, sqlstore.WithSecret(box))
 	session := func(login string) *http.Cookie {
 		v, err := st.SignIn(context.Background(), core.GitHubAccount{UserID: ghID(login), Login: login, Name: login, Token: "gho_" + login}, time.Hour)
 		if err != nil {

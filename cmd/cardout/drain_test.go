@@ -16,7 +16,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/core"
-	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
 
 func TestMain(m *testing.M) {
@@ -105,7 +105,7 @@ func (w addrWriter) Write(p []byte) (int, error) {
 
 func TestServeDrain(t *testing.T) {
 	longDrain(t)
-	st, err := store.OpenSQLite(context.Background(), filepath.Join(t.TempDir(), "cardout.db"))
+	st, err := sqlstore.OpenSQLite(context.Background(), filepath.Join(t.TempDir(), "cardout.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

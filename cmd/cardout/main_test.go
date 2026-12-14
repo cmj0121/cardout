@@ -29,10 +29,11 @@ import (
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/server"
 	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
 
 func TestServeStartupErrorStopsMergeCheck(t *testing.T) {
-	st, err := store.OpenSQLite(context.Background(), filepath.Join(t.TempDir(), "cardout.db"))
+	st, err := sqlstore.OpenSQLite(context.Background(), filepath.Join(t.TempDir(), "cardout.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +220,7 @@ func TestDBConfigDefaultsToSQLite(t *testing.T) {
 	t.Setenv(dbDriverEnv, "")
 	t.Setenv(dbDSNEnv, "")
 	cfg, err := dbConfig()
-	if err != nil || cfg != (store.Config{Driver: "sqlite", DSN: "cardout.db"}) {
+	if err != nil || cfg != (sqlstore.Config{Driver: "sqlite", DSN: "cardout.db"}) {
 		t.Fatalf("dbConfig() = %+v, %v", cfg, err)
 	}
 	var logs bytes.Buffer
@@ -593,7 +594,7 @@ func TestServiceConfig(t *testing.T) {
 
 func TestMigrateDownTo(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cardout.db")
-	st, err := store.OpenSQLite(context.Background(), path)
+	st, err := sqlstore.OpenSQLite(context.Background(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
