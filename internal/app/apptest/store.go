@@ -204,9 +204,9 @@ func (f FakeStore) ConvertCard(_ context.Context, _ string, in core.Convert, _ c
 	return core.Conversion{Key: c.Key, Repo: c.Repo, DryRun: in.DryRun, Changes: []core.CardChange{{Key: c.Key}}}, err
 }
 
-func (f FakeStore) MoveCard(context.Context, string, core.Target, core.Actor) ([]core.Card, error) {
+func (f FakeStore) MoveCard(context.Context, string, core.Target, core.Actor) (core.Moved, error) {
 	c, err := f.card()
-	return []core.Card{c}, err
+	return core.Moved{Cards: []core.Card{c}}, err
 }
 
 func (f FakeStore) Comment(context.Context, string, string, core.Actor) (core.Card, error) {

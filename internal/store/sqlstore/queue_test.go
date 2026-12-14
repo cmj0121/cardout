@@ -122,13 +122,13 @@ func TestQueueEpicAndStory(t *testing.T) {
 }
 
 // ranks returns every card's rank by key.
-func ranks(t *testing.T, s *SQL) map[string]int {
+func ranks(t *testing.T, s *SQL) map[string]int64 {
 	t.Helper()
 	cards, err := s.loadCards(context.Background(), s.db, "1 = 1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := map[string]int{}
+	out := map[string]int64{}
 	for _, c := range cards {
 		out[c.Key] = c.Rank
 	}
@@ -147,7 +147,7 @@ func reorders(c core.Card) []core.Event {
 }
 
 // wantSameRanks fails when any of keys has a rank other than in before.
-func wantSameRanks(t *testing.T, s *SQL, before map[string]int, keys ...string) {
+func wantSameRanks(t *testing.T, s *SQL, before map[string]int64, keys ...string) {
 	t.Helper()
 	after := ranks(t, s)
 	for _, k := range keys {
@@ -174,7 +174,7 @@ func TestQueueStoryOrdersByDepends(t *testing.T) {
 	if after[ka(5)] >= after[ka(3)] {
 		t.Fatalf("dependency %s rank %d not before %s rank %d", ka(5), after[ka(5)], ka(3), after[ka(3)])
 	}
-	slots := []int{before[ka(3)], before[ka(4)], before[ka(5)]}
+	slots := []int64{before[ka(3)], before[ka(4)], before[ka(5)]}
 	for i, c := range moved {
 		if c.Rank != slots[i] || after[c.Key] != slots[i] || c.Status != "queued" {
 			t.Fatalf("%s rank %d (stored %d) status %s, want rank %d queued", c.Key, c.Rank, after[c.Key], c.Status, slots[i])
@@ -207,7 +207,7 @@ func TestQueueEpicOrdersByDepends(t *testing.T) {
 	if !slices.Equal(keys(moved), []string{ka(4), ka(7), ka(3), ka(8)}) {
 		t.Fatalf("queued = %v", keys(moved))
 	}
-	slots := []int{before[ka(3)], before[ka(4)], before[ka(7)], before[ka(8)]}
+	slots := []int64{before[ka(3)], before[ka(4)], before[ka(7)], before[ka(8)]}
 	for i, c := range moved {
 		if c.Rank != slots[i] {
 			t.Fatalf("%s rank %d, want %d", c.Key, c.Rank, slots[i])
@@ -370,7 +370,7 @@ func TestMigrationQueued(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, err := s.SchemaVersion(ctx); err != nil || v != 38 {
+	if v, err := s.SchemaVersion(ctx); err != nil || v != 39 {
 		t.Fatalf("SchemaVersion = %d, %v", v, err)
 	}
 	if got := dumpRows(t, s.db, "SELECT DISTINCT agent, model, issue_number, issue_url, pick_model FROM cards"); !slices.Equal(got, []string{"[<nil> <nil> <nil> <nil> <nil>]"}) {
@@ -411,7 +411,7 @@ func TestMigrationQueued(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, v := range []int64{0, 38, 39, 99} {
+	for _, v := range []int64{0, 39, 40, 99} {
 		_, err := MigrateDownTo(ctx, Config{Driver: "sqlite", DSN: path}, v)
 		wantCode(t, err, core.Invalid)
 	}

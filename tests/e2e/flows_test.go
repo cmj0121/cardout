@@ -5,6 +5,7 @@
 package e2e
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -20,7 +21,7 @@ import (
 // cardDetail is what the flow tests read of one card: its rank and its activity.
 type cardDetail struct {
 	card
-	Rank     int `json:"rank"`
+	Rank     int64 `json:"rank"`
 	Activity []struct {
 		Kind  string `json:"kind"`
 		Actor struct {
@@ -42,7 +43,7 @@ func rankOrder(t *testing.T, repo, status string) []string {
 	t.Helper()
 	var cards []cardDetail
 	api(t, http.MethodGet, "/repos/"+repo+"/cards", nil, &cards)
-	slices.SortStableFunc(cards, func(a, b cardDetail) int { return a.Rank - b.Rank })
+	slices.SortStableFunc(cards, func(a, b cardDetail) int { return cmp.Compare(a.Rank, b.Rank) })
 	var keys []string
 	for _, c := range cards {
 		if c.Status == status {

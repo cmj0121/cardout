@@ -1,6 +1,7 @@
 package sqlstore
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"regexp"
@@ -470,7 +471,7 @@ func TestConcurrentCreateAndMove(t *testing.T) {
 		}
 		ids[c.ID] = true
 	}
-	slices.SortFunc(cards, func(a, b core.Card) int { return a.Rank - b.Rank })
+	slices.SortFunc(cards, func(a, b core.Card) int { return cmp.Compare(a.Rank, b.Rank) })
 	wantRanks(t, cards)
 	if cards[n].Key != first.Key {
 		t.Fatalf("last card = %s, want %s", cards[n].Key, first.Key)
