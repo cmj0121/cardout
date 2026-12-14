@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -14,7 +15,7 @@ import (
 
 	"github.com/rs/zerolog"
 
-	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
 
 func TestLeaderBeforeListen(t *testing.T) {
@@ -25,7 +26,7 @@ func TestLeaderBeforeListen(t *testing.T) {
 	dsn := filepath.Join(dir, "cardout.db")
 	t.Setenv(dbDriverEnv, "sqlite")
 	t.Setenv(dbDSNEnv, dsn)
-	release, err := store.TryLeader(context.Background(), store.Config{Driver: "sqlite", DSN: dsn})
+	release, err := sqlstore.TryLeader(context.Background(), sqlstore.Config{Driver: "sqlite", DSN: dsn})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +96,7 @@ locked:
 	case <-time.After(5 * time.Second):
 		t.Fatal("serve did not return after SIGTERM")
 	}
-	again, err := store.TryLeader(context.Background(), store.Config{Driver: "sqlite", DSN: dsn})
+	again, err := sqlstore.TryLeader(context.Background(), sqlstore.Config{Driver: "sqlite", DSN: dsn})
 	if err != nil {
 		t.Fatalf("lock after shutdown: %v", err)
 	}
@@ -138,4 +139,64 @@ func waitStatus(t *testing.T, url string, want int) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatalf("GET %s = %s, want %d", url, last, want)
+}
+
+// pgServeDSN creates a schema of its own on CARDOUT_TEST_PG_DSN and returns a DSN that
+// uses it, with an admin connection to the same database.
+func pgServeDSN(t *testing.T) (string, *sql.DB) {
+	t.Helper()
+	u, schema, admin := pgSchema(t)
+	q := u.Query()
+	q.Set("search_path", schema)
+	u.RawQuery = q.Encode()
+	return u.String(), admin
+}
+
+func TestServeStopsWhenPostgresLeaderLost(t *testing.T) {
+	dsn, admin := pgServeDSN(t)
+	for _, k := range []string{secretEnv, secretPreviousEnv, githubClientIDEnv, githubClientSecretEnv, githubCallbackEnv, tokenEnv, ownerEnv, trustedProxyEnv} {
+		t.Setenv(k, "")
+	}
+	t.Setenv(dbDriverEnv, "postgres")
+	t.Setenv(dbDSNEnv, dsn)
+	pr, pw := io.Pipe()
+	lines := make(chan string, 32)
+	go func() {
+		sc := bufio.NewScanner(pr)
+		for sc.Scan() {
+			var row struct {
+				Message string `json:"message"`
+			}
+			if json.Unmarshal(sc.Bytes(), &row) == nil && row.Message != "" {
+				lines <- row.Message
+			}
+		}
+	}()
+	done := make(chan error, 1)
+	go func() {
+		done <- (&ServeCmd{Listen: "127.0.0.1:0", DataDir: filepath.Join(t.TempDir(), "data")}).
+			run(watchSignals(signals(t), zerolog.Nop()), zerolog.New(pw))
+	}()
+	mainURL := waitLog(t, lines, "listening on http://", "")
+	waitStatus(t, mainURL+"/readyz", http.StatusOK)
+
+	// 0x636172646F7574 is store.leaderLockID, split into the two halves pg_locks shows.
+	var ended bool
+	if err := admin.QueryRow(`SELECT pg_terminate_backend(pid) FROM pg_locks
+		WHERE locktype = 'advisory' AND granted AND objsubid = 1
+		AND classid = x'00636172'::int::oid AND objid = x'646F7574'::int::oid`).Scan(&ended); err != nil || !ended {
+		t.Fatalf("terminate the leader session: %v, %v", ended, err)
+	}
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "leader lock lost") {
+			t.Fatalf("serve after losing the lock = %v, want the loss", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("serve kept running after the leader lock was lost")
+	}
+	if resp, err := http.Get(mainURL + "/readyz"); err == nil {
+		resp.Body.Close()
+		t.Fatalf("main listener still answers after the loss: %s", resp.Status)
+	}
 }

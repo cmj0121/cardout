@@ -1,7 +1,7 @@
 // The workspace's plan and how much of it is used, for any of its members. Only a CardOut
 // admin changes a plan, so the section only reads.
-import { h } from "../dom.js";
-import { formatDate, t } from "../i18n.js";
+import { h } from "../lib/dom.js";
+import { formatDate, t } from "../lib/i18n.js";
 
 // One usage line: "2 of 3", or "5 (no limit)" when the plan sets none.
 export function usageText(used, max) {

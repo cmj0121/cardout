@@ -1,9 +1,9 @@
 // Picking several cards of one repository and one group, and running one
 // single-card action on each in turn. A page keeps one batch for its whole
 // life, so the picks and the last run's results outlive a live redraw.
-import { h, iconAction } from "../dom.js";
-import { t, tn } from "../i18n.js";
-import { shortKey } from "../cardkey.js";
+import { h, iconAction } from "../lib/dom.js";
+import { t, tn } from "../lib/i18n.js";
+import { shortKey } from "../lib/cardkey.js";
 import { sentence } from "./create.js";
 
 // → the batch: state ({ repo, group, keys, running, results }) and the moves

@@ -1,3 +1,5 @@
+// GitHub pull requests: one pull request, its files and the commit status of its head.
+
 package gitsrc
 
 import (

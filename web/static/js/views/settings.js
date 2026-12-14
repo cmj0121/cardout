@@ -1,18 +1,21 @@
-import { signInURL } from "../auth.js";
-import { csvFilename, downloadCSV, toCSV } from "../csv.js";
+// The Repo setup view: its tabs and their sections (status counts, install
+// lines, visibility, rules, source, issues, rename, delete, language).
+import { signInURL } from "../lib/auth.js";
+import { csvFilename, downloadCSV, toCSV } from "../lib/csv.js";
 import {
   clear,
   copyText,
+  errorLine,
   h,
   iconAction,
   relabel,
   setBusy,
   tabbed,
-} from "../dom.js";
-import { SETUP_TABS } from "../router.js";
+} from "../lib/dom.js";
+import { SETUP_TABS } from "../lib/router.js";
 
 export { SETUP_TABS, copyText };
-import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../model.js";
+import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../lib/model.js";
 import {
   LABELS,
   chips,
@@ -25,7 +28,7 @@ import {
 } from "./board.js";
 import { addRepoButton } from "./add-repo.js";
 import { when } from "./card.js";
-import { safeHref } from "../markdown.js";
+import { safeHref } from "../lib/markdown.js";
 import { sentence } from "./create.js";
 import {
   authNotice,
@@ -44,9 +47,9 @@ import { auditSection } from "./audit.js";
 import { canExport, workspaceExportSection } from "./workspace-export.js";
 import { workspaceImportSection } from "./workspace-import.js";
 import { landing } from "./overview.js";
-import { parseRepoURL } from "../repourl.js";
+import { parseRepoURL } from "../lib/repourl.js";
 import { trackDirty } from "./create.js";
-import { t, tn } from "../i18n.js";
+import { t, tn, withName } from "../lib/i18n.js";
 
 export const SETUP_STATUSES = [...BOARD_STATUSES, ...SIDE_STATUSES];
 
@@ -663,11 +666,7 @@ export function renameForm({ api, toast, repo }) {
     "aria-describedby": `${id}-hint ${id}-error`,
   });
   input.value = repo.name;
-  const error = h("p", {
-    class: "form-error",
-    id: `${id}-error`,
-    role: "alert",
-  });
+  const error = errorLine(`${id}-error`);
   const button = iconAction("button", {
     type: "submit",
     name: "check",
@@ -727,12 +726,6 @@ export function renameForm({ api, toast, repo }) {
 // True once `typed` names the repo exactly, as the delete asks.
 export const confirmsDelete = (repo, typed) => typed.trim() === repo.name;
 
-// Text with {name} replaced by node, for a label that shows the name as code.
-function withName(text, node) {
-  const [before, after = ""] = text.split("{name}");
-  return [before, node, after];
-}
-
 // The delete's confirmation form: the repo's name typed in full enables the
 // button. Built once per repo by the caller, so a live redraw keeps what is typed.
 // onDeleted runs after the server deleted the repo.
@@ -747,11 +740,7 @@ export function deleteForm({ api, toast, repo, onDeleted }) {
     autocapitalize: "off",
     "aria-describedby": `${id}-error`,
   });
-  const error = h("p", {
-    class: "form-error",
-    id: `${id}-error`,
-    role: "alert",
-  });
+  const error = errorLine(`${id}-error`);
   const button = iconAction("button", {
     type: "submit",
     name: "trash",

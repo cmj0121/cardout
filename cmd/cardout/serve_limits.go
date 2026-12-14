@@ -1,0 +1,93 @@
+// The limits serve reads from the environment: workspaces per user, worker share, grace days and rate limits.
+
+package main
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/cmj0121/cardout/internal/app/fairpool"
+	"github.com/cmj0121/cardout/internal/core"
+	"github.com/cmj0121/cardout/internal/ui/ops"
+	"github.com/cmj0121/cardout/internal/ui/server"
+)
+
+// Workspace settings, read from the environment or .env.
+const (
+	workspacesEnv  = "CARDOUT_WORKSPACES_PER_USER"
+	gitHostsEnv    = "CARDOUT_GIT_HOSTS"
+	adminsEnv      = "CARDOUT_ADMINS"
+	workerShareEnv = "CARDOUT_WORKER_SHARE"
+	graceDaysEnv   = "CARDOUT_GRACE_DAYS"
+)
+
+// workspacesPerUser reads how many workspaces one login may own: server.DefaultWorkspacesPerUser
+// when unset, 0 to turn creating them off.
+func workspacesPerUser() (int, error) {
+	v := strings.TrimSpace(os.Getenv(workspacesEnv))
+	if v == "" {
+		return server.DefaultWorkspacesPerUser, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("%s=%q is not a whole number of 0 or more", workspacesEnv, v)
+	}
+	return n, nil
+}
+
+// workerShare reads how many merge checks, and how many issue syncs, one workspace runs at a
+// time: fairpool.DefaultShare when unset, else a whole number of 1 or more.
+func workerShare() (int, error) {
+	v := strings.TrimSpace(os.Getenv(workerShareEnv))
+	if v == "" {
+		return fairpool.DefaultShare, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 {
+		return 0, fmt.Errorf("%s=%q is not a whole number of 1 or more", workerShareEnv, v)
+	}
+	return n, nil
+}
+
+// graceDays reads how many days a workspace over its plan stays writable:
+// core.DefaultGraceDays when unset, 0 to turn it read only at once.
+func graceDays() (int, error) {
+	v := strings.TrimSpace(os.Getenv(graceDaysEnv))
+	if v == "" {
+		return core.DefaultGraceDays, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("%s=%q is not a whole number of 0 or more", graceDaysEnv, v)
+	}
+	return n, nil
+}
+
+// Request rate limits per minute, read from the environment or .env; 0 turns one off.
+const (
+	rateTokenEnv     = "CARDOUT_RATE_LIMIT_TOKEN"
+	rateWorkspaceEnv = "CARDOUT_RATE_LIMIT_WORKSPACE"
+	rateIPEnv        = "CARDOUT_RATE_LIMIT_IP"
+)
+
+// rateLimits reads the request rate limits, each ops.DefaultRateLimits' when unset.
+func rateLimits() (ops.RateLimits, error) {
+	l := ops.DefaultRateLimits
+	for _, f := range []struct {
+		env string
+		dst *int
+	}{{rateTokenEnv, &l.Token}, {rateWorkspaceEnv, &l.Workspace}, {rateIPEnv, &l.IP}} {
+		v := strings.TrimSpace(os.Getenv(f.env))
+		if v == "" {
+			continue
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return l, fmt.Errorf("%s=%q is not a whole number of 0 or more", f.env, v)
+		}
+		*f.dst = n
+	}
+	return l, nil
+}

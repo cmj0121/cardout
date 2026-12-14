@@ -1,0 +1,153 @@
+// The options of New and Run, and the public URL they take.
+
+package server
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+
+	"github.com/cmj0121/cardout/internal/app/repocreds"
+	"github.com/cmj0121/cardout/internal/gitsrc"
+	"github.com/cmj0121/cardout/internal/ui/auth"
+	"github.com/cmj0121/cardout/internal/ui/ops"
+	"github.com/cmj0121/cardout/internal/ui/reqctx"
+	"github.com/cmj0121/cardout/internal/ui/surface"
+)
+
+// DefaultWorkspacesPerUser is how many workspaces one login may own when WithWorkspaces is not given.
+const DefaultWorkspacesPerUser = 3
+
+// Option configures New.
+type Option func(*options)
+
+type options struct {
+	publicURL  string
+	reader     gitsrc.Reader
+	mergeLoop  context.Context
+	mergeWG    *sync.WaitGroup
+	auth       *auth.Config
+	githubAPI  gitsrc.GitHubAPI
+	drain      *reqctx.Drain
+	service    *auth.ServiceConfig
+	workspaces int // how many workspaces one login may own
+	admins     []string
+	limits     ops.RateLimits
+
+	app           repocreds.GitHubApp // nil without a GitHub App
+	webhookSecret string
+	appClientOK   bool // the start-up check found sign-in on the App's own client ID
+	workerShare   int  // background jobs of a kind one workspace runs at a time; 0 = fairpool.DefaultShare
+}
+
+// WithDrain makes the server report and honour d.
+func WithDrain(d *reqctx.Drain) Option {
+	return func(o *options) { o.drain = d }
+}
+
+// WithAuth enables GitHub sign-in with cfg; without it the board has no sign-in and
+// every write acts as local.
+func WithAuth(cfg auth.Config) Option {
+	return func(o *options) { o.auth = &cfg }
+}
+
+// WithGitHubAPI sets the GitHub API that sign-in, the repo picker and, with WithMergeCheck,
+// the issue sync go through.
+func WithGitHubAPI(api gitsrc.GitHubAPI) Option {
+	return func(o *options) { o.githubAPI = api }
+}
+
+// WithMergeCheck makes New start the scheduled merge check, the workspaces' plan settling and,
+// with WithGitHubAPI, the issue sync, which run until ctx is done. A non-nil wg is done when they have returned, so the
+// caller can wait before closing the store.
+func WithMergeCheck(ctx context.Context, wg *sync.WaitGroup) Option {
+	return func(o *options) { o.mergeLoop, o.mergeWG = ctx, wg }
+}
+
+// WithWorkerShare sets how many merge checks, and how many issue syncs, one workspace runs at a
+// time; n below 1 keeps fairpool.DefaultShare.
+func WithWorkerShare(n int) Option {
+	return func(o *options) { o.workerShare = n }
+}
+
+// WithGitHubApp enables the GitHub App: workspaces link an installation of app, and the
+// repositories it covers read with its tokens. webhookSecret verifies its webhooks.
+func WithGitHubApp(app repocreds.GitHubApp, webhookSecret string) Option {
+	return func(o *options) { o.app, o.webhookSecret = app, webhookSecret }
+}
+
+// WithAppClientVerified records that the start-up check found sign-in on the GitHub App's own
+// client ID; without it the server checks again when the board reads the installation.
+func WithAppClientVerified() Option {
+	return func(o *options) { o.appClientOK = true }
+}
+
+// WithReader sets the Reader the server reads repositories through. Without it
+// every remote read is unsupported, so no repository can be imported.
+func WithReader(rd gitsrc.Reader) Option {
+	return func(o *options) { o.reader = rd }
+}
+
+// WithPublicURL sets the origin used in robots.txt, the sitemaps and canonical
+// links; u must come from ParsePublicURL. Empty keeps the request Host. Passed
+// to Run it enables public mode: any listen address, and u's host allowed.
+func WithPublicURL(u string) Option {
+	return func(o *options) { o.publicURL = u }
+}
+
+// WithService enables service mode with cfg; pass it to both New and Run.
+func WithService(cfg auth.ServiceConfig) Option {
+	return func(o *options) { o.service = &cfg }
+}
+
+// WithWorkspaces sets how many workspaces one login may own; 0 turns creating them off.
+func WithWorkspaces(perUser int) Option {
+	return func(o *options) { o.workspaces = max(perUser, 0) }
+}
+
+// WithAdmins sets the CardOut admins, by GitHub login: they alone define plans and put
+// workspaces on them. None leaves it to the server's owner.
+func WithAdmins(logins []string) Option {
+	return func(o *options) { o.admins = logins }
+}
+
+// WithRateLimits sets the request rate limits.
+func WithRateLimits(l ops.RateLimits) Option {
+	return func(o *options) { o.limits = l }
+}
+
+// trustedProxies returns the check for o's trusted proxies, nil outside service mode.
+func trustedProxies(o options) func(*http.Request) bool {
+	if o.service == nil {
+		return nil
+	}
+	proxies := o.service.TrustedProxies
+	return func(r *http.Request) bool { return surface.PeerIn(r, proxies) }
+}
+
+// ParsePublicURL validates a --public-url value: an absolute http(s) URL with
+// a host and no path, query, fragment or userinfo. The trailing "/" is trimmed.
+func ParsePublicURL(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("invalid public URL %q: %w", raw, err)
+	}
+	switch {
+	case u.Scheme != "http" && u.Scheme != "https":
+		return "", fmt.Errorf("public URL %q must use http or https", raw)
+	case u.Host == "" || u.Hostname() == "":
+		return "", fmt.Errorf("public URL %q has no host", raw)
+	case u.User != nil:
+		return "", fmt.Errorf("public URL %q must not contain userinfo", raw)
+	case u.Path != "" && u.Path != "/", u.RawPath != "":
+		return "", fmt.Errorf("public URL %q must not have a path", raw)
+	case u.RawQuery != "" || u.ForceQuery:
+		return "", fmt.Errorf("public URL %q must not have a query", raw)
+	case u.Fragment != "" || strings.Contains(raw, "#"):
+		return "", fmt.Errorf("public URL %q must not have a fragment", raw)
+	}
+	return u.Scheme + "://" + u.Host, nil
+}

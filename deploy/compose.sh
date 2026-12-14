@@ -1,0 +1,564 @@
+#!/bin/bash
+# make up / make down / make export / make import / make backup / make restore.
+# The idle color does not listen on 8080 until it holds the leader lock.
+# A failed new color is removed, the schema it migrated is rolled back, and the previous
+# color is started again.
+set -euo pipefail
+
+cd "$(cd "$(dirname "$0")" && pwd)/.."
+
+# dc is docker compose on deploy/compose.yaml with the repository root as its project
+# directory, so .env, the project name and the volumes are the root's; the root's
+# compose.override.yaml is added as compose itself would. `deploy/compose.sh dc ARGS...`
+# runs it for a command the targets above do not cover.
+dc() {
+	local files=(-f deploy/compose.yaml)
+	if [ -f compose.override.yaml ]; then
+		files+=(-f compose.override.yaml)
+	fi
+	docker compose --project-directory . "${files[@]}" "$@"
+}
+
+if ! command -v docker >/dev/null 2>&1; then
+	echo "make: docker is required" >&2
+	exit 1
+fi
+if ! command -v curl >/dev/null 2>&1; then
+	echo "make: curl is required" >&2
+	exit 1
+fi
+
+env_file_value() {
+	local key=$1
+	local val=${!key-}
+	if [ -n "$val" ]; then
+		printf '%s' "$val"
+		return
+	fi
+	if [ ! -f .env ]; then
+		return
+	fi
+	local line
+	line=$(grep -E "^${key}=" .env | tail -n 1 || true)
+	line=${line#"${key}="}
+	case "$line" in
+	\"*\")
+		line=${line#\"}
+		line=${line%\"}
+		;;
+	\'*\')
+		line=${line#\'}
+		line=${line%\'}
+		;;
+	esac
+	printf '%s' "$line"
+}
+
+db_driver() {
+	local driver
+	driver=$(env_file_value CARDOUT_DB_DRIVER)
+	if [ -z "$driver" ]; then
+		driver=sqlite
+	fi
+	printf '%s' "$driver"
+}
+
+host_port() {
+	local port
+	port=$(env_file_value CARDOUT_HOST_PORT)
+	if [ -z "$port" ]; then
+		port=8080
+	fi
+	printf '%s' "$port"
+}
+
+# public_url is where a browser on this host reaches CardOut: CARDOUT_PUBLIC_URL,
+# or localhost on the published host port.
+public_url() {
+	local url
+	url=$(env_file_value CARDOUT_PUBLIC_URL)
+	if [ -z "$url" ]; then
+		url=http://localhost:$(host_port)
+	fi
+	printf '%s' "$url"
+}
+
+# ready_url is the proxy's /readyz on the published address: CARDOUT_HOST_BIND, or
+# loopback when the port is published on every interface.
+ready_url() {
+	local host
+	host=$(env_file_value CARDOUT_HOST_BIND)
+	case "$host" in
+	"") host=127.0.0.1 ;;
+	\[*) ;;
+	*:*) host="[$host]" ;;
+	esac
+	printf 'http://%s:%s/readyz' "$host" "$(host_port)"
+}
+
+# check_pg_password stops make up before anything is built or started when the pg profile
+# would run on a missing or placeholder password; CARDOUT_ALLOW_WEAK_PG_PASSWORD=1 lets a
+# local development database through with a warning.
+check_pg_password() {
+	if [ "$(db_driver)" != "postgres" ]; then
+		return 0
+	fi
+	case "$(env_file_value POSTGRES_PASSWORD)" in
+	"" | change-me) ;;
+	*) return 0 ;;
+	esac
+	if [ "$(env_file_value CARDOUT_ALLOW_WEAK_PG_PASSWORD)" = "1" ]; then
+		echo "make up: warning: POSTGRES_PASSWORD is unset or the placeholder change-me; starting anyway because CARDOUT_ALLOW_WEAK_PG_PASSWORD=1 (local development only)" >&2
+		return 0
+	fi
+	cat >&2 <<'MSG'
+make up: POSTGRES_PASSWORD is unset or the placeholder change-me, so nothing was started.
+make up: set POSTGRES_PASSWORD=<password> in .env, and use the same password in CARDOUT_DB_DSN.
+make up: on a pg-data-19 volume that already exists, also run ALTER ROLE cardout PASSWORD '<password>' in psql.
+make up: for a local development database only, set CARDOUT_ALLOW_WEAK_PG_PASSWORD=1 to start anyway.
+MSG
+	exit 1
+}
+
+# Work an interrupted or failed run must undo: a temp file to remove, a color to drop,
+# the schema version to migrate back to, a stopped container to start again and the color
+# it is, whose /readyz is then awaited.
+cleanup_tmp=""
+cleanup_drop=""
+cleanup_schema=""
+cleanup_start=""
+cleanup_old=""
+
+on_exit() {
+	local rc=$?
+	trap - EXIT
+	trap '' INT TERM
+	if [ -n "$cleanup_tmp" ]; then
+		rm -f "$cleanup_tmp"
+	fi
+	if [ -n "$cleanup_drop" ]; then
+		if [ -n "$cleanup_old" ]; then
+			echo "make up: rollback: removing the new version ($cleanup_drop)" >&2
+		fi
+		drop_color "$cleanup_drop"
+	fi
+	if [ -n "$cleanup_schema" ] && ! rollback_schema "$cleanup_schema"; then
+		rollback_manual "$cleanup_schema" "$cleanup_start"
+		exit 1
+	fi
+	if [ -n "$cleanup_old" ]; then
+		echo "make up: rollback: starting the previous version ($cleanup_old)" >&2
+	fi
+	if [ -n "$cleanup_start" ] && ! start_id "$cleanup_start"; then
+		echo "make: could not start the previous version again; run docker start $cleanup_start" >&2
+		if [ "$rc" -eq 0 ]; then
+			rc=1
+		fi
+	elif [ -n "$cleanup_old" ]; then
+		if wait_exec "$cleanup_old" 8080 /readyz '"status":"ready"' 120; then
+			echo "make up: rollback: the previous version ($cleanup_old) is ready again" >&2
+		else
+			echo "make up: rollback: the previous version ($cleanup_old) did not become ready; see Rollback in docs/modes.md" >&2
+			rc=1
+		fi
+	fi
+	exit "$rc"
+}
+trap on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# schema_version prints the schema version the database is at, read by the newly built image
+# without migrating or locking it, so it can run while the previous version serves.
+schema_version() {
+	local v
+	v=$(compose run --rm --no-deps --pull never -T cardout-blue migrate version) || return 1
+	case "$v" in
+	"" | *[!0-9]*) return 1 ;;
+	esac
+	printf '%s' "$v"
+}
+
+# rollback_schema migrates the schema the new version moved forward back to want, with the
+# newly built image: only it holds the down migrations of the versions it added.
+rollback_schema() {
+	local want=$1 have
+	if ! have=$(schema_version); then
+		echo "make up: rollback: could not read the schema version" >&2
+		return 1
+	fi
+	if [ "$have" -le "$want" ]; then
+		echo "make up: rollback: the schema is still at version $have; nothing to migrate back" >&2
+		return 0
+	fi
+	echo "make up: rollback: migrating the schema down from version $have to $want" >&2
+	if ! compose run --rm --no-deps --pull never -T cardout-blue migrate down-to "$want"; then
+		echo "make up: rollback: migrate down-to $want failed" >&2
+		return 1
+	fi
+	echo "make up: rollback: the schema is back at version $want" >&2
+}
+
+# rollback_manual tells how to finish a rollback by hand; the previous version stays stopped,
+# since it is not ready on a newer schema.
+rollback_manual() {
+	local want=$1 id=$2
+	{
+		echo "make up: rollback failed; the previous version is stopped and nothing serves. To finish by hand:"
+		echo "  1. deploy/compose.sh dc run --rm --no-deps cardout-blue migrate down-to $want"
+		echo "     (on SQLite, if that fails: deploy/compose.sh dc run --rm --no-deps cardout-blue restore --file /data/snapshots/<newest>.db)"
+		echo "  2. docker start $id"
+		echo "See Rollback in docs/modes.md."
+	} >&2
+}
+
+# snapshot_keep is how many pre-migrate snapshots make up keeps: CARDOUT_SNAPSHOT_KEEP, or 5.
+snapshot_keep() {
+	local keep
+	keep=$(env_file_value CARDOUT_SNAPSHOT_KEEP)
+	if [ -z "$keep" ]; then
+		keep=5
+	fi
+	printf '%s' "$keep"
+}
+
+# require_sqlite stops a backup or restore of PostgreSQL, which pg_dump and pg_restore cover.
+require_sqlite() {
+	if [ "$(db_driver)" != "sqlite" ]; then
+		echo "make $1: works on SQLite only; back PostgreSQL up with pg_dump and pg_restore (see deploy/README.md)" >&2
+		exit 1
+	fi
+}
+
+# caddyfile_sum labels the proxy, so compose recreates it when the Caddyfile changes.
+# A bind-mounted file that changes is not a config change compose can see.
+caddyfile_sum() {
+	cksum <deploy/caddy/Caddyfile | cut -d' ' -f1
+}
+
+compose() {
+	local profiles=(--profile green)
+	if [ "$(db_driver)" = "postgres" ]; then
+		profiles+=(--profile pg)
+	fi
+	CARDOUT_CADDYFILE_SUM=$(caddyfile_sum) dc "${profiles[@]}" "$@"
+}
+
+running_service() {
+	local svc=$1
+	local list
+	list=$(compose ps --status running --services 2>/dev/null || true)
+	printf '%s\n' "$list" | grep -qx -- "$svc"
+}
+
+container_id() {
+	local svc=$1
+	compose ps -q "$svc" | head -n 1
+}
+
+# probe reads a URL inside the container. Empty or a non-matching body is failure.
+probe() {
+	local svc=$1 port=$2 path=$3 needle=$4
+	local body
+	body=$(compose exec -T "$svc" wget -qO- "http://127.0.0.1:${port}${path}" 2>/dev/null || true)
+	case "$body" in
+	*"$needle"*) return 0 ;;
+	esac
+	return 1
+}
+
+wait_exec() {
+	local svc=$1 port=$2 path=$3 needle=$4 tries=$5
+	local i=0
+	while [ "$i" -lt "$tries" ]; do
+		if probe "$svc" "$port" "$path" "$needle"; then
+			return 0
+		fi
+		i=$((i + 1))
+		sleep 0.5
+	done
+	return 1
+}
+
+wait_url() {
+	local url=$1 tries=$2
+	local i=0
+	while [ "$i" -lt "$tries" ]; do
+		# Host is the port inside the container. Caddy forwards it, and the server allows it.
+		# -s without -S: a refused or reset connection while the proxy starts is expected.
+		if curl -fs --max-time 2 -o /dev/null -H "Host: 127.0.0.1:8080" "$url"; then
+			return 0
+		fi
+		i=$((i + 1))
+		sleep 0.5
+	done
+	return 1
+}
+
+color_ready() {
+	probe "$1" 8080 /readyz '"status":"ready"'
+}
+
+drop_color() {
+	local svc=$1
+	compose stop -t 20 "$svc" >/dev/null 2>&1 || true
+	compose rm -f "$svc" >/dev/null 2>&1 || true
+}
+
+hold_restart() {
+	local id=$1
+	if [ -z "$id" ]; then
+		return 0
+	fi
+	docker update --restart=unless-stopped "$id" >/dev/null
+}
+
+start_id() {
+	local id=$1
+	if [ -z "$id" ]; then
+		return 0
+	fi
+	docker start "$id" >/dev/null || return 1
+	hold_restart "$id"
+}
+
+fail_health() {
+	echo "make up: new version failed its healthcheck; the running version was left in place" >&2
+	drop_color "$1"
+	exit 1
+}
+
+# fail_ready leaves dropping the new color, rolling the schema back and starting the old
+# color to on_exit.
+fail_ready() {
+	echo "make up: new version did not become ready; rolling back to the previous version" >&2
+	exit 1
+}
+
+switch_to() {
+	local old=$1 new=$2
+	local old_id schema
+	old_id=$(container_id "$old")
+	if ! schema=$(schema_version); then
+		echo "make up: could not read the schema version; the running version was left in place" >&2
+		exit 1
+	fi
+	compose up -d --no-build --remove-orphans proxy >/dev/null
+	# The service restart policy is no, so a color that exits is not started again.
+	compose up -d --no-build --no-deps --force-recreate "$new" >/dev/null
+	local id
+	id=$(container_id "$new")
+	if [ -z "$id" ]; then
+		echo "make up: $new did not start" >&2
+		exit 1
+	fi
+	if ! wait_exec "$new" 8081 /healthz '"status":"ok"' 60; then
+		fail_health "$new"
+	fi
+	cleanup_drop=$new
+	cleanup_schema=$schema
+	cleanup_start=$old_id
+	cleanup_old=$old
+	compose stop -t 20 "$old" >/dev/null
+	if ! wait_exec "$new" 8080 /readyz '"status":"ready"' 120; then
+		fail_ready
+	fi
+	if ! wait_url "$(ready_url)" 60; then
+		fail_ready
+	fi
+	cleanup_drop=""
+	cleanup_schema=""
+	cleanup_start=""
+	cleanup_old=""
+	hold_restart "$id"
+}
+
+fresh_blue() {
+	local services=(proxy cardout-blue)
+	if [ "$(db_driver)" = "postgres" ]; then
+		services=(postgres proxy cardout-blue)
+	fi
+	# --remove-orphans drops the single cardout service of the old compose file, which
+	# would otherwise keep host port 8080 and stop the proxy from starting.
+	compose up -d --no-build --remove-orphans "${services[@]}"
+	if ! wait_url "$(ready_url)" 120; then
+		echo "make up: CardOut did not become ready" >&2
+		exit 1
+	fi
+	hold_restart "$(container_id cardout-blue)"
+}
+
+active_color() {
+	if running_service cardout-blue && color_ready cardout-blue; then
+		printf '%s\n' cardout-blue
+		return 0
+	fi
+	if running_service cardout-green && color_ready cardout-green; then
+		printf '%s\n' cardout-green
+		return 0
+	fi
+	return 1
+}
+
+# snapshot_db copies the SQLite database to /data/snapshots in the volume before the new build
+# starts and migrates it; the new image takes it, so the running version keeps serving.
+snapshot_db() {
+	if [ "$(db_driver)" != "sqlite" ]; then
+		return 0
+	fi
+	if ! compose run --rm --no-deps --pull never -T cardout-blue snapshot --dir /data/snapshots --keep "$(snapshot_keep)"; then
+		echo "make up: could not snapshot the database; the running version was left in place" >&2
+		exit 1
+	fi
+}
+
+cmd_up() {
+	check_pg_password
+	echo "make up: building cardout:local" >&2
+	docker build -t cardout:local -f deploy/Dockerfile .
+	snapshot_db
+	local blue=0 green=0
+	if running_service cardout-blue; then
+		blue=1
+	fi
+	if running_service cardout-green; then
+		green=1
+	fi
+	if [ "$blue" -eq 1 ] && [ "$green" -eq 1 ]; then
+		if color_ready cardout-blue; then
+			drop_color cardout-green
+			green=0
+		elif color_ready cardout-green; then
+			drop_color cardout-blue
+			blue=0
+		else
+			drop_color cardout-blue
+			drop_color cardout-green
+			blue=0
+			green=0
+		fi
+	fi
+	if [ "$blue" -eq 0 ] && [ "$green" -eq 0 ]; then
+		fresh_blue
+	elif [ "$blue" -eq 1 ]; then
+		switch_to cardout-blue cardout-green
+	else
+		switch_to cardout-green cardout-blue
+	fi
+	echo "CardOut is ready at $(public_url)"
+}
+
+cmd_down() {
+	dc --profile green --profile pg down --remove-orphans
+}
+
+cmd_export() {
+	local file=$1
+	if [ -z "$file" ]; then
+		echo "make export: set FILE=board.json" >&2
+		exit 1
+	fi
+	local active
+	if ! active=$(active_color); then
+		echo "make export: CardOut is not running; run make up first" >&2
+		exit 1
+	fi
+	local tmp
+	tmp=$(mktemp "${file}.XXXXXX")
+	cleanup_tmp=$tmp
+	chmod 600 "$tmp"
+	compose exec -T "$active" cardout export --file - >"$tmp"
+	mv "$tmp" "$file"
+	cleanup_tmp=""
+	chmod 600 "$file"
+	echo "exported $file" >&2
+}
+
+cmd_import() {
+	local file=$1 mode=${2:-refuse}
+	if [ -z "$file" ] || [ ! -f "$file" ]; then
+		echo "make import: set FILE to an existing board file" >&2
+		exit 1
+	fi
+	case "$mode" in
+	refuse | replace) ;;
+	*)
+		echo "make import: ON_CONFLICT must be refuse or replace" >&2
+		exit 1
+		;;
+	esac
+	stop_colors
+	compose run --rm --no-deps --pull never -T cardout-blue import --file - --on-conflict="$mode" <"$file"
+}
+
+# stop_colors stops both colors and leaves the one that served to on_exit to start again.
+stop_colors() {
+	local active_id=""
+	if running_service cardout-blue && color_ready cardout-blue; then
+		active_id=$(container_id cardout-blue)
+	elif running_service cardout-green && color_ready cardout-green; then
+		active_id=$(container_id cardout-green)
+	elif running_service cardout-blue; then
+		active_id=$(container_id cardout-blue)
+	elif running_service cardout-green; then
+		active_id=$(container_id cardout-green)
+	fi
+	cleanup_start=$active_id
+	compose stop -t 20 cardout-blue cardout-green >/dev/null 2>&1 || true
+}
+
+cmd_backup() {
+	local file=$1
+	if [ -z "$file" ]; then
+		echo "make backup: set FILE=cardout-backup.db" >&2
+		exit 1
+	fi
+	require_sqlite backup
+	if [ -e "$file" ]; then
+		echo "make backup: $file already exists" >&2
+		exit 1
+	fi
+	local tmp
+	tmp=$(mktemp "${file}.XXXXXX")
+	cleanup_tmp=$tmp
+	chmod 600 "$tmp"
+	local active
+	if active=$(active_color); then
+		compose exec -T "$active" cardout backup --file - >"$tmp"
+	else
+		compose run --rm --no-deps --pull never -T cardout-blue backup --file - >"$tmp"
+	fi
+	mv "$tmp" "$file"
+	cleanup_tmp=""
+	chmod 600 "$file"
+	echo "backed up $file" >&2
+}
+
+cmd_restore() {
+	local file=$1
+	if [ -z "$file" ] || [ ! -f "$file" ]; then
+		echo "make restore: set FILE to an existing backup" >&2
+		exit 1
+	fi
+	require_sqlite restore
+	stop_colors
+	compose run --rm --no-deps --pull never -T cardout-blue restore --file - <"$file"
+	echo "restored $file; the replaced database is kept in the volume as cardout.db.pre-restore-<time>" >&2
+}
+
+case "${1:-}" in
+up) cmd_up ;;
+down) cmd_down ;;
+dc)
+	shift
+	dc "$@"
+	;;
+export) cmd_export "${2:-}" ;;
+import) cmd_import "${2:-}" "${3:-}" ;;
+backup) cmd_backup "${2:-}" ;;
+restore) cmd_restore "${2:-}" ;;
+*)
+	echo "usage: deploy/compose.sh up|down|export FILE|import FILE [refuse|replace]|backup FILE|restore FILE|dc ARGS..." >&2
+	exit 1
+	;;
+esac

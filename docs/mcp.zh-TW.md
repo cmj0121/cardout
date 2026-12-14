@@ -221,12 +221,12 @@ coordinator 不持有 card，無法在 card 上留言；run 停下或結束時�
 
 ### 讀取 card
 
-| 工具        | 誰能呼叫 | 作用                                            |
-| ----------- | -------- | ----------------------------------------------- |
-| `card_list` | 任何人   | 依排序列出儲存庫的 card，不含活動紀錄。         |
-| `card_get`  | 任何人   | 讀取一張 card 及其活動紀錄。                    |
-| `card_tree` | 任何人   | 讀取一張 card 與它底下所有的 card。             |
-| `card_wait` | 任何人   | 等到某個儲存庫有可供 agent 認領的 task 或 bug。 |
+| 工具        | 誰能呼叫 | 作用                                              |
+| ----------- | -------- | ------------------------------------------------- |
+| `card_list` | 任何人   | 依排序列出儲存庫的 card，不含活動紀錄。           |
+| `card_get`  | 任何人   | 讀取一張 card 及其活動紀錄。                      |
+| `card_tree` | 任何人   | 讀取一張 card 與它底下所有的 card，不含活動紀錄。 |
+| `card_wait` | 任何人   | 等到某個儲存庫有可供 agent 認領的 task 或 bug。   |
 
 `parent` 只保留該 card 鍵值的直接子 card。
 
@@ -251,6 +251,11 @@ card 的 agent 會在每個 commit 的 trailer 旁加上 `Refs: #<number>`，並
 
 每張 card 也帶有 `routine`（routine task 為 `true`）與 `round`（已完成的輪數，第一輪結束前是 `0`）（見
 [Routine task](#routine-task)）。
+
+每張 card 也帶有 `lastQueue`，即它最新的 `queue` 事件 `{at, actor}`，從未排入佇列時不帶；`blocked` 期間還帶有
+`lastBlock`，即讓它進入 blocked 的事件 `{at, actor, text}`。回傳單張 card 的工具（例如 `card_get`）也回傳它的
+`activity`；回傳 card 清單或樹的工具（`card_list`、`card_wait`、`card_tree`、`card_file_tree`、`card_queue`、
+`card_unqueue`）不帶 `activity`。
 
 ### 簡寫鍵值
 

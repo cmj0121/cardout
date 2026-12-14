@@ -1,5 +1,7 @@
 //go:build unix
 
+// Process control of git on Unix: a timeout kills the whole process group.
+
 package gitsrc
 
 import (

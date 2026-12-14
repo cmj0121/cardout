@@ -1,0 +1,339 @@
+/* Dialogs: the shared dialog and its forms, the shortcut guide and the card modal. */
+
+#dialog,
+#guide {
+  width: min(calc(100% - 2rem), 34rem);
+  max-height: calc(100% - 2rem);
+  padding: var(--space-9) var(--space-10) var(--space-9);
+  border: 0;
+  border-radius: var(--radius-pile);
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: var(--lift-shadow);
+}
+
+#dialog[open],
+#guide[open] {
+  animation: deal 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+#dialog::backdrop,
+#guide::backdrop {
+  background: var(--scrim);
+}
+
+@keyframes deal {
+  from {
+    opacity: 0;
+    translate: 0 0.75rem;
+  }
+}
+
+.dialog-title {
+  margin: 0 0 var(--space-8);
+  font-family: var(--serif);
+  font-size: var(--text-8);
+}
+
+.create-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-7);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.field-label {
+  font-size: var(--text-3);
+  font-weight: 600;
+}
+
+.field-hint {
+  font-size: var(--text-3);
+  color: var(--muted);
+}
+
+.field input[type="text"],
+.field input[type="url"],
+.field input[type="password"],
+.field select,
+.field textarea {
+  width: 100%;
+  font: inherit;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  color: var(--ink);
+}
+
+.field textarea {
+  resize: vertical;
+}
+
+.language-field {
+  max-width: 16rem;
+}
+
+.place {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-8);
+}
+
+.place legend {
+  float: left;
+  width: 100%;
+  margin-bottom: var(--space-2);
+}
+
+.radio {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.form-error {
+  margin: 0;
+  color: var(--alarm);
+  font-weight: 600;
+}
+
+.form-error:empty {
+  display: none;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-6);
+}
+
+/* The keyboard shortcut guide: one row per hotkey, its keys then what it does. */
+.guide-keys {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0 0 var(--space-8);
+}
+
+.guide-row {
+  display: grid;
+  grid-template-columns: 6rem 1fr;
+  align-items: baseline;
+  gap: var(--space-6);
+}
+
+.guide-row dt {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.guide-row dd {
+  margin: 0;
+}
+
+.guide-keys kbd {
+  min-width: 1.5em;
+  padding: 0.1em 0.35em;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.86em;
+  text-align: center;
+}
+
+/* Card modal: the tile, lifted off its column and opened. */
+.card-modal {
+  display: none;
+  flex-direction: column;
+  width: min(calc(100% - 2rem), 46rem);
+  max-width: none;
+  max-height: calc(100% - 3rem);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pile);
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: var(--lift-shadow);
+  overflow: hidden;
+}
+
+.card-modal[open] {
+  display: flex;
+  animation: lift 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.card-modal::backdrop {
+  background: var(--scrim-strong);
+  animation: fade 180ms ease-out;
+}
+
+@keyframes lift {
+  from {
+    opacity: 0;
+    scale: 0.97;
+  }
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.modal-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-6);
+  padding: var(--space-6) var(--space-6) var(--space-5) var(--space-10);
+  background: var(--bg);
+}
+
+.modal-crumbs {
+  flex: 1;
+  min-width: 0;
+  padding-top: var(--space-2);
+}
+
+.modal-crumbs .breadcrumb ol {
+  margin: 0;
+}
+
+.modal-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.modal-close:hover {
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--space-9) var(--space-10) var(--space-10);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.modal-kicker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-6);
+  margin: 0 0 var(--space-3);
+}
+
+.modal-kicker .type {
+  font-weight: 600;
+}
+
+.modal-title {
+  font-family: var(--serif);
+  font-size: var(--text-11);
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.modal-title:focus-visible {
+  outline: none;
+}
+
+.modal-body > .card-section:first-of-type {
+  margin-top: var(--space-4);
+}
+
+/* One row of actions: Comment on the left, the icon stamps on the right;
+   on a narrow screen the stamps wrap onto more rows, never past the edge. */
+.modal-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  padding: var(--space-6) var(--space-8) var(--space-6) var(--space-10);
+  background: var(--bg);
+}
+
+.modal-foot:empty {
+  display: none;
+}
+
+.comment-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.card-actions {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  margin-left: auto;
+}
+
+.modal-missing .empty {
+  margin-bottom: var(--space-8);
+}
+
+@media (max-width: 40rem) {
+  .card-modal {
+    width: 100%;
+    max-height: calc(100% - 1rem);
+    margin: auto 0 0;
+    border-radius: var(--radius-pile) var(--radius-pile) 0 0;
+    overflow-y: auto;
+  }
+
+  .card-modal[open] {
+    animation-name: rise;
+  }
+
+  .modal-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding-left: var(--space-8);
+    background: var(--card);
+  }
+
+  .modal-body {
+    flex: none;
+    padding: var(--space-8) var(--space-8) var(--space-9);
+    overflow: visible;
+  }
+
+  .modal-foot {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    padding: var(--space-5) var(--space-6) var(--space-6) var(--space-8);
+  }
+
+  .modal-title {
+    font-size: var(--text-9);
+  }
+}

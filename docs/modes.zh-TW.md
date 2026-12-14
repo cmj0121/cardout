@@ -549,7 +549,7 @@ key。三個變數必須一起設定；只設部分時伺服器停止並指出�
 | `CARDOUT_GITHUB_APP_KEY_FILE`   | 取代 key 本身：GitHub 給你的 `.pem` 檔路徑。不可與 key 同時設定。 |
 | `CARDOUT_GITHUB_WEBHOOK_SECRET` | App 的 webhook secret。讀取後即移除。                             |
 
-key 檔和 key 一樣只在啟動時讀取一次。使用 docker compose 時，在 `compose.yaml` 旁的 `compose.override.yaml`
+key 檔和 key 一樣只在啟動時讀取一次。使用 docker compose 時，在 repository 根目錄的 `compose.override.yaml`
 （git 會忽略它，`make up` 會自動讀取）掛載檔案，並讓變數指向容器內的路徑：
 
 ```yaml
@@ -821,13 +821,13 @@ bin/cardout migrate down-to 7
 `pg` profile 的 `POSTGRES_USER`（`cardout`）並不符合。映像檔以它建立資料庫 cluster，因此它是 superuser，會略過
 這些 policy。請把它留作管理者，用於 `psql`、備份與升級，再給 CardOut 一個專用 role，以下稱為 `cardout_app`：
 
-1. 停止所有 CardOut 伺服器；使用 Compose 時執行 `docker compose stop cardout-blue cardout-green`。
+1. 停止所有 CardOut 伺服器；使用 Compose 時執行 `deploy/compose.sh dc stop cardout-blue cardout-green`。
 2. 以管理者身分連到 CardOut 的資料庫，建立 role，並把資料庫、其中的資料表與函式交給它。請選一個在 URL 中不需跳脫的
    密碼，例如以 `openssl rand -hex 24` 產生。在全新、空的資料庫上，迴圈不會找到任何物件，伺服器第一次啟動時會以
    `cardout_app` 建立資料表：
 
    ```sh
-   docker compose --profile pg exec -T postgres psql -U cardout -d cardout -v ON_ERROR_STOP=1 <<'SQL'
+   deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d cardout -v ON_ERROR_STOP=1 <<'SQL'
    CREATE ROLE cardout_app LOGIN PASSWORD '<app password>' NOSUPERUSER NOBYPASSRLS;
    ALTER DATABASE cardout OWNER TO cardout_app;
    DO $$
@@ -898,7 +898,7 @@ make restore FILE=cardout-backup.db    # 停止兩個顏色、還原，再啟動
 
 `make backup` 遇到已存在的 `FILE` 會拒絕，並以 `0600` 權限寫出。`make restore` 會像 `make import` 一樣停止兩個顏色，
 並把被取代的資料庫留在 volume 中，名為 `cardout.db.pre-restore-<time>`。要還原某份 snapshot，先把它從 volume 複製出來，
-例如 `docker compose run --rm --no-deps -T --entrypoint cat cardout-blue /data/snapshots/<name>.db > snapshot.db`，再執行
+例如 `deploy/compose.sh dc run --rm --no-deps -T --entrypoint cat cardout-blue /data/snapshots/<name>.db > snapshot.db`，再執行
 `make restore FILE=snapshot.db`。
 
 **PostgreSQL。** 請使用 PostgreSQL 本身的工具；`cardout backup`、`restore` 與 `snapshot` 會拒絕 `postgres` driver。
@@ -920,9 +920,9 @@ pg_restore --clean --if-exists --no-owner -d "$CARDOUT_DB_DSN" cardout.dump
 ```
 
 使用 Compose 時，在 `postgres` service 裡執行：
-`(umask 077; docker compose --profile pg exec -T postgres pg_dump -Fc -U cardout cardout > cardout.dump)`；停止兩個顏色
-（`docker compose stop cardout-blue cardout-green`）後執行
-`docker compose --profile pg exec -T postgres pg_restore --clean --if-exists --no-owner -U cardout -d cardout < cardout.dump`，
+`(umask 077; deploy/compose.sh dc --profile pg exec -T postgres pg_dump -Fc -U cardout cardout > cardout.dump)`；停止兩個顏色
+（`deploy/compose.sh dc stop cardout-blue cardout-green`）後執行
+`deploy/compose.sh dc --profile pg exec -T postgres pg_restore --clean --if-exists --no-owner -U cardout -d cardout < cardout.dump`，
 再執行 `make up`。CardOut 改以專用 role 連線後，請在這個 `pg_restore` 加上 `--role cardout_app`，還原出的資料表
 才會再次屬於該 role，而不是 superuser。
 
@@ -1166,7 +1166,7 @@ hash 若已由同一台伺服器上的另一個 workspace 持有，不論是否 
 
 5 秒後，或收到第二個訊號時立即，開啟中的事件串流與 `GET /mcp` 串流會被取消；HTTP 伺服器關閉時，
 執行中的請求（包括 MCP 工具呼叫）最多有 5 秒可以完成，接著關閉資料庫。
-強制終止前請預留 15 秒：`compose.yaml` 設定了 `stop_grace_period: 15s`；直接使用 `docker run` 時，
+強制終止前請預留 15 秒：`deploy/compose.yaml` 設定了 `stop_grace_period: 15s`；直接使用 `docker run` 時，
 請加上 `--stop-timeout 15` 或使用 `docker stop -t 15`，因為 Docker 預設的 10 秒恰好等於 drain 加上關閉的時間。
 Drain 只在輪詢 `/readyz` 的 load balancer 後方才有幫助；映像檔每 30 秒一次的 `HEALTHCHECK` 不會察覺到它。
 在終端機中，Ctrl-C 會等完 drain；按兩次即可跳過。
@@ -1266,7 +1266,7 @@ lock 已無法確認，因此視同 lock 遺失：伺服器以同樣方式記下
 建置並執行：
 
 ```sh
-docker build -t cardout:dev .
+docker build -f deploy/Dockerfile -t cardout:dev .
 docker run --stop-timeout 15 -p 8080:8080 -v cardout-data:/data cardout:dev \
   serve --listen 0.0.0.0:8080 --public-url http://localhost:8080
 ```
@@ -1293,7 +1293,7 @@ curl -H "Authorization: Bearer $CARDOUT_TOKEN" http://localhost:8080/api/v1/repo
   所以 merge loop 會為每個儲存庫記錄 fetch 錯誤；這是預期中的行為。
 - **`/metrics`。** 在公開模式下，來自 host 的請求經由 Docker 的 NAT 而非 loopback 進入容器，因此會得到 `404`；
   請在容器內讀取 metrics，例如
-  `docker compose --profile green exec cardout-blue wget -qO- http://127.0.0.1:8080/metrics`
+  `deploy/compose.sh dc --profile green exec cardout-blue wget -qO- http://127.0.0.1:8080/metrics`
   （正在服務的若是 `cardout-green`，就改對它執行）。
   在 service 模式下，可從 host 帶著 bearer token 讀取。
 - **GitHub 登入只在 service 模式下可用。** 在公開模式下，[登入](#github-登入)只限 loopback，因此容器的
@@ -1301,6 +1301,10 @@ curl -H "Authorization: Bearer $CARDOUT_TOKEN" http://localhost:8080/api/v1/repo
   callback 位於 `<--public-url>/auth/github/callback`；API 與 agent 工具接受 token 或 OAuth access token。
 
 ### Compose
+
+這個 stack 是 `deploy/compose.yaml`，以 repository 根目錄作為 project directory 執行，因此 `.env`、
+`compose.override.yaml` 與 volume 都是根目錄的。make target 沒有涵蓋的 compose 指令，從根目錄用
+`deploy/compose.sh dc <args>` 執行：它就是對該檔案執行 `docker compose`，並加上根目錄的 override。
 
 以 `make up` 啟動這個 stack。它會建置 `cardout:local`，在 host 的 `CARDOUT_HOST_PORT`（預設 8080）啟動 Caddy
 與一個 CardOut 顏色，並等到 `http://127.0.0.1:<host port>/readyz` 回 200 後才印出看板網址（`CARDOUT_PUBLIC_URL`，否則為
@@ -1464,8 +1468,8 @@ ready），並印出手動完成的步驟：
 
 ```text
 make up: rollback failed; the previous version is stopped and nothing serves. To finish by hand:
-  1. docker compose run --rm --no-deps cardout-blue migrate down-to 33
-     (on SQLite, if that fails: docker compose run --rm --no-deps cardout-blue restore --file /data/snapshots/<newest>.db)
+  1. deploy/compose.sh dc run --rm --no-deps cardout-blue migrate down-to 33
+     (on SQLite, if that fails: deploy/compose.sh dc run --rm --no-deps cardout-blue restore --file /data/snapshots/<newest>.db)
   2. docker start <id>
 See Rollback in docs/modes.md.
 ```
@@ -1473,7 +1477,7 @@ See Rollback in docs/modes.md.
 1. 先看訊息上方的錯誤，再以訊息中的版本執行 `migrate down-to`。`cardout-blue` 用的是剛建置的 image，帶有 down
    migration。
 2. 使用 SQLite 時，若 down migration 失敗，改為還原 `make up` 在切換前留下的 snapshot。用
-   `docker compose run --rm --no-deps --entrypoint ls cardout-blue /data/snapshots` 列出並選最新的一份。該 snapshot
+   `deploy/compose.sh dc run --rm --no-deps --entrypoint ls cardout-blue /data/snapshots` 列出並選最新的一份。該 snapshot
    之後到切換之間寫入的資料會遺失；被取代的資料庫會保留為 `cardout.db.pre-restore-<time>`。使用 PostgreSQL 時，
    還原最近一次的 `pg_dump`（見[備份與還原](#備份與還原)）。
 3. 以 `docker start <id>` 啟動先前的容器，並確認
@@ -1490,9 +1494,9 @@ PostgreSQL 19 無法讀取 17 的資料目錄，而這個 profile 不會就地�
    並把所有資料 dump 到一個檔案：
 
    ```sh
-   docker compose --profile pg --profile green stop cardout-blue cardout-green
-   docker compose --profile pg exec -T postgres psql -U cardout -d cardout -c 'SELECT count(*) FROM cards'
-   (umask 077; docker compose --profile pg exec -T postgres pg_dumpall -U cardout > cardout-pg17.sql)
+   deploy/compose.sh dc --profile pg --profile green stop cardout-blue cardout-green
+   deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d cardout -c 'SELECT count(*) FROM cards'
+   (umask 077; deploy/compose.sh dc --profile pg exec -T postgres pg_dumpall -U cardout > cardout-pg17.sql)
    ```
 
    這個 dump 含有你所有的資料與 role 的 password hash。請把它放在 repository 之外、只有你能讀取（上面的 `umask`
@@ -1501,15 +1505,15 @@ PostgreSQL 19 無法讀取 17 的資料目錄，而這個 profile 不會就地�
 2. 停止整個 stack。舊的 `pg-data` volume 維持原樣；Docker 無法重新命名 volume。
 
    ```sh
-   docker compose --profile pg down
+   deploy/compose.sh dc --profile pg down
    ```
 
 3. Pull 這個版本並以 19 啟動，它會建立新的、空的 `pg-data-19` volume。把 dump 還原進去：
 
    ```sh
-   docker compose --profile pg up -d postgres
-   docker compose --profile pg exec -T postgres psql -U cardout -d cardout -f - < cardout-pg17.sql
-   docker compose --profile pg exec -T postgres psql -U cardout -d cardout -c 'SELECT count(*) FROM cards'
+   deploy/compose.sh dc --profile pg up -d postgres
+   deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d cardout -f - < cardout-pg17.sql
+   deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d cardout -c 'SELECT count(*) FROM cards'
    CARDOUT_DB_DRIVER=postgres make up
    ```
 
@@ -1548,7 +1552,7 @@ Rollback 會回到步驟 1 當時的資料：升級後在 19 上做的所有寫�
 3. 移除 override，再停止 stack 並刪除空的 19 volume：
 
    ```sh
-   docker compose --profile pg down
+   deploy/compose.sh dc --profile pg down
    docker volume rm <project>_pg-data-19
    ```
 
@@ -1578,7 +1582,7 @@ Push 以 `v` 開頭的 tag 會執行 `.github/workflows/release.yml`，它先執
 
 Base image 以 tag 加 digest 固定，action 以 commit SHA 固定；Dependabot（`.github/dependabot.yml`）
 每週開 pull request 更新它們與 Go module。
-它不會更新 `ci.yml` 中 `postgres` service 的映像檔；請手動與 `compose.yaml` 保持一致。
+它不會更新 `ci.yml` 中 `postgres` service 的映像檔；請手動與 `deploy/compose.yaml` 保持一致。
 
 新的 GHCR package 一開始是私有的。第一次發行後，請在 GitHub 上該 package 的設定中手動改為公開一次。
 要在本機檢查發行流程而不實際發布，請執行：

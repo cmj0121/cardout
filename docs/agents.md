@@ -206,6 +206,25 @@ model ID or a run of its tokens: `gpt-6.1-sol`, the example in Codex's [config r
 it only when the card needs that model: a Codex run on another model skips the card, since it cannot start another
 model.
 
+#### Codex card walkthrough
+
+For `CO-A87E66E8-93`, worker `codex-9c31` used Codex CLI `0.173.0` and reported the
+session's model, `gpt-6.2-sol`, to `card_pick`. It worked alone and used a worktree based on
+`origin/main`.
+
+- **Pick and plan** Synced repository rules, claimed the Codex-only card and recorded its plan in CardOut.
+  After an interruption, it reclaimed the card when the lease expired and continued from `planning`.
+- **Process and verify** Linked its branch, added this walkthrough and ran the repository's `make test`
+  verification command.
+- **Land** Linked the pull request for the commit carrying `Cardout: CO-A87E66E8-93`. CardOut uses that
+  trailer to verify the merge on the default branch.
+
+The session lacked the installed CardOut instructions block and a configured CardOut MCP
+connector. The worker read the repository's agent instructions and used the local
+streamable HTTP MCP endpoint after approval. The server required authentication even on
+loopback. A successful health check established reachability, and an authenticated
+`card_get` confirmed access to the board.
+
 [codex-repo]: https://github.com/openai/codex
 [codex-mcp]: https://learn.chatgpt.com/docs/extend/mcp?surface=cli
 [codex-config]: https://learn.chatgpt.com/docs/config-file/config-reference

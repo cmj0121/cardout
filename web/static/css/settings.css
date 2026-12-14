@@ -1,0 +1,711 @@
+/* Repo setup: its tabs and panels, install lines, tokens, members, access, the empty server and synced rules. */
+
+/* Repo setup: the board's panels, sorted into tabs by what they set up. */
+.setup-page {
+  width: 100%;
+  max-width: 60rem;
+  margin-inline: auto;
+  padding-top: var(--space-10);
+}
+
+/* The tab row reads like the board's column picker: the open tab lifts as a
+   card. On a narrow screen it scrolls on its own, never the page. */
+.setup-tabs {
+  display: flex;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-7);
+  padding: var(--space-2);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.setup-tab {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-7);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: var(--panel);
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-4);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.setup-tab:hover {
+  background: var(--panel-hot);
+  color: var(--ink);
+}
+
+.setup-tab[aria-selected="true"] {
+  border-color: var(--card-back);
+  background: var(--card);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow:
+    inset 0 -2px 0 var(--card-back),
+    var(--tile-shadow);
+}
+
+.setup-tab-mark {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--alarm);
+}
+
+.setup-tab-marked {
+  color: var(--alarm);
+}
+
+.setup-panel:focus-visible {
+  border-radius: var(--radius-pile);
+}
+
+.setup-intro {
+  max-width: 40rem;
+  margin: 0 0 var(--space-8);
+  color: var(--muted);
+  font-size: var(--text-4);
+}
+
+.setup-cols {
+  display: grid;
+  gap: var(--space-8);
+  align-items: start;
+}
+
+.setup-cols > .setup-section {
+  margin: 0;
+}
+
+@media (min-width: 60rem) {
+  .setup-cols-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.setup-demo {
+  margin-top: var(--space-9);
+}
+
+.setup-section {
+  margin: 0 0 var(--space-8);
+  padding: var(--space-8) var(--space-8) var(--space-9);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-pile);
+  background: var(--panel);
+}
+
+.setup-title {
+  margin: 0 0 var(--space-6);
+  font-size: var(--text-5);
+  font-weight: 600;
+}
+
+.setup-text,
+.setup-note {
+  max-width: 34rem;
+  margin: 0 0 var(--space-7);
+  line-height: 1.5;
+}
+
+.setup-steps {
+  max-width: 34rem;
+  margin: 0 0 var(--space-7);
+  padding-left: var(--space-8);
+  line-height: 1.5;
+}
+
+.setup-note {
+  margin: var(--space-7) 0 0;
+  font-size: var(--text-3);
+  color: var(--muted);
+}
+
+.setup-fields {
+  margin-bottom: var(--space-7);
+}
+
+.plan-fields dd {
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-full dd {
+  font-weight: 600;
+}
+
+.setup-counts {
+  padding: var(--space-7) var(--space-7) var(--space-7);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  box-shadow: var(--tile-shadow);
+}
+
+.setup-total {
+  margin: 0 0 var(--space-5);
+  font-family: var(--serif);
+  font-size: var(--text-9);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.status-strip {
+  display: flex;
+  gap: 2px;
+  height: 0.6rem;
+  margin: 0 0 var(--space-7);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--panel);
+}
+
+.status-strip > span {
+  flex: var(--share, 1) 1 0;
+  min-width: 0.35rem;
+  background: var(--swatch);
+}
+
+.status-strip > .strip-empty {
+  background: none;
+}
+
+.status-counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+  gap: var(--space-3) var(--space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-4);
+}
+
+.status-count {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.status-count .count {
+  margin-left: auto;
+  font-weight: 600;
+}
+
+.swatch {
+  flex: none;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: var(--radius-xs);
+  background: var(--swatch);
+}
+
+.strip-initial,
+.count-initial {
+  --swatch: var(--faint);
+}
+
+.strip-queued,
+.count-queued {
+  --swatch: var(--queued);
+}
+
+.strip-planning,
+.count-planning {
+  --swatch: var(--story);
+}
+
+.strip-processing,
+.count-processing {
+  --swatch: var(--card-back);
+}
+
+.strip-verifying,
+.count-verifying {
+  --swatch: var(--epic);
+}
+
+.strip-merged,
+.count-merged {
+  --swatch: var(--landed);
+}
+
+.strip-closed,
+.count-closed {
+  --swatch: var(--edge);
+}
+
+.strip-blocked,
+.count-blocked {
+  --swatch: var(--alarm);
+}
+
+.count-blocked .count {
+  color: var(--alarm);
+}
+
+.setup-types {
+  margin: 0 0 var(--space-7);
+}
+
+.setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-6);
+}
+
+.setup-hint {
+  font-size: var(--text-3);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Install for agents: each line sits on a card face, ready to lift off. */
+.install-lines {
+  display: grid;
+  gap: var(--space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.install-label {
+  display: block;
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-3);
+  color: var(--muted);
+}
+
+.install-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  padding: var(--space-4) var(--space-4) var(--space-4) var(--space-7);
+  border-left: 0.25rem solid var(--edge);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  box-shadow: var(--tile-shadow);
+}
+
+.install-line:first-child .install-row {
+  border-left-color: var(--card-back);
+}
+
+.install-text {
+  flex: 1;
+  min-width: 0;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: var(--text-3);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.install-copy {
+  flex: none;
+}
+
+/* Agent tokens: one row each, its name over what it reaches and when it was used. */
+.token-list {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-7);
+  padding: 0;
+  list-style: none;
+}
+
+.token-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  padding: var(--space-4) var(--space-4) var(--space-4) var(--space-7);
+  border-left: 0.25rem solid var(--edge);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  box-shadow: var(--tile-shadow);
+}
+
+.token-main {
+  display: grid;
+  flex: 1;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.token-meta,
+.token-empty {
+  font-size: var(--text-3);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.token-created {
+  margin: 0 0 var(--space-7);
+}
+
+.token-form .field,
+.token-all,
+.token-repos {
+  margin: 0 0 var(--space-4);
+}
+
+.token-repos {
+  display: grid;
+  gap: var(--space-2);
+  border: 0;
+  padding: 0;
+}
+
+/* Members: one row each, the login over any lock reason, its role and remove beside it.
+   Narrow screens put the controls under the login. */
+.member-list {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-7);
+  padding: 0;
+  list-style: none;
+}
+
+.member-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-6);
+  padding: var(--space-4) var(--space-4) var(--space-4) var(--space-7);
+  border-left: 0.25rem solid var(--edge);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  box-shadow: var(--tile-shadow);
+}
+
+.member-main {
+  display: grid;
+  flex: 1 1 12rem;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.member-login {
+  overflow-wrap: anywhere;
+}
+
+.member-you,
+.member-hint,
+.member-empty,
+.member-confirm {
+  font-size: var(--text-3);
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.member-controls,
+.member-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.member-controls select,
+.grant-row select {
+  max-width: 100%;
+  font: inherit;
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  color: var(--ink);
+}
+
+.setup-subtitle {
+  margin: 0 0 var(--space-4);
+  font-size: var(--text-4);
+  font-weight: 600;
+}
+
+.member-form-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+.member-form-fields .field {
+  flex: 1 1 12rem;
+}
+
+.member-form .field-hint,
+.member-form .form-error {
+  margin: var(--space-3) 0;
+}
+
+/* Access: one group per member or viewer, a repository and its access per row. */
+.grant-groups {
+  display: grid;
+  gap: var(--space-7);
+}
+
+.grant-group {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.grant-member {
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+
+.grant-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.grant-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--edge);
+}
+
+.grant-repo {
+  flex: 1 1 10rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.seo-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-9);
+  margin: 0 0 var(--space-7);
+  padding: 0;
+  list-style: none;
+}
+
+.seo-snippet {
+  white-space: pre;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    translate: 0 1.5rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-picked,
+  .board-card.settled,
+  .drop-slot,
+  #dialog[open],
+  #guide[open],
+  .card-modal[open],
+  .card-modal::backdrop {
+    animation: none;
+  }
+
+  .pick-badge .pick-pulse,
+  .pick-label .pick-pulse {
+    animation: none;
+  }
+
+  .pile,
+  .pile-toggle .icon {
+    transition: none;
+  }
+
+  .board-card.lifting,
+  .blocked-row.lifting {
+    scale: none;
+  }
+}
+
+/* Empty server: an empty table, one card slot waiting for a repository. */
+.repo-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: var(--space-14);
+  text-align: center;
+}
+
+.repo-empty-slot {
+  width: 4.5rem;
+  height: 6.25rem;
+  margin-bottom: var(--space-11);
+  border: 1.5px dashed var(--panel-ring);
+  border-radius: var(--radius-card);
+  background: repeating-linear-gradient(
+    45deg,
+    transparent 0 6px,
+    color-mix(in srgb, var(--card-back) 10%, transparent) 6px 12px
+  );
+  transform: rotate(-4deg);
+}
+
+.repo-empty-title {
+  font-size: var(--text-11);
+  letter-spacing: -0.01em;
+}
+
+.repo-empty-text {
+  max-width: 28rem;
+  margin: var(--space-6) 0 var(--space-10);
+  color: var(--muted);
+  text-wrap: balance;
+}
+
+.repo-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-7);
+  width: min(100%, 24rem);
+  padding: var(--space-8) var(--space-8) var(--space-9);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-pile);
+  background: var(--panel);
+  text-align: left;
+}
+
+.repo-empty-note {
+  max-width: 28rem;
+  margin: var(--space-9) 0 0;
+  font-size: var(--text-3);
+  color: var(--muted);
+}
+
+.repo-empty-note code,
+.setup-demo code {
+  font-size: var(--text-3);
+  overflow-wrap: anywhere;
+}
+
+/* A failed load: what went wrong and a retry, in the page's own column. */
+.load-error {
+  width: 100%;
+  max-width: 34rem;
+  margin-inline: auto;
+}
+
+.load-error-text {
+  margin: 0 0 var(--space-8);
+  color: var(--muted);
+}
+
+/* repo setup: the synced rules, read like the file they came from. */
+.rules-list {
+  margin: 0;
+  padding: var(--space-2) var(--space-7);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-card);
+  background: var(--card);
+  box-shadow: var(--tile-shadow);
+}
+
+.rules-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  grid-template-areas:
+    "label value"
+    "key value";
+  gap: var(--space-1) var(--space-8);
+  padding: var(--space-5) 0;
+}
+
+.rules-row + .rules-row {
+  border-top: 1px solid var(--panel);
+}
+
+.rules-row dt {
+  grid-area: label;
+  font-size: var(--text-4);
+}
+
+.rules-row dd {
+  grid-area: value;
+  min-width: 0;
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.rules-row .rules-key {
+  grid-area: key;
+  font-weight: 400;
+}
+
+.rules-row code {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: var(--text-3);
+}
+
+.rules-row .rules-key code {
+  font-size: var(--text-2);
+  color: var(--muted);
+}
+
+.rules-verify {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-weight: 400;
+}
+
+.rules-verify li {
+  padding: var(--space-2) var(--space-4);
+  border-left: 0.2rem solid var(--card-back);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+}
+
+.rules-none {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.rules-origin {
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  font-size: var(--text-2);
+  color: var(--muted);
+}
+
+.rules-origin-home {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.setup-text code {
+  font-size: var(--text-4);
+}
+
+.setup-section .repo-form {
+  padding: 0;
+  background: none;
+}
+
+@media (max-width: 30rem) {
+  .rules-row {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "label"
+      "value"
+      "key";
+  }
+}
