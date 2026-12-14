@@ -18,6 +18,7 @@ import (
 	"github.com/rs/zerolog"
 	"golang.org/x/oauth2"
 
+	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store"
@@ -35,7 +36,7 @@ const (
 type svcEnv struct {
 	h      http.Handler // New's handler, without the Run wrappers
 	st     store.Store
-	logs   *logBuf
+	logs   *apptest.LogBuf
 	repo   string
 	owner  *http.Cookie
 	other  *http.Cookie
@@ -49,7 +50,7 @@ func newSvcEnv(t *testing.T) *svcEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := openStoreAt(t, t.TempDir()+"/cardout.db", sqlstore.WithSecret(box))
+	st := apptest.OpenStoreAt(t, t.TempDir()+"/cardout.db", sqlstore.WithSecret(box))
 	ctx := context.Background()
 	repo, err := st.CreateRepo(ctx, core.NewRepo{URL: "https://example.invalid/cmj/cardout"})
 	if err != nil {
@@ -62,11 +63,11 @@ func newSvcEnv(t *testing.T) *svcEnv {
 		}
 		return &http.Cookie{Name: sessionCookie, Value: v}
 	}
-	logs := &logBuf{}
+	logs := &apptest.LogBuf{}
 	h := newTestServer(zerolog.New(logs).Level(zerolog.DebugLevel), st,
 		WithGitHubAPI(fakeGitHubAPI{user: octocat}),
 		WithAuth(AuthConfig{
-			ClientID: testClientID, ClientSecret: testClientSecret, CallbackURL: svcPublic + "/auth/github/callback",
+			ClientID: apptest.ClientID, ClientSecret: apptest.ClientSecret, CallbackURL: svcPublic + "/auth/github/callback",
 			Endpoint: oauth2.Endpoint{AuthURL: "http://127.0.0.1:1/authorize", TokenURL: "http://127.0.0.1:1/token"},
 		}),
 		WithPublicURL(svcPublic),
@@ -212,7 +213,7 @@ func TestServiceWritesRecordOwner(t *testing.T) {
 }
 
 func TestServiceBearerWithoutOwner(t *testing.T) {
-	st := openStore(t)
+	st := apptest.OpenStore(t)
 	repo, err := st.CreateRepo(context.Background(), core.NewRepo{URL: "https://example.invalid/cmj/cardout"})
 	if err != nil {
 		t.Fatal(err)
@@ -379,7 +380,7 @@ func TestServiceTrustedProxyScheme(t *testing.T) {
 }
 
 func TestRunServiceMode(t *testing.T) {
-	h := newTestServer(zerolog.Nop(), openStore(t))
+	h := newTestServer(zerolog.Nop(), apptest.OpenStore(t))
 	if err := Run(context.Background(), "0.0.0.0:0", h, zerolog.Nop(), WithService(ServiceConfig{Token: svcToken})); err == nil {
 		t.Error("Run in service mode without a public URL = nil, want error")
 	}
@@ -414,9 +415,9 @@ func (s countingStore) Session(ctx context.Context, cookie string) (core.Session
 }
 
 func TestServiceOpenPagesSkipSessionLookup(t *testing.T) {
-	st := countingStore{openStore(t), &atomic.Int32{}}
+	st := countingStore{apptest.OpenStore(t), &atomic.Int32{}}
 	h := newTestServer(zerolog.Nop(), st,
-		WithAuth(AuthConfig{ClientID: testClientID, ClientSecret: testClientSecret, CallbackURL: svcPublic + "/auth/github/callback"}),
+		WithAuth(AuthConfig{ClientID: apptest.ClientID, ClientSecret: apptest.ClientSecret, CallbackURL: svcPublic + "/auth/github/callback"}),
 		WithPublicURL(svcPublic), WithService(ServiceConfig{Token: svcToken, Owner: svcOwner}))
 	cl := svcClient{remote: svcRemote, host: svcHost, cookie: &http.Cookie{Name: sessionCookie, Value: "stale"}}
 	e := &svcEnv{}
@@ -433,13 +434,13 @@ func TestServiceOpenPagesSkipSessionLookup(t *testing.T) {
 }
 
 func TestServiceBearerActsAsOwnerBeforeSignIn(t *testing.T) {
-	st := openStore(t)
+	st := apptest.OpenStore(t)
 	repo, err := st.CreateRepo(context.Background(), core.NewRepo{URL: "https://example.invalid/cmj/cardout"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	h := newTestServer(zerolog.Nop(), st,
-		WithAuth(AuthConfig{ClientID: testClientID, ClientSecret: testClientSecret, CallbackURL: svcPublic + "/auth/github/callback"}),
+		WithAuth(AuthConfig{ClientID: apptest.ClientID, ClientSecret: apptest.ClientSecret, CallbackURL: svcPublic + "/auth/github/callback"}),
 		WithPublicURL(svcPublic), WithService(ServiceConfig{Token: svcToken, Owner: svcOwner}))
 	cl := svcClient{remote: svcRemote, host: svcHost, header: map[string]string{"Authorization": "Bearer " + svcToken}}
 	rec := (&svcEnv{}).do(t, h, cl, "POST", "/api/v1/repos/"+repo.Hash+"/cards", `{"type":"task","subject":"x"}`)
@@ -451,7 +452,7 @@ func TestServiceBearerActsAsOwnerBeforeSignIn(t *testing.T) {
 }
 
 func TestServiceHSTS(t *testing.T) {
-	h := newTestServer(zerolog.Nop(), openStore(t), WithPublicURL(svcPublic),
+	h := newTestServer(zerolog.Nop(), apptest.OpenStore(t), WithPublicURL(svcPublic),
 		WithService(ServiceConfig{Token: svcToken, TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}}))
 	https := map[string]string{"X-Forwarded-Proto": "https"}
 	for _, tt := range []struct {
@@ -484,8 +485,8 @@ func TestServiceHSTS(t *testing.T) {
 }
 
 func TestServiceLogsRefusedCredentials(t *testing.T) {
-	logs := &logBuf{}
-	h := newTestServer(zerolog.New(logs), openStore(t), WithPublicURL(svcPublic),
+	logs := &apptest.LogBuf{}
+	h := newTestServer(zerolog.New(logs), apptest.OpenStore(t), WithPublicURL(svcPublic),
 		WithService(ServiceConfig{Token: svcToken, TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}}))
 	e := &svcEnv{}
 	const presented = "Bearer presented-secret-value"
@@ -500,7 +501,7 @@ func TestServiceLogsRefusedCredentials(t *testing.T) {
 		{"missing from an untrusted peer", svcClient{remote: svcRemote, host: svcHost, header: map[string]string{"X-Forwarded-For": ff}}, "/api/v1/repos", "missing", false},
 		{"bad bearer through a trusted proxy", svcClient{remote: svcProxy, host: svcHost, header: map[string]string{"X-Forwarded-For": ff, "Authorization": presented}}, "/mcp", "bad_bearer", true},
 	} {
-		*logs = logBuf{}
+		*logs = apptest.LogBuf{}
 		if rec := e.do(t, h, tt.cl, "GET", tt.path, ""); rec.Code != http.StatusUnauthorized {
 			t.Fatalf("%s: %d, want 401", tt.name, rec.Code)
 		}
@@ -525,7 +526,7 @@ func TestServiceLogsRefusedCredentials(t *testing.T) {
 }
 
 func TestServiceBoardFilesOpen(t *testing.T) {
-	h := newTestServer(zerolog.Nop(), openStore(t), WithPublicURL(svcPublic), WithService(ServiceConfig{Token: svcToken}))
+	h := newTestServer(zerolog.Nop(), apptest.OpenStore(t), WithPublicURL(svcPublic), WithService(ServiceConfig{Token: svcToken}))
 	cl := svcClient{remote: svcRemote, host: svcHost}
 	e := &svcEnv{}
 	for p, want := range map[string]int{

@@ -3,15 +3,13 @@ package server
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/rs/zerolog"
-
+	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
@@ -169,80 +167,22 @@ func TestReadOnlyMCP(t *testing.T) {
 	}
 }
 
-// TestSettleLoop: the server's background settling turns a workspace whose grace has ended read
-// only, and logs it.
-func TestSettleLoop(t *testing.T) {
-	path := t.TempDir() + "/cardout.db"
-	st := openStoreAt(t, path)
-	bg := context.Background()
-	if _, err := st.CreateRepo(bg, core.NewRepo{URL: "https://example.invalid/o/one"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.SetPlan(bg, core.Plan{Name: "none", MaxRepos: new(0)}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.AssignPlan(bg, "", "none"); err != nil {
-		t.Fatal(err)
-	}
-	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if _, err := db.Exec("UPDATE workspaces SET grace_until = '2000-01-01T00:00:00.000Z' WHERE id = 1"); err != nil {
-		t.Fatal(err)
-	}
-
-	old := settleTick
-	settleTick = time.Millisecond
-	t.Cleanup(func() { settleTick = old })
-	logs := &logBuf{}
-	ctx, cancel := context.WithCancel(bg)
-	done := make(chan struct{})
-	go func() { settleLoop(ctx, st, zerolog.New(logs)); close(done) }()
-	deadline := time.Now().Add(5 * time.Second)
-	for !strings.Contains(logs.String(), "workspace state changed") && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	cancel()
-	<-done
-	if l := logs.String(); !strings.Contains(l, `"state":"read_only"`) || !strings.Contains(l, `"workspace":"default"`) {
-		t.Fatalf("logs = %s", l)
-	}
-	if wp, err := st.WorkspacePlan(bg, core.DefaultWorkspace); err != nil || wp.State != core.StateReadOnly {
-		t.Fatalf("plan = %+v, %v", wp, err)
-	}
-
-	// a failure is logged
-	logs = &logBuf{}
-	settle(bg, brokenSettle{st}, zerolog.New(logs))
-	if !strings.Contains(logs.String(), "settle workspaces") {
-		t.Fatalf("logs = %s", logs)
-	}
-}
-
-type brokenSettle struct{ store.Store }
-
-func (brokenSettle) SettleWorkspaces(context.Context) ([]core.WorkspacePlan, error) {
-	return nil, errors.New("boom")
-}
-
 // TestWebhookInReadOnly: a push webhook to a read-only workspace still runs its merge check,
 // which marks the landed card merged, while the workspace refuses other writes.
 func TestWebhookInReadOnly(t *testing.T) {
 	e := newHookEnv(t)
-	key := passedIn(t, e.st, e.repo[e.acme])
-	e.rd.push(hookURL, gitsrc.Commit{SHA: sha(2), Trailers: []string{key}, At: time.Now()})
-	execAt(t, e.dbPath, "UPDATE workspaces SET state = 'read_only' WHERE slug = 'acme'")
+	key := apptest.PassedIn(t, e.st, e.repo[e.acme])
+	e.rd.Push(apptest.HookURL, gitsrc.Commit{SHA: apptest.SHA(2), Trailers: []string{key}, At: time.Now()})
+	apptest.ExecAt(t, e.dbPath, "UPDATE workspaces SET state = 'read_only' WHERE slug = 'acme'")
 	acme := store.InWorkspace(context.Background(), e.acme)
-	if _, err := e.st.Comment(acme, key, "hi", worker); core.CodeOf(err) != core.ReadOnly {
+	if _, err := e.st.Comment(acme, key, "hi", apptest.Worker); core.CodeOf(err) != core.ReadOnly {
 		t.Fatalf("comment = %v, want read_only", err)
 	}
 
 	if rec := e.push(t, "ro-1"); rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"checks":1`) {
 		t.Fatalf("push = %d %s", rec.Code, rec.Body)
 	}
-	e.mc.pool.wait()
+	e.mc.Wait()
 	if got := e.status(t, key); got != "merged" {
 		t.Fatalf("card = %s, want merged", got)
 	}

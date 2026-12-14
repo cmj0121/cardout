@@ -29,3 +29,22 @@ type Repos interface {
 	RepoToken(ctx context.Context, hash string) (string, error)
 	SetRepoRead(ctx context.Context, hash string, st core.RepoRead) error
 }
+
+// RepoLister is the one read FindRepo needs of the store.
+type RepoLister interface {
+	ListRepos(ctx context.Context) ([]core.Repo, error)
+}
+
+// FindRepo returns the repo with hash among those ctx reaches, or a NotFound error.
+func FindRepo(ctx context.Context, st RepoLister, hash string) (core.Repo, error) {
+	repos, err := st.ListRepos(ctx)
+	if err != nil {
+		return core.Repo{}, err
+	}
+	for _, r := range repos {
+		if r.Hash == hash {
+			return r, nil
+		}
+	}
+	return core.Repo{}, &core.Error{Code: core.NotFound, Message: "repository " + hash + " not found"}
+}

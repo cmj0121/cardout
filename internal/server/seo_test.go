@@ -12,11 +12,10 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
 )
-
-const repoC = "C0FFEE00"
 
 type seoEnv struct {
 	h    http.Handler
@@ -27,7 +26,7 @@ type seoEnv struct {
 func newSEO(t *testing.T, opts ...Option) *seoEnv {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "cardout.db")
-	st := openStoreAt(t, path)
+	st := apptest.OpenStoreAt(t, path)
 	ctx := context.Background()
 	for _, r := range []core.NewRepo{
 		{URL: "https://example.invalid/cmj/cardout"},
@@ -38,7 +37,7 @@ func newSEO(t *testing.T, opts ...Option) *seoEnv {
 			t.Fatal(err)
 		}
 	}
-	if _, err := st.CreateCard(ctx, core.NewCard{Repo: repoB, Type: "task", Subject: "one"}, localActor); err != nil {
+	if _, err := st.CreateCard(ctx, core.NewCard{Repo: apptest.RepoB, Type: "task", Subject: "one"}, localActor); err != nil {
 		t.Fatal(err)
 	}
 	return &seoEnv{h: newTestServer(zerolog.Nop(), st, opts...), st: st, path: path}
@@ -117,7 +116,7 @@ func sitemapLocs(t *testing.T, rec *httptest.ResponseRecorder) []string {
 
 func TestSEONoPublicRepo(t *testing.T) {
 	e := newSEO(t)
-	e.visibility(t, repoC, "private")
+	e.visibility(t, apptest.RepoC, "private")
 	e.want(t, "/robots.txt", textType, "User-agent: *\nDisallow: /\n")
 	e.want(t, "/sitemap.txt", textType, "")
 	if locs := sitemapLocs(t, e.get(t, "/sitemap.xml")); len(locs) != 0 {
@@ -127,12 +126,12 @@ func TestSEONoPublicRepo(t *testing.T) {
 
 func TestSEOPublicRepos(t *testing.T) {
 	e := newSEO(t)
-	e.visibility(t, repoA, "public")
-	e.visibility(t, repoB, "public")
-	e.visibility(t, repoC, "private")
-	e.move(t, repoB, "acme")
+	e.visibility(t, apptest.RepoA, "public")
+	e.visibility(t, apptest.RepoB, "public")
+	e.visibility(t, apptest.RepoC, "private")
+	e.move(t, apptest.RepoB, "acme")
 	const o = "http://127.0.0.1:8080"
-	a, b := "/w/default/r/"+repoA, "/w/acme/r/"+repoB
+	a, b := "/w/default/r/"+apptest.RepoA, "/w/acme/r/"+apptest.RepoB
 	e.want(t, "/robots.txt", textType,
 		"User-agent: *\nDisallow: /\nAllow: "+a+"$\nAllow: "+b+"$\nSitemap: "+o+"/sitemap.xml\n")
 	e.want(t, "/sitemap.txt", textType, o+a+"\n"+o+b+"\n")
@@ -142,20 +141,20 @@ func TestSEOPublicRepos(t *testing.T) {
 	if rec := e.get(t, b); rec.Code != 200 || !strings.Contains(rec.Body.String(), `<link rel="canonical" href="`+o+b+`">`) {
 		t.Errorf("GET %s = %d:\n%s", b, rec.Code, rec.Body.String())
 	}
-	if rec := e.get(t, "/r/"+repoB); rec.Code != http.StatusMovedPermanently || rec.Header().Get("Location") != b {
-		t.Errorf("GET /r/%s = %d %q, want 301 %s", repoB, rec.Code, rec.Header().Get("Location"), b)
+	if rec := e.get(t, "/r/"+apptest.RepoB); rec.Code != http.StatusMovedPermanently || rec.Header().Get("Location") != b {
+		t.Errorf("GET /r/%s = %d %q, want 301 %s", apptest.RepoB, rec.Code, rec.Header().Get("Location"), b)
 	}
-	if rec := e.get(t, "/w/default/r/"+repoB); rec.Code != 404 {
+	if rec := e.get(t, "/w/default/r/"+apptest.RepoB); rec.Code != 404 {
 		t.Errorf("GET under the wrong workspace = %d, want 404", rec.Code)
 	}
 }
 
 func TestSEOEntryPage(t *testing.T) {
 	e := newSEO(t)
-	e.visibility(t, repoB, "public")
-	e.visibility(t, repoC, "private")
+	e.visibility(t, apptest.RepoB, "public")
+	e.visibility(t, apptest.RepoC, "private")
 
-	page := "/w/default/r/" + repoB
+	page := "/w/default/r/" + apptest.RepoB
 	rec := e.get(t, page)
 	body := rec.Body.String()
 	if rec.Code != 200 || rec.Header().Get("Content-Type") != htmlType {
@@ -179,7 +178,7 @@ func TestSEOEntryPage(t *testing.T) {
 		}
 	}
 
-	for _, old := range []string{"/r/" + repoB, "/r/" + strings.ToLower(repoB), "/w/default/r/" + strings.ToLower(repoB)} {
+	for _, old := range []string{"/r/" + apptest.RepoB, "/r/" + strings.ToLower(apptest.RepoB), "/w/default/r/" + strings.ToLower(apptest.RepoB)} {
 		rec = e.get(t, old)
 		if rec.Code != http.StatusMovedPermanently || rec.Header().Get("Location") != page {
 			t.Errorf("GET %s = %d %q, want 301 %s", old, rec.Code, rec.Header().Get("Location"), page)
@@ -188,9 +187,9 @@ func TestSEOEntryPage(t *testing.T) {
 
 	var hidden []*httptest.ResponseRecorder
 	for _, path := range []string{
-		"/r/" + repoC, "/r/00000000", "/r/" + repoA, "/r/" + strings.ToLower(repoC),
-		"/w/default/r/" + repoC, "/w/default/r/00000000", "/w/default/r/" + repoA,
-		"/w/acme/r/" + repoB, "/w/DEFAULT/r/" + repoB,
+		"/r/" + apptest.RepoC, "/r/00000000", "/r/" + apptest.RepoA, "/r/" + strings.ToLower(apptest.RepoC),
+		"/w/default/r/" + apptest.RepoC, "/w/default/r/00000000", "/w/default/r/" + apptest.RepoA,
+		"/w/acme/r/" + apptest.RepoB, "/w/DEFAULT/r/" + apptest.RepoB,
 	} {
 		hidden = append(hidden, e.get(t, path))
 	}
@@ -203,9 +202,9 @@ func TestSEOEntryPage(t *testing.T) {
 
 func TestSEOPublicURL(t *testing.T) {
 	e := newSEO(t, WithPublicURL("https://cards.example.com"))
-	e.visibility(t, repoA, "public")
+	e.visibility(t, apptest.RepoA, "public")
 	const o = "https://cards.example.com"
-	const page = "/w/default/r/" + repoA
+	const page = "/w/default/r/" + apptest.RepoA
 	e.want(t, "/robots.txt", textType, "User-agent: *\nDisallow: /\nAllow: "+page+"$\nSitemap: "+o+"/sitemap.xml\n")
 	e.want(t, "/sitemap.txt", textType, o+page+"\n")
 	if got := sitemapLocs(t, e.get(t, "/sitemap.xml")); len(got) != 1 || got[0] != o+page {
@@ -242,7 +241,7 @@ func TestParsePublicURL(t *testing.T) {
 
 func TestLegacyRulesReadPrivateViaRESTAndMCP(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cardout.db")
-	st := openStoreAt(t, path)
+	st := apptest.OpenStoreAt(t, path)
 	if _, err := st.CreateRepo(context.Background(), core.NewRepo{URL: "https://example.invalid/cmj/legacy", Name: "legacy"}); err != nil {
 		t.Fatal(err)
 	}
@@ -252,18 +251,18 @@ func TestLegacyRulesReadPrivateViaRESTAndMCP(t *testing.T) {
 	}
 	defer db.Close()
 	legacy := `{"defaultBranch":"trunk","trailer":"Cardout","verify":[],"maxRetries":3,"onMissingAc":true,"handleTimeMinutes":30,"mergeIntervalMinutes":15,"mergeLimit":5}`
-	if _, err := db.Exec("INSERT INTO repo_rules (repo, rules, synced_at, synced_by) VALUES (?, ?, '2026-01-01T00:00:00Z', 'claude')", repoA, legacy); err != nil {
+	if _, err := db.Exec("INSERT INTO repo_rules (repo, rules, synced_at, synced_by) VALUES (?, ?, '2026-01-01T00:00:00Z', 'claude')", apptest.RepoA, legacy); err != nil {
 		t.Fatal(err)
 	}
 
 	e := &apiEnv{h: newTestServer(zerolog.Nop(), st), path: path}
-	if r := ok[core.Rules](t, e, "GET", "/api/v1/repos/"+repoA+"/rules", "", 200); r.Visibility != "private" || r.DefaultBranch != "trunk" {
+	if r := ok[core.Rules](t, e, "GET", "/api/v1/repos/"+apptest.RepoA+"/rules", "", 200); r.Visibility != "private" || r.DefaultBranch != "trunk" {
 		t.Errorf("REST rules = %+v", r)
 	}
 
 	srv := httptest.NewServer(e.h)
 	t.Cleanup(srv.Close)
-	if r := call[core.Rules](t, mcpSession(t, srv.URL), "repo_rules", map[string]any{"repo": repoA}); r.Visibility != "private" || r.DefaultBranch != "trunk" {
+	if r := call[core.Rules](t, mcpSession(t, srv.URL), "repo_rules", map[string]any{"repo": apptest.RepoA}); r.Visibility != "private" || r.DefaultBranch != "trunk" {
 		t.Errorf("MCP repo_rules = %+v", r)
 	}
 }

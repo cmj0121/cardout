@@ -16,6 +16,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/app/mergecheck"
+	"github.com/cmj0121/cardout/internal/app/notify"
+	"github.com/cmj0121/cardout/internal/app/repocreds"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
@@ -25,8 +28,10 @@ const maxBody = 1 << 20
 
 type api struct {
 	st      store.Store
-	broker  *Broker
-	mc      *MergeChecker
+	broker  *notify.Broker
+	mc      *mergecheck.Checker
+	rd      gitsrc.Reader     // probes a repository before it is stored
+	creds   *repocreds.Picker // picks the token a repository's issues are read with
 	logger  zerolog.Logger
 	drain   *Drain
 	perUser int   // how many workspaces one login may own; 0 turns creating them off
@@ -37,9 +42,9 @@ type api struct {
 	limits  *limiter
 }
 
-func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *Broker, mc *MergeChecker, au *auth, gh gitsrc.GitHubAPI, d *Drain,
-	perUser int, service bool, admins []string, lim *limiter) *api {
-	a := &api{st: st, broker: b, mc: mc, logger: logger, drain: d, perUser: perUser, au: au, gh: gh, service: service, admins: admins, limits: lim}
+func registerAPI(r *gin.Engine, logger zerolog.Logger, st store.Store, b *notify.Broker, mc *mergecheck.Checker, rd gitsrc.Reader,
+	creds *repocreds.Picker, au *auth, gh gitsrc.GitHubAPI, d *Drain, perUser int, service bool, admins []string, lim *limiter) *api {
+	a := &api{st: st, broker: b, mc: mc, rd: rd, creds: creds, logger: logger, drain: d, perUser: perUser, au: au, gh: gh, service: service, admins: admins, limits: lim}
 	p := &picker{au: au, gh: gh, st: st, mc: mc, logger: logger, api: a}
 	ii := &issueImporter{api: a, au: au, gh: gh}
 	v1 := r.Group("/api/v1", au.gate, a.audited)
@@ -233,7 +238,7 @@ func (a *api) createRepo(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), checkTimeout)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), mergecheck.Timeout)
 	defer cancel()
 	// the route names the workspace; "workspace" in the body, kept from before /api/v1/w/:slug,
 	// may name it on /api/v1/repos only
@@ -270,14 +275,14 @@ func (a *api) createRepo(c *gin.Context) {
 	}
 	repo, err := a.st.CreateRepo(ctx, core.NewRepo{URL: in.URL, Name: in.Name, Token: in.Token, Workspace: workspace})
 	if err == nil {
-		repo, _, err = a.mc.refresh(ctx, repo.Hash)
+		repo, _, err = a.mc.Refresh(ctx, repo.Hash)
 	}
 	respond(a, c, http.StatusCreated, repo, err)
 }
 
 // claimed returns the store's Conflict when a repository of workspace slug ("" = default)
 // already has the canonical URL; ctx is scoped to that workspace, so only its repos are read.
-func claimed(ctx context.Context, st repoLister, slug, canonical string) error {
+func claimed(ctx context.Context, st store.RepoLister, slug, canonical string) error {
 	repos, err := st.ListRepos(ctx)
 	if err != nil {
 		return err
@@ -294,7 +299,7 @@ func claimed(ctx context.Context, st repoLister, slug, canonical string) error {
 
 // repoByURL returns the repository of ctx's workspace whose URL is canonical; found is false
 // when there is none.
-func repoByURL(ctx context.Context, st repoLister, canonical string) (core.Repo, bool, error) {
+func repoByURL(ctx context.Context, st store.RepoLister, canonical string) (core.Repo, bool, error) {
 	repos, err := st.ListRepos(ctx)
 	if err != nil {
 		return core.Repo{}, false, err
@@ -316,7 +321,7 @@ func (a *api) probe(ctx context.Context, u core.RepoURL, token *string) error {
 		}
 		tok = strings.TrimSpace(*token)
 	}
-	return a.mc.probe(ctx, u, tok)
+	return probeRepo(ctx, a.rd, u, tok)
 }
 
 // updateRepo applies {"url"?, "name"?, "token"?: string|null}; a new URL or token is probed first.
@@ -355,10 +360,10 @@ func (a *api) updateRepo(c *gin.Context) {
 		a.fail(c, &core.Error{Code: core.Forbidden, Message: "only a person on the board can rename a repository"})
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), checkTimeout)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), mergecheck.Timeout)
 	defer cancel()
 	hash := c.Param("hash")
-	cur, err := findRepo(ctx, a.st, hash)
+	cur, err := store.FindRepo(ctx, a.st, hash)
 	if err != nil {
 		a.fail(c, err)
 		return
@@ -369,7 +374,7 @@ func (a *api) updateRepo(c *gin.Context) {
 	}
 	repo, err := a.st.UpdateRepo(ctx, hash, p)
 	if err == nil && (p.SetURL || p.SetToken) {
-		repo, _, err = a.mc.refresh(ctx, hash)
+		repo, _, err = a.mc.Refresh(ctx, hash)
 	}
 	respond(a, c, http.StatusOK, repo, err)
 }
@@ -431,9 +436,9 @@ func (a *api) deleteRepo(c *gin.Context) {
 }
 
 func (a *api) refreshRepo(c *gin.Context) {
-	ctx, cancel := context.WithTimeout(c.Request.Context(), checkTimeout)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), mergecheck.Timeout)
 	defer cancel()
-	repo, _, err := a.mc.refresh(ctx, c.Param("hash"))
+	repo, _, err := a.mc.Refresh(ctx, c.Param("hash"))
 	respond(a, c, http.StatusOK, repo, err)
 }
 
@@ -454,7 +459,7 @@ func (a *api) counts(c *gin.Context) {
 
 func (a *api) rules(c *gin.Context) {
 	ctx := c.Request.Context()
-	if _, err := findRepo(ctx, a.st, c.Param("hash")); err != nil {
+	if _, err := store.FindRepo(ctx, a.st, c.Param("hash")); err != nil {
 		a.fail(c, err)
 		return
 	}
@@ -704,7 +709,7 @@ func (a *api) closeCard(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
-	card, err := a.mc.closeCard(c.Request.Context(), c.Param("key"), in.Text, actor(c))
+	card, err := a.mc.CloseCard(c.Request.Context(), c.Param("key"), in.Text, actor(c))
 	respond(a, c, http.StatusOK, card, err)
 }
 
@@ -741,16 +746,16 @@ func (a *api) unblock(c *gin.Context) {
 	}
 	card, err := a.st.Unblock(ctx, c.Param("key"), in.To, in.Text, actor(c))
 	if err == nil {
-		card = a.mc.recordBase(ctx, card)
+		card = a.mc.RecordBase(ctx, card)
 	}
 	respond(a, c, http.StatusOK, card, err)
 }
 
-// blockedLanded reports whether key is blocked and, as MergeChecker.baseLanded says, a base whose
+// blockedLanded reports whether key is blocked and, as mergecheck.Checker.BaseLanded says, a base whose
 // trailer has landed: unblocking it to closed then keeps the cards stacked on it.
 func (a *api) blockedLanded(ctx context.Context, key string) bool {
 	card, err := a.st.GetCard(ctx, key)
-	return err == nil && card.Status == "blocked" && a.mc.baseLanded(ctx, key)
+	return err == nil && card.Status == "blocked" && a.mc.BaseLanded(ctx, key)
 }
 
 func (a *api) queue(c *gin.Context) {

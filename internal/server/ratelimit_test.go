@@ -1,6 +1,7 @@
 package server
 
 import (
+	"github.com/cmj0121/cardout/internal/app/apptest"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -12,7 +13,7 @@ import (
 // TestRateLimitBadBearer: a request whose credential fails counts against its address, and a
 // valid credential from that address is not limited by it.
 func TestRateLimitBadBearer(t *testing.T) {
-	st := openStoreAt(t, t.TempDir()+"/cardout.db")
+	st := apptest.OpenStoreAt(t, t.TempDir()+"/cardout.db")
 	h := newTestServer(zerolog.Nop(), st, WithPublicURL(svcPublic), WithService(ServiceConfig{Token: svcToken}),
 		WithRateLimits(RateLimits{IP: 2}))
 	get := func(bearer string) *httptest.ResponseRecorder {
@@ -46,7 +47,7 @@ func TestRateLimitBadBearer(t *testing.T) {
 
 // TestRateLimitIPv6Prefix: the addresses of one IPv6 /64 share a bucket.
 func TestRateLimitIPv6Prefix(t *testing.T) {
-	st := openStoreAt(t, t.TempDir()+"/cardout.db")
+	st := apptest.OpenStoreAt(t, t.TempDir()+"/cardout.db")
 	h := newTestServer(zerolog.Nop(), st, WithPublicURL(svcPublic), WithService(ServiceConfig{Token: svcToken}),
 		WithRateLimits(RateLimits{IP: 1}))
 	get := func(remote string) int {
@@ -84,7 +85,7 @@ func TestAddressKey(t *testing.T) {
 // TestRateLimitLocalByGate: outside service mode a loopback peer is exempt only when remoteGate
 // treats it as local, not when it came through a same-host proxy of the public URL.
 func TestRateLimitLocalByGate(t *testing.T) {
-	st := openStoreAt(t, t.TempDir()+"/cardout.db")
+	st := apptest.OpenStoreAt(t, t.TempDir()+"/cardout.db")
 	h := newTestServer(zerolog.Nop(), st, WithPublicURL(svcPublic), WithRateLimits(RateLimits{IP: 1}))
 	get := func(host string, fwd bool) int {
 		req := httptest.NewRequest("GET", "/robots.txt", nil)

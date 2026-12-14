@@ -13,6 +13,7 @@ import (
 	"github.com/rs/zerolog"
 	"golang.org/x/oauth2"
 
+	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store"
@@ -23,7 +24,7 @@ type wsEnv struct {
 	h     http.Handler
 	st    store.Store
 	path  string
-	rd    *fakeReader
+	rd    *apptest.Reader
 	owner *http.Cookie // octocat
 	other *http.Cookie // hubot
 }
@@ -36,7 +37,7 @@ func newWSEnv(t *testing.T, opts ...Option) *wsEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := openStoreAt(t, path, sqlstore.WithSecret(box))
+	st := apptest.OpenStoreAt(t, path, sqlstore.WithSecret(box))
 	session := func(login string) *http.Cookie {
 		v, err := st.SignIn(context.Background(), core.GitHubAccount{UserID: ghID(login), Login: login, Name: login, Token: "gho_" + login}, time.Hour)
 		if err != nil {
@@ -44,12 +45,12 @@ func newWSEnv(t *testing.T, opts ...Option) *wsEnv {
 		}
 		return &http.Cookie{Name: sessionCookie, Value: v}
 	}
-	rd := newFakeReader()
+	rd := apptest.NewReader()
 	h := New(zerolog.Nop(), nil, st, append([]Option{
 		WithReader(rd),
 		WithGitHubAPI(fakeGitHubAPI{user: octocat}),
 		WithAuth(AuthConfig{
-			ClientID: testClientID, ClientSecret: testClientSecret, CallbackURL: "http://127.0.0.1:8080/auth/github/callback",
+			ClientID: apptest.ClientID, ClientSecret: apptest.ClientSecret, CallbackURL: "http://127.0.0.1:8080/auth/github/callback",
 			Endpoint: oauth2.Endpoint{AuthURL: "http://127.0.0.1:1/authorize", TokenURL: "http://127.0.0.1:1/token"},
 		}),
 	}, opts...)...)
@@ -209,7 +210,7 @@ func TestRepoInWorkspace(t *testing.T) {
 		t.Fatalf("default alone keeps any host: %d %s", rec.Code, rec.Body)
 	}
 	e.addWorkspace(t, "acme", map[string]string{"octocat": "owner", "hubot": "member"})
-	probes := len(e.rd.probes)
+	probes := len(e.rd.Probes)
 	for _, ws := range []string{"", "default", "acme"} {
 		rec := e.as(t, e.owner, "POST", "/api/v1/repos", `{"url":"https://10.0.0.8/o/r","workspace":"`+ws+`"}`)
 		wantError(t, rec, http.StatusBadRequest, "invalid")
@@ -217,7 +218,7 @@ func TestRepoInWorkspace(t *testing.T) {
 			t.Fatalf("refusal = %s", rec.Body)
 		}
 	}
-	if len(e.rd.probes) != probes {
+	if len(e.rd.Probes) != probes {
 		t.Fatal("a refused host was probed")
 	}
 	wantError(t, e.as(t, e.owner, "POST", "/api/v1/repos", `{"url":"https://github.com/o/r","workspace":"nope"}`), http.StatusNotFound, "not_found")

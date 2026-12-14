@@ -1,4 +1,6 @@
-package server
+// The check that GitHub sign-in uses the GitHub App's own client ID.
+
+package repocreds
 
 import (
 	"context"
@@ -8,6 +10,8 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+
+	"github.com/cmj0121/cardout/internal/app/logctx"
 )
 
 // ClientIDMismatch is GitHub sign-in using a client ID other than the GitHub App's own: the
@@ -52,28 +56,23 @@ func CheckAppClientID(ctx context.Context, app GitHubApp, clientID string) error
 	return nil
 }
 
-// WithAppClientVerified records that the start-up check found sign-in on the GitHub App's own
-// client ID; without it the server checks again when the board reads the installation.
-func WithAppClientVerified() Option {
-	return func(o *options) { o.appClientOK = true }
-}
-
 // The client ID check's states, as GET /installation reports them.
 const (
-	clientIDMatch    = "match"
-	clientIDMismatch = "mismatch"
-	clientIDUnknown  = "unknown"
+	StateMatch    = "match"
+	StateMismatch = "mismatch"
+	StateUnknown  = "unknown"
 )
 
 // clientRecheck is how long an unanswered client ID check waits before it asks GitHub again.
 const clientRecheck = time.Minute
 
-// clientCheck keeps whether sign-in uses the GitHub App's client ID, asking GitHub again,
+// ClientCheck keeps whether sign-in uses the GitHub App's client ID, asking GitHub again,
 // at most once a clientRecheck, while it is unknown.
-type clientCheck struct {
+type ClientCheck struct {
 	app      GitHubApp
 	clientID string
 	logger   zerolog.Logger
+	log      logctx.Func // picks the logger of the request the check runs for
 	now      func() time.Time
 
 	mu       sync.Mutex
@@ -82,39 +81,41 @@ type clientCheck struct {
 	next     time.Time // when an unknown state may ask GitHub again
 }
 
-func newClientCheck(app GitHubApp, clientID string, verified bool, logger zerolog.Logger) *clientCheck {
-	k := &clientCheck{app: app, clientID: clientID, logger: logger, now: time.Now, state: clientIDUnknown}
+// NewClientCheck returns the check of sign-in's clientID against app's; verified says the
+// start-up check already found them the same. log picks the logger of the request the outcome
+// is logged for; nil logs with logger.
+func NewClientCheck(app GitHubApp, clientID string, verified bool, logger zerolog.Logger, log logctx.Func) *ClientCheck {
+	k := &ClientCheck{app: app, clientID: clientID, logger: logger, log: log, now: time.Now, state: StateUnknown}
 	if verified {
-		k.state = clientIDMatch
+		k.state = StateMatch
 	}
 	return k
 }
 
-// result returns the check's state, asking GitHub first when it is unknown and due.
-func (k *clientCheck) result(ctx context.Context) (string, *ClientIDMismatch) {
+// Result returns the check's state, asking GitHub first, for as long as ctx lets it, when it is
+// unknown and due.
+func (k *ClientCheck) Result(ctx context.Context) (string, *ClientIDMismatch) {
 	k.mu.Lock()
-	if k.state != clientIDUnknown || k.now().Before(k.next) {
+	if k.state != StateUnknown || k.now().Before(k.next) {
 		defer k.mu.Unlock()
 		return k.state, k.mismatch
 	}
 	k.next = k.now().Add(clientRecheck)
 	k.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(ctx, githubTimeout)
-	defer cancel()
 	err := CheckAppClientID(ctx, k.app, k.clientID)
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	var mm *ClientIDMismatch
 	switch {
 	case err == nil:
-		k.state = clientIDMatch
-		reqLog(ctx, &k.logger).Info().Msg("GitHub sign-in uses the GitHub App's client ID")
+		k.state = StateMatch
+		k.log.Of(ctx, &k.logger).Info().Msg("GitHub sign-in uses the GitHub App's client ID")
 	case errors.As(err, &mm):
-		k.state, k.mismatch = clientIDMismatch, mm
-		reqLog(ctx, &k.logger).Error().Err(err).Msg("no workspace can link a GitHub App installation; see docs/modes.md")
+		k.state, k.mismatch = StateMismatch, mm
+		k.log.Of(ctx, &k.logger).Error().Err(err).Msg("no workspace can link a GitHub App installation; see docs/modes.md")
 	default:
-		reqLog(ctx, &k.logger).Debug().Err(err).Msg("GitHub App client ID check failed; asking again later")
+		k.log.Of(ctx, &k.logger).Debug().Err(err).Msg("GitHub App client ID check failed; asking again later")
 	}
 	return k.state, k.mismatch
 }

@@ -19,6 +19,11 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/app/issuesync"
+	"github.com/cmj0121/cardout/internal/app/mergecheck"
+	"github.com/cmj0121/cardout/internal/app/notify"
+	"github.com/cmj0121/cardout/internal/app/repocreds"
+	"github.com/cmj0121/cardout/internal/app/settle"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
@@ -48,10 +53,10 @@ type options struct {
 	admins     []string
 	limits     RateLimits
 
-	app           GitHubApp // nil without a GitHub App
+	app           repocreds.GitHubApp // nil without a GitHub App
 	webhookSecret string
 	appClientOK   bool // the start-up check found sign-in on the App's own client ID
-	workerShare   int  // background jobs of a kind one workspace runs at a time; 0 = DefaultWorkerShare
+	workerShare   int  // background jobs of a kind one workspace runs at a time; 0 = fairpool.DefaultShare
 }
 
 // Drain is the flag a graceful stop sets when it begins: from then on /readyz answers
@@ -118,6 +123,24 @@ func WithMergeCheck(ctx context.Context, wg *sync.WaitGroup) Option {
 	return func(o *options) { o.mergeLoop, o.mergeWG = ctx, wg }
 }
 
+// WithWorkerShare sets how many merge checks, and how many issue syncs, one workspace runs at a
+// time; n below 1 keeps fairpool.DefaultShare.
+func WithWorkerShare(n int) Option {
+	return func(o *options) { o.workerShare = n }
+}
+
+// WithGitHubApp enables the GitHub App: workspaces link an installation of app, and the
+// repositories it covers read with its tokens. webhookSecret verifies its webhooks.
+func WithGitHubApp(app repocreds.GitHubApp, webhookSecret string) Option {
+	return func(o *options) { o.app, o.webhookSecret = app, webhookSecret }
+}
+
+// WithAppClientVerified records that the start-up check found sign-in on the GitHub App's own
+// client ID; without it the server checks again when the board reads the installation.
+func WithAppClientVerified() Option {
+	return func(o *options) { o.appClientOK = true }
+}
+
 // WithReader sets the Reader the server reads repositories through. Without it
 // every remote read is unsupported, so no repository can be imported.
 func WithReader(rd gitsrc.Reader) Option {
@@ -139,7 +162,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	}
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
-	b := NewBroker(logger)
+	b := notify.NewBroker(logger, streamCaps)
 	waiters := new(atomic.Int64)
 	met := newMetrics(b, o.drain, waiters)
 	r.Use(requestIDMiddleware(logger, trustedProxies(o)), requestLog(logger), met.middleware(), gin.CustomRecoveryWithWriter(io.Discard, func(c *gin.Context, err any) {
@@ -151,51 +174,50 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 		errorJSON(c, http.StatusInternalServerError, "internal", "internal error")
 	}))
 
-	st = Notifying(st, b)
+	st = notify.Wrap(st, b, reqLog)
 	var rd gitsrc.Reader = offline{}
 	if o.reader != nil {
 		rd = o.reader
 	}
-	mc := NewMergeChecker(st, rd, b, logger)
-	mc.metrics = met
-	mc.pool = newFairPool(o.workerShare)
+	var au *auth
+	var accounts *repocreds.AccountTokens // nil without GitHub sign-in
+	if o.auth != nil {
+		au = newAuth(*o.auth, o.githubAPI, st, logger)
+		au.selfServe = o.workspaces > 0 && st.MultiWorkspace()
+		accounts = repocreds.NewAccountTokens(st, au.refresh, logger, reqLog)
+	}
+	var tokens *repocreds.AppTokens // nil without a GitHub App
 	if o.app != nil {
-		mc.creds.app = newAppTokens(o.app)
+		tokens = repocreds.NewAppTokens(o.app)
+	}
+	creds := repocreds.New(st, tokens, accounts)
+	checks := []mergecheck.Option{mergecheck.WithShare(o.workerShare), mergecheck.WithCounter(met.mergeCheck), mergecheck.WithRequestLog(reqLog)}
+	if o.mergeLoop != nil {
+		checks = append(checks, mergecheck.WithLoop(o.mergeLoop))
+	}
+	mc := mergecheck.New(st, rd, creds, logger, checks...)
+	if au != nil {
+		au.onSignIn = mc.RereadLogin
 	}
 	if o.mergeLoop != nil {
-		mc.loop = o.mergeLoop
 		if o.mergeWG != nil {
 			o.mergeWG.Go(func() {
 				mc.Run(o.mergeLoop)
-				mc.drain()
+				mc.Drain()
 			})
+			o.mergeWG.Go(func() { settle.Loop(o.mergeLoop, st, logger) })
 		} else {
 			go mc.Run(o.mergeLoop)
-		}
-	}
-	if o.mergeLoop != nil {
-		if o.mergeWG != nil {
-			o.mergeWG.Go(func() { settleLoop(o.mergeLoop, st, logger) })
-		} else {
-			go settleLoop(o.mergeLoop, st, logger)
+			go settle.Loop(o.mergeLoop, st, logger)
 		}
 	}
 	if o.githubAPI != nil && o.mergeLoop != nil {
-		is := NewIssueSyncer(st, o.githubAPI, b, logger)
-		is.creds = mc.creds
-		is.pool = newFairPool(o.workerShare)
+		is := issuesync.New(st, o.githubAPI, creds, o.workerShare, b.Watch(), logger)
 		if o.mergeWG != nil {
 			o.mergeWG.Go(func() { is.Run(o.mergeLoop) })
 		} else {
 			go is.Run(o.mergeLoop)
 		}
-	}
-	var au *auth
-	if o.auth != nil {
-		au = newAuth(*o.auth, o.githubAPI, st, logger)
-		au.onSignIn = mc.rereadLogin
-		mc.creds.accounts = newAccountTokens(st, au.refresh, logger)
-		au.selfServe = o.workspaces > 0 && st.MultiWorkspace()
 	}
 	var svc *service
 	if o.service != nil {
@@ -224,9 +246,9 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	if svc != nil && au != nil {
 		registerOAuth(r, newOAuth(au, svc.scheme, logger))
 	}
-	a := registerAPI(r, logger, st, b, mc, au, o.githubAPI, o.drain, o.workspaces, o.service != nil, o.admins, lim)
-	registerInstallation(r, a, o.app, o.appClientOK)
-	registerWebhook(r, st, mc, o.app, o.webhookSecret, svc, logger)
+	a := registerAPI(r, logger, st, b, mc, rd, creds, au, o.githubAPI, o.drain, o.workspaces, o.service != nil, o.admins, lim)
+	registerInstallation(r, a, o.app, tokens, o.appClientOK)
+	registerWebhook(r, st, mc, creds, tokens, o.app, o.webhookSecret, svc, logger)
 	var serviceOrigin string
 	if o.service != nil {
 		serviceOrigin = o.publicURL
