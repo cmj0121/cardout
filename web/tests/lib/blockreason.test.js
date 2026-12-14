@@ -1,3 +1,5 @@
+// Tests for blockreason.js: the event that blocked a card, its cause's label
+// and the one-line summary of its reason.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 

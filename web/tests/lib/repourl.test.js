@@ -1,3 +1,4 @@
+// Tests for repourl.js: the host and owner/repo read from a typed git URL.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 

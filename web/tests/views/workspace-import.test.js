@@ -1,3 +1,5 @@
+// Tests for views/workspace-import.js: the import dialog's preview, its replace
+// guard, its limits and its result.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 

@@ -1,7 +1,7 @@
-import { listText, t, tn } from "./i18n.js";
 // What changed on the board while its tab was hidden, and the opt-in browser
 // Notification for changes that arrive then. The board keeps its last draw
 // while hidden, so on return the cards glide from where the user left them.
+import { listText, t, tn } from "./i18n.js";
 
 const NOTIFY_KEY = "cardout.notify";
 

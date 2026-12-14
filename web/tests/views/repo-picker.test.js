@@ -1,3 +1,5 @@
+// Tests for views/repo-picker.js: the GitHub repo picker's filter, selection,
+// paging and import.
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 

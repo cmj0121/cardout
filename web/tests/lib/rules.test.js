@@ -1,3 +1,5 @@
+// Tests for rules.js: which human actions a card offers by status and type, and
+// the cards a queue or unqueue would move.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 

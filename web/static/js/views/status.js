@@ -1,3 +1,5 @@
+// The Blocked and Closed views: the cards waiting on a person, grouped by
+// cause, with replies, retries, batch actions and the recent run reports.
 import { clear, h, iconAction } from "../lib/dom.js";
 import {
   blockEvent,

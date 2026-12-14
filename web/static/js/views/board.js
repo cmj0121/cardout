@@ -1,3 +1,6 @@
+// The board view: a repo's cards as tiles in status columns, with filters,
+// search, the tile menu, drag and drop between columns and the phone's column
+// picker.
 import {
   clear,
   h,

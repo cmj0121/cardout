@@ -1,3 +1,5 @@
+// Tests for menu.js: the overflow menu's roles, roving focus, open and close,
+// on the fake DOM.
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 

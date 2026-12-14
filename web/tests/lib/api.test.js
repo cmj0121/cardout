@@ -1,3 +1,6 @@
+// Tests for api.js: each client method's request and error mapping, and that
+// the shared fake API (support/fake-api.js) behaves like the server it stands
+// in for.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 

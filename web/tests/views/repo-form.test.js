@@ -1,3 +1,5 @@
+// Tests for views/repo-form.js: the repo forms' input, the read status badge
+// and the sign-in and token notices.
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 

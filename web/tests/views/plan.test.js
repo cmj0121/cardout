@@ -1,3 +1,5 @@
+// Tests for views/plan.js: the plan's usage rows, its state text and the grace
+// and read-only banner.
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 

@@ -1,3 +1,5 @@
+// Tests for toast.js: stacking, dismissing and the countdown that pauses on
+// hover and focus, on fake nodes and timers.
 import { beforeEach, afterEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 

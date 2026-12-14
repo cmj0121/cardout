@@ -1,3 +1,5 @@
+// Tests for markdown.js: what card text renders to, and that raw HTML, scripts
+// and dangerous links never become live.
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 

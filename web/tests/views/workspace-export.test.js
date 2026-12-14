@@ -1,3 +1,5 @@
+// Tests for views/workspace-export.js: who may export a workspace and the file
+// the button downloads.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 

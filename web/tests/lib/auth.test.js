@@ -1,3 +1,5 @@
+// Tests for auth.js: the session read, the sign-in and sign-out requests, safe
+// return hashes and the callback error messages.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 

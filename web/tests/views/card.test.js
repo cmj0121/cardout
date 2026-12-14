@@ -1,3 +1,5 @@
+// Tests for views/card.js: the card's detail, activity and tree, the edit form
+// and each action dialog, on the fake DOM and API.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 

@@ -1,3 +1,5 @@
+// The card view: one card's detail, tree and activity in a modal over the
+// board, its edit form and its action dialogs (comment, queue, close, unblock).
 import {
   clear,
   copyText,

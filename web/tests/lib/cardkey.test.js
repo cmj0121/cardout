@@ -1,3 +1,5 @@
+// Tests for cardkey.js: short and full card keys, finding keys in text and
+// matching a card against a search.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 

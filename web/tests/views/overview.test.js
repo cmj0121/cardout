@@ -1,3 +1,5 @@
+// Tests for views/overview.js: every repo's counts on one sheet, their links
+// and the live redraw.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 

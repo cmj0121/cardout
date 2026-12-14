@@ -1,3 +1,6 @@
+// DOM helpers every view shares: the h() builder, icons and icon buttons, the
+// one tooltip, avatars, dialog focus and the loaders.
+
 // Tiny DOM builder: text goes through text nodes only, never innerHTML.
 export function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);

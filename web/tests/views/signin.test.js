@@ -1,3 +1,5 @@
+// Tests for views/signin.js: the sign-in screen signed out, after a callback
+// error and when locked out.
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 

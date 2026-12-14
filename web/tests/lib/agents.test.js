@@ -1,3 +1,5 @@
+// Tests for agents.js: an agent's kind and initial from its name, and the logo
+// drawn for it.
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 

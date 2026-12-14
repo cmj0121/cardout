@@ -1,3 +1,5 @@
+// Tests for live.js: the event stream's follower (open, reconnect, poll
+// fallback, workspace change) and when a redraw is held for the user's edit.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
