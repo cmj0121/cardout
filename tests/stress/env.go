@@ -1,3 +1,5 @@
+// The fake GitHub a run points cardout at: every repository exists, and the calls it answers are counted.
+
 package main
 
 import (

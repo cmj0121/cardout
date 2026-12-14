@@ -1,5 +1,7 @@
 //go:build e2e
 
+// The headless Chrome the browser tests share, and their page helpers.
+
 package e2e
 
 import (

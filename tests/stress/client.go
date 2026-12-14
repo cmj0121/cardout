@@ -1,3 +1,5 @@
+// The client the scenarios drive cardout with: the card API, /metrics and MCP sessions.
+
 package main
 
 import (

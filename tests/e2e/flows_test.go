@@ -1,5 +1,7 @@
 //go:build e2e
 
+// The board's card actions in a browser: reorder, queue, unblock and close.
+
 package e2e
 
 import (
