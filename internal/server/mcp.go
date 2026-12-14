@@ -988,26 +988,26 @@ func (m *mcpTools) ready(ctx context.Context, repos []string, excluded map[strin
 				model != "" && !store.ModelMatches(c.Model, model) {
 				continue
 			}
-			var queued store.Event
+			var queued store.EventRef
 			var ok bool
 			switch {
 			case plan && (c.Type == "epic" || c.Type == "story") && !c.Derived && (c.Status == "queued" || c.Status == "planning"):
 				if len(c.WaitingOn) > 0 {
 					continue
 				}
-				queued, ok = lastQueue(c.Activity)
+				queued, ok = lastQueue(c)
 			case c.Type == "epic" || c.Type == "story":
 				if !goals || c.Status != "verifying" {
 					continue
 				}
 				queued, ok = lastQueueBeneath(cards, c.Key)
 				if anyQueuer && !ok {
-					queued, ok = store.Event{At: c.UpdatedAt}, true
+					queued, ok = store.EventRef{At: c.UpdatedAt}, true
 				}
 			case !slices.Contains(store.Pickable, c.Status) || len(c.WaitingOn) > 0:
 				continue
 			default:
-				queued, ok = lastQueue(c.Activity)
+				queued, ok = lastQueue(c)
 			}
 			if !anyQueuer && (!ok || queued.Actor.Kind == "agent") {
 				continue
@@ -1021,14 +1021,14 @@ func (m *mcpTools) ready(ctx context.Context, repos []string, excluded map[strin
 
 // lastQueueBeneath returns the latest queue event of the tasks and bugs beneath the card key
 // among cards, and whether there is one.
-func lastQueueBeneath(cards []store.Card, key string) (store.Event, bool) {
+func lastQueueBeneath(cards []store.Card, key string) (store.EventRef, bool) {
 	parent := make(map[string]string, len(cards))
 	for _, c := range cards {
 		if c.Parent != nil {
 			parent[c.Key] = *c.Parent
 		}
 	}
-	var latest store.Event
+	var latest store.EventRef
 	found := false
 	for _, c := range cards {
 		if c.Type != "task" && c.Type != "bug" {
@@ -1041,7 +1041,7 @@ func lastQueueBeneath(cards []store.Card, key string) (store.Event, bool) {
 		if !under {
 			continue
 		}
-		if e, ok := lastQueue(c.Activity); ok && (!found || e.At > latest.At) {
+		if e, ok := lastQueue(c); ok && (!found || e.At > latest.At) {
 			latest, found = e, true
 		}
 	}
@@ -1067,14 +1067,12 @@ func interleave(queues [][]readyCard) []listedCard {
 	}
 }
 
-// lastQueue returns the latest queue event in activity, and whether there is one.
-func lastQueue(activity []store.Event) (store.Event, bool) {
-	for i := len(activity) - 1; i >= 0; i-- {
-		if activity[i].Kind == "queue" {
-			return activity[i], true
-		}
+// lastQueue returns c's latest queue event, and whether it has one.
+func lastQueue(c store.Card) (store.EventRef, bool) {
+	if c.LastQueue == nil {
+		return store.EventRef{}, false
 	}
-	return store.Event{}, false
+	return *c.LastQueue, true
 }
 
 var errMergeMoved = invalid("the merge check now runs on the server; add this repository's URL on the board (Repo setup)")

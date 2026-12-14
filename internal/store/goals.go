@@ -307,6 +307,6 @@ func (s *SQL) unblockGoal(ctx context.Context, tx *sql.Tx, c Card, to, text stri
 			return err
 		}
 	}
-	*card, err = s.mustFind(ctx, tx, c.Key)
+	*card, err = s.fullCard(ctx, tx, c.Key)
 	return err
 }

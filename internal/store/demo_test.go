@@ -45,6 +45,7 @@ func TestSeedDemoEmpty(t *testing.T) {
 		got := make([]string, len(cards))
 		counted := map[string]int{}
 		for i, c := range cards {
+			c = full(t, s, c)
 			if c.ID != i+1 || c.Rank != i {
 				t.Errorf("%s card %d: id %d rank %d, want id %d rank %d", repo, i, c.ID, c.Rank, i+1, i)
 			}

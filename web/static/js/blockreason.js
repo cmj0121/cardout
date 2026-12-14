@@ -31,11 +31,12 @@ export const causeGroup = (cause) =>
   LIMIT_CAUSES.includes(cause) ? "limit" : "decision";
 
 // The latest event that moved the card into blocked (a block or a failed
-// verification), or null. A review-round limit logs the reviewer's comment
-// on that move and its notice as a later system block with no `to`, so the
-// reviewer's words are the ones found.
+// verification) as the server summarises it, { at, actor, text }, or null.
+// A review-round limit logs the reviewer's comment on that move and its
+// notice as a later system block with no `to`, so the reviewer's words are
+// the ones kept.
 export function blockEvent(card) {
-  return (card.activity ?? []).findLast((a) => a.to === "blocked") ?? null;
+  return card.lastBlock ?? null;
 }
 
 // The cause's name; an unknown or missing cause reads as "unknown".

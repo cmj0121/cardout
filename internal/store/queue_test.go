@@ -26,7 +26,7 @@ func TestQueueTask(t *testing.T) {
 	if len(moved) != 1 || moved[0].Key != ka(3) || moved[0].Status != "queued" {
 		t.Fatalf("moved = %+v", moved)
 	}
-	e := last(moved[0])
+	e := last(full(t, s, moved[0]))
 	if e.Kind != "queue" || e.Text != "ready to go" || e.From != "initial" || e.To != "queued" || e.Actor != human || moved[0].UpdatedAt != e.At {
 		t.Fatalf("event = %+v", e)
 	}
@@ -37,7 +37,7 @@ func TestQueueTask(t *testing.T) {
 	if err != nil || len(moved) != 1 {
 		t.Fatalf("agent queue = %+v, %v", moved, err)
 	}
-	if e := last(moved[0]); e.Text != "Queued" || e.Actor != agentA {
+	if e := last(full(t, s, moved[0])); e.Text != "Queued" || e.Actor != agentA {
 		t.Fatalf("agent queue event = %+v", e)
 	}
 	_, err = s.QueueCard(ctx, ka(5), "", Actor{Kind: "agent", Name: " "})
@@ -58,7 +58,7 @@ func TestQueueTask(t *testing.T) {
 	if err != nil || len(moved) != 1 || moved[0].Status != "initial" {
 		t.Fatalf("unqueue = %+v, %v", moved, err)
 	}
-	if e := last(moved[0]); e.Kind != "unqueue" || e.Text != "Unqueued" || e.From != "queued" || e.To != "initial" {
+	if e := last(full(t, s, moved[0])); e.Kind != "unqueue" || e.Text != "Unqueued" || e.From != "queued" || e.To != "initial" {
 		t.Fatalf("unqueue event = %+v", e)
 	}
 	_, err = s.UnqueueCard(ctx, ka(8), "", human)
@@ -87,7 +87,7 @@ func TestQueueEpicAndStory(t *testing.T) {
 		t.Fatalf("queued = %v", keys(moved))
 	}
 	for _, c := range moved {
-		if e := last(c); c.Status != "queued" || e.Kind != "queue" || e.Text != "go" || e.Actor != agentA {
+		if e := last(full(t, s, c)); c.Status != "queued" || e.Kind != "queue" || e.Text != "go" || e.Actor != agentA {
 			t.Fatalf("%s: status %s, event %+v", c.Key, c.Status, e)
 		}
 	}
@@ -177,6 +177,7 @@ func TestQueueStoryOrdersByDepends(t *testing.T) {
 		if c.Rank != slots[i] || after[c.Key] != slots[i] || c.Status != "queued" {
 			t.Fatalf("%s rank %d (stored %d) status %s, want rank %d queued", c.Key, c.Rank, after[c.Key], c.Status, slots[i])
 		}
+		c = full(t, s, c)
 		r := reorders(c)
 		if len(r) != 1 || r[0].Text != "Ordered by depends_on when queuing "+ka(2) || r[0].Actor != human {
 			t.Fatalf("%s reorder events = %+v", c.Key, r)
@@ -209,7 +210,7 @@ func TestQueueEpicOrdersByDepends(t *testing.T) {
 		if c.Rank != slots[i] {
 			t.Fatalf("%s rank %d, want %d", c.Key, c.Rank, slots[i])
 		}
-		if n := len(reorders(c)); (c.Key == ka(8)) != (n == 0) {
+		if n := len(reorders(full(t, s, c))); (c.Key == ka(8)) != (n == 0) {
 			t.Fatalf("%s has %d reorder events", c.Key, n)
 		}
 	}
@@ -253,8 +254,8 @@ func TestQueueTaskIgnoresDepends(t *testing.T) {
 	if err != nil || !slices.Equal(keys(moved), []string{ka(3)}) {
 		t.Fatalf("queue task = %v, %v", keys(moved), err)
 	}
-	if len(reorders(moved[0])) != 0 {
-		t.Fatalf("task reorders = %+v", reorders(moved[0]))
+	if r := reorders(full(t, s, moved[0])); len(r) != 0 {
+		t.Fatalf("task reorders = %+v", r)
 	}
 	wantSameRanks(t, s, before, slices.Collect(maps.Keys(before))...)
 }
@@ -409,7 +410,7 @@ func TestMigrationQueued(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, err := s.SchemaVersion(ctx); err != nil || v != 37 {
+	if v, err := s.SchemaVersion(ctx); err != nil || v != 38 {
 		t.Fatalf("SchemaVersion = %d, %v", v, err)
 	}
 	if got := dumpRows(t, s.db, "SELECT DISTINCT agent, model, issue_number, issue_url, pick_model FROM cards"); !slices.Equal(got, []string{"[<nil> <nil> <nil> <nil> <nil>]"}) {
@@ -450,7 +451,7 @@ func TestMigrationQueued(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, v := range []int64{0, 37, 38, 99} {
+	for _, v := range []int64{0, 38, 39, 99} {
 		_, err := MigrateDownTo(ctx, Config{Driver: "sqlite", DSN: path}, v)
 		wantCode(t, err, Invalid)
 	}
