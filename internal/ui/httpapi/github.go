@@ -1,4 +1,6 @@
-package server
+// The GitHub repo picker: listing the signed-in user's repositories and importing them.
+
+package httpapi
 
 import (
 	"context"
@@ -17,6 +19,8 @@ import (
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/ui/auth"
+	"github.com/cmj0121/cardout/internal/ui/reqctx"
 )
 
 // githubTimeout caps one GitHub call of the repo picker: a list page, or one import item.
@@ -31,7 +35,7 @@ var fullNamePattern = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
 
 // picker lists the signed-in user's GitHub repositories and imports them linked to the account.
 type picker struct {
-	au     *auth
+	au     *auth.SignIn
 	gh     gitsrc.GitHubAPI
 	st     store.Store
 	mc     *mergecheck.Checker
@@ -43,18 +47,18 @@ type picker struct {
 // configured and 401 without a session.
 func (p *picker) signedIn(c *gin.Context) (login, token string, ok bool) {
 	if p.au == nil || p.gh == nil {
-		errorJSON(c, http.StatusNotFound, string(core.NotFound), "GitHub sign-in is not configured")
+		reqctx.ErrorJSON(c, http.StatusNotFound, string(core.NotFound), "GitHub sign-in is not configured")
 		return "", "", false
 	}
 	var s core.Session
-	ck, err := c.Request.Cookie(sessionCookie)
+	ck, err := c.Request.Cookie(auth.SessionCookie)
 	if err != nil || ck.Value == "" {
 		err = &core.Error{Code: core.NotFound, Message: "no session"}
 	} else if s, err = p.st.Session(c.Request.Context(), ck.Value); err == nil {
 		token, err = p.st.SessionToken(c.Request.Context(), ck.Value)
 	}
 	if err != nil {
-		p.au.unauthorized(c, err)
+		p.au.Unauthorized(c, err)
 		return "", "", false
 	}
 	return s.Login, token, true
@@ -78,7 +82,7 @@ func (p *picker) list(c *gin.Context) {
 	if q := c.Query("page"); q != "" {
 		n, err := strconv.Atoi(q)
 		if err != nil || n < 1 {
-			errorJSON(c, http.StatusBadRequest, string(core.Invalid), "page must be a positive integer")
+			reqctx.ErrorJSON(c, http.StatusBadRequest, string(core.Invalid), "page must be a positive integer")
 			return
 		}
 		page = n
@@ -88,17 +92,17 @@ func (p *picker) list(c *gin.Context) {
 	repos, next, err := p.gh.UserRepos(ctx, token, page)
 	if err != nil {
 		if e, ok := errors.AsType[*gitsrc.ReadError](err); ok && e.Reason == gitsrc.ReasonAuth {
-			errorJSON(c, http.StatusUnauthorized, "unauthorized", "sign in with GitHub")
+			reqctx.ErrorJSON(c, http.StatusUnauthorized, "unauthorized", "sign in with GitHub")
 			return
 		}
-		reqLog(c.Request.Context(), &p.logger).Warn().Err(err).Str("login", login).Msg("github repository list failed")
-		errorJSON(c, http.StatusBadGateway, "unavailable", githubMessage(ctx, err))
+		reqctx.Log(c.Request.Context(), &p.logger).Warn().Err(err).Str("login", login).Msg("github repository list failed")
+		reqctx.ErrorJSON(c, http.StatusBadGateway, "unavailable", githubMessage(ctx, err))
 		return
 	}
 	stored, err := p.st.ListRepos(ctx)
 	if err != nil {
-		reqLog(c.Request.Context(), &p.logger).Error().Err(err).Msg("list repositories")
-		errorJSON(c, http.StatusInternalServerError, "internal", "internal error")
+		reqctx.Log(c.Request.Context(), &p.logger).Error().Err(err).Msg("list repositories")
+		reqctx.ErrorJSON(c, http.StatusInternalServerError, "internal", "internal error")
 		return
 	}
 	byURL := map[string]string{}
@@ -158,12 +162,12 @@ func (p *picker) importRepos(c *gin.Context) {
 	var in struct {
 		Repos []string `json:"repos"`
 	}
-	err := bind(c, &in)
+	err := reqctx.Bind(c, &in)
 	if err == nil {
 		err = validImport(in.Repos)
 	}
 	if err != nil {
-		errorJSON(c, http.StatusBadRequest, string(core.Invalid), err.Error())
+		reqctx.ErrorJSON(c, http.StatusBadRequest, string(core.Invalid), err.Error())
 		return
 	}
 	// the repos go to the route's workspace, which the request is scoped to
@@ -171,7 +175,7 @@ func (p *picker) importRepos(c *gin.Context) {
 		p.api.fail(c, err)
 		return
 	}
-	ctx, cancel := untilStop(c.Request.Context())
+	ctx, cancel := reqctx.UntilStop(c.Request.Context())
 	defer cancel()
 	results := make([]importResult, len(in.Repos))
 	jobs := make(chan int)
@@ -199,15 +203,15 @@ func (p *picker) importRepos(c *gin.Context) {
 // validImport checks 1–maxImport distinct owner/name entries.
 func validImport(names []string) error {
 	if len(names) == 0 || len(names) > maxImport {
-		return invalid("repos must list 1 to " + strconv.Itoa(maxImport) + " repositories")
+		return reqctx.Invalid("repos must list 1 to " + strconv.Itoa(maxImport) + " repositories")
 	}
 	seen := map[string]bool{}
 	for _, n := range names {
 		if !fullNamePattern.MatchString(n) {
-			return invalid("invalid repository " + strconv.Quote(n) + ": expected owner/name")
+			return reqctx.Invalid("invalid repository " + strconv.Quote(n) + ": expected owner/name")
 		}
 		if seen[strings.ToLower(n)] {
-			return invalid("repository " + n + " is listed twice")
+			return reqctx.Invalid("repository " + n + " is listed twice")
 		}
 		seen[strings.ToLower(n)] = true
 	}
@@ -225,9 +229,9 @@ func (p *picker) importOne(parent context.Context, login, token, fullName string
 		return res
 	}
 	if _, err := p.gh.RepoInfo(ctx, token, fullName); err != nil {
-		ev := reqLog(parent, &p.logger).Warn()
+		ev := reqctx.Log(parent, &p.logger).Warn()
 		if ctx.Err() != nil {
-			ev = reqLog(parent, &p.logger).Debug()
+			ev = reqctx.Log(parent, &p.logger).Debug()
 		}
 		ev = ev.Str("repo", fullName).Str("login", login)
 		if e, ok := errors.AsType[*gitsrc.ReadError](err); ok {
@@ -271,7 +275,7 @@ func (p *picker) importOne(parent context.Context, login, token, fullName string
 	if ok {
 		return fail(e.Message)
 	}
-	reqLog(parent, &p.logger).Error().Err(err).Str("repo", fullName).Msg("github import failed")
+	reqctx.Log(parent, &p.logger).Error().Err(err).Str("repo", fullName).Msg("github import failed")
 	return fail("internal error")
 }
 
@@ -296,7 +300,7 @@ func (p *picker) linkLogin(c *gin.Context) {
 		u, err = core.ParseRepoURL(*repo.URL)
 	}
 	if repo.URL == nil || err != nil || !u.GitHub {
-		p.fail(c, invalid("only a github.com repository reads with a GitHub sign-in"))
+		p.fail(c, reqctx.Invalid("only a github.com repository reads with a GitHub sign-in"))
 		return
 	}
 	if repo.TokenSource == core.TokenFromRepo {
@@ -308,7 +312,7 @@ func (p *picker) linkLogin(c *gin.Context) {
 	_, err = p.gh.RepoInfo(gctx, token, fullName)
 	gcancel()
 	if err != nil {
-		ev := reqLog(c.Request.Context(), &p.logger).Warn().Str("repo", hash).Str("login", login)
+		ev := reqctx.Log(c.Request.Context(), &p.logger).Warn().Str("repo", hash).Str("login", login)
 		e, ok := errors.AsType[*gitsrc.ReadError](err)
 		if ok {
 			ev = ev.Str("reason", e.Reason)
@@ -318,9 +322,9 @@ func (p *picker) linkLogin(c *gin.Context) {
 		ev.Msg("link sign-in: repository not readable")
 		msg := "your GitHub sign-in cannot read " + fullName + ": " + githubMessage(gctx, err)
 		if ok && (e.Reason == gitsrc.ReasonNotFound || e.Reason == gitsrc.ReasonAuth) {
-			p.fail(c, invalid(msg))
+			p.fail(c, reqctx.Invalid(msg))
 		} else {
-			p.fail(c, &unavailableError{msg})
+			p.fail(c, &reqctx.UnavailableError{Msg: msg})
 		}
 		return
 	}
@@ -328,7 +332,7 @@ func (p *picker) linkLogin(c *gin.Context) {
 		p.fail(c, err)
 		return
 	}
-	reqLog(c.Request.Context(), &p.logger).Info().Str("repo", hash).Str("login", login).Msg("repository linked to a GitHub sign-in")
+	reqctx.Log(c.Request.Context(), &p.logger).Info().Str("repo", hash).Str("login", login).Msg("repository linked to a GitHub sign-in")
 	repo, _, err = p.mc.Refresh(ctx, hash)
 	if err != nil {
 		p.fail(c, err)
@@ -338,5 +342,5 @@ func (p *picker) linkLogin(c *gin.Context) {
 }
 
 func (p *picker) fail(c *gin.Context, err error) {
-	(&api{logger: p.logger}).fail(c, err)
+	reqctx.Fail(c, &p.logger, err)
 }

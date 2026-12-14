@@ -1,4 +1,6 @@
-package server
+// Package webhook takes the GitHub App's webhooks: a push starts a merge check, a pull request
+// gets its guard status.
+package webhook
 
 import (
 	"context"
@@ -22,10 +24,10 @@ import (
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/ui/ops"
+	"github.com/cmj0121/cardout/internal/ui/reqctx"
+	"github.com/cmj0121/cardout/internal/ui/surface"
 )
-
-// webhookPath is where the GitHub App sends its webhooks.
-const webhookPath = "/webhooks/github"
 
 // maxWebhookBody bounds a webhook's body; a larger one is refused before its signature is checked.
 const maxWebhookBody = 1 << 20
@@ -38,9 +40,9 @@ var (
 	webhookUnsignedAllPerMinute = 3000
 )
 
-// webhookStore is what handling a delivery needs of the store: the record of deliveries, and
+// Store is what handling a delivery needs of the store: the record of deliveries, and
 // finding the repository and workspace an event is about.
-type webhookStore interface {
+type Store interface {
 	store.Webhooks
 	InstallationWorkspace(ctx context.Context, id int64) (int64, error)
 	RepoWorkspace(ctx context.Context, hash string) (int64, error)
@@ -54,29 +56,35 @@ type webhookStore interface {
 // the files GitHub lists for it, so nothing in the payload is trusted beyond which repository
 // and pull request to check.
 type webhooks struct {
-	st          webhookStore
+	st          Store
 	mc          *mergecheck.Checker
 	creds       *repocreds.Picker    // pauses an installation GitHub rate-limits
 	tokens      *repocreds.AppTokens // the installations' tokens the guard reads and writes with
 	app         repocreds.GitHubApp
 	secret      []byte
-	unsigned    *limiter // its ip limit counts the unsigned webhooks per address
-	unsignedAll *keyed   // counts the unsigned webhooks from every address
+	unsigned    *ops.Limiter // its ip limit counts the unsigned webhooks per address
+	unsignedAll *ops.Keyed   // counts the unsigned webhooks from every address
 	logger      zerolog.Logger
 }
 
-// registerWebhook serves POST /webhooks/github when the GitHub App is configured; nil when not.
-// svc, nil outside service mode, names the trusted proxies an unsigned sender's address is read
-// behind.
-func registerWebhook(r *gin.Engine, st webhookStore, mc *mergecheck.Checker, creds *repocreds.Picker, tokens *repocreds.AppTokens,
-	app repocreds.GitHubApp, secret string, svc *service, logger zerolog.Logger) *webhooks {
+// Register serves POST /webhooks/github when the GitHub App is configured (app and secret set).
+// trusted, nil outside service mode, reports the trusted proxies an unsigned sender's address is
+// read behind.
+func Register(r *gin.Engine, st Store, mc *mergecheck.Checker, creds *repocreds.Picker, tokens *repocreds.AppTokens,
+	app repocreds.GitHubApp, secret string, trusted func(*http.Request) bool, logger zerolog.Logger) {
+	register(r, st, mc, creds, tokens, app, secret, trusted, logger)
+}
+
+// register is Register, answering the handler it serves; nil when the App is not configured.
+func register(r *gin.Engine, st Store, mc *mergecheck.Checker, creds *repocreds.Picker, tokens *repocreds.AppTokens,
+	app repocreds.GitHubApp, secret string, trusted func(*http.Request) bool, logger zerolog.Logger) *webhooks {
 	if app == nil || secret == "" {
 		return nil
 	}
 	w := &webhooks{st: st, mc: mc, creds: creds, tokens: tokens, app: app, secret: []byte(secret), logger: logger,
-		unsigned:    &limiter{ip: newKeyed(webhookUnsignedPerMinute), service: svc},
-		unsignedAll: newKeyed(webhookUnsignedAllPerMinute)}
-	r.POST(webhookPath, w.serve)
+		unsigned:    ops.NewLimiter(ops.RateLimits{IP: webhookUnsignedPerMinute}, trusted, nil),
+		unsignedAll: ops.NewKeyed(webhookUnsignedAllPerMinute)}
+	r.POST(surface.Webhook, w.serve)
 	return w
 }
 
@@ -113,29 +121,29 @@ type pushEvent struct {
 // of one that failed is handled again.
 func (w *webhooks) serve(c *gin.Context) {
 	if c.Request.ContentLength > maxWebhookBody {
-		errorJSON(c, http.StatusRequestEntityTooLarge, "too_large", "the webhook body is over 1 MiB")
+		reqctx.ErrorJSON(c, http.StatusRequestEntityTooLarge, "too_large", "the webhook body is over 1 MiB")
 		return
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxWebhookBody))
 	if err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			errorJSON(c, http.StatusRequestEntityTooLarge, "too_large", "the webhook body is over 1 MiB")
+			reqctx.ErrorJSON(c, http.StatusRequestEntityTooLarge, "too_large", "the webhook body is over 1 MiB")
 			return
 		}
-		errorJSON(c, http.StatusBadRequest, string(core.Invalid), "the webhook body could not be read")
+		reqctx.ErrorJSON(c, http.StatusBadRequest, string(core.Invalid), "the webhook body could not be read")
 		return
 	}
 	// only X-Hub-Signature-256: the SHA-1 X-Hub-Signature is not accepted
 	if !w.signed(c.GetHeader("X-Hub-Signature-256"), body) {
-		if !w.unsigned.byAddress(c) {
+		if !w.unsigned.ByAddress(c) {
 			return
 		}
-		if wait, ok := w.unsignedAll.allow("unsigned"); !ok {
-			tooMany(c, wait, "webhook endpoint")
+		if wait, ok := w.unsignedAll.Allow("unsigned"); !ok {
+			ops.TooMany(c, wait, "webhook endpoint")
 			return
 		}
-		reqLog(c.Request.Context(), &w.logger).Warn().Str("remote", w.unsigned.clientIP(c.Request)).Msg("github webhook: bad signature")
-		errorJSON(c, http.StatusUnauthorized, "unauthorized", "the webhook signature does not match")
+		reqctx.Log(c.Request.Context(), &w.logger).Warn().Str("remote", w.unsigned.ClientIP(c.Request)).Msg("github webhook: bad signature")
+		reqctx.ErrorJSON(c, http.StatusUnauthorized, "unauthorized", "the webhook signature does not match")
 		return
 	}
 	ctx := c.Request.Context()
@@ -143,11 +151,11 @@ func (w *webhooks) serve(c *gin.Context) {
 	seen, err := w.st.WebhookDeliverySeen(ctx, delivery)
 	switch {
 	case core.CodeOf(err) == core.Invalid:
-		errorJSON(c, http.StatusBadRequest, string(core.Invalid), "X-GitHub-Delivery is missing or too long")
+		reqctx.ErrorJSON(c, http.StatusBadRequest, string(core.Invalid), "X-GitHub-Delivery is missing or too long")
 		return
 	case err != nil:
-		reqLog(c.Request.Context(), &w.logger).Error().Err(err).Msg("github webhook: look up delivery")
-		errorJSON(c, http.StatusInternalServerError, "internal", "internal error")
+		reqctx.Log(c.Request.Context(), &w.logger).Error().Err(err).Msg("github webhook: look up delivery")
+		reqctx.ErrorJSON(c, http.StatusInternalServerError, "internal", "internal error")
 		return
 	case seen:
 		c.JSON(http.StatusOK, gin.H{"status": "duplicate"})
@@ -160,32 +168,32 @@ func (w *webhooks) serve(c *gin.Context) {
 	case "push":
 		var ev pushEvent
 		if err := json.Unmarshal(body, &ev); err != nil {
-			errorJSON(c, http.StatusBadRequest, string(core.Invalid), "the push payload is not JSON")
+			reqctx.ErrorJSON(c, http.StatusBadRequest, string(core.Invalid), "the push payload is not JSON")
 			return
 		}
 		n, err := w.push(c, ev)
 		if err != nil {
-			errorJSON(c, http.StatusInternalServerError, "internal", "internal error")
+			reqctx.ErrorJSON(c, http.StatusInternalServerError, "internal", "internal error")
 			return
 		}
 		res = gin.H{"status": "accepted", "checks": n}
 	case "pull_request":
 		var ev pullEvent
 		if err := json.Unmarshal(body, &ev); err != nil {
-			errorJSON(c, http.StatusBadRequest, string(core.Invalid), "the pull_request payload is not JSON")
+			reqctx.ErrorJSON(c, http.StatusBadRequest, string(core.Invalid), "the pull_request payload is not JSON")
 			return
 		}
 		if guardedActions[ev.Action] {
 			n, err := w.guard(c, ev)
 			if err != nil {
-				errorJSON(c, http.StatusInternalServerError, "internal", "internal error")
+				reqctx.ErrorJSON(c, http.StatusInternalServerError, "internal", "internal error")
 				return
 			}
 			res = gin.H{"status": "accepted", "guards": n}
 		}
 	}
 	if _, err := w.st.WebhookDelivery(ctx, delivery); err != nil {
-		reqLog(c.Request.Context(), &w.logger).Error().Err(err).Msg("github webhook: record delivery")
+		reqctx.Log(c.Request.Context(), &w.logger).Error().Err(err).Msg("github webhook: record delivery")
 	}
 	c.JSON(code, res)
 }
@@ -220,7 +228,7 @@ func (w *webhooks) push(c *gin.Context, ev pushEvent) (int, error) {
 			n++
 		}
 	}
-	reqLog(c.Request.Context(), &w.logger).Info().Int64("installation", ev.Installation.ID).Str("repo", ev.Repository.FullName).
+	reqctx.Log(c.Request.Context(), &w.logger).Info().Int64("installation", ev.Installation.ID).Str("repo", ev.Repository.FullName).
 		Str("branch", branch).Int("checks", n).Msg("github webhook: push")
 	return n, nil
 }
@@ -235,13 +243,13 @@ func (w *webhooks) linkedRepos(c *gin.Context, id int64, fullName string) (conte
 		return ctx, 0, nil, nil
 	}
 	if err != nil {
-		reqLog(c.Request.Context(), &w.logger).Error().Err(err).Msg("github webhook: installation")
+		reqctx.Log(c.Request.Context(), &w.logger).Error().Err(err).Msg("github webhook: installation")
 		return ctx, 0, nil, err
 	}
 	ctx = store.InWorkspace(ctx, ws)
 	all, err := w.st.ListReadable(ctx)
 	if err != nil {
-		reqLog(c.Request.Context(), &w.logger).Error().Err(err).Msg("github webhook: list repositories")
+		reqctx.Log(c.Request.Context(), &w.logger).Error().Err(err).Msg("github webhook: list repositories")
 		return ctx, ws, nil, err
 	}
 	var repos []core.Repo
@@ -297,7 +305,7 @@ func (w *webhooks) guard(c *gin.Context, ev pullEvent) (int, error) {
 		return 0, nil
 	}
 	inst, fullName := ev.Installation.ID, u.Owner+"/"+u.Name
-	log := reqLog(c.Request.Context(), &w.logger).With().Int64("installation", inst).Str("repo", fullName).Int("pull", ev.Number).Logger()
+	log := reqctx.Log(c.Request.Context(), &w.logger).With().Int64("installation", inst).Str("repo", fullName).Int("pull", ev.Number).Logger()
 	if until := tokens.PausedUntil(inst); !until.IsZero() {
 		log.Warn().Time("until", until).Msg("github webhook: pull request guard paused by a rate limit")
 		return 0, &gitsrc.ReadError{Reason: gitsrc.ReasonRateLimited, Until: until}
@@ -380,4 +388,12 @@ func rulesChangedDescription(hits []string) string {
 		name = "…" + string(r[len(r)-(budget-1):])
 	}
 	return name + suffix
+}
+
+// deref returns *p, or "" for nil.
+func deref(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }

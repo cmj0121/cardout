@@ -1,4 +1,6 @@
-package server
+// The grants of a workspace, and the gate that holds a route to the caller's access to its repository.
+
+package httpapi
 
 import (
 	"context"
@@ -9,15 +11,8 @@ import (
 
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
-)
-
-// What a route needs of the repository it names.
-type need int
-
-const (
-	needRead   need = iota // read it: a grant of either access
-	needWrite              // change its cards: a write grant, and a role other than viewer
-	needManage             // change its setup: an owner or admin
+	"github.com/cmj0121/cardout/internal/ui/auth"
+	"github.com/cmj0121/cardout/internal/ui/reqctx"
 )
 
 // repoAccess gates a route that names a repository by :hash, or a card by :key (after
@@ -26,10 +21,10 @@ const (
 // does not exist; with only read access, or as a viewer, a write gets forbidden. An agent token
 // is held to what both it and its member reach, and a read token to reads. The grants are read
 // on every request, so one taken back is gone from the next.
-func (a *api) repoAccess(n need) gin.HandlerFunc {
+func (a *api) repoAccess(n auth.Need) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		role, t := c.GetString(roleKey), a.caller(c).Token
-		if !needsGrant(role) && t == nil {
+		if !auth.NeedsGrant(role) && t == nil {
 			return
 		}
 		hash, what := c.Param("hash"), "repository "+c.Param("hash")
@@ -42,39 +37,39 @@ func (a *api) repoAccess(n need) gin.HandlerFunc {
 			what = "card " + key
 		}
 		ctx := c.Request.Context()
-		var may need
+		var may auth.Need
 		var reach bool
 		var err error
 		if t != nil {
-			may, reach, err = tokenRepoAccess(ctx, a.st, t, role, hash)
+			may, reach, err = auth.TokenRepoAccess(ctx, a.st, t, role, hash)
 		} else {
 			may, reach, err = a.memberRepoAccess(ctx, a.caller(c).ID, role, hash)
 		}
 		switch {
 		case err != nil:
 			a.fail(c, err)
-		case n == needManage && may < needManage:
+		case n == auth.NeedManage && may < auth.NeedManage:
 			a.fail(c, &core.Error{Code: core.Forbidden, Message: "only an owner or admin of this workspace can change a repository's setup"})
 		case !reach:
 			a.fail(c, &core.Error{Code: core.NotFound, Message: what + " not found"})
-		case n == needWrite && may < needWrite:
+		case n == auth.NeedWrite && may < auth.NeedWrite:
 			a.fail(c, &core.Error{Code: core.Forbidden, Message: "read-only access to repository " + hash})
 		}
 	}
 }
 
-// memberRepoAccess is what a member or viewer (user, of role) may do to repo hash: needRead or
-// needWrite, or reach false without a grant of it.
-func (a *api) memberRepoAccess(ctx context.Context, user int64, role, hash string) (need, bool, error) {
+// memberRepoAccess is what a member or viewer (user, of role) may do to repo hash: auth.NeedRead or
+// auth.NeedWrite, or reach false without a grant of it.
+func (a *api) memberRepoAccess(ctx context.Context, user int64, role, hash string) (auth.Need, bool, error) {
 	ws, _ := store.WorkspaceOf(ctx)
 	access, err := a.st.RepoAccess(ctx, ws, core.GrantMember, strconv.FormatInt(user, 10), hash)
 	if err != nil || access == "" {
-		return needRead, false, err
+		return auth.NeedRead, false, err
 	}
 	if role == core.RoleViewer || access != core.AccessWrite {
-		return needRead, true, nil
+		return auth.NeedRead, true, nil
 	}
-	return needWrite, true, nil
+	return auth.NeedWrite, true, nil
 }
 
 func (a *api) listGrants(c *gin.Context) {
@@ -109,7 +104,7 @@ func (a *api) setGrant(c *gin.Context) {
 		return
 	}
 	var in grantBody
-	if err := bind(c, &in); err != nil {
+	if err := reqctx.Bind(c, &in); err != nil {
 		a.fail(c, err)
 		return
 	}
@@ -127,12 +122,12 @@ func (a *api) removeGrant(c *gin.Context) {
 	in := grantBody{SubjectKind: c.Query("subjectKind"), Subject: c.Query("subject"), Repo: c.Query("repo")}
 	if c.Request.ContentLength != 0 {
 		in = grantBody{}
-		if err := bind(c, &in); err != nil {
+		if err := reqctx.Bind(c, &in); err != nil {
 			a.fail(c, err)
 			return
 		}
 		if in.Access != "" {
-			a.fail(c, invalid("unknown field access"))
+			a.fail(c, reqctx.Invalid("unknown field access"))
 			return
 		}
 	}

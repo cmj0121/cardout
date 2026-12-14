@@ -1,4 +1,6 @@
-package server
+// The agent skill files and their install indexes, served under /skill.
+
+package ops
 
 import (
 	"io/fs"
@@ -9,17 +11,18 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/core"
+	"github.com/cmj0121/cardout/internal/ui/reqctx"
 	"github.com/cmj0121/cardout/skill"
 )
 
 const markdownType = "text/markdown; charset=utf-8"
 
-// registerSkill serves the agent install indexes and each agent's skill files under /skill:
+// RegisterSkill serves the agent install indexes and each agent's skill files under /skill:
 // /skill/ the root index, /skill/<agent>/ that agent's index, /skill/<agent>/<file> its files, and
 // /skill/cardout/<file> the default agent's files, as before skills were served per agent.
-// The origin is serviceOrigin in service mode, otherwise the request Host, which hostGuard has
+// The origin is serviceOrigin in service mode, otherwise the request Host, which the host guard has
 // already checked. With bearer (service mode with a static token) its commands send the bearer header.
-func registerSkill(r *gin.Engine, logger zerolog.Logger, serviceOrigin string, bearer bool) {
+func RegisterSkill(r *gin.Engine, logger zerolog.Logger, serviceOrigin string, bearer bool) {
 	index := func(c *gin.Context, render func(origin string, bearer bool) ([]byte, error)) {
 		origin := serviceOrigin
 		if origin == "" {
@@ -27,15 +30,15 @@ func registerSkill(r *gin.Engine, logger zerolog.Logger, serviceOrigin string, b
 		}
 		out, err := render(origin, bearer)
 		if err != nil {
-			reqLog(c.Request.Context(), &logger).Error().Err(err).Msg("render skill index")
-			errorJSON(c, http.StatusInternalServerError, "internal", "internal error")
+			reqctx.Log(c.Request.Context(), &logger).Error().Err(err).Msg("render skill index")
+			reqctx.ErrorJSON(c, http.StatusInternalServerError, "internal", "internal error")
 			return
 		}
 		c.Header("Cache-Control", "no-cache")
 		c.Data(http.StatusOK, markdownType, out)
 	}
 	notFound := func(c *gin.Context) {
-		errorJSON(c, http.StatusNotFound, string(core.NotFound), "not found")
+		reqctx.ErrorJSON(c, http.StatusNotFound, string(core.NotFound), "not found")
 	}
 
 	r.GET("/skill", func(c *gin.Context) {

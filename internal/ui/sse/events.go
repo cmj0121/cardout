@@ -1,55 +1,75 @@
-// The event streams: what the broker publishes, sent to a board as Server-Sent Events.
-
-package server
+// Package sse sends what the broker publishes to a board as Server-Sent Events.
+package sse
 
 import (
 	"context"
 	"encoding/json"
 	"maps"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/app/notify"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/ui/reqctx"
 )
 
 // heartbeat is the interval between ": ping" comments on an idle event stream.
 var heartbeat = 25 * time.Second
 
-// streamCaps are the caps on open event streams New's broker enforces.
-var streamCaps = notify.DefaultCaps
-
-// events streams a repo's Changes as Server-Sent Events.
-func (a *api) events(c *gin.Context) {
-	if a.drain.Draining() {
-		refuseDraining(c)
-		return
-	}
-	hash := c.Param("hash")
-	if _, err := store.FindRepo(c.Request.Context(), a.st, hash); err != nil {
-		a.fail(c, err)
-		return
-	}
-	a.stream(c, hash)
+// Viewer is what a stream asks about its caller, answered by the API that authenticated them.
+type Viewer interface {
+	// Member is the caller's notify.MemberKey, which the caps on open streams count by.
+	Member(c *gin.Context) string
+	// Reach reads again what the caller reaches: base, the stream's workspace, limited to the
+	// repositories they see now. A core.NotFound error says they no longer reach the workspace
+	// (no longer a member, signed out, token revoked) and ends the stream; any other keeps it
+	// as it was.
+	Reach(c *gin.Context, base context.Context) (context.Context, error)
 }
 
-// allEvents streams the Changes of every repo as Server-Sent Events.
-func (a *api) allEvents(c *gin.Context) {
-	if a.drain.Draining() {
-		refuseDraining(c)
+// Streams serves the event streams of the repositories in st from broker.
+type Streams struct {
+	st     store.RepoLister
+	broker *notify.Broker
+	drain  *reqctx.Drain
+	logger zerolog.Logger
+}
+
+// New serves streams of broker's Changes; none starts once drain has begun.
+func New(st store.RepoLister, broker *notify.Broker, drain *reqctx.Drain, logger zerolog.Logger) *Streams {
+	return &Streams{st: st, broker: broker, drain: drain, logger: logger}
+}
+
+// Repo streams the Changes of repo hash that who sees.
+func (s *Streams) Repo(c *gin.Context, hash string, who Viewer) {
+	if s.drain.Draining() {
+		reqctx.RefuseDraining(c)
 		return
 	}
-	a.stream(c, notify.AllRepos)
+	if _, err := store.FindRepo(c.Request.Context(), s.st, hash); err != nil {
+		reqctx.Fail(c, &s.logger, err)
+		return
+	}
+	s.stream(c, hash, who)
+}
+
+// All streams the Changes of every repo that who sees.
+func (s *Streams) All(c *gin.Context, who Viewer) {
+	if s.drain.Draining() {
+		reqctx.RefuseDraining(c)
+		return
+	}
+	s.stream(c, notify.AllRepos, who)
 }
 
 // visible is the set of repos a stream's caller sees in its workspace, so a stream sends only
 // their Changes; it is read again on each change to the repositories and to access.
 type visible struct {
-	st     store.Store
+	st     store.RepoLister
 	ctx    context.Context // the request's, scoped to the workspace and limited to the caller's grants
 	hashes map[string]bool
 }
@@ -81,38 +101,11 @@ func (v *visible) sees(ch notify.Change) bool {
 	return v.hashes[ch.Repo]
 }
 
-// recheck reads the caller's role in the stream's workspace again, with the repos it now sees:
-// false when they are no longer a member, their session is signed out or expired, their agent
-// token is revoked or expired, or they no longer see the stream's repo. changed reports whether
-// the set of repos changed. A failed read keeps the stream as it was.
-func (a *api) recheck(c *gin.Context, base context.Context, hash string, v *visible) (ok, changed bool) {
-	if cred, _ := c.Get(credKey); cred == "session" && a.au != nil {
-		ck, err := c.Request.Cookie(sessionCookie)
-		if err != nil {
-			return false, false
-		}
-		s, err := a.au.lookup(base, ck.Value)
-		if core.CodeOf(err) == core.NotFound {
-			return false, false
-		}
-		if err != nil {
-			return true, false
-		}
-		c.Set(callerKey, a.au.caller(s))
-	}
-	if who := a.caller(c); who.Token != nil {
-		_, value, _ := strings.Cut(c.Request.Header.Get("Authorization"), " ")
-		t, err := a.st.AgentTokenAuth(base, value)
-		if core.CodeOf(err) == core.NotFound {
-			return false, false
-		}
-		if err != nil {
-			return true, false
-		}
-		who.Token = &t
-		c.Set(callerKey, who)
-	}
-	role, err := a.role(base, c, routeSlug(c))
+// recheck reads again what the caller reaches: false when who says they no longer reach the
+// workspace, or they no longer see the stream's repo. changed reports whether the set of repos
+// changed. A failed read keeps the stream as it was.
+func recheck(c *gin.Context, base context.Context, hash string, v *visible, who Viewer) (ok, changed bool) {
+	ctx, err := who.Reach(c, base)
 	if core.CodeOf(err) == core.NotFound {
 		return false, false
 	}
@@ -120,7 +113,7 @@ func (a *api) recheck(c *gin.Context, base context.Context, hash string, v *visi
 		return true, false
 	}
 	before := v.hashes
-	v.ctx = a.limit(base, c, role)
+	v.ctx = ctx
 	if v.load() != nil {
 		return true, false
 	}
@@ -134,30 +127,29 @@ func (a *api) recheck(c *gin.Context, base context.Context, hash string, v *visi
 // goes away, the server begins shutting down, or the caller no longer reaches the stream, which
 // an access change (Kind "members") and each ping check; no stream starts once the drain has
 // begun.
-func (a *api) stream(c *gin.Context, hash string) {
+func (s *Streams) stream(c *gin.Context, hash string, who Viewer) {
 	ctx := c.Request.Context()
 	ws, _ := store.WorkspaceOf(ctx)
-	v := &visible{st: a.st, ctx: ctx}
+	v := &visible{st: s.st, ctx: ctx}
 	if err := v.load(); err != nil {
-		a.fail(c, err)
+		reqctx.Fail(c, &s.logger, err)
 		return
 	}
 	base := store.InWorkspace(context.Background(), ws)
-	who := a.caller(c)
-	changes, cancel, ok := a.broker.Subscribe(notify.Subscriber{Workspace: ws, Member: notify.MemberKey(who.ID, who.Login), Repo: hash})
+	changes, cancel, ok := s.broker.Subscribe(notify.Subscriber{Workspace: ws, Member: who.Member(c), Repo: hash})
 	if !ok {
-		reqLog(c.Request.Context(), &a.logger).Debug().Str("repo", hash).Int64("workspace", ws).Msg("event stream refused: too many live streams")
-		errorJSON(c, http.StatusServiceUnavailable, "unavailable", "too many live streams")
+		reqctx.Log(c.Request.Context(), &s.logger).Debug().Str("repo", hash).Int64("workspace", ws).Msg("event stream refused: too many live streams")
+		reqctx.ErrorJSON(c, http.StatusServiceUnavailable, "unavailable", "too many live streams")
 		return
 	}
 	defer cancel()
 	start, reason := time.Now(), "write error"
-	reqLog(c.Request.Context(), &a.logger).Debug().Str("repo", hash).Msg("event stream started")
+	reqctx.Log(c.Request.Context(), &s.logger).Debug().Str("repo", hash).Msg("event stream started")
 	defer func() {
-		reqLog(c.Request.Context(), &a.logger).Debug().Str("repo", hash).Dur("duration", time.Since(start)).Str("reason", reason).Msg("event stream ended")
+		reqctx.Log(c.Request.Context(), &s.logger).Debug().Str("repo", hash).Dur("duration", time.Since(start)).Str("reason", reason).Msg("event stream ended")
 	}()
 
-	stop := stopDone(ctx)
+	stop := reqctx.StopDone(ctx)
 	rc := http.NewResponseController(c.Writer)
 	_ = rc.SetReadDeadline(time.Time{}) // ErrNotSupported leaves no deadline to lift
 
@@ -195,7 +187,7 @@ func (a *api) stream(c *gin.Context, hash string) {
 			return
 		case ch := <-changes:
 			if ch.Kind == "members" {
-				ok, changed := a.recheck(c, base, hash, v)
+				ok, changed := recheck(c, base, hash, v, who)
 				if !ok {
 					reason = "access revoked"
 					return
@@ -211,7 +203,7 @@ func (a *api) stream(c *gin.Context, hash string) {
 			}
 			block = change(ch)
 		case <-ping.C:
-			if ok, _ := a.recheck(c, base, hash, v); !ok {
+			if ok, _ := recheck(c, base, hash, v, who); !ok {
 				reason = "access revoked"
 				return
 			}

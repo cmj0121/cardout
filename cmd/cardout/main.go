@@ -32,9 +32,12 @@ import (
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/safego"
 	"github.com/cmj0121/cardout/internal/secret"
-	"github.com/cmj0121/cardout/internal/server"
 	"github.com/cmj0121/cardout/internal/store"
 	"github.com/cmj0121/cardout/internal/store/sqlstore"
+	"github.com/cmj0121/cardout/internal/ui/auth"
+	"github.com/cmj0121/cardout/internal/ui/ops"
+	"github.com/cmj0121/cardout/internal/ui/reqctx"
+	"github.com/cmj0121/cardout/internal/ui/server"
 	"github.com/cmj0121/cardout/internal/version"
 	"github.com/cmj0121/cardout/web"
 )
@@ -156,15 +159,15 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	if service {
 		servicePublic = publicURL
 	}
-	auth, err := authConfig(logger, c.Listen, box != nil, servicePublic)
+	authCfg, err := authConfig(logger, c.Listen, box != nil, servicePublic)
 	if err != nil {
 		return err
 	}
-	svc, err := serviceConfig(service, proxies, auth != nil)
+	svc, err := serviceConfig(service, proxies, authCfg != nil)
 	if err != nil {
 		return err
 	}
-	if svc != nil && auth != nil && strings.HasPrefix(publicURL, "https://") && len(svc.TrustedProxies) == 0 {
+	if svc != nil && authCfg != nil && strings.HasPrefix(publicURL, "https://") && len(svc.TrustedProxies) == 0 {
 		return errors.New("GitHub sign-in on an https:// --public-url needs --trusted-proxy (or " + trustedProxyEnv +
 			"): cardout serves no TLS, so the TLS proxy in front must be trusted for Secure cookies and the sign-in origin")
 	}
@@ -198,8 +201,8 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	if app != nil {
 		ghApp := gitsrc.NewApp(nil, api, app.id, app.key, logger)
 		opts = append(opts, server.WithGitHubApp(ghApp, app.webhookSecret))
-		if auth != nil {
-			verified, err := checkAppClientID(ghApp, app.id, auth.ClientID, logger)
+		if authCfg != nil {
+			verified, err := checkAppClientID(ghApp, app.id, authCfg.ClientID, logger)
 			if err != nil {
 				return err
 			}
@@ -208,22 +211,22 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 			}
 		}
 		ev := logger.Info()
-		if auth == nil {
+		if authCfg == nil {
 			ev = logger.Warn()
 		}
-		ev.Int64("app_id", app.id).Bool("sign_in", auth != nil).
+		ev.Int64("app_id", app.id).Bool("sign_in", authCfg != nil).
 			Msg("GitHub App enabled; workspaces link an installation from the board, which needs GitHub sign-in")
 	}
-	if auth != nil {
-		auth.Endpoint = signIn
-		opts = append(opts, server.WithAuth(*auth))
-		logger.Info().Str("callback", auth.CallbackURL).Msg("GitHub sign-in enabled")
+	if authCfg != nil {
+		authCfg.Endpoint = signIn
+		opts = append(opts, server.WithAuth(*authCfg))
+		logger.Info().Str("callback", authCfg.CallbackURL).Msg("GitHub sign-in enabled")
 	}
 	if svc != nil {
 		opts = append(opts, server.WithService(*svc))
 		callback := "none (GitHub sign-in off; the board cannot sign in)"
-		if auth != nil {
-			callback = auth.CallbackURL
+		if authCfg != nil {
+			callback = authCfg.CallbackURL
 		}
 		logger.Info().Str("mode", c.Mode).Str("public_url", publicURL).Str("callback", callback).
 			Str("owner", svc.Owner).Strs("trusted_proxies", proxies).Msg("service mode configured")
@@ -293,7 +296,7 @@ var drainTimeout = 5 * time.Second
 // lifecycle sequences a graceful stop: drain is done on the first signal, once flag has
 // started; stop is done drainTimeout later or on a second signal, whichever comes first.
 type lifecycle struct {
-	flag  *server.Drain
+	flag  *reqctx.Drain
 	drain context.Context
 	stop  context.Context
 }
@@ -303,7 +306,7 @@ type lifecycle struct {
 func watchSignals(sigs <-chan os.Signal, logger zerolog.Logger) lifecycle {
 	drain, startDrain := context.WithCancel(context.Background())
 	stop, stopNow := context.WithCancel(context.Background())
-	lc := lifecycle{flag: &server.Drain{}, drain: drain, stop: stop}
+	lc := lifecycle{flag: &reqctx.Drain{}, drain: drain, stop: stop}
 	safego.Go(logger, "signal watch", func() {
 		defer stopNow()
 		sig, ok := <-sigs
@@ -384,7 +387,7 @@ const (
 // public origin) the callback is on the public host; otherwise it must reach this server
 // on listen's port through a loopback host, as the Host guard accepts, and a non-loopback
 // listen (e.g. a container's 0.0.0.0) leaves sign-in off with a warning.
-func authConfig(logger zerolog.Logger, listen string, hasSecret bool, servicePublic string) (*server.AuthConfig, error) {
+func authConfig(logger zerolog.Logger, listen string, hasSecret bool, servicePublic string) (*auth.Config, error) {
 	id, sec := os.Getenv(githubClientIDEnv), os.Getenv(githubClientSecretEnv)
 	if err := os.Unsetenv(githubClientSecretEnv); err != nil {
 		return nil, err
@@ -423,7 +426,7 @@ func authConfig(logger zerolog.Logger, listen string, hasSecret bool, servicePub
 		if port == "80" {
 			hostPort = strings.TrimSuffix(hostPort, ":80")
 		}
-		return &server.AuthConfig{ClientID: id, ClientSecret: sec, CallbackURL: "http://" + hostPort + callbackPath}, nil
+		return &auth.Config{ClientID: id, ClientSecret: sec, CallbackURL: "http://" + hostPort + callbackPath}, nil
 	}
 	u, err := url.Parse(callback)
 	if err != nil || u.Scheme != "http" || u.Path != callbackPath || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
@@ -438,15 +441,15 @@ func authConfig(logger zerolog.Logger, listen string, hasSecret bool, servicePub
 	if !loopback || cbPort != port {
 		return nil, fmt.Errorf("%s must be on a loopback host at the --listen port %s (sign-in is local-only)", githubCallbackEnv, port)
 	}
-	return &server.AuthConfig{ClientID: id, ClientSecret: sec, CallbackURL: callback}, nil
+	return &auth.Config{ClientID: id, ClientSecret: sec, CallbackURL: callback}, nil
 }
 
 // serviceCallback is the service-mode AuthConfig: the callback defaults to the public origin's,
 // and an override must be on the public host, over https (http only on a loopback host).
-func serviceCallback(id, sec, public string) (*server.AuthConfig, error) {
+func serviceCallback(id, sec, public string) (*auth.Config, error) {
 	callback := os.Getenv(githubCallbackEnv)
 	if callback == "" {
-		return &server.AuthConfig{ClientID: id, ClientSecret: sec, CallbackURL: public + callbackPath}, nil
+		return &auth.Config{ClientID: id, ClientSecret: sec, CallbackURL: public + callbackPath}, nil
 	}
 	u, err := url.Parse(callback)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Path != callbackPath || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
@@ -462,7 +465,7 @@ func serviceCallback(id, sec, public string) (*server.AuthConfig, error) {
 	if !plainOK(callback) {
 		return nil, fmt.Errorf("%s must be https:// (http:// only on a loopback host such as localhost)", githubCallbackEnv)
 	}
-	return &server.AuthConfig{ClientID: id, ClientSecret: sec, CallbackURL: callback}, nil
+	return &auth.Config{ClientID: id, ClientSecret: sec, CallbackURL: callback}, nil
 }
 
 // plainOK reports whether raw is https, or http on a loopback host (localhost, 127.0.0.1, [::1]).
@@ -584,9 +587,9 @@ const (
 	rateIPEnv        = "CARDOUT_RATE_LIMIT_IP"
 )
 
-// rateLimits reads the request rate limits, each server.DefaultRateLimits' when unset.
-func rateLimits() (server.RateLimits, error) {
-	l := server.DefaultRateLimits
+// rateLimits reads the request rate limits, each ops.DefaultRateLimits' when unset.
+func rateLimits() (ops.RateLimits, error) {
+	l := ops.DefaultRateLimits
 	for _, f := range []struct {
 		env string
 		dst *int
@@ -732,7 +735,7 @@ func envList(name string) []string {
 
 // serviceConfig reads the service-mode credentials and removes the token from the environment;
 // nil outside service mode. signIn tells whether GitHub sign-in is on, which needs the owner.
-func serviceConfig(service bool, proxies []string, signIn bool) (*server.ServiceConfig, error) {
+func serviceConfig(service bool, proxies []string, signIn bool) (*auth.ServiceConfig, error) {
 	token, owner := os.Getenv(tokenEnv), os.Getenv(ownerEnv)
 	if err := os.Unsetenv(tokenEnv); err != nil {
 		return nil, err
@@ -750,7 +753,7 @@ func serviceConfig(service bool, proxies []string, signIn bool) (*server.Service
 	case signIn && !isEmail(owner):
 		return nil, fmt.Errorf("%s must be the owner's email address (verified on their GitHub account), not a GitHub login", ownerEnv)
 	}
-	cfg := &server.ServiceConfig{Token: token, Owner: owner}
+	cfg := &auth.ServiceConfig{Token: token, Owner: owner}
 	for _, p := range proxies {
 		prefix, err := netip.ParsePrefix(p)
 		if err != nil {

@@ -1,4 +1,6 @@
-package server
+// Exporting a workspace to a board file and importing one back.
+
+package httpapi
 
 import (
 	"bytes"
@@ -12,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/cmj0121/cardout/internal/core"
+	"github.com/cmj0121/cardout/internal/ui/reqctx"
 )
 
 // exportWorkspace answers the request's workspace as a cardout-board file to download, to its
@@ -61,7 +64,7 @@ func (a *api) importWorkspace(c *gin.Context) {
 	if v := c.Query("dry_run"); v != "" {
 		dry, err := strconv.ParseBool(v)
 		if err != nil {
-			a.fail(c, invalid("dry_run must be true or false"))
+			a.fail(c, reqctx.Invalid("dry_run must be true or false"))
 			return
 		}
 		opt.DryRun = dry
@@ -72,7 +75,7 @@ func (a *api) importWorkspace(c *gin.Context) {
 	}
 	p, err := a.st.ImportWorkspace(c.Request.Context(), id, body, opt)
 	if _, big := errors.AsType[*http.MaxBytesError](err); big {
-		errorJSON(c, http.StatusRequestEntityTooLarge, "too_large", importTooLarge)
+		reqctx.ErrorJSON(c, http.StatusRequestEntityTooLarge, "too_large", importTooLarge)
 		return
 	}
 	respond(a, c, http.StatusOK, p, err)

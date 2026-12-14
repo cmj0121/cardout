@@ -15,8 +15,8 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/core"
-	"github.com/cmj0121/cardout/internal/server"
 	"github.com/cmj0121/cardout/internal/store/sqlstore"
+	"github.com/cmj0121/cardout/internal/ui/reqctx"
 )
 
 // useSQLite points the database settings at a fresh SQLite file and returns its path.
@@ -333,7 +333,7 @@ func TestStandbyProbes(t *testing.T) {
 	}
 	addr := ln.Addr().String()
 	ln.Close()
-	drain := &server.Drain{}
+	drain := &reqctx.Drain{}
 	s, err := listenStandby(addr, drain, zerolog.Nop())
 	if err != nil {
 		t.Fatal(err)
