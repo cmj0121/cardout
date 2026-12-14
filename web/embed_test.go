@@ -101,7 +101,7 @@ func TestAssetsOverHTTP(t *testing.T) {
 
 func TestAssetsContainsStaticFiles(t *testing.T) {
 	assets := Assets()
-	for _, name := range []string{"index.html", "app.js", "style.css", "logo.svg", "vendor/marked/marked.esm.js", "vendor/marked/LICENSE", "js/lib/i18n.js", "js/views/board.js", "js/locales/en.js", "js/locales/zh-TW.js"} {
+	for _, name := range []string{"index.html", "app.js", "css/tokens.css", "css/oauth.css", "logo.svg", "vendor/marked/marked.esm.js", "vendor/marked/LICENSE", "js/lib/i18n.js", "js/views/board.js", "js/locales/en.js", "js/locales/zh-TW.js"} {
 		if _, err := fs.Stat(assets, name); err != nil {
 			t.Errorf("Assets() missing %q: %v", name, err)
 		}

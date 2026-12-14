@@ -5,6 +5,7 @@ import { iconAction } from "../../static/js/lib/dom.js";
 import { TYPES } from "../../static/js/lib/model.js";
 import { createFakeApi } from "../support/fake-api.js";
 import { installDom } from "../support/fake-dom.js";
+import { readCss } from "../support/sources.js";
 import {
   actionHash,
   activePick,
@@ -2174,12 +2175,8 @@ test("a tile names its type and agent in zh-TW too", () => {
   }
 });
 
-test("style.css never toggles a tile's layout on hover or focus", async () => {
-  const { readFileSync } = await import("node:fs");
-  const css = readFileSync(
-    new URL("../../static/style.css", import.meta.url),
-    "utf8",
-  );
+test("the stylesheet never toggles a tile's layout on hover or focus", () => {
+  const css = readCss();
   assert.doesNotMatch(css, /tile-detail/);
   assert.doesNotMatch(
     css,
@@ -2200,12 +2197,8 @@ test("style.css never toggles a tile's layout on hover or focus", async () => {
   );
 });
 
-test("style.css floats the notice over blurred columns, inside the stage, phone-wide at most", async () => {
-  const { readFileSync } = await import("node:fs");
-  const css = readFileSync(
-    new URL("../../static/style.css", import.meta.url),
-    "utf8",
-  );
+test("the stylesheet floats the notice over blurred columns, inside the stage, phone-wide at most", () => {
+  const css = readCss();
   assert.doesNotMatch(css, /\.board\[hidden\]/, "the columns are never hidden");
   assert.match(css, /\.board-veiled \{[^}]*filter: blur\(/);
   assert.match(

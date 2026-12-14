@@ -3,17 +3,12 @@
 // name and a tip. Read from the sources, so a new view is checked as well.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
-
-const VIEWS = new URL("../../static/js/views/", import.meta.url);
-const STATIC = new URL("../../static/", import.meta.url);
+import { readCss, readModules, readStatic } from "../support/sources.js";
 
 const SOURCES = [
-  ...readdirSync(VIEWS)
-    .filter((f) => f.endsWith(".js") && !f.endsWith(".test.js"))
-    .map((f) => [`views/${f}`, readFileSync(new URL(f, VIEWS), "utf8")]),
-  ["app.js", readFileSync(new URL("app.js", STATIC), "utf8")],
-  ["toast.js", readFileSync(new URL("js/lib/toast.js", STATIC), "utf8")],
+  ...readModules("js/views/"),
+  ["app.js", readStatic("app.js")],
+  ["js/lib/toast.js", readStatic("js/lib/toast.js")],
 ];
 
 // The text of the balanced (...) or {...} that opens at src[start].
@@ -76,7 +71,6 @@ test("every iconAction call names its control", () => {
 });
 
 test("the old tooltip classes are gone, in the views and the stylesheet", () => {
-  const css = readFileSync(new URL("style.css", STATIC), "utf8");
-  for (const [file, src] of [...SOURCES, ["style.css", css]])
+  for (const [file, src] of [...SOURCES, ["css/", readCss()]])
     assert.doesNotMatch(src, /\.?(icon|pick|check)-tip\b(?!-)/, file);
 });

@@ -4,12 +4,9 @@
 // chain fails here first.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readCss } from "../support/sources.js";
 
-const CSS = readFileSync(
-  new URL("../../static/style.css", import.meta.url),
-  "utf8",
-).replace(/\/\*[\s\S]*?\*\//g, "");
+const CSS = readCss().replace(/\/\*[\s\S]*?\*\//g, "");
 
 // The declarations of every top-level rule (outside any at-rule) whose
 // selector list holds `selector`, later rules overriding earlier ones.
