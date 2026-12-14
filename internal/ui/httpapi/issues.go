@@ -1,4 +1,6 @@
-package server
+// Importing a repository's open GitHub issues as cards.
+
+package httpapi
 
 import (
 	"context"
@@ -14,6 +16,8 @@ import (
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/ui/auth"
+	"github.com/cmj0121/cardout/internal/ui/reqctx"
 )
 
 // issuesTimeout caps listing a repository's open issues, every page included.
@@ -22,7 +26,7 @@ var issuesTimeout = 60 * time.Second
 // issueImporter files a repository's open GitHub issues as cards, for a signed-in person only.
 type issueImporter struct {
 	*api
-	au *auth
+	au *auth.SignIn
 	gh gitsrc.GitHubAPI
 }
 
@@ -32,12 +36,12 @@ type issueImporter struct {
 // import.
 func (p *issueImporter) importIssues(c *gin.Context) {
 	if p.au == nil || p.gh == nil {
-		errorJSON(c, http.StatusNotFound, string(core.NotFound), "GitHub sign-in is not configured")
+		reqctx.ErrorJSON(c, http.StatusNotFound, string(core.NotFound), "GitHub sign-in is not configured")
 		return
 	}
-	s, err := p.au.current(c.Request)
+	s, err := p.au.Current(c.Request)
 	if err != nil {
-		p.au.unauthorized(c, err)
+		p.au.Unauthorized(c, err)
 		return
 	}
 	ctx := c.Request.Context()
@@ -52,12 +56,12 @@ func (p *issueImporter) importIssues(c *gin.Context) {
 		u, err = core.ParseRepoURL(*repo.URL)
 	}
 	if repo.URL == nil || err != nil || !u.GitHub || u.Owner == "" {
-		errorJSON(c, http.StatusBadRequest, string(core.Invalid), "only a repository on github.com has GitHub issues to import")
+		reqctx.ErrorJSON(c, http.StatusBadRequest, string(core.Invalid), "only a repository on github.com has GitHub issues to import")
 		return
 	}
 	token, inst, err := p.creds.TokenOf(ctx, hash, u)
 	if _, ok := errors.AsType[*gitsrc.ReadError](err); ok {
-		errorJSON(c, http.StatusBadGateway, "unavailable", issuesMessage(ctx, err))
+		reqctx.ErrorJSON(c, http.StatusBadGateway, "unavailable", issuesMessage(ctx, err))
 		return
 	}
 	if err != nil {
@@ -65,7 +69,7 @@ func (p *issueImporter) importIssues(c *gin.Context) {
 		return
 	}
 	if token == "" {
-		errorJSON(c, http.StatusConflict, string(core.Conflict),
+		reqctx.ErrorJSON(c, http.StatusConflict, string(core.Conflict),
 			"this repository has no GitHub token: add one under Source, or sign in with GitHub to lend it yours")
 		return
 	}
@@ -74,14 +78,14 @@ func (p *issueImporter) importIssues(c *gin.Context) {
 	issues, err := p.gh.RepoIssues(lctx, token, u.Owner+"/"+u.Name)
 	if err != nil {
 		p.creds.RateLimited(inst, err)
-		ev := reqLog(c.Request.Context(), &p.logger).Warn().Str("repo", hash).Str("login", s.Login)
+		ev := reqctx.Log(c.Request.Context(), &p.logger).Warn().Str("repo", hash).Str("login", s.Login)
 		if e, ok := errors.AsType[*gitsrc.ReadError](err); ok {
 			ev = ev.Str("reason", e.Reason)
 		} else {
 			ev = ev.Err(err)
 		}
 		ev.Msg("github issue import: issues not readable")
-		errorJSON(c, http.StatusBadGateway, "unavailable", issuesMessage(lctx, err))
+		reqctx.ErrorJSON(c, http.StatusBadGateway, "unavailable", issuesMessage(lctx, err))
 		return
 	}
 	in := make([]core.NewIssue, 0, len(issues))

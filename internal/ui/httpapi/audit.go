@@ -1,4 +1,6 @@
-package server
+// The audit log routes, and the middleware that marks a request as audited.
+
+package httpapi
 
 import (
 	"net/http"
@@ -8,12 +10,13 @@ import (
 
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/ui/reqctx"
 )
 
 // audited records the request's caller as the actor of the audit rows its changes write: the
 // person signed in, an agent token under its own name on behalf of its member, else local.
 func (a *api) audited(c *gin.Context) {
-	by := actor(c)
+	by := reqctx.Actor(c)
 	if t := a.caller(c).Token; t != nil {
 		by = core.Actor{Kind: "agent", Name: t.Name, Member: t.Login}
 	}
@@ -24,12 +27,12 @@ func (a *api) audited(c *gin.Context) {
 func auditPage(c *gin.Context) (before int64, limit int, err error) {
 	if v := c.Query("before"); v != "" {
 		if before, err = strconv.ParseInt(v, 10, 64); err != nil || before <= 0 {
-			return 0, 0, invalid("before must be a positive sequence number")
+			return 0, 0, reqctx.Invalid("before must be a positive sequence number")
 		}
 	}
 	if v := c.Query("limit"); v != "" {
 		if limit, err = strconv.Atoi(v); err != nil || limit < 1 || limit > core.MaxAuditPage {
-			return 0, 0, invalid("limit must be 1 to " + strconv.Itoa(core.MaxAuditPage))
+			return 0, 0, reqctx.Invalid("limit must be 1 to " + strconv.Itoa(core.MaxAuditPage))
 		}
 	}
 	return before, limit, nil

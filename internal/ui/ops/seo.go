@@ -1,13 +1,13 @@
-package server
+// The public SEO surface: robots.txt, the sitemaps and the entry pages of public repositories.
+
+package ops
 
 import (
 	"bytes"
 	"context"
 	"encoding/xml"
-	"fmt"
 	"html/template"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -15,6 +15,7 @@ import (
 
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/ui/reqctx"
 )
 
 const (
@@ -22,30 +23,6 @@ const (
 	xmlType  = "application/xml; charset=utf-8"
 	htmlType = "text/html; charset=utf-8"
 )
-
-// ParsePublicURL validates a --public-url value: an absolute http(s) URL with
-// a host and no path, query, fragment or userinfo. The trailing "/" is trimmed.
-func ParsePublicURL(raw string) (string, error) {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return "", fmt.Errorf("invalid public URL %q: %w", raw, err)
-	}
-	switch {
-	case u.Scheme != "http" && u.Scheme != "https":
-		return "", fmt.Errorf("public URL %q must use http or https", raw)
-	case u.Host == "" || u.Hostname() == "":
-		return "", fmt.Errorf("public URL %q has no host", raw)
-	case u.User != nil:
-		return "", fmt.Errorf("public URL %q must not contain userinfo", raw)
-	case u.Path != "" && u.Path != "/", u.RawPath != "":
-		return "", fmt.Errorf("public URL %q must not have a path", raw)
-	case u.RawQuery != "" || u.ForceQuery:
-		return "", fmt.Errorf("public URL %q must not have a query", raw)
-	case u.Fragment != "" || strings.Contains(raw, "#"):
-		return "", fmt.Errorf("public URL %q must not have a fragment", raw)
-	}
-	return u.Scheme + "://" + u.Host, nil
-}
 
 // seoStore is what the public pages read: the repositories and their cards' counts.
 type seoStore interface {
@@ -100,10 +77,10 @@ func slugOf(repo core.Repo) string {
 // pagePath is the entry page path of repo: /w/<slug>/r/<HASH>.
 func pagePath(repo core.Repo) string { return "/w/" + slugOf(repo) + "/r/" + repo.Hash }
 
-// registerSEO serves robots.txt, the sitemaps and the /w/:slug/r/:hash entry pages of
+// RegisterSEO serves robots.txt, the sitemaps and the /w/:slug/r/:hash entry pages of
 // public repos, and redirects the old /r/:hash to them. The origin is publicURL, else
-// the request Host (hostGuard checked it).
-func registerSEO(r *gin.Engine, logger zerolog.Logger, st seoStore, publicURL string) {
+// the request Host (the host guard checked it).
+func RegisterSEO(r *gin.Engine, logger zerolog.Logger, st seoStore, publicURL string) {
 	getHead := []string{http.MethodGet, http.MethodHead}
 	origin := func(c *gin.Context) string {
 		if publicURL != "" {
@@ -116,7 +93,7 @@ func registerSEO(r *gin.Engine, logger zerolog.Logger, st seoStore, publicURL st
 		c.Data(status, typ, body)
 	}
 	internal := func(c *gin.Context, err error) {
-		reqLog(c.Request.Context(), &logger).Error().Err(err).Str("path", c.Request.URL.Path).Msg("seo request failed")
+		reqctx.Log(c.Request.Context(), &logger).Error().Err(err).Str("path", c.Request.URL.Path).Msg("seo request failed")
 		serve(c, http.StatusInternalServerError, textType, []byte("internal error\n"))
 	}
 	public := func(c *gin.Context) ([]core.Repo, bool) {

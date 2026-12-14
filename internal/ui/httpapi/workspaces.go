@@ -1,4 +1,6 @@
-package server
+// The workspaces a caller reaches, and their role in the one a request names.
+
+package httpapi
 
 import (
 	"cmp"
@@ -10,23 +12,12 @@ import (
 
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/ui/auth"
+	"github.com/cmj0121/cardout/internal/ui/reqctx"
 )
 
-// DefaultWorkspacesPerUser is how many workspaces one login may own when WithWorkspaces is not given.
+// DefaultWorkspacesPerUser is how many workspaces one login may own unless the server is told otherwise.
 const DefaultWorkspacesPerUser = 3
-
-// WithWorkspaces sets how many workspaces one login may own; 0 turns creating them off.
-func WithWorkspaces(perUser int) Option {
-	return func(o *options) { o.workspaces = max(perUser, 0) }
-}
-
-// workspaceSlug maps a request's workspace to the store's: "" for the default one.
-func workspaceSlug(slug string) string {
-	if slug == "default" {
-		return ""
-	}
-	return slug
-}
 
 // roleKey carries, in a gin context, the caller's role in the request's workspace.
 const roleKey = "cardout.role"
@@ -37,7 +28,7 @@ func (a *api) inDefault(c *gin.Context) { a.enter(c, "") }
 
 // inWorkspace scopes the request to workspace :slug. One that does not exist, or that the caller
 // is not a member of, answers not_found, as does every workspace but the default for an agent.
-func (a *api) inWorkspace(c *gin.Context) { a.enter(c, workspaceSlug(c.Param("slug"))) }
+func (a *api) inWorkspace(c *gin.Context) { a.enter(c, auth.WorkspaceSlug(c.Param("slug"))) }
 
 // enter scopes the request to workspace slug ("" = default) and records the caller's role in
 // it, read again on every request, so a member removed or demoted is so from the next one.
@@ -55,7 +46,7 @@ func (a *api) enter(c *gin.Context, slug string) {
 			return
 		}
 	}
-	if a.service && c.GetString(credKey) != "" && !a.limits.inWorkspace(c, id) {
+	if a.service && reqctx.Cred(c) != "" && !a.limits.InWorkspace(c, id) {
 		return
 	}
 	c.Set(roleKey, role)
@@ -67,17 +58,12 @@ func (a *api) enter(c *gin.Context, slug string) {
 // An agent token is limited to what both it and its member reach.
 func (a *api) limit(ctx context.Context, c *gin.Context, role string) context.Context {
 	if t := a.caller(c).Token; t != nil {
-		return tokenLimit(ctx, t, role)
+		return auth.TokenLimit(ctx, t, role)
 	}
-	if !needsGrant(role) {
+	if !auth.NeedsGrant(role) {
 		return ctx
 	}
 	return store.AsGrantee(ctx, core.GrantMember, strconv.FormatInt(a.caller(c).ID, 10))
-}
-
-// needsGrant reports whether role reaches a repository only through a grant.
-func needsGrant(role string) bool {
-	return role != core.RoleOwner && role != core.RoleAdmin
 }
 
 // role is the caller's role in workspace slug ("" = default); NotFound when they are not a
@@ -112,24 +98,24 @@ func (a *api) role(ctx context.Context, c *gin.Context, slug string) (string, er
 
 // routeSlug is the workspace the request's route names: "" for /api/v1/... and the default one.
 func routeSlug(c *gin.Context) string {
-	return workspaceSlug(c.Param("slug"))
+	return auth.WorkspaceSlug(c.Param("slug"))
 }
 
 // caller is the person making the request: the one a gate authenticated, else, in local mode
 // where the gate names only a browser's writes, the session cookie's; zero for none (local mode
 // without sign-in, or an agent).
-func (a *api) caller(c *gin.Context) caller {
-	if v, ok := c.Get(callerKey); ok {
-		return v.(caller)
+func (a *api) caller(c *gin.Context) reqctx.Caller {
+	if who, ok := reqctx.CallerOf(c); ok {
+		return who
 	}
-	if actor(c) != localActor || a.au == nil {
-		return caller{}
+	if reqctx.Actor(c) != reqctx.LocalActor || a.au == nil {
+		return reqctx.Caller{}
 	}
-	s, err := a.au.current(c.Request)
+	s, err := a.au.Current(c.Request)
 	if err != nil {
-		return caller{}
+		return reqctx.Caller{}
 	}
-	return a.au.caller(s)
+	return a.au.Caller(s)
 }
 
 // workspaces lists the caller's workspaces with their role in each. Outside service mode
@@ -150,7 +136,7 @@ func (a *api) workspaces(ctx context.Context, c *gin.Context) ([]core.Workspace,
 			continue
 		}
 		if who.Token != nil {
-			if id, err := a.st.WorkspaceID(ctx, workspaceSlug(w.Slug)); err != nil || id != who.Token.Workspace {
+			if id, err := a.st.WorkspaceID(ctx, auth.WorkspaceSlug(w.Slug)); err != nil || id != who.Token.Workspace {
 				continue
 			}
 		}
@@ -186,7 +172,7 @@ func (a *api) createWorkspace(c *gin.Context) {
 		Slug string `json:"slug"`
 		Name string `json:"name"`
 	}
-	if err := bind(c, &in); err != nil {
+	if err := reqctx.Bind(c, &in); err != nil {
 		a.fail(c, err)
 		return
 	}
@@ -204,7 +190,7 @@ func (a *api) createWorkspace(c *gin.Context) {
 // deleteWorkspace removes workspace :slug and all its data; the caller must be a person on the
 // board who owns it and confirms the slug, as {"confirm": slug} or ?confirm=slug.
 func (a *api) deleteWorkspace(c *gin.Context) {
-	if !boardSession(c) {
+	if !reqctx.BoardSession(c) {
 		a.fail(c, &core.Error{Code: core.Forbidden, Message: "only a person on the board can delete a workspace"})
 		return
 	}
@@ -213,7 +199,7 @@ func (a *api) deleteWorkspace(c *gin.Context) {
 		var in struct {
 			Confirm string `json:"confirm"`
 		}
-		if err := bind(c, &in); err != nil {
+		if err := reqctx.Bind(c, &in); err != nil {
 			a.fail(c, err)
 			return
 		}

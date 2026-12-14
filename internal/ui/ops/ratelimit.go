@@ -1,4 +1,6 @@
-package server
+// The request rate limits: by credential, by workspace and by address.
+
+package ops
 
 import (
 	"math"
@@ -10,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cmj0121/cardout/internal/ui/reqctx"
+	"github.com/cmj0121/cardout/internal/ui/surface"
 	"github.com/gin-gonic/gin"
 	"golang.org/x/time/rate"
 )
@@ -17,19 +21,14 @@ import (
 // RateLimits are requests per minute, each a bucket that refills evenly over the minute; 0
 // turns one off. Token counts each credential (agent token, the static bearer, a session's
 // account), Workspace each workspace in service mode, and IP each address (an IPv6 one by its /64)
-// of a request that carries no credential or a bad one; a request remoteGate lets through as local
+// of a request that carries no credential or a bad one; a request the remote gate lets through as local
 // is never limited outside service mode.
 type RateLimits struct {
 	Token, Workspace, IP int
 }
 
-// DefaultRateLimits are the limits when WithRateLimits is not given.
+// DefaultRateLimits are the limits a server has unless it is given others.
 var DefaultRateLimits = RateLimits{Token: 600, Workspace: 3000, IP: 120}
-
-// WithRateLimits sets the request rate limits.
-func WithRateLimits(l RateLimits) Option {
-	return func(o *options) { o.limits = l }
-}
 
 // rateNow is the clock of the rate limits.
 var rateNow = time.Now
@@ -42,7 +41,7 @@ var maxBuckets = 100_000
 const evictScan = 8
 
 // evict drops one bucket, a full one when the first evictScan hold one.
-func (k *keyed) evict(now time.Time) {
+func (k *Keyed) evict(now time.Time) {
 	var victim string
 	n := 0
 	for old, b := range k.buckets {
@@ -60,8 +59,8 @@ func (k *keyed) evict(now time.Time) {
 	delete(k.buckets, victim)
 }
 
-// keyed is one rate limit, a bucket per key; a nil one allows everything.
-type keyed struct {
+// Keyed is one rate limit, a bucket per key; a nil one allows everything.
+type Keyed struct {
 	perMinute int
 	mu        sync.Mutex
 	buckets   map[string]*bucket
@@ -73,16 +72,18 @@ type bucket struct {
 	seen time.Time
 }
 
-func newKeyed(perMinute int) *keyed {
+// NewKeyed is a limit of perMinute requests a minute for each key; nil, which allows everything,
+// when perMinute is not positive.
+func NewKeyed(perMinute int) *Keyed {
 	if perMinute <= 0 {
 		return nil
 	}
-	return &keyed{perMinute: perMinute, buckets: map[string]*bucket{}}
+	return &Keyed{perMinute: perMinute, buckets: map[string]*bucket{}}
 }
 
-// allow takes one request from key's bucket; when it is empty, ok is false and wait is how long
+// Allow takes one request from key's bucket; when it is empty, ok is false and wait is how long
 // until it holds one again.
-func (k *keyed) allow(key string) (wait time.Duration, ok bool) {
+func (k *Keyed) Allow(key string) (wait time.Duration, ok bool) {
 	if k == nil {
 		return 0, true
 	}
@@ -115,49 +116,50 @@ func (k *keyed) allow(key string) (wait time.Duration, ok bool) {
 	return 0, true
 }
 
-// limiter holds the server's three rate limits.
-type limiter struct {
-	token, workspace, ip *keyed
-	service              *service        // nil outside service mode
-	public               map[string]bool // the public URL's hosts, as remoteGate has them
+// Limiter holds the server's three rate limits.
+type Limiter struct {
+	token, workspace, ip *Keyed
+	trusted              func(*http.Request) bool // reports a trusted proxy; nil outside service mode
+	public               map[string]bool          // the public URL's hosts, as the remote gate has them
 }
 
-func newLimiter(l RateLimits, svc *service, public map[string]bool) *limiter {
-	return &limiter{token: newKeyed(l.Token), workspace: newKeyed(l.Workspace), ip: newKeyed(l.IP), service: svc, public: public}
+// NewLimiter holds the limits l. trusted, nil outside service mode, reports whether a request's
+// peer is a trusted proxy; public is surface.PublicHostSet's.
+func NewLimiter(l RateLimits, trusted func(*http.Request) bool, public map[string]bool) *Limiter {
+	return &Limiter{token: NewKeyed(l.Token), workspace: NewKeyed(l.Workspace), ip: NewKeyed(l.IP), trusted: trusted, public: public}
 }
 
-// tooMany answers 429 with Retry-After, in whole seconds rounded up.
-func tooMany(c *gin.Context, wait time.Duration, what string) {
+// TooMany answers 429 with Retry-After, in whole seconds rounded up.
+func TooMany(c *gin.Context, wait time.Duration, what string) {
 	c.Header("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
-	errorJSON(c, http.StatusTooManyRequests, "rate_limited", "too many requests for this "+what+": retry later")
+	reqctx.ErrorJSON(c, http.StatusTooManyRequests, "rate_limited", "too many requests for this "+what+": retry later")
 }
 
-// middleware limits each request by its credential, which the service gate recorded, else by
-// its address; the probes and the board's files are never limited. An agent token outside the API also counts against its workspace (the API counts
-// it once it knows the workspace, in enter).
-func (l *limiter) middleware(c *gin.Context) {
-	if cred := c.GetString(credKey); cred != "" {
-		who, _ := c.Get(callerKey)
-		w, _ := who.(caller)
-		if wait, ok := l.token.allow(credentialKey(cred, w)); !ok {
-			tooMany(c, wait, "credential")
+// Middleware limits each request by its credential, which the service gate recorded, else by
+// its address; the probes and the board's files are never limited. An agent token outside the API
+// also counts against its workspace (the API counts it once it knows the workspace).
+func (l *Limiter) Middleware(c *gin.Context) {
+	if cred := reqctx.Cred(c); cred != "" {
+		w, _ := reqctx.CallerOf(c)
+		if wait, ok := l.token.Allow(credentialKey(cred, w)); !ok {
+			TooMany(c, wait, "credential")
 			return
 		}
-		if w.Token != nil && !isAPIPath(c.Request.URL.Path) {
-			l.inWorkspace(c, w.Token.Workspace)
+		if w.Token != nil && !surface.IsAPI(c.Request.URL.Path) {
+			l.InWorkspace(c, w.Token.Workspace)
 		}
 		return
 	}
-	if !ipLimited(c.Request.URL.Path) || l.service == nil && localRequest(c.Request, l.public) {
+	if !ipLimited(c.Request.URL.Path) || l.trusted == nil && surface.LocalRequest(c.Request, l.public) {
 		return
 	}
-	l.byAddress(c)
+	l.ByAddress(c)
 }
 
-// byAddress counts c against its address; false when it answered 429.
-func (l *limiter) byAddress(c *gin.Context) bool {
-	if wait, ok := l.ip.allow("ip:" + addressKey(l.clientIP(c.Request))); !ok {
-		tooMany(c, wait, "address")
+// ByAddress counts c against its address; false when it answered 429.
+func (l *Limiter) ByAddress(c *gin.Context) bool {
+	if wait, ok := l.ip.Allow("ip:" + addressKey(l.ClientIP(c.Request))); !ok {
+		TooMany(c, wait, "address")
 		return false
 	}
 	return true
@@ -180,13 +182,13 @@ func addressKey(ip string) string {
 // API, MCP, the skill, metrics, the SEO pages and sign-in, which reach the store or GitHub. The
 // probes and the board's embedded files, which a signed-in board also loads without one, do not.
 func ipLimited(p string) bool {
-	return protectedPath(p) || isSEOPath(p) || strings.HasPrefix(p, "/auth/") || oauthPath(p)
+	return surface.IsProtected(p) || surface.IsSEO(p) || strings.HasPrefix(p, "/auth/") || surface.IsOAuth(p)
 }
 
-// inWorkspace counts c against workspace id; false when it answered 429.
-func (l *limiter) inWorkspace(c *gin.Context, id int64) bool {
-	if wait, ok := l.workspace.allow("ws:" + strconv.FormatInt(id, 10)); !ok {
-		tooMany(c, wait, "workspace")
+// InWorkspace counts c against workspace id; false when it answered 429.
+func (l *Limiter) InWorkspace(c *gin.Context, id int64) bool {
+	if wait, ok := l.workspace.Allow("ws:" + strconv.FormatInt(id, 10)); !ok {
+		TooMany(c, wait, "workspace")
 		return false
 	}
 	return true
@@ -194,22 +196,22 @@ func (l *limiter) inWorkspace(c *gin.Context, id int64) bool {
 
 // credentialKey names the bucket of a credential: an agent token by its id, a session by its
 // account, the static bearer as one.
-func credentialKey(cred string, w caller) string {
+func credentialKey(cred string, w reqctx.Caller) string {
 	switch {
 	case w.Token != nil:
 		return "agent:" + strconv.FormatInt(w.Token.ID, 10)
-	case cred == "session" && w.ID > 0:
+	case cred == reqctx.CredSession && w.ID > 0:
 		return "user:" + strconv.FormatInt(w.ID, 10)
-	case cred == "session":
+	case cred == reqctx.CredSession:
 		return "login:" + strings.ToLower(w.Login)
 	}
 	return cred
 }
 
-// clientIP is r's peer address or, behind a trusted proxy, the address it reports last in
+// ClientIP is r's peer address or, behind a trusted proxy, the address it reports last in
 // X-Forwarded-For: the one it saw, which a client cannot forge.
-func (l *limiter) clientIP(r *http.Request) string {
-	if l.service != nil && l.service.trustedPeer(r) {
+func (l *Limiter) ClientIP(r *http.Request) string {
+	if l.trusted != nil && l.trusted(r) {
 		ff := r.Header.Values("X-Forwarded-For")
 		if len(ff) > 0 {
 			parts := strings.Split(ff[len(ff)-1], ",")

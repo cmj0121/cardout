@@ -27,9 +27,9 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/core"
-	"github.com/cmj0121/cardout/internal/server"
 	"github.com/cmj0121/cardout/internal/store"
 	"github.com/cmj0121/cardout/internal/store/sqlstore"
+	"github.com/cmj0121/cardout/internal/ui/ops"
 )
 
 func TestServeStartupErrorStopsMergeCheck(t *testing.T) {
@@ -717,7 +717,7 @@ func TestRateLimits(t *testing.T) {
 	t.Setenv(rateWorkspaceEnv, " 0 ")
 	t.Setenv(rateIPEnv, "30")
 	got, err := rateLimits()
-	if err != nil || got != (server.RateLimits{Token: server.DefaultRateLimits.Token, Workspace: 0, IP: 30}) {
+	if err != nil || got != (ops.RateLimits{Token: ops.DefaultRateLimits.Token, Workspace: 0, IP: 30}) {
 		t.Fatalf("rateLimits = %+v, %v", got, err)
 	}
 	for _, v := range []string{"-1", "lots"} {

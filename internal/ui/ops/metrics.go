@@ -1,4 +1,6 @@
-package server
+// Package ops holds what operating the server needs of it: the probes, the metrics, the request ids
+// and log, the rate limits, the SEO pages and the skill files.
+package ops
 
 import (
 	"net/http"
@@ -13,26 +15,25 @@ import (
 
 	"github.com/cmj0121/cardout/internal/app/mergecheck"
 	"github.com/cmj0121/cardout/internal/app/notify"
+	"github.com/cmj0121/cardout/internal/ui/reqctx"
+	"github.com/cmj0121/cardout/internal/ui/surface"
 	"github.com/cmj0121/cardout/internal/version"
 )
-
-// metricsPath is where the Prometheus metrics are served; remoteGate keeps it loopback only, and service mode needs authentication.
-const metricsPath = "/metrics"
 
 // eventsRoute and allEventsRoute are the route templates of the SSE event streams.
 const eventsRoute, allEventsRoute = "/api/v1/repos/:hash/events", "/api/v1/events"
 
-// metrics holds the server's collectors on a private registry.
-type metrics struct {
+// Metrics holds the server's collectors on a private registry.
+type Metrics struct {
 	reg      *prometheus.Registry
 	requests *prometheus.CounterVec
 	duration *prometheus.HistogramVec
 	checks   *prometheus.CounterVec
 }
 
-// newMetrics registers the runtime, build, HTTP, stream, merge-check and drain collectors.
-func newMetrics(b *notify.Broker, d *Drain, waiters *atomic.Int64) *metrics {
-	m := &metrics{
+// NewMetrics registers the runtime, build, HTTP, stream, merge-check and drain collectors.
+func NewMetrics(b *notify.Broker, d *reqctx.Drain, waiters *atomic.Int64) *Metrics {
+	m := &Metrics{
 		reg: prometheus.NewRegistry(),
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "cardout_http_requests_total",
@@ -81,20 +82,20 @@ func newMetrics(b *notify.Broker, d *Drain, waiters *atomic.Int64) *metrics {
 	return m
 }
 
-// register serves the registry at metricsPath.
-func (m *metrics) register(r *gin.Engine) {
+// Register serves the registry at surface.Metrics.
+func (m *Metrics) Register(r *gin.Engine) {
 	h := gin.WrapH(promhttp.HandlerFor(m.reg, promhttp.HandlerOpts{}))
-	r.GET(metricsPath, h)
-	r.HEAD(metricsPath, h)
+	r.GET(surface.Metrics, h)
+	r.HEAD(surface.Metrics, h)
 }
 
-// middleware counts every request but /metrics and times all but the long-lived streams.
-func (m *metrics) middleware() gin.HandlerFunc {
+// Middleware counts every request but /metrics and times all but the long-lived streams.
+func (m *Metrics) Middleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
 		c.Next()
 		route := c.FullPath()
-		if route == metricsPath {
+		if route == surface.Metrics {
 			return
 		}
 		if route == "" {
@@ -108,9 +109,9 @@ func (m *metrics) middleware() gin.HandlerFunc {
 	}
 }
 
-// mergeCheck counts one merge-check result: mergecheck.ResultOK, ResultUnreadable or ResultError,
+// MergeCheck counts one merge-check result: mergecheck.ResultOK, ResultUnreadable or ResultError,
 // the only values of cardout_merge_checks_total's result label.
-func (m *metrics) mergeCheck(result string) {
+func (m *Metrics) MergeCheck(result string) {
 	m.checks.WithLabelValues(result).Inc()
 }
 

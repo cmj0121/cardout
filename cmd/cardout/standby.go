@@ -7,9 +7,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cmj0121/cardout/internal/ui/reqctx"
 	"github.com/rs/zerolog"
-
-	"github.com/cmj0121/cardout/internal/server"
 )
 
 // standbyServer answers probes on a port that is not the board. It exists so a
@@ -19,10 +18,10 @@ import (
 type standbyServer struct {
 	srv   *http.Server
 	ready atomic.Bool
-	drain *server.Drain
+	drain *reqctx.Drain
 }
 
-func listenStandby(addr string, drain *server.Drain, logger zerolog.Logger) (*standbyServer, error) {
+func listenStandby(addr string, drain *reqctx.Drain, logger zerolog.Logger) (*standbyServer, error) {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, err
