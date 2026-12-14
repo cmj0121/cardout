@@ -1,15 +1,20 @@
-package server
+package auth_test
 
 import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"github.com/cmj0121/cardout/internal/app/apptest"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/cmj0121/cardout/internal/app/apptest"
+	"github.com/cmj0121/cardout/internal/ui/auth"
+	"github.com/cmj0121/cardout/internal/ui/server"
+	"github.com/cmj0121/cardout/internal/ui/server/uitest"
+	"github.com/cmj0121/cardout/internal/ui/surface"
 
 	"github.com/rs/zerolog"
 
@@ -29,9 +34,9 @@ func oauthChallenge(v string) string {
 
 // oauthReq builds a request to target as a remote peer on the public host over https.
 func oauthReq(method, target, body string, cookie *http.Cookie, header map[string]string) *http.Request {
-	req := httptest.NewRequest(method, svcPublic+target, strings.NewReader(body))
-	req.RemoteAddr = svcRemote
-	req.Host = svcHost
+	req := httptest.NewRequest(method, uitest.SvcPublic+target, strings.NewReader(body))
+	req.RemoteAddr = uitest.SvcRemote
+	req.Host = uitest.SvcHost
 	for k, v := range header {
 		req.Header.Set(k, v)
 	}
@@ -51,7 +56,7 @@ func authorizeQuery(redirect string) url.Values {
 	return url.Values{
 		"response_type": {"code"}, "client_id": {oauthClientID}, "redirect_uri": {redirect},
 		"code_challenge": {oauthChallenge(oauthVerifier)}, "code_challenge_method": {"S256"},
-		"state": {"st-1"}, "resource": {svcPublic + "/mcp"},
+		"state": {"st-1"}, "resource": {uitest.SvcPublic + "/mcp"},
 	}
 }
 
@@ -60,8 +65,8 @@ func approve(t *testing.T, h http.Handler, cookie *http.Cookie, decision string)
 	t.Helper()
 	form := authorizeQuery(oauthRedirect)
 	form.Set("decision", decision)
-	rec := serveOAuth(h, oauthReq("POST", oauthAuthorizePath, form.Encode(), cookie, map[string]string{
-		"Origin": svcPublic, "Content-Type": "application/x-www-form-urlencoded",
+	rec := serveOAuth(h, oauthReq("POST", surface.OAuthAuthorize, form.Encode(), cookie, map[string]string{
+		"Origin": uitest.SvcPublic, "Content-Type": "application/x-www-form-urlencoded",
 	}))
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("consent %s = %d %s", decision, rec.Code, rec.Body.String())
@@ -70,7 +75,7 @@ func approve(t *testing.T, h http.Handler, cookie *http.Cookie, decision string)
 	if err != nil || !strings.HasPrefix(u.String(), oauthRedirect+"?") {
 		t.Fatalf("consent redirect = %q", rec.Header().Get("Location"))
 	}
-	if u.Query().Get("state") != "st-1" || u.Query().Get("iss") != svcPublic {
+	if u.Query().Get("state") != "st-1" || u.Query().Get("iss") != uitest.SvcPublic {
 		t.Fatalf("consent redirect %q lacks state or iss", u)
 	}
 	return u
@@ -81,38 +86,38 @@ func exchange(h http.Handler, code, verifier string) *httptest.ResponseRecorder 
 		"grant_type": {"authorization_code"}, "code": {code}, "client_id": {oauthClientID},
 		"redirect_uri": {oauthRedirect}, "code_verifier": {verifier},
 	}
-	return serveOAuth(h, oauthReq("POST", oauthTokenPath, form.Encode(), nil, map[string]string{
+	return serveOAuth(h, oauthReq("POST", surface.OAuthToken, form.Encode(), nil, map[string]string{
 		"Content-Type": "application/x-www-form-urlencoded",
 	}))
 }
 
 func TestOAuthDiscovery(t *testing.T) {
-	e := newSvcEnv(t)
-	h := e.wrapped(t, e.listen)
+	e := uitest.NewSvc(t)
+	h := e.Wrapped(t, e.Listen)
 
 	rec := serveOAuth(h, oauthReq("POST", "/mcp", "{}", nil, nil))
-	if want := `Bearer resource_metadata="` + svcPublic + prmPath + `"`; rec.Code != 401 || rec.Header().Get("WWW-Authenticate") != want {
+	if want := `Bearer resource_metadata="` + uitest.SvcPublic + surface.OAuthResource + `"`; rec.Code != 401 || rec.Header().Get("WWW-Authenticate") != want {
 		t.Fatalf("/mcp unauthenticated = %d %q, want 401 %q", rec.Code, rec.Header().Get("WWW-Authenticate"), want)
 	}
-	for _, p := range []string{prmPath, prmPath + "/mcp"} {
+	for _, p := range []string{surface.OAuthResource, surface.OAuthResource + "/mcp"} {
 		rec = serveOAuth(h, oauthReq("GET", p, "", nil, nil))
 		var prm struct {
 			Resource             string   `json:"resource"`
 			AuthorizationServers []string `json:"authorization_servers"`
 		}
-		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &prm) != nil || prm.Resource != svcPublic+"/mcp" ||
-			len(prm.AuthorizationServers) != 1 || prm.AuthorizationServers[0] != svcPublic {
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &prm) != nil || prm.Resource != uitest.SvcPublic+"/mcp" ||
+			len(prm.AuthorizationServers) != 1 || prm.AuthorizationServers[0] != uitest.SvcPublic {
 			t.Fatalf("%s = %d %s", p, rec.Code, rec.Body.String())
 		}
 	}
-	rec = serveOAuth(h, oauthReq("GET", asMetadataPath, "", nil, nil))
+	rec = serveOAuth(h, oauthReq("GET", surface.OAuthMetadata, "", nil, nil))
 	var md map[string]any
 	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &md) != nil {
 		t.Fatalf("metadata = %d %s", rec.Code, rec.Body.String())
 	}
 	for k, want := range map[string]string{
-		"issuer": svcPublic, "authorization_endpoint": svcPublic + oauthAuthorizePath,
-		"token_endpoint": svcPublic + oauthTokenPath, "registration_endpoint": svcPublic + oauthRegisterPath,
+		"issuer": uitest.SvcPublic, "authorization_endpoint": uitest.SvcPublic + surface.OAuthAuthorize,
+		"token_endpoint": uitest.SvcPublic + surface.OAuthToken, "registration_endpoint": uitest.SvcPublic + surface.OAuthRegister,
 	} {
 		if md[k] != want {
 			t.Errorf("metadata %s = %v, want %s", k, md[k], want)
@@ -121,8 +126,8 @@ func TestOAuthDiscovery(t *testing.T) {
 }
 
 func TestOAuthRegister(t *testing.T) {
-	e := newSvcEnv(t)
-	h := e.wrapped(t, e.listen)
+	e := uitest.NewSvc(t)
+	h := e.Wrapped(t, e.Listen)
 	for _, tc := range []struct {
 		body string
 		want int
@@ -136,7 +141,7 @@ func TestOAuthRegister(t *testing.T) {
 		{`{"redirect_uris":["http://localhost/cb"],"token_endpoint_auth_method":"client_secret_basic"}`, 400},
 		{`not json`, 400},
 	} {
-		rec := serveOAuth(h, oauthReq("POST", oauthRegisterPath, tc.body, nil, map[string]string{"Content-Type": "application/json"}))
+		rec := serveOAuth(h, oauthReq("POST", surface.OAuthRegister, tc.body, nil, map[string]string{"Content-Type": "application/json"}))
 		if rec.Code != tc.want {
 			t.Errorf("register %s = %d %s, want %d", tc.body, rec.Code, rec.Body.String(), tc.want)
 			continue
@@ -148,15 +153,15 @@ func TestOAuthRegister(t *testing.T) {
 }
 
 func TestOAuthFlow(t *testing.T) {
-	e := newSvcEnv(t)
-	h := securityHeaders(e.wrapped(t, e.listen)) // as Run serves it, so the consent page's policy must win
+	e := uitest.NewSvc(t)
+	h := e.Wrapped(t, e.Listen) // as Run serves it, security headers and all, so the consent page's policy must win
 	q := authorizeQuery(oauthRedirect).Encode()
 
-	rec := serveOAuth(h, oauthReq("GET", oauthAuthorizePath+"?"+q, "", nil, nil))
-	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/auth/github/login?next="+url.QueryEscape(oauthAuthorizePath+"?"+q) {
+	rec := serveOAuth(h, oauthReq("GET", surface.OAuthAuthorize+"?"+q, "", nil, nil))
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/auth/github/login?next="+url.QueryEscape(surface.OAuthAuthorize+"?"+q) {
 		t.Fatalf("authorize signed out = %d %q, want the GitHub sign-in back here", rec.Code, rec.Header().Get("Location"))
 	}
-	rec = serveOAuth(h, oauthReq("GET", oauthAuthorizePath+"?"+q, "", e.owner, nil))
+	rec = serveOAuth(h, oauthReq("GET", surface.OAuthAuthorize+"?"+q, "", e.Owner, nil))
 	if body := rec.Body.String(); rec.Code != 200 || !strings.Contains(body, "octocat") || !strings.Contains(body, "localhost:53682") {
 		t.Fatalf("consent page = %d %s", rec.Code, body)
 	}
@@ -166,13 +171,13 @@ func TestOAuthFlow(t *testing.T) {
 	}
 	form := authorizeQuery(oauthRedirect)
 	form.Set("decision", "approve")
-	if rec := serveOAuth(h, oauthReq("POST", oauthAuthorizePath, form.Encode(), e.owner, map[string]string{
+	if rec := serveOAuth(h, oauthReq("POST", surface.OAuthAuthorize, form.Encode(), e.Owner, map[string]string{
 		"Origin": "null", "Content-Type": "application/x-www-form-urlencoded",
 	})); rec.Code != http.StatusForbidden {
 		t.Fatalf("consent with Origin null = %d, want 403", rec.Code)
 	}
 
-	code := approve(t, h, e.owner, "approve").Query().Get("code")
+	code := approve(t, h, e.Owner, "approve").Query().Get("code")
 	if code == "" {
 		t.Fatal("approve returned no code")
 	}
@@ -183,7 +188,7 @@ func TestOAuthFlow(t *testing.T) {
 		t.Fatalf("code reused after a failed exchange = %d, want 400", rec.Code)
 	}
 
-	code = approve(t, h, e.owner, "approve").Query().Get("code")
+	code = approve(t, h, e.Owner, "approve").Query().Get("code")
 	rec = exchange(h, code, oauthVerifier)
 	var tok struct {
 		AccessToken string `json:"access_token"`
@@ -198,81 +203,78 @@ func TestOAuthFlow(t *testing.T) {
 		t.Fatalf("code reused = %d, want 400", rec.Code)
 	}
 
-	// the access token is an agent token of octocat's, kept as a hash, and no session cookie
+	// the access token is an agent token of uitest.Octocat's, kept as a hash, and no session cookie
 	if !strings.HasPrefix(tok.AccessToken, "cot_") {
 		t.Fatalf("access token %q is not an agent token", tok.AccessToken)
 	}
-	if rec := serveOAuth(h, oauthReq("GET", "/api/v1/repos", "", &http.Cookie{Name: sessionCookie, Value: tok.AccessToken}, nil)); rec.Code != http.StatusUnauthorized {
+	if rec := serveOAuth(h, oauthReq("GET", "/api/v1/repos", "", &http.Cookie{Name: auth.SessionCookie, Value: tok.AccessToken}, nil)); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("access token as a cookie = %d, want 401", rec.Code)
 	}
 	bearer := map[string]string{"Authorization": "Bearer " + tok.AccessToken}
 	if rec := serveOAuth(h, oauthReq("GET", "/api/v1/repos", "", nil, bearer)); rec.Code != 200 {
 		t.Fatalf("API with the access token = %d %s", rec.Code, rec.Body.String())
 	}
-	// Writes are logged with their credential: the access token is an agent token of octocat.
-	serveOAuth(h, oauthReq("POST", "/api/v1/repos/"+e.repo+"/cards", `{}`, nil, map[string]string{
+	// Writes are logged with their credential: the access token is an agent token of uitest.Octocat.
+	serveOAuth(h, oauthReq("POST", "/api/v1/repos/"+e.Repo+"/cards", `{}`, nil, map[string]string{
 		"Authorization": "Bearer " + tok.AccessToken, "Content-Type": "application/json",
 	}))
-	if logs := e.logs.String(); !strings.Contains(logs, `"cred":"agent","actor":"octocat"`) {
+	if logs := e.Logs.String(); !strings.Contains(logs, `"cred":"agent","actor":"octocat"`) {
 		t.Fatalf("a write with the access token logs %s, want cred agent as octocat", logs)
 	}
 }
 
 func TestOAuthDenyAndRefusals(t *testing.T) {
-	e := newSvcEnv(t)
-	h := e.wrapped(t, e.listen)
+	e := uitest.NewSvc(t)
+	h := e.Wrapped(t, e.Listen)
 
-	if u := approve(t, h, e.owner, "deny"); u.Query().Get("error") != "access_denied" || u.Query().Get("code") != "" {
+	if u := approve(t, h, e.Owner, "deny"); u.Query().Get("error") != "access_denied" || u.Query().Get("code") != "" {
 		t.Fatalf("deny redirect = %s", u)
 	}
 	form := authorizeQuery(oauthRedirect)
 	form.Set("decision", "approve")
 	formHeader := map[string]string{"Content-Type": "application/x-www-form-urlencoded"}
-	if rec := serveOAuth(h, oauthReq("POST", oauthAuthorizePath, form.Encode(), e.owner, formHeader)); rec.Code != http.StatusForbidden {
+	if rec := serveOAuth(h, oauthReq("POST", surface.OAuthAuthorize, form.Encode(), e.Owner, formHeader)); rec.Code != http.StatusForbidden {
 		t.Errorf("consent without Origin = %d, want 403", rec.Code)
 	}
-	formHeader["Origin"] = svcPublic
-	if rec := serveOAuth(h, oauthReq("POST", oauthAuthorizePath, form.Encode(), e.other, formHeader)); rec.Code != http.StatusUnauthorized {
+	formHeader["Origin"] = uitest.SvcPublic
+	if rec := serveOAuth(h, oauthReq("POST", surface.OAuthAuthorize, form.Encode(), e.Other, formHeader)); rec.Code != http.StatusUnauthorized {
 		t.Errorf("consent by another login = %d, want 401", rec.Code)
 	}
-	if rec := serveOAuth(h, oauthReq("POST", oauthAuthorizePath, form.Encode(), nil, formHeader)); rec.Code != http.StatusUnauthorized {
+	if rec := serveOAuth(h, oauthReq("POST", surface.OAuthAuthorize, form.Encode(), nil, formHeader)); rec.Code != http.StatusUnauthorized {
 		t.Errorf("consent signed out = %d, want 401", rec.Code)
 	}
 
 	q := authorizeQuery("https://evil.example/cb").Encode()
-	if rec := serveOAuth(h, oauthReq("GET", oauthAuthorizePath+"?"+q, "", e.owner, nil)); rec.Code != 400 || rec.Header().Get("Location") != "" {
+	if rec := serveOAuth(h, oauthReq("GET", surface.OAuthAuthorize+"?"+q, "", e.Owner, nil)); rec.Code != 400 || rec.Header().Get("Location") != "" {
 		t.Errorf("authorize to a remote redirect = %d %q, want 400 without a redirect", rec.Code, rec.Header().Get("Location"))
 	}
 	v := authorizeQuery(oauthRedirect)
 	v.Set("code_challenge_method", "plain")
-	rec := serveOAuth(h, oauthReq("GET", oauthAuthorizePath+"?"+v.Encode(), "", e.owner, nil))
+	rec := serveOAuth(h, oauthReq("GET", surface.OAuthAuthorize+"?"+v.Encode(), "", e.Owner, nil))
 	if loc, _ := url.Parse(rec.Header().Get("Location")); rec.Code != http.StatusSeeOther || loc.Query().Get("error") != "invalid_request" {
 		t.Errorf("plain PKCE = %d %q, want invalid_request back to the client", rec.Code, rec.Header().Get("Location"))
 	}
 
-	if rec := serveOAuth(h, oauthReq("GET", "/api/v1/repos", "", nil, map[string]string{"Authorization": "Bearer " + e.other.Value})); rec.Code != 401 {
+	if rec := serveOAuth(h, oauthReq("GET", "/api/v1/repos", "", nil, map[string]string{"Authorization": "Bearer " + e.Other.Value})); rec.Code != 401 {
 		t.Errorf("another login's session as a bearer = %d, want 401", rec.Code)
 	}
-	if rec := serveOAuth(h, oauthReq("POST", oauthTokenPath, "grant_type=refresh_token", nil, map[string]string{"Content-Type": "application/x-www-form-urlencoded"})); rec.Code != 400 || !strings.Contains(rec.Body.String(), "unsupported_grant_type") {
+	if rec := serveOAuth(h, oauthReq("POST", surface.OAuthToken, "grant_type=refresh_token", nil, map[string]string{"Content-Type": "application/x-www-form-urlencoded"})); rec.Code != 400 || !strings.Contains(rec.Body.String(), "unsupported_grant_type") {
 		t.Errorf("refresh grant = %d %s", rec.Code, rec.Body.String())
 	}
 }
 
 // Without a static token the bearer is refused and OAuth stays the way in.
 func TestOAuthWithoutStaticToken(t *testing.T) {
-	e := newSvcEnv(t)
-	h := newTestServer(zerolog.Nop(), e.st,
-		WithGitHubAPI(fakeGitHubAPI{user: octocat}),
-		WithAuth(AuthConfig{ClientID: apptest.ClientID, ClientSecret: apptest.ClientSecret, CallbackURL: svcPublic + "/auth/github/callback"}),
-		WithPublicURL(svcPublic), WithService(ServiceConfig{Owner: svcOwner}))
-	g, err := hostGuard(serviceGate(h), e.listen, svcPublic, zerolog.Nop())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rec := serveOAuth(g, oauthReq("GET", "/api/v1/repos", "", nil, map[string]string{"Authorization": "Bearer " + svcToken})); rec.Code != 401 {
+	e := uitest.NewSvc(t)
+	h := uitest.NewServer(zerolog.Nop(), e.St,
+		server.WithGitHubAPI(uitest.GitHub{Account: uitest.Octocat}),
+		server.WithAuth(auth.Config{ClientID: apptest.ClientID, ClientSecret: apptest.ClientSecret, CallbackURL: uitest.SvcPublic + "/auth/github/callback"}),
+		server.WithPublicURL(uitest.SvcPublic), server.WithService(auth.ServiceConfig{Owner: uitest.SvcOwner}))
+	g := uitest.Guard(t, zerolog.Nop(), h, e.Listen, server.WithPublicURL(uitest.SvcPublic), server.WithService(auth.ServiceConfig{Owner: uitest.SvcOwner}))
+	if rec := serveOAuth(g, oauthReq("GET", "/api/v1/repos", "", nil, map[string]string{"Authorization": "Bearer " + uitest.SvcToken})); rec.Code != 401 {
 		t.Fatalf("static token with none configured = %d, want 401", rec.Code)
 	}
-	code := approve(t, g, e.owner, "approve").Query().Get("code")
+	code := approve(t, g, e.Owner, "approve").Query().Get("code")
 	rec := exchange(g, code, oauthVerifier)
 	var tok struct {
 		AccessToken string `json:"access_token"`
@@ -285,30 +287,10 @@ func TestOAuthWithoutStaticToken(t *testing.T) {
 	}
 }
 
-func TestSafeNextOAuth(t *testing.T) {
-	for in, want := range map[string]string{
-		"/oauth/authorize?client_id=x":     "/oauth/authorize?client_id=x",
-		"/oauth/authorize":                 "#/board",
-		"//evil.example/oauth/authorize?x": "#/board",
-		"/oauth/authorize?a b":             "#/board",
-		"/elsewhere?x":                     "#/board",
-		"#/board?repo=1":                   "#/board?repo=1",
-	} {
-		if got := safeNext(in); got != want {
-			t.Errorf("safeNext(%q) = %q, want %q", in, got, want)
-		}
-	}
-	if nextURL("/oauth/authorize?x") != "/oauth/authorize?x" || nextURL("#/board") != "/#/board" {
-		t.Error("nextURL")
-	}
-}
-
-// An agent signed in through OAuth holds no token of its own, so it updates its skill through the MCP
-// session alone: skill_install returns the install command without any request to /skill/.
 func TestOAuthSkillInstallOverMCP(t *testing.T) {
-	e := newSvcEnv(t)
-	h := e.wrapped(t, e.listen)
-	code := approve(t, h, e.owner, "approve").Query().Get("code")
+	e := uitest.NewSvc(t)
+	h := e.Wrapped(t, e.Listen)
+	code := approve(t, h, e.Owner, "approve").Query().Get("code")
 	var tok struct {
 		AccessToken string `json:"access_token"`
 	}
@@ -319,7 +301,7 @@ func TestOAuthSkillInstallOverMCP(t *testing.T) {
 		"Authorization": "Bearer " + tok.AccessToken, "Accept": "application/json, text/event-stream",
 		"Content-Type": "application/json",
 	}
-	rec := serveOAuth(h, oauthReq("POST", "/mcp", initBody, nil, header))
+	rec := serveOAuth(h, oauthReq("POST", "/mcp", uitest.InitBody, nil, header))
 	session := rec.Header().Get("Mcp-Session-Id")
 	if rec.Code != 200 || session == "" {
 		t.Fatalf("initialize = %d %s", rec.Code, rec.Body.String())
@@ -331,7 +313,7 @@ func TestOAuthSkillInstallOverMCP(t *testing.T) {
 	if rec.Code != 200 || !strings.Contains(body, `\"version\":\"`+skill.Default().Version()+`\"`) || !strings.Contains(body, "CARDOUT_EOF") {
 		t.Fatalf("skill_install over OAuth = %d %s", rec.Code, body)
 	}
-	for _, secret := range []string{tok.AccessToken, svcToken, "CARDOUT_TOKEN", "Authorization"} {
+	for _, secret := range []string{tok.AccessToken, uitest.SvcToken, "CARDOUT_TOKEN", "Authorization"} {
 		if strings.Contains(body, secret) {
 			t.Errorf("skill_install output names %q", secret)
 		}

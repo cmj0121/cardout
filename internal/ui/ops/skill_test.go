@@ -1,8 +1,7 @@
-package server
+package ops_test
 
 import (
 	"encoding/json"
-	"github.com/cmj0121/cardout/internal/app/apptest"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -10,18 +9,24 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cmj0121/cardout/internal/ui/ops"
+
+	"github.com/cmj0121/cardout/internal/app/apptest"
+	"github.com/cmj0121/cardout/internal/ui/server"
+	"github.com/cmj0121/cardout/internal/ui/server/uitest"
+
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/skill"
 )
 
 func TestSkillIndexUsesRequestHost(t *testing.T) {
-	h := newTestServer(zerolog.Nop(), apptest.OpenStore(t))
+	h := uitest.NewServer(zerolog.Nop(), apptest.OpenStore(t))
 	rec := serveWith(t, zerolog.Nop(), h, "/skill/", map[string]string{"Host": "localhost:8080"})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
 	}
-	if got := rec.Header().Get("Content-Type"); got != markdownType {
+	if got := rec.Header().Get("Content-Type"); got != ops.MarkdownType {
 		t.Errorf("Content-Type = %q", got)
 	}
 	if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
@@ -37,32 +42,32 @@ func TestSkillIndexUsesRequestHost(t *testing.T) {
 }
 
 func TestSkillIndexServiceMode(t *testing.T) {
-	e := newSvcEnv(t)
+	e := uitest.NewSvc(t)
 	req := httptest.NewRequest(http.MethodGet, "/skill/", nil)
 	req.Host = "127.0.0.1:8080"
-	req.Header.Set("Authorization", "Bearer "+svcToken)
+	req.Header.Set("Authorization", "Bearer "+uitest.SvcToken)
 	rec := httptest.NewRecorder()
-	e.h.ServeHTTP(rec, req)
+	e.H.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
 		`curl -fsS --create-dirs -H "Authorization: Bearer $CARDOUT_TOKEN"`,
-		svcPublic + "/skill/cardout/SKILL.md",
-		`claude mcp add --transport http cardout ` + svcPublic + `/mcp --header "Authorization: Bearer $CARDOUT_TOKEN"`,
+		uitest.SvcPublic + "/skill/cardout/SKILL.md",
+		`claude mcp add --transport http cardout ` + uitest.SvcPublic + `/mcp --header "Authorization: Bearer $CARDOUT_TOKEN"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("index missing %q:\n%s", want, body)
 		}
 	}
-	if strings.Contains(body, svcToken) || strings.Contains(body, "127.0.0.1") {
+	if strings.Contains(body, uitest.SvcToken) || strings.Contains(body, "127.0.0.1") {
 		t.Errorf("index leaks the token or the request host:\n%s", body)
 	}
 }
 
 func TestSkillIndexPublicModeUsesRequestHost(t *testing.T) {
-	h := newTestServer(zerolog.Nop(), apptest.OpenStore(t), WithPublicURL(svcPublic))
+	h := uitest.NewServer(zerolog.Nop(), apptest.OpenStore(t), server.WithPublicURL(uitest.SvcPublic))
 	body := serveWith(t, zerolog.Nop(), h, "/skill/", nil).Body.String()
 	if !strings.Contains(body, "claude mcp add --transport http cardout http://127.0.0.1:8080/mcp\n") ||
 		strings.Contains(body, "Authorization") {
@@ -73,7 +78,7 @@ func TestSkillIndexPublicModeUsesRequestHost(t *testing.T) {
 var skillURL = regexp.MustCompile(`http://127\.0\.0\.1:8080(/skill/cardout/\S+)`)
 
 func TestSkillServesEveryListedFile(t *testing.T) {
-	h := newTestServer(zerolog.Nop(), apptest.OpenStore(t))
+	h := uitest.NewServer(zerolog.Nop(), apptest.OpenStore(t))
 	index := serveWith(t, zerolog.Nop(), h, "/skill/", nil).Body.String()
 
 	paths := skillURL.FindAllStringSubmatch(index, -1)
@@ -86,9 +91,9 @@ func TestSkillServesEveryListedFile(t *testing.T) {
 			t.Errorf("GET %s = %d", m[1], rec.Code)
 			continue
 		}
-		want := markdownType
+		want := ops.MarkdownType
 		if m[1] == "/skill/cardout/VERSION" {
-			want = textType
+			want = ops.TextType
 		}
 		if got := rec.Header().Get("Content-Type"); got != want {
 			t.Errorf("GET %s Content-Type = %q, want %q", m[1], got, want)
@@ -103,7 +108,7 @@ func TestSkillServesEveryListedFile(t *testing.T) {
 }
 
 func TestSkillServesItsVersion(t *testing.T) {
-	h := newTestServer(zerolog.Nop(), apptest.OpenStore(t))
+	h := uitest.NewServer(zerolog.Nop(), apptest.OpenStore(t))
 	index := serveWith(t, zerolog.Nop(), h, "/skill/", nil).Body.String()
 	if !strings.Contains(index, "Skill version: `"+skill.Default().Version()+"`") {
 		t.Errorf("index does not name skill version %s:\n%s", skill.Default().Version(), index)
@@ -146,7 +151,7 @@ func TestSkillRedirectsToIndex(t *testing.T) {
 }
 
 func TestSkillServesEachAgent(t *testing.T) {
-	h := newTestServer(zerolog.Nop(), apptest.OpenStore(t))
+	h := uitest.NewServer(zerolog.Nop(), apptest.OpenStore(t))
 	root := serveWith(t, zerolog.Nop(), h, "/skill/", nil).Body.String()
 	for _, name := range skill.AgentNames() {
 		if want := "- `" + name + "`: http://127.0.0.1:8080/skill/" + name + "/"; !strings.Contains(root, want) {
@@ -160,7 +165,7 @@ func TestSkillServesEachAgent(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if rec.Code != http.StatusOK || rec.Body.String() != string(want) || rec.Header().Get("Content-Type") != markdownType {
+		if rec.Code != http.StatusOK || rec.Body.String() != string(want) || rec.Header().Get("Content-Type") != ops.MarkdownType {
 			t.Errorf("GET /skill/%s/ = %d %q, want its own index", a.Name, rec.Code, rec.Header().Get("Content-Type"))
 		}
 		for _, name := range a.InstallFiles() {
@@ -205,7 +210,7 @@ func TestSkillServesAgentTemplate(t *testing.T) {
 		t.Fatal(err)
 	}
 	if rec := serve(t, "/skill/agent/AGENTS.md", nil); rec.Code != http.StatusOK || rec.Body.String() != string(want) ||
-		rec.Header().Get("Content-Type") != markdownType {
+		rec.Header().Get("Content-Type") != ops.MarkdownType {
 		t.Errorf("GET /skill/agent/AGENTS.md = %d %q, want the template", rec.Code, rec.Header().Get("Content-Type"))
 	}
 	if rec := serve(t, "/skill/agent/VERSION", nil); rec.Code != http.StatusOK || rec.Body.String() != a.Version()+"\n" {
@@ -227,7 +232,7 @@ func TestSkillServesGrok(t *testing.T) {
 		t.Fatal(err)
 	}
 	if rec := serve(t, "/skill/grok/SKILL.md", nil); rec.Code != http.StatusOK || rec.Body.String() != string(want) ||
-		rec.Header().Get("Content-Type") != markdownType {
+		rec.Header().Get("Content-Type") != ops.MarkdownType {
 		t.Errorf("GET /skill/grok/SKILL.md = %d %q, want Grok's skill", rec.Code, rec.Header().Get("Content-Type"))
 	}
 	if rec := serve(t, "/skill/grok/VERSION", nil); rec.Code != http.StatusOK || rec.Body.String() != a.Version()+"\n" {
@@ -252,7 +257,7 @@ func TestSkillServesCodex(t *testing.T) {
 		t.Fatal(err)
 	}
 	if rec := serve(t, "/skill/codex/AGENTS.md", nil); rec.Code != http.StatusOK || rec.Body.String() != string(want) ||
-		rec.Header().Get("Content-Type") != markdownType {
+		rec.Header().Get("Content-Type") != ops.MarkdownType {
 		t.Errorf("GET /skill/codex/AGENTS.md = %d %q, want Codex's instructions", rec.Code, rec.Header().Get("Content-Type"))
 	}
 	if rec := serve(t, "/skill/codex/VERSION", nil); rec.Code != http.StatusOK || rec.Body.String() != a.Version()+"\n" {

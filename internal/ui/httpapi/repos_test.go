@@ -1,4 +1,4 @@
-package server
+package httpapi_test
 
 import (
 	"context"
@@ -15,30 +15,32 @@ import (
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store/sqlstore"
+	"github.com/cmj0121/cardout/internal/ui/server"
+	"github.com/cmj0121/cardout/internal/ui/server/uitest"
 )
 
 const testToken = "ghp_secretvalue123"
 
-func newSecretAPI(t *testing.T) *apiEnv {
+func newSecretAPI(t *testing.T) *uitest.API {
 	t.Helper()
 	box, err := secret.New(strings.Repeat("k", 32))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return newAPI(t, sqlstore.WithSecret(box))
+	return uitest.NewAPI(t, sqlstore.WithSecret(box))
 }
 
 // noToken fails when any response of e (repo list included) carries the token.
-func noToken(t *testing.T, e *apiEnv, body string) {
+func noToken(t *testing.T, e *uitest.API, body string) {
 	t.Helper()
-	if strings.Contains(body, testToken) || strings.Contains(e.do(t, "GET", "/api/v1/repos", "").Body.String(), testToken) {
+	if strings.Contains(body, testToken) || strings.Contains(e.Do(t, "GET", "/api/v1/repos", "").Body.String(), testToken) {
 		t.Fatalf("token leaked: %s", body)
 	}
 }
 
-func (e *apiEnv) legacyRepo(t *testing.T, hash string) {
+func legacyRepo(t *testing.T, e *uitest.API, hash string) {
 	t.Helper()
-	db, err := sql.Open("sqlite", e.path+"?_pragma=busy_timeout(5000)")
+	db, err := sql.Open("sqlite", e.Path+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -51,9 +53,9 @@ func (e *apiEnv) legacyRepo(t *testing.T, hash string) {
 func TestImportRepo(t *testing.T) {
 	e := newSecretAPI(t)
 	const url = "https://github.com/cmj/cardout"
-	e.rd.SetFile(url, "version: 1\nrepo:\n  hash: 1234ABCD\nverify:\n  - make test\n")
+	e.Rd.SetFile(url, "version: 1\nrepo:\n  hash: 1234ABCD\nverify:\n  - make test\n")
 
-	rec := e.do(t, "POST", "/api/v1/repos", `{"url":"https://github.com/CMJ/CardOut.git","token":" `+testToken+` "}`)
+	rec := e.Do(t, "POST", "/api/v1/repos", `{"url":"https://github.com/CMJ/CardOut.git","token":" `+testToken+` "}`)
 	if rec.Code != 201 {
 		t.Fatalf("import = %d %s", rec.Code, rec.Body.String())
 	}
@@ -63,10 +65,10 @@ func TestImportRepo(t *testing.T) {
 			t.Errorf("import body %s lacks %s", rec.Body.String(), field)
 		}
 	}
-	if p := e.rd.Probed(); len(p) == 0 || p[0] != (gitsrc.Source{URL: url, GitHub: true, Token: testToken}) {
+	if p := e.Rd.Probed(); len(p) == 0 || p[0] != (gitsrc.Source{URL: url, GitHub: true, Token: testToken}) {
 		t.Errorf("probes = %+v", p)
 	}
-	rules := ok[core.Rules](t, e, "GET", "/api/v1/repos/"+apptest.RepoA+"/rules", "", 200)
+	rules := uitest.OK[core.Rules](t, e, "GET", "/api/v1/repos/"+apptest.RepoA+"/rules", "", 200)
 	if !slices.Equal(rules.Verify, []string{"make test"}) || rules.DefaultBranch != "main" {
 		t.Errorf("rules = %+v", rules)
 	}
@@ -74,20 +76,20 @@ func TestImportRepo(t *testing.T) {
 
 func TestImportRepoRejected(t *testing.T) {
 	e := newSecretAPI(t)
-	e.rd.SetErr("https://github.com/cmj/private", &gitsrc.ReadError{Reason: gitsrc.ReasonNotFound})
+	e.Rd.SetErr("https://github.com/cmj/private", &gitsrc.ReadError{Reason: gitsrc.ReasonNotFound})
 
-	rec := e.do(t, "POST", "/api/v1/repos", `{"url":"https://github.com/cmj/private","token":"`+testToken+`"}`)
-	if msg := assertError(t, rec, "invalid"); msg != "unreadable: not_found" {
+	rec := e.Do(t, "POST", "/api/v1/repos", `{"url":"https://github.com/cmj/private","token":"`+testToken+`"}`)
+	if msg := uitest.AssertError(t, rec, "invalid"); msg != "unreadable: not_found" {
 		t.Errorf("unreadable message = %q", msg)
 	}
 	noToken(t, e, rec.Body.String())
-	before := len(e.rd.Probed())
-	e.fail(t, "POST", "/api/v1/repos", `{"url":"https://gitlab.com/cmj/x","token":"t"}`, "invalid")
-	e.fail(t, "POST", "/api/v1/repos", `{"url":"https://github.com/cmj/x","hash":"`+apptest.RepoA+`"}`, "invalid")
-	if n := len(e.rd.Probed()); n != before {
+	before := len(e.Rd.Probed())
+	e.Fail(t, "POST", "/api/v1/repos", `{"url":"https://gitlab.com/cmj/x","token":"t"}`, "invalid")
+	e.Fail(t, "POST", "/api/v1/repos", `{"url":"https://github.com/cmj/x","hash":"`+apptest.RepoA+`"}`, "invalid")
+	if n := len(e.Rd.Probed()); n != before {
 		t.Errorf("rejected bodies probed %d times", n-before)
 	}
-	if got := ok[[]core.Repo](t, e, "GET", "/api/v1/repos", "", 200); len(got) != 0 {
+	if got := uitest.OK[[]core.Repo](t, e, "GET", "/api/v1/repos", "", 200); len(got) != 0 {
 		t.Errorf("stored = %+v, want nothing", got)
 	}
 }
@@ -95,35 +97,35 @@ func TestImportRepoRejected(t *testing.T) {
 func TestPatchRepo(t *testing.T) {
 	e := newSecretAPI(t)
 	const url = "https://github.com/cmj/cardout"
-	ok[core.Repo](t, e, "POST", "/api/v1/repos", `{"url":"`+url+`"}`, 201)
+	uitest.OK[core.Repo](t, e, "POST", "/api/v1/repos", `{"url":"`+url+`"}`, 201)
 	path := "/api/v1/repos/" + apptest.RepoA
 
-	probes := len(e.rd.Probed())
-	if rec := e.doOrigin(t, "PATCH", path, `{"name":"renamed"}`); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"name":"renamed"`) {
+	probes := len(e.Rd.Probed())
+	if rec := e.DoOrigin(t, "PATCH", path, `{"name":"renamed"}`); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"name":"renamed"`) {
 		t.Errorf("rename = %d %s", rec.Code, rec.Body.String())
 	}
-	if n := len(e.rd.Probed()); n != probes {
+	if n := len(e.Rd.Probed()); n != probes {
 		t.Errorf("rename probed %d times", n-probes)
 	}
 
-	rec := e.do(t, "PATCH", path, `{"token":"`+testToken+`"}`)
+	rec := e.Do(t, "PATCH", path, `{"token":"`+testToken+`"}`)
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"hasToken":true`) {
 		t.Fatalf("set token = %d %s", rec.Code, rec.Body.String())
 	}
 	noToken(t, e, rec.Body.String())
-	if p := e.rd.Probed(); p[len(p)-1].Token != testToken {
+	if p := e.Rd.Probed(); p[len(p)-1].Token != testToken {
 		t.Errorf("token not probed: %+v", p[len(p)-1])
 	}
 
-	e.rd.SetErr(url, &gitsrc.ReadError{Reason: gitsrc.ReasonAuth})
-	e.fail(t, "PATCH", path, `{"token":"bad"}`, "invalid")
-	e.rd.SetErr(url, nil)
-	ok[core.Repo](t, e, "POST", path+"/refresh", "", 200)
-	if p := e.rd.Probed(); p[len(p)-1].Token != testToken {
+	e.Rd.SetErr(url, &gitsrc.ReadError{Reason: gitsrc.ReasonAuth})
+	e.Fail(t, "PATCH", path, `{"token":"bad"}`, "invalid")
+	e.Rd.SetErr(url, nil)
+	uitest.OK[core.Repo](t, e, "POST", path+"/refresh", "", 200)
+	if p := e.Rd.Probed(); p[len(p)-1].Token != testToken {
 		t.Errorf("read after a refused token used %+v", p[len(p)-1])
 	}
 
-	if r := ok[core.Repo](t, e, "PATCH", path, `{"token":null}`, 200); r.HasToken || r.ReadStatus != "ok" {
+	if r := uitest.OK[core.Repo](t, e, "PATCH", path, `{"token":null}`, 200); r.HasToken || r.ReadStatus != "ok" {
 		t.Errorf("remove token = %+v", r)
 	}
 
@@ -134,80 +136,80 @@ func TestPatchRepo(t *testing.T) {
 		"unknown field": `{"hash":"x"}`,
 		"bad token":     `{"token":1}`,
 	} {
-		t.Run(name, func(t *testing.T) { e.fail(t, "PATCH", path, body, "invalid") })
+		t.Run(name, func(t *testing.T) { e.Fail(t, "PATCH", path, body, "invalid") })
 	}
-	assertError(t, e.doOrigin(t, "PATCH", "/api/v1/repos/"+apptest.RepoC, `{"name":"x"}`), "not_found")
+	uitest.AssertError(t, e.DoOrigin(t, "PATCH", "/api/v1/repos/"+apptest.RepoC, `{"name":"x"}`), "not_found")
 }
 
 func TestPatchLegacyRepo(t *testing.T) {
 	e := newSecretAPI(t)
-	e.legacyRepo(t, apptest.RepoB)
+	legacyRepo(t, e, apptest.RepoB)
 	path := "/api/v1/repos/" + apptest.RepoB
-	if r := ok[[]core.Repo](t, e, "GET", "/api/v1/repos", "", 200); len(r) != 1 || r[0].ReadStatus != "no_url" || r[0].URL != nil {
+	if r := uitest.OK[[]core.Repo](t, e, "GET", "/api/v1/repos", "", 200); len(r) != 1 || r[0].ReadStatus != "no_url" || r[0].URL != nil {
 		t.Fatalf("legacy = %+v", r)
 	}
-	e.fail(t, "POST", path+"/refresh", "", "invalid")
-	e.fail(t, "PATCH", path, `{"token":"t"}`, "invalid")
+	e.Fail(t, "POST", path+"/refresh", "", "invalid")
+	e.Fail(t, "PATCH", path, `{"token":"t"}`, "invalid")
 
-	e.rd.SetErr("https://github.com/cmj/legacy", &gitsrc.ReadError{Reason: gitsrc.ReasonNotFound})
-	e.fail(t, "PATCH", path, `{"url":"https://github.com/cmj/legacy"}`, "invalid")
-	e.rd.SetErr("https://github.com/cmj/legacy", nil)
+	e.Rd.SetErr("https://github.com/cmj/legacy", &gitsrc.ReadError{Reason: gitsrc.ReasonNotFound})
+	e.Fail(t, "PATCH", path, `{"url":"https://github.com/cmj/legacy"}`, "invalid")
+	e.Rd.SetErr("https://github.com/cmj/legacy", nil)
 
-	r := ok[core.Repo](t, e, "PATCH", path, `{"url":"git@github.com:cmj/legacy.git","token":"`+testToken+`"}`, 200)
+	r := uitest.OK[core.Repo](t, e, "PATCH", path, `{"url":"git@github.com:cmj/legacy.git","token":"`+testToken+`"}`, 200)
 	if r.URL == nil || *r.URL != "https://github.com/cmj/legacy" || !r.HasToken || r.ReadStatus != "ok" {
 		t.Errorf("add url = %+v", r)
 	}
 }
 
 func TestRefreshRepo(t *testing.T) {
-	e := newAPI(t)
+	e := uitest.NewAPI(t)
 	const url = "https://example.invalid/cmj/cardout"
-	ok[core.Repo](t, e, "POST", "/api/v1/repos", `{"url":"`+url+`"}`, 201)
+	uitest.OK[core.Repo](t, e, "POST", "/api/v1/repos", `{"url":"`+url+`"}`, 201)
 	path := "/api/v1/repos/" + apptest.RepoA + "/refresh"
 
-	e.rd.SetFile(url, "version: 1\nhandle_time: 2h\n")
-	if r := ok[core.Repo](t, e, "POST", path, "", 200); r.ReadStatus != "ok" || r.LastReadError != nil ||
+	e.Rd.SetFile(url, "version: 1\nhandle_time: 2h\n")
+	if r := uitest.OK[core.Repo](t, e, "POST", path, "", 200); r.ReadStatus != "ok" || r.LastReadError != nil ||
 		r.LastCheckAt == nil || r.NextCheckAt == nil {
 		t.Errorf("refresh = %+v", r)
 	} else if last, next := parseAt(t, *r.LastCheckAt), parseAt(t, *r.NextCheckAt); next.Sub(last) != 15*time.Minute {
 		t.Errorf("refresh next check %v after the last", next.Sub(last))
 	}
-	if repos := ok[[]core.Repo](t, e, "GET", "/api/v1/repos", "", 200); len(repos) != 1 || repos[0].NextCheckAt == nil {
+	if repos := uitest.OK[[]core.Repo](t, e, "GET", "/api/v1/repos", "", 200); len(repos) != 1 || repos[0].NextCheckAt == nil {
 		t.Errorf("list repos = %+v", repos)
 	}
-	if rules := ok[core.Rules](t, e, "GET", "/api/v1/repos/"+apptest.RepoA+"/rules", "", 200); rules.HandleTime != 120 {
+	if rules := uitest.OK[core.Rules](t, e, "GET", "/api/v1/repos/"+apptest.RepoA+"/rules", "", 200); rules.HandleTime != 120 {
 		t.Errorf("rules after refresh = %+v", rules)
 	}
 
-	e.rd.SetFile(url, "version: [")
-	if r := ok[core.Repo](t, e, "POST", path, "", 200); r.ReadStatus != "unreadable" || r.LastReadError == nil ||
+	e.Rd.SetFile(url, "version: [")
+	if r := uitest.OK[core.Repo](t, e, "POST", path, "", 200); r.ReadStatus != "unreadable" || r.LastReadError == nil ||
 		!strings.HasPrefix(*r.LastReadError, ".cardout.yaml: ") {
 		t.Errorf("refresh bad yaml = %+v", r)
 	}
 
-	e.rd.SetErr(url, &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork})
-	r := ok[core.Repo](t, e, "POST", path, "", 200)
+	e.Rd.SetErr(url, &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork})
+	r := uitest.OK[core.Repo](t, e, "POST", path, "", 200)
 	if r.ReadStatus != "unreadable" || r.LastReadError == nil || !strings.Contains(*r.LastReadError, "network") || r.LastReadAt == nil ||
 		r.LastCheckAt != nil || r.NextCheckAt != nil {
 		t.Errorf("refresh unreadable = %+v", r)
 	}
-	if rules := ok[core.Rules](t, e, "GET", "/api/v1/repos/"+apptest.RepoA+"/rules", "", 200); rules.HandleTime != 120 {
+	if rules := uitest.OK[core.Rules](t, e, "GET", "/api/v1/repos/"+apptest.RepoA+"/rules", "", 200); rules.HandleTime != 120 {
 		t.Errorf("unreadable refresh changed rules: %+v", rules)
 	}
-	e.fail(t, "POST", "/api/v1/repos/"+apptest.RepoC+"/refresh", "", "not_found")
+	e.Fail(t, "POST", "/api/v1/repos/"+apptest.RepoC+"/refresh", "", "not_found")
 }
 
 func TestRefreshUndecryptableToken(t *testing.T) {
 	e := newSecretAPI(t)
-	ok[core.Repo](t, e, "POST", "/api/v1/repos", `{"url":"https://github.com/cmj/cardout","token":"`+testToken+`"}`, 201)
+	uitest.OK[core.Repo](t, e, "POST", "/api/v1/repos", `{"url":"https://github.com/cmj/cardout","token":"`+testToken+`"}`, 201)
 
 	other, err := secret.New(strings.Repeat("z", 32))
 	if err != nil {
 		t.Fatal(err)
 	}
 	rd := apptest.NewReader()
-	e2 := &apiEnv{h: newTestServer(zerolog.Nop(), apptest.OpenStoreAt(t, e.path, sqlstore.WithSecret(other)), WithReader(rd)), path: e.path, rd: rd}
-	r := ok[core.Repo](t, e2, "POST", "/api/v1/repos/"+apptest.RepoA+"/refresh", "", 200)
+	e2 := &uitest.API{H: uitest.NewServer(zerolog.Nop(), apptest.OpenStoreAt(t, e.Path, sqlstore.WithSecret(other)), server.WithReader(rd)), Path: e.Path, Rd: rd}
+	r := uitest.OK[core.Repo](t, e2, "POST", "/api/v1/repos/"+apptest.RepoA+"/refresh", "", 200)
 	if r.ReadStatus != "unreadable" || r.LastReadError == nil || !strings.Contains(*r.LastReadError, "enter it again") || !r.HasToken {
 		t.Errorf("refresh = %+v", r)
 	}
@@ -217,8 +219,8 @@ func TestRefreshUndecryptableToken(t *testing.T) {
 }
 
 func TestImportWithoutReader(t *testing.T) {
-	e := &apiEnv{h: New(zerolog.Nop(), nil, apptest.OpenStore(t))}
-	if msg := assertError(t, e.do(t, "POST", "/api/v1/repos", `{"url":"https://github.com/cmj/cardout"}`), "invalid"); msg != "unreadable: unsupported" {
+	e := &uitest.API{H: server.New(zerolog.Nop(), nil, apptest.OpenStore(t))}
+	if msg := uitest.AssertError(t, e.Do(t, "POST", "/api/v1/repos", `{"url":"https://github.com/cmj/cardout"}`), "invalid"); msg != "unreadable: unsupported" {
 		t.Errorf("message = %q", msg)
 	}
 }
@@ -226,25 +228,25 @@ func TestImportWithoutReader(t *testing.T) {
 func TestImportDuplicateBeforeProbe(t *testing.T) {
 	e := newSecretAPI(t)
 	const url = "https://github.com/cmj/private"
-	ok[core.Repo](t, e, "POST", "/api/v1/repos", `{"url":"`+url+`","token":"`+testToken+`"}`, 201)
-	e.legacyRepo(t, apptest.RepoB)
-	e.rd.SetErr(url, &gitsrc.ReadError{Reason: gitsrc.ReasonAuth})
-	probes := len(e.rd.Probed())
+	uitest.OK[core.Repo](t, e, "POST", "/api/v1/repos", `{"url":"`+url+`","token":"`+testToken+`"}`, 201)
+	legacyRepo(t, e, apptest.RepoB)
+	e.Rd.SetErr(url, &gitsrc.ReadError{Reason: gitsrc.ReasonAuth})
+	probes := len(e.Rd.Probed())
 
 	want := "repository " + url + " already exists as " + apptest.RepoA
-	if msg := assertError(t, e.do(t, "POST", "/api/v1/repos", `{"url":"git@github.com:CMJ/private.git"}`), "conflict"); msg != want {
+	if msg := uitest.AssertError(t, e.Do(t, "POST", "/api/v1/repos", `{"url":"git@github.com:CMJ/private.git"}`), "conflict"); msg != want {
 		t.Errorf("import message = %q, want %q", msg, want)
 	}
-	if msg := assertError(t, e.do(t, "PATCH", "/api/v1/repos/"+apptest.RepoB, `{"url":"`+url+`"}`), "conflict"); msg != want {
+	if msg := uitest.AssertError(t, e.Do(t, "PATCH", "/api/v1/repos/"+apptest.RepoB, `{"url":"`+url+`"}`), "conflict"); msg != want {
 		t.Errorf("patch message = %q, want %q", msg, want)
 	}
-	if n := len(e.rd.Probed()); n != probes {
+	if n := len(e.Rd.Probed()); n != probes {
 		t.Errorf("duplicates probed %d times", n-probes)
 	}
 }
 
 func TestProbeFailureStatus(t *testing.T) {
-	e := newAPI(t)
+	e := uitest.NewAPI(t)
 	for reason, code := range map[string]string{
 		gitsrc.ReasonAuth:        "invalid",
 		gitsrc.ReasonNotFound:    "invalid",
@@ -254,17 +256,17 @@ func TestProbeFailureStatus(t *testing.T) {
 	} {
 		t.Run(reason, func(t *testing.T) {
 			url := "https://example.invalid/probe/" + reason
-			e.rd.SetErr(url, &gitsrc.ReadError{Reason: reason})
-			if msg := assertError(t, e.do(t, "POST", "/api/v1/repos", `{"url":"`+url+`"}`), code); msg != "unreadable: "+reason {
+			e.Rd.SetErr(url, &gitsrc.ReadError{Reason: reason})
+			if msg := uitest.AssertError(t, e.Do(t, "POST", "/api/v1/repos", `{"url":"`+url+`"}`), code); msg != "unreadable: "+reason {
 				t.Errorf("message = %q", msg)
 			}
 		})
 	}
-	e.rd.SetErr("https://example.invalid/probe/slow", context.DeadlineExceeded)
-	if msg := assertError(t, e.do(t, "POST", "/api/v1/repos", `{"url":"https://example.invalid/probe/slow"}`), "unavailable"); msg != "unreadable: timed out" {
+	e.Rd.SetErr("https://example.invalid/probe/slow", context.DeadlineExceeded)
+	if msg := uitest.AssertError(t, e.Do(t, "POST", "/api/v1/repos", `{"url":"https://example.invalid/probe/slow"}`), "unavailable"); msg != "unreadable: timed out" {
 		t.Errorf("timeout message = %q", msg)
 	}
-	if got := ok[[]core.Repo](t, e, "GET", "/api/v1/repos", "", 200); len(got) != 0 {
+	if got := uitest.OK[[]core.Repo](t, e, "GET", "/api/v1/repos", "", 200); len(got) != 0 {
 		t.Errorf("stored = %+v, want nothing", got)
 	}
 }

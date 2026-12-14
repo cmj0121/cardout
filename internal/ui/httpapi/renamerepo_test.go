@@ -1,4 +1,4 @@
-package server
+package httpapi_test
 
 import (
 	"context"
@@ -11,21 +11,22 @@ import (
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/ui/server/uitest"
 )
 
 func TestRenameRepoLocal(t *testing.T) {
-	e := newAPI(t)
+	e := uitest.NewAPI(t)
 	const url = "https://example.invalid/cmj/cardout"
-	ok[core.Repo](t, e, "POST", "/api/v1/repos", `{"url":"`+url+`"}`, 201)
-	ok[core.Card](t, e, "POST", "/api/v1/repos/"+apptest.RepoA+"/cards", `{"type":"task","subject":"kept"}`, 201)
-	e.rd.SetErr(url, &gitsrc.ReadError{Reason: gitsrc.ReasonAuth})
-	if r := ok[core.Repo](t, e, "POST", "/api/v1/repos/"+apptest.RepoA+"/refresh", "", 200); r.ReadStatus != core.ReadUnreadable {
+	uitest.OK[core.Repo](t, e, "POST", "/api/v1/repos", `{"url":"`+url+`"}`, 201)
+	uitest.OK[core.Card](t, e, "POST", "/api/v1/repos/"+apptest.RepoA+"/cards", `{"type":"task","subject":"kept"}`, 201)
+	e.Rd.SetErr(url, &gitsrc.ReadError{Reason: gitsrc.ReasonAuth})
+	if r := uitest.OK[core.Repo](t, e, "POST", "/api/v1/repos/"+apptest.RepoA+"/refresh", "", 200); r.ReadStatus != core.ReadUnreadable {
 		t.Fatalf("refresh = %+v, want unreadable", r)
 	}
 	path := "/api/v1/repos/" + apptest.RepoA
 	rename := func(body string) core.Repo {
 		t.Helper()
-		rec := e.doOrigin(t, "PATCH", path, body)
+		rec := e.DoOrigin(t, "PATCH", path, body)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("PATCH %s = %d %s", body, rec.Code, rec.Body.String())
 		}
@@ -37,72 +38,72 @@ func TestRenameRepoLocal(t *testing.T) {
 	}
 
 	// A script or agent without an Origin is not a person on the board.
-	if msg := assertError(t, e.do(t, "PATCH", path, `{"name":"x"}`), "forbidden"); !strings.Contains(msg, "board") {
+	if msg := uitest.AssertError(t, e.Do(t, "PATCH", path, `{"name":"x"}`), "forbidden"); !strings.Contains(msg, "board") {
 		t.Errorf("forbidden message = %q", msg)
 	}
 
-	before := len(e.rd.Probed())
+	before := len(e.Rd.Probed())
 	if r := rename(`{"name":" Board name "}`); r.Hash != apptest.RepoA || r.Name != "Board name" || r.ReadStatus != core.ReadUnreadable {
 		t.Fatalf("rename an unreadable repo = %+v", r)
 	}
-	if n := len(e.rd.Probed()); n != before {
+	if n := len(e.Rd.Probed()); n != before {
 		t.Errorf("rename probed %d times", n-before)
 	}
-	if c := ok[core.Card](t, e, "GET", "/api/v1/cards/CO-"+apptest.RepoA+"-1", "", 200); c.Subject != "kept" {
+	if c := uitest.OK[core.Card](t, e, "GET", "/api/v1/cards/CO-"+apptest.RepoA+"-1", "", 200); c.Subject != "kept" {
 		t.Errorf("card after rename = %+v", c)
 	}
 	if r := rename(`{"name":""}`); r.Name != "cmj/cardout" {
 		t.Fatalf("blank name = %q, want cmj/cardout", r.Name)
 	}
-	assertError(t, e.doOrigin(t, "PATCH", path, `{"name":"`+strings.Repeat("x", core.MaxRepoName+1)+`"}`), "invalid")
-	if repos := ok[[]core.Repo](t, e, "GET", "/api/v1/repos", "", 200); len(repos) != 1 || repos[0].Name != "cmj/cardout" {
+	uitest.AssertError(t, e.DoOrigin(t, "PATCH", path, `{"name":"`+strings.Repeat("x", core.MaxRepoName+1)+`"}`), "invalid")
+	if repos := uitest.OK[[]core.Repo](t, e, "GET", "/api/v1/repos", "", 200); len(repos) != 1 || repos[0].Name != "cmj/cardout" {
 		t.Fatalf("repos after a refused name = %+v", repos)
 	}
 }
 
 func TestRenameRepoSignedIn(t *testing.T) {
-	e := newAuthEnv(t, fakeGitHubAPI{user: octocat})
-	if _, err := e.st.CreateRepo(context.Background(), core.NewRepo{URL: "https://example.invalid/cmj/a"}); err != nil {
+	e := uitest.NewAuth(t, uitest.GitHub{Account: uitest.Octocat})
+	if _, err := e.St.CreateRepo(context.Background(), core.NewRepo{URL: "https://example.invalid/cmj/a"}); err != nil {
 		t.Fatal(err)
 	}
 	path := "/api/v1/repos/" + apptest.RepoA
 	body := `{"name":"renamed"}`
-	if rec := e.do(t, req{method: "PATCH", path: path, body: body, origin: canonical}); rec.Code != http.StatusUnauthorized {
+	if rec := e.Do(t, uitest.Req{Method: "PATCH", Path: path, Body: body, Origin: uitest.Canonical}); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("rename signed out = %d, want 401", rec.Code)
 	}
-	if rec := e.do(t, req{method: "PATCH", path: path, body: body}); rec.Code != http.StatusConflict {
+	if rec := e.Do(t, uitest.Req{Method: "PATCH", Path: path, Body: body}); rec.Code != http.StatusConflict {
 		t.Fatalf("rename without Origin = %d %s, want 409 forbidden", rec.Code, rec.Body.String())
 	}
-	s := e.signIn(t)
-	rec := e.do(t, req{method: "PATCH", path: path, body: body, origin: canonical, cookies: []*http.Cookie{s}})
+	s := e.SignIn(t)
+	rec := e.Do(t, uitest.Req{Method: "PATCH", Path: path, Body: body, Origin: uitest.Canonical, Cookies: []*http.Cookie{s}})
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"name":"renamed"`) {
 		t.Fatalf("rename signed in = %d %s, want 200", rec.Code, rec.Body.String())
 	}
 }
 
 func TestRenameRepoService(t *testing.T) {
-	e := newSvcEnv(t)
-	h := e.wrapped(t, e.listen)
-	path := "/api/v1/repos/" + e.repo
+	e := uitest.NewSvc(t)
+	h := e.Wrapped(t, e.Listen)
+	path := "/api/v1/repos/" + e.Repo
 	body := `{"name":"renamed"}`
-	for _, cl := range []svcClient{
-		{name: "bearer", remote: svcRemote, host: svcHost, header: map[string]string{"Authorization": "Bearer " + svcToken, "Origin": svcPublic}},
-		{name: "session-as-bearer", remote: svcRemote, host: svcHost, header: map[string]string{"Authorization": "Bearer " + e.owner.Value, "Origin": svcPublic}},
-		{name: "none", remote: svcRemote, host: svcHost, header: map[string]string{"Origin": svcPublic}},
+	for _, cl := range []uitest.SvcClient{
+		{Name: "bearer", Remote: uitest.SvcRemote, Host: uitest.SvcHost, Header: map[string]string{"Authorization": "Bearer " + uitest.SvcToken, "Origin": uitest.SvcPublic}},
+		{Name: "session-as-bearer", Remote: uitest.SvcRemote, Host: uitest.SvcHost, Header: map[string]string{"Authorization": "Bearer " + e.Owner.Value, "Origin": uitest.SvcPublic}},
+		{Name: "none", Remote: uitest.SvcRemote, Host: uitest.SvcHost, Header: map[string]string{"Origin": uitest.SvcPublic}},
 	} {
-		rec := e.do(t, h, cl, "PATCH", path, body)
-		if want := map[string]int{"bearer": 409, "session-as-bearer": 401, "none": 401}[cl.name]; rec.Code != want {
-			t.Errorf("%s rename = %d %s, want %d", cl.name, rec.Code, rec.Body.String(), want)
+		rec := e.Do(t, h, cl, "PATCH", path, body)
+		if want := map[string]int{"bearer": 409, "session-as-bearer": 401, "none": 401}[cl.Name]; rec.Code != want {
+			t.Errorf("%s rename = %d %s, want %d", cl.Name, rec.Code, rec.Body.String(), want)
 		}
 	}
-	if r, err := store.FindRepo(context.Background(), e.st, e.repo); err != nil || r.Name != "cmj/cardout" {
+	if r, err := store.FindRepo(context.Background(), e.St, e.Repo); err != nil || r.Name != "cmj/cardout" {
 		t.Fatalf("a refused rename changed the repo: %+v, %v", r, err)
 	}
-	session := svcClient{name: "session", remote: svcRemote, host: svcHost, header: map[string]string{"Origin": svcPublic}, cookie: e.owner}
-	if rec := e.do(t, h, session, "PATCH", path, body); rec.Code != http.StatusOK {
+	session := uitest.SvcClient{Name: "session", Remote: uitest.SvcRemote, Host: uitest.SvcHost, Header: map[string]string{"Origin": uitest.SvcPublic}, Cookie: e.Owner}
+	if rec := e.Do(t, h, session, "PATCH", path, body); rec.Code != http.StatusOK {
 		t.Fatalf("session rename = %d %s, want 200", rec.Code, rec.Body.String())
 	}
-	if r, _ := store.FindRepo(context.Background(), e.st, e.repo); r.Name != "renamed" {
+	if r, _ := store.FindRepo(context.Background(), e.St, e.Repo); r.Name != "renamed" {
 		t.Fatalf("name after rename = %q", r.Name)
 	}
 }

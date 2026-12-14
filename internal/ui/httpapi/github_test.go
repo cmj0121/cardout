@@ -1,9 +1,8 @@
-package server
+package httpapi_test
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cmj0121/cardout/internal/ui/httpapi"
+
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/app/apptest"
@@ -19,45 +20,16 @@ import (
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/ui/reqctx"
+	"github.com/cmj0121/cardout/internal/ui/server"
+	"github.com/cmj0121/cardout/internal/ui/server/uitest"
 )
 
-func (fakeGitHubAPI) UserRepos(context.Context, string, int) ([]gitsrc.UserRepo, int, error) {
-	return nil, 0, &gitsrc.ReadError{Reason: gitsrc.ReasonUnsupported}
-}
-
-func (fakeGitHubAPI) RepoInfo(context.Context, string, string) (gitsrc.UserRepo, error) {
-	return gitsrc.UserRepo{}, &gitsrc.ReadError{Reason: gitsrc.ReasonUnsupported}
-}
-
-func (fakeGitHubAPI) IssueOpen(context.Context, string, string, int) (bool, error) {
-	return false, errors.New("unexpected issue read")
-}
-
-func (fakeGitHubAPI) CommentIssue(context.Context, string, string, int, string) error {
-	return errors.New("unexpected issue comment")
-}
-
-func (fakeGitHubAPI) CloseIssue(context.Context, string, string, int, string) error {
-	return errors.New("unexpected issue close")
-}
-
-func (fakeGitHubAPI) UserInstallations(context.Context, string) ([]gitsrc.UserInstallation, error) {
-	return nil, &gitsrc.ReadError{Reason: gitsrc.ReasonUnsupported}
-}
-
-func (fakeGitHubAPI) OrgAdmin(context.Context, string, string) (bool, error) {
-	return false, &gitsrc.ReadError{Reason: gitsrc.ReasonUnsupported}
-}
-
-func (fakeGitHubAPI) RepoIssues(context.Context, string, string) ([]gitsrc.Issue, error) {
-	return nil, &gitsrc.ReadError{Reason: gitsrc.ReasonUnsupported}
-}
-
-// pickerAPI is a GitHub account octocat reaches through apptest.AccessToken: pages of its repo
+// pickerAPI is a GitHub account uitest.Octocat reaches through apptest.AccessToken: pages of its repo
 // list, and per repository either a RepoInfo error, a hang until the deadline ("octo/slow")
 // or the repository itself.
 type pickerAPI struct {
-	fakeGitHubAPI
+	uitest.GitHub
 	pages   map[int][]gitsrc.UserRepo
 	next    map[int]int
 	listErr error
@@ -89,41 +61,41 @@ func (f *pickerAPI) RepoInfo(ctx context.Context, token, fullName string) (gitsr
 }
 
 func newPickerAPI() *pickerAPI {
-	return &pickerAPI{fakeGitHubAPI: fakeGitHubAPI{user: octocat}, errs: map[string]error{
+	return &pickerAPI{GitHub: uitest.GitHub{Account: uitest.Octocat}, errs: map[string]error{
 		"octo/gone":    &gitsrc.ReadError{Reason: gitsrc.ReasonNotFound},
 		"octo/limited": &gitsrc.ReadError{Reason: gitsrc.ReasonRateLimited},
 	}}
 }
 
 type pickerEnv struct {
-	*authEnv
+	*uitest.Auth
 	rd     *apptest.GatedReader
 	stop   context.CancelFunc
 	reads  *sync.WaitGroup
 	cookie *http.Cookie
 }
 
-// newPickerEnv is a signed-in octocat on a server whose merge loop runs until stop; first
+// newPickerEnv is a signed-in uitest.Octocat on a server whose merge loop runs until stop; first
 // reads wait on rd.Open.
 func newPickerEnv(t *testing.T, api gitsrc.GitHubAPI) *pickerEnv {
 	t.Helper()
 	loop, stop := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	rd := &apptest.GatedReader{Reader: apptest.NewReader(), Open: make(chan struct{})}
-	e := newAuthEnv(t, api, WithReader(rd), WithMergeCheck(loop, &wg))
+	e := uitest.NewAuth(t, api, server.WithReader(rd), server.WithMergeCheck(loop, &wg))
 	t.Cleanup(func() { stop(); wg.Wait() })
-	return &pickerEnv{authEnv: e, rd: rd, stop: stop, reads: &wg, cookie: e.signIn(t)}
+	return &pickerEnv{Auth: e, rd: rd, stop: stop, reads: &wg, cookie: e.SignIn(t)}
 }
 
-func (e *pickerEnv) importRepos(t *testing.T, names ...string) []importResult {
+func (e *pickerEnv) importRepos(t *testing.T, names ...string) []httpapi.ImportResult {
 	t.Helper()
 	body, _ := json.Marshal(map[string][]string{"repos": names})
-	rec := e.do(t, req{method: "POST", path: "/api/v1/github/import", origin: canonical, body: string(body), cookies: []*http.Cookie{e.cookie}})
+	rec := e.Do(t, uitest.Req{Method: "POST", Path: "/api/v1/github/import", Origin: uitest.Canonical, Body: string(body), Cookies: []*http.Cookie{e.cookie}})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("import = %d %s", rec.Code, rec.Body.String())
 	}
 	e.noToken(t, rec.Body.String())
-	var out struct{ Results []importResult }
+	var out struct{ Results []httpapi.ImportResult }
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
@@ -132,30 +104,21 @@ func (e *pickerEnv) importRepos(t *testing.T, names ...string) []importResult {
 
 func (e *pickerEnv) noToken(t *testing.T, body string) {
 	t.Helper()
-	if strings.Contains(body, apptest.AccessToken) || strings.Contains(e.logs.String(), apptest.AccessToken) {
+	if strings.Contains(body, apptest.AccessToken) || strings.Contains(e.Logs.String(), apptest.AccessToken) {
 		t.Fatalf("the GitHub token leaked into a response or the log")
 	}
 }
 
-func waitUntil(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); !cond(); time.Sleep(5 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-	}
-}
-
 func TestGitHubPickerAuthDisabled(t *testing.T) {
-	e := &authEnv{h: newGuard(t, newTestServer(zerolog.Nop(), apptest.OpenStore(t), WithGitHubAPI(newPickerAPI())), "127.0.0.1:8080")}
+	e := &uitest.Auth{H: uitest.Guard(t, zerolog.Nop(), uitest.NewServer(zerolog.Nop(), apptest.OpenStore(t), server.WithGitHubAPI(newPickerAPI())), uitest.Listen)}
 	const want = `{"error":{"code":"not_found","message":"GitHub sign-in is not configured"}}`
-	for _, r := range []req{
-		{path: "/api/v1/github/repos"},
-		{method: "POST", path: "/api/v1/github/import", body: `{"repos":["octo/a"]}`},
-		{method: "POST", path: "/api/v1/github/import", origin: canonical, body: `{"repos":["octo/a"]}`},
+	for _, r := range []uitest.Req{
+		{Path: "/api/v1/github/repos"},
+		{Method: "POST", Path: "/api/v1/github/import", Body: `{"repos":["octo/a"]}`},
+		{Method: "POST", Path: "/api/v1/github/import", Origin: uitest.Canonical, Body: `{"repos":["octo/a"]}`},
 	} {
-		if rec := e.do(t, r); rec.Code != http.StatusNotFound || rec.Body.String() != want {
-			t.Errorf("%s %s = %d %s", r.method, r.path, rec.Code, rec.Body.String())
+		if rec := e.Do(t, r); rec.Code != http.StatusNotFound || rec.Body.String() != want {
+			t.Errorf("%s %s = %d %s", r.Method, r.Path, rec.Code, rec.Body.String())
 		}
 	}
 }
@@ -172,17 +135,17 @@ func TestGitHubRepoList(t *testing.T) {
 	}
 	api.next = map[int]int{1: 2}
 	e := newPickerEnv(t, api)
-	imported, err := e.st.CreateRepo(context.Background(), core.NewRepo{URL: "https://github.com/octo/imported"})
+	imported, err := e.St.CreateRepo(context.Background(), core.NewRepo{URL: "https://github.com/octo/imported"})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if rec := e.do(t, req{path: "/api/v1/github/repos"}); rec.Code != http.StatusUnauthorized {
+	if rec := e.Do(t, uitest.Req{Path: "/api/v1/github/repos"}); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("list without a session = %d", rec.Code)
 	}
 	list := func(query string) *pickerList {
 		t.Helper()
-		rec := e.do(t, req{path: "/api/v1/github/repos" + query, cookies: []*http.Cookie{e.cookie}})
+		rec := e.Do(t, uitest.Req{Path: "/api/v1/github/repos" + query, Cookies: []*http.Cookie{e.cookie}})
 		if rec.Code != http.StatusOK {
 			t.Fatalf("list%s = %d %s", query, rec.Code, rec.Body.String())
 		}
@@ -202,15 +165,15 @@ func TestGitHubRepoList(t *testing.T) {
 	if last := list("?page=2"); !strings.Contains(string(last.Repos), "octo/last") || last.NextPage != nil {
 		t.Fatalf("page 2 = %s next %v", last.Repos, last.NextPage)
 	}
-	if rec := e.do(t, req{path: "/api/v1/github/repos?page=0", cookies: []*http.Cookie{e.cookie}}); rec.Code != http.StatusBadRequest {
+	if rec := e.Do(t, uitest.Req{Path: "/api/v1/github/repos?page=0", Cookies: []*http.Cookie{e.cookie}}); rec.Code != http.StatusBadRequest {
 		t.Fatalf("page=0 = %d", rec.Code)
 	}
 	api.listErr = &gitsrc.ReadError{Reason: gitsrc.ReasonRateLimited}
-	if rec := e.do(t, req{path: "/api/v1/github/repos", cookies: []*http.Cookie{e.cookie}}); rec.Code != http.StatusBadGateway {
+	if rec := e.Do(t, uitest.Req{Path: "/api/v1/github/repos", Cookies: []*http.Cookie{e.cookie}}); rec.Code != http.StatusBadGateway {
 		t.Fatalf("rate-limited list = %d %s", rec.Code, rec.Body.String())
 	}
 	api.listErr = &gitsrc.ReadError{Reason: gitsrc.ReasonAuth}
-	if rec := e.do(t, req{path: "/api/v1/github/repos", cookies: []*http.Cookie{e.cookie}}); rec.Code != http.StatusUnauthorized {
+	if rec := e.Do(t, uitest.Req{Path: "/api/v1/github/repos", Cookies: []*http.Cookie{e.cookie}}); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("list with a revoked token = %d %s", rec.Code, rec.Body.String())
 	}
 }
@@ -223,11 +186,11 @@ type pickerList struct {
 func TestGitHubImport(t *testing.T) {
 	e := newPickerEnv(t, newPickerAPI())
 	ctx := context.Background()
-	old, err := e.st.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/old"})
+	old, err := e.St.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/old"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	mine, err := e.st.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/mine", Token: new("own")})
+	mine, err := e.St.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/mine", Token: new("own")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +221,7 @@ func TestGitHubImport(t *testing.T) {
 	if r := res[5].Repo; r.Hash != mine.Hash || r.TokenSource != core.TokenFromRepo {
 		t.Errorf("exists repo = %+v, want %s keeping its own token", r, mine.Hash)
 	}
-	if tok, err := e.st.RepoToken(ctx, mine.Hash); err != nil || tok != "own" {
+	if tok, err := e.St.RepoToken(ctx, mine.Hash); err != nil || tok != "own" {
 		t.Errorf("RepoToken(%s) = %q, %v, want its own token kept", mine.Hash, tok, err)
 	}
 	created := []core.Repo{*res[0].Repo, *res[1].Repo, *res[2].Repo}
@@ -266,15 +229,15 @@ func TestGitHubImport(t *testing.T) {
 		if !r.HasToken || r.ReadStatus != core.ReadUnknown {
 			t.Errorf("created %s: hasToken %v readStatus %s, want linked and not read yet", r.Hash, r.HasToken, r.ReadStatus)
 		}
-		if tok, err := e.st.RepoToken(ctx, r.Hash); err != nil || tok != apptest.AccessToken {
+		if tok, err := e.St.RepoToken(ctx, r.Hash); err != nil || tok != apptest.AccessToken {
 			t.Errorf("RepoToken(%s) = %v, want the account's token", r.Hash, err)
 		}
 	}
 
 	close(e.rd.Open)
 	for _, r := range created {
-		waitUntil(t, "first read of "+r.Hash, func() bool {
-			got, err := store.FindRepo(ctx, e.st, r.Hash)
+		uitest.WaitUntil(t, "first read of "+r.Hash, func() bool {
+			got, err := store.FindRepo(ctx, e.St, r.Hash)
 			return err == nil && got.ReadStatus == core.ReadOK
 		})
 	}
@@ -283,7 +246,7 @@ func TestGitHubImport(t *testing.T) {
 			t.Errorf("first read of %s did not use the linked token", src.URL)
 		}
 	}
-	if rules, err := e.st.GetRules(ctx, res[1].Repo.Hash); err != nil || rules.Trailer != "Card" {
+	if rules, err := e.St.GetRules(ctx, res[1].Repo.Hash); err != nil || rules.Trailer != "Card" {
 		t.Errorf("rules after the first read = %+v, %v", rules, err)
 	}
 	e.noToken(t, "")
@@ -291,12 +254,12 @@ func TestGitHubImport(t *testing.T) {
 
 func TestGitHubImportRequests(t *testing.T) {
 	e := newPickerEnv(t, newPickerAPI())
-	for _, r := range []req{
-		{method: "POST", path: "/api/v1/github/import", body: `{"repos":["octo/a"]}`},
-		{method: "POST", path: "/api/v1/github/import", origin: canonical, body: `{"repos":["octo/a"]}`},
+	for _, r := range []uitest.Req{
+		{Method: "POST", Path: "/api/v1/github/import", Body: `{"repos":["octo/a"]}`},
+		{Method: "POST", Path: "/api/v1/github/import", Origin: uitest.Canonical, Body: `{"repos":["octo/a"]}`},
 	} {
-		if rec := e.do(t, r); rec.Code != http.StatusUnauthorized {
-			t.Errorf("import without a session (origin %q) = %d", r.origin, rec.Code)
+		if rec := e.Do(t, r); rec.Code != http.StatusUnauthorized {
+			t.Errorf("import without a session (origin %q) = %d", r.Origin, rec.Code)
 		}
 	}
 	many := make([]string, 51)
@@ -307,15 +270,14 @@ func TestGitHubImportRequests(t *testing.T) {
 		`{"repos":[]}`, `{}`, `{"repos":[` + strings.Join(many, ",") + `]}`, `{"repos":["octo/a","Octo/A"]}`,
 		`{"repos":["octo"]}`, `{"repos":["octo/a/b"]}`, `{"repos":["oc_to/a"]}`, `{"repos":["octo/a"],"x":1}`,
 	} {
-		rec := e.do(t, req{method: "POST", path: "/api/v1/github/import", origin: canonical, body: body, cookies: []*http.Cookie{e.cookie}})
-		assertError(t, rec, "invalid")
+		rec := e.Do(t, uitest.Req{Method: "POST", Path: "/api/v1/github/import", Origin: uitest.Canonical, Body: body, Cookies: []*http.Cookie{e.cookie}})
+		uitest.AssertError(t, rec, "invalid")
 	}
 }
 
 func TestGitHubImportItemDeadline(t *testing.T) {
-	old := githubTimeout
-	githubTimeout = 50 * time.Millisecond
-	t.Cleanup(func() { githubTimeout = old })
+	old := httpapi.SetGitHubTimeout(50 * time.Millisecond)
+	t.Cleanup(func() { httpapi.SetGitHubTimeout(old) })
 	e := newPickerEnv(t, newPickerAPI())
 	start := time.Now()
 	res := e.importRepos(t, "octo/slow", "octo/a", "octo/b")
@@ -336,7 +298,7 @@ func TestGitHubImportFirstReadsAreBoundedAndAwaited(t *testing.T) {
 			t.Fatalf("results = %+v", res)
 		}
 	}
-	waitUntil(t, "4 first reads in flight", func() bool { n, _ := e.rd.Counts(); return n == mergecheck.MaxBackgroundReads })
+	uitest.WaitUntil(t, "4 first reads in flight", func() bool { n, _ := e.rd.Counts(); return n == mergecheck.MaxBackgroundReads })
 	time.Sleep(20 * time.Millisecond)
 	if _, peak := e.rd.Counts(); peak != mergecheck.MaxBackgroundReads {
 		t.Fatalf("peak first reads = %d, want %d", peak, mergecheck.MaxBackgroundReads)
@@ -360,8 +322,8 @@ func TestGitHubImportEndsWhenShutdownStarts(t *testing.T) {
 	stop, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(50*time.Millisecond, cancel)
 	start := time.Now()
-	rec := e.do(t, req{method: "POST", path: "/api/v1/github/import", origin: canonical, body: `{"repos":["octo/slow"]}`,
-		cookies: []*http.Cookie{e.cookie}, ctx: context.WithValue(context.Background(), stopKey{}, stop)})
+	rec := e.Do(t, uitest.Req{Method: "POST", Path: "/api/v1/github/import", Origin: uitest.Canonical, Body: `{"repos":["octo/slow"]}`,
+		Cookies: []*http.Cookie{e.cookie}, Ctx: reqctx.WithStop(context.Background(), stop)})
 	if time.Since(start) > 5*time.Second || rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"error"`) {
 		t.Fatalf("import after shutdown = %d %s in %v", rec.Code, rec.Body.String(), time.Since(start))
 	}
@@ -370,7 +332,7 @@ func TestGitHubImportEndsWhenShutdownStarts(t *testing.T) {
 func TestGitHubImportLogsUnreadableRepo(t *testing.T) {
 	e := newPickerEnv(t, newPickerAPI())
 	e.importRepos(t, "octo/gone")
-	logs := e.logs.String()
+	logs := e.Logs.String()
 	for _, want := range []string{`"level":"warn"`, `"repo":"octo/gone"`, `"login":"octocat"`, `"reason":"not_found"`} {
 		if !strings.Contains(logs, want) {
 			t.Fatalf("log lacks %s: %s", want, logs)
@@ -391,13 +353,13 @@ func (p privateReader) Probe(ctx context.Context, src gitsrc.Source) (string, er
 func TestGitHubLinkLogin(t *testing.T) {
 	api := newPickerAPI()
 	rd := privateReader{apptest.NewReader()}
-	e := newAuthEnv(t, api, WithReader(rd))
-	cookie := e.signIn(t)
+	e := uitest.NewAuth(t, api, server.WithReader(rd))
+	cookie := e.SignIn(t)
 	ctx := context.Background()
 	create := func(url string, in core.NewRepo) core.Repo {
 		t.Helper()
 		in.URL = url
-		r, err := e.st.CreateRepo(ctx, in)
+		r, err := e.St.CreateRepo(ctx, in)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -408,21 +370,21 @@ func TestGitHubLinkLogin(t *testing.T) {
 	own := create("https://github.com/octo/own", core.NewRepo{Token: new("own")})
 	lab := create("https://gitlab.com/octo/lab", core.NewRepo{})
 	for _, r := range []core.Repo{imported, gone} {
-		if err := e.st.SetRepoRead(ctx, r.Hash, core.RepoRead{Status: core.ReadUnreadable, Error: "unreadable: not_found"}); err != nil {
+		if err := e.St.SetRepoRead(ctx, r.Hash, core.RepoRead{Status: core.ReadUnreadable, Error: "unreadable: not_found"}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	link := func(hash string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 		t.Helper()
-		rec := e.do(t, req{method: "POST", path: "/api/v1/repos/" + hash + "/link-login", origin: canonical, cookies: cookies})
-		if strings.Contains(rec.Body.String(), apptest.AccessToken) || strings.Contains(e.logs.String(), apptest.AccessToken) {
+		rec := e.Do(t, uitest.Req{Method: "POST", Path: "/api/v1/repos/" + hash + "/link-login", Origin: uitest.Canonical, Cookies: cookies})
+		if strings.Contains(rec.Body.String(), apptest.AccessToken) || strings.Contains(e.Logs.String(), apptest.AccessToken) {
 			t.Fatalf("the GitHub token leaked into a response or the log")
 		}
 		return rec
 	}
 	tokenOf := func(hash string) string {
 		t.Helper()
-		tok, err := e.st.RepoToken(ctx, hash)
+		tok, err := e.St.RepoToken(ctx, hash)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -451,14 +413,14 @@ func TestGitHubLinkLogin(t *testing.T) {
 		t.Fatal("the linked repository does not read with the sign-in token")
 	}
 
-	assertError(t, link(gone.Hash, cookie), "invalid")
-	if r, _ := store.FindRepo(ctx, e.st, gone.Hash); r.TokenSource != core.TokenNone {
+	uitest.AssertError(t, link(gone.Hash, cookie), "invalid")
+	if r, _ := store.FindRepo(ctx, e.St, gone.Hash); r.TokenSource != core.TokenNone {
 		t.Fatalf("an unreadable repository was linked: %+v", r)
 	}
-	assertError(t, link(own.Hash, cookie), "conflict")
+	uitest.AssertError(t, link(own.Hash, cookie), "conflict")
 	if tokenOf(own.Hash) != "own" {
 		t.Fatal("a link replaced the repository's own token")
 	}
-	assertError(t, link(lab.Hash, cookie), "invalid")
-	assertError(t, link("NOPE0000", cookie), "not_found")
+	uitest.AssertError(t, link(lab.Hash, cookie), "invalid")
+	uitest.AssertError(t, link("NOPE0000", cookie), "not_found")
 }
