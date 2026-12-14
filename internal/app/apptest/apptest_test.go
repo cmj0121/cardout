@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
+	"github.com/cmj0121/cardout/internal/store"
 )
 
 // The store names its first repositories RepoA, RepoB and RepoC, and PassedIn leaves a passed
@@ -282,10 +284,76 @@ func TestLogBufAndChannels(t *testing.T) {
 	go logger.Info().Msg("hello")
 	WaitLog(t, logs, `"message":"hello"`)
 
+	if s := "x"; Deref(&s) != "x" || Deref[string](nil) != "" {
+		t.Fatal("Deref")
+	}
 	ch := make(chan int, 1)
 	AssertEmpty(t, ch)
 	ch <- 7
 	if got := Recv(t, ch); got != 7 {
 		t.Fatalf("Recv = %d", got)
+	}
+}
+
+// A gated probe waits until the gate opens, or until its context ends.
+func TestGatedReader(t *testing.T) {
+	rd := &GatedReader{Reader: NewReader(), Open: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 2)
+	for _, c := range []context.Context{ctx, context.Background()} {
+		go func() { _, err := rd.Probe(c, gitsrc.Source{URL: "https://github.com/octo/repo"}); done <- err }()
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for n, _ := rd.Counts(); n != 2; n, _ = rd.Counts() {
+		if time.Now().After(deadline) {
+			t.Fatalf("probes in flight = %d, want 2", n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("the cancelled probe = %v", err)
+	}
+	close(rd.Open)
+	if err := <-done; err != nil {
+		t.Fatalf("the probe after the gate opened = %v", err)
+	}
+	if n, peak := rd.Counts(); n != 0 || peak != 2 {
+		t.Fatalf("in flight = %d, peak = %d; want 0 and 2", n, peak)
+	}
+}
+
+// An installed store links installation 7 to acme, whose private repository the App covers.
+func TestInstalled(t *testing.T) {
+	ctx := context.Background()
+	e := NewInstalled(t)
+	inst, err := e.Store.WorkspaceInstallation(ctx, e.Acme)
+	if err != nil || inst.ID != 7 || e.Acme == core.DefaultWorkspace {
+		t.Fatalf("installation of acme (%d) = %+v, %v", e.Acme, inst, err)
+	}
+	if _, err := e.Reader.Probe(ctx, gitsrc.Source{URL: HookURL}); !unreadable(err, gitsrc.ReasonNotFound) {
+		t.Fatalf("an anonymous read of the private repository = %v", err)
+	}
+	ExecAt(t, e.Path, "UPDATE workspaces SET name = 'ACME' WHERE slug = 'acme'")
+}
+
+// Every call of a FakeStore answers its Err, and no error without one.
+func TestFakeStore(t *testing.T) {
+	boom := errors.New("boom")
+	iface := reflect.TypeFor[store.Store]()
+	for i := range iface.NumMethod() {
+		m := iface.Method(i)
+		for _, st := range []FakeStore{{}, {Err: boom}} {
+			out := CallStore(st, m)
+			if len(out) == 0 || !out[len(out)-1].Type().Implements(reflect.TypeFor[error]()) {
+				continue // MultiWorkspace answers no error
+			}
+			if err, _ := out[len(out)-1].Interface().(error); err != st.Err {
+				t.Errorf("%s with Err %v = %v", m.Name, st.Err, err)
+			}
+		}
+	}
+	if c, _ := (FakeStore{}).GetCard(context.Background(), "any"); c.Key != KeyA(1) || c.Repo != RepoA {
+		t.Fatalf("GetCard = %+v, want card 1 of RepoA", c)
 	}
 }

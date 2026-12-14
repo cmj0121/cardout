@@ -881,7 +881,7 @@ func TestProbesThroughRemoteGate(t *testing.T) {
 
 // readyCounter counts Ready calls; each blocks until release is closed.
 type readyCounter struct {
-	fakeStore
+	apptest.FakeStore
 	calls   atomic.Int32
 	release chan struct{}
 }
@@ -889,7 +889,7 @@ type readyCounter struct {
 func (r *readyCounter) Ready(context.Context) error {
 	r.calls.Add(1)
 	<-r.release
-	return r.err
+	return r.Err
 }
 
 func TestReadyzCoalescesConcurrentChecks(t *testing.T) {
@@ -922,7 +922,7 @@ func TestReadyzCoalescesConcurrentChecks(t *testing.T) {
 }
 
 func TestReadinessCachesWithinTTL(t *testing.T) {
-	st := &readyCounter{fakeStore: fakeStore{err: errors.New("down")}, release: make(chan struct{})}
+	st := &readyCounter{FakeStore: apptest.FakeStore{Err: errors.New("down")}, release: make(chan struct{})}
 	close(st.release)
 	now := time.Unix(1000, 0)
 	rd := &readiness{st: st, ttl: time.Second, now: func() time.Time { return now }}
@@ -939,10 +939,10 @@ func TestReadinessCachesWithinTTL(t *testing.T) {
 	check(1, true)
 	now = now.Add(999 * time.Millisecond)
 	check(1, true) // a failure is cached too
-	st.err = nil
+	st.Err = nil
 	now = now.Add(time.Millisecond)
 	check(2, false)
-	st.err = errors.New("down again")
+	st.Err = errors.New("down again")
 	now = now.Add(500 * time.Millisecond)
 	check(2, false)
 	now = now.Add(500 * time.Millisecond)
@@ -950,7 +950,7 @@ func TestReadinessCachesWithinTTL(t *testing.T) {
 }
 
 func TestBusyStoreAnswers503(t *testing.T) {
-	st := fakeStore{err: &core.Error{Code: core.Busy, Message: "the repository is busy, try again later"}}
+	st := apptest.FakeStore{Err: &core.Error{Code: core.Busy, Message: "the repository is busy, try again later"}}
 	rec := httptest.NewRecorder()
 	newTestServer(zerolog.Nop(), st).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/repos", nil))
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"code":"busy"`) {

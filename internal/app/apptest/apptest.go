@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/cmj0121/cardout/internal/core"
+	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store"
 	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
@@ -29,6 +30,9 @@ const (
 	RepoB = "A7C04E91"
 	RepoC = "C0FFEE00"
 )
+
+// RepoURL is the repository most fixtures register first, so it is RepoA.
+const RepoURL = "https://github.com/cmj/cardout"
 
 // What the fake GitHub knows: the client the sign-in and the App use, a signed-in member's
 // token, a repository's own token and the token of installation 7.
@@ -51,6 +55,15 @@ func KeyA(id int) string { return "CO-" + RepoA + "-" + strconv.Itoa(id) }
 
 // SHA is a commit hash that reads as the number n.
 func SHA(n int) string { return fmt.Sprintf("%040x", n) }
+
+// Deref is what p points to; the zero value when it points to nothing.
+func Deref[T any](p *T) T {
+	if p == nil {
+		var zero T
+		return zero
+	}
+	return *p
+}
 
 // OpenStoreAt opens the SQLite store at path, closed when the test ends; its first three
 // repositories get the hashes RepoA, RepoB and RepoC.
@@ -178,4 +191,39 @@ func WaitLog(t *testing.T, logs *LogBuf, want string) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+}
+
+// HookURL is the private repository of an Installed store: only the installation token reads it.
+const HookURL = "https://github.com/octo/private"
+
+// Installed is a store, sealing its tokens, that holds the default workspace and acme, to which
+// installation 7 of App is linked; Reader serves HookURL only to that installation's token.
+type Installed struct {
+	Store  store.Store
+	Path   string // the SQLite database, for ExecAt
+	Acme   int64  // the id of the workspace acme
+	Reader *InstallReader
+	App    *App
+}
+
+// NewInstalled returns an Installed over a database of the test's own.
+func NewInstalled(t *testing.T) *Installed {
+	t.Helper()
+	ctx := context.Background()
+	box, err := secret.New(strings.Repeat("k", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "cardout.db")
+	st := OpenStoreAt(t, path, sqlstore.WithSecret(box))
+	ExecAt(t, path, "INSERT INTO workspaces (slug, name, created_at) VALUES ('acme', 'Acme', 't')")
+	acme, err := st.WorkspaceID(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.LinkInstallation(ctx, acme, core.Installation{ID: 7, Account: "octo"}); err != nil {
+		t.Fatal(err)
+	}
+	return &Installed{Store: st, Path: path, Acme: acme, App: &App{},
+		Reader: &InstallReader{Reader: NewReader(), Private: map[string]bool{HookURL: true}}}
 }

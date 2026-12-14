@@ -11,8 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cmj0121/cardout/internal/gitsrc"
 	"golang.org/x/oauth2"
+
+	"github.com/cmj0121/cardout/internal/core"
+	"github.com/cmj0121/cardout/internal/gitsrc"
 )
 
 // App is a GitHub App whose installation 7 covers octo/private and octo/issues. Its pull
@@ -219,4 +221,11 @@ func (f *Refresh) Exchange(ctx context.Context, refreshToken string) (*oauth2.To
 	cfg := oauth2.Config{ClientID: ClientID, ClientSecret: ClientSecret,
 		Endpoint: oauth2.Endpoint{AuthURL: f.URL + "/authorize", TokenURL: f.URL + "/token", AuthStyle: oauth2.AuthStyleInParams}}
 	return cfg.TokenSource(ctx, &oauth2.Token{RefreshToken: refreshToken}).Token()
+}
+
+// Expiring is an App user token ghu_0 with its refresh token ghr_0, which a Refresh takes, the
+// token expiring in left.
+func Expiring(left time.Duration) core.GitHubAccount {
+	now := time.Now()
+	return core.GitHubAccount{Token: "ghu_0", RefreshToken: "ghr_0", TokenExpiry: now.Add(left), RefreshExpiry: now.Add(180 * 24 * time.Hour)}
 }

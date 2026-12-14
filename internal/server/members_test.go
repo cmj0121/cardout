@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 )
@@ -262,7 +263,7 @@ func TestServiceSignInMembers(t *testing.T) {
 }
 
 func TestAdmitsSelfServe(t *testing.T) {
-	au := &auth{selfServe: true, st: fakeStore{err: errors.New("unread")}}
+	au := &auth{selfServe: true, st: apptest.FakeStore{Err: errors.New("unread")}}
 	if ok, err := au.admits(context.Background(), 1, "anyone"); !ok || err != nil {
 		t.Fatalf("admits with self-serve workspaces = %v, %v", ok, err)
 	}

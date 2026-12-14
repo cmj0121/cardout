@@ -832,3 +832,27 @@ func TestSignInRereadsBorrowingRepos(t *testing.T) {
 		t.Fatalf("no re-read log: %s", e.logs.String())
 	}
 }
+
+// A sign-in whose answer carries an expiring token stores its refresh token and both expiries,
+// sealed; none of it reaches a response or the log.
+func TestSignInStoresRefreshToken(t *testing.T) {
+	e := newAuthEnv(t, fakeGitHubAPI{user: octocat})
+	e.oauth.grant = `,"expires_in":28800,"refresh_token":"ghr_signin123","refresh_token_expires_in":15897600`
+	s := e.signIn(t)
+	g, err := e.st.AccountGrant(context.Background(), "octocat")
+	if err != nil || g.Token != apptest.AccessToken || g.RefreshToken != "ghr_signin123" {
+		t.Fatalf("grant = %q/%q, %v", g.Token, g.RefreshToken, err)
+	}
+	if d := time.Until(g.TokenExpiry); d < 7*time.Hour || d > 9*time.Hour {
+		t.Fatalf("token expiry in %v", d)
+	}
+	if d := time.Until(g.RefreshExpiry); d < 180*24*time.Hour || d > 185*24*time.Hour {
+		t.Fatalf("refresh expiry in %v", d)
+	}
+	body := e.do(t, req{path: "/api/v1/session", cookies: []*http.Cookie{s}}).Body.String()
+	for _, secret := range []string{apptest.AccessToken, "ghr_signin123"} {
+		if strings.Contains(body, secret) || strings.Contains(e.logs.String(), secret) {
+			t.Fatalf("%s leaks: %s / %s", secret, body, e.logs.String())
+		}
+	}
+}

@@ -1,17 +1,15 @@
-package server
+package repocreds
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"github.com/cmj0121/cardout/internal/app/apptest"
-	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 )
 
@@ -50,23 +48,23 @@ func TestClientCheckAsksAgain(t *testing.T) {
 	ctx := context.Background()
 	app := &apptest.App{ClientErr: &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork}}
 	logs := &apptest.LogBuf{}
-	k := newClientCheck(app, apptest.ClientID, false, zerolog.New(logs))
+	k := NewClientCheck(app, apptest.ClientID, false, zerolog.New(logs), nil)
 	now := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
 	k.now = func() time.Time { return now }
 
-	if state, _ := k.result(ctx); state != clientIDUnknown || app.ClientAsks != 1 {
+	if state, _ := k.Result(ctx); state != StateUnknown || app.ClientAsks != 1 {
 		t.Fatalf("down = %s after %d asks", state, app.ClientAsks)
 	}
-	if state, _ := k.result(ctx); state != clientIDUnknown || app.ClientAsks != 1 {
+	if state, _ := k.Result(ctx); state != StateUnknown || app.ClientAsks != 1 {
 		t.Fatalf("too soon = %s after %d asks", state, app.ClientAsks)
 	}
 	app.ClientErr = nil
 	now = now.Add(clientRecheck)
-	if state, _ := k.result(ctx); state != clientIDMatch || app.ClientAsks != 2 {
+	if state, _ := k.Result(ctx); state != StateMatch || app.ClientAsks != 2 {
 		t.Fatalf("back = %s after %d asks", state, app.ClientAsks)
 	}
 	now = now.Add(time.Hour)
-	if state, _ := k.result(ctx); state != clientIDMatch || app.ClientAsks != 2 {
+	if state, _ := k.Result(ctx); state != StateMatch || app.ClientAsks != 2 {
 		t.Fatalf("settled = %s after %d asks", state, app.ClientAsks)
 	}
 	if !strings.Contains(logs.String(), "GitHub sign-in uses the GitHub App's client ID") {
@@ -74,29 +72,7 @@ func TestClientCheckAsksAgain(t *testing.T) {
 	}
 
 	verified := &apptest.App{}
-	if state, _ := newClientCheck(verified, apptest.ClientID, true, zerolog.Nop()).result(ctx); state != clientIDMatch || verified.ClientAsks != 0 {
+	if state, _ := NewClientCheck(verified, apptest.ClientID, true, zerolog.Nop(), nil).Result(ctx); state != StateMatch || verified.ClientAsks != 0 {
 		t.Fatalf("verified = %s after %d asks", state, verified.ClientAsks)
-	}
-}
-
-// TestInstallationReportsClientID: the board's status names a sign-in on another client ID,
-// with both prefixes, so it can show how to fix it.
-func TestInstallationReportsClientID(t *testing.T) {
-	e := newInstallEnv(t)
-	e.app.AppClientID = "Iv23liAPPCLIENT"
-	rec := e.do(t, req{path: "/api/v1/installation", cookies: []*http.Cookie{e.cookie}})
-	var got map[string]any
-	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil ||
-		got["clientId"] != clientIDMismatch || got["appClientId"] != "Iv23liAP…" || got["signInClientId"] != "Iv1.test…" {
-		t.Fatalf("status = %d %s", rec.Code, rec.Body.String())
-	}
-	if !strings.Contains(e.logs.String(), `"level":"error"`) {
-		t.Fatalf("no error logged: %s", e.logs)
-	}
-
-	ok := newInstallEnv(t)
-	rec = ok.do(t, req{path: "/api/v1/installation", cookies: []*http.Cookie{ok.cookie}})
-	if !strings.Contains(rec.Body.String(), `"clientId":"match"`) || strings.Contains(rec.Body.String(), "appClientId") {
-		t.Fatalf("status = %d %s", rec.Code, rec.Body.String())
 	}
 }

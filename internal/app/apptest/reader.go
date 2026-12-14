@@ -1,4 +1,4 @@
-// The fake repository readers: one serving from memory, one that also checks the token.
+// The fake repository readers: one serving from memory, one that also checks the token, one that waits.
 
 package apptest
 
@@ -189,4 +189,39 @@ func (p *InstallReader) Commits(ctx context.Context, src gitsrc.Source, branch, 
 		return nil, cur, err
 	}
 	return p.Reader.Commits(ctx, src, branch, key, since, cur)
+}
+
+// GatedReader holds every Probe until Open is closed, counting the probes in flight.
+type GatedReader struct {
+	*Reader
+	Open chan struct{}
+
+	mu             sync.Mutex
+	inFlight, peak int
+}
+
+// Probe waits for Open, or for ctx to end.
+func (g *GatedReader) Probe(ctx context.Context, src gitsrc.Source) (string, error) {
+	g.mu.Lock()
+	g.inFlight++
+	g.peak = max(g.peak, g.inFlight)
+	g.mu.Unlock()
+	defer func() {
+		g.mu.Lock()
+		g.inFlight--
+		g.mu.Unlock()
+	}()
+	select {
+	case <-g.Open:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	return g.Reader.Probe(ctx, src)
+}
+
+// Counts returns the probes in flight now, and the most there were at once.
+func (g *GatedReader) Counts() (int, int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.inFlight, g.peak
 }

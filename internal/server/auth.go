@@ -19,6 +19,7 @@ import (
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/github"
 
+	"github.com/cmj0121/cardout/internal/app/repocreds"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
@@ -440,7 +441,7 @@ func (au *auth) callback(c *gin.Context) {
 		name = u.Login
 	}
 	cookie, err := au.st.SignIn(ctx, core.GitHubAccount{UserID: u.ID, Login: u.Login, Name: name, AvatarURL: u.AvatarURL, Token: tok.AccessToken,
-		OwnerEmail: ownerEmail, RefreshToken: tok.RefreshToken, TokenExpiry: tok.Expiry, RefreshExpiry: refreshExpiry(tok, authNow())}, sessionTTL)
+		OwnerEmail: ownerEmail, RefreshToken: tok.RefreshToken, TokenExpiry: tok.Expiry, RefreshExpiry: repocreds.RefreshExpiry(tok, authNow())}, sessionTTL)
 	if err != nil {
 		fail("profile", reqLog(c.Request.Context(), &au.logger).Error().Err(err), "session not stored")
 		return

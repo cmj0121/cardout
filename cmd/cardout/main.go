@@ -26,6 +26,8 @@ import (
 	"github.com/rs/zerolog"
 	"golang.org/x/oauth2"
 
+	"github.com/cmj0121/cardout/internal/app/fairpool"
+	"github.com/cmj0121/cardout/internal/app/repocreds"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/safego"
@@ -627,17 +629,17 @@ var appClientTimeout = 10 * time.Second
 // checkAppClientID checks that GitHub sign-in's clientID is the GitHub App's own: an error,
 // which stops the server, when it is another; true when it is; false with a warning when
 // GitHub could not be asked, and the board asks again later.
-func checkAppClientID(app server.GitHubApp, appID int64, clientID string, logger zerolog.Logger) (bool, error) {
+func checkAppClientID(app repocreds.GitHubApp, appID int64, clientID string, logger zerolog.Logger) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), appClientTimeout)
 	defer cancel()
-	err := server.CheckAppClientID(ctx, app, clientID)
-	var mm *server.ClientIDMismatch
+	err := repocreds.CheckAppClientID(ctx, app, clientID)
+	var mm *repocreds.ClientIDMismatch
 	switch {
 	case err == nil:
 		logger.Info().Int64("app_id", appID).Msg("GitHub sign-in uses the GitHub App's client ID")
 		return true, nil
 	case errors.As(err, &mm):
-		appPrefix, signIn := server.ClientIDPrefixes(mm.App, mm.SignIn)
+		appPrefix, signIn := repocreds.ClientIDPrefixes(mm.App, mm.SignIn)
 		return false, fmt.Errorf("%s=%s is not the client ID %s of the GitHub App %s=%d, so no workspace can link an installation: "+
 			"set %s and %s to that App's own client ID and a client secret generated on its settings page; see %s",
 			githubClientIDEnv, signIn, appPrefix, githubAppIDEnv, appID, githubClientIDEnv, githubClientSecretEnv, appClientIDDoc)
@@ -690,11 +692,11 @@ func workspacesPerUser() (int, error) {
 }
 
 // workerShare reads how many merge checks, and how many issue syncs, one workspace runs at a
-// time: server.DefaultWorkerShare when unset, else a whole number of 1 or more.
+// time: fairpool.DefaultShare when unset, else a whole number of 1 or more.
 func workerShare() (int, error) {
 	v := strings.TrimSpace(os.Getenv(workerShareEnv))
 	if v == "" {
-		return server.DefaultWorkerShare, nil
+		return fairpool.DefaultShare, nil
 	}
 	n, err := strconv.Atoi(v)
 	if err != nil || n < 1 {

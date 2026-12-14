@@ -1,151 +1,27 @@
-package server
+package mergecheck
 
 import (
 	"bytes"
 	"context"
-	"net/http"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/app/apptest"
+	"github.com/cmj0121/cardout/internal/app/repocreds"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
-	"github.com/cmj0121/cardout/internal/store"
-	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
 
-const mcURL = "https://github.com/cmj/cardout"
-
-// mcEnv is a MergeChecker over a store whose clock and the checker's are the same settable time.
-type mcEnv struct {
-	mu  sync.Mutex
-	at  time.Time
-	st  store.Store
-	rd  *apptest.Reader
-	mc  *MergeChecker
-	ctx context.Context
-
-	held map[string]core.Actor // card key -> worker carrying its pick token
-}
-
-func newMCEnv(t *testing.T, rules string) *mcEnv {
-	t.Helper()
-	e := &mcEnv{at: time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC), rd: apptest.NewReader(), ctx: context.Background(), held: map[string]core.Actor{}}
-	st := apptest.OpenStoreAt(t, filepath.Join(t.TempDir(), "cardout.db"), sqlstore.WithClock(e.now))
-	b := NewBroker(zerolog.Nop())
-	e.st = Notifying(st, b)
-	e.mc = NewMergeChecker(e.st, e.rd, b, zerolog.Nop())
-	e.mc.now = e.now
-	if rules != "" {
-		e.rd.SetFile(mcURL, rules)
-	}
-	if _, err := e.st.CreateRepo(e.ctx, core.NewRepo{URL: mcURL}); err != nil {
-		t.Fatal(err)
-	}
-	return e
-}
-
-func (e *mcEnv) now() time.Time {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.at
-}
-
-func (e *mcEnv) advance(d time.Duration) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.at = e.at.Add(d)
-}
-
-// commit is a commit at e's current time carrying the given trailer values.
-func (e *mcEnv) commit(n int, trailers ...string) gitsrc.Commit {
-	return gitsrc.Commit{SHA: apptest.SHA(n), Trailers: trailers, At: e.now()}
-}
-
-// passed files a task, moves it to verifying with verify base base and passes it.
-func (e *mcEnv) passed(t *testing.T, base *string) string {
-	t.Helper()
-	key := e.verifying(t, base)
-	e.pass(t, key)
-	return key
-}
-
-// verifying files a task and moves it to verifying with verify base base.
-func (e *mcEnv) verifying(t *testing.T, base *string) string {
-	t.Helper()
-	c, err := e.st.CreateCard(e.ctx, core.NewCard{Repo: apptest.RepoA, Type: "task", Subject: "task", AC: []string{"done"}}, apptest.Worker)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.st.QueueCard(e.ctx, c.Key, "", apptest.Worker); err != nil {
-		t.Fatal(err)
-	}
-	e.pickToVerifying(t, c.Key)
-	if err := e.st.SetVerifyBase(e.ctx, c.Key, base); err != nil {
-		t.Fatal(err)
-	}
-	return c.Key
-}
-
-// pickToVerifying picks key as worker and moves it through to verifying.
-func (e *mcEnv) pickToVerifying(t *testing.T, key string) {
-	t.Helper()
-	c, err := e.st.PickCard(e.ctx, key, nil, apptest.Worker)
-	if err != nil {
-		t.Fatal(err)
-	}
-	by := apptest.Worker
-	by.Token = c.PickToken
-	e.held[key] = by
-	for _, to := range []string{"planning", "processing", "verifying"} {
-		if _, err := e.st.SetStatus(e.ctx, key, to, "to "+to, by); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-func (e *mcEnv) pass(t *testing.T, key string) {
-	t.Helper()
-	if _, err := e.st.PassCard(e.ctx, key, "green", e.held[key]); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func (e *mcEnv) check(t *testing.T) {
-	t.Helper()
-	if err := e.mc.CheckRepo(e.ctx, apptest.RepoA); err != nil {
-		t.Fatalf("CheckRepo: %v", err)
-	}
-}
-
-func (e *mcEnv) card(t *testing.T, key string) core.Card {
-	t.Helper()
-	c, err := e.st.GetCard(e.ctx, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return c
-}
-
-func (e *mcEnv) repo(t *testing.T) core.Repo {
-	t.Helper()
-	r, err := store.FindRepo(e.ctx, e.st, apptest.RepoA)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return r
-}
-
-func TestMergeCheckIgnoresTrailerBeforeVerifyBase(t *testing.T) {
+func TestIgnoresTrailerBeforeVerifyBase(t *testing.T) {
 	e := newMCEnv(t, "")
 	key := apptest.KeyA(1)
-	e.rd.Push(mcURL, e.commit(1, key)) // an earlier PR of the same card
+	e.rd.Push(apptest.RepoURL, e.commit(1, key)) // an earlier PR of the same card
 	base := apptest.SHA(1)
 	if got := e.passed(t, &base); got != key {
 		t.Fatalf("key = %s", got)
@@ -156,7 +32,7 @@ func TestMergeCheckIgnoresTrailerBeforeVerifyBase(t *testing.T) {
 	}
 
 	e.advance(time.Minute)
-	e.rd.Push(mcURL, e.commit(2, key))
+	e.rd.Push(apptest.RepoURL, e.commit(2, key))
 	e.advance(15 * time.Minute)
 	e.check(t)
 	c := e.card(t, key)
@@ -172,31 +48,31 @@ func TestMergeCheckIgnoresTrailerBeforeVerifyBase(t *testing.T) {
 	}
 }
 
-func TestMergeCheckMergeCommitLanding(t *testing.T) {
+func TestMergeCommitLanding(t *testing.T) {
 	e := newMCEnv(t, "")
 	key := apptest.KeyA(1)
-	e.rd.Push(mcURL, e.commit(1))
+	e.rd.Push(apptest.RepoURL, e.commit(1))
 	base := apptest.SHA(1)
 	e.passed(t, &base)
 	// The PR commit is dated before the base but lands after it through a merge commit.
 	pr := gitsrc.Commit{SHA: apptest.SHA(2), Trailers: []string{key}, At: e.now().Add(-time.Hour)}
-	e.rd.Push(mcURL, pr)
-	e.rd.Push(mcURL, e.commit(3))
+	e.rd.Push(apptest.RepoURL, pr)
+	e.rd.Push(apptest.RepoURL, e.commit(3))
 	e.check(t)
 	if c := e.card(t, key); c.Status != "merged" {
 		t.Fatalf("status = %s", c.Status)
 	}
 }
 
-// TestMergeCheckIssueLinkedCard checks that a card linked to a GitHub issue is merged by its key alone: the
+// TestIssueLinkedCard checks that a card linked to a GitHub issue is merged by its key alone: the
 // commit's `Refs: #12` trailer is not the configured trailer, so the reader drops it and the check ignores it.
-func TestMergeCheckIssueLinkedCard(t *testing.T) {
+func TestIssueLinkedCard(t *testing.T) {
 	e := newMCEnv(t, "")
-	e.rd.Push(mcURL, e.commit(1))
+	e.rd.Push(apptest.RepoURL, e.commit(1))
 	base := apptest.SHA(1)
 	human := core.Actor{Kind: "human", Name: "local"}
 	out, err := e.st.ImportIssues(e.ctx, apptest.RepoA, []core.NewIssue{{
-		Issue: core.Issue{Number: 12, URL: mcURL + "/issues/12"}, Type: "task", Subject: "linked",
+		Issue: core.Issue{Number: 12, URL: apptest.RepoURL + "/issues/12"}, Type: "task", Subject: "linked",
 	}}, human)
 	if err != nil || len(out.Imported) != 1 {
 		t.Fatalf("ImportIssues = %+v, %v", out, err)
@@ -213,17 +89,17 @@ func TestMergeCheckIssueLinkedCard(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.pass(t, key)
-	e.rd.Push(mcURL, e.commit(2, key))
+	e.rd.Push(apptest.RepoURL, e.commit(2, key))
 	e.check(t)
 	if c := e.card(t, key); c.Status != "merged" || c.Issue == nil || c.Issue.Number != 12 {
 		t.Fatalf("card = %s %+v, want merged and still linked to #12", c.Status, c.Issue)
 	}
 }
 
-func TestMergeCheckNullBaseScansWindow(t *testing.T) {
+func TestNullBaseScansWindow(t *testing.T) {
 	e := newMCEnv(t, "")
 	key := e.passed(t, nil)
-	e.rd.Push(mcURL, e.commit(1, "co-"+strings.ToLower(apptest.RepoA)+"-1"))
+	e.rd.Push(apptest.RepoURL, e.commit(1, "co-"+strings.ToLower(apptest.RepoA)+"-1"))
 	e.check(t)
 	if c := e.card(t, key); c.Status != "merged" {
 		t.Fatalf("status = %s", c.Status)
@@ -235,7 +111,7 @@ func TestMergeCheckNullBaseScansWindow(t *testing.T) {
 	// A trailer that lands before its card passes, while the cursor moves past it, still counts.
 	b := e.passed(t, nil)
 	c := e.verifying(t, nil)
-	e.rd.Push(mcURL, e.commit(2, c))
+	e.rd.Push(apptest.RepoURL, e.commit(2, c))
 	e.check(t)
 	if r := e.repo(t); r.CursorSHA != apptest.SHA(2) {
 		t.Fatalf("cursor = %q", r.CursorSHA)
@@ -259,13 +135,13 @@ func TestMergeCheckNullBaseScansWindow(t *testing.T) {
 	}
 }
 
-func TestMergeCheckBaseGone(t *testing.T) {
+func TestBaseGone(t *testing.T) {
 	e := newMCEnv(t, "version: 1\nmerge_check:\n  interval: 1m\n  limit: 2\n")
-	e.rd.Push(mcURL, e.commit(1))
+	e.rd.Push(apptest.RepoURL, e.commit(1))
 	gone, base := "abcdef1"+strings.Repeat("0", 33), apptest.SHA(1)
 	lost := e.passed(t, &gone)
 	ok := e.passed(t, &base)
-	e.rd.Push(mcURL, e.commit(2, ok))
+	e.rd.Push(apptest.RepoURL, e.commit(2, ok))
 	e.check(t)
 	if r := e.repo(t); r.ReadStatus != core.ReadOK {
 		t.Fatalf("read status = %s %v", r.ReadStatus, r.LastReadError)
@@ -287,12 +163,12 @@ func TestMergeCheckBaseGone(t *testing.T) {
 }
 
 // An imported card may carry a verify base shorter than a commit SHA; its note must not panic.
-func TestMergeCheckShortBaseGone(t *testing.T) {
+func TestShortBaseGone(t *testing.T) {
 	e := newMCEnv(t, "")
-	e.rd.Push(mcURL, e.commit(1))
+	e.rd.Push(apptest.RepoURL, e.commit(1))
 	short := "abc"
 	due := []core.Card{{Key: "CO-1", CreatedAt: e.now().Format(time.RFC3339), VerifyBase: &short}}
-	sc, _, err := e.mc.landed(e.ctx, gitsrc.Source{URL: mcURL}, "main", "Cardout", due)
+	sc, _, err := e.mc.landed(e.ctx, gitsrc.Source{URL: apptest.RepoURL}, "main", "Cardout", due)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +177,7 @@ func TestMergeCheckShortBaseGone(t *testing.T) {
 	}
 }
 
-func TestMergeCheckLandedMustStillMatch(t *testing.T) {
+func TestLandedMustStillMatch(t *testing.T) {
 	e := newMCEnv(t, "")
 	base, other := apptest.SHA(1), apptest.SHA(2)
 	key := e.passed(t, &base)
@@ -331,26 +207,9 @@ func TestMergeCheckLandedMustStillMatch(t *testing.T) {
 	}
 }
 
-func TestWithMergeCheckJoinsOnCancel(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	var wg sync.WaitGroup
-	newTestServer(zerolog.Nop(), apptest.OpenStore(t), WithMergeCheck(ctx, &wg))
-	cancel()
-	done := make(chan struct{})
-	go func() {
-		wg.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("merge check loop not joined after cancel")
-	}
-}
-
-func TestMergeCheckLimitBlocks(t *testing.T) {
+func TestLimitBlocks(t *testing.T) {
 	e := newMCEnv(t, "version: 1\nmerge_check:\n  interval: 1m\n  limit: 2\n")
-	e.rd.Push(mcURL, e.commit(1))
+	e.rd.Push(apptest.RepoURL, e.commit(1))
 	base := apptest.SHA(1)
 	key := e.passed(t, &base)
 	e.check(t)
@@ -362,9 +221,9 @@ func TestMergeCheckLimitBlocks(t *testing.T) {
 	}
 }
 
-func TestMergeCheckWaitsForStackedBase(t *testing.T) {
+func TestWaitsForStackedBase(t *testing.T) {
 	e := newMCEnv(t, "version: 1\nmerge_check:\n  interval: 1m\n  limit: 2\n")
-	e.rd.Push(mcURL, e.commit(1))
+	e.rd.Push(apptest.RepoURL, e.commit(1))
 	start := apptest.SHA(1)
 	base := e.verifying(t, &start)
 	top := e.passed(t, &start)
@@ -381,7 +240,7 @@ func TestMergeCheckWaitsForStackedBase(t *testing.T) {
 	}
 
 	e.pass(t, base)
-	e.rd.Push(mcURL, e.commit(2, base))
+	e.rd.Push(apptest.RepoURL, e.commit(2, base))
 	e.check(t)
 	if c := e.card(t, base); c.Status != "merged" {
 		t.Fatalf("base = %s", c.Status)
@@ -394,7 +253,7 @@ func TestMergeCheckWaitsForStackedBase(t *testing.T) {
 		t.Fatalf("first check after the base merged = %d, want 1", c.MergeChecks)
 	}
 	e.advance(time.Minute)
-	e.rd.Push(mcURL, e.commit(3, top))
+	e.rd.Push(apptest.RepoURL, e.commit(3, top))
 	e.check(t)
 	if c := e.card(t, top); c.Status != "merged" {
 		t.Fatalf("stacked card = %s", c.Status)
@@ -405,28 +264,28 @@ func TestMergeCheckWaitsForStackedBase(t *testing.T) {
 // after its verify base, blocks none of the cards stacked on it, and they merge on their own trailer.
 func TestCloseLandedBaseKeepsStack(t *testing.T) {
 	e := newMCEnv(t, "")
-	e.rd.Push(mcURL, e.commit(1))
+	e.rd.Push(apptest.RepoURL, e.commit(1))
 	start := apptest.SHA(1)
 	base := e.passed(t, &start)
 	top := e.passed(t, &start)
 	if _, err := e.st.StackCard(e.ctx, top, &base, e.held[top]); err != nil {
 		t.Fatal(err)
 	}
-	e.rd.Push(mcURL, e.commit(2, base))
+	e.rd.Push(apptest.RepoURL, e.commit(2, base))
 	// The base came back to verifying after it landed, with a later verify base.
 	later := apptest.SHA(2)
 	if err := e.st.SetVerifyBase(e.ctx, base, &later); err != nil {
 		t.Fatal(err)
 	}
 
-	closed, err := e.mc.closeCard(e.ctx, base, "PR merged", core.Actor{Kind: "human", Name: "local"})
+	closed, err := e.mc.CloseCard(e.ctx, base, "PR merged", core.Actor{Kind: "human", Name: "local"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(closed.StackedBlocked) != 0 || !slices.Equal(closed.StackedRestarted, []string{top}) {
 		t.Fatalf("blocked %v, restarted %v", closed.StackedBlocked, closed.StackedRestarted)
 	}
-	e.rd.Push(mcURL, e.commit(3, top))
+	e.rd.Push(apptest.RepoURL, e.commit(3, top))
 	e.check(t)
 	if c := e.card(t, top); c.Status != "merged" {
 		t.Fatalf("stacked card = %s", c.Status)
@@ -441,18 +300,18 @@ func TestCloseUnlandedBaseBlocksStack(t *testing.T) {
 	human := core.Actor{Kind: "human", Name: "local"}
 	for _, unreadable := range []bool{false, true} {
 		e := newMCEnv(t, "")
-		e.rd.Push(mcURL, e.commit(1))
+		e.rd.Push(apptest.RepoURL, e.commit(1))
 		start := apptest.SHA(1)
 		base := e.passed(t, &start)
 		top := e.passed(t, &start)
 		if _, err := e.st.StackCard(e.ctx, top, &base, e.held[top]); err != nil {
 			t.Fatal(err)
 		}
-		e.rd.Push(mcURL, e.commit(2, top))
+		e.rd.Push(apptest.RepoURL, e.commit(2, top))
 		if unreadable {
 			e.rd.ScanErr = &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork}
 		}
-		closed, err := e.mc.closeCard(e.ctx, base, "dropped", human)
+		closed, err := e.mc.CloseCard(e.ctx, base, "dropped", human)
 		if err != nil || !slices.Equal(closed.StackedBlocked, []string{top}) {
 			t.Fatalf("unreadable %v: blocked %v, %v", unreadable, closed.StackedBlocked, err)
 		}
@@ -465,7 +324,7 @@ func TestCloseUnlandedBaseBlocksStack(t *testing.T) {
 		if _, err := e.st.Unblock(e.ctx, top, "processing", "its work landed", human); err != nil {
 			t.Fatal(err)
 		}
-		e.rd.Push(mcURL, e.commit(3))
+		e.rd.Push(apptest.RepoURL, e.commit(3))
 		c, err = e.st.PickCard(e.ctx, top, nil, apptest.Worker)
 		if err != nil {
 			t.Fatal(err)
@@ -474,7 +333,7 @@ func TestCloseUnlandedBaseBlocksStack(t *testing.T) {
 		if _, err := e.st.SetStatus(e.ctx, top, "verifying", "again", e.held[top]); err != nil {
 			t.Fatal(err)
 		}
-		if c = e.mc.recordBase(e.ctx, e.card(t, top)); c.VerifyBase == nil || *c.VerifyBase != start {
+		if c = e.mc.RecordBase(e.ctx, e.card(t, top)); c.VerifyBase == nil || *c.VerifyBase != start {
 			t.Fatalf("verify base = %v, want %s", c.VerifyBase, start)
 		}
 		e.pass(t, top)
@@ -485,68 +344,9 @@ func TestCloseUnlandedBaseBlocksStack(t *testing.T) {
 	}
 }
 
-// TestUnblockLandedBaseToClosed: a blocked base unblocked to closed through the API once its
-// trailer landed leaves the cards stacked on it as they are.
-func TestUnblockLandedBaseToClosed(t *testing.T) {
-	rd := apptest.NewReader()
-	rd.Push(mcURL, gitsrc.Commit{SHA: apptest.SHA(1), At: time.Now()})
-	srv := mcpServerWith(t, rd)
-	sess := mcpSession(t, srv.URL)
-	a := func(kv ...any) map[string]any {
-		m := map[string]any{"agent": apptest.Worker.Name}
-		for i := 0; i < len(kv); i += 2 {
-			m[kv[i].(string)] = kv[i+1]
-		}
-		return m
-	}
-	call[core.Repo](t, sess, "repo_register", a("url", mcURL))
-	toks := map[string]string{}
-	var keys []string
-	for range 2 {
-		key := call[core.Card](t, sess, "card_file", a("repo", apptest.RepoA, "type", "task", "subject", "t", "ac", []string{"done"})).Key
-		call[cardsOut](t, sess, "card_queue", a("key", key))
-		toks[key] = call[pickOut](t, sess, "card_pick", a("key", key)).PickToken
-		keys = append(keys, key)
-	}
-	base, top := keys[0], keys[1]
-	h := func(key string, kv ...any) map[string]any {
-		return a(append([]any{"key", key, "pick_token", toks[key]}, kv...)...)
-	}
-	for _, to := range []string{"planning", "processing", "verifying"} {
-		call[core.Card](t, sess, "card_status", h(top, "to", to, "text", "to "+to))
-	}
-	call[core.Card](t, sess, "card_pass", h(top, "text", "green"))
-	call[core.Card](t, sess, "card_link", h(top, "stacked_on", base))
-	call[core.Card](t, sess, "card_block", h(base, "text", "stuck"))
-	rd.Push(mcURL, gitsrc.Commit{SHA: apptest.SHA(2), Trailers: []string{base}, At: time.Now()})
-
-	post := func(key, body string) {
-		req, err := http.NewRequest("POST", srv.URL+"/api/v1/cards/"+key+"/unblock", strings.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Header.Set("Content-Type", "application/json")
-		res, err := srv.Client().Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		res.Body.Close()
-		if res.StatusCode != 200 {
-			t.Fatalf("unblock %s = %d", key, res.StatusCode)
-		}
-	}
-	post(base, `{"to":"closed","text":"PR merged"}`)
-	if got := call[core.Card](t, sess, "card_get", map[string]any{"key": base}); got.Status != "closed" {
-		t.Fatalf("base = %s", got.Status)
-	}
-	if got := call[core.Card](t, sess, "card_get", map[string]any{"key": top}); got.Status != "verifying" || got.PassedAt == nil {
-		t.Fatalf("stacked card = %s, passed %v", got.Status, got.PassedAt)
-	}
-}
-
-func TestMergeCheckUnreadableCountsNothing(t *testing.T) {
+func TestUnreadableCountsNothing(t *testing.T) {
 	e := newMCEnv(t, "")
-	e.rd.Push(mcURL, e.commit(1))
+	e.rd.Push(apptest.RepoURL, e.commit(1))
 	base := apptest.SHA(1)
 	key := e.passed(t, &base)
 	e.rd.ScanErr = &gitsrc.ReadError{Reason: gitsrc.ReasonRateLimited}
@@ -560,14 +360,14 @@ func TestMergeCheckUnreadableCountsNothing(t *testing.T) {
 	}
 
 	e.rd.ScanErr = nil
-	e.rd.SetErr(mcURL, &gitsrc.ReadError{Reason: gitsrc.ReasonAuth})
+	e.rd.SetErr(apptest.RepoURL, &gitsrc.ReadError{Reason: gitsrc.ReasonAuth})
 	e.check(t)
 	if c := e.card(t, key); c.MergeChecks != 0 {
 		t.Fatalf("probe failure counted a check: %d", c.MergeChecks)
 	}
 }
 
-func TestMergeCheckIntervalGate(t *testing.T) {
+func TestIntervalGate(t *testing.T) {
 	e := newMCEnv(t, "version: 1\nmerge_check:\n  interval: 10m\n")
 	if _, err := e.st.CreateCard(e.ctx, core.NewCard{Repo: apptest.RepoA, Type: "task", Subject: "open"}, apptest.Worker); err != nil {
 		t.Fatal(err)
@@ -589,7 +389,7 @@ func TestMergeCheckIntervalGate(t *testing.T) {
 	}
 }
 
-func TestMergeCheckSkipsRepoWithoutOpenCards(t *testing.T) {
+func TestSkipsRepoWithoutOpenCards(t *testing.T) {
 	e := newMCEnv(t, "")
 	e.mc.checkAll(e.ctx)
 	if n := len(e.rd.Probed()); n != 0 {
@@ -597,7 +397,7 @@ func TestMergeCheckSkipsRepoWithoutOpenCards(t *testing.T) {
 	}
 }
 
-func TestMergeCheckRunStopsOnCancel(t *testing.T) {
+func TestRunStopsOnCancel(t *testing.T) {
 	e := newMCEnv(t, "")
 	if _, err := e.st.CreateCard(e.ctx, core.NewCard{Repo: apptest.RepoA, Type: "task", Subject: "open"}, apptest.Worker); err != nil {
 		t.Fatal(err)
@@ -624,74 +424,11 @@ func TestMergeCheckRunStopsOnCancel(t *testing.T) {
 	}
 }
 
-// TestStatusRecordsVerifyBase: the move to verifying records the default-branch head, and a card
-// that comes back to verifying, by its holder or an unblock, keeps the base it first recorded.
-func TestStatusRecordsVerifyBase(t *testing.T) {
-	rd := apptest.NewReader()
-	rd.Push(mcURL, gitsrc.Commit{SHA: apptest.SHA(1)})
-	srv := mcpServerWith(t, rd)
-	sess := mcpSession(t, srv.URL)
-	a := func(kv ...any) map[string]any {
-		m := map[string]any{"agent": apptest.Worker.Name}
-		for i := 0; i < len(kv); i += 2 {
-			m[kv[i].(string)] = kv[i+1]
-		}
-		return m
-	}
-	call[core.Repo](t, sess, "repo_register", a("url", mcURL))
-	key := call[core.Card](t, sess, "card_file", a("repo", apptest.RepoA, "type", "task", "subject", "t", "ac", []string{"done"})).Key
-	k := func(kv ...any) map[string]any { return a(append([]any{"key", key}, kv...)...) }
-	call[cardsOut](t, sess, "card_queue", k())
-	tok := call[pickOut](t, sess, "card_pick", k()).PickToken
-	h := func(kv ...any) map[string]any { return k(append([]any{"pick_token", tok}, kv...)...) }
-	var c core.Card
-	for _, to := range []string{"planning", "processing", "verifying"} {
-		c = call[core.Card](t, sess, "card_status", h("to", to, "text", "to "+to))
-		if to != "verifying" && c.VerifyBase != nil {
-			t.Fatalf("%s: verify base %v", to, *c.VerifyBase)
-		}
-	}
-	if c.VerifyBase == nil || *c.VerifyBase != apptest.SHA(1) {
-		t.Fatalf("verify base = %v", c.VerifyBase)
-	}
-
-	call[core.Card](t, sess, "card_fail", h("text", "red"))
-	rd.Push(mcURL, gitsrc.Commit{SHA: apptest.SHA(2)})
-	if c = call[core.Card](t, sess, "card_status", h("to", "verifying", "text", "again")); c.VerifyBase == nil || *c.VerifyBase != apptest.SHA(1) {
-		t.Fatalf("re-entered verify base = %v", c.VerifyBase)
-	}
-
-	call[core.Card](t, sess, "card_block", h("text", "stuck"))
-	rd.SetErr(mcURL, &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork})
-	req, err := http.NewRequest("POST", srv.URL+"/api/v1/cards/"+key+"/unblock", strings.NewReader(`{"to":"verifying","text":"retry"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	res, err := srv.Client().Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res.Body.Close()
-	if res.StatusCode != 200 {
-		t.Fatalf("unblock = %d", res.StatusCode)
-	}
-	if got := call[core.Card](t, sess, "card_get", map[string]any{"key": key}); got.Status != "verifying" || got.VerifyBase == nil || *got.VerifyBase != apptest.SHA(1) {
-		t.Fatalf("unblocked card = %s, base %v", got.Status, got.VerifyBase)
-	}
-}
-
-func TestWithMergeCheckNilWaitGroup(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	newTestServer(zerolog.Nop(), apptest.OpenStore(t), WithMergeCheck(ctx, nil))
-}
-
-func TestMergeCheckLogsReadStatusChanges(t *testing.T) {
+func TestLogsReadStatusChanges(t *testing.T) {
 	e := newMCEnv(t, "")
 	var logs bytes.Buffer
 	e.mc.logger = zerolog.New(&logs)
-	e.rd.Push(mcURL, e.commit(1))
+	e.rd.Push(apptest.RepoURL, e.commit(1))
 	base := apptest.SHA(1)
 	e.passed(t, &base)
 	lines := func() string { s := logs.String(); logs.Reset(); return s }
@@ -700,7 +437,7 @@ func TestMergeCheckLogsReadStatusChanges(t *testing.T) {
 	if s := lines(); strings.Contains(s, "readable again") || strings.Contains(s, "repository unreadable") {
 		t.Fatalf("first ok read logged %s", s)
 	}
-	e.rd.SetErr(mcURL, &gitsrc.ReadError{Reason: gitsrc.ReasonAuth})
+	e.rd.SetErr(apptest.RepoURL, &gitsrc.ReadError{Reason: gitsrc.ReasonAuth})
 	e.check(t)
 	if s := lines(); !strings.Contains(s, `"level":"warn"`) || !strings.Contains(s, `"was":"ok"`) || !strings.Contains(s, "auth") {
 		t.Fatalf("ok -> unreadable logged %s", s)
@@ -709,12 +446,12 @@ func TestMergeCheckLogsReadStatusChanges(t *testing.T) {
 	if s := lines(); strings.Contains(s, "repository unreadable") {
 		t.Fatalf("unreadable -> unreadable logged %s", s)
 	}
-	e.rd.SetErr(mcURL, &gitsrc.ReadError{Reason: gitsrc.ReasonRateLimited})
+	e.rd.SetErr(apptest.RepoURL, &gitsrc.ReadError{Reason: gitsrc.ReasonRateLimited})
 	e.check(t)
 	if s := lines(); !strings.Contains(s, `"level":"warn"`) || !strings.Contains(s, "rate_limited") {
 		t.Fatalf("rate limit logged %s", s)
 	}
-	e.rd.SetErr(mcURL, nil)
+	e.rd.SetErr(apptest.RepoURL, nil)
 	e.rd.ScanErr = &gitsrc.ReadError{Reason: gitsrc.ReasonRateLimited}
 	e.advance(48 * time.Hour)
 	e.check(t) // a rate limit in the commit scan, while already unreadable
@@ -726,8 +463,8 @@ func TestMergeCheckLogsReadStatusChanges(t *testing.T) {
 	if s := lines(); !strings.Contains(s, `"level":"info"`) || !strings.Contains(s, "readable again") {
 		t.Fatalf("unreadable -> ok logged %s", s)
 	}
-	e.rd.SetFile(mcURL, "version: 1\nrate_limited: 1\n")
-	e.rd.SetErr(mcURL, nil)
+	e.rd.SetFile(apptest.RepoURL, "version: 1\nrate_limited: 1\n")
+	e.rd.SetErr(apptest.RepoURL, nil)
 	e.check(t) // ok -> unreadable (bad rules) warns once; the next bad read is not a rate limit
 	lines()
 	if r := e.repo(t); r.LastReadError == nil || !strings.Contains(*r.LastReadError, "rate_limited") {
@@ -739,15 +476,15 @@ func TestMergeCheckLogsReadStatusChanges(t *testing.T) {
 	}
 }
 
-// TestMergeCheckIgnoresShortKeyTrailer checks that a trailer naming only the short key CO-<ID> does not merge
+// TestIgnoresShortKeyTrailer checks that a trailer naming only the short key CO-<ID> does not merge
 // the card: the merge check reads the full key CO-<HASH>-<ID> alone.
-func TestMergeCheckIgnoresShortKeyTrailer(t *testing.T) {
+func TestIgnoresShortKeyTrailer(t *testing.T) {
 	e := newMCEnv(t, "")
-	e.rd.Push(mcURL, e.commit(1))
+	e.rd.Push(apptest.RepoURL, e.commit(1))
 	base := apptest.SHA(1)
 	key := e.passed(t, &base)
 	e.advance(time.Minute)
-	e.rd.Push(mcURL, e.commit(2, "CO-1"))
+	e.rd.Push(apptest.RepoURL, e.commit(2, "CO-1"))
 	e.advance(15 * time.Minute)
 	e.check(t)
 	if c := e.card(t, key); c.Status != "verifying" || c.MergeChecks != 1 {
@@ -755,7 +492,7 @@ func TestMergeCheckIgnoresShortKeyTrailer(t *testing.T) {
 	}
 
 	e.advance(time.Minute)
-	e.rd.Push(mcURL, e.commit(3, key))
+	e.rd.Push(apptest.RepoURL, e.commit(3, key))
 	e.advance(15 * time.Minute)
 	e.check(t)
 	if c := e.card(t, key); c.Status != "merged" {
@@ -763,14 +500,14 @@ func TestMergeCheckIgnoresShortKeyTrailer(t *testing.T) {
 	}
 }
 
-// TestMergeCheckKeepsAgentRulesWithoutRemoteFile: with no .cardout.yaml on the default branch,
+// TestKeepsAgentRulesWithoutRemoteFile: with no .cardout.yaml on the default branch,
 // the merge check keeps the rules an agent sent and the repository stays readable; once the
 // file is pushed, the remote rules take over.
-func TestMergeCheckKeepsAgentRulesWithoutRemoteFile(t *testing.T) {
+func TestKeepsAgentRulesWithoutRemoteFile(t *testing.T) {
 	e := newMCEnv(t, "")
 	e.check(t)
 	r := e.repo(t)
-	if r.ReadStatus != core.ReadOK || deref(r.RulesFile) != core.RulesFileMissing || deref(r.RulesSource) != core.SourceRemote {
+	if r.ReadStatus != core.ReadOK || apptest.Deref(r.RulesFile) != core.RulesFileMissing || apptest.Deref(r.RulesSource) != core.SourceRemote {
 		t.Fatalf("repo without a rules file = %+v", r)
 	}
 
@@ -784,12 +521,12 @@ func TestMergeCheckKeepsAgentRulesWithoutRemoteFile(t *testing.T) {
 	if err != nil || !slices.Equal(rules.Verify, []string{"from agent"}) {
 		t.Fatalf("rules after a check without a file = %+v, %v", rules, err)
 	}
-	if r.ReadStatus != core.ReadOK || r.LastReadError != nil || deref(r.RulesSource) != core.SourceAgent ||
-		deref(r.RulesSyncedBy) != apptest.Worker.Name || deref(r.RulesFile) != core.RulesFileMissing {
+	if r.ReadStatus != core.ReadOK || r.LastReadError != nil || apptest.Deref(r.RulesSource) != core.SourceAgent ||
+		apptest.Deref(r.RulesSyncedBy) != apptest.Worker.Name || apptest.Deref(r.RulesFile) != core.RulesFileMissing {
 		t.Fatalf("repo after a check without a file = %+v", r)
 	}
 
-	e.rd.SetFile(mcURL, "version: 1\nverify:\n  - from remote\n")
+	e.rd.SetFile(apptest.RepoURL, "version: 1\nverify:\n  - from remote\n")
 	e.advance(time.Hour)
 	e.check(t)
 	r = e.repo(t)
@@ -797,7 +534,7 @@ func TestMergeCheckKeepsAgentRulesWithoutRemoteFile(t *testing.T) {
 	if err != nil || !slices.Equal(rules.Verify, []string{"from remote"}) {
 		t.Fatalf("rules after the file was pushed = %+v, %v", rules, err)
 	}
-	if deref(r.RulesSource) != core.SourceRemote || deref(r.RulesFile) != core.RulesFilePresent {
+	if apptest.Deref(r.RulesSource) != core.SourceRemote || apptest.Deref(r.RulesFile) != core.RulesFilePresent {
 		t.Fatalf("repo after the file was pushed = %+v", r)
 	}
 }
@@ -814,12 +551,12 @@ func TestReadLaterQueuesOneReadPerRepo(t *testing.T) {
 		e.mc.reads <- struct{}{}
 	}
 	for range 5 {
-		e.mc.readLater(repos[0].Hash)
+		e.mc.ReadLater(repos[0].Hash)
 	}
 	for range cap(e.mc.reads) {
 		<-e.mc.reads
 	}
-	e.mc.drain()
+	e.mc.Drain()
 	e.rd.Mu.Lock()
 	defer e.rd.Mu.Unlock()
 	if n := len(e.rd.Probes); n != 1 {
@@ -827,10 +564,10 @@ func TestReadLaterQueuesOneReadPerRepo(t *testing.T) {
 	}
 }
 
-// TestMergeCheckRulesChangeBlocked: a card blocked on a rules change merges once its trailer lands
+// TestRulesChangeBlocked: a card blocked on a rules change merges once its trailer lands
 // after its verify base, clearing its cause; a trailer before the base and a card blocked with any
 // other cause are left alone.
-func TestMergeCheckRulesChangeBlocked(t *testing.T) {
+func TestRulesChangeBlocked(t *testing.T) {
 	e := newMCEnv(t, "")
 	block := func(key, cause string) {
 		t.Helper()
@@ -838,7 +575,7 @@ func TestMergeCheckRulesChangeBlocked(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	e.rd.Push(mcURL, e.commit(1, apptest.KeyA(1), apptest.KeyA(2))) // earlier PRs of the same cards
+	e.rd.Push(apptest.RepoURL, e.commit(1, apptest.KeyA(1), apptest.KeyA(2))) // earlier PRs of the same cards
 	base := apptest.SHA(1)
 	rules := e.verifying(t, &base)
 	other := e.verifying(t, &base)
@@ -851,7 +588,7 @@ func TestMergeCheckRulesChangeBlocked(t *testing.T) {
 	}
 
 	e.advance(time.Minute)
-	e.rd.Push(mcURL, e.commit(2, rules, other))
+	e.rd.Push(apptest.RepoURL, e.commit(2, rules, other))
 	e.check(t)
 	c := e.card(t, rules)
 	if c.Status != "merged" || c.BlockCause != nil {
@@ -859,5 +596,115 @@ func TestMergeCheckRulesChangeBlocked(t *testing.T) {
 	}
 	if o := e.card(t, other); o.Status != "blocked" || o.BlockCause == nil || *o.BlockCause != core.BlockQuestion {
 		t.Fatalf("other cause: status %s, blockCause %v", o.Status, o.BlockCause)
+	}
+}
+
+// deletingReader deletes the repository the first time it is probed, as a person on the board
+// might while the merge check reads it.
+type deletingReader struct {
+	*apptest.Reader
+	del func()
+}
+
+func (d *deletingReader) Probe(ctx context.Context, src gitsrc.Source) (string, error) {
+	if d.del != nil {
+		d.del()
+		d.del = nil
+	}
+	return d.Reader.Probe(ctx, src)
+}
+
+func TestRepoDeletedMidCheck(t *testing.T) {
+	e := newMCEnv(t, "")
+	var logs strings.Builder
+	e.mc.logger = zerolog.New(&logs)
+	e.mc.rd = &deletingReader{Reader: e.rd, del: func() {
+		if err := e.st.DeleteRepo(e.ctx, apptest.RepoA, core.Actor{Kind: "human", Name: "local"}); err != nil {
+			t.Errorf("DeleteRepo: %v", err)
+		}
+	}}
+	if _, err := e.st.CreateCard(e.ctx, core.NewCard{Repo: apptest.RepoA, Type: "task", Subject: "open"}, apptest.Worker); err != nil {
+		t.Fatal(err)
+	}
+	e.mc.checkAll(e.ctx)
+	if n := len(e.rd.Probed()); n != 1 {
+		t.Fatalf("probes = %d, want 1", n)
+	}
+	if s := logs.String(); strings.Contains(s, `"level":"error"`) {
+		t.Fatalf("a repo deleted mid-check logged an error: %s", s)
+	}
+	e.mc.checkAll(e.ctx)
+	if n := len(e.rd.Probed()); n != 1 {
+		t.Fatalf("the deleted repo was checked again: %d probes", n)
+	}
+}
+
+// panicOnceReader panics on its first Probe and then reads as apptest.Reader does.
+type panicOnceReader struct {
+	*apptest.Reader
+	panicked atomic.Bool
+}
+
+func (r *panicOnceReader) Probe(ctx context.Context, src gitsrc.Source) (string, error) {
+	if r.panicked.CompareAndSwap(false, true) {
+		panic("probe boom")
+	}
+	return r.Reader.Probe(ctx, src)
+}
+
+// TestRecoversPanic: a merge check that panics is logged as one ERR with its stack,
+// and the loop runs the next check instead of ending the process.
+func TestRecoversPanic(t *testing.T) {
+	e := newMCEnv(t, "")
+	if _, err := e.st.CreateCard(e.ctx, core.NewCard{Repo: apptest.RepoA, Type: "task", Subject: "open"}, apptest.Worker); err != nil {
+		t.Fatal(err)
+	}
+	logs := &apptest.LogBuf{}
+	e.mc.logger = zerolog.New(logs)
+	e.mc.rd = &panicOnceReader{Reader: e.rd}
+	e.mc.tick = 5 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		e.mc.Run(ctx)
+		close(done)
+	}()
+	defer func() { cancel(); <-done }()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(e.rd.Probed()) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("no check after the panic; logs = %s", logs)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	l := logs.String()
+	if !strings.Contains(l, `"level":"error"`) || !strings.Contains(l, `"goroutine":"merge check"`) ||
+		!strings.Contains(l, `"panic":"probe boom"`) || !strings.Contains(l, `"stack":"goroutine `) {
+		t.Fatalf("logs = %s", l)
+	}
+}
+
+func TestReadLaterAfterDrainIsDropped(t *testing.T) {
+	rd := &apptest.GatedReader{Reader: apptest.NewReader(), Open: make(chan struct{})}
+	for range 50 {
+		loop, stop := context.WithCancel(context.Background())
+		var wg sync.WaitGroup
+		st := apptest.OpenStore(t)
+		mc := New(st, rd, repocreds.New(st, nil, nil), zerolog.Nop(), WithLoop(loop))
+		wg.Go(func() {
+			mc.Run(loop)
+			mc.Drain()
+		})
+		var callers sync.WaitGroup
+		for range 4 {
+			callers.Go(func() { mc.ReadLater("NOPE") })
+		}
+		stop()
+		wg.Wait()
+		mc.ReadLater("NOPE")
+		callers.Wait()
+	}
+	if n, _ := rd.Counts(); n != 0 {
+		t.Fatalf("%d reads running after drain", n)
 	}
 }

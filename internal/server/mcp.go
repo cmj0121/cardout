@@ -19,6 +19,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/app/mergecheck"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
 	"github.com/cmj0121/cardout/internal/version"
@@ -59,7 +60,7 @@ func untilStop(ctx context.Context) (context.Context, context.CancelFunc) {
 
 type mcpTools struct {
 	st      store.Store
-	mc      *MergeChecker
+	mc      *mergecheck.Checker
 	logger  zerolog.Logger
 	drain   *Drain
 	waiters *atomic.Int64 // card_wait calls in progress
@@ -121,7 +122,7 @@ func holderActor(name, token string) (core.Actor, error) {
 // newMCP returns the Streamable HTTP handler exposing the agent tools over st. In service
 // mode the SDK's loopback Host check is off: hostGuard checks Host, and a same-host proxy
 // forwards the public one. card_wait returns at once once d drains, and counts itself in waiters.
-func newMCP(st store.Store, mc *MergeChecker, logger zerolog.Logger, service bool, d *Drain, waiters *atomic.Int64) http.Handler {
+func newMCP(st store.Store, mc *mergecheck.Checker, logger zerolog.Logger, service bool, d *Drain, waiters *atomic.Int64) http.Handler {
 	s := mcp.NewServer(&mcp.Implementation{Name: "cardout", Version: version.Version}, nil)
 	m := &mcpTools{st: st, mc: mc, logger: logger, drain: d, waiters: waiters}
 	m.register(s)
@@ -526,13 +527,13 @@ func (m *mcpTools) register(s *mcp.Server) {
 			if err != nil {
 				return core.Repo{}, err
 			}
-			ctx, cancel := context.WithTimeout(store.AuditAs(ctx, by), checkTimeout)
+			ctx, cancel := context.WithTimeout(store.AuditAs(ctx, by), mergecheck.Timeout)
 			defer cancel()
 			repo, err := st.CreateRepo(ctx, core.NewRepo{URL: in.URL, Name: in.Name})
 			if err != nil {
 				return core.Repo{}, err
 			}
-			repo, _, err = m.mc.refresh(ctx, repo.Hash)
+			repo, _, err = m.mc.Refresh(ctx, repo.Hash)
 			return repo, err
 		})
 	addTool(s, m, "repo_sync", "Refresh the board's rules for a repository: the server re-reads .cardout.yaml, or uses rules_yaml when it cannot read the repository or the default branch has no .cardout.yaml, and lays it over the home defaults sent as defaults_yaml; do this before working.",
@@ -552,7 +553,7 @@ func (m *mcpTools) register(s *mcp.Server) {
 					return repoSyncOut{}, err
 				}
 			}
-			ctx, cancel := context.WithTimeout(ctx, checkTimeout)
+			ctx, cancel := context.WithTimeout(ctx, mergecheck.Timeout)
 			defer cancel()
 			out, err := m.syncRules(ctx, in, by)
 			if err != nil {
@@ -774,7 +775,7 @@ func (m *mcpTools) register(s *mcp.Server) {
 			if err != nil {
 				return c, err
 			}
-			return m.mc.recordBase(ctx, c), nil
+			return m.mc.RecordBase(ctx, c), nil
 		})
 	addTool(s, m, "card_link", "Holder only. Record the branch, pull request URL, stacked-on base card and/or the cards it depends on of a card you hold.",
 		func(ctx context.Context, in cardLinkIn) (core.Card, error) {
@@ -823,7 +824,7 @@ func (m *mcpTools) register(s *mcp.Server) {
 		})
 	holderTool(s, m, "card_close", "Holder only. Close a card that will not be done, saying why.",
 		func(ctx context.Context, key, text string, by core.Actor) (core.Card, error) {
-			closed, err := m.mc.closeCard(ctx, key, text, by)
+			closed, err := m.mc.CloseCard(ctx, key, text, by)
 			return closed.Card, err
 		})
 
@@ -1088,7 +1089,7 @@ func (m *mcpTools) syncRules(ctx context.Context, in repoSyncIn, by core.Actor) 
 	}
 	if repo.URL != nil {
 		var read bool
-		if repo, read, err = m.mc.refresh(ctx, in.Repo); err != nil {
+		if repo, read, err = m.mc.Refresh(ctx, in.Repo); err != nil {
 			return repoSyncOut{}, err
 		}
 		if read && (in.RulesYAML == "" || !rulesMissing(repo)) {

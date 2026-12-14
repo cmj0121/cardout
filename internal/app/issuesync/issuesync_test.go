@@ -1,20 +1,20 @@
-package server
+package issuesync
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/app/apptest"
+	"github.com/cmj0121/cardout/internal/app/notify"
+	"github.com/cmj0121/cardout/internal/app/repocreds"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/secret"
@@ -24,9 +24,9 @@ import (
 
 type syncEnv struct {
 	st     store.Store // publishes on b
-	b      *Broker
+	b      *notify.Broker
 	api    *apptest.IssueAPI
-	sync   *IssueSyncer
+	sync   *Syncer
 	linked string // the card linked to issue #4
 	plain  string // a card linked to no issue
 }
@@ -53,10 +53,10 @@ func newSyncEnv(t *testing.T) *syncEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := NewBroker(zerolog.Nop())
-	st := Notifying(raw, b)
+	b := notify.NewBroker(zerolog.Nop(), notify.DefaultCaps)
+	st := notify.Wrap(raw, b, nil)
 	api := apptest.NewIssueAPI()
-	return &syncEnv{st: st, b: b, api: api, sync: NewIssueSyncer(st, api, b, zerolog.Nop()),
+	return &syncEnv{st: st, b: b, api: api, sync: New(st, api, repocreds.New(st, nil, nil), 0, b.Watch(), zerolog.Nop()),
 		linked: out.Imported[0].Key, plain: plain.Key}
 }
 
@@ -83,7 +83,7 @@ func wantCalls(t *testing.T, got []string, want ...string) {
 	}
 }
 
-func TestIssueSyncWritesEachCommentOnce(t *testing.T) {
+func TestWritesEachCommentOnce(t *testing.T) {
 	e := newSyncEnv(t)
 	ctx := context.Background()
 	wantCalls(t, e.run(t)) // the created event is not synced
@@ -116,9 +116,9 @@ func TestIssueSyncWritesEachCommentOnce(t *testing.T) {
 	wantCalls(t, e.run(t), "comment #4 Comment by `ada` on card `"+e.linked+"`:\n\nFixed.")
 }
 
-// TestIssueSyncSkipsTheReviewRoundNotice: a card blocked at its review round limit posts nothing
+// TestSkipsTheReviewRoundNotice: a card blocked at its review round limit posts nothing
 // to its issue, neither the block nor CardOut's notice beside it.
-func TestIssueSyncSkipsTheReviewRoundNotice(t *testing.T) {
+func TestSkipsTheReviewRoundNotice(t *testing.T) {
 	e := newSyncEnv(t)
 	ctx := context.Background()
 	agent := core.Actor{Kind: "agent", Name: "claude-1"}
@@ -149,7 +149,7 @@ func TestIssueSyncSkipsTheReviewRoundNotice(t *testing.T) {
 	wantCalls(t, e.run(t))
 }
 
-func TestIssueSyncClosesMergedAsCompleted(t *testing.T) {
+func TestClosesMergedAsCompleted(t *testing.T) {
 	e := newSyncEnv(t)
 	ctx := context.Background()
 	repo := e.card(t, e.linked).Repo
@@ -165,7 +165,7 @@ func TestIssueSyncClosesMergedAsCompleted(t *testing.T) {
 	wantCalls(t, e.run(t), "open? #4")
 }
 
-func TestIssueSyncClosesClosedAsNotPlannedWithTheReason(t *testing.T) {
+func TestClosesClosedAsNotPlannedWithTheReason(t *testing.T) {
 	e := newSyncEnv(t)
 	if _, err := e.st.CloseCard(context.Background(), e.linked, "Duplicate of #3.", apptest.Ada); err != nil {
 		t.Fatal(err)
@@ -176,7 +176,7 @@ func TestIssueSyncClosesClosedAsNotPlannedWithTheReason(t *testing.T) {
 	wantCalls(t, e.run(t))
 }
 
-func TestIssueSyncLeavesAClosedIssueAlone(t *testing.T) {
+func TestLeavesAClosedIssueAlone(t *testing.T) {
 	e := newSyncEnv(t)
 	e.api.Closed[4] = true
 	if _, err := e.st.CloseCard(context.Background(), e.linked, "Won't do.", apptest.Ada); err != nil {
@@ -186,11 +186,11 @@ func TestIssueSyncLeavesAClosedIssueAlone(t *testing.T) {
 	wantCalls(t, e.run(t))
 }
 
-func TestIssueSyncRetriesAFailureAndShowsIt(t *testing.T) {
+func TestRetriesAFailureAndShowsIt(t *testing.T) {
 	e := newSyncEnv(t)
 	ctx := context.Background()
 	e.run(t)
-	ch, cancel, _ := e.b.Subscribe(Subscriber{Workspace: core.DefaultWorkspace, Repo: e.card(t, e.linked).Repo})
+	ch, cancel, _ := e.b.Subscribe(notify.Subscriber{Workspace: core.DefaultWorkspace, Repo: e.card(t, e.linked).Repo})
 	defer cancel()
 	e.api.Fail = &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork}
 	if _, err := e.st.Comment(ctx, e.linked, "first", apptest.Ada); err != nil {
@@ -236,7 +236,7 @@ func TestIssueSyncRetriesAFailureAndShowsIt(t *testing.T) {
 // render renders a card as the board receives it.
 func render(c core.Card) string { return fmt.Sprintf("%+v %+v", c, *c.Issue.Sync) }
 
-func TestIssueSyncNeedsAWritableGitHubRepo(t *testing.T) {
+func TestNeedsAWritableGitHubRepo(t *testing.T) {
 	e := newSyncEnv(t)
 	ctx := context.Background()
 	repo := e.card(t, e.linked).Repo
@@ -252,7 +252,7 @@ func TestIssueSyncNeedsAWritableGitHubRepo(t *testing.T) {
 	}
 }
 
-func TestIssueSyncSendsNothingForACardWithoutAnIssue(t *testing.T) {
+func TestSendsNothingForACardWithoutAnIssue(t *testing.T) {
 	e := newSyncEnv(t)
 	ctx := context.Background()
 	e.run(t)
@@ -277,58 +277,7 @@ func TestSyncBackoff(t *testing.T) {
 	}
 }
 
-func TestServerRunsTheIssueSync(t *testing.T) {
-	box, err := secret.New(strings.Repeat("k", 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	st := apptest.OpenStoreAt(t, filepath.Join(t.TempDir(), "cardout.db"), sqlstore.WithSecret(box))
-	bg := context.Background()
-	token := apptest.OwnToken
-	repo, err := st.CreateRepo(bg, core.NewRepo{URL: "https://github.com/octo/issues", Token: &token})
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := st.ImportIssues(bg, repo.Hash, []core.NewIssue{{
-		Issue: core.Issue{Number: 4, URL: "https://github.com/octo/issues/issues/4"}, Type: "task", Subject: "crash"}}, apptest.Ada)
-	if err != nil {
-		t.Fatal(err)
-	}
-	key := out.Imported[0].Key
-	api := apptest.NewIssueAPI()
-	ctx, cancel := context.WithCancel(bg)
-	var wg sync.WaitGroup
-	defer func() {
-		cancel()
-		wg.Wait()
-	}()
-	h := newTestServer(zerolog.Nop(), st, WithGitHubAPI(api), WithMergeCheck(ctx, &wg))
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/cards/"+key+"/comments", strings.NewReader(`{"text":"hello"}`))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("comment = %d %s", rec.Code, rec.Body.String())
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		api.Mu.Lock()
-		n := len(api.Calls)
-		api.Mu.Unlock()
-		if n > 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the server did not sync the comment")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if got := api.Take(); len(got) != 1 || !strings.HasPrefix(got[0], "comment #4 ") || !strings.HasSuffix(got[0], "\n\nhello") {
-		t.Fatalf("calls = %q", got)
-	}
-}
-
-func TestIssueSyncKeepsCardTextInert(t *testing.T) {
+func TestKeepsCardTextInert(t *testing.T) {
 	e := newSyncEnv(t)
 	ctx := context.Background()
 	if _, err := e.st.Comment(ctx, e.linked, "cc @octocat, see #1, GH-2 and octo/repo#3; mail a@b.c; tag #v2", apptest.Ada); err != nil {
@@ -352,5 +301,178 @@ func TestActorNameCodeSpan(t *testing.T) {
 	}
 	if got := actorName(core.Actor{Kind: "agent", Name: "c`1"}); got != "agent ``c`1``" {
 		t.Errorf("agent actorName = %q", got)
+	}
+}
+
+// TestRunSyncsOnEveryCardChange: Run syncs a comment as soon as the card change wakes it, and
+// returns once its context ends.
+func TestRunSyncsOnEveryCardChange(t *testing.T) {
+	e := newSyncEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { e.sync.Run(ctx); close(done) }()
+	if _, err := e.st.Comment(ctx, e.linked, "hello", apptest.Ada); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	var got []string
+	for len(got) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("Run did not sync the comment")
+		}
+		time.Sleep(5 * time.Millisecond)
+		got = e.api.Take()
+	}
+	wantCalls(t, got, "comment #4 Comment by `ada` on card `"+e.linked+"`:\n\nhello")
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after cancel")
+	}
+}
+
+// TestSyncsEveryWorkspace: the sync reaches the issues of every workspace's repositories.
+func TestSyncsEveryWorkspace(t *testing.T) {
+	ctx := context.Background()
+	box, err := secret.New(strings.Repeat("k", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "cardout.db")
+	raw := apptest.OpenStoreAt(t, path, sqlstore.WithSecret(box))
+	apptest.ExecAt(t, path, "INSERT INTO workspaces (slug, name, plan, created_at) VALUES ('acme', 'Acme', 'unlimited', 't')")
+	acme, err := raw.WorkspaceID(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := notify.NewBroker(zerolog.Nop(), notify.DefaultCaps)
+	st := notify.Wrap(raw, b, nil)
+	gh := apptest.NewIssueAPI()
+	is := New(st, gh, repocreds.New(st, nil, nil), 0, b.Watch(), zerolog.Nop())
+	token := apptest.OwnToken
+	for i, ws := range []int64{core.DefaultWorkspace, acme} {
+		// the same GitHub repository, registered in each workspace
+		const url = "https://github.com/octo/issues"
+		repo, err := st.CreateRepo(ctx, core.NewRepo{URL: url, Workspace: ws, Token: &token})
+		if err != nil {
+			t.Fatal(err)
+		}
+		imp, err := st.ImportIssues(ctx, repo.Hash, []core.NewIssue{{
+			Issue: core.Issue{Number: 4 + i, URL: url + "/issues/" + string(rune('4'+i))}, Type: "task", Subject: "s"}}, apptest.Ada)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.Comment(ctx, imp.Imported[0].Key, "hello", apptest.Ada); err != nil {
+			t.Fatal(err)
+		}
+	}
+	is.syncAll(ctx)
+	calls := strings.Join(gh.Take(), "\n")
+	for _, n := range []string{"#4", "#5"} {
+		if !strings.Contains(calls, "comment "+n) {
+			t.Fatalf("issue sync wrote nothing to issue %s:\n%s", n, calls)
+		}
+	}
+}
+
+// slowAPI answers no issue write until the request's context ends.
+type slowAPI struct{ *apptest.IssueAPI }
+
+func (slowAPI) CommentIssue(ctx context.Context, _, _ string, _ int, _ string) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// TestGitHubNotAnsweringInTime: a request GitHub does not answer within the timeout fails the
+// attempt, and the card says so.
+func TestGitHubNotAnsweringInTime(t *testing.T) {
+	old := timeout
+	timeout = 20 * time.Millisecond
+	t.Cleanup(func() { timeout = old })
+	e := newSyncEnv(t)
+	e.sync.gh = slowAPI{e.api}
+	if _, err := e.st.Comment(context.Background(), e.linked, "hello", apptest.Ada); err != nil {
+		t.Fatal(err)
+	}
+	wantCalls(t, e.run(t))
+	if s := e.card(t, e.linked).Issue.Sync; s == nil || s.Error != "GitHub did not answer in time" {
+		t.Fatalf("sync after a timeout = %+v", s)
+	}
+}
+
+// brokenStore is a store that fails the calls of the sync named in fails.
+type brokenStore struct {
+	Store
+	fails string
+}
+
+func (b brokenStore) IssueSyncDue(ctx context.Context, limit int) ([]core.IssueSync, error) {
+	if strings.Contains(b.fails, "due") {
+		return nil, errors.New("boom")
+	}
+	return b.Store.IssueSyncDue(ctx, limit)
+}
+
+func (b brokenStore) IssueSynced(ctx context.Context, key string, seq int64) (bool, error) {
+	if strings.Contains(b.fails, "synced") {
+		return false, errors.New("boom")
+	}
+	return b.Store.IssueSynced(ctx, key, seq)
+}
+
+func (b brokenStore) IssueSyncFailed(ctx context.Context, key, msg string, next time.Time) error {
+	if strings.Contains(b.fails, "failed") {
+		return errors.New("boom")
+	}
+	return b.Store.IssueSyncFailed(ctx, key, msg, next)
+}
+
+// TestStoreFailuresAreLogged: a cursor the store does not take, a failure it does not record and
+// a list of due cards it cannot read are each logged; nothing is written to GitHub twice in a run.
+func TestStoreFailuresAreLogged(t *testing.T) {
+	e := newSyncEnv(t)
+	ctx := context.Background()
+	logs := &apptest.LogBuf{}
+	e.sync.logger = zerolog.New(logs)
+	if _, err := e.st.Comment(ctx, e.linked, "hello", apptest.Ada); err != nil {
+		t.Fatal(err)
+	}
+	st := e.sync.st
+	e.sync.st = brokenStore{Store: st, fails: "synced"}
+	wantCalls(t, e.run(t), "comment #4 Comment by `ada` on card `"+e.linked+"`:\n\nhello")
+	if !strings.Contains(logs.String(), "issue sync: cursor not recorded") {
+		t.Fatalf("logs = %s", logs)
+	}
+	e.sync.st = brokenStore{Store: st, fails: "failed"}
+	e.api.Fail = &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork}
+	wantCalls(t, e.run(t))
+	if !strings.Contains(logs.String(), "issue sync: failure not recorded") {
+		t.Fatalf("logs = %s", logs)
+	}
+	e.sync.st = brokenStore{Store: st, fails: "due"}
+	wantCalls(t, e.run(t))
+	if !strings.Contains(logs.String(), "issue sync: list due cards") {
+		t.Fatalf("logs = %s", logs)
+	}
+}
+
+func TestSyncMessage(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{&gitsrc.ReadError{Reason: gitsrc.ReasonAuth}, "GitHub refused the repository's token: replace it under Source, or sign in with GitHub again"},
+		{&gitsrc.ReadError{Reason: gitsrc.ReasonNotFound}, "GitHub cannot find the issue, or the repository's token cannot reach it"},
+		{&gitsrc.ReadError{Reason: gitsrc.ReasonRateLimited}, "GitHub rate limit reached"},
+		{&gitsrc.ReadError{Reason: gitsrc.ReasonUnsupported}, "GitHub refused the request"},
+		{&gitsrc.ReadError{Reason: gitsrc.ReasonNetwork}, "GitHub is unavailable"},
+		{context.Canceled, "sync interrupted"},
+		{nil, "sync interrupted"},
+		{errors.New("the repository is not on github.com"), "the repository is not on github.com"},
+	} {
+		if got := syncMessage(tc.err); got != tc.want {
+			t.Errorf("syncMessage(%v) = %q, want %q", tc.err, got, tc.want)
+		}
 	}
 }

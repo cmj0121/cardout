@@ -15,6 +15,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/app/apptest"
+	"github.com/cmj0121/cardout/internal/app/mergecheck"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
@@ -94,54 +95,21 @@ func newPickerAPI() *pickerAPI {
 	}}
 }
 
-// gatedReader holds every Probe until open is closed, counting the probes in flight.
-type gatedReader struct {
-	*apptest.Reader
-	open chan struct{}
-
-	mu             sync.Mutex
-	inFlight, peak int
-}
-
-func (g *gatedReader) Probe(ctx context.Context, src gitsrc.Source) (string, error) {
-	g.mu.Lock()
-	g.inFlight++
-	g.peak = max(g.peak, g.inFlight)
-	g.mu.Unlock()
-	defer func() {
-		g.mu.Lock()
-		g.inFlight--
-		g.mu.Unlock()
-	}()
-	select {
-	case <-g.open:
-	case <-ctx.Done():
-		return "", ctx.Err()
-	}
-	return g.Reader.Probe(ctx, src)
-}
-
-func (g *gatedReader) counts() (int, int) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.inFlight, g.peak
-}
-
 type pickerEnv struct {
 	*authEnv
-	rd     *gatedReader
+	rd     *apptest.GatedReader
 	stop   context.CancelFunc
 	reads  *sync.WaitGroup
 	cookie *http.Cookie
 }
 
 // newPickerEnv is a signed-in octocat on a server whose merge loop runs until stop; first
-// reads wait on rd.open.
+// reads wait on rd.Open.
 func newPickerEnv(t *testing.T, api gitsrc.GitHubAPI) *pickerEnv {
 	t.Helper()
 	loop, stop := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
-	rd := &gatedReader{Reader: apptest.NewReader(), open: make(chan struct{})}
+	rd := &apptest.GatedReader{Reader: apptest.NewReader(), Open: make(chan struct{})}
 	e := newAuthEnv(t, api, WithReader(rd), WithMergeCheck(loop, &wg))
 	t.Cleanup(func() { stop(); wg.Wait() })
 	return &pickerEnv{authEnv: e, rd: rd, stop: stop, reads: &wg, cookie: e.signIn(t)}
@@ -303,7 +271,7 @@ func TestGitHubImport(t *testing.T) {
 		}
 	}
 
-	close(e.rd.open)
+	close(e.rd.Open)
 	for _, r := range created {
 		waitUntil(t, "first read of "+r.Hash, func() bool {
 			got, err := store.FindRepo(ctx, e.st, r.Hash)
@@ -368,10 +336,10 @@ func TestGitHubImportFirstReadsAreBoundedAndAwaited(t *testing.T) {
 			t.Fatalf("results = %+v", res)
 		}
 	}
-	waitUntil(t, "4 first reads in flight", func() bool { n, _ := e.rd.counts(); return n == maxBackgroundReads })
+	waitUntil(t, "4 first reads in flight", func() bool { n, _ := e.rd.Counts(); return n == mergecheck.MaxBackgroundReads })
 	time.Sleep(20 * time.Millisecond)
-	if _, peak := e.rd.counts(); peak != maxBackgroundReads {
-		t.Fatalf("peak first reads = %d, want %d", peak, maxBackgroundReads)
+	if _, peak := e.rd.Counts(); peak != mergecheck.MaxBackgroundReads {
+		t.Fatalf("peak first reads = %d, want %d", peak, mergecheck.MaxBackgroundReads)
 	}
 
 	e.stop()
@@ -382,7 +350,7 @@ func TestGitHubImportFirstReadsAreBoundedAndAwaited(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("shutdown did not wait for the first reads to end")
 	}
-	if n, _ := e.rd.counts(); n != 0 {
+	if n, _ := e.rd.Counts(); n != 0 {
 		t.Fatalf("%d first reads still running after the WaitGroup", n)
 	}
 }
@@ -407,31 +375,6 @@ func TestGitHubImportLogsUnreadableRepo(t *testing.T) {
 		if !strings.Contains(logs, want) {
 			t.Fatalf("log lacks %s: %s", want, logs)
 		}
-	}
-}
-
-func TestReadLaterAfterDrainIsDropped(t *testing.T) {
-	rd := &gatedReader{Reader: apptest.NewReader(), open: make(chan struct{})}
-	for range 50 {
-		loop, stop := context.WithCancel(context.Background())
-		var wg sync.WaitGroup
-		mc := NewMergeChecker(apptest.OpenStore(t), rd, NewBroker(zerolog.Nop()), zerolog.Nop())
-		mc.loop = loop
-		wg.Go(func() {
-			mc.Run(loop)
-			mc.drain()
-		})
-		var callers sync.WaitGroup
-		for range 4 {
-			callers.Go(func() { mc.readLater("NOPE") })
-		}
-		stop()
-		wg.Wait()
-		mc.readLater("NOPE")
-		callers.Wait()
-	}
-	if n, _ := rd.counts(); n != 0 {
-		t.Fatalf("%d reads running after drain", n)
 	}
 }
 

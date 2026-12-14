@@ -1,25 +1,21 @@
-package server
+// Package fairpool runs background jobs with a share of workers per workspace, so one workspace's
+// many or slow repositories never hold back another's.
+package fairpool
 
 import (
 	"context"
 	"sync"
 )
 
-// DefaultWorkerShare is how many background jobs of one kind (merge checks, issue syncs) one
-// workspace runs at a time when WithWorkerShare is not given.
-const DefaultWorkerShare = 2
+// DefaultShare is how many background jobs of one kind (merge checks, issue syncs) one
+// workspace runs at a time when New is given none.
+const DefaultShare = 2
 
-// WithWorkerShare sets how many merge checks, and how many issue syncs, one workspace runs at a
-// time; n below 1 keeps DefaultWorkerShare.
-func WithWorkerShare(n int) Option {
-	return func(o *options) { o.workerShare = n }
-}
-
-// fairPool runs background jobs with at most share of them at a time per workspace, so a
+// Pool runs background jobs with at most share of them at a time per workspace, so a
 // workspace with many or slow repositories holds only its own slots and never another's.
 // A job whose key is already queued or running is not queued again; asked for with rerun while
 // it is, it runs once more afterwards, so what changed meanwhile is not missed.
-type fairPool struct {
+type Pool struct {
 	share int
 
 	mu    sync.Mutex
@@ -29,16 +25,17 @@ type fairPool struct {
 	wg    sync.WaitGroup
 }
 
-func newFairPool(share int) *fairPool {
+// New returns a pool running share jobs at a time per workspace; share below 1 is DefaultShare.
+func New(share int) *Pool {
 	if share < 1 {
-		share = DefaultWorkerShare
+		share = DefaultShare
 	}
-	return &fairPool{share: share, slots: map[int64]chan struct{}{}, busy: map[string]bool{}, again: map[string]bool{}}
+	return &Pool{share: share, slots: map[int64]chan struct{}{}, busy: map[string]bool{}, again: map[string]bool{}}
 }
 
-// run starts fn once workspace ws has a free slot, unless ctx ends first. When key is already
+// Run starts fn once workspace ws has a free slot, unless ctx ends first. When key is already
 // queued or running it starts nothing and reports false; with rerun, that job runs once more.
-func (p *fairPool) run(ctx context.Context, ws int64, key string, rerun bool, fn func()) bool {
+func (p *Pool) Run(ctx context.Context, ws int64, key string, rerun bool, fn func()) bool {
 	p.mu.Lock()
 	if p.busy[key] {
 		p.again[key] = p.again[key] || rerun
@@ -70,7 +67,7 @@ func (p *fairPool) run(ctx context.Context, ws int64, key string, rerun bool, fn
 // next reports whether key's job runs (again): its first time, or once asked for with rerun,
 // and never once ctx ends — a slot and the end can come together; the end wins. When it does
 // not run, key stops being busy in the same lock, so a rerun asked for meanwhile is never lost.
-func (p *fairPool) next(ctx context.Context, key string, first bool) bool {
+func (p *Pool) next(ctx context.Context, key string, first bool) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	more := (first || p.again[key]) && ctx.Err() == nil
@@ -81,5 +78,5 @@ func (p *fairPool) next(ctx context.Context, key string, first bool) bool {
 	return more
 }
 
-// wait returns once every job started so far has ended.
-func (p *fairPool) wait() { p.wg.Wait() }
+// Wait returns once every job started so far has ended.
+func (p *Pool) Wait() { p.wg.Wait() }

@@ -7,11 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rs/zerolog"
-
 	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
-	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
 )
 
@@ -88,45 +85,5 @@ func TestDeleteRepoService(t *testing.T) {
 	}
 	if _, err := store.FindRepo(context.Background(), e.st, e.repo); core.CodeOf(err) != core.NotFound {
 		t.Fatalf("repo after delete: %v", err)
-	}
-}
-
-// deletingReader deletes the repository the first time it is probed, as a person on the board
-// might while the merge check reads it.
-type deletingReader struct {
-	*apptest.Reader
-	del func()
-}
-
-func (d *deletingReader) Probe(ctx context.Context, src gitsrc.Source) (string, error) {
-	if d.del != nil {
-		d.del()
-		d.del = nil
-	}
-	return d.Reader.Probe(ctx, src)
-}
-
-func TestMergeCheckRepoDeletedMidCheck(t *testing.T) {
-	e := newMCEnv(t, "")
-	var logs strings.Builder
-	e.mc.logger = zerolog.New(&logs)
-	e.mc.rd = &deletingReader{Reader: e.rd, del: func() {
-		if err := e.st.DeleteRepo(e.ctx, apptest.RepoA, core.Actor{Kind: "human", Name: "local"}); err != nil {
-			t.Errorf("DeleteRepo: %v", err)
-		}
-	}}
-	if _, err := e.st.CreateCard(e.ctx, core.NewCard{Repo: apptest.RepoA, Type: "task", Subject: "open"}, apptest.Worker); err != nil {
-		t.Fatal(err)
-	}
-	e.mc.checkAll(e.ctx)
-	if n := len(e.rd.Probed()); n != 1 {
-		t.Fatalf("probes = %d, want 1", n)
-	}
-	if s := logs.String(); strings.Contains(s, `"level":"error"`) {
-		t.Fatalf("a repo deleted mid-check logged an error: %s", s)
-	}
-	e.mc.checkAll(e.ctx)
-	if n := len(e.rd.Probed()); n != 1 {
-		t.Fatalf("the deleted repo was checked again: %d probes", n)
 	}
 }

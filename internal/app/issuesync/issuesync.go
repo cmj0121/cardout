@@ -1,4 +1,6 @@
-package server
+// Package issuesync writes what happens on a card to the GitHub issue it is linked to: its
+// comments, and its end as merged or closed.
+package issuesync
 
 import (
 	"context"
@@ -10,51 +12,53 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/app/fairpool"
+	"github.com/cmj0121/cardout/internal/app/repocreds"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/safego"
 	"github.com/cmj0121/cardout/internal/store"
 )
 
-// issueSyncTick is how often the issue sync looks for due cards when no card change wakes it.
-var issueSyncTick = time.Minute
+// tick is how often the issue sync looks for due cards when no card change wakes it.
+var tick = time.Minute
 
-// issueSyncTimeout caps one GitHub request of the issue sync; a drain does not cut it short.
-var issueSyncTimeout = 10 * time.Second
+// timeout caps one GitHub request of the issue sync; a drain does not cut it short.
+var timeout = 10 * time.Second
 
-// issueSyncBatch is how many cards one IssueSyncDue read returns.
-const issueSyncBatch = 50
+// batch is how many cards one IssueSyncDue read returns.
+const batch = 50
 
-// IssueSyncStore is what the issue sync needs of the store: its cursor, and the token each
-// repository writes with.
-type IssueSyncStore interface {
+// Store is what the issue sync needs of the store: its cursor, and the repository of each card.
+type Store interface {
 	store.IssueSync
-	credStore
+	store.RepoLister
 }
 
-// IssueSyncer writes what happens on a card to the GitHub issue it is linked to, one way: each
+// Syncer writes what happens on a card to the GitHub issue it is linked to, one way: each
 // new comment becomes an issue comment, merged closes the issue as completed and closed as not
 // planned. The activity log is its outbox: a card's sync cursor moves past each event once
 // GitHub has it, so a restart carries on where it stopped and nothing is written twice.
-type IssueSyncer struct {
-	st     IssueSyncStore
+type Syncer struct {
+	st     Store
 	gh     gitsrc.GitHubAPI
-	creds  *repoCreds // picks the token each repository writes with
-	pool   *fairPool  // syncs the repositories, a share per workspace
+	creds  *repocreds.Picker // picks the token each repository writes with
+	pool   *fairpool.Pool    // syncs the repositories, a share per workspace
 	wake   <-chan struct{}
 	logger zerolog.Logger
 	now    func() time.Time
 	tick   time.Duration
 }
 
-// NewIssueSyncer returns a sync over st (which should publish its changes) writing through gh,
-// woken by every card change b publishes.
-func NewIssueSyncer(st IssueSyncStore, gh gitsrc.GitHubAPI, b *Broker, logger zerolog.Logger) *IssueSyncer {
-	return &IssueSyncer{st: st, gh: gh, creds: &repoCreds{st: st}, pool: newFairPool(DefaultWorkerShare), wake: b.Watch(), logger: logger, now: time.Now, tick: issueSyncTick}
+// New returns a sync over st (which should publish its changes) writing through gh with the
+// token creds picks, share repositories of one workspace at a time (fairpool.DefaultShare
+// below 1), woken by every signal on wake: a card changed.
+func New(st Store, gh gitsrc.GitHubAPI, creds *repocreds.Picker, share int, wake <-chan struct{}, logger zerolog.Logger) *Syncer {
+	return &Syncer{st: st, gh: gh, creds: creds, pool: fairpool.New(share), wake: wake, logger: logger, now: time.Now, tick: tick}
 }
 
 // Run syncs the due cards at start, after every card change and once per tick, until ctx is done.
-func (s *IssueSyncer) Run(ctx context.Context) {
+func (s *Syncer) Run(ctx context.Context) {
 	t := time.NewTicker(s.tick)
 	defer t.Stop()
 	for {
@@ -70,9 +74,9 @@ func (s *IssueSyncer) Run(ctx context.Context) {
 
 // syncAll syncs every due card, a batch at a time: within a batch each repository's cards in
 // order, the repositories through the pool, so one workspace's slow ones hold only its share.
-func (s *IssueSyncer) syncAll(ctx context.Context) {
+func (s *Syncer) syncAll(ctx context.Context) {
 	for ctx.Err() == nil {
-		due, err := s.st.IssueSyncDue(ctx, issueSyncBatch)
+		due, err := s.st.IssueSyncDue(ctx, batch)
 		if err != nil {
 			if ctx.Err() == nil {
 				s.logger.Error().Err(err).Msg("issue sync: list due cards")
@@ -92,19 +96,19 @@ func (s *IssueSyncer) syncAll(ctx context.Context) {
 			// listed across workspaces, each card is then synced within its repo's; a read-only
 			// workspace still mirrors its merge check's events
 			wctx := store.AllowReadOnly(store.InWorkspace(ctx, cards[0].Workspace))
-			s.pool.run(ctx, cards[0].Workspace, hash, false, func() {
+			s.pool.Run(ctx, cards[0].Workspace, hash, false, func() {
 				safego.Do(s.logger, "issue sync", func() { s.syncRepo(wctx, hash, cards) })
 			})
 		}
-		s.pool.wait()
-		if len(due) < issueSyncBatch {
+		s.pool.Wait()
+		if len(due) < batch {
 			return
 		}
 	}
 }
 
 // syncRepo syncs cards, all of repository hash, in order.
-func (s *IssueSyncer) syncRepo(ctx context.Context, hash string, cards []core.IssueSync) {
+func (s *Syncer) syncRepo(ctx context.Context, hash string, cards []core.IssueSync) {
 	t := s.target(ctx, hash)
 	for _, d := range cards {
 		if ctx.Err() != nil {
@@ -124,7 +128,7 @@ type issueTarget struct {
 
 // target returns where the issues of repository hash are written: the token of the GitHub App
 // installation covering it, the repo's own token, or the one it borrows from a member's sign-in.
-func (s *IssueSyncer) target(ctx context.Context, hash string) issueTarget {
+func (s *Syncer) target(ctx context.Context, hash string) issueTarget {
 	repo, err := store.FindRepo(ctx, s.st, hash)
 	if err != nil {
 		return issueTarget{err: err}
@@ -136,7 +140,7 @@ func (s *IssueSyncer) target(ctx context.Context, hash string) issueTarget {
 	if repo.URL == nil || err != nil || !u.GitHub || u.Owner == "" {
 		return issueTarget{err: errors.New("the repository is not on github.com")}
 	}
-	token, inst, err := s.creds.tokenOf(ctx, hash, u)
+	token, inst, err := s.creds.TokenOf(ctx, hash, u)
 	if _, ok := errors.AsType[*gitsrc.ReadError](err); ok {
 		return issueTarget{err: err}
 	}
@@ -151,7 +155,7 @@ func (s *IssueSyncer) target(ctx context.Context, hash string) issueTarget {
 
 // syncCard writes d's events to its issue in order, moving the cursor past each one GitHub
 // took; the first failure stops the card until its next attempt is due.
-func (s *IssueSyncer) syncCard(ctx context.Context, t issueTarget, d core.IssueSync) {
+func (s *Syncer) syncCard(ctx context.Context, t issueTarget, d core.IssueSync) {
 	if t.err != nil {
 		s.failed(ctx, d, t.err)
 		return
@@ -169,7 +173,7 @@ func (s *IssueSyncer) syncCard(ctx context.Context, t issueTarget, d core.IssueS
 			if done > 0 {
 				d.Attempts = 0 // progress made: the failures in a row start again
 			}
-			s.creds.rateLimited(t.installation, err)
+			s.creds.RateLimited(t.installation, err)
 			s.failed(ctx, d, err)
 			return
 		}
@@ -187,7 +191,7 @@ func (s *IssueSyncer) syncCard(ctx context.Context, t issueTarget, d core.IssueS
 }
 
 // apply writes event e of d to its issue; wrote is false for an event the sync leaves out.
-func (s *IssueSyncer) apply(ctx context.Context, t issueTarget, d core.IssueSync, e core.SyncEvent) (wrote bool, err error) {
+func (s *Syncer) apply(ctx context.Context, t issueTarget, d core.IssueSync, e core.SyncEvent) (wrote bool, err error) {
 	switch {
 	case e.Kind == "comment":
 		body := fmt.Sprintf("Comment by %s on card `%s`:\n\n%s", actorName(e.Actor), d.Key, inert(e.Text))
@@ -205,7 +209,7 @@ func (s *IssueSyncer) apply(ctx context.Context, t issueTarget, d core.IssueSync
 
 // close closes d's issue with reason, first commenting why when it is set; an issue already
 // closed is left alone.
-func (s *IssueSyncer) close(ctx context.Context, t issueTarget, d core.IssueSync, reason, why string) error {
+func (s *Syncer) close(ctx context.Context, t issueTarget, d core.IssueSync, reason, why string) error {
 	var open bool
 	if err := s.call(ctx, func(c context.Context) (err error) {
 		open, err = s.gh.IssueOpen(c, t.token, t.fullName, d.Issue.Number)
@@ -225,10 +229,10 @@ func (s *IssueSyncer) close(ctx context.Context, t issueTarget, d core.IssueSync
 	})
 }
 
-// call runs one GitHub request under issueSyncTimeout; a drain does not cancel it, so a write
+// call runs one GitHub request under timeout; a drain does not cancel it, so a write
 // GitHub has taken is not left unrecorded.
-func (s *IssueSyncer) call(ctx context.Context, fn func(context.Context) error) error {
-	c, cancel := context.WithTimeout(context.WithoutCancel(ctx), issueSyncTimeout)
+func (s *Syncer) call(ctx context.Context, fn func(context.Context) error) error {
+	c, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	err := fn(c)
 	if err != nil && errors.Is(c.Err(), context.DeadlineExceeded) {
@@ -238,7 +242,7 @@ func (s *IssueSyncer) call(ctx context.Context, fn func(context.Context) error) 
 }
 
 // synced records d's cursor at seq; it reports false when that failed.
-func (s *IssueSyncer) synced(ctx context.Context, key string, seq int64) bool {
+func (s *Syncer) synced(ctx context.Context, key string, seq int64) bool {
 	if _, err := s.st.IssueSynced(context.WithoutCancel(ctx), key, seq); err != nil {
 		s.logger.Error().Err(err).Str("card", key).Msg("issue sync: cursor not recorded")
 		return false
@@ -247,7 +251,7 @@ func (s *IssueSyncer) synced(ctx context.Context, key string, seq int64) bool {
 }
 
 // failed records the failed attempt of d and when the next one is due.
-func (s *IssueSyncer) failed(ctx context.Context, d core.IssueSync, cause error) {
+func (s *Syncer) failed(ctx context.Context, d core.IssueSync, cause error) {
 	msg := syncMessage(cause)
 	wait := syncBackoff(d.Attempts + 1)
 	ev := s.logger.Debug()
