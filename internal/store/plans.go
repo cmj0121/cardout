@@ -42,6 +42,9 @@ type WorkspacePlan struct {
 // planPattern: 2–40 characters of [a-z0-9-], starting with a letter.
 var planPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{1,39}$`)
 
+// validPlanName reports whether name may name a plan.
+func validPlanName(name string) bool { return planPattern.MatchString(name) }
+
 // plansLock is the write lock of defining plans; it is taken after workspacesLock.
 const plansLock = "plans"
 
@@ -53,7 +56,7 @@ func checkLimit(v *int, what string, least int) error {
 }
 
 func (s *SQL) SetPlan(ctx context.Context, p Plan) (Plan, error) {
-	if !planPattern.MatchString(p.Name) {
+	if !validPlanName(p.Name) {
 		return Plan{}, fail(Invalid, "plan name must be 2 to 40 characters of a-z, 0-9 and -, starting with a letter")
 	}
 	if p.Name == PlanFree || p.Name == PlanUnlimited {

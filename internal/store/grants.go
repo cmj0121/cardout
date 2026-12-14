@@ -51,7 +51,7 @@ func checkGrantee(kind, subject string) error {
 	if kind != GrantMember && kind != GrantToken {
 		return fail(Invalid, "subjectKind must be member or token")
 	}
-	if !subjectPattern.MatchString(subject) {
+	if !validSubject(subject) {
 		return fail(Invalid, "subject must be a member's GitHub user id or a token's id")
 	}
 	return nil

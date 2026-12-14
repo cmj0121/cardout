@@ -171,7 +171,7 @@ func parseFile(text []byte) (rulesFile, error) {
 // apply checks every key the file sets and lays them over the built-in defaults.
 func (f rulesFile) apply() (yamlHash, name string, r Rules, err error) {
 	if f.Repo != nil {
-		if s, ok := f.Repo.Hash.(string); ok && hashPattern.MatchString(strings.ToUpper(s)) {
+		if s, ok := f.Repo.Hash.(string); ok && validHash(strings.ToUpper(s)) {
 			yamlHash = strings.ToUpper(s)
 		}
 	}

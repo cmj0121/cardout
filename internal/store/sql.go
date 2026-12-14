@@ -50,8 +50,26 @@ const (
 
 var hashPattern = regexp.MustCompile(`^[0-9A-F]{8}$`)
 
+// validHash reports whether s has the form of a repository hash: 8 upper-case hex digits.
+func validHash(s string) bool { return hashPattern.MatchString(s) }
+
 // shortKeyPattern is a card key without its repo hash, CO-<ID>.
 var shortKeyPattern = regexp.MustCompile(`^CO-([1-9][0-9]*)$`)
+
+// shortKeyID returns the digits of a short key CO-<ID>; ok is false for anything else.
+func shortKeyID(key string) (id string, ok bool) {
+	m := shortKeyPattern.FindStringSubmatch(key)
+	if m == nil {
+		return "", false
+	}
+	return m[1], true
+}
+
+// cardKey is the full key of card id of repository repo: CO-<HASH>-<ID>.
+func cardKey(repo string, id int) string { return fmt.Sprintf("CO-%s-%d", repo, id) }
+
+// shortKey is card id's key without its repo hash: CO-<ID>.
+func shortKey(id int) string { return "CO-" + strconv.Itoa(id) }
 
 // SQL is the Store backed by a SQL database; d holds what differs between databases.
 type SQL struct {
@@ -543,7 +561,7 @@ const reposLock = "repos"
 // A malformed key cannot name a card, so it locks itself and the lookup fails.
 func cardLock(key string) string {
 	rest, ok := strings.CutPrefix(key, "CO-")
-	if hash, _, ok2 := strings.Cut(rest, "-"); ok && ok2 && hashPattern.MatchString(hash) {
+	if hash, _, ok2 := strings.Cut(rest, "-"); ok && ok2 && validHash(hash) {
 		return hash
 	}
 	return key
@@ -1264,14 +1282,14 @@ func (s *SQL) GetCard(ctx context.Context, key string) (Card, error) {
 }
 
 func (s *SQL) ResolveKey(ctx context.Context, key, repo string) (string, error) {
-	m := shortKeyPattern.FindStringSubmatch(key)
-	if m == nil {
+	digits, ok := shortKeyID(key)
+	if !ok {
 		return key, nil
 	}
 	if repo != "" {
-		return "CO-" + repo + "-" + m[1], nil
+		return "CO-" + repo + "-" + digits, nil
 	}
-	id, err := strconv.ParseInt(m[1], 10, 32)
+	id, err := strconv.ParseInt(digits, 10, 32)
 	if err != nil {
 		return key, nil // beyond the id column's range: no card has it, so the lookup fails as not found
 	}
@@ -1548,7 +1566,7 @@ func (s *SQL) insertRow(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) (
 		return "", err
 	}
 	at := s.stamp()
-	key := fmt.Sprintf("CO-%s-%d", in.Repo, nextID)
+	key := cardKey(in.Repo, nextID)
 	var issueNumber *int
 	var issueURL *string
 	text := "Created " + in.Type
@@ -1818,10 +1836,14 @@ func (s *SQL) checkParent(ctx context.Context, q querier, c Card, parent string)
 
 var branchPattern = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 
+// branchChars reports whether b holds only the characters a branch name may: letters, digits
+// and . _ / -, which are safe to paste into a shell command.
+func branchChars(b string) bool { return branchPattern.MatchString(b) }
+
 // validBranch reports whether b is a git branch name safe to pass to git: no option, refspec or shell syntax.
 // It mirrors gitsrc's validBranch, which store does not import.
 func validBranch(b string) bool {
-	return branchPattern.MatchString(b) && !strings.HasPrefix(b, "-") && !strings.Contains(b, "..") &&
+	return branchChars(b) && !strings.HasPrefix(b, "-") && !strings.Contains(b, "..") &&
 		!strings.HasSuffix(b, ".lock") && !strings.HasSuffix(b, "/") && !strings.HasPrefix(b, "/")
 }
 
@@ -2145,6 +2167,31 @@ func (s *SQL) queue(ctx context.Context, key, text string, by Actor, from, to, k
 // The cards take over the set's own rank slots, so no other card moves, and each card whose rank
 // changes logs a reorder event. A cycle within the set is Invalid and names its keys.
 func (s *SQL) orderByDeps(ctx context.Context, tx *sql.Tx, cards []Card, queued string, by Actor) ([]Card, error) {
+	order, err := sortByDeps(cards)
+	if err != nil {
+		return nil, err
+	}
+	text := "Ordered by depends_on when queuing " + queued
+	for i := range order {
+		rank := cards[i].Rank
+		if order[i].Rank == rank {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET rank = ? WHERE key = ?"), rank, order[i].Key); err != nil {
+			return nil, err
+		}
+		if err := s.touch(ctx, tx, order[i].Key, by, "reorder", text, "", ""); err != nil {
+			return nil, err
+		}
+		order[i].Rank = rank
+	}
+	return order, nil
+}
+
+// sortByDeps is cards, given in rank order, in a stable topological order of their depends_on
+// within the set: each card after the cards of the set it depends on, the earliest in rank
+// first among those ready at each step. A cycle within the set is Invalid and names its keys.
+func sortByDeps(cards []Card) ([]Card, error) {
 	in := make(map[string]bool, len(cards))
 	for _, c := range cards {
 		in[c.Key] = true
@@ -2166,20 +2213,6 @@ func (s *SQL) orderByDeps(ctx context.Context, tx *sql.Tx, cards []Card, queued 
 		}
 		done[cards[i].Key] = true
 		order = append(order, cards[i])
-	}
-	text := "Ordered by depends_on when queuing " + queued
-	for i := range order {
-		rank := cards[i].Rank
-		if order[i].Rank == rank {
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET rank = ? WHERE key = ?"), rank, order[i].Key); err != nil {
-			return nil, err
-		}
-		if err := s.touch(ctx, tx, order[i].Key, by, "reorder", text, "", ""); err != nil {
-			return nil, err
-		}
-		order[i].Rank = rank
 	}
 	return order, nil
 }
@@ -3133,6 +3166,18 @@ func (s *SQL) RenewCard(ctx context.Context, key string, by Actor) (Card, error)
 	})
 }
 
+// agentBlockCause is the cause an agent blocks a card with: "" reads as BlockUnknown, and
+// anything but one of AgentBlockCauses is Invalid.
+func agentBlockCause(cause string) (string, error) {
+	if cause == "" {
+		return BlockUnknown, nil
+	}
+	if !slices.Contains(AgentBlockCauses, cause) {
+		return "", fail(Invalid, "cause must be one of %s", strings.Join(AgentBlockCauses, ", "))
+	}
+	return cause, nil
+}
+
 // holderMoves are the status moves a holder may make with SetStatus.
 var holderMoves = map[string]string{
 	"queued":     "planning",
@@ -3254,10 +3299,9 @@ func (s *SQL) PassCard(ctx context.Context, key, text string, by Actor) (Card, e
 }
 
 func (s *SQL) BlockCard(ctx context.Context, key, text, cause string, by Actor) (Card, error) {
-	if cause == "" {
-		cause = BlockUnknown
-	} else if !slices.Contains(AgentBlockCauses, cause) {
-		return Card{}, fail(Invalid, "cause must be one of %s", strings.Join(AgentBlockCauses, ", "))
+	cause, err := agentBlockCause(cause)
+	if err != nil {
+		return Card{}, err
 	}
 	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
 		body, err := requireText(text, "reason", MaxEventText)
@@ -3834,7 +3878,7 @@ func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...an
 		if parentType.Valid {
 			c.HierarchyViolation = nullable(placement(c.Type, &parentType.String))
 		}
-		c.ShortKey = "CO-" + strconv.Itoa(c.ID)
+		c.ShortKey = shortKey(c.ID)
 		c.DependsOn, c.WaitingOn, c.ClosedDeps = []string{}, []string{}, []string{}
 		if deps.Valid {
 			if err := json.Unmarshal([]byte(deps.String), &c.DependsOn); err != nil {
