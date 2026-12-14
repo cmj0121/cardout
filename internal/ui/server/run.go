@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/cmj0121/cardout/internal/ui/ops"
 	"github.com/cmj0121/cardout/internal/ui/reqctx"
 	"github.com/rs/zerolog"
 )
@@ -49,18 +48,12 @@ func Run(ctx context.Context, listen string, h http.Handler, logger zerolog.Logg
 			return errors.Join(err, ln.Close())
 		}
 	}
-	var gate http.Handler
-	if o.service != nil {
-		gate = serviceGate(h)
-	} else if gate, err = remoteGate(h, o.publicURL, o.webhookSecret != "", logger); err != nil {
-		return errors.Join(err, ln.Close())
-	}
-	guard, err := hostGuard(gate, ln.Addr().String(), o.publicURL, logger)
+	guarded, err := o.guard(h, ln.Addr().String(), logger)
 	if err != nil {
 		return errors.Join(err, ln.Close())
 	}
 
-	srv := newHTTPServer(ops.WithRequestID(securityHeaders(guard), logger, trustedProxies(o)))
+	srv := newHTTPServer(guarded)
 	srv.BaseContext = func(net.Listener) context.Context {
 		return reqctx.WithStop(context.Background(), ctx)
 	}

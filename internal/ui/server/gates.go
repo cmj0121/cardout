@@ -8,10 +8,39 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/cmj0121/cardout/internal/ui/ops"
 	"github.com/cmj0121/cardout/internal/ui/reqctx"
 	"github.com/cmj0121/cardout/internal/ui/surface"
 	"github.com/rs/zerolog"
 )
+
+// Handler is h as Run serves it on a listener bound to listenAddr: behind the service gate, or
+// the remote gate outside service mode, the host guard, the security headers and the request id.
+// opts are Run's.
+func Handler(h http.Handler, listenAddr string, logger zerolog.Logger, opts ...Option) (http.Handler, error) {
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
+	return o.guard(h, listenAddr, logger)
+}
+
+// guard wraps h in the listener's outer handlers, outermost first: the request id, the security
+// headers, the host guard, then the service or remote gate.
+func (o options) guard(h http.Handler, listenAddr string, logger zerolog.Logger) (http.Handler, error) {
+	var gate http.Handler
+	var err error
+	if o.service != nil {
+		gate = serviceGate(h)
+	} else if gate, err = remoteGate(h, o.publicURL, o.webhookSecret != "", logger); err != nil {
+		return nil, err
+	}
+	guard, err := hostGuard(gate, listenAddr, o.publicURL, logger)
+	if err != nil {
+		return nil, err
+	}
+	return ops.WithRequestID(securityHeaders(guard), logger, trustedProxies(o)), nil
+}
 
 // securityHeaders sets anti-framing and content hardening headers on every response.
 func securityHeaders(next http.Handler) http.Handler {
