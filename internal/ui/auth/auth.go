@@ -109,9 +109,6 @@ func (au *SignIn) OnSignIn(fn func(ctx context.Context, login string)) { au.onSi
 // ClientID is the OAuth client ID sign-in uses.
 func (au *SignIn) ClientID() string { return au.cfg.ClientID }
 
-// Origin is the one origin sign-in runs on: the callback URL's scheme://host.
-func (au *SignIn) Origin() string { return au.origin }
-
 // Register serves the session read and, with sign-in configured (au not nil), its routes.
 func Register(r *gin.Engine, au *SignIn) {
 	r.GET("/api/v1/session", au.session)
