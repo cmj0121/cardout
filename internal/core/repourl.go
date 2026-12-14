@@ -1,4 +1,6 @@
-package store
+// Parsing a repository URL into its canonical form.
+
+package core
 
 import (
 	"net/netip"
@@ -31,7 +33,7 @@ var (
 func ParseRepoURL(raw string) (RepoURL, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return RepoURL{}, fail(Invalid, "repository URL is required")
+		return RepoURL{}, Errorf(Invalid, "repository URL is required")
 	}
 	if len(raw) > 2000 {
 		return RepoURL{}, badURL("it is longer than 2000 characters")
@@ -145,4 +147,4 @@ func looseIPv4(host string) (netip.Addr, bool) {
 	return netip.AddrFrom4([4]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)}), true
 }
 
-func badURL(why string) error { return fail(Invalid, "bad repository URL: %s", why) }
+func badURL(why string) error { return Errorf(Invalid, "bad repository URL: %s", why) }

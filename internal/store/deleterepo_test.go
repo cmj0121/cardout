@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"testing"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // rowsOf counts the rows of table that column ties to repo hash.
@@ -27,10 +29,10 @@ var repoTables = []struct{ table, where string }{
 func TestDeleteRepo(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
-	if _, _, err := s.SyncRules(ctx, repoA, []byte("version: 1\nverify: [make test]\n"), SourceAgent, agentA); err != nil {
+	if _, _, err := s.SyncRules(ctx, repoA, []byte("version: 1\nverify: [make test]\n"), core.SourceAgent, agentA); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateRunReport(ctx, NewRunReport{Repo: repoA, Reason: "done"}, runner); err != nil {
+	if _, err := s.CreateRunReport(ctx, core.NewRunReport{Repo: repoA, Reason: "done"}, runner); err != nil {
 		t.Fatal(err)
 	}
 	stack(t, s, ka(4), ka(3), human)
@@ -65,13 +67,13 @@ func TestDeleteRepo(t *testing.T) {
 		t.Fatalf("ListRepos = %+v, %v", repos, err)
 	}
 	_, err = s.GetCard(ctx, ka(3))
-	wantCode(t, err, NotFound)
+	wantCode(t, err, core.NotFound)
 	if _, err := s.GetCard(ctx, kb(1)); err != nil {
 		t.Fatalf("GetCard of repo B = %v", err)
 	}
 	// The deleted URL is free again.
 	s.rand = hashRand(repoA)
-	if r, err := s.CreateRepo(ctx, NewRepo{URL: testURL(repoA)}); err != nil || r.Hash != repoA || r.NextID != 1 {
+	if r, err := s.CreateRepo(ctx, core.NewRepo{URL: testURL(repoA)}); err != nil || r.Hash != repoA || r.NextID != 1 {
 		t.Fatalf("CreateRepo again = %+v, %v", r, err)
 	}
 }
@@ -79,12 +81,12 @@ func TestDeleteRepo(t *testing.T) {
 func TestDeleteRepoRejects(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
-	wantCode(t, s.DeleteRepo(ctx, repoA, agentA), Forbidden)
-	wantCode(t, s.DeleteRepo(ctx, "0BADC0DE", human), NotFound)
+	wantCode(t, s.DeleteRepo(ctx, repoA, agentA), core.Forbidden)
+	wantCode(t, s.DeleteRepo(ctx, "0BADC0DE", human), core.NotFound)
 	if err := s.DeleteRepo(ctx, repoA, human); err != nil {
 		t.Fatal(err)
 	}
-	wantCode(t, s.DeleteRepo(ctx, repoA, human), NotFound)
+	wantCode(t, s.DeleteRepo(ctx, repoA, human), core.NotFound)
 	if _, err := s.GetRules(ctx, repoA); err == nil {
 		t.Fatal("GetRules of a deleted repo succeeded")
 	}
@@ -92,5 +94,5 @@ func TestDeleteRepoRejects(t *testing.T) {
 	if err == nil {
 		t.Fatal("MergeDue of a deleted repo succeeded")
 	}
-	wantCode(t, s.SetRepoRead(ctx, repoA, RepoRead{Status: ReadOK}), NotFound)
+	wantCode(t, s.SetRepoRead(ctx, repoA, core.RepoRead{Status: core.ReadOK}), core.NotFound)
 }

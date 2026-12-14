@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // auditPageOf decodes an audit log page answer.
-func auditPageOf(t *testing.T, rec *httptest.ResponseRecorder) store.AuditPage {
+func auditPageOf(t *testing.T, rec *httptest.ResponseRecorder) core.AuditPage {
 	t.Helper()
-	var page store.AuditPage
+	var page core.AuditPage
 	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
 		t.Fatalf("audit page %d %s: %v", rec.Code, rec.Body, err)
 	}
@@ -40,7 +40,7 @@ func TestAuditAPI(t *testing.T) {
 		t.Fatalf("first page = %+v", page)
 	}
 	last := page.Entries[0]
-	if last.Action != store.AuditMemberRole || last.Actor != (store.Actor{Kind: "human", Name: "octocat"}) || !strings.Contains(string(last.Detail), `"role":"viewer"`) {
+	if last.Action != core.AuditMemberRole || last.Actor != (core.Actor{Kind: "human", Name: "octocat"}) || !strings.Contains(string(last.Detail), `"role":"viewer"`) {
 		t.Fatalf("newest row = %+v %s", last, last.Detail)
 	}
 	rec = e.board(t, e.owner, "GET", "/api/v1/audit?limit=1&before="+strconv.FormatInt(*page.Next, 10), "")
@@ -54,7 +54,7 @@ func TestAuditAPI(t *testing.T) {
 	// hubot owns acme: the token they made is there, under their name, without its value
 	rec = e.board(t, e.hubot, "GET", "/api/v1/w/acme/audit", "")
 	acme := auditPageOf(t, rec)
-	if rec.Code != http.StatusOK || len(acme.Entries) == 0 || acme.Entries[0].Action != store.AuditTokenCreate || acme.Entries[0].Actor.Name != "hubot" {
+	if rec.Code != http.StatusOK || len(acme.Entries) == 0 || acme.Entries[0].Action != core.AuditTokenCreate || acme.Entries[0].Actor.Name != "hubot" {
 		t.Fatalf("acme audit = %d %+v", rec.Code, acme)
 	}
 	if strings.Contains(rec.Body.String(), value) || !strings.Contains(string(acme.Entries[0].Detail), `"id":`+strconv.FormatInt(tok.ID, 10)) {
@@ -72,7 +72,7 @@ func TestAuditAPI(t *testing.T) {
 	}
 	rec = e.board(t, e.owner, "GET", "/api/v1/admin/audit", "")
 	server := auditPageOf(t, rec)
-	if rec.Code != http.StatusOK || len(server.Entries) != 1 || server.Entries[0].Action != store.AuditPlanSet || server.Entries[0].Actor.Name != "octocat" {
+	if rec.Code != http.StatusOK || len(server.Entries) != 1 || server.Entries[0].Action != core.AuditPlanSet || server.Entries[0].Actor.Name != "octocat" {
 		t.Fatalf("server audit = %d %+v", rec.Code, server)
 	}
 	wantError(t, e.board(t, e.hubot, "GET", "/api/v1/admin/audit", ""), http.StatusConflict, "forbidden")

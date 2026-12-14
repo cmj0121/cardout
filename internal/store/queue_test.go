@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"github.com/pressly/goose/v3"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 func TestQueueTask(t *testing.T) {
@@ -31,25 +33,25 @@ func TestQueueTask(t *testing.T) {
 		t.Fatalf("event = %+v", e)
 	}
 	_, err = s.QueueCard(ctx, ka(3), "", human)
-	wantCode(t, err, Forbidden)
+	wantCode(t, err, core.Forbidden)
 
-	moved, err = s.QueueCard(ctx, ka(8), "", Actor{Kind: "agent", Name: " claude "})
+	moved, err = s.QueueCard(ctx, ka(8), "", core.Actor{Kind: "agent", Name: " claude "})
 	if err != nil || len(moved) != 1 {
 		t.Fatalf("agent queue = %+v, %v", moved, err)
 	}
 	if e := last(full(t, s, moved[0])); e.Text != "Queued" || e.Actor != agentA {
 		t.Fatalf("agent queue event = %+v", e)
 	}
-	_, err = s.QueueCard(ctx, ka(5), "", Actor{Kind: "agent", Name: " "})
-	wantCode(t, err, Invalid)
-	_, err = s.QueueCard(ctx, ka(5), strings.Repeat("x", MaxEventText+1), human)
-	wantCode(t, err, Invalid)
+	_, err = s.QueueCard(ctx, ka(5), "", core.Actor{Kind: "agent", Name: " "})
+	wantCode(t, err, core.Invalid)
+	_, err = s.QueueCard(ctx, ka(5), strings.Repeat("x", core.MaxEventText+1), human)
+	wantCode(t, err, core.Invalid)
 	_, err = s.QueueCard(ctx, ka(99), "", human)
-	wantCode(t, err, NotFound)
+	wantCode(t, err, core.NotFound)
 
 	setPick(t, s, ka(4))
 	_, err = s.QueueCard(ctx, ka(4), "", human)
-	wantCode(t, err, Forbidden)
+	wantCode(t, err, core.Forbidden)
 	if err == nil || !strings.Contains(err.Error(), "held by claude") {
 		t.Fatalf("held queue err = %v", err)
 	}
@@ -62,12 +64,12 @@ func TestQueueTask(t *testing.T) {
 		t.Fatalf("unqueue event = %+v", e)
 	}
 	_, err = s.UnqueueCard(ctx, ka(8), "", human)
-	wantCode(t, err, Forbidden)
+	wantCode(t, err, core.Forbidden)
 
 	giveAC(t, s, ka(3))
 	mustPick(t, s, ka(3), agentA)
 	_, err = s.UnqueueCard(ctx, ka(3), "", human)
-	wantCode(t, err, Forbidden)
+	wantCode(t, err, core.Forbidden)
 	if c, _ := s.GetCard(ctx, ka(3)); c.Status != "queued" || c.Pick == nil {
 		t.Fatalf("refused unqueue changed the card: %+v", c)
 	}
@@ -98,7 +100,7 @@ func TestQueueEpicAndStory(t *testing.T) {
 		}
 	}
 	_, err = s.QueueCard(ctx, ka(1), "", human)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	if err == nil || err.Error() != "nothing to queue" {
 		t.Fatalf("empty queue err = %v", err)
 	}
@@ -108,9 +110,9 @@ func TestQueueEpicAndStory(t *testing.T) {
 		t.Fatalf("unqueue story = %v, %v", keys(moved), err)
 	}
 	_, err = s.UnqueueCard(ctx, ka(2), "", human)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 
-	if _, err := s.MoveCard(ctx, ka(8), Target{Before: ka(7)}, human); err != nil {
+	if _, err := s.MoveCard(ctx, ka(8), core.Target{Before: ka(7)}, human); err != nil {
 		t.Fatal(err)
 	}
 	moved, err = s.UnqueueCard(ctx, ka(1), "", human)
@@ -134,8 +136,8 @@ func ranks(t *testing.T, s *SQL) map[string]int {
 }
 
 // reorders returns the reorder events in c's activity.
-func reorders(c Card) []Event {
-	var out []Event
+func reorders(c core.Card) []core.Event {
+	var out []core.Event
 	for _, e := range c.Activity {
 		if e.Kind == "reorder" {
 			out = append(out, e)
@@ -230,7 +232,7 @@ func TestQueueDependsCycle(t *testing.T) {
 	before := ranks(t, s)
 
 	_, err := s.QueueCard(ctx, ka(1), "", human)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	want := "dependency cycle: " + ka(3) + " -> " + ka(4) + " -> " + ka(5) + " -> " + ka(3)
 	if err == nil || err.Error() != want {
 		t.Fatalf("cycle err = %v, want %q", err, want)
@@ -453,7 +455,7 @@ func TestMigrationQueued(t *testing.T) {
 
 	for _, v := range []int64{0, 38, 39, 99} {
 		_, err := MigrateDownTo(ctx, Config{Driver: "sqlite", DSN: path}, v)
-		wantCode(t, err, Invalid)
+		wantCode(t, err, core.Invalid)
 	}
 	if v, err := MigrateDownTo(ctx, Config{Driver: "sqlite", DSN: path}, 5); err != nil || v != 5 {
 		t.Fatalf("MigrateDownTo = %d, %v", v, err)

@@ -18,6 +18,7 @@ import (
 	"github.com/rs/zerolog"
 	"golang.org/x/oauth2"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store"
 )
@@ -49,12 +50,12 @@ func newSvcEnv(t *testing.T) *svcEnv {
 	}
 	st := openStoreAt(t, t.TempDir()+"/cardout.db", store.WithSecret(box))
 	ctx := context.Background()
-	repo, err := st.CreateRepo(ctx, store.NewRepo{URL: "https://example.invalid/cmj/cardout"})
+	repo, err := st.CreateRepo(ctx, core.NewRepo{URL: "https://example.invalid/cmj/cardout"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	session := func(login, ownerEmail string) *http.Cookie {
-		v, err := st.SignIn(ctx, store.GitHubAccount{UserID: ghID(login), Login: login, Name: login, Token: "gho_" + login, OwnerEmail: ownerEmail}, time.Hour)
+		v, err := st.SignIn(ctx, core.GitHubAccount{UserID: ghID(login), Login: login, Name: login, Token: "gho_" + login, OwnerEmail: ownerEmail}, time.Hour)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -193,11 +194,11 @@ func TestServiceWritesRecordOwner(t *testing.T) {
 			continue
 		}
 		rec := e.do(t, h, cl, "POST", "/api/v1/repos/"+e.repo+"/cards", `{"type":"task","subject":"`+cl.name+`"}`)
-		var card store.Card
+		var card core.Card
 		if err := json.Unmarshal(rec.Body.Bytes(), &card); err != nil || rec.Code != 201 || len(card.Activity) == 0 {
 			t.Fatalf("%s create = %d %s", cl.name, rec.Code, rec.Body.String())
 		}
-		if got := card.Activity[0].Actor; got != (store.Actor{Kind: "human", Name: "octocat"}) {
+		if got := card.Activity[0].Actor; got != (core.Actor{Kind: "human", Name: "octocat"}) {
 			t.Errorf("%s actor = %+v, want human octocat (the owner's login)", cl.name, got)
 		}
 	}
@@ -211,7 +212,7 @@ func TestServiceWritesRecordOwner(t *testing.T) {
 
 func TestServiceBearerWithoutOwner(t *testing.T) {
 	st := openStore(t)
-	repo, err := st.CreateRepo(context.Background(), store.NewRepo{URL: "https://example.invalid/cmj/cardout"})
+	repo, err := st.CreateRepo(context.Background(), core.NewRepo{URL: "https://example.invalid/cmj/cardout"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,9 +222,9 @@ func TestServiceBearerWithoutOwner(t *testing.T) {
 	req.Header.Set("Authorization", "bearer "+svcToken)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	var card store.Card
+	var card core.Card
 	if err := json.Unmarshal(rec.Body.Bytes(), &card); err != nil || rec.Code != 201 || len(card.Activity) == 0 ||
-		card.Activity[0].Actor != (store.Actor{Kind: "human", Name: "owner"}) {
+		card.Activity[0].Actor != (core.Actor{Kind: "human", Name: "owner"}) {
 		t.Fatalf("create = %d %s, want actor owner", rec.Code, rec.Body.String())
 	}
 }
@@ -406,7 +407,7 @@ type countingStore struct {
 	sessions *atomic.Int32
 }
 
-func (s countingStore) Session(ctx context.Context, cookie string) (store.Session, error) {
+func (s countingStore) Session(ctx context.Context, cookie string) (core.Session, error) {
 	s.sessions.Add(1)
 	return s.Store.Session(ctx, cookie)
 }
@@ -432,7 +433,7 @@ func TestServiceOpenPagesSkipSessionLookup(t *testing.T) {
 
 func TestServiceBearerActsAsOwnerBeforeSignIn(t *testing.T) {
 	st := openStore(t)
-	repo, err := st.CreateRepo(context.Background(), store.NewRepo{URL: "https://example.invalid/cmj/cardout"})
+	repo, err := st.CreateRepo(context.Background(), core.NewRepo{URL: "https://example.invalid/cmj/cardout"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,9 +442,9 @@ func TestServiceBearerActsAsOwnerBeforeSignIn(t *testing.T) {
 		WithPublicURL(svcPublic), WithService(ServiceConfig{Token: svcToken, Owner: svcOwner}))
 	cl := svcClient{remote: svcRemote, host: svcHost, header: map[string]string{"Authorization": "Bearer " + svcToken}}
 	rec := (&svcEnv{}).do(t, h, cl, "POST", "/api/v1/repos/"+repo.Hash+"/cards", `{"type":"task","subject":"x"}`)
-	var card store.Card
+	var card core.Card
 	if err := json.Unmarshal(rec.Body.Bytes(), &card); err != nil || rec.Code != 201 || len(card.Activity) == 0 ||
-		card.Activity[0].Actor != (store.Actor{Kind: "human", Name: "owner"}) {
+		card.Activity[0].Actor != (core.Actor{Kind: "human", Name: "owner"}) {
 		t.Fatalf("create = %d %s, want actor owner (never the owner email)", rec.Code, rec.Body.String())
 	}
 }

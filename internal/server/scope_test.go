@@ -13,6 +13,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store"
@@ -51,14 +52,14 @@ func scopedEnv(t *testing.T) (e *wsEnv, defKey, acmeKey string) {
 	e = newWSEnv(t)
 	e.addWorkspace(t, "acme", map[string]string{"octocat": "owner"})
 	e.addWorkspace(t, "beta", map[string]string{"hubot": "owner"})
-	if r := created[store.Repo](t, e.as(t, e.owner, "POST", "/api/v1/repos", `{"url":"https://github.com/o/d"}`)); r.Hash != repoA {
+	if r := created[core.Repo](t, e.as(t, e.owner, "POST", "/api/v1/repos", `{"url":"https://github.com/o/d"}`)); r.Hash != repoA {
 		t.Fatalf("default repo = %s", r.Hash)
 	}
-	if r := created[store.Repo](t, e.as(t, e.owner, "POST", "/api/v1/w/acme/repos", `{"url":"https://github.com/o/a"}`)); r.Hash != repoB || r.Workspace != "acme" {
+	if r := created[core.Repo](t, e.as(t, e.owner, "POST", "/api/v1/w/acme/repos", `{"url":"https://github.com/o/a"}`)); r.Hash != repoB || r.Workspace != "acme" {
 		t.Fatalf("acme repo = %s in %q", r.Hash, r.Workspace)
 	}
-	defKey = created[store.Card](t, e.as(t, e.owner, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"task","subject":"d"}`)).Key
-	acmeKey = created[store.Card](t, e.as(t, e.owner, "POST", "/api/v1/w/acme/repos/"+repoB+"/cards", `{"type":"task","subject":"a"}`)).Key
+	defKey = created[core.Card](t, e.as(t, e.owner, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"task","subject":"d"}`)).Key
+	acmeKey = created[core.Card](t, e.as(t, e.owner, "POST", "/api/v1/w/acme/repos/"+repoB+"/cards", `{"type":"task","subject":"a"}`)).Key
 	return e, defKey, acmeKey
 }
 
@@ -67,7 +68,7 @@ func hashesOf(t *testing.T, rec *httptest.ResponseRecorder) []string {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
-	var repos []store.Repo
+	var repos []core.Repo
 	if err := json.Unmarshal(rec.Body.Bytes(), &repos); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +149,7 @@ func TestMCPSeesTheDefaultWorkspace(t *testing.T) {
 	srv := httptest.NewServer(e.h)
 	t.Cleanup(srv.Close)
 	sess := mcpSession(t, srv.URL)
-	if c := call[store.Card](t, sess, "card_get", map[string]any{"key": defKey}); c.Key != defKey {
+	if c := call[core.Card](t, sess, "card_get", map[string]any{"key": defKey}); c.Key != defKey {
 		t.Fatalf("card_get default = %s", c.Key)
 	}
 	callFail(t, sess, "card_get", map[string]any{"key": acmeKey}, "not_found")
@@ -212,21 +213,21 @@ func TestBackgroundJobsAcrossWorkspaces(t *testing.T) {
 
 	token := ownToken
 	var keys, issueKeys []string
-	for i, ws := range []int64{store.DefaultWorkspace, acme} {
+	for i, ws := range []int64{core.DefaultWorkspace, acme} {
 		// the same GitHub repository, registered in each workspace
 		const url = "https://github.com/octo/issues"
-		repo, err := st.CreateRepo(ctx, store.NewRepo{URL: url, Workspace: ws, Token: &token})
+		repo, err := st.CreateRepo(ctx, core.NewRepo{URL: url, Workspace: ws, Token: &token})
 		if err != nil {
 			t.Fatal(err)
 		}
-		imp, err := st.ImportIssues(ctx, repo.Hash, []store.NewIssue{{
-			Issue: store.Issue{Number: 4 + i, URL: url + "/issues/" + string(rune('4'+i))}, Type: "task", Subject: "s"}}, ada)
+		imp, err := st.ImportIssues(ctx, repo.Hash, []core.NewIssue{{
+			Issue: core.Issue{Number: 4 + i, URL: url + "/issues/" + string(rune('4'+i))}, Type: "task", Subject: "s"}}, ada)
 		if err != nil {
 			t.Fatal(err)
 		}
 		key := imp.Imported[0].Key
 		ac := []string{"done"}
-		if _, err := st.UpdateCard(ctx, key, store.CardPatch{AC: &ac}, ada); err != nil {
+		if _, err := st.UpdateCard(ctx, key, core.CardPatch{AC: &ac}, ada); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := st.QueueCard(ctx, key, "", ada); err != nil {

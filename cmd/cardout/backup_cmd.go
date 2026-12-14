@@ -10,6 +10,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
 )
 
@@ -67,7 +68,7 @@ func (c *RestoreCmd) Run(logger zerolog.Logger) (err error) {
 	ctx := context.Background()
 	release, err := store.TryLeader(ctx, cfg)
 	if err != nil {
-		if store.CodeOf(err) == store.Busy {
+		if core.CodeOf(err) == core.Busy {
 			return errors.New("the server holds the database lock; stop it before restore")
 		}
 		return err

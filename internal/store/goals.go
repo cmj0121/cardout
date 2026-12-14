@@ -6,6 +6,8 @@ import (
 	"fmt"
 
 	"github.com/pressly/goose/v3"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // An epic or story is a goal: its status is derived from its children (D4) until they have all
@@ -17,55 +19,17 @@ import (
 // status is its stored one, not derived, and it is queued, picked and planned into tasks. Filing a
 // card beneath it ends its planning; moving its last card away makes it an empty goal again.
 
-// isGoal reports whether c is an epic or story.
-func isGoal(c Card) bool { return c.Type == "epic" || c.Type == "story" }
-
-// placement says why a card of type typ may not sit beneath a parent of type parentType (nil at
-// the top level), or "" when it may: an epic sits only at the top level, a story beneath an epic
-// or at the top level, a task or bug beneath a story or at the top level.
-func placement(typ string, parentType *string) string {
-	if parentType == nil {
-		return ""
-	}
-	switch {
-	case typ == "epic":
-		return "an epic must be top-level, not beneath " + article(*parentType)
-	case typ == "story" && *parentType != "epic":
-		return "a story can sit only beneath an epic, not beneath " + article(*parentType)
-	case typ != "story" && *parentType != "story":
-		return fmt.Sprintf("a %s can sit only beneath a story, not beneath %s", typ, article(*parentType))
-	}
-	return ""
-}
-
-// article prefixes a card type with its indefinite article.
-func article(typ string) string {
-	if typ == "epic" {
-		return "an epic"
-	}
-	return "a " + typ
-}
-
-// checkPlacement rejects a card of type typ beneath a parent of type parentType (nil at the top
-// level) that the hierarchy does not allow.
-func checkPlacement(typ string, parentType *string) error {
-	if why := placement(typ, parentType); why != "" {
-		return fail(Invalid, "%s", why)
-	}
-	return nil
-}
-
 // checkHierarchy rejects an edit that moves c beneath another parent or changes its type into a
 // place the hierarchy does not allow; typed says its type changed, so its children are checked
 // beneath the new type too. Other edits are not checked, so a card filed before the rule stays
 // editable.
-func (s *SQL) checkHierarchy(ctx context.Context, q querier, c Card, typed bool) error {
+func (s *SQL) checkHierarchy(ctx context.Context, q querier, c core.Card, typed bool) error {
 	if c.Parent != nil {
 		p, err := s.mustFind(ctx, q, *c.Parent)
 		if err != nil {
 			return err
 		}
-		if err := checkPlacement(c.Type, &p.Type); err != nil {
+		if err := core.CheckPlacement(c.Type, &p.Type); err != nil {
 			return err
 		}
 	}
@@ -82,8 +46,8 @@ func (s *SQL) checkHierarchy(ctx context.Context, q querier, c Card, typed bool)
 		if err := rows.Scan(&child); err != nil {
 			return err
 		}
-		if why := placement(child, &c.Type); why != "" {
-			return fail(Invalid, "%s has a %s beneath it: %s", c.Key, child, why)
+		if why := core.Placement(child, &c.Type); why != "" {
+			return core.Errorf(core.Invalid, "%s has a %s beneath it: %s", c.Key, child, why)
 		}
 	}
 	return rows.Err()
@@ -94,8 +58,8 @@ func (s *SQL) checkHierarchy(ctx context.Context, q querier, c Card, typed bool)
 const emptyGoal = "type IN ('epic', 'story') AND NOT EXISTS (SELECT 1 FROM cards AS c WHERE c.parent = cards.key)"
 
 // isEmptyGoal reports whether c is an empty goal, whose status is its stored one.
-func (s *SQL) isEmptyGoal(ctx context.Context, q querier, c Card) (bool, error) {
-	if !isGoal(c) {
+func (s *SQL) isEmptyGoal(ctx context.Context, q querier, c core.Card) (bool, error) {
+	if !core.IsGoal(c) {
 		return false, nil
 	}
 	var n int
@@ -115,20 +79,11 @@ func (s *SQL) resetEmptyGoals(ctx context.Context, tx *sql.Tx, where string, arg
 
 // emptied resets goal to initial without a pick, unless it is closed, once it has just become
 // an empty goal, and logs text: its stored status shows from now on.
-func (s *SQL) emptied(ctx context.Context, tx *sql.Tx, goal, text string, by Actor) error {
+func (s *SQL) emptied(ctx context.Context, tx *sql.Tx, goal, text string, by core.Actor) error {
 	if n, err := s.resetEmptyGoals(ctx, tx, "key = ?", goal); err != nil || n == 0 {
 		return err
 	}
 	return s.touch(ctx, tx, goal, by, "edit", text, "", "")
-}
-
-// goalStatus is an epic's or story's status from its children's derived status and its own
-// stored one: a stored merged or blocked outcome of a goal verification replaces verifying.
-func goalStatus(derived, stored string) string {
-	if derived == "verifying" && (stored == "merged" || stored == "blocked") {
-		return stored
-	}
-	return derived
 }
 
 // reopenGoals starts the goal verification over for parent and every epic or story above it,
@@ -136,7 +91,7 @@ func goalStatus(derived, stored string) string {
 // back to initial, so the goal derives its status from its children again, and a verifier's
 // pick on it is dropped. A parent that was an empty goal, key its first card, likewise goes back
 // to initial from queued, planning or blocked: its planning ends and its pick is dropped.
-func (s *SQL) reopenGoals(ctx context.Context, tx *sql.Tx, parent *string, key string, by Actor) error {
+func (s *SQL) reopenGoals(ctx context.Context, tx *sql.Tx, parent *string, key string, by core.Actor) error {
 	seen := map[string]bool{}
 	for p := parent; p != nil && !seen[*p]; {
 		seen[*p] = true
@@ -182,15 +137,6 @@ func (s *SQL) reopenGoals(ctx context.Context, tx *sql.Tx, parent *string, key s
 		p = &next.String
 	}
 	return nil
-}
-
-// legacyDerive is derive before goal verification: merged once every child ended and one merged.
-func legacyDerive(children []string) string {
-	st := derive(children)
-	if st == "verifying" {
-		return "merged"
-	}
-	return st
 }
 
 // keepLegacyMerged stores merged for every epic or story (of repo, or every repository when
@@ -241,7 +187,7 @@ func keepLegacyMerged(ctx context.Context, tx *sql.Tx, rebind func(string) strin
 			for i, k := range children[key] {
 				kids[i] = status(k)
 			}
-			st = legacyDerive(kids)
+			st = core.LegacyDeriveStatus(kids)
 		}
 		out[key] = st
 		return st
@@ -277,7 +223,7 @@ func goalsMigration(d dialect) *goose.Migration {
 // to merged, a human accepting it as it is; the result is stored in *card. A blocked empty goal
 // moves to queued, for its planning to go on, or to initial, to be queued later; unblocking it to
 // queued also logs a queue event by the human, which the planning agent reads as the go-ahead.
-func (s *SQL) unblockGoal(ctx context.Context, tx *sql.Tx, c Card, to, text string, by Actor, card *Card) error {
+func (s *SQL) unblockGoal(ctx context.Context, tx *sql.Tx, c core.Card, to, text string, by core.Actor, card *core.Card) error {
 	empty, err := s.isEmptyGoal(ctx, tx, c)
 	if err != nil {
 		return err
@@ -286,12 +232,12 @@ func (s *SQL) unblockGoal(ctx context.Context, tx *sql.Tx, c Card, to, text stri
 	if empty {
 		stored = map[string]string{"queued": "queued", "initial": "initial"}[to]
 		if stored == "" {
-			return fail(Invalid, "an empty epic or story unblocks only to queued or initial, not %s", to)
+			return core.Errorf(core.Invalid, "an empty epic or story unblocks only to queued or initial, not %s", to)
 		}
 	} else if stored == "" {
-		return fail(Invalid, "an epic or story unblocks only to verifying or merged, not %s", to)
+		return core.Errorf(core.Invalid, "an epic or story unblocks only to verifying or merged, not %s", to)
 	}
-	reason, err := requireText(text, "reason", MaxEventText)
+	reason, err := core.RequireText(text, "reason", core.MaxEventText)
 	if err != nil {
 		return err
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/rs/zerolog"
 	"golang.org/x/oauth2"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store"
@@ -481,20 +482,20 @@ func TestWriteGate(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("signed-in write = %d %s", rec.Code, rec.Body.String())
 	}
-	var repo store.Repo
+	var repo core.Repo
 	_ = json.Unmarshal(rec.Body.Bytes(), &repo)
 
-	card := func(origin string, cookies ...*http.Cookie) store.Card {
+	card := func(origin string, cookies ...*http.Cookie) core.Card {
 		t.Helper()
 		rec := e.do(t, req{method: "POST", path: "/api/v1/repos/" + repo.Hash + "/cards", body: `{"type":"task","subject":"x"}`, origin: origin, cookies: cookies})
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("create card = %d %s", rec.Code, rec.Body.String())
 		}
-		var c store.Card
+		var c core.Card
 		_ = json.Unmarshal(rec.Body.Bytes(), &c)
 		return c
 	}
-	if c := card(canonical, s); c.Activity[0].Actor != (store.Actor{Kind: "human", Name: "octocat"}) {
+	if c := card(canonical, s); c.Activity[0].Actor != (core.Actor{Kind: "human", Name: "octocat"}) {
 		t.Fatalf("signed-in actor = %+v", c.Activity[0].Actor)
 	}
 	if c := card("", s); c.Activity[0].Actor != localActor {
@@ -641,7 +642,7 @@ func TestServiceSignInOwner(t *testing.T) {
 		t.Fatalf("owner /api/v1/repos = %d", rec.Code)
 	}
 	login := "octocat"
-	if _, err := e.st.CreateRepo(context.Background(), store.NewRepo{URL: "https://github.com/cmj/a", TokenLogin: &login}); err != nil {
+	if _, err := e.st.CreateRepo(context.Background(), core.NewRepo{URL: "https://github.com/cmj/a", TokenLogin: &login}); err != nil {
 		t.Fatalf("owner account not stored: %v", err)
 	}
 }
@@ -663,7 +664,7 @@ func TestServiceSignInNeedsVerifiedOwnerEmail(t *testing.T) {
 				t.Fatalf("callback = %d %v, want 403 without a session", rec.Code, rec.Header())
 			}
 			login := tc.user.Login
-			if _, err := e.st.CreateRepo(context.Background(), store.NewRepo{URL: "https://github.com/cmj/a", TokenLogin: &login}); err == nil {
+			if _, err := e.st.CreateRepo(context.Background(), core.NewRepo{URL: "https://github.com/cmj/a", TokenLogin: &login}); err == nil {
 				t.Fatal("the refused login's account and token were stored")
 			}
 			if !strings.Contains(e.logs.String(), `"reason":"member"`) || strings.Contains(e.logs.String(), testAccessToken) {
@@ -692,7 +693,7 @@ func (emailsDown) UserEmails(context.Context, string) ([]gitsrc.GitHubEmail, err
 func TestServiceRefusesSessionsNotAdmittedByEmail(t *testing.T) {
 	e := newServiceAuthEnv(t, fakeGitHubAPI{user: octocat, emails: ownerEmails})
 	ctx := context.Background()
-	for name, a := range map[string]store.GitHubAccount{
+	for name, a := range map[string]core.GitHubAccount{
 		"standalone session of the owner's login": {UserID: ghID("octocat"), Login: "octocat", Name: "Octo", Token: "gho_old"},
 		"standalone session of another login":     {UserID: ghID("mallory"), Login: "mallory", Name: "Mallory", Token: "gho_old"},
 		"session admitted under a former owner":   {UserID: ghID("octocat"), Login: "octocat", Name: "Octo", Token: "gho_old", OwnerEmail: "former@example.com"},
@@ -750,26 +751,26 @@ func TestSignInRereadsBorrowingRepos(t *testing.T) {
 	ctx := context.Background()
 	const oldToken = "gho_revokedtoken000"
 	for _, login := range []string{"octocat", "hubot"} {
-		if _, err := e.st.SignIn(ctx, store.GitHubAccount{UserID: ghID(login), Login: login, Token: oldToken}, time.Hour); err != nil {
+		if _, err := e.st.SignIn(ctx, core.GitHubAccount{UserID: ghID(login), Login: login, Token: oldToken}, time.Hour); err != nil {
 			t.Fatal(err)
 		}
 	}
-	create := func(url string, in store.NewRepo) store.Repo {
+	create := func(url string, in core.NewRepo) core.Repo {
 		in.URL = url
 		r, err := e.st.CreateRepo(ctx, in)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := e.st.SetRepoRead(ctx, r.Hash, store.RepoRead{Status: store.ReadUnreadable, Error: "repository unreadable: auth"}); err != nil {
+		if err := e.st.SetRepoRead(ctx, r.Hash, core.RepoRead{Status: core.ReadUnreadable, Error: "repository unreadable: auth"}); err != nil {
 			t.Fatal(err)
 		}
 		return r
 	}
 	octo, hubot, own := "octocat", "hubot", "ghp_ownrepotoken111"
-	borrowed := create("https://github.com/cmj/a", store.NewRepo{TokenLogin: &octo})
-	gone := create("https://github.com/cmj/b", store.NewRepo{TokenLogin: &octo})
-	other := create("https://github.com/cmj/c", store.NewRepo{TokenLogin: &hubot})
-	mine := create("https://github.com/cmj/d", store.NewRepo{Token: &own})
+	borrowed := create("https://github.com/cmj/a", core.NewRepo{TokenLogin: &octo})
+	gone := create("https://github.com/cmj/b", core.NewRepo{TokenLogin: &octo})
+	other := create("https://github.com/cmj/c", core.NewRepo{TokenLogin: &hubot})
+	mine := create("https://github.com/cmj/d", core.NewRepo{Token: &own})
 	rd.setErr("https://github.com/cmj/b", &gitsrc.ReadError{Reason: gitsrc.ReasonNotFound})
 
 	var listed []map[string]any
@@ -780,7 +781,7 @@ func TestSignInRereadsBorrowingRepos(t *testing.T) {
 	if strings.Contains(body, oldToken) || strings.Contains(body, own) || strings.Contains(body, "octocat") || strings.Contains(body, "hubot") {
 		t.Fatalf("repos leak a token or login: %s", body)
 	}
-	want := map[string]string{borrowed.Hash: store.TokenFromLogin, mine.Hash: store.TokenFromRepo, other.Hash: store.TokenFromLogin}
+	want := map[string]string{borrowed.Hash: core.TokenFromLogin, mine.Hash: core.TokenFromRepo, other.Hash: core.TokenFromLogin}
 	for _, r := range listed {
 		if w, ok := want[r["hash"].(string)]; ok && r["tokenSource"] != w {
 			t.Fatalf("repo %v tokenSource = %v, want %s", r["hash"], r["tokenSource"], w)
@@ -791,7 +792,7 @@ func TestSignInRereadsBorrowingRepos(t *testing.T) {
 	if tok, err := e.st.RepoToken(ctx, borrowed.Hash); err != nil || tok != testAccessToken {
 		t.Fatalf("borrowed token = %q, %v; want the new sign-in's", tok, err)
 	}
-	read := func(hash string) store.Repo {
+	read := func(hash string) core.Repo {
 		repos, err := e.st.ListRepos(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -802,9 +803,9 @@ func TestSignInRereadsBorrowingRepos(t *testing.T) {
 			}
 		}
 		t.Fatalf("repo %s missing", hash)
-		return store.Repo{}
+		return core.Repo{}
 	}
-	waitUntil(t, "the borrowing repo readable again", func() bool { return read(borrowed.Hash).ReadStatus == store.ReadOK })
+	waitUntil(t, "the borrowing repo readable again", func() bool { return read(borrowed.Hash).ReadStatus == core.ReadOK })
 	if r := read(borrowed.Hash); r.LastCheckAt == nil || r.NextCheckAt == nil {
 		t.Fatalf("merge check not rescheduled: %+v", r)
 	}
@@ -820,7 +821,7 @@ func TestSignInRereadsBorrowingRepos(t *testing.T) {
 			t.Fatalf("re-read with token %q, want the new one", src.Token)
 		}
 	}
-	if r := read(other.Hash); r.ReadStatus != store.ReadUnreadable {
+	if r := read(other.Hash); r.ReadStatus != core.ReadUnreadable {
 		t.Fatalf("another account's repo = %s", r.ReadStatus)
 	}
 	for _, s := range []string{testAccessToken, oldToken, own} {

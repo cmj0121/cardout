@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // proposalBlock is the fenced json block of task proposals a failed goal verification leaves.
@@ -21,8 +21,8 @@ func TestMCPGoalVerification(t *testing.T) {
 	st := openStore(t)
 	sess := mcpSession(t, mcpServerOn(t, st).URL)
 	ctx := context.Background()
-	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/a"})
-	tree := call[store.Node](t, sess, "card_file_tree", map[string]any{"agent": "bot", "repo": repoA, "root": map[string]any{
+	call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/a"})
+	tree := call[core.Node](t, sess, "card_file_tree", map[string]any{"agent": "bot", "repo": repoA, "root": map[string]any{
 		"type": "story", "subject": "s", "ac": []string{"the feature works", "it is documented"},
 		"children": []map[string]any{
 			{"type": "task", "subject": "build", "ac": []string{"built"}},
@@ -31,13 +31,13 @@ func TestMCPGoalVerification(t *testing.T) {
 	}})
 	story := tree.Card.Key
 	tasks := []string{tree.Children[0].Card.Key, tree.Children[1].Card.Key}
-	human := store.Actor{Kind: "human", Name: "local"}
+	human := core.Actor{Kind: "human", Name: "local"}
 	if _, err := st.QueueCard(ctx, story, "", human); err != nil {
 		t.Fatal(err)
 	}
 	merge := func(keys ...string) {
 		t.Helper()
-		if _, err := st.MergeReport(ctx, repoA, keys, nil, store.System); err != nil {
+		if _, err := st.MergeReport(ctx, repoA, keys, nil, core.System); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -78,8 +78,8 @@ func TestMCPGoalVerification(t *testing.T) {
 		`[{"type":"task","subject":"Document the feature","summary":"The story's second AC needs docs.","ac":["docs/feature.md describes it"],"depends_on":["` + tasks[0] + `"]}]` +
 		"\n```"
 	holder["text"] = gaps
-	blocked := call[store.Card](t, sess, "card_block", holder)
-	if blocked.Status != "blocked" || len(call[store.Node](t, sess, "card_tree", map[string]any{"key": story}).Children) != 2 {
+	blocked := call[core.Card](t, sess, "card_block", holder)
+	if blocked.Status != "blocked" || len(call[core.Node](t, sess, "card_tree", map[string]any{"key": story}).Children) != 2 {
 		t.Fatalf("blocked story = %s; nothing may be filed for it", blocked.Status)
 	}
 	if got := wait(true); len(got) != 0 {
@@ -102,13 +102,13 @@ func TestMCPGoalVerification(t *testing.T) {
 		if err := json.Unmarshal(raw, &root); err != nil {
 			t.Fatal(err)
 		}
-		n := call[store.Node](t, sess, "card_file_tree", map[string]any{"agent": "bot", "repo": repoA, "parent": story, "root": root})
+		n := call[core.Node](t, sess, "card_file_tree", map[string]any{"agent": "bot", "repo": repoA, "parent": story, "root": root})
 		if n.Card.Subject != p.Subject || !slices.Equal(n.Card.AC, p.AC) || !slices.Equal(n.Card.DependsOn, p.DependsOn) {
 			t.Fatalf("filed proposal = %+v, want %+v", n.Card, p)
 		}
 		filed = append(filed, n.Card.Key)
 	}
-	if c := call[store.Card](t, sess, "card_get", map[string]any{"key": story}); c.Status != "queued" {
+	if c := call[core.Card](t, sess, "card_get", map[string]any{"key": story}); c.Status != "queued" {
 		t.Fatalf("story after its gaps were filed = %s, want queued", c.Status)
 	}
 
@@ -117,7 +117,7 @@ func TestMCPGoalVerification(t *testing.T) {
 		t.Fatalf("card_wait after the new task merged = %v", got)
 	}
 	token = pick()
-	passed := call[store.Card](t, sess, "card_pass", map[string]any{"agent": "claude-1", "key": story, "pick_token": token, "text": "- the feature works: yes\n- it is documented: yes"})
+	passed := call[core.Card](t, sess, "card_pass", map[string]any{"agent": "claude-1", "key": story, "pick_token": token, "text": "- the feature works: yes\n- it is documented: yes"})
 	if passed.Status != "merged" || passed.Pick != nil {
 		t.Fatalf("passed story = %s, pick %+v", passed.Status, passed.Pick)
 	}
@@ -131,21 +131,21 @@ func TestMCPCardWaitPlan(t *testing.T) {
 	st := openStore(t)
 	sess := mcpSession(t, mcpServerOn(t, st).URL)
 	ctx := context.Background()
-	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/a"})
+	call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/a"})
 	file := func(typ string) string {
 		t.Helper()
-		return call[store.Card](t, sess, "card_file", map[string]any{"agent": "bot", "repo": repoA, "type": typ, "subject": typ, "ac": []string{"ok"}}).Key
+		return call[core.Card](t, sess, "card_file", map[string]any{"agent": "bot", "repo": repoA, "type": typ, "subject": typ, "ac": []string{"ok"}}).Key
 	}
 	humanEpic, botStory, pickedEpic := file("epic"), file("story"), file("epic")
-	tree := call[store.Node](t, sess, "card_file_tree", map[string]any{"agent": "bot", "repo": repoA, "root": map[string]any{
+	tree := call[core.Node](t, sess, "card_file_tree", map[string]any{"agent": "bot", "repo": repoA, "root": map[string]any{
 		"type": "story", "subject": "full", "ac": []string{"ok"},
 		"children": []map[string]any{{"type": "task", "subject": "build", "ac": []string{"built"}}},
 	}})
 	fullStory, task := tree.Card.Key, tree.Children[0].Card.Key
-	human, bot := store.Actor{Kind: "human", Name: "local"}, store.Actor{Kind: "agent", Name: "bot"}
+	human, bot := core.Actor{Kind: "human", Name: "local"}, core.Actor{Kind: "agent", Name: "bot"}
 	for _, q := range []struct {
 		key string
-		by  store.Actor
+		by  core.Actor
 	}{{humanEpic, human}, {botStory, bot}, {pickedEpic, human}, {fullStory, human}} {
 		if _, err := st.QueueCard(ctx, q.key, "", q.by); err != nil {
 			t.Fatal(err)
@@ -175,7 +175,7 @@ func TestMCPCardWaitPlan(t *testing.T) {
 		t.Fatalf("card_wait plan queued_by any = %v, want %s,%s,%s", got, humanEpic, botStory, task)
 	}
 
-	if _, err := st.MergeReport(ctx, repoA, []string{task}, nil, store.System); err != nil {
+	if _, err := st.MergeReport(ctx, repoA, []string{task}, nil, core.System); err != nil {
 		t.Fatal(err)
 	}
 	if got := wait(map[string]any{"goals": true}); !slices.Equal(got, []string{fullStory}) {

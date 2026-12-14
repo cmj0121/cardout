@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // twoWorkspaces fills the default workspace and acme with a repo each, holding a card with a
@@ -16,25 +18,25 @@ func twoWorkspaces(t *testing.T, s *SQL) (acme int64, def, other string) {
 	t.Helper()
 	ctx := context.Background()
 	acme = addWorkspace(t, s, "acme")
-	for i, ws := range []int64{DefaultWorkspace, acme} {
-		r, err := s.CreateRepo(ctx, NewRepo{URL: "https://github.com/o/r" + string(rune('a'+i)), Workspace: ws})
+	for i, ws := range []int64{core.DefaultWorkspace, acme} {
+		r, err := s.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/o/r" + string(rune('a'+i)), Workspace: ws})
 		if err != nil {
 			t.Fatal(err)
 		}
-		c, err := s.CreateCard(ctx, NewCard{Repo: r.Hash, Type: "task", Subject: "s"}, human)
+		c, err := s.CreateCard(ctx, core.NewCard{Repo: r.Hash, Type: "task", Subject: "s"}, human)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.Comment(ctx, c.Key, "hello", human); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := s.SyncRules(ctx, r.Hash, []byte("version: 1\n"), SourceAgent, agentA); err != nil {
+		if _, _, err := s.SyncRules(ctx, r.Hash, []byte("version: 1\n"), core.SourceAgent, agentA); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.CreateRunReport(ctx, NewRunReport{Repo: r.Hash, Reason: "done"}, agentA); err != nil {
+		if _, err := s.CreateRunReport(ctx, core.NewRunReport{Repo: r.Hash, Reason: "done"}, agentA); err != nil {
 			t.Fatal(err)
 		}
-		if ws == DefaultWorkspace {
+		if ws == core.DefaultWorkspace {
 			def = r.Hash
 		} else {
 			other = r.Hash
@@ -50,7 +52,7 @@ func TestScopedStoreSeesOneWorkspace(t *testing.T) {
 	acme, def, other := twoWorkspaces(t, s)
 	ctx := context.Background()
 	in := InWorkspace(ctx, acme)
-	inDefault := InWorkspace(ctx, DefaultWorkspace)
+	inDefault := InWorkspace(ctx, core.DefaultWorkspace)
 
 	hashes := func(ctx context.Context) []string {
 		repos, err := s.ListRepos(ctx)
@@ -85,30 +87,30 @@ func TestScopedStoreSeesOneWorkspace(t *testing.T) {
 		t.Fatalf("own card = %v, %v", c, err)
 	}
 	_, err = s.GetCard(in, defKey)
-	wantCode(t, err, NotFound)
+	wantCode(t, err, core.NotFound)
 	_, err = s.GetCard(inDefault, otherKey)
-	wantCode(t, err, NotFound)
+	wantCode(t, err, core.NotFound)
 	_, err = s.Comment(in, defKey, "x", human)
-	wantCode(t, err, NotFound)
-	_, err = s.ListCards(in, CardFilter{Repo: def})
-	wantCode(t, err, NotFound)
+	wantCode(t, err, core.NotFound)
+	_, err = s.ListCards(in, core.CardFilter{Repo: def})
+	wantCode(t, err, core.NotFound)
 	_, err = s.Counts(in, def)
-	wantCode(t, err, NotFound)
+	wantCode(t, err, core.NotFound)
 	_, err = s.GetRules(in, def)
-	wantCode(t, err, NotFound)
+	wantCode(t, err, core.NotFound)
 	_, err = s.ListRunReports(in, def, 10)
-	wantCode(t, err, NotFound)
-	_, err = s.CreateCard(in, NewCard{Repo: def, Type: "task", Subject: "x"}, human)
-	wantCode(t, err, NotFound)
+	wantCode(t, err, core.NotFound)
+	_, err = s.CreateCard(in, core.NewCard{Repo: def, Type: "task", Subject: "x"}, human)
+	wantCode(t, err, core.NotFound)
 	_, err = s.RepoToken(in, def)
-	wantCode(t, err, NotFound)
+	wantCode(t, err, core.NotFound)
 	// the default workspace keeps its answer for a repo it cannot see: the unknown repository's
-	_, err = s.ListCards(inDefault, CardFilter{Repo: other})
-	wantCode(t, err, Invalid)
+	_, err = s.ListCards(inDefault, core.CardFilter{Repo: other})
+	wantCode(t, err, core.Invalid)
 	if key, err := s.ResolveKey(in, "CO-1", ""); err != nil || key != otherKey {
 		t.Fatalf("ResolveKey CO-1 in acme = %q, %v; want %s", key, err, otherKey)
 	}
-	if got, err := s.ListCards(in, CardFilter{Repo: other}); err != nil || len(got) != 1 {
+	if got, err := s.ListCards(in, core.CardFilter{Repo: other}); err != nil || len(got) != 1 {
 		t.Fatalf("acme cards = %v, %v", got, err)
 	}
 }
@@ -124,11 +126,11 @@ func TestRowSecurityPolicies(t *testing.T) {
 	s := shared(t)
 	acme, def, other := twoWorkspaces(t, s)
 	ctx := context.Background()
-	for ws, repo := range map[int64]string{DefaultWorkspace: def, acme: other} {
-		if _, err := s.AddMember(ctx, ws, RoleOwner, Member{UserID: alice, Login: "alice", Role: RoleMember}); err != nil {
+	for ws, repo := range map[int64]string{core.DefaultWorkspace: def, acme: other} {
+		if _, err := s.AddMember(ctx, ws, core.RoleOwner, core.Member{UserID: alice, Login: "alice", Role: core.RoleMember}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.SetGrant(ctx, ws, Grant{SubjectKind: GrantMember, Subject: strconv.FormatInt(alice, 10), Repo: repo, Access: AccessRead}); err != nil {
+		if _, err := s.SetGrant(ctx, ws, core.Grant{SubjectKind: core.GrantMember, Subject: strconv.FormatInt(alice, 10), Repo: repo, Access: core.AccessRead}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
 )
 
@@ -14,12 +15,12 @@ import (
 func (a *api) audited(c *gin.Context) {
 	by := actor(c)
 	if t := a.caller(c).Token; t != nil {
-		by = store.Actor{Kind: "agent", Name: t.Name, Member: t.Login}
+		by = core.Actor{Kind: "agent", Name: t.Name, Member: t.Login}
 	}
 	c.Request = c.Request.WithContext(store.AuditAs(c.Request.Context(), by))
 }
 
-// auditPage reads ?before=<seq> and ?limit=<n> (1..store.MaxAuditPage) of an audit log page.
+// auditPage reads ?before=<seq> and ?limit=<n> (1..core.MaxAuditPage) of an audit log page.
 func auditPage(c *gin.Context) (before int64, limit int, err error) {
 	if v := c.Query("before"); v != "" {
 		if before, err = strconv.ParseInt(v, 10, 64); err != nil || before <= 0 {
@@ -27,8 +28,8 @@ func auditPage(c *gin.Context) (before int64, limit int, err error) {
 		}
 	}
 	if v := c.Query("limit"); v != "" {
-		if limit, err = strconv.Atoi(v); err != nil || limit < 1 || limit > store.MaxAuditPage {
-			return 0, 0, invalid("limit must be 1 to " + strconv.Itoa(store.MaxAuditPage))
+		if limit, err = strconv.Atoi(v); err != nil || limit < 1 || limit > core.MaxAuditPage {
+			return 0, 0, invalid("limit must be 1 to " + strconv.Itoa(core.MaxAuditPage))
 		}
 	}
 	return before, limit, nil

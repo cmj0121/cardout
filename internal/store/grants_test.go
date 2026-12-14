@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // alice is a member of the default workspace in the grant tests.
@@ -12,22 +14,22 @@ const alice int64 = 501
 
 func addAlice(t *testing.T, s *SQL, role string) {
 	t.Helper()
-	if _, err := s.AddMember(context.Background(), DefaultWorkspace, RoleOwner, Member{UserID: alice, Login: "alice", Role: role}); err != nil {
+	if _, err := s.AddMember(context.Background(), core.DefaultWorkspace, core.RoleOwner, core.Member{UserID: alice, Login: "alice", Role: role}); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func grant(t *testing.T, s *SQL, repo, access string) {
 	t.Helper()
-	g := Grant{SubjectKind: GrantMember, Subject: strconv.FormatInt(alice, 10), Repo: repo, Access: access}
-	if got, err := s.SetGrant(context.Background(), DefaultWorkspace, g); err != nil || got != g {
+	g := core.Grant{SubjectKind: core.GrantMember, Subject: strconv.FormatInt(alice, 10), Repo: repo, Access: access}
+	if got, err := s.SetGrant(context.Background(), core.DefaultWorkspace, g); err != nil || got != g {
 		t.Fatalf("SetGrant = %+v, %v", got, err)
 	}
 }
 
 // asAlice is a request context of alice's, limited to her grants.
 func asAlice() context.Context {
-	return AsGrantee(InWorkspace(context.Background(), DefaultWorkspace), GrantMember, strconv.FormatInt(alice, 10))
+	return AsGrantee(InWorkspace(context.Background(), core.DefaultWorkspace), core.GrantMember, strconv.FormatInt(alice, 10))
 }
 
 func repoHashes(t *testing.T, s *SQL, ctx context.Context) []string {
@@ -46,26 +48,26 @@ func repoHashes(t *testing.T, s *SQL, ctx context.Context) []string {
 func TestSetGrantValidates(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
-	addAlice(t, s, RoleMember)
+	addAlice(t, s, core.RoleMember)
 	sub := strconv.FormatInt(alice, 10)
 	for _, tc := range []struct {
-		g    Grant
-		code Code
+		g    core.Grant
+		code core.Code
 	}{
-		{Grant{SubjectKind: "team", Subject: sub, Repo: repoA, Access: AccessRead}, Invalid},
-		{Grant{SubjectKind: GrantMember, Subject: "a'b", Repo: repoA, Access: AccessRead}, Invalid},
-		{Grant{SubjectKind: GrantMember, Subject: "", Repo: repoA, Access: AccessRead}, Invalid},
-		{Grant{SubjectKind: GrantMember, Subject: "bob", Repo: repoA, Access: AccessRead}, Invalid},
-		{Grant{SubjectKind: GrantMember, Subject: sub, Repo: repoA, Access: "admin"}, Invalid},
-		{Grant{SubjectKind: GrantToken, Subject: "7", Repo: repoA, Access: AccessRead}, Invalid},
-		{Grant{SubjectKind: GrantMember, Subject: "999", Repo: repoA, Access: AccessRead}, NotFound},
-		{Grant{SubjectKind: GrantMember, Subject: sub, Repo: "DEADBEEF", Access: AccessRead}, NotFound},
+		{core.Grant{SubjectKind: "team", Subject: sub, Repo: repoA, Access: core.AccessRead}, core.Invalid},
+		{core.Grant{SubjectKind: core.GrantMember, Subject: "a'b", Repo: repoA, Access: core.AccessRead}, core.Invalid},
+		{core.Grant{SubjectKind: core.GrantMember, Subject: "", Repo: repoA, Access: core.AccessRead}, core.Invalid},
+		{core.Grant{SubjectKind: core.GrantMember, Subject: "bob", Repo: repoA, Access: core.AccessRead}, core.Invalid},
+		{core.Grant{SubjectKind: core.GrantMember, Subject: sub, Repo: repoA, Access: "admin"}, core.Invalid},
+		{core.Grant{SubjectKind: core.GrantToken, Subject: "7", Repo: repoA, Access: core.AccessRead}, core.Invalid},
+		{core.Grant{SubjectKind: core.GrantMember, Subject: "999", Repo: repoA, Access: core.AccessRead}, core.NotFound},
+		{core.Grant{SubjectKind: core.GrantMember, Subject: sub, Repo: "DEADBEEF", Access: core.AccessRead}, core.NotFound},
 	} {
-		_, err := s.SetGrant(ctx, DefaultWorkspace, tc.g)
+		_, err := s.SetGrant(ctx, core.DefaultWorkspace, tc.g)
 		wantCode(t, err, tc.code)
 	}
-	wantCode(t, s.RemoveGrant(ctx, DefaultWorkspace, "team", sub, repoA), Invalid)
-	wantCode(t, s.RemoveGrant(ctx, DefaultWorkspace, GrantMember, sub, repoA), NotFound)
+	wantCode(t, s.RemoveGrant(ctx, core.DefaultWorkspace, "team", sub, repoA), core.Invalid)
+	wantCode(t, s.RemoveGrant(ctx, core.DefaultWorkspace, core.GrantMember, sub, repoA), core.NotFound)
 }
 
 // TestGrantLimitsWhatAMemberSees: a grantee's context lists, counts, finds, searches and
@@ -73,33 +75,33 @@ func TestSetGrantValidates(t *testing.T) {
 func TestGrantLimitsWhatAMemberSees(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
-	addAlice(t, s, RoleMember)
+	addAlice(t, s, core.RoleMember)
 	in := asAlice()
 
 	if got := repoHashes(t, s, in); len(got) != 0 {
 		t.Fatalf("repos without a grant = %v", got)
 	}
-	grant(t, s, repoB, AccessRead)
+	grant(t, s, repoB, core.AccessRead)
 	if got := repoHashes(t, s, in); !slices.Equal(got, []string{repoB}) {
 		t.Fatalf("repos with a grant of B = %v", got)
 	}
-	if got := repoHashes(t, s, InWorkspace(ctx, DefaultWorkspace)); len(got) != 2 {
+	if got := repoHashes(t, s, InWorkspace(ctx, core.DefaultWorkspace)); len(got) != 2 {
 		t.Fatalf("repos without a grantee = %v", got)
 	}
 	ov, err := s.Overview(in)
 	if err != nil || len(ov) != 1 || ov[0].Hash != repoB {
 		t.Fatalf("Overview = %+v, %v", ov, err)
 	}
-	_, err = s.ListCards(in, CardFilter{Repo: repoA, Query: "task"})
-	wantCode(t, err, NotFound)
+	_, err = s.ListCards(in, core.CardFilter{Repo: repoA, Query: "task"})
+	wantCode(t, err, core.NotFound)
 	_, err = s.Counts(in, repoA)
-	wantCode(t, err, NotFound)
+	wantCode(t, err, core.NotFound)
 	_, err = s.GetRules(in, repoA)
-	wantCode(t, err, NotFound)
+	wantCode(t, err, core.NotFound)
 	_, err = s.GetCard(in, ka(3))
-	wantCode(t, err, NotFound)
-	_, err = s.CreateCard(in, NewCard{Repo: repoA, Type: "task", Subject: "x"}, human)
-	wantCode(t, err, NotFound)
+	wantCode(t, err, core.NotFound)
+	_, err = s.CreateCard(in, core.NewCard{Repo: repoA, Type: "task", Subject: "x"}, human)
+	wantCode(t, err, core.NotFound)
 	if c, err := s.GetCard(in, kb(1)); err != nil || c.Key != kb(1) {
 		t.Fatalf("granted card = %+v, %v", c, err)
 	}
@@ -113,10 +115,10 @@ func TestGrantLimitsWhatAMemberSees(t *testing.T) {
 	}
 
 	// a malformed grantee sees nothing
-	if got := repoHashes(t, s, AsGrantee(InWorkspace(ctx, DefaultWorkspace), GrantMember, "1' OR '1'='1")); len(got) != 0 {
+	if got := repoHashes(t, s, AsGrantee(InWorkspace(ctx, core.DefaultWorkspace), core.GrantMember, "1' OR '1'='1")); len(got) != 0 {
 		t.Fatalf("repos of a malformed grantee = %v", got)
 	}
-	if got := repoHashes(t, s, AsGrantee(InWorkspace(ctx, DefaultWorkspace), "team", "1")); len(got) != 0 {
+	if got := repoHashes(t, s, AsGrantee(InWorkspace(ctx, core.DefaultWorkspace), "team", "1")); len(got) != 0 {
 		t.Fatalf("repos of an unknown kind = %v", got)
 	}
 }
@@ -124,11 +126,11 @@ func TestGrantLimitsWhatAMemberSees(t *testing.T) {
 func TestGrantAccessAndRevoke(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
-	addAlice(t, s, RoleMember)
+	addAlice(t, s, core.RoleMember)
 	sub := strconv.FormatInt(alice, 10)
 	access := func(repo string) string {
 		t.Helper()
-		a, err := s.RepoAccess(ctx, DefaultWorkspace, GrantMember, sub, repo)
+		a, err := s.RepoAccess(ctx, core.DefaultWorkspace, core.GrantMember, sub, repo)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -137,20 +139,20 @@ func TestGrantAccessAndRevoke(t *testing.T) {
 	if a := access(repoA); a != "" {
 		t.Fatalf("access without a grant = %q", a)
 	}
-	grant(t, s, repoA, AccessRead)
-	grant(t, s, repoB, AccessRead)
-	grant(t, s, repoA, AccessWrite)
-	if a := access(repoA); a != AccessWrite {
+	grant(t, s, repoA, core.AccessRead)
+	grant(t, s, repoB, core.AccessRead)
+	grant(t, s, repoA, core.AccessWrite)
+	if a := access(repoA); a != core.AccessWrite {
 		t.Fatalf("access after an upgrade = %q", a)
 	}
-	list, err := s.ListGrants(ctx, DefaultWorkspace)
-	want := []Grant{{GrantMember, sub, repoA, AccessWrite}, {GrantMember, sub, repoB, AccessRead}}
+	list, err := s.ListGrants(ctx, core.DefaultWorkspace)
+	want := []core.Grant{{SubjectKind: core.GrantMember, Subject: sub, Repo: repoA, Access: core.AccessWrite}, {SubjectKind: core.GrantMember, Subject: sub, Repo: repoB, Access: core.AccessRead}}
 	if err != nil || !slices.Equal(list, want) {
 		t.Fatalf("ListGrants = %+v, %v", list, err)
 	}
 
 	// taken back, the next read no longer sees it
-	if err := s.RemoveGrant(ctx, DefaultWorkspace, GrantMember, sub, repoA); err != nil {
+	if err := s.RemoveGrant(ctx, core.DefaultWorkspace, core.GrantMember, sub, repoA); err != nil {
 		t.Fatal(err)
 	}
 	if got := repoHashes(t, s, asAlice()); !slices.Equal(got, []string{repoB}) {
@@ -161,27 +163,27 @@ func TestGrantAccessAndRevoke(t *testing.T) {
 	if err := s.DeleteRepo(ctx, repoB, human); err != nil {
 		t.Fatal(err)
 	}
-	grant(t, s, repoA, AccessRead)
-	if err := s.RemoveMember(ctx, DefaultWorkspace, RoleOwner, alice); err != nil {
+	grant(t, s, repoA, core.AccessRead)
+	if err := s.RemoveMember(ctx, core.DefaultWorkspace, core.RoleOwner, alice); err != nil {
 		t.Fatal(err)
 	}
-	if list, err := s.ListGrants(ctx, DefaultWorkspace); err != nil || len(list) != 0 {
+	if list, err := s.ListGrants(ctx, core.DefaultWorkspace); err != nil || len(list) != 0 {
 		t.Fatalf("grants after removals = %+v, %v", list, err)
 	}
 }
 
 func TestRepoWorkspaceAndKeyRepo(t *testing.T) {
 	s := fixture(t)
-	if id, err := s.RepoWorkspace(InWorkspace(context.Background(), 99), repoA); err != nil || id != DefaultWorkspace {
+	if id, err := s.RepoWorkspace(InWorkspace(context.Background(), 99), repoA); err != nil || id != core.DefaultWorkspace {
 		t.Fatalf("RepoWorkspace = %d, %v", id, err)
 	}
 	_, err := s.RepoWorkspace(context.Background(), "DEADBEEF")
-	wantCode(t, err, NotFound)
-	if h, ok := KeyRepo(ka(12)); !ok || h != repoA {
+	wantCode(t, err, core.NotFound)
+	if h, ok := core.KeyRepo(ka(12)); !ok || h != repoA {
 		t.Fatalf("KeyRepo = %s, %v", h, ok)
 	}
 	for _, k := range []string{"CO-12", "CO-3f9a1b2c-1", "x"} {
-		if _, ok := KeyRepo(k); ok {
+		if _, ok := core.KeyRepo(k); ok {
 			t.Errorf("KeyRepo(%q) ok", k)
 		}
 	}
@@ -192,24 +194,24 @@ func TestGrantsGoWithTheirWorkspace(t *testing.T) {
 	s := shared(t)
 	ctx := context.Background()
 	acme, _, other := twoWorkspaces(t, s)
-	if _, err := s.AddMember(ctx, acme, RoleOwner, Member{UserID: 101, Login: "owner", Role: RoleOwner}); err != nil {
+	if _, err := s.AddMember(ctx, acme, core.RoleOwner, core.Member{UserID: 101, Login: "owner", Role: core.RoleOwner}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AddMember(ctx, acme, RoleOwner, Member{UserID: alice, Login: "alice", Role: RoleMember}); err != nil {
+	if _, err := s.AddMember(ctx, acme, core.RoleOwner, core.Member{UserID: alice, Login: "alice", Role: core.RoleMember}); err != nil {
 		t.Fatal(err)
 	}
 	sub := strconv.FormatInt(alice, 10)
 	// a repo of another workspace cannot be granted
-	addAlice(t, s, RoleMember)
-	_, err := s.SetGrant(ctx, DefaultWorkspace, Grant{SubjectKind: GrantMember, Subject: sub, Repo: other, Access: AccessRead})
-	wantCode(t, err, NotFound)
-	if _, err := s.SetGrant(ctx, acme, Grant{SubjectKind: GrantMember, Subject: sub, Repo: other, Access: AccessRead}); err != nil {
+	addAlice(t, s, core.RoleMember)
+	_, err := s.SetGrant(ctx, core.DefaultWorkspace, core.Grant{SubjectKind: core.GrantMember, Subject: sub, Repo: other, Access: core.AccessRead})
+	wantCode(t, err, core.NotFound)
+	if _, err := s.SetGrant(ctx, acme, core.Grant{SubjectKind: core.GrantMember, Subject: sub, Repo: other, Access: core.AccessRead}); err != nil {
 		t.Fatal(err)
 	}
-	if list, err := s.ListGrants(ctx, DefaultWorkspace); err != nil || len(list) != 0 {
+	if list, err := s.ListGrants(ctx, core.DefaultWorkspace); err != nil || len(list) != 0 {
 		t.Fatalf("default's grants = %+v, %v", list, err)
 	}
-	if a, err := s.RepoAccess(ctx, DefaultWorkspace, GrantMember, sub, other); err != nil || a != "" {
+	if a, err := s.RepoAccess(ctx, core.DefaultWorkspace, core.GrantMember, sub, other); err != nil || a != "" {
 		t.Fatalf("access through another workspace = %q, %v", a, err)
 	}
 	if err := s.DeleteWorkspace(ctx, "acme", "acme", 101); err != nil {

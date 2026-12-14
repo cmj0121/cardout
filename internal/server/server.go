@@ -19,6 +19,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
 	"github.com/cmj0121/cardout/internal/version"
@@ -251,7 +252,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	files := http.FileServerFS(assets)
 	r.NoRoute(func(c *gin.Context) {
 		if isAPIPath(c.Request.URL.Path) {
-			errorJSON(c, http.StatusNotFound, string(store.NotFound), "not found")
+			errorJSON(c, http.StatusNotFound, string(core.NotFound), "not found")
 			return
 		}
 		c.Header("Cache-Control", "no-cache")

@@ -4,69 +4,29 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"regexp"
 	"strconv"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
-
-// Built-in plans: every new workspace starts on PlanFree, and the default workspace is on
-// PlanUnlimited. Neither can be changed through SetPlan.
-const (
-	PlanFree      = "free"
-	PlanUnlimited = "unlimited"
-)
-
-// Plan is what a workspace may hold; a nil limit is no limit.
-type Plan struct {
-	Name       string `json:"name"`
-	MaxRepos   *int   `json:"maxRepos"`
-	MaxMembers *int   `json:"maxMembers"`
-	MaxCards   *int   `json:"maxCards"`
-}
-
-// Usage is how much of its plan a workspace holds.
-type Usage struct {
-	Repos   int `json:"repos"`
-	Members int `json:"members"`
-	Cards   int `json:"cards"`
-}
-
-// WorkspacePlan is a workspace's plan with its usage, its state and, in grace, when that ends.
-type WorkspacePlan struct {
-	Workspace  string  `json:"workspace"`
-	Plan       Plan    `json:"plan"`
-	Usage      Usage   `json:"usage"`
-	State      string  `json:"state"`
-	GraceUntil *string `json:"graceUntil"`
-}
-
-// planPattern: 2–40 characters of [a-z0-9-], starting with a letter.
-var planPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{1,39}$`)
 
 // plansLock is the write lock of defining plans; it is taken after workspacesLock.
 const plansLock = "plans"
 
-func checkLimit(v *int, what string, least int) error {
-	if v != nil && *v < least {
-		return fail(Invalid, "%s must be %d or more, or null for no limit", what, least)
+func (s *SQL) SetPlan(ctx context.Context, p core.Plan) (core.Plan, error) {
+	if !core.ValidPlanName(p.Name) {
+		return core.Plan{}, core.Errorf(core.Invalid, "plan name must be 2 to 40 characters of a-z, 0-9 and -, starting with a letter")
 	}
-	return nil
-}
-
-func (s *SQL) SetPlan(ctx context.Context, p Plan) (Plan, error) {
-	if !planPattern.MatchString(p.Name) {
-		return Plan{}, fail(Invalid, "plan name must be 2 to 40 characters of a-z, 0-9 and -, starting with a letter")
+	if p.Name == core.PlanFree || p.Name == core.PlanUnlimited {
+		return core.Plan{}, core.Errorf(core.Conflict, "the built-in plan %s cannot be changed", p.Name)
 	}
-	if p.Name == PlanFree || p.Name == PlanUnlimited {
-		return Plan{}, fail(Conflict, "the built-in plan %s cannot be changed", p.Name)
+	if err := core.CheckPlanLimit(p.MaxRepos, "maxRepos", 0); err != nil {
+		return core.Plan{}, err
 	}
-	if err := checkLimit(p.MaxRepos, "maxRepos", 0); err != nil {
-		return Plan{}, err
+	if err := core.CheckPlanLimit(p.MaxMembers, "maxMembers", 1); err != nil {
+		return core.Plan{}, err
 	}
-	if err := checkLimit(p.MaxMembers, "maxMembers", 1); err != nil {
-		return Plan{}, err
-	}
-	if err := checkLimit(p.MaxCards, "maxCards", 0); err != nil {
-		return Plan{}, err
+	if err := core.CheckPlanLimit(p.MaxCards, "maxCards", 0); err != nil {
+		return core.Plan{}, err
 	}
 	// workspacesLock first, as AssignPlan takes it: the change settles every workspace on p
 	err := s.writeAlways(ctx, workspacesLock, func(tx *sql.Tx) error {
@@ -86,7 +46,7 @@ func (s *SQL) SetPlan(ctx context.Context, p Plan) (Plan, error) {
 				return err
 			}
 		}
-		if err := s.audit(ctx, tx, 0, AuditPlanSet, p); err != nil {
+		if err := s.audit(ctx, tx, 0, core.AuditPlanSet, p); err != nil {
 			return err
 		}
 		// a new plan settles too: a workspace may name a plan before it is defined, held to
@@ -94,12 +54,12 @@ func (s *SQL) SetPlan(ctx context.Context, p Plan) (Plan, error) {
 		return s.settleAll(ctx, tx, p.Name)
 	})
 	if err != nil {
-		return Plan{}, err
+		return core.Plan{}, err
 	}
 	return p, nil
 }
 
-func (s *SQL) AssignPlan(ctx context.Context, slug, plan string) (WorkspacePlan, error) {
+func (s *SQL) AssignPlan(ctx context.Context, slug, plan string) (core.WorkspacePlan, error) {
 	var id int64
 	err := s.writeAlways(ctx, workspacesLock, func(tx *sql.Tx) error {
 		if err := s.d.lock(ctx, tx, plansLock); err != nil {
@@ -111,7 +71,7 @@ func (s *SQL) AssignPlan(ctx context.Context, slug, plan string) (WorkspacePlan,
 		var from string
 		err := tx.QueryRowContext(ctx, s.q("SELECT id, plan FROM workspaces WHERE slug = ?"), cmpSlug(slug)).Scan(&id, &from)
 		if errors.Is(err, sql.ErrNoRows) {
-			return fail(NotFound, "workspace %s not found", cmpSlug(slug))
+			return core.Errorf(core.NotFound, "workspace %s not found", cmpSlug(slug))
 		}
 		if err != nil {
 			return err
@@ -119,14 +79,14 @@ func (s *SQL) AssignPlan(ctx context.Context, slug, plan string) (WorkspacePlan,
 		if _, err = tx.ExecContext(ctx, s.q("UPDATE workspaces SET plan = ? WHERE id = ?"), plan, id); err != nil {
 			return err
 		}
-		if err := s.audit(ctx, tx, id, AuditPlanAssign, map[string]string{"workspace": cmpSlug(slug), "from": from, "to": plan}); err != nil {
+		if err := s.audit(ctx, tx, id, core.AuditPlanAssign, map[string]string{"workspace": cmpSlug(slug), "from": from, "to": plan}); err != nil {
 			return err
 		}
 		_, err = s.settle(ctx, tx, id)
 		return err
 	})
 	if err != nil {
-		return WorkspacePlan{}, err
+		return core.WorkspacePlan{}, err
 	}
 	return s.WorkspacePlan(ctx, id)
 }
@@ -140,16 +100,16 @@ func cmpSlug(slug string) string {
 }
 
 // plan reads plan name; NotFound when it is not defined.
-func (s *SQL) plan(ctx context.Context, q querier, name string) (Plan, error) {
-	p := Plan{Name: name}
+func (s *SQL) plan(ctx context.Context, q querier, name string) (core.Plan, error) {
+	p := core.Plan{Name: name}
 	var repos, members, cards sql.NullInt64
 	err := q.QueryRowContext(ctx, s.q("SELECT max_repos, max_members, max_cards FROM plans WHERE name = ?"), name).
 		Scan(&repos, &members, &cards)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Plan{}, fail(NotFound, "plan %s not found", name)
+		return core.Plan{}, core.Errorf(core.NotFound, "plan %s not found", name)
 	}
 	if err != nil {
-		return Plan{}, err
+		return core.Plan{}, err
 	}
 	p.MaxRepos, p.MaxMembers, p.MaxCards = limit(repos), limit(members), limit(cards)
 	return p, nil
@@ -165,18 +125,18 @@ func limit(v sql.NullInt64) *int {
 
 // workspacePlan is the plan workspace is on. A workspace naming a plan that is not defined
 // is held to PlanFree's limits.
-func (s *SQL) workspacePlan(ctx context.Context, q querier, workspace int64) (Plan, error) {
+func (s *SQL) workspacePlan(ctx context.Context, q querier, workspace int64) (core.Plan, error) {
 	var name string
 	err := q.QueryRowContext(ctx, s.q("SELECT plan FROM workspaces WHERE id = ?"), workspace).Scan(&name)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Plan{}, fail(NotFound, "workspace %d not found", workspace)
+		return core.Plan{}, core.Errorf(core.NotFound, "workspace %d not found", workspace)
 	}
 	if err != nil {
-		return Plan{}, err
+		return core.Plan{}, err
 	}
 	p, err := s.plan(ctx, q, name)
-	if CodeOf(err) == NotFound {
-		p, err = s.plan(ctx, q, PlanFree)
+	if core.CodeOf(err) == core.NotFound {
+		p, err = s.plan(ctx, q, core.PlanFree)
 		p.Name = name
 	}
 	return p, err
@@ -184,8 +144,8 @@ func (s *SQL) workspacePlan(ctx context.Context, q querier, workspace int64) (Pl
 
 // usage counts workspace's repositories, members and cards, whatever repositories ctx's
 // grantee reaches.
-func (s *SQL) usage(ctx context.Context, q querier, workspace int64) (Usage, error) {
-	var u Usage
+func (s *SQL) usage(ctx context.Context, q querier, workspace int64) (core.Usage, error) {
+	var u core.Usage
 	err := q.QueryRowContext(ctx, s.q("SELECT (SELECT COUNT(*) FROM repos WHERE workspace_id = ?), "+
 		"(SELECT COUNT(*) FROM members WHERE workspace_id = ?), "+
 		"(SELECT COUNT(*) FROM cards WHERE repo IN (SELECT hash FROM repos WHERE workspace_id = ?))"),
@@ -193,13 +153,13 @@ func (s *SQL) usage(ctx context.Context, q querier, workspace int64) (Usage, err
 	return u, err
 }
 
-func (s *SQL) WorkspacePlan(ctx context.Context, workspace int64) (WorkspacePlan, error) {
-	var out WorkspacePlan
+func (s *SQL) WorkspacePlan(ctx context.Context, workspace int64) (core.WorkspacePlan, error) {
+	var out core.WorkspacePlan
 	err := s.read(ctx, func(q querier) error {
 		var grace sql.NullString
 		if err := q.QueryRowContext(ctx, s.q("SELECT slug, state, grace_until FROM workspaces WHERE id = ?"), workspace).
 			Scan(&out.Workspace, &out.State, &grace); errors.Is(err, sql.ErrNoRows) {
-			return fail(NotFound, "workspace %d not found", workspace)
+			return core.Errorf(core.NotFound, "workspace %d not found", workspace)
 		} else if err != nil {
 			return err
 		}
@@ -220,7 +180,7 @@ func (s *SQL) WorkspacePlan(ctx context.Context, workspace int64) (WorkspacePlan
 // quota fails with Quota when workspace, adding n of what to the count have reads, would hold
 // more than its plan's limit, which pick reads.
 func (s *SQL) quota(ctx context.Context, tx *sql.Tx, workspace int64, what string, n int,
-	pick func(Plan) *int, have func(Usage) int) error {
+	pick func(core.Plan) *int, have func(core.Usage) int) error {
 	p, err := s.workspacePlan(ctx, tx, workspace)
 	if err != nil {
 		return err
@@ -234,19 +194,19 @@ func (s *SQL) quota(ctx context.Context, tx *sql.Tx, workspace int64, what strin
 		return err
 	}
 	if have(u)+n > *max {
-		return fail(Quota, "the %s plan allows %d %s, and this would make %d", p.Name, *max, what, have(u)+n)
+		return core.Errorf(core.Quota, "the %s plan allows %d %s, and this would make %d", p.Name, *max, what, have(u)+n)
 	}
 	return nil
 }
 
 func (s *SQL) repoQuota(ctx context.Context, tx *sql.Tx, workspace int64) error {
 	return s.quota(ctx, tx, workspace, "repositories", 1,
-		func(p Plan) *int { return p.MaxRepos }, func(u Usage) int { return u.Repos })
+		func(p core.Plan) *int { return p.MaxRepos }, func(u core.Usage) int { return u.Repos })
 }
 
 func (s *SQL) memberQuota(ctx context.Context, tx *sql.Tx, workspace int64) error {
 	return s.quota(ctx, tx, workspace, "members", 1,
-		func(p Plan) *int { return p.MaxMembers }, func(u Usage) int { return u.Members })
+		func(p core.Plan) *int { return p.MaxMembers }, func(u core.Usage) int { return u.Members })
 }
 
 // cardQuota checks n new cards of repo against its workspace's plan; the workspace's card lock
@@ -260,5 +220,5 @@ func (s *SQL) cardQuota(ctx context.Context, tx *sql.Tx, repo string, n int) err
 		return err
 	}
 	return s.quota(ctx, tx, workspace, "cards", n,
-		func(p Plan) *int { return p.MaxCards }, func(u Usage) int { return u.Cards })
+		func(p core.Plan) *int { return p.MaxCards }, func(u core.Usage) int { return u.Cards })
 }

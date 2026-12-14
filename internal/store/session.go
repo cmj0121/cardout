@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // sessionsLock is the write lock of GitHub accounts and sessions.
@@ -30,10 +32,10 @@ type sealedGrant struct {
 }
 
 // sealGrant seals g's refresh token for login and formats its expiries.
-func (s *SQL) sealGrant(login string, g AccountGrant) (sealedGrant, error) {
+func (s *SQL) sealGrant(login string, g core.AccountGrant) (sealedGrant, error) {
 	var out sealedGrant
 	if g.RefreshToken != "" {
-		tok, err := requireText(g.RefreshToken, "refresh token", MaxToken)
+		tok, err := core.RequireText(g.RefreshToken, "refresh token", core.MaxToken)
 		if err != nil {
 			return out, err
 		}
@@ -67,29 +69,29 @@ func sessionID(cookie string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (s *SQL) SignIn(ctx context.Context, a GitHubAccount, ttl time.Duration) (string, error) {
-	login, err := requireText(a.Login, "login", MaxRepoName)
+func (s *SQL) SignIn(ctx context.Context, a core.GitHubAccount, ttl time.Duration) (string, error) {
+	login, err := core.RequireText(a.Login, "login", core.MaxRepoName)
 	if err != nil {
 		return "", err
 	}
 	if a.UserID <= 0 {
-		return "", fail(Invalid, "a sign-in needs the GitHub user id")
+		return "", core.Errorf(core.Invalid, "a sign-in needs the GitHub user id")
 	}
-	token, err := requireText(a.Token, "token", MaxToken)
+	token, err := core.RequireText(a.Token, "token", core.MaxToken)
 	if err != nil {
 		return "", err
 	}
 	if ttl <= 0 {
-		return "", fail(Invalid, "a session needs a positive lifetime")
+		return "", core.Errorf(core.Invalid, "a session needs a positive lifetime")
 	}
 	if s.box == nil {
-		return "", fail(Invalid, "set CARDOUT_SECRET to sign in with GitHub")
+		return "", core.Errorf(core.Invalid, "set CARDOUT_SECRET to sign in with GitHub")
 	}
 	ct, salt, nonce, err := s.box.Seal([]byte(token), accountAAD(login))
 	if err != nil {
 		return "", err
 	}
-	grant, err := s.sealGrant(login, AccountGrant{RefreshToken: a.RefreshToken, TokenExpiry: a.TokenExpiry, RefreshExpiry: a.RefreshExpiry})
+	grant, err := s.sealGrant(login, core.AccountGrant{RefreshToken: a.RefreshToken, TokenExpiry: a.TokenExpiry, RefreshExpiry: a.RefreshExpiry})
 	if err != nil {
 		return "", err
 	}
@@ -201,26 +203,26 @@ func newSessionValue() (string, error) {
 }
 
 // sessionRow reads the live session of cookie with its account's sealed token.
-func (s *SQL) sessionRow(ctx context.Context, cookie string) (Session, sealedToken, error) {
-	var out Session
+func (s *SQL) sessionRow(ctx context.Context, cookie string) (core.Session, sealedToken, error) {
+	var out core.Session
 	var tok sealedToken
 	var expires string
 	err := s.db.QueryRowContext(ctx, s.q("SELECT COALESCE(a.user_id, 0), a.login, a.name, a.avatar_url, s.expires_at, s.owner_email, a.token_ct, a.token_salt, a.token_nonce "+
 		"FROM sessions s JOIN github_accounts a ON a.login = s.login WHERE s.id_hash = ? AND s.expires_at > ?"),
 		sessionID(cookie), s.stamp()).Scan(&out.UserID, &out.Login, &out.Name, &out.AvatarURL, &expires, &out.OwnerEmail, &tok.cipher, &tok.salt, &tok.nonce)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Session{}, sealedToken{}, fail(NotFound, "no session")
+		return core.Session{}, sealedToken{}, core.Errorf(core.NotFound, "no session")
 	}
 	if err != nil {
-		return Session{}, sealedToken{}, err
+		return core.Session{}, sealedToken{}, err
 	}
 	if out.ExpiresAt, err = time.Parse(timeLayout, expires); err != nil {
-		return Session{}, sealedToken{}, fmt.Errorf("session expiry: %w", err)
+		return core.Session{}, sealedToken{}, fmt.Errorf("session expiry: %w", err)
 	}
 	return out, tok, nil
 }
 
-func (s *SQL) Session(ctx context.Context, cookie string) (Session, error) {
+func (s *SQL) Session(ctx context.Context, cookie string) (core.Session, error) {
 	out, _, err := s.sessionRow(ctx, cookie)
 	return out, err
 }
@@ -242,53 +244,53 @@ func (s *SQL) openAccount(login string, tok sealedToken) (string, error) {
 	return string(plain), nil
 }
 
-func (s *SQL) AccountGrant(ctx context.Context, login string) (AccountGrant, error) {
+func (s *SQL) AccountGrant(ctx context.Context, login string) (core.AccountGrant, error) {
 	return s.accountGrant(ctx, s.db, login)
 }
 
 // accountGrant reads and opens login's grant through q.
-func (s *SQL) accountGrant(ctx context.Context, q querier, login string) (AccountGrant, error) {
+func (s *SQL) accountGrant(ctx context.Context, q querier, login string) (core.AccountGrant, error) {
 	var tok sealedToken
 	var g sealedGrant
 	err := q.QueryRowContext(ctx, s.q("SELECT token_ct, token_salt, token_nonce, token_expires_at, refresh_ct, refresh_salt, refresh_nonce, refresh_expires_at "+
 		"FROM github_accounts WHERE login = ?"), login).
 		Scan(&tok.cipher, &tok.salt, &tok.nonce, &g.tokenExpires, &g.refresh.cipher, &g.refresh.salt, &g.refresh.nonce, &g.refreshExpires)
 	if errors.Is(err, sql.ErrNoRows) {
-		return AccountGrant{}, fail(NotFound, "GitHub account %s is not signed in", login)
+		return core.AccountGrant{}, core.Errorf(core.NotFound, "GitHub account %s is not signed in", login)
 	}
 	if err != nil {
-		return AccountGrant{}, err
+		return core.AccountGrant{}, err
 	}
 	if s.box == nil {
-		return AccountGrant{}, fail(Invalid, "set CARDOUT_SECRET to read a GitHub sign-in")
+		return core.AccountGrant{}, core.Errorf(core.Invalid, "set CARDOUT_SECRET to read a GitHub sign-in")
 	}
-	var out AccountGrant
+	var out core.AccountGrant
 	if out.Token, err = s.openAccount(login, tok); err != nil {
-		return AccountGrant{}, err
+		return core.AccountGrant{}, err
 	}
 	if g.refresh.cipher != nil {
 		plain, err := s.box.Open(g.refresh.cipher, g.refresh.salt, g.refresh.nonce, refreshAAD(login))
 		if err != nil {
-			return AccountGrant{}, fmt.Errorf("github account %s refresh token: %w", login, err)
+			return core.AccountGrant{}, fmt.Errorf("github account %s refresh token: %w", login, err)
 		}
 		out.RefreshToken = string(plain)
 	}
 	if out.TokenExpiry, err = expiryTime(g.tokenExpires); err != nil {
-		return AccountGrant{}, fmt.Errorf("github account %s token expiry: %w", login, err)
+		return core.AccountGrant{}, fmt.Errorf("github account %s token expiry: %w", login, err)
 	}
 	if out.RefreshExpiry, err = expiryTime(g.refreshExpires); err != nil {
-		return AccountGrant{}, fmt.Errorf("github account %s refresh expiry: %w", login, err)
+		return core.AccountGrant{}, fmt.Errorf("github account %s refresh expiry: %w", login, err)
 	}
 	return out, nil
 }
 
-func (s *SQL) SetAccountGrant(ctx context.Context, login, prevRefresh string, g AccountGrant) (bool, error) {
-	token, err := requireText(g.Token, "token", MaxToken)
+func (s *SQL) SetAccountGrant(ctx context.Context, login, prevRefresh string, g core.AccountGrant) (bool, error) {
+	token, err := core.RequireText(g.Token, "token", core.MaxToken)
 	if err != nil {
 		return false, err
 	}
 	if s.box == nil {
-		return false, fail(Invalid, "set CARDOUT_SECRET to sign in with GitHub")
+		return false, core.Errorf(core.Invalid, "set CARDOUT_SECRET to sign in with GitHub")
 	}
 	ct, salt, nonce, err := s.box.Seal([]byte(token), accountAAD(login))
 	if err != nil {
@@ -348,7 +350,7 @@ func (s *SQL) mustAccount(ctx context.Context, q querier, login string) error {
 		return err
 	}
 	if n == 0 {
-		return fail(Invalid, "GitHub account %s is not signed in", login)
+		return core.Errorf(core.Invalid, "GitHub account %s is not signed in", login)
 	}
 	return nil
 }

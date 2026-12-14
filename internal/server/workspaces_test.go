@@ -13,6 +13,7 @@ import (
 	"github.com/rs/zerolog"
 	"golang.org/x/oauth2"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store"
 )
@@ -36,7 +37,7 @@ func newWSEnv(t *testing.T, opts ...Option) *wsEnv {
 	}
 	st := openStoreAt(t, path, store.WithSecret(box))
 	session := func(login string) *http.Cookie {
-		v, err := st.SignIn(context.Background(), store.GitHubAccount{UserID: ghID(login), Login: login, Name: login, Token: "gho_" + login}, time.Hour)
+		v, err := st.SignIn(context.Background(), core.GitHubAccount{UserID: ghID(login), Login: login, Name: login, Token: "gho_" + login}, time.Hour)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -106,7 +107,7 @@ func listed(t *testing.T, rec *httptest.ResponseRecorder) []string {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
-	var list []store.Workspace
+	var list []core.Workspace
 	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +169,7 @@ func TestWorkspaceDelete(t *testing.T) {
 			if rec.Code == http.StatusNotFound {
 				continue
 			}
-			var list []store.Repo
+			var list []core.Repo
 			if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
 				t.Fatal(err)
 			}

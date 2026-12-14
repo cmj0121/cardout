@@ -33,6 +33,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
 )
 
@@ -263,10 +264,10 @@ func oauthPage(c *gin.Context, status int, msg string) {
 
 // signedIn is the session r carries; ok is false without one. err is a store failure. The gate
 // admits only the owner and members of a workspace.
-func (o *oauthServer) signedIn(r *http.Request) (s store.Session, ok bool, err error) {
+func (o *oauthServer) signedIn(r *http.Request) (s core.Session, ok bool, err error) {
 	s, err = o.au.current(r)
-	if store.CodeOf(err) == store.NotFound {
-		return store.Session{}, false, nil
+	if core.CodeOf(err) == core.NotFound {
+		return core.Session{}, false, nil
 	}
 	return s, err == nil, err
 }
@@ -279,13 +280,13 @@ func (o *oauthServer) sessionFailed(c *gin.Context, err error) {
 
 // consentWorkspace is a workspace the signed-in member may give an application access to.
 type consentWorkspace struct {
-	store.Workspace
+	core.Workspace
 	ID int64
 }
 
 // workspaces lists the workspaces s's member belongs to, with their role in each; the owner
 // always owns the default one, as on the board.
-func (o *oauthServer) workspaces(ctx context.Context, s store.Session) ([]consentWorkspace, error) {
+func (o *oauthServer) workspaces(ctx context.Context, s core.Session) ([]consentWorkspace, error) {
 	list, err := o.au.st.ListWorkspaces(ctx, s.UserID)
 	if err != nil {
 		return nil, err
@@ -293,7 +294,7 @@ func (o *oauthServer) workspaces(ctx context.Context, s store.Session) ([]consen
 	var out []consentWorkspace
 	for _, w := range list {
 		if w.Slug == "default" && o.au.isOwner(s) {
-			w.Role = store.RoleOwner
+			w.Role = core.RoleOwner
 		}
 		if w.Role == "" {
 			continue
@@ -324,10 +325,10 @@ func pickWorkspace(list []consentWorkspace, slug string) (consentWorkspace, bool
 
 // reposOf lists the repositories of w that its member reaches: every one for an owner or admin,
 // the ones granted to them for anyone else.
-func (o *oauthServer) reposOf(ctx context.Context, s store.Session, w consentWorkspace) ([]store.Repo, error) {
+func (o *oauthServer) reposOf(ctx context.Context, s core.Session, w consentWorkspace) ([]core.Repo, error) {
 	ctx = store.InWorkspace(ctx, w.ID)
 	if needsGrant(w.Role) {
-		ctx = store.AsGrantee(ctx, store.GrantMember, strconv.FormatInt(s.UserID, 10))
+		ctx = store.AsGrantee(ctx, core.GrantMember, strconv.FormatInt(s.UserID, 10))
 	}
 	return o.au.st.ListRepos(ctx)
 }
@@ -342,25 +343,25 @@ type consentScope struct {
 // readScope reads the scope v chose in w, whose repositories are repos; msg says why it is refused.
 // A form without the fields (an older page) chooses write access to every repository, or read
 // for a viewer.
-func readScope(v url.Values, w consentWorkspace, repos []store.Repo) (consentScope, string) {
+func readScope(v url.Values, w consentWorkspace, repos []core.Repo) (consentScope, string) {
 	sc := consentScope{access: v.Get("access"), allRepos: v.Get("repos") != "some"}
-	viewer := w.Role == store.RoleViewer
+	viewer := w.Role == core.RoleViewer
 	switch {
 	case sc.access == "" && viewer:
-		sc.access = store.AccessRead
+		sc.access = core.AccessRead
 	case sc.access == "":
-		sc.access = store.AccessWrite
-	case sc.access != store.AccessRead && sc.access != store.AccessWrite:
+		sc.access = core.AccessWrite
+	case sc.access != core.AccessRead && sc.access != core.AccessWrite:
 		return sc, "Choose read or write access."
 	}
-	if viewer && sc.access == store.AccessWrite {
+	if viewer && sc.access == core.AccessWrite {
 		return sc, "A viewer can give read access only."
 	}
 	if sc.allRepos {
 		return sc, ""
 	}
 	for _, h := range v["repo"] {
-		if !slices.ContainsFunc(repos, func(r store.Repo) bool { return r.Hash == h }) {
+		if !slices.ContainsFunc(repos, func(r core.Repo) bool { return r.Hash == h }) {
 			return sc, "Choose repositories of this workspace that you can reach."
 		}
 		if !slices.Contains(sc.repos, h) {
@@ -370,8 +371,8 @@ func readScope(v url.Values, w consentWorkspace, repos []store.Repo) (consentSco
 	switch {
 	case len(sc.repos) == 0:
 		return sc, "Choose at least one repository, or every repository."
-	case len(sc.repos) > store.MaxTokenRepos:
-		return sc, "Choose at most " + strconv.Itoa(store.MaxTokenRepos) + " repositories, or every repository."
+	case len(sc.repos) > core.MaxTokenRepos:
+		return sc, "Choose at most " + strconv.Itoa(core.MaxTokenRepos) + " repositories, or every repository."
 	}
 	return sc, ""
 }
@@ -426,7 +427,7 @@ func (o *oauthServer) authorize(c *gin.Context) {
 	c.Status(http.StatusOK)
 	_ = consentPage.Execute(c.Writer, consentData{ // as in oauthPage
 		Login: sess.Login, Return: u.Host, Req: req,
-		Workspaces: list, Workspace: w, Repos: repos, CanWrite: w.Role != store.RoleViewer,
+		Workspaces: list, Workspace: w, Repos: repos, CanWrite: w.Role != core.RoleViewer,
 	})
 }
 
@@ -575,28 +576,28 @@ func (o *oauthServer) token(c *gin.Context) {
 		oauthError(c, http.StatusBadRequest, "invalid_grant", "sign in again")
 		return
 	}
-	ctx := store.AuditAs(r.Context(), store.Actor{Kind: "human", Name: g.login})
+	ctx := store.AuditAs(r.Context(), core.Actor{Kind: "human", Name: g.login})
 	// the owner owns the default workspace whatever its member rows say, as on the board
-	if g.owner && g.workspace == store.DefaultWorkspace {
-		if err := o.au.st.EnsureOwner(ctx, store.DefaultWorkspace, g.user, g.login); err != nil {
+	if g.owner && g.workspace == core.DefaultWorkspace {
+		if err := o.au.st.EnsureOwner(ctx, core.DefaultWorkspace, g.user, g.login); err != nil {
 			reqLog(c.Request.Context(), &o.logger).Error().Err(err).Msg("oauth: owner not recorded as a member of the default workspace")
 			oauthError(c, http.StatusInternalServerError, "server_error", "internal error")
 			return
 		}
 	}
-	t, tok, err := o.au.st.CreateAgentToken(ctx, g.workspace, store.NewAgentToken{
+	t, tok, err := o.au.st.CreateAgentToken(ctx, g.workspace, core.NewAgentToken{
 		UserID: g.user, Name: oauthTokenName(g.clientID), Access: g.access, AllRepos: g.allRepos, Repos: g.repos, TTL: oauthTokenTTL,
 		Via: "oauth",
 	})
 	if err != nil {
-		switch store.CodeOf(err) {
-		case store.Quota:
+		switch core.CodeOf(err) {
+		case core.Quota:
 			oauthError(c, http.StatusBadRequest, "invalid_grant", "you hold too many agent tokens: revoke one on the board")
 			return
-		case store.ReadOnly:
+		case core.ReadOnly:
 			oauthError(c, http.StatusBadRequest, "invalid_grant", "the workspace is read only: it is over its plan")
 			return
-		case store.NotFound, store.Invalid:
+		case core.NotFound, core.Invalid:
 			oauthError(c, http.StatusBadRequest, "invalid_grant", "you no longer reach the workspace or repositories chosen")
 			return
 		}
@@ -629,7 +630,7 @@ type consentData struct {
 	Req        authzRequest
 	Workspaces []consentWorkspace // the member's, to choose from
 	Workspace  consentWorkspace   // the one the form gives access to
-	Repos      []store.Repo       // the repositories of Workspace the member reaches
+	Repos      []core.Repo        // the repositories of Workspace the member reaches
 	CanWrite   bool               // the member may give write access there
 }
 

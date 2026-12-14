@@ -4,52 +4,34 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
-// MaxIssues bounds one ImportIssues call.
-const MaxIssues = 5000
-
-// checkIssue rejects an issue whose number is not positive or whose URL is not an https URL with a host.
-func checkIssue(i Issue) (Issue, error) {
-	if i.Number <= 0 {
-		return i, fail(Invalid, "issue number must be positive")
-	}
-	u, err := requireText(i.URL, "issue url", MaxPR)
-	if err != nil {
-		return i, err
-	}
-	parsed, err := url.Parse(u)
-	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
-		return i, fail(Invalid, "issue url must be an https URL")
-	}
-	return Issue{Number: i.Number, URL: u}, nil
-}
-
-func (s *SQL) ImportIssues(ctx context.Context, repo string, issues []NewIssue, by Actor) (IssueImport, error) {
-	out := IssueImport{Imported: []Card{}}
+func (s *SQL) ImportIssues(ctx context.Context, repo string, issues []core.NewIssue, by core.Actor) (core.IssueImport, error) {
+	out := core.IssueImport{Imported: []core.Card{}}
 	if by.Kind != "human" {
-		return out, fail(Forbidden, "only a signed-in person can import issues")
+		return out, core.Errorf(core.Forbidden, "only a signed-in person can import issues")
 	}
-	if len(issues) > MaxIssues {
-		return out, fail(Invalid, "at most %d issues can be imported at once", MaxIssues)
+	if len(issues) > core.MaxIssues {
+		return out, core.Errorf(core.Invalid, "at most %d issues can be imported at once", core.MaxIssues)
 	}
 	issues = slices.Clone(issues)
 	for i := range issues {
-		issue, err := checkIssue(issues[i].Issue)
+		issue, err := core.CheckIssue(issues[i].Issue)
 		if err != nil {
 			return out, err
 		}
 		issues[i].Issue = issue
-		if err := validateFields(issues[i].Type, issues[i].Subject, issues[i].Summary, nil); err != nil {
+		if err := core.ValidateFields(issues[i].Type, issues[i].Subject, issues[i].Summary, nil); err != nil {
 			return out, err
 		}
 	}
 	err := s.write(ctx, repo, func(tx *sql.Tx) error {
-		out = IssueImport{Imported: []Card{}}
+		out = core.IssueImport{Imported: []core.Card{}}
 		if err := s.mustRepo(ctx, tx, repo); err != nil {
 			return err
 		}
@@ -69,7 +51,7 @@ func (s *SQL) ImportIssues(ctx context.Context, repo string, issues []NewIssue, 
 			}
 			linked[in.Number] = true
 			issue := in.Issue
-			key, err := s.insertRow(ctx, tx, NewCard{Repo: repo, Type: in.Type, Subject: in.Subject,
+			key, err := s.insertRow(ctx, tx, core.NewCard{Repo: repo, Type: in.Type, Subject: in.Subject,
 				Summary: strings.TrimSpace(in.Summary), Issue: &issue}, by)
 			if err != nil {
 				return err
@@ -124,8 +106,8 @@ func (s *SQL) linkedIssues(ctx context.Context, q querier, repo string) (map[int
 // maxSyncError bounds a recorded sync failure, in runes.
 const maxSyncError = 500
 
-func (s *SQL) IssueSyncDue(ctx context.Context, limit int) ([]IssueSync, error) {
-	out := []IssueSync{}
+func (s *SQL) IssueSyncDue(ctx context.Context, limit int) ([]core.IssueSync, error) {
+	out := []core.IssueSync{}
 	err := s.read(ctx, func(q querier) error {
 		out = out[:0]
 		rows, err := q.QueryContext(ctx, s.q(`
@@ -139,7 +121,7 @@ func (s *SQL) IssueSyncDue(ctx context.Context, limit int) ([]IssueSync, error) 
 		}
 		var cursors []int64
 		for rows.Next() {
-			var is IssueSync
+			var is core.IssueSync
 			var cursor int64
 			if err := rows.Scan(&is.Key, &is.Repo, &is.Workspace, &is.Issue.Number, &is.Issue.URL, &cursor, &is.Attempts); err != nil {
 				closeQuietly(rows)
@@ -166,7 +148,7 @@ func (s *SQL) IssueSyncDue(ctx context.Context, limit int) ([]IssueSync, error) 
 }
 
 // eventsAfter returns the events of key past seq, in order.
-func (s *SQL) eventsAfter(ctx context.Context, q querier, key string, seq int64) ([]SyncEvent, error) {
+func (s *SQL) eventsAfter(ctx context.Context, q querier, key string, seq int64) ([]core.SyncEvent, error) {
 	rows, err := q.QueryContext(ctx, s.q(
 		"SELECT seq, at, actor_kind, actor_name, actor_member, kind, text, from_status, to_status FROM activity WHERE card = ? AND seq > ? ORDER BY seq"),
 		key, seq)
@@ -174,9 +156,9 @@ func (s *SQL) eventsAfter(ctx context.Context, q querier, key string, seq int64)
 		return nil, err
 	}
 	defer closeQuietly(rows)
-	var out []SyncEvent
+	var out []core.SyncEvent
 	for rows.Next() {
-		var e SyncEvent
+		var e core.SyncEvent
 		var from, to sql.NullString
 		if err := rows.Scan(&e.Seq, &e.At, &e.Actor.Kind, &e.Actor.Name, &e.Actor.Member, &e.Kind, &e.Text, &from, &to); err != nil {
 			return nil, err
@@ -193,7 +175,7 @@ func (s *SQL) IssueSynced(ctx context.Context, key string, seq int64) (bool, err
 		var failure sql.NullString
 		err := tx.QueryRowContext(ctx, s.q("SELECT issue_sync_error FROM cards WHERE key = ?"), key).Scan(&failure)
 		if errors.Is(err, sql.ErrNoRows) {
-			return fail(NotFound, "card %s not found", key)
+			return core.Errorf(core.NotFound, "card %s not found", key)
 		}
 		if err != nil {
 			return err

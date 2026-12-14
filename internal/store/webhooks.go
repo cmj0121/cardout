@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // WebhookReplayWindow is how long a webhook delivery id is remembered: within it, the same
@@ -19,7 +21,7 @@ const webhooksLock = "webhooks"
 
 func validDeliveryID(id string) error {
 	if id == "" || len(id) > MaxDeliveryID {
-		return fail(Invalid, "a delivery id has 1 to %d characters", MaxDeliveryID)
+		return core.Errorf(core.Invalid, "a delivery id has 1 to %d characters", MaxDeliveryID)
 	}
 	return nil
 }
@@ -65,7 +67,7 @@ func (s *SQL) InstallationWorkspace(ctx context.Context, id int64) (int64, error
 	var ws int64
 	err := s.db.QueryRowContext(ctx, s.q("SELECT workspace_id FROM installations WHERE installation_id = ?"), id).Scan(&ws)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, fail(NotFound, "installation %d is not linked to a workspace", id)
+		return 0, core.Errorf(core.NotFound, "installation %d is not linked to a workspace", id)
 	}
 	return ws, err
 }

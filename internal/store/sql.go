@@ -23,7 +23,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -33,6 +32,7 @@ import (
 	"github.com/rs/zerolog"
 	_ "modernc.org/sqlite"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/secret"
 )
 
@@ -47,11 +47,6 @@ const (
 		"issue_sync_error, issue_sync_attempts, issue_sync_at, stacked_on, depends_on, block_cause, pick_model, routine, round, " +
 		"queue_at, queue_actor_kind, queue_actor_name, block_at, block_actor_kind, block_actor_name, block_text"
 )
-
-var hashPattern = regexp.MustCompile(`^[0-9A-F]{8}$`)
-
-// shortKeyPattern is a card key without its repo hash, CO-<ID>.
-var shortKeyPattern = regexp.MustCompile(`^CO-([1-9][0-9]*)$`)
 
 // SQL is the Store backed by a SQL database; d holds what differs between databases.
 type SQL struct {
@@ -136,13 +131,13 @@ func WithLeaderFence() Option {
 
 // Open connects to the database cfg names and migrates it.
 func Open(ctx context.Context, cfg Config, opts ...Option) (*SQL, error) {
-	s := &SQL{now: time.Now, rand: rand.Reader, grace: DefaultGraceDays * 24 * time.Hour, logger: zerolog.Nop()}
+	s := &SQL{now: time.Now, rand: rand.Reader, grace: core.DefaultGraceDays * 24 * time.Hour, logger: zerolog.Nop()}
 	for _, opt := range opts {
 		opt(s)
 	}
 	if s.noMigrate && cfg.Driver == "sqlite" {
 		if _, err := os.Stat(cfg.DSN); errors.Is(err, fs.ErrNotExist) {
-			return nil, fail(Invalid, "no database at %s, so no CardOut schema; start the server on it once to create one", cfg.DSN)
+			return nil, core.Errorf(core.Invalid, "no database at %s, so no CardOut schema; start the server on it once to create one", cfg.DSN)
 		}
 	}
 	db, d, err := connect(cfg)
@@ -184,7 +179,7 @@ func checkSchema(ctx context.Context, db *sql.DB, d dialect, p *goose.Provider) 
 		return err
 	}
 	if !exists {
-		return fail(Invalid, "the database has no CardOut schema; start the server on it once to create one")
+		return core.Errorf(core.Invalid, "the database has no CardOut schema; start the server on it once to create one")
 	}
 	have, want, err := p.GetVersions(ctx)
 	if err != nil {
@@ -192,9 +187,9 @@ func checkSchema(ctx context.Context, db *sql.DB, d dialect, p *goose.Provider) 
 	}
 	switch {
 	case have < want:
-		return fail(Invalid, "the schema is at version %d and this binary expects %d; use the binary that matches it, or start this one's server to migrate first", have, want)
+		return core.Errorf(core.Invalid, "the schema is at version %d and this binary expects %d; use the binary that matches it, or start this one's server to migrate first", have, want)
 	case have > want:
-		return fail(Invalid, "the schema is at version %d, newer than this binary knows (%d); use a binary that matches it", have, want)
+		return core.Errorf(core.Invalid, "the schema is at version %d, newer than this binary knows (%d); use a binary that matches it", have, want)
 	}
 	return nil
 }
@@ -257,10 +252,10 @@ func MigrateDownTo(ctx context.Context, cfg Config, version int64) (int64, error
 	}
 	known := slices.ContainsFunc(p.ListSources(), func(s *goose.Source) bool { return s.Version == version })
 	if version < 1 || !known {
-		return 0, fail(Invalid, "no schema version %d to roll back to", version)
+		return 0, core.Errorf(core.Invalid, "no schema version %d to roll back to", version)
 	}
 	if version >= have {
-		return 0, fail(Invalid, "the schema is at version %d; roll back only to an earlier one", have)
+		return 0, core.Errorf(core.Invalid, "the schema is at version %d; roll back only to an earlier one", have)
 	}
 	if _, err := p.DownTo(ctx, version); err != nil {
 		return 0, fmt.Errorf("migrate %s database down to %d: %w", d.name(), version, err)
@@ -378,48 +373,6 @@ type querier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-func fail(code Code, format string, args ...any) error {
-	return &Error{Code: code, Message: fmt.Sprintf(format, args...)}
-}
-
-// requireText trims text and rejects it when empty or longer than max runes.
-func requireText(text, what string, max int) (string, error) {
-	t := strings.TrimSpace(text)
-	if t == "" {
-		return "", fail(Invalid, "%s is required", what)
-	}
-	return t, maxRunes(t, what, max)
-}
-
-// maxRunes rejects text whose trimmed form is longer than max runes.
-func maxRunes(text, what string, max int) error {
-	if n := utf8.RuneCountInString(strings.TrimSpace(text)); n > max {
-		return fail(Invalid, "%s is %d characters, the limit is %d", what, n, max)
-	}
-	return nil
-}
-
-// trimAC is ac with each item trimmed, as maxRunes measured it; never nil.
-func trimAC(ac []string) []string {
-	out := make([]string, len(ac))
-	for i, item := range ac {
-		out[i] = strings.TrimSpace(item)
-	}
-	return out
-}
-
-func checkAC(ac []string) error {
-	if len(ac) > MaxACItems {
-		return fail(Invalid, "ac has %d items, the limit is %d", len(ac), MaxACItems)
-	}
-	for i, item := range ac {
-		if err := maxRunes(item, fmt.Sprintf("ac item %d", i+1), MaxACItem); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (s *SQL) stamp() string { return s.now().UTC().Format(timeLayout) }
 
 // q rewrites a query's placeholders for the dialect; every SQL string with ? placeholders goes through it.
@@ -489,7 +442,7 @@ func (s *SQL) fenced(ctx context.Context, tx *sql.Tx) error {
 		return err
 	}
 	if epoch != s.epoch {
-		return fail(Busy, "this process is no longer the leader: another cardout process took over the database (leader epoch %d, this process holds %d)", epoch, s.epoch)
+		return core.Errorf(core.Busy, "this process is no longer the leader: another cardout process took over the database (leader epoch %d, this process holds %d)", epoch, s.epoch)
 	}
 	return nil
 }
@@ -502,9 +455,9 @@ func pgCode(err error) error {
 	if errors.As(err, &pg) {
 		switch pg.Code {
 		case "23505":
-			return fail(Conflict, "the change conflicts with an existing %s", pg.TableName)
+			return core.Errorf(core.Conflict, "the change conflicts with an existing %s", pg.TableName)
 		case "55P03":
-			return fail(Busy, "the repository is busy, try again later")
+			return core.Errorf(core.Busy, "the repository is busy, try again later")
 		}
 	}
 	return err
@@ -543,7 +496,7 @@ const reposLock = "repos"
 // A malformed key cannot name a card, so it locks itself and the lookup fails.
 func cardLock(key string) string {
 	rest, ok := strings.CutPrefix(key, "CO-")
-	if hash, _, ok2 := strings.Cut(rest, "-"); ok && ok2 && hashPattern.MatchString(hash) {
+	if hash, _, ok2 := strings.Cut(rest, "-"); ok && ok2 && core.ValidHash(hash) {
 		return hash
 	}
 	return key
@@ -556,48 +509,48 @@ const repoCols = "r.hash, r.name, r.next_id, r.url, (r.token_cipher IS NOT NULL)
 	"(SELECT rx.synced_at FROM repo_rules rx WHERE rx.repo = r.hash), " +
 	"(SELECT w.slug FROM workspaces w WHERE w.id = r.workspace_id AND w.id <> 1), r.needs_relink"
 
-func scanRepo(row interface{ Scan(...any) error }) (Repo, error) {
-	var r Repo
+func scanRepo(row interface{ Scan(...any) error }) (core.Repo, error) {
+	var r core.Repo
 	var own bool
 	var tokenLogin, cursorSHA, cursorAt, checkAt, rules, workspace sql.NullString
 	if err := row.Scan(&r.Hash, &r.Name, &r.NextID, &r.URL, &own, &tokenLogin, &r.DefaultBranch, &r.ReadStatus,
 		&r.LastReadError, &r.LastReadAt, &r.RulesHash, &cursorSHA, &cursorAt, &checkAt, &rules,
 		&r.RulesFile, &r.RulesSource, &r.RulesSyncedBy, &r.RulesSyncedAt, &workspace, &r.NeedsRelink); err != nil {
-		return Repo{}, err
+		return core.Repo{}, err
 	}
 	r.Workspace = workspace.String
 	r.TokenLogin = tokenLogin.String
 	switch {
 	case own:
-		r.TokenSource = TokenFromRepo
+		r.TokenSource = core.TokenFromRepo
 	case tokenLogin.Valid:
-		r.TokenSource = TokenFromLogin
+		r.TokenSource = core.TokenFromLogin
 	default:
-		r.TokenSource = TokenNone
+		r.TokenSource = core.TokenNone
 	}
-	r.HasToken = r.TokenSource != TokenNone
+	r.HasToken = r.TokenSource != core.TokenNone
 	if r.URL == nil {
-		r.ReadStatus = ReadNoURL
+		r.ReadStatus = core.ReadNoURL
 	}
 	r.CursorSHA = cursorSHA.String
 	if cursorAt.Valid {
 		at, err := time.Parse(timeLayout, cursorAt.String)
 		if err != nil {
-			return Repo{}, fmt.Errorf("repo %s cursor: %w", r.Hash, err)
+			return core.Repo{}, fmt.Errorf("repo %s cursor: %w", r.Hash, err)
 		}
 		r.CursorAt = &at
 	}
 	if checkAt.Valid {
 		at, err := time.Parse(timeLayout, checkAt.String)
 		if err != nil {
-			return Repo{}, fmt.Errorf("repo %s last check: %w", r.Hash, err)
+			return core.Repo{}, fmt.Errorf("repo %s last check: %w", r.Hash, err)
 		}
 		r.CheckAt = &at
 	}
-	if r.CheckAt != nil && r.ReadStatus == ReadOK {
+	if r.CheckAt != nil && r.ReadStatus == core.ReadOK {
 		interval, err := mergeInterval(rules)
 		if err != nil {
-			return Repo{}, fmt.Errorf("repo %s rules: %w", r.Hash, err)
+			return core.Repo{}, fmt.Errorf("repo %s rules: %w", r.Hash, err)
 		}
 		r.LastCheckAt = new(r.CheckAt.UTC().Format(timeLayout))
 		r.NextCheckAt = new(r.CheckAt.Add(time.Duration(interval) * time.Minute).UTC().Format(timeLayout))
@@ -608,7 +561,7 @@ func scanRepo(row interface{ Scan(...any) error }) (Repo, error) {
 // mergeInterval reads the merge interval in minutes from a repo's stored rules JSON; no rules
 // (or no interval) means the default.
 func mergeInterval(rules sql.NullString) (int, error) {
-	def := DefaultRules().MergeInterval
+	def := core.DefaultRules().MergeInterval
 	if !rules.Valid {
 		return def, nil
 	}
@@ -624,13 +577,13 @@ func mergeInterval(rules sql.NullString) (int, error) {
 	return r.MergeInterval, nil
 }
 
-func (s *SQL) scanRepos(ctx context.Context, q querier, query string, args ...any) ([]Repo, error) {
+func (s *SQL) scanRepos(ctx context.Context, q querier, query string, args ...any) ([]core.Repo, error) {
 	rows, err := q.QueryContext(ctx, s.q(query), args...)
 	if err != nil {
 		return nil, err
 	}
 	defer closeQuietly(rows)
-	out := []Repo{}
+	out := []core.Repo{}
 	for rows.Next() {
 		r, err := scanRepo(rows)
 		if err != nil {
@@ -641,25 +594,25 @@ func (s *SQL) scanRepos(ctx context.Context, q querier, query string, args ...an
 	return out, rows.Err()
 }
 
-func (s *SQL) getRepo(ctx context.Context, q querier, hash string) (Repo, error) {
+func (s *SQL) getRepo(ctx context.Context, q querier, hash string) (core.Repo, error) {
 	r, err := scanRepo(q.QueryRowContext(ctx, s.q("SELECT "+repoCols+" FROM repos r WHERE r.hash = ?"+repoScope(ctx, "r.")), hash))
 	if errors.Is(err, sql.ErrNoRows) {
-		return Repo{}, fail(NotFound, "repository %s not found", hash)
+		return core.Repo{}, core.Errorf(core.NotFound, "repository %s not found", hash)
 	}
 	return r, err
 }
 
-func (s *SQL) ListRepos(ctx context.Context) ([]Repo, error) {
+func (s *SQL) ListRepos(ctx context.Context) ([]core.Repo, error) {
 	return s.listRepos(ctx, "TRUE")
 }
 
-func (s *SQL) ListReadable(ctx context.Context) ([]Repo, error) {
+func (s *SQL) ListReadable(ctx context.Context) ([]core.Repo, error) {
 	return s.listRepos(ctx, "r.url IS NOT NULL")
 }
 
 // listRepos returns the repos matching where within ctx's workspace, in ListRepos order.
-func (s *SQL) listRepos(ctx context.Context, where string) ([]Repo, error) {
-	var out []Repo
+func (s *SQL) listRepos(ctx context.Context, where string) ([]core.Repo, error) {
+	var out []core.Repo
 	err := s.read(ctx, func(q querier) error {
 		var err error
 		out, err = s.scanRepos(ctx, q, "SELECT "+repoCols+" FROM repos r WHERE "+where+repoScope(ctx, "r.")+
@@ -669,14 +622,14 @@ func (s *SQL) listRepos(ctx context.Context, where string) ([]Repo, error) {
 	return out, err
 }
 
-func (s *SQL) PublicRepos(ctx context.Context) ([]Repo, error) {
+func (s *SQL) PublicRepos(ctx context.Context) ([]core.Repo, error) {
 	return s.scanRepos(ctx, s.db, s.d.publicReposSQL()+" ORDER BY r.name"+s.d.collate()+", r.hash")
 }
 
-func (s *SQL) PublicRepo(ctx context.Context, hash string) (Repo, error) {
+func (s *SQL) PublicRepo(ctx context.Context, hash string) (core.Repo, error) {
 	r, err := scanRepo(s.db.QueryRowContext(ctx, s.q(s.d.publicReposSQL()+" AND r.hash = ?"), hash))
 	if errors.Is(err, sql.ErrNoRows) {
-		return Repo{}, fail(NotFound, "repository %s not found", hash)
+		return core.Repo{}, core.Errorf(core.NotFound, "repository %s not found", hash)
 	}
 	return r, err
 }
@@ -696,16 +649,16 @@ func (s *SQL) newHash() (string, error) {
 type sealedToken struct{ cipher, salt, nonce []byte }
 
 // checkToken validates a token for the repository at u and returns it trimmed.
-func (s *SQL) checkToken(u RepoURL, token string) (string, error) {
+func (s *SQL) checkToken(u core.RepoURL, token string) (string, error) {
 	if !u.GitHub {
-		return "", fail(Invalid, "a token is only accepted for github.com repositories")
+		return "", core.Errorf(core.Invalid, "a token is only accepted for github.com repositories")
 	}
-	t, err := requireText(token, "token", MaxToken)
+	t, err := core.RequireText(token, "token", core.MaxToken)
 	if err != nil {
 		return "", err
 	}
 	if s.box == nil {
-		return "", fail(Invalid, "set CARDOUT_SECRET to store a token")
+		return "", core.Errorf(core.Invalid, "set CARDOUT_SECRET to store a token")
 	}
 	return t, nil
 }
@@ -720,36 +673,36 @@ func (s *SQL) claimURL(ctx context.Context, q querier, workspace int64, canonica
 	if err != nil {
 		return err
 	}
-	return fail(Conflict, "repository %s already exists as %s", canonical, other)
+	return core.Errorf(core.Conflict, "repository %s already exists as %s", canonical, other)
 }
 
-func (s *SQL) CreateRepo(ctx context.Context, in NewRepo) (Repo, error) {
-	u, err := ParseRepoURL(in.URL)
+func (s *SQL) CreateRepo(ctx context.Context, in core.NewRepo) (core.Repo, error) {
+	u, err := core.ParseRepoURL(in.URL)
 	if err != nil {
-		return Repo{}, err
+		return core.Repo{}, err
 	}
 	name := u.DisplayName()
 	if strings.TrimSpace(in.Name) != "" {
 		name = in.Name
 	}
-	if name, err = requireText(name, "name", MaxRepoName); err != nil {
-		return Repo{}, err
+	if name, err = core.RequireText(name, "name", core.MaxRepoName); err != nil {
+		return core.Repo{}, err
 	}
 	var token string
 	if in.Token != nil {
 		if in.TokenLogin != nil {
-			return Repo{}, fail(Invalid, "give a token or a linked GitHub account, not both")
+			return core.Repo{}, core.Errorf(core.Invalid, "give a token or a linked GitHub account, not both")
 		}
 		if token, err = s.checkToken(u, *in.Token); err != nil {
-			return Repo{}, err
+			return core.Repo{}, err
 		}
 	}
 	if in.TokenLogin != nil && !u.GitHub {
-		return Repo{}, fail(Invalid, "a GitHub account is only linked to github.com repositories")
+		return core.Repo{}, core.Errorf(core.Invalid, "a GitHub account is only linked to github.com repositories")
 	}
 	scoped, _ := WorkspaceOf(ctx)
-	workspace := cmp.Or(in.Workspace, scoped, DefaultWorkspace)
-	var repo Repo
+	workspace := cmp.Or(in.Workspace, scoped, core.DefaultWorkspace)
+	var repo core.Repo
 	// workspacesLock keeps a workspace from being created while the host is checked
 	err = s.write(ctx, workspacesLock, func(tx *sql.Tx) error {
 		if err := s.d.lock(ctx, tx, reposLock); err != nil {
@@ -802,7 +755,7 @@ func (s *SQL) CreateRepo(ctx context.Context, in NewRepo) (Repo, error) {
 			if repo, err = s.getRepo(ctx, tx, hash); err != nil {
 				return err
 			}
-			return s.audit(ctx, tx, workspace, AuditRepoCreate, map[string]any{
+			return s.audit(ctx, tx, workspace, core.AuditRepoCreate, map[string]any{
 				"repo": hash, "name": name, "url": u.Canonical, "token": in.Token != nil, "tokenLogin": in.TokenLogin != nil,
 			})
 		}
@@ -814,9 +767,9 @@ func (s *SQL) CreateRepo(ctx context.Context, in NewRepo) (Repo, error) {
 // resetRead marks a repo as not read since its URL or token changed.
 const resetRead = ", read_status = 'unknown', last_read_error = NULL"
 
-func (s *SQL) UpdateRepo(ctx context.Context, hash string, p RepoPatch) (Repo, error) {
+func (s *SQL) UpdateRepo(ctx context.Context, hash string, p core.RepoPatch) (core.Repo, error) {
 	if p.SetToken && p.SetTokenLogin {
-		return Repo{}, fail(Invalid, "give a token or a linked GitHub account, not both")
+		return core.Repo{}, core.Errorf(core.Invalid, "give a token or a linked GitHub account, not both")
 	}
 	// setting the URL claims it across repos, and linking an account keeps it from being
 	// forgotten meanwhile, so each takes its lock before the repo's own
@@ -828,7 +781,7 @@ func (s *SQL) UpdateRepo(ctx context.Context, hash string, p RepoPatch) (Repo, e
 		locks = append(locks, sessionsLock)
 	}
 	locks = append(locks, hash)
-	var repo Repo
+	var repo core.Repo
 	err := s.write(ctx, locks[0], func(tx *sql.Tx) error {
 		for _, l := range locks[1:] {
 			if err := s.d.lock(ctx, tx, l); err != nil {
@@ -841,12 +794,12 @@ func (s *SQL) UpdateRepo(ctx context.Context, hash string, p RepoPatch) (Repo, e
 		}
 		before := cur
 		if p.SetURL {
-			u, err := ParseRepoURL(p.URL)
+			u, err := core.ParseRepoURL(p.URL)
 			if err != nil {
 				return err
 			}
 			if cur.URL != nil && *cur.URL != u.Canonical {
-				return fail(Invalid, "repository %s already has a URL; it cannot be changed", hash)
+				return core.Errorf(core.Invalid, "repository %s already has a URL; it cannot be changed", hash)
 			}
 			if cur.URL == nil {
 				var workspace int64
@@ -868,13 +821,13 @@ func (s *SQL) UpdateRepo(ctx context.Context, hash string, p RepoPatch) (Repo, e
 		if p.SetName {
 			name := p.Name
 			if strings.TrimSpace(name) == "" && cur.URL != nil {
-				u, err := ParseRepoURL(*cur.URL)
+				u, err := core.ParseRepoURL(*cur.URL)
 				if err != nil {
 					return err
 				}
 				name = u.DisplayName()
 			}
-			name, err := requireText(name, "name", MaxRepoName)
+			name, err := core.RequireText(name, "name", core.MaxRepoName)
 			if err != nil {
 				return err
 			}
@@ -886,9 +839,9 @@ func (s *SQL) UpdateRepo(ctx context.Context, hash string, p RepoPatch) (Repo, e
 			var tok sealedToken
 			if p.Token != nil {
 				if cur.URL == nil {
-					return fail(Invalid, "add the repository URL before a token")
+					return core.Errorf(core.Invalid, "add the repository URL before a token")
 				}
-				u, err := ParseRepoURL(*cur.URL)
+				u, err := core.ParseRepoURL(*cur.URL)
 				if err != nil {
 					return err
 				}
@@ -925,22 +878,22 @@ func (s *SQL) UpdateRepo(ctx context.Context, hash string, p RepoPatch) (Repo, e
 		if err := tx.QueryRowContext(ctx, s.q("SELECT workspace_id FROM repos WHERE hash = ?"), hash).Scan(&workspace); err != nil {
 			return err
 		}
-		return s.audit(ctx, tx, workspace, AuditRepoUpdate, map[string]any{"repo": hash, "changed": fields})
+		return s.audit(ctx, tx, workspace, core.AuditRepoUpdate, map[string]any{"repo": hash, "changed": fields})
 	})
 	return repo, err
 }
 
 // repoChanges names the fields of a repo that patch p changed from before to after, never
 // their values; setting a token counts as a change even when it replaces another.
-func repoChanges(before, after Repo, p RepoPatch) []string {
+func repoChanges(before, after core.Repo, p core.RepoPatch) []string {
 	var fields []string
-	if !equalPtr(before.URL, after.URL) {
+	if !core.EqualPtr(before.URL, after.URL) {
 		fields = append(fields, "url")
 	}
 	if before.Name != after.Name {
 		fields = append(fields, "name")
 	}
-	if p.SetToken && (p.Token != nil || before.TokenSource == TokenFromRepo) {
+	if p.SetToken && (p.Token != nil || before.TokenSource == core.TokenFromRepo) {
 		fields = append(fields, "token")
 	}
 	if before.TokenLogin != after.TokenLogin {
@@ -951,9 +904,9 @@ func repoChanges(before, after Repo, p RepoPatch) []string {
 
 // DeleteRepo removes repo hash for good, with its cards, their activity and dependencies, its
 // run reports, rules and token, in one transaction; only a human may. NotFound when it is gone.
-func (s *SQL) DeleteRepo(ctx context.Context, hash string, by Actor) error {
+func (s *SQL) DeleteRepo(ctx context.Context, hash string, by core.Actor) error {
 	if by.Kind != "human" {
-		return fail(Forbidden, "only a human can delete a repository")
+		return core.Errorf(core.Forbidden, "only a human can delete a repository")
 	}
 	return s.writeAlways(ctx, reposLock, func(tx *sql.Tx) error {
 		if err := s.d.lock(ctx, tx, hash); err != nil {
@@ -971,7 +924,7 @@ func (s *SQL) DeleteRepo(ctx context.Context, hash string, by Actor) error {
 			return err
 		}
 		by.Member = cmp.Or(by.Member, tokenMember(ctx))
-		if err := s.auditBy(ctx, tx, workspace, by, AuditRepoDelete, map[string]string{"repo": hash, "name": name}); err != nil {
+		if err := s.auditBy(ctx, tx, workspace, by, core.AuditRepoDelete, map[string]string{"repo": hash, "name": name}); err != nil {
 			return err
 		}
 		_, err := s.settle(ctx, tx, workspace)
@@ -980,24 +933,24 @@ func (s *SQL) DeleteRepo(ctx context.Context, hash string, by Actor) error {
 }
 
 // linkLogin links the GitHub account login to repo cur; see RepoPatch.SetTokenLogin.
-func (s *SQL) linkLogin(ctx context.Context, tx *sql.Tx, cur Repo, login string) error {
+func (s *SQL) linkLogin(ctx context.Context, tx *sql.Tx, cur core.Repo, login string) error {
 	if cur.URL == nil {
-		return fail(Invalid, "add the repository URL before linking a GitHub account")
+		return core.Errorf(core.Invalid, "add the repository URL before linking a GitHub account")
 	}
-	u, err := ParseRepoURL(*cur.URL)
+	u, err := core.ParseRepoURL(*cur.URL)
 	if err != nil {
 		return err
 	}
 	if !u.GitHub {
-		return fail(Invalid, "a GitHub account is only linked to github.com repositories")
+		return core.Errorf(core.Invalid, "a GitHub account is only linked to github.com repositories")
 	}
 	switch {
-	case cur.TokenSource == TokenFromRepo:
-		return fail(Conflict, "repository %s has its own token; remove it before using a GitHub sign-in", cur.Hash)
+	case cur.TokenSource == core.TokenFromRepo:
+		return core.Errorf(core.Conflict, "repository %s has its own token; remove it before using a GitHub sign-in", cur.Hash)
 	case cur.TokenLogin == login:
 		return nil
 	case cur.TokenLogin != "":
-		return fail(Conflict, "repository %s already reads with another GitHub sign-in", cur.Hash)
+		return core.Errorf(core.Conflict, "repository %s already reads with another GitHub sign-in", cur.Hash)
 	}
 	if err := s.mustAccount(ctx, tx, login); err != nil {
 		return err
@@ -1011,7 +964,7 @@ func (s *SQL) linkLogin(ctx context.Context, tx *sql.Tx, cur Repo, login string)
 // members, which everyone the server lets in owns. A member of another workspace lends nothing.
 var borrowable = "(EXISTS (SELECT 1 FROM members m WHERE m.workspace_id = r.workspace_id AND " +
 	"(m.user_id = a.user_id OR (m.user_id IS NULL AND m.login = a.login))) OR " +
-	"(r.workspace_id = " + strconv.FormatInt(DefaultWorkspace, 10) + " AND NOT EXISTS (SELECT 1 FROM members m WHERE m.workspace_id = r.workspace_id)))"
+	"(r.workspace_id = " + strconv.FormatInt(core.DefaultWorkspace, 10) + " AND NOT EXISTS (SELECT 1 FROM members m WHERE m.workspace_id = r.workspace_id)))"
 
 func (s *SQL) RepoToken(ctx context.Context, hash string) (string, error) {
 	var own, linked sealedToken
@@ -1024,7 +977,7 @@ func (s *SQL) RepoToken(ctx context.Context, hash string) (string, error) {
 		"LEFT JOIN github_accounts a ON a.login = r.token_login AND "+borrowable+" WHERE r.hash = ?"+repoScope(ctx, "r.")), hash).
 		Scan(&workspace, &version, &wrapped, &own.cipher, &own.salt, &own.nonce, &login, &linked.cipher, &linked.salt, &linked.nonce)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", fail(NotFound, "repository %s not found", hash)
+		return "", core.Errorf(core.NotFound, "repository %s not found", hash)
 	}
 	if err != nil {
 		return "", err
@@ -1038,15 +991,15 @@ func (s *SQL) RepoToken(ctx context.Context, hash string) (string, error) {
 	return "", nil
 }
 
-func (s *SQL) SetRepoRead(ctx context.Context, hash string, st RepoRead) error {
-	if st.Status != ReadUnknown && st.Status != ReadOK && st.Status != ReadUnreadable {
-		return fail(Invalid, "bad read status %s", st.Status)
+func (s *SQL) SetRepoRead(ctx context.Context, hash string, st core.RepoRead) error {
+	if st.Status != core.ReadUnknown && st.Status != core.ReadOK && st.Status != core.ReadUnreadable {
+		return core.Errorf(core.Invalid, "bad read status %s", st.Status)
 	}
 	if (st.CursorSHA == "") != (st.CursorAt == nil) {
-		return fail(Invalid, "a cursor needs both its SHA and its time")
+		return core.Errorf(core.Invalid, "a cursor needs both its SHA and its time")
 	}
-	if st.RulesFile != "" && st.RulesFile != RulesFilePresent && st.RulesFile != RulesFileMissing {
-		return fail(Invalid, "bad rules file state %s", st.RulesFile)
+	if st.RulesFile != "" && st.RulesFile != core.RulesFilePresent && st.RulesFile != core.RulesFileMissing {
+		return core.Errorf(core.Invalid, "bad rules file state %s", st.RulesFile)
 	}
 	var cursorAt *string
 	if st.CursorAt != nil {
@@ -1071,7 +1024,7 @@ func mustAffect(res sql.Result, err error, format string, args ...any) error {
 	}
 	n, err := res.RowsAffected()
 	if err == nil && n == 0 {
-		err = fail(NotFound, format, args...)
+		err = core.Errorf(core.NotFound, format, args...)
 	}
 	return err
 }
@@ -1091,32 +1044,32 @@ func (s *SQL) mustRepo(ctx context.Context, q querier, hash string) error {
 		// a workspace other than the default, or a grantee, answers a repo it cannot see as
 		// missing, the same for one that does not exist, one of another workspace and one not granted
 		_, limited := GranteeOf(ctx)
-		if id, scoped := WorkspaceOf(ctx); limited || (scoped && id != DefaultWorkspace) {
-			return fail(NotFound, "repository %s not found", hash)
+		if id, scoped := WorkspaceOf(ctx); limited || (scoped && id != core.DefaultWorkspace) {
+			return core.Errorf(core.NotFound, "repository %s not found", hash)
 		}
-		return fail(Invalid, "unknown repository %s", hash)
+		return core.Errorf(core.Invalid, "unknown repository %s", hash)
 	}
 	return nil
 }
 
-func (s *SQL) ListCards(ctx context.Context, f CardFilter) ([]Card, error) {
-	if err := maxRunes(f.Query, "query", MaxQuery); err != nil {
+func (s *SQL) ListCards(ctx context.Context, f core.CardFilter) ([]core.Card, error) {
+	if err := core.CheckLength(f.Query, "query", core.MaxQuery); err != nil {
 		return nil, err
 	}
 	query := strings.ToLower(strings.TrimSpace(f.Query))
-	var cards []Card
+	var cards []core.Card
 	err := s.read(ctx, func(q querier) error {
 		if err := s.mustRepo(ctx, q, f.Repo); err != nil {
 			return err
 		}
 		for _, v := range f.Status {
-			if !slices.Contains(Statuses, v) {
-				return fail(Invalid, "bad status %s", v)
+			if !slices.Contains(core.Statuses, v) {
+				return core.Errorf(core.Invalid, "bad status %s", v)
 			}
 		}
 		for _, v := range f.Type {
-			if !slices.Contains(Types, v) {
-				return fail(Invalid, "bad type %s", v)
+			if !slices.Contains(core.Types, v) {
+				return core.Errorf(core.Invalid, "bad type %s", v)
 			}
 		}
 		var err error
@@ -1126,7 +1079,7 @@ func (s *SQL) ListCards(ctx context.Context, f CardFilter) ([]Card, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := []Card{}
+	out := []core.Card{}
 	for _, c := range cards {
 		if (len(f.Status) == 0 || slices.Contains(f.Status, c.Status)) &&
 			(len(f.Type) == 0 || slices.Contains(f.Type, c.Type)) &&
@@ -1150,8 +1103,8 @@ func (s *SQL) Counts(ctx context.Context, repo string) (map[string]int, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[string]int, len(Statuses))
-	for _, st := range Statuses {
+	out := make(map[string]int, len(core.Statuses))
+	for _, st := range core.Statuses {
 		out[st] = 0
 	}
 	for _, st := range status {
@@ -1207,11 +1160,11 @@ func (s *SQL) effective(ctx context.Context, q querier, repo string) (map[string
 				kids[i] = status(k)
 				between = between && (kids[i] == "merged" || kids[i] == "closed" || kids[i] == "initial" && (cards[k].routine || idle[k]))
 			}
-			st = derive(kids)
+			st = core.DeriveStatus(kids)
 			if between && st == "queued" {
 				st, idle[key] = "initial", true
 			}
-			st, derived[key] = goalStatus(st, r.status), true
+			st, derived[key] = core.GoalStatus(st, r.status), true
 		}
 		out[key] = st
 		return st
@@ -1222,39 +1175,8 @@ func (s *SQL) effective(ctx context.Context, q querier, repo string) (map[string
 	return out, derived, nil
 }
 
-// derive is an epic's or story's status from its children's statuses (D4): verifying once
-// every child has ended and one merged, so its own acceptance criteria are checked next.
-func derive(children []string) string {
-	if len(children) == 0 {
-		return "initial"
-	}
-	done, merged, started := true, false, false
-	for _, st := range children {
-		done = done && (st == "merged" || st == "closed")
-		merged = merged || st == "merged"
-		started = started || st != "initial"
-	}
-	switch {
-	case done && merged:
-		return "verifying"
-	case done:
-		return "closed"
-	case started:
-		return "queued"
-	}
-	return "initial"
-}
-
-// closedParent rejects filing a card under a parent stored as closed.
-func closedParent(p Card) error {
-	if p.Status == "closed" && !p.Derived {
-		return fail(Forbidden, "parent %s is closed", p.Key)
-	}
-	return nil
-}
-
-func (s *SQL) GetCard(ctx context.Context, key string) (Card, error) {
-	var c Card
+func (s *SQL) GetCard(ctx context.Context, key string) (core.Card, error) {
+	var c core.Card
 	err := s.read(ctx, func(q querier) error {
 		var err error
 		c, err = s.fullCard(ctx, q, key)
@@ -1264,14 +1186,14 @@ func (s *SQL) GetCard(ctx context.Context, key string) (Card, error) {
 }
 
 func (s *SQL) ResolveKey(ctx context.Context, key, repo string) (string, error) {
-	m := shortKeyPattern.FindStringSubmatch(key)
-	if m == nil {
+	digits, ok := core.ShortKeyID(key)
+	if !ok {
 		return key, nil
 	}
 	if repo != "" {
-		return "CO-" + repo + "-" + m[1], nil
+		return "CO-" + repo + "-" + digits, nil
 	}
-	id, err := strconv.ParseInt(m[1], 10, 32)
+	id, err := strconv.ParseInt(digits, 10, 32)
 	if err != nil {
 		return key, nil // beyond the id column's range: no card has it, so the lookup fails as not found
 	}
@@ -1288,13 +1210,13 @@ func (s *SQL) ResolveKey(ctx context.Context, key, repo string) (string, error) 
 		return keys[0], nil
 	case len(keys) > 1:
 		slices.Sort(keys)
-		return "", fail(Invalid, "%s is in several repositories (%s); pass repo or the full key", key, strings.Join(keys, ", "))
+		return "", core.Errorf(core.Invalid, "%s is in several repositories (%s); pass repo or the full key", key, strings.Join(keys, ", "))
 	}
 	return key, nil
 }
 
-func (s *SQL) Ancestors(ctx context.Context, key string) ([]Card, error) {
-	out := []Card{}
+func (s *SQL) Ancestors(ctx context.Context, key string) ([]core.Card, error) {
+	out := []core.Card{}
 	err := s.read(ctx, func(q querier) error {
 		c, err := s.mustFind(ctx, q, key)
 		if err != nil {
@@ -1315,8 +1237,8 @@ func (s *SQL) Ancestors(ctx context.Context, key string) ([]Card, error) {
 	return out, nil
 }
 
-func (s *SQL) Tree(ctx context.Context, key string) (Node, error) {
-	var n Node
+func (s *SQL) Tree(ctx context.Context, key string) (core.Node, error) {
+	var n core.Node
 	err := s.read(ctx, func(q querier) error {
 		var err error
 		n, err = s.tree(ctx, q, key)
@@ -1325,24 +1247,24 @@ func (s *SQL) Tree(ctx context.Context, key string) (Node, error) {
 	return n, err
 }
 
-func (s *SQL) tree(ctx context.Context, q querier, key string) (Node, error) {
+func (s *SQL) tree(ctx context.Context, q querier, key string) (core.Node, error) {
 	root, err := s.mustFind(ctx, q, key)
 	if err != nil {
-		return Node{}, err
+		return core.Node{}, err
 	}
 	cards, err := s.ranked(ctx, q, root.Repo)
 	if err != nil {
-		return Node{}, err
+		return core.Node{}, err
 	}
-	children := make(map[string][]Card)
+	children := make(map[string][]core.Card)
 	for _, c := range cards {
 		if c.Parent != nil {
 			children[*c.Parent] = append(children[*c.Parent], c)
 		}
 	}
-	var build func(Card) Node
-	build = func(c Card) Node {
-		n := Node{Card: c, Children: make([]Node, 0, len(children[c.Key]))}
+	var build func(core.Card) core.Node
+	build = func(c core.Card) core.Node {
+		n := core.Node{Card: c, Children: make([]core.Node, 0, len(children[c.Key]))}
 		for _, child := range children[c.Key] {
 			n.Children = append(n.Children, build(child))
 		}
@@ -1351,8 +1273,8 @@ func (s *SQL) tree(ctx context.Context, q querier, key string) (Node, error) {
 	return build(root), nil
 }
 
-func (s *SQL) CreateCard(ctx context.Context, in NewCard, by Actor) (Card, error) {
-	var card Card
+func (s *SQL) CreateCard(ctx context.Context, in core.NewCard, by core.Actor) (core.Card, error) {
+	var card core.Card
 	err := s.write(ctx, in.Repo, func(tx *sql.Tx) error {
 		key, err := s.insertCard(ctx, tx, in, by)
 		if err != nil {
@@ -1365,20 +1287,20 @@ func (s *SQL) CreateCard(ctx context.Context, in NewCard, by Actor) (Card, error
 }
 
 // insertCard validates and inserts one card, returning its key.
-func (s *SQL) insertCard(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) (string, error) {
+func (s *SQL) insertCard(ctx context.Context, tx *sql.Tx, in core.NewCard, by core.Actor) (string, error) {
 	if err := s.mustRepo(ctx, tx, in.Repo); err != nil {
 		return "", err
 	}
-	if err := validateFields(in.Type, in.Subject, in.Summary, in.AC); err != nil {
+	if err := core.ValidateFields(in.Type, in.Subject, in.Summary, in.AC); err != nil {
 		return "", err
 	}
-	if err := checkRoutine(in.Type, in.Routine); err != nil {
+	if err := core.CheckRoutine(in.Type, in.Routine); err != nil {
 		return "", err
 	}
 	if err := s.cardQuota(ctx, tx, in.Repo, 1); err != nil {
 		return "", err
 	}
-	if _, _, err := checkAssign(in.Agent, in.Model); err != nil {
+	if _, _, err := core.CheckAssign(in.Agent, in.Model); err != nil {
 		return "", err
 	}
 	place := in.Place
@@ -1386,12 +1308,12 @@ func (s *SQL) insertCard(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) 
 		place = "bottom"
 	}
 	if place != "top" && place != "bottom" {
-		return "", fail(Invalid, "bad place %s", place)
+		return "", core.Errorf(core.Invalid, "bad place %s", place)
 	}
 	if err := s.checkNewParent(ctx, tx, in.Repo, in.Type, in.Parent); err != nil {
 		return "", err
 	}
-	deps, err := s.checkDeps(ctx, tx, Card{Repo: in.Repo, Type: in.Type}, in.DependsOn)
+	deps, err := s.checkDeps(ctx, tx, core.Card{Repo: in.Repo, Type: in.Type}, in.DependsOn)
 	if err != nil {
 		return "", err
 	}
@@ -1426,116 +1348,19 @@ func (s *SQL) checkNewParent(ctx context.Context, tx *sql.Tx, repo, typ string, 
 		return err
 	}
 	if p.Repo != repo {
-		return fail(CrossRepo, "parent must be in the same repository")
+		return core.Errorf(core.CrossRepo, "parent must be in the same repository")
 	}
-	if err := closedParent(p); err != nil {
+	if err := core.CheckParentOpen(p); err != nil {
 		return err
 	}
-	return checkPlacement(typ, &p.Type)
-}
-
-// validateFields checks a new card's type, subject, summary and acceptance criteria.
-func validateFields(typ, subject, summary string, ac []string) error {
-	if !slices.Contains(Types, typ) {
-		return fail(Invalid, "bad type %s", typ)
-	}
-	if _, err := requireText(subject, "subject", MaxSubject); err != nil {
-		return err
-	}
-	if err := maxRunes(summary, "summary", MaxSummary); err != nil {
-		return err
-	}
-	return checkAC(ac)
-}
-
-var (
-	cardAgentPattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
-	modelPattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]*$`)
-)
-
-// checkCardAgent lower-cases a card's agent name prefix; blank clears it (nil).
-func checkCardAgent(agent *string) (*string, error) {
-	if agent == nil || strings.TrimSpace(*agent) == "" {
-		return nil, nil
-	}
-	a := strings.ToLower(strings.TrimSpace(*agent))
-	if err := maxRunes(a, "agent", MaxCardAgent); err != nil {
-		return nil, err
-	}
-	if !cardAgentPattern.MatchString(a) {
-		return nil, fail(Invalid, "agent must start with a letter and hold only letters, digits and -")
-	}
-	return &a, nil
-}
-
-// checkModel trims a card's model; blank clears it (nil).
-func checkModel(model *string) (*string, error) {
-	if model == nil || strings.TrimSpace(*model) == "" {
-		return nil, nil
-	}
-	m := strings.TrimSpace(*model)
-	if err := maxRunes(m, "model", MaxModel); err != nil {
-		return nil, err
-	}
-	if !modelPattern.MatchString(m) {
-		return nil, fail(Invalid, "model must start with a letter or digit and hold only letters, digits and . _ : / @ [ ] -")
-	}
-	return &m, nil
-}
-
-// CheckModel trims model and checks it as a card's model: "" stays "", else invalid when malformed.
-func CheckModel(model string) (string, error) {
-	m, err := checkModel(&model)
-	if m == nil {
-		return "", err
-	}
-	return *m, err
-}
-
-// checkAssign normalises a new card's agent and model.
-func checkAssign(agent, model *string) (*string, *string, error) {
-	a, err := checkCardAgent(agent)
-	if err != nil {
-		return nil, nil, err
-	}
-	m, err := checkModel(model)
-	return a, m, err
-}
-
-// AgentMatches reports whether the agent named name may pick a card assigned to agent:
-// any agent when agent is nil, else one whose name starts with it, ignoring case.
-func AgentMatches(agent *string, name string) bool {
-	return agent == nil || strings.HasPrefix(strings.ToLower(strings.TrimSpace(name)), *agent)
-}
-
-// ModelMatches reports whether an agent that reports running on reported may pick a card for model:
-// any model when model is nil, else one whose tokens hold model's tokens in a row, ignoring case.
-// Tokens split on - _ : / @ [ ] and keep the dot, so opus matches claude-opus-5-5 but gpt-5 not gpt-5.1.
-func ModelMatches(model *string, reported string) bool {
-	if model == nil {
-		return true
-	}
-	want, got := modelTokens(*model), modelTokens(reported)
-	for i := 0; i+len(want) <= len(got); i++ {
-		if slices.Equal(got[i:i+len(want)], want) {
-			return true
-		}
-	}
-	return false
-}
-
-// modelTokens splits a model name into its lower-case tokens.
-func modelTokens(m string) []string {
-	return strings.FieldsFunc(strings.ToLower(strings.TrimSpace(m)), func(r rune) bool {
-		return strings.ContainsRune("-_:/@[]", r)
-	})
+	return core.CheckPlacement(typ, &p.Type)
 }
 
 // insertRow inserts in's row and created event, leaving the rank to the caller;
 // the repo, fields and parent are already checked.
-func (s *SQL) insertRow(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) (string, error) {
+func (s *SQL) insertRow(ctx context.Context, tx *sql.Tx, in core.NewCard, by core.Actor) (string, error) {
 	subject := strings.TrimSpace(in.Subject)
-	acJSON, err := json.Marshal(trimAC(in.AC))
+	acJSON, err := json.Marshal(core.TrimAC(in.AC))
 	if err != nil {
 		return "", err
 	}
@@ -1543,12 +1368,12 @@ func (s *SQL) insertRow(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) (
 	if err := tx.QueryRowContext(ctx, s.q("UPDATE repos SET next_id = next_id + 1 WHERE hash = ? RETURNING next_id - 1"), in.Repo).Scan(&nextID); err != nil {
 		return "", err
 	}
-	agent, model, err := checkAssign(in.Agent, in.Model)
+	agent, model, err := core.CheckAssign(in.Agent, in.Model)
 	if err != nil {
 		return "", err
 	}
 	at := s.stamp()
-	key := fmt.Sprintf("CO-%s-%d", in.Repo, nextID)
+	key := core.CardKey(in.Repo, nextID)
 	var issueNumber *int
 	var issueURL *string
 	text := "Created " + in.Type
@@ -1579,20 +1404,20 @@ func (s *SQL) insertRow(ctx context.Context, tx *sql.Tx, in NewCard, by Actor) (
 	return key, nil
 }
 
-func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor) (Card, error) {
-	var card Card
+func (s *SQL) UpdateCard(ctx context.Context, key string, p core.CardPatch, by core.Actor) (core.Card, error) {
+	var card core.Card
 	err := s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
 		c, err := s.writable(ctx, tx, key)
 		if err != nil {
 			return err
 		}
 		if c.Status == "merged" || c.Status == "closed" {
-			return fail(Forbidden, "cannot edit a %s card", c.Status)
+			return core.Errorf(core.Forbidden, "cannot edit a %s card", c.Status)
 		}
 		var changed []string
 		next := c
 		if p.Subject != nil {
-			subject, err := requireText(*p.Subject, "subject", MaxSubject)
+			subject, err := core.RequireText(*p.Subject, "subject", core.MaxSubject)
 			if err != nil {
 				return err
 			}
@@ -1602,7 +1427,7 @@ func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor)
 			}
 		}
 		if p.Summary != nil {
-			if err := maxRunes(*p.Summary, "summary", MaxSummary); err != nil {
+			if err := core.CheckLength(*p.Summary, "summary", core.MaxSummary); err != nil {
 				return err
 			}
 			if summary := strings.TrimSpace(*p.Summary); summary != c.Summary {
@@ -1611,17 +1436,17 @@ func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor)
 			}
 		}
 		if p.AC != nil {
-			if err := checkAC(*p.AC); err != nil {
+			if err := core.CheckAC(*p.AC); err != nil {
 				return err
 			}
-			if ac := trimAC(*p.AC); !slices.Equal(ac, c.AC) {
+			if ac := core.TrimAC(*p.AC); !slices.Equal(ac, c.AC) {
 				next.AC = ac
 				changed = append(changed, "Changed ac")
 			}
 		}
 		if p.Type != nil {
-			if !slices.Contains(Types, *p.Type) {
-				return fail(Invalid, "bad type %s", *p.Type)
+			if !slices.Contains(core.Types, *p.Type) {
+				return core.Errorf(core.Invalid, "bad type %s", *p.Type)
 			}
 			if *p.Type != c.Type {
 				next.Type = *p.Type
@@ -1634,47 +1459,47 @@ func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor)
 					return err
 				}
 			}
-			if !equalPtr(p.Parent, c.Parent) {
+			if !core.EqualPtr(p.Parent, c.Parent) {
 				next.Parent = p.Parent
 				changed = append(changed, "Changed parent")
 			}
 		}
 		if p.SetBranch {
-			branch, err := checkLink(p.Branch, checkBranch)
+			branch, err := core.CheckLink(p.Branch, core.CheckBranch)
 			if err != nil {
 				return err
 			}
-			if !equalPtr(branch, c.Branch) {
+			if !core.EqualPtr(branch, c.Branch) {
 				next.Branch = branch
 				changed = append(changed, linkText("Branch", branch))
 			}
 		}
 		if p.SetPR {
-			pr, err := checkLink(p.PR, checkPR)
+			pr, err := core.CheckLink(p.PR, core.CheckPR)
 			if err != nil {
 				return err
 			}
-			if !equalPtr(pr, c.PR) {
+			if !core.EqualPtr(pr, c.PR) {
 				next.PR = pr
 				changed = append(changed, linkText("Pull request", pr))
 			}
 		}
 		if p.SetAgent {
-			agent, err := checkCardAgent(p.Agent)
+			agent, err := core.CheckCardAgent(p.Agent)
 			if err != nil {
 				return err
 			}
-			if !equalPtr(agent, c.Agent) {
+			if !core.EqualPtr(agent, c.Agent) {
 				next.Agent = agent
 				changed = append(changed, linkText("Agent", agent))
 			}
 		}
 		if p.SetModel {
-			model, err := checkModel(p.Model)
+			model, err := core.CheckCardModel(p.Model)
 			if err != nil {
 				return err
 			}
-			if !equalPtr(model, c.Model) {
+			if !core.EqualPtr(model, c.Model) {
 				next.Model = model
 				changed = append(changed, linkText("Model", model))
 			}
@@ -1694,7 +1519,7 @@ func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor)
 			var b *string
 			if p.StackedOn != nil && strings.TrimSpace(*p.StackedOn) != "" {
 				if c.Type != "task" && c.Type != "bug" {
-					return fail(Invalid, "only a task or bug can be stacked")
+					return core.Errorf(core.Invalid, "only a task or bug can be stacked")
 				}
 				k := strings.ToUpper(strings.TrimSpace(*p.StackedOn))
 				if err := s.checkStack(ctx, tx, c, k); err != nil {
@@ -1702,7 +1527,7 @@ func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor)
 				}
 				b = &k
 			}
-			if !equalPtr(b, c.StackedOn) {
+			if !core.EqualPtr(b, c.StackedOn) {
 				next.StackedOn = b
 				linked = "Stack cleared"
 				if b != nil {
@@ -1714,7 +1539,7 @@ func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor)
 			next.Routine = *p.Routine
 			changed = append(changed, routineText(next.Routine))
 			if next.Routine {
-				if err := s.noDependents(ctx, tx, Card{Key: c.Key, Repo: c.Repo}, "it cannot be a routine task"); err != nil {
+				if err := s.noDependents(ctx, tx, core.Card{Key: c.Key, Repo: c.Repo}, "it cannot be a routine task"); err != nil {
 					return err
 				}
 				stacked, err := s.keys(ctx, tx, "stacked_on = ? AND status NOT IN ('merged', 'closed')", c.Key)
@@ -1722,14 +1547,14 @@ func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor)
 					return err
 				}
 				if len(stacked) > 0 {
-					return fail(Invalid, "%s is stacked on this card, so it cannot be a routine task", strings.Join(stacked, ", "))
+					return core.Errorf(core.Invalid, "%s is stacked on this card, so it cannot be a routine task", strings.Join(stacked, ", "))
 				}
 			}
 		}
-		if err := checkRoutine(next.Type, next.Routine); err != nil {
+		if err := core.CheckRoutine(next.Type, next.Routine); err != nil {
 			return err
 		}
-		if next.Type != c.Type || !equalPtr(next.Parent, c.Parent) {
+		if next.Type != c.Type || !core.EqualPtr(next.Parent, c.Parent) {
 			if err := s.checkHierarchy(ctx, tx, next, next.Type != c.Type); err != nil {
 				return err
 			}
@@ -1768,7 +1593,7 @@ func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor)
 				return err
 			}
 		}
-		if !equalPtr(next.Parent, c.Parent) {
+		if !core.EqualPtr(next.Parent, c.Parent) {
 			if err := s.reopenGoals(ctx, tx, next.Parent, key, by); err != nil {
 				return err
 			}
@@ -1779,7 +1604,7 @@ func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor)
 				}
 			}
 		}
-		if next.Type != c.Type && isGoal(next) {
+		if next.Type != c.Type && core.IsGoal(next) {
 			if err := s.emptied(ctx, tx, key, "Now an empty goal: its status starts over from initial", by); err != nil {
 				return err
 			}
@@ -1791,72 +1616,29 @@ func (s *SQL) UpdateCard(ctx context.Context, key string, p CardPatch, by Actor)
 }
 
 // checkParent rejects a parent in another repo or one that would close a cycle.
-func (s *SQL) checkParent(ctx context.Context, q querier, c Card, parent string) error {
+func (s *SQL) checkParent(ctx context.Context, q querier, c core.Card, parent string) error {
 	if parent == c.Key {
-		return fail(Invalid, "a card cannot be its own parent")
+		return core.Errorf(core.Invalid, "a card cannot be its own parent")
 	}
 	p, err := s.mustFind(ctx, q, parent)
 	if err != nil {
 		return err
 	}
 	if p.Repo != c.Repo {
-		return fail(CrossRepo, "parent must be in the same repository")
+		return core.Errorf(core.CrossRepo, "parent must be in the same repository")
 	}
-	if err := closedParent(p); err != nil {
+	if err := core.CheckParentOpen(p); err != nil {
 		return err
 	}
 	for p.Parent != nil {
 		if *p.Parent == c.Key {
-			return fail(Invalid, "parent %s would create a cycle", parent)
+			return core.Errorf(core.Invalid, "parent %s would create a cycle", parent)
 		}
 		if p, err = s.mustFind(ctx, q, *p.Parent); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-var branchPattern = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
-
-// validBranch reports whether b is a git branch name safe to pass to git: no option, refspec or shell syntax.
-// It mirrors gitsrc's validBranch, which store does not import.
-func validBranch(b string) bool {
-	return branchPattern.MatchString(b) && !strings.HasPrefix(b, "-") && !strings.Contains(b, "..") &&
-		!strings.HasSuffix(b, ".lock") && !strings.HasSuffix(b, "/") && !strings.HasPrefix(b, "/")
-}
-
-// checkBranch trims a git branch name and rejects one that is empty, too long or unsafe.
-func checkBranch(branch string) (string, error) {
-	b, err := requireText(branch, "branch", MaxBranch)
-	if err != nil {
-		return "", err
-	}
-	if !validBranch(b) {
-		return "", fail(Invalid, "bad branch %s", b)
-	}
-	return b, nil
-}
-
-// checkPR trims a pull request URL and rejects one that is not an http(s) URL with a host.
-func checkPR(pr string) (string, error) {
-	u, err := requireText(pr, "pr", MaxPR)
-	if err != nil {
-		return "", err
-	}
-	parsed, err := url.Parse(u)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return "", fail(Invalid, "pr must be an http or https URL")
-	}
-	return u, nil
-}
-
-// checkLink applies check to a non-nil value; nil passes through.
-func checkLink(v *string, check func(string) (string, error)) (*string, error) {
-	if v == nil {
-		return nil, nil
-	}
-	t, err := check(*v)
-	return &t, err
 }
 
 // linkText describes setting or clearing a card field such as a branch, pull request, agent or model.
@@ -1867,36 +1649,29 @@ func linkText(what string, v *string) string {
 	return what + " set to " + *v
 }
 
-func equalPtr(a, b *string) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
-}
-
-func (s *SQL) MoveCard(ctx context.Context, key string, t Target, by Actor) ([]Card, error) {
-	var out []Card
+func (s *SQL) MoveCard(ctx context.Context, key string, t core.Target, by core.Actor) ([]core.Card, error) {
+	var out []core.Card
 	err := s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
 		c, err := s.writable(ctx, tx, key)
 		if err != nil {
 			return err
 		}
 		if (t.Before == "") == (t.After == "") {
-			return fail(Invalid, "give exactly one of before or after")
+			return core.Errorf(core.Invalid, "give exactly one of before or after")
 		}
 		anchorKey, where := t.Before, "before"
 		if t.After != "" {
 			anchorKey, where = t.After, "after"
 		}
 		if anchorKey == key {
-			return fail(Invalid, "cannot move a card onto itself")
+			return core.Errorf(core.Invalid, "cannot move a card onto itself")
 		}
 		anchor, err := s.mustFind(ctx, tx, anchorKey)
 		if err != nil {
 			return err
 		}
 		if anchor.Repo != c.Repo {
-			return fail(CrossRepo, "cards are in different repositories")
+			return core.Errorf(core.CrossRepo, "cards are in different repositories")
 		}
 		order, err := s.rankedKeys(ctx, tx, c.Repo)
 		if err != nil {
@@ -1920,14 +1695,14 @@ func (s *SQL) MoveCard(ctx context.Context, key string, t Target, by Actor) ([]C
 	return out, err
 }
 
-func (s *SQL) Comment(ctx context.Context, key, text string, by Actor) (Card, error) {
-	var card Card
+func (s *SQL) Comment(ctx context.Context, key, text string, by core.Actor) (core.Card, error) {
+	var card core.Card
 	err := s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
 		var err error
 		if _, by, err = s.actorWritable(ctx, tx, key, by); err != nil {
 			return err
 		}
-		body, err := requireText(text, "comment", MaxEventText)
+		body, err := core.RequireText(text, "comment", core.MaxEventText)
 		if err != nil {
 			return err
 		}
@@ -1945,19 +1720,19 @@ func (s *SQL) Comment(ctx context.Context, key, text string, by Actor) (Card, er
 	return card, err
 }
 
-func (s *SQL) CloseCard(ctx context.Context, key, text string, by Actor) (Closed, error) {
+func (s *SQL) CloseCard(ctx context.Context, key, text string, by core.Actor) (core.Closed, error) {
 	return s.closeCard(ctx, key, text, false, by)
 }
 
-func (s *SQL) CloseLanded(ctx context.Context, key, text string, by Actor) (Closed, error) {
+func (s *SQL) CloseLanded(ctx context.Context, key, text string, by core.Actor) (core.Closed, error) {
 	return s.closeCard(ctx, key, text, true, by)
 }
 
 // closeCard closes key. A close of a card that never merged blocks the open cards stacked on it,
 // unless landed says its trailer is on the default branch: then the passed ones start their merge
 // checks over, as they do when the base merges.
-func (s *SQL) closeCard(ctx context.Context, key, text string, landed bool, by Actor) (Closed, error) {
-	out := Closed{StackedRestarted: []string{}}
+func (s *SQL) closeCard(ctx context.Context, key, text string, landed bool, by core.Actor) (core.Closed, error) {
+	out := core.Closed{StackedRestarted: []string{}}
 	err := s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
 		c, held, err := s.actorWritable(ctx, tx, key, by)
 		if err != nil {
@@ -1965,13 +1740,13 @@ func (s *SQL) closeCard(ctx context.Context, key, text string, landed bool, by A
 		}
 		by = held
 		if c.Status == "closed" || (c.Status == "merged" && by.Kind != "human") {
-			return fail(Forbidden, "cannot close a %s card", c.Status)
+			return core.Errorf(core.Forbidden, "cannot close a %s card", c.Status)
 		}
-		reason, err := requireText(text, "reason", MaxEventText)
+		reason, err := core.RequireText(text, "reason", core.MaxEventText)
 		if err != nil {
 			return err
 		}
-		_, out.StackedBlocked, err = s.moveStatus(ctx, tx, c, "closed", BlockUnknown, "close", reason, by, dropPick, !landed)
+		_, out.StackedBlocked, err = s.moveStatus(ctx, tx, c, "closed", core.BlockUnknown, "close", reason, by, dropPick, !landed)
 		if err != nil {
 			return err
 		}
@@ -1988,15 +1763,15 @@ func (s *SQL) closeCard(ctx context.Context, key, text string, landed bool, by A
 	return out, err
 }
 
-func (s *SQL) CloseMerged(ctx context.Context, repo, text string, by Actor) ([]Card, error) {
+func (s *SQL) CloseMerged(ctx context.Context, repo, text string, by core.Actor) ([]core.Card, error) {
 	if by.Kind != "human" {
-		return nil, fail(Forbidden, "only a human can close merged cards")
+		return nil, core.Errorf(core.Forbidden, "only a human can close merged cards")
 	}
-	reason, err := requireText(text, "reason", MaxEventText)
+	reason, err := core.RequireText(text, "reason", core.MaxEventText)
 	if err != nil {
 		return nil, err
 	}
-	out := []Card{}
+	out := []core.Card{}
 	err = s.write(ctx, repo, func(tx *sql.Tx) error {
 		if err := s.mustRepo(ctx, tx, repo); err != nil {
 			return err
@@ -2023,23 +1798,23 @@ func (s *SQL) CloseMerged(ctx context.Context, repo, text string, by Actor) ([]C
 	return out, nil
 }
 
-func (s *SQL) Unblock(ctx context.Context, key, to, text string, by Actor) (Card, error) {
-	var card Card
+func (s *SQL) Unblock(ctx context.Context, key, to, text string, by core.Actor) (core.Card, error) {
+	var card core.Card
 	err := s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
 		c, err := s.writable(ctx, tx, key)
 		if err != nil {
 			return err
 		}
 		if c.Status != "blocked" {
-			return fail(Forbidden, "only a blocked card can be unblocked")
+			return core.Errorf(core.Forbidden, "only a blocked card can be unblocked")
 		}
-		if isGoal(c) {
+		if core.IsGoal(c) {
 			return s.unblockGoal(ctx, tx, c, to, text, by, &card)
 		}
-		if !slices.Contains(Statuses, to) || to == "merged" || to == "blocked" {
-			return fail(Invalid, "cannot unblock to %s", to)
+		if !slices.Contains(core.Statuses, to) || to == "merged" || to == "blocked" {
+			return core.Errorf(core.Invalid, "cannot unblock to %s", to)
 		}
-		reason, err := requireText(text, "reason", MaxEventText)
+		reason, err := core.RequireText(text, "reason", core.MaxEventText)
 		if err != nil {
 			return err
 		}
@@ -2052,50 +1827,50 @@ func (s *SQL) Unblock(ctx context.Context, key, to, text string, by Actor) (Card
 	return card, err
 }
 
-func (s *SQL) QueueCard(ctx context.Context, key, text string, by Actor) ([]Card, error) {
+func (s *SQL) QueueCard(ctx context.Context, key, text string, by core.Actor) ([]core.Card, error) {
 	return s.queue(ctx, key, text, by, "initial", "queued", "queue", "Queued")
 }
 
-func (s *SQL) UnqueueCard(ctx context.Context, key, text string, by Actor) ([]Card, error) {
+func (s *SQL) UnqueueCard(ctx context.Context, key, text string, by core.Actor) ([]core.Card, error) {
 	return s.queue(ctx, key, text, by, "queued", "initial", "unqueue", "Unqueued")
 }
 
 // queue moves unpicked from-cards to status to: a task, bug or empty goal itself, an epic or story
 // every task, bug or empty goal beneath it, in rank order, logging one kind event per moved card.
 // Queuing an epic or story first orders those cards by their depends_on (see orderByDeps).
-func (s *SQL) queue(ctx context.Context, key, text string, by Actor, from, to, kind, fallback string) ([]Card, error) {
+func (s *SQL) queue(ctx context.Context, key, text string, by core.Actor, from, to, kind, fallback string) ([]core.Card, error) {
 	if by.Kind == "agent" {
 		var err error
-		if by, err = agentActor(by); err != nil {
+		if by, err = core.AgentActor(by); err != nil {
 			return nil, err
 		}
 	}
-	if err := maxRunes(text, "comment", MaxEventText); err != nil {
+	if err := core.CheckLength(text, "comment", core.MaxEventText); err != nil {
 		return nil, err
 	}
 	body := strings.TrimSpace(text)
 	if body == "" {
 		body = fallback
 	}
-	out := []Card{}
+	out := []core.Card{}
 	err := s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
 		c, err := s.writable(ctx, tx, key)
 		if err != nil {
 			return err
 		}
-		var targets []Card
+		var targets []core.Card
 		empty, err := s.isEmptyGoal(ctx, tx, c)
 		if err != nil {
 			return err
 		}
 		if c.Type == "task" || c.Type == "bug" || empty {
 			if c.Status != from {
-				return fail(Forbidden, "cannot %s a %s card", kind, c.Status)
+				return core.Errorf(core.Forbidden, "cannot %s a %s card", kind, c.Status)
 			}
 			if c.Pick != nil {
-				return fail(Forbidden, "%s is held by %s", key, c.Pick.Agent)
+				return core.Errorf(core.Forbidden, "%s is held by %s", key, c.Pick.Agent)
 			}
-			targets = []Card{c}
+			targets = []core.Card{c}
 		} else {
 			below, err := s.descendants(ctx, tx, c)
 			if err != nil {
@@ -2116,7 +1891,7 @@ func (s *SQL) queue(ctx context.Context, key, text string, by Actor, from, to, k
 				}
 			}
 			if len(targets) == 0 {
-				return fail(Invalid, "nothing to %s", kind)
+				return core.Errorf(core.Invalid, "nothing to %s", kind)
 			}
 			if kind == "queue" {
 				if targets, err = s.orderByDeps(ctx, tx, targets, c.Key, by); err != nil {
@@ -2144,28 +1919,10 @@ func (s *SQL) queue(ctx context.Context, key, text string, by Actor, from, to, k
 // ready at each step the earliest in rank goes first. Dependencies outside the set are ignored.
 // The cards take over the set's own rank slots, so no other card moves, and each card whose rank
 // changes logs a reorder event. A cycle within the set is Invalid and names its keys.
-func (s *SQL) orderByDeps(ctx context.Context, tx *sql.Tx, cards []Card, queued string, by Actor) ([]Card, error) {
-	in := make(map[string]bool, len(cards))
-	for _, c := range cards {
-		in[c.Key] = true
-	}
-	done := make(map[string]bool, len(cards))
-	ready := func(c Card) bool {
-		for _, d := range c.DependsOn {
-			if in[d] && !done[d] {
-				return false
-			}
-		}
-		return true
-	}
-	order := make([]Card, 0, len(cards))
-	for len(order) < len(cards) {
-		i := slices.IndexFunc(cards, func(c Card) bool { return !done[c.Key] && ready(c) })
-		if i < 0 {
-			return nil, fail(Invalid, "dependency cycle: %s", strings.Join(depCycle(cards, in, done), " -> "))
-		}
-		done[cards[i].Key] = true
-		order = append(order, cards[i])
+func (s *SQL) orderByDeps(ctx context.Context, tx *sql.Tx, cards []core.Card, queued string, by core.Actor) ([]core.Card, error) {
+	order, err := core.OrderByDeps(cards)
+	if err != nil {
+		return nil, err
 	}
 	text := "Ordered by depends_on when queuing " + queued
 	for i := range order {
@@ -2184,32 +1941,8 @@ func (s *SQL) orderByDeps(ctx context.Context, tx *sql.Tx, cards []Card, queued 
 	return order, nil
 }
 
-// depCycle follows the depends_on of the cards not yet done, each of which waits on another such
-// card in the set, until a key repeats, and returns that cycle with its first key repeated last.
-func depCycle(cards []Card, in, done map[string]bool) []string {
-	byKey := make(map[string]Card, len(cards))
-	for _, c := range cards {
-		byKey[c.Key] = c
-	}
-	i := slices.IndexFunc(cards, func(c Card) bool { return !done[c.Key] })
-	path := []string{cards[i].Key}
-	for {
-		next := ""
-		for _, d := range byKey[path[len(path)-1]].DependsOn {
-			if in[d] && !done[d] {
-				next = d
-				break
-			}
-		}
-		if at := slices.Index(path, next); at >= 0 {
-			return append(path[at:], next)
-		}
-		path = append(path, next)
-	}
-}
-
 // descendants returns every card beneath c at any depth, in rank order.
-func (s *SQL) descendants(ctx context.Context, q querier, c Card) ([]Card, error) {
+func (s *SQL) descendants(ctx context.Context, q querier, c core.Card) ([]core.Card, error) {
 	cards, err := s.ranked(ctx, q, c.Repo)
 	if err != nil {
 		return nil, err
@@ -2228,7 +1961,7 @@ func (s *SQL) descendants(ctx context.Context, q querier, c Card) ([]Card, error
 		}
 		return false
 	}
-	out := []Card{}
+	out := []core.Card{}
 	for _, d := range cards {
 		if under(d.Key) {
 			out = append(out, d)
@@ -2252,21 +1985,21 @@ const (
 
 // setStatus moves c to status to, applies the extra assignments and logs one event; a move to
 // blocked records BlockUnknown as its cause.
-func (s *SQL) setStatus(ctx context.Context, tx *sql.Tx, c Card, to, kind, text string, by Actor, extra string) (Card, error) {
-	return s.setStatusCause(ctx, tx, c, to, BlockUnknown, kind, text, by, extra)
+func (s *SQL) setStatus(ctx context.Context, tx *sql.Tx, c core.Card, to, kind, text string, by core.Actor, extra string) (core.Card, error) {
+	return s.setStatusCause(ctx, tx, c, to, core.BlockUnknown, kind, text, by, extra)
 }
 
 // setStatusCause is setStatus recording cause as the block cause when to is blocked; a move to
 // any other status clears it.
-func (s *SQL) setStatusCause(ctx context.Context, tx *sql.Tx, c Card, to, cause, kind, text string, by Actor, extra string) (Card, error) {
+func (s *SQL) setStatusCause(ctx context.Context, tx *sql.Tx, c core.Card, to, cause, kind, text string, by core.Actor, extra string) (core.Card, error) {
 	card, _, err := s.moveStatus(ctx, tx, c, to, cause, kind, text, by, extra, true)
 	return card, err
 }
 
 // moveStatus is setStatusCause that also returns the keys, in rank order, of the stacked cards
 // a close of a card that never merged blocked, when blockStack lets it block them; never nil.
-func (s *SQL) moveStatus(ctx context.Context, tx *sql.Tx, c Card, to, cause, kind, text string, by Actor, extra string,
-	blockStack bool) (Card, []string, error) {
+func (s *SQL) moveStatus(ctx context.Context, tx *sql.Tx, c core.Card, to, cause, kind, text string, by core.Actor, extra string,
+	blockStack bool) (core.Card, []string, error) {
 	at := s.stamp()
 	args := []any{to, at, c.Key}
 	if to == "blocked" {
@@ -2277,15 +2010,15 @@ func (s *SQL) moveStatus(ctx context.Context, tx *sql.Tx, c Card, to, cause, kin
 	}
 	_, err := tx.ExecContext(ctx, s.q("UPDATE cards SET status = ?1, updated_at = ?2"+extra+" WHERE key = ?3"), args...)
 	if err != nil {
-		return Card{}, nil, err
+		return core.Card{}, nil, err
 	}
 	if err := s.logEvent(ctx, tx, c.Key, at, by, kind, text, c.Status, to); err != nil {
-		return Card{}, nil, err
+		return core.Card{}, nil, err
 	}
 	blocked := []string{}
 	if to == "closed" && c.Status != "merged" && blockStack {
 		if blocked, err = s.blockStacked(ctx, tx, c.Key, by); err != nil {
-			return Card{}, nil, err
+			return core.Card{}, nil, err
 		}
 	}
 	card, err := s.mustFind(ctx, tx, c.Key)
@@ -2295,7 +2028,7 @@ func (s *SQL) moveStatus(ctx context.Context, tx *sql.Tx, c Card, to, cause, kin
 // blockStacked blocks the open cards stacked on base, which was closed before the board saw its
 // trailer land: their branches may build on work that will not land, and only a human can say
 // where they go now. It returns their keys in rank order.
-func (s *SQL) blockStacked(ctx context.Context, tx *sql.Tx, base string, by Actor) ([]string, error) {
+func (s *SQL) blockStacked(ctx context.Context, tx *sql.Tx, base string, by core.Actor) ([]string, error) {
 	cards, err := s.loadCards(ctx, tx, "stacked_on = ? AND status IN ('initial', 'queued', 'planning', 'processing', 'verifying')", base)
 	if err != nil {
 		return nil, err
@@ -2303,7 +2036,7 @@ func (s *SQL) blockStacked(ctx context.Context, tx *sql.Tx, base string, by Acto
 	text := fmt.Sprintf("Base %s was closed before the board saw it land on the default branch; restack this card onto the default branch or close it", base)
 	keys := make([]string, 0, len(cards))
 	for _, c := range cards {
-		if _, err := s.setStatusCause(ctx, tx, c, "blocked", BlockBaseClosed, "block", text, by, dropPick); err != nil {
+		if _, err := s.setStatusCause(ctx, tx, c, "blocked", core.BlockBaseClosed, "block", text, by, dropPick); err != nil {
 			return nil, err
 		}
 		keys = append(keys, c.Key)
@@ -2313,7 +2046,7 @@ func (s *SQL) blockStacked(ctx context.Context, tx *sql.Tx, base string, by Acto
 
 // restartStacked starts the merge checks over for the passed cards stacked on base, which has
 // just merged or been closed once landed, logging text on each, and returns their keys in rank order.
-func (s *SQL) restartStacked(ctx context.Context, tx *sql.Tx, base, text string, by Actor) ([]string, error) {
+func (s *SQL) restartStacked(ctx context.Context, tx *sql.Tx, base, text string, by core.Actor) ([]string, error) {
 	keys, err := s.keys(ctx, tx, "stacked_on = ? AND status = 'verifying' AND passed_at IS NOT NULL", base)
 	if err != nil {
 		return nil, err
@@ -2350,7 +2083,7 @@ func (s *SQL) keys(ctx context.Context, q querier, where string, args ...any) ([
 
 // actorWritable loads a card for a write by: an agent must hold it (and comes back with the
 // holder's name), anyone else goes through writable.
-func (s *SQL) actorWritable(ctx context.Context, tx *sql.Tx, key string, by Actor) (Card, Actor, error) {
+func (s *SQL) actorWritable(ctx context.Context, tx *sql.Tx, key string, by core.Actor) (core.Card, core.Actor, error) {
 	if by.Kind == "agent" {
 		return s.held(ctx, tx, key, by)
 	}
@@ -2359,7 +2092,7 @@ func (s *SQL) actorWritable(ctx context.Context, tx *sql.Tx, key string, by Acto
 }
 
 // leaseRenew is the extra assignment that renews an agent holder's lease with its write.
-func leaseRenew(by Actor) string {
+func leaseRenew(by core.Actor) string {
 	if by.Kind == "agent" {
 		return ", lease_at = updated_at"
 	}
@@ -2367,7 +2100,7 @@ func leaseRenew(by Actor) string {
 }
 
 // writable loads a card for a write and clears an expired pick.
-func (s *SQL) writable(ctx context.Context, tx *sql.Tx, key string) (Card, error) {
+func (s *SQL) writable(ctx context.Context, tx *sql.Tx, key string) (core.Card, error) {
 	c, err := s.mustFind(ctx, tx, key)
 	if err != nil || c.Pick != nil {
 		return c, err
@@ -2376,22 +2109,13 @@ func (s *SQL) writable(ctx context.Context, tx *sql.Tx, key string) (Card, error
 	return c, err
 }
 
-// agentActor validates an agent actor and trims its name.
-func agentActor(by Actor) (Actor, error) {
-	if by.Kind != "agent" {
-		return by, fail(Invalid, "only an agent can do this")
-	}
-	name, err := requireText(by.Name, "agent", MaxAgentName)
-	return Actor{Kind: "agent", Name: name}, err
-}
-
 // held loads a card for a write by its holder: Forbidden unless by holds a live pick on it
 // and presents its pick token.
-func (s *SQL) held(ctx context.Context, tx *sql.Tx, key string, by Actor) (Card, Actor, error) {
+func (s *SQL) held(ctx context.Context, tx *sql.Tx, key string, by core.Actor) (core.Card, core.Actor, error) {
 	token := by.Token
-	by, err := agentActor(by)
+	by, err := core.AgentActor(by)
 	if err != nil {
-		return Card{}, by, err
+		return core.Card{}, by, err
 	}
 	c, err := s.writable(ctx, tx, key)
 	if err != nil {
@@ -2404,7 +2128,7 @@ func (s *SQL) held(ctx context.Context, tx *sql.Tx, key string, by Actor) (Card,
 		}
 	}
 	if !ok {
-		return c, by, fail(Forbidden, "%s does not hold %s", by.Name, key)
+		return c, by, core.Errorf(core.Forbidden, "%s does not hold %s", by.Name, key)
 	}
 	return c, by, nil
 }
@@ -2446,42 +2170,42 @@ func (s *SQL) renew(ctx context.Context, tx *sql.Tx, key string) error {
 	return err
 }
 
-func (s *SQL) rules(ctx context.Context, q querier, repo string) (Rules, error) {
+func (s *SQL) rules(ctx context.Context, q querier, repo string) (core.Rules, error) {
 	var text string
 	err := q.QueryRowContext(ctx, s.q("SELECT rules FROM repo_rules WHERE repo = ?"), repo).Scan(&text)
 	if errors.Is(err, sql.ErrNoRows) {
-		return DefaultRules(), nil
+		return core.DefaultRules(), nil
 	}
 	if err != nil {
-		return Rules{}, err
+		return core.Rules{}, err
 	}
-	r := DefaultRules()
+	r := core.DefaultRules()
 	if err := json.Unmarshal([]byte(text), &r); err != nil {
-		return Rules{}, fmt.Errorf("repo %s rules: %w", repo, err)
+		return core.Rules{}, fmt.Errorf("repo %s rules: %w", repo, err)
 	}
 	if r.Visibility == "" {
 		r.Visibility = "private"
 	}
 	if r.Parallel == 0 {
-		r.Parallel = DefaultRules().Parallel
+		r.Parallel = core.DefaultRules().Parallel
 	}
 	if r.Skills == nil {
 		r.Skills = []string{}
 	}
 	if r.AutoQueuedBy == "" {
-		r.AutoQueuedBy = DefaultRules().AutoQueuedBy
+		r.AutoQueuedBy = core.DefaultRules().AutoQueuedBy
 	}
 	if r.MergeMethod == "" {
-		r.MergeMethod = DefaultRules().MergeMethod
+		r.MergeMethod = core.DefaultRules().MergeMethod
 	}
 	if r.MaxReviewRounds == 0 {
-		r.MaxReviewRounds = DefaultRules().MaxReviewRounds
+		r.MaxReviewRounds = core.DefaultRules().MaxReviewRounds
 	}
 	return r, nil
 }
 
-func (s *SQL) GetRules(ctx context.Context, repo string) (Rules, error) {
-	var r Rules
+func (s *SQL) GetRules(ctx context.Context, repo string) (core.Rules, error) {
+	var r core.Rules
 	err := s.read(ctx, func(q querier) error {
 		if err := s.mustRepo(ctx, q, repo); err != nil {
 			return err
@@ -2493,30 +2217,21 @@ func (s *SQL) GetRules(ctx context.Context, repo string) (Rules, error) {
 	return r, err
 }
 
-// workerActor validates an agent or system actor and trims its name.
-func workerActor(by Actor) (Actor, error) {
-	if by.Kind != "agent" && by.Kind != "system" {
-		return by, fail(Invalid, "only an agent can do this")
-	}
-	name, err := requireText(by.Name, by.Kind, MaxAgentName)
-	return Actor{Kind: by.Kind, Name: name}, err
-}
-
-func (s *SQL) SyncRules(ctx context.Context, repo string, text []byte, source string, by Actor) (Repo, Rules, error) {
-	by, err := workerActor(by)
+func (s *SQL) SyncRules(ctx context.Context, repo string, text []byte, source string, by core.Actor) (core.Repo, core.Rules, error) {
+	by, err := core.WorkerActor(by)
 	if err != nil {
-		return Repo{}, Rules{}, err
+		return core.Repo{}, core.Rules{}, err
 	}
-	if source != SourceRemote && source != SourceAgent {
-		return Repo{}, Rules{}, fail(Invalid, "bad rules source %s", source)
+	if source != core.SourceRemote && source != core.SourceAgent {
+		return core.Repo{}, core.Rules{}, core.Errorf(core.Invalid, "bad rules source %s", source)
 	}
 	if text != nil {
-		if _, _, _, err := ParseRules(text); err != nil {
-			return Repo{}, Rules{}, err
+		if _, _, _, err := core.ParseRules(text); err != nil {
+			return core.Repo{}, core.Rules{}, err
 		}
 	}
-	var out Repo
-	var r Rules
+	var out core.Repo
+	var r core.Rules
 	err = s.write(ctx, repo, func(tx *sql.Tx) error {
 		if err := s.mustRepo(ctx, tx, repo); err != nil {
 			return err
@@ -2525,7 +2240,7 @@ func (s *SQL) SyncRules(ctx context.Context, repo string, text []byte, source st
 		if err != nil {
 			return err
 		}
-		if source == SourceRemote && text == nil && row.source.String == SourceAgent {
+		if source == core.SourceRemote && text == nil && row.source.String == core.SourceAgent {
 			// The default branch has no .cardout.yaml: the rules an agent sent stay in force.
 			if r, err = s.rules(ctx, tx, repo); err != nil {
 				return err
@@ -2540,7 +2255,7 @@ func (s *SQL) SyncRules(ctx context.Context, repo string, text []byte, source st
 		return err
 	})
 	if err != nil {
-		return Repo{}, Rules{}, err
+		return core.Repo{}, core.Rules{}, err
 	}
 	return out, r, nil
 }
@@ -2548,18 +2263,18 @@ func (s *SQL) SyncRules(ctx context.Context, repo string, text []byte, source st
 // SyncDefaults stores the home defaults an agent sent (nil = none) and rebuilds the rules in force
 // from them and the repository file they were last built from. Unchanged defaults write nothing;
 // rows synced before the file was kept get the defaults on their next SyncRules.
-func (s *SQL) SyncDefaults(ctx context.Context, repo string, defaults []byte, by Actor) (Repo, Rules, error) {
-	by, err := workerActor(by)
+func (s *SQL) SyncDefaults(ctx context.Context, repo string, defaults []byte, by core.Actor) (core.Repo, core.Rules, error) {
+	by, err := core.WorkerActor(by)
 	if err != nil {
-		return Repo{}, Rules{}, err
+		return core.Repo{}, core.Rules{}, err
 	}
 	if defaults != nil {
-		if err := ParseDefaults(defaults); err != nil {
-			return Repo{}, Rules{}, err
+		if err := core.ParseDefaults(defaults); err != nil {
+			return core.Repo{}, core.Rules{}, err
 		}
 	}
-	var out Repo
-	var r Rules
+	var out core.Repo
+	var r core.Rules
 	err = s.write(ctx, repo, func(tx *sql.Tx) error {
 		if err := s.mustRepo(ctx, tx, repo); err != nil {
 			return err
@@ -2577,7 +2292,7 @@ func (s *SQL) SyncDefaults(ctx context.Context, repo string, defaults []byte, by
 				r, err = s.rules(ctx, tx, repo)
 			}
 		default:
-			source := cmp.Or(row.source.String, SourceRemote)
+			source := cmp.Or(row.source.String, core.SourceRemote)
 			r, err = s.storeRules(ctx, tx, repo, row, nullBytes(row.text), defaults, by.Name, source, by)
 		}
 		if err != nil {
@@ -2587,7 +2302,7 @@ func (s *SQL) SyncDefaults(ctx context.Context, repo string, defaults []byte, by
 		return err
 	})
 	if err != nil {
-		return Repo{}, Rules{}, err
+		return core.Repo{}, core.Rules{}, err
 	}
 	return out, r, nil
 }
@@ -2604,7 +2319,7 @@ func (s *SQL) RulesSources(ctx context.Context, repo string) (sources map[string
 		err := q.QueryRowContext(ctx, s.q("SELECT sources, defaults_by FROM repo_rules WHERE repo = ?"), repo).Scan(&raw, &by)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
-			sources = builtInSources()
+			sources = core.BuiltInSources()
 			return nil
 		case err != nil || !raw.Valid:
 			return err
@@ -2613,22 +2328,13 @@ func (s *SQL) RulesSources(ctx context.Context, repo string) (sources map[string
 			sources = nil
 		}
 		for _, from := range sources {
-			if from == FromHome {
+			if from == core.FromHome {
 				defaultsBy = by.String
 			}
 		}
 		return nil
 	})
 	return sources, defaultsBy, err
-}
-
-// builtInSources is RulesSources for a repository never synced.
-func builtInSources() map[string]string {
-	m := make(map[string]string, len(RuleKeys))
-	for _, k := range RuleKeys {
-		m[k] = FromBuiltIn
-	}
-	return m
 }
 
 // rulesRow is the stored repo_rules row of a repository; exists is false when none.
@@ -2659,21 +2365,21 @@ func nullBytes(v sql.NullString) []byte {
 // storeRules builds the rules from defaults (sent by defaultsBy) and text, nil = none, and writes
 // them, both texts and each key's source over row, logging the change.
 func (s *SQL) storeRules(ctx context.Context, tx *sql.Tx, repo string, row rulesRow, text, defaults []byte,
-	defaultsBy, source string, by Actor) (Rules, error) {
-	yamlHash, name, r, sources, err := MergeRules(defaults, text)
+	defaultsBy, source string, by core.Actor) (core.Rules, error) {
+	yamlHash, name, r, sources, err := core.MergeRules(defaults, text)
 	if err != nil {
-		return Rules{}, err
+		return core.Rules{}, err
 	}
 	if r.Visibility == "public" && agentSentVisibility(source, sources) && !wasPublic(row.rules) {
-		r.Visibility, sources[visibilityKey] = "private", FromBuiltIn
+		r.Visibility, sources[visibilityKey] = "private", core.FromBuiltIn
 	}
 	newJSON, err := json.Marshal(r)
 	if err != nil {
-		return Rules{}, err
+		return core.Rules{}, err
 	}
 	sourcesJSON, err := json.Marshal(sources)
 	if err != nil {
-		return Rules{}, err
+		return core.Rules{}, err
 	}
 	var defaultsText, sentBy *string
 	if defaults != nil {
@@ -2687,22 +2393,22 @@ func (s *SQL) storeRules(ctx context.Context, tx *sql.Tx, repo string, row rules
 			text = excluded.text, defaults = excluded.defaults, defaults_by = excluded.defaults_by,
 			sources = excluded.sources`),
 		repo, string(newJSON), at, by.Name, source, string(text), defaultsText, sentBy, string(sourcesJSON)); err != nil {
-		return Rules{}, err
+		return core.Rules{}, err
 	}
 	if _, err := tx.ExecContext(ctx,
 		s.q("INSERT INTO repo_rules_log (repo, at, actor_kind, actor_name, actor_member, old_rules, new_rules, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"),
 		repo, at, by.Kind, by.Name, cmp.Or(by.Member, tokenMember(ctx)), row.rules, string(newJSON), source); err != nil {
-		return Rules{}, err
+		return core.Rules{}, err
 	}
 	if err := s.auditRules(ctx, tx, repo, row.rules, newJSON, yamlHash, source, by); err != nil {
-		return Rules{}, err
+		return core.Rules{}, err
 	}
 	if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET rules_hash = ? WHERE hash = ?"), nullable(yamlHash), repo); err != nil {
-		return Rules{}, err
+		return core.Rules{}, err
 	}
 	if name != "" {
 		if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET name = ? WHERE hash = ?"), name, repo); err != nil {
-			return Rules{}, err
+			return core.Rules{}, err
 		}
 	}
 	return r, nil
@@ -2711,7 +2417,7 @@ func (s *SQL) storeRules(ctx context.Context, tx *sql.Tx, repo string, row rules
 // auditRules writes, when the rules of repo change from old to next, a rules.change row naming
 // the keys that changed, where the rules came from and who sent them, and a repo.visibility row
 // when its visibility changed. The texts themselves stay in repo_rules_log.
-func (s *SQL) auditRules(ctx context.Context, tx *sql.Tx, repo string, old sql.NullString, next []byte, yamlHash, source string, by Actor) error {
+func (s *SQL) auditRules(ctx context.Context, tx *sql.Tx, repo string, old sql.NullString, next []byte, yamlHash, source string, by core.Actor) error {
 	var before, after map[string]json.RawMessage
 	if old.Valid {
 		if err := json.Unmarshal([]byte(old.String), &before); err != nil {
@@ -2741,7 +2447,7 @@ func (s *SQL) auditRules(ctx context.Context, tx *sql.Tx, repo string, old sql.N
 		return err
 	}
 	by.Member = cmp.Or(by.Member, tokenMember(ctx))
-	if err := s.auditBy(ctx, tx, workspace, by, AuditRulesChange, map[string]any{
+	if err := s.auditBy(ctx, tx, workspace, by, core.AuditRulesChange, map[string]any{
 		"repo": repo, "source": source, "rulesHash": yamlHash, "changed": changed,
 	}); err != nil {
 		return err
@@ -2756,7 +2462,7 @@ func (s *SQL) auditRules(ctx context.Context, tx *sql.Tx, repo string, old sql.N
 	if from == to {
 		return nil
 	}
-	return s.auditBy(ctx, tx, workspace, by, AuditRepoVisibility, map[string]string{"repo": repo, "source": source, "from": from, "to": to})
+	return s.auditBy(ctx, tx, workspace, by, core.AuditRepoVisibility, map[string]string{"repo": repo, "source": source, "from": from, "to": to})
 }
 
 // visibilityKey is the RuleKeys entry of seo.visibility.
@@ -2766,7 +2472,7 @@ const visibilityKey = "seo.visibility"
 // defaults, or rules_yaml standing in for the repository's file.
 func agentSentVisibility(source string, sources map[string]string) bool {
 	from := sources[visibilityKey]
-	return from == FromHome || from == FromRepo && source == SourceAgent
+	return from == core.FromHome || from == core.FromRepo && source == core.SourceAgent
 }
 
 // wasPublic reports whether the stored rules made the repository public. Rules an agent sends
@@ -2778,154 +2484,49 @@ func wasPublic(rules sql.NullString) bool {
 	return rules.Valid && json.Unmarshal([]byte(rules.String), &r) == nil && r.Visibility == "public"
 }
 
-// checkTree rejects a tree of more than MaxTreeNodes cards or MaxTreeDepth levels.
-// treeSize is how many cards root holds, itself included.
-func treeSize(root NewTree) int {
-	n := 1
-	for _, c := range root.Children {
-		n += treeSize(c)
-	}
-	return n
-}
-
-func checkTree(root NewTree) error {
-	n := 0
-	var walk func(t NewTree, depth int) error
-	walk = func(t NewTree, depth int) error {
-		if depth > MaxTreeDepth {
-			return fail(Invalid, "tree is deeper than %d levels", MaxTreeDepth)
-		}
-		if n++; n > MaxTreeNodes {
-			return fail(Invalid, "tree has more than %d cards", MaxTreeNodes)
-		}
-		for _, c := range t.Children {
-			if err := walk(c, depth+1); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	return walk(root, 1)
-}
-
-var refPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,31}$`)
-
-// treeRefs returns every ref the roots declare, checking each one's format and that none repeats.
-func treeRefs(roots []NewTree) (map[string]bool, error) {
-	refs := map[string]bool{}
-	var walk func(t NewTree) error
-	walk = func(t NewTree) error {
-		if r := t.Ref; r != "" {
-			if !refPattern.MatchString(r) {
-				return fail(Invalid, "ref %q: must be a letter then up to 31 letters, digits, _ or -", r)
-			}
-			if strings.HasPrefix(strings.ToUpper(r), "CO-") {
-				return fail(Invalid, "ref %q: must not start with CO-, which reads as a card key", r)
-			}
-			if refs[r] {
-				return fail(Invalid, "ref %q is used twice", r)
-			}
-			refs[r] = true
-		}
-		for _, c := range t.Children {
-			if err := walk(c); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	for _, root := range roots {
-		if err := walk(root); err != nil {
-			return nil, err
-		}
-	}
-	return refs, nil
-}
-
-// resolveRefs replaces each entry of deps naming a ref already filed with that card's key; one
-// naming a ref declared but not yet filed is invalid.
-func resolveRefs(deps []string, refs map[string]bool, filed map[string]string) ([]string, error) {
-	out := make([]string, len(deps))
-	for i, d := range deps {
-		r := strings.TrimSpace(d)
-		switch key, ok := filed[r]; {
-		case ok:
-			out[i] = key
-		case refs[r]:
-			return nil, fail(Invalid, "depends_on %q names a card filed later in this call; list it first", r)
-		default:
-			out[i] = d
-		}
-	}
-	return out, nil
-}
-
-// validateTree checks the fields of every card in the tree and that each child may sit
-// beneath its parent.
-func validateTree(t NewTree) error {
-	if err := validateFields(t.Type, t.Subject, t.Summary, t.AC); err != nil {
-		return err
-	}
-	if _, _, err := checkAssign(t.Agent, t.Model); err != nil {
-		return err
-	}
-	if err := checkRoutine(t.Type, t.Routine); err != nil {
-		return err
-	}
-	for _, c := range t.Children {
-		if why := placement(c.Type, &t.Type); why != "" {
-			return fail(Invalid, "%q: %s", strings.TrimSpace(c.Subject), why)
-		}
-		if err := validateTree(c); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (s *SQL) CreateTree(ctx context.Context, repo string, parent *string, root NewTree, by Actor) (Node, error) {
-	nodes, err := s.fileTrees(ctx, repo, parent, []NewTree{root}, false, by)
+func (s *SQL) CreateTree(ctx context.Context, repo string, parent *string, root core.NewTree, by core.Actor) (core.Node, error) {
+	nodes, err := s.fileTrees(ctx, repo, parent, []core.NewTree{root}, false, by)
 	if err != nil {
-		return Node{}, err
+		return core.Node{}, err
 	}
 	return nodes[0], nil
 }
 
-func (s *SQL) FileTrees(ctx context.Context, repo string, parent *string, roots []NewTree, queue bool, by Actor) ([]Node, error) {
+func (s *SQL) FileTrees(ctx context.Context, repo string, parent *string, roots []core.NewTree, queue bool, by core.Actor) ([]core.Node, error) {
 	if len(roots) == 0 {
-		return nil, fail(Invalid, "roots must hold at least one card tree")
+		return nil, core.Errorf(core.Invalid, "roots must hold at least one card tree")
 	}
 	if queue && by.Kind != "human" {
-		return nil, fail(Forbidden, "only a person can queue the cards filed")
+		return nil, core.Errorf(core.Forbidden, "only a person can queue the cards filed")
 	}
 	return s.fileTrees(ctx, repo, parent, roots, queue, by)
 }
 
 // fileTrees files every root beneath parent in one transaction, in order, and with queue moves
 // each filed task, bug and empty goal to queued.
-func (s *SQL) fileTrees(ctx context.Context, repo string, parent *string, roots []NewTree, queue bool, by Actor) ([]Node, error) {
+func (s *SQL) fileTrees(ctx context.Context, repo string, parent *string, roots []core.NewTree, queue bool, by core.Actor) ([]core.Node, error) {
 	size := 0
 	for _, root := range roots {
-		if err := checkTree(root); err != nil {
+		if err := core.CheckTree(root); err != nil {
 			return nil, err
 		}
-		size += treeSize(root)
+		size += core.TreeSize(root)
 	}
-	if size > MaxTreeNodes {
-		return nil, fail(Invalid, "trees have more than %d cards", MaxTreeNodes)
+	if size > core.MaxTreeNodes {
+		return nil, core.Errorf(core.Invalid, "trees have more than %d cards", core.MaxTreeNodes)
 	}
-	refs, err := treeRefs(roots)
+	refs, err := core.TreeRefs(roots)
 	if err != nil {
 		return nil, err
 	}
-	var nodes []Node
+	var nodes []core.Node
 	err = s.write(ctx, repo, func(tx *sql.Tx) error {
 		filed := map[string]string{}
 		if err := s.mustRepo(ctx, tx, repo); err != nil {
 			return err
 		}
 		for _, root := range roots {
-			if err := validateTree(root); err != nil {
+			if err := core.ValidateTree(root); err != nil {
 				return err
 			}
 		}
@@ -2942,16 +2543,16 @@ func (s *SQL) fileTrees(ctx context.Context, repo string, parent *string, roots 
 			return err
 		}
 		var toQueue []string
-		var insert func(t NewTree, parent *string) (string, error)
-		insert = func(t NewTree, parent *string) (string, error) {
-			deps, err := resolveRefs(t.DependsOn, refs, filed)
+		var insert func(t core.NewTree, parent *string) (string, error)
+		insert = func(t core.NewTree, parent *string) (string, error) {
+			deps, err := core.ResolveRefs(t.DependsOn, refs, filed)
 			if err != nil {
 				return "", err
 			}
-			if deps, err = s.checkDeps(ctx, tx, Card{Repo: repo, Type: t.Type}, deps); err != nil {
+			if deps, err = s.checkDeps(ctx, tx, core.Card{Repo: repo, Type: t.Type}, deps); err != nil {
 				return "", err
 			}
-			key, err := s.insertRow(ctx, tx, NewCard{Repo: repo, Type: t.Type, Subject: t.Subject, Summary: t.Summary, AC: t.AC, Parent: parent, Agent: t.Agent, Model: t.Model, DependsOn: deps, Routine: t.Routine}, by)
+			key, err := s.insertRow(ctx, tx, core.NewCard{Repo: repo, Type: t.Type, Subject: t.Subject, Summary: t.Summary, AC: t.AC, Parent: parent, Agent: t.Agent, Model: t.Model, DependsOn: deps, Routine: t.Routine}, by)
 			if err != nil {
 				return "", err
 			}
@@ -2994,7 +2595,7 @@ func (s *SQL) fileTrees(ctx context.Context, repo string, parent *string, roots 
 				}
 			}
 		}
-		nodes = make([]Node, 0, len(keys))
+		nodes = make([]core.Node, 0, len(keys))
 		for _, key := range keys {
 			node, err := s.tree(ctx, tx, key)
 			if err != nil {
@@ -3007,20 +2608,20 @@ func (s *SQL) fileTrees(ctx context.Context, repo string, parent *string, roots 
 	return nodes, err
 }
 
-func (s *SQL) PickCard(ctx context.Context, key string, model *string, by Actor) (Card, error) {
-	by, err := agentActor(by)
+func (s *SQL) PickCard(ctx context.Context, key string, model *string, by core.Actor) (core.Card, error) {
+	by, err := core.AgentActor(by)
 	if err != nil {
-		return Card{}, err
+		return core.Card{}, err
 	}
-	model, err = checkModel(model)
+	model, err = core.CheckCardModel(model)
 	if err != nil {
-		return Card{}, err
+		return core.Card{}, err
 	}
 	reported := ""
 	if model != nil {
 		reported = *model
 	}
-	var card Card
+	var card core.Card
 	err = s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
 		c, err := s.writable(ctx, tx, key)
 		if err != nil {
@@ -3031,35 +2632,35 @@ func (s *SQL) PickCard(ctx context.Context, key string, model *string, by Actor)
 			return err
 		}
 		if empty && c.Status != "initial" && c.Status != "queued" && c.Status != "planning" {
-			return fail(Forbidden, "an empty epic or story can be picked only to plan it, while it is queued or planning")
+			return core.Errorf(core.Forbidden, "an empty epic or story can be picked only to plan it, while it is queued or planning")
 		}
-		if isGoal(c) && !empty && c.Status != "verifying" {
-			return fail(Forbidden, "an epic or story can be picked only to verify its goal, while it is verifying")
+		if core.IsGoal(c) && !empty && c.Status != "verifying" {
+			return core.Errorf(core.Forbidden, "an epic or story can be picked only to verify its goal, while it is verifying")
 		}
 		if c.Status == "initial" {
-			return fail(Forbidden, "cannot pick an initial card: queue it first")
+			return core.Errorf(core.Forbidden, "cannot pick an initial card: queue it first")
 		}
-		if !slices.Contains(Pickable, c.Status) {
-			return fail(Forbidden, "cannot pick a %s card", c.Status)
+		if !slices.Contains(core.Pickable, c.Status) {
+			return core.Errorf(core.Forbidden, "cannot pick a %s card", c.Status)
 		}
 		if c.Pick != nil {
-			return fail(Conflict, "%s is held by %s", key, c.Pick.Agent)
+			return core.Errorf(core.Conflict, "%s is held by %s", key, c.Pick.Agent)
 		}
-		if !AgentMatches(c.Agent, by.Name) {
-			return fail(Forbidden, "%s is for %s agents", key, *c.Agent)
+		if !core.AgentMatches(c.Agent, by.Name) {
+			return core.Errorf(core.Forbidden, "%s is for %s agents", key, *c.Agent)
 		}
-		if !ModelMatches(c.Model, reported) {
-			return fail(Forbidden, "%s is for model %s", key, *c.Model)
+		if !core.ModelMatches(c.Model, reported) {
+			return core.Errorf(core.Forbidden, "%s is for model %s", key, *c.Model)
 		}
 		if len(c.WaitingOn) > 0 {
-			return fail(Forbidden, "%s waits on %s", key, strings.Join(c.WaitingOn, ", "))
+			return core.Errorf(core.Forbidden, "%s waits on %s", key, strings.Join(c.WaitingOn, ", "))
 		}
 		r, err := s.rules(ctx, tx, c.Repo)
 		if err != nil {
 			return err
 		}
-		if (c.Status == "queued" || isGoal(c)) && r.OnMissingAC && len(c.AC) == 0 {
-			_, err = s.setStatusCause(ctx, tx, c, "blocked", BlockMissingAC, "block", "missing acceptance criteria", by, dropPick)
+		if (c.Status == "queued" || core.IsGoal(c)) && r.OnMissingAC && len(c.AC) == 0 {
+			_, err = s.setStatusCause(ctx, tx, c, "blocked", core.BlockMissingAC, "block", "missing acceptance criteria", by, dropPick)
 			if err != nil {
 				return err
 			}
@@ -3091,8 +2692,8 @@ func (s *SQL) PickCard(ctx context.Context, key string, model *string, by Actor)
 }
 
 // holderWrite runs fn on a card held by by and returns the card afterwards.
-func (s *SQL) holderWrite(ctx context.Context, key string, by Actor, fn func(tx *sql.Tx, c Card, by Actor) error) (Card, error) {
-	var card Card
+func (s *SQL) holderWrite(ctx context.Context, key string, by core.Actor, fn func(tx *sql.Tx, c core.Card, by core.Actor) error) (core.Card, error) {
+	var card core.Card
 	err := s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
 		c, by, err := s.held(ctx, tx, key, by)
 		if err != nil {
@@ -3107,9 +2708,9 @@ func (s *SQL) holderWrite(ctx context.Context, key string, by Actor, fn func(tx 
 	return card, err
 }
 
-func (s *SQL) ReleaseCard(ctx context.Context, key, text string, by Actor) (Card, error) {
-	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
-		if err := maxRunes(text, "comment", MaxEventText); err != nil {
+func (s *SQL) ReleaseCard(ctx context.Context, key, text string, by core.Actor) (core.Card, error) {
+	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c core.Card, by core.Actor) error {
+		if err := core.CheckLength(text, "comment", core.MaxEventText); err != nil {
 			return err
 		}
 		body := strings.TrimSpace(text)
@@ -3124,8 +2725,8 @@ func (s *SQL) ReleaseCard(ctx context.Context, key, text string, by Actor) (Card
 	})
 }
 
-func (s *SQL) RenewCard(ctx context.Context, key string, by Actor) (Card, error) {
-	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
+func (s *SQL) RenewCard(ctx context.Context, key string, by core.Actor) (core.Card, error) {
+	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c core.Card, by core.Actor) error {
 		if err := s.touch(ctx, tx, key, by, "renew", "Renewed", "", ""); err != nil {
 			return err
 		}
@@ -3133,30 +2734,22 @@ func (s *SQL) RenewCard(ctx context.Context, key string, by Actor) (Card, error)
 	})
 }
 
-// holderMoves are the status moves a holder may make with SetStatus.
-var holderMoves = map[string]string{
-	"queued":     "planning",
-	"planning":   "processing",
-	"processing": "verifying",
-	"verifying":  "processing",
-}
-
-func (s *SQL) SetStatus(ctx context.Context, key, to, text string, by Actor) (Card, error) {
-	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
+func (s *SQL) SetStatus(ctx context.Context, key, to, text string, by core.Actor) (core.Card, error) {
+	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c core.Card, by core.Actor) error {
 		empty, err := s.isEmptyGoal(ctx, tx, c)
 		if err != nil {
 			return err
 		}
 		if empty && (c.Status != "queued" || to != "planning") {
-			return fail(Invalid, "an empty epic or story is planned and filed, not built: it moves only from queued to planning")
+			return core.Errorf(core.Invalid, "an empty epic or story is planned and filed, not built: it moves only from queued to planning")
 		}
-		if isGoal(c) && !empty {
-			return fail(Invalid, "an epic's or story's status is derived: pass or block its goal verification")
+		if core.IsGoal(c) && !empty {
+			return core.Errorf(core.Invalid, "an epic's or story's status is derived: pass or block its goal verification")
 		}
-		if holderMoves[c.Status] != to {
-			return fail(Invalid, "cannot move %s to %s", c.Status, to)
+		if core.HolderMoves[c.Status] != to {
+			return core.Errorf(core.Invalid, "cannot move %s to %s", c.Status, to)
 		}
-		body, err := requireText(text, "comment", MaxEventText)
+		body, err := core.RequireText(text, "comment", core.MaxEventText)
 		if err != nil {
 			return err
 		}
@@ -3169,15 +2762,15 @@ func (s *SQL) SetStatus(ctx context.Context, key, to, text string, by Actor) (Ca
 	})
 }
 
-func (s *SQL) FailVerify(ctx context.Context, key, text string, by Actor) (Card, error) {
-	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
-		if isGoal(c) {
-			return fail(Invalid, "a goal verification that fails blocks the epic or story: use card_block with the gaps")
+func (s *SQL) FailVerify(ctx context.Context, key, text string, by core.Actor) (core.Card, error) {
+	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c core.Card, by core.Actor) error {
+		if core.IsGoal(c) {
+			return core.Errorf(core.Invalid, "a goal verification that fails blocks the epic or story: use card_block with the gaps")
 		}
 		if c.Status != "verifying" {
-			return fail(Invalid, "only a verifying card can fail verification")
+			return core.Errorf(core.Invalid, "only a verifying card can fail verification")
 		}
-		body, err := requireText(text, "comment", MaxEventText)
+		body, err := core.RequireText(text, "comment", core.MaxEventText)
 		if err != nil {
 			return err
 		}
@@ -3190,20 +2783,20 @@ func (s *SQL) FailVerify(ctx context.Context, key, text string, by Actor) (Card,
 		if n >= r.MaxRetries {
 			to, extra = "blocked", dropPick
 		}
-		_, err = s.setStatusCause(ctx, tx, c, to, BlockRetryLimit, "fail", body, by, extra+resetMerge+fmt.Sprintf(", verify_failures = %d", n))
+		_, err = s.setStatusCause(ctx, tx, c, to, core.BlockRetryLimit, "fail", body, by, extra+resetMerge+fmt.Sprintf(", verify_failures = %d", n))
 		return err
 	})
 }
 
-func (s *SQL) RequestChanges(ctx context.Context, key, text string, by Actor) (Card, error) {
-	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
-		if isGoal(c) {
-			return fail(Invalid, "an epic or story has no pull request to review")
+func (s *SQL) RequestChanges(ctx context.Context, key, text string, by core.Actor) (core.Card, error) {
+	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c core.Card, by core.Actor) error {
+		if core.IsGoal(c) {
+			return core.Errorf(core.Invalid, "an epic or story has no pull request to review")
 		}
 		if c.Status != "verifying" {
-			return fail(Invalid, "only a verifying card can get requested changes")
+			return core.Errorf(core.Invalid, "only a verifying card can get requested changes")
 		}
-		body, err := requireText(text, "comment", MaxEventText)
+		body, err := core.RequireText(text, "comment", core.MaxEventText)
 		if err != nil {
 			return err
 		}
@@ -3215,11 +2808,11 @@ func (s *SQL) RequestChanges(ctx context.Context, key, text string, by Actor) (C
 		rounds := fmt.Sprintf(", review_rounds = %d", n)
 		if n >= r.MaxReviewRounds {
 			// the notice is an event of its own, so the reviewer's comment keeps its whole limit
-			b, err := s.setStatusCause(ctx, tx, c, "blocked", BlockReviewLimit, "block", body, by, dropPick+resetMerge+rounds)
+			b, err := s.setStatusCause(ctx, tx, c, "blocked", core.BlockReviewLimit, "block", body, by, dropPick+resetMerge+rounds)
 			if err != nil {
 				return err
 			}
-			return s.logEvent(ctx, tx, c.Key, b.UpdatedAt, System, "block",
+			return s.logEvent(ctx, tx, c.Key, b.UpdatedAt, core.System, "block",
 				fmt.Sprintf("Review round limit reached: changes requested %d of %d times (blocked.max_review_rounds); a human decides what happens next.",
 					n, r.MaxReviewRounds), "", "")
 		}
@@ -3228,16 +2821,16 @@ func (s *SQL) RequestChanges(ctx context.Context, key, text string, by Actor) (C
 	})
 }
 
-func (s *SQL) PassCard(ctx context.Context, key, text string, by Actor) (Card, error) {
-	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
+func (s *SQL) PassCard(ctx context.Context, key, text string, by core.Actor) (core.Card, error) {
+	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c core.Card, by core.Actor) error {
 		if c.Status != "verifying" {
-			return fail(Invalid, "only a verifying card can pass")
+			return core.Errorf(core.Invalid, "only a verifying card can pass")
 		}
-		body, err := requireText(text, "comment", MaxEventText)
+		body, err := core.RequireText(text, "comment", core.MaxEventText)
 		if err != nil {
 			return err
 		}
-		if isGoal(c) {
+		if core.IsGoal(c) {
 			_, err := s.setStatus(ctx, tx, c, "merged", "pass", body, by, dropPick+", passed_at = ?2")
 			return err
 		}
@@ -3253,14 +2846,13 @@ func (s *SQL) PassCard(ctx context.Context, key, text string, by Actor) (Card, e
 	})
 }
 
-func (s *SQL) BlockCard(ctx context.Context, key, text, cause string, by Actor) (Card, error) {
-	if cause == "" {
-		cause = BlockUnknown
-	} else if !slices.Contains(AgentBlockCauses, cause) {
-		return Card{}, fail(Invalid, "cause must be one of %s", strings.Join(AgentBlockCauses, ", "))
+func (s *SQL) BlockCard(ctx context.Context, key, text, cause string, by core.Actor) (core.Card, error) {
+	cause, err := core.AgentBlockCause(cause)
+	if err != nil {
+		return core.Card{}, err
 	}
-	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
-		body, err := requireText(text, "reason", MaxEventText)
+	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c core.Card, by core.Actor) error {
+		body, err := core.RequireText(text, "reason", core.MaxEventText)
 		if err != nil {
 			return err
 		}
@@ -3269,16 +2861,16 @@ func (s *SQL) BlockCard(ctx context.Context, key, text, cause string, by Actor) 
 	})
 }
 
-func (s *SQL) LinkCard(ctx context.Context, key string, branch, pr *string, by Actor) (Card, error) {
-	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c Card, by Actor) error {
+func (s *SQL) LinkCard(ctx context.Context, key string, branch, pr *string, by core.Actor) (core.Card, error) {
+	return s.holderWrite(ctx, key, by, func(tx *sql.Tx, c core.Card, by core.Actor) error {
 		if branch == nil && pr == nil {
-			return fail(Invalid, "branch or pr is required")
+			return core.Errorf(core.Invalid, "branch or pr is required")
 		}
-		b, err := checkLink(branch, checkBranch)
+		b, err := core.CheckLink(branch, core.CheckBranch)
 		if err != nil {
 			return err
 		}
-		p, err := checkLink(pr, checkPR)
+		p, err := core.CheckLink(pr, core.CheckPR)
 		if err != nil {
 			return err
 		}
@@ -3301,8 +2893,8 @@ func (s *SQL) LinkCard(ctx context.Context, key string, branch, pr *string, by A
 	})
 }
 
-func (s *SQL) StackCard(ctx context.Context, key string, base *string, by Actor) (Card, error) {
-	var card Card
+func (s *SQL) StackCard(ctx context.Context, key string, base *string, by core.Actor) (core.Card, error) {
+	var card core.Card
 	err := s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
 		c, held, err := s.actorWritable(ctx, tx, key, by)
 		if err != nil {
@@ -3310,10 +2902,10 @@ func (s *SQL) StackCard(ctx context.Context, key string, base *string, by Actor)
 		}
 		by = held
 		if c.Type != "task" && c.Type != "bug" {
-			return fail(Invalid, "only a task or bug can be stacked")
+			return core.Errorf(core.Invalid, "only a task or bug can be stacked")
 		}
 		if c.Status == "merged" || c.Status == "closed" {
-			return fail(Forbidden, "cannot stack a %s card", c.Status)
+			return core.Errorf(core.Forbidden, "cannot stack a %s card", c.Status)
 		}
 		var b *string
 		if base != nil && strings.TrimSpace(*base) != "" {
@@ -3323,7 +2915,7 @@ func (s *SQL) StackCard(ctx context.Context, key string, base *string, by Actor)
 			}
 			b = &k
 		}
-		if equalPtr(b, c.StackedOn) {
+		if core.EqualPtr(b, c.StackedOn) {
 			card, err = s.fullCard(ctx, tx, key)
 			return err
 		}
@@ -3346,29 +2938,29 @@ func (s *SQL) StackCard(ctx context.Context, key string, base *string, by Actor)
 
 // checkStack rejects a base that is c itself, missing, in another repo, not a task or bug,
 // closed, or stacked (through any chain) on c.
-func (s *SQL) checkStack(ctx context.Context, q querier, c Card, base string) error {
+func (s *SQL) checkStack(ctx context.Context, q querier, c core.Card, base string) error {
 	if base == c.Key {
-		return fail(Invalid, "a card cannot be stacked on itself")
+		return core.Errorf(core.Invalid, "a card cannot be stacked on itself")
 	}
 	b, err := s.mustFind(ctx, q, base)
 	if err != nil {
 		return err
 	}
 	if b.Repo != c.Repo {
-		return fail(CrossRepo, "base must be in the same repository")
+		return core.Errorf(core.CrossRepo, "base must be in the same repository")
 	}
 	if b.Type != "task" && b.Type != "bug" {
-		return fail(Invalid, "base %s is not a task or bug", base)
+		return core.Errorf(core.Invalid, "base %s is not a task or bug", base)
 	}
 	if b.Status == "closed" {
-		return fail(Invalid, "base %s is closed", base)
+		return core.Errorf(core.Invalid, "base %s is closed", base)
 	}
 	if b.Routine {
-		return fail(Invalid, "base %s is a routine task, which never stays merged", base)
+		return core.Errorf(core.Invalid, "base %s is a routine task, which never stays merged", base)
 	}
 	for seen := map[string]bool{b.Key: true}; b.StackedOn != nil; seen[b.Key] = true {
 		if *b.StackedOn == c.Key || seen[*b.StackedOn] {
-			return fail(Invalid, "stacking on %s would create a cycle", base)
+			return core.Errorf(core.Invalid, "stacking on %s would create a cycle", base)
 		}
 		if b, err = s.mustFind(ctx, q, *b.StackedOn); err != nil {
 			return err
@@ -3377,8 +2969,8 @@ func (s *SQL) checkStack(ctx context.Context, q querier, c Card, base string) er
 	return nil
 }
 
-func (s *SQL) DependCard(ctx context.Context, key string, deps []string, by Actor) (Card, error) {
-	var card Card
+func (s *SQL) DependCard(ctx context.Context, key string, deps []string, by core.Actor) (core.Card, error) {
+	var card core.Card
 	err := s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
 		c, held, err := s.actorWritable(ctx, tx, key, by)
 		if err != nil {
@@ -3386,7 +2978,7 @@ func (s *SQL) DependCard(ctx context.Context, key string, deps []string, by Acto
 		}
 		by = held
 		if c.Status == "merged" || c.Status == "closed" {
-			return fail(Forbidden, "cannot change the dependencies of a %s card", c.Status)
+			return core.Errorf(core.Forbidden, "cannot change the dependencies of a %s card", c.Status)
 		}
 		d, err := s.checkDeps(ctx, tx, c, deps)
 		if err != nil {
@@ -3416,7 +3008,7 @@ func (s *SQL) DependCard(ctx context.Context, key string, deps []string, by Acto
 // checkDeps normalises deps (trimmed, upper-cased, blanks and repeats dropped, in order) for
 // card c, which has no key yet when it is new. c must be a task or bug, and each dependency
 // another task or bug of c's repository that is not closed, with no chain leading back to c.
-func (s *SQL) checkDeps(ctx context.Context, q querier, c Card, deps []string) ([]string, error) {
+func (s *SQL) checkDeps(ctx context.Context, q querier, c core.Card, deps []string) ([]string, error) {
 	out := []string{}
 	for _, d := range deps {
 		k := strings.ToUpper(strings.TrimSpace(d))
@@ -3428,30 +3020,30 @@ func (s *SQL) checkDeps(ctx context.Context, q querier, c Card, deps []string) (
 		return out, nil
 	}
 	if c.Type != "task" && c.Type != "bug" {
-		return nil, fail(Invalid, "only a task or bug can depend on other cards")
+		return nil, core.Errorf(core.Invalid, "only a task or bug can depend on other cards")
 	}
-	if len(out) > MaxDepends {
-		return nil, fail(Invalid, "a card may depend on at most %d cards", MaxDepends)
+	if len(out) > core.MaxDepends {
+		return nil, core.Errorf(core.Invalid, "a card may depend on at most %d cards", core.MaxDepends)
 	}
 	for _, k := range out {
 		if k == c.Key {
-			return nil, fail(Invalid, "a card cannot depend on itself")
+			return nil, core.Errorf(core.Invalid, "a card cannot depend on itself")
 		}
 		d, err := s.mustFind(ctx, q, k)
 		if err != nil {
 			return nil, err
 		}
 		if d.Repo != c.Repo {
-			return nil, fail(CrossRepo, "dependency %s must be in the same repository", k)
+			return nil, core.Errorf(core.CrossRepo, "dependency %s must be in the same repository", k)
 		}
 		if d.Type != "task" && d.Type != "bug" {
-			return nil, fail(Invalid, "dependency %s is not a task or bug", k)
+			return nil, core.Errorf(core.Invalid, "dependency %s is not a task or bug", k)
 		}
 		if d.Status == "closed" {
-			return nil, fail(Invalid, "dependency %s is closed", k)
+			return nil, core.Errorf(core.Invalid, "dependency %s is closed", k)
 		}
 		if d.Routine {
-			return nil, fail(Invalid, "dependency %s is a routine task, which never stays done", k)
+			return nil, core.Errorf(core.Invalid, "dependency %s is a routine task, which never stays done", k)
 		}
 	}
 	if c.Key == "" {
@@ -3463,7 +3055,7 @@ func (s *SQL) checkDeps(ctx context.Context, q querier, c Card, deps []string) (
 		k := todo[len(todo)-1]
 		todo = todo[:len(todo)-1]
 		if k == c.Key {
-			return nil, fail(Invalid, "depending on %s would create a cycle", strings.Join(out, ", "))
+			return nil, core.Errorf(core.Invalid, "depending on %s would create a cycle", strings.Join(out, ", "))
 		}
 		if seen[k] {
 			continue
@@ -3480,16 +3072,16 @@ func (s *SQL) checkDeps(ctx context.Context, q querier, c Card, deps []string) (
 
 // noDependents rejects turning c into an epic or story, or a routine task, while it has
 // dependencies or other cards depend on it; then says what may not change.
-func (s *SQL) noDependents(ctx context.Context, q querier, c Card, then string) error {
+func (s *SQL) noDependents(ctx context.Context, q querier, c core.Card, then string) error {
 	if len(c.DependsOn) > 0 {
-		return fail(Invalid, "a card with dependencies must stay a task or bug")
+		return core.Errorf(core.Invalid, "a card with dependencies must stay a task or bug")
 	}
 	keys, err := s.keys(ctx, q, "repo = ? AND depends_on LIKE ?", c.Repo, `%"`+c.Key+`"%`)
 	if err != nil {
 		return err
 	}
 	if len(keys) > 0 {
-		return fail(Invalid, "%s depends on this card, so %s", strings.Join(keys, ", "), then)
+		return core.Errorf(core.Invalid, "%s depends on this card, so %s", strings.Join(keys, ", "), then)
 	}
 	return nil
 }
@@ -3519,7 +3111,7 @@ var shaPattern = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 // SetVerifyBase records the default-branch head at the card's move to verifying; nil clears it. No event is logged.
 func (s *SQL) SetVerifyBase(ctx context.Context, key string, sha *string) error {
 	if sha != nil && !shaPattern.MatchString(*sha) {
-		return fail(Invalid, "verify base must be a 40 or 64 hex digit commit SHA")
+		return core.Errorf(core.Invalid, "verify base must be a 40 or 64 hex digit commit SHA")
 	}
 	return s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, s.q("UPDATE cards SET verify_base = ? WHERE key = ?"), sha, key)
@@ -3527,8 +3119,8 @@ func (s *SQL) SetVerifyBase(ctx context.Context, key string, sha *string) error 
 	})
 }
 
-func (s *SQL) MergeDue(ctx context.Context, repo string) ([]Card, []string, error) {
-	var due []Card
+func (s *SQL) MergeDue(ctx context.Context, repo string) ([]core.Card, []string, error) {
+	var due []core.Card
 	open := []string{}
 	err := s.read(ctx, func(q querier) error {
 		if err := s.mustRepo(ctx, q, repo); err != nil {
@@ -3558,43 +3150,28 @@ const waiting = "EXISTS (SELECT 1 FROM cards b WHERE b.key = cards.stacked_on AN
 
 // awaitingRules matches a card blocked while its rules change waits on a human's review: the
 // merge check scans it on every check, counting none, and merges it once its trailer lands.
-const awaitingRules = "status = 'blocked' AND block_cause = '" + BlockRulesChange + "'"
+const awaitingRules = "status = 'blocked' AND block_cause = '" + core.BlockRulesChange + "'"
 
-// mergeable reports whether c may merge on a landing: a passed verifying card with strict, any
-// open card without, and in both a card blocked on a rules change.
-func mergeable(c Card, strict bool) bool {
-	if c.Routine && (c.Status == "initial" || c.Status == "queued") {
-		return false
-	}
-	if c.Status == "blocked" {
-		return c.BlockCause != nil && *c.BlockCause == BlockRulesChange
-	}
-	if strict {
-		return c.Status == "verifying" && c.PassedAt != nil
-	}
-	return slices.Contains(OpenStatuses, c.Status)
-}
-
-func (s *SQL) MergeReport(ctx context.Context, repo string, landed, checked []string, by Actor) (MergeResult, error) {
-	scan := MergeScan{Checked: checked}
+func (s *SQL) MergeReport(ctx context.Context, repo string, landed, checked []string, by core.Actor) (core.MergeResult, error) {
+	scan := core.MergeScan{Checked: checked}
 	for _, k := range landed {
-		scan.Landed = append(scan.Landed, Landing{Key: k})
+		scan.Landed = append(scan.Landed, core.Landing{Key: k})
 	}
 	return s.mergeReport(ctx, repo, scan, false, by)
 }
 
-func (s *SQL) MergeCheck(ctx context.Context, repo string, scan MergeScan, by Actor) (MergeResult, error) {
+func (s *SQL) MergeCheck(ctx context.Context, repo string, scan core.MergeScan, by core.Actor) (core.MergeResult, error) {
 	return s.mergeReport(ctx, repo, scan, true, by)
 }
 
 // mergeReport merges scan's landed cards and counts a check for its other checked cards. With
 // strict a landed card must be passed, verifying and still have the verify base it was scanned from.
-func (s *SQL) mergeReport(ctx context.Context, repo string, scan MergeScan, strict bool, by Actor) (MergeResult, error) {
-	by, err := workerActor(by)
+func (s *SQL) mergeReport(ctx context.Context, repo string, scan core.MergeScan, strict bool, by core.Actor) (core.MergeResult, error) {
+	by, err := core.WorkerActor(by)
 	if err != nil {
-		return MergeResult{}, err
+		return core.MergeResult{}, err
 	}
-	res := MergeResult{Merged: []string{}, Counted: []string{}, Blocked: []string{}, Skipped: []string{}, Restarted: []string{}}
+	res := core.MergeResult{Merged: []string{}, Counted: []string{}, Blocked: []string{}, Skipped: []string{}, Restarted: []string{}}
 	err = s.write(ctx, repo, func(tx *sql.Tx) error {
 		if err := s.mustRepo(ctx, tx, repo); err != nil {
 			return err
@@ -3604,9 +3181,9 @@ func (s *SQL) mergeReport(ctx context.Context, repo string, scan MergeScan, stri
 			return err
 		}
 		// load returns the repo's task or bug with key, or ok false when there is none.
-		load := func(key string) (Card, bool, error) {
+		load := func(key string) (core.Card, bool, error) {
 			c, err := s.writable(ctx, tx, key)
-			if CodeOf(err) == NotFound {
+			if core.CodeOf(err) == core.NotFound {
 				return c, false, nil
 			}
 			if err != nil {
@@ -3623,7 +3200,7 @@ func (s *SQL) mergeReport(ctx context.Context, repo string, scan MergeScan, stri
 				return err
 			}
 			if ok {
-				ok = mergeable(c, strict) && (!strict || equalPtr(c.VerifyBase, l.Base))
+				ok = core.Mergeable(c, strict) && (!strict || core.EqualPtr(c.VerifyBase, l.Base))
 			}
 			if !ok {
 				res.Skipped = append(res.Skipped, key)
@@ -3677,7 +3254,7 @@ func (s *SQL) mergeReport(ctx context.Context, repo string, scan MergeScan, stri
 			n := c.MergeChecks + 1
 			if n >= r.MergeLimit {
 				text := fmt.Sprintf("Not landed after %d merge checks", n) + note
-				if _, err := s.setStatusCause(ctx, tx, c, "blocked", BlockMergeLimit, "block", text, by, dropPick+fmt.Sprintf(", merge_checks = %d", n)); err != nil {
+				if _, err := s.setStatusCause(ctx, tx, c, "blocked", core.BlockMergeLimit, "block", text, by, dropPick+fmt.Sprintf(", merge_checks = %d", n)); err != nil {
 					return err
 				}
 				res.Blocked = append(res.Blocked, key)
@@ -3695,13 +3272,13 @@ func (s *SQL) mergeReport(ctx context.Context, repo string, scan MergeScan, stri
 		return nil
 	})
 	if err != nil {
-		return MergeResult{}, err
+		return core.MergeResult{}, err
 	}
 	return res, nil
 }
 
 // touch logs one event and sets the card's updated_at to its time.
-func (s *SQL) touch(ctx context.Context, tx *sql.Tx, key string, by Actor, kind, text, from, to string) error {
+func (s *SQL) touch(ctx context.Context, tx *sql.Tx, key string, by core.Actor, kind, text, from, to string) error {
 	at := s.stamp()
 	if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET updated_at = ? WHERE key = ?"), at, key); err != nil {
 		return err
@@ -3709,7 +3286,7 @@ func (s *SQL) touch(ctx context.Context, tx *sql.Tx, key string, by Actor, kind,
 	return s.logEvent(ctx, tx, key, at, by, kind, text, from, to)
 }
 
-func (s *SQL) logEvent(ctx context.Context, tx *sql.Tx, key, at string, by Actor, kind, text, from, to string) error {
+func (s *SQL) logEvent(ctx context.Context, tx *sql.Tx, key, at string, by core.Actor, kind, text, from, to string) error {
 	_, err := tx.ExecContext(ctx,
 		s.q("INSERT INTO activity (card, at, actor_kind, actor_name, actor_member, kind, text, from_status, to_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"),
 		key, at, by.Kind, by.Name, cmp.Or(by.Member, tokenMember(ctx)), kind, text, nullable(from), nullable(to))
@@ -3749,34 +3326,34 @@ func (s *SQL) renumber(ctx context.Context, tx *sql.Tx, order []string) error {
 	return nil
 }
 
-func (s *SQL) mustFind(ctx context.Context, q querier, key string) (Card, error) {
+func (s *SQL) mustFind(ctx context.Context, q querier, key string) (core.Card, error) {
 	cards, err := s.loadCards(ctx, q, "key = ?", key)
 	if err != nil {
-		return Card{}, err
+		return core.Card{}, err
 	}
 	if len(cards) == 0 {
-		return Card{}, fail(NotFound, "card %s not found", key)
+		return core.Card{}, core.Errorf(core.NotFound, "card %s not found", key)
 	}
 	return cards[0], nil
 }
 
 // fullCard is mustFind with the card's activity, for a method that returns one card.
-func (s *SQL) fullCard(ctx context.Context, q querier, key string) (Card, error) {
+func (s *SQL) fullCard(ctx context.Context, q querier, key string) (core.Card, error) {
 	c, err := s.mustFind(ctx, q, key)
 	if err != nil {
-		return Card{}, err
+		return core.Card{}, err
 	}
 	c.Activity, err = s.exportActivity(ctx, q, key)
 	return c, err
 }
 
-func (s *SQL) ranked(ctx context.Context, q querier, repo string) ([]Card, error) {
+func (s *SQL) ranked(ctx context.Context, q querier, repo string) ([]core.Card, error) {
 	return s.loadCards(ctx, q, "repo = ?", repo)
 }
 
 // loadCards returns the cards matching where in rank order, each with an epic's or story's
 // derived status and without its activity (see fullCard).
-func (s *SQL) loadCards(ctx context.Context, q querier, where string, args ...any) ([]Card, error) {
+func (s *SQL) loadCards(ctx context.Context, q querier, where string, args ...any) ([]core.Card, error) {
 	where = "(" + where + ")" + hashScope(ctx, "repo")
 	cards, err := s.scanCards(ctx, q, "SELECT "+cardCols+", (SELECT p.type FROM cards AS p WHERE p.key = cards.parent) FROM cards WHERE "+where+" ORDER BY rank, id", args...)
 	if err != nil {
@@ -3806,16 +3383,16 @@ func (s *SQL) loadCards(ctx context.Context, q querier, where string, args ...an
 	return cards, nil
 }
 
-func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...any) ([]Card, error) {
+func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...any) ([]core.Card, error) {
 	rows, err := q.QueryContext(ctx, s.q(query), args...)
 	if err != nil {
 		return nil, err
 	}
 	defer closeQuietly(rows)
-	cards := []Card{}
+	cards := []core.Card{}
 	var leases []sql.NullString
 	for rows.Next() {
-		var c Card
+		var c core.Card
 		var ac string
 		var pickAt, pickAgent, leaseAt, issueURL sql.NullString
 		var pickModel *string
@@ -3832,9 +3409,9 @@ func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...an
 			return nil, err
 		}
 		if parentType.Valid {
-			c.HierarchyViolation = nullable(placement(c.Type, &parentType.String))
+			c.HierarchyViolation = nullable(core.Placement(c.Type, &parentType.String))
 		}
-		c.ShortKey = "CO-" + strconv.Itoa(c.ID)
+		c.ShortKey = core.ShortKey(c.ID)
 		c.DependsOn, c.WaitingOn, c.ClosedDeps = []string{}, []string{}, []string{}
 		if deps.Valid {
 			if err := json.Unmarshal([]byte(deps.String), &c.DependsOn); err != nil {
@@ -3842,9 +3419,9 @@ func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...an
 			}
 		}
 		if issueNumber.Valid {
-			c.Issue = &Issue{Number: int(issueNumber.Int64), URL: issueURL.String}
+			c.Issue = &core.Issue{Number: int(issueNumber.Int64), URL: issueURL.String}
 			if syncError.Valid {
-				c.Issue.Sync = &SyncState{Error: syncError.String, Attempts: syncAttempts, NextAt: syncAt.String}
+				c.Issue.Sync = &core.SyncState{Error: syncError.String, Attempts: syncAttempts, NextAt: syncAt.String}
 			}
 		}
 		if err := json.Unmarshal([]byte(ac), &c.AC); err != nil {
@@ -3854,13 +3431,13 @@ func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...an
 			c.AC = []string{}
 		}
 		if pickAt.Valid {
-			c.Pick = &Pick{At: pickAt.String, Agent: pickAgent.String, Model: pickModel}
+			c.Pick = &core.Pick{At: pickAt.String, Agent: pickAgent.String, Model: pickModel}
 		}
 		if queueAt.Valid {
-			c.LastQueue = &EventRef{At: queueAt.String, Actor: Actor{Kind: queueKind.String, Name: queueName.String}}
+			c.LastQueue = &core.EventRef{At: queueAt.String, Actor: core.Actor{Kind: queueKind.String, Name: queueName.String}}
 		}
 		if blockAt.Valid {
-			c.LastBlock = &EventRef{At: blockAt.String, Actor: Actor{Kind: blockKind.String, Name: blockName.String}, Text: blockText.String}
+			c.LastBlock = &core.EventRef{At: blockAt.String, Actor: core.Actor{Kind: blockKind.String, Name: blockName.String}, Text: blockText.String}
 		}
 		cards = append(cards, c)
 		leases = append(leases, leaseAt)
@@ -3881,7 +3458,7 @@ func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...an
 // neither merged nor passed (verifying with passedAt), and its ClosedDeps, those closed. A
 // dependency closed after it passed or merged (a pass event, or an event moving it to merged) is
 // done.
-func (s *SQL) waiting(ctx context.Context, q querier, cards []Card) error {
+func (s *SQL) waiting(ctx context.Context, q querier, cards []core.Card) error {
 	var want []any
 	seen := map[string]bool{}
 	for _, c := range cards {
@@ -3936,7 +3513,7 @@ func (s *SQL) waiting(ctx context.Context, q querier, cards []Card) error {
 
 // expire sets each pick's lease end from its repo's handle time and drops the
 // picks whose lease has run out.
-func (s *SQL) expire(ctx context.Context, q querier, cards []Card, leases []sql.NullString) error {
+func (s *SQL) expire(ctx context.Context, q querier, cards []core.Card, leases []sql.NullString) error {
 	now := s.now().UTC()
 	handle := map[string]time.Duration{}
 	for i := range cards {

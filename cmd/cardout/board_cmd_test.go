@@ -9,6 +9,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
 )
 
@@ -20,13 +21,13 @@ func TestExportImportCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repo, err := src.CreateRepo(ctx, store.NewRepo{URL: "https://example.invalid/cli/export", Name: "cli"})
+	repo, err := src.CreateRepo(ctx, core.NewRepo{URL: "https://example.invalid/cli/export", Name: "cli"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	card, err := src.CreateCard(ctx, store.NewCard{
+	card, err := src.CreateCard(ctx, core.NewCard{
 		Repo: repo.Hash, Type: "task", Subject: "keep", AC: []string{"round trip"},
-	}, store.Actor{Kind: "human", Name: "ada"})
+	}, core.Actor{Kind: "human", Name: "ada"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +71,7 @@ func TestExportImportCommands(t *testing.T) {
 
 	t.Setenv(dbDSNEnv, dstPath)
 	err = (&ImportCmd{File: out, OnConflict: "refuse"}).Run(zerolog.Nop())
-	if store.CodeOf(err) != store.Conflict || !strings.Contains(err.Error(), "replace") {
+	if core.CodeOf(err) != core.Conflict || !strings.Contains(err.Error(), "replace") {
 		t.Fatalf("second import = %v", err)
 	}
 }

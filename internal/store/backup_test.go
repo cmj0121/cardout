@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // backupBoard is a SQLite board with a sealed repo token, a workspace key, an agent token
@@ -33,12 +35,12 @@ func newBackupBoard(t *testing.T) backupBoard {
 	}
 	t.Cleanup(func() { s.Close() })
 	addRepo(t, s, repoA, "cmj/cardout")
-	mustCreate(t, s, NewCard{Repo: repoA, Type: "task", Subject: "kept"})
-	if _, err := s.CreateRepo(context.Background(), NewRepo{URL: "https://github.com/cmj/private", Token: new("ghp_secret")}); err != nil {
+	mustCreate(t, s, core.NewCard{Repo: repoA, Type: "task", Subject: "kept"})
+	if _, err := s.CreateRepo(context.Background(), core.NewRepo{URL: "https://github.com/cmj/private", Token: new("ghp_secret")}); err != nil {
 		t.Fatal(err)
 	}
-	addAlice(t, s, RoleMember)
-	_, value := newToken(t, s, NewAgentToken{UserID: alice, Name: "ci", Access: AccessWrite, AllRepos: true})
+	addAlice(t, s, core.RoleMember)
+	_, value := newToken(t, s, core.NewAgentToken{UserID: alice, Name: "ci", Access: core.AccessWrite, AllRepos: true})
 	return backupBoard{cfg: cfg, s: s, token: value, cookie: signIn(t, s, "octo", "tok_secret")}
 }
 
@@ -116,7 +118,7 @@ func TestBackupWhileWriting(t *testing.T) {
 				return
 			default:
 			}
-			if _, err := b.s.CreateCard(ctx, NewCard{Repo: repoA, Type: "task", Subject: "busy"}, human); err != nil {
+			if _, err := b.s.CreateCard(ctx, core.NewCard{Repo: repoA, Type: "task", Subject: "busy"}, human); err != nil {
 				t.Error(err)
 				return
 			}
@@ -146,12 +148,12 @@ func TestBackupRefuses(t *testing.T) {
 	if err := os.WriteFile(dst, []byte("keep"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	wantCode(t, Backup(ctx, b.cfg, dst), Invalid)
+	wantCode(t, Backup(ctx, b.cfg, dst), core.Invalid)
 	if got, _ := os.ReadFile(dst); string(got) != "keep" {
 		t.Fatalf("existing file overwritten: %q", got)
 	}
-	wantCode(t, Backup(ctx, Config{Driver: "sqlite", DSN: filepath.Join(t.TempDir(), "none.db")}, dst+"2"), NotFound)
-	wantCode(t, Backup(ctx, Config{Driver: "postgres", DSN: "postgres://x"}, dst+"3"), Invalid)
+	wantCode(t, Backup(ctx, Config{Driver: "sqlite", DSN: filepath.Join(t.TempDir(), "none.db")}, dst+"2"), core.NotFound)
+	wantCode(t, Backup(ctx, Config{Driver: "postgres", DSN: "postgres://x"}, dst+"3"), core.Invalid)
 }
 
 func TestRestoreKeepsBoardTokensAndSessions(t *testing.T) {
@@ -161,7 +163,7 @@ func TestRestoreKeepsBoardTokensAndSessions(t *testing.T) {
 	if err := Backup(ctx, b.cfg, backup); err != nil {
 		t.Fatal(err)
 	}
-	mustCreate(t, b.s, NewCard{Repo: repoA, Type: "task", Subject: "after the backup"})
+	mustCreate(t, b.s, core.NewCard{Repo: repoA, Type: "task", Subject: "after the backup"})
 	if err := b.s.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +180,7 @@ func TestRestoreKeepsBoardTokensAndSessions(t *testing.T) {
 	}
 
 	s := openConfig(t, b.cfg, WithSecret(testBox(t, strings.Repeat("k", 32))))
-	cards, err := s.ListCards(ctx, CardFilter{Repo: repoA})
+	cards, err := s.ListCards(ctx, core.CardFilter{Repo: repoA})
 	if err != nil || len(cards) != 1 || cards[0].Subject != "kept" {
 		t.Fatalf("cards = %+v, %v", cards, err)
 	}
@@ -225,7 +227,7 @@ func TestRestoreRefusesABadBackup(t *testing.T) {
 	}
 	db.Close()
 	_, err = Restore(ctx, b.cfg, empty, now)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 
 	newer := filepath.Join(dir, "newer.db")
 	if err := Backup(ctx, b.cfg, newer); err != nil {
@@ -240,10 +242,10 @@ func TestRestoreRefusesABadBackup(t *testing.T) {
 	}
 	db.Close()
 	_, err = Restore(ctx, b.cfg, newer, now)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 
 	_, err = Restore(ctx, Config{Driver: "postgres", DSN: "postgres://x"}, newer, now)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	if left, _ := filepath.Glob(b.cfg.DSN + ".pre-restore-*"); len(left) != 0 {
 		t.Fatalf("a refused restore touched the database: %v", left)
 	}
@@ -284,7 +286,7 @@ func TestSnapshotKeepsTheNewest(t *testing.T) {
 	}
 	b := newBackupBoard(t)
 	_, err := Snapshot(ctx, b.cfg, dir, 0, time.Now())
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	start := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
 	var made []string
 	for i := range 4 {

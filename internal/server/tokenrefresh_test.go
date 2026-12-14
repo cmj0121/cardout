@@ -14,6 +14,7 @@ import (
 	"github.com/rs/zerolog"
 	"golang.org/x/oauth2"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store"
@@ -70,7 +71,7 @@ type refreshEnv struct {
 	now    time.Time
 }
 
-func newRefreshEnv(t *testing.T, a store.GitHubAccount) *refreshEnv {
+func newRefreshEnv(t *testing.T, a core.GitHubAccount) *refreshEnv {
 	t.Helper()
 	box, err := secret.New(strings.Repeat("k", 32))
 	if err != nil {
@@ -92,7 +93,7 @@ func newRefreshEnv(t *testing.T, a store.GitHubAccount) *refreshEnv {
 	return e
 }
 
-func (e *refreshEnv) grant(t *testing.T) store.AccountGrant {
+func (e *refreshEnv) grant(t *testing.T) core.AccountGrant {
 	t.Helper()
 	g, err := e.st.AccountGrant(context.Background(), "octocat")
 	if err != nil {
@@ -102,9 +103,9 @@ func (e *refreshEnv) grant(t *testing.T) store.AccountGrant {
 }
 
 // expiring is an App user token ghu_0 with its refresh token ghr_0, the token expiring in left.
-func expiring(left time.Duration) store.GitHubAccount {
+func expiring(left time.Duration) core.GitHubAccount {
 	now := time.Now()
-	return store.GitHubAccount{Token: "ghu_0", RefreshToken: "ghr_0", TokenExpiry: now.Add(left), RefreshExpiry: now.Add(180 * 24 * time.Hour)}
+	return core.GitHubAccount{Token: "ghu_0", RefreshToken: "ghr_0", TokenExpiry: now.Add(left), RefreshExpiry: now.Add(180 * 24 * time.Hour)}
 }
 
 // A token about to expire is renewed once; the new grant is stored and used until it nears its end.
@@ -136,7 +137,7 @@ func TestAccountTokenRenewsBeforeExpiry(t *testing.T) {
 
 // A token that does not expire, or one with no refresh token, is used as it is: no call to GitHub.
 func TestAccountTokenWithoutExpiryUnchanged(t *testing.T) {
-	for name, a := range map[string]store.GitHubAccount{
+	for name, a := range map[string]core.GitHubAccount{
 		"no expiry":        {Token: "gho_plain"},
 		"no refresh token": {Token: "gho_plain", TokenExpiry: time.Now().Add(-time.Hour)},
 	} {
@@ -231,7 +232,7 @@ func TestRepoReadRenewsRefusedLoginToken(t *testing.T) {
 	e := newRefreshEnv(t, expiring(time.Hour))
 	ctx := context.Background()
 	login := "octocat"
-	repo, err := e.st.CreateRepo(ctx, store.NewRepo{URL: "https://github.com/cmj/a", TokenLogin: &login})
+	repo, err := e.st.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/cmj/a", TokenLogin: &login})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +240,7 @@ func TestRepoReadRenewsRefusedLoginToken(t *testing.T) {
 	mc := NewMergeChecker(e.st, rd, NewBroker(zerolog.Nop()), zerolog.Nop())
 	mc.creds.accounts = e.tokens
 	r, ok, err := mc.refresh(ctx, repo.Hash)
-	if err != nil || !ok || r.ReadStatus != store.ReadOK {
+	if err != nil || !ok || r.ReadStatus != core.ReadOK {
 		t.Fatalf("refresh = %s, %v, %v; want readable after renewal", r.ReadStatus, ok, err)
 	}
 	if probes := rd.probed(); len(probes) != 1 || probes[0].Token != "ghu_1" {
@@ -254,7 +255,7 @@ func TestRepoReadRenewsRefusedLoginToken(t *testing.T) {
 	e.gh.n = 99 // ghr_1 is no longer live
 	e.gh.mu.Unlock()
 	r, ok, _ = mc.refresh(ctx, repo.Hash)
-	if ok || r.ReadStatus != store.ReadUnreadable || r.LastReadError == nil || !strings.Contains(*r.LastReadError, gitsrc.ReasonAuth) {
+	if ok || r.ReadStatus != core.ReadUnreadable || r.LastReadError == nil || !strings.Contains(*r.LastReadError, gitsrc.ReasonAuth) {
 		t.Fatalf("refresh with a refused refresh token = %s %v, want unreadable with auth", r.ReadStatus, r.LastReadError)
 	}
 }
@@ -287,7 +288,7 @@ func TestSignInStoresRefreshToken(t *testing.T) {
 // answers its token: the refresh token it spent is not taken for a revoked one.
 func TestAccountTokenRefusedAfterAnotherRenewal(t *testing.T) {
 	e := newRefreshEnv(t, expiring(-time.Minute))
-	other := store.AccountGrant{Token: "ghu_9", RefreshToken: "ghr_9", TokenExpiry: time.Now().Add(8 * time.Hour)}
+	other := core.AccountGrant{Token: "ghu_9", RefreshToken: "ghr_9", TokenExpiry: time.Now().Add(8 * time.Hour)}
 	e.tokens.refresh = func(ctx context.Context, _ string) (*oauth2.Token, error) {
 		if _, err := e.st.SetAccountGrant(ctx, "octocat", "ghr_0", other); err != nil {
 			t.Error(err)

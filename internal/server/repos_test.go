@@ -10,6 +10,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store"
@@ -64,7 +65,7 @@ func TestImportRepo(t *testing.T) {
 	if p := e.rd.probed(); len(p) == 0 || p[0] != (gitsrc.Source{URL: url, GitHub: true, Token: testToken}) {
 		t.Errorf("probes = %+v", p)
 	}
-	rules := ok[store.Rules](t, e, "GET", "/api/v1/repos/"+repoA+"/rules", "", 200)
+	rules := ok[core.Rules](t, e, "GET", "/api/v1/repos/"+repoA+"/rules", "", 200)
 	if !slices.Equal(rules.Verify, []string{"make test"}) || rules.DefaultBranch != "main" {
 		t.Errorf("rules = %+v", rules)
 	}
@@ -85,7 +86,7 @@ func TestImportRepoRejected(t *testing.T) {
 	if n := len(e.rd.probed()); n != before {
 		t.Errorf("rejected bodies probed %d times", n-before)
 	}
-	if got := ok[[]store.Repo](t, e, "GET", "/api/v1/repos", "", 200); len(got) != 0 {
+	if got := ok[[]core.Repo](t, e, "GET", "/api/v1/repos", "", 200); len(got) != 0 {
 		t.Errorf("stored = %+v, want nothing", got)
 	}
 }
@@ -93,7 +94,7 @@ func TestImportRepoRejected(t *testing.T) {
 func TestPatchRepo(t *testing.T) {
 	e := newSecretAPI(t)
 	const url = "https://github.com/cmj/cardout"
-	ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"url":"`+url+`"}`, 201)
+	ok[core.Repo](t, e, "POST", "/api/v1/repos", `{"url":"`+url+`"}`, 201)
 	path := "/api/v1/repos/" + repoA
 
 	probes := len(e.rd.probed())
@@ -116,12 +117,12 @@ func TestPatchRepo(t *testing.T) {
 	e.rd.setErr(url, &gitsrc.ReadError{Reason: gitsrc.ReasonAuth})
 	e.fail(t, "PATCH", path, `{"token":"bad"}`, "invalid")
 	e.rd.setErr(url, nil)
-	ok[store.Repo](t, e, "POST", path+"/refresh", "", 200)
+	ok[core.Repo](t, e, "POST", path+"/refresh", "", 200)
 	if p := e.rd.probed(); p[len(p)-1].Token != testToken {
 		t.Errorf("read after a refused token used %+v", p[len(p)-1])
 	}
 
-	if r := ok[store.Repo](t, e, "PATCH", path, `{"token":null}`, 200); r.HasToken || r.ReadStatus != "ok" {
+	if r := ok[core.Repo](t, e, "PATCH", path, `{"token":null}`, 200); r.HasToken || r.ReadStatus != "ok" {
 		t.Errorf("remove token = %+v", r)
 	}
 
@@ -141,7 +142,7 @@ func TestPatchLegacyRepo(t *testing.T) {
 	e := newSecretAPI(t)
 	e.legacyRepo(t, repoB)
 	path := "/api/v1/repos/" + repoB
-	if r := ok[[]store.Repo](t, e, "GET", "/api/v1/repos", "", 200); len(r) != 1 || r[0].ReadStatus != "no_url" || r[0].URL != nil {
+	if r := ok[[]core.Repo](t, e, "GET", "/api/v1/repos", "", 200); len(r) != 1 || r[0].ReadStatus != "no_url" || r[0].URL != nil {
 		t.Fatalf("legacy = %+v", r)
 	}
 	e.fail(t, "POST", path+"/refresh", "", "invalid")
@@ -151,7 +152,7 @@ func TestPatchLegacyRepo(t *testing.T) {
 	e.fail(t, "PATCH", path, `{"url":"https://github.com/cmj/legacy"}`, "invalid")
 	e.rd.setErr("https://github.com/cmj/legacy", nil)
 
-	r := ok[store.Repo](t, e, "PATCH", path, `{"url":"git@github.com:cmj/legacy.git","token":"`+testToken+`"}`, 200)
+	r := ok[core.Repo](t, e, "PATCH", path, `{"url":"git@github.com:cmj/legacy.git","token":"`+testToken+`"}`, 200)
 	if r.URL == nil || *r.URL != "https://github.com/cmj/legacy" || !r.HasToken || r.ReadStatus != "ok" {
 		t.Errorf("add url = %+v", r)
 	}
@@ -160,36 +161,36 @@ func TestPatchLegacyRepo(t *testing.T) {
 func TestRefreshRepo(t *testing.T) {
 	e := newAPI(t)
 	const url = "https://example.invalid/cmj/cardout"
-	ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"url":"`+url+`"}`, 201)
+	ok[core.Repo](t, e, "POST", "/api/v1/repos", `{"url":"`+url+`"}`, 201)
 	path := "/api/v1/repos/" + repoA + "/refresh"
 
 	e.rd.setFile(url, "version: 1\nhandle_time: 2h\n")
-	if r := ok[store.Repo](t, e, "POST", path, "", 200); r.ReadStatus != "ok" || r.LastReadError != nil ||
+	if r := ok[core.Repo](t, e, "POST", path, "", 200); r.ReadStatus != "ok" || r.LastReadError != nil ||
 		r.LastCheckAt == nil || r.NextCheckAt == nil {
 		t.Errorf("refresh = %+v", r)
 	} else if last, next := parseAt(t, *r.LastCheckAt), parseAt(t, *r.NextCheckAt); next.Sub(last) != 15*time.Minute {
 		t.Errorf("refresh next check %v after the last", next.Sub(last))
 	}
-	if repos := ok[[]store.Repo](t, e, "GET", "/api/v1/repos", "", 200); len(repos) != 1 || repos[0].NextCheckAt == nil {
+	if repos := ok[[]core.Repo](t, e, "GET", "/api/v1/repos", "", 200); len(repos) != 1 || repos[0].NextCheckAt == nil {
 		t.Errorf("list repos = %+v", repos)
 	}
-	if rules := ok[store.Rules](t, e, "GET", "/api/v1/repos/"+repoA+"/rules", "", 200); rules.HandleTime != 120 {
+	if rules := ok[core.Rules](t, e, "GET", "/api/v1/repos/"+repoA+"/rules", "", 200); rules.HandleTime != 120 {
 		t.Errorf("rules after refresh = %+v", rules)
 	}
 
 	e.rd.setFile(url, "version: [")
-	if r := ok[store.Repo](t, e, "POST", path, "", 200); r.ReadStatus != "unreadable" || r.LastReadError == nil ||
+	if r := ok[core.Repo](t, e, "POST", path, "", 200); r.ReadStatus != "unreadable" || r.LastReadError == nil ||
 		!strings.HasPrefix(*r.LastReadError, ".cardout.yaml: ") {
 		t.Errorf("refresh bad yaml = %+v", r)
 	}
 
 	e.rd.setErr(url, &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork})
-	r := ok[store.Repo](t, e, "POST", path, "", 200)
+	r := ok[core.Repo](t, e, "POST", path, "", 200)
 	if r.ReadStatus != "unreadable" || r.LastReadError == nil || !strings.Contains(*r.LastReadError, "network") || r.LastReadAt == nil ||
 		r.LastCheckAt != nil || r.NextCheckAt != nil {
 		t.Errorf("refresh unreadable = %+v", r)
 	}
-	if rules := ok[store.Rules](t, e, "GET", "/api/v1/repos/"+repoA+"/rules", "", 200); rules.HandleTime != 120 {
+	if rules := ok[core.Rules](t, e, "GET", "/api/v1/repos/"+repoA+"/rules", "", 200); rules.HandleTime != 120 {
 		t.Errorf("unreadable refresh changed rules: %+v", rules)
 	}
 	e.fail(t, "POST", "/api/v1/repos/"+repoC+"/refresh", "", "not_found")
@@ -197,7 +198,7 @@ func TestRefreshRepo(t *testing.T) {
 
 func TestRefreshUndecryptableToken(t *testing.T) {
 	e := newSecretAPI(t)
-	ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"url":"https://github.com/cmj/cardout","token":"`+testToken+`"}`, 201)
+	ok[core.Repo](t, e, "POST", "/api/v1/repos", `{"url":"https://github.com/cmj/cardout","token":"`+testToken+`"}`, 201)
 
 	other, err := secret.New(strings.Repeat("z", 32))
 	if err != nil {
@@ -205,7 +206,7 @@ func TestRefreshUndecryptableToken(t *testing.T) {
 	}
 	rd := newFakeReader()
 	e2 := &apiEnv{h: newTestServer(zerolog.Nop(), openStoreAt(t, e.path, store.WithSecret(other)), WithReader(rd)), path: e.path, rd: rd}
-	r := ok[store.Repo](t, e2, "POST", "/api/v1/repos/"+repoA+"/refresh", "", 200)
+	r := ok[core.Repo](t, e2, "POST", "/api/v1/repos/"+repoA+"/refresh", "", 200)
 	if r.ReadStatus != "unreadable" || r.LastReadError == nil || !strings.Contains(*r.LastReadError, "enter it again") || !r.HasToken {
 		t.Errorf("refresh = %+v", r)
 	}
@@ -224,7 +225,7 @@ func TestImportWithoutReader(t *testing.T) {
 func TestImportDuplicateBeforeProbe(t *testing.T) {
 	e := newSecretAPI(t)
 	const url = "https://github.com/cmj/private"
-	ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"url":"`+url+`","token":"`+testToken+`"}`, 201)
+	ok[core.Repo](t, e, "POST", "/api/v1/repos", `{"url":"`+url+`","token":"`+testToken+`"}`, 201)
 	e.legacyRepo(t, repoB)
 	e.rd.setErr(url, &gitsrc.ReadError{Reason: gitsrc.ReasonAuth})
 	probes := len(e.rd.probed())
@@ -262,7 +263,7 @@ func TestProbeFailureStatus(t *testing.T) {
 	if msg := assertError(t, e.do(t, "POST", "/api/v1/repos", `{"url":"https://example.invalid/probe/slow"}`), "unavailable"); msg != "unreadable: timed out" {
 		t.Errorf("timeout message = %q", msg)
 	}
-	if got := ok[[]store.Repo](t, e, "GET", "/api/v1/repos", "", 200); len(got) != 0 {
+	if got := ok[[]core.Repo](t, e, "GET", "/api/v1/repos", "", 200); len(got) != 0 {
 		t.Errorf("stored = %+v, want nothing", got)
 	}
 }

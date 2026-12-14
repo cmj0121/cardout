@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 func TestSQLiteLeaderLock(t *testing.T) {
@@ -16,7 +18,7 @@ func TestSQLiteLeaderLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := TryLeader(ctx, cfg); CodeOf(err) != Busy {
+	if _, err := TryLeader(ctx, cfg); core.CodeOf(err) != core.Busy {
 		t.Fatalf("second lock = %v, want busy", err)
 	}
 	var secondRelease func()
@@ -74,7 +76,7 @@ func TestSQLiteLeaderCancel(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("AcquireLeader did not return on cancel")
 	}
-	if _, err := TryLeader(context.Background(), cfg); CodeOf(err) != Busy {
+	if _, err := TryLeader(context.Background(), cfg); core.CodeOf(err) != core.Busy {
 		t.Fatalf("lock after cancel = %v, want still busy", err)
 	}
 }

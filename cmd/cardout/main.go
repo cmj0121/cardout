@@ -26,6 +26,7 @@ import (
 	"github.com/rs/zerolog"
 	"golang.org/x/oauth2"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/safego"
 	"github.com/cmj0121/cardout/internal/secret"
@@ -79,7 +80,7 @@ func (c *MigrateDownToCmd) Run(logger zerolog.Logger) error {
 	}
 	release, err := store.TryLeader(context.Background(), cfg)
 	if err != nil {
-		if store.CodeOf(err) == store.Busy {
+		if core.CodeOf(err) == core.Busy {
 			return errors.New("the server holds the database lock; stop it before migrate down-to")
 		}
 		return err
@@ -702,11 +703,11 @@ func workerShare() (int, error) {
 }
 
 // graceDays reads how many days a workspace over its plan stays writable:
-// store.DefaultGraceDays when unset, 0 to turn it read only at once.
+// core.DefaultGraceDays when unset, 0 to turn it read only at once.
 func graceDays() (int, error) {
 	v := strings.TrimSpace(os.Getenv(graceDaysEnv))
 	if v == "" {
-		return store.DefaultGraceDays, nil
+		return core.DefaultGraceDays, nil
 	}
 	n, err := strconv.Atoi(v)
 	if err != nil || n < 0 {

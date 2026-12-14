@@ -12,6 +12,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
 )
@@ -24,13 +25,13 @@ func readOnlyEnv(t *testing.T) (*tokEnv, string) {
 	e := newTokEnv(t)
 	_, value := e.mint(t, e.owner, "/api/v1/tokens", `{"name":"ci","access":"write","allRepos":true}`)
 	ctx := context.Background()
-	if _, err := e.st.SetPlan(ctx, store.Plan{Name: "solo", MaxRepos: new(1)}); err != nil {
+	if _, err := e.st.SetPlan(ctx, core.Plan{Name: "solo", MaxRepos: new(1)}); err != nil {
 		t.Fatal(err)
 	}
-	if wp, err := e.st.AssignPlan(ctx, "", "solo"); err != nil || wp.State != store.StateGrace {
+	if wp, err := e.st.AssignPlan(ctx, "", "solo"); err != nil || wp.State != core.StateGrace {
 		t.Fatalf("assign = %+v, %v", wp, err)
 	}
-	setState(t, e, store.StateReadOnly)
+	setState(t, e, core.StateReadOnly)
 	return e, value
 }
 
@@ -97,13 +98,13 @@ func TestReadOnlyAPI(t *testing.T) {
 	if rec := e.board(t, e.owner, "DELETE", "/api/v1/members/"+hubot, ""); rec.Code != http.StatusNoContent {
 		t.Fatalf("remove member = %d %s", rec.Code, rec.Body)
 	}
-	if s := boardState(t, e); s != store.StateReadOnly {
+	if s := boardState(t, e); s != core.StateReadOnly {
 		t.Fatalf("state = %s", s)
 	}
 	if rec := e.board(t, e.owner, "DELETE", "/api/v1/repos/"+e.r2, ""); rec.Code != http.StatusNoContent {
 		t.Fatalf("delete repo = %d %s", rec.Code, rec.Body)
 	}
-	if s := boardState(t, e); s != store.StateOK {
+	if s := boardState(t, e); s != core.StateOK {
 		t.Fatalf("state = %s", s)
 	}
 	if rec := e.board(t, e.owner, "POST", "/api/v1/cards/"+k+"/comments", `{"text":"hi"}`); rec.Code != http.StatusOK {
@@ -116,7 +117,7 @@ func TestReadOnlyAPI(t *testing.T) {
 func TestReadOnlyAdminUpgrade(t *testing.T) {
 	e, _ := readOnlyEnv(t)
 	wp := planOf(t, e.board(t, e.owner, "PUT", "/api/v1/admin/w/default/plan", `{"plan":"unlimited"}`))
-	if wp.State != store.StateOK || wp.GraceUntil != nil {
+	if wp.State != core.StateOK || wp.GraceUntil != nil {
 		t.Fatalf("upgrade = %+v", wp)
 	}
 	if rec := e.board(t, e.owner, "POST", "/api/v1/cards/"+e.k1+"/comments", `{"text":"hi"}`); rec.Code != http.StatusOK {
@@ -174,10 +175,10 @@ func TestSettleLoop(t *testing.T) {
 	path := t.TempDir() + "/cardout.db"
 	st := openStoreAt(t, path)
 	bg := context.Background()
-	if _, err := st.CreateRepo(bg, store.NewRepo{URL: "https://example.invalid/o/one"}); err != nil {
+	if _, err := st.CreateRepo(bg, core.NewRepo{URL: "https://example.invalid/o/one"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.SetPlan(bg, store.Plan{Name: "none", MaxRepos: new(0)}); err != nil {
+	if _, err := st.SetPlan(bg, core.Plan{Name: "none", MaxRepos: new(0)}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.AssignPlan(bg, "", "none"); err != nil {
@@ -208,7 +209,7 @@ func TestSettleLoop(t *testing.T) {
 	if l := logs.String(); !strings.Contains(l, `"state":"read_only"`) || !strings.Contains(l, `"workspace":"default"`) {
 		t.Fatalf("logs = %s", l)
 	}
-	if wp, err := st.WorkspacePlan(bg, store.DefaultWorkspace); err != nil || wp.State != store.StateReadOnly {
+	if wp, err := st.WorkspacePlan(bg, core.DefaultWorkspace); err != nil || wp.State != core.StateReadOnly {
 		t.Fatalf("plan = %+v, %v", wp, err)
 	}
 
@@ -222,7 +223,7 @@ func TestSettleLoop(t *testing.T) {
 
 type brokenSettle struct{ store.Store }
 
-func (brokenSettle) SettleWorkspaces(context.Context) ([]store.WorkspacePlan, error) {
+func (brokenSettle) SettleWorkspaces(context.Context) ([]core.WorkspacePlan, error) {
 	return nil, errors.New("boom")
 }
 
@@ -234,7 +235,7 @@ func TestWebhookInReadOnly(t *testing.T) {
 	e.rd.push(hookURL, gitsrc.Commit{SHA: sha(2), Trailers: []string{key}, At: time.Now()})
 	execAt(t, e.dbPath, "UPDATE workspaces SET state = 'read_only' WHERE slug = 'acme'")
 	acme := store.InWorkspace(context.Background(), e.acme)
-	if _, err := e.st.Comment(acme, key, "hi", worker); store.CodeOf(err) != store.ReadOnly {
+	if _, err := e.st.Comment(acme, key, "hi", worker); core.CodeOf(err) != core.ReadOnly {
 		t.Fatalf("comment = %v, want read_only", err)
 	}
 
