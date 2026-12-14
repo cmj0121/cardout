@@ -14,15 +14,6 @@ import (
 	"github.com/cmj0121/cardout/internal/store"
 )
 
-func newToken(t *testing.T, s *SQL, in core.NewAgentToken) (core.AgentToken, string) {
-	t.Helper()
-	tok, value, err := s.CreateAgentToken(context.Background(), core.DefaultWorkspace, in)
-	if err != nil {
-		t.Fatalf("CreateAgentToken(%+v) = %v", in, err)
-	}
-	return tok, value
-}
-
 func TestCreateAgentTokenValidates(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()

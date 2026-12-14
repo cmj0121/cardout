@@ -2,19 +2,12 @@ package sqlstore
 
 import (
 	"context"
-	"database/sql"
-	"io/fs"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/pressly/goose/v3"
-
 	"github.com/cmj0121/cardout/internal/core"
-	"github.com/cmj0121/cardout/internal/store/migrations"
 )
-
-var runner = core.Actor{Kind: "agent", Name: "claude-run"}
 
 func TestRunReport(t *testing.T) {
 	s := fixture(t)
@@ -126,31 +119,7 @@ func TestRunReportKeepsNewest(t *testing.T) {
 func TestMigrationRunReports(t *testing.T) {
 	ctx := context.Background()
 	cfg := testDB(t)
-	var (
-		db   *sql.DB
-		err  error
-		opts []goose.ProviderOption
-	)
-	dialect := goose.DialectSQLite3
-	if backend == "postgres" {
-		dialect = goose.DialectPostgres
-		db, err = sql.Open("pgx", cfg.DSN)
-	} else {
-		db, err = openSQLiteDB(cfg.DSN)
-		opts = append(opts, goose.WithGoMigrations(sqliteMigrations()...))
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	fsys, err := fs.Sub(migrations.FS, backend)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, err := goose.NewProvider(dialect, db, fsys, opts...)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db, p := providerOn(t, cfg)
 	if _, err := p.UpTo(ctx, 12); err != nil {
 		t.Fatal(err)
 	}

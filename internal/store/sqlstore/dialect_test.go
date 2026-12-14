@@ -51,21 +51,6 @@ func TestPostgresRebind(t *testing.T) {
 	}
 }
 
-func TestCardLock(t *testing.T) {
-	cases := map[string]string{
-		"CO-0000000A-12": "0000000A",
-		"CO-0000000A-":   "0000000A",
-		"CO-bad-1":       "CO-bad-1",
-		"0000000A-1":     "0000000A-1",
-		"":               "",
-	}
-	for key, want := range cases {
-		if got := cardLock(key); got != want {
-			t.Errorf("cardLock(%q) = %q, want %q", key, got, want)
-		}
-	}
-}
-
 // What the PostgreSQL dialect answers without a database.
 func TestPostgresDialect(t *testing.T) {
 	var d dialect = postgresDialect{}

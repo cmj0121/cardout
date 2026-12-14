@@ -110,7 +110,7 @@ func TestRequestChangesRefusesGoals(t *testing.T) {
 	doneStory2(t, s)
 	_, err := s.RequestChanges(ctx, ka(2), "no", hold(t, s, ka(2), agentA))
 	wantCode(t, err, core.Invalid)
-	if got := statusOf(t, s, ka(2)); got != "verifying" {
+	if got := getCard(t, s, ka(2)).Status; got != "verifying" {
 		t.Fatalf("story status = %s, want verifying", got)
 	}
 }

@@ -10,29 +10,6 @@ import (
 	"github.com/cmj0121/cardout/internal/core"
 )
 
-// wantCause fails unless c is blocked with cause, or, for cause "", is not blocked and has none.
-func wantCause(t *testing.T, c core.Card, cause string) {
-	t.Helper()
-	if cause == "" {
-		if c.BlockCause != nil {
-			t.Fatalf("%s (%s) blockCause = %q, want null", c.Key, c.Status, *c.BlockCause)
-		}
-		return
-	}
-	if c.Status != "blocked" || c.BlockCause == nil || *c.BlockCause != cause {
-		t.Fatalf("%s: status %s, blockCause %v, want blocked with %q", c.Key, c.Status, c.BlockCause, cause)
-	}
-}
-
-func getCard(t *testing.T, s *SQL, key string) core.Card {
-	t.Helper()
-	c, err := s.GetCard(context.Background(), key)
-	if err != nil {
-		t.Fatalf("GetCard %s: %v", key, err)
-	}
-	return c
-}
-
 func TestBlockCauseNullByDefault(t *testing.T) {
 	s := fixture(t)
 	wantCause(t, getCard(t, s, ka(3)), "")

@@ -6,17 +6,12 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"io/fs"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/pressly/goose/v3"
-
 	"github.com/cmj0121/cardout/internal/core"
-	"github.com/cmj0121/cardout/internal/store/migrations"
 )
 
 // pickTokenHash reads key's stored pick token hash.
@@ -234,27 +229,7 @@ func TestPickWithoutTokenHashIsRefused(t *testing.T) {
 
 func TestMigrationPickToken(t *testing.T) {
 	ctx := context.Background()
-	var db *sql.DB
-	var p *goose.Provider
-	var err error
-	if backend == "postgres" {
-		if db, err = sql.Open("pgx", testDB(t).DSN); err != nil {
-			t.Fatal(err)
-		}
-		defer db.Close()
-		fsys, _ := fs.Sub(migrations.FS, "postgres")
-		p, err = goose.NewProvider(goose.DialectPostgres, db, fsys)
-	} else {
-		if db, err = openSQLiteDB(filepath.Join(t.TempDir(), "cardout.db")); err != nil {
-			t.Fatal(err)
-		}
-		defer db.Close()
-		fsys, _ := fs.Sub(migrations.FS, "sqlite")
-		p, err = goose.NewProvider(goose.DialectSQLite3, db, fsys, goose.WithGoMigrations(sqliteMigrations()...))
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	db, p := migrationProvider(t)
 	if _, err := p.UpTo(ctx, 9); err != nil {
 		t.Fatal(err)
 	}

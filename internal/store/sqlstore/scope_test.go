@@ -13,39 +13,6 @@ import (
 	"github.com/cmj0121/cardout/internal/store"
 )
 
-// twoWorkspaces fills the default workspace and acme with a repo each, holding a card with a
-// comment, rules and a run report; it returns acme's id and the two repo hashes.
-func twoWorkspaces(t *testing.T, s *SQL) (acme int64, def, other string) {
-	t.Helper()
-	ctx := context.Background()
-	acme = addWorkspace(t, s, "acme")
-	for i, ws := range []int64{core.DefaultWorkspace, acme} {
-		r, err := s.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/o/r" + string(rune('a'+i)), Workspace: ws})
-		if err != nil {
-			t.Fatal(err)
-		}
-		c, err := s.CreateCard(ctx, core.NewCard{Repo: r.Hash, Type: "task", Subject: "s"}, human)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := s.Comment(ctx, c.Key, "hello", human); err != nil {
-			t.Fatal(err)
-		}
-		if _, _, err := s.SyncRules(ctx, r.Hash, []byte("version: 1\n"), core.SourceAgent, agentA); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := s.CreateRunReport(ctx, core.NewRunReport{Repo: r.Hash, Reason: "done"}, agentA); err != nil {
-			t.Fatal(err)
-		}
-		if ws == core.DefaultWorkspace {
-			def = r.Hash
-		} else {
-			other = r.Hash
-		}
-	}
-	return acme, def, other
-}
-
 // TestScopedStoreSeesOneWorkspace: a context scoped to a workspace lists and finds only its
 // repos and cards; another workspace's hash and key answer as missing, on both backends.
 func TestScopedStoreSeesOneWorkspace(t *testing.T) {

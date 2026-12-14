@@ -2,7 +2,6 @@ package sqlstore
 
 import (
 	"context"
-	"encoding/json"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,44 +12,6 @@ import (
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store"
 )
-
-// auditOf returns workspace's whole audit log, oldest first, reading it a page of two at a time.
-func auditOf(t *testing.T, s *SQL, workspace int64) []core.AuditEntry {
-	t.Helper()
-	var out []core.AuditEntry
-	var before int64
-	for {
-		page, err := s.ListAudit(context.Background(), workspace, before, 2)
-		if err != nil {
-			t.Fatal(err)
-		}
-		out = append(out, page.Entries...)
-		if page.Next == nil {
-			break
-		}
-		before = *page.Next
-	}
-	slices.Reverse(out)
-	return out
-}
-
-func actions(entries []core.AuditEntry) []string {
-	out := make([]string, len(entries))
-	for i, e := range entries {
-		out[i] = e.Action
-	}
-	return out
-}
-
-// detail decodes e's detail into a map.
-func detail(t *testing.T, e core.AuditEntry) map[string]any {
-	t.Helper()
-	var m map[string]any
-	if err := json.Unmarshal(e.Detail, &m); err != nil {
-		t.Fatalf("%s detail %s: %v", e.Action, e.Detail, err)
-	}
-	return m
-}
 
 // TestAuditRecordsEveryChange: each change to a workspace's members, roles, grants, agent tokens,
 // installation, plan, data key, rules and repositories writes one row with its actor, action and

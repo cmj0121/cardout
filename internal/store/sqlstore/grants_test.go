@@ -10,42 +10,6 @@ import (
 	"github.com/cmj0121/cardout/internal/store"
 )
 
-// alice is a member of the default workspace in the grant tests.
-const alice int64 = 501
-
-func addAlice(t *testing.T, s *SQL, role string) {
-	t.Helper()
-	if _, err := s.AddMember(context.Background(), core.DefaultWorkspace, core.RoleOwner, core.Member{UserID: alice, Login: "alice", Role: role}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func grant(t *testing.T, s *SQL, repo, access string) {
-	t.Helper()
-	g := core.Grant{SubjectKind: core.GrantMember, Subject: strconv.FormatInt(alice, 10), Repo: repo, Access: access}
-	if got, err := s.SetGrant(context.Background(), core.DefaultWorkspace, g); err != nil || got != g {
-		t.Fatalf("SetGrant = %+v, %v", got, err)
-	}
-}
-
-// asAlice is a request context of alice's, limited to her grants.
-func asAlice() context.Context {
-	return store.AsGrantee(store.InWorkspace(context.Background(), core.DefaultWorkspace), core.GrantMember, strconv.FormatInt(alice, 10))
-}
-
-func repoHashes(t *testing.T, s *SQL, ctx context.Context) []string {
-	t.Helper()
-	repos, err := s.ListRepos(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := []string{}
-	for _, r := range repos {
-		out = append(out, r.Hash)
-	}
-	return out
-}
-
 func TestSetGrantValidates(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()

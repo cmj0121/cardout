@@ -2,16 +2,11 @@ package sqlstore
 
 import (
 	"context"
-	"database/sql"
-	"io/fs"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/pressly/goose/v3"
-
 	"github.com/cmj0121/cardout/internal/core"
-	"github.com/cmj0121/cardout/internal/store/migrations"
 )
 
 // TestSyncRulesKeepsAgentRulesWithoutRemoteFile: a remote sync with no .cardout.yaml keeps the
@@ -113,31 +108,7 @@ func TestBoardKeepsRulesSource(t *testing.T) {
 func TestMigrationRulesSource(t *testing.T) {
 	ctx := context.Background()
 	cfg := testDB(t)
-	var (
-		db   *sql.DB
-		err  error
-		opts []goose.ProviderOption
-	)
-	dialect := goose.DialectSQLite3
-	if backend == "postgres" {
-		dialect = goose.DialectPostgres
-		db, err = sql.Open("pgx", cfg.DSN)
-	} else {
-		db, err = openSQLiteDB(cfg.DSN)
-		opts = append(opts, goose.WithGoMigrations(sqliteMigrations()...))
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	fsys, err := fs.Sub(migrations.FS, backend)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, err := goose.NewProvider(dialect, db, fsys, opts...)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db, p := providerOn(t, cfg)
 	if _, err := p.UpTo(ctx, 13); err != nil {
 		t.Fatal(err)
 	}
@@ -179,11 +150,4 @@ func TestMigrationRulesSource(t *testing.T) {
 	if _, err := p.UpTo(ctx, 14); err != nil {
 		t.Fatalf("up again: %v", err)
 	}
-}
-
-func deref(p *string) string {
-	if p == nil {
-		return ""
-	}
-	return *p
 }

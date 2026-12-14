@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/secret"
@@ -272,5 +273,27 @@ func TestDeleteWorkspaceDropsDataKey(t *testing.T) {
 	}
 	if k := wrappedKey(t, s, core.DefaultWorkspace); k == nil {
 		t.Fatal("the default workspace's key went too")
+	}
+}
+
+// Rotating the secret seals the refresh token again too.
+func TestUpgradeKeysResealsRefreshToken(t *testing.T) {
+	ctx := context.Background()
+	cfg := testDB(t)
+	s := openConfig(t, cfg, WithSecret(testBox(t, masterOld)))
+	signInExpiring(t, s, "octo", "ghu_a", "ghr_a", time.Time{}, time.Time{})
+	s.Close()
+	rotating, err := secret.New(masterNew, masterOld)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = openConfig(t, cfg, WithSecret(rotating))
+	if up, err := s.UpgradeKeys(ctx); err != nil || up.Rewrapped != 2 {
+		t.Fatalf("UpgradeKeys = %+v, %v; want the token and the refresh token", up, err)
+	}
+	s.Close()
+	s = openConfig(t, cfg, WithSecret(testBox(t, masterNew)))
+	if g, err := s.AccountGrant(ctx, "octo"); err != nil || g.Token != "ghu_a" || g.RefreshToken != "ghr_a" {
+		t.Fatalf("AccountGrant with the new secret = %+v, %v", g, err)
 	}
 }
