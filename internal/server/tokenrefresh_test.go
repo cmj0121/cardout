@@ -18,6 +18,7 @@ import (
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
 
 // fakeRefresh is GitHub's token endpoint for grant_type=refresh_token: the live refresh token
@@ -77,7 +78,7 @@ func newRefreshEnv(t *testing.T, a core.GitHubAccount) *refreshEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := openStoreAt(t, t.TempDir()+"/cardout.db", store.WithSecret(box))
+	st := openStoreAt(t, t.TempDir()+"/cardout.db", sqlstore.WithSecret(box))
 	a.UserID, a.Login = ghID("octocat"), "octocat"
 	if _, err := st.SignIn(context.Background(), a, time.Hour); err != nil {
 		t.Fatal(err)

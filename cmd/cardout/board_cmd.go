@@ -10,7 +10,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/core"
-	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
 
 // ExportCmd writes the board as JSON. File "-" is stdout.
@@ -24,7 +24,7 @@ func (c *ExportCmd) Run(logger zerolog.Logger) (err error) {
 		return err
 	}
 	ctx := context.Background()
-	st, err := openDB(ctx, cfg, nil, logger, store.WithoutMigrate())
+	st, err := openDB(ctx, cfg, nil, logger, sqlstore.WithoutMigrate())
 	if err != nil {
 		return err
 	}
@@ -59,7 +59,7 @@ func (c *ImportCmd) Run(logger zerolog.Logger) (err error) {
 		return err
 	}
 	ctx := context.Background()
-	release, err := store.TryLeader(ctx, cfg)
+	release, err := sqlstore.TryLeader(ctx, cfg)
 	if err != nil {
 		if core.CodeOf(err) == core.Busy {
 			return errors.New("the server holds the database lock; stop it before import")
@@ -71,7 +71,7 @@ func (c *ImportCmd) Run(logger zerolog.Logger) (err error) {
 	if err != nil {
 		return err
 	}
-	st, err := openDB(ctx, cfg, nil, logger, store.WithLeaderFence())
+	st, err := openDB(ctx, cfg, nil, logger, sqlstore.WithLeaderFence())
 	if err != nil {
 		return err
 	}

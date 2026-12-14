@@ -23,6 +23,7 @@ import (
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
 
 const (
@@ -127,7 +128,7 @@ func newAuthEnv(t *testing.T, api gitsrc.GitHubAPI, opts ...Option) *authEnv {
 		t.Fatal(err)
 	}
 	path := t.TempDir() + "/cardout.db"
-	st := openStoreAt(t, path, store.WithSecret(box))
+	st := openStoreAt(t, path, sqlstore.WithSecret(box))
 	f := newFakeOAuth(t)
 	logs := &logBuf{}
 	logger := zerolog.New(logs).Level(zerolog.DebugLevel)
@@ -148,7 +149,7 @@ func newServiceAuthEnv(t *testing.T, api gitsrc.GitHubAPI) *authEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := openStoreAt(t, t.TempDir()+"/cardout.db", store.WithSecret(box))
+	st := openStoreAt(t, t.TempDir()+"/cardout.db", sqlstore.WithSecret(box))
 	f := newFakeOAuth(t)
 	f.callback = svcPublic + "/auth/github/callback"
 	logs := &logBuf{}

@@ -18,6 +18,7 @@ import (
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
 
 // syncAPI records the issue writes of the sync; issues are open unless closed says otherwise,
@@ -97,7 +98,7 @@ func newSyncEnv(t *testing.T) *syncEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw := openStoreAt(t, filepath.Join(t.TempDir(), "cardout.db"), store.WithSecret(box))
+	raw := openStoreAt(t, filepath.Join(t.TempDir(), "cardout.db"), sqlstore.WithSecret(box))
 	ctx := context.Background()
 	token := ownToken
 	repo, err := raw.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/issues", Token: &token})
@@ -342,7 +343,7 @@ func TestServerRunsTheIssueSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := openStoreAt(t, filepath.Join(t.TempDir(), "cardout.db"), store.WithSecret(box))
+	st := openStoreAt(t, filepath.Join(t.TempDir(), "cardout.db"), sqlstore.WithSecret(box))
 	bg := context.Background()
 	token := ownToken
 	repo, err := st.CreateRepo(bg, core.NewRepo{URL: "https://github.com/octo/issues", Token: &token})

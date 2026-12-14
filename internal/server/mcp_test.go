@@ -24,6 +24,7 @@ import (
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/store/sqlstore"
 	"github.com/cmj0121/cardout/skill"
 )
 
@@ -687,7 +688,7 @@ func TestMCPCardWaitRepos(t *testing.T) {
 		return time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(tick.Add(1)) * time.Second)
 	}
 	path := filepath.Join(t.TempDir(), "cardout.db")
-	st := openStoreAt(t, path, store.WithClock(clock))
+	st := openStoreAt(t, path, sqlstore.WithClock(clock))
 	sess := mcpSession(t, mcpServerOn(t, st).URL)
 	for _, u := range []string{"a", "b", "c"} {
 		call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/" + u})

@@ -16,7 +16,7 @@ import (
 
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/server"
-	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
 
 // useSQLite points the database settings at a fresh SQLite file and returns its path.
@@ -31,7 +31,7 @@ func useSQLite(t *testing.T) string {
 // holdLeader takes the leader lock of dsn until the test ends.
 func holdLeader(t *testing.T, dsn string) {
 	t.Helper()
-	release, err := store.TryLeader(context.Background(), store.Config{Driver: "sqlite", DSN: dsn})
+	release, err := sqlstore.TryLeader(context.Background(), sqlstore.Config{Driver: "sqlite", DSN: dsn})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestBoardCommandsRejectUnknownDriver(t *testing.T) {
 }
 
 func TestExportToStdout(t *testing.T) {
-	st, err := store.OpenSQLite(context.Background(), useSQLite(t))
+	st, err := sqlstore.OpenSQLite(context.Background(), useSQLite(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestExportErrors(t *testing.T) {
 		t.Fatalf("export from an unopenable database: err = %v", err)
 	}
 
-	st, err := store.OpenSQLite(context.Background(), useSQLite(t))
+	st, err := sqlstore.OpenSQLite(context.Background(), useSQLite(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,8 +128,8 @@ func TestExportDoesNotMigrate(t *testing.T) {
 		t.Fatalf("a refused export left a file at %s: %v", dsn, err)
 	}
 
-	cfg := store.Config{Driver: "sqlite", DSN: dsn}
-	st, err := store.Open(ctx, cfg)
+	cfg := sqlstore.Config{Driver: "sqlite", DSN: dsn}
+	st, err := sqlstore.Open(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestExportDoesNotMigrate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	older, err := store.MigrateDownTo(ctx, cfg, 5)
+	older, err := sqlstore.MigrateDownTo(ctx, cfg, 5)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestExportDoesNotMigrate(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("schema is at version %d and this binary expects %d", older, latest)) {
 		t.Fatalf("export from an older schema: err = %v", err)
 	}
-	st, err = store.Open(ctx, cfg, store.WithoutMigrate())
+	st, err = sqlstore.Open(ctx, cfg, sqlstore.WithoutMigrate())
 	if err == nil {
 		st.Close()
 		t.Fatal("the refused export migrated the schema")
@@ -155,7 +155,7 @@ func TestExportDoesNotMigrate(t *testing.T) {
 }
 
 func TestImportFromStdin(t *testing.T) {
-	st, err := store.OpenSQLite(context.Background(), filepath.Join(t.TempDir(), "src.db"))
+	st, err := sqlstore.OpenSQLite(context.Background(), filepath.Join(t.TempDir(), "src.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestImportFromStdin(t *testing.T) {
 	if err := (&ImportCmd{File: "-", OnConflict: core.OnConflictRefuse}).Run(zerolog.Nop()); err != nil {
 		t.Fatal(err)
 	}
-	st, err = store.OpenSQLite(context.Background(), dst)
+	st, err = sqlstore.OpenSQLite(context.Background(), dst)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +248,7 @@ func TestMigrateVersion(t *testing.T) {
 	if got := read(); got != "0\n" {
 		t.Fatalf("no database: stdout %q, want 0", got)
 	}
-	st, err := store.OpenSQLite(context.Background(), dsn)
+	st, err := sqlstore.OpenSQLite(context.Background(), dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +266,7 @@ func TestMigrateVersion(t *testing.T) {
 
 func TestMigrateDownToErrors(t *testing.T) {
 	dsn := useSQLite(t)
-	st, err := store.OpenSQLite(context.Background(), dsn)
+	st, err := sqlstore.OpenSQLite(context.Background(), dsn)
 	if err != nil {
 		t.Fatal(err)
 	}

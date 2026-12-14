@@ -11,13 +11,13 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/core"
-	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
 
 func seedBoard(t *testing.T, dsn, subject string) {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.OpenSQLite(ctx, dsn)
+	st, err := sqlstore.OpenSQLite(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func seedBoard(t *testing.T, dsn, subject string) {
 
 func boardSubjects(t *testing.T, dsn string) []string {
 	t.Helper()
-	st, err := store.OpenSQLite(context.Background(), dsn)
+	st, err := sqlstore.OpenSQLite(context.Background(), dsn)
 	if err != nil {
 		t.Fatal(err)
 	}

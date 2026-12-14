@@ -11,6 +11,7 @@ import (
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
 
 // multiStore is st on a server that holds many workspaces.
@@ -27,7 +28,7 @@ func TestRepoCredsBorrowsNoSignInBesideAnInstallation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := openStoreAt(t, t.TempDir()+"/cardout.db", store.WithSecret(box))
+	st := openStoreAt(t, t.TempDir()+"/cardout.db", sqlstore.WithSecret(box))
 	if _, err := st.SignIn(ctx, core.GitHubAccount{UserID: 583231, Login: "octocat", Name: "o", Token: testAccessToken}, time.Hour); err != nil {
 		t.Fatal(err)
 	}
