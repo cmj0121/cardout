@@ -60,11 +60,14 @@ func (n *notifying) ConvertCard(ctx context.Context, key string, in core.Convert
 	return conv, nil
 }
 
-func (n *notifying) MoveCard(ctx context.Context, key string, t core.Target, by core.Actor) ([]core.Card, error) {
-	cards, err := n.st.MoveCard(ctx, key, t, by)
+// MoveCard publishes the moved card alone, also when the move respaced the repository
+// (out.Respaced): the board refetches every card on a cards change.
+func (n *notifying) MoveCard(ctx context.Context, key string, t core.Target, by core.Actor) (core.Moved, error) {
+	out, err := n.st.MoveCard(ctx, key, t, by)
 	if err != nil {
-		return cards, err
+		return out, err
 	}
+	cards := out.Cards
 	i := slices.IndexFunc(cards, func(c core.Card) bool { return c.Key == key })
 	moved := core.Card{}
 	if i >= 0 {
@@ -73,14 +76,14 @@ func (n *notifying) MoveCard(ctx context.Context, key string, t core.Target, by 
 		ev := n.log.Of(ctx, &n.b.logger).Warn().Err(err).Str("key", key)
 		if len(cards) == 0 {
 			ev.Msg("re-read after move failed; no change published")
-			return cards, nil
+			return out, nil
 		}
 		ev.Str("repo", cards[0].Repo).Msg("re-read after move failed; resync published")
 		n.inRepo(ctx, Change{Repo: cards[0].Repo, Kind: "resync"})
-		return cards, nil
+		return out, nil
 	}
 	n.inRepo(ctx, Change{Repo: moved.Repo, Kind: "cards", Keys: []string{key}})
-	return cards, nil
+	return out, nil
 }
 
 func (n *notifying) Comment(ctx context.Context, key, text string, by core.Actor) (core.Card, error) {

@@ -14,7 +14,7 @@ type Card struct {
 	Summary   string   `json:"summary"`
 	AC        []string `json:"ac"`     // never nil: [] when empty
 	Parent    *string  `json:"parent"` // null when none
-	Rank      int      `json:"rank"`
+	Rank      int64    `json:"rank"`   // an opaque sort key: unique in its repository, sparse, may be negative
 	Pick      *Pick    `json:"pick"`
 	Branch    *string  `json:"branch"`
 	PR        *string  `json:"pr"`
@@ -123,3 +123,10 @@ type CardPatch struct {
 
 // Target is a move anchor; exactly one field is non-empty.
 type Target struct{ Before, After string }
+
+// Moved is a move's result: the repository's cards in the new rank order, and whether placing
+// the card rewrote the rank of every card of the repository instead of the moved card's alone.
+type Moved struct {
+	Cards    []Card
+	Respaced bool
+}

@@ -63,7 +63,7 @@ func (s *SQL) fileTrees(ctx context.Context, repo string, parent *string, roots 
 				return err
 			}
 		}
-		order, err := s.rankedKeys(ctx, tx, repo)
+		rank, err := s.endRank(ctx, tx, repo, false)
 		if err != nil {
 			return err
 		}
@@ -77,11 +77,11 @@ func (s *SQL) fileTrees(ctx context.Context, repo string, parent *string, roots 
 			if deps, err = s.checkDeps(ctx, tx, core.Card{Repo: repo, Type: t.Type}, deps); err != nil {
 				return "", err
 			}
-			key, err := s.insertRow(ctx, tx, core.NewCard{Repo: repo, Type: t.Type, Subject: t.Subject, Summary: t.Summary, AC: t.AC, Parent: parent, Agent: t.Agent, Model: t.Model, DependsOn: deps, Routine: t.Routine}, by)
+			key, err := s.insertRow(ctx, tx, core.NewCard{Repo: repo, Type: t.Type, Subject: t.Subject, Summary: t.Summary, AC: t.AC, Parent: parent, Agent: t.Agent, Model: t.Model, DependsOn: deps, Routine: t.Routine}, rank, by)
 			if err != nil {
 				return "", err
 			}
-			order = append(order, key)
+			rank += rankGap
 			if t.Ref != "" {
 				filed[t.Ref] = key
 			}
@@ -105,9 +105,6 @@ func (s *SQL) fileTrees(ctx context.Context, repo string, parent *string, roots 
 				return err
 			}
 			keys = append(keys, key)
-		}
-		if err := s.renumber(ctx, tx, order); err != nil {
-			return err
 		}
 		if queue {
 			for _, key := range toQueue {
