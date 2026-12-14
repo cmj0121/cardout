@@ -123,8 +123,8 @@ threshold is needed. Part of the gap is the machine: the two baselines come from
 
 | Scenario            | Metric                        |  Max | SQLite | PostgreSQL |
 | ------------------- | ----------------------------- | ---: | -----: | ---------: |
-| `card_wait`         | `latency_p95_ms`              | 6000 | 1977.2 |     1962.6 |
-| `card_wait`         | `latency_p99_ms`              | 6000 | 1978.2 |     1966.1 |
+| `card_wait`         | `latency_p95_ms`              | 1500 |  478.4 |          - |
+| `card_wait`         | `latency_p99_ms`              | 1500 |  479.3 |          - |
 | `card_wait`         | `busy_p95_ms`                 |  500 |    1.9 |       15.1 |
 | `card_wait`         | `overflow_accepted`           |    0 |      0 |          0 |
 | `card_wait`         | `error_rate`                  |    0 |      0 |          0 |
@@ -145,8 +145,8 @@ threshold is needed. Part of the gap is the machine: the two baselines come from
 | `webhook`           | `duplicates_processed`        |    0 |      0 |          0 |
 | `webhook`           | `bad_signature_accepted`      |    0 |      0 |          0 |
 | `webhook`           | `error_rate`                  |    0 |      0 |          0 |
-| `card_wait_caps`    | `latency_p95_ms`              | 6000 | 1974.9 |     1955.9 |
-| `card_wait_caps`    | `latency_p99_ms`              | 6000 | 1975.2 |     1957.9 |
+| `card_wait_caps`    | `latency_p95_ms`              | 1500 |  476.3 |          - |
+| `card_wait_caps`    | `latency_p99_ms`              | 1500 |  477.5 |          - |
 | `card_wait_caps`    | `token_busy_p95_ms`           |  500 |    1.9 |        1.9 |
 | `card_wait_caps`    | `token_overflow_accepted`     |    0 |      0 |          0 |
 | `card_wait_caps`    | `workspace_busy_p95_ms`       |  500 |    1.4 |        1.9 |
@@ -164,7 +164,10 @@ threshold is needed. Part of the gap is the machine: the two baselines come from
 | `sse_caps`          | `reopen_refused`              |    0 |      - |          0 |
 | `sse_caps`          | `error_rate`                  |    0 |      0 |          0 |
 
-`card_wait` polls the store every 2 s, so its latency sits near 2000 ms by design.
+A card change wakes `card_wait`, which reads the store at most once per 500 ms. The scenario queues each card right
+after filing it, so the read waits for that interval to end and the latency sits near 500 ms by design; with no
+change a waiter reads again every 10 s. The `card_wait` latencies were not measured again on PostgreSQL after this
+change (`-`).
 
 `card_wait_caps` signs in through the fake GitHub and creates three agent tokens in the default workspace on the
 board's own API. Each round token A holds its 4 slots and its fifth call must be refused busy (`token_*`); token B

@@ -208,3 +208,67 @@ func TestMemberKey(t *testing.T) {
 		}
 	}
 }
+
+// woke reports whether w holds a signal, taking it.
+func woke(w <-chan struct{}) bool {
+	select {
+	case <-w:
+		return true
+	default:
+		return false
+	}
+}
+
+// TestBrokerWake: a wake is signalled, coalesced, by the card changes of its own workspace and
+// by no other kind or workspace; one of EveryWorkspace by every workspace's, a change without a
+// workspace included; and ending it takes it off the broker.
+func TestBrokerWake(t *testing.T) {
+	b := NewBroker(zerolog.Nop(), DefaultCaps)
+	one, cancelOne := b.Wake(1)
+	two, cancelTwo := b.Wake(2)
+	all, cancelAll := b.Wake(EveryWorkspace)
+
+	for range 3 {
+		b.Publish(Change{Repo: apptest.RepoA, Kind: "cards", Workspace: 1})
+	}
+	if !woke(one) || woke(one) {
+		t.Fatal("three card changes in workspace 1 did not leave it one signal")
+	}
+	if woke(two) {
+		t.Fatal("workspace 2 woken by a change in workspace 1")
+	}
+	if !woke(all) {
+		t.Fatal("the wake of every workspace missed a change in workspace 1")
+	}
+
+	b.Publish(Change{Repo: apptest.RepoA, Kind: "resync", Workspace: 2})
+	if woke(one) || !woke(two) || !woke(all) {
+		t.Fatal("a resync in workspace 2 did not wake it, it alone and every workspace's")
+	}
+	for _, kind := range []string{"rules", "repos", "runs", "members"} {
+		b.Publish(Change{Repo: apptest.RepoA, Kind: kind, Workspace: 1})
+		if woke(one) || woke(all) {
+			t.Fatalf("a %s change woke a watcher", kind)
+		}
+	}
+	b.Publish(Change{Repo: apptest.RepoA, Kind: "cards", Workspace: EveryWorkspace})
+	if !woke(one) || !woke(two) || !woke(all) {
+		t.Fatal("a card change for every workspace did not wake them all")
+	}
+	b.Publish(Change{Repo: apptest.RepoA, Kind: "cards"})
+	if woke(one) || woke(two) || !woke(all) {
+		t.Fatal("a card change without a workspace did not wake only every workspace's")
+	}
+
+	cancelOne()
+	cancelOne()
+	b.Publish(Change{Repo: apptest.RepoA, Kind: "cards", Workspace: 1})
+	if woke(one) {
+		t.Fatal("woken after its watch ended")
+	}
+	cancelTwo()
+	cancelAll()
+	if len(b.wake) != 0 {
+		t.Fatalf("%d wakes left after every one ended", len(b.wake))
+	}
+}

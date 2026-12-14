@@ -19,9 +19,10 @@ import (
 // keyed <scenario>.<metric>; about three times the values measured on a laptop, and --set
 // overrides them.
 var defaultThresholds = map[string]float64{
-	// card_wait polls the store every 2 s, so a queued card reaches a waiter within about 2 s.
-	cardWaitName + ".latency_p95_ms": 6000,
-	cardWaitName + ".latency_p99_ms": 6000,
+	// A card change wakes card_wait, which reads the store at most once per 500 ms: a card queued
+	// right after it was filed reaches a waiter when that interval ends, within about 500 ms.
+	cardWaitName + ".latency_p95_ms": 1500,
+	cardWaitName + ".latency_p99_ms": 1500,
 	cardWaitName + ".error_rate":     0,
 	// A call past the cap is refused without waiting: a few ms measured, floored at 500 ms for
 	// noisy CI runners, far under the 1 s an accepted overflow call would wait.
@@ -30,8 +31,8 @@ var defaultThresholds = map[string]float64{
 
 	// The same as card_wait, with each cap of agent tokens: a call past the token's or the
 	// workspace's cap is refused at once, and no other token or workspace is refused.
-	capsName + ".latency_p95_ms":              6000,
-	capsName + ".latency_p99_ms":              6000,
+	capsName + ".latency_p95_ms":              1500,
+	capsName + ".latency_p99_ms":              1500,
 	capsName + ".error_rate":                  0,
 	capsName + ".token_busy_p95_ms":           500,
 	capsName + ".token_overflow_accepted":     0,

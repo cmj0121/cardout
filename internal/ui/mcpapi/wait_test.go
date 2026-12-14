@@ -349,6 +349,48 @@ func TestMCPCardWaitCapAndDrain(t *testing.T) {
 	}
 }
 
+// TestMCPCardWaitWokenByTheServer: on a served board a waiting card_wait answers as soon as a
+// card is queued, woken by the store's own change with the fallback tick an hour away.
+func TestMCPCardWaitWokenByTheServer(t *testing.T) {
+	mcpapi.WaitEvery(t, time.Millisecond, time.Hour)
+	srv := uitest.MCPServer(t)
+	sess, queuer := uitest.MCPSession(t, srv.URL), uitest.MCPSession(t, srv.URL)
+	uitest.Call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/a"})
+	uitest.Call[core.Card](t, sess, "card_file", map[string]any{"agent": "bot", "repo": apptest.RepoA, "type": "task", "subject": "t", "ac": []string{"ok"}})
+	type result struct {
+		keys []string
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{Name: "card_wait", Arguments: map[string]any{"repo": apptest.RepoA, "queued_by": "any", "timeout_seconds": 30}})
+		var out mcpapi.CardListOut
+		if err == nil && res.IsError {
+			err = errors.New(uitest.ResultText(res))
+		}
+		if err == nil {
+			b, _ := json.Marshal(res.StructuredContent)
+			err = json.Unmarshal(b, &out)
+		}
+		var r result
+		for _, c := range out.Cards {
+			r.keys = append(r.keys, c.Key)
+		}
+		r.err = err
+		done <- r
+	}()
+	untilGauge(t, srv, "1")
+	uitest.Call[mcpapi.CardsOut](t, queuer, "card_queue", map[string]any{"agent": "bot", "key": apptest.KeyA(1)})
+	select {
+	case r := <-done:
+		if r.err != nil || !slices.Equal(r.keys, []string{apptest.KeyA(1)}) {
+			t.Fatalf("card_wait = %v, %v; want %s once queued", r.keys, r.err, apptest.KeyA(1))
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("card_wait was not woken by the queued card")
+	}
+}
+
 func TestMCPCardWaitStop(t *testing.T) {
 	mcpapi.FastWait(t)
 	stop, stopNow := context.WithCancel(context.Background())
