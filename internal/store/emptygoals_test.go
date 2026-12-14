@@ -324,10 +324,10 @@ func TestImportResetsEmptyGoals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, version := range []int{LegacyBoardVersion, BoardVersion} {
+	for _, version := range []int{core.LegacyBoardVersion, core.BoardVersion} {
 		b.Version = version
 		dst := open(t)
-		if _, err := dst.ImportBoard(ctx, b, OnConflictRefuse); err != nil {
+		if _, err := dst.ImportBoard(ctx, b, core.OnConflictRefuse); err != nil {
 			t.Fatalf("import v%d: %v", version, err)
 		}
 		if c := mustGet(t, dst, g.Key); c.Status != "initial" || c.Pick != nil {

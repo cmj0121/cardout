@@ -30,7 +30,7 @@ func (s *SQL) WebhookDeliverySeen(ctx context.Context, id string) (bool, error) 
 	if err := validDeliveryID(id); err != nil {
 		return false, err
 	}
-	cutoff := s.now().UTC().Add(-WebhookReplayWindow).Format(timeLayout)
+	cutoff := s.now().UTC().Add(-WebhookReplayWindow).Format(core.TimeLayout)
 	ctx = context.WithValue(ctx, scopeKey{}, nil)
 	var n int
 	err := s.db.QueryRowContext(ctx, s.q("SELECT COUNT(*) FROM webhook_deliveries WHERE delivery_id = ? AND received_at >= ?"),
@@ -43,7 +43,7 @@ func (s *SQL) WebhookDelivery(ctx context.Context, id string) (bool, error) {
 		return false, err
 	}
 	now := s.now().UTC()
-	cutoff := now.Add(-WebhookReplayWindow).Format(timeLayout)
+	cutoff := now.Add(-WebhookReplayWindow).Format(core.TimeLayout)
 	ctx = context.WithValue(ctx, scopeKey{}, nil)
 	fresh := false
 	err := s.write(ctx, webhooksLock, func(tx *sql.Tx) error {
@@ -51,7 +51,7 @@ func (s *SQL) WebhookDelivery(ctx context.Context, id string) (bool, error) {
 			return err
 		}
 		res, err := tx.ExecContext(ctx, s.q("INSERT INTO webhook_deliveries (delivery_id, received_at) VALUES (?, ?) "+
-			"ON CONFLICT (delivery_id) DO NOTHING"), id, now.Format(timeLayout))
+			"ON CONFLICT (delivery_id) DO NOTHING"), id, now.Format(core.TimeLayout))
 		if err != nil {
 			return err
 		}

@@ -63,7 +63,7 @@ func swapFile(t *testing.T, std **os.File, input string) *os.File {
 func TestBoardCommandsRejectUnknownDriver(t *testing.T) {
 	cmds := map[string]interface{ Run(zerolog.Logger) error }{
 		"export":  &ExportCmd{File: "-"},
-		"import":  &ImportCmd{File: "-", OnConflict: store.OnConflictRefuse},
+		"import":  &ImportCmd{File: "-", OnConflict: core.OnConflictRefuse},
 		"down-to": &MigrateDownToCmd{Version: 1},
 		"version": &MigrateVersionCmd{},
 	}
@@ -89,7 +89,7 @@ func TestExportToStdout(t *testing.T) {
 	if _, err := out.Seek(0, io.SeekStart); err != nil {
 		t.Fatal(err)
 	}
-	board, err := store.ReadBoard(out)
+	board, err := core.ReadBoard(out)
 	if err != nil {
 		t.Fatalf("stdout is not a board file: %v", err)
 	}
@@ -168,13 +168,13 @@ func TestImportFromStdin(t *testing.T) {
 		t.Fatal(err)
 	}
 	var text strings.Builder
-	if err := store.WriteBoard(&text, board); err != nil {
+	if err := core.WriteBoard(&text, board); err != nil {
 		t.Fatal(err)
 	}
 
 	dst := useSQLite(t)
 	swapFile(t, &os.Stdin, text.String())
-	if err := (&ImportCmd{File: "-", OnConflict: store.OnConflictRefuse}).Run(zerolog.Nop()); err != nil {
+	if err := (&ImportCmd{File: "-", OnConflict: core.OnConflictRefuse}).Run(zerolog.Nop()); err != nil {
 		t.Fatal(err)
 	}
 	st, err = store.OpenSQLite(context.Background(), dst)
@@ -193,7 +193,7 @@ func TestImportRefusesUnknownWorkspace(t *testing.T) {
 	swapFile(t, &os.Stdin, `{"format":"cardout-board","version":3,"exportedAt":"2026-06-01T00:00:00.000Z","repositories":[
 		{"hash":"00ABCDEF","workspace":"acme","name":"x","nextId":1,"url":null,"defaultBranch":null,"readStatus":"unknown",
 		"lastReadError":null,"lastReadAt":null,"rulesHash":null,"cursorAt":null,"lastCheckAt":null,"rules":null,"cards":[]}]}`)
-	err := (&ImportCmd{File: "-", OnConflict: store.OnConflictRefuse}).Run(zerolog.Nop())
+	err := (&ImportCmd{File: "-", OnConflict: core.OnConflictRefuse}).Run(zerolog.Nop())
 	if core.CodeOf(err) != core.Invalid || !strings.Contains(err.Error(), "unknown workspace acme; create it first") {
 		t.Fatalf("import into a missing workspace: err = %v", err)
 	}
@@ -202,25 +202,25 @@ func TestImportRefusesUnknownWorkspace(t *testing.T) {
 func TestImportErrors(t *testing.T) {
 	useSQLite(t)
 	swapFile(t, &os.Stdin, "{not json")
-	err := (&ImportCmd{File: "-", OnConflict: store.OnConflictRefuse}).Run(zerolog.Nop())
+	err := (&ImportCmd{File: "-", OnConflict: core.OnConflictRefuse}).Run(zerolog.Nop())
 	if err == nil || !strings.HasPrefix(err.Error(), "import: ") || core.CodeOf(err) != core.Invalid {
 		t.Fatalf("import of bad JSON from stdin: err = %v", err)
 	}
 
 	missing := filepath.Join(t.TempDir(), "none.json")
-	if err := (&ImportCmd{File: missing, OnConflict: store.OnConflictRefuse}).Run(zerolog.Nop()); !errors.Is(err, os.ErrNotExist) {
+	if err := (&ImportCmd{File: missing, OnConflict: core.OnConflictRefuse}).Run(zerolog.Nop()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("import of a missing file: err = %v", err)
 	}
 
 	t.Setenv(dbDSNEnv, filepath.Join(t.TempDir(), "missing", "cardout.db"))
-	if err := (&ImportCmd{File: missing, OnConflict: store.OnConflictRefuse}).Run(zerolog.Nop()); err == nil || strings.Contains(err.Error(), "server holds") {
+	if err := (&ImportCmd{File: missing, OnConflict: core.OnConflictRefuse}).Run(zerolog.Nop()); err == nil || strings.Contains(err.Error(), "server holds") {
 		t.Fatalf("import with an unlockable database: err = %v", err)
 	}
 }
 
 func TestImportRefusedWhileServerHoldsLock(t *testing.T) {
 	holdLeader(t, useSQLite(t))
-	err := (&ImportCmd{File: "-", OnConflict: store.OnConflictRefuse}).Run(zerolog.Nop())
+	err := (&ImportCmd{File: "-", OnConflict: core.OnConflictRefuse}).Run(zerolog.Nop())
 	if err == nil || !strings.Contains(err.Error(), "stop it before import") {
 		t.Fatalf("import under a held lock: err = %v", err)
 	}

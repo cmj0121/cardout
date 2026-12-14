@@ -42,7 +42,7 @@ func TestGraceThenReadOnly(t *testing.T) {
 	if wp.State != core.StateGrace || wp.GraceUntil == nil {
 		t.Fatalf("after the downgrade = %+v", wp)
 	}
-	until, err := time.Parse(timeLayout, *wp.GraceUntil)
+	until, err := time.Parse(core.TimeLayout, *wp.GraceUntil)
 	if err != nil {
 		t.Fatal(err)
 	}

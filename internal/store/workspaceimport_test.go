@@ -37,7 +37,7 @@ func exportedFile(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer
-	if err := WriteBoard(&buf, file); err != nil {
+	if err := core.WriteBoard(&buf, file); err != nil {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
@@ -80,16 +80,16 @@ func TestImportWorkspace(t *testing.T) {
 	other := addWorkspace(t, s, "other")
 	alice := core.Actor{Kind: "human", Name: "alice"}
 	ctx := InWorkspace(AuditAs(bg, alice), acme)
-	in := func(ws int64, opt WorkspaceImport) (ImportPreview, error) {
+	in := func(ws int64, opt core.WorkspaceImport) (core.ImportPreview, error) {
 		return s.ImportWorkspace(InWorkspace(AuditAs(bg, alice), ws), ws, bytes.NewReader(file), opt)
 	}
 
 	// a dry run previews both repositories and writes nothing, not even an audit row
-	p, err := in(acme, WorkspaceImport{DryRun: true})
+	p, err := in(acme, core.WorkspaceImport{DryRun: true})
 	if err != nil || !p.DryRun || len(p.Added) != 2 || len(p.Replaced) != 0 || len(p.Refused) != 0 || p.Repos != 2 || p.Cards != 2 {
 		t.Fatalf("dry run = %+v, %v", p, err)
 	}
-	if p.Added[0] != (ImportedRepo{Hash: "00001AAA", Name: "00001AAA", Cards: 2}) || p.Added[1].Cards != 0 {
+	if p.Added[0] != (core.ImportedRepo{Hash: "00001AAA", Name: "00001AAA", Cards: 2}) || p.Added[1].Cards != 0 {
 		t.Fatalf("dry run added = %+v", p.Added)
 	}
 	if u := usageOf(t, s, acme); u.Repos != 0 || u.Cards != 0 || len(imports(t, s, acme)) != 0 {
@@ -97,7 +97,7 @@ func TestImportWorkspace(t *testing.T) {
 	}
 
 	// the import goes to acme, not the file's src workspace
-	if p, err = in(acme, WorkspaceImport{}); err != nil || p.DryRun || len(p.Added) != 2 {
+	if p, err = in(acme, core.WorkspaceImport{}); err != nil || p.DryRun || len(p.Added) != 2 {
 		t.Fatalf("import = %+v, %v", p, err)
 	}
 	for _, h := range []string{"00001AAA", "00001BBB"} {
@@ -125,13 +125,13 @@ func TestImportWorkspace(t *testing.T) {
 	}
 
 	// already there: refused by default, and a replace without the right slug is refused too
-	_, err = in(acme, WorkspaceImport{})
+	_, err = in(acme, core.WorkspaceImport{})
 	wantCode(t, err, core.Conflict)
 	if !strings.Contains(err.Error(), "repository 00001AAA already exists") || !strings.Contains(err.Error(), "confirm=acme") {
 		t.Fatalf("refused = %v", err)
 	}
 	for _, confirm := range []string{"", "other", "ACME"} {
-		_, err = in(acme, WorkspaceImport{OnConflict: OnConflictReplace, Confirm: confirm})
+		_, err = in(acme, core.WorkspaceImport{OnConflict: core.OnConflictReplace, Confirm: confirm})
 		wantCode(t, err, core.Conflict)
 		if !strings.Contains(err.Error(), "confirm set to this workspace's slug acme") {
 			t.Fatalf("replace confirm %q = %v", confirm, err)
@@ -140,12 +140,12 @@ func TestImportWorkspace(t *testing.T) {
 	if u := usageOf(t, s, acme); u.Repos != 2 || u.Cards != 3 {
 		t.Fatalf("refused imports wrote: %+v", u)
 	}
-	p, err = in(acme, WorkspaceImport{OnConflict: OnConflictReplace, DryRun: true})
+	p, err = in(acme, core.WorkspaceImport{OnConflict: core.OnConflictReplace, DryRun: true})
 	if err != nil || len(p.Added) != 0 || len(p.Replaced) != 2 || len(p.Refused) != 1 || p.Cards != 2 ||
-		p.Replaced[0] != (ImportedRepo{Hash: "00001AAA", Name: "00001AAA", Cards: 2, CurrentCards: 3}) {
+		p.Replaced[0] != (core.ImportedRepo{Hash: "00001AAA", Name: "00001AAA", Cards: 2, CurrentCards: 3}) {
 		t.Fatalf("replace dry run = %+v, %v", p, err)
 	}
-	if p, err = in(acme, WorkspaceImport{OnConflict: OnConflictReplace, Confirm: "acme"}); err != nil || len(p.Replaced) != 2 {
+	if p, err = in(acme, core.WorkspaceImport{OnConflict: core.OnConflictReplace, Confirm: "acme"}); err != nil || len(p.Replaced) != 2 {
 		t.Fatalf("replace = %+v, %v", p, err)
 	}
 	if u := usageOf(t, s, acme); u.Repos != 2 || u.Cards != 2 {
@@ -158,12 +158,12 @@ func TestImportWorkspace(t *testing.T) {
 	if d := detail(t, rows[1]); d["outcome"] != "refused" || !strings.Contains(d["reason"].(string), "already exists") {
 		t.Fatalf("refused row = %s", rows[1].Detail)
 	}
-	if d := detail(t, rows[5]); d["outcome"] != "imported" || d["replaced"] != float64(2) || d["onConflict"] != OnConflictReplace {
+	if d := detail(t, rows[5]); d["outcome"] != "imported" || d["replaced"] != float64(2) || d["onConflict"] != core.OnConflictReplace {
 		t.Fatalf("replace row = %s", rows[5].Detail)
 	}
 
 	// another workspace of this server holds the hashes: refused, replace or not, without naming acme
-	for _, opt := range []WorkspaceImport{{}, {OnConflict: OnConflictReplace, Confirm: "other"}, {DryRun: true}} {
+	for _, opt := range []core.WorkspaceImport{{}, {OnConflict: core.OnConflictReplace, Confirm: "other"}, {DryRun: true}} {
 		p, err := in(other, opt)
 		msg := strings.Join(p.Refused, "; ")
 		if err != nil {
@@ -179,15 +179,15 @@ func TestImportWorkspace(t *testing.T) {
 	}
 
 	// a context scoped to another workspace does not reach acme
-	_, err = s.ImportWorkspace(InWorkspace(bg, other), acme, bytes.NewReader(file), WorkspaceImport{})
+	_, err = s.ImportWorkspace(InWorkspace(bg, other), acme, bytes.NewReader(file), core.WorkspaceImport{})
 	wantCode(t, err, core.NotFound)
 
 	// a bad option, a bad file and a body that cannot be read are refused and recorded
-	_, err = in(acme, WorkspaceImport{OnConflict: "merge"})
+	_, err = in(acme, core.WorkspaceImport{OnConflict: "merge"})
 	wantCode(t, err, core.Invalid)
-	_, err = s.ImportWorkspace(ctx, acme, strings.NewReader(`{"format":"nope"}`), WorkspaceImport{})
+	_, err = s.ImportWorkspace(ctx, acme, strings.NewReader(`{"format":"nope"}`), core.WorkspaceImport{})
 	wantCode(t, err, core.Invalid)
-	_, err = s.ImportWorkspace(ctx, acme, failingReader{}, WorkspaceImport{})
+	_, err = s.ImportWorkspace(ctx, acme, failingReader{}, core.WorkspaceImport{})
 	if err == nil || !strings.Contains(err.Error(), "connection reset") {
 		t.Fatalf("read error = %v", err)
 	}
@@ -205,9 +205,9 @@ func TestImportWorkspace(t *testing.T) {
 	if _, err := s.db.Exec(s.q("UPDATE workspaces SET state = ? WHERE id = ?"), core.StateReadOnly, acme); err != nil {
 		t.Fatal(err)
 	}
-	_, err = in(acme, WorkspaceImport{OnConflict: OnConflictReplace, Confirm: "acme"})
+	_, err = in(acme, core.WorkspaceImport{OnConflict: core.OnConflictReplace, Confirm: "acme"})
 	wantCode(t, err, core.ReadOnly)
-	if p, err := in(acme, WorkspaceImport{OnConflict: OnConflictReplace, Confirm: "acme", DryRun: true}); err != nil ||
+	if p, err := in(acme, core.WorkspaceImport{OnConflict: core.OnConflictReplace, Confirm: "acme", DryRun: true}); err != nil ||
 		len(p.Refused) != 1 || p.Refused[0] != "workspace acme is read only" {
 		t.Fatalf("read-only dry run = %+v, %v", p, err)
 	}
@@ -239,11 +239,11 @@ func TestImportWorkspacePlan(t *testing.T) {
 				t.Fatal(err)
 			}
 			ctx := InWorkspace(bg, ws)
-			p, err := s.ImportWorkspace(ctx, ws, bytes.NewReader(file), WorkspaceImport{DryRun: true})
+			p, err := s.ImportWorkspace(ctx, ws, bytes.NewReader(file), core.WorkspaceImport{DryRun: true})
 			if err != nil || len(p.Refused) != 1 || p.Refused[0] != c.want {
 				t.Fatalf("dry run = %+v, %v", p, err)
 			}
-			_, err = s.ImportWorkspace(ctx, ws, bytes.NewReader(file), WorkspaceImport{})
+			_, err = s.ImportWorkspace(ctx, ws, bytes.NewReader(file), core.WorkspaceImport{})
 			wantCode(t, err, core.Quota)
 			if !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("refused = %v", err)
@@ -282,7 +282,7 @@ func TestImportWorkspaceRelink(t *testing.T) {
 	s := openStore(t, WithGitHosts([]string{"github.com", "example.invalid"}))
 	acme := addWorkspace(t, s, "acme")
 	alice := core.Actor{Kind: "human", Name: "alice"}
-	in := func(ws int64, opt WorkspaceImport) {
+	in := func(ws int64, opt core.WorkspaceImport) {
 		t.Helper()
 		if _, err := s.ImportWorkspace(InWorkspace(AuditAs(bg, alice), ws), ws, bytes.NewReader(file), opt); err != nil {
 			t.Fatal(err)
@@ -290,7 +290,7 @@ func TestImportWorkspaceRelink(t *testing.T) {
 	}
 	both := map[string]bool{"00001AAA": true, "00001BBB": true}
 
-	in(acme, WorkspaceImport{})
+	in(acme, core.WorkspaceImport{})
 	if got := relinkOf(t, s, acme); !maps.Equal(got, both) {
 		t.Fatalf("imported = %v, want %v", got, both)
 	}
@@ -310,7 +310,7 @@ func TestImportWorkspaceRelink(t *testing.T) {
 	}
 
 	// a replace brings it back, as the replaced repository's token is gone
-	in(acme, WorkspaceImport{OnConflict: OnConflictReplace, Confirm: "acme"})
+	in(acme, core.WorkspaceImport{OnConflict: core.OnConflictReplace, Confirm: "acme"})
 	if got := relinkOf(t, s, acme); !maps.Equal(got, both) {
 		t.Fatalf("replaced = %v, want %v", got, both)
 	}
@@ -321,7 +321,7 @@ func TestImportWorkspaceRelink(t *testing.T) {
 	if _, err := other.LinkInstallation(bg, linked, core.Installation{ID: 42, Account: "octo"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := other.ImportWorkspace(InWorkspace(AuditAs(bg, alice), linked), linked, bytes.NewReader(file), WorkspaceImport{}); err != nil {
+	if _, err := other.ImportWorkspace(InWorkspace(AuditAs(bg, alice), linked), linked, bytes.NewReader(file), core.WorkspaceImport{}); err != nil {
 		t.Fatal(err)
 	}
 	if got, none := relinkOf(t, other, linked), map[string]bool{"00001AAA": false, "00001BBB": false}; !maps.Equal(got, none) {

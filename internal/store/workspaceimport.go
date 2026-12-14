@@ -13,33 +13,6 @@ import (
 	"github.com/cmj0121/cardout/internal/core"
 )
 
-// WorkspaceImport is how ImportWorkspace treats a file.
-type WorkspaceImport struct {
-	OnConflict string // OnConflictRefuse (the default when empty) or OnConflictReplace
-	Confirm    string // the workspace's slug; OnConflictReplace is refused without it
-	DryRun     bool   // answer the preview and write nothing
-}
-
-// ImportedRepo is one repository of an import: the cards the file holds for it and, when it
-// replaces one already there, the cards that one holds now.
-type ImportedRepo struct {
-	Hash         string `json:"hash"`
-	Name         string `json:"name"`
-	Cards        int    `json:"cards"`
-	CurrentCards int    `json:"currentCards"`
-}
-
-// ImportPreview is what an import adds and replaces, why it is refused, and the workspace's
-// repositories and cards once it is in.
-type ImportPreview struct {
-	DryRun   bool           `json:"dryRun"`
-	Added    []ImportedRepo `json:"added"`
-	Replaced []ImportedRepo `json:"replaced"`
-	Refused  []string       `json:"refused"`
-	Repos    int            `json:"repos"`
-	Cards    int            `json:"cards"`
-}
-
 // importRefusal is a refused import's reasons; quota is set when each is a plan limit.
 type importRefusal struct {
 	reasons []string
@@ -53,13 +26,13 @@ type importRefusal struct {
 // refusal refuses the whole file. A dry run answers the preview, refusals included, and writes
 // nothing; any other import, refused or not, is recorded in workspace's audit log as the actor
 // AuditAs put in ctx. NotFound when ctx is scoped to another workspace.
-func (s *SQL) ImportWorkspace(ctx context.Context, workspace int64, r io.Reader, opt WorkspaceImport) (ImportPreview, error) {
+func (s *SQL) ImportWorkspace(ctx context.Context, workspace int64, r io.Reader, opt core.WorkspaceImport) (core.ImportPreview, error) {
 	if scoped, ok := WorkspaceOf(ctx); ok && scoped != workspace {
-		return ImportPreview{}, core.Errorf(core.NotFound, "workspace not found")
+		return core.ImportPreview{}, core.Errorf(core.NotFound, "workspace not found")
 	}
-	opt.OnConflict = cmp.Or(opt.OnConflict, OnConflictRefuse)
+	opt.OnConflict = cmp.Or(opt.OnConflict, core.OnConflictRefuse)
 	b, err := readWorkspaceBoard(r, opt)
-	var p ImportPreview
+	var p core.ImportPreview
 	if err == nil {
 		p, err = s.importWorkspace(ctx, workspace, b, opt)
 	}
@@ -82,22 +55,22 @@ func (s *SQL) ImportWorkspace(ctx context.Context, workspace int64, r io.Reader,
 
 // readWorkspaceBoard parses and checks the file, dropping each repository's workspace: an
 // import goes to the workspace it is sent to.
-func readWorkspaceBoard(r io.Reader, opt WorkspaceImport) (BoardFile, error) {
-	if opt.OnConflict != OnConflictRefuse && opt.OnConflict != OnConflictReplace {
-		return BoardFile{}, core.Errorf(core.Invalid, "on_conflict must be %s or %s", OnConflictRefuse, OnConflictReplace)
+func readWorkspaceBoard(r io.Reader, opt core.WorkspaceImport) (core.BoardFile, error) {
+	if opt.OnConflict != core.OnConflictRefuse && opt.OnConflict != core.OnConflictReplace {
+		return core.BoardFile{}, core.Errorf(core.Invalid, "on_conflict must be %s or %s", core.OnConflictRefuse, core.OnConflictReplace)
 	}
-	b, err := ReadBoard(r)
+	b, err := core.ReadBoard(r)
 	if _, ok := errors.AsType[*core.Error](err); err != nil && !ok {
-		return BoardFile{}, &readError{err}
+		return core.BoardFile{}, &readError{err}
 	}
 	if err != nil {
-		return BoardFile{}, err
+		return core.BoardFile{}, err
 	}
 	for i := range b.Repositories {
 		b.Repositories[i].Workspace = ""
 	}
-	if err := validateBoard(b); err != nil {
-		return BoardFile{}, err
+	if err := core.ValidateBoard(b); err != nil {
+		return core.BoardFile{}, err
 	}
 	return b, nil
 }
@@ -127,10 +100,10 @@ func unscoped(ctx context.Context) context.Context {
 	return context.WithValue(ctx, scopeKey{}, nil)
 }
 
-func (s *SQL) importWorkspace(ctx context.Context, workspace int64, b BoardFile, opt WorkspaceImport) (ImportPreview, error) {
+func (s *SQL) importWorkspace(ctx context.Context, workspace int64, b core.BoardFile, opt core.WorkspaceImport) (core.ImportPreview, error) {
 	ctx = unscoped(ctx)
 	if opt.DryRun {
-		var p ImportPreview
+		var p core.ImportPreview
 		err := s.read(ctx, func(q querier) error {
 			var err error
 			p, _, _, err = s.planImport(ctx, q, workspace, b, opt)
@@ -138,7 +111,7 @@ func (s *SQL) importWorkspace(ctx context.Context, workspace int64, b BoardFile,
 		})
 		return p, err
 	}
-	var p ImportPreview
+	var p core.ImportPreview
 	err := s.writeIn(ctx, workspace, workspacesLock, func(tx *sql.Tx) error {
 		for _, key := range []string{reposLock, "cards:" + strconv.FormatInt(workspace, 10)} {
 			if err := s.d.lock(ctx, tx, key); err != nil {
@@ -177,7 +150,7 @@ func (s *SQL) importWorkspace(ctx context.Context, workspace int64, b BoardFile,
 
 // importDetail is a workspace.import audit row's detail: what became of the import, how it
 // treated conflicts, the repositories and cards the file held, and how many it added and replaced.
-func importDetail(outcome string, b BoardFile, p ImportPreview, opt WorkspaceImport) map[string]any {
+func importDetail(outcome string, b core.BoardFile, p core.ImportPreview, opt core.WorkspaceImport) map[string]any {
 	cards := 0
 	for _, r := range b.Repositories {
 		cards += len(r.Cards)
@@ -188,8 +161,8 @@ func importDetail(outcome string, b BoardFile, p ImportPreview, opt WorkspaceImp
 
 // planImport answers what b would add to and replace in workspace, every reason it is refused,
 // and the hashes to delete before it is written.
-func (s *SQL) planImport(ctx context.Context, q querier, workspace int64, b BoardFile, opt WorkspaceImport) (ImportPreview, []string, importRefusal, error) {
-	p := ImportPreview{DryRun: opt.DryRun, Added: []ImportedRepo{}, Replaced: []ImportedRepo{}, Refused: []string{}}
+func (s *SQL) planImport(ctx context.Context, q querier, workspace int64, b core.BoardFile, opt core.WorkspaceImport) (core.ImportPreview, []string, importRefusal, error) {
+	p := core.ImportPreview{DryRun: opt.DryRun, Added: []core.ImportedRepo{}, Replaced: []core.ImportedRepo{}, Refused: []string{}}
 	var refused importRefusal
 	var replace []string
 	var slug, state string
@@ -202,13 +175,13 @@ func (s *SQL) planImport(ctx context.Context, q querier, workspace int64, b Boar
 	if state == core.StateReadOnly {
 		refused.reasons = append(refused.reasons, fmt.Sprintf("workspace %s is read only", slug))
 	}
-	if opt.OnConflict == OnConflictReplace && opt.Confirm != slug {
-		refused.reasons = append(refused.reasons, fmt.Sprintf("on_conflict=%s needs confirm set to this workspace's slug %s", OnConflictReplace, slug))
+	if opt.OnConflict == core.OnConflictReplace && opt.Confirm != slug {
+		refused.reasons = append(refused.reasons, fmt.Sprintf("on_conflict=%s needs confirm set to this workspace's slug %s", core.OnConflictReplace, slug))
 	}
 	exists := false
 	replaced := map[string]bool{}
 	for _, r := range b.Repositories {
-		in := ImportedRepo{Hash: r.Hash, Name: r.Name, Cards: len(r.Cards)}
+		in := core.ImportedRepo{Hash: r.Hash, Name: r.Name, Cards: len(r.Cards)}
 		var owner int64
 		err := q.QueryRowContext(ctx, s.q("SELECT workspace_id, (SELECT COUNT(*) FROM cards WHERE repo = repos.hash) FROM repos WHERE hash = ?"),
 			r.Hash).Scan(&owner, &in.CurrentCards)
@@ -223,7 +196,7 @@ func (s *SQL) planImport(ctx context.Context, q querier, workspace int64, b Boar
 				"repository %s belongs to another workspace on this server; a workspace cannot be copied within one server", r.Hash))
 		default:
 			p.Replaced = append(p.Replaced, in)
-			if opt.OnConflict == OnConflictReplace {
+			if opt.OnConflict == core.OnConflictReplace {
 				replace = append(replace, r.Hash)
 				replaced[r.Hash] = true
 			} else {
@@ -233,7 +206,7 @@ func (s *SQL) planImport(ctx context.Context, q querier, workspace int64, b Boar
 		}
 	}
 	if exists {
-		refused.reasons = append(refused.reasons, fmt.Sprintf("pass on_conflict=%s with confirm=%s to replace a repository that already exists", OnConflictReplace, slug))
+		refused.reasons = append(refused.reasons, fmt.Sprintf("pass on_conflict=%s with confirm=%s to replace a repository that already exists", core.OnConflictReplace, slug))
 	}
 	for _, r := range b.Repositories {
 		if r.URL == nil {
@@ -256,7 +229,7 @@ func (s *SQL) planImport(ctx context.Context, q querier, workspace int64, b Boar
 	for _, r := range p.Added {
 		p.Cards += r.Cards
 	}
-	if opt.OnConflict == OnConflictReplace {
+	if opt.OnConflict == core.OnConflictReplace {
 		for _, r := range p.Replaced {
 			p.Cards += r.Cards - r.CurrentCards
 		}
@@ -283,7 +256,7 @@ func (s *SQL) planImport(ctx context.Context, q querier, workspace int64, b Boar
 // writeImport deletes the repositories b replaces and writes b's into workspace, as
 // ImportBoard's importTx does. A file carries no token, so without a GitHub App installation
 // linked to workspace each repository it writes needs re-linking.
-func (s *SQL) writeImport(ctx context.Context, tx *sql.Tx, workspace int64, b BoardFile, replace []string) error {
+func (s *SQL) writeImport(ctx context.Context, tx *sql.Tx, workspace int64, b core.BoardFile, replace []string) error {
 	for _, hash := range replace {
 		if err := s.deleteRepo(ctx, tx, hash); err != nil {
 			return err
@@ -302,7 +275,7 @@ func (s *SQL) writeImport(ctx context.Context, tx *sql.Tx, workspace int64, b Bo
 				return err
 			}
 		}
-		if b.Version == LegacyBoardVersion {
+		if b.Version == core.LegacyBoardVersion {
 			if err := keepLegacyMerged(ctx, tx, s.q, r.Hash); err != nil {
 				return err
 			}

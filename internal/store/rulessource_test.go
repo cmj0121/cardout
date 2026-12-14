@@ -90,12 +90,12 @@ func TestBoardKeepsRulesSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	i := slices.IndexFunc(board.Repositories, func(r BoardRepo) bool { return r.Hash == repoA })
+	i := slices.IndexFunc(board.Repositories, func(r core.BoardRepo) bool { return r.Hash == repoA })
 	if i < 0 || board.Repositories[i].RulesSource != core.SourceAgent {
 		t.Fatalf("exported repo = %+v", board.Repositories)
 	}
 	dst := openConfig(t, testDB(t))
-	if _, err := dst.ImportBoard(ctx, board, OnConflictRefuse); err != nil {
+	if _, err := dst.ImportBoard(ctx, board, core.OnConflictRefuse); err != nil {
 		t.Fatal(err)
 	}
 	if r, _ := dst.getRepo(ctx, dst.db, repoA); deref(r.RulesSource) != core.SourceAgent {
@@ -103,7 +103,7 @@ func TestBoardKeepsRulesSource(t *testing.T) {
 	}
 
 	board.Repositories[i].RulesSource = "web"
-	_, err = openConfig(t, testDB(t)).ImportBoard(ctx, board, OnConflictRefuse)
+	_, err = openConfig(t, testDB(t)).ImportBoard(ctx, board, core.OnConflictRefuse)
 	wantCode(t, err, core.Invalid)
 }
 

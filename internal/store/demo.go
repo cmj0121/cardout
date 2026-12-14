@@ -48,7 +48,7 @@ func (s *SQL) seed(ctx context.Context, data []byte) (bool, error) {
 		return false, fmt.Errorf("demo data: %w", err)
 	}
 	// lease_at + handle time (no rules are seeded, so the default) = seed time + demoLease
-	leaseAt := s.now().UTC().Add(demoLease - time.Duration(core.DefaultRules().HandleTime)*time.Minute).Format(timeLayout)
+	leaseAt := s.now().UTC().Add(demoLease - time.Duration(core.DefaultRules().HandleTime)*time.Minute).Format(core.TimeLayout)
 	seeded := false
 	err := s.write(ctx, reposLock, func(tx *sql.Tx) error {
 		var exists bool

@@ -99,14 +99,14 @@ func (s *SQL) settle(ctx context.Context, tx *sql.Tx, workspace int64) (bool, er
 		next, nextUntil = core.StateOK, sql.NullString{}
 	case state == core.StateReadOnly:
 	case state == core.StateGrace && until.Valid:
-		if end, err := time.Parse(timeLayout, until.String); err != nil || !now.Before(end) {
+		if end, err := time.Parse(core.TimeLayout, until.String); err != nil || !now.Before(end) {
 			next = core.StateReadOnly
 		}
 	case s.grace <= 0:
 		next, nextUntil = core.StateReadOnly, sql.NullString{}
 	default:
 		next = core.StateGrace
-		nextUntil = sql.NullString{String: now.Add(s.grace).Format(timeLayout), Valid: true}
+		nextUntil = sql.NullString{String: now.Add(s.grace).Format(core.TimeLayout), Valid: true}
 	}
 	if next == state && nextUntil == until {
 		return false, nil

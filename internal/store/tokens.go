@@ -47,7 +47,7 @@ func (s *SQL) CreateAgentToken(ctx context.Context, workspace int64, in core.New
 	now := s.now().UTC()
 	out := core.AgentToken{
 		Workspace: workspace, UserID: in.UserID, Name: name, Access: in.Access, AllRepos: in.AllRepos, Repos: repos,
-		CreatedAt: now.Format(timeLayout), ExpiresAt: now.Add(ttl).Format(timeLayout),
+		CreatedAt: now.Format(core.TimeLayout), ExpiresAt: now.Add(ttl).Format(core.TimeLayout),
 	}
 	// workspacesLock first, as RemoveMember takes it: a member removed meanwhile keeps no token
 	err = s.writeIn(ctx, workspace, workspacesLock, func(tx *sql.Tx) error {
@@ -274,12 +274,12 @@ func (s *SQL) AgentTokenAuth(ctx context.Context, value string) (core.TokenAuth,
 func (s *SQL) touchToken(ctx context.Context, id int64, used sql.NullString) error {
 	now := s.now().UTC()
 	if used.Valid {
-		if at, err := time.Parse(timeLayout, used.String); err == nil && now.Sub(at) < tokenTouchEvery {
+		if at, err := time.Parse(core.TimeLayout, used.String); err == nil && now.Sub(at) < tokenTouchEvery {
 			return nil
 		}
 	}
 	return s.writeAlways(ctx, tokensLock, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, s.q("UPDATE agent_tokens SET last_used_at = ? WHERE id = ?"), now.Format(timeLayout), id)
+		_, err := tx.ExecContext(ctx, s.q("UPDATE agent_tokens SET last_used_at = ? WHERE id = ?"), now.Format(core.TimeLayout), id)
 		return err
 	})
 }
