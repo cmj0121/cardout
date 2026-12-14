@@ -1,10 +1,10 @@
 // The File proposed cards dialog: a blocked epic or story's latest block
 // proposes cards (proposal.js); a person picks and edits them here and files
 // them beneath it at once, through POST /cards/:key/tree, all or none.
-import { h, iconAction, modalFocus, setBusy } from "../dom.js";
-import { shortKey } from "../cardkey.js";
-import { t, tn } from "../i18n.js";
-import { unresolvedDeps } from "../proposal.js";
+import { h, iconAction, modalFocus, setBusy } from "../lib/dom.js";
+import { shortKey } from "../lib/cardkey.js";
+import { t, tn } from "../lib/i18n.js";
+import { unresolvedDeps } from "../lib/proposal.js";
 import { cancelAction, typeMark } from "./board.js";
 import { field, sentence } from "./create.js";
 

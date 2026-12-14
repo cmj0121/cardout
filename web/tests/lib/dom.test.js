@@ -21,7 +21,7 @@ import {
   tabbed,
   tip,
   tipFor,
-} from "../static/js/dom.js";
+} from "../../static/js/lib/dom.js";
 
 class FakeNode {
   constructor(tag) {

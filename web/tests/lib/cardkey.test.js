@@ -6,7 +6,7 @@ import {
   keyParts,
   matchesSearch,
   shortKey,
-} from "../static/js/cardkey.js";
+} from "../../static/js/lib/cardkey.js";
 
 // A full key; a named constant keeps secret scanners quiet.
 const FULL86 = "CO-3F9A1B2C-86";

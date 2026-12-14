@@ -1,8 +1,8 @@
 // The workspace's members and their repository grants, for its owners and admins: invite a
 // GitHub account, change a role, remove a member, and choose what each member or viewer
 // reaches. Each section is built once and redrawn by update(), so a typed invite survives.
-import { h, iconAction, setBusy } from "../dom.js";
-import { t } from "../i18n.js";
+import { h, iconAction, setBusy } from "../lib/dom.js";
+import { t } from "../lib/i18n.js";
 import { moreActions } from "./board.js";
 import { sentence } from "./create.js";
 

@@ -1,7 +1,11 @@
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 
-import { agentInitial, agentKind, agentLogo } from "../static/js/agents.js";
+import {
+  agentInitial,
+  agentKind,
+  agentLogo,
+} from "../../static/js/lib/agents.js";
 
 class FakeNode {
   constructor(tag) {

@@ -1,7 +1,7 @@
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 
-import { markdown, plainText, safeHref } from "../static/js/markdown.js";
+import { markdown, plainText, safeHref } from "../../static/js/lib/markdown.js";
 
 class FakeEl {
   constructor(tag) {

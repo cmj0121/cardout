@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { createFakeApi } from "../support/fake-api.js";
 import { installDom } from "../support/fake-dom.js";
-import { setLocale } from "../../static/js/i18n.js";
+import { setLocale } from "../../static/js/lib/i18n.js";
 import {
   acList,
   acText,
@@ -274,7 +274,7 @@ test("a refusal shows why, keeps the dialog and refreshes the card", async () =>
     },
   ]);
   try {
-    const { ApiError } = await import("../../static/js/api.js");
+    const { ApiError } = await import("../../static/js/lib/api.js");
     s.api.fileTrees = async () => {
       throw new ApiError("invalid", "an epic cannot sit beneath a story", 400);
     };

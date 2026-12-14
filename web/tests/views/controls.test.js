@@ -13,7 +13,7 @@ const SOURCES = [
     .filter((f) => f.endsWith(".js") && !f.endsWith(".test.js"))
     .map((f) => [`views/${f}`, readFileSync(new URL(f, VIEWS), "utf8")]),
   ["app.js", readFileSync(new URL("app.js", STATIC), "utf8")],
-  ["toast.js", readFileSync(new URL("js/toast.js", STATIC), "utf8")],
+  ["toast.js", readFileSync(new URL("js/lib/toast.js", STATIC), "utf8")],
 ];
 
 // The text of the balanced (...) or {...} that opens at src[start].

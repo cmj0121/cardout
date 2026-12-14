@@ -9,7 +9,7 @@ import {
   createHotkeys,
   openGuide,
   register,
-} from "../static/js/hotkeys.js";
+} from "../../static/js/lib/hotkeys.js";
 
 // A DOM node with what the hotkeys and the guide touch.
 class Node {

@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 
-import { installDom } from "./support/fake-dom.js";
-import { h } from "../static/js/dom.js";
-import { menu, placeMenu } from "../static/js/menu.js";
+import { installDom } from "../support/fake-dom.js";
+import { h } from "../../static/js/lib/dom.js";
+import { menu, placeMenu } from "../../static/js/lib/menu.js";
 
 let dom;
 beforeEach(() => (dom = installDom()));

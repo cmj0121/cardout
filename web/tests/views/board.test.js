@@ -1,8 +1,8 @@
 import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 
-import { iconAction } from "../../static/js/dom.js";
-import { TYPES } from "../../static/js/model.js";
+import { iconAction } from "../../static/js/lib/dom.js";
+import { TYPES } from "../../static/js/lib/model.js";
 import { createFakeApi } from "../support/fake-api.js";
 import { installDom } from "../support/fake-dom.js";
 import {
@@ -69,8 +69,8 @@ import {
   toggleFilter,
   typeMark,
 } from "../../static/js/views/board.js";
-import { BOARD_STATUSES, SIDE_STATUSES } from "../../static/js/model.js";
-import { setLocale, t } from "../../static/js/i18n.js";
+import { BOARD_STATUSES, SIDE_STATUSES } from "../../static/js/lib/model.js";
+import { setLocale, t } from "../../static/js/lib/i18n.js";
 import en from "../../static/js/locales/en.js";
 import zhTW from "../../static/js/locales/zh-TW.js";
 

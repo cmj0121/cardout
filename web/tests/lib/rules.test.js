@@ -11,7 +11,7 @@ import {
   toQueue,
   toUnqueue,
   unblockTargets,
-} from "../static/js/rules.js";
+} from "../../static/js/lib/rules.js";
 
 test("canClose allows any card that is not closed, merged included", () => {
   for (const status of [

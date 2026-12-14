@@ -3,7 +3,7 @@
 // string ever reaches the page. Raw HTML stays visible as text set as code,
 // links keep only http, https and mailto targets, and images show as links
 // instead of loading.
-import { Lexer } from "../vendor/marked/marked.esm.js";
+import { Lexer } from "../../vendor/marked/marked.esm.js";
 import { h } from "./dom.js";
 import { t as tr } from "./i18n.js";
 import { keyParts } from "./cardkey.js";

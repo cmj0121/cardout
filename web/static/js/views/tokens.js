@@ -1,5 +1,5 @@
-import { h, iconAction, setBusy } from "../dom.js";
-import { t } from "../i18n.js";
+import { h, iconAction, setBusy } from "../lib/dom.js";
+import { t } from "../lib/i18n.js";
 import { moreActions } from "./board.js";
 import { when } from "./card.js";
 import { sentence } from "./create.js";

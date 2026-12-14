@@ -1,9 +1,9 @@
 // "From GitHub": pick repositories the signed-in account can reach and import
 // them in one request. Rows are built once per repo and updated in
 // place, so focus and typed filter text survive every change.
-import { h, iconAction, loader, relabel, setBusy } from "../dom.js";
+import { h, iconAction, loader, relabel, setBusy } from "../lib/dom.js";
 import { sentence } from "./create.js";
-import { t, tn } from "../i18n.js";
+import { t, tn } from "../lib/i18n.js";
 
 export const MAX_IMPORT = 50;
 

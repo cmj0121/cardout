@@ -1,5 +1,5 @@
-import { signInURL } from "../auth.js";
-import { csvFilename, downloadCSV, toCSV } from "../csv.js";
+import { signInURL } from "../lib/auth.js";
+import { csvFilename, downloadCSV, toCSV } from "../lib/csv.js";
 import {
   clear,
   copyText,
@@ -8,11 +8,11 @@ import {
   relabel,
   setBusy,
   tabbed,
-} from "../dom.js";
-import { SETUP_TABS } from "../router.js";
+} from "../lib/dom.js";
+import { SETUP_TABS } from "../lib/router.js";
 
 export { SETUP_TABS, copyText };
-import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../model.js";
+import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../lib/model.js";
 import {
   LABELS,
   chips,
@@ -25,7 +25,7 @@ import {
 } from "./board.js";
 import { addRepoButton } from "./add-repo.js";
 import { when } from "./card.js";
-import { safeHref } from "../markdown.js";
+import { safeHref } from "../lib/markdown.js";
 import { sentence } from "./create.js";
 import {
   authNotice,
@@ -44,9 +44,9 @@ import { auditSection } from "./audit.js";
 import { canExport, workspaceExportSection } from "./workspace-export.js";
 import { workspaceImportSection } from "./workspace-import.js";
 import { landing } from "./overview.js";
-import { parseRepoURL } from "../repourl.js";
+import { parseRepoURL } from "../lib/repourl.js";
 import { trackDirty } from "./create.js";
-import { t, tn } from "../i18n.js";
+import { t, tn } from "../lib/i18n.js";
 
 export const SETUP_STATUSES = [...BOARD_STATUSES, ...SIDE_STATUSES];
 

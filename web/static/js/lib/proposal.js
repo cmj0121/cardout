@@ -3,7 +3,7 @@
 // fenced `json` block of that block's text, one array of card_file_tree
 // roots. The vendored marked lexer finds the fence the page renders, and
 // JSON.parse reads it.
-import { Lexer } from "../vendor/marked/marked.esm.js";
+import { Lexer } from "../../vendor/marked/marked.esm.js";
 import { blockEvent } from "./blockreason.js";
 import { TYPES } from "./model.js";
 

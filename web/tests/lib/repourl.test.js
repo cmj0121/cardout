@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { parseRepoURL } from "../static/js/repourl.js";
+import { parseRepoURL } from "../../static/js/lib/repourl.js";
 
 test("parseRepoURL reads the host and owner/repo of https, ssh and scp-style URLs", () => {
   for (const raw of [

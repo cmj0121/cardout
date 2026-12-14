@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { createFakeApi } from "../support/fake-api.js";
-import { parse } from "../../static/js/router.js";
+import { parse } from "../../static/js/lib/router.js";
 import {
   COUNTED,
   countHash,

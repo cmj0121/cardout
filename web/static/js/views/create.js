@@ -1,7 +1,7 @@
-import { clear, h, iconAction, modalFocus, setBusy } from "../dom.js";
-import { TYPES } from "../model.js";
+import { clear, h, iconAction, modalFocus, setBusy } from "../lib/dom.js";
+import { TYPES } from "../lib/model.js";
 import { LABELS } from "./board.js";
-import { t } from "../i18n.js";
+import { t } from "../lib/i18n.js";
 
 export function parseAC(text) {
   return String(text ?? "")

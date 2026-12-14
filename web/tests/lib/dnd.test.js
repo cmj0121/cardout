@@ -10,7 +10,7 @@ import {
   enableReorder,
   slotTarget,
   stepTarget,
-} from "../static/js/dnd.js";
+} from "../../static/js/lib/dnd.js";
 
 const keys = ["A", "B", "C"];
 

@@ -1,14 +1,14 @@
-import { clear, h, iconAction } from "../dom.js";
+import { clear, h, iconAction } from "../lib/dom.js";
 import {
   blockEvent,
   blockSummary,
   causeGroup,
   causeLabel,
   noReason,
-} from "../blockreason.js";
-import { enableDrag } from "../dnd.js";
-import { SIDE_STATUSES } from "../model.js";
-import { emptyGoal, nests, unblockTargets } from "../rules.js";
+} from "../lib/blockreason.js";
+import { enableDrag } from "../lib/dnd.js";
+import { SIDE_STATUSES } from "../lib/model.js";
+import { emptyGoal, nests, unblockTargets } from "../lib/rules.js";
 import {
   LABELS,
   blockedOf,
@@ -25,13 +25,13 @@ import {
   subbar,
   typeMark,
 } from "./board.js";
-import { formatDate, getLocale, t, tn } from "../i18n.js";
-import { markdown, safeHref } from "../markdown.js";
-import { shortKey } from "../cardkey.js";
+import { formatDate, getLocale, t, tn } from "../lib/i18n.js";
+import { markdown, safeHref } from "../lib/markdown.js";
+import { shortKey } from "../lib/cardkey.js";
 import { batchResults, createBatch } from "./batch.js";
 import { acHint, field, parseAC } from "./create.js";
 import { checkEdit } from "./card.js";
-import { proposalOf } from "../proposal.js";
+import { proposalOf } from "../lib/proposal.js";
 import { openFileProposal, proposalButton } from "./file-proposal.js";
 
 export { noReason };

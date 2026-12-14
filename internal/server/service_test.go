@@ -527,14 +527,14 @@ func TestServiceBoardFilesOpen(t *testing.T) {
 	cl := svcClient{remote: svcRemote, host: svcHost}
 	e := &svcEnv{}
 	for p, want := range map[string]int{
-		"/": 200, "/index.html": 301, "/app.js": 200, "/style.css": 200, "/logo.svg": 200, "/js/api.js": 200,
+		"/": 200, "/index.html": 301, "/app.js": 200, "/style.css": 200, "/logo.svg": 200, "/js/lib/api.js": 200,
 		"/api/v1/repos": 401, "/metrics": 401, "/skill/": 401, "/skill/claude/": 401, "/skill/claude/VERSION": 401, "/nope.js": 404, "/js": 404, "/js/": 404, "/static/app.js": 404,
 	} {
 		if rec := e.do(t, h, cl, "GET", p, ""); rec.Code != want {
 			t.Errorf("signed-out GET %s = %d, want %d", p, rec.Code, want)
 		}
 	}
-	for _, p := range []string{"/js/../api/v1/repos", "/%2e%2e/", "/%2e%2e/api/v1/repos", "//app.js", "/js/./api.js", "/js/%2e%2e/api/v1/repos"} {
+	for _, p := range []string{"/js/../api/v1/repos", "/%2e%2e/", "/%2e%2e/api/v1/repos", "//app.js", "/js/lib/./api.js", "/js/%2e%2e/api/v1/repos"} {
 		if rec := e.do(t, h, cl, "GET", p, ""); rec.Code != 401 && rec.Code != 404 {
 			t.Errorf("signed-out GET %s = %d, want 401 or 404", p, rec.Code)
 		}

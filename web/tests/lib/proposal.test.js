@@ -5,7 +5,7 @@ import {
   parseProposal,
   proposalOf,
   unresolvedDeps,
-} from "../static/js/proposal.js";
+} from "../../static/js/lib/proposal.js";
 
 const fence = (body, lang = "json") => `\`\`\`${lang}\n${body}\n\`\`\``;
 const roots = [

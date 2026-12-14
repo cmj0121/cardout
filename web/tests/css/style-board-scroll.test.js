@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const CSS = readFileSync(
-  new URL("../static/style.css", import.meta.url),
+  new URL("../../static/style.css", import.meta.url),
   "utf8",
 ).replace(/\/\*[\s\S]*?\*\//g, "");
 
