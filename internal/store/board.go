@@ -610,7 +610,7 @@ func validateBoard(b BoardFile) error {
 	seenURL := map[string]string{}
 	for i := range b.Repositories {
 		r := &b.Repositories[i]
-		if !hashPattern.MatchString(r.Hash) {
+		if !validHash(r.Hash) {
 			return fail(Invalid, "repository hash %q is not 8 hex digits", r.Hash)
 		}
 		if seenHash[r.Hash] {
@@ -687,7 +687,7 @@ func legacyBranch(branch string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !branchPattern.MatchString(b) || strings.HasPrefix(b, "-") || strings.Contains(b, "..") {
+	if !branchChars(b) || strings.HasPrefix(b, "-") || strings.Contains(b, "..") {
 		return "", fail(Invalid, "bad branch %s", b)
 	}
 	return b, nil
@@ -698,7 +698,7 @@ func checkBoardRules(hash string, r Rules) error {
 	// Looser than validBranch, which 10b574d made git.default_branch's rule: a database from before
 	// may hold a value such as x..y that validBranch refuses, and its export must still import. The
 	// characters stay those of branchPattern, since agents paste the value into shell commands.
-	if !branchPattern.MatchString(r.DefaultBranch) || utf8.RuneCountInString(r.DefaultBranch) > MaxBranch {
+	if !branchChars(r.DefaultBranch) || utf8.RuneCountInString(r.DefaultBranch) > MaxBranch {
 		return fail(Invalid, "repository %s rules defaultBranch %q must be 1..%d characters of [A-Za-z0-9._/-]", hash, r.DefaultBranch, MaxBranch)
 	}
 	for _, n := range []struct {
@@ -735,7 +735,7 @@ func validateCards(hash string, nextID int, cards []BoardCard) error {
 		if c.ID > maxID {
 			maxID = c.ID
 		}
-		want := fmt.Sprintf("CO-%s-%d", hash, c.ID)
+		want := cardKey(hash, c.ID)
 		if c.Key != want {
 			return fail(Invalid, "card key %s does not match %s", c.Key, want)
 		}

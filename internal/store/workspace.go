@@ -44,6 +44,9 @@ const MaxWorkspaceName = 100
 // slugPattern: 3–40 characters of [a-z0-9-], starting with a letter.
 var slugPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{2,39}$`)
 
+// validSlug reports whether slug may be a workspace's slug.
+func validSlug(slug string) bool { return slugPattern.MatchString(slug) }
+
 // workspacesLock is the write lock of creating and deleting workspaces.
 const workspacesLock = "workspaces"
 
@@ -73,7 +76,7 @@ func (s *SQL) CreateWorkspace(ctx context.Context, in NewWorkspace) (Workspace, 
 	if in.Limit <= 0 {
 		return Workspace{}, fail(Quota, "creating workspaces is turned off on this server")
 	}
-	if !slugPattern.MatchString(in.Slug) {
+	if !validSlug(in.Slug) {
 		return Workspace{}, fail(Invalid, "slug must be 3 to 40 characters of a-z, 0-9 and -, starting with a letter")
 	}
 	name := in.Name

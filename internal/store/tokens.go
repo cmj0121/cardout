@@ -17,12 +17,15 @@ import (
 
 // Agent token limits.
 const (
-	AgentTokenPrefix  = "cot_"              // every agent token starts with it, so it reads as one
-	MaxTokenName      = 100                 // runes
-	MaxTokenRepos     = 100                 // repositories named by one token
-	MaxMemberTokens   = 50                  // live tokens one member holds in one workspace
-	DefaultTokenTTL   = 90 * 24 * time.Hour // when the creator names none
-	MaxTokenTTL       = 365 * 24 * time.Hour
+	AgentTokenPrefix = "cot_"              // every agent token starts with it, so it reads as one
+	MaxTokenName     = 100                 // runes
+	MaxTokenRepos    = 100                 // repositories named by one token
+	MaxMemberTokens  = 50                  // live tokens one member holds in one workspace
+	DefaultTokenTTL  = 90 * 24 * time.Hour // when the creator names none
+	MaxTokenTTL      = 365 * 24 * time.Hour
+)
+
+const (
 	tokenTouchEvery   = time.Minute // last_used_at is written at most this often
 	tokensLock        = "agent_tokens"
 	tokenSecretLength = 32

@@ -74,7 +74,7 @@ func (s *SQL) seed(ctx context.Context, data []byte) (bool, error) {
 }
 
 func (s *SQL) seedCard(ctx context.Context, tx *sql.Tx, repo string, rank int, c demoCard, leaseAt string) error {
-	key := fmt.Sprintf("CO-%s-%d", repo, c.ID)
+	key := cardKey(repo, c.ID)
 	if len(c.Activity) == 0 {
 		return fmt.Errorf("demo card %s has no activity", key)
 	}
@@ -84,7 +84,7 @@ func (s *SQL) seedCard(ctx context.Context, tx *sql.Tx, repo string, rank int, c
 	}
 	var parent, pickAt, pickAgent, lease *string
 	if c.Parent != nil {
-		parent = new(fmt.Sprintf("CO-%s-%d", repo, *c.Parent))
+		parent = new(cardKey(repo, *c.Parent))
 	}
 	if c.Pick != nil {
 		pickAt, pickAgent, lease = &c.Pick.At, &c.Pick.Agent, &leaseAt

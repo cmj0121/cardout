@@ -39,6 +39,9 @@ type Grantee struct {
 // subjectPattern is what a grant's subject may hold; it is written into SQL inline.
 var subjectPattern = regexp.MustCompile(`^[0-9A-Za-z_-]{1,64}$`)
 
+// validSubject reports whether subject may be a grant's subject.
+func validSubject(subject string) bool { return subjectPattern.MatchString(subject) }
+
 // AsGrantee limits ctx, scoped to a workspace, to the repositories granted to kind (GrantMember
 // or GrantToken) subject: the others answer as missing, from every list and count too. Owners and
 // admins see every repository, so their requests carry no member grantee. Each call adds to the
@@ -70,7 +73,7 @@ func grantScope(ctx context.Context, col string) string {
 	ws, _ := WorkspaceOf(ctx)
 	var out strings.Builder
 	for _, g := range grantees(ctx) {
-		if (g.Kind != GrantMember && g.Kind != GrantToken) || !subjectPattern.MatchString(g.Subject) {
+		if (g.Kind != GrantMember && g.Kind != GrantToken) || !validSubject(g.Subject) {
 			return " AND FALSE"
 		}
 		out.WriteString(" AND " + col + " IN (SELECT repo FROM repo_grants WHERE workspace_id = " + strconv.FormatInt(ws, 10) +
