@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/cmj0121/cardout/internal/app/apptest"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -119,7 +120,7 @@ func TestRequestIDInEveryLog(t *testing.T) {
 	t.Run("handler", func(t *testing.T) {
 		var buf bytes.Buffer
 		logger := zerolog.New(&buf).Level(zerolog.DebugLevel)
-		h := newTestServer(logger, openStore(t), WithPublicURL(svcPublic), WithService(ServiceConfig{Token: svcToken}))
+		h := newTestServer(logger, apptest.OpenStore(t), WithPublicURL(svcPublic), WithService(ServiceConfig{Token: svcToken}))
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/repos", nil)
 		req.RemoteAddr, req.Host = svcRemote, svcHost
 		rec := httptest.NewRecorder()

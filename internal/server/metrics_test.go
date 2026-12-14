@@ -1,6 +1,7 @@
 package server
 
 import (
+	"github.com/cmj0121/cardout/internal/app/apptest"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -51,7 +52,7 @@ func wantLine(t *testing.T, body, line string) {
 func TestMetricsScrape(t *testing.T) {
 	e := newAPI(t)
 	e.seed(t)
-	e.do(t, http.MethodGet, "/api/v1/repos/"+repoA+"/cards", "")
+	e.do(t, http.MethodGet, "/api/v1/repos/"+apptest.RepoA+"/cards", "")
 	body := scrape(t, e.h)
 	for _, name := range []string{
 		"go_goroutines", "process_start_time_seconds",
@@ -64,7 +65,7 @@ func TestMetricsScrape(t *testing.T) {
 	}
 	wantLine(t, body, `cardout_build_info{commit="`+version.Commit+`",version="`+version.Version+`"} 1`)
 	wantLine(t, body, `cardout_http_requests_total{code="200",method="GET",route="/api/v1/repos/:hash/cards"} 1`)
-	if strings.Contains(body, repoA) {
+	if strings.Contains(body, apptest.RepoA) {
 		t.Errorf("metrics carry a raw repo hash:\n%s", body)
 	}
 	if strings.Contains(body, `route="/metrics"`) {
@@ -117,14 +118,14 @@ func TestMetricsStreamsExcludedFromHistogram(t *testing.T) {
 
 func TestMetricsDrainingGauge(t *testing.T) {
 	d := &Drain{}
-	h := newTestServer(zerolog.Nop(), openStore(t), WithDrain(d))
+	h := newTestServer(zerolog.Nop(), apptest.OpenStore(t), WithDrain(d))
 	wantLine(t, scrape(t, h), "cardout_draining 0")
 	d.Start()
 	wantLine(t, scrape(t, h), "cardout_draining 1")
 }
 
 func TestMetricsRemoteRefused(t *testing.T) {
-	h := newTestServer(zerolog.Nop(), openStore(t))
+	h := newTestServer(zerolog.Nop(), apptest.OpenStore(t))
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
 		rec := gated(t, h, method, "203.0.113.9:4321")
 		if rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "cardout_") {
@@ -140,8 +141,8 @@ func TestMetricsMergeChecks(t *testing.T) {
 		wantLine(t, body, `cardout_merge_checks_total{result="`+r+`"} 0`)
 	}
 	e.seed(t)
-	e.rd.setErr("https://example.invalid/cmj/cardout", &gitsrc.ReadError{Reason: gitsrc.ReasonAuth})
-	e.do(t, http.MethodPost, "/api/v1/repos/"+repoA+"/refresh", "")
+	e.rd.SetErr("https://example.invalid/cmj/cardout", &gitsrc.ReadError{Reason: gitsrc.ReasonAuth})
+	e.do(t, http.MethodPost, "/api/v1/repos/"+apptest.RepoA+"/refresh", "")
 	e.do(t, http.MethodPost, "/api/v1/repos/NOSUCH00/refresh", "")
 	body = scrape(t, e.h)
 	wantLine(t, body, `cardout_merge_checks_total{result="ok"} 2`)
@@ -154,7 +155,7 @@ func TestMetricsSSEStreamsGauge(t *testing.T) {
 	m := newMetrics(b, nil, new(atomic.Int64))
 	r := gin.New()
 	m.register(r)
-	_, cancel := subscribe(t, b, repoA)
+	_, cancel := subscribe(t, b, apptest.RepoA)
 	wantLine(t, scrape(t, r), "cardout_sse_streams 1")
 	cancel()
 	wantLine(t, scrape(t, r), "cardout_sse_streams 0")

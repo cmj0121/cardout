@@ -13,6 +13,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
 )
 
@@ -40,7 +41,7 @@ func pickTokenServer(t *testing.T) (*httptest.Server, *lockedBuffer) {
 	logs := &lockedBuffer{}
 	logger := zerolog.New(logs).Level(zerolog.DebugLevel)
 	srv := httptest.NewUnstartedServer(nil)
-	guard, err := hostGuard(newTestServer(logger, openStore(t)), srv.Listener.Addr().String(), "", logger)
+	guard, err := hostGuard(newTestServer(logger, apptest.OpenStore(t)), srv.Listener.Addr().String(), "", logger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,13 +112,13 @@ func TestMCPPickTokenGuardsHolderTools(t *testing.T) {
 	}
 	call[core.Repo](t, sess, "repo_register", a("name", "A", "url", "https://example.invalid/t/a"))
 	for range 2 {
-		call[core.Card](t, sess, "card_file", a("repo", repoA, "type", "task", "subject", "t", "ac", []string{"done"}))
+		call[core.Card](t, sess, "card_file", a("repo", apptest.RepoA, "type", "task", "subject", "t", "ac", []string{"done"}))
 	}
-	key := ka(1)
+	key := apptest.KeyA(1)
 	if code, body := rest(t, srv, "POST", "/api/v1/cards/"+key+"/queue", `{}`); code != http.StatusOK {
 		t.Fatalf("REST queue = %d %s", code, body)
 	}
-	events := openEvents(t, srv.URL, repoA)
+	events := openEvents(t, srv.URL, apptest.RepoA)
 
 	picked := call[pickOut](t, sess, "card_pick", a("key", key))
 	tok := picked.PickToken
@@ -184,8 +185,8 @@ func TestMCPPickTokenGuardsHolderTools(t *testing.T) {
 
 	// The token appears nowhere after the pick: not in reads, the REST API or the log.
 	reads := []string{resultText(callTool(t, sess, "card_get", map[string]any{"key": key})),
-		resultText(callTool(t, sess, "card_list", map[string]any{"repo": repoA}))}
-	for _, path := range []string{"/api/v1/cards/" + key, "/api/v1/repos/" + repoA + "/cards", "/api/v1/cards/" + key + "/tree"} {
+		resultText(callTool(t, sess, "card_list", map[string]any{"repo": apptest.RepoA}))}
+	for _, path := range []string{"/api/v1/cards/" + key, "/api/v1/repos/" + apptest.RepoA + "/cards", "/api/v1/cards/" + key + "/tree"} {
 		code, body := rest(t, srv, "GET", path, "")
 		if code != http.StatusOK {
 			t.Fatalf("GET %s = %d %s", path, code, body)
@@ -215,7 +216,7 @@ func TestBoardActionsNeedNoPickToken(t *testing.T) {
 	}
 	call[core.Repo](t, sess, "repo_register", a("name", "A", "url", "https://example.invalid/t/a"))
 	for range 3 {
-		call[core.Card](t, sess, "card_file", a("repo", repoA, "type", "task", "subject", "t", "ac", []string{"done"}))
+		call[core.Card](t, sess, "card_file", a("repo", apptest.RepoA, "type", "task", "subject", "t", "ac", []string{"done"}))
 	}
 	post := func(key, op, body string) string {
 		t.Helper()
@@ -225,22 +226,22 @@ func TestBoardActionsNeedNoPickToken(t *testing.T) {
 		}
 		return out
 	}
-	for _, k := range []string{ka(1), ka(2), ka(3)} {
+	for _, k := range []string{apptest.KeyA(1), apptest.KeyA(2), apptest.KeyA(3)} {
 		post(k, "queue", `{}`)
 	}
-	post(ka(3), "unqueue", `{}`)
+	post(apptest.KeyA(3), "unqueue", `{}`)
 
 	// A person comments on and closes a card an agent holds.
-	tok := call[pickOut](t, sess, "card_pick", a("key", ka(1))).PickToken
-	post(ka(1), "comments", `{"text":"from the board"}`)
-	if out := post(ka(1), "close", `{"text":"not needed"}`); !strings.Contains(out, `"status":"closed"`) || strings.Contains(out, tok) {
+	tok := call[pickOut](t, sess, "card_pick", a("key", apptest.KeyA(1))).PickToken
+	post(apptest.KeyA(1), "comments", `{"text":"from the board"}`)
+	if out := post(apptest.KeyA(1), "close", `{"text":"not needed"}`); !strings.Contains(out, `"status":"closed"`) || strings.Contains(out, tok) {
 		t.Fatalf("REST close = %s", out)
 	}
 
 	// A person unblocks a card its holder blocked.
-	tok = call[pickOut](t, sess, "card_pick", a("key", ka(2))).PickToken
-	call[core.Card](t, sess, "card_block", a("key", ka(2), "pick_token", tok, "text", "need a decision"))
-	if out := post(ka(2), "unblock", `{"to":"planning","text":"decided"}`); !strings.Contains(out, `"status":"planning"`) {
+	tok = call[pickOut](t, sess, "card_pick", a("key", apptest.KeyA(2))).PickToken
+	call[core.Card](t, sess, "card_block", a("key", apptest.KeyA(2), "pick_token", tok, "text", "need a decision"))
+	if out := post(apptest.KeyA(2), "unblock", `{"to":"planning","text":"decided"}`); !strings.Contains(out, `"status":"planning"`) {
 		t.Fatalf("REST unblock = %s", out)
 	}
 }

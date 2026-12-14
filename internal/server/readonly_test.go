@@ -12,6 +12,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
@@ -173,7 +174,7 @@ func TestReadOnlyMCP(t *testing.T) {
 // only, and logs it.
 func TestSettleLoop(t *testing.T) {
 	path := t.TempDir() + "/cardout.db"
-	st := openStoreAt(t, path)
+	st := apptest.OpenStoreAt(t, path)
 	bg := context.Background()
 	if _, err := st.CreateRepo(bg, core.NewRepo{URL: "https://example.invalid/o/one"}); err != nil {
 		t.Fatal(err)
@@ -196,7 +197,7 @@ func TestSettleLoop(t *testing.T) {
 	old := settleTick
 	settleTick = time.Millisecond
 	t.Cleanup(func() { settleTick = old })
-	logs := &logBuf{}
+	logs := &apptest.LogBuf{}
 	ctx, cancel := context.WithCancel(bg)
 	done := make(chan struct{})
 	go func() { settleLoop(ctx, st, zerolog.New(logs)); close(done) }()
@@ -214,7 +215,7 @@ func TestSettleLoop(t *testing.T) {
 	}
 
 	// a failure is logged
-	logs = &logBuf{}
+	logs = &apptest.LogBuf{}
 	settle(bg, brokenSettle{st}, zerolog.New(logs))
 	if !strings.Contains(logs.String(), "settle workspaces") {
 		t.Fatalf("logs = %s", logs)
@@ -231,11 +232,11 @@ func (brokenSettle) SettleWorkspaces(context.Context) ([]core.WorkspacePlan, err
 // which marks the landed card merged, while the workspace refuses other writes.
 func TestWebhookInReadOnly(t *testing.T) {
 	e := newHookEnv(t)
-	key := passedIn(t, e.st, e.repo[e.acme])
-	e.rd.push(hookURL, gitsrc.Commit{SHA: sha(2), Trailers: []string{key}, At: time.Now()})
-	execAt(t, e.dbPath, "UPDATE workspaces SET state = 'read_only' WHERE slug = 'acme'")
+	key := apptest.PassedIn(t, e.st, e.repo[e.acme])
+	e.rd.Push(hookURL, gitsrc.Commit{SHA: apptest.SHA(2), Trailers: []string{key}, At: time.Now()})
+	apptest.ExecAt(t, e.dbPath, "UPDATE workspaces SET state = 'read_only' WHERE slug = 'acme'")
 	acme := store.InWorkspace(context.Background(), e.acme)
-	if _, err := e.st.Comment(acme, key, "hi", worker); core.CodeOf(err) != core.ReadOnly {
+	if _, err := e.st.Comment(acme, key, "hi", apptest.Worker); core.CodeOf(err) != core.ReadOnly {
 		t.Fatalf("comment = %v, want read_only", err)
 	}
 
