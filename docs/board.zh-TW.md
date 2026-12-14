@@ -180,9 +180,9 @@ coordinator 不持有 card，所以 run 停下或結束時寫的報告改存到�
 依該語言的複數規則選用。以新增日文為例：
 
 1. 把 `web/static/js/locales/en.js` 複製成 `web/static/js/locales/ja.js`，翻譯每個值，key 與每個 `{name}` 保持不變。
-2. 在 `web/static/js/i18n.js` 匯入它，並加進 `LOCALES`，名稱用該語言本身書寫：
+2. 在 `web/static/js/lib/i18n.js` 匯入它，並加進 `LOCALES`，名稱用該語言本身書寫：
    `ja: { name: "日本語", messages: ja }`。
 3. 在同一檔案的 `detectLocale` 加上對應的瀏覽器語言（日文為 `ja` 與 `ja-*`）。
-4. 執行 `make test`：`web/static/js/i18n.test.js` 會拿 `LOCALES` 中每個語言與 `en.js` 比對，任一邊缺少 key 或
+4. 執行 `make test`：`web/tests/lib/i18n.test.js` 會拿 `LOCALES` 中每個語言與 `en.js` 比對，任一邊缺少 key 或
    `{name}` 時測試就會失敗。
    這些檔案會和 `web/static` 其他檔案一起嵌入執行檔，不需要 build 步驟。

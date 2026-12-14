@@ -36,12 +36,24 @@ other [storage](modes.md#storage), which also covers `migrate down-to`.
 
 ## Make targets
 
-`make run` runs `cardout serve` without building, `make test` runs pre-commit, `gofmt`, `go vet`, `make cover`
-(the Go tests and the web UI tests, Node 22.8 or later) and the `scripts/compose.sh` tests, `make test-pg` runs
-the Go tests against the PostgreSQL database in `CARDOUT_TEST_PG_DSN` as well, and `make clean` removes `bin/`
-and `coverage.out`.
+The root `Makefile` runs `all`, `clean`, `test` and `cover` in every layer of `SUBDIR`, each with a `Makefile` of
+its own, and passes the other targets to the layer that owns them:
+
+| Layer      | Holds                                  | Its own targets                                       |
+| ---------- | -------------------------------------- | ----------------------------------------------------- |
+| `cmd`      | The `cardout` binary                   | `build`, `run`                                        |
+| `internal` | The server's Go packages               |                                                       |
+| `web`      | The board and its JavaScript tests     |                                                       |
+| `skill`    | The agent skill                        |                                                       |
+| `tests`    | The e2e and load tests, the Go tooling | `test-pg`, `e2e`, `stress`                            |
+| `deploy`   | Docker, compose and the service files  | `up`, `down`, `export`, `import`, `backup`, `restore` |
+
+`make run` runs `cardout serve` without building, `make test` runs pre-commit, then in each layer `gofmt`, `go vet`
+and `make cover` (the Go tests and the web UI tests, Node 22.8 or later), and in `deploy` the `deploy/compose.sh`
+tests; `make -C web test` runs one layer alone. `make test-pg` runs the Go tests against the PostgreSQL database in
+`CARDOUT_TEST_PG_DSN` as well, and `make clean` removes `bin/` and each layer's `coverage.out`.
 `make stress` builds `cardout` into a temporary directory, starts it on SQLite and load-tests it from outside with
-`cmd/cardout-stress`, writing `bin/stress/report.json` and `bin/stress/summary.md`; it exits non-zero when a scenario
+`tests/stress`, writing `bin/stress/report.json` and `bin/stress/summary.md`; it exits non-zero when a scenario
 misses its threshold. Its scenarios are `card_wait` (the waiter cap), `sse_fanout` (the repo and member event-stream
 caps, and how fast and completely card changes reach the streams), `concurrent_writes` (agents racing over MCP for
 the same cards, which must each end in one consistent state), `webhook` (signed `push` and `pull_request`
@@ -54,7 +66,7 @@ one.
 `make stress DB=postgres` uses a fresh database, dropped afterwards, on the server in `CARDOUT_STRESS_PG_DSN` (or
 `CARDOUT_TEST_PG_DSN`), and `STRESS_ARGS=--set=card_wait.latency_p95_ms=8000` overrides a threshold. `make test` does
 not run it; see [Stress test](#stress-test).
-`make e2e` runs the end-to-end tests in `e2e/` (build tag `e2e`) against a real `cardout serve` and a headless
+`make e2e` runs the end-to-end tests in `tests/e2e/` (build tag `e2e`) against a real `cardout serve` and a headless
 Chrome or Chromium (`CARDOUT_E2E_CHROME` names its executable when it is not in a usual place): once on SQLite and,
 when `CARDOUT_TEST_PG_DSN` is set, once more on a fresh PostgreSQL database; without it the PostgreSQL run is skipped
 with a note. `E2E_ARGS='-run Board -v'` is passed to `go test`. A failure prints the path of the `cardout serve` log.
@@ -195,34 +207,37 @@ Pass or fail, the run's summary shows `bin/stress/summary.md`; a failed run also
 three pass.
 
 `make test` and `make test-pg` (and so `ci.yml` on every push) run no scenario against a real `cardout` and judge
-no threshold: in `cmd/cardout-stress` they run only its unit tests, which drive the scenarios against a fake board
+no threshold: in `tests/stress` they run only its unit tests, which drive the scenarios against a fake board
 in the test binary to check that each one runs, reports and fails when it should. `TestRunRealCardout`, which builds
 `cardout` and runs `sse_fanout`, `concurrent_writes` and `webhook` against it with their real thresholds (also on
 PostgreSQL with `CARDOUT_TEST_PG_DSN`), is skipped unless `CARDOUT_STRESS_REAL=1`; the binary it builds into
 `$TMPDIR/cardout-stress-test-*` is removed once the package's tests end:
 
 ```sh
-CARDOUT_STRESS_REAL=1 go test -run TestRunRealCardout -v ./cmd/cardout-stress/
+CARDOUT_STRESS_REAL=1 go test -run TestRunRealCardout -v ./tests/stress/
 ```
 
 ## Coverage
 
-`make cover` runs `scripts/coverage.sh`, which fails when any of these is below 85%:
+`make cover` runs the coverage gate of every layer. A layer with Go code runs `tests/cover.sh` on its own packages,
+and `web` also runs the JavaScript tests; the gate fails when any of these is below 85%:
 
-- each Go package that has tests, as `go test -race -cover ./...` prints it;
-- the Go total, from `go tool cover -func=coverage.out`;
-- the web UI line coverage, from `node --test --experimental-test-coverage --test-coverage-lines=85 web/static/js/`.
+- each Go package that has tests, as `go test -race -cover ./...` prints it in that layer;
+- the layer's Go total, from `go tool cover -func=coverage.out`;
+- the web UI line coverage of `web/static/js`, from `node --test --experimental-test-coverage
+--test-coverage-lines=85 --test-coverage-include='static/js/**' tests/` run in `web/`.
 
 The script prints every package that falls short, then exits non-zero. The tests run with the race detector, so a
 data race in any package fails the gate too, and the Go tests take longer. `make test` runs it, so CI checks it on
 every push. A release tag publishes only after the whole CI run passes. `COVER_MIN=90 make cover` tries another
 threshold; change the default only together with the tests that reach it.
-`COVER_PROFILE` names the Go profile, `coverage.out` by default.
+`COVER_PROFILE` names the Go profile, `coverage.out` in the layer's directory by default.
 
 To see what a package misses, open the Go profile the gate leaves behind:
 
 ```bash
-make cover
+make -C internal cover
+cd internal
 go tool cover -func=coverage.out | sort -k3 -n | head   # least covered functions
 go tool cover -html=coverage.out                        # line by line, in a browser
 ```

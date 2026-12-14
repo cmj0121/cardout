@@ -216,9 +216,9 @@ and `.other`, picked by the language's plural rules. To add one, say Japanese:
 
 1. Copy `web/static/js/locales/en.js` to `web/static/js/locales/ja.js` and translate every value, keeping the keys
    and every `{name}` as they are.
-2. Import it in `web/static/js/i18n.js` and add it to `LOCALES` with its name in its own language:
+2. Import it in `web/static/js/lib/i18n.js` and add it to `LOCALES` with its name in its own language:
    `ja: { name: "日本語", messages: ja }`.
 3. Teach `detectLocale` in the same file which browser languages map to it (for Japanese, `ja` and `ja-*`).
-4. Run `make test`: `web/static/js/i18n.test.js` checks every language in `LOCALES` against `en.js` and fails
+4. Run `make test`: `web/tests/lib/i18n.test.js` checks every language in `LOCALES` against `en.js` and fails
    when a key or a `{name}` is missing on either side. The files are embedded into the binary with the rest of
    `web/static`, so there is no build step.
