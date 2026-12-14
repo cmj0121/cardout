@@ -184,11 +184,12 @@ func wantCode(t *testing.T, err error, code core.Code) {
 	}
 }
 
+// wantRanks fails unless cards, a repository's list, are in rank order with no rank used twice.
 func wantRanks(t *testing.T, cards []core.Card) {
 	t.Helper()
-	for i, c := range cards {
-		if c.Rank != i {
-			t.Fatalf("rank of %s = %d, want %d", c.Key, c.Rank, i)
+	for i, c := range cards[1:] {
+		if c.Rank <= cards[i].Rank {
+			t.Fatalf("rank of %s = %d, want more than the %d of %s before it", c.Key, c.Rank, cards[i].Rank, cards[i].Key)
 		}
 	}
 }

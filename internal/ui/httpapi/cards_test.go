@@ -485,3 +485,40 @@ type brokenStore struct{ store.Store }
 func (brokenStore) ListRepos(context.Context) ([]core.Repo, error) {
 	return nil, errors.New("disk on fire")
 }
+
+// TestCardsTouched: ?touched= lists the named cards with the cards whose listed values follow
+// from them, among those the other filters keep; a key that is unknown or another repository's
+// names nothing, and more than core.MaxTouched keys are invalid.
+func TestCardsTouched(t *testing.T) {
+	e := uitest.NewAPI(t)
+	e.Seed(t)
+	base := "/api/v1/repos/" + apptest.RepoA + "/cards"
+	other := "CO-" + apptest.RepoB + "-1"
+	for query, want := range map[string]string{
+		"?touched=" + apptest.KeyA(2):                                                          apptest.KeyA(1) + "," + apptest.KeyA(2),
+		"?touched=" + apptest.KeyA(1):                                                          apptest.KeyA(1) + "," + apptest.KeyA(2),
+		"?touched=" + apptest.KeyA(2) + "&touched=" + apptest.KeyA(3):                          apptest.KeyA(3) + "," + apptest.KeyA(1) + "," + apptest.KeyA(2),
+		"?touched=" + apptest.KeyA(2) + "&touched=" + apptest.KeyA(3) + "&type=bug&type=story": apptest.KeyA(3) + "," + apptest.KeyA(1),
+		"?touched=" + apptest.KeyA(2) + "&status=initial&q=tas":                                apptest.KeyA(2),
+		"?touched=" + apptest.KeyA(2) + "&status=closed":                                       "",
+		"?touched=" + other + "&touched=CO-" + apptest.RepoA + "-99&touched=":                  "",
+		"?touched=" + other + "&touched=" + apptest.KeyA(3):                                    apptest.KeyA(3),
+	} {
+		if got := keys(uitest.OK[[]core.Card](t, e, "GET", base+query, "", 200)); got != want {
+			t.Errorf("%s = %q, want %q", query, got, want)
+		}
+	}
+	if body := e.Do(t, "GET", base+"?touched="+other, "").Body.String(); strings.TrimSpace(body) != "[]" {
+		t.Errorf("no card = %s, want []", body)
+	}
+	if body := e.Do(t, "GET", base+"?touched="+apptest.KeyA(2), "").Body.String(); strings.Contains(body, `"activity"`) {
+		t.Errorf("touched cards = %s, want the list shape, without activity", body)
+	}
+	query := "?touched=" + apptest.KeyA(1) + strings.Repeat("&touched=x", core.MaxTouched-1)
+	if got := keys(uitest.OK[[]core.Card](t, e, "GET", base+query, "", 200)); got != apptest.KeyA(1)+","+apptest.KeyA(2) {
+		t.Errorf("%d keys = %q", core.MaxTouched, got)
+	}
+	e.Fail(t, "GET", base+query+"&touched=x", "", "invalid")
+	e.Fail(t, "GET", base+"?touched="+apptest.KeyA(2)+"&status=nope", "", "invalid")
+	e.Fail(t, "GET", "/api/v1/repos/00000000/cards?touched="+apptest.KeyA(2), "", "invalid")
+}

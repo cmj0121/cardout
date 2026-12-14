@@ -123,7 +123,7 @@ func (s *SQL) applyConversion(ctx context.Context, tx *sql.Tx, v *core.Conversio
 			return "", err
 		}
 		var err error
-		created, err = s.insertRow(ctx, tx, core.NewCard{Repo: c.Repo, Type: v.Wrap, Subject: c.Subject, Summary: c.Summary, AC: c.AC, Parent: &c.Key}, by)
+		created, err = s.insertRow(ctx, tx, core.NewCard{Repo: c.Repo, Type: v.Wrap, Subject: c.Subject, Summary: c.Summary, AC: c.AC, Parent: &c.Key}, c.Rank, by)
 		if err != nil {
 			return "", err
 		}
@@ -131,13 +131,11 @@ func (s *SQL) applyConversion(ctx context.Context, tx *sql.Tx, v *core.Conversio
 		if err := s.touch(ctx, tx, created, by, "edit", text, "", ""); err != nil {
 			return "", err
 		}
-		order, err := s.rankedKeys(ctx, tx, c.Repo)
+		wrap, err := s.mustFind(ctx, tx, created)
 		if err != nil {
 			return "", err
 		}
-		order = slices.DeleteFunc(order, func(k string) bool { return k == created })
-		order = slices.Insert(order, slices.Index(order, c.Key)+1, created)
-		if err := s.renumber(ctx, tx, order); err != nil {
+		if _, err := s.place(ctx, tx, wrap, c, true); err != nil {
 			return "", err
 		}
 	}

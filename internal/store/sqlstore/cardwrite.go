@@ -58,23 +58,15 @@ func (s *SQL) insertCard(ctx context.Context, tx *sql.Tx, in core.NewCard, by co
 		return "", err
 	}
 	in.DependsOn = deps
-	order, err := s.rankedKeys(ctx, tx, in.Repo)
+	rank, err := s.endRank(ctx, tx, in.Repo, place == "top")
 	if err != nil {
 		return "", err
 	}
-	key, err := s.insertRow(ctx, tx, in, by)
+	key, err := s.insertRow(ctx, tx, in, rank, by)
 	if err != nil {
 		return "", err
 	}
-	if err := s.reopenGoals(ctx, tx, in.Parent, key, by); err != nil {
-		return "", err
-	}
-	if place == "top" {
-		order = append([]string{key}, order...)
-	} else {
-		order = append(order, key)
-	}
-	return key, s.renumber(ctx, tx, order)
+	return key, s.reopenGoals(ctx, tx, in.Parent, key, by)
 }
 
 // checkNewParent rejects filing a card of repo and type typ under parent when parent is
@@ -96,9 +88,9 @@ func (s *SQL) checkNewParent(ctx context.Context, tx *sql.Tx, repo, typ string, 
 	return core.CheckPlacement(typ, &p.Type)
 }
 
-// insertRow inserts in's row and created event, leaving the rank to the caller;
-// the repo, fields and parent are already checked.
-func (s *SQL) insertRow(ctx context.Context, tx *sql.Tx, in core.NewCard, by core.Actor) (string, error) {
+// insertRow inserts in's row at rank and its created event; the repo, fields and parent are
+// already checked.
+func (s *SQL) insertRow(ctx context.Context, tx *sql.Tx, in core.NewCard, rank int64, by core.Actor) (string, error) {
 	subject := strings.TrimSpace(in.Subject)
 	acJSON, err := json.Marshal(core.TrimAC(in.AC))
 	if err != nil {
@@ -130,8 +122,8 @@ func (s *SQL) insertRow(ctx context.Context, tx *sql.Tx, in core.NewCard, by cor
 	}
 	_, err = tx.ExecContext(ctx,
 		s.q("INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank, created_at, updated_at, agent, model, issue_number, issue_url, depends_on, routine) "+
-			"VALUES (?, ?, ?, ?, 'initial', ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)"),
-		key, in.Repo, nextID, in.Type, subject, strings.TrimSpace(in.Summary), string(acJSON), in.Parent, at, at, agent, model, issueNumber, issueURL, deps, in.Routine)
+			"VALUES (?, ?, ?, ?, 'initial', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
+		key, in.Repo, nextID, in.Type, subject, strings.TrimSpace(in.Summary), string(acJSON), in.Parent, rank, at, at, agent, model, issueNumber, issueURL, deps, in.Routine)
 	if err != nil {
 		return "", err
 	}

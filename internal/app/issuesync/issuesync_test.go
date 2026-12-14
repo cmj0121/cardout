@@ -56,7 +56,7 @@ func newSyncEnv(t *testing.T) *syncEnv {
 	b := notify.NewBroker(zerolog.Nop(), notify.DefaultCaps)
 	st := notify.Wrap(raw, b, nil)
 	api := apptest.NewIssueAPI()
-	return &syncEnv{st: st, b: b, api: api, sync: New(st, api, repocreds.New(st, nil, nil), 0, b.Watch(), zerolog.Nop()),
+	return &syncEnv{st: st, b: b, api: api, sync: New(st, api, repocreds.New(st, nil, nil), 0, wakeOf(b), zerolog.Nop()),
 		linked: out.Imported[0].Key, plain: plain.Key}
 }
 
@@ -349,7 +349,7 @@ func TestSyncsEveryWorkspace(t *testing.T) {
 	b := notify.NewBroker(zerolog.Nop(), notify.DefaultCaps)
 	st := notify.Wrap(raw, b, nil)
 	gh := apptest.NewIssueAPI()
-	is := New(st, gh, repocreds.New(st, nil, nil), 0, b.Watch(), zerolog.Nop())
+	is := New(st, gh, repocreds.New(st, nil, nil), 0, wakeOf(b), zerolog.Nop())
 	token := apptest.OwnToken
 	for i, ws := range []int64{core.DefaultWorkspace, acme} {
 		// the same GitHub repository, registered in each workspace
@@ -475,4 +475,10 @@ func TestSyncMessage(t *testing.T) {
 			t.Errorf("syncMessage(%v) = %q, want %q", tc.err, got, tc.want)
 		}
 	}
+}
+
+// wakeOf is the wake channel a server gives the sync: every workspace's card changes.
+func wakeOf(b *notify.Broker) <-chan struct{} {
+	w, _ := b.Wake(notify.EveryWorkspace)
+	return w
 }

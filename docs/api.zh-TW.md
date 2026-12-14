@@ -62,7 +62,10 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `DELETE /grants`                  | 撤銷成員對某個 repo 的授權：`subject`、`repo`。                              |
 
 路徑皆位於 `/api/v1` 底下。`GET /repos` 依名稱列出儲存庫。`?status=` 與 `?type=` 可重複；`?q=` 只保留 subject 或
-summary 含有該文字（不分大小寫）的 card。`place` 為 `top` 或 `bottom`（預設）。
+summary 含有該文字（不分大小寫）的 card。`?touched=` 帶 card key，可重複，最多 100 個（超過回應 `invalid`）：只保留這些
+key 指到的 card，以及列表內容會跟著它們變的 card，也就是它每一層的上層、它底下的 card、依賴它的 card 與疊在它上面的
+card。指不到該儲存庫任何 card 的 key 會被略過；同時給了多個篩選條件時，card 必須全部符合。用戶端就是用它重新讀取
+[變更事件](#即時事件)指出的 card。`place` 為 `top` 或 `bottom`（預設）。
 在 `PATCH` 中傳入 `"parent": null` 即清除上層，
 傳入 `"branch": null` 或 `"pr": null` 則清除 branch 或 pull request；`pr` 必須是 `http` 或 `https` URL。
 建立 card 與 `PATCH` 也接受 `agent` 與 `model`，即 card 的 [agent 與 model](cards.zh-TW.md#agent-與-model)；
@@ -147,7 +150,7 @@ type、上層或（看板上顯示的）status 有變的每張 card，含 `key`�
 | `key`、`shortKey`、`repo`、`id`        | 完整鍵值、`CO-<ID>`、儲存庫 hash 與 card 編號。                          |
 | `type`、`status`、`derived`            | 狀態由底下的 card 推導而來時，`derived` 為 `true`。                      |
 | `subject`、`summary`、`ac`             | card 的文字；沒有 acceptance criteria 時 `ac` 為 `[]`。                  |
-| `parent`、`rank`                       | 上層的鍵值或 `null`，以及 card 在該 repo 排序中的位置。                  |
+| `parent`、`rank`                       | 上層的鍵值或 `null`，以及 card 在該 repo 的排序鍵（見下方）。            |
 | `hierarchyViolation`                   | 違反[層級](cards.zh-TW.md#類型與階層)的原因，否則為 `null`。             |
 | `pick`                                 | agent 持有 card 時為 `{at, agent, model, leaseUntil}`，否則為 `null`。   |
 | `branch`、`pr`、`agent`、`model`       | 工作成果的位置與由誰處理；未設定時為 `null`。                            |
@@ -164,6 +167,10 @@ type、上層或（看板上顯示的）status 有變的每張 card，含 `key`�
 | `lastQueue`                            | 最新的 `queue` 事件 `{at, actor}`；從未排入佇列時不帶。                  |
 | `lastBlock`                            | 讓它進入 blocked 的事件 `{at, actor, text}`；不是 `blocked` 時不帶。     |
 | `activity`                             | 每一筆事件，由舊到新；只在回傳單張 card 時才有（見下方）。               |
+
+`rank` 是不透明的排序鍵：把同一個儲存庫的 card 依 `rank` 由小到大排，就是它們的順序。它在儲存庫內不重複，可以是
+負數，也不連續，所以既不是位置也不是數量；只能拿同一個儲存庫的兩個 `rank` 比大小。移動 card 只會改那張 card 的
+`rank`，偶爾才會把整個儲存庫的 card 全部重新給值。
 
 `blockCause` 說明 card 怎麼進入 `blocked`：`retry_limit`（驗證失敗達 `maxRetries` 次）、`merge_limit`（`mergeLimit`
 次 merge 檢查後仍未落地）、`review_limit`（Request changes 達 `maxReviewRounds` 次）、`missing_ac`（pick 時沒有
@@ -264,7 +271,12 @@ run 報告、從它讀到的規則與儲存的 token；git 儲存庫本身不受
 不論來自 API 或 agent 透過 MCP，都會送出 `event: change`，資料例如
 `{"repo":"772154CE","kind":"cards","keys":["CO-772154CE-1"]}`。`kind` 為 `cards`、`rules`、`runs`（有新的 run 報告）、`repos`
 （有儲存庫註冊、編輯、讀取或刪除，或呼叫者的 workspace 或授權有變；送到該 workspace 中看得到該儲存庫的每條串流，`repo` 為 `""`）
-或 `resync`（用戶端跟不上，應重新取得全部資料）。`keys` 僅供參考；請重新取得你所顯示的內容。閒置的串流每 25 秒會收到一則
+或 `resync`（用戶端跟不上，應重新取得全部資料）。`keys` 是 `cards` 變更碰到的 card。當這些 key 就是該次寫入建立或
+更動的全部 card，而且它沒有刪除其他 card，也沒有改動其他 card 的上層、類型或 `rank` 時，變更才會帶 `"complete":true`
+（其餘情況沒有這個欄位）：`{"repo":"772154CE","kind":"cards","keys":["CO-772154CE-1"],"complete":true}`。這時只要用這些
+key 讀 `GET /repos/:hash/cards?touched=`：把回傳的每張 card 換掉手上的那一張，拿掉有問卻沒回來的 key，再依 `rank`、
+`id` 排序。其他的變更、`ready`（每次重新連線都會再送）與 `resync`，請重新取得你所顯示的內容。會把整個儲存庫的 card
+全部重新給 `rank` 的移動，以 `resync` 送出。閒置的串流每 25 秒會收到一則
 `: ping` 註解。串流依 workspace 分開：一條串流只收到自己 workspace 的變更，而且只有呼叫者看得到的儲存庫的變更（見[授權](#授權)）。
 每個 workspace 最多 64 條串流、每位成員 32 條、每個 repo 16 條，全站另有 1024 條的上限，所以一個 workspace 用滿不影響其他
 workspace；超過上限，或伺服器正在關閉時，回應 `unavailable`（503）。`GET /events` 是一次涵蓋所有 repo 的同一種串流，看板的總覽

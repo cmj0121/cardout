@@ -117,7 +117,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	ops.RegisterSEO(r, logger, st, o.publicURL)
 	ops.RegisterProbes(r, logger, st, o.drain)
 	met.Register(r)
-	mcpapi.Register(r, st, mc, logger, o.service != nil, o.drain, waiters)
+	mcpapi.Register(r, st, mc, b, logger, o.service != nil, o.drain, waiters)
 
 	files := http.FileServerFS(assets)
 	r.NoRoute(func(c *gin.Context) {
@@ -148,7 +148,8 @@ func startBackground(o options, st store.Store, mc *mergecheck.Checker, creds *r
 		go settle.Loop(o.mergeLoop, st, logger)
 	}
 	if o.githubAPI != nil {
-		is := issuesync.New(st, o.githubAPI, creds, o.workerShare, b.Watch(), logger)
+		wake, _ := b.Wake(notify.EveryWorkspace) // watched for as long as the server runs
+		is := issuesync.New(st, o.githubAPI, creds, o.workerShare, wake, logger)
 		if o.mergeWG != nil {
 			o.mergeWG.Go(func() { is.Run(o.mergeLoop) })
 		} else {

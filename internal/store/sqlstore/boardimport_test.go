@@ -264,7 +264,7 @@ func TestBoardRejectsBadStacks(t *testing.T) {
 	card := func(id int, stacked string) core.BoardCard {
 		c := core.BoardCard{
 			Key: fmt.Sprintf("CO-00ABCDEF-%d", id), ID: id, Type: "task", Status: "initial", Subject: "s",
-			AC: []string{}, Rank: id, CreatedAt: at, UpdatedAt: at,
+			AC: []string{}, Rank: int64(id), CreatedAt: at, UpdatedAt: at,
 			Activity: []core.Event{{At: at, Actor: ada, Kind: "created", Text: "Created task"}},
 		}
 		if stacked != "" {
@@ -294,7 +294,7 @@ func TestBoardRejectsBadDepends(t *testing.T) {
 	card := func(id int, deps ...string) core.BoardCard {
 		return core.BoardCard{
 			Key: fmt.Sprintf("CO-00ABCDEF-%d", id), ID: id, Type: "task", Status: "initial", Subject: "s",
-			AC: []string{}, Rank: id, CreatedAt: at, UpdatedAt: at, DependsOn: deps,
+			AC: []string{}, Rank: int64(id), CreatedAt: at, UpdatedAt: at, DependsOn: deps,
 			Activity: []core.Event{{At: at, Actor: ada, Kind: "created", Text: "Created task"}},
 		}
 	}

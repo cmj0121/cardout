@@ -2,7 +2,10 @@
 
 package mcpapi
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 // MaxBody is the cap on one MCP request body.
 const MaxBody = mcpMaxBody
@@ -21,8 +24,13 @@ type (
 	RepoRulesOut    = repoRulesOut
 )
 
-// FastWait makes card_wait poll every millisecond for the test.
+// FastWait makes card_wait re-read the store every millisecond for the test, changes or not.
 func FastWait(t *testing.T) { fastWait(t) }
+
+// WaitEvery sets card_wait's minimum interval and fallback tick for the test.
+func WaitEvery(t *testing.T, minInterval, fallback time.Duration) {
+	waitEvery(t, minInterval, fallback)
+}
 
 // SetMaxWaiters caps the card_wait calls in progress server-wide for the test.
 func SetMaxWaiters(t *testing.T, n int64) {

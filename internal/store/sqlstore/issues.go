@@ -41,7 +41,7 @@ func (s *SQL) ImportIssues(ctx context.Context, repo string, issues []core.NewIs
 		if err != nil {
 			return err
 		}
-		order, err := s.rankedKeys(ctx, tx, repo)
+		rank, err := s.endRank(ctx, tx, repo, false)
 		if err != nil {
 			return err
 		}
@@ -54,19 +54,17 @@ func (s *SQL) ImportIssues(ctx context.Context, repo string, issues []core.NewIs
 			linked[in.Number] = true
 			issue := in.Issue
 			key, err := s.insertRow(ctx, tx, core.NewCard{Repo: repo, Type: in.Type, Subject: in.Subject,
-				Summary: strings.TrimSpace(in.Summary), Issue: &issue}, by)
+				Summary: strings.TrimSpace(in.Summary), Issue: &issue}, rank, by)
 			if err != nil {
 				return err
 			}
+			rank += rankGap
 			keys = append(keys, key)
 		}
 		if len(keys) == 0 {
 			return nil
 		}
 		if err := s.cardQuota(ctx, tx, repo, 0); err != nil {
-			return err
-		}
-		if err := s.renumber(ctx, tx, append(order, keys...)); err != nil {
 			return err
 		}
 		added := make(map[string]bool, len(keys))
