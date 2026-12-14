@@ -37,7 +37,7 @@ the author dreams of and needs, nothing more: DDD, Dream-Driven Development.
 
 ## Quick start
 
-With Docker, `compose.yaml` runs CardOut behind a Caddy proxy on `http://localhost:8080`, with SQLite in a volume;
+With Docker, `deploy/compose.yaml` runs CardOut behind a Caddy proxy on `http://localhost:8080`, with SQLite in a volume;
 the `.env` below puts it in service mode.
 
 1. Register a [GitHub OAuth App](https://github.com/settings/developers) with the **Homepage URL**

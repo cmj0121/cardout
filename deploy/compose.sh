@@ -9,8 +9,8 @@ cd "$(cd "$(dirname "$0")" && pwd)/.."
 
 # dc is docker compose on deploy/compose.yaml with the repository root as its project
 # directory, so .env, the project name and the volumes are the root's; the root's
-# compose.override.yaml is added as compose itself would. DC is the same for a message.
-DC="docker compose --project-directory . -f deploy/compose.yaml"
+# compose.override.yaml is added as compose itself would. `deploy/compose.sh dc ARGS...`
+# runs it for a command the targets above do not cover.
 dc() {
 	local files=(-f deploy/compose.yaml)
 	if [ -f compose.override.yaml ]; then
@@ -205,8 +205,8 @@ rollback_manual() {
 	local want=$1 id=$2
 	{
 		echo "make up: rollback failed; the previous version is stopped and nothing serves. To finish by hand:"
-		echo "  1. $DC run --rm --no-deps cardout-blue migrate down-to $want"
-		echo "     (on SQLite, if that fails: $DC run --rm --no-deps cardout-blue restore --file /data/snapshots/<newest>.db)"
+		echo "  1. deploy/compose.sh dc run --rm --no-deps cardout-blue migrate down-to $want"
+		echo "     (on SQLite, if that fails: deploy/compose.sh dc run --rm --no-deps cardout-blue restore --file /data/snapshots/<newest>.db)"
 		echo "  2. docker start $id"
 		echo "See Rollback in docs/modes.md."
 	} >&2
@@ -549,12 +549,16 @@ cmd_restore() {
 case "${1:-}" in
 up) cmd_up ;;
 down) cmd_down ;;
+dc)
+	shift
+	dc "$@"
+	;;
 export) cmd_export "${2:-}" ;;
 import) cmd_import "${2:-}" "${3:-}" ;;
 backup) cmd_backup "${2:-}" ;;
 restore) cmd_restore "${2:-}" ;;
 *)
-	echo "usage: deploy/compose.sh up|down|export FILE|import FILE [refuse|replace]|backup FILE|restore FILE" >&2
+	echo "usage: deploy/compose.sh up|down|export FILE|import FILE [refuse|replace]|backup FILE|restore FILE|dc ARGS..." >&2
 	exit 1
 	;;
 esac
