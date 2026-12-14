@@ -1,3 +1,5 @@
+// Tests for views/convert.js: the Convert dialog's modes, its dry run and the
+// change it sends.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 

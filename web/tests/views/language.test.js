@@ -1,3 +1,4 @@
+// Tests for views/language.js: the language picker and its labelled field.
 import { afterEach, before, test } from "node:test";
 import assert from "node:assert/strict";
 

@@ -1,3 +1,6 @@
+// The board's entry point: it asks the server who is signed in, routes each
+// hash to its view, draws the navbar around it, follows the live stream and
+// wires the hotkeys.
 import {
   LOCAL_USER,
   avatarFace,

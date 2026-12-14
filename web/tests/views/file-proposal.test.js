@@ -1,3 +1,5 @@
+// Tests for views/file-proposal.js: the File proposed cards dialog, from the
+// proposal's editors to the cards it files.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 

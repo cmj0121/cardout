@@ -1,3 +1,5 @@
+// Tests for views/github-app.js: the GitHub App section's steps, from a missing
+// client ID to a linked installation.
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 

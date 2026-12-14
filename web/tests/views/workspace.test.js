@@ -1,3 +1,5 @@
+// Tests for views/workspace.js: when the workspace switcher shows and where a
+// pick leads.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 

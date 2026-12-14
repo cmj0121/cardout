@@ -1,3 +1,5 @@
+// Tests for router.js: each hash route's name, params, query and workspace
+// scope.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 

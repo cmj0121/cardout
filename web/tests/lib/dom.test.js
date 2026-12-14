@@ -1,3 +1,5 @@
+// Tests for dom.js: the h() builder, icons, the tooltip and its placement, icon
+// buttons, avatars and the loaders.
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 

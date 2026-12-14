@@ -1,6 +1,6 @@
-import { labelTable, t } from "./i18n.js";
 // GitHub sign-in (docs/api.md): the server owns the session cookie; the board
 // only asks who is signed in, links the browser to GitHub and signs out.
+import { labelTable, t } from "./i18n.js";
 
 // The landing route: the overview or the board, by how many repos there are.
 const DEFAULT_NEXT = "#/";

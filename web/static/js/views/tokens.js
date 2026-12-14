@@ -1,3 +1,5 @@
+// The Agent tokens section of Repo setup: create a token, show its value once,
+// list and revoke.
 import { h, iconAction, setBusy } from "../lib/dom.js";
 import { t } from "../lib/i18n.js";
 import { moreActions } from "./board.js";

@@ -1,3 +1,5 @@
+// Tests for dnd.js: reordering a list and carrying a card between lists by
+// drag, keyboard and move buttons, on fake nodes.
 import { afterEach, before, test } from "node:test";
 import assert from "node:assert/strict";
 

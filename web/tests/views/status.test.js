@@ -1,3 +1,5 @@
+// Tests for views/status.js: the Blocked and Closed pages, their rows, replies,
+// retries, batch actions and run reports.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 

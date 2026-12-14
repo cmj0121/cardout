@@ -1,3 +1,5 @@
+// Toasts: short messages stacked in one live region, each with a Dismiss button
+// and a countdown that pauses on hover and focus.
 import { h, icon, iconAction } from "./dom.js";
 import { t } from "./i18n.js";
 

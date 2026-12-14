@@ -1,3 +1,5 @@
+// Tests for flip.js: measuring tiles, the offsets back to their old places and
+// the glide, which reduced motion skips.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 

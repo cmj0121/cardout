@@ -1,3 +1,5 @@
+// Tests for proposal.js: reading the proposed cards out of a block reason's
+// json fence.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 

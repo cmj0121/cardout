@@ -1,3 +1,5 @@
+// The New card dialog and the form fields it shares with the card's edit form
+// (parent, AC, agent, model, routine).
 import { clear, h, iconAction, modalFocus, setBusy } from "../lib/dom.js";
 import { TYPES } from "../lib/model.js";
 import { LABELS } from "./board.js";

@@ -1,3 +1,5 @@
+// Tests for views/batch.js: picking blocked cards for a batch, running it once
+// and recording each card's result.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 

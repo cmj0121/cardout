@@ -1,3 +1,5 @@
+// Tests for views/add-repo.js: the Add repository dialog, its From GitHub and
+// Manual tabs and the empty server's call to action.
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 

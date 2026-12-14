@@ -1,3 +1,5 @@
+// Tests for views/audit.js: the audit log's action, actor and detail text, and
+// its paged section.
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 

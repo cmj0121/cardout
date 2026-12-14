@@ -1,3 +1,5 @@
+// Tests for views/tokens.js: the token form's input, scope and expiry text, and
+// creating and revoking a token.
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 

@@ -1,3 +1,5 @@
+// Tests for away.js: what changed while the tab was hidden, and the opt-in
+// background notification.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 

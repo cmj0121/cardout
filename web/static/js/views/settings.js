@@ -1,3 +1,5 @@
+// The Repo setup view: its tabs and their sections (status counts, install
+// lines, visibility, rules, source, issues, rename, delete, language).
 import { signInURL } from "../lib/auth.js";
 import { csvFilename, downloadCSV, toCSV } from "../lib/csv.js";
 import {

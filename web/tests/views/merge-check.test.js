@@ -1,3 +1,5 @@
+// Tests for views/merge-check.js: the merge check badge's times, tip and
+// ticking countdown.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 

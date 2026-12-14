@@ -1,3 +1,5 @@
+// Tests for views/members.js: who may manage whom, the members list and the
+// per-repo grants.
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 

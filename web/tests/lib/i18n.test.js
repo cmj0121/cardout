@@ -1,3 +1,5 @@
+// Tests for i18n.js: the locales hold the same keys, and lookups, plurals,
+// lists and switching language work in each.
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 

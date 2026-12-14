@@ -1,3 +1,6 @@
+// Tests for views/board.js: the board's pure helpers (hashes, counts, filters,
+// drop rules) and its rendering, search, menus, drag and live redraws on the
+// fake DOM and API.
 import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 

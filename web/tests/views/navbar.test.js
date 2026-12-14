@@ -1,3 +1,5 @@
+// Tests for views/navbar.js: the navbar's views, links and More actions, and
+// how a redraw keeps focus.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 

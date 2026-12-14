@@ -1,3 +1,5 @@
+// Tests for views/create.js: the New card form's fields and checks, and the
+// cards it creates.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 

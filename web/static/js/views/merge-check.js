@@ -1,3 +1,5 @@
+// The merge check's badge in the toolbar: when the server last looked for
+// merged pull requests and a countdown to the next look.
 import { h, icon, tip as tipEl } from "../lib/dom.js";
 import { formatDay, formatTime, t } from "../lib/i18n.js";
 

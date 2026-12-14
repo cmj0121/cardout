@@ -1,3 +1,5 @@
+// Tests for hotkeys.js: the registry, when a key fires and when it must not,
+// and the guide that lists it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 

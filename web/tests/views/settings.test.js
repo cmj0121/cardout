@@ -1,3 +1,5 @@
+// Tests for views/settings.js: each Repo setup section and tab, who sees which,
+// and what a redraw keeps.
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 

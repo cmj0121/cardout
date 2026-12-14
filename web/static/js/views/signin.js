@@ -1,3 +1,4 @@
+// The sign-in view: the one screen a signed-out browser gets.
 import { signInError, signInURL } from "../lib/auth.js";
 import { h, iconAction } from "../lib/dom.js";
 import { t } from "../lib/i18n.js";

@@ -1,3 +1,6 @@
+// The card vocabulary the server defines: statuses, the board's columns and
+// side lists, and card types.
+
 export const STATUSES = [
   "initial",
   "queued",

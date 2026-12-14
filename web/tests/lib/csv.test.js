@@ -1,3 +1,5 @@
+// Tests for csv.js: the card export's rows, quoting, formula guard and file
+// name.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
