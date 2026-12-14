@@ -12,9 +12,13 @@ import (
 	"github.com/cmj0121/cardout/internal/core"
 )
 
+// ListCards returns the cards of f.Repo that pass every filter of f, in rank order.
 func (s *SQL) ListCards(ctx context.Context, f core.CardFilter) ([]core.Card, error) {
 	if err := core.CheckLength(f.Query, "query", core.MaxQuery); err != nil {
 		return nil, err
+	}
+	if len(f.Touched) > core.MaxTouched {
+		return nil, core.Errorf(core.Invalid, "touched names %d cards, the limit is %d", len(f.Touched), core.MaxTouched)
 	}
 	query := strings.ToLower(strings.TrimSpace(f.Query))
 	var cards []core.Card
@@ -39,9 +43,15 @@ func (s *SQL) ListCards(ctx context.Context, f core.CardFilter) ([]core.Card, er
 	if err != nil {
 		return nil, err
 	}
+	// touched is read from the same rows as the list, so a card and what derives from it agree
+	var touched map[string]bool
+	if len(f.Touched) > 0 {
+		touched = core.Touched(cards, f.Touched)
+	}
 	out := []core.Card{}
 	for _, c := range cards {
-		if (len(f.Status) == 0 || slices.Contains(f.Status, c.Status)) &&
+		if (touched == nil || touched[c.Key]) &&
+			(len(f.Status) == 0 || slices.Contains(f.Status, c.Status)) &&
 			(len(f.Type) == 0 || slices.Contains(f.Type, c.Type)) &&
 			(query == "" || strings.Contains(strings.ToLower(c.Subject), query) || strings.Contains(strings.ToLower(c.Summary), query)) {
 			out = append(out, c)

@@ -81,6 +81,26 @@ test("listCards repeats status and type query params", async () => {
   );
 });
 
+test("listCards repeats touched, beside the other filters", async () => {
+  const { fn, calls } = fakeFetch(() => [200, []]);
+  const api = createApi({ fetchFn: fn, base: "/x" });
+  await api.listCards({ repo: "AB12CD34", touched: "CO-AB12CD34-1" });
+  await api.listCards({
+    repo: "AB12CD34",
+    type: "bug",
+    touched: ["CO-AB12CD34-1", "CO-AB12CD34-2"],
+  });
+  await api.listCards({ repo: "AB12CD34", touched: [] });
+  assert.deepEqual(
+    calls.map((c) => c.url),
+    [
+      "/x/repos/AB12CD34/cards?touched=CO-AB12CD34-1",
+      "/x/repos/AB12CD34/cards?type=bug&touched=CO-AB12CD34-1&touched=CO-AB12CD34-2",
+      "/x/repos/AB12CD34/cards",
+    ],
+  );
+});
+
 test("listRuns reads the repo's runs, with an optional limit", async () => {
   const run = { id: 1, run: "nightly", cards: [] };
   const { fn, calls } = fakeFetch(() => [200, { runs: [run] }]);
@@ -993,6 +1013,81 @@ test("a live change says whether the repositories changed, kept while busy", (t)
   busy = false;
   t.mock.timers.tick(500);
   assert.deepEqual(seen, [{ repos: false }, { repos: true }, { repos: true }]);
+});
+
+const complete = (...keys) => ({ kind: "cards", keys, complete: true });
+
+test("a live burst of only complete cards changes tells which cards to read again", () => {
+  const live = fakeConnect();
+  const api = createApi({ fetchFn: async () => {}, connectFn: live.fn });
+  const seen = [];
+  api.subscribe((info) => seen.push(info));
+  api.watch("AB12CD34");
+  const burst = (...changes) => live.streams[0].onChange({ changes });
+  burst(complete("a"));
+  burst(complete("a", "b"), complete("c"));
+  assert.deepEqual(seen, [
+    { repos: false, touched: ["a"] },
+    { repos: false, touched: ["a", "b", "c"] },
+  ]);
+  seen.length = 0;
+  burst({ kind: "ready", keys: [] });
+  burst({ kind: "resync", keys: [] });
+  burst({ kind: "rules", keys: [] });
+  burst({ kind: "cards", keys: ["a"] });
+  burst(complete("a"), { kind: "cards", keys: ["b"] });
+  burst(complete(...Array.from({ length: 51 }, (_, i) => `k${i}`)));
+  burst(complete("a"), { kind: "repos", keys: [] });
+  assert.deepEqual(seen, [
+    { repos: false },
+    { repos: false },
+    { repos: false },
+    { repos: false },
+    { repos: false },
+    { repos: false },
+    { repos: true },
+  ]);
+});
+
+test("changes held while busy tell together which cards to read again", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const live = fakeConnect();
+  const api = createApi({ fetchFn: async () => {}, connectFn: live.fn });
+  const seen = [];
+  api.subscribe((info) => seen.push(info));
+  let busy = true;
+  api.watch("AB12CD34", { busy: () => busy });
+  const burst = (...changes) => live.streams[0].onChange({ changes });
+  burst(complete("a"));
+  burst(complete("b", "a"));
+  busy = false;
+  t.mock.timers.tick(500);
+  assert.deepEqual(seen, [{ repos: false, touched: ["a", "b"] }]);
+  // One held change that names no cards makes the whole of them a refetch.
+  busy = true;
+  burst(complete("a"));
+  burst({ kind: "cards", keys: ["b"] });
+  burst(complete("c"));
+  busy = false;
+  t.mock.timers.tick(500);
+  assert.deepEqual(seen[1], { repos: false });
+  // What was held is told once: the next change starts over.
+  burst(complete("d"));
+  assert.deepEqual(seen[2], { repos: false, touched: ["d"] });
+});
+
+test("a complete change that echoes an own write is still dropped", async () => {
+  const live = fakeConnect();
+  const { fn } = fakeFetch();
+  const api = createApi({ fetchFn: fn, connectFn: live.fn });
+  const seen = [];
+  api.subscribe((info) => seen.push(info));
+  api.watch("AB12CD34");
+  await api.comment("CO-AB12CD34-1", "hi");
+  live.streams[0].onChange({ changes: [complete("CO-AB12CD34-1")] });
+  assert.deepEqual(seen, [{ repos: false }], "only the own write told");
+  live.streams[0].onChange({ changes: [complete("CO-AB12CD34-1")] });
+  assert.deepEqual(seen[1], { repos: false, touched: ["CO-AB12CD34-1"] });
 });
 
 test("own writes notify subscribers even while busy", async () => {
