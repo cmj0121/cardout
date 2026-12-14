@@ -35,10 +35,9 @@ type githubApp struct {
 }
 
 // githubAppConfig reads the GitHub App settings and removes the key and the webhook secret
-// from the environment; nil when none is set, and an error naming the missing ones when only
-// some are. The key is the App's PEM private key; a literal \n in it reads as a newline. It may
-// instead come from the file CARDOUT_GITHUB_APP_KEY_FILE names, such as a mounted .pem; the two
-// together stop the server, and a file that its group or others may read logs a warning.
+// from the environment; nil when none is set, an error naming the missing ones when only some
+// are. The PEM key comes from the variable, where a literal \n reads as a newline, or from the
+// file CARDOUT_GITHUB_APP_KEY_FILE names, never both; a file others may read logs a warning.
 func githubAppConfig(logger zerolog.Logger) (*githubApp, error) {
 	id, key, secret := os.Getenv(githubAppIDEnv), os.Getenv(githubAppKeyEnv), os.Getenv(githubWebhookSecretEnv)
 	keyFile := strings.TrimSpace(os.Getenv(githubAppKeyFileEnv))
