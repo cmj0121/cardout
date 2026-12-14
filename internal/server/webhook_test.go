@@ -628,7 +628,7 @@ func TestRateLimitPausesOnlyItsInstallation(t *testing.T) {
 	if err := e.mc.CheckRepo(actx, acme); err != nil {
 		t.Fatal(err)
 	}
-	r, err := findRepo(actx, e.st, acme)
+	r, err := store.FindRepo(actx, e.st, acme)
 	if err != nil || r.ReadStatus != core.ReadUnreadable || !strings.Contains(deref(r.LastReadError), gitsrc.ReasonRateLimited) {
 		t.Fatalf("paused repo = %s %q, %v", r.ReadStatus, deref(r.LastReadError), err)
 	}

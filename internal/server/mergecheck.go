@@ -246,7 +246,7 @@ func (m *MergeChecker) inRepoWorkspace(ctx context.Context, repo core.Repo) (int
 // deleted reports whether repository hash no longer exists, as when it is deleted while it is
 // read: its check then simply ends, with nothing to record and no failure to log.
 func (m *MergeChecker) deleted(ctx context.Context, hash string) bool {
-	_, err := findRepo(ctx, m.st, hash)
+	_, err := store.FindRepo(ctx, m.st, hash)
 	if core.CodeOf(err) != core.NotFound {
 		return false
 	}
@@ -284,7 +284,7 @@ func (m *MergeChecker) CheckRepo(ctx context.Context, hash string) error {
 func (m *MergeChecker) refresh(ctx context.Context, hash string) (_ core.Repo, readOK bool, err error) {
 	defer func() { m.metrics.mergeCheck(checkResult(readOK, err)) }()
 	ctx = store.AllowReadOnly(ctx)
-	repo, err := findRepo(ctx, m.st, hash)
+	repo, err := store.FindRepo(ctx, m.st, hash)
 	if err != nil {
 		return core.Repo{}, false, err
 	}
@@ -308,7 +308,7 @@ func (m *MergeChecker) refresh(ctx context.Context, hash string) (_ core.Repo, r
 	if scanErr != nil {
 		return core.Repo{}, false, scanErr
 	}
-	repo, err = findRepo(ctx, m.st, hash)
+	repo, err = store.FindRepo(ctx, m.st, hash)
 	return repo, read.Status == core.ReadOK, err
 }
 
@@ -533,7 +533,7 @@ func (m *MergeChecker) baseLanded(ctx context.Context, key string) bool {
 		return false
 	}
 	ctx = store.AllowReadOnly(ctx)
-	repo, err := findRepo(ctx, m.st, c.Repo)
+	repo, err := store.FindRepo(ctx, m.st, c.Repo)
 	if err != nil || repo.URL == nil {
 		return false
 	}
@@ -563,7 +563,7 @@ func (m *MergeChecker) baseLanded(ctx context.Context, key string) bool {
 
 // head returns the default-branch head of repo for a verify base; nil when unknown.
 func (m *MergeChecker) head(ctx context.Context, hash string) (*string, error) {
-	repo, err := findRepo(ctx, m.st, hash)
+	repo, err := store.FindRepo(ctx, m.st, hash)
 	if err != nil {
 		return nil, err
 	}

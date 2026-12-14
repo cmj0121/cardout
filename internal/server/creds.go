@@ -150,7 +150,7 @@ func (t *appTokens) forget(id int64) {
 
 // credStore is what picking a repository's token reads of the store.
 type credStore interface {
-	repoLister
+	store.RepoLister
 	MultiWorkspace() bool
 	RepoToken(ctx context.Context, hash string) (string, error)
 	RepoWorkspace(ctx context.Context, hash string) (int64, error)
@@ -206,7 +206,7 @@ func (r *repoCreds) tokenOf(ctx context.Context, hash string, u core.RepoURL) (s
 		return token, 0, err
 	}
 	if linked && r.st.MultiWorkspace() {
-		repo, err := findRepo(ctx, r.st, hash)
+		repo, err := store.FindRepo(ctx, r.st, hash)
 		if err != nil {
 			return "", 0, err
 		}
@@ -377,7 +377,7 @@ func (r *repoCreds) loginOf(ctx context.Context, hash string) (string, error) {
 	if r.accounts == nil {
 		return "", nil
 	}
-	repo, err := findRepo(ctx, r.st, hash)
+	repo, err := store.FindRepo(ctx, r.st, hash)
 	if err != nil || repo.TokenSource != core.TokenFromLogin {
 		return "", err
 	}

@@ -139,7 +139,7 @@ func (e *mcEnv) card(t *testing.T, key string) core.Card {
 
 func (e *mcEnv) repo(t *testing.T) core.Repo {
 	t.Helper()
-	r, err := findRepo(e.ctx, e.st, repoA)
+	r, err := store.FindRepo(e.ctx, e.st, repoA)
 	if err != nil {
 		t.Fatal(err)
 	}
