@@ -1,3 +1,5 @@
+// What differs between SQLite and PostgreSQL: placeholders, locks, pools and migrations.
+
 package sqlstore
 
 import (

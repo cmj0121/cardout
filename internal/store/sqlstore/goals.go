@@ -1,3 +1,5 @@
+// Epics and stories: the hierarchy checks, and resetting, reopening and unblocking goals as their children change.
+
 package sqlstore
 
 import (

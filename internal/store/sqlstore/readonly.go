@@ -1,3 +1,5 @@
+// Refusing writes to a read-only workspace, and settling each workspace's state.
+
 package sqlstore
 
 import (

@@ -1,3 +1,5 @@
+// Backing up, checking, restoring and snapshotting a SQLite database file.
+
 package sqlstore
 
 import (

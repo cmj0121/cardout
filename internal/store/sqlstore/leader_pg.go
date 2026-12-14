@@ -1,3 +1,5 @@
+// The leader lock of a PostgreSQL database: a session advisory lock on its own connection.
+
 package sqlstore
 
 import (

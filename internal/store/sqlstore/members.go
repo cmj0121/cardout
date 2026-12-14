@@ -1,3 +1,5 @@
+// The members of a workspace and their roles.
+
 package sqlstore
 
 import (

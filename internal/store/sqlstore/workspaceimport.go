@@ -1,3 +1,5 @@
+// Importing a board file into one workspace, with its preview and its audit row.
+
 package sqlstore
 
 import (

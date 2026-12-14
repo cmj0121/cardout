@@ -1,3 +1,5 @@
+// Writing the audit log inside each change's own transaction, and reading it.
+
 package sqlstore
 
 import (

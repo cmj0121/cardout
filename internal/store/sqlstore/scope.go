@@ -1,3 +1,5 @@
+// The SQL conditions and settings that keep a scoped context within its workspace and grants.
+
 package sqlstore
 
 import (

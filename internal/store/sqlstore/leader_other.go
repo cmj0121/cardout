@@ -1,3 +1,5 @@
+// The leader lock of a SQLite file where flock does not exist.
+
 //go:build !unix
 
 package sqlstore

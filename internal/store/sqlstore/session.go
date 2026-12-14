@@ -1,3 +1,5 @@
+// GitHub accounts, their sealed tokens and their sessions.
+
 package sqlstore
 
 import (

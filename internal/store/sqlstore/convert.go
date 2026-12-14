@@ -1,3 +1,5 @@
+// Changing a card's type and reshaping the cards beneath it.
+
 package sqlstore
 
 import (

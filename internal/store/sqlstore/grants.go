@@ -1,3 +1,5 @@
+// The repositories of a workspace granted to a member or an agent token.
+
 package sqlstore
 
 import (

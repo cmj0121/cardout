@@ -1,3 +1,5 @@
+// The run reports agents file on a repository.
+
 package sqlstore
 
 import (

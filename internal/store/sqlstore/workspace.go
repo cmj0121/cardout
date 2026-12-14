@@ -1,3 +1,5 @@
+// Workspaces: listing, creating and deleting them, and the git hosts they may use.
+
 package sqlstore
 
 import (
