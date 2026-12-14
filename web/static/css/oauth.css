@@ -1,4 +1,4 @@
-/* The OAuth consent page, rendered by the server (internal/server/oauth.go) rather than by the board. */
+/* The OAuth consent page, rendered by the server (internal/ui/auth/oauth_consent.go) rather than by the board. */
 
 /* The OAuth consent page the server renders for an agent's sign-in. */
 .oauth-page {

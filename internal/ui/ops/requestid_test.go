@@ -121,7 +121,7 @@ func TestRequestIDInEveryLog(t *testing.T) {
 	t.Run("request and panic", func(t *testing.T) {
 		var buf bytes.Buffer
 		logger := zerolog.New(&buf).Level(zerolog.DebugLevel)
-		rec := serveWith(t, logger, panicky(t, logger), "/api/panic", nil)
+		rec := serveWith(t, logger, uitest.Panicky(t, logger), "/api/panic", nil)
 		assertLogIDs(t, &buf, rec.Header().Get(ops.RequestIDHeader), "panic recovered", "request")
 	})
 	t.Run("handler", func(t *testing.T) {

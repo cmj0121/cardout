@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/app/apptest"
@@ -59,56 +58,13 @@ func publicBoard(t *testing.T) http.Handler {
 	t.Helper()
 	st := apptest.OpenStore(t)
 	ctx := context.Background()
-	for _, r := range []core.NewRepo{
-		{URL: "https://example.invalid/cmj/cardout"},
-		{URL: "https://example.invalid/cmj/wisdom", Name: "cmj/wisdom<b>"},
-		{URL: "https://example.invalid/cmj/secret"},
-	} {
-		if _, err := st.CreateRepo(ctx, r); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := st.CreateCard(ctx, core.NewCard{Repo: apptest.RepoB, Type: "task", Subject: "one"}, reqctx.LocalActor); err != nil {
-		t.Fatal(err)
-	}
+	uitest.SeedSEO(t, st)
 	text := "version: 1\nrepo:\n  hash: " + apptest.RepoB + "\nseo:\n  visibility: public\n"
 	// only the default branch's .cardout.yaml makes a repository public
 	if _, _, err := st.SyncRules(ctx, apptest.RepoB, []byte(text), core.SourceRemote, core.Actor{Kind: "agent", Name: "claude"}); err != nil {
 		t.Fatal(err)
 	}
 	return uitest.NewServer(zerolog.Nop(), st)
-}
-
-type logLine struct {
-	Level   string `json:"level"`
-	Message string `json:"message"`
-	Status  int    `json:"status"`
-	Host    string `json:"host"`
-	Origin  string `json:"origin"`
-	Remote  string `json:"remote"`
-	Panic   string `json:"panic"`
-}
-
-func logLines(t *testing.T, buf *bytes.Buffer) []logLine {
-	t.Helper()
-	var lines []logLine
-	for _, raw := range bytes.Split(bytes.TrimSpace(buf.Bytes()), []byte("\n")) {
-		if len(raw) == 0 {
-			continue
-		}
-		var l logLine
-		if err := json.Unmarshal(raw, &l); err != nil {
-			t.Fatalf("decode log %q: %v", raw, err)
-		}
-		lines = append(lines, l)
-	}
-	return lines
-}
-
-func panicky(t *testing.T, logger zerolog.Logger) http.Handler {
-	h := uitest.NewServer(logger, apptest.OpenStore(t))
-	h.(*gin.Engine).GET("/api/panic", func(*gin.Context) { panic("boom") })
-	return h
 }
 
 func newGuard(t *testing.T, next http.Handler, listenAddr string) http.Handler {
@@ -173,14 +129,14 @@ func TestUnknownAPIReturnsJSON404(t *testing.T) {
 func TestPanicRecovery(t *testing.T) {
 	var buf bytes.Buffer
 	logger := zerolog.New(&buf).Level(zerolog.DebugLevel)
-	rec := serveWith(t, logger, panicky(t, logger), "/api/panic", nil)
+	rec := serveWith(t, logger, uitest.Panicky(t, logger), "/api/panic", nil)
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500", rec.Code)
 	}
 	if msg := uitest.AssertError(t, rec, "internal"); msg != "internal error" {
 		t.Errorf("message = %q, want internal error", msg)
 	}
-	lines := logLines(t, &buf)
+	lines := uitest.LogLines(t, &buf)
 	if len(lines) != 2 || lines[0].Message != "panic recovered" || lines[0].Level != "error" ||
 		lines[0].Panic != "boom" || lines[1].Message != "request" {
 		t.Errorf("logs = %+v, want panic recovered (error, boom) then request", lines)
@@ -233,7 +189,7 @@ func TestDraining(t *testing.T) {
 		}
 	}
 	var refused int
-	for _, l := range logLines(t, &logs) {
+	for _, l := range uitest.LogLines(t, &logs) {
 		if l.Level == "error" {
 			t.Errorf("draining 503 logged at error: %+v", l)
 		}
