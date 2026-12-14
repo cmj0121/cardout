@@ -3,12 +3,41 @@
 // the default workspace, /api/v1/w/<slug> for another.
 // The server sends `ready` on connect and `change` after each write, from the
 // web or MCP alike; both mean "refetch", so onChange gets a burst at once, at
-// most once per debounce window: { kinds, changes: [{ kind, keys }] }.
+// most once per debounce window: { kinds, changes: [{ kind, keys }] }, a change
+// the server marked complete carrying `complete: true` as on the wire.
+// A burst of only complete `cards` changes names every card to read again
+// (touchedBy); any other means everything.
 import { labelTable } from "./i18n.js";
 
 const FIRST_RETRY_MS = 1000;
 const MAX_RETRY_MS = 30000;
 const CLOSED = 2; // EventSource.CLOSED
+
+// The most cards a board reads again by key; past it one full refetch is
+// cheaper, and the server refuses a list of more than 100.
+export const TOUCHED_MAX = 50;
+
+// → the card keys `changes` name when reading those cards again shows all
+// that changed: every change is a `cards` one the server marked complete,
+// naming at most TOUCHED_MAX cards between them. Else null: read everything.
+export function touchedBy(changes) {
+  if (changes.length === 0) return null;
+  const keys = new Set();
+  for (const c of changes) {
+    if (c.kind !== "cards" || c.complete !== true || c.keys.length === 0)
+      return null;
+    for (const key of c.keys) keys.add(key);
+  }
+  return keys.size > TOUCHED_MAX ? null : [...keys];
+}
+
+// What two sets of changes ask to be read again, taken together: each is the
+// keys of touchedBy (none: nothing changed) or null for everything.
+export function joinTouched(a, b) {
+  if (a == null || b == null) return null;
+  const keys = new Set([...a, ...b]);
+  return keys.size > TOUCHED_MAX ? null : [...keys];
+}
 
 // onStatus(state): "connecting" | "live" | "reconnecting" | "paused", or null
 // once authorized() resolves false after a closed stream: a 401 the
@@ -37,8 +66,8 @@ export function connect({
   let changes = [];
   let ended = false;
 
-  function queue(kind, keys = []) {
-    changes.push({ kind, keys });
+  function queue(kind, keys = [], complete = false) {
+    changes.push(complete ? { kind, keys, complete } : { kind, keys });
     flushTimer ??= setTimeout(() => {
       flushTimer = null;
       const burst = changes;
@@ -68,7 +97,7 @@ export function connect({
       } catch {
         data = null;
       }
-      queue(data?.kind ?? "resync", data?.keys ?? []);
+      queue(data?.kind ?? "resync", data?.keys ?? [], data?.complete === true);
     });
     // The browser retries a dropped stream by itself; it gives up (CLOSED) on
     // an HTTP error such as a 404 or a server that is gone, so retry from here.
