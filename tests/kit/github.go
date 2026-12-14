@@ -1,3 +1,5 @@
+// A fake GitHub over a local bare repository: the REST API cardout reads and the webhooks it receives.
+
 package kit
 
 import (

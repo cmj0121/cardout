@@ -1,3 +1,5 @@
+// The write scenario: agents racing for the same cards, and the consistency check of what they leave.
+
 package main
 
 import (

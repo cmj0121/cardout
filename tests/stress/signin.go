@@ -1,3 +1,5 @@
+// Signing in through the fake GitHub, so scenarios act as members and agents of a service-mode board.
+
 package main
 
 import (

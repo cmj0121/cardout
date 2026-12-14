@@ -1,5 +1,7 @@
 //go:build e2e
 
+// The agent flow: a task worked over MCP from pick to pass, then marked merged by a push webhook.
+
 package e2e
 
 import (

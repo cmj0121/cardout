@@ -1,5 +1,7 @@
 //go:build e2e
 
+// The board's basics in a browser: creating a card and seeing another client's changes live.
+
 package e2e
 
 import (

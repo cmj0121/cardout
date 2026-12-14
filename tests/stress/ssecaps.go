@@ -1,3 +1,5 @@
+// The event-stream caps scenario: the per-repo, per-workspace and server-wide limits on open streams.
+
 package main
 
 import (
