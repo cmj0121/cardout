@@ -42,8 +42,9 @@ type CardWriter interface {
 	// result keeps the hierarchy, in one transaction; in.DryRun reports the changes and writes none.
 	ConvertCard(ctx context.Context, key string, in core.Convert, by core.Actor) (core.Conversion, error)
 	// MoveCard puts key before or after another card of its repository and returns the
-	// repository's cards in the new order.
-	MoveCard(ctx context.Context, key string, t core.Target, by core.Actor) ([]core.Card, error)
+	// repository's cards in the new order. It writes the moved card's rank alone unless no rank
+	// is left between its new neighbours: then every card of the repository is ranked again.
+	MoveCard(ctx context.Context, key string, t core.Target, by core.Actor) (core.Moved, error)
 	Comment(ctx context.Context, key, text string, by core.Actor) (core.Card, error)
 	// QueueCard moves an initial, unpicked task or bug to queued; on an epic or story it moves every
 	// such task or bug beneath it, in rank order. It returns the moved cards.

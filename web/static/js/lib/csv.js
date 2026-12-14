@@ -1,6 +1,9 @@
 // Write-only RFC 4180 CSV with a spreadsheet formula-injection guard. The
 // column titles are the file's format, like its status and type values, so
-// they stay in English whatever the UI language.
+// they stay in English whatever the UI language. A column's `get` takes the
+// card and `pos`, each key's 0-based place in its repository's rank order.
+import { byRank } from "./model.js";
+
 export const CSV_COLUMNS = [
   { title: "Key", get: (c) => c.key },
   { title: "Type", get: (c) => c.type },
@@ -9,7 +12,7 @@ export const CSV_COLUMNS = [
   { title: "Summary", get: (c) => c.summary },
   { title: "Acceptance criteria", get: (c) => c.ac.join("\n") },
   { title: "Parent", get: (c) => c.parent },
-  { title: "Rank", get: (c) => c.rank },
+  { title: "Rank", get: (c, pos) => pos.get(c.key) },
   { title: "Picked by", get: (c) => c.pick?.agent },
   { title: "Picked at", get: (c) => c.pick?.at },
   { title: "Branch", get: (c) => c.branch },
@@ -24,10 +27,14 @@ export function csvCell(value) {
   return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
 }
 
-export function toCSV(cards) {
+// `cards` are the rows to write and `all` every card of their repository, so
+// "Rank" is a card's place on the whole board (0, 1, 2…) whichever rows a
+// filter left: the stored rank is only a sort key.
+export function toCSV(cards, all = cards) {
+  const pos = new Map([...all].sort(byRank).map((c, i) => [c.key, i]));
   const rows = [
     CSV_COLUMNS.map((c) => c.title),
-    ...cards.map((card) => CSV_COLUMNS.map((c) => c.get(card))),
+    ...cards.map((card) => CSV_COLUMNS.map((c) => c.get(card, pos))),
   ];
   return rows.map((r) => r.map(csvCell).join(",") + "\r\n").join("");
 }

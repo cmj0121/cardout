@@ -6,6 +6,29 @@ import { STATUSES, TYPES } from "../../static/js/lib/model.js";
 import { parseRepoURL } from "../../static/js/lib/repourl.js";
 
 const LOCAL = { kind: "human", name: "local" };
+
+// The server's sparse ranks: a new card goes RANK_GAP past an end of its
+// repository (0 in an empty one) and writes no other card.
+const RANK_GAP = 65536;
+const endRank = (list, top) =>
+  list.length === 0
+    ? 0
+    : top
+      ? list[0].rank - RANK_GAP
+      : list.at(-1).rank + RANK_GAP;
+
+// place ranks card, already at its new index of list (its repository in the
+// new order): halfway between its neighbours, RANK_GAP past an end, or, with
+// no whole number left between them, every card again RANK_GAP apart.
+function place(list, card) {
+  const i = list.indexOf(card);
+  const lo = list[i - 1]?.rank;
+  const hi = list[i + 1]?.rank;
+  if (lo === undefined) card.rank = hi - RANK_GAP;
+  else if (hi === undefined) card.rank = lo + RANK_GAP;
+  else if (hi - lo >= 2) card.rank = lo + Math.floor((hi - lo) / 2);
+  else list.forEach((c, at) => (c.rank = at * RANK_GAP));
+}
 const PATCHABLE = [
   "subject",
   "summary",
@@ -317,8 +340,9 @@ export function createFakeApi({
   const mustFind = (key) =>
     find(key) ?? fail("not_found", `card ${key} not found`);
   const ranked = (repo) =>
-    data.cards.filter((c) => c.repo === repo).sort((a, b) => a.rank - b.rank);
-  const renumber = (list) => list.forEach((c, i) => (c.rank = i));
+    data.cards
+      .filter((c) => c.repo === repo)
+      .sort((a, b) => a.rank - b.rank || a.id - b.id);
   const log = (card, kind, text, extra = {}) => {
     const at = now();
     card.activity.push({ at, actor: { ...LOCAL }, kind, text, ...extra });
@@ -991,7 +1015,7 @@ export function createFakeApi({
         summary,
         ac: [...ac],
         parent,
-        rank: 0,
+        rank: endRank(ranked(repo.hash), place === "top"),
         pick: null,
         branch: null,
         pr: null,
@@ -1004,10 +1028,6 @@ export function createFakeApi({
         activity: [],
       };
       log(card, "created", `Created ${routine ? "routine " : ""}${type}`);
-      const list = ranked(repo.hash);
-      if (place === "top") list.unshift(card);
-      else list.push(card);
-      renumber(list);
       data.cards.push(card);
       return present(card);
     },
@@ -1065,7 +1085,7 @@ export function createFakeApi({
         0,
         card,
       );
-      renumber(list);
+      place(list, card);
       log(
         card,
         "reorder",

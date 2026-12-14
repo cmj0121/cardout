@@ -151,7 +151,7 @@ Every endpoint that returns a card returns the same fields:
 | `key`, `shortKey`, `repo`, `id`        | The full key, `CO-<ID>`, the repository hash and the card's number.         |
 | `type`, `status`, `derived`            | `derived` is `true` when the status is worked out from the cards beneath.   |
 | `subject`, `summary`, `ac`             | The card's text; `ac` is `[]` when it has no acceptance criteria.           |
-| `parent`, `rank`                       | The parent's key or `null`, and the card's place in the repo's order.       |
+| `parent`, `rank`                       | The parent's key or `null`, and the card's sort key in its repo (below).    |
 | `hierarchyViolation`                   | Why it breaks the [hierarchy](cards.md#types-and-hierarchy), else `null`.   |
 | `pick`                                 | `{at, agent, model, leaseUntil}` while an agent holds it, else `null`.      |
 | `branch`, `pr`, `agent`, `model`       | Where the work lives and who works it; `null` when unset.                   |
@@ -168,6 +168,11 @@ Every endpoint that returns a card returns the same fields:
 | `lastQueue`                            | Its latest `queue` event, `{at, actor}`; left out when never queued.        |
 | `lastBlock`                            | The event that blocked it, `{at, actor, text}`; left out unless `blocked`.  |
 | `activity`                             | Every event, oldest first; only where one card is returned (see below).     |
+
+`rank` is an opaque sort key: a repository's cards are in order when sorted by `rank`, lowest first. It is unique
+within the repository, may be negative, and is not contiguous, so it is neither a position nor a count; only compare
+two ranks of the same repository. A move changes the moved card's `rank` alone, except that now and then it gives
+every card of the repository a new one.
 
 `blockCause` names how the card entered `blocked`: `retry_limit` (verification failed `maxRetries` times),
 `merge_limit` (not landed after `mergeLimit` merge checks), `review_limit` ("Request changes" `maxReviewRounds`

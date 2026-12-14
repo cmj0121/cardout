@@ -13,10 +13,11 @@ func TestMoveCardReorders(t *testing.T) {
 	ctx := context.Background()
 	beforeB, _ := s.ListCards(ctx, core.CardFilter{Repo: repoB})
 
-	list, err := s.MoveCard(ctx, ka(7), core.Target{Before: ka(3)}, human)
+	moved, err := s.MoveCard(ctx, ka(7), core.Target{Before: ka(3)}, human)
 	if err != nil {
 		t.Fatal(err)
 	}
+	list := moved.Cards
 	order := keys(list)
 	if slices.Index(order, ka(7))+1 != slices.Index(order, ka(3)) {
 		t.Fatalf("order = %v", order)
@@ -26,20 +27,21 @@ func TestMoveCardReorders(t *testing.T) {
 	if !slices.Equal(keys(again), order) {
 		t.Fatalf("listed %v, moved %v", keys(again), order)
 	}
-	moved, _ := s.GetCard(ctx, ka(7))
-	if e := last(moved); e.Kind != "reorder" || e.Text != "Moved before "+ka(3) || moved.UpdatedAt != e.At {
+	card, _ := s.GetCard(ctx, ka(7))
+	if e := last(card); e.Kind != "reorder" || e.Text != "Moved before "+ka(3) || card.UpdatedAt != e.At {
 		t.Fatalf("event = %+v", e)
 	}
 
-	list, err = s.MoveCard(ctx, ka(1), core.Target{After: ka(8)}, human)
+	moved, err = s.MoveCard(ctx, ka(1), core.Target{After: ka(8)}, human)
 	if err != nil {
 		t.Fatal(err)
 	}
+	list = moved.Cards
 	if list[len(list)-1].Key != ka(1) || last(full(t, s, list[len(list)-1])).Text != "Moved after "+ka(8) {
 		t.Fatalf("order = %v", keys(list))
 	}
 	afterB, _ := s.ListCards(ctx, core.CardFilter{Repo: repoB})
-	if !slices.Equal(keys(afterB), keys(beforeB)) || afterB[0].Rank != 0 {
+	if !slices.Equal(keys(afterB), keys(beforeB)) || afterB[0].Rank != beforeB[0].Rank {
 		t.Fatalf("repo B changed: %v", keys(afterB))
 	}
 }

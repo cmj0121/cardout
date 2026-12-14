@@ -147,7 +147,7 @@ type、上層或（看板上顯示的）status 有變的每張 card，含 `key`�
 | `key`、`shortKey`、`repo`、`id`        | 完整鍵值、`CO-<ID>`、儲存庫 hash 與 card 編號。                          |
 | `type`、`status`、`derived`            | 狀態由底下的 card 推導而來時，`derived` 為 `true`。                      |
 | `subject`、`summary`、`ac`             | card 的文字；沒有 acceptance criteria 時 `ac` 為 `[]`。                  |
-| `parent`、`rank`                       | 上層的鍵值或 `null`，以及 card 在該 repo 排序中的位置。                  |
+| `parent`、`rank`                       | 上層的鍵值或 `null`，以及 card 在該 repo 的排序鍵（見下方）。            |
 | `hierarchyViolation`                   | 違反[層級](cards.zh-TW.md#類型與階層)的原因，否則為 `null`。             |
 | `pick`                                 | agent 持有 card 時為 `{at, agent, model, leaseUntil}`，否則為 `null`。   |
 | `branch`、`pr`、`agent`、`model`       | 工作成果的位置與由誰處理；未設定時為 `null`。                            |
@@ -164,6 +164,10 @@ type、上層或（看板上顯示的）status 有變的每張 card，含 `key`�
 | `lastQueue`                            | 最新的 `queue` 事件 `{at, actor}`；從未排入佇列時不帶。                  |
 | `lastBlock`                            | 讓它進入 blocked 的事件 `{at, actor, text}`；不是 `blocked` 時不帶。     |
 | `activity`                             | 每一筆事件，由舊到新；只在回傳單張 card 時才有（見下方）。               |
+
+`rank` 是不透明的排序鍵：把同一個儲存庫的 card 依 `rank` 由小到大排，就是它們的順序。它在儲存庫內不重複，可以是
+負數，也不連續，所以既不是位置也不是數量；只能拿同一個儲存庫的兩個 `rank` 比大小。移動 card 只會改那張 card 的
+`rank`，偶爾才會把整個儲存庫的 card 全部重新給值。
 
 `blockCause` 說明 card 怎麼進入 `blocked`：`retry_limit`（驗證失敗達 `maxRetries` 次）、`merge_limit`（`mergeLimit`
 次 merge 檢查後仍未落地）、`review_limit`（Request changes 達 `maxReviewRounds` 次）、`missing_ac`（pick 時沒有
