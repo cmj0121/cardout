@@ -1,3 +1,5 @@
+// The export and import commands: the board as one JSON file.
+
 package main
 
 import (

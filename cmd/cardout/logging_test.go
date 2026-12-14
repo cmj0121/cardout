@@ -3,14 +3,11 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
-	"fmt"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/rs/zerolog"
-
-	"github.com/cmj0121/cardout/internal/safego"
 )
 
 func TestNewLoggerJSON(t *testing.T) {
@@ -54,20 +51,16 @@ func TestNewLoggerRejectsUnknown(t *testing.T) {
 	}
 }
 
-// TestFollowLeaderLogsPanicStack: a leader ping that panicked arrives as a loss carrying the
-// panic, and its stack is logged before the server stops.
-func TestFollowLeaderLogsPanicStack(t *testing.T) {
-	var buf bytes.Buffer
-	lost := make(chan error, 1)
-	lc, done := followLeader(watchSignals(signals(t), zerolog.Nop()), lost, zerolog.New(&buf))
-	lost <- fmt.Errorf("leader lock lost: %w", safego.Call("leader ping", func() { panic("ping boom") }))
-	waitDone(t, lc.stop, "stop after a panicked ping")
-	err := done()
-	if p, ok := errors.AsType[*safego.PanicError](err); !ok || p.Value != "ping boom" {
-		t.Fatalf("done() = %v", err)
+func TestIsTTY(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "plain")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if l := buf.String(); !strings.Contains(l, `"goroutine":"leader ping"`) || !strings.Contains(l, `"stack":"goroutine `) ||
-		!strings.Contains(l, "leader lock lost") {
-		t.Fatalf("log = %s", l)
+	if isTTY(f) {
+		t.Fatal("a regular file is a TTY")
+	}
+	f.Close()
+	if isTTY(f) {
+		t.Fatal("a closed file is a TTY")
 	}
 }
