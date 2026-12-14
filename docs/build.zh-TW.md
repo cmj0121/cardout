@@ -110,8 +110,8 @@ server 完成 migrate。`cardout import` 與 `cardout serve` 仍會 migrate。
 
 | 場景                | 指標                          | 上限 | SQLite | PostgreSQL |
 | ------------------- | ----------------------------- | ---: | -----: | ---------: |
-| `card_wait`         | `latency_p95_ms`              | 6000 | 1977.2 |     1962.6 |
-| `card_wait`         | `latency_p99_ms`              | 6000 | 1978.2 |     1966.1 |
+| `card_wait`         | `latency_p95_ms`              | 1500 |  478.4 |          - |
+| `card_wait`         | `latency_p99_ms`              | 1500 |  479.3 |          - |
 | `card_wait`         | `busy_p95_ms`                 |  500 |    1.9 |       15.1 |
 | `card_wait`         | `overflow_accepted`           |    0 |      0 |          0 |
 | `card_wait`         | `error_rate`                  |    0 |      0 |          0 |
@@ -132,8 +132,8 @@ server 完成 migrate。`cardout import` 與 `cardout serve` 仍會 migrate。
 | `webhook`           | `duplicates_processed`        |    0 |      0 |          0 |
 | `webhook`           | `bad_signature_accepted`      |    0 |      0 |          0 |
 | `webhook`           | `error_rate`                  |    0 |      0 |          0 |
-| `card_wait_caps`    | `latency_p95_ms`              | 6000 | 1974.9 |     1955.9 |
-| `card_wait_caps`    | `latency_p99_ms`              | 6000 | 1975.2 |     1957.9 |
+| `card_wait_caps`    | `latency_p95_ms`              | 1500 |  476.3 |          - |
+| `card_wait_caps`    | `latency_p99_ms`              | 1500 |  477.5 |          - |
 | `card_wait_caps`    | `token_busy_p95_ms`           |  500 |    1.9 |        1.9 |
 | `card_wait_caps`    | `token_overflow_accepted`     |    0 |      0 |          0 |
 | `card_wait_caps`    | `workspace_busy_p95_ms`       |  500 |    1.4 |        1.9 |
@@ -151,7 +151,8 @@ server 完成 migrate。`cardout import` 與 `cardout serve` 仍會 migrate。
 | `sse_caps`          | `reopen_refused`              |    0 |      - |          0 |
 | `sse_caps`          | `error_rate`                  |    0 |      0 |          0 |
 
-`card_wait` 每 2 秒查一次 store，所以延遲本來就在 2000 ms 附近。
+card 有變動時會喚醒 `card_wait`，而它最多每 500 ms 讀一次 store。這個情境在建立 card 後立刻排入佇列，所以要等該間隔結束才讀，
+延遲本來就在 500 ms 附近；沒有變動時，等待中的呼叫每 10 秒再讀一次。這次變更後，`card_wait` 的延遲尚未在 PostgreSQL 上重新量測（`-`）。
 
 `card_wait_caps` 經假 GitHub 登入，再用看板自己的 API 在預設 workspace 建立三個 agent token。每一輪 token A 佔滿它的
 4 個名額，第 5 個呼叫必須回 busy（`token_*`）；接著 token B 佔用同一 workspace 其餘 4 個，不得被拒（`other_token_refused`）；
