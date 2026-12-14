@@ -60,7 +60,11 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `DELETE /grants`                  | Takes a member's grant of a repo back: `subject`, `repo`.                      |
 
 Paths are under `/api/v1`. `GET /repos` lists the repositories by name. `?status=` and `?type=` may repeat; `?q=`
-keeps the cards whose subject or summary holds its text, ignoring case. `place` is `top` or `bottom` (the default).
+keeps the cards whose subject or summary holds its text, ignoring case. `?touched=` takes card keys and may repeat,
+up to 100 of them (more is `invalid`): it keeps the cards they name and every card whose listed values follow from
+one of them, which are its ancestors at every level, the cards beneath it, the cards that depend on it and the cards
+stacked on it. A key that names no card of the repository is ignored, and a card must pass every filter given. It is
+how a client reads again what a [change event](#live-events) names. `place` is `top` or `bottom` (the default).
 `"parent": null` in a `PATCH` clears the parent, and `"branch": null` or `"pr": null` clears the branch or pull
 request; `pr` must be an `http` or `https` URL. Filing and `PATCH` also take `agent` and `model`, the card's
 [agent and model](cards.md#agent-and-model); `null` or an empty string clears them. They also take `dependsOn`, a
@@ -285,7 +289,14 @@ event stream of the workspace that saw it, and the merge check never reads the r
 `{"repo":"772154CE","kind":"cards","keys":["CO-772154CE-1"]}`. `kind` is `cards`, `rules`, `runs` (a run report
 was filed), `repos` (a repository was registered, edited, read or deleted, or the caller's workspaces or grants
 changed; sent to every stream of its workspace that sees the repository, with `repo` `""`) or `resync` (the client
-fell behind and should refetch everything). `keys` is informational; refetch what you show.
+fell behind and should refetch everything). `keys` names the cards a `cards` change touched. A change carries
+`"complete":true`, and the field only then, when those keys are every card the write created or changed and it
+deleted, re-parented, re-typed or re-ranked no other card:
+`{"repo":"772154CE","kind":"cards","keys":["CO-772154CE-1"],"complete":true}`. Then reading
+`GET /repos/:hash/cards?touched=` with those keys is enough: put each card it returns in place of the one you hold,
+drop a key you asked for that it did not return, and sort by `rank`, then `id`. On any other change, on `ready`
+(sent again on each reconnect) and on `resync`, refetch what you show. A move that gives every card of the
+repository a new `rank` is sent as a `resync`.
 An idle stream gets a `: ping` comment every 25 seconds. Streams are kept apart per workspace: a stream gets only its
 own workspace's changes, and of them only those of repositories its caller sees (see [Grants](#grants)). Each
 workspace holds at most 64 streams, each member 32 of them and each repo 16, below a server-wide 1024, so one
