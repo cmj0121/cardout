@@ -42,8 +42,19 @@ func (n *notifying) CreateCard(ctx context.Context, in core.NewCard, by core.Act
 	return n.card(ctx)(n.st.CreateCard(ctx, in, by))
 }
 
+// UpdateCard publishes the card as complete unless the patch names a parent or a type: either
+// may change the cards above and beneath it.
 func (n *notifying) UpdateCard(ctx context.Context, key string, p core.CardPatch, by core.Actor) (core.Card, error) {
-	return n.card(ctx)(n.st.UpdateCard(ctx, key, p, by))
+	c, err := n.st.UpdateCard(ctx, key, p, by)
+	if err != nil {
+		return c, err
+	}
+	if p.SetParent || p.Type != nil {
+		n.publish(ctx, c)
+	} else {
+		n.wrote(ctx, c.Repo, c.Key)
+	}
+	return c, nil
 }
 
 // ConvertCard publishes every card a conversion changed; a dry run changes none.
@@ -60,27 +71,36 @@ func (n *notifying) ConvertCard(ctx context.Context, key string, in core.Convert
 	return conv, nil
 }
 
-func (n *notifying) MoveCard(ctx context.Context, key string, t core.Target, by core.Actor) ([]core.Card, error) {
-	cards, err := n.st.MoveCard(ctx, key, t, by)
+// MoveCard publishes the moved card alone, complete, as a move writes that card's rank only;
+// one that respaced the repository (out.Respaced) rewrote every rank, so it publishes a resync.
+func (n *notifying) MoveCard(ctx context.Context, key string, t core.Target, by core.Actor) (core.Moved, error) {
+	out, err := n.st.MoveCard(ctx, key, t, by)
 	if err != nil {
-		return cards, err
+		return out, err
+	}
+	cards := out.Cards
+	if out.Respaced && len(cards) > 0 {
+		n.inRepo(ctx, Change{Repo: cards[0].Repo, Kind: "resync"})
+		return out, nil
 	}
 	i := slices.IndexFunc(cards, func(c core.Card) bool { return c.Key == key })
-	moved := core.Card{}
 	if i >= 0 {
-		moved = cards[i]
-	} else if moved, err = n.st.GetCard(ctx, key); err != nil {
+		n.wrote(ctx, cards[i].Repo, key)
+		return out, nil
+	}
+	moved, err := n.st.GetCard(ctx, key)
+	if err != nil {
 		ev := n.log.Of(ctx, &n.b.logger).Warn().Err(err).Str("key", key)
 		if len(cards) == 0 {
 			ev.Msg("re-read after move failed; no change published")
-			return cards, nil
+			return out, nil
 		}
 		ev.Str("repo", cards[0].Repo).Msg("re-read after move failed; resync published")
 		n.inRepo(ctx, Change{Repo: cards[0].Repo, Kind: "resync"})
-		return cards, nil
+		return out, nil
 	}
 	n.inRepo(ctx, Change{Repo: moved.Repo, Kind: "cards", Keys: []string{key}})
-	return cards, nil
+	return out, nil
 }
 
 func (n *notifying) Comment(ctx context.Context, key, text string, by core.Actor) (core.Card, error) {
@@ -90,7 +110,7 @@ func (n *notifying) Comment(ctx context.Context, key, text string, by core.Actor
 func (n *notifying) CloseCard(ctx context.Context, key, text string, by core.Actor) (core.Closed, error) {
 	closed, err := n.st.CloseCard(ctx, key, text, by)
 	if err == nil {
-		n.inRepo(ctx, Change{Repo: closed.Repo, Kind: "cards", Keys: append([]string{closed.Key}, closed.StackedBlocked...)})
+		n.wrote(ctx, closed.Repo, append([]string{closed.Key}, closed.StackedBlocked...)...)
 	}
 	return closed, err
 }
@@ -98,7 +118,7 @@ func (n *notifying) CloseCard(ctx context.Context, key, text string, by core.Act
 func (n *notifying) CloseLanded(ctx context.Context, key, text string, by core.Actor) (core.Closed, error) {
 	closed, err := n.st.CloseLanded(ctx, key, text, by)
 	if err == nil {
-		n.inRepo(ctx, Change{Repo: closed.Repo, Kind: "cards", Keys: append([]string{closed.Key}, closed.StackedRestarted...)})
+		n.wrote(ctx, closed.Repo, append([]string{closed.Key}, closed.StackedRestarted...)...)
 	}
 	return closed, err
 }
@@ -106,7 +126,7 @@ func (n *notifying) CloseLanded(ctx context.Context, key, text string, by core.A
 func (n *notifying) CloseMerged(ctx context.Context, repo, text string, by core.Actor) ([]core.Card, error) {
 	cards, err := n.st.CloseMerged(ctx, repo, text, by)
 	if err == nil && len(cards) > 0 {
-		n.inRepo(ctx, Change{Repo: repo, Kind: "cards", Keys: cardKeys(cards)})
+		n.wrote(ctx, repo, cardKeys(cards)...)
 	}
 	return cards, err
 }
@@ -134,7 +154,7 @@ func (n *notifying) SetVerifyBase(ctx context.Context, key string, sha *string) 
 func (n *notifying) CreateTree(ctx context.Context, repo string, parent *string, root core.NewTree, by core.Actor) (core.Node, error) {
 	node, err := n.st.CreateTree(ctx, repo, parent, root, by)
 	if err == nil {
-		n.inRepo(ctx, Change{Repo: repo, Kind: "cards", Keys: nodeKeys(node)})
+		n.wrote(ctx, repo, nodeKeys(node)...)
 	}
 	return node, err
 }
@@ -146,7 +166,7 @@ func (n *notifying) FileTrees(ctx context.Context, repo string, parent *string, 
 		for _, nd := range nodes {
 			keys = append(keys, nodeKeys(nd)...)
 		}
-		n.inRepo(ctx, Change{Repo: repo, Kind: "cards", Keys: keys})
+		n.wrote(ctx, repo, keys...)
 	}
 	return nodes, err
 }
@@ -154,7 +174,7 @@ func (n *notifying) FileTrees(ctx context.Context, repo string, parent *string, 
 func (n *notifying) ImportIssues(ctx context.Context, repo string, issues []core.NewIssue, by core.Actor) (core.IssueImport, error) {
 	out, err := n.st.ImportIssues(ctx, repo, issues, by)
 	if err == nil && len(out.Imported) > 0 {
-		n.inRepo(ctx, Change{Repo: repo, Kind: "cards", Keys: cardKeys(out.Imported)})
+		n.wrote(ctx, repo, cardKeys(out.Imported)...)
 	}
 	return out, err
 }

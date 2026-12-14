@@ -265,3 +265,25 @@ func okCard(t *testing.T, rec *httptest.ResponseRecorder) core.Card {
 	}
 	return c
 }
+
+// TestTouchedFollowsGrants: a member lists through ?touched= only the cards of a repository
+// they are granted, as with the plain list: without a grant it answers not_found whatever the
+// keys, and with one a key of a repository they are not granted names nothing.
+func TestTouchedFollowsGrants(t *testing.T) {
+	g := newGrantEnv(t)
+	acme := "/api/v1/w/acme"
+	both := "?touched=" + g.k1 + "&touched=" + g.k2
+	for _, repo := range []string{g.r1, g.r2} {
+		uitest.WantError(t, g.As(t, g.Other, "GET", acme+"/repos/"+repo+"/cards"+both, ""), http.StatusNotFound, "not_found")
+	}
+	g.grant(t, "hubot", g.r1, core.AccessRead)
+	got := uitest.Decode[[]core.Card](t, g.As(t, g.Other, "GET", acme+"/repos/"+g.r1+"/cards"+both, ""), http.StatusOK)
+	if len(got) != 1 || got[0].Key != g.k1 {
+		t.Errorf("granted %s: touched = %+v, want %s alone", g.r1, got, g.k1)
+	}
+	plain, touched := g.As(t, g.Other, "GET", acme+"/repos/"+g.r2+"/cards", ""), g.As(t, g.Other, "GET", acme+"/repos/"+g.r2+"/cards"+both, "")
+	uitest.WantError(t, touched, http.StatusNotFound, "not_found")
+	if plain.Body.String() != touched.Body.String() {
+		t.Errorf("not granted %s: touched answers %s, the plain list %s", g.r2, touched.Body, plain.Body)
+	}
+}

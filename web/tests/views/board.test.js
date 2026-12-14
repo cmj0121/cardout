@@ -55,6 +55,7 @@ import {
   nextExpiry,
   frontColumn,
   parseBoardQuery,
+  patchCards,
   pickLabel,
   pickRepo,
   pickTip,
@@ -1937,6 +1938,355 @@ test("a failed refetch keeps the board on screen and toasts why", async () => {
     assert.ok(b.root.querySelector(".board") === board, "the board stays");
     assert.ok(!b.root.querySelector(".load-error"));
     assert.deepEqual(b.toasts, [["The server is unavailable", "error"]]);
+  } finally {
+    b.done();
+  }
+});
+
+test("patchCards puts the cards read again into the board, in the server's order", () => {
+  const at = (id, rank, extra = {}) => ({ key: k(id), id, rank, ...extra });
+  const all = [at(1, 0), at(2, 10), at(3, 20), at(4, 30)];
+  const ids = (cards) => cards.map((c) => c.id);
+  // A card moved, one changed in place, one new, one gone, one named that the
+  // board never held, and one the server sent along without it being named.
+  const got = [at(3, -5), at(5, 15), at(2, 10, { status: "queued" })];
+  const out = patchCards(all, [k(3), k(5), k(4), k(9)], got);
+  assert.deepEqual(ids(out), [3, 1, 2, 5]);
+  assert.equal(out[2].status, "queued");
+  assert.deepEqual(ids(all), [1, 2, 3, 4], "the board it patched is left");
+  assert.deepEqual(ids(patchCards(all, [], [])), [1, 2, 3, 4]);
+  // An old board repeats a rank: the id breaks the tie, as in the full list.
+  assert.deepEqual(ids(patchCards(all, [k(4)], [at(4, 10)])), [1, 2, 4, 3]);
+});
+
+// A board over a story (1) holding task 2, task 3 that depends on task 2, and
+// the loose queued tasks 4 and 5, ranked a gap apart as the server files
+// them, so a move writes one card; `since()` are the calls made after it was
+// last called, as method names with listCards's touched keys.
+async function liveBoard() {
+  const { doc, uninstall } = installDom();
+  const card = (id, type, extra = {}) => ({
+    id,
+    key: k(id),
+    repo: "3F9A1B2C",
+    type,
+    subject: `card ${id}`,
+    rank: id * 65536,
+    ...extra,
+  });
+  const api = createFakeApi({
+    repos: [{ hash: "3F9A1B2C", name: "cmj/cardout" }],
+    cards: [
+      card(1, "story"),
+      card(2, "task", { parent: k(1) }),
+      card(3, "task", { parent: k(1), dependsOn: [k(2)] }),
+      card(4, "task", { status: "queued" }),
+      card(5, "task", { status: "queued" }),
+    ],
+  });
+  const toasts = [];
+  const root = doc.createElement("div");
+  root.className = "view";
+  doc.body.append(root);
+  const stop = render(root, {
+    api,
+    session: null,
+    route: { query: new URLSearchParams("repo=3F9A1B2C") },
+    go() {},
+    toast: (...a) => toasts.push(a),
+  });
+  await settle();
+  let from = api.calls.length;
+  const since = () => {
+    const calls = api.calls.slice(from);
+    from = api.calls.length;
+    return calls.map((c) =>
+      c.args[0]?.touched ? [c.method, ...c.args[0].touched] : c.method,
+    );
+  };
+  // What the board shows: each column's tiles, in order, with their text.
+  const shown = () =>
+    Object.fromEntries(
+      [...root.querySelectorAll(".stack[data-status]")].map((list) => [
+        list.dataset.status,
+        [...list.querySelectorAll(".board-card")].map(
+          (el) => `${el.dataset.key} ${el.className} ${el.textContent}`,
+        ),
+      ]),
+    );
+  const live = async (touched) => {
+    api.remote.live(touched ? { repos: false, touched } : { repos: false });
+    await settle();
+  };
+  since();
+  return {
+    doc,
+    api,
+    root,
+    toasts,
+    since,
+    shown,
+    live,
+    remote: (work) => api.remote.quiet(work),
+    done() {
+      stop();
+      uninstall();
+    },
+  };
+}
+const FULL = ["listRepos", "listCards"];
+
+// A change another client made, told by the stream with its cards: the board
+// reads those cards alone, and shows what a full refetch then shows too.
+async function patchesLikeARefetch(change, touched, differs) {
+  const b = await liveBoard();
+  try {
+    const before = b.shown();
+    await b.remote(() => change(b.api));
+    b.since();
+    await b.live(touched);
+    assert.deepEqual(b.since(), [["listCards", ...touched]], "one read");
+    const patched = b.shown();
+    assert.notDeepEqual(patched, before, "the board changed");
+    differs(before, patched);
+    await b.live();
+    assert.deepEqual(b.since(), FULL, "then everything is read again");
+    assert.deepEqual(patched, b.shown(), "as a full refetch shows it");
+    assert.deepEqual(b.toasts, []);
+  } finally {
+    b.done();
+  }
+}
+const keysIn = (column) => column.map((tile) => tile.split(" ")[0]);
+
+test("a live move is patched in and shows as a full refetch does", async () => {
+  await patchesLikeARefetch(
+    (api) => api.moveCard(k(5), { before: k(4) }),
+    [k(5)],
+    (before, after) => {
+      assert.deepEqual(keysIn(before.queued), [k(4), k(5)]);
+      assert.deepEqual(keysIn(after.queued), [k(5), k(4)]);
+    },
+  );
+});
+
+test("a live status change of a child is patched in with its parent's derived status", async () => {
+  await patchesLikeARefetch(
+    (api) => api.queueCard(k(2)),
+    [k(2)],
+    (before, after) => {
+      assert.deepEqual(keysIn(before.initial), [k(1), k(2), k(3)]);
+      assert.deepEqual(keysIn(after.initial), [k(3)]);
+      assert.deepEqual(
+        keysIn(after.queued),
+        [k(1), k(2), k(4), k(5)],
+        "the story follows its task into queued",
+      );
+    },
+  );
+});
+
+test("a live pass of a dependency is patched in and clears what waited on it", async () => {
+  const waits = (column) =>
+    column.find((tile) => tile.startsWith(`${k(3)} `)).includes("Waiting");
+  await patchesLikeARefetch(
+    (api) => api.remote.land(k(2)),
+    [k(2)],
+    (before, after) => {
+      assert.equal(waits(before.initial), true, "task 3 waits on task 2");
+      assert.equal(waits(after.initial), false);
+      assert.deepEqual(keysIn(after.merged), [k(2)]);
+    },
+  );
+});
+
+test("a card filed and a card gone are patched in and out", async () => {
+  const b = await liveBoard();
+  try {
+    const filed = await b.remote(() =>
+      b.api.createCard({
+        repo: "3F9A1B2C",
+        type: "task",
+        subject: "new",
+        place: "top",
+      }),
+    );
+    await b.live([filed.key]);
+    assert.deepEqual(b.since(), ["createCard", ["listCards", filed.key]]);
+    assert.equal(keysIn(b.shown().initial)[0], filed.key);
+    // The server no longer lists a named card: it leaves the board.
+    const list = b.api.listCards;
+    b.api.listCards = async (q) =>
+      (await list(q)).filter((c) => c.key !== filed.key);
+    await b.live([filed.key]);
+    assert.deepEqual(keysIn(b.shown().initial), [k(1), k(2), k(3)]);
+    assert.deepEqual(b.toasts, []);
+  } finally {
+    b.done();
+  }
+});
+
+test("a live change that names no cards refetches the whole board", async () => {
+  const b = await liveBoard();
+  try {
+    // ready, resync, rules, repos, an unflagged cards change and one of more
+    // than 50 keys all reach the board without touched (lib/api.test.js).
+    await b.remote(() => b.api.queueCard(k(2)));
+    await b.live();
+    assert.deepEqual(b.since(), ["queueCard", ...FULL]);
+    assert.deepEqual(keysIn(b.shown().queued), [k(1), k(2), k(4), k(5)]);
+    b.api.remote.live({ repos: true });
+    await settle();
+    assert.deepEqual(b.since(), FULL);
+    b.api.remote.live({ repos: false, touched: [] });
+    await settle();
+    assert.deepEqual(b.since(), FULL, "no card named: everything");
+    // An own write tells no cards either.
+    await b.api.comment(k(4), "mine");
+    await settle();
+    assert.deepEqual(b.since(), ["comment", ...FULL]);
+  } finally {
+    b.done();
+  }
+});
+
+test("a failed read of the touched cards refetches the whole board", async () => {
+  const b = await liveBoard();
+  try {
+    const list = b.api.listCards;
+    b.api.listCards = (q) =>
+      q.touched ? Promise.reject(new Error("no such filter")) : list(q);
+    await b.remote(() => b.api.queueCard(k(2)));
+    b.since();
+    await b.live([k(2)]);
+    assert.deepEqual(b.since(), FULL, "the refused read is not logged");
+    assert.deepEqual(keysIn(b.shown().queued), [k(1), k(2), k(4), k(5)]);
+    assert.deepEqual(b.toasts, [], "the refetch that worked says nothing");
+    // The board owes those cards nothing more: the next change is its own.
+    b.api.listCards = list;
+    await b.remote(() => b.api.unqueueCard(k(4)));
+    b.since();
+    await b.live([k(4)]);
+    assert.deepEqual(b.since(), [["listCards", k(4)]]);
+  } finally {
+    b.done();
+  }
+});
+
+test("when both reads fail the board stays and the next change reads everything", async () => {
+  const b = await liveBoard();
+  try {
+    const board = b.root.querySelector(".board");
+    const list = b.api.listCards;
+    b.api.listCards = async () => {
+      throw new Error("the server is unavailable");
+    };
+    await b.live([k(2)]);
+    assert.ok(b.root.querySelector(".board") === board, "the board stays");
+    assert.deepEqual(b.toasts, [["The server is unavailable", "error"]]);
+    b.api.listCards = list;
+    b.since();
+    await b.live([k(4)]);
+    assert.deepEqual(
+      b.since(),
+      [["listCards", k(4), k(2)]],
+      "the cards it could not read are asked for again",
+    );
+  } finally {
+    b.done();
+  }
+});
+
+// Holds each read of touched cards until the test lets it answer with what
+// the server held when it was asked.
+function heldReads(api) {
+  const list = api.listCards;
+  const waiting = [];
+  api.listCards = async (q) => {
+    const got = await list(q);
+    if (!q.touched) return got;
+    return new Promise((resolve) => waiting.push(() => resolve(got)));
+  };
+  return {
+    count: () => waiting.length,
+    async answer(i) {
+      waiting[i]();
+      await settle();
+    },
+  };
+}
+
+test("a full refetch supersedes an older patch whose answer comes late", async () => {
+  const b = await liveBoard();
+  try {
+    const reads = heldReads(b.api);
+    await b.remote(() => b.api.unqueueCard(k(4)));
+    await b.live([k(4)]);
+    assert.equal(reads.count(), 1, "the patch is in flight");
+    assert.deepEqual(keysIn(b.shown().queued), [k(4), k(5)], "not drawn yet");
+    // Meanwhile the card is queued again, and a change without cards says so.
+    await b.remote(() => b.api.queueCard(k(4)));
+    await b.live();
+    assert.deepEqual(keysIn(b.shown().queued), [k(4), k(5)]);
+    const drawn = b.root.querySelector(".board");
+    await reads.answer(0);
+    assert.ok(b.root.querySelector(".board") === drawn, "no late redraw");
+    assert.deepEqual(
+      keysIn(b.shown().queued),
+      [k(4), k(5)],
+      "the older answer, card 4 in initial, is dropped",
+    );
+  } finally {
+    b.done();
+  }
+});
+
+test("a patch that supersedes another asks for the cards of both", async () => {
+  const b = await liveBoard();
+  try {
+    const reads = heldReads(b.api);
+    await b.remote(() => b.api.unqueueCard(k(4)));
+    await b.live([k(4)]);
+    await b.remote(() => b.api.unqueueCard(k(5)));
+    b.since();
+    await b.live([k(5)]);
+    assert.deepEqual(b.since(), [["listCards", k(5), k(4)]]);
+    await reads.answer(0);
+    assert.deepEqual(keysIn(b.shown().queued), [k(4), k(5)], "dropped");
+    await reads.answer(1);
+    assert.deepEqual(keysIn(b.shown().queued), []);
+    assert.deepEqual(keysIn(b.shown().initial), [k(1), k(2), k(3), k(4), k(5)]);
+  } finally {
+    b.done();
+  }
+});
+
+test("changes told while the tab is hidden are read together on return", async () => {
+  const b = await liveBoard();
+  try {
+    const visible = (state) => {
+      b.doc.visibilityState = state;
+      for (const fn of [...b.doc.listeners.visibilitychange]) fn();
+    };
+    visible("hidden");
+    await b.remote(() => b.api.unqueueCard(k(4)));
+    await b.remote(() => b.api.unqueueCard(k(5)));
+    b.since();
+    await b.live([k(4)]);
+    await b.live([k(5), k(4)]);
+    assert.deepEqual(b.since(), [], "nothing is read while hidden");
+    visible("visible");
+    await settle();
+    assert.deepEqual(b.since(), [["listCards", k(4), k(5)]]);
+    assert.deepEqual(keysIn(b.shown().queued), []);
+    // One change without cards among them makes it a full refetch.
+    visible("hidden");
+    await b.live([k(4)]);
+    await b.live();
+    await b.live([k(5)]);
+    visible("visible");
+    await settle();
+    assert.deepEqual(b.since(), FULL);
   } finally {
     b.done();
   }

@@ -48,7 +48,7 @@ func TestSeedDemoEmpty(t *testing.T) {
 		counted := map[string]int{}
 		for i, c := range cards {
 			c = full(t, s, c)
-			if c.ID != i+1 || c.Rank != i {
+			if c.ID != i+1 || c.Rank != int64(i) {
 				t.Errorf("%s card %d: id %d rank %d, want id %d rank %d", repo, i, c.ID, c.Rank, i+1, i)
 			}
 			if len(c.Activity) == 0 || c.CreatedAt != c.Activity[0].At || c.UpdatedAt != c.Activity[len(c.Activity)-1].At {

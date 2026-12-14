@@ -155,3 +155,31 @@ func TestAllEventsStaysInItsWorkspace(t *testing.T) {
 		t.Fatalf("first change on the default stream = %q, want %s's", b, apptest.RepoA)
 	}
 }
+
+// TestTouchedStaysInScope: ?touched= reaches what the plain list reaches and no more: another
+// workspace's card is not named through a repository of this one, and a repository of another
+// workspace is refused with it as it is without.
+func TestTouchedStaysInScope(t *testing.T) {
+	e, defKey, acmeKey := scopedEnv(t)
+	both := "?touched=" + defKey + "&touched=" + acmeKey
+	for path, want := range map[string]string{
+		"/api/v1/repos/" + apptest.RepoA + "/cards" + both:                   defKey,
+		"/api/v1/w/acme/repos/" + apptest.RepoB + "/cards" + both:            acmeKey,
+		"/api/v1/w/acme/repos/" + apptest.RepoB + "/cards?touched=" + defKey: "",
+	} {
+		rec := e.As(t, e.Owner, "GET", path, "")
+		if got := keys(uitest.Decode[[]core.Card](t, rec, http.StatusOK)); got != want {
+			t.Errorf("%s = %q, want %q", path, got, want)
+		}
+	}
+	for _, path := range []string{
+		"/api/v1/w/acme/repos/" + apptest.RepoA + "/cards",
+		"/api/v1/repos/" + apptest.RepoB + "/cards",
+		"/api/v1/w/beta/repos/" + apptest.RepoA + "/cards",
+	} {
+		plain, touched := e.As(t, e.Owner, "GET", path, ""), e.As(t, e.Owner, "GET", path+both, "")
+		if plain.Code < 400 || plain.Code != touched.Code || plain.Body.String() != touched.Body.String() {
+			t.Errorf("%s: touched answers %d %s, the plain list %d %s", path, touched.Code, touched.Body, plain.Code, plain.Body)
+		}
+	}
+}

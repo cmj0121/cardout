@@ -8,7 +8,7 @@ import {
   modalFocus,
   setBusy,
 } from "../lib/dom.js";
-import { TYPES } from "../lib/model.js";
+import { byRank, TYPES } from "../lib/model.js";
 import { LABELS } from "./board.js";
 import { t } from "../lib/i18n.js";
 
@@ -35,9 +35,7 @@ export function parentOptions(
   repo,
   { exclude = null, keep = null } = {},
 ) {
-  const own = cards
-    .filter((c) => c.repo === repo)
-    .sort((a, b) => a.rank - b.rank);
+  const own = cards.filter((c) => c.repo === repo).sort(byRank);
   const keys = new Set(own.map((c) => c.key));
   const out = [];
   const walk = (parent, depth) => {

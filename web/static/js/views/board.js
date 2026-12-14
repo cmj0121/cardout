@@ -32,7 +32,8 @@ import {
   notifyState,
 } from "../lib/away.js";
 import { REDUCED_MOTION, landingSeed, measure, play } from "../lib/flip.js";
-import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../lib/model.js";
+import { joinTouched } from "../lib/live.js";
+import { BOARD_STATUSES, SIDE_STATUSES, TYPES, byRank } from "../lib/model.js";
 import { inWorkspace } from "../lib/router.js";
 import {
   activePick,
@@ -1310,6 +1311,18 @@ export function notifyToggle(win = window) {
   return button;
 }
 
+// The board's cards `all` once the cards `keys` name were read again as
+// `got` (GET /repos/:hash/cards?touched=): each card of got takes its place by
+// key, a named card got lacks is gone, and the order is the server's.
+export function patchCards(all, keys, got) {
+  const fresh = new Set(got.map((c) => c.key));
+  const gone = new Set(keys.filter((key) => !fresh.has(key)));
+  return [
+    ...all.filter((c) => !fresh.has(c.key) && !gone.has(c.key)),
+    ...got,
+  ].sort(byRank);
+}
+
 // Under reduced motion the cards that changed while the tab was hidden are
 // marked for as long as the notice shows, instead of gliding.
 function highlight(board, keys) {
@@ -1325,6 +1338,14 @@ function highlight(board, keys) {
 export function render(root, ctx) {
   const { api, session, route, go, toast } = ctx;
   let turn = 0;
+  // What the board on screen was drawn from: { repos, f, all }, null before
+  // the first draw and with no repository.
+  let shown = null;
+  // The cards live changes named that the board has yet to read again, as
+  // joinTouched keeps them: `owed` no draw has asked for, `asked` the draw in
+  // flight did, or one that failed. null is the whole board.
+  let owed = [];
+  let asked = null;
   let detach = [];
   let focus = null;
   let moved = null;
@@ -1391,8 +1412,14 @@ export function render(root, ctx) {
     );
   }
 
-  const held = heldRedraw(() => draw());
+  const held = heldRedraw(() => paint(true));
   const hidden = deferHidden(held.onChange, document);
+  // A live change that names its cards asks only for them; any other change,
+  // an own write included, asks for the whole board.
+  function onChange(info) {
+    owed = joinTouched(owed, info?.touched ?? null);
+    hidden.onChange();
+  }
   function onCarry(card, action, to, target) {
     if (action === "queue" || action === "unqueue") moved = card.key;
     held.hold(carry({ api, toast, go }, card, action, to, target));
@@ -1417,19 +1444,40 @@ export function render(root, ctx) {
     keyCross({ toast, onCarry }, card, cross);
   }
 
-  async function draw() {
+  // Reads the whole board again and redraws it.
+  const draw = () => paint(false);
+
+  // Redraws the board. With `patch`, the redraw live changes cause, it reads
+  // again only the cards they named, when they named them and a board is
+  // shown, and puts them into it; a failed read of those, like any other
+  // redraw, reads everything. A newer redraw supersedes this one (turn), and
+  // then asks for what this one asked.
+  async function paint(patch) {
     const mine = ++turn;
     expiry.stop();
     const live = () => mine === turn;
+    const want = patch ? joinTouched(owed, asked) : null;
+    owed = [];
+    asked = want;
     const loaded = await loadOrShow(
       root,
       { toast, live, label: t("board.loading") },
       async () => {
-        const repos = await api.listRepos();
-        if (repos.length === 0) return { repos };
-        const f = parseBoardQuery(route.query, repos);
-        // Every card, so an epic's menu sees descendants the filter hides.
-        const all = await api.listCards({ repo: f.repo });
+        let repos, f, all;
+        if (want?.length && shown) {
+          ({ repos, f } = shown);
+          all = await api.listCards({ repo: f.repo, touched: want }).then(
+            (got) => patchCards(shown.all, want, got),
+            () => null,
+          );
+        }
+        if (!all) {
+          repos = await api.listRepos();
+          if (repos.length === 0) return { repos };
+          f = parseBoardQuery(route.query, repos);
+          // Every card, so an epic's menu sees descendants the filter hides.
+          all = await api.listCards({ repo: f.repo });
+        }
         const cards = f.type.length
           ? all.filter((c) => f.type.includes(c.type))
           : all;
@@ -1444,7 +1492,9 @@ export function render(root, ctx) {
       if (!root.querySelector(".board")) unhook();
       return;
     }
+    asked = [];
     const { repos, f, all, cards, side } = loaded;
+    shown = repos.length === 0 ? null : { repos, f, all };
     if (repos.length === 0) {
       unhook();
       clear(root);
@@ -1596,7 +1646,7 @@ export function render(root, ctx) {
 
   draw();
   root.addEventListener("drop", onDropCapture, true);
-  const unsubscribe = api.subscribe(hidden.onChange);
+  const unsubscribe = api.subscribe(onChange);
   narrow.addEventListener("change", draw);
   return () => {
     turn++;

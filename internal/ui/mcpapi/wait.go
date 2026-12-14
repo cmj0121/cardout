@@ -9,12 +9,31 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cmj0121/cardout/internal/app/notify"
 	"github.com/cmj0121/cardout/internal/core"
+	"github.com/cmj0121/cardout/internal/store"
 	"github.com/cmj0121/cardout/internal/ui/reqctx"
 )
 
-// waitPoll is how often card_wait re-reads the store.
-var waitPoll = 2 * time.Second
+// A waiting card_wait re-reads the store when cards change in its workspace, and otherwise on a
+// fallback tick.
+var (
+	// waitMinInterval is the least time between two re-reads of one card_wait, however many
+	// changes arrive: comments and lease renewals publish too, so a busy workspace would otherwise
+	// make each waiter read more than a fixed poll did. A change inside it is read at its end.
+	waitMinInterval = 500 * time.Millisecond
+	// waitFallback is how long a card_wait goes without a change before it re-reads anyway. It
+	// covers what makes a card ready with no card change published: a lease expiring, a rules
+	// change of the handle time, repositories registered or deleted, and members' or grants'
+	// changes. All are rare and none is urgent, so they wait for the tick instead of each waking
+	// every waiter.
+	waitFallback = 10 * time.Second
+)
+
+// waker tells a watcher that cards changed in a workspace, as notify.Broker does.
+type waker interface {
+	Wake(workspace int64) (_ <-chan struct{}, cancel func())
+}
 
 // maxWaiters caps the card_wait calls in progress server-wide; of agent tokens, maxWorkspaceWaiters
 // caps those of one workspace and maxTokenWaiters those of one token, so no one token or workspace
@@ -88,8 +107,9 @@ func (m *mcpTools) holdWaiter(ctx context.Context) (release func(), err error) {
 	}, nil
 }
 
-// wait polls the store every waitPoll for ready cards until there is one, the timeout,
-// the drain or server stop (both answer no cards), or ctx ends.
+// wait reads the store for ready cards, again after each change to its workspace's cards (at
+// most once per waitMinInterval) and every waitFallback without one, until there is a card, the
+// timeout, the drain or server stop (both answer no cards), or ctx ends.
 func (m *mcpTools) wait(ctx context.Context, in cardWaitIn) (cardListOut, error) {
 	timeout := in.TimeoutSeconds
 	if timeout == 0 {
@@ -139,8 +159,15 @@ func (m *mcpTools) wait(ctx context.Context, in cardWaitIn) (cardListOut, error)
 	}
 	deadline := time.NewTimer(time.Duration(timeout) * time.Second)
 	defer deadline.Stop()
-	tick := time.NewTicker(waitPoll)
-	defer tick.Stop()
+	// watch before the first read, so a change between a read and the wait for the next is kept
+	workspace, scoped := store.WorkspaceOf(ctx)
+	if !scoped {
+		workspace = notify.EveryWorkspace
+	}
+	woken, unwatch := m.wake.Wake(workspace)
+	defer unwatch()
+	next := time.NewTimer(waitFallback)
+	defer next.Stop()
 	every := in.Repo == "" && len(in.Repos) == 0
 	for {
 		if every {
@@ -153,16 +180,28 @@ func (m *mcpTools) wait(ctx context.Context, in cardWaitIn) (cardListOut, error)
 		if err != nil || len(out.Cards) > 0 {
 			return out, err
 		}
-		select {
-		case <-ctx.Done():
-			return cardListOut{}, ctx.Err()
-		case <-m.drain.Done():
-			return none, nil
-		case <-stop:
-			return none, nil
-		case <-deadline.C:
-			return none, nil
-		case <-tick.C:
+		read := time.Now()
+		next.Reset(waitFallback)
+		for again := false; !again; {
+			select {
+			case <-ctx.Done():
+				return cardListOut{}, ctx.Err()
+			case <-m.drain.Done():
+				return none, nil
+			case <-stop:
+				return none, nil
+			case <-deadline.C:
+				return none, nil
+			case <-woken:
+				// a change inside the minimum interval is read when the interval ends
+				if left := waitMinInterval - time.Since(read); left > 0 {
+					next.Reset(left)
+				} else {
+					again = true
+				}
+			case <-next.C:
+				again = true
+			}
 		}
 	}
 }
