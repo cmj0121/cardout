@@ -201,8 +201,8 @@ func (a *api) move(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
-	cards, err := a.st.MoveCard(c.Request.Context(), c.Param("key"), core.Target{Before: in.Before, After: in.After}, reqctx.Actor(c))
-	respond(a, c, http.StatusOK, cards, err)
+	moved, err := a.st.MoveCard(c.Request.Context(), c.Param("key"), core.Target{Before: in.Before, After: in.After}, reqctx.Actor(c))
+	respond(a, c, http.StatusOK, moved.Cards, err)
 }
 
 // convert changes a card's type and reshapes the cards beneath it, or with dryRun only reports

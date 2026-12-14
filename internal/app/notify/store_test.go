@@ -106,11 +106,12 @@ func TestNotifyingQueuePublishesEveryMovedCard(t *testing.T) {
 // moveStore returns moved from MoveCard.
 type moveStore struct {
 	apptest.FakeStore
-	moved []core.Card
+	moved    []core.Card
+	respaced bool
 }
 
-func (m moveStore) MoveCard(context.Context, string, core.Target, core.Actor) ([]core.Card, error) {
-	return m.moved, nil
+func (m moveStore) MoveCard(context.Context, string, core.Target, core.Actor) (core.Moved, error) {
+	return core.Moved{Cards: m.moved, Respaced: m.respaced}, nil
 }
 
 func (m moveStore) RepoWorkspace(context.Context, string) (int64, error) {
@@ -152,6 +153,23 @@ func TestNotifyingMoveCardKeysAndRepo(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestNotifyingMoveCardRespaced: a move that respaced the repository reaches the caller as such,
+// and still publishes the moved card alone.
+func TestNotifyingMoveCardRespaced(t *testing.T) {
+	b := NewBroker(zerolog.Nop(), DefaultCaps)
+	ch, cancel := subscribe(t, b, apptest.RepoA)
+	defer cancel()
+	st := moveStore{moved: []core.Card{{Key: apptest.KeyA(1), Repo: apptest.RepoA}, {Key: apptest.KeyA(2), Repo: apptest.RepoA}}, respaced: true}
+	out, err := Wrap(st, b, nil).MoveCard(context.Background(), apptest.KeyA(1), core.Target{}, local)
+	if err != nil || !out.Respaced || len(out.Cards) != 2 {
+		t.Fatalf("MoveCard = %+v, %v, want the two cards, respaced", out, err)
+	}
+	if c := apptest.Recv(t, ch); c.Kind != "cards" || !slices.Equal(c.Keys, []string{apptest.KeyA(1)}) {
+		t.Errorf("change = %+v, want cards [%s]", c, apptest.KeyA(1))
+	}
+	apptest.AssertEmpty(t, ch)
 }
 
 // closeStore closes ka(1) and blocks ka(2) and ka(3), which were stacked on it.

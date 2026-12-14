@@ -21,3 +21,8 @@ export const BOARD_STATUSES = [
 ];
 export const SIDE_STATUSES = ["blocked", "closed"];
 export const TYPES = ["epic", "story", "task", "bug"];
+
+// Orders one repository's cards as the server lists them: by rank, an opaque
+// sort key that may be negative or far apart, then by id where an old board
+// repeats a rank.
+export const byRank = (a, b) => a.rank - b.rank || a.id - b.id;

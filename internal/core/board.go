@@ -78,7 +78,7 @@ type BoardCard struct {
 	Summary        string     `json:"summary"`
 	AC             []string   `json:"ac"`
 	Parent         *string    `json:"parent"`
-	Rank           int        `json:"rank"`
+	Rank           int64      `json:"rank"`
 	Pick           *BoardPick `json:"pick,omitempty"`
 	Branch         *string    `json:"branch"`
 	PR             *string    `json:"pr"`

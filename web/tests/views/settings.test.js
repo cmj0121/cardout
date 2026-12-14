@@ -4,7 +4,7 @@ import { before, test } from "node:test";
 import assert from "node:assert/strict";
 
 import { DEFAULT_RULES, createFakeApi } from "../support/fake-api.js";
-import { STATUSES } from "../../static/js/lib/model.js";
+import { STATUSES, TYPES } from "../../static/js/lib/model.js";
 import {
   SETUP_STATUSES,
   cardsText,
@@ -890,6 +890,65 @@ test("render shows the synced rules, the register form and exports every server 
     );
     assert.match(lines[2], /,blocked,.*feat\/two,https:\/\/x\/pr\/2,/);
     assert.deepEqual(toasts.at(-1), ["Exported 3 cards"]);
+    stop();
+  } finally {
+    globalThis.URL.createObjectURL = realCreate;
+    document.createElement = createElement;
+  }
+});
+
+test("a CSV export of some types keeps each card's place on the whole board as its Rank", async () => {
+  const card = (id, type, rank) => ({
+    key: `CO-AB12CD34-${id}`,
+    repo: "AB12CD34",
+    id,
+    type,
+    subject: `S${id}`,
+    rank,
+  });
+  const api = createFakeApi({
+    repos: [demoRepo],
+    rules: { AB12CD34: synced },
+    cards: [
+      card(1, "bug", 131072),
+      card(2, "task", -65536),
+      card(3, "bug", 0),
+      card(4, "task", 65536),
+    ],
+  });
+  const realCreate = globalThis.URL.createObjectURL;
+  const blobs = [];
+  globalThis.URL.createObjectURL = (blob) => blobs.push(blob);
+  const createElement = document.createElement;
+  document.body = { append() {} };
+  document.createElement = (tag) => {
+    const n = createElement(tag);
+    if (tag === "a") Object.assign(n, { click() {}, remove() {} });
+    return n;
+  };
+  try {
+    const { root, stop } = mount(api);
+    await settle();
+    // Every type is on at first: turning bug off leaves the two tasks.
+    const types = walk(root).find((n) => n.className === "setup-types");
+    walk(types)
+      .filter((n) => n.className === "chip")
+      [TYPES.indexOf("bug")].listeners.click();
+    await settle();
+    walk(root)
+      .find((n) => n.tag === "button" && n.textContent === "Export CSV")
+      .listeners.click();
+    const csv = await blobs[0].text();
+    const rows = csv
+      .replace("\ufeff", "")
+      .split("\r\n")
+      .slice(1, -1)
+      .map((l) => l.split(","));
+    const rank = rows.map((r) => [r[0], r[7]]);
+    assert.deepEqual(rank, [
+      ["CO-AB12CD34-2", "0"],
+      ["CO-AB12CD34-4", "2"],
+    ]);
     stop();
   } finally {
     globalThis.URL.createObjectURL = realCreate;
