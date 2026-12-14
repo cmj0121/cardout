@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"github.com/alecthomas/kong"
-	"github.com/cmj0121/cardout/internal/e2ekit"
+	"github.com/cmj0121/cardout/tests/kit"
 )
 
 // CLI is the command line of cardout-stress.
@@ -100,7 +100,7 @@ func runAll(ctx context.Context, cli CLI, chosen []scenario, limits map[string]f
 	if bin == "" {
 		bin = filepath.Join(tmp, "cardout")
 		fmt.Fprintln(stderr, "cardout-stress: building ./cmd/cardout")
-		if err := e2ekit.Build(ctx, bin, stderr); err != nil {
+		if err := kit.Build(ctx, bin, stderr); err != nil {
 			return nil, err
 		}
 	}
@@ -126,7 +126,7 @@ func runAll(ctx context.Context, cli CLI, chosen []scenario, limits map[string]f
 	}
 	defer stop()
 	if hooks {
-		if err := e2ekit.LinkInstallation(ctx, cfg, stressInstallation, webhookOwner); err != nil {
+		if err := kit.LinkInstallation(ctx, cfg, stressInstallation, webhookOwner); err != nil {
 			return nil, err
 		}
 	}
@@ -160,17 +160,17 @@ func runAll(ctx context.Context, cli CLI, chosen []scenario, limits map[string]f
 
 // boot starts bin serve in dir, on a database of its own: a SQLite file in dir, or a fresh
 // PostgreSQL database. service runs it in service mode. stop ends it and drops the database.
-func boot(ctx context.Context, cli CLI, bin, dir string, env []string, service bool, logPath string, stderr io.Writer) (_ *e2ekit.Server, _ e2ekit.Database, stop func(), err error) {
+func boot(ctx context.Context, cli CLI, bin, dir string, env []string, service bool, logPath string, stderr io.Writer) (_ *kit.Server, _ kit.Database, stop func(), err error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, e2ekit.Database{}, nil, err
+		return nil, kit.Database{}, nil, err
 	}
 	admin := ""
 	if cli.DB == "postgres" {
-		if admin = e2ekit.AdminDSN(pgEnvs...); admin == "" {
-			return nil, e2ekit.Database{}, nil, fmt.Errorf("--db postgres needs %s, e.g. postgres://postgres@localhost:5432/postgres?sslmode=disable", strings.Join(pgEnvs, " or "))
+		if admin = kit.AdminDSN(pgEnvs...); admin == "" {
+			return nil, kit.Database{}, nil, fmt.Errorf("--db postgres needs %s, e.g. postgres://postgres@localhost:5432/postgres?sslmode=disable", strings.Join(pgEnvs, " or "))
 		}
 	}
-	db, drop, err := e2ekit.Prepare(ctx, cli.DB, dir, admin, "stress")
+	db, drop, err := kit.Prepare(ctx, cli.DB, dir, admin, "stress")
 	if err != nil {
 		return nil, db, nil, err
 	}
@@ -179,7 +179,7 @@ func boot(ctx context.Context, cli CLI, bin, dir string, env []string, service b
 			fmt.Fprintln(stderr, "cardout-stress:", err)
 		}
 	}
-	srv, err := e2ekit.Start(ctx, e2ekit.Options{Bin: bin, Dir: dir, Env: slices.Concat(env, db.Env()), LogPath: logPath, Service: service})
+	srv, err := kit.Start(ctx, kit.Options{Bin: bin, Dir: dir, Env: slices.Concat(env, db.Env()), LogPath: logPath, Service: service})
 	if err != nil {
 		dropDB()
 		return nil, db, nil, err
