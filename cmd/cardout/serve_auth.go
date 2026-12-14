@@ -26,10 +26,9 @@ const (
 )
 
 // authConfig reads the GitHub sign-in settings and removes the client secret from the
-// environment; nil when sign-in is not configured. In service mode (servicePublic is the
-// public origin) the callback is on the public host; otherwise it must reach this server
-// on listen's port through a loopback host, as the Host guard accepts, and a non-loopback
-// listen (e.g. a container's 0.0.0.0) leaves sign-in off with a warning.
+// environment; nil when sign-in is not configured. With servicePublic, the service mode's
+// origin, the callback is on that host; without it the callback must be a loopback host on
+// listen's port, and a non-loopback listen (a container's 0.0.0.0) leaves sign-in off with a warning.
 func authConfig(logger zerolog.Logger, listen string, hasSecret bool, servicePublic string) (*auth.Config, error) {
 	id, sec := os.Getenv(githubClientIDEnv), os.Getenv(githubClientSecretEnv)
 	if err := os.Unsetenv(githubClientSecretEnv); err != nil {

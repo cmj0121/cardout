@@ -84,7 +84,7 @@ func (g *github) UserByLogin(ctx context.Context, token, login string) (GitHubUs
 // loginPattern is a GitHub login: 1 to 39 letters, digits and single hyphens, not at either end.
 var loginPattern = regexp.MustCompile(`^[A-Za-z0-9](?:-?[A-Za-z0-9]){0,38}$`)
 
-// user reads the profile at url.
+// user reads the profile at url, uncached.
 func (g *github) user(ctx context.Context, token, url string) (GitHubUser, error) {
 	body, _, found, err := g.fetch(ctx, Source{Token: token}, url, "application/vnd.github+json", false)
 	if err != nil {
