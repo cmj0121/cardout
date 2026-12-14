@@ -16,6 +16,7 @@ import (
 
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
+	"github.com/cmj0121/cardout/internal/store"
 )
 
 func (fakeGitHubAPI) UserRepos(context.Context, string, int) ([]gitsrc.UserRepo, int, error) {
@@ -304,7 +305,7 @@ func TestGitHubImport(t *testing.T) {
 	close(e.rd.open)
 	for _, r := range created {
 		waitUntil(t, "first read of "+r.Hash, func() bool {
-			got, err := findRepo(ctx, e.st, r.Hash)
+			got, err := store.FindRepo(ctx, e.st, r.Hash)
 			return err == nil && got.ReadStatus == core.ReadOK
 		})
 	}
@@ -507,7 +508,7 @@ func TestGitHubLinkLogin(t *testing.T) {
 	}
 
 	assertError(t, link(gone.Hash, cookie), "invalid")
-	if r, _ := findRepo(ctx, e.st, gone.Hash); r.TokenSource != core.TokenNone {
+	if r, _ := store.FindRepo(ctx, e.st, gone.Hash); r.TokenSource != core.TokenNone {
 		t.Fatalf("an unreadable repository was linked: %+v", r)
 	}
 	assertError(t, link(own.Hash, cookie), "conflict")

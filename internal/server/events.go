@@ -214,7 +214,7 @@ func (a *api) events(c *gin.Context) {
 		return
 	}
 	hash := c.Param("hash")
-	if _, err := findRepo(c.Request.Context(), a.st, hash); err != nil {
+	if _, err := store.FindRepo(c.Request.Context(), a.st, hash); err != nil {
 		a.fail(c, err)
 		return
 	}

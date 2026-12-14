@@ -277,7 +277,7 @@ func (a *api) createRepo(c *gin.Context) {
 
 // claimed returns the store's Conflict when a repository of workspace slug ("" = default)
 // already has the canonical URL; ctx is scoped to that workspace, so only its repos are read.
-func claimed(ctx context.Context, st repoLister, slug, canonical string) error {
+func claimed(ctx context.Context, st store.RepoLister, slug, canonical string) error {
 	repos, err := st.ListRepos(ctx)
 	if err != nil {
 		return err
@@ -294,7 +294,7 @@ func claimed(ctx context.Context, st repoLister, slug, canonical string) error {
 
 // repoByURL returns the repository of ctx's workspace whose URL is canonical; found is false
 // when there is none.
-func repoByURL(ctx context.Context, st repoLister, canonical string) (core.Repo, bool, error) {
+func repoByURL(ctx context.Context, st store.RepoLister, canonical string) (core.Repo, bool, error) {
 	repos, err := st.ListRepos(ctx)
 	if err != nil {
 		return core.Repo{}, false, err
@@ -358,7 +358,7 @@ func (a *api) updateRepo(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), checkTimeout)
 	defer cancel()
 	hash := c.Param("hash")
-	cur, err := findRepo(ctx, a.st, hash)
+	cur, err := store.FindRepo(ctx, a.st, hash)
 	if err != nil {
 		a.fail(c, err)
 		return
@@ -454,7 +454,7 @@ func (a *api) counts(c *gin.Context) {
 
 func (a *api) rules(c *gin.Context) {
 	ctx := c.Request.Context()
-	if _, err := findRepo(ctx, a.st, c.Param("hash")); err != nil {
+	if _, err := store.FindRepo(ctx, a.st, c.Param("hash")); err != nil {
 		a.fail(c, err)
 		return
 	}

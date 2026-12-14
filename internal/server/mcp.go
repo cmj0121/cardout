@@ -572,7 +572,7 @@ func (m *mcpTools) register(s *mcp.Server) {
 		})
 	addTool(s, m, "repo_rules", "Read the rules the board applies to a repository, and the repository as the board stored it (URL, read status, rulesHash); it does not read the repository.",
 		func(ctx context.Context, in repoIn) (repoRulesOut, error) {
-			repo, err := findRepo(ctx, st, in.Repo)
+			repo, err := store.FindRepo(ctx, st, in.Repo)
 			if err != nil {
 				return repoRulesOut{}, err
 			}
@@ -1082,7 +1082,7 @@ var errMergeMoved = invalid("the merge check now runs on the server; add this re
 // rules_yaml when it cannot read the repository or the default branch has none.
 func (m *mcpTools) syncRules(ctx context.Context, in repoSyncIn, by core.Actor) (repoSyncOut, error) {
 	st := m.st
-	repo, err := findRepo(ctx, st, in.Repo)
+	repo, err := store.FindRepo(ctx, st, in.Repo)
 	if err != nil {
 		return repoSyncOut{}, err
 	}

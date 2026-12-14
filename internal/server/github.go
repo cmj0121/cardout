@@ -285,7 +285,7 @@ func (p *picker) linkLogin(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), checkTimeout)
 	defer cancel()
 	hash := c.Param("hash")
-	repo, err := findRepo(ctx, p.st, hash)
+	repo, err := store.FindRepo(ctx, p.st, hash)
 	if err != nil {
 		p.fail(c, err)
 		return

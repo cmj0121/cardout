@@ -13,6 +13,7 @@ import (
 
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
+	"github.com/cmj0121/cardout/internal/store"
 )
 
 // issuesTimeout caps listing a repository's open issues, every page included.
@@ -41,7 +42,7 @@ func (p *issueImporter) importIssues(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	hash := c.Param("hash")
-	repo, err := findRepo(ctx, p.st, hash)
+	repo, err := store.FindRepo(ctx, p.st, hash)
 	if err != nil {
 		p.fail(c, err)
 		return

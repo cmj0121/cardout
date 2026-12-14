@@ -9,6 +9,7 @@ import (
 
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
+	"github.com/cmj0121/cardout/internal/store"
 )
 
 func TestRenameRepoLocal(t *testing.T) {
@@ -93,14 +94,14 @@ func TestRenameRepoService(t *testing.T) {
 			t.Errorf("%s rename = %d %s, want %d", cl.name, rec.Code, rec.Body.String(), want)
 		}
 	}
-	if r, err := findRepo(context.Background(), e.st, e.repo); err != nil || r.Name != "cmj/cardout" {
+	if r, err := store.FindRepo(context.Background(), e.st, e.repo); err != nil || r.Name != "cmj/cardout" {
 		t.Fatalf("a refused rename changed the repo: %+v, %v", r, err)
 	}
 	session := svcClient{name: "session", remote: svcRemote, host: svcHost, header: map[string]string{"Origin": svcPublic}, cookie: e.owner}
 	if rec := e.do(t, h, session, "PATCH", path, body); rec.Code != http.StatusOK {
 		t.Fatalf("session rename = %d %s, want 200", rec.Code, rec.Body.String())
 	}
-	if r, _ := findRepo(context.Background(), e.st, e.repo); r.Name != "renamed" {
+	if r, _ := store.FindRepo(context.Background(), e.st, e.repo); r.Name != "renamed" {
 		t.Fatalf("name after rename = %q", r.Name)
 	}
 }

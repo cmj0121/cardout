@@ -11,6 +11,7 @@ import (
 
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
+	"github.com/cmj0121/cardout/internal/store"
 )
 
 // doOrigin sends a request as the board's browser does, with an Origin header.
@@ -77,14 +78,14 @@ func TestDeleteRepoService(t *testing.T) {
 			t.Errorf("%s delete = %d %s, want %d", cl.name, rec.Code, rec.Body.String(), want)
 		}
 	}
-	if _, err := findRepo(context.Background(), e.st, e.repo); err != nil {
+	if _, err := store.FindRepo(context.Background(), e.st, e.repo); err != nil {
 		t.Fatalf("a refused delete removed the repo: %v", err)
 	}
 	session := svcClient{name: "session", remote: svcRemote, host: svcHost, header: map[string]string{"Origin": svcPublic}, cookie: e.owner}
 	if rec := e.do(t, h, session, "DELETE", path, ""); rec.Code != http.StatusNoContent {
 		t.Fatalf("session delete = %d %s, want 204", rec.Code, rec.Body.String())
 	}
-	if _, err := findRepo(context.Background(), e.st, e.repo); core.CodeOf(err) != core.NotFound {
+	if _, err := store.FindRepo(context.Background(), e.st, e.repo); core.CodeOf(err) != core.NotFound {
 		t.Fatalf("repo after delete: %v", err)
 	}
 }

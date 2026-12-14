@@ -125,7 +125,7 @@ type issueTarget struct {
 // target returns where the issues of repository hash are written: the token of the GitHub App
 // installation covering it, the repo's own token, or the one it borrows from a member's sign-in.
 func (s *IssueSyncer) target(ctx context.Context, hash string) issueTarget {
-	repo, err := findRepo(ctx, s.st, hash)
+	repo, err := store.FindRepo(ctx, s.st, hash)
 	if err != nil {
 		return issueTarget{err: err}
 	}
