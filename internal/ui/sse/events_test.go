@@ -168,3 +168,44 @@ func TestSignedOutSessionStreamEnds(t *testing.T) {
 	}
 	s.Ends(t)
 }
+
+// TestEventsCompleteOnTheWire: a change that names every card its write changed says so with
+// "complete":true, and the field is absent from any other change.
+func TestEventsCompleteOnTheWire(t *testing.T) {
+	srv := uitest.MCPServer(t)
+	send := func(method, path, body string) {
+		t.Helper()
+		req, err := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode >= 300 {
+			t.Fatalf("%s %s = %d", method, path, resp.StatusCode)
+		}
+	}
+	send("POST", "/api/v1/repos", `{"url":"https://example.invalid/t/a"}`)
+	s := uitest.OpenEvents(t, srv.URL, apptest.RepoA)
+
+	send("POST", "/api/v1/repos/"+apptest.RepoA+"/cards", `{"type":"story","subject":"s"}`)
+	want := `event: change` + "\n" + `data: {"repo":"` + apptest.RepoA + `","kind":"cards","keys":["` + apptest.KeyA(1) + `"],"complete":true}`
+	if b := s.Next(t); b != want {
+		t.Errorf("a card filed = %q, want %q", b, want)
+	}
+	send("POST", "/api/v1/repos/"+apptest.RepoA+"/cards", `{"type":"task","subject":"t"}`)
+	s.Next(t)
+	send("PATCH", "/api/v1/cards/"+apptest.KeyA(2), `{"parent":"`+apptest.KeyA(1)+`"}`)
+	want = `event: change` + "\n" + `data: {"repo":"` + apptest.RepoA + `","kind":"cards","keys":["` + apptest.KeyA(2) + `"]}`
+	if b := s.Next(t); b != want {
+		t.Errorf("a card moved beneath another = %q, want %q", b, want)
+	}
+	send("PATCH", "/api/v1/cards/"+apptest.KeyA(2), `{"subject":"renamed"}`)
+	if c := s.Change(t); !c.Complete || !slices.Equal(c.Keys, []string{apptest.KeyA(2)}) {
+		t.Errorf("a card renamed = %+v, want complete", c)
+	}
+}

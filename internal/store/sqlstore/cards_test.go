@@ -2,6 +2,7 @@ package sqlstore
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -268,4 +269,60 @@ func TestCardShortKey(t *testing.T) {
 			t.Errorf("%s shortKey = %q, want %q", c.Key, c.ShortKey, want)
 		}
 	}
+}
+
+// TestListCardsTouched: touched keeps the named cards with their ancestors, descendants,
+// dependents and the cards stacked on them, in rank order, among the cards the other filters
+// keep; it ignores a key that names no card of the repository and takes at most MaxTouched.
+func TestListCardsTouched(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	depend(t, s, ka(4), human, ka(3))
+	if _, err := s.StackCard(ctx, ka(5), new(ka(3)), human); err != nil {
+		t.Fatal(err)
+	}
+	setStatus(t, s, ka(3), "processing")
+	for _, tc := range []struct {
+		name string
+		f    core.CardFilter
+		want []string
+	}{
+		{name: "a leaf", f: core.CardFilter{Touched: []string{ka(3)}}, want: []string{ka(1), ka(2), ka(3), ka(4), ka(5)}},
+		{name: "a goal", f: core.CardFilter{Touched: []string{ka(6)}}, want: []string{ka(1), ka(6), ka(7)}},
+		{name: "unknown, another repo's and blank keys", f: core.CardFilter{Touched: []string{"CO-" + repoA + "-99", kb(1), "", "nope"}}, want: []string{}},
+		{name: "with a status", f: core.CardFilter{Touched: []string{ka(3)}, Status: []string{"processing"}}, want: []string{ka(3)}},
+		{name: "with a type", f: core.CardFilter{Touched: []string{ka(3)}, Type: []string{"bug", "epic"}}, want: []string{ka(1), ka(5)}},
+		{name: "with a query", f: core.CardFilter{Touched: []string{ka(3), ka(8)}, Query: "task"}, want: []string{ka(3), ka(4), ka(8)}},
+		{name: "none is no filter", f: core.CardFilter{Touched: []string{}}, want: []string{ka(1), ka(2), ka(3), ka(4), ka(5), ka(6), ka(7), ka(8)}},
+	} {
+		tc.f.Repo = repoA
+		got, err := s.ListCards(ctx, tc.f)
+		if err != nil || !slices.Equal(keys(got), tc.want) {
+			t.Errorf("%s: cards = %v, %v, want %v", tc.name, keys(got), err, tc.want)
+		}
+	}
+	// the cards come as a full list gives them: the story's status derived, the waiter waiting
+	full, err := s.ListCards(ctx, core.CardFilter{Repo: repoA})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ListCards(ctx, core.CardFilter{Repo: repoA, Touched: []string{ka(3)}})
+	if err != nil || !reflect.DeepEqual(got, full[:5]) {
+		t.Errorf("touched cards = %+v, %v, want the first five of the full list", got, err)
+	}
+	if !got[1].Derived || got[1].Status != "queued" || !slices.Equal(got[3].WaitingOn, []string{ka(3)}) {
+		t.Errorf("story = %s derived %v, waiter waits on %v", got[1].Status, got[1].Derived, got[3].WaitingOn)
+	}
+
+	many := make([]string, core.MaxTouched)
+	for i := range many {
+		many[i] = ka(i + 1)
+	}
+	if got, err := s.ListCards(ctx, core.CardFilter{Repo: repoA, Touched: many}); err != nil || len(got) != 8 {
+		t.Errorf("%d keys = %d cards, %v, want all 8", len(many), len(got), err)
+	}
+	_, err = s.ListCards(ctx, core.CardFilter{Repo: repoA, Touched: append(many, ka(101))})
+	wantCode(t, err, core.Invalid)
+	_, err = s.ListCards(ctx, core.CardFilter{Repo: "00000000", Touched: []string{ka(1)}})
+	wantCode(t, err, core.Invalid)
 }
