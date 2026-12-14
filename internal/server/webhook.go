@@ -17,6 +17,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/app/mergecheck"
+	"github.com/cmj0121/cardout/internal/app/repocreds"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
@@ -53,7 +55,10 @@ type webhookStore interface {
 // and pull request to check.
 type webhooks struct {
 	st          webhookStore
-	mc          *MergeChecker
+	mc          *mergecheck.Checker
+	creds       *repocreds.Picker    // pauses an installation GitHub rate-limits
+	tokens      *repocreds.AppTokens // the installations' tokens the guard reads and writes with
+	app         repocreds.GitHubApp
 	secret      []byte
 	unsigned    *limiter // its ip limit counts the unsigned webhooks per address
 	unsignedAll *keyed   // counts the unsigned webhooks from every address
@@ -63,11 +68,12 @@ type webhooks struct {
 // registerWebhook serves POST /webhooks/github when the GitHub App is configured; nil when not.
 // svc, nil outside service mode, names the trusted proxies an unsigned sender's address is read
 // behind.
-func registerWebhook(r *gin.Engine, st webhookStore, mc *MergeChecker, app GitHubApp, secret string, svc *service, logger zerolog.Logger) *webhooks {
+func registerWebhook(r *gin.Engine, st webhookStore, mc *mergecheck.Checker, creds *repocreds.Picker, tokens *repocreds.AppTokens,
+	app repocreds.GitHubApp, secret string, svc *service, logger zerolog.Logger) *webhooks {
 	if app == nil || secret == "" {
 		return nil
 	}
-	w := &webhooks{st: st, mc: mc, secret: []byte(secret), logger: logger,
+	w := &webhooks{st: st, mc: mc, creds: creds, tokens: tokens, app: app, secret: []byte(secret), logger: logger,
 		unsigned:    &limiter{ip: newKeyed(webhookUnsignedPerMinute), service: svc},
 		unsignedAll: newKeyed(webhookUnsignedAllPerMinute)}
 	r.POST(webhookPath, w.serve)
@@ -207,10 +213,10 @@ func (w *webhooks) push(c *gin.Context, ev pushEvent) (int, error) {
 		if discovered == "" {
 			discovered = ev.Repository.DefaultBranch
 		}
-		if branch != scanBranch(rules, discovered) {
+		if branch != mergecheck.ScanBranch(rules, discovered) {
 			continue
 		}
-		if w.mc.trigger(ws, repo.Hash) {
+		if w.mc.Trigger(ws, repo.Hash) {
 			n++
 		}
 	}
@@ -278,7 +284,7 @@ type pullEvent struct {
 // it returns how many statuses it set (0 or 1). The head and its files are read from GitHub with
 // the installation token. Any failure is returned, pausing the installation on a rate limit.
 func (w *webhooks) guard(c *gin.Context, ev pullEvent) (int, error) {
-	tokens := w.mc.creds.app
+	tokens := w.tokens
 	if tokens == nil || ev.Installation == nil || ev.Number <= 0 || ev.Repository.FullName == "" {
 		return 0, nil
 	}
@@ -292,24 +298,24 @@ func (w *webhooks) guard(c *gin.Context, ev pullEvent) (int, error) {
 	}
 	inst, fullName := ev.Installation.ID, u.Owner+"/"+u.Name
 	log := reqLog(c.Request.Context(), &w.logger).With().Int64("installation", inst).Str("repo", fullName).Int("pull", ev.Number).Logger()
-	if until := tokens.pausedUntil(inst); !until.IsZero() {
+	if until := tokens.PausedUntil(inst); !until.IsZero() {
 		log.Warn().Time("until", until).Msg("github webhook: pull request guard paused by a rate limit")
 		return 0, &gitsrc.ReadError{Reason: gitsrc.ReasonRateLimited, Until: until}
 	}
-	token, covered, err := tokens.forRepo(ctx, inst, fullName)
+	token, covered, err := tokens.ForRepo(ctx, inst, fullName)
 	if err == nil && !covered {
 		return 0, nil
 	}
 	var sha string
 	var st gitsrc.CommitStatus
 	if err == nil {
-		sha, st, err = guardStatus(ctx, tokens.app, token, fullName, ev.Number)
+		sha, st, err = guardStatus(ctx, w.app, token, fullName, ev.Number)
 	}
 	if err == nil {
-		err = tokens.app.SetCommitStatus(ctx, token, fullName, sha, st)
+		err = w.app.SetCommitStatus(ctx, token, fullName, sha, st)
 	}
 	if err != nil {
-		w.mc.creds.rateLimited(inst, err)
+		w.creds.RateLimited(inst, err)
 		log.Error().Err(err).Msg("github webhook: pull request guard")
 		return 0, err
 	}
@@ -320,7 +326,7 @@ func (w *webhooks) guard(c *gin.Context, ev pullEvent) (int, error) {
 // guardStatus reads pull request number's head and files and judges them: a failure when a file
 // it changes, renames or renames away is a rules file, or when it changes more files than GitHub
 // lists; a success otherwise.
-func guardStatus(ctx context.Context, app GitHubApp, token, fullName string, number int) (string, gitsrc.CommitStatus, error) {
+func guardStatus(ctx context.Context, app repocreds.GitHubApp, token, fullName string, number int) (string, gitsrc.CommitStatus, error) {
 	pr, err := app.PullRequest(ctx, token, fullName, number)
 	if err != nil {
 		return "", gitsrc.CommitStatus{}, err

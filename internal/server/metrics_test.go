@@ -1,7 +1,6 @@
 package server
 
 import (
-	"github.com/cmj0121/cardout/internal/app/apptest"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +10,10 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/app/apptest"
+	"github.com/cmj0121/cardout/internal/app/mergecheck"
+	"github.com/cmj0121/cardout/internal/app/notify"
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/version"
 )
@@ -137,7 +140,7 @@ func TestMetricsRemoteRefused(t *testing.T) {
 func TestMetricsMergeChecks(t *testing.T) {
 	e := newAPI(t)
 	body := scrape(t, e.h)
-	for _, r := range []string{checkOK, checkUnreadable, checkError} {
+	for _, r := range []string{mergecheck.ResultOK, mergecheck.ResultUnreadable, mergecheck.ResultError} {
 		wantLine(t, body, `cardout_merge_checks_total{result="`+r+`"} 0`)
 	}
 	e.seed(t)
@@ -151,11 +154,14 @@ func TestMetricsMergeChecks(t *testing.T) {
 }
 
 func TestMetricsSSEStreamsGauge(t *testing.T) {
-	b := NewBroker(zerolog.Nop())
+	b := notify.NewBroker(zerolog.Nop(), notify.DefaultCaps)
 	m := newMetrics(b, nil, new(atomic.Int64))
 	r := gin.New()
 	m.register(r)
-	_, cancel := subscribe(t, b, apptest.RepoA)
+	_, cancel, ok := b.Subscribe(notify.Subscriber{Workspace: core.DefaultWorkspace, Repo: apptest.RepoA})
+	if !ok {
+		t.Fatal("subscribe refused")
+	}
 	wantLine(t, scrape(t, r), "cardout_sse_streams 1")
 	cancel()
 	wantLine(t, scrape(t, r), "cardout_sse_streams 0")
@@ -163,7 +169,7 @@ func TestMetricsSSEStreamsGauge(t *testing.T) {
 
 func TestMetricsMCPWaitersGauge(t *testing.T) {
 	waiters := new(atomic.Int64)
-	m := newMetrics(NewBroker(zerolog.Nop()), nil, waiters)
+	m := newMetrics(notify.NewBroker(zerolog.Nop(), notify.DefaultCaps), nil, waiters)
 	r := gin.New()
 	m.register(r)
 	wantLine(t, scrape(t, r), "cardout_mcp_waiters 0")

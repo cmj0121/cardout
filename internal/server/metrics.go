@@ -11,6 +11,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
+	"github.com/cmj0121/cardout/internal/app/mergecheck"
+	"github.com/cmj0121/cardout/internal/app/notify"
 	"github.com/cmj0121/cardout/internal/version"
 )
 
@@ -19,13 +21,6 @@ const metricsPath = "/metrics"
 
 // eventsRoute and allEventsRoute are the route templates of the SSE event streams.
 const eventsRoute, allEventsRoute = "/api/v1/repos/:hash/events", "/api/v1/events"
-
-// Merge-check results, the only values of cardout_merge_checks_total's result label.
-const (
-	checkOK         = "ok"
-	checkUnreadable = "unreadable"
-	checkError      = "error"
-)
 
 // metrics holds the server's collectors on a private registry.
 type metrics struct {
@@ -36,7 +31,7 @@ type metrics struct {
 }
 
 // newMetrics registers the runtime, build, HTTP, stream, merge-check and drain collectors.
-func newMetrics(b *Broker, d *Drain, waiters *atomic.Int64) *metrics {
+func newMetrics(b *notify.Broker, d *Drain, waiters *atomic.Int64) *metrics {
 	m := &metrics{
 		reg: prometheus.NewRegistry(),
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -58,7 +53,7 @@ func newMetrics(b *Broker, d *Drain, waiters *atomic.Int64) *metrics {
 		Help: "Build version and commit; always 1.",
 	}, []string{"version", "commit"})
 	build.WithLabelValues(version.Version, version.Commit).Set(1)
-	for _, r := range []string{checkOK, checkUnreadable, checkError} {
+	for _, r := range []string{mergecheck.ResultOK, mergecheck.ResultUnreadable, mergecheck.ResultError} {
 		m.checks.WithLabelValues(r)
 	}
 	m.reg.MustRegister(
@@ -113,22 +108,10 @@ func (m *metrics) middleware() gin.HandlerFunc {
 	}
 }
 
-// mergeCheck counts one merge-check result; a nil metrics counts nothing.
+// mergeCheck counts one merge-check result: mergecheck.ResultOK, ResultUnreadable or ResultError,
+// the only values of cardout_merge_checks_total's result label.
 func (m *metrics) mergeCheck(result string) {
-	if m != nil {
-		m.checks.WithLabelValues(result).Inc()
-	}
-}
-
-// checkResult maps a refresh outcome to a merge-check result.
-func checkResult(read bool, err error) string {
-	switch {
-	case err != nil:
-		return checkError
-	case read:
-		return checkOK
-	}
-	return checkUnreadable
+	m.checks.WithLabelValues(result).Inc()
 }
 
 // isStream reports whether a request to route is a long-lived SSE stream.

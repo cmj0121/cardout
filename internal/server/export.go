@@ -9,8 +9,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/cmj0121/cardout/internal/core"
 	"github.com/gin-gonic/gin"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // exportWorkspace answers the request's workspace as a cardout-board file to download, to its

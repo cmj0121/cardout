@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cmj0121/cardout/internal/app/apptest"
+	"github.com/cmj0121/cardout/internal/app/repocreds"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 )
@@ -331,4 +332,26 @@ func TestInstallationReadsPrivateRepo(t *testing.T) {
 		t.Fatalf("uncovered repo = %d, token %q", rec.code, last)
 	}
 	e.noSecret(t, "")
+}
+
+// TestInstallationReportsClientID: the board's status names a sign-in on another client ID,
+// with both prefixes, so it can show how to fix it.
+func TestInstallationReportsClientID(t *testing.T) {
+	e := newInstallEnv(t)
+	e.app.AppClientID = "Iv23liAPPCLIENT"
+	rec := e.do(t, req{path: "/api/v1/installation", cookies: []*http.Cookie{e.cookie}})
+	var got map[string]any
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil ||
+		got["clientId"] != repocreds.StateMismatch || got["appClientId"] != "Iv23liAP…" || got["signInClientId"] != "Iv1.test…" {
+		t.Fatalf("status = %d %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(e.logs.String(), `"level":"error"`) {
+		t.Fatalf("no error logged: %s", e.logs)
+	}
+
+	ok := newInstallEnv(t)
+	rec = ok.do(t, req{path: "/api/v1/installation", cookies: []*http.Cookie{ok.cookie}})
+	if !strings.Contains(rec.Body.String(), `"clientId":"match"`) || strings.Contains(rec.Body.String(), "appClientId") {
+		t.Fatalf("status = %d %s", rec.Code, rec.Body.String())
+	}
 }

@@ -10,9 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rs/zerolog"
-
-	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
 )
 
@@ -251,123 +248,6 @@ func TestStreamsFollowWorkspaceAndGrants(t *testing.T) {
 	hubotR1.ends(t)
 	if c := hubot.change(t); c.Kind != "repos" {
 		t.Fatalf("after a revoke = %+v, want repos", c)
-	}
-}
-
-func TestBrokerKeepsWorkspacesApart(t *testing.T) {
-	b := NewBroker(zerolog.Nop())
-	sub := func(s Subscriber) <-chan Change {
-		t.Helper()
-		ch, cancel, ok := b.Subscribe(s)
-		if !ok {
-			t.Fatalf("subscribe %+v refused", s)
-		}
-		t.Cleanup(cancel)
-		return ch
-	}
-	one := sub(Subscriber{Workspace: 1, Member: "u:1"})
-	two := sub(Subscriber{Workspace: 2, Member: "u:2"})
-	twoRepo := sub(Subscriber{Workspace: 2, Member: "u:3", Repo: apptest.RepoB})
-
-	for _, c := range []Change{{Repo: apptest.RepoB, Kind: "cards"}, {Kind: "repos", About: apptest.RepoB}, {Kind: "members"}} {
-		c.Workspace = 2
-		b.Publish(c)
-		if got := apptest.Recv(t, two); got.Kind != c.Kind {
-			t.Errorf("workspace 2 got %+v, want %s", got, c.Kind)
-		}
-		if got := apptest.Recv(t, twoRepo); got.Kind != c.Kind {
-			t.Errorf("workspace 2's repo stream got %+v, want %s", got, c.Kind)
-		}
-		apptest.AssertEmpty(t, one)
-	}
-	b.Publish(Change{Repo: apptest.RepoB, Kind: "cards"})
-	apptest.AssertEmpty(t, two)
-	b.Publish(Change{Kind: "repos", Workspace: EveryWorkspace})
-	apptest.Recv(t, one)
-	apptest.Recv(t, two)
-	apptest.Recv(t, twoRepo)
-	b.Publish(Change{Kind: "repos", Workspace: EveryWorkspace, Member: "u:2"})
-	apptest.Recv(t, two)
-	apptest.AssertEmpty(t, one)
-	apptest.AssertEmpty(t, twoRepo)
-}
-
-// TestBrokerCapsPerWorkspaceAndMember: a workspace or member at its cap leaves the others theirs.
-func TestBrokerCapsPerWorkspaceAndMember(t *testing.T) {
-	setCaps(t, 100, 2, 100, 100)
-	b := NewBroker(zerolog.Nop())
-	for range 2 {
-		if _, _, ok := b.Subscribe(Subscriber{Workspace: 1}); !ok {
-			t.Fatal("refused under the workspace cap")
-		}
-	}
-	if _, _, ok := b.Subscribe(Subscriber{Workspace: 1, Repo: apptest.RepoB}); ok {
-		t.Fatal("a full workspace took another stream")
-	}
-	if _, _, ok := b.Subscribe(Subscriber{Workspace: 2}); !ok {
-		t.Fatal("another workspace was refused")
-	}
-
-	setCaps(t, 100, 100, 1, 100)
-	b = NewBroker(zerolog.Nop())
-	_, cancel, ok := b.Subscribe(Subscriber{Workspace: 1, Member: "u:1"})
-	if !ok {
-		t.Fatal("refused under the member cap")
-	}
-	if _, _, ok := b.Subscribe(Subscriber{Workspace: 1, Member: "u:1", Repo: apptest.RepoB}); ok {
-		t.Fatal("a member over their cap took another stream")
-	}
-	if _, _, ok := b.Subscribe(Subscriber{Workspace: 1, Member: "u:2"}); !ok {
-		t.Fatal("another member was refused")
-	}
-	cancel()
-	if _, _, ok := b.Subscribe(Subscriber{Workspace: 1, Member: "u:1"}); !ok {
-		t.Fatal("a freed slot was refused")
-	}
-
-	setCaps(t, 1, 100, 100, 100)
-	b = NewBroker(zerolog.Nop())
-	b.Subscribe(Subscriber{Workspace: 1})
-	if _, _, ok := b.Subscribe(Subscriber{Workspace: 2}); ok {
-		t.Fatal("over the server's cap")
-	}
-}
-
-func TestStreamMember(t *testing.T) {
-	for _, tc := range []struct {
-		id    int64
-		login string
-		want  string
-	}{{7, "x", "u:7"}, {0, "x", "l:x"}, {0, "", ""}} {
-		if got := streamMember(tc.id, tc.login); got != tc.want {
-			t.Errorf("streamMember(%d, %q) = %q, want %q", tc.id, tc.login, got, tc.want)
-		}
-	}
-}
-
-// TestNotifyingWorkspaceChanges: a new workspace is told only to its owner's streams; a deleted
-// one's streams read their access again.
-func TestNotifyingWorkspaceChanges(t *testing.T) {
-	b := NewBroker(zerolog.Nop())
-	owner, cancelO, _ := b.Subscribe(Subscriber{Workspace: core.DefaultWorkspace, Member: streamMember(101, "alice")})
-	defer cancelO()
-	other, cancelX, _ := b.Subscribe(Subscriber{Workspace: core.DefaultWorkspace, Member: streamMember(5, "bob")})
-	defer cancelX()
-	st := Notifying(fakeStore{}, b)
-	if _, err := st.CreateWorkspace(t.Context(), core.NewWorkspace{Slug: "acme", OwnerID: 101, Owner: "alice"}); err != nil {
-		t.Fatal(err)
-	}
-	if c := apptest.Recv(t, owner); c.Kind != "repos" {
-		t.Fatalf("owner got %+v", c)
-	}
-	apptest.AssertEmpty(t, other)
-	if err := st.DeleteWorkspace(t.Context(), "acme", "acme", 101); err != nil {
-		t.Fatal(err)
-	}
-	for _, ch := range []<-chan Change{owner, other} {
-		if c := apptest.Recv(t, ch); c.Kind != "members" {
-			t.Fatalf("after delete = %+v, want members", c)
-		}
 	}
 }
 

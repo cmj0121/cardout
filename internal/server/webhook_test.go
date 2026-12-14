@@ -10,9 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
-	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,68 +20,52 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/app/apptest"
+	"github.com/cmj0121/cardout/internal/app/mergecheck"
+	"github.com/cmj0121/cardout/internal/app/notify"
+	"github.com/cmj0121/cardout/internal/app/repocreds"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
-	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store"
-	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
 
-const (
-	hookSecret = "whsec_test"
-	hookURL    = "https://github.com/octo/private" // private: only the installation token reads it
-)
+const hookSecret = "whsec_test"
 
-// hookEnv is the webhook handler over a SQLite store holding the default workspace and acme,
-// to which installation 7 is linked; both register hookURL.
+// hookEnv is the webhook handler over an apptest.Installed store, whose two workspaces both
+// register apptest.HookURL.
 type hookEnv struct {
-	st   store.Store
-	rd   *apptest.InstallReader
-	mc   *MergeChecker
-	hook *webhooks
-	app  *apptest.App // both the merge check's and the webhook's App
-	h    http.Handler
-	acme int64
-	repo map[int64]string // workspace -> its repo of hookURL
+	st     store.Store
+	rd     *apptest.InstallReader
+	mc     *mergecheck.Checker
+	tokens *repocreds.AppTokens // the installations' tokens the merge check and the webhook share
+	hook   *webhooks
+	app    *apptest.App // both the merge check's and the webhook's App
+	h      http.Handler
+	acme   int64
+	repo   map[int64]string // workspace -> its repo of apptest.HookURL
 
 	dbPath string
 }
 
 func newHookEnv(t *testing.T) *hookEnv {
 	t.Helper()
-	ctx := context.Background()
-	box, err := secret.New(strings.Repeat("k", 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "cardout.db")
-	raw := apptest.OpenStoreAt(t, path, sqlstore.WithSecret(box))
-	apptest.ExecAt(t, path, "INSERT INTO workspaces (slug, name, created_at) VALUES ('acme', 'Acme', 't')")
-	acme, err := raw.WorkspaceID(ctx, "acme")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := raw.LinkInstallation(ctx, acme, core.Installation{ID: 7, Account: "octo"}); err != nil {
-		t.Fatal(err)
-	}
-	b := NewBroker(zerolog.Nop())
-	e := &hookEnv{st: Notifying(raw, b), acme: acme, repo: map[int64]string{}, dbPath: path,
-		rd: &apptest.InstallReader{Reader: apptest.NewReader(), Private: map[string]bool{hookURL: true}}}
-	e.mc = NewMergeChecker(e.st, e.rd, b, zerolog.Nop())
-	e.app = &apptest.App{}
-	e.mc.creds.app = newAppTokens(e.app)
+	in := apptest.NewInstalled(t)
+	b := notify.NewBroker(zerolog.Nop(), notify.DefaultCaps)
+	e := &hookEnv{st: notify.Wrap(in.Store, b, nil), acme: in.Acme, repo: map[int64]string{}, dbPath: in.Path, rd: in.Reader,
+		app: in.App, tokens: repocreds.NewAppTokens(in.App)}
+	creds := repocreds.New(e.st, e.tokens, nil)
+	e.mc = mergecheck.New(e.st, e.rd, creds, zerolog.Nop())
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
-	e.hook = registerWebhook(r, e.st, e.mc, e.app, hookSecret, nil, zerolog.Nop())
+	e.hook = registerWebhook(r, e.st, e.mc, creds, e.tokens, e.app, hookSecret, nil, zerolog.Nop())
 	e.h = r
-	for _, ws := range []int64{core.DefaultWorkspace, acme} {
-		repo, err := e.st.CreateRepo(ctx, core.NewRepo{URL: hookURL, Workspace: ws})
+	for _, ws := range []int64{core.DefaultWorkspace, in.Acme} {
+		repo, err := e.st.CreateRepo(context.Background(), core.NewRepo{URL: apptest.HookURL, Workspace: ws})
 		if err != nil {
 			t.Fatal(err)
 		}
 		e.repo[ws] = repo.Hash
 	}
-	e.rd.Push(hookURL, gitsrc.Commit{SHA: apptest.SHA(1), At: time.Now().Add(-time.Hour)})
+	e.rd.Push(apptest.HookURL, gitsrc.Commit{SHA: apptest.SHA(1), At: time.Now().Add(-time.Hour)})
 	return e
 }
 
@@ -125,7 +107,7 @@ func (e *hookEnv) push(t *testing.T, delivery string) *httptest.ResponseRecorder
 
 // reads is how many reads reached the reader; the pool has finished every check first.
 func (e *hookEnv) reads() int {
-	e.mc.pool.wait()
+	e.mc.Wait()
 	e.rd.Mu.Lock()
 	defer e.rd.Mu.Unlock()
 	return len(e.rd.Tokens)
@@ -147,14 +129,14 @@ func TestWebhookPushMergesWithinItsWorkspace(t *testing.T) {
 	e := newHookEnv(t)
 	acmeKey := apptest.PassedIn(t, e.st, e.repo[e.acme])
 	defKey := apptest.PassedIn(t, e.st, e.repo[core.DefaultWorkspace])
-	e.rd.Push(hookURL, gitsrc.Commit{SHA: apptest.SHA(2), Trailers: []string{acmeKey, defKey}, At: time.Now()})
+	e.rd.Push(apptest.HookURL, gitsrc.Commit{SHA: apptest.SHA(2), Trailers: []string{acmeKey, defKey}, At: time.Now()})
 
 	start := time.Now()
 	rec := e.push(t, "d-1")
 	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"checks":1`) {
 		t.Fatalf("push = %d %s", rec.Code, rec.Body)
 	}
-	e.mc.pool.wait()
+	e.mc.Wait()
 	if got := e.status(t, acmeKey); got != "merged" || time.Since(start) > time.Minute {
 		t.Fatalf("acme card = %s after %v; want merged within a minute", got, time.Since(start))
 	}
@@ -400,228 +382,6 @@ func TestWebhookIgnores(t *testing.T) {
 	}
 }
 
-// TestMergeCheckCountsOnlyItsHash: with the same URL in two workspaces, a commit marks only the
-// card whose key, with its repository's hash, is in the trailer.
-func TestMergeCheckCountsOnlyItsHash(t *testing.T) {
-	e := newHookEnv(t)
-	token := apptest.OwnToken
-	ctx := context.Background()
-	// the default workspace's copy reads with a token of its own, so polling checks both
-	if _, err := e.st.UpdateRepo(ctx, e.repo[core.DefaultWorkspace], core.RepoPatch{SetToken: true, Token: &token}); err != nil {
-		t.Fatal(err)
-	}
-	e.rd.Private = map[string]bool{}
-	acmeKey := apptest.PassedIn(t, e.st, e.repo[e.acme])
-	defKey := apptest.PassedIn(t, e.st, e.repo[core.DefaultWorkspace])
-	e.rd.Push(hookURL, gitsrc.Commit{SHA: apptest.SHA(2), Trailers: []string{acmeKey}, At: time.Now()})
-	e.mc.checkAll(ctx)
-	if got := e.status(t, acmeKey); got != "merged" {
-		t.Fatalf("acme card = %s, want merged", got)
-	}
-	if got := e.status(t, defKey); got != "verifying" {
-		t.Fatalf("default card = %s; a trailer of another hash must not merge it", got)
-	}
-}
-
-// blockingReader blocks every Probe of the URLs in slow until release is closed, counting how
-// many run at once.
-type blockingReader struct {
-	*apptest.Reader
-	slow    map[string]bool
-	release chan struct{}
-	running atomic.Int32
-	peak    atomic.Int32
-}
-
-func (b *blockingReader) Probe(ctx context.Context, src gitsrc.Source) (string, error) {
-	if b.slow[src.URL] {
-		n := b.running.Add(1)
-		defer b.running.Add(-1)
-		for {
-			p := b.peak.Load()
-			if n <= p || b.peak.CompareAndSwap(p, n) {
-				break
-			}
-		}
-		select {
-		case <-b.release:
-		case <-ctx.Done():
-			return "", ctx.Err()
-		}
-	}
-	return b.Reader.Probe(ctx, src)
-}
-
-// TestWorkerShareKeepsWorkspacesApart: while every check of a workspace with many slow
-// repositories hangs, at most its share run at once, and another workspace's check still runs
-// and merges its card.
-func TestWorkerShareKeepsWorkspacesApart(t *testing.T) {
-	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "cardout.db")
-	raw := apptest.OpenStoreAt(t, path)
-	apptest.ExecAt(t, path, "INSERT INTO workspaces (slug, name, created_at) VALUES ('busy', 'Busy', 't')")
-	busy, err := raw.WorkspaceID(ctx, "busy")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := raw.AssignPlan(ctx, "busy", "unlimited"); err != nil {
-		t.Fatal(err)
-	}
-	b := NewBroker(zerolog.Nop())
-	st := Notifying(raw, b)
-	rd := &blockingReader{Reader: apptest.NewReader(), slow: map[string]bool{}, release: make(chan struct{})}
-	mc := NewMergeChecker(st, rd, b, zerolog.Nop())
-	const share = 3
-	mc.pool = newFairPool(share)
-	for i := range 10 {
-		u := "https://github.com/busy/r" + jsonInt(int64(i))
-		repo, err := st.CreateRepo(ctx, core.NewRepo{URL: u, Workspace: busy})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := st.CreateCard(ctx, core.NewCard{Repo: repo.Hash, Type: "task", Subject: "open"}, apptest.Worker); err != nil {
-			t.Fatal(err)
-		}
-		rd.slow[u] = true
-	}
-	const calm = "https://github.com/calm/repo"
-	repo, err := st.CreateRepo(ctx, core.NewRepo{URL: calm})
-	if err != nil {
-		t.Fatal(err)
-	}
-	rd.Push(calm, gitsrc.Commit{SHA: apptest.SHA(1), At: time.Now().Add(-time.Hour)})
-	key := apptest.PassedIn(t, st, repo.Hash)
-	rd.Push(calm, gitsrc.Commit{SHA: apptest.SHA(2), Trailers: []string{key}, At: time.Now()})
-
-	loop, stop := context.WithCancel(ctx)
-	defer stop()
-	mc.dispatchDue(loop)
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		c, err := st.GetCard(ctx, key)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if c.Status == "merged" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("calm card = %s while busy's checks hang; want merged", c.Status)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if got := rd.running.Load(); got != share {
-		t.Fatalf("busy checks running = %d, want its share %d", got, share)
-	}
-	// a second tick while they hang queues none of them again
-	mc.dispatchDue(loop)
-	close(rd.release)
-	mc.pool.wait()
-	if got := rd.peak.Load(); got != share {
-		t.Fatalf("busy checks at once = %d, want at most %d", got, share)
-	}
-}
-
-func TestFairPool(t *testing.T) {
-	p := newFairPool(0)
-	if p.share != DefaultWorkerShare {
-		t.Fatalf("share = %d, want the default %d", p.share, DefaultWorkerShare)
-	}
-	ctx := context.Background()
-	gate, started := make(chan struct{}), make(chan struct{}, 2)
-	var mu sync.Mutex
-	runs := 0
-	job := func() {
-		started <- struct{}{}
-		<-gate
-		mu.Lock()
-		runs++
-		mu.Unlock()
-	}
-	if !p.run(ctx, 1, "k", false, job) {
-		t.Fatal("first run not started")
-	}
-	<-started // a rerun asked for before the job starts is the job itself
-	if p.run(ctx, 1, "k", false, job) {
-		t.Fatal("a busy key started again")
-	}
-	if p.run(ctx, 1, "k", true, job) {
-		t.Fatal("a busy key with rerun started a second job")
-	}
-	close(gate)
-	p.wait()
-	if runs != 2 {
-		t.Fatalf("runs = %d, want 2 (the job, then once more for the rerun)", runs)
-	}
-
-	// a job still waiting for a slot when ctx ends does not run
-	cctx, cancel := context.WithCancel(ctx)
-	hold, holding := make(chan struct{}), make(chan struct{})
-	p = newFairPool(1)
-	p.run(cctx, 1, "a", false, func() { close(holding); <-hold })
-	<-holding // "a" has the only slot, so "b" can only wait for it
-	var ran atomic.Bool
-	p.run(cctx, 1, "b", false, func() { ran.Store(true) })
-	cancel()
-	close(hold)
-	p.wait()
-	if ran.Load() {
-		t.Fatal("a job ran after its context ended")
-	}
-}
-
-// TestRateLimitPausesOnlyItsInstallation: a rate limit on an installation's token pauses the
-// reads of its repositories until it ends, without calling GitHub, while a repository reading
-// with another token goes on.
-func TestRateLimitPausesOnlyItsInstallation(t *testing.T) {
-	e := newHookEnv(t)
-	ctx := context.Background()
-	token := apptest.OwnToken
-	def := e.repo[core.DefaultWorkspace]
-	if _, err := e.st.UpdateRepo(ctx, def, core.RepoPatch{SetToken: true, Token: &token}); err != nil {
-		t.Fatal(err)
-	}
-	e.rd.Private = map[string]bool{}
-	acme := e.repo[e.acme]
-	actx := store.InWorkspace(ctx, e.acme)
-	until := time.Now().Add(time.Hour)
-	e.rd.SetErr(hookURL, &gitsrc.ReadError{Reason: gitsrc.ReasonRateLimited, Until: until})
-	if err := e.mc.CheckRepo(actx, acme); err != nil {
-		t.Fatal(err)
-	}
-	if got := e.mc.creds.app.pausedUntil(7); !got.Equal(until) {
-		t.Fatalf("installation 7 paused until %v, want %v", got, until)
-	}
-	e.rd.SetErr(hookURL, nil)
-	before := len(e.rd.Probed())
-	if err := e.mc.CheckRepo(actx, acme); err != nil {
-		t.Fatal(err)
-	}
-	r, err := store.FindRepo(actx, e.st, acme)
-	if err != nil || r.ReadStatus != core.ReadUnreadable || !strings.Contains(deref(r.LastReadError), gitsrc.ReasonRateLimited) {
-		t.Fatalf("paused repo = %s %q, %v", r.ReadStatus, deref(r.LastReadError), err)
-	}
-	if got := len(e.rd.Probed()); got != before {
-		t.Fatalf("probes while paused = %d, want %d", got, before)
-	}
-	// the repository of another credential reads on
-	if err := e.mc.CheckRepo(ctx, def); err != nil {
-		t.Fatal(err)
-	}
-	if got := len(e.rd.Probed()); got != before+1 {
-		t.Fatalf("probes of the other repo = %d, want %d", got, before+1)
-	}
-	// a pause ends on its own
-	e.mc.creds.app.now = func() time.Time { return until.Add(time.Second) }
-	if got := e.mc.creds.app.pausedUntil(7); !got.IsZero() {
-		t.Fatalf("pause after its end = %v", got)
-	}
-	e.mc.creds.app.pause(9, time.Time{})
-	if got := e.mc.creds.app.pausedUntil(9); !got.Equal(until.Add(time.Second + appPauseDefault)) {
-		t.Fatalf("pause without an end = %v", got)
-	}
-}
-
 // TestWebhookThroughTheGates: GitHub reaches the webhook without a credential in service mode
 // and, with the App set, from a remote peer in public mode; without the App it stays closed.
 func TestWebhookThroughTheGates(t *testing.T) {
@@ -809,7 +569,7 @@ func TestWebhookPullRequestGitHubFails(t *testing.T) {
 	if rec := e.pull(t, "d-2", body); rec.Code != http.StatusInternalServerError {
 		t.Fatalf("rate-limited pull request = %d %s", rec.Code, rec.Body)
 	}
-	if got := e.mc.creds.app.pausedUntil(7); !got.Equal(until) {
+	if got := e.tokens.PausedUntil(7); !got.Equal(until) {
 		t.Fatalf("installation paused until %v, want %v", got, until)
 	}
 	e.app.Err = nil

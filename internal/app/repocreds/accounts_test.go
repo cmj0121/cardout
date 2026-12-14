@@ -1,9 +1,8 @@
-package server
+package repocreds
 
 import (
 	"context"
 	"errors"
-	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -20,12 +19,12 @@ import (
 	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
 
-// refreshEnv is a store with octocat signed in and the accountTokens renewing its token through
+// refreshEnv is a store with octocat signed in and the AccountTokens renewing its token through
 // an apptest.Refresh, on a clock the test sets.
 type refreshEnv struct {
 	st     store.Store
 	gh     *apptest.Refresh
-	tokens *accountTokens
+	tokens *AccountTokens
 	logs   *apptest.LogBuf
 	now    time.Time
 }
@@ -37,17 +36,14 @@ func newRefreshEnv(t *testing.T, a core.GitHubAccount) *refreshEnv {
 		t.Fatal(err)
 	}
 	st := apptest.OpenStoreAt(t, t.TempDir()+"/cardout.db", sqlstore.WithSecret(box))
-	a.UserID, a.Login = ghID("octocat"), "octocat"
+	a.UserID, a.Login = 583231, "octocat"
 	if _, err := st.SignIn(context.Background(), a, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	gh := apptest.NewRefresh(t)
 	logs := &apptest.LogBuf{}
-	logger := zerolog.New(logs)
-	au := newAuth(AuthConfig{ClientID: apptest.ClientID, ClientSecret: apptest.ClientSecret, CallbackURL: canonical + "/auth/github/callback",
-		Endpoint: oauth2.Endpoint{AuthURL: gh.URL + "/authorize", TokenURL: gh.URL + "/token", AuthStyle: oauth2.AuthStyleInParams}}, nil, st, logger)
 	e := &refreshEnv{st: st, gh: gh, logs: logs, now: time.Now()}
-	e.tokens = newAccountTokens(st, au.refresh, logger)
+	e.tokens = NewAccountTokens(st, gh.Exchange, zerolog.New(logs), nil)
 	e.tokens.now = func() time.Time { return e.now }
 	return e
 }
@@ -61,15 +57,9 @@ func (e *refreshEnv) grant(t *testing.T) core.AccountGrant {
 	return g
 }
 
-// expiring is an App user token ghu_0 with its refresh token ghr_0, the token expiring in left.
-func expiring(left time.Duration) core.GitHubAccount {
-	now := time.Now()
-	return core.GitHubAccount{Token: "ghu_0", RefreshToken: "ghr_0", TokenExpiry: now.Add(left), RefreshExpiry: now.Add(180 * 24 * time.Hour)}
-}
-
 // A token about to expire is renewed once; the new grant is stored and used until it nears its end.
 func TestAccountTokenRenewsBeforeExpiry(t *testing.T) {
-	e := newRefreshEnv(t, expiring(2*time.Minute))
+	e := newRefreshEnv(t, apptest.Expiring(2*time.Minute))
 	ctx := context.Background()
 	if tok, err := e.tokens.fresh(ctx, "octocat"); err != nil || tok != "ghu_1" {
 		t.Fatalf("fresh = %q, %v; want ghu_1", tok, err)
@@ -112,7 +102,7 @@ func TestAccountTokenWithoutExpiryUnchanged(t *testing.T) {
 // A refresh token GitHub refuses ends in auth, as a refused token does, and is dropped: the
 // account is not tried again until it signs in.
 func TestAccountTokenRefusedRefresh(t *testing.T) {
-	a := expiring(-time.Minute)
+	a := apptest.Expiring(-time.Minute)
 	a.RefreshToken = "ghr_revoked"
 	e := newRefreshEnv(t, a)
 	ctx := context.Background()
@@ -133,7 +123,7 @@ func TestAccountTokenRefusedRefresh(t *testing.T) {
 
 // Renewing a token that has not expired yet keeps it when GitHub cannot be reached.
 func TestAccountTokenKeptWhileUsable(t *testing.T) {
-	e := newRefreshEnv(t, expiring(time.Minute))
+	e := newRefreshEnv(t, apptest.Expiring(time.Minute))
 	e.gh.Close()
 	if tok, err := e.tokens.fresh(context.Background(), "octocat"); err != nil || tok != "ghu_0" {
 		t.Fatalf("fresh = %q, %v; want the still valid token", tok, err)
@@ -147,7 +137,7 @@ func TestAccountTokenKeptWhileUsable(t *testing.T) {
 
 // Many requests renewing one account at once call GitHub once, and all get the new token.
 func TestAccountTokenConcurrentRenewal(t *testing.T) {
-	e := newRefreshEnv(t, expiring(-time.Minute))
+	e := newRefreshEnv(t, apptest.Expiring(-time.Minute))
 	e.gh.Delay = 50 * time.Millisecond
 	var wg sync.WaitGroup
 	got := make([]string, 16)
@@ -172,81 +162,10 @@ func TestAccountTokenConcurrentRenewal(t *testing.T) {
 	}
 }
 
-// authReader refuses, with auth, every read with a token in refused.
-type authReader struct {
-	*apptest.Reader
-	refused map[string]bool
-}
-
-func (r authReader) Probe(ctx context.Context, src gitsrc.Source) (string, error) {
-	if r.refused[src.Token] {
-		return "", &gitsrc.ReadError{Reason: gitsrc.ReasonAuth}
-	}
-	return r.Reader.Probe(ctx, src)
-}
-
-// A repository reading with a borrowed sign-in: GitHub's 401 on a token not yet due renews it and
-// the read goes on; once the refresh token is refused the repository is unreadable with auth.
-func TestRepoReadRenewsRefusedLoginToken(t *testing.T) {
-	e := newRefreshEnv(t, expiring(time.Hour))
-	ctx := context.Background()
-	login := "octocat"
-	repo, err := e.st.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/cmj/a", TokenLogin: &login})
-	if err != nil {
-		t.Fatal(err)
-	}
-	rd := authReader{Reader: apptest.NewReader(), refused: map[string]bool{"ghu_0": true}}
-	mc := NewMergeChecker(e.st, rd, NewBroker(zerolog.Nop()), zerolog.Nop())
-	mc.creds.accounts = e.tokens
-	r, ok, err := mc.refresh(ctx, repo.Hash)
-	if err != nil || !ok || r.ReadStatus != core.ReadOK {
-		t.Fatalf("refresh = %s, %v, %v; want readable after renewal", r.ReadStatus, ok, err)
-	}
-	if probes := rd.Probed(); len(probes) != 1 || probes[0].Token != "ghu_1" {
-		t.Fatalf("probes = %+v, want one with ghu_1", probes)
-	}
-	if e.gh.Count() != 1 {
-		t.Fatalf("GitHub refresh calls = %d, want 1", e.gh.Count())
-	}
-
-	rd.refused["ghu_1"] = true
-	e.gh.Mu.Lock()
-	e.gh.N = 99 // ghr_1 is no longer live
-	e.gh.Mu.Unlock()
-	r, ok, _ = mc.refresh(ctx, repo.Hash)
-	if ok || r.ReadStatus != core.ReadUnreadable || r.LastReadError == nil || !strings.Contains(*r.LastReadError, gitsrc.ReasonAuth) {
-		t.Fatalf("refresh with a refused refresh token = %s %v, want unreadable with auth", r.ReadStatus, r.LastReadError)
-	}
-}
-
-// A sign-in whose answer carries an expiring token stores its refresh token and both expiries,
-// sealed; none of it reaches a response or the log.
-func TestSignInStoresRefreshToken(t *testing.T) {
-	e := newAuthEnv(t, fakeGitHubAPI{user: octocat})
-	e.oauth.grant = `,"expires_in":28800,"refresh_token":"ghr_signin123","refresh_token_expires_in":15897600`
-	s := e.signIn(t)
-	g, err := e.st.AccountGrant(context.Background(), "octocat")
-	if err != nil || g.Token != apptest.AccessToken || g.RefreshToken != "ghr_signin123" {
-		t.Fatalf("grant = %q/%q, %v", g.Token, g.RefreshToken, err)
-	}
-	if d := time.Until(g.TokenExpiry); d < 7*time.Hour || d > 9*time.Hour {
-		t.Fatalf("token expiry in %v", d)
-	}
-	if d := time.Until(g.RefreshExpiry); d < 180*24*time.Hour || d > 185*24*time.Hour {
-		t.Fatalf("refresh expiry in %v", d)
-	}
-	body := e.do(t, req{path: "/api/v1/session", cookies: []*http.Cookie{s}}).Body.String()
-	for _, secret := range []string{apptest.AccessToken, "ghr_signin123"} {
-		if strings.Contains(body, secret) || strings.Contains(e.logs.String(), secret) {
-			t.Fatalf("%s leaks: %s / %s", secret, body, e.logs.String())
-		}
-	}
-}
-
 // A refusal after another server renewed the same grant meanwhile keeps that server's grant and
 // answers its token: the refresh token it spent is not taken for a revoked one.
 func TestAccountTokenRefusedAfterAnotherRenewal(t *testing.T) {
-	e := newRefreshEnv(t, expiring(-time.Minute))
+	e := newRefreshEnv(t, apptest.Expiring(-time.Minute))
 	other := core.AccountGrant{Token: "ghu_9", RefreshToken: "ghr_9", TokenExpiry: time.Now().Add(8 * time.Hour)}
 	e.tokens.refresh = func(ctx context.Context, _ string) (*oauth2.Token, error) {
 		if _, err := e.st.SetAccountGrant(ctx, "octocat", "ghr_0", other); err != nil {

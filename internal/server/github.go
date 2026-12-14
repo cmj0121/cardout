@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/app/mergecheck"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
@@ -33,7 +34,7 @@ type picker struct {
 	au     *auth
 	gh     gitsrc.GitHubAPI
 	st     store.Store
-	mc     *MergeChecker
+	mc     *mergecheck.Checker
 	logger zerolog.Logger
 	api    *api // checks the caller may add repositories to the route's workspace
 }
@@ -190,7 +191,7 @@ func (p *picker) importRepos(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"results": results})
 	for _, r := range results {
 		if r.Status == "created" || r.Status == "linked" {
-			p.mc.readLater(r.Repo.Hash)
+			p.mc.ReadLater(r.Repo.Hash)
 		}
 	}
 }
@@ -282,7 +283,7 @@ func (p *picker) linkLogin(c *gin.Context) {
 	if !ok {
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), checkTimeout)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), mergecheck.Timeout)
 	defer cancel()
 	hash := c.Param("hash")
 	repo, err := store.FindRepo(ctx, p.st, hash)
@@ -328,7 +329,7 @@ func (p *picker) linkLogin(c *gin.Context) {
 		return
 	}
 	reqLog(c.Request.Context(), &p.logger).Info().Str("repo", hash).Str("login", login).Msg("repository linked to a GitHub sign-in")
-	repo, _, err = p.mc.refresh(ctx, hash)
+	repo, _, err = p.mc.Refresh(ctx, hash)
 	if err != nil {
 		p.fail(c, err)
 		return

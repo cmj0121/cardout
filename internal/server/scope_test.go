@@ -1,22 +1,14 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
-	"github.com/cmj0121/cardout/internal/gitsrc"
-	"github.com/cmj0121/cardout/internal/secret"
-	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
 
 // created decodes the object a 201 answers with.
@@ -173,90 +165,5 @@ func TestAllEventsStaysInItsWorkspace(t *testing.T) {
 	post("/api/v1/repos/" + apptest.RepoA + "/cards")
 	if b := s.next(t); !strings.Contains(b, `"repo":"`+apptest.RepoA+`"`) {
 		t.Fatalf("first change on the default stream = %q, want %s's", b, apptest.RepoA)
-	}
-}
-
-// TestBackgroundJobsAcrossWorkspaces: the merge check and the issue sync each reach the repos
-// of every workspace.
-func TestBackgroundJobsAcrossWorkspaces(t *testing.T) {
-	ctx := context.Background()
-	box, err := secret.New(strings.Repeat("k", 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "cardout.db")
-	raw := apptest.OpenStoreAt(t, path, sqlstore.WithSecret(box))
-	apptest.ExecAt(t, path, "INSERT INTO workspaces (slug, name, plan, created_at) VALUES ('acme', 'Acme', 'unlimited', 't')")
-	acme, err := raw.WorkspaceID(ctx, "acme")
-	if err != nil {
-		t.Fatal(err)
-	}
-	b := NewBroker(zerolog.Nop())
-	st := Notifying(raw, b)
-	rd := apptest.NewReader()
-	mc := NewMergeChecker(st, rd, b, zerolog.Nop())
-	gh := apptest.NewIssueAPI()
-	is := NewIssueSyncer(st, gh, b, zerolog.Nop())
-
-	token := apptest.OwnToken
-	var keys, issueKeys []string
-	for i, ws := range []int64{core.DefaultWorkspace, acme} {
-		// the same GitHub repository, registered in each workspace
-		const url = "https://github.com/octo/issues"
-		repo, err := st.CreateRepo(ctx, core.NewRepo{URL: url, Workspace: ws, Token: &token})
-		if err != nil {
-			t.Fatal(err)
-		}
-		imp, err := st.ImportIssues(ctx, repo.Hash, []core.NewIssue{{
-			Issue: core.Issue{Number: 4 + i, URL: url + "/issues/" + string(rune('4'+i))}, Type: "task", Subject: "s"}}, apptest.Ada)
-		if err != nil {
-			t.Fatal(err)
-		}
-		key := imp.Imported[0].Key
-		ac := []string{"done"}
-		if _, err := st.UpdateCard(ctx, key, core.CardPatch{AC: &ac}, apptest.Ada); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := st.QueueCard(ctx, key, "", apptest.Ada); err != nil {
-			t.Fatal(err)
-		}
-		c, err := st.PickCard(ctx, key, nil, apptest.Worker)
-		if err != nil {
-			t.Fatal(err)
-		}
-		by := apptest.Worker
-		by.Token = c.PickToken
-		for _, to := range []string{"planning", "processing", "verifying"} {
-			if _, err := st.SetStatus(ctx, key, to, "to "+to, by); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if i == 0 {
-			rd.Push(url, gitsrc.Commit{SHA: apptest.SHA(1), At: time.Now().Add(-time.Hour)})
-		}
-		base := apptest.SHA(1)
-		if err := st.SetVerifyBase(ctx, key, &base); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := st.PassCard(ctx, key, "green", by); err != nil {
-			t.Fatal(err)
-		}
-		rd.Push(url, gitsrc.Commit{SHA: apptest.SHA(2 + i), Trailers: []string{key}, At: time.Now()})
-		keys = append(keys, key)
-		issueKeys = append(issueKeys, "#"+string(rune('4'+i)))
-	}
-	mc.checkAll(ctx)
-	for _, key := range keys {
-		c, err := st.GetCard(ctx, key)
-		if err != nil || c.Status != "merged" {
-			t.Fatalf("%s after the merge check = %s, %v; want merged", key, c.Status, err)
-		}
-	}
-	is.syncAll(ctx)
-	calls := strings.Join(gh.Take(), "\n")
-	for _, n := range issueKeys {
-		if !strings.Contains(calls, "close "+n) && !strings.Contains(calls, "comment "+n) {
-			t.Fatalf("issue sync wrote nothing to issue %s:\n%s", n, calls)
-		}
 	}
 }
