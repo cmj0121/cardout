@@ -125,17 +125,69 @@ that never made another, so a single-owner server works as it always did. In
 
 ## Code layout
 
-| Path                        | What it holds                                                                        |
-| --------------------------- | ------------------------------------------------------------------------------------ |
-| `cmd/cardout`               | The binary: `serve`, `export`, `import`, `migrate` and `clone`.                      |
-| `internal/server`           | The HTTP server: the board's JSON API, MCP, sign-in, the merge check and metrics.    |
-| `internal/store`            | Workspaces, members, tokens, cards, repositories and rules, on SQLite or PostgreSQL. |
-| `internal/store/migrations` | The schema migrations, one folder per database; `serve` runs them on start.          |
-| `internal/gitsrc`           | Reads a repository's remote: the GitHub REST API, else the `git` binary.             |
-| `internal/secret`           | Encrypts stored tokens with per-workspace data keys that `CARDOUT_SECRET` wraps.     |
-| `internal/version`          | The build version, set at link time.                                                 |
-| `internal/e2ekit`           | Test harness: runs a real `serve`, and a fake GitHub on a local bare repo.           |
-| `e2e`                       | End-to-end tests (build tag `e2e`): a real `serve` in headless Chrome and over MCP.  |
-| `web`                       | The board: plain JavaScript and CSS in `web/static`, embedded in the binary.         |
-| `skill`                     | The CardOut skill for agents, embedded and served under `/skill/`.                   |
-| `scripts`, `deploy`         | The `make up` and coverage scripts; Caddy, systemd and launchd files.                |
+| Path                            | What it holds                                                                     |
+| ------------------------------- | --------------------------------------------------------------------------------- |
+| `cmd/cardout`                   | The binary and its commands, such as `serve`, `export`, `import` and `migrate`.   |
+| `internal/core`                 | The domain: types, errors, the lifecycle, hierarchy, dependency and rules logic.  |
+| `internal/store`                | What persistence offers: one small interface per aggregate, and request scoping.  |
+| `internal/store/sqlstore`       | The SQL implementation of the store, on SQLite or PostgreSQL.                     |
+| `internal/store/migrations`     | The schema migrations, one folder per database; `serve` runs them on start.       |
+| `internal/gitsrc`               | Reads a repository's remote: the GitHub REST API, else the `git` binary.          |
+| `internal/secret`               | Encrypts stored tokens with per-workspace data keys that `CARDOUT_SECRET` wraps.  |
+| `internal/app`                  | Use-cases and background work: merge check, issue sync, credentials, events.      |
+| `internal/ui/server`            | Assembles the HTTP server from the `ui` packages below, runs it, sets its gates.  |
+| `internal/ui/httpapi`           | The board's JSON API under `/api/v1`.                                             |
+| `internal/ui/mcpapi`            | The MCP endpoint and its tools.                                                   |
+| `internal/ui/auth`              | GitHub sign-in, OAuth for agents and the service-mode gate.                       |
+| `internal/ui/sse`, `webhook`    | The live events the board follows; the GitHub App's webhooks.                     |
+| `internal/ui/ops`               | Probes, metrics, rate limits, the search-engine pages and the skill files.        |
+| `internal/ui/reqctx`, `surface` | Shared by the `ui` packages: a request's identity and logger; the route names.    |
+| `internal/version`, `safego`    | The build version, set at link time; background work whose panic is logged.       |
+| `web/static`                    | What the browser is served: plain JavaScript and CSS, embedded in the binary.     |
+| `web/tests`                     | The board's JavaScript tests and their support files.                             |
+| `skill`                         | The CardOut skill for agents, embedded and served under `/skill/`.                |
+| `tests/e2e`                     | End-to-end tests (build tag `e2e`): a real `serve` in headless Chrome, over MCP.  |
+| `tests/kit`                     | Test harness: runs a real `serve`, and a fake GitHub on a local bare repo.        |
+| `tests/stress`                  | The load tester behind `make stress`.                                             |
+| `deploy`                        | Dockerfiles, `compose.yaml`, the `make up` script; Caddy, systemd, launchd files. |
+
+Every top-level directory is a layer of the build with a `Makefile` of its own; see
+[Make targets](build.md#make-targets).
+
+## Layers
+
+Dependencies point down only: `cmd` → `ui` → `app` → `core`. A package may import the layers below it, never one
+above, so `core` imports no other CardOut package and is tested without a database or a network.
+
+```text
+┌───────────────────────────────────────┐
+│ cmd/cardout    the binary             │──┐
+└───────────────────┬───────────────────┘  │
+                    ▼                      │    ┌─────────────────────────┐
+┌───────────────────────────────────────┐  │    │        adapters         │
+│ internal/ui    HTTP, MCP, sign-in     │──┼───>│  internal/store         │
+└───────────────────┬───────────────────┘  │    │  internal/gitsrc        │
+                    ▼                      │    │  internal/secret        │
+┌───────────────────────────────────────┐  │    └────────────┬────────────┘
+│ internal/app   use-cases, background  │──┘                 │
+└───────────────────┬───────────────────┘                    │
+                    ▼                                        │
+┌───────────────────────────────────────┐                    │
+│ internal/core  the domain             │ <──────────────────┘
+└───────────────────────────────────────┘
+```
+
+- **`cmd`** parses the command line and the environment, opens the store and wires the layers together; a command
+  holds no board logic of its own.
+- **`ui`** is every way in from outside: it turns an HTTP request, an MCP tool call or a webhook into a call on
+  the layers below, and decides who may make it.
+- **`app`** holds what the server does on its own or across several adapters: checking merges, syncing issues,
+  picking a repository's credential, publishing changes and settling plans.
+- **`core`** is the board's rules as plain Go: what a card is, which status may follow which, how cards nest and
+  depend on each other, the board file format, and the errors every layer above reports.
+- **Adapters** reach what is outside the process: `store` the database (its interfaces speak `core`'s types, and
+  `sqlstore` implements them), `gitsrc` a repository's remote, `secret` the encryption of stored tokens. The layers
+  above call them; they import nothing above `core`.
+
+`web` and `skill` are embedded files with a small Go package each and import no other CardOut package: `cmd` hands
+the board's files to `ui`, and `ui` serves the skill.
