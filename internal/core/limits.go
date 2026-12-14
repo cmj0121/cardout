@@ -18,4 +18,5 @@ const (
 	MaxCardAgent = 40  // a card's agent name prefix
 	MaxModel     = 100 // a card's model
 	MaxDepends   = 50  // keys in a card's dependsOn
+	MaxTouched   = 100 // keys in a card list's touched filter
 )

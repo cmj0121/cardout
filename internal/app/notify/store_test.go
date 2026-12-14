@@ -156,7 +156,8 @@ func TestNotifyingMoveCardKeysAndRepo(t *testing.T) {
 }
 
 // TestNotifyingMoveCardRespaced: a move that respaced the repository reaches the caller as such,
-// and still publishes the moved card alone.
+// and publishes a resync, as it rewrote the rank of every card; any other move publishes the
+// moved card alone, complete.
 func TestNotifyingMoveCardRespaced(t *testing.T) {
 	b := NewBroker(zerolog.Nop(), DefaultCaps)
 	ch, cancel := subscribe(t, b, apptest.RepoA)
@@ -166,8 +167,17 @@ func TestNotifyingMoveCardRespaced(t *testing.T) {
 	if err != nil || !out.Respaced || len(out.Cards) != 2 {
 		t.Fatalf("MoveCard = %+v, %v, want the two cards, respaced", out, err)
 	}
-	if c := apptest.Recv(t, ch); c.Kind != "cards" || !slices.Equal(c.Keys, []string{apptest.KeyA(1)}) {
-		t.Errorf("change = %+v, want cards [%s]", c, apptest.KeyA(1))
+	if c := apptest.Recv(t, ch); c.Kind != "resync" || c.Repo != apptest.RepoA || len(c.Keys) != 0 || c.Complete {
+		t.Errorf("change = %+v, want a resync of %s", c, apptest.RepoA)
+	}
+	apptest.AssertEmpty(t, ch)
+
+	st.respaced = false
+	if _, err := Wrap(st, b, nil).MoveCard(context.Background(), apptest.KeyA(1), core.Target{}, local); err != nil {
+		t.Fatal(err)
+	}
+	if c := apptest.Recv(t, ch); c.Kind != "cards" || !slices.Equal(c.Keys, []string{apptest.KeyA(1)}) || !c.Complete {
+		t.Errorf("change = %+v, want complete cards [%s]", c, apptest.KeyA(1))
 	}
 	apptest.AssertEmpty(t, ch)
 }

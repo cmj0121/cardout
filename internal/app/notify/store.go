@@ -77,16 +77,23 @@ func (n *notifying) switched(member string) {
 	}
 }
 
+// card passes on the card of a write that changed that card alone, and publishes it as complete.
 func (n *notifying) card(ctx context.Context) func(core.Card, error) (core.Card, error) {
 	return func(c core.Card, err error) (core.Card, error) {
 		if err == nil {
-			n.publish(ctx, c)
+			n.wrote(ctx, c.Repo, c.Key)
 		}
 		return c, err
 	}
 }
 
-// publish announces a change to c.
+// wrote publishes a complete change: keys are every card of repo the write created or changed
+// (see Change.Complete). A write that changed none says so with no keys, which is not complete.
+func (n *notifying) wrote(ctx context.Context, repo string, keys ...string) {
+	n.inRepo(ctx, Change{Repo: repo, Kind: "cards", Keys: keys, Complete: len(keys) > 0})
+}
+
+// publish announces a change to c that may not be the whole of its write.
 func (n *notifying) publish(ctx context.Context, c core.Card) {
 	n.inRepo(ctx, Change{Repo: c.Repo, Kind: "cards", Keys: []string{c.Key}})
 }
@@ -99,10 +106,13 @@ func cardKeys(cs []core.Card) []string {
 	return keys
 }
 
-// cards publishes one change per returned card.
+// cards publishes one change per returned card. A lone card is its write's whole change, so it
+// is complete; of several, each change names one of the cards the write changed, so none is.
 func (n *notifying) cards(ctx context.Context) func([]core.Card, error) ([]core.Card, error) {
 	return func(cards []core.Card, err error) ([]core.Card, error) {
-		if err == nil {
+		if err == nil && len(cards) == 1 {
+			n.wrote(ctx, cards[0].Repo, cards[0].Key)
+		} else if err == nil {
 			for _, c := range cards {
 				n.publish(ctx, c)
 			}
@@ -126,7 +136,7 @@ func (n *notifying) merged(ctx context.Context, repo string) func(core.MergeResu
 		if err == nil {
 			keys := append(append(append([]string{}, res.Merged...), res.Counted...), res.Blocked...)
 			keys = append(keys, res.Restarted...)
-			n.inRepo(ctx, Change{Repo: repo, Kind: "cards", Keys: keys})
+			n.wrote(ctx, repo, keys...)
 		}
 		return res, err
 	}
