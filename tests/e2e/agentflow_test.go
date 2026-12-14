@@ -16,7 +16,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/cmj0121/cardout/internal/e2ekit"
+	"github.com/cmj0121/cardout/tests/kit"
 )
 
 // mergeDeadline bounds how long the merge check may take to mark the card merged after the
@@ -28,7 +28,7 @@ const mergeDeadline = 30 * time.Second
 // merge check to mark it merged. It starts a cardout serve of its own on the fake GitHub, with
 // the binary and database driver TestMain picked.
 func TestAgentFlow(t *testing.T) {
-	agentFlow(t, binPath, dbName, e2ekit.AdminDSN())
+	agentFlow(t, binPath, dbName, kit.AdminDSN())
 }
 
 func agentFlow(t *testing.T, bin, driver, admin string) {
@@ -40,7 +40,7 @@ func agentFlow(t *testing.T, bin, driver, admin string) {
 		Hash string `json:"hash"`
 	}
 	b.api(ctx, http.MethodPost, "/repos", map[string]string{"url": b.gh.RepoURL()}, &repo)
-	if err := e2ekit.LinkInstallation(ctx, b.db, e2ekit.FakeInstallation, b.gh.Owner); err != nil {
+	if err := kit.LinkInstallation(ctx, b.db, kit.FakeInstallation, b.gh.Owner); err != nil {
 		t.Fatal(err)
 	}
 	epic := b.file(ctx, repo.Hash, "epic", "e2e epic", nil)
@@ -95,9 +95,9 @@ func agentFlow(t *testing.T, bin, driver, admin string) {
 // board is a running cardout serve with its database and the fake GitHub it reads.
 type board struct {
 	t   *testing.T
-	srv *e2ekit.Server
-	db  e2ekit.Database
-	gh  *e2ekit.GitHub
+	srv *kit.Server
+	db  kit.Database
+	gh  *kit.GitHub
 	hc  *http.Client
 }
 
@@ -120,12 +120,12 @@ func startBoard(t *testing.T, ctx context.Context, bin, driver, admin string) *b
 		_ = os.RemoveAll(logDir)
 	})
 
-	gh, err := e2ekit.NewGitHub(ctx, dir, "e2e-owner", "e2e-repo")
+	gh, err := kit.NewGitHub(ctx, dir, "e2e-owner", "e2e-repo")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(gh.Close)
-	db, drop, err := e2ekit.Prepare(ctx, driver, dir, admin, "e2e")
+	db, drop, err := kit.Prepare(ctx, driver, dir, admin, "e2e")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func startBoard(t *testing.T, ctx context.Context, bin, driver, admin string) *b
 			t.Errorf("drop the database: %v", err)
 		}
 	})
-	srv, err := e2ekit.Start(ctx, e2ekit.Options{Bin: bin, Dir: dir, Env: append(gh.Env(), db.Env()...), LogPath: logPath})
+	srv, err := kit.Start(ctx, kit.Options{Bin: bin, Dir: dir, Env: append(gh.Env(), db.Env()...), LogPath: logPath})
 	if err != nil {
 		t.Fatal(err)
 	}

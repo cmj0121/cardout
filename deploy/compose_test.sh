@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tests scripts/compose.sh against stub docker, curl and sleep, so no Docker is needed.
+# Tests deploy/compose.sh against stub docker, curl and sleep, so no Docker is needed.
 # The stub models the leader lock: a running color is ready only while it is the
 # only running color, unless it is marked never-ready or its binary expects another schema.
 set -euo pipefail
@@ -24,7 +24,7 @@ interrupt() {
 	local target=$PPID parent
 	parent=$(ps -o ppid= -p "$PPID" | tr -d ' ')
 	case "$(ps -o args= -p "$parent")" in
-	*scripts/compose.sh*) target=$parent ;;
+	*deploy/compose.sh*) target=$parent ;;
 	esac
 	kill -TERM "$target"
 }
@@ -50,7 +50,12 @@ start)
 compose) shift ;;
 *) exit 1 ;;
 esac
-while [ "${1:-}" = "--profile" ]; do shift 2; done
+while :; do
+	case "${1:-}" in
+	--profile | --project-directory | -f) shift 2 ;;
+	*) break ;;
+	esac
+done
 cmd=$1
 shift
 case "$cmd" in
@@ -149,11 +154,11 @@ setup() {
 	shift
 	repo="$work/repo-$case_name"
 	FAKE="$work/state-$case_name"
-	mkdir -p "$repo/scripts" "$repo/deploy/caddy" "$FAKE/running" "$FAKE/exists" \
+	mkdir -p "$repo/deploy" "$repo/deploy/caddy" "$FAKE/running" "$FAKE/exists" \
 		"$FAKE/health-fail" "$FAKE/never-ready" "$FAKE/interrupt-ready" "$FAKE/interrupt-stop" \
 		"$FAKE/migrates" "$FAKE/binary"
 	echo 5 >"$FAKE/schema"
-	cp "$src/compose.sh" "$repo/scripts/compose.sh"
+	cp "$src/compose.sh" "$repo/deploy/compose.sh"
 	echo ":8080 {}" >"$repo/deploy/caddy/Caddyfile"
 	: >"$FAKE/log"
 	local svc
@@ -164,13 +169,13 @@ setup() {
 # run_up runs compose.sh with the stubs first on PATH and a clean environment.
 run_up() {
 	env -i PATH="$work/stub:/usr/bin:/bin" HOME="$HOME" FAKE="$FAKE" "$@" \
-		bash "$repo/scripts/compose.sh" up >"$FAKE/out" 2>&1
+		bash "$repo/deploy/compose.sh" up >"$FAKE/out" 2>&1
 }
 
 # run_cmd runs another compose.sh command the same way.
 run_cmd() {
 	env -i PATH="$work/stub:/usr/bin:/bin" HOME="$HOME" FAKE="$FAKE" \
-		bash "$repo/scripts/compose.sh" "$@" >"$FAKE/out" 2>&1
+		bash "$repo/deploy/compose.sh" "$@" >"$FAKE/out" 2>&1
 }
 
 running() { [ -e "$FAKE/running/$1" ]; }
@@ -302,9 +307,9 @@ running cardout-blue || fail "cardout-blue was stopped"
 [ -e "$FAKE/exists/cardout-green" ] && fail "cardout-green was started"
 
 setup down proxy cardout-blue
-env -i PATH="$work/stub:/usr/bin:/bin" FAKE="$FAKE" bash "$repo/scripts/compose.sh" down >/dev/null 2>&1 ||
+env -i PATH="$work/stub:/usr/bin:/bin" FAKE="$FAKE" bash "$repo/deploy/compose.sh" down >/dev/null 2>&1 ||
 	fail "exit $?"
-logged "compose --profile green --profile pg down --remove-orphans" || fail "down keeps orphans"
+logged "compose --project-directory . -f deploy/compose.yaml --profile green --profile pg down --remove-orphans" || fail "down keeps orphans"
 
 setup ready-default
 run_up || fail "exit $?: $(cat "$FAKE/out")"
@@ -424,7 +429,7 @@ run_cmd backup "$FAKE/backup/cardout.db" && fail "backup overwrote a file"
 setup backup-pg proxy cardout-blue
 mkdir -p "$FAKE/backup"
 env -i PATH="$work/stub:/usr/bin:/bin" FAKE="$FAKE" CARDOUT_DB_DRIVER=postgres \
-	bash "$repo/scripts/compose.sh" backup "$FAKE/backup/cardout.db" >"$FAKE/out" 2>&1 && fail "backup ran on postgres"
+	bash "$repo/deploy/compose.sh" backup "$FAKE/backup/cardout.db" >"$FAKE/out" 2>&1 && fail "backup ran on postgres"
 grep -q "pg_dump" "$FAKE/out" || fail "no pg_dump hint: $(cat "$FAKE/out")"
 
 setup restore proxy cardout-blue
@@ -457,7 +462,7 @@ not_passed="CARDOUT_URL"
 env_read=$(find "$root/cmd/cardout" -name '*.go' ! -name '*_test.go' -exec grep -ohE '"CARDOUT_[A-Z0-9_]+"' {} + |
 	tr -d '"' | sort -u)
 env_passed=$(awk '/^x-cardout:/ { on = 1; next } /^[^ #]/ { on = 0 } on && /^  [a-z_]+:/ { env = /^  environment:/ }
-	on && env && /^    CARDOUT_[A-Z0-9_]+:/ { print $1, $2 }' "$root/compose.yaml")
+	on && env && /^    CARDOUT_[A-Z0-9_]+:/ { print $1, $2 }' "$root/deploy/compose.yaml")
 for name in CARDOUT_SECRET CARDOUT_LOG_FORMAT; do
 	grep -qx "$name" <<<"$env_read" || fail "$name not found in cmd/cardout: the variable list is not derived"
 done
@@ -484,7 +489,7 @@ done <<<"$env_passed"
 # a copy without .env or compose.override.yaml keeps the local setup out of it.
 cfg="$work/cfg"
 mkdir -p "$cfg"
-cp "$root/compose.yaml" "$cfg/compose.yaml"
+cp "$root/deploy/compose.yaml" "$cfg/compose.yaml"
 compose_config() {
 	env -i PATH="$PATH" HOME="$HOME" DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}" "$@" \
 		docker compose -f "$cfg/compose.yaml" --profile green --profile pg config --format json
@@ -549,7 +554,7 @@ else
 	echo "compose_test: docker compose not found, skipping the rendered compose checks" >&2
 fi
 
-caddy_image=$(sed -n 's/^ *image: \(caddy:.*\)$/\1/p' "$root/compose.yaml")
+caddy_image=$(sed -n 's/^ *image: \(caddy:.*\)$/\1/p' "$root/deploy/compose.yaml")
 caddy_adapt() {
 	if command -v caddy >/dev/null 2>&1; then
 		env -i PATH="$PATH" "$@" caddy adapt --config "$root/deploy/caddy/Caddyfile" --adapter caddyfile 2>/dev/null
