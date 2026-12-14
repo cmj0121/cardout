@@ -447,6 +447,10 @@ setup restore-missing proxy cardout-blue
 run_cmd restore "$work/no-such-backup.db" && fail "restore of a missing file succeeded"
 logged "stop" && fail "a missing backup stopped the server"
 
+setup dc-passthrough proxy cardout-blue
+run_cmd dc ps --status running || fail "dc ps failed"
+logged "compose --project-directory . -f deploy/compose.yaml ps --status running" || fail "dc does not run compose on deploy/compose.yaml"
+
 root="$(cd "$src/.." && pwd)"
 
 grep -qx 'secrets/' "$root/.dockerignore" || { case_name=dockerignore; fail "secrets/ is in the build context"; }
