@@ -1,3 +1,5 @@
+// The event-stream scenario: fills the stream caps, then measures how fast open streams see filed cards.
+
 package main
 
 import (

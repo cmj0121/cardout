@@ -1,3 +1,5 @@
+// The clone command: clones a board repository, or records an existing clone, in the agents' repos.yaml.
+
 package main
 
 import (

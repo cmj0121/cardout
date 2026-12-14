@@ -74,7 +74,7 @@ type TreeIn struct {
 
 // Store is t as the store files it.
 func (t TreeIn) Store() core.NewTree {
-	n := core.NewTree{Type: t.Type, Subject: t.Subject, Summary: t.Summary, AC: t.AC, Agent: optional(t.ForAgent), Model: optional(t.Model), DependsOn: t.DependsOn, Routine: t.Routine, Ref: t.Ref}
+	n := core.NewTree{Type: t.Type, Subject: t.Subject, Summary: t.Summary, AC: t.AC, Agent: core.NonEmpty(t.ForAgent), Model: core.NonEmpty(t.Model), DependsOn: t.DependsOn, Routine: t.Routine, Ref: t.Ref}
 	for _, c := range t.Children {
 		n.Children = append(n.Children, c.Store())
 	}
@@ -142,7 +142,7 @@ func (m *mcpTools) cardTools(s *mcp.Server) {
 			}
 			return st.CreateCard(ctx, core.NewCard{
 				Repo: in.Repo, Type: in.Type, Subject: in.Subject, Summary: in.Summary,
-				AC: in.AC, Parent: optional(in.Parent), Agent: optional(in.ForAgent), Model: optional(in.Model), DependsOn: in.DependsOn, Routine: in.Routine, Place: "bottom",
+				AC: in.AC, Parent: core.NonEmpty(in.Parent), Agent: core.NonEmpty(in.ForAgent), Model: core.NonEmpty(in.Model), DependsOn: in.DependsOn, Routine: in.Routine, Place: "bottom",
 			}, by)
 		})
 	addSchemaTool(s, m, &mcp.Tool{
@@ -156,7 +156,7 @@ func (m *mcpTools) cardTools(s *mcp.Server) {
 			if err != nil {
 				return core.Node{}, err
 			}
-			return st.CreateTree(ctx, in.Repo, optional(in.Parent), in.Root.Store(), by)
+			return st.CreateTree(ctx, in.Repo, core.NonEmpty(in.Parent), in.Root.Store(), by)
 		})
 
 	addTool(s, m, "card_convert", "Change a card's type and reshape the cards beneath it as mode says, in one step; returns every card it changes. Not a holder tool: no card in the subtree may be picked, processing, verifying or merged. Use dry_run first to preview, and convert only when a person asked to.",

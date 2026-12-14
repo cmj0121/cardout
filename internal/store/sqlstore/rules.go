@@ -134,7 +134,7 @@ func (s *SQL) SyncDefaults(ctx context.Context, repo string, defaults []byte, by
 			r, err = s.rules(ctx, tx, repo)
 		case row.exists && !row.text.Valid:
 			if _, err = tx.ExecContext(ctx, s.q("UPDATE repo_rules SET defaults = ?, defaults_by = ? WHERE repo = ?"),
-				nullable(string(defaults)), by.Name, repo); err == nil {
+				core.NonEmpty(string(defaults)), by.Name, repo); err == nil {
 				r, err = s.rules(ctx, tx, repo)
 			}
 		default:
@@ -249,7 +249,7 @@ func (s *SQL) storeRules(ctx context.Context, tx *sql.Tx, repo string, row rules
 	if err := s.auditRules(ctx, tx, repo, row.rules, newJSON, yamlHash, source, by); err != nil {
 		return core.Rules{}, err
 	}
-	if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET rules_hash = ? WHERE hash = ?"), nullable(yamlHash), repo); err != nil {
+	if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET rules_hash = ? WHERE hash = ?"), core.NonEmpty(yamlHash), repo); err != nil {
 		return core.Rules{}, err
 	}
 	if name != "" {

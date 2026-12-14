@@ -548,13 +548,6 @@ func dumpRows(t *testing.T, db *sql.DB, query string) []string {
 	return out
 }
 
-func deref(p *string) string {
-	if p == nil {
-		return ""
-	}
-	return *p
-}
-
 var runner = core.Actor{Kind: "agent", Name: "claude-run"}
 
 // twoWorkspaces fills the default workspace and acme with a repo each, holding a card with a

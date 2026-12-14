@@ -1,3 +1,5 @@
+// The webhook scenario: signed GitHub deliveries and the GitHub calls each one costs.
+
 package main
 
 import (

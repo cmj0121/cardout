@@ -1,3 +1,5 @@
+// The backup, restore and snapshot commands: whole-database copies of a SQLite board.
+
 package main
 
 import (
