@@ -1,5 +1,7 @@
 //go:build !unix
 
+// Process control of git where process groups do not exist.
+
 package gitsrc
 
 import "os/exec"
