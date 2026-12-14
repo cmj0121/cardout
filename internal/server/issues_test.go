@@ -10,6 +10,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
 )
@@ -50,8 +51,8 @@ func newIssuesAPI() *issuesAPI {
 }
 
 type issuesOut struct {
-	Imported []store.Card `json:"imported"`
-	Skipped  int          `json:"skipped"`
+	Imported []core.Card `json:"imported"`
+	Skipped  int         `json:"skipped"`
 }
 
 // importIssues posts the import of hash as the signed-in octocat and returns the status and body.
@@ -71,10 +72,10 @@ func (e *pickerEnv) signedIn() req {
 	return req{origin: canonical, cookies: []*http.Cookie{e.cookie}}
 }
 
-func linkedRepo(t *testing.T, st store.Store, url string) store.Repo {
+func linkedRepo(t *testing.T, st store.Store, url string) core.Repo {
 	t.Helper()
 	login := octocat.Login
-	r, err := st.CreateRepo(context.Background(), store.NewRepo{URL: url, TokenLogin: &login})
+	r, err := st.CreateRepo(context.Background(), core.NewRepo{URL: url, TokenLogin: &login})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,10 +100,10 @@ func TestImportIssues(t *testing.T) {
 	}
 	want := []struct {
 		typ, subject, summary string
-		issue                 store.Issue
+		issue                 core.Issue
 	}{
-		{"bug", "Crash on start", "It **breaks**.", store.Issue{Number: 4, URL: "https://github.com/octo/issues/issues/4"}},
-		{"task", "Dark mode", "Please.", store.Issue{Number: 6, URL: "https://github.com/octo/issues/issues/6"}},
+		{"bug", "Crash on start", "It **breaks**.", core.Issue{Number: 4, URL: "https://github.com/octo/issues/issues/4"}},
+		{"task", "Dark mode", "Please.", core.Issue{Number: 6, URL: "https://github.com/octo/issues/issues/6"}},
 	}
 	for i, w := range want {
 		c := out.Imported[i]
@@ -116,7 +117,7 @@ func TestImportIssues(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if a := full.Activity[0].Actor; a != (store.Actor{Kind: "human", Name: octocat.Login}) {
+		if a := full.Activity[0].Actor; a != (core.Actor{Kind: "human", Name: octocat.Login}) {
 			t.Errorf("card %d created by %+v", i, a)
 		}
 	}
@@ -139,7 +140,7 @@ func TestImportIssues(t *testing.T) {
 	if out.Skipped != 2 || len(out.Imported) != 1 || out.Imported[0].Issue.Number != 7 {
 		t.Fatalf("import again = %s", body)
 	}
-	cards, err := e.st.ListCards(context.Background(), store.CardFilter{Repo: repo.Hash})
+	cards, err := e.st.ListCards(context.Background(), core.CardFilter{Repo: repo.Hash})
 	if err != nil || len(cards) != 3 {
 		t.Fatalf("cards = %d, %v", len(cards), err)
 	}
@@ -173,16 +174,16 @@ func TestImportIssuesFailsWithoutCards(t *testing.T) {
 	api := newIssuesAPI()
 	e := newPickerEnv(t, api)
 	ctx := context.Background()
-	bare, err := e.st.CreateRepo(ctx, store.NewRepo{URL: "https://github.com/octo/bare"})
+	bare, err := e.st.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/bare"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	own := ownToken
-	owned, err := e.st.CreateRepo(ctx, store.NewRepo{URL: "https://github.com/octo/owned", Token: &own})
+	owned, err := e.st.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/owned", Token: &own})
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := e.st.CreateRepo(ctx, store.NewRepo{URL: "https://gitlab.com/octo/issues"})
+	other, err := e.st.CreateRepo(ctx, core.NewRepo{URL: "https://gitlab.com/octo/issues"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +213,7 @@ func TestImportIssuesFailsWithoutCards(t *testing.T) {
 		})
 	}
 	for _, h := range []string{bare.Hash, owned.Hash, other.Hash, missing.Hash, limited.Hash} {
-		if cards, err := e.st.ListCards(ctx, store.CardFilter{Repo: h}); err != nil || len(cards) != 0 {
+		if cards, err := e.st.ListCards(ctx, core.CardFilter{Repo: h}); err != nil || len(cards) != 0 {
 			t.Errorf("repo %s has %d cards after a failed import, %v", h, len(cards), err)
 		}
 	}
@@ -222,12 +223,12 @@ func TestImportIssuesFailsWithoutCards(t *testing.T) {
 }
 
 func TestIssueCard(t *testing.T) {
-	long := strings.Repeat("é", store.MaxSubject+5)
-	got := issueCard(gitsrc.Issue{Number: 9, Title: long, Body: strings.Repeat("x", store.MaxSummary+1), URL: "https://github.com/o/r/issues/9", Labels: []string{"bugfix"}})
-	if got.Type != "task" || len([]rune(got.Subject)) != store.MaxSubject || !strings.HasSuffix(got.Subject, "…") {
+	long := strings.Repeat("é", core.MaxSubject+5)
+	got := issueCard(gitsrc.Issue{Number: 9, Title: long, Body: strings.Repeat("x", core.MaxSummary+1), URL: "https://github.com/o/r/issues/9", Labels: []string{"bugfix"}})
+	if got.Type != "task" || len([]rune(got.Subject)) != core.MaxSubject || !strings.HasSuffix(got.Subject, "…") {
 		t.Fatalf("long issue = %s %q", got.Type, got.Subject)
 	}
-	if len([]rune(got.Summary)) != store.MaxSummary {
+	if len([]rune(got.Summary)) != core.MaxSummary {
 		t.Fatalf("summary runes = %d", len([]rune(got.Summary)))
 	}
 	if got := issueCard(gitsrc.Issue{Number: 3, Title: " \t "}); got.Subject != "Issue #3" || got.Summary != "" {
@@ -272,11 +273,11 @@ func newInstallIssuesEnv(t *testing.T) (*installEnv, *installIssuesAPI) {
 func TestImportIssuesInstallationUnavailable(t *testing.T) {
 	e, api := newInstallIssuesEnv(t)
 	ctx := context.Background()
-	repo, err := e.st.CreateRepo(ctx, store.NewRepo{URL: "https://github.com/octo/issues"})
+	repo, err := e.st.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/issues"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.st.LinkInstallation(ctx, store.DefaultWorkspace, store.Installation{ID: 9, Account: "gone"}); err != nil {
+	if _, err := e.st.LinkInstallation(ctx, core.DefaultWorkspace, core.Installation{ID: 9, Account: "gone"}); err != nil {
 		t.Fatal(err)
 	}
 	rec := e.post(t, "/api/v1/repos/"+repo.Hash+"/issues/import", "")
@@ -294,7 +295,7 @@ func TestImportIssuesInstallationUnavailable(t *testing.T) {
 // installation, with no token of its own, imports its issues with the installation token.
 func TestImportIssuesWithInstallation(t *testing.T) {
 	e, api := newInstallIssuesEnv(t)
-	repo, err := e.st.CreateRepo(context.Background(), store.NewRepo{URL: "https://github.com/octo/issues"})
+	repo, err := e.st.CreateRepo(context.Background(), core.NewRepo{URL: "https://github.com/octo/issues"})
 	if err != nil {
 		t.Fatal(err)
 	}

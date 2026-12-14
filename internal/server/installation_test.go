@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
-	"github.com/cmj0121/cardout/internal/store"
 )
 
 const instToken = "ghs_installationSECRET42"
@@ -252,10 +252,10 @@ func wantInstallCode(t *testing.T, rec *installRec, status int, code string) {
 	}
 }
 
-func (e *installEnv) installation(t *testing.T, ws int64) (store.Installation, bool) {
+func (e *installEnv) installation(t *testing.T, ws int64) (core.Installation, bool) {
 	t.Helper()
 	in, err := e.st.WorkspaceInstallation(context.Background(), ws)
-	if store.CodeOf(err) == store.NotFound {
+	if core.CodeOf(err) == core.NotFound {
 		return in, false
 	}
 	if err != nil {
@@ -275,7 +275,7 @@ func TestInstallationLink(t *testing.T) {
 
 	// an installation octocat's own sign-in does not reach: forbidden, nothing written
 	wantInstallCode(t, e.link(t, "/api/v1", 99, state), http.StatusConflict, "forbidden")
-	if in, ok := e.installation(t, store.DefaultWorkspace); ok {
+	if in, ok := e.installation(t, core.DefaultWorkspace); ok {
 		t.Fatalf("a refused link wrote %+v", in)
 	}
 	// the state was used up
@@ -287,7 +287,7 @@ func TestInstallationLink(t *testing.T) {
 	wantInstallCode(t, e.link(t, "/api/v1", 7, "deadbeef"), http.StatusConflict, "forbidden")
 
 	rec2 := e.link(t, "/api/v1", 7, e.start(t, "/api/v1"))
-	var in store.Installation
+	var in core.Installation
 	if rec2.code != http.StatusOK || json.Unmarshal([]byte(rec2.body), &in) != nil || in.ID != 7 || in.Account != "octo" {
 		t.Fatalf("link = %d %s", rec2.code, rec2.body)
 	}
@@ -326,7 +326,7 @@ func TestInstallationLinkNeedsGitHubAdmin(t *testing.T) {
 	// same, since octocat reaches one of its repositories
 	e.api.admins["octo"] = false
 	wantInstallCode(t, e.link(t, "/api/v1", 7, e.start(t, "/api/v1")), http.StatusConflict, "forbidden")
-	if in, ok := e.installation(t, store.DefaultWorkspace); ok {
+	if in, ok := e.installation(t, core.DefaultWorkspace); ok {
 		t.Fatalf("a member linked the organization's installation: %+v", in)
 	}
 	// GitHub refuses the membership read: nothing links either
@@ -341,7 +341,7 @@ func TestInstallationLinkNeedsGitHubAdmin(t *testing.T) {
 	// another user's installation, and an enterprise's, link nothing
 	wantInstallCode(t, e.link(t, "/api/v1", 9, e.start(t, "/api/v1")), http.StatusConflict, "forbidden")
 	wantInstallCode(t, e.link(t, "/api/v1", 10, e.start(t, "/api/v1")), http.StatusConflict, "forbidden")
-	if in, ok := e.installation(t, store.DefaultWorkspace); ok {
+	if in, ok := e.installation(t, core.DefaultWorkspace); ok {
 		t.Fatalf("a refused link wrote %+v", in)
 	}
 
@@ -353,7 +353,7 @@ func TestInstallationLinkNeedsGitHubAdmin(t *testing.T) {
 	if rec := e.link(t, "/api/v1", 7, e.start(t, "/api/v1")); rec.code != http.StatusOK {
 		t.Fatalf("admin = %d %s", rec.code, rec.body)
 	}
-	if in, ok := e.installation(t, store.DefaultWorkspace); !ok || in.ID != 7 {
+	if in, ok := e.installation(t, core.DefaultWorkspace); !ok || in.ID != 7 {
 		t.Fatalf("linked = %+v, %v", in, ok)
 	}
 	e.noSecret(t, "")
@@ -411,27 +411,27 @@ func TestInstallationReadsPrivateRepo(t *testing.T) {
 	const priv = "https://github.com/octo/private"
 	e.rd.setFile(priv, "version: 1\nverify:\n  - make test\n")
 	e.rd.push(priv, gitsrc.Commit{SHA: sha(1), At: time.Now()})
-	repo, err := e.st.CreateRepo(ctx, store.NewRepo{URL: priv})
+	repo, err := e.st.CreateRepo(ctx, core.NewRepo{URL: priv})
 	if err != nil {
 		t.Fatal(err)
 	}
-	refresh := func() store.Repo {
+	refresh := func() core.Repo {
 		t.Helper()
 		rec := e.post(t, "/api/v1/repos/"+repo.Hash+"/refresh", "")
-		var r store.Repo
+		var r core.Repo
 		if rec.code != http.StatusOK || json.Unmarshal([]byte(rec.body), &r) != nil {
 			t.Fatalf("refresh = %d %s", rec.code, rec.body)
 		}
 		return r
 	}
-	if r := refresh(); r.ReadStatus != store.ReadUnreadable {
+	if r := refresh(); r.ReadStatus != core.ReadUnreadable {
 		t.Fatalf("before the link = %s", r.ReadStatus)
 	}
 	if rec := e.link(t, "/api/v1", 7, e.start(t, "/api/v1")); rec.code != http.StatusOK {
 		t.Fatalf("link = %d %s", rec.code, rec.body)
 	}
 	r := refresh()
-	if r.ReadStatus != store.ReadOK || r.HasToken {
+	if r.ReadStatus != core.ReadOK || r.HasToken {
 		t.Fatalf("after the link = %s, hasToken %v", r.ReadStatus, r.HasToken)
 	}
 	rules, err := e.st.GetRules(ctx, repo.Hash)
@@ -453,7 +453,7 @@ func TestInstallationReadsPrivateRepo(t *testing.T) {
 	}
 
 	// a repository the installation does not cover keeps reading anonymously
-	pub, err := e.st.CreateRepo(ctx, store.NewRepo{URL: "https://github.com/octo/public"})
+	pub, err := e.st.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/public"})
 	if err != nil {
 		t.Fatal(err)
 	}

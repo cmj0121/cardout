@@ -26,6 +26,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/server"
 	"github.com/cmj0121/cardout/internal/store"
 )
@@ -165,19 +166,19 @@ func TestServeStopsWhenPostgresLeaderLost(t *testing.T) {
 // upgradeStore serves ListRepos and MergeDue from fixed data.
 type upgradeStore struct {
 	store.Store
-	repos []store.Repo
+	repos []core.Repo
 	open  map[string][]string
 }
 
-func (s upgradeStore) ListRepos(context.Context) ([]store.Repo, error) { return s.repos, nil }
-func (s upgradeStore) MergeDue(_ context.Context, hash string) ([]store.Card, []string, error) {
+func (s upgradeStore) ListRepos(context.Context) ([]core.Repo, error) { return s.repos, nil }
+func (s upgradeStore) MergeDue(_ context.Context, hash string) ([]core.Card, []string, error) {
 	return nil, s.open[hash], nil
 }
 
 func TestUpgradeWarnings(t *testing.T) {
 	url := "https://github.com/a/b"
 	st := upgradeStore{
-		repos: []store.Repo{{Hash: "AAAAAAAA"}, {Hash: "BBBBBBBB"}, {Hash: "CCCCCCCC"}, {Hash: "DDDDDDDD", URL: &url, HasToken: true}},
+		repos: []core.Repo{{Hash: "AAAAAAAA"}, {Hash: "BBBBBBBB"}, {Hash: "CCCCCCCC"}, {Hash: "DDDDDDDD", URL: &url, HasToken: true}},
 		open:  map[string][]string{"AAAAAAAA": {"CO-AAAAAAAA-1"}, "BBBBBBBB": {"CO-BBBBBBBB-1"}, "DDDDDDDD": {"CO-DDDDDDDD-1"}},
 	}
 	var logs bytes.Buffer
@@ -886,7 +887,7 @@ func TestGraceDays(t *testing.T) {
 		env  string
 		want int
 		bad  bool
-	}{{"", store.DefaultGraceDays, false}, {" 7 ", 7, false}, {"0", 0, false}, {"-1", 0, true}, {"soon", 0, true}} {
+	}{{"", core.DefaultGraceDays, false}, {" 7 ", 7, false}, {"0", 0, false}, {"-1", 0, true}, {"soon", 0, true}} {
 		t.Setenv(graceDaysEnv, tc.env)
 		got, err := graceDays()
 		if (err != nil) != tc.bad || got != tc.want {

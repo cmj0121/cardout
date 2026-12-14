@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/pressly/goose/v3"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // dueKeys returns the keys IssueSyncDue lists and each card's event kinds, in order.
@@ -54,7 +56,7 @@ func TestIssueSyncDueListsOnlyLinkedCardsPastTheirCursor(t *testing.T) {
 	if got, _ := dueKeys(t, s); len(got) != 0 {
 		t.Fatalf("due without linked cards = %v", got)
 	}
-	if _, err := s.ImportIssues(ctx, repoA, []NewIssue{newIssue(3, "task", "one"), newIssue(4, "bug", "two")}, human); err != nil {
+	if _, err := s.ImportIssues(ctx, repoA, []core.NewIssue{newIssue(3, "task", "one"), newIssue(4, "bug", "two")}, human); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Comment(ctx, ka(3), "not linked", human); err != nil {
@@ -90,7 +92,7 @@ func TestIssueSyncDueListsOnlyLinkedCardsPastTheirCursor(t *testing.T) {
 func TestIssueSyncedNeverMovesBack(t *testing.T) {
 	ctx := context.Background()
 	s := fixture(t)
-	if _, err := s.ImportIssues(ctx, repoA, []NewIssue{newIssue(3, "task", "one")}, human); err != nil {
+	if _, err := s.ImportIssues(ctx, repoA, []core.NewIssue{newIssue(3, "task", "one")}, human); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Comment(ctx, ka(9), "hello", human); err != nil {
@@ -106,10 +108,10 @@ func TestIssueSyncedNeverMovesBack(t *testing.T) {
 	if got, _ := dueKeys(t, s); len(got) != 0 {
 		t.Fatalf("cursor moved back: due = %v", got)
 	}
-	if _, err := s.IssueSynced(ctx, ka(99), 1); CodeOf(err) != NotFound {
+	if _, err := s.IssueSynced(ctx, ka(99), 1); core.CodeOf(err) != core.NotFound {
 		t.Fatalf("IssueSynced(unknown) = %v", err)
 	}
-	if err := s.IssueSyncFailed(ctx, ka(99), "x", time.Now()); CodeOf(err) != NotFound {
+	if err := s.IssueSyncFailed(ctx, ka(99), "x", time.Now()); core.CodeOf(err) != core.NotFound {
 		t.Fatalf("IssueSyncFailed(unknown) = %v", err)
 	}
 }
@@ -117,7 +119,7 @@ func TestIssueSyncedNeverMovesBack(t *testing.T) {
 func TestIssueSyncFailedWaitsAndShowsOnTheCard(t *testing.T) {
 	ctx := context.Background()
 	s, clock := fixtureClock(t)
-	if _, err := s.ImportIssues(ctx, repoA, []NewIssue{newIssue(3, "task", "one")}, human); err != nil {
+	if _, err := s.ImportIssues(ctx, repoA, []core.NewIssue{newIssue(3, "task", "one")}, human); err != nil {
 		t.Fatal(err)
 	}
 	next := clock.now().Add(time.Hour)
@@ -130,7 +132,7 @@ func TestIssueSyncFailedWaitsAndShowsOnTheCard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := SyncState{Error: "GitHub is unavailable", Attempts: 2, NextAt: next.UTC().Format(timeLayout)}
+	want := core.SyncState{Error: "GitHub is unavailable", Attempts: 2, NextAt: next.UTC().Format(timeLayout)}
 	if c.Issue == nil || c.Issue.Sync == nil || *c.Issue.Sync != want {
 		t.Fatalf("issue = %+v, want sync %+v", c.Issue, want)
 	}
@@ -153,7 +155,7 @@ func TestIssueSyncFailedWaitsAndShowsOnTheCard(t *testing.T) {
 func TestIssueSyncDueBatches(t *testing.T) {
 	ctx := context.Background()
 	s := fixture(t)
-	if _, err := s.ImportIssues(ctx, repoA, []NewIssue{newIssue(3, "task", "one"), newIssue(4, "task", "two"), newIssue(5, "task", "three")}, human); err != nil {
+	if _, err := s.ImportIssues(ctx, repoA, []core.NewIssue{newIssue(3, "task", "one"), newIssue(4, "task", "two"), newIssue(5, "task", "three")}, human); err != nil {
 		t.Fatal(err)
 	}
 	if due, err := s.IssueSyncDue(ctx, 2); err != nil || len(due) != 2 {
@@ -165,16 +167,16 @@ func TestImportBoardStartsTheIssueSyncAfterItsHistory(t *testing.T) {
 	ctx := context.Background()
 	s := open(t)
 	at := "2026-06-01T00:00:00.000Z"
-	ada := Actor{Kind: "human", Name: "ada"}
+	ada := core.Actor{Kind: "human", Name: "ada"}
 	b := BoardFile{
 		Format: BoardFormat, Version: BoardVersion, ExportedAt: at,
 		Repositories: []BoardRepo{{
-			Hash: "00ABCDEF", Name: "linked", NextID: 2, ReadStatus: ReadUnknown,
+			Hash: "00ABCDEF", Name: "linked", NextID: 2, ReadStatus: core.ReadUnknown,
 			Cards: []BoardCard{{
 				Key: "CO-00ABCDEF-1", ID: 1, Type: "task", Status: "initial", Subject: "linked",
 				Summary: "", AC: []string{}, Rank: 1, CreatedAt: at, UpdatedAt: at,
-				Issue: &Issue{Number: 7, URL: "https://github.com/cmj/linked/issues/7"},
-				Activity: []Event{
+				Issue: &core.Issue{Number: 7, URL: "https://github.com/cmj/linked/issues/7"},
+				Activity: []core.Event{
 					{At: at, Actor: ada, Kind: "created", Text: "Created task"},
 					{At: at, Actor: ada, Kind: "comment", Text: "old news"},
 				},

@@ -20,6 +20,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
 	"github.com/cmj0121/cardout/internal/version"
 )
@@ -948,7 +949,7 @@ func TestReadinessCachesWithinTTL(t *testing.T) {
 }
 
 func TestBusyStoreAnswers503(t *testing.T) {
-	st := fakeStore{err: &store.Error{Code: store.Busy, Message: "the repository is busy, try again later"}}
+	st := fakeStore{err: &core.Error{Code: core.Busy, Message: "the repository is busy, try again later"}}
 	rec := httptest.NewRecorder()
 	newTestServer(zerolog.Nop(), st).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/repos", nil))
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"code":"busy"`) {
@@ -958,7 +959,7 @@ func TestBusyStoreAnswers503(t *testing.T) {
 
 func TestDraining(t *testing.T) {
 	st := openStore(t)
-	if _, err := st.CreateRepo(context.Background(), store.NewRepo{URL: "https://example.invalid/t/a"}); err != nil {
+	if _, err := st.CreateRepo(context.Background(), core.NewRepo{URL: "https://example.invalid/t/a"}); err != nil {
 		t.Fatal(err)
 	}
 	var d Drain

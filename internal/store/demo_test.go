@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 func openFixed(t *testing.T, now *time.Time) *SQL {
@@ -25,9 +27,9 @@ func TestSeedDemoEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantRepos := []Repo{
-		{Hash: repoA, Name: "cmj/cardout", NextID: 12, URL: new("https://example.invalid/cmj/cardout"), ReadStatus: ReadUnknown, TokenSource: TokenNone},
-		{Hash: repoB, Name: "cmj/wisdom", NextID: 7, URL: new("https://example.invalid/cmj/wisdom"), ReadStatus: ReadUnknown, TokenSource: TokenNone},
+	wantRepos := []core.Repo{
+		{Hash: repoA, Name: "cmj/cardout", NextID: 12, URL: new("https://example.invalid/cmj/cardout"), ReadStatus: core.ReadUnknown, TokenSource: core.TokenNone},
+		{Hash: repoB, Name: "cmj/wisdom", NextID: 7, URL: new("https://example.invalid/cmj/wisdom"), ReadStatus: core.ReadUnknown, TokenSource: core.TokenNone},
 	}
 	if !reflect.DeepEqual(repos, wantRepos) {
 		t.Fatalf("ListRepos = %+v, want %+v", repos, wantRepos)
@@ -38,7 +40,7 @@ func TestSeedDemoEmpty(t *testing.T) {
 		repoB: {"queued", "queued", "blocked", "merged", "closed", "initial"},
 	}
 	for repo, want := range wantStatus {
-		cards, err := s.ListCards(ctx, CardFilter{Repo: repo})
+		cards, err := s.ListCards(ctx, core.CardFilter{Repo: repo})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -65,7 +67,7 @@ func TestSeedDemoEmpty(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, st := range Statuses {
+		for _, st := range core.Statuses {
 			if counts[st] != counted[st] {
 				t.Errorf("%s Counts[%s] = %d, ListCards has %d", repo, st, counts[st], counted[st])
 			}
@@ -76,7 +78,7 @@ func TestSeedDemoEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantPick := &Pick{At: "2026-11-20T14:05:00.000Z", Agent: "claude-code", LeaseUntil: "2026-11-29T12:00:00.000Z"}
+	wantPick := &core.Pick{At: "2026-11-20T14:05:00.000Z", Agent: "claude-code", LeaseUntil: "2026-11-29T12:00:00.000Z"}
 	if !reflect.DeepEqual(c.Pick, wantPick) {
 		t.Errorf("pick = %+v, want %+v", c.Pick, wantPick)
 	}
@@ -84,11 +86,11 @@ func TestSeedDemoEmpty(t *testing.T) {
 		c.PR == nil || *c.PR != "https://github.com/cmj/cardout/pull/17" {
 		t.Errorf("parent/branch/pr = %v/%v/%v", c.Parent, c.Branch, c.PR)
 	}
-	wantActivity := []Event{
-		{At: "2026-11-05T08:10:00.000Z", Actor: Actor{Kind: "agent", Name: "claude-code"}, Kind: "created", Text: "Created task"},
-		{At: "2026-11-20T14:05:00.000Z", Actor: Actor{Kind: "agent", Name: "claude-code"}, Kind: "pick", Text: "picked at 2026-11-20T14:05:00Z by claude-code"},
-		{At: "2026-11-20T14:06:00.000Z", Actor: Actor{Kind: "agent", Name: "claude-code"}, Kind: "status", Text: "Working on branch feat/oauth-callback", From: "initial", To: "processing"},
-		{At: "2026-11-21T09:30:00.000Z", Actor: Actor{Kind: "agent", Name: "claude-code"}, Kind: "status", Text: "Opened PR #17; running review", From: "processing", To: "verifying"},
+	wantActivity := []core.Event{
+		{At: "2026-11-05T08:10:00.000Z", Actor: core.Actor{Kind: "agent", Name: "claude-code"}, Kind: "created", Text: "Created task"},
+		{At: "2026-11-20T14:05:00.000Z", Actor: core.Actor{Kind: "agent", Name: "claude-code"}, Kind: "pick", Text: "picked at 2026-11-20T14:05:00Z by claude-code"},
+		{At: "2026-11-20T14:06:00.000Z", Actor: core.Actor{Kind: "agent", Name: "claude-code"}, Kind: "status", Text: "Working on branch feat/oauth-callback", From: "initial", To: "processing"},
+		{At: "2026-11-21T09:30:00.000Z", Actor: core.Actor{Kind: "agent", Name: "claude-code"}, Kind: "status", Text: "Opened PR #17; running review", From: "processing", To: "verifying"},
 	}
 	if !reflect.DeepEqual(c.Activity, wantActivity) {
 		t.Errorf("activity = %+v, want %+v", c.Activity, wantActivity)
@@ -102,14 +104,14 @@ func TestSeedDemoEmpty(t *testing.T) {
 	}
 
 	for _, key := range []string{ka(5), kb(3)} {
-		wantCause(t, getCard(t, s, key), BlockQuestion)
+		wantCause(t, getCard(t, s, key), core.BlockQuestion)
 	}
 
 	if c, err := s.GetCard(ctx, kb(2)); err != nil || c.Pick != nil || len(c.Activity) != 2 || c.Branch == nil || *c.Branch != "feat/skill-index" {
 		t.Errorf("B2 pick/activity/branch = %+v/%+v/%v, %v; want no pick", c.Pick, c.Activity, c.Branch, err)
 	}
 	for _, repo := range []string{repoA, repoB} {
-		cards, _ := s.ListCards(ctx, CardFilter{Repo: repo})
+		cards, _ := s.ListCards(ctx, core.CardFilter{Repo: repo})
 		for _, c := range cards {
 			if c.Pick != nil && c.Type != "task" && c.Type != "bug" {
 				t.Errorf("%s (%s) is picked", c.Key, c.Type)
@@ -158,7 +160,7 @@ func TestSeedDemoTwice(t *testing.T) {
 	if seeded, err := s.SeedDemo(ctx); err != nil || seeded {
 		t.Fatalf("second SeedDemo = %v, %v; want false, nil", seeded, err)
 	}
-	cards, err := s.ListCards(ctx, CardFilter{Repo: repoA})
+	cards, err := s.ListCards(ctx, core.CardFilter{Repo: repoA})
 	if err != nil || len(cards) != 11 {
 		t.Fatalf("ListCards = %d cards, %v; want 11", len(cards), err)
 	}

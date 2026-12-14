@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 func TestRequestChangesCountsRoundsAndBlocks(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
-	if _, _, err := s.SyncRules(ctx, repoA, []byte("version: 1\nblocked:\n  max_review_rounds: 2\n"), SourceAgent, agentA); err != nil {
+	if _, _, err := s.SyncRules(ctx, repoA, []byte("version: 1\nblocked:\n  max_review_rounds: 2\n"), core.SourceAgent, agentA); err != nil {
 		t.Fatal(err)
 	}
 	giveAC(t, s, ka(3))
@@ -18,10 +20,10 @@ func TestRequestChangesCountsRoundsAndBlocks(t *testing.T) {
 	claude := hold(t, s, ka(3), agentA)
 
 	_, err := s.RequestChanges(ctx, ka(3), "too early", claude)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	setStatus(t, s, ka(3), "verifying")
 	_, err = s.RequestChanges(ctx, ka(3), " ", claude)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	if _, err := s.PassCard(ctx, ka(3), "ok", claude); err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +47,7 @@ func TestRequestChangesCountsRoundsAndBlocks(t *testing.T) {
 	}
 	block, notice := card.Activity[len(card.Activity)-2], last(card)
 	if card.Status != "blocked" || card.ReviewRounds != 2 || card.Pick != nil || block.Kind != "block" || block.To != "blocked" ||
-		block.Text != "again" || notice.Kind != "block" || notice.Actor != System || notice.To != "" || !strings.Contains(notice.Text, "2 of 2") ||
+		block.Text != "again" || notice.Kind != "block" || notice.Actor != core.System || notice.To != "" || !strings.Contains(notice.Text, "2 of 2") ||
 		!strings.Contains(notice.Text, "blocked.max_review_rounds") {
 		t.Fatalf("round 2: card = %+v, events = %+v, %+v", card, block, notice)
 	}
@@ -107,7 +109,7 @@ func TestRequestChangesRefusesGoals(t *testing.T) {
 	giveAC(t, s, ka(2))
 	doneStory2(t, s)
 	_, err := s.RequestChanges(ctx, ka(2), "no", hold(t, s, ka(2), agentA))
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	if got := statusOf(t, s, ka(2)); got != "verifying" {
 		t.Fatalf("story status = %s, want verifying", got)
 	}
@@ -134,14 +136,14 @@ func TestRulesWithoutReviewRoundsReadDefault(t *testing.T) {
 func TestRequestChangesLimitKeepsAFullComment(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
-	if _, _, err := s.SyncRules(ctx, repoA, []byte("version: 1\nblocked:\n  max_review_rounds: 1\n"), SourceAgent, agentA); err != nil {
+	if _, _, err := s.SyncRules(ctx, repoA, []byte("version: 1\nblocked:\n  max_review_rounds: 1\n"), core.SourceAgent, agentA); err != nil {
 		t.Fatal(err)
 	}
 	giveAC(t, s, ka(3))
 	queue(t, s, ka(3))
 	claude := hold(t, s, ka(3), agentA)
 	setStatus(t, s, ka(3), "verifying")
-	full := strings.Repeat("r", MaxEventText)
+	full := strings.Repeat("r", core.MaxEventText)
 	card, err := s.RequestChanges(ctx, ka(3), full, claude)
 	if err != nil {
 		t.Fatal(err)
@@ -150,7 +152,7 @@ func TestRequestChangesLimitKeepsAFullComment(t *testing.T) {
 		t.Fatalf("card = %s, events = %+v", card.Status, card.Activity[len(card.Activity)-2:])
 	}
 	for _, e := range card.Activity {
-		if err := maxRunes(e.Text, "activity", MaxEventText); err != nil {
+		if err := core.CheckLength(e.Text, "activity", core.MaxEventText); err != nil {
 			t.Fatalf("event %s: %v", e.Kind, err)
 		}
 	}

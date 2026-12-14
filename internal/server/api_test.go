@@ -21,6 +21,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
 )
 
@@ -137,16 +138,16 @@ func (e *apiEnv) setStatus(t *testing.T, key, status string) {
 
 func (e *apiEnv) seed(t *testing.T) {
 	t.Helper()
-	ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"url":"https://example.invalid/cmj/cardout"}`, 201)
-	ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"url":"https://example.invalid/cmj/wisdom"}`, 201)
-	ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"story","subject":"Epic"}`, 201)
-	ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards",
+	ok[core.Repo](t, e, "POST", "/api/v1/repos", `{"url":"https://example.invalid/cmj/cardout"}`, 201)
+	ok[core.Repo](t, e, "POST", "/api/v1/repos", `{"url":"https://example.invalid/cmj/wisdom"}`, 201)
+	ok[core.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"story","subject":"Epic"}`, 201)
+	ok[core.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards",
 		`{"type":"task","subject":"Task","summary":"s","ac":["a"],"parent":"`+ka(1)+`"}`, 201)
-	ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"bug","subject":"Bug","place":"top"}`, 201)
-	ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoB+"/cards", `{"type":"task","subject":"Other"}`, 201)
+	ok[core.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"bug","subject":"Bug","place":"top"}`, 201)
+	ok[core.Card](t, e, "POST", "/api/v1/repos/"+repoB+"/cards", `{"type":"task","subject":"Other"}`, 201)
 }
 
-func keys(cards []store.Card) string {
+func keys(cards []core.Card) string {
 	var out []string
 	for _, c := range cards {
 		out = append(out, c.Key)
@@ -160,16 +161,16 @@ func TestReposAPI(t *testing.T) {
 		t.Fatalf("empty list = %d %s, want 200 []", rec.Code, rec.Body.String())
 	}
 
-	r := ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"url":"git@github.com:CMJ/CardOut.git","name":" cardout "}`, 201)
+	r := ok[core.Repo](t, e, "POST", "/api/v1/repos", `{"url":"git@github.com:CMJ/CardOut.git","name":" cardout "}`, 201)
 	if r.Hash != repoA || r.Name != "cardout" || r.NextID != 1 || r.URL == nil || *r.URL != "https://github.com/cmj/cardout" || r.HasToken || r.ReadStatus != "ok" ||
 		r.DefaultBranch == nil || *r.DefaultBranch != "main" {
 		t.Errorf("created = %+v", r)
 	}
-	gen := ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"url":"https://example.invalid/cmj/gen"}`, 201)
+	gen := ok[core.Repo](t, e, "POST", "/api/v1/repos", `{"url":"https://example.invalid/cmj/gen"}`, 201)
 	if !regexp.MustCompile(`^[0-9A-F]{8}$`).MatchString(gen.Hash) {
 		t.Errorf("generated hash = %q", gen.Hash)
 	}
-	if got := ok[[]store.Repo](t, e, "GET", "/api/v1/repos", "", 200); len(got) != 2 {
+	if got := ok[[]core.Repo](t, e, "GET", "/api/v1/repos", "", 200); len(got) != 2 {
 		t.Errorf("list = %+v, want 2 repos", got)
 	}
 
@@ -198,24 +199,24 @@ func TestCardsListAndCounts(t *testing.T) {
 	e.seed(t)
 	base := "/api/v1/repos/" + repoA
 
-	if got := keys(ok[[]store.Card](t, e, "GET", base+"/cards", "", 200)); got != ka(3)+","+ka(1)+","+ka(2) {
+	if got := keys(ok[[]core.Card](t, e, "GET", base+"/cards", "", 200)); got != ka(3)+","+ka(1)+","+ka(2) {
 		t.Errorf("rank order = %s", got)
 	}
-	if got := keys(ok[[]store.Card](t, e, "GET", base+"/cards?type=task&type=bug&status=initial", "", 200)); got != ka(3)+","+ka(2) {
+	if got := keys(ok[[]core.Card](t, e, "GET", base+"/cards?type=task&type=bug&status=initial", "", 200)); got != ka(3)+","+ka(2) {
 		t.Errorf("filtered = %s", got)
 	}
 	if got := ok[map[string]int](t, e, "GET", base+"/counts", "", 200); got["initial"] != 3 {
 		t.Errorf("counts = %v, want initial 3", got)
 	}
 
-	if got := keys(ok[[]store.Card](t, e, "GET", base+"/cards?q=tAS", "", 200)); got != ka(2) {
+	if got := keys(ok[[]core.Card](t, e, "GET", base+"/cards?q=tAS", "", 200)); got != ka(2) {
 		t.Errorf("q subject = %s", got)
 	}
-	ok[store.Card](t, e, "PATCH", "/api/v1/cards/"+ka(3), `{"summary":"Cache miss"}`, 200)
-	if got := keys(ok[[]store.Card](t, e, "GET", base+"/cards?q=cache", "", 200)); got != ka(3) {
+	ok[core.Card](t, e, "PATCH", "/api/v1/cards/"+ka(3), `{"summary":"Cache miss"}`, 200)
+	if got := keys(ok[[]core.Card](t, e, "GET", base+"/cards?q=cache", "", 200)); got != ka(3) {
 		t.Errorf("q summary = %s", got)
 	}
-	if got := keys(ok[[]store.Card](t, e, "GET", base+"/cards?q=", "", 200)); got != ka(3)+","+ka(1)+","+ka(2) {
+	if got := keys(ok[[]core.Card](t, e, "GET", base+"/cards?q=", "", 200)); got != ka(3)+","+ka(1)+","+ka(2) {
 		t.Errorf("empty q = %s", got)
 	}
 	e.fail(t, "GET", base+"/cards?q="+strings.Repeat("x", 201), "", "invalid")
@@ -230,14 +231,14 @@ func TestCardListShapeAPI(t *testing.T) {
 	e := newAPI(t)
 	e.seed(t)
 	ctx := context.Background()
-	agent := store.Actor{Kind: "agent", Name: "claude"}
+	agent := core.Actor{Kind: "agent", Name: "claude"}
 	queued := e.do(t, "POST", "/api/v1/cards/"+ka(2)+"/queue", `{}`)
 	picked, err := e.st.PickCard(ctx, ka(2), nil, agent)
 	if err != nil {
 		t.Fatal(err)
 	}
 	agent.Token = picked.PickToken
-	if _, err := e.st.BlockCard(ctx, ka(2), "which **option**?", store.BlockQuestion, agent); err != nil {
+	if _, err := e.st.BlockCard(ctx, ka(2), "which **option**?", core.BlockQuestion, agent); err != nil {
 		t.Fatal(err)
 	}
 
@@ -262,11 +263,11 @@ func TestCardListShapeAPI(t *testing.T) {
 			t.Errorf("%s = %s, want lastQueue and lastBlock with the block text", what, body)
 		}
 	}
-	one := ok[store.Card](t, e, "GET", "/api/v1/cards/"+ka(2), "", 200)
+	one := ok[core.Card](t, e, "GET", "/api/v1/cards/"+ka(2), "", 200)
 	if len(one.Activity) == 0 || one.LastQueue == nil || one.LastBlock == nil || one.LastBlock.Text != "which **option**?" {
 		t.Errorf("one card: %d events, lastQueue %+v, lastBlock %+v", len(one.Activity), one.LastQueue, one.LastBlock)
 	}
-	c := ok[store.Card](t, e, "POST", "/api/v1/cards/"+ka(2)+"/unblock", `{"to":"queued","text":"option A"}`, 200)
+	c := ok[core.Card](t, e, "POST", "/api/v1/cards/"+ka(2)+"/unblock", `{"to":"queued","text":"option A"}`, 200)
 	if len(c.Activity) != len(one.Activity)+1 || c.LastBlock != nil || c.LastQueue == nil {
 		t.Errorf("unblocked: %d events, lastQueue %+v, lastBlock %+v", len(c.Activity), c.LastQueue, c.LastBlock)
 	}
@@ -275,7 +276,7 @@ func TestCardListShapeAPI(t *testing.T) {
 func TestRulesAPI(t *testing.T) {
 	e := newAPI(t)
 	e.seed(t)
-	if got := ok[store.Rules](t, e, "GET", "/api/v1/repos/"+repoA+"/rules", "", 200); !reflect.DeepEqual(got, store.DefaultRules()) {
+	if got := ok[core.Rules](t, e, "GET", "/api/v1/repos/"+repoA+"/rules", "", 200); !reflect.DeepEqual(got, core.DefaultRules()) {
 		t.Errorf("rules = %+v, want defaults", got)
 	}
 	type withSources struct {
@@ -285,7 +286,7 @@ func TestRulesAPI(t *testing.T) {
 	if got := ok[withSources](t, e, "GET", "/api/v1/repos/"+repoA+"/rules", "", 200); got.Sources["agents.parallel"] != "built-in" || got.DefaultsBy != "" {
 		t.Errorf("rules sources = %+v", got)
 	}
-	agent := store.Actor{Kind: "agent", Name: "claude-x-1"}
+	agent := core.Actor{Kind: "agent", Name: "claude-x-1"}
 	if _, _, err := e.st.SyncDefaults(context.Background(), repoA, []byte("version: 1\nagents:\n  parallel: 5\n"), agent); err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +301,7 @@ func TestRunsAPI(t *testing.T) {
 	e := newAPI(t)
 	e.seed(t)
 	type runs struct {
-		Runs []store.RunReport `json:"runs"`
+		Runs []core.RunReport `json:"runs"`
 	}
 	if got := ok[runs](t, e, "GET", "/api/v1/repos/"+repoA+"/runs", "", 200); got.Runs == nil || len(got.Runs) != 0 {
 		t.Fatalf("runs of a repo without reports = %+v", got)
@@ -314,14 +315,14 @@ func TestRunsAPI(t *testing.T) {
 func TestOverviewAPI(t *testing.T) {
 	e := newAPI(t)
 	type overview struct {
-		Repos []store.RepoOverview `json:"repos"`
+		Repos []core.RepoOverview `json:"repos"`
 	}
 	if got := ok[overview](t, e, "GET", "/api/v1/overview", "", 200); got.Repos == nil || len(got.Repos) != 0 {
 		t.Fatalf("overview of an empty board = %+v", got)
 	}
 	e.seed(t)
-	ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"url":"https://example.invalid/cmj/empty"}`, 201)
-	ok[[]store.Card](t, e, "POST", "/api/v1/cards/"+ka(2)+"/queue", "{}", 200)
+	ok[core.Repo](t, e, "POST", "/api/v1/repos", `{"url":"https://example.invalid/cmj/empty"}`, 201)
+	ok[[]core.Card](t, e, "POST", "/api/v1/cards/"+ka(2)+"/queue", "{}", 200)
 	e.setStatus(t, ka(3), "blocked")
 	db, err := sql.Open("sqlite", e.path+"?_pragma=busy_timeout(5000)")
 	if err != nil {
@@ -386,7 +387,7 @@ func TestCardHierarchyAPI(t *testing.T) {
 	}
 	e.fail(t, "PATCH", "/api/v1/cards/"+ka(3), `{"parent":"`+ka(2)+`"}`, "invalid")
 	e.fail(t, "PATCH", "/api/v1/cards/"+ka(1), `{"type":"epic"}`, "invalid") // its task may not sit beneath an epic
-	if c := ok[store.Card](t, e, "PATCH", "/api/v1/cards/"+ka(3), `{"parent":"`+ka(1)+`"}`, 200); c.Parent == nil || c.HierarchyViolation != nil {
+	if c := ok[core.Card](t, e, "PATCH", "/api/v1/cards/"+ka(3), `{"parent":"`+ka(1)+`"}`, 200); c.Parent == nil || c.HierarchyViolation != nil {
 		t.Errorf("bug moved beneath the story = %+v", c)
 	}
 }
@@ -395,11 +396,11 @@ func TestConvertCardAPI(t *testing.T) {
 	e := newAPI(t)
 	e.seed(t) // 1 story ─ 2 task; 3 bug
 	url := "/api/v1/cards/" + ka(1) + "/convert"
-	plan := ok[store.Conversion](t, e, "POST", url, `{"type":"epic","mode":"wrap","dryRun":true}`, 200)
+	plan := ok[core.Conversion](t, e, "POST", url, `{"type":"epic","mode":"wrap","dryRun":true}`, 200)
 	if !plan.DryRun || plan.Repo != repoA || len(plan.Changes) != 3 {
 		t.Fatalf("dry run = %+v", plan)
 	}
-	if c := ok[store.Card](t, e, "GET", "/api/v1/cards/"+ka(1), "", 200); c.Type != "story" {
+	if c := ok[core.Card](t, e, "GET", "/api/v1/cards/"+ka(1), "", 200); c.Type != "story" {
 		t.Fatalf("dry run converted %s to %s", ka(1), c.Type)
 	}
 	rec := e.do(t, "POST", url, `{"type":"epic","mode":"wrap"}`)
@@ -408,7 +409,7 @@ func TestConvertCardAPI(t *testing.T) {
 			t.Errorf("conversion = %d %s, want %s", rec.Code, rec.Body.String(), want)
 		}
 	}
-	if c := ok[store.Card](t, e, "GET", "/api/v1/cards/"+ka(2), "", 200); c.Parent == nil || *c.Parent != ka(4) {
+	if c := ok[core.Card](t, e, "GET", "/api/v1/cards/"+ka(2), "", 200); c.Parent == nil || *c.Parent != ka(4) {
 		t.Errorf("task after wrap = %+v", c.Parent)
 	}
 	e.fail(t, "POST", url, `{"type":"story"}`, "invalid")
@@ -424,7 +425,7 @@ func TestConvertCardAPI(t *testing.T) {
 func TestCreateCardAPI(t *testing.T) {
 	e := newAPI(t)
 	e.seed(t)
-	c := ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"task","subject":"S","parent":"`+ka(1)+`"}`, 201)
+	c := ok[core.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"task","subject":"S","parent":"`+ka(1)+`"}`, 201)
 	if c.Key != ka(4) || c.Parent == nil || *c.Parent != ka(1) || c.Activity[0].Actor != localActor {
 		t.Errorf("created = %+v", c)
 	}
@@ -445,11 +446,11 @@ func TestCreateCardAPI(t *testing.T) {
 	}
 	e.fail(t, "POST", "/api/v1/repos/00000000/cards", `{"type":"task","subject":"x"}`, "invalid")
 
-	c = ok[store.Card](t, e, "POST", url, `{"type":"task","subject":"For codex","agent":"codex","model":"gpt-5.1-codex"}`, 201)
+	c = ok[core.Card](t, e, "POST", url, `{"type":"task","subject":"For codex","agent":"codex","model":"gpt-5.1-codex"}`, 201)
 	if c.Agent == nil || *c.Agent != "codex" || c.Model == nil || *c.Model != "gpt-5.1-codex" {
 		t.Errorf("created agent, model = %v, %v", c.Agent, c.Model)
 	}
-	c = ok[store.Card](t, e, "POST", url, `{"type":"task","subject":"Anyone","agent":"","model":null}`, 201)
+	c = ok[core.Card](t, e, "POST", url, `{"type":"task","subject":"Anyone","agent":"","model":null}`, 201)
 	if c.Agent != nil || c.Model != nil {
 		t.Errorf("created blank agent, model = %v, %v", c.Agent, c.Model)
 	}
@@ -460,13 +461,13 @@ func TestCreateCardAPI(t *testing.T) {
 func TestCardReadAPI(t *testing.T) {
 	e := newAPI(t)
 	e.seed(t)
-	if c := ok[store.Card](t, e, "GET", "/api/v1/cards/"+ka(2), "", 200); c.Subject != "Task" || c.AC[0] != "a" {
+	if c := ok[core.Card](t, e, "GET", "/api/v1/cards/"+ka(2), "", 200); c.Subject != "Task" || c.AC[0] != "a" {
 		t.Errorf("card = %+v", c)
 	}
-	if got := keys(ok[[]store.Card](t, e, "GET", "/api/v1/cards/"+ka(2)+"/ancestors", "", 200)); got != ka(1) {
+	if got := keys(ok[[]core.Card](t, e, "GET", "/api/v1/cards/"+ka(2)+"/ancestors", "", 200)); got != ka(1) {
 		t.Errorf("ancestors = %s", got)
 	}
-	n := ok[store.Node](t, e, "GET", "/api/v1/cards/"+ka(1)+"/tree", "", 200)
+	n := ok[core.Node](t, e, "GET", "/api/v1/cards/"+ka(1)+"/tree", "", 200)
 	if n.Card.Key != ka(1) || len(n.Children) != 1 || n.Children[0].Card.Key != ka(2) {
 		t.Errorf("tree = %+v", n)
 	}
@@ -481,16 +482,16 @@ func TestCardShortKeyAPI(t *testing.T) {
 	e := newAPI(t)
 	e.seed(t)
 	kb1 := "CO-" + repoB + "-1"
-	if c := ok[store.Card](t, e, "GET", "/api/v1/cards/CO-2", "", 200); c.Key != ka(2) || c.ShortKey != "CO-2" {
+	if c := ok[core.Card](t, e, "GET", "/api/v1/cards/CO-2", "", 200); c.Key != ka(2) || c.ShortKey != "CO-2" {
 		t.Errorf("GET CO-2 = %s (%s), want %s (CO-2)", c.Key, c.ShortKey, ka(2))
 	}
-	if c := ok[store.Card](t, e, "GET", "/api/v1/cards/CO-1?repo="+repoB, "", 200); c.Key != kb1 {
+	if c := ok[core.Card](t, e, "GET", "/api/v1/cards/CO-1?repo="+repoB, "", 200); c.Key != kb1 {
 		t.Errorf("GET CO-1 in %s = %s, want %s", repoB, c.Key, kb1)
 	}
-	if got := keys(ok[[]store.Card](t, e, "GET", "/api/v1/cards/CO-2/ancestors", "", 200)); got != ka(1) {
+	if got := keys(ok[[]core.Card](t, e, "GET", "/api/v1/cards/CO-2/ancestors", "", 200)); got != ka(1) {
 		t.Errorf("ancestors of CO-2 = %s", got)
 	}
-	if c := ok[store.Card](t, e, "POST", "/api/v1/cards/CO-1/comments?repo="+repoA, `{"text":"hi"}`, 200); c.Key != ka(1) {
+	if c := ok[core.Card](t, e, "POST", "/api/v1/cards/CO-1/comments?repo="+repoA, `{"text":"hi"}`, 200); c.Key != ka(1) {
 		t.Errorf("comment on CO-1 in %s = %s, want %s", repoA, c.Key, ka(1))
 	}
 	msg := assertError(t, e.do(t, "GET", "/api/v1/cards/CO-1", ""), "invalid")
@@ -505,7 +506,7 @@ func TestPatchCardAPI(t *testing.T) {
 	e.seed(t)
 	url := "/api/v1/cards/" + ka(2)
 
-	c := ok[store.Card](t, e, "PATCH", url, `{"subject":"New","ac":["x","y"],"parent":null}`, 200)
+	c := ok[core.Card](t, e, "PATCH", url, `{"subject":"New","ac":["x","y"],"parent":null}`, 200)
 	if c.Subject != "New" || len(c.AC) != 2 || c.Parent != nil {
 		t.Errorf("patched = %+v", c)
 	}
@@ -518,34 +519,34 @@ func TestPatchCardAPI(t *testing.T) {
 	if edits != 3 {
 		t.Errorf("edit events = %d, want 3", edits)
 	}
-	if c := ok[store.Card](t, e, "PATCH", url, `{"parent":"`+ka(1)+`"}`, 200); c.Parent == nil || *c.Parent != ka(1) {
+	if c := ok[core.Card](t, e, "PATCH", url, `{"parent":"`+ka(1)+`"}`, 200); c.Parent == nil || *c.Parent != ka(1) {
 		t.Errorf("reparented = %+v", c)
 	}
-	if c := ok[store.Card](t, e, "PATCH", url, `{}`, 200); len(c.Activity) != 5 {
+	if c := ok[core.Card](t, e, "PATCH", url, `{}`, 200); len(c.Activity) != 5 {
 		t.Errorf("no-op patch activity = %d, want 5", len(c.Activity))
 	}
 
 	pr := "https://github.com/cmj/cardout/pull/7"
-	c = ok[store.Card](t, e, "PATCH", url, `{"branch":"feat/x","pr":"`+pr+`"}`, 200)
+	c = ok[core.Card](t, e, "PATCH", url, `{"branch":"feat/x","pr":"`+pr+`"}`, 200)
 	if c.Branch == nil || *c.Branch != "feat/x" || c.PR == nil || *c.PR != pr {
 		t.Errorf("linked = %+v", c)
 	}
 	if ev := c.Activity[len(c.Activity)-1]; ev.Kind != "edit" || ev.Text != "Pull request set to "+pr {
 		t.Errorf("link event = %+v", ev)
 	}
-	c = ok[store.Card](t, e, "PATCH", url, `{"branch":null,"pr":null}`, 200)
+	c = ok[core.Card](t, e, "PATCH", url, `{"branch":null,"pr":null}`, 200)
 	if c.Branch != nil || c.PR != nil || len(c.Activity) != 9 {
 		t.Errorf("unlinked = %+v", c)
 	}
 
-	c = ok[store.Card](t, e, "PATCH", url, `{"agent":"Claude","model":"sonnet"}`, 200)
+	c = ok[core.Card](t, e, "PATCH", url, `{"agent":"Claude","model":"sonnet"}`, 200)
 	if c.Agent == nil || *c.Agent != "claude" || c.Model == nil || *c.Model != "sonnet" {
 		t.Errorf("assigned = %+v", c)
 	}
 	if ev := c.Activity[len(c.Activity)-1]; ev.Kind != "edit" || ev.Text != "Model set to sonnet" {
 		t.Errorf("assign event = %+v", ev)
 	}
-	c = ok[store.Card](t, e, "PATCH", url, `{"agent":null,"model":""}`, 200)
+	c = ok[core.Card](t, e, "PATCH", url, `{"agent":null,"model":""}`, 200)
 	if c.Agent != nil || c.Model != nil {
 		t.Errorf("unassigned = %+v", c)
 	}
@@ -573,7 +574,7 @@ func TestPatchCardAPI(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) { e.fail(t, "PATCH", "/api/v1/cards/"+tt.key, tt.body, tt.code) })
 	}
 
-	ok[store.Card](t, e, "POST", "/api/v1/cards/"+ka(3)+"/close", `{"text":"done"}`, 200)
+	ok[core.Card](t, e, "POST", "/api/v1/cards/"+ka(3)+"/close", `{"text":"done"}`, 200)
 	e.fail(t, "PATCH", "/api/v1/cards/"+ka(3), `{"subject":"x"}`, "forbidden")
 }
 
@@ -583,7 +584,7 @@ func TestCloseStackedBlockedAPI(t *testing.T) {
 	e := newAPI(t)
 	e.seed(t)
 	base := ka(2)
-	if _, err := e.st.StackCard(context.Background(), ka(3), &base, store.Actor{Kind: "human", Name: "local"}); err != nil {
+	if _, err := e.st.StackCard(context.Background(), ka(3), &base, core.Actor{Kind: "human", Name: "local"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -591,7 +592,7 @@ func TestCloseStackedBlockedAPI(t *testing.T) {
 	if string(raw["stackedBlocked"]) != `["`+ka(3)+`"]` || string(raw["stackedRestarted"]) != `[]` {
 		t.Fatalf("stackedBlocked = %s, stackedRestarted = %s", raw["stackedBlocked"], raw["stackedRestarted"])
 	}
-	closed := ok[store.Card](t, e, "GET", "/api/v1/cards/"+ka(2), "", 200)
+	closed := ok[core.Card](t, e, "GET", "/api/v1/cards/"+ka(2), "", 200)
 	var fields map[string]json.RawMessage
 	b, _ := json.Marshal(closed)
 	if err := json.Unmarshal(b, &fields); err != nil {
@@ -605,7 +606,7 @@ func TestCloseStackedBlockedAPI(t *testing.T) {
 	if len(raw) != len(fields)+2 || closed.Status != "closed" {
 		t.Fatalf("close response fields = %d, card fields = %d", len(raw), len(fields))
 	}
-	if c := ok[store.Card](t, e, "GET", "/api/v1/cards/"+ka(3), "", 200); c.Status != "blocked" {
+	if c := ok[core.Card](t, e, "GET", "/api/v1/cards/"+ka(3), "", 200); c.Status != "blocked" {
 		t.Fatalf("stacked card = %s", c.Status)
 	}
 
@@ -623,33 +624,33 @@ func TestStackedOnAPI(t *testing.T) {
 	e.seed(t)
 	url := "/api/v1/cards/" + ka(3)
 
-	c := ok[store.Card](t, e, "PATCH", url, `{"stackedOn":"`+strings.ToLower(ka(2))+`"}`, 200)
+	c := ok[core.Card](t, e, "PATCH", url, `{"stackedOn":"`+strings.ToLower(ka(2))+`"}`, 200)
 	if c.StackedOn == nil || *c.StackedOn != ka(2) {
 		t.Fatalf("stacked = %v", c.StackedOn)
 	}
 	if ev := c.Activity[len(c.Activity)-1]; ev.Kind != "link" || ev.Text != "Stacked on "+ka(2) || ev.Actor.Kind != "human" {
 		t.Fatalf("stack event = %+v", ev)
 	}
-	if again := ok[store.Card](t, e, "PATCH", url, `{"stackedOn":"`+ka(2)+`"}`, 200); len(again.Activity) != len(c.Activity) {
+	if again := ok[core.Card](t, e, "PATCH", url, `{"stackedOn":"`+ka(2)+`"}`, 200); len(again.Activity) != len(c.Activity) {
 		t.Fatalf("same base logged %d events, want %d", len(again.Activity), len(c.Activity))
 	}
 	e.fail(t, "PATCH", "/api/v1/cards/"+ka(1), `{"stackedOn":"`+ka(3)+`"}`, "invalid") // a goal is never stacked
 
-	ok[store.Card](t, e, "POST", "/api/v1/cards/"+ka(2)+"/close", `{"text":"dropped"}`, 200)
-	if c = ok[store.Card](t, e, "GET", url, "", 200); c.Status != "blocked" || c.BlockCause == nil || *c.BlockCause != store.BlockBaseClosed {
+	ok[core.Card](t, e, "POST", "/api/v1/cards/"+ka(2)+"/close", `{"text":"dropped"}`, 200)
+	if c = ok[core.Card](t, e, "GET", url, "", 200); c.Status != "blocked" || c.BlockCause == nil || *c.BlockCause != core.BlockBaseClosed {
 		t.Fatalf("stacked card after its base closed = %s, %v", c.Status, c.BlockCause)
 	}
-	c = ok[store.Card](t, e, "PATCH", url, `{"stackedOn":null}`, 200)
+	c = ok[core.Card](t, e, "PATCH", url, `{"stackedOn":null}`, 200)
 	if c.StackedOn != nil || c.Status != "blocked" {
 		t.Fatalf("cleared = %v, %s", c.StackedOn, c.Status)
 	}
 	if ev := c.Activity[len(c.Activity)-1]; ev.Kind != "link" || ev.Text != "Stack cleared" || ev.Actor.Kind != "human" {
 		t.Fatalf("clear event = %+v", ev)
 	}
-	if again := ok[store.Card](t, e, "PATCH", url, `{"stackedOn":""}`, 200); len(again.Activity) != len(c.Activity) {
+	if again := ok[core.Card](t, e, "PATCH", url, `{"stackedOn":""}`, 200); len(again.Activity) != len(c.Activity) {
 		t.Fatalf("clearing an empty stack logged %d events, want %d", len(again.Activity), len(c.Activity))
 	}
-	if c = ok[store.Card](t, e, "POST", url+"/unblock", `{"to":"queued","text":"restacked onto main"}`, 200); c.Status != "queued" {
+	if c = ok[core.Card](t, e, "POST", url+"/unblock", `{"to":"queued","text":"restacked onto main"}`, 200); c.Status != "queued" {
 		t.Fatalf("unblocked = %s", c.Status)
 	}
 
@@ -668,16 +669,16 @@ func TestStackedOnAPI(t *testing.T) {
 func TestDependsOnAPI(t *testing.T) {
 	e := newAPI(t)
 	e.seed(t)
-	c := ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"task","subject":"After","dependsOn":["`+ka(2)+`"]}`, 201)
+	c := ok[core.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"task","subject":"After","dependsOn":["`+ka(2)+`"]}`, 201)
 	if !slices.Equal(c.DependsOn, []string{ka(2)}) || !slices.Equal(c.WaitingOn, []string{ka(2)}) {
 		t.Fatalf("created = %v, waiting %v", c.DependsOn, c.WaitingOn)
 	}
 	url := "/api/v1/cards/" + c.Key
-	c = ok[store.Card](t, e, "PATCH", url, `{"dependsOn":["`+ka(3)+`","`+ka(2)+`"]}`, 200)
+	c = ok[core.Card](t, e, "PATCH", url, `{"dependsOn":["`+ka(3)+`","`+ka(2)+`"]}`, 200)
 	if !slices.Equal(c.DependsOn, []string{ka(3), ka(2)}) || c.Activity[len(c.Activity)-1].Text != "Depends on "+ka(3)+", "+ka(2) {
 		t.Fatalf("patched = %v, %+v", c.DependsOn, c.Activity[len(c.Activity)-1])
 	}
-	if c = ok[store.Card](t, e, "PATCH", url, `{"dependsOn":[]}`, 200); len(c.DependsOn) != 0 {
+	if c = ok[core.Card](t, e, "PATCH", url, `{"dependsOn":[]}`, 200); len(c.DependsOn) != 0 {
 		t.Fatalf("cleared = %v", c.DependsOn)
 	}
 	for _, tt := range []struct{ body, code string }{
@@ -696,22 +697,22 @@ func TestDependsOnAPI(t *testing.T) {
 func TestRoutineAPI(t *testing.T) {
 	e := newAPI(t)
 	e.seed(t)
-	c := ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"task","subject":"Weekly","routine":true}`, 201)
+	c := ok[core.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"task","subject":"Weekly","routine":true}`, 201)
 	if !c.Routine || c.Round != 0 {
 		t.Fatalf("created routine = %v, round %d", c.Routine, c.Round)
 	}
 	url := "/api/v1/cards/" + c.Key
-	c = ok[store.Card](t, e, "PATCH", url, `{"routine":false}`, 200)
+	c = ok[core.Card](t, e, "PATCH", url, `{"routine":false}`, 200)
 	if c.Routine || c.Activity[len(c.Activity)-1].Text != "Unmarked routine" {
 		t.Fatalf("unmarked = %v, %+v", c.Routine, c.Activity[len(c.Activity)-1])
 	}
-	if c = ok[store.Card](t, e, "PATCH", url, `{"routine":true}`, 200); !c.Routine {
+	if c = ok[core.Card](t, e, "PATCH", url, `{"routine":true}`, 200); !c.Routine {
 		t.Fatal("PATCH routine true left it unmarked")
 	}
 	for _, body := range []string{`{"routine":null}`, `{"routine":"yes"}`, `{"type":"bug"}`} {
 		e.fail(t, "PATCH", url, body, "invalid")
 	}
-	if c = ok[store.Card](t, e, "PATCH", url, `{"type":"bug","routine":false}`, 200); c.Type != "bug" || c.Routine {
+	if c = ok[core.Card](t, e, "PATCH", url, `{"type":"bug","routine":false}`, 200); c.Type != "bug" || c.Routine {
 		t.Fatalf("type change with unmark = %s, routine %v", c.Type, c.Routine)
 	}
 	e.fail(t, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"bug","subject":"B","routine":true}`, "invalid")
@@ -732,7 +733,7 @@ func TestMoveAPI(t *testing.T) {
 	e := newAPI(t)
 	e.seed(t)
 	url := "/api/v1/cards/" + ka(2) + "/move"
-	if got := keys(ok[[]store.Card](t, e, "POST", url, `{"before":"`+ka(3)+`"}`, 200)); got != ka(2)+","+ka(3)+","+ka(1) {
+	if got := keys(ok[[]core.Card](t, e, "POST", url, `{"before":"`+ka(3)+`"}`, 200)); got != ka(2)+","+ka(3)+","+ka(1) {
 		t.Errorf("after move = %s", got)
 	}
 	tests := []struct{ name, key, body, code string }{
@@ -754,7 +755,7 @@ func TestCommentCloseUnblockAPI(t *testing.T) {
 	e.seed(t)
 	card := func(id int, op string) string { return "/api/v1/cards/" + ka(id) + "/" + op }
 
-	c := ok[store.Card](t, e, "POST", card(1, "comments"), `{"text":"hi"}`, 200)
+	c := ok[core.Card](t, e, "POST", card(1, "comments"), `{"text":"hi"}`, 200)
 	if last := c.Activity[len(c.Activity)-1]; last.Kind != "comment" || last.Text != "hi" || last.Actor != localActor {
 		t.Errorf("comment event = %+v", last)
 	}
@@ -763,7 +764,7 @@ func TestCommentCloseUnblockAPI(t *testing.T) {
 	e.fail(t, "POST", card(1, "comments"), `{"body":"x"}`, "invalid")
 
 	e.setStatus(t, ka(2), "verifying")
-	if c := ok[store.Card](t, e, "POST", card(2, "close"), `{"text":"no longer needed"}`, 200); c.Status != "closed" {
+	if c := ok[core.Card](t, e, "POST", card(2, "close"), `{"text":"no longer needed"}`, 200); c.Status != "closed" {
 		t.Errorf("closed status = %s", c.Status)
 	}
 	e.fail(t, "POST", card(2, "close"), `{"text":"again"}`, "forbidden")
@@ -773,7 +774,7 @@ func TestCommentCloseUnblockAPI(t *testing.T) {
 	e.fail(t, "POST", card(3, "unblock"), `{"to":"planning","text":"x"}`, "forbidden")
 	e.setStatus(t, ka(3), "blocked")
 	e.fail(t, "POST", card(3, "unblock"), `{"to":"merged","text":"x"}`, "invalid")
-	if c := ok[store.Card](t, e, "POST", card(3, "unblock"), `{"to":"planning","text":"answered"}`, 200); c.Status != "planning" {
+	if c := ok[core.Card](t, e, "POST", card(3, "unblock"), `{"to":"planning","text":"answered"}`, 200); c.Status != "planning" {
 		t.Errorf("unblocked status = %s", c.Status)
 	}
 	e.fail(t, "POST", "/api/v1/cards/CO-"+repoA+"-99/unblock", `{"to":"planning","text":"x"}`, "not_found")
@@ -784,13 +785,13 @@ func TestCloseMergedAPI(t *testing.T) {
 	e.seed(t)
 	path := "/api/v1/repos/" + repoA + "/merged/close"
 
-	if got := ok[[]store.Card](t, e, "POST", path, `{}`, 200); len(got) != 0 {
+	if got := ok[[]core.Card](t, e, "POST", path, `{}`, 200); len(got) != 0 {
 		t.Fatalf("nothing merged = %+v", got)
 	}
 	e.setStatus(t, ka(2), "merged")
 	e.setStatus(t, ka(3), "merged")
 	e.setStatus(t, "CO-"+repoB+"-1", "merged")
-	got := ok[[]store.Card](t, e, "POST", path, `{}`, 200)
+	got := ok[[]core.Card](t, e, "POST", path, `{}`, 200)
 	// Bug 3 was filed at the top; epic 1 of task 2 waits for its goal verification.
 	if keys(got) != ka(3)+","+ka(2) {
 		t.Fatalf("closed = %s", keys(got))
@@ -799,28 +800,28 @@ func TestCloseMergedAPI(t *testing.T) {
 		if c.Activity != nil {
 			t.Errorf("%s of a bulk close carries its activity", c.Key)
 		}
-		c = ok[store.Card](t, e, "GET", "/api/v1/cards/"+c.Key, "", 200)
+		c = ok[core.Card](t, e, "GET", "/api/v1/cards/"+c.Key, "", 200)
 		if last := c.Activity[len(c.Activity)-1]; c.Status != "closed" || last.Kind != "close" || last.From != "merged" ||
 			last.Text != closeMergedText || last.Actor != localActor {
 			t.Errorf("%s = %s, last %+v", c.Key, c.Status, last)
 		}
 	}
-	if c := ok[store.Card](t, e, "GET", "/api/v1/cards/CO-"+repoB+"-1", "", 200); c.Status != "merged" {
+	if c := ok[core.Card](t, e, "GET", "/api/v1/cards/CO-"+repoB+"-1", "", 200); c.Status != "merged" {
 		t.Errorf("other repo's card = %s", c.Status)
 	}
 
-	got = ok[[]store.Card](t, e, "POST", "/api/v1/repos/"+repoB+"/merged/close", `{"text":"tidy"}`, 200)
+	got = ok[[]core.Card](t, e, "POST", "/api/v1/repos/"+repoB+"/merged/close", `{"text":"tidy"}`, 200)
 	if keys(got) != "CO-"+repoB+"-1" {
 		t.Fatalf("closed with text = %+v", got)
 	}
-	if c := ok[store.Card](t, e, "GET", "/api/v1/cards/CO-"+repoB+"-1", "", 200); c.Activity[len(c.Activity)-1].Text != "tidy" {
+	if c := ok[core.Card](t, e, "GET", "/api/v1/cards/CO-"+repoB+"-1", "", 200); c.Activity[len(c.Activity)-1].Text != "tidy" {
 		t.Fatalf("close event = %+v", c.Activity[len(c.Activity)-1])
 	}
 	e.fail(t, "POST", path, `{"to":"x"}`, "invalid")
 	e.fail(t, "POST", "/api/v1/repos/00000000/merged/close", `{}`, "invalid")
 
 	e.setStatus(t, ka(2), "merged")
-	ok[store.Card](t, e, "POST", "/api/v1/cards/"+ka(2)+"/close", `{"text":"done"}`, 200)
+	ok[core.Card](t, e, "POST", "/api/v1/cards/"+ka(2)+"/close", `{"text":"done"}`, 200)
 }
 
 func TestQueueUnqueueAPI(t *testing.T) {
@@ -828,26 +829,26 @@ func TestQueueUnqueueAPI(t *testing.T) {
 	e.seed(t)
 	card := func(id int, op string) string { return "/api/v1/cards/" + ka(id) + "/" + op }
 
-	got := ok[[]store.Card](t, e, "POST", card(1, "queue"), `{}`, 200)
+	got := ok[[]core.Card](t, e, "POST", card(1, "queue"), `{}`, 200)
 	if keys(got) != ka(2) || got[0].Status != "queued" {
 		t.Fatalf("queue epic = %+v", got)
 	}
 	if q := got[0].LastQueue; got[0].Activity != nil || q == nil || q.Actor != localActor || q.At != got[0].UpdatedAt {
 		t.Errorf("queued card: activity %+v, lastQueue %+v", got[0].Activity, q)
 	}
-	full := func(id int) store.Card { return ok[store.Card](t, e, "GET", "/api/v1/cards/"+ka(id), "", 200) }
+	full := func(id int) core.Card { return ok[core.Card](t, e, "GET", "/api/v1/cards/"+ka(id), "", 200) }
 	if c := full(2); c.Activity[len(c.Activity)-1].Kind != "queue" || c.Activity[len(c.Activity)-1].Actor != localActor || *c.LastQueue != *got[0].LastQueue {
 		t.Errorf("queue event = %+v, lastQueue %+v", c.Activity[len(c.Activity)-1], c.LastQueue)
 	}
 	e.fail(t, "POST", card(1, "queue"), `{}`, "invalid")
 	e.fail(t, "POST", card(2, "queue"), `{}`, "forbidden")
 
-	got = ok[[]store.Card](t, e, "POST", card(3, "queue"), `{"text":"go"}`, 200)
+	got = ok[[]core.Card](t, e, "POST", card(3, "queue"), `{"text":"go"}`, 200)
 	if c := full(3); keys(got) != ka(3) || c.Activity[len(c.Activity)-1].Text != "go" {
 		t.Fatalf("queue bug = %+v", got)
 	}
 	queued := *got[0].LastQueue
-	got = ok[[]store.Card](t, e, "POST", card(3, "unqueue"), `{"text":"later"}`, 200)
+	got = ok[[]core.Card](t, e, "POST", card(3, "unqueue"), `{"text":"later"}`, 200)
 	if keys(got) != ka(3) || got[0].Status != "initial" || got[0].LastQueue == nil || *got[0].LastQueue != queued {
 		t.Fatalf("unqueue bug = %+v", got)
 	}
@@ -861,21 +862,21 @@ func TestQueueUnqueueAPI(t *testing.T) {
 // reopens a blocked goal, and queues them only when asked to.
 func TestFileTreesAPI(t *testing.T) {
 	e := newAPI(t)
-	ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"url":"https://example.invalid/cmj/cardout"}`, 201)
-	ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"epic","subject":"Epic"}`, 201)
+	ok[core.Repo](t, e, "POST", "/api/v1/repos", `{"url":"https://example.invalid/cmj/cardout"}`, 201)
+	ok[core.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"epic","subject":"Epic"}`, 201)
 	for range 3 {
-		ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"story","subject":"Story","parent":"`+ka(1)+`"}`, 201)
+		ok[core.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"story","subject":"Story","parent":"`+ka(1)+`"}`, 201)
 	}
 	path := func(key string) string { return "/api/v1/cards/" + key + "/tree" }
 	type filed struct {
-		Roots []store.Node `json:"roots"`
+		Roots []core.Node `json:"roots"`
 	}
-	children := func(key string) []store.Node {
-		return ok[store.Node](t, e, "GET", path(key), "", 200).Children
+	children := func(key string) []core.Node {
+		return ok[core.Node](t, e, "GET", path(key), "", 200).Children
 	}
 	// last is the latest event of c, a card of a filed tree, which carries no activity itself.
-	last := func(c store.Card) store.Event {
-		full := ok[store.Card](t, e, "GET", "/api/v1/cards/"+c.Key, "", 200)
+	last := func(c core.Card) core.Event {
+		full := ok[core.Card](t, e, "GET", "/api/v1/cards/"+c.Key, "", 200)
 		return full.Activity[len(full.Activity)-1]
 	}
 	proposal := `[{"type":"task","subject":"one","summary":"s","ac":["a"]},{"type":"bug","subject":"two","ac":["b"],"depends_on":[]}]`
@@ -890,11 +891,11 @@ func TestFileTreesAPI(t *testing.T) {
 		if n.Card.Status != "initial" || n.Card.Parent == nil || *n.Card.Parent != ka(2) {
 			t.Errorf("filed card = %+v, want initial beneath %s", n.Card, ka(2))
 		}
-		if ev := ok[store.Card](t, e, "GET", "/api/v1/cards/"+n.Card.Key, "", 200).Activity[0]; n.Card.Activity != nil || ev.Kind != "created" || ev.Actor != localActor {
+		if ev := ok[core.Card](t, e, "GET", "/api/v1/cards/"+n.Card.Key, "", 200).Activity[0]; n.Card.Activity != nil || ev.Kind != "created" || ev.Actor != localActor {
 			t.Errorf("created event = %+v, want one by %+v", ev, localActor)
 		}
 	}
-	if g := ok[store.Card](t, e, "GET", "/api/v1/cards/"+ka(2), "", 200); g.Status == "blocked" {
+	if g := ok[core.Card](t, e, "GET", "/api/v1/cards/"+ka(2), "", 200); g.Status == "blocked" {
 		t.Errorf("goal still blocked: %+v", g)
 	}
 
@@ -955,7 +956,7 @@ func TestFileTreesAPI(t *testing.T) {
 
 type brokenStore struct{ store.Store }
 
-func (brokenStore) ListRepos(context.Context) ([]store.Repo, error) {
+func (brokenStore) ListRepos(context.Context) ([]core.Repo, error) {
 	return nil, errors.New("disk on fire")
 }
 

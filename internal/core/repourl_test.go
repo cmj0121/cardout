@@ -1,4 +1,6 @@
-package store
+// Tests of repository URL parsing.
+
+package core
 
 import (
 	"strings"

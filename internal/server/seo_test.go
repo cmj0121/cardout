@@ -12,6 +12,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
 )
 
@@ -28,7 +29,7 @@ func newSEO(t *testing.T, opts ...Option) *seoEnv {
 	path := filepath.Join(t.TempDir(), "cardout.db")
 	st := openStoreAt(t, path)
 	ctx := context.Background()
-	for _, r := range []store.NewRepo{
+	for _, r := range []core.NewRepo{
 		{URL: "https://example.invalid/cmj/cardout"},
 		{URL: "https://example.invalid/cmj/wisdom", Name: "cmj/wisdom<b>"},
 		{URL: "https://example.invalid/cmj/secret"},
@@ -37,7 +38,7 @@ func newSEO(t *testing.T, opts ...Option) *seoEnv {
 			t.Fatal(err)
 		}
 	}
-	if _, err := st.CreateCard(ctx, store.NewCard{Repo: repoB, Type: "task", Subject: "one"}, localActor); err != nil {
+	if _, err := st.CreateCard(ctx, core.NewCard{Repo: repoB, Type: "task", Subject: "one"}, localActor); err != nil {
 		t.Fatal(err)
 	}
 	return &seoEnv{h: newTestServer(zerolog.Nop(), st, opts...), st: st, path: path}
@@ -65,7 +66,7 @@ func (e *seoEnv) visibility(t *testing.T, hash, v string) {
 	t.Helper()
 	text := "version: 1\nrepo:\n  hash: " + hash + "\nseo:\n  visibility: " + v + "\n"
 	// only the default branch's .cardout.yaml makes a repository public
-	if _, _, err := e.st.SyncRules(context.Background(), hash, []byte(text), store.SourceRemote, store.Actor{Kind: "agent", Name: "claude"}); err != nil {
+	if _, _, err := e.st.SyncRules(context.Background(), hash, []byte(text), core.SourceRemote, core.Actor{Kind: "agent", Name: "claude"}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -242,7 +243,7 @@ func TestParsePublicURL(t *testing.T) {
 func TestLegacyRulesReadPrivateViaRESTAndMCP(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cardout.db")
 	st := openStoreAt(t, path)
-	if _, err := st.CreateRepo(context.Background(), store.NewRepo{URL: "https://example.invalid/cmj/legacy", Name: "legacy"}); err != nil {
+	if _, err := st.CreateRepo(context.Background(), core.NewRepo{URL: "https://example.invalid/cmj/legacy", Name: "legacy"}); err != nil {
 		t.Fatal(err)
 	}
 	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)")
@@ -256,13 +257,13 @@ func TestLegacyRulesReadPrivateViaRESTAndMCP(t *testing.T) {
 	}
 
 	e := &apiEnv{h: newTestServer(zerolog.Nop(), st), path: path}
-	if r := ok[store.Rules](t, e, "GET", "/api/v1/repos/"+repoA+"/rules", "", 200); r.Visibility != "private" || r.DefaultBranch != "trunk" {
+	if r := ok[core.Rules](t, e, "GET", "/api/v1/repos/"+repoA+"/rules", "", 200); r.Visibility != "private" || r.DefaultBranch != "trunk" {
 		t.Errorf("REST rules = %+v", r)
 	}
 
 	srv := httptest.NewServer(e.h)
 	t.Cleanup(srv.Close)
-	if r := call[store.Rules](t, mcpSession(t, srv.URL), "repo_rules", map[string]any{"repo": repoA}); r.Visibility != "private" || r.DefaultBranch != "trunk" {
+	if r := call[core.Rules](t, mcpSession(t, srv.URL), "repo_rules", map[string]any{"repo": repoA}); r.Visibility != "private" || r.DefaultBranch != "trunk" {
 		t.Errorf("MCP repo_rules = %+v", r)
 	}
 }

@@ -10,9 +10,11 @@ import (
 	"testing"
 
 	"github.com/pressly/goose/v3"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
-func depend(t *testing.T, s *SQL, key string, by Actor, deps ...string) Card {
+func depend(t *testing.T, s *SQL, key string, by core.Actor, deps ...string) core.Card {
 	t.Helper()
 	c, err := s.DependCard(context.Background(), key, deps, by)
 	if err != nil {
@@ -45,7 +47,7 @@ func TestDependCard(t *testing.T) {
 	giveAC(t, s, ka(5))
 	queue(t, s, ka(5))
 	_, err := s.DependCard(ctx, ka(5), []string{ka(4)}, agentA)
-	wantCode(t, err, Forbidden) // not held
+	wantCode(t, err, core.Forbidden) // not held
 	if c = depend(t, s, ka(5), hold(t, s, ka(5), agentA), ka(4)); last(c).Actor != agentA || c.Pick == nil {
 		t.Fatalf("agent depend = %+v", c)
 	}
@@ -61,30 +63,30 @@ func TestDependCardRejects(t *testing.T) {
 	for _, tc := range []struct {
 		key  string
 		deps []string
-		code Code
+		code core.Code
 	}{
-		{ka(3), []string{ka(99)}, NotFound},
-		{ka(3), []string{kb(1)}, CrossRepo},
-		{ka(3), []string{ka(3)}, Invalid},
-		{ka(3), []string{ka(2)}, Invalid},        // a story
-		{ka(3), []string{ka(8)}, Invalid},        // closed
-		{ka(3), []string{ka(4)}, Invalid},        // 4 waits on 3
-		{ka(3), []string{ka(7), ka(5)}, Invalid}, // 5 waits on 4 waits on 3
-		{ka(2), []string{ka(3)}, Invalid},        // a story cannot wait
-		{ka(7), []string{ka(3)}, Forbidden},      // merged
-		{ka(8), []string{ka(3)}, Forbidden},      // closed
+		{ka(3), []string{ka(99)}, core.NotFound},
+		{ka(3), []string{kb(1)}, core.CrossRepo},
+		{ka(3), []string{ka(3)}, core.Invalid},
+		{ka(3), []string{ka(2)}, core.Invalid},        // a story
+		{ka(3), []string{ka(8)}, core.Invalid},        // closed
+		{ka(3), []string{ka(4)}, core.Invalid},        // 4 waits on 3
+		{ka(3), []string{ka(7), ka(5)}, core.Invalid}, // 5 waits on 4 waits on 3
+		{ka(2), []string{ka(3)}, core.Invalid},        // a story cannot wait
+		{ka(7), []string{ka(3)}, core.Forbidden},      // merged
+		{ka(8), []string{ka(3)}, core.Forbidden},      // closed
 	} {
 		_, err := s.DependCard(ctx, tc.key, tc.deps, human)
-		if CodeOf(err) != tc.code {
+		if core.CodeOf(err) != tc.code {
 			t.Fatalf("%s on %v: %v, want %s", tc.key, tc.deps, err, tc.code)
 		}
 	}
-	many := make([]string, MaxDepends+1)
+	many := make([]string, core.MaxDepends+1)
 	for i := range many {
 		many[i] = ka(100 + i)
 	}
 	_, err := s.DependCard(ctx, ka(3), many, human)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	if c, _ := s.GetCard(ctx, ka(3)); len(c.DependsOn) != 0 {
 		t.Fatalf("a rejected dependency was stored: %v", c.DependsOn)
 	}
@@ -97,19 +99,19 @@ func TestDependsOnRefs(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
 	count := func() int {
-		list, _ := s.ListCards(ctx, CardFilter{Repo: repoA})
+		list, _ := s.ListCards(ctx, core.CardFilter{Repo: repoA})
 		return len(list)
 	}
-	task := func(subject, ref string, deps ...string) NewTree {
-		return NewTree{Type: "task", Subject: subject, Ref: ref, DependsOn: deps}
+	task := func(subject, ref string, deps ...string) core.NewTree {
+		return core.NewTree{Type: "task", Subject: subject, Ref: ref, DependsOn: deps}
 	}
 
 	// refs resolve to the cards filed earlier in the call, across roots, matched case-sensitively
-	nodes, err := s.FileTrees(ctx, repoA, new(ka(1)), []NewTree{
-		{Type: "story", Subject: "s", Ref: "story", Children: []NewTree{
+	nodes, err := s.FileTrees(ctx, repoA, new(ka(1)), []core.NewTree{
+		{Type: "story", Subject: "s", Ref: "story", Children: []core.NewTree{
 			task("T1", "t1"), task("T1 upper", "T1"), task("T2", "", " t1", "T1", ka(3)),
 		}},
-		{Type: "story", Subject: "s2", Children: []NewTree{task("T3", "", "t1")}},
+		{Type: "story", Subject: "s2", Children: []core.NewTree{task("T3", "", "t1")}},
 	}, false, human)
 	if err != nil {
 		t.Fatal(err)
@@ -125,21 +127,21 @@ func TestDependsOnRefs(t *testing.T) {
 	// a bad, repeated or forward ref files nothing; an unknown name is still not found
 	n := count()
 	for _, tc := range []struct {
-		roots []NewTree
-		code  Code
+		roots []core.NewTree
+		code  core.Code
 		text  string
 	}{
-		{[]NewTree{{Type: "story", Subject: "s", Children: []NewTree{task("a", "t1"), task("b", "t1")}}}, Invalid, "used twice"},
-		{[]NewTree{{Type: "story", Subject: "s", Ref: "x"}, {Type: "story", Subject: "s", Children: []NewTree{task("a", "x")}}}, Invalid, "used twice"},
-		{[]NewTree{{Type: "story", Subject: "s", Children: []NewTree{task("a", "1t")}}}, Invalid, `ref "1t"`},
-		{[]NewTree{{Type: "story", Subject: "s", Children: []NewTree{task("a", strings.Repeat("a", 33))}}}, Invalid, "ref"},
-		{[]NewTree{{Type: "story", Subject: "s", Children: []NewTree{task("a", "co-7")}}}, Invalid, "CO-"},
-		{[]NewTree{{Type: "story", Subject: "s", Children: []NewTree{task("a", "", "t2"), task("b", "t2")}}}, Invalid, "filed later"},
-		{[]NewTree{{Type: "story", Subject: "s", Children: []NewTree{task("a", "t1", "t1")}}}, Invalid, "filed later"},
-		{[]NewTree{{Type: "story", Subject: "s", Children: []NewTree{task("a", "t1"), task("b", "", "<T1>")}}}, NotFound, "<T1>"},
+		{[]core.NewTree{{Type: "story", Subject: "s", Children: []core.NewTree{task("a", "t1"), task("b", "t1")}}}, core.Invalid, "used twice"},
+		{[]core.NewTree{{Type: "story", Subject: "s", Ref: "x"}, {Type: "story", Subject: "s", Children: []core.NewTree{task("a", "x")}}}, core.Invalid, "used twice"},
+		{[]core.NewTree{{Type: "story", Subject: "s", Children: []core.NewTree{task("a", "1t")}}}, core.Invalid, `ref "1t"`},
+		{[]core.NewTree{{Type: "story", Subject: "s", Children: []core.NewTree{task("a", strings.Repeat("a", 33))}}}, core.Invalid, "ref"},
+		{[]core.NewTree{{Type: "story", Subject: "s", Children: []core.NewTree{task("a", "co-7")}}}, core.Invalid, "CO-"},
+		{[]core.NewTree{{Type: "story", Subject: "s", Children: []core.NewTree{task("a", "", "t2"), task("b", "t2")}}}, core.Invalid, "filed later"},
+		{[]core.NewTree{{Type: "story", Subject: "s", Children: []core.NewTree{task("a", "t1", "t1")}}}, core.Invalid, "filed later"},
+		{[]core.NewTree{{Type: "story", Subject: "s", Children: []core.NewTree{task("a", "t1"), task("b", "", "<T1>")}}}, core.NotFound, "<T1>"},
 	} {
 		_, err := s.FileTrees(ctx, repoA, new(ka(1)), tc.roots, false, human)
-		if CodeOf(err) != tc.code || !strings.Contains(err.Error(), tc.text) {
+		if core.CodeOf(err) != tc.code || !strings.Contains(err.Error(), tc.text) {
 			t.Errorf("%+v: %v, want %s with %q", tc.roots, err, tc.code, tc.text)
 		}
 	}
@@ -151,11 +153,11 @@ func TestDependsOnRefs(t *testing.T) {
 func TestDependsOnFiling(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
-	c := mustCreate(t, s, NewCard{Repo: repoA, Type: "task", Subject: "after", DependsOn: []string{ka(3), ka(4)}})
+	c := mustCreate(t, s, core.NewCard{Repo: repoA, Type: "task", Subject: "after", DependsOn: []string{ka(3), ka(4)}})
 	if !slices.Equal(c.DependsOn, []string{ka(3), ka(4)}) || last(c).Text != "Depends on "+ka(3)+", "+ka(4) {
 		t.Fatalf("filed = %v, %+v", c.DependsOn, last(c))
 	}
-	for _, in := range []NewCard{
+	for _, in := range []core.NewCard{
 		{Repo: repoA, Type: "story", Subject: "x", DependsOn: []string{ka(3)}},
 		{Repo: repoA, Type: "task", Subject: "x", DependsOn: []string{kb(1)}},
 		{Repo: repoA, Type: "task", Subject: "x", DependsOn: []string{ka(99)}},
@@ -165,29 +167,29 @@ func TestDependsOnFiling(t *testing.T) {
 		}
 	}
 
-	node, err := s.CreateTree(ctx, repoA, nil, NewTree{Type: "story", Subject: "s", Children: []NewTree{
+	node, err := s.CreateTree(ctx, repoA, nil, core.NewTree{Type: "story", Subject: "s", Children: []core.NewTree{
 		{Type: "task", Subject: "t", DependsOn: []string{ka(5)}},
 	}}, human)
 	if err != nil || !slices.Equal(node.Children[0].Card.DependsOn, []string{ka(5)}) {
 		t.Fatalf("tree = %+v, %v", node, err)
 	}
-	if _, err := s.CreateTree(ctx, repoA, nil, NewTree{Type: "task", Subject: "t", DependsOn: []string{ka(2)}}, human); CodeOf(err) != Invalid {
+	if _, err := s.CreateTree(ctx, repoA, nil, core.NewTree{Type: "task", Subject: "t", DependsOn: []string{ka(2)}}, human); core.CodeOf(err) != core.Invalid {
 		t.Fatalf("tree on a story = %v", err)
 	}
 
 	deps := []string{ka(8)}
-	if c, err = s.UpdateCard(ctx, ka(3), CardPatch{DependsOn: &deps}, human); err != nil || !slices.Equal(c.DependsOn, deps) || last(c).Kind != "edit" {
+	if c, err = s.UpdateCard(ctx, ka(3), core.CardPatch{DependsOn: &deps}, human); err != nil || !slices.Equal(c.DependsOn, deps) || last(c).Kind != "edit" {
 		t.Fatalf("patch = %v, %v", c.DependsOn, err)
 	}
 	cycle := []string{ka(3)}
-	_, err = s.UpdateCard(ctx, ka(8), CardPatch{DependsOn: &cycle}, human)
-	wantCode(t, err, Invalid)
+	_, err = s.UpdateCard(ctx, ka(8), core.CardPatch{DependsOn: &cycle}, human)
+	wantCode(t, err, core.Invalid)
 	story := "story"
-	_, err = s.UpdateCard(ctx, ka(3), CardPatch{Type: &story}, human)
-	wantCode(t, err, Invalid) // it has dependencies
-	_, err = s.UpdateCard(ctx, ka(8), CardPatch{Type: &story}, human)
-	wantCode(t, err, Invalid) // 3 depends on it
-	if _, err = s.UpdateCard(ctx, ka(4), CardPatch{Type: new("bug")}, human); err != nil {
+	_, err = s.UpdateCard(ctx, ka(3), core.CardPatch{Type: &story}, human)
+	wantCode(t, err, core.Invalid) // it has dependencies
+	_, err = s.UpdateCard(ctx, ka(8), core.CardPatch{Type: &story}, human)
+	wantCode(t, err, core.Invalid) // 3 depends on it
+	if _, err = s.UpdateCard(ctx, ka(4), core.CardPatch{Type: new("bug")}, human); err != nil {
 		t.Fatalf("task to bug: %v", err)
 	}
 }
@@ -207,7 +209,7 @@ func TestDependsOnDispatch(t *testing.T) {
 		t.Fatalf("waitingOn = %v", c.WaitingOn)
 	}
 	_, err := s.PickCard(ctx, a, nil, agentA)
-	wantCode(t, err, Forbidden)
+	wantCode(t, err, core.Forbidden)
 	if !strings.Contains(err.Error(), "waits on "+b) {
 		t.Fatalf("pick error = %v", err)
 	}
@@ -236,8 +238,8 @@ func TestDependsOnDispatch(t *testing.T) {
 
 	// Merged satisfies; anything short of a pass does not, and the card stays queued.
 	for _, status := range []string{"merged", "processing", "blocked", "closed"} {
-		dep := mustCreate(t, s, NewCard{Repo: repoA, Type: "task", Subject: "dep"})
-		w := mustCreate(t, s, NewCard{Repo: repoA, Type: "task", Subject: "w", AC: []string{"ok"}, DependsOn: []string{dep.Key}})
+		dep := mustCreate(t, s, core.NewCard{Repo: repoA, Type: "task", Subject: "dep"})
+		w := mustCreate(t, s, core.NewCard{Repo: repoA, Type: "task", Subject: "w", AC: []string{"ok"}, DependsOn: []string{dep.Key}})
 		setStatus(t, s, dep.Key, status)
 		setStatus(t, s, w.Key, "queued")
 		c, _ := s.GetCard(ctx, w.Key)
@@ -250,7 +252,7 @@ func TestDependsOnDispatch(t *testing.T) {
 		}
 		_, err := s.PickCard(ctx, w.Key, nil, agentA)
 		if waits {
-			wantCode(t, err, Forbidden)
+			wantCode(t, err, core.Forbidden)
 		} else if err != nil {
 			t.Fatalf("dependency %s: pick = %v", status, err)
 		}
@@ -306,19 +308,19 @@ func TestDependsOnClosedAfterMerge(t *testing.T) {
 				want = []string{dep}
 			}
 			got, _ := s.GetCard(ctx, w)
-			listed, err := s.ListCards(ctx, CardFilter{Repo: repoA})
+			listed, err := s.ListCards(ctx, core.CardFilter{Repo: repoA})
 			if err != nil {
 				t.Fatal(err)
 			}
-			i := slices.IndexFunc(listed, func(c Card) bool { return c.Key == w })
-			for _, c := range []Card{got, listed[i]} {
+			i := slices.IndexFunc(listed, func(c core.Card) bool { return c.Key == w })
+			for _, c := range []core.Card{got, listed[i]} {
 				if !slices.Equal(c.WaitingOn, want) || !slices.Equal(c.ClosedDeps, want) {
 					t.Fatalf("waitingOn = %v, closedDeps = %v, want %v", c.WaitingOn, c.ClosedDeps, want)
 				}
 			}
 			_, err = s.PickCard(ctx, w, nil, agentB)
 			if tc.waits {
-				wantCode(t, err, Forbidden)
+				wantCode(t, err, core.Forbidden)
 			} else if err != nil {
 				t.Fatalf("pick = %v", err)
 			}
@@ -330,7 +332,7 @@ func TestDependsOnClosedAfterMerge(t *testing.T) {
 func merge(t *testing.T, s *SQL, key string) {
 	t.Helper()
 	passed(t, s, key)
-	res, err := s.MergeCheck(context.Background(), repoA, MergeScan{Landed: []Landing{{Key: key}}, Checked: []string{key}}, System)
+	res, err := s.MergeCheck(context.Background(), repoA, core.MergeScan{Landed: []core.Landing{{Key: key}}, Checked: []string{key}}, core.System)
 	if err != nil || !slices.Equal(res.Merged, []string{key}) {
 		t.Fatalf("merge %s: %+v, %v", key, res, err)
 	}

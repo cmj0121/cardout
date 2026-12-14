@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/safego"
 )
 
@@ -24,7 +25,7 @@ func TestPostgresLeaderLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
-	if _, err := TryLeader(ctx, cfg); CodeOf(err) != Busy {
+	if _, err := TryLeader(ctx, cfg); core.CodeOf(err) != core.Busy {
 		t.Fatalf("second lock = %v, want busy", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

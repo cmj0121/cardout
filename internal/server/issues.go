@@ -11,8 +11,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
-	"github.com/cmj0121/cardout/internal/store"
 )
 
 // issuesTimeout caps listing a repository's open issues, every page included.
@@ -31,7 +31,7 @@ type issueImporter struct {
 // import.
 func (p *issueImporter) importIssues(c *gin.Context) {
 	if p.au == nil || p.gh == nil {
-		errorJSON(c, http.StatusNotFound, string(store.NotFound), "GitHub sign-in is not configured")
+		errorJSON(c, http.StatusNotFound, string(core.NotFound), "GitHub sign-in is not configured")
 		return
 	}
 	s, err := p.au.current(c.Request)
@@ -46,12 +46,12 @@ func (p *issueImporter) importIssues(c *gin.Context) {
 		p.fail(c, err)
 		return
 	}
-	var u store.RepoURL
+	var u core.RepoURL
 	if repo.URL != nil {
-		u, err = store.ParseRepoURL(*repo.URL)
+		u, err = core.ParseRepoURL(*repo.URL)
 	}
 	if repo.URL == nil || err != nil || !u.GitHub || u.Owner == "" {
-		errorJSON(c, http.StatusBadRequest, string(store.Invalid), "only a repository on github.com has GitHub issues to import")
+		errorJSON(c, http.StatusBadRequest, string(core.Invalid), "only a repository on github.com has GitHub issues to import")
 		return
 	}
 	token, inst, err := p.mc.creds.tokenOf(ctx, hash, u)
@@ -64,7 +64,7 @@ func (p *issueImporter) importIssues(c *gin.Context) {
 		return
 	}
 	if token == "" {
-		errorJSON(c, http.StatusConflict, string(store.Conflict),
+		errorJSON(c, http.StatusConflict, string(core.Conflict),
 			"this repository has no GitHub token: add one under Source, or sign in with GitHub to lend it yours")
 		return
 	}
@@ -83,13 +83,13 @@ func (p *issueImporter) importIssues(c *gin.Context) {
 		errorJSON(c, http.StatusBadGateway, "unavailable", issuesMessage(lctx, err))
 		return
 	}
-	in := make([]store.NewIssue, 0, len(issues))
+	in := make([]core.NewIssue, 0, len(issues))
 	for _, i := range issues {
 		if !i.PullRequest {
 			in = append(in, issueCard(i))
 		}
 	}
-	out, err := p.st.ImportIssues(ctx, hash, in, store.Actor{Kind: "human", Name: s.Login})
+	out, err := p.st.ImportIssues(ctx, hash, in, core.Actor{Kind: "human", Name: s.Login})
 	if err != nil {
 		p.fail(c, err)
 		return
@@ -121,7 +121,7 @@ var htmlComment = regexp.MustCompile(`(?s)<!--.*?-->`)
 
 // issueCard maps an issue onto a card: the title as subject, the body as summary, bug when
 // it carries a bug label and task otherwise, each cut to the card's limits.
-func issueCard(i gitsrc.Issue) store.NewIssue {
+func issueCard(i gitsrc.Issue) core.NewIssue {
 	subject := strings.Join(strings.Fields(i.Title), " ")
 	if subject == "" {
 		subject = "Issue #" + strconv.Itoa(i.Number)
@@ -133,11 +133,11 @@ func issueCard(i gitsrc.Issue) store.NewIssue {
 			break
 		}
 	}
-	return store.NewIssue{
-		Issue:   store.Issue{Number: i.Number, URL: i.URL},
+	return core.NewIssue{
+		Issue:   core.Issue{Number: i.Number, URL: i.URL},
 		Type:    typ,
-		Subject: cut(subject, store.MaxSubject),
-		Summary: cut(issueSummary(i.Body), store.MaxSummary),
+		Subject: cut(subject, core.MaxSubject),
+		Summary: cut(issueSummary(i.Body), core.MaxSummary),
 	}
 }
 

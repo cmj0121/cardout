@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // pgDSNEnv names a PostgreSQL database; when set, the suite runs again on it.
@@ -132,18 +134,18 @@ func TestConcurrentCreateAndMove(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 	addRepo(t, s, repoA, "a")
-	first := mustCreate(t, s, NewCard{Repo: repoA, Type: "task", Subject: "first"})
+	first := mustCreate(t, s, core.NewCard{Repo: repoA, Type: "task", Subject: "first"})
 	const n = 20
 	var wg sync.WaitGroup
 	errs := make(chan error, n)
 	for i := range n {
 		wg.Go(func() {
-			c, err := s.CreateCard(ctx, NewCard{Repo: repoA, Type: "task", Subject: fmt.Sprintf("c%d", i)}, human)
+			c, err := s.CreateCard(ctx, core.NewCard{Repo: repoA, Type: "task", Subject: fmt.Sprintf("c%d", i)}, human)
 			if err != nil {
 				errs <- fmt.Errorf("CreateCard %d: %w", i, err)
 				return
 			}
-			if _, err := s.MoveCard(ctx, c.Key, Target{Before: first.Key}, human); err != nil {
+			if _, err := s.MoveCard(ctx, c.Key, core.Target{Before: first.Key}, human); err != nil {
 				errs <- fmt.Errorf("MoveCard %s: %w", c.Key, err)
 			}
 		})
@@ -153,7 +155,7 @@ func TestConcurrentCreateAndMove(t *testing.T) {
 	for err := range errs {
 		t.Error(err)
 	}
-	cards, err := s.ListCards(ctx, CardFilter{Repo: repoA})
+	cards, err := s.ListCards(ctx, core.CardFilter{Repo: repoA})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +169,7 @@ func TestConcurrentCreateAndMove(t *testing.T) {
 		}
 		ids[c.ID] = true
 	}
-	slices.SortFunc(cards, func(a, b Card) int { return a.Rank - b.Rank })
+	slices.SortFunc(cards, func(a, b core.Card) int { return a.Rank - b.Rank })
 	wantRanks(t, cards)
 	if cards[n].Key != first.Key {
 		t.Fatalf("last card = %s, want %s", cards[n].Key, first.Key)
@@ -185,16 +187,16 @@ func TestConcurrentURLClaimConflicts(t *testing.T) {
 		u := fmt.Sprintf("https://example.invalid/race/r%d", i)
 		var wg sync.WaitGroup
 		var createErr, updateErr error
-		wg.Go(func() { _, createErr = s.CreateRepo(ctx, NewRepo{URL: u}) })
-		wg.Go(func() { _, updateErr = s.UpdateRepo(ctx, legacy, RepoPatch{SetURL: true, URL: u}) })
+		wg.Go(func() { _, createErr = s.CreateRepo(ctx, core.NewRepo{URL: u}) })
+		wg.Go(func() { _, updateErr = s.UpdateRepo(ctx, legacy, core.RepoPatch{SetURL: true, URL: u}) })
 		wg.Wait()
 		switch {
 		case createErr == nil && updateErr == nil:
 			t.Fatalf("round %d: both claimed %s", i, u)
 		case createErr == nil:
-			wantCode(t, updateErr, Conflict)
+			wantCode(t, updateErr, core.Conflict)
 		case updateErr == nil:
-			wantCode(t, createErr, Conflict)
+			wantCode(t, createErr, core.Conflict)
 		default:
 			t.Fatalf("round %d: create %v, update %v", i, createErr, updateErr)
 		}
@@ -206,7 +208,7 @@ func TestReopenKeepsData(t *testing.T) {
 	cfg := testDB(t)
 	s := openConfig(t, cfg)
 	addRepo(t, s, repoA, "a")
-	mustCreate(t, s, NewCard{Repo: repoA, Type: "task", Subject: "x"})
+	mustCreate(t, s, core.NewCard{Repo: repoA, Type: "task", Subject: "x"})
 	want, err := s.SchemaVersion(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -302,11 +304,11 @@ func TestWriteLockTimeoutIsBusy(t *testing.T) {
 	ran := false
 	start := time.Now()
 	err = s.write(ctx, key, func(*sql.Tx) error { ran = true; return nil })
-	wantCode(t, err, Busy)
+	wantCode(t, err, core.Busy)
 	if ran {
 		t.Error("fn ran without the lock")
 	}
-	if e := (*Error)(nil); errors.As(err, &e) && strings.Contains(e.Message, key) {
+	if e := (*core.Error)(nil); errors.As(err, &e) && strings.Contains(e.Message, key) {
 		t.Errorf("message %q names the key", e.Message)
 	}
 	if d := time.Since(start); d > 5*time.Second {

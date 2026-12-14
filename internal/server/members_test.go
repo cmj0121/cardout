@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
-	"github.com/cmj0121/cardout/internal/store"
 )
 
 // memberAPI finds the GitHub accounts octocat, hubot, monalisa and ghost.
@@ -30,7 +30,7 @@ func members(t *testing.T, rec *httptest.ResponseRecorder) []string {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
-	var list []store.Member
+	var list []core.Member
 	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func (c svcCaller) do(t *testing.T, method, path, body string, cookie *http.Cook
 
 func (e *wsEnv) signIn(t *testing.T, login string) *http.Cookie {
 	t.Helper()
-	v, err := e.st.SignIn(context.Background(), store.GitHubAccount{UserID: ghID(login), Login: login, Name: login, Token: "gho_" + login}, time.Hour)
+	v, err := e.st.SignIn(context.Background(), core.GitHubAccount{UserID: ghID(login), Login: login, Name: login, Token: "gho_" + login}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,9 +79,9 @@ func TestMembersAPI(t *testing.T) {
 
 	// an owner adds by GitHub login, at once and identified by the user id
 	rec := e.as(t, e.owner, "POST", base, `{"login":"MonaLisa","role":"admin"}`)
-	var added store.Member
+	var added core.Member
 	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &added) != nil ||
-		added != (store.Member{UserID: ghID("monalisa"), Login: "monalisa", Role: "admin"}) {
+		added != (core.Member{UserID: ghID("monalisa"), Login: "monalisa", Role: "admin"}) {
 		t.Fatalf("add = %d %s", rec.Code, rec.Body)
 	}
 	wantError(t, e.as(t, e.owner, "POST", base, `{"login":"monalisa"}`), http.StatusConflict, "conflict")
@@ -190,7 +190,7 @@ func TestMembersInServiceMode(t *testing.T) {
 	if rec := c.do(t, "GET", "/api/v1/repos", "", e.other); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("mallory before joining = %d", rec.Code)
 	}
-	if _, err := e.st.AddMember(ctx, store.DefaultWorkspace, store.RoleOwner, store.Member{UserID: ghID("mallory"), Login: "mallory", Role: store.RoleViewer}); err != nil {
+	if _, err := e.st.AddMember(ctx, core.DefaultWorkspace, core.RoleOwner, core.Member{UserID: ghID("mallory"), Login: "mallory", Role: core.RoleViewer}); err != nil {
 		t.Fatal(err)
 	}
 	if rec := c.do(t, "GET", "/api/v1/repos", "", e.other); rec.Code != http.StatusOK {
@@ -228,8 +228,8 @@ func TestServiceSignInMembers(t *testing.T) {
 	if rec := e.callback(t, "code="+testCode+"&state="+loc.Query().Get("state"), ck); rec.Code != http.StatusFound {
 		t.Fatalf("owner callback = %d", rec.Code)
 	}
-	list, err := e.st.ListMembers(context.Background(), store.DefaultWorkspace)
-	if err != nil || !slices.Equal(list, []store.Member{{UserID: octocat.ID, Login: "octocat", Role: store.RoleOwner}}) {
+	list, err := e.st.ListMembers(context.Background(), core.DefaultWorkspace)
+	if err != nil || !slices.Equal(list, []core.Member{{UserID: octocat.ID, Login: "octocat", Role: core.RoleOwner}}) {
 		t.Fatalf("default's members = %+v, %v", list, err)
 	}
 
@@ -239,7 +239,7 @@ func TestServiceSignInMembers(t *testing.T) {
 	if rec := e.callback(t, "code="+testCode+"&state="+loc.Query().Get("state"), ck); rec.Code != http.StatusForbidden {
 		t.Fatalf("callback of an account in no workspace = %d, want 403", rec.Code)
 	}
-	if _, err := e.st.AddMember(context.Background(), store.DefaultWorkspace, store.RoleOwner, store.Member{UserID: mallory.ID, Login: "mallory", Role: store.RoleMember}); err != nil {
+	if _, err := e.st.AddMember(context.Background(), core.DefaultWorkspace, core.RoleOwner, core.Member{UserID: mallory.ID, Login: "mallory", Role: core.RoleMember}); err != nil {
 		t.Fatal(err)
 	}
 	ck, loc = e.start(t, "#/board")
@@ -251,7 +251,7 @@ func TestServiceSignInMembers(t *testing.T) {
 	if rec := e.do(t, req{path: "/api/v1/repos", cookies: []*http.Cookie{s}}); rec.Code != http.StatusOK {
 		t.Fatalf("member /api/v1/repos = %d", rec.Code)
 	}
-	if list, err := e.st.ListMembers(context.Background(), store.DefaultWorkspace); err != nil || len(list) != 1 || list[0].Role != store.RoleMember {
+	if list, err := e.st.ListMembers(context.Background(), core.DefaultWorkspace); err != nil || len(list) != 1 || list[0].Role != core.RoleMember {
 		t.Fatalf("a member's sign-in changed the members: %+v, %v", list, err)
 	}
 	// a member may connect an application too, within their own workspaces

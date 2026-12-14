@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/pressly/goose/v3"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // doneStory2 ends story 2's children with one merged: 3 and 4 merged, 5 closed.
@@ -65,26 +67,26 @@ func TestGoalPickOnlyWhileVerifying(t *testing.T) {
 		t.Fatalf("story = %s", st)
 	}
 	_, err := s.PickCard(ctx, ka(2), nil, agentA)
-	wantCode(t, err, Forbidden)
+	wantCode(t, err, core.Forbidden)
 	doneStory2(t, s)
 	c := mustPick(t, s, ka(2), agentA)
 	if c.Status != "verifying" || c.Pick == nil || c.PickToken == "" {
 		t.Fatalf("picked story = %+v", c)
 	}
 	_, err = s.PickCard(ctx, ka(2), nil, agentB)
-	wantCode(t, err, Conflict)
+	wantCode(t, err, core.Conflict)
 	// The epic is still in progress: story 6 and task 8 have not ended.
 	_, err = s.PickCard(ctx, ka(1), nil, agentB)
-	wantCode(t, err, Forbidden)
+	wantCode(t, err, core.Forbidden)
 
 	s2 := fixture(t)
 	doneStory2(t, s2)
 	setStatus(t, s2, ka(2), "blocked")
 	_, err = s2.PickCard(ctx, ka(2), nil, agentA)
-	wantCode(t, err, Forbidden)
+	wantCode(t, err, core.Forbidden)
 	setStatus(t, s2, ka(2), "merged")
 	_, err = s2.PickCard(ctx, ka(2), nil, agentA)
-	wantCode(t, err, Forbidden)
+	wantCode(t, err, core.Forbidden)
 }
 
 func TestGoalPickWithoutACBlocks(t *testing.T) {
@@ -103,9 +105,9 @@ func TestGoalPass(t *testing.T) {
 	doneStory2(t, s)
 	claude := hold(t, s, ka(2), agentA)
 	_, err := s.SetStatus(ctx, ka(2), "processing", "back", claude)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	_, err = s.FailVerify(ctx, ka(2), "gap", claude)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	evidence := "- AC 1: yes, `go test` passes"
 	c, err := s.PassCard(ctx, ka(2), evidence, claude)
 	if err != nil {
@@ -126,14 +128,14 @@ func TestGoalBlockAndReopen(t *testing.T) {
 	ctx := context.Background()
 	giveAC(t, s, ka(2))
 	doneStory2(t, s)
-	before, _ := s.ListCards(ctx, CardFilter{Repo: repoA})
+	before, _ := s.ListCards(ctx, core.CardFilter{Repo: repoA})
 	claude := hold(t, s, ka(2), agentA)
 	gaps := "## 未達成的 AC\n\n- AC 1: no test\n\n```json\n[{\"type\":\"task\",\"subject\":\"Add the test\",\"summary\":\"why\",\"ac\":[\"a test covers it\"]}]\n```"
 	c, err := s.BlockCard(ctx, ka(2), gaps, "", claude)
 	if err != nil || c.Status != "blocked" || c.Pick != nil || last(c).Text != gaps || last(c).Kind != "block" {
 		t.Fatalf("blocked story = %+v, %v", c, err)
 	}
-	after, _ := s.ListCards(ctx, CardFilter{Repo: repoA})
+	after, _ := s.ListCards(ctx, core.CardFilter{Repo: repoA})
 	if len(after) != len(before) {
 		t.Fatalf("blocking filed cards: %d -> %d", len(before), len(after))
 	}
@@ -141,7 +143,7 @@ func TestGoalBlockAndReopen(t *testing.T) {
 		t.Fatalf("epic over a blocked story = %s", st)
 	}
 
-	task := mustCreate(t, s, NewCard{Repo: repoA, Type: "task", Subject: "fill the gap", Parent: new(ka(2))})
+	task := mustCreate(t, s, core.NewCard{Repo: repoA, Type: "task", Subject: "fill the gap", Parent: new(ka(2))})
 	got, _ := s.GetCard(ctx, ka(2))
 	if got.Status != "queued" || last(got).Kind != "edit" {
 		t.Fatalf("story after a new task = %s, last %+v", got.Status, last(got))
@@ -158,7 +160,7 @@ func TestGoalReopenedWhileVerifying(t *testing.T) {
 	giveAC(t, s, ka(2))
 	doneStory2(t, s)
 	hold(t, s, ka(2), agentA)
-	if _, err := s.CreateTree(ctx, repoA, new(ka(2)), NewTree{Type: "task", Subject: "more"}, human); err != nil {
+	if _, err := s.CreateTree(ctx, repoA, new(ka(2)), core.NewTree{Type: "task", Subject: "more"}, human); err != nil {
 		t.Fatal(err)
 	}
 	c, _ := s.GetCard(ctx, ka(2))
@@ -174,7 +176,7 @@ func TestGoalReopenedByMove(t *testing.T) {
 	setStatus(t, s, ka(2), "merged")
 	setStatus(t, s, ka(7), "merged")
 	setStatus(t, s, ka(6), "merged")
-	if _, err := s.UpdateCard(ctx, ka(8), CardPatch{SetParent: true, Parent: new(ka(6))}, human); err != nil {
+	if _, err := s.UpdateCard(ctx, ka(8), core.CardPatch{SetParent: true, Parent: new(ka(6))}, human); err != nil {
 		t.Fatal(err)
 	}
 	if st := statusOf(t, s, ka(6)); st != "queued" {
@@ -191,7 +193,7 @@ func TestGoalUnblock(t *testing.T) {
 	doneStory2(t, s)
 	setStatus(t, s, ka(2), "blocked")
 	_, err := s.Unblock(ctx, ka(2), "queued", "go", human)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	c, err := s.Unblock(ctx, ka(2), "verifying", "verify again", human)
 	if err != nil || c.Status != "verifying" || last(c).From != "blocked" || last(c).To != "verifying" {
 		t.Fatalf("unblock to verifying = %+v, %v", c, err)
@@ -202,7 +204,7 @@ func TestGoalUnblock(t *testing.T) {
 		t.Fatalf("unblock to merged = %+v, %v", c, err)
 	}
 	_, err = s.Unblock(ctx, ka(3), "merged", "no", human)
-	wantCode(t, err, Forbidden)
+	wantCode(t, err, core.Forbidden)
 }
 
 // goalsProvider is a goose provider over the embedded migrations with the Go ones registered.

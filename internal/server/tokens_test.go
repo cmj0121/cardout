@@ -15,6 +15,7 @@ import (
 	"github.com/rs/zerolog"
 	"golang.org/x/oauth2"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store"
 )
@@ -41,15 +42,15 @@ func newTokEnv(t *testing.T) *tokEnv {
 	st := openStoreAt(t, path, store.WithSecret(box))
 	ctx := context.Background()
 	session := func(login, ownerEmail string) *http.Cookie {
-		v, err := st.SignIn(ctx, store.GitHubAccount{UserID: ghID(login), Login: login, Name: login, Token: "gho_" + login, OwnerEmail: ownerEmail}, time.Hour)
+		v, err := st.SignIn(ctx, core.GitHubAccount{UserID: ghID(login), Login: login, Name: login, Token: "gho_" + login, OwnerEmail: ownerEmail}, time.Hour)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return &http.Cookie{Name: sessionCookie, Value: v}
 	}
-	var repos []store.Repo
+	var repos []core.Repo
 	for _, u := range []string{"https://example.invalid/o/one", "https://example.invalid/o/two"} {
-		r, err := st.CreateRepo(ctx, store.NewRepo{URL: u})
+		r, err := st.CreateRepo(ctx, core.NewRepo{URL: u})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -57,21 +58,21 @@ func newTokEnv(t *testing.T) *tokEnv {
 	}
 	var keys []string
 	for _, r := range repos {
-		c, err := st.CreateCard(ctx, store.NewCard{Repo: r.Hash, Type: "task", Subject: "work " + r.Hash}, store.Actor{Kind: "human", Name: "octocat"})
+		c, err := st.CreateCard(ctx, core.NewCard{Repo: r.Hash, Type: "task", Subject: "work " + r.Hash}, core.Actor{Kind: "human", Name: "octocat"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		keys = append(keys, c.Key)
 	}
-	if err := st.EnsureOwner(ctx, store.DefaultWorkspace, ghID("octocat"), "octocat"); err != nil {
+	if err := st.EnsureOwner(ctx, core.DefaultWorkspace, ghID("octocat"), "octocat"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.AddMember(ctx, store.DefaultWorkspace, store.RoleOwner, store.Member{UserID: ghID("hubot"), Login: "hubot", Role: store.RoleMember}); err != nil {
+	if _, err := st.AddMember(ctx, core.DefaultWorkspace, core.RoleOwner, core.Member{UserID: ghID("hubot"), Login: "hubot", Role: core.RoleMember}); err != nil {
 		t.Fatal(err)
 	}
-	for r, access := range map[string]string{repos[0].Hash: store.AccessWrite, repos[1].Hash: store.AccessRead} {
-		g := store.Grant{SubjectKind: store.GrantMember, Subject: strconv.FormatInt(ghID("hubot"), 10), Repo: r, Access: access}
-		if _, err := st.SetGrant(ctx, store.DefaultWorkspace, g); err != nil {
+	for r, access := range map[string]string{repos[0].Hash: core.AccessWrite, repos[1].Hash: core.AccessRead} {
+		g := core.Grant{SubjectKind: core.GrantMember, Subject: strconv.FormatInt(ghID("hubot"), 10), Repo: r, Access: access}
+		if _, err := st.SetGrant(ctx, core.DefaultWorkspace, g); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -117,7 +118,7 @@ func (e *tokEnv) bearer(t *testing.T, token, method, path, body string) *httptes
 }
 
 // mint creates an agent token for the person signed in with cookie and returns its value.
-func (e *tokEnv) mint(t *testing.T, cookie *http.Cookie, path, body string) (store.AgentToken, string) {
+func (e *tokEnv) mint(t *testing.T, cookie *http.Cookie, path, body string) (core.AgentToken, string) {
 	t.Helper()
 	rec := e.board(t, cookie, "POST", path, body)
 	var out createdToken
@@ -133,7 +134,7 @@ func (e *tokEnv) mint(t *testing.T, cookie *http.Cookie, path, body string) (sto
 func TestAgentTokensAPI(t *testing.T) {
 	e := newTokEnv(t)
 	tok, value := e.mint(t, e.hubot, "/api/v1/tokens", `{"name":"ci","access":"write","allRepos":true,"expiresInDays":7}`)
-	if tok.Login != "hubot" || !tok.AllRepos || tok.Access != store.AccessWrite || !strings.HasPrefix(value, store.AgentTokenPrefix) {
+	if tok.Login != "hubot" || !tok.AllRepos || tok.Access != core.AccessWrite || !strings.HasPrefix(value, core.AgentTokenPrefix) {
 		t.Fatalf("created %+v %q", tok, value)
 	}
 	rec := e.board(t, e.hubot, "GET", "/api/v1/tokens", "")
@@ -199,7 +200,7 @@ func TestAgentTokenIsNotASession(t *testing.T) {
 	if rec := e.bearer(t, value, "GET", "/skill/", ""); rec.Code != http.StatusOK {
 		t.Fatalf("agent token on the skill = %d, want 200", rec.Code)
 	}
-	if rec := e.bearer(t, store.AgentTokenPrefix+"forged", "GET", "/api/v1/repos", ""); rec.Code != http.StatusUnauthorized {
+	if rec := e.bearer(t, core.AgentTokenPrefix+"forged", "GET", "/api/v1/repos", ""); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("forged token = %d, want 401", rec.Code)
 	}
 }
@@ -216,7 +217,7 @@ func TestAgentTokenScope(t *testing.T) {
 	// what each sees
 	for token, want := range map[string]int{all: 2, reader: 2, only2: 1} {
 		rec := e.bearer(t, token, "GET", "/api/v1/repos", "")
-		var repos []store.Repo
+		var repos []core.Repo
 		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &repos) != nil || len(repos) != want {
 			t.Fatalf("repos = %d %s, want %d", rec.Code, rec.Body, want)
 		}
@@ -241,7 +242,7 @@ func TestAgentTokenScope(t *testing.T) {
 	wantError(t, e.bearer(t, all, "POST", "/api/v1/repos/"+e.r2+"/cards", card), http.StatusConflict, "forbidden")
 	wantError(t, e.bearer(t, only2, "POST", "/api/v1/repos/"+e.r2+"/cards", card), http.StatusConflict, "forbidden")
 	rec := e.bearer(t, all, "POST", "/api/v1/repos/"+e.r1+"/cards", card)
-	c := created[store.Card](t, rec)
+	c := created[core.Card](t, rec)
 	if got := c.Activity[0].Actor; got.Name != "ci" || got.Member != "hubot" {
 		t.Fatalf("the token's event actor = %+v, want hubot / ci", got)
 	}
@@ -291,7 +292,7 @@ func TestOwnerAgentTokenManages(t *testing.T) {
 	wantError(t, e.bearer(t, part, "POST", "/api/v1/repos/"+e.r2+"/cards", `{"type":"task","subject":"x"}`), http.StatusNotFound, "not_found")
 
 	rec = e.bearer(t, svcToken, "GET", "/api/v1/repos", "")
-	var repos []store.Repo
+	var repos []core.Repo
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &repos) != nil || len(repos) != 2 {
 		t.Fatalf("CARDOUT_TOKEN repos = %d %s", rec.Code, rec.Body)
 	}
@@ -349,8 +350,8 @@ func TestAgentTokenOverMCP(t *testing.T) {
 	if len(list.Cards) != 2 {
 		t.Fatalf("card_list = %+v, want both repos' cards", list.Cards)
 	}
-	filed := call[store.Card](t, w, "card_file", map[string]any{"agent": "claude-1", "repo": e.r1, "type": "task", "subject": "via mcp"})
-	got := call[store.Card](t, w, "card_get", map[string]any{"key": filed.Key})
+	filed := call[core.Card](t, w, "card_file", map[string]any{"agent": "claude-1", "repo": e.r1, "type": "task", "subject": "via mcp"})
+	got := call[core.Card](t, w, "card_get", map[string]any{"key": filed.Key})
 	if a := got.Activity[0].Actor; a.Kind != "agent" || a.Name != "claude-1" || a.Member != "hubot" {
 		t.Fatalf("card_file actor = %+v, want hubot / claude-1", a)
 	}

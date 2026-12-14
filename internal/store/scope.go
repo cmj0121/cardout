@@ -3,9 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
-	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // scopeKey carries, in a context, the workspace a request may see.
@@ -29,19 +30,6 @@ func WorkspaceOf(ctx context.Context) (id int64, ok bool) {
 // granteeKey carries, in a context, the member or token whose repo grants limit what it sees.
 type granteeKey struct{}
 
-// Grantee is who a grant is given to: a workspace member (Subject is their GitHub user id) or
-// an agent token (Subject is its id).
-type Grantee struct {
-	Kind    string
-	Subject string
-}
-
-// subjectPattern is what a grant's subject may hold; it is written into SQL inline.
-var subjectPattern = regexp.MustCompile(`^[0-9A-Za-z_-]{1,64}$`)
-
-// validSubject reports whether subject may be a grant's subject.
-func validSubject(subject string) bool { return subjectPattern.MatchString(subject) }
-
 // AsGrantee limits ctx, scoped to a workspace, to the repositories granted to kind (GrantMember
 // or GrantToken) subject: the others answer as missing, from every list and count too. Owners and
 // admins see every repository, so their requests carry no member grantee. Each call adds to the
@@ -49,21 +37,21 @@ func validSubject(subject string) bool { return subjectPattern.MatchString(subje
 // what is granted both to it and to its member.
 func AsGrantee(ctx context.Context, kind, subject string) context.Context {
 	prev := grantees(ctx)
-	next := make([]Grantee, len(prev), len(prev)+1)
+	next := make([]core.Grantee, len(prev), len(prev)+1)
 	copy(next, prev)
-	return context.WithValue(ctx, granteeKey{}, append(next, Grantee{Kind: kind, Subject: subject}))
+	return context.WithValue(ctx, granteeKey{}, append(next, core.Grantee{Kind: kind, Subject: subject}))
 }
 
 // GranteeOf returns the first grantee ctx is limited to; ok is false when it sees every repository.
-func GranteeOf(ctx context.Context) (g Grantee, ok bool) {
+func GranteeOf(ctx context.Context) (g core.Grantee, ok bool) {
 	if list := grantees(ctx); len(list) > 0 {
 		return list[0], true
 	}
-	return Grantee{}, false
+	return core.Grantee{}, false
 }
 
-func grantees(ctx context.Context) []Grantee {
-	list, _ := ctx.Value(granteeKey{}).([]Grantee)
+func grantees(ctx context.Context) []core.Grantee {
+	list, _ := ctx.Value(granteeKey{}).([]core.Grantee)
 	return list
 }
 
@@ -73,7 +61,7 @@ func grantScope(ctx context.Context, col string) string {
 	ws, _ := WorkspaceOf(ctx)
 	var out strings.Builder
 	for _, g := range grantees(ctx) {
-		if (g.Kind != GrantMember && g.Kind != GrantToken) || !validSubject(g.Subject) {
+		if (g.Kind != core.GrantMember && g.Kind != core.GrantToken) || !core.ValidSubject(g.Subject) {
 			return " AND FALSE"
 		}
 		out.WriteString(" AND " + col + " IN (SELECT repo FROM repo_grants WHERE workspace_id = " + strconv.FormatInt(ws, 10) +

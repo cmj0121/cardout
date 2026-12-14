@@ -14,13 +14,14 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
 )
 
 const mcURL = "https://github.com/cmj/cardout"
 
-var worker = store.Actor{Kind: "agent", Name: "claude"}
+var worker = core.Actor{Kind: "agent", Name: "claude"}
 
 // mcEnv is a MergeChecker over a store whose clock and the checker's are the same settable time.
 type mcEnv struct {
@@ -31,12 +32,12 @@ type mcEnv struct {
 	mc  *MergeChecker
 	ctx context.Context
 
-	held map[string]store.Actor // card key -> worker carrying its pick token
+	held map[string]core.Actor // card key -> worker carrying its pick token
 }
 
 func newMCEnv(t *testing.T, rules string) *mcEnv {
 	t.Helper()
-	e := &mcEnv{at: time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC), rd: newFakeReader(), ctx: context.Background(), held: map[string]store.Actor{}}
+	e := &mcEnv{at: time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC), rd: newFakeReader(), ctx: context.Background(), held: map[string]core.Actor{}}
 	st := openStoreAt(t, filepath.Join(t.TempDir(), "cardout.db"), store.WithClock(e.now))
 	b := NewBroker(zerolog.Nop())
 	e.st = Notifying(st, b)
@@ -45,7 +46,7 @@ func newMCEnv(t *testing.T, rules string) *mcEnv {
 	if rules != "" {
 		e.rd.setFile(mcURL, rules)
 	}
-	if _, err := e.st.CreateRepo(e.ctx, store.NewRepo{URL: mcURL}); err != nil {
+	if _, err := e.st.CreateRepo(e.ctx, core.NewRepo{URL: mcURL}); err != nil {
 		t.Fatal(err)
 	}
 	return e
@@ -81,7 +82,7 @@ func (e *mcEnv) passed(t *testing.T, base *string) string {
 // verifying files a task and moves it to verifying with verify base base.
 func (e *mcEnv) verifying(t *testing.T, base *string) string {
 	t.Helper()
-	c, err := e.st.CreateCard(e.ctx, store.NewCard{Repo: repoA, Type: "task", Subject: "task", AC: []string{"done"}}, worker)
+	c, err := e.st.CreateCard(e.ctx, core.NewCard{Repo: repoA, Type: "task", Subject: "task", AC: []string{"done"}}, worker)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +127,7 @@ func (e *mcEnv) check(t *testing.T) {
 	}
 }
 
-func (e *mcEnv) card(t *testing.T, key string) store.Card {
+func (e *mcEnv) card(t *testing.T, key string) core.Card {
 	t.Helper()
 	c, err := e.st.GetCard(e.ctx, key)
 	if err != nil {
@@ -135,7 +136,7 @@ func (e *mcEnv) card(t *testing.T, key string) store.Card {
 	return c
 }
 
-func (e *mcEnv) repo(t *testing.T) store.Repo {
+func (e *mcEnv) repo(t *testing.T) core.Repo {
 	t.Helper()
 	r, err := findRepo(e.ctx, e.st, repoA)
 	if err != nil {
@@ -166,10 +167,10 @@ func TestMergeCheckIgnoresTrailerBeforeVerifyBase(t *testing.T) {
 		t.Fatalf("after later PR: status %s", c.Status)
 	}
 	last := c.Activity[len(c.Activity)-1]
-	if last.Kind != "merge" || last.Actor != store.System {
+	if last.Kind != "merge" || last.Actor != core.System {
 		t.Fatalf("merge event = %+v", last)
 	}
-	if r := e.repo(t); r.ReadStatus != store.ReadOK {
+	if r := e.repo(t); r.ReadStatus != core.ReadOK {
 		t.Fatalf("read status = %s", r.ReadStatus)
 	}
 }
@@ -196,15 +197,15 @@ func TestMergeCheckIssueLinkedCard(t *testing.T) {
 	e := newMCEnv(t, "")
 	e.rd.push(mcURL, e.commit(1))
 	base := sha(1)
-	human := store.Actor{Kind: "human", Name: "local"}
-	out, err := e.st.ImportIssues(e.ctx, repoA, []store.NewIssue{{
-		Issue: store.Issue{Number: 12, URL: mcURL + "/issues/12"}, Type: "task", Subject: "linked",
+	human := core.Actor{Kind: "human", Name: "local"}
+	out, err := e.st.ImportIssues(e.ctx, repoA, []core.NewIssue{{
+		Issue: core.Issue{Number: 12, URL: mcURL + "/issues/12"}, Type: "task", Subject: "linked",
 	}}, human)
 	if err != nil || len(out.Imported) != 1 {
 		t.Fatalf("ImportIssues = %+v, %v", out, err)
 	}
 	key := out.Imported[0].Key
-	if _, err := e.st.UpdateCard(e.ctx, key, store.CardPatch{AC: &[]string{"done"}}, human); err != nil {
+	if _, err := e.st.UpdateCard(e.ctx, key, core.CardPatch{AC: &[]string{"done"}}, human); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.st.QueueCard(e.ctx, key, "", human); err != nil {
@@ -269,7 +270,7 @@ func TestMergeCheckBaseGone(t *testing.T) {
 	ok := e.passed(t, &base)
 	e.rd.push(mcURL, e.commit(2, ok))
 	e.check(t)
-	if r := e.repo(t); r.ReadStatus != store.ReadOK {
+	if r := e.repo(t); r.ReadStatus != core.ReadOK {
 		t.Fatalf("read status = %s %v", r.ReadStatus, r.LastReadError)
 	}
 	if c := e.card(t, ok); c.Status != "merged" {
@@ -293,7 +294,7 @@ func TestMergeCheckShortBaseGone(t *testing.T) {
 	e := newMCEnv(t, "")
 	e.rd.push(mcURL, e.commit(1))
 	short := "abc"
-	due := []store.Card{{Key: "CO-1", CreatedAt: e.now().Format(time.RFC3339), VerifyBase: &short}}
+	due := []core.Card{{Key: "CO-1", CreatedAt: e.now().Format(time.RFC3339), VerifyBase: &short}}
 	sc, _, err := e.mc.landed(e.ctx, gitsrc.Source{URL: mcURL}, "main", "Cardout", due)
 	if err != nil {
 		t.Fatal(err)
@@ -308,11 +309,11 @@ func TestMergeCheckLandedMustStillMatch(t *testing.T) {
 	base, other := sha(1), sha(2)
 	key := e.passed(t, &base)
 	unpassed := e.verifying(t, &base)
-	scan := store.MergeScan{
-		Landed:  []store.Landing{{Key: key, Base: &other}, {Key: unpassed, Base: &base}},
+	scan := core.MergeScan{
+		Landed:  []core.Landing{{Key: key, Base: &other}, {Key: unpassed, Base: &base}},
 		Checked: []string{key},
 	}
-	res, err := e.st.MergeCheck(e.ctx, repoA, scan, store.System)
+	res, err := e.st.MergeCheck(e.ctx, repoA, scan, core.System)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,13 +323,13 @@ func TestMergeCheckLandedMustStillMatch(t *testing.T) {
 	if c := e.card(t, key); c.Status != "verifying" || c.MergeChecks != 0 {
 		t.Fatalf("stale scan changed the card: status %s, checks %d", c.Status, c.MergeChecks)
 	}
-	scan.Landed = []store.Landing{{Key: key, Base: &base}}
-	if res, err = e.st.MergeCheck(e.ctx, repoA, scan, store.System); err != nil || len(res.Merged) != 1 {
+	scan.Landed = []core.Landing{{Key: key, Base: &base}}
+	if res, err = e.st.MergeCheck(e.ctx, repoA, scan, core.System); err != nil || len(res.Merged) != 1 {
 		t.Fatalf("current scan = %+v, %v", res, err)
 	}
 	null := e.passed(t, nil)
-	scan = store.MergeScan{Landed: []store.Landing{{Key: null, Base: &base}}}
-	if res, _ = e.st.MergeCheck(e.ctx, repoA, scan, store.System); len(res.Merged) != 0 {
+	scan = core.MergeScan{Landed: []core.Landing{{Key: null, Base: &base}}}
+	if res, _ = e.st.MergeCheck(e.ctx, repoA, scan, core.System); len(res.Merged) != 0 {
 		t.Fatalf("base set on a NULL-base card merged it: %+v", res)
 	}
 }
@@ -421,7 +422,7 @@ func TestCloseLandedBaseKeepsStack(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	closed, err := e.mc.closeCard(e.ctx, base, "PR merged", store.Actor{Kind: "human", Name: "local"})
+	closed, err := e.mc.closeCard(e.ctx, base, "PR merged", core.Actor{Kind: "human", Name: "local"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,7 +441,7 @@ func TestCloseLandedBaseKeepsStack(t *testing.T) {
 // stacked card, unblocked and back in verifying, keeps its verify base and merges on the trailer
 // that landed before its new move to verifying.
 func TestCloseUnlandedBaseBlocksStack(t *testing.T) {
-	human := store.Actor{Kind: "human", Name: "local"}
+	human := core.Actor{Kind: "human", Name: "local"}
 	for _, unreadable := range []bool{false, true} {
 		e := newMCEnv(t, "")
 		e.rd.push(mcURL, e.commit(1))
@@ -472,7 +473,7 @@ func TestCloseUnlandedBaseBlocksStack(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		e.held[top] = store.Actor{Kind: worker.Kind, Name: worker.Name, Token: c.PickToken}
+		e.held[top] = core.Actor{Kind: worker.Kind, Name: worker.Name, Token: c.PickToken}
 		if _, err := e.st.SetStatus(e.ctx, top, "verifying", "again", e.held[top]); err != nil {
 			t.Fatal(err)
 		}
@@ -501,11 +502,11 @@ func TestUnblockLandedBaseToClosed(t *testing.T) {
 		}
 		return m
 	}
-	call[store.Repo](t, sess, "repo_register", a("url", mcURL))
+	call[core.Repo](t, sess, "repo_register", a("url", mcURL))
 	toks := map[string]string{}
 	var keys []string
 	for range 2 {
-		key := call[store.Card](t, sess, "card_file", a("repo", repoA, "type", "task", "subject", "t", "ac", []string{"done"})).Key
+		key := call[core.Card](t, sess, "card_file", a("repo", repoA, "type", "task", "subject", "t", "ac", []string{"done"})).Key
 		call[cardsOut](t, sess, "card_queue", a("key", key))
 		toks[key] = call[pickOut](t, sess, "card_pick", a("key", key)).PickToken
 		keys = append(keys, key)
@@ -515,11 +516,11 @@ func TestUnblockLandedBaseToClosed(t *testing.T) {
 		return a(append([]any{"key", key, "pick_token", toks[key]}, kv...)...)
 	}
 	for _, to := range []string{"planning", "processing", "verifying"} {
-		call[store.Card](t, sess, "card_status", h(top, "to", to, "text", "to "+to))
+		call[core.Card](t, sess, "card_status", h(top, "to", to, "text", "to "+to))
 	}
-	call[store.Card](t, sess, "card_pass", h(top, "text", "green"))
-	call[store.Card](t, sess, "card_link", h(top, "stacked_on", base))
-	call[store.Card](t, sess, "card_block", h(base, "text", "stuck"))
+	call[core.Card](t, sess, "card_pass", h(top, "text", "green"))
+	call[core.Card](t, sess, "card_link", h(top, "stacked_on", base))
+	call[core.Card](t, sess, "card_block", h(base, "text", "stuck"))
 	rd.push(mcURL, gitsrc.Commit{SHA: sha(2), Trailers: []string{base}, At: time.Now()})
 
 	post := func(key, body string) {
@@ -538,10 +539,10 @@ func TestUnblockLandedBaseToClosed(t *testing.T) {
 		}
 	}
 	post(base, `{"to":"closed","text":"PR merged"}`)
-	if got := call[store.Card](t, sess, "card_get", map[string]any{"key": base}); got.Status != "closed" {
+	if got := call[core.Card](t, sess, "card_get", map[string]any{"key": base}); got.Status != "closed" {
 		t.Fatalf("base = %s", got.Status)
 	}
-	if got := call[store.Card](t, sess, "card_get", map[string]any{"key": top}); got.Status != "verifying" || got.PassedAt == nil {
+	if got := call[core.Card](t, sess, "card_get", map[string]any{"key": top}); got.Status != "verifying" || got.PassedAt == nil {
 		t.Fatalf("stacked card = %s, passed %v", got.Status, got.PassedAt)
 	}
 }
@@ -557,7 +558,7 @@ func TestMergeCheckUnreadableCountsNothing(t *testing.T) {
 		t.Fatalf("status %s, checks %d", c.Status, c.MergeChecks)
 	}
 	r := e.repo(t)
-	if r.ReadStatus != store.ReadUnreadable || r.LastReadError == nil || !strings.Contains(*r.LastReadError, "rate_limited") {
+	if r.ReadStatus != core.ReadUnreadable || r.LastReadError == nil || !strings.Contains(*r.LastReadError, "rate_limited") {
 		t.Fatalf("repo = %+v", r)
 	}
 
@@ -571,7 +572,7 @@ func TestMergeCheckUnreadableCountsNothing(t *testing.T) {
 
 func TestMergeCheckIntervalGate(t *testing.T) {
 	e := newMCEnv(t, "version: 1\nmerge_check:\n  interval: 10m\n")
-	if _, err := e.st.CreateCard(e.ctx, store.NewCard{Repo: repoA, Type: "task", Subject: "open"}, worker); err != nil {
+	if _, err := e.st.CreateCard(e.ctx, core.NewCard{Repo: repoA, Type: "task", Subject: "open"}, worker); err != nil {
 		t.Fatal(err)
 	}
 	e.mc.checkAll(e.ctx)
@@ -601,7 +602,7 @@ func TestMergeCheckSkipsRepoWithoutOpenCards(t *testing.T) {
 
 func TestMergeCheckRunStopsOnCancel(t *testing.T) {
 	e := newMCEnv(t, "")
-	if _, err := e.st.CreateCard(e.ctx, store.NewCard{Repo: repoA, Type: "task", Subject: "open"}, worker); err != nil {
+	if _, err := e.st.CreateCard(e.ctx, core.NewCard{Repo: repoA, Type: "task", Subject: "open"}, worker); err != nil {
 		t.Fatal(err)
 	}
 	e.mc.tick = 5 * time.Millisecond
@@ -640,15 +641,15 @@ func TestStatusRecordsVerifyBase(t *testing.T) {
 		}
 		return m
 	}
-	call[store.Repo](t, sess, "repo_register", a("url", mcURL))
-	key := call[store.Card](t, sess, "card_file", a("repo", repoA, "type", "task", "subject", "t", "ac", []string{"done"})).Key
+	call[core.Repo](t, sess, "repo_register", a("url", mcURL))
+	key := call[core.Card](t, sess, "card_file", a("repo", repoA, "type", "task", "subject", "t", "ac", []string{"done"})).Key
 	k := func(kv ...any) map[string]any { return a(append([]any{"key", key}, kv...)...) }
 	call[cardsOut](t, sess, "card_queue", k())
 	tok := call[pickOut](t, sess, "card_pick", k()).PickToken
 	h := func(kv ...any) map[string]any { return k(append([]any{"pick_token", tok}, kv...)...) }
-	var c store.Card
+	var c core.Card
 	for _, to := range []string{"planning", "processing", "verifying"} {
-		c = call[store.Card](t, sess, "card_status", h("to", to, "text", "to "+to))
+		c = call[core.Card](t, sess, "card_status", h("to", to, "text", "to "+to))
 		if to != "verifying" && c.VerifyBase != nil {
 			t.Fatalf("%s: verify base %v", to, *c.VerifyBase)
 		}
@@ -657,13 +658,13 @@ func TestStatusRecordsVerifyBase(t *testing.T) {
 		t.Fatalf("verify base = %v", c.VerifyBase)
 	}
 
-	call[store.Card](t, sess, "card_fail", h("text", "red"))
+	call[core.Card](t, sess, "card_fail", h("text", "red"))
 	rd.push(mcURL, gitsrc.Commit{SHA: sha(2)})
-	if c = call[store.Card](t, sess, "card_status", h("to", "verifying", "text", "again")); c.VerifyBase == nil || *c.VerifyBase != sha(1) {
+	if c = call[core.Card](t, sess, "card_status", h("to", "verifying", "text", "again")); c.VerifyBase == nil || *c.VerifyBase != sha(1) {
 		t.Fatalf("re-entered verify base = %v", c.VerifyBase)
 	}
 
-	call[store.Card](t, sess, "card_block", h("text", "stuck"))
+	call[core.Card](t, sess, "card_block", h("text", "stuck"))
 	rd.setErr(mcURL, &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork})
 	req, err := http.NewRequest("POST", srv.URL+"/api/v1/cards/"+key+"/unblock", strings.NewReader(`{"to":"verifying","text":"retry"}`))
 	if err != nil {
@@ -678,7 +679,7 @@ func TestStatusRecordsVerifyBase(t *testing.T) {
 	if res.StatusCode != 200 {
 		t.Fatalf("unblock = %d", res.StatusCode)
 	}
-	if got := call[store.Card](t, sess, "card_get", map[string]any{"key": key}); got.Status != "verifying" || got.VerifyBase == nil || *got.VerifyBase != sha(1) {
+	if got := call[core.Card](t, sess, "card_get", map[string]any{"key": key}); got.Status != "verifying" || got.VerifyBase == nil || *got.VerifyBase != sha(1) {
 		t.Fatalf("unblocked card = %s, base %v", got.Status, got.VerifyBase)
 	}
 }
@@ -772,11 +773,11 @@ func TestMergeCheckKeepsAgentRulesWithoutRemoteFile(t *testing.T) {
 	e := newMCEnv(t, "")
 	e.check(t)
 	r := e.repo(t)
-	if r.ReadStatus != store.ReadOK || deref(r.RulesFile) != store.RulesFileMissing || deref(r.RulesSource) != store.SourceRemote {
+	if r.ReadStatus != core.ReadOK || deref(r.RulesFile) != core.RulesFileMissing || deref(r.RulesSource) != core.SourceRemote {
 		t.Fatalf("repo without a rules file = %+v", r)
 	}
 
-	if _, _, err := e.st.SyncRules(e.ctx, repoA, []byte("version: 1\nverify:\n  - from agent\n"), store.SourceAgent, worker); err != nil {
+	if _, _, err := e.st.SyncRules(e.ctx, repoA, []byte("version: 1\nverify:\n  - from agent\n"), core.SourceAgent, worker); err != nil {
 		t.Fatal(err)
 	}
 	e.advance(time.Hour)
@@ -786,8 +787,8 @@ func TestMergeCheckKeepsAgentRulesWithoutRemoteFile(t *testing.T) {
 	if err != nil || !slices.Equal(rules.Verify, []string{"from agent"}) {
 		t.Fatalf("rules after a check without a file = %+v, %v", rules, err)
 	}
-	if r.ReadStatus != store.ReadOK || r.LastReadError != nil || deref(r.RulesSource) != store.SourceAgent ||
-		deref(r.RulesSyncedBy) != worker.Name || deref(r.RulesFile) != store.RulesFileMissing {
+	if r.ReadStatus != core.ReadOK || r.LastReadError != nil || deref(r.RulesSource) != core.SourceAgent ||
+		deref(r.RulesSyncedBy) != worker.Name || deref(r.RulesFile) != core.RulesFileMissing {
 		t.Fatalf("repo after a check without a file = %+v", r)
 	}
 
@@ -799,7 +800,7 @@ func TestMergeCheckKeepsAgentRulesWithoutRemoteFile(t *testing.T) {
 	if err != nil || !slices.Equal(rules.Verify, []string{"from remote"}) {
 		t.Fatalf("rules after the file was pushed = %+v, %v", rules, err)
 	}
-	if deref(r.RulesSource) != store.SourceRemote || deref(r.RulesFile) != store.RulesFilePresent {
+	if deref(r.RulesSource) != core.SourceRemote || deref(r.RulesFile) != core.RulesFilePresent {
 		t.Fatalf("repo after the file was pushed = %+v", r)
 	}
 }
@@ -844,8 +845,8 @@ func TestMergeCheckRulesChangeBlocked(t *testing.T) {
 	base := sha(1)
 	rules := e.verifying(t, &base)
 	other := e.verifying(t, &base)
-	block(rules, store.BlockRulesChange)
-	block(other, store.BlockQuestion)
+	block(rules, core.BlockRulesChange)
+	block(other, core.BlockQuestion)
 
 	e.check(t)
 	if c := e.card(t, rules); c.Status != "blocked" || c.MergeChecks != 0 {
@@ -859,7 +860,7 @@ func TestMergeCheckRulesChangeBlocked(t *testing.T) {
 	if c.Status != "merged" || c.BlockCause != nil {
 		t.Fatalf("after landing: status %s, blockCause %v", c.Status, c.BlockCause)
 	}
-	if o := e.card(t, other); o.Status != "blocked" || o.BlockCause == nil || *o.BlockCause != store.BlockQuestion {
+	if o := e.card(t, other); o.Status != "blocked" || o.BlockCause == nil || *o.BlockCause != core.BlockQuestion {
 		t.Fatalf("other cause: status %s, blockCause %v", o.Status, o.BlockCause)
 	}
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store"
@@ -60,7 +61,7 @@ func newHookEnv(t *testing.T) *hookEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := raw.LinkInstallation(ctx, acme, store.Installation{ID: 7, Account: "octo"}); err != nil {
+	if _, err := raw.LinkInstallation(ctx, acme, core.Installation{ID: 7, Account: "octo"}); err != nil {
 		t.Fatal(err)
 	}
 	b := NewBroker(zerolog.Nop())
@@ -73,8 +74,8 @@ func newHookEnv(t *testing.T) *hookEnv {
 	r := gin.New()
 	e.hook = registerWebhook(r, e.st, e.mc, e.app, hookSecret, nil, zerolog.Nop())
 	e.h = r
-	for _, ws := range []int64{store.DefaultWorkspace, acme} {
-		repo, err := e.st.CreateRepo(ctx, store.NewRepo{URL: hookURL, Workspace: ws})
+	for _, ws := range []int64{core.DefaultWorkspace, acme} {
+		repo, err := e.st.CreateRepo(ctx, core.NewRepo{URL: hookURL, Workspace: ws})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -88,7 +89,7 @@ func newHookEnv(t *testing.T) *hookEnv {
 func passedIn(t *testing.T, st store.Store, repo string) string {
 	t.Helper()
 	ctx := context.Background()
-	c, err := st.CreateCard(ctx, store.NewCard{Repo: repo, Type: "task", Subject: "task", AC: []string{"done"}}, worker)
+	c, err := st.CreateCard(ctx, core.NewCard{Repo: repo, Type: "task", Subject: "task", AC: []string{"done"}}, worker)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +176,7 @@ func (e *hookEnv) status(t *testing.T, key string) string {
 func TestWebhookPushMergesWithinItsWorkspace(t *testing.T) {
 	e := newHookEnv(t)
 	acmeKey := passedIn(t, e.st, e.repo[e.acme])
-	defKey := passedIn(t, e.st, e.repo[store.DefaultWorkspace])
+	defKey := passedIn(t, e.st, e.repo[core.DefaultWorkspace])
 	e.rd.push(hookURL, gitsrc.Commit{SHA: sha(2), Trailers: []string{acmeKey, defKey}, At: time.Now()})
 
 	start := time.Now()
@@ -436,12 +437,12 @@ func TestMergeCheckCountsOnlyItsHash(t *testing.T) {
 	token := ownToken
 	ctx := context.Background()
 	// the default workspace's copy reads with a token of its own, so polling checks both
-	if _, err := e.st.UpdateRepo(ctx, e.repo[store.DefaultWorkspace], store.RepoPatch{SetToken: true, Token: &token}); err != nil {
+	if _, err := e.st.UpdateRepo(ctx, e.repo[core.DefaultWorkspace], core.RepoPatch{SetToken: true, Token: &token}); err != nil {
 		t.Fatal(err)
 	}
 	e.rd.private = map[string]bool{}
 	acmeKey := passedIn(t, e.st, e.repo[e.acme])
-	defKey := passedIn(t, e.st, e.repo[store.DefaultWorkspace])
+	defKey := passedIn(t, e.st, e.repo[core.DefaultWorkspace])
 	e.rd.push(hookURL, gitsrc.Commit{SHA: sha(2), Trailers: []string{acmeKey}, At: time.Now()})
 	e.mc.checkAll(ctx)
 	if got := e.status(t, acmeKey); got != "merged" {
@@ -504,17 +505,17 @@ func TestWorkerShareKeepsWorkspacesApart(t *testing.T) {
 	mc.pool = newFairPool(share)
 	for i := range 10 {
 		u := "https://github.com/busy/r" + jsonInt(int64(i))
-		repo, err := st.CreateRepo(ctx, store.NewRepo{URL: u, Workspace: busy})
+		repo, err := st.CreateRepo(ctx, core.NewRepo{URL: u, Workspace: busy})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := st.CreateCard(ctx, store.NewCard{Repo: repo.Hash, Type: "task", Subject: "open"}, worker); err != nil {
+		if _, err := st.CreateCard(ctx, core.NewCard{Repo: repo.Hash, Type: "task", Subject: "open"}, worker); err != nil {
 			t.Fatal(err)
 		}
 		rd.slow[u] = true
 	}
 	const calm = "https://github.com/calm/repo"
-	repo, err := st.CreateRepo(ctx, store.NewRepo{URL: calm})
+	repo, err := st.CreateRepo(ctx, core.NewRepo{URL: calm})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -606,8 +607,8 @@ func TestRateLimitPausesOnlyItsInstallation(t *testing.T) {
 	e := newHookEnv(t)
 	ctx := context.Background()
 	token := ownToken
-	def := e.repo[store.DefaultWorkspace]
-	if _, err := e.st.UpdateRepo(ctx, def, store.RepoPatch{SetToken: true, Token: &token}); err != nil {
+	def := e.repo[core.DefaultWorkspace]
+	if _, err := e.st.UpdateRepo(ctx, def, core.RepoPatch{SetToken: true, Token: &token}); err != nil {
 		t.Fatal(err)
 	}
 	e.rd.private = map[string]bool{}
@@ -627,7 +628,7 @@ func TestRateLimitPausesOnlyItsInstallation(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := findRepo(actx, e.st, acme)
-	if err != nil || r.ReadStatus != store.ReadUnreadable || !strings.Contains(deref(r.LastReadError), gitsrc.ReasonRateLimited) {
+	if err != nil || r.ReadStatus != core.ReadUnreadable || !strings.Contains(deref(r.LastReadError), gitsrc.ReasonRateLimited) {
 		t.Fatalf("paused repo = %s %q, %v", r.ReadStatus, deref(r.LastReadError), err)
 	}
 	if got := len(e.rd.probed()); got != before {
@@ -801,7 +802,7 @@ func TestWebhookPullRequestIgnores(t *testing.T) {
 
 	// a repository the installation does not cover reads nothing either
 	const uncovered = "https://github.com/octo/elsewhere"
-	if _, err := e.st.CreateRepo(context.Background(), store.NewRepo{URL: uncovered, Workspace: e.acme}); err != nil {
+	if _, err := e.st.CreateRepo(context.Background(), core.NewRepo{URL: uncovered, Workspace: e.acme}); err != nil {
 		t.Fatal(err)
 	}
 	if rec := e.pull(t, "y-1", pullBody("opened", 7, "octo/elsewhere")); !strings.Contains(rec.Body.String(), `"guards":0`) {

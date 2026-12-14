@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
 )
 
@@ -47,17 +48,17 @@ func ParsePublicURL(raw string) (string, error) {
 }
 
 // findRepo returns the repo with hash, or a NotFound error.
-func findRepo(ctx context.Context, st store.Store, hash string) (store.Repo, error) {
+func findRepo(ctx context.Context, st store.Store, hash string) (core.Repo, error) {
 	repos, err := st.ListRepos(ctx)
 	if err != nil {
-		return store.Repo{}, err
+		return core.Repo{}, err
 	}
 	for _, r := range repos {
 		if r.Hash == hash {
 			return r, nil
 		}
 	}
-	return store.Repo{}, &store.Error{Code: store.NotFound, Message: "repository " + hash + " not found"}
+	return core.Repo{}, &core.Error{Code: core.NotFound, Message: "repository " + hash + " not found"}
 }
 
 type urlset struct {
@@ -95,7 +96,7 @@ type statusCount struct {
 }
 
 // slugOf is the slug of the workspace owning repo; Repo.Workspace leaves the default one empty.
-func slugOf(repo store.Repo) string {
+func slugOf(repo core.Repo) string {
 	if repo.Workspace == "" {
 		return "default"
 	}
@@ -103,7 +104,7 @@ func slugOf(repo store.Repo) string {
 }
 
 // pagePath is the entry page path of repo: /w/<slug>/r/<HASH>.
-func pagePath(repo store.Repo) string { return "/w/" + slugOf(repo) + "/r/" + repo.Hash }
+func pagePath(repo core.Repo) string { return "/w/" + slugOf(repo) + "/r/" + repo.Hash }
 
 // registerSEO serves robots.txt, the sitemaps and the /w/:slug/r/:hash entry pages of
 // public repos, and redirects the old /r/:hash to them. The origin is publicURL, else
@@ -124,7 +125,7 @@ func registerSEO(r *gin.Engine, logger zerolog.Logger, st store.Store, publicURL
 		reqLog(c.Request.Context(), &logger).Error().Err(err).Str("path", c.Request.URL.Path).Msg("seo request failed")
 		serve(c, http.StatusInternalServerError, textType, []byte("internal error\n"))
 	}
-	public := func(c *gin.Context) ([]store.Repo, bool) {
+	public := func(c *gin.Context) ([]core.Repo, bool) {
 		repos, err := st.PublicRepos(c.Request.Context())
 		if err != nil {
 			internal(c, err)
@@ -179,19 +180,19 @@ func registerSEO(r *gin.Engine, logger zerolog.Logger, st store.Store, publicURL
 	})
 
 	// lookup finds the public repo of the :hash param; when there is none it has answered.
-	lookup := func(c *gin.Context) (store.Repo, bool) {
+	lookup := func(c *gin.Context) (core.Repo, bool) {
 		repo, err := st.PublicRepo(c.Request.Context(), strings.ToUpper(c.Param("hash")))
-		if store.CodeOf(err) == store.NotFound {
+		if core.CodeOf(err) == core.NotFound {
 			serve(c, http.StatusNotFound, textType, []byte("not found"))
-			return store.Repo{}, false
+			return core.Repo{}, false
 		}
 		if err != nil {
 			internal(c, err)
-			return store.Repo{}, false
+			return core.Repo{}, false
 		}
 		return repo, true
 	}
-	redirect := func(c *gin.Context, repo store.Repo) {
+	redirect := func(c *gin.Context, repo core.Repo) {
 		c.Header("Cache-Control", "no-cache")
 		c.Redirect(http.StatusMovedPermanently, pagePath(repo))
 	}
@@ -225,7 +226,7 @@ func registerSEO(r *gin.Engine, logger zerolog.Logger, st store.Store, publicURL
 			Total           int
 			Counts          []statusCount
 		}{Name: repo.Name, Canonical: origin(c) + pagePath(repo)}
-		for _, s := range store.Statuses {
+		for _, s := range core.Statuses {
 			data.Counts = append(data.Counts, statusCount{s, counts[s]})
 			data.Total += counts[s]
 		}

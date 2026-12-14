@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store"
@@ -27,26 +28,26 @@ func TestRepoCredsBorrowsNoSignInBesideAnInstallation(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := openStoreAt(t, t.TempDir()+"/cardout.db", store.WithSecret(box))
-	if _, err := st.SignIn(ctx, store.GitHubAccount{UserID: 583231, Login: "octocat", Name: "o", Token: testAccessToken}, time.Hour); err != nil {
+	if _, err := st.SignIn(ctx, core.GitHubAccount{UserID: 583231, Login: "octocat", Name: "o", Token: testAccessToken}, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	login := "octocat"
-	borrowed, err := st.CreateRepo(ctx, store.NewRepo{URL: "https://github.com/octo/borrowed", TokenLogin: &login})
+	borrowed, err := st.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/borrowed", TokenLogin: &login})
 	if err != nil {
 		t.Fatal(err)
 	}
 	own := ownToken
-	owned, err := st.CreateRepo(ctx, store.NewRepo{URL: "https://github.com/octo/owned", Token: &own})
+	owned, err := st.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/owned", Token: &own})
 	if err != nil {
 		t.Fatal(err)
 	}
-	covered, err := st.CreateRepo(ctx, store.NewRepo{URL: "https://github.com/octo/issues", TokenLogin: &login})
+	covered, err := st.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/issues", TokenLogin: &login})
 	if err != nil {
 		t.Fatal(err)
 	}
-	token := func(c *repoCreds, r store.Repo) string {
+	token := func(c *repoCreds, r core.Repo) string {
 		t.Helper()
-		u, err := store.ParseRepoURL(*r.URL)
+		u, err := core.ParseRepoURL(*r.URL)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -63,7 +64,7 @@ func TestRepoCredsBorrowsNoSignInBesideAnInstallation(t *testing.T) {
 			t.Fatalf("before any installation = %q", got)
 		}
 	}
-	if _, err := st.LinkInstallation(ctx, store.DefaultWorkspace, store.Installation{ID: 7, Account: "octo"}); err != nil {
+	if _, err := st.LinkInstallation(ctx, core.DefaultWorkspace, core.Installation{ID: 7, Account: "octo"}); err != nil {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]string{"single borrowed": testAccessToken, "multi borrowed": "", "multi owned": ownToken, "multi covered": instToken} {

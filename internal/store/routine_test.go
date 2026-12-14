@@ -5,19 +5,21 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // markRoutine makes key a routine task, as a human would.
-func markRoutine(t *testing.T, s *SQL, key string) Card {
+func markRoutine(t *testing.T, s *SQL, key string) core.Card {
 	t.Helper()
-	c, err := s.UpdateCard(context.Background(), key, CardPatch{Routine: new(true)}, human)
+	c, err := s.UpdateCard(context.Background(), key, core.CardPatch{Routine: new(true)}, human)
 	if err != nil {
 		t.Fatalf("mark %s routine: %v", key, err)
 	}
 	return c
 }
 
-func kinds(c Card) []string {
+func kinds(c core.Card) []string {
 	out := make([]string, len(c.Activity))
 	for i, e := range c.Activity {
 		out[i] = e.Kind
@@ -29,38 +31,38 @@ func TestRoutineOnlyOnTasks(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
 	for _, typ := range []string{"epic", "story", "bug"} {
-		in := NewCard{Repo: repoA, Type: typ, Subject: "weekly", Routine: true}
+		in := core.NewCard{Repo: repoA, Type: typ, Subject: "weekly", Routine: true}
 		if typ == "story" {
 			in.Parent = new(ka(1))
 		}
 		_, err := s.CreateCard(ctx, in, human)
-		wantCode(t, err, Invalid)
+		wantCode(t, err, core.Invalid)
 	}
-	_, err := s.CreateTree(ctx, repoA, new(ka(1)), NewTree{Type: "story", Subject: "s", Routine: true}, human)
-	wantCode(t, err, Invalid)
+	_, err := s.CreateTree(ctx, repoA, new(ka(1)), core.NewTree{Type: "story", Subject: "s", Routine: true}, human)
+	wantCode(t, err, core.Invalid)
 
-	c := mustCreate(t, s, NewCard{Repo: repoA, Type: "task", Subject: "weekly dependabot", Parent: new(ka(2)), Routine: true})
+	c := mustCreate(t, s, core.NewCard{Repo: repoA, Type: "task", Subject: "weekly dependabot", Parent: new(ka(2)), Routine: true})
 	if !c.Routine || c.Round != 0 || c.Activity[0].Text != "Created routine task" {
 		t.Fatalf("created = %+v", c)
 	}
-	node, err := s.CreateTree(ctx, repoA, new(ka(2)), NewTree{Type: "task", Subject: "t", Routine: true}, human)
+	node, err := s.CreateTree(ctx, repoA, new(ka(2)), core.NewTree{Type: "task", Subject: "t", Routine: true}, human)
 	if err != nil || !node.Card.Routine {
 		t.Fatalf("CreateTree routine task = %+v, %v", node.Card, err)
 	}
 
-	_, err = s.UpdateCard(ctx, ka(5), CardPatch{Routine: new(true)}, human)
-	wantCode(t, err, Invalid)
+	_, err = s.UpdateCard(ctx, ka(5), core.CardPatch{Routine: new(true)}, human)
+	wantCode(t, err, core.Invalid)
 	c = markRoutine(t, s, ka(3))
 	if !c.Routine || last(c).Kind != "edit" || last(c).Text != "Marked routine" {
 		t.Fatalf("marked = %+v", c)
 	}
-	_, err = s.UpdateCard(ctx, ka(3), CardPatch{Type: new("bug")}, human)
-	wantCode(t, err, Invalid)
-	_, err = s.ConvertCard(ctx, ka(3), Convert{Type: "bug"}, human)
-	wantCode(t, err, Invalid)
-	_, err = s.ConvertCard(ctx, ka(2), Convert{Type: "epic", Mode: ModePromote}, human)
-	wantCode(t, err, Invalid)
-	if c, err = s.UpdateCard(ctx, ka(3), CardPatch{Routine: new(false)}, human); err != nil || c.Routine || last(c).Text != "Unmarked routine" {
+	_, err = s.UpdateCard(ctx, ka(3), core.CardPatch{Type: new("bug")}, human)
+	wantCode(t, err, core.Invalid)
+	_, err = s.ConvertCard(ctx, ka(3), core.Convert{Type: "bug"}, human)
+	wantCode(t, err, core.Invalid)
+	_, err = s.ConvertCard(ctx, ka(2), core.Convert{Type: "epic", Mode: core.ModePromote}, human)
+	wantCode(t, err, core.Invalid)
+	if c, err = s.UpdateCard(ctx, ka(3), core.CardPatch{Routine: new(false)}, human); err != nil || c.Routine || last(c).Text != "Unmarked routine" {
 		t.Fatalf("unmarked = %+v, %v", c, err)
 	}
 }
@@ -87,7 +89,7 @@ func TestRoutineMergeStartsOver(t *testing.T) {
 		if err != nil || c.Status != "verifying" || c.PassedAt == nil {
 			t.Fatalf("round %d pass = %+v, %v", round, c, err)
 		}
-		res, err := s.MergeCheck(ctx, repoA, MergeScan{Landed: []Landing{{Key: ka(3), Base: &base}}, Checked: []string{ka(3)}}, System)
+		res, err := s.MergeCheck(ctx, repoA, core.MergeScan{Landed: []core.Landing{{Key: ka(3), Base: &base}}, Checked: []string{ka(3)}}, core.System)
 		if err != nil || !slices.Equal(res.Merged, []string{ka(3)}) {
 			t.Fatalf("round %d merge = %+v, %v", round, res, err)
 		}
@@ -151,27 +153,27 @@ func TestRoutineCannotBeDependedOn(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
 	markRoutine(t, s, ka(3))
-	_, err := s.UpdateCard(ctx, ka(4), CardPatch{DependsOn: &[]string{ka(3)}}, human)
-	wantCode(t, err, Invalid)
-	_, err = s.CreateCard(ctx, NewCard{Repo: repoA, Type: "task", Subject: "t", Parent: new(ka(2)), DependsOn: []string{ka(3)}}, human)
-	wantCode(t, err, Invalid)
-	_, err = s.CreateTree(ctx, repoA, new(ka(2)), NewTree{Type: "task", Subject: "t", DependsOn: []string{ka(3)}}, human)
-	wantCode(t, err, Invalid)
+	_, err := s.UpdateCard(ctx, ka(4), core.CardPatch{DependsOn: &[]string{ka(3)}}, human)
+	wantCode(t, err, core.Invalid)
+	_, err = s.CreateCard(ctx, core.NewCard{Repo: repoA, Type: "task", Subject: "t", Parent: new(ka(2)), DependsOn: []string{ka(3)}}, human)
+	wantCode(t, err, core.Invalid)
+	_, err = s.CreateTree(ctx, repoA, new(ka(2)), core.NewTree{Type: "task", Subject: "t", DependsOn: []string{ka(3)}}, human)
+	wantCode(t, err, core.Invalid)
 	giveAC(t, s, ka(4))
 	queue(t, s, ka(4))
 	claude := hold(t, s, ka(4), agentA)
 	_, err = s.DependCard(ctx, ka(4), []string{ka(3)}, claude)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 
 	// A card others depend on cannot become routine.
-	if _, err := s.UpdateCard(ctx, ka(7), CardPatch{DependsOn: &[]string{ka(5)}}, human); err != nil {
+	if _, err := s.UpdateCard(ctx, ka(7), core.CardPatch{DependsOn: &[]string{ka(5)}}, human); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.UpdateCard(ctx, ka(5), CardPatch{Type: new("task")}, human); err != nil {
+	if _, err := s.UpdateCard(ctx, ka(5), core.CardPatch{Type: new("task")}, human); err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.UpdateCard(ctx, ka(5), CardPatch{Routine: new(true)}, human)
-	wantCode(t, err, Invalid)
+	_, err = s.UpdateCard(ctx, ka(5), core.CardPatch{Routine: new(true)}, human)
+	wantCode(t, err, core.Invalid)
 }
 
 func TestRoutineCannotBeStackedOn(t *testing.T) {
@@ -182,17 +184,17 @@ func TestRoutineCannotBeStackedOn(t *testing.T) {
 	queue(t, s, ka(4))
 	claude := hold(t, s, ka(4), agentA)
 	_, err := s.StackCard(ctx, ka(4), new(ka(3)), claude)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 
 	// A card others are stacked on cannot become routine.
 	if _, err := s.StackCard(ctx, ka(4), new(ka(5)), claude); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.UpdateCard(ctx, ka(5), CardPatch{Type: new("task")}, human); err != nil {
+	if _, err := s.UpdateCard(ctx, ka(5), core.CardPatch{Type: new("task")}, human); err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.UpdateCard(ctx, ka(5), CardPatch{Routine: new(true)}, human)
-	wantCode(t, err, Invalid)
+	_, err = s.UpdateCard(ctx, ka(5), core.CardPatch{Routine: new(true)}, human)
+	wantCode(t, err, core.Invalid)
 }
 
 func TestRoutineParentStatus(t *testing.T) {
@@ -261,5 +263,5 @@ func TestRoutineBoardRoundTrip(t *testing.T) {
 		}
 	}
 	_, err = open(t).ImportBoard(ctx, board, OnConflictRefuse)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 }

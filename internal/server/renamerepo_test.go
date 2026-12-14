@@ -7,27 +7,27 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
-	"github.com/cmj0121/cardout/internal/store"
 )
 
 func TestRenameRepoLocal(t *testing.T) {
 	e := newAPI(t)
 	const url = "https://example.invalid/cmj/cardout"
-	ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"url":"`+url+`"}`, 201)
-	ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"task","subject":"kept"}`, 201)
+	ok[core.Repo](t, e, "POST", "/api/v1/repos", `{"url":"`+url+`"}`, 201)
+	ok[core.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"task","subject":"kept"}`, 201)
 	e.rd.setErr(url, &gitsrc.ReadError{Reason: gitsrc.ReasonAuth})
-	if r := ok[store.Repo](t, e, "POST", "/api/v1/repos/"+repoA+"/refresh", "", 200); r.ReadStatus != store.ReadUnreadable {
+	if r := ok[core.Repo](t, e, "POST", "/api/v1/repos/"+repoA+"/refresh", "", 200); r.ReadStatus != core.ReadUnreadable {
 		t.Fatalf("refresh = %+v, want unreadable", r)
 	}
 	path := "/api/v1/repos/" + repoA
-	rename := func(body string) store.Repo {
+	rename := func(body string) core.Repo {
 		t.Helper()
 		rec := e.doOrigin(t, "PATCH", path, body)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("PATCH %s = %d %s", body, rec.Code, rec.Body.String())
 		}
-		var r store.Repo
+		var r core.Repo
 		if err := json.Unmarshal(rec.Body.Bytes(), &r); err != nil {
 			t.Fatal(err)
 		}
@@ -40,27 +40,27 @@ func TestRenameRepoLocal(t *testing.T) {
 	}
 
 	before := len(e.rd.probed())
-	if r := rename(`{"name":" Board name "}`); r.Hash != repoA || r.Name != "Board name" || r.ReadStatus != store.ReadUnreadable {
+	if r := rename(`{"name":" Board name "}`); r.Hash != repoA || r.Name != "Board name" || r.ReadStatus != core.ReadUnreadable {
 		t.Fatalf("rename an unreadable repo = %+v", r)
 	}
 	if n := len(e.rd.probed()); n != before {
 		t.Errorf("rename probed %d times", n-before)
 	}
-	if c := ok[store.Card](t, e, "GET", "/api/v1/cards/CO-"+repoA+"-1", "", 200); c.Subject != "kept" {
+	if c := ok[core.Card](t, e, "GET", "/api/v1/cards/CO-"+repoA+"-1", "", 200); c.Subject != "kept" {
 		t.Errorf("card after rename = %+v", c)
 	}
 	if r := rename(`{"name":""}`); r.Name != "cmj/cardout" {
 		t.Fatalf("blank name = %q, want cmj/cardout", r.Name)
 	}
-	assertError(t, e.doOrigin(t, "PATCH", path, `{"name":"`+strings.Repeat("x", store.MaxRepoName+1)+`"}`), "invalid")
-	if repos := ok[[]store.Repo](t, e, "GET", "/api/v1/repos", "", 200); len(repos) != 1 || repos[0].Name != "cmj/cardout" {
+	assertError(t, e.doOrigin(t, "PATCH", path, `{"name":"`+strings.Repeat("x", core.MaxRepoName+1)+`"}`), "invalid")
+	if repos := ok[[]core.Repo](t, e, "GET", "/api/v1/repos", "", 200); len(repos) != 1 || repos[0].Name != "cmj/cardout" {
 		t.Fatalf("repos after a refused name = %+v", repos)
 	}
 }
 
 func TestRenameRepoSignedIn(t *testing.T) {
 	e := newAuthEnv(t, fakeGitHubAPI{user: octocat})
-	if _, err := e.st.CreateRepo(context.Background(), store.NewRepo{URL: "https://example.invalid/cmj/a"}); err != nil {
+	if _, err := e.st.CreateRepo(context.Background(), core.NewRepo{URL: "https://example.invalid/cmj/a"}); err != nil {
 		t.Fatal(err)
 	}
 	path := "/api/v1/repos/" + repoA

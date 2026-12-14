@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
 )
 
@@ -47,7 +48,7 @@ func (a *api) enter(c *gin.Context, slug string) {
 		a.fail(c, err)
 		return
 	}
-	id := store.DefaultWorkspace
+	id := core.DefaultWorkspace
 	if slug != "" {
 		if id, err = a.st.WorkspaceID(ctx, slug); err != nil {
 			a.fail(c, err)
@@ -71,12 +72,12 @@ func (a *api) limit(ctx context.Context, c *gin.Context, role string) context.Co
 	if !needsGrant(role) {
 		return ctx
 	}
-	return store.AsGrantee(ctx, store.GrantMember, strconv.FormatInt(a.caller(c).ID, 10))
+	return store.AsGrantee(ctx, core.GrantMember, strconv.FormatInt(a.caller(c).ID, 10))
 }
 
 // needsGrant reports whether role reaches a repository only through a grant.
 func needsGrant(role string) bool {
-	return role != store.RoleOwner && role != store.RoleAdmin
+	return role != core.RoleOwner && role != core.RoleAdmin
 }
 
 // role is the caller's role in workspace slug ("" = default); NotFound when they are not a
@@ -86,12 +87,12 @@ func (a *api) role(ctx context.Context, c *gin.Context, slug string) (string, er
 	if t := a.caller(c).Token; t != nil {
 		id, err := a.st.WorkspaceID(ctx, slug)
 		if err == nil && id != t.Workspace {
-			err = &store.Error{Code: store.NotFound, Message: "workspace " + cmp.Or(slug, "default") + " not found"}
+			err = &core.Error{Code: core.NotFound, Message: "workspace " + cmp.Or(slug, "default") + " not found"}
 		}
 		return t.Role, err
 	}
 	if slug == "" && !a.service {
-		return store.RoleOwner, nil
+		return core.RoleOwner, nil
 	}
 	list, err := a.workspaces(ctx, c)
 	if err != nil {
@@ -106,7 +107,7 @@ func (a *api) role(ctx context.Context, c *gin.Context, slug string) (string, er
 			return w.Role, nil
 		}
 	}
-	return "", &store.Error{Code: store.NotFound, Message: "workspace " + want + " not found"}
+	return "", &core.Error{Code: core.NotFound, Message: "workspace " + want + " not found"}
 }
 
 // routeSlug is the workspace the request's route names: "" for /api/v1/... and the default one.
@@ -134,7 +135,7 @@ func (a *api) caller(c *gin.Context) caller {
 // workspaces lists the caller's workspaces with their role in each. Outside service mode
 // everyone the server lets in owns the default one; in service mode its members do, and the
 // owner always owns it. An agent token lists its own workspace alone.
-func (a *api) workspaces(ctx context.Context, c *gin.Context) ([]store.Workspace, error) {
+func (a *api) workspaces(ctx context.Context, c *gin.Context) ([]core.Workspace, error) {
 	who := a.caller(c)
 	list, err := a.st.ListWorkspaces(ctx, who.ID)
 	if err != nil {
@@ -143,7 +144,7 @@ func (a *api) workspaces(ctx context.Context, c *gin.Context) ([]store.Workspace
 	out := list[:0]
 	for _, w := range list {
 		if w.Slug == "default" && (!a.service || who.Owner) {
-			w.Role = store.RoleOwner
+			w.Role = core.RoleOwner
 		}
 		if w.Role == "" {
 			continue
@@ -165,13 +166,13 @@ func (a *api) manages(ctx context.Context, c *gin.Context, slug string) error {
 	if err != nil {
 		return err
 	}
-	if t := a.caller(c).Token; t != nil && (!t.AllRepos || t.Access != store.AccessWrite) {
-		return &store.Error{Code: store.Forbidden, Message: "only an agent token with write access to every repository can register one"}
+	if t := a.caller(c).Token; t != nil && (!t.AllRepos || t.Access != core.AccessWrite) {
+		return &core.Error{Code: core.Forbidden, Message: "only an agent token with write access to every repository can register one"}
 	}
-	if role == store.RoleOwner || role == store.RoleAdmin {
+	if role == core.RoleOwner || role == core.RoleAdmin {
 		return nil
 	}
-	return &store.Error{Code: store.Forbidden, Message: "only an owner or admin of this workspace can register a repository"}
+	return &core.Error{Code: core.Forbidden, Message: "only an owner or admin of this workspace can register a repository"}
 }
 
 func (a *api) listWorkspaces(c *gin.Context) {
@@ -191,10 +192,10 @@ func (a *api) createWorkspace(c *gin.Context) {
 	}
 	who := a.caller(c)
 	if who.Token != nil {
-		a.fail(c, &store.Error{Code: store.Forbidden, Message: "an agent token cannot create a workspace"})
+		a.fail(c, &core.Error{Code: core.Forbidden, Message: "an agent token cannot create a workspace"})
 		return
 	}
-	w, err := a.st.CreateWorkspace(c.Request.Context(), store.NewWorkspace{
+	w, err := a.st.CreateWorkspace(c.Request.Context(), core.NewWorkspace{
 		Slug: in.Slug, Name: in.Name, OwnerID: who.ID, Owner: who.Login, Limit: a.perUser,
 	})
 	respond(a, c, http.StatusCreated, w, err)
@@ -204,7 +205,7 @@ func (a *api) createWorkspace(c *gin.Context) {
 // board who owns it and confirms the slug, as {"confirm": slug} or ?confirm=slug.
 func (a *api) deleteWorkspace(c *gin.Context) {
 	if !boardSession(c) {
-		a.fail(c, &store.Error{Code: store.Forbidden, Message: "only a person on the board can delete a workspace"})
+		a.fail(c, &core.Error{Code: core.Forbidden, Message: "only a person on the board can delete a workspace"})
 		return
 	}
 	confirm := c.Query("confirm")

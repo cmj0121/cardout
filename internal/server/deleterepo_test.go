@@ -9,8 +9,8 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
-	"github.com/cmj0121/cardout/internal/store"
 )
 
 // doOrigin sends a request as the board's browser does, with an Origin header.
@@ -26,9 +26,9 @@ func (e *apiEnv) doOrigin(t *testing.T, method, path, body string) *httptest.Res
 
 func TestDeleteRepoLocal(t *testing.T) {
 	e := newAPI(t)
-	ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"url":"https://example.invalid/cmj/a"}`, 201)
-	ok[store.Repo](t, e, "POST", "/api/v1/repos", `{"url":"https://example.invalid/cmj/b"}`, 201)
-	ok[store.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"task","subject":"gone"}`, 201)
+	ok[core.Repo](t, e, "POST", "/api/v1/repos", `{"url":"https://example.invalid/cmj/a"}`, 201)
+	ok[core.Repo](t, e, "POST", "/api/v1/repos", `{"url":"https://example.invalid/cmj/b"}`, 201)
+	ok[core.Card](t, e, "POST", "/api/v1/repos/"+repoA+"/cards", `{"type":"task","subject":"gone"}`, 201)
 
 	// A script or agent without an Origin is not a person on the board.
 	if msg := assertError(t, e.do(t, "DELETE", "/api/v1/repos/"+repoA, ""), "forbidden"); !strings.Contains(msg, "board") {
@@ -37,7 +37,7 @@ func TestDeleteRepoLocal(t *testing.T) {
 	if rec := e.doOrigin(t, "DELETE", "/api/v1/repos/"+repoA, ""); rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
 		t.Fatalf("delete = %d %s, want 204", rec.Code, rec.Body.String())
 	}
-	repos := ok[[]store.Repo](t, e, "GET", "/api/v1/repos", "", 200)
+	repos := ok[[]core.Repo](t, e, "GET", "/api/v1/repos", "", 200)
 	if len(repos) != 1 || repos[0].Hash != repoB {
 		t.Fatalf("repos after delete = %+v", repos)
 	}
@@ -47,7 +47,7 @@ func TestDeleteRepoLocal(t *testing.T) {
 
 func TestDeleteRepoSignedIn(t *testing.T) {
 	e := newAuthEnv(t, fakeGitHubAPI{user: octocat})
-	if _, err := e.st.CreateRepo(context.Background(), store.NewRepo{URL: "https://example.invalid/cmj/a"}); err != nil {
+	if _, err := e.st.CreateRepo(context.Background(), core.NewRepo{URL: "https://example.invalid/cmj/a"}); err != nil {
 		t.Fatal(err)
 	}
 	path := "/api/v1/repos/" + repoA
@@ -84,7 +84,7 @@ func TestDeleteRepoService(t *testing.T) {
 	if rec := e.do(t, h, session, "DELETE", path, ""); rec.Code != http.StatusNoContent {
 		t.Fatalf("session delete = %d %s, want 204", rec.Code, rec.Body.String())
 	}
-	if _, err := findRepo(context.Background(), e.st, e.repo); store.CodeOf(err) != store.NotFound {
+	if _, err := findRepo(context.Background(), e.st, e.repo); core.CodeOf(err) != core.NotFound {
 		t.Fatalf("repo after delete: %v", err)
 	}
 }
@@ -109,11 +109,11 @@ func TestMergeCheckRepoDeletedMidCheck(t *testing.T) {
 	var logs strings.Builder
 	e.mc.logger = zerolog.New(&logs)
 	e.mc.rd = &deletingReader{fakeReader: e.rd, del: func() {
-		if err := e.st.DeleteRepo(e.ctx, repoA, store.Actor{Kind: "human", Name: "local"}); err != nil {
+		if err := e.st.DeleteRepo(e.ctx, repoA, core.Actor{Kind: "human", Name: "local"}); err != nil {
 			t.Errorf("DeleteRepo: %v", err)
 		}
 	}}
-	if _, err := e.st.CreateCard(e.ctx, store.NewCard{Repo: repoA, Type: "task", Subject: "open"}, worker); err != nil {
+	if _, err := e.st.CreateCard(e.ctx, core.NewCard{Repo: repoA, Type: "task", Subject: "open"}, worker); err != nil {
 		t.Fatal(err)
 	}
 	e.mc.checkAll(e.ctx)

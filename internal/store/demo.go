@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 //go:embed demo.json
@@ -31,7 +33,7 @@ type demoCard struct {
 	Pick             *struct{ At, Agent string }
 	Branch, PR       *string
 	BlockCause       *string
-	Activity         []Event
+	Activity         []core.Event
 }
 
 // SeedDemo fills an empty database with the demo repositories and cards in one
@@ -46,7 +48,7 @@ func (s *SQL) seed(ctx context.Context, data []byte) (bool, error) {
 		return false, fmt.Errorf("demo data: %w", err)
 	}
 	// lease_at + handle time (no rules are seeded, so the default) = seed time + demoLease
-	leaseAt := s.now().UTC().Add(demoLease - time.Duration(DefaultRules().HandleTime)*time.Minute).Format(timeLayout)
+	leaseAt := s.now().UTC().Add(demoLease - time.Duration(core.DefaultRules().HandleTime)*time.Minute).Format(timeLayout)
 	seeded := false
 	err := s.write(ctx, reposLock, func(tx *sql.Tx) error {
 		var exists bool
@@ -74,7 +76,7 @@ func (s *SQL) seed(ctx context.Context, data []byte) (bool, error) {
 }
 
 func (s *SQL) seedCard(ctx context.Context, tx *sql.Tx, repo string, rank int, c demoCard, leaseAt string) error {
-	key := cardKey(repo, c.ID)
+	key := core.CardKey(repo, c.ID)
 	if len(c.Activity) == 0 {
 		return fmt.Errorf("demo card %s has no activity", key)
 	}
@@ -84,12 +86,12 @@ func (s *SQL) seedCard(ctx context.Context, tx *sql.Tx, repo string, rank int, c
 	}
 	var parent, pickAt, pickAgent, lease *string
 	if c.Parent != nil {
-		parent = new(cardKey(repo, *c.Parent))
+		parent = new(core.CardKey(repo, *c.Parent))
 	}
 	if c.Pick != nil {
 		pickAt, pickAgent, lease = &c.Pick.At, &c.Pick.Agent, &leaseAt
 	}
-	cause, err := checkBlockCause(key, c.Status, c.BlockCause)
+	cause, err := core.CheckBlockCause(key, c.Status, c.BlockCause)
 	if err != nil {
 		return err
 	}

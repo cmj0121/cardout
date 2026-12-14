@@ -21,6 +21,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
 	"github.com/cmj0121/cardout/skill"
@@ -258,7 +259,7 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 		return m
 	}
 
-	repo := call[store.Repo](t, sess, "repo_register", a("name", "cardout", "url", "https://example.invalid/cmj/cardout"))
+	repo := call[core.Repo](t, sess, "repo_register", a("name", "cardout", "url", "https://example.invalid/cmj/cardout"))
 	if repo.Hash != repoA || repo.Name != "cardout" {
 		t.Fatalf("repo = %+v", repo)
 	}
@@ -304,11 +305,11 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 		t.Fatalf("repo_rules = %+v", rules)
 	}
 
-	task := call[store.Card](t, sess, "card_file", a("repo", repoA, "type", "task", "subject", "first", "ac", []string{"works"}))
+	task := call[core.Card](t, sess, "card_file", a("repo", repoA, "type", "task", "subject", "first", "ac", []string{"works"}))
 	if task.Key != ka(1) || task.Status != "initial" {
 		t.Fatalf("card_file = %+v", task)
 	}
-	tree := call[store.Node](t, sess, "card_file_tree", a("repo", repoA, "root", map[string]any{
+	tree := call[core.Node](t, sess, "card_file_tree", a("repo", repoA, "root", map[string]any{
 		"type": "story", "subject": "story",
 		"children": []any{map[string]any{"type": "task", "subject": "child", "ac": []string{"done"}}},
 	}))
@@ -334,7 +335,7 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 		t.Fatalf("card_list q = %+v", found.Cards)
 	}
 	callFail(t, sess, "card_list", map[string]any{"repo": repoA, "q": strings.Repeat("x", 201)}, "invalid")
-	if got := call[store.Node](t, sess, "card_tree", map[string]any{"key": ka(2)}); len(got.Children) != 1 {
+	if got := call[core.Node](t, sess, "card_tree", map[string]any{"key": ka(2)}); len(got.Children) != 1 {
 		t.Fatalf("card_tree = %+v", got)
 	}
 
@@ -347,7 +348,7 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 		q.Cards[0].Activity != nil || q.Cards[0].LastQueue == nil || q.Cards[0].LastQueue.At != q.Cards[0].UpdatedAt {
 		t.Fatalf("card_queue = %+v", q)
 	}
-	if c := call[store.Card](t, sess, "card_get", map[string]any{"key": key}); c.Activity[len(c.Activity)-1].Text != "ready" {
+	if c := call[core.Card](t, sess, "card_get", map[string]any{"key": key}); c.Activity[len(c.Activity)-1].Text != "ready" {
 		t.Fatalf("queue event = %+v", c.Activity[len(c.Activity)-1])
 	}
 	callFail(t, sess, "card_queue", k(), "forbidden")
@@ -371,69 +372,69 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 	tok = picked.PickToken
 	callFail(t, sess, "card_pick", map[string]any{"agent": "other", "key": key}, "conflict")
 	callFail(t, sess, "card_status", map[string]any{"agent": "other", "key": key, "pick_token": tok, "to": "planning", "text": "x"}, "forbidden")
-	call[store.Card](t, sess, "card_renew", h())
+	call[core.Card](t, sess, "card_renew", h())
 	callFail(t, sess, "card_link", map[string]any{"agent": "other", "key": key, "pick_token": tok, "branch": "feat/x"}, "forbidden")
 	callFail(t, sess, "card_link", h(), "invalid")
 	callFail(t, sess, "card_link", h("branch", "-x"), "invalid")
 	callFail(t, sess, "card_link", h("pr", "not a url"), "invalid")
-	if c := call[store.Card](t, sess, "card_link", h("branch", "feat/x")); c.Branch == nil || *c.Branch != "feat/x" || c.PR != nil {
+	if c := call[core.Card](t, sess, "card_link", h("branch", "feat/x")); c.Branch == nil || *c.Branch != "feat/x" || c.PR != nil {
 		t.Fatalf("card_link branch = %+v", c)
 	}
 	pr := "https://github.com/cmj/cardout/pull/7"
-	if c := call[store.Card](t, sess, "card_link", h("pr", pr)); *c.Branch != "feat/x" || c.PR == nil || *c.PR != pr ||
+	if c := call[core.Card](t, sess, "card_link", h("pr", pr)); *c.Branch != "feat/x" || c.PR == nil || *c.PR != pr ||
 		c.Activity[len(c.Activity)-1].Kind != "link" {
 		t.Fatalf("card_link pr = %+v", c)
 	}
 	for _, to := range []string{"planning", "processing", "verifying"} {
-		if c := call[store.Card](t, sess, "card_status", h("to", to, "text", "to "+to)); c.Status != to {
+		if c := call[core.Card](t, sess, "card_status", h("to", to, "text", "to "+to)); c.Status != to {
 			t.Fatalf("card_status %s = %s", to, c.Status)
 		}
 	}
 	callFail(t, sess, "card_status", h("to", "merged", "text", "no"), "invalid")
-	call[store.Card](t, sess, "card_comment", h("text", "note"))
-	if c := call[store.Card](t, sess, "card_fail", h("text", "red")); c.Status != "processing" || c.VerifyFailures != 1 {
+	call[core.Card](t, sess, "card_comment", h("text", "note"))
+	if c := call[core.Card](t, sess, "card_fail", h("text", "red")); c.Status != "processing" || c.VerifyFailures != 1 {
 		t.Fatalf("card_fail = %+v", c)
 	}
-	call[store.Card](t, sess, "card_status", h("to", "verifying", "text", "again"))
-	if c := call[store.Card](t, sess, "card_pass", h("text", "green")); c.PassedAt == nil {
+	call[core.Card](t, sess, "card_status", h("to", "verifying", "text", "again"))
+	if c := call[core.Card](t, sess, "card_pass", h("text", "green")); c.PassedAt == nil {
 		t.Fatalf("card_pass = %+v", c)
 	}
 	callFail(t, sess, "card_status", h("to", "verifying", "text", "x", "changes_requested", true), "invalid")
-	if c := call[store.Card](t, sess, "card_status", h("to", "processing", "text", "PR got Request changes", "changes_requested", true)); c.Status != "processing" ||
+	if c := call[core.Card](t, sess, "card_status", h("to", "processing", "text", "PR got Request changes", "changes_requested", true)); c.Status != "processing" ||
 		c.ReviewRounds != 1 || c.VerifyFailures != 1 || c.PassedAt != nil || c.Pick == nil {
 		t.Fatalf("card_status changes_requested = %+v", c)
 	}
 	callFail(t, sess, "card_status", h("to", "processing", "text", "x", "changes_requested", true), "invalid")
-	call[store.Card](t, sess, "card_status", h("to", "verifying", "text", "fixed"))
-	if c := call[store.Card](t, sess, "card_pass", h("text", "green")); c.PassedAt == nil || c.ReviewRounds != 1 {
+	call[core.Card](t, sess, "card_status", h("to", "verifying", "text", "fixed"))
+	if c := call[core.Card](t, sess, "card_pass", h("text", "green")); c.PassedAt == nil || c.ReviewRounds != 1 {
 		t.Fatalf("card_pass = %+v", c)
 	}
-	got := call[store.Card](t, sess, "card_get", map[string]any{"key": key})
+	got := call[core.Card](t, sess, "card_get", map[string]any{"key": key})
 	if got.Status != "verifying" || got.PassedAt == nil || len(got.Activity) == 0 {
 		t.Fatalf("card_get = %+v", got)
 	}
 
 	key = ka(3)
 	tok = call[pickOut](t, sess, "card_pick", k()).PickToken
-	if c := call[store.Card](t, sess, "card_release", h()); c.Pick != nil {
+	if c := call[core.Card](t, sess, "card_release", h()); c.Pick != nil {
 		t.Fatalf("card_release = %+v", c)
 	}
 	tok = call[pickOut](t, sess, "card_pick", k()).PickToken
-	if c := call[store.Card](t, sess, "card_block", h("text", "stuck")); c.Status != "blocked" {
+	if c := call[core.Card](t, sess, "card_block", h("text", "stuck")); c.Status != "blocked" {
 		t.Fatalf("card_block = %+v", c)
 	}
 
-	key = call[store.Card](t, sess, "card_file", a("repo", repoA, "type", "bug", "subject", "bug", "ac", []string{"fixed"})).Key
+	key = call[core.Card](t, sess, "card_file", a("repo", repoA, "type", "bug", "subject", "bug", "ac", []string{"fixed"})).Key
 	call[cardsOut](t, sess, "card_queue", k())
 	tok = call[pickOut](t, sess, "card_pick", k()).PickToken
-	if c := call[store.Card](t, sess, "card_close", h("text", "wontfix")); c.Status != "closed" {
+	if c := call[core.Card](t, sess, "card_close", h("text", "wontfix")); c.Status != "closed" {
 		t.Fatalf("card_close = %+v", c)
 	}
 }
 
 func TestMCPFileTreeRefs(t *testing.T) {
 	sess := mcpSession(t, mcpServer(t).URL)
-	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "name": "A", "url": "https://example.invalid/t/a"})
+	call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "name": "A", "url": "https://example.invalid/t/a"})
 	task := func(subject string, kv ...any) map[string]any {
 		m := map[string]any{"type": "task", "subject": subject}
 		for i := 0; i < len(kv); i += 2 {
@@ -444,7 +445,7 @@ func TestMCPFileTreeRefs(t *testing.T) {
 	root := func(children ...any) map[string]any {
 		return map[string]any{"agent": "a", "repo": repoA, "root": map[string]any{"type": "story", "subject": "s", "children": children}}
 	}
-	tree := call[store.Node](t, sess, "card_file_tree", root(
+	tree := call[core.Node](t, sess, "card_file_tree", root(
 		task("T1", "ref", "t1"), task("T1 upper", "ref", "T1"), task("T2", "depends_on", []string{"t1", "T1"}),
 	))
 	t1, upper, t2 := tree.Children[0].Card, tree.Children[1].Card, tree.Children[2].Card
@@ -455,7 +456,7 @@ func TestMCPFileTreeRefs(t *testing.T) {
 	callFail(t, sess, "card_file_tree", root(task("a", "ref", "co-1")), "invalid")
 	callFail(t, sess, "card_file_tree", root(task("a", "depends_on", []string{"t1"}), task("b", "ref", "t1")), "invalid")
 	callFail(t, sess, "card_file_tree", root(task("a", "ref", "t1"), task("b", "depends_on", []string{"<T1>"})), "not_found")
-	if tree := call[store.Node](t, sess, "card_tree", map[string]any{"key": ka(1)}); len(tree.Children) != 3 {
+	if tree := call[core.Node](t, sess, "card_tree", map[string]any{"key": ka(1)}); len(tree.Children) != 3 {
 		t.Fatalf("rejected calls filed cards: %d children", len(tree.Children))
 	}
 }
@@ -464,10 +465,10 @@ func TestMCPErrorCodes(t *testing.T) {
 	sess := mcpSession(t, mcpServer(t).URL)
 	callFail(t, sess, "card_get", map[string]any{"key": ka(9)}, "not_found")
 	callFail(t, sess, "card_pick", map[string]any{"agent": "  ", "key": ka(1)}, "invalid")
-	callFail(t, sess, "card_pick", map[string]any{"agent": strings.Repeat("a", store.MaxAgentName+1), "key": ka(1)}, "invalid")
-	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "name": "A", "url": "https://example.invalid/t/a"})
-	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "name": "B", "url": "https://example.invalid/t/b"})
-	call[store.Card](t, sess, "card_file", map[string]any{"agent": "a", "repo": repoB, "type": "story", "subject": "s"})
+	callFail(t, sess, "card_pick", map[string]any{"agent": strings.Repeat("a", core.MaxAgentName+1), "key": ka(1)}, "invalid")
+	call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "name": "A", "url": "https://example.invalid/t/a"})
+	call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "name": "B", "url": "https://example.invalid/t/b"})
+	call[core.Card](t, sess, "card_file", map[string]any{"agent": "a", "repo": repoB, "type": "story", "subject": "s"})
 	callFail(t, sess, "card_file", map[string]any{"agent": "a", "repo": repoA, "type": "task", "subject": "t",
 		"parent": "CO-" + repoB + "-1"}, "cross_repo")
 	callFail(t, sess, "card_pick", map[string]any{"agent": "a", "key": "CO-" + repoB + "-1"}, "forbidden")
@@ -484,7 +485,7 @@ func TestMCPRepoRegisterReadsRemote(t *testing.T) {
 	rd.setFile(url, "version: 1\nrepo:\n  hash: 1234ABCD\nverify:\n  - go test ./...\n")
 	sess := mcpSession(t, mcpServerWith(t, rd).URL)
 
-	repo := call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "url": "git@github.com:CMJ/cardout.git"})
+	repo := call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "url": "git@github.com:CMJ/cardout.git"})
 	if repo.Hash != repoA || repo.Name != "cmj/cardout" || repo.URL == nil || *repo.URL != url || repo.ReadStatus != "ok" ||
 		repo.RulesHash == nil || *repo.RulesHash != "1234ABCD" || repo.LastReadAt == nil {
 		t.Fatalf("repo_register = %+v", repo)
@@ -559,9 +560,9 @@ func TestMCPCardWait(t *testing.T) {
 		}
 		return m
 	}
-	call[store.Repo](t, sess, "repo_register", with("url", "https://example.invalid/t/a"))
+	call[core.Repo](t, sess, "repo_register", with("url", "https://example.invalid/t/a"))
 	for _, typ := range []string{"task", "bug", "story", "task"} {
-		call[store.Card](t, sess, "card_file", with("repo", repoA, "type", typ, "subject", typ, "ac", []string{"ok"}))
+		call[core.Card](t, sess, "card_file", with("repo", repoA, "type", typ, "subject", typ, "ac", []string{"ok"}))
 	}
 	wait := func(kv ...any) []string {
 		t.Helper()
@@ -634,16 +635,16 @@ func TestMCPCardWaitQueuedBy(t *testing.T) {
 	fastWait(t)
 	st := openStore(t)
 	sess := mcpSession(t, mcpServerOn(t, st).URL)
-	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/a"})
+	call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/a"})
 	for range 4 {
-		call[store.Card](t, sess, "card_file", map[string]any{"agent": "bot", "repo": repoA, "type": "task", "subject": "t", "ac": []string{"ok"}})
+		call[core.Card](t, sess, "card_file", map[string]any{"agent": "bot", "repo": repoA, "type": "task", "subject": "t", "ac": []string{"ok"}})
 	}
 	ctx := context.Background()
-	human, bot := store.Actor{Kind: "human", Name: "local"}, store.Actor{Kind: "agent", Name: "bot"}
+	human, bot := core.Actor{Kind: "human", Name: "local"}, core.Actor{Kind: "agent", Name: "bot"}
 	steps := []struct {
 		key string
-		fn  func(context.Context, string, string, store.Actor) ([]store.Card, error)
-		by  store.Actor
+		fn  func(context.Context, string, string, core.Actor) ([]core.Card, error)
+		by  core.Actor
 	}{
 		{ka(1), st.QueueCard, human},
 		{ka(2), st.QueueCard, bot},
@@ -689,15 +690,15 @@ func TestMCPCardWaitRepos(t *testing.T) {
 	st := openStoreAt(t, path, store.WithClock(clock))
 	sess := mcpSession(t, mcpServerOn(t, st).URL)
 	for _, u := range []string{"a", "b", "c"} {
-		call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/" + u})
+		call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/" + u})
 	}
 	kb := func(id int) string { return "CO-" + repoB + "-" + strconv.Itoa(id) }
 	kc := "CO-" + repoC + "-1"
 	for _, repo := range []string{repoA, repoA, repoA, repoB, repoB, repoC} {
-		call[store.Card](t, sess, "card_file", map[string]any{"agent": "bot", "repo": repo, "type": "task", "subject": "t", "ac": []string{"ok"}})
+		call[core.Card](t, sess, "card_file", map[string]any{"agent": "bot", "repo": repo, "type": "task", "subject": "t", "ac": []string{"ok"}})
 	}
 	ctx := context.Background()
-	human := store.Actor{Kind: "human", Name: "local"}
+	human := core.Actor{Kind: "human", Name: "local"}
 	for _, k := range []string{ka(1), kb(1), ka(2), kb(2), ka(3), kc} {
 		if _, err := st.QueueCard(ctx, k, "", human); err != nil {
 			t.Fatal(err)
@@ -749,10 +750,10 @@ func TestMCPCardWaitRepos(t *testing.T) {
 	added := make(chan string, 1)
 	go func() {
 		time.Sleep(100 * time.Millisecond)
-		var c store.Card
-		r, err := st.CreateRepo(ctx, store.NewRepo{URL: "https://github.com/t/d"})
+		var c core.Card
+		r, err := st.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/t/d"})
 		if err == nil {
-			c, err = st.CreateCard(ctx, store.NewCard{Repo: r.Hash, Type: "task", Subject: "t", AC: []string{"ok"}}, human)
+			c, err = st.CreateCard(ctx, core.NewCard{Repo: r.Hash, Type: "task", Subject: "t", AC: []string{"ok"}}, human)
 		}
 		if err == nil {
 			_, err = st.QueueCard(ctx, c.Key, "", human)
@@ -790,14 +791,14 @@ func TestMCPCardIssue(t *testing.T) {
 	fastWait(t)
 	st := openStore(t)
 	sess := mcpSession(t, mcpServerOn(t, st).URL)
-	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/a"})
+	call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/a"})
 	ctx := context.Background()
-	human := store.Actor{Kind: "human", Name: "local"}
-	issue := store.Issue{Number: 12, URL: "https://github.com/octo/issues/issues/12"}
-	if _, err := st.ImportIssues(ctx, repoA, []store.NewIssue{{Issue: issue, Type: "task", Subject: "linked"}}, human); err != nil {
+	human := core.Actor{Kind: "human", Name: "local"}
+	issue := core.Issue{Number: 12, URL: "https://github.com/octo/issues/issues/12"}
+	if _, err := st.ImportIssues(ctx, repoA, []core.NewIssue{{Issue: issue, Type: "task", Subject: "linked"}}, human); err != nil {
 		t.Fatal(err)
 	}
-	call[store.Card](t, sess, "card_file", map[string]any{"agent": "bot", "repo": repoA, "type": "task", "subject": "plain", "ac": []string{"ok"}})
+	call[core.Card](t, sess, "card_file", map[string]any{"agent": "bot", "repo": repoA, "type": "task", "subject": "plain", "ac": []string{"ok"}})
 	for _, k := range []string{ka(1), ka(2)} {
 		if _, err := st.QueueCard(ctx, k, "", human); err != nil {
 			t.Fatal(err)
@@ -835,7 +836,7 @@ func TestMCPOutputWireTypes(t *testing.T) {
 	st := openStore(t)
 	sess := mcpSession(t, mcpServerOn(t, st).URL)
 	ctx := context.Background()
-	human := store.Actor{Kind: "human", Name: "local"}
+	human := core.Actor{Kind: "human", Name: "local"}
 	out := func(name string, args map[string]any) map[string]any {
 		t.Helper()
 		res := callTool(t, sess, name, args)
@@ -954,7 +955,7 @@ func TestMCPCardWaitCapAndDrain(t *testing.T) {
 	d := &Drain{}
 	srv := mcpServerOn(t, openStore(t), WithDrain(d))
 	sess := mcpSession(t, srv.URL)
-	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/a"})
+	call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/a"})
 	args := map[string]any{"repo": repoA, "timeout_seconds": 30}
 
 	type result struct {
@@ -992,7 +993,7 @@ func TestMCPCardWaitCapAndDrain(t *testing.T) {
 	}
 	untilGauge(t, srv, "0")
 
-	call[store.Card](t, sess, "card_file", map[string]any{"agent": "bot", "repo": repoA, "type": "task", "subject": "t", "ac": []string{"ok"}})
+	call[core.Card](t, sess, "card_file", map[string]any{"agent": "bot", "repo": repoA, "type": "task", "subject": "t", "ac": []string{"ok"}})
 	call[cardsOut](t, sess, "card_queue", map[string]any{"agent": "bot", "key": ka(1)})
 	start := time.Now()
 	out := call[cardListOut](t, sess, "card_wait", map[string]any{"repo": repoA, "queued_by": "any", "timeout_seconds": 30})
@@ -1009,7 +1010,7 @@ func TestMCPCardWaitCapsPerTokenAndWorkspace(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	as := func(ws, token int64) context.Context {
-		return store.InWorkspace(withToken(ctx, &store.TokenAuth{AgentToken: store.AgentToken{ID: token, Workspace: ws}}), ws)
+		return store.InWorkspace(withToken(ctx, &core.TokenAuth{AgentToken: core.AgentToken{ID: token, Workspace: ws}}), ws)
 	}
 	var held int64
 	hold := func(ws, token int64, n int) {
@@ -1026,7 +1027,7 @@ func TestMCPCardWaitCapsPerTokenAndWorkspace(t *testing.T) {
 	}
 	busy := func(ws, token int64) {
 		t.Helper()
-		if _, err := m.wait(as(ws, token), cardWaitIn{TimeoutSeconds: 1}); store.CodeOf(err) != store.Busy {
+		if _, err := m.wait(as(ws, token), cardWaitIn{TimeoutSeconds: 1}); core.CodeOf(err) != core.Busy {
 			t.Fatalf("card_wait by token %d in workspace %d = %v, want busy", token, ws, err)
 		}
 	}
@@ -1057,7 +1058,7 @@ func TestMCPCardWaitCapsPerTokenAndWorkspace(t *testing.T) {
 func TestMCPCardWaitTokenlessHoldsEverySlot(t *testing.T) {
 	fastWait(t)
 	m := &mcpTools{st: openStore(t), drain: &Drain{}, waiters: new(atomic.Int64)}
-	ctx, cancel := context.WithCancel(store.InWorkspace(context.Background(), store.DefaultWorkspace))
+	ctx, cancel := context.WithCancel(store.InWorkspace(context.Background(), core.DefaultWorkspace))
 	defer cancel()
 	for range maxWaiters {
 		go func() { _, _ = m.wait(ctx, cardWaitIn{TimeoutSeconds: maxWaitSeconds}) }()
@@ -1067,7 +1068,7 @@ func TestMCPCardWaitTokenlessHoldsEverySlot(t *testing.T) {
 			t.Fatalf("waiters = %d, want %d", m.waiters.Load(), maxWaiters)
 		}
 	}
-	if _, err := m.wait(ctx, cardWaitIn{TimeoutSeconds: 1}); store.CodeOf(err) != store.Busy {
+	if _, err := m.wait(ctx, cardWaitIn{TimeoutSeconds: 1}); core.CodeOf(err) != core.Busy {
 		t.Fatalf("card_wait past maxWaiters = %v, want busy", err)
 	}
 	cancel()
@@ -1092,7 +1093,7 @@ func TestMCPCardWaitStop(t *testing.T) {
 	srv.Start()
 	t.Cleanup(srv.Close)
 	sess := mcpSession(t, srv.URL)
-	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/a"})
+	call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/a"})
 	time.AfterFunc(100*time.Millisecond, stopNow)
 	start := time.Now()
 	out := call[cardListOut](t, sess, "card_wait", map[string]any{"repo": repoA, "timeout_seconds": 30})
@@ -1336,28 +1337,28 @@ func TestMCPMergedCardStaysForHumans(t *testing.T) {
 		}
 		return m
 	}
-	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "claude", "name": "cardout", "url": "https://example.invalid/cmj/cardout"})
-	call[store.Card](t, sess, "card_file", map[string]any{"agent": "claude", "repo": repoA, "type": "task", "subject": "t", "ac": []string{"a"}})
+	call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "claude", "name": "cardout", "url": "https://example.invalid/cmj/cardout"})
+	call[core.Card](t, sess, "card_file", map[string]any{"agent": "claude", "repo": repoA, "type": "task", "subject": "t", "ac": []string{"a"}})
 	if _, err := st.QueueCard(ctx, ka(1), "", localActor); err != nil {
 		t.Fatal(err)
 	}
 	tok := call[pickOut](t, sess, "card_pick", k()).PickToken
 	for _, to := range []string{"planning", "processing", "verifying"} {
-		call[store.Card](t, sess, "card_status", k("pick_token", tok, "to", to, "text", to))
+		call[core.Card](t, sess, "card_status", k("pick_token", tok, "to", to, "text", to))
 	}
-	c := call[store.Card](t, sess, "card_pass", k("pick_token", tok, "text", "green"))
+	c := call[core.Card](t, sess, "card_pass", k("pick_token", tok, "text", "green"))
 
-	res, err := st.MergeCheck(ctx, repoA, store.MergeScan{Landed: []store.Landing{{Key: ka(1), Base: c.VerifyBase}}, Checked: []string{ka(1)}}, store.System)
+	res, err := st.MergeCheck(ctx, repoA, core.MergeScan{Landed: []core.Landing{{Key: ka(1), Base: c.VerifyBase}}, Checked: []string{ka(1)}}, core.System)
 	if err != nil || !slices.Equal(res.Merged, []string{ka(1)}) {
 		t.Fatalf("merge check = %+v, %v", res, err)
 	}
 	callFail(t, sess, "card_close", k("pick_token", tok, "text", "tidy"), "forbidden")
 	callFail(t, sess, "card_pick", k(), "forbidden")
-	if got := call[store.Card](t, sess, "card_get", map[string]any{"key": ka(1)}); got.Status != "merged" {
+	if got := call[core.Card](t, sess, "card_get", map[string]any{"key": ka(1)}); got.Status != "merged" {
 		t.Fatalf("status = %s", got.Status)
 	}
-	_, err = st.CloseMerged(ctx, repoA, "tidy", store.Actor{Kind: "agent", Name: "claude"})
-	if store.CodeOf(err) != store.Forbidden {
+	_, err = st.CloseMerged(ctx, repoA, "tidy", core.Actor{Kind: "agent", Name: "claude"})
+	if core.CodeOf(err) != core.Forbidden {
 		t.Fatalf("agent bulk close err = %v", err)
 	}
 }
@@ -1372,17 +1373,17 @@ func TestMCPCardAgentModel(t *testing.T) {
 		}
 		return m
 	}
-	call[store.Repo](t, sess, "repo_register", with("url", "https://example.invalid/t/a"))
-	codex := call[store.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "for codex",
+	call[core.Repo](t, sess, "repo_register", with("url", "https://example.invalid/t/a"))
+	codex := call[core.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "for codex",
 		"ac", []string{"ok"}, "for_agent", "codex", "model", "gpt-5.1-codex"))
 	if codex.Agent == nil || *codex.Agent != "codex" || codex.Model == nil || *codex.Model != "gpt-5.1-codex" {
 		t.Fatalf("card_file agent, model = %v, %v", codex.Agent, codex.Model)
 	}
-	plain := call[store.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "anyone", "ac", []string{"ok"}))
+	plain := call[core.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "anyone", "ac", []string{"ok"}))
 	if plain.Agent != nil || plain.Model != nil {
 		t.Fatalf("card_file without agent or model = %v, %v", plain.Agent, plain.Model)
 	}
-	node := call[store.Node](t, sess, "card_file_tree", with("repo", repoA, "root", map[string]any{
+	node := call[core.Node](t, sess, "card_file_tree", with("repo", repoA, "root", map[string]any{
 		"type": "story", "subject": "s", "children": []map[string]any{
 			{"type": "task", "subject": "for claude", "ac": []string{"ok"}, "for_agent": "claude", "model": "haiku"},
 		},
@@ -1393,7 +1394,7 @@ func TestMCPCardAgentModel(t *testing.T) {
 	callFail(t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "x", "for_agent", "not valid"), "invalid")
 	callFail(t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "x", "model", "bad model"), "invalid")
 
-	if got := call[store.Card](t, sess, "card_get", map[string]any{"key": codex.Key}); got.Agent == nil || *got.Agent != "codex" {
+	if got := call[core.Card](t, sess, "card_get", map[string]any{"key": codex.Key}); got.Agent == nil || *got.Agent != "codex" {
 		t.Fatalf("card_get agent = %v", got.Agent)
 	}
 	listed := call[cardListOut](t, sess, "card_list", map[string]any{"repo": repoA, "q": "for codex"})
@@ -1425,12 +1426,12 @@ func TestMCPCardAgentModel(t *testing.T) {
 	if got := wait("codex-1"); !slices.Equal(got, []string{codex.Key, plain.Key}) {
 		t.Fatalf("card_wait for codex = %v", got)
 	}
-	callFail(t, sess, "card_wait", map[string]any{"repo": repoA, "agent": strings.Repeat("a", store.MaxAgentName+1)}, "invalid")
+	callFail(t, sess, "card_wait", map[string]any{"repo": repoA, "agent": strings.Repeat("a", core.MaxAgentName+1)}, "invalid")
 
 	callFail(t, sess, "card_pick", with("key", codex.Key), "forbidden")
 	callFail(t, sess, "card_pick", map[string]any{"agent": "codex-1", "key": codex.Key}, "forbidden")
 	callFail(t, sess, "card_pick", map[string]any{"agent": "codex-1", "key": codex.Key, "model": "gpt-5.1"}, "forbidden")
-	if c := call[store.Card](t, sess, "card_pick", map[string]any{"agent": "codex-1", "key": codex.Key, "model": "openai/gpt-5.1-codex"}); c.Pick == nil {
+	if c := call[core.Card](t, sess, "card_pick", map[string]any{"agent": "codex-1", "key": codex.Key, "model": "openai/gpt-5.1-codex"}); c.Pick == nil {
 		t.Fatalf("codex pick = %+v", c)
 	}
 }
@@ -1447,10 +1448,10 @@ func TestMCPCardWaitModel(t *testing.T) {
 		}
 		return m
 	}
-	call[store.Repo](t, sess, "repo_register", with("url", "https://example.invalid/t/a"))
-	opus := call[store.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "opus", "ac", []string{"ok"}, "model", "opus"))
-	codex := call[store.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "codex", "ac", []string{"ok"}, "model", "gpt-5.1-codex"))
-	plain := call[store.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "anyone", "ac", []string{"ok"}))
+	call[core.Repo](t, sess, "repo_register", with("url", "https://example.invalid/t/a"))
+	opus := call[core.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "opus", "ac", []string{"ok"}, "model", "opus"))
+	codex := call[core.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "codex", "ac", []string{"ok"}, "model", "gpt-5.1-codex"))
+	plain := call[core.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "anyone", "ac", []string{"ok"}))
 	for _, k := range []string{opus.Key, codex.Key, plain.Key} {
 		call[cardsOut](t, sess, "card_queue", with("key", k))
 	}
@@ -1482,7 +1483,7 @@ func TestMCPCardWaitModel(t *testing.T) {
 		}
 	}
 	callFail(t, sess, "card_wait", map[string]any{"repo": repoA, "model": "bad model"}, "invalid")
-	callFail(t, sess, "card_wait", map[string]any{"repo": repoA, "model": strings.Repeat("a", store.MaxModel+1)}, "invalid")
+	callFail(t, sess, "card_wait", map[string]any{"repo": repoA, "model": strings.Repeat("a", core.MaxModel+1)}, "invalid")
 }
 
 func TestMCPCardLinkStackedOn(t *testing.T) {
@@ -1496,9 +1497,9 @@ func TestMCPCardLinkStackedOn(t *testing.T) {
 		}
 		return m
 	}
-	call[store.Repo](t, sess, "repo_register", with("url", "https://example.invalid/t/a"))
-	base := call[store.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "base", "ac", []string{"ok"}))
-	top := call[store.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "top", "ac", []string{"ok"}))
+	call[core.Repo](t, sess, "repo_register", with("url", "https://example.invalid/t/a"))
+	base := call[core.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "base", "ac", []string{"ok"}))
+	top := call[core.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "top", "ac", []string{"ok"}))
 	call[cardsOut](t, sess, "card_queue", with("key", top.Key))
 	tok := call[pickOut](t, sess, "card_pick", with("key", top.Key)).PickToken
 	link := func(kv ...any) map[string]any {
@@ -1509,14 +1510,14 @@ func TestMCPCardLinkStackedOn(t *testing.T) {
 	callFail(t, sess, "card_link", link("stacked_on", ka(99)), "not_found")
 	callFail(t, sess, "card_link", map[string]any{"agent": "other", "key": top.Key, "pick_token": tok, "stacked_on": base.Key}, "forbidden")
 
-	c := call[store.Card](t, sess, "card_link", link("stacked_on", base.Key))
+	c := call[core.Card](t, sess, "card_link", link("stacked_on", base.Key))
 	if c.StackedOn == nil || *c.StackedOn != base.Key || c.Activity[len(c.Activity)-1].Text != "Stacked on "+base.Key {
 		t.Fatalf("card_link stacked_on = %v, %+v", c.StackedOn, c.Activity[len(c.Activity)-1])
 	}
-	if c := call[store.Card](t, sess, "card_link", link("branch", "feat/top")); c.StackedOn == nil || *c.StackedOn != base.Key {
+	if c := call[core.Card](t, sess, "card_link", link("branch", "feat/top")); c.StackedOn == nil || *c.StackedOn != base.Key {
 		t.Fatalf("card_link branch only changed stacked_on to %v", c.StackedOn)
 	}
-	if got := call[store.Card](t, sess, "card_get", map[string]any{"key": top.Key}); got.StackedOn == nil || *got.StackedOn != base.Key {
+	if got := call[core.Card](t, sess, "card_get", map[string]any{"key": top.Key}); got.StackedOn == nil || *got.StackedOn != base.Key {
 		t.Fatalf("card_get stackedOn = %v", got.StackedOn)
 	}
 	listed := call[struct {
@@ -1526,7 +1527,7 @@ func TestMCPCardLinkStackedOn(t *testing.T) {
 		t.Fatalf("card_list stackedOn = %+v", listed.Cards)
 	}
 
-	c = call[store.Card](t, sess, "card_link", link("stacked_on", "", "pr", "https://github.com/cmj/cardout/pull/8"))
+	c = call[core.Card](t, sess, "card_link", link("stacked_on", "", "pr", "https://github.com/cmj/cardout/pull/8"))
 	if c.StackedOn != nil || c.PR == nil || c.Branch == nil || *c.Branch != "feat/top" {
 		t.Fatalf("card_link clear = %+v", c)
 	}
@@ -1549,29 +1550,29 @@ func TestMCPCardConvert(t *testing.T) {
 		}
 		return m
 	}
-	call[store.Repo](t, sess, "repo_register", with("url", "https://example.invalid/t/a"))
-	call[store.Node](t, sess, "card_file_tree", with("repo", repoA, "root", map[string]any{
+	call[core.Repo](t, sess, "repo_register", with("url", "https://example.invalid/t/a"))
+	call[core.Node](t, sess, "card_file_tree", with("repo", repoA, "root", map[string]any{
 		"type": "story", "subject": "story",
 		"children": []any{map[string]any{"type": "task", "subject": "child", "ac": []string{"done"}}},
 	})) // 1 story ─ 2 task
 	conv := func(kv ...any) map[string]any { return with(append([]any{"key", ka(1)}, kv...)...) }
 
-	plan := call[store.Conversion](t, sess, "card_convert", conv("type", "epic", "mode", "wrap", "dry_run", true))
+	plan := call[core.Conversion](t, sess, "card_convert", conv("type", "epic", "mode", "wrap", "dry_run", true))
 	if !plan.DryRun || plan.Repo != repoA || plan.Key != ka(1) || len(plan.Changes) != 3 {
 		t.Fatalf("dry run = %+v", plan)
 	}
-	if c := call[store.Card](t, sess, "card_get", map[string]any{"key": ka(1)}); c.Type != "story" {
+	if c := call[core.Card](t, sess, "card_get", map[string]any{"key": ka(1)}); c.Type != "story" {
 		t.Fatalf("dry run converted %s to %s", ka(1), c.Type)
 	}
-	done := call[store.Conversion](t, sess, "card_convert", conv("type", "epic", "mode", "wrap"))
+	done := call[core.Conversion](t, sess, "card_convert", conv("type", "epic", "mode", "wrap"))
 	plan.DryRun = false
 	if !reflect.DeepEqual(done, plan) {
 		t.Fatalf("conversion = %+v, dry run said %+v", done, plan)
 	}
-	if c := call[store.Card](t, sess, "card_get", map[string]any{"key": ka(2)}); c.Parent == nil || *c.Parent != ka(3) {
+	if c := call[core.Card](t, sess, "card_get", map[string]any{"key": ka(2)}); c.Parent == nil || *c.Parent != ka(3) {
 		t.Fatalf("task after wrap = %v", c.Parent)
 	}
-	if c := call[store.Card](t, sess, "card_get", map[string]any{"key": "CO-1"}); c.Type != "epic" ||
+	if c := call[core.Card](t, sess, "card_get", map[string]any{"key": "CO-1"}); c.Type != "epic" ||
 		c.Activity[len(c.Activity)-1].Actor.Name != "claude" {
 		t.Fatalf("converted card = %s, %+v", c.Type, c.Activity[len(c.Activity)-1])
 	}
@@ -1602,14 +1603,14 @@ func TestMCPDependsOn(t *testing.T) {
 		}
 		return m
 	}
-	call[store.Repo](t, sess, "repo_register", with("url", "https://example.invalid/t/a"))
-	b := call[store.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "base", "ac", []string{"ok"}))
-	a := call[store.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "after", "ac", []string{"ok"}, "depends_on", []string{b.Key}))
+	call[core.Repo](t, sess, "repo_register", with("url", "https://example.invalid/t/a"))
+	b := call[core.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "base", "ac", []string{"ok"}))
+	a := call[core.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "after", "ac", []string{"ok"}, "depends_on", []string{b.Key}))
 	if !slices.Equal(a.DependsOn, []string{b.Key}) {
 		t.Fatalf("card_file depends_on = %v", a.DependsOn)
 	}
 	callFail(t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "x", "depends_on", []string{ka(99)}), "not_found")
-	if _, err := st.MoveCard(context.Background(), a.Key, store.Target{Before: b.Key}, store.Actor{Kind: "human", Name: "ada"}); err != nil {
+	if _, err := st.MoveCard(context.Background(), a.Key, core.Target{Before: b.Key}, core.Actor{Kind: "human", Name: "ada"}); err != nil {
 		t.Fatal(err)
 	}
 	call[cardsOut](t, sess, "card_queue", with("key", a.Key))
@@ -1628,8 +1629,8 @@ func TestMCPDependsOn(t *testing.T) {
 		t.Fatalf("card_wait = %v, want only %s", got, b.Key)
 	}
 	callFail(t, sess, "card_pick", with("key", a.Key), "forbidden")
-	got := call[store.Card](t, sess, "card_get", map[string]any{"key": a.Key})
-	if got.Rank >= call[store.Card](t, sess, "card_get", map[string]any{"key": b.Key}).Rank || !slices.Equal(got.WaitingOn, []string{b.Key}) {
+	got := call[core.Card](t, sess, "card_get", map[string]any{"key": a.Key})
+	if got.Rank >= call[core.Card](t, sess, "card_get", map[string]any{"key": b.Key}).Rank || !slices.Equal(got.WaitingOn, []string{b.Key}) {
 		t.Fatalf("card_get = rank %d, waitingOn %v", got.Rank, got.WaitingOn)
 	}
 	listed := call[struct {
@@ -1642,12 +1643,12 @@ func TestMCPDependsOn(t *testing.T) {
 	tok := call[pickOut](t, sess, "card_pick", with("key", b.Key)).PickToken
 	held := func(kv ...any) map[string]any { return with(append([]any{"key", b.Key, "pick_token", tok}, kv...)...) }
 	for _, to := range []string{"planning", "processing", "verifying"} {
-		call[store.Card](t, sess, "card_status", held("to", to, "text", "go"))
+		call[core.Card](t, sess, "card_status", held("to", to, "text", "go"))
 	}
 	if got := wait(); got != nil {
 		t.Fatalf("card_wait before the pass = %v", got)
 	}
-	call[store.Card](t, sess, "card_pass", held("text", "ok"))
+	call[core.Card](t, sess, "card_pass", held("text", "ok"))
 	if got := wait(); !slices.Equal(got, []string{a.Key}) {
 		t.Fatalf("card_wait after the pass = %v, want %s", got, a.Key)
 	}
@@ -1663,7 +1664,7 @@ func TestMCPDependsOnClosedAfterMerge(t *testing.T) {
 	ctx := context.Background()
 	sess := mcpSession(t, mcpServerOn(t, st, WithReader(newFakeReader())).URL)
 	const agent = "claude-run-1"
-	ada := store.Actor{Kind: "human", Name: "ada"}
+	ada := core.Actor{Kind: "human", Name: "ada"}
 	with := func(kv ...any) map[string]any {
 		m := map[string]any{"agent": agent}
 		for i := 0; i < len(kv); i += 2 {
@@ -1671,9 +1672,9 @@ func TestMCPDependsOnClosedAfterMerge(t *testing.T) {
 		}
 		return m
 	}
-	call[store.Repo](t, sess, "repo_register", with("url", "https://example.invalid/t/a"))
-	file := func(subject string, deps ...string) store.Card {
-		return call[store.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", subject, "ac", []string{"ok"}, "depends_on", deps))
+	call[core.Repo](t, sess, "repo_register", with("url", "https://example.invalid/t/a"))
+	file := func(subject string, deps ...string) core.Card {
+		return call[core.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", subject, "ac", []string{"ok"}, "depends_on", deps))
 	}
 	merged := file("merged base")
 	passed := file("passed base")
@@ -1681,23 +1682,23 @@ func TestMCPDependsOnClosedAfterMerge(t *testing.T) {
 	after := file("after merged", merged.Key)
 	afterPassed := file("after passed", passed.Key)
 	stuck := file("after dropped", dropped.Key)
-	for _, c := range []store.Card{merged, passed, after, afterPassed, stuck} {
+	for _, c := range []core.Card{merged, passed, after, afterPassed, stuck} {
 		call[cardsOut](t, sess, "card_queue", with("key", c.Key))
 	}
 
-	pass := func(key string) store.Card {
+	pass := func(key string) core.Card {
 		tok := call[pickOut](t, sess, "card_pick", with("key", key)).PickToken
 		held := func(kv ...any) map[string]any {
 			return with(append([]any{"key", key, "pick_token", tok}, kv...)...)
 		}
 		for _, to := range []string{"planning", "processing", "verifying"} {
-			call[store.Card](t, sess, "card_status", held("to", to, "text", "go"))
+			call[core.Card](t, sess, "card_status", held("to", to, "text", "go"))
 		}
-		return call[store.Card](t, sess, "card_pass", held("text", "ok"))
+		return call[core.Card](t, sess, "card_pass", held("text", "ok"))
 	}
 	c := pass(merged.Key)
 	pass(passed.Key)
-	res, err := st.MergeCheck(ctx, repoA, store.MergeScan{Landed: []store.Landing{{Key: merged.Key, Base: c.VerifyBase}}, Checked: []string{merged.Key}}, store.System)
+	res, err := st.MergeCheck(ctx, repoA, core.MergeScan{Landed: []core.Landing{{Key: merged.Key, Base: c.VerifyBase}}, Checked: []string{merged.Key}}, core.System)
 	if err != nil || !slices.Equal(res.Merged, []string{merged.Key}) {
 		t.Fatalf("merge check = %+v, %v", res, err)
 	}
@@ -1718,10 +1719,10 @@ func TestMCPDependsOnClosedAfterMerge(t *testing.T) {
 	if !slices.Equal(keys, []string{after.Key, afterPassed.Key}) {
 		t.Fatalf("card_wait = %v, want only %s and %s", keys, after.Key, afterPassed.Key)
 	}
-	if got := call[store.Card](t, sess, "card_get", map[string]any{"key": afterPassed.Key}); len(got.WaitingOn) > 0 || len(got.ClosedDeps) > 0 {
+	if got := call[core.Card](t, sess, "card_get", map[string]any{"key": afterPassed.Key}); len(got.WaitingOn) > 0 || len(got.ClosedDeps) > 0 {
 		t.Fatalf("%s: waitingOn = %v, closedDeps = %v", afterPassed.Key, got.WaitingOn, got.ClosedDeps)
 	}
-	if got := call[store.Card](t, sess, "card_get", map[string]any{"key": stuck.Key}); !slices.Equal(got.ClosedDeps, []string{dropped.Key}) {
+	if got := call[core.Card](t, sess, "card_get", map[string]any{"key": stuck.Key}); !slices.Equal(got.ClosedDeps, []string{dropped.Key}) {
 		t.Fatalf("closedDeps of %s = %v", stuck.Key, got.ClosedDeps)
 	}
 	callFail(t, sess, "card_pick", with("key", stuck.Key), "forbidden")
@@ -1739,9 +1740,9 @@ func TestMCPCardLinkDependsOn(t *testing.T) {
 		}
 		return m
 	}
-	call[store.Repo](t, sess, "repo_register", with("url", "https://example.invalid/t/a"))
-	base := call[store.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "base", "ac", []string{"ok"}))
-	top := call[store.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "top", "ac", []string{"ok"}))
+	call[core.Repo](t, sess, "repo_register", with("url", "https://example.invalid/t/a"))
+	base := call[core.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "base", "ac", []string{"ok"}))
+	top := call[core.Card](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "top", "ac", []string{"ok"}))
 	call[cardsOut](t, sess, "card_queue", with("key", top.Key))
 	tok := call[pickOut](t, sess, "card_pick", with("key", top.Key)).PickToken
 	link := func(kv ...any) map[string]any {
@@ -1750,18 +1751,18 @@ func TestMCPCardLinkDependsOn(t *testing.T) {
 	callFail(t, sess, "card_link", link(), "invalid")
 	callFail(t, sess, "card_link", link("depends_on", []string{top.Key}), "invalid")
 	callFail(t, sess, "card_link", with("key", top.Key, "pick_token", "nope", "depends_on", []string{base.Key}), "forbidden")
-	c := call[store.Card](t, sess, "card_link", link("depends_on", []string{base.Key}, "branch", "feat/top"))
+	c := call[core.Card](t, sess, "card_link", link("depends_on", []string{base.Key}, "branch", "feat/top"))
 	if !slices.Equal(c.DependsOn, []string{base.Key}) || c.Branch == nil || *c.Branch != "feat/top" {
 		t.Fatalf("card_link depends_on = %v, branch %v", c.DependsOn, c.Branch)
 	}
-	if c = call[store.Card](t, sess, "card_link", link("branch", "feat/top2")); !slices.Equal(c.DependsOn, []string{base.Key}) {
+	if c = call[core.Card](t, sess, "card_link", link("branch", "feat/top2")); !slices.Equal(c.DependsOn, []string{base.Key}) {
 		t.Fatalf("card_link branch only changed depends_on to %v", c.DependsOn)
 	}
-	if c = call[store.Card](t, sess, "card_link", link("depends_on", []string{})); len(c.DependsOn) != 0 {
+	if c = call[core.Card](t, sess, "card_link", link("depends_on", []string{})); len(c.DependsOn) != 0 {
 		t.Fatalf("card_link clear = %v", c.DependsOn)
 	}
 
-	tree := call[store.Node](t, sess, "card_file_tree", with("repo", repoA, "root", map[string]any{
+	tree := call[core.Node](t, sess, "card_file_tree", with("repo", repoA, "root", map[string]any{
 		"type": "story", "subject": "s", "children": []map[string]any{{"type": "task", "subject": "t", "depends_on": []string{base.Key}}},
 	}))
 	if !slices.Equal(tree.Children[0].Card.DependsOn, []string{base.Key}) {
@@ -1773,8 +1774,8 @@ func TestMCPRunReport(t *testing.T) {
 	srv := mcpServer(t)
 	sess := mcpSession(t, srv.URL)
 	const agent = "claude-run"
-	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": agent, "url": "https://example.invalid/t/a"})
-	c := call[store.Card](t, sess, "card_file", map[string]any{"agent": agent, "repo": repoA, "type": "task", "subject": "s", "ac": []string{"ok"}})
+	call[core.Repo](t, sess, "repo_register", map[string]any{"agent": agent, "url": "https://example.invalid/t/a"})
+	c := call[core.Card](t, sess, "card_file", map[string]any{"agent": agent, "repo": repoA, "type": "task", "subject": "s", "ac": []string{"ok"}})
 	report := func(kv ...any) map[string]any {
 		m := map[string]any{"agent": agent, "repo": repoA, "reason": "backlog empty"}
 		for i := 0; i < len(kv); i += 2 {
@@ -1783,19 +1784,19 @@ func TestMCPRunReport(t *testing.T) {
 		return m
 	}
 
-	r := call[store.RunReport](t, sess, "run_report", report("run", "nightly", "text", "## Run\n\n- one card",
+	r := call[core.RunReport](t, sess, "run_report", report("run", "nightly", "text", "## Run\n\n- one card",
 		"cards", []map[string]any{{"key": c.Key, "outcome": "blocked", "reason": "needs a human"}}))
-	want := []store.RunCard{{Key: c.Key, Outcome: "blocked", Reason: "needs a human"}}
+	want := []core.RunCard{{Key: c.Key, Outcome: "blocked", Reason: "needs a human"}}
 	if r.ID == 0 || r.Run != "nightly" || r.Agent != agent || r.Reason != "backlog empty" || r.Text != "## Run\n\n- one card" || !slices.Equal(r.Cards, want) {
 		t.Fatalf("run_report = %+v", r)
 	}
-	if r := call[store.RunReport](t, sess, "run_report", report()); r.Run != agent || len(r.Cards) != 0 {
+	if r := call[core.RunReport](t, sess, "run_report", report()); r.Run != agent || len(r.Cards) != 0 {
 		t.Fatalf("run_report without run or cards = %+v", r)
 	}
 
 	callFail(t, sess, "run_report", report("repo", "0000000F"), "not_found")
-	callFail(t, sess, "run_report", report("text", strings.Repeat("x", store.MaxRunText+1)), "invalid")
-	many := make([]map[string]any, store.MaxRunCards+1)
+	callFail(t, sess, "run_report", report("text", strings.Repeat("x", core.MaxRunText+1)), "invalid")
+	many := make([]map[string]any, core.MaxRunCards+1)
 	for i := range many {
 		many[i] = map[string]any{"key": c.Key, "outcome": "landed"}
 	}
@@ -1810,7 +1811,7 @@ func TestMCPRunReport(t *testing.T) {
 	}
 	defer res.Body.Close()
 	var listed struct {
-		Runs []store.RunReport `json:"runs"`
+		Runs []core.RunReport `json:"runs"`
 	}
 	if err := json.NewDecoder(res.Body).Decode(&listed); err != nil || res.StatusCode != http.StatusOK ||
 		len(listed.Runs) != 1 || listed.Runs[0].Run != agent {
@@ -1821,20 +1822,20 @@ func TestMCPRunReport(t *testing.T) {
 func TestMCPShortKey(t *testing.T) {
 	sess := mcpSession(t, mcpServer(t).URL)
 	kb := func(id int) string { return "CO-" + repoB + "-" + fmt.Sprint(id) }
-	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "name": "A", "url": "https://example.invalid/t/a"})
-	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "name": "B", "url": "https://example.invalid/t/b"})
+	call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "name": "A", "url": "https://example.invalid/t/a"})
+	call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "name": "B", "url": "https://example.invalid/t/b"})
 	for _, repo := range []string{repoA, repoA, repoB} {
-		call[store.Card](t, sess, "card_file", map[string]any{"agent": "a", "repo": repo, "type": "task", "subject": "t", "ac": []string{"ok"}})
+		call[core.Card](t, sess, "card_file", map[string]any{"agent": "a", "repo": repo, "type": "task", "subject": "t", "ac": []string{"ok"}})
 	}
 
-	got := call[store.Card](t, sess, "card_get", map[string]any{"key": "CO-2"})
+	got := call[core.Card](t, sess, "card_get", map[string]any{"key": "CO-2"})
 	if got.Key != ka(2) || got.ShortKey != "CO-2" {
 		t.Fatalf("card_get CO-2 = %s (%s), want %s (CO-2)", got.Key, got.ShortKey, ka(2))
 	}
-	if got := call[store.Card](t, sess, "card_get", map[string]any{"key": "CO-1", "repo": repoB}); got.Key != kb(1) {
+	if got := call[core.Card](t, sess, "card_get", map[string]any{"key": "CO-1", "repo": repoB}); got.Key != kb(1) {
 		t.Fatalf("card_get CO-1 in %s = %s, want %s", repoB, got.Key, kb(1))
 	}
-	if got := call[store.Node](t, sess, "card_tree", map[string]any{"key": "CO-2"}); got.Card.Key != ka(2) {
+	if got := call[core.Node](t, sess, "card_tree", map[string]any{"key": "CO-2"}); got.Card.Key != ka(2) {
 		t.Fatalf("card_tree CO-2 = %s, want %s", got.Card.Key, ka(2))
 	}
 	res := callTool(t, sess, "card_get", map[string]any{"key": "CO-1"})
@@ -1862,16 +1863,16 @@ func TestMCPShortKey(t *testing.T) {
 		t.Fatalf("card_pick CO-1 = %s (%s), token set %v", picked.Key, picked.ShortKey, picked.PickToken != "")
 	}
 	tok := picked.PickToken
-	call[store.Card](t, sess, "card_status", with("pick_token", tok, "to", "planning", "text", "plan"))
-	call[store.Card](t, sess, "card_comment", with("pick_token", tok, "text", "note"))
-	call[store.Card](t, sess, "card_renew", with("pick_token", tok))
-	if c := call[store.Card](t, sess, "card_link", with("pick_token", tok, "branch", "feat/short")); c.Key != ka(1) || c.Branch == nil || *c.Branch != "feat/short" {
+	call[core.Card](t, sess, "card_status", with("pick_token", tok, "to", "planning", "text", "plan"))
+	call[core.Card](t, sess, "card_comment", with("pick_token", tok, "text", "note"))
+	call[core.Card](t, sess, "card_renew", with("pick_token", tok))
+	if c := call[core.Card](t, sess, "card_link", with("pick_token", tok, "branch", "feat/short")); c.Key != ka(1) || c.Branch == nil || *c.Branch != "feat/short" {
 		t.Fatalf("card_link CO-1 = %+v", c)
 	}
-	if c := call[store.Card](t, sess, "card_release", with("pick_token", tok)); c.Key != ka(1) || c.Pick != nil {
+	if c := call[core.Card](t, sess, "card_release", with("pick_token", tok)); c.Key != ka(1) || c.Pick != nil {
 		t.Fatalf("card_release CO-1 = %+v", c)
 	}
-	full := call[store.Card](t, sess, "card_get", map[string]any{"key": ka(1)})
+	full := call[core.Card](t, sess, "card_get", map[string]any{"key": ka(1)})
 	if full.Status != "planning" || full.Activity[len(full.Activity)-1].Kind != "release" {
 		t.Fatalf("card %s after short-key holder calls: status %s, activity %+v", ka(1), full.Status, full.Activity)
 	}
@@ -1883,7 +1884,7 @@ func TestMCPRepoSyncLocalRules(t *testing.T) {
 	rd := newFakeReader()
 	const url = "https://github.com/cmj/cardout"
 	sess := mcpSession(t, mcpServerWith(t, rd).URL)
-	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "url": url})
+	call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "url": url})
 
 	synced := call[repoSyncOut](t, sess, "repo_sync", map[string]any{"agent": "a", "repo": repoA})
 	if synced.Source != "remote" || synced.RulesFile != "missing" || synced.Repo.ReadStatus != "ok" {
@@ -1921,7 +1922,7 @@ func TestMCPRepoSyncHomeDefaults(t *testing.T) {
 	rd := newFakeReader()
 	const url = "https://github.com/cmj/cardout"
 	sess := mcpSession(t, mcpServerWith(t, rd).URL)
-	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "url": url})
+	call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "url": url})
 	const home = "version: 1\nverify:\n  - make test\nagents:\n  parallel: 5\n  language: zh-TW\n  merge_method: squash\n"
 
 	before := callTool(t, sess, "repo_sync", map[string]any{"agent": "a", "repo": repoA})
@@ -1999,7 +2000,7 @@ func TestMCPRoutine(t *testing.T) {
 		}
 		return m
 	}
-	call[store.Repo](t, sess, "repo_register", with("url", "https://example.invalid/t/a"))
+	call[core.Repo](t, sess, "repo_register", with("url", "https://example.invalid/t/a"))
 
 	raw := call[map[string]any](t, sess, "card_file", with("repo", repoA, "type", "task", "subject", "weekly", "ac", []string{"ok"}, "routine", true))
 	if raw["routine"] != true || raw["round"] != float64(0) {
@@ -2014,7 +2015,7 @@ func TestMCPRoutine(t *testing.T) {
 		t.Fatalf("card_get routine, round = %v, %v", got["routine"], got["round"])
 	}
 
-	node := call[store.Node](t, sess, "card_file_tree", with("repo", repoA, "root", map[string]any{
+	node := call[core.Node](t, sess, "card_file_tree", with("repo", repoA, "root", map[string]any{
 		"type": "epic", "subject": "e", "children": []map[string]any{{
 			"type": "story", "subject": "s", "children": []map[string]any{
 				{"type": "task", "subject": "routine", "ac": []string{"ok"}, "routine": true},
@@ -2044,10 +2045,10 @@ func TestMCPRepoRulesNeedsRelink(t *testing.T) {
 	ctx := context.Background()
 	const url = "https://github.com/cmj/moved"
 	src := openStore(t)
-	if _, err := src.CreateRepo(ctx, store.NewRepo{URL: url, Name: "moved"}); err != nil {
+	if _, err := src.CreateRepo(ctx, core.NewRepo{URL: url, Name: "moved"}); err != nil {
 		t.Fatal(err)
 	}
-	file, err := src.ExportWorkspace(ctx, store.DefaultWorkspace)
+	file, err := src.ExportWorkspace(ctx, core.DefaultWorkspace)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2056,8 +2057,8 @@ func TestMCPRepoRulesNeedsRelink(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := openStore(t)
-	by := store.AuditAs(ctx, store.Actor{Kind: "human", Name: "alice"})
-	if _, err := st.ImportWorkspace(by, store.DefaultWorkspace, strings.NewReader(buf.String()), store.WorkspaceImport{}); err != nil {
+	by := store.AuditAs(ctx, core.Actor{Kind: "human", Name: "alice"})
+	if _, err := st.ImportWorkspace(by, core.DefaultWorkspace, strings.NewReader(buf.String()), store.WorkspaceImport{}); err != nil {
 		t.Fatal(err)
 	}
 	rd := newFakeReader()

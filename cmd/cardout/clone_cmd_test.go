@@ -14,7 +14,7 @@ import (
 	"github.com/goccy/go-yaml"
 	"github.com/rs/zerolog"
 
-	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 const cloneTestToken = "test-token-0123456789abcdef0123456789"
@@ -73,7 +73,7 @@ func workTree(t *testing.T, origin string) string {
 
 // fakeBoard serves GET /api/v1/repos with repos, answering 401 unless the request carries
 // cloneTestToken.
-func fakeBoard(t *testing.T, repos []store.Repo) *httptest.Server {
+func fakeBoard(t *testing.T, repos []core.Repo) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/repos" {
@@ -94,7 +94,7 @@ func fakeBoard(t *testing.T, repos []store.Repo) *httptest.Server {
 func strPtr(s string) *string { return &s }
 
 func demoBoard(t *testing.T) *httptest.Server {
-	return fakeBoard(t, []store.Repo{
+	return fakeBoard(t, []core.Repo{
 		{Hash: "ABCDEF01", URL: strPtr("https://github.com/acme/other")},
 		{Hash: "09956572", URL: strPtr("https://github.com/Acme/Demo")},
 		{Hash: "0000AAAA"},
@@ -292,7 +292,7 @@ func TestCloneRefusesWithoutWritingTheMap(t *testing.T) {
 
 func TestCloneServerErrors(t *testing.T) {
 	cloneEnv(t)
-	bad := fakeBoard(t, []store.Repo{{Hash: "09956572", URL: strPtr("file:///etc")}})
+	bad := fakeBoard(t, []core.Repo{{Hash: "09956572", URL: strPtr("file:///etc")}})
 	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("not json"))
 	}))
