@@ -161,13 +161,22 @@ type、上層或（看板上顯示的）status 有變的每張 card，含 `key`�
 | `mergeChecks`、`mergeDueAt`            | 已做的 merge 檢查次數，以及下一次檢查的時間。                            |
 | `verifyBase`                           | card 第一次進入 `verifying` 時預設分支的 head。                          |
 | `createdAt`、`updatedAt`               | 時間戳記。                                                               |
-| `activity`                             | 每一筆事件，由舊到新：`at`、`actor`（`kind`、`name`）、`kind`、`text`。  |
+| `lastQueue`                            | 最新的 `queue` 事件 `{at, actor}`；從未排入佇列時不帶。                  |
+| `lastBlock`                            | 讓它進入 blocked 的事件 `{at, actor, text}`；不是 `blocked` 時不帶。     |
+| `activity`                             | 每一筆事件，由舊到新；只在回傳單張 card 時才有（見下方）。               |
 
 `blockCause` 說明 card 怎麼進入 `blocked`：`retry_limit`（驗證失敗達 `maxRetries` 次）、`merge_limit`（`mergeLimit`
 次 merge 檢查後仍未落地）、`review_limit`（Request changes 達 `maxReviewRounds` 次）、`missing_ac`（pick 時沒有
 acceptance criteria）、`base_closed`（疊著的 base card 在 merge 檢查看到它落地前就關閉）、agent 給 `card_block` 的 `cause`
 （`question`、`proposal`、`gaps`、`agent_failed` 或 `rules_change`）或 `unknown`（其他方式，例如不帶 `cause` 的
 `card_block`）。card 離開 `blocked` 時清除。
+
+回傳單張 card 的 endpoint（`GET /cards/:key`，以及建立、編輯、留言、關閉或 unblock 一張 card）會回傳它的
+`activity`：每筆事件的 `at`、`actor`（`kind`、`name`）、`kind` 與 `text`。回傳 card 清單或樹的 endpoint
+（`GET /repos/:hash/cards`、`ancestors`、`tree`、`move`、`queue`、`unqueue`、`merged/close`、`issues/import`）不帶
+`activity`：這時由 `lastQueue` 與 `lastBlock` 說明誰把 card 排入佇列、為什麼 blocked，其餘的用 `GET /cards/:key`
+讀取。card 移出佇列後 `lastQueue` 仍保留；`lastBlock` 的 `text` 是 card 進入 `blocked` 時給的原因，兩者的 `actor`
+都只有 `kind` 與 `name`。
 
 事件的 `actor.kind` 為 `human`、`agent` 或 `system`；`kind` 說明發生了什麼，例如 `comment`、`status`、`pick`、
 `merge` 或 `reinit`（routine task 的一輪結束，從 `initial` 重新開始）；狀態移動還帶有 `from` 與 `to`。

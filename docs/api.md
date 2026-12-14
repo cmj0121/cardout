@@ -165,7 +165,9 @@ Every endpoint that returns a card returns the same fields:
 | `mergeChecks`, `mergeDueAt`            | The merge checks made, and when the next one is due.                        |
 | `verifyBase`                           | The default branch's head when the card first entered `verifying`.          |
 | `createdAt`, `updatedAt`               | Timestamps.                                                                 |
-| `activity`                             | Every event, oldest first: `at`, `actor` (`kind`, `name`), `kind`, `text`.  |
+| `lastQueue`                            | Its latest `queue` event, `{at, actor}`; left out when never queued.        |
+| `lastBlock`                            | The event that blocked it, `{at, actor, text}`; left out unless `blocked`.  |
+| `activity`                             | Every event, oldest first; only where one card is returned (see below).     |
 
 `blockCause` names how the card entered `blocked`: `retry_limit` (verification failed `maxRetries` times),
 `merge_limit` (not landed after `mergeLimit` merge checks), `review_limit` ("Request changes" `maxReviewRounds`
@@ -173,6 +175,14 @@ times), `missing_ac` (picked without acceptance criteria), `base_closed` (the ca
 before the merge check saw it land), the `cause` an agent gave `card_block` (`question`, `proposal`, `gaps`,
 `agent_failed` or `rules_change`) or `unknown` (any other way, such as `card_block` without a `cause`). It clears when
 the card leaves `blocked`.
+
+An endpoint that returns one card (`GET /cards/:key`, and filing, editing, commenting on, closing or unblocking a
+card) returns its `activity`: each event's `at`, `actor` (`kind`, `name`), `kind` and `text`. An endpoint that returns
+a list or a tree of cards (`GET /repos/:hash/cards`, `ancestors`, `tree`, `move`, `queue`, `unqueue`,
+`merged/close`, `issues/import`) leaves `activity` out: there `lastQueue` and `lastBlock` say who queued a card and
+why it is blocked, and `GET /cards/:key` returns the rest. `lastQueue` stays when the card is unqueued; `lastBlock`'s
+`text` is the reason given as the card moved into `blocked`, and neither names more of its `actor` than `kind` and
+`name`.
 
 An event's `actor.kind` is `human`, `agent` or `system`, and its `kind` names what happened, such as `comment`,
 `status`, `pick`, `merge` or `reinit` (a routine task's round ended and it started over from `initial`); a status

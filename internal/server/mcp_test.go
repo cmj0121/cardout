@@ -344,8 +344,11 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 	h := func(kv ...any) map[string]any { return k(append([]any{"pick_token", tok}, kv...)...) }
 	callFail(t, sess, "card_pick", k(), "forbidden")
 	if q := call[cardsOut](t, sess, "card_queue", k("text", "ready")); len(q.Cards) != 1 || q.Cards[0].Key != key || q.Cards[0].Status != "queued" ||
-		q.Cards[0].Activity[len(q.Cards[0].Activity)-1].Text != "ready" {
+		q.Cards[0].Activity != nil || q.Cards[0].LastQueue == nil || q.Cards[0].LastQueue.At != q.Cards[0].UpdatedAt {
 		t.Fatalf("card_queue = %+v", q)
+	}
+	if c := call[store.Card](t, sess, "card_get", map[string]any{"key": key}); c.Activity[len(c.Activity)-1].Text != "ready" {
+		t.Fatalf("queue event = %+v", c.Activity[len(c.Activity)-1])
 	}
 	callFail(t, sess, "card_queue", k(), "forbidden")
 	if q := call[cardsOut](t, sess, "card_unqueue", k()); len(q.Cards) != 1 || q.Cards[0].Status != "initial" {

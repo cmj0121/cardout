@@ -338,7 +338,27 @@ export function createFakeApi({
       derived: true,
     };
   };
-  const present = (card) => ({ ...clone(card), ...effective(card) });
+  // As the server: every card carries its latest queue event and, while
+  // blocked, the latest event that moved it into blocked.
+  const present = (card) => {
+    const out = { ...clone(card), ...effective(card) };
+    const events = card.activity ?? [];
+    const queue = events.findLast((a) => a.kind === "queue");
+    const block = events.findLast((a) => a.to === "blocked");
+    if (queue) out.lastQueue = clone({ at: queue.at, actor: queue.actor });
+    if (block && out.status === "blocked")
+      out.lastBlock = clone({
+        at: block.at,
+        actor: block.actor,
+        ...(block.text ? { text: block.text } : {}),
+      });
+    return out;
+  };
+  // A card of a list or tree: the server leaves its activity out.
+  const listed = (card) => {
+    const { activity: _, ...rest } = present(card);
+    return rest;
+  };
   const checkParent = (parent, repo) => {
     const p = mustFind(parent);
     if (p.repo !== repo)
@@ -379,7 +399,7 @@ export function createFakeApi({
     if (moved.length === 0) fail("invalid", `nothing to ${kind}`);
     const text = kind === "queue" ? "Queued" : "Unqueued";
     for (const c of moved) setStatus(c, to, kind, text);
-    return moved.map(present);
+    return moved.map(listed);
   };
 
   const ghURL = (fullName) => `https://github.com/${fullName.toLowerCase()}`;
@@ -514,7 +534,7 @@ export function createFakeApi({
       const statuses = asList(status);
       const types = asList(type);
       return ranked(repo)
-        .map(present)
+        .map(listed)
         .filter(
           (c) =>
             (!statuses || statuses.includes(c.status)) &&
@@ -581,14 +601,14 @@ export function createFakeApi({
       const out = [];
       for (let c = mustFind(key); c.parent;) {
         c = mustFind(c.parent);
-        out.unshift(present(c));
+        out.unshift(listed(c));
       }
       return out;
     },
 
     getTree(key) {
       const build = (card) => ({
-        card: present(card),
+        card: listed(card),
         children: ranked(card.repo)
           .filter((c) => c.parent === card.key)
           .map(build),
@@ -847,7 +867,7 @@ export function createFakeApi({
           number: i.number,
           url: `${repo.url}/issues/${i.number}`,
         };
-        out.imported.push(present(stored));
+        out.imported.push(listed(stored));
       }
       return out;
     },
@@ -1051,7 +1071,7 @@ export function createFakeApi({
         "reorder",
         `Moved ${before !== undefined ? "before" : "after"} ${anchorKey}`,
       );
-      return list.map(present);
+      return list.map(listed);
     },
 
     comment(key, text) {
@@ -1098,7 +1118,7 @@ export function createFakeApi({
         c.pick = null;
         log(c, "close", reason, { from: "merged", to: "closed" });
       }
-      return merged.map(present);
+      return merged.map(listed);
     },
 
     unblock(key, to, text) {
@@ -1214,7 +1234,7 @@ export function createFakeApi({
         });
         if (queue && !nests(card)) writes.queueCard(card.key);
         return {
-          card: present(find(card.key)),
+          card: listed(find(card.key)),
           children: (root.children ?? []).map((c) => file(c, card.key)),
         };
       };

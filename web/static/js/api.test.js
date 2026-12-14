@@ -605,7 +605,13 @@ test("the shared fake closes merged cards like the server", async () => {
     ],
   );
   assert.deepEqual(
-    closed.map((c) => c.activity.at(-1).from),
+    closed.map((c) => "activity" in c),
+    [false, false, false],
+  );
+  assert.deepEqual(
+    (await Promise.all(closed.map((c) => fake.getCard(c.key)))).map(
+      (c) => c.activity.at(-1).from,
+    ),
     ["merged", "merged", "merged"],
   );
   assert.equal((await fake.getCard(k(3))).status, "verifying");
@@ -767,6 +773,68 @@ test("the shared fake carries blockCause like the server", async () => {
   );
   const made = await fake.createCard({ repo: R, type: "task", subject: "x" });
   assert.equal(made.blockCause, null);
+});
+
+test("the shared fake lists cards without activity, with lastQueue and lastBlock", async () => {
+  const R = "AB12CD34";
+  const k = (id) => `CO-${R}-${id}`;
+  const agent = { kind: "agent", name: "claude" };
+  const move = { at: "2026-11-23T09:00:00Z", actor: agent, kind: "block" };
+  const fake = createFakeApi({
+    repos: [{ hash: R, name: "a" }],
+    cards: [
+      { key: k(1), repo: R, id: 1, type: "story" },
+      {
+        key: k(2),
+        repo: R,
+        id: 2,
+        type: "task",
+        parent: k(1),
+        status: "blocked",
+        activity: [{ ...move, to: "blocked", text: "Which one?" }],
+      },
+      {
+        key: k(3),
+        repo: R,
+        id: 3,
+        type: "task",
+        activity: [{ ...move, to: "blocked", text: "old" }],
+      },
+    ],
+  });
+  const [queued] = await fake.queueCard(k(3));
+  const tree = await fake.getTree(k(1));
+  const lists = [
+    await fake.listCards({ repo: R }),
+    await fake.getAncestors(k(2)),
+    await fake.moveCard(k(3), { before: k(2) }),
+    [queued, tree.card, tree.children[0].card],
+  ];
+  for (const list of lists)
+    for (const c of list) assert.equal("activity" in c, false, c.key);
+  const listed = Object.fromEntries(lists[0].map((c) => [c.key, c]));
+  assert.deepEqual(listed[k(2)].lastBlock, {
+    at: move.at,
+    actor: agent,
+    text: "Which one?",
+  });
+  assert.equal(listed[k(2)].lastQueue, undefined);
+  assert.equal(listed[k(3)].lastBlock, undefined);
+  assert.deepEqual(listed[k(3)].lastQueue, queued.lastQueue);
+  assert.deepEqual(queued.lastQueue.actor, { kind: "human", name: "local" });
+
+  const one = await fake.getCard(k(3));
+  assert.deepEqual(
+    one.activity.map((a) => a.kind),
+    ["block", "queue", "reorder"],
+  );
+  assert.deepEqual(one.lastQueue, queued.lastQueue);
+  const back = (await fake.unqueueCard(k(3)))[0];
+  assert.deepEqual(back.lastQueue, queued.lastQueue);
+  assert.equal(
+    (await fake.unblock(k(2), "queued", "the first")).lastBlock,
+    undefined,
+  );
 });
 
 test("the shared fake rejects a closed parent like the server", async () => {
