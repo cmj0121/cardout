@@ -260,11 +260,11 @@ func (f fakeStore) WebhookDeliverySeen(context.Context, string) (bool, error) {
 func (f fakeStore) SettleWorkspaces(context.Context) ([]core.WorkspacePlan, error) {
 	return nil, f.err
 }
-func (f fakeStore) ExportWorkspace(context.Context, int64) (store.BoardFile, error) {
-	return store.BoardFile{}, f.err
+func (f fakeStore) ExportWorkspace(context.Context, int64) (core.BoardFile, error) {
+	return core.BoardFile{}, f.err
 }
-func (f fakeStore) ImportWorkspace(context.Context, int64, io.Reader, store.WorkspaceImport) (store.ImportPreview, error) {
-	return store.ImportPreview{}, f.err
+func (f fakeStore) ImportWorkspace(context.Context, int64, io.Reader, core.WorkspaceImport) (core.ImportPreview, error) {
+	return core.ImportPreview{}, f.err
 }
 func (f fakeStore) ListAudit(context.Context, int64, int64, int) (core.AuditPage, error) {
 	return core.AuditPage{}, f.err

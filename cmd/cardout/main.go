@@ -32,6 +32,7 @@ import (
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/server"
 	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/store/sqlstore"
 	"github.com/cmj0121/cardout/internal/version"
 	"github.com/cmj0121/cardout/web"
 )
@@ -61,7 +62,7 @@ func (c *MigrateVersionCmd) Run(zerolog.Logger) error {
 	if err != nil {
 		return err
 	}
-	v, err := store.SchemaVersionOf(context.Background(), cfg)
+	v, err := sqlstore.SchemaVersionOf(context.Background(), cfg)
 	if err != nil {
 		return err
 	}
@@ -78,7 +79,7 @@ func (c *MigrateDownToCmd) Run(logger zerolog.Logger) error {
 	if err != nil {
 		return err
 	}
-	release, err := store.TryLeader(context.Background(), cfg)
+	release, err := sqlstore.TryLeader(context.Background(), cfg)
 	if err != nil {
 		if core.CodeOf(err) == core.Busy {
 			return errors.New("the server holds the database lock; stop it before migrate down-to")
@@ -86,7 +87,7 @@ func (c *MigrateDownToCmd) Run(logger zerolog.Logger) error {
 		return err
 	}
 	defer release()
-	v, err := store.MigrateDownTo(context.Background(), cfg, c.Version)
+	v, err := sqlstore.MigrateDownTo(context.Background(), cfg, c.Version)
 	if err != nil {
 		return err
 	}
@@ -243,7 +244,7 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 		defer standby.shutdown()
 	}
 	logger.Info().Str("driver", cfg.Driver).Msg("waiting for the leader lock")
-	release, lost, err := store.AcquireLeader(ctx, cfg)
+	release, lost, err := sqlstore.AcquireLeader(ctx, cfg)
 	if err != nil {
 		return err
 	}
@@ -253,7 +254,7 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	lc, leaderErr := followLeader(lc, lost, logger)
 	defer func() { err = errors.Join(err, leaderErr()) }()
 	ctx = lc.drain
-	st, err := openDB(ctx, cfg, box, logger, store.WithLeaderFence())
+	st, err := openDB(ctx, cfg, box, logger, sqlstore.WithLeaderFence())
 	if err != nil {
 		return err
 	}
@@ -772,10 +773,10 @@ const (
 )
 
 // dbConfig reads the database settings from the environment and removes the DSN from it.
-func dbConfig() (store.Config, error) {
-	cfg := store.Config{Driver: os.Getenv(dbDriverEnv), DSN: os.Getenv(dbDSNEnv)}
+func dbConfig() (sqlstore.Config, error) {
+	cfg := sqlstore.Config{Driver: os.Getenv(dbDriverEnv), DSN: os.Getenv(dbDSNEnv)}
 	if err := os.Unsetenv(dbDSNEnv); err != nil {
-		return store.Config{}, err
+		return sqlstore.Config{}, err
 	}
 	switch cfg.Driver {
 	case "", "sqlite":
@@ -785,20 +786,20 @@ func dbConfig() (store.Config, error) {
 		}
 	case "postgres":
 		if cfg.DSN == "" {
-			return store.Config{}, errors.New(dbDSNEnv + " is required when " + dbDriverEnv + "=postgres")
+			return sqlstore.Config{}, errors.New(dbDSNEnv + " is required when " + dbDriverEnv + "=postgres")
 		}
 		if _, err := pgconn.ParseConfig(cfg.DSN); err != nil {
-			return store.Config{}, errors.New(dbDSNEnv + " is not a valid PostgreSQL DSN") // pgx's error may quote the password
+			return sqlstore.Config{}, errors.New(dbDSNEnv + " is not a valid PostgreSQL DSN") // pgx's error may quote the password
 		}
 	default:
-		return store.Config{}, fmt.Errorf("%s=%q is not supported; use sqlite or postgres", dbDriverEnv, cfg.Driver)
+		return sqlstore.Config{}, fmt.Errorf("%s=%q is not supported; use sqlite or postgres", dbDriverEnv, cfg.Driver)
 	}
 	return cfg, nil
 }
 
-// openDB opens the database cfg names, migrating it unless opts hold store.WithoutMigrate, and logs
+// openDB opens the database cfg names, migrating it unless opts hold sqlstore.WithoutMigrate, and logs
 // where it is, with any password redacted.
-func openDB(ctx context.Context, cfg store.Config, box *secret.Box, logger zerolog.Logger, opts ...store.Option) (*store.SQL, error) {
+func openDB(ctx context.Context, cfg sqlstore.Config, box *secret.Box, logger zerolog.Logger, opts ...sqlstore.Option) (*sqlstore.SQL, error) {
 	where := redactDSN(cfg.DSN)
 	if cfg.Driver == "sqlite" {
 		abs, err := filepath.Abs(cfg.DSN)
@@ -811,8 +812,8 @@ func openDB(ctx context.Context, cfg store.Config, box *secret.Box, logger zerol
 	if err != nil {
 		return nil, err
 	}
-	opts = append([]store.Option{store.WithSecret(box), store.WithGitHosts(envList(gitHostsEnv)), store.WithGraceDays(grace), store.WithLogger(logger)}, opts...)
-	st, err := store.Open(ctx, cfg, opts...)
+	opts = append([]sqlstore.Option{sqlstore.WithSecret(box), sqlstore.WithGitHosts(envList(gitHostsEnv)), sqlstore.WithGraceDays(grace), sqlstore.WithLogger(logger)}, opts...)
+	st, err := sqlstore.Open(ctx, cfg, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("open %s database %s: %w", cfg.Driver, where, err)
 	}
@@ -849,7 +850,7 @@ func redactDSN(dsn string) string {
 
 // upgradeKeys brings the stored keys and tokens up to the current secret and logs how many it
 // changed, never a key or a token.
-func upgradeKeys(ctx context.Context, st *store.SQL, logger zerolog.Logger) error {
+func upgradeKeys(ctx context.Context, st *sqlstore.SQL, logger zerolog.Logger) error {
 	up, err := st.UpgradeKeys(ctx)
 	if err != nil {
 		return fmt.Errorf("upgrade data keys: %w", err)
@@ -867,7 +868,10 @@ func upgradeKeys(ctx context.Context, st *store.SQL, logger zerolog.Logger) erro
 // upgradeWarnings logs what an upgrade left for the operator: legacy repositories (no URL)
 // with open cards, which the server-side merge check cannot read, and stored tokens that
 // cannot be decrypted because no secret is set.
-func upgradeWarnings(ctx context.Context, st store.Store, logger zerolog.Logger, hasSecret bool) error {
+func upgradeWarnings(ctx context.Context, st interface {
+	store.Repos
+	store.Merges
+}, logger zerolog.Logger, hasSecret bool) error {
 	repos, err := st.ListRepos(ctx)
 	if err != nil {
 		return err

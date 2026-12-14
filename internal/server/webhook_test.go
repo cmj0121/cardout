@@ -25,6 +25,7 @@ import (
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
 
 const (
@@ -55,7 +56,7 @@ func newHookEnv(t *testing.T) *hookEnv {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "cardout.db")
-	raw := openStoreAt(t, path, store.WithSecret(box))
+	raw := openStoreAt(t, path, sqlstore.WithSecret(box))
 	execAt(t, path, "INSERT INTO workspaces (slug, name, created_at) VALUES ('acme', 'Acme', 't')")
 	acme, err := raw.WorkspaceID(ctx, "acme")
 	if err != nil {

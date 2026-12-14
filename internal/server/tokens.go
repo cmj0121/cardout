@@ -43,7 +43,7 @@ func tokenLimit(ctx context.Context, t *core.TokenAuth, role string) context.Con
 // tokenRepoAccess is what t may do to repo hash in its workspace, as its member's role allows
 // now: needRead, needWrite, or ok false when it does not reach the repository. Owners and admins
 // with an all-repos write token manage it too.
-func tokenRepoAccess(ctx context.Context, st store.Store, t *core.TokenAuth, role, hash string) (need, bool, error) {
+func tokenRepoAccess(ctx context.Context, st store.Grants, t *core.TokenAuth, role, hash string) (need, bool, error) {
 	write := t.Access == core.AccessWrite && role != core.RoleViewer
 	if needsGrant(role) {
 		access, err := st.RepoAccess(ctx, t.Workspace, core.GrantMember, strconv.FormatInt(t.UserID, 10), hash)

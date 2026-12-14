@@ -36,13 +36,23 @@ var (
 	webhookUnsignedAllPerMinute = 3000
 )
 
+// webhookStore is what handling a delivery needs of the store: the record of deliveries, and
+// finding the repository and workspace an event is about.
+type webhookStore interface {
+	store.Webhooks
+	InstallationWorkspace(ctx context.Context, id int64) (int64, error)
+	RepoWorkspace(ctx context.Context, hash string) (int64, error)
+	ListReadable(ctx context.Context) ([]core.Repo, error)
+	GetRules(ctx context.Context, repo string) (core.Rules, error)
+}
+
 // webhooks takes the GitHub App's webhooks. A webhook is only a signal: a push to a repository's
 // default branch starts its merge check, which reads the commits from GitHub itself with the
 // installation's token, and a pull request opened or updated gets its cardout/guard status from
 // the files GitHub lists for it, so nothing in the payload is trusted beyond which repository
 // and pull request to check.
 type webhooks struct {
-	st          store.Store
+	st          webhookStore
 	mc          *MergeChecker
 	secret      []byte
 	unsigned    *limiter // its ip limit counts the unsigned webhooks per address
@@ -53,7 +63,7 @@ type webhooks struct {
 // registerWebhook serves POST /webhooks/github when the GitHub App is configured; nil when not.
 // svc, nil outside service mode, names the trusted proxies an unsigned sender's address is read
 // behind.
-func registerWebhook(r *gin.Engine, st store.Store, mc *MergeChecker, app GitHubApp, secret string, svc *service, logger zerolog.Logger) *webhooks {
+func registerWebhook(r *gin.Engine, st webhookStore, mc *MergeChecker, app GitHubApp, secret string, svc *service, logger zerolog.Logger) *webhooks {
 	if app == nil || secret == "" {
 		return nil
 	}

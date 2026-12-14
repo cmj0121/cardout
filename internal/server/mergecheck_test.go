@@ -17,6 +17,7 @@ import (
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
 
 const mcURL = "https://github.com/cmj/cardout"
@@ -38,7 +39,7 @@ type mcEnv struct {
 func newMCEnv(t *testing.T, rules string) *mcEnv {
 	t.Helper()
 	e := &mcEnv{at: time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC), rd: newFakeReader(), ctx: context.Background(), held: map[string]core.Actor{}}
-	st := openStoreAt(t, filepath.Join(t.TempDir(), "cardout.db"), store.WithClock(e.now))
+	st := openStoreAt(t, filepath.Join(t.TempDir(), "cardout.db"), sqlstore.WithClock(e.now))
 	b := NewBroker(zerolog.Nop())
 	e.st = Notifying(st, b)
 	e.mc = NewMergeChecker(e.st, e.rd, b, zerolog.Nop())

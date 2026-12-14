@@ -12,9 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cmj0121/cardout/internal/store/sqlstore"
 	"github.com/rs/zerolog"
-
-	"github.com/cmj0121/cardout/internal/store"
 )
 
 func TestLeaderBeforeListen(t *testing.T) {
@@ -25,7 +24,7 @@ func TestLeaderBeforeListen(t *testing.T) {
 	dsn := filepath.Join(dir, "cardout.db")
 	t.Setenv(dbDriverEnv, "sqlite")
 	t.Setenv(dbDSNEnv, dsn)
-	release, err := store.TryLeader(context.Background(), store.Config{Driver: "sqlite", DSN: dsn})
+	release, err := sqlstore.TryLeader(context.Background(), sqlstore.Config{Driver: "sqlite", DSN: dsn})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +94,7 @@ locked:
 	case <-time.After(5 * time.Second):
 		t.Fatal("serve did not return after SIGTERM")
 	}
-	again, err := store.TryLeader(context.Background(), store.Config{Driver: "sqlite", DSN: dsn})
+	again, err := sqlstore.TryLeader(context.Background(), sqlstore.Config{Driver: "sqlite", DSN: dsn})
 	if err != nil {
 		t.Fatalf("lock after shutdown: %v", err)
 	}

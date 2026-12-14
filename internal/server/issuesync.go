@@ -25,12 +25,19 @@ var issueSyncTimeout = 10 * time.Second
 // issueSyncBatch is how many cards one IssueSyncDue read returns.
 const issueSyncBatch = 50
 
+// IssueSyncStore is what the issue sync needs of the store: its cursor, and the token each
+// repository writes with.
+type IssueSyncStore interface {
+	store.IssueSync
+	credStore
+}
+
 // IssueSyncer writes what happens on a card to the GitHub issue it is linked to, one way: each
 // new comment becomes an issue comment, merged closes the issue as completed and closed as not
 // planned. The activity log is its outbox: a card's sync cursor moves past each event once
 // GitHub has it, so a restart carries on where it stopped and nothing is written twice.
 type IssueSyncer struct {
-	st     store.Store
+	st     IssueSyncStore
 	gh     gitsrc.GitHubAPI
 	creds  *repoCreds // picks the token each repository writes with
 	pool   *fairPool  // syncs the repositories, a share per workspace
@@ -42,7 +49,7 @@ type IssueSyncer struct {
 
 // NewIssueSyncer returns a sync over st (which should publish its changes) writing through gh,
 // woken by every card change b publishes.
-func NewIssueSyncer(st store.Store, gh gitsrc.GitHubAPI, b *Broker, logger zerolog.Logger) *IssueSyncer {
+func NewIssueSyncer(st IssueSyncStore, gh gitsrc.GitHubAPI, b *Broker, logger zerolog.Logger) *IssueSyncer {
 	return &IssueSyncer{st: st, gh: gh, creds: &repoCreds{st: st}, pool: newFairPool(DefaultWorkerShare), wake: b.Watch(), logger: logger, now: time.Now, tick: issueSyncTick}
 }
 
