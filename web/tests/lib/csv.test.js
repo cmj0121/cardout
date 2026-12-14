@@ -29,8 +29,16 @@ const card = {
   activity: [],
 };
 
+// The rest of the card's repository: three cards ranked before it.
+const others = [-65536, 0, 2].map((rank, i) => ({
+  ...card,
+  key: `CO-3F9A1B2C-${i + 1}`,
+  id: i + 1,
+  rank,
+}));
+
 test("toCSV writes a header and one CRLF-terminated row per card", () => {
-  const out = toCSV([card]);
+  const out = toCSV([card], [...others, card]);
   assert.ok(out.endsWith("\r\n"));
   const lines = out.split("\r\n");
   assert.equal(lines.length, 3);
@@ -55,6 +63,44 @@ test("toCSV writes a header and one CRLF-terminated row per card", () => {
       "2026-11-27T10:42:00.000Z",
     ].join(","),
   );
+});
+
+const rankColumn = (csv) => {
+  const at = CSV_COLUMNS.findIndex((c) => c.title === "Rank");
+  return csv
+    .split("\r\n")
+    .slice(1, -1)
+    .map((line) => line.split(",")[at]);
+};
+
+test("toCSV's Rank is the card's place on the whole board, not its stored rank", () => {
+  const plain = (id, rank) => ({
+    ...card,
+    key: `CO-3F9A1B2C-${id}`,
+    id,
+    rank,
+    ac: [],
+  });
+  // Sparse and negative ranks, two cards on one rank (id decides), out of order.
+  const all = [
+    plain(5, 131072),
+    plain(1, -65536),
+    plain(4, 98304),
+    plain(3, 0),
+    plain(2, 0),
+  ];
+  assert.deepEqual(
+    rankColumn(toCSV(all)),
+    ["4", "0", "3", "2", "1"],
+    "every card: 0-based positions, no rank value and no formula guard",
+  );
+  const subset = all.filter((c) => c.id === 5 || c.id === 3);
+  assert.deepEqual(
+    rankColumn(toCSV(subset, all)),
+    ["4", "2"],
+    "a filtered export keeps each card's position among all the cards",
+  );
+  assert.deepEqual(rankColumn(toCSV(subset)), ["1", "0"]);
 });
 
 test("toCSV of no cards is the header alone", () => {

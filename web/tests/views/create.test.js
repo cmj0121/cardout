@@ -94,6 +94,20 @@ test("parentOptions lists only the chosen repo, as a tree in rank order", () => 
   assert.deepEqual(parentOptions(cards, "C"), []);
 });
 
+test("parentOptions orders by sparse and negative ranks, then by id", () => {
+  const cards = [
+    { ...card("A-4", "A", 65536), id: 4 },
+    { ...card("A-3", "A", 0), id: 3 },
+    { ...card("A-2", "A", 0), id: 2 },
+    { ...card("A-1", "A", -131072), id: 1 },
+    { ...card("A-5", "A", 32768), id: 5 },
+  ];
+  assert.deepEqual(
+    parentOptions(cards, "A").map((o) => o.value),
+    ["A-1", "A-2", "A-3", "A-5", "A-4"],
+  );
+});
+
 test("parentOptions treats a card whose parent is elsewhere as a root", () => {
   const cards = [card("A-1", "A", 0, "B-9")];
   assert.deepEqual(
