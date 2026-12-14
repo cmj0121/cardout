@@ -284,9 +284,6 @@ func TestLogBufAndChannels(t *testing.T) {
 	go logger.Info().Msg("hello")
 	WaitLog(t, logs, `"message":"hello"`)
 
-	if s := "x"; Deref(&s) != "x" || Deref[string](nil) != "" {
-		t.Fatal("Deref")
-	}
 	ch := make(chan int, 1)
 	AssertEmpty(t, ch)
 	ch <- 7

@@ -177,7 +177,7 @@ func TestPickRefusesOtherModels(t *testing.T) {
 		_, err := s.PickCard(ctx, ka(3), reported, agentA)
 		wantCode(t, err, core.Forbidden)
 		if err == nil || err.Error() != ka(3)+" is for model opus" {
-			t.Fatalf("pick reporting %q err = %v", deref(reported), err)
+			t.Fatalf("pick reporting %q err = %v", core.Deref(reported), err)
 		}
 	}
 	if c, _ := s.GetCard(ctx, ka(3)); c.Pick != nil {
@@ -196,7 +196,7 @@ func TestPickWithoutCardModel(t *testing.T) {
 		forModel(t, s, k, nil, nil)
 		c, err := s.PickCard(ctx, k, reported, agentA)
 		if err != nil {
-			t.Fatalf("%s pick reporting %q: %v", k, deref(reported), err)
+			t.Fatalf("%s pick reporting %q: %v", k, core.Deref(reported), err)
 		}
 		if c.Pick == nil || c.Pick.Agent != agentA.Name {
 			t.Fatalf("%s pick = %+v", k, c.Pick)

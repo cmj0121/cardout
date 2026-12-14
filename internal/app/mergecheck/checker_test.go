@@ -507,7 +507,7 @@ func TestKeepsAgentRulesWithoutRemoteFile(t *testing.T) {
 	e := newMCEnv(t, "")
 	e.check(t)
 	r := e.repo(t)
-	if r.ReadStatus != core.ReadOK || apptest.Deref(r.RulesFile) != core.RulesFileMissing || apptest.Deref(r.RulesSource) != core.SourceRemote {
+	if r.ReadStatus != core.ReadOK || core.Deref(r.RulesFile) != core.RulesFileMissing || core.Deref(r.RulesSource) != core.SourceRemote {
 		t.Fatalf("repo without a rules file = %+v", r)
 	}
 
@@ -521,8 +521,8 @@ func TestKeepsAgentRulesWithoutRemoteFile(t *testing.T) {
 	if err != nil || !slices.Equal(rules.Verify, []string{"from agent"}) {
 		t.Fatalf("rules after a check without a file = %+v, %v", rules, err)
 	}
-	if r.ReadStatus != core.ReadOK || r.LastReadError != nil || apptest.Deref(r.RulesSource) != core.SourceAgent ||
-		apptest.Deref(r.RulesSyncedBy) != apptest.Worker.Name || apptest.Deref(r.RulesFile) != core.RulesFileMissing {
+	if r.ReadStatus != core.ReadOK || r.LastReadError != nil || core.Deref(r.RulesSource) != core.SourceAgent ||
+		core.Deref(r.RulesSyncedBy) != apptest.Worker.Name || core.Deref(r.RulesFile) != core.RulesFileMissing {
 		t.Fatalf("repo after a check without a file = %+v", r)
 	}
 
@@ -534,7 +534,7 @@ func TestKeepsAgentRulesWithoutRemoteFile(t *testing.T) {
 	if err != nil || !slices.Equal(rules.Verify, []string{"from remote"}) {
 		t.Fatalf("rules after the file was pushed = %+v, %v", rules, err)
 	}
-	if apptest.Deref(r.RulesSource) != core.SourceRemote || apptest.Deref(r.RulesFile) != core.RulesFilePresent {
+	if core.Deref(r.RulesSource) != core.SourceRemote || core.Deref(r.RulesFile) != core.RulesFilePresent {
 		t.Fatalf("repo after the file was pushed = %+v", r)
 	}
 }

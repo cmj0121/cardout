@@ -48,10 +48,3 @@ func rulesEqual(a, b Rules) bool {
 	return slices.Equal(a.Verify, b.Verify) && slices.Equal(a.Skills, b.Skills) &&
 		a.Parallel == b.Parallel && a.Language == b.Language && a.MergeLimit == b.MergeLimit
 }
-
-func deref(p *string) string {
-	if p == nil {
-		return ""
-	}
-	return *p
-}

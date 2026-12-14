@@ -76,7 +76,13 @@ func TestEqualPtr(t *testing.T) {
 		{nil, nil, true}, {&a, nil, false}, {nil, &b, false}, {&a, &b, true}, {&a, new("y"), false},
 	} {
 		if EqualPtr(tc.a, tc.b) != tc.want {
-			t.Errorf("EqualPtr(%q, %q) != %v", deref(tc.a), deref(tc.b), tc.want)
+			t.Errorf("EqualPtr(%q, %q) != %v", Deref(tc.a), Deref(tc.b), tc.want)
 		}
+	}
+}
+
+func TestDeref(t *testing.T) {
+	if s := "x"; Deref(&s) != "x" || Deref[string](nil) != "" || Deref[int](nil) != 0 {
+		t.Fatal("Deref")
 	}
 }

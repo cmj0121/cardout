@@ -40,8 +40,8 @@ func TestCheckLink(t *testing.T) {
 	if v, err := CheckLink(nil, CheckBranch); v != nil || err != nil {
 		t.Errorf("nil = %v, %v", v, err)
 	}
-	if v, err := CheckLink(new(" main "), CheckBranch); err != nil || deref(v) != "main" {
-		t.Errorf("trimmed = %q, %v", deref(v), err)
+	if v, err := CheckLink(new(" main "), CheckBranch); err != nil || Deref(v) != "main" {
+		t.Errorf("trimmed = %q, %v", Deref(v), err)
 	}
 	if _, err := CheckLink(new("a..b"), CheckBranch); CodeOf(err) != Invalid {
 		t.Errorf("bad = %v", err)

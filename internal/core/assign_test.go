@@ -55,7 +55,7 @@ func TestModelMatches(t *testing.T) {
 		{new("1m"), "claude-opus-5-5[1m]", true},
 	} {
 		if got := ModelMatches(tc.model, tc.reported); got != tc.want {
-			t.Errorf("ModelMatches(%q, %q) = %v, want %v", deref(tc.model), tc.reported, got, tc.want)
+			t.Errorf("ModelMatches(%q, %q) = %v, want %v", Deref(tc.model), tc.reported, got, tc.want)
 		}
 	}
 }
@@ -83,8 +83,8 @@ func TestCheckAssign(t *testing.T) {
 			t.Errorf("%s: err = %v, want code %q", tc.name, err, tc.code)
 			continue
 		}
-		if deref(a) != tc.wantAgent || deref(m) != tc.wantMd {
-			t.Errorf("%s: got agent %q model %q", tc.name, deref(a), deref(m))
+		if Deref(a) != tc.wantAgent || Deref(m) != tc.wantMd {
+			t.Errorf("%s: got agent %q model %q", tc.name, Deref(a), Deref(m))
 		}
 		if (a == nil) != (tc.wantAgent == "") || (m == nil) != (tc.wantMd == "") {
 			t.Errorf("%s: a cleared value must be nil", tc.name)

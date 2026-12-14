@@ -49,22 +49,14 @@ type repoSyncOut struct {
 // rulesFileUnknown is repo_sync's rulesFile when the server could not read the repository.
 const rulesFileUnknown = "unknown"
 
-// deref returns *p, or "" for nil.
-func deref(p *string) string {
-	if p == nil {
-		return ""
-	}
-	return *p
-}
-
 // rulesMissing reports whether the last read found no .cardout.yaml on repo's default branch.
 func rulesMissing(repo core.Repo) bool {
-	return deref(repo.RulesFile) == core.RulesFileMissing
+	return core.Deref(repo.RulesFile) == core.RulesFileMissing
 }
 
 // rulesSource is where repo's rules in force came from; remote (the defaults) before any sync.
 func rulesSource(repo core.Repo) string {
-	return cmp.Or(deref(repo.RulesSource), core.SourceRemote)
+	return cmp.Or(core.Deref(repo.RulesSource), core.SourceRemote)
 }
 
 type runReportIn struct {
@@ -200,7 +192,7 @@ func (m *mcpTools) syncRules(ctx context.Context, in repoSyncIn, by core.Actor) 
 		if read && (in.RulesYAML == "" || !rulesMissing(repo)) {
 			rules, err := st.GetRules(ctx, in.Repo)
 			return repoSyncOut{Repo: repo, Rules: rules, Source: rulesSource(repo),
-				RulesFile: cmp.Or(deref(repo.RulesFile), rulesFileUnknown)}, err
+				RulesFile: cmp.Or(core.Deref(repo.RulesFile), rulesFileUnknown)}, err
 		}
 		if read {
 			repo, rules, err := st.SyncRules(ctx, in.Repo, []byte(in.RulesYAML), core.SourceAgent, by)

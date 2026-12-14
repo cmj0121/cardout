@@ -16,23 +16,23 @@ func TestSyncRulesKeepsAgentRulesWithoutRemoteFile(t *testing.T) {
 	ctx := context.Background()
 
 	repo, _, err := s.SyncRules(ctx, repoA, nil, core.SourceRemote, core.System)
-	if err != nil || deref(repo.RulesSource) != core.SourceRemote || deref(repo.RulesSyncedBy) != core.System.Name || repo.RulesSyncedAt == nil {
+	if err != nil || core.Deref(repo.RulesSource) != core.SourceRemote || core.Deref(repo.RulesSyncedBy) != core.System.Name || repo.RulesSyncedAt == nil {
 		t.Fatalf("first remote sync = %+v, %v", repo, err)
 	}
 
 	agentText := []byte("version: 1\nverify:\n  - from agent\n")
 	repo, rules, err := s.SyncRules(ctx, repoA, agentText, core.SourceAgent, agentA)
-	if err != nil || deref(repo.RulesSource) != core.SourceAgent || deref(repo.RulesSyncedBy) != agentA.Name ||
+	if err != nil || core.Deref(repo.RulesSource) != core.SourceAgent || core.Deref(repo.RulesSyncedBy) != agentA.Name ||
 		!slices.Equal(rules.Verify, []string{"from agent"}) {
 		t.Fatalf("agent sync = %+v, %+v, %v", repo, rules, err)
 	}
-	sentAt := deref(repo.RulesSyncedAt)
+	sentAt := core.Deref(repo.RulesSyncedAt)
 
 	logRows := func() []string { return dumpRows(t, s.db, "SELECT count(*) FROM repo_rules_log") }
 	before := logRows()
 	repo, rules, err = s.SyncRules(ctx, repoA, nil, core.SourceRemote, core.System)
-	if err != nil || deref(repo.RulesSource) != core.SourceAgent || deref(repo.RulesSyncedBy) != agentA.Name ||
-		deref(repo.RulesSyncedAt) != sentAt || !slices.Equal(rules.Verify, []string{"from agent"}) {
+	if err != nil || core.Deref(repo.RulesSource) != core.SourceAgent || core.Deref(repo.RulesSyncedBy) != agentA.Name ||
+		core.Deref(repo.RulesSyncedAt) != sentAt || !slices.Equal(rules.Verify, []string{"from agent"}) {
 		t.Fatalf("remote sync without a file = %+v, %+v, %v", repo, rules, err)
 	}
 	if got, _ := s.GetRules(ctx, repoA); !slices.Equal(got.Verify, []string{"from agent"}) {
@@ -43,11 +43,11 @@ func TestSyncRulesKeepsAgentRulesWithoutRemoteFile(t *testing.T) {
 	}
 
 	repo, rules, err = s.SyncRules(ctx, repoA, []byte("version: 1\nverify:\n  - from remote\n"), core.SourceRemote, core.System)
-	if err != nil || deref(repo.RulesSource) != core.SourceRemote || !slices.Equal(rules.Verify, []string{"from remote"}) {
+	if err != nil || core.Deref(repo.RulesSource) != core.SourceRemote || !slices.Equal(rules.Verify, []string{"from remote"}) {
 		t.Fatalf("remote sync with a file = %+v, %+v, %v", repo, rules, err)
 	}
 	repo, rules, err = s.SyncRules(ctx, repoA, nil, core.SourceRemote, core.System)
-	if err != nil || deref(repo.RulesSource) != core.SourceRemote || len(rules.Verify) != 0 {
+	if err != nil || core.Deref(repo.RulesSource) != core.SourceRemote || len(rules.Verify) != 0 {
 		t.Fatalf("remote sync after the file was removed = %+v, %+v, %v", repo, rules, err)
 	}
 	if other, _ := s.getRepo(ctx, s.db, repoB); other.RulesSource != nil || other.RulesSyncedBy != nil {
@@ -69,8 +69,8 @@ func TestSetRepoReadRulesFile(t *testing.T) {
 		if err := s.SetRepoRead(ctx, repoA, core.RepoRead{Status: core.ReadOK, RulesFile: step.set}); err != nil {
 			t.Fatal(err)
 		}
-		if r, _ := s.getRepo(ctx, s.db, repoA); deref(r.RulesFile) != step.want {
-			t.Fatalf("set %q: rules file = %q, want %q", step.set, deref(r.RulesFile), step.want)
+		if r, _ := s.getRepo(ctx, s.db, repoA); core.Deref(r.RulesFile) != step.want {
+			t.Fatalf("set %q: rules file = %q, want %q", step.set, core.Deref(r.RulesFile), step.want)
 		}
 	}
 	wantCode(t, s.SetRepoRead(ctx, repoA, core.RepoRead{Status: core.ReadOK, RulesFile: "gone"}), core.Invalid)
@@ -94,7 +94,7 @@ func TestBoardKeepsRulesSource(t *testing.T) {
 	if _, err := dst.ImportBoard(ctx, board, core.OnConflictRefuse); err != nil {
 		t.Fatal(err)
 	}
-	if r, _ := dst.getRepo(ctx, dst.db, repoA); deref(r.RulesSource) != core.SourceAgent {
+	if r, _ := dst.getRepo(ctx, dst.db, repoA); core.Deref(r.RulesSource) != core.SourceAgent {
 		t.Fatalf("imported rules source = %v", r.RulesSource)
 	}
 

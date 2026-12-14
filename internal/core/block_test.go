@@ -43,8 +43,8 @@ func TestCheckBlockCause(t *testing.T) {
 		{status: "blocked", cause: new("bored"), code: Invalid},
 	} {
 		got, err := CheckBlockCause("CO-AAAAAAAA-1", tc.status, tc.cause)
-		if CodeOf(err) != tc.code || deref(got) != tc.want || (got == nil) != (tc.want == "") {
-			t.Errorf("%s %q: got %q, %v", tc.status, deref(tc.cause), deref(got), err)
+		if CodeOf(err) != tc.code || Deref(got) != tc.want || (got == nil) != (tc.want == "") {
+			t.Errorf("%s %q: got %q, %v", tc.status, Deref(tc.cause), Deref(got), err)
 		}
 	}
 }
