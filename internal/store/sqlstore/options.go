@@ -12,6 +12,7 @@ import (
 	"github.com/cmj0121/cardout/internal/secret"
 )
 
+// Option changes how Open builds a store.
 type Option func(*SQL)
 
 // WithClock replaces the clock used for event and card timestamps.

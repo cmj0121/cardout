@@ -58,4 +58,5 @@ func (s *SQL) Ready(ctx context.Context) error {
 	return nil
 }
 
+// Close closes the database; the store answers errors afterwards.
 func (s *SQL) Close() error { return s.db.Close() }
