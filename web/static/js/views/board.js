@@ -3,6 +3,7 @@
 // picker.
 import {
   clear,
+  errorLine,
   h,
   icon,
   iconAction,
@@ -43,7 +44,7 @@ import {
   nests,
   unblockTargets,
 } from "../lib/rules.js";
-import { formatDay, formatTime, labelTable, t, tn } from "../lib/i18n.js";
+import { clockTime, formatDay, labelTable, t, tn } from "../lib/i18n.js";
 import { addRepoButton } from "./add-repo.js";
 import { openCreate, sentence } from "./create.js";
 import { NOTICE_MS, notice } from "../lib/toast.js";
@@ -288,11 +289,7 @@ export function toggleFilter(selected, value, all) {
 
 export function pickLabel(pick, now = new Date()) {
   const at = new Date(pick.at);
-  const time = formatTime(at, {
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  });
+  const time = clockTime(at);
   const sameDay = at.toDateString() === now.toDateString();
   const day = sameDay
     ? ""
@@ -1020,7 +1017,7 @@ export function closeMergedButton(shown, onOpen) {
 // Confirm closes the cards, and the board empties the column on the change.
 export function confirmCloseMerged(dialog, { api, toast }, { repo, count }) {
   const copy = closeMergedCopy(count);
-  const error = h("p", { class: "form-error", role: "alert" });
+  const error = errorLine();
   const close = () => dialog.close();
   const confirm = iconAction("button", {
     type: "submit",

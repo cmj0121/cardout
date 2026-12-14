@@ -42,6 +42,7 @@ import {
   show,
 } from "../../static/js/views/card.js";
 import { installDom } from "../support/fake-dom.js";
+import { settle } from "../support/helpers.js";
 
 const claude = { kind: "agent", name: "claude-code" };
 
@@ -1464,7 +1465,6 @@ async function modalOnScreen({
   };
   return { doc, api, dialog, shared, toasts, done };
 }
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 test("a failed refetch keeps the open card on screen and toasts why", () =>
   modalOnScreen().then(async (m) => {

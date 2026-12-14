@@ -4,9 +4,9 @@
 // so a colour change that drops a pair below the line fails here first.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readCss } from "../support/sources.js";
+import { readCss, stripComments } from "../support/sources.js";
 
-const CSS = readCss().replace(/\/\*[\s\S]*?\*\//g, "");
+const CSS = stripComments(readCss());
 
 const TEXT = 4.5;
 const NON_TEXT = 3;

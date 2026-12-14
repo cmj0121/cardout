@@ -1,7 +1,7 @@
 // The workspace import: a cardout-board file from another server, previewed by a dry run
 // before anything is written, for the workspace's owners and admins.
 import { clear, h, iconAction, setBusy } from "../lib/dom.js";
-import { t, tn } from "../lib/i18n.js";
+import { t, tn, withName } from "../lib/i18n.js";
 import { sentence } from "./create.js";
 
 // The largest file the server imports; a larger one goes through `cardout import`.
@@ -19,12 +19,6 @@ export function canImport(preview, { replace, typed, slug }) {
 
 const reposText = (n) => tn("wsImport.repos", n);
 const cardsText = (n) => tn("setup.cards", n);
-
-// Text with {name} replaced by node, for a label that shows the slug as code.
-function withName(text, node) {
-  const [before, after = ""] = text.split("{name}");
-  return [before, node, after];
-}
 
 function repoList(title, repos, line) {
   if (repos.length === 0) return null;

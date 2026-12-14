@@ -6,7 +6,12 @@ import assert from "node:assert/strict";
 
 import { modalFocus, tabbables, tabWrap } from "../static/js/lib/dom.js";
 import { play } from "../static/js/lib/flip.js";
-import { readCss, readModules, readStatic } from "./support/sources.js";
+import {
+  readCss,
+  readModules,
+  readStatic,
+  stripComments,
+} from "./support/sources.js";
 
 const CSS = readCss();
 
@@ -19,7 +24,7 @@ const SOURCES = [
 // Every rule as { scope, selector, decls }: the at-rules it sits in, its
 // selector with whitespace collapsed, and its declarations as prop → value.
 function rules(src) {
-  const text = src.replace(/\/\*[\s\S]*?\*\//g, "");
+  const text = stripComments(src);
   const out = [];
   const stack = [];
   let buf = "";

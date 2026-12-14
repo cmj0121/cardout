@@ -40,6 +40,7 @@ import {
   statusRows,
   visibilityText,
 } from "../../static/js/views/settings.js";
+import { settle, walker } from "../support/helpers.js";
 
 class FakeNode {
   constructor(tag) {
@@ -84,13 +85,7 @@ class FakeNode {
   }
 }
 
-const walk = (node, out = []) => {
-  if (node instanceof FakeNode) {
-    out.push(node);
-    node.children.forEach((c) => walk(c, out));
-  }
-  return out;
-};
+const walk = walker(FakeNode);
 
 before(() => {
   globalThis.document = {
@@ -243,8 +238,6 @@ test("seoSection shows visibility, new-tab links and a copyable snippet", () => 
   assert.match(unknown.textContent, /not registered on this server/);
   assert.equal(walk(unknown).filter((n) => n.tag === "a").length, 3);
 });
-
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function mount(api, query = "", { params = {}, session } = {}) {
   const root = new FakeNode("div");

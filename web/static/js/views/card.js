@@ -3,6 +3,7 @@
 import {
   clear,
   copyText,
+  errorLine,
   h,
   icon,
   iconAction,
@@ -252,7 +253,7 @@ export function openActionDialog(
     toast,
   },
 ) {
-  const error = h("p", { class: "form-error", role: "alert" });
+  const error = errorLine();
   const text = h("textarea", { name: "text", rows: 4, required: true });
   const submit = iconAction("button", {
     type: "submit",
@@ -968,7 +969,7 @@ function editForm(card, cards, ctx, m) {
     );
   };
 
-  const formError = h("p", { class: "form-error", role: "alert" });
+  const formError = errorLine();
   const submit = iconAction("button", {
     type: "submit",
     name: "check",

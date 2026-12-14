@@ -1,7 +1,14 @@
 // "From GitHub": pick repositories the signed-in account can reach and import
 // them in one request. Rows are built once per repo and updated in
 // place, so focus and typed filter text survive every change.
-import { h, iconAction, loader, relabel, setBusy } from "../lib/dom.js";
+import {
+  errorLine,
+  h,
+  iconAction,
+  loader,
+  relabel,
+  setBusy,
+} from "../lib/dom.js";
 import { sentence } from "./create.js";
 import { t, tn } from "../lib/i18n.js";
 
@@ -138,7 +145,7 @@ export function repoPicker({ api, toast, onImported, onClose, titled = true }) {
   const s = picker.state;
   const rows = new Map();
 
-  const error = h("p", { class: "form-error", role: "alert" });
+  const error = errorLine();
   const status = h("p", { class: "gh-status", role: "status" });
   // The first page's wait; later pages animate the Load more button instead.
   const loading = loader(t("picker.loading"));

@@ -11,6 +11,7 @@ import {
   foldActions,
   viewHash,
 } from "../../static/js/views/navbar.js";
+import { settle, walker } from "../support/helpers.js";
 
 // A DOM node with what the navbar touches, parent links included so moving
 // a node keeps one copy of it.
@@ -85,13 +86,7 @@ globalThis.document = {
   createTextNode: (text) => ({ text }),
 };
 
-const walk = (node, out = []) => {
-  if (node instanceof Node) {
-    out.push(node);
-    node.children.forEach((c) => walk(c, out));
-  }
-  return out;
-};
+const walk = walker(Node);
 // The navbar's own nodes, without the icons it redraws for the current view.
 const frame = (node, out = []) => {
   if (node instanceof Node && node.tag !== "svg") {
@@ -104,7 +99,6 @@ const labels = (node) =>
   walk(node)
     .filter((n) => n.attrs["aria-label"] && n.attrs.role !== "toolbar")
     .map((n) => n.attrs["aria-label"]);
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 const REPOS = [
   {

@@ -25,3 +25,6 @@ export const readModules = (dir) =>
   readdirSync(new URL(dir, STATIC))
     .filter((f) => f.endsWith(".js"))
     .map((f) => [`${dir}${f}`, readStatic(dir + f)]);
+
+// A stylesheet without its comments, so a check never reads prose as rules.
+export const stripComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, "");

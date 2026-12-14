@@ -13,21 +13,7 @@ import {
   enableNotify,
   notifyState,
 } from "../../static/js/lib/away.js";
-
-function fakeDocument(state = "visible") {
-  const listeners = new Set();
-  return {
-    visibilityState: state,
-    addEventListener: (name, fn) =>
-      name === "visibilitychange" && listeners.add(fn),
-    removeEventListener: (_, fn) => listeners.delete(fn),
-    listeners,
-    show(next) {
-      this.visibilityState = next;
-      for (const fn of [...listeners]) fn();
-    },
-  };
-}
+import { fakeDocument } from "../support/helpers.js";
 
 // A window with a Notification stand-in that records what it was asked.
 function fakeWindow({

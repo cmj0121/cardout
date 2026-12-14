@@ -11,6 +11,7 @@ import {
   stateText,
   usageText,
 } from "../../static/js/views/plan.js";
+import { flatten as walk } from "../support/helpers.js";
 
 class Node {
   constructor(tag) {
@@ -32,8 +33,6 @@ globalThis.document = {
   createElement: (tag) => new Node(tag),
   createTextNode: (text) => ({ text }),
 };
-
-const walk = (n) => [n, ...(n.children ?? []).flatMap(walk)];
 
 const free = {
   workspace: "acme",

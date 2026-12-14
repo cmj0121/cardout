@@ -15,6 +15,7 @@ import {
 } from "../../static/js/views/create.js";
 import { createFakeApi } from "../support/fake-api.js";
 import { installDom } from "../support/fake-dom.js";
+import { settle } from "../support/helpers.js";
 
 test("trackDirty flags the form only while a value differs from the start", () => {
   const realFormData = globalThis.FormData;
@@ -196,8 +197,6 @@ test("routineToggle is on only for a task, and a type change away clears it", ()
     uninstall();
   }
 });
-
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 test("the create form files a routine task when its box is ticked", async () => {
   const { doc, uninstall } = installDom();

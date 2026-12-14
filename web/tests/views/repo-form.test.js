@@ -17,6 +17,7 @@ import {
   sourceForm,
   tokenForm,
 } from "../../static/js/views/repo-form.js";
+import { settle, walker } from "../support/helpers.js";
 
 class FakeNode {
   constructor(tag) {
@@ -55,13 +56,7 @@ class FakeNode {
   }
 }
 
-const walk = (node, out = []) => {
-  if (node instanceof FakeNode) {
-    out.push(node);
-    node.children.forEach((c) => walk(c, out));
-  }
-  return out;
-};
+const walk = walker(FakeNode);
 
 before(() => {
   globalThis.document = {
@@ -77,8 +72,6 @@ before(() => {
     }
   };
 });
-
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 const GH = "https://github.com/me/demo";
 

@@ -77,6 +77,7 @@ import { BOARD_STATUSES, SIDE_STATUSES } from "../../static/js/lib/model.js";
 import { setLocale, t } from "../../static/js/lib/i18n.js";
 import en from "../../static/js/locales/en.js";
 import zhTW from "../../static/js/locales/zh-TW.js";
+import { settle } from "../support/helpers.js";
 
 const repos = [
   { hash: "3F9A1B2C", name: "cmj/cardout" },
@@ -1921,7 +1922,6 @@ async function boardOnScreen() {
   };
   return { doc, api, root, toasts, done };
 }
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const tileOf = (root, id) => root.querySelector(`.board [data-key="${k(id)}"]`);
 
 test("a failed refetch keeps the board on screen and toasts why", async () => {

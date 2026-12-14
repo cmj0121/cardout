@@ -1,6 +1,13 @@
 // The New card dialog and the form fields it shares with the card's edit form
 // (parent, AC, agent, model, routine).
-import { clear, h, iconAction, modalFocus, setBusy } from "../lib/dom.js";
+import {
+  clear,
+  errorLine,
+  h,
+  iconAction,
+  modalFocus,
+  setBusy,
+} from "../lib/dom.js";
 import { TYPES } from "../lib/model.js";
 import { LABELS } from "./board.js";
 import { t } from "../lib/i18n.js";
@@ -167,7 +174,7 @@ export function field(label, control, hint) {
 export function render(root, { api, toast, preset = {}, onCreated }) {
   let turn = 0;
 
-  const error = h("p", { class: "form-error", role: "alert" });
+  const error = errorLine();
   const repoSelect = h("select", { name: "repo" });
   const parentSelect = h("select", { name: "parent" });
   const subject = h("input", {
