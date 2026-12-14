@@ -35,7 +35,7 @@ func TestImportIssuesFilesInitialLinkedCards(t *testing.T) {
 		if c.Issue == nil || c.Issue.Number != want.n || c.Issue.URL != fmt.Sprintf("https://github.com/cmj/cardout/issues/%d", want.n) {
 			t.Fatalf("card %d issue = %+v", i, c.Issue)
 		}
-		if e := c.Activity[0]; e.Kind != "created" || e.Text != fmt.Sprintf("Created %s from GitHub issue #%d", want.typ, want.n) || e.Actor != human {
+		if e := full(t, s, c).Activity[0]; e.Kind != "created" || e.Text != fmt.Sprintf("Created %s from GitHub issue #%d", want.typ, want.n) || e.Actor != human {
 			t.Fatalf("card %d created event = %+v", i, e)
 		}
 	}

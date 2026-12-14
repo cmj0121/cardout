@@ -189,6 +189,16 @@ func wantRanks(t *testing.T, cards []Card) {
 
 func last(c Card) Event { return c.Activity[len(c.Activity)-1] }
 
+// full re-reads c, a card of a list or tree, with its activity.
+func full(t *testing.T, s *SQL, c Card) Card {
+	t.Helper()
+	got, err := s.GetCard(context.Background(), c.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
 func TestCodeOf(t *testing.T) {
 	if CodeOf(fmt.Errorf("wrap: %w", &Error{Code: NotFound})) != NotFound {
 		t.Fatal("wrapped code lost")
@@ -399,7 +409,7 @@ func TestMoveCardReorders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if list[len(list)-1].Key != ka(1) || last(list[len(list)-1]).Text != "Moved after "+ka(8) {
+	if list[len(list)-1].Key != ka(1) || last(full(t, s, list[len(list)-1])).Text != "Moved after "+ka(8) {
 		t.Fatalf("order = %v", keys(list))
 	}
 	afterB, _ := s.ListCards(ctx, CardFilter{Repo: repoB})
@@ -1687,11 +1697,11 @@ func TestFileTrees(t *testing.T) {
 	}
 	task, empty := nodes[0].Children[0].Card, nodes[1].Card
 	for _, c := range []Card{task, empty} {
-		if ev := c.Activity[len(c.Activity)-1]; c.Status != "queued" || ev.Kind != "queue" || ev.Actor != human {
+		if ev := last(full(t, s, c)); c.Status != "queued" || ev.Kind != "queue" || ev.Actor != human {
 			t.Errorf("queued card = %+v", c)
 		}
 	}
-	if nodes[0].Card.Activity[len(nodes[0].Card.Activity)-1].Kind == "queue" {
+	if last(full(t, s, nodes[0].Card)).Kind == "queue" {
 		t.Errorf("a story with cards beneath it was queued itself: %+v", nodes[0].Card)
 	}
 

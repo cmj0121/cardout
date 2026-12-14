@@ -249,7 +249,7 @@ reports of each repository, drops older ones, and shows the newest below the Blo
 | ----------- | ------------ | ---------------------------------------------------------------------- |
 | `card_list` | Anyone       | Lists repositories' cards in rank order, without their activity logs.  |
 | `card_get`  | Anyone       | Reads one card with its activity log.                                  |
-| `card_tree` | Anyone       | Reads a card and all of its descendants.                               |
+| `card_tree` | Anyone       | Reads a card and all of its descendants, without their activity logs.  |
 | `card_wait` | Anyone       | Waits until a repository has a task or bug ready for an agent to pick. |
 
 `parent` keeps only the direct children of that card key.
@@ -277,6 +277,11 @@ empty (see [Dependencies](#dependencies)).
 
 Every card also carries `routine`, `true` on a routine task, and `round`, the rounds it has finished, `0` until the
 first ends (see [Routine tasks](#routine-tasks)).
+
+Every card also carries `lastQueue`, its latest `queue` event as `{at, actor}`, left out when it was never queued,
+and, while it is `blocked`, `lastBlock`, the event that blocked it as `{at, actor, text}`. A tool that returns one
+card, such as `card_get`, also returns its `activity`; a tool that returns a list or a tree of cards (`card_list`,
+`card_wait`, `card_tree`, `card_file_tree`, `card_queue`, `card_unqueue`) leaves `activity` out.
 
 ### Short keys
 

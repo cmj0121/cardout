@@ -1010,9 +1010,7 @@ test("a blocked goal whose block proposes cards offers File proposed cards", () 
     derived: true,
     status: "blocked",
     blockCause: "gaps",
-    activity: [
-      { kind: "block", to: "blocked", text: `\`\`\`json\n${roots}\n\`\`\`` },
-    ],
+    lastBlock: { text: `\`\`\`json\n${roots}\n\`\`\`` },
   };
   const list = cardActions(epic);
   const propose = list.find((a) => a.name === "propose");
@@ -1023,7 +1021,7 @@ test("a blocked goal whose block proposes cards offers File proposed cards", () 
   assert.ok(names(list).indexOf("propose") < names(list).indexOf("unblock"));
   const broken = {
     ...epic,
-    activity: [{ kind: "block", to: "blocked", text: "```json\n[oops\n```" }],
+    lastBlock: { text: "```json\n[oops\n```" },
   };
   assert.ok(!names(cardActions(broken)).includes("propose"));
   assert.ok(

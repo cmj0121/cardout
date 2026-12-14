@@ -20,11 +20,7 @@ const blocked = (text, over = {}) => ({
   type: "epic",
   status: "blocked",
   blockCause: "gaps",
-  activity: [
-    { kind: "block", to: "blocked", text: "older ```json\n[]\n```" },
-    { kind: "comment", text: fence(JSON.stringify(roots)) },
-    { kind: "block", to: "blocked", text },
-  ],
+  lastBlock: { at: "2026-11-23T09:00:00Z", text },
   ...over,
 });
 
@@ -107,7 +103,7 @@ test("proposalOf reads only a gaps or proposal block of a blocked goal", () => {
   assert.equal(proposalOf(blocked(text, { blockCause: "question" })), null);
   assert.equal(proposalOf(blocked(text, { blockCause: null })), null);
   assert.equal(proposalOf(blocked("no cards")), null, "only the latest block");
-  assert.equal(proposalOf(blocked(text, { activity: [] })), null);
+  assert.equal(proposalOf(blocked(text, { lastBlock: undefined })), null);
   assert.equal(proposalOf(null), null);
 });
 
