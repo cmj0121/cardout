@@ -1,5 +1,4 @@
-// The workspaces that own repositories, and what hangs off one: its members, their grants and
-// agent tokens, its plan, its GitHub App installation, its audit log and its board file.
+// The workspaces that own repositories, and the members, grants, tokens, plan and logs of each.
 
 package store
 

@@ -280,3 +280,42 @@ func TestSchemaVersionOf(t *testing.T) {
 		t.Fatalf("the repository written before the down-to is gone: %v", err)
 	}
 }
+
+// A table rebuild that leaves a row pointing at nothing fails and is rolled back whole.
+func TestWithoutForeignKeysChecksAfterwards(t *testing.T) {
+	sqliteOnly(t)
+	ctx := context.Background()
+	db, err := openSQLiteDB(filepath.Join(t.TempDir(), "fk.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	for _, q := range []string{
+		"CREATE TABLE parent (id INTEGER PRIMARY KEY)",
+		"CREATE TABLE child (id INTEGER PRIMARY KEY, parent INTEGER NOT NULL REFERENCES parent(id))",
+		"INSERT INTO parent (id) VALUES (1)",
+		"INSERT INTO child (id, parent) VALUES (10, 1)",
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	err = withoutForeignKeys(ctx, db, []string{"INSERT INTO child (id, parent) VALUES (11, 1)", "DELETE FROM parent"})
+	if want := "foreign key check: child row 10 references a missing parent"; err == nil || err.Error() != want {
+		t.Fatalf("a rebuild that orphans a row = %v, want %q", err, want)
+	}
+	if err := withoutForeignKeys(ctx, db, []string{"INSERT INTO child (id, parent) VALUES (11, 1)", "not sql"}); err == nil {
+		t.Fatal("a rebuild with a bad step succeeded")
+	}
+	if got := dumpRows(t, db, "SELECT (SELECT count(*) FROM parent), (SELECT count(*) FROM child)"); got[0] != "[1 1]" {
+		t.Fatalf("rows after the failed rebuilds = %v, want them rolled back", got)
+	}
+	// foreign keys are enforced again on the connection the rebuild used
+	if _, err := db.Exec("INSERT INTO child (id, parent) VALUES (12, 99)"); err == nil {
+		t.Fatal("foreign keys stayed off after the rebuild")
+	}
+	if err := withoutForeignKeys(ctx, db, []string{"DELETE FROM child", "DELETE FROM parent"}); err != nil {
+		t.Fatalf("a clean rebuild: %v", err)
+	}
+}

@@ -349,3 +349,54 @@ func TestSetAccountGrantComparesRefreshToken(t *testing.T) {
 		t.Fatalf("SetAccountGrant of no account = %v", err)
 	}
 }
+
+func TestSignInRejectsBadInput(t *testing.T) {
+	s, _ := openAuth(t)
+	ctx := context.Background()
+	ok := core.GitHubAccount{UserID: 7, Login: "octo", Token: "tok"}
+	for say, tc := range map[string]struct {
+		mutate func(a *core.GitHubAccount)
+		ttl    time.Duration
+		want   string
+	}{
+		"no login":   {func(a *core.GitHubAccount) { a.Login = " " }, time.Hour, "login"},
+		"no user id": {func(a *core.GitHubAccount) { a.UserID = 0 }, time.Hour, "a sign-in needs the GitHub user id"},
+		"no token":   {func(a *core.GitHubAccount) { a.Token = "" }, time.Hour, "token"},
+		"no ttl":     {func(*core.GitHubAccount) {}, 0, "a session needs a positive lifetime"},
+	} {
+		a := ok
+		tc.mutate(&a)
+		cookie, err := s.SignIn(ctx, a, tc.ttl)
+		wantCode(t, err, core.Invalid)
+		if cookie != "" || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: SignIn = %q, %v; want no session and an error naming %q", say, cookie, err, tc.want)
+		}
+	}
+	if _, err := s.AccountGrant(ctx, "octo"); core.CodeOf(err) != core.NotFound {
+		t.Fatalf("a refused sign-in stored an account: %v", err)
+	}
+}
+
+// Without CARDOUT_SECRET an account's grant can be neither read nor replaced.
+func TestAccountGrantWithoutSecret(t *testing.T) {
+	ctx := context.Background()
+	cfg := testDB(t)
+	s := openConfig(t, cfg, WithSecret(testBox(t, masterOld)))
+	signInExpiring(t, s, "octo", "ghu_a", "ghr_a", time.Time{}, time.Time{})
+	s.Close()
+
+	s = openConfig(t, cfg)
+	_, err := s.AccountGrant(ctx, "octo")
+	wantCode(t, err, core.Invalid)
+	renewed, err := s.SetAccountGrant(ctx, "octo", "ghr_a", core.AccountGrant{Token: "ghu_b", RefreshToken: "ghr_b"})
+	wantCode(t, err, core.Invalid)
+	if renewed {
+		t.Fatal("SetAccountGrant renewed a grant it cannot seal")
+	}
+	s.Close()
+
+	s = openConfig(t, cfg, WithSecret(testBox(t, masterOld)))
+	if g, err := s.AccountGrant(ctx, "octo"); err != nil || g.Token != "ghu_a" || g.RefreshToken != "ghr_a" {
+		t.Fatalf("the grant after the refused change = %+v, %v", g, err)
+	}
+}

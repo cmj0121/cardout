@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -176,6 +177,42 @@ func TestPGConfigConnectTimeout(t *testing.T) {
 		}
 		if pc.ConnectTimeout != want {
 			t.Errorf("pgConfig(%q).ConnectTimeout = %v, want %v", dsn, pc.ConnectTimeout, want)
+		}
+	}
+}
+
+// refusedPG is a PostgreSQL DSN nothing listens on, so a connection is refused at once.
+const refusedPG = "postgres://cardout:s3cret-pw@127.0.0.1:1/cardout?connect_timeout=2&sslmode=disable"
+
+func TestOpenRefusesBadConfig(t *testing.T) {
+	ctx := context.Background()
+	for say, tc := range map[string]struct {
+		cfg  Config
+		want string
+	}{
+		"unknown driver":  {Config{Driver: "mysql", DSN: "x"}, `unknown database driver "mysql"`},
+		"no driver":       {Config{DSN: filepath.Join(t.TempDir(), "cardout.db")}, `unknown database driver ""`},
+		"bad postgres":    {Config{Driver: "postgres", DSN: "postgres://%zz"}, "open postgres: "},
+		"missing folder":  {Config{Driver: "sqlite", DSN: filepath.Join(t.TempDir(), "none", "cardout.db")}, "create "},
+		"postgres is off": {Config{Driver: "postgres", DSN: refusedPG}, "migrate postgres database: "},
+	} {
+		s, err := Open(ctx, tc.cfg)
+		if err == nil {
+			s.Close()
+			t.Errorf("%s: Open succeeded", say)
+			continue
+		}
+		if !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: Open = %v, want an error with %q", say, err, tc.want)
+		}
+		if strings.Contains(err.Error(), "s3cret-pw") {
+			t.Errorf("%s: the error shows the DSN's password: %v", say, err)
+		}
+		if _, verr := SchemaVersionOf(ctx, tc.cfg); verr == nil && tc.cfg.Driver != "sqlite" {
+			t.Errorf("%s: SchemaVersionOf succeeded", say)
+		}
+		if _, derr := MigrateDownTo(ctx, tc.cfg, 1); derr == nil {
+			t.Errorf("%s: MigrateDownTo succeeded", say)
 		}
 	}
 }

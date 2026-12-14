@@ -1,5 +1,4 @@
-// The cards of a board: reading them, a person's changes, an agent's work on a held card, the
-// rules they follow, and the merge check, issues and run reports beside them.
+// The cards of a board, their rules, and the merge check, issue sync and run reports beside them.
 
 package store
 
