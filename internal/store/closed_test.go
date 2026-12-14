@@ -139,11 +139,11 @@ func TestClosedStoreFails(t *testing.T) {
 		"ListAudit":             func() error { _, err := s.ListAudit(ctx, ws, 0, 10); return err },
 		"ExportWorkspace":       func() error { _, err := s.ExportWorkspace(ctx, ws); return err },
 		"ImportWorkspace": func() error {
-			_, err := s.ImportWorkspace(ctx, ws, strings.NewReader(boardJSON(t, validBoard())), WorkspaceImport{})
+			_, err := s.ImportWorkspace(ctx, ws, strings.NewReader(boardJSON(t, validBoard())), core.WorkspaceImport{})
 			return err
 		},
 		"ExportBoard":   func() error { _, err := s.ExportBoard(ctx); return err },
-		"ImportBoard":   func() error { _, err := s.ImportBoard(ctx, validBoard(), OnConflictRefuse); return err },
+		"ImportBoard":   func() error { _, err := s.ImportBoard(ctx, validBoard(), core.OnConflictRefuse); return err },
 		"SeedDemo":      func() error { _, err := s.SeedDemo(ctx); return err },
 		"Ready":         func() error { return s.Ready(ctx) },
 		"SchemaVersion": func() error { _, err := s.SchemaVersion(ctx); return err },
@@ -156,4 +156,12 @@ func TestClosedStoreFails(t *testing.T) {
 			t.Errorf("%s: err = %v (%s), want the database's own failure", name, err, code)
 		}
 	}
+}
+
+// validBoard is a board file an import accepts: one repository without cards.
+func validBoard() core.BoardFile {
+	const stamp = "2026-01-02T03:04:05.000Z"
+	return core.BoardFile{Format: core.BoardFormat, Version: core.BoardVersion, ExportedAt: stamp, Repositories: []core.BoardRepo{{
+		Hash: "0A1B2C3D", Name: "repo", NextID: 1, ReadStatus: core.ReadOK, Cards: []core.BoardCard{},
+	}}}
 }

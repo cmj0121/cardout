@@ -40,9 +40,8 @@ import (
 var migrations embed.FS
 
 const (
-	pragmas    = "_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate"
-	timeLayout = "2006-01-02T15:04:05.000Z"
-	cardCols   = "key, repo, id, type, status, subject, summary, ac, parent, rank, pick_at, pick_agent, branch, pr, created_at, updated_at, " +
+	pragmas  = "_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate"
+	cardCols = "key, repo, id, type, status, subject, summary, ac, parent, rank, pick_at, pick_agent, branch, pr, created_at, updated_at, " +
 		"lease_at, passed_at, verify_failures, review_rounds, merge_checks, merge_due_at, verify_base, agent, model, issue_number, issue_url, " +
 		"issue_sync_error, issue_sync_attempts, issue_sync_at, stacked_on, depends_on, block_cause, pick_model, routine, round, " +
 		"queue_at, queue_actor_kind, queue_actor_name, block_at, block_actor_kind, block_actor_name, block_text"
@@ -373,7 +372,7 @@ type querier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-func (s *SQL) stamp() string { return s.now().UTC().Format(timeLayout) }
+func (s *SQL) stamp() string { return s.now().UTC().Format(core.TimeLayout) }
 
 // q rewrites a query's placeholders for the dialect; every SQL string with ? placeholders goes through it.
 func (s *SQL) q(query string) string { return s.d.rebind(query) }
@@ -534,14 +533,14 @@ func scanRepo(row interface{ Scan(...any) error }) (core.Repo, error) {
 	}
 	r.CursorSHA = cursorSHA.String
 	if cursorAt.Valid {
-		at, err := time.Parse(timeLayout, cursorAt.String)
+		at, err := time.Parse(core.TimeLayout, cursorAt.String)
 		if err != nil {
 			return core.Repo{}, fmt.Errorf("repo %s cursor: %w", r.Hash, err)
 		}
 		r.CursorAt = &at
 	}
 	if checkAt.Valid {
-		at, err := time.Parse(timeLayout, checkAt.String)
+		at, err := time.Parse(core.TimeLayout, checkAt.String)
 		if err != nil {
 			return core.Repo{}, fmt.Errorf("repo %s last check: %w", r.Hash, err)
 		}
@@ -552,8 +551,8 @@ func scanRepo(row interface{ Scan(...any) error }) (core.Repo, error) {
 		if err != nil {
 			return core.Repo{}, fmt.Errorf("repo %s rules: %w", r.Hash, err)
 		}
-		r.LastCheckAt = new(r.CheckAt.UTC().Format(timeLayout))
-		r.NextCheckAt = new(r.CheckAt.Add(time.Duration(interval) * time.Minute).UTC().Format(timeLayout))
+		r.LastCheckAt = new(r.CheckAt.UTC().Format(core.TimeLayout))
+		r.NextCheckAt = new(r.CheckAt.Add(time.Duration(interval) * time.Minute).UTC().Format(core.TimeLayout))
 	}
 	return r, nil
 }
@@ -1003,7 +1002,7 @@ func (s *SQL) SetRepoRead(ctx context.Context, hash string, st core.RepoRead) er
 	}
 	var cursorAt *string
 	if st.CursorAt != nil {
-		cursorAt = new(st.CursorAt.UTC().Format(timeLayout))
+		cursorAt = new(st.CursorAt.UTC().Format(core.TimeLayout))
 	}
 	return s.write(ctx, hash, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx,
@@ -3231,7 +3230,7 @@ func (s *SQL) mergeReport(ctx context.Context, repo string, scan core.MergeScan,
 				return err
 			}
 			now := s.now().UTC()
-			at := now.Format(timeLayout)
+			at := now.Format(core.TimeLayout)
 			if ok {
 				ok = c.Status == "verifying" && c.PassedAt != nil && c.MergeDueAt != nil && *c.MergeDueAt <= at &&
 					!slices.Contains(res.Restarted, key)
@@ -3260,7 +3259,7 @@ func (s *SQL) mergeReport(ctx context.Context, repo string, scan core.MergeScan,
 				res.Blocked = append(res.Blocked, key)
 				continue
 			}
-			next := now.Add(time.Duration(r.MergeInterval) * time.Minute).Format(timeLayout)
+			next := now.Add(time.Duration(r.MergeInterval) * time.Minute).Format(core.TimeLayout)
 			if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET updated_at = ?, merge_checks = ?, merge_due_at = ? WHERE key = ?"), at, n, next, key); err != nil {
 				return err
 			}
@@ -3530,12 +3529,12 @@ func (s *SQL) expire(ctx context.Context, q querier, cards []core.Card, leases [
 			d = time.Duration(r.HandleTime) * time.Minute
 			handle[c.Repo] = d
 		}
-		lease, err := time.Parse(timeLayout, leases[i].String)
+		lease, err := time.Parse(core.TimeLayout, leases[i].String)
 		if err != nil || !now.Before(lease.Add(d)) {
 			c.Pick = nil
 			continue
 		}
-		c.Pick.LeaseUntil = lease.Add(d).Format(timeLayout)
+		c.Pick.LeaseUntil = lease.Add(d).Format(core.TimeLayout)
 	}
 	return nil
 }

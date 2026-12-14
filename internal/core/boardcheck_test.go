@@ -1,10 +1,8 @@
-package store
+package core
 
 import (
 	"strings"
 	"testing"
-
-	"github.com/cmj0121/cardout/internal/core"
 )
 
 const (
@@ -12,20 +10,20 @@ const (
 	boardStamp = "2026-01-02T03:04:05.000Z"
 )
 
-// validBoard is a board file validateBoard accepts: one repository with rules, a story and
+// validBoard is a board file ValidateBoard accepts: one repository with rules, a story and
 // a picked task beneath it.
 func validBoard() BoardFile {
-	rules := core.DefaultRules()
-	event := core.Event{At: boardStamp, Actor: core.Actor{Kind: "human", Name: "alice"}, Kind: "created", Text: "Created"}
+	rules := DefaultRules()
+	event := Event{At: boardStamp, Actor: Actor{Kind: "human", Name: "alice"}, Kind: "created", Text: "Created"}
 	return BoardFile{Format: BoardFormat, Version: BoardVersion, ExportedAt: boardStamp, Repositories: []BoardRepo{{
-		Hash: boardHash, Name: "repo", NextID: 3, URL: new("https://github.com/o/r"), ReadStatus: core.ReadOK,
-		Rules: &rules, RulesSyncedAt: boardStamp, RulesSyncedBy: "merge-check", RulesSource: core.SourceRemote,
+		Hash: boardHash, Name: "repo", NextID: 3, URL: new("https://github.com/o/r"), ReadStatus: ReadOK,
+		Rules: &rules, RulesSyncedAt: boardStamp, RulesSyncedBy: "merge-check", RulesSource: SourceRemote,
 		Cards: []BoardCard{
-			{Key: core.CardKey(boardHash, 1), ID: 1, Type: "story", Status: "initial", Subject: "story",
-				CreatedAt: boardStamp, UpdatedAt: boardStamp, Activity: []core.Event{event}},
-			{Key: core.CardKey(boardHash, 2), ID: 2, Type: "task", Status: "processing", Subject: "task", Rank: 1,
-				Parent: new(core.CardKey(boardHash, 1)), CreatedAt: boardStamp, UpdatedAt: boardStamp,
-				Pick: &BoardPick{At: boardStamp, Agent: "claude", LeaseAt: boardStamp}, Activity: []core.Event{event}},
+			{Key: CardKey(boardHash, 1), ID: 1, Type: "story", Status: "initial", Subject: "story",
+				CreatedAt: boardStamp, UpdatedAt: boardStamp, Activity: []Event{event}},
+			{Key: CardKey(boardHash, 2), ID: 2, Type: "task", Status: "processing", Subject: "task", Rank: 1,
+				Parent: new(CardKey(boardHash, 1)), CreatedAt: boardStamp, UpdatedAt: boardStamp,
+				Pick: &BoardPick{At: boardStamp, Agent: "claude", LeaseAt: boardStamp}, Activity: []Event{event}},
 		},
 	}}}
 }
@@ -34,13 +32,13 @@ func TestValidateBoard(t *testing.T) {
 	b := validBoard()
 	r := &b.Repositories[0]
 	// what a file from before these fields leaves out is filled in
-	*r.Rules = core.Rules{DefaultBranch: "main", MaxRetries: 3, HandleTime: 30, MergeInterval: 15, MergeLimit: 5}
+	*r.Rules = Rules{DefaultBranch: "main", MaxRetries: 3, HandleTime: 30, MergeInterval: 15, MergeLimit: 5}
 	r.Cards[1].Activity = nil
 	r.Cards[1].Summary, r.Cards[1].AC = "  why  ", []string{" done "}
-	if err := validateBoard(b); err != nil {
+	if err := ValidateBoard(b); err != nil {
 		t.Fatal(err)
 	}
-	want := core.DefaultRules()
+	want := DefaultRules()
 	if got := *r.Rules; got.Verify == nil || got.Skills == nil || got.Visibility != "private" || got.Parallel != want.Parallel ||
 		got.MaxReviewRounds != want.MaxReviewRounds {
 		t.Errorf("rules = %+v", got)
@@ -53,7 +51,7 @@ func TestValidateBoard(t *testing.T) {
 func TestValidateBoardRejects(t *testing.T) {
 	task := func(b *BoardFile) *BoardCard { return &b.Repositories[0].Cards[1] }
 	repo := func(b *BoardFile) *BoardRepo { return &b.Repositories[0] }
-	event := func(b *BoardFile) *core.Event { return &task(b).Activity[0] }
+	event := func(b *BoardFile) *Event { return &task(b).Activity[0] }
 	for _, tc := range []struct {
 		say    string
 		mutate func(b *BoardFile)
@@ -90,8 +88,8 @@ func TestValidateBoardRejects(t *testing.T) {
 		{"has type chore", func(b *BoardFile) { task(b).Type = "chore" }},
 		{"has status done", func(b *BoardFile) { task(b).Status = "done" }},
 		{"subject is required", func(b *BoardFile) { task(b).Subject = "" }},
-		{"summary is", func(b *BoardFile) { task(b).Summary = strings.Repeat("s", core.MaxSummary+1) }},
-		{"ac has", func(b *BoardFile) { task(b).AC = make([]string, core.MaxACItems+1) }},
+		{"summary is", func(b *BoardFile) { task(b).Summary = strings.Repeat("s", MaxSummary+1) }},
+		{"ac has", func(b *BoardFile) { task(b).AC = make([]string, MaxACItems+1) }},
 		{"negative counter", func(b *BoardFile) { task(b).Round = -1 }},
 		{"only a task can be routine", func(b *BoardFile) { b.Repositories[0].Cards[0].Routine = true }},
 		{"has block cause bored", func(b *BoardFile) { task(b).Status, task(b).BlockCause = "blocked", new("bored") }},
@@ -108,45 +106,45 @@ func TestValidateBoardRejects(t *testing.T) {
 		{"activity.at must be", func(b *BoardFile) { event(b).At = "" }},
 		{"has activity actor robot", func(b *BoardFile) { event(b).Actor.Kind = "robot" }},
 		{"activity actor is required", func(b *BoardFile) { event(b).Actor.Name = "" }},
-		{"activity member is", func(b *BoardFile) { event(b).Actor.Member = strings.Repeat("m", core.MaxRepoName+1) }},
+		{"activity member is", func(b *BoardFile) { event(b).Actor.Member = strings.Repeat("m", MaxRepoName+1) }},
 		{"has activity kind party", func(b *BoardFile) { event(b).Kind = "party" }},
-		{"activity is", func(b *BoardFile) { event(b).Text = strings.Repeat("t", core.MaxEventText+1) }},
+		{"activity is", func(b *BoardFile) { event(b).Text = strings.Repeat("t", MaxEventText+1) }},
 		{"has activity status done", func(b *BoardFile) { event(b).To = "done" }},
 		{"is not above card id", func(b *BoardFile) { repo(b).NextID = 2 }},
 		{"agent must start with a letter", func(b *BoardFile) { task(b).Agent = new("no good") }},
 		{"model must start with", func(b *BoardFile) { task(b).Model = new("no good") }},
-		{"issue number must be positive", func(b *BoardFile) { task(b).Issue = &core.Issue{URL: "https://github.com/o/r/issues/1"} }},
+		{"issue number must be positive", func(b *BoardFile) { task(b).Issue = &Issue{URL: "https://github.com/o/r/issues/1"} }},
 		{"is linked to another card", func(b *BoardFile) {
-			issue := core.Issue{Number: 1, URL: "https://github.com/o/r/issues/1"}
+			issue := Issue{Number: 1, URL: "https://github.com/o/r/issues/1"}
 			b.Repositories[0].Cards[0].Issue, task(b).Issue = &issue, &issue
 		}},
 		{"is not in this repository", func(b *BoardFile) { task(b).Parent = new("CO-0A1B2C3D-9") }},
-		{"stackedOn", func(b *BoardFile) { task(b).StackedOn = new(core.CardKey(boardHash, 1)) }},
+		{"stackedOn", func(b *BoardFile) { task(b).StackedOn = new(CardKey(boardHash, 1)) }},
 		{"is not a task or bug but has dependsOn", func(b *BoardFile) {
-			b.Repositories[0].Cards[0].DependsOn = []string{core.CardKey(boardHash, 2)}
+			b.Repositories[0].Cards[0].DependsOn = []string{CardKey(boardHash, 2)}
 		}},
 		{"has a parent cycle", func(b *BoardFile) {
-			b.Repositories[0].Cards[0].Parent = new(core.CardKey(boardHash, 2))
+			b.Repositories[0].Cards[0].Parent = new(CardKey(boardHash, 2))
 		}},
 	} {
 		b := validBoard()
 		tc.mutate(&b)
-		err := validateBoard(b)
-		if core.CodeOf(err) != core.Invalid || !strings.Contains(err.Error(), tc.say) {
+		err := ValidateBoard(b)
+		if CodeOf(err) != Invalid || !strings.Contains(err.Error(), tc.say) {
 			t.Errorf("%s: err = %v", tc.say, err)
 		}
 	}
 }
 
 func TestNormalizeRules(t *testing.T) {
-	r, err := normalizeRules(`{"defaultBranch":"trunk"}`)
+	r, err := NormalizeRules(`{"defaultBranch":"trunk"}`)
 	if err != nil || r.DefaultBranch != "trunk" || r.Verify == nil || r.Visibility != "private" {
 		t.Errorf("rules = %+v, %v", r, err)
 	}
-	if _, err := normalizeRules(strings.Repeat(" ", core.MaxRulesText+1)); core.CodeOf(err) != core.Invalid {
+	if _, err := NormalizeRules(strings.Repeat(" ", MaxRulesText+1)); CodeOf(err) != Invalid {
 		t.Errorf("too long: %v", err)
 	}
-	if _, err := normalizeRules("{"); err == nil || core.CodeOf(err) != "" {
+	if _, err := NormalizeRules("{"); err == nil || CodeOf(err) != "" {
 		t.Errorf("bad JSON: %v", err)
 	}
 }

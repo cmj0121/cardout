@@ -69,9 +69,9 @@ func (s *SQL) AssignPlan(ctx context.Context, slug, plan string) (core.Workspace
 			return err
 		}
 		var from string
-		err := tx.QueryRowContext(ctx, s.q("SELECT id, plan FROM workspaces WHERE slug = ?"), cmpSlug(slug)).Scan(&id, &from)
+		err := tx.QueryRowContext(ctx, s.q("SELECT id, plan FROM workspaces WHERE slug = ?"), core.SlugOrDefault(slug)).Scan(&id, &from)
 		if errors.Is(err, sql.ErrNoRows) {
-			return core.Errorf(core.NotFound, "workspace %s not found", cmpSlug(slug))
+			return core.Errorf(core.NotFound, "workspace %s not found", core.SlugOrDefault(slug))
 		}
 		if err != nil {
 			return err
@@ -79,7 +79,7 @@ func (s *SQL) AssignPlan(ctx context.Context, slug, plan string) (core.Workspace
 		if _, err = tx.ExecContext(ctx, s.q("UPDATE workspaces SET plan = ? WHERE id = ?"), plan, id); err != nil {
 			return err
 		}
-		if err := s.audit(ctx, tx, id, core.AuditPlanAssign, map[string]string{"workspace": cmpSlug(slug), "from": from, "to": plan}); err != nil {
+		if err := s.audit(ctx, tx, id, core.AuditPlanAssign, map[string]string{"workspace": core.SlugOrDefault(slug), "from": from, "to": plan}); err != nil {
 			return err
 		}
 		_, err = s.settle(ctx, tx, id)
@@ -89,14 +89,6 @@ func (s *SQL) AssignPlan(ctx context.Context, slug, plan string) (core.Workspace
 		return core.WorkspacePlan{}, err
 	}
 	return s.WorkspacePlan(ctx, id)
-}
-
-// cmpSlug is the stored slug of a request's workspace: "" is the default one.
-func cmpSlug(slug string) string {
-	if slug == "" {
-		return "default"
-	}
-	return slug
 }
 
 // plan reads plan name; NotFound when it is not defined.

@@ -292,13 +292,13 @@ func TestImportLegacyBoardKeepsMergedGoals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, version := range []int{LegacyBoardVersion, BoardVersion} {
+	for _, version := range []int{core.LegacyBoardVersion, core.BoardVersion} {
 		b.Version = version
 		dst := open(t)
-		if _, err := dst.ImportBoard(ctx, b, OnConflictRefuse); err != nil {
+		if _, err := dst.ImportBoard(ctx, b, core.OnConflictRefuse); err != nil {
 			t.Fatalf("import v%d: %v", version, err)
 		}
-		want := map[int]string{LegacyBoardVersion: "merged", BoardVersion: "verifying"}[version]
+		want := map[int]string{core.LegacyBoardVersion: "merged", core.BoardVersion: "verifying"}[version]
 		if st := statusOf(t, dst, ka(2)); st != want {
 			t.Fatalf("story imported from v%d = %s, want %s", version, st, want)
 		}

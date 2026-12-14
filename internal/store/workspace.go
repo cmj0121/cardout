@@ -53,7 +53,7 @@ func (s *SQL) CreateWorkspace(ctx context.Context, in core.NewWorkspace) (core.W
 	if s.single {
 		return core.Workspace{}, core.Errorf(core.Conflict, "more than one workspace needs PostgreSQL")
 	}
-	w := core.Workspace{Slug: in.Slug, Name: name, Role: core.RoleOwner, CreatedAt: s.now().UTC().Format(timeLayout)}
+	w := core.Workspace{Slug: in.Slug, Name: name, Role: core.RoleOwner, CreatedAt: s.now().UTC().Format(core.TimeLayout)}
 	err = s.write(ctx, workspacesLock, func(tx *sql.Tx) error {
 		var taken int
 		if err := tx.QueryRowContext(ctx, s.q("SELECT COUNT(*) FROM workspaces WHERE slug = ?"), in.Slug).Scan(&taken); err != nil {

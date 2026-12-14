@@ -2053,12 +2053,12 @@ func TestMCPRepoRulesNeedsRelink(t *testing.T) {
 		t.Fatal(err)
 	}
 	var buf strings.Builder
-	if err := store.WriteBoard(&buf, file); err != nil {
+	if err := core.WriteBoard(&buf, file); err != nil {
 		t.Fatal(err)
 	}
 	st := openStore(t)
 	by := store.AuditAs(ctx, core.Actor{Kind: "human", Name: "alice"})
-	if _, err := st.ImportWorkspace(by, core.DefaultWorkspace, strings.NewReader(buf.String()), store.WorkspaceImport{}); err != nil {
+	if _, err := st.ImportWorkspace(by, core.DefaultWorkspace, strings.NewReader(buf.String()), core.WorkspaceImport{}); err != nil {
 		t.Fatal(err)
 	}
 	rd := newFakeReader()

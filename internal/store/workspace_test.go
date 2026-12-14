@@ -201,11 +201,11 @@ func TestImportURLClashesOnlyInDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	at := "2026-06-01T00:00:00.000Z"
-	b := BoardFile{
-		Format: BoardFormat, Version: BoardVersion, ExportedAt: at,
-		Repositories: []BoardRepo{{Hash: "00ABCDEF", Name: "x", NextID: 1, URL: &url, ReadStatus: core.ReadUnknown}},
+	b := core.BoardFile{
+		Format: core.BoardFormat, Version: core.BoardVersion, ExportedAt: at,
+		Repositories: []core.BoardRepo{{Hash: "00ABCDEF", Name: "x", NextID: 1, URL: &url, ReadStatus: core.ReadUnknown}},
 	}
-	if _, err := s.ImportBoard(ctx, b, OnConflictRefuse); err != nil {
+	if _, err := s.ImportBoard(ctx, b, core.OnConflictRefuse); err != nil {
 		t.Fatalf("import: %v", err)
 	}
 	if ws := repoWorkspace(t, s, "00ABCDEF"); ws != core.DefaultWorkspace {

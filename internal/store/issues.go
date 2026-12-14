@@ -204,7 +204,7 @@ func (s *SQL) IssueSyncFailed(ctx context.Context, key, msg string, next time.Ti
 	return s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, s.q(
 			"UPDATE cards SET issue_sync_error = ?, issue_sync_attempts = issue_sync_attempts + 1, issue_sync_at = ? WHERE key = ?"),
-			msg, next.UTC().Format(timeLayout), key)
+			msg, next.UTC().Format(core.TimeLayout), key)
 		return mustAffect(res, err, "card %s not found", key)
 	})
 }

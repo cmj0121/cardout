@@ -248,7 +248,7 @@ func TestRoutineBoardRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	dst := open(t)
-	if _, err := dst.ImportBoard(ctx, board, OnConflictRefuse); err != nil {
+	if _, err := dst.ImportBoard(ctx, board, core.OnConflictRefuse); err != nil {
 		t.Fatal(err)
 	}
 	c, err := dst.GetCard(ctx, ka(3))
@@ -262,6 +262,6 @@ func TestRoutineBoardRoundTrip(t *testing.T) {
 			}
 		}
 	}
-	_, err = open(t).ImportBoard(ctx, board, OnConflictRefuse)
+	_, err = open(t).ImportBoard(ctx, board, core.OnConflictRefuse)
 	wantCode(t, err, core.Invalid)
 }

@@ -132,7 +132,7 @@ func TestIssueSyncFailedWaitsAndShowsOnTheCard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := core.SyncState{Error: "GitHub is unavailable", Attempts: 2, NextAt: next.UTC().Format(timeLayout)}
+	want := core.SyncState{Error: "GitHub is unavailable", Attempts: 2, NextAt: next.UTC().Format(core.TimeLayout)}
 	if c.Issue == nil || c.Issue.Sync == nil || *c.Issue.Sync != want {
 		t.Fatalf("issue = %+v, want sync %+v", c.Issue, want)
 	}
@@ -168,11 +168,11 @@ func TestImportBoardStartsTheIssueSyncAfterItsHistory(t *testing.T) {
 	s := open(t)
 	at := "2026-06-01T00:00:00.000Z"
 	ada := core.Actor{Kind: "human", Name: "ada"}
-	b := BoardFile{
-		Format: BoardFormat, Version: BoardVersion, ExportedAt: at,
-		Repositories: []BoardRepo{{
+	b := core.BoardFile{
+		Format: core.BoardFormat, Version: core.BoardVersion, ExportedAt: at,
+		Repositories: []core.BoardRepo{{
 			Hash: "00ABCDEF", Name: "linked", NextID: 2, ReadStatus: core.ReadUnknown,
-			Cards: []BoardCard{{
+			Cards: []core.BoardCard{{
 				Key: "CO-00ABCDEF-1", ID: 1, Type: "task", Status: "initial", Subject: "linked",
 				Summary: "", AC: []string{}, Rank: 1, CreatedAt: at, UpdatedAt: at,
 				Issue: &core.Issue{Number: 7, URL: "https://github.com/cmj/linked/issues/7"},
@@ -183,7 +183,7 @@ func TestImportBoardStartsTheIssueSyncAfterItsHistory(t *testing.T) {
 			}},
 		}},
 	}
-	if _, err := s.ImportBoard(ctx, b, OnConflictRefuse); err != nil {
+	if _, err := s.ImportBoard(ctx, b, core.OnConflictRefuse); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := dueKeys(t, s); len(got) != 0 {

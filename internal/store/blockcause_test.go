@@ -358,7 +358,7 @@ func TestBoardBlockCauseRulesChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	dst := open(t)
-	if _, err := dst.ImportBoard(ctx, exported, OnConflictRefuse); err != nil {
+	if _, err := dst.ImportBoard(ctx, exported, core.OnConflictRefuse); err != nil {
 		t.Fatal(err)
 	}
 	wantCause(t, getCard(t, dst, ka(3)), core.BlockRulesChange)

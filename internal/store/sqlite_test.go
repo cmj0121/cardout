@@ -1024,7 +1024,7 @@ func TestMigrationKeepsPickLease(t *testing.T) {
 	if _, err := p.UpTo(ctx, 1); err != nil {
 		t.Fatal(err)
 	}
-	at := time.Now().UTC().Format(timeLayout)
+	at := time.Now().UTC().Format(core.TimeLayout)
 	if _, err := db.Exec("INSERT INTO repos (hash, name, next_id) VALUES (?, 'a', 2)", repoA); err != nil {
 		t.Fatal(err)
 	}
@@ -1206,11 +1206,11 @@ func hold(t *testing.T, s *SQL, key string, by core.Actor) core.Actor {
 
 func plusMinutes(t *testing.T, at string, m int) string {
 	t.Helper()
-	ts, err := time.Parse(timeLayout, at)
+	ts, err := time.Parse(core.TimeLayout, at)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return ts.Add(time.Duration(m) * time.Minute).Format(timeLayout)
+	return ts.Add(time.Duration(m) * time.Minute).Format(core.TimeLayout)
 }
 
 func syncRules(t *testing.T, s *SQL, yaml string) core.Rules {
@@ -2443,11 +2443,11 @@ func TestRepoCheckTimes(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, _ = s.getRepo(ctx, s.db, repoA)
-	if r.LastCheckAt == nil || r.NextCheckAt == nil || *r.LastCheckAt != r.CheckAt.UTC().Format(timeLayout) {
+	if r.LastCheckAt == nil || r.NextCheckAt == nil || *r.LastCheckAt != r.CheckAt.UTC().Format(core.TimeLayout) {
 		t.Fatalf("checked = %v, %v (check at %v)", r.LastCheckAt, r.NextCheckAt, r.CheckAt)
 	}
-	last, _ := time.Parse(timeLayout, *r.LastCheckAt)
-	next, _ := time.Parse(timeLayout, *r.NextCheckAt)
+	last, _ := time.Parse(core.TimeLayout, *r.LastCheckAt)
+	next, _ := time.Parse(core.TimeLayout, *r.NextCheckAt)
 	if next.Sub(last) != 15*time.Minute {
 		t.Fatalf("default interval = %v", next.Sub(last))
 	}
@@ -2467,8 +2467,8 @@ func TestRepoCheckTimes(t *testing.T) {
 		if r.LastCheckAt == nil || r.NextCheckAt == nil {
 			t.Fatalf("synced = %+v", r)
 		}
-		last, _ := time.Parse(timeLayout, *r.LastCheckAt)
-		next, _ := time.Parse(timeLayout, *r.NextCheckAt)
+		last, _ := time.Parse(core.TimeLayout, *r.LastCheckAt)
+		next, _ := time.Parse(core.TimeLayout, *r.NextCheckAt)
 		if next.Sub(last) != 5*time.Minute {
 			t.Fatalf("synced interval = %v", next.Sub(last))
 		}

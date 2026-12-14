@@ -9,9 +9,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/gin-gonic/gin"
-
-	"github.com/cmj0121/cardout/internal/store"
 )
 
 // exportWorkspace answers the request's workspace as a cardout-board file to download, to its
@@ -27,7 +26,7 @@ func (a *api) exportWorkspace(c *gin.Context) {
 		return
 	}
 	var buf bytes.Buffer
-	if err := store.WriteBoard(&buf, board); err != nil {
+	if err := core.WriteBoard(&buf, board); err != nil {
 		a.fail(c, err)
 		return
 	}
@@ -57,7 +56,7 @@ func (a *api) importWorkspace(c *gin.Context) {
 	if !ok {
 		return
 	}
-	opt := store.WorkspaceImport{OnConflict: c.Query("on_conflict"), Confirm: c.Query("confirm")}
+	opt := core.WorkspaceImport{OnConflict: c.Query("on_conflict"), Confirm: c.Query("confirm")}
 	if v := c.Query("dry_run"); v != "" {
 		dry, err := strconv.ParseBool(v)
 		if err != nil {

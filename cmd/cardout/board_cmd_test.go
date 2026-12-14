@@ -56,7 +56,7 @@ func TestExportImportCommands(t *testing.T) {
 
 	dstPath := filepath.Join(dir, "dst.db")
 	t.Setenv(dbDSNEnv, dstPath)
-	if err := (&ImportCmd{File: out, OnConflict: store.OnConflictRefuse}).Run(zerolog.Nop()); err != nil {
+	if err := (&ImportCmd{File: out, OnConflict: core.OnConflictRefuse}).Run(zerolog.Nop()); err != nil {
 		t.Fatal(err)
 	}
 	dst, err := store.OpenSQLite(ctx, dstPath)

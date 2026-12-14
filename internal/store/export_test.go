@@ -44,7 +44,7 @@ func TestExportWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if file.Format != BoardFormat || file.Version != BoardVersion || file.ExportedAt == "" {
+	if file.Format != core.BoardFormat || file.Version != core.BoardVersion || file.ExportedAt == "" {
 		t.Fatalf("header = %s %d %q", file.Format, file.Version, file.ExportedAt)
 	}
 	cards := 0

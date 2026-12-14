@@ -307,7 +307,7 @@ func TestImportBoardEventSummary(t *testing.T) {
 		t.Fatal(err)
 	}
 	dst := openConfig(t, testDB(t))
-	if _, err := dst.ImportBoard(ctx, board, OnConflictRefuse); err != nil {
+	if _, err := dst.ImportBoard(ctx, board, core.OnConflictRefuse); err != nil {
 		t.Fatal(err)
 	}
 	if got := wantSummaries(t, dst); !reflect.DeepEqual(got, want) {

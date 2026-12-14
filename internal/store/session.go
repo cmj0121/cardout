@@ -52,7 +52,7 @@ func expiryText(t time.Time) sql.NullString {
 	if t.IsZero() {
 		return sql.NullString{}
 	}
-	return sql.NullString{String: t.UTC().Format(timeLayout), Valid: true}
+	return sql.NullString{String: t.UTC().Format(core.TimeLayout), Valid: true}
 }
 
 // expiryTime parses a stored expiry; zero for NULL.
@@ -60,7 +60,7 @@ func expiryTime(v sql.NullString) (time.Time, error) {
 	if !v.Valid {
 		return time.Time{}, nil
 	}
-	return time.Parse(timeLayout, v.String)
+	return time.Parse(core.TimeLayout, v.String)
 }
 
 // sessionID is what the database keys a session by: the hex SHA-256 of its cookie.
@@ -100,7 +100,7 @@ func (s *SQL) SignIn(ctx context.Context, a core.GitHubAccount, ttl time.Duratio
 		return "", err
 	}
 	now := s.now().UTC()
-	at := now.Format(timeLayout)
+	at := now.Format(core.TimeLayout)
 	err = s.write(ctx, sessionsLock, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, s.q("DELETE FROM sessions WHERE expires_at <= ?"), at); err != nil {
 			return err
@@ -124,7 +124,7 @@ func (s *SQL) SignIn(ctx context.Context, a core.GitHubAccount, ttl time.Duratio
 			return err
 		}
 		_, err = tx.ExecContext(ctx, s.q("INSERT INTO sessions (id_hash, login, created_at, expires_at, owner_email) VALUES (?, ?, ?, ?, ?)"),
-			sessionID(cookie), login, at, now.Add(ttl).Format(timeLayout), strings.TrimSpace(a.OwnerEmail))
+			sessionID(cookie), login, at, now.Add(ttl).Format(core.TimeLayout), strings.TrimSpace(a.OwnerEmail))
 		return err
 	})
 	if err != nil {
@@ -216,7 +216,7 @@ func (s *SQL) sessionRow(ctx context.Context, cookie string) (core.Session, seal
 	if err != nil {
 		return core.Session{}, sealedToken{}, err
 	}
-	if out.ExpiresAt, err = time.Parse(timeLayout, expires); err != nil {
+	if out.ExpiresAt, err = time.Parse(core.TimeLayout, expires); err != nil {
 		return core.Session{}, sealedToken{}, fmt.Errorf("session expiry: %w", err)
 	}
 	return out, tok, nil
