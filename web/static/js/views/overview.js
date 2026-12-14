@@ -1,7 +1,7 @@
 // Every repository at a glance: one row each with its task and bug counts and
 // its blocked cards, shown only while the server has two or more repos.
-import { clear, h, iconAction, relabel } from "../dom.js";
-import { t } from "../i18n.js";
+import { clear, h, iconAction, relabel } from "../lib/dom.js";
+import { t } from "../lib/i18n.js";
 import { LABELS, boardHash, loadOrShow, sideHash } from "./board.js";
 import { noReason } from "./status.js";
 

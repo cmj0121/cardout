@@ -47,7 +47,7 @@ changelog:
 dockers_v2:
   - ids:
       - cardout
-    dockerfile: Dockerfile.release
+    dockerfile: deploy/Dockerfile.release
     images:
       - ghcr.io/cmj0121/cardout
     tags:

@@ -190,6 +190,20 @@ token：例如 Codex [config reference][codex-config] 中的範例 `gpt-6.1-sol`
 `gpt-6` 則對不到 `gpt-6.1-sol`，因為 `.` 留在它的 token 裡。只有 card 需要該 model 時才設定：跑在其他 model 的
 Codex 會略過這張 card，因為它無法啟動另一個 model。
 
+#### Codex 卡片實測
+
+這次由 `codex-9c31` 處理 `CO-A87E66E8-93`。本機 Codex CLI 版本為 `0.173.0`，
+`card_pick` 回報本次 session 的模型 `gpt-6.2-sol`。全程由單一 agent 在以 `origin/main`
+為基底的 worktree 執行。
+
+- **領卡與規劃** 同步 repository 規則，領取限定 Codex 的卡片，並在 CardOut 記錄計畫。中斷後租約過期，重新領卡並從 `planning` 接續。
+- **處理與驗證** 登記分支、補上這份實測紀錄，並執行 repository 規則指定的 `make test`。
+- **合併** 登記帶有 `Cardout: CO-A87E66E8-93` trailer 的 commit 所在的 PR。CardOut 會用該 trailer 確認 commit 已進入預設分支。
+
+這個 session 缺少 CardOut instructions block 和已設定的 CardOut MCP connector。該 agent
+改讀 repository 內的 agent instructions，經核准後透過本機的 streamable HTTP MCP endpoint
+操作。Server 在 loopback 也需要驗證。健康檢查確認可連線，再用帶憑證的 `card_get` 確認能存取看板。
+
 [codex-repo]: https://github.com/openai/codex
 [codex-mcp]: https://learn.chatgpt.com/docs/extend/mcp?surface=cli
 [codex-config]: https://learn.chatgpt.com/docs/config-file/config-reference

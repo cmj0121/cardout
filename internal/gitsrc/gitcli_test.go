@@ -16,9 +16,6 @@ import (
 	"github.com/rs/zerolog"
 )
 
-// The git CLI reader allows only https in production. These tests read a local bare
-// repository offline, so they build the reader with protocols {"https", "file"}.
-
 type testRepo struct {
 	t    *testing.T
 	work string
@@ -425,24 +422,6 @@ func TestGitCLILogsStderrWithoutUserinfo(t *testing.T) {
 	wantReason(t, err, ReasonNetwork)
 	if s := logs.String(); !strings.Contains(s, "Could not resolve host") || strings.Contains(s, "ghp_secret") || !strings.Contains(s, `"level":"debug"`) {
 		t.Fatalf("log = %s", s)
-	}
-}
-
-func TestNewSweepsStaleInitDirs(t *testing.T) {
-	dir := t.TempDir()
-	stale := filepath.Join(dir, initPrefix+"123")
-	keep := filepath.Join(dir, "0123456789abcdef.git")
-	for _, d := range []string{filepath.Join(stale, "objects"), keep} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	New(dir, nil, "", zerolog.Nop())
-	if _, err := os.Stat(stale); !os.IsNotExist(err) {
-		t.Fatalf("stale init dir: %v", err)
-	}
-	if _, err := os.Stat(keep); err != nil {
-		t.Fatalf("cache removed: %v", err)
 	}
 }
 

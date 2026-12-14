@@ -4,6 +4,23 @@
 
 本文件以英文版 README.md 為準。
 
+本目錄的 Docker 檔案是 `make up` 與發行映像檔所使用的（見 [Docker](../docs/modes.zh-TW.md#docker)）；
+本頁其餘部分說明服務設定檔。
+
+| 檔案                                       | 說明                                                                   |
+| ------------------------------------------ | ---------------------------------------------------------------------- |
+| [`compose.yaml`](compose.yaml)             | `make up` 啟動的 stack：Caddy、CardOut 與選用的 PostgreSQL。           |
+| [`Dockerfile`](Dockerfile)                 | `make up` 與 CI 從原始碼建置的映像檔，在 repository 根目錄建置。       |
+| [`Dockerfile.release`](Dockerfile.release) | 發行的映像檔：`goreleaser` 把預先建置的 binary 放進去。                |
+| [`compose.sh`](compose.sh)                 | `make up`、`down`、`export`、`import`、`backup`、`restore` 的 script。 |
+| [`compose_test.sh`](compose_test.sh)       | 以 stub 的 `docker` 測試 `compose.sh`；`make test` 會執行它。          |
+| `caddy/`                                   | `compose.yaml` 中 proxy 的設定。                                       |
+| `systemd/`                                 | Linux 的 service unit。                                                |
+| `launchd/`                                 | macOS 的 LaunchAgent。                                                 |
+
+`compose.yaml` 以 repository 根目錄作為 project directory 執行，因此請用 `make up` 啟動，不要在本目錄直接執行
+`docker compose`；其他 compose 指令可用 `deploy/compose.sh dc <args>` 對它執行。
+
 兩個範例都以 standalone 模式（只限 loopback，`127.0.0.1:8080`）執行 `cardout serve`，並在失敗時重新啟動：
 
 - [`systemd/cardout.service`](systemd/cardout.service) — 以專屬 `cardout` 使用者執行的 Linux 系統服務。

@@ -1,0 +1,617 @@
+/* The card view: breadcrumb, fields, convert and proposal editors, tree, activity and rendered markdown. */
+
+.breadcrumb ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin: 0 0 var(--space-9);
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-3);
+  color: var(--muted);
+}
+
+.breadcrumb li + li::before {
+  content: "/";
+  margin-right: var(--space-4);
+  color: var(--faint);
+}
+
+.breadcrumb a {
+  /* Inline padding grows the tap target to 24px without moving the text. */
+  padding-block: var(--space-2);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.breadcrumb [aria-current="page"] {
+  font-variant-numeric: tabular-nums;
+}
+
+.card-title {
+  margin: 0 0 var(--space-4);
+  overflow-wrap: anywhere;
+}
+
+.card-detail .pick-label {
+  display: inline-flex;
+  font-size: inherit;
+}
+
+.field-none {
+  color: var(--muted);
+}
+
+.issue-field {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+
+.issue-sync {
+  color: var(--alarm);
+  font-size: var(--text-3);
+}
+
+.parent-link {
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.stack-field {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+
+.stack-note {
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: var(--text-4);
+  color: var(--muted);
+}
+
+/* A Comment, Close or Unblock dialog over the card. */
+.card-action {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-7);
+}
+
+.card-action .dialog-title {
+  margin: 0;
+}
+
+.card-action textarea {
+  min-height: 6rem;
+}
+
+/* The Convert dialog's dry run: one entry per card that changes, its rows
+   wrapping on a narrow screen. */
+.convert-result {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.convert-result .field-label {
+  margin: 0;
+}
+
+.convert-changes,
+.convert-related ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.convert-change-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3);
+  margin: 0;
+  min-width: 0;
+}
+
+.convert-subject {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.convert-new {
+  font-size: var(--text-2);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.convert-diff {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-8);
+  font-size: var(--text-3);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.convert-loading {
+  margin: 0;
+  color: var(--muted);
+}
+
+.convert-refused .form-error {
+  margin: 0 0 var(--space-4);
+}
+
+/* File proposed cards: one editor per proposed card, its children indented
+   beneath it; a card left unpicked folds to its head. Every field takes the
+   dialog's width, so it fits a 360px screen. */
+.proposal-intro {
+  margin: 0;
+  color: var(--muted);
+}
+
+.proposal-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+.proposal-children {
+  padding-left: var(--space-5);
+  border-left: 2px solid var(--edge);
+}
+
+.proposal-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.proposal-card.is-off > .proposal-head {
+  color: var(--muted);
+}
+
+.proposal-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.proposal-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.proposal-body input,
+.proposal-body textarea {
+  width: 100%;
+  min-width: 0;
+}
+
+.card-action .proposal-body textarea {
+  min-height: 3.5rem;
+}
+
+.proposal-queue-field,
+.routine-field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.hierarchy-reason {
+  color: var(--alarm);
+  overflow-wrap: anywhere;
+}
+
+.fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-10);
+  margin: 0 0 var(--space-8);
+}
+
+.fields div {
+  min-width: 0;
+}
+
+.fields dt {
+  font-size: var(--text-3);
+  color: var(--muted);
+}
+
+.fields dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.fields code {
+  font-family: var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.status-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-3);
+  font-weight: 700;
+}
+
+.status-tag::before {
+  content: "";
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: var(--radius-xs);
+  background: var(--status);
+}
+
+.status-tag.status-merged {
+  color: var(--landed);
+}
+
+.status-tag.status-blocked {
+  color: var(--alarm);
+}
+
+.summary {
+  margin: 0 0 var(--space-8);
+  font-family: var(--serif);
+  font-size: var(--text-7);
+}
+
+.card-section {
+  margin-top: var(--space-10);
+}
+
+.card-detail .card-section {
+  margin-top: 0;
+}
+
+.section-title {
+  margin: 0 0 var(--space-4);
+  font-size: var(--text-6);
+  font-weight: 600;
+}
+
+.ac {
+  margin: 0 0 var(--space-8);
+  padding-left: var(--space-9);
+}
+
+.card-detail .empty {
+  margin-bottom: var(--space-8);
+}
+
+.status-tag.status-queued {
+  color: var(--queued);
+}
+
+.tree {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tree .tree {
+  margin-top: var(--space-4);
+  padding-left: var(--space-9);
+}
+
+.mini-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-6);
+  border-radius: var(--radius-control);
+  background: var(--bg);
+  box-shadow: var(--stack);
+}
+
+.mini-card.picked {
+  background: var(--picked-face);
+  box-shadow: var(--picked-bar), var(--stack);
+}
+
+.mini-card:has(.card-subject:focus-visible) {
+  outline: 2px solid var(--card-back);
+  outline-offset: 2px;
+}
+
+.card-section > p {
+  margin: var(--space-6) 0 0;
+}
+
+.activity {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.event {
+  padding: var(--space-5) 0;
+}
+
+.event + .event {
+  margin-top: var(--space-1);
+}
+
+.event-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--space-8);
+  margin: 0;
+  font-size: var(--text-3);
+  color: var(--muted);
+}
+
+.event-head time {
+  font-variant-numeric: tabular-nums;
+}
+
+.event-text {
+  margin: var(--space-1) 0 0;
+  overflow-wrap: anywhere;
+}
+
+/* Markdown in comments and summaries: sized to the text around it, with a
+   clear rhythm, headings a reader can rank, code and tables set apart on the
+   panel tone, and wide blocks that scroll inside themselves. */
+.markdown {
+  min-width: 0;
+  line-height: 1.6;
+}
+
+.markdown > :first-child {
+  margin-top: 0;
+}
+
+.markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown p,
+.markdown ul,
+.markdown ol,
+.markdown pre,
+.markdown blockquote,
+.markdown .md-code,
+.markdown .md-table {
+  margin: var(--space-5) 0;
+}
+
+.markdown p,
+.markdown li,
+.markdown blockquote {
+  max-width: 72ch;
+}
+
+.markdown .md-heading {
+  margin: var(--space-9) 0 var(--space-4);
+  font-size: 1em;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.markdown h1.md-heading,
+.markdown h2.md-heading {
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--edge);
+}
+
+.markdown h1.md-heading {
+  font-size: 1.4em;
+}
+
+.markdown h2.md-heading {
+  font-size: 1.2em;
+}
+
+.markdown h3.md-heading {
+  font-size: 1.07em;
+}
+
+.markdown h4.md-heading,
+.markdown h5.md-heading,
+.markdown h6.md-heading {
+  color: var(--muted);
+}
+
+.markdown ul,
+.markdown ol {
+  padding-left: var(--space-10);
+}
+
+.markdown li + li,
+.markdown li > ul,
+.markdown li > ol {
+  margin-top: var(--space-2);
+}
+
+.markdown li > ul,
+.markdown li > ol {
+  margin-bottom: 0;
+}
+
+.markdown li::marker {
+  color: var(--muted);
+}
+
+.markdown .md-tasks {
+  padding-left: var(--space-2);
+  list-style: none;
+}
+
+.markdown .md-tasks input {
+  margin: 0 var(--space-4) 0 0;
+  vertical-align: -0.1em;
+  accent-color: var(--card-back);
+}
+
+.markdown code {
+  padding: 0.1em 0.35em;
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.86em;
+  overflow-wrap: anywhere;
+}
+
+.markdown pre {
+  max-width: 100%;
+  padding: var(--space-5) var(--space-6);
+  border: 1px solid var(--edge);
+  border-left: var(--stripe) solid var(--card-back);
+  border-radius: var(--radius-control);
+  background: var(--panel);
+  overflow-x: auto;
+}
+
+.markdown pre code {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  font-size: var(--text-3);
+  line-height: 1.5;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+.markdown .md-code pre {
+  margin: 0;
+  border-top-left-radius: 0;
+}
+
+.markdown .md-code-lang {
+  display: inline-block;
+  padding: var(--space-1) var(--space-4);
+  border: 1px solid var(--edge);
+  border-bottom: 0;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: var(--panel);
+  color: var(--muted);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: var(--text-1);
+  line-height: 1.4;
+}
+
+.markdown .md-raw {
+  color: var(--muted);
+}
+
+.markdown pre.md-raw {
+  border-left-color: var(--edge);
+}
+
+.markdown blockquote {
+  padding: var(--space-2) 0 var(--space-2) var(--space-6);
+  border-left: var(--stripe) solid var(--edge);
+  color: var(--muted);
+}
+
+.markdown blockquote > :first-child {
+  margin-top: 0;
+}
+
+.markdown blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown hr {
+  margin: var(--space-9) 0;
+  border: 0;
+  border-top: 1px solid var(--edge);
+}
+
+.markdown a {
+  color: var(--card-back);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+  overflow-wrap: anywhere;
+}
+
+.markdown a:hover {
+  text-decoration-thickness: 2px;
+}
+
+.markdown a[target="_blank"][href^="http"]::after {
+  content: "\2197";
+  content: "\2197" / "";
+  margin-left: 0.1em;
+  font-size: 0.8em;
+  text-decoration: none;
+}
+
+.markdown a.card-ref {
+  font-weight: 600;
+  text-decoration: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.markdown a.card-ref:hover {
+  text-decoration: underline;
+}
+
+.markdown .md-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.markdown table {
+  border-collapse: collapse;
+  font-size: 0.9em;
+  line-height: 1.45;
+}
+
+.markdown th,
+.markdown td {
+  padding: var(--space-3) var(--space-6);
+  border: 1px solid var(--edge);
+  text-align: left;
+  vertical-align: top;
+}
+
+.markdown th {
+  background: var(--panel);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.markdown tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--panel) 50%, var(--card));
+}
+
+.markdown .align-center {
+  text-align: center;
+}
+
+.markdown .align-right {
+  text-align: right;
+}
+
+.actor-agent .event-head span {
+  color: var(--card-back);
+}
+
+a.button {
+  display: inline-block;
+  text-decoration: none;
+}
