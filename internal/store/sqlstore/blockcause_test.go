@@ -231,12 +231,12 @@ func TestMigrationBackfillBlockCause(t *testing.T) {
 		if key != ka(i+1) {
 			t.Fatalf("created %s, want %s", key, ka(i+1))
 		}
-		if _, err := s.db.Exec(s.q("UPDATE cards SET status = ?, block_cause = ? WHERE key = ?"), c.status, nullable(c.cause), key); err != nil {
+		if _, err := s.db.Exec(s.q("UPDATE cards SET status = ?, block_cause = ? WHERE key = ?"), c.status, core.NonEmpty(c.cause), key); err != nil {
 			t.Fatal(err)
 		}
 		for _, e := range c.events {
 			if _, err := s.db.Exec(s.q("INSERT INTO activity (card, at, actor_kind, actor_name, kind, text, from_status, to_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"),
-				key, e.at, e.actor, "x", e.kind, e.text, nil, nullable(e.to)); err != nil {
+				key, e.at, e.actor, "x", e.kind, e.text, nil, core.NonEmpty(e.to)); err != nil {
 				t.Fatal(err)
 			}
 		}

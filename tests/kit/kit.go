@@ -102,6 +102,13 @@ func Prepare(ctx context.Context, driver, dir, admin, label string) (Database, f
 	}
 }
 
+// RandomHex is n random bytes in hexadecimal.
+func RandomHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
 var labelRe = regexp.MustCompile(`^[a-z0-9_]+$`)
 
 // CreatePostgres creates a database named cardout_<label>_<random> on the server admin (a
@@ -115,9 +122,7 @@ func CreatePostgres(ctx context.Context, admin, label string) (dsn string, drop 
 	if !labelRe.MatchString(label) {
 		return "", nil, fmt.Errorf("database label %q: want lowercase letters, digits and _", label)
 	}
-	b := make([]byte, 4)
-	_, _ = rand.Read(b)
-	name := "cardout_" + label + "_" + hex.EncodeToString(b)
+	name := "cardout_" + label + "_" + RandomHex(4)
 	conn, err := pgx.Connect(ctx, admin)
 	if err != nil {
 		return "", nil, fmt.Errorf("connect to PostgreSQL: %w", err)

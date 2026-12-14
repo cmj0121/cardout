@@ -394,8 +394,8 @@ func (s *SQL) SetRepoRead(ctx context.Context, hash string, st core.RepoRead) er
 				"default_branch = coalesce(?4, default_branch), cursor_sha = coalesce(?5, cursor_sha), "+
 				"cursor_at = coalesce(?6, cursor_at), rules_file = coalesce(?7, rules_file), "+
 				"needs_relink = (needs_relink AND ?1 <> 'ok') WHERE hash = ?8"),
-			st.Status, nullable(st.Error), s.stamp(), nullable(st.DefaultBranch), nullable(st.CursorSHA), cursorAt,
-			nullable(st.RulesFile), hash)
+			st.Status, core.NonEmpty(st.Error), s.stamp(), core.NonEmpty(st.DefaultBranch), core.NonEmpty(st.CursorSHA), cursorAt,
+			core.NonEmpty(st.RulesFile), hash)
 		return mustAffect(res, err, "repository %s not found", hash)
 	})
 }

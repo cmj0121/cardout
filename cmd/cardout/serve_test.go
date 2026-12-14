@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -14,11 +13,11 @@ import (
 	"time"
 
 	"github.com/alecthomas/kong"
-	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store/sqlstore"
+	"github.com/cmj0121/cardout/internal/ui/server/uitest"
 )
 
 // startAborted runs c with a drain begun, so a valid configuration returns context.Canceled before serving.
@@ -69,21 +68,6 @@ func TestServeStartupErrorStopsMergeCheck(t *testing.T) {
 	}
 }
 
-// addrWriter receives the address from the "listening on" log line.
-type addrWriter chan string
-
-func (w addrWriter) Write(p []byte) (int, error) {
-	var l struct {
-		Message string `json:"message"`
-	}
-	if json.Unmarshal(p, &l) == nil {
-		if addr, ok := strings.CutPrefix(l.Message, "listening on http://"); ok {
-			w <- addr
-		}
-	}
-	return len(p), nil
-}
-
 func TestServeDrain(t *testing.T) {
 	longDrain(t)
 	st, err := sqlstore.OpenSQLite(context.Background(), filepath.Join(t.TempDir(), "cardout.db"))
@@ -97,7 +81,7 @@ func TestServeDrain(t *testing.T) {
 	}
 	sigs := signals(t)
 	lc := watchSignals(sigs, zerolog.Nop())
-	addrs := make(addrWriter, 1)
+	addrs := make(uitest.AddrWriter, 1)
 	done := make(chan error, 1)
 	go func() { done <- serve(lc, "127.0.0.1:0", st, zerolog.New(addrs)) }()
 	var base string

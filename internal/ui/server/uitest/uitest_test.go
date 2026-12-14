@@ -232,6 +232,14 @@ func TestFixtures(t *testing.T) {
 		t.Fatalf("no log = %+v", got)
 	}
 
+	addrs := make(AddrWriter, 1)
+	logger = zerolog.New(addrs)
+	logger.Info().Msg("starting")
+	logger.Info().Msg("listening on http://127.0.0.1:9")
+	if got := <-addrs; got != "127.0.0.1:9" {
+		t.Fatalf("address = %q", got)
+	}
+
 	st := apptest.OpenStore(t)
 	SeedSEO(t, st)
 	repos, err := st.ListRepos(t.Context())

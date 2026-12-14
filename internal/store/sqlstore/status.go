@@ -135,7 +135,7 @@ func (s *SQL) touch(ctx context.Context, tx *sql.Tx, key string, by core.Actor, 
 func (s *SQL) logEvent(ctx context.Context, tx *sql.Tx, key, at string, by core.Actor, kind, text, from, to string) error {
 	_, err := tx.ExecContext(ctx,
 		s.q("INSERT INTO activity (card, at, actor_kind, actor_name, actor_member, kind, text, from_status, to_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"),
-		key, at, by.Kind, by.Name, cmp.Or(by.Member, store.TokenMember(ctx)), kind, text, nullable(from), nullable(to))
+		key, at, by.Kind, by.Name, cmp.Or(by.Member, store.TokenMember(ctx)), kind, text, core.NonEmpty(from), core.NonEmpty(to))
 	if err != nil {
 		return err
 	}
@@ -150,11 +150,4 @@ func (s *SQL) logEvent(ctx context.Context, tx *sql.Tx, key, at string, by core.
 			at, by.Kind, by.Name, text, key)
 	}
 	return err
-}
-
-func nullable(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
 }

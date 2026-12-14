@@ -78,3 +78,11 @@ func Deref[T any](p *T) T {
 	}
 	return *p
 }
+
+// NonEmpty points at s, or at nothing when s is empty: the inverse of Deref for a string.
+func NonEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}

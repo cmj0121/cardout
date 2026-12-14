@@ -1,5 +1,5 @@
-// Fixtures more than one ui package's tests build on: a server's decoded log lines, a route
-// that panics and the three repositories of the SEO pages.
+// Fixtures more than one package's tests build on: a server's decoded log lines and listening
+// address, a route that panics and the three repositories of the SEO pages.
 
 package uitest
 
@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -44,6 +45,22 @@ func LogLines(t *testing.T, buf *bytes.Buffer) []LogLine {
 		lines = append(lines, l)
 	}
 	return lines
+}
+
+// AddrWriter is a log writer that sends the address of each "listening on" line server.Run
+// logs in JSON; give it a buffer, or a reader, since Write blocks until the address is taken.
+type AddrWriter chan string
+
+func (w AddrWriter) Write(p []byte) (int, error) {
+	var l struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(p, &l) == nil {
+		if addr, ok := strings.CutPrefix(l.Message, "listening on http://"); ok {
+			w <- addr
+		}
+	}
+	return len(p), nil
 }
 
 // Panicky is a server on an empty store whose GET /api/panic panics with "boom".

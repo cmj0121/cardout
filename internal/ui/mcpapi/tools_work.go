@@ -209,7 +209,7 @@ func (m *mcpTools) holderTools(s *mcp.Server) {
 			if err != nil {
 				return core.Card{}, err
 			}
-			branch, pr := optional(in.Branch), optional(in.PR)
+			branch, pr := core.NonEmpty(in.Branch), core.NonEmpty(in.PR)
 			if branch == nil && pr == nil && in.StackedOn == nil && in.DependsOn == nil {
 				return core.Card{}, reqctx.Invalid("branch, pr, stacked_on or depends_on is required")
 			}
