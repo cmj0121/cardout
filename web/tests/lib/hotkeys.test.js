@@ -12,6 +12,7 @@ import {
   openGuide,
   register,
 } from "../../static/js/lib/hotkeys.js";
+import { walker } from "../support/helpers.js";
 
 // A DOM node with what the hotkeys and the guide touch.
 class Node {
@@ -132,13 +133,7 @@ class Node {
   }
 }
 
-const walk = (node, out = []) => {
-  if (node instanceof Node) {
-    out.push(node);
-    node.children.forEach((c) => walk(c, out));
-  }
-  return out;
-};
+const walk = walker(Node);
 
 // The document: a body holding the dialogs, an optional open menu, and an
 // event target of its own (keydown bubbles up to it from the body).

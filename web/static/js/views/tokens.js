@@ -1,6 +1,6 @@
 // The Agent tokens section of Repo setup: create a token, show its value once,
 // list and revoke.
-import { h, iconAction, setBusy } from "../lib/dom.js";
+import { errorLine, fieldFor, h, iconAction, setBusy } from "../lib/dom.js";
 import { t } from "../lib/i18n.js";
 import { moreActions } from "./board.js";
 import { when } from "./card.js";
@@ -91,11 +91,7 @@ export function tokensSection({ api, toast, copy }) {
   const chosen = () => boxes.filter((b) => b.checked).map((b) => b.value);
   const list = h("ul", { class: "token-list", "aria-live": "polite" });
   const created = h("div", { class: "token-created", hidden: true });
-  const error = h("p", {
-    class: "form-error",
-    id: "token-error",
-    role: "alert",
-  });
+  const error = errorLine("token-error");
   const name = h("input", {
     id: "token-name",
     name: "name",
@@ -131,19 +127,12 @@ export function tokensSection({ api, toast, copy }) {
     label: t("tokens.create"),
     className: "icon-button-primary icon-button-labelled",
   });
-  const label = (id, text, control) =>
-    h(
-      "label",
-      { class: "field", for: id },
-      h("span", { class: "field-label" }, text),
-      control,
-    );
   const form = h(
     "form",
     { class: "token-form", novalidate: true },
-    label("token-name", t("tokens.name"), name),
-    label("token-access", t("tokens.access"), access),
-    label("token-days", t("tokens.daysLabel"), days),
+    fieldFor("token-name", t("tokens.name"), name),
+    fieldFor("token-access", t("tokens.access"), access),
+    fieldFor("token-days", t("tokens.daysLabel"), days),
     h(
       "label",
       { class: "token-all", for: "token-all" },

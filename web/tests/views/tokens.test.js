@@ -12,6 +12,7 @@ import {
   tokenInput,
   tokensSection,
 } from "../../static/js/views/tokens.js";
+import { settle, walker } from "../support/helpers.js";
 
 class FakeNode {
   constructor(tag) {
@@ -49,19 +50,12 @@ class FakeNode {
   }
 }
 
-const walk = (node, out = []) => {
-  if (node instanceof FakeNode) {
-    out.push(node);
-    node.children.forEach((c) => walk(c, out));
-  }
-  return out;
-};
+const walk = walker(FakeNode);
 const byId = (root, id) => walk(root).find((n) => n.attrs.id === id);
 const byClass = (root, cls) =>
   walk(root).filter((n) => n.className?.split(" ").includes(cls));
 const byLabel = (root, label) =>
   walk(root).find((n) => n.attrs["aria-label"] === label);
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 before(() => {
   globalThis.document = {

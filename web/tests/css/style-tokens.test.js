@@ -4,7 +4,7 @@
 // .icon takes its size from the --icon-size tokens.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readCss } from "../support/sources.js";
+import { readCss, stripComments } from "../support/sources.js";
 
 const CSS = readCss();
 
@@ -34,7 +34,7 @@ const LENGTH = /-?(\d*\.\d+|\d+)(px|rem|em|%|vw|vh|ch|ex)(?![\w%])/g;
 
 // Each declaration with the at-rule and selector chain it sits in.
 function declarations(src) {
-  const text = src.replace(/\/\*[\s\S]*?\*\//g, "");
+  const text = stripComments(src);
   const out = [];
   const stack = [];
   let buf = "";

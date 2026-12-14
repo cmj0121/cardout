@@ -983,6 +983,20 @@ export function loadingIn(root, label, delay = 200) {
   return () => clearTimeout(timer);
 }
 
+// The line a form writes its error on: empty until there is one, and read
+// out when it is filled. id lets a field point at it with aria-describedby.
+export const errorLine = (id) =>
+  h("p", { class: "form-error", id, role: "alert" });
+
+// A form field whose label names its control by id: the label, then the control.
+export const fieldFor = (id, text, control) =>
+  h(
+    "label",
+    { class: "field", for: id },
+    h("span", { class: "field-label" }, text),
+    control,
+  );
+
 // A button whose request is in flight: disabled, and aria-busy, which CSS
 // marks with a spinner, held still under reduced motion. Its label stays, so
 // the busy button keeps its width and name.

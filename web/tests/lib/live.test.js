@@ -11,6 +11,7 @@ import {
   editing,
   trackDrag,
 } from "../../static/js/lib/live.js";
+import { fakeDocument } from "../support/helpers.js";
 
 // An EventSource stand-in: each instance is kept so a test can drive it.
 function fakeEventSource() {
@@ -47,21 +48,6 @@ function fakeEventSource() {
     FakeEventSource,
     sources,
     open: () => sources.filter((s) => !s.closed),
-  };
-}
-
-function fakeDocument(state = "visible") {
-  const listeners = new Set();
-  return {
-    visibilityState: state,
-    addEventListener: (name, fn) =>
-      name === "visibilitychange" && listeners.add(fn),
-    removeEventListener: (_, fn) => listeners.delete(fn),
-    listeners,
-    show(next) {
-      this.visibilityState = next;
-      for (const fn of [...listeners]) fn();
-    },
   };
 }
 

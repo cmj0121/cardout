@@ -11,6 +11,7 @@ import {
   auditSection,
   detailText,
 } from "../../static/js/views/audit.js";
+import { flatten as walk, settle } from "../support/helpers.js";
 
 class Node {
   constructor(tag) {
@@ -42,10 +43,8 @@ globalThis.document = {
   createTextNode: (text) => ({ text }),
 };
 
-const walk = (n) => [n, ...(n.children ?? []).flatMap(walk)];
 const byClass = (root, cls) =>
   walk(root).filter((n) => (n.className ?? "").split(" ").includes(cls));
-const settle = () => new Promise((r) => setTimeout(r, 0));
 
 const entry = (seq, action, extra = {}) => ({
   seq,

@@ -5,6 +5,7 @@ import { csvFilename, downloadCSV, toCSV } from "../lib/csv.js";
 import {
   clear,
   copyText,
+  errorLine,
   h,
   iconAction,
   relabel,
@@ -48,7 +49,7 @@ import { workspaceImportSection } from "./workspace-import.js";
 import { landing } from "./overview.js";
 import { parseRepoURL } from "../lib/repourl.js";
 import { trackDirty } from "./create.js";
-import { t, tn } from "../lib/i18n.js";
+import { t, tn, withName } from "../lib/i18n.js";
 
 export const SETUP_STATUSES = [...BOARD_STATUSES, ...SIDE_STATUSES];
 
@@ -665,11 +666,7 @@ export function renameForm({ api, toast, repo }) {
     "aria-describedby": `${id}-hint ${id}-error`,
   });
   input.value = repo.name;
-  const error = h("p", {
-    class: "form-error",
-    id: `${id}-error`,
-    role: "alert",
-  });
+  const error = errorLine(`${id}-error`);
   const button = iconAction("button", {
     type: "submit",
     name: "check",
@@ -729,12 +726,6 @@ export function renameForm({ api, toast, repo }) {
 // True once `typed` names the repo exactly, as the delete asks.
 export const confirmsDelete = (repo, typed) => typed.trim() === repo.name;
 
-// Text with {name} replaced by node, for a label that shows the name as code.
-function withName(text, node) {
-  const [before, after = ""] = text.split("{name}");
-  return [before, node, after];
-}
-
 // The delete's confirmation form: the repo's name typed in full enables the
 // button. Built once per repo by the caller, so a live redraw keeps what is typed.
 // onDeleted runs after the server deleted the repo.
@@ -749,11 +740,7 @@ export function deleteForm({ api, toast, repo, onDeleted }) {
     autocapitalize: "off",
     "aria-describedby": `${id}-error`,
   });
-  const error = h("p", {
-    class: "form-error",
-    id: `${id}-error`,
-    role: "alert",
-  });
+  const error = errorLine(`${id}-error`);
   const button = iconAction("button", {
     type: "submit",
     name: "trash",

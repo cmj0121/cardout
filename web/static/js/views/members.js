@@ -1,7 +1,7 @@
 // The workspace's members and their repository grants, for its owners and admins: invite a
 // GitHub account, change a role, remove a member, and choose what each member or viewer
 // reaches. Each section is built once and redrawn by update(), so a typed invite survives.
-import { h, iconAction, setBusy } from "../lib/dom.js";
+import { errorLine, fieldFor, h, iconAction, setBusy } from "../lib/dom.js";
 import { t } from "../lib/i18n.js";
 import { moreActions } from "./board.js";
 import { sentence } from "./create.js";
@@ -63,11 +63,7 @@ const sameLogin = (a, b) =>
 export function membersSection({ api, toast, keepFocus = () => {} }) {
   let by = "member";
   const list = h("ul", { class: "member-list", "aria-live": "polite" });
-  const error = h("p", {
-    class: "form-error",
-    id: "member-invite-error",
-    role: "alert",
-  });
+  const error = errorLine("member-invite-error");
   const login = h("input", {
     id: "member-login",
     name: "login",
@@ -85,21 +81,14 @@ export function membersSection({ api, toast, keepFocus = () => {} }) {
     label: t("members.invite"),
     className: "icon-button-primary icon-button-labelled",
   });
-  const label = (id, text, control) =>
-    h(
-      "label",
-      { class: "field", for: id },
-      h("span", { class: "field-label" }, text),
-      control,
-    );
   const form = h(
     "form",
     { class: "member-form", novalidate: true },
     h(
       "div",
       { class: "member-form-fields" },
-      label("member-login", t("members.login"), login),
-      label("member-invite-role", t("members.role"), role),
+      fieldFor("member-login", t("members.login"), login),
+      fieldFor("member-invite-role", t("members.role"), role),
     ),
     h("p", { class: "field-hint" }, t("members.inviteHint")),
     error,

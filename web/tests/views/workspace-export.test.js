@@ -11,10 +11,7 @@ import {
   canExport,
   workspaceExportSection,
 } from "../../static/js/views/workspace-export.js";
-
-const settle = async () => {
-  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
-};
+import { settleAll as settle } from "../support/helpers.js";
 
 const NOW = "2026-12-09T08:00:00.000Z";
 const ws = (role, slug = "default") => ({

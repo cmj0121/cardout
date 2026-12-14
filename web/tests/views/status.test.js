@@ -26,6 +26,7 @@ import {
   unblockHash,
 } from "../../static/js/views/status.js";
 import { createBatch } from "../../static/js/views/batch.js";
+import { settle as tick, walker } from "../support/helpers.js";
 
 const ev = (at, kind, extra = {}) => ({
   at,
@@ -77,13 +78,7 @@ test("status bar keeps the off-board links and drop rail; the navbar has the res
       this.children.push(...nodes);
     }
   }
-  const walk = (node, out = []) => {
-    if (node instanceof Node) {
-      out.push(node);
-      node.children.forEach((c) => walk(c, out));
-    }
-    return out;
-  };
+  const walk = walker(Node);
   globalThis.document = {
     createElement: (tag) => new Node(tag),
     createElementNS: (_ns, tag) => new Node(tag),
@@ -177,13 +172,7 @@ function stubDocument() {
     createElementNS: (_ns, tag) => new Node(tag),
     createTextNode: (text) => ({ text }),
   };
-  const all = (node, out = []) => {
-    if (node instanceof Node) {
-      out.push(node);
-      node.children.forEach((c) => all(c, out));
-    }
-    return out;
-  };
+  const all = walker(Node);
   const text = (node) =>
     node instanceof Node ? node.children.map(text).join("") : node.text;
   const find = (root, cls) =>
@@ -681,8 +670,6 @@ test("the cause chip is translated, the reason text is not", () => {
     uninstall();
   }
 });
-
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 // The Blocked page's sections with a batch: two repos' limit cards and one
 // decision card.

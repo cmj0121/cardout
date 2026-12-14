@@ -14,12 +14,10 @@ import {
   openConvert,
   relatedKeys,
 } from "../../static/js/views/convert.js";
+import { settleAll as settle } from "../support/helpers.js";
 
 const R = "3F9A1B2C";
 const key = (id) => `CO-${R}-${id}`;
-const settle = async () => {
-  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
-};
 
 test("convertModes lists the modes the server allows for each change", () => {
   assert.deepEqual(convertModes("epic", "story"), ["demote", "detach"]);

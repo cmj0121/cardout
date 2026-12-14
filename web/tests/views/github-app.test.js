@@ -10,6 +10,7 @@ import {
   appSteps,
   pendingLink,
 } from "../../static/js/views/github-app.js";
+import { walker } from "../support/helpers.js";
 
 class FakeNode {
   constructor(tag) {
@@ -46,13 +47,7 @@ before(() => {
   };
 });
 
-const walk = (node, out = []) => {
-  if (node instanceof FakeNode) {
-    out.push(node);
-    node.children.forEach((c) => walk(c, out));
-  }
-  return out;
-};
+const walk = walker(FakeNode);
 const button = (s) => walk(s.node).find((n) => n.tag === "button");
 const status = (s) =>
   walk(s.node).find((n) => n.attrs["aria-live"] === "polite").textContent;

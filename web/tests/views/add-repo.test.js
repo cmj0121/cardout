@@ -12,6 +12,7 @@ import {
   openAddRepo,
 } from "../../static/js/views/add-repo.js";
 import { noRepos } from "../../static/js/views/board.js";
+import { settle, walker } from "../support/helpers.js";
 
 class FakeNode {
   constructor(tag) {
@@ -55,13 +56,7 @@ class FakeNode {
   }
 }
 
-const walk = (node, out = []) => {
-  if (node instanceof FakeNode) {
-    out.push(node);
-    node.children.forEach((c) => walk(c, out));
-  }
-  return out;
-};
+const walk = walker(FakeNode);
 
 let dialog;
 
@@ -88,8 +83,6 @@ const freshDialog = () => {
   dialog.close = () => (dialog.open = false);
   return dialog;
 };
-
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 const GH = [{ fullName: "me/alpha", description: "Card board" }];
 

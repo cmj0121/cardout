@@ -4,9 +4,9 @@
 // chain fails here first.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readCss } from "../support/sources.js";
+import { readCss, stripComments } from "../support/sources.js";
 
-const CSS = readCss().replace(/\/\*[\s\S]*?\*\//g, "");
+const CSS = stripComments(readCss());
 
 // The declarations of every top-level rule (outside any at-rule) whose
 // selector list holds `selector`, later rules overriding earlier ones.

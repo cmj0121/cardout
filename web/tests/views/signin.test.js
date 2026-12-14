@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 
 import { parse } from "../../static/js/lib/router.js";
 import { render } from "../../static/js/views/signin.js";
+import { walker } from "../support/helpers.js";
 
 class FakeNode {
   constructor(tag) {
@@ -22,13 +23,7 @@ class FakeNode {
   }
 }
 
-const walk = (node, out = []) => {
-  if (node instanceof FakeNode) {
-    out.push(node);
-    node.children.forEach((c) => walk(c, out));
-  }
-  return out;
-};
+const walk = walker(FakeNode);
 
 before(() => {
   globalThis.document = {

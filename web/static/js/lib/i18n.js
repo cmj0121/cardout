@@ -76,6 +76,17 @@ export function formatTime(at, options) {
   return new Date(at).toLocaleTimeString(current, options);
 }
 
+// The 24-hour clock time of a date, as "09:05".
+export const clockTime = (at) =>
+  formatTime(at, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+// A translated text with its {name} placeholder replaced by node, for a label
+// that shows a name as code: the text before, the node, the text after.
+export function withName(text, node) {
+  const [before, after = ""] = text.split("{name}");
+  return [before, node, after];
+}
+
 // Switches the UI to locale: sets <html lang>, remembers the choice in
 // storage and tells each listener, which redraws what it shows. An unknown
 // locale is ignored. → whether the locale changed.

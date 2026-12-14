@@ -1,7 +1,7 @@
 // The merge check's badge in the toolbar: when the server last looked for
 // merged pull requests and a countdown to the next look.
 import { h, icon, tip as tipEl } from "../lib/dom.js";
-import { formatDay, formatTime, t } from "../lib/i18n.js";
+import { clockTime, formatDay, t } from "../lib/i18n.js";
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -27,11 +27,7 @@ export function countdown(ms) {
 
 // A local clock time, with the date when it is not today.
 export function localTime(at, now = new Date()) {
-  const time = formatTime(at, {
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  });
+  const time = clockTime(at);
   if (at.toDateString() === now.toDateString()) return time;
   return t("time.dayTime", {
     day: formatDay(at, { month: "short", day: "numeric" }),

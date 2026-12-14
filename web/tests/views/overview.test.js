@@ -15,6 +15,7 @@ import {
   render,
   repoRows,
 } from "../../static/js/views/overview.js";
+import { settle } from "../support/helpers.js";
 
 // A DOM node with what the overview touches; focus() marks the active one.
 class Node {
@@ -84,7 +85,6 @@ function walk(node, out = []) {
 const find = (node, pred) => walk(node).find(pred);
 const byClass = (node, cls) =>
   walk(node).filter((n) => n.className.split(" ").includes(cls));
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 const A = "3F9A1B2C";
 const B = "A7C04E91";
