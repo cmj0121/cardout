@@ -1,6 +1,7 @@
-import { signInError, signInURL } from "../auth.js";
-import { h, iconAction } from "../dom.js";
-import { t } from "../i18n.js";
+// The sign-in view: the one screen a signed-out browser gets.
+import { signInError, signInURL } from "../lib/auth.js";
+import { h, iconAction } from "../lib/dom.js";
+import { t } from "../lib/i18n.js";
 
 // The only screen a signed-out browser gets. A link, not a script: GitHub's
 // consent screen, then the server's callback, which only lets the owner in.

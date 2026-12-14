@@ -1,8 +1,8 @@
 // The workspace's audit log, for its owners and admins: who changed its members, roles, grants,
 // agent tokens, installation, plan, data key, rules or repositories, what and when, newest
 // first, a page at a time. The server keeps every row until the workspace is deleted.
-import { h, iconAction, setBusy } from "../dom.js";
-import { formatDate, t } from "../i18n.js";
+import { h, iconAction, setBusy } from "../lib/dom.js";
+import { formatDate, t } from "../lib/i18n.js";
 
 // The label of an action, e.g. "Member role changed"; an action the board does not know shows
 // as it is.

@@ -1,5 +1,9 @@
+// The board view: a repo's cards as tiles in status columns, with filters,
+// search, the tile menu, drag and drop between columns and the phone's column
+// picker.
 import {
   clear,
+  errorLine,
   h,
   icon,
   iconAction,
@@ -8,12 +12,17 @@ import {
   modalFocus,
   setIcon,
   tip,
-} from "../dom.js";
-import { afterCarry, carrying, enableDropZone, enableReorder } from "../dnd.js";
-import { menu } from "../menu.js";
-import { blockTipBody } from "../blockreason.js";
-import { agentLogo } from "../agents.js";
-import { matchesSearch, shortKey } from "../cardkey.js";
+} from "../lib/dom.js";
+import {
+  afterCarry,
+  carrying,
+  enableDropZone,
+  enableReorder,
+} from "../lib/dnd.js";
+import { menu } from "../lib/menu.js";
+import { blockTipBody } from "../lib/blockreason.js";
+import { agentLogo } from "../lib/agents.js";
+import { matchesSearch, shortKey } from "../lib/cardkey.js";
 import {
   awayText,
   awayTracker,
@@ -21,10 +30,10 @@ import {
   disableNotify,
   enableNotify,
   notifyState,
-} from "../away.js";
-import { REDUCED_MOTION, landingSeed, measure, play } from "../flip.js";
-import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../model.js";
-import { inWorkspace } from "../router.js";
+} from "../lib/away.js";
+import { REDUCED_MOTION, landingSeed, measure, play } from "../lib/flip.js";
+import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../lib/model.js";
+import { inWorkspace } from "../lib/router.js";
 import {
   activePick,
   canClose,
@@ -34,11 +43,11 @@ import {
   mergedCount,
   nests,
   unblockTargets,
-} from "../rules.js";
-import { formatDay, formatTime, labelTable, t, tn } from "../i18n.js";
+} from "../lib/rules.js";
+import { clockTime, formatDay, labelTable, t, tn } from "../lib/i18n.js";
 import { addRepoButton } from "./add-repo.js";
 import { openCreate, sentence } from "./create.js";
-import { NOTICE_MS, notice } from "../toast.js";
+import { NOTICE_MS, notice } from "../lib/toast.js";
 import { authNotice, linkSignIn, readState } from "./repo-form.js";
 
 export const LABELS = labelTable("label", [
@@ -280,11 +289,7 @@ export function toggleFilter(selected, value, all) {
 
 export function pickLabel(pick, now = new Date()) {
   const at = new Date(pick.at);
-  const time = formatTime(at, {
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  });
+  const time = clockTime(at);
   const sameDay = at.toDateString() === now.toDateString();
   const day = sameDay
     ? ""
@@ -1012,7 +1017,7 @@ export function closeMergedButton(shown, onOpen) {
 // Confirm closes the cards, and the board empties the column on the change.
 export function confirmCloseMerged(dialog, { api, toast }, { repo, count }) {
   const copy = closeMergedCopy(count);
-  const error = h("p", { class: "form-error", role: "alert" });
+  const error = errorLine();
   const close = () => dialog.close();
   const confirm = iconAction("button", {
     type: "submit",

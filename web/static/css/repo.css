@@ -1,0 +1,416 @@
+/* A repo's source and sign-in notices, merge-check events, and the Add repository dialog with its GitHub picker. */
+
+/* Repo source: where the server reads the repo, and how that last went. */
+.field[hidden],
+.token-form[hidden] {
+  display: none;
+}
+
+.read-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 1px var(--space-4);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-pile);
+  font-size: var(--text-2);
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  text-decoration: none;
+  color: var(--muted);
+}
+
+.read-badge::before {
+  content: "";
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.read-ok {
+  color: var(--landed);
+}
+
+.read-alarm {
+  color: var(--alarm);
+}
+
+.read-warn {
+  color: var(--epic);
+}
+
+a.read-badge:hover {
+  background: var(--card);
+}
+
+.read-line,
+.token-line {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-5);
+}
+
+.read-line time {
+  font-size: var(--text-3);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.token-line .button {
+  padding: var(--space-2) var(--space-5);
+  font-size: var(--text-3);
+}
+
+.token-confirm {
+  font-size: var(--text-4);
+  color: var(--alarm);
+}
+
+.button-danger {
+  border-color: var(--alarm);
+  background: var(--alarm);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+.read-error {
+  max-width: 34rem;
+  margin: 0 0 var(--space-7);
+  padding: var(--space-4) var(--space-6);
+  border-left: 0.2rem solid var(--alarm);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  font-size: var(--text-4);
+  overflow-wrap: anywhere;
+}
+
+/* GitHub refused the repo's token: why, and the button that fixes it. */
+.auth-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-5) var(--space-8);
+  max-width: 48rem;
+  margin: 0 0 var(--space-7);
+  padding: var(--space-5) var(--space-7);
+  border-left: 0.2rem solid var(--alarm);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--ink);
+}
+
+/* On the board it sits under the toolbar, on the toolbar's edges. */
+.toolbar + .auth-notice {
+  max-width: none;
+  margin: var(--space-2) var(--inset) var(--space-5);
+}
+
+.auth-notice p {
+  flex: 1 1 18rem;
+  margin: 0;
+  text-wrap: pretty;
+}
+
+.auth-notice .button {
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.token-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-7);
+  max-width: 24rem;
+}
+
+.rules-refresh {
+  margin: 0 0 var(--space-7);
+}
+
+/* The merge check's events: CardOut itself, marked with the setup gear. */
+.event-avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin-right: var(--space-3);
+  border-radius: 50%;
+  background: var(--card-back);
+  color: var(--on-accent);
+  vertical-align: -0.3rem;
+}
+
+.event-avatar .icon {
+  width: var(--icon-size-xs);
+  height: var(--icon-size-xs);
+}
+
+.actor-system .event-head > span {
+  color: var(--ink);
+}
+
+/* GitHub picker: rows are cards in a tray; a picked one shows the picked face. */
+#dialog:has(.gh-picker),
+#dialog:has(.add-repo) {
+  width: min(calc(100% - 2rem), 40rem);
+}
+
+/* Add repository: one dialog, a From GitHub and a Manual tab. */
+.add-repo {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-7);
+}
+
+.add-repo .dialog-title {
+  margin: 0;
+}
+
+.add-repo-tabs {
+  display: flex;
+  gap: var(--space-2);
+  border-bottom: 1px solid var(--edge);
+}
+
+.add-repo-tab {
+  margin-bottom: -1px;
+  padding: var(--space-4) var(--space-7);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-5);
+  cursor: pointer;
+}
+
+.add-repo-tab:hover:not([aria-disabled="true"]) {
+  color: var(--ink);
+}
+
+.add-repo-tab[aria-selected="true"] {
+  border-bottom-color: var(--card-back);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.add-repo-tab[aria-disabled="true"] {
+  color: var(--faint);
+  cursor: not-allowed;
+}
+
+.add-repo-tab:focus-visible {
+  outline: 2px solid var(--card-back);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+}
+
+.add-repo-off {
+  margin: 0;
+}
+
+.add-repo-panel[hidden] {
+  display: none;
+}
+
+/* The Manual tab's form sits in the dialog, not on a panel of its own. */
+.add-repo-panel .repo-form {
+  width: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.gh-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-7);
+}
+
+.gh-picker .dialog-title,
+.gh-lead {
+  margin: 0;
+}
+
+.gh-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-8);
+}
+
+.gh-search {
+  flex: 1 1 14rem;
+}
+
+.gh-search input {
+  width: 100%;
+  font: inherit;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  color: var(--ink);
+}
+
+.gh-all {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-4);
+  white-space: nowrap;
+}
+
+.gh-all input,
+.gh-pick input {
+  accent-color: var(--card-back);
+}
+
+.gh-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: min(50vh, 24rem);
+  margin: 0;
+  padding: var(--space-3);
+  overflow-y: auto;
+  border-radius: var(--radius-control);
+  background: var(--panel);
+  list-style: none;
+}
+
+.gh-list:empty,
+.gh-row[hidden],
+.gh-more[hidden] {
+  display: none;
+}
+
+.gh-pick {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-1) var(--space-5);
+  padding: var(--space-4) var(--space-5);
+  border-left: 0.2rem solid transparent;
+  border-radius: var(--radius-md);
+  background: var(--card);
+  box-shadow: var(--tile-shadow);
+  cursor: pointer;
+}
+
+.gh-pick input {
+  margin: var(--space-2) 0 0;
+}
+
+.gh-pick:hover {
+  box-shadow: var(--tile-shadow-hover);
+}
+
+.gh-pick:has(input:focus-visible) {
+  outline: 2px solid var(--card-back);
+  outline-offset: 1px;
+}
+
+.gh-row.is-picked .gh-pick {
+  border-left-color: var(--card-back);
+  background: var(--picked-face);
+}
+
+.gh-row.is-done .gh-pick {
+  background: none;
+  box-shadow: none;
+  cursor: default;
+}
+
+.gh-row.is-done .gh-name {
+  color: var(--muted);
+}
+
+.gh-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.gh-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-4);
+}
+
+.gh-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.gh-private {
+  padding: 0 var(--space-4);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-pile);
+  color: var(--epic);
+  font-size: var(--text-1);
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.gh-desc {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: var(--text-3);
+  color: var(--muted);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.gh-note {
+  padding-top: var(--space-1);
+  font-size: var(--text-2);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.gh-note:empty {
+  display: none;
+}
+
+.gh-note-ok {
+  color: var(--landed);
+}
+
+.gh-note-muted {
+  color: var(--muted);
+}
+
+.gh-note-alarm {
+  grid-column: 2 / -1;
+  color: var(--alarm);
+  white-space: normal;
+}
+
+.gh-status {
+  margin: 0;
+  font-size: var(--text-4);
+  color: var(--muted);
+}
+
+.gh-status:empty {
+  display: none;
+}
+
+.gh-more {
+  align-self: center;
+}
+
+@media (max-width: 30rem) {
+  .gh-pick {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .gh-note {
+    grid-column: 2;
+  }
+}

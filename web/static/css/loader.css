@@ -1,0 +1,105 @@
+/* Loading: the dealt-cards loader and the spinner of a button whose request is in flight. */
+
+/* Loading: three cards dealt into a fan in turn, the deck's own motion. */
+.loader {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-15) var(--space-8);
+  color: var(--muted);
+  font-size: var(--text-4);
+  animation: loader-in 0.3s ease-out both;
+}
+
+.loader[hidden] {
+  display: none;
+}
+
+.loader-deck {
+  position: relative;
+  width: 3.5rem;
+  height: 2.75rem;
+}
+
+.loader-card {
+  --fan: 0deg;
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  width: 1.6rem;
+  height: 2.25rem;
+  margin-left: calc(-1 * var(--space-6));
+  border: 2px solid var(--card);
+  border-radius: var(--radius-sm);
+  background: var(--card-back);
+  box-shadow: var(--tile-shadow);
+  transform-origin: 50% 110%;
+  animation: loader-deal 1.4s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+}
+
+.loader-card:nth-child(1) {
+  --fan: -18deg;
+}
+
+.loader-card:nth-child(2) {
+  animation-delay: 0.12s;
+}
+
+.loader-card:nth-child(3) {
+  --fan: 18deg;
+  animation-delay: 0.24s;
+}
+
+@keyframes loader-deal {
+  0%,
+  100% {
+    transform: rotate(0deg) translateY(0);
+  }
+  35%,
+  65% {
+    transform: rotate(var(--fan)) translateY(-0.3rem);
+  }
+}
+
+@keyframes loader-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Inside a dialog the loader takes the list's place, not the page's. */
+dialog .loader,
+.modal-body .loader {
+  padding: var(--space-13) var(--space-8);
+}
+
+/* A button whose request is in flight keeps its label and spins beside it. */
+.button[aria-busy="true"] {
+  cursor: progress;
+}
+
+.button[aria-busy="true"]::after {
+  content: "";
+  display: inline-block;
+  width: 0.8em;
+  height: 0.8em;
+  margin-left: 0.55em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  vertical-align: -0.1em;
+  animation: busy-spin 0.7s linear infinite;
+}
+
+@keyframes busy-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loader-card {
+    transform: rotate(var(--fan));
+  }
+}

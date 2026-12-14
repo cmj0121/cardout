@@ -1,0 +1,151 @@
+/* The live-stream dot, and the card face turned into its edit form. */
+
+/* live */
+/* The stream's state, a quiet dot beside the account menu. */
+.live {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--muted);
+  font-size: var(--text-3);
+}
+
+.live[hidden] {
+  display: none;
+}
+
+.live::before {
+  content: "";
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.live-live::before {
+  background: var(--landed);
+}
+
+.live-reconnecting {
+  color: var(--alarm);
+}
+
+.live-reconnecting::before {
+  background: var(--alarm);
+}
+
+/* card edit */
+/* The card face itself turns into the form; the subject keeps its title type. */
+.card-modal.editing {
+  --modal-edge: var(--card-back);
+}
+
+.card-edit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-7);
+}
+
+.card-edit .modal-kicker {
+  margin-bottom: 0;
+}
+
+.edit-mark {
+  margin-left: auto;
+  padding: 1px var(--space-4);
+  border-radius: var(--radius-pile);
+  background: var(--picked-face);
+  color: var(--card-back);
+  font-size: var(--text-3);
+  font-weight: 600;
+}
+
+.card-edit .field input.edit-subject {
+  padding: var(--space-1) 0 var(--space-2);
+  border: 0;
+  border-bottom: 2px solid var(--edge);
+  border-radius: 0;
+  background: none;
+  font-family: var(--serif);
+  font-size: var(--text-10);
+  line-height: 1.2;
+}
+
+/* Its ring is the underline: it turns the accent and doubles in weight. */
+.card-edit .field input.edit-subject:focus-visible {
+  outline: none;
+  border-bottom-color: var(--card-back);
+  box-shadow: 0 2px 0 var(--card-back);
+}
+
+.edit-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: var(--space-7) var(--space-8);
+}
+
+.edit-row:has(.edit-branch),
+.edit-row:has(.edit-agent),
+.edit-row:has(.create-agent) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.card-edit [aria-invalid="true"] {
+  border-color: var(--alarm);
+}
+
+.card-edit .edit-subject[aria-invalid="true"] {
+  border-bottom-color: var(--alarm);
+}
+
+.field-error {
+  margin: 0;
+  color: var(--alarm);
+  font-size: var(--text-3);
+  font-weight: 600;
+}
+
+.field-error:empty {
+  display: none;
+}
+
+.card-edit .dialog-actions {
+  padding-top: var(--space-2);
+}
+
+.status-derived {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3);
+  cursor: help;
+}
+
+.derived-note {
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: var(--text-4);
+  color: var(--muted);
+  text-decoration: underline dotted var(--faint);
+  text-underline-offset: 0.2em;
+}
+
+@media (max-width: 40rem) {
+  .edit-row,
+  .edit-row:has(.edit-branch),
+  .edit-row:has(.edit-agent),
+  .edit-row:has(.create-agent) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .card-edit .field input.edit-subject {
+    font-size: var(--text-9);
+  }
+}
