@@ -228,10 +228,10 @@ func TestRoutineParentStatus(t *testing.T) {
 				setStatus(t, s, ka(7), "merged")
 				setStatus(t, s, ka(8), "processing")
 			}
-			if got := statusOf(t, s, ka(2)); got != tc.story {
+			if got := getCard(t, s, ka(2)).Status; got != tc.story {
 				t.Fatalf("story = %s, want %s", got, tc.story)
 			}
-			if got := statusOf(t, s, ka(1)); got != tc.epic {
+			if got := getCard(t, s, ka(1)).Status; got != tc.epic {
 				t.Fatalf("epic = %s, want %s", got, tc.epic)
 			}
 		})

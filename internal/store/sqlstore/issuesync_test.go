@@ -2,16 +2,12 @@ package sqlstore
 
 import (
 	"context"
-	"io/fs"
 	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
-	"github.com/pressly/goose/v3"
-
 	"github.com/cmj0121/cardout/internal/core"
-	"github.com/cmj0121/cardout/internal/store/migrations"
 )
 
 // dueKeys returns the keys IssueSyncDue lists and each card's event kinds, in order.
@@ -196,18 +192,7 @@ func TestMigrationIssueSync(t *testing.T) {
 	sqliteOnly(t)
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "cardout.db")
-	db, err := openSQLiteDB(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fsys, err := fs.Sub(migrations.FS, "sqlite")
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, err := goose.NewProvider(goose.DialectSQLite3, db, fsys, goose.WithGoMigrations(sqliteMigrations()...))
-	if err != nil {
-		t.Fatal(err)
-	}
+	db, p := providerOn(t, Config{Driver: "sqlite", DSN: path})
 	if _, err := p.UpTo(ctx, 8); err != nil {
 		t.Fatal(err)
 	}

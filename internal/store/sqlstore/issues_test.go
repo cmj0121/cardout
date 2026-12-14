@@ -9,13 +9,6 @@ import (
 	"github.com/cmj0121/cardout/internal/core"
 )
 
-func newIssue(n int, typ, subject string) core.NewIssue {
-	return core.NewIssue{
-		Issue: core.Issue{Number: n, URL: fmt.Sprintf("https://github.com/cmj/cardout/issues/%d", n)},
-		Type:  typ, Subject: subject, Summary: "body of " + subject,
-	}
-}
-
 func TestImportIssuesFilesInitialLinkedCards(t *testing.T) {
 	ctx := context.Background()
 	s := fixture(t)

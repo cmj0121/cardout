@@ -61,7 +61,7 @@ func TestEmptyGoalPlanning(t *testing.T) {
 	if _, err := s.UnqueueCard(ctx, g.Key, "", human); err != nil {
 		t.Fatal(err)
 	}
-	if st := statusOf(t, s, g.Key); st != "initial" {
+	if st := getCard(t, s, g.Key).Status; st != "initial" {
 		t.Fatalf("unqueued empty story = %s", st)
 	}
 	queue(t, s, g.Key)
@@ -163,16 +163,16 @@ func TestGoalLosingLastCardResets(t *testing.T) {
 		t.Fatalf("story that lost its last card = %s, derived %v, last %+v", c.Status, c.Derived, last(c))
 	}
 	queue(t, s, ka(6))
-	if st := statusOf(t, s, ka(6)); st != "queued" {
+	if st := getCard(t, s, ka(6)).Status; st != "queued" {
 		t.Fatalf("emptied story queued = %s", st)
 	}
 
 	// Moving away one card of several, or the last card of a closed goal, changes nothing.
-	n := len(mustGet(t, s, ka(2)).Activity)
+	n := len(getCard(t, s, ka(2)).Activity)
 	if _, err := s.UpdateCard(ctx, ka(7), core.CardPatch{SetParent: true, Parent: nil}, human); err != nil {
 		t.Fatal(err)
 	}
-	if c := mustGet(t, s, ka(2)); len(c.Activity) != n || !c.Derived {
+	if c := getCard(t, s, ka(2)); len(c.Activity) != n || !c.Derived {
 		t.Fatalf("story with cards left = %+v", c)
 	}
 	g := emptyStory(t, s, nil)
@@ -181,7 +181,7 @@ func TestGoalLosingLastCardResets(t *testing.T) {
 	if _, err := s.UpdateCard(ctx, task.Key, core.CardPatch{SetParent: true, Parent: nil}, human); err != nil {
 		t.Fatal(err)
 	}
-	if c := mustGet(t, s, g.Key); c.Status != "closed" || last(c).Kind != "created" {
+	if c := getCard(t, s, g.Key); c.Status != "closed" || last(c).Kind != "created" {
 		t.Fatalf("closed story that lost its last card = %s, last %+v", c.Status, last(c))
 	}
 }
@@ -191,7 +191,7 @@ func TestGoalWithCardsPickedOnlyVerifying(t *testing.T) {
 	ctx := context.Background()
 	giveAC(t, s, ka(6))
 	queue(t, s, ka(7))
-	if c := mustGet(t, s, ka(6)); c.Status != "queued" || !c.Derived {
+	if c := getCard(t, s, ka(6)); c.Status != "queued" || !c.Derived {
 		t.Fatalf("story of a queued task = %s, derived %v", c.Status, c.Derived)
 	}
 	_, err := s.PickCard(ctx, ka(6), nil, agentA)
@@ -217,7 +217,7 @@ func TestQueueEpicQueuesEmptyGoals(t *testing.T) {
 		t.Fatalf("queued = %v, want %v", got, want)
 	}
 	for _, k := range []string{empty.Key, inner.Key} {
-		if c := mustGet(t, s, k); c.Status != "queued" || c.Derived || last(c).Kind != "queue" {
+		if c := getCard(t, s, k); c.Status != "queued" || c.Derived || last(c).Kind != "queue" {
 			t.Fatalf("%s = %s, derived %v, last %+v", k, c.Status, c.Derived, last(c))
 		}
 	}
@@ -229,7 +229,7 @@ func TestQueueEpicQueuesEmptyGoals(t *testing.T) {
 
 func TestMigrationResetsEmptyGoals(t *testing.T) {
 	ctx := context.Background()
-	db, p := goalsProvider(t)
+	db, p := migrationProvider(t, goalsMigration(postgresDialect{}))
 	if _, err := p.UpTo(ctx, emptyGoalsVersion-1); err != nil {
 		t.Fatal(err)
 	}
@@ -330,20 +330,11 @@ func TestImportResetsEmptyGoals(t *testing.T) {
 		if _, err := dst.ImportBoard(ctx, b, core.OnConflictRefuse); err != nil {
 			t.Fatalf("import v%d: %v", version, err)
 		}
-		if c := mustGet(t, dst, g.Key); c.Status != "initial" || c.Pick != nil {
+		if c := getCard(t, dst, g.Key); c.Status != "initial" || c.Pick != nil {
 			t.Fatalf("empty story imported from v%d = %s, pick %+v", version, c.Status, c.Pick)
 		}
-		if c := mustGet(t, dst, ka(6)); c.Status != "initial" || !c.Derived {
+		if c := getCard(t, dst, ka(6)); c.Status != "initial" || !c.Derived {
 			t.Fatalf("story with a card imported from v%d = %s, derived %v", version, c.Status, c.Derived)
 		}
 	}
-}
-
-func mustGet(t *testing.T, s *SQL, key string) core.Card {
-	t.Helper()
-	c, err := s.GetCard(context.Background(), key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return c
 }

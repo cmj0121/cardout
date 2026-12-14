@@ -2,27 +2,13 @@ package sqlstore
 
 import (
 	"context"
-	"io/fs"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/pressly/goose/v3"
-
 	"github.com/cmj0121/cardout/internal/core"
-	"github.com/cmj0121/cardout/internal/store/migrations"
 )
-
-func stack(t *testing.T, s *SQL, key, base string, by core.Actor) core.Card {
-	t.Helper()
-	c, err := s.StackCard(context.Background(), key, &base, by)
-	if err != nil {
-		t.Fatalf("StackCard %s on %s: %v", key, base, err)
-	}
-	return c
-}
 
 func TestStackCard(t *testing.T) {
 	s := fixture(t)
@@ -266,19 +252,7 @@ func TestClosedBaseUnblockedStackMerges(t *testing.T) {
 func TestMigrationStackedOn(t *testing.T) {
 	sqliteOnly(t)
 	ctx := context.Background()
-	db, err := openSQLiteDB(filepath.Join(t.TempDir(), "cardout.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	fsys, err := fs.Sub(migrations.FS, "sqlite")
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, err := goose.NewProvider(goose.DialectSQLite3, db, fsys, goose.WithGoMigrations(sqliteMigrations()...))
-	if err != nil {
-		t.Fatal(err)
-	}
+	db, p := migrationProvider(t)
 	if _, err := p.UpTo(ctx, 10); err != nil {
 		t.Fatal(err)
 	}

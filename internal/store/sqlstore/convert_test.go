@@ -23,7 +23,7 @@ func convertOK(t *testing.T, s *SQL, key string, in core.Convert) core.Conversio
 // wantPlace checks key's type and parent, and that it sits where the hierarchy allows.
 func wantPlace(t *testing.T, s *SQL, key, typ string, parent *string) core.Card {
 	t.Helper()
-	c := mustGet(t, s, key)
+	c := getCard(t, s, key)
 	if c.Type != typ || !core.EqualPtr(c.Parent, parent) {
 		t.Errorf("%s = %s beneath %v, want %s beneath %v", key, c.Type, where(c.Parent), typ, where(parent))
 	}
@@ -58,7 +58,7 @@ func events(t *testing.T, s *SQL) map[string]int {
 	}
 	out := map[string]int{}
 	for _, c := range list {
-		out[c.Key] = len(mustGet(t, s, c.Key).Activity)
+		out[c.Key] = len(getCard(t, s, c.Key).Activity)
 	}
 	return out
 }
@@ -67,7 +67,7 @@ func events(t *testing.T, s *SQL) map[string]int {
 func wantLogged(t *testing.T, s *SQL, before map[string]int, conv core.Conversion) {
 	t.Helper()
 	for _, ch := range conv.Changes {
-		if n := len(mustGet(t, s, ch.Key).Activity); n <= before[ch.Key] {
+		if n := len(getCard(t, s, ch.Key).Activity); n <= before[ch.Key] {
 			t.Errorf("%s has no new event", ch.Key)
 		}
 	}
@@ -101,7 +101,7 @@ func TestConvertDemote(t *testing.T) {
 		}
 	}
 	wantLogged(t, s, before, conv)
-	if e := last(mustGet(t, s, ka(1))); e.Kind != "edit" || e.Text != "Converted from an epic to a story (mode demote)" {
+	if e := last(getCard(t, s, ka(1))); e.Kind != "edit" || e.Text != "Converted from an epic to a story (mode demote)" {
 		t.Errorf("last event of %s = %+v", ka(1), e)
 	}
 }
@@ -207,7 +207,7 @@ func TestConvertLevelWithoutCards(t *testing.T) {
 	if c := wantPlace(t, s, ka(4), "story", new(ka(1))); c.Status != "initial" {
 		t.Errorf("%s status = %s", ka(4), c.Status)
 	}
-	if !slices.ContainsFunc(mustGet(t, s, ka(4)).Activity, func(e core.Event) bool {
+	if !slices.ContainsFunc(getCard(t, s, ka(4)).Activity, func(e core.Event) bool {
 		return e.From == "queued" && e.To == "initial" && strings.Contains(e.Text, "starts over")
 	}) {
 		t.Errorf("%s has no status reset event", ka(4))
@@ -218,7 +218,7 @@ func TestConvertLevelWithoutCards(t *testing.T) {
 	empty := mustCreate(t, s, core.NewCard{Repo: repoA, Type: "story", Subject: "empty", Parent: new(ka(1))})
 	setStatus(t, s, empty.Key, "blocked")
 	convertOK(t, s, empty.Key, core.Convert{Type: "task"})
-	if c := mustGet(t, s, empty.Key); c.Status != "initial" || c.Parent != nil {
+	if c := getCard(t, s, empty.Key); c.Status != "initial" || c.Parent != nil {
 		t.Errorf("empty story turned task = %s beneath %v", c.Status, where(c.Parent))
 	}
 }
@@ -229,7 +229,7 @@ func TestConvertMovesGoalsLastCardAway(t *testing.T) {
 	before := events(t, s)
 	conv := convertOK(t, s, ka(7), core.Convert{Type: "story"})
 	wantPlace(t, s, ka(7), "story", new(ka(1)))
-	six := mustGet(t, s, ka(6))
+	six := getCard(t, s, ka(6))
 	if six.Status != "initial" || six.Derived {
 		t.Errorf("%s = %s derived %v, want an empty goal", ka(6), six.Status, six.Derived)
 	}
@@ -241,7 +241,7 @@ func TestConvertMovesGoalsLastCardAway(t *testing.T) {
 	if !slices.Contains(changedKeys(conv), ka(1)) {
 		t.Fatalf("changed = %v, want %s", changedKeys(conv), ka(1))
 	}
-	if e := last(mustGet(t, s, ka(1))); !strings.Contains(e.Text, "Status now initial, as "+ka(7)+" was converted to a story") {
+	if e := last(getCard(t, s, ka(1))); !strings.Contains(e.Text, "Status now initial, as "+ka(7)+" was converted to a story") {
 		t.Errorf("last event of %s = %+v", ka(1), e)
 	}
 }
@@ -291,7 +291,7 @@ func TestConvertRejects(t *testing.T) {
 	wantCode(t, err, core.Forbidden)
 
 	// Nothing of a rejected conversion stays.
-	if c := mustGet(t, s, ka(1)); c.Type != "epic" {
+	if c := getCard(t, s, ka(1)); c.Type != "epic" {
 		t.Errorf("%s = %s after rejected conversions", ka(1), c.Type)
 	}
 }

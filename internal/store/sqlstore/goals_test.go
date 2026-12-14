@@ -2,59 +2,36 @@ package sqlstore
 
 import (
 	"context"
-	"database/sql"
-	"io/fs"
-	"path/filepath"
 	"slices"
 	"testing"
 
-	"github.com/pressly/goose/v3"
-
 	"github.com/cmj0121/cardout/internal/core"
-	"github.com/cmj0121/cardout/internal/store/migrations"
 )
-
-// doneStory2 ends story 2's children with one merged: 3 and 4 merged, 5 closed.
-func doneStory2(t *testing.T, s *SQL) {
-	t.Helper()
-	setStatus(t, s, ka(3), "merged")
-	setStatus(t, s, ka(4), "merged")
-	setStatus(t, s, ka(5), "closed")
-}
-
-func statusOf(t *testing.T, s *SQL, key string) string {
-	t.Helper()
-	c, err := s.GetCard(context.Background(), key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return c.Status
-}
 
 func TestGoalVerifyingWhenChildrenEnd(t *testing.T) {
 	s := fixture(t)
 	doneStory2(t, s)
-	if st := statusOf(t, s, ka(2)); st != "verifying" {
+	if st := getCard(t, s, ka(2)).Status; st != "verifying" {
 		t.Fatalf("story of ended children = %s, want verifying", st)
 	}
 	setStatus(t, s, ka(7), "merged")
 	setStatus(t, s, ka(8), "merged")
-	if st := statusOf(t, s, ka(1)); st != "queued" {
+	if st := getCard(t, s, ka(1)).Status; st != "queued" {
 		t.Fatalf("epic of verifying stories = %s, want queued until they end", st)
 	}
 	setStatus(t, s, ka(2), "merged")
-	if st := statusOf(t, s, ka(1)); st != "queued" {
+	if st := getCard(t, s, ka(1)).Status; st != "queued" {
 		t.Fatalf("epic with one story verifying = %s, want queued", st)
 	}
 	setStatus(t, s, ka(6), "closed")
-	if st := statusOf(t, s, ka(1)); st != "verifying" {
+	if st := getCard(t, s, ka(1)).Status; st != "verifying" {
 		t.Fatalf("epic of ended stories = %s, want verifying", st)
 	}
 	for _, k := range []string{ka(3), ka(4), ka(5)} {
 		setStatus(t, s, k, "closed")
 	}
 	setStatus(t, s, ka(2), "initial")
-	if st := statusOf(t, s, ka(2)); st != "closed" {
+	if st := getCard(t, s, ka(2)).Status; st != "closed" {
 		t.Fatalf("story of closed children = %s, want closed", st)
 	}
 }
@@ -64,7 +41,7 @@ func TestGoalPickOnlyWhileVerifying(t *testing.T) {
 	ctx := context.Background()
 	giveAC(t, s, ka(2))
 	queue(t, s, ka(3))
-	if st := statusOf(t, s, ka(2)); st != "queued" {
+	if st := getCard(t, s, ka(2)).Status; st != "queued" {
 		t.Fatalf("story = %s", st)
 	}
 	_, err := s.PickCard(ctx, ka(2), nil, agentA)
@@ -140,7 +117,7 @@ func TestGoalBlockAndReopen(t *testing.T) {
 	if len(after) != len(before) {
 		t.Fatalf("blocking filed cards: %d -> %d", len(before), len(after))
 	}
-	if st := statusOf(t, s, ka(1)); st != "queued" {
+	if st := getCard(t, s, ka(1)).Status; st != "queued" {
 		t.Fatalf("epic over a blocked story = %s", st)
 	}
 
@@ -150,7 +127,7 @@ func TestGoalBlockAndReopen(t *testing.T) {
 		t.Fatalf("story after a new task = %s, last %+v", got.Status, last(got))
 	}
 	setStatus(t, s, task.Key, "merged")
-	if st := statusOf(t, s, ka(2)); st != "verifying" {
+	if st := getCard(t, s, ka(2)).Status; st != "verifying" {
 		t.Fatalf("story after its new task merged = %s, want verifying", st)
 	}
 }
@@ -180,10 +157,10 @@ func TestGoalReopenedByMove(t *testing.T) {
 	if _, err := s.UpdateCard(ctx, ka(8), core.CardPatch{SetParent: true, Parent: new(ka(6))}, human); err != nil {
 		t.Fatal(err)
 	}
-	if st := statusOf(t, s, ka(6)); st != "queued" {
+	if st := getCard(t, s, ka(6)).Status; st != "queued" {
 		t.Fatalf("merged story after a card moved in = %s", st)
 	}
-	if st := statusOf(t, s, ka(2)); st != "merged" {
+	if st := getCard(t, s, ka(2)).Status; st != "merged" {
 		t.Fatalf("untouched story = %s", st)
 	}
 }
@@ -208,35 +185,9 @@ func TestGoalUnblock(t *testing.T) {
 	wantCode(t, err, core.Forbidden)
 }
 
-// goalsProvider is a goose provider over the embedded migrations with the Go ones registered.
-func goalsProvider(t *testing.T) (*sql.DB, *goose.Provider) {
-	t.Helper()
-	var db *sql.DB
-	var p *goose.Provider
-	var err error
-	if backend == "postgres" {
-		if db, err = sql.Open("pgx", testDB(t).DSN); err != nil {
-			t.Fatal(err)
-		}
-		fsys, _ := fs.Sub(migrations.FS, "postgres")
-		p, err = goose.NewProvider(goose.DialectPostgres, db, fsys, goose.WithGoMigrations(goalsMigration(postgresDialect{})))
-	} else {
-		if db, err = openSQLiteDB(filepath.Join(t.TempDir(), "cardout.db")); err != nil {
-			t.Fatal(err)
-		}
-		fsys, _ := fs.Sub(migrations.FS, "sqlite")
-		p, err = goose.NewProvider(goose.DialectSQLite3, db, fsys, goose.WithGoMigrations(sqliteMigrations()...))
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	return db, p
-}
-
 func TestMigrationKeepsMergedGoals(t *testing.T) {
 	ctx := context.Background()
-	db, p := goalsProvider(t)
+	db, p := migrationProvider(t, goalsMigration(postgresDialect{}))
 	if _, err := p.UpTo(ctx, goalsVersion-1); err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +251,7 @@ func TestImportLegacyBoardKeepsMergedGoals(t *testing.T) {
 			t.Fatalf("import v%d: %v", version, err)
 		}
 		want := map[int]string{core.LegacyBoardVersion: "merged", core.BoardVersion: "verifying"}[version]
-		if st := statusOf(t, dst, ka(2)); st != want {
+		if st := getCard(t, dst, ka(2)).Status; st != want {
 			t.Fatalf("story imported from v%d = %s, want %s", version, st, want)
 		}
 	}

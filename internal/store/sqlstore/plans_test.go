@@ -8,8 +8,6 @@ import (
 	"github.com/cmj0121/cardout/internal/core"
 )
 
-func intp(n int) *int { return &n }
-
 // newFreeWorkspace creates workspace slug as CreateWorkspace does, owned by user 101.
 func newFreeWorkspace(t *testing.T, s *SQL, slug string) int64 {
 	t.Helper()

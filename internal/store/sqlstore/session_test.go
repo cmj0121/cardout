@@ -12,30 +12,6 @@ import (
 	"github.com/cmj0121/cardout/internal/core"
 )
 
-func openAuth(t *testing.T) (*SQL, *testClock) {
-	t.Helper()
-	clock := &testClock{tick: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}
-	return openStore(t, WithClock(clock.now), WithSecret(testBox(t, strings.Repeat("k", 32)))), clock
-}
-
-// userID is a stable GitHub user id for login in tests.
-func userID(login string) int64 {
-	var h int64 = 7
-	for _, c := range login {
-		h = (h*31 + int64(c)) % 1_000_000_007
-	}
-	return h + 1
-}
-
-func signIn(t *testing.T, s *SQL, login, token string) string {
-	t.Helper()
-	cookie, err := s.SignIn(context.Background(), core.GitHubAccount{UserID: userID(login), Login: login, Name: "Name " + login, AvatarURL: "https://avatars.example/" + login, Token: token}, time.Hour)
-	if err != nil || cookie == "" {
-		t.Fatalf("SignIn %s = %q, %v", login, cookie, err)
-	}
-	return cookie
-}
-
 func TestSignInKeepsOneAccountWithNewestToken(t *testing.T) {
 	ctx := context.Background()
 	s, _ := openAuth(t)
@@ -322,5 +298,54 @@ func TestSessionOwnerEmail(t *testing.T) {
 	}
 	if login, _, err := s.OwnerLogin(ctx, ""); err != nil || login != "" {
 		t.Fatalf("OwnerLogin(\"\") = %q, %v", login, err)
+	}
+}
+
+// A sign-in keeps an expiring token's refresh token, sealed, with both expiries; a later sign-in
+// with a token that does not expire clears them.
+func TestAccountGrantSealed(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openAuth(t)
+	exp := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	rexp := time.Date(2027, 6, 1, 0, 0, 0, 0, time.UTC)
+	signInExpiring(t, s, "octo", "ghu_a", "ghr_secret", exp, rexp)
+	g, err := s.AccountGrant(ctx, "octo")
+	if err != nil || g != (core.AccountGrant{Token: "ghu_a", RefreshToken: "ghr_secret", TokenExpiry: exp, RefreshExpiry: rexp}) {
+		t.Fatalf("AccountGrant = %+v, %v", g, err)
+	}
+	var ct []byte
+	if err := s.db.QueryRow(s.q("SELECT refresh_ct FROM github_accounts WHERE login = ?"), "octo").Scan(&ct); err != nil {
+		t.Fatal(err)
+	}
+	if len(ct) == 0 || bytes.Contains(ct, []byte("ghr_secret")) {
+		t.Fatalf("refresh token not sealed: %q", ct)
+	}
+	if _, err := s.AccountGrant(ctx, "nobody"); core.CodeOf(err) != core.NotFound {
+		t.Fatalf("AccountGrant of no account = %v", err)
+	}
+
+	signIn(t, s, "octo", "gho_plain")
+	if g, err := s.AccountGrant(ctx, "octo"); err != nil || g != (core.AccountGrant{Token: "gho_plain"}) {
+		t.Fatalf("AccountGrant after a plain sign-in = %+v, %v", g, err)
+	}
+}
+
+// SetAccountGrant replaces the grant only while its refresh token is the one the renewal used.
+func TestSetAccountGrantComparesRefreshToken(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openAuth(t)
+	signInExpiring(t, s, "octo", "ghu_a", "ghr_a", time.Time{}, time.Time{})
+	next := core.AccountGrant{Token: "ghu_b", RefreshToken: "ghr_b", TokenExpiry: time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)}
+	if ok, err := s.SetAccountGrant(ctx, "octo", "ghr_a", next); err != nil || !ok {
+		t.Fatalf("SetAccountGrant = %v, %v", ok, err)
+	}
+	if ok, err := s.SetAccountGrant(ctx, "octo", "ghr_a", core.AccountGrant{Token: "ghu_c"}); err != nil || ok {
+		t.Fatalf("SetAccountGrant with a spent refresh token = %v, %v; want no change", ok, err)
+	}
+	if g, err := s.AccountGrant(ctx, "octo"); err != nil || g != next {
+		t.Fatalf("AccountGrant = %+v, %v; want %+v", g, err, next)
+	}
+	if _, err := s.SetAccountGrant(ctx, "nobody", "", next); core.CodeOf(err) != core.NotFound {
+		t.Fatalf("SetAccountGrant of no account = %v", err)
 	}
 }

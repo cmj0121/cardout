@@ -25,19 +25,3 @@ func TestOptionsRandAndLogger(t *testing.T) {
 		t.Fatalf("err = %v, want the reader's EOF", err)
 	}
 }
-
-// UpdateCard stacks a card as StackCard does, and clears the stack on a blank base.
-func TestUpdateCardStackedOn(t *testing.T) {
-	s := fixture(t)
-	ctx := context.Background()
-	_, err := s.UpdateCard(ctx, ka(2), core.CardPatch{SetStackedOn: true, StackedOn: new(ka(3))}, human)
-	wantCode(t, err, core.Invalid)
-	c, err := s.UpdateCard(ctx, ka(3), core.CardPatch{SetStackedOn: true, StackedOn: new(" " + strings.ToLower(ka(4)) + " ")}, human)
-	if err != nil || c.StackedOn == nil || *c.StackedOn != ka(4) || last(c).Text != "Stacked on "+ka(4) {
-		t.Fatalf("stacked = %+v, %v", c.StackedOn, err)
-	}
-	c, err = s.UpdateCard(ctx, ka(3), core.CardPatch{SetStackedOn: true, StackedOn: new("  ")}, human)
-	if err != nil || c.StackedOn != nil || last(c).Text != "Stack cleared" {
-		t.Fatalf("cleared = %+v, %v", c.StackedOn, err)
-	}
-}

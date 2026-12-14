@@ -2,50 +2,12 @@ package sqlstore
 
 import (
 	"context"
-	"database/sql"
-	"io/fs"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/pressly/goose/v3"
-
 	"github.com/cmj0121/cardout/internal/core"
-	"github.com/cmj0121/cardout/internal/store/migrations"
 )
-
-// migrationProvider opens a fresh database on the current backend with a goose provider over
-// the store's migrations, migrated to nothing yet.
-func migrationProvider(t *testing.T) (*sql.DB, *goose.Provider) {
-	t.Helper()
-	cfg := testDB(t)
-	var (
-		db   *sql.DB
-		err  error
-		opts []goose.ProviderOption
-	)
-	dialect := goose.DialectSQLite3
-	if backend == "postgres" {
-		dialect = goose.DialectPostgres
-		db, err = sql.Open("pgx", cfg.DSN)
-	} else {
-		db, err = openSQLiteDB(cfg.DSN)
-		opts = append(opts, goose.WithGoMigrations(sqliteMigrations()...))
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	fsys, err := fs.Sub(migrations.FS, backend)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, err := goose.NewProvider(dialect, db, fsys, opts...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return db, p
-}
 
 // TestMigrationWorkspaces runs migration 15 up and down, on the current backend: every repo
 // joins the default workspace, and the down migration keeps the repos and their URLs unique.
@@ -107,28 +69,6 @@ func TestMigrationWorkspaces(t *testing.T) {
 	if _, err := p.UpTo(ctx, 15); err != nil {
 		t.Fatalf("up again: %v", err)
 	}
-}
-
-// addWorkspace adds a workspace by hand, as the workspace API does not exist yet.
-func addWorkspace(t *testing.T, s *SQL, slug string) int64 {
-	t.Helper()
-	if _, err := s.db.Exec(s.q("INSERT INTO workspaces (slug, name, plan, created_at) VALUES (?, ?, 'unlimited', 't')"), slug, slug); err != nil {
-		t.Fatal(err)
-	}
-	var id int64
-	if err := s.db.QueryRow(s.q("SELECT id FROM workspaces WHERE slug = ?"), slug).Scan(&id); err != nil {
-		t.Fatal(err)
-	}
-	return id
-}
-
-func repoWorkspace(t *testing.T, s *SQL, hash string) int64 {
-	t.Helper()
-	var id int64
-	if err := s.db.QueryRow(s.q("SELECT workspace_id FROM repos WHERE hash = ?"), hash).Scan(&id); err != nil {
-		t.Fatal(err)
-	}
-	return id
 }
 
 // TestCreateRepoURLPerWorkspace: a URL is unique within a workspace, not across them.
@@ -212,14 +152,6 @@ func TestImportURLClashesOnlyInDefault(t *testing.T) {
 	if ws := repoWorkspace(t, s, "00ABCDEF"); ws != core.DefaultWorkspace {
 		t.Fatalf("imported workspace = %d, want the default", ws)
 	}
-}
-
-// shared opens a store that creates workspaces on the current backend, as PostgreSQL does.
-func shared(t *testing.T, opts ...Option) *SQL {
-	t.Helper()
-	s := openStore(t, opts...)
-	s.single = false
-	return s
 }
 
 func TestCreateWorkspaceSQLite(t *testing.T) {

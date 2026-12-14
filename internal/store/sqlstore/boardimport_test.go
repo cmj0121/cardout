@@ -324,15 +324,6 @@ func TestBoardRejectsBadDepends(t *testing.T) {
 	}
 }
 
-func boardJSON(t *testing.T, b core.BoardFile) string {
-	t.Helper()
-	raw, err := json.Marshal(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(raw)
-}
-
 func TestBoardRejectsNegativeCounters(t *testing.T) {
 	at := "2026-06-01T00:00:00.000Z"
 	ada := core.Actor{Kind: "human", Name: "ada"}

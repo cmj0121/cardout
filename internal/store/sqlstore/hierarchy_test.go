@@ -117,7 +117,7 @@ func TestUpdateCardHierarchy(t *testing.T) {
 func TestLegacyHierarchyViolation(t *testing.T) {
 	s := fixture(t) // task 8 sits beneath epic 1, filed before the rule
 	ctx := context.Background()
-	c := mustGet(t, s, ka(8))
+	c := getCard(t, s, ka(8))
 	if c.HierarchyViolation == nil || *c.HierarchyViolation != "a task can sit only beneath a story, not beneath an epic" {
 		t.Fatalf("legacy task violation = %v", c.HierarchyViolation)
 	}
