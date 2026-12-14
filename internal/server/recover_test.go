@@ -9,14 +9,15 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
 )
 
-// panicOnceReader panics on its first Probe and then reads as fakeReader does.
+// panicOnceReader panics on its first Probe and then reads as apptest.Reader does.
 type panicOnceReader struct {
-	*fakeReader
+	*apptest.Reader
 	panicked atomic.Bool
 }
 
@@ -24,31 +25,19 @@ func (r *panicOnceReader) Probe(ctx context.Context, src gitsrc.Source) (string,
 	if r.panicked.CompareAndSwap(false, true) {
 		panic("probe boom")
 	}
-	return r.fakeReader.Probe(ctx, src)
-}
-
-// waitLog waits until logs holds want.
-func waitLog(t *testing.T, logs *logBuf, want string) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !strings.Contains(logs.String(), want) {
-		if time.Now().After(deadline) {
-			t.Fatalf("logs never held %q: %s", want, logs)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	return r.Reader.Probe(ctx, src)
 }
 
 // TestMergeCheckRecoversPanic: a merge check that panics is logged as one ERR with its stack,
 // and the loop runs the next check instead of ending the process.
 func TestMergeCheckRecoversPanic(t *testing.T) {
 	e := newMCEnv(t, "")
-	if _, err := e.st.CreateCard(e.ctx, core.NewCard{Repo: repoA, Type: "task", Subject: "open"}, worker); err != nil {
+	if _, err := e.st.CreateCard(e.ctx, core.NewCard{Repo: apptest.RepoA, Type: "task", Subject: "open"}, apptest.Worker); err != nil {
 		t.Fatal(err)
 	}
-	logs := &logBuf{}
+	logs := &apptest.LogBuf{}
 	e.mc.logger = zerolog.New(logs)
-	e.mc.rd = &panicOnceReader{fakeReader: e.rd}
+	e.mc.rd = &panicOnceReader{Reader: e.rd}
 	e.mc.tick = 5 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -58,7 +47,7 @@ func TestMergeCheckRecoversPanic(t *testing.T) {
 	}()
 	defer func() { cancel(); <-done }()
 	deadline := time.Now().Add(5 * time.Second)
-	for len(e.rd.probed()) == 0 {
+	for len(e.rd.Probed()) == 0 {
 		if time.Now().After(deadline) {
 			t.Fatalf("no check after the panic; logs = %s", logs)
 		}
@@ -89,11 +78,11 @@ func TestSettleLoopRecoversPanic(t *testing.T) {
 	settleTick = time.Millisecond
 	t.Cleanup(func() { settleTick = old })
 	st := &panicSettle{}
-	logs := &logBuf{}
+	logs := &apptest.LogBuf{}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { settleLoop(ctx, st, zerolog.New(logs)); close(done) }()
-	waitLog(t, logs, `"goroutine":"settle workspaces"`)
+	apptest.WaitLog(t, logs, `"goroutine":"settle workspaces"`)
 	deadline := time.Now().Add(5 * time.Second)
 	for st.calls.Load() < 2 {
 		if time.Now().After(deadline) {

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/secret"
@@ -28,8 +29,8 @@ func TestRepoCredsBorrowsNoSignInBesideAnInstallation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := openStoreAt(t, t.TempDir()+"/cardout.db", sqlstore.WithSecret(box))
-	if _, err := st.SignIn(ctx, core.GitHubAccount{UserID: 583231, Login: "octocat", Name: "o", Token: testAccessToken}, time.Hour); err != nil {
+	st := apptest.OpenStoreAt(t, t.TempDir()+"/cardout.db", sqlstore.WithSecret(box))
+	if _, err := st.SignIn(ctx, core.GitHubAccount{UserID: 583231, Login: "octocat", Name: "o", Token: apptest.AccessToken}, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	login := "octocat"
@@ -37,7 +38,7 @@ func TestRepoCredsBorrowsNoSignInBesideAnInstallation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	own := ownToken
+	own := apptest.OwnToken
 	owned, err := st.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/owned", Token: &own})
 	if err != nil {
 		t.Fatal(err)
@@ -58,17 +59,17 @@ func TestRepoCredsBorrowsNoSignInBesideAnInstallation(t *testing.T) {
 		}
 		return tok
 	}
-	single := &repoCreds{st: st, app: newAppTokens(&fakeApp{})}
+	single := &repoCreds{st: st, app: newAppTokens(&apptest.App{})}
 	multi := &repoCreds{st: multiStore{st}, app: single.app}
 	for _, c := range []*repoCreds{single, multi} {
-		if got := token(c, borrowed); got != testAccessToken {
+		if got := token(c, borrowed); got != apptest.AccessToken {
 			t.Fatalf("before any installation = %q", got)
 		}
 	}
 	if _, err := st.LinkInstallation(ctx, core.DefaultWorkspace, core.Installation{ID: 7, Account: "octo"}); err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]string{"single borrowed": testAccessToken, "multi borrowed": "", "multi owned": ownToken, "multi covered": instToken} {
+	for name, want := range map[string]string{"single borrowed": apptest.AccessToken, "multi borrowed": "", "multi owned": apptest.OwnToken, "multi covered": apptest.InstToken} {
 		c, r := single, borrowed
 		if strings.HasPrefix(name, "multi") {
 			c = multi
@@ -87,7 +88,7 @@ func TestRepoCredsBorrowsNoSignInBesideAnInstallation(t *testing.T) {
 
 // stallApp mints installation 1's token only once release closes; any other mints at once.
 type stallApp struct {
-	fakeApp
+	apptest.App
 	minting chan struct{} // receives when installation 1's mint starts
 	release chan struct{}
 }
@@ -97,7 +98,7 @@ func (s *stallApp) InstallationToken(ctx context.Context, id int64) (gitsrc.Inst
 		s.minting <- struct{}{}
 		<-s.release
 	}
-	return s.fakeApp.InstallationToken(ctx, 7)
+	return s.App.InstallationToken(ctx, 7)
 }
 
 // TestAppTokensMintPerInstallation: a token mint stalled for one installation does not hold
@@ -112,7 +113,7 @@ func TestAppTokensMintPerInstallation(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		if tok, covered, err := tokens.forRepo(ctx, 2, "octo/issues"); err != nil || !covered || tok != instToken {
+		if tok, covered, err := tokens.forRepo(ctx, 2, "octo/issues"); err != nil || !covered || tok != apptest.InstToken {
 			t.Errorf("installation 2 = %q %v %v", tok, covered, err)
 		}
 	}()
@@ -130,7 +131,7 @@ func TestAppTokensMintPerInstallation(t *testing.T) {
 // share a single mint.
 func TestAppTokensMintOncePerInstallation(t *testing.T) {
 	ctx := context.Background()
-	app := &fakeApp{}
+	app := &apptest.App{}
 	tokens := newAppTokens(app)
 	var wg sync.WaitGroup
 	for range 8 {
@@ -141,7 +142,7 @@ func TestAppTokensMintOncePerInstallation(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if app.tokens != 1 {
-		t.Fatalf("mints = %d, want 1", app.tokens)
+	if app.Mints != 1 {
+		t.Fatalf("mints = %d, want 1", app.Mints)
 	}
 }

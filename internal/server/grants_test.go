@@ -12,6 +12,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
 )
 
@@ -266,29 +267,29 @@ func TestBrokerKeepsWorkspacesApart(t *testing.T) {
 	}
 	one := sub(Subscriber{Workspace: 1, Member: "u:1"})
 	two := sub(Subscriber{Workspace: 2, Member: "u:2"})
-	twoRepo := sub(Subscriber{Workspace: 2, Member: "u:3", Repo: repoB})
+	twoRepo := sub(Subscriber{Workspace: 2, Member: "u:3", Repo: apptest.RepoB})
 
-	for _, c := range []Change{{Repo: repoB, Kind: "cards"}, {Kind: "repos", About: repoB}, {Kind: "members"}} {
+	for _, c := range []Change{{Repo: apptest.RepoB, Kind: "cards"}, {Kind: "repos", About: apptest.RepoB}, {Kind: "members"}} {
 		c.Workspace = 2
 		b.Publish(c)
-		if got := recv(t, two); got.Kind != c.Kind {
+		if got := apptest.Recv(t, two); got.Kind != c.Kind {
 			t.Errorf("workspace 2 got %+v, want %s", got, c.Kind)
 		}
-		if got := recv(t, twoRepo); got.Kind != c.Kind {
+		if got := apptest.Recv(t, twoRepo); got.Kind != c.Kind {
 			t.Errorf("workspace 2's repo stream got %+v, want %s", got, c.Kind)
 		}
-		assertEmpty(t, one)
+		apptest.AssertEmpty(t, one)
 	}
-	b.Publish(Change{Repo: repoB, Kind: "cards"})
-	assertEmpty(t, two)
+	b.Publish(Change{Repo: apptest.RepoB, Kind: "cards"})
+	apptest.AssertEmpty(t, two)
 	b.Publish(Change{Kind: "repos", Workspace: EveryWorkspace})
-	recv(t, one)
-	recv(t, two)
-	recv(t, twoRepo)
+	apptest.Recv(t, one)
+	apptest.Recv(t, two)
+	apptest.Recv(t, twoRepo)
 	b.Publish(Change{Kind: "repos", Workspace: EveryWorkspace, Member: "u:2"})
-	recv(t, two)
-	assertEmpty(t, one)
-	assertEmpty(t, twoRepo)
+	apptest.Recv(t, two)
+	apptest.AssertEmpty(t, one)
+	apptest.AssertEmpty(t, twoRepo)
 }
 
 // TestBrokerCapsPerWorkspaceAndMember: a workspace or member at its cap leaves the others theirs.
@@ -300,7 +301,7 @@ func TestBrokerCapsPerWorkspaceAndMember(t *testing.T) {
 			t.Fatal("refused under the workspace cap")
 		}
 	}
-	if _, _, ok := b.Subscribe(Subscriber{Workspace: 1, Repo: repoB}); ok {
+	if _, _, ok := b.Subscribe(Subscriber{Workspace: 1, Repo: apptest.RepoB}); ok {
 		t.Fatal("a full workspace took another stream")
 	}
 	if _, _, ok := b.Subscribe(Subscriber{Workspace: 2}); !ok {
@@ -313,7 +314,7 @@ func TestBrokerCapsPerWorkspaceAndMember(t *testing.T) {
 	if !ok {
 		t.Fatal("refused under the member cap")
 	}
-	if _, _, ok := b.Subscribe(Subscriber{Workspace: 1, Member: "u:1", Repo: repoB}); ok {
+	if _, _, ok := b.Subscribe(Subscriber{Workspace: 1, Member: "u:1", Repo: apptest.RepoB}); ok {
 		t.Fatal("a member over their cap took another stream")
 	}
 	if _, _, ok := b.Subscribe(Subscriber{Workspace: 1, Member: "u:2"}); !ok {
@@ -356,15 +357,15 @@ func TestNotifyingWorkspaceChanges(t *testing.T) {
 	if _, err := st.CreateWorkspace(t.Context(), core.NewWorkspace{Slug: "acme", OwnerID: 101, Owner: "alice"}); err != nil {
 		t.Fatal(err)
 	}
-	if c := recv(t, owner); c.Kind != "repos" {
+	if c := apptest.Recv(t, owner); c.Kind != "repos" {
 		t.Fatalf("owner got %+v", c)
 	}
-	assertEmpty(t, other)
+	apptest.AssertEmpty(t, other)
 	if err := st.DeleteWorkspace(t.Context(), "acme", "acme", 101); err != nil {
 		t.Fatal(err)
 	}
 	for _, ch := range []<-chan Change{owner, other} {
-		if c := recv(t, ch); c.Kind != "members" {
+		if c := apptest.Recv(t, ch); c.Kind != "members" {
 			t.Fatalf("after delete = %+v, want members", c)
 		}
 	}

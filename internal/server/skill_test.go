@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"github.com/cmj0121/cardout/internal/app/apptest"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -15,7 +16,7 @@ import (
 )
 
 func TestSkillIndexUsesRequestHost(t *testing.T) {
-	h := newTestServer(zerolog.Nop(), openStore(t))
+	h := newTestServer(zerolog.Nop(), apptest.OpenStore(t))
 	rec := serveWith(t, zerolog.Nop(), h, "/skill/", map[string]string{"Host": "localhost:8080"})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
@@ -61,7 +62,7 @@ func TestSkillIndexServiceMode(t *testing.T) {
 }
 
 func TestSkillIndexPublicModeUsesRequestHost(t *testing.T) {
-	h := newTestServer(zerolog.Nop(), openStore(t), WithPublicURL(svcPublic))
+	h := newTestServer(zerolog.Nop(), apptest.OpenStore(t), WithPublicURL(svcPublic))
 	body := serveWith(t, zerolog.Nop(), h, "/skill/", nil).Body.String()
 	if !strings.Contains(body, "claude mcp add --transport http cardout http://127.0.0.1:8080/mcp\n") ||
 		strings.Contains(body, "Authorization") {
@@ -72,7 +73,7 @@ func TestSkillIndexPublicModeUsesRequestHost(t *testing.T) {
 var skillURL = regexp.MustCompile(`http://127\.0\.0\.1:8080(/skill/cardout/\S+)`)
 
 func TestSkillServesEveryListedFile(t *testing.T) {
-	h := newTestServer(zerolog.Nop(), openStore(t))
+	h := newTestServer(zerolog.Nop(), apptest.OpenStore(t))
 	index := serveWith(t, zerolog.Nop(), h, "/skill/", nil).Body.String()
 
 	paths := skillURL.FindAllStringSubmatch(index, -1)
@@ -102,7 +103,7 @@ func TestSkillServesEveryListedFile(t *testing.T) {
 }
 
 func TestSkillServesItsVersion(t *testing.T) {
-	h := newTestServer(zerolog.Nop(), openStore(t))
+	h := newTestServer(zerolog.Nop(), apptest.OpenStore(t))
 	index := serveWith(t, zerolog.Nop(), h, "/skill/", nil).Body.String()
 	if !strings.Contains(index, "Skill version: `"+skill.Default().Version()+"`") {
 		t.Errorf("index does not name skill version %s:\n%s", skill.Default().Version(), index)
@@ -145,7 +146,7 @@ func TestSkillRedirectsToIndex(t *testing.T) {
 }
 
 func TestSkillServesEachAgent(t *testing.T) {
-	h := newTestServer(zerolog.Nop(), openStore(t))
+	h := newTestServer(zerolog.Nop(), apptest.OpenStore(t))
 	root := serveWith(t, zerolog.Nop(), h, "/skill/", nil).Body.String()
 	for _, name := range skill.AgentNames() {
 		if want := "- `" + name + "`: http://127.0.0.1:8080/skill/" + name + "/"; !strings.Contains(root, want) {

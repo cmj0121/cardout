@@ -14,6 +14,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/secret"
@@ -21,76 +22,14 @@ import (
 	"github.com/cmj0121/cardout/internal/store/sqlstore"
 )
 
-// syncAPI records the issue writes of the sync; issues are open unless closed says otherwise,
-// and each call fails with fail while it is set.
-type syncAPI struct {
-	fakeGitHubAPI
-	mu     sync.Mutex
-	closed map[int]bool
-	fail   error
-	calls  []string
-}
-
-func newSyncAPI() *syncAPI { return &syncAPI{closed: map[int]bool{}} }
-
-func (f *syncAPI) record(token, fullName, call string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if token != ownToken {
-		return fmt.Errorf("token %q, want the repository's own", token)
-	}
-	if fullName != "octo/issues" {
-		return &gitsrc.ReadError{Reason: gitsrc.ReasonNotFound}
-	}
-	if f.fail != nil {
-		return f.fail
-	}
-	f.calls = append(f.calls, call)
-	return nil
-}
-
-func (f *syncAPI) IssueOpen(_ context.Context, token, fullName string, number int) (bool, error) {
-	if err := f.record(token, fullName, fmt.Sprintf("open? #%d", number)); err != nil {
-		return false, err
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return !f.closed[number], nil
-}
-
-func (f *syncAPI) CommentIssue(_ context.Context, token, fullName string, number int, body string) error {
-	return f.record(token, fullName, fmt.Sprintf("comment #%d %s", number, body))
-}
-
-func (f *syncAPI) CloseIssue(_ context.Context, token, fullName string, number int, reason string) error {
-	if err := f.record(token, fullName, fmt.Sprintf("close #%d %s", number, reason)); err != nil {
-		return err
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.closed[number] = true
-	return nil
-}
-
-// take returns the calls so far and forgets them.
-func (f *syncAPI) take() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := f.calls
-	f.calls = nil
-	return out
-}
-
 type syncEnv struct {
 	st     store.Store // publishes on b
 	b      *Broker
-	api    *syncAPI
+	api    *apptest.IssueAPI
 	sync   *IssueSyncer
 	linked string // the card linked to issue #4
 	plain  string // a card linked to no issue
 }
-
-var ada = core.Actor{Kind: "human", Name: "ada"}
 
 func newSyncEnv(t *testing.T) *syncEnv {
 	t.Helper()
@@ -98,25 +37,25 @@ func newSyncEnv(t *testing.T) *syncEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw := openStoreAt(t, filepath.Join(t.TempDir(), "cardout.db"), sqlstore.WithSecret(box))
+	raw := apptest.OpenStoreAt(t, filepath.Join(t.TempDir(), "cardout.db"), sqlstore.WithSecret(box))
 	ctx := context.Background()
-	token := ownToken
+	token := apptest.OwnToken
 	repo, err := raw.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/issues", Token: &token})
 	if err != nil {
 		t.Fatal(err)
 	}
 	out, err := raw.ImportIssues(ctx, repo.Hash, []core.NewIssue{{
-		Issue: core.Issue{Number: 4, URL: "https://github.com/octo/issues/issues/4"}, Type: "task", Subject: "crash"}}, ada)
+		Issue: core.Issue{Number: 4, URL: "https://github.com/octo/issues/issues/4"}, Type: "task", Subject: "crash"}}, apptest.Ada)
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain, err := raw.CreateCard(ctx, core.NewCard{Repo: repo.Hash, Type: "task", Subject: "plain"}, ada)
+	plain, err := raw.CreateCard(ctx, core.NewCard{Repo: repo.Hash, Type: "task", Subject: "plain"}, apptest.Ada)
 	if err != nil {
 		t.Fatal(err)
 	}
 	b := NewBroker(zerolog.Nop())
 	st := Notifying(raw, b)
-	api := newSyncAPI()
+	api := apptest.NewIssueAPI()
 	return &syncEnv{st: st, b: b, api: api, sync: NewIssueSyncer(st, api, b, zerolog.Nop()),
 		linked: out.Imported[0].Key, plain: plain.Key}
 }
@@ -125,7 +64,7 @@ func newSyncEnv(t *testing.T) *syncEnv {
 func (e *syncEnv) run(t *testing.T) []string {
 	t.Helper()
 	e.sync.syncAll(context.Background())
-	return e.api.take()
+	return e.api.Take()
 }
 
 func (e *syncEnv) card(t *testing.T, key string) core.Card {
@@ -148,14 +87,14 @@ func TestIssueSyncWritesEachCommentOnce(t *testing.T) {
 	e := newSyncEnv(t)
 	ctx := context.Background()
 	wantCalls(t, e.run(t)) // the created event is not synced
-	if _, err := e.st.Comment(ctx, e.linked, "Seen on **macOS**.", ada); err != nil {
+	if _, err := e.st.Comment(ctx, e.linked, "Seen on **macOS**.", apptest.Ada); err != nil {
 		t.Fatal(err)
 	}
 	ac := []string{"it starts"}
-	if _, err := e.st.UpdateCard(ctx, e.linked, core.CardPatch{AC: &ac}, ada); err != nil {
+	if _, err := e.st.UpdateCard(ctx, e.linked, core.CardPatch{AC: &ac}, apptest.Ada); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.st.QueueCard(ctx, e.linked, "", ada); err != nil {
+	if _, err := e.st.QueueCard(ctx, e.linked, "", apptest.Ada); err != nil {
 		t.Fatal(err)
 	}
 	agent := core.Actor{Kind: "agent", Name: "claude-1"}
@@ -171,7 +110,7 @@ func TestIssueSyncWritesEachCommentOnce(t *testing.T) {
 		"comment #4 Comment by `ada` on card `"+e.linked+"`:\n\nSeen on **macOS**.",
 		"comment #4 Comment by agent `claude-1` on card `"+e.linked+"`:\n\nWorking on it.")
 	wantCalls(t, e.run(t))
-	if _, err := e.st.Comment(ctx, e.linked, "Fixed.", ada); err != nil {
+	if _, err := e.st.Comment(ctx, e.linked, "Fixed.", apptest.Ada); err != nil {
 		t.Fatal(err)
 	}
 	wantCalls(t, e.run(t), "comment #4 Comment by `ada` on card `"+e.linked+"`:\n\nFixed.")
@@ -187,10 +126,10 @@ func TestIssueSyncSkipsTheReviewRoundNotice(t *testing.T) {
 		t.Fatal(err)
 	}
 	ac := []string{"it starts"}
-	if _, err := e.st.UpdateCard(ctx, e.linked, core.CardPatch{AC: &ac}, ada); err != nil {
+	if _, err := e.st.UpdateCard(ctx, e.linked, core.CardPatch{AC: &ac}, apptest.Ada); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.st.QueueCard(ctx, e.linked, "", ada); err != nil {
+	if _, err := e.st.QueueCard(ctx, e.linked, "", apptest.Ada); err != nil {
 		t.Fatal(err)
 	}
 	picked, err := e.st.PickCard(ctx, e.linked, nil, agent)
@@ -220,7 +159,7 @@ func TestIssueSyncClosesMergedAsCompleted(t *testing.T) {
 	}
 	wantCalls(t, e.run(t), "open? #4", "close #4 completed")
 	// Closing the merged card later leaves the closed issue alone.
-	if _, err := e.st.CloseMerged(ctx, repo, "Tidy up", ada); err != nil {
+	if _, err := e.st.CloseMerged(ctx, repo, "Tidy up", apptest.Ada); err != nil {
 		t.Fatal(err)
 	}
 	wantCalls(t, e.run(t), "open? #4")
@@ -228,7 +167,7 @@ func TestIssueSyncClosesMergedAsCompleted(t *testing.T) {
 
 func TestIssueSyncClosesClosedAsNotPlannedWithTheReason(t *testing.T) {
 	e := newSyncEnv(t)
-	if _, err := e.st.CloseCard(context.Background(), e.linked, "Duplicate of #3.", ada); err != nil {
+	if _, err := e.st.CloseCard(context.Background(), e.linked, "Duplicate of #3.", apptest.Ada); err != nil {
 		t.Fatal(err)
 	}
 	wantCalls(t, e.run(t), "open? #4",
@@ -239,8 +178,8 @@ func TestIssueSyncClosesClosedAsNotPlannedWithTheReason(t *testing.T) {
 
 func TestIssueSyncLeavesAClosedIssueAlone(t *testing.T) {
 	e := newSyncEnv(t)
-	e.api.closed[4] = true
-	if _, err := e.st.CloseCard(context.Background(), e.linked, "Won't do.", ada); err != nil {
+	e.api.Closed[4] = true
+	if _, err := e.st.CloseCard(context.Background(), e.linked, "Won't do.", apptest.Ada); err != nil {
 		t.Fatal(err)
 	}
 	wantCalls(t, e.run(t), "open? #4")
@@ -253,8 +192,8 @@ func TestIssueSyncRetriesAFailureAndShowsIt(t *testing.T) {
 	e.run(t)
 	ch, cancel, _ := e.b.Subscribe(Subscriber{Workspace: core.DefaultWorkspace, Repo: e.card(t, e.linked).Repo})
 	defer cancel()
-	e.api.fail = &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork}
-	if _, err := e.st.Comment(ctx, e.linked, "first", ada); err != nil {
+	e.api.Fail = &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork}
+	if _, err := e.st.Comment(ctx, e.linked, "first", apptest.Ada); err != nil {
 		t.Fatalf("a failing GitHub failed the card write: %v", err)
 	}
 	<-ch
@@ -270,23 +209,23 @@ func TestIssueSyncRetriesAFailureAndShowsIt(t *testing.T) {
 		t.Fatalf("change after a failure = %+v, want the card republished", got)
 	}
 
-	e.api.fail = nil
+	e.api.Fail = nil
 	wantCalls(t, e.run(t)) // not due before the backoff ends
 	// Bring the next attempt forward, as if the backoff had passed.
 	if err := e.st.IssueSyncFailed(ctx, e.linked, "GitHub is unavailable", time.Now().Add(-time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	e.api.fail = &gitsrc.ReadError{Reason: gitsrc.ReasonAuth}
+	e.api.Fail = &gitsrc.ReadError{Reason: gitsrc.ReasonAuth}
 	e.sync.now = func() time.Time { return time.Now().Add(-2 * time.Hour) }
 	e.run(t)
 	c = e.card(t, e.linked)
 	if s := c.Issue.Sync; s == nil || s.Attempts != 3 || !strings.Contains(s.Error, "refused the repository's token") {
 		t.Fatalf("sync after a second failure = %+v", s)
 	}
-	if strings.Contains(render(c), ownToken) {
+	if strings.Contains(render(c), apptest.OwnToken) {
 		t.Fatal("the token leaked into the card")
 	}
-	e.api.fail = nil
+	e.api.Fail = nil
 	wantCalls(t, e.run(t), "comment #4 Comment by `ada` on card `"+e.linked+"`:\n\nfirst")
 	if s := e.card(t, e.linked).Issue.Sync; s != nil {
 		t.Fatalf("sync after the retry = %+v, want cleared", s)
@@ -304,7 +243,7 @@ func TestIssueSyncNeedsAWritableGitHubRepo(t *testing.T) {
 	if _, err := e.st.UpdateRepo(ctx, repo, core.RepoPatch{SetToken: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.st.Comment(ctx, e.linked, "hello", ada); err != nil {
+	if _, err := e.st.Comment(ctx, e.linked, "hello", apptest.Ada); err != nil {
 		t.Fatal(err)
 	}
 	wantCalls(t, e.run(t))
@@ -317,13 +256,13 @@ func TestIssueSyncSendsNothingForACardWithoutAnIssue(t *testing.T) {
 	e := newSyncEnv(t)
 	ctx := context.Background()
 	e.run(t)
-	if _, err := e.st.Comment(ctx, e.plain, "hello", ada); err != nil {
+	if _, err := e.st.Comment(ctx, e.plain, "hello", apptest.Ada); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.st.CloseCard(ctx, e.plain, "not needed", ada); err != nil {
+	if _, err := e.st.CloseCard(ctx, e.plain, "not needed", apptest.Ada); err != nil {
 		t.Fatal(err)
 	}
-	e.api.fail = fmt.Errorf("no request expected")
+	e.api.Fail = fmt.Errorf("no request expected")
 	wantCalls(t, e.run(t))
 	if c := e.card(t, e.plain); c.Issue != nil {
 		t.Fatalf("plain card issue = %+v", c.Issue)
@@ -343,20 +282,20 @@ func TestServerRunsTheIssueSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := openStoreAt(t, filepath.Join(t.TempDir(), "cardout.db"), sqlstore.WithSecret(box))
+	st := apptest.OpenStoreAt(t, filepath.Join(t.TempDir(), "cardout.db"), sqlstore.WithSecret(box))
 	bg := context.Background()
-	token := ownToken
+	token := apptest.OwnToken
 	repo, err := st.CreateRepo(bg, core.NewRepo{URL: "https://github.com/octo/issues", Token: &token})
 	if err != nil {
 		t.Fatal(err)
 	}
 	out, err := st.ImportIssues(bg, repo.Hash, []core.NewIssue{{
-		Issue: core.Issue{Number: 4, URL: "https://github.com/octo/issues/issues/4"}, Type: "task", Subject: "crash"}}, ada)
+		Issue: core.Issue{Number: 4, URL: "https://github.com/octo/issues/issues/4"}, Type: "task", Subject: "crash"}}, apptest.Ada)
 	if err != nil {
 		t.Fatal(err)
 	}
 	key := out.Imported[0].Key
-	api := newSyncAPI()
+	api := apptest.NewIssueAPI()
 	ctx, cancel := context.WithCancel(bg)
 	var wg sync.WaitGroup
 	defer func() {
@@ -373,9 +312,9 @@ func TestServerRunsTheIssueSync(t *testing.T) {
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		api.mu.Lock()
-		n := len(api.calls)
-		api.mu.Unlock()
+		api.Mu.Lock()
+		n := len(api.Calls)
+		api.Mu.Unlock()
 		if n > 0 {
 			break
 		}
@@ -384,7 +323,7 @@ func TestServerRunsTheIssueSync(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if got := api.take(); len(got) != 1 || !strings.HasPrefix(got[0], "comment #4 ") || !strings.HasSuffix(got[0], "\n\nhello") {
+	if got := api.Take(); len(got) != 1 || !strings.HasPrefix(got[0], "comment #4 ") || !strings.HasSuffix(got[0], "\n\nhello") {
 		t.Fatalf("calls = %q", got)
 	}
 }
@@ -392,7 +331,7 @@ func TestServerRunsTheIssueSync(t *testing.T) {
 func TestIssueSyncKeepsCardTextInert(t *testing.T) {
 	e := newSyncEnv(t)
 	ctx := context.Background()
-	if _, err := e.st.Comment(ctx, e.linked, "cc @octocat, see #1, GH-2 and octo/repo#3; mail a@b.c; tag #v2", ada); err != nil {
+	if _, err := e.st.Comment(ctx, e.linked, "cc @octocat, see #1, GH-2 and octo/repo#3; mail a@b.c; tag #v2", apptest.Ada); err != nil {
 		t.Fatal(err)
 	}
 	const z = "‍"

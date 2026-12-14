@@ -11,35 +11,15 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
 )
-
-func recv(t *testing.T, ch <-chan Change) Change {
-	t.Helper()
-	select {
-	case c := <-ch:
-		return c
-	default:
-		t.Fatal("no change delivered")
-		return Change{}
-	}
-}
-
-func assertEmpty(t *testing.T, ch <-chan Change) {
-	t.Helper()
-	select {
-	case c := <-ch:
-		t.Fatalf("unexpected change %+v", c)
-	default:
-	}
-}
 
 func subscribe(t *testing.T, b *Broker, repo string) (<-chan Change, func()) {
 	t.Helper()
@@ -48,24 +28,6 @@ func subscribe(t *testing.T, b *Broker, repo string) (<-chan Change, func()) {
 		t.Fatalf("subscribe %s refused", repo)
 	}
 	return ch, cancel
-}
-
-// logBuf is a concurrency-safe zerolog sink.
-type logBuf struct {
-	mu sync.Mutex
-	b  strings.Builder
-}
-
-func (l *logBuf) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.b.Write(p)
-}
-
-func (l *logBuf) String() string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.b.String()
 }
 
 func setCaps(t *testing.T, total, perWorkspace, perMember, perRepo int) {
@@ -84,38 +46,38 @@ func TestBrokerStreamCaps(t *testing.T) {
 			t.Fatalf("subscribe %s accepted over the cap", repo)
 		}
 	}
-	_, cancelA1 := subscribe(t, b, repoA)
-	_, cancelA2 := subscribe(t, b, repoA)
-	refused(repoA)
-	_, cancelB := subscribe(t, b, repoB)
+	_, cancelA1 := subscribe(t, b, apptest.RepoA)
+	_, cancelA2 := subscribe(t, b, apptest.RepoA)
+	refused(apptest.RepoA)
+	_, cancelB := subscribe(t, b, apptest.RepoB)
 	defer cancelB()
-	refused(repoC)
+	refused(apptest.RepoC)
 
 	cancelA1()
 	cancelA1()
-	_, cancelC := subscribe(t, b, repoC)
+	_, cancelC := subscribe(t, b, apptest.RepoC)
 	defer cancelC()
-	refused(repoA)
+	refused(apptest.RepoA)
 	cancelA2()
-	_, cancelA3 := subscribe(t, b, repoA)
+	_, cancelA3 := subscribe(t, b, apptest.RepoA)
 	defer cancelA3()
 }
 
 func TestBrokerRoutesByRepo(t *testing.T) {
 	b := NewBroker(zerolog.Nop())
-	a, cancelA := subscribe(t, b, repoA)
+	a, cancelA := subscribe(t, b, apptest.RepoA)
 	defer cancelA()
-	other, cancelB := subscribe(t, b, repoB)
+	other, cancelB := subscribe(t, b, apptest.RepoB)
 	defer cancelB()
 
-	b.Publish(Change{Workspace: core.DefaultWorkspace, Repo: repoA, Kind: "cards", Keys: []string{ka(1)}})
-	if c := recv(t, a); c.Repo != repoA || c.Kind != "cards" || len(c.Keys) != 1 {
+	b.Publish(Change{Workspace: core.DefaultWorkspace, Repo: apptest.RepoA, Kind: "cards", Keys: []string{apptest.KeyA(1)}})
+	if c := apptest.Recv(t, a); c.Repo != apptest.RepoA || c.Kind != "cards" || len(c.Keys) != 1 {
 		t.Errorf("got %+v", c)
 	}
-	assertEmpty(t, other)
+	apptest.AssertEmpty(t, other)
 
 	b.Publish(Change{Workspace: core.DefaultWorkspace, Kind: "repos"})
-	if recv(t, a).Kind != "repos" || recv(t, other).Kind != "repos" {
+	if apptest.Recv(t, a).Kind != "repos" || apptest.Recv(t, other).Kind != "repos" {
 		t.Error(`"repos" did not reach every subscriber`)
 	}
 }
@@ -125,23 +87,23 @@ func TestBrokerAllRepos(t *testing.T) {
 	all, cancel := subscribe(t, b, AllRepos)
 	defer cancel()
 
-	b.Publish(Change{Workspace: core.DefaultWorkspace, Repo: repoA, Kind: "cards", Keys: []string{ka(1)}})
-	b.Publish(Change{Workspace: core.DefaultWorkspace, Repo: repoB, Kind: "rules"})
+	b.Publish(Change{Workspace: core.DefaultWorkspace, Repo: apptest.RepoA, Kind: "cards", Keys: []string{apptest.KeyA(1)}})
+	b.Publish(Change{Workspace: core.DefaultWorkspace, Repo: apptest.RepoB, Kind: "rules"})
 	b.Publish(Change{Workspace: core.DefaultWorkspace, Kind: "repos"})
-	if c := recv(t, all); c.Repo != repoA || c.Kind != "cards" {
-		t.Errorf("first = %+v, want cards of %s", c, repoA)
+	if c := apptest.Recv(t, all); c.Repo != apptest.RepoA || c.Kind != "cards" {
+		t.Errorf("first = %+v, want cards of %s", c, apptest.RepoA)
 	}
-	if c := recv(t, all); c.Repo != repoB || c.Kind != "rules" {
-		t.Errorf("second = %+v, want rules of %s", c, repoB)
+	if c := apptest.Recv(t, all); c.Repo != apptest.RepoB || c.Kind != "rules" {
+		t.Errorf("second = %+v, want rules of %s", c, apptest.RepoB)
 	}
-	if c := recv(t, all); c.Kind != "repos" {
+	if c := apptest.Recv(t, all); c.Kind != "repos" {
 		t.Errorf("third = %+v, want repos", c)
 	}
-	assertEmpty(t, all)
+	apptest.AssertEmpty(t, all)
 }
 
 func TestAllEventsStream(t *testing.T) {
-	st := openStore(t)
+	st := apptest.OpenStore(t)
 	ctx := context.Background()
 	for _, u := range []string{"https://example.invalid/t/a", "https://example.invalid/t/b"} {
 		if _, err := st.CreateRepo(ctx, core.NewRepo{URL: u}); err != nil {
@@ -151,7 +113,7 @@ func TestAllEventsStream(t *testing.T) {
 	srv := httptest.NewServer(newTestServer(zerolog.Nop(), st))
 	t.Cleanup(srv.Close)
 	s := openStream(t, srv.URL+"/api/v1/events")
-	for _, repo := range []string{repoA, repoB} {
+	for _, repo := range []string{apptest.RepoA, apptest.RepoB} {
 		resp, err := http.Post(srv.URL+"/api/v1/repos/"+repo+"/cards", "application/json",
 			strings.NewReader(`{"type":"task","subject":"s"}`))
 		if err != nil {
@@ -168,47 +130,49 @@ func TestAllEventsStream(t *testing.T) {
 }
 
 func TestBrokerOverflowResync(t *testing.T) {
-	var logs logBuf
+	var logs apptest.LogBuf
 	b := NewBroker(zerolog.New(&logs))
-	ch, cancel := subscribe(t, b, repoA)
+	ch, cancel := subscribe(t, b, apptest.RepoA)
 	defer cancel()
 	for range subscriberBuffer * 2 {
-		b.Publish(Change{Workspace: core.DefaultWorkspace, Repo: repoA, Kind: "cards"})
+		b.Publish(Change{Workspace: core.DefaultWorkspace, Repo: apptest.RepoA, Kind: "cards"})
 	}
 	for i := range subscriberBuffer - 1 {
-		if c := recv(t, ch); c.Kind != "cards" {
+		if c := apptest.Recv(t, ch); c.Kind != "cards" {
 			t.Fatalf("change %d = %+v, want cards", i, c)
 		}
 	}
-	if c := recv(t, ch); c.Kind != "resync" || c.Repo != repoA {
+	if c := apptest.Recv(t, ch); c.Kind != "resync" || c.Repo != apptest.RepoA {
 		t.Fatalf("last = %+v, want one resync", c)
 	}
-	assertEmpty(t, ch)
+	apptest.AssertEmpty(t, ch)
 	if n := strings.Count(logs.String(), "resync sent"); n != 1 {
 		t.Errorf("logged %d resyncs, want 1: %s", n, logs.String())
 	}
 
-	b.Publish(Change{Workspace: core.DefaultWorkspace, Repo: repoA, Kind: "rules"})
-	if c := recv(t, ch); c.Kind != "rules" {
+	b.Publish(Change{Workspace: core.DefaultWorkspace, Repo: apptest.RepoA, Kind: "rules"})
+	if c := apptest.Recv(t, ch); c.Kind != "rules" {
 		t.Fatalf("after drain = %+v, want delivery to resume", c)
 	}
 }
 
 func TestBrokerUnsubscribe(t *testing.T) {
 	b := NewBroker(zerolog.Nop())
-	ch, cancel := subscribe(t, b, repoA)
+	ch, cancel := subscribe(t, b, apptest.RepoA)
 	cancel()
 	cancel()
-	b.Publish(Change{Workspace: core.DefaultWorkspace, Repo: repoA, Kind: "cards"})
+	b.Publish(Change{Workspace: core.DefaultWorkspace, Repo: apptest.RepoA, Kind: "cards"})
 	if _, open := <-ch; open {
 		t.Fatal("channel still open after unsubscribe")
 	}
 }
 
-// fakeStore succeeds with cards of repoA, or fails every call with err.
+// fakeStore succeeds with cards of apptest.RepoA, or fails every call with err.
 type fakeStore struct{ err error }
 
-func (f fakeStore) card() (core.Card, error) { return core.Card{Key: ka(1), Repo: repoA}, f.err }
+func (f fakeStore) card() (core.Card, error) {
+	return core.Card{Key: apptest.KeyA(1), Repo: apptest.RepoA}, f.err
+}
 
 func (f fakeStore) ListRepos(context.Context) ([]core.Repo, error)   { return nil, f.err }
 func (f fakeStore) PublicRepos(context.Context) ([]core.Repo, error) { return nil, f.err }
@@ -326,7 +290,7 @@ func (f fakeStore) Ready(context.Context) error                               { 
 func (f fakeStore) Close() error                                              { return f.err }
 
 func (f fakeStore) CreateRepo(context.Context, core.NewRepo) (core.Repo, error) {
-	return core.Repo{Hash: repoA}, f.err
+	return core.Repo{Hash: apptest.RepoA}, f.err
 }
 func (f fakeStore) CreateCard(context.Context, core.NewCard, core.Actor) (core.Card, error) {
 	return f.card()
@@ -366,12 +330,12 @@ func (f fakeStore) UnqueueCard(context.Context, string, string, core.Actor) ([]c
 	return f.moved()
 }
 
-// moved returns two cards of repoA, as an epic's queue fan-out does.
+// moved returns two cards of apptest.RepoA, as an epic's queue fan-out does.
 func (f fakeStore) moved() ([]core.Card, error) {
-	return []core.Card{{Key: ka(2), Repo: repoA}, {Key: ka(3), Repo: repoA}}, f.err
+	return []core.Card{{Key: apptest.KeyA(2), Repo: apptest.RepoA}, {Key: apptest.KeyA(3), Repo: apptest.RepoA}}, f.err
 }
 func (f fakeStore) UpdateRepo(context.Context, string, core.RepoPatch) (core.Repo, error) {
-	return core.Repo{Hash: repoA}, f.err
+	return core.Repo{Hash: apptest.RepoA}, f.err
 }
 func (f fakeStore) DeleteRepo(context.Context, string, core.Actor) error     { return f.err }
 func (f fakeStore) RepoToken(context.Context, string) (string, error)        { return "", f.err }
@@ -379,13 +343,13 @@ func (f fakeStore) SetRepoRead(context.Context, string, core.RepoRead) error { r
 func (f fakeStore) ListReadable(context.Context) ([]core.Repo, error)        { return nil, f.err }
 func (f fakeStore) SetVerifyBase(context.Context, string, *string) error     { return f.err }
 func (f fakeStore) SyncDefaults(context.Context, string, []byte, core.Actor) (core.Repo, core.Rules, error) {
-	return core.Repo{Hash: repoA}, core.Rules{}, f.err
+	return core.Repo{Hash: apptest.RepoA}, core.Rules{}, f.err
 }
 func (f fakeStore) RulesSources(context.Context, string) (map[string]string, string, error) {
 	return nil, "", f.err
 }
 func (f fakeStore) SyncRules(context.Context, string, []byte, string, core.Actor) (core.Repo, core.Rules, error) {
-	return core.Repo{Hash: repoA}, core.Rules{}, f.err
+	return core.Repo{Hash: apptest.RepoA}, core.Rules{}, f.err
 }
 func (f fakeStore) CreateTree(context.Context, string, *string, core.NewTree, core.Actor) (core.Node, error) {
 	c, err := f.card()
@@ -433,7 +397,7 @@ func (f fakeStore) DependCard(context.Context, string, []string, core.Actor) (co
 	return f.card()
 }
 func (f fakeStore) MergeReport(context.Context, string, []string, []string, core.Actor) (core.MergeResult, error) {
-	return core.MergeResult{Merged: []string{ka(1)}}, f.err
+	return core.MergeResult{Merged: []string{apptest.KeyA(1)}}, f.err
 }
 
 func (f fakeStore) IssueSyncDue(context.Context, int) ([]core.IssueSync, error) { return nil, f.err }
@@ -443,14 +407,14 @@ func (f fakeStore) IssueSyncFailed(context.Context, string, string, time.Time) e
 }
 
 func (f fakeStore) CreateRunReport(context.Context, core.NewRunReport, core.Actor) (core.RunReport, error) {
-	return core.RunReport{Repo: repoA}, f.err
+	return core.RunReport{Repo: apptest.RepoA}, f.err
 }
 func (f fakeStore) ListRunReports(context.Context, string, int) ([]core.RunReport, error) {
 	return nil, f.err
 }
 
 func (f fakeStore) MergeCheck(context.Context, string, core.MergeScan, core.Actor) (core.MergeResult, error) {
-	return core.MergeResult{Merged: []string{ka(1)}}, f.err
+	return core.MergeResult{Merged: []string{apptest.KeyA(1)}}, f.err
 }
 
 // readOnly lists the Store methods that must not publish; every other method is a mutator.
@@ -478,7 +442,7 @@ var readOnly = map[string]bool{
 	"ExportWorkspace":       true, // its audit row changes no repo, card or access
 }
 
-// callStore calls method name of st with a background context, repoA for
+// callStore calls method name of st with a background context, apptest.RepoA for
 // every string argument and zero values otherwise.
 func callStore(st store.Store, m reflect.Method) {
 	args := make([]reflect.Value, m.Type.NumIn())
@@ -488,7 +452,7 @@ func callStore(st store.Store, m reflect.Method) {
 		case in == reflect.TypeFor[context.Context]():
 			args[i] = reflect.ValueOf(context.Background())
 		case in.Kind() == reflect.String:
-			args[i] = reflect.ValueOf(repoA)
+			args[i] = reflect.ValueOf(apptest.RepoA)
 		case in == reflect.TypeFor[int64]():
 			args[i] = reflect.ValueOf(core.DefaultWorkspace)
 		default:
@@ -509,26 +473,26 @@ func TestNotifyingPublishesEveryMutator(t *testing.T) {
 		m := iface.Method(i)
 		t.Run(m.Name, func(t *testing.T) {
 			b := NewBroker(zerolog.Nop())
-			ch, cancel := subscribe(t, b, repoA)
+			ch, cancel := subscribe(t, b, apptest.RepoA)
 			defer cancel()
-			other, cancelB := subscribe(t, b, repoB)
+			other, cancelB := subscribe(t, b, apptest.RepoB)
 			defer cancelB()
 
 			callStore(Notifying(fakeStore{err: errors.New("boom")}, b), m)
-			assertEmpty(t, ch)
+			apptest.AssertEmpty(t, ch)
 
 			callStore(Notifying(fakeStore{}, b), m)
 			if readOnly[m.Name] {
-				assertEmpty(t, ch)
+				apptest.AssertEmpty(t, ch)
 				return
 			}
-			got := recv(t, ch)
-			if got.Kind != "repos" && got.Kind != "members" && got.Repo != repoA {
-				t.Errorf("change = %+v, want one for %s", got, repoA)
+			got := apptest.Recv(t, ch)
+			if got.Kind != "repos" && got.Kind != "members" && got.Repo != apptest.RepoA {
+				t.Errorf("change = %+v, want one for %s", got, apptest.RepoA)
 			}
 			for len(other) > 0 {
 				if c := <-other; c.Kind != "repos" && c.Kind != "members" {
-					t.Errorf("%s got %+v", repoB, c)
+					t.Errorf("%s got %+v", apptest.RepoB, c)
 				}
 			}
 		})
@@ -538,25 +502,25 @@ func TestNotifyingPublishesEveryMutator(t *testing.T) {
 func TestNotifyingQueuePublishesEveryMovedCard(t *testing.T) {
 	for name, fn := range map[string]func(store.Store) ([]core.Card, error){
 		"QueueCard": func(st store.Store) ([]core.Card, error) {
-			return st.QueueCard(context.Background(), ka(1), "", core.Actor{Kind: "local"})
+			return st.QueueCard(context.Background(), apptest.KeyA(1), "", core.Actor{Kind: "local"})
 		},
 		"UnqueueCard": func(st store.Store) ([]core.Card, error) {
-			return st.UnqueueCard(context.Background(), ka(1), "", core.Actor{Kind: "local"})
+			return st.UnqueueCard(context.Background(), apptest.KeyA(1), "", core.Actor{Kind: "local"})
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := NewBroker(zerolog.Nop())
-			ch, cancel := subscribe(t, b, repoA)
+			ch, cancel := subscribe(t, b, apptest.RepoA)
 			defer cancel()
 			if _, err := fn(Notifying(fakeStore{}, b)); err != nil {
 				t.Fatal(err)
 			}
-			for _, want := range []string{ka(2), ka(3)} {
-				if got := recv(t, ch); got.Kind != "cards" || !slices.Equal(got.Keys, []string{want}) {
+			for _, want := range []string{apptest.KeyA(2), apptest.KeyA(3)} {
+				if got := apptest.Recv(t, ch); got.Kind != "cards" || !slices.Equal(got.Keys, []string{want}) {
 					t.Errorf("change = %+v, want cards %s", got, want)
 				}
 			}
-			assertEmpty(t, ch)
+			apptest.AssertEmpty(t, ch)
 		})
 	}
 }
@@ -577,36 +541,36 @@ func (m moveStore) RepoWorkspace(context.Context, string) (int64, error) {
 
 func TestNotifyingSignOutForgetPublishesRepos(t *testing.T) {
 	b := NewBroker(zerolog.Nop())
-	ch, cancel := subscribe(t, b, repoA)
+	ch, cancel := subscribe(t, b, apptest.RepoA)
 	defer cancel()
 
 	if err := Notifying(fakeStore{err: errors.New("boom")}, b).SignOut(context.Background(), "c", true); err == nil {
 		t.Fatal("SignOut error swallowed")
 	}
-	assertEmpty(t, ch)
+	apptest.AssertEmpty(t, ch)
 
 	if err := Notifying(fakeStore{}, b).SignOut(context.Background(), "c", true); err != nil {
 		t.Fatal(err)
 	}
-	if got := recv(t, ch); got.Kind != "repos" {
+	if got := apptest.Recv(t, ch); got.Kind != "repos" {
 		t.Fatalf("change = %+v, want repos", got)
 	}
 }
 
 func TestNotifyingMoveCardKeysAndRepo(t *testing.T) {
 	for name, moved := range map[string][]core.Card{
-		"in result": {{Key: "CO-" + repoB + "-9", Repo: repoB}, {Key: ka(1), Repo: repoA}},
+		"in result": {{Key: "CO-" + apptest.RepoB + "-9", Repo: apptest.RepoB}, {Key: apptest.KeyA(1), Repo: apptest.RepoA}},
 		"empty":     nil,
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := NewBroker(zerolog.Nop())
-			ch, cancel := subscribe(t, b, repoA)
+			ch, cancel := subscribe(t, b, apptest.RepoA)
 			defer cancel()
-			if _, err := Notifying(moveStore{moved: moved}, b).MoveCard(context.Background(), ka(1), core.Target{}, localActor); err != nil {
+			if _, err := Notifying(moveStore{moved: moved}, b).MoveCard(context.Background(), apptest.KeyA(1), core.Target{}, localActor); err != nil {
 				t.Fatal(err)
 			}
-			if c := recv(t, ch); c.Repo != repoA || len(c.Keys) != 1 || c.Keys[0] != ka(1) {
-				t.Errorf("change = %+v, want cards [%s] for %s", c, ka(1), repoA)
+			if c := apptest.Recv(t, ch); c.Repo != apptest.RepoA || len(c.Keys) != 1 || c.Keys[0] != apptest.KeyA(1) {
+				t.Errorf("change = %+v, want cards [%s] for %s", c, apptest.KeyA(1), apptest.RepoA)
 			}
 		})
 	}
@@ -616,20 +580,20 @@ func TestNotifyingMoveCardKeysAndRepo(t *testing.T) {
 type closeStore struct{ fakeStore }
 
 func (closeStore) CloseCard(context.Context, string, string, core.Actor) (core.Closed, error) {
-	return core.Closed{Card: core.Card{Key: ka(1), Repo: repoA}, StackedBlocked: []string{ka(2), ka(3)}}, nil
+	return core.Closed{Card: core.Card{Key: apptest.KeyA(1), Repo: apptest.RepoA}, StackedBlocked: []string{apptest.KeyA(2), apptest.KeyA(3)}}, nil
 }
 
 func TestNotifyingCloseCardPublishesStackedBlocked(t *testing.T) {
 	b := NewBroker(zerolog.Nop())
-	ch, cancel := subscribe(t, b, repoA)
+	ch, cancel := subscribe(t, b, apptest.RepoA)
 	defer cancel()
-	if _, err := Notifying(closeStore{}, b).CloseCard(context.Background(), ka(1), "x", localActor); err != nil {
+	if _, err := Notifying(closeStore{}, b).CloseCard(context.Background(), apptest.KeyA(1), "x", localActor); err != nil {
 		t.Fatal(err)
 	}
-	if c := recv(t, ch); c.Kind != "cards" || !slices.Equal(c.Keys, []string{ka(1), ka(2), ka(3)}) {
-		t.Errorf("change = %+v, want cards %s, %s, %s", c, ka(1), ka(2), ka(3))
+	if c := apptest.Recv(t, ch); c.Kind != "cards" || !slices.Equal(c.Keys, []string{apptest.KeyA(1), apptest.KeyA(2), apptest.KeyA(3)}) {
+		t.Errorf("change = %+v, want cards %s, %s, %s", c, apptest.KeyA(1), apptest.KeyA(2), apptest.KeyA(3))
 	}
-	assertEmpty(t, ch)
+	apptest.AssertEmpty(t, ch)
 }
 
 func TestNotifyingMoveCardRereadFails(t *testing.T) {
@@ -637,24 +601,24 @@ func TestNotifyingMoveCardRereadFails(t *testing.T) {
 		moved  []core.Card
 		resync bool
 	}{
-		"repo known":   {moved: []core.Card{{Key: ka(2), Repo: repoA}}, resync: true},
+		"repo known":   {moved: []core.Card{{Key: apptest.KeyA(2), Repo: apptest.RepoA}}, resync: true},
 		"repo unknown": {moved: nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			var logs logBuf
+			var logs apptest.LogBuf
 			b := NewBroker(zerolog.New(&logs))
-			ch, cancel := subscribe(t, b, repoA)
+			ch, cancel := subscribe(t, b, apptest.RepoA)
 			defer cancel()
 			st := moveStore{fakeStore: fakeStore{err: errors.New("boom")}, moved: tc.moved}
-			if _, err := Notifying(st, b).MoveCard(context.Background(), ka(1), core.Target{}, localActor); err != nil {
+			if _, err := Notifying(st, b).MoveCard(context.Background(), apptest.KeyA(1), core.Target{}, localActor); err != nil {
 				t.Fatal(err)
 			}
 			if tc.resync {
-				if c := recv(t, ch); c.Kind != "resync" || c.Repo != repoA {
-					t.Errorf("change = %+v, want resync for %s", c, repoA)
+				if c := apptest.Recv(t, ch); c.Kind != "resync" || c.Repo != apptest.RepoA {
+					t.Errorf("change = %+v, want resync for %s", c, apptest.RepoA)
 				}
 			}
-			assertEmpty(t, ch)
+			apptest.AssertEmpty(t, ch)
 			if !strings.Contains(logs.String(), "re-read after move failed") || !strings.Contains(logs.String(), "boom") {
 				t.Errorf("log = %q, want the re-read failure", logs.String())
 			}
@@ -664,35 +628,35 @@ func TestNotifyingMoveCardRereadFails(t *testing.T) {
 
 func TestNotifyingSyncRulesKinds(t *testing.T) {
 	b := NewBroker(zerolog.Nop())
-	ch, cancel := subscribe(t, b, repoA)
+	ch, cancel := subscribe(t, b, apptest.RepoA)
 	defer cancel()
-	if _, _, err := Notifying(fakeStore{}, b).SyncRules(context.Background(), repoA, nil, core.SourceAgent, localActor); err != nil {
+	if _, _, err := Notifying(fakeStore{}, b).SyncRules(context.Background(), apptest.RepoA, nil, core.SourceAgent, localActor); err != nil {
 		t.Fatal(err)
 	}
-	if c := recv(t, ch); c.Kind != "rules" || c.Repo != repoA {
-		t.Errorf("first = %+v, want rules for %s", c, repoA)
+	if c := apptest.Recv(t, ch); c.Kind != "rules" || c.Repo != apptest.RepoA {
+		t.Errorf("first = %+v, want rules for %s", c, apptest.RepoA)
 	}
-	if c := recv(t, ch); c.Kind != "repos" {
+	if c := apptest.Recv(t, ch); c.Kind != "repos" {
 		t.Errorf("second = %+v, want repos", c)
 	}
 }
 
 func TestEventsUnknownRepo(t *testing.T) {
-	assertError(t, newAPI(t).do(t, "GET", "/api/v1/repos/"+repoA+"/events", ""), "not_found")
+	assertError(t, newAPI(t).do(t, "GET", "/api/v1/repos/"+apptest.RepoA+"/events", ""), "not_found")
 }
 
 func TestEventsStreamCap(t *testing.T) {
 	setCaps(t, 64, 64, 64, 1)
-	var logs logBuf
-	st := openStore(t)
+	var logs apptest.LogBuf
+	st := apptest.OpenStore(t)
 	if _, err := st.CreateRepo(context.Background(), core.NewRepo{URL: "https://example.invalid/t/a"}); err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(newTestServer(zerolog.New(&logs).Level(zerolog.DebugLevel), st))
 	t.Cleanup(srv.Close)
-	url := srv.URL + "/api/v1/repos/" + repoA + "/events"
+	url := srv.URL + "/api/v1/repos/" + apptest.RepoA + "/events"
 
-	s := openEvents(t, srv.URL, repoA)
+	s := openEvents(t, srv.URL, apptest.RepoA)
 	resp, err := http.Get(url)
 	if err != nil {
 		t.Fatal(err)
@@ -835,12 +799,12 @@ func TestEventsRESTAndMCP(t *testing.T) {
 	}
 	post("/api/v1/repos", `{"url":"https://example.invalid/t/a"}`)
 	post("/api/v1/repos", `{"url":"https://example.invalid/t/b"}`)
-	s := openEvents(t, srv.URL, repoA)
+	s := openEvents(t, srv.URL, apptest.RepoA)
 
-	post("/api/v1/repos/"+repoB+"/cards", `{"type":"task","subject":"b"}`)
-	post("/api/v1/repos/"+repoA+"/cards", `{"type":"task","subject":"a"}`)
-	if c := s.change(t); c.Repo != repoA || c.Kind != "cards" || len(c.Keys) != 1 || c.Keys[0] != ka(1) {
-		t.Errorf("REST change = %+v, want cards %s only", c, ka(1))
+	post("/api/v1/repos/"+apptest.RepoB+"/cards", `{"type":"task","subject":"b"}`)
+	post("/api/v1/repos/"+apptest.RepoA+"/cards", `{"type":"task","subject":"a"}`)
+	if c := s.change(t); c.Repo != apptest.RepoA || c.Kind != "cards" || len(c.Keys) != 1 || c.Keys[0] != apptest.KeyA(1) {
+		t.Errorf("REST change = %+v, want cards %s only", c, apptest.KeyA(1))
 	}
 
 	sess := mcpSession(t, srv.URL)
@@ -848,50 +812,50 @@ func TestEventsRESTAndMCP(t *testing.T) {
 		t.Helper()
 		call[core.Card](t, sess, "card_file", map[string]any{"agent": "bot", "repo": repo, "type": "task", "subject": "m"})
 	}
-	file(repoB)
-	file(repoA)
-	if c := s.change(t); c.Repo != repoA || c.Kind != "cards" || c.Keys[0] != ka(2) {
-		t.Errorf("MCP change = %+v, want cards %s only", c, ka(2))
+	file(apptest.RepoB)
+	file(apptest.RepoA)
+	if c := s.change(t); c.Repo != apptest.RepoA || c.Kind != "cards" || c.Keys[0] != apptest.KeyA(2) {
+		t.Errorf("MCP change = %+v, want cards %s only", c, apptest.KeyA(2))
 	}
 
-	post("/api/v1/repos/"+repoA+"/cards", `{"type":"task","subject":"c"}`)
-	if c := s.change(t); c.Keys[0] != ka(3) {
-		t.Errorf("change = %+v, want %s", c, ka(3))
+	post("/api/v1/repos/"+apptest.RepoA+"/cards", `{"type":"task","subject":"c"}`)
+	if c := s.change(t); c.Keys[0] != apptest.KeyA(3) {
+		t.Errorf("change = %+v, want %s", c, apptest.KeyA(3))
 	}
 
-	call[core.Node](t, sess, "card_file_tree", map[string]any{"agent": "bot", "repo": repoA, "root": map[string]any{
+	call[core.Node](t, sess, "card_file_tree", map[string]any{"agent": "bot", "repo": apptest.RepoA, "root": map[string]any{
 		"type": "story", "subject": "story",
 		"children": []any{
 			map[string]any{"type": "task", "subject": "child", "ac": []string{"done"}},
 			map[string]any{"type": "bug", "subject": "child 2", "ac": []string{"done"}},
 		},
 	}})
-	if c := s.change(t); c.Repo != repoA || c.Kind != "cards" || !slices.Contains(c.Keys, ka(4)) || !slices.Contains(c.Keys, ka(5)) {
-		t.Errorf("MCP tree change = %+v, want cards %s and %s", c, ka(4), ka(5))
+	if c := s.change(t); c.Repo != apptest.RepoA || c.Kind != "cards" || !slices.Contains(c.Keys, apptest.KeyA(4)) || !slices.Contains(c.Keys, apptest.KeyA(5)) {
+		t.Errorf("MCP tree change = %+v, want cards %s and %s", c, apptest.KeyA(4), apptest.KeyA(5))
 	}
 
 	perCard := func(via string) {
 		t.Helper()
-		for _, want := range []string{ka(5), ka(6)} {
-			if c := s.change(t); c.Repo != repoA || c.Kind != "cards" || !slices.Equal(c.Keys, []string{want}) {
+		for _, want := range []string{apptest.KeyA(5), apptest.KeyA(6)} {
+			if c := s.change(t); c.Repo != apptest.RepoA || c.Kind != "cards" || !slices.Equal(c.Keys, []string{want}) {
 				t.Errorf("%s change = %+v, want cards %s", via, c, want)
 			}
 		}
 	}
-	post("/api/v1/cards/"+ka(4)+"/queue", `{}`)
+	post("/api/v1/cards/"+apptest.KeyA(4)+"/queue", `{}`)
 	perCard("REST queue")
-	post("/api/v1/cards/"+ka(4)+"/unqueue", `{"text":"later"}`)
+	post("/api/v1/cards/"+apptest.KeyA(4)+"/unqueue", `{"text":"later"}`)
 	perCard("REST unqueue")
-	call[cardsOut](t, sess, "card_queue", map[string]any{"agent": "bot", "key": ka(4)})
+	call[cardsOut](t, sess, "card_queue", map[string]any{"agent": "bot", "key": apptest.KeyA(4)})
 	perCard("MCP queue")
-	call[cardsOut](t, sess, "card_unqueue", map[string]any{"agent": "bot", "key": ka(4)})
+	call[cardsOut](t, sess, "card_unqueue", map[string]any{"agent": "bot", "key": apptest.KeyA(4)})
 	perCard("MCP unqueue")
 }
 
 // runServer starts Run on a loopback port with one repo and returns its URL and stop function.
 func runServer(t *testing.T) (string, context.CancelFunc, <-chan error) {
 	t.Helper()
-	st := openStore(t)
+	st := apptest.OpenStore(t)
 	if _, err := st.CreateRepo(context.Background(), core.NewRepo{URL: "https://example.invalid/t/a"}); err != nil {
 		t.Fatal(err)
 	}
@@ -915,7 +879,7 @@ func TestEventsHeartbeatOutlivesReadTimeout(t *testing.T) {
 	t.Cleanup(func() { heartbeat, readTimeout = oldHB, oldRT })
 
 	url, cancel, done := runServer(t)
-	s := openEvents(t, url, repoA)
+	s := openEvents(t, url, apptest.RepoA)
 	for i := range 20 {
 		if b := s.next(t); b != ": ping" {
 			t.Fatalf("block %d = %q, want ping", i, b)
@@ -929,7 +893,7 @@ func TestEventsHeartbeatOutlivesReadTimeout(t *testing.T) {
 
 func TestEventsEndOnShutdown(t *testing.T) {
 	url, cancel, done := runServer(t)
-	s := openEvents(t, url, repoA)
+	s := openEvents(t, url, apptest.RepoA)
 
 	start := time.Now()
 	cancel()
