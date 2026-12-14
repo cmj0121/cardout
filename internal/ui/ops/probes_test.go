@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -20,7 +19,6 @@ import (
 	"github.com/cmj0121/cardout/internal/store"
 	"github.com/cmj0121/cardout/internal/ui/server"
 	"github.com/cmj0121/cardout/internal/ui/server/uitest"
-	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 )
 
@@ -45,38 +43,6 @@ func serveWith(t *testing.T, logger zerolog.Logger, next http.Handler, path stri
 	return uitest.Do(uitest.Guard(t, logger, next, uitest.Listen), req)
 }
 
-type logLine struct {
-	Level   string `json:"level"`
-	Message string `json:"message"`
-	Status  int    `json:"status"`
-	Host    string `json:"host"`
-	Origin  string `json:"origin"`
-	Remote  string `json:"remote"`
-	Panic   string `json:"panic"`
-}
-
-func logLines(t *testing.T, buf *bytes.Buffer) []logLine {
-	t.Helper()
-	var lines []logLine
-	for _, raw := range bytes.Split(bytes.TrimSpace(buf.Bytes()), []byte("\n")) {
-		if len(raw) == 0 {
-			continue
-		}
-		var l logLine
-		if err := json.Unmarshal(raw, &l); err != nil {
-			t.Fatalf("decode log %q: %v", raw, err)
-		}
-		lines = append(lines, l)
-	}
-	return lines
-}
-
-func panicky(t *testing.T, logger zerolog.Logger) http.Handler {
-	h := uitest.NewServer(logger, apptest.OpenStore(t))
-	h.(*gin.Engine).GET("/api/panic", func(*gin.Context) { panic("boom") })
-	return h
-}
-
 func TestRequestLogLevels(t *testing.T) {
 	tests := []struct {
 		name, path, level string
@@ -90,8 +56,8 @@ func TestRequestLogLevels(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var buf bytes.Buffer
 			logger := zerolog.New(&buf).Level(zerolog.DebugLevel)
-			ops.WithRequestID(panicky(t, logger), logger, nil).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, tt.path, nil))
-			lines := logLines(t, &buf)
+			ops.WithRequestID(uitest.Panicky(t, logger), logger, nil).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, tt.path, nil))
+			lines := uitest.LogLines(t, &buf)
 			last := lines[len(lines)-1]
 			if last.Message != "request" || last.Level != tt.level || last.Status != tt.status || last.Remote != "192.0.2.1:1234" {
 				t.Errorf("last log = %+v, want request at %s with status %d from 192.0.2.1:1234", last, tt.level, tt.status)
@@ -142,7 +108,7 @@ func TestReadyz(t *testing.T) {
 		st.Close()
 		check(t, h, http.StatusServiceUnavailable, notReady)
 		var warned bool
-		for _, l := range logLines(t, &buf) {
+		for _, l := range uitest.LogLines(t, &buf) {
 			warned = warned || (l.Level == "warn" && l.Message == "not ready")
 		}
 		if !warned || !strings.Contains(buf.String(), "closed") {

@@ -17,7 +17,6 @@ import (
 	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
-	"github.com/cmj0121/cardout/internal/ui/reqctx"
 	"github.com/cmj0121/cardout/internal/ui/server"
 	"github.com/cmj0121/cardout/internal/ui/server/uitest"
 )
@@ -32,19 +31,7 @@ func newSEO(t *testing.T, opts ...server.Option) *seoEnv {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "cardout.db")
 	st := apptest.OpenStoreAt(t, path)
-	ctx := context.Background()
-	for _, r := range []core.NewRepo{
-		{URL: "https://example.invalid/cmj/cardout"},
-		{URL: "https://example.invalid/cmj/wisdom", Name: "cmj/wisdom<b>"},
-		{URL: "https://example.invalid/cmj/secret"},
-	} {
-		if _, err := st.CreateRepo(ctx, r); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := st.CreateCard(ctx, core.NewCard{Repo: apptest.RepoB, Type: "task", Subject: "one"}, reqctx.LocalActor); err != nil {
-		t.Fatal(err)
-	}
+	uitest.SeedSEO(t, st)
 	return &seoEnv{h: uitest.NewServer(zerolog.Nop(), st, opts...), st: st, path: path}
 }
 
