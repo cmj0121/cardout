@@ -37,10 +37,23 @@ card 都存放在 `./cardout.db`；`migrate down-to` 也在該節說明。
 
 ## Make 目標
 
-`make run` 不需建置即可執行 `cardout serve`；`make test` 會執行 pre-commit、`gofmt`、`go vet`、`make cover`
-（Go 測試與網頁介面測試，需 Node 22.8 以上）以及 `scripts/compose.sh` 的測試；`make test-pg` 會另外以
-`CARDOUT_TEST_PG_DSN` 指定的 PostgreSQL 資料庫執行 Go 測試；`make clean` 會移除 `bin/` 與 `coverage.out`。
-`make stress` 會把 `cardout` 建置到暫存目錄、以 SQLite 啟動，再由 `cmd/cardout-stress` 從外部做壓力測試，寫出
+根目錄的 `Makefile` 會在 `SUBDIR` 的每一層執行 `all`、`clean`、`test` 與 `cover`，每層各有自己的 `Makefile`；
+其他目標則交給擁有它的那一層：
+
+| 層         | 內容                          | 自己的目標                                            |
+| ---------- | ----------------------------- | ----------------------------------------------------- |
+| `cmd`      | `cardout` binary              | `build`、`run`                                        |
+| `internal` | server 的 Go package          |                                                       |
+| `web`      | 看板與它的 JavaScript 測試    |                                                       |
+| `skill`    | agent skill                   |                                                       |
+| `tests`    | e2e 與壓力測試、Go 檢查工具   | `test-pg`、`e2e`、`stress`                            |
+| `deploy`   | Docker、compose 與 service 檔 | `up`、`down`、`export`、`import`、`backup`、`restore` |
+
+`make run` 不需建置即可執行 `cardout serve`；`make test` 會執行 pre-commit，再於每一層執行 `gofmt`、`go vet` 與
+`make cover`（Go 測試與網頁介面測試，需 Node 22.8 以上），並在 `deploy` 執行 `deploy/compose.sh` 的測試；
+`make -C web test` 只跑單一層。`make test-pg` 會另外以 `CARDOUT_TEST_PG_DSN` 指定的 PostgreSQL 資料庫執行 Go 測試；
+`make clean` 會移除 `bin/` 與每一層的 `coverage.out`。
+`make stress` 會把 `cardout` 建置到暫存目錄、以 SQLite 啟動，再由 `tests/stress` 從外部做壓力測試，寫出
 `bin/stress/report.json` 與 `bin/stress/summary.md`；任一場景超過門檻就以非零值結束。場景有 `card_wait`（waiter 上限）、
 `sse_fanout`（repo 與 member 的事件串流上限，以及 card 變更送到串流的速度與完整度）、`concurrent_writes`（多個 agent 經 MCP 搶同一批 card，每張最後都須是一致的狀態）
 、`webhook`（經 GitHub App 送出合法簽章的 `push`、`pull_request`、重送與錯誤簽章；GitHub 是 `cardout-stress` 自己起的
@@ -51,7 +64,7 @@ service mode 的 `cardout`，它的 GitHub 登入經 `CARDOUT_GITHUB_URL` 走同
 `make stress DB=postgres` 會在 `CARDOUT_STRESS_PG_DSN`（或 `CARDOUT_TEST_PG_DSN`）指定的 server 上建立一個新資料庫，跑完即刪除；
 `STRESS_ARGS=--set=card_wait.latency_p95_ms=8000` 可覆寫門檻。`make test` 不會執行它；見[壓力測試](#壓力測試)。
 `make e2e` 會以真實的 `cardout serve` 與 headless Chrome 或 Chromium（不在常見位置時，以 `CARDOUT_E2E_CHROME` 指定執行檔）
-執行 `e2e/`（build tag `e2e`）的端到端測試：先對 SQLite 跑一次；設了 `CARDOUT_TEST_PG_DSN` 時，再對新建的 PostgreSQL 資料庫跑一次，
+執行 `tests/e2e/`（build tag `e2e`）的端到端測試：先對 SQLite 跑一次；設了 `CARDOUT_TEST_PG_DSN` 時，再對新建的 PostgreSQL 資料庫跑一次，
 沒設時印出略過訊息。`E2E_ARGS='-run Board -v'` 會傳給 `go test`。失敗時會印出 `cardout serve` log 的路徑。`make test` 不會執行它。
 agent 流程測試另外啟動假 GitHub：經 `/mcp` 把 task 從 pick 走到 `card_pass`，push 帶 trailer 的 commit、送出 push webhook，再等 card 變成 `merged`。
 `E2E_DB=sqlite` 或 `E2E_DB=postgres` 只跑該資料庫。瀏覽器測試失敗時，會把它每個分頁的截圖存在 log 旁。`ci.yml` 在每次
@@ -177,33 +190,36 @@ artifact `stress-report-<db>`。推送 release tag 時會與 `ci.yml` 一起執�
 `stress-postgres` 用 PostgreSQL，三者都通過 `goreleaser` 才會發布。
 
 `make test` 與 `make test-pg`（也就是每次 push 時的 `ci.yml`）不會對真實的 `cardout` 跑任何場景，也不判任何門檻：
-在 `cmd/cardout-stress` 裡只跑它的單元測試，讓各場景對測試 binary 內的 fake board 跑，確認每個場景能跑完、寫出報告，
+在 `tests/stress` 裡只跑它的單元測試，讓各場景對測試 binary 內的 fake board 跑，確認每個場景能跑完、寫出報告，
 並在該失敗時失敗。`TestRunRealCardout` 會建置 `cardout`，再以真實門檻對它跑 `sse_fanout`、`concurrent_writes` 與
 `webhook`（有 `CARDOUT_TEST_PG_DSN` 時也跑 PostgreSQL），只有設了 `CARDOUT_STRESS_REAL=1` 才執行，否則跳過；它建置到
 `$TMPDIR/cardout-stress-test-*` 的 binary 會在這個 package 的測試結束後刪除：
 
 ```sh
-CARDOUT_STRESS_REAL=1 go test -run TestRunRealCardout -v ./cmd/cardout-stress/
+CARDOUT_STRESS_REAL=1 go test -run TestRunRealCardout -v ./tests/stress/
 ```
 
 ## 覆蓋率
 
-`make cover` 執行 `scripts/coverage.sh`，以下任一項低於 85% 就失敗：
+`make cover` 執行每一層的覆蓋率 gate。有 Go 程式碼的層以 `tests/cover.sh` 檢查自己的 package，`web` 另外執行
+JavaScript 測試；以下任一項低於 85% 就失敗：
 
-- 每個有測試的 Go package，以 `go test -race -cover ./...` 印出的數字為準；
-- Go 整體，取自 `go tool cover -func=coverage.out`；
-- 網頁介面的行覆蓋率，取自 `node --test --experimental-test-coverage --test-coverage-lines=85 web/static/js/`。
+- 每個有測試的 Go package，以該層 `go test -race -cover ./...` 印出的數字為準；
+- 該層的 Go 整體，取自 `go tool cover -func=coverage.out`；
+- `web/static/js` 的行覆蓋率，取自在 `web/` 執行的 `node --test --experimental-test-coverage
+--test-coverage-lines=85 --test-coverage-include='static/js/**' tests/`。
 
 腳本會列出每個未達標的 package，然後以非零值結束。測試以 race detector 執行，因此任何 package 的 data race 也會讓
 gate 失敗，Go 測試也會跑得較久。`make test` 會執行它，因此每次 push 時 CI 都會檢查。release tag 只在整個 CI 通過後才會
 發佈。
 `COVER_MIN=90 make cover` 可試別的門檻；要改預設值，請連同能達到它的測試一起改。
-`COVER_PROFILE` 指定 Go profile 的檔名，預設為 `coverage.out`。
+`COVER_PROFILE` 指定 Go profile 的檔名，預設為該層目錄下的 `coverage.out`。
 
 想知道某個 package 漏測哪裡，打開 gate 留下的 Go profile：
 
 ```bash
-make cover
+make -C internal cover
+cd internal
 go tool cover -func=coverage.out | sort -k3 -n | head   # 覆蓋率最低的函式
 go tool cover -html=coverage.out                        # 在瀏覽器逐行查看
 ```
