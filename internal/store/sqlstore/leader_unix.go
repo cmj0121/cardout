@@ -1,3 +1,5 @@
+// The leader lock of a SQLite file: an exclusive flock on a side file.
+
 //go:build unix
 
 package sqlstore

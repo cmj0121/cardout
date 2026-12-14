@@ -1,3 +1,5 @@
+// Filing cards from GitHub issues and keeping the issue sync's cursor.
+
 package sqlstore
 
 import (

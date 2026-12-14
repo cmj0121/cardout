@@ -1,9 +1,10 @@
+// The record of handled webhook deliveries.
+
 package sqlstore
 
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"time"
 
 	"github.com/cmj0121/cardout/internal/core"
@@ -61,14 +62,4 @@ func (s *SQL) WebhookDelivery(ctx context.Context, id string) (bool, error) {
 		return err
 	})
 	return fresh, err
-}
-
-func (s *SQL) InstallationWorkspace(ctx context.Context, id int64) (int64, error) {
-	ctx = store.Unscoped(ctx)
-	var ws int64
-	err := s.db.QueryRowContext(ctx, s.q("SELECT workspace_id FROM installations WHERE installation_id = ?"), id).Scan(&ws)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, core.Errorf(core.NotFound, "installation %d is not linked to a workspace", id)
-	}
-	return ws, err
 }

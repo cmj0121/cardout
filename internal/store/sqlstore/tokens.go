@@ -1,3 +1,5 @@
+// The agent tokens of a workspace's members.
+
 package sqlstore
 
 import (

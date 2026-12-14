@@ -1,3 +1,5 @@
+// The per-repository overview of card counts and blocked cards.
+
 package sqlstore
 
 import (

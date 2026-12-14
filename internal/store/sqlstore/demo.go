@@ -1,3 +1,5 @@
+// Seeding an empty database with the demo board.
+
 package sqlstore
 
 import (

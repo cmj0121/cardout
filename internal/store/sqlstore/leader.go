@@ -1,3 +1,5 @@
+// The leader lock that keeps a second cardout process from writing the same database.
+
 package sqlstore
 
 import (

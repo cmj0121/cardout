@@ -1,3 +1,5 @@
+// Sealing tokens with each workspace's data key, and re-sealing them when the secret changes.
+
 package sqlstore
 
 import (

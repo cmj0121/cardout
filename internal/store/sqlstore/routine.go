@@ -1,3 +1,5 @@
+// Routine cards: starting a merged or closed one over as a new round.
+
 package sqlstore
 
 import (

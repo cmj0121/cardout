@@ -1,3 +1,5 @@
+// The migrations SQLite needs in Go, as it cannot alter a table's constraints in place.
+
 package sqlstore
 
 import (

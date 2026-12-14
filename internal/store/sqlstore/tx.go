@@ -1,0 +1,162 @@
+// The read and write transactions every query runs in, their locks and their error mapping.
+
+package sqlstore
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"io"
+	"strings"
+
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/cmj0121/cardout/internal/core"
+)
+
+type querier interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+func (s *SQL) stamp() string { return s.now().UTC().Format(core.TimeLayout) }
+
+// q rewrites a query's placeholders for the dialect; every SQL string with ? placeholders goes through it.
+func (s *SQL) q(query string) string { return s.d.rebind(query) }
+
+// write runs fn in one write transaction holding the lock on key: a repo hash,
+// reposLock for repo-wide changes, or sessionsLock for accounts and sessions. Locks
+// taken inside fn follow the order workspacesLock, tokensLock, reposLock, sessionsLock, repo hash.
+// A write in a workspace ctx is scoped to fails with ReadOnly while that workspace is read
+// only, unless ctx carries AllowReadOnly; writeAlways is the exceptions' entry point.
+func (s *SQL) write(ctx context.Context, key string, fn func(tx *sql.Tx) error) error {
+	return s.writeTx(ctx, key, true, 0, fn)
+}
+
+// writeIn is write for a change to workspace, which the read-only check covers too, whatever
+// ctx is scoped to: the methods naming their workspace may run unscoped (OAuth's token grant).
+func (s *SQL) writeIn(ctx context.Context, workspace int64, key string, fn func(tx *sql.Tx) error) error {
+	return s.writeTx(ctx, key, true, workspace, fn)
+}
+
+// writeAlways is write without the read-only check, for the changes a read-only workspace
+// still takes: removing repositories, members and agent tokens, deleting the workspace,
+// changing plans and noting a token's use. Each caller is listed in readonly.go.
+func (s *SQL) writeAlways(ctx context.Context, key string, fn func(tx *sql.Tx) error) error {
+	return s.writeTx(ctx, key, false, 0, fn)
+}
+
+func (s *SQL) writeTx(ctx context.Context, key string, gate bool, workspace int64, fn func(tx *sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := s.fenced(ctx, tx); err != nil {
+		rollback(tx)
+		return err
+	}
+	if err := s.scope(ctx, tx); err != nil {
+		rollback(tx)
+		return err
+	}
+	if err := s.d.lock(ctx, tx, key); err != nil {
+		rollback(tx)
+		return pgCode(err)
+	}
+	if gate {
+		if err := s.notReadOnly(ctx, tx, workspace); err != nil {
+			rollback(tx)
+			return err
+		}
+	}
+	if err := fn(tx); err != nil {
+		rollback(tx)
+		return pgCode(err)
+	}
+	return pgCode(tx.Commit())
+}
+
+// fenced fails with Busy when a newer leader has bumped the epoch since Open took it. The share
+// lock it reads under holds the bump off until tx ends, and a bump that committed first is the
+// row it reads, so no write of an old leader commits after the new one took over.
+func (s *SQL) fenced(ctx context.Context, tx *sql.Tx) error {
+	if s.epoch == 0 {
+		return nil
+	}
+	var epoch int64
+	if err := tx.QueryRowContext(ctx, "SELECT epoch FROM leader_fence WHERE id = 1 FOR SHARE").Scan(&epoch); err != nil {
+		return err
+	}
+	if epoch != s.epoch {
+		return core.Errorf(core.Busy, "this process is no longer the leader: another cardout process took over the database (leader epoch %d, this process holds %d)", epoch, s.epoch)
+	}
+	return nil
+}
+
+// pgCode turns a PostgreSQL unique violation (SQLSTATE 23505) into Conflict, so a
+// race the write locks miss still answers 409, and a lock wait that ran out
+// (55P03, lock_not_available) into Busy.
+func pgCode(err error) error {
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) {
+		switch pg.Code {
+		case "23505":
+			return core.Errorf(core.Conflict, "the change conflicts with an existing %s", pg.TableName)
+		case "55P03":
+			return core.Errorf(core.Busy, "the repository is busy, try again later")
+		}
+	}
+	return err
+}
+
+// read runs fn in one read-only transaction so its statements see one snapshot.
+// Only public entry points call it; helpers take the caller's querier, as a nested
+// transaction would deadlock SQLite's single connection.
+func (s *SQL) read(ctx context.Context, fn func(q querier) error) error {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return err
+	}
+	defer rollback(tx)
+	if err := s.scope(ctx, tx); err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// closeQuietly closes c where its error adds nothing: on a path that already returns an
+// error, or for rows a full read has already closed, whose failure rows.Err reports.
+func closeQuietly(c io.Closer) { _ = c.Close() }
+
+// rollback ends tx on a path that already returns an error, or after Commit, where it only
+// answers sql.ErrTxDone; either way its error adds nothing.
+func rollback(tx *sql.Tx) { _ = tx.Rollback() }
+
+// reposLock is the write lock of changes that span repositories, such as claiming a URL.
+const reposLock = "repos"
+
+// cardLock is the write lock of a card: its repo hash, parsed from the key.
+// A malformed key cannot name a card, so it locks itself and the lookup fails.
+func cardLock(key string) string {
+	rest, ok := strings.CutPrefix(key, "CO-")
+	if hash, _, ok2 := strings.Cut(rest, "-"); ok && ok2 && core.ValidHash(hash) {
+		return hash
+	}
+	return key
+}
+
+// mustAffect fails with NotFound when an update matched no row.
+func mustAffect(res sql.Result, err error, format string, args ...any) error {
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n == 0 {
+		err = core.Errorf(core.NotFound, format, args...)
+	}
+	return err
+}
