@@ -37,7 +37,9 @@ repository first.
   `↓` opens it on its first item (`↑` on its last), the arrow keys, Home and End move between items, Escape or
   picking an item closes it with focus back on its button, and Tab out of it closes it. A live redraw keeps focus
   on the button.
-- The board updates live: when an agent files, picks or moves a card over MCP, it shows up without a reload. The
+- The board updates live: when an agent files, picks or moves a card over MCP, it shows up without a reload. A
+  change that names every card it touched makes the board read only those cards again, with the cards that follow
+  from them; any other change, and each reconnect, reads the whole board. The
   navbar's badge reads "Live" while the event stream is connected, "Reconnecting…" while it is not, and "Paused"
   while the tab is hidden. Each visible board tab keeps one live connection, and browsers allow about six HTTP/1.1
   connections per origin, so with many board windows open at once later requests wait; hidden tabs release theirs.
