@@ -1,4 +1,4 @@
-package server
+package mcpapi_test
 
 import (
 	"context"
@@ -7,8 +7,11 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/cmj0121/cardout/internal/ui/mcpapi"
+
 	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
+	"github.com/cmj0121/cardout/internal/ui/server/uitest"
 )
 
 // proposalBlock is the fenced json block of task proposals a failed goal verification leaves.
@@ -18,12 +21,12 @@ var proposalBlock = regexp.MustCompile("(?s)```json\n(.*?)\n```")
 // goals offers it once its tasks merged, a failed check blocks it with task proposals that
 // card_file_tree files as they are, and once those merge a passed check merges the story.
 func TestMCPGoalVerification(t *testing.T) {
-	fastWait(t)
+	mcpapi.FastWait(t)
 	st := apptest.OpenStore(t)
-	sess := mcpSession(t, mcpServerOn(t, st).URL)
+	sess := uitest.MCPSession(t, uitest.MCPServerOn(t, st).URL)
 	ctx := context.Background()
-	call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/a"})
-	tree := call[core.Node](t, sess, "card_file_tree", map[string]any{"agent": "bot", "repo": apptest.RepoA, "root": map[string]any{
+	uitest.Call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/a"})
+	tree := uitest.Call[core.Node](t, sess, "card_file_tree", map[string]any{"agent": "bot", "repo": apptest.RepoA, "root": map[string]any{
 		"type": "story", "subject": "s", "ac": []string{"the feature works", "it is documented"},
 		"children": []map[string]any{
 			{"type": "task", "subject": "build", "ac": []string{"built"}},
@@ -49,21 +52,21 @@ func TestMCPGoalVerification(t *testing.T) {
 			m["goals"] = true
 		}
 		var keys []string
-		for _, c := range call[cardListOut](t, sess, "card_wait", m).Cards {
+		for _, c := range uitest.Call[mcpapi.CardListOut](t, sess, "card_wait", m).Cards {
 			keys = append(keys, c.Key)
 		}
 		return keys
 	}
 	pick := func() string {
 		t.Helper()
-		out := call[pickOut](t, sess, "card_pick", map[string]any{"agent": "claude-1", "key": story})
+		out := uitest.Call[mcpapi.PickOut](t, sess, "card_pick", map[string]any{"agent": "claude-1", "key": story})
 		if out.Status != "verifying" || out.PickToken == "" {
 			t.Fatalf("pick of the story = %s, token %v", out.Status, out.PickToken != "")
 		}
 		return out.PickToken
 	}
 
-	callFail(t, sess, "card_pick", map[string]any{"agent": "claude-1", "key": story}, "forbidden")
+	uitest.CallFail(t, sess, "card_pick", map[string]any{"agent": "claude-1", "key": story}, "forbidden")
 	merge(tasks...)
 	if got := wait(false); len(got) != 0 {
 		t.Fatalf("card_wait without goals = %v", got)
@@ -74,13 +77,13 @@ func TestMCPGoalVerification(t *testing.T) {
 
 	token := pick()
 	holder := map[string]any{"agent": "claude-1", "key": story, "pick_token": token, "text": "gap"}
-	callFail(t, sess, "card_fail", holder, "invalid")
+	uitest.CallFail(t, sess, "card_fail", holder, "invalid")
 	gaps := "## 未達成的 AC\n\n- `it is documented`：沒有文件。\n\n## 建議補的 task\n\n```json\n" +
 		`[{"type":"task","subject":"Document the feature","summary":"The story's second AC needs docs.","ac":["docs/feature.md describes it"],"depends_on":["` + tasks[0] + `"]}]` +
 		"\n```"
 	holder["text"] = gaps
-	blocked := call[core.Card](t, sess, "card_block", holder)
-	if blocked.Status != "blocked" || len(call[core.Node](t, sess, "card_tree", map[string]any{"key": story}).Children) != 2 {
+	blocked := uitest.Call[core.Card](t, sess, "card_block", holder)
+	if blocked.Status != "blocked" || len(uitest.Call[core.Node](t, sess, "card_tree", map[string]any{"key": story}).Children) != 2 {
 		t.Fatalf("blocked story = %s; nothing may be filed for it", blocked.Status)
 	}
 	if got := wait(true); len(got) != 0 {
@@ -92,7 +95,7 @@ func TestMCPGoalVerification(t *testing.T) {
 	if m == nil {
 		t.Fatal("the block comment has no json proposals")
 	}
-	var proposals []treeIn
+	var proposals []mcpapi.TreeIn
 	if err := json.Unmarshal([]byte(m[1]), &proposals); err != nil || len(proposals) == 0 {
 		t.Fatalf("proposals %q: %v", m[1], err)
 	}
@@ -103,13 +106,13 @@ func TestMCPGoalVerification(t *testing.T) {
 		if err := json.Unmarshal(raw, &root); err != nil {
 			t.Fatal(err)
 		}
-		n := call[core.Node](t, sess, "card_file_tree", map[string]any{"agent": "bot", "repo": apptest.RepoA, "parent": story, "root": root})
+		n := uitest.Call[core.Node](t, sess, "card_file_tree", map[string]any{"agent": "bot", "repo": apptest.RepoA, "parent": story, "root": root})
 		if n.Card.Subject != p.Subject || !slices.Equal(n.Card.AC, p.AC) || !slices.Equal(n.Card.DependsOn, p.DependsOn) {
 			t.Fatalf("filed proposal = %+v, want %+v", n.Card, p)
 		}
 		filed = append(filed, n.Card.Key)
 	}
-	if c := call[core.Card](t, sess, "card_get", map[string]any{"key": story}); c.Status != "queued" {
+	if c := uitest.Call[core.Card](t, sess, "card_get", map[string]any{"key": story}); c.Status != "queued" {
 		t.Fatalf("story after its gaps were filed = %s, want queued", c.Status)
 	}
 
@@ -118,7 +121,7 @@ func TestMCPGoalVerification(t *testing.T) {
 		t.Fatalf("card_wait after the new task merged = %v", got)
 	}
 	token = pick()
-	passed := call[core.Card](t, sess, "card_pass", map[string]any{"agent": "claude-1", "key": story, "pick_token": token, "text": "- the feature works: yes\n- it is documented: yes"})
+	passed := uitest.Call[core.Card](t, sess, "card_pass", map[string]any{"agent": "claude-1", "key": story, "pick_token": token, "text": "- the feature works: yes\n- it is documented: yes"})
 	if passed.Status != "merged" || passed.Pick != nil {
 		t.Fatalf("passed story = %s, pick %+v", passed.Status, passed.Pick)
 	}
@@ -128,17 +131,17 @@ func TestMCPGoalVerification(t *testing.T) {
 // or planning only when asked, under the same queued_by rule as a task, never a goal with cards
 // beneath it, and leaves the goals listing of a verifying story unchanged.
 func TestMCPCardWaitPlan(t *testing.T) {
-	fastWait(t)
+	mcpapi.FastWait(t)
 	st := apptest.OpenStore(t)
-	sess := mcpSession(t, mcpServerOn(t, st).URL)
+	sess := uitest.MCPSession(t, uitest.MCPServerOn(t, st).URL)
 	ctx := context.Background()
-	call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/a"})
+	uitest.Call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "bot", "url": "https://example.invalid/t/a"})
 	file := func(typ string) string {
 		t.Helper()
-		return call[core.Card](t, sess, "card_file", map[string]any{"agent": "bot", "repo": apptest.RepoA, "type": typ, "subject": typ, "ac": []string{"ok"}}).Key
+		return uitest.Call[core.Card](t, sess, "card_file", map[string]any{"agent": "bot", "repo": apptest.RepoA, "type": typ, "subject": typ, "ac": []string{"ok"}}).Key
 	}
 	humanEpic, botStory, pickedEpic := file("epic"), file("story"), file("epic")
-	tree := call[core.Node](t, sess, "card_file_tree", map[string]any{"agent": "bot", "repo": apptest.RepoA, "root": map[string]any{
+	tree := uitest.Call[core.Node](t, sess, "card_file_tree", map[string]any{"agent": "bot", "repo": apptest.RepoA, "root": map[string]any{
 		"type": "story", "subject": "full", "ac": []string{"ok"},
 		"children": []map[string]any{{"type": "task", "subject": "build", "ac": []string{"built"}}},
 	}})
@@ -152,14 +155,14 @@ func TestMCPCardWaitPlan(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if out := call[pickOut](t, sess, "card_pick", map[string]any{"agent": "claude-1", "key": pickedEpic}); out.PickToken == "" {
+	if out := uitest.Call[mcpapi.PickOut](t, sess, "card_pick", map[string]any{"agent": "claude-1", "key": pickedEpic}); out.PickToken == "" {
 		t.Fatalf("pick of the empty epic = %s, no token", out.Status)
 	}
 	wait := func(args map[string]any) []string {
 		t.Helper()
 		args["repo"], args["timeout_seconds"] = apptest.RepoA, 1
 		var keys []string
-		for _, c := range call[cardListOut](t, sess, "card_wait", args).Cards {
+		for _, c := range uitest.Call[mcpapi.CardListOut](t, sess, "card_wait", args).Cards {
 			keys = append(keys, c.Key)
 		}
 		return keys

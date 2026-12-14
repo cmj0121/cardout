@@ -1,4 +1,4 @@
-package server
+package httpapi_test
 
 import (
 	"context"
@@ -11,16 +11,21 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cmj0121/cardout/internal/ui/httpapi"
+
 	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/app/repocreds"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
+	"github.com/cmj0121/cardout/internal/ui/auth"
+	"github.com/cmj0121/cardout/internal/ui/server"
+	"github.com/cmj0121/cardout/internal/ui/server/uitest"
 )
 
-// installAPI is octocat's GitHub: its sign-in reaches the installations in installs, and it is
+// installAPI is uitest.Octocat's GitHub: its sign-in reaches the installations in installs, and it is
 // an active admin of the organizations in admins; orgErr fails every membership read.
 type installAPI struct {
-	fakeGitHubAPI
+	uitest.GitHub
 	installs []gitsrc.UserInstallation
 	admins   map[string]bool
 	orgErr   error
@@ -44,7 +49,7 @@ func (f *installAPI) UserInstallations(_ context.Context, token string) ([]gitsr
 }
 
 type installEnv struct {
-	*authEnv
+	*uitest.Auth
 	api    *installAPI
 	app    *apptest.App
 	rd     *apptest.InstallReader
@@ -55,13 +60,13 @@ func newInstallEnv(t *testing.T) *installEnv {
 	t.Helper()
 	loop, stop := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
-	api := &installAPI{fakeGitHubAPI: fakeGitHubAPI{user: octocat}, admins: map[string]bool{"octo": true},
+	api := &installAPI{GitHub: uitest.GitHub{Account: uitest.Octocat}, admins: map[string]bool{"octo": true},
 		installs: []gitsrc.UserInstallation{{ID: 7, Account: "octo", AccountID: 9919, AccountType: "Organization"}}}
 	app := &apptest.App{}
 	rd := &apptest.InstallReader{Reader: apptest.NewReader(), Private: map[string]bool{"https://github.com/octo/private": true}}
-	e := newAuthEnv(t, api, WithReader(rd), WithGitHubApp(app, "whsec_test"), WithMergeCheck(loop, &wg))
+	e := uitest.NewAuth(t, api, server.WithReader(rd), server.WithGitHubApp(app, "whsec_test"), server.WithMergeCheck(loop, &wg))
 	t.Cleanup(func() { stop(); wg.Wait() })
-	return &installEnv{authEnv: e, api: api, app: app, rd: rd, cookie: e.signIn(t)}
+	return &installEnv{Auth: e, api: api, app: app, rd: rd, cookie: e.SignIn(t)}
 }
 
 func (e *installEnv) post(t *testing.T, path, body string, cookies ...*http.Cookie) *installRec {
@@ -69,7 +74,7 @@ func (e *installEnv) post(t *testing.T, path, body string, cookies ...*http.Cook
 	if cookies == nil {
 		cookies = []*http.Cookie{e.cookie}
 	}
-	rec := e.do(t, req{method: "POST", path: path, origin: canonical, body: body, cookies: cookies})
+	rec := e.Do(t, uitest.Req{Method: "POST", Path: path, Origin: uitest.Canonical, Body: body, Cookies: cookies})
 	e.noSecret(t, rec.Body.String())
 	return &installRec{code: rec.Code, body: rec.Body.String()}
 }
@@ -83,7 +88,7 @@ type installRec struct {
 func (e *installEnv) noSecret(t *testing.T, body string) {
 	t.Helper()
 	for _, secret := range []string{apptest.AccessToken, apptest.InstToken} {
-		if strings.Contains(body, secret) || strings.Contains(e.logs.String(), secret) {
+		if strings.Contains(body, secret) || strings.Contains(e.Logs.String(), secret) {
 			t.Fatalf("a token leaked into a response or the log: %s", body)
 		}
 	}
@@ -121,7 +126,7 @@ func wantInstallCode(t *testing.T, rec *installRec, status int, code string) {
 
 func (e *installEnv) installation(t *testing.T, ws int64) (core.Installation, bool) {
 	t.Helper()
-	in, err := e.st.WorkspaceInstallation(context.Background(), ws)
+	in, err := e.St.WorkspaceInstallation(context.Background(), ws)
 	if core.CodeOf(err) == core.NotFound {
 		return in, false
 	}
@@ -135,12 +140,12 @@ func TestInstallationLink(t *testing.T) {
 	e := newInstallEnv(t)
 
 	state := e.start(t, "/api/v1")
-	rec := e.do(t, req{path: appSetupPath + "?installation_id=7&setup_action=install&state=" + state})
+	rec := e.Do(t, uitest.Req{Path: httpapi.AppSetupPath + "?installation_id=7&setup_action=install&state=" + state})
 	if want := "/#/repo/settings/members?installation_id=7&state=" + state; rec.Code != http.StatusFound || rec.Header().Get("Location") != want {
 		t.Fatalf("setup = %d %s", rec.Code, rec.Header().Get("Location"))
 	}
 
-	// an installation octocat's own sign-in does not reach: forbidden, nothing written
+	// an installation uitest.Octocat's own sign-in does not reach: forbidden, nothing written
 	wantInstallCode(t, e.link(t, "/api/v1", 99, state), http.StatusConflict, "forbidden")
 	if in, ok := e.installation(t, core.DefaultWorkspace); ok {
 		t.Fatalf("a refused link wrote %+v", in)
@@ -149,7 +154,7 @@ func TestInstallationLink(t *testing.T) {
 	wantInstallCode(t, e.link(t, "/api/v1", 7, state), http.StatusConflict, "forbidden")
 
 	// a state of another session, or another workspace, links nothing
-	other := e.signIn(t)
+	other := e.SignIn(t)
 	wantInstallCode(t, e.link(t, "/api/v1", 7, e.start(t, "/api/v1", other)), http.StatusConflict, "forbidden")
 	wantInstallCode(t, e.link(t, "/api/v1", 7, "deadbeef"), http.StatusConflict, "forbidden")
 
@@ -158,16 +163,16 @@ func TestInstallationLink(t *testing.T) {
 	if rec2.code != http.StatusOK || json.Unmarshal([]byte(rec2.body), &in) != nil || in.ID != 7 || in.Account != "octo" {
 		t.Fatalf("link = %d %s", rec2.code, rec2.body)
 	}
-	got := e.do(t, req{path: "/api/v1/installation", cookies: []*http.Cookie{e.cookie}})
+	got := e.Do(t, uitest.Req{Path: "/api/v1/installation", Cookies: []*http.Cookie{e.cookie}})
 	if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), `"configured":true`) || !strings.Contains(got.Body.String(), `"installationId":7`) {
 		t.Fatalf("status = %d %s", got.Code, got.Body.String())
 	}
 
-	// the same installation, linked again from another workspace octocat owns: conflict
-	apptest.ExecAt(t, e.dbPath, "INSERT INTO workspaces (slug, name, created_at) VALUES ('acme', 'Acme', 't')")
-	apptest.ExecAt(t, e.dbPath, "INSERT INTO members (workspace_id, user_id, login, role) SELECT id, 583231, 'octocat', 'owner' FROM workspaces WHERE slug = 'acme'")
+	// the same installation, linked again from another workspace uitest.Octocat owns: conflict
+	apptest.ExecAt(t, e.DBPath, "INSERT INTO workspaces (slug, name, created_at) VALUES ('acme', 'Acme', 't')")
+	apptest.ExecAt(t, e.DBPath, "INSERT INTO members (workspace_id, user_id, login, role) SELECT id, 583231, 'uitest.Octocat', 'owner' FROM workspaces WHERE slug = 'acme'")
 	state = e.start(t, "/api/v1/w/acme")
-	rec = e.do(t, req{path: appSetupPath + "?installation_id=7&setup_action=install&state=" + state})
+	rec = e.Do(t, uitest.Req{Path: httpapi.AppSetupPath + "?installation_id=7&setup_action=install&state=" + state})
 	if loc := rec.Header().Get("Location"); !strings.HasPrefix(loc, "/#/w/acme/repo/settings/members?") {
 		t.Fatalf("setup of acme = %s", loc)
 	}
@@ -184,13 +189,13 @@ func TestInstallationLink(t *testing.T) {
 func TestInstallationLinkNeedsGitHubAdmin(t *testing.T) {
 	e := newInstallEnv(t)
 	e.api.installs = append(e.api.installs,
-		gitsrc.UserInstallation{ID: 8, Account: "octocat", AccountID: octocat.ID, AccountType: "User"},
+		gitsrc.UserInstallation{ID: 8, Account: "octocat", AccountID: uitest.Octocat.ID, AccountType: "User"},
 		gitsrc.UserInstallation{ID: 9, Account: "hubot", AccountID: 1, AccountType: "User"},
 		gitsrc.UserInstallation{ID: 10, Account: "bigcorp", AccountID: 2, AccountType: "Enterprise"},
 	)
 
-	// octocat is a plain member of octo: GET /user/installations lists installation 7 all the
-	// same, since octocat reaches one of its repositories
+	// uitest.Octocat is a plain member of octo: GET /user/installations lists installation 7 all the
+	// same, since uitest.Octocat reaches one of its repositories
 	e.api.admins["octo"] = false
 	wantInstallCode(t, e.link(t, "/api/v1", 7, e.start(t, "/api/v1")), http.StatusConflict, "forbidden")
 	if in, ok := e.installation(t, core.DefaultWorkspace); ok {
@@ -212,7 +217,7 @@ func TestInstallationLinkNeedsGitHubAdmin(t *testing.T) {
 		t.Fatalf("a refused link wrote %+v", in)
 	}
 
-	// octocat's own installation links
+	// uitest.Octocat's own installation links
 	if rec := e.link(t, "/api/v1", 8, e.start(t, "/api/v1")); rec.code != http.StatusOK {
 		t.Fatalf("own installation = %d %s", rec.code, rec.body)
 	}
@@ -229,43 +234,43 @@ func TestInstallationLinkNeedsGitHubAdmin(t *testing.T) {
 func TestInstallationLinkNeedsAManagerOnTheBoard(t *testing.T) {
 	e := newInstallEnv(t)
 	// without a session, or from a script without an Origin
-	wantInstallCode(t, e.post(t, "/api/v1/installation/start", "", &http.Cookie{Name: sessionCookie, Value: "nope"}), http.StatusUnauthorized, "unauthorized")
-	rec := e.do(t, req{method: "POST", path: "/api/v1/installation/start"})
+	wantInstallCode(t, e.post(t, "/api/v1/installation/start", "", &http.Cookie{Name: auth.SessionCookie, Value: "nope"}), http.StatusUnauthorized, "unauthorized")
+	rec := e.Do(t, uitest.Req{Method: "POST", Path: "/api/v1/installation/start"})
 	wantInstallCode(t, &installRec{rec.Code, rec.Body.String()}, http.StatusConflict, "forbidden")
 
-	apptest.ExecAt(t, e.dbPath, "INSERT INTO workspaces (slug, name, created_at) VALUES ('acme', 'Acme', 't')")
-	apptest.ExecAt(t, e.dbPath, "INSERT INTO members (workspace_id, user_id, login, role) SELECT id, 583231, 'octocat', 'member' FROM workspaces WHERE slug = 'acme'")
+	apptest.ExecAt(t, e.DBPath, "INSERT INTO workspaces (slug, name, created_at) VALUES ('acme', 'Acme', 't')")
+	apptest.ExecAt(t, e.DBPath, "INSERT INTO members (workspace_id, user_id, login, role) SELECT id, 583231, 'uitest.Octocat', 'member' FROM workspaces WHERE slug = 'acme'")
 	wantInstallCode(t, e.post(t, "/api/v1/w/acme/installation/start", ""), http.StatusConflict, "forbidden")
-	rec = e.do(t, req{path: "/api/v1/w/acme/installation", cookies: []*http.Cookie{e.cookie}})
+	rec = e.Do(t, uitest.Req{Path: "/api/v1/w/acme/installation", Cookies: []*http.Cookie{e.cookie}})
 	wantInstallCode(t, &installRec{rec.Code, rec.Body.String()}, http.StatusConflict, "forbidden")
 	wantInstallCode(t, e.post(t, "/api/v1/w/nope/installation/start", ""), http.StatusNotFound, "not_found")
 
 	// an unknown or expired state goes back to the board with an error
-	rec = e.do(t, req{path: appSetupPath + "?installation_id=7&state=nope"})
+	rec = e.Do(t, uitest.Req{Path: httpapi.AppSetupPath + "?installation_id=7&state=nope"})
 	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/#/repo/settings/members?appError=state" {
 		t.Fatalf("setup with a bad state = %d %s", rec.Code, rec.Header().Get("Location"))
 	}
 	state := e.start(t, "/api/v1")
-	rec = e.do(t, req{path: appSetupPath + "?setup_action=request&state=" + state})
+	rec = e.Do(t, uitest.Req{Path: httpapi.AppSetupPath + "?setup_action=request&state=" + state})
 	if rec.Header().Get("Location") != "/#/repo/settings/members?appError=requested" {
 		t.Fatalf("setup of a requested install = %s", rec.Header().Get("Location"))
 	}
 }
 
 func TestInstallationNotConfigured(t *testing.T) {
-	e := newAuthEnv(t, &installAPI{fakeGitHubAPI: fakeGitHubAPI{user: octocat}})
-	cookie := e.signIn(t)
-	rec := e.do(t, req{path: "/api/v1/installation", origin: canonical, cookies: []*http.Cookie{cookie}})
+	e := uitest.NewAuth(t, &installAPI{GitHub: uitest.GitHub{Account: uitest.Octocat}})
+	cookie := e.SignIn(t)
+	rec := e.Do(t, uitest.Req{Path: "/api/v1/installation", Origin: uitest.Canonical, Cookies: []*http.Cookie{cookie}})
 	if rec.Code != http.StatusOK || rec.Body.String() != `{"configured":false,"installation":null}` {
 		t.Fatalf("status = %d %s", rec.Code, rec.Body.String())
 	}
 	for _, path := range []string{"/api/v1/installation/start", "/api/v1/installation"} {
-		rec := e.do(t, req{method: "POST", path: path, origin: canonical, body: `{"installationId":7,"state":"x"}`, cookies: []*http.Cookie{cookie}})
+		rec := e.Do(t, uitest.Req{Method: "POST", Path: path, Origin: uitest.Canonical, Body: `{"installationId":7,"state":"x"}`, Cookies: []*http.Cookie{cookie}})
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("%s = %d %s", path, rec.Code, rec.Body.String())
 		}
 	}
-	if rec := e.do(t, req{path: appSetupPath + "?installation_id=7&state=x"}); rec.Code != http.StatusNotFound {
+	if rec := e.Do(t, uitest.Req{Path: httpapi.AppSetupPath + "?installation_id=7&state=x"}); rec.Code != http.StatusNotFound {
 		t.Fatalf("setup = %d", rec.Code)
 	}
 }
@@ -278,7 +283,7 @@ func TestInstallationReadsPrivateRepo(t *testing.T) {
 	const priv = "https://github.com/octo/private"
 	e.rd.SetFile(priv, "version: 1\nverify:\n  - make test\n")
 	e.rd.Push(priv, gitsrc.Commit{SHA: apptest.SHA(1), At: time.Now()})
-	repo, err := e.st.CreateRepo(ctx, core.NewRepo{URL: priv})
+	repo, err := e.St.CreateRepo(ctx, core.NewRepo{URL: priv})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +306,7 @@ func TestInstallationReadsPrivateRepo(t *testing.T) {
 	if r.ReadStatus != core.ReadOK || r.HasToken {
 		t.Fatalf("after the link = %s, hasToken %v", r.ReadStatus, r.HasToken)
 	}
-	rules, err := e.st.GetRules(ctx, repo.Hash)
+	rules, err := e.St.GetRules(ctx, repo.Hash)
 	if err != nil || len(rules.Verify) != 1 || rules.Verify[0] != "make test" {
 		t.Fatalf("rules = %+v, %v", rules, err)
 	}
@@ -320,7 +325,7 @@ func TestInstallationReadsPrivateRepo(t *testing.T) {
 	}
 
 	// a repository the installation does not cover keeps reading anonymously
-	pub, err := e.st.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/public"})
+	pub, err := e.St.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/public"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,18 +344,18 @@ func TestInstallationReadsPrivateRepo(t *testing.T) {
 func TestInstallationReportsClientID(t *testing.T) {
 	e := newInstallEnv(t)
 	e.app.AppClientID = "Iv23liAPPCLIENT"
-	rec := e.do(t, req{path: "/api/v1/installation", cookies: []*http.Cookie{e.cookie}})
+	rec := e.Do(t, uitest.Req{Path: "/api/v1/installation", Cookies: []*http.Cookie{e.cookie}})
 	var got map[string]any
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil ||
 		got["clientId"] != repocreds.StateMismatch || got["appClientId"] != "Iv23liAP…" || got["signInClientId"] != "Iv1.test…" {
 		t.Fatalf("status = %d %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(e.logs.String(), `"level":"error"`) {
-		t.Fatalf("no error logged: %s", e.logs)
+	if !strings.Contains(e.Logs.String(), `"level":"error"`) {
+		t.Fatalf("no error logged: %s", e.Logs)
 	}
 
 	ok := newInstallEnv(t)
-	rec = ok.do(t, req{path: "/api/v1/installation", cookies: []*http.Cookie{ok.cookie}})
+	rec = ok.Do(t, uitest.Req{Path: "/api/v1/installation", Cookies: []*http.Cookie{ok.cookie}})
 	if !strings.Contains(rec.Body.String(), `"clientId":"match"`) || strings.Contains(rec.Body.String(), "appClientId") {
 		t.Fatalf("status = %d %s", rec.Code, rec.Body.String())
 	}

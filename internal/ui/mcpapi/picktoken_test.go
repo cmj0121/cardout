@@ -1,54 +1,29 @@
-package server
+package mcpapi_test
 
 import (
-	"bytes"
 	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
+
+	"github.com/cmj0121/cardout/internal/ui/mcpapi"
 
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
+	"github.com/cmj0121/cardout/internal/ui/server/uitest"
 )
 
-// lockedBuffer is a bytes.Buffer safe for the server's concurrent log writes.
-type lockedBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *lockedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *lockedBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
-
 // pickTokenServer serves MCP and the REST API over one store, logging at debug level into logs.
-func pickTokenServer(t *testing.T) (*httptest.Server, *lockedBuffer) {
+func pickTokenServer(t *testing.T) (*httptest.Server, *apptest.LogBuf) {
 	t.Helper()
-	logs := &lockedBuffer{}
+	logs := &apptest.LogBuf{}
 	logger := zerolog.New(logs).Level(zerolog.DebugLevel)
-	srv := httptest.NewUnstartedServer(nil)
-	guard, err := hostGuard(newTestServer(logger, apptest.OpenStore(t)), srv.Listener.Addr().String(), "", logger)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv.Config.Handler = securityHeaders(guard)
-	srv.Start()
-	t.Cleanup(srv.Close)
-	return srv, logs
+	return uitest.Serve(t, logger, uitest.NewServer(logger, apptest.OpenStore(t))), logs
 }
 
 // rest sends a REST request as the board's person and returns the status and body.
@@ -77,7 +52,7 @@ var holderTools = []string{
 
 func TestMCPHolderToolsRequirePickToken(t *testing.T) {
 	srv, _ := pickTokenServer(t)
-	sess := mcpSession(t, srv.URL)
+	sess := uitest.MCPSession(t, srv.URL)
 	res, err := sess.ListTools(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -101,7 +76,7 @@ func TestMCPHolderToolsRequirePickToken(t *testing.T) {
 
 func TestMCPPickTokenGuardsHolderTools(t *testing.T) {
 	srv, logs := pickTokenServer(t)
-	sess := mcpSession(t, srv.URL)
+	sess := uitest.MCPSession(t, srv.URL)
 	const agent = "claude-1"
 	a := func(kv ...any) map[string]any {
 		m := map[string]any{"agent": agent}
@@ -110,22 +85,22 @@ func TestMCPPickTokenGuardsHolderTools(t *testing.T) {
 		}
 		return m
 	}
-	call[core.Repo](t, sess, "repo_register", a("name", "A", "url", "https://example.invalid/t/a"))
+	uitest.Call[core.Repo](t, sess, "repo_register", a("name", "A", "url", "https://example.invalid/t/a"))
 	for range 2 {
-		call[core.Card](t, sess, "card_file", a("repo", apptest.RepoA, "type", "task", "subject", "t", "ac", []string{"done"}))
+		uitest.Call[core.Card](t, sess, "card_file", a("repo", apptest.RepoA, "type", "task", "subject", "t", "ac", []string{"done"}))
 	}
 	key := apptest.KeyA(1)
 	if code, body := rest(t, srv, "POST", "/api/v1/cards/"+key+"/queue", `{}`); code != http.StatusOK {
 		t.Fatalf("REST queue = %d %s", code, body)
 	}
-	events := openEvents(t, srv.URL, apptest.RepoA)
+	events := uitest.OpenEvents(t, srv.URL, apptest.RepoA)
 
-	picked := call[pickOut](t, sess, "card_pick", a("key", key))
+	picked := uitest.Call[mcpapi.PickOut](t, sess, "card_pick", a("key", key))
 	tok := picked.PickToken
 	if tok == "" || picked.Pick == nil || picked.Pick.Agent != agent {
 		t.Fatalf("card_pick = %+v", picked)
 	}
-	if b := events.next(t); strings.Contains(b, tok) {
+	if b := events.Next(t); strings.Contains(b, tok) {
 		t.Fatalf("SSE event after pick carries the token: %q", b)
 	}
 
@@ -141,8 +116,8 @@ func TestMCPPickTokenGuardsHolderTools(t *testing.T) {
 	const forged = "forged-token"
 	for _, name := range holderTools {
 		for _, bad := range []string{"", forged, tok[:len(tok)-1]} {
-			res := callTool(t, sess, name, h(bad, args[name]...))
-			text := resultText(res)
+			res := uitest.CallTool(t, sess, name, h(bad, args[name]...))
+			text := uitest.ResultText(res)
 			if !res.IsError || !strings.HasPrefix(text, "forbidden: ") {
 				t.Errorf("%s with token %q: isError = %v, text = %q, want forbidden", name, bad, res.IsError, text)
 			}
@@ -150,14 +125,14 @@ func TestMCPPickTokenGuardsHolderTools(t *testing.T) {
 				t.Errorf("%s: error %q leaks a token", name, text)
 			}
 		}
-		res := callTool(t, sess, name, a(append([]any{"key", key}, args[name]...)...))
-		if !res.IsError || !strings.Contains(resultText(res), "pick_token") {
-			t.Errorf("%s without pick_token: isError = %v, text = %q", name, res.IsError, resultText(res))
+		res := uitest.CallTool(t, sess, name, a(append([]any{"key", key}, args[name]...)...))
+		if !res.IsError || !strings.Contains(uitest.ResultText(res), "pick_token") {
+			t.Errorf("%s without pick_token: isError = %v, text = %q", name, res.IsError, uitest.ResultText(res))
 		}
 	}
 
 	// Another session using the same agent name cannot act without the pick's token.
-	other := mcpSession(t, srv.URL)
+	other := uitest.MCPSession(t, srv.URL)
 	for _, step := range []struct {
 		tool string
 		kv   []any
@@ -168,24 +143,24 @@ func TestMCPPickTokenGuardsHolderTools(t *testing.T) {
 		{"card_fail", []any{"text", "red"}},
 		{"card_release", nil},
 	} {
-		callFail(t, other, step.tool, h(forged, step.kv...), "forbidden")
+		uitest.CallFail(t, other, step.tool, h(forged, step.kv...), "forbidden")
 	}
-	callFail(t, other, "card_pick", a("key", key), "conflict")
+	uitest.CallFail(t, other, "card_pick", a("key", key), "conflict")
 
 	// The holder's token still works, from its own session or any other.
 	for _, to := range []string{"planning", "processing"} {
-		if c := call[core.Card](t, sess, "card_status", h(tok, "to", to, "text", to)); c.Status != to {
+		if c := uitest.Call[core.Card](t, sess, "card_status", h(tok, "to", to, "text", to)); c.Status != to {
 			t.Fatalf("card_status %s = %s", to, c.Status)
 		}
 	}
-	if b := events.next(t); strings.Contains(b, tok) {
+	if b := events.Next(t); strings.Contains(b, tok) {
 		t.Fatalf("SSE event after a holder action carries the token: %q", b)
 	}
-	call[core.Card](t, other, "card_comment", h(tok, "text", "from a new session"))
+	uitest.Call[core.Card](t, other, "card_comment", h(tok, "text", "from a new session"))
 
 	// The token appears nowhere after the pick: not in reads, the REST API or the log.
-	reads := []string{resultText(callTool(t, sess, "card_get", map[string]any{"key": key})),
-		resultText(callTool(t, sess, "card_list", map[string]any{"repo": apptest.RepoA}))}
+	reads := []string{uitest.ResultText(uitest.CallTool(t, sess, "card_get", map[string]any{"key": key})),
+		uitest.ResultText(uitest.CallTool(t, sess, "card_list", map[string]any{"repo": apptest.RepoA}))}
 	for _, path := range []string{"/api/v1/cards/" + key, "/api/v1/repos/" + apptest.RepoA + "/cards", "/api/v1/cards/" + key + "/tree"} {
 		code, body := rest(t, srv, "GET", path, "")
 		if code != http.StatusOK {
@@ -205,7 +180,7 @@ func TestMCPPickTokenGuardsHolderTools(t *testing.T) {
 
 func TestBoardActionsNeedNoPickToken(t *testing.T) {
 	srv, _ := pickTokenServer(t)
-	sess := mcpSession(t, srv.URL)
+	sess := uitest.MCPSession(t, srv.URL)
 	const agent = "claude-1"
 	a := func(kv ...any) map[string]any {
 		m := map[string]any{"agent": agent}
@@ -214,9 +189,9 @@ func TestBoardActionsNeedNoPickToken(t *testing.T) {
 		}
 		return m
 	}
-	call[core.Repo](t, sess, "repo_register", a("name", "A", "url", "https://example.invalid/t/a"))
+	uitest.Call[core.Repo](t, sess, "repo_register", a("name", "A", "url", "https://example.invalid/t/a"))
 	for range 3 {
-		call[core.Card](t, sess, "card_file", a("repo", apptest.RepoA, "type", "task", "subject", "t", "ac", []string{"done"}))
+		uitest.Call[core.Card](t, sess, "card_file", a("repo", apptest.RepoA, "type", "task", "subject", "t", "ac", []string{"done"}))
 	}
 	post := func(key, op, body string) string {
 		t.Helper()
@@ -232,15 +207,15 @@ func TestBoardActionsNeedNoPickToken(t *testing.T) {
 	post(apptest.KeyA(3), "unqueue", `{}`)
 
 	// A person comments on and closes a card an agent holds.
-	tok := call[pickOut](t, sess, "card_pick", a("key", apptest.KeyA(1))).PickToken
+	tok := uitest.Call[mcpapi.PickOut](t, sess, "card_pick", a("key", apptest.KeyA(1))).PickToken
 	post(apptest.KeyA(1), "comments", `{"text":"from the board"}`)
 	if out := post(apptest.KeyA(1), "close", `{"text":"not needed"}`); !strings.Contains(out, `"status":"closed"`) || strings.Contains(out, tok) {
 		t.Fatalf("REST close = %s", out)
 	}
 
 	// A person unblocks a card its holder blocked.
-	tok = call[pickOut](t, sess, "card_pick", a("key", apptest.KeyA(2))).PickToken
-	call[core.Card](t, sess, "card_block", a("key", apptest.KeyA(2), "pick_token", tok, "text", "need a decision"))
+	tok = uitest.Call[mcpapi.PickOut](t, sess, "card_pick", a("key", apptest.KeyA(2))).PickToken
+	uitest.Call[core.Card](t, sess, "card_block", a("key", apptest.KeyA(2), "pick_token", tok, "text", "need a decision"))
 	if out := post(apptest.KeyA(2), "unblock", `{"to":"planning","text":"decided"}`); !strings.Contains(out, `"status":"planning"`) {
 		t.Fatalf("REST unblock = %s", out)
 	}

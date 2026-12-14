@@ -1,4 +1,4 @@
-package server
+package mcpapi_test
 
 import (
 	"context"
@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cmj0121/cardout/internal/ui/mcpapi"
+
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/app/apptest"
@@ -17,6 +19,8 @@ import (
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store/sqlstore"
+	"github.com/cmj0121/cardout/internal/ui/server"
+	"github.com/cmj0121/cardout/internal/ui/server/uitest"
 )
 
 func TestServerRunsTheIssueSync(t *testing.T) {
@@ -44,7 +48,7 @@ func TestServerRunsTheIssueSync(t *testing.T) {
 		cancel()
 		wg.Wait()
 	}()
-	h := newTestServer(zerolog.Nop(), st, WithGitHubAPI(api), WithMergeCheck(ctx, &wg))
+	h := uitest.NewServer(zerolog.Nop(), st, server.WithGitHubAPI(api), server.WithMergeCheck(ctx, &wg))
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/cards/"+key+"/comments", strings.NewReader(`{"text":"hello"}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -73,7 +77,7 @@ func TestServerRunsTheIssueSync(t *testing.T) {
 func TestWithMergeCheckJoinsOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
-	newTestServer(zerolog.Nop(), apptest.OpenStore(t), WithMergeCheck(ctx, &wg))
+	uitest.NewServer(zerolog.Nop(), apptest.OpenStore(t), server.WithMergeCheck(ctx, &wg))
 	cancel()
 	done := make(chan struct{})
 	go func() {
@@ -92,8 +96,8 @@ func TestWithMergeCheckJoinsOnCancel(t *testing.T) {
 func TestStatusRecordsVerifyBase(t *testing.T) {
 	rd := apptest.NewReader()
 	rd.Push(apptest.RepoURL, gitsrc.Commit{SHA: apptest.SHA(1)})
-	srv := mcpServerWith(t, rd)
-	sess := mcpSession(t, srv.URL)
+	srv := uitest.MCPServerWith(t, rd)
+	sess := uitest.MCPSession(t, srv.URL)
 	a := func(kv ...any) map[string]any {
 		m := map[string]any{"agent": apptest.Worker.Name}
 		for i := 0; i < len(kv); i += 2 {
@@ -101,15 +105,15 @@ func TestStatusRecordsVerifyBase(t *testing.T) {
 		}
 		return m
 	}
-	call[core.Repo](t, sess, "repo_register", a("url", apptest.RepoURL))
-	key := call[core.Card](t, sess, "card_file", a("repo", apptest.RepoA, "type", "task", "subject", "t", "ac", []string{"done"})).Key
+	uitest.Call[core.Repo](t, sess, "repo_register", a("url", apptest.RepoURL))
+	key := uitest.Call[core.Card](t, sess, "card_file", a("repo", apptest.RepoA, "type", "task", "subject", "t", "ac", []string{"done"})).Key
 	k := func(kv ...any) map[string]any { return a(append([]any{"key", key}, kv...)...) }
-	call[cardsOut](t, sess, "card_queue", k())
-	tok := call[pickOut](t, sess, "card_pick", k()).PickToken
+	uitest.Call[mcpapi.CardsOut](t, sess, "card_queue", k())
+	tok := uitest.Call[mcpapi.PickOut](t, sess, "card_pick", k()).PickToken
 	h := func(kv ...any) map[string]any { return k(append([]any{"pick_token", tok}, kv...)...) }
 	var c core.Card
 	for _, to := range []string{"planning", "processing", "verifying"} {
-		c = call[core.Card](t, sess, "card_status", h("to", to, "text", "to "+to))
+		c = uitest.Call[core.Card](t, sess, "card_status", h("to", to, "text", "to "+to))
 		if to != "verifying" && c.VerifyBase != nil {
 			t.Fatalf("%s: verify base %v", to, *c.VerifyBase)
 		}
@@ -118,13 +122,13 @@ func TestStatusRecordsVerifyBase(t *testing.T) {
 		t.Fatalf("verify base = %v", c.VerifyBase)
 	}
 
-	call[core.Card](t, sess, "card_fail", h("text", "red"))
+	uitest.Call[core.Card](t, sess, "card_fail", h("text", "red"))
 	rd.Push(apptest.RepoURL, gitsrc.Commit{SHA: apptest.SHA(2)})
-	if c = call[core.Card](t, sess, "card_status", h("to", "verifying", "text", "again")); c.VerifyBase == nil || *c.VerifyBase != apptest.SHA(1) {
+	if c = uitest.Call[core.Card](t, sess, "card_status", h("to", "verifying", "text", "again")); c.VerifyBase == nil || *c.VerifyBase != apptest.SHA(1) {
 		t.Fatalf("re-entered verify base = %v", c.VerifyBase)
 	}
 
-	call[core.Card](t, sess, "card_block", h("text", "stuck"))
+	uitest.Call[core.Card](t, sess, "card_block", h("text", "stuck"))
 	rd.SetErr(apptest.RepoURL, &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork})
 	req, err := http.NewRequest("POST", srv.URL+"/api/v1/cards/"+key+"/unblock", strings.NewReader(`{"to":"verifying","text":"retry"}`))
 	if err != nil {
@@ -139,7 +143,7 @@ func TestStatusRecordsVerifyBase(t *testing.T) {
 	if res.StatusCode != 200 {
 		t.Fatalf("unblock = %d", res.StatusCode)
 	}
-	if got := call[core.Card](t, sess, "card_get", map[string]any{"key": key}); got.Status != "verifying" || got.VerifyBase == nil || *got.VerifyBase != apptest.SHA(1) {
+	if got := uitest.Call[core.Card](t, sess, "card_get", map[string]any{"key": key}); got.Status != "verifying" || got.VerifyBase == nil || *got.VerifyBase != apptest.SHA(1) {
 		t.Fatalf("unblocked card = %s, base %v", got.Status, got.VerifyBase)
 	}
 }
@@ -147,7 +151,7 @@ func TestStatusRecordsVerifyBase(t *testing.T) {
 func TestWithMergeCheckNilWaitGroup(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	newTestServer(zerolog.Nop(), apptest.OpenStore(t), WithMergeCheck(ctx, nil))
+	uitest.NewServer(zerolog.Nop(), apptest.OpenStore(t), server.WithMergeCheck(ctx, nil))
 }
 
 // TestUnblockLandedBaseToClosed: a blocked base unblocked to closed through the API once its
@@ -155,8 +159,8 @@ func TestWithMergeCheckNilWaitGroup(t *testing.T) {
 func TestUnblockLandedBaseToClosed(t *testing.T) {
 	rd := apptest.NewReader()
 	rd.Push(apptest.RepoURL, gitsrc.Commit{SHA: apptest.SHA(1), At: time.Now()})
-	srv := mcpServerWith(t, rd)
-	sess := mcpSession(t, srv.URL)
+	srv := uitest.MCPServerWith(t, rd)
+	sess := uitest.MCPSession(t, srv.URL)
 	a := func(kv ...any) map[string]any {
 		m := map[string]any{"agent": apptest.Worker.Name}
 		for i := 0; i < len(kv); i += 2 {
@@ -164,13 +168,13 @@ func TestUnblockLandedBaseToClosed(t *testing.T) {
 		}
 		return m
 	}
-	call[core.Repo](t, sess, "repo_register", a("url", apptest.RepoURL))
+	uitest.Call[core.Repo](t, sess, "repo_register", a("url", apptest.RepoURL))
 	toks := map[string]string{}
 	var keys []string
 	for range 2 {
-		key := call[core.Card](t, sess, "card_file", a("repo", apptest.RepoA, "type", "task", "subject", "t", "ac", []string{"done"})).Key
-		call[cardsOut](t, sess, "card_queue", a("key", key))
-		toks[key] = call[pickOut](t, sess, "card_pick", a("key", key)).PickToken
+		key := uitest.Call[core.Card](t, sess, "card_file", a("repo", apptest.RepoA, "type", "task", "subject", "t", "ac", []string{"done"})).Key
+		uitest.Call[mcpapi.CardsOut](t, sess, "card_queue", a("key", key))
+		toks[key] = uitest.Call[mcpapi.PickOut](t, sess, "card_pick", a("key", key)).PickToken
 		keys = append(keys, key)
 	}
 	base, top := keys[0], keys[1]
@@ -178,11 +182,11 @@ func TestUnblockLandedBaseToClosed(t *testing.T) {
 		return a(append([]any{"key", key, "pick_token", toks[key]}, kv...)...)
 	}
 	for _, to := range []string{"planning", "processing", "verifying"} {
-		call[core.Card](t, sess, "card_status", h(top, "to", to, "text", "to "+to))
+		uitest.Call[core.Card](t, sess, "card_status", h(top, "to", to, "text", "to "+to))
 	}
-	call[core.Card](t, sess, "card_pass", h(top, "text", "green"))
-	call[core.Card](t, sess, "card_link", h(top, "stacked_on", base))
-	call[core.Card](t, sess, "card_block", h(base, "text", "stuck"))
+	uitest.Call[core.Card](t, sess, "card_pass", h(top, "text", "green"))
+	uitest.Call[core.Card](t, sess, "card_link", h(top, "stacked_on", base))
+	uitest.Call[core.Card](t, sess, "card_block", h(base, "text", "stuck"))
 	rd.Push(apptest.RepoURL, gitsrc.Commit{SHA: apptest.SHA(2), Trailers: []string{base}, At: time.Now()})
 
 	post := func(key, body string) {
@@ -201,10 +205,10 @@ func TestUnblockLandedBaseToClosed(t *testing.T) {
 		}
 	}
 	post(base, `{"to":"closed","text":"PR merged"}`)
-	if got := call[core.Card](t, sess, "card_get", map[string]any{"key": base}); got.Status != "closed" {
+	if got := uitest.Call[core.Card](t, sess, "card_get", map[string]any{"key": base}); got.Status != "closed" {
 		t.Fatalf("base = %s", got.Status)
 	}
-	if got := call[core.Card](t, sess, "card_get", map[string]any{"key": top}); got.Status != "verifying" || got.PassedAt == nil {
+	if got := uitest.Call[core.Card](t, sess, "card_get", map[string]any{"key": top}); got.Status != "verifying" || got.PassedAt == nil {
 		t.Fatalf("stacked card = %s, passed %v", got.Status, got.PassedAt)
 	}
 }

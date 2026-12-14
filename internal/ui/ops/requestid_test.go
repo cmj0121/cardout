@@ -1,14 +1,22 @@
-package server
+package ops_test
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/cmj0121/cardout/internal/app/apptest"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"testing"
+
+	"github.com/cmj0121/cardout/internal/ui/ops"
+
+	"github.com/cmj0121/cardout/internal/app/apptest"
+	"github.com/cmj0121/cardout/internal/ui/auth"
+	"github.com/cmj0121/cardout/internal/ui/reqctx"
+	"github.com/cmj0121/cardout/internal/ui/server"
+	"github.com/cmj0121/cardout/internal/ui/server/uitest"
+	"github.com/cmj0121/cardout/internal/ui/surface"
 
 	"github.com/rs/zerolog"
 )
@@ -34,9 +42,8 @@ func requestIDs(t *testing.T, buf *bytes.Buffer) []struct{ Message, RequestID st
 }
 
 func TestRequestIDTrust(t *testing.T) {
-	trusted := trustedProxies(options{service: &ServiceConfig{
-		TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")},
-	}})
+	proxies := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
+	trusted := func(r *http.Request) bool { return surface.PeerIn(r, proxies) }
 	tests := []struct {
 		name    string
 		trusted func(*http.Request) bool
@@ -44,27 +51,27 @@ func TestRequestIDTrust(t *testing.T) {
 		sent    string
 		keep    bool
 	}{
-		{"trusted proxy", trusted, svcProxy, "abc-123.X:y_z", true},
-		{"untrusted peer", trusted, svcRemote, "abc-123", false},
-		{"trusted proxy, malformed", trusted, svcProxy, "bad id\n{}", false},
-		{"trusted proxy, too long", trusted, svcProxy, string(bytes.Repeat([]byte("a"), 129)), false},
-		{"trusted proxy, none sent", trusted, svcProxy, "", false},
-		{"outside service mode", trustedProxies(options{}), svcProxy, "abc-123", false},
+		{"trusted proxy", trusted, uitest.SvcProxy, "abc-123.X:y_z", true},
+		{"untrusted peer", trusted, uitest.SvcRemote, "abc-123", false},
+		{"trusted proxy, malformed", trusted, uitest.SvcProxy, "bad id\n{}", false},
+		{"trusted proxy, too long", trusted, uitest.SvcProxy, string(bytes.Repeat([]byte("a"), 129)), false},
+		{"trusted proxy, none sent", trusted, uitest.SvcProxy, "", false},
+		{"outside service mode", nil, uitest.SvcProxy, "abc-123", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var seen string
-			h := withRequestID(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-				seen = requestIDOf(r.Context())
+			h := ops.WithRequestID(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				seen = reqctx.ID(r.Context())
 			}), zerolog.Nop(), tt.trusted)
 			req := httptest.NewRequest(http.MethodGet, "/", nil)
 			req.RemoteAddr = tt.remote
 			if tt.sent != "" {
-				req.Header.Set(requestIDHeader, tt.sent)
+				req.Header.Set(ops.RequestIDHeader, tt.sent)
 			}
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
-			got := rec.Header().Get(requestIDHeader)
+			got := rec.Header().Get(ops.RequestIDHeader)
 			if got == "" || got != seen {
 				t.Fatalf("header = %q, context = %q, want the same non-empty ID", got, seen)
 			}
@@ -76,13 +83,13 @@ func TestRequestIDTrust(t *testing.T) {
 }
 
 func TestRequestIDUnique(t *testing.T) {
-	h := withRequestID(http.NotFoundHandler(), zerolog.Nop(), nil)
+	h := ops.WithRequestID(http.NotFoundHandler(), zerolog.Nop(), nil)
 	seen := map[string]bool{}
 	for range 50 {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
-		id := rec.Header().Get(requestIDHeader)
-		if !validRequestID.MatchString(id) || seen[id] {
+		id := rec.Header().Get(ops.RequestIDHeader)
+		if !ops.ValidRequestID.MatchString(id) || seen[id] {
 			t.Fatalf("ID %q malformed or repeated", id)
 		}
 		seen[id] = true
@@ -91,20 +98,20 @@ func TestRequestIDUnique(t *testing.T) {
 
 func TestRequestIDOuterWins(t *testing.T) {
 	var inner string
-	h := withRequestID(withRequestID(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		inner = requestIDOf(r.Context())
+	h := ops.WithRequestID(ops.WithRequestID(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		inner = reqctx.ID(r.Context())
 	}), zerolog.Nop(), nil), zerolog.Nop(), nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
-	if got := rec.Header().Get(requestIDHeader); got == "" || got != inner {
+	if got := rec.Header().Get(ops.RequestIDHeader); got == "" || got != inner {
 		t.Errorf("header = %q, inner context = %q, want the outer ID kept", got, inner)
 	}
 }
 
 func TestReqLogFallback(t *testing.T) {
 	fallback := zerolog.Nop()
-	if got := reqLog(context.Background(), &fallback); got != &fallback {
-		t.Errorf("reqLog outside a request = %p, want the fallback %p", got, &fallback)
+	if got := reqctx.Log(context.Background(), &fallback); got != &fallback {
+		t.Errorf("reqctx.Log outside a request = %p, want the fallback %p", got, &fallback)
 	}
 }
 
@@ -115,26 +122,26 @@ func TestRequestIDInEveryLog(t *testing.T) {
 		var buf bytes.Buffer
 		logger := zerolog.New(&buf).Level(zerolog.DebugLevel)
 		rec := serveWith(t, logger, panicky(t, logger), "/api/panic", nil)
-		assertLogIDs(t, &buf, rec.Header().Get(requestIDHeader), "panic recovered", "request")
+		assertLogIDs(t, &buf, rec.Header().Get(ops.RequestIDHeader), "panic recovered", "request")
 	})
 	t.Run("handler", func(t *testing.T) {
 		var buf bytes.Buffer
 		logger := zerolog.New(&buf).Level(zerolog.DebugLevel)
-		h := newTestServer(logger, apptest.OpenStore(t), WithPublicURL(svcPublic), WithService(ServiceConfig{Token: svcToken}))
+		h := uitest.NewServer(logger, apptest.OpenStore(t), server.WithPublicURL(uitest.SvcPublic), server.WithService(auth.ServiceConfig{Token: uitest.SvcToken}))
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/repos", nil)
-		req.RemoteAddr, req.Host = svcRemote, svcHost
+		req.RemoteAddr, req.Host = uitest.SvcRemote, uitest.SvcHost
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusUnauthorized {
 			t.Fatalf("status = %d, want 401", rec.Code)
 		}
-		assertLogIDs(t, &buf, rec.Header().Get(requestIDHeader), "unauthenticated request refused", "request")
+		assertLogIDs(t, &buf, rec.Header().Get(ops.RequestIDHeader), "unauthenticated request refused", "request")
 	})
 	t.Run("guard", func(t *testing.T) {
 		var buf bytes.Buffer
 		logger := zerolog.New(&buf)
 		rec := serveWith(t, logger, http.NotFoundHandler(), "/", map[string]string{"Host": "evil.com"})
-		assertLogIDs(t, &buf, rec.Header().Get(requestIDHeader), "request rejected")
+		assertLogIDs(t, &buf, rec.Header().Get(ops.RequestIDHeader), "request rejected")
 	})
 }
 

@@ -1,4 +1,4 @@
-package server
+package webhook
 
 import (
 	"context"
@@ -26,6 +26,8 @@ import (
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/ui/ops"
+	"github.com/cmj0121/cardout/internal/ui/surface"
 )
 
 const hookSecret = "whsec_test"
@@ -56,7 +58,7 @@ func newHookEnv(t *testing.T) *hookEnv {
 	e.mc = mergecheck.New(e.st, e.rd, creds, zerolog.Nop())
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
-	e.hook = registerWebhook(r, e.st, e.mc, creds, e.tokens, e.app, hookSecret, nil, zerolog.Nop())
+	e.hook = register(r, e.st, e.mc, creds, e.tokens, e.app, hookSecret, nil, zerolog.Nop())
 	e.h = r
 	for _, ws := range []int64{core.DefaultWorkspace, in.Acme} {
 		repo, err := e.st.CreateRepo(context.Background(), core.NewRepo{URL: apptest.HookURL, Workspace: ws})
@@ -85,7 +87,7 @@ func jsonInt(n int64) string { b, _ := json.Marshal(n); return string(b) }
 // send posts body as webhook event with delivery id, signed with sig ("" sends no signature).
 func (e *hookEnv) send(t *testing.T, event, delivery, body, sig string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, webhookPath, strings.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, surface.Webhook, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-GitHub-Event", event)
 	if delivery != "" {
@@ -172,7 +174,7 @@ func TestWebhookTriggersNothingUnsigned(t *testing.T) {
 		}
 	}
 	// the legacy SHA-1 header alone is not accepted
-	req := httptest.NewRequest(http.MethodPost, webhookPath, strings.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, surface.Webhook, strings.NewReader(body))
 	req.Header.Set("X-GitHub-Event", "push")
 	req.Header.Set("X-GitHub-Delivery", "d-1")
 	req.Header.Set("X-Hub-Signature", "sha1=0000")
@@ -214,10 +216,10 @@ func TestWebhookTriggersNothingUnsigned(t *testing.T) {
 func TestWebhookUnsignedFloodSparesSigned(t *testing.T) {
 	e := newHookEnv(t)
 	apptest.PassedIn(t, e.st, e.repo[e.acme])
-	e.hook.unsigned = &limiter{ip: newKeyed(2)}
+	e.hook.unsigned = ops.NewLimiter(ops.RateLimits{IP: 2}, nil, nil)
 	body := pushBody("refs/heads/main", 7)
 	from := func(remote, sig, delivery string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, webhookPath, strings.NewReader(body))
+		req := httptest.NewRequest(http.MethodPost, surface.Webhook, strings.NewReader(body))
 		req.RemoteAddr = remote
 		req.Header.Set("X-GitHub-Event", "push")
 		req.Header.Set("X-GitHub-Delivery", delivery)
@@ -253,11 +255,11 @@ func TestWebhookUnsignedFloodSparesSigned(t *testing.T) {
 func TestWebhookUnsignedGlobalCap(t *testing.T) {
 	e := newHookEnv(t)
 	apptest.PassedIn(t, e.st, e.repo[e.acme])
-	e.hook.unsigned = &limiter{ip: newKeyed(100)}
-	e.hook.unsignedAll = newKeyed(3)
+	e.hook.unsigned = ops.NewLimiter(ops.RateLimits{IP: 100}, nil, nil)
+	e.hook.unsignedAll = ops.NewKeyed(3)
 	body := pushBody("refs/heads/main", 7)
 	from := func(remote, sig, delivery string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, webhookPath, strings.NewReader(body))
+		req := httptest.NewRequest(http.MethodPost, surface.Webhook, strings.NewReader(body))
 		req.RemoteAddr = remote
 		req.Header.Set("X-GitHub-Event", "push")
 		req.Header.Set("X-GitHub-Delivery", delivery)
@@ -284,10 +286,10 @@ func TestWebhookUnsignedGlobalCap(t *testing.T) {
 // read from X-Forwarded-For, so one sender's flood does not refuse another's.
 func TestWebhookUnsignedBehindProxy(t *testing.T) {
 	e := newHookEnv(t)
-	svc := &service{cfg: ServiceConfig{TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}}}
-	e.hook.unsigned = &limiter{ip: newKeyed(1), service: svc}
+	proxies := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
+	e.hook.unsigned = ops.NewLimiter(ops.RateLimits{IP: 1}, func(r *http.Request) bool { return surface.PeerIn(r, proxies) }, nil)
 	from := func(client string) int {
-		req := httptest.NewRequest(http.MethodPost, webhookPath, strings.NewReader(`{}`))
+		req := httptest.NewRequest(http.MethodPost, surface.Webhook, strings.NewReader(`{}`))
 		req.RemoteAddr = "10.0.0.2:4000"
 		req.Header.Set("X-Forwarded-For", client)
 		req.Header.Set("X-GitHub-Event", "push")
@@ -379,48 +381,6 @@ func TestWebhookIgnores(t *testing.T) {
 	}
 	if n := e.reads(); n != 0 {
 		t.Fatalf("reads = %d, want 0", n)
-	}
-}
-
-// TestWebhookThroughTheGates: GitHub reaches the webhook without a credential in service mode
-// and, with the App set, from a remote peer in public mode; without the App it stays closed.
-func TestWebhookThroughTheGates(t *testing.T) {
-	post := func(h http.Handler, host, remote string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, webhookPath, strings.NewReader(`{}`))
-		req.Host, req.RemoteAddr = host, remote
-		req.Header.Set("X-GitHub-Event", "ping")
-		req.Header.Set("X-GitHub-Delivery", "g-1")
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		return rec
-	}
-	signatureRefused := func(rec *httptest.ResponseRecorder) bool {
-		return rec.Code == http.StatusUnauthorized && strings.Contains(rec.Body.String(), "signature")
-	}
-
-	// GitHub's deliveries come without a credential: the per-address cap does not count them
-	svc := newTestServer(zerolog.Nop(), apptest.OpenStore(t), WithGitHubApp(&apptest.App{}, hookSecret), WithPublicURL(svcPublic),
-		WithService(ServiceConfig{Token: svcToken, Owner: svcOwner}), WithRateLimits(RateLimits{IP: 1}))
-	for i := range 3 {
-		if rec := post(serviceGate(svc), svcHost, "203.0.113.9:4000"); !signatureRefused(rec) {
-			t.Fatalf("service mode, delivery %d = %d %s; want the webhook's own signature check", i, rec.Code, rec.Body)
-		}
-	}
-
-	const public = "https://cards.example.com"
-	for _, app := range []bool{true, false} {
-		opts := []Option{WithPublicURL(public)}
-		if app {
-			opts = append(opts, WithGitHubApp(&apptest.App{}, hookSecret))
-		}
-		h, err := remoteGate(newTestServer(zerolog.Nop(), apptest.OpenStore(t), opts...), public, app, zerolog.Nop())
-		if err != nil {
-			t.Fatal(err)
-		}
-		rec := post(h, "cards.example.com", "203.0.113.9:4000")
-		if app && !signatureRefused(rec) || !app && rec.Code != http.StatusNotFound {
-			t.Fatalf("public mode, app %v = %d %s", app, rec.Code, rec.Body)
-		}
 	}
 }
 
@@ -578,5 +538,26 @@ func TestWebhookPullRequestGitHubFails(t *testing.T) {
 	}
 	if got := e.guarded(); len(got) != 0 {
 		t.Fatalf("statuses during the pause = %+v", got)
+	}
+}
+
+// TestWebhookInReadOnly: a push webhook to a read-only workspace still runs its merge check,
+// which marks the landed card merged, while the workspace refuses other writes.
+func TestWebhookInReadOnly(t *testing.T) {
+	e := newHookEnv(t)
+	key := apptest.PassedIn(t, e.st, e.repo[e.acme])
+	e.rd.Push(apptest.HookURL, gitsrc.Commit{SHA: apptest.SHA(2), Trailers: []string{key}, At: time.Now()})
+	apptest.ExecAt(t, e.dbPath, "UPDATE workspaces SET state = 'read_only' WHERE slug = 'acme'")
+	acme := store.InWorkspace(context.Background(), e.acme)
+	if _, err := e.st.Comment(acme, key, "hi", apptest.Worker); core.CodeOf(err) != core.ReadOnly {
+		t.Fatalf("comment = %v, want read_only", err)
+	}
+
+	if rec := e.push(t, "ro-1"); rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"checks":1`) {
+		t.Fatalf("push = %d %s", rec.Code, rec.Body)
+	}
+	e.mc.Wait()
+	if got := e.status(t, key); got != "merged" {
+		t.Fatalf("card = %s, want merged", got)
 	}
 }

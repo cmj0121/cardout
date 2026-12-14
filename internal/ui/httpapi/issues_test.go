@@ -1,4 +1,4 @@
-package server
+package httpapi_test
 
 import (
 	"context"
@@ -8,12 +8,16 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/cmj0121/cardout/internal/ui/httpapi"
+
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/ui/server"
+	"github.com/cmj0121/cardout/internal/ui/server/uitest"
 )
 
 // issuesAPI serves the open issues of octo/issues to apptest.AccessToken, and refuses any other token.
@@ -54,26 +58,26 @@ type issuesOut struct {
 	Skipped  int         `json:"skipped"`
 }
 
-// importIssues posts the import of hash as the signed-in octocat and returns the status and body.
-func (e *pickerEnv) importIssues(t *testing.T, hash string, r req) (int, string) {
+// importIssues posts the import of hash as the signed-in uitest.Octocat and returns the status and body.
+func (e *pickerEnv) importIssues(t *testing.T, hash string, r uitest.Req) (int, string) {
 	t.Helper()
-	r.method, r.path = http.MethodPost, "/api/v1/repos/"+hash+"/issues/import"
-	rec := e.do(t, r)
+	r.Method, r.Path = http.MethodPost, "/api/v1/repos/"+hash+"/issues/import"
+	rec := e.Do(t, r)
 	body := rec.Body.String()
 	e.noToken(t, body)
-	if strings.Contains(body, apptest.OwnToken) || strings.Contains(e.logs.String(), apptest.OwnToken) {
+	if strings.Contains(body, apptest.OwnToken) || strings.Contains(e.Logs.String(), apptest.OwnToken) {
 		t.Fatalf("the repository token leaked into a response or the log")
 	}
 	return rec.Code, body
 }
 
-func (e *pickerEnv) signedIn() req {
-	return req{origin: canonical, cookies: []*http.Cookie{e.cookie}}
+func (e *pickerEnv) signedIn() uitest.Req {
+	return uitest.Req{Origin: uitest.Canonical, Cookies: []*http.Cookie{e.cookie}}
 }
 
 func linkedRepo(t *testing.T, st store.Store, url string) core.Repo {
 	t.Helper()
-	login := octocat.Login
+	login := uitest.Octocat.Login
 	r, err := st.CreateRepo(context.Background(), core.NewRepo{URL: url, TokenLogin: &login})
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +88,7 @@ func linkedRepo(t *testing.T, st store.Store, url string) core.Repo {
 func TestImportIssues(t *testing.T) {
 	api := newIssuesAPI()
 	e := newPickerEnv(t, api)
-	repo := linkedRepo(t, e.st, "https://github.com/octo/issues")
+	repo := linkedRepo(t, e.St, "https://github.com/octo/issues")
 
 	code, body := e.importIssues(t, repo.Hash, e.signedIn())
 	if code != http.StatusOK {
@@ -112,15 +116,15 @@ func TestImportIssues(t *testing.T) {
 		if c.Issue == nil || *c.Issue != w.issue {
 			t.Errorf("card %d issue = %+v", i, c.Issue)
 		}
-		full, err := e.st.GetCard(context.Background(), c.Key)
+		full, err := e.St.GetCard(context.Background(), c.Key)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if a := full.Activity[0].Actor; a != (core.Actor{Kind: "human", Name: octocat.Login}) {
+		if a := full.Activity[0].Actor; a != (core.Actor{Kind: "human", Name: uitest.Octocat.Login}) {
 			t.Errorf("card %d created by %+v", i, a)
 		}
 	}
-	rec := e.do(t, req{path: "/api/v1/cards/" + out.Imported[0].Key})
+	rec := e.Do(t, uitest.Req{Path: "/api/v1/cards/" + out.Imported[0].Key})
 	if !strings.Contains(rec.Body.String(), `"issue":{"number":4,"url":"https://github.com/octo/issues/issues/4"}`) {
 		t.Fatalf("GET card = %s", rec.Body.String())
 	}
@@ -139,7 +143,7 @@ func TestImportIssues(t *testing.T) {
 	if out.Skipped != 2 || len(out.Imported) != 1 || out.Imported[0].Issue.Number != 7 {
 		t.Fatalf("import again = %s", body)
 	}
-	cards, err := e.st.ListCards(context.Background(), core.CardFilter{Repo: repo.Hash})
+	cards, err := e.St.ListCards(context.Background(), core.CardFilter{Repo: repo.Hash})
 	if err != nil || len(cards) != 3 {
 		t.Fatalf("cards = %d, %v", len(cards), err)
 	}
@@ -148,11 +152,11 @@ func TestImportIssues(t *testing.T) {
 func TestImportIssuesNeedsASession(t *testing.T) {
 	api := newIssuesAPI()
 	e := newPickerEnv(t, api)
-	repo := linkedRepo(t, e.st, "https://github.com/octo/issues")
-	for _, r := range []req{
-		{},                  // a local client, such as an agent, without a session
-		{origin: canonical}, // a browser without a session
-		{header: map[string]string{"Authorization": "Bearer " + apptest.AccessToken}},
+	repo := linkedRepo(t, e.St, "https://github.com/octo/issues")
+	for _, r := range []uitest.Req{
+		{},                         // a local client, such as an agent, without a session
+		{Origin: uitest.Canonical}, // a browser without a session
+		{Header: map[string]string{"Authorization": "Bearer " + apptest.AccessToken}},
 	} {
 		if code, body := e.importIssues(t, repo.Hash, r); code != http.StatusUnauthorized {
 			t.Errorf("import without a session = %d %s", code, body)
@@ -162,8 +166,8 @@ func TestImportIssuesNeedsASession(t *testing.T) {
 		t.Fatalf("GitHub was read %d times without a session", len(api.tokens))
 	}
 
-	off := &authEnv{h: newGuard(t, newTestServer(zerolog.Nop(), apptest.OpenStore(t), WithGitHubAPI(api)), "127.0.0.1:8080")}
-	rec := off.do(t, req{method: http.MethodPost, path: "/api/v1/repos/" + repo.Hash + "/issues/import"})
+	off := &uitest.Auth{H: uitest.Guard(t, zerolog.Nop(), uitest.NewServer(zerolog.Nop(), apptest.OpenStore(t), server.WithGitHubAPI(api)), uitest.Listen)}
+	rec := off.Do(t, uitest.Req{Method: http.MethodPost, Path: "/api/v1/repos/" + repo.Hash + "/issues/import"})
 	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "GitHub sign-in is not configured") {
 		t.Fatalf("import with sign-in off = %d %s", rec.Code, rec.Body.String())
 	}
@@ -173,21 +177,21 @@ func TestImportIssuesFailsWithoutCards(t *testing.T) {
 	api := newIssuesAPI()
 	e := newPickerEnv(t, api)
 	ctx := context.Background()
-	bare, err := e.st.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/bare"})
+	bare, err := e.St.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/bare"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	own := apptest.OwnToken
-	owned, err := e.st.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/owned", Token: &own})
+	owned, err := e.St.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/owned", Token: &own})
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := e.st.CreateRepo(ctx, core.NewRepo{URL: "https://gitlab.com/octo/issues"})
+	other, err := e.St.CreateRepo(ctx, core.NewRepo{URL: "https://gitlab.com/octo/issues"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	missing := linkedRepo(t, e.st, "https://github.com/octo/missing")
-	limited := linkedRepo(t, e.st, "https://github.com/octo/issues")
+	missing := linkedRepo(t, e.St, "https://github.com/octo/missing")
+	limited := linkedRepo(t, e.St, "https://github.com/octo/issues")
 
 	for _, tc := range []struct {
 		name, hash string
@@ -212,7 +216,7 @@ func TestImportIssuesFailsWithoutCards(t *testing.T) {
 		})
 	}
 	for _, h := range []string{bare.Hash, owned.Hash, other.Hash, missing.Hash, limited.Hash} {
-		if cards, err := e.st.ListCards(ctx, core.CardFilter{Repo: h}); err != nil || len(cards) != 0 {
+		if cards, err := e.St.ListCards(ctx, core.CardFilter{Repo: h}); err != nil || len(cards) != 0 {
 			t.Errorf("repo %s has %d cards after a failed import, %v", h, len(cards), err)
 		}
 	}
@@ -223,22 +227,22 @@ func TestImportIssuesFailsWithoutCards(t *testing.T) {
 
 func TestIssueCard(t *testing.T) {
 	long := strings.Repeat("é", core.MaxSubject+5)
-	got := issueCard(gitsrc.Issue{Number: 9, Title: long, Body: strings.Repeat("x", core.MaxSummary+1), URL: "https://github.com/o/r/issues/9", Labels: []string{"bugfix"}})
+	got := httpapi.IssueCard(gitsrc.Issue{Number: 9, Title: long, Body: strings.Repeat("x", core.MaxSummary+1), URL: "https://github.com/o/r/issues/9", Labels: []string{"bugfix"}})
 	if got.Type != "task" || len([]rune(got.Subject)) != core.MaxSubject || !strings.HasSuffix(got.Subject, "…") {
 		t.Fatalf("long issue = %s %q", got.Type, got.Subject)
 	}
 	if len([]rune(got.Summary)) != core.MaxSummary {
 		t.Fatalf("summary runes = %d", len([]rune(got.Summary)))
 	}
-	if got := issueCard(gitsrc.Issue{Number: 3, Title: " \t "}); got.Subject != "Issue #3" || got.Summary != "" {
+	if got := httpapi.IssueCard(gitsrc.Issue{Number: 3, Title: " \t "}); got.Subject != "Issue #3" || got.Summary != "" {
 		t.Fatalf("blank issue = %+v", got)
 	}
-	if got := issueSummary("a\r\n<!--\nhidden\n-->\r\nb <!-- x --> c"); got != "a\n\nb  c" {
+	if got := httpapi.IssueSummary("a\r\n<!--\nhidden\n-->\r\nb <!-- x --> c"); got != "a\n\nb  c" {
 		t.Fatalf("summary = %q", got)
 	}
 }
 
-// installIssuesAPI is octocat's GitHub whose issues read only with the installation token.
+// installIssuesAPI is uitest.Octocat's GitHub whose issues read only with the installation token.
 type installIssuesAPI struct {
 	*installAPI
 	mu     sync.Mutex
@@ -259,12 +263,12 @@ func newInstallIssuesEnv(t *testing.T) (*installEnv, *installIssuesAPI) {
 	t.Helper()
 	loop, stop := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
-	api := &installIssuesAPI{installAPI: &installAPI{fakeGitHubAPI: fakeGitHubAPI{user: octocat}, admins: map[string]bool{"octo": true},
+	api := &installIssuesAPI{installAPI: &installAPI{GitHub: uitest.GitHub{Account: uitest.Octocat}, admins: map[string]bool{"octo": true},
 		installs: []gitsrc.UserInstallation{{ID: 7, Account: "octo", AccountID: 9919, AccountType: "Organization"}}}}
 	rd := &apptest.InstallReader{Reader: apptest.NewReader(), Private: map[string]bool{}}
-	ae := newAuthEnv(t, api, WithReader(rd), WithGitHubApp(&apptest.App{}, "whsec_test"), WithMergeCheck(loop, &wg))
+	ae := uitest.NewAuth(t, api, server.WithReader(rd), server.WithGitHubApp(&apptest.App{}, "whsec_test"), server.WithMergeCheck(loop, &wg))
 	t.Cleanup(func() { stop(); wg.Wait() })
-	return &installEnv{authEnv: ae, api: api.installAPI, rd: rd, cookie: ae.signIn(t)}, api
+	return &installEnv{Auth: ae, api: api.installAPI, rd: rd, cookie: ae.SignIn(t)}, api
 }
 
 // TestImportIssuesInstallationUnavailable: when the workspace's installation cannot give a
@@ -272,11 +276,11 @@ func newInstallIssuesEnv(t *testing.T) (*installEnv, *installIssuesAPI) {
 func TestImportIssuesInstallationUnavailable(t *testing.T) {
 	e, api := newInstallIssuesEnv(t)
 	ctx := context.Background()
-	repo, err := e.st.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/issues"})
+	repo, err := e.St.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/issues"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.st.LinkInstallation(ctx, core.DefaultWorkspace, core.Installation{ID: 9, Account: "gone"}); err != nil {
+	if _, err := e.St.LinkInstallation(ctx, core.DefaultWorkspace, core.Installation{ID: 9, Account: "gone"}); err != nil {
 		t.Fatal(err)
 	}
 	rec := e.post(t, "/api/v1/repos/"+repo.Hash+"/issues/import", "")
@@ -294,7 +298,7 @@ func TestImportIssuesInstallationUnavailable(t *testing.T) {
 // installation, with no token of its own, imports its issues with the installation token.
 func TestImportIssuesWithInstallation(t *testing.T) {
 	e, api := newInstallIssuesEnv(t)
-	repo, err := e.st.CreateRepo(context.Background(), core.NewRepo{URL: "https://github.com/octo/issues"})
+	repo, err := e.St.CreateRepo(context.Background(), core.NewRepo{URL: "https://github.com/octo/issues"})
 	if err != nil {
 		t.Fatal(err)
 	}

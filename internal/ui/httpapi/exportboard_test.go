@@ -1,4 +1,4 @@
-package server
+package httpapi_test
 
 import (
 	"bytes"
@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/cmj0121/cardout/internal/core"
+	"github.com/cmj0121/cardout/internal/ui/auth"
+	"github.com/cmj0121/cardout/internal/ui/server/uitest"
 )
 
 // exported decodes a successful export answer as a board file, which refuses unknown fields.
@@ -67,43 +69,43 @@ func noSecretKeys(t *testing.T, body []byte) {
 // repositories and cards alone and no secret, and each download is in its audit log; a member,
 // a viewer, an agent token, the signed out and other workspaces' people are refused.
 func TestExportAPI(t *testing.T) {
-	e := newTokEnv(t)
+	e := uitest.NewTok(t)
 	ctx := context.Background()
-	_, value := e.mint(t, e.hubot, "/api/v1/w/acme/tokens", `{"name":"ci","access":"write","allRepos":true}`)
-	acme, err := e.st.WorkspaceID(ctx, "acme")
+	_, value := e.Mint(t, e.Hubot, "/api/v1/w/acme/tokens", `{"name":"ci","access":"write","allRepos":true}`)
+	acme, err := e.St.WorkspaceID(ctx, "acme")
 	if err != nil {
 		t.Fatal(err)
 	}
-	inAcme, err := e.st.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/o/acme", Workspace: acme})
+	inAcme, err := e.St.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/o/acme", Workspace: acme})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.st.AddMember(ctx, acme, core.RoleOwner, core.Member{UserID: ghID("monalisa"), Login: "monalisa", Role: core.RoleAdmin}); err != nil {
+	if _, err := e.St.AddMember(ctx, acme, core.RoleOwner, core.Member{UserID: uitest.GhID("monalisa"), Login: "monalisa", Role: core.RoleAdmin}); err != nil {
 		t.Fatal(err)
 	}
-	session, err := e.st.SignIn(ctx, core.GitHubAccount{UserID: ghID("monalisa"), Login: "monalisa", Name: "monalisa", Token: "gho_monalisa"}, time.Hour)
+	session, err := e.St.SignIn(ctx, core.GitHubAccount{UserID: uitest.GhID("monalisa"), Login: "monalisa", Name: "monalisa", Token: "gho_monalisa"}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	monalisa := &http.Cookie{Name: sessionCookie, Value: session}
+	monalisa := &http.Cookie{Name: auth.SessionCookie, Value: session}
 
 	// the default workspace's owner: its two repositories and their cards, no secret
-	rec := e.board(t, e.owner, "GET", "/api/v1/export", "")
+	rec := e.Board(t, e.Owner, "GET", "/api/v1/export", "")
 	file := exported(t, rec, "default")
 	if len(file.Repositories) != 2 || file.Repositories[0].Workspace != "" || len(file.Repositories[0].Cards)+len(file.Repositories[1].Cards) != 2 {
 		t.Fatalf("default export = %+v", file.Repositories)
 	}
-	for _, secret := range []string{value, "gho_", e.owner.Value, e.hubot.Value, session} {
+	for _, secret := range []string{value, "gho_", e.Owner.Value, e.Hubot.Value, session} {
 		if strings.Contains(rec.Body.String(), secret) {
 			t.Fatalf("export holds secret %q", secret)
 		}
 	}
 	noSecretKeys(t, rec.Body.Bytes())
-	exported(t, e.board(t, e.owner, "GET", "/api/v1/w/default/export", ""), "default")
+	exported(t, e.Board(t, e.Owner, "GET", "/api/v1/w/default/export", ""), "default")
 
 	// acme's owner and admin: acme's repository alone
-	for _, who := range []*http.Cookie{e.hubot, monalisa} {
-		rec := e.board(t, who, "GET", "/api/v1/w/acme/export", "")
+	for _, who := range []*http.Cookie{e.Hubot, monalisa} {
+		rec := e.Board(t, who, "GET", "/api/v1/w/acme/export", "")
 		file := exported(t, rec, "acme")
 		if len(file.Repositories) != 1 || file.Repositories[0].Hash != inAcme.Hash || file.Repositories[0].Workspace != "acme" {
 			t.Fatalf("acme export = %+v", file.Repositories)
@@ -112,21 +114,21 @@ func TestExportAPI(t *testing.T) {
 	}
 
 	// refused: a member, an agent token, someone outside the workspace, the signed out, a viewer
-	wantError(t, e.board(t, e.hubot, "GET", "/api/v1/export", ""), http.StatusConflict, "forbidden")
-	wantError(t, e.bearer(t, value, "GET", "/api/v1/w/acme/export", ""), http.StatusConflict, "forbidden")
-	wantError(t, e.board(t, e.owner, "GET", "/api/v1/w/acme/export", ""), http.StatusNotFound, "not_found")
-	if rec := e.board(t, nil, "GET", "/api/v1/w/acme/export", ""); rec.Code != http.StatusUnauthorized {
+	uitest.WantError(t, e.Board(t, e.Hubot, "GET", "/api/v1/export", ""), http.StatusConflict, "forbidden")
+	uitest.WantError(t, e.Bearer(t, value, "GET", "/api/v1/w/acme/export", ""), http.StatusConflict, "forbidden")
+	uitest.WantError(t, e.Board(t, e.Owner, "GET", "/api/v1/w/acme/export", ""), http.StatusNotFound, "not_found")
+	if rec := e.Board(t, nil, "GET", "/api/v1/w/acme/export", ""); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("signed out = %d %s", rec.Code, rec.Body)
 	}
-	hubot := strconv.FormatInt(ghID("hubot"), 10)
-	if rec := e.board(t, e.owner, "PATCH", "/api/v1/members/"+hubot, `{"role":"viewer"}`); rec.Code != http.StatusOK {
+	hubot := strconv.FormatInt(uitest.GhID("hubot"), 10)
+	if rec := e.Board(t, e.Owner, "PATCH", "/api/v1/members/"+hubot, `{"role":"viewer"}`); rec.Code != http.StatusOK {
 		t.Fatalf("set role = %d %s", rec.Code, rec.Body)
 	}
-	wantError(t, e.board(t, e.hubot, "GET", "/api/v1/export", ""), http.StatusConflict, "forbidden")
+	uitest.WantError(t, e.Board(t, e.Hubot, "GET", "/api/v1/export", ""), http.StatusConflict, "forbidden")
 
 	// each download, and only those, is in its own workspace's audit log
 	count := func(id int64) (rows []core.AuditEntry) {
-		page, err := e.st.ListAudit(ctx, id, 0, core.MaxAuditPage)
+		page, err := e.St.ListAudit(ctx, id, 0, core.MaxAuditPage)
 		if err != nil {
 			t.Fatal(err)
 		}

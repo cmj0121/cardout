@@ -1,4 +1,4 @@
-package server
+package mcpapi_test
 
 import (
 	"cmp"
@@ -8,9 +8,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cmj0121/cardout/internal/ui/mcpapi"
+
 	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/ui/server"
+	"github.com/cmj0121/cardout/internal/ui/server/uitest"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -30,16 +34,16 @@ func blockMissingAC(t *testing.T, st store.Store, key string) {
 }
 
 func TestAPICardBlockCause(t *testing.T) {
-	e := newAPI(t)
-	e.seed(t)
-	if got := ok[map[string]any](t, e, "GET", "/api/v1/cards/"+apptest.KeyA(3), "", 200); got["blockCause"] != nil {
+	e := uitest.NewAPI(t)
+	e.Seed(t)
+	if got := uitest.OK[map[string]any](t, e, "GET", "/api/v1/cards/"+apptest.KeyA(3), "", 200); got["blockCause"] != nil {
 		t.Fatalf("blockCause before = %v", got["blockCause"])
 	}
-	blockMissingAC(t, e.st, apptest.KeyA(3))
-	if got := ok[map[string]any](t, e, "GET", "/api/v1/cards/"+apptest.KeyA(3), "", 200); got["blockCause"] != core.BlockMissingAC {
+	blockMissingAC(t, e.St, apptest.KeyA(3))
+	if got := uitest.OK[map[string]any](t, e, "GET", "/api/v1/cards/"+apptest.KeyA(3), "", 200); got["blockCause"] != core.BlockMissingAC {
 		t.Fatalf("blockCause blocked = %v", got["blockCause"])
 	}
-	got := ok[map[string]any](t, e, "POST", "/api/v1/cards/"+apptest.KeyA(3)+"/unblock", `{"to":"initial","text":"add AC first"}`, 200)
+	got := uitest.OK[map[string]any](t, e, "POST", "/api/v1/cards/"+apptest.KeyA(3)+"/unblock", `{"to":"initial","text":"add AC first"}`, 200)
 	if v, present := got["blockCause"]; !present || v != nil {
 		t.Fatalf("blockCause after unblock = %v, present %v", v, present)
 	}
@@ -47,11 +51,11 @@ func TestAPICardBlockCause(t *testing.T) {
 
 func TestMCPCardBlockCause(t *testing.T) {
 	st := apptest.OpenStore(t)
-	sess := mcpSession(t, mcpServerOn(t, st, WithReader(apptest.NewReader())).URL)
-	call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "claude", "url": "https://example.invalid/t/a"})
-	c := call[core.Card](t, sess, "card_file", map[string]any{"agent": "claude", "repo": apptest.RepoA, "type": "task", "subject": "no AC"})
+	sess := uitest.MCPSession(t, uitest.MCPServerOn(t, st, server.WithReader(apptest.NewReader())).URL)
+	uitest.Call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "claude", "url": "https://example.invalid/t/a"})
+	c := uitest.Call[core.Card](t, sess, "card_file", map[string]any{"agent": "claude", "repo": apptest.RepoA, "type": "task", "subject": "no AC"})
 	blockMissingAC(t, st, c.Key)
-	got := call[map[string]any](t, sess, "card_get", map[string]any{"key": c.Key})
+	got := uitest.Call[map[string]any](t, sess, "card_get", map[string]any{"key": c.Key})
 	if got["blockCause"] != core.BlockMissingAC {
 		t.Fatalf("card_get blockCause = %v", got["blockCause"])
 	}
@@ -61,16 +65,16 @@ func TestMCPCardBlockCause(t *testing.T) {
 // refuses the server's own causes and any other value without blocking the card.
 func TestMCPCardBlockAgentCause(t *testing.T) {
 	st := apptest.OpenStore(t)
-	sess := mcpSession(t, mcpServerOn(t, st, WithReader(apptest.NewReader())).URL)
-	call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "claude", "url": "https://example.invalid/t/a"})
+	sess := uitest.MCPSession(t, uitest.MCPServerOn(t, st, server.WithReader(apptest.NewReader())).URL)
+	uitest.Call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "claude", "url": "https://example.invalid/t/a"})
 	held := func() map[string]any {
-		c := call[core.Card](t, sess, "card_file", map[string]any{"agent": "claude", "repo": apptest.RepoA, "type": "task", "subject": "s", "ac": []string{"done"}})
-		call[cardsOut](t, sess, "card_queue", map[string]any{"agent": "claude", "key": c.Key})
-		p := call[pickOut](t, sess, "card_pick", map[string]any{"agent": "claude", "key": c.Key})
+		c := uitest.Call[core.Card](t, sess, "card_file", map[string]any{"agent": "claude", "repo": apptest.RepoA, "type": "task", "subject": "s", "ac": []string{"done"}})
+		uitest.Call[mcpapi.CardsOut](t, sess, "card_queue", map[string]any{"agent": "claude", "key": c.Key})
+		p := uitest.Call[mcpapi.PickOut](t, sess, "card_pick", map[string]any{"agent": "claude", "key": c.Key})
 		return map[string]any{"agent": "claude", "key": c.Key, "pick_token": p.PickToken, "text": "stuck"}
 	}
 	causeOf := func(key string) any {
-		return call[map[string]any](t, sess, "card_get", map[string]any{"key": key})["blockCause"]
+		return uitest.Call[map[string]any](t, sess, "card_get", map[string]any{"key": key})["blockCause"]
 	}
 
 	for _, cause := range append(slices.Clone(core.AgentBlockCauses), "") {
@@ -79,7 +83,7 @@ func TestMCPCardBlockAgentCause(t *testing.T) {
 			in["cause"] = cause
 		}
 		want := cmp.Or(cause, core.BlockUnknown)
-		if c := call[core.Card](t, sess, "card_block", in); c.Status != "blocked" || c.BlockCause == nil || *c.BlockCause != want {
+		if c := uitest.Call[core.Card](t, sess, "card_block", in); c.Status != "blocked" || c.BlockCause == nil || *c.BlockCause != want {
 			t.Fatalf("card_block cause %q = %s, %v", cause, c.Status, c.BlockCause)
 		}
 		if got := causeOf(in["key"].(string)); got != want {
@@ -91,9 +95,9 @@ func TestMCPCardBlockAgentCause(t *testing.T) {
 	for _, cause := range []string{core.BlockRetryLimit, core.BlockMergeLimit, core.BlockReviewLimit, core.BlockMissingAC,
 		core.BlockBaseClosed, core.BlockUnknown, "Question", "other"} {
 		in["cause"] = cause
-		callFail(t, sess, "card_block", in, "invalid")
+		uitest.CallFail(t, sess, "card_block", in, "invalid")
 	}
-	got := call[map[string]any](t, sess, "card_get", map[string]any{"key": in["key"]})
+	got := uitest.Call[map[string]any](t, sess, "card_get", map[string]any{"key": in["key"]})
 	if got["status"] != "queued" || got["blockCause"] != nil {
 		t.Fatalf("after refused causes: status %v, blockCause %v", got["status"], got["blockCause"])
 	}
@@ -101,7 +105,7 @@ func TestMCPCardBlockAgentCause(t *testing.T) {
 
 // TestMCPCardBlockDescribesCauses: the tool and its cause parameter name every agent cause.
 func TestMCPCardBlockDescribesCauses(t *testing.T) {
-	sess := mcpSession(t, mcpServer(t).URL)
+	sess := uitest.MCPSession(t, uitest.MCPServer(t).URL)
 	res, err := sess.ListTools(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)

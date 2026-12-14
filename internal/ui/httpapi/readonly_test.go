@@ -1,32 +1,28 @@
-package server
+package httpapi_test
 
 import (
 	"context"
 	"database/sql"
 	"net/http"
 	"strconv"
-	"strings"
 	"testing"
-	"time"
 
-	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
-	"github.com/cmj0121/cardout/internal/gitsrc"
-	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/ui/server/uitest"
 )
 
 // readOnlyEnv is newTokEnv with the default workspace, which holds 2 repositories and 2
 // members, on a plan of 1 repository and turned read only, and an owner's agent token that
 // writes every repository.
-func readOnlyEnv(t *testing.T) (*tokEnv, string) {
+func readOnlyEnv(t *testing.T) (*uitest.Tok, string) {
 	t.Helper()
-	e := newTokEnv(t)
-	_, value := e.mint(t, e.owner, "/api/v1/tokens", `{"name":"ci","access":"write","allRepos":true}`)
+	e := uitest.NewTok(t)
+	_, value := e.Mint(t, e.Owner, "/api/v1/tokens", `{"name":"ci","access":"write","allRepos":true}`)
 	ctx := context.Background()
-	if _, err := e.st.SetPlan(ctx, core.Plan{Name: "solo", MaxRepos: new(1)}); err != nil {
+	if _, err := e.St.SetPlan(ctx, core.Plan{Name: "solo", MaxRepos: new(1)}); err != nil {
 		t.Fatal(err)
 	}
-	if wp, err := e.st.AssignPlan(ctx, "", "solo"); err != nil || wp.State != core.StateGrace {
+	if wp, err := e.St.AssignPlan(ctx, "", "solo"); err != nil || wp.State != core.StateGrace {
 		t.Fatalf("assign = %+v, %v", wp, err)
 	}
 	setState(t, e, core.StateReadOnly)
@@ -35,9 +31,9 @@ func readOnlyEnv(t *testing.T) (*tokEnv, string) {
 
 // setState sets the default workspace's state, as the grace period's end would (see the store's
 // TestGraceThenReadOnly for the clock).
-func setState(t *testing.T, e *tokEnv, state string) {
+func setState(t *testing.T, e *uitest.Tok, state string) {
 	t.Helper()
-	db, err := sql.Open("sqlite", e.path+"?_pragma=busy_timeout(5000)")
+	db, err := sql.Open("sqlite", e.Path+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,9 +43,9 @@ func setState(t *testing.T, e *tokEnv, state string) {
 	}
 }
 
-func boardState(t *testing.T, e *tokEnv) string {
+func boardState(t *testing.T, e *uitest.Tok) string {
 	t.Helper()
-	return planOf(t, e.board(t, e.owner, "GET", "/api/v1/plan", "")).State
+	return planOf(t, e.Board(t, e.Owner, "GET", "/api/v1/plan", "")).State
 }
 
 // TestReadOnlyAPI: in a read-only workspace every write of the API answers 423 read_only, reads
@@ -57,15 +53,15 @@ func boardState(t *testing.T, e *tokEnv) string {
 // back within the plan it is ok at once.
 func TestReadOnlyAPI(t *testing.T) {
 	e, _ := readOnlyEnv(t)
-	r, k := e.r1, e.k1
-	hubot := strconv.FormatInt(ghID("hubot"), 10)
+	r, k := e.R1, e.K1
+	hubot := strconv.FormatInt(uitest.GhID("hubot"), 10)
 	for _, w := range []struct{ method, path, body string }{
 		{"POST", "/api/v1/repos", `{"url":"https://github.com/o/three"}`},
 		{"PATCH", "/api/v1/repos/" + r, `{"name":"renamed"}`},
 		{"POST", "/api/v1/repos/" + r + "/cards", `{"type":"task","subject":"x"}`},
 		{"POST", "/api/v1/repos/" + r + "/merged/close", `{}`},
 		{"PATCH", "/api/v1/cards/" + k, `{"subject":"x"}`},
-		{"POST", "/api/v1/cards/" + k + "/move", `{"before":"` + e.k1 + `"}`},
+		{"POST", "/api/v1/cards/" + k + "/move", `{"before":"` + e.K1 + `"}`},
 		{"POST", "/api/v1/cards/" + k + "/comments", `{"text":"hi"}`},
 		{"POST", "/api/v1/cards/" + k + "/close", `{"text":"done"}`},
 		{"POST", "/api/v1/cards/" + k + "/unblock", `{"to":"initial","text":"go"}`},
@@ -77,35 +73,35 @@ func TestReadOnlyAPI(t *testing.T) {
 		{"POST", "/api/v1/tokens", `{"name":"more","access":"read","allRepos":true}`},
 	} {
 		t.Run(w.method+" "+w.path, func(t *testing.T) {
-			wantError(t, e.board(t, e.owner, w.method, w.path, w.body), http.StatusLocked, "read_only")
+			uitest.WantError(t, e.Board(t, e.Owner, w.method, w.path, w.body), http.StatusLocked, "read_only")
 		})
 	}
 
 	// reads go on
-	if rec := e.board(t, e.owner, "GET", "/api/v1/repos/"+r+"/cards", ""); rec.Code != http.StatusOK {
+	if rec := e.Board(t, e.Owner, "GET", "/api/v1/repos/"+r+"/cards", ""); rec.Code != http.StatusOK {
 		t.Fatalf("list cards = %d %s", rec.Code, rec.Body)
 	}
-	if rec := e.board(t, e.owner, "GET", "/api/v1/cards/"+k, ""); rec.Code != http.StatusOK {
+	if rec := e.Board(t, e.Owner, "GET", "/api/v1/cards/"+k, ""); rec.Code != http.StatusOK {
 		t.Fatalf("get card = %d %s", rec.Code, rec.Body)
 	}
 	// the merge check still runs when a person refreshes
-	if rec := e.board(t, e.owner, "POST", "/api/v1/repos/"+r+"/refresh", ""); rec.Code != http.StatusOK {
+	if rec := e.Board(t, e.Owner, "POST", "/api/v1/repos/"+r+"/refresh", ""); rec.Code != http.StatusOK {
 		t.Fatalf("refresh = %d %s", rec.Code, rec.Body)
 	}
 	// an owner removes a member, still over the plan, and a repository, back within it
-	if rec := e.board(t, e.owner, "DELETE", "/api/v1/members/"+hubot, ""); rec.Code != http.StatusNoContent {
+	if rec := e.Board(t, e.Owner, "DELETE", "/api/v1/members/"+hubot, ""); rec.Code != http.StatusNoContent {
 		t.Fatalf("remove member = %d %s", rec.Code, rec.Body)
 	}
 	if s := boardState(t, e); s != core.StateReadOnly {
 		t.Fatalf("state = %s", s)
 	}
-	if rec := e.board(t, e.owner, "DELETE", "/api/v1/repos/"+e.r2, ""); rec.Code != http.StatusNoContent {
+	if rec := e.Board(t, e.Owner, "DELETE", "/api/v1/repos/"+e.R2, ""); rec.Code != http.StatusNoContent {
 		t.Fatalf("delete repo = %d %s", rec.Code, rec.Body)
 	}
 	if s := boardState(t, e); s != core.StateOK {
 		t.Fatalf("state = %s", s)
 	}
-	if rec := e.board(t, e.owner, "POST", "/api/v1/cards/"+k+"/comments", `{"text":"hi"}`); rec.Code != http.StatusOK {
+	if rec := e.Board(t, e.Owner, "POST", "/api/v1/cards/"+k+"/comments", `{"text":"hi"}`); rec.Code != http.StatusOK {
 		t.Fatalf("comment = %d %s", rec.Code, rec.Body)
 	}
 }
@@ -114,11 +110,11 @@ func TestReadOnlyAPI(t *testing.T) {
 // it writable at once.
 func TestReadOnlyAdminUpgrade(t *testing.T) {
 	e, _ := readOnlyEnv(t)
-	wp := planOf(t, e.board(t, e.owner, "PUT", "/api/v1/admin/w/default/plan", `{"plan":"unlimited"}`))
+	wp := planOf(t, e.Board(t, e.Owner, "PUT", "/api/v1/admin/w/default/plan", `{"plan":"unlimited"}`))
 	if wp.State != core.StateOK || wp.GraceUntil != nil {
 		t.Fatalf("upgrade = %+v", wp)
 	}
-	if rec := e.board(t, e.owner, "POST", "/api/v1/cards/"+e.k1+"/comments", `{"text":"hi"}`); rec.Code != http.StatusOK {
+	if rec := e.Board(t, e.Owner, "POST", "/api/v1/cards/"+e.K1+"/comments", `{"text":"hi"}`); rec.Code != http.StatusOK {
 		t.Fatalf("comment = %d %s", rec.Code, rec.Body)
 	}
 }
@@ -127,9 +123,9 @@ func TestReadOnlyAdminUpgrade(t *testing.T) {
 // go on.
 func TestReadOnlyMCP(t *testing.T) {
 	e, value := readOnlyEnv(t)
-	sess := e.mcp(t, value)
+	sess := e.MCP(t, value)
 	const agent = "claude"
-	r, k := e.r1, e.k1
+	r, k := e.R1, e.K1
 	holder := map[string]any{"agent": agent, "key": k, "pick_token": "nope", "text": "x"}
 	for name, args := range map[string]map[string]any{
 		"repo_register":  {"agent": agent, "url": "https://example.invalid/o/three"},
@@ -150,10 +146,10 @@ func TestReadOnlyMCP(t *testing.T) {
 		"card_close":     holder,
 		"card_release":   holder,
 	} {
-		t.Run(name, func(t *testing.T) { toolError(t, sess, name, args, "read_only: ") })
+		t.Run(name, func(t *testing.T) { uitest.ToolError(t, sess, name, args, "read_only: ") })
 	}
 	// agent-sent rules are a write too
-	toolError(t, sess, "repo_sync", map[string]any{"agent": agent, "repo": r, "defaults_yaml": "version: 1\n"}, "read_only: ")
+	uitest.ToolError(t, sess, "repo_sync", map[string]any{"agent": agent, "repo": r, "defaults_yaml": "version: 1\n"}, "read_only: ")
 
 	for name, args := range map[string]map[string]any{
 		"card_get":   {"key": k},
@@ -161,29 +157,8 @@ func TestReadOnlyMCP(t *testing.T) {
 		"card_tree":  {"key": k},
 		"repo_rules": {"repo": r},
 	} {
-		if res := callTool(t, sess, name, args); res.IsError {
-			t.Errorf("%s = %s", name, resultText(res))
+		if res := uitest.CallTool(t, sess, name, args); res.IsError {
+			t.Errorf("%s = %s", name, uitest.ResultText(res))
 		}
-	}
-}
-
-// TestWebhookInReadOnly: a push webhook to a read-only workspace still runs its merge check,
-// which marks the landed card merged, while the workspace refuses other writes.
-func TestWebhookInReadOnly(t *testing.T) {
-	e := newHookEnv(t)
-	key := apptest.PassedIn(t, e.st, e.repo[e.acme])
-	e.rd.Push(apptest.HookURL, gitsrc.Commit{SHA: apptest.SHA(2), Trailers: []string{key}, At: time.Now()})
-	apptest.ExecAt(t, e.dbPath, "UPDATE workspaces SET state = 'read_only' WHERE slug = 'acme'")
-	acme := store.InWorkspace(context.Background(), e.acme)
-	if _, err := e.st.Comment(acme, key, "hi", apptest.Worker); core.CodeOf(err) != core.ReadOnly {
-		t.Fatalf("comment = %v, want read_only", err)
-	}
-
-	if rec := e.push(t, "ro-1"); rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"checks":1`) {
-		t.Fatalf("push = %d %s", rec.Code, rec.Body)
-	}
-	e.mc.Wait()
-	if got := e.status(t, key); got != "merged" {
-		t.Fatalf("card = %s, want merged", got)
 	}
 }
