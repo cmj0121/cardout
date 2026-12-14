@@ -1,0 +1,1389 @@
+// In-memory stand-in for web/static/js/api.js: same methods, same Promise
+// contract and ApiError codes. `fake.calls` logs every call as { method, args }.
+// Kept outside web/static so it is never embedded in the binary.
+import { ApiError } from "../../static/js/api.js";
+import { STATUSES, TYPES } from "../../static/js/model.js";
+import { parseRepoURL } from "../../static/js/repourl.js";
+
+const LOCAL = { kind: "human", name: "local" };
+const PATCHABLE = [
+  "subject",
+  "summary",
+  "type",
+  "ac",
+  "parent",
+  "branch",
+  "pr",
+  "routine",
+];
+
+const fail = (code, message) => {
+  throw new ApiError(code, message, code === "not_found" ? 404 : 400);
+};
+
+const clone = (v) => structuredClone(v);
+
+const forbidden = (message) => {
+  throw new ApiError("forbidden", message, 409);
+};
+
+// The server's derive(): an epic/story status from its children's statuses.
+export function derive(children) {
+  if (children.length === 0) return "initial";
+  const done = children.every((s) => s === "merged" || s === "closed");
+  if (done) return children.includes("merged") ? "merged" : "closed";
+  return children.some((s) => s !== "initial") ? "queued" : "initial";
+}
+const asList = (v) => (v == null ? null : [v].flat());
+
+const requireText = (text, what) => {
+  if (typeof text !== "string" || text.trim() === "")
+    fail("invalid", `${what} is required`);
+  return text.trim();
+};
+
+// store.DefaultRules(), as GET /repos/:hash/rules returns it before any sync.
+export const DEFAULT_RULES = {
+  defaultBranch: "main",
+  trailer: "Cardout",
+  verify: [],
+  maxRetries: 3,
+  maxReviewRounds: 3,
+  onMissingAc: true,
+  handleTimeMinutes: 30,
+  parallel: 3,
+  mergeMethod: "merge",
+  language: "",
+  skills: [],
+  mergeIntervalMinutes: 15,
+  mergeLimit: 5,
+  visibility: "private",
+};
+
+// The server's edit limits and checks (internal/store), with its messages.
+const MAX = { subject: 200, summary: 20000, acItems: 100, acItem: 1000 };
+const maxRunes = (text, what, max) => {
+  const n = [...String(text).trim()].length;
+  if (n > max)
+    fail("invalid", `${what} is ${n} characters, the limit is ${max}`);
+};
+const limitText = (text, what, max) => {
+  const t = requireText(text, what);
+  maxRunes(t, what, max);
+  return t;
+};
+const checkAC = (ac) => {
+  if (ac.length > MAX.acItems)
+    fail("invalid", `ac has ${ac.length} items, the limit is ${MAX.acItems}`);
+  ac.forEach((item, i) => maxRunes(item, `ac item ${i + 1}`, MAX.acItem));
+  return ac;
+};
+const BRANCH = /^[A-Za-z0-9._/-]+$/;
+const checkBranch = (branch) => {
+  const b = limitText(branch, "branch", 200);
+  if (!BRANCH.test(b) || b.startsWith("-") || b.includes(".."))
+    fail("invalid", `bad branch ${b}`);
+  return b;
+};
+// Go's url.Parse finds a host only after "//", so "http:foo" has none.
+const checkPR = (pr) => {
+  const u = limitText(pr, "pr", 2000);
+  let url = null;
+  try {
+    url = new URL(u);
+  } catch {
+    url = null;
+  }
+  if (!url || !/^https?:\/\/[^/]/i.test(u) || !url.host)
+    fail("invalid", "pr must be an http or https URL");
+  return u;
+};
+
+// The JSON kind Go's decoder names in "cannot unmarshal <kind> into ...".
+const jsonKind = (v) =>
+  Array.isArray(v)
+    ? "array"
+    : typeof v === "boolean"
+      ? "bool"
+      : typeof v === "object"
+        ? "object"
+        : typeof v;
+const badJSON = (name, v, goType) =>
+  fail(
+    "invalid",
+    `invalid ${name}: json: cannot unmarshal ${jsonKind(v)} into Go value of type ${goType}`,
+  );
+
+// The server's bindPatch: known fields only; only parent, branch and pr take null.
+const NULLABLE = ["parent", "branch", "pr"];
+const bindPatch = (patch) => {
+  for (const [name, v] of Object.entries(patch)) {
+    if (!PATCHABLE.includes(name)) fail("invalid", `unknown field ${name}`);
+    if (NULLABLE.includes(name)) {
+      if (v !== null && typeof v !== "string") badJSON(name, v, "string");
+      continue;
+    }
+    if (v === null) fail("invalid", `${name} cannot be null`);
+    if (name === "ac") {
+      if (!Array.isArray(v)) badJSON(name, v, "[]string");
+      const item = v.find((x) => typeof x !== "string");
+      if (item !== undefined) badJSON(name, item, "string");
+    } else if (name === "routine") {
+      if (typeof v !== "boolean") badJSON(name, v, "bool");
+    } else if (typeof v !== "string") badJSON(name, v, "string");
+  }
+};
+const LINKS = { branch: "Branch", pr: "Pull request" };
+// The server's checkRoutine: only a task can be routine.
+const checkRoutine = (type, routine) => {
+  if (routine && type !== "task")
+    fail("invalid", `only a task can be routine, not a ${type}`);
+};
+
+const editText = (name, value) =>
+  name === "routine"
+    ? value
+      ? "Marked routine"
+      : "Unmarked routine"
+    : LINKS[name]
+      ? `${LINKS[name]} ${value === null ? "cleared" : `set to ${value}`}`
+      : `Changed ${name}`;
+
+// The Repo JSON fields a repo given without them takes: no URL means legacy.
+const repoDefaults = (r) => ({
+  nextId: 1,
+  url: null,
+  hasToken: false,
+  defaultBranch: null,
+  readStatus: r.url ? "unknown" : "no_url",
+  lastReadError: null,
+  lastReadAt: null,
+  rulesHash: null,
+  ...r,
+});
+
+const REPO_FIELDS = ["url", "name", "token"];
+
+// unreadable: canonical URL → the read error the server would record for it.
+// github: the signed-in user's GitHub repos ({ fullName, private?, description? }),
+// null while sign-in is off; githubErrors: fullName → that import's message.
+// issues: repo hash → its open GitHub issues ({ number, title, body?, labels?,
+// pullRequest? }); issueErrors: repo hash → the message its import fails with.
+// runs: repo hash → its run reports, newest first, as GET /repos/:hash/runs lists them.
+// members, grants: the shown workspace's, as GET /members and GET /grants list them;
+// githubUsers: login → GitHub user id, the accounts an invite can find.
+// plan: the shown workspace's plan, { name, maxRepos, maxMembers, maxCards }, with state and
+// graceUntil; its usage is counted from the data.
+export function createFakeApi({
+  repos = [],
+  cards = [],
+  rules = {},
+  unreadable = {},
+  now = () => new Date().toISOString(),
+  session = { authEnabled: false, user: null },
+  github = null,
+  githubPerPage = 100,
+  githubErrors = {},
+  issues = {},
+  issueErrors = {},
+  runs = {},
+  members = [],
+  grants = [],
+  audit = [],
+  githubUsers = {},
+  plan = {
+    name: "unlimited",
+    maxRepos: null,
+    maxMembers: null,
+    maxCards: null,
+    state: "ok",
+    graceUntil: null,
+  },
+  // The GitHub App: null when the server has none, else { installs } — the installation ids
+  // the signed-in account reaches, by id → account — with the workspace's linked one, and
+  // the server's client ID check { clientId, appClientId, signInClientId } in client.
+  app = null,
+  workspaces = [
+    {
+      slug: "default",
+      name: "Default",
+      role: "owner",
+      createdAt: "2026-11-01T00:00:00Z",
+    },
+  ],
+} = {}) {
+  // As the real client: null shows every repo, a slug only that workspace's.
+  let workspace = null;
+  const inWorkspace = (r) => (r.workspace || "default") === workspace;
+  const scope = (repos) =>
+    workspace == null ? repos : repos.filter(inWorkspace);
+  const data = {
+    workspaces: clone(workspaces),
+    tokens: [],
+    audit: clone(audit),
+    members: clone(members),
+    grants: clone(grants),
+    runs: clone(runs),
+    rules: clone(rules),
+    repos: clone(repos).map(repoDefaults),
+    cards: clone(cards).map((c, i) => ({
+      summary: "",
+      ac: [],
+      status: "initial",
+      parent: null,
+      rank: i,
+      pick: null,
+      branch: null,
+      pr: null,
+      issue: null,
+      createdAt: "2026-11-01T00:00:00Z",
+      updatedAt: "2026-11-01T00:00:00Z",
+      activity: [],
+      ...c,
+      // As a board import: a blocked card without a cause gets unknown, any other none.
+      blockCause:
+        (c.status ?? "initial") === "blocked"
+          ? (c.blockCause ?? "unknown")
+          : null,
+    })),
+  };
+  for (const r of data.repos)
+    for (const c of data.cards)
+      if (c.repo === r.hash && c.id >= r.nextId) r.nextId = c.id + 1;
+
+  const listeners = new Set();
+  const calls = [];
+  // A rough stand-in for the server's canonical URL: enough for owner/repo
+  // test URLs, which is all the fake is given.
+  const parseURL = (raw) => {
+    const u =
+      parseRepoURL(raw) ??
+      fail(
+        "invalid",
+        "bad repository URL: use https://, ssh:// or git@host:owner/repo",
+      );
+    const path = u.github ? u.displayName.toLowerCase() : u.displayName;
+    return { ...u, canonical: `https://${u.host}/${path}` };
+  };
+  const claim = (canonical) => {
+    const taken = data.repos.find((r) => r.url === canonical);
+    if (taken)
+      fail(
+        "conflict",
+        `repository ${canonical} already exists as ${taken.hash}`,
+      );
+  };
+  const checkToken = (u, token) => {
+    if (token == null) return;
+    if (!u.github)
+      fail("invalid", "a token is only accepted for github.com repositories");
+    requireText(token, "token");
+  };
+  // The server's CheckRepo: read the repo and record how it went.
+  const readRepo = (repo) => {
+    const err = unreadable[repo.url];
+    Object.assign(repo, {
+      readStatus: err ? "unreadable" : "ok",
+      lastReadError: err ?? null,
+      lastReadAt: now(),
+      defaultBranch: err ? repo.defaultBranch : "main",
+    });
+  };
+  const nextHash = () => {
+    for (let n = data.repos.length + 1; ; n++) {
+      const h = n.toString(16).toUpperCase().padStart(8, "0");
+      if (!data.repos.some((r) => r.hash === h)) return h;
+    }
+  };
+
+  const repoOf = (hash) =>
+    data.repos.find((r) => r.hash === hash) ??
+    fail("not_found", `repository ${hash} not found`);
+  const find = (key) => data.cards.find((c) => c.key === key);
+  // A short key CO-<ID> to its full key, in `repo` or the only repo with it.
+  const resolve = (key, repo) => {
+    const m = /^CO-(\d+)$/.exec(key);
+    if (!m) return key;
+    const hits = data.cards.filter(
+      (c) => c.id === Number(m[1]) && (!repo || c.repo === repo),
+    );
+    if (hits.length > 1)
+      fail(
+        "invalid",
+        `${key} is ambiguous: ${hits.map((c) => c.key).join(", ")}`,
+      );
+    return hits[0]?.key ?? key;
+  };
+  const mustFind = (key) =>
+    find(key) ?? fail("not_found", `card ${key} not found`);
+  const ranked = (repo) =>
+    data.cards.filter((c) => c.repo === repo).sort((a, b) => a.rank - b.rank);
+  const renumber = (list) => list.forEach((c, i) => (c.rank = i));
+  const log = (card, kind, text, extra = {}) => {
+    const at = now();
+    card.activity.push({ at, actor: { ...LOCAL }, kind, text, ...extra });
+    card.updatedAt = at;
+  };
+  // Epics and stories not stored as closed take their status from their
+  // children; an empty one (no children at all) keeps its stored status.
+  const nests = (c) => c.type === "epic" || c.type === "story";
+  const kidsOf = (key) => data.cards.filter((c) => c.parent === key);
+  const emptyGoal = (c) => nests(c) && kidsOf(c.key).length === 0;
+  const effective = (card) => {
+    const kids = kidsOf(card.key);
+    if (!nests(card) || card.status === "closed" || kids.length === 0)
+      return { status: card.status, derived: false };
+    return {
+      status: derive(kids.map((c) => effective(c).status)),
+      derived: true,
+    };
+  };
+  // As the server: every card carries its latest queue event and, while
+  // blocked, the latest event that moved it into blocked.
+  const present = (card) => {
+    const out = { ...clone(card), ...effective(card) };
+    const events = card.activity ?? [];
+    const queue = events.findLast((a) => a.kind === "queue");
+    const block = events.findLast((a) => a.to === "blocked");
+    if (queue) out.lastQueue = clone({ at: queue.at, actor: queue.actor });
+    if (block && out.status === "blocked")
+      out.lastBlock = clone({
+        at: block.at,
+        actor: block.actor,
+        ...(block.text ? { text: block.text } : {}),
+      });
+    return out;
+  };
+  // A card of a list or tree: the server leaves its activity out.
+  const listed = (card) => {
+    const { activity: _, ...rest } = present(card);
+    return rest;
+  };
+  const checkParent = (parent, repo) => {
+    const p = mustFind(parent);
+    if (p.repo !== repo)
+      fail("cross_repo", "parent must be in the same repository");
+    if (p.status === "closed") forbidden(`parent ${p.key} is closed`);
+  };
+  const checkNewParent = (card, parent) => {
+    if (parent === card.key) fail("invalid", "a card cannot be its own parent");
+    checkParent(parent, card.repo);
+    for (let p = mustFind(parent); p.parent; p = mustFind(p.parent))
+      if (p.parent === card.key)
+        fail("invalid", `parent ${parent} would create a cycle`);
+  };
+  const setStatus = (card, to, kind, text) => {
+    const from = card.status;
+    card.status = to;
+    card.pick = null;
+    if (to !== "blocked") card.blockCause = null;
+    log(card, kind, text, { from, to });
+  };
+  const below = (key) =>
+    ranked(find(key).repo)
+      .filter((c) => c.parent === key)
+      .flatMap((c) => [c, ...below(c.key)]);
+  // The server's QueueCard/UnqueueCard: a task, bug or empty goal moves
+  // itself; an epic or story with children moves every matching task, bug or
+  // empty goal beneath it, in rank order.
+  const requeue = (key, from, to, kind) => {
+    const card = mustFind(key);
+    const leaf = (c) => !nests(c) || emptyGoal(c);
+    const fits = (c) => leaf(c) && c.status === from && !c.pick;
+    if (leaf(card)) {
+      if (card.pick) forbidden(`${key} is held by ${card.pick.agent}`);
+      if (card.status !== from)
+        forbidden(`cannot ${kind} a ${card.status} card`);
+    }
+    const moved = leaf(card) ? [card] : below(key).filter(fits);
+    if (moved.length === 0) fail("invalid", `nothing to ${kind}`);
+    const text = kind === "queue" ? "Queued" : "Unqueued";
+    for (const c of moved) setStatus(c, to, kind, text);
+    return moved.map(listed);
+  };
+
+  const ghURL = (fullName) => `https://github.com/${fullName.toLowerCase()}`;
+  const ghOff = () => fail("not_found", "GitHub sign-in is not configured");
+  const ghImported = (fullName) =>
+    data.repos.find((r) => r.url === ghURL(fullName)) ?? null;
+
+  const reads = {
+    session: () => clone(session),
+
+    logout: () => null,
+
+    githubRepos({ page = 1 } = {}) {
+      if (!github) ghOff();
+      const from = (page - 1) * githubPerPage;
+      const repos = github.slice(from, from + githubPerPage).map((r) => ({
+        url: `https://github.com/${r.fullName}`,
+        private: false,
+        description: "",
+        pushedAt: "2026-11-01T00:00:00Z",
+        ...r,
+        imported: ghImported(r.fullName)?.hash ?? null,
+      }));
+      const more = from + githubPerPage < github.length;
+      return { repos, nextPage: more ? page + 1 : null };
+    },
+
+    listRepos: () => clone(scope(data.repos)),
+
+    plan() {
+      const { state, graceUntil, ...limits } = plan;
+      const repos = scope(data.repos);
+      const hashes = new Set(repos.map((r) => r.hash));
+      return {
+        workspace: workspace ?? "default",
+        plan: clone(limits),
+        usage: {
+          repos: repos.length,
+          members: data.members.length,
+          cards: data.cards.filter((c) => hashes.has(c.repo)).length,
+        },
+        state,
+        graceUntil,
+      };
+    },
+
+    listWorkspaces: () => clone(data.workspaces),
+
+    listMembers() {
+      manager();
+      const rank = (m) =>
+        ["owner", "admin", "member", "viewer"].indexOf(m.role);
+      return clone([...data.members].sort((a, b) => rank(a) - rank(b)));
+    },
+
+    listGrants() {
+      manager();
+      return clone(data.grants);
+    },
+
+    installation() {
+      manager();
+      return clone({
+        configured: app != null,
+        installation: app?.linked ?? null,
+        ...(app ? (app.client ?? { clientId: "match" }) : {}),
+      });
+    },
+
+    startInstallation() {
+      manager();
+      if (!app) fail("not_found", "the GitHub App is not configured");
+      app.state = "f".repeat(64);
+      return {
+        url: `https://github.com/apps/cardout/installations/new?state=${app.state}`,
+      };
+    },
+
+    linkInstallation({ installationId, state } = {}) {
+      manager();
+      if (!app) fail("not_found", "the GitHub App is not configured");
+      const live = state === app.state;
+      app.state = null;
+      if (!live) forbidden("this install link expired; start again");
+      const account = app.installs?.[installationId];
+      if (!account)
+        forbidden(
+          `your GitHub account cannot reach installation ${installationId}`,
+        );
+      app.linked = { installationId, account, createdAt: now() };
+      return clone(app.linked);
+    },
+
+    // The shown workspace as a board file, to its owners and admins, named as the server does.
+    exportWorkspace() {
+      manager();
+      const slug = workspace ?? "default";
+      const repos = scope(data.repos);
+      const hashes = new Set(repos.map((r) => r.hash));
+      const text = JSON.stringify({
+        format: "cardout-board",
+        repos: clone(repos),
+        cards: clone(data.cards.filter((c) => hashes.has(c.repo))),
+      });
+      return {
+        blob: new Blob([text], { type: "application/json" }),
+        filename: `cardout-${slug}-${now().slice(0, 10)}.json`,
+      };
+    },
+
+    // The workspace's audit log, oldest first in `audit`, served newest first two at a time.
+    audit(before) {
+      const rows = [...data.audit]
+        .reverse()
+        .filter((e) => !before || e.seq < before);
+      const entries = rows.slice(0, 2);
+      return clone({
+        entries,
+        next: rows.length > 2 ? entries[entries.length - 1].seq : null,
+      });
+    },
+
+    // The signed-in caller's agent tokens, newest first, never their values.
+    listTokens() {
+      if (!session.user)
+        throw new ApiError("unauthorized", "sign in with GitHub", 401);
+      return clone([...data.tokens].reverse());
+    },
+
+    listCards({ repo, status, type } = {}) {
+      repoOf(repo);
+      const statuses = asList(status);
+      const types = asList(type);
+      return ranked(repo)
+        .map(listed)
+        .filter(
+          (c) =>
+            (!statuses || statuses.includes(c.status)) &&
+            (!types || types.includes(c.type)),
+        );
+    },
+
+    counts({ repo } = {}) {
+      repoOf(repo);
+      const out = Object.fromEntries(STATUSES.map((s) => [s, 0]));
+      for (const c of data.cards)
+        if (c.repo === repo) out[effective(c).status] += 1;
+      return out;
+    },
+
+    // The server's Overview: tasks and bugs only, blocked ones with their last block.
+    overview() {
+      const counted = [
+        "queued",
+        "planning",
+        "processing",
+        "verifying",
+        "blocked",
+      ];
+      return scope(data.repos).map((r) => {
+        const cards = ranked(r.hash).filter(
+          (c) => c.type === "task" || c.type === "bug",
+        );
+        const counts = Object.fromEntries(
+          counted.map((s) => [s, cards.filter((c) => c.status === s).length]),
+        );
+        const blocked = cards
+          .filter((c) => c.status === "blocked")
+          .map((c) => {
+            const move = c.activity.findLast((a) => a.to === "blocked");
+            return {
+              key: c.key,
+              subject: c.subject,
+              reason: move?.text ?? "",
+              at: move?.at ?? null,
+            };
+          });
+        return { hash: r.hash, name: r.name, counts, blocked };
+      });
+    },
+
+    rules({ repo } = {}) {
+      return data.repos.some((r) => r.hash === repo)
+        ? clone(data.rules[repo] ?? DEFAULT_RULES)
+        : null;
+    },
+
+    listRuns({ repo, limit = 10 } = {}) {
+      repoOf(repo);
+      return clone((data.runs[repo] ?? []).slice(0, limit));
+    },
+
+    getCard: (key, { repo } = {}) => {
+      const card = find(resolve(key, repo));
+      return card ? present(card) : null;
+    },
+
+    getAncestors(key) {
+      const out = [];
+      for (let c = mustFind(key); c.parent;) {
+        c = mustFind(c.parent);
+        out.unshift(listed(c));
+      }
+      return out;
+    },
+
+    getTree(key) {
+      const build = (card) => ({
+        card: listed(card),
+        children: ranked(card.repo)
+          .filter((c) => c.parent === card.key)
+          .map(build),
+      });
+      return build(mustFind(key));
+    },
+
+    // A rough stand-in for the server's ConvertCard: the same refusals and
+    // `changes`; a dry run applies the conversion and rolls it back. It is a
+    // read so a dry run does not notify; a real one notifies by itself.
+    convertCard(key, { type, mode, dryRun = false } = {}) {
+      const card = mustFind(key);
+      if (card.status === "merged" || card.status === "closed")
+        forbidden(`cannot convert a ${card.status} card`);
+      if (!TYPES.includes(type)) fail("invalid", `bad type ${type}`);
+      if (type === card.type) fail("invalid", `${key} is already ${type}`);
+      const subtree = [card, ...below(key)];
+      const busy = subtree.filter(
+        (c) =>
+          c.pick || ["processing", "verifying", "merged"].includes(c.status),
+      );
+      if (busy.length > 0)
+        forbidden(
+          `cannot convert ${key} while these cards are picked, processing, verifying or merged: ${busy.map((c) => c.key).join(", ")}`,
+        );
+      const LEVELS = ["epic", "story"];
+      const level = (t) => (LEVELS.includes(t) ? LEVELS.indexOf(t) : 2);
+      const at = (l, t) => LEVELS[l] ?? (t === "bug" ? "bug" : "task");
+      const modes =
+        level(type) === level(card.type)
+          ? []
+          : level(type) < level(card.type)
+            ? ["wrap", "promote", "detach"]
+            : ["demote", "detach"];
+      const kids = kidsOf(key);
+      if (!mode && kids.length > 0 && modes.length > 0)
+        fail(
+          "invalid",
+          `${key} has cards beneath it: give a mode, one of ${modes.join(", ")}`,
+        );
+      if (mode && !modes.includes(mode))
+        fail(
+          "invalid",
+          `mode ${mode} does not fit turning ${card.type} into ${type}`,
+        );
+      const saved = clone({ cards: data.cards, repos: data.repos });
+      const before = new Map(ranked(card.repo).map((c) => [c.key, present(c)]));
+      const retype = (c, to) => {
+        if (nests(c) !== nests({ type: to }) && c.status !== "closed")
+          c.status = "initial";
+        c.type = to;
+      };
+      retype(card, type);
+      if (mode === "detach") for (const k of kids) k.parent = card.parent;
+      if (mode === "wrap" && kids.length > 0) {
+        const made = writes.createCard({
+          repo: card.repo,
+          type: at(level(type) + 1),
+          subject: card.subject,
+          parent: key,
+        });
+        for (const k of kids) k.parent = made.key;
+      }
+      if (mode === "demote" || mode === "promote") {
+        const shift = mode === "demote" ? 1 : -1;
+        for (const c of subtree.slice(1))
+          retype(c, at(Math.max(0, level(c.type) + shift), c.type));
+      }
+      const changes = ranked(card.repo).flatMap((c) => {
+        const after = present(c);
+        const was = before.get(c.key);
+        if (
+          was &&
+          was.type === after.type &&
+          was.parent === after.parent &&
+          was.status === after.status
+        )
+          return [];
+        return [
+          {
+            key: c.key,
+            subject: c.subject,
+            created: !was,
+            fromType: was?.type ?? "",
+            toType: after.type,
+            fromParent: was?.parent ?? null,
+            toParent: after.parent,
+            fromStatus: was?.status ?? "",
+            toStatus: after.status,
+          },
+        ];
+      });
+      if (dryRun) {
+        data.cards = saved.cards;
+        data.repos = saved.repos;
+      } else {
+        for (const ch of changes) log(find(ch.key), "edit", `Converted ${key}`);
+        for (const l of listeners) l();
+      }
+      return { key, repo: card.repo, type, mode: mode ?? "", dryRun, changes };
+    },
+  };
+
+  // The caller's role in the shown workspace; members and grants are its owners' and admins'.
+  const callerRole = () =>
+    data.workspaces.find((w) => w.slug === (workspace ?? "default"))?.role;
+  const manager = () => {
+    const role = callerRole();
+    if (role !== "owner" && role !== "admin")
+      forbidden("only an owner or admin of this workspace can manage it");
+    return role;
+  };
+  const ROLES = ["owner", "admin", "member", "viewer"];
+  const checkRole = (role) => {
+    if (!ROLES.includes(role)) fail("invalid", `unknown role ${role}`);
+  };
+  const memberOf = (id) =>
+    data.members.find((m) => m.userId === id) ??
+    fail("not_found", `member ${id} not found`);
+  const conflict = (message) => {
+    throw new ApiError("conflict", message, 409);
+  };
+  // Demoting or removing `m` must leave an owner; an admin never touches an owner.
+  const mayChange = (by, m, role) => {
+    if (by !== "owner" && (m.role === "owner" || role === "owner"))
+      forbidden("only an owner can change an owner");
+    const owners = data.members.filter((x) => x.role === "owner").length;
+    if (m.role === "owner" && role !== "owner" && owners === 1)
+      conflict("a workspace keeps at least one owner");
+  };
+
+  const writes = {
+    addMember({ login, role = "member" } = {}) {
+      const by = manager();
+      checkRole(role);
+      const name = String(login ?? "").trim();
+      const id = githubUsers[name.toLowerCase()];
+      if (id == null) fail("invalid", `GitHub account ${name} not found`);
+      if (by !== "owner" && role === "owner")
+        forbidden("only an owner can add an owner");
+      if (data.members.some((m) => m.userId === id))
+        conflict(`${name} is already a member`);
+      const m = { userId: id, login: name, role };
+      data.members.push(m);
+      return clone(m);
+    },
+
+    setMemberRole(userId, role) {
+      const by = manager();
+      checkRole(role);
+      const m = memberOf(userId);
+      mayChange(by, m, role);
+      m.role = role;
+      return clone(m);
+    },
+
+    removeMember(userId) {
+      const by = manager();
+      const m = memberOf(userId);
+      mayChange(by, m, null);
+      data.members = data.members.filter((x) => x !== m);
+      data.grants = data.grants.filter((g) => g.subject !== String(userId));
+      return null;
+    },
+
+    setGrant({ subject, repo, access } = {}) {
+      manager();
+      if (access !== "read" && access !== "write")
+        fail("invalid", "access must be read or write");
+      memberOf(Number(subject));
+      repoOf(repo);
+      data.grants = data.grants.filter(
+        (g) => !(g.subject === subject && g.repo === repo),
+      );
+      const g = { subjectKind: "member", subject, repo, access };
+      data.grants.push(g);
+      return clone(g);
+    },
+
+    removeGrant({ subject, repo } = {}) {
+      manager();
+      memberOf(Number(subject));
+      repoOf(repo);
+      data.grants = data.grants.filter(
+        (g) => !(g.subject === subject && g.repo === repo),
+      );
+      return null;
+    },
+
+    importRepos(fullNames) {
+      if (!github) ghOff();
+      if (
+        !Array.isArray(fullNames) ||
+        fullNames.length < 1 ||
+        fullNames.length > 50
+      )
+        fail("invalid", "repos must list 1 to 50 repositories");
+      const results = fullNames.map((fullName) => {
+        const taken = ghImported(fullName);
+        if (taken)
+          return {
+            fullName,
+            status: "exists",
+            repo: clone(taken),
+            message: null,
+          };
+        const message =
+          githubErrors[fullName] ??
+          (github.some((r) => r.fullName === fullName)
+            ? null
+            : "not found or no access");
+        if (message) return { fullName, status: "error", repo: null, message };
+        const repo = writes.createRepo({
+          url: `https://github.com/${fullName}`,
+        });
+        Object.assign(repoOf(repo.hash), { hasToken: true });
+        return {
+          fullName,
+          status: "created",
+          repo: { ...repo, hasToken: true },
+          message: null,
+        };
+      });
+      return { results };
+    },
+
+    importIssues(hash) {
+      if (!session.authEnabled) ghOff();
+      if (!session.user)
+        throw new ApiError("unauthorized", "sign in with GitHub", 401);
+      const repo = repoOf(hash);
+      if (issueErrors[hash])
+        throw new ApiError("unavailable", issueErrors[hash], 502);
+      const out = { imported: [], skipped: 0 };
+      for (const i of issues[hash] ?? []) {
+        if (i.pullRequest) continue;
+        if (
+          data.cards.some(
+            (c) => c.repo === hash && c.issue?.number === i.number,
+          )
+        ) {
+          out.skipped++;
+          continue;
+        }
+        const type = (i.labels ?? []).some((l) => l.toLowerCase() === "bug")
+          ? "bug"
+          : "task";
+        const card = writes.createCard({
+          repo: repo.hash,
+          type,
+          subject: i.title,
+          summary: i.body ?? "",
+        });
+        const stored = find(card.key);
+        stored.issue = {
+          number: i.number,
+          url: `${repo.url}/issues/${i.number}`,
+        };
+        out.imported.push(listed(stored));
+      }
+      return out;
+    },
+
+    createRepo({ hash, url, name, token } = {}) {
+      if (hash !== undefined)
+        fail("invalid", "hash is generated by the server");
+      const u = parseURL(url);
+      claim(u.canonical);
+      checkToken(u, token);
+      if (unreadable[u.canonical])
+        fail("invalid", `unreadable: ${unreadable[u.canonical]}`);
+      const repo = repoDefaults({
+        ...(workspace && workspace !== "default" ? { workspace } : {}),
+        hash: nextHash(),
+        name: name?.trim() || u.displayName,
+        url: u.canonical,
+        hasToken: token != null,
+      });
+      readRepo(repo);
+      data.repos.push(repo);
+      return clone(repo);
+    },
+
+    updateRepo(hash, patch = {}) {
+      const repo = repoOf(hash);
+      for (const [name, v] of Object.entries(patch)) {
+        if (!REPO_FIELDS.includes(name))
+          fail("invalid", `unknown field ${name}`);
+        if (v === null && name !== "token")
+          fail("invalid", `${name} cannot be null`);
+      }
+      const { url, name, token } = patch;
+      let u = repo.url && parseURL(repo.url);
+      if (url !== undefined) {
+        const next = parseURL(url);
+        if (repo.url && next.canonical !== repo.url)
+          fail(
+            "invalid",
+            `repository ${hash} already has a URL; it cannot be changed`,
+          );
+        if (!repo.url) claim(next.canonical);
+        u = next;
+      }
+      if (token != null) {
+        if (!u) fail("invalid", "add the repository URL before a token");
+        checkToken(u, token);
+      }
+      // A blank name goes back to owner/repo, as the server does.
+      if (name !== undefined)
+        repo.name = requireText(
+          String(name).trim() === "" && u ? u.displayName : name,
+          "name",
+        );
+      if (u) repo.url = u.canonical;
+      // The token itself is never kept: like the server's JSON, only hasToken.
+      if (token !== undefined) repo.hasToken = token !== null;
+      if (url !== undefined || token !== undefined) readRepo(repo);
+      return clone(repo);
+    },
+
+    // Deletes the repo with its cards, as the server does; → null (204).
+    deleteRepo(hash) {
+      repoOf(hash);
+      data.repos = data.repos.filter((r) => r.hash !== hash);
+      data.cards = data.cards.filter((c) => c.repo !== hash);
+      return null;
+    },
+
+    // The fake has no sign-in token to probe with: it links any GitHub repo
+    // without a token.
+    linkLogin(hash) {
+      const repo = repoOf(hash);
+      const u = repo.url && parseURL(repo.url);
+      if (!u?.github)
+        fail(
+          "invalid",
+          "only a github.com repository reads with a GitHub sign-in",
+        );
+      if (repo.hasToken)
+        fail("conflict", `repository ${hash} already has a token`);
+      Object.assign(repo, { hasToken: true, tokenSource: "login" });
+      readRepo(repo);
+      return clone(repo);
+    },
+
+    refreshRepo(hash) {
+      const repo = repoOf(hash);
+      if (!repo.url) fail("invalid", `repository ${hash} has no URL`);
+      readRepo(repo);
+      return clone(repo);
+    },
+
+    createCard({
+      repo: hash,
+      type,
+      subject,
+      summary = "",
+      ac = [],
+      parent = null,
+      routine = false,
+      place = "bottom",
+    } = {}) {
+      const repo = repoOf(hash);
+      if (!TYPES.includes(type)) fail("invalid", `bad type ${type}`);
+      checkRoutine(type, routine);
+      if (!["top", "bottom"].includes(place))
+        fail("invalid", `bad place ${place}`);
+      const title = requireText(subject, "subject");
+      if (parent !== null) checkParent(parent, repo.hash);
+      const at = now();
+      const id = repo.nextId++;
+      const card = {
+        key: `CO-${repo.hash}-${id}`,
+        shortKey: `CO-${id}`,
+        repo: repo.hash,
+        id,
+        type,
+        status: "initial",
+        subject: title,
+        summary,
+        ac: [...ac],
+        parent,
+        rank: 0,
+        pick: null,
+        branch: null,
+        pr: null,
+        issue: null,
+        blockCause: null,
+        routine,
+        round: 0,
+        createdAt: at,
+        updatedAt: at,
+        activity: [],
+      };
+      log(card, "created", `Created ${routine ? "routine " : ""}${type}`);
+      const list = ranked(repo.hash);
+      if (place === "top") list.unshift(card);
+      else list.push(card);
+      renumber(list);
+      data.cards.push(card);
+      return present(card);
+    },
+
+    updateCard(key, patch = {}) {
+      bindPatch(patch);
+      const card = mustFind(key);
+      const { status } = effective(card);
+      if (status === "merged" || status === "closed")
+        forbidden(`cannot edit a ${status} card`);
+      const next = {};
+      if (patch.subject !== undefined)
+        next.subject = limitText(patch.subject, "subject", MAX.subject);
+      if (patch.summary !== undefined) {
+        maxRunes(patch.summary, "summary", MAX.summary);
+        next.summary = patch.summary;
+      }
+      if (patch.ac !== undefined) next.ac = checkAC(patch.ac);
+      if (patch.type !== undefined) {
+        if (!TYPES.includes(patch.type))
+          fail("invalid", `bad type ${patch.type}`);
+        next.type = patch.type;
+      }
+      if (patch.parent !== undefined) {
+        if (patch.parent !== null) checkNewParent(card, patch.parent);
+        next.parent = patch.parent;
+      }
+      if (patch.branch !== undefined)
+        next.branch = patch.branch === null ? null : checkBranch(patch.branch);
+      if (patch.pr !== undefined)
+        next.pr = patch.pr === null ? null : checkPR(patch.pr);
+      if (patch.routine !== undefined) next.routine = patch.routine;
+      checkRoutine(next.type ?? card.type, next.routine ?? card.routine);
+      for (const [name, value] of Object.entries(next)) {
+        if (JSON.stringify(value) === JSON.stringify(card[name])) continue;
+        card[name] = clone(value);
+        log(card, "edit", editText(name, value));
+      }
+      return present(card);
+    },
+
+    moveCard(key, target = {}) {
+      const card = mustFind(key);
+      const { before, after } = target;
+      if ((before === undefined) === (after === undefined))
+        fail("invalid", "give exactly one of before or after");
+      const anchorKey = before ?? after;
+      if (anchorKey === key) fail("invalid", "cannot move a card onto itself");
+      const anchor = mustFind(anchorKey);
+      if (anchor.repo !== card.repo)
+        fail("cross_repo", "cards are in different repositories");
+      const list = ranked(card.repo).filter((c) => c !== card);
+      list.splice(
+        list.indexOf(anchor) + (after !== undefined ? 1 : 0),
+        0,
+        card,
+      );
+      renumber(list);
+      log(
+        card,
+        "reorder",
+        `Moved ${before !== undefined ? "before" : "after"} ${anchorKey}`,
+      );
+      return list.map(listed);
+    },
+
+    comment(key, text) {
+      const card = mustFind(key);
+      log(card, "comment", requireText(text, "text"));
+      return present(card);
+    },
+
+    close(key, text) {
+      const card = mustFind(key);
+      const { status } = effective(card);
+      if (status === "closed") forbidden(`cannot close a ${status} card`);
+      setStatus(card, "closed", "close", requireText(text, "text"));
+      // The server's blockStacked: the open cards stacked on it, in rank order.
+      const open = ["initial", "queued", "planning", "processing", "verifying"];
+      const stacked = ranked(card.repo).filter(
+        (c) => c.stackedOn === key && open.includes(c.status),
+      );
+      for (const c of stacked) {
+        setStatus(
+          c,
+          "blocked",
+          "block",
+          `Base ${key} was closed before the board saw it land on the default branch; restack this card onto the default branch or close it`,
+        );
+        c.blockCause = "base_closed";
+      }
+      return { ...present(card), stackedBlocked: stacked.map((c) => c.key) };
+    },
+
+    // The server's CloseMerged: every merged card of the repo, in rank order.
+    closeMerged(repo, text) {
+      if (!data.repos.some((r) => r.hash === repo))
+        fail("invalid", `unknown repository ${repo}`);
+      const reason = requireText(
+        text || "Closed with every merged card from the board",
+        "text",
+      );
+      const merged = ranked(repo).filter(
+        (c) => effective(c).status === "merged",
+      );
+      for (const c of merged) {
+        c.status = "closed";
+        c.pick = null;
+        log(c, "close", reason, { from: "merged", to: "closed" });
+      }
+      return merged.map(listed);
+    },
+
+    unblock(key, to, text) {
+      const card = mustFind(key);
+      if (effective(card).status !== "blocked")
+        forbidden("only a blocked card can be unblocked");
+      if (emptyGoal(card) && to !== "initial" && to !== "queued")
+        fail("invalid", "an empty goal unblocks to initial or queued");
+      if (!STATUSES.includes(to) || to === "merged" || to === "blocked")
+        fail("invalid", `cannot unblock to ${to}`);
+      setStatus(card, to, "status", requireText(text, "text"));
+      if (emptyGoal(card) && to === "queued") log(card, "queue", "Queued");
+      return present(card);
+    },
+
+    createWorkspace({ slug, name } = {}) {
+      if (!/^[a-z][a-z0-9-]{2,39}$/.test(slug ?? ""))
+        fail(
+          "invalid",
+          "slug must be 3 to 40 characters of a-z, 0-9 and -, starting with a letter",
+        );
+      if (data.workspaces.some((w) => w.slug === slug))
+        throw new ApiError("conflict", `workspace ${slug} already exists`, 409);
+      const w = {
+        slug,
+        name: name?.trim() || slug,
+        role: "owner",
+        createdAt: now(),
+      };
+      data.workspaces.push(w);
+      return clone(w);
+    },
+
+    deleteWorkspace(slug, confirm) {
+      const w = data.workspaces.find((x) => x.slug === slug);
+      if (!w) fail("not_found", `workspace ${slug} not found`);
+      if (slug === "default")
+        throw new ApiError(
+          "conflict",
+          "the default workspace cannot be deleted",
+          409,
+        );
+      if (w.role !== "owner")
+        forbidden(`only an owner of workspace ${slug} can delete it`);
+      if (confirm !== slug)
+        fail("invalid", `confirm the deletion with the workspace slug ${slug}`);
+      const gone = new Set(
+        data.repos.filter((r) => r.workspace === slug).map((r) => r.hash),
+      );
+      data.repos = data.repos.filter((r) => !gone.has(r.hash));
+      data.cards = data.cards.filter((c) => !gone.has(c.repo));
+      data.workspaces = data.workspaces.filter((x) => x !== w);
+      return null;
+    },
+
+    createToken({
+      name,
+      access,
+      allRepos = false,
+      repos = [],
+      expiresInDays = 90,
+    }) {
+      if (!session.user)
+        throw new ApiError("unauthorized", "sign in with GitHub", 401);
+      if (!String(name ?? "").trim()) fail("invalid", "name is required");
+      if (access !== "read" && access !== "write")
+        fail("invalid", "access must be read or write");
+      if (allRepos === repos.length > 0)
+        fail("invalid", "name the token's repos, or allRepos");
+      for (const hash of repos) repoOf(hash);
+      const at = now();
+      const token = {
+        id: (data.tokens.at(-1)?.id ?? 0) + 1,
+        login: session.user.login,
+        name: name.trim(),
+        access,
+        allRepos,
+        repos: [...repos].sort(),
+        createdAt: at,
+        expiresAt: new Date(
+          Date.parse(at) + expiresInDays * 86400000,
+        ).toISOString(),
+        lastUsedAt: null,
+      };
+      data.tokens.push(token);
+      return { ...clone(token), token: `cot_fake${token.id}` };
+    },
+
+    revokeToken(id) {
+      const at = data.tokens.findIndex((tok) => tok.id === id);
+      if (at === -1) fail("not_found", `agent token ${id} not found`);
+      data.tokens.splice(at, 1);
+      return null;
+    },
+
+    queueCard: (key) => requeue(key, "initial", "queued", "queue"),
+
+    unqueueCard: (key) => requeue(key, "queued", "initial", "unqueue"),
+
+    // A rough stand-in for the server's FileTrees: every root beneath key,
+    // all or none; queue queues each filed task and bug.
+    fileTrees(key, { roots = [], queue = false } = {}) {
+      const parent = mustFind(key);
+      const saved = clone({ cards: data.cards, repos: data.repos });
+      const file = (root, under) => {
+        const card = writes.createCard({
+          repo: parent.repo,
+          type: root.type,
+          subject: root.subject,
+          summary: root.summary ?? "",
+          ac: root.ac ?? [],
+          parent: under,
+        });
+        if (queue && !nests(card)) writes.queueCard(card.key);
+        return {
+          card: listed(find(card.key)),
+          children: (root.children ?? []).map((c) => file(c, card.key)),
+        };
+      };
+      try {
+        if (roots.length === 0) fail("invalid", "roots is required");
+        return { roots: roots.map((r) => file(r, key)) };
+      } catch (err) {
+        data.cards = saved.cards;
+        data.repos = saved.repos;
+        throw err;
+      }
+    },
+  };
+
+  const record =
+    (method, fn, notify) =>
+    (...args) => {
+      calls.push({ method, args: clone(args) });
+      return new Promise((resolve) => resolve(fn(...args))).then((out) => {
+        if (notify) for (const l of listeners) l();
+        return out;
+      });
+    };
+
+  const fake = { calls };
+  for (const [name, fn] of Object.entries(reads))
+    fake[name] = record(name, fn, false);
+  for (const [name, fn] of Object.entries(writes))
+    fake[name] = record(name, fn, true);
+  // A cardout-board file ({ format, repositories: [{ hash, name, url?, cards }] }) into the
+  // shown workspace, as POST /import plans and writes it. Recorded with the file's name and
+  // size; only a written import notifies.
+  fake.importWorkspace = async (
+    file,
+    { dryRun = false, replace = false, confirm } = {},
+  ) => {
+    calls.push({
+      method: "importWorkspace",
+      args: [
+        { name: file.name, size: file.size },
+        { dryRun, replace, confirm },
+      ],
+    });
+    manager();
+    if (file.size > 50 << 20)
+      throw new ApiError("too_large", "the import file is over 50 MiB", 413);
+    let board;
+    try {
+      board = JSON.parse(await file.text());
+    } catch {
+      throw new ApiError("invalid", "the file is not JSON", 409);
+    }
+    if (board?.format !== "cardout-board")
+      throw new ApiError(
+        "invalid",
+        "the file is not a cardout-board file",
+        409,
+      );
+    const slug = workspace ?? "default";
+    const p = {
+      dryRun,
+      added: [],
+      replaced: [],
+      refused: [],
+      repos: 0,
+      cards: 0,
+    };
+    if (replace && confirm !== slug)
+      p.refused.push(
+        `on_conflict=replace needs confirm set to this workspace's slug ${slug}`,
+      );
+    const count = (hash) => data.cards.filter((c) => c.repo === hash).length;
+    let exists = false;
+    for (const r of board.repositories ?? []) {
+      const here = data.repos.find((x) => x.hash === r.hash);
+      const one = {
+        hash: r.hash,
+        name: r.name,
+        cards: (r.cards ?? []).length,
+        currentCards: here ? count(r.hash) : 0,
+      };
+      if (!here) p.added.push(one);
+      else if ((here.workspace || "default") !== slug)
+        p.refused.push(
+          `repository ${r.hash} belongs to another workspace on this server; a workspace cannot be copied within one server`,
+        );
+      else {
+        p.replaced.push(one);
+        if (!replace) {
+          exists = true;
+          p.refused.push(`repository ${r.hash} already exists`);
+        }
+      }
+    }
+    if (exists)
+      p.refused.push(
+        `pass on_conflict=replace with confirm=${slug} to replace a repository that already exists`,
+      );
+    const mine = data.repos.filter((r) => (r.workspace || "default") === slug);
+    p.repos = mine.length + p.added.length;
+    p.cards =
+      mine.reduce((n, r) => n + count(r.hash), 0) +
+      p.added.reduce((n, r) => n + r.cards, 0) +
+      (replace
+        ? p.replaced.reduce((n, r) => n + r.cards - r.currentCards, 0)
+        : 0);
+    for (const [max, have, what] of [
+      [plan.maxRepos, p.repos, "repositories"],
+      [plan.maxCards, p.cards, "cards"],
+    ])
+      if (max != null && have > max)
+        p.refused.push(
+          `the ${plan.name} plan allows ${max} ${what}, and this import would make ${have}`,
+        );
+    if (dryRun) return clone(p);
+    if (p.refused.length > 0)
+      throw new ApiError(
+        "conflict",
+        `import refused: ${p.refused.join("; ")}`,
+        409,
+      );
+    for (const r of board.repositories) {
+      data.repos = data.repos.filter((x) => x.hash !== r.hash);
+      data.cards = data.cards.filter((c) => c.repo !== r.hash);
+      const { cards: list = [], ...repo } = r;
+      data.repos.push(
+        repoDefaults({
+          ...repo,
+          workspace: slug,
+          needsRelink: app?.linked == null,
+        }),
+      );
+      data.cards.push(...clone(list).map((c) => ({ ...c, repo: r.hash })));
+    }
+    for (const l of listeners) l();
+    return clone(p);
+  };
+  fake.setWorkspace = (slug) => {
+    workspace = slug ?? null;
+  };
+  fake.workspace = () => workspace;
+  fake.subscribe = (fn) => {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  };
+  // No stream in tests: watch is logged and its stop is a no-op.
+  fake.watch = (repo) => {
+    calls.push({ method: "watch", args: [repo] });
+    return () => {};
+  };
+  return fake;
+}
