@@ -868,7 +868,10 @@ func upgradeKeys(ctx context.Context, st *sqlstore.SQL, logger zerolog.Logger) e
 // upgradeWarnings logs what an upgrade left for the operator: legacy repositories (no URL)
 // with open cards, which the server-side merge check cannot read, and stored tokens that
 // cannot be decrypted because no secret is set.
-func upgradeWarnings(ctx context.Context, st store.Store, logger zerolog.Logger, hasSecret bool) error {
+func upgradeWarnings(ctx context.Context, st interface {
+	store.Repos
+	store.Merges
+}, logger zerolog.Logger, hasSecret bool) error {
 	repos, err := st.ListRepos(ctx)
 	if err != nil {
 		return err

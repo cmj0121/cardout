@@ -15,7 +15,7 @@ import (
 var settleTick = time.Minute
 
 // settleLoop settles every workspace once per tick until ctx is done.
-func settleLoop(ctx context.Context, st store.Store, logger zerolog.Logger) {
+func settleLoop(ctx context.Context, st store.Plans, logger zerolog.Logger) {
 	t := time.NewTicker(settleTick)
 	defer t.Stop()
 	for {
@@ -29,7 +29,7 @@ func settleLoop(ctx context.Context, st store.Store, logger zerolog.Logger) {
 }
 
 // settle settles every workspace once, logging each change of state.
-func settle(ctx context.Context, st store.Store, logger zerolog.Logger) {
+func settle(ctx context.Context, st store.Plans, logger zerolog.Logger) {
 	changed, err := st.SettleWorkspaces(ctx)
 	if err != nil && ctx.Err() == nil {
 		logger.Error().Err(err).Msg("settle workspaces")

@@ -47,15 +47,8 @@ func AsGrantee(ctx context.Context, kind, subject string) context.Context {
 	return context.WithValue(ctx, granteeKey{}, append(next, core.Grantee{Kind: kind, Subject: subject}))
 }
 
-// GranteeOf returns the first grantee ctx is limited to; ok is false when it sees every repository.
-func GranteeOf(ctx context.Context) (g core.Grantee, ok bool) {
-	if list := Grantees(ctx); len(list) > 0 {
-		return list[0], true
-	}
-	return core.Grantee{}, false
-}
-
-// Grantees returns every grantee ctx is limited to, in the order AsGrantee added them.
+// Grantees returns every grantee ctx is limited to, in the order AsGrantee added them; none when
+// it sees every repository.
 func Grantees(ctx context.Context) []core.Grantee {
 	list, _ := ctx.Value(granteeKey{}).([]core.Grantee)
 	return list

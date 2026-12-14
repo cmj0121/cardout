@@ -198,8 +198,8 @@ func TestTokenSeesWhatBothItAndItsMemberReach(t *testing.T) {
 	if got := repoHashes(t, s, asToken); len(got) != 1 || got[0] != repoB {
 		t.Fatalf("token sees %v, want only B", got)
 	}
-	if g, ok := store.GranteeOf(asToken); !ok || g.Kind != core.GrantMember {
-		t.Fatalf("GranteeOf = %+v, %v", g, ok)
+	if g := store.Grantees(asToken); len(g) == 0 || g[0].Kind != core.GrantMember {
+		t.Fatalf("Grantees = %+v", g)
 	}
 	if err := s.RemoveGrant(ctx, core.DefaultWorkspace, core.GrantMember, strconv.FormatInt(alice, 10), repoB); err != nil {
 		t.Fatal(err)

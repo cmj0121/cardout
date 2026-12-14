@@ -14,7 +14,6 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/core"
-	"github.com/cmj0121/cardout/internal/store"
 )
 
 const (
@@ -47,8 +46,21 @@ func ParsePublicURL(raw string) (string, error) {
 	return u.Scheme + "://" + u.Host, nil
 }
 
+// repoLister is the one read the repository look-ups need of the store.
+type repoLister interface {
+	ListRepos(ctx context.Context) ([]core.Repo, error)
+}
+
+// seoStore is what the public pages read: the repositories and their cards' counts.
+type seoStore interface {
+	repoLister
+	PublicRepos(ctx context.Context) ([]core.Repo, error)
+	PublicRepo(ctx context.Context, hash string) (core.Repo, error)
+	Counts(ctx context.Context, repo string) (map[string]int, error)
+}
+
 // findRepo returns the repo with hash, or a NotFound error.
-func findRepo(ctx context.Context, st store.Store, hash string) (core.Repo, error) {
+func findRepo(ctx context.Context, st repoLister, hash string) (core.Repo, error) {
 	repos, err := st.ListRepos(ctx)
 	if err != nil {
 		return core.Repo{}, err
@@ -109,7 +121,7 @@ func pagePath(repo core.Repo) string { return "/w/" + slugOf(repo) + "/r/" + rep
 // registerSEO serves robots.txt, the sitemaps and the /w/:slug/r/:hash entry pages of
 // public repos, and redirects the old /r/:hash to them. The origin is publicURL, else
 // the request Host (hostGuard checked it).
-func registerSEO(r *gin.Engine, logger zerolog.Logger, st store.Store, publicURL string) {
+func registerSEO(r *gin.Engine, logger zerolog.Logger, st seoStore, publicURL string) {
 	getHead := []string{http.MethodGet, http.MethodHead}
 	origin := func(c *gin.Context) string {
 		if publicURL != "" {

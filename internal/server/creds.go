@@ -148,12 +148,21 @@ func (t *appTokens) forget(id int64) {
 	t.mu.Unlock()
 }
 
+// credStore is what picking a repository's token reads of the store.
+type credStore interface {
+	repoLister
+	MultiWorkspace() bool
+	RepoToken(ctx context.Context, hash string) (string, error)
+	RepoWorkspace(ctx context.Context, hash string) (int64, error)
+	WorkspaceInstallation(ctx context.Context, workspace int64) (core.Installation, error)
+}
+
 // repoCreds picks the token a repository reads and writes issues with: the token of the
 // installation linked to its workspace when that covers it, else its own token, else the one it
 // borrows from a member's sign-in. On a server with many workspaces, a workspace that linked an
 // installation borrows no sign-in at all.
 type repoCreds struct {
-	st       store.Store
+	st       credStore
 	app      *appTokens     // nil without a GitHub App
 	accounts *accountTokens // nil without GitHub sign-in
 }
@@ -237,7 +246,7 @@ type refreshFunc func(ctx context.Context, refreshToken string) (*oauth2.Token, 
 // reads the token it stored: GitHub sees one refresh, as a refresh voids the refresh token it used.
 // A token without an expiry is used as it is. A token is never logged or returned.
 type accountTokens struct {
-	st      store.Store
+	st      store.Accounts
 	refresh refreshFunc
 	now     func() time.Time
 	logger  zerolog.Logger
@@ -246,7 +255,7 @@ type accountTokens struct {
 	locks map[string]*sync.Mutex
 }
 
-func newAccountTokens(st store.Store, refresh refreshFunc, logger zerolog.Logger) *accountTokens {
+func newAccountTokens(st store.Accounts, refresh refreshFunc, logger zerolog.Logger) *accountTokens {
 	return &accountTokens{st: st, refresh: refresh, now: time.Now, logger: logger, locks: map[string]*sync.Mutex{}}
 }
 
