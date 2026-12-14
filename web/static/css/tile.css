@@ -1,0 +1,612 @@
+/* A card's tile on the board: its marks, pick badge, status and type hues, and how it lifts, drags and lands. */
+
+.board-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-6) var(--space-6) var(--space-4);
+  border-radius: var(--radius-card);
+  background: var(--card);
+  box-shadow: var(--stack), var(--tile-shadow);
+}
+
+/* The tile's status cue: a notch in its column's hue, clear of the picked bar. */
+.board-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0.8rem;
+  width: 1.75rem;
+  height: 0.25rem;
+  border-radius: 0 0 var(--radius-xs) var(--radius-xs);
+  background: var(--status);
+}
+
+.board-card.picked::before {
+  left: 0.95rem;
+}
+
+.board-card[draggable="true"] {
+  cursor: grab;
+}
+
+.board-card:hover {
+  box-shadow: var(--stack), var(--tile-shadow-hover);
+}
+
+.board-card:has(.card-subject:focus-visible) {
+  outline: 2px solid var(--card-back);
+  outline-offset: 2px;
+}
+
+.board-card .card-subject {
+  font-size: var(--text-6);
+  letter-spacing: -0.011em;
+}
+
+.tile-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-right: calc(-1 * var(--space-3));
+}
+
+.assign-mark {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.assign-mark code {
+  padding: 1px var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  font-size: var(--text-1);
+  color: var(--quiet);
+  overflow-wrap: anywhere;
+}
+
+.wait-mark {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-2);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.wait-closed {
+  color: var(--alarm);
+  font-weight: 600;
+}
+
+.hierarchy-mark {
+  font-size: var(--text-2);
+  color: var(--alarm);
+  font-weight: 600;
+}
+
+/* A quiet tile keeps one size: its type, agent and model always show on it;
+   its waits and full key are in its tip, which floats beside the tile and
+   never moves the tiles below. The tip opens on hover, when the subject has
+   keyboard focus and on a long press, and gives way to the pick badge's and
+   the menu's own tips. */
+.tip.tip-fixed {
+  position: fixed;
+  top: var(--tip-y, 0);
+  left: var(--tip-x, 0);
+  right: auto;
+  translate: none;
+}
+
+.tile-tip {
+  display: grid;
+  gap: var(--space-2);
+  max-width: min(18rem, calc(100vw - 1rem));
+}
+
+.board-card:has(.card-subject:focus-visible) > .tile-tip {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+.board-card:has(
+    .pick-badge:hover,
+    .pick-badge:focus-visible,
+    .tile-menu-button:hover,
+    .tile-menu-button:focus-visible,
+    .tile-menu-button[aria-expanded="true"]
+  )
+  > .tile-tip,
+.is-dragging .tile-tip {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.tile-tip .wait-mark {
+  font-size: inherit;
+  color: inherit;
+}
+
+.tile-tip .wait-closed {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.tile-tip-key {
+  font-size: var(--text-1);
+  opacity: 0.85;
+  overflow-wrap: anywhere;
+}
+
+.tile-foot > .tile-type {
+  flex: none;
+}
+
+.tile-foot > .tile-key {
+  flex: 1 0 auto;
+}
+
+/* A routine task's ↻ and round, as quiet as the key beside it. */
+.routine-mark {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  padding: 1px var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  font-size: var(--text-1);
+  font-variant-numeric: tabular-nums;
+  color: var(--quiet);
+}
+
+/* The agent and model sit on one line by the pick badge; a long one is cut
+   short, its full text in its title. */
+.tile-foot > .assign-mark {
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.tile-foot .assign-mark code {
+  min-width: 0;
+  max-width: 10rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The pick badge sits by the menu, its tip opening leftward across the tile
+   like the menu's, so the column never clips it. */
+.tile-foot > .pick-badge {
+  margin-right: 0;
+}
+
+.tile-foot > .pick-badge > .tip {
+  top: 50%;
+  right: calc(100% + 0.35rem);
+  translate: 0 -50%;
+}
+
+.tile-key {
+  font-size: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  color: var(--quiet);
+  overflow-wrap: anywhere;
+}
+
+.tile-menu-button,
+.pick-badge {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--quiet);
+}
+
+.tile-menu-button {
+  cursor: pointer;
+}
+
+.tile-menu-button:hover,
+.tile-menu-button[aria-expanded="true"] {
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.tile-menu {
+  min-width: 10rem;
+}
+
+.tile-menu [role="menuitem"] {
+  display: block;
+  width: 100%;
+  padding: var(--space-3) var(--space-5);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-4);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.tile-menu .icon-button {
+  display: flex;
+  align-items: center;
+  justify-content: start;
+  gap: var(--space-4);
+  height: auto;
+}
+
+.tile-menu .icon-button:disabled {
+  opacity: 1;
+}
+
+/* Inside a tile (a scrolling column) the menu button's tip opens leftward,
+   across its own card, so the column never clips it. */
+.tile-menu-button > .tip {
+  top: 50%;
+  right: calc(100% + 0.35rem);
+  translate: 0 -50%;
+}
+
+.tile-menu [role="menuitem"]:hover:not(:disabled),
+.tile-menu [role="menuitem"]:focus-visible {
+  background: var(--bg);
+}
+
+.tile-menu [role="menuitem"]:focus-visible {
+  outline-offset: -2px;
+}
+
+.tile-menu [role="menuitem"]:disabled {
+  color: var(--faint);
+  cursor: default;
+}
+
+.tile-menu a[href$="?action=unblock"] {
+  color: var(--alarm);
+}
+
+.tile-menu button[data-move="up"] {
+  margin-top: var(--space-4);
+}
+
+.pick-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: auto;
+  padding-inline: var(--space-2);
+  margin-right: calc(-1 * var(--space-3));
+  cursor: help;
+}
+
+.agent-logo {
+  flex: none;
+  overflow: visible;
+}
+
+.board-card.picked {
+  padding-left: var(--space-8);
+  background: var(--picked-face);
+  box-shadow: var(--picked-bar), var(--stack), var(--tile-shadow);
+}
+
+.board-card.picked:hover {
+  box-shadow: var(--picked-bar), var(--stack), var(--tile-shadow-hover);
+}
+
+.board-card.picked .pick-badge {
+  color: var(--card-back);
+}
+
+.icon-picked .pick-pulse {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.pick-badge .pick-pulse,
+.pick-label .pick-pulse {
+  animation: pick-pulse 2.4s ease-out infinite;
+}
+
+@keyframes pick-pulse {
+  0% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(2);
+  }
+}
+
+.card-foot .pick-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+  color: var(--card-back);
+}
+
+.pick-mark .icon,
+.pick-mark .agent-logo {
+  width: var(--icon-size-xs);
+  height: var(--icon-size-xs);
+}
+
+.card-key {
+  font-size: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+/* The full key sits quietly at the kicker's end, beside its copy button. */
+.full-key {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-inline-start: auto;
+  min-width: 0;
+}
+
+.card-full-key {
+  font-size: var(--text-2);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.copy-key {
+  flex: none;
+}
+
+.pile-initial,
+.status-initial {
+  --status: var(--faint);
+}
+
+.pile-queued,
+.status-queued {
+  --status: var(--queued);
+}
+
+.pile-planning,
+.status-planning {
+  --status: var(--story);
+}
+
+.pile-processing,
+.status-processing {
+  --status: var(--card-back);
+}
+
+.pile-verifying,
+.status-verifying {
+  --status: var(--epic);
+}
+
+.pile-merged,
+.status-merged {
+  --status: var(--landed);
+}
+
+.pile-blocked,
+.status-blocked {
+  --status: var(--alarm);
+}
+
+.pile-closed,
+.status-closed,
+.status-missing {
+  --status: var(--faint);
+}
+
+.status-merged .card-key {
+  color: var(--landed);
+}
+
+.status-blocked .card-key {
+  color: var(--alarm);
+}
+
+.card-subject {
+  font-family: var(--serif);
+  font-size: var(--text-6);
+  line-height: 1.35;
+  color: var(--ink);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.card-subject:focus-visible {
+  outline: none;
+}
+
+.card-subject::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.card-subject:hover {
+  text-decoration: underline;
+}
+
+.card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+/* The type mark: an icon whose shape names the type, then its name. The
+   icon takes the type's hue; the shape alone tells the four apart. */
+.type {
+  --mark: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-3);
+  color: var(--muted);
+}
+
+.type .icon {
+  flex: none;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  color: var(--mark);
+}
+
+.type-epic {
+  --mark: var(--epic);
+}
+
+.type-story {
+  --mark: var(--story);
+}
+
+.type-bug {
+  --mark: var(--alarm);
+}
+
+/* Epics and stories hold other cards: their tile sits on a stack of sheets
+   (one for a story, two for an epic), each a tinted face inside an edge line,
+   drawn as layers of the tile's own shadow. They stay apart from what shows
+   status: the notch, the picked bar and the status icons. */
+[data-type] {
+  --stack: 0 0 transparent;
+}
+
+[data-type="story"] {
+  --stack: var(--stack-story);
+}
+
+[data-type="epic"] {
+  --stack: var(--stack-epic);
+}
+
+.board-card[data-type="story"],
+.blocked-row[data-type="story"],
+.mini-card[data-type="story"] {
+  margin-bottom: var(--space-2);
+}
+
+.board-card[data-type="epic"],
+.blocked-row[data-type="epic"],
+.mini-card[data-type="epic"] {
+  margin-bottom: var(--space-5);
+}
+
+.pick-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  font-size: var(--text-3);
+  color: var(--card-back);
+  font-weight: 600;
+}
+
+.pick-label .icon {
+  flex: none;
+}
+
+.board-card.lifting,
+.blocked-row.lifting {
+  scale: 1.02;
+  box-shadow: var(--stack), var(--lift-shadow);
+}
+
+.board-card.dragging,
+.blocked-row.dragging {
+  opacity: 0.4;
+}
+
+/* While a card is carried, the page recedes around it and the places it can
+   land (dnd.js marks the parts .drag-dim). The blur eases in by an animation,
+   so no transition of the marked part is replaced, and clears at once. */
+.drag-dim {
+  filter: blur(2px) brightness(0.8);
+  animation: drag-dim-in 160ms ease-out;
+}
+
+@keyframes drag-dim-in {
+  from {
+    filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drag-dim {
+    animation: none;
+  }
+}
+
+.blocked-row[draggable="true"] {
+  cursor: grab;
+}
+
+.drop-slot {
+  flex: none;
+  height: var(--slot-height, 4rem);
+  border: 2px dashed var(--panel-ring);
+  border-radius: var(--radius-control);
+  background: var(--panel-hot);
+  animation: open-slot 140ms ease-out;
+}
+
+@keyframes open-slot {
+  from {
+    height: 0;
+    opacity: 0;
+  }
+}
+
+.board-card.settled {
+  animation: settle 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* A card that changed while the tab was hidden, under reduced motion. */
+.board-card.away-changed {
+  outline: 2px solid var(--card-back);
+  outline-offset: 2px;
+}
+
+.notify-toggle[aria-disabled="true"],
+.notify-toggle[aria-disabled="true"]:hover {
+  background: transparent;
+  color: var(--quiet);
+  cursor: not-allowed;
+}
+
+/* A moving tile's inert copy, gliding over the columns' scroll boxes. */
+.flip-ghost {
+  position: fixed;
+  z-index: 5;
+  margin: 0;
+  pointer-events: none;
+}
+
+@keyframes settle {
+  from {
+    scale: 1.02;
+    box-shadow: var(--lift-shadow);
+  }
+}

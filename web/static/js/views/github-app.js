@@ -2,8 +2,8 @@
 // is linked, the steps that fix it when it cannot be or is not yet, and the button that
 // installs the App and links it. GitHub sends the browser back to the Members tab with the
 // installation and the one-time state; load() links them.
-import { h, iconAction, setBusy } from "../dom.js";
-import { t } from "../i18n.js";
+import { h, iconAction, setBusy } from "../lib/dom.js";
+import { t } from "../lib/i18n.js";
 import { sentence } from "./create.js";
 
 // The install the App sent back in the Members tab's query, { installationId, state }, or

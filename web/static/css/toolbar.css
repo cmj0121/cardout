@@ -1,0 +1,484 @@
+/* A view's own bar: its frame, icons and icon buttons, tooltips, menus, chips and side links. */
+
+.toolbar {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-5) var(--space-7);
+  padding: var(--space-6) var(--inset) var(--space-4);
+}
+
+/* The view's own bar shares the edges of its content: --frame is that
+   content's width, set per view; with none it keeps the gutter. */
+.toolbar,
+.toolbar + .auth-notice {
+  --inset: max(var(--gutter), calc((100% - var(--frame, 100%)) / 2));
+}
+
+body:has(.board:not(.board-single)) {
+  --frame: var(--board-group);
+}
+
+body:has(.setup-page) {
+  --frame: 60rem;
+}
+
+body:has(.status-page) {
+  --frame: 38rem;
+}
+
+body:has(.load-error) {
+  --frame: 32rem;
+}
+
+/* Choosing what to look at wraps; the action stamps stay one row, on the right. */
+.toolbar-lead {
+  display: flex;
+  flex: 1 1 16rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-6);
+  min-width: 0;
+}
+
+.toolbar-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+@media (max-width: 22.5rem) {
+  .toolbar {
+    padding-inline: var(--space-6);
+  }
+
+  .toolbar-lead {
+    flex-basis: 100%;
+  }
+}
+
+.repo-picker select {
+  font: inherit;
+  padding: var(--space-3) var(--space-4);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: var(--tile-shadow);
+}
+
+/* Every icon takes its size from a --icon-size token: inline with text by
+   default, the full size in a button or a type mark. */
+.icon {
+  width: var(--icon-size-sm);
+  height: var(--icon-size-sm);
+}
+
+/* One stamp size for every toolbar action, including the merge checker. */
+.icon-button,
+.check-badge {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  line-height: 1;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.icon-button:hover,
+.icon-button:focus-visible,
+.check-badge:hover,
+.check-badge:focus-visible {
+  background: var(--card);
+  color: var(--ink);
+}
+
+.check-badge {
+  cursor: help;
+}
+
+.icon-button .icon,
+.check-badge .icon {
+  width: var(--icon-size);
+  height: var(--icon-size);
+}
+
+.check-checked .icon {
+  color: var(--landed);
+}
+
+.icon-button-alarm,
+.icon-button-alarm:hover,
+.icon-button-alarm:focus-visible {
+  color: var(--alarm);
+}
+
+/* The one tooltip: a host shows its direct .tip child on hover and keyboard
+   focus. It sits beside the host, never over it; placeTip() (dom.js) shifts
+   it by --tip-dx to stay in the viewport and flips it to the other side
+   (.tip-above, .tip-below) when it would run off the top or bottom. */
+.tip {
+  position: absolute;
+  top: calc(100% + 0.35rem);
+  right: 0;
+  z-index: 4;
+  translate: var(--tip-dx, 0) 0;
+  width: max-content;
+  max-width: min(17rem, calc(100vw - 2.3rem));
+  padding: var(--space-3) var(--space-5);
+  border-radius: var(--radius-md);
+  background: var(--ink);
+  color: var(--bg);
+  font-size: var(--text-2);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 120ms ease,
+    visibility 0s linear 120ms;
+}
+
+/* A status's name hosts the tip saying what the status means. */
+.stage,
+.pile-toggle {
+  position: relative;
+}
+
+.stage {
+  cursor: help;
+}
+
+/* Opens from the name's start, so a dialog's edge never clips it, and keeps
+   the tip's own face under a serif title. */
+.stage > .tip {
+  right: auto;
+  left: 0;
+  font-family: var(--sans);
+  letter-spacing: normal;
+}
+
+.check-line {
+  display: block;
+}
+
+.check-line[hidden] {
+  display: none;
+}
+
+:hover > .tip,
+:focus-visible > .tip {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+/* Actions at the foot of a dialog or the card view: tips open upward. */
+.dialog-actions .tip,
+.modal-foot .tip {
+  top: auto;
+  bottom: calc(100% + 0.35rem);
+}
+
+/* A long press on a touch screen opens a [data-hold-tip] host's tip. */
+.tip-open > .tip {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+[data-hold-tip] {
+  -webkit-touch-callout: none;
+}
+
+/* Why a card is blocked: the cause's label, then the one-line summary. */
+.block-tip-cause {
+  font-weight: 600;
+}
+
+.block-tip-none {
+  font-style: italic;
+}
+
+/* The Blocked link's tip: a line per blocked card, each cut to one line. */
+.side-link {
+  position: relative;
+}
+
+.side-tip {
+  display: grid;
+  gap: var(--space-2);
+  width: min(24rem, calc(100vw - 2.3rem));
+  max-width: min(24rem, calc(100vw - 2.3rem));
+}
+
+.side-tip-line,
+.side-tip-more {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.side-tip-key {
+  font-weight: 600;
+}
+
+.side-tip-more {
+  opacity: 0.8;
+}
+
+.tip.tip-above {
+  top: auto;
+  bottom: calc(100% + 0.35rem);
+}
+
+.tip.tip-below {
+  top: calc(100% + 0.35rem);
+  bottom: auto;
+}
+
+/* A primary action (a dialog's confirm): the accent stamp. */
+.icon-button-primary,
+.icon-button-primary:hover,
+.icon-button-primary:focus-visible {
+  background: var(--card-back);
+  color: var(--on-accent);
+}
+
+.icon-button-primary:hover,
+.icon-button-primary:focus-visible {
+  background: color-mix(in srgb, var(--card-back) 85%, var(--ink));
+}
+
+.icon-button-danger,
+.icon-button-danger:hover,
+.icon-button-danger:focus-visible {
+  background: var(--alarm);
+  color: var(--on-accent);
+}
+
+.icon-button-secondary {
+  border: 1px solid var(--edge);
+  background: var(--card);
+  color: var(--ink);
+}
+
+.icon-button-secondary:hover,
+.icon-button-secondary:focus-visible {
+  background: var(--panel);
+}
+
+.icon-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* A page's one call to action: the icon with its name written out. */
+.icon-button-labelled {
+  width: auto;
+  height: auto;
+  min-height: 2.25rem;
+  grid-auto-flow: column;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-8);
+  font-weight: 600;
+}
+
+.icon-button-labelled > .tip {
+  position: static;
+  translate: none;
+  max-width: none;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  opacity: 1;
+  visibility: visible;
+}
+
+/* In flight: the icon gives way to a spinner; the name and size stay. */
+.icon-button[aria-busy="true"] {
+  cursor: progress;
+}
+
+.icon-button[aria-busy="true"] > .icon {
+  visibility: hidden;
+}
+
+.icon-button[aria-busy="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 0.9rem;
+  height: 0.9rem;
+  margin: auto;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: busy-spin 0.7s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tip {
+    transition: none;
+  }
+}
+
+/* Phone overflow: the same icon buttons, with their names written out. */
+.toolbar-more .menu-panel {
+  min-width: 12rem;
+  max-width: calc(100vw - 1.4rem);
+}
+
+.toolbar-more .menu-list .icon-button,
+.toolbar-more .menu-list .check-badge,
+.menu-items .icon-button {
+  width: auto;
+  height: auto;
+  min-height: 2.25rem;
+  grid-auto-flow: column;
+  justify-content: start;
+  gap: var(--space-4);
+  padding: var(--space-2) var(--space-5);
+  color: var(--ink);
+}
+
+.toolbar-more .menu-list .icon-button-alarm,
+.toolbar-more .menu-list .menu-danger {
+  color: var(--alarm);
+}
+
+.menu-items .icon-button.menu-forget {
+  color: var(--alarm);
+}
+
+/* In a menu the name is written out: the tip shows in place, always. */
+.toolbar-more .menu-list .tip,
+.menu-items .tip,
+.tile-menu .tip {
+  position: static;
+  translate: none;
+  opacity: 1;
+  visibility: visible;
+  max-width: none;
+  padding: 0;
+  background: none;
+  color: inherit;
+  white-space: normal;
+}
+
+.menu-items .tip,
+.tile-menu .tip {
+  font-size: inherit;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.board-search {
+  flex: 0 1 14rem;
+  min-width: 0;
+}
+
+.board-search-input {
+  width: 100%;
+  font: inherit;
+  font-size: var(--text-3);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  color: var(--ink);
+}
+
+.board-card[hidden] {
+  display: none;
+}
+
+.chip {
+  font: inherit;
+  font-size: var(--text-3);
+  padding: var(--space-2) var(--space-5);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pile);
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.side-links {
+  display: flex;
+  gap: var(--space-4);
+}
+
+.side-link,
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-5);
+  border-radius: var(--radius-md);
+  color: var(--ink);
+  font-size: var(--text-3);
+  text-decoration: none;
+}
+
+.side-link .icon {
+  flex: none;
+}
+
+.side-link:hover,
+.back-link:hover {
+  background: var(--card);
+}
+
+.count {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.side-blocked .count {
+  color: var(--alarm);
+  font-weight: 600;
+}
+
+/* Blocked cards wait on a human: the counter turns into an alarm. */
+.side-link.side-hot {
+  background: var(--alarm);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+.side-hot .count {
+  color: inherit;
+}
+
+.side-link.side-hot:hover {
+  background: var(--alarm);
+  box-shadow: var(--hot-ring);
+}
+
+.side-link.side-hot:focus-visible {
+  outline-offset: 3px;
+}

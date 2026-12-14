@@ -1,8 +1,10 @@
-import { signInURL } from "../auth.js";
-import { h, iconAction, setBusy } from "../dom.js";
-import { parseRepoURL } from "../repourl.js";
+// A repo's source: the register, source and token forms, how the server's last
+// read went, and the notice that asks for a sign-in or a new token.
+import { signInURL } from "../lib/auth.js";
+import { errorLine, h, iconAction, setBusy } from "../lib/dom.js";
+import { parseRepoURL } from "../lib/repourl.js";
 import { sentence, trackDirty } from "./create.js";
-import { t } from "../i18n.js";
+import { t } from "../lib/i18n.js";
 
 const invalid = (message, field) =>
   Object.assign(new Error(message), { field });
@@ -242,8 +244,6 @@ function label(text, control, hint, hintId) {
     control,
   );
 }
-
-const errorLine = () => h("p", { class: "form-error", role: "alert" });
 
 const primary = (name, label) =>
   iconAction("button", {
