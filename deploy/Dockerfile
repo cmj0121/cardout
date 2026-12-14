@@ -1,5 +1,7 @@
 # syntax=docker/dockerfile:1
 
+# The image make up and CI build from source: a Go builder stage, then the runtime image.
+# Build it from the repository root: docker build -f deploy/Dockerfile .
 FROM golang:1.27.5-alpine3.24@sha256:b06f2e2c1335c73a9a528db388690cf5190e2d93d1352bfe962ddd2cfc21b968 AS builder
 
 ARG VERSION=dev
