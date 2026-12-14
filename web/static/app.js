@@ -1,3 +1,6 @@
+// The board's entry point: it asks the server who is signed in, routes each
+// hash to its view, draws the navbar around it, follows the live stream and
+// wires the hotkeys.
 import {
   LOCAL_USER,
   avatarFace,
@@ -7,9 +10,9 @@ import {
   safeNext,
   signOut,
   signinHash,
-} from "./js/auth.js";
-import { createApi } from "./js/api.js";
-import { backgroundNotifier, notifyState } from "./js/away.js";
+} from "./js/lib/auth.js";
+import { createApi } from "./js/lib/api.js";
+import { backgroundNotifier, notifyState } from "./js/lib/away.js";
 import {
   avatar,
   clear,
@@ -18,14 +21,24 @@ import {
   iconAction,
   loadingIn,
   watchTips,
-} from "./js/dom.js";
-import { menu } from "./js/menu.js";
-import { createHotkeys, openGuide } from "./js/hotkeys.js";
-import { LIVE_TEXT, createFollower, editing, trackDrag } from "./js/live.js";
-import { browserStorage, initLocale, onLocaleChange, t } from "./js/i18n.js";
-import { go, onChange, parse, scoped } from "./js/router.js";
-import { isShortKey } from "./js/cardkey.js";
-import { toast } from "./js/toast.js";
+} from "./js/lib/dom.js";
+import { menu } from "./js/lib/menu.js";
+import { createHotkeys, openGuide } from "./js/lib/hotkeys.js";
+import {
+  LIVE_TEXT,
+  createFollower,
+  editing,
+  trackDrag,
+} from "./js/lib/live.js";
+import {
+  browserStorage,
+  initLocale,
+  onLocaleChange,
+  t,
+} from "./js/lib/i18n.js";
+import { go, onChange, parse, scoped } from "./js/lib/router.js";
+import { isShortKey } from "./js/lib/cardkey.js";
+import { toast } from "./js/lib/toast.js";
 import * as boardView from "./js/views/board.js";
 import * as cardView from "./js/views/card.js";
 import { sentence } from "./js/views/create.js";

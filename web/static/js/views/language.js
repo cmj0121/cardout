@@ -1,7 +1,7 @@
 // The language picker the account menu and Repo setup share. Each locale is
 // named in its own language; picking one switches the UI at once.
-import { h } from "../dom.js";
-import { LOCALES, chooseLocale, getLocale, t } from "../i18n.js";
+import { h } from "../lib/dom.js";
+import { LOCALES, chooseLocale, getLocale, t } from "../lib/i18n.js";
 
 export function languageSelect(attrs = {}, choose = chooseLocale) {
   return h(

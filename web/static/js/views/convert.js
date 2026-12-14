@@ -1,10 +1,10 @@
 // The card detail's Convert type dialog (docs/api.md, "Converting a card's
 // type"): pick the new type, then a mode the change allows, see the server's
 // dry run, and only then convert.
-import { h, iconAction, modalFocus, setBusy } from "../dom.js";
-import { keyParts, shortKey } from "../cardkey.js";
-import { TYPES } from "../model.js";
-import { t } from "../i18n.js";
+import { h, iconAction, modalFocus, setBusy } from "../lib/dom.js";
+import { keyParts, shortKey } from "../lib/cardkey.js";
+import { TYPES } from "../lib/model.js";
+import { t } from "../lib/i18n.js";
 import { LABELS, cancelAction } from "./board.js";
 import { field, sentence } from "./create.js";
 
