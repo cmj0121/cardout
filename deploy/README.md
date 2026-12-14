@@ -2,6 +2,23 @@
 
 English | [繁體中文](README.zh-TW.md)
 
+The Docker files in this directory are behind `make up` and the released image (see
+[Docker](../docs/modes.md#docker)); the rest of this page is about the service files.
+
+| File                                       | What it is                                                              |
+| ------------------------------------------ | ----------------------------------------------------------------------- |
+| [`compose.yaml`](compose.yaml)             | The stack `make up` starts: Caddy, CardOut and optional PostgreSQL.     |
+| [`Dockerfile`](Dockerfile)                 | The image `make up` and CI build from source, from the repository root. |
+| [`Dockerfile.release`](Dockerfile.release) | The released image: `goreleaser` puts its prebuilt binary in it.        |
+| [`compose.sh`](compose.sh)                 | What `make up`, `down`, `export`, `import`, `backup`, `restore` run.    |
+| [`compose_test.sh`](compose_test.sh)       | Tests `compose.sh` against a stub `docker`; `make test` runs it.        |
+| `caddy/`                                   | The configuration of the proxy in `compose.yaml`.                       |
+| `systemd/`                                 | A Linux service unit.                                                   |
+| `launchd/`                                 | A macOS LaunchAgent.                                                    |
+
+`compose.yaml` runs with the repository root as its project directory, so start it with `make up`, not
+`docker compose` in this directory; `deploy/compose.sh dc <args>` runs any other compose command on it.
+
 Two examples run `cardout serve` in standalone mode (loopback only, `127.0.0.1:8080`) and restart it when it fails:
 
 - [`systemd/cardout.service`](systemd/cardout.service) — a Linux system service under its own `cardout` user.
