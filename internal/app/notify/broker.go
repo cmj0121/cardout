@@ -76,12 +76,12 @@ type Broker struct {
 	mu     sync.Mutex
 	ws     map[int64]*streams
 	total  int
-	wake   []chan struct{} // Watch channels, signalled on every card change
+	wake   map[chan struct{}]int64 // Wake channels, each with the workspace it watches
 }
 
 // NewBroker returns a broker with no subscriber that lets at most caps subscribe.
 func NewBroker(logger zerolog.Logger, caps Caps) *Broker {
-	return &Broker{logger: logger, caps: caps, ws: map[int64]*streams{}}
+	return &Broker{logger: logger, caps: caps, ws: map[int64]*streams{}, wake: map[chan struct{}]int64{}}
 }
 
 // AllRepos subscribes to the Changes of every repo, as the overview's stream does.
@@ -95,7 +95,10 @@ func (b *Broker) Publish(c Change) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if c.Kind == "cards" || c.Kind == "resync" {
-		for _, w := range b.wake {
+		for w, id := range b.wake {
+			if id != EveryWorkspace && id != c.Workspace && c.Workspace != EveryWorkspace {
+				continue
+			}
 			select {
 			case w <- struct{}{}:
 			default:
@@ -140,13 +143,19 @@ func deliver(ch chan Change, c Change, repo string) bool {
 	return false
 }
 
-// Watch returns a channel that receives a signal, coalesced, after cards change in any repo.
-func (b *Broker) Watch() <-chan struct{} {
+// Wake returns a channel that receives a signal, coalesced, after cards change (Kind "cards" or
+// "resync") in workspace, or in any with EveryWorkspace, and a function that ends the watch; it
+// may be called more than once. Wakes are not counted against the caps.
+func (b *Broker) Wake(workspace int64) (_ <-chan struct{}, cancel func()) {
 	w := make(chan struct{}, 1)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.wake = append(b.wake, w)
-	return w
+	b.wake[w] = workspace
+	return w, func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		delete(b.wake, w)
+	}
 }
 
 // Streams returns the number of open subscriptions.
