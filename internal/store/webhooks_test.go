@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 func TestWebhookDelivery(t *testing.T) {
@@ -14,13 +16,13 @@ func TestWebhookDelivery(t *testing.T) {
 
 	for _, bad := range []string{"", strings.Repeat("d", MaxDeliveryID+1)} {
 		_, err := s.WebhookDelivery(ctx, bad)
-		wantCode(t, err, Invalid)
+		wantCode(t, err, core.Invalid)
 	}
 	if fresh, err := s.WebhookDelivery(ctx, "d-1"); err != nil || !fresh {
 		t.Fatalf("first delivery = %v, %v", fresh, err)
 	}
 	// a replay is not fresh, even one scoped to a workspace
-	for _, c := range []context.Context{ctx, InWorkspace(ctx, DefaultWorkspace)} {
+	for _, c := range []context.Context{ctx, InWorkspace(ctx, core.DefaultWorkspace)} {
 		if fresh, err := s.WebhookDelivery(c, "d-1"); err != nil || fresh {
 			t.Fatalf("replayed delivery = %v, %v", fresh, err)
 		}
@@ -52,7 +54,7 @@ func TestWebhookDeliverySeen(t *testing.T) {
 
 	for _, bad := range []string{"", strings.Repeat("d", MaxDeliveryID+1)} {
 		_, err := s.WebhookDeliverySeen(ctx, bad)
-		wantCode(t, err, Invalid)
+		wantCode(t, err, core.Invalid)
 	}
 	for range 2 {
 		if seen, err := s.WebhookDeliverySeen(ctx, "d-1"); err != nil || seen {
@@ -62,7 +64,7 @@ func TestWebhookDeliverySeen(t *testing.T) {
 	if fresh, err := s.WebhookDelivery(ctx, "d-1"); err != nil || !fresh {
 		t.Fatalf("recording after the look-ups = %v, %v; want fresh", fresh, err)
 	}
-	for _, c := range []context.Context{ctx, InWorkspace(ctx, DefaultWorkspace)} {
+	for _, c := range []context.Context{ctx, InWorkspace(ctx, core.DefaultWorkspace)} {
 		if seen, err := s.WebhookDeliverySeen(c, "d-1"); err != nil || !seen {
 			t.Fatalf("recorded delivery seen = %v, %v", seen, err)
 		}
@@ -78,12 +80,12 @@ func TestInstallationWorkspace(t *testing.T) {
 	s := openStore(t)
 	acme := addWorkspace(t, s, "acme")
 	_, err := s.InstallationWorkspace(ctx, 7)
-	wantCode(t, err, NotFound)
-	if _, err := s.LinkInstallation(InWorkspace(ctx, acme), acme, Installation{ID: 7, Account: "acme"}); err != nil {
+	wantCode(t, err, core.NotFound)
+	if _, err := s.LinkInstallation(InWorkspace(ctx, acme), acme, core.Installation{ID: 7, Account: "acme"}); err != nil {
 		t.Fatal(err)
 	}
 	// found whatever the context is scoped to
-	for _, c := range []context.Context{ctx, InWorkspace(ctx, DefaultWorkspace)} {
+	for _, c := range []context.Context{ctx, InWorkspace(ctx, core.DefaultWorkspace)} {
 		if ws, err := s.InstallationWorkspace(c, 7); err != nil || ws != acme {
 			t.Fatalf("InstallationWorkspace = %d, %v; want %d", ws, err, acme)
 		}

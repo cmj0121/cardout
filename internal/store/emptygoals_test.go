@@ -5,15 +5,17 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // emptyGoalsVersion is the migration that resets the empty goals not closed to initial.
 const emptyGoalsVersion = 29
 
 // emptyStory files a story with acceptance criteria and nothing beneath it.
-func emptyStory(t *testing.T, s *SQL, parent *string) Card {
+func emptyStory(t *testing.T, s *SQL, parent *string) core.Card {
 	t.Helper()
-	return mustCreate(t, s, NewCard{Repo: repoA, Type: "story", Subject: "plan me", AC: []string{"tasks are filed"}, Parent: parent})
+	return mustCreate(t, s, core.NewCard{Repo: repoA, Type: "story", Subject: "plan me", AC: []string{"tasks are filed"}, Parent: parent})
 }
 
 func TestEmptyGoalKeepsItsStoredStatus(t *testing.T) {
@@ -28,7 +30,7 @@ func TestEmptyGoalKeepsItsStoredStatus(t *testing.T) {
 	if c.Status != "blocked" || c.Derived {
 		t.Fatalf("blocked empty story = %s, derived %v", c.Status, c.Derived)
 	}
-	list, _ := s.ListCards(ctx, CardFilter{Repo: repoA, Type: []string{"epic", "story"}})
+	list, _ := s.ListCards(ctx, core.CardFilter{Repo: repoA, Type: []string{"epic", "story"}})
 	for _, c := range list {
 		if want := c.Key != g.Key; c.Derived != want {
 			t.Fatalf("%s derived %v, want %v", c.Key, c.Derived, want)
@@ -51,7 +53,7 @@ func TestEmptyGoalPlanning(t *testing.T) {
 	g := emptyStory(t, s, nil)
 
 	_, err := s.PickCard(ctx, g.Key, nil, agentA)
-	wantCode(t, err, Forbidden)
+	wantCode(t, err, core.Forbidden)
 	queue(t, s, g.Key)
 	if c, _ := s.GetCard(ctx, g.Key); c.Status != "queued" || last(c).Kind != "queue" {
 		t.Fatalf("queued empty story = %s, last %+v", c.Status, last(c))
@@ -66,19 +68,19 @@ func TestEmptyGoalPlanning(t *testing.T) {
 
 	claude := hold(t, s, g.Key, agentA)
 	_, err = s.QueueCard(ctx, g.Key, "", human)
-	wantCode(t, err, Forbidden)
+	wantCode(t, err, core.Forbidden)
 	_, err = s.SetStatus(ctx, g.Key, "processing", "build it", claude)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	c, err := s.SetStatus(ctx, g.Key, "planning", "planning the tasks", claude)
 	if err != nil || c.Status != "planning" || c.Pick == nil {
 		t.Fatalf("empty story to planning = %+v, %v", c, err)
 	}
 	_, err = s.SetStatus(ctx, g.Key, "processing", "build it", claude)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	_, err = s.FailVerify(ctx, g.Key, "gap", claude)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	_, err = s.PassCard(ctx, g.Key, "done", claude)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 
 	proposal := "```json\n[{\"type\":\"task\",\"subject\":\"do it\",\"ac\":[\"done\"]}]\n```"
 	c, err = s.BlockCard(ctx, g.Key, proposal, "", claude)
@@ -86,11 +88,11 @@ func TestEmptyGoalPlanning(t *testing.T) {
 		t.Fatalf("blocked empty story = %+v, %v", c, err)
 	}
 	_, err = s.PickCard(ctx, g.Key, nil, agentB)
-	wantCode(t, err, Forbidden)
+	wantCode(t, err, core.Forbidden)
 	_, err = s.Unblock(ctx, g.Key, "verifying", "verify", human)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	_, err = s.Unblock(ctx, g.Key, "merged", "accept", human)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	c, err = s.Unblock(ctx, g.Key, "queued", "file the two tasks we agreed", human)
 	if err != nil || c.Status != "queued" || c.Pick != nil {
 		t.Fatalf("unblocked empty story = %+v, %v", c, err)
@@ -105,7 +107,7 @@ func TestEmptyGoalPlanning(t *testing.T) {
 	if _, err := s.SetStatus(ctx, g.Key, "planning", "filing", codex); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateTree(ctx, repoA, new(g.Key), NewTree{Type: "task", Subject: "do it", AC: []string{"done"}}, codex); err != nil {
+	if _, err := s.CreateTree(ctx, repoA, new(g.Key), core.NewTree{Type: "task", Subject: "do it", AC: []string{"done"}}, codex); err != nil {
 		t.Fatal(err)
 	}
 	c, _ = s.GetCard(ctx, g.Key)
@@ -120,7 +122,7 @@ func TestEmptyGoalPlanning(t *testing.T) {
 		t.Fatalf("stored status after filing = %q, %v", stored, err)
 	}
 	_, err = s.PickCard(ctx, g.Key, nil, agentA)
-	wantCode(t, err, Forbidden)
+	wantCode(t, err, core.Forbidden)
 }
 
 func TestEmptyGoalUnblockToInitial(t *testing.T) {
@@ -140,7 +142,7 @@ func TestFilingBeneathPlannedGoalByUpdate(t *testing.T) {
 	g := emptyStory(t, s, nil)
 	queue(t, s, g.Key)
 	hold(t, s, g.Key, agentA)
-	if _, err := s.UpdateCard(ctx, ka(8), CardPatch{SetParent: true, Parent: new(g.Key)}, human); err != nil {
+	if _, err := s.UpdateCard(ctx, ka(8), core.CardPatch{SetParent: true, Parent: new(g.Key)}, human); err != nil {
 		t.Fatal(err)
 	}
 	c, _ := s.GetCard(ctx, g.Key)
@@ -153,7 +155,7 @@ func TestGoalLosingLastCardResets(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
 	setStatus(t, s, ka(6), "blocked")
-	if _, err := s.UpdateCard(ctx, ka(7), CardPatch{SetParent: true, Parent: new(ka(2))}, human); err != nil {
+	if _, err := s.UpdateCard(ctx, ka(7), core.CardPatch{SetParent: true, Parent: new(ka(2))}, human); err != nil {
 		t.Fatal(err)
 	}
 	c, _ := s.GetCard(ctx, ka(6))
@@ -167,16 +169,16 @@ func TestGoalLosingLastCardResets(t *testing.T) {
 
 	// Moving away one card of several, or the last card of a closed goal, changes nothing.
 	n := len(mustGet(t, s, ka(2)).Activity)
-	if _, err := s.UpdateCard(ctx, ka(7), CardPatch{SetParent: true, Parent: nil}, human); err != nil {
+	if _, err := s.UpdateCard(ctx, ka(7), core.CardPatch{SetParent: true, Parent: nil}, human); err != nil {
 		t.Fatal(err)
 	}
 	if c := mustGet(t, s, ka(2)); len(c.Activity) != n || !c.Derived {
 		t.Fatalf("story with cards left = %+v", c)
 	}
 	g := emptyStory(t, s, nil)
-	task := mustCreate(t, s, NewCard{Repo: repoA, Type: "task", Subject: "t", Parent: new(g.Key)})
+	task := mustCreate(t, s, core.NewCard{Repo: repoA, Type: "task", Subject: "t", Parent: new(g.Key)})
 	setStatus(t, s, g.Key, "closed")
-	if _, err := s.UpdateCard(ctx, task.Key, CardPatch{SetParent: true, Parent: nil}, human); err != nil {
+	if _, err := s.UpdateCard(ctx, task.Key, core.CardPatch{SetParent: true, Parent: nil}, human); err != nil {
 		t.Fatal(err)
 	}
 	if c := mustGet(t, s, g.Key); c.Status != "closed" || last(c).Kind != "created" {
@@ -193,7 +195,7 @@ func TestGoalWithCardsPickedOnlyVerifying(t *testing.T) {
 		t.Fatalf("story of a queued task = %s, derived %v", c.Status, c.Derived)
 	}
 	_, err := s.PickCard(ctx, ka(6), nil, agentA)
-	wantCode(t, err, Forbidden)
+	wantCode(t, err, core.Forbidden)
 	setStatus(t, s, ka(7), "merged")
 	if c := mustPick(t, s, ka(6), agentA); c.Status != "verifying" {
 		t.Fatalf("picked story = %s", c.Status)
@@ -277,7 +279,7 @@ func TestMigrationResetsEmptyGoals(t *testing.T) {
 func TestTaskTurnedEmptyGoalResets(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
-	task := mustCreate(t, s, NewCard{Repo: repoA, Type: "task", Subject: "grows", AC: []string{"ok"}})
+	task := mustCreate(t, s, core.NewCard{Repo: repoA, Type: "task", Subject: "grows", AC: []string{"ok"}})
 	queue(t, s, task.Key)
 	claude := hold(t, s, task.Key, agentA)
 	for _, to := range []string{"planning", "processing"} {
@@ -288,7 +290,7 @@ func TestTaskTurnedEmptyGoalResets(t *testing.T) {
 	if _, err := s.db.Exec(s.q("UPDATE cards SET passed_at = 'pa' WHERE key = ?"), task.Key); err != nil {
 		t.Fatal(err)
 	}
-	c, err := s.UpdateCard(ctx, task.Key, CardPatch{Type: new("story")}, human)
+	c, err := s.UpdateCard(ctx, task.Key, core.CardPatch{Type: new("story")}, human)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,11 +298,11 @@ func TestTaskTurnedEmptyGoalResets(t *testing.T) {
 		t.Fatalf("task turned story = %s, pick %+v, passed %v, derived %v, last %+v", c.Status, c.Pick, c.PassedAt, c.Derived, last(c))
 	}
 	// A task with a card beneath it turned into a story derives its status: nothing is reset.
-	parent := mustCreate(t, s, NewCard{Repo: repoA, Type: "task", Subject: "p"})
-	child := mustCreate(t, s, NewCard{Repo: repoA, Type: "task", Subject: "c"})
+	parent := mustCreate(t, s, core.NewCard{Repo: repoA, Type: "task", Subject: "p"})
+	child := mustCreate(t, s, core.NewCard{Repo: repoA, Type: "task", Subject: "c"})
 	legacyParent(t, s, child.Key, parent.Key)
 	setStatus(t, s, parent.Key, "queued")
-	if _, err := s.UpdateCard(ctx, parent.Key, CardPatch{Type: new("story")}, human); err != nil {
+	if _, err := s.UpdateCard(ctx, parent.Key, core.CardPatch{Type: new("story")}, human); err != nil {
 		t.Fatal(err)
 	}
 	var stored string
@@ -337,7 +339,7 @@ func TestImportResetsEmptyGoals(t *testing.T) {
 	}
 }
 
-func mustGet(t *testing.T, s *SQL, key string) Card {
+func mustGet(t *testing.T, s *SQL, key string) core.Card {
 	t.Helper()
 	c, err := s.GetCard(context.Background(), key)
 	if err != nil {

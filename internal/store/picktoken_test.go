@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/pressly/goose/v3"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // pickTokenHash reads key's stored pick token hash.
@@ -96,17 +98,23 @@ func TestHolderActionsNeedPickToken(t *testing.T) {
 	actions := []struct {
 		name   string
 		status string // the card's status before the action
-		run    func(s *SQL, by Actor) error
+		run    func(s *SQL, by core.Actor) error
 	}{
-		{"status", "queued", func(s *SQL, by Actor) error { _, err := s.SetStatus(ctx, ka(3), "planning", "plan", by); return err }},
-		{"comment", "queued", func(s *SQL, by Actor) error { _, err := s.Comment(ctx, ka(3), "note", by); return err }},
-		{"link", "queued", func(s *SQL, by Actor) error { _, err := s.LinkCard(ctx, ka(3), new("feat/x"), nil, by); return err }},
-		{"renew", "queued", func(s *SQL, by Actor) error { _, err := s.RenewCard(ctx, ka(3), by); return err }},
-		{"pass", "verifying", func(s *SQL, by Actor) error { _, err := s.PassCard(ctx, ka(3), "green", by); return err }},
-		{"fail", "verifying", func(s *SQL, by Actor) error { _, err := s.FailVerify(ctx, ka(3), "red", by); return err }},
-		{"block", "queued", func(s *SQL, by Actor) error { _, err := s.BlockCard(ctx, ka(3), "stuck", "", by); return err }},
-		{"close", "queued", func(s *SQL, by Actor) error { _, err := s.CloseCard(ctx, ka(3), "dup", by); return err }},
-		{"release", "queued", func(s *SQL, by Actor) error { _, err := s.ReleaseCard(ctx, ka(3), "", by); return err }},
+		{"status", "queued", func(s *SQL, by core.Actor) error {
+			_, err := s.SetStatus(ctx, ka(3), "planning", "plan", by)
+			return err
+		}},
+		{"comment", "queued", func(s *SQL, by core.Actor) error { _, err := s.Comment(ctx, ka(3), "note", by); return err }},
+		{"link", "queued", func(s *SQL, by core.Actor) error {
+			_, err := s.LinkCard(ctx, ka(3), new("feat/x"), nil, by)
+			return err
+		}},
+		{"renew", "queued", func(s *SQL, by core.Actor) error { _, err := s.RenewCard(ctx, ka(3), by); return err }},
+		{"pass", "verifying", func(s *SQL, by core.Actor) error { _, err := s.PassCard(ctx, ka(3), "green", by); return err }},
+		{"fail", "verifying", func(s *SQL, by core.Actor) error { _, err := s.FailVerify(ctx, ka(3), "red", by); return err }},
+		{"block", "queued", func(s *SQL, by core.Actor) error { _, err := s.BlockCard(ctx, ka(3), "stuck", "", by); return err }},
+		{"close", "queued", func(s *SQL, by core.Actor) error { _, err := s.CloseCard(ctx, ka(3), "dup", by); return err }},
+		{"release", "queued", func(s *SQL, by core.Actor) error { _, err := s.ReleaseCard(ctx, ka(3), "", by); return err }},
 	}
 	for _, a := range actions {
 		t.Run(a.name, func(t *testing.T) {
@@ -119,8 +127,8 @@ func TestHolderActionsNeedPickToken(t *testing.T) {
 
 			wrong := agentA
 			wrong.Token = strings.Repeat("A", len(holder.Token))
-			for _, by := range []Actor{agentA, wrong, {Kind: "agent", Name: "claude", Token: holder.Token + "x"}} {
-				wantCode(t, a.run(s, by), Forbidden)
+			for _, by := range []core.Actor{agentA, wrong, {Kind: "agent", Name: "claude", Token: holder.Token + "x"}} {
+				wantCode(t, a.run(s, by), core.Forbidden)
 			}
 			if after, _ := s.GetCard(ctx, ka(3)); len(after.Activity) != len(before.Activity) || after.Status != before.Status {
 				t.Fatalf("refused %s changed the card: %+v", a.name, after)
@@ -134,19 +142,25 @@ func TestHolderActionsNeedPickToken(t *testing.T) {
 
 func TestPickEndClearsTokenHash(t *testing.T) {
 	ctx := context.Background()
-	ends := map[string]func(t *testing.T, s *SQL, by Actor) error{
-		"release": func(_ *testing.T, s *SQL, by Actor) error { _, err := s.ReleaseCard(ctx, ka(3), "", by); return err },
-		"block": func(_ *testing.T, s *SQL, by Actor) error {
+	ends := map[string]func(t *testing.T, s *SQL, by core.Actor) error{
+		"release": func(_ *testing.T, s *SQL, by core.Actor) error {
+			_, err := s.ReleaseCard(ctx, ka(3), "", by)
+			return err
+		},
+		"block": func(_ *testing.T, s *SQL, by core.Actor) error {
 			_, err := s.BlockCard(ctx, ka(3), "stuck", "", by)
 			return err
 		},
-		"close": func(_ *testing.T, s *SQL, by Actor) error { _, err := s.CloseCard(ctx, ka(3), "dup", by); return err },
-		"merge": func(t *testing.T, s *SQL, by Actor) error {
+		"close": func(_ *testing.T, s *SQL, by core.Actor) error {
+			_, err := s.CloseCard(ctx, ka(3), "dup", by)
+			return err
+		},
+		"merge": func(t *testing.T, s *SQL, by core.Actor) error {
 			setStatus(t, s, ka(3), "verifying")
 			if _, err := s.PassCard(ctx, ka(3), "green", by); err != nil {
 				return err
 			}
-			_, err := s.MergeReport(ctx, repoA, []string{ka(3)}, []string{ka(3)}, System)
+			_, err := s.MergeReport(ctx, repoA, []string{ka(3)}, []string{ka(3)}, core.System)
 			return err
 		},
 	}
@@ -182,14 +196,14 @@ func TestPickTokenAfterLeaseExpiry(t *testing.T) {
 	}
 	sameName := agentA
 	sameName.Token = second.Token
-	for _, by := range []Actor{first, {Kind: "agent", Name: "codex", Token: first.Token}} {
+	for _, by := range []core.Actor{first, {Kind: "agent", Name: "codex", Token: first.Token}} {
 		_, err := s.Comment(ctx, ka(3), "late", by)
-		wantCode(t, err, Forbidden)
+		wantCode(t, err, core.Forbidden)
 		_, err = s.SetStatus(ctx, ka(3), "processing", "late", by)
-		wantCode(t, err, Forbidden)
+		wantCode(t, err, core.Forbidden)
 	}
 	_, err := s.Comment(ctx, ka(3), "not mine", sameName)
-	wantCode(t, err, Forbidden)
+	wantCode(t, err, core.Forbidden)
 	if _, err := s.SetStatus(ctx, ka(3), "processing", "build", second); err != nil {
 		t.Fatal(err)
 	}
@@ -212,8 +226,8 @@ func TestPickWithoutTokenHashIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, token := range []string{"", "anything"} {
-		_, err := s.Comment(ctx, ka(3), "x", Actor{Kind: "agent", Name: "claude", Token: token})
-		wantCode(t, err, Forbidden)
+		_, err := s.Comment(ctx, ka(3), "x", core.Actor{Kind: "agent", Name: "claude", Token: token})
+		wantCode(t, err, core.Forbidden)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
 )
 
@@ -35,7 +36,7 @@ func (a *api) repoAccess(n need) gin.HandlerFunc {
 		if hash == "" {
 			key := c.Param("key")
 			var ok bool
-			if hash, ok = store.KeyRepo(key); !ok {
+			if hash, ok = core.KeyRepo(key); !ok {
 				return // not a card key: the store answers it as missing
 			}
 			what = "card " + key
@@ -53,11 +54,11 @@ func (a *api) repoAccess(n need) gin.HandlerFunc {
 		case err != nil:
 			a.fail(c, err)
 		case n == needManage && may < needManage:
-			a.fail(c, &store.Error{Code: store.Forbidden, Message: "only an owner or admin of this workspace can change a repository's setup"})
+			a.fail(c, &core.Error{Code: core.Forbidden, Message: "only an owner or admin of this workspace can change a repository's setup"})
 		case !reach:
-			a.fail(c, &store.Error{Code: store.NotFound, Message: what + " not found"})
+			a.fail(c, &core.Error{Code: core.NotFound, Message: what + " not found"})
 		case n == needWrite && may < needWrite:
-			a.fail(c, &store.Error{Code: store.Forbidden, Message: "read-only access to repository " + hash})
+			a.fail(c, &core.Error{Code: core.Forbidden, Message: "read-only access to repository " + hash})
 		}
 	}
 }
@@ -66,11 +67,11 @@ func (a *api) repoAccess(n need) gin.HandlerFunc {
 // needWrite, or reach false without a grant of it.
 func (a *api) memberRepoAccess(ctx context.Context, user int64, role, hash string) (need, bool, error) {
 	ws, _ := store.WorkspaceOf(ctx)
-	access, err := a.st.RepoAccess(ctx, ws, store.GrantMember, strconv.FormatInt(user, 10), hash)
+	access, err := a.st.RepoAccess(ctx, ws, core.GrantMember, strconv.FormatInt(user, 10), hash)
 	if err != nil || access == "" {
 		return needRead, false, err
 	}
-	if role == store.RoleViewer || access != store.AccessWrite {
+	if role == core.RoleViewer || access != core.AccessWrite {
 		return needRead, true, nil
 	}
 	return needWrite, true, nil
@@ -95,7 +96,7 @@ type grantBody struct {
 
 func (g grantBody) kind() string {
 	if g.SubjectKind == "" {
-		return store.GrantMember
+		return core.GrantMember
 	}
 	return g.SubjectKind
 }
@@ -112,7 +113,7 @@ func (a *api) setGrant(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
-	g, err := a.st.SetGrant(c.Request.Context(), ws, store.Grant{SubjectKind: in.kind(), Subject: in.Subject, Repo: in.Repo, Access: in.Access})
+	g, err := a.st.SetGrant(c.Request.Context(), ws, core.Grant{SubjectKind: in.kind(), Subject: in.Subject, Repo: in.Repo, Access: in.Access})
 	respond(a, c, http.StatusOK, g, err)
 }
 

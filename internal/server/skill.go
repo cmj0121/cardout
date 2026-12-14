@@ -8,7 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
-	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/skill"
 )
 
@@ -35,7 +35,7 @@ func registerSkill(r *gin.Engine, logger zerolog.Logger, serviceOrigin string, b
 		c.Data(http.StatusOK, markdownType, out)
 	}
 	notFound := func(c *gin.Context) {
-		errorJSON(c, http.StatusNotFound, string(store.NotFound), "not found")
+		errorJSON(c, http.StatusNotFound, string(core.NotFound), "not found")
 	}
 
 	r.GET("/skill", func(c *gin.Context) {

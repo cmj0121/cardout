@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
 )
 
@@ -78,7 +79,7 @@ func (s *service) authenticate(r *http.Request) (who caller, cred string, err er
 	}
 	sess, err := s.au.current(r)
 	if err != nil {
-		if store.CodeOf(err) == store.NotFound {
+		if core.CodeOf(err) == core.NotFound {
 			return caller{}, "", nil
 		}
 		return caller{}, "", err
@@ -90,7 +91,7 @@ func (s *service) authenticate(r *http.Request) (who caller, cred string, err er
 // workspace. Anything else, a session's value included, is a bad credential.
 func (s *service) agentBearer(r *http.Request, tok string) (caller, string, error) {
 	t, err := s.st.AgentTokenAuth(r.Context(), tok)
-	if store.CodeOf(err) == store.NotFound {
+	if core.CodeOf(err) == core.NotFound {
 		return caller{}, "", errBadCredential
 	}
 	if err != nil {
@@ -134,11 +135,11 @@ func (s *service) gate(c *gin.Context) {
 		errorJSON(c, http.StatusForbidden, "forbidden", "only the server's owner can use this")
 		return
 	case cred != "":
-		c.Set(actorKey, store.Actor{Kind: "human", Name: who.Login})
+		c.Set(actorKey, core.Actor{Kind: "human", Name: who.Login})
 		if who.Token != nil {
 			// on the API an agent token acts under its own name, on behalf of its member, as a
 			// person's script would; MCP tools name their agent themselves
-			c.Set(actorKey, store.Actor{Kind: "human", Name: who.Token.Name, Member: who.Login})
+			c.Set(actorKey, core.Actor{Kind: "human", Name: who.Token.Name, Member: who.Login})
 			c.Request = c.Request.WithContext(withToken(store.ByTokenOf(r.Context(), who.Login), who.Token))
 		}
 		c.Set(callerKey, who)

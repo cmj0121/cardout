@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/secret"
 )
 
@@ -37,7 +38,7 @@ func TestCreateWorkspaceDataKey(t *testing.T) {
 	ctx := context.Background()
 	box := testBox(t, masterNew)
 	s := shared(t, WithSecret(box))
-	if _, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", OwnerID: 101, Owner: "alice", Limit: 3}); err != nil {
+	if _, err := s.CreateWorkspace(ctx, core.NewWorkspace{Slug: "acme", OwnerID: 101, Owner: "alice", Limit: 3}); err != nil {
 		t.Fatal(err)
 	}
 	acme, _ := s.WorkspaceID(ctx, "acme")
@@ -57,7 +58,7 @@ func TestCreateWorkspaceDataKey(t *testing.T) {
 	}
 
 	plain := shared(t)
-	if _, err := plain.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", OwnerID: 101, Owner: "alice", Limit: 3}); err != nil {
+	if _, err := plain.CreateWorkspace(ctx, core.NewWorkspace{Slug: "acme", OwnerID: 101, Owner: "alice", Limit: 3}); err != nil {
 		t.Fatal(err)
 	}
 	if k := wrappedKey(t, plain, 2); k != nil {
@@ -74,17 +75,17 @@ func TestRepoTokenBoundToWorkspace(t *testing.T) {
 	ctx := context.Background()
 	s := shared(t, WithSecret(testBox(t, masterNew)))
 	for _, slug := range []string{"team-a", "team-b"} {
-		if _, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: slug, OwnerID: 101, Owner: "alice", Limit: 3}); err != nil {
+		if _, err := s.CreateWorkspace(ctx, core.NewWorkspace{Slug: slug, OwnerID: 101, Owner: "alice", Limit: 3}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	a, _ := s.WorkspaceID(ctx, "team-a")
 	b, _ := s.WorkspaceID(ctx, "team-b")
-	ra, err := s.CreateRepo(ctx, NewRepo{URL: "https://github.com/acme/a", Token: new("tok_a"), Workspace: a})
+	ra, err := s.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/acme/a", Token: new("tok_a"), Workspace: a})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rb, err := s.CreateRepo(ctx, NewRepo{URL: "https://github.com/acme/b", Token: new("tok_b"), Workspace: b})
+	rb, err := s.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/acme/b", Token: new("tok_b"), Workspace: b})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +127,7 @@ func TestUpgradeKeysReseals(t *testing.T) {
 	cfg := testDB(t)
 	box := testBox(t, masterNew)
 	s := openConfig(t, cfg, WithSecret(box))
-	r, err := s.CreateRepo(ctx, NewRepo{URL: "https://github.com/acme/private"})
+	r, err := s.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/acme/private"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,14 +176,14 @@ func TestUpgradeKeysReseals(t *testing.T) {
 	if tok, err := s.RepoToken(ctx, r.Hash); err != nil || tok != "ghp_old" {
 		t.Fatalf("RepoToken after the upgrade = %q, %v", tok, err)
 	}
-	if got := actions(auditOf(t, s, DefaultWorkspace)); !slices.Equal(got[len(got)-2:], []string{AuditDataKeyReplace, AuditDataKeyReseal}) {
+	if got := actions(auditOf(t, s, core.DefaultWorkspace)); !slices.Equal(got[len(got)-2:], []string{core.AuditDataKeyReplace, core.AuditDataKeyReseal}) {
 		t.Fatalf("audit after the upgrade = %q", got)
 	}
 	c, v := tokenRow(t, s, r.Hash)
 	if v != tokenDataKey || bytes.Equal(c, legacy) {
 		t.Fatalf("token after the upgrade: version %d", v)
 	}
-	k, _, err := box.Unwrap(wrappedKey(t, s, DefaultWorkspace), workspaceKeyAAD(DefaultWorkspace))
+	k, _, err := box.Unwrap(wrappedKey(t, s, core.DefaultWorkspace), workspaceKeyAAD(core.DefaultWorkspace))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +191,7 @@ func TestUpgradeKeysReseals(t *testing.T) {
 	if err := s.db.QueryRow(s.q("SELECT token_salt, token_nonce FROM repos WHERE hash = ?"), r.Hash).Scan(&salt2, &nonce2); err != nil {
 		t.Fatal(err)
 	}
-	if plain, err := k.Open(c, salt2, nonce2, repoTokenAAD(DefaultWorkspace, r.Hash)); err != nil || string(plain) != "ghp_old" {
+	if plain, err := k.Open(c, salt2, nonce2, repoTokenAAD(core.DefaultWorkspace, r.Hash)); err != nil || string(plain) != "ghp_old" {
 		t.Fatalf("not sealed with the default data key: %q, %v", plain, err)
 	}
 	if up, err := s.UpgradeKeys(ctx); err != nil || up != (KeyUpgrade{}) {
@@ -205,7 +206,7 @@ func TestUpgradeKeysRotation(t *testing.T) {
 	ctx := context.Background()
 	cfg := testDB(t)
 	s := openConfig(t, cfg, WithSecret(testBox(t, masterOld)))
-	r, err := s.CreateRepo(ctx, NewRepo{URL: "https://github.com/acme/private", Token: new("ghp_repo")})
+	r, err := s.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/acme/private", Token: new("ghp_repo")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +219,7 @@ func TestUpgradeKeysRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = openConfig(t, cfg, WithSecret(rotating))
-	if _, err := s.db.Exec(s.q("UPDATE workspaces SET state = ? WHERE id = ?"), StateReadOnly, DefaultWorkspace); err != nil {
+	if _, err := s.db.Exec(s.q("UPDATE workspaces SET state = ? WHERE id = ?"), core.StateReadOnly, core.DefaultWorkspace); err != nil {
 		t.Fatal(err)
 	}
 	up, err := s.UpgradeKeys(ctx)
@@ -245,11 +246,11 @@ func TestUpgradeKeysRotation(t *testing.T) {
 func TestDeleteWorkspaceDropsDataKey(t *testing.T) {
 	ctx := context.Background()
 	s := shared(t, WithSecret(testBox(t, masterNew)))
-	if _, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", OwnerID: 101, Owner: "alice", Limit: 3}); err != nil {
+	if _, err := s.CreateWorkspace(ctx, core.NewWorkspace{Slug: "acme", OwnerID: 101, Owner: "alice", Limit: 3}); err != nil {
 		t.Fatal(err)
 	}
 	acme, _ := s.WorkspaceID(ctx, "acme")
-	r, err := s.CreateRepo(ctx, NewRepo{URL: "https://github.com/acme/private", Token: new("ghp_x"), Workspace: acme})
+	r, err := s.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/acme/private", Token: new("ghp_x"), Workspace: acme})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +270,7 @@ func TestDeleteWorkspaceDropsDataKey(t *testing.T) {
 	if keys != 0 || tokens != 0 {
 		t.Fatalf("after DeleteWorkspace: %d workspace rows, %d repo rows", keys, tokens)
 	}
-	if k := wrappedKey(t, s, DefaultWorkspace); k == nil {
+	if k := wrappedKey(t, s, core.DefaultWorkspace); k == nil {
 		t.Fatal("the default workspace's key went too")
 	}
 }

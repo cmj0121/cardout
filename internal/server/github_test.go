@@ -14,8 +14,8 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
-	"github.com/cmj0121/cardout/internal/store"
 )
 
 func (fakeGitHubAPI) UserRepos(context.Context, string, int) ([]gitsrc.UserRepo, int, error) {
@@ -202,7 +202,7 @@ func TestGitHubRepoList(t *testing.T) {
 	}
 	api.next = map[int]int{1: 2}
 	e := newPickerEnv(t, api)
-	imported, err := e.st.CreateRepo(context.Background(), store.NewRepo{URL: "https://github.com/octo/imported"})
+	imported, err := e.st.CreateRepo(context.Background(), core.NewRepo{URL: "https://github.com/octo/imported"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,11 +253,11 @@ type pickerList struct {
 func TestGitHubImport(t *testing.T) {
 	e := newPickerEnv(t, newPickerAPI())
 	ctx := context.Background()
-	old, err := e.st.CreateRepo(ctx, store.NewRepo{URL: "https://github.com/octo/old"})
+	old, err := e.st.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/old"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	mine, err := e.st.CreateRepo(ctx, store.NewRepo{URL: "https://github.com/octo/mine", Token: new("own")})
+	mine, err := e.st.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/mine", Token: new("own")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,18 +282,18 @@ func TestGitHubImport(t *testing.T) {
 			t.Errorf("result %d = %+v (message %q), want %+v", i, r, msg, w)
 		}
 	}
-	if res[2].Repo.Hash != old.Hash || res[2].Repo.TokenSource != store.TokenFromLogin {
+	if res[2].Repo.Hash != old.Hash || res[2].Repo.TokenSource != core.TokenFromLogin {
 		t.Errorf("linked repo = %+v, want %s borrowing the sign-in token", res[2].Repo, old.Hash)
 	}
-	if r := res[5].Repo; r.Hash != mine.Hash || r.TokenSource != store.TokenFromRepo {
+	if r := res[5].Repo; r.Hash != mine.Hash || r.TokenSource != core.TokenFromRepo {
 		t.Errorf("exists repo = %+v, want %s keeping its own token", r, mine.Hash)
 	}
 	if tok, err := e.st.RepoToken(ctx, mine.Hash); err != nil || tok != "own" {
 		t.Errorf("RepoToken(%s) = %q, %v, want its own token kept", mine.Hash, tok, err)
 	}
-	created := []store.Repo{*res[0].Repo, *res[1].Repo, *res[2].Repo}
+	created := []core.Repo{*res[0].Repo, *res[1].Repo, *res[2].Repo}
 	for _, r := range created {
-		if !r.HasToken || r.ReadStatus != store.ReadUnknown {
+		if !r.HasToken || r.ReadStatus != core.ReadUnknown {
 			t.Errorf("created %s: hasToken %v readStatus %s, want linked and not read yet", r.Hash, r.HasToken, r.ReadStatus)
 		}
 		if tok, err := e.st.RepoToken(ctx, r.Hash); err != nil || tok != testAccessToken {
@@ -305,7 +305,7 @@ func TestGitHubImport(t *testing.T) {
 	for _, r := range created {
 		waitUntil(t, "first read of "+r.Hash, func() bool {
 			got, err := findRepo(ctx, e.st, r.Hash)
-			return err == nil && got.ReadStatus == store.ReadOK
+			return err == nil && got.ReadStatus == core.ReadOK
 		})
 	}
 	for _, src := range e.rd.probed() {
@@ -449,7 +449,7 @@ func TestGitHubLinkLogin(t *testing.T) {
 	e := newAuthEnv(t, api, WithReader(rd))
 	cookie := e.signIn(t)
 	ctx := context.Background()
-	create := func(url string, in store.NewRepo) store.Repo {
+	create := func(url string, in core.NewRepo) core.Repo {
 		t.Helper()
 		in.URL = url
 		r, err := e.st.CreateRepo(ctx, in)
@@ -458,12 +458,12 @@ func TestGitHubLinkLogin(t *testing.T) {
 		}
 		return r
 	}
-	imported := create("https://github.com/octo/imported", store.NewRepo{})
-	gone := create("https://github.com/octo/gone", store.NewRepo{})
-	own := create("https://github.com/octo/own", store.NewRepo{Token: new("own")})
-	lab := create("https://gitlab.com/octo/lab", store.NewRepo{})
-	for _, r := range []store.Repo{imported, gone} {
-		if err := e.st.SetRepoRead(ctx, r.Hash, store.RepoRead{Status: store.ReadUnreadable, Error: "unreadable: not_found"}); err != nil {
+	imported := create("https://github.com/octo/imported", core.NewRepo{})
+	gone := create("https://github.com/octo/gone", core.NewRepo{})
+	own := create("https://github.com/octo/own", core.NewRepo{Token: new("own")})
+	lab := create("https://gitlab.com/octo/lab", core.NewRepo{})
+	for _, r := range []core.Repo{imported, gone} {
+		if err := e.st.SetRepoRead(ctx, r.Hash, core.RepoRead{Status: core.ReadUnreadable, Error: "unreadable: not_found"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -495,11 +495,11 @@ func TestGitHubLinkLogin(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("link = %d %s", rec.Code, rec.Body.String())
 	}
-	var got store.Repo
+	var got core.Repo
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.TokenSource != store.TokenFromLogin || got.ReadStatus != store.ReadOK || got.LastCheckAt == nil {
+	if got.TokenSource != core.TokenFromLogin || got.ReadStatus != core.ReadOK || got.LastCheckAt == nil {
 		t.Fatalf("linked repo = %+v, want read with the sign-in token", got)
 	}
 	if tokenOf(imported.Hash) != testAccessToken {
@@ -507,7 +507,7 @@ func TestGitHubLinkLogin(t *testing.T) {
 	}
 
 	assertError(t, link(gone.Hash, cookie), "invalid")
-	if r, _ := findRepo(ctx, e.st, gone.Hash); r.TokenSource != store.TokenNone {
+	if r, _ := findRepo(ctx, e.st, gone.Hash); r.TokenSource != core.TokenNone {
 		t.Fatalf("an unreadable repository was linked: %+v", r)
 	}
 	assertError(t, link(own.Hash, cookie), "conflict")

@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
 )
@@ -18,11 +19,11 @@ import (
 func (a *api) managedWorkspace(c *gin.Context, what string) (id int64, role string, ok bool) {
 	role = c.GetString(roleKey)
 	if a.caller(c).Token != nil {
-		a.fail(c, &store.Error{Code: store.Forbidden, Message: "an agent token cannot manage a workspace's " + what})
+		a.fail(c, &core.Error{Code: core.Forbidden, Message: "an agent token cannot manage a workspace's " + what})
 		return 0, "", false
 	}
-	if role != store.RoleOwner && role != store.RoleAdmin {
-		a.fail(c, &store.Error{Code: store.Forbidden, Message: "only an owner or admin of this workspace can manage its " + what})
+	if role != core.RoleOwner && role != core.RoleAdmin {
+		a.fail(c, &core.Error{Code: core.Forbidden, Message: "only an owner or admin of this workspace can manage its " + what})
 		return 0, "", false
 	}
 	id, _ = store.WorkspaceOf(c.Request.Context())
@@ -54,14 +55,14 @@ func (a *api) addMember(c *gin.Context) {
 		return
 	}
 	if in.Role == "" {
-		in.Role = store.RoleMember
+		in.Role = core.RoleMember
 	}
 	u, err := a.githubUser(c, strings.TrimSpace(in.Login))
 	if err != nil {
 		a.fail(c, err)
 		return
 	}
-	m, err := a.st.AddMember(c.Request.Context(), id, by, store.Member{UserID: u.ID, Login: u.Login, Role: in.Role})
+	m, err := a.st.AddMember(c.Request.Context(), id, by, core.Member{UserID: u.ID, Login: u.Login, Role: in.Role})
 	respond(a, c, http.StatusCreated, m, err)
 }
 

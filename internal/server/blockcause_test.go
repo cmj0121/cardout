@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -17,11 +18,11 @@ import (
 func blockMissingAC(t *testing.T, st store.Store, key string) {
 	t.Helper()
 	ctx := context.Background()
-	human := store.Actor{Kind: "human", Name: "cmj"}
+	human := core.Actor{Kind: "human", Name: "cmj"}
 	if _, err := st.QueueCard(ctx, key, "", human); err != nil {
 		t.Fatal(err)
 	}
-	c, err := st.PickCard(ctx, key, nil, store.Actor{Kind: "agent", Name: "claude"})
+	c, err := st.PickCard(ctx, key, nil, core.Actor{Kind: "agent", Name: "claude"})
 	if err != nil || c.Status != "blocked" {
 		t.Fatalf("pick = %s, %v", c.Status, err)
 	}
@@ -34,7 +35,7 @@ func TestAPICardBlockCause(t *testing.T) {
 		t.Fatalf("blockCause before = %v", got["blockCause"])
 	}
 	blockMissingAC(t, e.st, ka(3))
-	if got := ok[map[string]any](t, e, "GET", "/api/v1/cards/"+ka(3), "", 200); got["blockCause"] != store.BlockMissingAC {
+	if got := ok[map[string]any](t, e, "GET", "/api/v1/cards/"+ka(3), "", 200); got["blockCause"] != core.BlockMissingAC {
 		t.Fatalf("blockCause blocked = %v", got["blockCause"])
 	}
 	got := ok[map[string]any](t, e, "POST", "/api/v1/cards/"+ka(3)+"/unblock", `{"to":"initial","text":"add AC first"}`, 200)
@@ -46,11 +47,11 @@ func TestAPICardBlockCause(t *testing.T) {
 func TestMCPCardBlockCause(t *testing.T) {
 	st := openStore(t)
 	sess := mcpSession(t, mcpServerOn(t, st, WithReader(newFakeReader())).URL)
-	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "claude", "url": "https://example.invalid/t/a"})
-	c := call[store.Card](t, sess, "card_file", map[string]any{"agent": "claude", "repo": repoA, "type": "task", "subject": "no AC"})
+	call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "claude", "url": "https://example.invalid/t/a"})
+	c := call[core.Card](t, sess, "card_file", map[string]any{"agent": "claude", "repo": repoA, "type": "task", "subject": "no AC"})
 	blockMissingAC(t, st, c.Key)
 	got := call[map[string]any](t, sess, "card_get", map[string]any{"key": c.Key})
-	if got["blockCause"] != store.BlockMissingAC {
+	if got["blockCause"] != core.BlockMissingAC {
 		t.Fatalf("card_get blockCause = %v", got["blockCause"])
 	}
 }
@@ -60,9 +61,9 @@ func TestMCPCardBlockCause(t *testing.T) {
 func TestMCPCardBlockAgentCause(t *testing.T) {
 	st := openStore(t)
 	sess := mcpSession(t, mcpServerOn(t, st, WithReader(newFakeReader())).URL)
-	call[store.Repo](t, sess, "repo_register", map[string]any{"agent": "claude", "url": "https://example.invalid/t/a"})
+	call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "claude", "url": "https://example.invalid/t/a"})
 	held := func() map[string]any {
-		c := call[store.Card](t, sess, "card_file", map[string]any{"agent": "claude", "repo": repoA, "type": "task", "subject": "s", "ac": []string{"done"}})
+		c := call[core.Card](t, sess, "card_file", map[string]any{"agent": "claude", "repo": repoA, "type": "task", "subject": "s", "ac": []string{"done"}})
 		call[cardsOut](t, sess, "card_queue", map[string]any{"agent": "claude", "key": c.Key})
 		p := call[pickOut](t, sess, "card_pick", map[string]any{"agent": "claude", "key": c.Key})
 		return map[string]any{"agent": "claude", "key": c.Key, "pick_token": p.PickToken, "text": "stuck"}
@@ -71,13 +72,13 @@ func TestMCPCardBlockAgentCause(t *testing.T) {
 		return call[map[string]any](t, sess, "card_get", map[string]any{"key": key})["blockCause"]
 	}
 
-	for _, cause := range append(slices.Clone(store.AgentBlockCauses), "") {
+	for _, cause := range append(slices.Clone(core.AgentBlockCauses), "") {
 		in := held()
 		if cause != "" {
 			in["cause"] = cause
 		}
-		want := cmp.Or(cause, store.BlockUnknown)
-		if c := call[store.Card](t, sess, "card_block", in); c.Status != "blocked" || c.BlockCause == nil || *c.BlockCause != want {
+		want := cmp.Or(cause, core.BlockUnknown)
+		if c := call[core.Card](t, sess, "card_block", in); c.Status != "blocked" || c.BlockCause == nil || *c.BlockCause != want {
 			t.Fatalf("card_block cause %q = %s, %v", cause, c.Status, c.BlockCause)
 		}
 		if got := causeOf(in["key"].(string)); got != want {
@@ -86,8 +87,8 @@ func TestMCPCardBlockAgentCause(t *testing.T) {
 	}
 
 	in := held()
-	for _, cause := range []string{store.BlockRetryLimit, store.BlockMergeLimit, store.BlockReviewLimit, store.BlockMissingAC,
-		store.BlockBaseClosed, store.BlockUnknown, "Question", "other"} {
+	for _, cause := range []string{core.BlockRetryLimit, core.BlockMergeLimit, core.BlockReviewLimit, core.BlockMissingAC,
+		core.BlockBaseClosed, core.BlockUnknown, "Question", "other"} {
 		in["cause"] = cause
 		callFail(t, sess, "card_block", in, "invalid")
 	}
@@ -120,7 +121,7 @@ func TestMCPCardBlockDescribesCauses(t *testing.T) {
 	if err := json.Unmarshal(schema, &in); err != nil {
 		t.Fatal(err)
 	}
-	for _, cause := range store.AgentBlockCauses {
+	for _, cause := range core.AgentBlockCauses {
 		if !strings.Contains(res.Tools[i].Description, cause) {
 			t.Errorf("card_block description %q lacks %s", res.Tools[i].Description, cause)
 		}

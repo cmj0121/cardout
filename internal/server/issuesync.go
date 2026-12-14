@@ -10,6 +10,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/safego"
 	"github.com/cmj0121/cardout/internal/store"
@@ -72,7 +73,7 @@ func (s *IssueSyncer) syncAll(ctx context.Context) {
 			return
 		}
 		var repos []string
-		byRepo := map[string][]store.IssueSync{}
+		byRepo := map[string][]core.IssueSync{}
 		for _, d := range due {
 			if byRepo[d.Repo] == nil {
 				repos = append(repos, d.Repo)
@@ -96,7 +97,7 @@ func (s *IssueSyncer) syncAll(ctx context.Context) {
 }
 
 // syncRepo syncs cards, all of repository hash, in order.
-func (s *IssueSyncer) syncRepo(ctx context.Context, hash string, cards []store.IssueSync) {
+func (s *IssueSyncer) syncRepo(ctx context.Context, hash string, cards []core.IssueSync) {
 	t := s.target(ctx, hash)
 	for _, d := range cards {
 		if ctx.Err() != nil {
@@ -121,9 +122,9 @@ func (s *IssueSyncer) target(ctx context.Context, hash string) issueTarget {
 	if err != nil {
 		return issueTarget{err: err}
 	}
-	var u store.RepoURL
+	var u core.RepoURL
 	if repo.URL != nil {
-		u, err = store.ParseRepoURL(*repo.URL)
+		u, err = core.ParseRepoURL(*repo.URL)
 	}
 	if repo.URL == nil || err != nil || !u.GitHub || u.Owner == "" {
 		return issueTarget{err: errors.New("the repository is not on github.com")}
@@ -143,7 +144,7 @@ func (s *IssueSyncer) target(ctx context.Context, hash string) issueTarget {
 
 // syncCard writes d's events to its issue in order, moving the cursor past each one GitHub
 // took; the first failure stops the card until its next attempt is due.
-func (s *IssueSyncer) syncCard(ctx context.Context, t issueTarget, d store.IssueSync) {
+func (s *IssueSyncer) syncCard(ctx context.Context, t issueTarget, d core.IssueSync) {
 	if t.err != nil {
 		s.failed(ctx, d, t.err)
 		return
@@ -179,7 +180,7 @@ func (s *IssueSyncer) syncCard(ctx context.Context, t issueTarget, d store.Issue
 }
 
 // apply writes event e of d to its issue; wrote is false for an event the sync leaves out.
-func (s *IssueSyncer) apply(ctx context.Context, t issueTarget, d store.IssueSync, e store.SyncEvent) (wrote bool, err error) {
+func (s *IssueSyncer) apply(ctx context.Context, t issueTarget, d core.IssueSync, e core.SyncEvent) (wrote bool, err error) {
 	switch {
 	case e.Kind == "comment":
 		body := fmt.Sprintf("Comment by %s on card `%s`:\n\n%s", actorName(e.Actor), d.Key, inert(e.Text))
@@ -197,7 +198,7 @@ func (s *IssueSyncer) apply(ctx context.Context, t issueTarget, d store.IssueSyn
 
 // close closes d's issue with reason, first commenting why when it is set; an issue already
 // closed is left alone.
-func (s *IssueSyncer) close(ctx context.Context, t issueTarget, d store.IssueSync, reason, why string) error {
+func (s *IssueSyncer) close(ctx context.Context, t issueTarget, d core.IssueSync, reason, why string) error {
 	var open bool
 	if err := s.call(ctx, func(c context.Context) (err error) {
 		open, err = s.gh.IssueOpen(c, t.token, t.fullName, d.Issue.Number)
@@ -239,7 +240,7 @@ func (s *IssueSyncer) synced(ctx context.Context, key string, seq int64) bool {
 }
 
 // failed records the failed attempt of d and when the next one is due.
-func (s *IssueSyncer) failed(ctx context.Context, d store.IssueSync, cause error) {
+func (s *IssueSyncer) failed(ctx context.Context, d core.IssueSync, cause error) {
 	msg := syncMessage(cause)
 	wait := syncBackoff(d.Attempts + 1)
 	ev := s.logger.Debug()
@@ -283,7 +284,7 @@ func syncMessage(err error) string {
 }
 
 // actorName names who wrote an event as a code span and, for an agent, the word agent.
-func actorName(a store.Actor) string {
+func actorName(a core.Actor) string {
 	if a.Kind == "agent" {
 		return "agent " + codeSpan(a.Name)
 	}

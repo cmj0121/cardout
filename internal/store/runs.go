@@ -4,75 +4,33 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"regexp"
-	"strings"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
-
-var runKeyPattern = regexp.MustCompile(`^CO-([0-9A-F]{8})-[1-9][0-9]*$`)
-
-// checkRunReport trims and checks a run report filed by the agent named agent.
-func checkRunReport(in NewRunReport, agent string) (NewRunReport, error) {
-	out := NewRunReport{Repo: in.Repo, Cards: make([]RunCard, 0, len(in.Cards))}
-	var err error
-	run := in.Run
-	if strings.TrimSpace(run) == "" {
-		run = agent
-	}
-	if out.Run, err = requireText(run, "run", MaxRunName); err != nil {
-		return out, err
-	}
-	if out.Reason, err = requireText(in.Reason, "reason", MaxRunReason); err != nil {
-		return out, err
-	}
-	out.Text = strings.TrimSpace(in.Text)
-	if err := maxRunes(out.Text, "text", MaxRunText); err != nil {
-		return out, err
-	}
-	if len(in.Cards) > MaxRunCards {
-		return out, fail(Invalid, "a run report holds at most %d cards", MaxRunCards)
-	}
-	for _, c := range in.Cards {
-		key := strings.TrimSpace(c.Key)
-		m := runKeyPattern.FindStringSubmatch(key)
-		if m == nil || m[1] != in.Repo {
-			return out, fail(Invalid, "card key %q is not a card of repository %s", key, in.Repo)
-		}
-		outcome, err := requireText(c.Outcome, "outcome of "+key, MaxRunOutcome)
-		if err != nil {
-			return out, err
-		}
-		reason := strings.TrimSpace(c.Reason)
-		if err := maxRunes(reason, "reason of "+key, MaxRunReason); err != nil {
-			return out, err
-		}
-		out.Cards = append(out.Cards, RunCard{Key: key, Outcome: outcome, Reason: reason})
-	}
-	return out, nil
-}
 
 // foundRepo answers NotFound unless the repository hash exists.
 func (s *SQL) foundRepo(ctx context.Context, q querier, hash string) error {
 	ok, err := s.repoExists(ctx, q, hash)
 	if err == nil && !ok {
-		err = fail(NotFound, "repository %s not found", hash)
+		err = core.Errorf(core.NotFound, "repository %s not found", hash)
 	}
 	return err
 }
 
-func (s *SQL) CreateRunReport(ctx context.Context, in NewRunReport, by Actor) (RunReport, error) {
-	by, err := agentActor(by)
+func (s *SQL) CreateRunReport(ctx context.Context, in core.NewRunReport, by core.Actor) (core.RunReport, error) {
+	by, err := core.AgentActor(by)
 	if err != nil {
-		return RunReport{}, err
+		return core.RunReport{}, err
 	}
-	in, err = checkRunReport(in, by.Name)
+	in, err = core.CheckRunReport(in, by.Name)
 	if err != nil {
-		return RunReport{}, err
+		return core.RunReport{}, err
 	}
 	cards, err := json.Marshal(in.Cards)
 	if err != nil {
-		return RunReport{}, err
+		return core.RunReport{}, err
 	}
-	out := RunReport{Repo: in.Repo, Agent: by.Name, Run: in.Run, Reason: in.Reason, Text: in.Text, Cards: in.Cards, At: s.stamp()}
+	out := core.RunReport{Repo: in.Repo, Agent: by.Name, Run: in.Run, Reason: in.Reason, Text: in.Text, Cards: in.Cards, At: s.stamp()}
 	err = s.write(ctx, in.Repo, func(tx *sql.Tx) error {
 		if err := s.foundRepo(ctx, tx, in.Repo); err != nil {
 			return err
@@ -83,17 +41,17 @@ func (s *SQL) CreateRunReport(ctx context.Context, in NewRunReport, by Actor) (R
 			return err
 		}
 		_, err = tx.ExecContext(ctx, s.q(`DELETE FROM run_reports WHERE repo = ? AND id NOT IN
-			(SELECT id FROM run_reports WHERE repo = ? ORDER BY id DESC LIMIT ?)`), in.Repo, in.Repo, MaxRunReports)
+			(SELECT id FROM run_reports WHERE repo = ? ORDER BY id DESC LIMIT ?)`), in.Repo, in.Repo, core.MaxRunReports)
 		return err
 	})
 	return out, err
 }
 
-func (s *SQL) ListRunReports(ctx context.Context, repo string, limit int) ([]RunReport, error) {
-	if limit < 1 || limit > MaxRunReports {
-		return nil, fail(Invalid, "limit must be 1..%d", MaxRunReports)
+func (s *SQL) ListRunReports(ctx context.Context, repo string, limit int) ([]core.RunReport, error) {
+	if limit < 1 || limit > core.MaxRunReports {
+		return nil, core.Errorf(core.Invalid, "limit must be 1..%d", core.MaxRunReports)
 	}
-	out := []RunReport{}
+	out := []core.RunReport{}
 	err := s.read(ctx, func(q querier) error {
 		out = out[:0]
 		if err := s.foundRepo(ctx, q, repo); err != nil {
@@ -106,7 +64,7 @@ func (s *SQL) ListRunReports(ctx context.Context, repo string, limit int) ([]Run
 		}
 		defer closeQuietly(rows)
 		for rows.Next() {
-			var r RunReport
+			var r core.RunReport
 			var cards string
 			if err := rows.Scan(&r.ID, &r.Repo, &r.Agent, &r.Run, &r.Reason, &r.Text, &cards, &r.At); err != nil {
 				return err
@@ -115,7 +73,7 @@ func (s *SQL) ListRunReports(ctx context.Context, repo string, limit int) ([]Run
 				return err
 			}
 			if r.Cards == nil {
-				r.Cards = []RunCard{}
+				r.Cards = []core.RunCard{}
 			}
 			out = append(out, r)
 		}

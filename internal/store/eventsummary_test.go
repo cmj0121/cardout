@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // TestListsLoadNoActivity: every method that returns a list or tree leaves each card's activity
@@ -13,7 +15,7 @@ import (
 func TestListsLoadNoActivity(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()
-	light := func(what string, cards []Card, err error) {
+	light := func(what string, cards []core.Card, err error) {
 		t.Helper()
 		if err != nil {
 			t.Fatalf("%s: %v", what, err)
@@ -27,7 +29,7 @@ func TestListsLoadNoActivity(t *testing.T) {
 			}
 		}
 	}
-	full := func(what string, c Card, err error) Card {
+	full := func(what string, c core.Card, err error) core.Card {
 		t.Helper()
 		if err != nil {
 			t.Fatalf("%s: %v", what, err)
@@ -37,9 +39,9 @@ func TestListsLoadNoActivity(t *testing.T) {
 		}
 		return c
 	}
-	var flat func(Node) []Card
-	flat = func(n Node) []Card {
-		out := []Card{n.Card}
+	var flat func(core.Node) []core.Card
+	flat = func(n core.Node) []core.Card {
+		out := []core.Card{n.Card}
 		for _, child := range n.Children {
 			out = append(out, flat(child)...)
 		}
@@ -48,11 +50,11 @@ func TestListsLoadNoActivity(t *testing.T) {
 
 	c, err := s.GetCard(ctx, ka(3))
 	full("GetCard", c, err)
-	c, err = s.CreateCard(ctx, NewCard{Repo: repoA, Type: "task", Subject: "task 9", Parent: new(ka(6))}, human)
+	c, err = s.CreateCard(ctx, core.NewCard{Repo: repoA, Type: "task", Subject: "task 9", Parent: new(ka(6))}, human)
 	full("CreateCard", c, err)
 	ac := []string{"works"}
 	for _, what := range []string{"UpdateCard", "UpdateCard unchanged"} {
-		c, err = s.UpdateCard(ctx, ka(3), CardPatch{AC: &ac}, human)
+		c, err = s.UpdateCard(ctx, ka(3), core.CardPatch{AC: &ac}, human)
 		full(what, c, err)
 	}
 	c, err = s.Comment(ctx, ka(3), "note", human)
@@ -97,7 +99,7 @@ func TestListsLoadNoActivity(t *testing.T) {
 	c, err = s.Unblock(ctx, ka(4), "queued", "go on", human)
 	full("Unblock", c, err)
 	giveAC(t, s, ka(4))
-	c, err = s.BlockCard(ctx, ka(4), "stuck", BlockQuestion, hold(t, s, ka(4), agentA))
+	c, err = s.BlockCard(ctx, ka(4), "stuck", core.BlockQuestion, hold(t, s, ka(4), agentA))
 	full("BlockCard", c, err)
 
 	for _, what := range []string{"StackCard", "StackCard unchanged"} {
@@ -109,22 +111,22 @@ func TestListsLoadNoActivity(t *testing.T) {
 		full(what, c, err)
 	}
 
-	cards, err = s.ListCards(ctx, CardFilter{Repo: repoA})
+	cards, err = s.ListCards(ctx, core.CardFilter{Repo: repoA})
 	light("ListCards", cards, err)
 	cards, err = s.Ancestors(ctx, ka(3))
 	light("Ancestors", cards, err)
 	n, err := s.Tree(ctx, ka(1))
 	light("Tree", flat(n), err)
-	cards, err = s.MoveCard(ctx, ka(7), Target{After: ka(8)}, human)
+	cards, err = s.MoveCard(ctx, ka(7), core.Target{After: ka(8)}, human)
 	light("MoveCard", cards, err)
-	n, err = s.CreateTree(ctx, repoA, nil, NewTree{Type: "story", Subject: "s", Children: []NewTree{{Type: "task", Subject: "t"}}}, human)
+	n, err = s.CreateTree(ctx, repoA, nil, core.NewTree{Type: "story", Subject: "s", Children: []core.NewTree{{Type: "task", Subject: "t"}}}, human)
 	light("CreateTree", flat(n), err)
-	nodes, err := s.FileTrees(ctx, repoA, nil, []NewTree{{Type: "task", Subject: "filed"}}, true, human)
+	nodes, err := s.FileTrees(ctx, repoA, nil, []core.NewTree{{Type: "task", Subject: "filed"}}, true, human)
 	if err != nil || len(nodes) != 1 {
 		t.Fatalf("FileTrees = %+v, %v", nodes, err)
 	}
 	light("FileTrees", flat(nodes[0]), nil)
-	imported, err := s.ImportIssues(ctx, repoA, []NewIssue{newIssue(3, "task", "first")}, human)
+	imported, err := s.ImportIssues(ctx, repoA, []core.NewIssue{newIssue(3, "task", "first")}, human)
 	light("ImportIssues", imported.Imported, err)
 
 	closed, err := s.CloseCard(ctx, ka(8), "not needed", human)
@@ -159,15 +161,15 @@ func summaryBoard(t *testing.T, s *SQL) {
 	ctx := context.Background()
 	addRepo(t, s, repoA, "cmj/cardout")
 	for range 5 {
-		mustCreate(t, s, NewCard{Repo: repoA, Type: "task", Subject: "task", AC: []string{"works"}})
+		mustCreate(t, s, core.NewCard{Repo: repoA, Type: "task", Subject: "task", AC: []string{"works"}})
 	}
-	if _, _, err := s.SyncRules(ctx, repoA, []byte("version: 1\nblocked:\n  max_review_rounds: 1\n"), SourceAgent, agentA); err != nil {
+	if _, _, err := s.SyncRules(ctx, repoA, []byte("version: 1\nblocked:\n  max_review_rounds: 1\n"), core.SourceAgent, agentA); err != nil {
 		t.Fatal(err)
 	}
 	block := func(key, text string) {
 		t.Helper()
 		queue(t, s, key)
-		if _, err := s.BlockCard(ctx, key, text, BlockQuestion, hold(t, s, key, agentA)); err != nil {
+		if _, err := s.BlockCard(ctx, key, text, core.BlockQuestion, hold(t, s, key, agentA)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -175,7 +177,7 @@ func summaryBoard(t *testing.T, s *SQL) {
 	if _, err := s.Unblock(ctx, ka(1), "queued", "try again", human); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.BlockCard(ctx, ka(1), "need **input**", BlockQuestion, hold(t, s, ka(1), agentA)); err != nil {
+	if _, err := s.BlockCard(ctx, ka(1), "need **input**", core.BlockQuestion, hold(t, s, ka(1), agentA)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.QueueCard(ctx, ka(2), "", agentA); err != nil {
@@ -201,16 +203,16 @@ func summaryBoard(t *testing.T, s *SQL) {
 func wantSummaries(t *testing.T, s *SQL) map[string]string {
 	t.Helper()
 	ctx := context.Background()
-	cards, err := s.ListCards(ctx, CardFilter{Repo: repoA})
+	cards, err := s.ListCards(ctx, core.CardFilter{Repo: repoA})
 	if err != nil {
 		t.Fatal(err)
 	}
 	out := map[string]string{}
 	for _, c := range cards {
 		one := full(t, s, c)
-		var queued, blocked *EventRef
+		var queued, blocked *core.EventRef
 		for _, e := range one.Activity {
-			ref := &EventRef{At: e.At, Actor: Actor{Kind: e.Actor.Kind, Name: e.Actor.Name}}
+			ref := &core.EventRef{At: e.At, Actor: core.Actor{Kind: e.Actor.Kind, Name: e.Actor.Name}}
 			if e.Kind == "queue" {
 				queued = ref
 			}
@@ -219,12 +221,12 @@ func wantSummaries(t *testing.T, s *SQL) map[string]string {
 				blocked = ref
 			}
 		}
-		for what, got := range map[string]Card{"listed": c, "one": one} {
+		for what, got := range map[string]core.Card{"listed": c, "one": one} {
 			if !reflect.DeepEqual(got.LastQueue, queued) || !reflect.DeepEqual(got.LastBlock, blocked) {
 				t.Errorf("%s %s: lastQueue %+v, lastBlock %+v; activity gives %+v, %+v", what, c.Key, got.LastQueue, got.LastBlock, queued, blocked)
 			}
 		}
-		raw, err := json.Marshal(struct{ Queue, Block *EventRef }{c.LastQueue, c.LastBlock})
+		raw, err := json.Marshal(struct{ Queue, Block *core.EventRef }{c.LastQueue, c.LastBlock})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -237,11 +239,11 @@ func TestEventSummary(t *testing.T) {
 	s := open(t)
 	summaryBoard(t, s)
 	wantSummaries(t, s)
-	cards, err := s.ListCards(context.Background(), CardFilter{Repo: repoA})
+	cards, err := s.ListCards(context.Background(), core.CardFilter{Repo: repoA})
 	if err != nil || len(cards) != 5 {
 		t.Fatalf("cards = %v, %v", keys(cards), err)
 	}
-	agent := Actor{Kind: "agent", Name: agentA.Name}
+	agent := core.Actor{Kind: "agent", Name: agentA.Name}
 	if c := cards[0]; c.LastBlock == nil || c.LastBlock.Text != "need **input**" || c.LastBlock.Actor != agent ||
 		c.LastQueue == nil || c.LastQueue.Actor != human || c.LastQueue.Text != "" {
 		t.Errorf("blocked card: lastBlock %+v, lastQueue %+v", c.LastBlock, c.LastQueue)

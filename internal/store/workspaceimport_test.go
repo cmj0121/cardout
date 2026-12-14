@@ -7,6 +7,8 @@ import (
 	"maps"
 	"strings"
 	"testing"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // exportedFile is a board file from another server: workspace "src" there holds repositories
@@ -18,16 +20,16 @@ func exportedFile(t *testing.T) []byte {
 	ws := addWorkspace(t, src, "src")
 	src.rand = hashRand("00001AAA", "00001BBB")
 	for _, h := range []string{"00001AAA", "00001BBB"} {
-		if _, err := src.CreateRepo(bg, NewRepo{URL: testURL(h), Name: h, Workspace: ws}); err != nil {
+		if _, err := src.CreateRepo(bg, core.NewRepo{URL: testURL(h), Name: h, Workspace: ws}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for range 2 {
-		if _, err := src.CreateCard(bg, NewCard{Repo: "00001AAA", Type: "task", Subject: "moved"}, Actor{Kind: "human", Name: "bob"}); err != nil {
+		if _, err := src.CreateCard(bg, core.NewCard{Repo: "00001AAA", Type: "task", Subject: "moved"}, core.Actor{Kind: "human", Name: "bob"}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, _, err := src.SyncRules(bg, "00001AAA", []byte("version: 1\nverify: [make test]\n"), SourceAgent, Actor{Kind: "agent", Name: "claude-1"}); err != nil {
+	if _, _, err := src.SyncRules(bg, "00001AAA", []byte("version: 1\nverify: [make test]\n"), core.SourceAgent, core.Actor{Kind: "agent", Name: "claude-1"}); err != nil {
 		t.Fatal(err)
 	}
 	file, err := src.ExportWorkspace(bg, ws)
@@ -42,18 +44,18 @@ func exportedFile(t *testing.T) []byte {
 }
 
 // imports lists workspace's workspace.import audit rows, oldest first.
-func imports(t *testing.T, s *SQL, workspace int64) []AuditEntry {
+func imports(t *testing.T, s *SQL, workspace int64) []core.AuditEntry {
 	t.Helper()
-	var out []AuditEntry
+	var out []core.AuditEntry
 	for _, e := range auditOf(t, s, workspace) {
-		if e.Action == AuditWorkspaceImport {
+		if e.Action == core.AuditWorkspaceImport {
 			out = append(out, e)
 		}
 	}
 	return out
 }
 
-func usageOf(t *testing.T, s *SQL, workspace int64) Usage {
+func usageOf(t *testing.T, s *SQL, workspace int64) core.Usage {
 	t.Helper()
 	p, err := s.WorkspacePlan(context.Background(), workspace)
 	if err != nil {
@@ -76,7 +78,7 @@ func TestImportWorkspace(t *testing.T) {
 	s := openStore(t, WithGitHosts([]string{"github.com", "example.invalid"}))
 	acme := addWorkspace(t, s, "acme")
 	other := addWorkspace(t, s, "other")
-	alice := Actor{Kind: "human", Name: "alice"}
+	alice := core.Actor{Kind: "human", Name: "alice"}
 	ctx := InWorkspace(AuditAs(bg, alice), acme)
 	in := func(ws int64, opt WorkspaceImport) (ImportPreview, error) {
 		return s.ImportWorkspace(InWorkspace(AuditAs(bg, alice), ws), ws, bytes.NewReader(file), opt)
@@ -103,7 +105,7 @@ func TestImportWorkspace(t *testing.T) {
 			t.Fatalf("%s in workspace %d, want acme %d", h, ws, acme)
 		}
 	}
-	if cards, err := s.ListCards(ctx, CardFilter{Repo: "00001AAA"}); err != nil || len(cards) != 2 {
+	if cards, err := s.ListCards(ctx, core.CardFilter{Repo: "00001AAA"}); err != nil || len(cards) != 2 {
 		t.Fatalf("cards = %d, %v", len(cards), err)
 	}
 	if rules, err := s.GetRules(ctx, "00001AAA"); err != nil || len(rules.Verify) != 1 {
@@ -118,19 +120,19 @@ func TestImportWorkspace(t *testing.T) {
 	}
 
 	// a third card in acme, which a replace drops
-	if _, err := s.CreateCard(ctx, NewCard{Repo: "00001AAA", Type: "task", Subject: "local"}, alice); err != nil {
+	if _, err := s.CreateCard(ctx, core.NewCard{Repo: "00001AAA", Type: "task", Subject: "local"}, alice); err != nil {
 		t.Fatal(err)
 	}
 
 	// already there: refused by default, and a replace without the right slug is refused too
 	_, err = in(acme, WorkspaceImport{})
-	wantCode(t, err, Conflict)
+	wantCode(t, err, core.Conflict)
 	if !strings.Contains(err.Error(), "repository 00001AAA already exists") || !strings.Contains(err.Error(), "confirm=acme") {
 		t.Fatalf("refused = %v", err)
 	}
 	for _, confirm := range []string{"", "other", "ACME"} {
 		_, err = in(acme, WorkspaceImport{OnConflict: OnConflictReplace, Confirm: confirm})
-		wantCode(t, err, Conflict)
+		wantCode(t, err, core.Conflict)
 		if !strings.Contains(err.Error(), "confirm set to this workspace's slug acme") {
 			t.Fatalf("replace confirm %q = %v", confirm, err)
 		}
@@ -165,7 +167,7 @@ func TestImportWorkspace(t *testing.T) {
 		p, err := in(other, opt)
 		msg := strings.Join(p.Refused, "; ")
 		if err != nil {
-			wantCode(t, err, Conflict)
+			wantCode(t, err, core.Conflict)
 			msg = err.Error()
 		}
 		if !strings.Contains(msg, "repository 00001AAA belongs to another workspace on this server") || strings.Contains(msg, "acme") {
@@ -178,13 +180,13 @@ func TestImportWorkspace(t *testing.T) {
 
 	// a context scoped to another workspace does not reach acme
 	_, err = s.ImportWorkspace(InWorkspace(bg, other), acme, bytes.NewReader(file), WorkspaceImport{})
-	wantCode(t, err, NotFound)
+	wantCode(t, err, core.NotFound)
 
 	// a bad option, a bad file and a body that cannot be read are refused and recorded
 	_, err = in(acme, WorkspaceImport{OnConflict: "merge"})
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	_, err = s.ImportWorkspace(ctx, acme, strings.NewReader(`{"format":"nope"}`), WorkspaceImport{})
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	_, err = s.ImportWorkspace(ctx, acme, failingReader{}, WorkspaceImport{})
 	if err == nil || !strings.Contains(err.Error(), "connection reset") {
 		t.Fatalf("read error = %v", err)
@@ -200,11 +202,11 @@ func TestImportWorkspace(t *testing.T) {
 	}
 
 	// a read-only workspace takes no import, and says so in its log
-	if _, err := s.db.Exec(s.q("UPDATE workspaces SET state = ? WHERE id = ?"), StateReadOnly, acme); err != nil {
+	if _, err := s.db.Exec(s.q("UPDATE workspaces SET state = ? WHERE id = ?"), core.StateReadOnly, acme); err != nil {
 		t.Fatal(err)
 	}
 	_, err = in(acme, WorkspaceImport{OnConflict: OnConflictReplace, Confirm: "acme"})
-	wantCode(t, err, ReadOnly)
+	wantCode(t, err, core.ReadOnly)
 	if p, err := in(acme, WorkspaceImport{OnConflict: OnConflictReplace, Confirm: "acme", DryRun: true}); err != nil ||
 		len(p.Refused) != 1 || p.Refused[0] != "workspace acme is read only" {
 		t.Fatalf("read-only dry run = %+v, %v", p, err)
@@ -222,11 +224,11 @@ func TestImportWorkspacePlan(t *testing.T) {
 	s := openStore(t, WithGitHosts([]string{"github.com", "example.invalid"}))
 	one, two := 1, 2
 	for _, c := range []struct {
-		plan Plan
+		plan core.Plan
 		want string
 	}{
-		{Plan{Name: "one-repo", MaxRepos: &one}, "the one-repo plan allows 1 repositories, and this import would make 2"},
-		{Plan{Name: "one-card", MaxRepos: &two, MaxCards: &one}, "the one-card plan allows 1 cards, and this import would make 2"},
+		{core.Plan{Name: "one-repo", MaxRepos: &one}, "the one-repo plan allows 1 repositories, and this import would make 2"},
+		{core.Plan{Name: "one-card", MaxRepos: &two, MaxCards: &one}, "the one-card plan allows 1 cards, and this import would make 2"},
 	} {
 		t.Run(c.plan.Name, func(t *testing.T) {
 			ws := addWorkspace(t, s, c.plan.Name)
@@ -242,7 +244,7 @@ func TestImportWorkspacePlan(t *testing.T) {
 				t.Fatalf("dry run = %+v, %v", p, err)
 			}
 			_, err = s.ImportWorkspace(ctx, ws, bytes.NewReader(file), WorkspaceImport{})
-			wantCode(t, err, Quota)
+			wantCode(t, err, core.Quota)
 			if !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("refused = %v", err)
 			}
@@ -279,7 +281,7 @@ func TestImportWorkspaceRelink(t *testing.T) {
 	file := exportedFile(t)
 	s := openStore(t, WithGitHosts([]string{"github.com", "example.invalid"}))
 	acme := addWorkspace(t, s, "acme")
-	alice := Actor{Kind: "human", Name: "alice"}
+	alice := core.Actor{Kind: "human", Name: "alice"}
 	in := func(ws int64, opt WorkspaceImport) {
 		t.Helper()
 		if _, err := s.ImportWorkspace(InWorkspace(AuditAs(bg, alice), ws), ws, bytes.NewReader(file), opt); err != nil {
@@ -294,13 +296,13 @@ func TestImportWorkspaceRelink(t *testing.T) {
 	}
 
 	// a failed read keeps it; the first successful one clears it, for that repository alone
-	if err := s.SetRepoRead(bg, "00001AAA", RepoRead{Status: ReadUnreadable, Error: "repository unreadable: auth"}); err != nil {
+	if err := s.SetRepoRead(bg, "00001AAA", core.RepoRead{Status: core.ReadUnreadable, Error: "repository unreadable: auth"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := relinkOf(t, s, acme); !got["00001AAA"] {
 		t.Fatalf("after a failed read = %v", got)
 	}
-	if err := s.SetRepoRead(bg, "00001AAA", RepoRead{Status: ReadOK, DefaultBranch: "main"}); err != nil {
+	if err := s.SetRepoRead(bg, "00001AAA", core.RepoRead{Status: core.ReadOK, DefaultBranch: "main"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := relinkOf(t, s, acme); got["00001AAA"] || !got["00001BBB"] {
@@ -316,7 +318,7 @@ func TestImportWorkspaceRelink(t *testing.T) {
 	// with an installation linked, the App reads them: nothing to re-link
 	other := openStore(t, WithGitHosts([]string{"github.com", "example.invalid"}))
 	linked := addWorkspace(t, other, "linked")
-	if _, err := other.LinkInstallation(bg, linked, Installation{ID: 42, Account: "octo"}); err != nil {
+	if _, err := other.LinkInstallation(bg, linked, core.Installation{ID: 42, Account: "octo"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := other.ImportWorkspace(InWorkspace(AuditAs(bg, alice), linked), linked, bytes.NewReader(file), WorkspaceImport{}); err != nil {

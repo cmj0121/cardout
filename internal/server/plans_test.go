@@ -13,12 +13,12 @@ import (
 
 	"github.com/rs/zerolog"
 
-	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/core"
 )
 
-func planOf(t *testing.T, rec *httptest.ResponseRecorder) store.WorkspacePlan {
+func planOf(t *testing.T, rec *httptest.ResponseRecorder) core.WorkspacePlan {
 	t.Helper()
-	var wp store.WorkspacePlan
+	var wp core.WorkspacePlan
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &wp) != nil {
 		t.Fatalf("plan = %d %s", rec.Code, rec.Body)
 	}
@@ -46,7 +46,7 @@ func TestAdminPlansAPI(t *testing.T) {
 	}
 
 	rec := e.as(t, e.owner, "PUT", "/api/v1/admin/plans/pro", `{"maxRepos":10,"maxMembers":5,"maxCards":null}`)
-	var p store.Plan
+	var p core.Plan
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &p) != nil || p.Name != "pro" || *p.MaxRepos != 10 || p.MaxCards != nil {
 		t.Fatalf("set plan = %d %s", rec.Code, rec.Body)
 	}
@@ -64,7 +64,7 @@ func TestAdminPlansAPI(t *testing.T) {
 	if wp := planOf(t, e.as(t, e.other, "GET", "/api/v1/w/acme/plan", "")); wp.Plan.Name != "pro" || wp.Usage.Members != 1 || wp.State != "ok" {
 		t.Fatalf("acme plan %+v", wp)
 	}
-	if wp := planOf(t, e.as(t, nil, "GET", "/api/v1/plan", "")); wp.Workspace != "default" || wp.Plan != (store.Plan{Name: store.PlanUnlimited}) {
+	if wp := planOf(t, e.as(t, nil, "GET", "/api/v1/plan", "")); wp.Workspace != "default" || wp.Plan != (core.Plan{Name: core.PlanUnlimited}) {
 		t.Fatalf("default plan %+v", wp)
 	}
 	wantError(t, e.as(t, e.owner, "GET", "/api/v1/w/acme/plan", ""), http.StatusNotFound, "not_found")
@@ -97,15 +97,15 @@ func TestAdminDefaultsToOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assigned := func() []store.AuditEntry {
+	assigned := func() []core.AuditEntry {
 		t.Helper()
 		page, err := e.st.ListAudit(context.Background(), acme, 0, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var out []store.AuditEntry
+		var out []core.AuditEntry
 		for _, a := range page.Entries {
-			if a.Action == store.AuditPlanAssign {
+			if a.Action == core.AuditPlanAssign {
 				out = append(out, a)
 			}
 		}
@@ -115,7 +115,7 @@ func TestAdminDefaultsToOwner(t *testing.T) {
 		t.Fatalf("a refused call was audited: %+v", got)
 	}
 
-	if wp := planOf(t, e.board(t, e.owner, "PUT", path, body)); wp.Plan.Name != store.PlanFree {
+	if wp := planOf(t, e.board(t, e.owner, "PUT", path, body)); wp.Plan.Name != core.PlanFree {
 		t.Fatalf("assigned %+v", wp)
 	}
 	if got := assigned(); len(got) != 1 || got[0].Actor.Name != "octocat" || !strings.Contains(string(got[0].Detail), `"to":"free"`) {

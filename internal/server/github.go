@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
 )
@@ -41,13 +42,13 @@ type picker struct {
 // configured and 401 without a session.
 func (p *picker) signedIn(c *gin.Context) (login, token string, ok bool) {
 	if p.au == nil || p.gh == nil {
-		errorJSON(c, http.StatusNotFound, string(store.NotFound), "GitHub sign-in is not configured")
+		errorJSON(c, http.StatusNotFound, string(core.NotFound), "GitHub sign-in is not configured")
 		return "", "", false
 	}
-	var s store.Session
+	var s core.Session
 	ck, err := c.Request.Cookie(sessionCookie)
 	if err != nil || ck.Value == "" {
-		err = &store.Error{Code: store.NotFound, Message: "no session"}
+		err = &core.Error{Code: core.NotFound, Message: "no session"}
 	} else if s, err = p.st.Session(c.Request.Context(), ck.Value); err == nil {
 		token, err = p.st.SessionToken(c.Request.Context(), ck.Value)
 	}
@@ -76,7 +77,7 @@ func (p *picker) list(c *gin.Context) {
 	if q := c.Query("page"); q != "" {
 		n, err := strconv.Atoi(q)
 		if err != nil || n < 1 {
-			errorJSON(c, http.StatusBadRequest, string(store.Invalid), "page must be a positive integer")
+			errorJSON(c, http.StatusBadRequest, string(core.Invalid), "page must be a positive integer")
 			return
 		}
 		page = n
@@ -111,7 +112,7 @@ func (p *picker) list(c *gin.Context) {
 		if !r.PushedAt.IsZero() {
 			pr.PushedAt = &r.PushedAt
 		}
-		if u, err := store.ParseRepoURL(r.URL); err == nil {
+		if u, err := core.ParseRepoURL(r.URL); err == nil {
 			if hash, ok := byURL[u.Canonical]; ok {
 				pr.Imported = &hash
 			}
@@ -142,10 +143,10 @@ func githubMessage(ctx context.Context, err error) string {
 }
 
 type importResult struct {
-	FullName string      `json:"fullName"`
-	Status   string      `json:"status"` // "created" | "linked" | "exists" | "error"
-	Repo     *store.Repo `json:"repo"`
-	Message  *string     `json:"message"`
+	FullName string     `json:"fullName"`
+	Status   string     `json:"status"` // "created" | "linked" | "exists" | "error"
+	Repo     *core.Repo `json:"repo"`
+	Message  *string    `json:"message"`
 }
 
 func (p *picker) importRepos(c *gin.Context) {
@@ -161,7 +162,7 @@ func (p *picker) importRepos(c *gin.Context) {
 		err = validImport(in.Repos)
 	}
 	if err != nil {
-		errorJSON(c, http.StatusBadRequest, string(store.Invalid), err.Error())
+		errorJSON(c, http.StatusBadRequest, string(core.Invalid), err.Error())
 		return
 	}
 	// the repos go to the route's workspace, which the request is scoped to
@@ -236,20 +237,20 @@ func (p *picker) importOne(parent context.Context, login, token, fullName string
 		ev.Msg("github import: repository not readable")
 		return fail(githubMessage(ctx, err))
 	}
-	u, err := store.ParseRepoURL("https://github.com/" + fullName)
-	var repo store.Repo
+	u, err := core.ParseRepoURL("https://github.com/" + fullName)
+	var repo core.Repo
 	if err == nil {
-		repo, err = p.st.CreateRepo(ctx, store.NewRepo{URL: u.Canonical, TokenLogin: &login})
+		repo, err = p.st.CreateRepo(ctx, core.NewRepo{URL: u.Canonical, TokenLogin: &login})
 	}
 	if err == nil {
 		res.Status, res.Repo = "created", &repo
 		return res
 	}
-	e, ok := errors.AsType[*store.Error](err)
-	if ok && e.Code == store.Conflict {
+	e, ok := errors.AsType[*core.Error](err)
+	if ok && e.Code == core.Conflict {
 		existing, found, lerr := repoByURL(ctx, p.st, u.Canonical)
-		if lerr == nil && found && existing.TokenSource == store.TokenNone {
-			existing, lerr = p.st.UpdateRepo(ctx, existing.Hash, store.RepoPatch{SetTokenLogin: true, TokenLogin: login})
+		if lerr == nil && found && existing.TokenSource == core.TokenNone {
+			existing, lerr = p.st.UpdateRepo(ctx, existing.Hash, core.RepoPatch{SetTokenLogin: true, TokenLogin: login})
 			if lerr == nil {
 				res.Status, res.Repo = "linked", &existing
 				return res
@@ -260,7 +261,7 @@ func (p *picker) importOne(parent context.Context, login, token, fullName string
 		}
 		if lerr != nil {
 			err = lerr
-			e, ok = errors.AsType[*store.Error](err)
+			e, ok = errors.AsType[*core.Error](err)
 		}
 	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -289,16 +290,16 @@ func (p *picker) linkLogin(c *gin.Context) {
 		p.fail(c, err)
 		return
 	}
-	var u store.RepoURL
+	var u core.RepoURL
 	if repo.URL != nil {
-		u, err = store.ParseRepoURL(*repo.URL)
+		u, err = core.ParseRepoURL(*repo.URL)
 	}
 	if repo.URL == nil || err != nil || !u.GitHub {
 		p.fail(c, invalid("only a github.com repository reads with a GitHub sign-in"))
 		return
 	}
-	if repo.TokenSource == store.TokenFromRepo {
-		p.fail(c, &store.Error{Code: store.Conflict, Message: "repository " + hash + " has its own token; remove it before using a GitHub sign-in"})
+	if repo.TokenSource == core.TokenFromRepo {
+		p.fail(c, &core.Error{Code: core.Conflict, Message: "repository " + hash + " has its own token; remove it before using a GitHub sign-in"})
 		return
 	}
 	fullName := u.Owner + "/" + u.Name
@@ -322,7 +323,7 @@ func (p *picker) linkLogin(c *gin.Context) {
 		}
 		return
 	}
-	if _, err := p.st.UpdateRepo(ctx, hash, store.RepoPatch{SetTokenLogin: true, TokenLogin: login}); err != nil {
+	if _, err := p.st.UpdateRepo(ctx, hash, core.RepoPatch{SetTokenLogin: true, TokenLogin: login}); err != nil {
 		p.fail(c, err)
 		return
 	}

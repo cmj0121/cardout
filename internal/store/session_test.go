@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 func openAuth(t *testing.T) (*SQL, *testClock) {
@@ -27,7 +29,7 @@ func userID(login string) int64 {
 
 func signIn(t *testing.T, s *SQL, login, token string) string {
 	t.Helper()
-	cookie, err := s.SignIn(context.Background(), GitHubAccount{UserID: userID(login), Login: login, Name: "Name " + login, AvatarURL: "https://avatars.example/" + login, Token: token}, time.Hour)
+	cookie, err := s.SignIn(context.Background(), core.GitHubAccount{UserID: userID(login), Login: login, Name: "Name " + login, AvatarURL: "https://avatars.example/" + login, Token: token}, time.Hour)
 	if err != nil || cookie == "" {
 		t.Fatalf("SignIn %s = %q, %v", login, cookie, err)
 	}
@@ -72,7 +74,7 @@ func TestSessionReadsBackWithoutToken(t *testing.T) {
 		t.Fatalf("SessionToken = %q, %v", tok, err)
 	}
 	_, err = s.Session(ctx, "unknown")
-	wantCode(t, err, NotFound)
+	wantCode(t, err, core.NotFound)
 }
 
 func TestSessionEndings(t *testing.T) {
@@ -82,9 +84,9 @@ func TestSessionEndings(t *testing.T) {
 		cookie := signIn(t, s, "octo", "tok")
 		clock.advance(time.Hour)
 		_, err := s.Session(ctx, cookie)
-		wantCode(t, err, NotFound)
+		wantCode(t, err, core.NotFound)
 		_, err = s.SessionToken(ctx, cookie)
-		wantCode(t, err, NotFound)
+		wantCode(t, err, core.NotFound)
 		signIn(t, s, "other", "tok")
 		var n int
 		if err := s.db.QueryRow(s.q("SELECT count(*) FROM sessions WHERE id_hash = ?"), sessionID(cookie)).Scan(&n); err != nil || n != 0 {
@@ -101,7 +103,7 @@ func TestSessionEndings(t *testing.T) {
 			}
 		}
 		_, err := s.Session(ctx, cookie)
-		wantCode(t, err, NotFound)
+		wantCode(t, err, core.NotFound)
 		if _, err := s.Session(ctx, kept); err != nil {
 			t.Fatalf("other session = %v", err)
 		}
@@ -110,7 +112,7 @@ func TestSessionEndings(t *testing.T) {
 		s, _ := openAuth(t)
 		cookie := signIn(t, s, "octo", "tok")
 		other := signIn(t, s, "octo", "tok")
-		r, err := s.CreateRepo(ctx, NewRepo{URL: "https://github.com/octo/linked", TokenLogin: new("octo")})
+		r, err := s.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/linked", TokenLogin: new("octo")})
 		if err != nil || !r.HasToken {
 			t.Fatalf("CreateRepo linked = %+v, %v", r, err)
 		}
@@ -121,7 +123,7 @@ func TestSessionEndings(t *testing.T) {
 		}
 		for _, c := range []string{cookie, other} {
 			_, err := s.Session(ctx, c)
-			wantCode(t, err, NotFound)
+			wantCode(t, err, core.NotFound)
 		}
 		if r, err = s.getRepo(ctx, s.db, r.Hash); err != nil || r.HasToken {
 			t.Fatalf("repo after forget = %+v, %v", r, err)
@@ -132,7 +134,7 @@ func TestSessionEndings(t *testing.T) {
 	})
 	t.Run("forget token with an expired cookie", func(t *testing.T) {
 		s, clock := openAuth(t)
-		stale, err := s.SignIn(ctx, GitHubAccount{UserID: userID("octo"), Login: "octo", Token: "tok"}, time.Minute)
+		stale, err := s.SignIn(ctx, core.GitHubAccount{UserID: userID("octo"), Login: "octo", Token: "tok"}, time.Minute)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -155,8 +157,8 @@ func TestLinkedRepoToken(t *testing.T) {
 	ctx := context.Background()
 	s, _ := openAuth(t)
 	signIn(t, s, "octo", "tok_one")
-	r, err := s.CreateRepo(ctx, NewRepo{URL: "https://github.com/octo/linked", TokenLogin: new("octo")})
-	if err != nil || !r.HasToken || r.TokenSource != TokenFromLogin || r.TokenLogin != "octo" {
+	r, err := s.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/linked", TokenLogin: new("octo")})
+	if err != nil || !r.HasToken || r.TokenSource != core.TokenFromLogin || r.TokenLogin != "octo" {
 		t.Fatalf("CreateRepo linked = %+v, %v", r, err)
 	}
 	signIn(t, s, "octo", "tok_two")
@@ -164,8 +166,8 @@ func TestLinkedRepoToken(t *testing.T) {
 		t.Fatalf("RepoToken = %q, %v", tok, err)
 	}
 
-	if r, err = s.UpdateRepo(ctx, r.Hash, RepoPatch{SetToken: true, Token: new("own")}); err != nil || !r.HasToken ||
-		r.TokenSource != TokenFromRepo || r.TokenLogin != "" {
+	if r, err = s.UpdateRepo(ctx, r.Hash, core.RepoPatch{SetToken: true, Token: new("own")}); err != nil || !r.HasToken ||
+		r.TokenSource != core.TokenFromRepo || r.TokenLogin != "" {
 		t.Fatalf("UpdateRepo set = %+v, %v", r, err)
 	}
 	if tok, err := s.RepoToken(ctx, r.Hash); err != nil || tok != "own" {
@@ -176,25 +178,25 @@ func TestLinkedRepoToken(t *testing.T) {
 		t.Fatalf("token_login after set = %v, %v", login, err)
 	}
 
-	linked, err := s.CreateRepo(ctx, NewRepo{URL: "https://github.com/octo/cleared", TokenLogin: new("octo")})
+	linked, err := s.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/cleared", TokenLogin: new("octo")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r, err = s.UpdateRepo(ctx, linked.Hash, RepoPatch{SetToken: true}); err != nil || r.HasToken || r.TokenSource != TokenNone {
+	if r, err = s.UpdateRepo(ctx, linked.Hash, core.RepoPatch{SetToken: true}); err != nil || r.HasToken || r.TokenSource != core.TokenNone {
 		t.Fatalf("UpdateRepo clear = %+v, %v", r, err)
 	}
 	if tok, err := s.RepoToken(ctx, linked.Hash); err != nil || tok != "" {
 		t.Fatalf("RepoToken cleared = %q, %v", tok, err)
 	}
 
-	for name, in := range map[string]NewRepo{
+	for name, in := range map[string]core.NewRepo{
 		"both":       {URL: "https://github.com/octo/both", Token: new("t"), TokenLogin: new("octo")},
 		"no account": {URL: "https://github.com/octo/ghost", TokenLogin: new("ghost")},
 		"not github": {URL: "https://gitlab.com/octo/x", TokenLogin: new("octo")},
 	} {
 		_, err := s.CreateRepo(ctx, in)
-		if CodeOf(err) != Invalid {
-			t.Fatalf("%s: code = %q (err %v), want invalid", name, CodeOf(err), err)
+		if core.CodeOf(err) != core.Invalid {
+			t.Fatalf("%s: code = %q (err %v), want invalid", name, core.CodeOf(err), err)
 		}
 	}
 }
@@ -204,20 +206,20 @@ func TestLinkRepoLogin(t *testing.T) {
 	s, _ := openAuth(t)
 	signIn(t, s, "octo", "tok")
 	signIn(t, s, "other", "tok_other")
-	link := func(hash, login string) (Repo, error) {
-		return s.UpdateRepo(ctx, hash, RepoPatch{SetTokenLogin: true, TokenLogin: login})
+	link := func(hash, login string) (core.Repo, error) {
+		return s.UpdateRepo(ctx, hash, core.RepoPatch{SetTokenLogin: true, TokenLogin: login})
 	}
 
-	bare, err := s.CreateRepo(ctx, NewRepo{URL: "https://github.com/octo/imported"})
+	bare, err := s.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/imported"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetRepoRead(ctx, bare.Hash, RepoRead{Status: ReadUnreadable, Error: "unreadable: not_found"}); err != nil {
+	if err := s.SetRepoRead(ctx, bare.Hash, core.RepoRead{Status: core.ReadUnreadable, Error: "unreadable: not_found"}); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
 		r, err := link(bare.Hash, "octo")
-		if err != nil || r.TokenSource != TokenFromLogin || r.TokenLogin != "octo" || r.ReadStatus != ReadUnknown || r.LastReadError != nil {
+		if err != nil || r.TokenSource != core.TokenFromLogin || r.TokenLogin != "octo" || r.ReadStatus != core.ReadUnknown || r.LastReadError != nil {
 			t.Fatalf("link = %+v, %v", r, err)
 		}
 	}
@@ -225,23 +227,23 @@ func TestLinkRepoLogin(t *testing.T) {
 		t.Fatalf("RepoToken linked = %q, %v", tok, err)
 	}
 	_, err = link(bare.Hash, "other")
-	wantCode(t, err, Conflict)
+	wantCode(t, err, core.Conflict)
 
-	own, err := s.CreateRepo(ctx, NewRepo{URL: "https://github.com/octo/own", Token: new("own")})
+	own, err := s.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/own", Token: new("own")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = link(own.Hash, "octo")
-	wantCode(t, err, Conflict)
+	wantCode(t, err, core.Conflict)
 	if tok, err := s.RepoToken(ctx, own.Hash); err != nil || tok != "own" {
 		t.Fatalf("RepoToken own after a refused link = %q, %v", tok, err)
 	}
 
-	lab, err := s.CreateRepo(ctx, NewRepo{URL: "https://gitlab.com/octo/x"})
+	lab, err := s.CreateRepo(ctx, core.NewRepo{URL: "https://gitlab.com/octo/x"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	ghost, err := s.CreateRepo(ctx, NewRepo{URL: "https://github.com/octo/ghost"})
+	ghost, err := s.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/ghost"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,16 +251,16 @@ func TestLinkRepoLogin(t *testing.T) {
 		"not github": func() error { _, err := link(lab.Hash, "octo"); return err },
 		"no account": func() error { _, err := link(ghost.Hash, "ghost"); return err },
 		"with token": func() error {
-			_, err := s.UpdateRepo(ctx, ghost.Hash, RepoPatch{SetToken: true, Token: new("t"), SetTokenLogin: true, TokenLogin: "octo"})
+			_, err := s.UpdateRepo(ctx, ghost.Hash, core.RepoPatch{SetToken: true, Token: new("t"), SetTokenLogin: true, TokenLogin: "octo"})
 			return err
 		},
 	} {
-		if err := try(); CodeOf(err) != Invalid {
-			t.Fatalf("%s: code = %q (err %v), want invalid", name, CodeOf(err), err)
+		if err := try(); core.CodeOf(err) != core.Invalid {
+			t.Fatalf("%s: code = %q (err %v), want invalid", name, core.CodeOf(err), err)
 		}
 	}
 	_, err = link("NOPE0000", "octo")
-	wantCode(t, err, NotFound)
+	wantCode(t, err, core.NotFound)
 }
 
 func TestAuthStoresNoSecrets(t *testing.T) {
@@ -292,8 +294,8 @@ func TestAuthStoresNoSecrets(t *testing.T) {
 
 func TestSignInWithoutSecret(t *testing.T) {
 	s := open(t)
-	_, err := s.SignIn(context.Background(), GitHubAccount{UserID: 7, Login: "octo", Token: "tok"}, time.Hour)
-	wantCode(t, err, Invalid)
+	_, err := s.SignIn(context.Background(), core.GitHubAccount{UserID: 7, Login: "octo", Token: "tok"}, time.Hour)
+	wantCode(t, err, core.Invalid)
 }
 
 func TestSessionOwnerEmail(t *testing.T) {
@@ -307,7 +309,7 @@ func TestSessionOwnerEmail(t *testing.T) {
 		t.Fatalf("plain session = %+v, %v", got, err)
 	}
 	for _, login := range []string{"octo", "renamed"} {
-		c, err := s.SignIn(ctx, GitHubAccount{UserID: userID(login), Login: login, Name: login, Token: "tok", OwnerEmail: "Owner@Example.com"}, time.Hour)
+		c, err := s.SignIn(ctx, core.GitHubAccount{UserID: userID(login), Login: login, Name: login, Token: "tok", OwnerEmail: "Owner@Example.com"}, time.Hour)
 		if err != nil {
 			t.Fatal(err)
 		}

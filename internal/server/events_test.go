@@ -17,6 +17,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
 )
 
@@ -42,7 +43,7 @@ func assertEmpty(t *testing.T, ch <-chan Change) {
 
 func subscribe(t *testing.T, b *Broker, repo string) (<-chan Change, func()) {
 	t.Helper()
-	ch, cancel, ok := b.Subscribe(Subscriber{Workspace: store.DefaultWorkspace, Repo: repo})
+	ch, cancel, ok := b.Subscribe(Subscriber{Workspace: core.DefaultWorkspace, Repo: repo})
 	if !ok {
 		t.Fatalf("subscribe %s refused", repo)
 	}
@@ -79,7 +80,7 @@ func TestBrokerStreamCaps(t *testing.T) {
 	b := NewBroker(zerolog.Nop())
 	refused := func(repo string) {
 		t.Helper()
-		if _, _, ok := b.Subscribe(Subscriber{Workspace: store.DefaultWorkspace, Repo: repo}); ok {
+		if _, _, ok := b.Subscribe(Subscriber{Workspace: core.DefaultWorkspace, Repo: repo}); ok {
 			t.Fatalf("subscribe %s accepted over the cap", repo)
 		}
 	}
@@ -107,13 +108,13 @@ func TestBrokerRoutesByRepo(t *testing.T) {
 	other, cancelB := subscribe(t, b, repoB)
 	defer cancelB()
 
-	b.Publish(Change{Workspace: store.DefaultWorkspace, Repo: repoA, Kind: "cards", Keys: []string{ka(1)}})
+	b.Publish(Change{Workspace: core.DefaultWorkspace, Repo: repoA, Kind: "cards", Keys: []string{ka(1)}})
 	if c := recv(t, a); c.Repo != repoA || c.Kind != "cards" || len(c.Keys) != 1 {
 		t.Errorf("got %+v", c)
 	}
 	assertEmpty(t, other)
 
-	b.Publish(Change{Workspace: store.DefaultWorkspace, Kind: "repos"})
+	b.Publish(Change{Workspace: core.DefaultWorkspace, Kind: "repos"})
 	if recv(t, a).Kind != "repos" || recv(t, other).Kind != "repos" {
 		t.Error(`"repos" did not reach every subscriber`)
 	}
@@ -124,9 +125,9 @@ func TestBrokerAllRepos(t *testing.T) {
 	all, cancel := subscribe(t, b, AllRepos)
 	defer cancel()
 
-	b.Publish(Change{Workspace: store.DefaultWorkspace, Repo: repoA, Kind: "cards", Keys: []string{ka(1)}})
-	b.Publish(Change{Workspace: store.DefaultWorkspace, Repo: repoB, Kind: "rules"})
-	b.Publish(Change{Workspace: store.DefaultWorkspace, Kind: "repos"})
+	b.Publish(Change{Workspace: core.DefaultWorkspace, Repo: repoA, Kind: "cards", Keys: []string{ka(1)}})
+	b.Publish(Change{Workspace: core.DefaultWorkspace, Repo: repoB, Kind: "rules"})
+	b.Publish(Change{Workspace: core.DefaultWorkspace, Kind: "repos"})
 	if c := recv(t, all); c.Repo != repoA || c.Kind != "cards" {
 		t.Errorf("first = %+v, want cards of %s", c, repoA)
 	}
@@ -143,7 +144,7 @@ func TestAllEventsStream(t *testing.T) {
 	st := openStore(t)
 	ctx := context.Background()
 	for _, u := range []string{"https://example.invalid/t/a", "https://example.invalid/t/b"} {
-		if _, err := st.CreateRepo(ctx, store.NewRepo{URL: u}); err != nil {
+		if _, err := st.CreateRepo(ctx, core.NewRepo{URL: u}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -172,7 +173,7 @@ func TestBrokerOverflowResync(t *testing.T) {
 	ch, cancel := subscribe(t, b, repoA)
 	defer cancel()
 	for range subscriberBuffer * 2 {
-		b.Publish(Change{Workspace: store.DefaultWorkspace, Repo: repoA, Kind: "cards"})
+		b.Publish(Change{Workspace: core.DefaultWorkspace, Repo: repoA, Kind: "cards"})
 	}
 	for i := range subscriberBuffer - 1 {
 		if c := recv(t, ch); c.Kind != "cards" {
@@ -187,7 +188,7 @@ func TestBrokerOverflowResync(t *testing.T) {
 		t.Errorf("logged %d resyncs, want 1: %s", n, logs.String())
 	}
 
-	b.Publish(Change{Workspace: store.DefaultWorkspace, Repo: repoA, Kind: "rules"})
+	b.Publish(Change{Workspace: core.DefaultWorkspace, Repo: repoA, Kind: "rules"})
 	if c := recv(t, ch); c.Kind != "rules" {
 		t.Fatalf("after drain = %+v, want delivery to resume", c)
 	}
@@ -198,7 +199,7 @@ func TestBrokerUnsubscribe(t *testing.T) {
 	ch, cancel := subscribe(t, b, repoA)
 	cancel()
 	cancel()
-	b.Publish(Change{Workspace: store.DefaultWorkspace, Repo: repoA, Kind: "cards"})
+	b.Publish(Change{Workspace: core.DefaultWorkspace, Repo: repoA, Kind: "cards"})
 	if _, open := <-ch; open {
 		t.Fatal("channel still open after unsubscribe")
 	}
@@ -207,56 +208,56 @@ func TestBrokerUnsubscribe(t *testing.T) {
 // fakeStore succeeds with cards of repoA, or fails every call with err.
 type fakeStore struct{ err error }
 
-func (f fakeStore) card() (store.Card, error) { return store.Card{Key: ka(1), Repo: repoA}, f.err }
+func (f fakeStore) card() (core.Card, error) { return core.Card{Key: ka(1), Repo: repoA}, f.err }
 
-func (f fakeStore) ListRepos(context.Context) ([]store.Repo, error)   { return nil, f.err }
-func (f fakeStore) PublicRepos(context.Context) ([]store.Repo, error) { return nil, f.err }
-func (f fakeStore) PublicRepo(context.Context, string) (store.Repo, error) {
-	return store.Repo{}, f.err
+func (f fakeStore) ListRepos(context.Context) ([]core.Repo, error)   { return nil, f.err }
+func (f fakeStore) PublicRepos(context.Context) ([]core.Repo, error) { return nil, f.err }
+func (f fakeStore) PublicRepo(context.Context, string) (core.Repo, error) {
+	return core.Repo{}, f.err
 }
-func (f fakeStore) ListWorkspaces(context.Context, int64) ([]store.Workspace, error) {
+func (f fakeStore) ListWorkspaces(context.Context, int64) ([]core.Workspace, error) {
 	return nil, f.err
 }
-func (f fakeStore) MultiWorkspace() bool                                       { return false }
-func (f fakeStore) MemberOf(context.Context, int64, string) (int, error)       { return 0, f.err }
-func (f fakeStore) ListMembers(context.Context, int64) ([]store.Member, error) { return nil, f.err }
-func (f fakeStore) AddMember(context.Context, int64, string, store.Member) (store.Member, error) {
-	return store.Member{}, f.err
+func (f fakeStore) MultiWorkspace() bool                                      { return false }
+func (f fakeStore) MemberOf(context.Context, int64, string) (int, error)      { return 0, f.err }
+func (f fakeStore) ListMembers(context.Context, int64) ([]core.Member, error) { return nil, f.err }
+func (f fakeStore) AddMember(context.Context, int64, string, core.Member) (core.Member, error) {
+	return core.Member{}, f.err
 }
-func (f fakeStore) SetMemberRole(context.Context, int64, string, int64, string) (store.Member, error) {
-	return store.Member{}, f.err
+func (f fakeStore) SetMemberRole(context.Context, int64, string, int64, string) (core.Member, error) {
+	return core.Member{}, f.err
 }
 func (f fakeStore) RemoveMember(context.Context, int64, string, int64) error { return f.err }
 func (f fakeStore) EnsureOwner(context.Context, int64, int64, string) error  { return f.err }
-func (f fakeStore) CreateWorkspace(context.Context, store.NewWorkspace) (store.Workspace, error) {
-	return store.Workspace{}, f.err
+func (f fakeStore) CreateWorkspace(context.Context, core.NewWorkspace) (core.Workspace, error) {
+	return core.Workspace{}, f.err
 }
 func (f fakeStore) DeleteWorkspace(context.Context, string, string, int64) error { return f.err }
 func (f fakeStore) CheckGitHost(context.Context, string, string) error           { return f.err }
 func (f fakeStore) WorkspaceID(context.Context, string) (int64, error) {
-	return store.DefaultWorkspace, f.err
+	return core.DefaultWorkspace, f.err
 }
-func (f fakeStore) SetPlan(_ context.Context, p store.Plan) (store.Plan, error) { return p, f.err }
-func (f fakeStore) AssignPlan(context.Context, string, string) (store.WorkspacePlan, error) {
-	return store.WorkspacePlan{}, f.err
+func (f fakeStore) SetPlan(_ context.Context, p core.Plan) (core.Plan, error) { return p, f.err }
+func (f fakeStore) AssignPlan(context.Context, string, string) (core.WorkspacePlan, error) {
+	return core.WorkspacePlan{}, f.err
 }
-func (f fakeStore) WorkspacePlan(context.Context, int64) (store.WorkspacePlan, error) {
-	return store.WorkspacePlan{}, f.err
+func (f fakeStore) WorkspacePlan(context.Context, int64) (core.WorkspacePlan, error) {
+	return core.WorkspacePlan{}, f.err
 }
-func (f fakeStore) LinkInstallation(_ context.Context, _ int64, in store.Installation) (store.Installation, error) {
+func (f fakeStore) LinkInstallation(_ context.Context, _ int64, in core.Installation) (core.Installation, error) {
 	return in, f.err
 }
-func (f fakeStore) WorkspaceInstallation(context.Context, int64) (store.Installation, error) {
-	return store.Installation{}, f.err
+func (f fakeStore) WorkspaceInstallation(context.Context, int64) (core.Installation, error) {
+	return core.Installation{}, f.err
 }
 func (f fakeStore) InstallationWorkspace(context.Context, int64) (int64, error) {
-	return store.DefaultWorkspace, f.err
+	return core.DefaultWorkspace, f.err
 }
 func (f fakeStore) WebhookDelivery(context.Context, string) (bool, error) { return true, f.err }
 func (f fakeStore) WebhookDeliverySeen(context.Context, string) (bool, error) {
 	return false, f.err
 }
-func (f fakeStore) SettleWorkspaces(context.Context) ([]store.WorkspacePlan, error) {
+func (f fakeStore) SettleWorkspaces(context.Context) ([]core.WorkspacePlan, error) {
 	return nil, f.err
 }
 func (f fakeStore) ExportWorkspace(context.Context, int64) (store.BoardFile, error) {
@@ -265,58 +266,58 @@ func (f fakeStore) ExportWorkspace(context.Context, int64) (store.BoardFile, err
 func (f fakeStore) ImportWorkspace(context.Context, int64, io.Reader, store.WorkspaceImport) (store.ImportPreview, error) {
 	return store.ImportPreview{}, f.err
 }
-func (f fakeStore) ListAudit(context.Context, int64, int64, int) (store.AuditPage, error) {
-	return store.AuditPage{}, f.err
+func (f fakeStore) ListAudit(context.Context, int64, int64, int) (core.AuditPage, error) {
+	return core.AuditPage{}, f.err
 }
-func (f fakeStore) ListGrants(context.Context, int64) ([]store.Grant, error) { return nil, f.err }
-func (f fakeStore) SetGrant(context.Context, int64, store.Grant) (store.Grant, error) {
-	return store.Grant{}, f.err
+func (f fakeStore) ListGrants(context.Context, int64) ([]core.Grant, error) { return nil, f.err }
+func (f fakeStore) SetGrant(context.Context, int64, core.Grant) (core.Grant, error) {
+	return core.Grant{}, f.err
 }
 func (f fakeStore) RemoveGrant(context.Context, int64, string, string, string) error { return f.err }
 func (f fakeStore) RepoAccess(context.Context, int64, string, string, string) (string, error) {
-	return store.AccessWrite, f.err
+	return core.AccessWrite, f.err
 }
 func (f fakeStore) RepoWorkspace(context.Context, string) (int64, error) {
-	return store.DefaultWorkspace, f.err
+	return core.DefaultWorkspace, f.err
 }
-func (f fakeStore) ListCards(context.Context, store.CardFilter) ([]store.Card, error) {
+func (f fakeStore) ListCards(context.Context, core.CardFilter) ([]core.Card, error) {
 	return nil, f.err
 }
 func (f fakeStore) Counts(context.Context, string) (map[string]int, error)      { return nil, f.err }
-func (f fakeStore) Overview(context.Context) ([]store.RepoOverview, error)      { return nil, f.err }
-func (f fakeStore) GetCard(context.Context, string) (store.Card, error)         { return f.card() }
+func (f fakeStore) Overview(context.Context) ([]core.RepoOverview, error)       { return nil, f.err }
+func (f fakeStore) GetCard(context.Context, string) (core.Card, error)          { return f.card() }
 func (f fakeStore) ResolveKey(_ context.Context, key, _ string) (string, error) { return key, f.err }
-func (f fakeStore) Ancestors(context.Context, string) ([]store.Card, error) {
+func (f fakeStore) Ancestors(context.Context, string) ([]core.Card, error) {
 	return nil, f.err
 }
-func (f fakeStore) Tree(context.Context, string) (store.Node, error) { return store.Node{}, f.err }
-func (f fakeStore) GetRules(context.Context, string) (store.Rules, error) {
-	return store.Rules{}, f.err
+func (f fakeStore) Tree(context.Context, string) (core.Node, error) { return core.Node{}, f.err }
+func (f fakeStore) GetRules(context.Context, string) (core.Rules, error) {
+	return core.Rules{}, f.err
 }
-func (f fakeStore) MergeDue(context.Context, string) ([]store.Card, []string, error) {
+func (f fakeStore) MergeDue(context.Context, string) ([]core.Card, []string, error) {
 	return nil, nil, f.err
 }
-func (f fakeStore) SignIn(context.Context, store.GitHubAccount, time.Duration) (string, error) {
+func (f fakeStore) SignIn(context.Context, core.GitHubAccount, time.Duration) (string, error) {
 	return "", f.err
 }
-func (f fakeStore) Session(context.Context, string) (store.Session, error) {
-	return store.Session{}, f.err
+func (f fakeStore) Session(context.Context, string) (core.Session, error) {
+	return core.Session{}, f.err
 }
-func (f fakeStore) CreateAgentToken(context.Context, int64, store.NewAgentToken) (store.AgentToken, string, error) {
-	return store.AgentToken{}, "", f.err
+func (f fakeStore) CreateAgentToken(context.Context, int64, core.NewAgentToken) (core.AgentToken, string, error) {
+	return core.AgentToken{}, "", f.err
 }
-func (f fakeStore) ListAgentTokens(context.Context, int64, int64) ([]store.AgentToken, error) {
+func (f fakeStore) ListAgentTokens(context.Context, int64, int64) ([]core.AgentToken, error) {
 	return nil, f.err
 }
 func (f fakeStore) RevokeAgentToken(context.Context, int64, int64, int64) error { return f.err }
-func (f fakeStore) AgentTokenAuth(context.Context, string) (store.TokenAuth, error) {
-	return store.TokenAuth{}, f.err
+func (f fakeStore) AgentTokenAuth(context.Context, string) (core.TokenAuth, error) {
+	return core.TokenAuth{}, f.err
 }
 func (f fakeStore) SessionToken(context.Context, string) (string, error) { return "", f.err }
-func (f fakeStore) AccountGrant(context.Context, string) (store.AccountGrant, error) {
-	return store.AccountGrant{}, f.err
+func (f fakeStore) AccountGrant(context.Context, string) (core.AccountGrant, error) {
+	return core.AccountGrant{}, f.err
 }
-func (f fakeStore) SetAccountGrant(context.Context, string, string, store.AccountGrant) (bool, error) {
+func (f fakeStore) SetAccountGrant(context.Context, string, string, core.AccountGrant) (bool, error) {
 	return false, f.err
 }
 func (f fakeStore) OwnerLogin(context.Context, string) (string, int64, error) { return "", 0, f.err }
@@ -324,132 +325,132 @@ func (f fakeStore) SignOut(context.Context, string, bool) error               { 
 func (f fakeStore) Ready(context.Context) error                               { return f.err }
 func (f fakeStore) Close() error                                              { return f.err }
 
-func (f fakeStore) CreateRepo(context.Context, store.NewRepo) (store.Repo, error) {
-	return store.Repo{Hash: repoA}, f.err
+func (f fakeStore) CreateRepo(context.Context, core.NewRepo) (core.Repo, error) {
+	return core.Repo{Hash: repoA}, f.err
 }
-func (f fakeStore) CreateCard(context.Context, store.NewCard, store.Actor) (store.Card, error) {
+func (f fakeStore) CreateCard(context.Context, core.NewCard, core.Actor) (core.Card, error) {
 	return f.card()
 }
-func (f fakeStore) UpdateCard(context.Context, string, store.CardPatch, store.Actor) (store.Card, error) {
+func (f fakeStore) UpdateCard(context.Context, string, core.CardPatch, core.Actor) (core.Card, error) {
 	return f.card()
 }
-func (f fakeStore) ConvertCard(_ context.Context, _ string, in store.Convert, _ store.Actor) (store.Conversion, error) {
+func (f fakeStore) ConvertCard(_ context.Context, _ string, in core.Convert, _ core.Actor) (core.Conversion, error) {
 	c, err := f.card()
-	return store.Conversion{Key: c.Key, Repo: c.Repo, DryRun: in.DryRun, Changes: []store.CardChange{{Key: c.Key}}}, err
+	return core.Conversion{Key: c.Key, Repo: c.Repo, DryRun: in.DryRun, Changes: []core.CardChange{{Key: c.Key}}}, err
 }
-func (f fakeStore) MoveCard(context.Context, string, store.Target, store.Actor) ([]store.Card, error) {
+func (f fakeStore) MoveCard(context.Context, string, core.Target, core.Actor) ([]core.Card, error) {
 	c, err := f.card()
-	return []store.Card{c}, err
+	return []core.Card{c}, err
 }
-func (f fakeStore) Comment(context.Context, string, string, store.Actor) (store.Card, error) {
+func (f fakeStore) Comment(context.Context, string, string, core.Actor) (core.Card, error) {
 	return f.card()
 }
-func (f fakeStore) CloseCard(context.Context, string, string, store.Actor) (store.Closed, error) {
+func (f fakeStore) CloseCard(context.Context, string, string, core.Actor) (core.Closed, error) {
 	c, err := f.card()
-	return store.Closed{Card: c, StackedBlocked: []string{}}, err
+	return core.Closed{Card: c, StackedBlocked: []string{}}, err
 }
-func (f fakeStore) CloseLanded(context.Context, string, string, store.Actor) (store.Closed, error) {
+func (f fakeStore) CloseLanded(context.Context, string, string, core.Actor) (core.Closed, error) {
 	c, err := f.card()
-	return store.Closed{Card: c, StackedBlocked: []string{}, StackedRestarted: []string{}}, err
+	return core.Closed{Card: c, StackedBlocked: []string{}, StackedRestarted: []string{}}, err
 }
-func (f fakeStore) CloseMerged(context.Context, string, string, store.Actor) ([]store.Card, error) {
+func (f fakeStore) CloseMerged(context.Context, string, string, core.Actor) ([]core.Card, error) {
 	return f.moved()
 }
-func (f fakeStore) Unblock(context.Context, string, string, string, store.Actor) (store.Card, error) {
+func (f fakeStore) Unblock(context.Context, string, string, string, core.Actor) (core.Card, error) {
 	return f.card()
 }
-func (f fakeStore) QueueCard(context.Context, string, string, store.Actor) ([]store.Card, error) {
+func (f fakeStore) QueueCard(context.Context, string, string, core.Actor) ([]core.Card, error) {
 	return f.moved()
 }
-func (f fakeStore) UnqueueCard(context.Context, string, string, store.Actor) ([]store.Card, error) {
+func (f fakeStore) UnqueueCard(context.Context, string, string, core.Actor) ([]core.Card, error) {
 	return f.moved()
 }
 
 // moved returns two cards of repoA, as an epic's queue fan-out does.
-func (f fakeStore) moved() ([]store.Card, error) {
-	return []store.Card{{Key: ka(2), Repo: repoA}, {Key: ka(3), Repo: repoA}}, f.err
+func (f fakeStore) moved() ([]core.Card, error) {
+	return []core.Card{{Key: ka(2), Repo: repoA}, {Key: ka(3), Repo: repoA}}, f.err
 }
-func (f fakeStore) UpdateRepo(context.Context, string, store.RepoPatch) (store.Repo, error) {
-	return store.Repo{Hash: repoA}, f.err
+func (f fakeStore) UpdateRepo(context.Context, string, core.RepoPatch) (core.Repo, error) {
+	return core.Repo{Hash: repoA}, f.err
 }
-func (f fakeStore) DeleteRepo(context.Context, string, store.Actor) error     { return f.err }
-func (f fakeStore) RepoToken(context.Context, string) (string, error)         { return "", f.err }
-func (f fakeStore) SetRepoRead(context.Context, string, store.RepoRead) error { return f.err }
-func (f fakeStore) ListReadable(context.Context) ([]store.Repo, error)        { return nil, f.err }
-func (f fakeStore) SetVerifyBase(context.Context, string, *string) error      { return f.err }
-func (f fakeStore) SyncDefaults(context.Context, string, []byte, store.Actor) (store.Repo, store.Rules, error) {
-	return store.Repo{Hash: repoA}, store.Rules{}, f.err
+func (f fakeStore) DeleteRepo(context.Context, string, core.Actor) error     { return f.err }
+func (f fakeStore) RepoToken(context.Context, string) (string, error)        { return "", f.err }
+func (f fakeStore) SetRepoRead(context.Context, string, core.RepoRead) error { return f.err }
+func (f fakeStore) ListReadable(context.Context) ([]core.Repo, error)        { return nil, f.err }
+func (f fakeStore) SetVerifyBase(context.Context, string, *string) error     { return f.err }
+func (f fakeStore) SyncDefaults(context.Context, string, []byte, core.Actor) (core.Repo, core.Rules, error) {
+	return core.Repo{Hash: repoA}, core.Rules{}, f.err
 }
 func (f fakeStore) RulesSources(context.Context, string) (map[string]string, string, error) {
 	return nil, "", f.err
 }
-func (f fakeStore) SyncRules(context.Context, string, []byte, string, store.Actor) (store.Repo, store.Rules, error) {
-	return store.Repo{Hash: repoA}, store.Rules{}, f.err
+func (f fakeStore) SyncRules(context.Context, string, []byte, string, core.Actor) (core.Repo, core.Rules, error) {
+	return core.Repo{Hash: repoA}, core.Rules{}, f.err
 }
-func (f fakeStore) CreateTree(context.Context, string, *string, store.NewTree, store.Actor) (store.Node, error) {
+func (f fakeStore) CreateTree(context.Context, string, *string, core.NewTree, core.Actor) (core.Node, error) {
 	c, err := f.card()
-	return store.Node{Card: c}, err
+	return core.Node{Card: c}, err
 }
-func (f fakeStore) FileTrees(context.Context, string, *string, []store.NewTree, bool, store.Actor) ([]store.Node, error) {
+func (f fakeStore) FileTrees(context.Context, string, *string, []core.NewTree, bool, core.Actor) ([]core.Node, error) {
 	c, err := f.card()
-	return []store.Node{{Card: c}}, err
+	return []core.Node{{Card: c}}, err
 }
-func (f fakeStore) ImportIssues(context.Context, string, []store.NewIssue, store.Actor) (store.IssueImport, error) {
+func (f fakeStore) ImportIssues(context.Context, string, []core.NewIssue, core.Actor) (core.IssueImport, error) {
 	c, err := f.card()
-	return store.IssueImport{Imported: []store.Card{c}}, err
+	return core.IssueImport{Imported: []core.Card{c}}, err
 }
-func (f fakeStore) PickCard(context.Context, string, *string, store.Actor) (store.Card, error) {
+func (f fakeStore) PickCard(context.Context, string, *string, core.Actor) (core.Card, error) {
 	return f.card()
 }
-func (f fakeStore) ReleaseCard(context.Context, string, string, store.Actor) (store.Card, error) {
+func (f fakeStore) ReleaseCard(context.Context, string, string, core.Actor) (core.Card, error) {
 	return f.card()
 }
-func (f fakeStore) RenewCard(context.Context, string, store.Actor) (store.Card, error) {
+func (f fakeStore) RenewCard(context.Context, string, core.Actor) (core.Card, error) {
 	return f.card()
 }
-func (f fakeStore) SetStatus(context.Context, string, string, string, store.Actor) (store.Card, error) {
+func (f fakeStore) SetStatus(context.Context, string, string, string, core.Actor) (core.Card, error) {
 	return f.card()
 }
-func (f fakeStore) FailVerify(context.Context, string, string, store.Actor) (store.Card, error) {
+func (f fakeStore) FailVerify(context.Context, string, string, core.Actor) (core.Card, error) {
 	return f.card()
 }
-func (f fakeStore) RequestChanges(context.Context, string, string, store.Actor) (store.Card, error) {
+func (f fakeStore) RequestChanges(context.Context, string, string, core.Actor) (core.Card, error) {
 	return f.card()
 }
-func (f fakeStore) PassCard(context.Context, string, string, store.Actor) (store.Card, error) {
+func (f fakeStore) PassCard(context.Context, string, string, core.Actor) (core.Card, error) {
 	return f.card()
 }
-func (f fakeStore) BlockCard(context.Context, string, string, string, store.Actor) (store.Card, error) {
+func (f fakeStore) BlockCard(context.Context, string, string, string, core.Actor) (core.Card, error) {
 	return f.card()
 }
-func (f fakeStore) LinkCard(context.Context, string, *string, *string, store.Actor) (store.Card, error) {
+func (f fakeStore) LinkCard(context.Context, string, *string, *string, core.Actor) (core.Card, error) {
 	return f.card()
 }
-func (f fakeStore) StackCard(context.Context, string, *string, store.Actor) (store.Card, error) {
+func (f fakeStore) StackCard(context.Context, string, *string, core.Actor) (core.Card, error) {
 	return f.card()
 }
-func (f fakeStore) DependCard(context.Context, string, []string, store.Actor) (store.Card, error) {
+func (f fakeStore) DependCard(context.Context, string, []string, core.Actor) (core.Card, error) {
 	return f.card()
 }
-func (f fakeStore) MergeReport(context.Context, string, []string, []string, store.Actor) (store.MergeResult, error) {
-	return store.MergeResult{Merged: []string{ka(1)}}, f.err
+func (f fakeStore) MergeReport(context.Context, string, []string, []string, core.Actor) (core.MergeResult, error) {
+	return core.MergeResult{Merged: []string{ka(1)}}, f.err
 }
 
-func (f fakeStore) IssueSyncDue(context.Context, int) ([]store.IssueSync, error) { return nil, f.err }
-func (f fakeStore) IssueSynced(context.Context, string, int64) (bool, error)     { return true, f.err }
+func (f fakeStore) IssueSyncDue(context.Context, int) ([]core.IssueSync, error) { return nil, f.err }
+func (f fakeStore) IssueSynced(context.Context, string, int64) (bool, error)    { return true, f.err }
 func (f fakeStore) IssueSyncFailed(context.Context, string, string, time.Time) error {
 	return f.err
 }
 
-func (f fakeStore) CreateRunReport(context.Context, store.NewRunReport, store.Actor) (store.RunReport, error) {
-	return store.RunReport{Repo: repoA}, f.err
+func (f fakeStore) CreateRunReport(context.Context, core.NewRunReport, core.Actor) (core.RunReport, error) {
+	return core.RunReport{Repo: repoA}, f.err
 }
-func (f fakeStore) ListRunReports(context.Context, string, int) ([]store.RunReport, error) {
+func (f fakeStore) ListRunReports(context.Context, string, int) ([]core.RunReport, error) {
 	return nil, f.err
 }
 
-func (f fakeStore) MergeCheck(context.Context, string, store.MergeScan, store.Actor) (store.MergeResult, error) {
-	return store.MergeResult{Merged: []string{ka(1)}}, f.err
+func (f fakeStore) MergeCheck(context.Context, string, core.MergeScan, core.Actor) (core.MergeResult, error) {
+	return core.MergeResult{Merged: []string{ka(1)}}, f.err
 }
 
 // readOnly lists the Store methods that must not publish; every other method is a mutator.
@@ -489,7 +490,7 @@ func callStore(st store.Store, m reflect.Method) {
 		case in.Kind() == reflect.String:
 			args[i] = reflect.ValueOf(repoA)
 		case in == reflect.TypeFor[int64]():
-			args[i] = reflect.ValueOf(store.DefaultWorkspace)
+			args[i] = reflect.ValueOf(core.DefaultWorkspace)
 		default:
 			args[i] = reflect.Zero(in)
 		}
@@ -535,12 +536,12 @@ func TestNotifyingPublishesEveryMutator(t *testing.T) {
 }
 
 func TestNotifyingQueuePublishesEveryMovedCard(t *testing.T) {
-	for name, fn := range map[string]func(store.Store) ([]store.Card, error){
-		"QueueCard": func(st store.Store) ([]store.Card, error) {
-			return st.QueueCard(context.Background(), ka(1), "", store.Actor{Kind: "local"})
+	for name, fn := range map[string]func(store.Store) ([]core.Card, error){
+		"QueueCard": func(st store.Store) ([]core.Card, error) {
+			return st.QueueCard(context.Background(), ka(1), "", core.Actor{Kind: "local"})
 		},
-		"UnqueueCard": func(st store.Store) ([]store.Card, error) {
-			return st.UnqueueCard(context.Background(), ka(1), "", store.Actor{Kind: "local"})
+		"UnqueueCard": func(st store.Store) ([]core.Card, error) {
+			return st.UnqueueCard(context.Background(), ka(1), "", core.Actor{Kind: "local"})
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -563,15 +564,15 @@ func TestNotifyingQueuePublishesEveryMovedCard(t *testing.T) {
 // moveStore returns moved from MoveCard.
 type moveStore struct {
 	fakeStore
-	moved []store.Card
+	moved []core.Card
 }
 
-func (m moveStore) MoveCard(context.Context, string, store.Target, store.Actor) ([]store.Card, error) {
+func (m moveStore) MoveCard(context.Context, string, core.Target, core.Actor) ([]core.Card, error) {
 	return m.moved, nil
 }
 
 func (m moveStore) RepoWorkspace(context.Context, string) (int64, error) {
-	return store.DefaultWorkspace, nil
+	return core.DefaultWorkspace, nil
 }
 
 func TestNotifyingSignOutForgetPublishesRepos(t *testing.T) {
@@ -593,7 +594,7 @@ func TestNotifyingSignOutForgetPublishesRepos(t *testing.T) {
 }
 
 func TestNotifyingMoveCardKeysAndRepo(t *testing.T) {
-	for name, moved := range map[string][]store.Card{
+	for name, moved := range map[string][]core.Card{
 		"in result": {{Key: "CO-" + repoB + "-9", Repo: repoB}, {Key: ka(1), Repo: repoA}},
 		"empty":     nil,
 	} {
@@ -601,7 +602,7 @@ func TestNotifyingMoveCardKeysAndRepo(t *testing.T) {
 			b := NewBroker(zerolog.Nop())
 			ch, cancel := subscribe(t, b, repoA)
 			defer cancel()
-			if _, err := Notifying(moveStore{moved: moved}, b).MoveCard(context.Background(), ka(1), store.Target{}, localActor); err != nil {
+			if _, err := Notifying(moveStore{moved: moved}, b).MoveCard(context.Background(), ka(1), core.Target{}, localActor); err != nil {
 				t.Fatal(err)
 			}
 			if c := recv(t, ch); c.Repo != repoA || len(c.Keys) != 1 || c.Keys[0] != ka(1) {
@@ -614,8 +615,8 @@ func TestNotifyingMoveCardKeysAndRepo(t *testing.T) {
 // closeStore closes ka(1) and blocks ka(2) and ka(3), which were stacked on it.
 type closeStore struct{ fakeStore }
 
-func (closeStore) CloseCard(context.Context, string, string, store.Actor) (store.Closed, error) {
-	return store.Closed{Card: store.Card{Key: ka(1), Repo: repoA}, StackedBlocked: []string{ka(2), ka(3)}}, nil
+func (closeStore) CloseCard(context.Context, string, string, core.Actor) (core.Closed, error) {
+	return core.Closed{Card: core.Card{Key: ka(1), Repo: repoA}, StackedBlocked: []string{ka(2), ka(3)}}, nil
 }
 
 func TestNotifyingCloseCardPublishesStackedBlocked(t *testing.T) {
@@ -633,10 +634,10 @@ func TestNotifyingCloseCardPublishesStackedBlocked(t *testing.T) {
 
 func TestNotifyingMoveCardRereadFails(t *testing.T) {
 	for name, tc := range map[string]struct {
-		moved  []store.Card
+		moved  []core.Card
 		resync bool
 	}{
-		"repo known":   {moved: []store.Card{{Key: ka(2), Repo: repoA}}, resync: true},
+		"repo known":   {moved: []core.Card{{Key: ka(2), Repo: repoA}}, resync: true},
 		"repo unknown": {moved: nil},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -645,7 +646,7 @@ func TestNotifyingMoveCardRereadFails(t *testing.T) {
 			ch, cancel := subscribe(t, b, repoA)
 			defer cancel()
 			st := moveStore{fakeStore: fakeStore{err: errors.New("boom")}, moved: tc.moved}
-			if _, err := Notifying(st, b).MoveCard(context.Background(), ka(1), store.Target{}, localActor); err != nil {
+			if _, err := Notifying(st, b).MoveCard(context.Background(), ka(1), core.Target{}, localActor); err != nil {
 				t.Fatal(err)
 			}
 			if tc.resync {
@@ -665,7 +666,7 @@ func TestNotifyingSyncRulesKinds(t *testing.T) {
 	b := NewBroker(zerolog.Nop())
 	ch, cancel := subscribe(t, b, repoA)
 	defer cancel()
-	if _, _, err := Notifying(fakeStore{}, b).SyncRules(context.Background(), repoA, nil, store.SourceAgent, localActor); err != nil {
+	if _, _, err := Notifying(fakeStore{}, b).SyncRules(context.Background(), repoA, nil, core.SourceAgent, localActor); err != nil {
 		t.Fatal(err)
 	}
 	if c := recv(t, ch); c.Kind != "rules" || c.Repo != repoA {
@@ -684,7 +685,7 @@ func TestEventsStreamCap(t *testing.T) {
 	setCaps(t, 64, 64, 64, 1)
 	var logs logBuf
 	st := openStore(t)
-	if _, err := st.CreateRepo(context.Background(), store.NewRepo{URL: "https://example.invalid/t/a"}); err != nil {
+	if _, err := st.CreateRepo(context.Background(), core.NewRepo{URL: "https://example.invalid/t/a"}); err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(newTestServer(zerolog.New(&logs).Level(zerolog.DebugLevel), st))
@@ -845,7 +846,7 @@ func TestEventsRESTAndMCP(t *testing.T) {
 	sess := mcpSession(t, srv.URL)
 	file := func(repo string) {
 		t.Helper()
-		call[store.Card](t, sess, "card_file", map[string]any{"agent": "bot", "repo": repo, "type": "task", "subject": "m"})
+		call[core.Card](t, sess, "card_file", map[string]any{"agent": "bot", "repo": repo, "type": "task", "subject": "m"})
 	}
 	file(repoB)
 	file(repoA)
@@ -858,7 +859,7 @@ func TestEventsRESTAndMCP(t *testing.T) {
 		t.Errorf("change = %+v, want %s", c, ka(3))
 	}
 
-	call[store.Node](t, sess, "card_file_tree", map[string]any{"agent": "bot", "repo": repoA, "root": map[string]any{
+	call[core.Node](t, sess, "card_file_tree", map[string]any{"agent": "bot", "repo": repoA, "root": map[string]any{
 		"type": "story", "subject": "story",
 		"children": []any{
 			map[string]any{"type": "task", "subject": "child", "ac": []string{"done"}},
@@ -891,7 +892,7 @@ func TestEventsRESTAndMCP(t *testing.T) {
 func runServer(t *testing.T) (string, context.CancelFunc, <-chan error) {
 	t.Helper()
 	st := openStore(t)
-	if _, err := st.CreateRepo(context.Background(), store.NewRepo{URL: "https://example.invalid/t/a"}); err != nil {
+	if _, err := st.CreateRepo(context.Background(), core.NewRepo{URL: "https://example.invalid/t/a"}); err != nil {
 		t.Fatal(err)
 	}
 	addrs := make(addrWriter, 1)

@@ -19,6 +19,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
 	"github.com/cmj0121/cardout/internal/version"
 	"github.com/cmj0121/cardout/skill"
@@ -72,7 +73,7 @@ type waitSlots struct {
 	token     map[int64]int64
 }
 
-var errTooManyWaiters = &store.Error{Code: store.Busy, Message: "too many waiters"}
+var errTooManyWaiters = &core.Error{Code: core.Busy, Message: "too many waiters"}
 
 // holdWaiter takes a card_wait slot for ctx's caller, Busy when the server already holds
 // maxWaiters or, for an agent token, its workspace or the token itself holds as many as it may;
@@ -111,7 +112,7 @@ func (m *mcpTools) holdWaiter(ctx context.Context) (release func(), err error) {
 }
 
 // holderActor is the agent actor named name presenting token, the pick token its card_pick returned.
-func holderActor(name, token string) (store.Actor, error) {
+func holderActor(name, token string) (core.Actor, error) {
 	by, err := agentActor(name)
 	by.Token = token
 	return by, err
@@ -188,19 +189,19 @@ func recursiveSchema[T, R any](name string) *jsonschema.Schema {
 
 // toolError renders a store error as "<code>: <message>"; anything else is hidden.
 func (m *mcpTools) toolError(ctx context.Context, name string, err error) error {
-	if e, ok := errors.AsType[*store.Error](err); ok {
+	if e, ok := errors.AsType[*core.Error](err); ok {
 		return fmt.Errorf("%s: %s", e.Code, e.Message)
 	}
 	reqLog(ctx, &m.logger).Error().Err(err).Str("tool", name).Msg("tool failed")
 	return errors.New("internal: internal error")
 }
 
-func agentActor(name string) (store.Actor, error) {
+func agentActor(name string) (core.Actor, error) {
 	name = strings.TrimSpace(name)
-	if name == "" || utf8.RuneCountInString(name) > store.MaxAgentName {
-		return store.Actor{}, invalid(fmt.Sprintf("agent must be 1..%d characters", store.MaxAgentName))
+	if name == "" || utf8.RuneCountInString(name) > core.MaxAgentName {
+		return core.Actor{}, invalid(fmt.Sprintf("agent must be 1..%d characters", core.MaxAgentName))
 	}
-	return store.Actor{Kind: "agent", Name: name}, nil
+	return core.Actor{Kind: "agent", Name: name}, nil
 }
 
 func optional(s string) *string {
@@ -226,15 +227,15 @@ type repoSyncIn struct {
 
 // repoRulesOut is the rules in force, flattened, plus the repository as the board stored it.
 type repoRulesOut struct {
-	store.Rules
-	Repo    store.Repo        `json:"repo"`
+	core.Rules
+	Repo    core.Repo         `json:"repo"`
 	Sources map[string]string `json:"sources,omitempty" jsonschema:"where each key in force comes from: built-in, home (the defaults_yaml an agent sent) or repo; present only while home defaults apply"`
 }
 
 type repoSyncOut struct {
-	Repo   store.Repo  `json:"repo"`
-	Rules  store.Rules `json:"rules"`
-	Source string      `json:"source" jsonschema:"remote when the rules in force come from the default branch's .cardout.yaml (or the defaults), agent when they come from rules_yaml"`
+	Repo   core.Repo  `json:"repo"`
+	Rules  core.Rules `json:"rules"`
+	Source string     `json:"source" jsonschema:"remote when the rules in force come from the default branch's .cardout.yaml (or the defaults), agent when they come from rules_yaml"`
 	// RulesFile is RulesFilePresent or RulesFileMissing from the read just made, or rulesFileUnknown
 	// when the server could not read the repository.
 	RulesFile string `json:"rulesFile" jsonschema:"present or missing: whether the default branch has .cardout.yaml; unknown when the server cannot read the repository. With missing, send the local .cardout.yaml as rules_yaml"`
@@ -254,13 +255,13 @@ func deref(p *string) string {
 }
 
 // rulesMissing reports whether the last read found no .cardout.yaml on repo's default branch.
-func rulesMissing(repo store.Repo) bool {
-	return deref(repo.RulesFile) == store.RulesFileMissing
+func rulesMissing(repo core.Repo) bool {
+	return deref(repo.RulesFile) == core.RulesFileMissing
 }
 
 // rulesSource is where repo's rules in force came from; remote (the defaults) before any sync.
-func rulesSource(repo store.Repo) string {
-	return cmp.Or(deref(repo.RulesSource), store.SourceRemote)
+func rulesSource(repo core.Repo) string {
+	return cmp.Or(deref(repo.RulesSource), core.SourceRemote)
 }
 
 type skillIn struct {
@@ -316,8 +317,8 @@ type cardListIn struct {
 
 // listedCard is a card without its activity log.
 type listedCard struct {
-	store.Card
-	Activity []store.Event `json:"activity,omitempty"`
+	core.Card
+	Activity []core.Event `json:"activity,omitempty"`
 }
 
 type cardListOut struct {
@@ -398,12 +399,12 @@ type cardStatusIn struct {
 // pickOut is the picked card with the token every holder tool on it must present; it is
 // returned only here, once per pick.
 type pickOut struct {
-	store.Card
+	core.Card
 	PickToken string `json:"pick_token,omitempty" jsonschema:"present on every holder tool for this card while you hold it; absent when the pick came back blocked"`
 }
 
 type cardsOut struct {
-	Cards []store.Card `json:"cards"`
+	Cards []core.Card `json:"cards"`
 }
 
 // waitPoll is how often card_wait re-reads the store.
@@ -486,8 +487,8 @@ type treeIn struct {
 	Children  []treeIn `json:"children,omitempty" jsonschema:"child cards, filed in order"`
 }
 
-func (t treeIn) store() store.NewTree {
-	n := store.NewTree{Type: t.Type, Subject: t.Subject, Summary: t.Summary, AC: t.AC, Agent: optional(t.ForAgent), Model: optional(t.Model), DependsOn: t.DependsOn, Routine: t.Routine, Ref: t.Ref}
+func (t treeIn) store() core.NewTree {
+	n := core.NewTree{Type: t.Type, Subject: t.Subject, Summary: t.Summary, AC: t.AC, Agent: optional(t.ForAgent), Model: optional(t.Model), DependsOn: t.DependsOn, Routine: t.Routine, Ref: t.Ref}
 	for _, c := range t.Children {
 		n.Children = append(n.Children, c.store())
 	}
@@ -502,15 +503,15 @@ type cardFileTreeIn struct {
 }
 
 // holderTool registers a tool that takes agent, key, pick_token and text and calls a holder method.
-func holderTool(s *mcp.Server, m *mcpTools, name, desc string, fn func(context.Context, string, string, store.Actor) (store.Card, error)) {
-	addTool(s, m, name, desc, func(ctx context.Context, in holderTextIn) (store.Card, error) {
+func holderTool(s *mcp.Server, m *mcpTools, name, desc string, fn func(context.Context, string, string, core.Actor) (core.Card, error)) {
+	addTool(s, m, name, desc, func(ctx context.Context, in holderTextIn) (core.Card, error) {
 		by, err := holderActor(in.Agent, in.PickToken)
 		if err != nil {
-			return store.Card{}, err
+			return core.Card{}, err
 		}
 		key, err := m.st.ResolveKey(ctx, in.Key, in.Repo)
 		if err != nil {
-			return store.Card{}, err
+			return core.Card{}, err
 		}
 		return fn(ctx, key, in.Text, by)
 	})
@@ -520,16 +521,16 @@ func (m *mcpTools) register(s *mcp.Server) {
 	st := m.st
 
 	addTool(s, m, "repo_register", "Register a repository on the board by its git URL; the server generates its hash and reads its rules.",
-		func(ctx context.Context, in repoRegisterIn) (store.Repo, error) {
+		func(ctx context.Context, in repoRegisterIn) (core.Repo, error) {
 			by, err := agentActor(in.Agent)
 			if err != nil {
-				return store.Repo{}, err
+				return core.Repo{}, err
 			}
 			ctx, cancel := context.WithTimeout(store.AuditAs(ctx, by), checkTimeout)
 			defer cancel()
-			repo, err := st.CreateRepo(ctx, store.NewRepo{URL: in.URL, Name: in.Name})
+			repo, err := st.CreateRepo(ctx, core.NewRepo{URL: in.URL, Name: in.Name})
 			if err != nil {
-				return store.Repo{}, err
+				return core.Repo{}, err
 			}
 			repo, _, err = m.mc.refresh(ctx, repo.Hash)
 			return repo, err
@@ -547,7 +548,7 @@ func (m *mcpTools) register(s *mcp.Server) {
 			var defaults []byte
 			if in.DefaultsYAML != "" {
 				defaults = []byte(in.DefaultsYAML)
-				if err := store.ParseDefaults(defaults); err != nil {
+				if err := core.ParseDefaults(defaults); err != nil {
 					return repoSyncOut{}, err
 				}
 			}
@@ -589,16 +590,16 @@ func (m *mcpTools) register(s *mcp.Server) {
 		})
 
 	addTool(s, m, "run_report", "File a run's report on the board: why the run ended, a Markdown report and each card's outcome. Not a holder tool: it needs no pick token. The board keeps the newest 100 reports of a repository.",
-		func(ctx context.Context, in runReportIn) (store.RunReport, error) {
+		func(ctx context.Context, in runReportIn) (core.RunReport, error) {
 			by, err := agentActor(in.Agent)
 			if err != nil {
-				return store.RunReport{}, err
+				return core.RunReport{}, err
 			}
-			cards := make([]store.RunCard, len(in.Cards))
+			cards := make([]core.RunCard, len(in.Cards))
 			for i, c := range in.Cards {
-				cards[i] = store.RunCard(c)
+				cards[i] = core.RunCard(c)
 			}
-			return st.CreateRunReport(ctx, store.NewRunReport{Repo: in.Repo, Run: in.Run, Reason: in.Reason, Text: in.Text, Cards: cards}, by)
+			return st.CreateRunReport(ctx, core.NewRunReport{Repo: in.Repo, Run: in.Run, Reason: in.Reason, Text: in.Text, Cards: cards}, by)
 		})
 
 	addTool(s, m, "skill_version", "Read the version of the CardOut skill this server serves for an agent (default claude); an installed skill whose VERSION differs is out of date.",
@@ -626,7 +627,7 @@ func (m *mcpTools) register(s *mcp.Server) {
 			}
 			out := cardListOut{Cards: []listedCard{}}
 			for _, repo := range repos {
-				cards, err := st.ListCards(ctx, store.CardFilter{Repo: repo, Status: in.Status, Type: in.Type, Query: in.Q})
+				cards, err := st.ListCards(ctx, core.CardFilter{Repo: repo, Status: in.Status, Type: in.Type, Query: in.Q})
 				if err != nil {
 					return cardListOut{}, err
 				}
@@ -643,30 +644,30 @@ func (m *mcpTools) register(s *mcp.Server) {
 			return out, nil
 		})
 	addTool(s, m, "card_get", "Read one card with its activity log.",
-		func(ctx context.Context, in keyIn) (store.Card, error) {
+		func(ctx context.Context, in keyIn) (core.Card, error) {
 			key, err := st.ResolveKey(ctx, in.Key, in.Repo)
 			if err != nil {
-				return store.Card{}, err
+				return core.Card{}, err
 			}
 			return st.GetCard(ctx, key)
 		})
-	nodeSchema := recursiveSchema[store.Node, store.Node]("node")
+	nodeSchema := recursiveSchema[core.Node, core.Node]("node")
 	addSchemaTool(s, m, &mcp.Tool{Name: "card_tree", Description: "Read a card and all of its descendants.", OutputSchema: nodeSchema},
-		func(ctx context.Context, in keyIn) (store.Node, error) {
+		func(ctx context.Context, in keyIn) (core.Node, error) {
 			key, err := st.ResolveKey(ctx, in.Key, in.Repo)
 			if err != nil {
-				return store.Node{}, err
+				return core.Node{}, err
 			}
 			return st.Tree(ctx, key)
 		})
 
 	addTool(s, m, "card_file", "File one new card at the bottom of the repository's backlog.",
-		func(ctx context.Context, in cardFileIn) (store.Card, error) {
+		func(ctx context.Context, in cardFileIn) (core.Card, error) {
 			by, err := agentActor(in.Agent)
 			if err != nil {
-				return store.Card{}, err
+				return core.Card{}, err
 			}
-			return st.CreateCard(ctx, store.NewCard{
+			return st.CreateCard(ctx, core.NewCard{
 				Repo: in.Repo, Type: in.Type, Subject: in.Subject, Summary: in.Summary,
 				AC: in.AC, Parent: optional(in.Parent), Agent: optional(in.ForAgent), Model: optional(in.Model), DependsOn: in.DependsOn, Routine: in.Routine, Place: "bottom",
 			}, by)
@@ -677,25 +678,25 @@ func (m *mcpTools) register(s *mcp.Server) {
 		InputSchema:  recursiveSchema[cardFileTreeIn, treeIn]("tree"),
 		OutputSchema: nodeSchema,
 	},
-		func(ctx context.Context, in cardFileTreeIn) (store.Node, error) {
+		func(ctx context.Context, in cardFileTreeIn) (core.Node, error) {
 			by, err := agentActor(in.Agent)
 			if err != nil {
-				return store.Node{}, err
+				return core.Node{}, err
 			}
 			return st.CreateTree(ctx, in.Repo, optional(in.Parent), in.Root.store(), by)
 		})
 
 	addTool(s, m, "card_convert", "Change a card's type and reshape the cards beneath it as mode says, in one step; returns every card it changes. Not a holder tool: no card in the subtree may be picked, processing, verifying or merged. Use dry_run first to preview, and convert only when a person asked to.",
-		func(ctx context.Context, in cardConvertIn) (store.Conversion, error) {
+		func(ctx context.Context, in cardConvertIn) (core.Conversion, error) {
 			by, err := agentActor(in.Agent)
 			if err != nil {
-				return store.Conversion{}, err
+				return core.Conversion{}, err
 			}
 			key, err := st.ResolveKey(ctx, in.Key, in.Repo)
 			if err != nil {
-				return store.Conversion{}, err
+				return core.Conversion{}, err
 			}
-			return st.ConvertCard(ctx, key, store.Convert{Type: in.Type, Mode: in.Mode, DryRun: in.DryRun}, by)
+			return st.ConvertCard(ctx, key, core.Convert{Type: in.Type, Mode: in.Mode, DryRun: in.DryRun}, by)
 		})
 
 	addTool(s, m, "card_pick", "Pick a task or bug to work on, or a verifying epic or story to verify its goal; check the returned status, it may come back blocked. Keep the returned pick_token: every holder tool on the card needs it.",
@@ -711,7 +712,7 @@ func (m *mcpTools) register(s *mcp.Server) {
 			c, err := st.PickCard(ctx, key, in.Model, by)
 			return pickOut{Card: c, PickToken: c.PickToken}, err
 		})
-	queueTool := func(name, desc string, fn func(context.Context, string, string, store.Actor) ([]store.Card, error)) {
+	queueTool := func(name, desc string, fn func(context.Context, string, string, core.Actor) ([]core.Card, error)) {
 		addTool(s, m, name, desc, func(ctx context.Context, in cardReleaseIn) (cardsOut, error) {
 			by, err := agentActor(in.Agent)
 			if err != nil {
@@ -730,42 +731,42 @@ func (m *mcpTools) register(s *mcp.Server) {
 	addTool(s, m, "card_wait", "Wait until one of the repositories has an unpicked queued, planning, processing or verifying task or bug not in exclude and not waiting on its depends_on (by default only ones a person queued; with agent, only ones that agent may pick; with model, only ones an agent on that model may pick; with goals, also verifying epics and stories waiting for a goal verification; with plan, also queued or planning empty epics and stories, with no cards beneath them, waiting to be planned); returns them in rank order within each repository, interleaved across repositories by when each was last queued, or none on timeout or server drain.",
 		m.wait)
 	addTool(s, m, "card_release", "Holder only. Give a card back without changing its status.",
-		func(ctx context.Context, in holderReleaseIn) (store.Card, error) {
+		func(ctx context.Context, in holderReleaseIn) (core.Card, error) {
 			by, err := holderActor(in.Agent, in.PickToken)
 			if err != nil {
-				return store.Card{}, err
+				return core.Card{}, err
 			}
 			key, err := st.ResolveKey(ctx, in.Key, in.Repo)
 			if err != nil {
-				return store.Card{}, err
+				return core.Card{}, err
 			}
 			return st.ReleaseCard(ctx, key, in.Text, by)
 		})
 	addTool(s, m, "card_renew", "Holder only. Extend your lease on a card you are still working on.",
-		func(ctx context.Context, in holderKeyIn) (store.Card, error) {
+		func(ctx context.Context, in holderKeyIn) (core.Card, error) {
 			by, err := holderActor(in.Agent, in.PickToken)
 			if err != nil {
-				return store.Card{}, err
+				return core.Card{}, err
 			}
 			key, err := st.ResolveKey(ctx, in.Key, in.Repo)
 			if err != nil {
-				return store.Card{}, err
+				return core.Card{}, err
 			}
 			return st.RenewCard(ctx, key, by)
 		})
 	addTool(s, m, "card_status", "Holder only. Move a card you hold to its next status, with a comment.",
-		func(ctx context.Context, in cardStatusIn) (store.Card, error) {
+		func(ctx context.Context, in cardStatusIn) (core.Card, error) {
 			by, err := holderActor(in.Agent, in.PickToken)
 			if err != nil {
-				return store.Card{}, err
+				return core.Card{}, err
 			}
 			key, err := st.ResolveKey(ctx, in.Key, in.Repo)
 			if err != nil {
-				return store.Card{}, err
+				return core.Card{}, err
 			}
 			if in.ChangesRequested {
 				if in.To != "processing" {
-					return store.Card{}, invalid("changes_requested moves a verifying card to processing only")
+					return core.Card{}, invalid("changes_requested moves a verifying card to processing only")
 				}
 				return st.RequestChanges(ctx, key, in.Text, by)
 			}
@@ -776,20 +777,20 @@ func (m *mcpTools) register(s *mcp.Server) {
 			return m.mc.recordBase(ctx, c), nil
 		})
 	addTool(s, m, "card_link", "Holder only. Record the branch, pull request URL, stacked-on base card and/or the cards it depends on of a card you hold.",
-		func(ctx context.Context, in cardLinkIn) (store.Card, error) {
+		func(ctx context.Context, in cardLinkIn) (core.Card, error) {
 			by, err := holderActor(in.Agent, in.PickToken)
 			if err != nil {
-				return store.Card{}, err
+				return core.Card{}, err
 			}
 			branch, pr := optional(in.Branch), optional(in.PR)
 			if branch == nil && pr == nil && in.StackedOn == nil && in.DependsOn == nil {
-				return store.Card{}, invalid("branch, pr, stacked_on or depends_on is required")
+				return core.Card{}, invalid("branch, pr, stacked_on or depends_on is required")
 			}
 			key, err := st.ResolveKey(ctx, in.Key, in.Repo)
 			if err != nil {
-				return store.Card{}, err
+				return core.Card{}, err
 			}
-			var c store.Card
+			var c core.Card
 			if in.DependsOn != nil {
 				if c, err = st.DependCard(ctx, key, *in.DependsOn, by); err != nil {
 					return c, err
@@ -809,19 +810,19 @@ func (m *mcpTools) register(s *mcp.Server) {
 	holderTool(s, m, "card_fail", "Holder only. Record a failed verification and send the card back to processing.", st.FailVerify)
 	holderTool(s, m, "card_pass", "Holder only. Record a passed verification; a task or bug then waits for its merge check, an epic or story is merged.", st.PassCard)
 	addTool(s, m, "card_block", "Holder only. Block a card you cannot finish, saying why, and drop it; a failed goal verification blocks its epic or story with the gaps. Optional cause: question, proposal, gaps, agent_failed or rules_change; empty records unknown.",
-		func(ctx context.Context, in cardBlockIn) (store.Card, error) {
+		func(ctx context.Context, in cardBlockIn) (core.Card, error) {
 			by, err := holderActor(in.Agent, in.PickToken)
 			if err != nil {
-				return store.Card{}, err
+				return core.Card{}, err
 			}
 			key, err := m.st.ResolveKey(ctx, in.Key, in.Repo)
 			if err != nil {
-				return store.Card{}, err
+				return core.Card{}, err
 			}
 			return st.BlockCard(ctx, key, in.Text, in.Cause, by)
 		})
 	holderTool(s, m, "card_close", "Holder only. Close a card that will not be done, saying why.",
-		func(ctx context.Context, key, text string, by store.Actor) (store.Card, error) {
+		func(ctx context.Context, key, text string, by core.Actor) (core.Card, error) {
 			closed, err := m.mc.closeCard(ctx, key, text, by)
 			return closed.Card, err
 		})
@@ -855,7 +856,7 @@ func (m *mcpTools) wait(ctx context.Context, in cardWaitIn) (cardListOut, error)
 			return cardListOut{}, err
 		}
 	}
-	model, err := store.CheckModel(in.Model)
+	model, err := core.CheckModel(in.Model)
 	if err != nil {
 		return cardListOut{}, err
 	}
@@ -914,7 +915,7 @@ func (m *mcpTools) wait(ctx context.Context, in cardWaitIn) (cardListOut, error)
 
 // accessibleRepos lists the repositories the caller may read, in ListRepos order: today every
 // repository of its workspace. Per-repository grants narrow the list here.
-func (m *mcpTools) accessibleRepos(ctx context.Context) ([]store.Repo, error) {
+func (m *mcpTools) accessibleRepos(ctx context.Context) ([]core.Repo, error) {
 	return m.st.ListRepos(ctx)
 }
 
@@ -951,7 +952,7 @@ func (m *mcpTools) repos(ctx context.Context, repo string, repos []string) ([]st
 }
 
 func repoNotFound(hash string) error {
-	return &store.Error{Code: store.NotFound, Message: "repository " + hash + " not found"}
+	return &core.Error{Code: core.NotFound, Message: "repository " + hash + " not found"}
 }
 
 // readyCard is a card card_wait may return, with when it was last queued.
@@ -971,10 +972,10 @@ type readyCard struct {
 func (m *mcpTools) ready(ctx context.Context, repos []string, excluded map[string]bool, anyQueuer bool, agent, model string, goals, plan bool) (cardListOut, error) {
 	queues := make([][]readyCard, 0, len(repos))
 	for _, repo := range repos {
-		f := store.CardFilter{Repo: repo, Status: store.Pickable, Type: []string{"task", "bug"}}
+		f := core.CardFilter{Repo: repo, Status: core.Pickable, Type: []string{"task", "bug"}}
 		switch {
 		case goals:
-			f = store.CardFilter{Repo: repo}
+			f = core.CardFilter{Repo: repo}
 		case plan:
 			f.Type = append(f.Type, "epic", "story")
 		}
@@ -984,11 +985,11 @@ func (m *mcpTools) ready(ctx context.Context, repos []string, excluded map[strin
 		}
 		var queue []readyCard
 		for _, c := range cards {
-			if c.Pick != nil || excluded[c.Key] || agent != "" && !store.AgentMatches(c.Agent, agent) ||
-				model != "" && !store.ModelMatches(c.Model, model) {
+			if c.Pick != nil || excluded[c.Key] || agent != "" && !core.AgentMatches(c.Agent, agent) ||
+				model != "" && !core.ModelMatches(c.Model, model) {
 				continue
 			}
-			var queued store.EventRef
+			var queued core.EventRef
 			var ok bool
 			switch {
 			case plan && (c.Type == "epic" || c.Type == "story") && !c.Derived && (c.Status == "queued" || c.Status == "planning"):
@@ -1002,9 +1003,9 @@ func (m *mcpTools) ready(ctx context.Context, repos []string, excluded map[strin
 				}
 				queued, ok = lastQueueBeneath(cards, c.Key)
 				if anyQueuer && !ok {
-					queued, ok = store.EventRef{At: c.UpdatedAt}, true
+					queued, ok = core.EventRef{At: c.UpdatedAt}, true
 				}
-			case !slices.Contains(store.Pickable, c.Status) || len(c.WaitingOn) > 0:
+			case !slices.Contains(core.Pickable, c.Status) || len(c.WaitingOn) > 0:
 				continue
 			default:
 				queued, ok = lastQueue(c)
@@ -1021,14 +1022,14 @@ func (m *mcpTools) ready(ctx context.Context, repos []string, excluded map[strin
 
 // lastQueueBeneath returns the latest queue event of the tasks and bugs beneath the card key
 // among cards, and whether there is one.
-func lastQueueBeneath(cards []store.Card, key string) (store.EventRef, bool) {
+func lastQueueBeneath(cards []core.Card, key string) (core.EventRef, bool) {
 	parent := make(map[string]string, len(cards))
 	for _, c := range cards {
 		if c.Parent != nil {
 			parent[c.Key] = *c.Parent
 		}
 	}
-	var latest store.EventRef
+	var latest core.EventRef
 	found := false
 	for _, c := range cards {
 		if c.Type != "task" && c.Type != "bug" {
@@ -1068,9 +1069,9 @@ func interleave(queues [][]readyCard) []listedCard {
 }
 
 // lastQueue returns c's latest queue event, and whether it has one.
-func lastQueue(c store.Card) (store.EventRef, bool) {
+func lastQueue(c core.Card) (core.EventRef, bool) {
 	if c.LastQueue == nil {
-		return store.EventRef{}, false
+		return core.EventRef{}, false
 	}
 	return *c.LastQueue, true
 }
@@ -1079,7 +1080,7 @@ var errMergeMoved = invalid("the merge check now runs on the server; add this re
 
 // syncRules is repo_sync before the home defaults: the server re-reads .cardout.yaml, or takes
 // rules_yaml when it cannot read the repository or the default branch has none.
-func (m *mcpTools) syncRules(ctx context.Context, in repoSyncIn, by store.Actor) (repoSyncOut, error) {
+func (m *mcpTools) syncRules(ctx context.Context, in repoSyncIn, by core.Actor) (repoSyncOut, error) {
 	st := m.st
 	repo, err := findRepo(ctx, st, in.Repo)
 	if err != nil {
@@ -1096,14 +1097,14 @@ func (m *mcpTools) syncRules(ctx context.Context, in repoSyncIn, by store.Actor)
 				RulesFile: cmp.Or(deref(repo.RulesFile), rulesFileUnknown)}, err
 		}
 		if read {
-			repo, rules, err := st.SyncRules(ctx, in.Repo, []byte(in.RulesYAML), store.SourceAgent, by)
-			return repoSyncOut{Repo: repo, Rules: rules, Source: store.SourceAgent,
-				RulesFile: store.RulesFileMissing}, err
+			repo, rules, err := st.SyncRules(ctx, in.Repo, []byte(in.RulesYAML), core.SourceAgent, by)
+			return repoSyncOut{Repo: repo, Rules: rules, Source: core.SourceAgent,
+				RulesFile: core.RulesFileMissing}, err
 		}
 	}
 	if in.RulesYAML == "" {
 		return repoSyncOut{}, invalid("rules_yaml is required: the server cannot read repository " + in.Repo)
 	}
-	repo, rules, err := st.SyncRules(ctx, in.Repo, []byte(in.RulesYAML), store.SourceAgent, by)
-	return repoSyncOut{Repo: repo, Rules: rules, Source: store.SourceAgent, RulesFile: rulesFileUnknown}, err
+	repo, rules, err := st.SyncRules(ctx, in.Repo, []byte(in.RulesYAML), core.SourceAgent, by)
+	return repoSyncOut{Repo: repo, Rules: rules, Source: core.SourceAgent, RulesFile: rulesFileUnknown}, err
 }

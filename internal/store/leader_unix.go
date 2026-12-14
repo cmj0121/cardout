@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // lockFile is an exclusive flock so two processes cannot write one SQLite file.
@@ -34,7 +36,7 @@ func lockFile(ctx context.Context, path string, block bool) (func(), error) {
 		}
 		if !block {
 			closeQuietly(f)
-			return nil, fail(Busy, "another cardout process holds the database lock")
+			return nil, core.Errorf(core.Busy, "another cardout process holds the database lock")
 		}
 		timer := time.NewTimer(50 * time.Millisecond)
 		select {

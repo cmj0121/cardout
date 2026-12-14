@@ -9,6 +9,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
 )
@@ -42,7 +43,7 @@ func waitLog(t *testing.T, logs *logBuf, want string) {
 // and the loop runs the next check instead of ending the process.
 func TestMergeCheckRecoversPanic(t *testing.T) {
 	e := newMCEnv(t, "")
-	if _, err := e.st.CreateCard(e.ctx, store.NewCard{Repo: repoA, Type: "task", Subject: "open"}, worker); err != nil {
+	if _, err := e.st.CreateCard(e.ctx, core.NewCard{Repo: repoA, Type: "task", Subject: "open"}, worker); err != nil {
 		t.Fatal(err)
 	}
 	logs := &logBuf{}
@@ -75,7 +76,7 @@ type panicSettle struct {
 	calls atomic.Int32
 }
 
-func (p *panicSettle) SettleWorkspaces(ctx context.Context) ([]store.WorkspacePlan, error) {
+func (p *panicSettle) SettleWorkspaces(ctx context.Context) ([]core.WorkspacePlan, error) {
 	if p.calls.Add(1) == 1 {
 		panic("settle boom")
 	}

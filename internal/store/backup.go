@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/pressly/goose/v3"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // snapshotLayout names a snapshot by its UTC time, so names sort oldest first.
@@ -23,11 +25,11 @@ const snapshotLayout = "20060102T150405.000Z"
 // requireSQLite refuses a PostgreSQL database: pg_dump and pg_restore back it up.
 func requireSQLite(cfg Config) error {
 	if cfg.Driver != "sqlite" && cfg.Driver != "" {
-		return fail(Invalid, "backup, restore and snapshot work on SQLite only; back up PostgreSQL with pg_dump and pg_restore")
+		return core.Errorf(core.Invalid, "backup, restore and snapshot work on SQLite only; back up PostgreSQL with pg_dump and pg_restore")
 	}
 	if _, err := os.Stat(cfg.DSN); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return fail(NotFound, "no database at %s", cfg.DSN)
+			return core.Errorf(core.NotFound, "no database at %s", cfg.DSN)
 		}
 		return err
 	}
@@ -42,7 +44,7 @@ func Backup(ctx context.Context, cfg Config, dst string) (err error) {
 		return err
 	}
 	if _, err := os.Lstat(dst); err == nil {
-		return fail(Invalid, "%s already exists", dst)
+		return core.Errorf(core.Invalid, "%s already exists", dst)
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(dst), "."+filepath.Base(dst)+".*.tmp")
 	if err != nil {
@@ -106,14 +108,14 @@ func CheckBackup(ctx context.Context, path string) (_ int64, err error) {
 		return 0, fmt.Errorf("check %s: %w", path, err)
 	}
 	if len(problems) > 0 {
-		return 0, fail(Invalid, "%s fails PRAGMA integrity_check: %s", path, strings.Join(problems, "; "))
+		return 0, core.Errorf(core.Invalid, "%s fails PRAGMA integrity_check: %s", path, strings.Join(problems, "; "))
 	}
 	var exists bool
 	if err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)", goose.DefaultTablename).Scan(&exists); err != nil {
 		return 0, fmt.Errorf("check %s: %w", path, err)
 	}
 	if !exists {
-		return 0, fail(Invalid, "%s has no CardOut schema", path)
+		return 0, core.Errorf(core.Invalid, "%s has no CardOut schema", path)
 	}
 	var version int64
 	if err := db.QueryRowContext(ctx, "SELECT COALESCE(MAX(version_id), 0) FROM "+goose.DefaultTablename+" WHERE is_applied").Scan(&version); err != nil {
@@ -156,7 +158,7 @@ func Restore(ctx context.Context, cfg Config, src string, now time.Time) (previo
 		return "", err
 	}
 	if have > want {
-		return "", fail(Invalid, "the backup's schema is at version %d, newer than this binary knows (%d); restore it with a binary that matches", have, want)
+		return "", core.Errorf(core.Invalid, "the backup's schema is at version %d, newer than this binary knows (%d); restore it with a binary that matches", have, want)
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(cfg.DSN), "."+filepath.Base(cfg.DSN)+".*.restore")
 	if err != nil {
@@ -209,10 +211,10 @@ func copyFrom(dst *os.File, src string) (err error) {
 // but the newest keep snapshots there. With no database yet it writes nothing and returns "".
 func Snapshot(ctx context.Context, cfg Config, dir string, keep int, now time.Time) (string, error) {
 	if keep < 1 {
-		return "", fail(Invalid, "keep must be at least 1, got %d", keep)
+		return "", core.Errorf(core.Invalid, "keep must be at least 1, got %d", keep)
 	}
 	if err := requireSQLite(cfg); err != nil {
-		if CodeOf(err) == NotFound {
+		if core.CodeOf(err) == core.NotFound {
 			return "", nil
 		}
 		return "", err

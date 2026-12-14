@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/pressly/goose/v3"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 // migrationProvider opens a fresh database on the current backend with a goose provider over
@@ -133,21 +135,21 @@ func TestCreateRepoURLPerWorkspace(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 	const url = "https://github.com/cmj0121/cardout"
-	first, err := s.CreateRepo(ctx, NewRepo{URL: url})
+	first, err := s.CreateRepo(ctx, core.NewRepo{URL: url})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ws := repoWorkspace(t, s, first.Hash); ws != DefaultWorkspace {
+	if ws := repoWorkspace(t, s, first.Hash); ws != core.DefaultWorkspace {
 		t.Fatalf("workspace = %d, want the default", ws)
 	}
-	_, err = s.CreateRepo(ctx, NewRepo{URL: url, Workspace: DefaultWorkspace})
-	wantCode(t, err, Conflict)
+	_, err = s.CreateRepo(ctx, core.NewRepo{URL: url, Workspace: core.DefaultWorkspace})
+	wantCode(t, err, core.Conflict)
 	if want := "repository " + url + " already exists as " + first.Hash; err.Error() != want {
 		t.Fatalf("err = %q, want %q", err, want)
 	}
 
 	other := addWorkspace(t, s, "other")
-	second, err := s.CreateRepo(ctx, NewRepo{URL: url, Workspace: other})
+	second, err := s.CreateRepo(ctx, core.NewRepo{URL: url, Workspace: other})
 	if err != nil {
 		t.Fatalf("same URL in another workspace: %v", err)
 	}
@@ -157,12 +159,12 @@ func TestCreateRepoURLPerWorkspace(t *testing.T) {
 	if ws := repoWorkspace(t, s, second.Hash); ws != other {
 		t.Fatalf("workspace = %d, want %d", ws, other)
 	}
-	_, err = s.CreateRepo(ctx, NewRepo{URL: url, Workspace: other})
-	wantCode(t, err, Conflict)
+	_, err = s.CreateRepo(ctx, core.NewRepo{URL: url, Workspace: other})
+	wantCode(t, err, core.Conflict)
 	if !strings.HasSuffix(err.Error(), " "+second.Hash) {
 		t.Fatalf("err = %q, want the other workspace's hash %s", err, second.Hash)
 	}
-	if _, err := s.CreateRepo(ctx, NewRepo{URL: "https://github.com/a/b", Workspace: 99}); err == nil {
+	if _, err := s.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/a/b", Workspace: 99}); err == nil {
 		t.Fatal("created a repo in a missing workspace")
 	}
 }
@@ -175,15 +177,15 @@ func TestUpdateRepoURLPerWorkspace(t *testing.T) {
 	taken := addRepo(t, s, repoA, "a")
 	other := addWorkspace(t, s, "other")
 	if _, err := s.db.Exec(s.q("INSERT INTO repos (hash, workspace_id, name) VALUES (?, ?, 'legacy'), (?, ?, 'legacy')"),
-		repoB, other, "0000000C", DefaultWorkspace); err != nil {
+		repoB, other, "0000000C", core.DefaultWorkspace); err != nil {
 		t.Fatal(err)
 	}
-	_, err := s.UpdateRepo(ctx, "0000000C", RepoPatch{SetURL: true, URL: *taken.URL})
-	wantCode(t, err, Conflict)
-	if _, err := s.UpdateRepo(ctx, repoB, RepoPatch{SetURL: true, URL: *taken.URL}); err != nil {
+	_, err := s.UpdateRepo(ctx, "0000000C", core.RepoPatch{SetURL: true, URL: *taken.URL})
+	wantCode(t, err, core.Conflict)
+	if _, err := s.UpdateRepo(ctx, repoB, core.RepoPatch{SetURL: true, URL: *taken.URL}); err != nil {
 		t.Fatalf("taken URL in another workspace: %v", err)
 	}
-	if _, err := s.UpdateRepo(ctx, "0000000C", RepoPatch{SetURL: true, URL: url}); err != nil {
+	if _, err := s.UpdateRepo(ctx, "0000000C", core.RepoPatch{SetURL: true, URL: url}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -195,18 +197,18 @@ func TestImportURLClashesOnlyInDefault(t *testing.T) {
 	ctx := context.Background()
 	other := addWorkspace(t, s, "other")
 	url := testURL("00ABCDEF")
-	if _, err := s.CreateRepo(ctx, NewRepo{URL: url, Workspace: other}); err != nil {
+	if _, err := s.CreateRepo(ctx, core.NewRepo{URL: url, Workspace: other}); err != nil {
 		t.Fatal(err)
 	}
 	at := "2026-06-01T00:00:00.000Z"
 	b := BoardFile{
 		Format: BoardFormat, Version: BoardVersion, ExportedAt: at,
-		Repositories: []BoardRepo{{Hash: "00ABCDEF", Name: "x", NextID: 1, URL: &url, ReadStatus: ReadUnknown}},
+		Repositories: []BoardRepo{{Hash: "00ABCDEF", Name: "x", NextID: 1, URL: &url, ReadStatus: core.ReadUnknown}},
 	}
 	if _, err := s.ImportBoard(ctx, b, OnConflictRefuse); err != nil {
 		t.Fatalf("import: %v", err)
 	}
-	if ws := repoWorkspace(t, s, "00ABCDEF"); ws != DefaultWorkspace {
+	if ws := repoWorkspace(t, s, "00ABCDEF"); ws != core.DefaultWorkspace {
 		t.Fatalf("imported workspace = %d, want the default", ws)
 	}
 }
@@ -224,41 +226,41 @@ func TestCreateWorkspaceSQLite(t *testing.T) {
 	if backend != "sqlite" {
 		t.Skip("SQLite only")
 	}
-	_, err := s.CreateWorkspace(context.Background(), NewWorkspace{Slug: "acme", OwnerID: 101, Owner: "alice", Limit: 3})
-	wantCode(t, err, Conflict)
+	_, err := s.CreateWorkspace(context.Background(), core.NewWorkspace{Slug: "acme", OwnerID: 101, Owner: "alice", Limit: 3})
+	wantCode(t, err, core.Conflict)
 }
 
 func TestCreateWorkspace(t *testing.T) {
 	s := shared(t)
 	ctx := context.Background()
 	for _, slug := range []string{"", "ab", "1abc", "-abc", "Abc", "a_bc", "a.bc", "a" + strings.Repeat("b", 40)} {
-		_, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: slug, OwnerID: 101, Owner: "alice", Limit: 3})
-		wantCode(t, err, Invalid)
+		_, err := s.CreateWorkspace(ctx, core.NewWorkspace{Slug: slug, OwnerID: 101, Owner: "alice", Limit: 3})
+		wantCode(t, err, core.Invalid)
 	}
-	_, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", Limit: 3})
-	wantCode(t, err, Forbidden)
-	_, err = s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", OwnerID: 101, Owner: "alice"})
-	wantCode(t, err, Quota)
-	_, err = s.CreateWorkspace(ctx, NewWorkspace{Slug: "default", OwnerID: 101, Owner: "alice", Limit: 3})
-	wantCode(t, err, Conflict)
-	_, err = s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", Name: strings.Repeat("x", MaxWorkspaceName+1), OwnerID: 101, Owner: "alice", Limit: 3})
-	wantCode(t, err, Invalid)
+	_, err := s.CreateWorkspace(ctx, core.NewWorkspace{Slug: "acme", Limit: 3})
+	wantCode(t, err, core.Forbidden)
+	_, err = s.CreateWorkspace(ctx, core.NewWorkspace{Slug: "acme", OwnerID: 101, Owner: "alice"})
+	wantCode(t, err, core.Quota)
+	_, err = s.CreateWorkspace(ctx, core.NewWorkspace{Slug: "default", OwnerID: 101, Owner: "alice", Limit: 3})
+	wantCode(t, err, core.Conflict)
+	_, err = s.CreateWorkspace(ctx, core.NewWorkspace{Slug: "acme", Name: strings.Repeat("x", core.MaxWorkspaceName+1), OwnerID: 101, Owner: "alice", Limit: 3})
+	wantCode(t, err, core.Invalid)
 
-	w, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", OwnerID: 101, Owner: "alice", Limit: 2})
+	w, err := s.CreateWorkspace(ctx, core.NewWorkspace{Slug: "acme", OwnerID: 101, Owner: "alice", Limit: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w.Slug != "acme" || w.Name != "acme" || w.Role != RoleOwner || w.CreatedAt == "" {
+	if w.Slug != "acme" || w.Name != "acme" || w.Role != core.RoleOwner || w.CreatedAt == "" {
 		t.Fatalf("created = %+v", w)
 	}
-	_, err = s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", OwnerID: 102, Owner: "bob", Limit: 2})
-	wantCode(t, err, Conflict)
-	if _, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme-2", Name: " Acme Two ", OwnerID: 101, Owner: "alice", Limit: 2}); err != nil {
+	_, err = s.CreateWorkspace(ctx, core.NewWorkspace{Slug: "acme", OwnerID: 102, Owner: "bob", Limit: 2})
+	wantCode(t, err, core.Conflict)
+	if _, err := s.CreateWorkspace(ctx, core.NewWorkspace{Slug: "acme-2", Name: " Acme Two ", OwnerID: 101, Owner: "alice", Limit: 2}); err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme-3", OwnerID: 101, Owner: "alice", Limit: 2})
-	wantCode(t, err, Quota)
-	if _, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: "bobs", OwnerID: 102, Owner: "bob", Limit: 2}); err != nil {
+	_, err = s.CreateWorkspace(ctx, core.NewWorkspace{Slug: "acme-3", OwnerID: 101, Owner: "alice", Limit: 2})
+	wantCode(t, err, core.Quota)
+	if _, err := s.CreateWorkspace(ctx, core.NewWorkspace{Slug: "bobs", OwnerID: 102, Owner: "bob", Limit: 2}); err != nil {
 		t.Fatalf("another login's quota: %v", err)
 	}
 
@@ -282,10 +284,10 @@ func TestDeleteWorkspace(t *testing.T) {
 	s := shared(t)
 	ctx := context.Background()
 	const url = "https://github.com/cmj0121/cardout"
-	if _, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: "acme", OwnerID: 101, Owner: "alice", Limit: 3}); err != nil {
+	if _, err := s.CreateWorkspace(ctx, core.NewWorkspace{Slug: "acme", OwnerID: 101, Owner: "alice", Limit: 3}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateWorkspace(ctx, NewWorkspace{Slug: "other", OwnerID: 101, Owner: "alice", Limit: 3}); err != nil {
+	if _, err := s.CreateWorkspace(ctx, core.NewWorkspace{Slug: "other", OwnerID: 101, Owner: "alice", Limit: 3}); err != nil {
 		t.Fatal(err)
 	}
 	acme, err := s.WorkspaceID(ctx, "acme")
@@ -299,46 +301,46 @@ func TestDeleteWorkspace(t *testing.T) {
 	if _, err := s.db.Exec(s.q("INSERT INTO members (workspace_id, user_id, login, role) VALUES (?, 102, 'bob', 'admin')"), acme); err != nil {
 		t.Fatal(err)
 	}
-	gone, err := s.CreateRepo(ctx, NewRepo{URL: url, Workspace: acme})
+	gone, err := s.CreateRepo(ctx, core.NewRepo{URL: url, Workspace: acme})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if gone.Workspace != "acme" {
 		t.Fatalf("repo workspace = %q, want acme", gone.Workspace)
 	}
-	kept, err := s.CreateRepo(ctx, NewRepo{URL: url, Workspace: other})
+	kept, err := s.CreateRepo(ctx, core.NewRepo{URL: url, Workspace: other})
 	if err != nil {
 		t.Fatal(err)
 	}
-	home, err := s.CreateRepo(ctx, NewRepo{URL: url})
+	home, err := s.CreateRepo(ctx, core.NewRepo{URL: url})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if home.Workspace != "" {
 		t.Fatalf("default repo workspace = %q, want none", home.Workspace)
 	}
-	for _, r := range []Repo{gone, kept, home} {
-		c, err := s.CreateCard(ctx, NewCard{Repo: r.Hash, Type: "task", Subject: "x"}, human)
+	for _, r := range []core.Repo{gone, kept, home} {
+		c, err := s.CreateCard(ctx, core.NewCard{Repo: r.Hash, Type: "task", Subject: "x"}, human)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.Comment(ctx, c.Key, "note", human); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := s.SyncRules(ctx, r.Hash, []byte("version: 1\nverify: [make test]\n"), SourceAgent, Actor{Kind: "agent", Name: "a"}); err != nil {
+		if _, _, err := s.SyncRules(ctx, r.Hash, []byte("version: 1\nverify: [make test]\n"), core.SourceAgent, core.Actor{Kind: "agent", Name: "a"}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.CreateRunReport(ctx, NewRunReport{Repo: r.Hash, Run: "r", Reason: "done"}, Actor{Kind: "agent", Name: "a"}); err != nil {
+		if _, err := s.CreateRunReport(ctx, core.NewRunReport{Repo: r.Hash, Run: "r", Reason: "done"}, core.Actor{Kind: "agent", Name: "a"}); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	wantCode(t, s.DeleteWorkspace(ctx, "missing", "missing", 101), NotFound)
-	wantCode(t, s.DeleteWorkspace(ctx, "acme", "acme", 103), NotFound)
-	wantCode(t, s.DeleteWorkspace(ctx, "default", "default", 101), Conflict)
-	wantCode(t, s.DeleteWorkspace(ctx, "acme", "acme", 102), Forbidden)
-	wantCode(t, s.DeleteWorkspace(ctx, "acme", "Acme", 101), Invalid)
-	wantCode(t, s.DeleteWorkspace(ctx, "acme", "", 101), Invalid)
+	wantCode(t, s.DeleteWorkspace(ctx, "missing", "missing", 101), core.NotFound)
+	wantCode(t, s.DeleteWorkspace(ctx, "acme", "acme", 103), core.NotFound)
+	wantCode(t, s.DeleteWorkspace(ctx, "default", "default", 101), core.Conflict)
+	wantCode(t, s.DeleteWorkspace(ctx, "acme", "acme", 102), core.Forbidden)
+	wantCode(t, s.DeleteWorkspace(ctx, "acme", "Acme", 101), core.Invalid)
+	wantCode(t, s.DeleteWorkspace(ctx, "acme", "", 101), core.Invalid)
 	if err := s.DeleteWorkspace(ctx, "acme", "acme", 101); err != nil {
 		t.Fatal(err)
 	}
@@ -366,8 +368,8 @@ func TestDeleteWorkspace(t *testing.T) {
 	if got := dumpRows(t, s.db, "SELECT login FROM members ORDER BY login"); !slices.Equal(got, []string{"[alice]"}) {
 		t.Errorf("members = %v", got)
 	}
-	wantCode(t, s.DeleteWorkspace(ctx, "acme", "acme", 101), NotFound)
-	if _, err := s.WorkspaceID(ctx, "acme"); CodeOf(err) != NotFound {
+	wantCode(t, s.DeleteWorkspace(ctx, "acme", "acme", 101), core.NotFound)
+	if _, err := s.WorkspaceID(ctx, "acme"); core.CodeOf(err) != core.NotFound {
 		t.Fatalf("WorkspaceID after delete = %v", err)
 	}
 }
@@ -389,14 +391,14 @@ func TestGitHosts(t *testing.T) {
 		t.Fatalf("default alone: %v", err)
 	}
 	addRepo(t, s, repoA, "a")
-	wantCode(t, s.CheckGitHost(ctx, "missing", "github.com"), NotFound)
-	_, err := s.CreateRepo(ctx, NewRepo{URL: "https://github.com/a/b", Workspace: 99})
-	wantCode(t, err, NotFound)
+	wantCode(t, s.CheckGitHost(ctx, "missing", "github.com"), core.NotFound)
+	_, err := s.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/a/b", Workspace: 99})
+	wantCode(t, err, core.NotFound)
 
 	acme := addWorkspace(t, s, "acme")
 	for _, ws := range []string{"", "acme"} {
 		err := s.CheckGitHost(ctx, ws, "example.invalid")
-		wantCode(t, err, Invalid)
+		wantCode(t, err, core.Invalid)
 		if !strings.Contains(err.Error(), "github.com") {
 			t.Fatalf("err = %v, want the allowed hosts", err)
 		}
@@ -404,16 +406,16 @@ func TestGitHosts(t *testing.T) {
 			t.Fatalf("%q github.com: %v", ws, err)
 		}
 	}
-	_, err = s.CreateRepo(ctx, NewRepo{URL: testURL(repoB)})
-	wantCode(t, err, Invalid)
-	_, err = s.CreateRepo(ctx, NewRepo{URL: "https://10.0.0.1/o/r", Workspace: acme})
-	wantCode(t, err, Invalid)
+	_, err = s.CreateRepo(ctx, core.NewRepo{URL: testURL(repoB)})
+	wantCode(t, err, core.Invalid)
+	_, err = s.CreateRepo(ctx, core.NewRepo{URL: "https://10.0.0.1/o/r", Workspace: acme})
+	wantCode(t, err, core.Invalid)
 	if _, err := s.db.Exec(s.q("INSERT INTO repos (hash, workspace_id, name) VALUES (?, ?, 'legacy')"), repoB, acme); err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.UpdateRepo(ctx, repoB, RepoPatch{SetURL: true, URL: "https://169.254.169.254/o/r"})
-	wantCode(t, err, Invalid)
-	if _, err := s.UpdateRepo(ctx, repoB, RepoPatch{SetURL: true, URL: "https://github.com/o/r"}); err != nil {
+	_, err = s.UpdateRepo(ctx, repoB, core.RepoPatch{SetURL: true, URL: "https://169.254.169.254/o/r"})
+	wantCode(t, err, core.Invalid)
+	if _, err := s.UpdateRepo(ctx, repoB, core.RepoPatch{SetURL: true, URL: "https://github.com/o/r"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -422,5 +424,5 @@ func TestGitHosts(t *testing.T) {
 	if err := custom.CheckGitHost(ctx, "acme", "git.example.com"); err != nil {
 		t.Fatal(err)
 	}
-	wantCode(t, custom.CheckGitHost(ctx, "acme", "github.com"), Invalid)
+	wantCode(t, custom.CheckGitHost(ctx, "acme", "github.com"), core.Invalid)
 }

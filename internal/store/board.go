@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 const (
@@ -56,7 +58,7 @@ type BoardRepo struct {
 	CursorSHA     string      `json:"cursorSha,omitempty"`
 	CursorAt      *string     `json:"cursorAt"`
 	LastCheckAt   *string     `json:"lastCheckAt"`
-	Rules         *Rules      `json:"rules"`
+	Rules         *core.Rules `json:"rules"`
 	RulesSyncedAt string      `json:"rulesSyncedAt,omitempty"`
 	RulesSyncedBy string      `json:"rulesSyncedBy,omitempty"`
 	RulesSource   string      `json:"rulesSource,omitempty"` // SourceRemote | SourceAgent; empty = remote
@@ -73,35 +75,35 @@ type BoardPick struct {
 // BoardCard is a card as stored, including its activity in insertion order.
 // Status is the stored status: an epic's derived status is not written here.
 type BoardCard struct {
-	Key            string     `json:"key"`
-	ID             int        `json:"id"`
-	Type           string     `json:"type"`
-	Status         string     `json:"status"`
-	Subject        string     `json:"subject"`
-	Summary        string     `json:"summary"`
-	AC             []string   `json:"ac"`
-	Parent         *string    `json:"parent"`
-	Rank           int        `json:"rank"`
-	Pick           *BoardPick `json:"pick,omitempty"`
-	Branch         *string    `json:"branch"`
-	PR             *string    `json:"pr"`
-	CreatedAt      string     `json:"createdAt"`
-	UpdatedAt      string     `json:"updatedAt"`
-	PassedAt       *string    `json:"passedAt"`
-	VerifyFailures int        `json:"verifyFailures"`
-	ReviewRounds   int        `json:"reviewRounds,omitempty"`
-	Routine        bool       `json:"routine,omitempty"`
-	Round          int        `json:"round,omitempty"`
-	MergeChecks    int        `json:"mergeChecks"`
-	MergeDueAt     *string    `json:"mergeDueAt"`
-	VerifyBase     *string    `json:"verifyBase"`
-	StackedOn      *string    `json:"stackedOn,omitempty"`
-	DependsOn      []string   `json:"dependsOn,omitempty"`
-	Agent          *string    `json:"agent,omitempty"`
-	Model          *string    `json:"model,omitempty"`
-	Issue          *Issue     `json:"issue,omitempty"`
-	BlockCause     *string    `json:"blockCause"` // null unless blocked; a file without it gives a blocked card BlockUnknown
-	Activity       []Event    `json:"activity"`
+	Key            string       `json:"key"`
+	ID             int          `json:"id"`
+	Type           string       `json:"type"`
+	Status         string       `json:"status"`
+	Subject        string       `json:"subject"`
+	Summary        string       `json:"summary"`
+	AC             []string     `json:"ac"`
+	Parent         *string      `json:"parent"`
+	Rank           int          `json:"rank"`
+	Pick           *BoardPick   `json:"pick,omitempty"`
+	Branch         *string      `json:"branch"`
+	PR             *string      `json:"pr"`
+	CreatedAt      string       `json:"createdAt"`
+	UpdatedAt      string       `json:"updatedAt"`
+	PassedAt       *string      `json:"passedAt"`
+	VerifyFailures int          `json:"verifyFailures"`
+	ReviewRounds   int          `json:"reviewRounds,omitempty"`
+	Routine        bool         `json:"routine,omitempty"`
+	Round          int          `json:"round,omitempty"`
+	MergeChecks    int          `json:"mergeChecks"`
+	MergeDueAt     *string      `json:"mergeDueAt"`
+	VerifyBase     *string      `json:"verifyBase"`
+	StackedOn      *string      `json:"stackedOn,omitempty"`
+	DependsOn      []string     `json:"dependsOn,omitempty"`
+	Agent          *string      `json:"agent,omitempty"`
+	Model          *string      `json:"model,omitempty"`
+	Issue          *core.Issue  `json:"issue,omitempty"`
+	BlockCause     *string      `json:"blockCause"` // null unless blocked; a file without it gives a blocked card BlockUnknown
+	Activity       []core.Event `json:"activity"`
 }
 
 // ImportResult counts what an import wrote.
@@ -117,17 +119,17 @@ func ReadBoard(r io.Reader) (BoardFile, error) {
 		return BoardFile{}, err
 	}
 	if len(data) > maxBoardBytes {
-		return BoardFile{}, fail(Invalid, "board file is larger than %d bytes", maxBoardBytes)
+		return BoardFile{}, core.Errorf(core.Invalid, "board file is larger than %d bytes", maxBoardBytes)
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	var b BoardFile
 	if err := dec.Decode(&b); err != nil {
-		return BoardFile{}, fail(Invalid, "board file: %s", err.Error())
+		return BoardFile{}, core.Errorf(core.Invalid, "board file: %s", err.Error())
 	}
 	var extra any
 	if err := dec.Decode(&extra); err != io.EOF {
-		return BoardFile{}, fail(Invalid, "board file has trailing data")
+		return BoardFile{}, core.Errorf(core.Invalid, "board file has trailing data")
 	}
 	return b, nil
 }
@@ -163,7 +165,7 @@ func (s *SQL) ExportBoard(ctx context.Context) (BoardFile, error) {
 // still exported, so it can move. NotFound when ctx is scoped to another workspace.
 func (s *SQL) ExportWorkspace(ctx context.Context, workspace int64) (BoardFile, error) {
 	if scoped, ok := WorkspaceOf(ctx); ok && scoped != workspace {
-		return BoardFile{}, fail(NotFound, "workspace not found")
+		return BoardFile{}, core.Errorf(core.NotFound, "workspace not found")
 	}
 	ctx = InWorkspace(ctx, workspace)
 	out, err := s.ExportBoard(ctx)
@@ -175,7 +177,7 @@ func (s *SQL) ExportWorkspace(ctx context.Context, workspace int64) (BoardFile, 
 		cards += len(r.Cards)
 	}
 	err = s.writeAlways(ctx, workspacesLock, func(tx *sql.Tx) error {
-		return s.audit(ctx, tx, workspace, AuditWorkspaceExport, map[string]int{"repos": len(out.Repositories), "cards": cards})
+		return s.audit(ctx, tx, workspace, core.AuditWorkspaceExport, map[string]int{"repos": len(out.Repositories), "cards": cards})
 	})
 	if err != nil {
 		return BoardFile{}, err
@@ -192,7 +194,7 @@ func (s *SQL) exportRepos(ctx context.Context, q querier) ([]BoardRepo, error) {
 			(SELECT synced_by FROM repo_rules rr WHERE rr.repo = repos.hash),
 			(SELECT source FROM repo_rules rr WHERE rr.repo = repos.hash),
 			(SELECT slug FROM workspaces w WHERE w.id = repos.workspace_id AND w.id <> ?)
-		FROM repos WHERE TRUE`+repoScope(ctx, "")+` ORDER BY hash`), DefaultWorkspace)
+		FROM repos WHERE TRUE`+repoScope(ctx, "")+` ORDER BY hash`), core.DefaultWorkspace)
 	if err != nil {
 		return nil, err
 	}
@@ -266,7 +268,7 @@ func (s *SQL) exportCards(ctx context.Context, q querier, hash string) ([]BoardC
 			}
 		}
 		if issueNumber.Valid {
-			c.Issue = &Issue{Number: int(issueNumber.Int64), URL: issueURL.String}
+			c.Issue = &core.Issue{Number: int(issueNumber.Int64), URL: issueURL.String}
 		}
 		if err := json.Unmarshal([]byte(ac), &c.AC); err != nil {
 			return nil, fmt.Errorf("card %s ac: %w", c.Key, err)
@@ -302,7 +304,7 @@ func (s *SQL) exportCards(ctx context.Context, q querier, hash string) ([]BoardC
 	return out, nil
 }
 
-func (s *SQL) exportActivity(ctx context.Context, q querier, key string) ([]Event, error) {
+func (s *SQL) exportActivity(ctx context.Context, q querier, key string) ([]core.Event, error) {
 	rows, err := q.QueryContext(ctx, s.q(`
 		SELECT at, actor_kind, actor_name, actor_member, kind, text, from_status, to_status
 		FROM activity WHERE card = ? ORDER BY seq`), key)
@@ -310,9 +312,9 @@ func (s *SQL) exportActivity(ctx context.Context, q querier, key string) ([]Even
 		return nil, err
 	}
 	defer closeQuietly(rows)
-	out := []Event{}
+	out := []core.Event{}
 	for rows.Next() {
-		var e Event
+		var e core.Event
 		var from, to sql.NullString
 		if err := rows.Scan(&e.At, &e.Actor.Kind, &e.Actor.Name, &e.Actor.Member, &e.Kind, &e.Text, &from, &to); err != nil {
 			return nil, err
@@ -334,7 +336,7 @@ func nullStr(v sql.NullString) *string {
 // ImportBoard writes b in one transaction. onConflict is OnConflictRefuse or OnConflictReplace.
 func (s *SQL) ImportBoard(ctx context.Context, b BoardFile, onConflict string) (ImportResult, error) {
 	if onConflict != OnConflictRefuse && onConflict != OnConflictReplace {
-		return ImportResult{}, fail(Invalid, "on-conflict must be %s or %s", OnConflictRefuse, OnConflictReplace)
+		return ImportResult{}, core.Errorf(core.Invalid, "on-conflict must be %s or %s", OnConflictRefuse, OnConflictReplace)
 	}
 	if err := validateBoard(b); err != nil {
 		return ImportResult{}, err
@@ -424,7 +426,7 @@ func (s *SQL) importTx(ctx context.Context, tx *sql.Tx, b BoardFile, onConflict 
 		if exists {
 			hint = "; pass --on-conflict=replace to replace a repository that already exists"
 		}
-		return ImportResult{}, fail(Conflict, "import refused: %s%s", strings.Join(clashes, "; "), hint)
+		return ImportResult{}, core.Errorf(core.Conflict, "import refused: %s%s", strings.Join(clashes, "; "), hint)
 	}
 	for _, hash := range replace {
 		if err := s.deleteRepo(ctx, tx, hash); err != nil {
@@ -470,7 +472,7 @@ func (s *SQL) boardWorkspaces(ctx context.Context, tx *sql.Tx, b BoardFile) (map
 		}
 	}
 	if len(unknown) > 0 {
-		return nil, fail(Invalid, "import refused: unknown workspace %s; create it first", strings.Join(unknown, ", "))
+		return nil, core.Errorf(core.Invalid, "import refused: unknown workspace %s; create it first", strings.Join(unknown, ", "))
 	}
 	target := make(map[string]int64, len(b.Repositories))
 	for _, r := range b.Repositories {
@@ -502,8 +504,8 @@ func (s *SQL) deleteRepo(ctx context.Context, tx *sql.Tx, hash string) error {
 
 func (s *SQL) insertRepo(ctx context.Context, tx *sql.Tx, workspace int64, r BoardRepo) error {
 	status := r.ReadStatus
-	if status == "" || status == ReadNoURL {
-		status = ReadUnknown
+	if status == "" || status == core.ReadNoURL {
+		status = core.ReadUnknown
 	}
 	if _, err := tx.ExecContext(ctx, s.q(`
 		INSERT INTO repos (hash, workspace_id, name, next_id, url, default_branch, read_status, last_read_error, last_read_at,
@@ -520,7 +522,7 @@ func (s *SQL) insertRepo(ctx context.Context, tx *sql.Tx, workspace int64, r Boa
 		}
 		if _, err := tx.ExecContext(ctx, s.q(
 			"INSERT INTO repo_rules (repo, rules, synced_at, synced_by, source) VALUES (?, ?, ?, ?, ?)"),
-			r.Hash, string(raw), r.RulesSyncedAt, r.RulesSyncedBy, cmp.Or(r.RulesSource, SourceRemote)); err != nil {
+			r.Hash, string(raw), r.RulesSyncedAt, r.RulesSyncedBy, cmp.Or(r.RulesSource, core.SourceRemote)); err != nil {
 			return err
 		}
 	}
@@ -598,10 +600,10 @@ func (s *SQL) insertImportedCard(ctx context.Context, tx *sql.Tx, hash string, c
 
 func validateBoard(b BoardFile) error {
 	if b.Format != BoardFormat {
-		return fail(Invalid, "board format %q is not %s", b.Format, BoardFormat)
+		return core.Errorf(core.Invalid, "board format %q is not %s", b.Format, BoardFormat)
 	}
 	if b.Version < LegacyBoardVersion || b.Version > BoardVersion {
-		return fail(Invalid, "board version %d is not supported", b.Version)
+		return core.Errorf(core.Invalid, "board version %d is not supported", b.Version)
 	}
 	if _, err := parseStamp(b.ExportedAt, "exportedAt"); err != nil {
 		return err
@@ -610,21 +612,21 @@ func validateBoard(b BoardFile) error {
 	seenURL := map[string]string{}
 	for i := range b.Repositories {
 		r := &b.Repositories[i]
-		if !hashPattern.MatchString(r.Hash) {
-			return fail(Invalid, "repository hash %q is not 8 hex digits", r.Hash)
+		if !core.ValidHash(r.Hash) {
+			return core.Errorf(core.Invalid, "repository hash %q is not 8 hex digits", r.Hash)
 		}
 		if seenHash[r.Hash] {
-			return fail(Invalid, "repository %s is listed twice", r.Hash)
+			return core.Errorf(core.Invalid, "repository %s is listed twice", r.Hash)
 		}
 		seenHash[r.Hash] = true
 		if r.Workspace != "" && b.Version < BoardVersion {
-			return fail(Invalid, "repository %s names a workspace, which a version %d board file cannot", r.Hash, b.Version)
+			return core.Errorf(core.Invalid, "repository %s names a workspace, which a version %d board file cannot", r.Hash, b.Version)
 		}
-		if _, err := requireText(r.Name, "name", MaxRepoName); err != nil {
+		if _, err := core.RequireText(r.Name, "name", core.MaxRepoName); err != nil {
 			return err
 		}
 		if r.URL != nil {
-			u, err := ParseRepoURL(*r.URL)
+			u, err := core.ParseRepoURL(*r.URL)
 			if err != nil {
 				return err
 			}
@@ -632,12 +634,12 @@ func validateBoard(b BoardFile) error {
 			// a URL is unique within a workspace (repos_url), not across them
 			key := cmpSlug(r.Workspace) + " " + u.Canonical
 			if other, ok := seenURL[key]; ok {
-				return fail(Invalid, "repository URL %s is used by %s and %s", u.Canonical, other, r.Hash)
+				return core.Errorf(core.Invalid, "repository URL %s is used by %s and %s", u.Canonical, other, r.Hash)
 			}
 			seenURL[key] = r.Hash
 		}
-		if r.ReadStatus != "" && r.ReadStatus != ReadUnknown && r.ReadStatus != ReadOK && r.ReadStatus != ReadUnreadable && r.ReadStatus != ReadNoURL {
-			return fail(Invalid, "repository %s has read status %s", r.Hash, r.ReadStatus)
+		if r.ReadStatus != "" && r.ReadStatus != core.ReadUnknown && r.ReadStatus != core.ReadOK && r.ReadStatus != core.ReadUnreadable && r.ReadStatus != core.ReadNoURL {
+			return core.Errorf(core.Invalid, "repository %s has read status %s", r.Hash, r.ReadStatus)
 		}
 		for _, p := range []struct {
 			v    *string
@@ -654,24 +656,24 @@ func validateBoard(b BoardFile) error {
 			}
 		}
 		if (r.CursorSHA == "") != (r.CursorAt == nil) {
-			return fail(Invalid, "repository %s cursor needs both cursorSha and cursorAt, or neither", r.Hash)
+			return core.Errorf(core.Invalid, "repository %s cursor needs both cursorSha and cursorAt, or neither", r.Hash)
 		}
 		if r.Rules != nil {
 			if _, err := parseStamp(r.RulesSyncedAt, "rulesSyncedAt"); err != nil {
 				return err
 			}
-			if _, err := requireText(r.RulesSyncedBy, "rulesSyncedBy", MaxAgentName); err != nil {
+			if _, err := core.RequireText(r.RulesSyncedBy, "rulesSyncedBy", core.MaxAgentName); err != nil {
 				return err
 			}
-			if r.RulesSource != "" && r.RulesSource != SourceRemote && r.RulesSource != SourceAgent {
-				return fail(Invalid, "repository %s has a bad rulesSource %s", r.Hash, r.RulesSource)
+			if r.RulesSource != "" && r.RulesSource != core.SourceRemote && r.RulesSource != core.SourceAgent {
+				return core.Errorf(core.Invalid, "repository %s has a bad rulesSource %s", r.Hash, r.RulesSource)
 			}
 			*r.Rules = normalizeStoredRules(*r.Rules)
 			if err := checkBoardRules(r.Hash, *r.Rules); err != nil {
 				return err
 			}
 		} else if r.RulesSyncedAt != "" || r.RulesSyncedBy != "" || r.RulesSource != "" {
-			return fail(Invalid, "repository %s has rules sync fields but no rules", r.Hash)
+			return core.Errorf(core.Invalid, "repository %s has rules sync fields but no rules", r.Hash)
 		}
 		if err := validateCards(r.Hash, r.NextID, r.Cards); err != nil {
 			return err
@@ -680,26 +682,26 @@ func validateBoard(b BoardFile) error {
 	return nil
 }
 
-// legacyBranch is checkBranch as it was before 10b574d tightened it to validBranch (which also
+// legacyBranch is core.CheckBranch as it was before 10b574d tightened it to validBranch (which also
 // refuses a trailing .lock and a leading or trailing /): a card's branch stored then must still import.
 func legacyBranch(branch string) (string, error) {
-	b, err := requireText(branch, "branch", MaxBranch)
+	b, err := core.RequireText(branch, "branch", core.MaxBranch)
 	if err != nil {
 		return "", err
 	}
-	if !branchPattern.MatchString(b) || strings.HasPrefix(b, "-") || strings.Contains(b, "..") {
-		return "", fail(Invalid, "bad branch %s", b)
+	if !core.BranchChars(b) || strings.HasPrefix(b, "-") || strings.Contains(b, "..") {
+		return "", core.Errorf(core.Invalid, "bad branch %s", b)
 	}
 	return b, nil
 }
 
 // checkBoardRules holds a file's rules to the ranges a .cardout.yaml may set (rulesFile.apply).
-func checkBoardRules(hash string, r Rules) error {
+func checkBoardRules(hash string, r core.Rules) error {
 	// Looser than validBranch, which 10b574d made git.default_branch's rule: a database from before
 	// may hold a value such as x..y that validBranch refuses, and its export must still import. The
 	// characters stay those of branchPattern, since agents paste the value into shell commands.
-	if !branchPattern.MatchString(r.DefaultBranch) || utf8.RuneCountInString(r.DefaultBranch) > MaxBranch {
-		return fail(Invalid, "repository %s rules defaultBranch %q must be 1..%d characters of [A-Za-z0-9._/-]", hash, r.DefaultBranch, MaxBranch)
+	if !core.BranchChars(r.DefaultBranch) || utf8.RuneCountInString(r.DefaultBranch) > core.MaxBranch {
+		return core.Errorf(core.Invalid, "repository %s rules defaultBranch %q must be 1..%d characters of [A-Za-z0-9._/-]", hash, r.DefaultBranch, core.MaxBranch)
 	}
 	for _, n := range []struct {
 		what      string
@@ -713,7 +715,7 @@ func checkBoardRules(hash string, r Rules) error {
 		{"parallel", r.Parallel, 1, 8},
 	} {
 		if n.v < n.lo || n.v > n.hi {
-			return fail(Invalid, "repository %s rules %s is %d, it must be %d..%d", hash, n.what, n.v, n.lo, n.hi)
+			return core.Errorf(core.Invalid, "repository %s rules %s is %d, it must be %d..%d", hash, n.what, n.v, n.lo, n.hi)
 		}
 	}
 	return nil
@@ -721,7 +723,7 @@ func checkBoardRules(hash string, r Rules) error {
 
 func validateCards(hash string, nextID int, cards []BoardCard) error {
 	if nextID < 1 {
-		return fail(Invalid, "repository %s nextId must be at least 1", hash)
+		return core.Errorf(core.Invalid, "repository %s nextId must be at least 1", hash)
 	}
 	ids := map[int]bool{}
 	keys := map[string]bool{}
@@ -729,52 +731,52 @@ func validateCards(hash string, nextID int, cards []BoardCard) error {
 	for i := range cards {
 		c := &cards[i]
 		if c.ID < 1 || ids[c.ID] {
-			return fail(Invalid, "repository %s has a bad card id %d", hash, c.ID)
+			return core.Errorf(core.Invalid, "repository %s has a bad card id %d", hash, c.ID)
 		}
 		ids[c.ID] = true
 		if c.ID > maxID {
 			maxID = c.ID
 		}
-		want := fmt.Sprintf("CO-%s-%d", hash, c.ID)
+		want := core.CardKey(hash, c.ID)
 		if c.Key != want {
-			return fail(Invalid, "card key %s does not match %s", c.Key, want)
+			return core.Errorf(core.Invalid, "card key %s does not match %s", c.Key, want)
 		}
 		if keys[c.Key] {
-			return fail(Invalid, "card %s is listed twice", c.Key)
+			return core.Errorf(core.Invalid, "card %s is listed twice", c.Key)
 		}
 		keys[c.Key] = true
-		if !slices.Contains(Types, c.Type) {
-			return fail(Invalid, "card %s has type %s", c.Key, c.Type)
+		if !slices.Contains(core.Types, c.Type) {
+			return core.Errorf(core.Invalid, "card %s has type %s", c.Key, c.Type)
 		}
-		if !slices.Contains(Statuses, c.Status) {
-			return fail(Invalid, "card %s has status %s", c.Key, c.Status)
+		if !slices.Contains(core.Statuses, c.Status) {
+			return core.Errorf(core.Invalid, "card %s has status %s", c.Key, c.Status)
 		}
-		if _, err := requireText(c.Subject, "subject", MaxSubject); err != nil {
+		if _, err := core.RequireText(c.Subject, "subject", core.MaxSubject); err != nil {
 			return err
 		}
-		if err := maxRunes(c.Summary, "summary", MaxSummary); err != nil {
+		if err := core.CheckLength(c.Summary, "summary", core.MaxSummary); err != nil {
 			return err
 		}
 		c.Summary = strings.TrimSpace(c.Summary)
-		if err := checkAC(c.AC); err != nil {
+		if err := core.CheckAC(c.AC); err != nil {
 			return err
 		}
-		c.AC = trimAC(c.AC)
+		c.AC = core.TrimAC(c.AC)
 		if c.VerifyFailures < 0 || c.ReviewRounds < 0 || c.MergeChecks < 0 || c.Round < 0 {
-			return fail(Invalid, "card %s has a negative counter", c.Key)
+			return core.Errorf(core.Invalid, "card %s has a negative counter", c.Key)
 		}
-		if err := checkRoutine(c.Type, c.Routine); err != nil {
-			return fail(Invalid, "card %s: %s", c.Key, err.Error())
+		if err := core.CheckRoutine(c.Type, c.Routine); err != nil {
+			return core.Errorf(core.Invalid, "card %s: %s", c.Key, err.Error())
 		}
 		var err error
-		if c.BlockCause, err = checkBlockCause(c.Key, c.Status, c.BlockCause); err != nil {
+		if c.BlockCause, err = core.CheckBlockCause(c.Key, c.Status, c.BlockCause); err != nil {
 			return err
 		}
-		if c.Branch, err = checkLink(c.Branch, legacyBranch); err != nil {
-			return fail(Invalid, "card %s %s", c.Key, err.Error())
+		if c.Branch, err = core.CheckLink(c.Branch, legacyBranch); err != nil {
+			return core.Errorf(core.Invalid, "card %s %s", c.Key, err.Error())
 		}
-		if c.PR, err = checkLink(c.PR, checkPR); err != nil {
-			return fail(Invalid, "card %s %s", c.Key, err.Error())
+		if c.PR, err = core.CheckLink(c.PR, core.CheckPR); err != nil {
+			return core.Errorf(core.Invalid, "card %s %s", c.Key, err.Error())
 		}
 		for _, p := range []struct {
 			v    *string
@@ -790,7 +792,7 @@ func validateCards(hash string, nextID int, cards []BoardCard) error {
 			}
 		}
 		if c.VerifyBase != nil && *c.VerifyBase == "" {
-			return fail(Invalid, "card %s verifyBase is empty", c.Key)
+			return core.Errorf(core.Invalid, "card %s verifyBase is empty", c.Key)
 		}
 		if _, err := parseStamp(c.CreatedAt, "createdAt"); err != nil {
 			return err
@@ -805,12 +807,12 @@ func validateCards(hash string, nextID int, cards []BoardCard) error {
 			if _, err := parseStamp(c.Pick.LeaseAt, "pick.leaseAt"); err != nil {
 				return err
 			}
-			if _, err := requireText(c.Pick.Agent, "pick.agent", MaxAgentName); err != nil {
+			if _, err := core.RequireText(c.Pick.Agent, "pick.agent", core.MaxAgentName); err != nil {
 				return err
 			}
 		}
 		if c.Activity == nil {
-			c.Activity = []Event{}
+			c.Activity = []core.Event{}
 		}
 		for _, e := range c.Activity {
 			if err := validateEvent(c.Key, e); err != nil {
@@ -819,27 +821,27 @@ func validateCards(hash string, nextID int, cards []BoardCard) error {
 		}
 	}
 	if nextID <= maxID {
-		return fail(Invalid, "repository %s nextId %d is not above card id %d", hash, nextID, maxID)
+		return core.Errorf(core.Invalid, "repository %s nextId %d is not above card id %d", hash, nextID, maxID)
 	}
 	issues := map[int]bool{}
 	for i := range cards {
 		c := &cards[i]
-		agent, err := checkCardAgent(c.Agent)
+		agent, err := core.CheckCardAgent(c.Agent)
 		if err != nil {
 			return err
 		}
-		model, err := checkModel(c.Model)
+		model, err := core.CheckCardModel(c.Model)
 		if err != nil {
 			return err
 		}
 		c.Agent, c.Model = agent, model
 		if c.Issue != nil {
-			issue, err := checkIssue(*c.Issue)
+			issue, err := core.CheckIssue(*c.Issue)
 			if err != nil {
-				return fail(Invalid, "card %s %s", c.Key, err.Error())
+				return core.Errorf(core.Invalid, "card %s %s", c.Key, err.Error())
 			}
 			if issues[issue.Number] {
-				return fail(Invalid, "card %s issue #%d is linked to another card", c.Key, issue.Number)
+				return core.Errorf(core.Invalid, "card %s issue #%d is linked to another card", c.Key, issue.Number)
 			}
 			issues[issue.Number] = true
 			c.Issue = &issue
@@ -848,7 +850,7 @@ func validateCards(hash string, nextID int, cards []BoardCard) error {
 			continue
 		}
 		if *c.Parent == c.Key || !keys[*c.Parent] {
-			return fail(Invalid, "card %s parent %s is not in this repository", c.Key, *c.Parent)
+			return core.Errorf(core.Invalid, "card %s parent %s is not in this repository", c.Key, *c.Parent)
 		}
 	}
 	if err := checkStacks(cards); err != nil {
@@ -861,21 +863,6 @@ func validateCards(hash string, nextID int, cards []BoardCard) error {
 		return err
 	}
 	return nil
-}
-
-// checkBlockCause returns the cause a card is imported with: a blocked card keeps a known cause
-// or, from a file written before causes were exported, gets BlockUnknown; any other card has none.
-func checkBlockCause(key, status string, cause *string) (*string, error) {
-	if status != "blocked" {
-		return nil, nil
-	}
-	if cause == nil {
-		return new(BlockUnknown), nil
-	}
-	if !slices.Contains(BlockCauses, *cause) {
-		return nil, fail(Invalid, "card %s has block cause %s", key, *cause)
-	}
-	return cause, nil
 }
 
 // checkStacks rejects a stackedOn that names the card itself or anything but another task or bug
@@ -891,7 +878,7 @@ func checkStacks(cards []BoardCard) error {
 			continue
 		}
 		if t := types[*c.StackedOn]; *c.StackedOn == c.Key || (t != "task" && t != "bug") {
-			return fail(Invalid, "card %s stackedOn %s is not another task or bug of this repository", c.Key, *c.StackedOn)
+			return core.Errorf(core.Invalid, "card %s stackedOn %s is not another task or bug of this repository", c.Key, *c.StackedOn)
 		}
 		stacked[c.Key] = *c.StackedOn
 	}
@@ -899,7 +886,7 @@ func checkStacks(cards []BoardCard) error {
 		seen := map[string]bool{key: true}
 		for b, ok := stacked[key]; ok; b, ok = stacked[b] {
 			if seen[b] {
-				return fail(Invalid, "card %s stackedOn forms a cycle", key)
+				return core.Errorf(core.Invalid, "card %s stackedOn forms a cycle", key)
 			}
 			seen[b] = true
 		}
@@ -921,14 +908,14 @@ func checkBoardDeps(cards []BoardCard) error {
 			continue
 		}
 		if c.Type != "task" && c.Type != "bug" {
-			return fail(Invalid, "card %s is not a task or bug but has dependsOn", c.Key)
+			return core.Errorf(core.Invalid, "card %s is not a task or bug but has dependsOn", c.Key)
 		}
-		if len(c.DependsOn) > MaxDepends {
-			return fail(Invalid, "card %s depends on more than %d cards", c.Key, MaxDepends)
+		if len(c.DependsOn) > core.MaxDepends {
+			return core.Errorf(core.Invalid, "card %s depends on more than %d cards", c.Key, core.MaxDepends)
 		}
 		for i, d := range c.DependsOn {
 			if t := types[d]; d == c.Key || (t != "task" && t != "bug") || slices.Contains(c.DependsOn[:i], d) {
-				return fail(Invalid, "card %s dependsOn %s is not another task or bug of this repository", c.Key, d)
+				return core.Errorf(core.Invalid, "card %s dependsOn %s is not another task or bug of this repository", c.Key, d)
 			}
 		}
 	}
@@ -953,36 +940,36 @@ func checkBoardDeps(cards []BoardCard) error {
 	}
 	for _, c := range cards {
 		if !visit(c.Key) {
-			return fail(Invalid, "card %s dependsOn forms a cycle", c.Key)
+			return core.Errorf(core.Invalid, "card %s dependsOn forms a cycle", c.Key)
 		}
 	}
 	return nil
 }
 
-func validateEvent(key string, e Event) error {
+func validateEvent(key string, e core.Event) error {
 	if _, err := parseStamp(e.At, "activity.at"); err != nil {
 		return err
 	}
 	switch e.Actor.Kind {
 	case "human", "agent", "system":
 	default:
-		return fail(Invalid, "card %s has activity actor %s", key, e.Actor.Kind)
+		return core.Errorf(core.Invalid, "card %s has activity actor %s", key, e.Actor.Kind)
 	}
-	if _, err := requireText(e.Actor.Name, "activity actor", MaxAgentName); err != nil {
+	if _, err := core.RequireText(e.Actor.Name, "activity actor", core.MaxAgentName); err != nil {
 		return err
 	}
-	if err := maxRunes(e.Actor.Member, "activity member", MaxRepoName); err != nil {
+	if err := core.CheckLength(e.Actor.Member, "activity member", core.MaxRepoName); err != nil {
 		return err
 	}
 	if !eventKinds[e.Kind] {
-		return fail(Invalid, "card %s has activity kind %s", key, e.Kind)
+		return core.Errorf(core.Invalid, "card %s has activity kind %s", key, e.Kind)
 	}
-	if err := maxRunes(e.Text, "activity", MaxEventText); err != nil {
+	if err := core.CheckLength(e.Text, "activity", core.MaxEventText); err != nil {
 		return err
 	}
 	for _, st := range []string{e.From, e.To} {
-		if st != "" && !slices.Contains(Statuses, st) {
-			return fail(Invalid, "card %s has activity status %s", key, st)
+		if st != "" && !slices.Contains(core.Statuses, st) {
+			return core.Errorf(core.Invalid, "card %s has activity status %s", key, st)
 		}
 	}
 	return nil
@@ -1008,7 +995,7 @@ func orderCards(cards []BoardCard) ([]BoardCard, error) {
 			return nil
 		}
 		if stack[c.Key] {
-			return fail(Invalid, "card %s has a parent cycle", c.Key)
+			return core.Errorf(core.Invalid, "card %s has a parent cycle", c.Key)
 		}
 		stack[c.Key] = true
 		if c.Parent != nil {
@@ -1032,23 +1019,23 @@ func orderCards(cards []BoardCard) ([]BoardCard, error) {
 func parseStamp(v, what string) (time.Time, error) {
 	t, err := time.Parse(timeLayout, v)
 	if err != nil {
-		return time.Time{}, fail(Invalid, "%s must be a UTC timestamp such as 2026-01-02T03:04:05.000Z", what)
+		return time.Time{}, core.Errorf(core.Invalid, "%s must be a UTC timestamp such as 2026-01-02T03:04:05.000Z", what)
 	}
 	return t, nil
 }
 
-func normalizeRules(text string) (Rules, error) {
-	if len(text) > MaxRulesText {
-		return Rules{}, fail(Invalid, "rules are %d bytes, the limit is %d", len(text), MaxRulesText)
+func normalizeRules(text string) (core.Rules, error) {
+	if len(text) > core.MaxRulesText {
+		return core.Rules{}, core.Errorf(core.Invalid, "rules are %d bytes, the limit is %d", len(text), core.MaxRulesText)
 	}
-	r := DefaultRules()
+	r := core.DefaultRules()
 	if err := json.Unmarshal([]byte(text), &r); err != nil {
-		return Rules{}, fmt.Errorf("rules: %w", err)
+		return core.Rules{}, fmt.Errorf("rules: %w", err)
 	}
 	return normalizeStoredRules(r), nil
 }
 
-func normalizeStoredRules(r Rules) Rules {
+func normalizeStoredRules(r core.Rules) core.Rules {
 	if r.Verify == nil {
 		r.Verify = []string{}
 	}
@@ -1059,11 +1046,11 @@ func normalizeStoredRules(r Rules) Rules {
 		r.Visibility = "private"
 	}
 	if r.Parallel == 0 {
-		r.Parallel = DefaultRules().Parallel
+		r.Parallel = core.DefaultRules().Parallel
 	}
 	// A file exported before review rounds has no maxReviewRounds; read it as s.rules does.
 	if r.MaxReviewRounds == 0 {
-		r.MaxReviewRounds = DefaultRules().MaxReviewRounds
+		r.MaxReviewRounds = core.DefaultRules().MaxReviewRounds
 	}
 	return r
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store"
@@ -88,7 +89,7 @@ type syncEnv struct {
 	plain  string // a card linked to no issue
 }
 
-var ada = store.Actor{Kind: "human", Name: "ada"}
+var ada = core.Actor{Kind: "human", Name: "ada"}
 
 func newSyncEnv(t *testing.T) *syncEnv {
 	t.Helper()
@@ -99,16 +100,16 @@ func newSyncEnv(t *testing.T) *syncEnv {
 	raw := openStoreAt(t, filepath.Join(t.TempDir(), "cardout.db"), store.WithSecret(box))
 	ctx := context.Background()
 	token := ownToken
-	repo, err := raw.CreateRepo(ctx, store.NewRepo{URL: "https://github.com/octo/issues", Token: &token})
+	repo, err := raw.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/issues", Token: &token})
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := raw.ImportIssues(ctx, repo.Hash, []store.NewIssue{{
-		Issue: store.Issue{Number: 4, URL: "https://github.com/octo/issues/issues/4"}, Type: "task", Subject: "crash"}}, ada)
+	out, err := raw.ImportIssues(ctx, repo.Hash, []core.NewIssue{{
+		Issue: core.Issue{Number: 4, URL: "https://github.com/octo/issues/issues/4"}, Type: "task", Subject: "crash"}}, ada)
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain, err := raw.CreateCard(ctx, store.NewCard{Repo: repo.Hash, Type: "task", Subject: "plain"}, ada)
+	plain, err := raw.CreateCard(ctx, core.NewCard{Repo: repo.Hash, Type: "task", Subject: "plain"}, ada)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +127,7 @@ func (e *syncEnv) run(t *testing.T) []string {
 	return e.api.take()
 }
 
-func (e *syncEnv) card(t *testing.T, key string) store.Card {
+func (e *syncEnv) card(t *testing.T, key string) core.Card {
 	t.Helper()
 	c, err := e.st.GetCard(context.Background(), key)
 	if err != nil {
@@ -150,13 +151,13 @@ func TestIssueSyncWritesEachCommentOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	ac := []string{"it starts"}
-	if _, err := e.st.UpdateCard(ctx, e.linked, store.CardPatch{AC: &ac}, ada); err != nil {
+	if _, err := e.st.UpdateCard(ctx, e.linked, core.CardPatch{AC: &ac}, ada); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.st.QueueCard(ctx, e.linked, "", ada); err != nil {
 		t.Fatal(err)
 	}
-	agent := store.Actor{Kind: "agent", Name: "claude-1"}
+	agent := core.Actor{Kind: "agent", Name: "claude-1"}
 	picked, err := e.st.PickCard(ctx, e.linked, nil, agent)
 	if err != nil {
 		t.Fatal(err)
@@ -180,12 +181,12 @@ func TestIssueSyncWritesEachCommentOnce(t *testing.T) {
 func TestIssueSyncSkipsTheReviewRoundNotice(t *testing.T) {
 	e := newSyncEnv(t)
 	ctx := context.Background()
-	agent := store.Actor{Kind: "agent", Name: "claude-1"}
-	if _, _, err := e.st.SyncRules(ctx, e.card(t, e.linked).Repo, []byte("version: 1\nblocked:\n  max_review_rounds: 1\n"), store.SourceAgent, agent); err != nil {
+	agent := core.Actor{Kind: "agent", Name: "claude-1"}
+	if _, _, err := e.st.SyncRules(ctx, e.card(t, e.linked).Repo, []byte("version: 1\nblocked:\n  max_review_rounds: 1\n"), core.SourceAgent, agent); err != nil {
 		t.Fatal(err)
 	}
 	ac := []string{"it starts"}
-	if _, err := e.st.UpdateCard(ctx, e.linked, store.CardPatch{AC: &ac}, ada); err != nil {
+	if _, err := e.st.UpdateCard(ctx, e.linked, core.CardPatch{AC: &ac}, ada); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.st.QueueCard(ctx, e.linked, "", ada); err != nil {
@@ -212,7 +213,7 @@ func TestIssueSyncClosesMergedAsCompleted(t *testing.T) {
 	e := newSyncEnv(t)
 	ctx := context.Background()
 	repo := e.card(t, e.linked).Repo
-	res, err := e.st.MergeReport(ctx, repo, []string{e.linked}, nil, store.Actor{Kind: "agent", Name: "claude-1"})
+	res, err := e.st.MergeReport(ctx, repo, []string{e.linked}, nil, core.Actor{Kind: "agent", Name: "claude-1"})
 	if err != nil || !slices.Equal(res.Merged, []string{e.linked}) {
 		t.Fatalf("MergeReport = %+v, %v", res, err)
 	}
@@ -249,7 +250,7 @@ func TestIssueSyncRetriesAFailureAndShowsIt(t *testing.T) {
 	e := newSyncEnv(t)
 	ctx := context.Background()
 	e.run(t)
-	ch, cancel, _ := e.b.Subscribe(Subscriber{Workspace: store.DefaultWorkspace, Repo: e.card(t, e.linked).Repo})
+	ch, cancel, _ := e.b.Subscribe(Subscriber{Workspace: core.DefaultWorkspace, Repo: e.card(t, e.linked).Repo})
 	defer cancel()
 	e.api.fail = &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork}
 	if _, err := e.st.Comment(ctx, e.linked, "first", ada); err != nil {
@@ -293,13 +294,13 @@ func TestIssueSyncRetriesAFailureAndShowsIt(t *testing.T) {
 }
 
 // render renders a card as the board receives it.
-func render(c store.Card) string { return fmt.Sprintf("%+v %+v", c, *c.Issue.Sync) }
+func render(c core.Card) string { return fmt.Sprintf("%+v %+v", c, *c.Issue.Sync) }
 
 func TestIssueSyncNeedsAWritableGitHubRepo(t *testing.T) {
 	e := newSyncEnv(t)
 	ctx := context.Background()
 	repo := e.card(t, e.linked).Repo
-	if _, err := e.st.UpdateRepo(ctx, repo, store.RepoPatch{SetToken: true}); err != nil {
+	if _, err := e.st.UpdateRepo(ctx, repo, core.RepoPatch{SetToken: true}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.st.Comment(ctx, e.linked, "hello", ada); err != nil {
@@ -344,12 +345,12 @@ func TestServerRunsTheIssueSync(t *testing.T) {
 	st := openStoreAt(t, filepath.Join(t.TempDir(), "cardout.db"), store.WithSecret(box))
 	bg := context.Background()
 	token := ownToken
-	repo, err := st.CreateRepo(bg, store.NewRepo{URL: "https://github.com/octo/issues", Token: &token})
+	repo, err := st.CreateRepo(bg, core.NewRepo{URL: "https://github.com/octo/issues", Token: &token})
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := st.ImportIssues(bg, repo.Hash, []store.NewIssue{{
-		Issue: store.Issue{Number: 4, URL: "https://github.com/octo/issues/issues/4"}, Type: "task", Subject: "crash"}}, ada)
+	out, err := st.ImportIssues(bg, repo.Hash, []core.NewIssue{{
+		Issue: core.Issue{Number: 4, URL: "https://github.com/octo/issues/issues/4"}, Type: "task", Subject: "crash"}}, ada)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -405,11 +406,11 @@ func TestActorNameCodeSpan(t *testing.T) {
 		"`@x`":      "`` `@x` ``",
 		"x``y @all": "```x``y @all```",
 	} {
-		if got := actorName(store.Actor{Kind: "human", Name: name}); got != want {
+		if got := actorName(core.Actor{Kind: "human", Name: name}); got != want {
 			t.Errorf("actorName(%q) = %q, want %q", name, got, want)
 		}
 	}
-	if got := actorName(store.Actor{Kind: "agent", Name: "c`1"}); got != "agent ``c`1``" {
+	if got := actorName(core.Actor{Kind: "agent", Name: "c`1"}); got != "agent ``c`1``" {
 		t.Errorf("agent actorName = %q", got)
 	}
 }

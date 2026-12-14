@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 func TestBoardRoundTrip(t *testing.T) {
@@ -18,15 +20,15 @@ func TestBoardRoundTrip(t *testing.T) {
 	s := openConfig(t, cfg, WithSecret(testBox(t, strings.Repeat("m", 32))), WithClock(clock.now))
 	s.rand = hashRand("AB12CD34")
 	token := "ghp_secret_board"
-	repo, err := s.CreateRepo(ctx, NewRepo{URL: "https://github.com/cmj/board-export", Name: "Board", Token: &token})
+	repo, err := s.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/cmj/board-export", Name: "Board", Token: &token})
 	if err != nil {
 		t.Fatal(err)
 	}
-	ada := Actor{Kind: "human", Name: "ada"}
-	bot := Actor{Kind: "agent", Name: "bot"}
-	epic := mustCreate(t, s, NewCard{Repo: repo.Hash, Type: "story", Subject: "epic", Summary: "the epic"})
+	ada := core.Actor{Kind: "human", Name: "ada"}
+	bot := core.Actor{Kind: "agent", Name: "bot"}
+	epic := mustCreate(t, s, core.NewCard{Repo: repo.Hash, Type: "story", Subject: "epic", Summary: "the epic"})
 	agent, model := "bot", "grok-4"
-	task := mustCreate(t, s, NewCard{
+	task := mustCreate(t, s, core.NewCard{
 		Repo: repo.Hash, Type: "task", Subject: "ship", Summary: "move the board",
 		AC: []string{"cards match", "activity matches"}, Parent: &epic.Key,
 		Agent: &agent, Model: &model,
@@ -70,11 +72,11 @@ func TestBoardRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	rules := []byte("version: 1\nagents:\n  language: zh-TW\n  parallel: 2\n")
-	if _, _, err := s.SyncRules(ctx, repo.Hash, rules, SourceAgent, bot); err != nil {
+	if _, _, err := s.SyncRules(ctx, repo.Hash, rules, core.SourceAgent, bot); err != nil {
 		t.Fatal(err)
 	}
-	imported, err := s.ImportIssues(ctx, repo.Hash, []NewIssue{{
-		Issue: Issue{Number: 7, URL: "https://github.com/cmj/board-export/issues/7"}, Type: "bug", Subject: "from an issue",
+	imported, err := s.ImportIssues(ctx, repo.Hash, []core.NewIssue{{
+		Issue: core.Issue{Number: 7, URL: "https://github.com/cmj/board-export/issues/7"}, Type: "bug", Subject: "from an issue",
 	}}, ada)
 	if err != nil || len(imported.Imported) != 1 {
 		t.Fatalf("ImportIssues = %+v, %v", imported, err)
@@ -86,8 +88,8 @@ func TestBoardRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	cursor := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	if err := s.SetRepoRead(ctx, repo.Hash, RepoRead{
-		Status: ReadOK, DefaultBranch: "main", CursorSHA: sha, CursorAt: &cursor,
+	if err := s.SetRepoRead(ctx, repo.Hash, core.RepoRead{
+		Status: core.ReadOK, DefaultBranch: "main", CursorSHA: sha, CursorAt: &cursor,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +152,7 @@ func TestBoardRoundTrip(t *testing.T) {
 		t.Fatalf("activity = %+v", got.Activity)
 	}
 	linked, err := dst.GetCard(ctx, imported.Imported[0].Key)
-	if err != nil || linked.Issue == nil || *linked.Issue != (Issue{Number: 7, URL: "https://github.com/cmj/board-export/issues/7"}) {
+	if err != nil || linked.Issue == nil || *linked.Issue != (core.Issue{Number: 7, URL: "https://github.com/cmj/board-export/issues/7"}) {
 		t.Fatalf("imported issue card = %+v, %v", linked, err)
 	}
 	rulesOut, err := dst.GetRules(ctx, repo.Hash)
@@ -165,7 +167,7 @@ func TestBoardRoundTrip(t *testing.T) {
 		t.Fatalf("repos = %+v, %v", repos, err)
 	}
 
-	if _, err := dst.ImportBoard(ctx, exported, OnConflictRefuse); CodeOf(err) != Conflict || !strings.Contains(err.Error(), repo.Hash) {
+	if _, err := dst.ImportBoard(ctx, exported, OnConflictRefuse); core.CodeOf(err) != core.Conflict || !strings.Contains(err.Error(), repo.Hash) {
 		t.Fatalf("refuse = %v", err)
 	}
 	same, err := dst.ExportBoard(ctx)
@@ -207,7 +209,7 @@ func TestBoardRoundTrip(t *testing.T) {
 			c.DependsOn[j] = "CO-DEADBEEF-" + d[strings.LastIndex(d, "-")+1:]
 		}
 	}
-	if _, err := dst.ImportBoard(ctx, clash, OnConflictReplace); CodeOf(err) != Conflict || !strings.Contains(err.Error(), "URL") {
+	if _, err := dst.ImportBoard(ctx, clash, OnConflictReplace); core.CodeOf(err) != core.Conflict || !strings.Contains(err.Error(), "URL") {
 		t.Fatalf("url clash = %v", err)
 	}
 
@@ -215,11 +217,11 @@ func TestBoardRoundTrip(t *testing.T) {
 	extra := BoardFile{
 		Format: BoardFormat, Version: BoardVersion, ExportedAt: at,
 		Repositories: []BoardRepo{{
-			Hash: "00ABCDEF", Name: "extra", NextID: 2, ReadStatus: ReadUnknown,
+			Hash: "00ABCDEF", Name: "extra", NextID: 2, ReadStatus: core.ReadUnknown,
 			Cards: []BoardCard{{
 				Key: "CO-00ABCDEF-1", ID: 1, Type: "task", Status: "initial", Subject: "extra",
 				Summary: "", AC: []string{}, Rank: 1, CreatedAt: at, UpdatedAt: at,
-				Activity: []Event{{At: at, Actor: ada, Kind: "created", Text: "Created task"}},
+				Activity: []core.Event{{At: at, Actor: ada, Kind: "created", Text: "Created task"}},
 			}},
 		}},
 	}
@@ -237,32 +239,32 @@ func TestBoardRoundTrip(t *testing.T) {
 func TestBoardRejectsBadFiles(t *testing.T) {
 	at := "2026-06-01T00:00:00.000Z"
 	if _, err := ReadBoard(strings.NewReader(
-		`{"format":"cardout-board","version":1,"exportedAt":"` + at + `","repositories":[],"token":"x"}`)); CodeOf(err) != Invalid {
+		`{"format":"cardout-board","version":1,"exportedAt":"` + at + `","repositories":[],"token":"x"}`)); core.CodeOf(err) != core.Invalid {
 		t.Fatalf("unknown field = %v", err)
 	}
 	s := open(t)
 	bad := BoardFile{Format: "nope", Version: 1, ExportedAt: at}
-	if _, err := s.ImportBoard(context.Background(), bad, OnConflictRefuse); CodeOf(err) != Invalid {
+	if _, err := s.ImportBoard(context.Background(), bad, OnConflictRefuse); core.CodeOf(err) != core.Invalid {
 		t.Fatalf("format = %v", err)
 	}
 	bad.Format = BoardFormat
 	bad.Version = BoardVersion + 1
-	if _, err := s.ImportBoard(context.Background(), bad, OnConflictRefuse); CodeOf(err) != Invalid {
+	if _, err := s.ImportBoard(context.Background(), bad, OnConflictRefuse); core.CodeOf(err) != core.Invalid {
 		t.Fatalf("version = %v", err)
 	}
-	if _, err := s.ImportBoard(context.Background(), BoardFile{Format: BoardFormat, Version: 1, ExportedAt: at}, "merge"); CodeOf(err) != Invalid {
+	if _, err := s.ImportBoard(context.Background(), BoardFile{Format: BoardFormat, Version: 1, ExportedAt: at}, "merge"); core.CodeOf(err) != core.Invalid {
 		t.Fatalf("on-conflict = %v", err)
 	}
 }
 
 func TestBoardRejectsBadStacks(t *testing.T) {
 	at := "2026-06-01T00:00:00.000Z"
-	ada := Actor{Kind: "human", Name: "ada"}
+	ada := core.Actor{Kind: "human", Name: "ada"}
 	card := func(id int, stacked string) BoardCard {
 		c := BoardCard{
 			Key: fmt.Sprintf("CO-00ABCDEF-%d", id), ID: id, Type: "task", Status: "initial", Subject: "s",
 			AC: []string{}, Rank: id, CreatedAt: at, UpdatedAt: at,
-			Activity: []Event{{At: at, Actor: ada, Kind: "created", Text: "Created task"}},
+			Activity: []core.Event{{At: at, Actor: ada, Kind: "created", Text: "Created task"}},
 		}
 		if stacked != "" {
 			c.StackedOn = &stacked
@@ -277,9 +279,9 @@ func TestBoardRejectsBadStacks(t *testing.T) {
 		"cycle":   {card(1, "CO-00ABCDEF-3"), card(2, "CO-00ABCDEF-1"), card(3, "CO-00ABCDEF-2")},
 	} {
 		b := BoardFile{Format: BoardFormat, Version: BoardVersion, ExportedAt: at, Repositories: []BoardRepo{{
-			Hash: "00ABCDEF", Name: "x", NextID: 10, ReadStatus: ReadUnknown, Cards: cards,
+			Hash: "00ABCDEF", Name: "x", NextID: 10, ReadStatus: core.ReadUnknown, Cards: cards,
 		}}}
-		if _, err := open(t).ImportBoard(context.Background(), b, OnConflictRefuse); CodeOf(err) != Invalid || !strings.Contains(err.Error(), "stackedOn") {
+		if _, err := open(t).ImportBoard(context.Background(), b, OnConflictRefuse); core.CodeOf(err) != core.Invalid || !strings.Contains(err.Error(), "stackedOn") {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
@@ -287,12 +289,12 @@ func TestBoardRejectsBadStacks(t *testing.T) {
 
 func TestBoardRejectsBadDepends(t *testing.T) {
 	at := "2026-06-01T00:00:00.000Z"
-	ada := Actor{Kind: "human", Name: "ada"}
+	ada := core.Actor{Kind: "human", Name: "ada"}
 	card := func(id int, deps ...string) BoardCard {
 		return BoardCard{
 			Key: fmt.Sprintf("CO-00ABCDEF-%d", id), ID: id, Type: "task", Status: "initial", Subject: "s",
 			AC: []string{}, Rank: id, CreatedAt: at, UpdatedAt: at, DependsOn: deps,
-			Activity: []Event{{At: at, Actor: ada, Kind: "created", Text: "Created task"}},
+			Activity: []core.Event{{At: at, Actor: ada, Kind: "created", Text: "Created task"}},
 		}
 	}
 	epic := func(id int, deps ...string) BoardCard { c := card(id, deps...); c.Type = "epic"; return c }
@@ -306,14 +308,14 @@ func TestBoardRejectsBadDepends(t *testing.T) {
 		"cycle":   {card(1, "CO-00ABCDEF-3"), card(2, "CO-00ABCDEF-1"), card(3, "CO-00ABCDEF-4", "CO-00ABCDEF-2"), card(4)},
 	} {
 		b := BoardFile{Format: BoardFormat, Version: BoardVersion, ExportedAt: at, Repositories: []BoardRepo{{
-			Hash: "00ABCDEF", Name: "x", NextID: 10, ReadStatus: ReadUnknown, Cards: cards,
+			Hash: "00ABCDEF", Name: "x", NextID: 10, ReadStatus: core.ReadUnknown, Cards: cards,
 		}}}
-		if _, err := open(t).ImportBoard(context.Background(), b, OnConflictRefuse); CodeOf(err) != Invalid || !strings.Contains(err.Error(), "dependsOn") {
+		if _, err := open(t).ImportBoard(context.Background(), b, OnConflictRefuse); core.CodeOf(err) != core.Invalid || !strings.Contains(err.Error(), "dependsOn") {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
 	diamond := BoardFile{Format: BoardFormat, Version: BoardVersion, ExportedAt: at, Repositories: []BoardRepo{{
-		Hash: "00ABCDEF", Name: "x", NextID: 10, ReadStatus: ReadUnknown,
+		Hash: "00ABCDEF", Name: "x", NextID: 10, ReadStatus: core.ReadUnknown,
 		Cards: []BoardCard{card(1, "CO-00ABCDEF-2", "CO-00ABCDEF-3"), card(2, "CO-00ABCDEF-4"), card(3, "CO-00ABCDEF-4"), card(4)},
 	}}}
 	if _, err := open(t).ImportBoard(context.Background(), diamond, OnConflictRefuse); err != nil {
@@ -332,7 +334,7 @@ func boardJSON(t *testing.T, b BoardFile) string {
 
 func TestBoardRejectsNegativeCounters(t *testing.T) {
 	at := "2026-06-01T00:00:00.000Z"
-	ada := Actor{Kind: "human", Name: "ada"}
+	ada := core.Actor{Kind: "human", Name: "ada"}
 	for name, set := range map[string]func(*BoardCard){
 		"verifyFailures": func(c *BoardCard) { c.VerifyFailures = -1 },
 		"reviewRounds":   func(c *BoardCard) { c.ReviewRounds = -1 },
@@ -341,13 +343,13 @@ func TestBoardRejectsNegativeCounters(t *testing.T) {
 		c := BoardCard{
 			Key: "CO-00ABCDEF-1", ID: 1, Type: "task", Status: "initial", Subject: "s",
 			AC: []string{}, Rank: 1, CreatedAt: at, UpdatedAt: at,
-			Activity: []Event{{At: at, Actor: ada, Kind: "created", Text: "Created task"}},
+			Activity: []core.Event{{At: at, Actor: ada, Kind: "created", Text: "Created task"}},
 		}
 		set(&c)
 		b := BoardFile{Format: BoardFormat, Version: BoardVersion, ExportedAt: at, Repositories: []BoardRepo{{
-			Hash: "00ABCDEF", Name: "x", NextID: 10, ReadStatus: ReadUnknown, Cards: []BoardCard{c},
+			Hash: "00ABCDEF", Name: "x", NextID: 10, ReadStatus: core.ReadUnknown, Cards: []BoardCard{c},
 		}}}
-		if _, err := open(t).ImportBoard(context.Background(), b, OnConflictRefuse); CodeOf(err) != Invalid || !strings.Contains(err.Error(), "negative counter") {
+		if _, err := open(t).ImportBoard(context.Background(), b, OnConflictRefuse); core.CodeOf(err) != core.Invalid || !strings.Contains(err.Error(), "negative counter") {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
@@ -359,11 +361,11 @@ func TestBoardKeepsWorkspace(t *testing.T) {
 	src := openStore(t, WithGitHosts([]string{"github.com", "example.invalid"}))
 	acme := addWorkspace(t, src, "acme")
 	src.rand = hashRand("0000AC4E", "00000DEF")
-	inAcme, err := src.CreateRepo(ctx, NewRepo{URL: testURL("0000AC4E"), Name: "acme", Workspace: acme})
+	inAcme, err := src.CreateRepo(ctx, core.NewRepo{URL: testURL("0000AC4E"), Name: "acme", Workspace: acme})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := src.CreateRepo(ctx, NewRepo{URL: testURL("00000DEF"), Name: "default"}); err != nil {
+	if _, err := src.CreateRepo(ctx, core.NewRepo{URL: testURL("00000DEF"), Name: "default"}); err != nil {
 		t.Fatal(err)
 	}
 	file, err := src.ExportBoard(ctx)
@@ -384,7 +386,7 @@ func TestBoardKeepsWorkspace(t *testing.T) {
 
 	dst := open(t)
 	_, err = dst.ImportBoard(ctx, file, OnConflictRefuse)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	if !strings.Contains(err.Error(), "unknown workspace acme; create it first") {
 		t.Fatalf("unknown workspace = %v", err)
 	}
@@ -401,7 +403,7 @@ func TestBoardKeepsWorkspace(t *testing.T) {
 		if got := repoWorkspace(t, dst, inAcme.Hash); got != there {
 			t.Fatalf("%s: acme repo in workspace %d, want %d", mode, got, there)
 		}
-		if got := repoWorkspace(t, dst, "00000DEF"); got != DefaultWorkspace {
+		if got := repoWorkspace(t, dst, "00000DEF"); got != core.DefaultWorkspace {
 			t.Fatalf("%s: default repo in workspace %d", mode, got)
 		}
 	}
@@ -415,7 +417,7 @@ func TestBoardKeepsWorkspace(t *testing.T) {
 	}
 	for _, mode := range []string{OnConflictRefuse, OnConflictReplace} {
 		_, err := dst.ImportBoard(ctx, moved, mode)
-		wantCode(t, err, Conflict)
+		wantCode(t, err, core.Conflict)
 		if want := "repository " + inAcme.Hash + " belongs to workspace acme, file says other"; !strings.Contains(err.Error(), want) {
 			t.Fatalf("%s: %v", mode, err)
 		}
@@ -434,14 +436,14 @@ func TestBoardURLClashesPerWorkspace(t *testing.T) {
 	url := testURL("0000000A")
 	at := "2026-06-01T00:00:00.000Z"
 	b := BoardFile{Format: BoardFormat, Version: BoardVersion, ExportedAt: at, Repositories: []BoardRepo{{
-		Hash: "0000000B", Workspace: "acme", Name: "b", NextID: 1, URL: &url, ReadStatus: ReadUnknown,
+		Hash: "0000000B", Workspace: "acme", Name: "b", NextID: 1, URL: &url, ReadStatus: core.ReadUnknown,
 	}}}
 	if _, err := s.ImportBoard(ctx, b, OnConflictRefuse); err != nil {
 		t.Fatalf("same URL in another workspace: %v", err)
 	}
 	b.Repositories[0].Hash, b.Repositories[0].Workspace = "0000000C", ""
 	_, err := s.ImportBoard(ctx, b, OnConflictReplace)
-	wantCode(t, err, Conflict)
+	wantCode(t, err, core.Conflict)
 	if !strings.Contains(err.Error(), "URL") || strings.Contains(err.Error(), "--on-conflict") {
 		t.Fatalf("url clash = %v", err)
 	}
@@ -450,8 +452,8 @@ func TestBoardURLClashesPerWorkspace(t *testing.T) {
 	dst := open(t)
 	addWorkspace(t, dst, "acme")
 	both := BoardFile{Format: BoardFormat, Version: BoardVersion, ExportedAt: at, Repositories: []BoardRepo{
-		{Hash: "0000000D", Name: "d", NextID: 1, URL: &url, ReadStatus: ReadUnknown},
-		{Hash: "0000000E", Workspace: "acme", Name: "e", NextID: 1, URL: &url, ReadStatus: ReadUnknown},
+		{Hash: "0000000D", Name: "d", NextID: 1, URL: &url, ReadStatus: core.ReadUnknown},
+		{Hash: "0000000E", Workspace: "acme", Name: "e", NextID: 1, URL: &url, ReadStatus: core.ReadUnknown},
 	}}
 	if _, err := dst.ImportBoard(ctx, both, OnConflictRefuse); err != nil {
 		t.Fatalf("same URL in two workspaces of one file: %v", err)
@@ -459,7 +461,7 @@ func TestBoardURLClashesPerWorkspace(t *testing.T) {
 	both.Repositories[1].Workspace = "default"
 	both.Repositories[0].Hash, both.Repositories[1].Hash = "0000000F", "00000010"
 	_, err = open(t).ImportBoard(ctx, both, OnConflictRefuse)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	if !strings.Contains(err.Error(), "is used by") {
 		t.Fatalf("same URL twice in one workspace: %v", err)
 	}
@@ -488,10 +490,10 @@ func TestBoardVersions(t *testing.T) {
 	if _, err := s.ImportBoard(ctx, b, OnConflictRefuse); err != nil {
 		t.Fatalf("version 2: %v", err)
 	}
-	if got := repoWorkspace(t, s, "00ABCDEF"); got != DefaultWorkspace {
+	if got := repoWorkspace(t, s, "00ABCDEF"); got != core.DefaultWorkspace {
 		t.Fatalf("version 2 repo in workspace %d", got)
 	}
-	if r, err := s.GetRules(ctx, "00ABCDEF"); err != nil || r.MaxReviewRounds != DefaultRules().MaxReviewRounds {
+	if r, err := s.GetRules(ctx, "00ABCDEF"); err != nil || r.MaxReviewRounds != core.DefaultRules().MaxReviewRounds {
 		t.Fatalf("rules = %+v, %v", r, err)
 	}
 	for _, version := range []int{LegacyBoardVersion, 2} {
@@ -500,7 +502,7 @@ func TestBoardVersions(t *testing.T) {
 		named.Repositories = slices.Clone(b.Repositories)
 		named.Repositories[0].Workspace = "default"
 		_, err := open(t).ImportBoard(ctx, named, OnConflictRefuse)
-		wantCode(t, err, Invalid)
+		wantCode(t, err, core.Invalid)
 		if !strings.Contains(err.Error(), "names a workspace") {
 			t.Fatalf("version %d with a workspace: %v", version, err)
 		}
@@ -510,27 +512,27 @@ func TestBoardVersions(t *testing.T) {
 // TestBoardRejectsBadRules: a file's rules keep the ranges .cardout.yaml has.
 func TestBoardRejectsBadRules(t *testing.T) {
 	at := "2026-06-01T00:00:00.000Z"
-	for name, set := range map[string]func(*Rules){
-		"handleTimeMinutes":      func(r *Rules) { r.HandleTime = -5 },
-		"maxRetries":             func(r *Rules) { r.MaxRetries = 21 },
-		"maxReviewRounds":        func(r *Rules) { r.MaxReviewRounds = -1 },
-		"mergeIntervalMinutes":   func(r *Rules) { r.MergeInterval = 24*60 + 1 },
-		"mergeLimit":             func(r *Rules) { r.MergeLimit = 101 },
-		"parallel":               func(r *Rules) { r.Parallel = 9 },
-		"defaultBranch":          func(r *Rules) { r.DefaultBranch = "rel 1" },
-		`defaultBranch "$(id)"`:  func(r *Rules) { r.DefaultBranch = "$(id)" },
-		"defaultBranch \"`id`\"": func(r *Rules) { r.DefaultBranch = "`id`" },
-		`defaultBranch "a;b"`:    func(r *Rules) { r.DefaultBranch = "a;b" },
-		`defaultBranch "rel@1"`:  func(r *Rules) { r.DefaultBranch = "rel@1" },
+	for name, set := range map[string]func(*core.Rules){
+		"handleTimeMinutes":      func(r *core.Rules) { r.HandleTime = -5 },
+		"maxRetries":             func(r *core.Rules) { r.MaxRetries = 21 },
+		"maxReviewRounds":        func(r *core.Rules) { r.MaxReviewRounds = -1 },
+		"mergeIntervalMinutes":   func(r *core.Rules) { r.MergeInterval = 24*60 + 1 },
+		"mergeLimit":             func(r *core.Rules) { r.MergeLimit = 101 },
+		"parallel":               func(r *core.Rules) { r.Parallel = 9 },
+		"defaultBranch":          func(r *core.Rules) { r.DefaultBranch = "rel 1" },
+		`defaultBranch "$(id)"`:  func(r *core.Rules) { r.DefaultBranch = "$(id)" },
+		"defaultBranch \"`id`\"": func(r *core.Rules) { r.DefaultBranch = "`id`" },
+		`defaultBranch "a;b"`:    func(r *core.Rules) { r.DefaultBranch = "a;b" },
+		`defaultBranch "rel@1"`:  func(r *core.Rules) { r.DefaultBranch = "rel@1" },
 	} {
-		rules := DefaultRules()
+		rules := core.DefaultRules()
 		set(&rules)
 		b := BoardFile{Format: BoardFormat, Version: BoardVersion, ExportedAt: at, Repositories: []BoardRepo{{
-			Hash: "00ABCDEF", Name: "x", NextID: 1, ReadStatus: ReadUnknown,
+			Hash: "00ABCDEF", Name: "x", NextID: 1, ReadStatus: core.ReadUnknown,
 			Rules: &rules, RulesSyncedAt: at, RulesSyncedBy: "bot",
 		}}}
 		_, err := open(t).ImportBoard(context.Background(), b, OnConflictRefuse)
-		wantCode(t, err, Invalid)
+		wantCode(t, err, core.Invalid)
 		if !strings.Contains(err.Error(), name) {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -541,17 +543,17 @@ func TestBoardRejectsBadRules(t *testing.T) {
 // stored trimmed, as a created card's is.
 func TestBoardChecksCardText(t *testing.T) {
 	at := "2026-06-01T00:00:00.000Z"
-	ada := Actor{Kind: "human", Name: "ada"}
+	ada := core.Actor{Kind: "human", Name: "ada"}
 	card := func() BoardCard {
 		return BoardCard{
 			Key: "CO-00ABCDEF-1", ID: 1, Type: "task", Status: "initial", Subject: "s",
 			AC: []string{}, Rank: 1, CreatedAt: at, UpdatedAt: at,
-			Activity: []Event{{At: at, Actor: ada, Kind: "created", Text: "Created task"}},
+			Activity: []core.Event{{At: at, Actor: ada, Kind: "created", Text: "Created task"}},
 		}
 	}
 	file := func(c BoardCard) BoardFile {
 		return BoardFile{Format: BoardFormat, Version: BoardVersion, ExportedAt: at, Repositories: []BoardRepo{{
-			Hash: "00ABCDEF", Name: "x", NextID: 2, ReadStatus: ReadUnknown, Cards: []BoardCard{c},
+			Hash: "00ABCDEF", Name: "x", NextID: 2, ReadStatus: core.ReadUnknown, Cards: []BoardCard{c},
 		}}}
 	}
 	for name, set := range map[string]func(*BoardCard){
@@ -563,7 +565,7 @@ func TestBoardChecksCardText(t *testing.T) {
 		c := card()
 		set(&c)
 		_, err := open(t).ImportBoard(context.Background(), file(c), OnConflictRefuse)
-		wantCode(t, err, Invalid)
+		wantCode(t, err, core.Invalid)
 		if !strings.Contains(err.Error(), name) {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -587,17 +589,17 @@ func TestBoardChecksCardText(t *testing.T) {
 // TestBoardKeepsLegacyBranches: a branch stored before 10b574d tightened the check still imports.
 func TestBoardKeepsLegacyBranches(t *testing.T) {
 	at := "2026-06-01T00:00:00.000Z"
-	ada := Actor{Kind: "human", Name: "ada"}
-	rules := DefaultRules()
+	ada := core.Actor{Kind: "human", Name: "ada"}
+	rules := core.DefaultRules()
 	rules.DefaultBranch = "x..y/"
 	branch := "feature.lock"
 	b := BoardFile{Format: BoardFormat, Version: BoardVersion, ExportedAt: at, Repositories: []BoardRepo{{
-		Hash: "00ABCDEF", Name: "x", NextID: 2, ReadStatus: ReadUnknown,
+		Hash: "00ABCDEF", Name: "x", NextID: 2, ReadStatus: core.ReadUnknown,
 		Rules: &rules, RulesSyncedAt: at, RulesSyncedBy: "bot",
 		Cards: []BoardCard{{
 			Key: "CO-00ABCDEF-1", ID: 1, Type: "task", Status: "initial", Subject: "s",
 			AC: []string{}, Rank: 1, CreatedAt: at, UpdatedAt: at, Branch: &branch,
-			Activity: []Event{{At: at, Actor: ada, Kind: "created", Text: "Created task"}},
+			Activity: []core.Event{{At: at, Actor: ada, Kind: "created", Text: "Created task"}},
 		}},
 	}}}
 	s := open(t)
@@ -633,7 +635,7 @@ func TestBoardBlockCause(t *testing.T) {
 	if _, err := dst.ImportBoard(ctx, exported, OnConflictRefuse); err != nil {
 		t.Fatal(err)
 	}
-	wantCause(t, getCard(t, dst, ka(3)), BlockMissingAC)
+	wantCause(t, getCard(t, dst, ka(3)), core.BlockMissingAC)
 	again, err := dst.ExportBoard(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -665,7 +667,7 @@ func TestBoardBlockCause(t *testing.T) {
 	if _, err := dst.ImportBoard(ctx, legacy, OnConflictRefuse); err != nil {
 		t.Fatal(err)
 	}
-	wantCause(t, getCard(t, dst, ka(3)), BlockUnknown)
+	wantCause(t, getCard(t, dst, ka(3)), core.BlockUnknown)
 	wantCause(t, getCard(t, dst, ka(1)), "")
 	var stored *string
 	if err := dst.db.QueryRow(dst.q("SELECT block_cause FROM cards WHERE key = ?"), ka(1)).Scan(&stored); err != nil || stored != nil {
@@ -678,7 +680,7 @@ func TestBoardBlockCause(t *testing.T) {
 		}
 	}
 	_, err = open(t).ImportBoard(ctx, exported, OnConflictRefuse)
-	wantCode(t, err, Invalid)
+	wantCode(t, err, core.Invalid)
 	if !strings.Contains(err.Error(), "block cause bored") {
 		t.Fatalf("bad cause = %v", err)
 	}

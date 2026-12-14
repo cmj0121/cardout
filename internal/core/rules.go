@@ -1,4 +1,6 @@
-package store
+// The rules of a repository: parsing .cardout.yaml, its defaults and merging the two.
+
+package core
 
 import (
 	"regexp"
@@ -35,6 +37,12 @@ type Rules struct {
 
 // MaxRulesText is the largest .cardout.yaml accepted, in bytes.
 const MaxRulesText = 64 << 10
+
+// Sources of a rules sync.
+const (
+	SourceRemote = "remote" // read by the server
+	SourceAgent  = "agent"  // MCP payload; kept while the default branch has no .cardout.yaml
+)
 
 func DefaultRules() Rules {
 	return Rules{
@@ -109,11 +117,11 @@ var languagePattern = regexp.MustCompile(`^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$`)
 // parseLanguage checks a BCP 47 language tag and returns its canonical form, such as zh-TW.
 func parseLanguage(text string) (string, error) {
 	if len(text) > 35 || !languagePattern.MatchString(text) {
-		return "", fail(Invalid, "agents.language must be a language tag such as en or zh-TW")
+		return "", Errorf(Invalid, "agents.language must be a language tag such as en or zh-TW")
 	}
 	tag, err := language.Parse(text)
 	if err != nil || tag == language.Und {
-		return "", fail(Invalid, "agents.language must be a language tag such as en or zh-TW")
+		return "", Errorf(Invalid, "agents.language must be a language tag such as en or zh-TW")
 	}
 	return tag.String(), nil
 }
@@ -127,15 +135,15 @@ const MaxSkills = 20
 // parseSkills checks the agents.skills names, keeping their order.
 func parseSkills(names []string) ([]string, error) {
 	if len(names) > MaxSkills {
-		return nil, fail(Invalid, "agents.skills has %d items, the limit is %d", len(names), MaxSkills)
+		return nil, Errorf(Invalid, "agents.skills has %d items, the limit is %d", len(names), MaxSkills)
 	}
 	skills := make([]string, 0, len(names))
 	for _, name := range names {
 		if !skillPattern.MatchString(name) {
-			return nil, fail(Invalid, "agents.skills must list skill names of 1..100 [A-Za-z0-9_:/-], such as wisdom:code")
+			return nil, Errorf(Invalid, "agents.skills must list skill names of 1..100 [A-Za-z0-9_:/-], such as wisdom:code")
 		}
 		if slices.Contains(skills, name) {
-			return nil, fail(Invalid, "agents.skills lists %s twice", name)
+			return nil, Errorf(Invalid, "agents.skills lists %s twice", name)
 		}
 		skills = append(skills, name)
 	}
@@ -156,14 +164,14 @@ func ParseRules(text []byte) (yamlHash, name string, r Rules, err error) {
 // parseFile decodes rules text strictly and checks its size and version.
 func parseFile(text []byte) (rulesFile, error) {
 	if len(text) > MaxRulesText {
-		return rulesFile{}, fail(Invalid, "rules are %d bytes, the limit is %d", len(text), MaxRulesText)
+		return rulesFile{}, Errorf(Invalid, "rules are %d bytes, the limit is %d", len(text), MaxRulesText)
 	}
 	var f rulesFile
 	if err := yaml.UnmarshalWithOptions(text, &f, yaml.Strict()); err != nil {
-		return rulesFile{}, fail(Invalid, "bad rules: %s", yaml.FormatError(err, false, false))
+		return rulesFile{}, Errorf(Invalid, "bad rules: %s", yaml.FormatError(err, false, false))
 	}
 	if f.Version == nil || *f.Version != 1 {
-		return rulesFile{}, fail(Invalid, "rules version must be 1")
+		return rulesFile{}, Errorf(Invalid, "rules version must be 1")
 	}
 	return f, nil
 }
@@ -171,12 +179,12 @@ func parseFile(text []byte) (rulesFile, error) {
 // apply checks every key the file sets and lays them over the built-in defaults.
 func (f rulesFile) apply() (yamlHash, name string, r Rules, err error) {
 	if f.Repo != nil {
-		if s, ok := f.Repo.Hash.(string); ok && hashPattern.MatchString(strings.ToUpper(s)) {
+		if s, ok := f.Repo.Hash.(string); ok && ValidHash(strings.ToUpper(s)) {
 			yamlHash = strings.ToUpper(s)
 		}
 	}
 	if f.Repo != nil && f.Repo.Name != nil {
-		if name, err = requireText(*f.Repo.Name, "repo.name", MaxRepoName); err != nil {
+		if name, err = RequireText(*f.Repo.Name, "repo.name", MaxRepoName); err != nil {
 			return "", "", Rules{}, err
 		}
 	}
@@ -184,26 +192,26 @@ func (f rulesFile) apply() (yamlHash, name string, r Rules, err error) {
 	if f.Git != nil {
 		if v := f.Git.DefaultBranch; v != nil {
 			if !validBranch(*v) {
-				return "", "", Rules{}, fail(Invalid, "git.default_branch must be a safe branch name of [A-Za-z0-9._/-]")
+				return "", "", Rules{}, Errorf(Invalid, "git.default_branch must be a safe branch name of [A-Za-z0-9._/-]")
 			}
-			if err := maxRunes(*v, "git.default_branch", MaxBranch); err != nil {
+			if err := CheckLength(*v, "git.default_branch", MaxBranch); err != nil {
 				return "", "", Rules{}, err
 			}
 			r.DefaultBranch = *v
 		}
 		if v := f.Git.Trailer; v != nil {
 			if !trailerPattern.MatchString(*v) || utf8.RuneCountInString(*v) > 64 {
-				return "", "", Rules{}, fail(Invalid, "git.trailer must be 1..64 of [A-Za-z0-9-]")
+				return "", "", Rules{}, Errorf(Invalid, "git.trailer must be 1..64 of [A-Za-z0-9-]")
 			}
 			r.Trailer = *v
 		}
 	}
 	if f.Verify != nil {
 		if len(*f.Verify) > 20 {
-			return "", "", Rules{}, fail(Invalid, "verify has %d items, the limit is 20", len(*f.Verify))
+			return "", "", Rules{}, Errorf(Invalid, "verify has %d items, the limit is 20", len(*f.Verify))
 		}
 		for _, cmd := range *f.Verify {
-			c, err := requireText(cmd, "verify command", 1000)
+			c, err := RequireText(cmd, "verify command", 1000)
 			if err != nil {
 				return "", "", Rules{}, err
 			}
@@ -213,13 +221,13 @@ func (f rulesFile) apply() (yamlHash, name string, r Rules, err error) {
 	if b := f.Blocked; b != nil {
 		if b.MaxRetries != nil {
 			if *b.MaxRetries < 1 || *b.MaxRetries > 20 {
-				return "", "", Rules{}, fail(Invalid, "blocked.max_retries must be 1..20")
+				return "", "", Rules{}, Errorf(Invalid, "blocked.max_retries must be 1..20")
 			}
 			r.MaxRetries = *b.MaxRetries
 		}
 		if b.MaxReviewRounds != nil {
 			if *b.MaxReviewRounds < 1 || *b.MaxReviewRounds > 20 {
-				return "", "", Rules{}, fail(Invalid, "blocked.max_review_rounds must be 1..20")
+				return "", "", Rules{}, Errorf(Invalid, "blocked.max_review_rounds must be 1..20")
 			}
 			r.MaxReviewRounds = *b.MaxReviewRounds
 		}
@@ -240,20 +248,20 @@ func (f rulesFile) apply() (yamlHash, name string, r Rules, err error) {
 		}
 		if m.Limit != nil {
 			if *m.Limit < 1 || *m.Limit > 100 {
-				return "", "", Rules{}, fail(Invalid, "merge_check.limit must be 1..100")
+				return "", "", Rules{}, Errorf(Invalid, "merge_check.limit must be 1..100")
 			}
 			r.MergeLimit = *m.Limit
 		}
 	}
 	if f.SEO != nil && f.SEO.Visibility != nil {
 		if v := *f.SEO.Visibility; v != "public" && v != "private" {
-			return "", "", Rules{}, fail(Invalid, "seo.visibility must be public or private")
+			return "", "", Rules{}, Errorf(Invalid, "seo.visibility must be public or private")
 		}
 		r.Visibility = *f.SEO.Visibility
 	}
 	if f.Agents != nil && f.Agents.Parallel != nil {
 		if *f.Agents.Parallel < 1 || *f.Agents.Parallel > 8 {
-			return "", "", Rules{}, fail(Invalid, "agents.parallel must be 1..8")
+			return "", "", Rules{}, Errorf(Invalid, "agents.parallel must be 1..8")
 		}
 		r.Parallel = *f.Agents.Parallel
 	}
@@ -265,7 +273,7 @@ func (f rulesFile) apply() (yamlHash, name string, r Rules, err error) {
 		case "merge", "rebase", "squash":
 			r.MergeMethod = *f.Agents.MergeMethod
 		default:
-			return "", "", Rules{}, fail(Invalid, "agents.merge_method must be merge, rebase or squash")
+			return "", "", Rules{}, Errorf(Invalid, "agents.merge_method must be merge, rebase or squash")
 		}
 	}
 	if f.Agents != nil && f.Agents.AutoQueuedBy != nil {
@@ -273,7 +281,7 @@ func (f rulesFile) apply() (yamlHash, name string, r Rules, err error) {
 		case "human", "any":
 			r.AutoQueuedBy = *f.Agents.AutoQueuedBy
 		default:
-			return "", "", Rules{}, fail(Invalid, "agents.auto_queued_by must be human or any")
+			return "", "", Rules{}, Errorf(Invalid, "agents.auto_queued_by must be human or any")
 		}
 	}
 	if f.Agents != nil && f.Agents.Language != nil {
@@ -293,7 +301,7 @@ func (f rulesFile) apply() (yamlHash, name string, r Rules, err error) {
 func minutes(text, what string, lo, hi int) (int, error) {
 	d, err := time.ParseDuration(text)
 	if err != nil || d%time.Minute != 0 || d < time.Duration(lo)*time.Minute || d > time.Duration(hi)*time.Minute {
-		return 0, fail(Invalid, "%s must be whole minutes from %dm to %dh", what, lo, hi/60)
+		return 0, Errorf(Invalid, "%s must be whole minutes from %dm to %dh", what, lo, hi/60)
 	}
 	return int(d / time.Minute), nil
 }
@@ -398,14 +406,14 @@ func parseDefaults(text []byte) (rulesFile, error) {
 	switch {
 	case err != nil:
 	case f.Repo != nil:
-		err = fail(Invalid, "repo applies only to a repository's .cardout.yaml")
+		err = Errorf(Invalid, "repo applies only to a repository's .cardout.yaml")
 	case f.Inherit != nil:
-		err = fail(Invalid, "inherit applies only to a repository's .cardout.yaml")
+		err = Errorf(Invalid, "inherit applies only to a repository's .cardout.yaml")
 	default:
 		_, _, _, err = f.apply()
 	}
 	if err != nil {
-		return rulesFile{}, fail(Invalid, "%s: %s", defaultsFile, err.Error())
+		return rulesFile{}, Errorf(Invalid, "%s: %s", defaultsFile, err.Error())
 	}
 	return f, nil
 }
@@ -449,4 +457,13 @@ func MergeRules(defaults, text []byte) (yamlHash, name string, r Rules, sources 
 		}
 	}
 	return yamlHash, name, r, sources, nil
+}
+
+// BuiltInSources is RulesSources for a repository never synced.
+func BuiltInSources() map[string]string {
+	m := make(map[string]string, len(RuleKeys))
+	for _, k := range RuleKeys {
+		m[k] = FromBuiltIn
+	}
+	return m
 }
