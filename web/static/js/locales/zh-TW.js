@@ -543,6 +543,8 @@ export default {
     "GitHub 沒有接受這次登入。請再試一次；如果一直失敗，請檢查伺服器的 GitHub OAuth app 設定。",
   "signin.error.profile":
     "已登入，但 GitHub 沒有回傳你的個人資料。請稍後再試。",
+  "signin.error.deactivated":
+    "你的帳號已在這台伺服器上停用。請聯絡管理員重新啟用，再重新登入。",
   "signin.error.failed": "GitHub 登入失敗。請再試一次。",
 
   // Add repository

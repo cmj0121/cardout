@@ -58,6 +58,7 @@ export const SIGNIN_ERRORS = labelTable("signin.error", [
   "state",
   "exchange",
   "profile",
+  "deactivated",
 ]);
 
 // → the message for a callback error code, or null when there is none.

@@ -58,11 +58,12 @@ type Service struct {
 }
 
 // NewService is the service-mode gate of cfg. au, nil when GitHub sign-in is off, then admits only
-// cfg.Owner and the members of a workspace, and reads a request's scheme as the gate does. assets
+// cfg.Owner, the CardOut admins and the members of a workspace, and reads a request's scheme as the gate does. assets
 // are the board's files, which stay open.
 func NewService(cfg ServiceConfig, au *SignIn, st serviceStore, assets fs.FS, logger zerolog.Logger) *Service {
 	s := &Service{cfg: cfg, au: au, st: st, assets: assets, logger: logger}
 	if au != nil {
+		au.service = true
 		au.owner = cfg.Owner
 		au.scheme = s.Scheme
 	}
@@ -76,7 +77,7 @@ func (s *Service) LimitBy(lim AddressLimiter) { s.lim = lim }
 // cred is empty when r carries none; an Authorization header that is neither the token nor a live
 // agent token is errBadCredential. The static bearer acts as the owner, by the login of the
 // owner's newest sign-in, or "owner" before any; an agent token as its member, limited to the
-// token; a session as its account, the owner or a member of some workspace. A session's value is
+// token; a session as its account, the owner, an admin or a member of some workspace. A session's value is
 // never a bearer credential, nor an agent token a session cookie.
 func (s *Service) authenticate(r *http.Request) (who reqctx.Caller, cred string, err error) {
 	if h, ok := r.Header["Authorization"]; ok {

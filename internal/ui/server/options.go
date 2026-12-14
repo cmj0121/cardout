@@ -33,8 +33,8 @@ type options struct {
 	githubAPI  gitsrc.GitHubAPI
 	drain      *reqctx.Drain
 	service    *auth.ServiceConfig
-	workspaces int // how many workspaces one login may own
-	admins     []string
+	workspaces int          // how many workspaces one login may own
+	admins     *auth.Admins // nil leaves it to the owner
 	limits     ops.RateLimits
 
 	app           repocreds.GitHubApp // nil without a GitHub App
@@ -108,10 +108,10 @@ func WithWorkspaces(perUser int) Option {
 	return func(o *options) { o.workspaces = max(perUser, 0) }
 }
 
-// WithAdmins sets the CardOut admins, by GitHub login: they alone define plans and put
-// workspaces on them. None leaves it to the server's owner.
-func WithAdmins(logins []string) Option {
-	return func(o *options) { o.admins = logins }
+// WithAdmins sets the CardOut admins, whom the caller has pinned: they alone define plans and put
+// workspaces on them. Without it the server's owner does.
+func WithAdmins(a *auth.Admins) Option {
+	return func(o *options) { o.admins = a }
 }
 
 // WithRateLimits sets the request rate limits.

@@ -155,6 +155,16 @@ func (s *SQL) EndSessions(ctx context.Context, user int64) (int, error) {
 	return ended, nil
 }
 
+func (s *SQL) AccountUser(ctx context.Context, login string) (int64, error) {
+	var id int64
+	err := s.db.QueryRowContext(ctx, s.q("SELECT COALESCE(user_id, 0) FROM github_accounts WHERE lower(login) = lower(?) ORDER BY updated_at DESC LIMIT 1"),
+		strings.TrimSpace(login)).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return id, err
+}
+
 func (s *SQL) AdminPins(ctx context.Context) (map[string]int64, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT login, user_id FROM admin_pins")
 	if err != nil {

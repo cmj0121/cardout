@@ -87,7 +87,7 @@ func oauthPage(c *gin.Context, status int, msg string) {
 }
 
 // signedIn is the session r carries; ok is false without one. err is a store failure. The gate
-// admits only the owner and members of a workspace.
+// admits only the owner, the CardOut admins and members of a workspace.
 func (o *oauthServer) signedIn(r *http.Request) (s core.Session, ok bool, err error) {
 	s, err = o.au.Current(r)
 	if core.CodeOf(err) == core.NotFound {

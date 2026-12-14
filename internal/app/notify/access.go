@@ -187,6 +187,10 @@ func (n *notifying) AgentTokenLive(ctx context.Context, id int64) error {
 	return n.st.AgentTokenLive(ctx, id)
 }
 
+func (n *notifying) AccountUser(ctx context.Context, login string) (int64, error) {
+	return n.st.AccountUser(ctx, login)
+}
+
 func (n *notifying) AdminPins(ctx context.Context) (map[string]int64, error) {
 	return n.st.AdminPins(ctx)
 }

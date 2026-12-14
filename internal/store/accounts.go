@@ -54,6 +54,9 @@ type Users interface {
 	// AgentTokenLive fails with NotFound once agent token id no longer authenticates (see
 	// AgentTokens.AgentTokenAuth), for a call that outlasts its authentication.
 	AgentTokenLive(ctx context.Context, id int64) error
+	// AccountUser returns the GitHub user id of the account that last signed in as login
+	// (case-insensitive); 0 when none is kept, or it is from before user ids.
+	AccountUser(ctx context.Context, login string) (int64, error)
 	// AdminPins returns the GitHub user id each pinned admin login, in lower case, stands for.
 	AdminPins(ctx context.Context) (map[string]int64, error)
 	// SetAdminPin pins login to user, replacing an earlier pin.

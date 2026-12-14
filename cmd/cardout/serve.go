@@ -18,6 +18,7 @@ import (
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store"
 	"github.com/cmj0121/cardout/internal/store/sqlstore"
+	"github.com/cmj0121/cardout/internal/ui/auth"
 	"github.com/cmj0121/cardout/internal/ui/server"
 	"github.com/cmj0121/cardout/web"
 )
@@ -121,9 +122,9 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	if err != nil {
 		return err
 	}
+	ghAPI := gitsrc.NewGitHubAPI(nil, api, logger)
 	opts = append(opts, server.WithWorkspaces(perUser), server.WithWorkerShare(share),
-		server.WithGitHubAPI(gitsrc.NewGitHubAPI(nil, api, logger)),
-		server.WithAdmins(envList(adminsEnv)), server.WithRateLimits(limits))
+		server.WithGitHubAPI(ghAPI), server.WithRateLimits(limits))
 	app, err := githubAppConfig(logger)
 	if err != nil {
 		return err
@@ -200,6 +201,11 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	if err := upgradeWarnings(ctx, st, logger, box != nil); err != nil {
 		return err
 	}
+	admins := auth.NewAdmins(envList(adminsEnv), st, ghAPI, logger)
+	if err := admins.Pin(ctx); err != nil {
+		return err
+	}
+	opts = append(opts, server.WithAdmins(admins))
 	if c.Demo {
 		seeded, err := st.SeedDemo(ctx)
 		if err != nil {

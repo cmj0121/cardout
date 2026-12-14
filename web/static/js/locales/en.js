@@ -563,6 +563,8 @@ export default {
     "GitHub did not accept the sign-in. Try again; if it keeps failing, check the server's GitHub OAuth app settings.",
   "signin.error.profile":
     "Signed in, but GitHub did not return your profile. Try again in a moment.",
+  "signin.error.deactivated":
+    "Your account is deactivated on this server. Ask its admin to reactivate it, then sign in again.",
   "signin.error.failed": "GitHub sign-in failed. Try again.",
 
   // Add repository

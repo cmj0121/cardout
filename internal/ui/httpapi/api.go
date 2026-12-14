@@ -33,7 +33,7 @@ type Config struct {
 	GitHub  gitsrc.GitHubAPI // nil without one
 	PerUser int              // how many workspaces one login may own; 0 turns creating them off
 	Service bool             // service mode: the default workspace has members of its own
-	Admins  []string         // the CardOut admins' GitHub logins; none = the server's owner
+	Admins  *auth.Admins     // the CardOut admins; nil = the server's owner
 
 	App         repocreds.GitHubApp  // nil without a GitHub App
 	AppTokens   *repocreds.AppTokens // nil without a GitHub App
@@ -51,7 +51,7 @@ type api struct {
 	au      *auth.SignIn
 	gh      gitsrc.GitHubAPI
 	service bool
-	admins  []string
+	admins  *auth.Admins
 	limits  WorkspaceLimiter
 }
 

@@ -4,7 +4,6 @@ package httpapi
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -13,20 +12,6 @@ import (
 	"github.com/cmj0121/cardout/internal/ui/auth"
 	"github.com/cmj0121/cardout/internal/ui/reqctx"
 )
-
-// isAdmin reports whether who is a CardOut admin: one of the admins' logins, or with none set
-// the server's owner.
-func (a *api) isAdmin(who reqctx.Caller) bool {
-	if len(a.admins) == 0 {
-		return who.Owner
-	}
-	for _, l := range a.admins {
-		if who.Login != "" && strings.EqualFold(l, who.Login) {
-			return true
-		}
-	}
-	return false
-}
 
 // admin lets through only a CardOut admin signed in on the board: a session, sent with an
 // Origin (which the host guard has pinned to this server) unless it is a GET or HEAD, which a
@@ -39,7 +24,7 @@ func (a *api) admin(c *gin.Context) {
 		a.fail(c, &core.Error{Code: core.Forbidden, Message: "the admin API takes a CardOut admin signed in on the board"})
 		return
 	}
-	if !a.isAdmin(who) {
+	if !a.admins.Is(who) {
 		a.fail(c, &core.Error{Code: core.Forbidden, Message: "only a CardOut admin (CARDOUT_ADMINS) can manage plans"})
 	}
 }

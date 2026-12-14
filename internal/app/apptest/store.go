@@ -199,6 +199,8 @@ func (f FakeStore) EndSessions(context.Context, int64) (int, error) { return 0, 
 
 func (f FakeStore) AgentTokenLive(context.Context, int64) error { return f.Err }
 
+func (f FakeStore) AccountUser(context.Context, string) (int64, error) { return 0, f.Err }
+
 func (f FakeStore) AdminPins(context.Context) (map[string]int64, error) { return nil, f.Err }
 
 func (f FakeStore) SetAdminPin(context.Context, string, int64) error { return f.Err }
