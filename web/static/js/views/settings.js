@@ -1195,7 +1195,7 @@ export function render(
           label: t("export.csv"),
           className: "icon-button-primary",
           onClick: () => {
-            downloadCSV(csvFilename(repo.name), toCSV(picked));
+            downloadCSV(csvFilename(repo.name), toCSV(picked, cards));
             toast(exportedText(picked.length));
           },
         }),
