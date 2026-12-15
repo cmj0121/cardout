@@ -61,7 +61,13 @@
   --stripe: 3px;
   --gutter: 1.15rem;
   --board-gap: 0.85rem;
-  --pile-w: min(17rem, calc(100vw - 3rem));
+  /* Six columns share the screen down to 12.5rem each, so the last one (Merged)
+     is in view on a laptop; below that the board scrolls sideways. */
+  --pile-w: min(
+    17rem,
+    max(12.5rem, calc((100vw - 2 * var(--gutter) - 5 * var(--board-gap)) / 6)),
+    calc(100vw - 3rem)
+  );
   --board-group: calc(6 * var(--pile-w) + 5 * var(--board-gap));
   --tile-shadow:
     0 1px 1px rgb(26 33 51 / 0.05), 0 10px 18px -14px rgb(26 33 51 / 0.32);

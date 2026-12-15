@@ -203,15 +203,26 @@
 .pick-badge {
   position: relative;
   z-index: 1;
-  display: grid;
-  place-items: center;
-  width: 1.75rem;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
   height: 1.5rem;
-  padding: 0;
+  padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-sm);
   background: none;
   color: var(--quiet);
+}
+
+.pick-agent {
+  max-width: 6.5rem;
+  overflow: hidden;
+  font-size: var(--text-2);
+  font-weight: 600;
+  color: var(--card-back);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tile-menu-button {

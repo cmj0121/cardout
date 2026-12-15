@@ -41,6 +41,34 @@
   gap: var(--space-7);
 }
 
+/* The new card's secondary fields, folded under one summary line. */
+.create-more {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-7);
+  border-top: 1px solid var(--edge);
+  padding-top: var(--space-5);
+}
+
+.create-more[open] {
+  gap: var(--space-7);
+}
+
+.create-more > :not(summary) {
+  margin-top: var(--space-7);
+}
+
+.create-more-summary {
+  font-size: var(--text-3);
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.create-more-summary:hover {
+  color: var(--ink);
+}
+
 .field {
   display: flex;
   flex-direction: column;
@@ -293,6 +321,11 @@
   gap: var(--space-2);
   min-width: 0;
   margin-left: auto;
+}
+
+/* The card's next step stands apart from the icon row, its name written out. */
+.card-actions .card-next {
+  margin-left: var(--space-4);
 }
 
 .modal-missing .empty {

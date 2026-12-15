@@ -427,6 +427,38 @@ body:has(.load-error) {
   cursor: pointer;
 }
 
+/* A pressed chip is a raised stamp; one let go of fades, so a filtered board
+   reads as filtered at a glance. */
+.chip[aria-pressed="true"] {
+  border-color: var(--edge);
+  background: var(--card);
+  color: var(--ink);
+}
+
+.chip[aria-pressed="false"] {
+  opacity: 0.55;
+}
+
+.chip[aria-pressed="false"]:hover {
+  opacity: 1;
+}
+
+/* On a narrow screen a chip is its type's icon alone (its name stays for
+   screen readers), and the search fills the rest of the row. */
+@media (max-width: 40rem) {
+  .chip .type {
+    font-size: 0;
+  }
+
+  .chip {
+    padding-inline: var(--space-4);
+  }
+
+  .board-search {
+    flex: 1 1 8rem;
+  }
+}
+
 .side-links {
   display: flex;
   gap: var(--space-4);

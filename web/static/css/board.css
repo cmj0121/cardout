@@ -189,11 +189,20 @@ body:has(.board) #app,
 /* Narrow screens: one column at a time, picked from a segmented row. */
 .column-picker {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: var(--space-3);
   margin: 0;
   padding: 0 var(--space-8) var(--space-5);
   border: 0;
+  /* One row that scrolls sideways, not two rows over the cards; a fieldset
+     is min-content wide by default, which would widen the page instead. */
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.column-option {
+  flex: none;
 }
 
 .column-option {

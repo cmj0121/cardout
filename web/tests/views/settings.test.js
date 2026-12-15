@@ -270,9 +270,15 @@ test("repo setup draws no bar of its own: the navbar carries the picker and acti
   stop();
 });
 
-test("render reads the repo from the API and points demo data at serve --demo", async () => {
+test("render reads the repo from the API and points a sample repo at serve --demo", async () => {
   const api = createFakeApi({
-    repos: [demoRepo],
+    repos: [
+      {
+        ...demoRepo,
+        url: "https://example.invalid/me/demo",
+        readStatus: "unreadable",
+      },
+    ],
     cards: [
       {
         key: "CO-AB12CD34-1",
@@ -290,6 +296,17 @@ test("render reads the repo from the API and points demo data at serve --demo", 
   assert.match(text, /1 card/);
   assert.match(text, /Demo data comes from cardout serve --demo/);
   assert.doesNotMatch(text, /Reset demo data/);
+  // A sample repo's failed read is expected: nothing is marked, General opens.
+  assert.equal(
+    walk(root).filter((n) => /setup-tab-marked/.test(n.className ?? "")).length,
+    0,
+  );
+  assert.equal(
+    walk(root).find((n) => n.attrs.id === "setup-tab-general").attrs[
+      "aria-selected"
+    ],
+    "true",
+  );
   assert.deepEqual(api.calls.map((c) => c.method).sort(), [
     "counts",
     "listCards",
@@ -1611,11 +1628,10 @@ test("render sorts every section into its tab, the delete alone in the danger zo
     data: ["setup-export", "setup-seo"],
     danger: ["setup-delete"],
   });
+  // A repo of its own says nothing of demo data.
   assert.equal(
-    walk(root)
-      .find((n) => n.tag === "main")
-      .children.at(-1).className,
-    "setup-note setup-demo",
+    walk(root).some((n) => n.className === "setup-note setup-demo"),
+    false,
   );
   stop();
 });
@@ -1826,7 +1842,7 @@ test("render opens the URL's tab and writes a switch to the URL without remounti
 test("render marks Connection and opens it for an unreadable repo", async () => {
   const repo = {
     ...demoRepo,
-    url: "https://example.invalid/me/demo",
+    url: "https://git.example.com/me/demo",
     readStatus: "unreadable",
     lastReadError: "unreadable: not_found",
   };

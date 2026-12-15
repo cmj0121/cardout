@@ -9,6 +9,7 @@ import {
   authFix,
   authNotice,
   linkSignIn,
+  isSample,
   needsAttention,
   readBadge,
   readState,
@@ -651,4 +652,22 @@ test("authNotice in Repo setup offers a token and the GitHub App to re-link", ()
     authNotice(imported({ needsRelink: false }), { next: "#/settings" }),
     null,
   );
+});
+
+test("a sample repo on the reserved .invalid domain raises no alarm", () => {
+  const sample = {
+    url: "https://example.invalid/cmj/cardout",
+    readStatus: "unreadable",
+  };
+  assert.equal(isSample(sample), true);
+  assert.equal(needsAttention(sample), false);
+  for (const url of [
+    "https://github.com/cmj/cardout",
+    "https://invalid.example.com/x",
+    "not a url",
+    null,
+  ]) {
+    assert.equal(isSample({ url }), false, String(url));
+    assert.equal(needsAttention({ url, readStatus: "unreadable" }), true);
+  }
 });

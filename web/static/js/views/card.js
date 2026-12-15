@@ -714,61 +714,78 @@ export function columnKeys(card, all = []) {
   return keys.includes(card.key) ? keys : null;
 }
 
-// The foot's icon actions after Comment, in order; only those that apply.
+// The step a human takes next on a card, in order of precedence: the first
+// that applies is the foot's one primary action, its name written out.
+export const NEXT_STEPS = ["propose", "unblock", "queue"];
+
+// Marks the next step of `list` primary and moves it to the end of the row,
+// where the eye lands last; the rest keep their order.
+export function withNextStep(list) {
+  const step = NEXT_STEPS.map((n) => list.find((a) => a.name === n)).find(
+    Boolean,
+  );
+  if (!step) return list;
+  return [...list.filter((a) => a !== step), { ...step, primary: true }];
+}
+
+// The foot's icon actions after Comment, in order; only those that apply,
+// the next step (withNextStep) last.
 // `below` is every card nested under it (an epic or story queues those);
 // `column` is its board column's keys (columnKeys), which adds Up and Down.
 export function cardActions(card, below = [], column = null) {
   const at = column?.indexOf(card.key) ?? -1;
-  return [
-    canEdit(card) && { name: "edit", icon: "edit", label: t("card.edit") },
-    canEdit(card) && {
-      name: "convert",
-      icon: "convert",
-      label: t("card.convert"),
-    },
-    card.status !== "closed" && {
-      name: "child",
-      icon: "add",
-      label: t("card.addChild"),
-    },
-    at !== -1 && {
-      name: "up",
-      icon: "up",
-      label: t("menu.up"),
-      disabled: at === 0,
-    },
-    at !== -1 && {
-      name: "down",
-      icon: "down",
-      label: t("menu.down"),
-      disabled: at === column.length - 1,
-    },
-    ...queueActions(card, below).map(({ name, count }) => ({
-      name,
-      icon: name,
-      label: queueLabel(name, card, count),
-      tip: t("card.queueTip", {
+  return withNextStep(
+    [
+      canEdit(card) && { name: "edit", icon: "edit", label: t("card.edit") },
+      canEdit(card) && {
+        name: "convert",
+        icon: "convert",
+        label: t("card.convert"),
+      },
+      card.status !== "closed" && {
+        name: "child",
+        icon: "add",
+        label: t("card.addChild"),
+      },
+      at !== -1 && {
+        name: "up",
+        icon: "up",
+        label: t("menu.up"),
+        disabled: at === 0,
+      },
+      at !== -1 && {
+        name: "down",
+        icon: "down",
+        label: t("menu.down"),
+        disabled: at === column.length - 1,
+      },
+      ...queueActions(card, below).map(({ name, count }) => ({
+        name,
+        icon: name,
         label: queueLabel(name, card, count),
-        note: queueNote(name, card, count),
-      }),
-    })),
-    proposalOf(card) && {
-      name: "propose",
-      icon: PROPOSAL_ICON,
-      label: proposalLabel(),
-      tip: proposalTip(),
-    },
-    statusTargets(card).length > 0 && {
-      name: "unblock",
-      icon: "unblock",
-      label: t("card.unblock"),
-    },
-    canClose(card) && {
-      name: "close",
-      icon: "archive",
-      label: t("card.close"),
-    },
-  ].filter(Boolean);
+        tip: t("card.queueTip", {
+          label: queueLabel(name, card, count),
+          note: queueNote(name, card, count),
+        }),
+      })),
+      proposalOf(card) && {
+        name: "propose",
+        icon: PROPOSAL_ICON,
+        label: proposalLabel(),
+        tip: proposalTip(),
+      },
+      statusTargets(card).length > 0 && {
+        name: "unblock",
+        icon: "unblock",
+        label: t("card.unblock"),
+      },
+      canClose(card) && {
+        name: "close",
+        icon: "archive",
+        label: t("card.close"),
+      },
+    ].filter(Boolean),
+  );
 }
 
 // Every action that applies sits side by side as an icon button in one
@@ -785,7 +802,12 @@ export function actionBar(list, onAct) {
       iconAction("button", {
         name: a.icon,
         label: a.label,
-        tip: a.tip,
+        // The next step shows its name; its longer tip moves to a title.
+        tip: a.primary ? a.label : a.tip,
+        title: a.primary && a.tip ? a.tip : null,
+        className: a.primary
+          ? "icon-button-primary icon-button-labelled card-next"
+          : "",
         disabled: a.disabled,
         dataset: { action: a.name },
         onClick: () => onAct(a.name),

@@ -282,3 +282,77 @@ test("the create form files a routine task when its box is ticked", async () => 
     uninstall();
   }
 });
+
+// A FormData the fake DOM can build: every field empty.
+function emptyFormData() {
+  const real = globalThis.FormData;
+  globalThis.FormData = class {
+    get() {
+      return "";
+    }
+    *[Symbol.iterator]() {}
+  };
+  return () => (globalThis.FormData = real);
+}
+
+test("the create form folds its secondary fields and files on Ctrl+Enter", async () => {
+  const { doc, uninstall } = installDom();
+  const restore = emptyFormData();
+  try {
+    const api = createFakeApi({ repos: [{ hash: "A", name: "a" }] });
+    const root = doc.createElement("dialog");
+    doc.body.append(root);
+    render(root, { api, toast() {} });
+    await settle();
+    const form = root.querySelector(".create-form");
+    const more = form.querySelector(".create-more");
+    assert.equal(more.tag ?? more.tagName?.toLowerCase(), "details");
+    assert.equal(more.getAttribute("open"), null, "folded at first");
+    for (const name of ["repo", "parent", "agent", "model", "routine", "place"])
+      assert.ok(more.querySelector(`[name=${name}]`), name);
+    for (const name of ["type", "subject", "summary", "ac"])
+      assert.equal(more.querySelector(`[name=${name}]`), null, name);
+    assert.equal(
+      form.getAttribute("aria-keyshortcuts"),
+      "Control+Enter Meta+Enter",
+    );
+
+    let sent = 0;
+    form.requestSubmit = () => sent++;
+    const key = (init) => {
+      let stopped = false;
+      form.listeners.keydown[0].fn({
+        ...init,
+        preventDefault: () => (stopped = true),
+      });
+      return stopped;
+    };
+    assert.equal(key({ key: "Enter" }), false);
+    assert.equal(key({ key: "a", ctrlKey: true }), false);
+    assert.equal(key({ key: "Enter", ctrlKey: true }), true);
+    assert.equal(key({ key: "Enter", metaKey: true }), true);
+    assert.equal(sent, 2);
+  } finally {
+    restore();
+    uninstall();
+  }
+});
+
+test("a preset parent opens the create form's secondary fields", async () => {
+  const { doc, uninstall } = installDom();
+  const restore = emptyFormData();
+  try {
+    const api = createFakeApi({ repos: [{ hash: "A", name: "a" }] });
+    const root = doc.createElement("dialog");
+    doc.body.append(root);
+    render(root, { api, toast() {}, preset: { repo: "A", parent: "CO-A-1" } });
+    await settle();
+    assert.notEqual(
+      root.querySelector(".create-more").getAttribute("open"),
+      null,
+    );
+  } finally {
+    restore();
+    uninstall();
+  }
+});

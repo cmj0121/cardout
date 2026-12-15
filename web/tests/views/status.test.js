@@ -720,10 +720,13 @@ test("each blocked row has a checkbox; picks stay in one repo and one group", ()
       "Pick CO-1",
     );
     assert.equal(decision.querySelectorAll(".batch-bar").length, 1);
+    // Until a card is picked the bar says so, and offers only Select all.
+    assert.equal(limit.querySelector(".batch-bar").dataset.count, "0");
     pick(limit, "CO-AB12CD34-1");
     pick(limit, "CO-AB12CD34-2");
     assert.deepEqual(checked(), ["CO-AB12CD34-1", "CO-AB12CD34-2"]);
     assert.equal(limit.querySelector(".batch-count").textContent, "2 picked");
+    assert.equal(limit.querySelector(".batch-bar").dataset.count, "2");
     assert.ok(
       limit
         .querySelector('.blocked-row[data-key="CO-AB12CD34-1"]')

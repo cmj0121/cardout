@@ -445,7 +445,9 @@ export function blockedRow(
               key: shortKey(card),
             }),
             tip: t(limited ? "status.retry" : "status.reply"),
-            className: "unblock-button",
+            // The row's one next step, its name written out.
+            className:
+              "unblock-button icon-button-primary icon-button-labelled",
             "aria-expanded": "false",
             draggable: "false",
           })
@@ -453,7 +455,8 @@ export function blockedRow(
             name: "unblock",
             label: t("card.unblockTitle", { key: shortKey(card) }),
             tip: t("menu.unblock"),
-            className: "unblock-button",
+            className:
+              "unblock-button icon-button-primary icon-button-labelled",
             href: unblockHash(card),
             draggable: "false",
           }),
@@ -816,6 +819,8 @@ function batchBar(group, actions) {
     {
       class: "batch-bar",
       role: "group",
+      // Until a card is picked the bar offers only Select all.
+      dataset: { count: "0" },
       "aria-label": t("batch.bar", { group: t(`status.group.${group}`) }),
     },
     h(
@@ -826,19 +831,19 @@ function batchBar(group, actions) {
     iconAction("button", {
       name: "check",
       label: t("batch.all"),
-      className: "icon-button-secondary batch-all",
+      className: "icon-button-secondary icon-button-labelled batch-all",
     }),
     iconAction("button", {
       name: "unfilter",
       label: t("batch.clear"),
-      className: "icon-button-secondary batch-clear",
+      className: "icon-button-secondary icon-button-labelled batch-clear",
       disabled: true,
     }),
     actions.map((a) =>
       iconAction("button", {
         name: a.icon,
         label: a.label,
-        className: "icon-button-primary batch-action",
+        className: "icon-button-primary icon-button-labelled batch-action",
         dataset: { action: a.name },
         disabled: true,
       }),
@@ -905,6 +910,8 @@ function paintBatch(
     }
     const counter = section.querySelector(".batch-count");
     if (counter) counter.textContent = tn("batch.count", count);
+    const bar = section.querySelector(".batch-bar");
+    if (bar) bar.dataset.count = String(count);
     const notes = [];
     for (const b of section.querySelectorAll(".batch-bar button")) {
       const action = offered(group).find((a) => a.name === b.dataset.action);

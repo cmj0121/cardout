@@ -40,6 +40,7 @@ import {
   dependsField,
   parseDeps,
   show,
+  withNextStep,
 } from "../../static/js/views/card.js";
 import { installDom } from "../support/fake-dom.js";
 import { settle } from "../support/helpers.js";
@@ -972,22 +973,30 @@ test("detail says nobody holds an unpicked task and shows an epic's holder only 
 
 const names = (list) => list.map((a) => a.name);
 
-test("cardActions offers only the actions that apply", () => {
+test("cardActions offers only the actions that apply, the next step last", () => {
   const task = { ...base, derived: false };
   assert.deepEqual(names(cardActions({ ...task, status: "blocked" })), [
     "edit",
     "convert",
     "child",
-    "unblock",
     "close",
+    "unblock",
   ]);
   assert.deepEqual(names(cardActions({ ...task, status: "initial" })), [
     "edit",
     "convert",
     "child",
-    "queue",
     "close",
+    "queue",
   ]);
+  const primary = (list) => list.filter((a) => a.primary).map((a) => a.name);
+  assert.deepEqual(primary(cardActions({ ...task, status: "blocked" })), [
+    "unblock",
+  ]);
+  assert.deepEqual(primary(cardActions({ ...task, status: "initial" })), [
+    "queue",
+  ]);
+  assert.deepEqual(primary(cardActions({ ...task, status: "queued" })), []);
   assert.deepEqual(names(cardActions({ ...task, status: "queued" })), [
     "edit",
     "convert",
@@ -1021,7 +1030,10 @@ test("a blocked goal whose block proposes cards offers File proposed cards", () 
     [propose.icon, propose.label, propose.tip],
     ["add", "File proposed cards", "File the cards this goal proposes"],
   );
-  assert.ok(names(list).indexOf("propose") < names(list).indexOf("unblock"));
+  // Filing what the goal proposes comes before unblocking it: the next step.
+  assert.equal(names(list).at(-1), "propose");
+  assert.equal(list.at(-1).primary, true);
+  assert.ok(!list.find((a) => a.name === "unblock").primary);
   const broken = {
     ...epic,
     lastBlock: { text: "```json\n[oops\n```" },
@@ -1063,21 +1075,26 @@ test("every action sits side by side in the toolbar, named and with a matching t
         ["child", "Add child card"],
         ["up", "Move up"],
         ["down", "Move down"],
-        ["queue", "Queue card"],
         ["close", "Close card"],
+        ["queue", "Queue card"],
       ],
     );
     for (const b of items) {
       const tip = first(b, (n) => n.className === "tip");
       assert.equal(tip.attrs["aria-hidden"], "true");
       assert.ok(text(tip).startsWith(b.attrs["aria-label"]));
-      assert.ok(!/primary|danger/.test(b.className));
+      assert.ok(!/danger/.test(b.className));
     }
-    assert.match(
-      text(first(items[5], (n) => n.className === "tip")),
-      /Agents can pick it/,
+    // Only the next step is primary, its name written out and its note a title.
+    assert.deepEqual(
+      items
+        .filter((b) => /primary/.test(b.className))
+        .map((b) => b.dataset.action),
+      ["queue"],
     );
-    items[6].dispatch("click");
+    assert.match(items[6].className, /icon-button-labelled card-next/);
+    assert.match(items[6].attrs.title, /Agents can pick it/);
+    items[5].dispatch("click");
     assert.deepEqual(ran, ["close"]);
   }));
 
@@ -1536,16 +1553,20 @@ test("?action=unblock focuses Unblock and opens the unblock dialog over it", () 
     },
   ));
 
-test("the card foot shows Comment and every action as alike icon buttons", () =>
+test("the card foot shows Comment, the actions as icon buttons and the next step last", () =>
   modalOnScreen().then((m) => {
     try {
       const foot = m.dialog.querySelector(".modal-foot");
-      assert.equal(foot.querySelectorAll(".icon-button-primary").length, 0);
+      const primaries = foot.querySelectorAll(".icon-button-primary");
+      assert.deepEqual(
+        primaries.map((b) => b.dataset.action),
+        ["queue"],
+      );
       assert.equal(foot.querySelector(".menu"), null);
       const buttons = foot.querySelectorAll("button");
       assert.deepEqual(
         buttons.map((b) => b.dataset.action),
-        ["comment", "edit", "convert", "child", "up", "down", "queue", "close"],
+        ["comment", "edit", "convert", "child", "up", "down", "close", "queue"],
       );
       for (const b of buttons) {
         assert.match(b.className, /^icon-button\b/);
@@ -1859,3 +1880,23 @@ test("the edit form toggles routine on a task, and only on a task", () =>
       m.done();
     }
   }));
+
+test("withNextStep marks the first next step primary and moves it last", () => {
+  const a = (name) => ({ name });
+  assert.deepEqual(withNextStep([a("edit"), a("close")]), [
+    a("edit"),
+    a("close"),
+  ]);
+  assert.deepEqual(
+    withNextStep([a("queue"), a("unblock"), a("close")]).map((x) => [
+      x.name,
+      !!x.primary,
+    ]),
+    [
+      ["queue", false],
+      ["close", false],
+      ["unblock", true],
+    ],
+  );
+  assert.equal(withNextStep([]).length, 0);
+});

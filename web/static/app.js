@@ -195,6 +195,8 @@ function accountMenu(user) {
   return menu({
     label,
     className: "account-menu",
+    // Signed out, the trigger is a person, not a second More button.
+    icon: "person",
     buttonClass: "menu-toggle",
     panelClass: "menu-items",
     id: "account-menu",

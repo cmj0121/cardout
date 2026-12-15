@@ -213,7 +213,10 @@ export function render(root, { api, toast, preset = {}, onCreated }) {
       else assign[name].removeAttribute("aria-invalid");
     }
     const first = ["agent", "model"].find((name) => found[name]);
-    if (first) assign[first].focus();
+    if (first) {
+      more.open = true;
+      assign[first].focus();
+    }
     return first;
   }
 
@@ -268,20 +271,13 @@ export function render(root, { api, toast, preset = {}, onCreated }) {
     }
   }
 
-  const form = h(
-    "form",
-    {
-      class: "create-form",
-      novalidate: true,
-      "aria-labelledby": "create-title",
-      onSubmit: submit,
-    },
-    h("h2", { class: "dialog-title", id: "create-title" }, t("create.title")),
+  // What most cards need shows first; where it goes and who may take it wait
+  // behind More options, open from the start when a parent is preset.
+  const more = h(
+    "details",
+    { class: "create-more", open: preset.parent ? true : null },
+    h("summary", { class: "create-more-summary" }, t("create.more")),
     field(t("field.repo"), repoSelect),
-    field(t("field.type"), typeSelect),
-    field(t("field.subject"), subject),
-    field(t("field.summary"), h("textarea", { name: "summary", rows: 3 })),
-    field(t("field.ac"), h("textarea", { name: "ac", rows: 4 }), acHint()),
     field(t("field.parent"), parentSelect),
     h(
       "div",
@@ -318,6 +314,29 @@ export function render(root, { api, toast, preset = {}, onCreated }) {
         ),
       ),
     ),
+  );
+
+  const form = h(
+    "form",
+    {
+      class: "create-form",
+      novalidate: true,
+      "aria-labelledby": "create-title",
+      "aria-keyshortcuts": "Control+Enter Meta+Enter",
+      onSubmit: submit,
+      // Ctrl+Enter (⌘+Enter on a Mac) files the card from any field.
+      onKeydown: (e) => {
+        if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey)) return;
+        e.preventDefault();
+        form.requestSubmit?.();
+      },
+    },
+    h("h2", { class: "dialog-title", id: "create-title" }, t("create.title")),
+    field(t("field.type"), typeSelect),
+    field(t("field.subject"), subject),
+    field(t("field.summary"), h("textarea", { name: "summary", rows: 3 })),
+    field(t("field.ac"), h("textarea", { name: "ac", rows: 4 }), acHint()),
+    more,
     error,
     h(
       "div",
@@ -331,7 +350,8 @@ export function render(root, { api, toast, preset = {}, onCreated }) {
         type: "submit",
         name: "deal",
         label: t("create.submit"),
-        className: "icon-button-primary",
+        className: "icon-button-primary icon-button-labelled",
+        title: t("create.submitTip"),
       }),
     ),
   );

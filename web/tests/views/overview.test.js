@@ -89,6 +89,8 @@ const byClass = (node, cls) =>
 const A = "3F9A1B2C";
 const B = "A7C04E91";
 const counts = (n = {}) => ({
+  initial: 0,
+  merged: 0,
   queued: 0,
   planning: 0,
   processing: 0,
@@ -153,7 +155,7 @@ test("a count opens the repo's board on its column; blocked opens its list", () 
   assert.equal(parse(countHash(A, "planning")).query.get("column"), "planning");
 });
 
-test("the table has a repo column and the five counts, one row per repo", () => {
+test("the table has a repo column and the seven counts, one row per repo", () => {
   const table = overviewTable([CARDOUT, BATON]);
   const heads = find(table, (n) => n.tag === "thead");
   assert.deepEqual(
@@ -162,10 +164,12 @@ test("the table has a repo column and the five counts, one row per repo", () => 
       .map((n) => [n.attrs.scope, n.textContent]),
     [
       ["col", "Repository"],
+      ["col", "Initial"],
       ["col", "Queued"],
       ["col", "Planning"],
       ["col", "Processing"],
       ["col", "Verifying"],
+      ["col", "Merged"],
       ["col", "Blocked"],
     ],
   );
@@ -184,11 +188,21 @@ test("the table has a repo column and the five counts, one row per repo", () => 
     links.map((l) => [l.textContent, l.attrs.href]),
     COUNTED.map((s) => [String(CARDOUT.counts[s]), countHash(A, s)]),
   );
-  assert.equal(links[0].attrs["aria-label"], "cmj/cardout, Queued: 6");
-  assert.ok(links[4].className.includes("is-zero"));
+  assert.equal(links[1].attrs["aria-label"], "cmj/cardout, Queued: 6");
+  assert.equal(links[0].attrs.href, `#/board?repo=${A}&column=initial`);
+  assert.equal(links[5].attrs.href, `#/board?repo=${A}&column=merged`);
+  assert.ok(links[6].className.includes("is-zero"));
   assert.deepEqual(
     byClass(row, "overview-cell").map((c) => c.dataset.label),
-    ["Queued", "Planning", "Processing", "Verifying", "Blocked"],
+    [
+      "Initial",
+      "Queued",
+      "Planning",
+      "Processing",
+      "Verifying",
+      "Merged",
+      "Blocked",
+    ],
   );
 });
 
