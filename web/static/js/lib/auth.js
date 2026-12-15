@@ -24,7 +24,8 @@ export const signInURL = (next) =>
 
 const isText = (v) => typeof v === "string" && v !== "";
 
-// → { authEnabled, user: { login, name, avatarUrl } | null }
+// → { authEnabled, user: { login, name, avatarUrl, admin } | null }; admin is true only for a
+// CardOut admin, whom the server names only in service mode.
 export async function fetchSession(api) {
   const s = await api.session();
   const u = s?.user;
@@ -33,6 +34,7 @@ export async function fetchSession(api) {
         login: u.login,
         name: isText(u.name) ? u.name : u.login,
         avatarUrl: isText(u.avatarUrl) ? u.avatarUrl : "",
+        admin: u.admin === true,
       }
     : null;
   return { authEnabled: s?.authEnabled === true, user };
@@ -58,6 +60,7 @@ export const SIGNIN_ERRORS = labelTable("signin.error", [
   "state",
   "exchange",
   "profile",
+  "deactivated",
 ]);
 
 // → the message for a callback error code, or null when there is none.

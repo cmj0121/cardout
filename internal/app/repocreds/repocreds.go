@@ -65,25 +65,25 @@ func (r *Picker) TokenOf(ctx context.Context, hash string, u core.RepoURL) (stri
 			return "", 0, err
 		}
 	}
+	// the source is read before the token: were it read after, an account deactivated in between
+	// would no longer count as one the token is borrowed from, and its token would pass unchecked
+	repo, err := store.FindRepo(ctx, r.st, hash)
+	if err != nil {
+		return "", 0, err
+	}
+	borrowed := repo.TokenSource == core.TokenFromLogin
+	if repo.TokenSource == core.TokenNone || borrowed && linked && r.st.MultiWorkspace() {
+		return "", 0, nil
+	}
 	token, err := r.st.RepoToken(ctx, hash)
-	if err != nil || token == "" {
+	if err != nil || token == "" || !borrowed || r.accounts == nil {
 		return token, 0, err
 	}
-	if linked && r.st.MultiWorkspace() {
-		repo, err := store.FindRepo(ctx, r.st, hash)
-		if err != nil {
-			return "", 0, err
-		}
-		if repo.TokenSource == core.TokenFromLogin {
-			return "", 0, nil
-		}
-		return token, 0, nil
+	token, err = r.accounts.fresh(ctx, repo.TokenLogin)
+	if core.CodeOf(err) == core.NotFound {
+		// deactivated or forgotten since the repository was read: it borrows nothing any more
+		return "", 0, nil
 	}
-	login, err := r.loginOf(ctx, hash)
-	if err != nil || login == "" {
-		return token, 0, err
-	}
-	token, err = r.accounts.fresh(ctx, login)
 	return token, 0, err
 }
 

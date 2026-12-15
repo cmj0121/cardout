@@ -4,6 +4,7 @@ import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 
 import { createFakeApi } from "../support/fake-api.js";
+import { installDom } from "../support/fake-dom.js";
 import { setLocale } from "../../static/js/lib/i18n.js";
 import {
   actionText,
@@ -11,40 +12,7 @@ import {
   auditSection,
   detailText,
 } from "../../static/js/views/audit.js";
-import { flatten as walk, settle } from "../support/helpers.js";
-
-class Node {
-  constructor(tag) {
-    Object.assign(this, { tag, attrs: {}, children: [], listeners: {} });
-  }
-  setAttribute(k, v) {
-    this.attrs[k] = String(v);
-  }
-  removeAttribute(k) {
-    delete this.attrs[k];
-  }
-  addEventListener(type, fn) {
-    this.listeners[type] = fn;
-  }
-  append(...nodes) {
-    this.children.push(...nodes);
-  }
-  replaceChildren(...nodes) {
-    this.children = nodes;
-  }
-  get textContent() {
-    return this.children.map((c) => c.textContent ?? c.text ?? "").join("");
-  }
-}
-
-globalThis.document = {
-  createElement: (tag) => new Node(tag),
-  createElementNS: (_, tag) => new Node(tag),
-  createTextNode: (text) => ({ text }),
-};
-
-const byClass = (root, cls) =>
-  walk(root).filter((n) => (n.className ?? "").split(" ").includes(cls));
+import { settle } from "../support/helpers.js";
 
 const entry = (seq, action, extra = {}) => ({
   seq,
@@ -86,7 +54,18 @@ test("detailText lists the detail's fields, nested ones as JSON", () => {
   assert.equal(detailText(null), "");
 });
 
-test("auditSection shows the newest page and loads more until the last", async () => {
+// Sections render in the fuller fake DOM, which answers selectors.
+function inDom(t) {
+  const dom = installDom();
+  t.after(dom.uninstall);
+  return dom;
+}
+
+const button = (node, label) =>
+  node.querySelectorAll("button").find((b) => b.attrs["aria-label"] === label);
+
+test("auditSection shows the newest page and loads more until the last", async (t) => {
+  inDom(t);
   const api = createFakeApi({
     audit: [
       entry(1, "workspace.create"),
@@ -99,37 +78,105 @@ test("auditSection shows the newest page and loads more until the last", async (
   const toasts = [];
   const s = auditSection({ api, toast: (m) => toasts.push(m) });
   await s.load();
-  const rows = () => byClass(s.node, "audit-row");
+  const rows = () => s.node.querySelectorAll(".audit-row");
   assert.deepEqual(
-    rows().map((r) => r.children[0].children[0].textContent),
+    rows().map((r) => r.querySelector("strong").textContent),
     ["Agent token created", "Member added"],
   );
   assert.ok(rows()[0].textContent.includes("ci (hubot)"));
   assert.ok(rows()[1].textContent.includes("login: bob"));
-  const more = byClass(s.node, "icon-button")[0];
-  assert.equal(more.attrs.hidden, undefined);
-  more.listeners.click();
+  const more = button(s.node, "Load more");
+  assert.equal(more.hidden, false);
+  more.click();
   await settle();
   assert.equal(rows().length, 3);
   assert.equal(more.attrs.hidden, "");
-  assert.equal(byClass(s.node, "audit-empty")[0].attrs.hidden, "");
+  assert.equal(s.node.querySelector(".audit-empty").attrs.hidden, "");
+  assert.equal(s.node.querySelector(".list-error").attrs.hidden, "");
   assert.deepEqual(toasts, []);
 });
 
-test("auditSection says when nothing is recorded, and toasts a failed read", async () => {
+test("auditSection says when nothing is recorded", async (t) => {
+  inDom(t);
   const empty = auditSection({ api: createFakeApi(), toast: () => {} });
   await empty.load();
-  assert.equal(byClass(empty.node, "audit-empty")[0].attrs.hidden, undefined);
+  assert.equal(
+    empty.node.querySelector(".audit-empty").attrs.hidden,
+    undefined,
+  );
+});
 
+test("auditSection shows a failed first read with a retry, and toasts a failed next page", async (t) => {
+  inDom(t);
+  let fail = true;
+  const real = createFakeApi({
+    audit: [1, 2, 3].map((n) => entry(n, "member.add")),
+  });
   const toasts = [];
-  const failing = auditSection({
+  const s = auditSection({
     api: {
-      audit: async () => {
-        throw new Error("only an owner or admin");
+      audit: async (before) => {
+        if (fail) throw new Error("only an owner or admin");
+        return real.audit(before);
       },
     },
-    toast: (m) => toasts.push(m),
+    toast: (...args) => toasts.push(args),
   });
-  await failing.load();
-  assert.deepEqual(toasts, ["only an owner or admin"]);
+  await s.load();
+  const error = s.node.querySelector(".list-error");
+  assert.equal(error.attrs.hidden, undefined);
+  assert.equal(error.attrs.role, "alert");
+  assert.match(error.textContent, /Only an owner or admin/);
+  assert.equal(s.node.querySelector(".audit-empty").attrs.hidden, "");
+  fail = false;
+  button(error, "Try again").click();
+  await settle();
+  assert.equal(error.attrs.hidden, "");
+  assert.equal(s.node.querySelectorAll(".audit-row").length, 2);
+  fail = true;
+  button(s.node, "Load more").click();
+  await settle();
+  assert.deepEqual(toasts, [["Only an owner or admin", "error"]]);
+  assert.equal(s.node.querySelectorAll(".audit-row").length, 2);
+});
+
+test("auditSection reads the log it is given under its own heading", async (t) => {
+  inDom(t);
+  const s = auditSection({
+    api: {},
+    read: async () => ({ entries: [entry(9, "plan.set")], next: null }),
+    id: "admin-audit",
+    title: "Server audit log",
+    text: "Every workspace",
+  });
+  await s.load();
+  assert.equal(s.node.attrs["aria-labelledby"], "admin-audit");
+  assert.equal(s.node.querySelector("h2").id, "admin-audit");
+  assert.equal(s.node.querySelector("h2").textContent, "Server audit log");
+  assert.equal(
+    s.node.querySelector(".audit-row strong").textContent,
+    "Plan defined",
+  );
+});
+
+test("a stale page read leaves the newer one's loader and button alone", async (t) => {
+  inDom(t);
+  const pending = [];
+  const s = auditSection({
+    api: {},
+    read: () => new Promise((resolve) => pending.push(resolve)),
+  });
+  s.load();
+  s.load();
+  const more = button(s.node, "Load more");
+  assert.equal(more.attrs["aria-busy"], "true");
+  pending[0]({ entries: [entry(1, "member.add")], next: null });
+  await settle();
+  // The first read was overtaken: the second is still in flight.
+  assert.equal(more.attrs["aria-busy"], "true");
+  assert.equal(s.node.querySelectorAll(".audit-row").length, 0);
+  pending[1]({ entries: [entry(2, "member.role")], next: null });
+  await settle();
+  assert.equal(more.attrs["aria-busy"], undefined);
+  assert.equal(s.node.querySelectorAll(".audit-row").length, 1);
 });

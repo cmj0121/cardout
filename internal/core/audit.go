@@ -16,8 +16,8 @@ const (
 	AuditTokenCreate      = "token.create"
 	AuditTokenRevoke      = "token.revoke"
 	AuditInstallationLink = "installation.link"
-	AuditPlanSet          = "plan.set" // server-wide
-	AuditPlanAssign       = "plan.assign"
+	AuditPlanSet          = "plan.set"        // server-wide
+	AuditPlanAssign       = "plan.assign"     // in the workspace's log and server-wide
 	AuditWorkspaceState   = "workspace.state" // over or back within its plan: ok, grace, read_only
 	AuditDataKeyCreate    = "datakey.create"
 	AuditDataKeyRewrap    = "datakey.rewrap"
@@ -30,6 +30,10 @@ const (
 	AuditRepoDelete       = "repo.delete"
 	AuditWorkspaceExport  = "workspace.export" // how many repositories and cards the file held
 	AuditWorkspaceImport  = "workspace.import" // imported or refused (with why), and how many repositories and cards
+	AuditUserDeactivate   = "user.deactivate"  // server-wide, as the other user actions
+	AuditUserReactivate   = "user.reactivate"
+	AuditUserSignOut      = "user.signout" // how many sessions it ended
+	AuditAlertsTest       = "alerts.test"  // server-wide: each channel's result, never its settings
 )
 
 // Audit page sizes.

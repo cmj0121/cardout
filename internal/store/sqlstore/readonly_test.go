@@ -2,6 +2,7 @@ package sqlstore
 
 import (
 	"context"
+	"database/sql"
 	"slices"
 	"strings"
 	"testing"
@@ -304,4 +305,90 @@ func TestGraceDays(t *testing.T) {
 	if wp := overDefault(t, z); wp.State != core.StateReadOnly || wp.GraceUntil != nil {
 		t.Fatalf("no grace = %+v", wp)
 	}
+}
+
+// TestReadOnlyHook: the hook hears each move into read only, once and after the commit, from
+// the settling job and from a write that settles, and nothing of a move into grace or back.
+func TestReadOnlyHook(t *testing.T) {
+	clock := &testClock{tick: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	var s *SQL
+	var heard []string
+	s = openStore(t, WithClock(clock.now), WithGraceDays(3), WithReadOnlyHook(func(slug string) {
+		// a read in the hook sees the committed state; on SQLite's one connection it would
+		// wait forever inside the transaction
+		wantState(t, s, core.DefaultWorkspace, core.StateReadOnly)
+		heard = append(heard, slug)
+	}))
+	addRepo(t, s, repoA, "a")
+	addRepo(t, s, repoB, "b")
+	overDefault(t, s) // into grace
+	if len(heard) != 0 {
+		t.Fatalf("heard %q on a move into grace", heard)
+	}
+	clock.advance(3 * 24 * time.Hour)
+	if _, err := s.SettleWorkspaces(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SettleWorkspaces(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(heard, []string{"default"}) {
+		t.Fatalf("heard %q after the grace ended", heard)
+	}
+
+	// a write that settles: a plan change with no grace at all
+	heard = nil
+	z := openStore(t, WithGraceDays(0), WithReadOnlyHook(func(slug string) { heard = append(heard, slug) }))
+	addRepo(t, z, repoA, "a")
+	addRepo(t, z, repoB, "b")
+	overDefault(t, z)
+	if !slices.Equal(heard, []string{"default"}) {
+		t.Fatalf("heard %q after the plan change", heard)
+	}
+	// back within the plan, and a refused write, say nothing
+	if _, err := z.AssignPlan(context.Background(), "", "free"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := z.AssignPlan(context.Background(), "", "no-such-plan"); err == nil {
+		t.Fatal("an unknown plan was assigned")
+	}
+	if len(heard) != 1 || len(z.moves) != 0 {
+		t.Fatalf("heard %q, %d moves left", heard, len(z.moves))
+	}
+}
+
+// TestReadOnlyHookNotOnPanic: a write that moved a workspace into read only and then panicked
+// never committed, so the hook hears nothing of it.
+func TestReadOnlyHookNotOnPanic(t *testing.T) {
+	var heard []string
+	s := openStore(t, WithGraceDays(0), WithReadOnlyHook(func(slug string) { heard = append(heard, slug) }))
+	addRepo(t, s, repoA, "a")
+	addRepo(t, s, repoB, "b")
+	ctx := context.Background()
+	if _, err := s.SetPlan(ctx, core.Plan{Name: "solo", MaxRepos: intp(1)}); err != nil {
+		t.Fatal(err)
+	}
+	var open *sql.Tx
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("the write did not panic")
+			}
+		}()
+		_ = s.writeAlways(ctx, workspacesLock, func(tx *sql.Tx) error {
+			open = tx
+			if _, err := tx.ExecContext(ctx, s.q("UPDATE workspaces SET plan = 'solo' WHERE id = ?"), core.DefaultWorkspace); err != nil {
+				return err
+			}
+			if moved, err := s.settle(ctx, tx, core.DefaultWorkspace); err != nil || !moved {
+				t.Fatalf("settle = %v, %v", moved, err)
+			}
+			panic("after the move")
+		})
+	}()
+	rollback(open)
+	if len(heard) != 0 || len(s.moves) != 0 {
+		t.Fatalf("heard %q, %d moves left", heard, len(s.moves))
+	}
+	wantState(t, s, core.DefaultWorkspace, core.StateOK)
 }

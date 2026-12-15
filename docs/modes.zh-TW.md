@@ -229,9 +229,10 @@ Service 模式下的 [GitHub 登入](#github-登入)在公開 origin 上進行�
 - `CARDOUT_OWNER` 為必要，且是擁有者的 email 地址，而不是 GitHub login：login 可以改名後被他人取走，
   已驗證的 email 則不行。Callback 會向 GitHub 讀取該帳號的 email，其中一個等於 `CARDOUT_OWNER`
   （比對時不分大小寫）且已驗證時，以擁有者身分准許登入。擁有者永遠是 `default` workspace 的 owner，登入時會把他列入成員。
-- 其他帳號只要至少屬於一個 workspace，或可以自行建立 workspace（PostgreSQL，且 `CARDOUT_WORKSPACES_PER_USER` 大於
-  `0`）就能登入；否則得到 `403 forbidden: this account is not a member of any workspace on this server`，此時尚未儲存
-  任何 token 或 session。每個請求都會重新檢查，因此把成員從他最後一個 workspace 移除，他就會被登出。在 SQLite 上，或
+- 其他帳號只要至少屬於一個 workspace、可以自行建立 workspace（PostgreSQL，且 `CARDOUT_WORKSPACES_PER_USER` 大於
+  `0`），或列在 `CARDOUT_ADMINS` 中（見 [CardOut 管理員](#cardout-管理員)）就能登入；否則得到
+  `403 forbidden: this account is not a member of any workspace on this server`，此時尚未儲存任何 token 或 session。
+  每個請求都會重新檢查，因此把成員從他最後一個 workspace 移除，他就會被登出。在 SQLite 上，或
   `CARDOUT_WORKSPACES_PER_USER=0` 時，擁有者沒有加入任何成員的伺服器仍然只讓擁有者登入，與先前相同。
 - 登入只會在 callback 的 origin 上開始。在 TLS proxy 後方，伺服器看到的是純 HTTP，因此只有在
   [受信任的 proxy](#在-tls-proxy-後方) 送來 `X-Forwarded-Proto: https` 時，它才認定 origin 是 `https`。
@@ -780,8 +781,10 @@ bin/cardout migrate down-to 3
 降到 3 會刪除 GitHub 帳號、session，以及匯入的儲存庫與帳號之間的連結，因此由 GitHub 匯入的儲存庫會失去 token。
 請在 **Repo setup** 為每個私有儲存庫重新加上 token。
 
-目前的資料表版本為 25（見上方與 [Workspace](#workspace)）。版本 8 到 25 各自加入欄位、資料表或 policy；降到它之前，
-會連同其值刪除它加入的內容。要退回版本 N 之前的版本，請降到 N − 1：
+目前的資料表版本為 40。版本 8 起各自加入欄位、資料表或 policy，或改寫已儲存的值；降到它之前，會連同其值刪除它加入的
+內容。要退回版本 N 之前的版本，請降到 N − 1。下表列出到 25 為止的版本（另見 [Workspace](#workspace)），以及 40；
+降到 40 之前會一併刪除停用紀錄：`down-to 39` 之後，已停用的使用者可以再次登入。使用 PostgreSQL 時，升級到版本 40 前請先備份
+資料庫（`pg_dump`，見[備份與還原](#備份與還原)），因為 `make up` 只為 SQLite 建立快照。
 
 | 版本 | 加入的內容                                             |
 | ---- | ------------------------------------------------------ |
@@ -803,6 +806,7 @@ bin/cardout migrate down-to 3
 | 23   | 規則紀錄中 agent 旁的成員。                            |
 | 24   | 方案。                                                 |
 | 25   | 每個 workspace 連結的 GitHub App installation。        |
+| 40   | 所有登入過的人、他們是否停用，以及管理員的 user id。   |
 
 ```sh
 bin/cardout migrate down-to 7
@@ -1075,7 +1079,7 @@ CardOut 管理員可以定義更多方案並更換 workspace 的方案；請求�
 
 | 設定                           | 值                                                                                  |
 | ------------------------------ | ----------------------------------------------------------------------------------- |
-| `CARDOUT_ADMINS`               | 以逗號分隔的 CardOut 管理員 GitHub login；未設定時為伺服器的擁有者。                |
+| `CARDOUT_ADMINS`               | 以逗號分隔的 [CardOut 管理員](#cardout-管理員) GitHub login；未設定時為擁有者。     |
 | `CARDOUT_GRACE_DAYS`           | 超出方案的 workspace 在變成唯讀前仍可寫入的天數；預設 `14`，`0` 表示沒有寬限期。    |
 | `CARDOUT_RATE_LIMIT_TOKEN`     | 每個憑證（agent token、bearer token 或 session 的帳號）每分鐘的請求數；預設 `600`。 |
 | `CARDOUT_RATE_LIMIT_WORKSPACE` | service 模式下每個 workspace 每分鐘的請求數；預設 `3000`。                          |
@@ -1087,6 +1091,86 @@ CardOut 管理員可以定義更多方案並更換 workspace 的方案；請求�
 本機用戶端也不受限制：loopback peer、不是請求公開 URL 的 host，且在公開模式下沒有帶 forwarding header，因此同一台
 host 上的 proxy 仍受限制。在受信任的 proxy（`--trusted-proxy`）之後，位址取 proxy 加在 `X-Forwarded-For` 的最後一個。
 管理員路由只接受在看板上登入的管理員，不接受 bearer 或 agent token，每次管理員操作都寫入稽核紀錄（見[稽核紀錄](api.zh-TW.md#稽核紀錄)）。
+
+### CardOut 管理員
+
+CardOut 管理員照管整個伺服器：它的[方案](#方案與-rate-limit)，以及在 service 模式下的使用者、儲存庫與 workspace；他們
+透過管理員 API 讀取這些資料並停用使用者（見 [API](api.zh-TW.md#cardout-管理員)）。管理員是 `CARDOUT_ADMINS` 中的
+GitHub login，未設定時為伺服器的擁有者；設定後，擁有者只有列在其中才是管理員。
+
+在 service 模式下，列出的管理員一律可以登入，不屬於任何 workspace 也行。管理員身分不給予任何 workspace 的存取權：
+它的儲存庫與 card 仍只屬於它的成員。
+
+login 可以改名後被他人取走，所以每個列出的 login 會釘選到一個 GitHub user id，存在資料庫中；只有那位使用者是管理員，
+不論他之後叫什麼。伺服器在第一次列出該 login 的啟動時向 GitHub 詢問 id，並記錄 `admin pinned to a GitHub user id`，
+含 `login`、`user` id 與它的 `source`：
+
+- **GitHub 沒有這個帳號：** 沒有人因這個 login 成為管理員，伺服器記錄警告，之後的啟動會再詢問。
+- **GitHub 在 5 秒內沒有回應，或拒絕回應（rate limit）：** 沒有人因這個 login 成為管理員，以它登入也不會，伺服器記錄
+  一筆指名該 login 的錯誤，之後的啟動會再詢問。這裡以該 login 儲存的帳號不會代替 GitHub 的回答：它可能已經改名，login
+  也已被他人取走。
+- **企業的 managed user**（`name_shortcode`）：GitHub 可能隱藏這個帳號，伺服器分不出是被隱藏還是打錯。GitHub 顯示沒有
+  這個帳號或沒有回應時，釘選這裡以該 login 儲存的帳號，沒有時則釘選第一個以它登入的帳號。請確認 shortcode 正確（只有
+  你的企業能持有它），並把該行日誌的 `user` id 與本人的核對：打錯的 login 會釘選到第一個以它登入的人。
+
+把 login 從清單移除後，下次啟動會刪除它的釘選，他便不再是管理員。
+
+#### 停用使用者
+
+停用使用者會立刻把他擋在整個伺服器之外，包括每個 workspace：
+
+- 他的 session 結束，再次登入會回到登入頁，並說明帳號已停用。
+- 他的 agent token（包括 OAuth access token）回 `401`，他開啟中的事件串流與 `card_wait` 呼叫也會結束。
+- 借用他 GitHub 登入的儲存庫改為不帶 token 讀取。公開的照常運作，私有的變成無法讀取，直到它的 workspace 為它設定自己的
+  token、連結 GitHub App installation，或以另一位成員的登入取代他的。不帶 token 的讀取由整個伺服器共用一份 GitHub
+  rate limit（每個位址每小時 60 個請求），所以請優先使用 GitHub App 或儲存庫自己的 token，不要讓多個儲存庫沒有 token。
+
+不會刪除任何資料：恢復使用者後，他的 token 與借出的登入都會回來，他再次登入即可取得新的 session。忘記 GitHub token 或在
+GitHub 上改名都繞不過停用，因為使用者以 GitHub user id 識別。他仍是各 workspace 的成員，包括只有他一位 owner 的
+workspace，那個 workspace 便暫時沒有可用的 owner；停用前，單一使用者的資料會列出這些 workspace 與借用他登入的儲存庫。
+伺服器本身的 bearer token（`CARDOUT_TOKEN`）不屬於任何使用者，照常運作。
+
+管理員與伺服器的擁有者不能被停用：請先把管理員從 `CARDOUT_ADMINS` 移除。擁有者登入過一次之前，任何人都不能被停用，因為
+伺服器還不知道擁有者是誰。登出使用者的所有裝置只會結束他的 session。
+
+版本 40 加入使用者與釘選的 id，並列出在它之前就有帳號或 agent token 的所有人；`down-to 39` 會移除它們，連同所有停用紀錄。
+
+#### 通知
+
+在 service 模式下，伺服器可以透過 Slack、Telegram 或兩者，把原本要到面板查看的事告訴管理員。每個事件會以一則訊息送到
+每個設定的頻道：
+
+- 管理員登入（未設定 `CARDOUT_ADMINS` 時為擁有者）；
+- 新使用者第一次登入（版本 40 之前就有帳號的人不算）；
+- 新的儲存庫：在看板或 API 新增、以 MCP 工具 `repo_register` 註冊，或由 GitHub 匯入、workspace 匯入建立；一次匯入
+  不論帶進多少個，都只有一則訊息；
+- 使用者被停用或恢復，並附上執行的管理員；
+- workspace 超出方案且寬限期已過，變成唯讀。
+
+新使用者、新儲存庫與變成唯讀的 workspace 會等 5 秒，讓同類的事件併入同一則訊息，所以一陣大量事件既不會洗版，也不會把
+其他事件擠出佇列。每則訊息以伺服器的 `--public-url` 開頭，方便分辨多台伺服器。login、workspace slug、儲存庫與 agent
+名稱來自使用者，因此每個都放在雙引號中，且不含連結、mention 或 bot 指令：`http:` 或 `https:` scheme 寫成 `hxxp`、
+`://` 寫成 `[:]//`、每個點或形似點的字元（例如 `。`）寫成 `[.]`、`@` 寫成 `[@]`、位於字首的 `/` 寫成 `[/]`。
+
+| 設定                           | 意義                                                                              |
+| ------------------------------ | --------------------------------------------------------------------------------- |
+| `CARDOUT_ALERT_SLACK_WEBHOOK`  | Slack incoming webhook 的 `https://` URL                                          |
+| `CARDOUT_ALERT_TELEGRAM_TOKEN` | Telegram bot 的 token（向 @BotFather 取得）；需搭配 `CARDOUT_ALERT_TELEGRAM_CHAT` |
+| `CARDOUT_ALERT_TELEGRAM_CHAT`  | bot 發送訊息的 chat id（例如 `-1001234567890`）或 `@channel`                      |
+
+它們只從環境變數或 `.env` 讀取。webhook URL 與 bot token 是機密：伺服器啟動時會把它們從自己的環境中移除，它們不會出現
+在任何日誌、錯誤或 API 回應中；發送失敗只記錄頻道與原因（`refused`、`rate_limited`、`timeout` 或 `unreachable`）。
+只設定 Telegram token 而沒有 chat、只有 chat 而沒有 token、token 不是 @BotFather 給的 `<bot id>:<secret>` 形式，
+或 webhook 不是 `https://`，伺服器都會在啟動時停止。
+service 模式以外它們不會生效，並記錄警告。管理面板的**通知** tab 會顯示哪些頻道已開啟，並以**傳送測試**向每個頻道傳送
+一則測試訊息（見[網頁看板](board.zh-TW.md#cardout-管理面板)）。
+
+訊息含有 login、workspace slug 與儲存庫名稱（包括私有儲存庫的），因此會離開伺服器送到 Slack 或 Telegram：只在允許
+這些資料送達的地方設定頻道。
+
+發送不會拖住任何請求：訊息在有上限的佇列中等待唯一的背景發送者，它給每個請求 10 秒、失敗時重試兩次、遵守 `429` 最多
+30 秒的 `Retry-After`，送不出去的訊息會丟棄並記錄。佇列滿時新的事件會丟棄，並最多每分鐘記錄一次丟棄的數量。停止時，
+發送者在 HTTP 伺服器之後、資料庫關閉且 leader lock 釋放後，最多有 4 秒送出剩下的訊息。
 
 ### 匯出與匯入 workspace
 
@@ -1165,7 +1249,7 @@ hash 若已由同一台伺服器上的另一個 workspace 持有，不論是否 
 - Merge check 停止。在 drain 期間匯入的儲存庫會錯過它的第一次背景讀取。
 
 5 秒後，或收到第二個訊號時立即，開啟中的事件串流與 `GET /mcp` 串流會被取消；HTTP 伺服器關閉時，
-執行中的請求（包括 MCP 工具呼叫）最多有 5 秒可以完成，接著關閉資料庫。
+執行中的請求（包括 MCP 工具呼叫）最多有 5 秒可以完成，接著關閉資料庫並釋放 leader lock。仍在佇列中的[管理員通知](#通知)再有最多 4 秒。
 強制終止前請預留 15 秒：`deploy/compose.yaml` 設定了 `stop_grace_period: 15s`；直接使用 `docker run` 時，
 請加上 `--stop-timeout 15` 或使用 `docker stop -t 15`，因為 Docker 預設的 10 秒恰好等於 drain 加上關閉的時間。
 Drain 只在輪詢 `/readyz` 的 load balancer 後方才有幫助；映像檔每 30 秒一次的 `HEALTHCHECK` 不會察覺到它。

@@ -19,7 +19,36 @@ const repoCols = "r.hash, r.name, r.next_id, r.url, (r.token_cipher IS NOT NULL)
 	"(SELECT rx.source FROM repo_rules rx WHERE rx.repo = r.hash), " +
 	"(SELECT rx.synced_by FROM repo_rules rx WHERE rx.repo = r.hash), " +
 	"(SELECT rx.synced_at FROM repo_rules rx WHERE rx.repo = r.hash), " +
-	"(SELECT w.slug FROM workspaces w WHERE w.id = r.workspace_id AND w.id <> 1), r.needs_relink"
+	"(SELECT w.slug FROM workspaces w WHERE w.id = r.workspace_id AND w.id <> 1), r.needs_relink, " + linkDeactivatedSQL
+
+// linkDeactivatedSQL is Repo.LinkDeactivated of repo r.
+const linkDeactivatedSQL = "(r.token_cipher IS NULL AND EXISTS (SELECT 1 FROM github_accounts a JOIN users u ON u.user_id = a.user_id " +
+	"WHERE a.login = r.token_login AND u.deactivated_at IS NOT NULL))"
+
+// tokenSource is where a repository's token comes from: its own (own), else the sign-in it is
+// linked to (linked) unless that one is deactivated.
+func tokenSource(own, linked, deactivated bool) string {
+	switch {
+	case own:
+		return core.TokenFromRepo
+	case linked && !deactivated:
+		return core.TokenFromLogin
+	}
+	return core.TokenNone
+}
+
+// lastCheck is Repo.LastCheckAt of a repository last checked at checkAt (NULL: never) whose
+// read status is status: only a readable repository has one.
+func lastCheck(checkAt sql.NullString, status string) (*string, *time.Time, error) {
+	if !checkAt.Valid {
+		return nil, nil, nil
+	}
+	at, err := time.Parse(core.TimeLayout, checkAt.String)
+	if err != nil || status != core.ReadOK {
+		return nil, &at, err
+	}
+	return new(at.UTC().Format(core.TimeLayout)), &at, nil
+}
 
 func scanRepo(row interface{ Scan(...any) error }) (core.Repo, error) {
 	var r core.Repo
@@ -27,19 +56,12 @@ func scanRepo(row interface{ Scan(...any) error }) (core.Repo, error) {
 	var tokenLogin, cursorSHA, cursorAt, checkAt, rules, workspace sql.NullString
 	if err := row.Scan(&r.Hash, &r.Name, &r.NextID, &r.URL, &own, &tokenLogin, &r.DefaultBranch, &r.ReadStatus,
 		&r.LastReadError, &r.LastReadAt, &r.RulesHash, &cursorSHA, &cursorAt, &checkAt, &rules,
-		&r.RulesFile, &r.RulesSource, &r.RulesSyncedBy, &r.RulesSyncedAt, &workspace, &r.NeedsRelink); err != nil {
+		&r.RulesFile, &r.RulesSource, &r.RulesSyncedBy, &r.RulesSyncedAt, &workspace, &r.NeedsRelink, &r.LinkDeactivated); err != nil {
 		return core.Repo{}, err
 	}
 	r.Workspace = workspace.String
 	r.TokenLogin = tokenLogin.String
-	switch {
-	case own:
-		r.TokenSource = core.TokenFromRepo
-	case tokenLogin.Valid:
-		r.TokenSource = core.TokenFromLogin
-	default:
-		r.TokenSource = core.TokenNone
-	}
+	r.TokenSource = tokenSource(own, tokenLogin.Valid, r.LinkDeactivated)
 	r.HasToken = r.TokenSource != core.TokenNone
 	if r.URL == nil {
 		r.ReadStatus = core.ReadNoURL
@@ -52,19 +74,15 @@ func scanRepo(row interface{ Scan(...any) error }) (core.Repo, error) {
 		}
 		r.CursorAt = &at
 	}
-	if checkAt.Valid {
-		at, err := time.Parse(core.TimeLayout, checkAt.String)
-		if err != nil {
-			return core.Repo{}, fmt.Errorf("repo %s last check: %w", r.Hash, err)
-		}
-		r.CheckAt = &at
+	var err error
+	if r.LastCheckAt, r.CheckAt, err = lastCheck(checkAt, r.ReadStatus); err != nil {
+		return core.Repo{}, fmt.Errorf("repo %s last check: %w", r.Hash, err)
 	}
-	if r.CheckAt != nil && r.ReadStatus == core.ReadOK {
+	if r.LastCheckAt != nil {
 		interval, err := mergeInterval(rules)
 		if err != nil {
 			return core.Repo{}, fmt.Errorf("repo %s rules: %w", r.Hash, err)
 		}
-		r.LastCheckAt = new(r.CheckAt.UTC().Format(core.TimeLayout))
 		r.NextCheckAt = new(r.CheckAt.Add(time.Duration(interval) * time.Minute).UTC().Format(core.TimeLayout))
 	}
 	return r, nil

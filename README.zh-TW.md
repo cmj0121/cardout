@@ -33,6 +33,9 @@ CardOut 中的每一項工作都是一張 **card**：一個被追蹤的項目（
   （[新增語系](docs/board.zh-TW.md#新增語系)）。
 - **團隊共用一台伺服器**：[團隊 service 模式](docs/modes.zh-TW.md#團隊-service-模式)讓每個團隊有自己的
   workspace，成員各有角色、可只授權單一儲存庫，並有自己的 agent token 與方案；一次 agent 執行可處理其中多個儲存庫的 card。
+- **伺服器管理員的控制面板**：[CardOut 管理員](docs/modes.zh-TW.md#cardout-管理員)在看板的
+  [管理面板](docs/board.zh-TW.md#cardout-管理面板)查看所有使用者、儲存庫與 workspace，一次在所有地方停用某位使用者，
+  並透過 Slack 或 Telegram 收到[通知](docs/modes.zh-TW.md#通知)。
 - **單一 Go 執行檔**，預設使用 SQLite，也可用 PostgreSQL；預設只在本機，也可用
   [service 模式](docs/modes.zh-TW.md#service-模式)讓擁有者或團隊從任何地方使用。
 

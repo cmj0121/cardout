@@ -15,6 +15,10 @@ export const SETUP_TABS = [
   "danger",
 ];
 
+// The CardOut admin's tabs past the first, Overview, which is #/admin itself; each is a
+// /admin/<tab> route, never under a workspace.
+export const ADMIN_TABS = ["users", "repos", "workspaces", "audit", "alerts"];
+
 const ROUTES = [
   [/^\/signin$/, "signin"],
   [/^\/overview$/, "overview"],
@@ -26,6 +30,8 @@ const ROUTES = [
     "settings",
     ["tab"],
   ],
+  [/^\/admin$/, "admin"],
+  [new RegExp(`^/admin/(${ADMIN_TABS.join("|")})$`), "admin", ["tab"]],
   // A full key, or the short key CO-<ID> that app.js resolves to one.
   [/^\/card\/(CO-(?:[0-9A-F]{8}-)?\d+)$/, "card", ["key"]],
 ];
@@ -58,6 +64,12 @@ export function scoped(hash, slug) {
   const rest = raw.replace(WORKSPACE, "");
   return `#/w/${slug}${rest === "/" ? "" : rest}`;
 }
+
+// `hash` with no workspace in it.
+export const unscoped = (hash) =>
+  `#${String(hash ?? "")
+    .replace(/^#/, "")
+    .replace(WORKSPACE, "")}`;
 
 // `hash` under workspace `slug`, or as it is when no workspace is shown (null).
 export const inWorkspace = (hash, slug) => (slug ? scoped(hash, slug) : hash);

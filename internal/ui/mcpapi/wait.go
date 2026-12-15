@@ -26,7 +26,7 @@ var (
 	// covers what makes a card ready with no card change published: a lease expiring, a rules
 	// change of the handle time, repositories registered or deleted, and members' or grants'
 	// changes. All are rare and none is urgent, so they wait for the tick instead of each waking
-	// every waiter.
+	// every waiter. A user deactivated does wake them, as it must end the calls of their tokens.
 	waitFallback = 10 * time.Second
 )
 
@@ -109,7 +109,9 @@ func (m *mcpTools) holdWaiter(ctx context.Context) (release func(), err error) {
 
 // wait reads the store for ready cards, again after each change to its workspace's cards (at
 // most once per waitMinInterval) and every waitFallback without one, until there is a card, the
-// timeout, the drain or server stop (both answer no cards), or ctx ends.
+// timeout, the drain or server stop (both answer no cards), or ctx ends. The call was let in by its
+// agent token once, so each read first asks whether the token still is: one expired, revoked or
+// of a deactivated member ends the call with NotFound.
 func (m *mcpTools) wait(ctx context.Context, in cardWaitIn) (cardListOut, error) {
 	timeout := in.TimeoutSeconds
 	if timeout == 0 {
@@ -169,7 +171,13 @@ func (m *mcpTools) wait(ctx context.Context, in cardWaitIn) (cardListOut, error)
 	next := time.NewTimer(waitFallback)
 	defer next.Stop()
 	every := in.Repo == "" && len(in.Repos) == 0
+	token := reqctx.TokenOf(ctx)
 	for {
+		if token != nil {
+			if err := m.st.AgentTokenLive(ctx, token.ID); err != nil {
+				return cardListOut{}, err
+			}
+		}
 		if every {
 			// with none named, follow the repositories registered or deleted while waiting
 			if repos, _, err = m.repos(ctx, "", nil); err != nil {

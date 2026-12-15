@@ -14,10 +14,12 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/app/adminalert"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store"
 	"github.com/cmj0121/cardout/internal/store/sqlstore"
+	"github.com/cmj0121/cardout/internal/ui/auth"
 	"github.com/cmj0121/cardout/internal/ui/server"
 	"github.com/cmj0121/cardout/web"
 )
@@ -97,6 +99,10 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	if err != nil {
 		return err
 	}
+	alertCfg, err := alertConfig(logger, service, publicURL)
+	if err != nil {
+		return err
+	}
 	if svc != nil && authCfg != nil && strings.HasPrefix(publicURL, "https://") && len(svc.TrustedProxies) == 0 {
 		return errors.New("GitHub sign-in on an https:// --public-url needs --trusted-proxy (or " + trustedProxyEnv +
 			"): cardout serves no TLS, so the TLS proxy in front must be trusted for Secure cookies and the sign-in origin")
@@ -121,9 +127,9 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	if err != nil {
 		return err
 	}
+	ghAPI := gitsrc.NewGitHubAPI(nil, api, logger)
 	opts = append(opts, server.WithWorkspaces(perUser), server.WithWorkerShare(share),
-		server.WithGitHubAPI(gitsrc.NewGitHubAPI(nil, api, logger)),
-		server.WithAdmins(envList(adminsEnv)), server.WithRateLimits(limits))
+		server.WithGitHubAPI(ghAPI), server.WithRateLimits(limits))
 	app, err := githubAppConfig(logger)
 	if err != nil {
 		return err
@@ -178,6 +184,14 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 		}
 		defer standby.shutdown()
 	}
+	var alerts *adminalert.Notifier
+	if alertCfg != nil {
+		// Drained last, once the store is closed and the leader lock released, so the next leader
+		// need not wait for it; nothing queues an alert by then, as the server and the store's
+		// read-only hook have stopped.
+		alerts = adminalert.New(*alertCfg, logger)
+		defer drainAlerts(alerts)
+	}
 	logger.Info().Str("driver", cfg.Driver).Msg("waiting for the leader lock")
 	release, lost, err := sqlstore.AcquireLeader(ctx, cfg)
 	if err != nil {
@@ -189,7 +203,15 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	lc, leaderErr := followLeader(lc, lost, logger)
 	defer func() { err = errors.Join(err, leaderErr()) }()
 	ctx = lc.drain
-	st, err := openDB(ctx, cfg, box, logger, sqlstore.WithLeaderFence())
+	dbOpts := []sqlstore.Option{sqlstore.WithLeaderFence()}
+	if alerts != nil {
+		opts = append(opts, server.WithAlerts(alerts))
+		dbOpts = append(dbOpts, sqlstore.WithReadOnlyHook(func(slug string) {
+			alerts.Send(adminalert.Event{Kind: adminalert.WorkspaceReadOnly, Items: []string{slug}})
+		}))
+		logger.Info().Strs("channels", alerts.Channels()).Msg("admin alerts on")
+	}
+	st, err := openDB(ctx, cfg, box, logger, dbOpts...)
 	if err != nil {
 		return err
 	}
@@ -200,6 +222,11 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	if err := upgradeWarnings(ctx, st, logger, box != nil); err != nil {
 		return err
 	}
+	admins := auth.NewAdmins(envList(adminsEnv), st, ghAPI, logger)
+	if err := admins.Pin(ctx); err != nil {
+		return err
+	}
+	opts = append(opts, server.WithAdmins(admins))
 	if c.Demo {
 		seeded, err := st.SeedDemo(ctx)
 		if err != nil {

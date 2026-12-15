@@ -296,10 +296,10 @@ func (s *SQL) upgradeRepoTokens(ctx context.Context, tx *sql.Tx, keys map[int64]
 	return nil
 }
 
-// eachRow runs query on tx and calls fn with each row's Scan, closing the rows before it returns,
-// so the caller may write on tx afterwards.
-func eachRow(ctx context.Context, tx *sql.Tx, query string, fn func(scan func(...any) error) error, args ...any) error {
-	rows, err := tx.QueryContext(ctx, query, args...)
+// eachRow runs query on q and calls fn with each row's Scan, closing the rows before it returns,
+// so the caller may run another statement on q afterwards.
+func eachRow(ctx context.Context, q querier, query string, fn func(scan func(...any) error) error, args ...any) error {
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}

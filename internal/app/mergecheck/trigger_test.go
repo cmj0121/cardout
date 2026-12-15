@@ -154,7 +154,7 @@ func TestRereadLogin(t *testing.T) {
 	mc.RereadLogin(ctx, "octocat")
 	mc.dispatchDue(ctx)
 	mc.Drain()
-	if l := logs.String(); !strings.Contains(l, "re-read after sign-in: list repositories") || !strings.Contains(l, "merge check: list repositories") {
+	if l := logs.String(); !strings.Contains(l, "re-read for a sign-in: list repositories") || !strings.Contains(l, "merge check: list repositories") {
 		t.Fatalf("logs = %s", l)
 	}
 	if n := len(rd.Probed()); n != 2 {

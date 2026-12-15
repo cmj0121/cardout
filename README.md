@@ -32,6 +32,9 @@ the author dreams of and needs, nothing more: DDD, Dream-Driven Development.
 - **Teams share one server**: [team service mode](docs/modes.md#team-service-mode) gives each team a workspace with
   members in roles, grants on single repositories, its own agent tokens and a plan; one agent run can work cards of
   several of its repositories.
+- **A control panel for the server's admins**: the [CardOut admins](docs/modes.md#cardout-admins) see every user,
+  repository and workspace on the board's [admin panel](docs/board.md#cardout-admin-panel), deactivate a user
+  everywhere at once, and get [alerts](docs/modes.md#alerts) on Slack or Telegram.
 - **One Go binary**, SQLite by default or PostgreSQL, local by default or [service mode](docs/modes.md#service-mode)
   for its owner, or for teams, from anywhere.
 

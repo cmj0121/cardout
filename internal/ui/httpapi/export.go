@@ -78,5 +78,12 @@ func (a *api) importWorkspace(c *gin.Context) {
 		reqctx.ErrorJSON(c, http.StatusRequestEntityTooLarge, "too_large", importTooLarge)
 		return
 	}
+	if err == nil && !p.DryRun {
+		names := make([]string, len(p.Added))
+		for i, r := range p.Added {
+			names[i] = cmp.Or(r.Name, r.Hash)
+		}
+		a.newRepos(c, routeSlug(c), names...)
+	}
 	respond(a, c, http.StatusOK, p, err)
 }

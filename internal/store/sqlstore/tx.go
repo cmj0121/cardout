@@ -52,6 +52,10 @@ func (s *SQL) writeTx(ctx context.Context, key string, gate bool, workspace int6
 	if err != nil {
 		return err
 	}
+	if s.readOnlyHook != nil {
+		// forgets the moves of a transaction that did not commit, a panic in fn included
+		defer s.takeMoves(tx)
+	}
 	if err := s.fenced(ctx, tx); err != nil {
 		rollback(tx)
 		return err
@@ -74,7 +78,35 @@ func (s *SQL) writeTx(ctx context.Context, key string, gate bool, workspace int6
 		rollback(tx)
 		return pgCode(err)
 	}
-	return pgCode(tx.Commit())
+	if err := tx.Commit(); err != nil {
+		return pgCode(err)
+	}
+	if s.readOnlyHook != nil {
+		for _, slug := range s.takeMoves(tx) {
+			s.readOnlyHook(slug)
+		}
+	}
+	return nil
+}
+
+// noteMove records that tx moved workspace slug into read only, for the hook to hear once tx
+// commits.
+func (s *SQL) noteMove(tx *sql.Tx, slug string) {
+	s.movesMu.Lock()
+	defer s.movesMu.Unlock()
+	if s.moves == nil {
+		s.moves = map[*sql.Tx][]string{}
+	}
+	s.moves[tx] = append(s.moves[tx], slug)
+}
+
+// takeMoves returns and forgets the moves tx recorded.
+func (s *SQL) takeMoves(tx *sql.Tx) []string {
+	s.movesMu.Lock()
+	defer s.movesMu.Unlock()
+	m := s.moves[tx]
+	delete(s.moves, tx)
+	return m
 }
 
 // fenced fails with Busy when a newer leader has bumped the epoch since Open took it. The share

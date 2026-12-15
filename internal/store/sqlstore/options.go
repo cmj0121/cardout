@@ -44,6 +44,12 @@ func WithGraceDays(days int) Option {
 	return func(s *SQL) { s.grace = time.Duration(max(days, 0)) * 24 * time.Hour }
 }
 
+// WithReadOnlyHook makes fn run with a workspace's slug each time a write moves it into read
+// only, after that write commits; fn must not block.
+func WithReadOnlyHook(fn func(slug string)) Option {
+	return func(s *SQL) { s.readOnlyHook = fn }
+}
+
 // WithLogger sets where the store logs the failures it survives; the default discards them.
 func WithLogger(logger zerolog.Logger) Option {
 	return func(s *SQL) { s.logger = logger }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/cmj0121/cardout/internal/app/adminalert"
 	"github.com/cmj0121/cardout/internal/app/mergecheck"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
@@ -94,6 +95,9 @@ func (m *mcpTools) repoTools(s *mcp.Server) {
 			if err != nil {
 				return core.Repo{}, err
 			}
+			who := by
+			who.Member = cmp.Or(by.Member, store.TokenMember(ctx)) // as the store's audit row names it
+			m.alerts.Send(adminalert.Event{Kind: adminalert.RepoNew, Actor: adminalert.Actor(who), Where: core.SlugOrDefault(repo.Workspace), Items: []string{repo.Name}})
 			repo, _, err = m.mc.Refresh(ctx, repo.Hash)
 			return repo, err
 		})

@@ -116,8 +116,9 @@ func NewAuth(t *testing.T, api gitsrc.GitHubAPI, opts ...server.Option) *Auth {
 }
 
 // NewServiceAuth serves sign-in in service mode for owner SvcOwner on SvcPublic behind a
-// trusted proxy (10.0.0.0/8) that reports https; requests come from that proxy by default.
-func NewServiceAuth(t *testing.T, api gitsrc.GitHubAPI) *Auth {
+// trusted proxy (10.0.0.0/8) that reports https; requests come from that proxy by default. opts
+// follow the mode's.
+func NewServiceAuth(t *testing.T, api gitsrc.GitHubAPI, opts ...server.Option) *Auth {
 	t.Helper()
 	st, path := SecretStore(t)
 	f := NewFakeOAuth(t, SvcPublic)
@@ -127,7 +128,8 @@ func NewServiceAuth(t *testing.T, api gitsrc.GitHubAPI) *Auth {
 		server.WithService(auth.ServiceConfig{Token: SvcToken, Owner: SvcOwner, TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}}),
 	}
 	logger := zerolog.New(logs).Level(zerolog.DebugLevel)
-	h := NewServer(logger, st, append([]server.Option{server.WithGitHubAPI(api), server.WithAuth(SignInConfig(SvcPublic, f.URL))}, mode...)...)
+	all := append([]server.Option{server.WithGitHubAPI(api), server.WithAuth(SignInConfig(SvcPublic, f.URL))}, mode...)
+	h := NewServer(logger, st, append(all, opts...)...)
 	return &Auth{H: Guard(t, logger, h, "0.0.0.0:8080", mode...), DBPath: path, OAuth: f, St: st, Logs: logs, Base: SvcPublic, Host: SvcHost, Remote: SvcProxy,
 		Header: map[string]string{"X-Forwarded-Proto": "https"}}
 }

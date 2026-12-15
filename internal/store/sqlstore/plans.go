@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/cmj0121/cardout/internal/core"
+	"github.com/cmj0121/cardout/internal/store"
 )
 
 // plansLock is the write lock of defining plans; it is taken after workspacesLock.
@@ -18,7 +19,7 @@ func (s *SQL) SetPlan(ctx context.Context, p core.Plan) (core.Plan, error) {
 	if !core.ValidPlanName(p.Name) {
 		return core.Plan{}, core.Errorf(core.Invalid, "plan name must be 2 to 40 characters of a-z, 0-9 and -, starting with a letter")
 	}
-	if p.Name == core.PlanFree || p.Name == core.PlanUnlimited {
+	if core.BuiltinPlan(p.Name) {
 		return core.Plan{}, core.Errorf(core.Conflict, "the built-in plan %s cannot be changed", p.Name)
 	}
 	if err := core.CheckPlanLimit(p.MaxRepos, "maxRepos", 0); err != nil {
@@ -81,8 +82,11 @@ func (s *SQL) AssignPlan(ctx context.Context, slug, plan string) (core.Workspace
 		if _, err = tx.ExecContext(ctx, s.q("UPDATE workspaces SET plan = ? WHERE id = ?"), plan, id); err != nil {
 			return err
 		}
-		if err := s.audit(ctx, tx, id, core.AuditPlanAssign, map[string]string{"workspace": core.SlugOrDefault(slug), "from": from, "to": plan}); err != nil {
-			return err
+		// in the workspace's own log, and in the server-wide one as every change of a CardOut admin
+		for _, log := range []int64{id, 0} {
+			if err := s.audit(ctx, tx, log, core.AuditPlanAssign, map[string]string{"workspace": core.SlugOrDefault(slug), "from": from, "to": plan}); err != nil {
+				return err
+			}
 		}
 		_, err = s.settle(ctx, tx, id)
 		return err
@@ -91,6 +95,29 @@ func (s *SQL) AssignPlan(ctx context.Context, slug, plan string) (core.Workspace
 		return core.WorkspacePlan{}, err
 	}
 	return s.WorkspacePlan(ctx, id)
+}
+
+func (s *SQL) ListPlans(ctx context.Context) ([]core.AdminPlan, error) {
+	ctx = store.Unscoped(ctx)
+	out := []core.AdminPlan{}
+	err := s.read(ctx, func(q querier) error {
+		return eachRow(ctx, q, "SELECT p.name, p.max_repos, p.max_members, p.max_cards, (SELECT COUNT(*) FROM workspaces w WHERE w.plan = p.name) "+
+			"FROM plans p ORDER BY p.name"+s.d.collate(), func(scan func(...any) error) error {
+			var p core.AdminPlan
+			var repos, members, cards sql.NullInt64
+			if err := scan(&p.Name, &repos, &members, &cards, &p.Workspaces); err != nil {
+				return err
+			}
+			p.MaxRepos, p.MaxMembers, p.MaxCards = limit(repos), limit(members), limit(cards)
+			p.Builtin = core.BuiltinPlan(p.Name)
+			out = append(out, p)
+			return nil
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // plan reads plan name; NotFound when it is not defined.

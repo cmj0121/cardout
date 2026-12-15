@@ -120,6 +120,9 @@ that never made another, so a single-owner server works as it always did. In
   [A GitHub App instead of personal tokens](modes.md#a-github-app-instead-of-personal-tokens)).
 - **Plans** bound each workspace's repositories, members and cards, and rate limits bound requests (see
   [Plans and rate limits](modes.md#plans-and-rate-limits)).
+- **CardOut admins** look after the whole server, not a workspace, and are not a workspace's `admin`: they define
+  plans and, in service mode, see every user, repository and workspace on the board's admin panel, deactivate a user
+  everywhere at once, and may get alerts on Slack or Telegram (see [CardOut admins](modes.md#cardout-admins)).
 - **One agent run can work several repositories** of its token's workspace, each in its own local clone that
   `cardout clone` records (see [Several repositories](agents.md#several-repositories)).
 
@@ -134,7 +137,7 @@ that never made another, so a single-owner server works as it always did. In
 | `internal/store/migrations`     | The schema migrations, one folder per database; `serve` runs them on start.       |
 | `internal/gitsrc`               | Reads a repository's remote: the GitHub REST API, else the `git` binary.          |
 | `internal/secret`               | Encrypts stored tokens with per-workspace data keys that `CARDOUT_SECRET` wraps.  |
-| `internal/app`                  | Use-cases and background work: merge check, issue sync, credentials, events.      |
+| `internal/app`                  | Use-cases, background work: merge check, issue sync, credentials, events, alerts. |
 | `internal/ui/server`            | Assembles the HTTP server from the `ui` packages below, runs it, sets its gates.  |
 | `internal/ui/httpapi`           | The board's JSON API under `/api/v1`.                                             |
 | `internal/ui/mcpapi`            | The MCP endpoint and its tools.                                                   |
@@ -182,7 +185,7 @@ above, so `core` imports no other CardOut package and is tested without a databa
 - **`ui`** is every way in from outside: it turns an HTTP request, an MCP tool call or a webhook into a call on
   the layers below, and decides who may make it.
 - **`app`** holds what the server does on its own or across several adapters: checking merges, syncing issues,
-  picking a repository's credential, publishing changes and settling plans.
+  picking a repository's credential, publishing changes, settling plans and alerting the CardOut admins.
 - **`core`** is the board's rules as plain Go: what a card is, which status may follow which, how cards nest and
   depend on each other, the board file format, and the errors every layer above reports.
 - **Adapters** reach what is outside the process: `store` the database (its interfaces speak `core`'s types, and

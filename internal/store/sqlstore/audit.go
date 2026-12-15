@@ -31,6 +31,14 @@ func (s *SQL) auditBy(ctx context.Context, tx *sql.Tx, workspace int64, by core.
 	return err
 }
 
+// RecordAudit takes workspacesLock, the first in write's order, as the other server-wide rows'
+// changes do (plans, workspace deletes); its one INSERT needs no lock of its own.
+func (s *SQL) RecordAudit(ctx context.Context, action string, detail any) error {
+	return s.write(ctx, workspacesLock, func(tx *sql.Tx) error {
+		return s.audit(ctx, tx, 0, action, detail)
+	})
+}
+
 // ListAudit returns workspace's audit log (0 = the server-wide rows), newest first, the rows
 // before seq before (0 = from the newest), at most limit (DefaultAuditPage when 0 or less,
 // MaxAuditPage at most).

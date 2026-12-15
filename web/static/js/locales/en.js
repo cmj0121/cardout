@@ -8,6 +8,7 @@ export default {
   "common.retry": "Try again",
   "list.sep": ", ",
   "list.last": "{head} and {last}",
+  "list.shown": "{shown} of {total} shown",
   "toast.dismiss": "Dismiss",
   "markdown.done": "done",
   "markdown.todo": "not done",
@@ -194,6 +195,7 @@ export default {
     "Also unlinks it from repositories imported from GitHub; private ones stop reading until they get a token again.",
   "menu.signedOut": "Signed out",
   "menu.forgotten": "Signed out and forgot your GitHub token",
+  "menu.admin": "CardOut admin",
   "menu.versionLoading": "cardout version loading…",
   "menu.versionUnavailable": "cardout version unavailable",
 
@@ -563,6 +565,8 @@ export default {
     "GitHub did not accept the sign-in. Try again; if it keeps failing, check the server's GitHub OAuth app settings.",
   "signin.error.profile":
     "Signed in, but GitHub did not return your profile. Try again in a moment.",
+  "signin.error.deactivated":
+    "Your account is deactivated on this server. Ask its admin to reactivate it, then sign in again.",
   "signin.error.failed": "GitHub sign-in failed. Try again.",
 
   // Add repository
@@ -606,6 +610,14 @@ export default {
     "GitHub does not show this repository to the server without a token, so its rules and merge checks wait. A private repository needs one: give it an access token in Repo setup.",
   "repo.notice.addtoken.below":
     "GitHub does not show this repository to the server without a token, so its rules and merge checks wait. A private repository needs one: give it an access token below.",
+  "repo.notice.deactivated.link.setup":
+    "The GitHub account this repository borrowed its token from is deactivated on this server, so the server no longer uses that token. Without one it reads only a public repository, or one the GitHub App covers: read it with your GitHub sign-in, or give it a token of its own in Repo setup.",
+  "repo.notice.deactivated.link.below":
+    "The GitHub account this repository borrowed its token from is deactivated on this server, so the server no longer uses that token. Without one it reads only a public repository, or one the GitHub App covers: read it with your GitHub sign-in, or give it a token of its own below.",
+  "repo.notice.deactivated.addtoken.setup":
+    "The GitHub account this repository borrowed its token from is deactivated on this server, so the server no longer uses that token. Without one it reads only a public repository, or one the GitHub App covers: give it an access token in Repo setup.",
+  "repo.notice.deactivated.addtoken.below":
+    "The GitHub account this repository borrowed its token from is deactivated on this server, so the server no longer uses that token. Without one it reads only a public repository, or one the GitHub App covers: give it an access token below.",
   "repo.notice.relogin":
     "GitHub no longer accepts the sign-in token this repository reads with, so its rules and merge checks wait. Sign in to GitHub again to renew it; the server reads the repository again right after. A token of its own in Repo setup keeps it from depending on your sign-in.",
   "repo.notice.token.setup":
@@ -754,6 +766,12 @@ export default {
   "audit.action.repo.create": "Repository added",
   "audit.action.repo.update": "Repository settings changed",
   "audit.action.repo.delete": "Repository deleted",
+  "audit.action.user.deactivate": "User deactivated",
+  "audit.action.user.reactivate": "User reactivated",
+  "audit.action.user.signout": "User signed out everywhere",
+  "audit.action.plan.set": "Plan defined",
+  "audit.action.workspace.delete": "Workspace deleted",
+  "audit.action.alerts.test": "Test alert sent",
   "app.title": "GitHub App",
   "app.text":
     "Install the GitHub App on your account or organization and link it here: the repositories it covers then read with the App, without anyone's personal token.",
@@ -967,4 +985,167 @@ export default {
   "delete.mismatch": "Type the repository name exactly as shown",
   "delete.button": "Delete repository",
   "delete.done": "Deleted {name}",
+  // CardOut admin panel
+  "admin.title": "CardOut admin",
+  "admin.tabs": "CardOut admin sections",
+  "admin.tab.overview": "Overview",
+  "admin.tab.overview.text":
+    "The whole server at a glance, across every workspace.",
+  "admin.tab.users": "Users",
+  "admin.tab.users.text":
+    "Everyone who has signed in to this server. Deactivating someone ends their sessions and stops their agent tokens and the repositories borrowing their sign-in until they are reactivated.",
+  "admin.users.title": "Users",
+  "admin.users.filters": "Search users",
+  "admin.users.state": "State",
+  "admin.users.anyState": "Everyone",
+  "admin.users.state.active": "Active",
+  "admin.users.state.deactivated": "Deactivated",
+  "admin.users.empty": "Nobody has signed in yet.",
+  "admin.users.noMatch": "No user matches these filters.",
+  "admin.users.firstSignIn": "First sign-in",
+  "admin.users.lastSignIn": "Last sign-in",
+  "admin.users.beforeUpgrade": "Before the upgrade",
+  "admin.users.sessions": "Sessions",
+  "admin.users.agentTokens": "Agent tokens",
+  "admin.users.deactivatedBy": "Deactivated by {by} on {at}",
+  "admin.users.deactivatedAt": "Deactivated on {at}",
+  "admin.users.unidentified": "Unidentified account",
+  "admin.users.unidentifiedText":
+    "It signed in before CardOut kept GitHub user ids and has not signed in since, so nothing can be changed for it here.",
+  "admin.users.protected":
+    "A CardOut admin or the server's owner, so they cannot be deactivated.",
+  "admin.users.details": "Details for {login}",
+  "admin.users.detailOf": "{login}'s workspaces and repositories",
+  "admin.users.workspaces": "Workspaces",
+  "admin.users.wsRole": "{workspace}: {role}",
+  "admin.users.wsSole": "{workspace}: {role}, its only active owner",
+  "admin.users.noWorkspace": "In no workspace.",
+  "admin.users.borrowing": "Repositories reading with their sign-in",
+  "admin.users.noBorrowing": "No repository reads with their sign-in.",
+  "admin.users.repoIn": "{name} in {workspace}",
+  "admin.users.deactivate": "Deactivate {login}",
+  "admin.users.deactivate.title": "Deactivate {login}?",
+  "admin.users.deactivateText":
+    "{login} can no longer sign in, their sessions end now and their agent tokens stop working. Reactivating them restores everything but the sessions.",
+  "admin.users.losesToken": "These repositories lose their token",
+  "admin.users.rateLimit":
+    "They read anonymously from now on: a private one turns unreadable, and every public one shares a single GitHub rate limit with the rest of the server. Install the GitHub App on them, or give each its own token.",
+  "admin.users.ownerless": "These workspaces are left without an active owner",
+  "admin.users.ownerlessNote":
+    "Nobody can do there what only an owner may until this user is reactivated.",
+  "admin.users.deactivated": "Deactivated {login}",
+  "admin.users.reactivate": "Reactivate {login}",
+  "admin.users.reactivate.title": "Reactivate {login}?",
+  "admin.users.reactivateText":
+    "{login} can sign in again, and their agent tokens and the repositories borrowing their sign-in work again. The sessions that ended stay ended.",
+  "admin.users.reactivated": "Reactivated {login}",
+  "admin.users.signout": "Sign {login} out everywhere",
+  "admin.users.signout.title": "Sign {login} out everywhere?",
+  "admin.users.signoutText.one":
+    "Ends {login}'s {n} session on every device. Their agent tokens keep working, and they can sign in again.",
+  "admin.users.signoutText.other":
+    "Ends {login}'s {n} sessions on every device. Their agent tokens keep working, and they can sign in again.",
+  "admin.users.signoutSelf": "That is you: this browser is signed out too.",
+  "admin.users.signedOut.one": "Signed {login} out: {n} session ended",
+  "admin.users.signedOut.other": "Signed {login} out: {n} sessions ended",
+  "admin.tab.repos": "Repositories",
+  "admin.tab.repos.text":
+    "Every workspace's repositories and how the server last read them. Their cards, tokens and rules stay with their workspace.",
+  "admin.tab.workspaces": "Workspaces",
+  "admin.tab.workspaces.text":
+    "Each workspace's plan, how much of it is used, its state and its owners. A workspace put on a smaller plan than it fills gets a grace period, then turns read only.",
+  "admin.tab.audit": "Audit log",
+  "admin.tab.audit.text":
+    "Changes that outlive a workspace: plans defined and assigned, workspaces deleted, users deactivated, reactivated or signed out, and test alerts sent.",
+  "admin.tab.alerts": "Alerts",
+  "admin.tab.alerts.text":
+    "Where the server tells its admins of admin sign-ins, new users and repositories, deactivations and workspaces turning read only.",
+  "admin.search": "Search",
+  "admin.never": "Never",
+  "admin.overview.title": "This server",
+  "admin.count.users": "Users",
+  "admin.count.workspaces": "Workspaces",
+  "admin.count.repos": "Repositories",
+  "admin.count.cards": "Cards",
+  "admin.count.sessions": "Signed-in sessions",
+  "admin.count.agentTokens": "Live agent tokens",
+  "admin.count.deactivated": "{n} deactivated",
+  "admin.count.grace": "{n} over their plan, in grace",
+  "admin.count.readOnly": "{n} read only",
+  "admin.count.unreadable": "{n} unreadable",
+  "admin.repos.title": "Repositories",
+  "admin.repos.filters": "Filter repositories",
+  "admin.repos.workspace": "Workspace",
+  "admin.repos.status": "Read status",
+  "admin.repos.anyWorkspace": "Every workspace",
+  "admin.repos.anyStatus": "Any read status",
+  "admin.repos.token": "Reads with",
+  "admin.repos.token.none": "No token",
+  "admin.repos.token.repo": "Its own token",
+  "admin.repos.token.login": "A member's GitHub sign-in",
+  "admin.repos.checked": "Last read",
+  "admin.repos.linkDeactivated":
+    "It borrowed the sign-in of an account now deactivated, so it reads without a token until a manager links another.",
+  "admin.repos.empty": "No workspace has a repository yet.",
+  "admin.repos.noMatch": "No repository matches these filters.",
+  "admin.workspaces.title": "Workspaces",
+  "admin.workspaces.filters": "Search workspaces",
+  "admin.workspaces.owners": "Owners",
+  "admin.workspaces.noOwner": "No owner",
+  "admin.workspaces.planOf": "Plan of {name}",
+  "admin.workspaces.assigned": "Put {name} on the {plan} plan",
+  "admin.workspaces.empty": "This server has no workspace yet.",
+  "admin.workspaces.noMatch": "No workspace matches this search.",
+  "admin.plans.title": "Plans",
+  "admin.plans.text":
+    "What a workspace on each plan may hold. The free and unlimited plans are built in and cannot be changed.",
+  "admin.plans.name": "Name",
+  "admin.plans.hint":
+    "Leave a box empty for no limit. A plan allows at least 1 member.",
+  "admin.plans.save": "Save plan",
+  "admin.plans.new": "New plan",
+  "admin.plans.editing": "Edit the {name} plan",
+  "admin.plans.edit": "Edit {name}",
+  "admin.plans.builtin": "Built in",
+  "admin.plans.noLimit": "No limit",
+  "admin.plans.on": "In use by",
+  "admin.plans.workspaces.one": "{n} workspace",
+  "admin.plans.workspaces.other": "{n} workspaces",
+  "admin.plans.saved": "Saved the {name} plan",
+  "admin.plans.empty": "No plan is defined.",
+  "admin.plans.nameRequired": "Name the plan",
+  "admin.plans.limitInvalid": "A limit is a whole number of 0 or more",
+  "admin.plans.membersInvalid": "Members is a whole number of 1 or more",
+  "admin.plans.taken":
+    "A plan named {name} exists already: edit it in the list instead",
+  "admin.audit.title": "Server audit log",
+  "admin.audit.text": "Newest first, from every workspace and from none.",
+  "admin.alerts.title": "Alert channels",
+  "admin.alerts.text":
+    "A channel is on when its settings are in the server's environment. Their values stay on the server: this page only names them.",
+  "admin.alerts.channel.slack": "Slack",
+  "admin.alerts.channel.telegram": "Telegram",
+  "admin.alerts.on": "On",
+  "admin.alerts.off": "Off",
+  "admin.alerts.settings": "Set with",
+  "admin.alerts.none":
+    "No channel is on, so the admins are told nothing. Set a channel's settings in the server's environment, then restart the server.",
+  "admin.alerts.test": "Send a test",
+  "admin.alerts.testText":
+    "Sends one message, naming you, to each channel that is on. The server sends one test every 10 seconds.",
+  "admin.alerts.sent.one": "Test sent: {ok} of {n} channel delivered it.",
+  "admin.alerts.sent.other": "Test sent: {ok} of {n} channels delivered it.",
+  "admin.alerts.wait.one":
+    "A test went out moments ago. Try again in {n} second.",
+  "admin.alerts.wait.other":
+    "A test went out moments ago. Try again in {n} seconds.",
+  "admin.alerts.result.ok": "Delivered",
+  "admin.alerts.reason.refused":
+    "Refused: check the webhook URL, or the bot token and chat.",
+  "admin.alerts.reason.rate_limited":
+    "Rate limited by the channel: try again later.",
+  "admin.alerts.reason.timeout": "No answer in time.",
+  "admin.alerts.reason.unreachable":
+    "Unreachable: no answer, or the channel's server failed.",
+  "admin.alerts.unknownReason": "Not delivered ({reason}).",
 };

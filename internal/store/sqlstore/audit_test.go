@@ -155,7 +155,8 @@ func TestAuditRecordsEveryChange(t *testing.T) {
 	}
 
 	server := auditOf(t, s, 0)
-	if !slices.Equal(actions(server), []string{core.AuditPlanSet}) || server[0].Actor.Name != "octocat" {
+	if !slices.Equal(actions(server), []string{core.AuditPlanSet, core.AuditPlanAssign}) || server[0].Actor.Name != "octocat" ||
+		string(server[1].Detail) != string(byAction(core.AuditPlanAssign, 0).Detail) || server[1].Actor.Name != "octocat" {
 		t.Fatalf("server-wide rows = %+v", server)
 	}
 }
@@ -269,6 +270,26 @@ func TestListAuditPages(t *testing.T) {
 	other := addWorkspace(t, s, "other")
 	if page, err := s.ListAudit(store.InWorkspace(ctx, other), core.DefaultWorkspace, 0, 0); err != nil || len(page.Entries) != 0 {
 		t.Fatalf("another workspace's scope = %+v, %v", page, err)
+	}
+}
+
+// TestRecordAudit: a row RecordAudit writes is server-wide, under the ctx's actor, with its detail.
+func TestRecordAudit(t *testing.T) {
+	s := shared(t)
+	ctx := store.AuditAs(context.Background(), core.Actor{Kind: "human", Name: "octocat"})
+	if err := s.RecordAudit(ctx, core.AuditAlertsTest, map[string]any{"results": []map[string]any{{"channel": "slack", "ok": true}}}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := s.ListAudit(ctx, 0, 0, 0)
+	if err != nil || len(page.Entries) != 1 {
+		t.Fatalf("server rows = %+v, %v", page, err)
+	}
+	row := page.Entries[0]
+	if row.Action != core.AuditAlertsTest || row.Actor.Name != "octocat" || string(row.Detail) != `{"results":[{"channel":"slack","ok":true}]}` {
+		t.Fatalf("row = %+v %s", row, row.Detail)
+	}
+	if err := s.RecordAudit(ctx, "x", func() {}); err == nil {
+		t.Fatal("a detail that is not JSON was written")
 	}
 }
 

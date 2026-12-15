@@ -14,6 +14,7 @@ import (
 
 	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
+	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store/sqlstore"
 	"github.com/cmj0121/cardout/internal/ui/auth"
@@ -85,9 +86,10 @@ func TestWorkspacesOption(t *testing.T) {
 	uitest.WantError(t, rec, http.StatusConflict, "conflict") // SQLite holds one workspace: past the quota, refused by the store
 }
 
-// TestAdminsOption: WithAdmins names the logins that define plans; another login is refused.
+// TestAdminsOption: WithAdmins names the accounts that define plans; another account is refused.
 func TestAdminsOption(t *testing.T) {
-	e := uitest.NewWS(t, server.WithAdmins([]string{"OctoCat"}))
+	api := uitest.GitHub{Accounts: map[string]gitsrc.GitHubUser{"octocat": uitest.Octocat}}
+	e := uitest.NewWS(t, server.WithAdmins(uitest.Admins(t, api, "OctoCat")))
 	uitest.WantError(t, e.As(t, e.Other, "PUT", "/api/v1/admin/plans/pro", `{"maxRepos":10}`), http.StatusConflict, "forbidden")
 	if rec := e.As(t, e.Owner, "PUT", "/api/v1/admin/plans/pro", `{"maxRepos":10}`); rec.Code != http.StatusOK {
 		t.Errorf("an admin's plan = %d %s, want 200", rec.Code, rec.Body)

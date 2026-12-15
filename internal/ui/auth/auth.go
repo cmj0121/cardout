@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/github"
 
+	"github.com/cmj0121/cardout/internal/app/adminalert"
 	"github.com/cmj0121/cardout/internal/app/repocreds"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
@@ -69,6 +71,9 @@ type SignIn struct {
 	onSignIn func(ctx context.Context, login string)
 	// selfServe is whether, in service mode, anyone may sign in to create a workspace.
 	selfServe bool
+	service   bool    // in service mode, the only one whose session read names an admin
+	admins    *Admins // nil lists none
+	alerts    *adminalert.Notifier
 
 	mu      sync.Mutex
 	pending map[string]pendingLogin // state -> login in flight
@@ -102,6 +107,12 @@ func NewSignIn(cfg Config, api gitsrc.GitHubAPI, st store.Store, logger zerolog.
 
 // SelfServe sets whether, in service mode, anyone may sign in to create a workspace.
 func (au *SignIn) SelfServe(on bool) { au.selfServe = on }
+
+// AdmitAdmins makes a the CardOut admins: in service mode they may sign in as members of no workspace.
+func (au *SignIn) AdmitAdmins(a *Admins) { au.admins = a }
+
+// Alert makes sign-in tell the admins of a new user and of an admin's sign-in through n.
+func (au *SignIn) Alert(n *adminalert.Notifier) { au.alerts = n }
 
 // OnSignIn makes fn run after each sign-in stored the account's new token.
 func (au *SignIn) OnSignIn(fn func(ctx context.Context, login string)) { au.onSignIn = fn }
@@ -151,13 +162,50 @@ func (au *SignIn) isOwner(s core.Session) bool {
 }
 
 // admits reports whether, in service mode, the account user (login) may sign in: when anyone
-// may create a workspace, or when it is a member of one.
+// may create a workspace, when it is a listed CardOut admin, or when it is a member of a
+// workspace. An admin reaches no workspace by it.
 func (au *SignIn) admits(ctx context.Context, user int64, login string) (bool, error) {
-	if au.selfServe {
+	if au.selfServe || au.admins.Is(reqctx.Caller{ID: user, Login: login}) {
 		return true, nil
 	}
 	n, err := au.st.MemberOf(ctx, user, login)
 	return n > 0, err
+}
+
+// MayDeactivate fails with Conflict when user may not be deactivated: a CardOut admin, the
+// server's owner, or anyone while no sign-in has told yet who the configured owner is.
+func (au *SignIn) MayDeactivate(ctx context.Context, user int64) error {
+	if au.admins.Is(reqctx.Caller{ID: user}) {
+		return core.Errorf(core.Conflict, "a CardOut admin cannot be deactivated: take them off CARDOUT_ADMINS first")
+	}
+	if au.owner == "" {
+		return nil
+	}
+	owners, err := au.st.OwnerUsers(ctx, au.owner)
+	switch {
+	case err != nil:
+		return err
+	case len(owners) == 0:
+		return core.Errorf(core.Conflict, "the owner must sign in once first")
+	case slices.Contains(owners, user):
+		return core.Errorf(core.Conflict, "the server's owner cannot be deactivated")
+	}
+	return nil
+}
+
+// Protected returns a check, for a whole list of users, of who may never be deactivated: the
+// CardOut admins and the server's owner, when a sign-in has told who that is.
+func (au *SignIn) Protected(ctx context.Context) (func(user int64) bool, error) {
+	var owners []int64
+	if au.owner != "" {
+		var err error
+		if owners, err = au.st.OwnerUsers(ctx, au.owner); err != nil {
+			return nil, err
+		}
+	}
+	return func(user int64) bool {
+		return au.admins.Is(reqctx.Caller{ID: user}) || slices.Contains(owners, user)
+	}, nil
 }
 
 // Current returns the session r's cookie names; with an owner set, a session neither admitted
@@ -172,7 +220,7 @@ func (au *SignIn) Current(r *http.Request) (core.Session, error) {
 
 // Lookup returns the live session of value, a cookie; with an owner
 // set, one neither the owner's nor of an account the server admits counts as none, checked on
-// every request, so a member removed from their last workspace is out at once.
+// every request, so a member removed from their last workspace is out at once unless they are an admin.
 func (au *SignIn) Lookup(ctx context.Context, value string) (core.Session, error) {
 	s, err := au.st.Session(ctx, value)
 	if err != nil || au.isOwner(s) {
@@ -202,6 +250,7 @@ type sessionUser struct {
 	Login     string `json:"login"`
 	Name      string `json:"name"`
 	AvatarURL string `json:"avatarUrl"`
+	Admin     bool   `json:"admin"` // a CardOut admin; always false outside service mode
 }
 
 func (au *SignIn) session(c *gin.Context) {
@@ -209,7 +258,7 @@ func (au *SignIn) session(c *gin.Context) {
 	if au != nil {
 		s, err := au.Current(c.Request)
 		if err == nil {
-			out["user"] = sessionUser{Login: s.Login, Name: s.Name, AvatarURL: s.AvatarURL}
+			out["user"] = sessionUser{Login: s.Login, Name: s.Name, AvatarURL: s.AvatarURL, Admin: au.service && au.admins.Is(au.Caller(s))}
 		} else if core.CodeOf(err) != core.NotFound {
 			au.Unauthorized(c, err)
 			return
@@ -383,6 +432,24 @@ func (au *SignIn) callback(c *gin.Context) {
 		fail("profile", reqctx.Log(c.Request.Context(), &au.logger).Warn().Err(err), "profile read failed")
 		return
 	}
+	deactivated := func() {
+		fail("deactivated", reqctx.Log(c.Request.Context(), &au.logger).Warn().Str("login", u.Login), "the user is deactivated")
+	}
+	// Before the membership check, so a deactivated user learns why, whatever they are a member of.
+	user, err := au.st.UserState(ctx, u.ID, u.Login)
+	if err != nil {
+		fail("profile", reqctx.Log(c.Request.Context(), &au.logger).Error().Err(err), "user state read failed")
+		return
+	}
+	if user.Deactivated {
+		deactivated()
+		return
+	}
+	// Before the membership check too, which lets the admins this pins in.
+	if _, err := au.admins.SignedIn(ctx, u.ID, u.Login); err != nil {
+		fail("profile", reqctx.Log(c.Request.Context(), &au.logger).Error().Err(err), "admin pin not stored")
+		return
+	}
 	var ownerEmail string
 	if au.owner != "" {
 		emails, err := au.api.UserEmails(ctx, tok.AccessToken)
@@ -403,7 +470,7 @@ func (au *SignIn) callback(c *gin.Context) {
 				return
 			}
 			if !ok {
-				reqctx.Log(c.Request.Context(), &au.logger).Warn().Str("login", u.Login).Str("reason", "member").Msg("github sign-in refused: neither the owner nor a member of any workspace")
+				reqctx.Log(c.Request.Context(), &au.logger).Warn().Str("login", u.Login).Str("reason", "member").Msg("github sign-in refused: not the owner, an admin or a member of any workspace")
 				http.Error(c.Writer, "forbidden: this account is not a member of any workspace on this server", http.StatusForbidden)
 				return
 			}
@@ -413,8 +480,12 @@ func (au *SignIn) callback(c *gin.Context) {
 	if name == "" {
 		name = u.Login
 	}
-	cookie, err := au.st.SignIn(ctx, core.GitHubAccount{UserID: u.ID, Login: u.Login, Name: name, AvatarURL: u.AvatarURL, Token: tok.AccessToken,
+	cookie, first, err := au.st.SignInNew(ctx, core.GitHubAccount{UserID: u.ID, Login: u.Login, Name: name, AvatarURL: u.AvatarURL, Token: tok.AccessToken,
 		OwnerEmail: ownerEmail, RefreshToken: tok.RefreshToken, TokenExpiry: tok.Expiry, RefreshExpiry: repocreds.RefreshExpiry(tok, authNow())}, sessionTTL)
+	if core.CodeOf(err) == core.Forbidden { // deactivated since the state was read
+		deactivated()
+		return
+	}
 	if err != nil {
 		fail("profile", reqctx.Log(c.Request.Context(), &au.logger).Error().Err(err), "session not stored")
 		return
@@ -430,6 +501,12 @@ func (au *SignIn) callback(c *gin.Context) {
 		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: au.secure(r),
 	})
 	reqctx.Log(c.Request.Context(), &au.logger).Info().Str("login", u.Login).Msg("github sign-in")
+	if first {
+		au.alerts.Send(adminalert.Event{Kind: adminalert.UserNew, Items: []string{u.Login}})
+	}
+	if au.admins.Is(reqctx.Caller{ID: u.ID, Login: u.Login, Owner: ownerEmail != ""}) {
+		au.alerts.Send(adminalert.Event{Kind: adminalert.AdminSignIn, Items: []string{u.Login}})
+	}
 	if au.onSignIn != nil {
 		au.onSignIn(ctx, u.Login)
 	}

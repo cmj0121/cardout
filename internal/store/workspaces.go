@@ -68,7 +68,7 @@ type Grants interface {
 type AgentTokens interface {
 	// CreateAgentToken gives member in.UserID of workspace a new agent token and returns it with
 	// its value, which is not kept: Invalid for a bad name, access, lifetime or repos, NotFound
-	// when the member is not in workspace or a repo is not one they may reach, Quota past
+	// when the member is not in workspace or deactivated, or a repo is not one they may reach, Quota past
 	// MaxMemberTokens.
 	CreateAgentToken(ctx context.Context, workspace int64, in core.NewAgentToken) (core.AgentToken, string, error)
 	// ListAgentTokens returns user's agent tokens in workspace, newest first, expired ones too.
@@ -76,7 +76,8 @@ type AgentTokens interface {
 	// RevokeAgentToken deletes user's agent token id in workspace; NotFound when it is not theirs.
 	RevokeAgentToken(ctx context.Context, workspace, user, id int64) error
 	// AgentTokenAuth returns the live agent token of value with its member's current role, and
-	// records its use; NotFound when it is unknown, expired, revoked or its member is gone.
+	// records its use; NotFound when it is unknown, expired, revoked or its member is gone
+	// or deactivated.
 	AgentTokenAuth(ctx context.Context, value string) (core.TokenAuth, error)
 }
 
@@ -85,7 +86,8 @@ type Plans interface {
 	// SetPlan defines plan p.Name or changes its limits: Invalid for a bad name or limit,
 	// Conflict for a built-in plan (PlanFree, PlanUnlimited).
 	SetPlan(ctx context.Context, p core.Plan) (core.Plan, error)
-	// AssignPlan puts workspace slug ("" = default) on plan; NotFound when either is missing.
+	// AssignPlan puts workspace slug ("" = default) on plan; NotFound when either is missing. Both
+	// the workspace's audit log and the server-wide one record it.
 	AssignPlan(ctx context.Context, slug, plan string) (core.WorkspacePlan, error)
 	// WorkspacePlan is workspace's plan with its usage and state; NotFound when it is missing.
 	WorkspacePlan(ctx context.Context, workspace int64) (core.WorkspacePlan, error)
@@ -125,6 +127,9 @@ type Audit interface {
 	// MaxAuditPage at most). The rows are written by each change's own transaction, as the actor
 	// AuditAs put in its ctx, and stay until their workspace is deleted.
 	ListAudit(ctx context.Context, workspace, before int64, limit int) (core.AuditPage, error)
+	// RecordAudit writes one server-wide row of action with detail, as the actor AuditAs put in
+	// its ctx, for what changes nothing stored: an alert test. Detail never holds a secret.
+	RecordAudit(ctx context.Context, action string, detail any) error
 }
 
 // BoardFiles moves a workspace's board out to a file and in from one.

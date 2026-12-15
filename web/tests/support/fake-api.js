@@ -199,6 +199,11 @@ const REPO_FIELDS = ["url", "name", "token"];
 // githubUsers: login → GitHub user id, the accounts an invite can find.
 // plan: the shown workspace's plan, { name, maxRepos, maxMembers, maxCards }, with state and
 // graceUntil; its usage is counted from the data.
+// The CardOut admin's routes answer only a session user with admin: users are the server's
+// (core.User with protected); plans its plans, the built-in free and unlimited among them;
+// serverAudit its server-wide log, oldest first; alerts the channels that are on, with the reason
+// each one's test fails for (none: it is delivered). A workspace may name its plan (unlimited by
+// default), owners, members (a count) and a state; without one it is grace while over its plan.
 export function createFakeApi({
   repos = [],
   cards = [],
@@ -236,6 +241,13 @@ export function createFakeApi({
       createdAt: "2026-11-01T00:00:00Z",
     },
   ],
+  users = [],
+  plans = [
+    { name: "free", maxRepos: 3, maxMembers: 3, maxCards: 500 },
+    { name: "unlimited", maxRepos: null, maxMembers: null, maxCards: null },
+  ],
+  serverAudit = [],
+  alerts = { channels: [], reasons: {} },
 } = {}) {
   // As the real client: null shows every repo, a slug only that workspace's.
   let workspace = null;
@@ -243,6 +255,9 @@ export function createFakeApi({
   const scope = (repos) =>
     workspace == null ? repos : repos.filter(inWorkspace);
   const data = {
+    users: clone(users),
+    plans: clone(plans),
+    serverAudit: clone(serverAudit),
     workspaces: clone(workspaces),
     tokens: [],
     audit: clone(audit),
@@ -1314,6 +1329,288 @@ export function createFakeApi({
     },
   };
 
+  // The CardOut admin's routes (docs/api.md "CardOut admins"), for a session user with admin.
+  const BUILTIN = ["free", "unlimited"];
+  const mustAdmin = () => {
+    if (session.user?.admin !== true)
+      forbidden("only a CardOut admin (CARDOUT_ADMINS) can use the admin API");
+  };
+  // A page of rows whose fields hold q, ignoring case, as { items, total }.
+  const adminPage = (rows, { q = "", limit = 50, offset = 0 } = {}, fields) => {
+    if (limit < 1 || limit > 200) fail("invalid", "limit must be 1 to 200");
+    const needle = String(q).trim().toLowerCase();
+    const kept = needle
+      ? rows.filter((r) =>
+          fields(r).some((f) =>
+            String(f ?? "")
+              .toLowerCase()
+              .includes(needle),
+          ),
+        )
+      : rows;
+    return { items: kept.slice(offset, offset + limit), total: kept.length };
+  };
+  const planOf = (name) =>
+    data.plans.find((p) => p.name === name) ??
+    fail("not_found", `plan ${name} not found`);
+  const wsOf = (slug) =>
+    data.workspaces.find((w) => w.slug === slug) ??
+    fail("not_found", `workspace ${slug} not found`);
+  const wsRepos = (slug) =>
+    data.repos.filter((r) => (r.workspace || "default") === slug);
+  // A workspace's GET /plan body: its plan, usage and state.
+  const wsPlan = (w) => {
+    const repos = wsRepos(w.slug);
+    const hashes = new Set(repos.map((r) => r.hash));
+    const usage = {
+      repos: repos.length,
+      members: w.members ?? 1,
+      cards: data.cards.filter((c) => hashes.has(c.repo)).length,
+    };
+    const { name, maxRepos, maxMembers, maxCards } = planOf(
+      w.plan ?? "unlimited",
+    );
+    const over = [
+      [maxRepos, usage.repos],
+      [maxMembers, usage.members],
+      [maxCards, usage.cards],
+    ].some(([max, used]) => max != null && used > max);
+    const state = w.state ?? (over ? "grace" : "ok");
+    return {
+      workspace: w.slug,
+      plan: { name, maxRepos, maxMembers, maxCards },
+      usage,
+      state,
+      graceUntil: state === "grace" ? "2026-12-29T00:00:00Z" : null,
+    };
+  };
+  const adminRepo = (r) => ({
+    hash: r.hash,
+    name: r.name,
+    url: r.url,
+    workspace: r.workspace || "default",
+    readStatus: r.readStatus,
+    lastReadError: r.lastReadError,
+    lastCheckAt: r.lastCheckAt ?? r.lastReadAt ?? null,
+    tokenSource: r.tokenSource ?? (r.hasToken ? "repo" : "none"),
+    linkDeactivated: r.linkDeactivated === true,
+  });
+  const userOf = (id) =>
+    data.users.find((u) => u.userId === Number(id)) ??
+    fail("not_found", `user ${id} not found`);
+  const serverRow = (action, detail) =>
+    data.serverAudit.push({
+      seq: data.serverAudit.length + 1,
+      at: now(),
+      actor: { kind: "human", name: session.user.login },
+      action,
+      detail,
+    });
+
+  // When the last test alert went out, which holds the next one back ALERT_TEST_MS.
+  const ALERT_TEST_MS = 10000;
+  let lastAlertTest = null;
+
+  const admin = {
+    adminOverview() {
+      mustAdmin();
+      const plans = data.workspaces.map(wsPlan);
+      return {
+        users: {
+          total: data.users.length,
+          deactivated: data.users.filter((u) => u.deactivatedAt).length,
+        },
+        workspaces: {
+          total: plans.length,
+          grace: plans.filter((p) => p.state === "grace").length,
+          readOnly: plans.filter((p) => p.state === "read_only").length,
+        },
+        repos: {
+          total: data.repos.length,
+          unreadable: data.repos.filter((r) => r.readStatus === "unreadable")
+            .length,
+        },
+        cards: data.cards.length,
+        sessions: data.users.reduce((n, u) => n + (u.sessions ?? 0), 0),
+        agentTokens: data.users.reduce((n, u) => n + (u.agentTokens ?? 0), 0),
+      };
+    },
+
+    adminUsers({ state, ...params } = {}) {
+      mustAdmin();
+      const rows = data.users.filter(
+        (u) => !state || (state === "deactivated") === Boolean(u.deactivatedAt),
+      );
+      const { items, total } = adminPage(rows, params, (u) => [
+        u.login,
+        u.name,
+      ]);
+      // A user may carry the detail's workspaces and borrowing; the list leaves them out.
+      return clone({
+        users: items.map(({ workspaces, borrowing, ...u }) => u),
+        total,
+      });
+    },
+
+    adminUser(id) {
+      mustAdmin();
+      return clone({ workspaces: [], borrowing: [], ...userOf(id) });
+    },
+
+    deactivateUser(id) {
+      mustAdmin();
+      const u = userOf(id);
+      if (u.protected)
+        fail("conflict", "a CardOut admin cannot be deactivated");
+      if (!u.deactivatedAt) {
+        Object.assign(u, {
+          deactivatedAt: now(),
+          deactivatedBy: session.user.login,
+          sessions: 0,
+        });
+        serverRow("user.deactivate", { userId: u.userId, login: u.login });
+      }
+      return clone(u);
+    },
+
+    reactivateUser(id) {
+      mustAdmin();
+      const u = userOf(id);
+      if (u.deactivatedAt) {
+        Object.assign(u, { deactivatedAt: null, deactivatedBy: null });
+        serverRow("user.reactivate", { userId: u.userId, login: u.login });
+      }
+      return clone(u);
+    },
+
+    signOutUser(id) {
+      mustAdmin();
+      const u = userOf(id);
+      const ended = u.sessions ?? 0;
+      u.sessions = 0;
+      serverRow("user.signout", {
+        userId: u.userId,
+        login: u.login,
+        sessions: ended,
+      });
+      return { ended };
+    },
+
+    adminRepos({ workspace: slug, status, ...params } = {}) {
+      mustAdmin();
+      const rows = data.repos
+        .map(adminRepo)
+        .filter(
+          (r) =>
+            (!slug || r.workspace === slug) &&
+            (!status || r.readStatus === status),
+        );
+      const { items, total } = adminPage(rows, params, (r) => [r.name, r.url]);
+      return clone({ repos: items, total });
+    },
+
+    adminWorkspaces(params = {}) {
+      mustAdmin();
+      const rows = data.workspaces.map((w) => ({
+        ...wsPlan(w),
+        name: w.name,
+        createdAt: w.createdAt,
+        owners: w.owners ?? [],
+      }));
+      const { items, total } = adminPage(rows, params, (w) => [
+        w.workspace,
+        w.name,
+      ]);
+      return clone({ workspaces: items, total });
+    },
+
+    adminPlans() {
+      mustAdmin();
+      return clone({
+        plans: data.plans.map((p) => ({
+          ...p,
+          builtin: BUILTIN.includes(p.name),
+          workspaces: data.workspaces.filter(
+            (w) => (w.plan ?? "unlimited") === p.name,
+          ).length,
+        })),
+      });
+    },
+
+    // The server-wide log, served newest first two at a time, as audit().
+    adminAudit(before) {
+      mustAdmin();
+      const rows = [...data.serverAudit]
+        .reverse()
+        .filter((e) => !before || e.seq < before);
+      const entries = rows.slice(0, 2);
+      return clone({
+        entries,
+        next: rows.length > 2 ? entries[entries.length - 1].seq : null,
+      });
+    },
+
+    alertChannels() {
+      mustAdmin();
+      return { channels: [...alerts.channels] };
+    },
+
+    // As POST /admin/alerts/test: conflict with no channel, 429 within 10 s of the last test.
+    testAlerts() {
+      mustAdmin();
+      if (alerts.channels.length === 0)
+        throw new ApiError(
+          "conflict",
+          "no alert channel is set: set CARDOUT_ALERT_SLACK_WEBHOOK, or CARDOUT_ALERT_TELEGRAM_TOKEN with CARDOUT_ALERT_TELEGRAM_CHAT",
+          409,
+        );
+      const at = Date.parse(now());
+      if (lastAlertTest != null && at - lastAlertTest < ALERT_TEST_MS)
+        throw new ApiError(
+          "rate_limited",
+          "too many requests for this alert test: retry later",
+          429,
+          Math.ceil((lastAlertTest + ALERT_TEST_MS - at) / 1000),
+        );
+      lastAlertTest = at;
+      const results = alerts.channels.map((channel) => ({
+        channel,
+        ok: !alerts.reasons?.[channel],
+        reason: alerts.reasons?.[channel] ?? "",
+      }));
+      serverRow("alerts.test", { results });
+      return clone({ results });
+    },
+
+    // A limit left out is no limit, as PUT /admin/plans/:name.
+    setPlan(name, limits = {}) {
+      mustAdmin();
+      if (BUILTIN.includes(name))
+        fail("conflict", `plan ${name} is built in and cannot be changed`);
+      const plan = {
+        name,
+        maxRepos: limits.maxRepos ?? null,
+        maxMembers: limits.maxMembers ?? null,
+        maxCards: limits.maxCards ?? null,
+      };
+      const at = data.plans.findIndex((p) => p.name === name);
+      if (at === -1) data.plans.push(plan);
+      else data.plans[at] = plan;
+      serverRow("plan.set", { plan: name });
+      return clone(plan);
+    },
+
+    assignPlan(slug, plan) {
+      mustAdmin();
+      const w = wsOf(slug);
+      planOf(plan);
+      w.plan = plan;
+      delete w.state;
+      serverRow("plan.assign", { workspace: slug, plan });
+      return clone(wsPlan(w));
+    },
+  };
+
   let muted = 0;
   const record =
     (method, fn, notify) =>
@@ -1330,6 +1627,9 @@ export function createFakeApi({
     fake[name] = record(name, fn, false);
   for (const [name, fn] of Object.entries(writes))
     fake[name] = record(name, fn, true);
+  // The client's admin writes change nothing the board shows, so they tell no subscriber.
+  for (const [name, fn] of Object.entries(admin))
+    fake[name] = record(name, fn, false);
   // A cardout-board file ({ format, repositories: [{ hash, name, url?, cards }] }) into the
   // shown workspace, as POST /import plans and writes it. Recorded with the file's name and
   // size; only a written import notifies.

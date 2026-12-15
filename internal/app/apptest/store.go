@@ -105,6 +105,8 @@ func (f FakeStore) ListAudit(context.Context, int64, int64, int) (core.AuditPage
 	return core.AuditPage{}, f.Err
 }
 
+func (f FakeStore) RecordAudit(context.Context, string, any) error { return f.Err }
+
 func (f FakeStore) ListGrants(context.Context, int64) ([]core.Grant, error) { return nil, f.Err }
 
 func (f FakeStore) SetGrant(context.Context, int64, core.Grant) (core.Grant, error) {
@@ -151,6 +153,10 @@ func (f FakeStore) SignIn(context.Context, core.GitHubAccount, time.Duration) (s
 	return "", f.Err
 }
 
+func (f FakeStore) SignInNew(context.Context, core.GitHubAccount, time.Duration) (string, bool, error) {
+	return "", false, f.Err
+}
+
 func (f FakeStore) Session(context.Context, string) (core.Session, error) {
 	return core.Session{}, f.Err
 }
@@ -180,6 +186,54 @@ func (f FakeStore) SetAccountGrant(context.Context, string, string, core.Account
 }
 
 func (f FakeStore) OwnerLogin(context.Context, string) (string, int64, error) { return "", 0, f.Err }
+
+func (f FakeStore) UserState(context.Context, int64, string) (core.UserState, error) {
+	return core.UserState{}, f.Err
+}
+
+func (f FakeStore) OwnerUsers(context.Context, string) ([]int64, error) { return nil, f.Err }
+
+func (f FakeStore) DeactivateUser(context.Context, int64) (core.User, error) {
+	return core.User{}, f.Err
+}
+
+func (f FakeStore) ReactivateUser(context.Context, int64) (core.User, error) {
+	return core.User{}, f.Err
+}
+
+func (f FakeStore) EndSessions(context.Context, int64) (int, error) { return 0, f.Err }
+
+func (f FakeStore) AgentTokenLive(context.Context, int64) error { return f.Err }
+
+func (f FakeStore) AccountUser(context.Context, string) (int64, error) { return 0, f.Err }
+
+func (f FakeStore) AdminPins(context.Context) (map[string]int64, error) { return nil, f.Err }
+
+func (f FakeStore) SetAdminPin(context.Context, string, int64) error { return f.Err }
+
+func (f FakeStore) DropAdminPin(context.Context, string) error { return f.Err }
+
+func (f FakeStore) AdminOverview(context.Context) (core.AdminOverview, error) {
+	return core.AdminOverview{}, f.Err
+}
+
+func (f FakeStore) AdminUsers(context.Context, core.AdminQuery) ([]core.User, int, error) {
+	return nil, 0, f.Err
+}
+
+func (f FakeStore) AdminUser(context.Context, int64) (core.UserDetail, error) {
+	return core.UserDetail{}, f.Err
+}
+
+func (f FakeStore) AdminRepos(context.Context, core.AdminQuery) ([]core.AdminRepo, int, error) {
+	return nil, 0, f.Err
+}
+
+func (f FakeStore) AdminWorkspaces(context.Context, core.AdminQuery) ([]core.AdminWorkspace, int, error) {
+	return nil, 0, f.Err
+}
+
+func (f FakeStore) ListPlans(context.Context) ([]core.AdminPlan, error) { return nil, f.Err }
 
 func (f FakeStore) SignOut(context.Context, string, bool) error { return f.Err }
 

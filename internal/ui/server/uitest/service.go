@@ -37,15 +37,15 @@ func svcMode() []server.Option {
 	return []server.Option{server.WithPublicURL(SvcPublic), server.WithService(auth.ServiceConfig{Token: SvcToken, Owner: SvcOwner})}
 }
 
-// newSvc serves st in service mode, with GitHub sign-in that reaches no GitHub.
-func newSvc(t *testing.T, st store.Store, path string) *Svc {
+// newSvc serves st in service mode, with GitHub sign-in that reaches no GitHub; opts follow the mode's.
+func newSvc(t *testing.T, st store.Store, path string, opts ...server.Option) *Svc {
 	t.Helper()
 	logs := &apptest.LogBuf{}
 	logger := zerolog.New(logs).Level(zerolog.DebugLevel)
 	h := NewServer(logger, st, append([]server.Option{
 		server.WithGitHubAPI(GitHub{Account: Octocat}),
 		server.WithAuth(SignInConfig(SvcPublic, NoOAuth)),
-	}, svcMode()...)...)
+	}, append(svcMode(), opts...)...)...)
 	return &Svc{H: h, St: st, Path: path, Logs: logs, Listen: "0.0.0.0:8080", logger: logger}
 }
 
@@ -115,8 +115,8 @@ type Tok struct {
 	Hubot  *http.Cookie
 }
 
-// NewTok builds the environment Tok describes.
-func NewTok(t *testing.T) *Tok {
+// NewTok builds the environment Tok describes; opts follow the service mode's.
+func NewTok(t *testing.T, opts ...server.Option) *Tok {
 	t.Helper()
 	st, path := SecretStore(t)
 	ctx := t.Context()
@@ -149,7 +149,7 @@ func NewTok(t *testing.T) *Tok {
 		}
 	}
 	AddWorkspace(t, path, "acme", map[string]string{"hubot": "owner"})
-	e := newSvc(t, st, path)
+	e := newSvc(t, st, path, opts...)
 	e.Repo, e.Owner = repos[0].Hash, Session(t, st, "octocat", "owner@example.com")
 	return &Tok{
 		Svc: e, H: e.Wrapped(t, e.Listen),

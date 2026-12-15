@@ -1,8 +1,9 @@
 // The workspace's audit log, for its owners and admins: who changed its members, roles, grants,
 // agent tokens, installation, plan, data key, rules or repositories, what and when, newest
 // first, a page at a time. The server keeps every row until the workspace is deleted.
-import { h, iconAction, setBusy } from "../lib/dom.js";
+import { h, iconAction, loadingIn, setBusy } from "../lib/dom.js";
 import { formatDate, t } from "../lib/i18n.js";
+import { sentence } from "./create.js";
 
 // The label of an action, e.g. "Member role changed"; an action the board does not know shows
 // as it is.
@@ -49,16 +50,38 @@ const row = (e) =>
 const reveal = (el, on) =>
   on ? el.removeAttribute("hidden") : el.setAttribute("hidden", "");
 
-// auditSection({ api, toast }): load() reads the newest page; "Load more" appends the next.
-export function auditSection({ api, toast }) {
+// A list read a page at a time, newest first or as the server orders it: the loader while
+// the first page is read, its error with a retry, a line when it is empty, how many of the
+// total are shown, and Load more while there is a next page. read(cursor) → { items, next,
+// total? }, cursor null for the first page; row(item) → its <li>; empty is the empty line's
+// text, or a function giving it. → { nodes, load }: nodes go in the section, load() reads the
+// first page again.
+export function pagedList({
+  read,
+  row,
+  empty,
+  listClass = "audit-list",
+  toast,
+}) {
   let next = null;
   let shown = 0;
-  const list = h("ol", { class: "audit-list", "aria-live": "polite" });
-  const empty = h(
-    "p",
-    { class: "audit-empty", hidden: true },
-    t("audit.empty"),
+  let turn = 0;
+  const list = h("ol", { class: listClass, "aria-live": "polite" });
+  const wait = h("div", { class: "list-wait" });
+  const none = h("p", { class: "audit-empty", hidden: true });
+  const why = h("p", { class: "list-error-text" });
+  const failed = h(
+    "div",
+    { class: "list-error", role: "alert", hidden: true },
+    why,
+    iconAction("button", {
+      name: "retry",
+      label: t("common.retry"),
+      className: "icon-button-labelled",
+      onClick: () => page(null),
+    }),
   );
+  const count = h("p", { class: "list-count", hidden: true });
   const more = iconAction("button", {
     name: "down",
     label: t("audit.more"),
@@ -66,35 +89,86 @@ export function auditSection({ api, toast }) {
     hidden: true,
     onClick: () => page(next),
   });
-  const node = h(
-    "section",
-    { class: "setup-section", "aria-labelledby": "setup-audit" },
-    h("h2", { class: "setup-title", id: "setup-audit" }, t("audit.title")),
-    h("p", { class: "setup-text" }, t("audit.text")),
-    list,
-    empty,
-    h("div", { class: "setup-actions" }, more),
-  );
 
-  async function page(before) {
+  async function page(cursor) {
+    const first = cursor == null;
+    const mine = first ? ++turn : turn;
+    let stop = () => {};
+    if (first) {
+      list.replaceChildren();
+      shown = 0;
+      [none, failed, count, more].forEach((el) => reveal(el, false));
+      wait.replaceChildren();
+      stop = loadingIn(wait, t("load.loading"));
+    }
     setBusy(more, true);
     try {
-      const out = await api.audit(before);
-      if (!before) {
-        list.replaceChildren();
-        shown = 0;
-      }
-      list.append(...out.entries.map(row));
-      shown += out.entries.length;
+      const out = await read(cursor);
+      if (mine !== turn) return;
+      list.append(...out.items.map(row));
+      shown += out.items.length;
       next = out.next ?? null;
-      reveal(empty, shown === 0);
+      if (shown === 0)
+        none.textContent = typeof empty === "function" ? empty() : empty;
+      reveal(none, shown === 0);
       reveal(more, next != null);
+      if (out.total != null) {
+        count.textContent = t("list.shown", { shown, total: out.total });
+        reveal(count, shown > 0);
+      }
     } catch (err) {
-      toast(err.message);
+      if (mine !== turn) return;
+      if (!first) return toast(sentence(err.message), "error");
+      why.textContent = sentence(err.message);
+      reveal(failed, true);
     } finally {
-      setBusy(more, false);
+      stop();
+      // A newer first page owns the loader and the button now.
+      if (mine === turn) {
+        wait.replaceChildren();
+        setBusy(more, false);
+      }
     }
   }
 
-  return { node, load: () => page(null) };
+  return {
+    nodes: [
+      list,
+      wait,
+      none,
+      failed,
+      h("div", { class: "setup-actions list-foot" }, count, more),
+    ],
+    load: () => page(null),
+  };
+}
+
+// auditSection({ api, toast }): load() reads the newest page; "Load more" appends the next.
+// read(before) reads a page, the shown workspace's log unless it says otherwise (the CardOut
+// admin's server-wide one); id, title and text head the section.
+export function auditSection({
+  api,
+  toast,
+  read = (before) => api.audit(before),
+  id = "setup-audit",
+  title = t("audit.title"),
+  text = t("audit.text"),
+}) {
+  const paged = pagedList({
+    read: async (before) => {
+      const out = await read(before);
+      return { items: out.entries, next: out.next };
+    },
+    row,
+    empty: t("audit.empty"),
+    toast,
+  });
+  const node = h(
+    "section",
+    { class: "setup-section", "aria-labelledby": id },
+    h("h2", { class: "setup-title", id }, title),
+    h("p", { class: "setup-text" }, text),
+    ...paged.nodes,
+  );
+  return { node, load: paged.load };
 }

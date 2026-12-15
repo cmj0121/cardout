@@ -4,10 +4,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  ADMIN_TABS,
   SETUP_TABS,
   inWorkspace,
   parse,
   scoped,
+  unscoped,
 } from "../../static/js/lib/router.js";
 
 test("parse maps each hash route to its name, params and query", () => {
@@ -104,6 +106,36 @@ test("parse opens every Repo setup tab, under a workspace too", () => {
     assert.equal(route.query.get("repo"), "A7C04E91", tab);
   }
   assert.ok(SETUP_TABS.includes("audit"));
+});
+
+test("parse opens the CardOut admin's panel and each of its tabs", () => {
+  const home = parse("#/admin");
+  assert.equal(home.name, "admin");
+  assert.deepEqual(home.params, {});
+  assert.deepEqual(ADMIN_TABS, [
+    "users",
+    "repos",
+    "workspaces",
+    "audit",
+    "alerts",
+  ]);
+  for (const tab of ADMIN_TABS) {
+    const route = parse(`#/admin/${tab}?status=unreadable`);
+    assert.equal(route.name, "admin", tab);
+    assert.deepEqual(route.params, { tab }, tab);
+    assert.equal(route.workspace, null, tab);
+    assert.equal(route.query.get("status"), "unreadable", tab);
+  }
+  assert.equal(parse("#/admin/overview").name, "unknown");
+  assert.equal(parse("#/admin/plans").name, "unknown");
+  // Under a workspace it still parses, so app.js can take the workspace away.
+  assert.equal(parse("#/w/acme/admin/repos").workspace, "acme");
+});
+
+test("unscoped takes the workspace out of a hash", () => {
+  assert.equal(unscoped("#/w/acme/admin/repos?q=x"), "#/admin/repos?q=x");
+  assert.equal(unscoped("#/admin"), "#/admin");
+  assert.equal(unscoped(""), "#");
 });
 
 test("inWorkspace scopes a hash only when a workspace is shown", () => {

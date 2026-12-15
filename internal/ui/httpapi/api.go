@@ -5,6 +5,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/app/adminalert"
 	"github.com/cmj0121/cardout/internal/app/mergecheck"
 	"github.com/cmj0121/cardout/internal/app/repocreds"
 	"github.com/cmj0121/cardout/internal/gitsrc"
@@ -29,11 +30,12 @@ type Config struct {
 	Logger  zerolog.Logger
 	Limits  WorkspaceLimiter
 
-	SignIn  *auth.SignIn     // nil while GitHub sign-in is off
-	GitHub  gitsrc.GitHubAPI // nil without one
-	PerUser int              // how many workspaces one login may own; 0 turns creating them off
-	Service bool             // service mode: the default workspace has members of its own
-	Admins  []string         // the CardOut admins' GitHub logins; none = the server's owner
+	SignIn  *auth.SignIn         // nil while GitHub sign-in is off
+	GitHub  gitsrc.GitHubAPI     // nil without one
+	PerUser int                  // how many workspaces one login may own; 0 turns creating them off
+	Service bool                 // service mode: the default workspace has members of its own
+	Admins  *auth.Admins         // the CardOut admins; nil = the server's owner
+	Alerts  *adminalert.Notifier // tells the CardOut admins of new repositories and deactivations; nil for none
 
 	App         repocreds.GitHubApp  // nil without a GitHub App
 	AppTokens   *repocreds.AppTokens // nil without a GitHub App
@@ -51,14 +53,17 @@ type api struct {
 	au      *auth.SignIn
 	gh      gitsrc.GitHubAPI
 	service bool
-	admins  []string
+	admins  *auth.Admins
 	limits  WorkspaceLimiter
+	alerts  *adminalert.Notifier
+
+	alertTests alertGate
 }
 
 // Register serves the board's API under /api/v1, and the GitHub App's setup page.
 func Register(r *gin.Engine, cfg Config) {
 	a := &api{st: cfg.Store, streams: cfg.Streams, mc: cfg.Checker, rd: cfg.Reader, creds: cfg.Creds, logger: cfg.Logger,
-		perUser: cfg.PerUser, au: cfg.SignIn, gh: cfg.GitHub, service: cfg.Service, admins: cfg.Admins, limits: cfg.Limits}
+		perUser: cfg.PerUser, au: cfg.SignIn, gh: cfg.GitHub, service: cfg.Service, admins: cfg.Admins, limits: cfg.Limits, alerts: cfg.Alerts}
 	au := a.au
 	p := &picker{au: au, gh: a.gh, st: a.st, mc: a.mc, logger: a.logger, api: a}
 	ii := &issueImporter{api: a, au: au, gh: a.gh}
@@ -69,6 +74,20 @@ func Register(r *gin.Engine, cfg Config) {
 	v1.PUT("/admin/plans/:name", a.admin, a.setPlan)
 	v1.PUT("/admin/w/:slug/plan", a.admin, a.assignPlan)
 	v1.GET("/admin/audit", a.admin, a.serverAudit)
+	if a.service { // outside it every signed-in user counts as the owner, so the rest answers 404
+		admin := v1.Group("/admin", a.admin)
+		admin.GET("/overview", a.adminOverview)
+		admin.GET("/users", a.adminUsers)
+		admin.GET("/users/:id", a.adminUser)
+		admin.POST("/users/:id/deactivate", a.deactivateUser)
+		admin.POST("/users/:id/reactivate", a.reactivateUser)
+		admin.POST("/users/:id/signout", a.signOutUser)
+		admin.GET("/repos", a.adminRepos)
+		admin.GET("/workspaces", a.adminWorkspaces)
+		admin.GET("/plans", a.adminPlans)
+		admin.GET("/alerts", a.adminAlerts)
+		admin.POST("/alerts/test", a.testAlerts)
+	}
 	// /api/v1/... is the default workspace; /api/v1/w/:slug/... the workspace :slug
 	scoped := []*gin.RouterGroup{v1.Group("", a.inDefault), v1.Group("/w/:slug", a.inWorkspace)}
 	for _, g := range scoped {

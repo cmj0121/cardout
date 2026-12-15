@@ -62,14 +62,16 @@ export const needsAttention = (repo) =>
 // sign-in's token (and sign-in is on), "token" when it has its own. A GitHub
 // repo read with no token that GitHub does not show (a private one, say one
 // imported from an export): "link" to borrow the sign-in's token when sign-in
-// is on, else "addtoken". Otherwise "relink" for a repo a workspace import
-// brought in with no token and no installation, until the server reads it.
-// Anything else: null.
+// is on, else "addtoken"; the same for a repo whose sign-in belongs to an
+// account deactivated on this server, readable or not. Otherwise "relink" for
+// a repo a workspace import brought in with no token and no installation,
+// until the server reads it. Anything else: null.
 export function authFix(repo, opts) {
   return readFix(repo, opts) ?? (repo?.needsRelink === true ? "relink" : null);
 }
 
 function readFix(repo, { signIn = true } = {}) {
+  if (repo?.linkDeactivated === true) return signIn ? "link" : "addtoken";
   if (repo?.readStatus !== "unreadable") return null;
   const error = repo.lastReadError ?? "";
   if (
@@ -99,6 +101,8 @@ export async function linkSignIn({ api, toast, repo }) {
 // again (back to next), use the sign-in's token (onLink), or Repo setup
 // (setupHref; none when already there). A repo to re-link also offers, in Repo
 // setup, its token form (onToken) and the workspace's GitHub App (appHref).
+// A repo that still reads without its deactivated account's token is explained
+// in Repo setup only: its board works.
 export function authNotice(
   repo,
   {
@@ -110,7 +114,13 @@ export function authNotice(
     appHref = null,
   },
 ) {
+  const gone = repo?.linkDeactivated === true;
+  if (gone && setupHref && repo.readStatus === "ok") return null;
   const fix = authFix(repo, { signIn });
+  const why = (kind) =>
+    t(
+      `repo.notice.${gone ? "deactivated." : ""}${kind}.${setupHref ? "setup" : "below"}`,
+    );
   const setupLink = () =>
     setupHref &&
     iconAction("a", {
@@ -135,11 +145,7 @@ export function authNotice(
     return h(
       "div",
       { class: "auth-notice", role: "status" },
-      h(
-        "p",
-        {},
-        t(setupHref ? "repo.notice.link.setup" : "repo.notice.link.below"),
-      ),
+      h("p", {}, why("link")),
       use,
       setupLink(),
     );
@@ -148,15 +154,7 @@ export function authNotice(
     return h(
       "div",
       { class: "auth-notice", role: "status" },
-      h(
-        "p",
-        {},
-        t(
-          setupHref
-            ? "repo.notice.addtoken.setup"
-            : "repo.notice.addtoken.below",
-        ),
-      ),
+      h("p", {}, why("addtoken")),
       setupLink(),
     );
   if (fix === "relogin")

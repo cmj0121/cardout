@@ -155,6 +155,8 @@ A URL the board already has returns `conflict: repository <url> already exists a
 hash. Access tokens for private repositories are set on the board, never through MCP. With an agent token the
 repository joins the token's workspace, and the URL is checked against that workspace's repositories alone; only an
 owner's or admin's token with write access to every repository may register one, any other answers `forbidden`.
+In service mode a registered repository is one of the new repositories the server [alerts](modes.md#alerts) the
+CardOut admins of, when an alert channel is set.
 
 `repo_sync` returns `{repo, rules, source, rulesFile}`, plus `sources` when it was sent `defaults_yaml`. When the
 repository has a URL and the server can read it, the
@@ -313,16 +315,20 @@ older skill expects. With `plan` `true` it also returns every unpicked
 waiting to be planned, among the tasks and bugs; its own latest `queue` event places it across repositories and is
 the one `queued_by` looks at, as for a task. Without `plan` it returns no empty goal, as an older skill expects.
 
-| Input or case        | What happens                                                                          |
-| -------------------- | ------------------------------------------------------------------------------------- |
-| `queued_by` `human`  | The default: only cards whose latest `queue` event is a person's; no event, left out. |
-| `queued_by` `any`    | Cards queued by agents too.                                                           |
-| `agent` set          | Only cards with no `agent`, or whose `agent` that name starts with (ignoring case).   |
-| `model` set          | Only cards with no `model`, or whose `model` it matches as `card_pick` checks it.     |
-| Time runs out        | An empty list.                                                                        |
-| The server stops     | An empty list at once, when it begins [stopping](modes.md#stopping).                  |
-| 16 waits in progress | `busy: too many waiters`: the server holds at most 16 at once. Wait, then call again. |
-| Agent token's limit  | `busy: too many waiters`: at most 4 per agent token and 8 per workspace's tokens.     |
+| Input or case        | What happens                                                                                 |
+| -------------------- | -------------------------------------------------------------------------------------------- |
+| `queued_by` `human`  | The default: only cards whose latest `queue` event is a person's; no event, left out.        |
+| `queued_by` `any`    | Cards queued by agents too.                                                                  |
+| `agent` set          | Only cards with no `agent`, or whose `agent` that name starts with (ignoring case).          |
+| `model` set          | Only cards with no `model`, or whose `model` it matches as `card_pick` checks it.            |
+| Time runs out        | An empty list.                                                                               |
+| The server stops     | An empty list at once, when it begins [stopping](modes.md#stopping).                         |
+| Its token stops      | `not_found`: the agent token expired, was revoked, or its member was removed or deactivated. |
+| 16 waits in progress | `busy: too many waiters`: the server holds at most 16 at once. Wait, then call again.        |
+| Agent token's limit  | `busy: too many waiters`: at most 4 per agent token and 8 per workspace's tokens.            |
+
+A wait checks its agent token before each read, so a token that stops working ends it with
+`not_found: the agent token is no longer valid`, a [deactivated](modes.md#deactivating-a-user) user's at once.
 
 `auto` passes `rules.autoQueuedBy` as `queued_by` (see [Auto queue](repo-rules.md#auto-queue)). With `any`, cards an
 agent queued are no longer confirmed by a person before `auto` works them. A manual goal's confirmation is unchanged.

@@ -123,6 +123,16 @@ func Session(t *testing.T, st store.Store, login, ownerEmail string) *http.Cooki
 	return &http.Cookie{Name: auth.SessionCookie, Value: v}
 }
 
+// Admins pins logins through api, as serve does at start, keeping the pins in memory alone.
+func Admins(t *testing.T, api gitsrc.GitHubAPI, logins ...string) *auth.Admins {
+	t.Helper()
+	a := auth.NewAdmins(logins, apptest.FakeStore{}, api, zerolog.Nop())
+	if err := a.Pin(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
 // SignInConfig is GitHub sign-in on origin with apptest's client, its OAuth endpoints under
 // endpoint; the token endpoint takes the client's credentials as parameters, as FakeOAuth reads them.
 func SignInConfig(origin, endpoint string) auth.Config {

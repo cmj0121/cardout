@@ -26,7 +26,11 @@ type Repo struct {
 	Workspace     string  `json:"workspace,omitempty"` // the slug of the workspace owning the repo; "" for the default one
 	NeedsRelink   bool    `json:"needsRelink"`         // a workspace import brought it in with no token and no installation; cleared by the first successful read
 
-	TokenLogin string     `json:"-"` // the GitHub account whose token the repo borrows; "" = none
+	// LinkDeactivated is true while the GitHub account the repo borrows from is deactivated: its
+	// token is not used (TokenSource is TokenNone) and the link may be replaced.
+	LinkDeactivated bool `json:"linkDeactivated"`
+
+	TokenLogin string     `json:"-"` // the GitHub account whose token the repo borrows, deactivated or not; "" = none
 	CursorSHA  string     `json:"-"` // last scanned commit; "" = none
 	CursorAt   *time.Time `json:"-"`
 	CheckAt    *time.Time `json:"-"` // last remote read (last_check_at); nil = never
@@ -84,8 +88,8 @@ type RepoPatch struct {
 	SetToken bool
 	Token    *string // nil clears the token; either way a linked account is unlinked
 	// SetTokenLogin links the GitHub account TokenLogin to a github.com repo without a token of
-	// its own: a repo with its own token, or linked to another account -> Conflict; relinking the
-	// same account is a no-op. Not with SetToken.
+	// its own: a repo with its own token, or linked to another account -> Conflict, unless that
+	// account is deactivated; relinking the same account is a no-op. Not with SetToken.
 	SetTokenLogin bool
 	TokenLogin    string
 }

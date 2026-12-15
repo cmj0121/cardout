@@ -1,4 +1,5 @@
-/* A workspace's heavier settings: delete, rename, import, the plan banner and the audit log. */
+/* A workspace's heavier settings (delete, rename, import, the plan banner, the audit log) and the
+   CardOut admin's panel. */
 
 /* Delete repository: the one section that cannot be undone, edged in the alarm tone. */
 .setup-danger {
@@ -122,4 +123,379 @@
 .audit-detail {
   font-size: var(--text-3);
   overflow-wrap: anywhere;
+}
+
+/* A paged list's states: the loader while its first page is read, a failed read with its
+   retry, and how many of the total are shown beside Load more. */
+.list-wait:empty {
+  display: none;
+}
+
+.list-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-6);
+  margin: 0 0 var(--space-7);
+}
+
+.list-error[hidden],
+.list-count[hidden] {
+  display: none;
+}
+
+.list-error-text {
+  margin: 0;
+  color: var(--alarm);
+  font-weight: 600;
+}
+
+.list-foot {
+  align-items: center;
+}
+
+.list-count {
+  margin: 0;
+  font-size: var(--text-3);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* CardOut admin: the server's counts are dealt as a hand of cards, the one place the panel
+   raises its voice; a count that needs a look turns its top edge to the tone of the trouble. */
+.admin-counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr));
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.admin-count {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-8) var(--space-8) var(--space-9);
+  border: 1px solid color-mix(in srgb, var(--edge) 45%, var(--card));
+  border-top: var(--stripe) solid var(--card-back);
+  border-radius: var(--radius-card);
+  background: var(--card);
+  box-shadow: var(--tile-shadow);
+}
+
+.admin-count-warn {
+  border-top-color: var(--queued);
+}
+
+.admin-count-alarm {
+  border-top-color: var(--alarm);
+}
+
+.admin-count-n {
+  font-family: var(--serif);
+  font-size: calc(1.5 * var(--text-11));
+  line-height: 1;
+  font-variant-numeric: tabular-nums lining-nums;
+  color: var(--ink);
+}
+
+.admin-count-label {
+  margin-top: var(--space-3);
+  font-size: var(--text-4);
+  font-weight: 600;
+}
+
+.admin-count-note {
+  margin: 0;
+  font-size: var(--text-3);
+  color: var(--muted);
+}
+
+/* The panel's lists: one row each, as the member and audit rows, its controls beside it. */
+.admin-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-4) var(--space-6);
+  margin: 0 0 var(--space-8);
+}
+
+.admin-filters .field {
+  flex: 1 1 11rem;
+}
+
+.admin-filters .field:first-child {
+  flex-grow: 2;
+}
+
+.admin-filters input[type="search"],
+.admin-plan-form input[type="number"] {
+  width: 100%;
+  font: inherit;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  color: var(--ink);
+}
+
+.admin-list {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-7);
+  padding: 0;
+  list-style: none;
+}
+
+.admin-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-4) var(--space-6);
+  padding: var(--space-5) var(--space-5) var(--space-5) var(--space-7);
+  border-left: 0.25rem solid var(--edge);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  box-shadow: var(--tile-shadow);
+}
+
+.admin-state-grace {
+  border-left-color: var(--queued);
+}
+
+.admin-state-read_only {
+  border-left-color: var(--alarm);
+}
+
+.admin-main {
+  display: grid;
+  flex: 1 1 16rem;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.admin-name,
+.admin-meta {
+  overflow-wrap: anywhere;
+}
+
+.admin-meta {
+  margin: 0;
+  font-size: var(--text-3);
+  color: var(--muted);
+}
+
+code.admin-meta {
+  font-family: var(--sans);
+}
+
+.admin-facts {
+  gap: var(--space-2) var(--space-9);
+  margin: var(--space-3) 0 0;
+  font-size: var(--text-3);
+}
+
+.admin-flag {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-3);
+  font-weight: 600;
+  color: var(--alarm);
+}
+
+.admin-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.admin-controls select {
+  font: inherit;
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  color: var(--ink);
+}
+
+.admin-plan-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  max-width: 34rem;
+  margin: 0 0 var(--space-7);
+  padding: var(--space-8);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-control);
+  background: var(--card);
+}
+
+.admin-plan-form[hidden] {
+  display: none;
+}
+
+.admin-plan-form .setup-subtitle,
+.admin-plan-form .field-hint,
+.admin-plan-form .form-error {
+  margin: 0;
+}
+
+.admin-plan-form input[readonly] {
+  background: var(--panel);
+}
+
+.admin-plan-limits {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: var(--space-4);
+}
+
+/* Users: a face leads each row; a deactivated one is greyed and edged in the alarm tone, and
+   its detail opens under the row across its whole width. */
+.admin-user > .avatar {
+  margin-top: var(--space-1);
+}
+
+.admin-user-off {
+  border-left-color: var(--alarm);
+}
+
+.admin-user-off > .avatar {
+  filter: grayscale(1);
+}
+
+.admin-user-toggle[aria-expanded="true"] svg {
+  rotate: 180deg;
+}
+
+.admin-user-detail {
+  display: grid;
+  flex: 1 1 100%;
+  gap: var(--space-5);
+  padding-top: var(--space-5);
+  border-top: 1px solid color-mix(in srgb, var(--edge) 35%, var(--card));
+}
+
+.admin-user-detail[hidden] {
+  display: none;
+}
+
+/* The questions before a change to a user. What deactivating takes away is dealt as cards
+   edged in the alarm tone, so it is read before the button. */
+.admin-confirm-body {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.admin-confirm-text {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.admin-group {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.admin-group-alarm {
+  padding: var(--space-6) var(--space-8);
+  border-left: var(--stripe) solid var(--alarm);
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--alarm) 6%, var(--card));
+}
+
+.admin-group-title {
+  margin: 0;
+  font-size: var(--text-4);
+  font-weight: 600;
+}
+
+.admin-group-alarm .admin-group-title {
+  color: var(--alarm);
+}
+
+.admin-group-list {
+  margin: 0;
+  padding-left: var(--space-9);
+  font-size: var(--text-4);
+  overflow-wrap: anywhere;
+}
+
+.admin-group-note {
+  margin: 0;
+  font-size: var(--text-3);
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+/* Alerts: one row per channel. A channel that is on is edged in the landed tone, one that is
+   off stays quiet; a test writes its result into the row and turns the edge to it. */
+.admin-alert-off .admin-name {
+  color: var(--muted);
+}
+
+.admin-alert-on,
+.admin-alert-ok {
+  border-left-color: var(--landed);
+}
+
+.admin-alert-failed {
+  border-left-color: var(--alarm);
+}
+
+.admin-alert-on .admin-alert-state {
+  color: var(--landed);
+  font-weight: 600;
+}
+
+.admin-alert-env {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+
+.admin-alert-env code {
+  overflow-wrap: anywhere;
+}
+
+.admin-alert-result {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-3);
+  font-weight: 600;
+}
+
+.admin-alert-result:empty {
+  display: none;
+}
+
+.admin-alert-ok .admin-alert-result {
+  color: var(--landed);
+}
+
+.admin-alert-failed .admin-alert-result {
+  color: var(--alarm);
+}
+
+.admin-alerts-actions {
+  align-items: center;
+}
+
+.admin-alerts-actions .field-hint {
+  flex: 1 1 16rem;
+  margin: 0;
+}
+
+.admin-alerts-status {
+  margin: var(--space-5) 0 0;
+  font-size: var(--text-4);
+}
+
+.admin-alerts-status:empty {
+  display: none;
+}
+
+.admin-alerts-error {
+  color: var(--alarm);
+  font-weight: 600;
 }

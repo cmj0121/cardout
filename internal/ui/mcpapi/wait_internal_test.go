@@ -29,11 +29,16 @@ func waitEvery(t *testing.T, minInterval, fallback time.Duration) {
 	t.Cleanup(func() { waitMinInterval, waitFallback = oldMin, oldFallback })
 }
 
+// liveTokens is a store to which every agent token is live.
+type liveTokens struct{ store.Store }
+
+func (liveTokens) AgentTokenLive(context.Context, int64) error { return nil }
+
 // TestMCPCardWaitCapsPerTokenAndWorkspace: one agent token holds at most maxTokenWaiters card_wait
 // calls and one workspace at most maxWorkspaceWaiters, so neither takes every server-wide slot.
 func TestMCPCardWaitCapsPerTokenAndWorkspace(t *testing.T) {
 	fastWait(t)
-	m := &mcpTools{st: apptest.OpenStore(t), wake: notify.NewBroker(zerolog.Nop(), notify.DefaultCaps), drain: &reqctx.Drain{}, waiters: new(atomic.Int64)}
+	m := &mcpTools{st: liveTokens{apptest.OpenStore(t)}, wake: notify.NewBroker(zerolog.Nop(), notify.DefaultCaps), drain: &reqctx.Drain{}, waiters: new(atomic.Int64)}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	as := func(ws, token int64) context.Context {
@@ -112,6 +117,14 @@ type waitStore struct {
 	store.Store
 	reads atomic.Int64
 	ready atomic.Bool
+	dead  atomic.Bool // its agent tokens no longer authenticate
+}
+
+func (s *waitStore) AgentTokenLive(context.Context, int64) error {
+	if s.dead.Load() {
+		return &core.Error{Code: core.NotFound, Message: "gone"}
+	}
+	return nil
 }
 
 func (s *waitStore) ListRepos(context.Context) ([]core.Repo, error) {
@@ -323,5 +336,25 @@ func TestCardWaitReleasesItsWatch(t *testing.T) {
 	}
 	if e.b.opened.Load() != 50 || e.b.open.Load() != 0 {
 		t.Fatalf("wakes opened %d, still open %d; want 50 and 0", e.b.opened.Load(), e.b.open.Load())
+	}
+}
+
+// TestCardWaitEndsWithItsToken: a user deactivated while their agent token waits wakes the call,
+// which ends with not_found and no card, even when one became ready; a call without an agent token
+// goes on.
+func TestCardWaitEndsWithItsToken(t *testing.T) {
+	waitEvery(t, time.Millisecond, time.Hour)
+	e := newWaitEnv(t)
+	held := e.start(t, reqctx.WithToken(e.ctx, &core.TokenAuth{AgentToken: core.AgentToken{ID: 1, Workspace: 1}}), maxWaitSeconds, 1)
+	open := e.start(t, e.ctx, maxWaitSeconds, 2)
+
+	e.st.dead.Store(true)
+	e.st.ready.Store(true)
+	e.b.Publish(notify.Change{Kind: "members", Workspace: notify.EveryWorkspace})
+	if keys, err := answer(t, held); core.CodeOf(err) != core.NotFound || len(keys) != 0 {
+		t.Fatalf("card_wait of a dead token = %v, %v; want not_found", keys, err)
+	}
+	if keys, err := answer(t, open); err != nil || len(keys) != 1 {
+		t.Fatalf("card_wait without a token = %v, %v; want one card", keys, err)
 	}
 }

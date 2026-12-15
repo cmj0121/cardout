@@ -117,6 +117,10 @@ func (n *notifying) SignIn(ctx context.Context, a core.GitHubAccount, ttl time.D
 	return n.st.SignIn(ctx, a, ttl)
 }
 
+func (n *notifying) SignInNew(ctx context.Context, a core.GitHubAccount, ttl time.Duration) (string, bool, error) {
+	return n.st.SignInNew(ctx, a, ttl)
+}
+
 func (n *notifying) Session(ctx context.Context, cookie string) (core.Session, error) {
 	return n.st.Session(ctx, cookie)
 }
@@ -145,6 +149,88 @@ func (n *notifying) SignOut(ctx context.Context, cookie string, forgetToken bool
 		n.b.Publish(Change{Kind: "repos", Workspace: EveryWorkspace})
 	}
 	return err
+}
+
+func (n *notifying) UserState(ctx context.Context, user int64, login string) (core.UserState, error) {
+	return n.st.UserState(ctx, user, login)
+}
+
+func (n *notifying) OwnerUsers(ctx context.Context, ownerEmail string) ([]int64, error) {
+	return n.st.OwnerUsers(ctx, ownerEmail)
+}
+
+// DeactivateUser publishes an access change to every workspace: the user's open streams end, and
+// so do the card_wait calls of their agent tokens.
+func (n *notifying) DeactivateUser(ctx context.Context, user int64) (core.User, error) {
+	u, err := n.st.DeactivateUser(ctx, user)
+	if err == nil {
+		n.access(EveryWorkspace)
+	}
+	return u, err
+}
+
+// ReactivateUser publishes an access change, as DeactivateUser.
+func (n *notifying) ReactivateUser(ctx context.Context, user int64) (core.User, error) {
+	u, err := n.st.ReactivateUser(ctx, user)
+	if err == nil {
+		n.access(EveryWorkspace)
+	}
+	return u, err
+}
+
+// EndSessions publishes an access change to every workspace: the streams of the ended sessions end.
+func (n *notifying) EndSessions(ctx context.Context, user int64) (int, error) {
+	ended, err := n.st.EndSessions(ctx, user)
+	if err == nil {
+		n.access(EveryWorkspace)
+	}
+	return ended, err
+}
+
+func (n *notifying) AgentTokenLive(ctx context.Context, id int64) error {
+	return n.st.AgentTokenLive(ctx, id)
+}
+
+func (n *notifying) AccountUser(ctx context.Context, login string) (int64, error) {
+	return n.st.AccountUser(ctx, login)
+}
+
+func (n *notifying) AdminPins(ctx context.Context) (map[string]int64, error) {
+	return n.st.AdminPins(ctx)
+}
+
+// SetAdminPin changes no one's access to a workspace, so it publishes nothing.
+func (n *notifying) SetAdminPin(ctx context.Context, login string, user int64) error {
+	return n.st.SetAdminPin(ctx, login, user)
+}
+
+// DropAdminPin publishes nothing, as SetAdminPin.
+func (n *notifying) DropAdminPin(ctx context.Context, login string) error {
+	return n.st.DropAdminPin(ctx, login)
+}
+
+func (n *notifying) AdminOverview(ctx context.Context) (core.AdminOverview, error) {
+	return n.st.AdminOverview(ctx)
+}
+
+func (n *notifying) AdminUsers(ctx context.Context, q core.AdminQuery) ([]core.User, int, error) {
+	return n.st.AdminUsers(ctx, q)
+}
+
+func (n *notifying) AdminUser(ctx context.Context, user int64) (core.UserDetail, error) {
+	return n.st.AdminUser(ctx, user)
+}
+
+func (n *notifying) AdminRepos(ctx context.Context, q core.AdminQuery) ([]core.AdminRepo, int, error) {
+	return n.st.AdminRepos(ctx, q)
+}
+
+func (n *notifying) AdminWorkspaces(ctx context.Context, q core.AdminQuery) ([]core.AdminWorkspace, int, error) {
+	return n.st.AdminWorkspaces(ctx, q)
+}
+
+func (n *notifying) ListPlans(ctx context.Context) ([]core.AdminPlan, error) {
+	return n.st.ListPlans(ctx)
 }
 
 func (n *notifying) ListGrants(ctx context.Context, workspace int64) ([]core.Grant, error) {
@@ -232,6 +318,11 @@ func (n *notifying) ImportWorkspace(ctx context.Context, workspace int64, r io.R
 		n.b.Publish(Change{Kind: "repos", Workspace: workspace})
 	}
 	return p, err
+}
+
+// RecordAudit changes no repo or card, so it publishes nothing.
+func (n *notifying) RecordAudit(ctx context.Context, action string, detail any) error {
+	return n.st.RecordAudit(ctx, action, detail)
 }
 
 func (n *notifying) ListAudit(ctx context.Context, workspace, before int64, limit int) (core.AuditPage, error) {
