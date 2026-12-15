@@ -1,5 +1,5 @@
 // The CardOut admin's control panel (#/admin), outside every workspace: the server's counts,
-// every workspace's repositories, the workspaces with their plans, and the server-wide audit
+// its users (views/admin-users.js), every workspace's repositories, the workspaces with their plans, and the server-wide audit
 // log. Only a CardOut admin reaches it: app.js sends anyone else to the board, and the server
 // refuses them too.
 import { ADMIN_TABS } from "../lib/router.js";
@@ -13,6 +13,7 @@ import {
   setBusy,
 } from "../lib/dom.js";
 import { formatDate, listText, t, tn } from "../lib/i18n.js";
+import { usersSection } from "./admin-users.js";
 import { auditSection, pagedList } from "./audit.js";
 import { sentence } from "./create.js";
 import { planRows, stateText } from "./plan.js";
@@ -22,7 +23,7 @@ import { setupTabs } from "./settings.js";
 // Rows read per page of a list.
 export const PAGE = 50;
 // How long a typed search waits for the next key before it reads.
-const SEARCH_MS = 250;
+export const SEARCH_MS = 250;
 // The read statuses the repository filter offers, each with the label the board gives it.
 const READ_LABELS = {
   ok: "repo.read.ok",
@@ -107,7 +108,7 @@ export function tokenText(source) {
 }
 
 // Label and value pairs under a row's name.
-const facts = (pairs) =>
+export const facts = (pairs) =>
   h(
     "dl",
     { class: "fields admin-facts" },
@@ -116,7 +117,7 @@ const facts = (pairs) =>
     ),
   );
 
-const section = (id, title, ...body) =>
+export const section = (id, title, ...body) =>
   h(
     "section",
     { class: "setup-section", "aria-labelledby": id },
@@ -140,7 +141,7 @@ const failure = (err, retry) =>
 
 // Reads into slot: the loader while it waits, then draw(value)'s nodes, or the error with a
 // retry.
-async function fill(slot, read, draw) {
+export async function fill(slot, read, draw) {
   slot.replaceChildren();
   const stop = loadingIn(slot, t("load.loading"));
   try {
@@ -154,7 +155,7 @@ async function fill(slot, read, draw) {
 }
 
 // A page of an offset-paged admin list, as pagedList reads it; key names the list's items.
-const offsetPage = (read, key) => async (cursor) => {
+export const offsetPage = (read, key) => async (cursor) => {
   const offset = cursor ?? 0;
   const out = await read(offset);
   const items = out[key] ?? [];
@@ -167,7 +168,7 @@ const offsetPage = (read, key) => async (cursor) => {
 };
 
 // A search box that reads a moment after the last key, or at once on Enter.
-function searchBox(id, onSearch, delay) {
+export function searchBox(id, onSearch, delay) {
   let timer = null;
   const input = h("input", {
     id,
@@ -194,7 +195,7 @@ function searchBox(id, onSearch, delay) {
   };
 }
 
-const filters = (label, search, ...fields) =>
+export const filters = (label, search, ...fields) =>
   h(
     "form",
     {
@@ -714,9 +715,18 @@ const replaceHash = (next) => history.replaceState(null, "", next);
 
 export function render(
   root,
-  { api, route, toast, setHash = replaceHash, delay = SEARCH_MS },
+  { api, session, route, toast, setHash = replaceHash, delay = SEARCH_MS },
 ) {
   const overview = overviewSection({ api });
+  const users = usersSection({
+    api,
+    toast,
+    me: session?.user?.login ?? null,
+    query: route.params?.tab === "users" ? route.query : undefined,
+    delay,
+    // The counts change with a user: Overview reads them again when it is next opened.
+    onChanged: () => opened.delete("overview"),
+  });
   const repos = reposSection({ api, toast, query: route.query, delay });
   const plans = plansSection({
     api,
@@ -743,12 +753,14 @@ export function render(
   });
   const bodies = {
     overview: [overview.node],
+    users: [users.node],
     repos: [repos.node],
     workspaces: [workspaces.node, plans.node],
     audit: [audit.node],
   };
   const loads = {
     overview: overview.load,
+    users: users.load,
     repos: repos.load,
     // The plans first, so each workspace's row offers them.
     workspaces: async () => {
@@ -792,6 +804,7 @@ export function render(
     ),
   );
   return () => {
+    users.stop();
     repos.stop();
     workspaces.stop();
   };

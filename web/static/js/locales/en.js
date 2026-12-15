@@ -990,6 +990,63 @@ export default {
   "admin.tab.overview": "Overview",
   "admin.tab.overview.text":
     "The whole server at a glance, across every workspace.",
+  "admin.tab.users": "Users",
+  "admin.tab.users.text":
+    "Everyone who has signed in to this server. Deactivating someone ends their sessions and stops their agent tokens and the repositories borrowing their sign-in until they are reactivated.",
+  "admin.users.title": "Users",
+  "admin.users.filters": "Search users",
+  "admin.users.state": "State",
+  "admin.users.anyState": "Everyone",
+  "admin.users.state.active": "Active",
+  "admin.users.state.deactivated": "Deactivated",
+  "admin.users.empty": "Nobody has signed in yet.",
+  "admin.users.noMatch": "No user matches these filters.",
+  "admin.users.firstSignIn": "First sign-in",
+  "admin.users.lastSignIn": "Last sign-in",
+  "admin.users.beforeUpgrade": "Before the upgrade",
+  "admin.users.sessions": "Sessions",
+  "admin.users.agentTokens": "Agent tokens",
+  "admin.users.deactivatedBy": "Deactivated by {by} on {at}",
+  "admin.users.deactivatedAt": "Deactivated on {at}",
+  "admin.users.unidentified": "Unidentified account",
+  "admin.users.unidentifiedText":
+    "It signed in before CardOut kept GitHub user ids and has not signed in since, so nothing can be changed for it here.",
+  "admin.users.protected":
+    "A CardOut admin or the server's owner, so they cannot be deactivated.",
+  "admin.users.details": "Details for {login}",
+  "admin.users.detailOf": "{login}'s workspaces and repositories",
+  "admin.users.workspaces": "Workspaces",
+  "admin.users.wsRole": "{workspace}: {role}",
+  "admin.users.wsSole": "{workspace}: {role}, its only active owner",
+  "admin.users.noWorkspace": "In no workspace.",
+  "admin.users.borrowing": "Repositories reading with their sign-in",
+  "admin.users.noBorrowing": "No repository reads with their sign-in.",
+  "admin.users.repoIn": "{name} in {workspace}",
+  "admin.users.deactivate": "Deactivate {login}",
+  "admin.users.deactivate.title": "Deactivate {login}?",
+  "admin.users.deactivateText":
+    "{login} can no longer sign in, their sessions end now and their agent tokens stop working. Reactivating them restores everything but the sessions.",
+  "admin.users.losesToken": "These repositories lose their token",
+  "admin.users.rateLimit":
+    "They read anonymously from now on: a private one turns unreadable, and every public one shares a single GitHub rate limit with the rest of the server. Install the GitHub App on them, or give each its own token.",
+  "admin.users.ownerless": "These workspaces are left without an active owner",
+  "admin.users.ownerlessNote":
+    "Nobody can do there what only an owner may until this user is reactivated.",
+  "admin.users.deactivated": "Deactivated {login}",
+  "admin.users.reactivate": "Reactivate {login}",
+  "admin.users.reactivate.title": "Reactivate {login}?",
+  "admin.users.reactivateText":
+    "{login} can sign in again, and their agent tokens and the repositories borrowing their sign-in work again. The sessions that ended stay ended.",
+  "admin.users.reactivated": "Reactivated {login}",
+  "admin.users.signout": "Sign {login} out everywhere",
+  "admin.users.signout.title": "Sign {login} out everywhere?",
+  "admin.users.signoutText.one":
+    "Ends {login}'s {n} session on every device. Their agent tokens keep working, and they can sign in again.",
+  "admin.users.signoutText.other":
+    "Ends {login}'s {n} sessions on every device. Their agent tokens keep working, and they can sign in again.",
+  "admin.users.signoutSelf": "That is you: this browser is signed out too.",
+  "admin.users.signedOut.one": "Signed {login} out: {n} session ended",
+  "admin.users.signedOut.other": "Signed {login} out: {n} sessions ended",
   "admin.tab.repos": "Repositories",
   "admin.tab.repos.text":
     "Every workspace's repositories and how the server last read them. Their cards, tokens and rules stay with their workspace.",
