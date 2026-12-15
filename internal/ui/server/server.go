@@ -91,6 +91,9 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 		svc.LimitBy(lim)
 	}
 	r.Use(lim.Middleware)
+	if au != nil {
+		au.AddressBy(lim.AddressKey)
+	}
 
 	r.GET("/api/version", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{

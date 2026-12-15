@@ -1205,11 +1205,14 @@ Each setting is read from the environment or `.env`:
 `0` turns a rate limit off. Each limit is a bucket that refills evenly over the minute, kept in the server's memory;
 past it a request answers `429` with `Retry-After`. In service mode a request refused with `401` for a missing or
 bad credential counts against its address too, so guessing tokens answers `429` once the address runs out. An IPv6
-address shares one budget with the rest of its `/64`. The probes and the board's own files are never limited, nor,
-outside service mode, is a local client: a loopback peer that does not ask for the public URL's host and, in public
-mode, sends no forwarding header, so a proxy on the same host is limited. Behind a trusted proxy (`--trusted-proxy`)
-an address is the last one the proxy adds to `X-Forwarded-For`. The admin routes take only an admin signed in on the
-board, never the bearer or an agent token, and each admin action is written to the audit log (see [Audit log](api.md#audit-log)).
+address shares one budget with the rest of its `/64`. Starting a GitHub sign-in (`/auth/github/login`) is held
+tighter, to 20 a minute per address within that budget, and an address keeps at most 4 sign-ins in flight (its
+oldest goes first), so one client starting sign-ins over and over never drops another's. The probes and the board's
+own files are never limited, nor, outside service mode, is a local client: a loopback peer that does not ask for the
+public URL's host and, in public mode, sends no forwarding header, so a proxy on the same host is limited. Behind a
+trusted proxy (`--trusted-proxy`) an address is the last one the proxy adds to `X-Forwarded-For`. The admin routes
+take only an admin signed in on the board, never the bearer or an agent token, and each admin action is written to
+the audit log (see [Audit log](api.md#audit-log)).
 
 ### Export and import a workspace
 

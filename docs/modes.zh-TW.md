@@ -1084,7 +1084,8 @@ CardOut 管理員可以定義更多方案並更換 workspace 的方案；請求�
 
 設為 `0` 關閉該項限制。每項限制都是在一分鐘內平均補充的 bucket，保存在伺服器記憶體中；超過時回 `429` 並帶
 `Retry-After`。service 模式下，因缺少或錯誤的憑證而回 `401` 的請求也計入其位址，因此猜 token 會在位址額度用完後
-得到 `429`。IPv6 位址與同一個 `/64` 的其他位址共用一份額度。probe 與看板本身的檔案一律不受限制；在 service 模式以外，
+得到 `429`。IPv6 位址與同一個 `/64` 的其他位址共用一份額度。開始 GitHub 登入（`/auth/github/login`）限制更緊：在這份額度內
+每個位址每分鐘 20 次，且每個位址最多保留 4 個進行中的登入（先丟掉自己最舊的），因此不斷開始登入的用戶端不會擠掉別人的登入。probe 與看板本身的檔案一律不受限制；在 service 模式以外，
 本機用戶端也不受限制：loopback peer、不是請求公開 URL 的 host，且在公開模式下沒有帶 forwarding header，因此同一台
 host 上的 proxy 仍受限制。在受信任的 proxy（`--trusted-proxy`）之後，位址取 proxy 加在 `X-Forwarded-For` 的最後一個。
 管理員路由只接受在看板上登入的管理員，不接受 bearer 或 agent token，每次管理員操作都寫入稽核紀錄（見[稽核紀錄](api.zh-TW.md#稽核紀錄)）。

@@ -52,21 +52,48 @@ func TestSafeNextOAuth(t *testing.T) {
 func TestPendingCap(t *testing.T) {
 	au := NewSignIn(Config{CallbackURL: "http://127.0.0.1:8080/auth/github/callback"}, nil, nil, zerolog.Nop())
 	base := time.Now()
-	for i := range pendingCap + 5 {
-		au.addPending(fmt.Sprint(i), pendingLogin{at: base.Add(time.Duration(i) * time.Millisecond)})
+	for i := range pendingCap {
+		if !au.addPending(fmt.Sprint(i), pendingLogin{addr: fmt.Sprint("10.0.", i/200, ".", i%200), at: base.Add(time.Duration(i) * time.Millisecond)}) {
+			t.Fatalf("pending login %d refused below the cap", i)
+		}
+	}
+	// full: a new address is refused, and nobody else's pending login is dropped for it
+	if au.addPending("new", pendingLogin{addr: "192.0.2.1", at: base.Add(time.Second)}) {
+		t.Fatal("pending login added past the cap")
 	}
 	if len(au.pending) != pendingCap {
 		t.Fatalf("pending = %d, want %d", len(au.pending), pendingCap)
 	}
-	if _, ok := au.pending["0"]; ok {
-		t.Fatal("oldest pending login kept")
+	if _, ok := au.pending["0"]; !ok {
+		t.Fatal("another address's pending login dropped")
 	}
-	if _, ok := au.pending[fmt.Sprint(pendingCap+4)]; !ok {
+	if !au.addPending("late", pendingLogin{addr: "192.0.2.1", at: base.Add(pendingTTL + time.Hour)}) || len(au.pending) != 1 {
+		t.Fatalf("expired pending logins kept: %d", len(au.pending))
+	}
+}
+
+// TestPendingPerAddress: one address holds at most pendingPerAddress logins in flight; past it
+// its own oldest goes, never another address's.
+func TestPendingPerAddress(t *testing.T) {
+	au := NewSignIn(Config{CallbackURL: "http://127.0.0.1:8080/auth/github/callback"}, nil, nil, zerolog.Nop())
+	base := time.Now()
+	au.addPending("victim", pendingLogin{addr: "198.51.100.7", at: base})
+	for i := range pendingCap * 2 {
+		if !au.addPending(fmt.Sprint(i), pendingLogin{addr: "203.0.113.9", at: base.Add(time.Duration(i+1) * time.Millisecond)}) {
+			t.Fatalf("an address's own login %d refused", i)
+		}
+	}
+	if len(au.pending) != pendingPerAddress+1 {
+		t.Fatalf("pending = %d, want %d", len(au.pending), pendingPerAddress+1)
+	}
+	if _, ok := au.pending["victim"]; !ok {
+		t.Fatal("another address's pending login was evicted")
+	}
+	if _, ok := au.pending[fmt.Sprint(pendingCap*2-1)]; !ok {
 		t.Fatal("newest pending login dropped")
 	}
-	au.addPending("late", pendingLogin{at: base.Add(pendingTTL + time.Hour)})
-	if len(au.pending) != 1 {
-		t.Fatalf("expired pending logins kept: %d", len(au.pending))
+	if _, ok := au.pending["0"]; ok {
+		t.Fatal("the flooding address's oldest login kept")
 	}
 }
 

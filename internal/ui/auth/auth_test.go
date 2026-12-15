@@ -584,3 +584,32 @@ func TestServiceSignInMembers(t *testing.T) {
 		t.Fatalf("member's OAuth authorize = %d, want 200", rec.Code)
 	}
 }
+
+// TestLoginFloodKeepsOthersInFlight: behind a trusted proxy each client address has its own share
+// of the logins in flight and its own, tighter, login rate limit, so another address starting
+// sign-ins over and over neither drops a person's login in flight nor shares their limit.
+func TestLoginFloodKeepsOthersInFlight(t *testing.T) {
+	e := uitest.NewServiceAuth(t, uitest.GitHub{Account: uitest.Octocat, Emails: uitest.OwnerEmails})
+	e.Header = map[string]string{"X-Forwarded-Proto": "https", "X-Forwarded-For": "198.51.100.7"}
+	ck, loc := e.Start(t, "#/board")
+
+	flood := 0
+	for range 100 {
+		rec := e.Do(t, uitest.Req{Path: "/auth/github/login", Header: map[string]string{"X-Forwarded-For": "203.0.113.50"}})
+		if rec.Code == http.StatusTooManyRequests {
+			break
+		}
+		if rec.Code != http.StatusFound {
+			t.Fatalf("flood login = %d %s", rec.Code, rec.Body)
+		}
+		flood++
+	}
+	if flood < 5 || flood >= 100 {
+		t.Fatalf("logins from one address before 429 = %d, want a tight limit above the per-address share", flood)
+	}
+
+	rec := e.Callback(t, "code="+uitest.TestCode+"&state="+loc.Query().Get("state"), ck)
+	if uitest.CookieOf(rec, auth.SessionCookie) == nil {
+		t.Fatalf("callback after another address's flood = %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+}

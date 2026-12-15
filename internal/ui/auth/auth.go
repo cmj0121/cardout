@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -45,14 +46,19 @@ const (
 	stateCookie   = "cardout_oauth_state"
 	sessionTTL    = 7 * 24 * time.Hour
 	pendingTTL    = 10 * time.Minute
-	pendingCap    = 256
-	signInTimeout = 20 * time.Second
+	// pendingCap bounds the logins in flight, pendingPerAddress those of one client address: an
+	// address past its share drops its own oldest, and past pendingCap a new login is refused, so
+	// nobody's login in flight is evicted by another address's.
+	pendingCap        = 2048
+	pendingPerAddress = 4
+	signInTimeout     = 20 * time.Second
 )
 
 var authNow = time.Now // the clock of pending logins
 
 type pendingLogin struct {
 	verifier, next string
+	addr           string // the client address that started it
 	at             time.Time
 }
 
@@ -62,6 +68,7 @@ type SignIn struct {
 	origin string                     // the callback URL's scheme://host
 	owner  string                     // in service mode, the owner's email: who may sign in and whose sessions count
 	scheme func(*http.Request) string // in service mode, the scheme a trusted proxy reports
+	addr   func(*http.Request) string // the client address a login in flight counts against
 	api    gitsrc.GitHubAPI
 	st     store.Store
 	logger zerolog.Logger
@@ -105,6 +112,22 @@ func (au *SignIn) SelfServe(on bool) { au.selfServe = on }
 
 // OnSignIn makes fn run after each sign-in stored the account's new token.
 func (au *SignIn) OnSignIn(fn func(ctx context.Context, login string)) { au.onSignIn = fn }
+
+// AddressBy makes fn name the client address of a request, which its logins in flight count
+// against; without it the TCP peer's.
+func (au *SignIn) AddressBy(fn func(*http.Request) string) { au.addr = fn }
+
+// clientAddress is the address r's logins in flight count against.
+func (au *SignIn) clientAddress(r *http.Request) string {
+	if au.addr != nil {
+		return au.addr(r)
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
 
 // ClientID is the OAuth client ID sign-in uses.
 func (au *SignIn) ClientID() string { return au.cfg.ClientID }
@@ -256,7 +279,11 @@ func (au *SignIn) login(c *gin.Context) {
 	_, _ = rand.Read(b) // crypto/rand.Read never returns an error
 	state := hex.EncodeToString(b)
 	verifier := oauth2.GenerateVerifier()
-	au.addPending(state, pendingLogin{verifier: verifier, next: safeNext(c.Query("next")), at: authNow()})
+	if !au.addPending(state, pendingLogin{verifier: verifier, next: safeNext(c.Query("next")), addr: au.clientAddress(r), at: authNow()}) {
+		reqctx.Log(c.Request.Context(), &au.logger).Warn().Str("reason", "busy").Msg("github sign-in refused: too many sign-ins in flight")
+		reqctx.Redirect(c, "/#/signin?error=failed")
+		return
+	}
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name: stateCookie, Value: state, Path: "/auth/github", MaxAge: int(pendingTTL / time.Second),
 		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: au.secure(r),
@@ -298,21 +325,32 @@ func nextURL(next string) string {
 	return "/" + next
 }
 
-func (au *SignIn) addPending(state string, p pendingLogin) {
+// addPending keeps p as the login in flight of state, after dropping the expired ones. Past
+// pendingPerAddress logins of p's address it drops that address's oldest; false, keeping nothing,
+// when pendingCap logins are in flight.
+func (au *SignIn) addPending(state string, p pendingLogin) bool {
 	au.mu.Lock()
 	defer au.mu.Unlock()
 	var oldest string
+	mine := 0
 	for s, q := range au.pending {
-		if p.at.Sub(q.at) >= pendingTTL {
+		switch {
+		case p.at.Sub(q.at) >= pendingTTL:
 			delete(au.pending, s)
-		} else if oldest == "" || q.at.Before(au.pending[oldest].at) {
-			oldest = s
+		case q.addr == p.addr:
+			mine++
+			if oldest == "" || q.at.Before(au.pending[oldest].at) {
+				oldest = s
+			}
 		}
 	}
-	if len(au.pending) >= pendingCap {
+	if mine >= pendingPerAddress {
 		delete(au.pending, oldest)
+	} else if len(au.pending) >= pendingCap {
+		return false
 	}
 	au.pending[state] = p
+	return true
 }
 
 // take consumes the pending login of state; ok is false when there is none or it expired.
