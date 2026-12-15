@@ -56,6 +56,8 @@ type api struct {
 	admins  *auth.Admins
 	limits  WorkspaceLimiter
 	alerts  *adminalert.Notifier
+
+	alertTests alertGate
 }
 
 // Register serves the board's API under /api/v1, and the GitHub App's setup page.
@@ -83,6 +85,8 @@ func Register(r *gin.Engine, cfg Config) {
 		admin.GET("/repos", a.adminRepos)
 		admin.GET("/workspaces", a.adminWorkspaces)
 		admin.GET("/plans", a.adminPlans)
+		admin.GET("/alerts", a.adminAlerts)
+		admin.POST("/alerts/test", a.testAlerts)
 	}
 	// /api/v1/... is the default workspace; /api/v1/w/:slug/... the workspace :slug
 	scoped := []*gin.RouterGroup{v1.Group("", a.inDefault), v1.Group("/w/:slug", a.inWorkspace)}

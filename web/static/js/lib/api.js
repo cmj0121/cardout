@@ -3,14 +3,22 @@
 import { t } from "./i18n.js";
 import { connect, joinTouched, touchedBy } from "./live.js";
 
+// retryAfter is a 429's Retry-After in seconds, null without one.
 export class ApiError extends Error {
-  constructor(code, message, status) {
+  constructor(code, message, status, retryAfter = null) {
     super(message);
     this.name = "ApiError";
     this.code = code;
     this.status = status;
+    this.retryAfter = retryAfter;
   }
 }
+
+// A 429's Retry-After as whole seconds, null when it names none.
+const retryAfter = (res) => {
+  const secs = Number.parseInt(res.headers?.get?.("Retry-After") ?? "", 10);
+  return res.status === 429 && secs >= 0 ? secs : null;
+};
 
 // How often a live change held back by busy() checks again.
 const HOLD_MS = 500;
@@ -79,6 +87,7 @@ export function createApi({
       err?.code ?? "http",
       err?.message ?? t("api.http", { status: res.status }),
       res.status,
+      retryAfter(res),
     );
   }
 
@@ -246,6 +255,13 @@ export function createApi({
         ),
         false,
       ),
+
+    // → { channels: ["slack", "telegram"] }: the alert channels that are on, never their settings.
+    alertChannels: () => read(adminPath("alerts"), false),
+
+    // Sends each channel a test message once; → { results: [{ channel, ok, reason }] }. A
+    // repeat within 10 s answers rate_limited with retryAfter; no channel on, conflict.
+    testAlerts: () => adminWrite("POST", adminPath("alerts/test")),
 
     // Defines plan `name` or changes its limits { maxRepos, maxMembers, maxCards }: a limit
     // left out is none, so send every one it keeps. → the plan.

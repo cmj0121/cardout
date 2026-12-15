@@ -747,6 +747,7 @@ export default {
   "audit.action.user.signout": "將使用者從所有裝置登出",
   "audit.action.plan.set": "定義方案",
   "audit.action.workspace.delete": "刪除 workspace",
+  "audit.action.alerts.test": "傳送測試通知",
   "app.title": "GitHub App",
   "app.text":
     "在你的帳號或組織安裝 GitHub App 並在這裡連結：它涵蓋的 repo 之後以 App 讀取，不需要任何人的個人 token。",
@@ -1019,7 +1020,10 @@ export default {
     "每個 workspace 的方案、用量、狀態與 owner。換到容納不下現有內容的較小方案時，會先有寬限期，之後轉為唯讀。",
   "admin.tab.audit": "稽核紀錄",
   "admin.tab.audit.text":
-    "比 workspace 存在更久的變更：定義與指派方案、刪除 workspace、停用、重新啟用或登出使用者。",
+    "比 workspace 存在更久的變更：定義與指派方案、刪除 workspace、停用、重新啟用或登出使用者，以及傳送測試通知。",
+  "admin.tab.alerts": "通知",
+  "admin.tab.alerts.text":
+    "伺服器在管理員登入、新使用者與新儲存庫、停用使用者以及 workspace 轉為唯讀時，透過這些管道通知管理員。",
   "admin.search": "搜尋",
   "admin.never": "從未",
   "admin.overview.title": "這台伺服器",
@@ -1079,4 +1083,28 @@ export default {
   "admin.audit.title": "伺服器稽核紀錄",
   "admin.audit.text":
     "由新到舊，涵蓋所有 workspace 以及不屬於任何 workspace 的變更。",
+  "admin.alerts.title": "通知管道",
+  "admin.alerts.text":
+    "伺服器的環境變數設定了某個管道，它就會開啟。設定值只留在伺服器上：這個頁面只列出它們的名稱。",
+  "admin.alerts.channel.slack": "Slack",
+  "admin.alerts.channel.telegram": "Telegram",
+  "admin.alerts.on": "已開啟",
+  "admin.alerts.off": "未開啟",
+  "admin.alerts.settings": "設定方式",
+  "admin.alerts.none":
+    "沒有開啟任何管道，管理員不會收到任何通知。請在伺服器的環境變數中設定管道，再重新啟動伺服器。",
+  "admin.alerts.test": "傳送測試",
+  "admin.alerts.testText":
+    "向每個已開啟的管道傳送一則註明你名字的訊息。伺服器每 10 秒只傳送一次測試。",
+  "admin.alerts.sent.one": "已傳送測試：{n} 個管道中有 {ok} 個送達。",
+  "admin.alerts.sent.other": "已傳送測試：{n} 個管道中有 {ok} 個送達。",
+  "admin.alerts.wait.one": "剛剛才傳送過測試，請在 {n} 秒後再試。",
+  "admin.alerts.wait.other": "剛剛才傳送過測試，請在 {n} 秒後再試。",
+  "admin.alerts.result.ok": "已送達",
+  "admin.alerts.reason.refused":
+    "遭到拒絕：請檢查 webhook URL，或 bot token 與聊天室。",
+  "admin.alerts.reason.rate_limited": "管道限制了傳送頻率：請稍後再試。",
+  "admin.alerts.reason.timeout": "沒有在時限內回應。",
+  "admin.alerts.reason.unreachable": "無法連線：沒有回應，或管道的伺服器出錯。",
+  "admin.alerts.unknownReason": "未送達（{reason}）。",
 };

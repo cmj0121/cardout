@@ -17,7 +17,7 @@ export const SETUP_TABS = [
 
 // The CardOut admin's tabs past the first, Overview, which is #/admin itself; each is a
 // /admin/<tab> route, never under a workspace.
-export const ADMIN_TABS = ["users", "repos", "workspaces", "audit"];
+export const ADMIN_TABS = ["users", "repos", "workspaces", "audit", "alerts"];
 
 const ROUTES = [
   [/^\/signin$/, "signin"],

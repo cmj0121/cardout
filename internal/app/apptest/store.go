@@ -105,6 +105,8 @@ func (f FakeStore) ListAudit(context.Context, int64, int64, int) (core.AuditPage
 	return core.AuditPage{}, f.Err
 }
 
+func (f FakeStore) RecordAudit(context.Context, string, any) error { return f.Err }
+
 func (f FakeStore) ListGrants(context.Context, int64) ([]core.Grant, error) { return nil, f.Err }
 
 func (f FakeStore) SetGrant(context.Context, int64, core.Grant) (core.Grant, error) {

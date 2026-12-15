@@ -1,6 +1,6 @@
 // The CardOut admin's control panel (#/admin), outside every workspace: the server's counts,
-// its users (views/admin-users.js), every workspace's repositories, the workspaces with their plans, and the server-wide audit
-// log. Only a CardOut admin reaches it: app.js sends anyone else to the board, and the server
+// its users (views/admin-users.js), every workspace's repositories, the workspaces with their plans, the server-wide audit
+// log and the alert channels (views/admin-alerts.js). Only a CardOut admin reaches it: app.js sends anyone else to the board, and the server
 // refuses them too.
 import { ADMIN_TABS } from "../lib/router.js";
 import {
@@ -13,6 +13,7 @@ import {
   setBusy,
 } from "../lib/dom.js";
 import { formatDate, listText, t, tn } from "../lib/i18n.js";
+import { alertsSection } from "./admin-alerts.js";
 import { usersSection } from "./admin-users.js";
 import { auditSection, pagedList } from "./audit.js";
 import { sentence } from "./create.js";
@@ -751,12 +752,14 @@ export function render(
     title: t("admin.audit.title"),
     text: t("admin.audit.text"),
   });
+  const alerts = alertsSection({ api });
   const bodies = {
     overview: [overview.node],
     users: [users.node],
     repos: [repos.node],
     workspaces: [workspaces.node, plans.node],
     audit: [audit.node],
+    alerts: [alerts.node],
   };
   const loads = {
     overview: overview.load,
@@ -768,6 +771,7 @@ export function render(
       await workspaces.load();
     },
     audit: audit.load,
+    alerts: alerts.load,
   };
   // Each tab reads once, when it is first opened.
   const opened = new Set();

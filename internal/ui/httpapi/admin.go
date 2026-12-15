@@ -3,18 +3,49 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/cmj0121/cardout/internal/app/adminalert"
 	"github.com/cmj0121/cardout/internal/core"
+	"github.com/cmj0121/cardout/internal/ui/ops"
 	"github.com/cmj0121/cardout/internal/ui/reqctx"
 )
+
+// alertNow is the clock of the alert test's repeat limit.
+var alertNow = time.Now
+
+// alertTestEvery is how often the server sends a test alert, whichever admin asks.
+const alertTestEvery = 10 * time.Second
+
+// alertTestTimeout bounds a test's sends and its audit row, which run on when the caller leaves.
+const alertTestTimeout = 20 * time.Second
+
+// alertGate holds when the last test alert went out, for every admin at once.
+type alertGate struct {
+	mu   sync.Mutex
+	last time.Time
+}
+
+// take claims a test now; false, with how long until the next, within alertTestEvery of the last.
+func (g *alertGate) take() (time.Duration, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := alertNow()
+	if wait := g.last.Add(alertTestEvery).Sub(now); !g.last.IsZero() && wait > 0 {
+		return wait, false
+	}
+	g.last = now
+	return 0, true
+}
 
 // adminQuery reads the search (?q=) and the page (?limit=, 1..core.MaxAdminPage, and ?offset=) of
 // an admin list.
@@ -192,4 +223,35 @@ func (a *api) adminWorkspaces(c *gin.Context) {
 func (a *api) adminPlans(c *gin.Context) {
 	plans, err := a.st.ListPlans(c.Request.Context())
 	respond(a, c, http.StatusOK, gin.H{"plans": plans}, err)
+}
+
+// adminAlerts names the alert channels that are on, never their settings.
+func (a *api) adminAlerts(c *gin.Context) {
+	channels := a.alerts.Channels()
+	if channels == nil {
+		channels = []string{}
+	}
+	c.JSON(http.StatusOK, gin.H{"channels": channels})
+}
+
+// testAlerts sends a test message, naming the caller, to every channel once and answers each
+// one's result; a conflict with no channel on, 429 within alertTestEvery of the last test. Each
+// test is in the server-wide audit log. A caller who leaves mid-test stops neither the sends nor
+// the row, and a row that cannot be written is logged while the results are still answered.
+func (a *api) testAlerts(c *gin.Context) {
+	if len(a.alerts.Channels()) == 0 {
+		a.fail(c, core.Errorf(core.Conflict, "no alert channel is set: set CARDOUT_ALERT_SLACK_WEBHOOK, or CARDOUT_ALERT_TELEGRAM_TOKEN with CARDOUT_ALERT_TELEGRAM_CHAT"))
+		return
+	}
+	if wait, ok := a.alertTests.take(); !ok {
+		ops.TooMany(c, wait, "alert test")
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), alertTestTimeout)
+	defer cancel()
+	results := a.alerts.Test(ctx, adminalert.Actor(reqctx.Actor(c)))
+	if err := a.st.RecordAudit(ctx, core.AuditAlertsTest, gin.H{"results": results}); err != nil {
+		reqctx.Log(ctx, &a.logger).Error().Err(err).Msg("alert test not audited")
+	}
+	c.JSON(http.StatusOK, gin.H{"results": results})
 }

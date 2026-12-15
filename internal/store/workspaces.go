@@ -127,6 +127,9 @@ type Audit interface {
 	// MaxAuditPage at most). The rows are written by each change's own transaction, as the actor
 	// AuditAs put in its ctx, and stay until their workspace is deleted.
 	ListAudit(ctx context.Context, workspace, before int64, limit int) (core.AuditPage, error)
+	// RecordAudit writes one server-wide row of action with detail, as the actor AuditAs put in
+	// its ctx, for what changes nothing stored: an alert test. Detail never holds a secret.
+	RecordAudit(ctx context.Context, action string, detail any) error
 }
 
 // BoardFiles moves a workspace's board out to a file and in from one.

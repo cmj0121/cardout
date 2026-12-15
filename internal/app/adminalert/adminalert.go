@@ -327,12 +327,13 @@ func (n *Notifier) post(ch channel, kind Kind, text string) {
 	}
 }
 
-// Test sends a test message to every channel once, now, and answers each one's result.
-func (n *Notifier) Test(ctx context.Context) []Result {
+// Test sends a test message, saying by asked for it, to every channel once, now, and answers
+// each one's result.
+func (n *Notifier) Test(ctx context.Context, by string) []Result {
 	if n == nil {
 		return []Result{}
 	}
-	text := n.header() + "Test notification from the CardOut admin panel."
+	text := n.header() + "Test notification from the CardOut admin panel, sent by " + oneLine(by) + "."
 	out := make([]Result, len(n.channels))
 	for i, ch := range n.channels {
 		c, cancel := context.WithTimeout(ctx, n.t.test)

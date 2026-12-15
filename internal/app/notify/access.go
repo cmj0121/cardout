@@ -320,6 +320,11 @@ func (n *notifying) ImportWorkspace(ctx context.Context, workspace int64, r io.R
 	return p, err
 }
 
+// RecordAudit changes no repo or card, so it publishes nothing.
+func (n *notifying) RecordAudit(ctx context.Context, action string, detail any) error {
+	return n.st.RecordAudit(ctx, action, detail)
+}
+
 func (n *notifying) ListAudit(ctx context.Context, workspace, before int64, limit int) (core.AuditPage, error) {
 	return n.st.ListAudit(ctx, workspace, before, limit)
 }

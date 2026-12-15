@@ -428,3 +428,74 @@ code.admin-meta {
   color: var(--muted);
   line-height: 1.5;
 }
+
+/* Alerts: one row per channel. A channel that is on is edged in the landed tone, one that is
+   off stays quiet; a test writes its result into the row and turns the edge to it. */
+.admin-alert-off .admin-name {
+  color: var(--muted);
+}
+
+.admin-alert-on,
+.admin-alert-ok {
+  border-left-color: var(--landed);
+}
+
+.admin-alert-failed {
+  border-left-color: var(--alarm);
+}
+
+.admin-alert-on .admin-alert-state {
+  color: var(--landed);
+  font-weight: 600;
+}
+
+.admin-alert-env {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+
+.admin-alert-env code {
+  overflow-wrap: anywhere;
+}
+
+.admin-alert-result {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-3);
+  font-weight: 600;
+}
+
+.admin-alert-result:empty {
+  display: none;
+}
+
+.admin-alert-ok .admin-alert-result {
+  color: var(--landed);
+}
+
+.admin-alert-failed .admin-alert-result {
+  color: var(--alarm);
+}
+
+.admin-alerts-actions {
+  align-items: center;
+}
+
+.admin-alerts-actions .field-hint {
+  flex: 1 1 16rem;
+  margin: 0;
+}
+
+.admin-alerts-status {
+  margin: var(--space-5) 0 0;
+  font-size: var(--text-4);
+}
+
+.admin-alerts-status:empty {
+  display: none;
+}
+
+.admin-alerts-error {
+  color: var(--alarm);
+  font-weight: 600;
+}

@@ -33,6 +33,7 @@ const (
 	AuditUserDeactivate   = "user.deactivate"  // server-wide, as the other user actions
 	AuditUserReactivate   = "user.reactivate"
 	AuditUserSignOut      = "user.signout" // how many sessions it ended
+	AuditAlertsTest       = "alerts.test"  // server-wide: each channel's result, never its settings
 )
 
 // Audit page sizes.

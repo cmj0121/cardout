@@ -771,6 +771,7 @@ export default {
   "audit.action.user.signout": "User signed out everywhere",
   "audit.action.plan.set": "Plan defined",
   "audit.action.workspace.delete": "Workspace deleted",
+  "audit.action.alerts.test": "Test alert sent",
   "app.title": "GitHub App",
   "app.text":
     "Install the GitHub App on your account or organization and link it here: the repositories it covers then read with the App, without anyone's personal token.",
@@ -1055,7 +1056,10 @@ export default {
     "Each workspace's plan, how much of it is used, its state and its owners. A workspace put on a smaller plan than it fills gets a grace period, then turns read only.",
   "admin.tab.audit": "Audit log",
   "admin.tab.audit.text":
-    "Changes that outlive a workspace: plans defined and assigned, workspaces deleted, users deactivated, reactivated or signed out.",
+    "Changes that outlive a workspace: plans defined and assigned, workspaces deleted, users deactivated, reactivated or signed out, and test alerts sent.",
+  "admin.tab.alerts": "Alerts",
+  "admin.tab.alerts.text":
+    "Where the server tells its admins of admin sign-ins, new users and repositories, deactivations and workspaces turning read only.",
   "admin.search": "Search",
   "admin.never": "Never",
   "admin.overview.title": "This server",
@@ -1116,4 +1120,32 @@ export default {
     "A plan named {name} exists already: edit it in the list instead",
   "admin.audit.title": "Server audit log",
   "admin.audit.text": "Newest first, from every workspace and from none.",
+  "admin.alerts.title": "Alert channels",
+  "admin.alerts.text":
+    "A channel is on when its settings are in the server's environment. Their values stay on the server: this page only names them.",
+  "admin.alerts.channel.slack": "Slack",
+  "admin.alerts.channel.telegram": "Telegram",
+  "admin.alerts.on": "On",
+  "admin.alerts.off": "Off",
+  "admin.alerts.settings": "Set with",
+  "admin.alerts.none":
+    "No channel is on, so the admins are told nothing. Set a channel's settings in the server's environment, then restart the server.",
+  "admin.alerts.test": "Send a test",
+  "admin.alerts.testText":
+    "Sends one message, naming you, to each channel that is on. The server sends one test every 10 seconds.",
+  "admin.alerts.sent.one": "Test sent: {ok} of {n} channel delivered it.",
+  "admin.alerts.sent.other": "Test sent: {ok} of {n} channels delivered it.",
+  "admin.alerts.wait.one":
+    "A test went out moments ago. Try again in {n} second.",
+  "admin.alerts.wait.other":
+    "A test went out moments ago. Try again in {n} seconds.",
+  "admin.alerts.result.ok": "Delivered",
+  "admin.alerts.reason.refused":
+    "Refused: check the webhook URL, or the bot token and chat.",
+  "admin.alerts.reason.rate_limited":
+    "Rate limited by the channel: try again later.",
+  "admin.alerts.reason.timeout": "No answer in time.",
+  "admin.alerts.reason.unreachable":
+    "Unreachable: no answer, or the channel's server failed.",
+  "admin.alerts.unknownReason": "Not delivered ({reason}).",
 };
