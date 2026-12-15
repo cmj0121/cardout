@@ -376,6 +376,7 @@ export default {
   "proposal.subject": "標題",
   "proposal.summary": "摘要",
   "proposal.ac": "驗收條件，一行一條",
+  "proposal.ref": "Ref",
   "proposal.queue": "開完就 queue",
   "proposal.submit.one": "建立 {n} 張卡片",
   "proposal.submit.other": "建立 {n} 張卡片",
