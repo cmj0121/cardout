@@ -349,10 +349,17 @@ grep -q "warning: POSTGRES_PASSWORD" "$FAKE/out" || fail "no weak password warni
 running postgres || fail "postgres is not running"
 
 setup pg-allow-weak-env-file
-printf 'CARDOUT_DB_DRIVER=postgres\nCARDOUT_ALLOW_WEAK_PG_PASSWORD=1\n' >"$repo/.env"
+printf 'CARDOUT_DB_DRIVER=postgres\nPOSTGRES_PASSWORD=change-me\nCARDOUT_ALLOW_WEAK_PG_PASSWORD=1\n' >"$repo/.env"
 run_up || fail "exit $?: $(cat "$FAKE/out")"
-grep -q "warning: POSTGRES_PASSWORD" "$FAKE/out" || fail "no unset password warning"
+grep -q "warning: POSTGRES_PASSWORD" "$FAKE/out" || fail "no weak password warning"
 running postgres || fail "postgres is not running"
+
+# Postgres has no default password and refuses an empty one, so the flag cannot start it unset.
+setup pg-allow-weak-unset
+printf 'CARDOUT_DB_DRIVER=postgres\nCARDOUT_ALLOW_WEAK_PG_PASSWORD=1\n' >"$repo/.env"
+run_up && fail "make up started without a password"
+grep -q "set POSTGRES_PASSWORD=<password> in .env" "$FAKE/out" || fail "refusal does not say what to set: $(cat "$FAKE/out")"
+[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
 
 setup pg-allow-weak-not-one
 run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=change-me CARDOUT_ALLOW_WEAK_PG_PASSWORD=yes &&
@@ -517,6 +524,17 @@ if docker compose version >/dev/null 2>&1; then
 		python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["proxy"]["environment"]["CARDOUT_PROXY_TRUSTED"])') ||
 		fail "compose config failed"
 	[ "$got" = "10.0.0.0/8" ] || fail "CARDOUT_PROXY_TRUSTED not passed to the proxy: $got"
+
+	# Postgres has no default password: unset it is empty, which the image refuses to start on.
+	pg_password() {
+		python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["postgres"]["environment"]["POSTGRES_PASSWORD"])'
+	}
+	case_name=pg-password-unset
+	got=$(compose_config | pg_password) || fail "compose config failed"
+	[ -z "$got" ] || fail "postgres gets a default password: $got"
+	case_name=pg-password-set
+	got=$(compose_config POSTGRES_PASSWORD=s3cret-pass | pg_password) || fail "compose config failed"
+	[ "$got" = "s3cret-pass" ] || fail "POSTGRES_PASSWORD not passed to postgres: $got"
 
 	# The settings compose gives no default reach both colors as set, and empty (which the
 	# server reads as unset, so its own default applies) when .env leaves them out.

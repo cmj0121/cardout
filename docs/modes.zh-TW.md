@@ -312,7 +312,7 @@ Service 模式的伺服器開放給你以外的人使用之前，請確認以下
    workspace 之間的 row-level security，伺服器以這種 role 連線時會在啟動時記錄警告。`pg` profile 的
    `POSTGRES_USER` 就是 superuser。請依[非 superuser 的 role](#非-superuser-的-role) 給 CardOut 一個專用 role
    （另見 [Workspace](#workspace)）。SQLite 沒有 row-level security，也只有 `default`，因此這項不適用。
-4. **`POSTGRES_PASSWORD` 不是 `change-me`。** `pg` profile 的管理者密碼預設為佔位值 `change-me`。請在第一次
+4. **`POSTGRES_PASSWORD` 已設定且不是 `change-me`。** `pg` profile 的管理者密碼沒有預設值。請在第一次
    `make up` 之前於 `.env` 設定你自己的密碼；它未設定或仍是 `change-me` 時，`make up` 會拒絕啟動。映像檔只在建立
    `pg-data-19` volume 時使用它，所以 volume 已經存在時，還要在 `psql` 中執行
    `ALTER ROLE cardout PASSWORD '<password>'`。見 [Compose](#compose)。
@@ -1420,7 +1420,8 @@ CARDOUT_DB_DRIVER=postgres make up
 只有 `CARDOUT_DB_DRIVER` 為 `postgres` 時，`make up` 才會加上 `pg` profile（shell 的值優先於 `.env`）。
 `make down` 一律帶上該 profile 與 `green` profile，並且仍然保留 volume。
 
-`POSTGRES_PASSWORD` 預設為佔位值 `change-me`；使用這個 profile 前請改成你自己的密碼，並在 DSN 中使用同一個。
+`POSTGRES_PASSWORD` 沒有預設值：使用這個 profile 前請設定你自己的密碼，並在 DSN 中使用同一個。未設定時 compose
+傳給 postgres 的是空密碼，映像檔會拒絕以空密碼初始化資料庫。
 它未設定或仍是 `change-me` 時，`make up` 會在 build 或啟動任何東西之前停下，以非 0 結束，並說明要設定什麼：
 
 ```text
@@ -1428,8 +1429,9 @@ make up: POSTGRES_PASSWORD is unset or the placeholder change-me, so nothing was
 make up: set POSTGRES_PASSWORD=<password> in .env, and use the same password in CARDOUT_DB_DSN.
 ```
 
-只限用完即丟的本機開發資料庫：`CARDOUT_ALLOW_WEAK_PG_PASSWORD=1`（設在 shell 或 `.env`）讓 `make up` 印出警告後
-照常啟動。其他值或未設定時仍會拒絕。別人也會使用的伺服器上絕對不要設定它。
+只限用完即丟的本機開發資料庫：`CARDOUT_ALLOW_WEAK_PG_PASSWORD=1`（設在 shell 或 `.env`）讓 `make up` 在密碼為
+`change-me` 時印出警告後照常啟動；它不會讓 postgres 在完全沒有密碼時啟動。其他值或未設定時仍會拒絕。別人也
+會使用的伺服器上絕對不要設定它。
 
 這個 DSN 以 `POSTGRES_USER` 連線，它是 superuser，會略過 workspace 之間的 row-level security。伺服器開放給其他人
 之前，請給 CardOut 一個專用 role（見[非 superuser 的 role](#非-superuser-的-role) 與
