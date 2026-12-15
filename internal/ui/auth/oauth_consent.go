@@ -244,6 +244,7 @@ func (o *oauthServer) authorize(c *gin.Context) {
 	}
 	u, _ := url.Parse(req.RedirectURI)
 	c.Header("Cache-Control", "no-store")
+	o.consentFormAction(c, u)
 	// Under the server's no-referrer policy a browser sends the form's POST with Origin: null,
 	// which the host guard refuses; same-origin keeps the real Origin here and sends nothing off-site.
 	c.Header("Referrer-Policy", "same-origin")
@@ -253,6 +254,23 @@ func (o *oauthServer) authorize(c *gin.Context) {
 		Login: sess.Login, Return: u.Host, Req: req,
 		Workspaces: list, Workspace: w, Repos: repos, CanWrite: w.Role != core.RoleViewer,
 	})
+}
+
+// consentFormAction widens the listener's form-action 'self' on the consent page: its forms are
+// answered with a redirect, which form-action checks too, to the client's loopback callback
+// (redirect, which loopbackRedirect checked: a loopback host and a numeric port) or, signed out
+// meanwhile, to GitHub's sign-in. Without the listener's policy it sets none.
+func (o *oauthServer) consentFormAction(c *gin.Context, redirect *url.URL) {
+	const self = "form-action 'self'"
+	csp := c.Writer.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, self) {
+		return
+	}
+	sources := self + " " + redirect.Scheme + "://" + redirect.Host
+	if gh, err := url.Parse(o.au.cfg.Endpoint.AuthURL); err == nil && gh.Scheme == "https" && gh.Host != "" && !strings.ContainsAny(gh.Host, " ;,'") {
+		sources += " https://" + gh.Host
+	}
+	c.Header("Content-Security-Policy", strings.Replace(csp, self, sources, 1))
 }
 
 // decide takes the consent form: it needs this server's Origin (the host guard checked its value)

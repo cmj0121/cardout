@@ -30,7 +30,7 @@ func (s *SQL) closeCard(ctx context.Context, key, text string, landed bool, by c
 			return err
 		}
 		by = held
-		if c.Status == "closed" || (c.Status == "merged" && by.Kind != "human") {
+		if c.Status == "closed" || (c.Status == "merged" && !by.Person()) {
 			return core.Errorf(core.Forbidden, "cannot close a %s card", c.Status)
 		}
 		reason, err := core.RequireText(text, "reason", core.MaxEventText)
@@ -55,7 +55,7 @@ func (s *SQL) closeCard(ctx context.Context, key, text string, landed bool, by c
 }
 
 func (s *SQL) CloseMerged(ctx context.Context, repo, text string, by core.Actor) ([]core.Card, error) {
-	if by.Kind != "human" {
+	if !by.Person() {
 		return nil, core.Errorf(core.Forbidden, "only a human can close merged cards")
 	}
 	reason, err := core.RequireText(text, "reason", core.MaxEventText)

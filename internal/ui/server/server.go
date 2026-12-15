@@ -70,6 +70,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 		au.SelfServe(o.workspaces > 0 && st.MultiWorkspace())
 		au.AdmitAdmins(o.admins)
 		au.Alert(o.alerts)
+		au.RequireSession(o.requireSession && o.service == nil)
 		accounts = repocreds.NewAccountTokens(st, au.Refresh, logger, reqctx.Log)
 	}
 	var tokens *repocreds.AppTokens // nil without a GitHub App
@@ -90,6 +91,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	var svc *auth.Service
 	if o.service != nil {
 		svc = auth.NewService(*o.service, au, st, assets, logger)
+		svc.PublicURL(o.publicURL)
 		r.Use(svc.Gate)
 	}
 	public, _ := surface.PublicHostSet(o.publicURL)
@@ -98,6 +100,9 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 		svc.LimitBy(lim)
 	}
 	r.Use(lim.Middleware)
+	if au != nil {
+		au.AddressBy(lim.AddressKey)
+	}
 
 	r.GET("/api/version", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{

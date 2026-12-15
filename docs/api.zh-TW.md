@@ -357,7 +357,9 @@ Token 只能進它自己的 workspace（其他回 `not_found`），並在其中�
 `viewer`、而且沿途每筆授權都是 `write` 時才能寫入，否則寫入回 `forbidden`。撤銷授權、降級或移除成員（同時撤銷他的
 token）都在 token 的下一個請求生效。Token 不能管理成員、授權、token 或 workspace，只有 owner 或 admin 的全部儲存庫
 token 能註冊儲存庫。在 API 上 token 的寫入以它的名稱代表成員記錄（`hubot / ci`）；在 MCP 上以工具的 `agent` 記錄，
-旁邊附上成員（`hubot / claude-1`）。Agent token 不能當 session cookie，session 的值也不能當 bearer 憑證：兩者都回
+旁邊附上成員（`hubot / claude-1`）。Token 是成員的腳本，從不代表本人：關閉已 merged 的 card、
+`POST /repos/:hash/merged/close` 與以 `"queue": true` 建立 card 樹都回 `forbidden`；它排入佇列的 card 記為以
+token 名稱命名的 agent 排入，所以 `queued_by` 為 `human` 的 `card_wait` 不會回傳它。Agent token 不能當 session cookie，session 的值也不能當 bearer 憑證：兩者都回
 `401`。OAuth access token 是同意授權的成員的 agent token（見[以 OAuth 登入的用戶端](modes.zh-TW.md#以-oauth-登入的用戶端)）。
 
 ### 方案
@@ -370,8 +372,8 @@ token 能註冊儲存庫。在 API 上 token 的寫入以它的名稱代表成�
 `GET /plan`（或 `GET /w/:slug/plan`）讓 workspace 的任何成員讀取 `{workspace, plan: {name, maxRepos, maxMembers,
 maxCards}, usage: {repos, members, cards}, state, graceUntil}`；限制為 `null` 表示不限。
 
-只有 CardOut 管理員能定義方案、指定 workspace 的方案：`CARDOUT_ADMINS` 中的 GitHub login，未設定時則為伺服器的擁有者
-（見[方案與 rate limit](modes.zh-TW.md#方案與-rate-limit)）。`PUT /admin/plans/:name` 以
+只有 CardOut 管理員能定義方案、指定 workspace 的方案：`CARDOUT_ADMINS` 中的 GitHub login，未設定時則為服務模式下伺服器的擁有者；本機模式中每位登入者都算擁有者，所以只有
+`CARDOUT_ADMINS` 中的 login 是管理員（見[方案與 rate limit](modes.zh-TW.md#方案與-rate-limit)）。`PUT /admin/plans/:name` 以
 `{"maxRepos": 10, "maxMembers": 5, "maxCards": 5000}` 定義或變更方案 `:name`（2 到 40 個 `a-z`、`0-9` 與 `-`，以字母
 開頭）；限制為 `null` 或省略表示不限，`maxMembers` 至少為 1。內建方案回 `conflict`。`PUT /admin/w/:slug/plan` 以
 `{"plan": "pro"}` 指定 workspace `:slug` 的方案，並回傳與 `GET /plan` 相同的內容；不存在的方案或 workspace 回

@@ -15,7 +15,6 @@ import (
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
-	"github.com/cmj0121/cardout/internal/ui/auth"
 	"github.com/cmj0121/cardout/internal/ui/reqctx"
 )
 
@@ -97,11 +96,11 @@ func (a *api) githubUser(c *gin.Context, login string) (gitsrc.GitHubUser, error
 
 // githubToken is the GitHub token of the caller's session, or "" without one.
 func (a *api) githubToken(c *gin.Context) string {
-	ck, err := c.Request.Cookie(auth.SessionCookie)
-	if err != nil || ck.Value == "" || a.au == nil {
+	v := a.au.SessionValue(c.Request)
+	if v == "" {
 		return ""
 	}
-	tok, err := a.st.SessionToken(c.Request.Context(), ck.Value)
+	tok, err := a.st.SessionToken(c.Request.Context(), v)
 	if err != nil {
 		return ""
 	}

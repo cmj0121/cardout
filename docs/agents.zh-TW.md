@@ -418,7 +418,7 @@ Agent 也可以將自己持有的 card 移到 `closed` 來結束它，並以 com
 `auto` 處理的是佇列，而不是某個目標。它不要求確認，並接手每一個處於 `queued` 到 `verifying`、沒有人持有、且
 `card_wait` 依 `queued_by` `rules.autoQueuedBy` 回傳的 task 與 bug（`.cardout.yaml` 的 `agents.auto_queued_by`：
 `human` 或 `any`，預設 `human`）。`human` 時行為不變：只接手最後一筆 `queue` 事件由人進行的 card，因為人排入佇列
-就已經核准。由 agent 排入佇列，或完全沒有 queue 事件的 card 不會進入 `auto`；它只會在你確認過的目標中執行。`any`
+就已經核准。由 agent 排入佇列（包括 agent token 經 API 排入），或完全沒有 queue 事件的 card 不會進入 `auto`；它只會在你確認過的目標中執行。`any`
 時，`auto` 也接手 agent 排入佇列的 card，這些 card 在 `auto` 中不再經人確認。手動 goal 仍會列出符合的 card 並請你
 確認一次；`any` 不改變這一步。這次執行一開始會印出生效中的規則：`agents.auto_merge`（預設 false）、`agents.parallel`
 與 `agents.auto_queued_by`（預設 `human`）。

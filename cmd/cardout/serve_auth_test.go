@@ -295,3 +295,25 @@ func TestTrustedProxyEnv(t *testing.T) {
 		}
 	})
 }
+
+func TestRequireSessionEnv(t *testing.T) {
+	for _, tt := range []struct {
+		value           string
+		service, signIn bool
+		want            bool
+		err             string
+	}{
+		{"", false, true, false, ""},
+		{"0", false, true, false, ""},
+		{"1", false, true, true, ""},
+		{"1", true, true, false, ""}, // service mode always needs a credential
+		{"1", false, false, false, "needs GitHub sign-in"},
+		{"yes", false, true, false, "must be 1 or 0"},
+	} {
+		t.Setenv(requireSessionEnv, tt.value)
+		got, err := requireSession(tt.service, tt.signIn)
+		if got != tt.want || (tt.err == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), tt.err) {
+			t.Errorf("%q service=%v signIn=%v: requireSession() = %v, %v; want %v, %q", tt.value, tt.service, tt.signIn, got, err, tt.want, tt.err)
+		}
+	}
+}

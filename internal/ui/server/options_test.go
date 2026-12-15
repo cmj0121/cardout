@@ -194,3 +194,15 @@ func TestWithMergeCheckNilWaitGroup(t *testing.T) {
 	defer cancel()
 	uitest.NewServer(zerolog.Nop(), apptest.OpenStore(t), server.WithMergeCheck(ctx, nil))
 }
+
+// TestNoAdminsInLocalMode: outside service mode every signed-in person counts as the owner, so
+// without WithAdmins nobody is a CardOut admin there: the admin API answers forbidden.
+func TestNoAdminsInLocalMode(t *testing.T) {
+	e := uitest.NewWS(t)
+	e.AddWorkspace(t, "acme", map[string]string{"hubot": "owner"})
+	for _, ck := range []*http.Cookie{e.Owner, e.Other} {
+		uitest.WantError(t, e.As(t, ck, "PUT", "/api/v1/admin/plans/pro", `{"maxRepos":10}`), http.StatusConflict, "forbidden")
+		uitest.WantError(t, e.As(t, ck, "PUT", "/api/v1/admin/w/acme/plan", `{"plan":"unlimited"}`), http.StatusConflict, "forbidden")
+		uitest.WantError(t, e.As(t, ck, "GET", "/api/v1/admin/audit", ""), http.StatusConflict, "forbidden")
+	}
+}

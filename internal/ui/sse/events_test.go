@@ -157,7 +157,7 @@ func TestSignedOutSessionStreamEnds(t *testing.T) {
 	srv.Start()
 	t.Cleanup(srv.Close)
 
-	s := uitest.StreamAs(t, srv.URL+"/api/v1/events", e.Owner)
+	s := uitest.StreamAs(t, srv.URL+"/api/v1/events", uitest.SecureCookie(e.Owner))
 	for range 3 {
 		if got := s.Next(t); got != ": ping" {
 			t.Fatalf("signed-in stream = %q, want a ping", got)

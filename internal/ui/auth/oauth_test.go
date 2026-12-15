@@ -32,7 +32,8 @@ func oauthChallenge(v string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
-// oauthReq builds a request to target as a remote peer on the public host over https.
+// oauthReq builds a request to target as a remote peer on the public host over https, where a
+// session cookie goes by its __Host- name.
 func oauthReq(method, target, body string, cookie *http.Cookie, header map[string]string) *http.Request {
 	req := httptest.NewRequest(method, uitest.SvcPublic+target, strings.NewReader(body))
 	req.RemoteAddr = uitest.SvcRemote
@@ -41,7 +42,11 @@ func oauthReq(method, target, body string, cookie *http.Cookie, header map[strin
 		req.Header.Set(k, v)
 	}
 	if cookie != nil {
-		req.AddCookie(cookie)
+		ck := *cookie
+		if ck.Name == auth.SessionCookie {
+			ck.Name = auth.SecureSessionCookie
+		}
+		req.AddCookie(&ck)
 	}
 	return req
 }
@@ -164,6 +169,12 @@ func TestOAuthFlow(t *testing.T) {
 	rec = serveOAuth(h, oauthReq("GET", surface.OAuthAuthorize+"?"+q, "", e.Owner, nil))
 	if body := rec.Body.String(); rec.Code != 200 || !strings.Contains(body, "octocat") || !strings.Contains(body, "localhost:53682") {
 		t.Fatalf("consent page = %d %s", rec.Code, body)
+	}
+	// The consent form posts here and is answered with a redirect to the client's loopback callback,
+	// which form-action checks too: the page's policy adds that origin and keeps the rest.
+	if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "form-action 'self' http://localhost:53682") ||
+		!strings.Contains(csp, "require-trusted-types-for 'script'") || !strings.Contains(csp, "frame-ancestors 'none'") {
+		t.Fatalf("consent page CSP = %q", csp)
 	}
 	// The browser sends the consent POST's Origin only under a policy that allows it; no-referrer sends null.
 	if rp := rec.Header().Get("Referrer-Policy"); rp != "same-origin" || strings.Contains(rec.Body.String(), "no-referrer") {
@@ -317,5 +328,20 @@ func TestOAuthSkillInstallOverMCP(t *testing.T) {
 		if strings.Contains(body, secret) {
 			t.Errorf("skill_install output names %q", secret)
 		}
+	}
+}
+
+// TestOAuthRegisterLogsClientNameSafely: the client_name a registration chose is logged with
+// only [A-Za-z0-9_.-], at most 64 of them; the registration answer keeps it as sent.
+func TestOAuthRegisterLogsClientNameSafely(t *testing.T) {
+	e := uitest.NewSvc(t)
+	h := e.Wrapped(t, e.Listen)
+	body := `{"redirect_uris":["http://localhost:53682/callback"],"client_name":"Claude\n{\"level\":\"error\"} ` + strings.Repeat("z", 80) + `"}`
+	if rec := serveOAuth(h, oauthReq("POST", surface.OAuthRegister, body, nil, map[string]string{"Content-Type": "application/json"})); rec.Code != 201 {
+		t.Fatalf("register = %d %s", rec.Code, rec.Body)
+	}
+	logs := e.Logs.String()
+	if strings.Contains(logs, `\n`) || strings.Contains(logs, strings.Repeat("z", 80)) || !strings.Contains(logs, `"client_name":"Claudelevelerror`) {
+		t.Fatalf("client_name logged raw: %s", logs)
 	}
 }

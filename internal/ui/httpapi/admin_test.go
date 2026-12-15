@@ -58,8 +58,8 @@ func TestDeactivateUserEndToEnd(t *testing.T) {
 	srv.Config.Handler = e.Wrapped(t, srv.Listener.Addr().String())
 	srv.Start()
 	t.Cleanup(srv.Close)
-	hubots := uitest.StreamAs(t, srv.URL+"/api/v1/events", e.Hubot)
-	owners := uitest.StreamAs(t, srv.URL+"/api/v1/events", e.Owner)
+	hubots := uitest.StreamAs(t, srv.URL+"/api/v1/events", uitest.SecureCookie(e.Hubot))
+	owners := uitest.StreamAs(t, srv.URL+"/api/v1/events", uitest.SecureCookie(e.Owner))
 
 	// repoOf is the borrowing repository as the owner's board reads it
 	repoOf := func() core.Repo {
@@ -187,7 +187,7 @@ func TestAdminNotDeactivated(t *testing.T) {
 	uitest.Session(t, e.St, "hubot", "")
 	uitest.Session(t, e.St, "ghost", "")
 	send := func(method, path string) *httptest.ResponseRecorder {
-		return e.Do(t, uitest.Req{Method: method, Path: path, Origin: uitest.SvcPublic, Cookies: []*http.Cookie{admin}})
+		return e.Do(t, uitest.Req{Method: method, Path: path, Origin: uitest.SvcPublic, Cookies: []*http.Cookie{uitest.SecureCookie(admin)}})
 	}
 	refused := func(login, why string) {
 		t.Helper()
@@ -320,13 +320,11 @@ func TestAdminRoutesNeedAdminSession(t *testing.T) {
 }
 
 // TestAdminRoutesServiceOnly: outside service mode, where everyone signed in counts as the owner,
-// the routes are not there, while the older plan routes stay.
+// the routes are not there, and the older plan routes refuse anyone CARDOUT_ADMINS does not list.
 func TestAdminRoutesServiceOnly(t *testing.T) {
 	e := uitest.NewWS(t)
 	for _, r := range adminRoutes {
 		uitest.WantError(t, e.As(t, e.Owner, r[0], r[1], ""), http.StatusNotFound, "not_found")
 	}
-	if rec := e.As(t, e.Owner, "PUT", "/api/v1/admin/plans/pro", `{"maxRepos":5}`); rec.Code != http.StatusOK {
-		t.Fatalf("set plan = %d %s", rec.Code, rec.Body)
-	}
+	uitest.WantError(t, e.As(t, e.Owner, "PUT", "/api/v1/admin/plans/pro", `{"maxRepos":5}`), http.StatusConflict, "forbidden")
 }

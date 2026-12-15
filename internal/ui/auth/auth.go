@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -42,19 +43,29 @@ type Config struct {
 }
 
 const (
-	// SessionCookie is the name of the cookie that carries a board session.
+	// SessionCookie is the name of the cookie that carries a board session over plain http.
 	SessionCookie = "cardout_session"
-	stateCookie   = "cardout_oauth_state"
-	sessionTTL    = 7 * 24 * time.Hour
-	pendingTTL    = 10 * time.Minute
-	pendingCap    = 256
-	signInTimeout = 20 * time.Second
+	// SecureSessionCookie is its name over https: the __Host- prefix makes the browser take it
+	// only Secure, for path / and without a Domain, so neither a sibling host nor a plain-http
+	// response can plant or overwrite it.
+	SecureSessionCookie = "__Host-" + SessionCookie
+	stateCookie         = "cardout_oauth_state"
+	secureStateCookie   = "__Host-" + stateCookie
+	sessionTTL          = 7 * 24 * time.Hour
+	pendingTTL          = 10 * time.Minute
+	// pendingCap bounds the logins in flight, pendingPerAddress those of one client address: an
+	// address past its share drops its own oldest, and past pendingCap a new login is refused, so
+	// nobody's login in flight is evicted by another address's.
+	pendingCap        = 2048
+	pendingPerAddress = 4
+	signInTimeout     = 20 * time.Second
 )
 
 var authNow = time.Now // the clock of pending logins
 
 type pendingLogin struct {
 	verifier, next string
+	addr           string // the client address that started it
 	at             time.Time
 }
 
@@ -64,9 +75,13 @@ type SignIn struct {
 	origin string                     // the callback URL's scheme://host
 	owner  string                     // in service mode, the owner's email: who may sign in and whose sessions count
 	scheme func(*http.Request) string // in service mode, the scheme a trusted proxy reports
-	api    gitsrc.GitHubAPI
-	st     store.Store
-	logger zerolog.Logger
+	addr   func(*http.Request) string // the client address a login in flight counts against
+	// httpsOnly is whether, in service mode, the public URL is https: cookies are then Secure on
+	// every request, as the browser is on it.
+	httpsOnly bool
+	api       gitsrc.GitHubAPI
+	st        store.Store
+	logger    zerolog.Logger
 	// onSignIn runs after a sign-in stored the account's new token; nil does nothing.
 	onSignIn func(ctx context.Context, login string)
 	// selfServe is whether, in service mode, anyone may sign in to create a workspace.
@@ -74,6 +89,8 @@ type SignIn struct {
 	service   bool    // in service mode, the only one whose session read names an admin
 	admins    *Admins // nil lists none
 	alerts    *adminalert.Notifier
+	// requireSession is whether, outside service mode, every API request needs a session.
+	requireSession bool
 
 	mu      sync.Mutex
 	pending map[string]pendingLogin // state -> login in flight
@@ -114,8 +131,28 @@ func (au *SignIn) AdmitAdmins(a *Admins) { au.admins = a }
 // Alert makes sign-in tell the admins of a new user and of an admin's sign-in through n.
 func (au *SignIn) Alert(n *adminalert.Notifier) { au.alerts = n }
 
+// RequireSession sets whether, outside service mode, every /api/v1 request needs a session: on,
+// a local request without one, read or write, answers 401 instead of acting as local.
+func (au *SignIn) RequireSession(on bool) { au.requireSession = on }
+
 // OnSignIn makes fn run after each sign-in stored the account's new token.
 func (au *SignIn) OnSignIn(fn func(ctx context.Context, login string)) { au.onSignIn = fn }
+
+// AddressBy makes fn name the client address of a request, which its logins in flight count
+// against; without it the TCP peer's.
+func (au *SignIn) AddressBy(fn func(*http.Request) string) { au.addr = fn }
+
+// clientAddress is the address r's logins in flight count against.
+func (au *SignIn) clientAddress(r *http.Request) string {
+	if au.addr != nil {
+		return au.addr(r)
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
 
 // ClientID is the OAuth client ID sign-in uses.
 func (au *SignIn) ClientID() string { return au.cfg.ClientID }
@@ -132,14 +169,14 @@ func Register(r *gin.Engine, au *SignIn) {
 }
 
 // Gate makes a /api/v1 write that carries an Origin (a browser) need a session and records
-// its login as the actor; requests without Origin act as local. A request the service gate
-// has already authenticated keeps its actor.
+// its login as the actor; requests without Origin act as local. With RequireSession every
+// request needs one. A request the service gate has already authenticated keeps its actor.
 func (au *SignIn) Gate(c *gin.Context) {
 	r := c.Request
-	if reqctx.Authenticated(c) {
+	if reqctx.Authenticated(c) || au == nil {
 		return
 	}
-	if au == nil || r.Method == http.MethodGet || r.Method == http.MethodHead || r.Header.Get("Origin") == "" {
+	if !au.requireSession && (r.Method == http.MethodGet || r.Method == http.MethodHead || r.Header.Get("Origin") == "") {
 		return
 	}
 	s, err := au.Current(r)
@@ -211,11 +248,11 @@ func (au *SignIn) Protected(ctx context.Context) (func(user int64) bool, error) 
 // Current returns the session r's cookie names; with an owner set, a session neither admitted
 // under the owner's email nor of an account the server admits (see admits) counts as none.
 func (au *SignIn) Current(r *http.Request) (core.Session, error) {
-	ck, err := r.Cookie(SessionCookie)
-	if err != nil || ck.Value == "" {
+	v := au.SessionValue(r)
+	if v == "" {
 		return core.Session{}, &core.Error{Code: core.NotFound, Message: "no session"}
 	}
-	return au.Lookup(r.Context(), ck.Value)
+	return au.Lookup(r.Context(), v)
 }
 
 // Lookup returns the live session of value, a cookie; with an owner
@@ -278,8 +315,47 @@ func (au *SignIn) requestScheme(r *http.Request) string {
 	return "http"
 }
 
-// secure reports whether cookies set on r's response need the Secure flag.
-func (au *SignIn) secure(r *http.Request) bool { return au.requestScheme(r) == "https" }
+// secure reports whether cookies set on r's response need the Secure flag (and the __Host- name):
+// over https, and in service mode with an https public URL whatever r's scheme seems.
+func (au *SignIn) secure(r *http.Request) bool { return au.httpsOnly || au.requestScheme(r) == "https" }
+
+// sessionCookie is a session cookie for r's response, its name and path as r's scheme needs:
+// __Host- prefixed and Secure over https, else plain. A cookie of the other name is not read, so
+// a session set before a change of scheme just signs in again.
+func (au *SignIn) sessionCookie(r *http.Request, value string, maxAge int) *http.Cookie {
+	ck := &http.Cookie{Name: SessionCookie, Value: value, Path: "/", MaxAge: maxAge, HttpOnly: true, SameSite: http.SameSiteLaxMode}
+	if au.secure(r) {
+		ck.Name, ck.Secure = SecureSessionCookie, true
+	}
+	return ck
+}
+
+// stateCookieFor is the state cookie of a sign-in for r's response: __Host- prefixed, Secure and
+// for path / over https (the prefix needs path /), else plain and only for the sign-in routes.
+func (au *SignIn) stateCookieFor(r *http.Request, value string, maxAge int) *http.Cookie {
+	ck := &http.Cookie{Name: stateCookie, Value: value, Path: "/auth/github", MaxAge: maxAge, HttpOnly: true, SameSite: http.SameSiteLaxMode}
+	if au.secure(r) {
+		ck.Name, ck.Path, ck.Secure = secureStateCookie, "/", true
+	}
+	return ck
+}
+
+// SessionValue is the session cookie r carries under the name r's scheme uses; "" for none (and
+// for a nil au).
+func (au *SignIn) SessionValue(r *http.Request) string {
+	if au == nil {
+		return ""
+	}
+	name := SessionCookie
+	if au.secure(r) {
+		name = SecureSessionCookie
+	}
+	ck, err := r.Cookie(name)
+	if err != nil {
+		return ""
+	}
+	return ck.Value
+}
 
 // origin is scheme://host, lowercased and without the scheme's default port.
 func origin(scheme, host string) string {
@@ -305,11 +381,12 @@ func (au *SignIn) login(c *gin.Context) {
 	_, _ = rand.Read(b) // crypto/rand.Read never returns an error
 	state := hex.EncodeToString(b)
 	verifier := oauth2.GenerateVerifier()
-	au.addPending(state, pendingLogin{verifier: verifier, next: safeNext(c.Query("next")), at: authNow()})
-	http.SetCookie(c.Writer, &http.Cookie{
-		Name: stateCookie, Value: state, Path: "/auth/github", MaxAge: int(pendingTTL / time.Second),
-		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: au.secure(r),
-	})
+	if !au.addPending(state, pendingLogin{verifier: verifier, next: safeNext(c.Query("next")), addr: au.clientAddress(r), at: authNow()}) {
+		reqctx.Log(c.Request.Context(), &au.logger).Warn().Str("reason", "busy").Msg("github sign-in refused: too many sign-ins in flight")
+		reqctx.Redirect(c, "/#/signin?error=failed")
+		return
+	}
+	http.SetCookie(c.Writer, au.stateCookieFor(r, state, int(pendingTTL/time.Second)))
 	reqctx.Redirect(c, au.cfg.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier)))
 }
 
@@ -327,6 +404,24 @@ func safeNext(next string) string {
 		return "#/board"
 	}
 	return next
+}
+
+// maxLogValue is how much of a value a client chose logSafe keeps.
+const maxLogValue = 64
+
+// logSafe is s, a value a client chose, fit for a log line: only [A-Za-z0-9_.-] kept, at most
+// maxLogValue of them, with "..." marking a cut.
+func logSafe(s string) string {
+	var b strings.Builder
+	for _, ch := range []byte(s) {
+		if ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '_' || ch == '.' || ch == '-' {
+			if b.Len() == maxLogValue {
+				return b.String() + "..."
+			}
+			b.WriteByte(ch)
+		}
+	}
+	return b.String()
 }
 
 // printable reports whether s is printable ASCII without spaces.
@@ -347,21 +442,32 @@ func nextURL(next string) string {
 	return "/" + next
 }
 
-func (au *SignIn) addPending(state string, p pendingLogin) {
+// addPending keeps p as the login in flight of state, after dropping the expired ones. Past
+// pendingPerAddress logins of p's address it drops that address's oldest; false, keeping nothing,
+// when pendingCap logins are in flight.
+func (au *SignIn) addPending(state string, p pendingLogin) bool {
 	au.mu.Lock()
 	defer au.mu.Unlock()
 	var oldest string
+	mine := 0
 	for s, q := range au.pending {
-		if p.at.Sub(q.at) >= pendingTTL {
+		switch {
+		case p.at.Sub(q.at) >= pendingTTL:
 			delete(au.pending, s)
-		} else if oldest == "" || q.at.Before(au.pending[oldest].at) {
-			oldest = s
+		case q.addr == p.addr:
+			mine++
+			if oldest == "" || q.at.Before(au.pending[oldest].at) {
+				oldest = s
+			}
 		}
 	}
-	if len(au.pending) >= pendingCap {
+	if mine >= pendingPerAddress {
 		delete(au.pending, oldest)
+	} else if len(au.pending) >= pendingCap {
+		return false
 	}
 	au.pending[state] = p
+	return true
 }
 
 // take consumes the pending login of state; ok is false when there is none or it expired.
@@ -376,16 +482,14 @@ func (au *SignIn) take(state string) (pendingLogin, bool) {
 func (au *SignIn) callback(c *gin.Context) {
 	r := c.Request
 	q := r.URL.Query()
-	http.SetCookie(c.Writer, &http.Cookie{
-		Name: stateCookie, Path: "/auth/github", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: au.secure(r),
-	})
+	http.SetCookie(c.Writer, au.stateCookieFor(r, "", -1))
 	fail := func(code string, ev *zerolog.Event, msg string) {
 		ev.Str("reason", code).Msg("github sign-in failed: " + msg)
 		reqctx.Redirect(c, "/#/signin?error="+code)
 	}
 
 	state := q.Get("state")
-	ck, err := r.Cookie(stateCookie)
+	ck, err := r.Cookie(au.stateCookieFor(r, "", 0).Name)
 	cookieOK := err == nil && state != "" && subtle.ConstantTimeCompare([]byte(ck.Value), []byte(state)) == 1
 	var p pendingLogin
 	live := false
@@ -396,7 +500,7 @@ func (au *SignIn) callback(c *gin.Context) {
 		if e == "access_denied" {
 			fail("denied", reqctx.Log(c.Request.Context(), &au.logger).Warn(), "consent denied")
 		} else {
-			fail("exchange", reqctx.Log(c.Request.Context(), &au.logger).Warn().Str("error", e), "github returned an error")
+			fail("exchange", reqctx.Log(c.Request.Context(), &au.logger).Warn().Str("error", logSafe(e)), "github returned an error")
 		}
 		return
 	}
@@ -416,7 +520,7 @@ func (au *SignIn) callback(c *gin.Context) {
 			if re.Response != nil {
 				ev = ev.Int("status", re.Response.StatusCode)
 			}
-			ev = ev.Str("error", re.ErrorCode)
+			ev = ev.Str("error", logSafe(re.ErrorCode))
 		} else {
 			ev = ev.Err(err)
 		}
@@ -496,10 +600,7 @@ func (au *SignIn) callback(c *gin.Context) {
 			reqctx.Log(c.Request.Context(), &au.logger).Error().Err(err).Str("login", u.Login).Msg("owner not recorded as a member of the default workspace")
 		}
 	}
-	http.SetCookie(c.Writer, &http.Cookie{
-		Name: SessionCookie, Value: cookie, Path: "/", MaxAge: int(sessionTTL / time.Second),
-		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: au.secure(r),
-	})
+	http.SetCookie(c.Writer, au.sessionCookie(r, cookie, int(sessionTTL/time.Second)))
 	reqctx.Log(c.Request.Context(), &au.logger).Info().Str("login", u.Login).Msg("github sign-in")
 	if first {
 		au.alerts.Send(adminalert.Event{Kind: adminalert.UserNew, Items: []string{u.Login}})
@@ -541,15 +642,13 @@ func (au *SignIn) logout(c *gin.Context) {
 			return
 		}
 	}
-	if ck, err := c.Request.Cookie(SessionCookie); err == nil && ck.Value != "" {
-		if err := au.st.SignOut(c.Request.Context(), ck.Value, in.ForgetToken); err != nil {
+	if v := au.SessionValue(c.Request); v != "" {
+		if err := au.st.SignOut(c.Request.Context(), v, in.ForgetToken); err != nil {
 			reqctx.Log(c.Request.Context(), &au.logger).Error().Err(err).Msg("sign-out failed")
 			reqctx.ErrorJSON(c, http.StatusInternalServerError, "internal", "internal error")
 			return
 		}
 	}
-	http.SetCookie(c.Writer, &http.Cookie{
-		Name: SessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: au.secure(c.Request),
-	})
+	http.SetCookie(c.Writer, au.sessionCookie(c.Request, "", -1))
 	c.Status(http.StatusNoContent)
 }

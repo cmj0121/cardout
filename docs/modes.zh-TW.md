@@ -116,7 +116,10 @@ cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.
   與 `/skill/` 接受它，範圍限於該 token 的 workspace、儲存庫與權限；`/metrics` 回 `forbidden`。
 - `Authorization: Bearer <token>`，且在有設定時與 `CARDOUT_TOKEN` 相同。API、`/mcp`、`/skill/` 與 `/metrics`
   都接受它，供 script、agent 與 scraper 使用。
-- 看板的 session cookie `cardout_session`，且該 session 是 service 模式以擁有者的 email 准許的登入。
+- 看板的 session cookie（https 下為 `__Host-cardout_session`，純 http 下為 `cardout_session`），且該 session 是
+  service 模式以擁有者的 email 准許的登入。`__Host-` 前綴讓瀏覽器只以 Secure、路徑 `/`、不帶 domain 保存它，因此其他
+  host 或純 http 的網頁都無法設定它；登入用的 state cookie 同樣是 `__Host-cardout_oauth_state`。https 下不讀取舊名稱的
+  cookie，所以在加上前綴之前（或伺服器改用 https 之前）登入的瀏覽器需要再登入一次。
   看板需要 [GitHub 登入](#github-登入)，因為瀏覽器無法送出 bearer token。每個請求都會檢查擁有者，而不只在登入時，
   因此其他任何 session，例如在 standalone 模式下留下的，或在升級為以 email 識別擁有者之前建立的，
   在擁有者重新登入前一律視為未登入。
@@ -238,9 +241,11 @@ Service 模式下的 [GitHub 登入](#github-登入)在公開 origin 上進行�
   [受信任的 proxy](#在-tls-proxy-後方) 送來 `X-Forwarded-Proto: https` 時，它才認定 origin 是 `https`。
   因此公開 URL 為 `https`、開啟登入卻沒有 `--trusted-proxy` 時，伺服器會在啟動時停止；proxy 在同一台 host 上時，
   請加上 `--trusted-proxy 127.0.0.1/32`。
-- State、session 與 logout 的 cookie 只有在請求經由 TLS 送達（伺服器本身不提供 TLS），或受信任的 proxy 送來
-  `X-Forwarded-Proto: https` 時，才會帶有 `Secure`。這類 `https` 請求也會得到
-  `Strict-Transport-Security: max-age=31536000`。
+- 公開 URL 為 `https` 時，state、session 與 logout 的 cookie 一律帶有 `Secure`（並加上 `__Host-` 前綴），不論請求
+  看起來以哪種 scheme 送達：瀏覽器位於公開 URL 上。經由 TLS 送達（伺服器本身不提供 TLS），或受信任的 proxy 送來
+  `X-Forwarded-Proto: https` 的請求，也會得到 `Strict-Transport-Security: max-age=31536000`。第一個看起來是純 `http`
+  的請求會記錄一則警告，指出 `--trusted-proxy`（`CARDOUT_TRUSTED_PROXY`）以及 Compose 下的 `CARDOUT_PROXY_TRUSTED`：
+  這類請求不會得到 HSTS，也無法在其上開始登入，因為它的 origin 不是 callback 的。
 - 升級為以 email 識別擁有者之前建立的 session，在 service 模式下會被拒絕；擁有者需要再登入一次。
 
 在 service 模式下，登入就是存取控制：看板與它的讀取、寫入都需要擁有者或成員的 session，每個 workspace 只回應它的成員，
@@ -251,8 +256,8 @@ agent token；metrics 仍只屬於擁有者：成員的 session 在那裡會得�
 
 讓伺服器在 loopback 上執行，由同一台 host 上的 TLS proxy 連到它。Proxy 必須傳遞公開的 `Host`、應拒絕其他 host 的請求，
 並應設定 `X-Forwarded-Proto` 與 `X-Forwarded-For`；把它的位址交給 `--trusted-proxy`。只有 TCP peer 位於受信任的
-範圍內時，`X-Forwarded-Proto: https` 才會被採信：它讓 cookie 帶有 `Secure`、讓登入的 origin 成為 `https`，
-並加上 `Strict-Transport-Security`。開啟 GitHub 登入時，`https` 的公開 URL 沒有受信任的 proxy 會讓伺服器在啟動時停止。
+範圍內時，`X-Forwarded-Proto: https` 才會被採信：它讓登入的 origin 成為 `https`，並加上
+`Strict-Transport-Security`（公開 URL 為 `https` 時 cookie 無論如何都帶有 `Secure`）。開啟 GitHub 登入時，`https` 的公開 URL 沒有受信任的 proxy 會讓伺服器在啟動時停止。
 `X-Forwarded-For` 只寫入日誌。來自其他 peer 時兩個 header 都會被忽略，且不讀取 `Forwarded` 與 PROXY protocol。
 
 ```sh
@@ -306,7 +311,7 @@ Service 模式的伺服器開放給你以外的人使用之前，請確認以下
    一個 `https://` origin。在 Compose 下，內附的 Caddy 只在 port 8080 提供純 HTTP：請把 TLS proxy 放在它前方，並把該
    proxy 的位址範圍列入 `CARDOUT_PROXY_TRUSTED`。見[在 TLS proxy 後方](#在-tls-proxy-後方)與 [Compose](#compose)。
 2. **`CARDOUT_TRUSTED_PROXY` 指定了這個 proxy。** 只有來自這個範圍（或 `--trusted-proxy`）的對端，
-   `X-Forwarded-Proto: https` 才會被採信。它讓 cookie 帶上 `Secure` 並加上 `Strict-Transport-Security`；開啟 GitHub
+   `X-Forwarded-Proto: https` 才會被採信。它讓登入的 origin 成為 `https` 並加上 `Strict-Transport-Security`；開啟 GitHub
    登入且公開 URL 為 `https://` 時，少了它伺服器會拒絕啟動。只列出 proxy 連線來源的位址：proxy 在同一台主機上時用
    `127.0.0.1/32`，Compose 下用 Docker 網路的範圍。見 [Service 模式](#service-模式)與 [Compose](#compose)。
 3. **PostgreSQL 以非 superuser 的 role 連線。** PostgreSQL 永遠不會對 superuser 或具 `BYPASSRLS` 的 role 套用
@@ -447,6 +452,8 @@ port 取自 `--listen`（伺服器監聽 `[::1]` 時為 `http://[::1]:<port>/…
 只能存取 App 的權限（contents 與 metadata 的讀取）及其安裝範圍所允許的內容。
 
 開啟登入時，看板會從 `https://avatars.githubusercontent.com` 載入你的頭像，這是它的內容安全政策唯一允許的外部位址。
+這個政策也只讓表單送往伺服器本身（`form-action 'self'`；OAuth 同意頁另外加上 client 的 loopback callback），並要求
+Trusted Types，所以看板不會經由 `innerHTML` 之類的 DOM sink 寫入標記或 script。
 
 ### 登入是身分，不是存取控制
 
@@ -460,8 +467,13 @@ port 取自 `--listen`（伺服器監聽 `[::1]` 時為 `http://[::1]:<port>/…
   因此 `127.0.0.1` 上的其他本機伺服器也看得到它。由其他 port 提供的網頁也能設定這個 cookie，
   讓你的瀏覽器以它選定的帳號登入看板。
 
-讓看板保持私密的，仍然是它只回應本機。在 [service 模式](#service-模式)下，每個請求改為需要憑證，而每個 workspace
-只回應自己的成員（見[團隊 service 模式](#團隊-service-模式)）。
+讓看板保持私密的，仍然是它只回應本機：standalone 模式信任這台機器上的每個程序與每個使用者帳號。即使設定了登入，
+任何本機程式都能不經 session 經由 API 讀取整個看板，並以 `local` 寫入。在與其他使用者共用的機器上，或執行不受信任的
+本機軟體時，請設定 `CARDOUT_REQUIRE_SESSION=1`（需要 GitHub 登入；預設 `0` 維持上述規則）。此後 `/api/v1` 的每個
+請求，無論讀寫、是否帶 `Origin`，都需要看板的 session，否則回 `401`；`GET /api/v1/session` 與登入路由仍然開放。
+Script 必須改送 session cookie，而 `/mcp` 與 `/skill/` 對本機 agent 仍然開放，所以這個設定收緊的是 API，而不是
+整個伺服器。在 [service 模式](#service-模式)下，每個請求改為需要憑證，而每個 workspace 只回應自己的成員
+（見[團隊 service 模式](#團隊-service-模式)）；這個設定在那裡沒有作用。
 
 ### 從 GitHub 匯入儲存庫
 
@@ -1085,7 +1097,8 @@ CardOut 管理員可以定義更多方案並更換 workspace 的方案；請求�
 
 | 設定                           | 值                                                                                  |
 | ------------------------------ | ----------------------------------------------------------------------------------- |
-| `CARDOUT_ADMINS`               | 以逗號分隔的 [CardOut 管理員](#cardout-管理員) GitHub login；未設定時為擁有者。     |
+| `CARDOUT_ADMINS`               | 以逗號分隔的 [CardOut 管理員](#cardout-管理員) GitHub login；未設定時，服務模式為   |
+|                                | 伺服器的擁有者，本機模式則沒有管理員。                                              |
 | `CARDOUT_GRACE_DAYS`           | 超出方案的 workspace 在變成唯讀前仍可寫入的天數；預設 `14`，`0` 表示沒有寬限期。    |
 | `CARDOUT_RATE_LIMIT_TOKEN`     | 每個憑證（agent token、bearer token 或 session 的帳號）每分鐘的請求數；預設 `600`。 |
 | `CARDOUT_RATE_LIMIT_WORKSPACE` | service 模式下每個 workspace 每分鐘的請求數；預設 `3000`。                          |
@@ -1093,7 +1106,8 @@ CardOut 管理員可以定義更多方案並更換 workspace 的方案；請求�
 
 設為 `0` 關閉該項限制。每項限制都是在一分鐘內平均補充的 bucket，保存在伺服器記憶體中；超過時回 `429` 並帶
 `Retry-After`。service 模式下，因缺少或錯誤的憑證而回 `401` 的請求也計入其位址，因此猜 token 會在位址額度用完後
-得到 `429`。IPv6 位址與同一個 `/64` 的其他位址共用一份額度。probe 與看板本身的檔案一律不受限制；在 service 模式以外，
+得到 `429`。IPv6 位址與同一個 `/64` 的其他位址共用一份額度。開始 GitHub 登入（`/auth/github/login`）限制更緊：在這份額度內
+每個位址每分鐘 20 次，且每個位址最多保留 4 個進行中的登入（先丟掉自己最舊的），因此不斷開始登入的用戶端不會擠掉別人的登入。probe 與看板本身的檔案一律不受限制；在 service 模式以外，
 本機用戶端也不受限制：loopback peer、不是請求公開 URL 的 host，且在公開模式下沒有帶 forwarding header，因此同一台
 host 上的 proxy 仍受限制。在受信任的 proxy（`--trusted-proxy`）之後，位址取 proxy 加在 `X-Forwarded-For` 的最後一個。
 管理員路由只接受在看板上登入的管理員，不接受 bearer 或 agent token，每次管理員操作都寫入稽核紀錄（見[稽核紀錄](api.zh-TW.md#稽核紀錄)）。

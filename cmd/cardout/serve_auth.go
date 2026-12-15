@@ -174,6 +174,26 @@ func serviceConfig(service bool, proxies []string, signIn bool) (*auth.ServiceCo
 	return cfg, nil
 }
 
+// requireSessionEnv, set to 1, makes standalone mode with GitHub sign-in take an /api/v1 request
+// only with a board session: a local process without one no longer reads or writes as local.
+const requireSessionEnv = "CARDOUT_REQUIRE_SESSION"
+
+// requireSession reads requireSessionEnv: 1 or 0 (unset is 0). It needs GitHub sign-in, and
+// service mode, which always needs a credential, ignores it.
+func requireSession(service, signIn bool) (bool, error) {
+	switch v := os.Getenv(requireSessionEnv); v {
+	case "", "0":
+		return false, nil
+	case "1":
+		if !signIn {
+			return false, errors.New(requireSessionEnv + "=1 needs GitHub sign-in (" + githubClientIDEnv + " and " + githubClientSecretEnv + ")")
+		}
+		return !service, nil
+	default:
+		return false, fmt.Errorf("%s must be 1 or 0, got %q", requireSessionEnv, v)
+	}
+}
+
 // isEmail reports whether s is a bare email address (local@domain, no display name).
 func isEmail(s string) bool {
 	a, err := mail.ParseAddress(s)

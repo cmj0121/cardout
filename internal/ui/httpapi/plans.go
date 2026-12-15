@@ -24,7 +24,9 @@ func (a *api) admin(c *gin.Context) {
 		a.fail(c, &core.Error{Code: core.Forbidden, Message: "the admin API takes a CardOut admin signed in on the board"})
 		return
 	}
-	if !a.admins.Is(who) {
+	// outside service mode every signed-in person counts as the owner, so there only the logins
+	// CARDOUT_ADMINS lists are admins: no implicit owner fallback
+	if !a.admins.Is(who) || !a.service && !a.admins.Lists() {
 		a.fail(c, &core.Error{Code: core.Forbidden, Message: "only a CardOut admin (CARDOUT_ADMINS) can use the admin API"})
 	}
 }

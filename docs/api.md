@@ -396,7 +396,10 @@ way is `write`; else a write answers `forbidden`. Taking a grant back, demoting 
 revokes their tokens) applies from the token's next request. A token never manages members, grants, tokens or
 workspaces, and only an owner's or admin's token for every repository registers one. On the API a token's writes
 are recorded under its name on behalf of its member (`hubot / ci`); over MCP under the tool's `agent`, with the
-member beside it (`hubot / claude-1`). An agent token is no session cookie, and a session's value is no bearer
+member beside it (`hubot / claude-1`). A token acts as its member's script, never as the person: closing a merged
+card, `POST /repos/:hash/merged/close` and filing a tree with `"queue": true` answer `forbidden`, and a card it
+queues is recorded as queued by the agent named after the token, so `card_wait` with `queued_by` `human` leaves it
+out. An agent token is no session cookie, and a session's value is no bearer
 credential: either answers `401`. OAuth access tokens are agent tokens of the member who consented (see
 [Clients that sign in with OAuth](modes.md#clients-that-sign-in-with-oauth)).
 
@@ -412,7 +415,8 @@ GitHub picker), adding a member, or filing, importing or creating a tree of card
 maxMembers, maxCards}, usage: {repos, members, cards}, state, graceUntil}`; a `null` limit is none.
 
 Only a CardOut admin defines plans and puts a workspace on one: a GitHub login in `CARDOUT_ADMINS`, or, while that
-is unset, the server's owner (see [Plans and rate limits](modes.md#plans-and-rate-limits)). `PUT /admin/plans/:name`
+is unset, the server's owner in service mode; in local mode, where every signed-in person counts as the owner, only
+the logins in `CARDOUT_ADMINS` are admins (see [Plans and rate limits](modes.md#plans-and-rate-limits)). `PUT /admin/plans/:name`
 defines plan `:name` (2 to 40 of `a-z`, `0-9` and `-`, starting with a letter) or changes it, from `{"maxRepos": 10,
 "maxMembers": 5, "maxCards": 5000}`; a limit `null` or left out is none, and `maxMembers` is at least 1. The built-in
 plans answer `conflict`. `PUT /admin/w/:slug/plan` puts workspace `:slug` on `{"plan": "pro"}` and answers with its

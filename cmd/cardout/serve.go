@@ -103,6 +103,10 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	if err != nil {
 		return err
 	}
+	mustSession, err := requireSession(service, authCfg != nil)
+	if err != nil {
+		return err
+	}
 	if svc != nil && authCfg != nil && strings.HasPrefix(publicURL, "https://") && len(svc.TrustedProxies) == 0 {
 		return errors.New("GitHub sign-in on an https:// --public-url needs --trusted-proxy (or " + trustedProxyEnv +
 			"): cardout serves no TLS, so the TLS proxy in front must be trusted for Secure cookies and the sign-in origin")
@@ -156,7 +160,10 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	if authCfg != nil {
 		authCfg.Endpoint = signIn
 		opts = append(opts, server.WithAuth(*authCfg))
-		logger.Info().Str("callback", authCfg.CallbackURL).Msg("GitHub sign-in enabled")
+		logger.Info().Str("callback", authCfg.CallbackURL).Bool("require_session", mustSession).Msg("GitHub sign-in enabled")
+	}
+	if mustSession {
+		opts = append(opts, server.WithRequireSession())
 	}
 	if svc != nil {
 		opts = append(opts, server.WithService(*svc))

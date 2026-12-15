@@ -32,7 +32,9 @@ func (a *api) repoAccess(n auth.Need) gin.HandlerFunc {
 			key := c.Param("key")
 			var ok bool
 			if hash, ok = core.KeyRepo(key); !ok {
-				return // not a card key: the store answers it as missing
+				// not a card key: no repository to check a grant on, so it is missing
+				a.fail(c, &core.Error{Code: core.NotFound, Message: "card " + key + " not found"})
+				return
 			}
 			what = "card " + key
 		}

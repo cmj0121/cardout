@@ -123,7 +123,11 @@ A request is authenticated when it carries one of these credentials:
   within the token's workspace, repositories and access; `/metrics` answers `forbidden`.
 - `Authorization: Bearer <token>`, equal to `CARDOUT_TOKEN` when it is set. The API, `/mcp`, `/skill/` and
   `/metrics` take it, from scripts, agents and scrapers.
-- The board's session cookie, `cardout_session`, of a sign-in that service mode admitted under the owner's email.
+- The board's session cookie, `__Host-cardout_session` over https (`cardout_session` over plain http), of a
+  sign-in that service mode admitted under the owner's email. The `__Host-` prefix makes the browser keep it Secure,
+  for path `/` and without a domain, so no other host or plain-http page can set it; the sign-in's state cookie is
+  `__Host-cardout_oauth_state` likewise. A cookie under the plain name is not read over https, so a browser signed in
+  before the prefix (or before the server moved to https) signs in once more.
   The board needs [GitHub sign-in](#github-sign-in), because a browser cannot send the bearer token. The owner is
   checked on every request, not only at sign-in, so any other session, such as one left from use in standalone mode
   or from before the upgrade that brought owner emails, counts as signed out until the owner signs in again.
@@ -259,9 +263,12 @@ its [workspaces](#workspaces):
   the origin is `https` only when a [trusted proxy](#behind-a-tls-proxy) sends `X-Forwarded-Proto: https`. An
   `https` public URL with sign-in on and no `--trusted-proxy` therefore stops the server at start; for a proxy on
   the same host, pass `--trusted-proxy 127.0.0.1/32`.
-- The state, session and logout cookies are `Secure` only when the request came over TLS, which the server does not
-  serve, or a trusted proxy sends `X-Forwarded-Proto: https`. Such `https` requests also get
-  `Strict-Transport-Security: max-age=31536000`.
+- With an `https` public URL the state, session and logout cookies are always `Secure` (and `__Host-` prefixed),
+  whatever scheme a request seems to arrive on: the browser is on the public URL. Requests that came over TLS, which
+  the server does not serve, or whose trusted proxy sends `X-Forwarded-Proto: https`, also get
+  `Strict-Transport-Security: max-age=31536000`. The first request that seems plain `http` logs a warning naming
+  `--trusted-proxy` (`CARDOUT_TRUSTED_PROXY`) and, under Compose, `CARDOUT_PROXY_TRUSTED`: such a request gets no
+  HSTS, and sign-in on it does not start, as its origin is not the callback's.
 - Sessions from before the upgrade to owner emails are refused in service mode; the owner signs in once again.
 
 In service mode sign-in is access control: the board, its reads and its writes need the owner's session or a
@@ -275,7 +282,8 @@ take the owner's credentials and members' agent tokens; the metrics stay the own
 Run the server on loopback and let a TLS proxy on the same host reach it. The proxy must pass the public `Host`,
 should reject requests for other hosts and should set `X-Forwarded-Proto` and `X-Forwarded-For`; give its address to
 `--trusted-proxy`. Only when the TCP peer is in a trusted range is `X-Forwarded-Proto: https` believed: it makes
-cookies `Secure` and the sign-in origin `https`, and adds `Strict-Transport-Security`. With GitHub sign-in on, an
+the sign-in origin `https` and adds `Strict-Transport-Security` (cookies are `Secure` under an `https` public URL
+either way). With GitHub sign-in on, an
 `https` public URL without a trusted proxy stops the server at start. `X-Forwarded-For` goes only into the log.
 From any other peer both headers are ignored, and `Forwarded` and the PROXY protocol are not read.
 
@@ -333,7 +341,7 @@ to has the details.
    the TLS proxy in front of it and list that proxy's ranges in `CARDOUT_PROXY_TRUSTED`. See
    [Behind a TLS proxy](#behind-a-tls-proxy) and [Compose](#compose).
 2. **`CARDOUT_TRUSTED_PROXY` names the proxy.** `X-Forwarded-Proto: https` counts only from a peer in this range
-   (or `--trusted-proxy`). It makes cookies `Secure` and adds `Strict-Transport-Security`, and with GitHub sign-in
+   (or `--trusted-proxy`). It makes the sign-in origin `https` and adds `Strict-Transport-Security`, and with GitHub sign-in
    on an `https://` public URL the server refuses to start without it. List only the addresses the proxy connects
    from: `127.0.0.1/32` for a proxy on the same host, the Docker network's range under Compose. See
    [Service mode](#service-mode) and [Compose](#compose).
@@ -488,7 +496,9 @@ an App asks for, and its user token reaches only what the App's permissions (rea
 and its installations allow.
 
 With sign-in on, the board loads your avatar from `https://avatars.githubusercontent.com`, the one outside address
-its content policy allows.
+its content policy allows. The policy also lets forms submit only to the server itself (`form-action 'self'`; the
+OAuth consent page adds its client's loopback callback) and requires Trusted Types, so the board writes no markup or
+script through a DOM sink such as `innerHTML`.
 
 ### Sign-in is identity, not access control
 
@@ -504,9 +514,15 @@ In standalone and public mode, sign-in names who works on the board. It does not
   apart by port, so another local server on `127.0.0.1` sees it. A page served from another port can also set one,
   signing your browser in to the board as an account of its choosing.
 
-What keeps the board private is still that it answers only the local machine. In [service mode](#service-mode)
-every request needs a credential instead, and each workspace answers only its members (see
-[Team service mode](#team-service-mode)).
+What keeps the board private is still that it answers only the local machine: standalone mode trusts every process
+and every user account on it. Any local program can read the whole board and write as `local` over the API without a
+session, even with sign-in configured. On a machine you share with other users, or where you run untrusted local
+software, set `CARDOUT_REQUIRE_SESSION=1` (it needs GitHub sign-in; `0`, the default, keeps the rules above). Every
+`/api/v1` request then needs the board's session, reads and writes alike, with or without `Origin`, and answers `401`
+otherwise; `GET /api/v1/session` and the sign-in routes stay open. Scripts must then send a session cookie, and
+`/mcp` and `/skill/` stay open to local agents, so the setting narrows the API, not the whole server. In
+[service mode](#service-mode) every request needs a credential instead, and each workspace answers only its members
+(see [Team service mode](#team-service-mode)); the setting has no effect there.
 
 ### Repositories from GitHub
 
@@ -1206,7 +1222,7 @@ Each setting is read from the environment or `.env`:
 | Setting                        | Value                                                                          |
 | ------------------------------ | ------------------------------------------------------------------------------ |
 | `CARDOUT_ADMINS`               | Comma-separated GitHub logins of the [CardOut admins](#cardout-admins); unset, |
-|                                | the server's owner.                                                            |
+|                                | the server's owner in service mode and nobody in local mode.                   |
 | `CARDOUT_GRACE_DAYS`           | Days a workspace over its plan stays writable before it turns read only;       |
 |                                | default `14`, `0` for none.                                                    |
 | `CARDOUT_RATE_LIMIT_TOKEN`     | Requests per minute of one credential (agent token, bearer token or session's  |
@@ -1217,11 +1233,14 @@ Each setting is read from the environment or `.env`:
 `0` turns a rate limit off. Each limit is a bucket that refills evenly over the minute, kept in the server's memory;
 past it a request answers `429` with `Retry-After`. In service mode a request refused with `401` for a missing or
 bad credential counts against its address too, so guessing tokens answers `429` once the address runs out. An IPv6
-address shares one budget with the rest of its `/64`. The probes and the board's own files are never limited, nor,
-outside service mode, is a local client: a loopback peer that does not ask for the public URL's host and, in public
-mode, sends no forwarding header, so a proxy on the same host is limited. Behind a trusted proxy (`--trusted-proxy`)
-an address is the last one the proxy adds to `X-Forwarded-For`. The admin routes take only an admin signed in on the
-board, never the bearer or an agent token, and each admin action is written to the audit log (see [Audit log](api.md#audit-log)).
+address shares one budget with the rest of its `/64`. Starting a GitHub sign-in (`/auth/github/login`) is held
+tighter, to 20 a minute per address within that budget, and an address keeps at most 4 sign-ins in flight (its
+oldest goes first), so one client starting sign-ins over and over never drops another's. The probes and the board's
+own files are never limited, nor, outside service mode, is a local client: a loopback peer that does not ask for the
+public URL's host and, in public mode, sends no forwarding header, so a proxy on the same host is limited. Behind a
+trusted proxy (`--trusted-proxy`) an address is the last one the proxy adds to `X-Forwarded-For`. The admin routes
+take only an admin signed in on the board, never the bearer or an agent token, and each admin action is written to
+the audit log (see [Audit log](api.md#audit-log)).
 
 ### CardOut admins
 
