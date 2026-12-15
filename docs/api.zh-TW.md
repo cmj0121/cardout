@@ -95,7 +95,7 @@ card。指不到該儲存庫任何 card 的 key 會被略過；同時給了多�
 `/cards/:key` 路徑中的 `:key` 也可以是簡寫鍵值 `CO-<ID>`，解析方式與 MCP 工具相同（見[簡寫鍵值](mcp.zh-TW.md#簡寫鍵值)），
 可用 `?repo=` 指定儲存庫；每張 card 都帶有 `shortKey`。
 `overview` 回傳 `{repos}`，依 `GET /repos` 的順序列出每個儲存庫，各有 `hash`、`name`、`counts` 與 `blocked`。
-`counts` 是處於 `queued`、`planning`、`processing`、`verifying` 與 `blocked` 的 task 與 bug 數量，沒有時為 `0`；
+`counts` 是處於 `initial`、`queued`、`planning`、`processing`、`verifying`、`merged` 與 `blocked` 的 task 與 bug 數量，沒有時為 `0`；
 epic 與 story 不計入。`blocked` 依排序列出該 repo 被 blocked 的 task 與 bug，各有 `key`、`subject`，
 以及最後一次移到 `blocked` 的 `reason` 與 `at`（沒有紀錄時為 `""` 與 `null`）；沒有 blocked card 時為 `[]`。
 `session` 回傳 `{"authEnabled": true, "user": {"login", "name", "avatarUrl", "admin"}}`，沒有人登入時 `user` 為 `null`；
