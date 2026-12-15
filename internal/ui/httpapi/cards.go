@@ -301,6 +301,12 @@ func (a *api) queueWith(c *gin.Context, fn func(context.Context, string, string,
 		a.fail(c, err)
 		return
 	}
-	cards, err := fn(c.Request.Context(), c.Param("key"), in.Text, reqctx.Actor(c))
+	by := reqctx.Actor(c)
+	if t := a.caller(c).Token; t != nil {
+		// an agent token's queue is an agent's, never a person's go-ahead (card_wait's queued_by
+		// human leaves it out); the store records its member beside it
+		by = core.Actor{Kind: "agent", Name: t.Name}
+	}
+	cards, err := fn(c.Request.Context(), c.Param("key"), in.Text, by)
 	respond(a, c, http.StatusOK, cards, err)
 }

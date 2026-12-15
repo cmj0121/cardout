@@ -354,7 +354,9 @@ Token 只能進它自己的 workspace（其他回 `not_found`），並在其中�
 `viewer`、而且沿途每筆授權都是 `write` 時才能寫入，否則寫入回 `forbidden`。撤銷授權、降級或移除成員（同時撤銷他的
 token）都在 token 的下一個請求生效。Token 不能管理成員、授權、token 或 workspace，只有 owner 或 admin 的全部儲存庫
 token 能註冊儲存庫。在 API 上 token 的寫入以它的名稱代表成員記錄（`hubot / ci`）；在 MCP 上以工具的 `agent` 記錄，
-旁邊附上成員（`hubot / claude-1`）。Agent token 不能當 session cookie，session 的值也不能當 bearer 憑證：兩者都回
+旁邊附上成員（`hubot / claude-1`）。Token 是成員的腳本，從不代表本人：關閉已 merged 的 card、
+`POST /repos/:hash/merged/close` 與以 `"queue": true` 建立 card 樹都回 `forbidden`；它排入佇列的 card 記為以
+token 名稱命名的 agent 排入，所以 `queued_by` 為 `human` 的 `card_wait` 不會回傳它。Agent token 不能當 session cookie，session 的值也不能當 bearer 憑證：兩者都回
 `401`。OAuth access token 是同意授權的成員的 agent token（見[以 OAuth 登入的用戶端](modes.zh-TW.md#以-oauth-登入的用戶端)）。
 
 ### 方案

@@ -477,7 +477,8 @@ every card to its end without asking again, and reports one outcome line per car
 through `verifying` that nobody holds and that `card_wait` returns for `queued_by` `rules.autoQueuedBy`
 (`agents.auto_queued_by` in `.cardout.yaml`: `human` or `any`, default `human`). With `human`, behavior is unchanged:
 only a card whose latest `queue` event is a person's is taken, because a card a human queued is already approved. A
-card an agent queued, or one with no queue event, stays out of `auto` and runs only on a goal you confirm. With
+card an agent queued (an agent token's queue over the API included), or one with no queue event, stays out of
+`auto` and runs only on a goal you confirm. With
 `any`, `auto` also takes cards an agent queued, so those cards are no longer confirmed by a person before `auto`
 works them. A manual goal still lists the matched cards and asks you to confirm once; `any` does not change that.
 The run starts by printing the rules in force: `agents.auto_merge` (false by default), `agents.parallel` and
