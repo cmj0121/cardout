@@ -15,10 +15,11 @@ import (
 )
 
 // isAdmin reports whether who is a CardOut admin: one of the admins' logins, or with none set
-// the server's owner.
+// the server's owner in service mode. Outside service mode every signed-in person counts as the
+// owner, so there only the admins' logins are admins.
 func (a *api) isAdmin(who reqctx.Caller) bool {
 	if len(a.admins) == 0 {
-		return who.Owner
+		return a.service && who.Owner
 	}
 	for _, l := range a.admins {
 		if who.Login != "" && strings.EqualFold(l, who.Login) {

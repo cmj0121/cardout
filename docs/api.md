@@ -411,7 +411,8 @@ GitHub picker), adding a member, or filing, importing or creating a tree of card
 maxMembers, maxCards}, usage: {repos, members, cards}, state, graceUntil}`; a `null` limit is none.
 
 Only a CardOut admin defines plans and puts a workspace on one: a GitHub login in `CARDOUT_ADMINS`, or, while that
-is unset, the server's owner (see [Plans and rate limits](modes.md#plans-and-rate-limits)). `PUT /admin/plans/:name`
+is unset, the server's owner in service mode; in local mode, where every signed-in person counts as the owner, only
+the logins in `CARDOUT_ADMINS` are admins (see [Plans and rate limits](modes.md#plans-and-rate-limits)). `PUT /admin/plans/:name`
 defines plan `:name` (2 to 40 of `a-z`, `0-9` and `-`, starting with a letter) or changes it, from `{"maxRepos": 10,
 "maxMembers": 5, "maxCards": 5000}`; a limit `null` or left out is none, and `maxMembers` is at least 1. The built-in
 plans answer `conflict`. `PUT /admin/w/:slug/plan` puts workspace `:slug` on `{"plan": "pro"}` and answers with its

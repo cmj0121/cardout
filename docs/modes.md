@@ -1191,15 +1191,16 @@ Every workspace is on a plan bounding its repositories, members and cards (see [
 drops them. CardOut admins define more plans and move workspaces between them; requests are limited per minute.
 Each setting is read from the environment or `.env`:
 
-| Setting                        | Value                                                                           |
-| ------------------------------ | ------------------------------------------------------------------------------- |
-| `CARDOUT_ADMINS`               | Comma-separated GitHub logins of the CardOut admins; unset, the server's owner. |
-| `CARDOUT_GRACE_DAYS`           | Days a workspace over its plan stays writable before it turns read only;        |
-|                                | default `14`, `0` for none.                                                     |
-| `CARDOUT_RATE_LIMIT_TOKEN`     | Requests per minute of one credential (agent token, bearer token or session's   |
-|                                | account); default `600`.                                                        |
-| `CARDOUT_RATE_LIMIT_WORKSPACE` | Requests per minute to one workspace, in service mode; default `3000`.          |
-| `CARDOUT_RATE_LIMIT_IP`        | Requests per minute from one address without a credential; default `120`.       |
+| Setting                        | Value                                                                         |
+| ------------------------------ | ----------------------------------------------------------------------------- |
+| `CARDOUT_ADMINS`               | Comma-separated GitHub logins of the CardOut admins; unset, the server's      |
+|                                | owner in service mode and nobody in local mode.                               |
+| `CARDOUT_GRACE_DAYS`           | Days a workspace over its plan stays writable before it turns read only;      |
+|                                | default `14`, `0` for none.                                                   |
+| `CARDOUT_RATE_LIMIT_TOKEN`     | Requests per minute of one credential (agent token, bearer token or session's |
+|                                | account); default `600`.                                                      |
+| `CARDOUT_RATE_LIMIT_WORKSPACE` | Requests per minute to one workspace, in service mode; default `3000`.        |
+| `CARDOUT_RATE_LIMIT_IP`        | Requests per minute from one address without a credential; default `120`.     |
 
 `0` turns a rate limit off. Each limit is a bucket that refills evenly over the minute, kept in the server's memory;
 past it a request answers `429` with `Retry-After`. In service mode a request refused with `401` for a missing or

@@ -369,8 +369,8 @@ token 名稱命名的 agent 排入，所以 `queued_by` 為 `human` 的 `card_wa
 `GET /plan`（或 `GET /w/:slug/plan`）讓 workspace 的任何成員讀取 `{workspace, plan: {name, maxRepos, maxMembers,
 maxCards}, usage: {repos, members, cards}, state, graceUntil}`；限制為 `null` 表示不限。
 
-只有 CardOut 管理員能定義方案、指定 workspace 的方案：`CARDOUT_ADMINS` 中的 GitHub login，未設定時則為伺服器的擁有者
-（見[方案與 rate limit](modes.zh-TW.md#方案與-rate-limit)）。`PUT /admin/plans/:name` 以
+只有 CardOut 管理員能定義方案、指定 workspace 的方案：`CARDOUT_ADMINS` 中的 GitHub login，未設定時則為服務模式下伺服器的擁有者；本機模式中每位登入者都算擁有者，所以只有
+`CARDOUT_ADMINS` 中的 login 是管理員（見[方案與 rate limit](modes.zh-TW.md#方案與-rate-limit)）。`PUT /admin/plans/:name` 以
 `{"maxRepos": 10, "maxMembers": 5, "maxCards": 5000}` 定義或變更方案 `:name`（2 到 40 個 `a-z`、`0-9` 與 `-`，以字母
 開頭）；限制為 `null` 或省略表示不限，`maxMembers` 至少為 1。內建方案回 `conflict`。`PUT /admin/w/:slug/plan` 以
 `{"plan": "pro"}` 指定 workspace `:slug` 的方案，並回傳與 `GET /plan` 相同的內容；不存在的方案或 workspace 回
