@@ -95,6 +95,51 @@ test("h sets class, dataset, listeners and attributes", () => {
   assert.deepEqual(el.attrs, { "aria-label": "Go", disabled: "" });
 });
 
+test("h drops a string-valued on* attribute, keeping function listeners", () => {
+  const el = h("a", { onclick: "alert(1)", onMouseOver: "x()", title: "t" });
+  assert.deepEqual(el.attrs, { title: "t" });
+  assert.deepEqual(el.listeners, {});
+});
+
+test("h keeps only safe href, src and action values", () => {
+  const ok = [
+    "#/card/CO-1",
+    "/auth/github/login?next=%2F",
+    "logo.svg",
+    "./x/y",
+    "../up",
+    "https://avatars.githubusercontent.com/u/1",
+    "http://localhost:8080/robots.txt",
+    "mailto:a@b.test",
+  ];
+  for (const value of ok) {
+    const el = h("a", { href: value, src: value, action: value });
+    assert.deepEqual(
+      el.attrs,
+      { href: value, src: value, action: value },
+      value,
+    );
+  }
+  const bad = [
+    "javascript:alert(1)",
+    "JaVaScRiPt:alert(1)",
+    " javascript:alert(1)",
+    "\tjavascript:alert(1)",
+    "java\tscript:alert(1)",
+    "data:text/html,<b>x</b>",
+    "vbscript:x",
+    "//evil.test/x",
+    "/\\evil.test/x",
+    "\\\\evil.test",
+    "http:evil",
+    "",
+  ];
+  for (const value of bad) {
+    const el = h("a", { href: value, src: value, action: value, id: "x" });
+    assert.deepEqual(el.attrs, { id: "x" }, JSON.stringify(value));
+  }
+});
+
 test("h turns strings into text nodes, flattens arrays and skips empty children", () => {
   const child = h("span");
   const el = h("p", null, "<b>hi</b>", 3, null, false, [child, ["x"]]);
