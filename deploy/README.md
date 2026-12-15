@@ -27,7 +27,10 @@ Two examples run `cardout serve` in standalone mode (loopback only, `127.0.0.1:8
 [`caddy/Caddyfile`](caddy/Caddyfile) is not a service: it configures the Caddy proxy that `compose.yaml` runs in
 front of CardOut (see [Compose](../docs/modes.md#compose)). Unset, it trusts no peer and sets `X-Forwarded-For` and
 `X-Forwarded-Proto` itself; with `CARDOUT_PROXY_TRUSTED` (space-separated ranges) Caddy takes the client address and
-scheme from the trusted proxy's headers.
+scheme from the trusted proxy's headers. With a TLS terminator in front of Caddy, list it in `CARDOUT_PROXY_TRUSTED`:
+unset, Caddy reports `X-Forwarded-Proto: http`, so CardOut sends no HSTS and sign-in does not start. CardOut keeps
+its cookies `Secure` under an `https` public URL either way, and logs one warning naming `CARDOUT_PROXY_TRUSTED` on
+the first request it sees as plain http.
 `CARDOUT_HOST_BIND` publishes it on one host address only: `127.0.0.1` (loopback) suits a laptop, and an IPv6
 literal such as `::1` also works.
 

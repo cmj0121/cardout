@@ -240,9 +240,11 @@ Service 模式下的 [GitHub 登入](#github-登入)在公開 origin 上進行�
   [受信任的 proxy](#在-tls-proxy-後方) 送來 `X-Forwarded-Proto: https` 時，它才認定 origin 是 `https`。
   因此公開 URL 為 `https`、開啟登入卻沒有 `--trusted-proxy` 時，伺服器會在啟動時停止；proxy 在同一台 host 上時，
   請加上 `--trusted-proxy 127.0.0.1/32`。
-- State、session 與 logout 的 cookie 只有在請求經由 TLS 送達（伺服器本身不提供 TLS），或受信任的 proxy 送來
-  `X-Forwarded-Proto: https` 時，才會帶有 `Secure`。這類 `https` 請求也會得到
-  `Strict-Transport-Security: max-age=31536000`。
+- 公開 URL 為 `https` 時，state、session 與 logout 的 cookie 一律帶有 `Secure`（並加上 `__Host-` 前綴），不論請求
+  看起來以哪種 scheme 送達：瀏覽器位於公開 URL 上。經由 TLS 送達（伺服器本身不提供 TLS），或受信任的 proxy 送來
+  `X-Forwarded-Proto: https` 的請求，也會得到 `Strict-Transport-Security: max-age=31536000`。第一個看起來是純 `http`
+  的請求會記錄一則警告，指出 `--trusted-proxy`（`CARDOUT_TRUSTED_PROXY`）以及 Compose 下的 `CARDOUT_PROXY_TRUSTED`：
+  這類請求不會得到 HSTS，也無法在其上開始登入，因為它的 origin 不是 callback 的。
 - 升級為以 email 識別擁有者之前建立的 session，在 service 模式下會被拒絕；擁有者需要再登入一次。
 
 在 service 模式下，登入就是存取控制：看板與它的讀取、寫入都需要擁有者或成員的 session，每個 workspace 只回應它的成員，
@@ -253,8 +255,8 @@ agent token；metrics 仍只屬於擁有者：成員的 session 在那裡會得�
 
 讓伺服器在 loopback 上執行，由同一台 host 上的 TLS proxy 連到它。Proxy 必須傳遞公開的 `Host`、應拒絕其他 host 的請求，
 並應設定 `X-Forwarded-Proto` 與 `X-Forwarded-For`；把它的位址交給 `--trusted-proxy`。只有 TCP peer 位於受信任的
-範圍內時，`X-Forwarded-Proto: https` 才會被採信：它讓 cookie 帶有 `Secure`、讓登入的 origin 成為 `https`，
-並加上 `Strict-Transport-Security`。開啟 GitHub 登入時，`https` 的公開 URL 沒有受信任的 proxy 會讓伺服器在啟動時停止。
+範圍內時，`X-Forwarded-Proto: https` 才會被採信：它讓登入的 origin 成為 `https`，並加上
+`Strict-Transport-Security`（公開 URL 為 `https` 時 cookie 無論如何都帶有 `Secure`）。開啟 GitHub 登入時，`https` 的公開 URL 沒有受信任的 proxy 會讓伺服器在啟動時停止。
 `X-Forwarded-For` 只寫入日誌。來自其他 peer 時兩個 header 都會被忽略，且不讀取 `Forwarded` 與 PROXY protocol。
 
 ```sh
@@ -308,7 +310,7 @@ Service 模式的伺服器開放給你以外的人使用之前，請確認以下
    一個 `https://` origin。在 Compose 下，內附的 Caddy 只在 port 8080 提供純 HTTP：請把 TLS proxy 放在它前方，並把該
    proxy 的位址範圍列入 `CARDOUT_PROXY_TRUSTED`。見[在 TLS proxy 後方](#在-tls-proxy-後方)與 [Compose](#compose)。
 2. **`CARDOUT_TRUSTED_PROXY` 指定了這個 proxy。** 只有來自這個範圍（或 `--trusted-proxy`）的對端，
-   `X-Forwarded-Proto: https` 才會被採信。它讓 cookie 帶上 `Secure` 並加上 `Strict-Transport-Security`；開啟 GitHub
+   `X-Forwarded-Proto: https` 才會被採信。它讓登入的 origin 成為 `https` 並加上 `Strict-Transport-Security`；開啟 GitHub
    登入且公開 URL 為 `https://` 時，少了它伺服器會拒絕啟動。只列出 proxy 連線來源的位址：proxy 在同一台主機上時用
    `127.0.0.1/32`，Compose 下用 Docker 網路的範圍。見 [Service 模式](#service-模式)與 [Compose](#compose)。
 3. **PostgreSQL 以非 superuser 的 role 連線。** PostgreSQL 永遠不會對 superuser 或具 `BYPASSRLS` 的 role 套用

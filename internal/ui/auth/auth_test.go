@@ -406,21 +406,27 @@ func TestServiceRefusesSessionsNotAdmittedByEmail(t *testing.T) {
 	}
 }
 
-func TestServiceSecureOnlyBehindTrustedProxy(t *testing.T) {
+// TestServiceCookiesSecureOnHTTPSPublicURL: with an https public URL the cookies are Secure and
+// __Host- prefixed whatever scheme a request seems to arrive on: the browser is on the public URL,
+// and a proxy that is not trusted, or reports http, must not drop the flag. A request the server
+// sees as plain http logs one warning naming the trusted-proxy settings.
+func TestServiceCookiesSecureOnHTTPSPublicURL(t *testing.T) {
 	e := uitest.NewServiceAuth(t, uitest.GitHub{Account: uitest.Octocat, Emails: uitest.OwnerEmails})
 	for _, tt := range []struct {
 		name, remote string
 		header       map[string]string
-		secure       bool
 	}{
-		{"trusted proxy over https", uitest.SvcProxy, map[string]string{"X-Forwarded-Proto": "https"}, true},
-		{"trusted proxy over http", uitest.SvcProxy, map[string]string{"X-Forwarded-Proto": "http"}, false},
-		{"untrusted peer claiming https", uitest.SvcRemote, map[string]string{"X-Forwarded-Proto": "https"}, false},
+		{"trusted proxy over https", uitest.SvcProxy, map[string]string{"X-Forwarded-Proto": "https"}},
+		{"trusted proxy over http", uitest.SvcProxy, map[string]string{"X-Forwarded-Proto": "http"}},
+		{"untrusted peer claiming https", uitest.SvcRemote, map[string]string{"X-Forwarded-Proto": "https"}},
 	} {
 		rec := e.Do(t, uitest.Req{Method: "POST", Path: "/auth/logout", Origin: uitest.SvcPublic, Remote: tt.remote, Header: tt.header})
-		if c := uitest.SessionOf(rec); rec.Code != http.StatusNoContent || c == nil || c.Secure != tt.secure {
-			t.Errorf("%s: logout = %d %+v, want Secure %v", tt.name, rec.Code, c, tt.secure)
+		if c := uitest.CookieOf(rec, auth.SecureSessionCookie); rec.Code != http.StatusNoContent || c == nil || !c.Secure {
+			t.Errorf("%s: logout = %d %+v, want a Secure __Host- cookie", tt.name, rec.Code, rec.Result().Cookies())
 		}
+	}
+	if n := strings.Count(e.Logs.String(), "CARDOUT_PROXY_TRUSTED"); n != 1 {
+		t.Fatalf("plain-http warnings = %d, want 1: %s", n, e.Logs.String())
 	}
 
 	e.Header = nil

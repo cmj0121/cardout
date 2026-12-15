@@ -74,9 +74,12 @@ type SignIn struct {
 	owner  string                     // in service mode, the owner's email: who may sign in and whose sessions count
 	scheme func(*http.Request) string // in service mode, the scheme a trusted proxy reports
 	addr   func(*http.Request) string // the client address a login in flight counts against
-	api    gitsrc.GitHubAPI
-	st     store.Store
-	logger zerolog.Logger
+	// httpsOnly is whether, in service mode, the public URL is https: cookies are then Secure on
+	// every request, as the browser is on it.
+	httpsOnly bool
+	api       gitsrc.GitHubAPI
+	st        store.Store
+	logger    zerolog.Logger
 	// onSignIn runs after a sign-in stored the account's new token; nil does nothing.
 	onSignIn func(ctx context.Context, login string)
 	// selfServe is whether, in service mode, anyone may sign in to create a workspace.
@@ -263,8 +266,9 @@ func (au *SignIn) requestScheme(r *http.Request) string {
 	return "http"
 }
 
-// secure reports whether cookies set on r's response need the Secure flag.
-func (au *SignIn) secure(r *http.Request) bool { return au.requestScheme(r) == "https" }
+// secure reports whether cookies set on r's response need the Secure flag (and the __Host- name):
+// over https, and in service mode with an https public URL whatever r's scheme seems.
+func (au *SignIn) secure(r *http.Request) bool { return au.httpsOnly || au.requestScheme(r) == "https" }
 
 // sessionCookie is a session cookie for r's response, its name and path as r's scheme needs:
 // __Host- prefixed and Secure over https, else plain. A cookie of the other name is not read, so

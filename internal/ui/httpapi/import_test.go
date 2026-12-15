@@ -37,7 +37,7 @@ func upload(t *testing.T, e *uitest.Tok, cookie *http.Cookie, path string, body 
 	req.RemoteAddr, req.Host = uitest.SvcRemote, uitest.SvcHost
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", uitest.SvcPublic)
-	req.AddCookie(cookie)
+	req.AddCookie(uitest.SecureCookie(cookie))
 	rec := httptest.NewRecorder()
 	e.H.ServeHTTP(rec, req)
 	return rec

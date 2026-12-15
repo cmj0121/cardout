@@ -29,7 +29,9 @@
 [`caddy/Caddyfile`](caddy/Caddyfile) 不是服務：它設定 `compose.yaml` 在 CardOut 前方執行的 Caddy proxy
 （見 [Compose](../docs/modes.zh-TW.md#compose)）。未設定時它不信任任何 peer，自行設定 `X-Forwarded-For` 與
 `X-Forwarded-Proto`；設定 `CARDOUT_PROXY_TRUSTED`（以空白分隔的位址範圍）時，Caddy 從受信任 proxy 的 header 取得
-client 位址與 scheme。
+client 位址與 scheme。Caddy 前方還有 TLS 終端時，請把它列入 `CARDOUT_PROXY_TRUSTED`：未設定時 Caddy 回報
+`X-Forwarded-Proto: http`，CardOut 因此不送 HSTS，也無法開始登入。公開 URL 為 `https` 時，CardOut 的 cookie 無論如何都
+帶有 `Secure`，並在第一個看起來是純 http 的請求時記錄一則指出 `CARDOUT_PROXY_TRUSTED` 的警告。
 `CARDOUT_HOST_BIND` 只在一個 host 位址上發佈：`127.0.0.1`（loopback）適合筆電，`::1` 這類 IPv6 literal 也可以。
 
 兩者都從環境變數讀取設定，從不使用 flag，因此 secret 不會出現在行程列表中：

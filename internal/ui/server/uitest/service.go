@@ -90,7 +90,8 @@ func Bearer(token string) SvcClient {
 	return SvcClient{Remote: SvcRemote, Host: SvcHost, Header: map[string]string{"Authorization": "Bearer " + token}}
 }
 
-// Do sends cl's request to h, accepting JSON or an event stream as an MCP client does.
+// Do sends cl's request to h, accepting JSON or an event stream as an MCP client does. The public
+// URL is https, so a session cookie goes by its __Host- name (see SecureCookie).
 func (e *Svc) Do(t *testing.T, h http.Handler, cl SvcClient, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	header := map[string]string{"Accept": "application/json, text/event-stream"}
@@ -99,9 +100,20 @@ func (e *Svc) Do(t *testing.T, h http.Handler, cl SvcClient, method, path, body 
 	}
 	r := Req{Method: method, Path: path, Body: body, Remote: cl.Remote, Host: cl.Host, Header: header}
 	if cl.Cookie != nil {
-		r.Cookies = []*http.Cookie{cl.Cookie}
+		r.Cookies = []*http.Cookie{SecureCookie(cl.Cookie)}
 	}
 	return Do(h, r)
+}
+
+// SecureCookie is ck as a browser on an https public URL holds it: a session cookie under its
+// __Host- name, any other cookie as it is.
+func SecureCookie(ck *http.Cookie) *http.Cookie {
+	if ck.Name != auth.SessionCookie {
+		return ck
+	}
+	c := *ck
+	c.Name = auth.SecureSessionCookie
+	return &c
 }
 
 // Tok is a service-mode server whose default workspace holds two repos, R1 and R2, with a card

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
@@ -55,6 +56,10 @@ type Service struct {
 	assets fs.FS // the board's files, open so a signed-out browser can show the sign-in screen
 	logger zerolog.Logger
 	lim    AddressLimiter // counts a refused request against its address, which the limiter never sees
+	// https is whether the public URL is https: cookies are then Secure on every request.
+	https bool
+	// plainHTTP logs, once, a request that arrived as plain http under an https public URL.
+	plainHTTP sync.Once
 }
 
 // NewService is the service-mode gate of cfg. au, nil when GitHub sign-in is off, then admits only
@@ -67,6 +72,17 @@ func NewService(cfg ServiceConfig, au *SignIn, st serviceStore, assets fs.FS, lo
 		au.scheme = s.Scheme
 	}
 	return s
+}
+
+// PublicURL tells the gate the server's public URL. An https one makes the sign-in cookies Secure
+// (and __Host- prefixed) on every request, whatever scheme the request seems to arrive on: the
+// browser is on the public URL, and a proxy that is not trusted or reports http must not drop
+// the flag. A request that does seem plain http then logs one warning naming the setting to fix.
+func (s *Service) PublicURL(u string) {
+	s.https = strings.HasPrefix(u, "https://")
+	if s.au != nil {
+		s.au.httpsOnly = s.https
+	}
 }
 
 // LimitBy makes the gate count each request it refuses against its address with lim.
@@ -144,6 +160,13 @@ func (s *Service) Gate(c *gin.Context) {
 	r := c.Request
 	if s.Scheme(r) == "https" {
 		c.Header("Strict-Transport-Security", "max-age=31536000")
+	} else if s.https && !surface.IsProbe(r.URL.Path) {
+		s.plainHTTP.Do(func() {
+			reqctx.Log(r.Context(), &s.logger).Warn().Bool("trusted_peer", s.TrustedPeer(r)).
+				Msg("a request reached the server as plain http under an https --public-url: the TLS proxy in front is not " +
+					"in --trusted-proxy (CARDOUT_TRUSTED_PROXY) or did not send X-Forwarded-Proto: https; behind the compose " +
+					"Caddy with another TLS terminator in front, set CARDOUT_PROXY_TRUSTED to it. Cookies stay Secure, HSTS is not sent")
+		})
 	}
 	if s.openPath(r) && !surface.IsAPI(r.URL.Path) {
 		return

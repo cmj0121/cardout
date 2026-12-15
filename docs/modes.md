@@ -262,9 +262,12 @@ its [workspaces](#workspaces):
   the origin is `https` only when a [trusted proxy](#behind-a-tls-proxy) sends `X-Forwarded-Proto: https`. An
   `https` public URL with sign-in on and no `--trusted-proxy` therefore stops the server at start; for a proxy on
   the same host, pass `--trusted-proxy 127.0.0.1/32`.
-- The state, session and logout cookies are `Secure` only when the request came over TLS, which the server does not
-  serve, or a trusted proxy sends `X-Forwarded-Proto: https`. Such `https` requests also get
-  `Strict-Transport-Security: max-age=31536000`.
+- With an `https` public URL the state, session and logout cookies are always `Secure` (and `__Host-` prefixed),
+  whatever scheme a request seems to arrive on: the browser is on the public URL. Requests that came over TLS, which
+  the server does not serve, or whose trusted proxy sends `X-Forwarded-Proto: https`, also get
+  `Strict-Transport-Security: max-age=31536000`. The first request that seems plain `http` logs a warning naming
+  `--trusted-proxy` (`CARDOUT_TRUSTED_PROXY`) and, under Compose, `CARDOUT_PROXY_TRUSTED`: such a request gets no
+  HSTS, and sign-in on it does not start, as its origin is not the callback's.
 - Sessions from before the upgrade to owner emails are refused in service mode; the owner signs in once again.
 
 In service mode sign-in is access control: the board, its reads and its writes need the owner's session or a
@@ -278,7 +281,8 @@ take the owner's credentials and members' agent tokens; the metrics stay the own
 Run the server on loopback and let a TLS proxy on the same host reach it. The proxy must pass the public `Host`,
 should reject requests for other hosts and should set `X-Forwarded-Proto` and `X-Forwarded-For`; give its address to
 `--trusted-proxy`. Only when the TCP peer is in a trusted range is `X-Forwarded-Proto: https` believed: it makes
-cookies `Secure` and the sign-in origin `https`, and adds `Strict-Transport-Security`. With GitHub sign-in on, an
+the sign-in origin `https` and adds `Strict-Transport-Security` (cookies are `Secure` under an `https` public URL
+either way). With GitHub sign-in on, an
 `https` public URL without a trusted proxy stops the server at start. `X-Forwarded-For` goes only into the log.
 From any other peer both headers are ignored, and `Forwarded` and the PROXY protocol are not read.
 
@@ -336,7 +340,7 @@ to has the details.
    the TLS proxy in front of it and list that proxy's ranges in `CARDOUT_PROXY_TRUSTED`. See
    [Behind a TLS proxy](#behind-a-tls-proxy) and [Compose](#compose).
 2. **`CARDOUT_TRUSTED_PROXY` names the proxy.** `X-Forwarded-Proto: https` counts only from a peer in this range
-   (or `--trusted-proxy`). It makes cookies `Secure` and adds `Strict-Transport-Security`, and with GitHub sign-in
+   (or `--trusted-proxy`). It makes the sign-in origin `https` and adds `Strict-Transport-Security`, and with GitHub sign-in
    on an `https://` public URL the server refuses to start without it. List only the addresses the proxy connects
    from: `127.0.0.1/32` for a proxy on the same host, the Docker network's range under Compose. See
    [Service mode](#service-mode) and [Compose](#compose).

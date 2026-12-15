@@ -84,6 +84,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	var svc *auth.Service
 	if o.service != nil {
 		svc = auth.NewService(*o.service, au, st, assets, logger)
+		svc.PublicURL(o.publicURL)
 		r.Use(svc.Gate)
 	}
 	public, _ := surface.PublicHostSet(o.publicURL)
