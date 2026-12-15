@@ -204,6 +204,18 @@ repository first.
   (`merged` or `closed`) are written back to the issue, and while that sync fails the field says why and when it
   tries again (see [Card API](api.md#issue-sync)).
 
+## Look
+
+The board follows the system's light or dark setting and is drawn as a card table: the board is felt, the columns
+are recessed into it and every card is paper, so the cards are the brightest thing on screen. At night the table
+goes dark but the cards stay paper, dimmed, with the daytime ink inside them. Ink and buttons are a bottle green;
+colour is kept for what a status means, so a blocked card is the loudest thing in view.
+
+Cards move with their shadow. Under the pointer a card rises off the cloth and its shadow lengthens; picked up to
+drag, it grows a little, turns slightly and casts the long shadow of a card held above the table, leaving an empty
+print where it was. A card that moves on a live change is carried to its new place, and a card set down presses
+onto the cloth before it rests. With reduced motion set in the system, none of it animates.
+
 ## CardOut admin panel
 
 In [service mode](modes.md#cardout-admins), a CardOut admin's account menu has **CardOut admin**, which opens the

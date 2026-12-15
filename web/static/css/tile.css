@@ -9,6 +9,11 @@
   border-radius: var(--radius-card);
   background: var(--card);
   box-shadow: var(--stack), var(--tile-shadow);
+  /* A card rises off the cloth under the pointer: its shadow lengthens as it
+     lifts, so the move reads as height, not as a colour change. */
+  transition:
+    box-shadow 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    translate 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 /* The tile's status cue: a notch in its column's hue, clear of the picked bar. */
@@ -32,6 +37,7 @@
 }
 
 .board-card:hover {
+  translate: 0 -2px;
   box-shadow: var(--stack), var(--tile-shadow-hover);
 }
 
@@ -541,13 +547,21 @@
 
 .board-card.lifting,
 .blocked-row.lifting {
-  scale: 1.02;
+  /* Picked up between finger and thumb: a little larger, a little turned,
+     and casting the long shadow of a card held above the table. */
+  translate: 0 -4px;
+  scale: 1.03;
+  rotate: -1.5deg;
   box-shadow: var(--stack), var(--lift-shadow);
+  transition: none;
 }
 
+/* The place the card was lifted from: an empty print on the cloth. */
 .board-card.dragging,
 .blocked-row.dragging {
-  opacity: 0.4;
+  translate: none;
+  opacity: 0.35;
+  box-shadow: inset 0 0 0 1px var(--edge);
 }
 
 /* While a card is carried, the page recedes around it and the places it can
@@ -591,7 +605,7 @@
 }
 
 .board-card.settled {
-  animation: settle 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: settle 360ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 /* A card that changed while the tab was hidden, under reduced motion. */
@@ -613,11 +627,41 @@
   z-index: 5;
   margin: 0;
   pointer-events: none;
+  /* While it glides (flip.js moves it by transform) the card is carried
+     above the table and set down at the end: lift and shadow run alongside. */
+  animation: carry 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
+@keyframes carry {
+  0% {
+    scale: 1.03;
+    rotate: -1deg;
+    box-shadow: var(--stack), var(--lift-shadow);
+  }
+  100% {
+    scale: 1;
+    rotate: 0deg;
+    box-shadow: var(--stack), var(--tile-shadow);
+  }
+}
+
+/* A card set down: it comes in from above, presses onto the cloth (its
+   shadow shortest) and rests. */
 @keyframes settle {
-  from {
-    scale: 1.02;
-    box-shadow: var(--lift-shadow);
+  0% {
+    translate: 0 -6px;
+    scale: 1.03;
+    rotate: -1deg;
+    box-shadow: var(--stack), var(--lift-shadow);
+  }
+  70% {
+    translate: 0 0;
+    scale: 0.995;
+    rotate: 0deg;
+    box-shadow: var(--stack), var(--press-shadow);
+  }
+  100% {
+    scale: 1;
+    box-shadow: var(--stack), var(--tile-shadow);
   }
 }
