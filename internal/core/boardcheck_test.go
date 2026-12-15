@@ -91,6 +91,8 @@ func TestValidateBoardRejects(t *testing.T) {
 		{"summary is", func(b *BoardFile) { task(b).Summary = strings.Repeat("s", MaxSummary+1) }},
 		{"ac has", func(b *BoardFile) { task(b).AC = make([]string, MaxACItems+1) }},
 		{"negative counter", func(b *BoardFile) { task(b).Round = -1 }},
+		{"rank 4503599627370497 is out of range", func(b *BoardFile) { task(b).Rank = MaxRank + 1 }},
+		{"rank -4503599627370497 is out of range", func(b *BoardFile) { task(b).Rank = -MaxRank - 1 }},
 		{"only a task can be routine", func(b *BoardFile) { b.Repositories[0].Cards[0].Routine = true }},
 		{"has block cause bored", func(b *BoardFile) { task(b).Status, task(b).BlockCause = "blocked", new("bored") }},
 		{"bad branch", func(b *BoardFile) { task(b).Branch = new("-x") }},

@@ -1523,12 +1523,12 @@ database does not have is refused with `unknown workspace <slug>; create it firs
 goal verification: an epic or story whose cards had all ended with one merged comes in `merged`. Neither may carry
 `workspace`. The numeric rules in the file must keep the ranges `.cardout.yaml` allows (for example
 `handleTimeMinutes` from 5 to 1440), `defaultBranch` must be `[A-Za-z0-9._/-]`, a card's `branch` must be
-`[A-Za-z0-9._/-]` without a leading `-` or `..`, and its `pr` an http(s) URL. These are looser than today's branch
-check, so a default branch such as `x..y` or a card branch such as `feature.lock` stored by an earlier release still
-imports. Import refuses when a repository hash is already there, or a URL is owned by a different hash in the same
-workspace, and names the conflict. `make import FILE=board.json ON_CONFLICT=replace` deletes each repository whose
-hash is already present and imports it; a URL owned by a hash that is not being replaced is still refused. A hash
-that already belongs to a different workspace is refused in both modes
+`[A-Za-z0-9._/-]` without a leading `-` or `..`, its `pr` an http(s) URL, and its `rank` within ±2^52. These are
+looser than today's branch check, so a default branch such as `x..y` or a card branch such as `feature.lock` stored
+by an earlier release still imports. Import refuses when a repository hash is already there, or a URL is owned by a
+different hash in the same workspace, and names the conflict. `make import FILE=board.json ON_CONFLICT=replace`
+deletes each repository whose hash is already present and imports it; a URL owned by a hash that is not being
+replaced is still refused. A hash that already belongs to a different workspace is refused in both modes
 (`repository <hash> belongs to workspace <a>, file says <b>`): replace never moves a repository between workspaces.
 Replace drops stored tokens for those repositories, because the file has none. The same CLI on a host is
 `cardout export --file` and `cardout import --file` (`--file -` is stdout or stdin). See [Build from source](build.md).

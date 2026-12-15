@@ -1367,7 +1367,7 @@ workspace：檔案指定了資料庫沒有的 workspace 時會拒絕，訊息為
 全部結束且至少一張 merged 的 epic 或 story 會以 `merged` 匯入。這兩種版本都不得帶 `workspace`。檔案中數值類的 rules
 必須符合 `.cardout.yaml` 允許的範圍（例如 `handleTimeMinutes` 為 5 到 1440），`defaultBranch` 必須由
 `[A-Za-z0-9._/-]` 組成，card 的 `branch` 必須由 `[A-Za-z0-9._/-]` 組成、不以 `-` 開頭且不含 `..`，`pr` 必須是
-http(s) URL。這些比現行的 branch 檢查寬鬆，因此先前版本儲存的 default branch（如 `x..y`）或 card branch
+http(s) URL，`rank` 必須在 ±2^52 之內。這些比現行的 branch 檢查寬鬆，因此先前版本儲存的 default branch（如 `x..y`）或 card branch
 （如 `feature.lock`）仍可匯入。若 repository 的 hash 已存在，或 URL 在同一個 workspace 內屬於另一個 hash，
 匯入會拒絕並說明衝突。`make import FILE=board.json ON_CONFLICT=replace` 會刪除 hash 已存在的 repository 再匯入；URL 若屬於這次
 沒有一併取代的 hash，仍然拒絕。hash 已屬於另一個 workspace 時，兩種模式都會拒絕

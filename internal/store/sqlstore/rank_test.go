@@ -3,6 +3,7 @@ package sqlstore
 import (
 	"context"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"reflect"
 	"slices"
@@ -579,5 +580,43 @@ func TestMigrationRankBigint(t *testing.T) {
 	c := mustCreate(t, s, core.NewCard{Repo: repoA, Type: "task", Subject: "bottom"})
 	if c.Rank != big+rankGap {
 		t.Fatalf("bottom rank = %d, want %d", c.Rank, big+rankGap)
+	}
+}
+
+// TestRankExtremes: ranks at the ends of int64, as a crafted board or a hand-edited database may
+// hold them, never wrap around: a move past an end respaces, a new card at an end saturates, and
+// a move between the two ends finds their midpoint.
+func TestRankExtremes(t *testing.T) {
+	s := fixture(t)
+	setRanks(t, s, func(id int) int64 { return math.MaxInt64 - int64(8-id) })
+	want := []string{ka(2), ka(3), ka(4), ka(5), ka(6), ka(7), ka(8), ka(1)}
+	if m := mustMove(t, s, ka(1), core.Target{After: ka(8)}); !m.Respaced || !slices.Equal(keys(m.Cards), want) {
+		t.Fatalf("move past the top of int64: respaced %v, order %v, want %v", m.Respaced, keys(m.Cards), want)
+	}
+
+	setRanks(t, s, func(id int) int64 { return math.MinInt64 + int64(id-1) })
+	want = []string{ka(8), ka(1), ka(2), ka(3), ka(4), ka(5), ka(6), ka(7)}
+	if m := mustMove(t, s, ka(8), core.Target{Before: ka(1)}); !m.Respaced || !slices.Equal(keys(m.Cards), want) {
+		t.Fatalf("move past the bottom of int64: respaced %v, order %v, want %v", m.Respaced, keys(m.Cards), want)
+	}
+
+	setRanks(t, s, func(id int) int64 {
+		if id < 5 {
+			return math.MinInt64 + int64(id)
+		}
+		return math.MaxInt64 - int64(8-id)
+	})
+	m := mustMove(t, s, ka(8), core.Target{After: ka(4)})
+	want = []string{ka(1), ka(2), ka(3), ka(4), ka(8), ka(5), ka(6), ka(7)}
+	if m.Respaced || !slices.Equal(keys(m.Cards), want) {
+		t.Fatalf("move between the ends of int64: respaced %v, order %v, want %v", m.Respaced, keys(m.Cards), want)
+	}
+	wantRanks(t, m.Cards)
+
+	bottom := mustCreate(t, s, core.NewCard{Repo: repoA, Type: "task", Subject: "bottom"})
+	setRanks(t, s, func(id int) int64 { return math.MinInt64 + int64(id-1) })
+	top := mustCreate(t, s, core.NewCard{Repo: repoA, Type: "task", Subject: "top", Place: "top"})
+	if bottom.Rank != math.MaxInt64 || top.Rank != math.MinInt64 {
+		t.Fatalf("new cards at the ends of int64 ranked %d and %d", bottom.Rank, top.Rank)
 	}
 }

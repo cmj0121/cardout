@@ -180,6 +180,9 @@ func validateCards(hash string, nextID int, cards []BoardCard) error {
 		if c.VerifyFailures < 0 || c.ReviewRounds < 0 || c.MergeChecks < 0 || c.Round < 0 {
 			return Errorf(Invalid, "card %s has a negative counter", c.Key)
 		}
+		if c.Rank > MaxRank || c.Rank < -MaxRank {
+			return Errorf(Invalid, "card %s rank %d is out of range, it must be within ±%d", c.Key, c.Rank, MaxRank)
+		}
 		if err := CheckRoutine(c.Type, c.Routine); err != nil {
 			return Errorf(Invalid, "card %s: %s", c.Key, err.Error())
 		}
