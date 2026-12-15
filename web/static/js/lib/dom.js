@@ -1,15 +1,51 @@
 // DOM helpers every view shares: the h() builder, icons and icon buttons, the
 // one tooltip, avatars, dialog focus and the loaders.
 
-// Tiny DOM builder: text goes through text nodes only, never innerHTML.
+// The href to use for an untrusted link, or null when it must not be
+// clickable. Only http(s) links with a host qualify, and mailto ones as well
+// when `mailto` is set. Like Go's url.Parse (the server's check), a host needs
+// "//" after the scheme: "http:foo" has none. With `trim`, the URL is parsed
+// without the whitespace trim() removes; else only URL's own trim applies.
+export function safeHref(url, { mailto = false, trim = false } = {}) {
+  if (typeof url !== "string") return null;
+  const raw = url.trim();
+  const allowed = mailto ? /^(https?:\/\/[^/]|mailto:)/i : /^https?:\/\/[^/]/i;
+  if (!allowed.test(raw)) return null;
+  try {
+    const u = new URL(trim ? raw : url);
+    return u.protocol === "mailto:" || u.host ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
+// The attributes that load or navigate to a URL.
+const URL_ATTRS = new Set(["href", "src", "action", "formaction"]);
+
+// A same-site URL: a fragment, a root-relative path (not "//" or "/\\",
+// which name another host) or a relative path whose first segment has no ":"
+// (so no scheme). Exact characters only: no leading space or control.
+const LOCAL_URL = /^(?:#|\/(?![/\\])|[\w.-]+(?:[/?#]|$))/;
+
+// Whether `value` may go in a URL attribute: a same-site URL, or an http(s)
+// or mailto one safeHref accepts.
+const safeURL = (value) =>
+  LOCAL_URL.test(value) || safeHref(value, { mailto: true }) !== null;
+
+// Tiny DOM builder: text goes through text nodes only, never innerHTML. An
+// on* attribute takes only a function, as a listener, and href, src and
+// action only a safeURL; any other value of theirs is dropped.
 export function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
   for (const [name, value] of Object.entries(attrs ?? {})) {
     if (value == null || value === false) continue;
+    const lower = name.toLowerCase();
     if (name === "class") el.className = value;
     else if (name === "dataset") Object.assign(el.dataset, value);
-    else if (name.startsWith("on") && typeof value === "function")
-      el.addEventListener(name.slice(2).toLowerCase(), value);
+    else if (lower.startsWith("on")) {
+      if (typeof value === "function")
+        el.addEventListener(name.slice(2).toLowerCase(), value);
+    } else if (URL_ATTRS.has(lower) && !safeURL(String(value))) continue;
     else el.setAttribute(name, value === true ? "" : String(value));
   }
   append(el, children);
