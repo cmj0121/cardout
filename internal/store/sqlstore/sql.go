@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/pressly/goose/v3"
@@ -31,6 +32,10 @@ type SQL struct {
 	noMigrate  bool           // Open checks the schema version instead of migrating; see WithoutMigrate
 	fence      bool           // Open takes a new leader epoch and every write checks it; see WithLeaderFence
 	epoch      int64          // the leader epoch Open took; 0 when writes are not fenced
+
+	readOnlyHook func(slug string)    // see WithReadOnlyHook; nil for none
+	movesMu      sync.Mutex           // guards moves
+	moves        map[*sql.Tx][]string // the workspaces a write in progress moved into read only
 }
 
 var _ store.Store = (*SQL)(nil)

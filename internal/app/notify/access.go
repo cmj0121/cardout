@@ -117,6 +117,10 @@ func (n *notifying) SignIn(ctx context.Context, a core.GitHubAccount, ttl time.D
 	return n.st.SignIn(ctx, a, ttl)
 }
 
+func (n *notifying) SignInNew(ctx context.Context, a core.GitHubAccount, ttl time.Duration) (string, bool, error) {
+	return n.st.SignInNew(ctx, a, ttl)
+}
+
 func (n *notifying) Session(ctx context.Context, cookie string) (core.Session, error) {
 	return n.st.Session(ctx, cookie)
 }

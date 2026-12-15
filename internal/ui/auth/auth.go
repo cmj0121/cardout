@@ -22,6 +22,7 @@ import (
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/github"
 
+	"github.com/cmj0121/cardout/internal/app/adminalert"
 	"github.com/cmj0121/cardout/internal/app/repocreds"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
@@ -72,6 +73,7 @@ type SignIn struct {
 	selfServe bool
 	service   bool    // in service mode, the only one whose session read names an admin
 	admins    *Admins // nil lists none
+	alerts    *adminalert.Notifier
 
 	mu      sync.Mutex
 	pending map[string]pendingLogin // state -> login in flight
@@ -108,6 +110,9 @@ func (au *SignIn) SelfServe(on bool) { au.selfServe = on }
 
 // AdmitAdmins makes a the CardOut admins: in service mode they may sign in as members of no workspace.
 func (au *SignIn) AdmitAdmins(a *Admins) { au.admins = a }
+
+// Alert makes sign-in tell the admins of a new user and of an admin's sign-in through n.
+func (au *SignIn) Alert(n *adminalert.Notifier) { au.alerts = n }
 
 // OnSignIn makes fn run after each sign-in stored the account's new token.
 func (au *SignIn) OnSignIn(fn func(ctx context.Context, login string)) { au.onSignIn = fn }
@@ -475,7 +480,7 @@ func (au *SignIn) callback(c *gin.Context) {
 	if name == "" {
 		name = u.Login
 	}
-	cookie, err := au.st.SignIn(ctx, core.GitHubAccount{UserID: u.ID, Login: u.Login, Name: name, AvatarURL: u.AvatarURL, Token: tok.AccessToken,
+	cookie, first, err := au.st.SignInNew(ctx, core.GitHubAccount{UserID: u.ID, Login: u.Login, Name: name, AvatarURL: u.AvatarURL, Token: tok.AccessToken,
 		OwnerEmail: ownerEmail, RefreshToken: tok.RefreshToken, TokenExpiry: tok.Expiry, RefreshExpiry: repocreds.RefreshExpiry(tok, authNow())}, sessionTTL)
 	if core.CodeOf(err) == core.Forbidden { // deactivated since the state was read
 		deactivated()
@@ -496,6 +501,12 @@ func (au *SignIn) callback(c *gin.Context) {
 		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: au.secure(r),
 	})
 	reqctx.Log(c.Request.Context(), &au.logger).Info().Str("login", u.Login).Msg("github sign-in")
+	if first {
+		au.alerts.Send(adminalert.Event{Kind: adminalert.UserNew, Items: []string{u.Login}})
+	}
+	if au.admins.Is(reqctx.Caller{ID: u.ID, Login: u.Login, Owner: ownerEmail != ""}) {
+		au.alerts.Send(adminalert.Event{Kind: adminalert.AdminSignIn, Items: []string{u.Login}})
+	}
 	if au.onSignIn != nil {
 		au.onSignIn(ctx, u.Login)
 	}

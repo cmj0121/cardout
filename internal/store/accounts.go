@@ -14,6 +14,9 @@ type Accounts interface {
 	// SignIn upserts the account with its new token, records its user (see Users) and opens a
 	// session for ttl; it returns the cookie value. Forbidden for a deactivated user.
 	SignIn(ctx context.Context, a core.GitHubAccount, ttl time.Duration) (string, error)
+	// SignInNew is SignIn that also reports whether this sign-in is the user's first: nobody,
+	// not even an account from before user ids, was known by them before it.
+	SignInNew(ctx context.Context, a core.GitHubAccount, ttl time.Duration) (cookie string, first bool, err error)
 	// Session is the session of cookie; NotFound when missing or expired.
 	Session(ctx context.Context, cookie string) (core.Session, error)
 	// SessionToken is the token of the session's account; NotFound as Session.

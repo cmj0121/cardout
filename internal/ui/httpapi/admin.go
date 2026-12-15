@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/cmj0121/cardout/internal/app/adminalert"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/ui/reqctx"
 )
@@ -126,6 +127,7 @@ func (a *api) deactivateUser(c *gin.Context) {
 		return
 	}
 	u, err := a.st.DeactivateUser(c.Request.Context(), id)
+	a.userChanged(c, adminalert.UserDeactivate, u, err)
 	respond(a, c, http.StatusOK, u, err)
 }
 
@@ -136,7 +138,16 @@ func (a *api) reactivateUser(c *gin.Context) {
 		return
 	}
 	u, err := a.st.ReactivateUser(c.Request.Context(), id)
+	a.userChanged(c, adminalert.UserReactivate, u, err)
 	respond(a, c, http.StatusOK, u, err)
+}
+
+// userChanged tells the CardOut admins that the caller deactivated or reactivated u, unless the
+// change failed.
+func (a *api) userChanged(c *gin.Context, kind adminalert.Kind, u core.User, err error) {
+	if err == nil {
+		a.alerts.Send(adminalert.Event{Kind: kind, Actor: adminalert.Actor(reqctx.Actor(c)), Items: []string{u.Login}})
+	}
 }
 
 // signOutUser ends every session of user :id, an admin's too, and answers how many ended.

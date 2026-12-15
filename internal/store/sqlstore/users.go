@@ -17,6 +17,10 @@ func deactivated(user string) string {
 	return "EXISTS (SELECT 1 FROM users u WHERE u.user_id = " + user + " AND u.deactivated_at IS NOT NULL)"
 }
 
+// knownUser is whether user ?1 signing in as login ?2 is known: they have a row, or an account
+// from before user ids does.
+const knownUser = "(EXISTS (SELECT 1 FROM users WHERE user_id = ?1) OR EXISTS (SELECT 1 FROM github_accounts WHERE login = ?2 AND user_id IS NULL))"
+
 // userAudit is the audit detail of a change to a user.
 type userAudit struct {
 	UserID   int64  `json:"userId"`
@@ -24,26 +28,26 @@ type userAudit struct {
 	Sessions int    `json:"sessions,omitempty"`
 }
 
-// recordUser keeps the sign-in of a, as login at at, in its user's row; Forbidden when they are
-// deactivated.
-func (s *SQL) recordUser(ctx context.Context, tx *sql.Tx, a core.GitHubAccount, login, at string) error {
-	var refused bool
-	if err := tx.QueryRowContext(ctx, s.q("SELECT "+deactivated("?")), a.UserID).Scan(&refused); err != nil {
-		return err
+// recordUser keeps the sign-in of a, as login at at, in its user's row, and reports whether it is
+// their first: the user was not known before. Forbidden when they are deactivated. The caller
+// holds sessionsLock, so two sign-ins of one user cannot both be the first.
+func (s *SQL) recordUser(ctx context.Context, tx *sql.Tx, a core.GitHubAccount, login, at string) (first bool, err error) {
+	var refused, known bool
+	if err := tx.QueryRowContext(ctx, s.q("SELECT "+deactivated("?1")+", "+knownUser), a.UserID, login).Scan(&refused, &known); err != nil {
+		return false, err
 	}
 	if refused {
-		return core.Errorf(core.Forbidden, "GitHub account %s is deactivated on this server", login)
+		return false, core.Errorf(core.Forbidden, "GitHub account %s is deactivated on this server", login)
 	}
-	_, err := tx.ExecContext(ctx, s.q("INSERT INTO users (user_id, login, first_sign_in_at, last_sign_in_at, owner_email) VALUES (?1, ?2, ?3, ?3, ?4) "+
+	_, err = tx.ExecContext(ctx, s.q("INSERT INTO users (user_id, login, first_sign_in_at, last_sign_in_at, owner_email) VALUES (?1, ?2, ?3, ?3, ?4) "+
 		"ON CONFLICT (user_id) DO UPDATE SET login = excluded.login, last_sign_in_at = excluded.last_sign_in_at, owner_email = excluded.owner_email"),
 		a.UserID, login, at, strings.TrimSpace(a.OwnerEmail))
-	return err
+	return !known, err
 }
 
 func (s *SQL) UserState(ctx context.Context, user int64, login string) (core.UserState, error) {
 	var out core.UserState
-	err := s.db.QueryRowContext(ctx, s.q("SELECT EXISTS (SELECT 1 FROM users WHERE user_id = ?1) OR "+
-		"EXISTS (SELECT 1 FROM github_accounts WHERE login = ?2 AND user_id IS NULL), "+deactivated("?1")), user, login).
+	err := s.db.QueryRowContext(ctx, s.q("SELECT "+knownUser+", "+deactivated("?1")), user, login).
 		Scan(&out.Known, &out.Deactivated)
 	return out, err
 }

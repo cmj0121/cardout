@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/cmj0121/cardout/internal/app/adminalert"
 	"github.com/cmj0121/cardout/internal/app/repocreds"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/ui/auth"
@@ -35,6 +36,7 @@ type options struct {
 	service    *auth.ServiceConfig
 	workspaces int          // how many workspaces one login may own
 	admins     *auth.Admins // nil leaves it to the owner
+	alerts     *adminalert.Notifier
 	limits     ops.RateLimits
 
 	app           repocreds.GitHubApp // nil without a GitHub App
@@ -112,6 +114,12 @@ func WithWorkspaces(perUser int) Option {
 // workspaces on them. Without it the server's owner does.
 func WithAdmins(a *auth.Admins) Option {
 	return func(o *options) { o.admins = a }
+}
+
+// WithAlerts makes the server tell the CardOut admins, through n, of admin sign-ins, new users
+// and repositories, and deactivations; service mode only, like the admin panel.
+func WithAlerts(n *adminalert.Notifier) Option {
+	return func(o *options) { o.alerts = n }
 }
 
 // WithRateLimits sets the request rate limits.

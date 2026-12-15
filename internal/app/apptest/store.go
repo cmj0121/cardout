@@ -151,6 +151,10 @@ func (f FakeStore) SignIn(context.Context, core.GitHubAccount, time.Duration) (s
 	return "", f.Err
 }
 
+func (f FakeStore) SignInNew(context.Context, core.GitHubAccount, time.Duration) (string, bool, error) {
+	return "", false, f.Err
+}
+
 func (f FakeStore) Session(context.Context, string) (core.Session, error) {
 	return core.Session{}, f.Err
 }

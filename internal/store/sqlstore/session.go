@@ -72,6 +72,17 @@ func sessionID(cookie string) string {
 }
 
 func (s *SQL) SignIn(ctx context.Context, a core.GitHubAccount, ttl time.Duration) (string, error) {
+	cookie, _, err := s.SignInNew(ctx, a, ttl)
+	return cookie, err
+}
+
+func (s *SQL) SignInNew(ctx context.Context, a core.GitHubAccount, ttl time.Duration) (cookie string, first bool, err error) {
+	cookie, err = s.signIn(ctx, a, ttl, &first)
+	return cookie, first, err
+}
+
+// signIn is SignIn, setting *first when the sign-in is the user's first.
+func (s *SQL) signIn(ctx context.Context, a core.GitHubAccount, ttl time.Duration, first *bool) (string, error) {
 	login, err := core.RequireText(a.Login, "login", core.MaxRepoName)
 	if err != nil {
 		return "", err
@@ -104,9 +115,11 @@ func (s *SQL) SignIn(ctx context.Context, a core.GitHubAccount, ttl time.Duratio
 	now := s.now().UTC()
 	at := now.Format(core.TimeLayout)
 	err = s.write(ctx, sessionsLock, func(tx *sql.Tx) error {
-		if err := s.recordUser(ctx, tx, a, login, at); err != nil {
+		isFirst, err := s.recordUser(ctx, tx, a, login, at)
+		if err != nil {
 			return err
 		}
+		*first = isFirst
 		if _, err := tx.ExecContext(ctx, s.q("DELETE FROM sessions WHERE expires_at <= ?"), at); err != nil {
 			return err
 		}

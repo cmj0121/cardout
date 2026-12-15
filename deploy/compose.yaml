@@ -54,6 +54,9 @@ x-cardout: &cardout
     CARDOUT_WORKER_SHARE: ${CARDOUT_WORKER_SHARE:-}
     # Empty reads as unset in the server, so each of these keeps its default until .env sets it.
     CARDOUT_ADMINS: ${CARDOUT_ADMINS:-}
+    CARDOUT_ALERT_SLACK_WEBHOOK: ${CARDOUT_ALERT_SLACK_WEBHOOK:-}
+    CARDOUT_ALERT_TELEGRAM_TOKEN: ${CARDOUT_ALERT_TELEGRAM_TOKEN:-}
+    CARDOUT_ALERT_TELEGRAM_CHAT: ${CARDOUT_ALERT_TELEGRAM_CHAT:-}
     CARDOUT_WORKSPACES_PER_USER: ${CARDOUT_WORKSPACES_PER_USER:-}
     CARDOUT_GIT_HOSTS: ${CARDOUT_GIT_HOSTS:-}
     CARDOUT_GRACE_DAYS: ${CARDOUT_GRACE_DAYS:-}
@@ -79,7 +82,8 @@ x-cardout: &cardout
   # color and let it take the leader lock after the old one was stopped.
   # make up sets unless-stopped only after the new color is ready.
   restart: "no"
-  # SIGTERM starts a 5s readiness drain and a 5s shutdown; Docker's default 10s would cut it.
+  # SIGTERM starts a 5s readiness drain and a 5s shutdown, then up to 4s for the admin alerts
+  # still queued; Docker's default 10s would cut it.
   stop_grace_period: 15s
   logging: *logging
 

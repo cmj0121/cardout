@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/cmj0121/cardout/internal/app/adminalert"
 	"github.com/cmj0121/cardout/internal/app/mergecheck"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
@@ -89,9 +90,17 @@ func (a *api) createRepo(c *gin.Context) {
 	}
 	repo, err := a.st.CreateRepo(ctx, core.NewRepo{URL: in.URL, Name: in.Name, Token: in.Token, Workspace: workspace})
 	if err == nil {
+		a.newRepos(c, slug, repo.Name)
 		repo, _, err = a.mc.Refresh(ctx, repo.Hash)
 	}
 	respond(a, c, http.StatusCreated, repo, err)
+}
+
+// newRepos tells the CardOut admins that the request's caller added names to workspace slug.
+func (a *api) newRepos(c *gin.Context, slug string, names ...string) {
+	if len(names) > 0 {
+		a.alerts.Send(adminalert.Event{Kind: adminalert.RepoNew, Actor: adminalert.Actor(reqctx.Actor(c)), Where: core.SlugOrDefault(slug), Items: names})
+	}
 }
 
 // claimed returns the store's Conflict when a repository of workspace slug ("" = default)

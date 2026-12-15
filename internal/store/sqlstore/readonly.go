@@ -63,9 +63,9 @@ func (s *SQL) readOnly(ctx context.Context, tx *sql.Tx, id int64) error {
 // settle moves workspace to the state its usage and plan call for now, and reports whether it
 // changed.
 func (s *SQL) settle(ctx context.Context, tx *sql.Tx, workspace int64) (bool, error) {
-	var state string
+	var state, slug string
 	var until sql.NullString
-	err := tx.QueryRowContext(ctx, s.q("SELECT state, grace_until FROM workspaces WHERE id = ?"), workspace).Scan(&state, &until)
+	err := tx.QueryRowContext(ctx, s.q("SELECT state, grace_until, slug FROM workspaces WHERE id = ?"), workspace).Scan(&state, &until, &slug)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -101,6 +101,9 @@ func (s *SQL) settle(ctx context.Context, tx *sql.Tx, workspace int64) (bool, er
 	}
 	if _, err = tx.ExecContext(ctx, s.q("UPDATE workspaces SET state = ?, grace_until = ? WHERE id = ?"), next, nextUntil, workspace); err != nil {
 		return false, err
+	}
+	if next == core.StateReadOnly && state != core.StateReadOnly && s.readOnlyHook != nil {
+		s.noteMove(tx, slug)
 	}
 	detail := map[string]any{"from": state, "to": next, "usage": u}
 	if nextUntil.Valid {

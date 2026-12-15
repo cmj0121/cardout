@@ -14,6 +14,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/app/adminalert"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/secret"
 	"github.com/cmj0121/cardout/internal/store"
@@ -95,6 +96,10 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 		return err
 	}
 	svc, err := serviceConfig(service, proxies, authCfg != nil)
+	if err != nil {
+		return err
+	}
+	alertCfg, err := alertConfig(logger, service, publicURL)
 	if err != nil {
 		return err
 	}
@@ -190,7 +195,18 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	lc, leaderErr := followLeader(lc, lost, logger)
 	defer func() { err = errors.Join(err, leaderErr()) }()
 	ctx = lc.drain
-	st, err := openDB(ctx, cfg, box, logger, sqlstore.WithLeaderFence())
+	dbOpts := []sqlstore.Option{sqlstore.WithLeaderFence()}
+	if alertCfg != nil {
+		// Stopped once the server has, and the store closed: the deferred calls run last first.
+		alerts := adminalert.New(*alertCfg, logger)
+		defer stopAlerts(alerts)
+		opts = append(opts, server.WithAlerts(alerts))
+		dbOpts = append(dbOpts, sqlstore.WithReadOnlyHook(func(slug string) {
+			alerts.Send(adminalert.Event{Kind: adminalert.WorkspaceReadOnly, Items: []string{slug}})
+		}))
+		logger.Info().Strs("channels", alerts.Channels()).Msg("admin alerts on")
+	}
+	st, err := openDB(ctx, cfg, box, logger, dbOpts...)
 	if err != nil {
 		return err
 	}
