@@ -469,7 +469,9 @@ detail}], next}`，由新到舊，最多 `?limit=` 筆（1 到 200，預設 50�
 
 以下情況整批拒絕，不寫入任何資料：檔案不是有效的 `cardout-board`（`invalid`）；repo 已存在且沒有以正確的 `confirm`
 取代，或 URL 已被這裡的其他 repo 使用（`conflict`）；hash 已屬於這台伺服器上的其他 workspace，不論是否 replace
-（`conflict`：同一台伺服器上不支援複製 workspace，訊息不會說出是哪個 workspace）；匯入後 repo 或 card 數超過方案的
+（`conflict`，`repository <hash> cannot be imported here`：同一台伺服器上不支援複製 workspace，訊息不會說出 hash
+屬於另一個 workspace，更不會說出是哪一個）；伺服器有多個 workspace 時，repo URL 的 host 不在
+[`CARDOUT_GIT_HOSTS`](modes.zh-TW.md#workspace) 之中（`conflict`，與建立該 repo 時一樣會被拒絕）；匯入後 repo 或 card 數超過方案的
 `maxRepos` 或 `maxCards`（`quota`，若同時有其他原因則為 `conflict`）；workspace 為唯讀（`read_only`）。超過 50 MiB 的
 body 回 `413 too_large`：較大的檔案請在伺服器上用 `cardout import` 匯入。member、viewer 與 agent token 回
 `forbidden`；不在該 workspace 的人回 `not_found`。

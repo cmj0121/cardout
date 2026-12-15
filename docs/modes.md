@@ -982,8 +982,9 @@ cardout snapshot --dir snapshots --keep 5    # timestamped backup, the newest 5 
   `PRAGMA integrity_check`, and only then puts it at `<path>`, mode `0600`. It refuses a `<path>` that already
   exists. `--file -` writes the backup to stdout, staged beside the database first.
 - `cardout restore --file <path>` takes the leader lock without waiting, so it refuses while a server runs:
-  `the server holds the database lock; stop it before restore`. It checks the backup (`PRAGMA integrity_check`, a
-  CardOut schema, a table version no newer than the binary's), backs the database it replaces up to
+  `the server holds the database lock; stop it before restore`. It reads the backup once, into a temporary file
+  beside the database, and checks that copy, the one it puts in place (`PRAGMA integrity_check`, a CardOut schema, a
+  table version no newer than the binary's), backs the database it replaces up to
   `<db>.pre-restore-<time>`, removes that database's `-wal` and `-shm` files, and moves the backup into place.
   `--file -` reads the backup from stdin. A backup at an older table version is upgraded by the next
   `cardout serve`. To undo a restore, restore the `.pre-restore-` file the same way.
@@ -1130,8 +1131,10 @@ environment or `.env` like the others:
 
 While the server has more than one workspace, and for any repository registered outside `default`, a repository
 URL (from the board, the API or `repo_register`) must name one of `CARDOUT_GIT_HOSTS`; another host answers
-`invalid`, naming the hosts allowed, before the server reads anything from it. That keeps one workspace's members
-from pointing the server at an internal address. A server with only `default` keeps the usual URL rules, so a
+`invalid`, naming the hosts allowed, before the server reads anything from it. A workspace import is held to the
+same hosts, and a repository outside `default` whose host is not allowed, such as one imported before the import
+checked it, is marked unreadable with that reason instead of read. That keeps one workspace's members from pointing
+the server at an internal address. A server with only `default` keeps the usual URL rules, so a
 self-hosted git server still works there; add its host to `CARDOUT_GIT_HOSTS` before creating a second workspace.
 Paging through the GitHub API follows only links on the API's own host.
 
@@ -1319,8 +1322,8 @@ A workspace's owners and admins move it between servers themselves, from a hoste
 back, without the server's operator: they export it on one server and import the file into a workspace on the other.
 An export imported back into the workspace it came from, with replace (below), restores it. Copying a workspace
 within one server is not supported: a repository hash belongs to one workspace, so a file whose hashes another
-workspace on the same server holds is refused (`a workspace cannot be copied within one server`), with or without
-replace, and the other workspace is not named.
+workspace on the same server holds is refused (`repository <hash> cannot be imported here`), with or without
+replace, and the message does not say that another workspace holds it, let alone which.
 
 - **Who.** The workspace's owners and admins, or everyone while sign-in is off, as everyone then owns the workspace.
   A member, a viewer and an agent token (an OAuth access token too) answer `forbidden`.
@@ -1334,6 +1337,10 @@ replace, and the other workspace is not named.
 - **The file.** The `cardout-board` version 3 file that `cardout export` writes, holding only this workspace's
   repositories, their rules and their cards with their activity. It has no tokens, sessions or other secrets, and no
   members, grants or installations. A read-only workspace is still exported, so it can move.
+- **Dropped.** An import does not carry a card's pick, as the file has no pick token to release it with, nor its
+  GitHub issue link, so the [issue sync](api.md#issue-sync) never comments on or closes an issue a file names: the
+  cards keep their status, unheld and unlinked. Rules that make a repository public come in public, with a
+  `repo.visibility` row (`source` `import`) naming the importer in the audit log.
 - **Preview.** Picking a file runs a dry run (`dry_run=true`) that writes nothing: the repositories it adds and
   replaces with their card counts, the workspace's totals afterwards, or every reason it is refused. **Import** stays
   off while anything refuses it.
@@ -1626,12 +1633,12 @@ database does not have is refused with `unknown workspace <slug>; create it firs
 goal verification: an epic or story whose cards had all ended with one merged comes in `merged`. Neither may carry
 `workspace`. The numeric rules in the file must keep the ranges `.cardout.yaml` allows (for example
 `handleTimeMinutes` from 5 to 1440), `defaultBranch` must be `[A-Za-z0-9._/-]`, a card's `branch` must be
-`[A-Za-z0-9._/-]` without a leading `-` or `..`, and its `pr` an http(s) URL. These are looser than today's branch
-check, so a default branch such as `x..y` or a card branch such as `feature.lock` stored by an earlier release still
-imports. Import refuses when a repository hash is already there, or a URL is owned by a different hash in the same
-workspace, and names the conflict. `make import FILE=board.json ON_CONFLICT=replace` deletes each repository whose
-hash is already present and imports it; a URL owned by a hash that is not being replaced is still refused. A hash
-that already belongs to a different workspace is refused in both modes
+`[A-Za-z0-9._/-]` without a leading `-` or `..`, its `pr` an http(s) URL, and its `rank` within ±2^52. These are
+looser than today's branch check, so a default branch such as `x..y` or a card branch such as `feature.lock` stored
+by an earlier release still imports. Import refuses when a repository hash is already there, or a URL is owned by a
+different hash in the same workspace, and names the conflict. `make import FILE=board.json ON_CONFLICT=replace`
+deletes each repository whose hash is already present and imports it; a URL owned by a hash that is not being
+replaced is still refused. A hash that already belongs to a different workspace is refused in both modes
 (`repository <hash> belongs to workspace <a>, file says <b>`): replace never moves a repository between workspaces.
 Replace drops stored tokens for those repositories, because the file has none. The same CLI on a host is
 `cardout export --file` and `cardout import --file` (`--file -` is stdout or stdin). See [Build from source](build.md).

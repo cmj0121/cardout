@@ -887,9 +887,10 @@ cardout snapshot --dir snapshots --keep 5    # 帶時間戳記的備份，只保
   也不需要 leader lock。它先在 `<path>` 旁寫暫存檔，以 `PRAGMA integrity_check` 檢查通過後才放到 `<path>`，權限
   `0600`。`<path>` 已存在時會拒絕。`--file -` 把備份寫到 stdout，會先暫存在資料庫旁邊。
 - `cardout restore --file <path>` 不等待地取得 leader lock，因此伺服器運作中會拒絕：
-  `the server holds the database lock; stop it before restore`。它會檢查備份（`PRAGMA integrity_check`、有 CardOut
-  schema、資料表版本不比執行檔新），把要被取代的資料庫備份成 `<db>.pre-restore-<time>`，刪除該資料庫的 `-wal` 與
-  `-shm` 檔，再把備份換上。`--file -` 從 stdin 讀取備份。資料表版本較舊的備份會在下次 `cardout serve` 時升級。
+  `the server holds the database lock; stop it before restore`。它只讀取備份一次，複製到資料庫旁的暫存檔，
+  再檢查這份要換上的副本（`PRAGMA integrity_check`、有 CardOut schema、資料表版本不比執行檔新），
+  把要被取代的資料庫備份成 `<db>.pre-restore-<time>`，刪除該資料庫的 `-wal` 與 `-shm` 檔，再把備份換上。
+  `--file -` 從 stdin 讀取備份。資料表版本較舊的備份會在下次 `cardout serve` 時升級。
   要撤銷一次還原，用同樣方式還原那份 `.pre-restore-` 檔即可。
 - `cardout snapshot` 在 `--dir`（預設為資料庫旁的 `snapshots`，以 `0700` 建立）寫入 `cardout-<UTC time>.db`，並只保留
   該目錄中最新的 `--keep` 份（預設 5）。還沒有資料庫時不做任何事。
@@ -1019,7 +1020,8 @@ workspace（`#/w/<slug>/board`）。只有 `default` 的伺服器不顯示切換
 | `CARDOUT_GIT_HOSTS`           | 以逗號分隔、workspace 共用時儲存庫 URL 可用的 host；預設 `github.com`。 |
 
 伺服器有多個 workspace 時，以及在 `default` 以外註冊儲存庫時，儲存庫 URL（來自看板、API 或 `repo_register`）必須是
-`CARDOUT_GIT_HOSTS` 其中之一；其他 host 會在伺服器讀取任何內容之前回 `invalid`，並列出允許的 host。這可避免某個
+`CARDOUT_GIT_HOSTS` 其中之一；其他 host 會在伺服器讀取任何內容之前回 `invalid`，並列出允許的 host。workspace 匯入也受同樣的 host 限制；
+`default` 以外、host 不被允許的儲存庫（例如在匯入檢查 host 之前匯入的），伺服器不會讀取，而是以該原因標為無法讀取。這可避免某個
 workspace 的成員讓伺服器連到內部位址。只有 `default` 的伺服器沿用原本的 URL 規則，自架的 git 伺服器照常可用；
 建立第二個 workspace 之前，請先把它的 host 加入 `CARDOUT_GIT_HOSTS`。翻閱 GitHub API 的分頁時，只會跟隨 API
 本身 host 上的連結。
@@ -1182,7 +1184,7 @@ workspace 的 owner 與 admin 可以自己把 workspace 搬到另一台伺服器
 伺服器管理者：在一台伺服器匯出，再把檔案匯入另一台伺服器上的 workspace。把匯出檔以 replace（見下方）匯回原本的
 workspace 就是還原。同一台伺服器上不支援複製 workspace：一個 repository hash 只屬於一個 workspace，因此檔案中的
 hash 若已由同一台伺服器上的另一個 workspace 持有，不論是否 replace 都會拒絕
-（`a workspace cannot be copied within one server`），且不會說出是哪個 workspace。
+（`repository <hash> cannot be imported here`），且訊息不會說出 hash 屬於另一個 workspace，更不會說出是哪一個。
 
 - **誰能用。** workspace 的 owner 與 admin；未啟用登入時所有人都能用，因為此時所有人都是 workspace 的 owner。
   member、viewer 與 agent token（含 OAuth access token）會得到 `forbidden`。
@@ -1194,6 +1196,10 @@ hash 若已由同一台伺服器上的另一個 workspace 持有，不論是否 
 - **檔案。** 與 `cardout export` 相同的 `cardout-board` 版本 3 檔案，只含這個 workspace 的 repository、它們的規則，
   以及 card 與其 activity。檔案不含 token、session 或其他 secret，也不含 member、grant 或 installation。唯讀的
   workspace 仍可匯出，方便搬走。
+- **不帶入。** 匯入不會帶入 card 的 pick（檔案沒有可釋放它的 pick token），也不會帶入它的 GitHub issue 連結，因此
+  [issue 同步](api.zh-TW.md#同步到-issue)絕不會對檔案指定的 issue 留言或關閉它：card 保留原本的狀態，但沒有持有者、
+  也沒有連結。讓 repository 公開的規則會照樣以公開匯入，並在稽核紀錄寫一筆以匯入者為 actor 的 `repo.visibility`
+  （`source` 為 `import`）。
 - **預覽。** 選擇檔案後會先 dry run（`dry_run=true`），不寫入任何東西：列出會新增與取代的 repository 及其 card 數、
   匯入後 workspace 的總數，或所有拒絕的原因。只要有任何拒絕原因，**Import** 就無法按下。
 - **取代。** 已在這個 workspace 的 repository 會被拒絕，除非選擇取代（`on_conflict=replace`）：先刪除這裡的那個
@@ -1455,7 +1461,7 @@ workspace：檔案指定了資料庫沒有的 workspace 時會拒絕，訊息為
 全部結束且至少一張 merged 的 epic 或 story 會以 `merged` 匯入。這兩種版本都不得帶 `workspace`。檔案中數值類的 rules
 必須符合 `.cardout.yaml` 允許的範圍（例如 `handleTimeMinutes` 為 5 到 1440），`defaultBranch` 必須由
 `[A-Za-z0-9._/-]` 組成，card 的 `branch` 必須由 `[A-Za-z0-9._/-]` 組成、不以 `-` 開頭且不含 `..`，`pr` 必須是
-http(s) URL。這些比現行的 branch 檢查寬鬆，因此先前版本儲存的 default branch（如 `x..y`）或 card branch
+http(s) URL，`rank` 必須在 ±2^52 之內。這些比現行的 branch 檢查寬鬆，因此先前版本儲存的 default branch（如 `x..y`）或 card branch
 （如 `feature.lock`）仍可匯入。若 repository 的 hash 已存在，或 URL 在同一個 workspace 內屬於另一個 hash，
 匯入會拒絕並說明衝突。`make import FILE=board.json ON_CONFLICT=replace` 會刪除 hash 已存在的 repository 再匯入；URL 若屬於這次
 沒有一併取代的 hash，仍然拒絕。hash 已屬於另一個 workspace 時，兩種模式都會拒絕

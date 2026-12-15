@@ -143,24 +143,14 @@ func latestSQLiteSchema() (int64, error) {
 }
 
 // Restore replaces the SQLite database cfg names with the backup at src; the caller holds the
-// leader lock, so no server writes it meanwhile. The backup must pass CheckBackup and not be
-// newer than this binary; an older one is migrated by the next serve. The database it replaces
+// leader lock, so no server writes it meanwhile. src is read once, into a copy beside the
+// database: that copy, the one put in place, must pass CheckBackup and not be newer than this
+// binary; an older one is migrated by the next serve. The database it replaces
 // is first backed up to <db>.pre-restore-<time>, whose path Restore returns ("" when there was
 // no database).
 func Restore(ctx context.Context, cfg Config, src string, now time.Time) (previous string, err error) {
 	if cfg.Driver != "sqlite" && cfg.Driver != "" {
 		return "", requireSQLite(cfg)
-	}
-	have, err := CheckBackup(ctx, src)
-	if err != nil {
-		return "", err
-	}
-	want, err := latestSQLiteSchema()
-	if err != nil {
-		return "", err
-	}
-	if have > want {
-		return "", core.Errorf(core.Invalid, "the backup's schema is at version %d, newer than this binary knows (%d); restore it with a binary that matches", have, want)
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(cfg.DSN), "."+filepath.Base(cfg.DSN)+".*.restore")
 	if err != nil {
@@ -178,6 +168,21 @@ func Restore(ctx context.Context, cfg Config, src string, now time.Time) (previo
 	}
 	if err := errors.Join(tmp.Sync(), tmp.Close()); err != nil {
 		return "", err
+	}
+	// src is read once: the copy is what is checked and put in place, so a file swapped at src
+	// after a check is never restored unchecked
+	have, err := CheckBackup(ctx, tmpPath)
+	if e, ok := errors.AsType[*core.Error](err); ok {
+		return "", core.Errorf(e.Code, "%s", strings.ReplaceAll(e.Message, tmpPath, src))
+	} else if err != nil {
+		return "", fmt.Errorf("restore %s: %w", src, err)
+	}
+	want, err := latestSQLiteSchema()
+	if err != nil {
+		return "", err
+	}
+	if have > want {
+		return "", core.Errorf(core.Invalid, "the backup's schema is at version %d, newer than this binary knows (%d); restore it with a binary that matches", have, want)
 	}
 	if _, err := os.Stat(cfg.DSN); err == nil {
 		previous = cfg.DSN + ".pre-restore-" + now.UTC().Format(snapshotLayout)

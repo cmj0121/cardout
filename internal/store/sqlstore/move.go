@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"slices"
 
 	"github.com/cmj0121/cardout/internal/core"
@@ -91,13 +92,17 @@ func (s *SQL) rankBeside(ctx context.Context, q querier, c, anchor core.Card, af
 	if (!hasLo || c.Rank > lo) && (!hasHi || c.Rank < hi) {
 		return c.Rank, true, nil
 	}
+	// a rank past either end of int64 would wrap around: respace instead
 	switch {
-	case !hasLo:
+	case !hasLo && hi >= math.MinInt64+rankGap:
 		return hi - rankGap, true, nil
-	case !hasHi:
+	case !hasHi && lo <= math.MaxInt64-rankGap:
 		return lo + rankGap, true, nil
-	case hi-lo >= 2:
-		return lo + (hi-lo)/2, true, nil
+	case hasLo && hasHi:
+		// lo < hi, so their distance fits a uint64 even when hi-lo overflows an int64
+		if gap := uint64(hi) - uint64(lo); gap >= 2 {
+			return lo + int64(gap/2), true, nil
+		}
 	}
 	return 0, false, nil
 }
@@ -128,7 +133,8 @@ func (s *SQL) rankedKeys(ctx context.Context, q querier, repo string) ([]string,
 }
 
 // endRank returns the rank that puts a new card of repo at its top or, by default, its bottom:
-// rankGap past the end, and 0 in an empty repository. No other row is written.
+// rankGap past the end, and 0 in an empty repository. No other row is written. Past an end of
+// int64 the rank saturates there: the new card ties the end card, and their ids order the two.
 func (s *SQL) endRank(ctx context.Context, q querier, repo string, top bool) (int64, error) {
 	var lo, hi sql.NullInt64
 	if err := q.QueryRowContext(ctx, s.q("SELECT MIN(rank), MAX(rank) FROM cards WHERE repo = ?"), repo).Scan(&lo, &hi); err != nil {
@@ -138,7 +144,7 @@ func (s *SQL) endRank(ctx context.Context, q querier, repo string, top bool) (in
 	case !lo.Valid:
 		return 0, nil
 	case top:
-		return lo.Int64 - rankGap, nil
+		return max(lo.Int64, math.MinInt64+rankGap) - rankGap, nil
 	}
-	return hi.Int64 + rankGap, nil
+	return min(hi.Int64, math.MaxInt64-rankGap) + rankGap, nil
 }
