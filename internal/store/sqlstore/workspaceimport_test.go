@@ -283,6 +283,58 @@ func TestImportWorkspaceGitHost(t *testing.T) {
 	}
 }
 
+// TestImportWorkspaceDropsLiveState: a workspace import drops what the file cannot vouch for: a
+// card's pick, whose token the file does not carry, and its GitHub issue link, which the issue
+// sync would write to; rules that make a repository public are kept, with a repo.visibility row
+// naming the importer.
+func TestImportWorkspaceDropsLiveState(t *testing.T) {
+	bg := context.Background()
+	b, err := core.ReadBoard(bytes.NewReader(exportedFile(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &b.Repositories[0]
+	r.Rules.Visibility = "public"
+	c := &r.Cards[0]
+	c.Status = "processing"
+	c.Pick = &core.BoardPick{At: c.UpdatedAt, Agent: "claude-1", LeaseAt: "2999-01-01T00:00:00.000Z"}
+	c.Issue = &core.Issue{Number: 7, URL: "https://github.com/o/r/issues/7"}
+	var file bytes.Buffer
+	if err := core.WriteBoard(&file, b); err != nil {
+		t.Fatal(err)
+	}
+
+	s := openStore(t, WithGitHosts([]string{"github.com", "example.invalid"}))
+	acme := addWorkspace(t, s, "acme")
+	alice := core.Actor{Kind: "human", Name: "alice"}
+	ctx := store.InWorkspace(store.AuditAs(bg, alice), acme)
+	if _, err := s.ImportWorkspace(ctx, acme, bytes.NewReader(file.Bytes()), core.WorkspaceImport{}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetCard(ctx, c.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Pick != nil || got.Issue != nil || got.Status != "processing" {
+		t.Fatalf("imported card = %+v", got)
+	}
+	if rules, err := s.GetRules(ctx, r.Hash); err != nil || rules.Visibility != "public" {
+		t.Fatalf("rules = %+v, %v", rules, err)
+	}
+	var rows []core.AuditEntry
+	for _, e := range auditOf(t, s, acme) {
+		if e.Action == core.AuditRepoVisibility {
+			rows = append(rows, e)
+		}
+	}
+	if len(rows) != 1 || rows[0].Actor != alice {
+		t.Fatalf("visibility rows = %+v", rows)
+	}
+	if d := detail(t, rows[0]); d["repo"] != r.Hash || d["source"] != "import" || d["from"] != "private" || d["to"] != "public" {
+		t.Fatalf("visibility row = %s", rows[0].Detail)
+	}
+}
+
 // relinkOf answers each of workspace's repositories' NeedsRelink, by hash.
 func relinkOf(t *testing.T, s *SQL, workspace int64) map[string]bool {
 	t.Helper()

@@ -264,9 +264,19 @@ func (s *SQL) planImport(ctx context.Context, q querier, workspace int64, b core
 
 // writeImport deletes the repositories b replaces and writes b's into workspace, as
 // ImportBoard's importTx does. A file carries no token, so without a GitHub App installation
-// linked to workspace each repository it writes needs re-linking.
+// linked to workspace each repository it writes needs re-linking. Unlike the operator's import,
+// it drops what the file cannot vouch for: each card's pick, whose token it does not carry, and
+// each card's GitHub issue link, which the issue sync would comment on and close. Rules that make
+// a repository public are written with a repo.visibility row naming the importer.
 func (s *SQL) writeImport(ctx context.Context, tx *sql.Tx, workspace int64, b core.BoardFile, replace []string) error {
+	public := map[string]bool{}
 	for _, hash := range replace {
+		var rules sql.NullString
+		err := tx.QueryRowContext(ctx, s.q("SELECT rules FROM repo_rules WHERE repo = ?"), hash).Scan(&rules)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		public[hash] = wasPublic(rules)
 		if err := s.deleteRepo(ctx, tx, hash); err != nil {
 			return err
 		}
@@ -278,6 +288,17 @@ func (s *SQL) writeImport(ctx context.Context, tx *sql.Tx, workspace int64, b co
 	for _, r := range b.Repositories {
 		if err := s.insertRepo(ctx, tx, workspace, r); err != nil {
 			return err
+		}
+		if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET "+clearPick+
+			", issue_number = NULL, issue_url = NULL, issue_sync_seq = 0, issue_sync_error = NULL, issue_sync_attempts = 0, issue_sync_at = NULL WHERE repo = ?"),
+			r.Hash); err != nil {
+			return err
+		}
+		if r.Rules != nil && r.Rules.Visibility == "public" && !public[r.Hash] {
+			if err := s.audit(ctx, tx, workspace, core.AuditRepoVisibility,
+				map[string]string{"repo": r.Hash, "source": "import", "from": "private", "to": "public"}); err != nil {
+				return err
+			}
 		}
 		if installed == 0 {
 			if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET needs_relink = ? WHERE hash = ?"), true, r.Hash); err != nil {

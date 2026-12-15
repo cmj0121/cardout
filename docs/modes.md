@@ -1233,6 +1233,10 @@ replace, and the message does not say that another workspace holds it, let alone
 - **The file.** The `cardout-board` version 3 file that `cardout export` writes, holding only this workspace's
   repositories, their rules and their cards with their activity. It has no tokens, sessions or other secrets, and no
   members, grants or installations. A read-only workspace is still exported, so it can move.
+- **Dropped.** An import does not carry a card's pick, as the file has no pick token to release it with, nor its
+  GitHub issue link, so the [issue sync](api.md#issue-sync) never comments on or closes an issue a file names: the
+  cards keep their status, unheld and unlinked. Rules that make a repository public come in public, with a
+  `repo.visibility` row (`source` `import`) naming the importer in the audit log.
 - **Preview.** Picking a file runs a dry run (`dry_run=true`) that writes nothing: the repositories it adds and
   replaces with their card counts, the workspace's totals afterwards, or every reason it is refused. **Import** stays
   off while anything refuses it.

@@ -1107,6 +1107,10 @@ hash 若已由同一台伺服器上的另一個 workspace 持有，不論是否 
 - **檔案。** 與 `cardout export` 相同的 `cardout-board` 版本 3 檔案，只含這個 workspace 的 repository、它們的規則，
   以及 card 與其 activity。檔案不含 token、session 或其他 secret，也不含 member、grant 或 installation。唯讀的
   workspace 仍可匯出，方便搬走。
+- **不帶入。** 匯入不會帶入 card 的 pick（檔案沒有可釋放它的 pick token），也不會帶入它的 GitHub issue 連結，因此
+  [issue 同步](api.zh-TW.md#同步到-issue)絕不會對檔案指定的 issue 留言或關閉它：card 保留原本的狀態，但沒有持有者、
+  也沒有連結。讓 repository 公開的規則會照樣以公開匯入，並在稽核紀錄寫一筆以匯入者為 actor 的 `repo.visibility`
+  （`source` 為 `import`）。
 - **預覽。** 選擇檔案後會先 dry run（`dry_run=true`），不寫入任何東西：列出會新增與取代的 repository 及其 card 數、
   匯入後 workspace 的總數，或所有拒絕的原因。只要有任何拒絕原因，**Import** 就無法按下。
 - **取代。** 已在這個 workspace 的 repository 會被拒絕，除非選擇取代（`on_conflict=replace`）：先刪除這裡的那個
