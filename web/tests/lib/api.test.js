@@ -1365,6 +1365,204 @@ test("members and grants go to the shown workspace's routes", async () => {
   assert.equal(notified, 5);
 });
 
+test("the CardOut admin's calls go to the server's own routes, whichever workspace is shown", async () => {
+  const { fn, calls } = fakeFetch(() => [200, {}]);
+  const api = createApi({ fetchFn: fn });
+  let notified = 0;
+  api.subscribe(() => notified++);
+  api.setWorkspace("acme");
+  await api.adminOverview();
+  await api.adminUsers({
+    q: "oct",
+    state: "deactivated",
+    limit: 50,
+    offset: 0,
+  });
+  await api.adminUsers();
+  await api.adminUser(583231);
+  await api.deactivateUser(583231);
+  await api.reactivateUser(583231);
+  await api.signOutUser(583231);
+  await api.adminRepos({
+    q: "",
+    workspace: "acme",
+    status: "unreadable",
+    limit: 50,
+    offset: 50,
+  });
+  await api.adminWorkspaces({ q: "a b", limit: 200, offset: null });
+  await api.adminPlans();
+  await api.adminAudit();
+  await api.adminAudit(41);
+  await api.setPlan("team/x", { maxRepos: 10, maxCards: 0 });
+  await api.assignPlan("default", "team");
+  await api.alertChannels();
+  await api.testAlerts();
+  assert.deepEqual(
+    calls.map((c) => [c.method, c.url, c.body]),
+    [
+      ["GET", "/api/v1/admin/overview", undefined],
+      [
+        "GET",
+        "/api/v1/admin/users?q=oct&state=deactivated&limit=50&offset=0",
+        undefined,
+      ],
+      ["GET", "/api/v1/admin/users", undefined],
+      ["GET", "/api/v1/admin/users/583231", undefined],
+      ["POST", "/api/v1/admin/users/583231/deactivate", undefined],
+      ["POST", "/api/v1/admin/users/583231/reactivate", undefined],
+      ["POST", "/api/v1/admin/users/583231/signout", undefined],
+      [
+        "GET",
+        "/api/v1/admin/repos?workspace=acme&status=unreadable&limit=50&offset=50",
+        undefined,
+      ],
+      ["GET", "/api/v1/admin/workspaces?q=a+b&limit=200", undefined],
+      ["GET", "/api/v1/admin/plans", undefined],
+      ["GET", "/api/v1/admin/audit", undefined],
+      ["GET", "/api/v1/admin/audit?before=41", undefined],
+      ["PUT", "/api/v1/admin/plans/team%2Fx", { maxRepos: 10, maxCards: 0 }],
+      ["PUT", "/api/v1/admin/w/default/plan", { plan: "team" }],
+      ["GET", "/api/v1/admin/alerts", undefined],
+      ["POST", "/api/v1/admin/alerts/test", undefined],
+    ],
+  );
+  assert.equal(notified, 0);
+});
+
+test("a 429 carries its Retry-After in seconds; other errors carry none", async () => {
+  const reply = (status, headers) => async () => ({
+    ok: false,
+    status,
+    headers: new Headers(headers),
+    json: async () => ({ error: { code: "rate_limited", message: "slow" } }),
+  });
+  const err = (fetchFn) =>
+    createApi({ fetchFn })
+      .testAlerts()
+      .then(
+        () => assert.fail("resolved"),
+        (e) => e,
+      );
+  const limited = await err(reply(429, { "Retry-After": "7" }));
+  assert.ok(limited instanceof ApiError);
+  assert.deepEqual(
+    [limited.status, limited.code, limited.retryAfter],
+    [429, "rate_limited", 7],
+  );
+  assert.equal((await err(reply(429, {}))).retryAfter, null);
+  assert.equal(
+    (await err(reply(409, { "Retry-After": "7" }))).retryAfter,
+    null,
+  );
+  // fakeFetch answers carry no headers at all
+  const { fn } = fakeFetch(() => fail(429, "rate_limited", "slow"));
+  assert.equal((await err(fn)).retryAfter, null);
+});
+
+test("the shared fake answers the admin routes for a CardOut admin only", async () => {
+  const fake = (admin) =>
+    createFakeApi({
+      session: { authEnabled: true, user: { login: "root", admin } },
+      repos: [
+        {
+          hash: "AAAA0001",
+          name: "acme/api",
+          url: "https://github.com/acme/api",
+          workspace: "acme",
+        },
+        {
+          hash: "AAAA0002",
+          name: "me/demo",
+          readStatus: "unreadable",
+          hasToken: true,
+        },
+      ],
+      workspaces: [
+        { slug: "default", name: "Default", createdAt: "2026-11-01T00:00:00Z" },
+        {
+          slug: "acme",
+          name: "Acme",
+          createdAt: "2026-11-02T00:00:00Z",
+          plan: "free",
+          owners: ["ann"],
+          members: 4,
+        },
+      ],
+      users: [
+        {
+          userId: 1,
+          login: "root",
+          name: "Root",
+          protected: true,
+          sessions: 2,
+          agentTokens: 1,
+        },
+        { userId: 2, login: "bob", name: "Bob", sessions: 3, agentTokens: 0 },
+      ],
+    });
+  await assert.rejects(fake(false).adminOverview(), { code: "forbidden" });
+  const api = fake(true);
+  assert.deepEqual(await api.adminOverview(), {
+    users: { total: 2, deactivated: 0 },
+    workspaces: { total: 2, grace: 1, readOnly: 0 },
+    repos: { total: 2, unreadable: 1 },
+    cards: 0,
+    sessions: 5,
+    agentTokens: 1,
+  });
+  const repos = await api.adminRepos({ status: "unreadable" });
+  assert.equal(repos.total, 1);
+  assert.equal(repos.repos[0].tokenSource, "repo");
+  assert.equal(
+    (await api.adminRepos({ workspace: "acme", q: "API" })).total,
+    1,
+  );
+  assert.equal(
+    (await api.adminRepos({ limit: 1, offset: 1 })).repos[0].hash,
+    "AAAA0002",
+  );
+  await assert.rejects(api.adminRepos({ limit: 0 }), { code: "invalid" });
+  const acme = (await api.adminWorkspaces({ q: "acme" })).workspaces[0];
+  assert.equal(acme.state, "grace");
+  assert.deepEqual(acme.owners, ["ann"]);
+  assert.equal((await api.assignPlan("acme", "unlimited")).state, "ok");
+  await assert.rejects(api.assignPlan("acme", "gold"), { code: "not_found" });
+  await assert.rejects(api.assignPlan("nope", "free"), { code: "not_found" });
+  await assert.rejects(api.setPlan("free", {}), { code: "conflict" });
+  assert.deepEqual(await api.setPlan("team", { maxRepos: 5 }), {
+    name: "team",
+    maxRepos: 5,
+    maxMembers: null,
+    maxCards: null,
+  });
+  await api.setPlan("team", { maxCards: 9 });
+  const plans = (await api.adminPlans()).plans;
+  assert.deepEqual(
+    plans.map((p) => [p.name, p.builtin, p.workspaces, p.maxRepos, p.maxCards]),
+    [
+      ["free", true, 0, 3, 500],
+      ["unlimited", true, 2, null, null],
+      ["team", false, 0, null, 9],
+    ],
+  );
+  assert.equal((await api.adminUsers({ state: "active", q: "BO" })).total, 1);
+  await assert.rejects(api.deactivateUser(1), { code: "conflict" });
+  assert.ok((await api.deactivateUser(2)).deactivatedAt);
+  assert.equal((await api.adminUsers({ state: "deactivated" })).total, 1);
+  assert.equal((await api.adminUser(2)).login, "bob");
+  await assert.rejects(api.adminUser(9), { code: "not_found" });
+  assert.equal((await api.reactivateUser(2)).deactivatedAt, null);
+  assert.deepEqual(await api.signOutUser(1), { ended: 2 });
+  const log = await api.adminAudit();
+  assert.deepEqual(
+    log.entries.map((e) => e.action),
+    ["user.signout", "user.reactivate"],
+  );
+  const older = await api.adminAudit(log.next);
+  assert.equal(older.entries[0].action, "user.deactivate");
+});
+
 test("fileTrees posts the roots and queue, and fires the subscribers", async () => {
   const K = "CO-AB12CD34-2";
   const out = {

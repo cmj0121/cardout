@@ -87,6 +87,56 @@ func TestPickerBorrowsNoSignInBesideAnInstallation(t *testing.T) {
 	}
 }
 
+// deactivatingStore deactivates octocat right after a repository's token is read.
+type deactivatingStore struct{ store.Store }
+
+func (s deactivatingStore) RepoToken(ctx context.Context, hash string) (string, error) {
+	tok, err := s.Store.RepoToken(ctx, hash)
+	if err == nil {
+		_, err = s.DeactivateUser(ctx, 583231)
+	}
+	return tok, err
+}
+
+// TestPickerDeactivatedAfterTokenRead: a borrowed token read just before its account is deactivated
+// is not handed out, nor one a workspace with an installation does not borrow at all; a repository's
+// own token still is.
+func TestPickerDeactivatedAfterTokenRead(t *testing.T) {
+	ctx := context.Background()
+	for name, linked := range map[string]bool{"no installation": false, "beside an installation": true} {
+		t.Run(name, func(t *testing.T) {
+			e := newRefreshEnv(t, core.GitHubAccount{Token: "ghu_0"})
+			login, own := "octocat", apptest.OwnToken
+			p := New(deactivatingStore{e.st}, nil, e.tokens)
+			if linked {
+				p = New(multiStore{deactivatingStore{e.st}}, NewAppTokens(&apptest.App{}), nil)
+				if _, err := e.st.LinkInstallation(ctx, core.DefaultWorkspace, core.Installation{ID: 7, Account: "octo"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, tc := range []struct {
+				in   core.NewRepo
+				want string
+			}{
+				{core.NewRepo{URL: "https://github.com/octo/borrowed", TokenLogin: &login}, ""},
+				{core.NewRepo{URL: "https://github.com/octo/owned", Token: &own}, own},
+			} {
+				r, err := e.st.CreateRepo(ctx, tc.in)
+				if err != nil {
+					t.Fatal(err)
+				}
+				u, err := core.ParseRepoURL(*r.URL)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tok, _, err := p.TokenOf(ctx, r.Hash, u); err != nil || tok != tc.want {
+					t.Errorf("TokenOf %s = %q, %v; want %q", tc.in.URL, tok, err, tc.want)
+				}
+			}
+		})
+	}
+}
+
 // stallApp mints installation 1's token only once release closes; any other mints at once.
 type stallApp struct {
 	apptest.App

@@ -60,7 +60,7 @@ func TestLoginCallbackSetsSession(t *testing.T) {
 		t.Fatalf("session without cookie = %s", body)
 	}
 	body := e.Do(t, uitest.Req{Path: "/api/v1/session", Cookies: []*http.Cookie{s}}).Body.String()
-	if body != `{"authEnabled":true,"user":{"login":"octocat","name":"The Octocat","avatarUrl":"https://avatars.example/o"}}` {
+	if body != `{"authEnabled":true,"user":{"login":"octocat","name":"The Octocat","avatarUrl":"https://avatars.example/o","admin":false}}` {
 		t.Fatalf("session = %s", body)
 	}
 
@@ -515,7 +515,7 @@ func TestSignInRereadsBorrowingRepos(t *testing.T) {
 			t.Fatalf("logs leak a token: %s", e.Logs.String())
 		}
 	}
-	if !strings.Contains(e.Logs.String(), "re-reading repositories with the new sign-in token") {
+	if !strings.Contains(e.Logs.String(), "re-reading the repositories that borrow the sign-in") {
 		t.Fatalf("no re-read log: %s", e.Logs.String())
 	}
 }

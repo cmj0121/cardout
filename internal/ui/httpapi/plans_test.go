@@ -32,7 +32,7 @@ func planOf(t *testing.T, rec *httptest.ResponseRecorder) core.WorkspacePlan {
 // TestAdminPlansAPI: only a CARDOUT_ADMINS login on the board defines plans and puts a
 // workspace on one; a workspace's owner may not, and every member reads its plan.
 func TestAdminPlansAPI(t *testing.T) {
-	e := uitest.NewWS(t, server.WithGitHubAPI(memberAPI), server.WithAdmins([]string{"OctoCat"}))
+	e := uitest.NewWS(t, server.WithGitHubAPI(memberAPI), server.WithAdmins(uitest.Admins(t, memberAPI, "OctoCat")))
 	e.AddWorkspace(t, "acme", map[string]string{"hubot": "owner"})
 
 	// the workspace's owner, and anyone without a board session, is refused

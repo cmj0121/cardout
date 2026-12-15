@@ -42,8 +42,21 @@ test("fetchSession reports auth off, signed out and signed in", async () => {
   };
   assert.deepEqual(await fetchSession(apiWith({ authEnabled: true, user })), {
     authEnabled: true,
-    user,
+    user: { ...user, admin: false },
   });
+});
+
+test("fetchSession passes on whether the user is a CardOut admin, and only a true one", async () => {
+  const read = async (admin) =>
+    (
+      await fetchSession(
+        apiWith({ authEnabled: true, user: { login: "o", admin } }),
+      )
+    ).user.admin;
+  assert.equal(await read(true), true);
+  assert.equal(await read(false), false);
+  assert.equal(await read("true"), false);
+  assert.equal(await read(undefined), false);
 });
 
 test("fetchSession treats a malformed answer as signed out with auth off", async () => {
@@ -60,7 +73,7 @@ test("fetchSession treats a malformed answer as signed out with auth off", async
   assert.deepEqual(
     (await fetchSession(apiWith({ authEnabled: true, user: { login: "o" } })))
       .user,
-    { login: "o", name: "o", avatarUrl: "" },
+    { login: "o", name: "o", avatarUrl: "", admin: false },
   );
 });
 
@@ -130,15 +143,22 @@ test("signInError has a message for each callback code", () => {
   assert.equal(signInError(null), null);
   assert.equal(signInError(""), null);
   const seen = new Set();
-  for (const code of ["denied", "state", "exchange", "profile"]) {
+  for (const code of [
+    "denied",
+    "state",
+    "exchange",
+    "profile",
+    "deactivated",
+  ]) {
     const text = signInError(code);
     assert.match(text, /\.$/, code);
     seen.add(text);
   }
-  assert.equal(seen.size, 4);
+  assert.equal(seen.size, 5);
   assert.match(signInError("other"), /sign-in failed/i);
   assert.match(signInError("denied"), /cancelled/);
   assert.match(signInError("state"), /expired/);
+  assert.match(signInError("deactivated"), /deactivated on this server/);
 });
 
 test("avatarFace gives two initials on a hue fixed by the login", () => {

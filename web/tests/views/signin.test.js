@@ -69,6 +69,17 @@ test("a callback error shows above a retry link", () => {
   );
 });
 
+test("a deactivated user sees why sign-in was refused", () => {
+  const nodes = show(
+    { authEnabled: true, user: null },
+    "#/signin?error=deactivated",
+  );
+  assert.match(
+    nodes.find((n) => n.attrs.role === "alert").textContent,
+    /deactivated on this server/,
+  );
+});
+
 test("locked out with GitHub off: no sign-in link, says why", () => {
   const nodes = show(
     { authEnabled: false, user: null, locked: true },

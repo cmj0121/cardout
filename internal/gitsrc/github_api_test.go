@@ -73,12 +73,27 @@ func TestGitHubUserByLogin(t *testing.T) {
 	}
 	_, err = g.UserByLogin(context.Background(), testToken, "nobody")
 	wantReason(t, err, ReasonNotFound)
-	for _, bad := range []string{"", "-octo", "octo-", "oc--to", "octo/../x", "a?b", strings.Repeat("a", 40)} {
+	for _, bad := range []string{"", ".", "..", "octo/../x", "a?b", "a#b", "a%2fb", "a.b", "a b", "octo\n", strings.Repeat("a", 40)} {
 		_, err = g.UserByLogin(context.Background(), testToken, bad)
 		wantReason(t, err, ReasonNotFound)
 	}
 	if len(auth) != 3 {
 		t.Fatalf("requests = %d; a malformed login must not reach GitHub", len(auth))
+	}
+}
+
+// TestGitHubUserByLoginForms: an enterprise's managed users and old accounts with hyphens at an end
+// or in a row are asked for, each at its own path.
+func TestGitHubUserByLoginForms(t *testing.T) {
+	var path string
+	g, _ := newTestGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		fmt.Fprint(w, `{"id":7,"login":"x"}`)
+	})
+	for _, login := range []string{"jane_acme", "octo-", "-octo", "oc--to"} {
+		if u, err := g.UserByLogin(context.Background(), "", login); err != nil || u.ID != 7 || path != "/users/"+login {
+			t.Errorf("UserByLogin(%q) = %+v, %v at %s", login, u, err, path)
+		}
 	}
 }
 

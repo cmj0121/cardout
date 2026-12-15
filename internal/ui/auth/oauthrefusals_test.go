@@ -129,3 +129,18 @@ func TestOAuthAuthorizeRefusals(t *testing.T) {
 		t.Errorf("consent form over the cap = %d %q, want 400", rec.Code, rec.Header().Get("Location"))
 	}
 }
+
+// TestOAuthCodeOfDeactivatedUser: a code consented before its user was deactivated buys no token.
+func TestOAuthCodeOfDeactivatedUser(t *testing.T) {
+	e := uitest.NewTok(t)
+	code := approve(t, e.H, e.Hubot, "approve").Query().Get("code")
+	if code == "" {
+		t.Fatal("approve returned no code")
+	}
+	if _, err := e.St.DeactivateUser(t.Context(), uitest.GhID("hubot")); err != nil {
+		t.Fatal(err)
+	}
+	if rec := exchange(e.H, code, oauthVerifier); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_grant") {
+		t.Fatalf("exchange = %d %s, want invalid_grant", rec.Code, rec.Body)
+	}
+}

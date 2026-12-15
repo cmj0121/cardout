@@ -20,13 +20,26 @@ var readOnly = map[string]bool{
 	"ListRepos": true, "PublicRepos": true, "PublicRepo": true, "ListCards": true, "Counts": true, "Overview": true,
 	"GetCard": true, "ResolveKey": true, "Ancestors": true, "Tree": true, "GetRules": true, "RulesSources": true, "MergeDue": true, "Close": true,
 	"RepoToken": true, "ListReadable": true, "Ready": true, "IssueSyncDue": true, "ListRunReports": true,
-	"SignIn": true, "AgentTokenAuth": true, "ListAgentTokens": true, "Session": true, "SessionToken": true, "AccountGrant": true, "SetAccountGrant": true, "OwnerLogin": true,
+	"SignIn": true, "SignInNew": true, "AgentTokenAuth": true, "ListAgentTokens": true, "Session": true, "SessionToken": true, "AccountGrant": true, "SetAccountGrant": true, "OwnerLogin": true,
 	"ListWorkspaces": true, "CheckGitHost": true, "WorkspaceID": true,
 	"MultiWorkspace": true, "MemberOf": true, "ListMembers": true,
-	"ListGrants": true, "RepoAccess": true, "RepoWorkspace": true, "ListAudit": true,
+	"ListGrants": true, "RepoAccess": true, "RepoWorkspace": true, "ListAudit": true, "RecordAudit": true,
 	"CreateWorkspace":       true, // tells only its owner's streams; see TestNotifyingWorkspaceChanges
 	"EnsureOwner":           true, // the owner's own row: it changes no one's access
 	"CreateAgentToken":      true, // a new token changes no one's open stream
+	"UserState":             true,
+	"OwnerUsers":            true,
+	"AgentTokenLive":        true,
+	"AccountUser":           true,
+	"AdminPins":             true,
+	"SetAdminPin":           true, // which account is a CardOut admin changes no workspace's access
+	"DropAdminPin":          true,
+	"AdminOverview":         true,
+	"AdminUsers":            true,
+	"AdminUser":             true,
+	"AdminRepos":            true,
+	"AdminWorkspaces":       true,
+	"ListPlans":             true,
 	"SignOut":               true, // called with forgetToken false; it publishes only when it forgets the token
 	"WorkspacePlan":         true,
 	"SetPlan":               true, // a plan's limits change no card, repository or access

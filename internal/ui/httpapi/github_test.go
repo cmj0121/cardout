@@ -252,6 +252,34 @@ func TestGitHubImport(t *testing.T) {
 	e.noToken(t, "")
 }
 
+// TestGitHubImportReplacesDeactivatedLink: importing a repository linked to another account leaves
+// it as it is, until that account is deactivated: then it reads with the importer's sign-in.
+func TestGitHubImportReplacesDeactivatedLink(t *testing.T) {
+	e := newPickerEnv(t, newPickerAPI())
+	close(e.rd.Open)
+	ctx := context.Background()
+	leaver := "leaver"
+	if _, err := e.St.SignIn(ctx, core.GitHubAccount{UserID: uitest.GhID(leaver), Login: leaver, Token: "gho_leaver"}, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	old, err := e.St.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/old", TokenLogin: &leaver})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := e.importRepos(t, "octo/old"); res[0].Status != "exists" {
+		t.Fatalf("import of a linked repository = %+v, want exists", res[0])
+	}
+	if _, err := e.St.DeactivateUser(ctx, uitest.GhID(leaver)); err != nil {
+		t.Fatal(err)
+	}
+	if res := e.importRepos(t, "octo/old"); res[0].Status != "linked" || res[0].Repo.LinkDeactivated {
+		t.Fatalf("import once its account is deactivated = %+v, want linked", res[0])
+	}
+	if tok, err := e.St.RepoToken(ctx, old.Hash); err != nil || tok != apptest.AccessToken {
+		t.Fatalf("RepoToken = %q, %v; want the importer's", tok, err)
+	}
+}
+
 func TestGitHubImportRequests(t *testing.T) {
 	e := newPickerEnv(t, newPickerAPI())
 	for _, r := range []uitest.Req{

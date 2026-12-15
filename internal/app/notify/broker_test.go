@@ -255,6 +255,10 @@ func TestBrokerWake(t *testing.T) {
 	if !woke(one) || !woke(two) || !woke(all) {
 		t.Fatal("a card change for every workspace did not wake them all")
 	}
+	b.Publish(Change{Kind: "members", Workspace: EveryWorkspace})
+	if !woke(one) || !woke(two) || !woke(all) {
+		t.Fatal("an access change of every workspace did not wake them all")
+	}
 	b.Publish(Change{Repo: apptest.RepoA, Kind: "cards"})
 	if woke(one) || woke(two) || !woke(all) {
 		t.Fatal("a card change without a workspace did not wake only every workspace's")

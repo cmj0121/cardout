@@ -517,6 +517,37 @@ test("authNotice shows no sign-in link for a repo that has a token", () => {
     assert.equal(authNotice(repo, { next: "#/board", onLink() {} }), null);
 });
 
+test("a repo whose linked account is deactivated says so and offers a new link", () => {
+  const gone = hidden({ linkDeactivated: true });
+  const kinds = (el, tag) =>
+    walk(el)
+      .filter((n) => n.tag === tag)
+      .map((n) => n.textContent);
+  assert.equal(authFix(gone), "link");
+  assert.equal(authFix(gone, { signIn: false }), "addtoken");
+
+  const board = authNotice(gone, { next: "#/board", setupHref: "#/settings" });
+  assert.match(board.textContent, /is deactivated on this server/);
+  assert.match(board.textContent, /in Repo setup/);
+  assert.deepEqual(kinds(board, "button"), ["Use my GitHub sign-in"]);
+
+  const off = authNotice(gone, { next: "#/settings", signIn: false });
+  assert.match(off.textContent, /is deactivated on this server/);
+  assert.match(off.textContent, /give it an access token below/);
+  assert.deepEqual(kinds(off, "button"), []);
+
+  // a public repo still reads: its board is left alone, Repo setup explains
+  const open = { ...gone, readStatus: "ok", lastReadError: null };
+  assert.equal(
+    authNotice(open, { next: "#/board", setupHref: "#/settings" }),
+    null,
+  );
+  assert.match(
+    authNotice(open, { next: "#/settings" }).textContent,
+    /token of its own below/,
+  );
+});
+
 test("linkSignIn links the repo and toasts the outcome", async () => {
   const calls = [];
   const toasts = [];

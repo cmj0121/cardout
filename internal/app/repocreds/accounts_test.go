@@ -180,3 +180,74 @@ func TestAccountTokenRefusedAfterAnotherRenewal(t *testing.T) {
 		t.Fatalf("refresh token after the refusal = %q, want ghr_9 kept", g.RefreshToken)
 	}
 }
+
+// A user deactivated while GitHub answers a renewal: the new grant is stored, as the old one is
+// spent, but no token is handed out, however the renewal ended. Reactivated, the stored one answers.
+func TestAccountTokenDeactivatedMidRenewal(t *testing.T) {
+	ctx := context.Background()
+	for name, answer := range map[string]error{
+		"renewed":     nil,
+		"refused":     &oauth2.RetrieveError{ErrorCode: "bad_refresh_token"},
+		"unreachable": errors.New("no route"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newRefreshEnv(t, apptest.Expiring(time.Minute)) // still usable when the renewal fails
+			e.tokens.refresh = func(ctx context.Context, _ string) (*oauth2.Token, error) {
+				if _, err := e.st.DeactivateUser(ctx, 583231); err != nil {
+					t.Error(err)
+				}
+				if answer != nil {
+					return nil, answer
+				}
+				return &oauth2.Token{AccessToken: "ghu_1", RefreshToken: "ghr_1", Expiry: time.Now().Add(8 * time.Hour)}, nil
+			}
+			if tok, err := e.tokens.fresh(ctx, "octocat"); tok != "" || core.CodeOf(err) != core.NotFound {
+				t.Fatalf("fresh = %q, %v; want no token", tok, err)
+			}
+			if tok, err := e.tokens.renew(ctx, "octocat", "ghu_0"); tok != "" || core.CodeOf(err) != core.NotFound {
+				t.Fatalf("renew once deactivated = %q, %v; want no token", tok, err)
+			}
+			if _, err := e.st.ReactivateUser(ctx, 583231); err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]string{"renewed": "ghr_1", "refused": "", "unreachable": "ghr_0"}[name]
+			if g := e.grant(t); g.RefreshToken != want {
+				t.Fatalf("stored refresh token = %q, want %q", g.RefreshToken, want)
+			}
+		})
+	}
+}
+
+// A repository whose account is deactivated while its token is picked reads anonymously.
+func TestPickerAnonymousOnceDeactivated(t *testing.T) {
+	ctx := context.Background()
+	e := newRefreshEnv(t, apptest.Expiring(-time.Minute))
+	login := "octocat"
+	r, err := e.st.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/borrowed", TokenLogin: &login})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.tokens.refresh = func(ctx context.Context, _ string) (*oauth2.Token, error) {
+		_, err := e.st.DeactivateUser(ctx, 583231)
+		return &oauth2.Token{AccessToken: "ghu_1", RefreshToken: "ghr_1", Expiry: time.Now().Add(8 * time.Hour)}, err
+	}
+	u, err := core.ParseRepoURL(*r.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := New(e.st, nil, e.tokens)
+	for _, when := range []string{"while its token is renewed", "afterwards"} {
+		if tok, _, err := p.TokenOf(ctx, r.Hash, u); err != nil || tok != "" {
+			t.Fatalf("TokenOf deactivated %s = %q, %v; want none", when, tok, err)
+		}
+	}
+	if tok, ok := p.RenewLogin(ctx, r.Hash, "ghu_0"); ok {
+		t.Fatalf("RenewLogin of a deactivated account = %q, want none", tok)
+	}
+	if _, err := e.st.ReactivateUser(ctx, 583231); err != nil {
+		t.Fatal(err)
+	}
+	if tok, _, err := p.TokenOf(ctx, r.Hash, u); err != nil || tok != "ghu_1" {
+		t.Fatalf("TokenOf reactivated = %q, %v; want the renewed token", tok, err)
+	}
+}

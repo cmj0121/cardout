@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -15,6 +16,8 @@ import (
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/ui/auth"
+	"github.com/cmj0121/cardout/internal/ui/reqctx"
+	"github.com/cmj0121/cardout/internal/ui/server"
 )
 
 // TestAPI: the bare API answers an agent's and a browser's request, and its helpers read the answers.
@@ -166,6 +169,25 @@ func TestSvcAndTok(t *testing.T) {
 	}
 }
 
+// TestAlertsAndAdmins: a server built with options of its own sends the alerts NewAlerts keeps, and
+// Sent returns them without the server's name; Admins pins a login GitHub names.
+func TestAlertsAndAdmins(t *testing.T) {
+	a := NewAlerts(t)
+	e := NewTok(t, server.WithAlerts(a.N))
+	path := "/api/v1/admin/users/" + strconv.FormatInt(GhID("hubot"), 10) + "/deactivate"
+	if rec := e.Board(t, e.Owner, "POST", path, ""); rec.Code != http.StatusOK {
+		t.Fatalf("deactivate = %d %s", rec.Code, rec.Body)
+	}
+	if got, want := a.Sent(t), []string{`User deactivated by "octocat": "hubot"`}; !slices.Equal(got, want) {
+		t.Fatalf("Sent = %q, want %q", got, want)
+	}
+
+	admins := Admins(t, GitHub{Accounts: map[string]gitsrc.GitHubUser{"boss": {ID: 7, Login: "boss"}}}, "boss")
+	if !admins.Is(reqctx.Caller{ID: 7}) || admins.Is(reqctx.Caller{ID: 8}) {
+		t.Fatal("Admins did not pin boss to user 7")
+	}
+}
+
 // TestMCPAndStreams: an MCP session files a card, the repository's event stream reports it, and
 // the raw client opens the session's own stream.
 func TestMCPAndStreams(t *testing.T) {
@@ -248,5 +270,19 @@ func TestFixtures(t *testing.T) {
 	}
 	if cards, err := st.ListCards(t.Context(), core.CardFilter{Repo: apptest.RepoB}); err != nil || len(cards) != 1 {
 		t.Fatalf("cards of %s = %+v, %v; want one task", apptest.RepoB, cards, err)
+	}
+}
+
+// TestAlertsOn: NewAlertsOn's Telegram alone is the one channel on, and keeps what it is sent.
+func TestAlertsOn(t *testing.T) {
+	a := NewAlertsOn(t, nil, TelegramOK)
+	if got := a.N.Channels(); !slices.Equal(got, []string{"telegram"}) {
+		t.Fatalf("channels = %q", got)
+	}
+	if res := a.N.Test(t.Context(), "octocat"); len(res) != 1 || !res[0].OK {
+		t.Fatalf("Test = %+v", res)
+	}
+	if got := a.Sent(t); len(got) != 1 || !strings.HasSuffix(got[0], `sent by "octocat".`) {
+		t.Fatalf("Sent = %q", got)
 	}
 }
