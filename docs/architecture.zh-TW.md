@@ -108,6 +108,11 @@ Workspace 收納儲存庫與它們的 card。每台伺服器都有 `default`，�
   範圍是在同意頁面選擇的 workspace、儲存庫與權限（見 [Agent token](modes.zh-TW.md#agent-token)）。
 - **每個請求只在一個 workspace 中運作**：看板的請求由網址決定，agent token 的在它自己的 workspace，bearer token 的在
   `default`。在 PostgreSQL 上，row-level security 也會隱藏其他 workspace 的資料列。
+- **Row-level security 是第二道防線，不是第一道。** 它的 policy 只過濾有設定 `app.workspace_id` 的 transaction；
+  什麼都沒設定的 transaction 看得到每一列。merge check、issue sync、CLI、migration 與 store 不限 workspace 的讀取，
+  都是靠這點跨 workspace 運作；這也表示 policy 只能攔下有 scope 的請求中忘了過濾的查詢，攔不住完全忘了設定 scope
+  的程式路徑，也攔不住以 CardOut 的 role 連線的其他 client。真正把 workspace 分開的是 store 自己的 workspace 與授權
+  過濾；資料庫 role 是受信任的，只應由 CardOut 使用（見[非 superuser 的 role](modes.zh-TW.md#非-superuser-的-role)）。
 - **GitHub App**：連結到 workspace 的 installation 以短效的 installation token 讀取它的儲存庫，不需要任何成員的個人
   token（見[以 GitHub App 取代個人 token](modes.zh-TW.md#以-github-app-取代個人-token)）。
 - **方案**限制每個 workspace 的儲存庫、成員與 card 數量，rate limit 限制請求數（見

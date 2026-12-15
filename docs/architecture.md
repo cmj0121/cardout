@@ -115,6 +115,13 @@ that never made another, so a single-owner server works as it always did. In
   consent page (see [Agent tokens](modes.md#agent-tokens)).
 - **Each request works in one workspace**: the board's from its URL, an agent token's in its own, the bearer
   token's in `default`. On PostgreSQL, row-level security hides every other workspace's rows as well.
+- **Row-level security is a second line, not the first.** Its policies filter only a transaction that sets
+  `app.workspace_id`; one that sets nothing sees every row. That is how the merge check, the issue sync, the
+  CLI, migrations and the store's unscoped reads work across workspaces, and it means the policies catch a scoped
+  request's query that forgets its filter, never a code path that forgets to scope at all, nor another client
+  connecting as CardOut's role. The store's own workspace and grant filters are what keep workspaces apart; the
+  database role is trusted, and only CardOut should connect as it (see
+  [A non-superuser role](modes.md#a-non-superuser-role)).
 - **A GitHub App** installation linked to a workspace reads its repositories with short-lived installation tokens,
   so no member's personal token is needed (see
   [A GitHub App instead of personal tokens](modes.md#a-github-app-instead-of-personal-tokens)).
