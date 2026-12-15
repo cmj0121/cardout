@@ -116,9 +116,45 @@ type pushEvent struct {
 	} `json:"installation"`
 }
 
+// bodyKey is the key a signed body is recorded under next to the delivery ids, in the same record:
+// "sha256:" and the body's SHA-256 in hex, 71 characters, never a GitHub delivery id (a UUID).
+func bodyKey(body []byte) string {
+	sum := sha256.Sum256(body)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// eventShapes are the top-level fields a payload of each event the server acts on must carry. The
+// X-GitHub-Event header is not covered by the signature, so a signed body of one event sent as
+// another is refused instead of being read as that other event.
+var eventShapes = map[string][]string{
+	"push":         {"ref", "after"},
+	"pull_request": {"action", "pull_request"},
+}
+
+// shaped reports whether body, a JSON object, carries every field event's payload has, each not
+// null; an event with no shape listed always passes.
+func shaped(event string, body []byte) bool {
+	fields, ok := eventShapes[event]
+	if !ok {
+		return true
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(body, &top); err != nil {
+		return false
+	}
+	for _, f := range fields {
+		if v := strings.TrimSpace(string(top[f])); v == "" || v == "null" {
+			return false
+		}
+	}
+	return true
+}
+
 // serve verifies a webhook before anything else, so only unsigned ones count against their
 // address, and records its delivery id only once the event was handled, so GitHub's redelivery
-// of one that failed is handled again.
+// of one that failed is handled again. X-GitHub-Delivery is not signed either, so the signed body
+// itself is recorded too: the same body under a fresh delivery id is a duplicate, not a new event
+// (GitHub's own deliveries differ in their body, and a redelivery keeps its id).
 func (w *webhooks) serve(c *gin.Context) {
 	if c.Request.ContentLength > maxWebhookBody {
 		reqctx.ErrorJSON(c, http.StatusRequestEntityTooLarge, "too_large", "the webhook body is over 1 MiB")
@@ -147,8 +183,11 @@ func (w *webhooks) serve(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	delivery := c.GetHeader("X-GitHub-Delivery")
+	delivery, key := c.GetHeader("X-GitHub-Delivery"), bodyKey(body)
 	seen, err := w.st.WebhookDeliverySeen(ctx, delivery)
+	if err == nil && !seen {
+		seen, err = w.st.WebhookDeliverySeen(ctx, key)
+	}
 	switch {
 	case core.CodeOf(err) == core.Invalid:
 		reqctx.ErrorJSON(c, http.StatusBadRequest, string(core.Invalid), "X-GitHub-Delivery is missing or too long")
@@ -161,8 +200,13 @@ func (w *webhooks) serve(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "duplicate"})
 		return
 	}
+	event := c.GetHeader("X-GitHub-Event")
+	if !shaped(event, body) {
+		reqctx.ErrorJSON(c, http.StatusBadRequest, string(core.Invalid), "the payload is not a "+event+" event")
+		return
+	}
 	code, res := http.StatusAccepted, gin.H{"status": "ignored"}
-	switch c.GetHeader("X-GitHub-Event") {
+	switch event {
 	case "ping":
 		code, res = http.StatusOK, gin.H{"status": "pong"}
 	case "push":
@@ -192,8 +236,10 @@ func (w *webhooks) serve(c *gin.Context) {
 			res = gin.H{"status": "accepted", "guards": n}
 		}
 	}
-	if _, err := w.st.WebhookDelivery(ctx, delivery); err != nil {
-		reqctx.Log(c.Request.Context(), &w.logger).Error().Err(err).Msg("github webhook: record delivery")
+	for _, id := range []string{delivery, key} {
+		if _, err := w.st.WebhookDelivery(ctx, id); err != nil {
+			reqctx.Log(c.Request.Context(), &w.logger).Error().Err(err).Msg("github webhook: record delivery")
+		}
 	}
 	c.JSON(code, res)
 }

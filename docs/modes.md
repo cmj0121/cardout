@@ -686,9 +686,13 @@ subscribe it to **Push** and **Pull request** events. A push to a repository's d
   starts nothing. A body over 1 MiB answers `413`. A signed delivery is never rate limited; past 600 webhooks a
   minute with a bad signature from one address (read through the trusted proxies in service mode), that address gets
   `429` with `Retry-After` instead of `401`, and past 3000 a minute from all addresses together, every address does.
-- Each `X-GitHub-Delivery` id is taken once in 24 hours: a replay answers `200` `duplicate` and starts nothing. The id
-  is recorded only once the event was handled, so a delivery that failed with `500` is handled again when GitHub
-  redelivers it.
+- Each `X-GitHub-Delivery` id is taken once in 24 hours: a replay answers `200` `duplicate` and starts nothing. The
+  delivery id is not covered by the signature, so the SHA-256 of the signed body is recorded with it: the same body
+  under a fresh delivery id is a replay too. Both are recorded only once the event was handled, so a delivery that
+  failed with `500` is handled again when GitHub redelivers it.
+- `X-GitHub-Event` is not signed either, so a payload must have the shape of the event it claims: a `push` needs
+  `ref` and `after`, a `pull_request` needs `action` and a `pull_request` object. Any other answers `400` and starts
+  nothing.
 - A webhook is only a signal. It starts checks only for the repositories of the workspace its `installation.id` is
   linked to whose URL names the pushed repository; a copy of that URL in another workspace waits for its own
   installation's webhook or for polling. The check reads the commits from GitHub itself with the installation token

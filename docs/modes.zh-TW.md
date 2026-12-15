@@ -620,8 +620,11 @@ check，trailer 已合入的 card 在一分鐘內就變成 `merged`，不必等�
   delivery 從不受 rate limit；同一個位址（service 模式下經受信任的 proxy 讀取）每分鐘送來超過 600 個簽章錯誤的
   webhook 時，該位址改回 `429` 並帶 `Retry-After`，而不是 `401`；所有位址合計每分鐘超過 3000 個時，每個位址都改回
   `429`。
-- 每個 `X-GitHub-Delivery` id 在 24 小時內只處理一次：重放回 `200` `duplicate`，不觸發任何工作。id 只在事件處理完成後
+- 每個 `X-GitHub-Delivery` id 在 24 小時內只處理一次：重放回 `200` `duplicate`，不觸發任何工作。delivery id 不在簽章
+  範圍內，因此會一併記錄已簽章 body 的 SHA-256：同一個 body 換上新的 delivery id 也算重放。兩者都只在事件處理完成後
   才記錄，因此以 `500` 失敗的 delivery 在 GitHub 重新送出時會再處理一次。
+- `X-GitHub-Event` 也不在簽章範圍內，因此 payload 必須符合它宣稱的事件：`push` 要有 `ref` 與 `after`，
+  `pull_request` 要有 `action` 與 `pull_request` 物件。不符合的回 `400`，不觸發任何工作。
 - webhook 只是觸發訊號。它只觸發 `installation.id` 所連結 workspace 中、URL 指向被推送 repo 的那些 repo；同一個 URL
   在其他 workspace 的副本由各自 installation 的 webhook 或 polling 處理。merge check 自己以 installation token 向
   GitHub 讀取 commit，且只計算帶有自身 repo hash 的 trailer，因此不信任 payload 的任何內容。
