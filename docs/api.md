@@ -95,10 +95,10 @@ bug or empty goal in another status or held by an agent, `invalid` for an epic o
 `:key` in a `/cards/:key` path may also be the short key `CO-<ID>`, resolved as the MCP tools do (see
 [Short keys](mcp.md#short-keys)), with `?repo=` naming the repository; every card carries its `shortKey`.
 `overview` returns `{repos}`, every repository in the `GET /repos` order, each with `hash`, `name`, `counts` and
-`blocked`. `counts` holds the number of tasks and bugs in `queued`, `planning`, `processing`, `verifying` and
-`blocked`, `0` when none; epics and stories are not counted. `blocked` lists the repo's blocked tasks and bugs in
-rank order, each with `key`, `subject`, and the `reason` and `at` of its last move to `blocked` (`""` and `null`
-when none is recorded); `[]` when none is blocked.
+`blocked`. `counts` holds the number of tasks and bugs in `initial`, `queued`, `planning`, `processing`,
+`verifying`, `merged` and `blocked`, `0` when none; epics and stories are not counted. `blocked` lists the repo's
+blocked tasks and bugs in rank order, each with `key`, `subject`, and the `reason` and `at` of its last move to
+`blocked` (`""` and `null` when none is recorded); `[]` when none is blocked.
 `session` returns `{"authEnabled": true, "user": {"login", "name", "avatarUrl", "admin"}}`, `user` being `null` when
 nobody is signed in, and `admin` telling whether they are a [CardOut admin](#cardout-admins), always `false` outside
 service mode. `github/repos` returns `{repos, nextPage}`: each repository's `fullName`, `url`, `private`, `description`,

@@ -1058,7 +1058,7 @@ const cls = (node) => node.className || node.attrs?.class || "";
 const badgeOf = (face) =>
   findAll(face, (n) => cls(n) === "pick-badge")[0] ?? null;
 
-test("cardFace's pick badge shows the picked icon, the agent's logo and names the agent", () => {
+test("cardFace's pick badge shows the agent's logo and name and names the agent", () => {
   faceDocument();
   const at = new Date().toISOString();
   for (const [agent, kind] of [
@@ -1077,9 +1077,15 @@ test("cardFace's pick badge shows the picked icon, the agent's logo and names th
     const badge = badgeOf(face);
     assert.equal(badge.attrs["aria-label"], `Picked by ${agent}`);
     assert.equal(badge.attrs.role, "img");
-    const [pickedIcon, logo] = badge.children;
-    assert.equal(pickedIcon.attrs.class, "icon icon-picked");
+    const [logo, name] = badge.children;
     assert.equal(logo.attrs.class, `agent-logo agent-${kind}`);
+    assert.equal(cls(name), "pick-agent");
+    assert.equal(name.textContent, agent);
+    assert.equal(
+      name.attrs["aria-hidden"],
+      "true",
+      "the badge's label names it",
+    );
     const [tip] = findAll(badge, (n) => cls(n) === "tip");
     assert.equal(badge.attrs["aria-describedby"], tip.attrs.id);
     const time = tip.children[0];
@@ -2420,18 +2426,23 @@ test("boardNotice offers one next step: New card, or Clear filter with the count
   assert.equal(cleared, 1);
 });
 
-test("the board's one primary is New card, icon only with its tip, in Initial; a filtered empty column offers no button", () => {
+test("the board's one primary is Add card, its name written out, in Initial; a filtered empty column offers no button", () => {
   faceDocument();
   const opts = { below: () => null, single: false };
   const initial = pile("initial", [], { ...opts, onAdd: () => {} });
   assert.deepEqual(
     primaries(initial).map((b) => [b.attrs["aria-label"], cls(b)]),
-    [["New card", "icon-button icon-button-primary add-card"]],
+    [
+      [
+        "Add card",
+        "icon-button icon-button-primary add-card icon-button-labelled",
+      ],
+    ],
   );
   const [add] = primaries(initial);
   assert.equal(cls(add.children[0]), "icon icon-deal");
   assert.equal(add.children[1].className, "tip");
-  assert.equal(add.children[1].textContent, "New card");
+  assert.equal(add.children[1].textContent, "Add card");
   const queued = pile("queued", [], { ...opts, filtered: true });
   assert.equal(byTag(queued, "button").length, 0);
   assert.match(queued.textContent, /No cards match this filter/);

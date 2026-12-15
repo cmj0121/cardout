@@ -17,7 +17,9 @@ repository first.
   GitHub token**. Without it there is no sign-in, and every change from the board is recorded as the human `local`.
 - The repo switcher lists the server's repositories. The board shows the six statuses from `initial` to `merged`
   as kanban columns in one row; `merged` folds its cards by default (the header shows "N cards hidden", click to
-  unfold). Filter by type, and drag a card to reorder it within its column.
+  unfold). On a laptop-wide screen the six columns share the width, so `merged` is in view; below that the board
+  scrolls sideways. Filter by type (a pressed type chip is raised, one let go of fades), and drag a card to reorder
+  it within its column.
 - Every status name explains itself on hover or keyboard focus: each column header, a card's status tag and the
   Blocked and Closed views' titles show what the status means, who moves the card on and what comes next, as
   described in [Lifecycle](lifecycle.md). A screen reader reads it as the name's description.
@@ -48,20 +50,25 @@ repository first.
   outlined instead.
 - One navbar stays put across the overview, the board, Repo setup and the Blocked and Closed views: the brand and
   repo switcher on the left; then the live badge, the merge checker, the bell, Overview (with two or more
-  repositories), Board, Blocked, Closed, Repo setup and New card as matching icon buttons; then the account menu.
+  repositories), Board, Blocked, Closed, Repo setup and New card; then the account menu (a person icon while sign-in
+  is off). From 1024px the views and New card write their names out, as tabs and one labelled call to action;
+  narrower, they are icons named in their tips. Blocked counts the repo's blocked cards in a red badge, read again
+  on every live change, so the work waiting on a human shows from every view. On the overview the repo picker reads
+  **All repositories**; picking one opens its board.
   Switching views keeps it in place, so the bell and the merge checker's countdown carry on, and switching repos
   keeps the view you are on. The view on screen is underlined.
   Each view's own controls sit below it: the board's type filter and Blocked and Closed counters (also drop
-  targets), and the Blocked view's drop rail. At 360px the brand shows only its logo and the earlier icons fold
-  into More actions, keeping Repo setup (or the repository warning) and New card on the row.
+  targets), and the Blocked view's drop rail. Up to 640px wide (a phone, upright or not) the brand shows only its
+  logo and the earlier icons fold into More actions, keeping Repo setup (or the repository warning) and New card on
+  the row, and the type chips show their icons alone.
   The brand leads home: the overview while there are two or more repositories, else the current board.
 - The overview (`#/overview`) has one row per repository: its name, linking to its board, and its tasks and bugs
-  per status from `queued` to `verifying` plus `blocked`. Each count opens that column of the board, or the Blocked
-  view; a toggle by the blocked count lists those cards with their block reasons. It updates live.
+  per status from `initial` (to triage) to `merged` (to close) plus `blocked`. Each count opens that column of the
+  board, or the Blocked view; a toggle by the blocked count lists those cards with their block reasons. It updates live.
 - The bell opts in to a browser notification while the tab is hidden: the browser asks for permission only when
   you click it, and an opted-in tab keeps its live connection while hidden. The bell is greyed out when the browser
   blocks notifications and absent when it has none.
-- A tile shows the card's type, short key and subject, a pick mark (a card drawn from the deck) while an agent has
+- A tile shows the card's type, short key and subject, a pick mark (the agent's logo and name) while an agent has
   picked it — hover for "picked at … by …" — and a `⋯` action menu. A card for one agent or model shows them, and
   a card that depends on another shows "Waiting on `CO-<ID>`" until that card passes or merges ("… was closed" when
   it was closed having neither passed nor merged).
@@ -79,12 +86,13 @@ repository first.
   cards beneath it yet, an [empty goal](cards.md#planning-an-empty-goal), shows its own status instead, unmarked.
 - The modal's foot holds **Comment** and, side by side in one toolbar, an icon button for each of the card's other
   actions: edit, convert type, add a child card, move up or down, queue or unqueue, file proposed cards, unblock and
-  close. Every button is drawn alike, with its name as a tooltip, and only the actions that apply show; on a narrow
-  screen the row wraps. **Move up** and **Move down** reorder the card in its board column, as the board's card
-  menu does, and are off at either end; a blocked or closed card has none. Comment, Unblock and Close open a small
-  dialog for the text: Escape or Cancel closes it without sending, and after sending, focus returns to the button
-  that opened it. A link with `?action=comment`, `close`, `unblock` or `convert` opens that dialog at once; any
-  other action, such as `?action=queue`, focuses its button.
+  close. Only the actions that apply show, each an icon with its name as a tooltip, except the card's next step: **File
+  proposed cards**, else **Unblock**, else **Queue**, whichever applies first, stands last in the row as the one primary
+  button with its name written out. On a narrow screen the row wraps. **Move up** and **Move down** reorder the card in
+  its board column, as the board's card menu does, and are off at either end; a blocked or closed card has none.
+  Comment, Unblock and Close open a small dialog for the text: Escape or Cancel closes it without sending, and after
+  sending, focus returns to the button that opened it. A link with `?action=comment`, `close`, `unblock` or `convert`
+  opens that dialog at once; any other action, such as `?action=queue`, focuses its button.
 - **Convert type** in the foot changes a card that is not `merged` or `closed` into another type, through
   [`POST /cards/:key/convert`](api.md#converting-a-cards-type). Pick the new type; a card with cards beneath it also
   picks a mode, and only the modes that change allows are listed. Each choice runs a dry run first and lists every
@@ -99,7 +107,10 @@ repository first.
   [marked](https://github.com/markedjs/marked) (MIT), vendored in `web/static/vendor/marked/`.
 - **New card** in the navbar, or **Add card** at the foot of the `initial` column, opens a form for the repository,
   type, subject, summary, acceptance criteria (one per line), parent, agent, model and place in the list (top or
-  bottom, bottom by default). A new card starts in `initial`.
+  bottom, bottom by default). Type, subject, summary and acceptance criteria show first; the repository, parent,
+  agent, model, routine and place wait behind **More options**, open from the start when a parent is preset and
+  whenever an agent or model needs fixing. `Ctrl+Enter` (`⌘+Enter` on a Mac) files the card from any field. A new
+  card starts in `initial`.
 - **Queue** and **Unqueue**, in a tile's `⋯` menu and in the card detail, move a task, a bug or an empty epic or
   story between `initial` and `queued`, or every such card under an epic or story that has cards; the detail's tip
   says how many cards each would move. Dragging one of those cards between the two columns does the same. A queued
@@ -108,11 +119,13 @@ repository first.
   first, saying how many cards it will close, then closes every merged card of the repository; their merge records
   stay in each card's activity log. A single merged card closes from its `⋯` menu like any other (see
   [Lifecycle](lifecycle.md#closing-merged-cards)).
-- `blocked` and `closed` are separate views with counters. The blocked view is a work queue for humans: each card
-  shows why it is blocked, with **Unblock…** to move it back. A blocked epic or story shows the gaps and the tasks
-  its goal verification proposed; **Unblock…** sends it to `verifying` for another check or to `merged` to accept it.
-  A blocked empty goal waits on the tasks its planning agent proposed; **Unblock…** sends it to `queued`, the go-ahead
-  for the agent to file them, or to `initial` to queue it later.
+- `blocked` and `closed` are separate views with counters. The blocked view is a work queue for humans: each card shows
+  why it is blocked, with **Reply and unblock…** (a limit's **Retry or close…**) as its labelled primary button to move
+  it back. Each group's batch bar offers only **Select all** until a card is picked; then it counts the picked cards and
+  offers **Clear selection** and the batch actions. A blocked epic or story shows the gaps and the tasks its goal
+  verification proposed; **Unblock…** sends it to `verifying` for another check or to `merged` to accept it. A blocked
+  empty goal waits on the tasks its planning agent proposed; **Unblock…** sends it to `queued`, the go-ahead for the
+  agent to file them, or to `initial` to queue it later.
 - **File proposed cards**, on a blocked goal's row in the blocked view and in its card detail, lists the cards its
   latest block proposes, each with a checkbox and its subject, summary and acceptance criteria to edit, then files
   the picked ones beneath it in one go through [`POST /cards/:key/tree`](api.md#filing-proposed-cards), queued
@@ -122,7 +135,10 @@ repository first.
   cards by `ref`.
 - The board fits the screen below the navbar: a column longer than the screen scrolls on its own, and the page,
   the navbar and the other columns stay put. Columns wider than the screen still scroll sideways.
-- On a narrow screen the board shows one column at a time, with a status picker.
+- On a narrow screen the board shows one column at a time, with a status picker in one row that scrolls sideways.
+- A sample repository from `--demo` (its URL is on the reserved `.invalid` domain, which never resolves) is never
+  read, so it raises no warning in the navbar and opens **Repo setup** on **General**; only it says that demo data
+  comes from `cardout serve --demo`.
 - When GitHub refuses a repo's token (`repository unreadable: auth`), the board and **Repo setup** say so under
   the navbar: a repo reading with a GitHub sign-in's token offers **Sign in to GitHub again**, which renews the
   token, returns to the page and has the server read the repo again at once; a repo with its own token links to
@@ -187,6 +203,19 @@ repository first.
   filed from an issue shows **GitHub issue**, `#12` linking to it, in its detail; its comments and its end
   (`merged` or `closed`) are written back to the issue, and while that sync fails the field says why and when it
   tries again (see [Card API](api.md#issue-sync)).
+
+## Look
+
+The board follows the system's light or dark setting and is drawn in graphite: the board is a cool grey desk, the
+columns are set a shade darker into it and every card is plain white, so the cards are the brightest thing on screen.
+At night the desk goes near-black and each card is a lighter graphite sheet above it. Ink and the primary button are
+near-black (light grey at night), with no brand hue; colour is kept for what a status means, so a blocked card is the
+loudest thing in view.
+
+Cards move with their shadow. Under the pointer a card rises off the desk and its shadow lengthens; picked up to
+drag, it grows a little, turns slightly and casts the long shadow of a card held above the desk, leaving an empty
+print where it was. A card that moves on a live change is carried to its new place, and a card set down presses
+onto the desk before it rests. With reduced motion set in the system, none of it animates.
 
 ## CardOut admin panel
 

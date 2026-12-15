@@ -673,24 +673,80 @@ test("href and create serve the hotkeys with the navbar's filter", async () => {
   );
 });
 
-test("New card is the navbar's one primary, icon only, on the board only", async () => {
+test("New card is the navbar's one primary on every view, its name in its tip", async () => {
   const { nav, show } = setup();
   const primaries = () =>
     walk(nav.el).filter((n) => /\bicon-button-primary\b/.test(n.className));
-  await show("#/board?repo=3F9A1B2C");
-  assert.deepEqual(
-    primaries().map((n) => [n.attrs["aria-label"], n.className]),
-    [["New card", "icon-button icon-button-primary"]],
-  );
-  const [tip] = primaries()[0].children.filter((c) => c.className === "tip");
-  assert.equal(tip.textContent, "New card");
-  assert.equal(primaries()[0].children[0].attrs.class, "icon icon-deal");
-  for (const [hash] of VIEWS.filter(([, view]) => view !== "board")) {
+  for (const [hash] of VIEWS) {
     await show(hash);
-    assert.equal(primaries().length, 0, hash);
-    const neu = walk(nav.el).find((n) => n.attrs["aria-label"] === "New card");
-    assert.equal(neu.className, "icon-button", hash);
+    assert.deepEqual(
+      primaries().map((n) => [n.attrs["aria-label"], n.className]),
+      [["New card", "icon-button icon-button-primary nav-new"]],
+      hash,
+    );
+    const [tip] = primaries()[0].children.filter((c) => c.className === "tip");
+    assert.equal(tip.textContent, "New card");
+    assert.equal(primaries()[0].children[0].attrs.class, "icon icon-deal");
   }
+  nav.stop();
+});
+
+test("Blocked counts the repo's blocked cards and names them in its label", async () => {
+  const { nav, show, api } = setup();
+  const counts = { "3F9A1B2C": { blocked: 2 }, A7C04E91: { blocked: 0 } };
+  api.counts = async ({ repo }) => counts[repo];
+  const blocked = () => walk(nav.el).find((n) => n.dataset.view === "blocked");
+  const badge = () =>
+    blocked().children.find((n) => n.className === "nav-count");
+  await show("#/board?repo=3F9A1B2C");
+  await settle();
+  assert.equal(badge().hidden, false);
+  assert.equal(badge().textContent, "2");
+  assert.equal(blocked().className, "icon-button nav-view nav-hot");
+  assert.equal(
+    blocked().attrs["aria-label"],
+    "Blocked: 2 cards need a decision",
+  );
+  await show("#/board?repo=A7C04E91");
+  await settle();
+  assert.equal(badge().hidden, true);
+  assert.equal(blocked().className, "icon-button nav-view");
+  assert.equal(blocked().attrs["aria-label"], "Blocked");
+  // A live change reads the count again.
+  counts.A7C04E91.blocked = 1;
+  api.change();
+  await settle();
+  assert.equal(badge().textContent, "1");
+  assert.equal(
+    blocked().attrs["aria-label"],
+    "Blocked: 1 card needs a decision",
+  );
+  nav.stop();
+});
+
+test("on the overview the picker names every repo and a pick opens its board", async () => {
+  const { nav, show, went } = setup();
+  await show("#/overview");
+  const picker = nav.el.children.find((n) => n.className === "repo-picker");
+  const select = picker.children.find((n) => n.tag === "select");
+  assert.deepEqual(
+    select.children.map((o) => [o.attrs.value, o.textContent, o.selected]),
+    [
+      ["", "All repositories", true],
+      ["3F9A1B2C", "cmj/cardout", false],
+      ["A7C04E91", "cmj/wisdom", false],
+    ],
+  );
+  select.listeners.change({ target: { value: "A7C04E91" } });
+  assert.deepEqual(went, ["#/board?repo=A7C04E91"]);
+  await show("#/board?repo=A7C04E91");
+  assert.deepEqual(
+    select.children.map((o) => [o.attrs.value, o.selected]),
+    [
+      ["3F9A1B2C", false],
+      ["A7C04E91", true],
+    ],
+  );
   nav.stop();
 });
 

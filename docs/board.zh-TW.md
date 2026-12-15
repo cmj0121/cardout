@@ -17,7 +17,8 @@
   GitHub login；帳號選單顯示你的頭像、**Sign out** 與 **Sign out and forget my GitHub token**。
   未開啟時不需登入，看板上的每項變更都記錄為人類 `local`。
 - Repo 切換器列出伺服器上的儲存庫。看板以同一列的 kanban 欄位呈現 `initial` 到 `merged` 六個狀態；
-  `merged` 欄的 card 預設摺疊（欄首顯示「N cards hidden」，點擊即可展開）。可依類型篩選，並在同一欄內拖曳 card
+  `merged` 欄的 card 預設摺疊（欄首顯示「N cards hidden」，點擊即可展開）。筆電寬度的螢幕上六欄平分寬度，
+  `merged` 也在畫面內；更窄時看板可左右捲動。可依類型篩選（按下的類型 chip 會凸起，放開的會變淡），並在同一欄內拖曳 card
   調整順序。
 - 每個狀態名稱在滑過或鍵盤 focus 時都會說明自己：每一欄的欄首、card 的狀態標記，以及 Blocked、Closed 檢視的標題，
   會顯示該狀態代表什麼、誰會移動 card 與下一步，內容依 [生命週期](lifecycle.zh-TW.md)。螢幕閱讀器會把它讀成名稱的描述。
@@ -41,18 +42,20 @@
 - 回到隱藏過的分頁時，會出現一則簡短提示說明期間的變化（例如「3 cards moved while you were away」，附關閉按鈕），
   移動過的 card 會從你離開時的位置滑到新位置；開啟減少動態效果時改以外框標示。
 - 總覽、看板、Repo setup 與 Blocked、Closed 檢視共用同一條固定的 navbar：左側是品牌與 repo 切換器；接著是 live 標記，
-  以及 merge checker、鈴鐺、Overview（有兩個以上 repo 時）、Board、Blocked、Closed、Repo setup 與 New card
-  等同一尺寸的圖示按鈕；最右側是帳號選單。
+  以及 merge checker、鈴鐺、Overview（有兩個以上 repo 時）、Board、Blocked、Closed、Repo setup 與 New card；
+  最右側是帳號選單（未開啟登入時是人像圖示）。寬度 1024px 以上時，各檢視與 New card 直接顯示名稱，成為分頁與一個帶文字的
+  主要按鈕；更窄時是圖示，名稱在 tooltip 中。Blocked 以紅色徽章顯示該 repo 被 block 的 card 數，每次即時變更都會重新讀取，
+  讓等待人類處理的工作在每個檢視都看得到。在總覽頁時 repo 切換器顯示 **All repositories**，選擇某個 repo 會開啟它的看板。
   切換檢視時 navbar 留在原位，鈴鐺與 merge checker 的倒數不會重設；切換 repo 時留在目前的檢視。目前的檢視以底線標示。
   各檢視自己的控制項放在 navbar 下方：看板的類型篩選與 Blocked、Closed 計數（也是拖放目標），以及 Blocked
-  檢視的 drop rail。寬度 360px 時品牌只顯示 logo，較前面的圖示收進 More actions，Repo setup（或 repo 警告）
-  與 New card 留在列上。品牌連到首頁：有兩個以上 repo 時是總覽頁，否則是目前的看板。
-- 總覽頁（`#/overview`）每個 repo 一列：名稱連到它的看板，以及從 `queued` 到 `verifying` 再加上 `blocked`
+  檢視的 drop rail。寬度 640px 以下（直拿或橫拿的手機）品牌只顯示 logo，較前面的圖示收進 More actions，
+  Repo setup（或 repo 警告）與 New card 留在列上，類型 chip 只顯示圖示。品牌連到首頁：有兩個以上 repo 時是總覽頁，否則是目前的看板。
+- 總覽頁（`#/overview`）每個 repo 一列：名稱連到它的看板，以及從 `initial`（待整理）到 `merged`（待關閉）再加上 `blocked`
   各狀態的 task 與 bug 數量。點數量會開啟看板上的該欄，或 Blocked 檢視；blocked 數量旁的切換鈕會列出這些 card
   與被 block 的原因。總覽頁即時更新。
 - 鈴鐺可選擇在分頁隱藏時接收瀏覽器通知：只有點擊時瀏覽器才會詢問權限，
   選擇接收的分頁在隱藏時會保留即時連線。瀏覽器封鎖通知時鈴鐺會呈灰色停用，瀏覽器不支援通知時則不顯示。
-- 卡片顯示類型、簡寫 key 與標題；agent 認領中的 card 會顯示 pick 標記（從牌堆抽出的一張 card），
+- 卡片顯示類型、簡寫 key 與標題；agent 認領中的 card 會顯示 pick 標記（agent 的 logo 與名稱），
   滑過可看到「picked at … by …」，並有 `⋯` 動作選單。指定給某個 agent 或 model 的 card 會顯示它們；
   依賴其他 card 的 card 會顯示「Waiting on `CO-<ID>`」，直到該 card 通過或 merged（該 card 既沒通過也沒 merged 就被關閉時改為「… was closed」）。
 - 看板、card modal、活動紀錄與各個小視窗以簡寫 `CO-<ID>` 顯示 card（`CO-3F9A1B2C-86` 顯示為 `CO-86`）；
@@ -66,8 +69,9 @@
   顯示 `verifying`，agent 驗收時顯示持有者，驗收發現缺口時顯示 `blocked`。底下還沒有任何 card 的 epic 或 story，
   即[空目標](cards.zh-TW.md#規劃空目標)，則顯示它自己的狀態，不加標示。
 - modal 底部是 **Comment**，以及並排在同一列 toolbar 的 icon 按鈕，每個對應 card 的一個操作：編輯、轉換類型、
-  新增子 card、上移或下移、queue 或 unqueue、建立提議的 card、unblock 與關閉。每個按鈕樣式一致，tooltip 顯示名稱，
-  只顯示適用的操作；窄螢幕時會換行。**上移**與**下移**調整 card 在看板 column 中的順序，和看板卡片 menu 相同，
+  新增子 card、上移或下移、queue 或 unqueue、建立提議的 card、unblock 與關閉。只顯示適用的操作，每個是 tooltip 顯示名稱的圖示，
+  唯獨 card 的下一步例外：**File proposed cards**、否則 **Unblock**、否則 **Queue**，取第一個適用的，放在列尾，
+  是唯一一個直接寫出名稱的主要按鈕。窄螢幕時會換行。**上移**與**下移**調整 card 在看板 column 中的順序，和看板卡片 menu 相同，
   在最前面或最後面時不能按；blocked 或 closed 的 card 沒有這兩個按鈕。
   Comment、Unblock 與 Close 會開啟小視窗輸入文字：按 Esc 或 Cancel 關閉不送出，送出後 focus 回到開啟它的按鈕。
   帶有 `?action=comment`、`close`、`unblock` 或 `convert` 的連結會直接開啟該小視窗；其他操作（例如
@@ -83,7 +87,9 @@
   完整 card key 與同一 repo 的簡寫 `CO-<ID>` 會成為連到該 card 的連結（程式碼與連結內除外）。
   解析器為 [marked](https://github.com/markedjs/marked)（MIT），vendored 於 `web/static/vendor/marked/`。
 - navbar 的 **New card**，或 `initial` 欄底部的 **Add card**，會開啟表單填寫儲存庫、類型、subject、summary、
-  acceptance criteria（每行一項）、上層、agent、model，以及在清單中的位置（頂端或底端，預設底端）。新 card 從 `initial` 開始。
+  acceptance criteria（每行一項）、上層、agent、model，以及在清單中的位置（頂端或底端，預設底端）。類型、subject、summary
+  與 acceptance criteria 先顯示；儲存庫、上層、agent、model、routine 與位置收在 **More options** 裡，預先指定上層時，
+  或 agent、model 需要修正時會自動展開。在任何欄位按 `Ctrl+Enter`（Mac 為 `⌘+Enter`）即可建立。新 card 從 `initial` 開始。
 - 卡片的 `⋯` 選單與 card 詳細頁中的 **Queue** 與 **Unqueue**，會將 task、bug 或空的 epic 或 story 在 `initial` 與
   `queued` 之間移動，或移動已有 card 的 epic 或 story 底下所有這樣的 card；詳細頁的說明會指出每個動作將移動幾張 card。
   在這兩欄之間拖放這些 card 效果相同。排入佇列的空目標會等待 agent 將它規劃成 story 或 task。
@@ -91,7 +97,8 @@
   再關閉該儲存庫所有 merged card；merge 紀錄仍保留在每張 card 的活動紀錄中。單張 merged card 則和其他 card 一樣
   從 `⋯` 選單關閉（見[生命週期](lifecycle.zh-TW.md#關閉-merged-card)）。
 - `blocked` 與 `closed` 是附計數的獨立檢視。blocked 檢視是給人類的工作佇列：每張 card 顯示被 block 的原因，
-  並可透過 **Unblock…** 將它移回流程。Blocked 的 epic 或 story 會顯示目標驗收找到的缺口與建議的 task；
+  並以帶文字的主要按鈕 **Reply and unblock…**（達到上限的是 **Retry or close…**）將它移回流程。每組的批次列在勾選 card 前
+  只提供 **Select all**；勾選後才顯示已選數量、**Clear selection** 與批次動作。Blocked 的 epic 或 story 會顯示目標驗收找到的缺口與建議的 task；
   **Unblock…** 可將它移到 `verifying` 重新驗收，或移到 `merged` 直接接受。Blocked 的空目標等待人類審視規劃 agent
   提出的 task；**Unblock…** 可將它移到 `queued`，讓 agent 建立這些 task，或移到 `initial` 稍後再排入佇列。
 - **建立提議的 card** 位於 blocked 檢視中 blocked 目標那一列與它的 card 詳細內容，列出它最近一次 block 提議的
@@ -101,7 +108,9 @@
   `depends_on` 中有兩者皆非的項目時，視窗會列出每張這樣的 card 與它等待的對象，並拒絕建立。請 unblock 或重新
   queue 這個目標，讓 agent 寫一份以 `ref` 指稱這些 card 的新提議。
 - 看板填滿 navbar 下方的畫面：一欄的卡片超過畫面高度時只在該欄內捲動，頁面、navbar 與其他欄不動；欄位多於畫面寬度時仍可橫向捲動。
-- 窄螢幕上看板一次顯示一欄，並以狀態選擇器切換。
+- 窄螢幕上看板一次顯示一欄，並以可左右捲動的單列狀態選擇器切換。
+- `--demo` 的範例儲存庫（URL 在保留網域 `.invalid` 上，永遠無法解析）不會被讀取，因此 navbar 不會出現警告，
+  **Repo setup** 會開在 **General**；也只有它會說明 demo 資料來自 `cardout serve --demo`。
 - GitHub 拒絕 repo 的 token 時（`repository unreadable: auth`），看板與 **Repo setup** 會在 navbar 下方說明：
   借用 GitHub 登入 token 的 repo 會提供 **Sign in to GitHub again**，它會更新 token、回到原本的頁面，並讓伺服器立刻重新讀取
   repo；使用自己 token 的 repo 則連到 **Repo setup** 更換 token（見 [模式](modes.zh-TW.md#github-拒絕借用的-token-時)）。
@@ -154,6 +163,16 @@
   （見 [Card API](api.zh-TW.md#github-issue)）。從 issue 建立的 card 在詳細頁顯示 **GitHub issue**，以 `#12` 連到該 issue；
   它的留言與結束（`merged` 或 `closed`）會寫回該 issue，同步失敗時這個欄位會說明原因與下次重試的時間
   （見 [Card API](api.zh-TW.md#同步到-issue)）。
+
+## 外觀
+
+看板跟隨系統的淺色或深色設定，採石墨色系：看板是冷灰色的桌面，欄位比桌面深一階，每張 card 是純白的，
+因此 card 是畫面上最亮的東西。夜間桌面變成近黑色，card 則是浮在上面、較亮的石墨灰。文字與主要按鈕是近黑色（夜間為淺灰），
+不使用品牌色；彩色只留給狀態的意義，所以被 block 的 card 是畫面上最醒目的東西。
+
+Card 移動時帶著陰影。滑鼠移到 card 上時它會離開桌面浮起，陰影拉長；拿起拖曳時它會稍微放大、微微轉動，
+投下被拿在桌面上方的長陰影，原位留下空的印痕。即時變更移動的 card 會被「搬」到新位置，放下的 card 會先壓到桌面上再靜止。
+系統設定減少動態效果時，這些都不會播放動畫。
 
 ## CardOut 管理面板
 

@@ -182,10 +182,10 @@ export function noticeKind({ total, shown, filtered }) {
 }
 
 // The board's New card: its one primary action, an icon with its tip.
-export const newCardAction = (onClick, className = "") =>
+export const newCardAction = (onClick, className = "", label = null) =>
   iconAction("button", {
     name: "deal",
-    label: t("create.title"),
+    label: label ?? t("create.title"),
     className: `icon-button-primary ${className}`.trim(),
     onClick,
   });
@@ -614,8 +614,9 @@ function pickBadge(card, pick) {
       "aria-label": t("board.pickedBy", { agent: pick.agent }),
       "aria-describedby": id,
     },
-    icon("picked"),
+    // Who is on it, in words beside its logo, not a glyph to decode.
     agentLogo(pick.agent),
+    h("span", { class: "pick-agent", "aria-hidden": "true" }, pick.agent),
     tip(h("time", { datetime: pick.at }, pickTip(pick)), { id }),
   );
 }
@@ -1125,7 +1126,8 @@ export function pile(
   const body = [
     stack,
     cards.length === 0 && emptyState(status, filtered),
-    onAdd && newCardAction(onAdd, "add-card"),
+    onAdd &&
+      newCardAction(onAdd, "add-card icon-button-labelled", t("board.addCard")),
   ].filter(Boolean);
   const hint =
     collapsible && h("p", { class: "fold-hint" }, foldHint(cards.length));

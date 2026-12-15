@@ -6,11 +6,14 @@ import { LABELS, boardHash, loadOrShow, sideHash } from "./board.js";
 import { noReason } from "./status.js";
 
 // The counted statuses, in board order; the last is the off-board one.
+// Initial (to triage) and merged (to close) are the human's ends of the flow.
 export const COUNTED = [
+  "initial",
   "queued",
   "planning",
   "processing",
   "verifying",
+  "merged",
   "blocked",
 ];
 

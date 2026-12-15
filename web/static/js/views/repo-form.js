@@ -53,10 +53,22 @@ export function readBadge(repo, href) {
 
 // The board flags a repo whose rules and merge checks are stuck, or one a
 // workspace import brought in with no token and no GitHub App installation.
+// A sample repo (`cardout serve --demo`) points at the reserved .invalid
+// domain (RFC 2606), which never resolves: its failed reads are expected, so
+// they raise no alarm.
+export function isSample(repo) {
+  try {
+    return new URL(repo?.url ?? "").hostname.endsWith(".invalid");
+  } catch {
+    return false;
+  }
+}
+
 export const needsAttention = (repo) =>
-  repo?.readStatus === "unreadable" ||
-  repo?.readStatus === "no_url" ||
-  repo?.needsRelink === true;
+  !isSample(repo) &&
+  (repo?.readStatus === "unreadable" ||
+    repo?.readStatus === "no_url" ||
+    repo?.needsRelink === true);
 
 // What fixes a repo GitHub refused for its token: "relogin" when it borrows a
 // sign-in's token (and sign-in is on), "token" when it has its own. A GitHub

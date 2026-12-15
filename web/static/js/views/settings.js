@@ -33,6 +33,7 @@ import { sentence } from "./create.js";
 import {
   authNotice,
   linkSignIn,
+  isSample,
   needsAttention,
   readBadge,
   sourceForm,
@@ -1293,13 +1294,15 @@ export function render(
         h("h1", { class: "page-title" }, t("nav.settings")),
         tabs.tablist,
         tabs.panels,
-        h(
-          "p",
-          { class: "setup-note setup-demo" },
-          t("setup.demo.before"),
-          h("code", {}, "cardout serve --demo"),
-          t("setup.demo.after"),
-        ),
+        // Only a sample repo says where its data came from.
+        isSample(repo) &&
+          h(
+            "p",
+            { class: "setup-note setup-demo" },
+            t("setup.demo.before"),
+            h("code", {}, "cardout serve --demo"),
+            t("setup.demo.after"),
+          ),
       ),
     );
     if (focus) {

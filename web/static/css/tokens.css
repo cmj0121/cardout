@@ -1,26 +1,30 @@
 /* Design tokens: the colours, radii, spacing, type sizes and shadows of the light and dark themes. */
 
 :root {
-  --bg: #e7eef8;
-  --ink: #1a2133;
-  --muted: #4c5770;
-  --faint: #6b7489;
-  --quiet: #596278;
+  /* Graphite and white cards: the board is a cool grey desk, every card is
+     plain white stock, the ink is near-black and the primary action is drawn
+     in that same ink. No brand hue: colour is kept for what a status means,
+     so a blocked card is the loudest thing on the desk. */
+  --bg: #e4e6e9;
+  --ink: #1c1f24;
+  --muted: #454a52;
+  --faint: #5c626b;
+  --quiet: #50565e;
   --card: #ffffff;
   --raised: #ffffff;
-  --card-back: #2f4fd8;
-  --edge: #727c91;
+  --card-back: #1c1f24;
+  --edge: #626872;
   --sheet: color-mix(in srgb, var(--edge) 16%, var(--card));
-  --alarm: #b4232c;
-  --landed: #296f48;
-  --epic: #6b3fa0;
-  --story: #1f7a8c;
-  --queued: #7f5100;
+  --alarm: #a8241c;
+  --landed: #1d653a;
+  --epic: #663b9a;
+  --story: #1b6072;
+  --queued: #764b00;
   --on-accent: #ffffff;
-  --panel: #d7e1f1;
-  --panel-hot: #c9d5ea;
-  --panel-ring: #5d6b8a;
-  --picked-face: #e7edfc;
+  --panel: #d6d9dd;
+  --panel-hot: #caced3;
+  --panel-ring: #4d535c;
+  --picked-face: #f0f1f3;
   --radius-xs: 0.15rem;
   --radius-sm: 0.25rem;
   --radius-md: 0.375rem;
@@ -61,24 +65,40 @@
   --stripe: 3px;
   --gutter: 1.15rem;
   --board-gap: 0.85rem;
-  --pile-w: min(17rem, calc(100vw - 3rem));
+  /* Six columns share the screen down to 12.5rem each, so the last one (Merged)
+     is in view on a laptop; below that the board scrolls sideways. */
+  --pile-w: min(
+    17rem,
+    max(12.5rem, calc((100vw - 2 * var(--gutter) - 5 * var(--board-gap)) / 6)),
+    calc(100vw - 3rem)
+  );
   --board-group: calc(6 * var(--pile-w) + 5 * var(--board-gap));
+  /* Shadows are cast by a card on the desk: a tight contact line where it
+     touches, then a soft, low spread, tinted with the graphite's own
+     blue-black. Picking a card up trades the contact line for a long, offset
+     shadow; the higher it goes, the softer it falls. */
+  --shade: 18 22 30;
   --tile-shadow:
-    0 1px 1px rgb(26 33 51 / 0.05), 0 10px 18px -14px rgb(26 33 51 / 0.32);
+    0 1px 0 rgb(var(--shade) / 0.14), 0 1px 3px rgb(var(--shade) / 0.12),
+    0 6px 12px -8px rgb(var(--shade) / 0.3);
   --tile-shadow-hover:
-    0 2px 4px rgb(26 33 51 / 0.06), 0 16px 26px -14px rgb(26 33 51 / 0.38);
+    0 1px 0 rgb(var(--shade) / 0.1), 0 4px 8px -2px rgb(var(--shade) / 0.16),
+    0 14px 24px -12px rgb(var(--shade) / 0.4);
   --lift-shadow:
-    0 22px 44px -20px rgb(26 33 51 / 0.42), 0 2px 8px rgb(26 33 51 / 0.06);
-  --bar-shadow: 0 8px 18px -16px rgb(26 33 51 / 0.45);
+    0 10px 16px -8px rgb(var(--shade) / 0.3),
+    0 28px 48px -18px rgb(var(--shade) / 0.5);
+  --bar-shadow: 0 8px 18px -16px rgb(var(--shade) / 0.5);
+  /* A card pressed flat onto the desk as it is set down. */
+  --press-shadow: 0 1px 0 rgb(var(--shade) / 0.22);
   --toast-edge: 0 0 0 1px color-mix(in srgb, var(--edge) 22%, transparent);
-  --deal-shadow: 0 0.75rem 1.5rem -0.75rem rgb(27 34 51 / 0.45);
+  --deal-shadow: 0 0.75rem 1.5rem -0.75rem rgb(var(--shade) / 0.45);
   --picked-bar: inset var(--space-2) 0 0 var(--card-back);
   --hot-ring: 0 0 0 2px var(--bg), 0 0 0 var(--stripe) var(--alarm);
   --stack-story: 0 10px 0 -5px var(--sheet), 0 10px 0 -4px var(--edge);
   --stack-epic:
     var(--stack-story), 0 19px 0 -9px var(--sheet), 0 19px 0 -8px var(--edge);
-  --scrim: rgb(19 25 38 / 0.45);
-  --scrim-strong: rgb(19 25 38 / 0.5);
+  --scrim: rgb(14 17 22 / 0.45);
+  --scrim-strong: rgb(14 17 22 / 0.55);
   /* An avatar's colour turns with the person's --hue (0-360): mixing this
      colour with itself the long way round the hue wheel lands on that hue,
      at the same saturation and lightness. */
@@ -90,30 +110,37 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #101722;
-    --ink: #e8edf7;
-    --muted: #a3adc2;
-    --faint: #7e8696;
-    --quiet: #97a1b5;
-    --card: #243044;
-    --raised: #2f3d56;
-    --card-back: #8fa4ff;
-    --edge: #8a96b0;
-    --alarm: #ff8d92;
-    --landed: #6fcf97;
-    --epic: #c4a6ee;
-    --story: #6ecbdc;
-    --queued: #f0b05a;
-    --on-accent: #101722;
-    --panel: #1a2333;
-    --panel-hot: #263246;
-    --panel-ring: #b7c2d8;
-    --picked-face: #2a3854;
+    /* At night the desk goes near-black and each card is a lighter graphite
+       sheet above it, so the cards stay the brightest surface on screen. */
+    --bg: #15171a;
+    --ink: #e8eaed;
+    --muted: #b4b9c0;
+    --faint: #9aa0a8;
+    --quiet: #a9aeb6;
+    --card: #2a2e33;
+    --raised: #33383e;
+    --card-back: #e8eaed;
+    --edge: #8d939b;
+    --alarm: #ff8f85;
+    --landed: #7fd4a2;
+    --epic: #cbadf2;
+    --story: #84cad8;
+    --queued: #f0b75e;
+    --on-accent: #15171a;
+    --panel: #1c1f23;
+    --panel-hot: #25292e;
+    --panel-ring: #a9afb7;
+    --picked-face: #353b42;
+    --shade: 0 0 0;
     --tile-shadow:
-      0 1px 1px rgb(0 0 0 / 0.35), 0 12px 20px -14px rgb(0 0 0 / 0.65);
+      0 1px 0 rgb(0 0 0 / 0.5), 0 2px 4px rgb(0 0 0 / 0.35),
+      0 8px 14px -8px rgb(0 0 0 / 0.6);
     --tile-shadow-hover:
-      0 2px 6px rgb(0 0 0 / 0.4), 0 16px 28px -14px rgb(0 0 0 / 0.7);
-    --lift-shadow: 0 22px 44px -18px rgb(0 0 0 / 0.7);
+      0 1px 0 rgb(0 0 0 / 0.4), 0 6px 10px -2px rgb(0 0 0 / 0.4),
+      0 18px 28px -12px rgb(0 0 0 / 0.75);
+    --lift-shadow:
+      0 12px 18px -8px rgb(0 0 0 / 0.55), 0 32px 52px -18px rgb(0 0 0 / 0.8);
     --bar-shadow: 0 10px 20px -16px rgb(0 0 0 / 0.8);
+    --press-shadow: 0 1px 0 rgb(0 0 0 / 0.6);
   }
 }

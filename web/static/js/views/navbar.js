@@ -3,7 +3,7 @@
 // the live badge carry on; a view switch only updates links and marks.
 import { h, iconAction, setIcon } from "../lib/dom.js";
 import {
-  PHONE,
+  NARROW,
   afterCreate,
   attentionAction,
   boardHash,
@@ -18,7 +18,7 @@ import { openCreate } from "./create.js";
 import { mergeCheckBadge } from "./merge-check.js";
 import { needsAttention } from "./repo-form.js";
 import { OVERVIEW, home, many } from "./overview.js";
-import { t } from "../lib/i18n.js";
+import { t, tn } from "../lib/i18n.js";
 
 // The views the navbar links to, in its order: [view, icon, label key].
 // The overview shows only while the server has many repos.
@@ -30,7 +30,8 @@ export const NAV_VIEWS = [
   ["settings", "gear", "nav.settings"],
 ];
 
-// On a phone, the earlier actions fold into More actions; the last two stay.
+// On a narrow screen (a phone held upright included), the earlier actions fold
+// into More actions; the last two stay.
 export const PHONE_KEEP = 2;
 
 const NAV_ICONS = Object.fromEntries(
@@ -62,8 +63,9 @@ export function foldActions(items, phone) {
   return [items.slice(0, -PHONE_KEEP), items.slice(-PHONE_KEEP)];
 }
 
-// New card is the navbar's one primary action on the board only; elsewhere
-// it is a plain icon. Either way its name is the tip, not written out.
+// New card is the navbar's one primary action, its name written out on a wide
+// screen; the view links write theirs out there too, and Blocked counts the
+// repo's blocked cards.
 // → { el, show({ route, ctx }), setMenu(node), href(view), create(), stop() }.
 // ctx is what the create dialog needs: { api, session, toast, go }.
 // switcher: the workspace switcher's element, placed after the brand.
@@ -75,7 +77,7 @@ export function createNavbar({
   badge,
   switcher = null,
   win = globalThis.window,
-  media = mediaQuery(PHONE),
+  media = mediaQuery(NARROW),
   open = openCreate,
   onHelp = null,
 }) {
@@ -90,6 +92,9 @@ export function createNavbar({
   let repoSig = null;
   let listSig = null;
   let menu = h("span", { class: "account-menu" });
+  let blocked = 0;
+  let counted = null; // the repo blocked was read for
+  let counts = 0;
 
   const brand = h(
     "a",
@@ -124,10 +129,14 @@ export function createNavbar({
       href: viewHash(view, filter),
     }),
   );
+  // The repo's blocked cards, counted on the Blocked link: the work waiting on a human.
+  const blockedCount = h("span", { class: "nav-count", hidden: true });
+  links.find((l) => l.dataset.view === "blocked").append(blockedCount);
   const notify = win ? notifyToggle(win) : null;
   const newCard = iconAction("button", {
     name: "deal",
     label: t("create.title"),
+    className: "icon-button-primary nav-new",
     onClick: create,
   });
   const help =
@@ -200,14 +209,25 @@ export function createNavbar({
     else if (head.length) more.button.focus();
   }
 
+  // On the overview the picker names every repo, not one of them: its first
+  // option says so, and picking a repo opens that repo's board.
+  const allRepos = h(
+    "option",
+    { value: "", disabled: true },
+    t("nav.allRepos"),
+  );
+
   function paintPicker() {
     const list = repos ?? [];
-    const sig = JSON.stringify(
+    const wide = route && currentView(route) === "overview";
+    const sig = JSON.stringify([
+      wide,
       list.map((r) => [r.hash, r.name, r.needsRelink === true]),
-    );
+    ]);
     if (sig !== listSig) {
       listSig = sig;
       select.replaceChildren(
+        ...(wide ? [allRepos] : []),
         ...list.map((r) =>
           h(
             "option",
@@ -217,8 +237,10 @@ export function createNavbar({
         ),
       );
     }
+    allRepos.selected = wide;
+    const options = [...select.children].slice(wide ? 1 : 0);
     list.forEach(
-      (r, i) => (select.children[i].selected = r.hash === filter.repo),
+      (r, i) => (options[i].selected = !wide && r.hash === filter.repo),
     );
     picker.hidden = list.length === 0;
   }
@@ -250,13 +272,44 @@ export function createNavbar({
       else link.removeAttribute("aria-current");
       setIcon(link, NAV_ICONS[mine], mine === view);
     }
-    newCard.className =
-      view === "board" ? "icon-button icon-button-primary" : "icon-button";
     if (current()) newCard.removeAttribute("aria-disabled");
     else newCard.setAttribute("aria-disabled", "true");
     paintPicker();
     paintRepo();
+    paintBlocked();
     layout();
+  }
+
+  function paintBlocked() {
+    blockedCount.textContent = blocked > 0 ? String(blocked) : "";
+    blockedCount.hidden = blocked === 0;
+    const link = links.find((l) => l.dataset.view === "blocked");
+    link.className = `icon-button nav-view${blocked > 0 ? " nav-hot" : ""}`;
+    link.setAttribute(
+      "aria-label",
+      blocked > 0 ? tn("nav.blockedCount", blocked) : t("label.blocked"),
+    );
+    const repo = current();
+    if (repo && repo.hash !== counted) {
+      counted = repo.hash;
+      countBlocked();
+    }
+  }
+
+  // Reads the current repo's blocked count; a failed or stale read keeps the last.
+  async function countBlocked() {
+    const repo = current();
+    if (!repo || !api.counts) return;
+    const turn = ++counts;
+    let n;
+    try {
+      n = await api.counts({ repo: repo.hash });
+    } catch {
+      return;
+    }
+    if (turn !== counts || current()?.hash !== repo.hash) return;
+    blocked = n?.blocked ?? 0;
+    paintBlocked();
   }
 
   async function load() {
@@ -270,6 +323,7 @@ export function createNavbar({
     if (turn !== loads) return;
     repos = next;
     paint();
+    countBlocked();
   }
 
   const unsubscribe = api.subscribe(load);

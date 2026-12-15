@@ -120,6 +120,14 @@ const ICONS = {
     ["line", { x1: 4, y1: 4, x2: 12, y2: 12 }],
     ["line", { x1: 12, y1: 4, x2: 4, y2: 12 }],
   ],
+  // A head and shoulders: the one using this browser, when no one signs in.
+  person: [
+    ["circle", { cx: 8, cy: 5.5, r: 2.75 }],
+    [
+      "path",
+      { d: "M2.75 14a5.25 5.25 0 0 1 10.5 0z", "stroke-linejoin": "round" },
+    ],
+  ],
   bell: [
     ["path", { d: "M4 11.5V7.5a4 4 0 0 1 8 0v4l1 1H3z" }],
     ["path", { d: "M6.75 14a1.4 1.4 0 0 0 2.5 0" }],
@@ -398,6 +406,7 @@ const SOLID = {
     cut: [["path", { d: "M5.75 5.75l4.5 4.5M10.25 5.75l-4.5 4.5" }]],
     skip: [0, 1],
   },
+  person: { fill: [0, 1] },
   bell: { fill: [0] },
   // The dots are already solid: paired with close's disc, the solid more is
   // a filled pill with the three dots cut out.
