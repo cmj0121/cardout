@@ -464,6 +464,35 @@ func TestWebhookPullRequestGuard(t *testing.T) {
 	}
 }
 
+// TestWebhookPullRequestRetargetGuard: a pull request whose base changed (action edited with
+// changes.base) gets cardout/guard again on its head, judged on the files GitHub now lists against
+// the new base; an edit of only its title or body sets nothing.
+func TestWebhookPullRequestRetargetGuard(t *testing.T) {
+	e := newHookEnv(t)
+	e.app.Files = []gitsrc.PullFile{{Filename: ".cardout.yaml"}}
+	retarget := strings.Replace(pullBody("edited", 7, "Octo/Private"), `"number":5,`,
+		`"number":5,"changes":{"base":{"ref":{"from":"feature"},"sha":{"from":"`+apptest.SHA(3)+`"}}},`, 1)
+	rec := e.pull(t, "r-1", retarget)
+	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"guards":1`) {
+		t.Fatalf("retarget = %d %s", rec.Code, rec.Body)
+	}
+	if got := e.guarded(); len(got) != 1 || got[0].State != "failure" || got[0].SHA != apptest.SHA(9) {
+		t.Fatalf("statuses after the retarget = %+v", got)
+	}
+	for i, body := range []string{
+		strings.Replace(pullBody("edited", 7, "Octo/Private"), `"number":5,`, `"number":5,"changes":{"title":{"from":"old"}},`, 1),
+		strings.Replace(pullBody("edited", 7, "Octo/Private"), `"number":5,`, `"number":5,"changes":{"base":null},`, 1),
+	} {
+		rec := e.pull(t, "t-"+jsonInt(int64(i)), body)
+		if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"status":"ignored"`) {
+			t.Fatalf("edit %d = %d %s", i, rec.Code, rec.Body)
+		}
+	}
+	if got := e.guarded(); len(got) != 0 {
+		t.Fatalf("statuses after a title edit = %+v, want none", got)
+	}
+}
+
 // TestWebhookPullRequestIgnores: another action, an unlinked installation, a repository the
 // workspace does not register or the installation does not cover, or no installation sets nothing.
 func TestWebhookPullRequestIgnores(t *testing.T) {

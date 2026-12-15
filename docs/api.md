@@ -525,10 +525,10 @@ sign-in. No token is ever returned.
 `413` over 1 MiB, `429` past the limit of bad signatures (600 a minute per address, 3000 from all), `400` without
 `X-GitHub-Delivery`, `200` `{"status": "duplicate"}` for a delivery already taken in 24 hours, `200` `{"status":
 "pong"}` for `ping`, `202` `{"status": "accepted", "checks": n}` for `push`, `202` `{"status": "accepted", "guards":
-n}` for `pull_request` `opened`, `synchronize` or `reopened` (it sets the `cardout/guard` commit status; see
-[Rules file guard](modes.md#rules-file-guard)), `400` for a payload that is not JSON, `500` when a GitHub call fails
-(the delivery stays unrecorded) and `202` `{"status": "ignored"}` for any other event or action. It is served only
-while the GitHub App is set; see [Webhooks](modes.md#webhooks).
+n}` for `pull_request` `opened`, `synchronize`, `reopened` or `edited` with `changes.base` (it sets the
+`cardout/guard` commit status; see [Rules file guard](modes.md#rules-file-guard)), `400` for a payload that is not
+JSON, `500` when a GitHub call fails (the delivery stays unrecorded) and `202` `{"status": "ignored"}` for any other
+event or action. It is served only while the GitHub App is set; see [Webhooks](modes.md#webhooks).
 
 ## Identity and errors
 

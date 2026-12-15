@@ -183,7 +183,7 @@ func (w *webhooks) serve(c *gin.Context) {
 			reqctx.ErrorJSON(c, http.StatusBadRequest, string(core.Invalid), "the pull_request payload is not JSON")
 			return
 		}
-		if guardedActions[ev.Action] {
+		if ev.guarded() {
 			n, err := w.guard(c, ev)
 			if err != nil {
 				reqctx.ErrorJSON(c, http.StatusInternalServerError, "internal", "internal error")
@@ -272,19 +272,35 @@ const guardContext = "cardout/guard"
 // maxStatusDescription is the longest commit status description GitHub keeps.
 const maxStatusDescription = 140
 
-// guardedActions are the pull_request actions that set a new head to guard.
+// guardedActions are the pull_request actions that set a new head to guard. An edited pull
+// request is guarded too when its base changed (see pullEvent.guarded).
 var guardedActions = map[string]bool{"opened": true, "synchronize": true, "reopened": true}
 
 // pullEvent is the part of a pull_request webhook the server reads.
 type pullEvent struct {
-	Action     string `json:"action"`
-	Number     int    `json:"number"`
+	Action  string `json:"action"`
+	Number  int    `json:"number"`
+	Changes struct {
+		Base json.RawMessage `json:"base"`
+	} `json:"changes"`
 	Repository struct {
 		FullName string `json:"full_name"`
 	} `json:"repository"`
 	Installation *struct {
 		ID int64 `json:"id"`
 	} `json:"installation"`
+}
+
+// guarded reports whether ev changes the diff cardout/guard judges: a new head, or, for an
+// edited pull request, a new base. A retargeted pull request keeps its head SHA, so without this
+// the status set against the old base would stand while the files it changes against the new one
+// (main, say) include a rules file.
+func (ev pullEvent) guarded() bool {
+	if guardedActions[ev.Action] {
+		return true
+	}
+	base := strings.TrimSpace(string(ev.Changes.Base))
+	return ev.Action == "edited" && base != "" && base != "null"
 }
 
 // guard sets the cardout/guard status on the head of pull request ev.Number when ev's repository
