@@ -213,7 +213,7 @@ test("a refused preview says why and cannot be imported", async () => {
     true,
   );
   assert.deepEqual(items(q("#ws-import-error")), [
-    "Repository ELSE00BB belongs to another workspace on this server; a workspace cannot be copied within one server",
+    "Repository ELSE00BB cannot be imported here",
     "The free plan allows 1 repositories, and this import would make 2",
   ]);
   assert.equal(button.disabled, true);

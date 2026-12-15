@@ -1684,9 +1684,7 @@ export function createFakeApi({
       };
       if (!here) p.added.push(one);
       else if ((here.workspace || "default") !== slug)
-        p.refused.push(
-          `repository ${r.hash} belongs to another workspace on this server; a workspace cannot be copied within one server`,
-        );
+        p.refused.push(`repository ${r.hash} cannot be imported here`);
       else {
         p.replaced.push(one);
         if (!replace) {
