@@ -1,29 +1,30 @@
 /* Design tokens: the colours, radii, spacing, type sizes and shadows of the light and dark themes. */
 
 :root {
-  /* A card table: the board is felt, every card is paper, ink is a bottle
-     green that reads as printed rather than glowing; hue is kept for what a
-     status means, so a blocked card is the loudest thing on the table. */
-  --bg: #d2dbd0;
-  --ink: #17221b;
-  --muted: #3e4a42;
-  --faint: #5f6b63;
-  --quiet: #46524a;
-  --card: #fffffd;
+  /* Graphite and white cards: the board is a cool grey desk, every card is
+     plain white stock, the ink is near-black and the primary action is drawn
+     in that same ink. No brand hue: colour is kept for what a status means,
+     so a blocked card is the loudest thing on the desk. */
+  --bg: #e4e6e9;
+  --ink: #1c1f24;
+  --muted: #454a52;
+  --faint: #5c626b;
+  --quiet: #50565e;
+  --card: #ffffff;
   --raised: #ffffff;
-  --card-back: #1f4a35;
-  --edge: #5a675d;
+  --card-back: #1c1f24;
+  --edge: #626872;
   --sheet: color-mix(in srgb, var(--edge) 16%, var(--card));
-  --alarm: #9c2219;
-  --landed: #22663c;
-  --epic: #6a3c96;
-  --story: #1c6474;
-  --queued: #7d4f00;
+  --alarm: #a8241c;
+  --landed: #1d653a;
+  --epic: #663b9a;
+  --story: #1b6072;
+  --queued: #764b00;
   --on-accent: #ffffff;
-  --panel: #c3cec1;
-  --panel-hot: #b6c3b4;
-  --panel-ring: #4c5e50;
-  --picked-face: #eef4ee;
+  --panel: #d6d9dd;
+  --panel-hot: #caced3;
+  --panel-ring: #4d535c;
+  --picked-face: #f0f1f3;
   --radius-xs: 0.15rem;
   --radius-sm: 0.25rem;
   --radius-md: 0.375rem;
@@ -72,11 +73,11 @@
     calc(100vw - 3rem)
   );
   --board-group: calc(6 * var(--pile-w) + 5 * var(--board-gap));
-  /* Shadows are cast by paper on felt: a tight contact line where the card
-     touches the cloth, then a soft, low spread, tinted with the felt's own
-     green-black rather than grey. Picking a card up trades the contact line
-     for a long, offset shadow; the higher it goes, the softer it falls. */
-  --shade: 22 38 28;
+  /* Shadows are cast by a card on the desk: a tight contact line where it
+     touches, then a soft, low spread, tinted with the graphite's own
+     blue-black. Picking a card up trades the contact line for a long, offset
+     shadow; the higher it goes, the softer it falls. */
+  --shade: 18 22 30;
   --tile-shadow:
     0 1px 0 rgb(var(--shade) / 0.14), 0 1px 3px rgb(var(--shade) / 0.12),
     0 6px 12px -8px rgb(var(--shade) / 0.3);
@@ -87,7 +88,7 @@
     0 10px 16px -8px rgb(var(--shade) / 0.3),
     0 28px 48px -18px rgb(var(--shade) / 0.5);
   --bar-shadow: 0 8px 18px -16px rgb(var(--shade) / 0.5);
-  /* A card pressed flat onto the cloth as it is set down. */
+  /* A card pressed flat onto the desk as it is set down. */
   --press-shadow: 0 1px 0 rgb(var(--shade) / 0.22);
   --toast-edge: 0 0 0 1px color-mix(in srgb, var(--edge) 22%, transparent);
   --deal-shadow: 0 0.75rem 1.5rem -0.75rem rgb(var(--shade) / 0.45);
@@ -96,8 +97,8 @@
   --stack-story: 0 10px 0 -5px var(--sheet), 0 10px 0 -4px var(--edge);
   --stack-epic:
     var(--stack-story), 0 19px 0 -9px var(--sheet), 0 19px 0 -8px var(--edge);
-  --scrim: rgb(15 26 19 / 0.45);
-  --scrim-strong: rgb(15 26 19 / 0.55);
+  --scrim: rgb(14 17 22 / 0.45);
+  --scrim-strong: rgb(14 17 22 / 0.55);
   /* An avatar's colour turns with the person's --hue (0-360): mixing this
      colour with itself the long way round the hue wheel lands on that hue,
      at the same saturation and lightness. */
@@ -109,25 +110,27 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #101a14;
-    --ink: #e2e9e3;
-    --muted: #a7b4ab;
-    --faint: #85928a;
-    --quiet: #9aa79f;
-    --card: #1b2820;
-    --raised: #24352b;
-    --card-back: #a9d7b8;
-    --edge: #87968c;
-    --alarm: #ff8b7e;
-    --landed: #7fd09a;
-    --epic: #c9a9ef;
-    --story: #7fc6d4;
-    --queued: #ecb35c;
-    --on-accent: #101a14;
-    --panel: #16221b;
-    --panel-hot: #203027;
-    --panel-ring: #a3b5a8;
-    --picked-face: #213128;
+    /* At night the desk goes near-black and each card is a lighter graphite
+       sheet above it, so the cards stay the brightest surface on screen. */
+    --bg: #15171a;
+    --ink: #e8eaed;
+    --muted: #b4b9c0;
+    --faint: #9aa0a8;
+    --quiet: #a9aeb6;
+    --card: #2a2e33;
+    --raised: #33383e;
+    --card-back: #e8eaed;
+    --edge: #8d939b;
+    --alarm: #ff8f85;
+    --landed: #7fd4a2;
+    --epic: #cbadf2;
+    --story: #84cad8;
+    --queued: #f0b75e;
+    --on-accent: #15171a;
+    --panel: #1c1f23;
+    --panel-hot: #25292e;
+    --panel-ring: #a9afb7;
+    --picked-face: #353b42;
     --shade: 0 0 0;
     --tile-shadow:
       0 1px 0 rgb(0 0 0 / 0.5), 0 2px 4px rgb(0 0 0 / 0.35),
@@ -139,54 +142,5 @@
       0 12px 18px -8px rgb(0 0 0 / 0.55), 0 32px 52px -18px rgb(0 0 0 / 0.8);
     --bar-shadow: 0 10px 20px -16px rgb(0 0 0 / 0.8);
     --press-shadow: 0 1px 0 rgb(0 0 0 / 0.6);
-    /* The paper a card is printed on at night: the light theme's ink on a
-       dimmed sheet (see the card rule below). */
-    --paper-bg: #d2dbd0;
-    --paper-ink: #17221b;
-    --paper-muted: #3e4a42;
-    --paper-faint: #5f6b63;
-    --paper-quiet: #46524a;
-    --paper-card: #dfe1d9;
-    --paper-raised: #eceee7;
-    --paper-card-back: #1f4a35;
-    --paper-edge: #5a675d;
-    --paper-alarm: #9c2219;
-    --paper-landed: #1f5f38;
-    --paper-epic: #63388c;
-    --paper-story: #1a5e6d;
-    --paper-queued: #744900;
-    --paper-on-accent: #ffffff;
-    --paper-panel: #cbd2c8;
-    --paper-panel-hot: #bec7bc;
-    --paper-picked-face: #d6e2d6;
-  }
-
-  /* At night the table goes dark but the cards stay paper, dimmed: they are
-     what the eye is here for. Inside a card the light theme's ink and hues
-     apply again, so its text, marks and tips read as they do by day. */
-  .board-card,
-  .blocked-row,
-  .flip-ghost {
-    --bg: var(--paper-bg);
-    --ink: var(--paper-ink);
-    --muted: var(--paper-muted);
-    --faint: var(--paper-faint);
-    --quiet: var(--paper-quiet);
-    --card: var(--paper-card);
-    --raised: var(--paper-raised);
-    --card-back: var(--paper-card-back);
-    --edge: var(--paper-edge);
-    --alarm: var(--paper-alarm);
-    --landed: var(--paper-landed);
-    --epic: var(--paper-epic);
-    --story: var(--paper-story);
-    --queued: var(--paper-queued);
-    --on-accent: var(--paper-on-accent);
-    --panel: var(--paper-panel);
-    --panel-hot: var(--paper-panel-hot);
-    --picked-face: var(--paper-picked-face);
-    color: var(--ink);
-    /* Native controls in a card (a row's checkbox) are drawn for paper too. */
-    color-scheme: light;
   }
 }

@@ -206,15 +206,16 @@ repository first.
 
 ## Look
 
-The board follows the system's light or dark setting and is drawn as a card table: the board is felt, the columns
-are recessed into it and every card is paper, so the cards are the brightest thing on screen. At night the table
-goes dark but the cards stay paper, dimmed, with the daytime ink inside them. Ink and buttons are a bottle green;
-colour is kept for what a status means, so a blocked card is the loudest thing in view.
+The board follows the system's light or dark setting and is drawn in graphite: the board is a cool grey desk, the
+columns are set a shade darker into it and every card is plain white, so the cards are the brightest thing on screen.
+At night the desk goes near-black and each card is a lighter graphite sheet above it. Ink and the primary button are
+near-black (light grey at night), with no brand hue; colour is kept for what a status means, so a blocked card is the
+loudest thing in view.
 
-Cards move with their shadow. Under the pointer a card rises off the cloth and its shadow lengthens; picked up to
-drag, it grows a little, turns slightly and casts the long shadow of a card held above the table, leaving an empty
+Cards move with their shadow. Under the pointer a card rises off the desk and its shadow lengthens; picked up to
+drag, it grows a little, turns slightly and casts the long shadow of a card held above the desk, leaving an empty
 print where it was. A card that moves on a live change is carried to its new place, and a card set down presses
-onto the cloth before it rests. With reduced motion set in the system, none of it animates.
+onto the desk before it rests. With reduced motion set in the system, none of it animates.
 
 ## CardOut admin panel
 

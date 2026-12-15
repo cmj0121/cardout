@@ -2,18 +2,18 @@
   <title>CardOut</title>
   <style>
     .face { fill: #ffffff; }
-    .edge { fill: #b7c2b6; }
-    .deck { fill: #1f4a35; }
-    .mark { fill: #1f4a35; }
+    .edge { fill: #c4c8ce; }
+    .deck { fill: #1c1f24; }
+    .mark { fill: #1c1f24; }
     @media (prefers-color-scheme: dark) {
-      .face { fill: #dfe1d9; }
-      .edge { fill: #6d7a70; }
-      .deck { fill: #a9d7b8; }
-      .mark { fill: #1f4a35; }
+      .face { fill: #e8eaed; }
+      .edge { fill: #4a5058; }
+      .deck { fill: #8d939b; }
+      .mark { fill: #15171a; }
     }
   </style>
-  <path class="deck" fill="#1f4a35" d="M11.5 14H42.5A5.5 5.5 0 0 1 48 19.5V54.5A5.5 5.5 0 0 1 42.5 60H11.5A5.5 5.5 0 0 1 6 54.5V19.5A5.5 5.5 0 0 1 11.5 14Z"/>
-  <path class="edge" fill="#b7c2b6" d="M21.5 4H52.5A5.5 5.5 0 0 1 58 9.5V44.5A5.5 5.5 0 0 1 52.5 50H21.5A5.5 5.5 0 0 1 16 44.5V9.5A5.5 5.5 0 0 1 21.5 4Z"/>
+  <path class="deck" fill="#1c1f24" d="M11.5 14H42.5A5.5 5.5 0 0 1 48 19.5V54.5A5.5 5.5 0 0 1 42.5 60H11.5A5.5 5.5 0 0 1 6 54.5V19.5A5.5 5.5 0 0 1 11.5 14Z"/>
+  <path class="edge" fill="#c4c8ce" d="M21.5 4H52.5A5.5 5.5 0 0 1 58 9.5V44.5A5.5 5.5 0 0 1 52.5 50H21.5A5.5 5.5 0 0 1 16 44.5V9.5A5.5 5.5 0 0 1 21.5 4Z"/>
   <path class="face" fill="#ffffff" d="M21.5 6.3H52.5A3.2 3.2 0 0 1 55.7 9.5V44.5A3.2 3.2 0 0 1 52.5 47.7H21.5A3.2 3.2 0 0 1 18.3 44.5V9.5A3.2 3.2 0 0 1 21.5 6.3Z"/>
-  <path class="mark" fill="#1f4a35" fill-rule="evenodd" d="M51.12 16.16A16.2 16.2 0 1 0 51.12 37.84L44.73 32.09A7.6 7.6 0 1 1 44.73 21.91Z"/>
+  <path class="mark" fill="#1c1f24" fill-rule="evenodd" d="M51.12 16.16A16.2 16.2 0 1 0 51.12 37.84L44.73 32.09A7.6 7.6 0 1 1 44.73 21.91Z"/>
 </svg>
