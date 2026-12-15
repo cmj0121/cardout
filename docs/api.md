@@ -99,8 +99,9 @@ bug or empty goal in another status or held by an agent, `invalid` for an epic o
 `blocked`, `0` when none; epics and stories are not counted. `blocked` lists the repo's blocked tasks and bugs in
 rank order, each with `key`, `subject`, and the `reason` and `at` of its last move to `blocked` (`""` and `null`
 when none is recorded); `[]` when none is blocked.
-`session` returns `{"authEnabled": true, "user": {"login", "name", "avatarUrl"}}`, `user` being `null` when nobody is
-signed in. `github/repos` returns `{repos, nextPage}`: each repository's `fullName`, `url`, `private`, `description`,
+`session` returns `{"authEnabled": true, "user": {"login", "name", "avatarUrl", "admin"}}`, `user` being `null` when
+nobody is signed in, and `admin` telling whether they are a [CardOut admin](#cardout-admins), always `false` outside
+service mode. `github/repos` returns `{repos, nextPage}`: each repository's `fullName`, `url`, `private`, `description`,
 `pushedAt` and `imported` (its hash when it is already on the board, else `null`), and `nextPage` `null` on the last
 page. `github/import` takes 1 to 50 distinct names and returns `{results}`, one per name with `fullName`, `status`
 (`created`, `linked`, `exists` or `error`), `repo` and `message` (why it failed, else `null`).
@@ -260,13 +261,16 @@ and `rulesSource` (`remote` or `agent`), `rulesSyncedBy` and `rulesSyncedAt` say
 merge checker's last read and `nextCheckAt` that time plus the rules' merge interval; both are null when the server
 never checked the repository or cannot read it. `needsRelink` is true for a repository a
 [workspace import](#import) brought in while the workspace had no GitHub App installation: the file carries
-no token, so set one or link the App; the server's first successful read clears it.
+no token, so set one or link the App; the server's first successful read clears it. `linkDeactivated` is true while
+the repository is linked to the GitHub sign-in of a [deactivated user](modes.md#deactivating-a-user): its
+`tokenSource` is then `none` and it reads without a token, and the link may be replaced.
 
 `link-login` needs a board session (`401` without one, `404` while GitHub sign-in is off) and links a
 `github.com` repository that has no token to the signed-in account, as an import does. It first reads the
 repository with the account's token: `invalid` when that token cannot read it, `conflict` when the repository has a
-token of its own, which is never replaced. It then reads the repository again and returns it. An import of a
-repository already on the board links it the same way when it has no token, with the status `linked`.
+token of its own, which is never replaced, or is linked to another account that is not deactivated. It then reads
+the repository again and returns it. An import of a repository already on the board links it the same way when it has
+no token, with the status `linked`.
 
 `PATCH /repos/:hash` with `name` renames the repository on the board only; its hash and card keys stay. The name is
 trimmed and at most 200 characters; an empty one goes back to `owner/repo` from the URL (`invalid` for an old repo
@@ -416,6 +420,56 @@ plans answer `conflict`. `PUT /admin/w/:slug/plan` puts workspace `:slug` on `{"
 the board (a session, sent with an `Origin` except on `GET` and `HEAD`): the bearer token, an agent token and anyone
 who is not an admin, a workspace's owner included, answer `forbidden`. Each admin action is in the audit log (below).
 
+### CardOut admins
+
+In service mode the admin routes also read the whole server and deactivate its users (see
+[CardOut admins](modes.md#cardout-admins)); outside it these routes answer `not_found`. They refuse whom the plan
+routes refuse, and no answer holds a token, a card, an owner's email address or a repository's rules.
+
+| Endpoint                           | Does                                                                          |
+| ---------------------------------- | ----------------------------------------------------------------------------- |
+| `GET /admin/overview`              | Counts users, workspaces, repositories, cards, sessions and agent tokens.     |
+| `GET /admin/users`                 | Lists everyone who has signed in: `?state=active` or `deactivated`.           |
+| `GET /admin/users/:id`             | One user, with their workspaces and the repositories borrowing their sign-in. |
+| `POST /admin/users/:id/deactivate` | Deactivates the user.                                                         |
+| `POST /admin/users/:id/reactivate` | Undoes that.                                                                  |
+| `POST /admin/users/:id/signout`    | Ends every session of the user: `{"ended": n}`.                               |
+| `GET /admin/repos`                 | Lists every workspace's repositories: `?workspace=<slug>`, `?status=`.        |
+| `GET /admin/workspaces`            | Lists the workspaces with their plan, usage, state and owners.                |
+| `GET /admin/plans`                 | Lists the plans with their limits and how many `workspaces` are on each.      |
+| `GET /admin/alerts`                | Names the alert channels that are on: `{"channels": ["slack", "telegram"]}`.  |
+| `POST /admin/alerts/test`          | Sends each channel a test message once and answers each one's result.         |
+
+The three lists answer `{"<users|repos|workspaces>": [...], "total": n}`, `total` being how many rows the filters keep.
+`?limit=` (1 to 200, default 50) and `?offset=` pick the page; `?q=`, at most 200 characters, keeps the rows holding its
+text, ignoring case, in a user's login or name, a repository's name or URL, or a workspace's slug or name.
+
+A user is `{userId, login, name, avatarUrl, firstSignInAt, lastSignInAt, deactivatedAt, deactivatedBy, sessions,
+agentTokens}`, the last two counting the live ones; the list and the detail add `protected`, true for the CardOut
+admins and the server's owner. `:id` is the GitHub user id. `userId` is `0` for an account from before version 18
+that has not signed in since: no route but the list reaches it. The sign-in times are `null` until the first sign-in
+after version 40. The detail adds `workspaces`, `[{slug, name, role, soleOwner}]`, `soleOwner` being true when no
+other owner of it is active, and `borrowing`, `[{hash, name, workspace}]`, the repositories that read with the user's
+sign-in, or would again once they are reactivated.
+
+`deactivate` and `reactivate` answer the user, and change nothing when they already are; `deactivate` answers `conflict`
+for a protected user, the caller included, and for anyone while the server's owner has never signed in. A user
+nobody knows answers `not_found`.
+
+A repository is `{hash, name, url, workspace, readStatus, lastReadError, lastCheckAt, tokenSource, linkDeactivated}`, as
+in [Repositories](#repositories), with `workspace` `default` for that one. A workspace is its `GET /plan` body with
+`name`, `createdAt` and `owners`, their logins. A plan is `{name, maxRepos, maxMembers, maxCards, builtin, workspaces}`;
+a `PUT` of a plan that leaves a limit out removes it, so send back the ones listed.
+
+`GET /admin/alerts` names the [alert channels](modes.md#alerts) that are on, `[]` when none is, and never their
+settings. `POST /admin/alerts/test` sends each of them, at once and once, a message saying it is a test and which admin
+asked for it, waiting at most 5 seconds for each, and answers `{"results": [{"channel", "ok", "reason"}]}`; `reason` is
+`""` when the message went through, else `refused` (the channel turned it down: a wrong webhook, token or chat),
+`rate_limited` (the channel answered `429`), `timeout` or `unreachable` (no answer, or a server error). With no channel
+on it answers `conflict`, naming the settings. The server takes one test every 10 seconds, whichever admin asks: a
+repeat within them answers `429 rate_limited` with `Retry-After` in seconds. Each test writes an `alerts.test` row to
+the server-wide audit log.
+
 ### Audit log
 
 Every change to a workspace's members and roles, repository grants, agent tokens (never their values), GitHub App
@@ -438,7 +492,9 @@ page, and `next` is `null` on the last. A member, a viewer and an agent token an
 The server's own changes, at start or on schedule, have the actor `{kind: "system", name: "cardout"}`.
 
 `GET /admin/audit` answers a CardOut admin, as the other admin routes, with the server-wide rows in the same shape:
-`plan.set` and `workspace.delete`, which outlive the workspace they name.
+`plan.set`, `plan.assign` (in the workspace's own log too) and `workspace.delete`, which outlive the workspace they
+name, `user.deactivate`, `user.reactivate` and `user.signout` (with how many `sessions` it ended), and `alerts.test`
+(the `results` of the test, without a channel's settings).
 
 ### Export
 

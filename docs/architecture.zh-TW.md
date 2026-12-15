@@ -112,6 +112,9 @@ Workspace 收納儲存庫與它們的 card。每台伺服器都有 `default`，�
   token（見[以 GitHub App 取代個人 token](modes.zh-TW.md#以-github-app-取代個人-token)）。
 - **方案**限制每個 workspace 的儲存庫、成員與 card 數量，rate limit 限制請求數（見
   [方案與 rate limit](modes.zh-TW.md#方案與-rate-limit)）。
+- **CardOut 管理員**照管整個伺服器而不是某個 workspace，也不是 workspace 的 `admin`：他們定義方案，並在 service 模式下
+  於看板的管理面板查看所有使用者、儲存庫與 workspace、一次在所有地方停用某位使用者，也可以透過 Slack 或 Telegram 收到
+  通知（見 [CardOut 管理員](modes.zh-TW.md#cardout-管理員)）。
 - **一次 agent 執行可處理**其 token 所屬 workspace 的多個儲存庫，各自在 `cardout clone` 記錄的本機 clone 中進行（見
   [多個儲存庫](agents.zh-TW.md#多個儲存庫)）。
 
@@ -126,7 +129,7 @@ Workspace 收納儲存庫與它們的 card。每台伺服器都有 `default`，�
 | `internal/store/migrations`     | 資料庫 schema 的 migration，每種資料庫一個資料夾；`serve` 啟動時執行。            |
 | `internal/gitsrc`               | 讀取儲存庫的 remote：GitHub REST API，其他 host 則用 `git` 執行檔。               |
 | `internal/secret`               | 以 workspace 的 data key 加密 token，key 由 `CARDOUT_SECRET` 封裝。               |
-| `internal/app`                  | Use case 與背景工作：merge 檢查、issue 同步、憑證與事件。                         |
+| `internal/app`                  | Use case 與背景工作：merge 檢查、issue 同步、憑證、事件與通知。                   |
 | `internal/ui/server`            | 以下方的 `ui` package 組裝 HTTP 伺服器、執行它並設定它的 gate。                   |
 | `internal/ui/httpapi`           | 看板在 `/api/v1` 下的 JSON API。                                                  |
 | `internal/ui/mcpapi`            | MCP 端點與它的工具。                                                              |
@@ -170,7 +173,7 @@ Workspace 收納儲存庫與它們的 card。每台伺服器都有 `default`，�
 
 - **`cmd`** 解析命令列與環境變數、開啟 store，並把各層接在一起；指令本身不含看板的邏輯。
 - **`ui`** 是外部進入的所有入口：把 HTTP 請求、MCP 工具呼叫或 webhook 轉成對下層的呼叫，並決定誰可以這麼做。
-- **`app`** 放伺服器自行執行或跨多個 adapter 的工作：檢查 merge、同步 issue、挑選儲存庫的憑證、發布變更與結算方案。
+- **`app`** 放伺服器自行執行或跨多個 adapter 的工作：檢查 merge、同步 issue、挑選儲存庫的憑證、發布變更、結算方案與通知 CardOut 管理員。
 - **`core`** 是以純 Go 寫成的看板規則：card 是什麼、哪個狀態可以接在哪個之後、card 如何巢狀與相依、看板檔案格式，
   以及上方每一層回報的錯誤。
 - **Adapter** 負責接觸 process 之外的東西：`store` 是資料庫（它的 interface 使用 `core` 的型別，由 `sqlstore` 實作），

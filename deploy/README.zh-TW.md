@@ -35,7 +35,9 @@ client 位址與 scheme。
 兩者都從環境變數讀取設定，從不使用 flag，因此 secret 不會出現在行程列表中：
 `CARDOUT_SECRET`（至少 32 bytes，例如 `openssl rand -hex 32`）、`CARDOUT_DB_DRIVER`（`sqlite` 為預設值，
 或 `postgres`）、`CARDOUT_DB_DSN`（預設為 `cardout.db`）、選用的 `CARDOUT_GITHUB_*` 登入設定，
-以及 [service 模式](#service-模式)下的 `CARDOUT_TOKEN` 與 `CARDOUT_OWNER`。
+以及 [service 模式](#service-模式)下的 `CARDOUT_TOKEN`、`CARDOUT_OWNER` 與選用的管理員通知
+`CARDOUT_ALERT_SLACK_WEBHOOK`、`CARDOUT_ALERT_TELEGRAM_TOKEN` 搭配 `CARDOUT_ALERT_TELEGRAM_CHAT`
+（[通知](../docs/modes.zh-TW.md#通知)），`compose.yaml` 也會把它們從 `.env` 傳入。
 相對路徑的 `CARDOUT_DB_DSN` 與 `--data-dir` 以服務的工作目錄為基準解析。
 
 有預設值的設定也一樣：`CARDOUT_WORKSPACES_PER_USER` 與 `CARDOUT_GIT_HOSTS`
@@ -45,13 +47,14 @@ client 位址與 scheme。
 `compose.yaml` 會把它們從 `.env` 逐一傳入 container，未設定或留空的維持預設值；
 [`.env.example`](../.env.example) 列出全部。
 
-## 停止最多需要 10 秒
+## 停止最多需要 14 秒
 
 收到 SIGTERM 時，cardout 會先 drain 5 秒（`/readyz` 回應 503 `draining`，新的事件串流會被拒絕，
-其他請求照常服務），接著最多花 5 秒優雅關閉。第二個訊號會跳過剩下的 drain。兩個範例都在強制終止前預留
+其他請求照常服務），接著最多花 5 秒優雅關閉；設定了管理員通知時，仍在佇列中的通知再有最多 4 秒。第二個訊號會跳過剩下的
+drain。兩個範例都在強制終止前預留
 15 秒（`TimeoutStopSec=15`、`ExitTimeOut 15`），`compose.yaml` 也設定了 `stop_grace_period: 15s`。
 直接使用 `docker run` 時，請加上 `--stop-timeout 15`（或使用 `docker stop -t 15`）：Docker 預設的 10 秒
-恰好等於 drain 加上關閉的時間，沒有任何餘裕。Drain 只在輪詢 `/readyz` 的 load balancer 後方才有幫助。
+恰好等於 drain 加上關閉的時間，沒有任何餘裕，也不留時間給通知。Drain 只在輪詢 `/readyz` 的 load balancer 後方才有幫助。
 
 ## 備份與還原
 

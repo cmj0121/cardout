@@ -248,8 +248,9 @@ its [workspaces](#workspaces):
   then claimed by someone else, a verified email cannot. The callback reads the account's emails from GitHub and
   admits it as the owner when one of them equals `CARDOUT_OWNER`, compared case-insensitively, and is verified. The
   owner always owns the `default` workspace, and their sign-in lists them among its members.
-- Any other account signs in when it is a member of at least one workspace, or when it may create one (PostgreSQL,
-  and `CARDOUT_WORKSPACES_PER_USER` above `0`); else it gets
+- Any other account signs in when it is a member of at least one workspace, when it may create one (PostgreSQL,
+  and `CARDOUT_WORKSPACES_PER_USER` above `0`), or when it is listed in `CARDOUT_ADMINS` (see
+  [CardOut admins](#cardout-admins)); else it gets
   `403 forbidden: this account is not a member of any workspace on this server`, before any token or session is
   stored. This is checked again on every request, so removing a member from their last workspace signs them out.
   On SQLite, or with `CARDOUT_WORKSPACES_PER_USER=0`, a server whose owner added no members signs in only its owner,
@@ -864,9 +865,11 @@ bin/cardout migrate down-to 3
 Going down to 3 drops the GitHub accounts, the sessions and the link from imported repositories to the account, so
 repositories imported from GitHub lose their token. Add a token again in **Repo setup** for each private one.
 
-The current table version is 25 (above, and [Workspaces](#workspaces)). Versions 8 to 25 each add columns, a table
-or a policy; going down past one drops what it added, with its values. For a release from before version N, go down
-to N − 1:
+The current table version is 40. Versions from 8 on each add columns, a table or a policy, or rewrite stored values;
+going down past one drops what it added, with its values. For a release from before version N, go down to N − 1. The
+table names the versions up to 25 (see also [Workspaces](#workspaces)), and 40, which takes the deactivations with it:
+a deactivated user may sign in again after `down-to 39`. On PostgreSQL, back the database up (`pg_dump`, see
+[Backup and restore](#backup-and-restore)) before you upgrade to version 40, since `make up` snapshots SQLite only.
 
 | Version | Adds                                                                               |
 | ------- | ---------------------------------------------------------------------------------- |
@@ -888,6 +891,7 @@ to N − 1:
 | 23      | The member beside an agent in the rules log.                                       |
 | 24      | Plans.                                                                             |
 | 25      | The GitHub App installation linked to each workspace.                              |
+| 40      | Everyone who signed in, whether they are deactivated, and the admins' user ids.    |
 
 ```sh
 bin/cardout migrate down-to 7
@@ -1191,15 +1195,16 @@ Every workspace is on a plan bounding its repositories, members and cards (see [
 drops them. CardOut admins define more plans and move workspaces between them; requests are limited per minute.
 Each setting is read from the environment or `.env`:
 
-| Setting                        | Value                                                                           |
-| ------------------------------ | ------------------------------------------------------------------------------- |
-| `CARDOUT_ADMINS`               | Comma-separated GitHub logins of the CardOut admins; unset, the server's owner. |
-| `CARDOUT_GRACE_DAYS`           | Days a workspace over its plan stays writable before it turns read only;        |
-|                                | default `14`, `0` for none.                                                     |
-| `CARDOUT_RATE_LIMIT_TOKEN`     | Requests per minute of one credential (agent token, bearer token or session's   |
-|                                | account); default `600`.                                                        |
-| `CARDOUT_RATE_LIMIT_WORKSPACE` | Requests per minute to one workspace, in service mode; default `3000`.          |
-| `CARDOUT_RATE_LIMIT_IP`        | Requests per minute from one address without a credential; default `120`.       |
+| Setting                        | Value                                                                          |
+| ------------------------------ | ------------------------------------------------------------------------------ |
+| `CARDOUT_ADMINS`               | Comma-separated GitHub logins of the [CardOut admins](#cardout-admins); unset, |
+|                                | the server's owner.                                                            |
+| `CARDOUT_GRACE_DAYS`           | Days a workspace over its plan stays writable before it turns read only;       |
+|                                | default `14`, `0` for none.                                                    |
+| `CARDOUT_RATE_LIMIT_TOKEN`     | Requests per minute of one credential (agent token, bearer token or session's  |
+|                                | account); default `600`.                                                       |
+| `CARDOUT_RATE_LIMIT_WORKSPACE` | Requests per minute to one workspace, in service mode; default `3000`.         |
+| `CARDOUT_RATE_LIMIT_IP`        | Requests per minute from one address without a credential; default `120`.      |
 
 `0` turns a rate limit off. Each limit is a bucket that refills evenly over the minute, kept in the server's memory;
 past it a request answers `429` with `Retry-After`. In service mode a request refused with `401` for a missing or
@@ -1209,6 +1214,99 @@ outside service mode, is a local client: a loopback peer that does not ask for t
 mode, sends no forwarding header, so a proxy on the same host is limited. Behind a trusted proxy (`--trusted-proxy`)
 an address is the last one the proxy adds to `X-Forwarded-For`. The admin routes take only an admin signed in on the
 board, never the bearer or an agent token, and each admin action is written to the audit log (see [Audit log](api.md#audit-log)).
+
+### CardOut admins
+
+A CardOut admin looks after the whole server: its [plans](#plans-and-rate-limits) and, in service mode, its users,
+repositories and workspaces, which they read and whose users they deactivate through the admin API (see
+[API](api.md#cardout-admins)). The admins are the GitHub logins in `CARDOUT_ADMINS`, or the server's owner while that
+is unset; with it set, the owner is an admin only when listed.
+
+In service mode a listed admin may always sign in, as a member of no workspace too. Being an admin gives no access to
+a workspace: its repositories and cards stay its members'.
+
+A login can be renamed and then taken by someone else, so each listed login is pinned to one GitHub user id, kept in
+the database, and only that user is the admin, whatever they are called later. The server asks GitHub for the id at
+the first start that lists the login, and logs `admin pinned to a GitHub user id` with the `login`, the `user` id and
+its `source`:
+
+- **GitHub has no such account:** nobody is admin by that login, the server logs a warning, and a later start asks again.
+- **GitHub does not answer within 5 seconds, or refuses (a rate limit):** nobody is admin by that login, nor becomes one
+  by signing in with it, the server logs an error naming the login, and a later start asks again. The account stored
+  here under the login does not stand in: it may have been renamed since and its login taken by someone else.
+- **An enterprise's managed user** (`name_shortcode`): GitHub may hide the account, so the server cannot tell a hidden
+  login from a mistyped one. When GitHub shows no such account or does not answer, the account stored here under the
+  login is pinned, or else the first one to sign in with it. Check the shortcode, which only your enterprise may hold,
+  and compare the `user` id of that log line with the person's: a mistyped login is pinned to whoever first signs in
+  with it.
+
+Taking a login off the list drops its pin at the next start, and so ends their being an admin.
+
+#### Deactivating a user
+
+Deactivating a user shuts them out of the whole server at once, in every workspace:
+
+- Their sessions end, and signing in again goes back to the sign-in page, which says the account is deactivated.
+- Their agent tokens, OAuth access tokens included, answer `401`, and their open event streams and `card_wait` calls end.
+- Repositories that borrow their GitHub sign-in read without a token. A public one goes on, and a private one turns
+  unreadable, until its workspace gives it a token of its own, links its GitHub App installation, or links another
+  member's sign-in in place of theirs. Reads without a token share one GitHub rate limit for the whole server (60
+  requests an hour per address), so prefer a GitHub App or a repository's own token over leaving several without one.
+
+Nothing is deleted: reactivating them brings back the tokens and the borrowed sign-in, and they sign in again for a new
+session. Forgetting the GitHub token, or a new login on GitHub, does not get around it, as the user is kept by their
+GitHub user id. They stay a member of their workspaces, also of one only they own, which is then without an active
+owner; the user's detail names those and the borrowing repositories beforehand. The server's own bearer token
+(`CARDOUT_TOKEN`) is not a user's and keeps working.
+
+An admin and the server's owner cannot be deactivated: take an admin off `CARDOUT_ADMINS` first. Until the owner has
+signed in once nobody can be, as the server does not know yet who the owner is. Signing a user out everywhere ends
+their sessions alone.
+
+Version 40 adds the users and the pinned ids, and lists everyone with an account or an agent token from before it;
+`down-to 39` drops them, and with them every deactivation.
+
+#### Alerts
+
+In service mode the server can tell the admins, over Slack, Telegram or both, what they would otherwise have to look
+up in the panel. Each event is one message to every channel set:
+
+- an admin signs in (with no `CARDOUT_ADMINS`, the owner);
+- a new user signs in for the first time (not someone with an account from before version 40);
+- new repositories: one added on the board or the API, registered with the MCP tool `repo_register`, or created by a
+  GitHub import or a workspace import, one message per import however many it brings;
+- a user is deactivated or reactivated, with the admin who did it;
+- a workspace turns read only, over its plan past its grace period.
+
+New users, new repositories and workspaces turning read only wait 5 seconds for more of their kind, which then go out
+in the same message, so a burst of them neither floods the channel nor pushes the other events out of the queue. Each
+message begins with the server's `--public-url`, to tell several servers apart. Logins, workspace slugs and repository
+and agent names come from users, so each is in double quotes with no link, mention or bot command in it: an `http:` or
+`https:` scheme reads `hxxp`, `://` reads `[:]//`, each dot or dot lookalike (such as `。`) `[.]`, `@` reads `[@]` and a
+`/` that starts a word `[/]`.
+
+| Setting                        | Meaning                                                                      |
+| ------------------------------ | ---------------------------------------------------------------------------- |
+| `CARDOUT_ALERT_SLACK_WEBHOOK`  | The `https://` URL of a Slack incoming webhook                               |
+| `CARDOUT_ALERT_TELEGRAM_TOKEN` | A Telegram bot's token, from @BotFather; needs `CARDOUT_ALERT_TELEGRAM_CHAT` |
+| `CARDOUT_ALERT_TELEGRAM_CHAT`  | The chat id (such as `-1001234567890`) or `@channel` the bot posts to        |
+
+They are read from the environment or `.env` only. The webhook URL and the bot token are secrets: the server removes
+them from its environment at start, and they appear in no log line, error or API answer; a failed send is logged with
+its channel and a reason (`refused`, `rate_limited`, `timeout` or `unreachable`) alone. A Telegram token without its
+chat, or a chat without its token, a token not in @BotFather's `<bot id>:<secret>` form, or a webhook that is not
+`https://`, stops the server at start. Outside service
+mode they are off, with a warning. The admin panel's **Alerts** tab shows which channels are on and sends each a test
+message with **Send a test** (see [Web board](board.md#cardout-admin-panel)).
+
+The messages carry logins, workspace slugs and repository names, private repositories' too, so they leave the server
+for Slack's or Telegram's: set a channel only where those may go.
+
+Sending never holds a request up: messages wait in a bounded queue for one background sender, which gives each request
+10 seconds, retries a failure twice, waits out a `429`'s `Retry-After` of up to 30 seconds, and drops a message it
+cannot send, logged. A full queue drops the new event, logged with the count dropped at most once a minute. At stop
+the sender gets up to 4 seconds, after the HTTP server and once the database is closed and the leader lock released,
+to send what is left.
 
 ### Export and import a workspace
 
@@ -1295,10 +1393,10 @@ out of rotation before it goes away:
 - The merge check stops. A repository imported during the drain misses its first background read.
 
 After 5 seconds, or at once on a second signal, open event and `GET /mcp` streams are cancelled, running requests,
-MCP tool calls included, get up to 5 seconds to finish while the HTTP server shuts down, and the database closes.
-Allow 15 seconds before a hard kill:
-`deploy/compose.yaml` sets `stop_grace_period: 15s`, and with plain `docker run` pass `--stop-timeout 15` or use
-`docker stop -t 15`, since Docker's default 10 seconds equals drain plus shutdown. The drain helps only behind a
+MCP tool calls included, get up to 5 seconds to finish while the HTTP server shuts down, and the database closes,
+releasing the leader lock. [Admin alerts](#alerts) still queued then get up to 4 seconds. Allow 15 seconds before a
+hard kill: `deploy/compose.yaml` sets `stop_grace_period: 15s`, and with plain `docker run` pass `--stop-timeout 15` or
+use `docker stop -t 15`, since Docker's default 10 seconds equals drain plus shutdown. The drain helps only behind a
 load balancer that polls `/readyz`; the image's 30-second `HEALTHCHECK` will not notice it. In a terminal, Ctrl-C
 waits out the drain; press it twice to skip it.
 

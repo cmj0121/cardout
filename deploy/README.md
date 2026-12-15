@@ -34,8 +34,10 @@ literal such as `::1` also works.
 Both read settings from the environment, never flags, so the secret stays out of the process list:
 `CARDOUT_SECRET` (at least 32 bytes, e.g. `openssl rand -hex 32`), `CARDOUT_DB_DRIVER` (`sqlite`, the default,
 or `postgres`), `CARDOUT_DB_DSN` (default `cardout.db`), the optional `CARDOUT_GITHUB_*` sign-in settings and, in
-[service mode](#service-mode), `CARDOUT_TOKEN` and `CARDOUT_OWNER`. A relative `CARDOUT_DB_DSN` and `--data-dir`
-resolve against the service's working directory.
+[service mode](#service-mode), `CARDOUT_TOKEN`, `CARDOUT_OWNER` and the optional admin alerts,
+`CARDOUT_ALERT_SLACK_WEBHOOK` and `CARDOUT_ALERT_TELEGRAM_TOKEN` with `CARDOUT_ALERT_TELEGRAM_CHAT`
+([Alerts](../docs/modes.md#alerts)), which `compose.yaml` passes from `.env` too. A relative `CARDOUT_DB_DSN` and
+`--data-dir` resolve against the service's working directory.
 
 The same holds for the settings that have a default: `CARDOUT_WORKSPACES_PER_USER` and `CARDOUT_GIT_HOSTS`
 ([Workspaces](../docs/modes.md#workspaces)), `CARDOUT_ADMINS`, `CARDOUT_GRACE_DAYS` and the three
@@ -44,13 +46,14 @@ The same holds for the settings that have a default: `CARDOUT_WORKSPACES_PER_USE
 `compose.yaml` passes each of them from `.env` to the container, and one left unset or empty keeps its default;
 [`.env.example`](../.env.example) lists them all.
 
-## Stopping takes up to 10 seconds
+## Stopping takes up to 14 seconds
 
 On SIGTERM cardout first drains for 5s (`/readyz` answers 503 `draining`, new event streams are refused,
-other requests are still served), then shuts down gracefully for up to 5s. A second signal skips the rest of
-the drain. Both examples allow 15s before a hard kill (`TimeoutStopSec=15`, `ExitTimeOut 15`), and
-`compose.yaml` sets `stop_grace_period: 15s`. With plain `docker run`, pass `--stop-timeout 15` (or
-`docker stop -t 15`): Docker's default 10s equals drain plus shutdown and leaves no margin. The drain only helps
+other requests are still served), then shuts down gracefully for up to 5s, and with admin alerts set gives the
+alerts still queued up to 4s more. A second signal skips the rest of the drain. Both examples allow 15s before a
+hard kill (`TimeoutStopSec=15`, `ExitTimeOut 15`), and `compose.yaml` sets `stop_grace_period: 15s`. With plain
+`docker run`, pass `--stop-timeout 15` (or `docker stop -t 15`): Docker's default 10s equals drain plus shutdown
+and leaves no margin, nor time for the alerts. The drain only helps
 behind a load balancer that polls `/readyz`.
 
 ## Backup and restore

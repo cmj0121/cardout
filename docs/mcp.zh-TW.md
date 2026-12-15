@@ -142,6 +142,7 @@ workspace 中、只對 token 與其成員都能存取的儲存庫作用；唯讀
 `conflict: repository <url> already exists as <HASH>`，agent 可直接使用該 hash。私有儲存庫的 access token
 只能在看板上設定，不能透過 MCP。使用 agent token 時，儲存庫加入該 token 的 workspace，URL 是否重複也只在該 workspace
 內比對；只有 owner 或 admin 對全部儲存庫有寫入權的 token 能註冊，其他 token 回 `forbidden`。
+在 service 模式下設定了通知管道時，註冊的儲存庫也算是伺服器會[通知](modes.zh-TW.md#通知) CardOut 管理員的新儲存庫。
 
 `repo_sync` 回傳 `{repo, rules, source, rulesFile}`，有送 `defaults_yaml` 時另帶 `sources`。儲存庫有 URL 且伺服器讀得到時，伺服器會自己從預設分支讀取
 `.cardout.yaml`。`rulesFile` 說明它讀到什麼：
@@ -293,8 +294,12 @@ card 的 agent 會在每個 commit 的 trailer 旁加上 `Refs: #<number>`，並
 | 設定 `model`         | 只回傳沒有 `model`，或 `model` 與它相符（同 `card_pick` 的比對）的 card。                |
 | 時間到               | 空清單。                                                                                 |
 | 伺服器停止           | 伺服器開始[停止](modes.zh-TW.md#停止)時，立即回傳空清單。                                |
+| token 失效           | `not_found`：agent token 過期、被撤銷，或它的成員被移除或停用。                          |
 | 已有 16 個等待進行中 | `busy: too many waiters`：伺服器同時最多保留 16 個。請稍候再呼叫。                       |
 | agent token 的上限   | `busy: too many waiters`：每個 agent token 最多 4 個，每個工作區的 token 合計最多 8 個。 |
+
+等待中的呼叫每次讀取前都會檢查它的 agent token，因此失效的 token 會以 `not_found: the agent token is no longer valid`
+結束等待；[停用](modes.zh-TW.md#停用使用者)使用者時則立即結束。
 
 `auto` 會把 `rules.autoQueuedBy` 當作 `queued_by` 傳入（見[自動佇列](repo-rules.zh-TW.md#自動佇列)）。`any` 時，
 agent 排入佇列的 card 在 `auto` 中不再經人確認。手動 goal 的確認流程不變。

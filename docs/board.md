@@ -188,6 +188,40 @@ repository first.
   (`merged` or `closed`) are written back to the issue, and while that sync fails the field says why and when it
   tries again (see [Card API](api.md#issue-sync)).
 
+## CardOut admin panel
+
+In [service mode](modes.md#cardout-admins), a CardOut admin's account menu has **CardOut admin**, which opens the
+admin panel at `#/admin`. It belongs to the server, not to a workspace: no navbar repo or workspace applies, and
+anyone else who opens the address goes to the board (the server refuses them too). Outside service mode the entry and
+the panel are not there. The panel's sections are tabs, each opening with one line on what it is for, in the URL
+(`#/admin/<users|repos|workspaces|audit|alerts>`; **Overview** is `#/admin` itself) and following the WAI-ARIA tabs
+pattern as **Repo setup** does. Each tab reads the server the first time it opens; a failed read says why and offers
+**Try again**.
+
+- **Overview** counts the server's users (and how many are deactivated), workspaces (how many are over their plan in
+  grace and how many are read only), repositories (how many are unreadable, a link to them), cards, signed-in sessions
+  and live agent tokens. A count that needs a look is edged in the warning or alarm tone.
+- **Users** lists everyone who has signed in, a page at a time with **Load more**, searched by login or name and
+  filtered by state. Each row shows the user's first and last sign-in, sessions and agent tokens, and whether they are
+  deactivated, by whom and when; it opens to their workspaces and the repositories that read with their sign-in.
+  **Sign out everywhere**, **Deactivate** and **Reactivate**, each named with the user's login, ask first; before
+  deactivating, the question names the repositories that lose their token and the workspaces left without an active
+  owner. A CardOut admin and the server's owner cannot be deactivated, which the row says.
+- **Repositories** lists every workspace's repositories with their URL, workspace, read status (with the last error
+  when unreadable), last read and what they read with, never their cards, tokens or rules; it is searched by name or
+  URL and filtered by workspace and read status, and the filters are in the URL.
+- **Workspaces** lists each workspace's plan, usage, state and owners; its plan select puts it on another plan at once.
+  **Plans** below lists the plans with their limits and how many workspaces are on each: **New plan** defines one,
+  and a custom plan's **Edit** opens a form filled from the list (the built-in ones cannot be changed).
+- **Audit log** is the server-wide log, newest first: plans defined and assigned, workspaces deleted, users
+  deactivated, reactivated or signed out, and test alerts sent (see [API](api.md#audit-log)).
+- **Alerts** lists the [alert channels](modes.md#alerts), Slack and Telegram, each marked on or off with the
+  environment settings that turn it on; their values never leave the server, so the tab shows none. With no channel
+  on, it says so and what to set. **Send a test** sends one message, naming you, to each channel that is on; it is
+  disabled while the test runs, then writes each channel's result into its row (delivered, or why not: refused, rate
+  limited by the channel, no answer in time, or unreachable) and reads out how many delivered it. The server takes one
+  test every 10 seconds, from any admin: a repeat sooner says how many seconds to wait.
+
 ## Run reports
 
 A coordinator holds no card, so the report it writes when a run stops or ends goes to the board instead, through
