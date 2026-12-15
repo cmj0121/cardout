@@ -90,6 +90,14 @@ type CardFilter struct {
 	// Touched, when not empty, keeps only the cards these keys name and the cards whose listed
 	// values follow from them (see Touched); a key that names no card of the repo is ignored.
 	Touched []string
+	Parent  string // "" = no filter; else only the direct children of this card key
+}
+
+// CardPage is one page of a card list in rank order; Next continues it after the last card,
+// "" when it is the last page.
+type CardPage struct {
+	Cards []Card
+	Next  string
 }
 
 // NewCard is a card to file.

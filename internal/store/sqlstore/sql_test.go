@@ -61,12 +61,16 @@ func TestClosedStoreFails(t *testing.T) {
 		"SetRepoRead":  func() error { return s.SetRepoRead(ctx, repoA, core.RepoRead{Status: core.ReadOK}) },
 		"ListReadable": func() error { _, err := s.ListReadable(ctx); return err },
 		"ListCards":    func() error { _, err := s.ListCards(ctx, core.CardFilter{Repo: repoA}); return err },
-		"Counts":       func() error { _, err := s.Counts(ctx, repoA); return err },
-		"Overview":     func() error { _, err := s.Overview(ctx); return err },
-		"GetCard":      func() error { _, err := s.GetCard(ctx, ka(3)); return err },
-		"ResolveKey":   func() error { _, err := s.ResolveKey(ctx, "CO-3", ""); return err },
-		"Ancestors":    func() error { _, err := s.Ancestors(ctx, ka(3)); return err },
-		"Tree":         func() error { _, err := s.Tree(ctx, ka(1)); return err },
+		"ListCardsPage": func() error {
+			_, err := s.ListCardsPage(ctx, core.CardFilter{Repo: repoA}, 2, "")
+			return err
+		},
+		"Counts":     func() error { _, err := s.Counts(ctx, repoA); return err },
+		"Overview":   func() error { _, err := s.Overview(ctx); return err },
+		"GetCard":    func() error { _, err := s.GetCard(ctx, ka(3)); return err },
+		"ResolveKey": func() error { _, err := s.ResolveKey(ctx, "CO-3", ""); return err },
+		"Ancestors":  func() error { _, err := s.Ancestors(ctx, ka(3)); return err },
+		"Tree":       func() error { _, err := s.Tree(ctx, ka(1)); return err },
 		"CreateCard": func() error {
 			_, err := s.CreateCard(ctx, core.NewCard{Repo: repoA, Type: "task", Subject: "x"}, human)
 			return err

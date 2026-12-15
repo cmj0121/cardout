@@ -21,6 +21,12 @@ const (
 	MaxTouched   = 100 // keys in a card list's touched filter
 )
 
+// Page sizes of a card list: the cards a page holds when the caller names no limit, and at most.
+const (
+	DefaultCardPage = 500
+	MaxCardPage     = 1000
+)
+
 // MaxRank bounds a board file's card rank either way: far beyond any rank the store gives, and
 // far enough inside int64 that rank arithmetic on it cannot overflow.
 const MaxRank = 1 << 52
