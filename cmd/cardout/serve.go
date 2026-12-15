@@ -184,6 +184,14 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 		}
 		defer standby.shutdown()
 	}
+	var alerts *adminalert.Notifier
+	if alertCfg != nil {
+		// Drained last, once the store is closed and the leader lock released, so the next leader
+		// need not wait for it; nothing queues an alert by then, as the server and the store's
+		// read-only hook have stopped.
+		alerts = adminalert.New(*alertCfg, logger)
+		defer drainAlerts(alerts)
+	}
 	logger.Info().Str("driver", cfg.Driver).Msg("waiting for the leader lock")
 	release, lost, err := sqlstore.AcquireLeader(ctx, cfg)
 	if err != nil {
@@ -196,10 +204,7 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	defer func() { err = errors.Join(err, leaderErr()) }()
 	ctx = lc.drain
 	dbOpts := []sqlstore.Option{sqlstore.WithLeaderFence()}
-	if alertCfg != nil {
-		// Stopped once the server has, and the store closed: the deferred calls run last first.
-		alerts := adminalert.New(*alertCfg, logger)
-		defer stopAlerts(alerts)
+	if alerts != nil {
 		opts = append(opts, server.WithAlerts(alerts))
 		dbOpts = append(dbOpts, sqlstore.WithReadOnlyHook(func(slug string) {
 			alerts.Send(adminalert.Event{Kind: adminalert.WorkspaceReadOnly, Items: []string{slug}})

@@ -15,16 +15,20 @@ CREATE INDEX users_login ON users(login);
 -- The GitHub user id each login of CARDOUT_ADMINS (lower case) is pinned to, so no one who takes
 -- over the login becomes an admin.
 CREATE TABLE admin_pins (login TEXT PRIMARY KEY, user_id BIGINT NOT NULL, pinned_at TEXT NOT NULL);
--- The accounts signed in before this version. One without a user id gets its row when it next signs in.
+-- The accounts signed in before this version, each with the owner email of its newest session that
+-- has one; one pass over each table. One without a user id gets its row when it next signs in.
 INSERT INTO users (user_id, login, owner_email)
-SELECT a.user_id, a.login, COALESCE((SELECT s.owner_email FROM sessions s
-    WHERE s.login = a.login AND s.owner_email <> '' ORDER BY s.created_at DESC, s.id_hash LIMIT 1), '')
-FROM github_accounts a WHERE a.user_id IS NOT NULL;
+SELECT a.user_id, a.login, COALESCE(s.owner_email, '')
+FROM github_accounts a
+LEFT JOIN (SELECT login, owner_email, ROW_NUMBER() OVER (PARTITION BY login ORDER BY created_at DESC, id_hash) AS n
+    FROM sessions WHERE owner_email <> '') s ON s.login = a.login AND s.n = 1
+WHERE a.user_id IS NOT NULL;
 -- Forgetting the token deletes the account but keeps its agent tokens: their newest names the rest.
 INSERT INTO users (user_id, login)
-SELECT t.user_id, t.login FROM agent_tokens t
-WHERE t.id = (SELECT MAX(x.id) FROM agent_tokens x WHERE x.user_id = t.user_id)
-    AND NOT EXISTS (SELECT 1 FROM users u WHERE u.user_id = t.user_id);
+SELECT t.user_id, t.login
+FROM (SELECT user_id, MAX(id) AS id FROM agent_tokens WHERE user_id IS NOT NULL GROUP BY user_id) m
+JOIN agent_tokens t ON t.id = m.id
+WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.user_id = m.user_id);
 
 -- +goose Down
 DROP TABLE admin_pins;

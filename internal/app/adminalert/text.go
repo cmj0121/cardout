@@ -3,6 +3,7 @@
 package adminalert
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -30,22 +31,44 @@ func oneLine(s string) string {
 	}, s)
 }
 
+// scheme is an http or https URL's scheme in any case, which quoted writes as hxxp.
+var scheme = regexp.MustCompile(`(?i)(h)tt(ps?:)`)
+
+// defangs breaks what Slack and Telegram would link in a name: a URL's "://", which command has
+// made ":[/]/", every dot of a host name and the lookalikes IDNA reads as one, and a Telegram
+// mention's "@".
+var defangs = strings.NewReplacer(
+	":[/]/", "[:]//", "@", "[@]",
+	".", "[.]", "\u3002", "[.]", "\uFF0E", "[.]", "\uFF61", "[.]", "\u2024", "[.]", "\uFE52", "[.]",
+)
+
+// command is a "/" that no letter, digit or underscore comes before, which Telegram reads as a
+// bot command.
+var command = regexp.MustCompile(`(^|[^\pL\pN_])/`)
+
+// quoted is a value from a user as the message shows it: on one line, nothing in it linked, and
+// in double quotes, its own quotes escaped, so it cannot read as the message's own words.
+func quoted(s string) string {
+	s = command.ReplaceAllString(scheme.ReplaceAllString(oneLine(s), "${1}xx${2}"), "${1}[/]")
+	return strconv.Quote(defangs.Replace(s))
+}
+
 // text is p's message, cut to maxText runes. The names, the actor and the workspace come from
-// users, so each is kept to one line.
+// users, so each is quoted.
 func (n *Notifier) text(p pending) string {
 	count := len(p.Items) + p.more
 	items := make([]string, len(p.Items))
 	for i, it := range p.Items {
-		items[i] = oneLine(it)
+		items[i] = quoted(it)
 	}
-	p.Actor, p.Where = oneLine(p.Actor), oneLine(p.Where)
+	p.Where = quoted(p.Where)
 	names := strings.Join(items, ", ")
 	if p.more > 0 {
 		names += " and " + strconv.Itoa(p.more) + " more"
 	}
 	by := ""
 	if p.Actor != "" {
-		by = " by " + p.Actor
+		by = " by " + quoted(p.Actor)
 	}
 	var body string
 	switch p.Kind {
@@ -61,6 +84,9 @@ func (n *Notifier) text(p pending) string {
 		body = "User reactivated" + by + ": " + names
 	case WorkspaceReadOnly:
 		body = "Workspace turned read only, over its plan past its grace period: " + names
+		if count > 1 {
+			body = strconv.Itoa(count) + " workspaces turned read only, over their plans past their grace periods: " + names
+		}
 	default:
 		body = string(p.Kind) + by + ": " + names
 	}

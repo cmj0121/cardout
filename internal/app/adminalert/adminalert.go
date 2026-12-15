@@ -29,7 +29,7 @@ const (
 
 // merged reports whether events of k wait for a burst to merge with: they may come in numbers,
 // and must not push out the others.
-func (k Kind) merged() bool { return k == UserNew || k == RepoNew }
+func (k Kind) merged() bool { return k == UserNew || k == RepoNew || k == WorkspaceReadOnly }
 
 // Event is one thing the admins are told.
 type Event struct {
@@ -70,14 +70,16 @@ type timing struct {
 	attempts int           // tries per message and channel
 	backoff  time.Duration // before the second try; it doubles after
 	maxWait  time.Duration // the longest Retry-After honoured; a longer one gives the message up
-	burst    time.Duration // how long new users and repositories wait for more to merge with
+	burst    time.Duration // how long the merged kinds wait for more to merge with
 	maxItems int           // names one message lists; the rest are counted
 	test     time.Duration // Test's request
+	dropLog  time.Duration // the least time between two log lines of dropped events
 }
 
 var defaultTiming = timing{
 	queue: 64, request: 10 * time.Second, attempts: 3, backoff: time.Second,
 	maxWait: 30 * time.Second, burst: 5 * time.Second, maxItems: 20, test: 5 * time.Second,
+	dropLog: time.Minute,
 }
 
 // Notifier sends Events to every configured channel; a nil *Notifier does nothing.
@@ -97,6 +99,8 @@ type Notifier struct {
 	bulk    []pending // the merged kinds, one per kind, workspace and actor
 	bulkDue time.Time // when bulk is sent; zero while it is empty
 	closed  bool
+	dropped int       // events dropped since the last log line of them
+	dropLog time.Time // when that line was written
 }
 
 // pending is a merged Event and how many names it holds beyond maxItems.
@@ -158,22 +162,37 @@ func (n *Notifier) Channels() []string {
 	return out
 }
 
-// Send queues e for every channel and returns at once; a full queue drops it, logged.
+// Send queues e for every channel and returns at once; a full queue drops it, counted in a log
+// line at most once per dropLog.
 func (n *Notifier) Send(e Event) {
 	if n == nil || len(e.Items) == 0 {
 		return
 	}
 	n.mu.Lock()
 	queued := n.queue(e)
-	n.mu.Unlock()
+	dropped := 0
 	if !queued {
-		n.logger.Warn().Str("kind", string(e.Kind)).Msg("admin alert dropped: the queue is full or the server is stopping")
+		n.dropped++
+		if now := time.Now(); now.Sub(n.dropLog) >= n.t.dropLog {
+			dropped, n.dropped, n.dropLog = n.dropped, 0, now
+		}
+	}
+	n.mu.Unlock()
+	if dropped > 0 {
+		n.logDropped(dropped)
+	}
+	if !queued {
 		return
 	}
 	select {
 	case n.wake <- struct{}{}:
 	default:
 	}
+}
+
+// logDropped logs that count events were dropped.
+func (n *Notifier) logDropped(count int) {
+	n.logger.Warn().Int("events", count).Msg("admin alerts dropped: the queue is full or the server is stopping")
 }
 
 // queue adds e, merging a merged kind into the event of the same kind, workspace and actor. The
@@ -333,7 +352,7 @@ func (n *Notifier) Test(ctx context.Context, by string) []Result {
 	if n == nil {
 		return []Result{}
 	}
-	text := n.header() + "Test notification from the CardOut admin panel, sent by " + oneLine(by) + "."
+	text := n.header() + "Test notification from the CardOut admin panel, sent by " + quoted(by) + "."
 	out := make([]Result, len(n.channels))
 	for i, ch := range n.channels {
 		c, cancel := context.WithTimeout(ctx, n.t.test)
@@ -361,13 +380,20 @@ func (n *Notifier) Close(ctx context.Context) error {
 	if first {
 		close(n.stop)
 	}
+	var err error
 	select {
 	case <-n.done:
-		n.cancel()
-		return nil
 	case <-ctx.Done():
-		n.cancel()
-		<-n.done
-		return ctx.Err()
+		err = ctx.Err()
 	}
+	n.cancel()
+	<-n.done
+	n.mu.Lock()
+	dropped := n.dropped
+	n.dropped = 0
+	n.mu.Unlock()
+	if dropped > 0 {
+		n.logDropped(dropped)
+	}
+	return err
 }

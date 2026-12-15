@@ -50,11 +50,12 @@ func NewAdmins(logins []string, st store.Users, api gitsrc.GitHubAPI, logger zer
 }
 
 // Pin reads the stored pins at start, drops those of logins no longer listed and pins each listed
-// login that has none to the id GitHub gives for it. A login GitHub does not know is not pinned
-// until a later start finds it, unless it is an enterprise's managed user (see managedUser), whom
-// GitHub may hide. For one of those, and when GitHub cannot answer, the id of the account stored
-// here under the login is pinned, or else the login waits for its first sign-in. It fails only
-// with the store.
+// login that has none to the id GitHub gives for it. A login GitHub does not know, or that it
+// cannot answer for (a rate limit, a timeout, the network), is not pinned until a later start
+// finds it, unless it is an enterprise's managed user (see managedUser), whom GitHub may hide. For
+// one of those the id of the account stored here under the login is pinned, or else the login
+// waits for its first sign-in. Another login's stored account may have renamed away and its login
+// been taken since, so it never stands in for GitHub's answer. It fails only with the store.
 func (a *Admins) Pin(ctx context.Context) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -99,12 +100,18 @@ func (a *Admins) resolve(ctx, lookup context.Context, login string) error {
 		}
 		return a.pin(ctx, login, user, "github")
 	}
-	why := "GitHub did not answer for an admin login"
-	if re, ok := errors.AsType[*gitsrc.ReadError](err); ok && re.Reason == gitsrc.ReasonNotFound {
-		if !managedUser(login) {
-			a.logger.Warn().Str("login", login).Msg("GitHub has no account of this admin login: no one is admin by it until a later start finds one")
-			return nil
-		}
+	re, ok := errors.AsType[*gitsrc.ReadError](err)
+	notFound := ok && re.Reason == gitsrc.ReasonNotFound
+	switch {
+	case !managedUser(login) && notFound:
+		a.logger.Warn().Str("login", login).Msg("GitHub has no account of this admin login: no one is admin by it until a later start finds one")
+		return nil
+	case !managedUser(login):
+		a.logger.Error().Err(err).Str("login", login).Msg("GitHub did not answer for an admin login: no one is admin by it until a later start pins it")
+		return nil
+	}
+	why := "GitHub did not answer for an admin login, an enterprise's managed user"
+	if notFound {
 		why = "GitHub shows no account of this admin login, which it may hide as an enterprise's managed user"
 	}
 	if stored != 0 {
@@ -164,7 +171,8 @@ func (a *Admins) pinned(user int64) bool {
 }
 
 // SignedIn reports whether user, signing in as login, is a listed admin, pinning a login that
-// waits for its first sign-in. Another user who holds an admin's login is none, and is logged.
+// waits for its first sign-in. Another user who holds an admin's login is none, and is logged, as
+// is a listed login that start left unpinned.
 func (a *Admins) SignedIn(ctx context.Context, user int64, login string) (admin bool, err error) {
 	if a == nil || len(a.logins) == 0 {
 		return false, nil
@@ -179,6 +187,11 @@ func (a *Admins) SignedIn(ctx context.Context, user int64, login string) (admin 
 	}
 	if a.pinned(user) {
 		return true, nil
+	}
+	if _, ok := a.pins[login]; !ok && slices.Contains(a.logins, login) {
+		reqctx.Log(ctx, &a.logger).Warn().Str("login", login).Int64("user", user).
+			Msg("an admin's login signs in, but is not pinned to a GitHub user: it stays unpinned until a start finds it on GitHub")
+		return false, nil
 	}
 	if slices.Contains(a.logins, login) {
 		reqctx.Log(ctx, &a.logger).Warn().Str("login", login).Int64("user", user).Int64("pinned_user", a.pins[login]).

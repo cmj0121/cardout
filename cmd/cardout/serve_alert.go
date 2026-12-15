@@ -65,6 +65,9 @@ func alertConfig(logger zerolog.Logger, service bool, publicURL string) (*admina
 	return &adminalert.Config{Server: publicURL, SlackWebhook: slack, TelegramToken: token, TelegramChat: chat}, nil
 }
 
+// drainAlerts is how serve stops the alerts: stopAlerts, a test's stand-in aside.
+var drainAlerts = stopAlerts
+
 // stopAlerts sends what the alerts still hold for at most alertDrain; Close logs what it drops.
 func stopAlerts(n *adminalert.Notifier) {
 	ctx, cancel := context.WithTimeout(context.Background(), alertDrain)
