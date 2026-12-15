@@ -973,8 +973,9 @@ cardout snapshot --dir snapshots --keep 5    # timestamped backup, the newest 5 
   `PRAGMA integrity_check`, and only then puts it at `<path>`, mode `0600`. It refuses a `<path>` that already
   exists. `--file -` writes the backup to stdout, staged beside the database first.
 - `cardout restore --file <path>` takes the leader lock without waiting, so it refuses while a server runs:
-  `the server holds the database lock; stop it before restore`. It checks the backup (`PRAGMA integrity_check`, a
-  CardOut schema, a table version no newer than the binary's), backs the database it replaces up to
+  `the server holds the database lock; stop it before restore`. It reads the backup once, into a temporary file
+  beside the database, and checks that copy, the one it puts in place (`PRAGMA integrity_check`, a CardOut schema, a
+  table version no newer than the binary's), backs the database it replaces up to
   `<db>.pre-restore-<time>`, removes that database's `-wal` and `-shm` files, and moves the backup into place.
   `--file -` reads the backup from stdin. A backup at an older table version is upgraded by the next
   `cardout serve`. To undo a restore, restore the `.pre-restore-` file the same way.

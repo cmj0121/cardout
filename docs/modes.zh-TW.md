@@ -879,9 +879,10 @@ cardout snapshot --dir snapshots --keep 5    # 帶時間戳記的備份，只保
   也不需要 leader lock。它先在 `<path>` 旁寫暫存檔，以 `PRAGMA integrity_check` 檢查通過後才放到 `<path>`，權限
   `0600`。`<path>` 已存在時會拒絕。`--file -` 把備份寫到 stdout，會先暫存在資料庫旁邊。
 - `cardout restore --file <path>` 不等待地取得 leader lock，因此伺服器運作中會拒絕：
-  `the server holds the database lock; stop it before restore`。它會檢查備份（`PRAGMA integrity_check`、有 CardOut
-  schema、資料表版本不比執行檔新），把要被取代的資料庫備份成 `<db>.pre-restore-<time>`，刪除該資料庫的 `-wal` 與
-  `-shm` 檔，再把備份換上。`--file -` 從 stdin 讀取備份。資料表版本較舊的備份會在下次 `cardout serve` 時升級。
+  `the server holds the database lock; stop it before restore`。它只讀取備份一次，複製到資料庫旁的暫存檔，
+  再檢查這份要換上的副本（`PRAGMA integrity_check`、有 CardOut schema、資料表版本不比執行檔新），
+  把要被取代的資料庫備份成 `<db>.pre-restore-<time>`，刪除該資料庫的 `-wal` 與 `-shm` 檔，再把備份換上。
+  `--file -` 從 stdin 讀取備份。資料表版本較舊的備份會在下次 `cardout serve` 時升級。
   要撤銷一次還原，用同樣方式還原那份 `.pre-restore-` 檔即可。
 - `cardout snapshot` 在 `--dir`（預設為資料庫旁的 `snapshots`，以 `0700` 建立）寫入 `cardout-<UTC time>.db`，並只保留
   該目錄中最新的 `--keep` 份（預設 5）。還沒有資料庫時不做任何事。
