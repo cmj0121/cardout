@@ -129,6 +129,18 @@ test("csvCell guards cells that a spreadsheet would run as a formula", () => {
   assert.equal(csvCell("a=b"), "a=b");
 });
 
+test("csvCell guards full-width formula signs and ones behind whitespace", () => {
+  assert.equal(csvCell("\uff1d1+1"), "'\uff1d1+1");
+  assert.equal(csvCell("\uff0b1"), "'\uff0b1");
+  assert.equal(csvCell("\uff0d1"), "'\uff0d1");
+  assert.equal(csvCell("\uff20SUM(A1)"), "'\uff20SUM(A1)");
+  assert.equal(csvCell(" =1+1"), "' =1+1");
+  assert.equal(csvCell("\u3000\uff1d1"), "'\u3000\uff1d1");
+  assert.equal(csvCell("\n=1"), '"\'\n=1"');
+  assert.equal(csvCell(" plain"), " plain");
+  assert.equal(csvCell("a\uff1db"), "a\uff1db");
+});
+
 test("csvFilename names the repo and date and keeps only safe characters", () => {
   assert.equal(
     csvFilename("cmj/cardout", new Date("2026-11-27T12:00:00Z")),
