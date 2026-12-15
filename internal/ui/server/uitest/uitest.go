@@ -43,8 +43,12 @@ const (
 	SvcProxy  = "10.0.0.5:4000"
 )
 
-// StateCookie is the name of the cookie that carries a sign-in's state.
-const StateCookie = "cardout_oauth_state"
+// StateCookie is the name of the cookie that carries a sign-in's state over plain http, and
+// SecureStateCookie its name over https.
+const (
+	StateCookie       = "cardout_oauth_state"
+	SecureStateCookie = "__Host-" + StateCookie
+)
 
 // Octocat is the GitHub account the fakes sign in.
 var Octocat = gitsrc.GitHubUser{ID: 583231, Login: "octocat", Name: "The Octocat", AvatarURL: "https://avatars.example/o"}

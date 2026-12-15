@@ -37,7 +37,7 @@ func upload(t *testing.T, e *uitest.Tok, cookie *http.Cookie, path string, body 
 	req.RemoteAddr, req.Host = uitest.SvcRemote, uitest.SvcHost
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", uitest.SvcPublic)
-	req.AddCookie(cookie)
+	req.AddCookie(uitest.SecureCookie(cookie))
 	rec := httptest.NewRecorder()
 	e.H.ServeHTTP(rec, req)
 	return rec
@@ -68,8 +68,9 @@ func TestImportAPI(t *testing.T) {
 		t.Fatalf("export = %d %s", rec.Code, rec.Body)
 	}
 	here := rec.Body.String()
-	// the same board under hashes this server does not hold, as another server exported it
-	moved := strings.NewReplacer(e.R1, "0000F00D", e.R2, "0000BEEF").Replace(here)
+	// the same board under hashes this server does not hold, as another server exported it, on a
+	// host acme may name
+	moved := strings.NewReplacer(e.R1, "0000F00D", e.R2, "0000BEEF", "https://example.invalid/", "https://github.com/").Replace(here)
 	var probe core.BoardFile
 	if err := json.Unmarshal([]byte(moved), &probe); err != nil || probe.Repositories[0].Hash == e.R1 {
 		t.Fatalf("moved file = %v", err)
@@ -106,7 +107,8 @@ func TestImportAPI(t *testing.T) {
 	uitest.WantError(t, post(e.Hubot, "/api/v1/w/acme/import?on_conflict=replace&confirm=default", moved), http.StatusConflict, "conflict")
 	rec = post(e.Hubot, "/api/v1/w/acme/import?on_conflict=replace&confirm=acme", here)
 	uitest.WantError(t, rec, http.StatusConflict, "conflict")
-	if !strings.Contains(rec.Body.String(), "belongs to another workspace on this server") || strings.Contains(rec.Body.String(), "default") {
+	if !strings.Contains(rec.Body.String(), "cannot be imported here") || strings.Contains(rec.Body.String(), "another workspace") ||
+		strings.Contains(rec.Body.String(), "default") {
 		t.Fatalf("another workspace's hash = %s", rec.Body)
 	}
 	uitest.WantError(t, post(e.Hubot, "/api/v1/w/acme/import?dry_run=maybe", moved), http.StatusBadRequest, "invalid")

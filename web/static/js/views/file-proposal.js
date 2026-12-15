@@ -35,9 +35,36 @@ export const acList = (text) =>
     .map((l) => l.trim())
     .filter(Boolean);
 
+// What a proposed card asks for besides its text, as the read-only rows the
+// editor shows: agent, model, ref, routine and the cards it waits on. Each is
+// shown when set, so a person sees all an agent asked for before filing it.
+function asked(card) {
+  const rows = [
+    card.for_agent && [t("field.agent"), card.for_agent],
+    card.model && [t("field.model"), card.model],
+    card.ref && [t("proposal.ref"), card.ref],
+    card.routine && [t("field.routine"), t("create.routine")],
+    card.depends_on.length > 0 && [
+      t("field.dependsOn"),
+      card.depends_on.join(", "),
+    ],
+  ].filter(Boolean);
+  return (
+    rows.length > 0 &&
+    h(
+      "dl",
+      { class: "fields proposal-fields" },
+      rows.map(([term, value]) =>
+        h("div", {}, h("dt", {}, term), h("dd", {}, value)),
+      ),
+    )
+  );
+}
+
 // One proposed card's editor, its children nested beneath it. → { el, read }:
 // read() is the card as filed with its edits and picked children, or null
-// when it is not picked.
+// when it is not picked. It sends only what the editor shows: the edited
+// text and the rows asked() lists, never another field the card carries.
 function editor(card, path) {
   const id = `proposal-${path}`;
   const pick = h("input", {
@@ -65,6 +92,7 @@ function editor(card, path) {
     field(t("proposal.subject"), subject),
     field(t("proposal.summary"), summary),
     field(t("proposal.ac"), ac),
+    asked(card),
     kids.length > 0 &&
       h(
         "ol",
@@ -86,14 +114,18 @@ function editor(card, path) {
   const read = () => {
     if (!pick.checked) return null;
     const out = {
-      ...card,
+      type: card.type,
       subject: subject.value.trim(),
       summary: summary.value.trim(),
       ac: acList(ac.value),
-      children: kids.map((k) => k.read()).filter(Boolean),
     };
-    if (out.depends_on.length === 0) delete out.depends_on;
-    if (out.children.length === 0) delete out.children;
+    if (card.depends_on.length > 0) out.depends_on = [...card.depends_on];
+    if (card.for_agent) out.for_agent = card.for_agent;
+    if (card.model) out.model = card.model;
+    if (card.ref) out.ref = card.ref;
+    if (card.routine) out.routine = true;
+    const children = kids.map((k) => k.read()).filter(Boolean);
+    if (children.length > 0) out.children = children;
     return out;
   };
   return { el, read, pick };

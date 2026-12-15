@@ -398,6 +398,7 @@ export default {
   "proposal.subject": "Subject",
   "proposal.summary": "Summary",
   "proposal.ac": "Acceptance criteria, one per line",
+  "proposal.ref": "Ref",
   "proposal.queue": "Queue them after filing",
   "proposal.submit.one": "File {n} card",
   "proposal.submit.other": "File {n} cards",

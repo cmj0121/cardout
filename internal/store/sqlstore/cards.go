@@ -5,6 +5,8 @@ package sqlstore
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,27 +16,13 @@ import (
 
 // ListCards returns the cards of f.Repo that pass every filter of f, in rank order.
 func (s *SQL) ListCards(ctx context.Context, f core.CardFilter) ([]core.Card, error) {
-	if err := core.CheckLength(f.Query, "query", core.MaxQuery); err != nil {
+	if err := checkFilter(f); err != nil {
 		return nil, err
 	}
-	if len(f.Touched) > core.MaxTouched {
-		return nil, core.Errorf(core.Invalid, "touched names %d cards, the limit is %d", len(f.Touched), core.MaxTouched)
-	}
-	query := strings.ToLower(strings.TrimSpace(f.Query))
 	var cards []core.Card
 	err := s.read(ctx, func(q querier) error {
-		if err := s.mustRepo(ctx, q, f.Repo); err != nil {
+		if err := s.checkRepoFilter(ctx, q, f); err != nil {
 			return err
-		}
-		for _, v := range f.Status {
-			if !slices.Contains(core.Statuses, v) {
-				return core.Errorf(core.Invalid, "bad status %s", v)
-			}
-		}
-		for _, v := range f.Type {
-			if !slices.Contains(core.Types, v) {
-				return core.Errorf(core.Invalid, "bad type %s", v)
-			}
 		}
 		var err error
 		cards, err = s.ranked(ctx, q, f.Repo)
@@ -48,16 +36,154 @@ func (s *SQL) ListCards(ctx context.Context, f core.CardFilter) ([]core.Card, er
 	if len(f.Touched) > 0 {
 		touched = core.Touched(cards, f.Touched)
 	}
+	keep := filterOf(f, touched)
 	out := []core.Card{}
 	for _, c := range cards {
-		if (touched == nil || touched[c.Key]) &&
-			(len(f.Status) == 0 || slices.Contains(f.Status, c.Status)) &&
-			(len(f.Type) == 0 || slices.Contains(f.Type, c.Type)) &&
-			(query == "" || strings.Contains(strings.ToLower(c.Subject), query) || strings.Contains(strings.ToLower(c.Summary), query)) {
+		if keep(c) {
 			out = append(out, c)
 		}
 	}
 	return out, nil
+}
+
+// ListCardsPage returns a page of at most limit of the cards ListCards returns for f
+// (DefaultCardPage when limit is 0 or less, MaxCardPage at most), those after cursor, the Next of
+// an earlier page ("" from the first card). It reads the few columns the filters need of every
+// card of the repo and the full rows of the page's cards alone. A cursor this did not write is
+// Invalid; one whose card has since moved or gone continues after its rank.
+func (s *SQL) ListCardsPage(ctx context.Context, f core.CardFilter, limit int, cursor string) (core.CardPage, error) {
+	if err := checkFilter(f); err != nil {
+		return core.CardPage{}, err
+	}
+	var after *core.CardCursor
+	if cursor != "" {
+		c, err := core.ParseCardCursor(cursor)
+		if err != nil {
+			return core.CardPage{}, err
+		}
+		after = &c
+	}
+	if limit <= 0 {
+		limit = core.DefaultCardPage
+	}
+	limit = min(limit, core.MaxCardPage)
+	page := core.CardPage{Cards: []core.Card{}}
+	err := s.read(ctx, func(q querier) error {
+		if err := s.checkRepoFilter(ctx, q, f); err != nil {
+			return err
+		}
+		light, err := s.listRows(ctx, q, f.Repo, strings.TrimSpace(f.Query) != "")
+		if err != nil {
+			return err
+		}
+		var touched map[string]bool
+		if len(f.Touched) > 0 {
+			touched = core.Touched(light, f.Touched)
+		}
+		keep := filterOf(f, touched)
+		var want []any
+		var last core.Card
+		for _, c := range light {
+			if after != nil && !after.After(c.Rank, c.ID) || !keep(c) {
+				continue
+			}
+			if len(want) == limit { // a card past the page: there is a next one
+				page.Next = core.CardCursor{Rank: last.Rank, ID: last.ID}.Encode()
+				break
+			}
+			want, last = append(want, c.Key), c
+		}
+		if len(want) == 0 {
+			return nil
+		}
+		page.Cards, err = s.loadCards(ctx, q, "repo = ? AND key IN (?"+strings.Repeat(", ?", len(want)-1)+")", append([]any{f.Repo}, want...)...)
+		return err
+	})
+	if err != nil {
+		return core.CardPage{}, err
+	}
+	return page, nil
+}
+
+// checkFilter checks the filters of f that need no read.
+func checkFilter(f core.CardFilter) error {
+	if err := core.CheckLength(f.Query, "query", core.MaxQuery); err != nil {
+		return err
+	}
+	if len(f.Touched) > core.MaxTouched {
+		return core.Errorf(core.Invalid, "touched names %d cards, the limit is %d", len(f.Touched), core.MaxTouched)
+	}
+	return nil
+}
+
+// checkRepoFilter checks f's repository and then its statuses and types.
+func (s *SQL) checkRepoFilter(ctx context.Context, q querier, f core.CardFilter) error {
+	if err := s.mustRepo(ctx, q, f.Repo); err != nil {
+		return err
+	}
+	for _, v := range f.Status {
+		if !slices.Contains(core.Statuses, v) {
+			return core.Errorf(core.Invalid, "bad status %s", v)
+		}
+	}
+	for _, v := range f.Type {
+		if !slices.Contains(core.Types, v) {
+			return core.Errorf(core.Invalid, "bad type %s", v)
+		}
+	}
+	return nil
+}
+
+// filterOf reports whether a card passes the filters of f; touched is core.Touched of f.Touched,
+// nil when it names none.
+func filterOf(f core.CardFilter, touched map[string]bool) func(core.Card) bool {
+	query := strings.ToLower(strings.TrimSpace(f.Query))
+	return func(c core.Card) bool {
+		return (touched == nil || touched[c.Key]) &&
+			(len(f.Status) == 0 || slices.Contains(f.Status, c.Status)) &&
+			(len(f.Type) == 0 || slices.Contains(f.Type, c.Type)) &&
+			(f.Parent == "" || c.Parent != nil && *c.Parent == f.Parent) &&
+			(query == "" || strings.Contains(strings.ToLower(c.Subject), query) || strings.Contains(strings.ToLower(c.Summary), query))
+	}
+}
+
+// listRows returns every card of repo in rank order with only what the list filters read: its
+// key, ID, rank, type, effective status (see effective), parent, stacked-on card and
+// dependencies, and its subject and summary when text is set.
+func (s *SQL) listRows(ctx context.Context, q querier, repo string, text bool) ([]core.Card, error) {
+	cols := "key, id, rank, type, status, parent, routine, stacked_on, depends_on, '', ''"
+	if text {
+		cols = "key, id, rank, type, status, parent, routine, stacked_on, depends_on, subject, summary"
+	}
+	rows, err := q.QueryContext(ctx, s.q("SELECT "+cols+" FROM cards WHERE repo = ?"+hashScope(ctx, "repo")+" ORDER BY rank, id"), repo)
+	if err != nil {
+		return nil, err
+	}
+	defer closeQuietly(rows)
+	var cards []core.Card
+	var status []statusRow
+	for rows.Next() {
+		var c core.Card
+		var deps sql.NullString
+		if err := rows.Scan(&c.Key, &c.ID, &c.Rank, &c.Type, &c.Status, &c.Parent, &c.Routine, &c.StackedOn, &deps, &c.Subject, &c.Summary); err != nil {
+			return nil, err
+		}
+		if deps.Valid {
+			if err := json.Unmarshal([]byte(deps.String), &c.DependsOn); err != nil {
+				return nil, fmt.Errorf("card %s depends_on: %w", c.Key, err)
+			}
+		}
+		cards = append(cards, c)
+		status = append(status, statusRow{key: c.Key, typ: c.Type, status: c.Status, parent: c.Parent, routine: c.Routine})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	effective, _ := deriveStatuses(status)
+	for i := range cards {
+		cards[i].Status = effective[cards[i].Key]
+	}
+	return cards, nil
 }
 
 func (s *SQL) Counts(ctx context.Context, repo string) (map[string]int, error) {
@@ -92,26 +218,41 @@ func (s *SQL) effective(ctx context.Context, q querier, repo string) (map[string
 		return nil, nil, err
 	}
 	defer closeQuietly(rows)
+	var list []statusRow
+	for rows.Next() {
+		var r statusRow
+		if err := rows.Scan(&r.key, &r.typ, &r.status, &r.parent, &r.routine); err != nil {
+			return nil, nil, err
+		}
+		list = append(list, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	out, derived := deriveStatuses(list)
+	return out, derived, nil
+}
+
+// statusRow is what deriveStatuses reads of a card.
+type statusRow struct {
+	key, typ, status string
+	parent           *string
+	routine          bool
+}
+
+// deriveStatuses is effective on the cards of one repo.
+func deriveStatuses(list []statusRow) (map[string]string, map[string]bool) {
 	type row struct {
 		typ, status string
 		routine     bool
 	}
-	cards := map[string]row{}
+	cards := make(map[string]row, len(list))
 	children := map[string][]string{}
-	for rows.Next() {
-		var key string
-		var r row
-		var parent sql.NullString
-		if err := rows.Scan(&key, &r.typ, &r.status, &parent, &r.routine); err != nil {
-			return nil, nil, err
+	for _, r := range list {
+		cards[r.key] = row{typ: r.typ, status: r.status, routine: r.routine}
+		if r.parent != nil {
+			children[*r.parent] = append(children[*r.parent], r.key)
 		}
-		cards[key] = r
-		if parent.Valid {
-			children[parent.String] = append(children[parent.String], key)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, nil, err
 	}
 	out := make(map[string]string, len(cards))
 	derived := map[string]bool{}
@@ -142,7 +283,7 @@ func (s *SQL) effective(ctx context.Context, q querier, repo string) (map[string
 	for key := range cards {
 		status(key)
 	}
-	return out, derived, nil
+	return out, derived
 }
 
 func (s *SQL) GetCard(ctx context.Context, key string) (core.Card, error) {

@@ -334,6 +334,73 @@ test("refs and routine go through when every dep resolves", async () => {
   }
 });
 
+test("agent, model, ref, routine and deps show before they are filed", async () => {
+  const proposed = roots();
+  proposed[0].for_agent = "secret-agent";
+  proposed[0].model = "opus";
+  proposed[0].ref = "t1";
+  proposed[0].routine = true;
+  proposed[1].depends_on = ["t1", key(9)];
+  const s = setup(proposed);
+  try {
+    const [first, second] = s.form.querySelectorAll(".proposal-fields");
+    const rows = (dl) =>
+      dl
+        .querySelectorAll("div")
+        .map((d) => [
+          d.querySelector("dt").textContent,
+          d.querySelector("dd").textContent,
+        ]);
+    assert.deepEqual(rows(first), [
+      ["Agent", "secret-agent"],
+      ["Model", "opus"],
+      ["Ref", "t1"],
+      ["Routine", "Routine task: starts over from initial after each round"],
+    ]);
+    assert.deepEqual(rows(second), [["Depends on", `t1, ${key(9)}`]]);
+    s.form.dispatchEvent({ type: "submit" });
+    await settle();
+    const [a, b] = sent(s.api)[0].args[1].roots;
+    assert.equal(a.for_agent, "secret-agent");
+    assert.equal(a.model, "opus");
+    assert.deepEqual(b.depends_on, ["t1", key(9)]);
+  } finally {
+    s.uninstall();
+  }
+});
+
+test("a card with none of them shows no field list", () => {
+  const s = setup();
+  try {
+    assert.equal(
+      s.form.querySelector('[data-path="0"] .proposal-fields'),
+      null,
+    );
+  } finally {
+    s.uninstall();
+  }
+});
+
+test("a field the dialog does not show is never sent", async () => {
+  const proposed = roots();
+  proposed[0].parent = key(2);
+  proposed[0].status = "closed";
+  proposed[0].holder = "someone";
+  const s = setup(proposed);
+  try {
+    s.form.dispatchEvent({ type: "submit" });
+    await settle();
+    assert.deepEqual(sent(s.api)[0].args[1].roots[0], {
+      type: "task",
+      subject: "First",
+      summary: "One",
+      ac: ["a?", "b?"],
+    });
+  } finally {
+    s.uninstall();
+  }
+});
+
 test("proposalButton is an icon button with a label and tip in both languages", () => {
   const { uninstall } = installDom();
   try {

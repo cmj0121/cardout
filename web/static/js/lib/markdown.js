@@ -4,27 +4,13 @@
 // links keep only http, https and mailto targets, and images show as links
 // instead of loading.
 import { Lexer } from "../../vendor/marked/marked.esm.js";
-import { h } from "./dom.js";
+import { h, safeHref } from "./dom.js";
 import { t as tr } from "./i18n.js";
 import { keyParts } from "./cardkey.js";
 
-// The href to use for an untrusted link, or null when it must not be
-// clickable. Only http(s) links with a host qualify, and mailto ones as well
-// when `mailto` is set. Like Go's url.Parse (the server's check), a host needs
-// "//" after the scheme: "http:foo" has none. With `trim`, the URL is parsed
-// without the whitespace trim() removes; else only URL's own trim applies.
-export function safeHref(url, { mailto = false, trim = false } = {}) {
-  if (typeof url !== "string") return null;
-  const raw = url.trim();
-  const allowed = mailto ? /^(https?:\/\/[^/]|mailto:)/i : /^https?:\/\/[^/]/i;
-  if (!allowed.test(raw)) return null;
-  try {
-    const u = new URL(trim ? raw : url);
-    return u.protocol === "mailto:" || u.host ? u.href : null;
-  } catch {
-    return null;
-  }
-}
+// safeHref lives beside h(), which checks every href with it; it is exported
+// here too for the views that vet a link before they build it.
+export { safeHref };
 
 const ENTITIES = {
   "&amp;": "&",

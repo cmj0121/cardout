@@ -164,7 +164,7 @@ func (o *oauthServer) register(c *gin.Context) {
 	if len(name) > 128 {
 		name = name[:128]
 	}
-	reqctx.Log(c.Request.Context(), &o.logger).Info().Str("client_name", name).Msg("oauth client registered")
+	reqctx.Log(c.Request.Context(), &o.logger).Info().Str("client_name", logSafe(name)).Msg("oauth client registered")
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusCreated, gin.H{
 		"client_id":                  "cardout-" + hex.EncodeToString(id),

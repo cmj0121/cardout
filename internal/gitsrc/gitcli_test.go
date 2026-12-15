@@ -3,6 +3,10 @@ package gitsrc
 import (
 	"bytes"
 	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -178,6 +182,158 @@ func TestGitCLIRefusesNonHTTPS(t *testing.T) {
 	}
 	_, _, err := testCLI(t).Commits(context.Background(), Source{URL: r.url}, "trunk", "Card,Out)", time.Time{}, Cursor{})
 	wantReason(t, err, ReasonUnsupported)
+}
+
+// stubResolve answers addrs for every host, recording the hosts asked; nil addrs answers a lookup
+// failure.
+func stubResolve(asked *[]string, addrs ...string) func(context.Context, string) ([]netip.Addr, error) {
+	return func(_ context.Context, host string) ([]netip.Addr, error) {
+		*asked = append(*asked, host)
+		if len(addrs) == 0 {
+			return nil, errors.New("no such host")
+		}
+		out := make([]netip.Addr, len(addrs))
+		for i, a := range addrs {
+			out[i] = netip.MustParseAddr(a)
+		}
+		return out, nil
+	}
+}
+
+// TestGitCLIRefusesLocalAddresses: a host whose name resolves to this machine, a link-local or a
+// cloud metadata address (any one of its addresses) is refused as unsupported by every read
+// before git runs, and one that does not resolve as network; a private address is read.
+func TestGitCLIRefusesLocalAddresses(t *testing.T) {
+	const u = "https://127.0.0.1.nip.io/a/b"
+	ran := filepath.Join(t.TempDir(), "ran")
+	reads := map[string]func(g *gitCLI) error{
+		"Probe": func(g *gitCLI) error { _, err := g.Probe(context.Background(), Source{URL: u}); return err },
+		"Head":  func(g *gitCLI) error { _, err := g.Head(context.Background(), Source{URL: u}, "main"); return err },
+		"ReadFile": func(g *gitCLI) error {
+			_, err := g.ReadFile(context.Background(), Source{URL: u}, "main", ".cardout.yaml")
+			return err
+		},
+		"Commits": func(g *gitCLI) error {
+			_, _, err := g.Commits(context.Background(), Source{URL: u}, "main", "CardOut", time.Time{}, Cursor{})
+			return err
+		},
+		"Range": func(g *gitCLI) error {
+			_, err := g.Range(context.Background(), Source{URL: u}, "main", strings.Repeat("a", 40), "CardOut")
+			return err
+		},
+	}
+	for name, tc := range map[string]struct {
+		addrs  []string
+		reason string
+	}{
+		"loopback":         {[]string{"127.0.0.1"}, ReasonUnsupported},
+		"loopback v6":      {[]string{"::1"}, ReasonUnsupported},
+		"mapped loopback":  {[]string{"::ffff:127.0.0.1"}, ReasonUnsupported},
+		"unspecified":      {[]string{"0.0.0.0"}, ReasonUnsupported},
+		"this network":     {[]string{"0.1.2.3"}, ReasonUnsupported},
+		"link-local":       {[]string{"169.254.10.1"}, ReasonUnsupported},
+		"metadata":         {[]string{"169.254.169.254"}, ReasonUnsupported},
+		"metadata v6":      {[]string{"fd00:ec2::254"}, ReasonUnsupported},
+		"link-local v6":    {[]string{"fe80::1"}, ReasonUnsupported},
+		"one of several":   {[]string{"203.0.113.5", "127.0.0.1"}, ReasonUnsupported},
+		"does not resolve": {nil, ReasonNetwork},
+	} {
+		for read, fn := range reads {
+			var asked []string
+			g := testCLI(t)
+			g.bin = fakeGit(t, "touch "+ran+"; exit 1")
+			g.resolve = stubResolve(&asked, tc.addrs...)
+			err := fn(g)
+			if e, ok := errors.AsType[*ReadError](err); !ok || e.Reason != tc.reason {
+				t.Fatalf("%s %s: err = %v, want %s", name, read, err, tc.reason)
+			}
+			if !slices.Equal(asked, []string{"127.0.0.1.nip.io"}) {
+				t.Fatalf("%s %s: resolved %v", name, read, asked)
+			}
+			if _, err := os.Stat(ran); err == nil {
+				t.Fatalf("%s %s: git ran for a refused host", name, read)
+			}
+		}
+	}
+
+	// a private address is not this machine: git runs, pinned to it
+	var asked []string
+	wrapper, log := wrapGit(t, "exit 1")
+	g := testCLI(t)
+	g.bin, g.resolve = wrapper, stubResolve(&asked, "10.0.0.7")
+	_, _ = g.Probe(context.Background(), Source{URL: u})
+	if raw, _ := os.ReadFile(log); !strings.Contains(string(raw), "|http.curloptResolve=127.0.0.1.nip.io:443:10.0.0.7|") {
+		t.Fatalf("git calls = %s, want the host pinned to 10.0.0.7", raw)
+	}
+}
+
+// TestGitCLIPinsCheckedAddresses: every git a read runs carries http.curloptResolve pinning the
+// URL's host and port to all the addresses checked (IPv6 in brackets), so git does not look the
+// name up again; a literal address is not pinned.
+func TestGitCLIPinsCheckedAddresses(t *testing.T) {
+	var asked []string
+	wrapper, log := wrapGit(t, `case "$*" in *ls-remote*) exit 1;; esac`)
+	g := testCLI(t)
+	g.bin, g.resolve = wrapper, stubResolve(&asked, "203.0.113.5", "2001:db8::1")
+	_, _ = g.Head(context.Background(), Source{URL: "https://git.example.com:8443/a/b"}, "main")
+	raw, _ := os.ReadFile(log)
+	calls := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	const pin = "|http.curloptResolve=git.example.com:8443:203.0.113.5,[2001:db8::1]|"
+	n := 0
+	for _, call := range calls {
+		if strings.HasPrefix(call, "env:") {
+			continue
+		}
+		n++
+		if !strings.Contains(call, pin) {
+			t.Fatalf("git call %q lacks %s", call, pin)
+		}
+	}
+	if n < 3 { // init, config, ls-remote
+		t.Fatalf("git calls = %q", calls)
+	}
+
+	wrapper, log = wrapGit(t, "exit 1")
+	g = testCLI(t)
+	g.bin, g.resolve = wrapper, stubResolve(&asked, "203.0.113.5")
+	_, _ = g.Probe(context.Background(), Source{URL: "https://203.0.113.5/a/b"})
+	if raw, _ := os.ReadFile(log); !strings.Contains(string(raw), "ls-remote") || strings.Contains(string(raw), "curloptResolve") {
+		t.Fatalf("git calls for a literal address = %s", raw)
+	}
+}
+
+// TestGitCLIPinReachesGit: the real git connects where the pin says, not where the name resolves
+// (pinned.invalid resolves nowhere), so a DNS answer that changes after the check is not used.
+func TestGitCLIPinReachesGit(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	for _, k := range []string{"http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"} {
+		t.Setenv(k, "")
+	}
+	hosts := make(chan string, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case hosts <- r.Host:
+		default:
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	port := strings.TrimPrefix(srv.URL, "http://127.0.0.1:")
+	g := testCLI(t)
+	g.protocols = []string{"http"}
+	ctx := context.WithValue(context.Background(), pinKey{}, "pinned.invalid:"+port+":127.0.0.1")
+	_, _, _ = g.run(ctx, "", "ls-remote", "--", "http://pinned.invalid:"+port+"/a/b")
+	select {
+	case h := <-hosts:
+		if want := "pinned.invalid:" + port; h != want {
+			t.Fatalf("git asked for host %q, want %q", h, want)
+		}
+	default:
+		out, _ := exec.Command("git", "--version").Output()
+		t.Skipf("git did not honour http.curloptResolve (%s): needs git 2.37 or later", strings.TrimSpace(string(out)))
+	}
 }
 
 func TestGitCLINotFound(t *testing.T) {

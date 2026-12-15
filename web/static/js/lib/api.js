@@ -25,6 +25,8 @@ const HOLD_MS = 500;
 // How long an own write waits for the one live change it causes (its echo).
 const ECHO_MS = 2000;
 const REPOS = Symbol("repos");
+// The most pages a list is followed through: far beyond any board's cards.
+const MAX_PAGES = 1000;
 
 const movedKeys = (out) => (Array.isArray(out) ? out.map((c) => c.key) : []);
 
@@ -97,6 +99,34 @@ export function createApi({
   }
 
   const read = (path, scoped = true) => request("GET", path, undefined, scoped);
+
+  // → { data, next }: a read of the shown workspace's path and the X-Next-Cursor of its
+  // page, null on the last one.
+  async function readPage(path) {
+    const res = await fetchOk("GET", scope() + path);
+    const data = await res.json().catch(() => null);
+    return { data, next: res.headers?.get?.("X-Next-Cursor") || null };
+  }
+
+  // → the items of every page of the list at path with query q, read a page at a time while
+  // the server names a next one; a cursor seen before, or MAX_PAGES pages, ends it.
+  async function readAll(path, q) {
+    const items = [];
+    const seen = new Set();
+    let cursor = null;
+    for (let n = 0; n < MAX_PAGES; n++) {
+      const page = new URLSearchParams(q);
+      if (cursor) page.set("cursor", cursor);
+      const qs = String(page);
+      const { data, next } = await readPage(`${path}${qs ? `?${qs}` : ""}`);
+      if (!Array.isArray(data)) return n === 0 ? data : items;
+      items.push(...data);
+      if (!next || seen.has(next)) break;
+      seen.add(next);
+      cursor = next;
+    }
+    return items;
+  }
 
   // The shown workspace's board file, named as the server's Content-Disposition says.
   async function exportWorkspace() {
@@ -417,6 +447,7 @@ export function createApi({
     refreshRepo: (hash) =>
       write("POST", `${repoPath(hash)}/refresh`, undefined, () => [REPOS]),
 
+    // → every card, following the server's pages (docs/api.md) to the last one.
     // touched: only the cards these keys name and the cards whose listed
     // values follow from them (docs/api.md); a key that names none is ignored.
     listCards({ repo, status, type, touched } = {}) {
@@ -424,8 +455,7 @@ export function createApi({
       for (const s of asList(status)) q.append("status", s);
       for (const t of asList(type)) q.append("type", t);
       for (const k of asList(touched)) q.append("touched", k);
-      const qs = String(q);
-      return read(`${repoPath(repo)}/cards${qs ? `?${qs}` : ""}`);
+      return readAll(`${repoPath(repo)}/cards`, q);
     },
 
     counts: ({ repo } = {}) => read(`${repoPath(repo)}/counts`),

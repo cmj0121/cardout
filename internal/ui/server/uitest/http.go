@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/cmj0121/cardout/internal/ui/auth"
 )
 
 // Req is one request to a handler; the zero value is a GET without a body.
@@ -48,6 +50,14 @@ func Do(h http.Handler, r Req) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, hr)
 	return rec
+}
+
+// SessionOf is the session cookie rec sets, under either name, nil when it sets none.
+func SessionOf(rec *httptest.ResponseRecorder) *http.Cookie {
+	if ck := CookieOf(rec, auth.SessionCookie); ck != nil {
+		return ck
+	}
+	return CookieOf(rec, auth.SecureSessionCookie)
 }
 
 // CookieOf is the cookie name that rec sets, nil when it sets none.

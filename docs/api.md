@@ -27,7 +27,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `PATCH /repos/:hash`              | Edits `name` or `token` (`null` removes it), or adds `url` to an old repo.     |
 | `DELETE /repos/:hash`             | Deletes the repository and all its cards for good, from the board only.        |
 | `POST /repos/:hash/refresh`       | Reads the repository again: its default branch, rules and merges.              |
-| `GET /repos/:hash/cards`          | Lists the repo's cards in rank order; filter with `?status=`, `?type=`, `?q=`. |
+| `GET /repos/:hash/cards`          | Lists a page of the repo's cards in rank order; filters and paging below.      |
 | `GET /repos/:hash/counts`         | Counts the repo's cards per status.                                            |
 | `GET /repos/:hash/rules`          | Returns the repo's rules in force (defaults if none read), with `sources`.     |
 | `GET /repos/:hash/runs`           | Lists the repo's newest run reports first: `?limit=`, 1..100, default 10.      |
@@ -64,7 +64,19 @@ keeps the cards whose subject or summary holds its text, ignoring case. `?touche
 up to 100 of them (more is `invalid`): it keeps the cards they name and every card whose listed values follow from
 one of them, which are its ancestors at every level, the cards beneath it, the cards that depend on it and the cards
 stacked on it. A key that names no card of the repository is ignored, and a card must pass every filter given. It is
-how a client reads again what a [change event](#live-events) names. `place` is `top` or `bottom` (the default).
+how a client reads again what a [change event](#live-events) names. `?parent=` takes a card key and keeps only the
+cards directly beneath it.
+
+`GET /repos/:hash/cards` answers a page of the list, a JSON array as ever. `?limit=` sets the cards a page holds, 1 to
+1000 (anything else is `invalid`); without it a page holds 500. When more cards follow, the response carries the
+header `X-Next-Cursor`, an opaque cursor, and a `Link` header with the next page's URL, every parameter of the request
+kept and `cursor` set: `</api/v1/repos/772154CE/cards?cursor=AYCACAI&limit=2>; rel="next"`. Ask for the next page
+with the same filters and `?cursor=` set to that value, and stop at the page without the header; the last page may be
+empty. A cursor holds the rank of the last card returned, so a card moved or removed meanwhile does not skip or repeat
+the others; a card moved from after the cursor to before it is not returned again. A cursor the server did not write
+is `invalid`. The board follows every page and shows the whole list.
+
+`place` is `top` or `bottom` (the default).
 `"parent": null` in a `PATCH` clears the parent, and `"branch": null` or `"pr": null` clears the branch or pull
 request; `pr` must be an `http` or `https` URL. Filing and `PATCH` also take `agent` and `model`, the card's
 [agent and model](cards.md#agent-and-model); `null` or an empty string clears them. They also take `dependsOn`, a
@@ -396,7 +408,10 @@ way is `write`; else a write answers `forbidden`. Taking a grant back, demoting 
 revokes their tokens) applies from the token's next request. A token never manages members, grants, tokens or
 workspaces, and only an owner's or admin's token for every repository registers one. On the API a token's writes
 are recorded under its name on behalf of its member (`hubot / ci`); over MCP under the tool's `agent`, with the
-member beside it (`hubot / claude-1`). An agent token is no session cookie, and a session's value is no bearer
+member beside it (`hubot / claude-1`). A token acts as its member's script, never as the person: closing a merged
+card, `POST /repos/:hash/merged/close` and filing a tree with `"queue": true` answer `forbidden`, and a card it
+queues is recorded as queued by the agent named after the token, so `card_wait` with `queued_by` `human` leaves it
+out. An agent token is no session cookie, and a session's value is no bearer
 credential: either answers `401`. OAuth access tokens are agent tokens of the member who consented (see
 [Clients that sign in with OAuth](modes.md#clients-that-sign-in-with-oauth)).
 
@@ -412,7 +427,8 @@ GitHub picker), adding a member, or filing, importing or creating a tree of card
 maxMembers, maxCards}, usage: {repos, members, cards}, state, graceUntil}`; a `null` limit is none.
 
 Only a CardOut admin defines plans and puts a workspace on one: a GitHub login in `CARDOUT_ADMINS`, or, while that
-is unset, the server's owner (see [Plans and rate limits](modes.md#plans-and-rate-limits)). `PUT /admin/plans/:name`
+is unset, the server's owner in service mode; in local mode, where every signed-in person counts as the owner, only
+the logins in `CARDOUT_ADMINS` are admins (see [Plans and rate limits](modes.md#plans-and-rate-limits)). `PUT /admin/plans/:name`
 defines plan `:name` (2 to 40 of `a-z`, `0-9` and `-`, starting with a letter) or changes it, from `{"maxRepos": 10,
 "maxMembers": 5, "maxCards": 5000}`; a limit `null` or left out is none, and `maxMembers` is at least 1. The built-in
 plans answer `conflict`. `PUT /admin/w/:slug/plan` puts workspace `:slug` on `{"plan": "pro"}` and answers with its
@@ -522,11 +538,14 @@ the server first reads it. The query takes:
 The import is refused whole, and writes nothing, when the file is not a valid `cardout-board` file (`invalid`), when
 a repository is already here and is not replaced with the right `confirm`, or one of its URLs is another
 repository's here (`conflict`), when another workspace on this server holds one of its hashes, replace or not
-(`conflict`: a workspace is not copied within one server, and the other workspace is not named), when the workspace
-would then hold more repositories or cards than its plan's `maxRepos` or `maxCards` (`quota`, or `conflict` when
-another reason refuses it too), or when the workspace is read only (`read_only`). A body over 50 MiB answers `413
-too_large`: import a larger file on the server with `cardout import`. A member, a viewer and an agent token answer
-`forbidden`; someone who is not in the workspace answers `not_found`.
+(`conflict`, `repository <hash> cannot be imported here`: a workspace is not copied within one server, and the message
+does not say that another workspace holds the hash, let alone which), when a repository URL names a host that is not
+one of [`CARDOUT_GIT_HOSTS`](modes.md#workspaces) on a server with more than one workspace (`conflict`, as creating
+the repository would be refused), when the workspace would then hold more repositories or cards than its plan's
+`maxRepos` or `maxCards` (`quota`, or `conflict` when another reason refuses it too), or when the workspace is read
+only (`read_only`). A body over 50 MiB answers `413 too_large`: import a larger file on the server with
+`cardout import`. A member, a viewer and an agent token answer `forbidden`; someone who is not in the workspace
+answers `not_found`.
 
 The answer, the preview of a dry run and the result of an import, is
 `{dryRun, added, replaced, refused, repos, cards}`: `added` and `replaced` list `{hash, name, cards, currentCards}`
@@ -577,14 +596,15 @@ the caller does not administer (not an active admin of its organization, nor the
 another workspace answers `conflict`. All three answer `not_found` while the server has no GitHub App or no GitHub
 sign-in. No token is ever returned.
 
-`POST /webhooks/github`, outside `/api/v1`, takes the App's webhooks: `401` without a valid `X-Hub-Signature-256`,
-`413` over 1 MiB, `429` past the limit of bad signatures (600 a minute per address, 3000 from all), `400` without
-`X-GitHub-Delivery`, `200` `{"status": "duplicate"}` for a delivery already taken in 24 hours, `200` `{"status":
-"pong"}` for `ping`, `202` `{"status": "accepted", "checks": n}` for `push`, `202` `{"status": "accepted", "guards":
-n}` for `pull_request` `opened`, `synchronize` or `reopened` (it sets the `cardout/guard` commit status; see
-[Rules file guard](modes.md#rules-file-guard)), `400` for a payload that is not JSON, `500` when a GitHub call fails
-(the delivery stays unrecorded) and `202` `{"status": "ignored"}` for any other event or action. It is served only
-while the GitHub App is set; see [Webhooks](modes.md#webhooks).
+`POST /webhooks/github`, outside `/api/v1`, takes the App's webhooks: `401` without a valid `X-Hub-Signature-256`, `413`
+over 1 MiB, `429` past the limit of bad signatures (600 a minute per address, 3000 from all), `400` without
+`X-GitHub-Delivery`, `200` `{"status": "duplicate"}` for a delivery id or a body already taken in 24 hours, `200`
+`{"status": "pong"}` for `ping`, `202` `{"status": "accepted", "checks": n}` for `push`, `202` `{"status": "accepted",
+"guards": n}` for `pull_request` `opened`, `synchronize`, `reopened` or `edited` with `changes.base` (it sets the
+`cardout/guard` commit status; see [Rules file guard](modes.md#rules-file-guard)), `400` for a payload that is not JSON
+or not shaped as the event it claims, `500` when a GitHub call fails (the delivery stays unrecorded) and `202`
+`{"status": "ignored"}` for any other event or action. It is served only while the GitHub App is set; see
+[Webhooks](modes.md#webhooks).
 
 ## Identity and errors
 

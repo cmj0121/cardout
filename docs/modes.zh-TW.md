@@ -116,7 +116,10 @@ cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.
   與 `/skill/` 接受它，範圍限於該 token 的 workspace、儲存庫與權限；`/metrics` 回 `forbidden`。
 - `Authorization: Bearer <token>`，且在有設定時與 `CARDOUT_TOKEN` 相同。API、`/mcp`、`/skill/` 與 `/metrics`
   都接受它，供 script、agent 與 scraper 使用。
-- 看板的 session cookie `cardout_session`，且該 session 是 service 模式以擁有者的 email 准許的登入。
+- 看板的 session cookie（https 下為 `__Host-cardout_session`，純 http 下為 `cardout_session`），且該 session 是
+  service 模式以擁有者的 email 准許的登入。`__Host-` 前綴讓瀏覽器只以 Secure、路徑 `/`、不帶 domain 保存它，因此其他
+  host 或純 http 的網頁都無法設定它；登入用的 state cookie 同樣是 `__Host-cardout_oauth_state`。https 下不讀取舊名稱的
+  cookie，所以在加上前綴之前（或伺服器改用 https 之前）登入的瀏覽器需要再登入一次。
   看板需要 [GitHub 登入](#github-登入)，因為瀏覽器無法送出 bearer token。每個請求都會檢查擁有者，而不只在登入時，
   因此其他任何 session，例如在 standalone 模式下留下的，或在升級為以 email 識別擁有者之前建立的，
   在擁有者重新登入前一律視為未登入。
@@ -238,9 +241,11 @@ Service 模式下的 [GitHub 登入](#github-登入)在公開 origin 上進行�
   [受信任的 proxy](#在-tls-proxy-後方) 送來 `X-Forwarded-Proto: https` 時，它才認定 origin 是 `https`。
   因此公開 URL 為 `https`、開啟登入卻沒有 `--trusted-proxy` 時，伺服器會在啟動時停止；proxy 在同一台 host 上時，
   請加上 `--trusted-proxy 127.0.0.1/32`。
-- State、session 與 logout 的 cookie 只有在請求經由 TLS 送達（伺服器本身不提供 TLS），或受信任的 proxy 送來
-  `X-Forwarded-Proto: https` 時，才會帶有 `Secure`。這類 `https` 請求也會得到
-  `Strict-Transport-Security: max-age=31536000`。
+- 公開 URL 為 `https` 時，state、session 與 logout 的 cookie 一律帶有 `Secure`（並加上 `__Host-` 前綴），不論請求
+  看起來以哪種 scheme 送達：瀏覽器位於公開 URL 上。經由 TLS 送達（伺服器本身不提供 TLS），或受信任的 proxy 送來
+  `X-Forwarded-Proto: https` 的請求，也會得到 `Strict-Transport-Security: max-age=31536000`。第一個看起來是純 `http`
+  的請求會記錄一則警告，指出 `--trusted-proxy`（`CARDOUT_TRUSTED_PROXY`）以及 Compose 下的 `CARDOUT_PROXY_TRUSTED`：
+  這類請求不會得到 HSTS，也無法在其上開始登入，因為它的 origin 不是 callback 的。
 - 升級為以 email 識別擁有者之前建立的 session，在 service 模式下會被拒絕；擁有者需要再登入一次。
 
 在 service 模式下，登入就是存取控制：看板與它的讀取、寫入都需要擁有者或成員的 session，每個 workspace 只回應它的成員，
@@ -251,8 +256,8 @@ agent token；metrics 仍只屬於擁有者：成員的 session 在那裡會得�
 
 讓伺服器在 loopback 上執行，由同一台 host 上的 TLS proxy 連到它。Proxy 必須傳遞公開的 `Host`、應拒絕其他 host 的請求，
 並應設定 `X-Forwarded-Proto` 與 `X-Forwarded-For`；把它的位址交給 `--trusted-proxy`。只有 TCP peer 位於受信任的
-範圍內時，`X-Forwarded-Proto: https` 才會被採信：它讓 cookie 帶有 `Secure`、讓登入的 origin 成為 `https`，
-並加上 `Strict-Transport-Security`。開啟 GitHub 登入時，`https` 的公開 URL 沒有受信任的 proxy 會讓伺服器在啟動時停止。
+範圍內時，`X-Forwarded-Proto: https` 才會被採信：它讓登入的 origin 成為 `https`，並加上
+`Strict-Transport-Security`（公開 URL 為 `https` 時 cookie 無論如何都帶有 `Secure`）。開啟 GitHub 登入時，`https` 的公開 URL 沒有受信任的 proxy 會讓伺服器在啟動時停止。
 `X-Forwarded-For` 只寫入日誌。來自其他 peer 時兩個 header 都會被忽略，且不讀取 `Forwarded` 與 PROXY protocol。
 
 ```sh
@@ -306,14 +311,14 @@ Service 模式的伺服器開放給你以外的人使用之前，請確認以下
    一個 `https://` origin。在 Compose 下，內附的 Caddy 只在 port 8080 提供純 HTTP：請把 TLS proxy 放在它前方，並把該
    proxy 的位址範圍列入 `CARDOUT_PROXY_TRUSTED`。見[在 TLS proxy 後方](#在-tls-proxy-後方)與 [Compose](#compose)。
 2. **`CARDOUT_TRUSTED_PROXY` 指定了這個 proxy。** 只有來自這個範圍（或 `--trusted-proxy`）的對端，
-   `X-Forwarded-Proto: https` 才會被採信。它讓 cookie 帶上 `Secure` 並加上 `Strict-Transport-Security`；開啟 GitHub
+   `X-Forwarded-Proto: https` 才會被採信。它讓登入的 origin 成為 `https` 並加上 `Strict-Transport-Security`；開啟 GitHub
    登入且公開 URL 為 `https://` 時，少了它伺服器會拒絕啟動。只列出 proxy 連線來源的位址：proxy 在同一台主機上時用
    `127.0.0.1/32`，Compose 下用 Docker 網路的範圍。見 [Service 模式](#service-模式)與 [Compose](#compose)。
 3. **PostgreSQL 以非 superuser 的 role 連線。** PostgreSQL 永遠不會對 superuser 或具 `BYPASSRLS` 的 role 套用
    workspace 之間的 row-level security，伺服器以這種 role 連線時會在啟動時記錄警告。`pg` profile 的
    `POSTGRES_USER` 就是 superuser。請依[非 superuser 的 role](#非-superuser-的-role) 給 CardOut 一個專用 role
    （另見 [Workspace](#workspace)）。SQLite 沒有 row-level security，也只有 `default`，因此這項不適用。
-4. **`POSTGRES_PASSWORD` 不是 `change-me`。** `pg` profile 的管理者密碼預設為佔位值 `change-me`。請在第一次
+4. **`POSTGRES_PASSWORD` 已設定且不是 `change-me`。** `pg` profile 的管理者密碼沒有預設值。請在第一次
    `make up` 之前於 `.env` 設定你自己的密碼；它未設定或仍是 `change-me` 時，`make up` 會拒絕啟動。映像檔只在建立
    `pg-data-19` volume 時使用它，所以 volume 已經存在時，還要在 `psql` 中執行
    `ALTER ROLE cardout PASSWORD '<password>'`。見 [Compose](#compose)。
@@ -447,6 +452,8 @@ port 取自 `--listen`（伺服器監聽 `[::1]` 時為 `http://[::1]:<port>/…
 只能存取 App 的權限（contents 與 metadata 的讀取）及其安裝範圍所允許的內容。
 
 開啟登入時，看板會從 `https://avatars.githubusercontent.com` 載入你的頭像，這是它的內容安全政策唯一允許的外部位址。
+這個政策也只讓表單送往伺服器本身（`form-action 'self'`；OAuth 同意頁另外加上 client 的 loopback callback），並要求
+Trusted Types，所以看板不會經由 `innerHTML` 之類的 DOM sink 寫入標記或 script。
 
 ### 登入是身分，不是存取控制
 
@@ -460,8 +467,13 @@ port 取自 `--listen`（伺服器監聽 `[::1]` 時為 `http://[::1]:<port>/…
   因此 `127.0.0.1` 上的其他本機伺服器也看得到它。由其他 port 提供的網頁也能設定這個 cookie，
   讓你的瀏覽器以它選定的帳號登入看板。
 
-讓看板保持私密的，仍然是它只回應本機。在 [service 模式](#service-模式)下，每個請求改為需要憑證，而每個 workspace
-只回應自己的成員（見[團隊 service 模式](#團隊-service-模式)）。
+讓看板保持私密的，仍然是它只回應本機：standalone 模式信任這台機器上的每個程序與每個使用者帳號。即使設定了登入，
+任何本機程式都能不經 session 經由 API 讀取整個看板，並以 `local` 寫入。在與其他使用者共用的機器上，或執行不受信任的
+本機軟體時，請設定 `CARDOUT_REQUIRE_SESSION=1`（需要 GitHub 登入；預設 `0` 維持上述規則）。此後 `/api/v1` 的每個
+請求，無論讀寫、是否帶 `Origin`，都需要看板的 session，否則回 `401`；`GET /api/v1/session` 與登入路由仍然開放。
+Script 必須改送 session cookie，而 `/mcp` 與 `/skill/` 對本機 agent 仍然開放，所以這個設定收緊的是 API，而不是
+整個伺服器。在 [service 模式](#service-模式)下，每個請求改為需要憑證，而每個 workspace 只回應自己的成員
+（見[團隊 service 模式](#團隊-service-模式)）；這個設定在那裡沒有作用。
 
 ### 從 GitHub 匯入儲存庫
 
@@ -613,22 +625,25 @@ workspace 不借用任何登入。
 把 App 的 **Webhook URL** 設成 `<看板 origin>/webhooks/github`、secret 設成 `CARDOUT_GITHUB_WEBHOOK_SECRET`，並訂閱
 **Push** 與 **Pull request** 事件。推送到 repo 預設分支（或其 `git.default_branch`）後會立即觸發該 repo 的 merge
 check，trailer 已合入的 card 在一分鐘內就變成 `merged`，不必等下一次 polling。polling merge check 仍保留為備援，
-間隔為 `merge.interval_minutes`。pull request 開啟、同步（synchronize）或重新開啟時，會得到它的 `cardout/guard`
-status（見[規則檔防線](#規則檔防線)）。
+間隔為 `merge.interval_minutes`。pull request 開啟、同步（synchronize）、重新開啟或改指向另一個 base branch 時，
+會得到它的 `cardout/guard` status（見[規則檔防線](#規則檔防線)）。
 
 - 只有 `X-Hub-Signature-256` 等於以 secret 對原始 body 計算的 HMAC-SHA256（constant-time 比較）時才接受；缺少或錯誤
   的簽章、或只有 SHA-1 的 `X-Hub-Signature`，回 `401` 且不觸發任何工作。body 超過 1 MiB 回 `413`。簽章正確的
   delivery 從不受 rate limit；同一個位址（service 模式下經受信任的 proxy 讀取）每分鐘送來超過 600 個簽章錯誤的
   webhook 時，該位址改回 `429` 並帶 `Retry-After`，而不是 `401`；所有位址合計每分鐘超過 3000 個時，每個位址都改回
   `429`。
-- 每個 `X-GitHub-Delivery` id 在 24 小時內只處理一次：重放回 `200` `duplicate`，不觸發任何工作。id 只在事件處理完成後
+- 每個 `X-GitHub-Delivery` id 在 24 小時內只處理一次：重放回 `200` `duplicate`，不觸發任何工作。delivery id 不在簽章
+  範圍內，因此會一併記錄已簽章 body 的 SHA-256：同一個 body 換上新的 delivery id 也算重放。兩者都只在事件處理完成後
   才記錄，因此以 `500` 失敗的 delivery 在 GitHub 重新送出時會再處理一次。
+- `X-GitHub-Event` 也不在簽章範圍內，因此 payload 必須符合它宣稱的事件：`push` 要有 `ref` 與 `after`，
+  `pull_request` 要有 `action` 與 `pull_request` 物件。不符合的回 `400`，不觸發任何工作。
 - webhook 只是觸發訊號。它只觸發 `installation.id` 所連結 workspace 中、URL 指向被推送 repo 的那些 repo；同一個 URL
   在其他 workspace 的副本由各自 installation 的 webhook 或 polling 處理。merge check 自己以 installation token 向
   GitHub 讀取 commit，且只計算帶有自身 repo hash 的 trailer，因此不信任 payload 的任何內容。
-- `push` 回 `202` `{"status": "accepted", "checks": n}`。action 為 `opened`、`synchronize` 或 `reopened` 的
-  `pull_request` 回 `202` `{"status": "accepted", "guards": n}`：設了 status 時 `n` 為 `1`，repo 未連結或
-  installation 未涵蓋它時為 `0`；其他 action 回 `202` `{"status": "ignored"}`。payload 不是 JSON 回 `400`。呼叫
+- `push` 回 `202` `{"status": "accepted", "checks": n}`。action 為 `opened`、`synchronize` 或 `reopened`，或為帶有
+  `changes.base`（base branch 已變更）的 `edited` 的 `pull_request` 回 `202` `{"status": "accepted", "guards": n}`：
+  設了 status 時 `n` 為 `1`，repo 未連結或 installation 未涵蓋它時為 `0`；其他 action 回 `202` `{"status": "ignored"}`。payload 不是 JSON 回 `400`。呼叫
   GitHub 失敗回 `500` 且不記錄 delivery，GitHub 重新送出時會再試一次；遇到 rate limit 時該 installation 也會暫停
   （見[背景工作公平分配](#背景工作公平分配)）。
 - `ping` 回 `200`；其他事件回 `202` 且不做任何事。
@@ -657,7 +672,8 @@ skill 端防線一定會執行。server 端防線只在設定了 GitHub App 與�
 - `failure`：指出第一個規則檔（還有更多時加上 `+N`）並要求人 review，或說明變更超過 3000 個檔案；
 - `success`：`No .cardout.yaml changed`，其他情況皆是。
 
-pull request 每次有新的推送，都會在新的 head 上重新設定 status。
+pull request 每次有新的推送，都會在新的 head 上重新設定 status；改變它的 base branch 時，也會依它相對於新 base
+變更的檔案，在同一個 head 上重新設定 status。
 
 要讓 GitHub 強制執行，請為預設分支加上 branch protection rule（或 ruleset），開啟 **Require status checks to pass
 before merging**，並把 `cardout/guard` 加為 required check。App 在任一個 pull request 上設過它之後，它才會出現在
@@ -883,9 +899,10 @@ cardout snapshot --dir snapshots --keep 5    # 帶時間戳記的備份，只保
   也不需要 leader lock。它先在 `<path>` 旁寫暫存檔，以 `PRAGMA integrity_check` 檢查通過後才放到 `<path>`，權限
   `0600`。`<path>` 已存在時會拒絕。`--file -` 把備份寫到 stdout，會先暫存在資料庫旁邊。
 - `cardout restore --file <path>` 不等待地取得 leader lock，因此伺服器運作中會拒絕：
-  `the server holds the database lock; stop it before restore`。它會檢查備份（`PRAGMA integrity_check`、有 CardOut
-  schema、資料表版本不比執行檔新），把要被取代的資料庫備份成 `<db>.pre-restore-<time>`，刪除該資料庫的 `-wal` 與
-  `-shm` 檔，再把備份換上。`--file -` 從 stdin 讀取備份。資料表版本較舊的備份會在下次 `cardout serve` 時升級。
+  `the server holds the database lock; stop it before restore`。它只讀取備份一次，複製到資料庫旁的暫存檔，
+  再檢查這份要換上的副本（`PRAGMA integrity_check`、有 CardOut schema、資料表版本不比執行檔新），
+  把要被取代的資料庫備份成 `<db>.pre-restore-<time>`，刪除該資料庫的 `-wal` 與 `-shm` 檔，再把備份換上。
+  `--file -` 從 stdin 讀取備份。資料表版本較舊的備份會在下次 `cardout serve` 時升級。
   要撤銷一次還原，用同樣方式還原那份 `.pre-restore-` 檔即可。
 - `cardout snapshot` 在 `--dir`（預設為資料庫旁的 `snapshots`，以 `0700` 建立）寫入 `cardout-<UTC time>.db`，並只保留
   該目錄中最新的 `--keep` 份（預設 5）。還沒有資料庫時不做任何事。
@@ -1015,7 +1032,8 @@ workspace（`#/w/<slug>/board`）。只有 `default` 的伺服器不顯示切換
 | `CARDOUT_GIT_HOSTS`           | 以逗號分隔、workspace 共用時儲存庫 URL 可用的 host；預設 `github.com`。 |
 
 伺服器有多個 workspace 時，以及在 `default` 以外註冊儲存庫時，儲存庫 URL（來自看板、API 或 `repo_register`）必須是
-`CARDOUT_GIT_HOSTS` 其中之一；其他 host 會在伺服器讀取任何內容之前回 `invalid`，並列出允許的 host。這可避免某個
+`CARDOUT_GIT_HOSTS` 其中之一；其他 host 會在伺服器讀取任何內容之前回 `invalid`，並列出允許的 host。workspace 匯入也受同樣的 host 限制；
+`default` 以外、host 不被允許的儲存庫（例如在匯入檢查 host 之前匯入的），伺服器不會讀取，而是以該原因標為無法讀取。這可避免某個
 workspace 的成員讓伺服器連到內部位址。只有 `default` 的伺服器沿用原本的 URL 規則，自架的 git 伺服器照常可用；
 建立第二個 workspace 之前，請先把它的 host 加入 `CARDOUT_GIT_HOSTS`。翻閱 GitHub API 的分頁時，只會跟隨 API
 本身 host 上的連結。
@@ -1079,7 +1097,8 @@ CardOut 管理員可以定義更多方案並更換 workspace 的方案；請求�
 
 | 設定                           | 值                                                                                  |
 | ------------------------------ | ----------------------------------------------------------------------------------- |
-| `CARDOUT_ADMINS`               | 以逗號分隔的 [CardOut 管理員](#cardout-管理員) GitHub login；未設定時為擁有者。     |
+| `CARDOUT_ADMINS`               | 以逗號分隔的 [CardOut 管理員](#cardout-管理員) GitHub login；未設定時，服務模式為   |
+|                                | 伺服器的擁有者，本機模式則沒有管理員。                                              |
 | `CARDOUT_GRACE_DAYS`           | 超出方案的 workspace 在變成唯讀前仍可寫入的天數；預設 `14`，`0` 表示沒有寬限期。    |
 | `CARDOUT_RATE_LIMIT_TOKEN`     | 每個憑證（agent token、bearer token 或 session 的帳號）每分鐘的請求數；預設 `600`。 |
 | `CARDOUT_RATE_LIMIT_WORKSPACE` | service 模式下每個 workspace 每分鐘的請求數；預設 `3000`。                          |
@@ -1087,7 +1106,8 @@ CardOut 管理員可以定義更多方案並更換 workspace 的方案；請求�
 
 設為 `0` 關閉該項限制。每項限制都是在一分鐘內平均補充的 bucket，保存在伺服器記憶體中；超過時回 `429` 並帶
 `Retry-After`。service 模式下，因缺少或錯誤的憑證而回 `401` 的請求也計入其位址，因此猜 token 會在位址額度用完後
-得到 `429`。IPv6 位址與同一個 `/64` 的其他位址共用一份額度。probe 與看板本身的檔案一律不受限制；在 service 模式以外，
+得到 `429`。IPv6 位址與同一個 `/64` 的其他位址共用一份額度。開始 GitHub 登入（`/auth/github/login`）限制更緊：在這份額度內
+每個位址每分鐘 20 次，且每個位址最多保留 4 個進行中的登入（先丟掉自己最舊的），因此不斷開始登入的用戶端不會擠掉別人的登入。probe 與看板本身的檔案一律不受限制；在 service 模式以外，
 本機用戶端也不受限制：loopback peer、不是請求公開 URL 的 host，且在公開模式下沒有帶 forwarding header，因此同一台
 host 上的 proxy 仍受限制。在受信任的 proxy（`--trusted-proxy`）之後，位址取 proxy 加在 `X-Forwarded-For` 的最後一個。
 管理員路由只接受在看板上登入的管理員，不接受 bearer 或 agent token，每次管理員操作都寫入稽核紀錄（見[稽核紀錄](api.zh-TW.md#稽核紀錄)）。
@@ -1178,7 +1198,7 @@ workspace 的 owner 與 admin 可以自己把 workspace 搬到另一台伺服器
 伺服器管理者：在一台伺服器匯出，再把檔案匯入另一台伺服器上的 workspace。把匯出檔以 replace（見下方）匯回原本的
 workspace 就是還原。同一台伺服器上不支援複製 workspace：一個 repository hash 只屬於一個 workspace，因此檔案中的
 hash 若已由同一台伺服器上的另一個 workspace 持有，不論是否 replace 都會拒絕
-（`a workspace cannot be copied within one server`），且不會說出是哪個 workspace。
+（`repository <hash> cannot be imported here`），且訊息不會說出 hash 屬於另一個 workspace，更不會說出是哪一個。
 
 - **誰能用。** workspace 的 owner 與 admin；未啟用登入時所有人都能用，因為此時所有人都是 workspace 的 owner。
   member、viewer 與 agent token（含 OAuth access token）會得到 `forbidden`。
@@ -1190,6 +1210,10 @@ hash 若已由同一台伺服器上的另一個 workspace 持有，不論是否 
 - **檔案。** 與 `cardout export` 相同的 `cardout-board` 版本 3 檔案，只含這個 workspace 的 repository、它們的規則，
   以及 card 與其 activity。檔案不含 token、session 或其他 secret，也不含 member、grant 或 installation。唯讀的
   workspace 仍可匯出，方便搬走。
+- **不帶入。** 匯入不會帶入 card 的 pick（檔案沒有可釋放它的 pick token），也不會帶入它的 GitHub issue 連結，因此
+  [issue 同步](api.zh-TW.md#同步到-issue)絕不會對檔案指定的 issue 留言或關閉它：card 保留原本的狀態，但沒有持有者、
+  也沒有連結。讓 repository 公開的規則會照樣以公開匯入，並在稽核紀錄寫一筆以匯入者為 actor 的 `repo.visibility`
+  （`source` 為 `import`）。
 - **預覽。** 選擇檔案後會先 dry run（`dry_run=true`），不寫入任何東西：列出會新增與取代的 repository 及其 card 數、
   匯入後 workspace 的總數，或所有拒絕的原因。只要有任何拒絕原因，**Import** 就無法按下。
 - **取代。** 已在這個 workspace 的 repository 會被拒絕，除非選擇取代（`on_conflict=replace`）：先刪除這裡的那個
@@ -1451,7 +1475,7 @@ workspace：檔案指定了資料庫沒有的 workspace 時會拒絕，訊息為
 全部結束且至少一張 merged 的 epic 或 story 會以 `merged` 匯入。這兩種版本都不得帶 `workspace`。檔案中數值類的 rules
 必須符合 `.cardout.yaml` 允許的範圍（例如 `handleTimeMinutes` 為 5 到 1440），`defaultBranch` 必須由
 `[A-Za-z0-9._/-]` 組成，card 的 `branch` 必須由 `[A-Za-z0-9._/-]` 組成、不以 `-` 開頭且不含 `..`，`pr` 必須是
-http(s) URL。這些比現行的 branch 檢查寬鬆，因此先前版本儲存的 default branch（如 `x..y`）或 card branch
+http(s) URL，`rank` 必須在 ±2^52 之內。這些比現行的 branch 檢查寬鬆，因此先前版本儲存的 default branch（如 `x..y`）或 card branch
 （如 `feature.lock`）仍可匯入。若 repository 的 hash 已存在，或 URL 在同一個 workspace 內屬於另一個 hash，
 匯入會拒絕並說明衝突。`make import FILE=board.json ON_CONFLICT=replace` 會刪除 hash 已存在的 repository 再匯入；URL 若屬於這次
 沒有一併取代的 hash，仍然拒絕。hash 已屬於另一個 workspace 時，兩種模式都會拒絕
@@ -1504,7 +1528,8 @@ CARDOUT_DB_DRIVER=postgres make up
 只有 `CARDOUT_DB_DRIVER` 為 `postgres` 時，`make up` 才會加上 `pg` profile（shell 的值優先於 `.env`）。
 `make down` 一律帶上該 profile 與 `green` profile，並且仍然保留 volume。
 
-`POSTGRES_PASSWORD` 預設為佔位值 `change-me`；使用這個 profile 前請改成你自己的密碼，並在 DSN 中使用同一個。
+`POSTGRES_PASSWORD` 沒有預設值：使用這個 profile 前請設定你自己的密碼，並在 DSN 中使用同一個。未設定時 compose
+傳給 postgres 的是空密碼，映像檔會拒絕以空密碼初始化資料庫。
 它未設定或仍是 `change-me` 時，`make up` 會在 build 或啟動任何東西之前停下，以非 0 結束，並說明要設定什麼：
 
 ```text
@@ -1512,8 +1537,9 @@ make up: POSTGRES_PASSWORD is unset or the placeholder change-me, so nothing was
 make up: set POSTGRES_PASSWORD=<password> in .env, and use the same password in CARDOUT_DB_DSN.
 ```
 
-只限用完即丟的本機開發資料庫：`CARDOUT_ALLOW_WEAK_PG_PASSWORD=1`（設在 shell 或 `.env`）讓 `make up` 印出警告後
-照常啟動。其他值或未設定時仍會拒絕。別人也會使用的伺服器上絕對不要設定它。
+只限用完即丟的本機開發資料庫：`CARDOUT_ALLOW_WEAK_PG_PASSWORD=1`（設在 shell 或 `.env`）讓 `make up` 在密碼為
+`change-me` 時印出警告後照常啟動；它不會讓 postgres 在完全沒有密碼時啟動。其他值或未設定時仍會拒絕。別人也
+會使用的伺服器上絕對不要設定它。
 
 這個 DSN 以 `POSTGRES_USER` 連線，它是 superuser，會略過 workspace 之間的 row-level security。伺服器開放給其他人
 之前，請給 CardOut 一個專用 role（見[非 superuser 的 role](#非-superuser-的-role) 與

@@ -2,8 +2,10 @@ package httpapi_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -521,4 +523,46 @@ func TestCardsTouched(t *testing.T) {
 	e.Fail(t, "GET", base+query+"&touched=x", "", "invalid")
 	e.Fail(t, "GET", base+"?touched="+apptest.KeyA(2)+"&status=nope", "", "invalid")
 	e.Fail(t, "GET", "/api/v1/repos/00000000/cards?touched="+apptest.KeyA(2), "", "invalid")
+}
+
+// TestCardsListPages: ?limit= cuts the list into pages; a page with more after it names the next
+// in X-Next-Cursor and a Link with every query parameter kept, and the body stays an array.
+func TestCardsListPages(t *testing.T) {
+	e := uitest.NewAPI(t)
+	e.Seed(t)
+	base := "/api/v1/repos/" + apptest.RepoA + "/cards"
+
+	rec := e.Do(t, "GET", base+"?limit=2&type=task&type=bug&type=story", "")
+	var first []core.Card
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &first) != nil || keys(first) != apptest.KeyA(3)+","+apptest.KeyA(1) {
+		t.Fatalf("first page = %d %s", rec.Code, rec.Body)
+	}
+	next := rec.Header().Get("X-Next-Cursor")
+	if next == "" {
+		t.Fatal("no X-Next-Cursor on a page with more after it")
+	}
+	link := rec.Header().Get("Link")
+	want := "<" + base + "?" + url.Values{"cursor": {next}, "limit": {"2"}, "type": {"task", "bug", "story"}}.Encode() + `>; rel="next"`
+	if link != want {
+		t.Fatalf("Link = %s, want %s", link, want)
+	}
+	rec = e.Do(t, "GET", strings.TrimSuffix(strings.TrimPrefix(link, "<"), `>; rel="next"`), "")
+	var second []core.Card
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &second) != nil || keys(second) != apptest.KeyA(2) {
+		t.Fatalf("second page = %d %s", rec.Code, rec.Body)
+	}
+	if rec.Header().Get("X-Next-Cursor") != "" || rec.Header().Get("Link") != "" {
+		t.Fatalf("last page headers = %v", rec.Header())
+	}
+	// without a limit a page holds DefaultCardPage cards: these three, and no next page
+	rec = e.Do(t, "GET", base, "")
+	if rec.Code != 200 || !strings.HasPrefix(rec.Body.String(), "[") || rec.Header().Get("X-Next-Cursor") != "" {
+		t.Fatalf("whole list = %d %v %s", rec.Code, rec.Header(), rec.Body)
+	}
+	if got := keys(uitest.OK[[]core.Card](t, e, "GET", base+"?parent="+apptest.KeyA(1), "", 200)); got != apptest.KeyA(2) {
+		t.Errorf("parent = %s", got)
+	}
+	for _, q := range []string{"limit=0", "limit=1001", "limit=x", "cursor=nope", "cursor=" + next + "A"} {
+		e.Fail(t, "GET", base+"?"+q, "", "invalid")
+	}
 }

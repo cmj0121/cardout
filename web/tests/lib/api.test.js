@@ -17,10 +17,11 @@ function fakeFetch(reply = () => [200, {}]) {
       headers: init.headers,
       body: init.body === undefined ? undefined : JSON.parse(init.body),
     });
-    const [status, body] = reply(url, init);
+    const [status, body, headers = {}] = reply(url, init);
     return {
       ok: status >= 200 && status < 300,
       status,
+      headers: { get: (name) => headers[name] ?? null },
       json: async () => {
         if (typeof body === "string") throw new SyntaxError("not json");
         return body;
@@ -78,6 +79,72 @@ test("listCards repeats status and type query params", async () => {
       "/x/repos/AB12CD34/cards",
       "/x/repos/AB12CD34/cards?status=blocked&status=closed&type=bug",
     ],
+  );
+});
+
+test("listCards follows X-Next-Cursor to the last page, keeping the filters", async () => {
+  const pages = {
+    "": [[{ id: 1 }, { id: 2 }], "c1"],
+    c1: [[{ id: 3 }, { id: 4 }], "c2"],
+    c2: [[{ id: 5 }], null],
+  };
+  const { fn, calls } = fakeFetch((url) => {
+    const [cards, next] =
+      pages[new URL(url, "http://x").searchParams.get("cursor") ?? ""];
+    return [200, cards, next ? { "X-Next-Cursor": next } : {}];
+  });
+  const api = createApi({ fetchFn: fn, base: "/x" });
+  const cards = await api.listCards({ repo: "AB12CD34", type: "bug" });
+  assert.deepEqual(
+    cards.map((c) => c.id),
+    [1, 2, 3, 4, 5],
+  );
+  assert.deepEqual(
+    calls.map((c) => c.url),
+    [
+      "/x/repos/AB12CD34/cards?type=bug",
+      "/x/repos/AB12CD34/cards?type=bug&cursor=c1",
+      "/x/repos/AB12CD34/cards?type=bug&cursor=c2",
+    ],
+  );
+});
+
+test("listCards stops at a cursor it has seen, and after 1000 pages", async () => {
+  const again = fakeFetch((url) => [
+    200,
+    [{ url }],
+    { "X-Next-Cursor": "same" },
+  ]);
+  const looped = await createApi({ fetchFn: again.fn }).listCards({
+    repo: "AB12CD34",
+  });
+  assert.equal(looped.length, 2);
+  assert.equal(again.calls.length, 2);
+
+  let n = 0;
+  const endless = fakeFetch(() => [
+    200,
+    [{ n }],
+    { "X-Next-Cursor": `c${++n}` },
+  ]);
+  const many = await createApi({ fetchFn: endless.fn }).listCards({
+    repo: "AB12CD34",
+  });
+  assert.equal(endless.calls.length, 1000);
+  assert.equal(many.length, 1000);
+});
+
+test("listCards rejects when a later page fails", async () => {
+  const { fn } = fakeFetch((url) =>
+    url.includes("cursor=")
+      ? fail(400, "invalid", "bad cursor")
+      : [200, [{ id: 1 }], { "X-Next-Cursor": "c1" }],
+  );
+  await assert.rejects(
+    createApi({ fetchFn: fn }).listCards({ repo: "AB12CD34" }),
+    {
+      code: "invalid",
+    },
   );
 });
 

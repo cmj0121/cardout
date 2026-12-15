@@ -21,9 +21,14 @@ export const CSV_COLUMNS = [
   { title: "Updated", get: (c) => c.updatedAt },
 ];
 
+// A cell a spreadsheet may run as a formula: one opening with a tab or CR, or
+// with = + - @ (or their full-width forms, which some spreadsheets fold to
+// ASCII) after any whitespace.
+const FORMULA = /^(?:[\t\r]|\s*[=+\-@\uff1d\uff0b\uff0d\uff20])/;
+
 export function csvCell(value) {
   let s = value == null ? "" : String(value);
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  if (FORMULA.test(s)) s = `'${s}`;
   return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
 }
 

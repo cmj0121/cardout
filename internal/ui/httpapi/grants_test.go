@@ -1,15 +1,21 @@
 package httpapi_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/rs/zerolog"
+
+	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
+	"github.com/cmj0121/cardout/internal/store"
 	"github.com/cmj0121/cardout/internal/ui/server"
 	"github.com/cmj0121/cardout/internal/ui/server/uitest"
 )
@@ -285,5 +291,38 @@ func TestTouchedFollowsGrants(t *testing.T) {
 	uitest.WantError(t, touched, http.StatusNotFound, "not_found")
 	if plain.Body.String() != touched.Body.String() {
 		t.Errorf("not granted %s: touched answers %s, the plain list %s", g.r2, touched.Body, plain.Body)
+	}
+}
+
+// keySpy is a store that records the card keys it is asked to read.
+type keySpy struct {
+	store.Store
+	mu   sync.Mutex
+	keys []string
+}
+
+func (s *keySpy) GetCard(ctx context.Context, key string) (core.Card, error) {
+	s.mu.Lock()
+	s.keys = append(s.keys, key)
+	s.mu.Unlock()
+	return s.Store.GetCard(ctx, key)
+}
+
+// TestRepoAccessFailsClosedOnBadKey: a card key the grant gate cannot read a repository from,
+// for a caller who reaches repositories only through grants, answers not_found at the gate; the
+// store is never asked for it.
+func TestRepoAccessFailsClosedOnBadKey(t *testing.T) {
+	st, path := uitest.SecretStore(t)
+	spy := &keySpy{Store: st}
+	h := server.New(zerolog.Nop(), nil, spy, server.WithReader(apptest.NewReader()),
+		server.WithGitHubAPI(memberAPI), server.WithAuth(uitest.SignInConfig(uitest.Canonical, uitest.NoOAuth)))
+	uitest.AddWorkspace(t, path, "acme", map[string]string{"hubot": "member"})
+	hub := uitest.Session(t, st, "hubot", "")
+	for _, key := range []string{"co-0000abcd-1", "CO-0000ABCD-01", "nonsense"} {
+		rec := uitest.Do(h, uitest.Req{Method: "GET", Path: "/api/v1/w/acme/cards/" + key, Origin: uitest.Canonical, Cookies: []*http.Cookie{hub}})
+		uitest.WantError(t, rec, http.StatusNotFound, "not_found")
+	}
+	if len(spy.keys) != 0 {
+		t.Fatalf("the store was asked for %v", spy.keys)
 	}
 }

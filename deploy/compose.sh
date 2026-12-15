@@ -97,25 +97,29 @@ ready_url() {
 }
 
 # check_pg_password stops make up before anything is built or started when the pg profile
-# would run on a missing or placeholder password; CARDOUT_ALLOW_WEAK_PG_PASSWORD=1 lets a
-# local development database through with a warning.
+# would run on a missing or placeholder password. compose.yaml gives postgres no default
+# password and the image refuses an empty one, so a missing password always stops it;
+# CARDOUT_ALLOW_WEAK_PG_PASSWORD=1 lets the placeholder through, with a warning, for a
+# local development database.
 check_pg_password() {
 	if [ "$(db_driver)" != "postgres" ]; then
 		return 0
 	fi
-	case "$(env_file_value POSTGRES_PASSWORD)" in
+	local password
+	password=$(env_file_value POSTGRES_PASSWORD)
+	case "$password" in
 	"" | change-me) ;;
 	*) return 0 ;;
 	esac
-	if [ "$(env_file_value CARDOUT_ALLOW_WEAK_PG_PASSWORD)" = "1" ]; then
-		echo "make up: warning: POSTGRES_PASSWORD is unset or the placeholder change-me; starting anyway because CARDOUT_ALLOW_WEAK_PG_PASSWORD=1 (local development only)" >&2
+	if [ -n "$password" ] && [ "$(env_file_value CARDOUT_ALLOW_WEAK_PG_PASSWORD)" = "1" ]; then
+		echo "make up: warning: POSTGRES_PASSWORD is the placeholder change-me; starting anyway because CARDOUT_ALLOW_WEAK_PG_PASSWORD=1 (local development only)" >&2
 		return 0
 	fi
 	cat >&2 <<'MSG'
 make up: POSTGRES_PASSWORD is unset or the placeholder change-me, so nothing was started.
 make up: set POSTGRES_PASSWORD=<password> in .env, and use the same password in CARDOUT_DB_DSN.
 make up: on a pg-data-19 volume that already exists, also run ALTER ROLE cardout PASSWORD '<password>' in psql.
-make up: for a local development database only, set CARDOUT_ALLOW_WEAK_PG_PASSWORD=1 to start anyway.
+make up: for a local development database only, CARDOUT_ALLOW_WEAK_PG_PASSWORD=1 starts on change-me anyway.
 MSG
 	exit 1
 }

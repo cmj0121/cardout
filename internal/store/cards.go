@@ -12,6 +12,10 @@ import (
 // CardReader reads cards and the shapes built from them.
 type CardReader interface {
 	ListCards(ctx context.Context, f core.CardFilter) ([]core.Card, error)
+	// ListCardsPage returns a page of at most limit of the cards ListCards returns (DefaultCardPage
+	// when limit is 0 or less, MaxCardPage at most), those after cursor: "" from the first card,
+	// else the Next of an earlier page; any other cursor is Invalid.
+	ListCardsPage(ctx context.Context, f core.CardFilter, limit int, cursor string) (core.CardPage, error)
 	Counts(ctx context.Context, repo string) (map[string]int, error)
 	// Overview returns every repository in ListRepos order with its tasks' and bugs' counts per
 	// OverviewStatuses status and its blocked ones, from set-based queries rather than one per repo.

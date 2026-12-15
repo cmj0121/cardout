@@ -21,7 +21,7 @@ func (s *SQL) FileTrees(ctx context.Context, repo string, parent *string, roots 
 	if len(roots) == 0 {
 		return nil, core.Errorf(core.Invalid, "roots must hold at least one card tree")
 	}
-	if queue && by.Kind != "human" {
+	if queue && !by.Person() {
 		return nil, core.Errorf(core.Forbidden, "only a person can queue the cards filed")
 	}
 	return s.fileTrees(ctx, repo, parent, roots, queue, by)

@@ -120,10 +120,13 @@ func webhookPayload(event string, number int) []byte {
 	repo := map[string]any{"full_name": webhookOwner + "/" + webhookRepo, "default_branch": "main"}
 	inst := map[string]any{"id": stressInstallation}
 	var v map[string]any
+	// each delivery a body of its own, with the fields cardout checks the event's shape by: it
+	// takes the same signed body only once, whatever its delivery id
 	if event == "push" {
-		v = map[string]any{"ref": "refs/heads/main", "repository": repo, "installation": inst}
+		v = map[string]any{"ref": "refs/heads/main", "after": fmt.Sprintf("%040x", number), "repository": repo, "installation": inst}
 	} else {
-		v = map[string]any{"action": "opened", "number": number, "repository": repo, "installation": inst}
+		v = map[string]any{"action": "opened", "number": number, "pull_request": map[string]any{"number": number},
+			"repository": repo, "installation": inst}
 	}
 	b, _ := json.Marshal(v)
 	return b

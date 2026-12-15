@@ -21,7 +21,6 @@ import (
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/store"
-	"github.com/cmj0121/cardout/internal/ui/auth"
 	"github.com/cmj0121/cardout/internal/ui/reqctx"
 )
 
@@ -94,9 +93,9 @@ func (in *installer) manager(c *gin.Context) (sess core.Session, cookie string, 
 		in.fail(c, &core.Error{Code: core.Forbidden, Message: "only a person on the board can link a GitHub App"})
 		return core.Session{}, "", false
 	}
-	ck, err := c.Request.Cookie(auth.SessionCookie)
-	if err == nil && ck.Value != "" {
-		sess, err = in.au.Lookup(c.Request.Context(), ck.Value)
+	var err error
+	if cookie = in.au.SessionValue(c.Request); cookie != "" {
+		sess, err = in.au.Lookup(c.Request.Context(), cookie)
 	} else {
 		err = &core.Error{Code: core.NotFound, Message: "no session"}
 	}
@@ -107,7 +106,7 @@ func (in *installer) manager(c *gin.Context) (sess core.Session, cookie string, 
 	if !in.managesApp(c) {
 		return core.Session{}, "", false
 	}
-	return sess, ck.Value, true
+	return sess, cookie, true
 }
 
 // managesApp answers and reports false unless the caller is an owner or admin of the route's

@@ -14,6 +14,10 @@ func (n *notifying) ListCards(ctx context.Context, f core.CardFilter) ([]core.Ca
 	return n.st.ListCards(ctx, f)
 }
 
+func (n *notifying) ListCardsPage(ctx context.Context, f core.CardFilter, limit int, cursor string) (core.CardPage, error) {
+	return n.st.ListCardsPage(ctx, f, limit, cursor)
+}
+
 func (n *notifying) Counts(ctx context.Context, repo string) (map[string]int, error) {
 	return n.st.Counts(ctx, repo)
 }

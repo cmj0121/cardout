@@ -92,7 +92,8 @@ a worker never does, and `auto` never queues.
 | `mcp__cardout__card_release` | holder      | Let go of the card, with an optional note. Status unchanged.           |
 | `mcp__cardout__card_link`    | holder      | Record the branch, pull request, `stacked_on` base and `depends_on`.   |
 
-Reading needs no holder: `mcp__cardout__card_list` (`repo`, `status?`, `type?`, `parent?`, in board order),
+Reading needs no holder: `mcp__cardout__card_list` (`repo`, `status?`, `type?`, `parent?`, `limit?`, `cursor?`, in
+board order, a page of at most 500 cards by default: while `next_cursor` is set, call again with it as `cursor`),
 `mcp__cardout__card_get` (`key`, with activity and comments), `mcp__cardout__card_tree` (`key`),
 `mcp__cardout__card_wait` (`repo`, `exclude?`, `timeout_seconds?`: waits up to 120 s for unpicked `queued` to
 `verifying` tasks and bugs not in `exclude`; with `goals` `true` also unpicked `verifying` epics and stories; with

@@ -30,6 +30,13 @@ type RateLimits struct {
 // DefaultRateLimits are the limits a server has unless it is given others.
 var DefaultRateLimits = RateLimits{Token: 600, Workspace: 3000, IP: 120}
 
+// loginPerMinute is the tighter limit of GitHub sign-ins one address starts a minute, under the IP
+// limit: each one keeps a login in flight on the server.
+const loginPerMinute = 20
+
+// loginPath starts a GitHub sign-in.
+const loginPath = "/auth/github/login"
+
 // rateNow is the clock of the rate limits.
 var rateNow = time.Now
 
@@ -116,9 +123,10 @@ func (k *Keyed) Allow(key string) (wait time.Duration, ok bool) {
 	return 0, true
 }
 
-// Limiter holds the server's three rate limits.
+// Limiter holds the server's three rate limits, and the sign-ins' share of the IP one.
 type Limiter struct {
 	token, workspace, ip *Keyed
+	login                *Keyed                   // the sign-ins one address starts; nil when the IP limit is off
 	trusted              func(*http.Request) bool // reports a trusted proxy; nil outside service mode
 	public               map[string]bool          // the public URL's hosts, as the remote gate has them
 }
@@ -126,7 +134,8 @@ type Limiter struct {
 // NewLimiter holds the limits l. trusted, nil outside service mode, reports whether a request's
 // peer is a trusted proxy; public is surface.PublicHostSet's.
 func NewLimiter(l RateLimits, trusted func(*http.Request) bool, public map[string]bool) *Limiter {
-	return &Limiter{token: NewKeyed(l.Token), workspace: NewKeyed(l.Workspace), ip: NewKeyed(l.IP), trusted: trusted, public: public}
+	return &Limiter{token: NewKeyed(l.Token), workspace: NewKeyed(l.Workspace), ip: NewKeyed(l.IP), login: NewKeyed(min(l.IP, loginPerMinute)),
+		trusted: trusted, public: public}
 }
 
 // TooMany answers 429 with Retry-After, in whole seconds rounded up.
@@ -153,17 +162,24 @@ func (l *Limiter) Middleware(c *gin.Context) {
 	if !ipLimited(c.Request.URL.Path) || l.trusted == nil && surface.LocalRequest(c.Request, l.public) {
 		return
 	}
-	l.ByAddress(c)
+	if l.ByAddress(c) && c.Request.URL.Path == loginPath {
+		if wait, ok := l.login.Allow("login:" + l.AddressKey(c.Request)); !ok {
+			TooMany(c, wait, "address")
+		}
+	}
 }
 
 // ByAddress counts c against its address; false when it answered 429.
 func (l *Limiter) ByAddress(c *gin.Context) bool {
-	if wait, ok := l.ip.Allow("ip:" + addressKey(l.ClientIP(c.Request))); !ok {
+	if wait, ok := l.ip.Allow("ip:" + l.AddressKey(c.Request)); !ok {
 		TooMany(c, wait, "address")
 		return false
 	}
 	return true
 }
+
+// AddressKey is the client address r counts against: ClientIP's, an IPv6 one by its /64.
+func (l *Limiter) AddressKey(r *http.Request) string { return addressKey(l.ClientIP(r)) }
 
 // addressKey is ip's bucket: an IPv6 address's /64, which one client usually holds whole, else ip.
 func addressKey(ip string) string {

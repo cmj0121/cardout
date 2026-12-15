@@ -113,6 +113,8 @@ func TestListsLoadNoActivity(t *testing.T) {
 
 	cards, err = s.ListCards(ctx, core.CardFilter{Repo: repoA})
 	light("ListCards", cards, err)
+	page, err := s.ListCardsPage(ctx, core.CardFilter{Repo: repoA}, 3, "")
+	light("ListCardsPage", page.Cards, err)
 	cards, err = s.Ancestors(ctx, ka(3))
 	light("Ancestors", cards, err)
 	n, err := s.Tree(ctx, ka(1))

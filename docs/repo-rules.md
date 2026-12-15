@@ -38,6 +38,9 @@ How the server reads a repository depends on its host:
 | **Any other**  | The `git` binary over `https`, fetching only what it needs into a cache: no clone, no credentials. |
 
 A non-GitHub host needs `git` installed on the server's machine, and only a public repository on it can be read.
+Before each read the server resolves the host and refuses it as `unsupported` when any of its addresses is the
+server's own machine (loopback or unspecified), link-local or a cloud metadata service (`169.254.169.254`,
+`fd00:ec2::254`); a host that does not resolve is `network`. `git` then connects only to the addresses checked.
 When the server cannot read a repository, the board shows it as unreadable with the reason, and the skill sends the
 text of `.cardout.yaml` it read from the default branch instead. A rule on a branch that has not reached the default
 branch is not in force yet.

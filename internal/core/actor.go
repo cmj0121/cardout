@@ -32,3 +32,7 @@ func WorkerActor(by Actor) (Actor, error) {
 	name, err := RequireText(by.Name, by.Kind, MaxAgentName)
 	return Actor{Kind: by.Kind, Name: name}, err
 }
+
+// Person reports whether by is a person acting in their own name: a human, not an agent token
+// acting on its member's behalf (which carries the member).
+func (by Actor) Person() bool { return by.Kind == "human" && by.Member == "" }

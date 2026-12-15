@@ -123,7 +123,11 @@ A request is authenticated when it carries one of these credentials:
   within the token's workspace, repositories and access; `/metrics` answers `forbidden`.
 - `Authorization: Bearer <token>`, equal to `CARDOUT_TOKEN` when it is set. The API, `/mcp`, `/skill/` and
   `/metrics` take it, from scripts, agents and scrapers.
-- The board's session cookie, `cardout_session`, of a sign-in that service mode admitted under the owner's email.
+- The board's session cookie, `__Host-cardout_session` over https (`cardout_session` over plain http), of a
+  sign-in that service mode admitted under the owner's email. The `__Host-` prefix makes the browser keep it Secure,
+  for path `/` and without a domain, so no other host or plain-http page can set it; the sign-in's state cookie is
+  `__Host-cardout_oauth_state` likewise. A cookie under the plain name is not read over https, so a browser signed in
+  before the prefix (or before the server moved to https) signs in once more.
   The board needs [GitHub sign-in](#github-sign-in), because a browser cannot send the bearer token. The owner is
   checked on every request, not only at sign-in, so any other session, such as one left from use in standalone mode
   or from before the upgrade that brought owner emails, counts as signed out until the owner signs in again.
@@ -259,9 +263,12 @@ its [workspaces](#workspaces):
   the origin is `https` only when a [trusted proxy](#behind-a-tls-proxy) sends `X-Forwarded-Proto: https`. An
   `https` public URL with sign-in on and no `--trusted-proxy` therefore stops the server at start; for a proxy on
   the same host, pass `--trusted-proxy 127.0.0.1/32`.
-- The state, session and logout cookies are `Secure` only when the request came over TLS, which the server does not
-  serve, or a trusted proxy sends `X-Forwarded-Proto: https`. Such `https` requests also get
-  `Strict-Transport-Security: max-age=31536000`.
+- With an `https` public URL the state, session and logout cookies are always `Secure` (and `__Host-` prefixed),
+  whatever scheme a request seems to arrive on: the browser is on the public URL. Requests that came over TLS, which
+  the server does not serve, or whose trusted proxy sends `X-Forwarded-Proto: https`, also get
+  `Strict-Transport-Security: max-age=31536000`. The first request that seems plain `http` logs a warning naming
+  `--trusted-proxy` (`CARDOUT_TRUSTED_PROXY`) and, under Compose, `CARDOUT_PROXY_TRUSTED`: such a request gets no
+  HSTS, and sign-in on it does not start, as its origin is not the callback's.
 - Sessions from before the upgrade to owner emails are refused in service mode; the owner signs in once again.
 
 In service mode sign-in is access control: the board, its reads and its writes need the owner's session or a
@@ -275,7 +282,8 @@ take the owner's credentials and members' agent tokens; the metrics stay the own
 Run the server on loopback and let a TLS proxy on the same host reach it. The proxy must pass the public `Host`,
 should reject requests for other hosts and should set `X-Forwarded-Proto` and `X-Forwarded-For`; give its address to
 `--trusted-proxy`. Only when the TCP peer is in a trusted range is `X-Forwarded-Proto: https` believed: it makes
-cookies `Secure` and the sign-in origin `https`, and adds `Strict-Transport-Security`. With GitHub sign-in on, an
+the sign-in origin `https` and adds `Strict-Transport-Security` (cookies are `Secure` under an `https` public URL
+either way). With GitHub sign-in on, an
 `https` public URL without a trusted proxy stops the server at start. `X-Forwarded-For` goes only into the log.
 From any other peer both headers are ignored, and `Forwarded` and the PROXY protocol are not read.
 
@@ -333,7 +341,7 @@ to has the details.
    the TLS proxy in front of it and list that proxy's ranges in `CARDOUT_PROXY_TRUSTED`. See
    [Behind a TLS proxy](#behind-a-tls-proxy) and [Compose](#compose).
 2. **`CARDOUT_TRUSTED_PROXY` names the proxy.** `X-Forwarded-Proto: https` counts only from a peer in this range
-   (or `--trusted-proxy`). It makes cookies `Secure` and adds `Strict-Transport-Security`, and with GitHub sign-in
+   (or `--trusted-proxy`). It makes the sign-in origin `https` and adds `Strict-Transport-Security`, and with GitHub sign-in
    on an `https://` public URL the server refuses to start without it. List only the addresses the proxy connects
    from: `127.0.0.1/32` for a proxy on the same host, the Docker network's range under Compose. See
    [Service mode](#service-mode) and [Compose](#compose).
@@ -342,10 +350,10 @@ to has the details.
    one. The `pg` profile's `POSTGRES_USER` is a superuser. Give CardOut a role of its own as
    [A non-superuser role](#a-non-superuser-role) shows (see also [Workspaces](#workspaces)). SQLite has no
    row-level security and only `default`, so this check does not apply to it.
-4. **`POSTGRES_PASSWORD` is not `change-me`.** The `pg` profile's administrator password defaults to the
-   placeholder `change-me`. Set your own in `.env` before the first `make up`; while it is unset or `change-me`,
-   `make up` refuses to start. The image uses it only when it creates the `pg-data-19` volume, so on a volume that
-   already exists also run `ALTER ROLE cardout PASSWORD '<password>'` in `psql`. See [Compose](#compose).
+4. **`POSTGRES_PASSWORD` is set and not `change-me`.** The `pg` profile's administrator password has no default.
+   Set your own in `.env` before the first `make up`; while it is unset or `change-me`, `make up` refuses to start.
+   The image uses it only when it creates the `pg-data-19` volume, so on a volume that already exists also run
+   `ALTER ROLE cardout PASSWORD '<password>'` in `psql`. See [Compose](#compose).
 
 ## Where your code is read
 
@@ -488,7 +496,9 @@ an App asks for, and its user token reaches only what the App's permissions (rea
 and its installations allow.
 
 With sign-in on, the board loads your avatar from `https://avatars.githubusercontent.com`, the one outside address
-its content policy allows.
+its content policy allows. The policy also lets forms submit only to the server itself (`form-action 'self'`; the
+OAuth consent page adds its client's loopback callback) and requires Trusted Types, so the board writes no markup or
+script through a DOM sink such as `innerHTML`.
 
 ### Sign-in is identity, not access control
 
@@ -504,9 +514,15 @@ In standalone and public mode, sign-in names who works on the board. It does not
   apart by port, so another local server on `127.0.0.1` sees it. A page served from another port can also set one,
   signing your browser in to the board as an account of its choosing.
 
-What keeps the board private is still that it answers only the local machine. In [service mode](#service-mode)
-every request needs a credential instead, and each workspace answers only its members (see
-[Team service mode](#team-service-mode)).
+What keeps the board private is still that it answers only the local machine: standalone mode trusts every process
+and every user account on it. Any local program can read the whole board and write as `local` over the API without a
+session, even with sign-in configured. On a machine you share with other users, or where you run untrusted local
+software, set `CARDOUT_REQUIRE_SESSION=1` (it needs GitHub sign-in; `0`, the default, keeps the rules above). Every
+`/api/v1` request then needs the board's session, reads and writes alike, with or without `Origin`, and answers `401`
+otherwise; `GET /api/v1/session` and the sign-in routes stay open. Scripts must then send a session cookie, and
+`/mcp` and `/skill/` stay open to local agents, so the setting narrows the API, not the whole server. In
+[service mode](#service-mode) every request needs a credential instead, and each workspace answers only its members
+(see [Team service mode](#team-service-mode)); the setting has no effect there.
 
 ### Repositories from GitHub
 
@@ -679,27 +695,31 @@ Set the App's **Webhook URL** to `<board origin>/webhooks/github`, its secret to
 subscribe it to **Push** and **Pull request** events. A push to a repository's default branch (or its
 `git.default_branch`) then starts that repository's merge check at once, so a card whose trailer landed turns
 `merged` within a minute instead of at the next polling check. The polling check stays as the fallback, every
-`merge.interval_minutes`. A pull request opened, synchronized or reopened gets its `cardout/guard` status (see
-[Rules file guard](#rules-file-guard)).
+`merge.interval_minutes`. A pull request opened, synchronized, reopened or retargeted to another base branch gets its
+`cardout/guard` status (see [Rules file guard](#rules-file-guard)).
 
 - The server takes a webhook only when `X-Hub-Signature-256` is the HMAC-SHA256 of the raw body under the secret,
   compared in constant time; a missing or wrong signature, or only the SHA-1 `X-Hub-Signature`, answers `401` and
   starts nothing. A body over 1 MiB answers `413`. A signed delivery is never rate limited; past 600 webhooks a
   minute with a bad signature from one address (read through the trusted proxies in service mode), that address gets
   `429` with `Retry-After` instead of `401`, and past 3000 a minute from all addresses together, every address does.
-- Each `X-GitHub-Delivery` id is taken once in 24 hours: a replay answers `200` `duplicate` and starts nothing. The id
-  is recorded only once the event was handled, so a delivery that failed with `500` is handled again when GitHub
-  redelivers it.
+- Each `X-GitHub-Delivery` id is taken once in 24 hours: a replay answers `200` `duplicate` and starts nothing. The
+  delivery id is not covered by the signature, so the SHA-256 of the signed body is recorded with it: the same body
+  under a fresh delivery id is a replay too. Both are recorded only once the event was handled, so a delivery that
+  failed with `500` is handled again when GitHub redelivers it.
+- `X-GitHub-Event` is not signed either, so a payload must have the shape of the event it claims: a `push` needs
+  `ref` and `after`, a `pull_request` needs `action` and a `pull_request` object. Any other answers `400` and starts
+  nothing.
 - A webhook is only a signal. It starts checks only for the repositories of the workspace its `installation.id` is
   linked to whose URL names the pushed repository; a copy of that URL in another workspace waits for its own
   installation's webhook or for polling. The check reads the commits from GitHub itself with the installation token
   and counts only trailers that carry its own repository's hash, so nothing in the payload is trusted.
 - `push` answers `202` `{"status": "accepted", "checks": n}`. `pull_request` with action `opened`, `synchronize` or
-  `reopened` answers `202` `{"status": "accepted", "guards": n}`, `n` being `1` when it set a status and `0` when the
-  repository is not linked or the installation does not cover it; any other action answers `202`
-  `{"status": "ignored"}`. A payload that is not JSON answers `400`. A GitHub call that fails answers `500` and
-  leaves the delivery unrecorded, so GitHub's redelivery tries again; a rate limit also pauses the installation
-  (see [Fair background work](#fair-background-work)).
+  `reopened`, or `edited` with `changes.base` (its base branch changed), answers `202`
+  `{"status": "accepted", "guards": n}`, `n` being `1` when it set a status and `0` when the repository is not linked
+  or the installation does not cover it; any other action answers `202` `{"status": "ignored"}`. A payload that is
+  not JSON answers `400`. A GitHub call that fails answers `500` and leaves the delivery unrecorded, so GitHub's
+  redelivery tries again; a rate limit also pauses the installation (see [Fair background work](#fair-background-work)).
 - `ping` answers `200`; other events answer `202` and do nothing.
 
 In service mode the path is open without the bearer token; in public mode it is open to remote peers while the App
@@ -728,7 +748,8 @@ The server reads the head and the files from GitHub with the installation token,
   files changed;
 - `success`, `No .cardout.yaml changed`, otherwise.
 
-Each new push to the pull request sets the status again on the new head.
+Each new push to the pull request sets the status again on the new head, and changing its base branch sets it again
+on the same head, judged on the files it changes against the new base.
 
 To make GitHub enforce it, add a branch protection rule (or a ruleset) for the default branch, turn on **Require
 status checks to pass before merging** and add `cardout/guard` as a required check. It appears in the list once the
@@ -977,8 +998,9 @@ cardout snapshot --dir snapshots --keep 5    # timestamped backup, the newest 5 
   `PRAGMA integrity_check`, and only then puts it at `<path>`, mode `0600`. It refuses a `<path>` that already
   exists. `--file -` writes the backup to stdout, staged beside the database first.
 - `cardout restore --file <path>` takes the leader lock without waiting, so it refuses while a server runs:
-  `the server holds the database lock; stop it before restore`. It checks the backup (`PRAGMA integrity_check`, a
-  CardOut schema, a table version no newer than the binary's), backs the database it replaces up to
+  `the server holds the database lock; stop it before restore`. It reads the backup once, into a temporary file
+  beside the database, and checks that copy, the one it puts in place (`PRAGMA integrity_check`, a CardOut schema, a
+  table version no newer than the binary's), backs the database it replaces up to
   `<db>.pre-restore-<time>`, removes that database's `-wal` and `-shm` files, and moves the backup into place.
   `--file -` reads the backup from stdin. A backup at an older table version is upgraded by the next
   `cardout serve`. To undo a restore, restore the `.pre-restore-` file the same way.
@@ -1125,8 +1147,10 @@ environment or `.env` like the others:
 
 While the server has more than one workspace, and for any repository registered outside `default`, a repository
 URL (from the board, the API or `repo_register`) must name one of `CARDOUT_GIT_HOSTS`; another host answers
-`invalid`, naming the hosts allowed, before the server reads anything from it. That keeps one workspace's members
-from pointing the server at an internal address. A server with only `default` keeps the usual URL rules, so a
+`invalid`, naming the hosts allowed, before the server reads anything from it. A workspace import is held to the
+same hosts, and a repository outside `default` whose host is not allowed, such as one imported before the import
+checked it, is marked unreadable with that reason instead of read. That keeps one workspace's members from pointing
+the server at an internal address. A server with only `default` keeps the usual URL rules, so a
 self-hosted git server still works there; add its host to `CARDOUT_GIT_HOSTS` before creating a second workspace.
 Paging through the GitHub API follows only links on the API's own host.
 
@@ -1198,7 +1222,7 @@ Each setting is read from the environment or `.env`:
 | Setting                        | Value                                                                          |
 | ------------------------------ | ------------------------------------------------------------------------------ |
 | `CARDOUT_ADMINS`               | Comma-separated GitHub logins of the [CardOut admins](#cardout-admins); unset, |
-|                                | the server's owner.                                                            |
+|                                | the server's owner in service mode and nobody in local mode.                   |
 | `CARDOUT_GRACE_DAYS`           | Days a workspace over its plan stays writable before it turns read only;       |
 |                                | default `14`, `0` for none.                                                    |
 | `CARDOUT_RATE_LIMIT_TOKEN`     | Requests per minute of one credential (agent token, bearer token or session's  |
@@ -1209,11 +1233,14 @@ Each setting is read from the environment or `.env`:
 `0` turns a rate limit off. Each limit is a bucket that refills evenly over the minute, kept in the server's memory;
 past it a request answers `429` with `Retry-After`. In service mode a request refused with `401` for a missing or
 bad credential counts against its address too, so guessing tokens answers `429` once the address runs out. An IPv6
-address shares one budget with the rest of its `/64`. The probes and the board's own files are never limited, nor,
-outside service mode, is a local client: a loopback peer that does not ask for the public URL's host and, in public
-mode, sends no forwarding header, so a proxy on the same host is limited. Behind a trusted proxy (`--trusted-proxy`)
-an address is the last one the proxy adds to `X-Forwarded-For`. The admin routes take only an admin signed in on the
-board, never the bearer or an agent token, and each admin action is written to the audit log (see [Audit log](api.md#audit-log)).
+address shares one budget with the rest of its `/64`. Starting a GitHub sign-in (`/auth/github/login`) is held
+tighter, to 20 a minute per address within that budget, and an address keeps at most 4 sign-ins in flight (its
+oldest goes first), so one client starting sign-ins over and over never drops another's. The probes and the board's
+own files are never limited, nor, outside service mode, is a local client: a loopback peer that does not ask for the
+public URL's host and, in public mode, sends no forwarding header, so a proxy on the same host is limited. Behind a
+trusted proxy (`--trusted-proxy`) an address is the last one the proxy adds to `X-Forwarded-For`. The admin routes
+take only an admin signed in on the board, never the bearer or an agent token, and each admin action is written to
+the audit log (see [Audit log](api.md#audit-log)).
 
 ### CardOut admins
 
@@ -1314,8 +1341,8 @@ A workspace's owners and admins move it between servers themselves, from a hoste
 back, without the server's operator: they export it on one server and import the file into a workspace on the other.
 An export imported back into the workspace it came from, with replace (below), restores it. Copying a workspace
 within one server is not supported: a repository hash belongs to one workspace, so a file whose hashes another
-workspace on the same server holds is refused (`a workspace cannot be copied within one server`), with or without
-replace, and the other workspace is not named.
+workspace on the same server holds is refused (`repository <hash> cannot be imported here`), with or without
+replace, and the message does not say that another workspace holds it, let alone which.
 
 - **Who.** The workspace's owners and admins, or everyone while sign-in is off, as everyone then owns the workspace.
   A member, a viewer and an agent token (an OAuth access token too) answer `forbidden`.
@@ -1329,6 +1356,10 @@ replace, and the other workspace is not named.
 - **The file.** The `cardout-board` version 3 file that `cardout export` writes, holding only this workspace's
   repositories, their rules and their cards with their activity. It has no tokens, sessions or other secrets, and no
   members, grants or installations. A read-only workspace is still exported, so it can move.
+- **Dropped.** An import does not carry a card's pick, as the file has no pick token to release it with, nor its
+  GitHub issue link, so the [issue sync](api.md#issue-sync) never comments on or closes an issue a file names: the
+  cards keep their status, unheld and unlinked. Rules that make a repository public come in public, with a
+  `repo.visibility` row (`source` `import`) naming the importer in the audit log.
 - **Preview.** Picking a file runs a dry run (`dry_run=true`) that writes nothing: the repositories it adds and
   replaces with their card counts, the workspace's totals afterwards, or every reason it is refused. **Import** stays
   off while anything refuses it.
@@ -1621,12 +1652,12 @@ database does not have is refused with `unknown workspace <slug>; create it firs
 goal verification: an epic or story whose cards had all ended with one merged comes in `merged`. Neither may carry
 `workspace`. The numeric rules in the file must keep the ranges `.cardout.yaml` allows (for example
 `handleTimeMinutes` from 5 to 1440), `defaultBranch` must be `[A-Za-z0-9._/-]`, a card's `branch` must be
-`[A-Za-z0-9._/-]` without a leading `-` or `..`, and its `pr` an http(s) URL. These are looser than today's branch
-check, so a default branch such as `x..y` or a card branch such as `feature.lock` stored by an earlier release still
-imports. Import refuses when a repository hash is already there, or a URL is owned by a different hash in the same
-workspace, and names the conflict. `make import FILE=board.json ON_CONFLICT=replace` deletes each repository whose
-hash is already present and imports it; a URL owned by a hash that is not being replaced is still refused. A hash
-that already belongs to a different workspace is refused in both modes
+`[A-Za-z0-9._/-]` without a leading `-` or `..`, its `pr` an http(s) URL, and its `rank` within ±2^52. These are
+looser than today's branch check, so a default branch such as `x..y` or a card branch such as `feature.lock` stored
+by an earlier release still imports. Import refuses when a repository hash is already there, or a URL is owned by a
+different hash in the same workspace, and names the conflict. `make import FILE=board.json ON_CONFLICT=replace`
+deletes each repository whose hash is already present and imports it; a URL owned by a hash that is not being
+replaced is still refused. A hash that already belongs to a different workspace is refused in both modes
 (`repository <hash> belongs to workspace <a>, file says <b>`): replace never moves a repository between workspaces.
 Replace drops stored tokens for those repositories, because the file has none. The same CLI on a host is
 `cardout export --file` and `cardout import --file` (`--file -` is stdout or stdin). See [Build from source](build.md).
@@ -1678,9 +1709,9 @@ CARDOUT_DB_DRIVER=postgres make up
 `make up` adds the `pg` profile only when `CARDOUT_DB_DRIVER` is `postgres` (the shell value wins over `.env`).
 `make down` always includes that profile and the `green` profile, and still keeps the volumes.
 
-`POSTGRES_PASSWORD` defaults to the placeholder `change-me`; set your own before you use the profile, and use the
-same one in the DSN. While it is unset or `change-me`, `make up` stops before it builds or starts anything, exits
-non-zero and says what to set:
+`POSTGRES_PASSWORD` has no default: set your own before you use the profile, and use the same one in the DSN.
+Unset, compose passes postgres an empty password, which the image refuses to initialize a database with. While it
+is unset or `change-me`, `make up` stops before it builds or starts anything, exits non-zero and says what to set:
 
 ```text
 make up: POSTGRES_PASSWORD is unset or the placeholder change-me, so nothing was started.
@@ -1688,7 +1719,8 @@ make up: set POSTGRES_PASSWORD=<password> in .env, and use the same password in 
 ```
 
 For a throwaway local development database only, `CARDOUT_ALLOW_WEAK_PG_PASSWORD=1` (in the shell or `.env`) lets
-`make up` start anyway with a warning. Any other value, or none, keeps the refusal. Never set it on a server that
+`make up` start on `change-me` anyway with a warning. It does not start postgres with no password at all. Any other
+value, or none, keeps the refusal. Never set it on a server that
 others use.
 
 That DSN connects as `POSTGRES_USER`, a superuser, which skips the row-level security between workspaces. Before

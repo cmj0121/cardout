@@ -269,6 +269,13 @@ alone works as before. Every card they return carries `repo`, its repository has
 `card_list` returns each repository's cards in rank order, one repository after another. A `card_wait` that names
 none also watches repositories registered while it waits.
 
+`card_list` answers a page at a time: at most `limit` cards (1 to 1000, 500 when left out; anything else is
+`invalid`), filling the page across the repositories in turn. When more may follow, its answer carries `next_cursor`;
+call `card_list` again with the same `repo`, `repos` and filters and `cursor` set to it, until an answer comes without
+one (that last page may be empty). The cursor is opaque: it names the repository the list stopped in and where, so a
+card moved or removed meanwhile does not skip or repeat the others. A cursor the server did not write, or one naming a
+repository the call does not read, is `invalid`; one naming a repository you cannot access is `not_found`.
+
 Every card these tools return carries `issue`: `{number, url}` for a card linked to a GitHub issue, `null`
 otherwise. An agent working such a card adds `Refs: #<number>` beside the trailer in each commit and names the
 issue in its pull request; see [Repository rules](repo-rules.md#issue-references).
@@ -535,7 +542,7 @@ A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..10
 | `skill_version`  | none                                                                                             |
 | `skill_install`  | none                                                                                             |
 | `run_report`     | `agent`, `repo`, `run?`, `reason`, `text?`, `cards?[]`                                           |
-| `card_list`      | `repo?`, `repos?[]`, `status?[]`, `type?[]`, `parent?`, `q?`                                     |
+| `card_list`      | `repo?`, `repos?[]`, `status?[]`, `type?[]`, `parent?`, `q?`, `limit?`, `cursor?`                |
 | `card_get`       | `key`                                                                                            |
 | `card_tree`      | `key`                                                                                            |
 | `card_wait`      | `repo?`, `repos?[]`, `exclude?[]`, `timeout_seconds?`, `queued_by?`, `agent?`, `goals?`, `plan?` |

@@ -149,6 +149,9 @@ func (a *Admins) pin(ctx context.Context, login string, user int64, source strin
 	return nil
 }
 
+// Lists reports whether any admin login is configured; without one Is falls back to the owner.
+func (a *Admins) Lists() bool { return a != nil && len(a.logins) > 0 }
+
 // Is reports whether who is a CardOut admin: pinned by user id, or with no logins listed the
 // server's owner.
 func (a *Admins) Is(who reqctx.Caller) bool {

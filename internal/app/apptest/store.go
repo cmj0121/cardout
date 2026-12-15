@@ -127,6 +127,10 @@ func (f FakeStore) ListCards(context.Context, core.CardFilter) ([]core.Card, err
 	return nil, f.Err
 }
 
+func (f FakeStore) ListCardsPage(context.Context, core.CardFilter, int, string) (core.CardPage, error) {
+	return core.CardPage{}, f.Err
+}
+
 func (f FakeStore) Counts(context.Context, string) (map[string]int, error) { return nil, f.Err }
 
 func (f FakeStore) Overview(context.Context) ([]core.RepoOverview, error) { return nil, f.Err }

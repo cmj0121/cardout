@@ -46,7 +46,7 @@ func TestAlertsOfNewRepos(t *testing.T) {
 	post := func(path string, body any) {
 		t.Helper()
 		data, _ := json.Marshal(body)
-		rec := e.Do(t, uitest.Req{Method: "POST", Path: path, Origin: uitest.SvcPublic, Body: string(data), Cookies: []*http.Cookie{cookie}})
+		rec := e.Do(t, uitest.Req{Method: "POST", Path: path, Origin: uitest.SvcPublic, Body: string(data), Cookies: []*http.Cookie{uitest.SecureCookie(cookie)}})
 		if rec.Code != http.StatusOK && rec.Code != http.StatusCreated {
 			t.Fatalf("POST %s = %d %s", path, rec.Code, rec.Body)
 		}
@@ -69,7 +69,7 @@ func TestAlertsOfNewRepos(t *testing.T) {
 func TestAlertsOfWorkspaceImport(t *testing.T) {
 	a := uitest.NewAlerts(t)
 	e := uitest.NewTok(t, server.WithAlerts(a.N))
-	moved := strings.NewReplacer(e.R1, "0000F00D", e.R2, "0000BEEF").Replace(e.Board(t, e.Owner, "GET", "/api/v1/export", "").Body.String())
+	moved := strings.NewReplacer(e.R1, "0000F00D", e.R2, "0000BEEF", "https://example.invalid/", "https://github.com/").Replace(e.Board(t, e.Owner, "GET", "/api/v1/export", "").Body.String())
 	preview(t, e.Board(t, e.Hubot, "POST", "/api/v1/w/acme/import?dry_run=true", moved))
 	preview(t, e.Board(t, e.Hubot, "POST", "/api/v1/w/acme/import", moved))
 	got := a.Sent(t)
@@ -209,7 +209,7 @@ func TestAlertsWithoutChannels(t *testing.T) {
 // alertTestReq is the owner's POST /admin/alerts/test from a browser, under ctx.
 func alertTestReq(ctx context.Context, e *uitest.Tok) uitest.Req {
 	return uitest.Req{Method: "POST", Path: "/api/v1/admin/alerts/test", Remote: uitest.SvcRemote, Host: uitest.SvcHost,
-		Origin: uitest.SvcPublic, Cookies: []*http.Cookie{e.Owner}, Ctx: ctx}
+		Origin: uitest.SvcPublic, Cookies: []*http.Cookie{uitest.SecureCookie(e.Owner)}, Ctx: ctx}
 }
 
 // TestAlertTestOutlivesItsCaller: an admin who leaves while the test is sending stops neither

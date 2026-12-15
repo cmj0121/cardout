@@ -3,6 +3,7 @@ package ops_test
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -130,6 +131,7 @@ func TestRequestIDInEveryLog(t *testing.T) {
 		h := uitest.NewServer(logger, apptest.OpenStore(t), server.WithPublicURL(uitest.SvcPublic), server.WithService(auth.ServiceConfig{Token: uitest.SvcToken}))
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/repos", nil)
 		req.RemoteAddr, req.Host = uitest.SvcRemote, uitest.SvcHost
+		req.TLS = &tls.ConnectionState{} // over https, as the public URL is: no plain-http warning
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusUnauthorized {

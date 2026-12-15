@@ -102,7 +102,8 @@
   **Unblock…** 可將它移到 `verifying` 重新驗收，或移到 `merged` 直接接受。Blocked 的空目標等待人類審視規劃 agent
   提出的 task；**Unblock…** 可將它移到 `queued`，讓 agent 建立這些 task，或移到 `initial` 稍後再排入佇列。
 - **建立提議的 card** 位於 blocked 檢視中 blocked 目標那一列與它的 card 詳細內容，列出它最近一次 block 提議的
-  card，每張可勾選，並可編輯 subject、summary 與驗收條件，再透過
+  card，每張可勾選，並可編輯 subject、summary 與驗收條件；提議替該 card 設定的 agent、模型、`ref`、例行任務與
+  `depends_on` 以唯讀方式列在下方。只會送出視窗顯示的內容，提議中的其他欄位一律捨棄。再透過
   [`POST /cards/:key/tree`](api.zh-TW.md#建立提議的-card) 一次在目標底下建立勾選的 card；勾選
   **開完就 queue** 則建立後一併排入佇列。Card 只能等待完整的 card key，或列在它之前的 card 的 `ref`：
   `depends_on` 中有兩者皆非的項目時，視窗會列出每張這樣的 card 與它等待的對象，並拒絕建立。請 unblock 或重新

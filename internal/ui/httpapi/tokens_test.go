@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/ui/auth"
 	"github.com/cmj0121/cardout/internal/ui/server/uitest"
@@ -213,5 +214,44 @@ func TestAgentTokenOverMCP(t *testing.T) {
 	s := e.MCP(t, uitest.SvcToken)
 	if list := uitest.Call[cardList](t, s, "card_list", map[string]any{}); len(list.Cards) != 3 {
 		t.Fatalf("CARDOUT_TOKEN card_list = %d cards, want 3", len(list.Cards))
+	}
+}
+
+// TestAgentTokenIsNotAPerson: on the API an agent token acts for its member as a script, never
+// as the person: closing merged cards, filing a tree queued and closing a merged card are a
+// person's alone, and a card it queues counts as an agent's queue, which card_wait's
+// queued_by human leaves out.
+func TestAgentTokenIsNotAPerson(t *testing.T) {
+	e := uitest.NewTok(t)
+	_, value := e.Mint(t, e.Hubot, "/api/v1/tokens", `{"name":"ci","access":"write","allRepos":true}`)
+
+	uitest.WantError(t, e.Bearer(t, value, "POST", "/api/v1/repos/"+e.R1+"/merged/close", `{}`), http.StatusConflict, "forbidden")
+
+	story := uitest.Created[core.Card](t, e.Bearer(t, value, "POST", "/api/v1/repos/"+e.R1+"/cards", `{"type":"story","subject":"goal"}`))
+	tree := `{"roots":[{"type":"task","subject":"t","summary":"s","ac":["a"]}],"queue":true}`
+	uitest.WantError(t, e.Bearer(t, value, "POST", "/api/v1/cards/"+story.Key+"/tree", tree), http.StatusConflict, "forbidden")
+
+	task := uitest.Created[core.Card](t, e.Bearer(t, value, "POST", "/api/v1/repos/"+e.R1+"/cards", `{"type":"task","subject":"q"}`))
+	if rec := e.Bearer(t, value, "POST", "/api/v1/cards/"+task.Key+"/queue", `{}`); rec.Code != http.StatusOK {
+		t.Fatalf("token queue = %d %s", rec.Code, rec.Body)
+	}
+	rec := e.Bearer(t, value, "GET", "/api/v1/cards/"+task.Key, "")
+	var got core.Card
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || got.LastQueue == nil {
+		t.Fatalf("card = %d %s", rec.Code, rec.Body)
+	}
+	if got.LastQueue.Actor.Kind != "agent" || got.LastQueue.Actor.Name != "ci" {
+		t.Fatalf("the token's queue actor = %+v, want the agent ci", got.LastQueue.Actor)
+	}
+	queued := got.Activity[len(got.Activity)-1].Actor
+	if queued.Kind != "agent" || queued.Member != "hubot" {
+		t.Fatalf("the token's queue event actor = %+v, want agent ci of hubot", queued)
+	}
+
+	apptest.ExecAt(t, e.Path, "UPDATE cards SET status = 'merged' WHERE key = ?", e.K1)
+	uitest.WantError(t, e.Bearer(t, value, "POST", "/api/v1/cards/"+e.K1+"/close", `{"text":"done"}`), http.StatusConflict, "forbidden")
+	// the person still may
+	if rec := e.Board(t, e.Owner, "POST", "/api/v1/cards/"+e.K1+"/close", `{"text":"done"}`); rec.Code != http.StatusOK {
+		t.Fatalf("owner close of a merged card = %d %s", rec.Code, rec.Body)
 	}
 }

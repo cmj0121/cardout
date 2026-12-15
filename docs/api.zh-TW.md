@@ -29,7 +29,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `PATCH /repos/:hash`              | 編輯 `name` 或 `token`（`null` 為移除），或為舊的 repo 補上 `url`。          |
 | `DELETE /repos/:hash`             | 永久刪除儲存庫與它所有的 card，只能從看板操作。                              |
 | `POST /repos/:hash/refresh`       | 重新讀取儲存庫：它的預設分支、規則與 merge。                                 |
-| `GET /repos/:hash/cards`          | 依排序列出該 repo 的 card；可用 `?status=`、`?type=`、`?q=` 篩選。           |
+| `GET /repos/:hash/cards`          | 依排序分頁列出該 repo 的 card；篩選與分頁見下文。                            |
 | `GET /repos/:hash/counts`         | 依狀態統計該 repo 的 card 數量。                                             |
 | `GET /repos/:hash/rules`          | 回傳該 repo 生效中的規則（從未讀取則為預設值），附 `sources`。               |
 | `GET /repos/:hash/runs`           | 依新到舊列出該 repo 的 run 報告：`?limit=`，1..100，預設 10。                |
@@ -65,7 +65,16 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 summary 含有該文字（不分大小寫）的 card。`?touched=` 帶 card key，可重複，最多 100 個（超過回應 `invalid`）：只保留這些
 key 指到的 card，以及列表內容會跟著它們變的 card，也就是它每一層的上層、它底下的 card、依賴它的 card 與疊在它上面的
 card。指不到該儲存庫任何 card 的 key 會被略過；同時給了多個篩選條件時，card 必須全部符合。用戶端就是用它重新讀取
-[變更事件](#即時事件)指出的 card。`place` 為 `top` 或 `bottom`（預設）。
+[變更事件](#即時事件)指出的 card。`?parent=` 帶一個 card key，只保留直接在它底下的 card。
+
+`GET /repos/:hash/cards` 回應清單的一頁，仍是 JSON 陣列。`?limit=` 設定一頁的 card 數，1 到 1000（其他值回應
+`invalid`）；不帶時一頁 500 張。後面還有 card 時，回應帶 `X-Next-Cursor` header（不透明的 cursor），以及指向下一頁的
+`Link` header，保留請求的每個參數並設好 `cursor`：`</api/v1/repos/772154CE/cards?cursor=AYCACAI&limit=2>; rel="next"`。
+以相同的篩選條件、把 `?cursor=` 設為該值讀下一頁，直到某頁不帶這個 header 為止；最後一頁可能是空的。cursor 記的是上一頁
+最後一張 card 的排序，所以期間移動或移除的 card 不會讓其他 card 被略過或重複；從 cursor 之後移到之前的 card 不會再回傳。
+不是伺服器寫出的 cursor 回應 `invalid`。看板會讀完每一頁，顯示整份清單。
+
+`place` 為 `top` 或 `bottom`（預設）。
 在 `PATCH` 中傳入 `"parent": null` 即清除上層，
 傳入 `"branch": null` 或 `"pr": null` 則清除 branch 或 pull request；`pr` 必須是 `http` 或 `https` URL。
 建立 card 與 `PATCH` 也接受 `agent` 與 `model`，即 card 的 [agent 與 model](cards.zh-TW.md#agent-與-model)；
@@ -357,7 +366,9 @@ Token 只能進它自己的 workspace（其他回 `not_found`），並在其中�
 `viewer`、而且沿途每筆授權都是 `write` 時才能寫入，否則寫入回 `forbidden`。撤銷授權、降級或移除成員（同時撤銷他的
 token）都在 token 的下一個請求生效。Token 不能管理成員、授權、token 或 workspace，只有 owner 或 admin 的全部儲存庫
 token 能註冊儲存庫。在 API 上 token 的寫入以它的名稱代表成員記錄（`hubot / ci`）；在 MCP 上以工具的 `agent` 記錄，
-旁邊附上成員（`hubot / claude-1`）。Agent token 不能當 session cookie，session 的值也不能當 bearer 憑證：兩者都回
+旁邊附上成員（`hubot / claude-1`）。Token 是成員的腳本，從不代表本人：關閉已 merged 的 card、
+`POST /repos/:hash/merged/close` 與以 `"queue": true` 建立 card 樹都回 `forbidden`；它排入佇列的 card 記為以
+token 名稱命名的 agent 排入，所以 `queued_by` 為 `human` 的 `card_wait` 不會回傳它。Agent token 不能當 session cookie，session 的值也不能當 bearer 憑證：兩者都回
 `401`。OAuth access token 是同意授權的成員的 agent token（見[以 OAuth 登入的用戶端](modes.zh-TW.md#以-oauth-登入的用戶端)）。
 
 ### 方案
@@ -370,8 +381,8 @@ token 能註冊儲存庫。在 API 上 token 的寫入以它的名稱代表成�
 `GET /plan`（或 `GET /w/:slug/plan`）讓 workspace 的任何成員讀取 `{workspace, plan: {name, maxRepos, maxMembers,
 maxCards}, usage: {repos, members, cards}, state, graceUntil}`；限制為 `null` 表示不限。
 
-只有 CardOut 管理員能定義方案、指定 workspace 的方案：`CARDOUT_ADMINS` 中的 GitHub login，未設定時則為伺服器的擁有者
-（見[方案與 rate limit](modes.zh-TW.md#方案與-rate-limit)）。`PUT /admin/plans/:name` 以
+只有 CardOut 管理員能定義方案、指定 workspace 的方案：`CARDOUT_ADMINS` 中的 GitHub login，未設定時則為服務模式下伺服器的擁有者；本機模式中每位登入者都算擁有者，所以只有
+`CARDOUT_ADMINS` 中的 login 是管理員（見[方案與 rate limit](modes.zh-TW.md#方案與-rate-limit)）。`PUT /admin/plans/:name` 以
 `{"maxRepos": 10, "maxMembers": 5, "maxCards": 5000}` 定義或變更方案 `:name`（2 到 40 個 `a-z`、`0-9` 與 `-`，以字母
 開頭）；限制為 `null` 或省略表示不限，`maxMembers` 至少為 1。內建方案回 `conflict`。`PUT /admin/w/:slug/plan` 以
 `{"plan": "pro"}` 指定 workspace `:slug` 的方案，並回傳與 `GET /plan` 相同的內容；不存在的方案或 workspace 回
@@ -469,7 +480,9 @@ detail}], next}`，由新到舊，最多 `?limit=` 筆（1 到 200，預設 50�
 
 以下情況整批拒絕，不寫入任何資料：檔案不是有效的 `cardout-board`（`invalid`）；repo 已存在且沒有以正確的 `confirm`
 取代，或 URL 已被這裡的其他 repo 使用（`conflict`）；hash 已屬於這台伺服器上的其他 workspace，不論是否 replace
-（`conflict`：同一台伺服器上不支援複製 workspace，訊息不會說出是哪個 workspace）；匯入後 repo 或 card 數超過方案的
+（`conflict`，`repository <hash> cannot be imported here`：同一台伺服器上不支援複製 workspace，訊息不會說出 hash
+屬於另一個 workspace，更不會說出是哪一個）；伺服器有多個 workspace 時，repo URL 的 host 不在
+[`CARDOUT_GIT_HOSTS`](modes.zh-TW.md#workspace) 之中（`conflict`，與建立該 repo 時一樣會被拒絕）；匯入後 repo 或 card 數超過方案的
 `maxRepos` 或 `maxCards`（`quota`，若同時有其他原因則為 `conflict`）；workspace 為唯讀（`read_only`）。超過 50 MiB 的
 body 回 `413 too_large`：較大的檔案請在伺服器上用 `cardout import` 匯入。member、viewer 與 agent token 回
 `forbidden`；不在該 workspace 的人回 `not_found`。
@@ -516,11 +529,11 @@ null}`，只限 owner 與 admin；設定了 App 時另含 `clientId`，表示 Gi
 
 `POST /webhooks/github`（不在 `/api/v1` 之下）接收 App 的 webhook：沒有有效的 `X-Hub-Signature-256` 回 `401`，超過
 1 MiB 回 `413`，超過簽章錯誤的上限（每個位址每分鐘 600 個，所有位址合計 3000 個）時回 `429`，
-缺少 `X-GitHub-Delivery` 回 `400`，24 小時內已處理過的 delivery 回
+缺少 `X-GitHub-Delivery` 回 `400`，24 小時內已處理過的 delivery id 或 body 回
 `200` `{"status": "duplicate"}`，`ping` 回 `200` `{"status": "pong"}`，`push` 回 `202` `{"status": "accepted",
-"checks": n}`，`pull_request` 的 `opened`、`synchronize` 或 `reopened` 回 `202` `{"status": "accepted", "guards":
-n}`（設定 `cardout/guard` commit status；見[規則檔防線](modes.zh-TW.md#規則檔防線)），payload 不是 JSON 回 `400`，
-呼叫 GitHub 失敗回 `500`（不記錄 delivery），其他事件或 action 回 `202` `{"status": "ignored"}`。只有設定 GitHub
+"checks": n}`，`pull_request` 的 `opened`、`synchronize`、`reopened` 或帶有 `changes.base` 的 `edited` 回 `202`
+`{"status": "accepted", "guards": n}`（設定 `cardout/guard` commit status；見[規則檔防線](modes.zh-TW.md#規則檔防線)），
+payload 不是 JSON 或不符合宣稱的事件回 `400`，呼叫 GitHub 失敗回 `500`（不記錄 delivery），其他事件或 action 回 `202` `{"status": "ignored"}`。只有設定 GitHub
 App 時才提供；見 [Webhook](modes.zh-TW.md#webhook)。
 
 ## 身分與錯誤
