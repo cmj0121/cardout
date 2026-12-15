@@ -507,9 +507,15 @@ In standalone and public mode, sign-in names who works on the board. It does not
   apart by port, so another local server on `127.0.0.1` sees it. A page served from another port can also set one,
   signing your browser in to the board as an account of its choosing.
 
-What keeps the board private is still that it answers only the local machine. In [service mode](#service-mode)
-every request needs a credential instead, and each workspace answers only its members (see
-[Team service mode](#team-service-mode)).
+What keeps the board private is still that it answers only the local machine: standalone mode trusts every process
+and every user account on it. Any local program can read the whole board and write as `local` over the API without a
+session, even with sign-in configured. On a machine you share with other users, or where you run untrusted local
+software, set `CARDOUT_REQUIRE_SESSION=1` (it needs GitHub sign-in; `0`, the default, keeps the rules above). Every
+`/api/v1` request then needs the board's session, reads and writes alike, with or without `Origin`, and answers `401`
+otherwise; `GET /api/v1/session` and the sign-in routes stay open. Scripts must then send a session cookie, and
+`/mcp` and `/skill/` stay open to local agents, so the setting narrows the API, not the whole server. In
+[service mode](#service-mode) every request needs a credential instead, and each workspace answers only its members
+(see [Team service mode](#team-service-mode)); the setting has no effect there.
 
 ### Repositories from GitHub
 

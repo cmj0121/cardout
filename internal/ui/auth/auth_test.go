@@ -648,3 +648,37 @@ func TestHostPrefixedCookies(t *testing.T) {
 		t.Fatalf("logout = %d %+v", out.Code, c)
 	}
 }
+
+// TestRequireSession: by default a local request without a session reads and, without Origin,
+// writes as local; with WithRequireSession every /api/v1 request needs a session (the session
+// read and the sign-in routes stay open).
+func TestRequireSession(t *testing.T) {
+	open := uitest.NewAuth(t, uitest.GitHub{Account: uitest.Octocat})
+	if rec := open.Do(t, uitest.Req{Path: "/api/v1/repos"}); rec.Code != http.StatusOK {
+		t.Fatalf("default local read = %d", rec.Code)
+	}
+
+	e := uitest.NewAuth(t, uitest.GitHub{Account: uitest.Octocat}, server.WithRequireSession())
+	for _, r := range []uitest.Req{
+		{Path: "/api/v1/repos"},
+		{Path: "/api/v1/workspaces"},
+		{Method: "POST", Path: "/api/v1/repos", Body: `{"url":"https://example.invalid/a/b"}`},
+		{Method: "POST", Path: "/api/v1/repos", Body: `{"url":"https://example.invalid/a/b"}`, Origin: uitest.Canonical},
+		{Path: "/api/v1/repos", Cookies: []*http.Cookie{{Name: auth.SessionCookie, Value: "bogus"}}},
+	} {
+		uitest.WantError(t, e.Do(t, r), http.StatusUnauthorized, "unauthorized")
+	}
+	if rec := e.Do(t, uitest.Req{Path: "/api/v1/session"}); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"user":null`) {
+		t.Fatalf("session read = %d %s", rec.Code, rec.Body)
+	}
+	s := e.SignIn(t)
+	if rec := e.Do(t, uitest.Req{Path: "/api/v1/repos", Cookies: []*http.Cookie{s}}); rec.Code != http.StatusOK {
+		t.Fatalf("signed-in read = %d %s", rec.Code, rec.Body)
+	}
+	rec := e.Do(t, uitest.Req{Method: "POST", Path: "/api/v1/repos", Body: `{"url":"https://example.invalid/a/b"}`, Cookies: []*http.Cookie{s}})
+	repo := uitest.Created[core.Repo](t, rec)
+	c := uitest.Created[core.Card](t, e.Do(t, uitest.Req{Method: "POST", Path: "/api/v1/repos/" + repo.Hash + "/cards", Body: `{"type":"task","subject":"x"}`, Cookies: []*http.Cookie{s}}))
+	if got := c.Activity[0].Actor; got != (core.Actor{Kind: "human", Name: "octocat"}) {
+		t.Fatalf("signed-in write actor = %+v, want octocat", got)
+	}
+}

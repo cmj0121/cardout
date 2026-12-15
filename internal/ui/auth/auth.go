@@ -81,6 +81,8 @@ type SignIn struct {
 	onSignIn func(ctx context.Context, login string)
 	// selfServe is whether, in service mode, anyone may sign in to create a workspace.
 	selfServe bool
+	// requireSession is whether, outside service mode, every API request needs a session.
+	requireSession bool
 
 	mu      sync.Mutex
 	pending map[string]pendingLogin // state -> login in flight
@@ -114,6 +116,10 @@ func NewSignIn(cfg Config, api gitsrc.GitHubAPI, st store.Store, logger zerolog.
 
 // SelfServe sets whether, in service mode, anyone may sign in to create a workspace.
 func (au *SignIn) SelfServe(on bool) { au.selfServe = on }
+
+// RequireSession sets whether, outside service mode, every /api/v1 request needs a session: on,
+// a local request without one, read or write, answers 401 instead of acting as local.
+func (au *SignIn) RequireSession(on bool) { au.requireSession = on }
 
 // OnSignIn makes fn run after each sign-in stored the account's new token.
 func (au *SignIn) OnSignIn(fn func(ctx context.Context, login string)) { au.onSignIn = fn }
@@ -149,14 +155,14 @@ func Register(r *gin.Engine, au *SignIn) {
 }
 
 // Gate makes a /api/v1 write that carries an Origin (a browser) need a session and records
-// its login as the actor; requests without Origin act as local. A request the service gate
-// has already authenticated keeps its actor.
+// its login as the actor; requests without Origin act as local. With RequireSession every
+// request needs one. A request the service gate has already authenticated keeps its actor.
 func (au *SignIn) Gate(c *gin.Context) {
 	r := c.Request
-	if reqctx.Authenticated(c) {
+	if reqctx.Authenticated(c) || au == nil {
 		return
 	}
-	if au == nil || r.Method == http.MethodGet || r.Method == http.MethodHead || r.Header.Get("Origin") == "" {
+	if !au.requireSession && (r.Method == http.MethodGet || r.Method == http.MethodHead || r.Header.Get("Origin") == "") {
 		return
 	}
 	s, err := au.Current(r)

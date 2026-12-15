@@ -64,6 +64,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	if o.auth != nil {
 		au = auth.NewSignIn(*o.auth, o.githubAPI, st, logger)
 		au.SelfServe(o.workspaces > 0 && st.MultiWorkspace())
+		au.RequireSession(o.requireSession && o.service == nil)
 		accounts = repocreds.NewAccountTokens(st, au.Refresh, logger, reqctx.Log)
 	}
 	var tokens *repocreds.AppTokens // nil without a GitHub App

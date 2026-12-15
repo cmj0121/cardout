@@ -36,6 +36,8 @@ type options struct {
 	workspaces int // how many workspaces one login may own
 	admins     []string
 	limits     ops.RateLimits
+	// requireSession makes the API need a session outside service mode
+	requireSession bool
 
 	app           repocreds.GitHubApp // nil without a GitHub App
 	webhookSecret string
@@ -52,6 +54,12 @@ func WithDrain(d *reqctx.Drain) Option {
 // every write acts as local.
 func WithAuth(cfg auth.Config) Option {
 	return func(o *options) { o.auth = &cfg }
+}
+
+// WithRequireSession makes every /api/v1 request outside service mode need a board session, so a
+// local process without one no longer acts as local; it needs WithAuth.
+func WithRequireSession() Option {
+	return func(o *options) { o.requireSession = true }
 }
 
 // WithGitHubAPI sets the GitHub API that sign-in, the repo picker and, with WithMergeCheck,

@@ -462,8 +462,13 @@ port 取自 `--listen`（伺服器監聽 `[::1]` 時為 `http://[::1]:<port>/…
   因此 `127.0.0.1` 上的其他本機伺服器也看得到它。由其他 port 提供的網頁也能設定這個 cookie，
   讓你的瀏覽器以它選定的帳號登入看板。
 
-讓看板保持私密的，仍然是它只回應本機。在 [service 模式](#service-模式)下，每個請求改為需要憑證，而每個 workspace
-只回應自己的成員（見[團隊 service 模式](#團隊-service-模式)）。
+讓看板保持私密的，仍然是它只回應本機：standalone 模式信任這台機器上的每個程序與每個使用者帳號。即使設定了登入，
+任何本機程式都能不經 session 經由 API 讀取整個看板，並以 `local` 寫入。在與其他使用者共用的機器上，或執行不受信任的
+本機軟體時，請設定 `CARDOUT_REQUIRE_SESSION=1`（需要 GitHub 登入；預設 `0` 維持上述規則）。此後 `/api/v1` 的每個
+請求，無論讀寫、是否帶 `Origin`，都需要看板的 session，否則回 `401`；`GET /api/v1/session` 與登入路由仍然開放。
+Script 必須改送 session cookie，而 `/mcp` 與 `/skill/` 對本機 agent 仍然開放，所以這個設定收緊的是 API，而不是
+整個伺服器。在 [service 模式](#service-模式)下，每個請求改為需要憑證，而每個 workspace 只回應自己的成員
+（見[團隊 service 模式](#團隊-service-模式)）；這個設定在那裡沒有作用。
 
 ### 從 GitHub 匯入儲存庫
 
