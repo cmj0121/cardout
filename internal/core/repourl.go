@@ -108,6 +108,8 @@ func (u RepoURL) DisplayName() string {
 // localHost reports a host that names this machine or its cloud metadata service: localhost,
 // *.localhost, metadata.google.internal, and IPv4 literals (in any form curl accepts) that are
 // loopback, link-local or in 0.0.0.0/8. IPv6 literals never get here: hostPattern rejects them.
+// It looks nothing up, so a name that resolves to such an address passes; the git reader
+// (gitsrc) resolves the host and refuses those addresses before it connects.
 func localHost(host string) bool {
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") || host == "metadata.google.internal" {
 		return true

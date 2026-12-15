@@ -613,22 +613,25 @@ workspace 不借用任何登入。
 把 App 的 **Webhook URL** 設成 `<看板 origin>/webhooks/github`、secret 設成 `CARDOUT_GITHUB_WEBHOOK_SECRET`，並訂閱
 **Push** 與 **Pull request** 事件。推送到 repo 預設分支（或其 `git.default_branch`）後會立即觸發該 repo 的 merge
 check，trailer 已合入的 card 在一分鐘內就變成 `merged`，不必等下一次 polling。polling merge check 仍保留為備援，
-間隔為 `merge.interval_minutes`。pull request 開啟、同步（synchronize）或重新開啟時，會得到它的 `cardout/guard`
-status（見[規則檔防線](#規則檔防線)）。
+間隔為 `merge.interval_minutes`。pull request 開啟、同步（synchronize）、重新開啟或改指向另一個 base branch 時，
+會得到它的 `cardout/guard` status（見[規則檔防線](#規則檔防線)）。
 
 - 只有 `X-Hub-Signature-256` 等於以 secret 對原始 body 計算的 HMAC-SHA256（constant-time 比較）時才接受；缺少或錯誤
   的簽章、或只有 SHA-1 的 `X-Hub-Signature`，回 `401` 且不觸發任何工作。body 超過 1 MiB 回 `413`。簽章正確的
   delivery 從不受 rate limit；同一個位址（service 模式下經受信任的 proxy 讀取）每分鐘送來超過 600 個簽章錯誤的
   webhook 時，該位址改回 `429` 並帶 `Retry-After`，而不是 `401`；所有位址合計每分鐘超過 3000 個時，每個位址都改回
   `429`。
-- 每個 `X-GitHub-Delivery` id 在 24 小時內只處理一次：重放回 `200` `duplicate`，不觸發任何工作。id 只在事件處理完成後
+- 每個 `X-GitHub-Delivery` id 在 24 小時內只處理一次：重放回 `200` `duplicate`，不觸發任何工作。delivery id 不在簽章
+  範圍內，因此會一併記錄已簽章 body 的 SHA-256：同一個 body 換上新的 delivery id 也算重放。兩者都只在事件處理完成後
   才記錄，因此以 `500` 失敗的 delivery 在 GitHub 重新送出時會再處理一次。
+- `X-GitHub-Event` 也不在簽章範圍內，因此 payload 必須符合它宣稱的事件：`push` 要有 `ref` 與 `after`，
+  `pull_request` 要有 `action` 與 `pull_request` 物件。不符合的回 `400`，不觸發任何工作。
 - webhook 只是觸發訊號。它只觸發 `installation.id` 所連結 workspace 中、URL 指向被推送 repo 的那些 repo；同一個 URL
   在其他 workspace 的副本由各自 installation 的 webhook 或 polling 處理。merge check 自己以 installation token 向
   GitHub 讀取 commit，且只計算帶有自身 repo hash 的 trailer，因此不信任 payload 的任何內容。
-- `push` 回 `202` `{"status": "accepted", "checks": n}`。action 為 `opened`、`synchronize` 或 `reopened` 的
-  `pull_request` 回 `202` `{"status": "accepted", "guards": n}`：設了 status 時 `n` 為 `1`，repo 未連結或
-  installation 未涵蓋它時為 `0`；其他 action 回 `202` `{"status": "ignored"}`。payload 不是 JSON 回 `400`。呼叫
+- `push` 回 `202` `{"status": "accepted", "checks": n}`。action 為 `opened`、`synchronize` 或 `reopened`，或為帶有
+  `changes.base`（base branch 已變更）的 `edited` 的 `pull_request` 回 `202` `{"status": "accepted", "guards": n}`：
+  設了 status 時 `n` 為 `1`，repo 未連結或 installation 未涵蓋它時為 `0`；其他 action 回 `202` `{"status": "ignored"}`。payload 不是 JSON 回 `400`。呼叫
   GitHub 失敗回 `500` 且不記錄 delivery，GitHub 重新送出時會再試一次；遇到 rate limit 時該 installation 也會暫停
   （見[背景工作公平分配](#背景工作公平分配)）。
 - `ping` 回 `200`；其他事件回 `202` 且不做任何事。
@@ -657,7 +660,8 @@ skill 端防線一定會執行。server 端防線只在設定了 GitHub App 與�
 - `failure`：指出第一個規則檔（還有更多時加上 `+N`）並要求人 review，或說明變更超過 3000 個檔案；
 - `success`：`No .cardout.yaml changed`，其他情況皆是。
 
-pull request 每次有新的推送，都會在新的 head 上重新設定 status。
+pull request 每次有新的推送，都會在新的 head 上重新設定 status；改變它的 base branch 時，也會依它相對於新 base
+變更的檔案，在同一個 head 上重新設定 status。
 
 要讓 GitHub 強制執行，請為預設分支加上 branch protection rule（或 ruleset），開啟 **Require status checks to pass
 before merging**，並把 `cardout/guard` 加為 required check。App 在任一個 pull request 上設過它之後，它才會出現在

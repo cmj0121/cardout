@@ -77,8 +77,12 @@ func signBody(secret, body string) string {
 	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
 }
 
-func pushBody(ref string, installation int64) string {
-	return `{"ref":"` + ref + `","repository":{"full_name":"Octo/Private","default_branch":"main"},"installation":{"id":` +
+func pushBody(ref string, installation int64) string { return pushBodyAfter(ref, installation, 2) }
+
+// pushBodyAfter is pushBody of a push whose new head is apptest.SHA(after): bodies with another
+// after are other events, not replays of one.
+func pushBodyAfter(ref string, installation int64, after int) string {
+	return `{"ref":"` + ref + `","after":"` + apptest.SHA(after) + `","repository":{"full_name":"Octo/Private","default_branch":"main"},"installation":{"id":` +
 		jsonInt(installation) + `}}`
 }
 
@@ -211,6 +215,61 @@ func TestWebhookTriggersNothingUnsigned(t *testing.T) {
 	}
 }
 
+// TestWebhookBodyReplay: X-GitHub-Delivery is not signed, so a captured signed body sent again
+// under a fresh delivery id is a duplicate that starts nothing; another body is taken.
+func TestWebhookBodyReplay(t *testing.T) {
+	e := newHookEnv(t)
+	apptest.PassedIn(t, e.st, e.repo[e.acme])
+	if rec := e.push(t, "d-1"); rec.Code != http.StatusAccepted {
+		t.Fatalf("push = %d %s", rec.Code, rec.Body)
+	}
+	n := e.reads()
+	if rec := e.push(t, "d-2"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "duplicate") {
+		t.Fatalf("the same body under a fresh delivery id = %d %s", rec.Code, rec.Body)
+	}
+	if got := e.reads(); got != n {
+		t.Fatalf("reads after the replayed body = %d, want %d", got, n)
+	}
+	body := pushBodyAfter("refs/heads/main", 7, 3)
+	if rec := e.send(t, "push", "d-3", body, signBody(hookSecret, body)); rec.Code != http.StatusAccepted {
+		t.Fatalf("another push = %d %s", rec.Code, rec.Body)
+	}
+}
+
+// TestWebhookEventShape: X-GitHub-Event is not signed, so a signed body whose shape is not the
+// event it claims (a pull request sent as a push, a push as a pull request) answers 400, starts
+// nothing and is not recorded, so the same body under its own event is still taken.
+func TestWebhookEventShape(t *testing.T) {
+	e := newHookEnv(t)
+	apptest.PassedIn(t, e.st, e.repo[e.acme])
+	e.app.Files = []gitsrc.PullFile{{Filename: ".cardout.yaml"}}
+	pull, push := pullBody("opened", 7, "Octo/Private"), pushBody("refs/heads/main", 7)
+	for i, tc := range []struct{ event, body string }{
+		{"push", pull},
+		{"pull_request", push},
+		{"push", `{"ref":"refs/heads/main","after":null}`},
+		{"push", `[]`},
+		{"pull_request", `{"action":"opened","pull_request":null}`},
+	} {
+		rec := e.send(t, tc.event, "m-"+jsonInt(int64(i)), tc.body, signBody(hookSecret, tc.body))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%d: %s as %s = %d %s", i, tc.body, tc.event, rec.Code, rec.Body)
+		}
+	}
+	if n := e.reads(); n != 0 {
+		t.Fatalf("reads after mismatched events = %d, want 0", n)
+	}
+	if got := e.guarded(); len(got) != 0 {
+		t.Fatalf("statuses after mismatched events = %+v, want none", got)
+	}
+	if rec := e.pull(t, "ok-1", pull); rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"guards":1`) {
+		t.Fatalf("the pull request as itself = %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.send(t, "push", "ok-2", push, signBody(hookSecret, push)); rec.Code != http.StatusAccepted {
+		t.Fatalf("the push as itself = %d %s", rec.Code, rec.Body)
+	}
+}
+
 // TestWebhookUnsignedFloodSparesSigned: unsigned webhooks past their address's limit answer
 // 429, while a signed delivery from that address and an unsigned one from another go on.
 func TestWebhookUnsignedFloodSparesSigned(t *testing.T) {
@@ -241,6 +300,7 @@ func TestWebhookUnsignedFloodSparesSigned(t *testing.T) {
 		t.Fatalf("unsigned from another address = %d %s", rec.Code, rec.Body)
 	}
 	for i := range 3 {
+		body = pushBodyAfter("refs/heads/main", 7, 10+i)
 		if rec := from(flood, signBody(hookSecret, body), "s-"+jsonInt(int64(i))); rec.Code != http.StatusAccepted {
 			t.Fatalf("signed delivery %d during the flood = %d %s", i, rec.Code, rec.Body)
 		}
@@ -361,14 +421,14 @@ func TestWebhookIgnores(t *testing.T) {
 	if rec := e.send(t, "ping", "p-1", `{}`, signBody(hookSecret, `{}`)); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "pong") {
 		t.Fatalf("ping = %d %s", rec.Code, rec.Body)
 	}
-	if rec := e.send(t, "issues", "i-1", `{}`, signBody(hookSecret, `{}`)); rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), "ignored") {
+	if rec := e.send(t, "issues", "i-1", `{"action":"opened"}`, signBody(hookSecret, `{"action":"opened"}`)); rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), "ignored") {
 		t.Fatalf("issues = %d %s", rec.Code, rec.Body)
 	}
 	for i, body := range []string{
 		pushBody("refs/heads/feature", 7),
 		pushBody("refs/tags/v1", 7),
 		pushBody("refs/heads/main", 8),
-		`{"ref":"refs/heads/main","repository":{"full_name":"octo/private"}}`,
+		`{"ref":"refs/heads/main","after":"` + apptest.SHA(2) + `","repository":{"full_name":"octo/private"}}`,
 		strings.Replace(pushBody("refs/heads/main", 7), "Octo/Private", "octo/other", 1),
 	} {
 		rec := e.send(t, "push", "x-"+jsonInt(int64(i)), body, signBody(hookSecret, body))
@@ -464,6 +524,35 @@ func TestWebhookPullRequestGuard(t *testing.T) {
 	}
 }
 
+// TestWebhookPullRequestRetargetGuard: a pull request whose base changed (action edited with
+// changes.base) gets cardout/guard again on its head, judged on the files GitHub now lists against
+// the new base; an edit of only its title or body sets nothing.
+func TestWebhookPullRequestRetargetGuard(t *testing.T) {
+	e := newHookEnv(t)
+	e.app.Files = []gitsrc.PullFile{{Filename: ".cardout.yaml"}}
+	retarget := strings.Replace(pullBody("edited", 7, "Octo/Private"), `"number":5,`,
+		`"number":5,"changes":{"base":{"ref":{"from":"feature"},"sha":{"from":"`+apptest.SHA(3)+`"}}},`, 1)
+	rec := e.pull(t, "r-1", retarget)
+	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"guards":1`) {
+		t.Fatalf("retarget = %d %s", rec.Code, rec.Body)
+	}
+	if got := e.guarded(); len(got) != 1 || got[0].State != "failure" || got[0].SHA != apptest.SHA(9) {
+		t.Fatalf("statuses after the retarget = %+v", got)
+	}
+	for i, body := range []string{
+		strings.Replace(pullBody("edited", 7, "Octo/Private"), `"number":5,`, `"number":5,"changes":{"title":{"from":"old"}},`, 1),
+		strings.Replace(pullBody("edited", 7, "Octo/Private"), `"number":5,`, `"number":5,"changes":{"base":null},`, 1),
+	} {
+		rec := e.pull(t, "t-"+jsonInt(int64(i)), body)
+		if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"status":"ignored"`) {
+			t.Fatalf("edit %d = %d %s", i, rec.Code, rec.Body)
+		}
+	}
+	if got := e.guarded(); len(got) != 0 {
+		t.Fatalf("statuses after a title edit = %+v, want none", got)
+	}
+}
+
 // TestWebhookPullRequestIgnores: another action, an unlinked installation, a repository the
 // workspace does not register or the installation does not cover, or no installation sets nothing.
 func TestWebhookPullRequestIgnores(t *testing.T) {
@@ -475,7 +564,7 @@ func TestWebhookPullRequestIgnores(t *testing.T) {
 		{pullBody("opened", 8, "Octo/Private"), `"guards":0`},
 		{pullBody("opened", 7, "octo/other"), `"guards":0`},
 		{pullBody("opened", 7, "octo/issues"), `"guards":0`}, // covered, but not registered
-		{`{"action":"opened","number":5,"repository":{"full_name":"octo/private"}}`, `"guards":0`},
+		{`{"action":"opened","number":5,"pull_request":{},"repository":{"full_name":"octo/private"}}`, `"guards":0`},
 		{strings.Replace(pullBody("opened", 7, "Octo/Private"), `"number":5`, `"number":0`, 1), `"guards":0`},
 	} {
 		rec := e.pull(t, "x-"+jsonInt(int64(i)), tc.body)
@@ -526,6 +615,7 @@ func TestWebhookPullRequestGitHubFails(t *testing.T) {
 
 	until := time.Now().Add(time.Hour)
 	e.app.Err = &gitsrc.ReadError{Reason: gitsrc.ReasonRateLimited, Until: until}
+	body = pullBody("opened", 7, "Octo/Private") // another event, not a replay of the handled body
 	if rec := e.pull(t, "d-2", body); rec.Code != http.StatusInternalServerError {
 		t.Fatalf("rate-limited pull request = %d %s", rec.Code, rec.Body)
 	}

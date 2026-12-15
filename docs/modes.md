@@ -679,27 +679,31 @@ Set the App's **Webhook URL** to `<board origin>/webhooks/github`, its secret to
 subscribe it to **Push** and **Pull request** events. A push to a repository's default branch (or its
 `git.default_branch`) then starts that repository's merge check at once, so a card whose trailer landed turns
 `merged` within a minute instead of at the next polling check. The polling check stays as the fallback, every
-`merge.interval_minutes`. A pull request opened, synchronized or reopened gets its `cardout/guard` status (see
-[Rules file guard](#rules-file-guard)).
+`merge.interval_minutes`. A pull request opened, synchronized, reopened or retargeted to another base branch gets its
+`cardout/guard` status (see [Rules file guard](#rules-file-guard)).
 
 - The server takes a webhook only when `X-Hub-Signature-256` is the HMAC-SHA256 of the raw body under the secret,
   compared in constant time; a missing or wrong signature, or only the SHA-1 `X-Hub-Signature`, answers `401` and
   starts nothing. A body over 1 MiB answers `413`. A signed delivery is never rate limited; past 600 webhooks a
   minute with a bad signature from one address (read through the trusted proxies in service mode), that address gets
   `429` with `Retry-After` instead of `401`, and past 3000 a minute from all addresses together, every address does.
-- Each `X-GitHub-Delivery` id is taken once in 24 hours: a replay answers `200` `duplicate` and starts nothing. The id
-  is recorded only once the event was handled, so a delivery that failed with `500` is handled again when GitHub
-  redelivers it.
+- Each `X-GitHub-Delivery` id is taken once in 24 hours: a replay answers `200` `duplicate` and starts nothing. The
+  delivery id is not covered by the signature, so the SHA-256 of the signed body is recorded with it: the same body
+  under a fresh delivery id is a replay too. Both are recorded only once the event was handled, so a delivery that
+  failed with `500` is handled again when GitHub redelivers it.
+- `X-GitHub-Event` is not signed either, so a payload must have the shape of the event it claims: a `push` needs
+  `ref` and `after`, a `pull_request` needs `action` and a `pull_request` object. Any other answers `400` and starts
+  nothing.
 - A webhook is only a signal. It starts checks only for the repositories of the workspace its `installation.id` is
   linked to whose URL names the pushed repository; a copy of that URL in another workspace waits for its own
   installation's webhook or for polling. The check reads the commits from GitHub itself with the installation token
   and counts only trailers that carry its own repository's hash, so nothing in the payload is trusted.
 - `push` answers `202` `{"status": "accepted", "checks": n}`. `pull_request` with action `opened`, `synchronize` or
-  `reopened` answers `202` `{"status": "accepted", "guards": n}`, `n` being `1` when it set a status and `0` when the
-  repository is not linked or the installation does not cover it; any other action answers `202`
-  `{"status": "ignored"}`. A payload that is not JSON answers `400`. A GitHub call that fails answers `500` and
-  leaves the delivery unrecorded, so GitHub's redelivery tries again; a rate limit also pauses the installation
-  (see [Fair background work](#fair-background-work)).
+  `reopened`, or `edited` with `changes.base` (its base branch changed), answers `202`
+  `{"status": "accepted", "guards": n}`, `n` being `1` when it set a status and `0` when the repository is not linked
+  or the installation does not cover it; any other action answers `202` `{"status": "ignored"}`. A payload that is
+  not JSON answers `400`. A GitHub call that fails answers `500` and leaves the delivery unrecorded, so GitHub's
+  redelivery tries again; a rate limit also pauses the installation (see [Fair background work](#fair-background-work)).
 - `ping` answers `200`; other events answer `202` and do nothing.
 
 In service mode the path is open without the bearer token; in public mode it is open to remote peers while the App
@@ -728,7 +732,8 @@ The server reads the head and the files from GitHub with the installation token,
   files changed;
 - `success`, `No .cardout.yaml changed`, otherwise.
 
-Each new push to the pull request sets the status again on the new head.
+Each new push to the pull request sets the status again on the new head, and changing its base branch sets it again
+on the same head, judged on the files it changes against the new base.
 
 To make GitHub enforce it, add a branch protection rule (or a ruleset) for the default branch, turn on **Require
 status checks to pass before merging** and add `cardout/guard` as a required check. It appears in the list once the

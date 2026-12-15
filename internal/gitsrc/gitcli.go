@@ -6,6 +6,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -46,6 +48,8 @@ type gitCLI struct {
 	bin       string
 	protocols []string
 	logger    zerolog.Logger
+	// resolve looks a host's addresses up before git reaches it (the system resolver; tests stub it).
+	resolve func(ctx context.Context, host string) ([]netip.Addr, error)
 	// Range fetches deepenStep commits, then deepens by deepenStep up to deepenTries times to reach base.
 	deepenStep  int
 	deepenTries int
@@ -62,13 +66,14 @@ func newGitCLI(cacheDir string, logger zerolog.Logger) *gitCLI {
 	}
 	return &gitCLI{
 		dir: cacheDir, bin: "git", protocols: []string{"https"}, logger: logger,
-		deepenStep: 200, deepenTries: 3,
+		resolve: systemResolve, deepenStep: 200, deepenTries: 3,
 		locks: map[string]*sync.Mutex{},
 	}
 }
 
 func (g *gitCLI) Probe(ctx context.Context, src Source) (string, error) {
-	if err := g.checkURL(src.URL); err != nil {
+	ctx, err := g.check(ctx, src.URL)
+	if err != nil {
 		return "", err
 	}
 	out, _, err := g.run(ctx, "", "ls-remote", "--symref", "--", src.URL, "HEAD")
@@ -85,7 +90,8 @@ func (g *gitCLI) Probe(ctx context.Context, src Source) (string, error) {
 }
 
 func (g *gitCLI) Head(ctx context.Context, src Source, branch string) (string, error) {
-	if err := g.checkURL(src.URL); err != nil {
+	ctx, err := g.check(ctx, src.URL)
+	if err != nil {
 		return "", err
 	}
 	if !validBranch(branch) {
@@ -110,7 +116,8 @@ func (g *gitCLI) Head(ctx context.Context, src Source, branch string) (string, e
 }
 
 func (g *gitCLI) ReadFile(ctx context.Context, src Source, branch, path string) ([]byte, error) {
-	if err := g.checkURL(src.URL); err != nil {
+	ctx, err := g.check(ctx, src.URL)
+	if err != nil {
 		return nil, err
 	}
 	if !validBranch(branch) {
@@ -146,7 +153,8 @@ func (g *gitCLI) ReadFile(ctx context.Context, src Source, branch, path string) 
 }
 
 func (g *gitCLI) Commits(ctx context.Context, src Source, branch, key string, since time.Time, cur Cursor) ([]Commit, Cursor, error) {
-	if err := g.checkURL(src.URL); err != nil {
+	ctx, err := g.check(ctx, src.URL)
+	if err != nil {
 		return nil, cur, err
 	}
 	if !validBranch(branch) || !trailerKeyPattern.MatchString(key) {
@@ -185,7 +193,8 @@ func (g *gitCLI) Commits(ctx context.Context, src Source, branch, key string, si
 }
 
 func (g *gitCLI) Range(ctx context.Context, src Source, base, branch, key string) ([]Commit, error) {
-	if err := g.checkURL(src.URL); err != nil {
+	ctx, err := g.check(ctx, src.URL)
+	if err != nil {
 		return nil, err
 	}
 	if !validBranch(branch) || !trailerKeyPattern.MatchString(key) || !shaPattern.MatchString(base) {
@@ -338,6 +347,75 @@ func (g *gitCLI) create(ctx context.Context, repo, rawURL string) error {
 		return readErr(ReasonUnsupported)
 	}
 	return nil
+}
+
+// systemResolve looks host's addresses up with the system resolver.
+func systemResolve(ctx context.Context, host string) ([]netip.Addr, error) {
+	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+}
+
+// pinKey keys, in a read's context, the http.curloptResolve entry ("host:port:addr,...") that
+// pins the URL's host to the addresses check accepted.
+type pinKey struct{}
+
+// metadataAddrs are the cloud instance metadata services' addresses outside the link-local
+// ranges (AWS's IPv6 one); 169.254.169.254 is link-local already.
+var metadataAddrs = []netip.Addr{netip.MustParseAddr("fd00:ec2::254")}
+
+// forbiddenAddr reports an address git must not reach for a repository URL: this machine
+// (loopback, unspecified, 0.0.0.0/8), link-local (the cloud metadata service at
+// 169.254.169.254 among them) or a metadata address. Private ranges stay readable.
+func forbiddenAddr(a netip.Addr) bool {
+	a = a.Unmap()
+	return a.IsLoopback() || a.IsUnspecified() || a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() ||
+		a.IsInterfaceLocalMulticast() || (a.Is4() && a.As4()[0] == 0) || slices.Contains(metadataAddrs, a)
+}
+
+// check is checkURL, then resolves the URL's host and refuses it (unsupported) when any of its
+// addresses is forbiddenAddr, or (network) when it does not resolve: core.ParseRepoURL stays
+// offline and only rejects literal local hosts, so a name such as 127.0.0.1.nip.io is caught
+// here. The returned context pins the host to the checked addresses for every git it runs.
+//
+// git resolves the host again itself, so between this check and its connection a rebinding DNS
+// answer could point it elsewhere. The pin (http.curloptResolve, git 2.37 and later; an older git
+// ignores the key) closes that gap for git's own lookups; an HTTPS proxy from the environment
+// still resolves the host on its side.
+func (g *gitCLI) check(ctx context.Context, raw string) (context.Context, error) {
+	if err := g.checkURL(raw); err != nil {
+		return ctx, err
+	}
+	u, _ := url.Parse(raw)
+	host := u.Hostname()
+	if host == "" {
+		return ctx, nil // file://, offered only to tests
+	}
+	addrs, err := g.resolve(ctx, host)
+	if err != nil || len(addrs) == 0 {
+		g.logger.Debug().Err(err).Str("host", host).Msg("git host does not resolve")
+		return ctx, readErr(ReasonNetwork)
+	}
+	pinned := make([]string, len(addrs))
+	for i, a := range addrs {
+		if forbiddenAddr(a) {
+			g.logger.Debug().Str("host", host).Str("addr", a.String()).Msg("git host resolves to a local address")
+			return ctx, readErr(ReasonUnsupported)
+		}
+		pinned[i] = a.Unmap().String()
+		if a.Unmap().Is6() {
+			pinned[i] = "[" + pinned[i] + "]"
+		}
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return ctx, nil // a literal address: nothing to pin
+	}
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"https": "443", "http": "80"}[u.Scheme]
+	}
+	if port == "" {
+		return ctx, nil
+	}
+	return context.WithValue(ctx, pinKey{}, host+":"+port+":"+strings.Join(pinned, ",")), nil
 }
 
 // checkURL accepts only an absolute URL whose scheme is an allowed protocol, without userinfo.

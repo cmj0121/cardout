@@ -38,6 +38,9 @@
 | **其他 host**  | 透過 `https` 使用 `git` 執行檔，只 fetch 需要的內容到快取：不 clone、不帶任何憑證。 |
 
 非 GitHub 的 host 需要伺服器所在的機器安裝 `git`，而且只有其中的公開儲存庫能被讀取。
+每次讀取前伺服器都會解析該 host：只要它的任一位址是伺服器本機（loopback 或 unspecified）、link-local 或雲端
+metadata 服務（`169.254.169.254`、`fd00:ec2::254`），就以 `unsupported` 拒絕；無法解析的 host 為 `network`。
+之後 `git` 只會連到檢查過的位址。
 伺服器無法讀取儲存庫時，看板會將它顯示為無法讀取並附上原因，skill 則改為傳送它從預設分支讀到的
 `.cardout.yaml` 內容。還沒進入預設分支的分支上的規則，尚未生效。
 

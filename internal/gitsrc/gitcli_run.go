@@ -36,6 +36,9 @@ func (g *gitCLI) runEnv(ctx context.Context, repo, extraEnv string, args ...stri
 	for _, p := range g.protocols {
 		full = append(full, "-c", "protocol."+p+".allow=always")
 	}
+	if pin, ok := ctx.Value(pinKey{}).(string); ok {
+		full = append(full, "-c", "http.curloptResolve="+pin)
+	}
 	if repo != "" {
 		full = append(full, "--git-dir="+repo)
 	}
