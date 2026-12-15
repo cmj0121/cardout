@@ -149,9 +149,9 @@ func TestOverviewAPI(t *testing.T) {
 		t.Fatalf("overview repos = %+v", got)
 	}
 	for i, want := range []map[string]int{
-		{"queued": 1, "planning": 0, "processing": 0, "verifying": 0, "blocked": 1},
-		{"queued": 0, "planning": 0, "processing": 0, "verifying": 0, "blocked": 0},
-		{"queued": 0, "planning": 0, "processing": 0, "verifying": 0, "blocked": 0},
+		{"initial": 0, "queued": 1, "planning": 0, "processing": 0, "verifying": 0, "merged": 0, "blocked": 1},
+		{"initial": 0, "queued": 0, "planning": 0, "processing": 0, "verifying": 0, "merged": 0, "blocked": 0},
+		{"initial": 1, "queued": 0, "planning": 0, "processing": 0, "verifying": 0, "merged": 0, "blocked": 0},
 	} {
 		if !reflect.DeepEqual(got[i].Counts, want) {
 			t.Errorf("%s counts = %v, want %v", got[i].Hash, got[i].Counts, want)

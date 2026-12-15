@@ -6,20 +6,24 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 
 	"github.com/cmj0121/cardout/internal/core"
 )
 
-// overviewCountsSQL counts each repo's tasks and bugs per OverviewStatuses status in one pass.
-const overviewCountsSQL = `SELECT r.hash, r.name,
-	COALESCE(SUM(CASE WHEN c.status = 'queued' THEN 1 ELSE 0 END), 0),
-	COALESCE(SUM(CASE WHEN c.status = 'planning' THEN 1 ELSE 0 END), 0),
-	COALESCE(SUM(CASE WHEN c.status = 'processing' THEN 1 ELSE 0 END), 0),
-	COALESCE(SUM(CASE WHEN c.status = 'verifying' THEN 1 ELSE 0 END), 0),
-	COALESCE(SUM(CASE WHEN c.status = 'blocked' THEN 1 ELSE 0 END), 0)
+// overviewCountsSQL counts each repo's tasks and bugs per OverviewStatuses status in one pass,
+// one column per status in that order.
+var overviewCountsSQL = func() string {
+	cols := make([]string, len(core.OverviewStatuses))
+	for i, st := range core.OverviewStatuses {
+		cols[i] = fmt.Sprintf("COALESCE(SUM(CASE WHEN c.status = '%s' THEN 1 ELSE 0 END), 0)", st)
+	}
+	return `SELECT r.hash, r.name,
+	` + strings.Join(cols, ",\n\t") + `
 	FROM repos r LEFT JOIN cards c ON c.repo = r.hash AND c.type IN ('task', 'bug')
 	WHERE TRUE%s
 	GROUP BY r.hash, r.name`
+}()
 
 // overviewBlockedSQL lists every blocked task and bug with its last move to blocked.
 const overviewBlockedSQL = `SELECT c.repo, c.key, c.subject, a.text, a.at
@@ -41,7 +45,11 @@ func (s *SQL) Overview(ctx context.Context) ([]core.RepoOverview, error) {
 		for rows.Next() {
 			o := core.RepoOverview{Counts: make(map[string]int, len(core.OverviewStatuses)), Blocked: []core.BlockedSummary{}}
 			n := make([]int, len(core.OverviewStatuses))
-			if err := rows.Scan(&o.Hash, &o.Name, &n[0], &n[1], &n[2], &n[3], &n[4]); err != nil {
+			dest := []any{&o.Hash, &o.Name}
+			for i := range n {
+				dest = append(dest, &n[i])
+			}
+			if err := rows.Scan(dest...); err != nil {
 				return err
 			}
 			for i, st := range core.OverviewStatuses {

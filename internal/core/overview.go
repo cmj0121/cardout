@@ -2,8 +2,9 @@
 
 package core
 
-// OverviewStatuses are the statuses RepoOverview counts, in board order.
-var OverviewStatuses = []string{"queued", "planning", "processing", "verifying", "blocked"}
+// OverviewStatuses are the statuses RepoOverview counts, in board order then blocked:
+// initial (to triage) and merged (to close) are the human's ends of the flow.
+var OverviewStatuses = []string{"initial", "queued", "planning", "processing", "verifying", "merged", "blocked"}
 
 // RepoOverview is one repository's tasks and bugs at a glance.
 type RepoOverview struct {

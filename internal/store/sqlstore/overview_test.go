@@ -5,6 +5,8 @@ import (
 	"maps"
 	"testing"
 	"time"
+
+	"github.com/cmj0121/cardout/internal/core"
 )
 
 const repoEmpty = "C0FFEE00"
@@ -35,6 +37,10 @@ func TestOverview(t *testing.T) {
 	setStatus(t, s, ka(8), "queued")
 	setStatus(t, s, ka(1), "blocked") // an epic is not counted
 	setStatus(t, s, kb(1), "planning")
+	setStatus(t, s, ka(6), "merged") // a story is not counted either
+	mustCreate(t, s, core.NewCard{Repo: repoA, Type: "task", Subject: "to triage"})
+	done := mustCreate(t, s, core.NewCard{Repo: repoA, Type: "bug", Subject: "landed"})
+	setStatus(t, s, done.Key, "merged")
 
 	got, err := s.Overview(ctx)
 	if err != nil {
@@ -52,9 +58,9 @@ func TestOverview(t *testing.T) {
 		got  map[string]int
 		want map[string]int
 	}{
-		{"repoA", a.Counts, map[string]int{"queued": 1, "planning": 0, "processing": 1, "verifying": 1, "blocked": 2}},
-		{"empty", empty.Counts, map[string]int{"queued": 0, "planning": 0, "processing": 0, "verifying": 0, "blocked": 0}},
-		{"repoB", b.Counts, map[string]int{"queued": 0, "planning": 1, "processing": 0, "verifying": 0, "blocked": 0}},
+		{"repoA", a.Counts, map[string]int{"initial": 1, "queued": 1, "planning": 0, "processing": 1, "verifying": 1, "merged": 1, "blocked": 2}},
+		{"empty", empty.Counts, map[string]int{"initial": 0, "queued": 0, "planning": 0, "processing": 0, "verifying": 0, "merged": 0, "blocked": 0}},
+		{"repoB", b.Counts, map[string]int{"initial": 0, "queued": 0, "planning": 1, "processing": 0, "verifying": 0, "merged": 0, "blocked": 0}},
 	} {
 		if !maps.Equal(tc.got, tc.want) {
 			t.Errorf("%s counts = %v, want %v", tc.name, tc.got, tc.want)
