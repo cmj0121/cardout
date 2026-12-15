@@ -170,6 +170,12 @@ func TestOAuthFlow(t *testing.T) {
 	if body := rec.Body.String(); rec.Code != 200 || !strings.Contains(body, "octocat") || !strings.Contains(body, "localhost:53682") {
 		t.Fatalf("consent page = %d %s", rec.Code, body)
 	}
+	// The consent form posts here and is answered with a redirect to the client's loopback callback,
+	// which form-action checks too: the page's policy adds that origin and keeps the rest.
+	if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "form-action 'self' http://localhost:53682") ||
+		!strings.Contains(csp, "require-trusted-types-for 'script'") || !strings.Contains(csp, "frame-ancestors 'none'") {
+		t.Fatalf("consent page CSP = %q", csp)
+	}
 	// The browser sends the consent POST's Origin only under a policy that allows it; no-referrer sends null.
 	if rp := rec.Header().Get("Referrer-Policy"); rp != "same-origin" || strings.Contains(rec.Body.String(), "no-referrer") {
 		t.Fatalf("consent page Referrer-Policy = %q, want same-origin", rp)

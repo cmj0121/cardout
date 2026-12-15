@@ -451,6 +451,8 @@ port 取自 `--listen`（伺服器監聽 `[::1]` 時為 `http://[::1]:<port>/…
 只能存取 App 的權限（contents 與 metadata 的讀取）及其安裝範圍所允許的內容。
 
 開啟登入時，看板會從 `https://avatars.githubusercontent.com` 載入你的頭像，這是它的內容安全政策唯一允許的外部位址。
+這個政策也只讓表單送往伺服器本身（`form-action 'self'`；OAuth 同意頁另外加上 client 的 loopback callback），並要求
+Trusted Types，所以看板不會經由 `innerHTML` 之類的 DOM sink 寫入標記或 script。
 
 ### 登入是身分，不是存取控制
 

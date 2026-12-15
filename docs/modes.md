@@ -495,7 +495,9 @@ an App asks for, and its user token reaches only what the App's permissions (rea
 and its installations allow.
 
 With sign-in on, the board loads your avatar from `https://avatars.githubusercontent.com`, the one outside address
-its content policy allows.
+its content policy allows. The policy also lets forms submit only to the server itself (`form-action 'self'`; the
+OAuth consent page adds its client's loopback callback) and requires Trusted Types, so the board writes no markup or
+script through a DOM sink such as `innerHTML`.
 
 ### Sign-in is identity, not access control
 

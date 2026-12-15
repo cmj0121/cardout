@@ -42,12 +42,16 @@ func (o options) guard(h http.Handler, listenAddr string, logger zerolog.Logger)
 	return ops.WithRequestID(securityHeaders(guard), logger, trustedProxies(o)), nil
 }
 
-// securityHeaders sets anti-framing and content hardening headers on every response.
+// securityHeaders sets anti-framing and content hardening headers on every response. Forms
+// submit only to this server (the OAuth consent page widens form-action to its client's
+// callback), and the board never writes markup or script through a DOM sink, so Trusted Types
+// are required.
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Frame-Options", "DENY")
-		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' https://avatars.githubusercontent.com; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' https://avatars.githubusercontent.com; frame-ancestors 'none'; "+
+			"base-uri 'none'; object-src 'none'; form-action 'self'; require-trusted-types-for 'script'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		next.ServeHTTP(w, r)
