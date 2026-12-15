@@ -324,3 +324,18 @@ func TestOAuthSkillInstallOverMCP(t *testing.T) {
 		}
 	}
 }
+
+// TestOAuthRegisterLogsClientNameSafely: the client_name a registration chose is logged with
+// only [A-Za-z0-9_.-], at most 64 of them; the registration answer keeps it as sent.
+func TestOAuthRegisterLogsClientNameSafely(t *testing.T) {
+	e := uitest.NewSvc(t)
+	h := e.Wrapped(t, e.Listen)
+	body := `{"redirect_uris":["http://localhost:53682/callback"],"client_name":"Claude\n{\"level\":\"error\"} ` + strings.Repeat("z", 80) + `"}`
+	if rec := serveOAuth(h, oauthReq("POST", surface.OAuthRegister, body, nil, map[string]string{"Content-Type": "application/json"})); rec.Code != 201 {
+		t.Fatalf("register = %d %s", rec.Code, rec.Body)
+	}
+	logs := e.Logs.String()
+	if strings.Contains(logs, `\n`) || strings.Contains(logs, strings.Repeat("z", 80)) || !strings.Contains(logs, `"client_name":"Claudelevelerror`) {
+		t.Fatalf("client_name logged raw: %s", logs)
+	}
+}

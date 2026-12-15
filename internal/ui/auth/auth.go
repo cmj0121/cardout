@@ -353,6 +353,24 @@ func safeNext(next string) string {
 	return next
 }
 
+// maxLogValue is how much of a value a client chose logSafe keeps.
+const maxLogValue = 64
+
+// logSafe is s, a value a client chose, fit for a log line: only [A-Za-z0-9_.-] kept, at most
+// maxLogValue of them, with "..." marking a cut.
+func logSafe(s string) string {
+	var b strings.Builder
+	for _, ch := range []byte(s) {
+		if ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '_' || ch == '.' || ch == '-' {
+			if b.Len() == maxLogValue {
+				return b.String() + "..."
+			}
+			b.WriteByte(ch)
+		}
+	}
+	return b.String()
+}
+
 // printable reports whether s is printable ASCII without spaces.
 func printable(s string) bool {
 	for _, ch := range []byte(s) {
@@ -429,7 +447,7 @@ func (au *SignIn) callback(c *gin.Context) {
 		if e == "access_denied" {
 			fail("denied", reqctx.Log(c.Request.Context(), &au.logger).Warn(), "consent denied")
 		} else {
-			fail("exchange", reqctx.Log(c.Request.Context(), &au.logger).Warn().Str("error", e), "github returned an error")
+			fail("exchange", reqctx.Log(c.Request.Context(), &au.logger).Warn().Str("error", logSafe(e)), "github returned an error")
 		}
 		return
 	}
@@ -449,7 +467,7 @@ func (au *SignIn) callback(c *gin.Context) {
 			if re.Response != nil {
 				ev = ev.Int("status", re.Response.StatusCode)
 			}
-			ev = ev.Str("error", re.ErrorCode)
+			ev = ev.Str("error", logSafe(re.ErrorCode))
 		} else {
 			ev = ev.Err(err)
 		}

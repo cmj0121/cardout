@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -139,5 +140,20 @@ func TestOAuthCodeCap(t *testing.T) {
 	o.addCode("late", oauthGrant{at: base.Add(oauthCodeTTL + time.Hour)})
 	if len(o.codes) != 1 {
 		t.Fatalf("expired codes kept: %d", len(o.codes))
+	}
+}
+
+func TestLogSafe(t *testing.T) {
+	for in, want := range map[string]string{
+		"access_denied":               "access_denied",
+		"Claude Code v1.2":            "ClaudeCodev1.2",
+		"evil\n{\"level\":\"error\"}": "evillevelerror",
+		"\x1b[31mred":                 "31mred",
+		strings.Repeat("a", 70):       strings.Repeat("a", 64) + "...",
+		"":                            "",
+	} {
+		if got := logSafe(in); got != want {
+			t.Errorf("logSafe(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

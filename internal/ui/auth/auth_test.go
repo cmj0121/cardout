@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -680,5 +681,21 @@ func TestRequireSession(t *testing.T) {
 	c := uitest.Created[core.Card](t, e.Do(t, uitest.Req{Method: "POST", Path: "/api/v1/repos/" + repo.Hash + "/cards", Body: `{"type":"task","subject":"x"}`, Cookies: []*http.Cookie{s}}))
 	if got := c.Activity[0].Actor; got != (core.Actor{Kind: "human", Name: "octocat"}) {
 		t.Fatalf("signed-in write actor = %+v, want octocat", got)
+	}
+}
+
+// TestCallbackErrorLoggedSafely: the error GitHub's redirect names, which anyone can forge, is
+// logged with only [A-Za-z0-9_.-], at most 64 of them.
+func TestCallbackErrorLoggedSafely(t *testing.T) {
+	e := uitest.NewAuth(t, uitest.GitHub{Account: uitest.Octocat})
+	ck, loc := e.Start(t, "")
+	forged := "x\n" + `{"level":"error","message":"owned"}` + strings.Repeat("z", 80)
+	e.Callback(t, "error="+url.QueryEscape(forged)+"&state="+loc.Query().Get("state"), ck)
+	logs := e.Logs.String()
+	if strings.Contains(logs, "owned\"") || strings.Contains(logs, `\n`) || strings.Contains(logs, strings.Repeat("z", 80)) {
+		t.Fatalf("callback error logged raw: %s", logs)
+	}
+	if !strings.Contains(logs, `"error":"xlevelerrormessageowned`) || !strings.Contains(logs, `..."`) {
+		t.Fatalf("callback error not logged sanitized: %s", logs)
 	}
 }
