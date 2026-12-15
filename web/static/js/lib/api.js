@@ -168,6 +168,20 @@ export function createApi({
   const cardPath = (key) => `/cards/${encodeURIComponent(key)}`;
   const memberPath = (id) => `/members/${encodeURIComponent(id)}`;
 
+  // The CardOut admin's routes are the server's own, whichever workspace is shown.
+  const adminPath = (path) => `/admin/${path}`;
+  const userPath = (id) => adminPath(`users/${encodeURIComponent(id)}`);
+  // A page of an admin list: params { q, limit, offset, ...filters }, the empty ones left out.
+  const adminList = (path, params = {}) => {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(params))
+      if (v != null && v !== "") q.set(k, String(v));
+    const qs = String(q);
+    return read(adminPath(path) + (qs ? `?${qs}` : ""), false);
+  };
+  // An admin write changes no card or repository the board shows, so none expects an echo.
+  const adminWrite = (method, path, body) => request(method, path, body, false);
+
   const orNull = (pred) => (err) => {
     if (pred(err)) return null;
     throw err;
@@ -191,6 +205,58 @@ export function createApi({
           .filter((r) => r.status === "created" || r.status === "linked")
           .map(() => REPOS),
       ),
+
+    // The CardOut admin's reads of the whole server (docs/api.md "CardOut admins"). Lists take
+    // { q, limit, offset } and their filters and answer { <items>: [...], total }.
+    // → { users: { total, deactivated }, workspaces: { total, grace, readOnly },
+    // repos: { total, unreadable }, cards, sessions, agentTokens }.
+    adminOverview: () => read(adminPath("overview"), false),
+
+    // { q, state: "active" | "deactivated", limit, offset } → { users, total }.
+    adminUsers: (params) => adminList("users", params),
+
+    // → the user with protected, workspaces [{ slug, name, role, soleOwner }] and borrowing
+    // [{ hash, name, workspace }].
+    adminUser: (id) => read(userPath(id), false),
+
+    // → the user; conflict for a CardOut admin or the server's owner.
+    deactivateUser: (id) => adminWrite("POST", `${userPath(id)}/deactivate`),
+
+    reactivateUser: (id) => adminWrite("POST", `${userPath(id)}/reactivate`),
+
+    // Ends every session of the user; → { ended }.
+    signOutUser: (id) => adminWrite("POST", `${userPath(id)}/signout`),
+
+    // { q, workspace, status, limit, offset } → { repos: [{ hash, name, url, workspace,
+    // readStatus, lastReadError, lastCheckAt, tokenSource, linkDeactivated }], total }.
+    adminRepos: (params) => adminList("repos", params),
+
+    // { q, limit, offset } → { workspaces: [{ workspace, name, createdAt, owners, plan, usage,
+    // state, graceUntil }], total }.
+    adminWorkspaces: (params) => adminList("workspaces", params),
+
+    // → { plans: [{ name, maxRepos, maxMembers, maxCards, builtin, workspaces }] }.
+    adminPlans: () => read(adminPath("plans"), false),
+
+    // The server-wide audit log, in the shape of audit().
+    adminAudit: (before) =>
+      read(
+        adminPath(
+          before ? `audit?before=${encodeURIComponent(before)}` : "audit",
+        ),
+        false,
+      ),
+
+    // Defines plan `name` or changes its limits { maxRepos, maxMembers, maxCards }: a limit
+    // left out is none, so send every one it keeps. → the plan.
+    setPlan: (name, limits) =>
+      adminWrite("PUT", adminPath(`plans/${encodeURIComponent(name)}`), limits),
+
+    // Puts workspace `slug` on plan `plan`; → its plan, usage and state, as plan() answers.
+    assignPlan: (slug, plan) =>
+      adminWrite("PUT", adminPath(`w/${encodeURIComponent(slug)}/plan`), {
+        plan,
+      }),
 
     // → [{ slug, name, role, createdAt }]: the default workspace first, then
     // the caller's.

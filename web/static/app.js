@@ -36,9 +36,10 @@ import {
   onLocaleChange,
   t,
 } from "./js/lib/i18n.js";
-import { go, onChange, parse, scoped } from "./js/lib/router.js";
+import { go, onChange, parse, scoped, unscoped } from "./js/lib/router.js";
 import { isShortKey } from "./js/lib/cardkey.js";
 import { toast } from "./js/lib/toast.js";
+import * as adminView from "./js/views/admin.js";
 import * as boardView from "./js/views/board.js";
 import * as cardView from "./js/views/card.js";
 import { sentence } from "./js/views/create.js";
@@ -57,6 +58,7 @@ const VIEWS = {
   board: boardView,
   status: statusView,
   settings: settingsView,
+  admin: adminView,
 };
 
 // A stored pick wins; else the browser's languages (zh-* → zh-TW, else en).
@@ -138,7 +140,7 @@ const guide = () =>
   });
 
 // The navbar stays mounted across views; its account menu is rebuilt only
-// when the signed-in account changes.
+// when the signed-in account changes (or whether it is a CardOut admin).
 let switcher = workspaceSwitcher({ go });
 let navbar = createNavbar({
   api,
@@ -169,6 +171,12 @@ function accountMenu(user) {
     ? t("menu.account", { login: user.login })
     : t("menu.menu");
   const items = [
+    user?.admin &&
+      iconAction("a", {
+        name: "lock",
+        label: t("menu.admin"),
+        href: "#/admin",
+      }),
     user &&
       iconAction("button", {
         name: "signout",
@@ -254,9 +262,15 @@ async function render() {
   } else if (needsSignIn(session)) {
     return go(signinHash(location.hash));
   }
+  // The CardOut admin's panel is the server's, under no workspace; anyone else goes to the board.
+  if (route.name === "admin") {
+    if (!session.user?.admin) return go("#/board");
+    if (route.workspace) return location.replace(unscoped(location.hash));
+    switcher.paint(workspaces, api.workspace());
+  }
   // With many workspaces the URL names the one shown: a hash without one stays in
   // the workspace on screen, and one the caller is not in falls back to the default.
-  if (route.name !== "signin") {
+  if (route.name !== "signin" && route.name !== "admin") {
     if (switches(workspaces)) {
       const want = route.workspace ?? api.workspace() ?? "default";
       const slug = workspaces.some((w) => w.slug === want) ? want : "default";
@@ -328,14 +342,17 @@ function mount(ctx, hash) {
   for (const child of [...root.children])
     if (child !== navbar.el) child.remove();
   if (shell) {
-    const user = session.user?.login ?? null;
+    const user = session.user
+      ? `${session.user.login}${session.user.admin ? " admin" : ""}`
+      : null;
     if (menuFor !== user) {
       menuFor = user;
       navbar.setMenu(accountMenu(session.user));
     }
     navbar.show({ route, ctx: { api, session: ctx, toast, go } });
     if (navbar.el.parentNode !== root) root.prepend(navbar.el);
-    root.append(bannerSlot());
+    // The panel is no workspace's, so no workspace's plan banner sits over it.
+    if (route.name !== "admin") root.append(bannerSlot());
   } else navbar.el.remove();
   const view = h("div", { class: "view" });
   root.append(view);

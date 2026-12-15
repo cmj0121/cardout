@@ -876,12 +876,17 @@ export function initialTab(asked, shown, repo) {
 // The setup page's tabs (see tabbed): each panel opens with an intro, and a
 // marked tab says it needs attention to sighted and screen reader users alike.
 // tabs: [{ id, label, text, mark, wide, body }]; onSelect(id) runs on each
-// change after the first selection.
-export function setupTabs(tabs, selected, onSelect = () => {}) {
+// change after the first selection; label names the tab row.
+export function setupTabs(
+  tabs,
+  selected,
+  onSelect = () => {},
+  label = t("setup.tabs"),
+) {
   let ready = false;
   const ui = tabbed({
     name: "setup",
-    label: t("setup.tabs"),
+    label,
     tabs: tabs.map((tab) => ({
       id: tab.id,
       label: [
