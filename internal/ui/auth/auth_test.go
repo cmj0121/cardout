@@ -41,7 +41,7 @@ func TestLoginCallbackSetsSession(t *testing.T) {
 	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/#/repos/ABC?x=1" {
 		t.Fatalf("callback = %d %q", rec.Code, rec.Header().Get("Location"))
 	}
-	s := uitest.CookieOf(rec, auth.SessionCookie)
+	s := uitest.SessionOf(rec)
 	if s == nil || s.Value == "" || !s.HttpOnly || s.SameSite != http.SameSiteLaxMode || s.Path != "/" || s.MaxAge != 7*24*3600 || s.Secure {
 		t.Fatalf("session cookie = %+v", s)
 	}
@@ -85,7 +85,7 @@ func TestCallbackFailures(t *testing.T) {
 		if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/#/signin?error="+code {
 			t.Fatalf("callback = %d %q, want /#/signin?error=%s", rec.Code, rec.Header().Get("Location"), code)
 		}
-		if uitest.CookieOf(rec, auth.SessionCookie) != nil {
+		if uitest.SessionOf(rec) != nil {
 			t.Fatal("failed callback set a session cookie")
 		}
 		for _, secret := range []string{apptest.ClientSecret, apptest.AccessToken, uitest.TestCode} {
@@ -120,7 +120,7 @@ func TestCallbackFailures(t *testing.T) {
 		e := uitest.NewAuth(t, uitest.GitHub{Account: uitest.Octocat})
 		ck, loc := e.Start(t, "")
 		q := "code=" + uitest.TestCode + "&state=" + loc.Query().Get("state")
-		if rec := e.Callback(t, q, ck); uitest.CookieOf(rec, auth.SessionCookie) == nil {
+		if rec := e.Callback(t, q, ck); uitest.SessionOf(rec) == nil {
 			t.Fatalf("first callback = %d %q", rec.Code, rec.Header().Get("Location"))
 		}
 		wantFail(t, e, e.Callback(t, q, ck), "state")
@@ -214,7 +214,7 @@ func TestLogout(t *testing.T) {
 		t.Fatalf("logout with an unknown field = %d", rec.Code)
 	}
 	rec := e.Do(t, uitest.Req{Method: "POST", Path: "/auth/logout", Origin: uitest.Canonical, Cookies: []*http.Cookie{s}})
-	if c := uitest.CookieOf(rec, auth.SessionCookie); rec.Code != http.StatusNoContent || c == nil || c.MaxAge >= 0 {
+	if c := uitest.SessionOf(rec); rec.Code != http.StatusNoContent || c == nil || c.MaxAge >= 0 {
 		t.Fatalf("logout = %d %+v", rec.Code, c)
 	}
 	if _, err := e.St.Session(context.Background(), s.Value); err == nil {
@@ -317,7 +317,7 @@ func TestServiceSignInOwner(t *testing.T) {
 		t.Fatalf("state cookie behind a trusted https proxy = %+v, want Secure", ck)
 	}
 	rec := e.Callback(t, "code="+uitest.TestCode+"&state="+loc.Query().Get("state"), ck)
-	s := uitest.CookieOf(rec, auth.SessionCookie)
+	s := uitest.SessionOf(rec)
 	if rec.Code != http.StatusFound || s == nil || !s.Secure || !s.HttpOnly {
 		t.Fatalf("owner callback = %d %+v", rec.Code, s)
 	}
@@ -346,7 +346,7 @@ func TestServiceSignInNeedsVerifiedOwnerEmail(t *testing.T) {
 			e := uitest.NewServiceAuth(t, uitest.GitHub{Account: tc.user, Emails: tc.emails})
 			ck, loc := e.Start(t, "#/board")
 			rec := e.Callback(t, "code="+uitest.TestCode+"&state="+loc.Query().Get("state"), ck)
-			if rec.Code != http.StatusForbidden || uitest.CookieOf(rec, auth.SessionCookie) != nil {
+			if rec.Code != http.StatusForbidden || uitest.SessionOf(rec) != nil {
 				t.Fatalf("callback = %d %v, want 403 without a session", rec.Code, rec.Header())
 			}
 			login := tc.user.Login
@@ -364,7 +364,7 @@ func TestServiceSignInEmailReadFails(t *testing.T) {
 	e := uitest.NewServiceAuth(t, emailsDown{uitest.GitHub{Account: uitest.Octocat}})
 	ck, loc := e.Start(t, "#/board")
 	rec := e.Callback(t, "code="+uitest.TestCode+"&state="+loc.Query().Get("state"), ck)
-	if rec.Header().Get("Location") != "/#/signin?error=profile" || uitest.CookieOf(rec, auth.SessionCookie) != nil {
+	if rec.Header().Get("Location") != "/#/signin?error=profile" || uitest.SessionOf(rec) != nil {
 		t.Fatalf("callback = %d %q, want the profile error without a session", rec.Code, rec.Header().Get("Location"))
 	}
 }
@@ -388,7 +388,7 @@ func TestServiceRefusesSessionsNotAdmittedByEmail(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		old := []*http.Cookie{{Name: auth.SessionCookie, Value: v}}
+		old := []*http.Cookie{{Name: auth.SecureSessionCookie, Value: v}}
 		if body := e.Do(t, uitest.Req{Path: "/api/v1/session", Cookies: old}).Body.String(); !strings.Contains(body, `"user":null`) {
 			t.Errorf("%s: session = %s, want signed out", name, body)
 		}
@@ -417,7 +417,7 @@ func TestServiceSecureOnlyBehindTrustedProxy(t *testing.T) {
 		{"untrusted peer claiming https", uitest.SvcRemote, map[string]string{"X-Forwarded-Proto": "https"}, false},
 	} {
 		rec := e.Do(t, uitest.Req{Method: "POST", Path: "/auth/logout", Origin: uitest.SvcPublic, Remote: tt.remote, Header: tt.header})
-		if c := uitest.CookieOf(rec, auth.SessionCookie); rec.Code != http.StatusNoContent || c == nil || c.Secure != tt.secure {
+		if c := uitest.SessionOf(rec); rec.Code != http.StatusNoContent || c == nil || c.Secure != tt.secure {
 			t.Errorf("%s: logout = %d %+v, want Secure %v", tt.name, rec.Code, c, tt.secure)
 		}
 	}
@@ -568,7 +568,7 @@ func TestServiceSignInMembers(t *testing.T) {
 	}
 	ck, loc = e.Start(t, "#/board")
 	rec := e.Callback(t, "code="+uitest.TestCode+"&state="+loc.Query().Get("state"), ck)
-	s := uitest.CookieOf(rec, auth.SessionCookie)
+	s := uitest.SessionOf(rec)
 	if rec.Code != http.StatusFound || s == nil {
 		t.Fatalf("member callback = %d", rec.Code)
 	}
@@ -609,7 +609,42 @@ func TestLoginFloodKeepsOthersInFlight(t *testing.T) {
 	}
 
 	rec := e.Callback(t, "code="+uitest.TestCode+"&state="+loc.Query().Get("state"), ck)
-	if uitest.CookieOf(rec, auth.SessionCookie) == nil {
+	if uitest.SessionOf(rec) == nil {
 		t.Fatalf("callback after another address's flood = %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+// TestHostPrefixedCookies: over https the session and state cookies carry the __Host- prefix
+// (Secure, path /, no Domain), and a cookie of the plain name is not read there; over plain http
+// they keep their plain names.
+func TestHostPrefixedCookies(t *testing.T) {
+	local := uitest.NewAuth(t, uitest.GitHub{Account: uitest.Octocat})
+	if s := local.SignIn(t); s.Name != auth.SessionCookie || s.Secure {
+		t.Fatalf("plain-http session cookie = %+v", s)
+	}
+
+	e := uitest.NewServiceAuth(t, uitest.GitHub{Account: uitest.Octocat, Emails: uitest.OwnerEmails})
+	ck, loc := e.Start(t, "#/board")
+	if ck.Name != uitest.SecureStateCookie || !ck.Secure || ck.Path != "/" || ck.Domain != "" {
+		t.Fatalf("https state cookie = %+v", ck)
+	}
+	rec := e.Callback(t, "code="+uitest.TestCode+"&state="+loc.Query().Get("state"), ck)
+	s := uitest.CookieOf(rec, auth.SecureSessionCookie)
+	if s == nil || !s.Secure || s.Path != "/" || s.Domain != "" || uitest.CookieOf(rec, auth.SessionCookie) != nil {
+		t.Fatalf("https session cookie = %+v", rec.Result().Cookies())
+	}
+	if gone := uitest.CookieOf(rec, uitest.SecureStateCookie); gone == nil || gone.MaxAge >= 0 || gone.Path != "/" {
+		t.Fatalf("https state cookie not cleared: %+v", gone)
+	}
+	if body := e.Do(t, uitest.Req{Path: "/api/v1/session", Cookies: []*http.Cookie{s}}).Body.String(); !strings.Contains(body, `"login":"octocat"`) {
+		t.Fatalf("__Host- session = %s", body)
+	}
+	plain := &http.Cookie{Name: auth.SessionCookie, Value: s.Value}
+	if body := e.Do(t, uitest.Req{Path: "/api/v1/session", Cookies: []*http.Cookie{plain}}).Body.String(); !strings.Contains(body, `"user":null`) {
+		t.Fatalf("plain-named session over https = %s, want signed out", body)
+	}
+	out := e.Do(t, uitest.Req{Method: "POST", Path: "/auth/logout", Origin: uitest.SvcPublic, Cookies: []*http.Cookie{s}})
+	if c := uitest.CookieOf(out, auth.SecureSessionCookie); out.Code != http.StatusNoContent || c == nil || c.MaxAge >= 0 || !c.Secure {
+		t.Fatalf("logout = %d %+v", out.Code, c)
 	}
 }

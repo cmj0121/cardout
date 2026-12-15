@@ -41,11 +41,16 @@ type Config struct {
 }
 
 const (
-	// SessionCookie is the name of the cookie that carries a board session.
+	// SessionCookie is the name of the cookie that carries a board session over plain http.
 	SessionCookie = "cardout_session"
-	stateCookie   = "cardout_oauth_state"
-	sessionTTL    = 7 * 24 * time.Hour
-	pendingTTL    = 10 * time.Minute
+	// SecureSessionCookie is its name over https: the __Host- prefix makes the browser take it
+	// only Secure, for path / and without a Domain, so neither a sibling host nor a plain-http
+	// response can plant or overwrite it.
+	SecureSessionCookie = "__Host-" + SessionCookie
+	stateCookie         = "cardout_oauth_state"
+	secureStateCookie   = "__Host-" + stateCookie
+	sessionTTL          = 7 * 24 * time.Hour
+	pendingTTL          = 10 * time.Minute
 	// pendingCap bounds the logins in flight, pendingPerAddress those of one client address: an
 	// address past its share drops its own oldest, and past pendingCap a new login is refused, so
 	// nobody's login in flight is evicted by another address's.
@@ -186,11 +191,11 @@ func (au *SignIn) admits(ctx context.Context, user int64, login string) (bool, e
 // Current returns the session r's cookie names; with an owner set, a session neither admitted
 // under the owner's email nor of an account the server admits (see admits) counts as none.
 func (au *SignIn) Current(r *http.Request) (core.Session, error) {
-	ck, err := r.Cookie(SessionCookie)
-	if err != nil || ck.Value == "" {
+	v := au.SessionValue(r)
+	if v == "" {
 		return core.Session{}, &core.Error{Code: core.NotFound, Message: "no session"}
 	}
-	return au.Lookup(r.Context(), ck.Value)
+	return au.Lookup(r.Context(), v)
 }
 
 // Lookup returns the live session of value, a cookie; with an owner
@@ -255,6 +260,44 @@ func (au *SignIn) requestScheme(r *http.Request) string {
 // secure reports whether cookies set on r's response need the Secure flag.
 func (au *SignIn) secure(r *http.Request) bool { return au.requestScheme(r) == "https" }
 
+// sessionCookie is a session cookie for r's response, its name and path as r's scheme needs:
+// __Host- prefixed and Secure over https, else plain. A cookie of the other name is not read, so
+// a session set before a change of scheme just signs in again.
+func (au *SignIn) sessionCookie(r *http.Request, value string, maxAge int) *http.Cookie {
+	ck := &http.Cookie{Name: SessionCookie, Value: value, Path: "/", MaxAge: maxAge, HttpOnly: true, SameSite: http.SameSiteLaxMode}
+	if au.secure(r) {
+		ck.Name, ck.Secure = SecureSessionCookie, true
+	}
+	return ck
+}
+
+// stateCookieFor is the state cookie of a sign-in for r's response: __Host- prefixed, Secure and
+// for path / over https (the prefix needs path /), else plain and only for the sign-in routes.
+func (au *SignIn) stateCookieFor(r *http.Request, value string, maxAge int) *http.Cookie {
+	ck := &http.Cookie{Name: stateCookie, Value: value, Path: "/auth/github", MaxAge: maxAge, HttpOnly: true, SameSite: http.SameSiteLaxMode}
+	if au.secure(r) {
+		ck.Name, ck.Path, ck.Secure = secureStateCookie, "/", true
+	}
+	return ck
+}
+
+// SessionValue is the session cookie r carries under the name r's scheme uses; "" for none (and
+// for a nil au).
+func (au *SignIn) SessionValue(r *http.Request) string {
+	if au == nil {
+		return ""
+	}
+	name := SessionCookie
+	if au.secure(r) {
+		name = SecureSessionCookie
+	}
+	ck, err := r.Cookie(name)
+	if err != nil {
+		return ""
+	}
+	return ck.Value
+}
+
 // origin is scheme://host, lowercased and without the scheme's default port.
 func origin(scheme, host string) string {
 	o := strings.ToLower(scheme + "://" + host)
@@ -284,10 +327,7 @@ func (au *SignIn) login(c *gin.Context) {
 		reqctx.Redirect(c, "/#/signin?error=failed")
 		return
 	}
-	http.SetCookie(c.Writer, &http.Cookie{
-		Name: stateCookie, Value: state, Path: "/auth/github", MaxAge: int(pendingTTL / time.Second),
-		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: au.secure(r),
-	})
+	http.SetCookie(c.Writer, au.stateCookieFor(r, state, int(pendingTTL/time.Second)))
 	reqctx.Redirect(c, au.cfg.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier)))
 }
 
@@ -365,16 +405,14 @@ func (au *SignIn) take(state string) (pendingLogin, bool) {
 func (au *SignIn) callback(c *gin.Context) {
 	r := c.Request
 	q := r.URL.Query()
-	http.SetCookie(c.Writer, &http.Cookie{
-		Name: stateCookie, Path: "/auth/github", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: au.secure(r),
-	})
+	http.SetCookie(c.Writer, au.stateCookieFor(r, "", -1))
 	fail := func(code string, ev *zerolog.Event, msg string) {
 		ev.Str("reason", code).Msg("github sign-in failed: " + msg)
 		reqctx.Redirect(c, "/#/signin?error="+code)
 	}
 
 	state := q.Get("state")
-	ck, err := r.Cookie(stateCookie)
+	ck, err := r.Cookie(au.stateCookieFor(r, "", 0).Name)
 	cookieOK := err == nil && state != "" && subtle.ConstantTimeCompare([]byte(ck.Value), []byte(state)) == 1
 	var p pendingLogin
 	live := false
@@ -463,10 +501,7 @@ func (au *SignIn) callback(c *gin.Context) {
 			reqctx.Log(c.Request.Context(), &au.logger).Error().Err(err).Str("login", u.Login).Msg("owner not recorded as a member of the default workspace")
 		}
 	}
-	http.SetCookie(c.Writer, &http.Cookie{
-		Name: SessionCookie, Value: cookie, Path: "/", MaxAge: int(sessionTTL / time.Second),
-		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: au.secure(r),
-	})
+	http.SetCookie(c.Writer, au.sessionCookie(r, cookie, int(sessionTTL/time.Second)))
 	reqctx.Log(c.Request.Context(), &au.logger).Info().Str("login", u.Login).Msg("github sign-in")
 	if au.onSignIn != nil {
 		au.onSignIn(ctx, u.Login)
@@ -502,15 +537,13 @@ func (au *SignIn) logout(c *gin.Context) {
 			return
 		}
 	}
-	if ck, err := c.Request.Cookie(SessionCookie); err == nil && ck.Value != "" {
-		if err := au.st.SignOut(c.Request.Context(), ck.Value, in.ForgetToken); err != nil {
+	if v := au.SessionValue(c.Request); v != "" {
+		if err := au.st.SignOut(c.Request.Context(), v, in.ForgetToken); err != nil {
 			reqctx.Log(c.Request.Context(), &au.logger).Error().Err(err).Msg("sign-out failed")
 			reqctx.ErrorJSON(c, http.StatusInternalServerError, "internal", "internal error")
 			return
 		}
 	}
-	http.SetCookie(c.Writer, &http.Cookie{
-		Name: SessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: au.secure(c.Request),
-	})
+	http.SetCookie(c.Writer, au.sessionCookie(c.Request, "", -1))
 	c.Status(http.StatusNoContent)
 }

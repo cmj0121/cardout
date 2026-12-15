@@ -51,11 +51,11 @@ func (p *picker) signedIn(c *gin.Context) (login, token string, ok bool) {
 		return "", "", false
 	}
 	var s core.Session
-	ck, err := c.Request.Cookie(auth.SessionCookie)
-	if err != nil || ck.Value == "" {
+	var err error
+	if v := p.au.SessionValue(c.Request); v == "" {
 		err = &core.Error{Code: core.NotFound, Message: "no session"}
-	} else if s, err = p.st.Session(c.Request.Context(), ck.Value); err == nil {
-		token, err = p.st.SessionToken(c.Request.Context(), ck.Value)
+	} else if s, err = p.st.Session(c.Request.Context(), v); err == nil {
+		token, err = p.st.SessionToken(c.Request.Context(), v)
 	}
 	if err != nil {
 		p.au.Unauthorized(c, err)

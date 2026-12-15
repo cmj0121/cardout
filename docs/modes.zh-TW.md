@@ -116,7 +116,10 @@ cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.
   與 `/skill/` 接受它，範圍限於該 token 的 workspace、儲存庫與權限；`/metrics` 回 `forbidden`。
 - `Authorization: Bearer <token>`，且在有設定時與 `CARDOUT_TOKEN` 相同。API、`/mcp`、`/skill/` 與 `/metrics`
   都接受它，供 script、agent 與 scraper 使用。
-- 看板的 session cookie `cardout_session`，且該 session 是 service 模式以擁有者的 email 准許的登入。
+- 看板的 session cookie（https 下為 `__Host-cardout_session`，純 http 下為 `cardout_session`），且該 session 是
+  service 模式以擁有者的 email 准許的登入。`__Host-` 前綴讓瀏覽器只以 Secure、路徑 `/`、不帶 domain 保存它，因此其他
+  host 或純 http 的網頁都無法設定它；登入用的 state cookie 同樣是 `__Host-cardout_oauth_state`。https 下不讀取舊名稱的
+  cookie，所以在加上前綴之前（或伺服器改用 https 之前）登入的瀏覽器需要再登入一次。
   看板需要 [GitHub 登入](#github-登入)，因為瀏覽器無法送出 bearer token。每個請求都會檢查擁有者，而不只在登入時，
   因此其他任何 session，例如在 standalone 模式下留下的，或在升級為以 email 識別擁有者之前建立的，
   在擁有者重新登入前一律視為未登入。

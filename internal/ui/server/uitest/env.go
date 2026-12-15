@@ -172,8 +172,12 @@ func (e *Auth) Start(t *testing.T, next string) (*http.Cookie, *url.URL) {
 	if strings.Contains(loc.String(), apptest.ClientSecret) {
 		t.Fatal("authorize URL carries the client secret")
 	}
-	ck := CookieOf(rec, StateCookie)
-	if ck == nil || ck.Value != q.Get("state") || !ck.HttpOnly || ck.SameSite != http.SameSiteLaxMode || ck.Path != "/auth/github" || ck.MaxAge != 600 {
+	// over https the state cookie is __Host- prefixed, Secure and for path /
+	ck, path := CookieOf(rec, StateCookie), "/auth/github"
+	if strings.HasPrefix(e.Base, "https:") {
+		ck, path = CookieOf(rec, SecureStateCookie), "/"
+	}
+	if ck == nil || ck.Value != q.Get("state") || !ck.HttpOnly || ck.SameSite != http.SameSiteLaxMode || ck.Path != path || ck.MaxAge != 600 {
 		t.Fatalf("state cookie = %+v", ck)
 	}
 	e.OAuth.Allow(q.Get("code_challenge"))
@@ -191,7 +195,7 @@ func (e *Auth) SignIn(t *testing.T) *http.Cookie {
 	t.Helper()
 	ck, loc := e.Start(t, "#/board")
 	rec := e.Callback(t, "code="+TestCode+"&state="+loc.Query().Get("state"), ck)
-	s := CookieOf(rec, auth.SessionCookie)
+	s := SessionOf(rec)
 	if rec.Code != http.StatusFound || s == nil {
 		t.Fatalf("callback = %d %v %s", rec.Code, rec.Header(), rec.Body.String())
 	}

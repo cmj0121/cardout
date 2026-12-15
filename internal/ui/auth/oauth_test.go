@@ -32,7 +32,8 @@ func oauthChallenge(v string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
-// oauthReq builds a request to target as a remote peer on the public host over https.
+// oauthReq builds a request to target as a remote peer on the public host over https, where a
+// session cookie goes by its __Host- name.
 func oauthReq(method, target, body string, cookie *http.Cookie, header map[string]string) *http.Request {
 	req := httptest.NewRequest(method, uitest.SvcPublic+target, strings.NewReader(body))
 	req.RemoteAddr = uitest.SvcRemote
@@ -41,7 +42,11 @@ func oauthReq(method, target, body string, cookie *http.Cookie, header map[strin
 		req.Header.Set(k, v)
 	}
 	if cookie != nil {
-		req.AddCookie(cookie)
+		ck := *cookie
+		if ck.Name == auth.SessionCookie {
+			ck.Name = auth.SecureSessionCookie
+		}
+		req.AddCookie(&ck)
 	}
 	return req
 }

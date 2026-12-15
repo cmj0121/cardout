@@ -123,7 +123,11 @@ A request is authenticated when it carries one of these credentials:
   within the token's workspace, repositories and access; `/metrics` answers `forbidden`.
 - `Authorization: Bearer <token>`, equal to `CARDOUT_TOKEN` when it is set. The API, `/mcp`, `/skill/` and
   `/metrics` take it, from scripts, agents and scrapers.
-- The board's session cookie, `cardout_session`, of a sign-in that service mode admitted under the owner's email.
+- The board's session cookie, `__Host-cardout_session` over https (`cardout_session` over plain http), of a
+  sign-in that service mode admitted under the owner's email. The `__Host-` prefix makes the browser keep it Secure,
+  for path `/` and without a domain, so no other host or plain-http page can set it; the sign-in's state cookie is
+  `__Host-cardout_oauth_state` likewise. A cookie under the plain name is not read over https, so a browser signed in
+  before the prefix (or before the server moved to https) signs in once more.
   The board needs [GitHub sign-in](#github-sign-in), because a browser cannot send the bearer token. The owner is
   checked on every request, not only at sign-in, so any other session, such as one left from use in standalone mode
   or from before the upgrade that brought owner emails, counts as signed out until the owner signs in again.

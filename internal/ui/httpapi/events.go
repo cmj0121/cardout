@@ -10,7 +10,6 @@ import (
 
 	"github.com/cmj0121/cardout/internal/app/notify"
 	"github.com/cmj0121/cardout/internal/core"
-	"github.com/cmj0121/cardout/internal/ui/auth"
 	"github.com/cmj0121/cardout/internal/ui/reqctx"
 )
 
@@ -31,11 +30,11 @@ func (a *api) Member(c *gin.Context) string {
 // signed out or expired, or their agent token is revoked or expired.
 func (a *api) Reach(c *gin.Context, base context.Context) (context.Context, error) {
 	if reqctx.Cred(c) == reqctx.CredSession && a.au != nil {
-		ck, err := c.Request.Cookie(auth.SessionCookie)
-		if err != nil {
+		v := a.au.SessionValue(c.Request)
+		if v == "" {
 			return nil, &core.Error{Code: core.NotFound, Message: "no session"}
 		}
-		s, err := a.au.Lookup(base, ck.Value)
+		s, err := a.au.Lookup(base, v)
 		if err != nil {
 			return nil, err
 		}
