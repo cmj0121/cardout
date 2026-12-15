@@ -188,6 +188,21 @@ func (au *SignIn) MayDeactivate(ctx context.Context, user int64) error {
 	return nil
 }
 
+// Protected returns a check, for a whole list of users, of who may never be deactivated: the
+// CardOut admins and the server's owner, when a sign-in has told who that is.
+func (au *SignIn) Protected(ctx context.Context) (func(user int64) bool, error) {
+	var owners []int64
+	if au.owner != "" {
+		var err error
+		if owners, err = au.st.OwnerUsers(ctx, au.owner); err != nil {
+			return nil, err
+		}
+	}
+	return func(user int64) bool {
+		return au.admins.Is(reqctx.Caller{ID: user}) || slices.Contains(owners, user)
+	}, nil
+}
+
 // Current returns the session r's cookie names; with an owner set, a session neither admitted
 // under the owner's email nor of an account the server admits (see admits) counts as none.
 func (au *SignIn) Current(r *http.Request) (core.Session, error) {

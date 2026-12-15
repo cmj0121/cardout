@@ -205,6 +205,30 @@ func (n *notifying) DropAdminPin(ctx context.Context, login string) error {
 	return n.st.DropAdminPin(ctx, login)
 }
 
+func (n *notifying) AdminOverview(ctx context.Context) (core.AdminOverview, error) {
+	return n.st.AdminOverview(ctx)
+}
+
+func (n *notifying) AdminUsers(ctx context.Context, q core.AdminQuery) ([]core.User, int, error) {
+	return n.st.AdminUsers(ctx, q)
+}
+
+func (n *notifying) AdminUser(ctx context.Context, user int64) (core.UserDetail, error) {
+	return n.st.AdminUser(ctx, user)
+}
+
+func (n *notifying) AdminRepos(ctx context.Context, q core.AdminQuery) ([]core.AdminRepo, int, error) {
+	return n.st.AdminRepos(ctx, q)
+}
+
+func (n *notifying) AdminWorkspaces(ctx context.Context, q core.AdminQuery) ([]core.AdminWorkspace, int, error) {
+	return n.st.AdminWorkspaces(ctx, q)
+}
+
+func (n *notifying) ListPlans(ctx context.Context) ([]core.AdminPlan, error) {
+	return n.st.ListPlans(ctx)
+}
+
 func (n *notifying) ListGrants(ctx context.Context, workspace int64) ([]core.Grant, error) {
 	return n.st.ListGrants(ctx, workspace)
 }

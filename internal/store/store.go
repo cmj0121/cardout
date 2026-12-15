@@ -22,6 +22,7 @@ type Store interface {
 	RunReports
 	Accounts
 	Users
+	Admin
 	Workspaces
 	Members
 	Grants

@@ -69,6 +69,18 @@ func Register(r *gin.Engine, cfg Config) {
 	v1.PUT("/admin/plans/:name", a.admin, a.setPlan)
 	v1.PUT("/admin/w/:slug/plan", a.admin, a.assignPlan)
 	v1.GET("/admin/audit", a.admin, a.serverAudit)
+	if a.service { // outside it every signed-in user counts as the owner, so the rest answers 404
+		admin := v1.Group("/admin", a.admin)
+		admin.GET("/overview", a.adminOverview)
+		admin.GET("/users", a.adminUsers)
+		admin.GET("/users/:id", a.adminUser)
+		admin.POST("/users/:id/deactivate", a.deactivateUser)
+		admin.POST("/users/:id/reactivate", a.reactivateUser)
+		admin.POST("/users/:id/signout", a.signOutUser)
+		admin.GET("/repos", a.adminRepos)
+		admin.GET("/workspaces", a.adminWorkspaces)
+		admin.GET("/plans", a.adminPlans)
+	}
 	// /api/v1/... is the default workspace; /api/v1/w/:slug/... the workspace :slug
 	scoped := []*gin.RouterGroup{v1.Group("", a.inDefault), v1.Group("/w/:slug", a.inWorkspace)}
 	for _, g := range scoped {

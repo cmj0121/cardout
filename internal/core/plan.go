@@ -11,6 +11,9 @@ const (
 	PlanUnlimited = "unlimited"
 )
 
+// BuiltinPlan reports whether name is one of the built-in plans.
+func BuiltinPlan(name string) bool { return name == PlanFree || name == PlanUnlimited }
+
 // Plan is what a workspace may hold; a nil limit is no limit.
 type Plan struct {
 	Name       string `json:"name"`

@@ -16,8 +16,8 @@ const (
 	AuditTokenCreate      = "token.create"
 	AuditTokenRevoke      = "token.revoke"
 	AuditInstallationLink = "installation.link"
-	AuditPlanSet          = "plan.set" // server-wide
-	AuditPlanAssign       = "plan.assign"
+	AuditPlanSet          = "plan.set"        // server-wide
+	AuditPlanAssign       = "plan.assign"     // in the workspace's log and server-wide
 	AuditWorkspaceState   = "workspace.state" // over or back within its plan: ok, grace, read_only
 	AuditDataKeyCreate    = "datakey.create"
 	AuditDataKeyRewrap    = "datakey.rewrap"

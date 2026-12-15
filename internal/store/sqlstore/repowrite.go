@@ -343,10 +343,13 @@ func (s *SQL) linkLogin(ctx context.Context, tx *sql.Tx, cur core.Repo, login st
 }
 
 // borrowable is the condition under which repo r may read with the token of account a, which
-// linked itself to it: a is a member of r's workspace, or r is in a default workspace without
-// members, which everyone the server lets in owns. A member of another workspace lends nothing,
-// nor does a deactivated one.
-var borrowable = "NOT " + deactivated("a.user_id") + " AND (EXISTS (SELECT 1 FROM members m WHERE m.workspace_id = r.workspace_id AND " +
+// linked itself to it: a lends to it and is not deactivated.
+var borrowable = "NOT " + deactivated("a.user_id") + " AND " + lends
+
+// lends is the condition that account a, deactivated or not, may lend repo r its token: a is a
+// member of r's workspace, or r is in a default workspace without members, which everyone the
+// server lets in owns. A member of another workspace lends nothing.
+var lends = "(EXISTS (SELECT 1 FROM members m WHERE m.workspace_id = r.workspace_id AND " +
 	"(m.user_id = a.user_id OR (m.user_id IS NULL AND m.login = a.login))) OR " +
 	"(r.workspace_id = " + strconv.FormatInt(core.DefaultWorkspace, 10) + " AND NOT EXISTS (SELECT 1 FROM members m WHERE m.workspace_id = r.workspace_id)))"
 

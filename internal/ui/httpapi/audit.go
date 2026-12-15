@@ -30,12 +30,21 @@ func auditPage(c *gin.Context) (before int64, limit int, err error) {
 			return 0, 0, reqctx.Invalid("before must be a positive sequence number")
 		}
 	}
-	if v := c.Query("limit"); v != "" {
-		if limit, err = strconv.Atoi(v); err != nil || limit < 1 || limit > core.MaxAuditPage {
-			return 0, 0, reqctx.Invalid("limit must be 1 to " + strconv.Itoa(core.MaxAuditPage))
-		}
+	limit, err = pageLimit(c, core.MaxAuditPage)
+	return before, limit, err
+}
+
+// pageLimit reads ?limit=<n> (1..most); 0 when it is left out.
+func pageLimit(c *gin.Context, most int) (int, error) {
+	v := c.Query("limit")
+	if v == "" {
+		return 0, nil
 	}
-	return before, limit, nil
+	limit, err := strconv.Atoi(v)
+	if err != nil || limit < 1 || limit > most {
+		return 0, reqctx.Invalid("limit must be 1 to " + strconv.Itoa(most))
+	}
+	return limit, nil
 }
 
 // workspaceAudit answers the request's workspace's audit log, newest first, a page at a time,
@@ -54,8 +63,8 @@ func (a *api) workspaceAudit(c *gin.Context) {
 	respond(a, c, http.StatusOK, page, err)
 }
 
-// serverAudit answers the server-wide audit rows (plans defined, workspaces deleted) to a
-// CardOut admin.
+// serverAudit answers the server-wide audit rows (what the CardOut admins changed, workspaces
+// deleted) to a CardOut admin.
 func (a *api) serverAudit(c *gin.Context) {
 	before, limit, err := auditPage(c)
 	if err != nil {

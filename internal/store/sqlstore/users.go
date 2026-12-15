@@ -68,13 +68,10 @@ func (s *SQL) OwnerUsers(ctx context.Context, ownerEmail string) ([]int64, error
 
 // user reads user id with their account, if it was not forgotten; NotFound when they never signed in.
 func (s *SQL) user(ctx context.Context, q querier, id int64) (core.User, error) {
-	var u core.User
-	err := q.QueryRowContext(ctx, s.q("SELECT u.user_id, u.login, COALESCE(a.name, ''), COALESCE(a.avatar_url, ''), u.first_sign_in_at, u.last_sign_in_at, "+
-		"u.deactivated_at, u.deactivated_by, "+
-		"(SELECT count(*) FROM sessions s WHERE s.login = a.login AND s.expires_at > ?1), "+
-		"(SELECT count(*) FROM agent_tokens t WHERE t.user_id = u.user_id AND t.expires_at > ?1) "+
-		"FROM users u LEFT JOIN github_accounts a ON a.user_id = u.user_id WHERE u.user_id = ?2"), s.stamp(), id).
-		Scan(&u.UserID, &u.Login, &u.Name, &u.AvatarURL, &u.FirstSignInAt, &u.LastSignInAt, &u.DeactivatedAt, &u.DeactivatedBy, &u.Sessions, &u.AgentTokens)
+	now := s.stamp()
+	// both counts read user id's rows alone, as writeUser runs this twice under sessionsLock
+	query := userSQL(" AND login IN (SELECT login FROM github_accounts WHERE user_id = ?)", " AND user_id = ?") + " WHERE p.user_id = ? AND p.user_id > 0"
+	u, err := scanUser(q.QueryRowContext(ctx, s.q(query), now, id, now, id, id).Scan)
 	if errors.Is(err, sql.ErrNoRows) {
 		return core.User{}, core.Errorf(core.NotFound, "user %d not found", id)
 	}

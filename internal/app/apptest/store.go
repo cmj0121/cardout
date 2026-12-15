@@ -207,6 +207,28 @@ func (f FakeStore) SetAdminPin(context.Context, string, int64) error { return f.
 
 func (f FakeStore) DropAdminPin(context.Context, string) error { return f.Err }
 
+func (f FakeStore) AdminOverview(context.Context) (core.AdminOverview, error) {
+	return core.AdminOverview{}, f.Err
+}
+
+func (f FakeStore) AdminUsers(context.Context, core.AdminQuery) ([]core.User, int, error) {
+	return nil, 0, f.Err
+}
+
+func (f FakeStore) AdminUser(context.Context, int64) (core.UserDetail, error) {
+	return core.UserDetail{}, f.Err
+}
+
+func (f FakeStore) AdminRepos(context.Context, core.AdminQuery) ([]core.AdminRepo, int, error) {
+	return nil, 0, f.Err
+}
+
+func (f FakeStore) AdminWorkspaces(context.Context, core.AdminQuery) ([]core.AdminWorkspace, int, error) {
+	return nil, 0, f.Err
+}
+
+func (f FakeStore) ListPlans(context.Context) ([]core.AdminPlan, error) { return nil, f.Err }
+
 func (f FakeStore) SignOut(context.Context, string, bool) error { return f.Err }
 
 func (f FakeStore) Ready(context.Context) error { return f.Err }

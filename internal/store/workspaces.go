@@ -86,7 +86,8 @@ type Plans interface {
 	// SetPlan defines plan p.Name or changes its limits: Invalid for a bad name or limit,
 	// Conflict for a built-in plan (PlanFree, PlanUnlimited).
 	SetPlan(ctx context.Context, p core.Plan) (core.Plan, error)
-	// AssignPlan puts workspace slug ("" = default) on plan; NotFound when either is missing.
+	// AssignPlan puts workspace slug ("" = default) on plan; NotFound when either is missing. Both
+	// the workspace's audit log and the server-wide one record it.
 	AssignPlan(ctx context.Context, slug, plan string) (core.WorkspacePlan, error)
 	// WorkspacePlan is workspace's plan with its usage and state; NotFound when it is missing.
 	WorkspacePlan(ctx context.Context, workspace int64) (core.WorkspacePlan, error)

@@ -25,7 +25,7 @@ func (a *api) admin(c *gin.Context) {
 		return
 	}
 	if !a.admins.Is(who) {
-		a.fail(c, &core.Error{Code: core.Forbidden, Message: "only a CardOut admin (CARDOUT_ADMINS) can manage plans"})
+		a.fail(c, &core.Error{Code: core.Forbidden, Message: "only a CardOut admin (CARDOUT_ADMINS) can use the admin API"})
 	}
 }
 
