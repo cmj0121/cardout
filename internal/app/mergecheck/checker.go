@@ -34,6 +34,7 @@ type Store interface {
 	ListReadable(ctx context.Context) ([]core.Repo, error)
 	SetRepoRead(ctx context.Context, hash string, st core.RepoRead) error
 	WorkspaceID(ctx context.Context, slug string) (int64, error)
+	CheckGitHost(ctx context.Context, workspace, host string) error
 	GetCard(ctx context.Context, key string) (core.Card, error)
 	ListCards(ctx context.Context, f core.CardFilter) ([]core.Card, error)
 	CloseCard(ctx context.Context, key, text string, by core.Actor) (core.Closed, error)

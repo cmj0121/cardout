@@ -187,9 +187,9 @@ func (s *SQL) planImport(ctx context.Context, q querier, workspace int64, b core
 		case err != nil:
 			return p, nil, refused, err
 		case owner != workspace:
-			// the other workspace is not named: its slug is not this workspace's to read
-			refused.reasons = append(refused.reasons, fmt.Sprintf(
-				"repository %s belongs to another workspace on this server; a workspace cannot be copied within one server", r.Hash))
+			// nor that another workspace holds it, let alone which: a dry run would otherwise
+			// tell which hashes other workspaces on this server have
+			refused.reasons = append(refused.reasons, fmt.Sprintf("repository %s cannot be imported here", r.Hash))
 		default:
 			p.Replaced = append(p.Replaced, in)
 			if opt.OnConflict == core.OnConflictReplace {
@@ -208,8 +208,21 @@ func (s *SQL) planImport(ctx context.Context, q querier, workspace int64, b core
 		if r.URL == nil {
 			continue
 		}
+		// held to the allowed git hosts as CreateRepo is: the server reads every URL it is given
+		u, err := core.ParseRepoURL(*r.URL)
+		if err != nil {
+			return p, nil, refused, err
+		}
+		if err := s.gitHost(ctx, q, workspace, u.Host); err != nil {
+			e, ok := errors.AsType[*core.Error](err)
+			if !ok || e.Code != core.Invalid {
+				return p, nil, refused, err
+			}
+			refused.reasons = append(refused.reasons, e.Message)
+			continue
+		}
 		var other string
-		err := q.QueryRowContext(ctx, s.q("SELECT hash FROM repos WHERE workspace_id = ? AND url = ?"), workspace, *r.URL).Scan(&other)
+		err = q.QueryRowContext(ctx, s.q("SELECT hash FROM repos WHERE workspace_id = ? AND url = ?"), workspace, *r.URL).Scan(&other)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return p, nil, refused, err
 		}

@@ -171,7 +171,7 @@ func TestImportWorkspace(t *testing.T) {
 			wantCode(t, err, core.Conflict)
 			msg = err.Error()
 		}
-		if !strings.Contains(msg, "repository 00001AAA belongs to another workspace on this server") || strings.Contains(msg, "acme") {
+		if !strings.Contains(msg, "repository 00001AAA cannot be imported here") || strings.Contains(msg, "another workspace") || strings.Contains(msg, "acme") {
 			t.Fatalf("other %+v = %q", opt, msg)
 		}
 	}
@@ -257,6 +257,29 @@ func TestImportWorkspacePlan(t *testing.T) {
 				t.Fatalf("audit = %+v", rows)
 			}
 		})
+	}
+}
+
+// TestImportWorkspaceGitHost: on a server with more than one workspace an import is held to the
+// allowed git hosts as creating a repository is, and its dry run says so.
+func TestImportWorkspaceGitHost(t *testing.T) {
+	bg := context.Background()
+	file := exportedFile(t)
+	s := openStore(t, WithGitHosts([]string{"github.com"}))
+	acme := addWorkspace(t, s, "acme")
+	ctx := store.InWorkspace(bg, acme)
+	want := "repository host example.invalid is not allowed"
+	p, err := s.ImportWorkspace(ctx, acme, bytes.NewReader(file), core.WorkspaceImport{DryRun: true})
+	if err != nil || len(p.Refused) != 2 || !strings.HasPrefix(p.Refused[0], want) || !strings.HasPrefix(p.Refused[1], want) {
+		t.Fatalf("dry run = %+v, %v", p, err)
+	}
+	_, err = s.ImportWorkspace(ctx, acme, bytes.NewReader(file), core.WorkspaceImport{})
+	wantCode(t, err, core.Conflict)
+	if !strings.Contains(err.Error(), want) {
+		t.Fatalf("refused = %v", err)
+	}
+	if u := usageOf(t, s, acme); u.Repos != 0 || u.Cards != 0 {
+		t.Fatalf("refused import wrote %+v", u)
 	}
 }
 

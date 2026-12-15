@@ -1121,8 +1121,10 @@ environment or `.env` like the others:
 
 While the server has more than one workspace, and for any repository registered outside `default`, a repository
 URL (from the board, the API or `repo_register`) must name one of `CARDOUT_GIT_HOSTS`; another host answers
-`invalid`, naming the hosts allowed, before the server reads anything from it. That keeps one workspace's members
-from pointing the server at an internal address. A server with only `default` keeps the usual URL rules, so a
+`invalid`, naming the hosts allowed, before the server reads anything from it. A workspace import is held to the
+same hosts, and a repository outside `default` whose host is not allowed, such as one imported before the import
+checked it, is marked unreadable with that reason instead of read. That keeps one workspace's members from pointing
+the server at an internal address. A server with only `default` keeps the usual URL rules, so a
 self-hosted git server still works there; add its host to `CARDOUT_GIT_HOSTS` before creating a second workspace.
 Paging through the GitHub API follows only links on the API's own host.
 
@@ -1216,8 +1218,8 @@ A workspace's owners and admins move it between servers themselves, from a hoste
 back, without the server's operator: they export it on one server and import the file into a workspace on the other.
 An export imported back into the workspace it came from, with replace (below), restores it. Copying a workspace
 within one server is not supported: a repository hash belongs to one workspace, so a file whose hashes another
-workspace on the same server holds is refused (`a workspace cannot be copied within one server`), with or without
-replace, and the other workspace is not named.
+workspace on the same server holds is refused (`repository <hash> cannot be imported here`), with or without
+replace, and the message does not say that another workspace holds it, let alone which.
 
 - **Who.** The workspace's owners and admins, or everyone while sign-in is off, as everyone then owns the workspace.
   A member, a viewer and an agent token (an OAuth access token too) answer `forbidden`.

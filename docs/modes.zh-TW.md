@@ -1011,7 +1011,8 @@ workspace（`#/w/<slug>/board`）。只有 `default` 的伺服器不顯示切換
 | `CARDOUT_GIT_HOSTS`           | 以逗號分隔、workspace 共用時儲存庫 URL 可用的 host；預設 `github.com`。 |
 
 伺服器有多個 workspace 時，以及在 `default` 以外註冊儲存庫時，儲存庫 URL（來自看板、API 或 `repo_register`）必須是
-`CARDOUT_GIT_HOSTS` 其中之一；其他 host 會在伺服器讀取任何內容之前回 `invalid`，並列出允許的 host。這可避免某個
+`CARDOUT_GIT_HOSTS` 其中之一；其他 host 會在伺服器讀取任何內容之前回 `invalid`，並列出允許的 host。workspace 匯入也受同樣的 host 限制；
+`default` 以外、host 不被允許的儲存庫（例如在匯入檢查 host 之前匯入的），伺服器不會讀取，而是以該原因標為無法讀取。這可避免某個
 workspace 的成員讓伺服器連到內部位址。只有 `default` 的伺服器沿用原本的 URL 規則，自架的 git 伺服器照常可用；
 建立第二個 workspace 之前，請先把它的 host 加入 `CARDOUT_GIT_HOSTS`。翻閱 GitHub API 的分頁時，只會跟隨 API
 本身 host 上的連結。
@@ -1094,7 +1095,7 @@ workspace 的 owner 與 admin 可以自己把 workspace 搬到另一台伺服器
 伺服器管理者：在一台伺服器匯出，再把檔案匯入另一台伺服器上的 workspace。把匯出檔以 replace（見下方）匯回原本的
 workspace 就是還原。同一台伺服器上不支援複製 workspace：一個 repository hash 只屬於一個 workspace，因此檔案中的
 hash 若已由同一台伺服器上的另一個 workspace 持有，不論是否 replace 都會拒絕
-（`a workspace cannot be copied within one server`），且不會說出是哪個 workspace。
+（`repository <hash> cannot be imported here`），且訊息不會說出 hash 屬於另一個 workspace，更不會說出是哪一個。
 
 - **誰能用。** workspace 的 owner 與 admin；未啟用登入時所有人都能用，因為此時所有人都是 workspace 的 owner。
   member、viewer 與 agent token（含 OAuth access token）會得到 `forbidden`。

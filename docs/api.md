@@ -466,11 +466,14 @@ the server first reads it. The query takes:
 The import is refused whole, and writes nothing, when the file is not a valid `cardout-board` file (`invalid`), when
 a repository is already here and is not replaced with the right `confirm`, or one of its URLs is another
 repository's here (`conflict`), when another workspace on this server holds one of its hashes, replace or not
-(`conflict`: a workspace is not copied within one server, and the other workspace is not named), when the workspace
-would then hold more repositories or cards than its plan's `maxRepos` or `maxCards` (`quota`, or `conflict` when
-another reason refuses it too), or when the workspace is read only (`read_only`). A body over 50 MiB answers `413
-too_large`: import a larger file on the server with `cardout import`. A member, a viewer and an agent token answer
-`forbidden`; someone who is not in the workspace answers `not_found`.
+(`conflict`, `repository <hash> cannot be imported here`: a workspace is not copied within one server, and the message
+does not say that another workspace holds the hash, let alone which), when a repository URL names a host that is not
+one of [`CARDOUT_GIT_HOSTS`](modes.md#workspaces) on a server with more than one workspace (`conflict`, as creating
+the repository would be refused), when the workspace would then hold more repositories or cards than its plan's
+`maxRepos` or `maxCards` (`quota`, or `conflict` when another reason refuses it too), or when the workspace is read
+only (`read_only`). A body over 50 MiB answers `413 too_large`: import a larger file on the server with
+`cardout import`. A member, a viewer and an agent token answer `forbidden`; someone who is not in the workspace
+answers `not_found`.
 
 The answer, the preview of a dry run and the result of an import, is
 `{dryRun, added, replaced, refused, repos, cards}`: `added` and `replaced` list `{hash, name, cards, currentCards}`

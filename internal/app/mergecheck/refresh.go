@@ -39,7 +39,18 @@ func (m *Checker) Refresh(ctx context.Context, hash string) (_ core.Repo, readOK
 	if err != nil {
 		return core.Repo{}, false, err
 	}
-	src, inst, read, cause := m.read(ctx, hash, u)
+	var src gitsrc.Source
+	var inst int64
+	var read core.RepoRead
+	cause, err := m.allowedHost(ctx, repo, u)
+	if err != nil {
+		return core.Repo{}, false, err
+	}
+	if cause != nil {
+		read = core.RepoRead{Status: core.ReadUnreadable, Error: cause.Error()}
+	} else {
+		src, inst, read, cause = m.read(ctx, hash, u)
+	}
 	var scanErr error
 	if read.Status == core.ReadOK {
 		read, cause, scanErr = m.scan(ctx, repo, src, read)
@@ -54,6 +65,21 @@ func (m *Checker) Refresh(ctx context.Context, hash string) (_ core.Repo, readOK
 	}
 	repo, err = store.FindRepo(ctx, m.st, hash)
 	return repo, read.Status == core.ReadOK, err
+}
+
+// allowedHost answers, as cause, why the server must not read a repository outside the default
+// workspace whose host is not one of the allowed git hosts, such as one a board import wrote
+// before it checked them; err is a failure to check. The default workspace's repositories are
+// read as before, as they may predate a second workspace.
+func (m *Checker) allowedHost(ctx context.Context, repo core.Repo, u core.RepoURL) (cause, err error) {
+	if repo.Workspace == "" {
+		return nil, nil
+	}
+	err = m.st.CheckGitHost(ctx, repo.Workspace, u.Host)
+	if core.CodeOf(err) == core.Invalid {
+		return err, nil
+	}
+	return nil, err
 }
 
 // logRead logs a change of the repo's read status from prev: Warn when it stops being readable
