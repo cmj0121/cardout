@@ -16,15 +16,30 @@ import (
 	"github.com/cmj0121/cardout/internal/ui/reqctx"
 )
 
+// listCards answers a page of a repository's cards (?limit=, 1..core.MaxCardPage, else
+// core.DefaultCardPage) after ?cursor=, as a JSON array; a page with more after it names the
+// cursor of the next in X-Next-Cursor and a Link rel="next" keeping every other parameter.
 func (a *api) listCards(c *gin.Context) {
-	cards, err := a.st.ListCards(c.Request.Context(), core.CardFilter{
+	limit, err := pageLimit(c, core.MaxCardPage)
+	if err != nil {
+		a.fail(c, err)
+		return
+	}
+	page, err := a.st.ListCardsPage(c.Request.Context(), core.CardFilter{
 		Repo:    c.Param("hash"),
 		Status:  c.QueryArray("status"),
 		Type:    c.QueryArray("type"),
 		Query:   c.Query("q"),
 		Touched: c.QueryArray("touched"),
-	})
-	respond(a, c, http.StatusOK, cards, err)
+		Parent:  c.Query("parent"),
+	}, limit, c.Query("cursor"))
+	if err == nil && page.Next != "" {
+		q := c.Request.URL.Query()
+		q.Set("cursor", page.Next)
+		c.Header("X-Next-Cursor", page.Next)
+		c.Header("Link", "<"+c.Request.URL.EscapedPath()+"?"+q.Encode()+`>; rel="next"`)
+	}
+	respond(a, c, http.StatusOK, page.Cards, err)
 }
 
 func (a *api) createCard(c *gin.Context) {

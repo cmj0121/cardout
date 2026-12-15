@@ -29,7 +29,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 | `PATCH /repos/:hash`              | 編輯 `name` 或 `token`（`null` 為移除），或為舊的 repo 補上 `url`。          |
 | `DELETE /repos/:hash`             | 永久刪除儲存庫與它所有的 card，只能從看板操作。                              |
 | `POST /repos/:hash/refresh`       | 重新讀取儲存庫：它的預設分支、規則與 merge。                                 |
-| `GET /repos/:hash/cards`          | 依排序列出該 repo 的 card；可用 `?status=`、`?type=`、`?q=` 篩選。           |
+| `GET /repos/:hash/cards`          | 依排序分頁列出該 repo 的 card；篩選與分頁見下文。                            |
 | `GET /repos/:hash/counts`         | 依狀態統計該 repo 的 card 數量。                                             |
 | `GET /repos/:hash/rules`          | 回傳該 repo 生效中的規則（從未讀取則為預設值），附 `sources`。               |
 | `GET /repos/:hash/runs`           | 依新到舊列出該 repo 的 run 報告：`?limit=`，1..100，預設 10。                |
@@ -65,7 +65,16 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/cards/CO-772154CE-1/close -d '{"tex
 summary 含有該文字（不分大小寫）的 card。`?touched=` 帶 card key，可重複，最多 100 個（超過回應 `invalid`）：只保留這些
 key 指到的 card，以及列表內容會跟著它們變的 card，也就是它每一層的上層、它底下的 card、依賴它的 card 與疊在它上面的
 card。指不到該儲存庫任何 card 的 key 會被略過；同時給了多個篩選條件時，card 必須全部符合。用戶端就是用它重新讀取
-[變更事件](#即時事件)指出的 card。`place` 為 `top` 或 `bottom`（預設）。
+[變更事件](#即時事件)指出的 card。`?parent=` 帶一個 card key，只保留直接在它底下的 card。
+
+`GET /repos/:hash/cards` 回應清單的一頁，仍是 JSON 陣列。`?limit=` 設定一頁的 card 數，1 到 1000（其他值回應
+`invalid`）；不帶時一頁 500 張。後面還有 card 時，回應帶 `X-Next-Cursor` header（不透明的 cursor），以及指向下一頁的
+`Link` header，保留請求的每個參數並設好 `cursor`：`</api/v1/repos/772154CE/cards?cursor=AYCACAI&limit=2>; rel="next"`。
+以相同的篩選條件、把 `?cursor=` 設為該值讀下一頁，直到某頁不帶這個 header 為止；最後一頁可能是空的。cursor 記的是上一頁
+最後一張 card 的排序，所以期間移動或移除的 card 不會讓其他 card 被略過或重複；從 cursor 之後移到之前的 card 不會再回傳。
+不是伺服器寫出的 cursor 回應 `invalid`。看板會讀完每一頁，顯示整份清單。
+
+`place` 為 `top` 或 `bottom`（預設）。
 在 `PATCH` 中傳入 `"parent": null` 即清除上層，
 傳入 `"branch": null` 或 `"pr": null` 則清除 branch 或 pull request；`pr` 必須是 `http` 或 `https` URL。
 建立 card 與 `PATCH` 也接受 `agent` 與 `model`，即 card 的 [agent 與 model](cards.zh-TW.md#agent-與-model)；

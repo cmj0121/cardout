@@ -262,6 +262,43 @@ func TestMCPCardWaitRepos(t *testing.T) {
 	}
 	uitest.CallFail(t, sess, "card_list", map[string]any{"repos": []string{apptest.RepoA, apptest.RepoC}}, "invalid")
 	uitest.CallFail(t, sess, "card_list", map[string]any{"repos": make([]string, 101)}, "invalid")
+
+	// a page fills across the repositories in order; next_cursor continues it in the repository it stopped in
+	walk := func(args map[string]any) [][]string {
+		t.Helper()
+		var pages [][]string
+		for range 10 {
+			out := uitest.Call[mcpapi.CardListOut](t, sess, "card_list", args)
+			var page []string
+			for _, c := range out.Cards {
+				page = append(page, c.Key)
+			}
+			pages = append(pages, page)
+			if out.NextCursor == "" {
+				return pages
+			}
+			args["cursor"] = out.NextCursor
+		}
+		t.Fatal("card_list never ended")
+		return nil
+	}
+	if got, want := walk(map[string]any{"limit": 2}), [][]string{{apptest.KeyA(1), apptest.KeyA(2)}, {apptest.KeyA(3), kb(1)}, {kb(2), kd}}; !slices.EqualFunc(got, want, slices.Equal) {
+		t.Fatalf("card_list pages of 2 = %v, want %v", got, want)
+	}
+	// a page that ends with a repository continues with the next one
+	if got, want := walk(map[string]any{"repos": []string{apptest.RepoA, apptest.RepoB}, "limit": 3}), [][]string{{apptest.KeyA(1), apptest.KeyA(2), apptest.KeyA(3)}, {kb(1), kb(2)}}; !slices.EqualFunc(got, want, slices.Equal) {
+		t.Fatalf("card_list pages of 3 = %v, want %v", got, want)
+	}
+	if got := walk(map[string]any{"repos": []string{apptest.RepoB}, "type": []string{"task"}, "limit": 1}); len(got) != 2 {
+		t.Fatalf("card_list filtered pages = %v", got)
+	}
+	// a cursor naming a repository out of reach is not found, as naming it is; one outside the list is invalid
+	uitest.CallFail(t, sess, "card_list", map[string]any{"cursor": mcpapi.ListCursor(apptest.RepoC, "")}, "not_found")
+	uitest.CallFail(t, sess, "card_list", map[string]any{"repos": []string{apptest.RepoB}, "cursor": mcpapi.ListCursor(apptest.RepoA, "")}, "invalid")
+	uitest.CallFail(t, sess, "card_list", map[string]any{"repo": apptest.RepoA, "cursor": mcpapi.ListCursor(apptest.RepoA, "!")}, "invalid")
+	for _, args := range []map[string]any{{"cursor": "nope"}, {"cursor": "AQ"}, {"limit": 1001}, {"limit": -1}} {
+		uitest.CallFail(t, sess, "card_list", args, "invalid")
+	}
 }
 
 // waitersGauge reads cardout_mcp_waiters from srv's metrics.

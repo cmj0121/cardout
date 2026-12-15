@@ -243,6 +243,12 @@ coordinator 不持有 card，無法在 card 上留言；run 停下或結束時�
 
 `card_list` 依儲存庫逐一回傳，每個儲存庫內依排序。未指定儲存庫的 `card_wait` 也會看到等待期間新註冊的儲存庫。
 
+`card_list` 一次回傳一頁：最多 `limit` 張 card（1 到 1000，不帶時 500；其他值回應 `invalid`），依序跨儲存庫填滿一頁。
+後面可能還有 card 時，回應帶 `next_cursor`；以相同的 `repo`、`repos` 與篩選條件、把 `cursor` 設為它再呼叫 `card_list`，
+直到回應不再帶它為止（最後一頁可能是空的）。cursor 是不透明的：它記著清單停在哪個儲存庫的哪裡，所以期間移動或移除的
+card 不會讓其他 card 被略過或重複。不是伺服器寫出的 cursor，或指到這次呼叫不讀的儲存庫，回應 `invalid`；指到你不能存取的
+儲存庫則回應 `not_found`。
+
 這些工具回傳的每張 card 都帶有 `issue`：連結 GitHub issue 的 card 為 `{number, url}`，其他為 `null`。實作這種
 card 的 agent 會在每個 commit 的 trailer 旁加上 `Refs: #<number>`，並在 pull request 中列出該 issue；見
 [儲存庫規則](repo-rules.zh-TW.md#引用-issue)。
@@ -484,7 +490,7 @@ Routine task 是在同一張 card 上一輪一輪反覆處理的 task（見[生�
 | `skill_version`  | 無                                                                                               |
 | `skill_install`  | 無                                                                                               |
 | `run_report`     | `agent`, `repo`, `run?`, `reason`, `text?`, `cards?[]`                                           |
-| `card_list`      | `repo?`, `repos?[]`, `status?[]`, `type?[]`, `parent?`, `q?`                                     |
+| `card_list`      | `repo?`, `repos?[]`, `status?[]`, `type?[]`, `parent?`, `q?`, `limit?`, `cursor?`                |
 | `card_get`       | `key`                                                                                            |
 | `card_tree`      | `key`                                                                                            |
 | `card_wait`      | `repo?`, `repos?[]`, `exclude?[]`, `timeout_seconds?`, `queued_by?`, `agent?`, `goals?`, `plan?` |

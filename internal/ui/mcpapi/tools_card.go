@@ -4,10 +4,15 @@ package mcpapi
 
 import (
 	"context"
+	"encoding/base64"
+	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/cmj0121/cardout/internal/core"
+	"github.com/cmj0121/cardout/internal/ui/reqctx"
 )
 
 type cardListIn struct {
@@ -17,6 +22,8 @@ type cardListIn struct {
 	Type   []string `json:"type,omitempty" jsonschema:"keep only these card types"`
 	Parent string   `json:"parent,omitempty" jsonschema:"keep only direct children of this card key"`
 	Q      string   `json:"q,omitempty" jsonschema:"Case-insensitive text to find in the subject or summary"`
+	Limit  int      `json:"limit,omitempty" jsonschema:"most cards to return, 1..1000; 0 or unset = 500"`
+	Cursor string   `json:"cursor,omitempty" jsonschema:"next_cursor of the previous call, to read the next page; send the same repo, repos and filters with it"`
 }
 
 // listedCard is a card without its activity log.
@@ -27,6 +34,32 @@ type listedCard struct {
 
 type cardListOut struct {
 	Cards []listedCard `json:"cards"`
+	// NextCursor continues the list after Cards: "" (absent) when there is no more.
+	NextCursor string `json:"next_cursor,omitempty" jsonschema:"set when more cards may follow: call card_list again with it as cursor"`
+}
+
+// listCursorV1 starts a version 1 card_list cursor: then the repository hash it stopped in, a
+// dot, and the store's cursor within that repository ("" from its first card).
+const listCursorV1 = "1"
+
+// encodeListCursor is a card_list cursor continuing repo after the store cursor at.
+func encodeListCursor(repo, at string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(listCursorV1 + repo + "." + at))
+}
+
+// decodeListCursor reads a cursor encodeListCursor wrote; anything else is Invalid. The store
+// cursor is checked by the store.
+func decodeListCursor(s string) (repo, at string, err error) {
+	b, err := base64.RawURLEncoding.Strict().DecodeString(s)
+	text := string(b)
+	if err != nil || len(s) > 256 || !strings.HasPrefix(text, listCursorV1) {
+		return "", "", reqctx.Invalid("bad cursor")
+	}
+	repo, at, ok := strings.Cut(strings.TrimPrefix(text, listCursorV1), ".")
+	if !ok || !core.ValidHash(repo) {
+		return "", "", reqctx.Invalid("bad cursor")
+	}
+	return repo, at, nil
 }
 
 type keyIn struct {
@@ -92,26 +125,57 @@ type cardFileTreeIn struct {
 func (m *mcpTools) cardTools(s *mcp.Server) {
 	st := m.st
 
-	addTool(s, m, "card_list", "List the cards of one or more repositories, each repository's in rank order; filter by status, type, parent or text.",
+	addTool(s, m, "card_list", "List the cards of one or more repositories, each repository's in rank order and the repositories in turn; "+
+		"filter by status, type, parent or text. Results are paged: at most limit cards (default 500, at most 1000) a call; "+
+		"when next_cursor is set, call again with the same arguments and cursor set to it for the next page.",
 		func(ctx context.Context, in cardListIn) (cardListOut, error) {
+			if in.Limit < 0 || in.Limit > core.MaxCardPage {
+				return cardListOut{}, reqctx.Invalid(fmt.Sprintf("limit must be 1 to %d", core.MaxCardPage))
+			}
+			limit := in.Limit
+			if limit == 0 {
+				limit = core.DefaultCardPage
+			}
 			repos, access, err := m.repos(ctx, in.Repo, in.Repos)
 			if err != nil {
 				return cardListOut{}, err
 			}
+			start, at := 0, ""
+			if in.Cursor != "" {
+				var repo string
+				if repo, at, err = decodeListCursor(in.Cursor); err != nil {
+					return cardListOut{}, err
+				}
+				if start = slices.Index(repos, repo); start < 0 {
+					if !access[repo] {
+						return cardListOut{}, repoNotFound(repo)
+					}
+					return cardListOut{}, reqctx.Invalid("cursor names repository " + repo + ", which this list does not hold")
+				}
+			}
 			out := cardListOut{Cards: []listedCard{}}
-			for _, repo := range repos {
-				cards, err := st.ListCards(ctx, core.CardFilter{Repo: repo, Status: in.Status, Type: in.Type, Query: in.Q})
+			for i := start; i < len(repos); i++ {
+				repo := repos[i]
+				page, err := st.ListCardsPage(ctx, core.CardFilter{Repo: repo, Status: in.Status, Type: in.Type, Query: in.Q, Parent: in.Parent}, limit-len(out.Cards), at)
 				if err != nil {
 					return cardListOut{}, err
 				}
 				if !access[repo] {
 					return cardListOut{}, repoNotFound(repo)
 				}
-				for _, c := range cards {
-					if in.Parent != "" && (c.Parent == nil || *c.Parent != in.Parent) {
-						continue
-					}
+				for _, c := range page.Cards {
 					out.Cards = append(out.Cards, listedCard{Card: c})
+				}
+				at = ""
+				if page.Next != "" {
+					out.NextCursor = encodeListCursor(repo, page.Next)
+					break
+				}
+				if len(out.Cards) == limit {
+					if i+1 < len(repos) {
+						out.NextCursor = encodeListCursor(repos[i+1], "")
+					}
+					break
 				}
 			}
 			return out, nil

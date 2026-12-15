@@ -24,6 +24,9 @@ type (
 	RepoRulesOut    = repoRulesOut
 )
 
+// ListCursor is a card_list cursor continuing repo after the store cursor at.
+func ListCursor(repo, at string) string { return encodeListCursor(repo, at) }
+
 // FastWait makes card_wait re-read the store every millisecond for the test, changes or not.
 func FastWait(t *testing.T) { fastWait(t) }
 
